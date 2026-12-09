@@ -211,6 +211,7 @@ mod tests {
     let mut ixvm_c = None;
     let mut ixvm = None;
     let mut aggr = None;
+    let mut aggr_c = None;
     for raw_line in text.lines() {
       let line = raw_line.trim();
       if line.is_empty() || line.starts_with('#') {
@@ -242,6 +243,16 @@ mod tests {
             "duplicate aggregation"
           );
         },
+        ["aggregation-c", _id, key, entry] => {
+          let digest = *blake3::Hash::from_hex(key)
+            .expect("valid aggregation-c key hex")
+            .as_bytes();
+          let idx: u64 = entry.parse().expect("valid aggregation-c entry");
+          assert!(
+            aggr_c.replace((key.to_owned(), digest, idx)).is_none(),
+            "duplicate aggregation-c"
+          );
+        },
         _ => {},
       }
     }
@@ -250,17 +261,23 @@ mod tests {
     let (ixvm_key, ixvm_idx) = ixvm.expect("missing ixvm line");
     let (aggr_hex, aggr_key, aggr_idx) =
       aggr.expect("missing aggregation line");
+    let (rel_hex, rel_key, rel_idx) =
+      aggr_c.unwrap_or((aggr_hex, aggr_key, aggr_idx));
     assert_eq!(
-      RELEASE_ROOT_VK_BLAKE3, aggr_hex,
+      RELEASE_ROOT_VK_BLAKE3, rel_hex,
       "RELEASE_ROOT_VK_BLAKE3 drifted from tools/formal-aiur.keys"
     );
     assert_eq!(
+      IXVM_A_ROOT_VK_BLAKE3, aggr_hex,
+      "IXVM_A_ROOT_VK_BLAKE3 drifted from tools/formal-aiur.keys"
+    );
+    assert_eq!(
       RELEASE_STATEMENT_PREFIX,
-      backend_prefix_from_digests(&c_key, c_idx, &aggr_key, aggr_idx),
+      backend_prefix_from_digests(&c_key, c_idx, &rel_key, rel_idx),
       "RELEASE_STATEMENT_PREFIX drifted from tools/formal-aiur.keys"
     );
     assert_eq!(RELEASE_STATEMENT_PREFIX[0], 1);
-    assert_eq!(RELEASE_STATEMENT_PREFIX[1], aggr_idx);
+    assert_eq!(RELEASE_STATEMENT_PREFIX[1], rel_idx);
     assert!(
       RELEASE_STATEMENT_PREFIX[2..]
         .iter()

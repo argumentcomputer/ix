@@ -41,7 +41,7 @@ use crate::{
 
 const USAGE: &str = "usage:\n  \
   ix-prover aggr-compare make-leaf OUT_DIR\n  \
-  ix-prover aggr-compare FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]";
+  ix-prover aggr-compare FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--max-ram-gb N] [--check-codegen] [--top N] [--report-out PATH]";
 
 struct CompareConfig {
   fixed_aggr: PathBuf,
@@ -53,6 +53,7 @@ struct CompareConfig {
   wrong_proof: Option<PathBuf>,
   wrong_claims: Option<PathBuf>,
   prove: bool,
+  max_ram_bytes: u64,
   check_codegen: bool,
   top: usize,
   report_out: Option<PathBuf>,
@@ -102,6 +103,7 @@ fn parse_args(args: &[String]) -> Result<CompareConfig, String> {
   let mut wrong_proof = None;
   let mut wrong_claims = None;
   let mut prove = false;
+  let mut max_ram_bytes = 8u64 << 30;
   let mut check_codegen = false;
   let mut top = 12usize;
   let mut report_out = None;
@@ -129,6 +131,14 @@ fn parse_args(args: &[String]) -> Result<CompareConfig, String> {
         wrong_claims = Some(PathBuf::from(need("--wrong-claims", &mut i)?));
       },
       "--prove" => prove = true,
+      "--max-ram-gb" => {
+        let raw = need("--max-ram-gb", &mut i)?;
+        let gb =
+          raw.parse::<u64>().map_err(|e| format!("--max-ram-gb {raw}: {e}"))?;
+        max_ram_bytes = gb
+          .checked_shl(30)
+          .ok_or_else(|| format!("--max-ram-gb {raw}: overflow"))?;
+      },
       "--check-codegen" => check_codegen = true,
       "--top" => {
         let raw = need("--top", &mut i)?;
@@ -152,6 +162,7 @@ fn parse_args(args: &[String]) -> Result<CompareConfig, String> {
     wrong_proof,
     wrong_claims,
     prove,
+    max_ram_bytes,
     check_codegen,
     top,
     report_out,
@@ -313,10 +324,12 @@ fn prove_and_verify_aggr(
   system: &System,
   record: &Execution<Field>,
   pub_args: &[u64],
+  max_ram_bytes: u64,
 ) -> Result<ProveMetrics, String> {
   let prover = system.prover(None)?;
   let args = system.program().checked().field().decode(pub_args)?;
-  let options = Options { max_ram_bytes: Some(8 << 30), ..Options::default() };
+  let options =
+    Options { max_ram_bytes: Some(max_ram_bytes), ..Options::default() };
   let batch = prover.plan_batch(record, &options)?;
   if !batch.fits {
     return Err(format!(
@@ -661,8 +674,14 @@ fn run_compare(cfg: &CompareConfig) -> Result<(), String> {
 
   // 4. Optional full proving + kind=1 recursive wrap roundtrip + kind=1 controls.
   let (fixed_prove, dyn_prove, kind1_report) = if cfg.prove {
-    let fp = prove_and_verify_aggr(&fixed_sys, &fixed_rec, &fixed_pub)?;
-    let dp = prove_and_verify_aggr(&dyn_sys, &dyn_rec, &dyn_pub)?;
+    let fp = prove_and_verify_aggr(
+      &fixed_sys,
+      &fixed_rec,
+      &fixed_pub,
+      cfg.max_ram_bytes,
+    )?;
+    let dp =
+      prove_and_verify_aggr(&dyn_sys, &dyn_rec, &dyn_pub, cfg.max_ram_bytes)?;
 
     // Build honest kind=1 Shape-1 wrap over the real Shape-0 fixed_aggr proof!
     let mut k1_outer = vec![1u64, fixed_aggr_id.function_index];
@@ -693,7 +712,12 @@ fn run_compare(cfg: &CompareConfig) -> Result<(), String> {
     let (k1_rec, k1_exec, k1_ms) =
       execute_aggr(&fixed_sys, &k1_streams, &fixed_pub, &reservation)?;
     let k1_metrics = metrics_from_exec(&fixed_sys, &k1_rec, k1_exec, k1_ms);
-    let k1_prove = prove_and_verify_aggr(&fixed_sys, &k1_rec, &fixed_pub)?;
+    let k1_prove = prove_and_verify_aggr(
+      &fixed_sys,
+      &k1_rec,
+      &fixed_pub,
+      cfg.max_ram_bytes,
+    )?;
 
     // Real kind=1 negative controls:
     // (i) Wrong kind=1 VK (dynamic aggr VK) with the REAL Shape-0 proof.

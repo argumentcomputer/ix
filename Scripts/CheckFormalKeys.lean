@@ -72,6 +72,7 @@ structure Options where
   mode : Mode := .check
   bindingDigest? : Option String := none
   compiledBindingDigest? : Option String := none
+  withAggrC : Bool := false
   deriving BEq, Repr
 
 private def isHexChar (c : Char) : Bool :=
@@ -80,35 +81,46 @@ private def isHexChar (c : Char) : Bool :=
 def isHex64 (s : String) : Bool :=
   s.length == 64 && s.toList.all isHexChar
 
-def parseOptions (args : List String) : Except String Options := go args none none none
+def parseOptions (args : List String) : Except String Options := go args none none none false
 where
-  go : List String → Option Mode → Option String → Option String → Except String Options
-    | [], mode?, binding?, bindingC? =>
-      .ok { mode := mode?.getD .check, bindingDigest? := binding?, compiledBindingDigest? := bindingC? }
-    | "--check" :: rest, none, binding?, bindingC? => go rest (some .check) binding? bindingC?
-    | "--update" :: rest, none, binding?, bindingC? => go rest (some .update) binding? bindingC?
-    | "--self-test" :: rest, none, binding?, bindingC? => go rest (some .selfTest) binding? bindingC?
-    | "--help" :: rest, none, binding?, bindingC? | "-h" :: rest, none, binding?, bindingC? =>
-      go rest (some .help) binding? bindingC?
-    | "--binding-proof" :: digest :: rest, mode?, none, bindingC? =>
+  go : List String → Option Mode → Option String → Option String → Bool → Except String Options
+    | [], mode?, binding?, bindingC?, withAggrC =>
+      .ok {
+        mode := mode?.getD .check
+        bindingDigest? := binding?
+        compiledBindingDigest? := bindingC?
+        withAggrC
+      }
+    | "--check" :: rest, none, binding?, bindingC?, withAggrC =>
+      go rest (some .check) binding? bindingC? withAggrC
+    | "--update" :: rest, none, binding?, bindingC?, withAggrC =>
+      go rest (some .update) binding? bindingC? withAggrC
+    | "--self-test" :: rest, none, binding?, bindingC?, withAggrC =>
+      go rest (some .selfTest) binding? bindingC? withAggrC
+    | "--help" :: rest, none, binding?, bindingC?, withAggrC
+    | "-h" :: rest, none, binding?, bindingC?, withAggrC =>
+      go rest (some .help) binding? bindingC? withAggrC
+    | "--with-aggr-c" :: rest, mode?, binding?, bindingC?, _ =>
+      go rest mode? binding? bindingC? true
+    | "--binding-proof" :: digest :: rest, mode?, none, bindingC?, withAggrC =>
       if isHex64 digest then
-        go rest mode? (some digest.toLower) bindingC?
+        go rest mode? (some digest.toLower) bindingC? withAggrC
       else
         .error s!"--binding-proof expects a 64-character hex digest, got '{digest}'"
-    | "--binding-proof" :: [], _, _, _ =>
+    | "--binding-proof" :: [], _, _, _, _ =>
       .error "--binding-proof requires a 64-character hex digest"
-    | "--binding-proof" :: _ :: _, _, some _, _ =>
+    | "--binding-proof" :: _ :: _, _, some _, _, _ =>
       .error "--binding-proof specified more than once"
-    | "--binding-c" :: digest :: rest, mode?, binding?, none =>
+    | "--binding-c" :: digest :: rest, mode?, binding?, none, withAggrC =>
       if isHex64 digest then
-        go rest mode? binding? (some digest.toLower)
+        go rest mode? binding? (some digest.toLower) withAggrC
       else
         .error s!"--binding-c expects a 64-character hex digest, got '{digest}'"
-    | "--binding-c" :: [], _, _, _ =>
+    | "--binding-c" :: [], _, _, _, _ =>
       .error "--binding-c requires a 64-character hex digest"
-    | "--binding-c" :: _ :: _, _, _, some _ =>
+    | "--binding-c" :: _ :: _, _, _, some _, _ =>
       .error "--binding-c specified more than once"
-    | other, _, _, _ => .error s!"unexpected arguments: {" ".intercalate other}"
+    | other, _, _, _, _ => .error s!"unexpected arguments: {" ".intercalate other}"
 
 def parseArgs (args : List String) : Except String Mode :=
   (parseOptions args).map (·.mode)
@@ -318,6 +330,55 @@ def withCompiledPin (base : String) (line : String) : String :=
       else
         h :: insertAfterIxvm t
   "\n".intercalate (insertAfterIxvm parts)
+
+/-- Parse and validate an optional fixed-IxVM-C aggregation pin line:
+`aggregation-c <64-lower-hex-package-blake3> <64-lower-hex-vk-blake3> <entry-nat>`. -/
+def parseCompiledAggrPinLine (line : String) : Except String CompiledIxvmKeyPin := do
+  let trimmed := line.trimAscii.toString
+  match trimmed.splitOn " " with
+  | ["aggregation-c", identity, key, entryStr] =>
+    unless isLowerHex64 identity && isLowerHex64 key do
+      throw s!"malformed `aggregation-c` pin line `{trimmed}` (expected 64-char lowercase hex digests)"
+    match entryStr.toNat? with
+    | some entry => return { identity, key, entry, rawLine := trimmed }
+    | none => throw s!"malformed `aggregation-c` pin line `{trimmed}` (invalid entry index `{entryStr}`)"
+  | _ =>
+    throw s!"malformed `aggregation-c` pin line `{trimmed}` (expected `aggregation-c <64-hex-id> <64-hex-vk> <entry-nat>`)"
+
+/-- Partition `text` into non-`aggregation-c` lines and an optional `aggregation-c` pin line,
+failing closed on duplicate or malformed `aggregation-c` lines. -/
+def splitOptionalCompiledAggrPin (text : String) :
+    Except String (String × Option CompiledIxvmKeyPin) := do
+  let mut kept : Array String := #[]
+  let mut found? : Option CompiledIxvmKeyPin := none
+  for raw in text.splitOn "\n" do
+    let trimmed := raw.trimAscii.toString
+    if trimmed.startsWith "aggregation-c " || trimmed == "aggregation-c" then
+      if found?.isSome then
+        throw "duplicate `aggregation-c` pin line in tools/formal-aiur.keys"
+      let pin ← parseCompiledAggrPinLine trimmed
+      found? := some pin
+    else
+      kept := kept.push raw
+  return ("\n".intercalate kept.toList, found?)
+
+/-- Insert an optional validated `aggregation-c` pin line directly after `aggregation ...`
+(or at the end if absent), preserving trailing newline. -/
+def withOptionalCompiledAggrPin (base : String) (pin? : Option CompiledIxvmKeyPin) : String :=
+  match pin? with
+  | none => base
+  | some pin =>
+    let line := pin.rawLine
+    let parts := base.splitOn "\n"
+    let rec insertAfterAggr : List String → List String
+      | [] => [line, ""]
+      | [last] => if last.isEmpty then [line, ""] else [last, line]
+      | h :: t =>
+        if h.trimAscii.toString.startsWith "aggregation " then
+          h :: line :: t
+        else
+          h :: insertAfterAggr t
+    "\n".intercalate (insertAfterAggr parts)
 
 /-- Re-insert an optional validated `ixvm-c-pin <64-hex>` line directly after `ixvm-c ...`
 (or after `ixvm ...` / at the end if absent), preserving trailing newline. -/
@@ -671,6 +732,26 @@ def selfTest : IO Unit := do
     "splitOptionalCompiledPinDigest rejects uppercase digest"
   ensure ((splitOptionalCompiledPinDigest (withPin ++ s!"ixvm-c-pin {hexC}\nixvm-c-pin {hexC}\n")).toOption.isNone)
     "splitOptionalCompiledPinDigest rejects duplicate ixvm-c-pin lines"
+  -- Optional `aggregation-c` pin line parsing, round-trip, and fail-closed controls.
+  let validAggrCLine := s!"aggregation-c {hexB} {hexC} 0"
+  let expectedAggrCPin : CompiledIxvmKeyPin := {
+    identity := hexB, key := hexC, entry := 0, rawLine := validAggrCLine
+  }
+  ensure ((parseCompiledAggrPinLine validAggrCLine).toOption == some expectedAggrCPin)
+    "parseCompiledAggrPinLine parses valid aggregation-c line"
+  ensure ((parseCompiledAggrPinLine s!"aggregation-c {hexB} {hexC}").toOption.isNone)
+    "parseCompiledAggrPinLine rejects missing entry"
+  ensure ((parseCompiledAggrPinLine s!"aggregation-c {hexUpper} {hexC} 0").toOption.isNone)
+    "parseCompiledAggrPinLine rejects uppercase digest"
+  let aggrSampleBase := s!"parameters log_blowup 2 num_queries 128\naggregation {hexA} {hexB} 0\n"
+  let withAggrC := withOptionalCompiledAggrPin aggrSampleBase (some expectedAggrCPin)
+  match splitOptionalCompiledAggrPin withAggrC with
+  | .ok (stripped, some extracted) =>
+    ensure (stripped == aggrSampleBase) "splitOptionalCompiledAggrPin restores base cleanly"
+    ensure (extracted == expectedAggrCPin) "splitOptionalCompiledAggrPin preserves aggregation-c pin"
+  | _ => throw <| IO.userError "splitOptionalCompiledAggrPin failed on valid input"
+  ensure ((splitOptionalCompiledAggrPin (withAggrC ++ validAggrCLine ++ "\n")).toOption.isNone)
+    "splitOptionalCompiledAggrPin rejects duplicate aggregation-c lines"
   -- `tools/ixvm-c.pin.json` schema and certified policy controls.
   let validPinJson :=
     "{\"format\":\"ixcc-aiur-pin/1\",\"entry\":\"IxVM::verify_claim\"," ++
@@ -819,10 +900,13 @@ def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String))
   let (s1, stripped1) := match splitOptionalCompiledPinDigest rawText with
     | .ok (stripped, some _) => (stripped, true)
     | _ => (rawText, false)
-  let (forKeyParity, stripped2) := match splitCompiledBindingLine s1 with
+  let (s2, stripped2) := match splitCompiledBindingLine s1 with
     | .ok (stripped, some _) => (stripped, true)
     | _ => (s1, false)
-  let needsCopy := stripped1 || stripped2
+  let (forKeyParity, stripped3) := match splitOptionalCompiledAggrPin s2 with
+    | .ok (stripped, some _) => (stripped, true)
+    | _ => (s2, false)
+  let needsCopy := stripped1 || stripped2 || stripped3
   let runOn (path : FilePath) : IO UInt32 := do
     let child ← IO.Process.spawn {
       cmd := "lake"
@@ -1074,9 +1158,11 @@ def run (opts : Options) : IO UInt32 := do
         IO.eprintln s!"[check-formal-keys] {e}"
         return 1
     else pure none
-  let formalKeysArgs : Array String := match updateIxvmCPath? with
+  let mut formalKeysArgs : Array String := match updateIxvmCPath? with
     | some path => #["exe", "formal-keys", "--ixvm-c", path.toString]
     | none => #["exe", "formal-keys"]
+  if mode == .update && opts.withAggrC then
+    formalKeysArgs := formalKeysArgs.push "--with-aggr-c"
   let child ← IO.Process.spawn {
     cmd := "lake"
     args := formalKeysArgs
@@ -1096,7 +1182,12 @@ def run (opts : Options) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"[check-formal-keys] derived pin file has invalid ixvm-c-pin line: {e}"
       return 1
-  let (actualNoCompiled, actualCompiled?) ← match splitOptionalCompiledPin actualNoPinDigest with
+  let (actualNoAggrC, actualAggrC?) ← match splitOptionalCompiledAggrPin actualNoPinDigest with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] derived pin file has invalid aggregation-c line: {e}"
+      return 1
+  let (actualNoCompiled, actualCompiled?) ← match splitOptionalCompiledPin actualNoAggrC with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"[check-formal-keys] derived pin file has invalid ixvm-c line: {e}"
@@ -1124,6 +1215,15 @@ def run (opts : Options) : IO UInt32 := do
         | .ok (_, pd?) => pure pd?
         | .error e =>
           IO.eprintln s!"INVALID COMPILED IXVM PIN DIGEST in {pinRelPath}: {e}"
+          return 1
+      else pure none
+    let existingAggrC? ←
+      if ← pinPath.pathExists then
+        let existing ← IO.FS.readFile pinPath
+        match splitOptionalCompiledAggrPin existing with
+        | .ok (_, ac?) => pure ac?
+        | .error e =>
+          IO.eprintln s!"INVALID COMPILED AGGR PIN in {pinRelPath}: {e}"
           return 1
       else pure none
     let existingCompiled? ←
@@ -1159,6 +1259,7 @@ def run (opts : Options) : IO UInt32 := do
         | .error e =>
           IO.eprintln s!"INVALID {compiledPinRelPath}: {e}"
           return 1
+    let aggrCPin? := actualAggrC?.orElse (fun _ => existingAggrC?)
     let freshPinDigest? ←
       if ← compiledPinPath.pathExists then
         match ← computeFileBlake3 repoRoot env compiledPinPath with
@@ -1196,7 +1297,9 @@ def run (opts : Options) : IO UInt32 := do
     let candidateText :=
       withCompiledBindingLine
         (withBindingLine
-          (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
+          (withOptionalCompiledAggrPin
+            (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
+            aggrCPin?)
           preservedBinding?)
         preservedCompiledBinding?
     -- Compare before writing: the keys Lean computes must be the candidate pins (checked on a
@@ -1229,7 +1332,12 @@ def run (opts : Options) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"INVALID COMPILED IXVM PIN DIGEST in {pinRelPath}: {e}"
       return 1
-  let (committedNoCompiled, compiledPin) ← match splitRequiredCompiledPin committedNoPinDigest with
+  let (committedNoAggrC, committedAggrC?) ← match splitOptionalCompiledAggrPin committedNoPinDigest with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"INVALID COMPILED AGGR PIN in {pinRelPath}: {e}"
+      return 1
+  let (committedNoCompiled, compiledPin) ← match splitRequiredCompiledPin committedNoAggrC with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"INVALID OR MISSING REQUIRED COMPILED IXVM PIN in {pinRelPath}: {e}"
@@ -1256,6 +1364,11 @@ def run (opts : Options) : IO UInt32 := do
     unless compiledPin == derivedCompiled do
       IO.eprintln s!"COMPILED IXVM PIN MISMATCH: {pinRelPath} pins `{compiledPin.rawLine}`, \
         derived `{derivedCompiled.rawLine}`"
+      return 1
+  if let some derivedAggrC := actualAggrC? then
+    unless committedAggrC? == some derivedAggrC do
+      IO.eprintln s!"COMPILED AGGR PIN MISMATCH: {pinRelPath} pins `{committedAggrC?.map (·.rawLine)}`, \
+        derived `{derivedAggrC.rawLine}`"
       return 1
   if let some derivedPinDigest := actualPinDigest? then
     unless committedPinDigest? == some derivedPinDigest do

@@ -25,6 +25,7 @@ pub(crate) enum Kernel {
   Ixvm,
   Verifier,
   Aggregation,
+  AggregationFixed,
 }
 
 impl Executor {
@@ -52,7 +53,13 @@ impl Executor {
   pub(crate) fn available() -> &'static [&'static str] {
     #[cfg(feature = "native")]
     {
-      &["interpreter", "native-ixvm", "native-verifier", "native-aggregation"]
+      &[
+        "interpreter",
+        "native-ixvm",
+        "native-verifier",
+        "native-aggregation",
+        "native-aggregation-fixed",
+      ]
     }
     #[cfg(not(feature = "native"))]
     {
@@ -81,6 +88,8 @@ impl Executor {
       Self::Native(Kernel::Verifier) => "native-verifier",
       #[cfg(feature = "native")]
       Self::Native(Kernel::Aggregation) => "native-aggregation",
+      #[cfg(feature = "native")]
+      Self::Native(Kernel::AggregationFixed) => "native-aggregation-fixed",
     }
   }
 
@@ -138,6 +147,7 @@ impl Kernel {
       (formal_generated::Ixvm::FINGERPRINT, Self::Ixvm),
       (formal_generated::Verifier::FINGERPRINT, Self::Verifier),
       (formal_generated::Aggregation::FINGERPRINT, Self::Aggregation),
+      (formal_generated::AggregationFixed::FINGERPRINT, Self::AggregationFixed),
     ]
     .into_iter()
     .find_map(|(k, kernel)| (k == fingerprint).then_some(kernel))
@@ -160,6 +170,12 @@ impl Kernel {
       Self::Aggregation => {
         formal_generated::execute_aggregation(hints, entry, args, reservation)
       },
+      Self::AggregationFixed => formal_generated::execute_aggregation_fixed(
+        hints,
+        entry,
+        args,
+        reservation,
+      ),
     }
   }
 
@@ -193,6 +209,15 @@ impl Kernel {
         plan,
         reservation,
       ),
+      Self::AggregationFixed => {
+        formal_generated::execute_demand_aggregation_fixed(
+          hints,
+          entry,
+          args,
+          plan,
+          reservation,
+        )
+      },
     }
   }
 }

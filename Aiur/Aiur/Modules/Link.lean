@@ -178,6 +178,26 @@ def prepare [DecidableEq F] (p : Program F) (entries : List String) : Except Str
         return {external,resolved : Selection p assembly.instances}
       return ⟨⟨assembly,source,checked⟩, selections⟩
 
+/-- `prepare` using an `O(N)` keyed table-row uniqueness check (`Generic.prepareWithKey key`).
+Produces the exact same `Prepared p` certificate as `prepare`. -/
+def prepareWithKey [DecidableEq F] (key : F → Nat) (p : Program F) (entries : List String) :
+    Except String (Prepared p) := do
+  checkTemplates p
+  let (world,_) ← collect p entries
+  checkWorld p world
+  entries.forM (checkEntryInputs p world)
+  let assembly ← assemble p world
+  match checked' : Generic.prepareWithKey key assembly.program with
+  | .error e => throw e
+  | .ok source =>
+      have checked : Generic.prepare assembly.program = .ok source := by
+        rw [← Generic.prepareWithKey_eq key assembly.program]; exact checked'
+      let selections ← entries.mapM fun external => do
+        let resolved ← resolveName p (.mk "" []) [] assembly.instances external
+        source.checkEntry resolved.name
+        return {external,resolved : Selection p assembly.instances}
+      return ⟨⟨assembly,source,checked⟩, selections⟩
+
 def Prepared.entries [DecidableEq F] (p : Prepared (program : Program F)) : List String :=
   p.selections.map (·.resolved.name)
 

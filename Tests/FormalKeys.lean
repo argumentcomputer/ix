@@ -35,6 +35,8 @@ private structure KeysArgs where
   exportDir? : Option String := none
   ixvmCPath? : Option String := none
   withIxvmC : Bool := false
+  aggrCPath? : Option String := none
+  withAggrC : Bool := false
 
 private def parseKeysArgs : List String → Except String KeysArgs := go {}
 where
@@ -43,7 +45,9 @@ where
     | "--export" :: dir :: rest => go { acc with exportDir? := some dir } rest
     | "--ixvm-c" :: path :: rest => go { acc with ixvmCPath? := some path } rest
     | "--with-ixvm-c" :: rest => go { acc with withIxvmC := true } rest
-    | other => .error s!"usage: formal-keys [--export <dir>] [--ixvm-c <artifact.ixa> | --with-ixvm-c] (unexpected: {" ".intercalate other})"
+    | "--aggr-c" :: path :: rest => go { acc with aggrCPath? := some path } rest
+    | "--with-aggr-c" :: rest => go { acc with withAggrC := true } rest
+    | other => .error s!"usage: formal-keys [--export <dir>] [--ixvm-c <artifact.ixa> | --with-ixvm-c] [--aggr-c <artifact.ixa> | --with-aggr-c] (unexpected: {" ".intercalate other})"
 
 open Ix.Cli Ix.Cli.FormalAiur in
 def main (args : List String) : IO UInt32 := do
@@ -57,13 +61,24 @@ def main (args : List String) : IO UInt32 := do
     let s ← Selected.load registry path
     checkExecutor target s
     return s
-  let ixvmCSelected? : Option Selected ← match opts.ixvmCPath?, opts.withIxvmC with
+  let ixvmCSelected? : Option Selected ← match opts.ixvmCPath?, opts.withIxvmC || opts.withAggrC with
     | some path, _ => do
       let s ← Selected.load registry path
       pure (some s)
     | none, true => do
       let (path, pin) ← resolveCompiledIxvmArtifact default
       let s := { ← Selected.load registry path with compiledPin? := some pin }
+      pure (some s)
+    | none, false => pure none
+  let aggrCSelected? : Option Selected ← match opts.aggrCPath?, opts.withAggrC with
+    | some path, _ => do
+      let s ← Selected.load registry path
+      pure (some s)
+    | none, true => do
+      let some cs := ixvmCSelected?
+        | throw (IO.userError "--with-aggr-c requires an ixvm-c artifact (--ixvm-c or --with-ixvm-c)")
+      let cKey ← (← cs.system).key
+      let s ← fixedIxvmAggregationArtifact default registry cKey
       pure (some s)
     | none, false => pure none
   if let some dir := opts.exportDir? then
@@ -78,6 +93,13 @@ def main (args : List String) : IO UInt32 := do
     if let some s := ixvmCSelected? then
       let system ← s.system
       let name := FormalKeys.compiledIxvmProgram
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.key.bin") (← system.key)
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.source.bin")
+        (← system.fixedSource)
+      IO.eprintln s!"{name}: wrote the key and the fixed source to {dir}"
+    if let some s := aggrCSelected? then
+      let system ← s.system
+      let name := FormalKeys.compiledAggrProgram
       IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.key.bin") (← system.key)
       IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.source.bin")
         (← system.fixedSource)
@@ -103,6 +125,17 @@ def main (args : List String) : IO UInt32 := do
           identity := toString (Address.blake3 rawBytes)
           key := FormalKeys.keyDigest (← cSystem.key)
           entry := cEntry
+        }
+    if target == .aggregation then
+      if let some ags := aggrCSelected? then
+        let aSystem ← ags.system
+        let aEntry ← entryIndex .aggregation aSystem
+        let rawBytes ← IO.FS.readBinFile ags.path
+        pins := pins.push {
+          program := FormalKeys.compiledAggrProgram
+          identity := toString (Address.blake3 rawBytes)
+          key := FormalKeys.keyDigest (← aSystem.key)
+          entry := aEntry
         }
   let some verifier := (targets.zip selected).find? (·.1 == .verifier)
     | throw (IO.userError "no verifier program selected")

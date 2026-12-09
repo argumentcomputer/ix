@@ -818,6 +818,29 @@ def exportPlanWide [Field F] [DecidableEq F] (modulus : Nat) (encode : F → Nat
   exportPreparedPlanWithEncoding .wide modulus encode program artifact
     (← Physical.prepare artifact) exported groups
 
+/-- Parallel trace export from an already-specialized, inlined, and typechecked program. -/
+def exportPlanParallelFromInlinedWithEncoding [Field F] [DecidableEq F] (encoding : FieldEncoding)
+    (modulus : Nat) (encode : F → Nat)
+    (program : Program F) (htc : typecheck program = .ok ())
+    (entries : List String) (exported : Execution.Export F)
+    (groups : List (String × List String) := []) (config : Config := {}) :
+    IO (Execution.Export F × ByteArray) := do
+  let replays ← program.functions.mapM fun func => IO.asTask <| IO.lazyPure fun _ =>
+    replayFunction program config func (entries.contains func.name)
+  let artifact ← IO.ofExcept (compileParallelChecked program htc entries config)
+  let physical ← IO.ofExcept (Physical.prepare artifact)
+  let replays ← replays.mapM fun replay => do IO.ofExcept (← IO.wait replay)
+  IO.ofExcept (exportPreparedPlanWithEncoding encoding modulus encode program artifact physical exported groups
+    (some replays))
+
+/-- Parallel trace export from an already-inlined program using the default narrow field encoding. -/
+def exportPlanParallelFromInlined [Field F] [DecidableEq F] (modulus : Nat) (encode : F → Nat)
+    (program : Program F) (htc : typecheck program = .ok ())
+    (entries : List String) (exported : Execution.Export F)
+    (groups : List (String × List String) := []) (config : Config := {}) :
+    IO (Execution.Export F × ByteArray) :=
+  exportPlanParallelFromInlinedWithEncoding .narrow modulus encode program htc entries exported groups config
+
 /-- `exportPlan` of the generic program `source` with entries `entries`, as
 `Generic.Specialized.compileOptimized` compiles it, using every core: the
 certified layouts come from `compileParallel` (proven equal to
@@ -828,16 +851,11 @@ def exportPlanParallelWithEncoding [Field F] [DecidableEq F] (encoding : FieldEn
     (source : Generic.Source F) (entries : List String) (exported : Execution.Export F)
     (groups : List (String × List String) := []) (config : Config := {}) :
     IO (Execution.Export F × ByteArray) := do
-  let specialized ← IO.ofExcept (Generic.specialize source entries)
-  let inlined ← IO.ofExcept (Inlining.prepare specialized.program specialized.inlineNames entries)
-  let program := inlined.program
-  let replays ← program.functions.mapM fun func => IO.asTask <| IO.lazyPure fun _ =>
-    replayFunction program config func (entries.contains func.name)
-  let artifact ← IO.ofExcept (compileParallel program entries config)
-  let physical ← IO.ofExcept (Physical.prepare artifact)
-  let replays ← replays.mapM fun replay => do IO.ofExcept (← IO.wait replay)
-  IO.ofExcept (exportPreparedPlanWithEncoding encoding modulus encode program artifact physical exported groups
-    (some replays))
+  let specialized ← IO.ofExcept (Generic.specializeWithKey encode source entries)
+  let inlined ← IO.ofExcept (Inlining.prepareChecked specialized.program specialized.valid.1
+    specialized.inlineNames entries)
+  exportPlanParallelFromInlinedWithEncoding encoding modulus encode inlined.program inlined.valid.1
+    entries exported groups config
 
 /-- Parallel export with the default version-two field encoding. -/
 def exportPlanParallel [Field F] [DecidableEq F] (modulus : Nat) (encode : F → Nat)

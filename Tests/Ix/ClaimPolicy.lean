@@ -1401,6 +1401,40 @@ def compiledAggrTests : IO Spec := do
     Ix.Cli.FormalAggregate.extractAggrEmbeddedAllowedWords synthPreamble == some allowedWords &&
     (Ix.Cli.FormalAggregate.extractAggrEmbeddedAllowedWords (synthPreamble.extract 0 10)).isNone
 
+  let aggrKeyDigest := Ix.Cli.FormalKeys.keyDigest aggrKey
+  let synthIxvmPin : Ix.Cli.FormalKeys.Pin :=
+    { program := Ix.Cli.FormalKeys.compiledIxvmProgram, identity := toString pkgDigest,
+      key := ixvmKeyDigest, entry := some 0 }
+  let synthAggrPin : Ix.Cli.FormalKeys.Pin :=
+    { program := Ix.Cli.FormalKeys.compiledAggrProgram, identity := zeroHex,
+      key := aggrKeyDigest, entry := some 0 }
+  let aggrCParseOk :=
+    (Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-c {zeroHex} {aggrKeyDigest} 0\n").isOk &&
+    !(Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-c {zeroHex} {aggrKeyDigest}\n").isOk
+  let aggrCCommittedOk ← match ← (Ix.Cli.FormalKeys.pinnedAllowedForCommittedCompiledFixedIxvmAggr
+      aggrKey 0 (some ixvmKeyHash) (some synthIxvmPin) (some (some synthAggrPin))).toBaseIO with
+    | .ok blob => pure (blob == expectedAllowed)
+    | .error _ => pure false
+  let aggrCVkOk ← match ← (Ix.Cli.FormalKeys.pinnedAllowedForCommittedCompiledFixedIxvmAggrVk
+      aggrKey 0 (some synthIxvmPin) (some synthAggrPin)).toBaseIO with
+    | .ok blob => pure (blob == expectedAllowed)
+    | .error _ => pure false
+  let aggrCWrongKeyFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedForCommittedCompiledFixedIxvmAggr
+      "wrong-aggr-vk".toUTF8 0 (some ixvmKeyHash) (some synthIxvmPin) (some (some synthAggrPin)))
+    "aggregation-c verifying key is not the pinned one"
+  let aggrCWrongEntryFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedForCommittedCompiledFixedIxvmAggrVk
+      aggrKey 1 (some synthIxvmPin) (some synthAggrPin))
+    "aggregation-c entry function index is not the pinned one"
+  let dynamicAggrConflictFail ← failsSaying
+    (Ix.Cli.FormalAiur.fixedIxvmVkEnabled (← parseVerify [
+      "--aggregate", "--fixed-ixvm-vk", "--dynamic-aggr", zeroHex]))
+    "--fixed-ixvm-vk cannot be combined with --dynamic-aggr"
+  let aggrCPinOk :=
+    aggrCParseOk && aggrCCommittedOk && aggrCVkOk &&
+    aggrCWrongKeyFail && aggrCWrongEntryFail && dynamicAggrConflictFail
+
   return do
     itBool "pinnedAllowedForCompiledFixedIxvmAggr accepts pinned pkg digest with matching baked key"
       fixedPkgOk
@@ -1446,6 +1480,8 @@ def compiledAggrTests : IO Spec := do
       devKeysFailClosedOk
     itBool "--ixvm-a mutual exclusion with --ixvm-compiled*, default IxVM-C legacy pairing refusal, and extractAggrEmbeddedAllowedWords work and fail closed"
       (ixvmAConflictOk && defaultLegacyRefused && extractAllowedOk)
+    itBool "aggregation-c pin parsing, committed fixed-IxVM-C key/entry enforcement, and --fixed-ixvm-vk/--dynamic-aggr mutual exclusion work and fail closed"
+      aggrCPinOk
 
 def suite : IO Spec := do
   let standing ← standingTests

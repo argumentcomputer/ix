@@ -1346,17 +1346,29 @@ def targetPaths (p : Cli.Parsed) (targets : Array FormalProver.Target) : IO (Arr
 def artifactPath (p : Cli.Parsed) : IO String := targetPath p .ixvm
 
 /-- Whether fixed-`kind = 0` `IxVM` verifying-key aggregation (`MultiStark.FixedIxvmKey`)
-is selected via `--fixed-ixvm-vk` or `IX_AGGR_FIXED_IXVM_VK=1`. -/
+is selected:
+- explicit `--fixed-ixvm-vk` and `--dynamic-aggr` cannot be combined (fail closed);
+- `--fixed-ixvm-vk` selects `true`, `--dynamic-aggr` selects `false`;
+- `IX_AGGR_FIXED_IXVM_VK` (`1`/`true`/`yes` vs `0`/`false`/`no`) overrides the default;
+- otherwise defaults to `true` when compiled `IxVM-C` is selected AND `tools/formal-aiur.keys`
+  commits an `aggregation-c` pin (`false` for `--ixvm-a` or when `aggregation-c` is unpinned). -/
 def fixedIxvmVkEnabled (p : Cli.Parsed) : IO Bool := do
+  if p.hasFlag "fixed-ixvm-vk" && p.hasFlag "dynamic-aggr" then
+    throw (IO.userError "--fixed-ixvm-vk cannot be combined with --dynamic-aggr")
   if p.hasFlag "fixed-ixvm-vk" then return true
+  if p.hasFlag "dynamic-aggr" then return false
   match ← IO.getEnv "IX_AGGR_FIXED_IXVM_VK" with
-  | none => return false
   | some raw =>
-    match raw.trimAscii.toString.toLower with
-    | "" | "0" | "false" | "no" => return false
+    let trimmed := raw.trimAscii.toString.toLower
+    if trimmed.isEmpty then
+      return compiledIxvmSelected p && (← FormalKeys.pinned? FormalKeys.compiledAggrProgram).isSome
+    match trimmed with
+    | "0" | "false" | "no" => return false
     | "1" | "true" | "yes" => return true
     | other =>
       throw (IO.userError s!"invalid IX_AGGR_FIXED_IXVM_VK={other}: expected 0 or 1")
+  | none =>
+    return compiledIxvmSelected p && (← FormalKeys.pinned? FormalKeys.compiledAggrProgram).isSome
 
 /-- If an explicit `--aggr-artifact` or `IX_AGGR_ARTIFACT` override is supplied in
 `--fixed-ixvm-vk` mode, admit it against `--aggr-artifact-digest` /
@@ -1381,11 +1393,14 @@ def fixedIxvmExternalArtifactPath? (p : Cli.Parsed) : IO (Option String) := do
   return some path
 
 /-- The fixed-`kind = 0` `IxVM` verifying-key aggregation package specialized to
-`ixvmKey`, admitted from `--aggr-artifact` (with mandatory digest pin) or
-compiled and cached under `.lake/aiur` via `MultiStark.FixedIxvmKey`. -/
-def fixedIxvmAggregationArtifactPath (p : Cli.Parsed) (ixvmKey : ByteArray) : IO String := do
-  if let some path ← fixedIxvmExternalArtifactPath? p then
-    return path
+`ixvmKey`, admitted from `--aggr-artifact` (with mandatory digest pin, when
+`allowExternalOverride = true`) or compiled and cached under `.lake/aiur` via
+`MultiStark.FixedIxvmKey`. -/
+def fixedIxvmAggregationArtifactPath (p : Cli.Parsed) (ixvmKey : ByteArray)
+    (allowExternalOverride : Bool := true) : IO String := do
+  if allowExternalOverride then
+    if let some path ← fixedIxvmExternalArtifactPath? p then
+      return path
   let expected ← AiurArtifact.expected ((p.flag? "aggr-artifact-digest").map (·.as! String))
     "IX_AGGR_ARTIFACT"
   let cache ← artifactCacheDir
@@ -1443,13 +1458,10 @@ def generatedName : FormalProver.Target → String
   | .verifier => "verifier"
   | .aggregation => "aggregation"
 
-/-- Report the executor `target`'s program runs on, and when this build links
-a native executor for it, check that it was generated from exactly the
-selected program: under `IX_FORMAL_NATIVE=1` a stale executor is an error,
-otherwise it is reported. A stale executor is never used: the program runs on
-the interpreter, which produces identical records and proofs. -/
-def checkExecutor (target : FormalProver.Target) (s : Selected) : IO Unit := do
-  let name := generatedName target
+/-- Report the executor a program runs on under `executorName` (`"ixvm"`, `"verifier"`,
+`"aggregation"`, or `"aggregation-fixed"`), checking that any linked native executor was
+generated from exactly the selected program. -/
+def checkExecutorByName (name : String) (s : Selected) : IO Unit := do
   if (← IO.getEnv "IX_PROVER_EXECUTOR") == some "interpreter" then
     IO.eprintln s!"[aiur] {name} executor interpreter (IX_PROVER_EXECUTOR)"
     return
@@ -1464,6 +1476,19 @@ def checkExecutor (target : FormalProver.Target) (s : Selected) : IO Unit := do
   if (← IO.getEnv "IX_FORMAL_NATIVE") == some "1" then
     throw (IO.userError s!"IX_FORMAL_NATIVE=1: {message}")
   IO.eprintln s!"[aiur] {message}"
+
+/-- Report the executor `target`'s program runs on, and when this build links
+a native executor for it, check that it was generated from exactly the
+selected program: under `IX_FORMAL_NATIVE=1` a stale executor is an error,
+otherwise it is reported. A stale executor is never used: the program runs on
+the interpreter, which produces identical records and proofs. -/
+def checkExecutor (target : FormalProver.Target) (s : Selected) : IO Unit :=
+  checkExecutorByName (generatedName target) s
+
+/-- Check that a loaded fixed-`kind = 0` (`MultiStark.FixedIxvmKey`) aggregation artifact
+matches the linked `native-aggregation-fixed` executor when native executors are linked. -/
+def checkFixedAggrExecutor (s : Selected) : IO Unit :=
+  checkExecutorByName "aggregation-fixed" s
 
 /-- Cross-check the BLAKE3 digest returned by Rust's `Selected.load` (`Program.identity`) against
 `pin.packageBlake3` (the digest checked by `admitCompiledIxvmArtifact`) to prevent TOCTOU file
@@ -1551,7 +1576,7 @@ def fixedIxvmAggregationArtifact (p : Cli.Parsed) (registry : FormalProver.Regis
     (ixvmKey : ByteArray) : IO Selected := do
   let path ← fixedIxvmAggregationArtifactPath p ixvmKey
   let selected ← Selected.load registry path
-  checkExecutor .aggregation selected
+  checkFixedAggrExecutor selected
   let some baked ← selected.program.fixedIxvmKey
     | throw (IO.userError s!"{path} does not carry FixedIxvmKey")
   let expected := (Address.blake3 ixvmKey).hash
@@ -1563,9 +1588,10 @@ def verifierArtifact (p : Cli.Parsed) (registry : FormalProver.Registry) : IO Se
   select p registry .verifier
 
 /-- Write the generated sources of the formal programs under `directory`:
-each program's native executor, and with `cuda` its trace writers
-(`FormalProver.Program.codegen`). Defaults to compiled `IxVM-C` for the `ixvm`
-executor unless `ixvmA = true` or `--ixvm-a` is set on `p`.
+each program's native executor (`ixvm`, `verifier`, `aggregation`, and `aggregation_fixed`
+for `MultiStark.FixedIxvmKey` specialized to the selected IxVM key), and with `cuda` its
+trace writers (`FormalProver.Program.codegen`). Defaults to compiled `IxVM-C` for `ixvm`
+(and `aggregation_fixed`) unless `ixvmA = true` or `--ixvm-a` is set on `p`.
 A file is rewritten only when its contents change, so Cargo recompiles only what
 changed; files that are no longer generated, CUDA output in a CPU build included,
 are removed. Prints each program's package, native fingerprint and linked executor. -/
@@ -1575,27 +1601,26 @@ def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool)
   checkDevKeysIxvmGuard p
   let forceIxvmA := ixvmA || ixvmASelected p
   let registry ← FormalProver.Registry.new
-  let items : Array (FormalProver.Target × String × Option CompiledIxvmPin) ← if ← fixedIxvmVkEnabled p then do
-      let baseTargets := #[FormalProver.Target.ixvm, .verifier]
-      let baseResolved ← targetPathsWithPin p baseTargets forceIxvmA
-      let (some (ixvmPath, ixvmPin?), some (verifierPath, _)) := (baseResolved[0]?, baseResolved[1]?)
-        | throw (IO.userError "missing selected programs")
-      let ixvmSelected := { ← Selected.load registry ixvmPath with compiledPin? := ixvmPin? }
-      checkCompiledProvingIdentity p ixvmSelected
-      let ixvmKey ← (← ixvmSelected.system).key
-      let aggrPath ← fixedIxvmAggregationArtifactPath p ixvmKey
-      pure #[(.ixvm, ixvmPath, ixvmPin?), (.verifier, verifierPath, none), (.aggregation, aggrPath, none)]
-    else do
-      let targets := #[FormalProver.Target.ixvm, .verifier, .aggregation]
-      let resolved ← targetPathsWithPin p targets forceIxvmA
-      pure (targets.zip resolved |>.map fun (t, path, pin?) => (t, path, pin?))
+  let targets := #[FormalProver.Target.ixvm, .verifier, .aggregation]
+  let resolved ← targetPathsWithPin p targets forceIxvmA
+  let (some (ixvmPath, ixvmPin?), some (verifierPath, _), some (dynAggrPath, _)) :=
+      (resolved[0]?, resolved[1]?, resolved[2]?)
+    | throw (IO.userError "missing selected programs")
+  let ixvmSelected := { ← Selected.load registry ixvmPath with compiledPin? := ixvmPin? }
+  checkCompiledProvingIdentity p ixvmSelected
+  let ixvmKey ← (← ixvmSelected.system).key
+  let fixedAggrPath ← fixedIxvmAggregationArtifactPath p ixvmKey
+    (allowExternalOverride := p.hasFlag "fixed-ixvm-vk")
+  let items : Array (String × String × Option CompiledIxvmPin × Bool) := #[
+    ("ixvm", ixvmPath, ixvmPin?, cuda),
+    ("verifier", verifierPath, none, cuda),
+    ("aggregation", dynAggrPath, none, cuda),
+    ("aggregation_fixed", fixedAggrPath, none, false)
+  ]
   let mut expected : Array System.FilePath := #[]
-  for (target, path, compiledPin?) in items do
-    let name := generatedName target
+  for (name, path, compiledPin?, genCuda) in items do
     let selected := { ← Selected.load registry path with compiledPin? }
-    if target == .ixvm then
-      checkCompiledProvingIdentity p selected
-    let files ← selected.program.codegen name cuda
+    let files ← selected.program.codegen name genCuda
     let (executor, fingerprint, _) ← selected.program.executor
     let bytes := files.foldl (fun n (_, contents) => n + contents.utf8ByteSize) 0
     IO.println s!"{name} artifact {path}"
@@ -1891,6 +1916,29 @@ def loadPinnedVk (p : Cli.Parsed) (target : FormalProver.Target) :
           ({pin.key}); omit --ixvm-a to verify compiled IxVM-C proofs")
   FormalKeys.check name vkBytes
   FormalKeys.checkEntry name pinnedEntry
+  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
+    throw (IO.userError s!"{name} verifying key failed pure-Lean v6 validation: {err}")
+  return (vkBytes, pinnedEntry, Aiur.functionChannel.n)
+
+/-- Pure-Lean production loader for the pinned `aggregation-c` (`MultiStark.FixedIxvmKey`)
+verifying key given by `--aggr-vk` (zero FFI, no `.ixa`). Requires `aggregation-c` to be
+pinned in `tools/formal-aiur.keys` and validates Protocol `v6` structure via
+`StarkKey.validateV6`. -/
+def loadPinnedFixedCompiledAggrVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat) := do
+  let name := FormalKeys.compiledAggrProgram
+  let pin ← FormalKeys.pinned name
+  let some pinnedEntry := pin.entry
+    | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {name}")
+  let some vkInput := (p.flag? (vkFlag .aggregation)).map (·.as! String)
+    | throw (IO.userError s!"the pure-Lean production verifier needs --{vkFlag .aggregation}")
+  let vkBytes ← readVkInput vkInput
+  let derived := FormalKeys.keyDigest vkBytes
+  if let some dynPin ← FormalKeys.pinned? "aggregation" then
+    if derived == dynPin.key && derived != pin.key then
+      throw (IO.userError s!"the supplied --aggr-vk hashes to the dynamic aggregation verifying \
+        key ({dynPin.key}), not the pinned fixed IxVM-C aggregation key ({pin.key}); pass \
+        --dynamic-aggr (or --ixvm-a) to verify proofs against dynamic aggregation")
+  FormalKeys.checkCompiledAggrPin pin vkBytes pinnedEntry
   if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
     throw (IO.userError s!"{name} verifying key failed pure-Lean v6 validation: {err}")
   return (vkBytes, pinnedEntry, Aiur.functionChannel.n)
@@ -2236,7 +2284,7 @@ def run (p : Cli.Parsed) (prove : Bool) : IO UInt32 := do
   -- Aggregation flags would otherwise be ignored here: `--binding-proof`
   -- only takes effect at an aggregate root, which this path never builds.
   for flag in #["direct-joins", "structural-above", "range", "no-cache", "aggr-artifact",
-      "fixed-ixvm-vk", "binding-proof"] do
+      "fixed-ixvm-vk", "dynamic-aggr", "binding-proof"] do
     if p.hasFlag flag then throw (IO.userError s!"--{flag} requires --aggregate or --lanes")
   checkDevKeysIxvmGuard p
   if p.hasFlag "texray" && (!prove || p.hasFlag "exec-only") then

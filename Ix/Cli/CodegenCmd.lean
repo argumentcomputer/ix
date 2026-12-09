@@ -78,7 +78,8 @@ def codegenCmd : Cli.Cmd := `[Cli|
     "dev-keys"; "With --out and an explicit custom compiled IxVM-C override (--ixvm-compiled, --aiur-artifact, or non-pinned IX_IXVM_COMPILED_ARTIFACT): allow an unpinned compiled IxVM artifact (bare --dev-keys cannot bypass the committed ixvm-c pin; unsupported with --ixvm-a; not production-secure)."
     "aggr-artifact" : String; "With --out, use this trusted aggregation artifact instead of compiling one."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
-    "fixed-ixvm-vk"; "With --out, generate the aggregation native executor from the fixed kind=0 IxVM verifying-key circuit (MultiStark.FixedIxvmKey) instead of dynamic kind=0 VK (or IX_AGGR_FIXED_IXVM_VK=1)."
+    "fixed-ixvm-vk"; "With --out, allow --aggr-artifact / IX_AGGR_ARTIFACT to override the fixed kind=0 IxVM verifying-key aggregation circuit (`aggregation_fixed`, MultiStark.FixedIxvmKey)."
+    "dynamic-aggr"; "Accepted for CLI symmetry (`--out` always emits both `aggregation` and `aggregation_fixed` native executors)."
     "verifier-artifact" : String; "With --out, use this trusted recursive verifier artifact instead of compiling one."
     "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
 ]

@@ -108,9 +108,14 @@ unsafe def main (args : List String) : IO Unit := do
       IO.eprintln s!"Wrote {path}"
       return
     let source ← IO.ofExcept (MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKey vkBytes)
-    let prepared ← IO.ofExcept (Modules.prepare source [MultiStark.aggregateEntry])
+    let prepared ← IO.ofExcept (Modules.prepareWithKey ZMod.val source [MultiStark.aggregateEntry])
     IO.eprintln "Compiling fixed-IxVM-VK aggregator bytecode..."
-    let exported ← IO.ofExcept prepared.exportExecution
+    let specialized ← IO.ofExcept
+      (Generic.specializeWithKey ZMod.val prepared.environment.source prepared.entries)
+    let inlined ← IO.ofExcept
+      (Inlining.prepareChecked specialized.program specialized.valid.1
+        specialized.inlineNames prepared.entries)
+    let exported ← IO.ofExcept (prepared.exportExecutionFromInlined inlined.program inlined.valid.1)
     IO.eprintln s!"Exported {exported.bytecode.functions.length} functions."
     if mode == "check" then return
     let compiled ← IO.ofExcept (prepared.compileOptimized {})

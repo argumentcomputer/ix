@@ -23,7 +23,7 @@ fn main() {
   }
   let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
     .join("../../.lake/build/formal-generated");
-  for name in ["ixvm", "verifier", "aggregation"] {
+  for name in ["ixvm", "verifier", "aggregation", "aggregation_fixed"] {
     let path = directory.join("native").join(format!("{name}.rs"));
     println!("cargo:rerun-if-changed={}", path.display());
     assert!(

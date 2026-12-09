@@ -536,8 +536,9 @@ private def NodupCacheValid [DecidableEq α] (program : Program α) (nodupOk : S
   ∀ tname, nodupOk.contains tname = true →
     ∀ t, program.findTable? tname = some t → tableRowsNodup t.rows = true
 
-private def checkMapCached [DecidableEq α] (program : Program α)
-    (nodupOk : Std.HashSet String) (map : MapDecl) : Except CheckError (Std.HashSet String) := do
+private def checkMapCachedWith [DecidableEq α] (nodup : List (Constant α) → Bool)
+    (program : Program α) (nodupOk : Std.HashSet String) (map : MapDecl) :
+    Except CheckError (Std.HashSet String) := do
   for (_, type) in map.params do
     (type.checkNames program.enums).mapError CheckError.invalidDeclarations
   (map.result.checkNames program.enums).mapError CheckError.invalidDeclarations
@@ -553,7 +554,7 @@ private def checkMapCached [DecidableEq α] (program : Program α)
     throw (.tableLength map.name inputs.rows.length outputs.rows.length)
   if nodupOk.contains map.input then
     return nodupOk
-  else if !tableRowsNodup inputs.rows then
+  else if !nodup inputs.rows then
     throw (.duplicateInput map.name map.input)
   else
     return nodupOk.insert map.input
@@ -571,10 +572,13 @@ private theorem ResultRel.bind {ε α γ : Type} {P : γ → Prop}
   | error e => rfl
   | ok a => exact h a
 
-private theorem checkMapCached_spec [DecidableEq α] (program : Program α)
-    (nodupOk : Std.HashSet String) (hinv : NodupCacheValid program nodupOk) (map : MapDecl) :
-    ResultRel (NodupCacheValid program) (checkMapCached program nodupOk map) (checkMap program map) := by
-  unfold checkMapCached checkMap
+private theorem checkMapCachedWith_spec [DecidableEq α] (nodup : List (Constant α) → Bool)
+    (hnodup : ∀ rows, nodup rows = tableRowsNodup rows)
+    (program : Program α) (nodupOk : Std.HashSet String) (hinv : NodupCacheValid program nodupOk)
+    (map : MapDecl) :
+    ResultRel (NodupCacheValid program)
+      (checkMapCachedWith nodup program nodupOk map) (checkMap program map) := by
+  unfold checkMapCachedWith checkMap
   apply ResultRel.bind; intro _
   apply ResultRel.bind; intro _
   apply ResultRel.bind; intro _
@@ -602,6 +606,7 @@ private theorem checkMapCached_spec [DecidableEq α] (program : Program α)
                     rw [hn]
                     simp [ResultRel, hinv, pure, Except.pure]
                 | false =>
+                    rw [hnodup inputs.rows]
                     cases hn : tableRowsNodup inputs.rows with
                     | false => simp [ResultRel, hn, throw, throwThe, MonadExceptOf.throw]
                     | true =>
@@ -613,24 +618,26 @@ private theorem checkMapCached_spec [DecidableEq α] (program : Program α)
                         · rw [hin] at ht; cases ht; exact hn
                         · exact hinv tname hprev t ht
 
-private def checkMapsCached [DecidableEq α] (program : Program α)
-    (nodupOk : Std.HashSet String) : List MapDecl → Except CheckError Unit
+private def checkMapsCachedWith [DecidableEq α] (nodup : List (Constant α) → Bool)
+    (program : Program α) (nodupOk : Std.HashSet String) : List MapDecl → Except CheckError Unit
   | [] => .ok ()
   | map :: rest => do
-      let nodupOk' ← checkMapCached program nodupOk map
-      checkMapsCached program nodupOk' rest
+      let nodupOk' ← checkMapCachedWith nodup program nodupOk map
+      checkMapsCachedWith nodup program nodupOk' rest
 
-private theorem checkMapsCached_eq [DecidableEq α] (program : Program α)
-    (nodupOk : Std.HashSet String) (hinv : NodupCacheValid program nodupOk)
+private theorem checkMapsCachedWith_eq [DecidableEq α] (nodup : List (Constant α) → Bool)
+    (hnodup : ∀ rows, nodup rows = tableRowsNodup rows)
+    (program : Program α) (nodupOk : Std.HashSet String) (hinv : NodupCacheValid program nodupOk)
     (maps : List MapDecl) :
-    checkMapsCached program nodupOk maps = (do for map in maps do checkMap program map : Except CheckError Unit) := by
+    checkMapsCachedWith nodup program nodupOk maps =
+      (do for map in maps do checkMap program map : Except CheckError Unit) := by
   induction maps generalizing nodupOk with
   | nil => rfl
   | cons map rest ih =>
-      simp only [checkMapsCached, List.forIn_cons]
-      have hspec := checkMapCached_spec program nodupOk hinv map
+      simp only [checkMapsCachedWith, List.forIn_cons]
+      have hspec := checkMapCachedWith_spec nodup hnodup program nodupOk hinv map
       unfold ResultRel at hspec
-      cases hrun : checkMapCached program nodupOk map with
+      cases hrun : checkMapCachedWith nodup program nodupOk map with
       | error e =>
           rw [hrun] at hspec
           simp [hspec, bind, Except.bind]
@@ -639,11 +646,12 @@ private theorem checkMapsCached_eq [DecidableEq α] (program : Program α)
           simp only [hspec.1, bind, Except.bind, pure, Except.pure]
           exact ih nodupOk' hspec.2
 
-private def checkTablesFast [DecidableEq α] (program : Program α) : Except CheckError Unit := do
+private def checkTablesWith [DecidableEq α] (nodup : List (Constant α) → Bool)
+    (program : Program α) : Except CheckError Unit := do
   if let some name := findDuplicate (program.tables.map (·.name)) [] then
     throw (.duplicateTable name)
   parFor (checkTable program) program.tables
-  checkMapsCached program {} program.maps
+  checkMapsCachedWith nodup program {} program.maps
 
 private theorem except_bind_pure_bind {ε β : Type} (x : Except ε Unit) (g : Unit → Except ε β) :
     ((x >>= fun _ => (pure () : Except ε Unit)) >>= g) = (x >>= g) := by
@@ -651,10 +659,11 @@ private theorem except_bind_pure_bind {ε β : Type} (x : Except ε Unit) (g : U
   | error _ => rfl
   | ok u => cases u; rfl
 
-private theorem checkTablesFast_eq [DecidableEq α] (program : Program α) :
-    checkTablesFast program = checkTables program := by
-  unfold checkTablesFast checkTables
-  rw [parFor_eq, checkMapsCached_eq program {} (fun _ h => by simp at h) program.maps]
+private theorem checkTablesWith_eq [DecidableEq α] (nodup : List (Constant α) → Bool)
+    (hnodup : ∀ rows, nodup rows = tableRowsNodup rows) (program : Program α) :
+    checkTablesWith nodup program = checkTables program := by
+  unfold checkTablesWith checkTables
+  rw [parFor_eq, checkMapsCachedWith_eq nodup hnodup program {} (fun _ h => by simp at h) program.maps]
   dsimp only
   cases findDuplicate (program.tables.map (·.name)) [] with
   | some _ => rfl
@@ -662,9 +671,25 @@ private theorem checkTablesFast_eq [DecidableEq α] (program : Program α) :
       dsimp only
       exact except_bind_pure_bind (ε := CheckError) _ _
 
+private def checkTablesFast [DecidableEq α] (program : Program α) : Except CheckError Unit :=
+  checkTablesWith tableRowsNodup program
+
+private theorem checkTablesFast_eq [DecidableEq α] (program : Program α) :
+    checkTablesFast program = checkTables program :=
+  checkTablesWith_eq tableRowsNodup (fun _ => rfl) program
+
 @[csimp] theorem checkTables_eq_fast : @checkTables = @checkTablesFast := by
   funext α inst program
   exact (checkTablesFast_eq program).symm
+
+/-- `checkTables` using an `O(N)` keyed table-row uniqueness check (`tableRowsNodupByKey key`). -/
+def checkTablesWithKey [DecidableEq α] (key : α → Nat) (program : Program α) :
+    Except CheckError Unit :=
+  checkTablesWith (tableRowsNodupByKey key) program
+
+theorem checkTablesWithKey_eq [DecidableEq α] (key : α → Nat) (program : Program α) :
+    checkTablesWithKey key program = checkTables program :=
+  checkTablesWith_eq (tableRowsNodupByKey key) (fun rows => by simp) program
 
 def checkFunctionFast (program : Program α) (sigMap : Std.HashMap String Signature)
     (fn : Function α) : Except CheckError Unit := do
@@ -693,6 +718,28 @@ private def typecheckFast [DecidableEq α] (program : Program α) : Except Check
   funext α inst program
   unfold typecheck typecheckFast
   rw [checkTablesFast_eq]
+  have hfn : parFor (checkFunctionFast program (signatureMap program)) program.functions =
+      (do for fn in program.functions do checkFunction program fn : Except CheckError Unit) := by
+    rw [parFor_eq]
+    have hfun : checkFunctionFast program (signatureMap program) = checkFunction program :=
+      funext fun fn => checkFunctionFast_eq (signatureMap_getElem?_eq program) fn
+    rw [hfun]
+  rw [hfn]
+
+/-- `typecheck` using an `O(N)` keyed table-row uniqueness check (`tableRowsNodupByKey key`). -/
+def typecheckWithKey [DecidableEq α] (key : α → Nat) (program : Program α) :
+    Except CheckError Unit := do
+  (checkDeclarations program.enums).mapError CheckError.invalidDeclarations
+  if let some name := findDuplicate (program.functions.map (·.name) ++ program.maps.map (·.name)) [] then
+    throw (.duplicateFunction name)
+  checkTablesWithKey key program
+  let sigMap := signatureMap program
+  parFor (checkFunctionFast program sigMap) program.functions
+
+theorem typecheckWithKey_eq [DecidableEq α] (key : α → Nat) (program : Program α) :
+    typecheckWithKey key program = typecheck program := by
+  unfold typecheckWithKey typecheck
+  rw [checkTablesWithKey_eq]
   have hfn : parFor (checkFunctionFast program (signatureMap program)) program.functions =
       (do for fn in program.functions do checkFunction program fn : Except CheckError Unit) := by
     rw [parFor_eq]

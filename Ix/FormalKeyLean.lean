@@ -151,7 +151,7 @@ def ixvmPlan : Except String (ExportPlan Fp) := do
 `MultiStark.compilePackage aggregate` exports it. -/
 def multiStarkPlan (aggregate : Bool) : Except String (ExportPlan Fp) := do
   let (source, entry, _) := MultiStark.selected aggregate
-  let prepared ← Modules.prepare source [entry]
+  let prepared ← Modules.prepareWithKey ZMod.val source [entry]
   let exported ← prepared.exportExecution
   exportPlanOfSource MultiStark.modulus prepared.environment.source prepared.entries exported
     MultiStark.functionGroups

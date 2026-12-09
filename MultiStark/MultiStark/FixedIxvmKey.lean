@@ -1018,7 +1018,13 @@ def fixedIxvmFunctionGroups : List (String × List String) :=
       "FixedIxvmKey::system_rom_widths_fixed",
       "FixedIxvmKey::lookups_ok_fixed",
       "FixedIxvmKey::assert_batch_bounds_fixed",
+      "FixedIxvmKey::shard_budget_rows_fixed",
+      "FixedIxvmKey::batch_budget_rows_fixed",
+      "FixedIxvmKey::assert_row_budget_fixed",
       "FixedIxvmKey::assert_closure_widths_ok_fixed",
+      "FixedIxvmKey::split_shard_pins_fixed",
+      "FixedIxvmKey::assert_shard_pins_shape_fixed",
+      "FixedIxvmKey::assert_batch_pins_shape_fixed",
       "FixedIxvmKey::batch_challenges_fixed",
       "FixedIxvmKey::verify_shard_fixed",
       "FixedIxvmKey::verify_shards_fixed",
@@ -1032,11 +1038,16 @@ def compileAggregateWithIxvmKeyPackage (vkBytes : ByteArray)
     (groups : List (String × List String) := fixedIxvmFunctionGroups)
     (trace : Bool := true) : IO ByteArray := do
   let program ← IO.ofExcept (aggregateProgramWithIxvmKey vkBytes)
-  let prepared ← IO.ofExcept (Modules.prepare program [MultiStark.aggregateEntry])
-  let exported ← IO.ofExcept prepared.exportExecution
+  let prepared ← IO.ofExcept (Modules.prepareWithKey ZMod.val program [MultiStark.aggregateEntry])
+  let specialized ← IO.ofExcept
+    (Generic.specializeWithKey ZMod.val prepared.environment.source prepared.entries)
+  let inlined ← IO.ofExcept
+    (Inlining.prepareChecked specialized.program specialized.valid.1
+      specialized.inlineNames prepared.entries)
+  let exported ← IO.ofExcept (prepared.exportExecutionFromInlined inlined.program inlined.valid.1)
   let (exported, circuits) ← if trace then do
-      let (exported, circuits) ← Trace.exportPlanParallel MultiStark.modulus ZMod.val
-        prepared.environment.source prepared.entries exported groups
+      let (exported, circuits) ← Trace.exportPlanParallelFromInlined MultiStark.modulus ZMod.val
+        inlined.program inlined.valid.1 prepared.entries exported groups
       pure (exported, some circuits)
     else pure (exported, none)
   IO.ofExcept (Artifact.package exported MultiStark.modulus ZMod.val circuits)

@@ -24,11 +24,11 @@ theorem _root_.List.parMapM_eq {α β ε : Type} (xs : List α) (f : α → Exce
 
 variable {F : Type} [Field F] [DecidableEq F]
 
-/-- `Optimized.compile` with the per-function layouts evaluated in parallel. -/
-def compileParallel (program : Program F) (entries : List String)
-    (config : Config := {}) : Except String (Artifact F) := do
+/-- `compileParallel` reusing an already-proved `typecheck program = .ok ()`,
+avoiding redundant re-validation of large static tables. -/
+def compileParallelChecked (program : Program F) (_htc : typecheck program = .ok ())
+    (entries : List String) (config : Config := {}) : Except String (Artifact F) := do
   if config.maxDegree < 3 then throw "the optimized compiler requires a degree cap of at least three"
-  let _ ← (typecheck program).mapError reprStr
   for entry in entries do
     if (program.findFunction? entry).isNone then throw s!"unknown entrypoint {entry}"
     let _ ← (checkEntry program entry).mapError reprStr
@@ -53,9 +53,33 @@ def compileParallel (program : Program F) (entries : List String)
     }
   else throw "optimized degree bound failed"
 
+/-- `Optimized.compile` with the per-function layouts evaluated in parallel. -/
+def compileParallel (program : Program F) (entries : List String)
+    (config : Config := {}) : Except String (Artifact F) := do
+  if config.maxDegree < 3 then throw "the optimized compiler requires a degree cap of at least three"
+  match htc : typecheck program with
+  | .error e => throw (reprStr e)
+  | .ok () => compileParallelChecked program htc entries config
+
+theorem compileParallelChecked_eq (program : Program F) (htc : typecheck program = .ok ())
+    (entries : List String) (config : Config) :
+    compileParallelChecked program htc entries config = compile program entries config := by
+  unfold compileParallelChecked compile
+  by_cases hdeg : config.maxDegree < 3
+  · simp [hdeg, bind, Except.bind]
+  · simp only [hdeg, ↓reduceIte, htc, Except.mapError, bind, Except.bind, pure, Except.pure,
+      List.parMapM_eq, Optimized.parMapM_eq_mapM]
+
 theorem compileParallel_eq (program : Program F) (entries : List String) (config : Config) :
     compileParallel program entries config = compile program entries config := by
   unfold compileParallel compile
-  simp only [List.parMapM_eq, Optimized.parMapM_eq_mapM]
+  by_cases hdeg : config.maxDegree < 3
+  · simp [hdeg, bind, Except.bind]
+  · simp only [hdeg, ↓reduceIte, bind, Except.bind, pure, Except.pure]
+    split
+    · next e herr => simp [herr, Except.mapError, throw, throwThe, MonadExceptOf.throw]
+    · next htc =>
+        simpa [compile, hdeg, htc, Except.mapError, bind, Except.bind, pure, Except.pure] using
+          compileParallelChecked_eq program htc entries config
 
 end Aiur.Trace

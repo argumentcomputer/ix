@@ -27,9 +27,13 @@ generated!(ixvm, "/native/ixvm.rs");
 generated!(verifier, "/native/verifier.rs");
 #[cfg(feature = "executors")]
 generated!(aggregation, "/native/aggregation.rs");
+#[cfg(feature = "executors")]
+generated!(aggregation_fixed, "/native/aggregation_fixed.rs");
 
 #[cfg(feature = "executors")]
 pub use aggregation::Aggregation;
+#[cfg(feature = "executors")]
+pub use aggregation_fixed::AggregationFixed;
 #[cfg(feature = "executors")]
 pub use ixvm::Ixvm;
 #[cfg(feature = "executors")]
@@ -101,6 +105,17 @@ pub fn execute_aggregation(
 
 #[cfg(feature = "executors")]
 #[inline(never)]
+pub fn execute_aggregation_fixed(
+  hints: &aiur::hints::PreparedHints<'_, Field>,
+  entry: &str,
+  args: Vec<Element>,
+  reservation: &record_pool::RecordReservation,
+) -> Option<Result<aiur::Execution<Field>, aiur::ExecutionError>> {
+  run_execute::<AggregationFixed>(hints, entry, args, reservation)
+}
+
+#[cfg(feature = "executors")]
+#[inline(never)]
 pub fn execute_demand_ixvm(
   hints: &aiur::hints::PreparedHints<'_, Field>,
   entry: &str,
@@ -133,6 +148,18 @@ pub fn execute_demand_aggregation(
   reservation: &record_pool::RecordReservation,
 ) -> Option<Result<aiur::DemandExecution<Field>, aiur::ExecutionError>> {
   run_execute_demand::<Aggregation>(hints, entry, args, plan, reservation)
+}
+
+#[cfg(feature = "executors")]
+#[inline(never)]
+pub fn execute_demand_aggregation_fixed(
+  hints: &aiur::hints::PreparedHints<'_, Field>,
+  entry: &str,
+  args: Vec<Element>,
+  plan: &aiur::DemandPlan,
+  reservation: &record_pool::RecordReservation,
+) -> Option<Result<aiur::DemandExecution<Field>, aiur::ExecutionError>> {
+  run_execute_demand::<AggregationFixed>(hints, entry, args, plan, reservation)
 }
 
 /// The compiled IxVM trace writers, registered with

@@ -541,27 +541,46 @@ impl L3VerifierPins {
     // Filecoin) even when `--dev-srs` is passed (D2b-2), and relaxed only for
     // explicit `SetupClass::Development` bundles under `--dev-srs`.
     if !allow_development || self.setup != SetupClass::Development {
-      let expected_root_vk = parse_hex_32(
+      let expected_c_vk = parse_hex_32(
         crate::statement::RELEASE_ROOT_VK_BLAKE3,
         "compiled-in RELEASE_ROOT_VK_BLAKE3",
       )?;
-      if self.root_vk_blake3 != expected_root_vk {
-        return Err(format!(
-          "L3 root_vk_blake3 {} differs from this release's compiled-in aggregation key {} (ceremony bundles must bind the release root key even with --dev-srs)",
-          encode_hex(&self.root_vk_blake3),
-          crate::statement::RELEASE_ROOT_VK_BLAKE3,
-        ));
-      }
+      let expected_a_vk = parse_hex_32(
+        crate::statement::IXVM_A_ROOT_VK_BLAKE3,
+        "compiled-in IXVM_A_ROOT_VK_BLAKE3",
+      )?;
       match self.matched_release_backend() {
-        Some(backend) => {
+        Some("IxVM-C") => {
+          if self.root_vk_blake3 != expected_c_vk {
+            return Err(format!(
+              "L3 root_vk_blake3 {} differs from this release's compiled-in IxVM-C aggregation key {} (ceremony bundles must bind the release root key even with --dev-srs)",
+              encode_hex(&self.root_vk_blake3),
+              crate::statement::RELEASE_ROOT_VK_BLAKE3,
+            ));
+          }
           tracing::info!(
-            backend,
+            backend = "IxVM-C",
             curve = self.curve.as_str(),
             setup = self.setup.label(),
             "L3 root_statement_prefix matched release backend"
           );
         },
-        None => {
+        Some("IxVM-A") => {
+          if self.root_vk_blake3 != expected_a_vk {
+            return Err(format!(
+              "L3 root_vk_blake3 {} differs from this release's compiled-in IxVM-A aggregation key {} (ceremony bundles must bind the release root key even with --dev-srs)",
+              encode_hex(&self.root_vk_blake3),
+              crate::statement::IXVM_A_ROOT_VK_BLAKE3,
+            ));
+          }
+          tracing::info!(
+            backend = "IxVM-A",
+            curve = self.curve.as_str(),
+            setup = self.setup.label(),
+            "L3 root_statement_prefix matched release backend"
+          );
+        },
+        _ => {
           return Err(
             "L3 root_statement_prefix differs from this release's compiled-in aggregation prefixes (ceremony bundles must bind a release statement prefix even with --dev-srs)"
               .into(),
@@ -1189,6 +1208,11 @@ mod tests {
 
     // Ceremony bundles also accept the Aiur-authored IxVM-A release prefix.
     let mut ixvm_a_pins = pins.clone();
+    ixvm_a_pins.root_vk_blake3 = parse_hex_32(
+      crate::statement::IXVM_A_ROOT_VK_BLAKE3,
+      "compiled-in IXVM_A_ROOT_VK_BLAKE3",
+    )
+    .unwrap();
     ixvm_a_pins.root_statement_prefix =
       crate::statement::IXVM_A_STATEMENT_PREFIX;
     ixvm_a_pins.validate(false).unwrap();

@@ -251,13 +251,13 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
     let hasExplicitIxvm ← FormalAiur.hasExplicitCustomIxvm p
     let hasCustomCompiledFlags := FormalAiur.hasCompiledIxvmModifierFlags p || hasExplicitIxvm
     if FormalAiur.productionSelected p .aggregation then
-      if fixed then
-        throw (IO.userError "--aggr-vk cannot be combined with --fixed-ixvm-vk: fixed-IxVM-VK \
-          aggregation keys are not pinned in tools/formal-aiur.keys")
       if p.hasFlag "ixvm-compiled" then
         throw (IO.userError "--aggr-vk loads no .ixa and cannot be combined with --ixvm-compiled \
           (pass --ixvm-vk <VK> with --ixvm-compiled-pin and/or --ixvm-compiled-vk-digest instead)")
       if FormalAiur.productionSelected p .ixvm then
+        if p.hasFlag "fixed-ixvm-vk" then
+          throw (IO.userError "--aggr-vk cannot be combined with --fixed-ixvm-vk: custom \
+            fixed-IxVM-VK aggregation keys are not pinned in tools/formal-aiur.keys")
         let (ixvmKey, ixvmIndex, ixvmChannel, certified, pin?) ← FormalAiur.loadCompiledIxvmVkWithPin p
         unless ixvmChannel == Aiur.functionChannel.n do
           throw (IO.userError s!"unexpected formal call namespace: expected \
@@ -285,14 +285,27 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
             compiled IxVM pin flags (or --ixvm-a for Aiur-authored IxVM-A)")
       let embPin? ← FormalAiur.loadEmbeddedCompiledIxvmPin cp allowUncertified
       let aggrUncertified ← checkAggregatorRowCapHfuelOpt embPin? allowUncertified allowDevKeys
+      let certifiedPin := match embPin? with
+        | some ep => ep.certifiedOk && ep.pinAuthenticated
+        | none => false
+      if fixed then
+        if (← FormalKeys.pinned? FormalKeys.compiledAggrProgram).isNone then
+          throw (IO.userError "--aggr-vk cannot be combined with --fixed-ixvm-vk: \
+            tools/formal-aiur.keys has no committed `aggregation-c` pin")
+        let (aggrKey, aggrIndex, aggrChannel) ← FormalAiur.loadPinnedFixedCompiledAggrVk p
+        unless aggrChannel == Aiur.functionChannel.n do
+          throw (IO.userError s!"unexpected formal call namespace: expected \
+            {Aiur.functionChannel.n}, got {aggrChannel}")
+        let allowed ← FormalKeys.pinnedAllowedForCommittedCompiledFixedIxvmAggrVk aggrKey aggrIndex
+        return { aggr := { key := aggrKey, index := aggrIndex }, allowed, aggrSystem? := none,
+                 compiledIxvm := true,
+                 uncertified := !certifiedPin || allowUncertified || allowDevKeys || aggrUncertified,
+                 fixedIxvmVk := true }
       let (aggrKey, aggrIndex, aggrChannel) ← FormalAiur.loadPinnedVk p .aggregation
       unless aggrChannel == Aiur.functionChannel.n do
         throw (IO.userError s!"unexpected formal call namespace: expected \
           {Aiur.functionChannel.n}, got {aggrChannel}")
       let allowed ← FormalKeys.pinnedAllowedForCommittedCompiledIxvmAggr aggrKey aggrIndex
-      let certifiedPin := match embPin? with
-        | some ep => ep.certifiedOk && ep.pinAuthenticated
-        | none => false
       return { aggr := { key := aggrKey, index := aggrIndex }, allowed, aggrSystem? := none,
                compiledIxvm := true,
                uncertified := !certifiedPin || allowUncertified || allowDevKeys || aggrUncertified }
@@ -309,7 +322,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         let aggrSelected ← match ← FormalAiur.fixedIxvmExternalArtifactPath? p with
           | some aggrPath => do
             let s ← Selected.load registry aggrPath
-            checkExecutor .aggregation s
+            checkFixedAggrExecutor s
             pure s
           | none => FormalAiur.fixedIxvmAggregationArtifact p registry ixvmKey
         let aggrSystem ← aggrSelected.system
@@ -346,7 +359,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
             if let some aggrPath ← FormalAiur.fixedIxvmExternalArtifactPath? p then
               let registry ← FormalProver.Registry.new
               let aggrSelected ← Selected.load registry aggrPath
-              checkExecutor .aggregation aggrSelected
+              checkFixedAggrExecutor aggrSelected
               let aggrSystem ← aggrSelected.system
               let aggr ← identity aggrSystem true
               let baked ← aggrSelected.program.fixedIxvmKey
@@ -367,7 +380,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
       let aggrSelected ← match ← FormalAiur.fixedIxvmExternalArtifactPath? p with
         | some aggrPath => do
           let s ← Selected.load registry aggrPath
-          checkExecutor .aggregation s
+          checkFixedAggrExecutor s
           pure s
         | none => FormalAiur.fixedIxvmAggregationArtifact p registry c.identity.key
       let aggrSystem ← aggrSelected.system
@@ -402,7 +415,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
   if fixed then
     if let some aggrPath ← FormalAiur.fixedIxvmExternalArtifactPath? p then
       let aggrSelected ← Selected.load registry aggrPath
-      checkExecutor .aggregation aggrSelected
+      checkFixedAggrExecutor aggrSelected
       let aggrSystem ← aggrSelected.system
       let aggr ← identity aggrSystem true
       let baked ← aggrSelected.program.fixedIxvmKey
@@ -597,14 +610,34 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
             identity blob (pinned `ixvm` key), not the default compiled IxVM (IxVM-C) \
             identity blob; pass --ixvm-a to verify proofs against the isolated \
             Aiur-authored IxVM-A backend")
+    if ctx.fixedIxvmVk then
+      if let some dynAllowed ← FormalKeys.pinnedCompiledAllowedBlob? then
+        if dynAllowed != ctx.allowed then
+          let dynWords := (MultiStark.digestGs dynAllowed).map (·.val.toNat)
+          if extractAggrEmbeddedAllowedWords raw == some dynWords then
+            throw (IO.userError s!"{label}: aggregate proof commits to dynamic IxVM-C \
+              aggregation (`aggregation` key), not fixed IxVM-C aggregation \
+              (`aggregation-c`); pass --dynamic-aggr to verify proofs against dynamic aggregation")
+    else
+      if let some fixedAllowed ← FormalKeys.pinnedCompiledFixedAllowedBlob? then
+        if fixedAllowed != ctx.allowed then
+          let fixedWords := (MultiStark.digestGs fixedAllowed).map (·.val.toNat)
+          if extractAggrEmbeddedAllowedWords raw == some fixedWords then
+            throw (IO.userError s!"{label}: aggregate proof commits to fixed IxVM-C \
+              aggregation (`aggregation-c` key), not dynamic IxVM-C aggregation; \
+              pass --fixed-ixvm-vk (or omit --dynamic-aggr) to verify proofs against \
+              fixed IxVM-C aggregation")
   else
-    if let some compAllowed ← FormalKeys.pinnedCompiledAllowedBlob? then
-      if compAllowed != ctx.allowed then
-        let compWords := (MultiStark.digestGs compAllowed).map (·.val.toNat)
-        if extractAggrEmbeddedAllowedWords raw == some compWords then
-          throw (IO.userError s!"{label}: aggregate proof commits to the default compiled \
-            IxVM (IxVM-C) identity blob (pinned `ixvm-c` key), not the IxVM-A \
-            identity blob; omit --ixvm-a to verify compiled IxVM-C proofs")
+    let checkCompiledMismatch (blob? : Option ByteArray) : IO Unit := do
+      if let some compAllowed := blob? then
+        if compAllowed != ctx.allowed then
+          let compWords := (MultiStark.digestGs compAllowed).map (·.val.toNat)
+          if extractAggrEmbeddedAllowedWords raw == some compWords then
+            throw (IO.userError s!"{label}: aggregate proof commits to the default compiled \
+              IxVM (IxVM-C) identity blob (pinned `ixvm-c` key), not the IxVM-A \
+              identity blob; omit --ixvm-a to verify compiled IxVM-C proofs")
+    checkCompiledMismatch (← FormalKeys.pinnedCompiledAllowedBlob?)
+    checkCompiledMismatch (← FormalKeys.pinnedCompiledFixedAllowedBlob?)
   let pub := Aggr.pubInput ctx.allowed outClaimBytes
   let statement := MultiStark.serializeClaims #[Aiur.buildClaim ctx.aggr.index pub #[]]
   match ctx.aggrSystem? with
