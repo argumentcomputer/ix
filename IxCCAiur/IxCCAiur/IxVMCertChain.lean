@@ -2,7 +2,7 @@ import Aiur.Trace.Export
 import IxCC.Recheck.Proof.StructuredFront
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.BigNatChainBridge
-import IxCCAiur.StreamElimBridge
+import IxCCAiur.StreamElimStageBBridge
 import IxCCAiur.IxVM.Soundness
 import IxCCAiur.IxVM.WireLift
 import IxCCAiur.IxVM.VerifySemantics
@@ -1265,8 +1265,8 @@ theorem paramsEntry_inlineFuse_except_big_bound_firChain (fc : FieldCompatible64
     hfun hsz hplan hexp0 desc hdesc hclean hentryOrig hreadersOrig hbud hBound hEmpty hcap
     evUnfused hfuel
 
-/-- Helper unpacking `bigLoweredWorld_virtualOrigWorld` directly from
-`StreamElimBridge.checkStreamElimStageABridge = true`. -/
+/-- Helper unpacking `bigLoweredWorld_virtualOrigWorldAB` directly from
+`StreamElimStageB.checkStreamElimStageABBridge = true`. -/
 theorem bigLoweredWorld_virtualOrigWorld_of_check (fc : FieldCompatible64 F)
     {skip : List String} {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lpOrig : LoweredProgram} {plan : BigNatPlan} {boundFids : List FunId}
@@ -1275,38 +1275,26 @@ theorem bigLoweredWorld_virtualOrigWorld_of_check (fc : FieldCompatible64 F)
     {d : DataByteListDesc} {closed extSet subNames : List String}
     {retCert : List (String × StreamElimBridge.RetSafety)}
     {f13Spec? : Option StreamElimBridge.F13StageASpec}
+    {stageBSpecs : List StreamElimStageB.StageBSpec}
     (htier : InlineFuseDriverBridge.checkTypedTier s lpOrig.tier = true)
     (hKp : plan.isEmpty = false → KernelPrimSpec.checkKernelPrimWorld s = true)
     (hlib : InlineFuseDriverBridge.checkLibNoProgCallsExcept skip s = true)
-    (hBridgeChk : StreamElimBridge.checkStreamElimStageABridge s skip lpOrig fnsRun d
-      (boundFids.map funName) closed extSet subNames retCert f13Spec? = true) :
+    (hBridgeChk : StreamElimStageB.checkStreamElimStageABBridge s skip lpOrig fnsRun d
+      (boundFids.map funName) closed extSet subNames retCert f13Spec? stageBSpecs = true) :
     BigLoweredWorld P cert sched lpOrig plan
-      (StreamElimBridge.virtualOrigWorld
+      (StreamElimStageB.virtualOrigWorldAB
         (unfusedWorldExcept skip s.world fnsRun)
-        lpOrig d (boundFids.map funName) f13Spec?)
-      boundFids := by
-  unfold StreamElimBridge.checkStreamElimStageABridge at hBridgeChk
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hBridgeChk
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, hNdOrig⟩, _⟩, hNoTSB⟩, _⟩, _⟩, _⟩, hSubClosed⟩, _⟩, hF13Chk⟩, _⟩, _⟩ :=
-    hBridgeChk
-  have hNoTS : ∀ f ∈ lpOrig.program.functions, f.name ≠ StreamElimBridge.virtualToStream64Name d := by
-    intro f hf
-    exact bne_iff_ne.mp (List.all_eq_true.mp hNoTSB f hf)
-  have hF13InBound : ∀ spec, f13Spec? = some spec → spec.fnName ∈ boundFids.map funName := by
-    intro spec hsp
-    rw [hsp] at hF13Chk
-    unfold StreamElimBridge.checkF13StageA at hF13Chk
-    simp only [Bool.and_eq_true] at hF13Chk
-    exact List.contains_iff_mem.mp hF13Chk.1.1.1.1.1.1.1
-  exact StreamElimBridge.bigLoweredWorld_virtualOrigWorld fc hlow htier hKp hlib hNdOrig
-    hNoTS hF13InBound hSubClosed
+        lpOrig d (boundFids.map funName) f13Spec? stageBSpecs)
+      boundFids :=
+  StreamElimStageBBridge.bigLoweredWorld_virtualOrigWorldAB_of_check
+    fc hlow htier hKp hlib hBridgeChk
 
-/-- **Stage-A Zero-Copy `Bytes::Stream` Depth-Bounded `InlineFuse` + `ParamsEntry` + `BigNat` +
-`FirChain` Bridge (`+0` depth slack, `+0` ROM slack):**
+/-- **Stage-A × Stage-B Zero-Copy `Bytes::Stream` Depth-Bounded `InlineFuse` + `ParamsEntry` +
+`BigNat` + `FirChain` Bridge (`+0` depth slack, `+0` ROM slack):**
 Lifts an accepted depth-`depth` execution of `paramsEntryStreamFn` in `sPruned.world` through
 `inlineFuse_driver_entry_backward_except_bounded`, `paramsEntry_stream_eval_root_N`,
 `StreamElimBridge.evalFnN_root_paramsStream_backward_N` (exact depth `dRoot`), and
-`BigNatChainBridge` on `virtualOrigWorld` back to `P0` with the **exact same**
+`BigNatChainBridge` on `virtualOrigWorldAB` back to `P0` with the **exact same**
 `inlineFuseDepthBound u32D depth` budget! -/
 theorem paramsEntryStream_inlineFuse_except_big_bound_firChain (fc : FieldCompatible64 F)
     {skip : List String}
@@ -1320,6 +1308,7 @@ theorem paramsEntryStream_inlineFuse_except_big_bound_firChain (fc : FieldCompat
     {closed extSet subNames : List String}
     {retCert : List (String × StreamElimBridge.RetSafety)}
     {f13Spec? : Option StreamElimBridge.F13StageASpec}
+    {stageBSpecs : List StreamElimStageB.StageBSpec}
     {u32D depth bindSlope bindSlack ptrSlope ptrSlack valCap : Nat}
     (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
@@ -1341,9 +1330,9 @@ theorem paramsEntryStream_inlineFuse_except_big_bound_firChain (fc : FieldCompat
     (hDescEnums : StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc = true)
     (hRootSig : StreamElimBridge.checkRootStreamSig lpOrig desc
       ((bindings.map Prod.fst).map funName) (funName root) = true)
-    (hBridgeChk : StreamElimBridge.checkStreamElimStageABridge sPruned skip lpOrig
+    (hBridgeChk : StreamElimStageB.checkStreamElimStageABBridge sPruned skip lpOrig
       lpRun.program.functions desc.byteListDesc ((bindings.map Prod.fst).map funName)
-      closed extSet subNames retCert f13Spec? = true)
+      closed extSet subNames retCert f13Spec? stageBSpecs = true)
     {entryName : String}
     (hEntryMem : paramsEntryStreamFn desc entryName (funName root) ∈ lpRun.program.functions)
     (hR2 : checkU32Fn ∈ lpRun.program.functions)
@@ -1354,9 +1343,9 @@ theorem paramsEntryStream_inlineFuse_except_big_bound_firChain (fc : FieldCompat
     (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
       BigBoundSoundRelative P4 cert bigPlan
-        (StreamElimBridge.virtualOrigWorld
+        (StreamElimStageB.virtualOrigWorldAB
           (unfusedWorldExcept skip sPruned.world lpRun.program.functions)
-          lpOrig desc.byteListDesc ((bindings.map Prod.fst).map funName) f13Spec?)
+          lpOrig desc.byteListDesc ((bindings.map Prod.fst).map funName) f13Spec? stageBSpecs)
         g chip bindSlope bindSlack)
     (hEmpty : bigPlan.isEmpty = true → bindings = [])
     {d0 d1 d2 d3 d4 d5 d6 d7 : F} {h' : Heap F}
@@ -1385,8 +1374,8 @@ theorem paramsEntryStream_inlineFuse_except_big_bound_firChain (fc : FieldCompat
   have htierOrig : checkTypedTier sPruned lpOrig.tier = true := hRunTier ▸ htierRun
   have hndRun := (checkInlineFuseSideCond_sound hchk).nodup
   set wOpt := unfusedWorldExcept skip sPruned.world lpRun.program.functions
-  set wOrig := StreamElimBridge.virtualOrigWorld wOpt lpOrig desc.byteListDesc
-    ((bindings.map Prod.fst).map funName) f13Spec?
+  set wOrig := StreamElimStageB.virtualOrigWorldAB wOpt lpOrig desc.byteListDesc
+    ((bindings.map Prod.fst).map funName) f13Spec? stageBSpecs
   have lwOrig : BigLoweredWorld P4 cert sched lpOrig bigPlan wOrig (bindings.map Prod.fst) :=
     bigLoweredWorld_virtualOrigWorld_of_check fc hlow htierOrig hKp hlib hBridgeChk
   have hixOpt : IxVMIOWorld wOpt :=
@@ -1409,8 +1398,8 @@ theorem paramsEntryStream_inlineFuse_except_big_bound_firChain (fc : FieldCompat
   obtain ⟨p, d, vpOpt, hOpt1, dRoot, hlt, hds, hdLt, hKeys, hHints, hStreamRel, evRootOpt⟩ :=
     paramsEntry_stream_eval_root_N hixOpt hreadersOpt hentryOpt evUnfused
   have hBridge :=
-    StreamElimBridge.streamWorldBridgeN_of_virtualOrigWorld hBridgeChk hlib hixOpt
-      (Blake3Spec.blake3LibraryWorld_of_check hb3) hRunSubStream
+    StreamElimStageBBridge.streamWorldBridgeN_of_virtualOrigWorldAB fc.toFieldCompatible
+      hBridgeChk hlib hixOpt (Blake3Spec.blake3LibraryWorld_of_check hb3) hRunSubStream
   obtain ⟨hOrig1, hOrig', vpOrig, hPRel, hsh', evRootOrig⟩ :=
     StreamElimBridge.evalFnN_root_paramsStream_backward_N hBridge hDescEnums hRootSig
       hStreamRel evRootOpt
@@ -2950,6 +2939,7 @@ theorem ixvmC_sound_inlineFuse_except_alias_stream (V : Type w) [Ix.Kernel.SetTh
     {closed extSet subNames : List String}
     {retCert : List (String × StreamElimBridge.RetSafety)}
     {f13Spec? : Option StreamElimBridge.F13StageASpec}
+    {stageBSpecs : List StreamElimStageB.StageBSpec}
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
@@ -2987,9 +2977,9 @@ theorem ixvmC_sound_inlineFuse_except_alias_stream (V : Type w) [Ix.Kernel.SetTh
     (hDescEnums : StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc = true)
     (hRootSig : StreamElimBridge.checkRootStreamSig lpOrig desc
       ((bindings.map Prod.fst).map funName) (funName root) = true)
-    (hBridgeChk : StreamElimBridge.checkStreamElimStageABridge prepared.environment.source skip lpOrig
+    (hBridgeChk : StreamElimStageB.checkStreamElimStageABBridge prepared.environment.source skip lpOrig
       lpRun.program.functions desc.byteListDesc ((bindings.map Prod.fst).map funName)
-      closed extSet subNames retCert f13Spec? = true)
+      closed extSet subNames retCert f13Spec? stageBSpecs = true)
     (hEntryMem : paramsEntryStreamFn desc entryName (funName root) ∈ lpRun.program.functions)
     (hR2 : checkU32Fn ∈ lpRun.program.functions)
     (hR3 : readDigestFn desc ∈ lpRun.program.functions)
@@ -2999,9 +2989,9 @@ theorem ixvmC_sound_inlineFuse_except_alias_stream (V : Type w) [Ix.Kernel.SetTh
     (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
       BigBoundSoundRelative P4 cert bigPlan
-        (StreamElimBridge.virtualOrigWorld
+        (StreamElimStageB.virtualOrigWorldAB
           (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc ((bindings.map Prod.fst).map funName) f13Spec?)
+          lpOrig desc.byteListDesc ((bindings.map Prod.fst).map funName) f13Spec? stageBSpecs)
         g chip bindSlope bindSlack)
     (hEmpty : bigPlan.isEmpty = true → bindings = [])
     {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}

@@ -4509,15 +4509,15 @@ def certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream
     {bindSlope bindSlack maxDepth : Nat}
     (hBound : l.bigNatPlan.isEmpty = false →
       let desc := l.paramsDesc?.get (desc_isSome_of_cutFusedStream hCut)
-      let w := IxCC.AiurBackend.StreamElimBridge.computeStageAWitnesses
+      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
         l.prepared.environment.source lpOrig lpRun.program.functions
         desc.byteListDesc (l.boundFunIds.map funName)
       IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
         l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimBridge.virtualOrigWorld
+        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
           (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
             l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2)
+          lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2.1 w.2.2.2.2.2)
         l.boundFunIds (some (bindSlope, bindSlack)) maxDepth) :
     CertifiedIxVMLinkedBelowStream fr rootIdx (fun d => (List.ofFn d).map .field)
       8 (15 * IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth + 22) where
@@ -4573,12 +4573,12 @@ def certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream
   lp := lpOrig
   boundFids := l.boundFunIds
   closed :=
-    (IxCC.AiurBackend.StreamElimBridge.computeStageAWitnesses
+    (IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
       l.prepared.environment.source lpOrig lpRun.program.functions
       (l.paramsDesc?.get (desc_isSome_of_cutFusedStream hCut)).byteListDesc
       (l.boundFunIds.map funName)).1
   extSet :=
-    (IxCC.AiurBackend.StreamElimBridge.computeStageAWitnesses
+    (IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
       l.prepared.environment.source lpOrig lpRun.program.functions
       (l.paramsDesc?.get (desc_isSome_of_cutFusedStream hCut)).byteListDesc
       (l.boundFunIds.map funName)).2.1
@@ -4586,13 +4586,13 @@ def certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream
     l.prepared.environment.source.world lpRun.program.functions
   wOrig :=
     let desc := l.paramsDesc?.get (desc_isSome_of_cutFusedStream hCut)
-    let w := IxCC.AiurBackend.StreamElimBridge.computeStageAWitnesses
+    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
       l.prepared.environment.source lpOrig lpRun.program.functions
       desc.byteListDesc (l.boundFunIds.map funName)
-    IxCC.AiurBackend.StreamElimBridge.virtualOrigWorld
+    IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
       (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
         l.prepared.environment.source.world lpRun.program.functions)
-      lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2
+      lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2.1 w.2.2.2.2.2
   bindSlope := bindSlope
   bindSlack := bindSlack
   maxDepth := maxDepth
@@ -4676,7 +4676,8 @@ def certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream
     simp only [hAliasSpec, hSpecEntry] at hLibExc hSkipIO hBridgeChk
     have hixOpt := IxCC.AiurBackend.IxVMCertChain.ixvmIOWorld_unfusedWorldExcept
       lpRun.program.functions hLibExc hSkipIO hCut.ixvmIOWorld
-    exact IxCC.AiurBackend.StreamElimBridge.streamWorldBridgeN_of_virtualOrigWorld
+    exact IxCC.AiurBackend.StreamElimStageBBridge.streamWorldBridgeN_of_virtualOrigWorldAB
+      fieldCompatible64_goldilocks.toFieldCompatible
       hBridgeChk hLibExc hixOpt
       (IxCC.AiurBackend.Blake3Spec.blake3LibraryWorld_of_check hCut.blake3World)
       hRunSubStream
@@ -4768,15 +4769,15 @@ def certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream
     (hBound : ∀ lpOrig lpRun desc,
       l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
       l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimBridge.computeStageAWitnesses
+      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
         l.prepared.environment.source lpOrig lpRun.program.functions
         desc.byteListDesc (l.boundFunIds.map funName)
       IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
         l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimBridge.virtualOrigWorld
+        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
           (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
             l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2)
+          lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2.1 w.2.2.2.2.2)
         l.boundFunIds (some (bindSlope, bindSlack)) maxDepth) :
     CertifiedIxVMLinkedBelowStream fr rootIdx (fun d => (List.ofFn d).map .field)
       8 (15 * IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth + 22) :=
@@ -4864,15 +4865,15 @@ theorem compiled_ixvm_driver_fields8_withCap_fused_stream (V : Type w) [Ix.Kerne
     (hBound : ∀ lpOrig lpRun desc,
       l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
       l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimBridge.computeStageAWitnesses
+      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
         l.prepared.environment.source lpOrig lpRun.program.functions
         desc.byteListDesc (l.boundFunIds.map funName)
       IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
         l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimBridge.virtualOrigWorld
+        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
           (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
             l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2)
+          lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2.1 w.2.2.2.2.2)
         l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
     {groups : List (String × List String)}
     {id : String → Except String Nat}
@@ -4979,15 +4980,15 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream (V : Type w)
     (hBound : ∀ lpOrig lpRun desc,
       l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
       l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimBridge.computeStageAWitnesses
+      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
         l.prepared.environment.source lpOrig lpRun.program.functions
         desc.byteListDesc (l.boundFunIds.map funName)
       IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
         l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimBridge.virtualOrigWorld
+        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
           (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
             l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2)
+          lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2.1 w.2.2.2.2.2)
         l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
     {groups : List (String × List String)}
     {id : String → Except String Nat}

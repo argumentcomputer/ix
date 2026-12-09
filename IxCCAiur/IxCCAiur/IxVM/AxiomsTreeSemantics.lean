@@ -68,11 +68,11 @@ theorem validatorAllowsNativePrims_4_11 :
     validatorAllowsNativePrims 4 = true ∧ validatorAllowsNativePrims 11 = true :=
   ⟨rfl, rfl⟩
 
-private theorem skipBytesN_add (m n : Nat) :
+private theorem skipBytesNAux_add (m n : Nat) :
     ∀ s : ByteList,
-      skipBytesN (m + n) s =
-        match skipBytesN m s with
-        | { ok := true, rest } => skipBytesN n rest
+      skipBytesNAux (m + n) s =
+        match skipBytesNAux m s with
+        | { ok := true, rest } => skipBytesNAux n rest
         | { ok := false, rest := _ } => { ok := false, rest := .nil } := by
   induction m with
   | zero =>
@@ -88,6 +88,26 @@ private theorem skipBytesN_add (m n : Nat) :
     | cons _ rest =>
       rw [Nat.succ_add]
       exact ih rest
+
+private theorem skipBytesN_add (m n : Nat) (s : ByteList) :
+    skipBytesN (m + n) s =
+      match skipBytesN m s with
+      | { ok := true, rest } =>
+        match skipBytesN n rest with
+        | { ok := true, rest := rest2 } => { ok := true, rest := rest2 }
+        | { ok := false, rest := _ } => { ok := false, rest := s }
+      | { ok := false, rest := _ } => { ok := false, rest := s } := by
+  unfold skipBytesN
+  rw [skipBytesNAux_add m n s]
+  cases hm : skipBytesNAux m s with
+  | mk okm restm =>
+    cases okm with
+    | false => rfl
+    | true =>
+      dsimp only
+      cases hn : skipBytesNAux n restm with
+      | mk okn restn =>
+        cases okn <;> rfl
 
 private theorem popWordLE_spec (s : ByteList) :
     (∃ b0 b1 b2 b3 rest,
@@ -117,8 +137,23 @@ private theorem popWordLE_chain_false {s : ByteList}
 
 private theorem skipBytesN_add_true {m n : Nat} {s rest : ByteList}
     (h : skipBytesN m s = { ok := true, rest := rest }) :
-    skipBytesN (m + n) s = skipBytesN n rest := by
+    (skipBytesN (m + n) s).ok = (skipBytesN n rest).ok ∧
+    ((skipBytesN n rest).ok = true → skipBytesN (m + n) s = skipBytesN n rest) := by
   rw [skipBytesN_add m n s, h]
+  dsimp only
+  cases hn : skipBytesN n rest with
+  | mk ok2 rest2 =>
+    cases ok2 with
+    | false => exact ⟨rfl, fun h' => nomatch h'⟩
+    | true => exact ⟨rfl, fun _ => rfl⟩
+
+private theorem skipBytesN_add_true_eq {m n : Nat} {s rest rest2 : ByteList}
+    (h : skipBytesN m s = { ok := true, rest := rest })
+    (h2 : skipBytesN n rest = { ok := true, rest := rest2 }) :
+    skipBytesN (m + n) s = { ok := true, rest := rest2 } := by
+  rw [skipBytesN_add m n s, h]
+  dsimp only
+  rw [h2]
 
 private theorem skipBytesN_add_false {m n : Nat} {s : ByteList}
     (h : (skipBytesN m s).ok = false) :
@@ -147,14 +182,14 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
                     dsimp only
                     rw [hp0, hp1, hp2, hp3, hp4, hp5, hp6, hp7]
                     exact ⟨rfl, rfl⟩
-                  have hsk32 : skipBytesN 32 s = { ok := true, rest := r8 } := by
-                    rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
-                        show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
-                        show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
-                        show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3,
-                        show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add_true hsk4,
-                        show (12 : Nat) = 4 + 8 from rfl, skipBytesN_add_true hsk5,
-                        show (8 : Nat) = 4 + 4 from rfl, skipBytesN_add_true hsk6, hsk7]
+                  have hsk32 : skipBytesN 32 s = { ok := true, rest := r8 } :=
+                    skipBytesN_add_true_eq (m := 4) (n := 28) hsk0 <|
+                    skipBytesN_add_true_eq (m := 4) (n := 24) hsk1 <|
+                    skipBytesN_add_true_eq (m := 4) (n := 20) hsk2 <|
+                    skipBytesN_add_true_eq (m := 4) (n := 16) hsk3 <|
+                    skipBytesN_add_true_eq (m := 4) (n := 12) hsk4 <|
+                    skipBytesN_add_true_eq (m := 4) (n := 8) hsk5 <|
+                    skipBytesN_add_true_eq (m := 4) (n := 4) hsk6 hsk7
                   rw [hpa.1, hpa.2, hsk32]
                   exact ⟨Iff.rfl, fun _ => rfl⟩
                 · have hpaF : (parseAddrWords s).ok = false := by
@@ -162,13 +197,13 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
                     rw [hp0, hp1, hp2, hp3, hp4, hp5, hp6]; dsimp only
                     rw [hf7.1]
                   have hskF : (skipBytesN 32 s).ok = false := by
-                    rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
-                        show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
-                        show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
-                        show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3,
-                        show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add_true hsk4,
-                        show (12 : Nat) = 4 + 8 from rfl, skipBytesN_add_true hsk5,
-                        show (8 : Nat) = 4 + 4 from rfl, skipBytesN_add_true hsk6]
+                    rw [show (32 : Nat) = 4 + 28 from rfl, (skipBytesN_add_true hsk0).1,
+                        show (28 : Nat) = 4 + 24 from rfl, (skipBytesN_add_true hsk1).1,
+                        show (24 : Nat) = 4 + 20 from rfl, (skipBytesN_add_true hsk2).1,
+                        show (20 : Nat) = 4 + 16 from rfl, (skipBytesN_add_true hsk3).1,
+                        show (16 : Nat) = 4 + 12 from rfl, (skipBytesN_add_true hsk4).1,
+                        show (12 : Nat) = 4 + 8 from rfl, (skipBytesN_add_true hsk5).1,
+                        show (8 : Nat) = 4 + 4 from rfl, (skipBytesN_add_true hsk6).1]
                     exact hf7.2.2
                   rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
               · have hpaF : (parseAddrWords s).ok = false := by
@@ -176,12 +211,12 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
                   rw [hp0, hp1, hp2, hp3, hp4, hp5]; dsimp only
                   rw [hf6.2.1, hf6.1]
                 have hskF : (skipBytesN 32 s).ok = false := by
-                  rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
-                      show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
-                      show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
-                      show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3,
-                      show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add_true hsk4,
-                      show (12 : Nat) = 4 + 8 from rfl, skipBytesN_add_true hsk5,
+                  rw [show (32 : Nat) = 4 + 28 from rfl, (skipBytesN_add_true hsk0).1,
+                      show (28 : Nat) = 4 + 24 from rfl, (skipBytesN_add_true hsk1).1,
+                      show (24 : Nat) = 4 + 20 from rfl, (skipBytesN_add_true hsk2).1,
+                      show (20 : Nat) = 4 + 16 from rfl, (skipBytesN_add_true hsk3).1,
+                      show (16 : Nat) = 4 + 12 from rfl, (skipBytesN_add_true hsk4).1,
+                      show (12 : Nat) = 4 + 8 from rfl, (skipBytesN_add_true hsk5).1,
                       show (8 : Nat) = 4 + 4 from rfl]
                   exact skipBytesN_add_false hf6.2.2
                 rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
@@ -190,11 +225,11 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
                 rw [hp0, hp1, hp2, hp3, hp4]; dsimp only
                 rw [hf5.2.1, hf5.2.1, hf5.1]
               have hskF : (skipBytesN 32 s).ok = false := by
-                rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
-                    show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
-                    show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
-                    show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3,
-                    show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add_true hsk4,
+                rw [show (32 : Nat) = 4 + 28 from rfl, (skipBytesN_add_true hsk0).1,
+                    show (28 : Nat) = 4 + 24 from rfl, (skipBytesN_add_true hsk1).1,
+                    show (24 : Nat) = 4 + 20 from rfl, (skipBytesN_add_true hsk2).1,
+                    show (20 : Nat) = 4 + 16 from rfl, (skipBytesN_add_true hsk3).1,
+                    show (16 : Nat) = 4 + 12 from rfl, (skipBytesN_add_true hsk4).1,
                     show (12 : Nat) = 4 + 8 from rfl]
                 exact skipBytesN_add_false hf5.2.2
               rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
@@ -203,10 +238,10 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
               rw [hp0, hp1, hp2, hp3]; dsimp only
               rw [hf4.2.1, hf4.2.1, hf4.2.1, hf4.1]
             have hskF : (skipBytesN 32 s).ok = false := by
-              rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
-                  show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
-                  show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
-                  show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3,
+              rw [show (32 : Nat) = 4 + 28 from rfl, (skipBytesN_add_true hsk0).1,
+                  show (28 : Nat) = 4 + 24 from rfl, (skipBytesN_add_true hsk1).1,
+                  show (24 : Nat) = 4 + 20 from rfl, (skipBytesN_add_true hsk2).1,
+                  show (20 : Nat) = 4 + 16 from rfl, (skipBytesN_add_true hsk3).1,
                   show (16 : Nat) = 4 + 12 from rfl]
               exact skipBytesN_add_false hf4.2.2
             rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
@@ -215,9 +250,9 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
             rw [hp0, hp1, hp2]; dsimp only
             rw [hf3.2.1, hf3.2.1, hf3.2.1, hf3.2.1, hf3.1]
           have hskF : (skipBytesN 32 s).ok = false := by
-            rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
-                show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
-                show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
+            rw [show (32 : Nat) = 4 + 28 from rfl, (skipBytesN_add_true hsk0).1,
+                show (28 : Nat) = 4 + 24 from rfl, (skipBytesN_add_true hsk1).1,
+                show (24 : Nat) = 4 + 20 from rfl, (skipBytesN_add_true hsk2).1,
                 show (20 : Nat) = 4 + 16 from rfl]
             exact skipBytesN_add_false hf3.2.2
           rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
@@ -226,8 +261,8 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
           rw [hp0, hp1]; dsimp only
           rw [hf2.2.1, hf2.2.1, hf2.2.1, hf2.2.1, hf2.2.1, hf2.1]
         have hskF : (skipBytesN 32 s).ok = false := by
-          rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
-              show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
+          rw [show (32 : Nat) = 4 + 28 from rfl, (skipBytesN_add_true hsk0).1,
+              show (28 : Nat) = 4 + 24 from rfl, (skipBytesN_add_true hsk1).1,
               show (24 : Nat) = 4 + 20 from rfl]
           exact skipBytesN_add_false hf2.2.2
         rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
@@ -236,7 +271,7 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
         rw [hp0]; dsimp only
         rw [hf1.2.1, hf1.2.1, hf1.2.1, hf1.2.1, hf1.2.1, hf1.2.1, hf1.1]
       have hskF : (skipBytesN 32 s).ok = false := by
-        rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
+        rw [show (32 : Nat) = 4 + 28 from rfl, (skipBytesN_add_true hsk0).1,
             show (28 : Nat) = 4 + 24 from rfl]
         exact skipBytesN_add_false hf1.2.2
       rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩

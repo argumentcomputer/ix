@@ -1131,7 +1131,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       exceptWrapper={cr.libNoProgCallsExceptWrapperOk}), \
       helpersSelfContained={cr.helpersSelfContainedOk}, \
       unfusedOnly={cut.unfusedOnlyOk}, fuelFloor55={cut.fuelFloor55Ok}, \
-      blake3World={cut.blake3WorldOk}, ixvmIOWorld={cut.ixvmIOWorldOk}, aliasSelected={cut.aliasSelectedOk}, \
+      blake3World={cut.blake3WorldOk}, bytesWorld={cut.bytesPrimWorldOk}, codecWorld={cut.codecPrimWorldOk}, ixvmIOWorld={cut.ixvmIOWorldOk}, aliasSelected={cut.aliasSelectedOk}, \
       paramsEntry(active={cr.paramsEntryActive},matches={cr.paramsDescMatchesOk},clean={cr.paramsBigRepCleanOk},bigCoreLow={cut.bigCoreLowOk},matchesLow={cut.paramsDescLowMatchesOk},cleanLow={cut.paramsBigRepCleanLowOk},fnsOrReaders={cr.paramsFnsOrReadersOk},entryFn={cut.paramsEntryFnOk},alias={cut.paramsAliasOk}), \
       h3PureVerify(firEq={cut.frontFirMatchesInputOk},rootVerify={cut.frontPureVerifyRootNameOk},cids={cut.frontPureVerifyCIdsFound},arity9={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok}), \
       ptrEqCtorBounded={cut.ptrEqCtorBoundedOk}, guessesComplete={cut.guessesCompleteOk}, \

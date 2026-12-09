@@ -1084,18 +1084,22 @@ theorem parseTagN0_reads {s : ByteList} {res : ParseTagN}
           rw [hloToNat]
           exact PrefixReadsN.pure _
       · rename_i hge192
-        obtain ⟨hfl, hlo32, hhi32, hrest', hwide⟩ :=
-          parseTagNWide_reads (f := 0) (Or.inl rfl) (by decide) (by decide)
-            (by decide) (by decide) hrest h ht
-        refine ⟨hfl, hlo32, hhi32, hrest', ?_⟩
-        unfold Ixon.getTagN
-        refine PrefixReadsN.bind_ge (Nat.le_refl 1) hbR ?_
-        simp only [hbToNat, show 2 ^ (8 - 0) = 256 by decide, Nat.div_eq_of_lt hb,
-          Nat.mod_eq_of_lt hb, show 2 ^ (8 - 0 - 1) = 128 by decide,
-          show 2 ^ (8 - 0 - 2) = 64 by decide,
-          ite_eq_right hge128, ite_eq_right (show ¬ b - 128 < 64 by omega)]
-        rw [show b - 128 - 64 = b - 192 by omega]
-        exact hwide.toZero
+        cases hrw : (parseTagNWide 0 (b - 192) 16512 82048 16859264 16859264 rest).ok with
+        | false => simp only [hrw] at h; subst h; cases ht
+        | true =>
+          simp only [hrw] at h
+          obtain ⟨hfl, hlo32, hhi32, hrest', hwide⟩ :=
+            parseTagNWide_reads (f := 0) (Or.inl rfl) (by decide) (by decide)
+              (by decide) (by decide) hrest h ht
+          refine ⟨hfl, hlo32, hhi32, hrest', ?_⟩
+          unfold Ixon.getTagN
+          refine PrefixReadsN.bind_ge (Nat.le_refl 1) hbR ?_
+          simp only [hbToNat, show 2 ^ (8 - 0) = 256 by decide, Nat.div_eq_of_lt hb,
+            Nat.mod_eq_of_lt hb, show 2 ^ (8 - 0 - 1) = 128 by decide,
+            show 2 ^ (8 - 0 - 2) = 64 by decide,
+            ite_eq_right hge128, ite_eq_right (show ¬ b - 128 < 64 by omega)]
+          rw [show b - 128 - 64 = b - 192 by omega]
+          exact hwide.toZero
 
 theorem parseTagN2_reads {s : ByteList} {res : ParseTagN}
     (hok : ByteListOk s) (h : parseTagN2 s = res) (ht : res.ok = true) :
@@ -1155,18 +1159,22 @@ theorem parseTagN2_reads {s : ByteList} {res : ParseTagN}
         simp only [h48] at h
         have hge48 : ¬ b % 64 < 48 := fun hlt => by
           unfold Nat.blt at h48; rw [Nat.ble_eq_true_of_le hlt] at h48; cases h48
-        obtain ⟨hfl, hlo32, hhi32, hrest', hwide⟩ :=
-          parseTagNWide_reads (f := 2) (Or.inr (Or.inl rfl)) (by decide) (by decide)
-            (by decide) (by decide) hrest h ht
-        refine ⟨hfl ▸ hflLt, hlo32, hhi32, hrest', ?_⟩
-        rw [hfl]
-        unfold Ixon.getTagN
-        refine PrefixReadsN.bind_ge (Nat.le_refl 1) hbR ?_
-        simp only [hbToNat, show 2 ^ (8 - 2) = 64 by decide,
-          show 2 ^ (8 - 2 - 1) = 32 by decide, show 2 ^ (8 - 2 - 2) = 16 by decide,
-          ite_eq_right hge32, ite_eq_right (show ¬ b % 64 - 32 < 16 by omega)]
-        rw [show b % 64 - 32 - 16 = b % 64 - 48 by omega]
-        exact hwide.toZero
+        cases hrw : (parseTagNWide (b / 64) (b % 64 - 48) 4128 69664 16846880 16846880 rest).ok with
+        | false => simp only [hrw] at h; subst h; cases ht
+        | true =>
+          simp only [hrw] at h
+          obtain ⟨hfl, hlo32, hhi32, hrest', hwide⟩ :=
+            parseTagNWide_reads (f := 2) (Or.inr (Or.inl rfl)) (by decide) (by decide)
+              (by decide) (by decide) hrest h ht
+          refine ⟨hfl ▸ hflLt, hlo32, hhi32, hrest', ?_⟩
+          rw [hfl]
+          unfold Ixon.getTagN
+          refine PrefixReadsN.bind_ge (Nat.le_refl 1) hbR ?_
+          simp only [hbToNat, show 2 ^ (8 - 2) = 64 by decide,
+            show 2 ^ (8 - 2 - 1) = 32 by decide, show 2 ^ (8 - 2 - 2) = 16 by decide,
+            ite_eq_right hge32, ite_eq_right (show ¬ b % 64 - 32 < 16 by omega)]
+          rw [show b % 64 - 32 - 16 = b % 64 - 48 by omega]
+          exact hwide.toZero
 
 theorem parseTagN4_reads {s : ByteList} {res : ParseTagN}
     (hok : ByteListOk s) (h : parseTagN4 s = res) (ht : res.ok = true) :
@@ -1226,18 +1234,22 @@ theorem parseTagN4_reads {s : ByteList} {res : ParseTagN}
         simp only [h12] at h
         have hge12 : ¬ b % 16 < 12 := fun hlt => by
           unfold Nat.blt at h12; rw [Nat.ble_eq_true_of_le hlt] at h12; cases h12
-        obtain ⟨hfl, hlo32, hhi32, hrest', hwide⟩ :=
-          parseTagNWide_reads (f := 4) (Or.inr (Or.inr rfl)) (by decide) (by decide)
-            (by decide) (by decide) hrest h ht
-        refine ⟨hfl ▸ hflLt, hlo32, hhi32, hrest', ?_⟩
-        rw [hfl]
-        unfold Ixon.getTagN
-        refine PrefixReadsN.bind_ge (Nat.le_refl 1) hbR ?_
-        simp only [hbToNat, show 2 ^ (8 - 4) = 16 by decide,
-          show 2 ^ (8 - 4 - 1) = 8 by decide, show 2 ^ (8 - 4 - 2) = 4 by decide,
-          ite_eq_right hge8, ite_eq_right (show ¬ b % 16 - 8 < 4 by omega)]
-        rw [show b % 16 - 8 - 4 = b % 16 - 12 by omega]
-        exact hwide.toZero
+        cases hrw : (parseTagNWide (b / 16) (b % 16 - 12) 1032 66568 16843784 16843784 rest).ok with
+        | false => simp only [hrw] at h; subst h; cases ht
+        | true =>
+          simp only [hrw] at h
+          obtain ⟨hfl, hlo32, hhi32, hrest', hwide⟩ :=
+            parseTagNWide_reads (f := 4) (Or.inr (Or.inr rfl)) (by decide) (by decide)
+              (by decide) (by decide) hrest h ht
+          refine ⟨hfl ▸ hflLt, hlo32, hhi32, hrest', ?_⟩
+          rw [hfl]
+          unfold Ixon.getTagN
+          refine PrefixReadsN.bind_ge (Nat.le_refl 1) hbR ?_
+          simp only [hbToNat, show 2 ^ (8 - 4) = 16 by decide,
+            show 2 ^ (8 - 4 - 1) = 8 by decide, show 2 ^ (8 - 4 - 2) = 4 by decide,
+            ite_eq_right hge8, ite_eq_right (show ¬ b % 16 - 8 < 4 by omega)]
+          rw [show b % 16 - 8 - 4 = b % 16 - 12 by omega]
+          exact hwide.toZero
 
 theorem parseTagN0Small_reads {s : ByteList} {res : ParseSmallNat}
     (hok : ByteListOk s) (h : parseTagN0Small s = res) (ht : res.ok = true) :

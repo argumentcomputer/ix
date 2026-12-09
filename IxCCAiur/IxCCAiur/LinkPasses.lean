@@ -304,8 +304,9 @@ end
 theorem lowerBytesPrimFn_unbound_noInline
     (bindings : List BytesPrimLink.BytesPrimBinding) (g : Fn)
     (enums : List Aiur.Generic.EnumDecl)
+    (useIxvmStreamAdapters : Bool := false)
     (hunb : bindings.find? (·.fnName == g.name) = none) :
-    BytesPrimLink.lowerBytesPrimFn bindings false g enums = g := by
+    BytesPrimLink.lowerBytesPrimFn bindings false g enums useIxvmStreamAdapters = g := by
   unfold BytesPrimLink.lowerBytesPrimFn
   rw [hunb, lowerBytesPrimExpr_noInline]
 
@@ -324,8 +325,13 @@ theorem mem_lowerBytesPrimOps_unbound
       unfold BytesPrimLink.activeBytesPrimBindings
       exact find?_filter_eq_none fun b hb => beq_false_of_ne (hunb b hb)
     have heq := lowerBytesPrimFn_unbound_noInline
-      (BytesPrimLink.activeBytesPrimBindings cfg) g cfg.enums hfind
-    exact List.mem_map.mpr ⟨g, hg, heq⟩
+      (BytesPrimLink.activeBytesPrimBindings cfg) g cfg.enums cfg.useIxvmStreamAdapters hfind
+    have hmem : g ∈ fns.map (fun f => BytesPrimLink.lowerBytesPrimFn
+        (BytesPrimLink.activeBytesPrimBindings cfg) false f cfg.enums cfg.useIxvmStreamAdapters) :=
+      List.mem_map.mpr ⟨g, hg, heq⟩
+    split
+    · exact List.mem_append_left _ hmem
+    · exact hmem
 
 /-! ### 1.4 `CodecPrimLink` (`inlineOps = false`) -/
 
@@ -389,8 +395,9 @@ end
 theorem lowerCodecPrimFn_unbound_noInline
     (bindings : List CodecPrimLink.CodecPrimBinding) (g : Fn)
     (enums : List Aiur.Generic.EnumDecl) (splitTagToU32 : Bool)
+    (useIxvmStreamAdapters : Bool := false)
     (hunb : bindings.find? (·.fnName == g.name) = none) :
-    CodecPrimLink.lowerCodecPrimFn bindings false g enums splitTagToU32 = g := by
+    CodecPrimLink.lowerCodecPrimFn bindings false g enums splitTagToU32 useIxvmStreamAdapters = g := by
   unfold CodecPrimLink.lowerCodecPrimFn
   rw [hunb, lowerCodecPrimExpr_noInline]
 
@@ -410,7 +417,8 @@ theorem mem_lowerCodecPrimOps_unbound
       unfold CodecPrimLink.activeCodecPrimBindings
       exact find?_filter_eq_none fun b hb => beq_false_of_ne (hunb b hb)
     have heq := lowerCodecPrimFn_unbound_noInline
-      (CodecPrimLink.activeCodecPrimBindings cfg) g cfg.enums cfg.splitTagToU32 hfind
+      (CodecPrimLink.activeCodecPrimBindings cfg) g cfg.enums cfg.splitTagToU32
+      cfg.useIxvmStreamAdapters hfind
     exact List.mem_map.mpr ⟨g, hg, heq⟩
 
 /-! ### 1.5 `ContainerPrimLink` (`inlineOps = false`) -/

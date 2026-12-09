@@ -8,7 +8,7 @@ import IxCCAiur.Sq5InlineFuseNonVac
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.KernelPrimSpec
 import IxCCAiur.CertifiedBindings23
-import IxCCAiur.StreamElimBridge
+import IxCCAiur.StreamElimStageBBridge
 import IxCC.Recheck.Declared
 
 /-! # Certified Build Gate, Exact `hfuel` Bounds, Diagnostics & Implication Theorems
@@ -210,31 +210,31 @@ theorem checkParamsStreamFnsMem_sound {lpRun : TypedLower.LoweredProgram}
   exact ⟨LinkPasses.mem_of_fnMemB hE, LinkPasses.mem_of_fnMemB hR2, LinkPasses.mem_of_fnMemB hR3,
     LinkPasses.mem_of_fnMemB hR4, LinkPasses.mem_of_fnMemB hR5, LinkPasses.mem_of_fnMemB hR6⟩
 
-/-- Decidable Stage-A `ByteList → Bytes::Stream` certified bridge gate: computes witnesses via
-`StreamElimBridge.computeStageAWitnesses` and verifies `checkParamsDescEnums`,
-`checkRootStreamSig`, and `checkStreamElimStageABridge`. -/
+/-- Decidable Stage-A × Stage-B `ByteList → Bytes::Stream` certified bridge gate: computes witnesses
+via `StreamElimStageB.computeStageABWitnesses` and verifies `checkParamsDescEnums`,
+`checkRootStreamSig`, and `StreamElimStageB.checkStreamElimStageABBridge`. -/
 def checkStreamElimStageAGate (s : Aiur.Generic.Source Driver.F) (skip : List String)
     (lpOrig lpRun : TypedLower.LoweredProgram) (desc : ParamsEntry.ParamsDesc)
     (boundFids : List FunId) (root : FunId) : Bool :=
   let boundNames := boundFids.map funName
-  let w := StreamElimBridge.computeStageAWitnesses s lpOrig lpRun.program.functions
+  let w := StreamElimStageB.computeStageABWitnesses s lpOrig lpRun.program.functions
     desc.byteListDesc boundNames
   StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc &&
   StreamElimBridge.checkRootStreamSig lpOrig desc boundNames (funName root) &&
-  StreamElimBridge.checkStreamElimStageABridge s skip lpOrig lpRun.program.functions
-    desc.byteListDesc boundNames w.1 w.2.1 w.2.2.1 w.2.2.2.1 w.2.2.2.2
+  StreamElimStageB.checkStreamElimStageABBridge s skip lpOrig lpRun.program.functions
+    desc.byteListDesc boundNames w.1 w.2.1 w.2.2.1 w.2.2.2.1 w.2.2.2.2.1 w.2.2.2.2.2
 
 theorem checkStreamElimStageAGate_sound {s : Aiur.Generic.Source Driver.F} {skip : List String}
     {lpOrig lpRun : TypedLower.LoweredProgram} {desc : ParamsEntry.ParamsDesc}
     {boundFids : List FunId} {root : FunId}
     (h : checkStreamElimStageAGate s skip lpOrig lpRun desc boundFids root = true) :
     let boundNames := boundFids.map funName
-    let w := StreamElimBridge.computeStageAWitnesses s lpOrig lpRun.program.functions
+    let w := StreamElimStageB.computeStageABWitnesses s lpOrig lpRun.program.functions
       desc.byteListDesc boundNames
     StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc = true ∧
     StreamElimBridge.checkRootStreamSig lpOrig desc boundNames (funName root) = true ∧
-    StreamElimBridge.checkStreamElimStageABridge s skip lpOrig lpRun.program.functions
-      desc.byteListDesc boundNames w.1 w.2.1 w.2.2.1 w.2.2.2.1 w.2.2.2.2 = true := by
+    StreamElimStageB.checkStreamElimStageABBridge s skip lpOrig lpRun.program.functions
+      desc.byteListDesc boundNames w.1 w.2.1 w.2.2.1 w.2.2.2.1 w.2.2.2.2.1 w.2.2.2.2.2 = true := by
   unfold checkStreamElimStageAGate at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
@@ -248,10 +248,10 @@ def diagnoseStreamElimStageAGate (s : Aiur.Generic.Source Driver.F) (skip : List
     let boundNames := boundFids.map funName
     let d := desc.byteListDesc
     let fnsRun := lpRun.program.functions
-    let (closed, extSet, subNames, cert, f13Spec?) :=
-      StreamElimBridge.computeStageAWitnesses s lpOrig fnsRun d boundNames
+    let (closed, extSet, subNames, cert, f13Spec?, stageBSpecs) :=
+      StreamElimStageB.computeStageABWitnesses s lpOrig fnsRun d boundNames
     let mut out : List String :=
-      [s!"stageA: closed={closed.length}, extSet={extSet.length}, subNames={subNames.length}, cert={cert.length}, f13={f13Spec?.map (·.fnName)}"]
+      [s!"stageAB: closed={closed.length}, extSet={extSet.length}, subNames={subNames.length}, cert={cert.length}, f13={f13Spec?.map (·.fnName)}, stageB={stageBSpecs.length} ({stageBSpecs.map (·.fnName)})"]
     if !StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc then
       out := out ++ ["checkParamsDescEnums=false"]
     if !StreamElimBridge.checkRootStreamSig lpOrig desc boundNames (funName root) then
@@ -269,26 +269,37 @@ def diagnoseStreamElimStageAGate (s : Aiur.Generic.Source Driver.F) (skip : List
       out := out ++ [s!"extRetCert=false ({bad.length}): {bad.take 10}"]
     if !StreamElimBridge.checkCombinedRetSafetyMap s fnsRun d cert then
       out := out ++ ["checkCombinedRetSafetyMap=false"]
-    if !StreamElimBridge.checkProgSubClosed lpOrig fnsRun d boundNames f13Spec? subNames then
-      out := out ++ ["checkProgSubClosed=false"]
-    if !StreamElimBridge.checkBoundNonF13StageA lpOrig d closed boundNames subNames cert f13Spec? then
+    if !StreamElimStageB.checkProgSubClosedAB lpOrig fnsRun d boundNames f13Spec? stageBSpecs subNames then
+      out := out ++ ["checkProgSubClosedAB=false"]
+    if !StreamElimStageB.checkBoundNonSpecialStageAB lpOrig d closed boundNames subNames cert f13Spec? stageBSpecs then
       let bad := lpOrig.program.functions.filter fun f =>
         boundNames.contains f.name &&
         !(match f13Spec? with | some spec => f.name == spec.fnName | none => false) &&
+        !(stageBSpecs.any (·.fnName == f.name)) &&
         !(StreamElimBridge.absTyNoDClosedList d closed
             (CompressionIntrinsics.absTyOfLowerList lpOrig.program.enums (f.params.map Prod.snd)) &&
           StreamElimBridge.absTyNoDClosed d closed
             (CompressionIntrinsics.absTyOfLower lpOrig.program.enums f.result) &&
           subNames.contains (Lower.qualified f.name) &&
           StreamElimBridge.retCertGuaranteesNoD cert (Lower.qualified f.name))
-      out := out ++ [s!"checkBoundNonF13StageA=false ({bad.length}): {(bad.map (·.name)).take 10}"]
+      out := out ++ [s!"checkBoundNonSpecialStageAB=false ({bad.length}): {(bad.map (·.name)).take 10}"]
     if let some spec := f13Spec? then
       if !StreamElimBridge.checkF13StageA lpOrig fnsRun d closed boundNames cert spec then
         out := out ++ [s!"checkF13StageA({spec.fnName})=false"]
+    let badSB := stageBSpecs.filter fun sp =>
+      !StreamElimStageB.checkStageBSpec lpOrig fnsRun d boundNames f13Spec? sp
+    if !badSB.isEmpty then
+      out := out ++ [s!"checkStageBSpec=false ({badSB.length}): {badSB.map (·.fnName)}"]
     if !StreamElimBridge.checkU8FromFieldMap s then
       out := out ++ ["checkU8FromFieldMap=false"]
     if skip.contains "UInt8::from_field" then
       out := out ++ ["skipContainsU8FromField=true"]
+    if stageBSpecs.any (fun sp => sp.kind.needsBytesPrim) && !BytesPrimSpec.checkBytesPrimWorld s then
+      out := out ++ ["checkBytesPrimWorld=false"]
+    if stageBSpecs.any (fun sp => sp.kind.needsCodecPrim) && !CodecPrimSpec.checkCodecPrimWorld s then
+      out := out ++ ["checkCodecPrimWorld=false"]
+    if !stageBSpecs.isEmpty && !StreamElimStageB.checkSkipNoStageBLib skip then
+      out := out ++ ["checkSkipNoStageBLib=false"]
     return out
 
 /-- Source constructor CIds for the 7 data constructors forming `IxCCAiur.IxVM.VerifyParams`
@@ -2500,6 +2511,9 @@ structure CertifiedCutoverReport where
   /-- Decidable `S5-11` gate: true iff `!BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions ||
   BytesPrimSpec.checkBytesPrimWorld s`. -/
   bytesPrimWorldOk : Bool := true
+  /-- Decidable Stage B gate: true iff `!CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions ||
+  CodecPrimSpec.checkCodecPrimWorld s`. -/
+  codecPrimWorldOk : Bool := true
   /-- Decidable `S5-11` gate: true iff `!anyPtrEqWrapRecursive || ptrEqCtorBoundedOk` (no recursive
   `ptrEq` wrappers exist, OR every candidate satisfies `checkPtrEqCtorBounded` +
   `checkActivePtrEqCtorBounded`). -/
@@ -2564,6 +2578,7 @@ def CertifiedCutoverReport.mandatoryOk (r : CertifiedCutoverReport) : Bool :=
   r.frontPureVerifyDescOk &&
   r.frontPureVerifyP4Ok &&
   r.bytesPrimWorldOk &&
+  r.codecPrimWorldOk &&
   r.noRecursivePtrEqWrapsOk &&
   r.certifiedBindingsAllowlistOk
 
@@ -2614,6 +2629,7 @@ def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List S
      ("h3:frontDescOk", r.frontPureVerifyDescOk),
      ("h3:p4CtorsMatch", r.frontPureVerifyP4Ok),
      ("checkBytesPrimWorld", r.bytesPrimWorldOk),
+     ("checkCodecPrimWorld", r.codecPrimWorldOk),
      ("noRecursivePtrEqWraps", r.noRecursivePtrEqWrapsOk),
      ("certifiedBindingsAllowlist", r.certifiedBindingsAllowlistOk)]
   (checks.filter (!·.2)).map Prod.fst
@@ -2750,6 +2766,9 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
   let bytesPrimWorldOk :=
     !BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions ||
       BytesPrimSpec.checkBytesPrimWorld s
+  let codecPrimWorldOk :=
+    !CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions ||
+      CodecPrimSpec.checkCodecPrimWorld s
   let noRecursivePtrEqWrapsOk := !base.anyPtrEqWrapRecursive || ptrEqCtorBoundedOk
   let certifiedBindingsAllowlistOk := checkTypedLinkedBindingsAllowlist l allowlist?
   let fuelEraseNoExtRejectsOk := checkFuelEraseNoExtRejects l
@@ -2776,6 +2795,7 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     ptrEqCtorBoundedOk
     guessesCompleteOk
     bytesPrimWorldOk
+    codecPrimWorldOk
     noRecursivePtrEqWrapsOk
     certifiedBindingsAllowlistOk
     fuelEraseNoExtRejectsOk }
@@ -2859,6 +2879,16 @@ structure CertifiedCutoverHyps (l : Driver.TypedLinked)
   bytesPrimContracts :
     BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
     BytesPrimSpec.BytesPrimContracts l.prepared.environment.source.world
+  /-- Demand-gated `CodecPrim` world check (Stage B): whenever the linked program invokes any
+  `IxCodec::*` chip, `CodecPrimSpec.checkCodecPrimWorld` holds on the prepared source. -/
+  codecPrimWorld :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.checkCodecPrimWorld l.prepared.environment.source = true
+  /-- Demand-gated `CodecPrimContracts` (Stage B): formally discharged via
+  `CodecPrimSpec.CodecPrimContracts.ofCheckGoldilocks` whenever `IxCodec::*` is used. -/
+  codecPrimContracts :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.CodecPrimContracts l.prepared.environment.source.world
   /-- Recursive `ptrEq` wrapper guard (`S5-11`): either no active `ptrEq` wrapper is recursive
   (`∀ w ∈ l.ptrEqWrapFns, w.2.2 = false`), OR `checkPtrEqCtorBounded` holds AND
   `BigNatWholeProof.BigPtrEqClockBudgetRelative` is discharged on `{ l.firWork with exports := [] }`. -/
@@ -2886,12 +2916,12 @@ private theorem certifiedCutoverChecks_implies_hyps_aux
   unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩,
     _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, _hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
     _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, _hLibExc⟩, hUnfOnly⟩, hFloor55⟩, hUnfBig⟩,
     hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
     hCleanLow⟩, hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
-    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hCodecPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
   have hAllowProp : CertifiedBindingsAllowlistProp l allowlist? :=
     checkTypedLinkedBindingsAllowlist_sound hAllowlist
   have hNIF : inlineFuseEnabled = false := by
@@ -3004,6 +3034,12 @@ private theorem certifiedCutoverChecks_implies_hyps_aux
       bytesPrimContracts := fun hUses => by
         rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
         exact BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks hBytesPrim
+      codecPrimWorld := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact hCodecPrim
+      codecPrimContracts := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact CodecPrimSpec.CodecPrimContracts.ofCheckGoldilocks hCodecPrim
       noRecursivePtrEqWraps := by
         rcases (Bool.or_eq_true _ _).mp hNoRecPtr with hNotRec | hCtorBoth
         · left
@@ -3195,6 +3231,12 @@ structure CertifiedCutoverOptHyps (l : Driver.TypedLinked)
   bytesPrimContracts :
     BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
     BytesPrimSpec.BytesPrimContracts l.prepared.environment.source.world
+  codecPrimWorld :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.checkCodecPrimWorld l.prepared.environment.source = true
+  codecPrimContracts :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.CodecPrimContracts l.prepared.environment.source.world
   noRecursivePtrEqWraps :
     (∀ w ∈ l.ptrEqWrapFns, w.2.2 = false) ∨
     ((l.ptrEqWrapFns = [] ∨
@@ -3219,12 +3261,12 @@ private theorem certifiedCutoverChecks_opt_implies_hyps_aux
   unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
     _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, _hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
     _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, _hLibExc⟩, hUnfOnly⟩, hFloor55⟩, hUnfBig⟩,
     hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
     hCleanLow⟩, hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
-    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hCodecPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
   have hAllowProp : CertifiedBindingsAllowlistProp l allowlist? :=
     checkTypedLinkedBindingsAllowlist_sound hAllowlist
   have hNIF : inlineFuseEnabled = false := by
@@ -3351,6 +3393,12 @@ private theorem certifiedCutoverChecks_opt_implies_hyps_aux
       bytesPrimContracts := fun hUses => by
         rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
         exact BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks hBytesPrim
+      codecPrimWorld := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact hCodecPrim
+      codecPrimContracts := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact CodecPrimSpec.CodecPrimContracts.ofCheckGoldilocks hCodecPrim
       noRecursivePtrEqWraps := by
         rcases (Bool.or_eq_true _ _).mp hNoRecPtr with hNotRec | hCtorBoth
         · left
@@ -3489,6 +3537,12 @@ structure CertifiedCutoverFusedHyps (l : Driver.TypedLinked)
   bytesPrimContracts :
     BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
     BytesPrimSpec.BytesPrimContracts l.prepared.environment.source.world
+  codecPrimWorld :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.checkCodecPrimWorld l.prepared.environment.source = true
+  codecPrimContracts :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.CodecPrimContracts l.prepared.environment.source.world
   noRecursivePtrEqWraps :
     (∀ w ∈ l.ptrEqWrapFns, w.2.2 = false) ∨
     ((l.ptrEqWrapFns = [] ∨
@@ -3513,12 +3567,12 @@ private theorem certifiedCutoverChecks_fused_implies_hyps_aux
   unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
     _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
     _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, hLibExc⟩, hFusedGate⟩, hFloor55⟩, hFusedBig⟩,
     hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
     hCleanLow⟩, _hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
-    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hCodecPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
   have hAllowProp : CertifiedBindingsAllowlistProp l allowlist? :=
     checkTypedLinkedBindingsAllowlist_sound hAllowlist
   have hFloor : FuelErase.minFuel55Bound ≤ fuelEraseMin := of_decide_eq_true hFloor55
@@ -3671,6 +3725,12 @@ private theorem certifiedCutoverChecks_fused_implies_hyps_aux
       bytesPrimContracts := fun hUses => by
         rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
         exact BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks hBytesPrim
+      codecPrimWorld := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact hCodecPrim
+      codecPrimContracts := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact CodecPrimSpec.CodecPrimContracts.ofCheckGoldilocks hCodecPrim
       noRecursivePtrEqWraps := by
         rcases (Bool.or_eq_true _ _).mp hNoRecPtr with hNotRec | hCtorBoth
         · left
@@ -3763,13 +3823,13 @@ structure CertifiedCutoverFusedStreamHyps (l : Driver.TypedLinked)
             CompressionIntrinsics.rewriteByteListFn desc.byteListDesc g ∈ lpRun.program.functions) ∧
           let skip := match l.aliasSpec? with | some spec => [spec.entry] | none => []
           let boundNames := l.boundFunIds.map funName
-          let w := StreamElimBridge.computeStageAWitnesses l.prepared.environment.source lpOrig
+          let w := StreamElimStageB.computeStageABWitnesses l.prepared.environment.source lpOrig
             lpRun.program.functions desc.byteListDesc boundNames
           StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc = true ∧
           StreamElimBridge.checkRootStreamSig lpOrig desc boundNames (funName root) = true ∧
-          StreamElimBridge.checkStreamElimStageABridge l.prepared.environment.source skip
+          StreamElimStageB.checkStreamElimStageABBridge l.prepared.environment.source skip
             lpOrig lpRun.program.functions desc.byteListDesc boundNames
-            w.1 w.2.1 w.2.2.1 w.2.2.2.1 w.2.2.2.2 = true) ∧
+            w.1 w.2.1 w.2.2.1 w.2.2.2.1 w.2.2.2.2.1 w.2.2.2.2.2 = true) ∧
       Sq5InlineFuseNonVac.checkInlineFuseDriverExceptDynamic
         (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
         l.prepared.environment.source
@@ -3823,6 +3883,12 @@ structure CertifiedCutoverFusedStreamHyps (l : Driver.TypedLinked)
   bytesPrimContracts :
     BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
     BytesPrimSpec.BytesPrimContracts l.prepared.environment.source.world
+  codecPrimWorld :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.checkCodecPrimWorld l.prepared.environment.source = true
+  codecPrimContracts :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.CodecPrimContracts l.prepared.environment.source.world
   noRecursivePtrEqWraps :
     (∀ w ∈ l.ptrEqWrapFns, w.2.2 = false) ∨
     ((l.ptrEqWrapFns = [] ∨
@@ -3849,12 +3915,12 @@ private theorem certifiedCutoverChecks_fusedStream_implies_hyps_aux
   dsimp only at h
   rw [hElim] at h
   simp only [Bool.and_true, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
     _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
     _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, hLibExc⟩, hFusedGate⟩, hFloor55⟩, hFusedBig⟩,
     hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
     hCleanLow⟩, _hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
-    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hCodecPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
   have hAllowProp : CertifiedBindingsAllowlistProp l allowlist? :=
     checkTypedLinkedBindingsAllowlist_sound hAllowlist
   have hFloor : FuelErase.minFuel55Bound ≤ fuelEraseMin := of_decide_eq_true hFloor55
@@ -4014,6 +4080,12 @@ private theorem certifiedCutoverChecks_fusedStream_implies_hyps_aux
       bytesPrimContracts := fun hUses => by
         rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
         exact BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks hBytesPrim
+      codecPrimWorld := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact hCodecPrim
+      codecPrimContracts := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact CodecPrimSpec.CodecPrimContracts.ofCheckGoldilocks hCodecPrim
       noRecursivePtrEqWraps := by
         rcases (Bool.or_eq_true _ _).mp hNoRecPtr with hNotRec | hCtorBoth
         · left
@@ -4682,62 +4754,81 @@ end GeneralCertifiedGate
 
 /-! ## Section 11: `--certified-bindings-allowlist` Canonical Identity, Arity & Digest Validation (`P1-2`) -/
 
-/-- Exact expected parameter arity of each of the 23 certified bindings in Lean / `Src` / `Fir`
-(`P1-2`, matching `IxVM/PureVerify.lean`, `IxVM/Wire.lean`, `IxCK/Kernel/Checker/PrimOps.lean`,
-`Blake3Link`, `BytesPrimLink`, and `KernelPrimLink`). -/
+/-- Exact expected parameter arity of each of the 32 certified bindings in Lean / `Src` / `Fir`
+(`P1-2` + Stage B, matching `IxVM/PureVerify.lean`, `IxVM/Wire.lean`,
+`IxCK/Kernel/Checker/PrimOps.lean`, `Blake3Link`, `BytesPrimLink`, `CodecPrimLink`, and
+`KernelPrimLink`). -/
 def certifiedBindingExpectedArity : CertifiedBindings23.CertifiedBindingKind → Nat
-  | .blake3Hash         => 1
-  | .blake3HashWords    => 1
-  | .blake3HashLeaf33   => 1
-  | .blake3HashNode65   => 2
-  | .bytesDigestWordsEq => 2
-  | .bytesByteCrumbs4   => 1
-  | .primIntNeg         => 1
-  | .primIntNatAbs      => 1
-  | .primIntAdd         => 2
-  | .primIntSub         => 2
-  | .primIntMul         => 2
-  | .primIntEdiv        => 2
-  | .primIntEmod        => 2
-  | .primIntBdiv        => 2
-  | .primIntBmod        => 2
-  | .primIntPow         => 2
-  | .primBitVecToNat    => 2
-  | .primBitVecUlt      => 3
-  | .primStrEq          => 2
-  | .primStrAppend      => 2
-  | .primStrByteSize    => 1
-  | .primStrLastChar    => 1
-  | .primStrUtf8Encode  => 2
+  | .blake3Hash          => 1
+  | .blake3HashWords     => 1
+  | .blake3HashLeaf33    => 1
+  | .blake3HashNode65    => 2
+  | .bytesDigestWordsEq  => 2
+  | .bytesByteCrumbs4    => 1
+  | .primIntNeg          => 1
+  | .primIntNatAbs       => 1
+  | .primIntAdd          => 2
+  | .primIntSub          => 2
+  | .primIntMul          => 2
+  | .primIntEdiv         => 2
+  | .primIntEmod         => 2
+  | .primIntBdiv         => 2
+  | .primIntBmod         => 2
+  | .primIntPow          => 2
+  | .primBitVecToNat     => 2
+  | .primBitVecUlt       => 3
+  | .primStrEq           => 2
+  | .primStrAppend       => 2
+  | .primStrByteSize     => 1
+  | .primStrLastChar     => 1
+  | .primStrUtf8Encode   => 2
+  | .bytesDigestToStream => 1
+  | .bytesPrependDigest  => 2
+  | .codecReadTag0       => 1
+  | .codecReadTag2       => 1
+  | .codecReadTag4       => 1
+  | .codecReadAddr32     => 1
+  | .codecReadBytesSlice => 2
+  | .codecSkipBytesN     => 2
+  | .codecWriteU32Le     => 2
 
-/-- Canonical pure Lean specification declaration name for each of the 23 certified bindings
-under `--certified-build` (`P1-2`). Strictly excludes placeholder circuit stubs
+/-- Canonical pure Lean specification declaration name for each of the 32 certified bindings
+under `--certified-build` (`P1-2` + Stage B). Strictly excludes placeholder circuit stubs
 (`Wire.blake3Hash`, `Wire.blake3HashWords`, `ClaimVerify.hashLeaf33Circuit`,
 `ClaimVerify.hashNode65Circuit`). -/
 def certifiedBindingCanonicalLeanName : CertifiedBindings23.CertifiedBindingKind → String
-  | .blake3Hash         => "IxCCAiur.IxVM.blake3PureBytes"
-  | .blake3HashWords    => "IxCCAiur.IxVM.blake3PureWords"
-  | .blake3HashLeaf33   => "IxCCAiur.IxVM.hashLeaf33Pure"
-  | .blake3HashNode65   => "IxCCAiur.IxVM.hashNode65Pure"
-  | .bytesDigestWordsEq => "IxCCAiur.IxVM.Wire.digestWordsEq"
-  | .bytesByteCrumbs4   => "Ix.Kernel.byteCrumbs4"
-  | .primIntNeg         => "Ix.Kernel.primIntNeg"
-  | .primIntNatAbs      => "Ix.Kernel.primIntNatAbs"
-  | .primIntAdd         => "Ix.Kernel.primIntAdd"
-  | .primIntSub         => "Ix.Kernel.primIntSub"
-  | .primIntMul         => "Ix.Kernel.primIntMul"
-  | .primIntEdiv        => "Ix.Kernel.primIntEdiv"
-  | .primIntEmod        => "Ix.Kernel.primIntEmod"
-  | .primIntBdiv        => "Ix.Kernel.primIntBdiv"
-  | .primIntBmod        => "Ix.Kernel.primIntBmod"
-  | .primIntPow         => "Ix.Kernel.primIntPow"
-  | .primBitVecToNat    => "Ix.Kernel.primBitVecToNat"
-  | .primBitVecUlt      => "Ix.Kernel.primBitVecUlt"
-  | .primStrEq          => "Ix.Kernel.primBytesEq"
-  | .primStrAppend      => "Ix.Kernel.primBytesAppend"
-  | .primStrByteSize    => "Ix.Kernel.primBytesLen"
-  | .primStrLastChar    => "Ix.Kernel.primUtf8LastChar"
-  | .primStrUtf8Encode  => "Ix.Kernel.primUtf8EncodePrepend"
+  | .blake3Hash          => "IxCCAiur.IxVM.blake3PureBytes"
+  | .blake3HashWords     => "IxCCAiur.IxVM.blake3PureWords"
+  | .blake3HashLeaf33    => "IxCCAiur.IxVM.hashLeaf33Pure"
+  | .blake3HashNode65    => "IxCCAiur.IxVM.hashNode65Pure"
+  | .bytesDigestWordsEq  => "IxCCAiur.IxVM.Wire.digestWordsEq"
+  | .bytesByteCrumbs4    => "Ix.Kernel.byteCrumbs4"
+  | .primIntNeg          => "Ix.Kernel.primIntNeg"
+  | .primIntNatAbs       => "Ix.Kernel.primIntNatAbs"
+  | .primIntAdd          => "Ix.Kernel.primIntAdd"
+  | .primIntSub          => "Ix.Kernel.primIntSub"
+  | .primIntMul          => "Ix.Kernel.primIntMul"
+  | .primIntEdiv         => "Ix.Kernel.primIntEdiv"
+  | .primIntEmod         => "Ix.Kernel.primIntEmod"
+  | .primIntBdiv         => "Ix.Kernel.primIntBdiv"
+  | .primIntBmod         => "Ix.Kernel.primIntBmod"
+  | .primIntPow          => "Ix.Kernel.primIntPow"
+  | .primBitVecToNat     => "Ix.Kernel.primBitVecToNat"
+  | .primBitVecUlt       => "Ix.Kernel.primBitVecUlt"
+  | .primStrEq           => "Ix.Kernel.primBytesEq"
+  | .primStrAppend       => "Ix.Kernel.primBytesAppend"
+  | .primStrByteSize     => "Ix.Kernel.primBytesLen"
+  | .primStrLastChar     => "Ix.Kernel.primUtf8LastChar"
+  | .primStrUtf8Encode   => "Ix.Kernel.primUtf8EncodePrepend"
+  | .bytesDigestToStream => "IxCCAiur.IxVM.Wire.digestWordsToByteList"
+  | .bytesPrependDigest  => "IxCCAiur.IxVM.Wire.prependDigestWords"
+  | .codecReadTag0       => "IxCCAiur.IxVM.Wire.parseTagN0"
+  | .codecReadTag2       => "IxCCAiur.IxVM.Wire.parseTagN2"
+  | .codecReadTag4       => "IxCCAiur.IxVM.Wire.parseTagN4"
+  | .codecReadAddr32     => "IxCCAiur.IxVM.Wire.parseAddrWords"
+  | .codecReadBytesSlice => "IxCCAiur.IxVM.Wire.parseBytesN"
+  | .codecSkipBytesN     => "IxCCAiur.IxVM.Wire.skipBytesN"
+  | .codecWriteU32Le     => "IxCCAiur.IxVM.Wire.prependWordLE"
 
 theorem certifiedBindingCanonicalLeanName_mem_leanNames
     (k : CertifiedBindings23.CertifiedBindingKind) :
@@ -4745,7 +4836,7 @@ theorem certifiedBindingCanonicalLeanName_mem_leanNames
   cases k <;> simp [certifiedBindingCanonicalLeanName, CertifiedBindings23.CertifiedBindingKind.leanNames]
 
 theorem certifiedBindingCanonicalLeanNames_nodup :
-    (CertifiedBindings23.all23CertifiedBindings.map certifiedBindingCanonicalLeanName).Nodup := by
+    (CertifiedBindings23.all32CertifiedBindings.map certifiedBindingCanonicalLeanName).Nodup := by
   decide
 
 /-- Parse a strict 64-hex BLAKE3 digest pin (e.g. `--certified-bindings-allowlist-digest`). -/

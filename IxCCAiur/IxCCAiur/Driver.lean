@@ -4418,13 +4418,15 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
         let kpBinds := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
           fns0 enums0
         (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
-          fns0 enums0 (allowPinnedSource := entryRoot?.isSome)).mapError (· ++ diagTail)
+          fns0 enums0 (allowPinnedSource := entryRoot?.isSome)
+          (useIxvmStreamAdapters := true)).mapError (· ++ diagTail)
         let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
-          fns0 enums0
+          fns0 enums0 (useIxvmStreamAdapters := true)
         (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
-          fns0 enums0 (splitTagToU32 := true)).mapError (· ++ diagTail)
-        let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
           fns0 enums0 (splitTagToU32 := true)
+          (useIxvmStreamAdapters := true)).mapError (· ++ diagTail)
+        let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+          fns0 enums0 (splitTagToU32 := true) (useIxvmStreamAdapters := true)
         (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
           fns0 enums0).mapError (· ++ diagTail)
         let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
@@ -4441,10 +4443,11 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
         let kCfg : KernelPrimLink.KernelPrimConfig :=
           { bindings := kpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
         let bCfg : BytesPrimLink.BytesPrimConfig :=
-          { bindings := bpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
+          { bindings := bpBinds, inlineOps := false, enums := enums0, pruneRoots := none,
+            useIxvmStreamAdapters := true }
         let codCfg : CodecPrimLink.CodecPrimConfig :=
           { bindings := codBinds, enums := enums0, splitTagToU32 := true,
-            inlineOps := false, pruneRoots := none }
+            useIxvmStreamAdapters := true, inlineOps := false, pruneRoots := none }
         let contCfg : ContainerPrimLink.ContainerPrimConfig :=
           { bindings := cpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
         let fnsLinked := LinkPasses.certifiedLinkFns cCfg kCfg bCfg codCfg contCfg fns0
@@ -4481,13 +4484,15 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
             let kpBinds := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
               fns0 enums0
             (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
-              fns0 enums0 (allowPinnedSource := entryRoot?.isSome)).mapError (· ++ diagTail)
+              fns0 enums0 (allowPinnedSource := entryRoot?.isSome)
+              (useIxvmStreamAdapters := true)).mapError (· ++ diagTail)
             let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
-              fns0 enums0
+              fns0 enums0 (useIxvmStreamAdapters := true)
             (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
-              fns0 enums0 (splitTagToU32 := true)).mapError (· ++ diagTail)
-            let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
               fns0 enums0 (splitTagToU32 := true)
+              (useIxvmStreamAdapters := true)).mapError (· ++ diagTail)
+            let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+              fns0 enums0 (splitTagToU32 := true) (useIxvmStreamAdapters := true)
             (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
               fns0 enums0).mapError (· ++ diagTail)
             let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
@@ -4504,10 +4509,11 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
             let kCfg : KernelPrimLink.KernelPrimConfig :=
               { bindings := kpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
             let bCfg : BytesPrimLink.BytesPrimConfig :=
-              { bindings := bpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
+              { bindings := bpBinds, inlineOps := false, enums := enums0, pruneRoots := none,
+                useIxvmStreamAdapters := true }
             let codCfg : CodecPrimLink.CodecPrimConfig :=
               { bindings := codBinds, enums := enums0, splitTagToU32 := true,
-                inlineOps := false, pruneRoots := none }
+                useIxvmStreamAdapters := true, inlineOps := false, pruneRoots := none }
             let contCfg : ContainerPrimLink.ContainerPrimConfig :=
               { bindings := cpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
             let fnsLinked := LinkPasses.certifiedLinkFns cCfg kCfg bCfg codCfg contCfg fns0
@@ -7212,22 +7218,21 @@ def typedAiurRunWithAdvice (P : Fir.Program) (l : TypedLinked)
 /-! ## S6 Certified Cutover Helpers (`--certified-build` + `--params-entry`) -/
 
 /-- Intrinsic prefixes incompatible with `--certified-link` / `--certified-build` (where
-whole-program `ByteList → Bytes::Stream` and opaque-container `&D<id> → &ContainerPrim::*`
-type erasure are disabled to preserve `hRunSub` and `hRunTier`):
-- `ixvm.bytes.{digest_to_stream,prepend_digest,addr_to_stream,u64_to_stream,u64_from_stream}`
-  require post-erasure `Bytes::Stream` signatures and fail closed without erasure;
+opaque-container `&D<id> → &ContainerPrim::*` type erasure and uncertified codec writers are
+disabled to preserve `hRunSub` and `hRunTier`):
+- `ixvm.bytes.{addr_to_stream,bytes_eq_8,u64_to_le,u64_from_le,u64_to_stream,u64_from_stream}`
+  are not in the certified binding set;
 - `ixvm.map.*` and `ixvm.table.idx16_*` require whole-program opaque-container type rewriting;
-- `ixvm.codec.*` would incur `O(N²)` per-token `DataByteList ↔ Bytes::Stream` round-trips
-  without `ByteList → Bytes::Stream` erasure, whereas pure Lean `Wire`/`IxonWire` codec bodies
-  lower natively on `D<bytes>` in `O(1)` per byte with zero extra intrinsic obligations.
+- `ixvm.codec.{read_u64_le,write_tag0,write_tag4}` are uncertified (`write_tag0`/`write_tag4`
+  receive BigNat-promoted `List UInt64` values and account for <0.1% of rows).
 
-Retains all certified `DataByteList`- and `DigestWords`-compatible intrinsics
-(`blake3.hash`, `blake3.hash_words`, `blake3.hash_leaf33`, `blake3.hash_node65`,
-`ixvm.bytes.digest_words_eq`, `ixvm.bytes.byte_crumbs4`, and `ixvm.prim.*`). -/
+Retains all 32 certified bindings: the 23 core bindings (`blake3.hash`, `blake3.hash_words`,
+`blake3.hash_leaf33`, `blake3.hash_node65`, `ixvm.bytes.digest_words_eq`,
+`ixvm.bytes.byte_crumbs4`, and all 17 `ixvm.prim.*`) plus the 9 Stage B codec/bytes bindings
+(`ixvm.bytes.{digest_to_stream,prepend_digest}`,
+`ixvm.codec.{read_tag0,read_tag2,read_tag4,read_addr32,read_bytes_slice,skip_bytes_n,write_u32_le}`). -/
 def uncertifiedTypeErasureIntrinsics : List String :=
-  [ "ixvm.bytes.digest_to_stream"
-  , "ixvm.bytes.prepend_digest"
-  , "ixvm.bytes.addr_to_stream"
+  [ "ixvm.bytes.addr_to_stream"
   , "ixvm.bytes.bytes_eq_8"
   , "ixvm.bytes.u64_to_le"
   , "ixvm.bytes.u64_from_le"
@@ -7235,7 +7240,9 @@ def uncertifiedTypeErasureIntrinsics : List String :=
   , "ixvm.bytes.u64_from_stream"
   , "ixvm.map."
   , "ixvm.table.idx16_"
-  , "ixvm.codec."
+  , "ixvm.codec.read_u64_le"
+  , "ixvm.codec.write_tag0"
+  , "ixvm.codec.write_tag4"
   , "goldilocks."
   , "ixvm.io."
   , "stark.io."
@@ -8394,10 +8401,11 @@ private theorem applyTypedOptsCheckedWithTrace_certified_preserves_unbound
               lowered0.program.functions lowered0.program.enums).map
               fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
           ((BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
-              lowered0.program.functions lowered0.program.enums).map
+              lowered0.program.functions lowered0.program.enums (useIxvmStreamAdapters := true)).map
               fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
           ((CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
-              lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)).map
+              lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)
+              (useIxvmStreamAdapters := true)).map
               fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
           ((ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
               lowered0.program.functions lowered0.program.enums).map
@@ -8424,14 +8432,17 @@ private theorem applyTypedOptsCheckedWithTrace_certified_preserves_unbound
             enums := lowered0.program.enums
             pruneRoots := none }
           { bindings := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
-              lowered0.program.functions lowered0.program.enums
+              lowered0.program.functions lowered0.program.enums (useIxvmStreamAdapters := true)
             inlineOps := false
             enums := lowered0.program.enums
-            pruneRoots := none }
+            pruneRoots := none
+            useIxvmStreamAdapters := true }
           { bindings := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
               lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)
+              (useIxvmStreamAdapters := true)
             enums := lowered0.program.enums
             splitTagToU32 := true
+            useIxvmStreamAdapters := true
             inlineOps := false
             pruneRoots := none }
           { bindings := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
