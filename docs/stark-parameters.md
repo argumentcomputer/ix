@@ -583,6 +583,41 @@ at $2^{19}$ while retaining `UDR = 80.4 b`, `JBR = 136.5 b`, and `ROM32 = 127.70
 
 ---
 
+#### Three-hop tiling chain shapes (not yet covered by the tables in this document)
+
+The three-hop compression chain (`docs/stark-pipeline-hopmin-2026-12-09.md`) ends in proofs
+whose shapes differ from the `2^23`, one-circuit outer proof that the tables above and the
+concrete-shape theorems below describe:
+
+| Proof | Key | Circuits | Largest trace | LDE |
+| --- | --- | --- | --- | --- |
+| Hop 2 (`compact`) | pinned | 15 (12 narrow shards sharing one fixed table, 1 wide, 2 compact tables) | `2^24` | `2^28` |
+| Final (`compact`) | unpinned, one shard | 4 (1 narrow shard, 1 wide, 2 compact tables) | `2^25` | `2^29` |
+
+What holds for them:
+
+- Height caps: `v6_max_log_degree` at `log_blowup = 4` is 27 unpinned and 28 pinned, and the
+  backend applies the unpinned cap to both; `tensorCapOk` (`logMaxHeight <= 32`) holds.
+- The generic full-cap theorems apply. The concrete-shape results do not: the five
+  kernel-discharged shapes are all the `2^23` one-circuit outer proof, and the 64.0 b
+  standard-QRO figure needs `maxLogDegree <= 19`, so only the ~61.7 b full-cap post-quantum
+  figure applies.
+- The binding classical term is unchanged: 127.71 b, from the 32-byte digest.
+
+Estimated interactive terms, from a hand port of the `Ix/Aiur/FriSecurity.lean` formulas that
+reproduces the `2^23` rows above, with estimated column, constraint and lookup counts for the
+new shapes (not `fri-security` output on the real artifacts):
+
+| Shape | BCHKS25 | CertiFRI proven Johnson | `soundcalc` default gap |
+| --- | --- | --- | --- |
+| Outer `2^23`, `compact` (reference) | 137.01 | 133.05 | 127.97 |
+| Final `2^25`, `compact` | 136.5 | 131.8 | 126.0 |
+| Hop 2, `2^24` pinned, `compact` | 136.5 | 132.3 | 126.5 |
+
+The batching and commit terms lose one bit per doubling of the LDE; the proximity-parameter
+optimisation absorbs most of it. The `soundcalc` default-gap column falls below the 127 b it
+reports for the `2^23` shape.
+
 ## Concrete Security Analysis Across All Three Endpoints
 
 In Release `0.5.0`, the supported production compact output is **Endpoint 1** —

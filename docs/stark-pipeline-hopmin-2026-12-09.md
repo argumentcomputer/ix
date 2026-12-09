@@ -10,10 +10,10 @@ under a 240 GiB cgroup cap, and one layout set / one final VK for both Init and 
 | Hop | Shape | Preset | Output | Wall |
 |---|---|---|---|---|
 | 1 | compress-wrap wide verifier (`hop1-cw.ixa`) | balanced | 5.40 MiB | 33 s |
-| 2 | pinned narrow, 12 shards at 2^24 rows + `Blake3::g_function` wide at 2^23 | compact | 1.19–1.20 MiB | 166 s |
-| final | unpinned narrow, 1 shard at 2^25 rows (LDE 2^29) + `g_function` wide at 2^21 | compact | Init 479.6 KiB (491,093 B), Mathlib 471.5 KiB (482,837 B) | 79–80 s |
+| 2 | pinned narrow, 12 shards at 2^24 rows + `Blake3::g_function` wide at 2^23 | compact | 1.19–1.20 MiB | 156 s |
+| final | unpinned narrow, 1 shard at 2^25 rows (LDE 2^29) + `g_function` wide at 2^21 | compact | 473.3 KiB (484,693 B) on Init and on Mathlib | 77 s |
 
-- Total from an aggregate root: 278 s (Init), 281 s (Mathlib). Peak host RAM 169–177 GiB.
+- Total from an aggregate root: 264 s on Init and on Mathlib. Peak host RAM 168 GiB.
 - Hop 2 breakdown: setup 37 s (of which witness packing 21 s), proof phases 92 s (stage 2 23 s,
   quotient 32 s, FRI 37 s), the rest commits. Final hop: setup 30 s, proof phases 40 s.
 - The final proof is decoded and verified by the tool; hop 1 and hop 2 are verified by the next
@@ -74,7 +74,12 @@ Aggregate root, `ix prove --aggregate --max-ram 225 --exec-jobs 8 --fresh` over 
 | Earlier binary, 8 executors | 2,590 s | 1,154 + 970 s |
 | Current tree (new prover), 8 executors | 2,660 s | 1,170 + 1,002 s |
 
-- End to end with the three-hop chain: 2,660 + 281 = about 2,940 s (49 min). The previous
+- Single measured run on the committed tree (fresh aggregate, root export, three hops):
+  3,014 s (50.2 min). Root 2,636 s in-process (2,746 s wall including start-up and exit),
+  export 2 s, chain 265 s (31 + 156 + 77). Peak host RAM 220 GiB (root), 170 GiB (chain).
+  The root hash is identical to the earlier runs. That run used layouts sized before the ROM
+  capacities were merged over both inputs (final proof 482,837 B); the chain figures in the
+  table above are from the current layouts. The previous
   figure was 3,711 s for the root plus a single-hop shrink.
 - The root is GPU-bound. Outside proving there is ~100 s of start-up, ~150 s in the serial join
   chain at the top of the tree and ~146 s in the root step.
