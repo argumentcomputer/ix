@@ -190,8 +190,9 @@ theorem rootApp_denotes {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {p : P
 /-- **The data-result grounding gate is sound** (`groundCheckExtRes`): when it accepts root 0
 of `src` at `n` `Nat` parameters, at the result type `res` it returns, then in every kernel model
 of the admitted environment, SrcEval's result on `Nat` inputs, read as a kernel term `eo` at
-`res` (`foValExtPB`), denotes what the kernel application of the root to the inputs denotes. No
-hypothesis on the environment remains: the result canonicalization facts are decided. -/
+`res` (the result reading `foValExtRPB`), denotes what the kernel application of the root to the
+inputs denotes. No hypothesis on the environment remains: the result canonicalization facts are
+decided. -/
 theorem groundCheckExtRes_sound {V : Type w} [Ix.Kernel.SetTheory V]
     {k : Src.KernelFront.Kernel} {src : Program} {ann : Src.Relevance.Ann} {n : Nat}
     {target : Ixon.Address} {sig : List FoTyExtP × FoTyExtP}
@@ -208,7 +209,7 @@ theorem groundCheckExtRes_sound {V : Type w} [Ix.Kernel.SetTheory V]
         {eo : KExpr},
         foArgsExtPB src sch κ sig.1 xs es = true →
         IxCC.Src.run src fuel root xs = .ok v →
-        foValExtPB src sch κ sig.2 v eo = true →
+        foValExtRPB src sch κ sig.2 v eo = true →
         ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V),
           Denotes M.cval k.acc.env φ ρ (Expr.mkAppN (.const (κ root) []) es) X →
           Denotes M.cval k.acc.env φ ρ eo X := by
@@ -244,7 +245,6 @@ theorem groundCheckExtRes_sound {V : Type w} [Ix.Kernel.SetTheory V]
             have hPS := extArgsSlotsOk_nat (sch := sch.toGrounding) (κ := keyMap k.rd) n xs
               (by rw [foArgsExtPB_length hA, List.length_replicate])
             rw [foArgsExtPB_eq] at hA
-            rw [foValExtPB_eq] at hO
             have hArgC : ∀ t ∈ (List.replicate n FoTyExtP.nat).map FoTyExtP.toGrounding,
                 ExtArgCtorOk src (selEnv src k.acc.env (keyMap k.rd) (closureOfExt src root []))
                   sch.toGrounding (keyMap k.rd) (lpsMap k.acc.env (keyMap k.rd))
@@ -255,8 +255,8 @@ theorem groundCheckExtRes_sound {V : Type w} [Ix.Kernel.SetTheory V]
               simp only [List.map_replicate, List.mem_replicate] at ht
               rw [ht.2]
               trivial
-            exact rootSoundExt_of_check (M := M) h2 h3 h4 h5 h6 h1 hArgC
-              (extResCanon_of_check hcanon) hA hPS hrun hO φ ρ X hX
+            exact rootSoundExtR_of_check (M := M) h2 h3 h4 h5 h6 h1 hArgC
+              (extResCanon_of_check hcanon) hA hPS hrun (foValExtR_of_RPB hO) φ ρ X hX
           · cases h
         · cases h
       next => cases h
@@ -293,7 +293,7 @@ theorem checkGroundReplayExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
                 Lam.Erase.Proof.obsV) = some w ∧
             ∀ (M : Model V inp.kernel.acc.env) {es : List KExpr} {eo : KExpr},
               foArgsExtPB a.front.src sch κ sig.1 (ns.map .lit) es = true →
-              foValExtPB a.front.src sch κ sig.2 sv eo = true →
+              foValExtRPB a.front.src sch κ sig.2 sv eo = true →
               ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V),
                 Denotes M.cval inp.kernel.acc.env φ ρ
                   (Expr.mkAppN (.const (κ root) []) es) X →
@@ -386,7 +386,7 @@ theorem checkArtifactGroundedExt_rc_object_sound {V : Type w} [Ix.Kernel.SetTheo
                 Lam.Erase.Proof.obsV) = some w ∧
             ∀ (M : Model V inp.kernel.acc.env) {es : List KExpr} {eo : KExpr},
               foArgsExtPB rc.front.src sch κ sig.1 (ns.map .lit) es = true →
-              foValExtPB rc.front.src sch κ sig.2 sv eo = true →
+              foValExtRPB rc.front.src sch κ sig.2 sv eo = true →
               ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V),
                 Denotes M.cval inp.kernel.acc.env φ ρ
                   (Expr.mkAppN (.const (κ root) []) es) X →
@@ -448,7 +448,7 @@ theorem checkArtifactGroundedExt_rcOpt_object_sound {V : Type w} [Ix.Kernel.SetT
                 Lam.Erase.Proof.obsV) = some w ∧
             ∀ (M : Model V inp.kernel.acc.env) {es : List KExpr} {eo : KExpr},
               foArgsExtPB a.front.src sch κ sig.1 (ns.map .lit) es = true →
-              foValExtPB a.front.src sch κ sig.2 sv eo = true →
+              foValExtRPB a.front.src sch κ sig.2 sv eo = true →
               ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V),
                 Denotes M.cval inp.kernel.acc.env φ ρ
                   (Expr.mkAppN (.const (κ root) []) es) X →

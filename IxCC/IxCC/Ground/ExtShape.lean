@@ -6,7 +6,7 @@ import IxCC.Shape.Src.Check
 
 The shape certificate types SrcEval's result of a root at the result shape of the root's
 instance (`ValOk`). `resShapeB` decides that every value of that shape has a source-side kernel
-reading at the grounded result type (`foValExtPB`): `IxCCCorrect.ExtShape.foValExtPB_exists`.
+reading at the grounded result type (`foValExtRPB`): `IxCCCorrect.ExtShape.foValExtRPB_exists`.
 
 The check runs over a set `S` of `(shape, result type)` pairs, each of which passes a local
 check (`resLocalB`) whose children are again in `S`. A list's tail field points back at the
@@ -14,8 +14,10 @@ list's own data entry, so `S` is a closed set rather than a walk. `resShapeSetOf
 (the pairs reachable from the root pair, pruned to those whose local check passes); nothing
 about the proposal is trusted.
 
-Only word-free result types pass: `Nat`, enumerations, pairs and lists of them. A word, a
-`ByteArray` and an `Option` have no local check.
+Result types that pass: `Nat`, enumerations, words, `ByteArray`, pairs and lists of them. A word
+is read at its word shape (F6w reads it, whatever its proof field); a `ByteArray` is its
+`ByteArray.mk` data entry over either an array shape or an `Array.mk` data entry over a list of
+`UInt8`. An `Option` has no local check.
 -/
 
 set_option autoImplicit false
@@ -26,7 +28,7 @@ open IxCC.Src (CId Program)
 open IxCC.Shape (Shape arrows)
 open IxCC.Grounding (enumCtors)
 
-/-- One pair of `S`: what a value of shape `σ` must look like for `foValExtPB` at `res`, with
+/-- One pair of `S`: what a value of shape `σ` must look like for `foValExtRPB` at `res`, with
 the shapes of its fields again paired in `S`. -/
 def resLocalB (src : Program) (sc : SrcShape.Cert) (sch : ExtSchemaP)
     (S : List (Shape × FoTyExtP)) : Shape × FoTyExtP → Bool
@@ -61,6 +63,29 @@ def resLocalB (src : Program) (sc : SrcShape.Cert) (sch : ExtSchemaP)
           | [x, y] => decide ((x, t) ∈ S) && decide ((y, .list t) ∈ S)
           | _ => false)
     | none => false
+  | (.word w', .word w) => w' == w
+  | (.data d, .byteArray) =>
+    match sc.datas[d]? with
+    | some E =>
+      E.ls.isEmpty && E.params.isEmpty && E.ctors.all fun e =>
+        e.1 == sch.byteArray.mkCtor &&
+        match e.2 with
+        | [.arr x _] =>
+          decide ((x, .word .w8) ∈ S) &&
+            src.known.arrayMk == some sch.byteArray.arrayMkCtor &&
+            src.known.listNil == some sch.list.nilCtor &&
+            src.known.listCons == some sch.list.consCtor
+        | [.data d'] =>
+          match sc.datas[d']? with
+          | some E' =>
+            E'.ls == [0] && E'.params.length == 1 && E'.ctors.all fun e' =>
+              e'.1 == sch.byteArray.arrayMkCtor &&
+              match e'.2 with
+              | [y] => decide ((y, .list (.word .w8)) ∈ S)
+              | _ => false
+          | none => false
+        | _ => false
+    | none => false
   | _ => false
 
 /-- The pairs one local check of `(σ, res)` may ask about. -/
@@ -78,6 +103,20 @@ def resKids (sc : SrcShape.Cert) : Shape × FoTyExtP → List (Shape × FoTyExtP
     | some E => E.ctors.flatMap fun e =>
       match e.2 with
       | [x, y] => [(x, t), (y, .list t)]
+      | _ => []
+    | none => []
+  | (.data d, .byteArray) =>
+    match sc.datas[d]? with
+    | some E => E.ctors.flatMap fun e =>
+      match e.2 with
+      | [.arr x _] => [(x, .word .w8)]
+      | [.data d'] =>
+        match sc.datas[d']? with
+        | some E' => E'.ctors.flatMap fun e' =>
+          match e'.2 with
+          | [y] => [(y, .list (.word .w8))]
+          | _ => []
+        | none => []
       | _ => []
     | none => []
   | _ => []

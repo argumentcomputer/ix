@@ -155,13 +155,17 @@ shape check's decision above.
   If the gate accepts, the recorded level is `grounded` with no note, at the default level and
   under `--grounded`. Which status line is printed depends on `dataResShapeB`, decided on the
   shape certificate the shape check returned (`IxCC/Ground/ExtShape.lean`):
-  - It holds for word-free result types: `Nat`, enumerations, and pairs and lists of them. The
+  - It holds for `Nat`, enumerations, words, `ByteArray`, and pairs and lists of them. The
     line is then `certification: grounded, data result (…; IxCC.Correct.checkGroundReplayExt_direct,
-    …)`, or `grounded, trap-allowing, data result (…_direct)` on the array route.
-  - It fails for `ByteArray`, words, and shapes outside its local check. The line then stays
+    …)`, or `grounded, trap-allowing, data result (…_direct)` on the array route. A word is read
+    through `Program.asWord?` (the result-side reading `foValExtRPB` / `FoValExtR`), so a
+    returned word may carry any proof field and parameter slots; arguments keep the exact tower. Measured
+    only with words as `ByteArray` bytes (`blake3` `Blake3Bench.mkInput` and `entry`).
+  - It fails for `Option`, `Array T` other than `ByteArray`, and shapes outside its local
+    check. The line then stays
     `certification: kernel-checked source, output conditional[, trap-allowing], data result (…)`,
     and the theorems it names conclude only for a kernel reading of SrcEval's value
-    (`foValExtPB … sv eo = true`).
+    (`foValExtRPB … sv eo = true`).
 
   A data root has no executable (`exe.result`), so there is no trailer for it and `verify-exe`
   never reports this level.
@@ -255,7 +259,7 @@ The benchmark fixtures with a non-`Nat` `entry`, and the level each gets at the 
 | `const_fold` | `Nat × Nat` | grounded, data result (measured on `--opt`, `--no-opt`, `--equations`) | as `list-qsort` |
 | `rbmap_checkpoint` | `Nat × Nat` | replay-only | the shape check refuses `entry`'s own body in its first pruning round (`shape.root`). This is a checker refusal, not a producer gap; the missing rule is not yet identified |
 | `binarytrees` | `UInt32 × List (Nat × Nat × UInt32) × UInt32` | replay-only | `UInt32` fields: the readback has no word leaf |
-| `blake3` | `ByteArray` | shaped, trap-allowing with `--shape-only` (measured); refused at the default level (`ground.tier1: root: rootEnums`, measured): `Ground.resTy` reads `ByteArray` as an enumeration (`FoTy.enum`), which it is not | `ByteArray` is a one-field wrapper of `Array UInt8`; the readback type is `.arr .nat` (bytes as numbers) |
+| `blake3` | `ByteArray` | grounded, trap-allowing, data result (`…_direct`), measured for `Blake3Bench.mkInput` on `--opt`, `--no-opt`, `--equations`, and for `entry` with `--equations` | `ByteArray` is a one-field wrapper of `Array UInt8`; the readback type is `.arr .nat` (bytes as numbers) |
 
 Array results on plain RC are read as arrays (`.arr`) whether or not the closure calls an array
 primitive: the table admits `Array.mk` whenever its pin checks, so erasure lowers every `Array`

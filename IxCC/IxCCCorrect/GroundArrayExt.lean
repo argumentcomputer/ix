@@ -46,15 +46,15 @@ section Sem
 variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv}
 
 /-- **The root on literals and the kernel term of its extended result denote the same set**:
-whenever SrcEval returns `v` on the literals `ns` and `eo` is a `FoValExt` reading of `v` at the
-root's result type, the kernel application of the root to the literals and `eo` denote one set,
-in every model of the environment. -/
+whenever SrcEval returns `v` on the literals `ns` and `eo` is a result-side `FoValExtR` reading of
+`v` at the root's result type, the kernel application of the root to the literals and `eo` denote
+one set, in every model of the environment. -/
 theorem GroundedNatALExt.same {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {Inst : List (CId × Levels)}
     {aux : ArrayAuxKeys} {sch : ExtSchema} {root : CId} {res : FoTyExt} {ns : List Nat}
     (h : GroundedNatALExt p env κ lpsOf ann Sl Inst aux sch root ns.length res)
     (M : Model V env) {k : Nat} {v : Value} {eo : KExpr}
-    (hrun : IxCC.Src.run p k root (ns.map Value.lit) = .ok v) (hO : FoValExt p sch κ res v eo)
+    (hrun : IxCC.Src.run p k root (ns.map Value.lit) = .ok v) (hO : FoValExtR p sch κ res v eo)
     (φ : LevelParam → Nat) (ρ : BVarIdx → V) :
     ∃ X, Denotes M.cval env φ ρ
         (Expr.mkAppN (.const (κ root) []) (ns.map fun n => (litE n : KExpr))) X ∧
@@ -172,7 +172,7 @@ theorem checkGroundReplayAExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
               (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
                 Lam.Erase.Proof.obsV) = some w ∧
             ∀ (M : Model V inp.kernel.acc.env) {eo : KExpr},
-              foValExtPB a.front.src sch κ res sv eo = true →
+              foValExtRPB a.front.src sch κ res sv eo = true →
               ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X,
                 Denotes M.cval inp.kernel.acc.env φ ρ
                   (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X ∧
@@ -203,8 +203,8 @@ theorem checkGroundReplayAExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
       cases hv
       refine ⟨k', sv, hsv, hview, fun M eo hO φ ρ => ?_⟩
       subst hns
-      rw [foValExtPB_eq] at hO
-      exact hG.same M hsv (foValExt_of_check hO) φ ρ
+      have hO := foValExtR_of_RPB hO
+      exact hG.same M hsv hO φ ρ
     | _ => rw [hsv] at hv; cases hv
   · exact .inr htrap
 
@@ -257,7 +257,7 @@ theorem checkArtifactGroundedAExt_rcOpt_object_sound {V : Type w} [Ix.Kernel.Set
               (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
                 Lam.Erase.Proof.obsV) = some w ∧
             ∀ (M : Model V inp.kernel.acc.env) {eo : KExpr},
-              foValExtPB a.front.src sch κ res sv eo = true →
+              foValExtRPB a.front.src sch κ res sv eo = true →
               ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X,
                 Denotes M.cval inp.kernel.acc.env φ ρ
                   (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X ∧
@@ -290,8 +290,8 @@ theorem checkArtifactGroundedAExt_rcOpt_object_sound {V : Type w} [Ix.Kernel.Set
       cases hv
       refine ⟨k', sv, hsv, hview, fun M eo hO φ ρ => ?_⟩
       subst hns
-      rw [foValExtPB_eq] at hO
-      exact hG.same M hsv (foValExt_of_check hO) φ ρ
+      have hO := foValExtR_of_RPB hO
+      exact hG.same M hsv hO φ ρ
     | _ => rw [hsv] at hv; cases hv
   · refine .inr ⟨k', ?_⟩
     have hk := IxCC.Progress.neverStuck_iff.1 hst k'
@@ -329,7 +329,7 @@ theorem checkArtifactGroundedAExt_rc_object_sound {V : Type w} [Ix.Kernel.SetThe
               (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) sv).bind
                 Lam.Erase.Proof.obsV) = some w ∧
             ∀ (M : Model V inp.kernel.acc.env) {eo : KExpr},
-              foValExtPB rc.front.src sch κ res sv eo = true →
+              foValExtRPB rc.front.src sch κ res sv eo = true →
               ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X,
                 Denotes M.cval inp.kernel.acc.env φ ρ
                   (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X ∧
@@ -362,8 +362,8 @@ theorem checkArtifactGroundedAExt_rc_object_sound {V : Type w} [Ix.Kernel.SetThe
       cases hv
       refine ⟨k', sv, hsv, hview, fun M eo hO φ ρ => ?_⟩
       subst hns
-      rw [foValExtPB_eq] at hO
-      exact hG.same M hsv (foValExt_of_check hO) φ ρ
+      have hO := foValExtR_of_RPB hO
+      exact hG.same M hsv hO φ ρ
     | _ => rw [hsv] at hv; cases hv
   · refine .inr ⟨k', ?_⟩
     have hk := IxCC.Progress.neverStuck_iff.1 hst k'

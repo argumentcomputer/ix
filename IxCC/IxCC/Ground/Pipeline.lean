@@ -732,6 +732,59 @@ def foValExtPB (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
     foValExtPB p sch κ (.list (.word .w8)) vList eList
   | _, _, _ => false
 
+/-- Production result-side reading (mirror of `IxCC.Grounding.FoValExtR`): `foValExtPB` with a
+word read through `Program.asWord?`, so a returned word may carry any level lists, parameter slots
+and proof field. Arguments keep the exact tower (`foValExtPB`). -/
+def foValExtRPB (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
+    FoTyExtP → Value → KExpr → Bool
+  | .nat, .lit n, e => decide (e = litE n)
+  | .enum D, .con c _ [] [], e =>
+    decide (e = .const (κ c) []) &&
+    match enumCtors p D with
+    | some cs => decide (c ∈ cs)
+    | none => false
+  | .word w, v, .app (.const k []) (.lit (.natVal n)) =>
+    decide (k = κ (sch.word w).ofNat) &&
+    decide (p.asWord? w v = some n)
+  | .option t, .con c [0] [_] [], .app (.const k [.zero]) te =>
+    decide (c = sch.opt.noneCtor) &&
+    decide (k = κ sch.opt.noneCtor) &&
+    decide (te = t.kexpr sch κ)
+  | .option t, .con c [0] [_] [v], .app (.app (.const k [.zero]) te) e =>
+    decide (c = sch.opt.someCtor) &&
+    decide (k = κ sch.opt.someCtor) &&
+    decide (te = t.kexpr sch κ) &&
+    foValExtRPB p sch κ t v e
+  | .pair a b, .con c [0, 0] [_, _] [va, vb],
+      .app (.app (.app (.app (.const k [.zero, .zero]) ta) tb) ea) eb =>
+    decide (c = sch.pair.mkCtor) &&
+    decide (k = κ sch.pair.mkCtor) &&
+    decide (ta = a.kexpr sch κ) &&
+    decide (tb = b.kexpr sch κ) &&
+    foValExtRPB p sch κ a va ea &&
+    foValExtRPB p sch κ b vb eb
+  | .list t, .con c [0] [_] [], .app (.const k [.zero]) te =>
+    decide (c = sch.list.nilCtor) &&
+    decide (k = κ sch.list.nilCtor) &&
+    decide (te = t.kexpr sch κ)
+  | .list t, .con c [0] [_] [vh, vt],
+      .app (.app (.app (.const k [.zero]) te) eh) et =>
+    decide (c = sch.list.consCtor) &&
+    decide (k = κ sch.list.consCtor) &&
+    decide (te = t.kexpr sch κ) &&
+    foValExtRPB p sch κ t vh eh &&
+    foValExtRPB p sch κ (.list t) vt et
+  | .byteArray,
+      .con c1 [] [] [.con c2 [0] [_] [vList]],
+      .app (.const k1 []) (.app (.app (.const k2 [.zero]) (.const kU8 [])) eList) =>
+    decide (c1 = sch.byteArray.mkCtor) &&
+    decide (c2 = sch.byteArray.arrayMkCtor) &&
+    decide (k1 = κ sch.byteArray.mkCtor) &&
+    decide (k2 = κ sch.byteArray.arrayMkCtor) &&
+    decide (kU8 = κ (sch.word .w8).ind) &&
+    foValExtRPB p sch κ (.list (.word .w8)) vList eList
+  | _, _, _ => false
+
 /-- Production extended first-order arguments check (mirror of `IxCC.Grounding.foArgsExtB`). -/
 def foArgsExtPB (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
     List FoTyExtP → List Value → List KExpr → Bool

@@ -10,11 +10,12 @@ erased SrcEval value. `kreadExt` reads a kernel term off that observation alone,
 result type: a `Nat` leaf is its literal, a constructor node is the schema constructor whose
 runtime tag it carries, a byte array is `ByteArray.mk (Array.mk UInt8 [UInt8.ofNat b, …])`.
 
-`extReadFactsB` decides what makes that reading agree with the source-side reading `foValExtPB`
-(`IxCCCorrect.ExtRead.kreadExt_of_view`): under the erasure input, each schema constructor the
-result is built from erases to a node of its own key with every field kept (or, for `ByteArray`
-and the word tower, unboxes at field 0; `Array.mk` erases to an array of its list's elements),
-and the constructors of one inductive carry distinct tags in the constructor table.
+`extReadFactsB` decides what makes that reading agree with the source-side result reading
+`foValExtRPB` (`IxCCCorrect.ExtRead.kreadExt_of_view`): under the erasure input, each schema
+constructor the result is built from erases to a node of its own key with every field kept (or,
+for `ByteArray` and the word tower, unboxes at field 0 at every level list; `Array.mk` erases to
+an array of its list's elements), and the constructors of one inductive carry distinct tags in
+the constructor table.
 `groundCheckExtResR` / `groundCheckAExtResR` are the data-result gates with that decision added;
 their refusal is a `resultCanon:` one.
 -/
@@ -53,6 +54,18 @@ def unbox0B (I : Lam.Erase.Input) (c : CId) (ls : Levels) : Bool :=
   | some (.ctor _ _ ind _ _ _ _) => I.unbox? ind (ctorProfile I c ls) == some 0
   | _ => false
 
+/-- Constructor `c` has no universe parameters and erases to its field 0, so it does at every
+level list. -/
+def unbox0AnyB (I : Lam.Erase.Input) (c : CId) : Bool :=
+  I.lvls c == 0 && unbox0B I c []
+
+/-- Every constructor of the word tower of width `w` erases to its field 0 at every level list:
+a word value erases to its number, whatever its level lists, parameter slots and proof field. -/
+def wordReadB (I : Lam.Erase.Input) (p : Program) (w : Src.Width) : Bool :=
+  match p.wordCtor? w, p.known.bitVecOfFin, p.known.finMk with
+  | some u, some bv, some fin => unbox0AnyB I u && unbox0AnyB I bv && unbox0AnyB I fin
+  | _, _, _ => false
+
 /-- Constructor `c` at levels `[0]` erases as the array constructor over the list constructors
 `nil` / `cons`. -/
 def arrayCtorB (I : Lam.Erase.Input) (c nil cons : CId) : Bool :=
@@ -72,6 +85,7 @@ object's observation, the kernel term `foValExtPB` assigns to the source value. 
 def extReadFactsB (I : Lam.Erase.Input) (T : List Lam.CtorInfo) (p : Program) (sch : ExtSchemaP) :
     FoTyExtP → Bool
   | .nat => true
+  | .word w => wordReadB I p w
   | .enum D =>
     match enumCtors p D with
     | some cs => tagsApartB I T cs
@@ -88,9 +102,7 @@ def extReadFactsB (I : Lam.Erase.Input) (T : List Lam.CtorInfo) (p : Program) (s
       plainCtorB I sch.list.nilCtor [0] 0 && plainCtorB I sch.list.consCtor [0] 2 &&
       I.ctorKey sch.list.nilCtor == .src sch.list.nilCtor &&
       I.ctorKey sch.list.consCtor == .src sch.list.consCtor &&
-      (match p.wordCtor? .w8, p.known.bitVecOfFin, p.known.finMk with
-       | some u, some bv, some fin => unbox0B I u [] && unbox0B I bv [] && unbox0B I fin []
-       | _, _, _ => false)
+      wordReadB I p .w8
   | _ => false
 
 /-- The kernel term of a list of byte observations: the `List UInt8` of their `UInt8.ofNat`s. -/
@@ -107,6 +119,7 @@ enumerations' constructors). -/
 def kreadExt (I : Lam.Erase.Input) (T : List Lam.CtorInfo) (p : Program) (sch : ExtSchemaP)
     (κ : CId → KKey) : FoTyExtP → Obs → Option KExpr
   | .nat, .nat n => some (litE n)
+  | .word w, .nat n => some (.app (.const (κ (sch.word w).ofNat) []) (.lit (.natVal n)))
   | .enum D, .ctor g [] =>
     match enumCtors p D with
     | some cs => (cs.find? fun c => tagOf I T c == some g).map fun c => .const (κ c) []

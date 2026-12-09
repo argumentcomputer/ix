@@ -685,8 +685,8 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       (["compile"] ++ closureArgs ++ ["--rc", "on", "-o", (work / s!"{name}.o").toString,
         "--emit-cert", certFile.toString]))
     expect a (gCode == 0 &&
-        (gOut.splitOn "certification: kernel-checked source, output conditional, trap-allowing, data result (").length > 1)
-      s!"{root}: default-level compile --rc on output conditional, trap-allowing, data result (exit {gCode}): {gOut}"
+        (gOut.splitOn "certification: grounded, trap-allowing, data result (").length > 1)
+      s!"{root}: default-level compile --rc on grounded, trap-allowing, data result (exit {gCode}): {gOut}"
     if gCode == 0 then
       let (vOut, vCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
         (["check-cert"] ++ closureArgs ++ ["--cert", certFile.toString]))
@@ -700,8 +700,8 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     ["compile", s!"{arrFx}/blake3.ixe", "--root", "Blake3Bench.mkInput", "--rc", "on",
       "-o", (work / "blake3_mk_input_nosidecar.o").toString])
   expect a (nsCode == 0 &&
-      (nsOut.splitOn "certification: kernel-checked source, output conditional, trap-allowing, data result (").length > 1)
-    s!"Blake3Bench.mkInput without --equations: output conditional, trap-allowing, data result (exit {nsCode}): {nsOut}"
+      (nsOut.splitOn "certification: grounded, trap-allowing, data result (").length > 1)
+    s!"Blake3Bench.mkInput without --equations: grounded, trap-allowing, data result (exit {nsCode}): {nsOut}"
   out := out.push "blake3_mk_input_nosidecar (plain RC, ByteArray root, no sidecar): grounded"
 
   -- 1d'''. A `Nat` root of an array program (array-qsort `entry`), object output, no level flag

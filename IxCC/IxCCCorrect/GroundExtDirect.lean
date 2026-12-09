@@ -7,8 +7,8 @@ import IxCCCorrect.ExtShape
 # Direct data-result object theorems (`IxCCCorrect.GroundExtDirect`)
 
 The data-result object theorems (`checkGroundReplayExt_object_sound` and the artifact-path ones)
-conclude for a kernel reading `eo` of SrcEval's value with `foValExtPB … sv eo = true`. Here the
-reading is taken off what the object returns: when `dataResShapeB` holds of the shape
+conclude for a kernel reading `eo` of SrcEval's value with `foValExtRPB … sv eo = true`. Here
+the reading is taken off what the object returns: when `dataResShapeB` holds of the shape
 certificate the shape check produced, every value the object returns is `some o`, `kreadExt`
 reads a kernel term `eo` off `o`, and in every model and at every level and variable assignment the
 root applied to the inputs' literals and `eo` denote one and the same set (the form of
@@ -84,7 +84,7 @@ theorem read_of_parts {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {src : P
         (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X)
     (hden : ∀ (M : Model V env) {es : List KExpr} {eo : KExpr},
       foArgsExtPB src sch κ (List.replicate n .nat) (ns.map .lit) es = true →
-      foValExtPB src sch κ res sv eo = true →
+      foValExtRPB src sch κ res sv eo = true →
       ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V),
         Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X →
         Denotes M.cval env φ ρ eo X) :
@@ -288,7 +288,7 @@ theorem read_of_partsT {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {src : 
     (hsv : IxCC.Src.run src k root (ns.map .lit) = .ok sv)
     (hview : Recheck.RcReplay.treeViewOf T tys 0 ((Lam.Erase.eraseVal
       (Lam.Erase.Input.ofProgram src checked) sv).bind Lam.Erase.Proof.obsV) = some w)
-    (hden : ∀ (M : Model V env) {eo : KExpr}, foValExtPB src sch κ res sv eo = true →
+    (hden : ∀ (M : Model V env) {eo : KExpr}, foValExtRPB src sch κ res sv eo = true →
       ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X,
         Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr)))
           X ∧ Denotes M.cval env φ ρ eo X) :

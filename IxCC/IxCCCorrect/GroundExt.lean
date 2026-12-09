@@ -187,6 +187,63 @@ theorem foArgsExtPB_eq (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
   | t :: ts, x :: xs, e :: es => by
     simp only [foArgsExtPB, foArgsExtB, List.map_cons, foValExtPB_eq, foArgsExtPB_eq p sch κ ts xs es]
 
+/-- The production result reading `foValExtRPB` decides `FoValExtR` at the grounding schema. -/
+theorem foValExtR_of_RPB {p : Program} {sch : ExtSchemaP} {κ : CId → KKey}
+    {t : FoTyExtP} {v : Value} {e : KExpr} (h : foValExtRPB p sch κ t v e = true) :
+    FoValExtR p sch.toGrounding κ t.toGrounding v e := by
+  unfold foValExtRPB at h
+  split at h
+  · simp only [decide_eq_true_eq] at h
+    subst h; exact .nat _
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨rfl, hcs⟩ := h
+    unfold enumCtors at hcs
+    split at hcs
+    · rename_i cs hmatch
+      split at hmatch
+      · rename_i safe ty cs' hd
+        simp only [Option.some.injEq] at hmatch
+        subst hmatch
+        obtain ⟨i, hi, hget⟩ := List.getElem_of_mem (of_decide_eq_true hcs)
+        exact .enum hd (by rw [List.getElem?_eq_getElem hi, hget])
+      · cases hmatch
+    · cases hcs
+  · rename_i w v' k n
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨rfl, hw⟩ := h
+    exact .word (asWord?_lt hw) hw
+  · rename_i t' c pα k te
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
+    rw [foTyExtP_kexpr_eq]
+    exact .optionNone pα
+  · rename_i t' c pα v' k te e'
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, hv⟩ := h
+    rw [foTyExtP_kexpr_eq]
+    exact .optionSome pα (foValExtR_of_RPB hv)
+  · rename_i a b c pα pβ va vb k ta tb ea eb
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hva⟩, hvb⟩ := h
+    rw [foTyExtP_kexpr_eq, foTyExtP_kexpr_eq]
+    exact .pair pα pβ (foValExtR_of_RPB hva) (foValExtR_of_RPB hvb)
+  · rename_i t' c pα k te
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
+    rw [foTyExtP_kexpr_eq]
+    exact .listNil pα
+  · rename_i t' c pα vh vt k te eh et
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hvh⟩, hvt⟩ := h
+    rw [foTyExtP_kexpr_eq]
+    exact .listCons pα (foValExtR_of_RPB hvh) (foValExtR_of_RPB (t := .list t') hvt)
+  · rename_i c1 c2 pα vList k1 k2 kU8 eList
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, hL⟩ := h
+    exact .byteArray pα (foValExtR_of_RPB (t := .list (.word .w8)) hL)
+  · cases h
+termination_by sizeOf v
+
 /-- Convert production `FoTyStrP` to `IxCC.Grounding.FoTyStr`. -/
 def FoTyStrP.toGrounding : FoTyStrP → FoTyStr
   | .nat => .nat

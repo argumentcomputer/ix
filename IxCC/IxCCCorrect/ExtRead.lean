@@ -5,9 +5,9 @@ import IxCC.Shape.Src.Tree
 # The kernel reading of an object's observation (`IxCCCorrect.ExtRead`)
 
 `kreadExt_of_view` (lemma (ii) of the direct data-result statement): when the reading facts
-`extReadFactsB` hold at the result type, the kernel term `foValExtPB` assigns to a source value is
-the one `kreadExt` reads off the tree view of that value's erasure. So that term is a function of
-the object's observation alone.
+`extReadFactsB` hold at the result type, the kernel term `foValExtRPB` assigns to a source value
+is the one `kreadExt` reads off the tree view of that value's erasure. So that term is a function
+of the object's observation alone.
 -/
 
 set_option autoImplicit false
@@ -64,6 +64,27 @@ theorem unbox0B_spec {c : CId} {ls : Levels} (h : unbox0B I c ls = true) (ps : L
       rw [hu]
       rfl
     | _ => simp at h
+
+theorem unbox0B_of_any {c : CId} (h : unbox0AnyB I c = true) (ls : Levels) :
+    unbox0B I c ls = true := by
+  simp only [unbox0AnyB, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨hl, hu⟩ := h
+  have hp : ctorProfile I c ls = ctorProfile I c [] := by
+    simp [ctorProfile, hl, Src.Profile.normalize]
+  unfold unbox0B at hu ⊢
+  rw [hp]
+  exact hu
+
+/-- Under `wordReadB`, a word value erases to its number. -/
+theorem eraseVal_word {p : Program} {w : Src.Width} (hR : wordReadB I p w = true) {v : Value}
+    {m : Nat} (hv : p.asWord? w v = some m) :
+    Lam.Erase.eraseVal I v = Lam.Erase.eraseVal I (.lit m) := by
+  obtain ⟨-, c, ls, c', ls', s1, c'', ls'', s2, pf, rfl, hc, hbv, hfin⟩ :=
+    Lam.Erase.Proof.asWord?_some hv
+  simp only [wordReadB, Program.wordCtor?, hc, hbv, hfin, Bool.and_eq_true] at hR
+  obtain ⟨⟨hU, hBV⟩, hFin⟩ := hR
+  rw [unbox0B_spec (unbox0B_of_any hU ls), unbox0B_spec (unbox0B_of_any hBV ls'),
+    unbox0B_spec (unbox0B_of_any hFin ls'')]
 
 theorem arrayCtorB_spec {c nil cons : CId} (h : arrayCtorB I c nil cons = true)
     (ps : List Src.Slot) (l : Value) {v : Lam.Val}
@@ -254,20 +275,18 @@ section Read
 
 variable {p : Program} {sch : ExtSchemaP} {κ : CId → KKey} {G : Rt.Sig}
 
-theorem foValExtPB_word {w : Src.Width} {v : Value} {e : KExpr}
-    (h : foValExtPB p sch κ (.word w) v e = true) :
-    ∃ c bv fin n, v = .con c [] [] [.con bv [] [.val (.lit w.bits)]
-        [.con fin [] [.val (.lit w.size)] [.lit n, .irr none [] []]]] ∧
-      e = .app (.const (κ (sch.word w).ofNat) []) (.lit (.natVal n)) ∧
-      p.wordCtor? w = some c ∧ p.known.bitVecOfFin = some bv ∧ p.known.finMk = some fin := by
+theorem foValExtRPB_word {w : Src.Width} {v : Value} {e : KExpr}
+    (h : foValExtRPB p sch κ (.word w) v e = true) :
+    ∃ n, e = .app (.const (κ (sch.word w).ofNat) []) (.lit (.natVal n)) ∧
+      p.asWord? w v = some n := by
   generalize hr : FoTyExtP.word w = r at h
-  unfold foValExtPB at h
+  unfold foValExtRPB at h
   split at h
   all_goals first | (cases hr; done) | (simp at h; done) | skip
   cases hr
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, -⟩, hc⟩, hbv⟩, hfin⟩, rfl⟩, rfl⟩ := h
-  exact ⟨_, _, _, _, rfl, rfl, hc, hbv, hfin⟩
+  obtain ⟨rfl, hw⟩ := h
+  exact ⟨_, rfl, hw⟩
 
 /-- The byte list of a `ByteArray` result reads back. -/
 theorem kreadBytes_of_view
@@ -275,11 +294,9 @@ theorem kreadBytes_of_view
     (hcons : plainCtorB I sch.list.consCtor [0] 2 = true)
     (hkn : I.ctorKey sch.list.nilCtor = .src sch.list.nilCtor)
     (hkc : I.ctorKey sch.list.consCtor = .src sch.list.consCtor)
-    {u bv fin : CId} (hu : p.wordCtor? .w8 = some u) (hbv : p.known.bitVecOfFin = some bv)
-    (hfin : p.known.finMk = some fin) (hU : unbox0B I u [] = true)
-    (hBV : unbox0B I bv [] = true) (hFin : unbox0B I fin [] = true) :
+    (hR : wordReadB I p .w8 = true) :
     ∀ (n : Nat) (v : Value) (e : KExpr) (l' : Lam.Val) (xs : List Lam.Val) (os ws : List Obs)
-      (t : Rt.FoTy), sizeOf v < n → foValExtPB p sch κ (.list (.word .w8)) v e = true →
+      (t : Rt.FoTy), sizeOf v < n → foValExtRPB p sch κ (.list (.word .w8)) v e = true →
       Lam.Erase.eraseVal I v = some l' →
       Lam.Val.asList (.src sch.list.nilCtor) (.src sch.list.consCtor) l' = some xs →
       Lam.Erase.Proof.obsList xs = some os →
@@ -288,7 +305,7 @@ theorem kreadBytes_of_view
   | 0, _, _, _, _, _, _, _, hn, _, _, _, _, _ => absurd hn (Nat.not_lt_zero _)
   | n + 1, v, e, l', xs, os, ws, t, hn, hO, hE, hL, hX, hW => by
     generalize hr : FoTyExtP.list (.word .w8) = r at hO
-    unfold foValExtPB at hO
+    unfold foValExtRPB at hO
     split at hO
     all_goals first | (cases hr; done) | (simp at hO; done) | skip
     · cases hr
@@ -320,11 +337,8 @@ theorem kreadBytes_of_view
       | some xs' =>
         simp [Lam.Val.asList, hxs] at hL
         subst hL
-        obtain ⟨c', bv', fin', m, rfl, rfl, hc', hbv', hfin'⟩ := foValExtPB_word hOh
-        rw [hu] at hc'; cases hc'
-        rw [hbv] at hbv'; cases hbv'
-        rw [hfin] at hfin'; cases hfin'
-        rw [unbox0B_spec hU, unbox0B_spec hBV, unbox0B_spec hFin] at hxh
+        obtain ⟨m, rfl, hw⟩ := foValExtRPB_word hOh
+        rw [eraseVal_word hR hw] at hxh
         simp [Lam.Erase.eraseVal] at hxh
         subst hxh
         obtain ⟨oh, os', hoh, hos', rfl⟩ := obsList_cons hX
@@ -334,7 +348,7 @@ theorem kreadBytes_of_view
         obtain ⟨_, _, wh, ws', he, hwh, hws', rfl⟩ := fieldsView_cons hW
         cases he
         rw [treeView_nat hwh]
-        have ih := kreadBytes_of_view hnil hcons hkn hkc hu hbv hfin hU hBV hFin n _ _ xt xs' os'
+        have ih := kreadBytes_of_view hnil hcons hkn hkc hR n _ _ xt xs' os'
           ws' t (by simp only [Value.con.sizeOf_spec, List.cons.sizeOf_spec] at hn; omega) hOt
           hxt hxs hos' hws'
         simp [kreadBytes, ih]
@@ -342,13 +356,13 @@ theorem kreadBytes_of_view
 /-- **Lemma (ii), below a size bound.** -/
 theorem kreadExt_lt :
     ∀ (n : Nat) (res : FoTyExtP) (sv : Value) (eo : KExpr) (o w : Obs) (ty : Rt.FoTy),
-      sizeOf sv < n → extReadFactsB I T p sch res = true → foValExtPB p sch κ res sv eo = true →
+      sizeOf sv < n → extReadFactsB I T p sch res = true → foValExtRPB p sch κ res sv eo = true →
       (Lam.Erase.eraseVal I sv).bind Lam.Erase.Proof.obsV = some o →
       treeView T G ty o = some w → kreadExt I T p sch κ res w = some eo
   | 0, _, _, _, _, _, _, hn, _, _, _, _ => absurd hn (Nat.not_lt_zero _)
   | n + 1, res, sv, eo, o, w, ty, hn, hF, hO, hE, hW => by
     have hF0 := hF
-    unfold foValExtPB at hO
+    unfold foValExtRPB at hO
     split at hO
     all_goals first | (simp at hO; done) | (simp [extReadFactsB] at hF; done) | skip
     · -- `Nat`
@@ -379,6 +393,15 @@ theorem kreadExt_lt :
         simp only [decide_eq_true_eq] at hcs
         simp [kreadExt, hD, find?_of_tagsApart hF hcs htag]
       next => cases hcs
+    · -- a word
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hO
+      obtain ⟨rfl, hw⟩ := hO
+      simp only [extReadFactsB] at hF
+      rw [eraseVal_word hF hw] at hE
+      simp [Lam.Erase.eraseVal, Lam.Erase.Proof.obsV] at hE
+      subst hE
+      rw [treeView_nat hW]
+      simp [kreadExt]
     · -- a pair
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hO
       obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hOa⟩, hOb⟩ := hO
@@ -467,28 +490,16 @@ theorem kreadExt_lt :
         simp [Lam.Erase.Proof.obsV, hos] at hov
         subst hov
         obtain ⟨t, ws, hfv, rfl⟩ := treeView_arr hW
-        cases hu : p.wordCtor? .w8 with
-        | none => rw [hu] at hW8; cases hW8
-        | some u =>
-          cases hbv : p.known.bitVecOfFin with
-          | none => rw [hu, hbv] at hW8; cases hW8
-          | some bv =>
-            cases hfin : p.known.finMk with
-            | none => rw [hu, hbv, hfin] at hW8; cases hW8
-            | some fin =>
-              rw [hu, hbv, hfin] at hW8
-              simp only [Bool.and_eq_true] at hW8
-              obtain ⟨⟨hU, hBV⟩, hFin⟩ := hW8
-              have hb := kreadBytes_of_view (G := G) hN hC hkn hkc hu hbv hfin hU hBV hFin
-                (sizeOf _ + 1) _ _ l' xs os ws t (Nat.lt_succ_self _) hOl hl' hxs hos hfv
-              simp [kreadExt, hb]
+        have hb := kreadBytes_of_view (G := G) hN hC hkn hkc hW8
+          (sizeOf _ + 1) _ _ l' xs os ws t (Nat.lt_succ_self _) hOl hl' hxs hos hfv
+        simp [kreadExt, hb]
 
-/-- **Lemma (ii)**: under the reading facts, the kernel term `foValExtPB` assigns to a source
+/-- **Lemma (ii)**: under the reading facts, the kernel term `foValExtRPB` assigns to a source
 value is the one `kreadExt` reads off the tree view of the value's erasure, at any readback
 type. -/
 theorem kreadExt_of_view {res : FoTyExtP} {sv : Value} {eo : KExpr} {o w : Obs}
     {ty : Rt.FoTy} (hF : extReadFactsB I T p sch res = true)
-    (hO : foValExtPB p sch κ res sv eo = true)
+    (hO : foValExtRPB p sch κ res sv eo = true)
     (hE : (Lam.Erase.eraseVal I sv).bind Lam.Erase.Proof.obsV = some o)
     (hW : treeView T G ty o = some w) : kreadExt I T p sch κ res w = some eo :=
   kreadExt_lt (sizeOf sv + 1) res sv eo o w ty (Nat.lt_succ_self _) hF hO hE hW
