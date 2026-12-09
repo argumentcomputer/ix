@@ -2105,6 +2105,7 @@ private theorem resultOk_viewOf_to_treeViewOf {p : Program} {I : Lam.Erase.Input
         | nat _ => cases foTy <;> simp [ho, Rt.tagify] at hvt
         | word _ => cases foTy <;> simp [ho, Rt.tagify] at hvt
         | bytes _ => cases foTy <;> simp [ho, Rt.tagify] at hvt
+        | arr _ => cases foTy <;> simp [ho, Rt.tagify] at hvt
         | ctor cid fs =>
           cases fs with
           | nil => simpa only [ho, Option.bind_some, treeView_ctor0_eq_tagify] using hvt
