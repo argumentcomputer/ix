@@ -57,11 +57,11 @@ def checkArtifactShape (policy : CompilePolicy) (kind : ExeKind) (arity : Nat)
     | .plainRc =>
       if SrcShape.natRootOk a.src sc 0 n then .ok sc
       else .error { stage := .cert, code := "shape.root",
-                    message := s!"root 0 is not a Nat root of the plain-RC shape certificate at {n} parameters" }
+                    message := s!"root 0 is not a Nat root of the plain-RC shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc 0 n}" }
     | .immortal | .zeroRc =>
       if SrcShape.rootOk a.front sc 0 n then .ok sc
       else .error { stage := .cert, code := "shape.root",
-                    message := s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters" }
+                    message := s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc 0 n}" }
   else
     .error { stage := .cert, code := "shape.cert",
              message := "the shape certificate does not check" }
@@ -88,11 +88,11 @@ def checkArtifactShapeT (policy : CompilePolicy) (kind : ExeKind) (arity : Nat)
     | .plainRc =>
       if SrcShape.natRootOk a.src sc 0 arity then .ok sc
       else .error { stage := .cert, code := "shape.root",
-                    message := s!"root 0 is not a Nat root of the plain-RC trap-allowing shape certificate at {arity} parameters" }
+                    message := s!"root 0 is not a Nat root of the plain-RC trap-allowing shape certificate at {arity} parameters: {SrcShape.natRootMiss a.src sc 0 arity}" }
     | .immortal | .zeroRc =>
       if SrcShape.rootOk a.front sc 0 arity then .ok sc
       else .error { stage := .cert, code := "shape.root",
-                    message := s!"root 0 is not a Nat or enumeration root of the trap-allowing shape certificate at {arity} parameters" }
+                    message := s!"root 0 is not a Nat or enumeration root of the trap-allowing shape certificate at {arity} parameters: {SrcShape.natRootMiss a.src sc 0 arity}" }
   else
     .error { stage := .cert, code := "shape.cert",
              message := "the trap-allowing shape certificate does not check" }
@@ -114,11 +114,11 @@ def checkAllRootsShape (policy : CompilePolicy) (a : Recheck.Artifact) : Except 
     | .plainRc =>
       unless SrcShape.natRootOk a.src sc i n do
         throw { stage := .cert, code := "shape.root",
-                message := s!"root {i} is not a Nat root of the plain-RC shape certificate at {n} parameters" }
+                message := s!"root {i} is not a Nat root of the plain-RC shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc i n}" }
     | .immortal | .zeroRc =>
       unless SrcShape.rootOk a.front sc i n do
         throw { stage := .cert, code := "shape.root",
-                message := s!"root {i} is not a Nat or enumeration root of the shape certificate at {n} parameters" }
+                message := s!"root {i} is not a Nat or enumeration root of the shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc i n}" }
   pure sc
 
 /-- **HOOK (b): production kernel-meaning grounding decision on a replayed artifact.**

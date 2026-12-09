@@ -543,7 +543,7 @@ def checkShapeZero (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert :
   else if SrcShape.certOk a.src sc then
     if SrcShape.rootOk a.front sc 0 n then .ok sc
     else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters")
+      s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc 0 n}")
   else
     .error (shapeErr "shape.cert" "the shape certificate does not check")
 
@@ -557,7 +557,7 @@ def checkShapeRc (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape
   else if SrcShape.certOk a.front.src sc then
     if SrcShape.natRootOk a.front.src sc 0 n then .ok sc
     else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat root of the plain-RC shape certificate at {n} parameters")
+      s!"root 0 is not a Nat root of the plain-RC shape certificate at {n} parameters: {SrcShape.natRootMiss a.front.src sc 0 n}")
   else
     .error (shapeErr "shape.cert" "the shape certificate does not check")
 
@@ -584,7 +584,7 @@ def checkShapeZeroT (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert 
   else if SrcShape.certOkT a.src sc then
     if SrcShape.rootOk a.front sc 0 n then .ok sc
     else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat or enumeration root of the trap-allowing shape certificate at {n} parameters")
+      s!"root 0 is not a Nat or enumeration root of the trap-allowing shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc 0 n}")
   else
     .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
 
@@ -598,7 +598,7 @@ def checkShapeRcT (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShap
   else if SrcShape.certOkT a.front.src sc then
     if SrcShape.natRootOk a.front.src sc 0 n then .ok sc
     else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat root of the plain-RC trap-allowing shape certificate at {n} parameters")
+      s!"root 0 is not a Nat root of the plain-RC trap-allowing shape certificate at {n} parameters: {SrcShape.natRootMiss a.front.src sc 0 n}")
   else
     .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
 

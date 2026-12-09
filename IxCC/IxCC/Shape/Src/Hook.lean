@@ -59,6 +59,19 @@ def natRootOk (src : Src.Program) (sc : Cert) (r n : Nat) : Bool :=
       decide (Recheck.resultTy src c = some .nat)
   | none => false
 
+/-- Diagnostic text for a refused `natRootOk src sc r n`: which conjunct failed. Not read by
+any check. -/
+def natRootMiss (src : Src.Program) (sc : Cert) (r n : Nat) : String :=
+  match src.roots[r]? with
+  | none => s!"there is no root {r}"
+  | some (_, c) =>
+    if Recheck.resultTy src c != some .nat then
+      "its declared result type is not Nat"
+    else
+      match (sc.insts.filter (·.1 == c)).length with
+      | 0 => "the shape producer proposed no instance for it"
+      | k => s!"the shape producer proposed {k} instance(s) for it, none at {n} Nat parameters"
+
 /-- Each root from `r` on is a `Nat` root at its stated parameter count. -/
 def rootsOk (src : Src.Program) (sc : Cert) : Nat → List Nat → Bool
   | _, [] => true
