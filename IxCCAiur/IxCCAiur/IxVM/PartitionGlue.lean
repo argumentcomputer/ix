@@ -15075,41 +15075,67 @@ theorem checkPreSlotDefVal_eq_of_true {rt : WRoleTable} {hashWordsFn : ByteList 
   rw [hNotMod] at hChk
   exact beq_iff_eq.mp (by simpa only [exprEqFO_eq] using hChk)
 
+private theorem buildRefKeysTreeAux_eq_with_empty (rt : WRoleTable) (i : Nat) (acc : IdxKeyTree) :
+    ∀ (rs : List DigestWords),
+      buildRefKeysTreeAux rt i acc rs = buildRefKeysTreeWithAux rt .empty i acc rs
+  | [] => rfl
+  | [_] => rfl
+  | [_, _] => rfl
+  | [_, _, _] => rfl
+  | _ :: _ :: _ :: _ :: rest => by
+    unfold buildRefKeysTreeAux buildRefKeysTreeWithAux keyOfAddrWith
+    dsimp only [addrModelLookup]
+    exact buildRefKeysTreeAux_eq_with_empty rt (Nat.succ i) _ rest
+
+private theorem buildRefKeysTreeWithAux_congr (rt : WRoleTable) (mk₁ mk₂ : AddrModelTrie)
+    (i : Nat) (acc : IdxKeyTree) :
+    ∀ (rs : List DigestWords),
+      (∀ r ∈ rs, addrModelLookup mk₁ r = addrModelLookup mk₂ r) →
+      buildRefKeysTreeWithAux rt mk₁ i acc rs = buildRefKeysTreeWithAux rt mk₂ i acc rs
+  | [], _ => rfl
+  | [a0], hR => by
+    have h0 : keyOfAddrWith rt mk₁ a0 = keyOfAddrWith rt mk₂ a0 := by
+      unfold keyOfAddrWith; rw [hR a0 (by simp)]
+    simp only [buildRefKeysTreeWithAux, h0]
+  | [a0, a1], hR => by
+    have h0 : keyOfAddrWith rt mk₁ a0 = keyOfAddrWith rt mk₂ a0 := by
+      unfold keyOfAddrWith; rw [hR a0 (by simp)]
+    have h1 : keyOfAddrWith rt mk₁ a1 = keyOfAddrWith rt mk₂ a1 := by
+      unfold keyOfAddrWith; rw [hR a1 (by simp)]
+    simp only [buildRefKeysTreeWithAux, h0, h1]
+  | [a0, a1, a2], hR => by
+    have h0 : keyOfAddrWith rt mk₁ a0 = keyOfAddrWith rt mk₂ a0 := by
+      unfold keyOfAddrWith; rw [hR a0 (by simp)]
+    have h1 : keyOfAddrWith rt mk₁ a1 = keyOfAddrWith rt mk₂ a1 := by
+      unfold keyOfAddrWith; rw [hR a1 (by simp)]
+    have h2 : keyOfAddrWith rt mk₁ a2 = keyOfAddrWith rt mk₂ a2 := by
+      unfold keyOfAddrWith; rw [hR a2 (by simp)]
+    simp only [buildRefKeysTreeWithAux, h0, h1, h2]
+  | a0 :: a1 :: a2 :: a3 :: rest, hR => by
+    have h0 : keyOfAddrWith rt mk₁ a0 = keyOfAddrWith rt mk₂ a0 := by
+      unfold keyOfAddrWith; rw [hR a0 (by simp)]
+    have h1 : keyOfAddrWith rt mk₁ a1 = keyOfAddrWith rt mk₂ a1 := by
+      unfold keyOfAddrWith; rw [hR a1 (by simp)]
+    have h2 : keyOfAddrWith rt mk₁ a2 = keyOfAddrWith rt mk₂ a2 := by
+      unfold keyOfAddrWith; rw [hR a2 (by simp)]
+    have h3 : keyOfAddrWith rt mk₁ a3 = keyOfAddrWith rt mk₂ a3 := by
+      unfold keyOfAddrWith; rw [hR a3 (by simp)]
+    simp only [buildRefKeysTreeWithAux, h0, h1, h2, h3]
+    exact buildRefKeysTreeWithAux_congr rt mk₁ mk₂ (Nat.succ i) _ rest
+      (fun x hx => hR x (by simp [hx]))
+
 theorem buildRefKeysTreeWith_eq_of_modelKeys_eq (rt : WRoleTable) (mk₁ mk₂ : AddrModelTrie)
     (refs : List DigestWords)
     (hEq : ∀ r ∈ refs, addrModelLookup mk₁ r = addrModelLookup mk₂ r) :
     buildRefKeysTreeWith rt mk₁ refs = buildRefKeysTreeWith rt mk₂ refs := by
-  have hEmpty : ∀ (rs : List DigestWords) (i : Nat) (acc : IdxKeyTree),
-      buildRefKeysTreeAux rt i acc rs = buildRefKeysTreeWithAux rt .empty i acc rs := by
-    intro rs
-    induction rs with
-    | nil => intro _ _; rfl
-    | cons r rest ih =>
-      intro i acc
-      unfold buildRefKeysTreeAux buildRefKeysTreeWithAux keyOfAddrWith
-      dsimp only [addrModelLookup]
-      exact ih (Nat.succ i) _
   have hUnfold : ∀ (mk : AddrModelTrie),
       buildRefKeysTreeWith rt mk refs = buildRefKeysTreeWithAux rt mk 0 .empty refs := by
     intro mk
     cases mk with
-    | empty => exact hEmpty refs 0 .empty
+    | empty => exact buildRefKeysTreeAux_eq_with_empty rt 0 .empty refs
     | leaf _ _ | branch _ _ _ | bucket _ => rfl
-  have hAux : ∀ (rs : List DigestWords) (i : Nat) (acc : IdxKeyTree),
-      (∀ r ∈ rs, addrModelLookup mk₁ r = addrModelLookup mk₂ r) →
-      buildRefKeysTreeWithAux rt mk₁ i acc rs = buildRefKeysTreeWithAux rt mk₂ i acc rs := by
-    intro rs
-    induction rs with
-    | nil => intro _ _ _; rfl
-    | cons r rest ih =>
-      intro i acc hR
-      unfold buildRefKeysTreeWithAux
-      have hrEq : keyOfAddrWith rt mk₁ r = keyOfAddrWith rt mk₂ r := by
-        unfold keyOfAddrWith; rw [hR r List.mem_cons_self]
-      rw [hrEq]
-      exact ih (Nat.succ i) _ (fun x hx => hR x (List.mem_cons_of_mem _ hx))
   rw [hUnfold mk₁, hUnfold mk₂]
-  exact hAux refs 0 .empty hEq
+  exact buildRefKeysTreeWithAux_congr rt mk₁ mk₂ 0 .empty refs hEq
 
 /-- Under `¬ PartitionLoadedCollision`, any `.axio` or `d.kind = .defn` constant loaded in two
 authenticated stores of the partition has identical `WConstant` payload (`lc₁.c = lc₂.c`). -/
