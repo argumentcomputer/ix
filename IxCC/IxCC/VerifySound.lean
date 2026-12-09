@@ -886,15 +886,16 @@ theorem verifySoundObjExtCoreWithAsserts_ok
       simp only [hda] at h
       exact ⟨by unfold verifySoundObjExtCore; simp only [hrep]; exact h, rep, rfl, hda⟩
 
-/-! ## Grounded CLI executable verifier (`verifyExeBytesGrounded`)
+/-! ## Shape-level executable verifier (`verifyExeBytesShapeChecked`)
 
-Connects `ixcc verify-exe --grounded` (`Exe.Cert.verifyExeBytesCore`) with
+Runs no grounding (kernel meaning); grounding is `Exe.Cert.verifyExeBytesGrounded`. Connects
+the typed executable replay (`Exe.Cert.verifyExeBytesTyped`) with
 `SrcShape.certOk` / `SrcShape.certOkT` + `SrcShape.frontRootsOk` and `DefAsserts`
 in a single replay pass, refusing uncertified `--bignat` executables and
 discharging W3 (`goesWrong`) at the CLI boundary. -/
 
 /-- Which certified `SrcShape` soundness discipline accepted the executable in
-`verifyExeBytesGrounded`:
+`verifyExeBytesShapeChecked`:
 * `.scalar`: `SrcShape.certOk a.src sc = true` (proving `NeverWrong`: zero stuck
   states and zero traps on every covered input, discharging W3 completely);
 * `.array`: `SrcShape.certOkT a.src sc = true` (proving `NeverStuck` on array-using
@@ -977,10 +978,10 @@ def checkReplayShape (rep : Exe.Cert.VerifiedReplay) (arity : Nat) :
       else none
   | .bigNat _ _ _ => none
 
-/-- Outcome of grounded executable verification (`verifyExeBytesGrounded`): bundles
+/-- Outcome of shape-level executable verification (`verifyExeBytesShapeChecked`): bundles
 `Exe.Cert.VerifiedExe` together with the certified `ShapeMode` and checked
 `SrcShape.Cert`. -/
-structure GroundedVerifiedExe where
+structure ShapeCheckedVerifiedExe where
   verified : Exe.Cert.VerifiedExe
   shapeMode : ShapeMode
   shapeCert : SrcShape.Cert
@@ -996,11 +997,11 @@ certificate (`SrcShape.certOk` or `SrcShape.certOkT`, plus `frontRootsOk` on
 immortal/zero-RC fronts and `rcPlainRootOk` on plain-RC fronts) so W3 is
 discharged across ALL 4 certified routes (`.zero`, `.opt`, `.plainRc`, `.rcOpt`)
 at the CLI boundary. -/
-def verifyExeBytesGrounded (exeBytes : ByteArray)
+def verifyExeBytesShapeChecked (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
-    Except Recheck.Err GroundedVerifiedExe := do
+    Except Recheck.Err ShapeCheckedVerifiedExe := do
   let (v, rep) ← Exe.Cert.verifyExeBytesTyped exeBytes extEnv? extEq? limits {}
   match checkReplayShape rep v.claim.abiArity with
   | some (shapeMode, shapeCert) => pure { verified := v, shapeMode, shapeCert }
@@ -1022,7 +1023,7 @@ structure CertifiedVerifiedExe where
    cross-checking Mode `0x02` header byte `[11]` against inner Mode `0x01` byte `[9]` high nibble).
 2. Refuses fail-closed (`"exe.cert.level"`) if `embedded.rank < minLevel.rank`.
 3. Enforces `effective := CertLevel.max minLevel embedded` (anti-downgrade: an executable
-   stamped `.shaped` or `.grounded` MUST pass single-pass `verifyExeBytesGrounded` — with empty
+   stamped `.shaped` or `.grounded` MUST pass single-pass `verifyExeBytesShapeChecked` — with empty
    `BigNatTrust := {}` and 8/8 `checkReplayShape` — even when `minLevel = .replayOnly`).
 4. At `effective = .grounded`, additionally requires the kernel-meaning grounding verifier
    `Exe.Cert.verifyExeBytesCertified .grounded` (HOOK (b)) to accept the same bytes, so a trailer stamped
@@ -1043,11 +1044,11 @@ def verifyExeBytesCertified (minLevel : X86.Exe.Cert.CertLevel) (exeBytes : Byte
     let v ← Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? limits bigNatTrust
     pure { verified := v, enforcedLevel := .replayOnly, shape? := none }
   | .shaped =>
-    let g ← verifyExeBytesGrounded exeBytes extEnv? extEq? limits
+    let g ← verifyExeBytesShapeChecked exeBytes extEnv? extEq? limits
     pure { verified := g.verified, enforcedLevel := .shaped,
            shape? := some (g.shapeMode, g.shapeCert) }
   | .grounded =>
-    let g ← verifyExeBytesGrounded exeBytes extEnv? extEq? limits
+    let g ← verifyExeBytesShapeChecked exeBytes extEnv? extEq? limits
     let _ ← Exe.Cert.verifyExeBytesCertified .grounded exeBytes extEnv? extEq? limits
     pure { verified := g.verified, enforcedLevel := .grounded,
            shape? := some (g.shapeMode, g.shapeCert) }
@@ -1332,8 +1333,8 @@ def GroundedReplaySound (cfg : Recheck.Config) (P : Src.Program) (arity : Nat)
         (∀ k, Sem.Lang.run (rcOptArt.linked D) (0, ns) k ≠ .stuck))
   | .bigNat _ _ _ => False
 
-/-- **Grounded CLI executable soundness (`verify-exe --grounded`)**:
-when `verifyExeBytesGrounded` accepts an executable (`exeBytes`), establishes:
+/-- **Shape-level executable soundness (`verifyExeBytesShapeChecked`, no grounding)**:
+when `verifyExeBytesShapeChecked` accepts an executable (`exeBytes`), establishes:
 1. Full `Exe.Cert.verifyExeBytes` acceptance under empty `BigNatTrust := {}`
    (refusing uncertified `--bignat`: `g.verified.isBigNat = false`);
 2. Full `KF-4` + `SP-0` + `N5` kernel admission, canonical relevance,
@@ -1345,9 +1346,9 @@ when `verifyExeBytesGrounded` accepts an executable (`exeBytes`), establishes:
    across ALL 4 certified routes (`.zero`, `.opt`, `.plainRc`, `.rcOpt`),
    discharges `GoesWrong` on `.scalar` (`certOk`) and discharges `.stuck`
    on `.array` (`certOkT`), with zero `.bigNat` escape. -/
-theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {g : GroundedVerifiedExe}
-    (h : verifyExeBytesGrounded exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok g) :
+theorem verifyExeBytesShapeChecked_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {g : ShapeCheckedVerifiedExe}
+    (h : verifyExeBytesShapeChecked exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok g) :
     Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} = .ok g.verified ∧
     g.verified.isBigNat = false ∧
     ∃ (inp : Recheck.Input) (certText : String) (rep : Exe.Cert.VerifiedReplay),
@@ -1357,7 +1358,7 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray} {extEnv? extEq? : Op
       ReplayShapeOk g.verified.claim.abiArity g.shapeMode g.shapeCert rep ∧
       Exe.Cert.checkCertDefAsserts cfg inp g.verified.claim.policy certText {} = true ∧
       GroundedReplaySound cfg inp.program g.verified.claim.abiArity g.shapeMode g.shapeCert rep := by
-  unfold verifyExeBytesGrounded at h
+  unfold verifyExeBytesShapeChecked at h
   simp only [bind, Except.bind] at h
   cases htyped : Exe.Cert.verifyExeBytesTyped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} with
   | error e => simp [htyped] at h
@@ -1431,12 +1432,12 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray} {extEnv? extEq? : Op
       | bigNat _ _ _ =>
         exact hshOk.elim
 
-/-- `trailerCertLevel` agrees with `g.verified.certLevel` whenever `verifyExeBytesGrounded` succeeds. -/
-theorem verifyExeBytesGrounded_certLevel {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {limits : Ix.Kernel.Admission.Limits} {g : GroundedVerifiedExe}
-    (h : verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok g) :
+/-- `trailerCertLevel` agrees with `g.verified.certLevel` whenever `verifyExeBytesShapeChecked` succeeds. -/
+theorem verifyExeBytesShapeChecked_certLevel {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {g : ShapeCheckedVerifiedExe}
+    (h : verifyExeBytesShapeChecked exeBytes extEnv? extEq? limits = .ok g) :
     Exe.Cert.trailerCertLevel exeBytes = .ok g.verified.certLevel := by
-  unfold verifyExeBytesGrounded at h
+  unfold verifyExeBytesShapeChecked at h
   simp only [bind, Except.bind] at h
   cases htyped : Exe.Cert.verifyExeBytesTyped exeBytes extEnv? extEq? limits {} with
   | error e => simp [htyped] at h
@@ -1459,7 +1460,7 @@ whenever `verifyExeBytesCertified minLevel exeBytes extEnv? extEq? defaultLimits
 4. `.replayOnly` is accepted ONLY when BOTH `minLevel = .replayOnly` AND
    `c.verified.certLevel = .replayOnly`;
 5. Whenever `c.enforcedLevel ≠ .replayOnly` (equivalently `minLevel ≠ .replayOnly ∨
-   c.verified.certLevel ≠ .replayOnly`), full single-pass `verifyExeBytesGrounded` (8/8
+   c.verified.certLevel ≠ .replayOnly`), full single-pass `verifyExeBytesShapeChecked` (8/8
    `VerifiedReplay` + `checkReplayShape` + `DefAsserts` + fail-closed `BigNatTrust := {}`)
    succeeded on `exeBytes`. -/
 theorem verifyExeBytesCertified_sound {minLevel : X86.Exe.Cert.CertLevel}
@@ -1476,8 +1477,8 @@ theorem verifyExeBytesCertified_sound {minLevel : X86.Exe.Cert.CertLevel}
       Exe.Cert.verifyExeBytes exeBytes extEnv? extEq?
         Src.KernelFront.defaultLimits bigNatTrust = .ok c.verified) ∧
     (c.enforcedLevel ≠ .replayOnly →
-      ∃ g : GroundedVerifiedExe,
-        verifyExeBytesGrounded exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok g ∧
+      ∃ g : ShapeCheckedVerifiedExe,
+        verifyExeBytesShapeChecked exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok g ∧
         g.verified = c.verified ∧
         c.shape? = some (g.shapeMode, g.shapeCert)) ∧
     (c.enforcedLevel = .grounded →
@@ -1512,20 +1513,20 @@ theorem verifyExeBytesCertified_sound {minLevel : X86.Exe.Cert.CertLevel}
             (fun _ => ⟨hmin0, hemb0, rfl⟩), (fun hne => absurd rfl hne), (fun heq => by cases heq)⟩
       | shaped =>
         simp only [heff] at h
-        cases hg : verifyExeBytesGrounded exeBytes extEnv? extEq? Src.KernelFront.defaultLimits with
+        cases hg : verifyExeBytesShapeChecked exeBytes extEnv? extEq? Src.KernelFront.defaultLimits with
         | error e => simp [hg] at h
         | ok g =>
           simp only [hg, pure, Except.pure, Except.ok.injEq] at h
           subst h
           have hlv : embedded = g.verified.certLevel :=
-            Except.ok.inj (hemb.symm.trans (verifyExeBytesGrounded_certLevel hg))
+            Except.ok.inj (hemb.symm.trans (verifyExeBytesShapeChecked_certLevel hg))
           subst hlv
           refine ⟨heff.symm, hge, heff ▸ X86.Exe.Cert.CertLevel.rank_max_left minLevel g.verified.certLevel,
             heff ▸ X86.Exe.Cert.CertLevel.rank_max_right minLevel g.verified.certLevel,
             (fun heq => by cases heq), (fun _ => ⟨g, rfl, rfl, rfl⟩), (fun heq => by cases heq)⟩
       | grounded =>
         simp only [heff] at h
-        cases hg : verifyExeBytesGrounded exeBytes extEnv? extEq? Src.KernelFront.defaultLimits with
+        cases hg : verifyExeBytesShapeChecked exeBytes extEnv? extEq? Src.KernelFront.defaultLimits with
         | error e => simp [hg] at h
         | ok g =>
           cases hvg : Exe.Cert.verifyExeBytesCertified .grounded exeBytes extEnv? extEq?
@@ -1535,7 +1536,7 @@ theorem verifyExeBytesCertified_sound {minLevel : X86.Exe.Cert.CertLevel}
             simp only [hg, hvg, pure, Except.pure, Except.ok.injEq] at h
             subst h
             have hlv : embedded = g.verified.certLevel :=
-              Except.ok.inj (hemb.symm.trans (verifyExeBytesGrounded_certLevel hg))
+              Except.ok.inj (hemb.symm.trans (verifyExeBytesShapeChecked_certLevel hg))
             subst hlv
             refine ⟨heff.symm, hge, heff ▸ X86.Exe.Cert.CertLevel.rank_max_left minLevel g.verified.certLevel,
               heff ▸ X86.Exe.Cert.CertLevel.rank_max_right minLevel g.verified.certLevel,

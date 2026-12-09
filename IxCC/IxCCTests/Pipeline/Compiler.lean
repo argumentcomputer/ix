@@ -914,6 +914,9 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expectEq a verBn 0 s!"fib --bignat verify-exe --uncertified: exit code ({verBnMsg})"
   expect a (has verBnMsg "bignat: lib-pinned partial replay (ixcc/bignat-cert/1" && has verBnMsg "replay-only")
     s!"fib --bignat verify-exe line: {verBnMsg}"
+  expect a (has verBnMsg "NOT verified" && has verBnMsg "trust of --bignat-lib" &&
+      !has verBnMsg "executable verified")
+    s!"fib --bignat verify-exe must name the trust flag it relied on: {verBnMsg}"
   let bnOptObj := w / "fib.bnopt.o"
   let bnOptExe := w / "fib.bnopt.exe"
   let bnOptCert := w / "fib.bnopt.cert.json"

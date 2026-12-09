@@ -1456,7 +1456,13 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
   let roleTable := match v.claim.roleTable with
     | some r => toString r
     | none => "none (an unbound environment)"
-  let mut out := #[s!"executable verified: kind {kindStr}, target {v.claim.target}, policy {repr v.claim.policy}, \
+  let trustFlags := (if o.bignatLib.isSome then ["--bignat-lib"] else []) ++
+    (if o.expectBigNatDigest.isSome then ["--expect-bignat-digest"] else [])
+  let head := if v.isBigNat then
+      s!"executable replayed, NOT verified (BigNat: lowerRepBig refinement unproved; accepted on the \
+        trust of {", ".intercalate trustFlags})"
+    else "executable verified"
+  let mut out := #[s!"{head}: kind {kindStr}, target {v.claim.target}, policy {repr v.claim.policy}, \
       arity {v.claim.abiArity}, core {v.coreSize} bytes, .ix.cert {v.payloadSize} bytes, \
       object {v.objectSize} bytes (blake3 {v.claim.elfHash})",
     s!"environment: root {v.claim.env}, role table {roleTable}"]
