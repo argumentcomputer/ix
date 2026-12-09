@@ -626,6 +626,7 @@ import IxCC.Ground.ArrayCheck
 import IxCC.Ground.ArrayLtCheck
 import IxCC.Ground.EmptyRecCheck
 import IxCC.Ground.TrapFreeCheck
+import IxCC.Ground.PipelineT
 import IxCC.Ground.Claim
 import IxCC.Ground.Pipeline
 import IxCC.Exe.CertShaped
