@@ -44,6 +44,7 @@ import IxCCCorrect.GroundArrayL
 import IxCCCorrect.GroundArrayExt
 import IxCCCorrect.ExtRead
 import IxCCCorrect.ExtShape
+import IxCCCorrect.GroundExtDirect
 import IxCCCorrect.GroundObject
 import IxCCCorrect.GroundObjectT
 import IxCCCorrect.OptTiers

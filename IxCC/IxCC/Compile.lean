@@ -9,6 +9,7 @@ import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.ProduceT
 import IxCC.Ground.Pipeline
 import IxCC.Ground.ExtRead
+import IxCC.Ground.ExtShape
 
 /-! # `compile`: the compiler as one pure function (`IxCC.Compile`)
 
@@ -653,6 +654,15 @@ def checkGroundReplayExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target 
   | _ =>
     .error { stage := .cert, code := "ground.ext",
              message := "data-result grounding covers the plain-RC route only" }
+
+/-- `IxCC.Correct.dataResShapeB` on a plain-RC replay's front: the shape certificate `sc` types
+root 0's result at a shape whose values all read back as kernel terms at `res`. Other replays:
+`false`. -/
+def dataResShapeOk (rep : Replay) (sc : SrcShape.Cert) (res : IxCC.Correct.FoTyExtP) (n : Nat) :
+    Bool :=
+  match rep with
+  | .plain _ rc _ => IxCC.Correct.dataResShapeB rc.front.src sc res n
+  | _ => false
 
 /-- **HOOK (b) for a data result on the array route** (plain-RC objects, under the trap-allowing
 shape check `checkShapeRcT`): the array grounding gate `IxCC.Correct.groundCheckAExtResR` on the

@@ -2,6 +2,7 @@ import IxCCCorrect.GroundExtRes
 import IxCCCorrect.GroundArrayExt
 import IxCCCorrect.ExtRead
 import IxCCCorrect.ExtShape
+import IxCCCorrect.GroundExtDirect
 import IxCCCorrect.GroundObject
 import IxCCCorrect.GroundObjectT
 import IxCCCorrect.Claim
@@ -1255,3 +1256,23 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.ExtShape.dataRes_reads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.ExtShape.dataRes_reads
+
+/-! ## `IxCCCorrect.GroundExtDirect` -/
+
+/-- info: 'IxCC.Correct.checkGroundReplayExt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayExt_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_rc_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_rc_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_rcOpt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_rcOpt_direct
+
+/-- info: 'IxCC.Correct.checkGroundReplayAExt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayAExt_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_rc_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_rc_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_rcOpt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_rcOpt_direct

@@ -112,6 +112,7 @@ theorem groundCheckAExtRes_sound {k : Src.KernelFront.Kernel} {src : Program}
     ∃ (sch : ExtSchemaP) (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId)
         (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) (root : CId),
       src.roots.head? = some (target, root) ∧
+      extSchemaOf? src (resTermOf src root) = some sch ∧
       keyOf k.acc target = some (κ root) ∧
       GroundedNatALExt src k.acc.env κ lpsOf ann Sl Inst aux sch.toGrounding root n
         res.toGrounding := by
@@ -122,7 +123,7 @@ theorem groundCheckAExtRes_sound {k : Src.KernelFront.Kernel} {src : Program}
     obtain ⟨addr, root⟩ := ar
     rw [hr] at h; dsimp only at h
     split at h
-    next res0 sch _ _ =>
+    next res0 sch _ hsch =>
       split at h
       · split at h
         next aux _ =>
@@ -138,7 +139,7 @@ theorem groundCheckAExtRes_sound {k : Src.KernelFront.Kernel} {src : Program}
                 List.replicate n FoTyExt.nat := by
               simp [List.map_replicate, FoTyExtP.toGrounding]
             rw [hargs] at h1
-            refine ⟨sch, _, _, _, _, aux, root, rfl, by rw [keyOf_eq]; exact h10,
+            refine ⟨sch, _, _, _, _, aux, root, rfl, hsch, by rw [keyOf_eq]; exact h10,
               ⟨h2, h3, h4, h5, h6, h7, rootFactsExt_of_check h1, extResCanon_of_check h8⟩⟩
           next => split at h <;> cases h
         next => cases h
@@ -162,6 +163,7 @@ theorem checkGroundReplayAExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
     (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size) :
     ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),
       a.front.src.roots.head? = some (target, root) ∧
+      extSchemaOf? a.front.src (resTermOf a.front.src root) = some sch ∧
       keyOf inp.kernel.acc target = some (κ root) ∧
       ∀ (ns : List Nat), ns.length = n → a.front.Covered c (0, ns) →
         (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
@@ -180,9 +182,9 @@ theorem checkGroundReplayAExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
         (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
   unfold Compile.checkGroundReplayAExt at hg
   dsimp only at hg
-  obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, hroot, hkey, hG⟩ :=
+  obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, hroot, hsch, hkey, hG⟩ :=
     groundCheckAExtRes_sound (groundCheckAExtResR_ok (mapError_eq_ok hg)).1
-  refine ⟨sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
+  refine ⟨sch, κ, root, hroot, hsch, hkey, fun ns hns hi => ?_⟩
   obtain ⟨hobj, hnst⟩ := Compile.checkShapeRcT_object_sound hrun hs D hD ns hns hi
   refine ⟨fun k w hw => ?_, hnst⟩
   rcases hobj k w hw with ⟨k', v, hv, hview⟩ | htrap
@@ -246,6 +248,7 @@ theorem checkArtifactGroundedAExt_rcOpt_object_sound {V : Type w} [Ix.Kernel.Set
     (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size) :
     ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),
       a.front.src.roots.head? = some (target, root) ∧
+      extSchemaOf? a.front.src (resTermOf a.front.src root) = some sch ∧
       keyOf inp.kernel.acc target = some (κ root) ∧
       ∀ (ns : List Nat), ns.length = n → a.front.Covered c.rc (0, ns) →
         (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
@@ -263,9 +266,9 @@ theorem checkArtifactGroundedAExt_rcOpt_object_sound {V : Type w} [Ix.Kernel.Set
             (0, ns) k' = .trap) ∧
         (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
   obtain ⟨-, -, ann, hg'⟩ := checkArtifactGroundedAExt_ground hg
-  obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, hroot, hkey, hG⟩ := groundCheckAExtRes_sound hg'
+  obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, hroot, hsch, hkey, hG⟩ := groundCheckAExtRes_sound hg'
   change a.front.src.roots.head? = some (target, root) at hroot
-  refine ⟨sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
+  refine ⟨sch, κ, root, hroot, hsch, hkey, fun ns hns hi => ?_⟩
   have hst : IxCC.Progress.NeverStuck a.front.source (0, ns) :=
     Exe.Cert.checkArtifactShapeT_plainRc_notStuck hs rfl rfl rfl rfl ns hns
   refine ⟨fun k w hw => ?_, IxCC.Progress.not_stuck_of_refinesOn
@@ -317,6 +320,7 @@ theorem checkArtifactGroundedAExt_rc_object_sound {V : Type w} [Ix.Kernel.SetThe
     (D : X86.Driver) (hD : D.Ok rc.backend.encoded.text.size) :
     ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),
       rc.front.src.roots.head? = some (target, root) ∧
+      extSchemaOf? rc.front.src (resTermOf rc.front.src root) = some sch ∧
       keyOf inp.kernel.acc target = some (κ root) ∧
       ∀ (ns : List Nat), ns.length = n → rc.front.Covered c (0, ns) →
         (∀ k w, Sem.Lang.run (rc.linked D) (0, ns) k = .ok w →
@@ -336,8 +340,8 @@ theorem checkArtifactGroundedAExt_rc_object_sound {V : Type w} [Ix.Kernel.SetThe
   obtain ⟨hsrc, hchk, hanf, hcfg⟩ := Exe.Cert.rcToRecheck_fields hto
   obtain ⟨-, -, ann, hg'⟩ := checkArtifactGroundedAExt_ground hg
   rw [← hsrc] at hg'
-  obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, hroot, hkey, hG⟩ := groundCheckAExtRes_sound hg'
-  refine ⟨sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
+  obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, hroot, hsch, hkey, hG⟩ := groundCheckAExtRes_sound hg'
+  refine ⟨sch, κ, root, hroot, hsch, hkey, fun ns hns hi => ?_⟩
   have hst : IxCC.Progress.NeverStuck rc.front.source (0, ns) :=
     Exe.Cert.checkArtifactShapeT_plainRc_notStuck hs hsrc hchk hanf hcfg ns hns
   refine ⟨fun k w hw => ?_, IxCC.Progress.rc_not_stuck hrun D hD (0, ns) hi hst⟩

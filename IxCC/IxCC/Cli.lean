@@ -451,9 +451,9 @@ def groundArrayResultRefusal (e : Err) : Bool :=
 
 /-- What the default level decided for root 0. -/
 inductive LevelDecision where
-  /-- The check of the level asked for accepted (whether trap-allowing, and whether grounding
-  went through the data-result gate). -/
-  | accept (trapAllowed : Bool) (dataResult : Bool)
+  /-- The check of the level asked for accepted (whether trap-allowing, whether grounding
+  went through the data-result gate, and whether `dataResShapeB` decided its reading). -/
+  | accept (trapAllowed : Bool) (dataResult : Bool) (dataReads : Bool)
   /-- Grounding refused the root's result type, and the shape check alone accepted
   (whether trap-allowing): the build is recorded `.shaped`. -/
   | shaped (why : String) (trapAllowed : Bool)
@@ -467,17 +467,17 @@ inductive LevelDecision where
 `.shaped` on the shape check's own acceptance. A `shape.root` refusal falls back to
 `.replayOnly` (`shapeRootFallback`). Every other refusal, and every refusal under an explicit
 level, stays a refusal. -/
-def groundedFallback (levelDefaulted : Bool) (grounded : Except Err (Bool × Bool))
+def groundedFallback (levelDefaulted : Bool) (grounded : Except Err (Bool × Bool × Bool))
     (shapeOnly : Unit → Except Err Bool) : Except Err LevelDecision :=
   match grounded with
-  | .ok (t, d) => .ok (.accept t d)
+  | .ok (t, d, r) => .ok (.accept t d r)
   | .error e =>
     if levelDefaulted && groundResultTypeRefusal e then
       (shapeOnly ()).map (.shaped e.message)
     else
       match shapeRootFallback levelDefaulted (.error e) with
       | .ok (.error why) => .ok (.replay why)
-      | .ok (.ok t) => .ok (.accept t false)
+      | .ok (.ok t) => .ok (.accept t false false)
       | .error e => .error e
 
 /-- The `groundFallbackNote` reason of a `.shaped` fallback on the root's result type. -/
@@ -1471,19 +1471,19 @@ data-result reader), a plain build whose result type grounding refuses (`groundR
 that one is grounded by the data-result gate `Compile.checkGroundReplayExt` when it accepts.
 Likewise on the trap-allowing route: a result type the array grounding refuses
 (`groundArrayResultRefusal`) is grounded by `Compile.checkGroundReplayAExt` when it accepts.
-Returns whether the trap-allowing route is the one that accepted, and whether the data-result gate
-is. -/
+Returns whether the trap-allowing route is the one that accepted, whether the data-result gate
+is, and whether `Compile.dataResShapeOk` holds of the result it grounded. -/
 def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
     (kind : X86.Exe.Cert.ExeKind) (target : Ixon.Address) (dataResults : Bool) :
-    Except Err (Bool × Bool) :=
+    Except Err (Bool × Bool × Bool) :=
   match Compile.checkShape rep n with
   | .ok sc =>
     match Compile.checkGroundReplay inp rep kind target sc with
-    | .ok _ => .ok (false, false)
+    | .ok _ => .ok (false, false, false)
     | .error e =>
       if dataResults && kind == .plain && groundResultTypeRefusal e then
         match Compile.checkGroundReplayExt inp rep n target with
-        | .ok _ => .ok (false, true)
+        | .ok sig => .ok (false, true, Compile.dataResShapeOk rep sc sig.2 n)
         | .error eX => .error { e with message := s!"{e.message}; data-result grounding: {eX.message}" }
       else .error e
   | .error e =>
@@ -1491,11 +1491,11 @@ def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
       match Compile.checkShapeT rep n with
       | .ok sc =>
         match Compile.checkGroundReplayT inp rep kind target sc with
-        | .ok _ => .ok (true, false)
+        | .ok _ => .ok (true, false, false)
         | .error eA =>
           if dataResults && kind == .plain && groundArrayResultRefusal eA then
             match Compile.checkGroundReplayAExt inp rep n target with
-            | .ok _ => .ok (true, true)
+            | .ok res => .ok (true, true, Compile.dataResShapeOk rep sc res n)
             | .error eX =>
               .error { eA with message := s!"{eA.message}; array data-result grounding: {eX.message}" }
           else .error eA
@@ -1509,19 +1509,20 @@ def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
 `Exe.Cert.checkArtifactGroundedExt` when it accepts, and on the trap-allowing route one whose
 result type the array grounding refuses (`groundArrayResultRefusal`) by
 `Exe.Cert.checkArtifactGroundedAExt`. Returns whether the trap-allowing route is the
-one that accepted, and whether the data-result gate is. -/
+one that accepted, whether the data-result gate is, and whether `dataResShapeB` holds of the
+result it grounded. -/
 def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (target : Ixon.Address) (kind : X86.Exe.Cert.ExeKind) (arity : Nat)
     (certText : String) (a : Artifact) (dataResults : Bool) :
-    Except Err (Bool × Bool) :=
+    Except Err (Bool × Bool × Bool) :=
   match Exe.Cert.checkArtifactShape policy kind arity a with
   | .ok sc =>
     match Exe.Cert.checkArtifactGrounded cfg inp policy target kind certText a sc with
-    | .ok _ => .ok (false, false)
+    | .ok _ => .ok (false, false, false)
     | .error e =>
       if dataResults && kind == .plain && policy == .plainRc && groundResultTypeRefusal e then
         match Exe.Cert.checkArtifactGroundedExt inp policy target kind arity certText a with
-        | .ok _ => .ok (false, true)
+        | .ok sig => .ok (false, true, IxCC.Correct.dataResShapeB a.src sc sig.2 arity)
         | .error eX => .error { e with message := s!"{e.message}; data-result grounding: {eX.message}" }
       else .error e
   | .error e =>
@@ -1529,11 +1530,11 @@ def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
       match Exe.Cert.checkArtifactShapeT policy kind arity a with
       | .ok sc =>
         match Exe.Cert.checkArtifactGroundedT cfg inp policy target kind certText a sc with
-        | .ok _ => .ok (true, false)
+        | .ok _ => .ok (true, false, false)
         | .error eA =>
           if dataResults && kind == .plain && policy == .plainRc && groundArrayResultRefusal eA then
             match Exe.Cert.checkArtifactGroundedAExt inp policy target kind arity certText a with
-            | .ok _ => .ok (true, true)
+            | .ok res => .ok (true, true, IxCC.Correct.dataResShapeB a.src sc res arity)
             | .error eX =>
               .error { eA with message := s!"{eA.message}; array data-result grounding: {eX.message}" }
           else .error eA
@@ -1585,7 +1586,8 @@ def qualifyNoEmbed (noEmbedCert : Bool) (line : String) : String :=
 /-- The status line of a level on a route where a proved theorem about the emitted object or
 executable backs it (`certStatusLine`). -/
 def certStatusLineBacked (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
-    (trapAllowed : Bool := false) (dataResult : Bool := false) : String :=
+    (trapAllowed : Bool := false) (dataResult : Bool := false) (dataReads : Bool := false) :
+    String :=
   match lvl with
   | .shaped =>
     if trapAllowed then
@@ -1596,7 +1598,20 @@ def certStatusLineBacked (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool :=
       "certification: shaped (HOOK (a) shape verified, no stuck-source escape; \
         grounding not run — kernel meaning not established)"
   | .grounded =>
-    if dataResult && trapAllowed then
+    if dataResult && dataReads && trapAllowed then
+      "certification: grounded, trap-allowing, data result (HOOK (a) array shape + HOOK (b) array \
+        data-result grounding verified; object-level: every value the object returns reads back as \
+        a kernel term that denotes the kernel's meaning of the call, or the source traps and the \
+        object reports it; the object is stuck at no clock; \
+        IxCC.Correct.checkGroundReplayAExt_direct, checkArtifactGroundedAExt_rc_direct, \
+        checkArtifactGroundedAExt_rcOpt_direct)"
+    else if dataResult && dataReads then
+      "certification: grounded, data result (HOOK (a) shape + HOOK (b) data-result grounding \
+        verified; object-level: every value the object returns reads back as a kernel term that \
+        denotes the kernel's meaning of the call, and the object goes wrong at no clock; not \
+        Tier1/Tier2; IxCC.Correct.checkGroundReplayExt_direct, checkArtifactGroundedExt_rc_direct, \
+        checkArtifactGroundedExt_rcOpt_direct)"
+    else if dataResult && trapAllowed then
       "certification: kernel-checked source, output conditional, trap-allowing, data result \
         (HOOK (a) array shape + HOOK (b) array data-result grounding verified; object-level, \
         conditional: a returned value is the view of SrcEval's value, and that value's kernel \
@@ -1628,10 +1643,12 @@ about the emitted object or executable backs the grounded level on the route tha
 one, the line names what was checked (the source against the kernel) and does not claim the
 grounded level for the output. `scalarObject` marks an object (no executable) whose root returns
 a `Nat` or an enumeration, on the scalar or the trap-allowing shape route, whose theorems are
-the object ones (`IxCCCorrect.GroundObject`, `IxCCCorrect.GroundObjectT`). -/
+the object ones (`IxCCCorrect.GroundObject`, `IxCCCorrect.GroundObjectT`). `dataReads` marks a
+data result whose reading back as a kernel term `dataResShapeB` decided
+(`IxCCCorrect.GroundExtDirect`). -/
 def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
     (trapAllowed : Bool := false) (dataResult : Bool := false) (objectTheorem : Bool := true)
-    (scalarObject : Bool := false) : String :=
+    (scalarObject : Bool := false) (dataReads : Bool := false) : String :=
   match lvl, objectTheorem with
   | .grounded, false =>
     let trap := if trapAllowed then ", trap-allowing" else ""
@@ -1651,8 +1668,8 @@ def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false
         kernel's meaning of the call, and the object is stuck at no clock; the source may trap and \
         the object reports it; IxCC.Correct.checkGroundReplayT_zero_object_sound, \
         checkGroundReplayT_rc_object_sound, checkArtifactGroundedT_{zero,opt,rc,rcOpt}_object_sound)"
-    else certStatusLineBacked lvl viaDefaultExe trapAllowed dataResult
-  | _, _ => certStatusLineBacked lvl viaDefaultExe trapAllowed dataResult
+    else certStatusLineBacked lvl viaDefaultExe trapAllowed dataResult dataReads
+  | _, _ => certStatusLineBacked lvl viaDefaultExe trapAllowed dataResult dataReads
 
 /-- **The default path** (`Options.defaultPath`): read the closure, resolve `--root` to one
 address and name (`Src.AutoHints.resolveRoots`, a pure step; the name is an option of
@@ -1695,10 +1712,10 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
             (dataResults := false))
           (fun _ => checkShapeOrT c.replay params opts.kind)
       | .shaped => (shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)).map
-          fun | .ok t => .accept t false | .error why => .replay why
-      | .replayOnly => .ok (.accept false false)
+          fun | .ok t => .accept t false false | .error why => .replay why
+      | .replayOnly => .ok (.accept false false false)
     match decided with
-    | .accept t _ => trapAllowed := t
+    | .accept t _ _ => trapAllowed := t
     | .shaped why t =>
       IO.eprintln (groundFallbackNote (resultTypeFallbackWhy why))
       level := .shaped
@@ -1734,13 +1751,13 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
           (checkShapeGroundOrT c.inp c.replay params opts.kind target true)
           (fun _ => checkShapeOrT c.replay params opts.kind)
       | .shaped => (shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)).map
-          fun | .ok t => .accept t false | .error why => .replay why
-      | .replayOnly => .ok (.accept false false)
+          fun | .ok t => .accept t false false | .error why => .replay why
+      | .replayOnly => .ok (.accept false false false)
     match decided with
-    | .accept t d =>
+    | .accept t d r =>
       trapAllowed := t
       stdout := stdout.push (certStatusLine level (trapAllowed := trapAllowed) (dataResult := d)
-        (scalarObject := true))
+        (dataReads := r) (scalarObject := true))
     | .shaped why t =>
       IO.eprintln (groundFallbackNote (resultTypeFallbackWhy why))
       trapAllowed := t
@@ -2017,6 +2034,7 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
   let mut rootFallback : Option String := none
   let mut shapedFallback : Option String := none
   let mut dataResult := false
+  let mut dataReads := false
   let levelDefaulted := !o.certLevelExplicit
   let o ← if o.command == "compile" && !o.certLevelExplicit &&
       o.effectiveCertLevel == .grounded && a.roots.length != 1 then do
@@ -2047,16 +2065,17 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
             (checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a
               (dataResults := o.exe.isNone))
             (fun _ => checkArtifactShapeOrT shapePolicy exeKind arity a)) with
-        | .accept t d =>
+        | .accept t d r =>
           trapAllowed := t
           dataResult := d
+          dataReads := r
         | .shaped why t =>
           trapAllowed := t
           shapedFallback := some why
         | .replay why => rootFallback := some why
       if rootFallback.isNone then
         status := some (certStatusLine (if shapedFallback.isSome then .shaped else .grounded)
-          (trapAllowed := trapAllowed) (dataResult := dataResult)
+          (trapAllowed := trapAllowed) (dataResult := dataResult) (dataReads := dataReads)
           (objectTheorem := if o.exe.isSome then o.embedCert else !o.stdin)
           (scalarObject := o.exe.isNone))
     | .shaped =>

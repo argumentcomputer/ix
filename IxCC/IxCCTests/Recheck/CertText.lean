@@ -191,7 +191,7 @@ def dataRoots (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
       s!"{label} --rc on --shape-only: exit {code}, expected 0 and the shaped status line: {msg}"
     expect r (← obj.pathExists) s!"{label} --rc on --shape-only: no object written"
     out := out.push s!"{label} --rc on --shape-only: accepted, certification: shaped"
-  let groundedLine := "certification: kernel-checked source, output conditional, data result ("
+  let groundedLine := "certification: grounded, data result ("
   for (label, extra) in [("--grounded", ["--grounded"]), ("default level", [])] do
     let obj := work / s!"deep168.{label.replace " " "_"}.o"
     let (code, msg) ← ixccOut (["compile", (deep / "anonymous.ixe").toString, "--equations",

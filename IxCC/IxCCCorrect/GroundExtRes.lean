@@ -162,6 +162,31 @@ theorem foArgsExtPB_length {p : Program} {sch : ExtSchemaP} {κ : CId → KKey} 
   | _ :: _, [], _, h => by simp [foArgsExtPB] at h
   | _ :: _, _ :: _, [], h => by simp [foArgsExtPB] at h
 
+/-- **The root applied to literals denotes**, in every model of the environment, under the root
+facts on the selected environment: the root's constant is stored at no level parameters, and when
+there are arguments the `Nat` basis is stored (an argument type is `Nat`). -/
+theorem rootApp_denotes {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {p : Program}
+    {sch : ExtSchema} {κ : CId → KKey} {ann : Src.Relevance.Ann} {Sl : List CId} {root : CId}
+    {args : List FoTyExt} {res : FoTyExt}
+    (hR : RootFactsExt p (selEnv p env κ Sl) sch κ ann (· ∈ Sl) root args res)
+    (M : Model V env) (ns : List Nat) (hnat : ns ≠ [] → FoTyExt.nat ∈ args)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) :
+    ∃ X, Denotes M.cval env φ ρ
+      (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X := by
+  have hS := selRetype_selEnv p env κ Sl
+  obtain ⟨M', hc⟩ := model_selRetype M hS
+  have hden := denotes_selRetype hS M.cval φ
+  obtain ⟨ci, hfr, hlr, -⟩ := hR.stored
+  rw [← hden]
+  cases ns with
+  | nil => exact ⟨_, (den_const0 hfr hlr).mpr rfl⟩
+  | cons m ms =>
+    have hN : NatBasis (selEnv p env κ Sl) := (hR.argTypes _ (hnat (List.cons_ne_nil _ _))).1
+    have hF0 := natFacts M' hN φ
+    rw [← hc]
+    exact ⟨_, (den_mkAppN _).mpr ⟨_, _, (den_const0 hfr hlr).mpr rfl,
+      denotesList_lits M' hF0 ρ (m :: ms), rfl⟩⟩
+
 /-- **The data-result grounding gate is sound** (`groundCheckExtRes`): when it accepts root 0
 of `src` at `n` `Nat` parameters, at the result type `res` it returns, then in every kernel model
 of the admitted environment, SrcEval's result on `Nat` inputs, read as a kernel term `eo` at
@@ -174,7 +199,11 @@ theorem groundCheckExtRes_sound {V : Type w} [Ix.Kernel.SetTheory V]
     sig.1 = List.replicate n .nat ∧
     ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),
       src.roots.head? = some (target, root) ∧
+      extSchemaOf? src (resTermOf src root) = some sch ∧
       keyOf k.acc target = some (κ root) ∧
+      (∀ (M : Model V k.acc.env) (ns : List Nat), ns.length = n →
+        ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X, Denotes M.cval k.acc.env φ ρ
+          (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X) ∧
       ∀ (M : Model V k.acc.env) {fuel : Nat} {xs : List Value} {es : List KExpr} {v : Value}
         {eo : KExpr},
         foArgsExtPB src sch κ sig.1 xs es = true →
@@ -206,7 +235,11 @@ theorem groundCheckExtRes_sound {V : Type w} [Ix.Kernel.SetTheory V]
             obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := groundOkExtProdB_sound hok
             subst h7
             rw [rootCheckExtPB_eq] at h1
-            refine ⟨rfl, sch, keyMap k.rd, root, rfl, by rw [keyOf_eq]; exact h8, ?_⟩
+            refine ⟨rfl, sch, keyMap k.rd, root, rfl, hsch, by rw [keyOf_eq]; exact h8,
+              fun M ns hns φ ρ => rootApp_denotes (rootFactsExt_of_check h1) M ns (fun hne => by
+                subst hns; cases ns with
+                | nil => exact absurd rfl hne
+                | cons _ _ => simp [List.replicate_succ, FoTyExtP.toGrounding]) φ ρ, ?_⟩
             intro M fuel xs es v eo hA hrun hO φ ρ X hX
             have hPS := extArgsSlotsOk_nat (sch := sch.toGrounding) (κ := keyMap k.rd) n xs
               (by rw [foArgsExtPB_length hA, List.length_replicate])
@@ -247,7 +280,11 @@ theorem checkGroundReplayExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
     sig.1 = List.replicate n .nat ∧
     ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),
       a.front.src.roots.head? = some (target, root) ∧
+      extSchemaOf? a.front.src (resTermOf a.front.src root) = some sch ∧
       keyOf inp.kernel.acc target = some (κ root) ∧
+      (∀ (M : Model V inp.kernel.acc.env) (ns : List Nat), ns.length = n →
+        ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X, Denotes M.cval inp.kernel.acc.env φ ρ
+          (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X) ∧
       ∀ (ns : List Nat), ns.length = n → a.front.Covered c (0, ns) →
         (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
           ∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
@@ -266,8 +303,8 @@ theorem checkGroundReplayExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
   dsimp only at hg
   have hg' : groundCheckExtRes inp.kernel a.front.src c.base.relevance n target = .ok sig :=
     (groundCheckExtResR_ok (mapError_eq_ok hg)).1
-  obtain ⟨hargs, sch, κ, root, hroot, hkey, hden⟩ := groundCheckExtRes_sound (V := V) hg'
-  refine ⟨hargs, sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
+  obtain ⟨hargs, sch, κ, root, hroot, hsch, hkey, happ, hden⟩ := groundCheckExtRes_sound (V := V) hg'
+  refine ⟨hargs, sch, κ, root, hroot, hsch, hkey, happ, fun ns hns hi => ?_⟩
   obtain ⟨hobj, hnw⟩ := Compile.checkShapeRc_object_sound hrun hs D hD ns hns hi
   refine ⟨fun k w hw => ?_, hnw⟩
   obtain ⟨k', v, hv, hview⟩ := hobj k w hw
@@ -336,7 +373,11 @@ theorem checkArtifactGroundedExt_rc_object_sound {V : Type w} [Ix.Kernel.SetTheo
     sig.1 = List.replicate n .nat ∧
     ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),
       rc.front.src.roots.head? = some (target, root) ∧
+      extSchemaOf? rc.front.src (resTermOf rc.front.src root) = some sch ∧
       keyOf inp.kernel.acc target = some (κ root) ∧
+      (∀ (M : Model V inp.kernel.acc.env) (ns : List Nat), ns.length = n →
+        ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X, Denotes M.cval inp.kernel.acc.env φ ρ
+          (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X) ∧
       ∀ (ns : List Nat), ns.length = n → rc.front.Covered c (0, ns) →
         (∀ k w, Sem.Lang.run (rc.linked D) (0, ns) k = .ok w →
           ∃ k' sv, IxCC.Src.run rc.front.src k' root (ns.map .lit) = .ok sv ∧
@@ -355,8 +396,8 @@ theorem checkArtifactGroundedExt_rc_object_sound {V : Type w} [Ix.Kernel.SetTheo
   obtain ⟨-, hk, ann, hg'⟩ := checkArtifactGroundedExt_ground hg
   obtain rfl := kind_plain_of_beq hk
   rw [← hsrc] at hg'
-  obtain ⟨hargs, sch, κ, root, hroot, hkey, hden⟩ := groundCheckExtRes_sound (V := V) hg'
-  refine ⟨hargs, sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
+  obtain ⟨hargs, sch, κ, root, hroot, hsch, hkey, happ, hden⟩ := groundCheckExtRes_sound (V := V) hg'
+  refine ⟨hargs, sch, κ, root, hroot, hsch, hkey, happ, fun ns hns hi => ?_⟩
   obtain ⟨hobj, hnw⟩ := IxCC.Progress.rc_sound_of_neverWrong hrun D hD (0, ns) hi
     (IxCC.Progress.rc_not_goesWrong_iff.1
       (Exe.Cert.checkArtifactShape_plainRc_notWrong hs hsrc hchk hanf hcfg ns hns))
@@ -394,7 +435,11 @@ theorem checkArtifactGroundedExt_rcOpt_object_sound {V : Type w} [Ix.Kernel.SetT
     sig.1 = List.replicate n .nat ∧
     ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),
       a.front.src.roots.head? = some (target, root) ∧
+      extSchemaOf? a.front.src (resTermOf a.front.src root) = some sch ∧
       keyOf inp.kernel.acc target = some (κ root) ∧
+      (∀ (M : Model V inp.kernel.acc.env) (ns : List Nat), ns.length = n →
+        ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X, Denotes M.cval inp.kernel.acc.env φ ρ
+          (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X) ∧
       ∀ (ns : List Nat), ns.length = n → a.front.Covered c.rc (0, ns) →
         (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
           ∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
@@ -412,8 +457,8 @@ theorem checkArtifactGroundedExt_rcOpt_object_sound {V : Type w} [Ix.Kernel.SetT
   obtain ⟨-, hk, ann, hg'⟩ := checkArtifactGroundedExt_ground hg
   obtain rfl := kind_plain_of_beq hk
   change groundCheckExtRes inp.kernel a.front.src ann n target = .ok sig at hg'
-  obtain ⟨hargs, sch, κ, root, hroot, hkey, hden⟩ := groundCheckExtRes_sound (V := V) hg'
-  refine ⟨hargs, sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
+  obtain ⟨hargs, sch, κ, root, hroot, hsch, hkey, happ, hden⟩ := groundCheckExtRes_sound (V := V) hg'
+  refine ⟨hargs, sch, κ, root, hroot, hsch, hkey, happ, fun ns hns hi => ?_⟩
   have hnw : ¬ a.front.GoesWrong (0, ns) :=
     Exe.Cert.checkArtifactShape_plainRc_notWrong hs rfl rfl rfl rfl ns hns
   have hS := Recheck.OptReplay.runOpt_rc_sound hrun D hD (0, ns) hi

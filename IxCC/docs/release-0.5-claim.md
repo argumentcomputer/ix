@@ -153,14 +153,18 @@ shape check's decision above.
     canonicalization keys.
 
   If the gate accepts, the recorded level is `grounded` with no note, at the default level and
-  under `--grounded`. The status line is `certification: kernel-checked source, output
-  conditional, data result (… object-level, conditional …; not Tier1/Tier2;
-  IxCC.Correct.checkGroundReplayExt_object_sound, …)`, not the `Nat` root's Tier1/Tier2 line.
-  The theorem it names concludes about a returned value only through a kernel reading `eo` of
-  SrcEval's value (`foValExtPB … sv eo = true`), and no lemma yet proves that such a reading
-  exists for every result, so the line does not claim the grounded level for the output. A data
-  root has no executable (`exe.result`), so there is no trailer for it and `verify-exe` never
-  reports this level.
+  under `--grounded`. Which status line is printed depends on `dataResShapeB`, decided on the
+  shape certificate the shape check returned (`IxCC/Ground/ExtShape.lean`):
+  - It holds for word-free result types: `Nat`, enumerations, and pairs and lists of them. The
+    line is then `certification: grounded, data result (…; IxCC.Correct.checkGroundReplayExt_direct,
+    …)`, or `grounded, trap-allowing, data result (…_direct)` on the array route.
+  - It fails for `ByteArray`, words, and shapes outside its local check. The line then stays
+    `certification: kernel-checked source, output conditional[, trap-allowing], data result (…)`,
+    and the theorems it names conclude only for a kernel reading of SrcEval's value
+    (`foValExtPB … sv eo = true`).
+
+  A data root has no executable (`exe.result`), so there is no trailer for it and `verify-exe`
+  never reports this level.
 - **Data root, shape check accepts, both grounding checks refuse.** At the default level the
   build falls back to shaped. The decision is grounding's own `resultType` refusal
   (`Cli.groundResultTypeRefusal`, `Cli.groundedFallback`). It prints the note `grounding
@@ -199,10 +203,25 @@ Conclusions:
   `eo` denotes what the kernel application `κ root` to the numerals of `ns` denotes.
 
 The kernel half is stated **per `eo`**, the way `groundCheckExt_sound` states it. The theorem
-does not prove that every returned `v` has a reading `eo`. That would follow from the shape
-judgment's value typing at the root's data type, but it is not proved here. The claim is
-therefore: when SrcEval's value reads back as a kernel term, that term is the kernel's meaning
-of the call.
+does not prove that every returned `v` has a reading `eo`; by itself its claim is: when
+SrcEval's value reads back as a kernel term, that term is the kernel's meaning of the call. It
+also concludes that the kernel application `κ root` to the numerals of `ns` denotes, in every
+model.
+
+**The direct statement** (`IxCC.Correct.checkGroundReplayExt_direct`,
+`IxCCCorrect/GroundExtDirect.lean`; `checkArtifactGroundedExt_rc_direct` and `…_rcOpt_direct` on
+the artifact paths; `checkGroundReplayAExt_direct` and the two artifact twins on the array route,
+with "or SrcEval traps"). It takes one more hypothesis: `dataResShapeB` on the shape certificate,
+at the grounded result type. On every covered input `ns`:
+- every value the object returns is `some o`;
+- `kreadExt` reads a kernel term `eo` off `o` alone;
+- for every model `M`, `φ` and `ρ`, there is an `X` that `κ root` applied to the numerals of
+  `ns` denotes and that `eo` denotes.
+
+This is the form of `SameDenotation`, which the scalar `Agrees` uses. SrcEval's value does not
+appear in it. The proof composes the object theorem, lemma (i) (`ExtShape.dataRes_reads`: the
+shape judgment's value typing at the root's instance gives a reading) and lemma (ii)
+(`ExtRead.kreadExt_of_view`: that reading is the one `kreadExt` takes off the tree view).
 
 On the `--opt` route, `checkArtifactGroundedExt_ground` reduces the gate to the same
 `groundCheckExtRes` on the replayed artifact's source, and `groundCheckExtRes_sound` gives the
@@ -231,9 +250,9 @@ The benchmark fixtures with a non-`Nat` `entry`, and the level each gets at the 
 
 | fixture | `entry` result | default level | why |
 |---|---|---|---|
-| `list-qsort` | `Nat × Nat` | grounded level, output conditional (data result) | data root the shape check types; the data-result gate grounds it |
-| `reverse` | `Nat × Nat` | grounded level, output conditional (data result) | as `list-qsort` |
-| `const_fold` | `Nat × Nat` | grounded level, output conditional (data result) | as `list-qsort` |
+| `list-qsort` | `Nat × Nat` | grounded, data result (not re-measured: its `.ixe` is not in the tree; same result type and route as `const_fold`) | data root the shape check types; the data-result gate grounds it; `dataResShapeB` holds of `Nat × Nat` |
+| `reverse` | `Nat × Nat` | grounded, data result (not re-measured, as `list-qsort`) | as `list-qsort` |
+| `const_fold` | `Nat × Nat` | grounded, data result (measured on `--opt`, `--no-opt`, `--equations`) | as `list-qsort` |
 | `rbmap_checkpoint` | `Nat × Nat` | replay-only | the shape check refuses `entry`'s own body in its first pruning round (`shape.root`). This is a checker refusal, not a producer gap; the missing rule is not yet identified |
 | `binarytrees` | `UInt32 × List (Nat × Nat × UInt32) × UInt32` | replay-only | `UInt32` fields: the readback has no word leaf |
 | `blake3` | `ByteArray` | shaped, trap-allowing with `--shape-only` (measured); refused at the default level (`ground.tier1: root: rootEnums`, measured): `Ground.resTy` reads `ByteArray` as an enumeration (`FoTy.enum`), which it is not | `ByteArray` is a one-field wrapper of `Array UInt8`; the readback type is `.arr .nat` (bytes as numbers) |
