@@ -3611,9 +3611,9 @@ impl Tiling2OuterBackend {
     let mut inputs: Vec<CircuitInputs<Val>> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut target_heights: Vec<usize> = Vec::new();
-    // The narrow shards all carry the same padded fixed table. It is held once
-    // here and attached to each shard's input only as the prover pulls that
-    // input, so `S` shards never coexist as `S` host copies.
+    // The narrow shards all carry the same padded fixed table. `System::new_shared`
+    // takes it as one `Arc` for all `S` shards; the prover-key cache and the
+    // verifier-only path take owned inputs and get one copy per shard.
     let mut shard_prep_shared: Option<Arc<RowMajorMatrix<Val>>> = None;
     let mut shard_inputs = 0..0;
 
