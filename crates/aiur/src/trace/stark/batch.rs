@@ -195,6 +195,7 @@ pub struct VerifyingKey {
   system: System<GoldilocksBlake3V6Config>,
   cp: CommitmentParameters,
   fp: FriParameters,
+  admission: std::sync::Arc<std::sync::OnceLock<SystemAdmission>>,
 }
 impl Clone for VerifyingKey {
   fn clone(&self) -> Self {
@@ -271,7 +272,12 @@ impl VerifyingKey {
     {
       return Err("unsupported Aiur proving parameters".into());
     }
-    Ok(Self { system, cp, fp })
+    Ok(Self {
+      system,
+      cp,
+      fp,
+      admission: std::sync::Arc::new(std::sync::OnceLock::new()),
+    })
   }
   pub fn to_bytes(&self) -> Vec<u8> {
     stark_key::to_bytes(&self.system, self.cp, self.fp)
@@ -288,12 +294,24 @@ impl VerifyingKey {
   pub fn num_circuits(&self) -> usize {
     self.system.circuits.len()
   }
+  pub fn admission(&self) -> &SystemAdmission {
+    self
+      .admission
+      .get_or_init(|| analyze_system_admission(&self.system.circuits))
+  }
   pub fn validate_preamble(
     &self,
     claim: &[Val],
     preamble: &multi_stark::batch::BatchPreamble<GoldilocksBlake3V6Config>,
   ) -> Result<(), String> {
-    validate_preamble(&self.system, self.cp.log_blowup, &[claim], preamble)
+    validate_preamble_with_admission(
+      &self.system,
+      self.admission(),
+      self.cp.log_blowup,
+      &[claim],
+      preamble,
+      false,
+    )
   }
   /// Validate a single-shard normalized root preamble (`FixedRoot`), where
   /// each ROM width in `system` has exactly one `[0, end)` closure pair
@@ -303,8 +321,9 @@ impl VerifyingKey {
     claim: &[Val],
     preamble: &multi_stark::batch::BatchPreamble<GoldilocksBlake3V6Config>,
   ) -> Result<(), String> {
-    validate_preamble_with(
+    validate_preamble_with_admission(
       &self.system,
+      self.admission(),
       self.cp.log_blowup,
       &[claim],
       preamble,
@@ -316,7 +335,15 @@ impl VerifyingKey {
     claims: &[Vec<Val>],
     proof: &BatchProof,
   ) -> Result<(), String> {
-    verify(&self.system, self.cp.log_blowup, claims, proof)
+    verify_with_admission_and_htensor_cap(
+      &self.system,
+      Some(self.admission()),
+      self.cp.log_blowup,
+      claims,
+      proof,
+      false,
+      stark_key::security::DEFAULT_HTENSOR_CAP,
+    )
   }
   /// Verify a batch proof while enforcing that every active circuit's trace
   /// `log_degree` in every shard header and shard proof is `<= max_log_degree`.
@@ -345,7 +372,15 @@ impl VerifyingKey {
     claims: &[Vec<Val>],
     proof: &BatchProof,
   ) -> Result<(), String> {
-    verify_with(&self.system, self.cp.log_blowup, claims, proof, true)
+    verify_with_admission_and_htensor_cap(
+      &self.system,
+      Some(self.admission()),
+      self.cp.log_blowup,
+      claims,
+      proof,
+      true,
+      stark_key::security::DEFAULT_HTENSOR_CAP,
+    )
   }
 }
 
@@ -915,21 +950,23 @@ pub fn circuit_memseg_width(circuit: &Circuit<Val>) -> Option<u64> {
 /// in `[0, M]` for `M <= nodes.len() + main_width << p` (never negative / never
 /// `p - count`).
 struct BoolAnalysis {
-  intern_map: std::collections::HashMap<Affine, usize>,
+  intern_map: rustc_hash::FxHashMap<Affine, usize>,
   affs: Vec<Affine>,
   is_bool: Vec<bool>,
   multi_bool_ids: Vec<usize>,
-  zero_vars: std::collections::HashSet<u32>,
-  var_bool: std::collections::HashSet<u32>,
-  var_le: std::collections::HashMap<u32, std::collections::HashSet<u32>>,
-  zwo_cols: std::collections::HashMap<u32, std::collections::HashSet<u32>>,
-  var_anc: std::collections::HashMap<u32, Vec<usize>>,
-  le_edges: std::collections::HashMap<usize, Vec<usize>>,
-  var_pos_sums: std::collections::HashMap<u32, Vec<usize>>,
+  zero_vars: rustc_hash::FxHashSet<u32>,
+  var_bool: rustc_hash::FxHashSet<u32>,
+  var_le: rustc_hash::FxHashMap<u32, rustc_hash::FxHashSet<u32>>,
+  zwo_cols: rustc_hash::FxHashMap<u32, rustc_hash::FxHashSet<u32>>,
+  var_anc: rustc_hash::FxHashMap<u32, Vec<usize>>,
+  le_edges: rustc_hash::FxHashMap<usize, Vec<usize>>,
+  var_pos_sums: rustc_hash::FxHashMap<u32, Vec<usize>>,
   disj_adj: Vec<Vec<usize>>,
-  prod_set: std::collections::HashSet<(usize, usize)>,
+  prod_set: rustc_hash::FxHashSet<(usize, usize)>,
   gate_vars: Vec<u32>,
-  gated_cache: std::cell::RefCell<std::collections::HashMap<u32, BoolAnalysis>>,
+  gated_cache: std::cell::RefCell<rustc_hash::FxHashMap<u32, BoolAnalysis>>,
+  nonneg_bound_cache:
+    std::cell::RefCell<rustc_hash::FxHashMap<usize, Option<u64>>>,
 }
 
 impl BoolAnalysis {
@@ -947,9 +984,10 @@ impl BoolAnalysis {
     node_affs: &[Option<Affine>],
     assumed_one: Option<u32>,
   ) -> Self {
-    use std::collections::{HashMap, HashSet, VecDeque};
+    use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+    use std::collections::VecDeque;
 
-    let mut intern_map: HashMap<Affine, usize> = HashMap::new();
+    let mut intern_map: HashMap<Affine, usize> = HashMap::default();
     let mut affs: Vec<Affine> = Vec::new();
     let mut is_bool: Vec<bool> = Vec::new();
     let intern = |a: Affine,
@@ -997,9 +1035,9 @@ impl BoolAnalysis {
       }
     };
 
-    let mut zero_vars: HashSet<u32> = HashSet::new();
+    let mut zero_vars: HashSet<u32> = HashSet::default();
     let mut prod_pairs: Vec<(usize, usize)> = Vec::new();
-    let mut prod_set: HashSet<(usize, usize)> = HashSet::new();
+    let mut prod_set: HashSet<(usize, usize)> = HashSet::default();
     let mut triple_zeros: Vec<(usize, usize, usize)> = Vec::new();
     let mut linear_zeros: Vec<Affine> = Vec::new();
 
@@ -1127,8 +1165,8 @@ impl BoolAnalysis {
     }
 
     // Track `le_edges`: `u -> {v}` meaning `u = 1 => v = 1` (for boolean `u, v`).
-    let mut le_edges: HashMap<usize, HashSet<usize>> = HashMap::new();
-    let mut zwo_cols: HashMap<u32, HashSet<u32>> = HashMap::new();
+    let mut le_edges: HashMap<usize, HashSet<usize>> = HashMap::default();
+    let mut zwo_cols: HashMap<u32, HashSet<u32>> = HashMap::default();
 
     prod_pairs
       .sort_by_key(|&(pi, qi)| affs[pi].terms.len() + affs[qi].terms.len());
@@ -1324,7 +1362,7 @@ impl BoolAnalysis {
       // 2b. Product-zero term cancellation: if `p * q = 0` and `p * x_k = 0`
       //     for one or more single-variable terms `x_k` of `q`, drop those
       //     terms from `q` to obtain `p * q_red = 0`.
-      let mut zero_with_vars: HashMap<usize, HashSet<u32>> = HashMap::new();
+      let mut zero_with_vars: HashMap<usize, HashSet<u32>> = HashMap::default();
       for &(pi, qi) in &prod_pairs {
         if let Some(col) = is_single_var(&affs[qi]) {
           zero_with_vars.entry(pi).or_default().insert(col);
@@ -1363,7 +1401,7 @@ impl BoolAnalysis {
       //     every `x_j` boolean) and `x_j * (B - 1) = 0` for every `x_j ∈ B`,
       //     then `B ∈ {0, 1}` (if all `x_j = 0`, `B = 0`; if some `x_j = 1`,
       //     `B - 1 = 0 => B = 1`).
-      let mut cand_sums: HashSet<usize> = HashSet::new();
+      let mut cand_sums: HashSet<usize> = HashSet::default();
       for &(pi, qi) in &prod_pairs {
         if is_single_var(&affs[pi]).is_some()
           && (affs[qi].c == 1 || affs[qi].c == GOLDILOCKS_P_MINUS_1)
@@ -1742,7 +1780,7 @@ impl BoolAnalysis {
     // Match-tag disjointness rule: if `p * (x_k - v_1) = 0` and
     // `q * (x_k - v_2) = 0` with `v_1 ≠ v_2 (mod p)`, then `p ≠ 0 ∧ q ≠ 0`
     // implies `v_1 = x_k = v_2` (contradiction in `F_p`), so `p * q = 0`.
-    let mut tag_eqs: HashMap<u64, Vec<(usize, u64)>> = HashMap::new();
+    let mut tag_eqs: HashMap<u64, Vec<(usize, u64)>> = HashMap::default();
     for &(pi, qi) in &prod_pairs {
       if affs[pi].c != 0 || affs[pi].terms.is_empty() {
         continue;
@@ -1790,7 +1828,7 @@ impl BoolAnalysis {
       adj.dedup();
     }
 
-    let mut var_bool: HashSet<u32> = HashSet::new();
+    let mut var_bool: HashSet<u32> = HashSet::default();
     let mut multi_bool_ids: Vec<usize> = Vec::new();
     for (id, a) in affs.iter().enumerate() {
       if !is_bool[id] {
@@ -1814,7 +1852,7 @@ impl BoolAnalysis {
     multi_bool_ids
       .sort_by(|&a, &b| affs[b].terms.len().cmp(&affs[a].terms.len()));
 
-    let mut gate_set: HashSet<u32> = HashSet::new();
+    let mut gate_set: HashSet<u32> = HashSet::default();
     if assumed_one.is_none() {
       for &(i0, i1, i2) in &triple_zeros {
         for idx in [i0, i1, i2] {
@@ -1829,7 +1867,7 @@ impl BoolAnalysis {
     let mut gate_vars: Vec<u32> = gate_set.into_iter().collect();
     gate_vars.sort_unstable();
 
-    let mut var_le: HashMap<u32, HashSet<u32>> = HashMap::new();
+    let mut var_le: HashMap<u32, HashSet<u32>> = HashMap::default();
     for (&s, cols) in &zwo_cols {
       if var_bool.contains(&s) {
         for &c in cols {
@@ -1862,12 +1900,12 @@ impl BoolAnalysis {
       }
     }
 
-    let mut var_anc: HashMap<u32, Vec<usize>> = HashMap::new();
+    let mut var_anc: HashMap<u32, Vec<usize>> = HashMap::default();
     for &v in &var_bool {
       let Some(&vid) = intern_map.get(&Affine::main_cur(v)) else {
         continue;
       };
-      let mut visited: HashSet<usize> = HashSet::new();
+      let mut visited: HashSet<usize> = HashSet::default();
       let mut queue: VecDeque<usize> = VecDeque::new();
       visited.insert(vid);
       queue.push_back(vid);
@@ -1900,7 +1938,7 @@ impl BoolAnalysis {
     // Build `var_pos_sums`: for every proven boolean sum `B = x_1 + ... + x_m`
     // (`m >= 2`, `m < p`, all `x_j ∈ var_bool`), every pair `(x_i, x_j)` in `B`
     // is mathematically guaranteed to be disjoint (`x_i * x_j = 0`).
-    let mut var_pos_sums: HashMap<u32, Vec<usize>> = HashMap::new();
+    let mut var_pos_sums: HashMap<u32, Vec<usize>> = HashMap::default();
     for (id, a) in affs.iter().enumerate() {
       if !is_bool[id] || a.c != 0 || a.terms.len() < 2 {
         continue;
@@ -1946,7 +1984,8 @@ impl BoolAnalysis {
       disj_adj,
       prod_set,
       gate_vars,
-      gated_cache: std::cell::RefCell::new(HashMap::new()),
+      gated_cache: std::cell::RefCell::new(HashMap::default()),
+      nonneg_bound_cache: std::cell::RefCell::new(HashMap::default()),
     }
   }
 
@@ -2253,12 +2292,12 @@ impl BoolAnalysis {
           cliques.push(vec![n]);
         }
       }
-      let mut avail_pos: std::collections::HashSet<u32> =
+      let mut avail_pos: rustc_hash::FxHashSet<u32> =
         pos.iter().copied().collect();
       let mut all_cliques_ok = true;
       for cl in &cliques {
-        let mut used_in_cl: std::collections::HashSet<u32> =
-          std::collections::HashSet::new();
+        let mut used_in_cl: rustc_hash::FxHashSet<u32> =
+          rustc_hash::FxHashSet::default();
         for &n in cl {
           let found = self.var_anc.get(&n).and_then(|ancs| {
             ancs.iter().find(|&&aid| {
@@ -2306,8 +2345,9 @@ impl BoolAnalysis {
   /// expression `raw` is mathematically proven to evaluate in `[0, M]` on every
   /// row satisfying `circuit.graph.zeros`, never wrapping to `p - count`.
   fn id_ancestors(&self, start: usize) -> Vec<usize> {
-    use std::collections::{HashSet, VecDeque};
-    let mut visited: HashSet<usize> = HashSet::new();
+    use rustc_hash::FxHashSet as HashSet;
+    use std::collections::VecDeque;
+    let mut visited: HashSet<usize> = HashSet::default();
     let mut queue: VecDeque<usize> = VecDeque::new();
     visited.insert(start);
     queue.push_back(start);
@@ -2682,6 +2722,9 @@ impl BoolAnalysis {
     if root >= nodes.len() {
       return None;
     }
+    if let Some(&cached) = self.nonneg_bound_cache.borrow().get(&root) {
+      return cached;
+    }
     let mut memo: Vec<Option<Option<u64>>> = vec![None; root + 1];
     let mut stack: Vec<(usize, bool)> = vec![(root, false)];
     while let Some((id, expanded)) = stack.pop() {
@@ -2741,7 +2784,9 @@ impl BoolAnalysis {
         memo[id] = Some(res);
       }
     }
-    memo[root].flatten()
+    let result = memo[root].flatten();
+    self.nonneg_bound_cache.borrow_mut().insert(root, result);
+    result
   }
 
   fn is_proven_nonneg_send(
@@ -2755,20 +2800,18 @@ impl BoolAnalysis {
   }
 }
 
-/// Extract the ROM payload width from a `<ROM:w>` circuit, either canonical
-/// segmented (via [`circuit_memseg_width`]) or unsegmented (no preprocessed
-/// table, non-empty lookups, and every lookup is a `ROM = 2` receive pull
-/// with `3 + w` arguments for the same width `w` — fail-closed against any
-/// non-zero multiplicity that is not a statically proven non-negative send).
-pub fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
-  if let Some(w) = circuit_memseg_width(circuit) {
+fn circuit_rom_width_with(
+  circuit: &Circuit<Val>,
+  memseg_width: Option<u64>,
+  affs: &[Option<Affine>],
+  ba: &mut Option<BoolAnalysis>,
+) -> Option<u64> {
+  if let Some(w) = memseg_width {
     return Some(w);
   }
   if circuit.preprocessed_height != 0 || circuit.graph.lookups.is_empty() {
     return None;
   }
-  let affs = compute_affines(&circuit.graph.nodes, false);
-  let mut ba: Option<BoolAnalysis> = None;
   let mut rom_width: Option<u64> = None;
   for lookup in &circuit.graph.lookups {
     if lookup.args.len() < 3 {
@@ -2800,13 +2843,13 @@ pub fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
     let is_direct_neg = neg_main_cur_col(&circuit.graph.nodes, m_id).is_some();
     if !is_direct_neg {
       let analysis = ba.get_or_insert_with(|| {
-        BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, &affs)
+        BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, affs)
       });
       if analysis.is_proven_nonneg_send(
         &circuit.graph.nodes,
         &circuit.graph.zeros,
         m_id,
-        &affs,
+        affs,
       ) {
         return None;
       }
@@ -2818,6 +2861,23 @@ pub fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
     }
   }
   rom_width
+}
+
+/// Extract the ROM payload width from a `<ROM:w>` circuit, either canonical
+/// segmented (via [`circuit_memseg_width`]) or unsegmented (no preprocessed
+/// table, non-empty lookups, and every lookup is a `ROM = 2` receive pull
+/// with `3 + w` arguments for the same width `w` — fail-closed against any
+/// non-zero multiplicity that is not a statically proven non-negative send).
+pub fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
+  if let Some(w) = circuit_memseg_width(circuit) {
+    return Some(w);
+  }
+  if circuit.preprocessed_height != 0 || circuit.graph.lookups.is_empty() {
+    return None;
+  }
+  let affs = compute_affines(&circuit.graph.nodes, false);
+  let mut ba: Option<BoolAnalysis> = None;
+  circuit_rom_width_with(circuit, None, &affs, &mut ba)
 }
 
 /// Return `true` iff any node reachable from `roots` in the circuit expression
@@ -2919,14 +2979,14 @@ fn circuit_has_prep_main_arg_lookup(circuit: &Circuit<Val>) -> bool {
 /// Return `true` iff a non-canonical-`<ROM:w>` circuit (`circuit_memseg_width == None`)
 /// emits any non-zero-multiplicity lookup with explicit `args[0] = MEMSEG (16)`
 /// or empty `args` (unconditionally forbidden on EVERY system, 1-shard or multi-shard).
-pub fn circuit_has_explicit_forbidden_memseg(circuit: &Circuit<Val>) -> bool {
-  if circuit_memseg_width(circuit).is_some() {
+fn circuit_has_explicit_forbidden_memseg_with(
+  circuit: &Circuit<Val>,
+  memseg_width: Option<u64>,
+  affs: &[Option<Affine>],
+) -> bool {
+  if memseg_width.is_some() || circuit.graph.lookups.is_empty() {
     return false;
   }
-  if circuit.graph.lookups.is_empty() {
-    return false;
-  }
-  let affs = compute_affines(&circuit.graph.nodes, false);
   for lookup in &circuit.graph.lookups {
     let m_id = lookup.multiplicity.0 as usize;
     let m_const =
@@ -2947,19 +3007,24 @@ pub fn circuit_has_explicit_forbidden_memseg(circuit: &Circuit<Val>) -> bool {
   false
 }
 
-/// Return `true` iff a non-canonical-`<ROM:w>` circuit (`circuit_memseg_width == None`)
-/// emits any non-zero-multiplicity lookup that can hit `MEMSEG = 16` (explicit
-/// `Const(16)`, empty `args`, or a dynamic `args[0]` not statically proven `< 16`).
-/// Exact mirror of `Ix.Cert.MultiStark.AdmissionSpec.circuitHasForbiddenMemseg`.
-pub fn circuit_has_forbidden_memseg(circuit: &Circuit<Val>) -> bool {
-  if circuit_memseg_width(circuit).is_some() {
-    return false;
-  }
-  if circuit.graph.lookups.is_empty() {
+pub fn circuit_has_explicit_forbidden_memseg(circuit: &Circuit<Val>) -> bool {
+  if circuit_memseg_width(circuit).is_some() || circuit.graph.lookups.is_empty()
+  {
     return false;
   }
   let affs = compute_affines(&circuit.graph.nodes, false);
-  let mut ba: Option<BoolAnalysis> = None;
+  circuit_has_explicit_forbidden_memseg_with(circuit, None, &affs)
+}
+
+fn circuit_has_forbidden_memseg_with(
+  circuit: &Circuit<Val>,
+  memseg_width: Option<u64>,
+  affs: &[Option<Affine>],
+  ba: &mut Option<BoolAnalysis>,
+) -> bool {
+  if memseg_width.is_some() || circuit.graph.lookups.is_empty() {
+    return false;
+  }
   for lookup in &circuit.graph.lookups {
     let m_id = lookup.multiplicity.0 as usize;
     let m_const =
@@ -2979,7 +3044,7 @@ pub fn circuit_has_forbidden_memseg(circuit: &Circuit<Val>) -> bool {
       continue;
     }
     let analysis = ba.get_or_insert_with(|| {
-      BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, &affs)
+      BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, affs)
     });
     if ch_aff.is_some_and(|a| analysis.is_proven_bool_aff(a)) {
       continue;
@@ -2988,13 +3053,27 @@ pub fn circuit_has_forbidden_memseg(circuit: &Circuit<Val>) -> bool {
       &circuit.graph.nodes,
       &circuit.graph.zeros,
       ch_id,
-      &affs,
+      affs,
     ) {
       Some(ub) if ub < MEMSEG => {},
       _ => return true,
     }
   }
   false
+}
+
+/// Return `true` iff a non-canonical-`<ROM:w>` circuit (`circuit_memseg_width == None`)
+/// emits any non-zero-multiplicity lookup that can hit `MEMSEG = 16` (explicit
+/// `Const(16)`, empty `args`, or a dynamic `args[0]` not statically proven `< 16`).
+/// Exact mirror of `Ix.Cert.MultiStark.AdmissionSpec.circuitHasForbiddenMemseg`.
+pub fn circuit_has_forbidden_memseg(circuit: &Circuit<Val>) -> bool {
+  if circuit_memseg_width(circuit).is_some() || circuit.graph.lookups.is_empty()
+  {
+    return false;
+  }
+  let affs = compute_affines(&circuit.graph.nodes, false);
+  let mut ba: Option<BoolAnalysis> = None;
+  circuit_has_forbidden_memseg_with(circuit, None, &affs, &mut ba)
 }
 
 /// Return `true` iff `circuits` contains a forbidden non-canonical `MEMSEG = 16`
@@ -3012,26 +3091,25 @@ pub fn has_forbidden_memseg(circuits: &[Circuit<Val>]) -> bool {
   }
 }
 
-/// Return `true` iff `circuit` carries an unsegmented ROM / witness-valued
-/// preprocessed lookup, a forbidden non-canonical `MEMSEG = 16` lookup, or
-/// per-row `ROM` send multiplicities whose proven upper bounds sum past
-/// `MAX_ROW_SEND_SUM = 2^24` (exact 1-for-1 mirror of
-/// `Ix.Cert.MultiStark.AdmissionSpec.circuitHasUnsegmentedRomPull`).
-pub fn circuit_has_unsegmented_rom_pull(circuit: &Circuit<Val>) -> bool {
-  if circuit_memseg_width(circuit).is_some() {
+fn circuit_has_unsegmented_rom_pull_with(
+  circuit: &Circuit<Val>,
+  memseg_width: Option<u64>,
+  forbidden_memseg: bool,
+  affs: &[Option<Affine>],
+  ba: &mut Option<BoolAnalysis>,
+) -> bool {
+  if memseg_width.is_some() {
     return false;
   }
   if circuit_has_prep_main_arg_lookup(circuit) {
     return true;
   }
-  if circuit_has_forbidden_memseg(circuit) {
+  if forbidden_memseg {
     return true;
   }
   if circuit.graph.lookups.is_empty() {
     return false;
   }
-  let affs = compute_affines(&circuit.graph.nodes, false);
-  let mut ba: Option<BoolAnalysis> = None;
   let mut rom_row_send_sum: u64 = 0;
   for lookup in &circuit.graph.lookups {
     if lookup.args.is_empty() {
@@ -3059,7 +3137,7 @@ pub fn circuit_has_unsegmented_rom_pull(circuit: &Circuit<Val>) -> bool {
       continue;
     }
     let analysis = ba.get_or_insert_with(|| {
-      BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, &affs)
+      BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, affs)
     });
     // Honest function-group receive lookups have `args[0] = Σ sel_i ∈ {0, 1}`,
     // which can never equal `ROM = 2`.
@@ -3072,7 +3150,7 @@ pub fn circuit_has_unsegmented_rom_pull(circuit: &Circuit<Val>) -> bool {
       &circuit.graph.nodes,
       &circuit.graph.zeros,
       m_id,
-      &affs,
+      affs,
     ) {
       Some(ub) => {
         rom_row_send_sum = rom_row_send_sum.saturating_add(ub);
@@ -3084,6 +3162,34 @@ pub fn circuit_has_unsegmented_rom_pull(circuit: &Circuit<Val>) -> bool {
     }
   }
   false
+}
+
+/// Return `true` iff `circuit` carries an unsegmented ROM / witness-valued
+/// preprocessed lookup, a forbidden non-canonical `MEMSEG = 16` lookup, or
+/// per-row `ROM` send multiplicities whose proven upper bounds sum past
+/// `MAX_ROW_SEND_SUM = 2^24` (exact 1-for-1 mirror of
+/// `Ix.Cert.MultiStark.AdmissionSpec.circuitHasUnsegmentedRomPull`).
+pub fn circuit_has_unsegmented_rom_pull(circuit: &Circuit<Val>) -> bool {
+  if circuit_memseg_width(circuit).is_some() {
+    return false;
+  }
+  if circuit_has_prep_main_arg_lookup(circuit) {
+    return true;
+  }
+  if circuit.graph.lookups.is_empty() {
+    return false;
+  }
+  let affs = compute_affines(&circuit.graph.nodes, false);
+  let mut ba: Option<BoolAnalysis> = None;
+  let forbidden_memseg =
+    circuit_has_forbidden_memseg_with(circuit, None, &affs, &mut ba);
+  circuit_has_unsegmented_rom_pull_with(
+    circuit,
+    None,
+    forbidden_memseg,
+    &affs,
+    &mut ba,
+  )
 }
 
 /// Return `true` iff any circuit in `circuits` is an unsegmented `<ROM:w>` or
@@ -3209,19 +3315,12 @@ pub fn has_dynamic_vk_unsafe_weight(circuits: &[Circuit<Val>]) -> bool {
   circuits.iter().any(circuit_has_dynamic_vk_unsafe_weight)
 }
 
-/// Logical entry weight per row of a circuit for `MAX_BATCH_ROWS` / `row_cap`
-/// accounting (single canonical Rust implementation, exact mirror of
-/// `Ix.Cert.MultiStark.AdmissionSpec.circuitRowWeight`):
-/// - conservatively counts every lookup whose multiplicity is NOT `Const(0)`
-///   and NOT a statically proven non-negative send within the per-row
-///   `MAX_ROW_SEND_SUM = 2^24` budget, and whose channel `args[0]` is NOT a
-///   constant outside `{CALL, ROM}` (covering `CALL = 1`, `ROM = 2`, and any
-///   dynamic channel tag — including preprocessed multi-lane `CALL` circuits);
-/// - `>= K = rom_lanes(w)` for vectorized `<ROM:w>` circuits (both canonical
-///   segmented and unsegmented).
-pub fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
-  let affs = compute_affines(&circuit.graph.nodes, false);
-  let mut ba: Option<BoolAnalysis> = None;
+fn circuit_row_weight_with(
+  circuit: &Circuit<Val>,
+  memseg_width: Option<u64>,
+  affs: &[Option<Affine>],
+  ba: &mut Option<BoolAnalysis>,
+) -> u64 {
   let mut lane_pulls = 0u64;
   let mut row_send_sum = 0u64;
   for lookup in &circuit.graph.lookups {
@@ -3252,13 +3351,13 @@ pub fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
       lane_pulls += 1;
     } else {
       let analysis = ba.get_or_insert_with(|| {
-        BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, &affs)
+        BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, affs)
       });
       match analysis.proven_nonneg_upper_bound(
         &circuit.graph.nodes,
         &circuit.graph.zeros,
         m_id,
-        &affs,
+        affs,
       ) {
         Some(ub) => {
           row_send_sum = row_send_sum.saturating_add(ub);
@@ -3275,13 +3374,12 @@ pub fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
     0
   };
   let w_fn = lane_pulls.saturating_add(overflow_weight).max(1);
-  if let Some(w) = circuit_rom_width(circuit) {
+  if let Some(w) = circuit_rom_width_with(circuit, memseg_width, affs, ba) {
     let Ok(w_usize) = usize::try_from(w) else {
       return w_fn;
     };
     let k = rom_lanes(w_usize);
-    let expected_lookups =
-      if circuit_memseg_width(circuit).is_some() { k + 2 } else { k };
+    let expected_lookups = if memseg_width.is_some() { k + 2 } else { k };
     if k > 1
       && circuit.graph.lookups.len() == expected_lookups
       && w_usize
@@ -3296,6 +3394,128 @@ pub fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
   w_fn
 }
 
+/// Logical entry weight per row of a circuit for `MAX_BATCH_ROWS` / `row_cap`
+/// accounting (single canonical Rust implementation, exact mirror of
+/// `Ix.Cert.MultiStark.AdmissionSpec.circuitRowWeight`):
+/// - conservatively counts every lookup whose multiplicity is NOT `Const(0)`
+///   and NOT a statically proven non-negative send within the per-row
+///   `MAX_ROW_SEND_SUM = 2^24` budget, and whose channel `args[0]` is NOT a
+///   constant outside `{CALL, ROM}` (covering `CALL = 1`, `ROM = 2`, and any
+///   dynamic channel tag — including preprocessed multi-lane `CALL` circuits);
+/// - `>= K = rom_lanes(w)` for vectorized `<ROM:w>` circuits (both canonical
+///   segmented and unsegmented).
+pub fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
+  if circuit.graph.lookups.is_empty() {
+    return 1;
+  }
+  let memseg_width = circuit_memseg_width(circuit);
+  let affs = compute_affines(&circuit.graph.nodes, false);
+  let mut ba: Option<BoolAnalysis> = None;
+  circuit_row_weight_with(circuit, memseg_width, &affs, &mut ba)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CircuitAdmission {
+  row_weight: u64,
+  memseg_width: Option<u64>,
+  explicit_forbidden_memseg: bool,
+  forbidden_memseg: bool,
+  unsegmented_rom_pull: bool,
+}
+
+fn analyze_circuit_admission(circuit: &Circuit<Val>) -> CircuitAdmission {
+  if circuit.graph.lookups.is_empty() {
+    return CircuitAdmission {
+      row_weight: 1,
+      memseg_width: None,
+      explicit_forbidden_memseg: false,
+      forbidden_memseg: false,
+      unsegmented_rom_pull: false,
+    };
+  }
+  let memseg_width = circuit_memseg_width(circuit);
+  let affs = compute_affines(&circuit.graph.nodes, false);
+  let mut ba: Option<BoolAnalysis> = None;
+  let explicit_forbidden_memseg =
+    circuit_has_explicit_forbidden_memseg_with(circuit, memseg_width, &affs);
+  let forbidden_memseg =
+    circuit_has_forbidden_memseg_with(circuit, memseg_width, &affs, &mut ba);
+  let unsegmented_rom_pull = circuit_has_unsegmented_rom_pull_with(
+    circuit,
+    memseg_width,
+    forbidden_memseg,
+    &affs,
+    &mut ba,
+  );
+  let row_weight =
+    circuit_row_weight_with(circuit, memseg_width, &affs, &mut ba);
+  CircuitAdmission {
+    row_weight,
+    memseg_width,
+    explicit_forbidden_memseg,
+    forbidden_memseg,
+    unsegmented_rom_pull,
+  }
+}
+
+/// Precomputed static admission metrics for a [`System`]'s circuits.
+///
+/// Pure deterministic function of `system.circuits`, matching
+/// [`circuit_row_weight`], [`has_forbidden_memseg`], [`has_unsegmented_rom`],
+/// and [`circuit_memseg_width`] bit-for-bit. Computed once per [`System`]
+/// (in parallel when the `parallel` feature is enabled) sharing a single
+/// per-circuit [`Affine`] and [`BoolAnalysis`] pass, never keyed in a global
+/// cache by an unverified digest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SystemAdmission {
+  pub row_weights: Vec<u64>,
+  pub rom_widths: Vec<u64>,
+  pub has_forbidden_memseg: bool,
+  pub has_unsegmented_rom: bool,
+}
+
+impl SystemAdmission {
+  pub fn compute(circuits: &[Circuit<Val>]) -> Self {
+    #[cfg(feature = "parallel")]
+    let per_circuit: Vec<CircuitAdmission> =
+      circuits.par_iter().map(analyze_circuit_admission).collect();
+    #[cfg(not(feature = "parallel"))]
+    let per_circuit: Vec<CircuitAdmission> =
+      circuits.iter().map(analyze_circuit_admission).collect();
+
+    let mut row_weights = Vec::with_capacity(per_circuit.len());
+    let mut rom_widths = Vec::new();
+    let mut has_canon_rom = false;
+    let mut any_forbidden_memseg = false;
+    let mut any_explicit_forbidden_memseg = false;
+    let mut has_unsegmented_rom = false;
+    for item in per_circuit {
+      row_weights.push(item.row_weight);
+      if let Some(w) = item.memseg_width {
+        has_canon_rom = true;
+        rom_widths.push(w);
+      }
+      any_forbidden_memseg |= item.forbidden_memseg;
+      any_explicit_forbidden_memseg |= item.explicit_forbidden_memseg;
+      has_unsegmented_rom |= item.unsegmented_rom_pull;
+    }
+    rom_widths.sort_unstable();
+    rom_widths.dedup();
+    let has_forbidden_memseg = if has_canon_rom {
+      any_forbidden_memseg
+    } else {
+      any_explicit_forbidden_memseg
+    };
+    Self { row_weights, rom_widths, has_forbidden_memseg, has_unsegmented_rom }
+  }
+}
+
+/// Compute [`SystemAdmission`] for `circuits` in one parallel pass.
+pub fn analyze_system_admission(circuits: &[Circuit<Val>]) -> SystemAdmission {
+  SystemAdmission::compute(circuits)
+}
+
+#[cfg(test)]
 fn validate_preamble<C: AsRef<[Val]>>(
   system: &System<GoldilocksBlake3V6Config>,
   log_blowup: usize,
@@ -3307,6 +3527,29 @@ fn validate_preamble<C: AsRef<[Val]>>(
 
 fn validate_preamble_with<C: AsRef<[Val]>>(
   system: &System<GoldilocksBlake3V6Config>,
+  log_blowup: usize,
+  claims: &[C],
+  preamble: &multi_stark::batch::BatchPreamble<GoldilocksBlake3V6Config>,
+  allow_normalized_empty: bool,
+) -> Result<(), String> {
+  let headers = &preamble.headers;
+  if headers.is_empty() || headers.len() > 65536 {
+    return Err("invalid batch shard count".into());
+  }
+  let admission = analyze_system_admission(&system.circuits);
+  validate_preamble_with_admission(
+    system,
+    &admission,
+    log_blowup,
+    claims,
+    preamble,
+    allow_normalized_empty,
+  )
+}
+
+fn validate_preamble_with_admission<C: AsRef<[Val]>>(
+  system: &System<GoldilocksBlake3V6Config>,
+  admission: &SystemAdmission,
   _log_blowup: usize,
   claims: &[C],
   preamble: &multi_stark::batch::BatchPreamble<GoldilocksBlake3V6Config>,
@@ -3316,12 +3559,12 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
   if headers.is_empty() || headers.len() > 65536 {
     return Err("invalid batch shard count".into());
   }
-  if has_forbidden_memseg(&system.circuits) {
+  if admission.has_forbidden_memseg {
     return Err(
       "non-canonical circuit contains forbidden MEMSEG = 16 lookup".into(),
     );
   }
-  if has_unsegmented_rom(&system.circuits) && headers.len() != 1 {
+  if admission.has_unsegmented_rom && headers.len() != 1 {
     return Err(
       "unsegmented ROM circuit requires a single-shard batch (headers.len() == 1)"
         .into(),
@@ -3334,10 +3577,7 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
   {
     return Err("batch public claims mismatch".into());
   }
-  let mut rom_widths: Vec<u64> =
-    system.circuits.iter().filter_map(circuit_memseg_width).collect();
-  rom_widths.sort_unstable();
-  rom_widths.dedup();
+  let rom_widths = &admission.rom_widths;
   let mut budget = claims.len() as u128;
   let mut rows = 0u128;
   for header in headers {
@@ -3347,7 +3587,9 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
       return Err("invalid circuit activation".into());
     }
     let mut degrees = header.log_degrees.iter();
-    for (circuit, &on) in system.circuits.iter().zip(&header.active) {
+    for (ci, (circuit, &on)) in
+      system.circuits.iter().zip(&header.active).enumerate()
+    {
       if !on {
         if circuit.preprocessed_height != 0 {
           return Err("inactive fixed table".into());
@@ -3371,7 +3613,7 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
       // The depth pass's row bound, over every shard ([`MAX_BATCH_ROWS`]),
       // weighting vectorized `<ROM:w>` circuits by their lane count `K`
       // so `rom.entries.length <= 2^39` holds unconditionally.
-      let weight = u128::from(circuit_row_weight(circuit));
+      let weight = u128::from(admission.row_weights[ci]);
       rows += height * weight;
       if rows > u128::from(MAX_BATCH_ROWS) {
         return Err("batch rows exceed the row bound (2^39)".into());
@@ -3446,28 +3688,20 @@ pub(super) fn verify(
   claims: &[Vec<Val>],
   proof: &BatchProof,
 ) -> Result<(), String> {
-  verify_with(system, log_blowup, claims, proof, false)
-}
-
-fn verify_with(
-  system: &System<GoldilocksBlake3V6Config>,
-  log_blowup: usize,
-  claims: &[Vec<Val>],
-  proof: &BatchProof,
-  allow_normalized_empty: bool,
-) -> Result<(), String> {
-  verify_with_htensor_cap(
+  verify_with_admission_and_htensor_cap(
     system,
+    None,
     log_blowup,
     claims,
     proof,
-    allow_normalized_empty,
+    false,
     stark_key::security::DEFAULT_HTENSOR_CAP,
   )
 }
 
-pub(super) fn verify_with_htensor_cap(
+fn verify_with_admission_and_htensor_cap(
   system: &System<GoldilocksBlake3V6Config>,
+  admission: Option<&SystemAdmission>,
   log_blowup: usize,
   claims: &[Vec<Val>],
   proof: &BatchProof,
@@ -3477,13 +3711,23 @@ pub(super) fn verify_with_htensor_cap(
   if proof.preamble.headers.len() != proof.proofs.len() {
     return Err("invalid batch shard count".into());
   }
-  validate_preamble_with(
-    system,
-    log_blowup,
-    claims,
-    &proof.preamble,
-    allow_normalized_empty,
-  )?;
+  match admission {
+    Some(adm) => validate_preamble_with_admission(
+      system,
+      adm,
+      log_blowup,
+      claims,
+      &proof.preamble,
+      allow_normalized_empty,
+    )?,
+    None => validate_preamble_with(
+      system,
+      log_blowup,
+      claims,
+      &proof.preamble,
+      allow_normalized_empty,
+    )?,
+  }
   for (shard_idx, header) in proof.preamble.headers.iter().enumerate() {
     stark_key::security::check_shard_htensor_cap(
       system,
@@ -5181,11 +5425,14 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     if !self.segmented_memory {
       return Err("batch verification requires Backend::for_batch".into());
     }
-    verify(
+    verify_with_admission_and_htensor_cap(
       &self.system,
+      Some(self.admission()),
       self.parameters.log_blowup,
       &[self.claim(entry, args, output)?],
       proof,
+      false,
+      stark_key::security::DEFAULT_HTENSOR_CAP,
     )
   }
 
@@ -5233,12 +5480,14 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     if !self.segmented_memory {
       return Err("batch verification requires Backend::for_batch".into());
     }
-    verify_with(
+    verify_with_admission_and_htensor_cap(
       &self.system,
+      Some(self.admission()),
       self.parameters.log_blowup,
       &[self.claim(entry, args, output)?],
       proof,
       true,
+      stark_key::security::DEFAULT_HTENSOR_CAP,
     )
   }
 
@@ -7514,6 +7763,112 @@ mod tests {
     assert!(
       !circuit_has_dynamic_vk_unsafe_weight(&v4),
       "Honest canonical vectorized ROM must pass --dynamic-vk weight check"
+    );
+
+    // SystemAdmission bit-for-bit parity against direct per-circuit/system
+    // checks across every honest & adversarial vector, both with and without
+    // canonical segmented `<ROM:w>` circuits (exercising both branches of
+    // `has_forbidden_memseg`).
+    let assert_admission_parity = |label: &str, circuits: &[Circuit<Val>]| {
+      let cached = SystemAdmission::compute(circuits);
+      let direct_weights: Vec<u64> =
+        circuits.iter().map(circuit_row_weight).collect();
+      let mut direct_rom_widths: Vec<u64> =
+        circuits.iter().filter_map(circuit_memseg_width).collect();
+      direct_rom_widths.sort_unstable();
+      direct_rom_widths.dedup();
+      assert_eq!(
+        cached.row_weights, direct_weights,
+        "{label}: row_weights mismatch"
+      );
+      assert_eq!(
+        cached.rom_widths, direct_rom_widths,
+        "{label}: rom_widths mismatch"
+      );
+      assert_eq!(
+        cached.has_forbidden_memseg,
+        has_forbidden_memseg(circuits),
+        "{label}: has_forbidden_memseg mismatch"
+      );
+      assert_eq!(
+        cached.has_unsegmented_rom,
+        has_unsegmented_rom(circuits),
+        "{label}: has_unsegmented_rom mismatch"
+      );
+    };
+
+    let empty_lookups = build_one(CircuitInputs {
+      main_width: 2,
+      constraints: vec![],
+      lookups: vec![],
+      ..Default::default()
+    });
+    let all_vectors = vec![
+      empty_lookups,
+      v1,
+      v2,
+      v4,
+      v4b,
+      v5,
+      v5b,
+      v6,
+      v7,
+      v8,
+      v9,
+      v10,
+      v11,
+      v12,
+      v13,
+      v14,
+      v14b,
+      v15a,
+      v15b,
+      v16,
+      v17,
+      v18,
+      v18_over16,
+      v19,
+    ];
+    let clone_circuit = |c: &Circuit<Val>| Circuit {
+      graph: c.graph.clone(),
+      main_width: c.main_width,
+      preprocessed: c.preprocessed.clone(),
+      preprocessed_width: c.preprocessed_width,
+      preprocessed_height: c.preprocessed_height,
+      num_lookups: c.num_lookups,
+      stage_2_width: c.stage_2_width,
+      num_publics: c.num_publics,
+      lookup_group_size: c.lookup_group_size,
+      constraint_count: c.constraint_count,
+      max_constraint_degree: c.max_constraint_degree,
+    };
+    assert_admission_parity("all_vectors", &all_vectors);
+    for (idx, c) in all_vectors.iter().enumerate() {
+      assert_admission_parity(
+        &format!("singleton_{idx}"),
+        std::slice::from_ref(c),
+      );
+    }
+    // Non-canonical subset (no canonical ROM circuit -> explicit MEMSEG branch)
+    // paired with a dynamic-channel circuit (`v14b`) vs canonical ROM + `v14b`.
+    assert_admission_parity(
+      "no_canon_rom_with_v14b",
+      &[clone_circuit(&all_vectors[0]), clone_circuit(&all_vectors[16])],
+    );
+    assert_admission_parity(
+      "with_canon_rom_and_v14b",
+      &[clone_circuit(&all_vectors[1]), clone_circuit(&all_vectors[16])],
+    );
+    assert_admission_parity(
+      "honest_mixed",
+      &[
+        clone_circuit(&all_vectors[0]),
+        clone_circuit(&all_vectors[1]),
+        clone_circuit(&all_vectors[3]),
+        clone_circuit(&all_vectors[13]),
+        clone_circuit(&all_vectors[14]),
+        clone_circuit(&all_vectors[19]),
+      ],
     );
   }
 }

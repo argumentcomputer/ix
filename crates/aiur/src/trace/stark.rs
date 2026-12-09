@@ -270,6 +270,10 @@ pub struct Backend<'p, 'a, B: WitnessField = PrimeField> {
   /// device allocations are valid only here.
   preparation_identity: std::sync::Arc<()>,
   system: System<GoldilocksBlake3V6Config>,
+  /// Cached static admission metrics (`row_weights`, `rom_widths`,
+  /// `has_forbidden_memseg`, `has_unsegmented_rom`) computed at most once from
+  /// `self.system.circuits` (which is immutable after construction).
+  admission: std::sync::Arc<std::sync::OnceLock<batch::SystemAdmission>>,
   key: ProverKey<GoldilocksBlake3V6Config>,
   names: Vec<String>,
   tables: Vec<tables::FixedTable>,
@@ -366,13 +370,22 @@ fn check_system_shape(
   active: &[bool],
   degrees: &[u8],
 ) -> Result<(), String> {
+  check_system_shape_with_weights(system, None, active, degrees)
+}
+
+fn check_system_shape_with_weights(
+  system: &System<GoldilocksBlake3V6Config>,
+  row_weights: Option<&[u64]>,
+  active: &[bool],
+  degrees: &[u8],
+) -> Result<(), String> {
   if active.len() != system.circuits.len() || !active.contains(&true) {
     return Err("invalid circuit activation".into());
   }
   let mut degrees = degrees.iter();
   let mut budget = 1u64; // one public root
   let mut rows = 0u64;
-  for (circuit, &on) in system.circuits.iter().zip(active) {
+  for (ci, (circuit, &on)) in system.circuits.iter().zip(active).enumerate() {
     if !on {
       if circuit.preprocessed_height != 0 {
         return Err("inactive fixed table".into());
@@ -391,7 +404,10 @@ fn check_system_shape(
     {
       return Err("fixed table height mismatch".into());
     }
-    let weight = batch::circuit_row_weight(circuit);
+    let weight = match row_weights {
+      Some(weights) => weights[ci],
+      None => batch::circuit_row_weight(circuit),
+    };
     rows = height
       .checked_mul(weight)
       .and_then(|w| rows.checked_add(w))
@@ -940,6 +956,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       plan: self.plan.clone(),
       preparation_identity: std::sync::Arc::new(()),
       system,
+      admission: std::sync::Arc::clone(&self.admission),
       key,
       names: self.names.clone(),
       tables: self.tables.clone(),
@@ -1410,6 +1427,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       plan,
       preparation_identity: std::sync::Arc::new(()),
       system,
+      admission: std::sync::Arc::new(std::sync::OnceLock::new()),
       key,
       names,
       tables,
@@ -2039,9 +2057,22 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     Ok((active, degrees))
   }
 
+  /// Precomputed static admission metrics for this backend's immutable
+  /// `self.system.circuits` (computed at most once).
+  pub(super) fn admission(&self) -> &batch::SystemAdmission {
+    self
+      .admission
+      .get_or_init(|| batch::analyze_system_admission(&self.system.circuits))
+  }
+
   /// [`check_system_shape`] of this backend's system.
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
-    check_system_shape(&self.system, active, degrees)
+    check_system_shape_with_weights(
+      &self.system,
+      Some(&self.admission().row_weights),
+      active,
+      degrees,
+    )
   }
 
   /// Prove an already prepared witness. A malformed witness may produce an
@@ -2361,6 +2392,24 @@ fn check_shape_for(
   active: &[bool],
   degrees: &[u8],
 ) -> Result<(), String> {
+  check_shape_for_with_weights(
+    circuits,
+    None,
+    max_log_degree,
+    min_log_degree,
+    active,
+    degrees,
+  )
+}
+
+fn check_shape_for_with_weights(
+  circuits: &[multi_stark::system::Circuit<Val>],
+  row_weights: Option<&[u64]>,
+  max_log_degree: usize,
+  min_log_degree: usize,
+  active: &[bool],
+  degrees: &[u8],
+) -> Result<(), String> {
   if active.len() != circuits.len() || !active.contains(&true) {
     return Err("invalid circuit activation".into());
   }
@@ -2391,7 +2440,10 @@ fn check_shape_for(
     {
       return Err("fixed table height mismatch".into());
     }
-    let weight = batch::circuit_row_weight(circuit);
+    let weight = match row_weights {
+      Some(weights) => weights[ci],
+      None => batch::circuit_row_weight(circuit),
+    };
     rows = height
       .checked_mul(weight)
       .and_then(|w| rows.checked_add(w))
