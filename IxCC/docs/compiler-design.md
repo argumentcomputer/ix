@@ -543,8 +543,8 @@ back through that reader before the verifier runs on it (`Cert.readBack`), and
 limits apply to what the compiler writes exactly as to what it is given. A
 refusal names its limit and the value measured on the whole text. At any of
 them, under each mode: `--rc off` and `--rc on` decline the compile with the
-limit's reason (`ixcc: cert: cert.parse: JSON nesting depth 726 exceeds
-maximum 512`) and write no object and no certificate; `--rc auto` treats a
+limit's reason (`ixcc: cert: cert.parse: JSON text size … exceeds
+maximum 67108864`) and write no object and no certificate; `--rc auto` treats a
 plain-RC refusal as any other, compiling under the immortal policy and printing
 `rc policy: immortal (plain RC refused: cert: cert.parse: …)`, and declines
 when the immortal certificate is past a limit too. The largest values are those
@@ -555,7 +555,7 @@ comparison of the landing, not `tests-corpus`'s survey):
 | Limit | Bounds | Value | Largest committed value | Reached by the producer |
 | --- | --- | --- | --- | --- |
 | `Src.Hints.maxJsonTextBytes` | the text's size | 67,108,864 bytes (64 MiB) | 51,379,451 (`fanUnder`, `fixtures/rc/budget`, plain RC; 54,727,677 before 2026-11-13's `succBle` rule); on the manifests 1,056,740 (`Closures.stateLoop`, plain RC), 380,245 under `--rc off` | yes, in every mode: probes of 56 of `fixtures/rc/budget`'s fan functions under one root (a zero-RC certificate of 68,888,457 bytes, under `--rc off` and the `auto` fallback) and of 80 functions of 101 parameters each, a chain of 100 tests whose `k`-th leaf returns parameter `k` (a plain-RC certificate of 73,006,286 bytes) |
-| `Src.Hints.maxJsonDepth` | the nesting of `[` and `{` outside strings | 512 | 410 (`fanUnder`, plain RC); on the manifests 121 (`Natural.fibMain`, plain RC); every zero-RC certificate 8 | under plain RC only: its ownership code nests one level per binding, action and join and two per `case`, so a function whose canonical code nests past about 510 levels (a chain of 169 tests, `fixtures/rc/deep`'s `deep240` at 726; one `inc` per extra copy of a variable passed, so about 500 copies at one point) is past it; the zero-RC encoding nests at most 8 by its shapes |
+| `Src.Hints.maxJsonDepth` | the nesting of `[` and `{` outside strings | 512 | 410 (`fanUnder`, plain RC); on the manifests 121 (`Natural.fibMain`, plain RC); every zero-RC certificate 8 | no: the ownership code of a body nesting past `streamEncodeDepthThreshold` (200) is written as one flat token stream (`Own.Plain.Certificate.bodyMapStreamWith`), which nests at a constant depth whatever the code; before that form, plain RC reached it from a chain of about 169 tests (`fixtures/rc/deep`'s `deep240`, 726); the zero-RC encoding nests at most 8 by its shapes |
 | `Src.Hints.maxJsonDigits` | a number token's digits, outside strings; no exponent or fraction | 32 | 5 (26,836, `fixtures/rc/budget`); 4 on the manifests | not found: the numbers are indices, counts, offsets and bounds below the program-size budgets (at most 7 digits), and no source literal reaches the certificate (numerals of 40 to 60 digits tried) |
 | `CertJson.maxAllocSlots` | one allocation's frame slots | 4,096 | 240 (`Limits.fields254`, plain RC); 3 under `--rc off` | not found: linear scan reuses slots, so its count is the values spilled at once, bounded by the values in scope (Anf depth 2,048 and the parameters, which `ix`'s output holds to about 230); the all-slots fallback (a slot per value) ran for no function of the corpus or the probes |
 | `CertJson.maxNatMapKey` | a constant's or a global's id in the table, the annotation and the P3 and P4 steps | 1,000,000 | 1,540 (`Scalar.collatz`) | not found: ids are dense, so it takes a program of more than a million reached constants or Anf globals |

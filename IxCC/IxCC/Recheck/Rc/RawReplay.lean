@@ -682,6 +682,15 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
             rw [RawCode.optToJson, optional?_some]
             simp only [ihCode r body b' hb, bind, Except.bind, pure, Except.pure]
 
+/-- `RawCode` renders only in the nested form, so `bodyValue?` reads it as `optional?` does. -/
+private theorem bodyValue?_optToJson (ctors : List Lam.CtorInfo) (fuel : Nat)
+    (val : Option RawCode) (src : Option Fir.Code) :
+    Own.Plain.Certificate.bodyValue? ctors fuel (RawCode.optToJson val) src =
+      Own.Plain.Certificate.optional? ctors fuel (RawCode.optToJson val) src := by
+  cases val with
+  | none => cases src <;> rfl
+  | some r => cases src <;> cases r <;> rfl
+
 theorem decodeRawBodyMap_to_bodyMap? (ctors : List Lam.CtorInfo) :
     ∀ (fuel : Nat) (raw : RawBodyMap) (funs : Src.NatMap Fir.Fun)
       (bodies : Src.NatMap Own.Plain.Code),
@@ -712,7 +721,7 @@ theorem decodeRawBodyMap_to_bodyMap? (ctors : List Lam.CtorInfo) :
           have hzJ := decodeRawBodyMap_to_bodyMap? ctors fuel zero zs z' hz
           have hoJ := decodeRawBodyMap_to_bodyMap? ctors fuel one os o' ho
           simp only [RawBodyMap.toJson, Own.Plain.Certificate.bodyMap?, getArr_arr, str,
-            hoptJ, hzJ, hoJ, bind, Except.bind, pure, Except.pure]
+            bodyValue?_optToJson, hoptJ, hzJ, hoJ, bind, Except.bind, pure, Except.pure]
 
 private theorem decodeRawBorrowsAux_to_foldlM :
     ∀ (items : List (Fir.FunId × List Bool)) (m res : Own.Plain.BorrowSigs),

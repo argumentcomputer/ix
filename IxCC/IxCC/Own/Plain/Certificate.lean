@@ -80,48 +80,7 @@ def code : Code → Json := codeWith []
 def alternatives : List Alt → List Json := alternativesWith []
 def optional : Option Code → Json := optionalWith []
 
-/-- Emit a flat straight-line sequence prefix `["seq", [...steps...], tail]` when non-empty. -/
-def emitSeq (revSteps : List Json) (tail : Json) : Json :=
-  match revSteps with
-  | [] => tail
-  | _ => arr [str "seq", arr revSteps.reverse, tail]
-
-mutual
-/-- Flat straight-line JSON encoder: collapses chains of `.act`/`.bind`/`.reset`/`.reuse`/`.dropSlot`
-into one flat `["seq", [...], tail]` array so JSON nesting depth is bounded by control-flow nesting
-(`case`/`jp`) rather than straight-line function length. -/
-def codeFlatAcc (ctors : List Lam.CtorInfo) (revSteps : List Json) : Code → Json
-  | .act a k => codeFlatAcc ctors (arr [str "act", action a] :: revSteps) k
-  | .bind _ _ k => codeFlatAcc ctors (str "bind" :: revSteps) k
-  | .reset s x ctor fields uniq k =>
-    let step := arr [str "reset", nat s, nat x, nat (ctorIndexOf ctors ctor.key),
-      arr (fields.map optVar), nat (if uniq then 1 else 0)]
-    codeFlatAcc ctors (step :: revSteps) k
-  | .reuse _ s _ _ uniq k =>
-    codeFlatAcc ctors (arr [str "reuse", nat s, nat (if uniq then 1 else 0)] :: revSteps) k
-  | .dropSlot s k =>
-    codeFlatAcc ctors (arr [str "dropSlot", nat s] :: revSteps) k
-  | .ensureUnique _ _ k =>
-    codeFlatAcc ctors (str "ensureUnique" :: revSteps) k
-  | .jp _ _ captured _ b k =>
-    emitSeq revSteps (arr [str "join", toJson captured, codeFlatAcc ctors [] b, codeFlatAcc ctors [] k])
-  | .jmp .. => emitSeq revSteps (arr [str "jump"])
-  | .case _ alts dflt =>
-    emitSeq revSteps (arr [str "case", arr (altsFlatWith ctors alts), optFlatWith ctors dflt])
-  | .ret .. => emitSeq revSteps (arr [str "return"])
-  | .tcall .. => emitSeq revSteps (arr [str "tail"])
-  | .trap => emitSeq revSteps (arr [str "trap"])
-
-def altsFlatWith (ctors : List Lam.CtorInfo) : List Alt → List Json
-  | [] => []
-  | .mk _ b :: bs => codeFlatAcc ctors [] b :: altsFlatWith ctors bs
-
-def optFlatWith (ctors : List Lam.CtorInfo) : Option Code → Json
-  | none => .null
-  | some c => codeFlatAcc ctors [] c
-end
-
-/-- Decoded prefix step inside a flat `"seq"` block. -/
+/-- A decoded straight-line step of a token stream. -/
 inductive SeqStep where
   | act (a : Action)
   | bind (x : Fir.Var) (r : Fir.Rhs)
@@ -141,53 +100,45 @@ def applySeqSteps (revSteps : List SeqStep) (tail : Code) : Code :=
     | .dropSlot s => .dropSlot s acc
     | .ensureUnique dst src => .ensureUnique dst src acc) tail
 
-/-- Decode the flat step list of a `"seq"` node against `source` (tail-recursive, O(1) stack). -/
-def decodeSeqStepsAux (ctors : List Lam.CtorInfo) :
-    List Json → Fir.Code → List SeqStep → Except String (List SeqStep × Fir.Code)
-  | [], source, acc => pure (acc, source)
-  | step :: rest, source, acc =>
-    match step, source with
-    | .str "bind", .bind x r next =>
-      decodeSeqStepsAux ctors rest next (.bind x r :: acc)
-    | .str "ensureUnique", .bind dst (.arg (.var src)) next =>
-      decodeSeqStepsAux ctors rest next (.ensureUnique dst src :: acc)
-    | j, source => do
-      match ← getArr j, source with
-      | [.str "act", a], source =>
-        decodeSeqStepsAux ctors rest source (.act (← action? a) :: acc)
-      | [.str "reset", sJ, xJ, ciJ, fsJ, uJ], source => do
-        let s ← sJ.getNat?
-        let x ← xJ.getNat?
-        let ci ← ciJ.getNat?
-        let some lamCtor := ctors[ci]? | throw s!"own.cert.reset: unknown ctor index {ci}"
-        let some info := Fir.CtorInfo.ofKey ctors lamCtor.key |
-          throw s!"own.cert.reset: missing ctor info for index {ci}"
-        let fs ← (← getArr fsJ).mapM optVar?
-        let u ← match ← uJ.getNat? with
-          | 0 => pure false
-          | 1 => pure true
-          | _ => throw "own.cert.reset: expected 0 or 1 unique flag"
-        decodeSeqStepsAux ctors rest source (.reset s x info fs u :: acc)
-      | [.str "reuse", sJ, uJ], .bind x (.ctor c args) next => do
-        let s ← sJ.getNat?
-        let u ← match ← uJ.getNat? with
-          | 0 => pure false
-          | 1 => pure true
-          | _ => throw "own.cert.reuse: expected 0 or 1 unique flag"
-        decodeSeqStepsAux ctors rest next (.reuse x s c args u :: acc)
-      | [.str "dropSlot", sJ], source => do
-        let s ← sJ.getNat?
-        decodeSeqStepsAux ctors rest source (.dropSlot s :: acc)
-      | _, _ => throw "own.cert.shape: source and ownership control trees differ"
+/-- Decode one straight-line step token against `source`: the step and the source after it, or
+`none` when `tok` is not a step token (a control token, or a step the source cannot take). -/
+def stepOf? (ctors : List Lam.CtorInfo) (tok : Json) (source : Fir.Code) :
+    Except String (Option (SeqStep × Fir.Code)) :=
+  match tok, source with
+  | .str "bind", .bind x r next => pure (some (.bind x r, next))
+  | .str "ensureUnique", .bind dst (.arg (.var src)) next => pure (some (.ensureUnique dst src, next))
+  | .arr a, source =>
+    match a.toList, source with
+    | [.str "act", act], source => do return some (.act (← action? act), source)
+    | [.str "reset", sJ, xJ, ciJ, fsJ, uJ], source => do
+      let s ← sJ.getNat?
+      let x ← xJ.getNat?
+      let ci ← ciJ.getNat?
+      let some lamCtor := ctors[ci]? | throw s!"own.cert.reset: unknown ctor index {ci}"
+      let some info := Fir.CtorInfo.ofKey ctors lamCtor.key |
+        throw s!"own.cert.reset: missing ctor info for index {ci}"
+      let fs ← (← getArr fsJ).mapM optVar?
+      let u ← match ← uJ.getNat? with
+        | 0 => pure false
+        | 1 => pure true
+        | _ => throw "own.cert.reset: expected 0 or 1 unique flag"
+      return some (.reset s x info fs u, source)
+    | [.str "reuse", sJ, uJ], .bind x (.ctor c args) next => do
+      let s ← sJ.getNat?
+      let u ← match ← uJ.getNat? with
+        | 0 => pure false
+        | 1 => pure true
+        | _ => throw "own.cert.reuse: expected 0 or 1 unique flag"
+      return some (.reuse x s c args u, next)
+    | [.str "dropSlot", sJ], source => do return some (.dropSlot (← sJ.getNat?), source)
+    | _, _ => pure none
+  | _, _ => pure none
 
 mutual
 def code? (ctors : List Lam.CtorInfo := []) : Nat → Json → Fir.Code → Except String Code
   | 0, _, _ => throw "own.cert.depth: decoding depth exhausted"
   | fuel + 1, j, source => do
     match (← getArr j), source with
-    | [.str "seq", stepsJ, tailJ], source => do
-      let (revSteps, srcTail) ← decodeSeqStepsAux ctors (← getArr stepsJ) source []
-      return applySeqSteps revSteps (← code? ctors fuel tailJ srcTail)
     | [.str "act", a, k], source => return .act (← action? a) (← code? ctors fuel k source)
     | [.str "bind", k], .bind x r next => return .bind x r (← code? ctors fuel k next)
     | [.str "reset", sJ, xJ, ciJ, fsJ, uJ, kJ], source => do
@@ -238,15 +189,135 @@ def optional? (ctors : List Lam.CtorInfo := []) : Nat → Json → Option Fir.Co
   | _, _, _ => throw "own.cert.default: mismatched default branch"
 end
 
+/-! ## Token-stream encoding
+
+A body is written as one flat JSON array of tokens in prefix order (`["stream", tokens]`), so the
+certificate text nests at a constant depth whatever the nesting of the code. Straight-line steps
+are `"bind"`, `"ensureUnique"`, `["act", a]`, `["reset", …]`, `["reuse", s, u]` and
+`["dropSlot", s]` (`stepOf?`); control tokens are `"case"` (followed by the streams of
+the alternatives and of the default, as many as the source has), `["join", captured]` (followed by
+the join body's stream and the continuation's), and the leaves `"jump"`, `"return"`, `"tail"`,
+`"trap"`. The decoder reads the stream against the source code, which fixes how many sub-streams
+follow each control token. -/
+
+mutual
+def codeStreamAcc (ctors : List Lam.CtorInfo) : Code → Array Json → Array Json
+  | .act a k, acc => codeStreamAcc ctors k (acc.push (arr [str "act", action a]))
+  | .bind _ _ k, acc => codeStreamAcc ctors k (acc.push (str "bind"))
+  | .reset s x ctor fields uniq k, acc =>
+    codeStreamAcc ctors k (acc.push (arr [str "reset", nat s, nat x,
+      nat (ctorIndexOf ctors ctor.key), arr (fields.map optVar), nat (if uniq then 1 else 0)]))
+  | .reuse _ s _ _ uniq k, acc =>
+    codeStreamAcc ctors k (acc.push (arr [str "reuse", nat s, nat (if uniq then 1 else 0)]))
+  | .dropSlot s k, acc => codeStreamAcc ctors k (acc.push (arr [str "dropSlot", nat s]))
+  | .ensureUnique _ _ k, acc => codeStreamAcc ctors k (acc.push (str "ensureUnique"))
+  | .jp _ _ captured _ b k, acc =>
+    codeStreamAcc ctors k (codeStreamAcc ctors b (acc.push (arr [str "join", toJson captured])))
+  | .jmp .., acc => acc.push (str "jump")
+  | .case _ alts dflt, acc => optStreamAcc ctors dflt (altsStreamAcc ctors alts (acc.push (str "case")))
+  | .ret .., acc => acc.push (str "return")
+  | .tcall .., acc => acc.push (str "tail")
+  | .trap, acc => acc.push (str "trap")
+
+def altsStreamAcc (ctors : List Lam.CtorInfo) : List Alt → Array Json → Array Json
+  | [], acc => acc
+  | .mk _ b :: bs, acc => altsStreamAcc ctors bs (codeStreamAcc ctors b acc)
+
+def optStreamAcc (ctors : List Lam.CtorInfo) : Option Code → Array Json → Array Json
+  | none, acc => acc
+  | some c, acc => codeStreamAcc ctors c acc
+end
+
+/-- The `["stream", tokens]` form of one body. -/
+def streamBody (ctors : List Lam.CtorInfo) (c : Code) : Json :=
+  arr [str "stream", Json.arr (codeStreamAcc ctors c #[])]
+
+def bodyMapStreamWith (ctors : List Lam.CtorInfo) : Src.NatMap Code → Json
+  | .leaf => arr [str "leaf"]
+  | .node value zero one =>
+    arr [str "node", (match value with | none => .null | some c => streamBody ctors c),
+      bodyMapStreamWith ctors zero, bodyMapStreamWith ctors one]
+
+/-- Read the longest run of step tokens at the head of `toks` against `source` (tail-recursive):
+the steps in reverse, the source after them, and the remaining tokens. -/
+def streamSteps (ctors : List Lam.CtorInfo) :
+    List Json → Fir.Code → List SeqStep → Except String (List SeqStep × Fir.Code × List Json)
+  | [], source, acc => pure (acc, source, [])
+  | tok :: rest, source, acc => do
+    match ← stepOf? ctors tok source with
+    | some (step, next) => streamSteps ctors rest next (step :: acc)
+    | none => pure (acc, source, tok :: rest)
+
+private def streamShape : String := "own.cert.shape: source and ownership control trees differ"
+private def streamFuel : String := "own.cert.stream: decoding fuel exhausted"
+
+mutual
+/-- Decode one body from the head of a token stream against `source`, returning the code and the
+tokens after it. Each call spends one unit of `fuel`. -/
+def codeStream? (ctors : List Lam.CtorInfo) : Nat → Fir.Code → List Json →
+    Except String (Code × List Json)
+  | 0, _, _ => throw streamFuel
+  | fuel + 1, source, toks => do
+    let (revSteps, source, toks) ← streamSteps ctors toks source []
+    match toks, source with
+    | .str "jump" :: rest, .jmp j as => return (applySeqSteps revSteps (.jmp j as), rest)
+    | .str "return" :: rest, .ret a => return (applySeqSteps revSteps (.ret a), rest)
+    | .str "tail" :: rest, .tcall f as => return (applySeqSteps revSteps (.tcall f as), rest)
+    | .str "trap" :: rest, .trap => return (applySeqSteps revSteps .trap, rest)
+    | .str "case" :: rest, .case x alts dflt => do
+      let (alts', rest) ← altsStream? ctors fuel alts rest
+      let (dflt', rest) ← optStream? ctors fuel dflt rest
+      return (applySeqSteps revSteps (.case x alts' dflt'), rest)
+    | tok :: rest, .jp label params rec body next => do
+      match ← getArr tok with
+      | [.str "join", captured] =>
+        let (b, rest) ← codeStream? ctors fuel body rest
+        let (k, rest) ← codeStream? ctors fuel next rest
+        return (applySeqSteps revSteps (.jp label params (← nats captured) rec b k), rest)
+      | _ => throw streamShape
+    | _, _ => throw streamShape
+
+def altsStream? (ctors : List Lam.CtorInfo) : Nat → List Fir.Alt → List Json →
+    Except String (List Alt × List Json)
+  | _, [], toks => pure ([], toks)
+  | 0, _ :: _, _ => throw streamFuel
+  | fuel + 1, .mk key body :: bs, toks => do
+    let (b, toks) ← codeStream? ctors fuel body toks
+    let (bs', toks) ← altsStream? ctors fuel bs toks
+    return (.mk key b :: bs', toks)
+
+def optStream? (ctors : List Lam.CtorInfo) : Nat → Option Fir.Code → List Json →
+    Except String (Option Code × List Json)
+  | _, none, toks => pure (none, toks)
+  | 0, some _, _ => throw streamFuel
+  | fuel + 1, some body, toks => do
+    let (b, toks) ← codeStream? ctors fuel body toks
+    return (some b, toks)
+end
+
+/-- Decode a complete `["stream", tokens]` body. Along any call path of the decoder every second
+call consumes a token, so fuel `2 * tokens + 2` never runs out on a well-formed stream; the bound
+is linear in the certificate, not a constant. -/
+def streamBody? (ctors : List Lam.CtorInfo) (toks : List Json) (source : Fir.Code) :
+    Except String Code := do
+  let (c, rest) ← codeStream? ctors (2 * toks.length + 2) source toks
+  unless rest.isEmpty do throw "own.cert.stream: tokens after the body"
+  return c
+
+/-- One body-map value: the stream form, or the nested form of `optional?`. -/
+def bodyValue? (ctors : List Lam.CtorInfo) (fuel : Nat) (value : Json) (source : Option Fir.Code) :
+    Except String (Option Code) :=
+  match value, source with
+  | .arr a, some body =>
+    match a.toList with
+    | [.str "stream", .arr toks] => return some (← streamBody? ctors toks.toList body)
+    | _ => optional? ctors fuel value source
+  | _, _ => optional? ctors fuel value source
+
 def bodyMapWith (ctors : List Lam.CtorInfo) : Src.NatMap Code → Json
   | .leaf => arr [str "leaf"]
   | .node value zero one =>
     arr [str "node", optionalWith ctors value, bodyMapWith ctors zero, bodyMapWith ctors one]
-
-def bodyMapFlatWith (ctors : List Lam.CtorInfo) : Src.NatMap Code → Json
-  | .leaf => arr [str "leaf"]
-  | .node value zero one =>
-    arr [str "node", optFlatWith ctors value, bodyMapFlatWith ctors zero, bodyMapFlatWith ctors one]
 
 mutual
 /-- Fast depth-cutoff check: whether nested JSON encoding of `c` exceeds `b` levels.
@@ -284,15 +355,14 @@ def bodyMapExceedsDepth (b : Nat) : Src.NatMap Code → Bool
       | .node v z o =>
         optExceedsDepth b' v || bodyMapExceedsDepth b' z || bodyMapExceedsDepth b' o
 
-/-- Depth threshold above which `bodyMapAutoWith` switches from per-node nesting to flat `"seq"`
-arrays so certificates always stay well under `Src.Hints.maxJsonDepth` (512). -/
-def flatEncodeDepthThreshold : Nat := 200
+/-- Nesting depth above which `bodyMapAutoWith` writes the token-stream form. Only a choice of
+form: the stream form nests at a constant depth, so no program is refused by it. -/
+def streamEncodeDepthThreshold : Nat := 200
 
-/-- Encode a `Code` body map: identical to `bodyMapWith` when within `flatEncodeDepthThreshold`,
-and automatically uses flat `"seq"` arrays when deeper (e.g., long straight-line functions like
-`blake3`/`aes`). -/
+/-- Encode a `Code` body map: the nested form of `bodyMapWith` when it nests within
+`streamEncodeDepthThreshold`, the token-stream form (`bodyMapStreamWith`) otherwise. -/
 def bodyMapAutoWith (ctors : List Lam.CtorInfo) (m : Src.NatMap Code) : Json :=
-  if bodyMapExceedsDepth flatEncodeDepthThreshold m then bodyMapFlatWith ctors m
+  if bodyMapExceedsDepth streamEncodeDepthThreshold m then bodyMapStreamWith ctors m
   else bodyMapWith ctors m
 
 def bodyMap : Src.NatMap Code → Json := bodyMapWith []
@@ -303,7 +373,7 @@ def bodyMap? (ctors : List Lam.CtorInfo := []) : Nat → Json → Src.NatMap Fir
     match (← getArr j), source with
     | [.str "leaf"], .leaf => return .leaf
     | [.str "node", value, zero, one], .node fd zs os =>
-      let body ← optional? ctors fuel value (fd.map (·.body))
+      let body ← bodyValue? ctors fuel value (fd.map (·.body))
       return .node body (← bodyMap? ctors fuel zero zs) (← bodyMap? ctors fuel one os)
     | _, _ => throw "own.cert.functions: complete source and candidate map shapes differ"
 

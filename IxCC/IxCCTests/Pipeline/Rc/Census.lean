@@ -62,8 +62,7 @@ def expectedNonRc : List (String × Policy) :=
   ["fib", "sum-loop", "ackermann", "tak", "gcd", "collatz", "prime-count", "even-odd",
    "sfib"].map (·, .zeroRc) ++
   ["OS01-plain", "OS01-annotated", "OS02-plain", "OS03-plain", "OS03-annotated", "OS03b-plain",
-   "OS03b-annotated", "OS14-plain", "OS22-plain"].map (·, .zeroRc) ++
-  [("rc/deep IxCCTests.Cert.Deep.deep240", .immortal)]
+   "OS03b-annotated", "OS14-plain", "OS22-plain"].map (·, .zeroRc)
 
 def observe (row : Row) : IO Policy := do
   let bytes ← IO.FS.readBinFile row.closure
