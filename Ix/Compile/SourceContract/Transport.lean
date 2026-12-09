@@ -65,7 +65,7 @@ termination_by sizeOf expr
 def ResolvedSourceContract.decorate (contract : ResolvedSourceContract) :
     Except String Lean.ConstantInfo := do
   let source := contract.source
-  let attach := !(source matches .thmInfo _)
+  let attach := !(source matches .thmInfo _) && !contract.copied
   let fieldSites : Array (BinderSite × Ixon.FieldMode) ← match source with
     | .ctorInfo info =>
       if contract.fieldModes.isEmpty then pure #[]
@@ -85,14 +85,14 @@ def ResolvedSourceContract.decorate (contract : ResolvedSourceContract) :
     else type
   match source with
   | .defnInfo info =>
-    return .defnInfo { info with type, value := ← decorateExpr contract .body [] info.value true }
+    return .defnInfo { info with type, value := ← decorateExpr contract .body [] info.value attach }
   | .thmInfo info =>
     if contract.defAsserts != {} then
       throw s!"source transport: theorem cannot carry definition assertions: {source.name}"
     -- Theorems always compile with default modes; validate and strip markers only.
     return .thmInfo { info with type, value := ← decorateExpr contract .body [] info.value false }
   | .opaqueInfo info =>
-    return .opaqueInfo { info with type, value := ← decorateExpr contract .body [] info.value true }
+    return .opaqueInfo { info with type, value := ← decorateExpr contract .body [] info.value attach }
   | .axiomInfo info =>
     if contract.defAsserts != {} then
       throw s!"source transport: axiom cannot carry definition assertions: {source.name}"

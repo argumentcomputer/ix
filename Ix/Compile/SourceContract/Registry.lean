@@ -99,6 +99,27 @@ def registerMeasureHint (env : Lean.Environment) (hint : MeasureHint) :
   let _ ← hint.resolve actual
   return sourceMeasureExtension.addEntry env hint
 
+/-- Whether an unregistered constant's source annotations are copies of a registered
+declaration's: Lean generates the companions of a definition `f` (`f._sunfold`, `f._unsafe_rec`,
+`f.eq_def`, …) under `f`'s name from `f`'s elaborated type and body, markers included, and no
+elaborator registers them; type inference inside them also copies the binder domains of the
+declarations they call. Such a constant's owner is a registered proper prefix of its name, and each
+of its markers is one a registered declaration carries. The annotations are those declarations'
+claims, not the companion's. -/
+def copiedFromOwner (registry : ContractRegistry) (actual : Lean.ConstantInfo) :
+    Except SourceContractError Bool := do
+  let mut owner := actual.name.getPrefix
+  for _ in [0:actual.name.getNumParts] do
+    if owner.isAnonymous then break
+    if registry.contains owner then
+      let mut registered : Array BinderAnnotation := #[]
+      for (_, patches) in registry do
+        if let some patch := patches[0]? then
+          registered := registered ++ (← sourceAnnotationsOf patch.source)
+      return annotationsCopiedFrom registered actual
+    owner := owner.getPrefix
+  return false
+
 /-- Export the selected declarations' loaded registrations, including imports.
 Unselected declarations' annotations are outside this input. Dangling, stale,
 or conflicting records in the selected input are rejected by the pure checker. -/
@@ -114,7 +135,10 @@ def compileInputFromEnv (env : Lean.Environment)
       if let some patches := registry[name]? then
         some <$> mergeContracts actual patches
       else if sourceHasAnnotations actual then
-        some <$> SourceContract.fromAnnotations actual
+        if !assertsReg.contains name && (← copiedFromOwner registry actual) then
+          pure (some { source := actual, copied := true })
+        else
+          some <$> SourceContract.fromAnnotations actual
       else
         pure none
     let extraAsserts? : Option Ixon.DefAsserts ←

@@ -14,7 +14,7 @@
       "id": "A-NR1", "annotation": "@[no_rc]", "source": "NR1/Source.lean", "consts": ["runLoop"],
       "fixture": "NR1",
       "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
-      "known_failure": "ix refuses the valid source: `ix compile` exits 1 with `mode checking (uncertified) refuses the reading: the reading fails: an annotated constant with no run body is not in the extern set: its modes are promises nothing checks` (the recursive `loop` with a @[unique] parameter; ix-side, frozen with the ix of this tree)"
+      "known_failure": "ix refuses the valid source in its mode check (IxCK.Resource, the certified reading): `revokedUse: a value that may be shared, returned unique: the result`. The front end now strips the annotation copies Lean makes in `loop._sunfold`/`_unsafe_rec`/`_f` and binds `loop` to `loop.eq_def` in the run table; what remains is the reading of `step`, whose two-discriminant `match s, m` compiles to a matcher that is not a case shape (A-NA2); with a one-discriminant `step` the reading of `loop`'s equation is refused instead (`a value that may be shared, at a unique position: a call`)"
     },
     {
       "id": "A-NR2", "annotation": "@[no_rc]", "source": "NR2/Source.lean", "consts": ["runLoop"],
@@ -30,7 +30,7 @@
       "id": "A-NA2", "annotation": "@[no_alloc]", "source": "NA2/Source.lean", "consts": ["entry"],
       "fixture": "NA2",
       "expect": { "outcome": "refused", "code": "assert.no_alloc", "message_contains": ["step (#", "@[no_alloc]: "] },
-      "known_failure": "ix refuses the valid source: `mode checking (uncertified) refuses member … 0: revokedUse: a value that may be shared, returned unique: the result` for `step`, whose body is A-NR1's `step` (accepted by ix there under @[no_rc]); ix-side"
+      "known_failure": "ix refuses the valid source in its mode check: `revokedUse: a value that may be shared, returned unique: the result` for `step`. Not specific to @[no_alloc]: the same body with no assertion is refused (`match s, m` over two @[unique] values compiles to `step.match_1`, nested `casesOn`, which `IxCK.Resource.caseShape` does not recognise, so the matcher reads as a run body with a shared result)"
     },
     {
       "id": "A-BS1", "annotation": "@[bounded_stack]", "source": "BS1/Source.lean", "consts": ["entry"],
@@ -58,14 +58,14 @@
       "id": "A-WR1", "annotation": "@[unique] parameter of a recursive definition", "source": "WR1/Source.lean", "consts": ["entry"],
       "fixture": "WR1",
       "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
-      "known_failure": "ix refuses the valid source: `an annotated constant with no run body is not in the extern set: its modes are promises nothing checks` (recursive `accum` with a @[unique] parameter); ix-side"
+      "known_failure": "ix refuses the valid source in its mode check (IxCK.Resource): `revokedUse: a binding is read, after a unique transfer`, reading `accum` from `accum.eq_def` through the run table (the front-end refusal `an annotated constant with no run body` is gone: it came from Lean's companions `accum._sunfold`/`_unsafe_rec` copying the marker)"
     },
     {
       "id": "A-WR2", "annotation": "@[unique] parameter of a recursive definition", "source": "WR2/Source.lean", "consts": ["accum"],
       "fixture": "WR2",
       "note": "the recursive definition is itself the root, so its @[unique] parameter is the external caller's: refused exactly as A-W2 when the mode survives compilation through the equation body",
       "expect": { "outcome": "refused", "code": "assert.contract.written", "message_contains": ["accum (#", "@[unique]"] },
-      "known_failure": "ix refuses the source before ixcc sees it, with the same message as A-WR1; ixcc's verdict on the root's written mode is untested here (A-W2 covers the non-recursive case)"
+      "known_failure": "ix refuses the source before ixcc sees it, with the same mode-check message as A-WR1"
     },
     {
       "id": "A-SH0", "annotation": "@[no_rc] over an unmarked field", "source": "SH0/Source.lean", "consts": ["entry"],
