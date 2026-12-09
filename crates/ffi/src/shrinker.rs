@@ -228,7 +228,12 @@ extern "C" fn rs_stark_shrinker_shrink_aiur(
     } else {
       None
     };
-    let mut options = AiurShrinkerOptions::default();
+    let mut options = AiurShrinkerOptions {
+      native_execute: Some(stark_shrinker::NativeExecuteHook(
+        ix_prover::try_execute_native,
+      )),
+      ..AiurShrinkerOptions::default()
+    };
     if !spill_str.is_empty() {
       options.spill_dir = Some(PathBuf::from(spill_str));
     }
@@ -736,7 +741,12 @@ extern "C" fn rs_stark_shrinker_shrink_aiur_tiling2(
     let cache_str = prover_cache_dir.to_string();
     let bundle = LoadedTiling2Bundle::load(Path::new(&bundle_str))?;
     let pins = load_pins(&pins.to_string(), dev_keys)?;
-    let mut options = AiurShrinkerOptions::default();
+    let mut options = AiurShrinkerOptions {
+      native_execute: Some(stark_shrinker::NativeExecuteHook(
+        ix_prover::try_execute_native,
+      )),
+      ..AiurShrinkerOptions::default()
+    };
     if !spill_str.is_empty() {
       options.spill_dir = Some(PathBuf::from(spill_str));
     }

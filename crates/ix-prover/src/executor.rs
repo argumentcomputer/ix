@@ -104,6 +104,31 @@ impl Executor {
     (hints.execute_reserved(entry, args, reservation), Self::Interpreter.name())
   }
 
+  /// Execute `entry` using a linked native kernel matching `program`, if one
+  /// is compiled in and not disabled by `IX_PROVER_EXECUTOR=interpreter`.
+  /// Returns `None` when no matching native kernel is available or binding
+  /// declines.
+  pub fn try_execute_native(
+    program: &crate::Program,
+    hints: &PreparedHints<'_, Field>,
+    entry: &str,
+    args: Vec<Element>,
+  ) -> Option<Result<Execution<Field>, ExecutionError>> {
+    if std::env::var("IX_PROVER_EXECUTOR").as_deref() == Ok("interpreter") {
+      return None;
+    }
+    #[cfg(feature = "native")]
+    {
+      let kernel = Kernel::matching(program)?;
+      kernel.execute_unreserved(hints, entry, args)
+    }
+    #[cfg(not(feature = "native"))]
+    {
+      let _ = (program, hints, entry, args);
+      None
+    }
+  }
+
   /// Execute `entry` in untrusted Pass-1 demand mode under `reservation`, and
   /// name the executor that ran. Uses the linked native kernel's demand mode
   /// when available, falling back to the demand interpreter otherwise.
@@ -159,6 +184,29 @@ impl Kernel {
       },
       Self::Aggregation => {
         formal_generated::execute_aggregation(hints, entry, args, reservation)
+      },
+    }
+  }
+
+  fn execute_unreserved(
+    self,
+    hints: &PreparedHints<'_, Field>,
+    entry: &str,
+    args: Vec<Element>,
+  ) -> Option<Result<Execution<Field>, ExecutionError>> {
+    fn run<K: aiur::native::Kernel<Field>>(
+      hints: &PreparedHints<'_, Field>,
+      entry: &str,
+      args: Vec<Element>,
+    ) -> Option<Result<Execution<Field>, ExecutionError>> {
+      let native = hints.bind_native::<K>().ok()?;
+      Some(native.execute(entry, args))
+    }
+    match self {
+      Self::Ixvm => run::<formal_generated::Ixvm>(hints, entry, args),
+      Self::Verifier => run::<formal_generated::Verifier>(hints, entry, args),
+      Self::Aggregation => {
+        run::<formal_generated::Aggregation>(hints, entry, args)
       },
     }
   }

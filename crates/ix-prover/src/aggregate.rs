@@ -3101,6 +3101,11 @@ impl Backend for Formal {
   }
 
   fn release_device_memory(&self, lane: &Lane) {
+    {
+      let mut last =
+        lane.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
+      *last = None;
+    }
     if lane.device.is_some() {
       let _gpu_guard =
         lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);

@@ -220,10 +220,7 @@ def checkTiling2Bundle (opts : Options) : IO Unit := do
 private def resolveProverKeyCacheDir : IO String := do
   if let some dir ← IO.getEnv "IX_PROVER_KEY_CACHE" then
     if !dir.isEmpty then return dir
-  let nvme : System.FilePath := "/opt/dlami/nvme"
-  if ← nvme.isDir then
-    return (nvme / "ix-prover-key-cache").toString
-  return ((← StoreIO.toIO Store.getHomeDir) / ".ix" / "cache" / "tiling2-pk").toString
+  return ""
 
 /-- Shrink the aggregate root `addr` (`CheckEnv` or `Catalog`) into an
 `IXSTARK6\0` v3 envelope with the Lean-compiled Aiur shrinker. By default
@@ -336,10 +333,11 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   StoreIO.toIO (Store.write (Ixon.Proof.ser compressed))
 
 /-- Compress a stored aggregate proof and return the compressed proof address. -/
-def compressRoot (p : Cli.Parsed) (addr : Address) (opts : Options) : IO Address := do
+def compressRoot (p : Cli.Parsed) (addr : Address) (opts : Options)
+    (vctx? : Option FormalAggregate.VerifyContext := none) : IO Address := do
   if opts.fresh && opts.aiur.isSome then AiurCompression.resetOutput (← outputDirectory opts addr)
   let setup ← preflight p opts
-  compressProof p addr (← Compression.readProof addr) opts setup
+  compressProof p addr (← Compression.readProof addr) opts setup vctx?
 
 /-- The STARK mode the flags select: `--stark-zk` (alias `--stark-128-zk`) hiding,
 `--stark` (alias `--stark-128`) transparent. The aliases keep their old names, which state
