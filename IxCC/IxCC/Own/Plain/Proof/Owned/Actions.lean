@@ -235,7 +235,7 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
       fun u y key idx hy hu hp' => pre.projOfOk u y key idx (hav' y hy) (hav' u hu) hp',
       fun y hy => ?_, fun s cls u hrs => ?_,
       pre.privClosed,
-      fun l hl y hy => pre.privNoVar l hl y (hav' y hy), pre.privNoSlot, pre.stack, pre.scope⟩
+      fun l hl y hy => pre.privNoVar l hl y (hav' y hy), pre.privNoSlot, pre.stack, pre.scope, pre.dunImm⟩
     · by_cases he : y = x
       · subst he; exact Ctx.avail_known havail
       · simp only [Ctx.known_eq, Ctx.isImm_addOwn, Ctx.ownHas_addOwn, Ctx.brw_addOwn,
@@ -278,10 +278,10 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
     have pre := st.pre.transport (H' := H')
       (fun u w' h => by change H'.value? u = some w'; rw [← hvals u]; exact h)
       (fun u hu => hu.inc hinc) hreach (fun _ _ _ _ _ _ hac => asCtor_inc hinc hac) hprivLoc
-    have htok' : Ctx.Tokens ({ Γ with brw := Γ.brw.erase x, uniq := Γ.uniq.erase x } : Ctx) toks :=
+    have htok' : Ctx.Tokens ({ Γ with brw := Γ.brw.erase x, uniq := Γ.uniq.erase x, dun := interSet Γ.imm (Γ.dun.erase x) } : Ctx) toks :=
       htok.same rfl rfl
     have hroots' : EnvRoots ρo (x :: toks) (v' :: owned) := EnvRoots.cons hv hroots
-    have hav' : ∀ y, (({ Γ with brw := Γ.brw.erase x, uniq := Γ.uniq.erase x } : Ctx).addOwn x 1).avail y = true →
+    have hav' : ∀ y, (({ Γ with brw := Γ.brw.erase x, uniq := Γ.uniq.erase x, dun := interSet Γ.imm (Γ.dun.erase x) } : Ctx).addOwn x 1).avail y = true →
         Γ.avail y = true := by
       intro y hy
       by_cases he : y = x
@@ -300,7 +300,11 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
       fun u y key idx hy hu hp' => pre.projOfOk u y key idx (hav' y hy) (hav' u hu) hp',
       fun y hy => ?_, fun s cls u hrs => ?_,
       pre.privClosed,
-      fun l hl y hy => pre.privNoVar l hl y (hav' y hy), pre.privNoSlot, pre.stack, pre.scope⟩
+      fun l hl y hy => pre.privNoVar l hl y (hav' y hy), pre.privNoSlot, pre.stack, pre.scope,
+      fun y hy => by
+        change (interSet Γ.imm (Γ.dun.erase x)).contains y = true at hy
+        rw [contains_interSet, Bool.and_eq_true] at hy
+        exact pre.dunImm y ((Ctx.contains_erase_iff _ _ _).1 hy.2).2⟩
     · by_cases he : y = x
       · subst he; exact Ctx.avail_known havail
       · simp only [Ctx.known_eq, Ctx.isImm_addOwn, Ctx.ownHas_addOwn, Ctx.brw_addOwn,

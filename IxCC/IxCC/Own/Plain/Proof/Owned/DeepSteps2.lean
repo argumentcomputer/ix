@@ -73,7 +73,7 @@ private theorem promoteResetFields_props {Γ0 : Ctx} {x : Var} {key : Key.CtorKe
             exact promoteResetFields_props (j := j + 1) h
           | false =>
             simp only [hiw, Bool.false_eq_true, ↓reduceIte] at h
-            let cm : Ctx := ({ ca with brw := ca.brw.erase w, uniq := ca.uniq.erase w }.addOwn w 1)
+            let cm : Ctx := ({ ca with brw := ca.brw.erase w, uniq := ca.uniq.erase w, dun := ca.dun.erase w }.addOwn w 1)
             obtain ⟨himm, hpbrw, hrset, hpbrwEq, htokLe, huMono, huErase, havPr, hepPr⟩ :=
               promoteResetFields_props (j := j + 1) (ca := cm) h
             have htokStep : ∀ y, ca.tokens y ≤ cm.tokens y := fun y => by
@@ -175,14 +175,14 @@ theorem promoteResetFieldsDun_ctx :
           let Γ1 : DeepCtx :=
             if Γc.ctx.isImm v then Γc
             else if xIsDun && Γc.ctx.tokens v == 0 && !Γc.ctx.isPbrw v then
-              { ctx := ({ Γc.ctx with brw := Γc.ctx.brw.erase v }.addUniqOwn v)
+              { ctx := ({ Γc.ctx with brw := Γc.ctx.brw.erase v, dun := Γc.ctx.dun.erase v }.addUniqOwn v)
                 dun := Γc.dun.insert v }
             else
-              { ctx := ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v }.addOwn v 1)
+              { ctx := ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v, dun := Γc.ctx.dun.erase v }.addOwn v 1)
                 dun := Γc.dun.erase v }
           let c1 : Ctx :=
             if c0.isImm v then c0
-            else ({ c0 with brw := c0.brw.erase v, uniq := c0.uniq.erase v }.addOwn v 1)
+            else ({ c0 with brw := c0.brw.erase v, uniq := c0.uniq.erase v, dun := c0.dun.erase v }.addOwn v 1)
           have hEq1 : Γ1.ctx = { c1 with uniq := Γ1.ctx.uniq } := by
             cases hiv : Γc.ctx.isImm v with
             | true =>
@@ -745,7 +745,8 @@ theorem deep_reset_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
         privNoVar := by rw [hEqCtx]; exact flat_c'.privNoVar
         privNoSlot := by rw [hEqCtx]; exact flat_c'.privNoSlot
         stack := .nil _ _ _ _
-        scope := .nil _ }
+        scope := .nil _
+        dunImm := by rw [hEqCtx]; exact flat_c'.dunImm }
   have hdun' : ∀ y, Γ'.isDun y = true →
       ∃ v, ρo.get? y = some v ∧ DeepUniqVal F.ctors H' external (owned' ++ slotVals') v strictCtor0 := by
     apply st.transportDun keepDun flat' hisoAll.1 hsub'

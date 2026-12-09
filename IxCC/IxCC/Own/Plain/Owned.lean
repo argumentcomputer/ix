@@ -68,7 +68,8 @@ and variables projected or copied from them); unlike epoch-scoped `brw`, `pbrw` 
 and calls for the lifetime of the activation.
 `ctorOf` records known constructor keys from enclosing `case` arms; `projOf` records projections
 `(parent, key, idx)`; `uniq` tracks statically guaranteed unique owned variables (`tokens = 1`);
-`rset` tracks live reset slots `slot ↦ (sizeClass, guaranteedUnique)`. -/
+`rset` tracks live reset slots `slot ↦ (sizeClass, guaranteedUnique)`; `dun` tracks deeply unique
+variables, a subset of `uniq` whose whole reachable heap subgraph is uniquely owned. -/
 structure Ctx where
   imm : Src.NatSet := .leaf
   own : Src.NatMap Nat := .leaf
@@ -80,6 +81,7 @@ structure Ctx where
   rset : Src.NatMap (Nat × Bool) := .leaf
   epoch : Nat := 0
   total : Nat := 0
+  dun : Src.NatSet := .leaf
   deriving Inhabited
 
 namespace Ctx
@@ -87,6 +89,7 @@ namespace Ctx
 def isImm (Γ : Ctx) (x : Var) : Bool := Γ.imm.contains x
 def isPbrw (Γ : Ctx) (x : Var) : Bool := Γ.pbrw.contains x
 def isUniq (Γ : Ctx) (x : Var) : Bool := Γ.uniq.contains x
+def isDun (Γ : Ctx) (x : Var) : Bool := Γ.dun.contains x
 def tokens (Γ : Ctx) (x : Var) : Nat := Γ.own.getD x 0
 def borrowed (Γ : Ctx) (x : Var) : Bool := Γ.brw.get? x == some Γ.epoch
 def avail (Γ : Ctx) (x : Var) : Bool :=
@@ -105,7 +108,8 @@ def addUniqOwn (Γ : Ctx) (x : Var) : Ctx :=
 /-- `x` is now known to be an immediate: its tokens (if any) are vacuous and dropped. -/
 def setImm (Γ : Ctx) (x : Var) : Ctx :=
   { Γ with imm := Γ.imm.insert x, own := Γ.own.erase x, brw := Γ.brw.erase x,
-           uniq := Γ.uniq.erase x, total := Γ.total - Γ.tokens x }
+           uniq := Γ.uniq.erase x, total := Γ.total - Γ.tokens x,
+           dun := Γ.dun.erase x }
 
 /-- `x` is a table-valid immediate (literal, erased, prim/bool, or valid 0-arity ctor),
 safe to pass to `@[unique]` parameters and return from `@[unique]` functions. -/
@@ -122,8 +126,10 @@ def setCtor (Γ : Ctx) (x : Var) (key : Key.CtorKey) : Ctx :=
 def setProj (Γ : Ctx) (x y : Var) (key : Key.CtorKey) (idx : Nat) : Ctx :=
   { Γ with projOf := Γ.projOf.insert x (y, key, idx), ctorOf := Γ.ctorOf.insert y key }
 
+/-- Clears static uniqueness of a non-immediate `x`. A copy of `x` may alias a cell reachable from
+any deeply unique variable, so only the immediate `dun` entries other than `x` survive. -/
 def clearUniq (Γ : Ctx) (x : Var) : Ctx :=
-  { Γ with uniq := Γ.uniq.erase x }
+  { Γ with uniq := Γ.uniq.erase x, dun := interSet Γ.imm (Γ.dun.erase x) }
 
 /-- A release (`dec`, a non-tail call): every epoch-borrowed variable dies (`pbrw` survives). -/
 def release (Γ : Ctx) : Ctx := { Γ with epoch := Γ.epoch + 1 }
@@ -133,7 +139,8 @@ def take (Γ : Ctx) (x : Var) : Except String Ctx :=
   if Γ.isImm x then .ok Γ else
   match Γ.own.get? x with
   | some (n + 1) =>
-    .ok { Γ with own := Γ.own.insert x n, uniq := Γ.uniq.erase x, total := Γ.total - 1 }
+    .ok { Γ with own := Γ.own.insert x n, uniq := Γ.uniq.erase x, total := Γ.total - 1,
+                 dun := Γ.dun.erase x }
   | _ =>
     if Γ.isPbrw x then .error s!"v{x} is a borrowed parameter and consumed without an increment"
     else if Γ.borrowed x then .error s!"v{x} is borrowed and consumed without an increment"
@@ -273,7 +280,9 @@ def inc (Γ : Ctx) (x : Var) (n : Nat) : Except String Ctx :=
   if Γ.isImm x then .ok Γ
   else if 0 < Γ.tokens x then .ok ((Γ.clearUniq x).addOwn x 1)
   else if Γ.isPbrw x then .ok ((Γ.clearUniq x).addOwn x 1)
-  else if Γ.borrowed x then .ok ({ Γ with brw := Γ.brw.erase x, uniq := Γ.uniq.erase x }.addOwn x 1)
+  else if Γ.borrowed x then
+    .ok ({ Γ with brw := Γ.brw.erase x, uniq := Γ.uniq.erase x,
+                  dun := interSet Γ.imm (Γ.dun.erase x) }.addOwn x 1)
   else if Γ.brw.contains x then .error s!"inc v{x}: a release ended its borrow"
   else .error s!"inc v{x}: v{x} is dead"
 
@@ -295,7 +304,8 @@ def promoteResetFields (Γ0 : Ctx) (x : Var) (key : Key.CtorKey) :
       throw s!"reset v{x}: projected field v{v} is not available"
     let Γ' :=
       if Γ.isImm v then Γ
-      else ({ Γ with brw := Γ.brw.erase v, uniq := Γ.uniq.erase v }.addOwn v 1)
+      else ({ Γ with brw := Γ.brw.erase v, uniq := Γ.uniq.erase v,
+                     dun := Γ.dun.erase v }.addOwn v 1)
     promoteResetFields Γ0 x key (j + 1) rest Γ'
 
 /-- Valid heap constructor layout for `reset`/`reuse` (scanned shared dynamic cell). -/
@@ -1199,10 +1209,11 @@ def promoteResetFieldsDun (Γ0 : DeepCtx) (x : Var) (key : Key.CtorKey) (xIsDun 
     let Γ' : DeepCtx :=
       if Γ.ctx.isImm v then Γ
       else if xIsDun && Γ.ctx.tokens v == 0 && !Γ.ctx.isPbrw v then
-        { ctx := ({ Γ.ctx with brw := Γ.ctx.brw.erase v }.addUniqOwn v)
+        { ctx := ({ Γ.ctx with brw := Γ.ctx.brw.erase v, dun := Γ.ctx.dun.erase v }.addUniqOwn v)
           dun := Γ.dun.insert v }
       else
-        { ctx := ({ Γ.ctx with brw := Γ.ctx.brw.erase v, uniq := Γ.ctx.uniq.erase v }.addOwn v 1)
+        { ctx := ({ Γ.ctx with brw := Γ.ctx.brw.erase v, uniq := Γ.ctx.uniq.erase v,
+                               dun := Γ.ctx.dun.erase v }.addOwn v 1)
           dun := Γ.dun.erase v }
     promoteResetFieldsDun Γ0 x key xIsDun (j + 1) rest Γ'
 

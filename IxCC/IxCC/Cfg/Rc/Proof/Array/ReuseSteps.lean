@@ -233,7 +233,7 @@ private theorem arr_promoteResetFields_props {Γ0 : Ctx} {x : Fir.Var} {key : Ke
               exact ih himm huniq hu hprom
             · have himVf : Γc.isImm v = false := Bool.eq_false_iff.mpr himV
               simp only [himVf, Bool.false_eq_true, ↓reduceIte] at hprom
-              let Γm : Ctx := ({ Γc with brw := Γc.brw.erase v, uniq := Γc.uniq.erase v }.addOwn v 1)
+              let Γm : Ctx := ({ Γc with brw := Γc.brw.erase v, uniq := Γc.uniq.erase v, dun := Γc.dun.erase v }.addOwn v 1)
               have himmM : ∀ z, Γm.isImm z = Γ0.isImm z := fun z => himm z
               have huniqMc : ∀ z, Γm.isUniq z = true → Γc.isUniq z = true := fun z hz => by
                 simp only [Γm, Ctx.addOwn, Ctx.isUniq, Src.NatMap.contains, Src.NatMap.get?_erase] at hz

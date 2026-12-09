@@ -495,7 +495,7 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
             simp only [bindCtx, hneed, hiy, h.shape.pbrw y, Bool.false_eq_true, ↓reduceIte] <;> rfl
           refine checkCode_bind_of hknown hb ?_
           let Γb := (Γ.setBorrow x).setProj x y c i
-          have hs₂ : Shape ({ Γb with brw := Γb.brw.erase x, uniq := Γb.uniq.erase x } : Ctx)
+          have hs₂ : Shape ({ Γb with brw := Γb.brw.erase x, uniq := Γb.uniq.erase x, dun := interSet Γb.imm (Γb.dun.erase x) } : Ctx)
               (fun z => Γ.isImm z) (fun z => if z ∈ live ∧ Γ.isImm z = false then 1 else 0)
               (· ∈ live) := by
             refine h.shape.same rfl rfl rfl (fun z => ?_) rfl rfl
@@ -509,7 +509,7 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
           have hbx : Γb.borrowed x = true := by
             simp [Γb, Ctx.borrowed_eq, Ctx.brw_setBorrow]
           have hinc : Γb.inc x 1 =
-              .ok (({ Γb with brw := Γb.brw.erase x, uniq := Γb.uniq.erase x } : Ctx).addOwn x 1) := by
+              .ok (({ Γb with brw := Γb.brw.erase x, uniq := Γb.uniq.erase x, dun := interSet Γb.imm (Γb.dun.erase x) } : Ctx).addOwn x 1) := by
             have hix : Γb.isImm x = false := by simpa [Γb] using hxi
             have htx' : Γb.tokens x = 0 := by simpa [Γb] using htx
             have hpx : Γb.isPbrw x = false := h.shape.pbrw x

@@ -93,7 +93,7 @@ theorem shape_take {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var → 
         simp only [Option.getD_some] at this
         exact ⟨m - 1, by rw [show m - 1 + 1 = m by omega]⟩
     have hti : Γ.isImm x = false := by rw [h.imm]; exact hi
-    have htake : Γ.take x = .ok { Γ with own := Γ.own.insert x n, uniq := Γ.uniq.erase x, total := Γ.total - 1 } := by
+    have htake : Γ.take x = .ok { Γ with own := Γ.own.insert x n, uniq := Γ.uniq.erase x, total := Γ.total - 1, dun := Γ.dun.erase x } := by
       simp [Ctx.take, hti, hn]
     refine ⟨_, htake, rfl, ?_⟩
     obtain ⟨toks, htok⟩ := h.toks

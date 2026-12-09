@@ -307,9 +307,9 @@ private theorem promoteResetFields_sound
             simp only [refsIn, show uv' ≠ .loc k from himmu k, ↓reduceIte, Nat.zero_add]
           | false =>
             simp only [hiv, Bool.false_eq_true, ↓reduceIte] at hprom
-            let Γm : Ctx := ({ Γc with brw := Γc.brw.erase v, uniq := Γc.uniq.erase v }.addOwn v 1)
+            let Γm : Ctx := ({ Γc with brw := Γc.brw.erase v, uniq := Γc.uniq.erase v, dun := Γc.dun.erase v }.addOwn v 1)
             have htokM : Ctx.Tokens Γm (v :: toks) :=
-              (htok.same (Γ' := { Γc with brw := Γc.brw.erase v, uniq := Γc.uniq.erase v }) rfl rfl).addOwn v
+              (htok.same (Γ' := { Γc with brw := Γc.brw.erase v, uniq := Γc.uniq.erase v, dun := Γc.dun.erase v }) rfl rfl).addOwn v
             have hrootsM : EnvRoots ρo (v :: toks) (uv :: vals) := EnvRoots.cons huv hroots
             have himmM : ∀ y, Γm.isImm y = Γ0.isImm y := fun y => himmC y
             have havM : ∀ y, Γm.avail y = true → Γ0.avail y = true := by
@@ -570,6 +570,9 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
     reset_inv hreset
   obtain ⟨hpos, hnotfl⟩ := validReuseCtor_props hvc
   obtain ⟨vx, wx, owned₁, hvx, hwx, hdx, inv₁, hs₁, hwk₁⟩ := take_sem st.takeInv ht
+  have hDun : ∀ y, Γ₂.isDun y = true → Γ.isDun y = true ∧ Γ₂.isImm y = Γ.isImm y := fun y hy => by
+    obtain ⟨h1, hi1⟩ := Ctx.promoteResetFields_dun hprom y hy
+    exact ⟨(hwk₁.dun y h1).1, hi1.trans (hwk₁.isImm y)⟩
   have havy : Γ.avail x = true := by
     rcases Ctx.take_ok ht with ⟨hi, _⟩ | ⟨_, n, hn, _⟩
     · simp [hi] at hnimm
@@ -695,7 +698,11 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
       st.privClosed.of_privPreserved (hprivLoc.mono fun _ h => Or.inl h),
       fun l hl y hy => st.privNoVar l hl y (hav' y hy),
       fun l hl s' hs' => ?_,
-      by simpa [Γ', Ctx.pbrw_release, hpbrw₂, hwk₁.pbrw] using st.stack, st.scope⟩
+      by simpa [Γ', Ctx.pbrw_release, hpbrw₂, hwk₁.pbrw] using st.stack, st.scope,
+      fun y hy => by
+        obtain ⟨h0, hi⟩ := hDun y hy
+        obtain ⟨hi0, hv⟩ := st.dunImm y h0
+        exact ⟨hi.trans hi0, hv⟩⟩
     · obtain ⟨v, w, hv, hw, hd⟩ := st.den y (hav' y hy)
       exact ⟨v, w, hv, hw, (htransAvail y v hy hv).1 w hd⟩
     · obtain ⟨hz₁, htkz⟩ := huniq₂ z hz
@@ -1225,7 +1232,8 @@ theorem reuse_step {F : Fir.Program}
         · rw [get?_erase_ne slots s s' hss]
           simp only [Γ₁, Src.NatMap.contains, Src.NatMap.get?_erase, hss, ↓reduceIte] at hs'
           exact st.privNoSlot l hl s' hs',
-      by rw [hwk₂.pbrw]; exact st.stack, st.scope⟩
+      by rw [hwk₂.pbrw]; exact st.stack, st.scope,
+      fun y hy => by rw [hwk₂.isImm y]; exact st.dunImm y (hwk₂.dun y hy).1⟩
   have hloc_vs : ∀ k, pre₂.localPriv k → refsIn k vs = 0 := by
     intro k hk
     rcases hk with hp | ⟨s', cls', u', hrs', hsl'⟩ | ⟨z, huz, hiz, hvz⟩
@@ -1548,7 +1556,7 @@ theorem dropSlot_step (st : OwnedState functions H external live Γ ρf ρo owne
           · rw [get?_erase_ne slots s s' hss]
             simp only [Γ', Src.NatMap.contains, Src.NatMap.get?_erase, hss, ↓reduceIte] at hs'
             exact st.privNoSlot l hl s' hs',
-        st.stack, st.scope⟩
+        st.stack, st.scope, st.dunImm⟩
     have hb_split : Balance H external ([sv] ++ (owned ++ slotVals₁)) := by
       refine SameRefs.balance ?_ st.counts
       intro k; have h2 := hssame k

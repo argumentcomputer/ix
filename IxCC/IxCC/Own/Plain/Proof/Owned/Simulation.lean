@@ -208,7 +208,8 @@ theorem ownedState_entryFull_exact (functions : Signatures) (H : Heap nc) (exter
     fun _ _ _ hrs => by simp [Ctx.entryWith, Src.NatMap.get?] at hrs,
     hprivC, fun l hl' y hy hEq => ?_,
     fun _ _ _ hs => by simp [Ctx.entryWith, Src.NatMap.contains, Src.NatMap.get?] at hs,
-    .nil _ _ _ _, .nil _⟩
+    .nil _ _ _ _, .nil _,
+    fun _ hy => by simp [Ctx.isDun, Ctx.entryWith, Src.NatMap.contains, Src.NatMap.get?] at hy⟩
   · simp only [Ctx.avail_eq, himm, Ctx.borrowed_eq, hbrw0, Bool.false_or, Bool.or_eq_true,
       decide_eq_true_eq] at hy
     rcases hy with (hp | hb') | hpb

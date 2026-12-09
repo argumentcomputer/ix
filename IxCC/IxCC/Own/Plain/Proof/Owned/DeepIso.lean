@@ -555,12 +555,12 @@ theorem promoteResetFieldsDun_false_ctx :
           let Γ1 : DeepCtx :=
             if Γc.ctx.isImm v then Γc
             else
-              { ctx := ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v }.addOwn v 1)
+              { ctx := ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v, dun := Γc.ctx.dun.erase v }.addOwn v 1)
                 dun := Γc.dun.erase v }
           obtain ⟨hrest, hsub⟩ := promoteResetFieldsDun_false_ctx Γ0 x key (j + 1) rest Γ1 Γ₂ h
           have hc1 : Γ1.ctx =
               (if Γc.ctx.isImm v then Γc.ctx
-               else ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v }.addOwn v 1)) := by
+               else ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v, dun := Γc.ctx.dun.erase v }.addOwn v 1)) := by
             cases hv : Γc.ctx.isImm v <;> simp [Γ1, hv]
           refine ⟨by
             simp only [Ctx.promoteResetFields, hvx, Bool.false_eq_true, ↓reduceIte, hp, hav]
@@ -574,8 +574,8 @@ theorem promoteResetFieldsDun_false_ctx :
             simp only [Γ1, hiv, Bool.false_eq_true, ↓reduceIte, isDun] at hy1 htok1
             obtain ⟨hyne, hyd⟩ := natSet_contains_erase.mp hy1
             refine ⟨hyd, fun hni => ?_⟩
-            have hni1 : ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v }.addOwn v 1).isImm y = false := hni
-            have htok_eq : ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v }.addOwn v 1).tokens y =
+            have hni1 : ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v, dun := Γc.ctx.dun.erase v }.addOwn v 1).isImm y = false := hni
+            have htok_eq : ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v, dun := Γc.ctx.dun.erase v }.addOwn v 1).tokens y =
                 Γc.ctx.tokens y := by
               simp [Ctx.tokens_eq, Ctx.addOwn, Src.NatMap.get?_insert_ne _ _ hyne]
             exact (htok1 hni1).trans htok_eq
