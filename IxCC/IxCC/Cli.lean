@@ -52,13 +52,14 @@ explicit idempotent flag).
 **Certification levels** (`Options.effectiveCertLevel`, recorded in `.ix.cert` trailers):
 `--grounded`/`--certified` (replay, HOOK (a) shape, HOOK (b) kernel-meaning grounding),
 `--shape-only`/`--strict-shape` (replay and shape; grounding not run) and
-`--uncertified`/`--replay-only` (replay only). Without a level flag, `compile` enforces the
-strongest level its route supports: `--shape-only` under certified optimisation (the default),
-`--grounded` under `--no-opt` or `--stdin`. An explicit `--grounded` grounds immortal and zero-RC
-`"ixcc/opt-cert/1"` builds; grounded mode fails closed on everything it cannot ground
-(`"ixcc/rc-opt-cert/1"` outside `--stdin`, `--machine`, `--bignat`, several roots, and programs
-the grounding check refuses); `--bignat` needs `--uncertified`. `verify-exe` defaults to
-`--shape-only` and never verifies below the level an executable records.
+`--uncertified`/`--replay-only` (replay only). Without a level flag, `compile` grounds: every
+single-root plain build on the immortal, zero-RC and plain-RC policies, with or without `--opt`.
+Two routes grounding does not cover fall back to `--shape-only` with a note on standard error
+and the level recorded in the trailer and the status line: `--machine` and several roots.
+Everything else grounding cannot establish stays refused (`--bignat`, which needs
+`--uncertified`, and programs the grounding check rejects). An explicit `--grounded` never falls
+back. `verify-exe` defaults to `--shape-only`, reports the level an executable records, and never
+verifies below it; `verify-exe --grounded` refuses a shaped executable.
 
 **The pure-compiler path (`defaultPlan?`).** `ixcc compile CLOSURE.ixe --no-opt [--root R]` with no
 `--equations` sidecar, no `--cert`, and no `--bignat`, naming one root, is an IO wrapper around
@@ -348,12 +349,12 @@ def usage : String :=
     "      ixcc/rc-opt-cert/1; pass --no-opt for unoptimized baseline, --opt is accepted);",
     "certification levels (compile and verify-exe; recorded in .ix.cert trailers):",
     "  --certified / --grounded: replay + HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2",
-    "      grounding (fail-closed; refuses --bignat, plain-RC --opt (except --stdin), --machine,",
-    "      several roots, and ungrounded programs); the default for compile --no-opt and --stdin;",
+    "      grounding (fail-closed; refuses --bignat, --machine, several roots, and ungrounded",
+    "      programs); the default for compile, which falls back to --shape-only with a note on",
+    "      standard error for --machine and several roots;",
     "  --shape-only / --strict-shape: replay + HOOK (a) shape only (eliminates the stuck-source escape;",
     "      grounding not run — kernel meaning not established; refuses --bignat); the default for",
-    "      optimized compiles and for verify-exe,",
-    "      which never accepts below the level an executable records;",
+    "      verify-exe, which reports and never accepts below the level an executable records;",
     "  --uncertified / --replay-only: mandatory certificate replay only (neither shape nor grounding",
     "      enforced; stuck-source escape present; required for --bignat and loops outside shape);",
     "--split-recheck uses the certified per-function split back-half rechecker (Recheck.Split);",
@@ -379,16 +380,22 @@ def usage : String :=
 def dumpLevels : List String := ["lam", "anf", "fir", "cfg", "lir", "xv", "xl"]
 
 /-- The certification level a run enforces: the explicit level flag when one is given, otherwise
-the strongest level the selected route supports. Grounding (HOOK (b)) does not yet cover
-plain-RC certified-optimisation certificates outside `--stdin`, so an optimised `compile` (the
-default) defaults to `.shaped`; `--no-opt` and `--stdin` compiles default to `.grounded`. `verify-exe`
-defaults to `.shaped`, the level the default `compile` records, and never verifies below the
-level an executable's trailer records (`Exe.Cert.verifyExeBytesCertified`). -/
+the strongest level the selected route supports. `compile` defaults to `.grounded`, except
+`--machine`, which grounding does not cover and which defaults to `.shaped` (`compilePlan` notes
+the fallback on standard error, as it does when a default compile has several roots).
+`verify-exe` defaults to `.shaped` and never verifies below the level an executable's trailer
+records (`Exe.Cert.verifyExeBytesCertified`). -/
 def Options.effectiveCertLevel (o : Options) : X86.Exe.Cert.CertLevel :=
   if o.certLevelExplicit then o.certLevel
   else if o.command == "verify-exe" then .shaped
-  else if o.opt && !o.stdin then .shaped
+  else if o.machine then .shaped
   else .grounded
+
+/-- The note a default `compile` prints on standard error when it records `.shaped` because
+grounding does not cover the route. -/
+def groundFallbackNote (why : String) : String :=
+  s!"ixcc: note: {why}; grounding does not cover this route, so this build is certified \
+    --shape-only (recorded in the certificate level; pass --grounded to refuse instead)"
 
 def setCertLevel (o : Options) (lvl : X86.Exe.Cert.CertLevel) : Except String Options :=
   if o.certLevelExplicit && o.certLevel != lvl then
@@ -519,8 +526,6 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
   let lvl := o.effectiveCertLevel
   if cmd == .compile && lvl != .replayOnly && o.bignat then
     throw s!"{lvl.render} mode refuses --bignat (BigNat lowering lacks a source-to-object soundness proof; pass --uncertified / --replay-only)"
-  if cmd == .compile && lvl == .grounded && o.opt && !o.stdin && o.rc == .on then
-    throw "--certified (grounded) refuses --opt under --rc on (grounding covers immortal and zero-RC optimisation only; pass --no-opt, --shape-only or --uncertified)"
   if cmd == .compile && lvl == .grounded && o.machine then
     throw "--certified (grounded) refuses --machine (HOOK (b) grounding covers plain executables only; pass --shape-only or --uncertified)"
   if o.bignat && cmd == .checkCert then throw "--bignat applies only to compile"
@@ -1512,6 +1517,8 @@ def buildExecutable (o : Options) (cfg : Config) (inp : Input) (certRoots : List
 /-- `compile` and `check-cert`, the kernel under `limits`: everything they write and print. -/
 def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     (hooks : PipelineHooks := {}) : ExceptT Failure IO Plan := do
+  if o.command == "compile" && o.machine && !o.certLevelExplicit then
+    IO.eprintln (groundFallbackNote "--machine")
   -- The unoptimized single-root sidecar-free path delegates directly to `Compile.check`/`build`.
   if o.defaultPath then
     if let some plan ← defaultPlan? o limits then return plan
@@ -1583,15 +1590,17 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   if let some l := Src.Table.wordHintLine hints then IO.eprintln l
   let mut outputs : Array Output := #[]
   let mut stdout : Array String := postLines
+  let o ← if o.command == "compile" && !o.certLevelExplicit &&
+      o.effectiveCertLevel == .grounded && a.roots.length != 1 then do
+      IO.eprintln (groundFallbackNote s!"{a.roots.length} roots")
+      pure { o with certLevel := .shaped, certLevelExplicit := true }
+    else pure o
   if o.command == "compile" then
     match o.effectiveCertLevel with
     | .grounded =>
       if cliCert matches .bigNat _ then
         failure .rejected (Exe.err "exe.cert.bignat"
           "--certified (grounded) refuses BigNat certificates (pass --uncertified / --replay-only)")
-      if !o.stdin && OptReplay.isRcOptCertText text then
-        failure .declined (Exe.err "ground.opt"
-          "--certified (grounded) does not yet cover plain-RC --opt certificates (pass --no-opt, --shape-only or --uncertified)")
       if a.roots.length != 1 then
         failure .declined (Exe.err "ground.multiroot"
           s!"--certified (grounded) covers single-root builds only, got {a.roots.length} roots (pass --shape-only or --uncertified)")
