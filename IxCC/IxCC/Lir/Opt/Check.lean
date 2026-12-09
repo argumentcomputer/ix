@@ -2136,6 +2136,37 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
   -- would leave that equation stated over a register `SegState.ofInv` does not expand.
   let srcEq := srcEq.filter fun (x, _) =>
     srcEqOrd.any (·.1 == x) || !(srcEq.any fun (_, e) => e.vars.contains x)
+  -- A register the target holds under its own name gets no `srcEq` (see the second chance), so
+  -- its definition would be lost at this edge. State it as a register-definition fact instead
+  -- (`PFact.defOf?`): the register keeps its name in every later invariant, and the checker's
+  -- equivalence tests expand it when names alone do not match.
+  let keptDefFacts : List PFact :=
+    defList.filterMap fun x =>
+      if srcEq.any (·.1 == x) || (tgtEnv1.get? x).isNone then none
+      else
+        let sx := (srcLookup srcEnv1 x).norm
+        let cand? : Option SymExpr :=
+          match sx with
+          | .select c w a b t f =>
+              match rewriteExpr 4 a, rewriteExpr 4 b, rewriteExpr 4 t, rewriteExpr 4 f with
+              | some a', some b', some t', some f' => some (SymExpr.norm (.select c w a' b' t' f'))
+              | _, _, _, _ => none
+          | .bin o w a b =>
+              if binOpIsTotal o then
+                match rewriteExpr 4 a, rewriteExpr 4 b with
+                | some a', some b' => some (mkBin o w a' b')
+                | _, _ => none
+              else none
+          | _ => none
+        match cand? with
+        | some en =>
+            let f : PFact := { cond := .eq, width := .w64, lhs := .reg x, rhs := en, result := true }
+            if f.isDef && en.isMemFree && en.isTotal && (symSmall 24 en).isSome &&
+               en.vars.all (fun v => v != x && srcDef1.contains v) &&
+               condFromFactsEx facts .eq .w64 sx (en.subst (srcLookup srcEnv1)) == some true then
+              some f
+            else none
+        | none => none
   -- Build `facts`: rewrite each fact into post-edge registers and keep only total facts
   -- entailed by `condFromFacts facts`, plus inductive LSB parity facts for `defList`.
   let isTrivialFact (f : PFact) : Bool :=
@@ -2223,7 +2254,7 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
                 { cond := .ule, width := .w64, lhs := .reg pi, rhs := .imm sW, result := true },
                 { cond := .ule, width := .w64, lhs := .reg pj, rhs := .imm sW, result := true } ]
             else []
-  let newFacts := (dedupList (parityFacts ++ sumFacts ++ carriedFacts ++ rangeFacts)).take 64
+  let newFacts := (dedupList (parityFacts ++ sumFacts ++ keptDefFacts ++ carriedFacts ++ rangeFacts)).take 64
   let newMemEq : List MemFact :=
     let carriedMem := memEq0.filterMap fun m0 =>
       match rewriteExpr 4 m0.addr, rewriteExpr 4 m0.val with

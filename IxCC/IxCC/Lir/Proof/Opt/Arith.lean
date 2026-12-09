@@ -4381,6 +4381,70 @@ theorem SymExpr.normFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {fact
   · exact h
   · exact SymExpr.normFactsFuel_sound hfacts 6 h
 
+/-- A register-definition fact `x = d` that holds gives `d` the value of `x`. -/
+theorem PFact.defOf?_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {f : PFact} {x : VReg}
+    {d : SymExpr} {v : Word} (hf : f.Holds ρ ctx snaps) (hd : f.defOf? x = some d)
+    (hx : ρ[x]? = some v) : d.eval ρ ctx snaps = some v := by
+  rcases f with ⟨cond, width, lhs, rhs, result⟩
+  unfold PFact.defOf? at hd
+  simp only [Bool.and_eq_true, beq_iff_eq] at hd
+  split at hd
+  · rename_i hc
+    obtain ⟨⟨⟨hcond, hwidth⟩, hres⟩, hlhs⟩ := hc
+    subst hcond hwidth hres hlhs
+    obtain ⟨v1, v2, h1, h2, hc⟩ := hf
+    simp only [SymExpr.eval] at h1
+    have hv1 : v1 = v := by rw [hx] at h1; exact (Option.some.inj h1).symm
+    have hv : v1 = v2 := by
+      simpa [Cond.holds, X86.Encode.truncate64] using hc
+    split at hd
+    · cases hd
+    · cases hd
+    · cases hd
+    · cases hd; rw [← hv1, hv]; exact h2
+  · cases hd
+
+theorem SymExpr.expandDefsFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
+    (hfacts : FactsHold ρ ctx snaps facts) :
+    ∀ (fuel : Nat) {e : SymExpr} {v : Word}, e.eval ρ ctx snaps = some v →
+      (e.expandDefsFuel fuel facts).eval ρ ctx snaps = some v
+  | 0, _, _, h => h
+  | fuel + 1, .reg x, v, h => by
+      unfold SymExpr.expandDefsFuel
+      dsimp only
+      cases hfs : facts.findSome? (PFact.defOf? x) with
+      | some d =>
+          obtain ⟨f, hmem, hd⟩ := List.exists_of_findSome?_eq_some hfs
+          exact expandDefsFuel_sound hfacts fuel (PFact.defOf?_sound (hfacts f hmem) hd h)
+      | none => exact h
+  | fuel + 1, .imm _, _, h => h
+  | fuel + 1, .ctx, _, h => h
+  | fuel + 1, .bin o w a b, v, h => by
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨va, ha, vb, hb, ho⟩ := h
+      simp only [SymExpr.expandDefsFuel, SymExpr.eval, Option.bind_eq_bind,
+        expandDefsFuel_sound hfacts fuel ha, expandDefsFuel_sound hfacts fuel hb, Option.bind_some, ho]
+  | fuel + 1, .select c w a b t f, v, h => by
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨va, ha, vb, hb, vt, ht, vf, hf, hres⟩ := h
+      simp only [SymExpr.expandDefsFuel, SymExpr.eval, Option.bind_eq_bind,
+        expandDefsFuel_sound hfacts fuel ha, expandDefsFuel_sound hfacts fuel hb,
+        expandDefsFuel_sound hfacts fuel ht, expandDefsFuel_sound hfacts fuel hf, Option.bind_some, hres]
+  | fuel + 1, .test c w a b, v, h => by
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨va, ha, vb, hb, hres⟩ := h
+      simp only [SymExpr.expandDefsFuel, SymExpr.eval, Option.bind_eq_bind,
+        expandDefsFuel_sound hfacts fuel ha, expandDefsFuel_sound hfacts fuel hb, Option.bind_some, hres]
+  | fuel + 1, .bsr64 _, _, h => h
+  | fuel + 1, .mulHi _ _, _, h => h
+  | fuel + 1, .divQ _ _ _, _, h => h
+  | fuel + 1, .divR _ _ _, _, h => h
+  | fuel + 1, .addCLo _ _ _, _, h => h
+  | fuel + 1, .addCHi _ _ _, _, h => h
+  | fuel + 1, .subBLo _ _ _, _, h => h
+  | fuel + 1, .subBHi _ _ _, _, h => h
+  | fuel + 1, .load _ _ _ _, _, h => h
+
 theorem exprEquivFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     {e1 e2 : SymExpr} {v1 v2 : Word}
     (hfacts : FactsHold ρ ctx snaps facts)
@@ -4392,7 +4456,12 @@ theorem exprEquivFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts :
   · rename_i h; exact exprEquiv_sound h h1 h2
   · split at heq
     · cases heq
-    · exact exprEquiv_sound heq (SymExpr.normFacts_sound hfacts h1) (SymExpr.normFacts_sound hfacts h2)
+    · simp only [Bool.or_eq_true, Bool.and_eq_true] at heq
+      rcases heq with heq | ⟨_, heq⟩
+      · exact exprEquiv_sound heq (SymExpr.normFacts_sound hfacts h1) (SymExpr.normFacts_sound hfacts h2)
+      · exact exprEquiv_sound heq
+          (SymExpr.normFacts_sound hfacts (SymExpr.expandDefsFuel_sound hfacts 8 h1))
+          (SymExpr.normFacts_sound hfacts (SymExpr.expandDefsFuel_sound hfacts 8 h2))
 
 private theorem odd_ult_tagged_imp_shr_ult {x n : Word}
     (hodd : x &&& 1 = 1) (hult : Cond.ult.holds .w64 x ((n <<< 1) + 1) = true) :

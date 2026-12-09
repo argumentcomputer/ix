@@ -2,6 +2,7 @@ import IxCCTests.Lir.Opt.Tests
 import IxCCTests.Lir.Opt.TagUnswitch
 import IxCCTests.Lir.Opt.GuardPeel
 import IxCCTests.Lir.Opt.LinTests
+import IxCCTests.Lir.Opt.KeptDefTests
 
 /-! Standalone test & benchmark runner for `Lir.Opt`. -/
 
@@ -25,6 +26,9 @@ def main (args : List String) : IO UInt32 := do
   IxCCTests.Lir.Opt.TagUnswitch.run
   IO.println "=== Lir.Opt.GuardPeel (certificate producer) ==="
   IxCCTests.Lir.Opt.GuardPeel.run
+  IO.println "=== Lir.Opt register-definition facts (kept registers) ==="
+  IxCCTests.Lir.Opt.KeptDefTests.run
+  IO.println "  [ok] aes-shaped if-converted loop accepted; false or mismatched definitions rejected"
 
   IO.println "=== Lir.Opt Negative-Control Mutant Suite ==="
   let nMut ← negativeControls
