@@ -19,6 +19,8 @@ set_option autoImplicit false
 
 namespace IxCC.Cfg.Rc.Proof.Array
 
+variable {nc : Bool}
+
 open IxCC IxCC.Cfg.Rc IxCC.Cfg.Rc.Native IxCC.Cfg.Rc.Native.Spec
 open IxCC.Cfg.Rc.Proof.Physical.Bridge
 open IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW
@@ -416,7 +418,7 @@ private theorem arr_envBounded_insert {n : Nat} {env : Own.Env}
   · subst h; rw [Src.NatMap.get?_insert_self] at hy; cases hy; exact hv
   · rw [Src.NatMap.get?_insert_ne _ _ h] at hy; exact hb y u hy
 
-private theorem arr_shape_withCode {F : Fir.Program} {H : Own.Heap} {addresses : AddressMap}
+private theorem arr_shape_withCode {F : Fir.Program} {H : Own.Heap nc} {addresses : AddressMap}
     {mem : X86.Memory} {f : Nat} {Γ : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
     {c₁ c₂ : Own.Plain.Code}

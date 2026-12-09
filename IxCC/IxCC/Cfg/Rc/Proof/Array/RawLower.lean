@@ -3957,24 +3957,31 @@ def arrRepModel (H : Own.Heap nc) (addresses : AddressMap) (mem : X86.Memory) :
       | _ => none
     | _ => none
 
-private theorem liveArrKind_of_arrCell_body {H : Own.Heap} {addresses : AddressMap}
+private theorem liveArrKind_of_arrCell_body {H : Own.Heap nc} {addresses : AddressMap}
     {mem : X86.Memory} {external : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     {l refs : Nat} {mode : Own.OMode} {b : Own.Body}
     (hc : H.cell? l = some (.live refs mode b))
-    (harr : b.ctor.key = .arr) :
+    (harr : b.ctor.key = .arr) (hnat : Own.natCellAt nc mode b = none) :
     b.ctor = Fir.arrInfo b.fields.length ∧ ∃ k, LiveArrKind addresses mem l k := by
   obtain ⟨rfl, slot, _, _, ha, hcell⟩ := hready.idle.live_slot hc
   cases hcell with
   | ctor hne _ _ => exact absurd harr hne
   | arr hctorEq _ k _ _ _ hac _ =>
     exact ⟨hctorEq, k, LiveArrKind.of_arrCell ha hac⟩
-  | nat _ _ _ _ _ hnc => cases hnc
+  | nat n hb _ _ hlc hnc =>
+    subst hb hnc
+    have hge := hlc.ge
+    simp [Own.natCellAt, Own.natCell?, Own.natBody, hge] at hnat
+
+private theorem natCellAt_of_arrInfo {b : Own.Body} {m : Own.OMode} {k : Nat}
+    (h : b.ctor = Fir.arrInfo k) : Own.natCellAt nc m b = none :=
+  Own.natCellAt_of_ctor_ne (by rw [h]; simp [Fir.arrInfo, Own.natInfo])
 
 /-- **`ValRepOk_liveArrKind`**: a non-empty array location `.loc l` satisfying `ValRepOk` at
 `.arr e len` has physical header kind `Cfg.Rc.Raw.shapeElemKindToRt e.elemKind`! -/
-theorem ValRepOk_liveArrKind {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
+theorem ValRepOk_liveArrKind {cert : Fir.Shape.ShapeCert} {H : Own.Heap nc}
     {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -4000,6 +4007,7 @@ theorem ValRepOk_liveArrKind {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
         have hctorEq : b.ctor = Fir.arrInfo b.fields.length := by simpa using hctor
         have hkey : b.ctor.key = .arr := by rw [hctorEq]; rfl
         obtain ⟨_, kRt, hkRt⟩ := liveArrKind_of_arrCell_body hready hc hkey
+          (natCellAt_of_arrInfo hctorEq)
         have hcs : cellShapeElemKind addresses mem l = rtElemKindToShape kRt :=
           cellShapeElemKind_of_liveArrKind hkRt
         have heq : rtElemKindToShape kRt = e.elemKind := hcs.symm.trans (hk _ rfl)
@@ -4009,7 +4017,7 @@ theorem ValRepOk_liveArrKind {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
 
 /-- **`ValRepOk_allBoxed_liveArrKind`**: an `AllBoxed` non-empty array location `.loc l` has
 physical header kind `.boxed`! -/
-theorem ValRepOk_allBoxed_liveArrKind {H : Own.Heap}
+theorem ValRepOk_allBoxed_liveArrKind {H : Own.Heap nc}
     {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -4019,15 +4027,15 @@ theorem ValRepOk_allBoxed_liveArrKind {H : Own.Heap}
   intro l hv has
   subst hv
   cases hc : H.cell? l with
-  | none => simp [Own.RVal.asArr, hc] at has
+  | none => simp [Own.RVal.asArr_loc, hc] at has
   | some cell =>
     cases cell with
-    | dead => simp [Own.RVal.asArr, hc] at has
+    | dead => simp [Own.RVal.asArr_loc, hc] at has
     | live refs mode b =>
-      simp only [Own.RVal.asArr, hc] at has
+      simp only [Own.RVal.asArr_loc, hc] at has
       split at has
       · rename_i hkey
-        obtain ⟨hctorEq, kRt, hkRt⟩ := liveArrKind_of_arrCell_body hready hc hkey
+        obtain ⟨hctorEq, kRt, hkRt⟩ := liveArrKind_of_arrCell_body hready hc hkey.1 hkey.2
         have hAsArr : (arrRepModel H addresses mem).asArr (.loc l) =
             some (some (cellShapeElemKind addresses mem l), b.fields) := by
           simp [arrRepModel, hc, hctorEq]
@@ -4064,7 +4072,17 @@ private theorem toFirList_mem_den {H : Own.Heap nc} :
         · exact ⟨w0, Own.Proof.toFir_ext (Own.Proof.Ext.refl H) hle hv⟩
         · exact toFirList_mem_den hle hvs x hx
 
-private theorem arrRepModel_agree_loc {H H' : Own.Heap}
+/-- A denoting location is a live cell whose fields denote, in either mode (a natural's leaf cell's
+one field is its literal). -/
+theorem den_loc_fields {H : Own.Heap nc} {l : Nat} {w : Fir.Val}
+    (h : Own.Proof.Den H (.loc l) w) :
+    ∃ r m b ws, H.cell? l = some (.live r m b) ∧ Own.toFirList H H.size b.fields = some ws := by
+  obtain ⟨r, m, b, hc, ⟨n, hn, _⟩ | ⟨_, ws, _, htl⟩⟩ := Own.Proof.den_locN h
+  · obtain ⟨_, rfl, _⟩ := Own.natCellAt_eq_some hn
+    exact ⟨r, m, _, [.lit (.nat n)], hc, by simp [Own.natBody, Own.toFirList, Own.toFir]⟩
+  · exact ⟨r, m, b, ws, hc, htl⟩
+
+private theorem arrRepModel_agree_loc {H H' : Own.Heap nc}
     {addresses addresses' : AddressMap} {mem mem' : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -4095,6 +4113,7 @@ private theorem arrRepModel_agree_loc {H H' : Own.Heap}
         have : b.ctor = Fir.arrInfo b.fields.length := by simpa using hct
         rw [this]; rfl
       obtain ⟨_, kRt, hk0⟩ := liveArrKind_of_arrCell_body hready hc0 hkey
+        (natCellAt_of_arrInfo (by simpa using hct))
       have hk1 := hak l r m b kRt hl hc' hk0
       rw [cellShapeElemKind_of_liveArrKind hk1, cellShapeElemKind_of_liveArrKind hk0]
     · simp only [Bool.not_eq_true] at hct
@@ -4103,7 +4122,7 @@ private theorem arrRepModel_agree_loc {H H' : Own.Heap}
 
 /-- **`AllBoxed_preserve`**: `AllBoxed` over `arrRepModel` is preserved for any surviving
 `H.size`-bounded value that denotes in `H'`, under `ArrKindsPreserved` + live-cell pullback. -/
-theorem AllBoxed_preserve {H H' : Own.Heap}
+theorem AllBoxed_preserve {H H' : Own.Heap nc}
     {addresses addresses' : AddressMap} {mem mem' : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -4126,7 +4145,7 @@ theorem AllBoxed_preserve {H H' : Own.Heap}
       exact .arr hArr' hk (fun _ h => nomatch h)
     | loc l =>
       obtain ⟨w, hdw⟩ := hden
-      obtain ⟨r, m, b, ws, hc', _, htl⟩ := Own.Proof.den_loc hdw
+      obtain ⟨r, m, b, ws, hc', htl⟩ := den_loc_fields hdw
       obtain ⟨hEqA, _, hbndF⟩ := arrRepModel_agree_loc hready hHok hak hcell hbnd hc'
       have hArr' : (arrRepModel H' addresses' mem').asArr (.loc l) = some (k, xs) :=
         hEqA.trans hArr
@@ -4148,7 +4167,7 @@ theorem AllBoxed_preserve {H H' : Own.Heap}
       exact .ctor hNoArr' hCtor' (fun _ h => nomatch h)
     | loc l =>
       obtain ⟨w, hdw⟩ := hden
-      obtain ⟨r, m, b, ws, hc', _, htl⟩ := Own.Proof.den_loc hdw
+      obtain ⟨r, m, b, ws, hc', htl⟩ := den_loc_fields hdw
       obtain ⟨hEqA, hEqC, hbndF⟩ := arrRepModel_agree_loc hready hHok hak hcell hbnd hc'
       have hNoArr' : (arrRepModel H' addresses' mem').asArr (.loc l) = none := hEqA.trans hNoArr
       have hCtor' : (arrRepModel H' addresses' mem').asCtor (.loc l) = some (c, fs) :=
@@ -4166,14 +4185,14 @@ theorem AllBoxed_preserve {H H' : Own.Heap}
     | ctor0 ci => exact .atom hNoArr hNoCtor
     | loc l =>
       obtain ⟨w, hdw⟩ := hden
-      obtain ⟨r, m, b, ws, hc', _, _⟩ := Own.Proof.den_loc hdw
+      obtain ⟨r, m, b, ws, hc', _⟩ := den_loc_fields hdw
       obtain ⟨hEqA, hEqC, _⟩ := arrRepModel_agree_loc hready hHok hak hcell hbnd hc'
       exact .atom (hEqA.trans hNoArr) (hEqC.trans hNoCtor)
 
 mutual
 /-- **`ValRepOk_preserve`**: `ValRepOk` over `arrRepModel` is preserved for any surviving
 `H.size`-bounded value that denotes in `H'`, under `ArrKindsPreserved` + live-cell pullback. -/
-theorem ValRepOk_preserve {cert : Fir.Shape.ShapeCert} {H H' : Own.Heap}
+theorem ValRepOk_preserve {cert : Fir.Shape.ShapeCert} {H H' : Own.Heap nc}
     {addresses addresses' : AddressMap} {mem mem' : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -4210,7 +4229,7 @@ theorem ValRepOk_preserve {cert : Fir.Shape.ShapeCert} {H H' : Own.Heap}
       exact .arr hArr' hk (fun _ h => nomatch h)
     | loc l =>
       obtain ⟨w, hdw⟩ := hden
-      obtain ⟨r, m, b, ws, hc', _, htl⟩ := Own.Proof.den_loc hdw
+      obtain ⟨r, m, b, ws, hc', htl⟩ := den_loc_fields hdw
       obtain ⟨hEqA, _, hbndF⟩ := arrRepModel_agree_loc hready hHok hak hcell hbnd hc'
       have hArr' : (arrRepModel H' addresses' mem').asArr (.loc l) = some (k, xs) :=
         hEqA.trans hArr
@@ -4236,7 +4255,7 @@ theorem ValRepOk_preserve {cert : Fir.Shape.ShapeCert} {H H' : Own.Heap}
           (fun x hx => by rw [hfsNil] at hx; cases hx))
     | loc l =>
       obtain ⟨w, hdw⟩ := hden
-      obtain ⟨r, m, b, ws, hc', _, htl⟩ := Own.Proof.den_loc hdw
+      obtain ⟨r, m, b, ws, hc', htl⟩ := den_loc_fields hdw
       obtain ⟨hEqA, hEqC, hbndF⟩ := arrRepModel_agree_loc hready hHok hak hcell hbnd hc'
       have hNoArr' : (arrRepModel H' addresses' mem').asArr (.loc l) = none := hEqA.trans hNoArr
       have hCtor' : (arrRepModel H' addresses' mem').asCtor (.loc l) = some (c, fs) :=
@@ -4248,7 +4267,7 @@ theorem ValRepOk_preserve {cert : Fir.Shape.ShapeCert} {H H' : Own.Heap}
         (hRecFs (fun x hx => toFirList_mem_den (Nat.le_succ _) htl x (hfsEq ▸ hx))
           (fun x hx => hbndF x (hfsEq ▸ hx)))
 
-theorem ValsRepOk_preserve {cert : Fir.Shape.ShapeCert} {H H' : Own.Heap}
+theorem ValsRepOk_preserve {cert : Fir.Shape.ShapeCert} {H H' : Own.Heap nc}
     {addresses addresses' : AddressMap} {mem mem' : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -4271,7 +4290,7 @@ end
 
 /-- Monotone-heap corollary of `AllBoxed_preserve` (for steps like `inc` / `alloc` where every
 live cell of `H` stays live in `H'` with the same body, needing no `Den H' v w` hypothesis). -/
-theorem AllBoxed_preserve_live {H H' : Own.Heap}
+theorem AllBoxed_preserve_live {H H' : Own.Heap nc}
     {addresses addresses' : AddressMap} {mem mem' : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -4352,7 +4371,7 @@ theorem AllBoxed_preserve_live {H H' : Own.Heap}
 
 mutual
 /-- Monotone-heap corollary of `ValRepOk_preserve`. -/
-theorem ValRepOk_preserve_live {cert : Fir.Shape.ShapeCert} {H H' : Own.Heap}
+theorem ValRepOk_preserve_live {cert : Fir.Shape.ShapeCert} {H H' : Own.Heap nc}
     {addresses addresses' : AddressMap} {mem mem' : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -4436,7 +4455,7 @@ theorem ValRepOk_preserve_live {cert : Fir.Shape.ShapeCert} {H H' : Own.Heap}
       exact .data hD hc (hEqA.trans hNoArr) (hEqC.trans hCtor)
         (hRecFs (fun x hx => hbndF x (hfsEq ▸ hx)))
 
-theorem ValsRepOk_preserve_live {cert : Fir.Shape.ShapeCert} {H H' : Own.Heap}
+theorem ValsRepOk_preserve_live {cert : Fir.Shape.ShapeCert} {H H' : Own.Heap nc}
     {addresses addresses' : AddressMap} {mem mem' : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)

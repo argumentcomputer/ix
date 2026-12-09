@@ -2875,7 +2875,7 @@ structure ArrShapeState (F : Fir.Program) (H : Own.Heap nc) (addresses : Address
     RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory)
       (((arrLayoutOf F).cert.fn f).var x) v
 
-theorem ArrShapeState.preserve {F : Fir.Program} {H H' : Own.Heap}
+theorem ArrShapeState.preserve {F : Fir.Program} {H H' : Own.Heap nc}
     {addresses addresses' : AddressMap} {mem mem' : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     {f : Nat} {Γ Γ' : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
