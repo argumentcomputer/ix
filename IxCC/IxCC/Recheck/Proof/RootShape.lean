@@ -372,7 +372,10 @@ theorem discover_enum_tagify {p : Src.Program} {C : Cfg.Program} {c : Src.CId}
   rcases hcase with ⟨_, hn⟩ | ⟨lv, ac, nl', np', ty', keys', hrq, _, _⟩
   · exact absurd hn hnat
   · rw [hrq] at hsr
-    simp only [Readback.shapeRef, Option.map_eq_some_iff] at hsr
+    rcases Readback.shapeRef_ind_cases hsr with ⟨-, t', harr⟩ | ⟨-, hsr⟩
+    · rw [harr] at hview
+      simp [CompileClaim.isImmortalViewType] at hview
+    simp only [Readback.findRef, Option.map_eq_some_iff] at hsr
     obtain ⟨⟨s, idx⟩, hfind, hty⟩ := hsr
     have hs : s = .ind I lv ac := by
       have := List.find?_some hfind

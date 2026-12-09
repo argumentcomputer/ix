@@ -52,14 +52,20 @@ open IxCC.Lam.Erase.Proof (CheckedProgram)
 mutual
 
 /-- **An observation of a ground first-order shape**: a natural number at
-`Nat`; at an instance of an inductive `ind` with constructors `keys`, its
-constructor `k` (at index `tag`) whose fields are observations of the shapes
-of `k`'s field types at the instance. -/
+`Nat`; at an array shape (`Readback.arrElem?`: an `Array` instance when
+erasure lowers `Array.mk` to arrays, or a one-field wrapper of an array of
+numbers or words), an array whose elements are observations of the element
+shape (a word element as a number); at an instance of any other inductive
+`ind` with constructors `keys`, its constructor `k` (at index `tag`) whose
+fields are observations of the shapes of `k`'s field types at the instance. -/
 inductive TreeShape (p : Src.Program) : Readback.Shape → Obs → Prop
   | nat (n : Nat) : TreeShape p .nat (.nat n)
+  | arr {s e : Readback.Shape} {os : List Obs} (he : Readback.arrElem? p s = some e)
+      (hos : TreeShapes p (List.replicate os.length e) os) : TreeShape p s (.arr os)
   | ctor {ind : Src.CId} {ls : List Nat} {args : List Readback.Shape} {nl np : Nat}
       {tyI : Src.Term} {keys : List Src.CId} {tag : Nat} {k : Src.CId}
       {fields : List Readback.Shape} {fs : List Obs}
+      (hna : Readback.arrElem? p (.ind ind ls args) = none)
       (hind : p.decl? ind = some (.induct true nl np 0 tyI keys)) (hk : keys[tag]? = some k)
       (hf : Readback.fieldShapes p (.ind ind ls args) k = .ok (tag, fields))
       (hfs : TreeShapes p fields fs) : TreeShape p (.ind ind ls args) (.ctor k fs)
@@ -100,21 +106,32 @@ def RowsMatch (p : Src.Program) (C : Cfg.Program) (shapes : List Readback.Shape)
   shapes.length = sig.inds.length ∧
     (shapes.zip sig.inds).all (fun (shape, row) => Readback.rowMatches p C shapes shape row) = true
 
+private theorem mapM_replicate_some {α β : Type} {f : α → Option β} {a : α} {b : β}
+    (h : f a = some b) : ∀ n, (List.replicate n a).mapM f = some (List.replicate n b)
+  | 0 => rfl
+  | n + 1 => by simp [List.replicate_succ, List.mapM_cons, h, mapM_replicate_some h n]
+
 mutual
 
 /-- At a signature whose rows match the shapes `shapes`, the plain-RC view
 maps every observation of a shape that `shapes` lists. -/
 theorem treeShape_view {p : Src.Program} {C : Cfg.Program} {shapes : List Readback.Shape}
     {sig : Rt.Sig} (hm : RowsMatch p C shapes sig) : ∀ {s : Readback.Shape} {o : Obs},
-    TreeShape p s o → ∀ {t : Rt.FoTy}, Readback.shapeRef shapes s = some t →
+    TreeShape p s o → ∀ {t : Rt.FoTy}, Readback.shapeRef p shapes s = some t →
       ∃ w, Rt.Rc.Procs.Readback.treeView C.ctors sig t o = some w
   | _, _, .nat n, t, ht => by
     simp only [Readback.shapeRef, Option.some.injEq] at ht
     subst ht
     exact ⟨.nat n, by rw [Rt.Rc.Procs.Readback.treeView]⟩
-  | _, _, @TreeShape.ctor _ ind ls args _ _ _ keys tag k fields fs hind hk hf hfs, t, ht => by
+  | _, _, @TreeShape.arr _ _ _ os he hos, t, ht => by
+    obtain ⟨t', rfl, ht'⟩ := Readback.shapeRef_of_arrElem he ht
+    obtain ⟨ws, hws⟩ := treeShapes_view hm hos (mapM_replicate_some ht' os.length)
+    exact ⟨.arr ws, by rw [Rt.Rc.Procs.Readback.treeView]; simp [hws]⟩
+  | _, _, @TreeShape.ctor _ ind ls args _ _ _ keys tag k fields fs hna hind hk hf hfs, t, ht => by
     obtain ⟨hlen, hrows⟩ := hm
-    simp only [Readback.shapeRef, Option.map_eq_some_iff] at ht
+    rcases Readback.shapeRef_ind_cases ht with ⟨hne, -⟩ | ⟨-, ht⟩
+    · exact absurd hna hne
+    simp only [Readback.findRef, Option.map_eq_some_iff] at ht
     obtain ⟨⟨s', idx⟩, hfind, rfl⟩ := ht
     have hs' : s' = .ind ind ls args := by
       have := List.find?_some hfind
@@ -150,7 +167,7 @@ theorem treeShape_view {p : Src.Program} {C : Cfg.Program} {shapes : List Readba
 /-- `treeShape_view` on a list of fields. -/
 theorem treeShapes_view {p : Src.Program} {C : Cfg.Program} {shapes : List Readback.Shape}
     {sig : Rt.Sig} (hm : RowsMatch p C shapes sig) : ∀ {ss : List Readback.Shape} {os : List Obs},
-    TreeShapes p ss os → ∀ {ts : List Rt.FoTy}, ss.mapM (Readback.shapeRef shapes) = some ts →
+    TreeShapes p ss os → ∀ {ts : List Rt.FoTy}, ss.mapM (Readback.shapeRef p shapes) = some ts →
       ∃ ws, Rt.Rc.Procs.Readback.fieldsView C.ctors sig ts os = some ws
   | _, _, .nil, ts, ht => by
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at ht

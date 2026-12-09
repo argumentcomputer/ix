@@ -129,12 +129,80 @@ def fieldShapes (p : Src.Program) (shape : Shape) (c : Src.CId) : Except String 
   unless ret == shape do throw "constructor result differs from instance"
   return (tag, fields)
 
+/-- Whether the program's unfolding table has an array primitive entry
+(`Lam.Erase.Input.hasArray` of the program's input): only then does erasure
+lower the pinned `Array.mk` to a native array instead of a constructor. -/
+def hasArray (p : Src.Program) : Bool :=
+  p.table.resolve.toList.any fun (_, r) =>
+    match r with
+    | .array .. => true
+    | _ => false
+
+/-- Whether `A` is the inductive of the pinned `Array.mk`, in a program whose
+erasure lowers it to a native array. -/
+def isArrayHead (p : Src.Program) (A : Src.CId) : Bool :=
+  hasArray p && p.known.arrayMk.any fun mk =>
+    match p.decl? mk with
+    | some (.ctor _ _ parent _ _ _ _) => parent == A
+    | _ => false
+
+/-- Whether a shape is a pinned fixed-width word (`UInt8` … `UInt64`): an
+inductive without levels or parameters that is the parent of a pinned word
+constructor. -/
+def isWord (p : Src.Program) : Shape → Bool
+  | .ind u [] [] => p.known.wordCtors.any fun (_, k) =>
+    match p.decl? k with
+    | some (.ctor _ _ parent _ _ _ _) => parent == u
+    | _ => false
+  | _ => false
+
+/-- An array element's shape as it is observed: a word as a number. -/
+def elemShape (p : Src.Program) (e : Shape) : Shape :=
+  if isWord p e then .nat else e
+
+/-- Whether a shape is a one-constructor, one-field wrapper of an array of
+numbers or words (`ByteArray`): erasure unboxes such an inductive, so its
+values are observed as the array. -/
+def isLeafWrapper (p : Src.Program) : Shape → Bool
+  | .nat => false
+  | s@(.ind A _ _) =>
+    match p.decl? A with
+    | some (.induct true _ _ 0 _ [k]) =>
+      match fieldShapes p s k with
+      | .ok (_, [.ind A' _ [e]]) =>
+        isArrayHead p A' &&
+          match elemShape p e with
+          | .nat => true
+          | .ind .. => false
+      | _ => false
+    | _ => false
+
+/-- The observed element shape of an array shape: of an `Array e` instance
+(when erasure lowers `Array.mk` to arrays), `e` with words as numbers; of a
+leaf wrapper, `nat`. `none` for any other shape. -/
+def arrElem? (p : Src.Program) : Shape → Option Shape
+  | .nat => none
+  | .ind A ls args =>
+    if isArrayHead p A then
+      match args with
+      | [e] => some (elemShape p e)
+      | _ => none
+    else if isLeafWrapper p (.ind A ls args) then some .nat
+    else none
+
 def lower (p : Src.Program) (ctors : List Lam.CtorInfo) : Nat → Shape → M Rt.FoTy
   | 0, _ => fail "signature discovery budget"
   | fuel + 1, shape => do
     match shape with
     | .nat => return .nat
-    | .ind ind _ _ =>
+    | .ind ind _ args =>
+      if isArrayHead p ind then
+        match args with
+        | [e] =>
+          if isWord p e then return .arr .nat
+          return .arr (← lower p ctors fuel e)
+        | _ => fail "array instance without one element type"
+      if isLeafWrapper p shape then return .arr .nat
       let rows ← get
       if let some (_, index) := rows.zipIdx.find? (fun (r, _) => r.shape == shape) then
         return .ind index
@@ -182,9 +250,22 @@ def discoverRaw (p : Src.Program) (C : Cfg.Program) (c : Src.CId) : Except Strin
   let sig : Rt.Sig := { inds }
   return { root := shape, shapes := rows.map (·.shape), sig, ty }
 
-def shapeRef (shapes : List Shape) : Shape → Option Rt.FoTy
+/-- The signature index of a listed shape. -/
+def findRef (shapes : List Shape) (shape : Shape) : Option Rt.FoTy :=
+  (shapes.zipIdx.find? fun (s, _) => s == shape).map fun (_, i) => .ind i
+
+/-- The readback type of a shape: `nat`; an array (or leaf wrapper) as `arr`
+of its observed element shape's type; any other inductive instance by its
+index in `shapes`. -/
+def shapeRef (p : Src.Program) (shapes : List Shape) : Shape → Option Rt.FoTy
   | .nat => some .nat
-  | shape => ((shapes.zipIdx.find? fun (s, _) => s == shape).map fun (_, i) => .ind i)
+  | .ind A ls args =>
+    if isArrayHead p A then
+      match args with
+      | [e] => if isWord p e then some (.arr .nat) else (shapeRef p shapes e).map .arr
+      | _ => none
+    else if isLeafWrapper p (.ind A ls args) then some (.arr .nat)
+    else findRef shapes (.ind A ls args)
 
 /-- An independent final pass recomputes the source field shapes and compares
 their instance indices with the emitted signature. No recursive discovery or
@@ -199,7 +280,7 @@ def rowMatches (p : Src.Program) (C : Cfg.Program) (shapes : List Shape)
     let .ok (sourceTag, fields) := fieldShapes p shape key | return false
     let [emitted] := C.ctors.filter (fun r => r.key == .src key) | return false
     unless sourceTag == tag && emitted.tag == tag && emitted.arity == fields.length do return false
-    let some fieldTypes := fields.mapM (shapeRef shapes) | return false
+    let some fieldTypes := fields.mapM (shapeRef p shapes) | return false
     unless row[tag]? == some fieldTypes do return false
   return true
 
@@ -207,7 +288,7 @@ def layoutsMatch (p : Src.Program) (C : Cfg.Program) (c : Src.CId) (q : Candidat
   let rootMatches := match p.decl? c with
     | some d => d.lvls == 0 && shape? p 128 [] [] d.type.pis.2 == some q.root
     | none => false
-  rootMatches && shapeRef q.shapes q.root == some q.ty &&
+  rootMatches && shapeRef p q.shapes q.root == some q.ty &&
     q.shapes.eraseDups.length == q.shapes.length && q.shapes.length == q.sig.inds.length &&
     (q.shapes.zip q.sig.inds).all (fun (shape, row) => rowMatches p C q.shapes shape row)
 
@@ -436,7 +517,7 @@ theorem rowMatches_fields {p : Src.Program} {C : Cfg.Program} {shapes : List Sha
       ∀ key tag, (key, tag) ∈ keys.zipIdx →
         ∃ fields emitted fts, fieldShapes p shape key = .ok (tag, fields) ∧
           C.ctors.filter (fun r => r.key == .src key) = [emitted] ∧ emitted.tag = tag ∧
-          fields.mapM (shapeRef shapes) = some fts ∧ row[tag]? = some fts := by
+          fields.mapM (shapeRef p shapes) = some fts ∧ row[tag]? = some fts := by
   unfold rowMatches at h
   simp only [Id.run, bind, pure] at h
   split at h
@@ -468,7 +549,7 @@ theorem rowMatches_fields {p : Src.Program} {C : Cfg.Program} {shapes : List Sha
           refine forIn_all_of_none (fun x => ∃ fields emitted fts,
             fieldShapes p (.ind ind ls args) x.1 = .ok (x.2, fields) ∧
             C.ctors.filter (fun r => r.key == .src x.1) = [emitted] ∧ emitted.tag = x.2 ∧
-              fields.mapM (shapeRef shapes) = some fts ∧ row[x.2]? = some fts) hn ?_ ?_ (key, tag) hk
+              fields.mapM (shapeRef p shapes) = some fts ∧ row[x.2]? = some fts) hn ?_ ?_ (key, tag) hk
           · intro x hx
             obtain ⟨key, tag⟩ := x
             simp only at hx
@@ -536,5 +617,63 @@ theorem discoverRaw_root {p : Src.Program} {C : Cfg.Program} {c : Src.CId} {q : 
           · simp only [Except.ok.injEq] at h
             subst h
             rfl
+
+/-- A non-array inductive instance's readback type is its index in `shapes`;
+an array's is an array type. -/
+theorem shapeRef_ind_cases {p : Src.Program} {shapes : List Shape} {A : Src.CId} {ls : List Nat}
+    {args : List Shape} {t : Rt.FoTy} (h : shapeRef p shapes (.ind A ls args) = some t) :
+    (arrElem? p (.ind A ls args) ≠ none ∧ ∃ t', t = .arr t') ∨
+      (arrElem? p (.ind A ls args) = none ∧ findRef shapes (.ind A ls args) = some t) := by
+  unfold shapeRef at h
+  unfold arrElem?
+  by_cases ha : isArrayHead p A = true
+  · simp only [ha, ↓reduceIte] at h ⊢
+    rcases args with _ | ⟨e, _ | ⟨_, _⟩⟩
+    · cases h
+    · refine .inl ⟨by simp, ?_⟩
+      simp only at h
+      split at h
+      · exact ⟨.nat, (Option.some.inj h).symm⟩
+      · obtain ⟨t', -, rfl⟩ := Option.map_eq_some_iff.1 h
+        exact ⟨t', rfl⟩
+    · cases h
+  · simp only [ha, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    by_cases hw : isLeafWrapper p (.ind A ls args) = true
+    · simp only [hw, ↓reduceIte, Option.some.injEq] at h
+      exact .inl ⟨by simp [hw], .nat, h.symm⟩
+    · simp only [hw, Bool.false_eq_true, ↓reduceIte] at h ⊢
+      exact .inr ⟨by simp, h⟩
+
+/-- At an array shape, the readback type is an array of the element shape's
+readback type. -/
+theorem shapeRef_of_arrElem {p : Src.Program} {shapes : List Shape} {s e : Shape} {t : Rt.FoTy}
+    (he : arrElem? p s = some e) (h : shapeRef p shapes s = some t) :
+    ∃ t', t = .arr t' ∧ shapeRef p shapes e = some t' := by
+  cases s with
+  | nat => cases he
+  | ind A ls args =>
+    unfold shapeRef at h
+    unfold arrElem? at he
+    by_cases ha : isArrayHead p A = true
+    · simp only [ha, ↓reduceIte] at h he
+      rcases args with _ | ⟨e0, _ | ⟨_, _⟩⟩
+      · cases h
+      · simp only [Option.some.injEq] at he h
+        subst he
+        unfold elemShape
+        by_cases hw : isWord p e0 = true
+        · simp only [hw, ↓reduceIte, Option.some.injEq] at h ⊢
+          exact ⟨.nat, h.symm, by unfold shapeRef; rfl⟩
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte] at h ⊢
+          obtain ⟨t', ht', rfl⟩ := Option.map_eq_some_iff.1 h
+          exact ⟨t', rfl, ht'⟩
+      · cases h
+    · simp only [ha, Bool.false_eq_true, ↓reduceIte] at h he
+      by_cases hw : isLeafWrapper p (.ind A ls args) = true
+      · simp only [hw, ↓reduceIte, Option.some.injEq] at h he
+        subst he
+        exact ⟨.nat, h.symm, by unfold shapeRef; rfl⟩
+      · simp only [hw, Bool.false_eq_true, ↓reduceIte] at he
+        cases he
 
 end IxCC.Recheck.Readback
