@@ -562,54 +562,159 @@ private theorem constBucketLookup_insert_mem (k k' : DigestWords) (v' : LoadedCo
       | true => rw [h2] at h; exact Or.inr h
       | false => rw [h2] at h; exact constBucketLookup_insert_mem k k' v' rest h
 
-private theorem constTrieLookupAux_insertAux_mem
-    (k k' : DigestWords) (v' : LoadedConst) (r r' : SplitRadix6) :
-    ∀ (rem depth : Nat) (t : ConstTrie) {v : LoadedConst},
-      constTrieLookupAux k r depth (constTrieInsertAux k' v' r' rem depth t) = some v →
-      (k = k' ∧ v = v') ∨ constTrieLookupAux k r depth t = some v
-  | 0, _, .empty, _, h => by
-    unfold constTrieInsertAux constTrieLookupAux at h
+private def constTrieDescendRem (rk : RadixKey) : Nat → ConstTrie → ConstTrie
+  | 0, t => t
+  | rem + 1, t =>
+    match t with
+    | .branch c0 c1 c2 c3 =>
+      match radixKeyQuadAtRem rk rem with
+      | .q0 => constTrieDescendRem rk rem c0
+      | .q1 => constTrieDescendRem rk rem c1
+      | .q2 => constTrieDescendRem rk rem c2
+      | .q3 => constTrieDescendRem rk rem c3
+    | _ => t
+
+private theorem constTriePick_eq (c : Nat) (t : ConstTrie) :
+    constTriePick c t =
+      match t with
+      | .branch c0 c1 c2 c3 =>
+        match quadOfCrumb c with
+        | .q0 => c0 | .q1 => c1 | .q2 => c2 | .q3 => c3
+      | _ => t := by
+  cases t with
+  | empty | leaf _ _ | bucket _ => rfl
+  | branch _ _ _ _ =>
+    match c with
+    | 0 | 1 | 2 | _ + 3 => rfl
+
+private theorem constTrieDescendRem_nonBranch (rk : RadixKey) :
+    ∀ (rem : Nat) (t : ConstTrie),
+      (match t with | .branch .. => False | _ => True) →
+      constTrieDescendRem rk rem t = t
+  | 0, _, _ => rfl
+  | _ + 1, .empty, _ | _ + 1, .leaf _ _, _ | _ + 1, .bucket _, _ => rfl
+  | _ + 1, .branch .., h => False.elim h
+
+private theorem constTriePick_step (rk : RadixKey) (rem c : Nat) (t : ConstTrie)
+    (hc : radixKeyQuadAtRem rk rem = quadOfCrumb c) :
+    constTrieDescendRem rk (rem + 1) t = constTrieDescendRem rk rem (constTriePick c t) := by
+  cases t with
+  | empty | leaf _ _ | bucket _ =>
+    simp only [constTriePick, constTrieDescendRem]
+    exact (constTrieDescendRem_nonBranch rk rem _ trivial).symm
+  | branch c0 c1 c2 c3 =>
+    simp only [constTrieDescendRem, hc, constTriePick_eq]
+    cases quadOfCrumb c <;> rfl
+
+private theorem constTrieLookupAux_eq_descendRem (k : DigestWords) (t : ConstTrie) :
+    constTrieLookupAux k.w0 t = constTrieDescendRem (mkRadixKey k) 6 t := by
+  rw [constTriePick_step _ 5 _ _ rfl,
+      constTriePick_step _ 4 _ _ rfl,
+      constTriePick_step _ 3 _ _ rfl,
+      constTriePick_step _ 2 _ _ rfl]
+  unfold constTrieLookupAux
+  dsimp only
+  cases ht4 : constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c3
+      (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c2
+        (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c1
+          (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c0 t))) with
+  | empty | leaf _ _ | bucket _ =>
+    exact (constTrieDescendRem_nonBranch _ 2 _ trivial).symm
+  | branch a0 a1 a2 a3 =>
+    rw [constTriePick_step _ 1 _ _ rfl, constTriePick_step _ 0 _ _ rfl]
+    rfl
+
+private theorem constTrieLookup_eq_descendRem (t : ConstTrie) (k : DigestWords) :
+    constTrieLookup t k = constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) 6 t) k := by
+  cases t with
+  | empty => rfl
+  | leaf _ _ => rfl
+  | bucket _ => rfl
+  | branch _ _ _ _ =>
+    unfold constTrieLookup
+    rw [constTrieLookupAux_eq_descendRem]
+
+private theorem constTrieSplitLeaf_mem
+    (k k' ek : DigestWords) (v' ev : LoadedConst) :
+    ∀ (rem : Nat) {v : LoadedConst},
+      constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
+        (constTrieSplitLeaf (mkRadixKey k') (mkRadixKey ek) v' ev (.leaf k' v') (.leaf ek ev) rem)) k = some v →
+      (k = k' ∧ v = v') ∨ constTrieLookupLeaf (.leaf ek ev) k = some v
+  | 0, _, h => by
+    simp only [constTrieSplitLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf, constBucketLookup] at h
+    cases h1 : digestWordsEq k' k with
+    | true => rw [h1] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h1).symm, rfl⟩
+    | false =>
+      rw [h1] at h; dsimp only at h
+      cases h2 : digestWordsEq ek k with
+      | false => rw [h2] at h; exact nomatch h
+      | true => rw [h2] at h; cases h; exact Or.inr (by simp only [constTrieLookupLeaf, h2])
+  | rem + 1, _, h => by
+    unfold constTrieSplitLeaf at h; dsimp only at h
+    cases hq' : radixKeyQuadAtRem (mkRadixKey k') rem <;>
+      cases heq : radixKeyQuadAtRem (mkRadixKey ek) rem <;>
+      cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
+      simp only [hq', heq, constTrieDescendRem, hq] at h
+    all_goals
+      first
+      | exact constTrieSplitLeaf_mem k k' ek v' ev rem h
+      | (rw [constTrieDescendRem_nonBranch _ rem (.leaf ek ev) trivial] at h; exact Or.inr h)
+      | (rw [constTrieDescendRem_nonBranch _ rem .empty trivial] at h; exact nomatch h)
+      | (rw [constTrieDescendRem_nonBranch _ rem (.leaf k' v') trivial] at h;
+         simp only [constTrieLookupLeaf] at h;
+         cases h1 : digestWordsEq k' k with
+         | false => rw [h1] at h; exact nomatch h
+         | true => rw [h1] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h1).symm, rfl⟩)
+
+private theorem constTrieDescendRem_insertAux_mem
+    (k k' : DigestWords) (v' : LoadedConst) :
+    ∀ (rem : Nat) (t : ConstTrie) {v : LoadedConst},
+      constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
+        (constTrieInsertAux (mkRadixKey k') v' rem t)) k = some v →
+      (k = k' ∧ v = v') ∨ constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem t) k = some v
+  | 0, .empty, _, h => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf] at h
     cases heq : digestWordsEq k' k with
     | false => rw [heq] at h; exact nomatch h
     | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
-  | 0, _, .leaf ek ev, _, h => by
-    unfold constTrieInsertAux at h; dsimp only at h
+  | 0, .leaf ek ev, _, h => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem] at h
     cases h1 : digestWordsEq ek k' with
     | true =>
-      rw [h1] at h; dsimp only at h
-      unfold constTrieLookupAux at h
+      rw [h1] at h; simp only [constTrieLookupLeaf] at h
       cases h2 : digestWordsEq ek k with
       | false => rw [h2] at h; exact nomatch h
       | true =>
         rw [h2] at h; cases h
         exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
     | false =>
-      rw [h1] at h; dsimp only at h
-      unfold constTrieLookupAux constBucketLookup at h
+      rw [h1] at h; simp only [constTrieLookupLeaf, constBucketLookup] at h
       cases h2 : digestWordsEq k' k with
       | true => rw [h2] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h2).symm, rfl⟩
       | false =>
         rw [h2] at h; dsimp only at h
-        unfold constBucketLookup at h
         cases h3 : digestWordsEq ek k with
         | false => rw [h3] at h; exact nomatch h
-        | true => rw [h3] at h; cases h; exact Or.inr (by unfold constTrieLookupAux; rw [h3])
-  | 0, _, .bucket es, _, h => by
-    unfold constTrieInsertAux at h; dsimp only at h
-    unfold constTrieLookupAux at h ⊢
+        | true => rw [h3] at h; cases h; exact Or.inr (by simp only [constTrieDescendRem, constTrieLookupLeaf, h3])
+  | 0, .bucket es, _, h => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf] at h
+    simp only [constTrieDescendRem, constTrieLookupLeaf]
     exact constBucketLookup_insert_mem k k' v' es h
-  | 0, _, .branch _ _ _ _, _, h => Or.inr h
-  | rem + 1, _, .empty, _, h => by
-    unfold constTrieInsertAux constTrieLookupAux at h
+  | 0, .branch _ _ _ _, _, h => Or.inr h
+  | rem + 1, .empty, _, h => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey] at h
+    rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf k' v') trivial] at h
+    simp only [constTrieLookupLeaf] at h
     cases heq : digestWordsEq k' k with
     | false => rw [heq] at h; exact nomatch h
     | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
-  | rem + 1, depth, .leaf ek ev, _, h => by
-    unfold constTrieInsertAux at h; dsimp only at h
+  | rem + 1, .leaf ek ev, _, h => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey] at h
     cases h1 : digestWordsEq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
-      unfold constTrieLookupAux at h
+      rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek v') trivial] at h
+      simp only [constTrieLookupLeaf] at h
       cases h2 : digestWordsEq ek k with
       | false => rw [h2] at h; exact nomatch h
       | true =>
@@ -617,36 +722,23 @@ private theorem constTrieLookupAux_insertAux_mem
         exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
     | false =>
       rw [h1] at h; dsimp only at h
-      cases hq' : quadAt r' depth <;> rw [hq'] at h <;> dsimp only at h <;>
-        unfold constTrieLookupAux at h <;> dsimp only at h <;>
-        cases hq : quadAt r depth <;> rw [hq] at h <;> dsimp only at h
-      all_goals
-        first
-        | (rcases constTrieLookupAux_insertAux_mem k k' v' r r' rem (Nat.succ depth) _ h with hHit | hOld
-           · exact Or.inl hHit
-           · cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> rw [heqQ] at hOld <;>
-               dsimp only [constTrieLookupAux] at hOld ⊢ <;>
-               (first | exact Or.inr hOld | cases hOld))
-        | (cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> rw [heqQ] at h <;>
-             dsimp only [constTrieLookupAux] at h ⊢ <;>
-             (first | exact Or.inr h | cases h))
-  | rem + 1, _, .bucket es, _, h => by
-    unfold constTrieInsertAux at h; dsimp only at h
-    unfold constTrieLookupAux at h ⊢
+      rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek ev) trivial]
+      exact constTrieSplitLeaf_mem k k' ek v' ev (rem + 1) h
+  | rem + 1, .bucket es, _, h => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey] at h
+    rw [constTrieDescendRem_nonBranch _ (rem + 1) _ trivial] at h
+    rw [constTrieDescendRem_nonBranch _ (rem + 1) _ trivial]
+    simp only [constTrieLookupLeaf] at h ⊢
     exact constBucketLookup_insert_mem k k' v' es h
-  | rem + 1, depth, .branch c0 c1 c2 c3, _, h => by
+  | rem + 1, .branch c0 c1 c2 c3, _, h => by
     unfold constTrieInsertAux at h; dsimp only at h
-    cases hq' : quadAt r' depth <;> rw [hq'] at h <;> dsimp only at h <;>
-      unfold constTrieLookupAux at h ⊢ <;> dsimp only at h ⊢ <;>
-      cases hq : quadAt r depth <;> rw [hq] at h <;> dsimp only at h ⊢
+    cases hq' : radixKeyQuadAtRem (mkRadixKey k') rem <;>
+      cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
+      simp only [hq', constTrieDescendRem, hq] at h ⊢
     all_goals
       first
-      | exact constTrieLookupAux_insertAux_mem k k' v' r r' rem (Nat.succ depth) _ h
+      | exact constTrieDescendRem_insertAux_mem k k' v' rem _ h
       | exact Or.inr h
-
-private theorem constTrieLookup_eq_aux (t : ConstTrie) (k : DigestWords) :
-    constTrieLookup t k = constTrieLookupAux k (splitRadix6Fast k.w0) 0 t := by
-  cases t <;> rfl
 
 theorem constTrieLookup_insert_mem (t : ConstTrie) (k k' : DigestWords) (v' : LoadedConst)
     {v : LoadedConst}
@@ -654,22 +746,19 @@ theorem constTrieLookup_insert_mem (t : ConstTrie) (k k' : DigestWords) (v' : Lo
     (k = k' ∧ v = v') ∨ constTrieLookup t k = some v := by
   cases t with
   | empty =>
-    unfold constTrieInsert constTrieLookup at h; dsimp only at h
+    unfold constTrieInsert constTrieLookup constTrieLookupLeaf at h; dsimp only at h
     cases heq : digestWordsEq k' k with
     | false => rw [heq] at h; exact nomatch h
     | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
   | leaf ek ev =>
-    rw [constTrieLookup_eq_aux] at h ⊢
-    exact constTrieLookupAux_insertAux_mem k k' v' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0)
-      6 0 (.leaf ek ev) h
+    rw [constTrieLookup_eq_descendRem] at h ⊢
+    exact constTrieDescendRem_insertAux_mem k k' v' 6 (.leaf ek ev) h
   | branch c0 c1 c2 c3 =>
-    rw [constTrieLookup_eq_aux] at h ⊢
-    exact constTrieLookupAux_insertAux_mem k k' v' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0)
-      6 0 (.branch c0 c1 c2 c3) h
+    rw [constTrieLookup_eq_descendRem] at h ⊢
+    exact constTrieDescendRem_insertAux_mem k k' v' 6 (.branch c0 c1 c2 c3) h
   | bucket es =>
-    rw [constTrieLookup_eq_aux] at h ⊢
-    exact constTrieLookupAux_insertAux_mem k k' v' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0)
-      6 0 (.bucket es) h
+    rw [constTrieLookup_eq_descendRem] at h ⊢
+    exact constTrieDescendRem_insertAux_mem k k' v' 6 (.bucket es) h
 
 private def ConstTrieDepthLe (n : Nat) : ConstTrie → Prop
   | .empty => True
@@ -681,36 +770,54 @@ private def ConstTrieDepthLe (n : Nat) : ConstTrie → Prop
       | m + 1 =>
           ConstTrieDepthLe m c0 ∧ ConstTrieDepthLe m c1 ∧ ConstTrieDepthLe m c2 ∧ ConstTrieDepthLe m c3
 
-private theorem constTrieInsertAux_depthLe (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
-    ∀ (rem depth : Nat) (t : ConstTrie),
-      ConstTrieDepthLe rem t → ConstTrieDepthLe rem (constTrieInsertAux k v r rem depth t)
-  | 0, _, .empty, _ => trivial
-  | 0, _, .leaf ek ev, _ => by
-    unfold constTrieInsertAux; dsimp only
+private theorem constTrieSplitLeaf_depthLe (rk erk : RadixKey) (v ev : LoadedConst)
+    {leafNew leafOld : ConstTrie}
+    (hNew : ∀ n, ConstTrieDepthLe n leafNew) (hOld : ∀ n, ConstTrieDepthLe n leafOld) :
+    ∀ (rem : Nat), ConstTrieDepthLe rem (constTrieSplitLeaf rk erk v ev leafNew leafOld rem)
+  | 0 => by
+    unfold constTrieSplitLeaf
+    cases rk with
+    | dummy => exact hOld 0
+    | mk _ _ _ _ _ _ _ =>
+      cases erk with
+      | dummy => exact hNew 0
+      | mk _ _ _ _ _ _ _ => trivial
+  | rem + 1 => by
+    unfold constTrieSplitLeaf; dsimp only
+    cases radixKeyQuadAtRem rk rem <;> cases radixKeyQuadAtRem erk rem <;>
+      dsimp only [ConstTrieDepthLe] <;>
+      refine ⟨?_, ?_, ?_, ?_⟩ <;>
+      first
+      | exact constTrieSplitLeaf_depthLe rk erk v ev hNew hOld rem
+      | exact hNew rem
+      | exact hOld rem
+      | (cases rem <;> trivial)
+
+private theorem constTrieInsertAux_depthLe (k : DigestWords) (v : LoadedConst) :
+    ∀ (rem : Nat) (t : ConstTrie),
+      ConstTrieDepthLe rem t → ConstTrieDepthLe rem (constTrieInsertAux (mkRadixKey k) v rem t)
+  | 0, .empty, _ => trivial
+  | 0, .leaf ek ev, _ => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
     cases digestWordsEq ek k <;> trivial
-  | 0, _, .bucket _, _ => trivial
-  | 0, _, .branch _ _ _ _, h => h
-  | rem + 1, depth, .empty, _ => trivial
-  | rem + 1, depth, .leaf ek ev, _ => by
-    unfold constTrieInsertAux; dsimp only
+  | 0, .bucket _, _ => trivial
+  | 0, .branch _ _ _ _, h => h
+  | rem + 1, .empty, _ => trivial
+  | rem + 1, .leaf ek ev, _ => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
     cases digestWordsEq ek k with
     | true => trivial
     | false =>
-      dsimp only
-      cases quadAt r depth <;> dsimp only [ConstTrieDepthLe] <;>
-        refine ⟨?_, ?_, ?_, ?_⟩ <;>
-        first
-        | exact constTrieInsertAux_depthLe k v r rem (Nat.succ depth) _
-            (by cases quadAt (splitRadix6Fast ek.w0) depth <;> simp only [ConstTrieDepthLe])
-        | (cases quadAt (splitRadix6Fast ek.w0) depth <;> simp only [ConstTrieDepthLe])
-  | rem + 1, _, .bucket _, _ => trivial
-  | rem + 1, depth, .branch c0 c1 c2 c3, ⟨h0, h1, h2, h3⟩ => by
+      exact constTrieSplitLeaf_depthLe (mkRadixKey k) (mkRadixKey ek) v ev
+        (fun n => by cases n <;> trivial) (fun n => by cases n <;> trivial) (rem + 1)
+  | rem + 1, .bucket _, _ => trivial
+  | rem + 1, .branch c0 c1 c2 c3, ⟨h0, h1, h2, h3⟩ => by
     unfold constTrieInsertAux; dsimp only
-    cases quadAt r depth <;> dsimp only [ConstTrieDepthLe]
-    · exact ⟨constTrieInsertAux_depthLe k v r rem (Nat.succ depth) c0 h0, h1, h2, h3⟩
-    · exact ⟨h0, constTrieInsertAux_depthLe k v r rem (Nat.succ depth) c1 h1, h2, h3⟩
-    · exact ⟨h0, h1, constTrieInsertAux_depthLe k v r rem (Nat.succ depth) c2 h2, h3⟩
-    · exact ⟨h0, h1, h2, constTrieInsertAux_depthLe k v r rem (Nat.succ depth) c3 h3⟩
+    cases radixKeyQuadAtRem (mkRadixKey k) rem <;> dsimp only [ConstTrieDepthLe]
+    · exact ⟨constTrieInsertAux_depthLe k v rem c0 h0, h1, h2, h3⟩
+    · exact ⟨h0, constTrieInsertAux_depthLe k v rem c1 h1, h2, h3⟩
+    · exact ⟨h0, h1, constTrieInsertAux_depthLe k v rem c2 h2, h3⟩
+    · exact ⟨h0, h1, h2, constTrieInsertAux_depthLe k v rem c3 h3⟩
 
 private theorem constTrieInsert_depthLe {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
     (k : DigestWords) (v : LoadedConst) :
@@ -719,7 +826,7 @@ private theorem constTrieInsert_depthLe {t : ConstTrie} (hd : ConstTrieDepthLe 6
   cases t with
   | empty => trivial
   | leaf _ _ | branch _ _ _ _ | bucket _ =>
-    exact constTrieInsertAux_depthLe k v (splitRadix6Fast k.w0) 6 0 _ hd
+    exact constTrieInsertAux_depthLe k v 6 _ hd
 
 private theorem constBucketLookup_insert_self (k : DigestWords) (v : LoadedConst) :
     ∀ (es : ConstBucket), constBucketLookup k (constBucketInsert k v es) = some v
@@ -751,138 +858,183 @@ private theorem constBucketLookup_insert_ne {k k' : DigestWords} (hne : k ≠ k'
       | true => rfl
       | false => exact constBucketLookup_insert_ne hne v rest
 
-private theorem constTrieLookupAux_insertAux_self (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
-    ∀ (rem depth : Nat) (t : ConstTrie),
-      ConstTrieDepthLe rem t →
-      constTrieLookupAux k r depth (constTrieInsertAux k v r rem depth t) = some v
-  | 0, _, .empty, _ => by unfold constTrieInsertAux constTrieLookupAux; rw [digestWordsEq_refl]
-  | 0, _, .leaf ek ev, _ => by
-    unfold constTrieInsertAux; dsimp only
-    cases h1 : digestWordsEq ek k with
-    | true => unfold constTrieLookupAux; rw [h1]
-    | false => unfold constTrieLookupAux constBucketLookup; rw [digestWordsEq_refl]
-  | 0, _, .bucket es, _ => by
-    unfold constTrieInsertAux constTrieLookupAux
-    exact constBucketLookup_insert_self k v es
-  | 0, _, .branch _ _ _ _, h => False.elim h
-  | rem + 1, _, .empty, _ => by unfold constTrieInsertAux constTrieLookupAux; rw [digestWordsEq_refl]
-  | rem + 1, depth, .leaf ek ev, _ => by
-    unfold constTrieInsertAux; dsimp only
-    cases h1 : digestWordsEq ek k with
-    | true => unfold constTrieLookupAux; rw [h1]
-    | false =>
-      cases hq : quadAt r depth <;> dsimp only [constTrieLookupAux] <;> rw [hq] <;>
-        exact constTrieLookupAux_insertAux_self k v r rem (Nat.succ depth) _
-          (by cases quadAt (splitRadix6Fast ek.w0) depth <;> simp only [ConstTrieDepthLe])
-  | rem + 1, _, .bucket es, _ => by
-    unfold constTrieInsertAux constTrieLookupAux
-    exact constBucketLookup_insert_self k v es
-  | rem + 1, depth, .branch c0 c1 c2 c3, ⟨h0, h1, h2, h3⟩ => by
-    unfold constTrieInsertAux; dsimp only
-    cases hq : quadAt r depth <;> dsimp only [constTrieLookupAux] <;> rw [hq]
-    · exact constTrieLookupAux_insertAux_self k v r rem (Nat.succ depth) c0 h0
-    · exact constTrieLookupAux_insertAux_self k v r rem (Nat.succ depth) c1 h1
-    · exact constTrieLookupAux_insertAux_self k v r rem (Nat.succ depth) c2 h2
-    · exact constTrieLookupAux_insertAux_self k v r rem (Nat.succ depth) c3 h3
-
-private theorem constTrieLookupAux_insertAux_ne {k k' : DigestWords} (hne : k ≠ k')
-    (v : LoadedConst) (r' : SplitRadix6) :
-    ∀ (rem depth : Nat) (t : ConstTrie),
-      constTrieLookupAux k (splitRadix6Fast k.w0) depth (constTrieInsertAux k' v r' rem depth t) =
-        constTrieLookupAux k (splitRadix6Fast k.w0) depth t
-  | 0, _, .empty => by
-    unfold constTrieInsertAux constTrieLookupAux
-    rw [digestWordsEq_false_of_ne hne.symm]
-  | 0, _, .leaf ek ev => by
-    unfold constTrieInsertAux; dsimp only
-    cases h1 : digestWordsEq ek k' with
-    | true =>
-      have hek : ek = k' := digestWordsEq_eq_true h1
-      subst hek
-      unfold constTrieLookupAux
-      rw [digestWordsEq_false_of_ne hne.symm]
-    | false =>
-      unfold constTrieLookupAux constBucketLookup
-      rw [digestWordsEq_false_of_ne hne.symm]
-      dsimp only [constBucketLookup]
-  | 0, _, .bucket es => by
-    unfold constTrieInsertAux constTrieLookupAux
-    exact constBucketLookup_insert_ne hne v es
-  | 0, _, .branch _ _ _ _ => rfl
-  | rem + 1, _, .empty => by
-    unfold constTrieInsertAux constTrieLookupAux
-    rw [digestWordsEq_false_of_ne hne.symm]
-  | rem + 1, depth, .leaf ek ev => by
-    unfold constTrieInsertAux; dsimp only
-    cases h1 : digestWordsEq ek k' with
-    | true =>
-      have hek : ek = k' := digestWordsEq_eq_true h1
-      subst hek
-      unfold constTrieLookupAux
-      rw [digestWordsEq_false_of_ne hne.symm]
-    | false =>
-      cases hq' : quadAt r' depth <;> dsimp only [constTrieLookupAux] <;>
-        cases hq : quadAt (splitRadix6Fast k.w0) depth <;> dsimp only
-      all_goals
-        first
-        | (rw [constTrieLookupAux_insertAux_ne hne v r' rem (Nat.succ depth)]
-           cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [constTrieLookupAux] <;>
-             (cases hek : digestWordsEq ek k with
-              | false => rfl
-              | true =>
-                have hkk : ek = k := digestWordsEq_eq_true hek
-                subst hkk
-                rw [hq] at heqQ
-                first | rfl | exact nomatch heqQ))
-        | (cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [constTrieLookupAux] <;>
-             (cases hek : digestWordsEq ek k with
-              | false => rfl
-              | true =>
-                have hkk : ek = k := digestWordsEq_eq_true hek
-                subst hkk
-                rw [hq] at heqQ
-                first | rfl | exact nomatch heqQ))
-  | rem + 1, _, .bucket es => by
-    unfold constTrieInsertAux constTrieLookupAux
-    exact constBucketLookup_insert_ne hne v es
-  | rem + 1, depth, .branch c0 c1 c2 c3 => by
-    unfold constTrieInsertAux; dsimp only
-    cases hq' : quadAt r' depth <;> dsimp only [constTrieLookupAux] <;>
-      cases hq : quadAt (splitRadix6Fast k.w0) depth <;> dsimp only
+private theorem constTrieSplitLeaf_self (k ek : DigestWords) (v ev : LoadedConst) :
+    ∀ (rem : Nat),
+      constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
+        (constTrieSplitLeaf (mkRadixKey k) (mkRadixKey ek) v ev (.leaf k v) (.leaf ek ev) rem)) k = some v
+  | 0 => by
+    simp only [constTrieSplitLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf, constBucketLookup,
+      digestWordsEq_refl]
+  | rem + 1 => by
+    unfold constTrieSplitLeaf; dsimp only
+    cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
+      cases heq : radixKeyQuadAtRem (mkRadixKey ek) rem <;>
+      simp only [constTrieDescendRem, hq]
     all_goals
-      exact constTrieLookupAux_insertAux_ne hne v r' rem (Nat.succ depth) _
+      first
+      | exact constTrieSplitLeaf_self k ek v ev rem
+      | (rw [constTrieDescendRem_nonBranch _ rem (.leaf k v) trivial];
+         simp only [constTrieLookupLeaf, digestWordsEq_refl])
+
+private theorem constTrieSplitLeaf_ne {k k' : DigestWords} (hne : k ≠ k') (ek : DigestWords)
+    (v ev : LoadedConst) :
+    ∀ (rem : Nat),
+      constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
+        (constTrieSplitLeaf (mkRadixKey k') (mkRadixKey ek) v ev (.leaf k' v) (.leaf ek ev) rem)) k =
+      constTrieLookupLeaf (.leaf ek ev) k
+  | 0 => by
+    simp only [constTrieSplitLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf, constBucketLookup]
+    rw [digestWordsEq_false_of_ne hne.symm]
+  | rem + 1 => by
+    unfold constTrieSplitLeaf; dsimp only
+    cases hq' : radixKeyQuadAtRem (mkRadixKey k') rem <;>
+      cases heq : radixKeyQuadAtRem (mkRadixKey ek) rem <;>
+      cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
+      simp only [constTrieDescendRem, hq]
+    all_goals
+      first
+      | exact constTrieSplitLeaf_ne hne ek v ev rem
+      | (rw [constTrieDescendRem_nonBranch _ rem (.leaf ek ev) trivial])
+      | (first
+         | rw [constTrieDescendRem_nonBranch _ rem .empty trivial]
+         | rw [constTrieDescendRem_nonBranch _ rem (.leaf k' v) trivial];
+         simp only [constTrieLookupLeaf];
+         try rw [digestWordsEq_false_of_ne hne.symm];
+         cases hekk : digestWordsEq ek k with
+         | false => rfl
+         | true =>
+           have hEq : ek = k := digestWordsEq_eq_true hekk
+           subst hEq; rw [hq] at heq; cases heq)
+
+private theorem constTrieDescendRem_insertAux_self (k : DigestWords) (v : LoadedConst) :
+    ∀ (rem : Nat) (t : ConstTrie),
+      ConstTrieDepthLe rem t →
+      constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
+        (constTrieInsertAux (mkRadixKey k) v rem t)) k = some v
+  | 0, .empty, _ => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf,
+      digestWordsEq_refl]
+  | 0, .leaf ek ev, _ => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem]
+    cases h1 : digestWordsEq ek k with
+    | true => simp only [constTrieLookupLeaf, h1]
+    | false => simp only [constTrieLookupLeaf, constBucketLookup, digestWordsEq_refl]
+  | 0, .bucket es, _ => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf]
+    exact constBucketLookup_insert_self k v es
+  | 0, .branch _ _ _ _, h => False.elim h
+  | rem + 1, .empty, _ => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
+    rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf k v) trivial]
+    simp only [constTrieLookupLeaf, digestWordsEq_refl]
+  | rem + 1, .leaf ek ev, _ => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
+    cases h1 : digestWordsEq ek k with
+    | true =>
+      rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek v) trivial]
+      simp only [constTrieLookupLeaf, h1]
+    | false =>
+      exact constTrieSplitLeaf_self k ek v ev (rem + 1)
+  | rem + 1, .bucket es, _ => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
+    rw [constTrieDescendRem_nonBranch _ (rem + 1) _ trivial]
+    simp only [constTrieLookupLeaf]
+    exact constBucketLookup_insert_self k v es
+  | rem + 1, .branch c0 c1 c2 c3, ⟨h0, h1, h2, h3⟩ => by
+    unfold constTrieInsertAux; dsimp only
+    cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;> simp only [constTrieDescendRem, hq]
+    · exact constTrieDescendRem_insertAux_self k v rem c0 h0
+    · exact constTrieDescendRem_insertAux_self k v rem c1 h1
+    · exact constTrieDescendRem_insertAux_self k v rem c2 h2
+    · exact constTrieDescendRem_insertAux_self k v rem c3 h3
+
+private theorem constTrieDescendRem_insertAux_ne {k k' : DigestWords} (hne : k ≠ k')
+    (v : LoadedConst) :
+    ∀ (rem : Nat) (t : ConstTrie),
+      constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
+        (constTrieInsertAux (mkRadixKey k') v rem t)) k =
+      constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem t) k
+  | 0, .empty => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf]
+    rw [digestWordsEq_false_of_ne hne.symm]
+  | 0, .leaf ek ev => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem]
+    cases h1 : digestWordsEq ek k' with
+    | true =>
+      have hek : ek = k' := digestWordsEq_eq_true h1
+      subst hek
+      simp only [constTrieLookupLeaf, digestWordsEq_false_of_ne hne.symm]
+    | false =>
+      simp only [constTrieLookupLeaf, constBucketLookup, digestWordsEq_false_of_ne hne.symm]
+  | 0, .bucket es => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf]
+    exact constBucketLookup_insert_ne hne v es
+  | 0, .branch _ _ _ _ => rfl
+  | rem + 1, .empty => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
+    rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf k' v) trivial]
+    rw [constTrieDescendRem_nonBranch _ (rem + 1) .empty trivial]
+    simp only [constTrieLookupLeaf, digestWordsEq_false_of_ne hne.symm]
+  | rem + 1, .leaf ek ev => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
+    rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek ev) trivial]
+    cases h1 : digestWordsEq ek k' with
+    | true =>
+      have hek : ek = k' := digestWordsEq_eq_true h1
+      subst hek
+      rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek v) trivial]
+      simp only [constTrieLookupLeaf, digestWordsEq_false_of_ne hne.symm]
+    | false =>
+      exact constTrieSplitLeaf_ne hne ek v ev (rem + 1)
+  | rem + 1, .bucket es => by
+    simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
+    rw [constTrieDescendRem_nonBranch _ (rem + 1) _ trivial]
+    rw [constTrieDescendRem_nonBranch _ (rem + 1) _ trivial]
+    simp only [constTrieLookupLeaf]
+    exact constBucketLookup_insert_ne hne v es
+  | rem + 1, .branch c0 c1 c2 c3 => by
+    unfold constTrieInsertAux; dsimp only
+    cases hq' : radixKeyQuadAtRem (mkRadixKey k') rem <;>
+      cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
+      simp only [constTrieDescendRem, hq]
+    all_goals
+      first
+      | exact constTrieDescendRem_insertAux_ne hne v rem _
+      | rfl
 
 private theorem constTrieLookup_insert_self {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
     (k : DigestWords) (v : LoadedConst) :
     constTrieLookup (constTrieInsert t k v) k = some v := by
   unfold constTrieInsert
   cases t with
-  | empty => dsimp only; unfold constTrieLookup; dsimp only; rw [digestWordsEq_refl]
+  | empty => dsimp only; unfold constTrieLookup constTrieLookupLeaf; dsimp only; rw [digestWordsEq_refl]
   | leaf ek ev =>
-    rw [constTrieLookup_eq_aux]
-    exact constTrieLookupAux_insertAux_self k v (splitRadix6Fast k.w0) 6 0 (.leaf ek ev) hd
+    rw [constTrieLookup_eq_descendRem]
+    exact constTrieDescendRem_insertAux_self k v 6 (.leaf ek ev) hd
   | branch c0 c1 c2 c3 =>
-    rw [constTrieLookup_eq_aux]
-    exact constTrieLookupAux_insertAux_self k v (splitRadix6Fast k.w0) 6 0 (.branch c0 c1 c2 c3) hd
+    rw [constTrieLookup_eq_descendRem]
+    exact constTrieDescendRem_insertAux_self k v 6 (.branch c0 c1 c2 c3) hd
   | bucket es =>
-    rw [constTrieLookup_eq_aux]
-    exact constTrieLookupAux_insertAux_self k v (splitRadix6Fast k.w0) 6 0 (.bucket es) hd
+    rw [constTrieLookup_eq_descendRem]
+    exact constTrieDescendRem_insertAux_self k v 6 (.bucket es) hd
 
 private theorem constTrieLookup_insert_ne (t : ConstTrie) {k k' : DigestWords} (hne : k ≠ k')
     (v : LoadedConst) :
     constTrieLookup (constTrieInsert t k' v) k = constTrieLookup t k := by
   unfold constTrieInsert
   cases t with
-  | empty => dsimp only; unfold constTrieLookup; dsimp only; rw [digestWordsEq_false_of_ne hne.symm]
+  | empty =>
+    dsimp only; unfold constTrieLookup constTrieLookupLeaf; dsimp only
+    rw [digestWordsEq_false_of_ne hne.symm]
   | leaf ek ev =>
-    rw [constTrieLookup_eq_aux, constTrieLookup_eq_aux]
-    exact constTrieLookupAux_insertAux_ne hne v (splitRadix6Fast k'.w0) 6 0 (.leaf ek ev)
+    rw [constTrieLookup_eq_descendRem, constTrieLookup_eq_descendRem]
+    exact constTrieDescendRem_insertAux_ne hne v 6 (.leaf ek ev)
   | branch c0 c1 c2 c3 =>
-    rw [constTrieLookup_eq_aux, constTrieLookup_eq_aux]
-    exact constTrieLookupAux_insertAux_ne hne v (splitRadix6Fast k'.w0) 6 0 (.branch c0 c1 c2 c3)
+    rw [constTrieLookup_eq_descendRem, constTrieLookup_eq_descendRem]
+    exact constTrieDescendRem_insertAux_ne hne v 6 (.branch c0 c1 c2 c3)
   | bucket es =>
-    rw [constTrieLookup_eq_aux, constTrieLookup_eq_aux]
-    exact constTrieLookupAux_insertAux_ne hne v (splitRadix6Fast k'.w0) 6 0 (.bucket es)
+    rw [constTrieLookup_eq_descendRem, constTrieLookup_eq_descendRem]
+    exact constTrieDescendRem_insertAux_ne hne v 6 (.bucket es)
 
 /-- Depth invariant for `AddrNatTrie` (always ≤ 6 for any trie built from `.empty` via
 `addrSetInsert`), ensuring `addrNatInsert` never hits the `rem = 0, .branch` no-op arm. -/
@@ -896,36 +1048,54 @@ private def AddrTrieDepthLe (n : Nat) : AddrNatTrie → Prop
       | m + 1 =>
           AddrTrieDepthLe m c0 ∧ AddrTrieDepthLe m c1 ∧ AddrTrieDepthLe m c2 ∧ AddrTrieDepthLe m c3
 
-private theorem addrNatInsertAux_depthLe (k : DigestWords) (v : Nat) (r : SplitRadix6) :
-    ∀ (rem depth : Nat) (t : AddrNatTrie),
-      AddrTrieDepthLe rem t → AddrTrieDepthLe rem (addrNatInsertAux k v r rem depth t)
-  | 0, _, .empty, _ => trivial
-  | 0, _, .leaf ek ev, _ => by
-    unfold addrNatInsertAux; dsimp only
+private theorem addrNatSplitLeaf_depthLe (rk erk : RadixKey) (v ev : Nat)
+    {leafNew leafOld : AddrNatTrie}
+    (hNew : ∀ n, AddrTrieDepthLe n leafNew) (hOld : ∀ n, AddrTrieDepthLe n leafOld) :
+    ∀ (rem : Nat), AddrTrieDepthLe rem (addrNatSplitLeaf rk erk v ev leafNew leafOld rem)
+  | 0 => by
+    unfold addrNatSplitLeaf
+    cases rk with
+    | dummy => exact hOld 0
+    | mk _ _ _ _ _ _ _ =>
+      cases erk with
+      | dummy => exact hNew 0
+      | mk _ _ _ _ _ _ _ => trivial
+  | rem + 1 => by
+    unfold addrNatSplitLeaf; dsimp only
+    cases radixKeyQuadAtRem rk rem <;> cases radixKeyQuadAtRem erk rem <;>
+      dsimp only [AddrTrieDepthLe] <;>
+      refine ⟨?_, ?_, ?_, ?_⟩ <;>
+      first
+      | exact addrNatSplitLeaf_depthLe rk erk v ev hNew hOld rem
+      | exact hNew rem
+      | exact hOld rem
+      | (cases rem <;> trivial)
+
+private theorem addrNatInsertAux_depthLe (k : DigestWords) (v : Nat) :
+    ∀ (rem : Nat) (t : AddrNatTrie),
+      AddrTrieDepthLe rem t → AddrTrieDepthLe rem (addrNatInsertAux (mkRadixKey k) v rem t)
+  | 0, .empty, _ => trivial
+  | 0, .leaf ek ev, _ => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
     cases digestWordsEq ek k <;> trivial
-  | 0, _, .bucket _, _ => trivial
-  | 0, _, .branch _ _ _ _, h => h
-  | rem + 1, depth, .empty, _ => trivial
-  | rem + 1, depth, .leaf ek ev, _ => by
-    unfold addrNatInsertAux; dsimp only
+  | 0, .bucket _, _ => trivial
+  | 0, .branch _ _ _ _, h => h
+  | rem + 1, .empty, _ => trivial
+  | rem + 1, .leaf ek ev, _ => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
     cases digestWordsEq ek k with
     | true => trivial
     | false =>
-      dsimp only
-      cases quadAt r depth <;> dsimp only [AddrTrieDepthLe] <;>
-        refine ⟨?_, ?_, ?_, ?_⟩ <;>
-        first
-        | exact addrNatInsertAux_depthLe k v r rem (Nat.succ depth) _
-            (by cases quadAt (splitRadix6Fast ek.w0) depth <;> simp only [AddrTrieDepthLe])
-        | (cases quadAt (splitRadix6Fast ek.w0) depth <;> simp only [AddrTrieDepthLe])
-  | rem + 1, _, .bucket _, _ => trivial
-  | rem + 1, depth, .branch c0 c1 c2 c3, ⟨h0, h1, h2, h3⟩ => by
+      exact addrNatSplitLeaf_depthLe (mkRadixKey k) (mkRadixKey ek) v ev
+        (fun n => by cases n <;> trivial) (fun n => by cases n <;> trivial) (rem + 1)
+  | rem + 1, .bucket _, _ => trivial
+  | rem + 1, .branch c0 c1 c2 c3, ⟨h0, h1, h2, h3⟩ => by
     unfold addrNatInsertAux; dsimp only
-    cases quadAt r depth <;> dsimp only [AddrTrieDepthLe]
-    · exact ⟨addrNatInsertAux_depthLe k v r rem (Nat.succ depth) c0 h0, h1, h2, h3⟩
-    · exact ⟨h0, addrNatInsertAux_depthLe k v r rem (Nat.succ depth) c1 h1, h2, h3⟩
-    · exact ⟨h0, h1, addrNatInsertAux_depthLe k v r rem (Nat.succ depth) c2 h2, h3⟩
-    · exact ⟨h0, h1, h2, addrNatInsertAux_depthLe k v r rem (Nat.succ depth) c3 h3⟩
+    cases radixKeyQuadAtRem (mkRadixKey k) rem <;> dsimp only [AddrTrieDepthLe]
+    · exact ⟨addrNatInsertAux_depthLe k v rem c0 h0, h1, h2, h3⟩
+    · exact ⟨h0, addrNatInsertAux_depthLe k v rem c1 h1, h2, h3⟩
+    · exact ⟨h0, h1, addrNatInsertAux_depthLe k v rem c2 h2, h3⟩
+    · exact ⟨h0, h1, h2, addrNatInsertAux_depthLe k v rem c3 h3⟩
 
 private theorem addrSetInsert_depthLe {t : AddrNatTrie} (h : AddrTrieDepthLe 6 t) (k : DigestWords) :
     AddrTrieDepthLe 6 (addrSetInsert t k) := by
@@ -933,7 +1103,7 @@ private theorem addrSetInsert_depthLe {t : AddrNatTrie} (h : AddrTrieDepthLe 6 t
   cases t with
   | empty => trivial
   | leaf _ _ | branch _ _ _ _ | bucket _ =>
-    exact addrNatInsertAux_depthLe k 1 (splitRadix6Fast k.w0) 6 0 _ h
+    exact addrNatInsertAux_depthLe k 1 6 _ h
 
 private theorem addrNatBucketLookup_insert_self (k : DigestWords) (v : Nat) :
     ∀ (es : AddrNatBucket), addrNatBucketLookup k (addrNatBucketInsert k v es) = v
@@ -967,128 +1137,166 @@ private theorem addrNatBucketLookup_insert_ne {k k' : DigestWords} (hne : k ≠ 
       | true => rfl
       | false => exact addrNatBucketLookup_insert_ne hne v rest
 
-private theorem addrNatLookupAux_insertAux_self (k : DigestWords) (v : Nat) (r : SplitRadix6) :
-    ∀ (rem depth : Nat) (t : AddrNatTrie),
-      AddrTrieDepthLe rem t →
-      addrNatLookupAux k r depth (addrNatInsertAux k v r rem depth t) = v
-  | 0, _, .empty, _ => by unfold addrNatInsertAux addrNatLookupAux; rw [digestWordsEq_refl]
-  | 0, _, .leaf ek ev, _ => by
-    unfold addrNatInsertAux; dsimp only
-    cases h1 : digestWordsEq ek k with
-    | true => unfold addrNatLookupAux; rw [h1]
-    | false => unfold addrNatLookupAux addrNatBucketLookup; rw [digestWordsEq_refl]
-  | 0, _, .bucket es, _ => by
-    unfold addrNatInsertAux addrNatLookupAux
-    exact addrNatBucketLookup_insert_self k v es
-  | 0, _, .branch _ _ _ _, h => False.elim h
-  | rem + 1, _, .empty, _ => by unfold addrNatInsertAux addrNatLookupAux; rw [digestWordsEq_refl]
-  | rem + 1, depth, .leaf ek ev, _ => by
-    unfold addrNatInsertAux; dsimp only
-    cases h1 : digestWordsEq ek k with
-    | true => unfold addrNatLookupAux; rw [h1]
-    | false =>
-      cases hq : quadAt r depth <;> dsimp only [addrNatLookupAux] <;> rw [hq] <;>
-        exact addrNatLookupAux_insertAux_self k v r rem (Nat.succ depth) _
-          (by cases quadAt (splitRadix6Fast ek.w0) depth <;> simp only [AddrTrieDepthLe])
-  | rem + 1, _, .bucket es, _ => by
-    unfold addrNatInsertAux addrNatLookupAux
-    exact addrNatBucketLookup_insert_self k v es
-  | rem + 1, depth, .branch c0 c1 c2 c3, ⟨h0, h1, h2, h3⟩ => by
-    unfold addrNatInsertAux; dsimp only
-    cases hq : quadAt r depth <;> dsimp only [addrNatLookupAux] <;> rw [hq]
-    · exact addrNatLookupAux_insertAux_self k v r rem (Nat.succ depth) c0 h0
-    · exact addrNatLookupAux_insertAux_self k v r rem (Nat.succ depth) c1 h1
-    · exact addrNatLookupAux_insertAux_self k v r rem (Nat.succ depth) c2 h2
-    · exact addrNatLookupAux_insertAux_self k v r rem (Nat.succ depth) c3 h3
-
-private theorem addrNatLookupAux_insertAux_ne {k k' : DigestWords} (hne : k ≠ k') (v : Nat)
-    (r' : SplitRadix6) :
-    ∀ (rem depth : Nat) (t : AddrNatTrie),
-      addrNatLookupAux k (splitRadix6Fast k.w0) depth (addrNatInsertAux k' v r' rem depth t) =
-        addrNatLookupAux k (splitRadix6Fast k.w0) depth t
-  | 0, _, .empty => by
-    unfold addrNatInsertAux addrNatLookupAux
-    rw [digestWordsEq_false_of_ne hne.symm]
-  | 0, _, .leaf ek ev => by
-    unfold addrNatInsertAux; dsimp only
-    cases h1 : digestWordsEq ek k' with
-    | true =>
-      have hek : ek = k' := digestWordsEq_eq_true h1
-      subst hek
-      unfold addrNatLookupAux
-      rw [digestWordsEq_false_of_ne hne.symm]
-    | false =>
-      unfold addrNatLookupAux addrNatBucketLookup
-      rw [digestWordsEq_false_of_ne hne.symm]
-      dsimp only [addrNatBucketLookup]
-  | 0, _, .bucket es => by
-    unfold addrNatInsertAux addrNatLookupAux
-    exact addrNatBucketLookup_insert_ne hne v es
-  | 0, _, .branch _ _ _ _ => rfl
-  | rem + 1, _, .empty => by
-    unfold addrNatInsertAux addrNatLookupAux
-    rw [digestWordsEq_false_of_ne hne.symm]
-  | rem + 1, depth, .leaf ek ev => by
-    unfold addrNatInsertAux; dsimp only
-    cases h1 : digestWordsEq ek k' with
-    | true =>
-      have hek : ek = k' := digestWordsEq_eq_true h1
-      subst hek
-      unfold addrNatLookupAux
-      rw [digestWordsEq_false_of_ne hne.symm]
-    | false =>
-      cases hq' : quadAt r' depth <;> dsimp only [addrNatLookupAux] <;>
-        cases hq : quadAt (splitRadix6Fast k.w0) depth <;> dsimp only
-      all_goals
-        first
-        | (rw [addrNatLookupAux_insertAux_ne hne v r' rem (Nat.succ depth)]
-           cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [addrNatLookupAux] <;>
-             (cases hek : digestWordsEq ek k with
-              | false => rfl
-              | true =>
-                have hkk : ek = k := digestWordsEq_eq_true hek
-                subst hkk
-                rw [hq] at heqQ
-                first | rfl | exact nomatch heqQ))
-        | (cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [addrNatLookupAux] <;>
-             (cases hek : digestWordsEq ek k with
-              | false => rfl
-              | true =>
-                have hkk : ek = k := digestWordsEq_eq_true hek
-                subst hkk
-                rw [hq] at heqQ
-                first | rfl | exact nomatch heqQ))
-  | rem + 1, _, .bucket es => by
-    unfold addrNatInsertAux addrNatLookupAux
-    exact addrNatBucketLookup_insert_ne hne v es
-  | rem + 1, depth, .branch c0 c1 c2 c3 => by
-    unfold addrNatInsertAux; dsimp only
-    cases hq' : quadAt r' depth <;> dsimp only [addrNatLookupAux] <;>
-      cases hq : quadAt (splitRadix6Fast k.w0) depth <;> dsimp only
+private theorem addrNatSplitLeaf_self (k ek : DigestWords) (v ev : Nat) :
+    ∀ (rem : Nat),
+      addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem
+        (addrNatSplitLeaf (mkRadixKey k) (mkRadixKey ek) v ev (.leaf k v) (.leaf ek ev) rem)) k = v
+  | 0 => by
+    simp only [addrNatSplitLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf, addrNatBucketLookup,
+      digestWordsEq_refl]
+  | rem + 1 => by
+    unfold addrNatSplitLeaf; dsimp only
+    cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
+      cases heq : radixKeyQuadAtRem (mkRadixKey ek) rem <;>
+      simp only [addrNatDescendRem, hq]
     all_goals
-      exact addrNatLookupAux_insertAux_ne hne v r' rem (Nat.succ depth) _
+      first
+      | exact addrNatSplitLeaf_self k ek v ev rem
+      | (rw [addrNatDescendRem_nonBranch _ rem (.leaf k v) trivial];
+         simp only [addrNatLookupLeaf, digestWordsEq_refl])
 
-private theorem addrNatLookup_eq_aux (t : AddrNatTrie) (k : DigestWords) :
-    addrNatLookup t k = addrNatLookupAux k (splitRadix6Fast k.w0) 0 t := by
-  cases t <;> rfl
+private theorem addrNatSplitLeaf_ne {k k' : DigestWords} (hne : k ≠ k') (ek : DigestWords)
+    (v ev : Nat) :
+    ∀ (rem : Nat),
+      addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem
+        (addrNatSplitLeaf (mkRadixKey k') (mkRadixKey ek) v ev (.leaf k' v) (.leaf ek ev) rem)) k =
+      addrNatLookupLeaf (.leaf ek ev) k
+  | 0 => by
+    simp only [addrNatSplitLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf, addrNatBucketLookup]
+    rw [digestWordsEq_false_of_ne hne.symm]
+  | rem + 1 => by
+    unfold addrNatSplitLeaf; dsimp only
+    cases hq' : radixKeyQuadAtRem (mkRadixKey k') rem <;>
+      cases heq : radixKeyQuadAtRem (mkRadixKey ek) rem <;>
+      cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
+      simp only [addrNatDescendRem, hq]
+    all_goals
+      first
+      | exact addrNatSplitLeaf_ne hne ek v ev rem
+      | (rw [addrNatDescendRem_nonBranch _ rem (.leaf ek ev) trivial])
+      | (first
+         | rw [addrNatDescendRem_nonBranch _ rem .empty trivial]
+         | rw [addrNatDescendRem_nonBranch _ rem (.leaf k' v) trivial];
+         simp only [addrNatLookupLeaf];
+         try rw [digestWordsEq_false_of_ne hne.symm];
+         cases hekk : digestWordsEq ek k with
+         | false => rfl
+         | true =>
+           have hEq : ek = k := digestWordsEq_eq_true hekk
+           subst hEq; rw [hq] at heq; cases heq)
+
+private theorem addrNatDescendRem_insertAux_self (k : DigestWords) (v : Nat) :
+    ∀ (rem : Nat) (t : AddrNatTrie),
+      AddrTrieDepthLe rem t →
+      addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem
+        (addrNatInsertAux (mkRadixKey k) v rem t)) k = v
+  | 0, .empty, _ => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf,
+      digestWordsEq_refl]
+  | 0, .leaf ek ev, _ => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem]
+    cases h1 : digestWordsEq ek k with
+    | true => simp only [addrNatLookupLeaf, h1]
+    | false => simp only [addrNatLookupLeaf, addrNatBucketLookup, digestWordsEq_refl]
+  | 0, .bucket es, _ => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf]
+    exact addrNatBucketLookup_insert_self k v es
+  | 0, .branch _ _ _ _, h => False.elim h
+  | rem + 1, .empty, _ => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
+    rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf k v) trivial]
+    simp only [addrNatLookupLeaf, digestWordsEq_refl]
+  | rem + 1, .leaf ek ev, _ => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
+    cases h1 : digestWordsEq ek k with
+    | true =>
+      rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf ek v) trivial]
+      simp only [addrNatLookupLeaf, h1]
+    | false =>
+      exact addrNatSplitLeaf_self k ek v ev (rem + 1)
+  | rem + 1, .bucket es, _ => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
+    rw [addrNatDescendRem_nonBranch _ (rem + 1) _ trivial]
+    simp only [addrNatLookupLeaf]
+    exact addrNatBucketLookup_insert_self k v es
+  | rem + 1, .branch c0 c1 c2 c3, ⟨h0, h1, h2, h3⟩ => by
+    unfold addrNatInsertAux; dsimp only
+    cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;> simp only [addrNatDescendRem, hq]
+    · exact addrNatDescendRem_insertAux_self k v rem c0 h0
+    · exact addrNatDescendRem_insertAux_self k v rem c1 h1
+    · exact addrNatDescendRem_insertAux_self k v rem c2 h2
+    · exact addrNatDescendRem_insertAux_self k v rem c3 h3
+
+private theorem addrNatDescendRem_insertAux_ne {k k' : DigestWords} (hne : k ≠ k') (v : Nat) :
+    ∀ (rem : Nat) (t : AddrNatTrie),
+      addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem
+        (addrNatInsertAux (mkRadixKey k') v rem t)) k =
+      addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem t) k
+  | 0, .empty => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf]
+    rw [digestWordsEq_false_of_ne hne.symm]
+  | 0, .leaf ek ev => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem]
+    cases h1 : digestWordsEq ek k' with
+    | true =>
+      have hek : ek = k' := digestWordsEq_eq_true h1
+      subst hek
+      simp only [addrNatLookupLeaf, digestWordsEq_false_of_ne hne.symm]
+    | false =>
+      simp only [addrNatLookupLeaf, addrNatBucketLookup, digestWordsEq_false_of_ne hne.symm]
+  | 0, .bucket es => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf]
+    exact addrNatBucketLookup_insert_ne hne v es
+  | 0, .branch _ _ _ _ => rfl
+  | rem + 1, .empty => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
+    rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf k' v) trivial]
+    rw [addrNatDescendRem_nonBranch _ (rem + 1) .empty trivial]
+    simp only [addrNatLookupLeaf, digestWordsEq_false_of_ne hne.symm]
+  | rem + 1, .leaf ek ev => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
+    rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf ek ev) trivial]
+    cases h1 : digestWordsEq ek k' with
+    | true =>
+      have hek : ek = k' := digestWordsEq_eq_true h1
+      subst hek
+      rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf ek v) trivial]
+      simp only [addrNatLookupLeaf, digestWordsEq_false_of_ne hne.symm]
+    | false =>
+      exact addrNatSplitLeaf_ne hne ek v ev (rem + 1)
+  | rem + 1, .bucket es => by
+    simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
+    rw [addrNatDescendRem_nonBranch _ (rem + 1) _ trivial]
+    rw [addrNatDescendRem_nonBranch _ (rem + 1) _ trivial]
+    simp only [addrNatLookupLeaf]
+    exact addrNatBucketLookup_insert_ne hne v es
+  | rem + 1, .branch c0 c1 c2 c3 => by
+    unfold addrNatInsertAux; dsimp only
+    cases hq' : radixKeyQuadAtRem (mkRadixKey k') rem <;>
+      cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
+      simp only [addrNatDescendRem, hq]
+    all_goals
+      first
+      | exact addrNatDescendRem_insertAux_ne hne v rem _
+      | rfl
 
 private theorem addrSetContains_insert_self {t : AddrNatTrie} (hd : AddrTrieDepthLe 6 t)
     (k : DigestWords) :
     addrSetContains (addrSetInsert t k) k = true := by
   unfold addrSetContains addrSetInsert addrNatInsert
   cases t with
-  | empty => dsimp only; unfold addrNatLookup; dsimp only; rw [digestWordsEq_refl]; rfl
+  | empty => dsimp only; unfold addrNatLookup addrNatLookupLeaf; dsimp only; rw [digestWordsEq_refl]; rfl
   | leaf ek ev =>
-    rw [addrNatLookup_eq_aux]
-    rw [addrNatLookupAux_insertAux_self k 1 (splitRadix6Fast k.w0) 6 0 (.leaf ek ev) hd]
+    rw [addrNatLookup_eq_descendRem]
+    rw [addrNatDescendRem_insertAux_self k 1 6 (.leaf ek ev) hd]
     rfl
   | branch c0 c1 c2 c3 =>
-    rw [addrNatLookup_eq_aux]
-    rw [addrNatLookupAux_insertAux_self k 1 (splitRadix6Fast k.w0) 6 0 (.branch c0 c1 c2 c3) hd]
+    rw [addrNatLookup_eq_descendRem]
+    rw [addrNatDescendRem_insertAux_self k 1 6 (.branch c0 c1 c2 c3) hd]
     rfl
   | bucket es =>
-    rw [addrNatLookup_eq_aux]
-    rw [addrNatLookupAux_insertAux_self k 1 (splitRadix6Fast k.w0) 6 0 (.bucket es) hd]
+    rw [addrNatLookup_eq_descendRem]
+    rw [addrNatDescendRem_insertAux_self k 1 6 (.bucket es) hd]
     rfl
 
 private theorem addrSetContains_insert_ne (t : AddrNatTrie) {k k' : DigestWords} (hne : k ≠ k') :
@@ -1096,17 +1304,17 @@ private theorem addrSetContains_insert_ne (t : AddrNatTrie) {k k' : DigestWords}
   unfold addrSetContains addrSetInsert addrNatInsert
   cases t with
   | empty =>
-    dsimp only; unfold addrNatLookup; dsimp only
+    dsimp only; unfold addrNatLookup addrNatLookupLeaf; dsimp only
     rw [digestWordsEq_false_of_ne hne.symm]
   | leaf ek ev =>
-    rw [addrNatLookup_eq_aux, addrNatLookup_eq_aux]
-    rw [addrNatLookupAux_insertAux_ne hne 1 (splitRadix6Fast k'.w0) 6 0 (.leaf ek ev)]
+    rw [addrNatLookup_eq_descendRem, addrNatLookup_eq_descendRem]
+    rw [addrNatDescendRem_insertAux_ne hne 1 6 (.leaf ek ev)]
   | branch c0 c1 c2 c3 =>
-    rw [addrNatLookup_eq_aux, addrNatLookup_eq_aux]
-    rw [addrNatLookupAux_insertAux_ne hne 1 (splitRadix6Fast k'.w0) 6 0 (.branch c0 c1 c2 c3)]
+    rw [addrNatLookup_eq_descendRem, addrNatLookup_eq_descendRem]
+    rw [addrNatDescendRem_insertAux_ne hne 1 6 (.branch c0 c1 c2 c3)]
   | bucket es =>
-    rw [addrNatLookup_eq_aux, addrNatLookup_eq_aux]
-    rw [addrNatLookupAux_insertAux_ne hne 1 (splitRadix6Fast k'.w0) 6 0 (.bucket es)]
+    rw [addrNatLookup_eq_descendRem, addrNatLookup_eq_descendRem]
+    rw [addrNatDescendRem_insertAux_ne hne 1 6 (.bucket es)]
 
 private theorem addrSetContains_insert_mono {t : AddrNatTrie} (hd : AddrTrieDepthLe 6 t)
     {k k' : DigestWords} (h : addrSetContains t k = true) :
@@ -1122,6 +1330,157 @@ private theorem addrSetContains_insert_mem {t : AddrNatTrie} {k k' : DigestWords
   · exact Or.inl heq
   · rw [addrSetContains_insert_ne t heq] at h
     exact Or.inr h
+
+private theorem parseRoleEvItems_evSet_spec :
+    ∀ (n : Nat) (evSet : AddrNatTrie) (s : ByteList),
+      AddrTrieDepthLe 6 evSet →
+      (parseRoleEvItems evSet n s).ok = true →
+      AddrTrieDepthLe 6 (parseRoleEvItems evSet n s).evSet ∧
+      ∀ addr, addrSetContains (parseRoleEvItems evSet n s).evSet addr =
+        (evItemsContainAddr addr (parseRoleEvItems evSet n s).vals || addrSetContains evSet addr)
+  | 0, evSet, s, hd, _ => by
+    refine ⟨hd, fun addr => ?_⟩
+    simp [parseRoleEvItems, evItemsContainAddr]
+  | n + 1, evSet, s, hd, hok => by
+    unfold parseRoleEvItems at hok ⊢
+    dsimp only at hok ⊢
+    cases hTagOk : (parseU8 s).ok with
+    | false => rw [hTagOk] at hok; cases hok
+    | true =>
+      rw [hTagOk] at hok; dsimp only at hok ⊢
+      rcases hTagV : (parseU8 s).val with _ | _ | _
+      · rw [hTagV] at hok
+        cases hRestOk : (parseRoleEvItems evSet n (parseU8 s).rest).ok with
+        | false => rw [hRestOk] at hok; cases hok
+        | true =>
+          rw [hRestOk] at hok; dsimp only at hok ⊢
+          obtain ⟨hd', heq⟩ := parseRoleEvItems_evSet_spec n evSet (parseU8 s).rest hd hRestOk
+          exact ⟨hd', fun addr => by simpa [evItemsContainAddr] using heq addr⟩
+      · rw [hTagV] at hok; simp only [Nat.zero_add] at hok ⊢
+        cases hAOk : (parseAddrWords (parseU8 s).rest).ok with
+        | false => rw [hAOk] at hok; cases hok
+        | true =>
+          rw [hAOk] at hok; dsimp only at hok ⊢
+          cases hRestOk : (parseRoleEvItems (addrSetInsert evSet (parseAddrWords (parseU8 s).rest).addr) n
+              (parseAddrWords (parseU8 s).rest).rest).ok with
+          | false => rw [hRestOk] at hok; cases hok
+          | true =>
+            rw [hRestOk] at hok; dsimp only at hok ⊢
+            have hd1 : AddrTrieDepthLe 6 (addrSetInsert evSet (parseAddrWords (parseU8 s).rest).addr) :=
+              addrSetInsert_depthLe hd (parseAddrWords (parseU8 s).rest).addr
+            obtain ⟨hd', heq⟩ := parseRoleEvItems_evSet_spec n
+              (addrSetInsert evSet (parseAddrWords (parseU8 s).rest).addr)
+              (parseAddrWords (parseU8 s).rest).rest hd1 hRestOk
+            refine ⟨hd', fun addr => ?_⟩
+            rw [heq addr]
+            dsimp only [evItemsContainAddr]
+            cases hdeq : digestWordsEq addr (parseAddrWords (parseU8 s).rest).addr with
+            | true =>
+              have hEqA : addr = (parseAddrWords (parseU8 s).rest).addr := digestWordsEq_eq_true hdeq
+              rw [hEqA]
+              simp [addrSetContains_insert_self hd]
+            | false =>
+              have hNeA : addr ≠ (parseAddrWords (parseU8 s).rest).addr := fun h => by
+                rw [h, digestWordsEq_refl] at hdeq; cases hdeq
+              simp [addrSetContains_insert_ne evSet hNeA]
+      · rw [hTagV] at hok; cases hok
+
+private theorem parseRoleEvEntries_evSet_spec :
+    ∀ (n : Nat) (evSet : AddrNatTrie) (s : ByteList),
+      AddrTrieDepthLe 6 evSet →
+      (parseRoleEvEntries evSet n s).ok = true →
+      AddrTrieDepthLe 6 (parseRoleEvEntries evSet n s).evSet ∧
+      ∀ addr, addrSetContains (parseRoleEvEntries evSet n s).evSet addr =
+        (evEntriesContainAddr addr (parseRoleEvEntries evSet n s).vals || addrSetContains evSet addr)
+  | 0, evSet, s, hd, _ => by
+    refine ⟨hd, fun addr => ?_⟩
+    simp [parseRoleEvEntries, evEntriesContainAddr]
+  | n + 1, evSet, s, hd, hok => by
+    unfold parseRoleEvEntries at hok ⊢
+    dsimp only at hok ⊢
+    cases hR : ((parseU8 s).ok && Nat.blt (parseU8 s).val 108) with
+    | false => rw [hR] at hok; cases hok
+    | true =>
+      rw [hR] at hok; dsimp only at hok ⊢
+      cases hK : (parseU8 (parseU8 s).rest).ok with
+      | false => rw [hK] at hok; cases hok
+      | true =>
+        rw [hK] at hok; dsimp only at hok ⊢
+        cases hIOk : (parseRoleEvItems evSet (parseU8 (parseU8 s).rest).val
+            (parseU8 (parseU8 s).rest).rest).ok with
+        | false => rw [hIOk] at hok; cases hok
+        | true =>
+          rw [hIOk] at hok; dsimp only at hok ⊢
+          obtain ⟨hd1, heq1⟩ := parseRoleEvItems_evSet_spec _ evSet _ hd hIOk
+          cases hROk : (parseRoleEvEntries
+              (parseRoleEvItems evSet (parseU8 (parseU8 s).rest).val (parseU8 (parseU8 s).rest).rest).evSet
+              n
+              (parseRoleEvItems evSet (parseU8 (parseU8 s).rest).val (parseU8 (parseU8 s).rest).rest).rest).ok with
+          | false => rw [hROk] at hok; cases hok
+          | true =>
+            rw [hROk] at hok; dsimp only at hok ⊢
+            obtain ⟨hd2, heq2⟩ := parseRoleEvEntries_evSet_spec n _ _ hd1 hROk
+            refine ⟨hd2, fun addr => ?_⟩
+            rw [heq2 addr, heq1 addr]
+            dsimp only [evEntriesContainAddr]
+            cases evItemsContainAddr addr
+                (parseRoleEvItems evSet (parseU8 (parseU8 s).rest).val (parseU8 (parseU8 s).rest).rest).vals <;>
+              cases evEntriesContainAddr addr
+                (parseRoleEvEntries
+                  (parseRoleEvItems evSet (parseU8 (parseU8 s).rest).val (parseU8 (parseU8 s).rest).rest).evSet
+                  n
+                  (parseRoleEvItems evSet (parseU8 (parseU8 s).rest).val (parseU8 (parseU8 s).rest).rest).rest).vals <;>
+              cases addrSetContains evSet addr <;> rfl
+
+/-- Exact equivalence between O(1) `isEvProofAddr rt addr` (`rt.evProofSet` `AddrNatTrie` lookup)
+and the O(N) list scan `evEntriesContainAddr addr rt.evidence` for every parsed `WRoleTable`. -/
+theorem parseWRoleTableExact_isEvProofAddr_eq {raw : ByteList} {rt : WRoleTable}
+    (hp : parseWRoleTableExact raw = some rt) (addr : DigestWords) :
+    isEvProofAddr rt addr = evEntriesContainAddr addr rt.evidence := by
+  unfold parseWRoleTableExact at hp
+  cases raw with
+  | nil => exact nomatch hp
+  | cons b0 r0 =>
+    cases r0 with
+    | nil => exact nomatch hp
+    | cons b1 r1 =>
+      cases r1 with
+      | nil => exact nomatch hp
+      | cons ver r2 =>
+        cases r2 with
+        | nil => exact nomatch hp
+        | cons n rest0 =>
+          dsimp only at hp
+          cases hMag : (Nat.beq b0 0xE8 && Nat.beq b1 0x03) with
+          | false => rw [hMag] at hp; exact nomatch hp
+          | true =>
+            rw [hMag] at hp; dsimp only at hp
+            cases hBok : (parseRoleBindings n rest0).ok with
+            | false => rw [hBok] at hp; exact nomatch hp
+            | true =>
+              rw [hBok] at hp; dsimp only at hp
+              cases hRest : (parseRoleBindings n rest0).rest with
+              | nil => rw [hRest] at hp; exact nomatch hp
+              | cons m rest1 =>
+                rw [hRest] at hp; dsimp only at hp
+                cases hEvOk : (parseRoleEvEntries .empty m rest1).ok with
+                | false => rw [hEvOk] at hp; exact nomatch hp
+                | true =>
+                  rw [hEvOk] at hp; dsimp only at hp
+                  cases hEvRest : (parseRoleEvEntries .empty m rest1).rest with
+                  | cons _ _ => rw [hEvRest] at hp; exact nomatch hp
+                  | nil =>
+                    rw [hEvRest] at hp; dsimp only at hp
+                    cases hAsc : (strictAscBindings 0 (parseRoleBindings n rest0).vals &&
+                        strictAscEvEntries 0 (parseRoleEvEntries .empty m rest1).vals) with
+                    | false => rw [hAsc] at hp; exact nomatch hp
+                    | true =>
+                      rw [hAsc] at hp; dsimp only at hp
+                      cases hp
+                      have hspec := (parseRoleEvEntries_evSet_spec m .empty rest1 trivial hEvOk).2 addr
+                      have hempty : addrSetContains .empty addr = false := rfl
+                      unfold isEvProofAddr
+                      simpa [hempty] using hspec
 
 /-! ### 2.2 Parameterized Collector Constant-Authentication Provenance (`A3`) -/
 

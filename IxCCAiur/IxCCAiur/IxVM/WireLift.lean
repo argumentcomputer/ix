@@ -880,6 +880,35 @@ private theorem getU64TrimmedLEAux_8_split {lo hi : Nat} {cLo cHi : ByteList}
   rw [uint64_ofNat_or_u32 hlo hhi]
   exact Reads.pure _
 
+private theorem addU64Split_ok_spec {offHi offLo hi32 lo32 : Nat}
+    (hoffLo : offLo < 4294967296) (hlo32 : lo32 < 4294967296)
+    (hok : (addU64Split offHi offLo hi32 lo32).ok = true) :
+    (addU64Split offHi offLo hi32 lo32).lo < 4294967296 ∧
+    (addU64Split offHi offLo hi32 lo32).hi < 4294967296 ∧
+    (addU64Split offHi offLo hi32 lo32).hi * 4294967296 + (addU64Split offHi offLo hi32 lo32).lo =
+      (offHi * 4294967296 + offLo) + (lo32 + 4294967296 * hi32) := by
+  by_cases h1 : offLo + lo32 < 4294967296
+  · by_cases h2 : offHi + hi32 < 4294967296
+    · unfold addU64Split two32
+      dsimp only
+      rw [ite_eq_left h1, ite_eq_left h2]
+      dsimp only
+      refine ⟨?_, ?_, ?_⟩ <;> omega
+    · unfold addU64Split two32 at hok
+      dsimp only at hok
+      rw [ite_eq_left h1, ite_eq_right h2] at hok
+      cases hok
+  · by_cases h2 : offHi + hi32 + 1 < 4294967296
+    · unfold addU64Split two32
+      dsimp only
+      rw [ite_eq_right h1, ite_eq_left h2]
+      dsimp only
+      refine ⟨?_, ?_, ?_⟩ <;> omega
+    · unfold addU64Split two32 at hok
+      dsimp only at hok
+      rw [ite_eq_right h1, ite_eq_right h2] at hok
+      cases hok
+
 theorem parseTagNWide_reads {f flag c r2 r3 r4 r5Lo : Nat} {s : ByteList} {res : ParseTagN}
     (hf : f = 0 ∨ f = 2 ∨ f = 4)
     (hr2 : Ixon.tagNEnd2 f = r2)
@@ -912,22 +941,19 @@ theorem parseTagNWide_reads {f flag c r2 r3 r4 r5Lo : Nat} {s : ByteList} {res :
     cases hx : (parseU32TrimmedLE 2 s).ok with
     | false => simp only [hx] at h; subst h; cases ht
     | true =>
-      simp only [hx] at h
+      simp only [hx] at h; subst h
       obtain ⟨_, hvlt, hrest, hpr⟩ := parseU32TrimmedLE_reads hok rfl hx
-      unfold addU64Split two32 at h
-      dsimp only at h
-      have hsumHi : 0 + 0 + (r2 + (parseU32TrimmedLE 2 s).val) / 4294967296 < 4294967296 := by omega
-      rw [ite_eq_left hsumHi] at h; subst h
-      have hvalEq : ((0 + 0 + (r2 + (parseU32TrimmedLE 2 s).val) / 4294967296) * 4294967296 +
-          (r2 + (parseU32TrimmedLE 2 s).val) % 4294967296) =
+      obtain ⟨hloLt, hhiLt, hvalEq⟩ := addU64Split_ok_spec (by omega) (by omega) ht
+      have hvalEq' : (addU64Split 0 r2 0 (parseU32TrimmedLE 2 s).val).hi * 4294967296 +
+          (addU64Split 0 r2 0 (parseU32TrimmedLE 2 s).val).lo =
           r2 + (parseU32TrimmedLE 2 s).val := by omega
-      refine ⟨rfl, by dsimp only; omega, hsumHi, hrest, ?_⟩
+      refine ⟨rfl, hloLt, hhiLt, hrest, ?_⟩
       unfold Ixon.getTagNWide
       simp only [↓reduceIte, hr2]
       refine PrefixReadsN.bind_ge (Nat.le_refl 2) hpr ?_
       have htoNat : (UInt64.ofNat (parseU32TrimmedLE 2 s).val).toNat = (parseU32TrimmedLE 2 s).val :=
         uint64_toNat_ofNat_lt (by omega)
-      rw [htoNat, hvalEq]
+      rw [htoNat, hvalEq']
       exact PrefixReadsN.pure _
   | succ c1 =>
     cases c1 with
@@ -936,22 +962,19 @@ theorem parseTagNWide_reads {f flag c r2 r3 r4 r5Lo : Nat} {s : ByteList} {res :
       cases hx : (parseU32TrimmedLE 3 s).ok with
       | false => simp only [hx] at h; subst h; cases ht
       | true =>
-        simp only [hx] at h
+        simp only [hx] at h; subst h
         obtain ⟨_, hvlt, hrest, hpr⟩ := parseU32TrimmedLE_reads hok rfl hx
-        unfold addU64Split two32 at h
-        dsimp only at h
-        have hsumHi : 0 + 0 + (r3 + (parseU32TrimmedLE 3 s).val) / 4294967296 < 4294967296 := by omega
-        rw [ite_eq_left hsumHi] at h; subst h
-        have hvalEq : ((0 + 0 + (r3 + (parseU32TrimmedLE 3 s).val) / 4294967296) * 4294967296 +
-            (r3 + (parseU32TrimmedLE 3 s).val) % 4294967296) =
+        obtain ⟨hloLt, hhiLt, hvalEq⟩ := addU64Split_ok_spec (by omega) (by omega) ht
+        have hvalEq' : (addU64Split 0 r3 0 (parseU32TrimmedLE 3 s).val).hi * 4294967296 +
+            (addU64Split 0 r3 0 (parseU32TrimmedLE 3 s).val).lo =
             r3 + (parseU32TrimmedLE 3 s).val := by omega
-        refine ⟨rfl, by dsimp only; omega, hsumHi, hrest, ?_⟩
+        refine ⟨rfl, hloLt, hhiLt, hrest, ?_⟩
         unfold Ixon.getTagNWide
         simp only [Nat.succ_ne_zero, ↓reduceIte, hr3]
         refine PrefixReadsN.bind_ge (by decide) hpr ?_
         have htoNat : (UInt64.ofNat (parseU32TrimmedLE 3 s).val).toNat = (parseU32TrimmedLE 3 s).val :=
           uint64_toNat_ofNat_lt (by omega)
-        rw [htoNat, hvalEq]
+        rw [htoNat, hvalEq']
         exact PrefixReadsN.pure _
     | succ c2 =>
       cases c2 with
@@ -960,22 +983,19 @@ theorem parseTagNWide_reads {f flag c r2 r3 r4 r5Lo : Nat} {s : ByteList} {res :
         cases hx : (parseU32TrimmedLE 4 s).ok with
         | false => simp only [hx] at h; subst h; cases ht
         | true =>
-          simp only [hx] at h
+          simp only [hx] at h; subst h
           obtain ⟨_, hvlt, hrest, hpr⟩ := parseU32TrimmedLE_reads hok rfl hx
-          unfold addU64Split two32 at h
-          dsimp only at h
-          have hsumHi : 0 + 0 + (r4 + (parseU32TrimmedLE 4 s).val) / 4294967296 < 4294967296 := by omega
-          rw [ite_eq_left hsumHi] at h; subst h
-          have hvalEq : ((0 + 0 + (r4 + (parseU32TrimmedLE 4 s).val) / 4294967296) * 4294967296 +
-              (r4 + (parseU32TrimmedLE 4 s).val) % 4294967296) =
+          obtain ⟨hloLt, hhiLt, hvalEq⟩ := addU64Split_ok_spec (by omega) (by omega) ht
+          have hvalEq' : (addU64Split 0 r4 0 (parseU32TrimmedLE 4 s).val).hi * 4294967296 +
+              (addU64Split 0 r4 0 (parseU32TrimmedLE 4 s).val).lo =
               r4 + (parseU32TrimmedLE 4 s).val := by omega
-          refine ⟨rfl, by dsimp only; omega, hsumHi, hrest, ?_⟩
+          refine ⟨rfl, hloLt, hhiLt, hrest, ?_⟩
           unfold Ixon.getTagNWide
           simp only [show (2 : Nat) ≠ 0 by decide, show (2 : Nat) ≠ 1 by decide, ↓reduceIte, hr4]
           refine PrefixReadsN.bind_ge (by decide) hpr ?_
           have htoNat : (UInt64.ofNat (parseU32TrimmedLE 4 s).val).toNat = (parseU32TrimmedLE 4 s).val :=
             uint64_toNat_ofNat_lt (by omega)
-          rw [htoNat, hvalEq]
+          rw [htoNat, hvalEq']
           exact PrefixReadsN.pure _
       | succ c3 =>
         cases c3 with
@@ -988,52 +1008,46 @@ theorem parseTagNWide_reads {f flag c r2 r3 r4 r5Lo : Nat} {s : ByteList} {res :
             cases hhi : (popWordLE (popWordLE s).rest).ok with
             | false => simp only [hhi] at h; subst h; cases ht
             | true =>
-              simp only [hhi] at h
+              simp only [hhi] at h; subst h
               obtain ⟨wLoLt, hrLo, hsLo, hokLo, hlLo, rLo⟩ := popWordLE_spec hok rfl hlo
               obtain ⟨wHiLt, hrHi, hsHi, hokHi, hlHi, rHi⟩ := popWordLE_spec hrLo rfl hhi
-              unfold addU64Split two32 at h
-              dsimp only at h
-              split at h
-              · rename_i hsumHi
-                subst h
-                have hvalEq : ((1 + (popWordLE (popWordLE s).rest).word +
-                    (r5Lo + (popWordLE s).word) / 4294967296) * 4294967296 +
-                    (r5Lo + (popWordLE s).word) % 4294967296) =
-                    (4294967296 + r5Lo) + ((popWordLE s).word + 4294967296 * (popWordLE (popWordLE s).rest).word) := by
-                  omega
-                have hlt64 : (4294967296 + r5Lo) +
-                    ((popWordLE s).word + 4294967296 * (popWordLE (popWordLE s).rest).word) < 2 ^ 64 := by
-                  omega
-                have hsp8 : s = byteListAppend (byteListAppend (prependWordLE (popWordLE s).word .nil)
-                    (prependWordLE (popWordLE (popWordLE s).rest).word .nil))
-                    (popWordLE (popWordLE s).rest).rest :=
-                  calc s = prependWordLE (popWordLE s).word (popWordLE s).rest := hsLo
-                    _ = byteListAppend (prependWordLE (popWordLE s).word .nil) (popWordLE s).rest :=
-                          prependWordLE_append_eq rfl
-                    _ = byteListAppend (prependWordLE (popWordLE s).word .nil)
-                          (prependWordLE (popWordLE (popWordLE s).rest).word (popWordLE (popWordLE s).rest).rest) :=
-                          congrArg (byteListAppend _) hsHi
-                    _ = byteListAppend (prependWordLE (popWordLE s).word .nil)
-                          (byteListAppend (prependWordLE (popWordLE (popWordLE s).rest).word .nil)
-                            (popWordLE (popWordLE s).rest).rest) :=
-                          congrArg (byteListAppend _) (prependWordLE_append_eq rfl)
-                    _ = _ := (byteListAppend_assoc _ _ _).symm
-                have hr8 : PrefixReadsN (Ixon.getU64TrimmedLEAux 8) 8 s
-                    (popWordLE (popWordLE s).rest).rest
-                    (UInt64.ofNat ((popWordLE s).word + 2 ^ 32 * (popWordLE (popWordLE s).rest).word)) :=
-                  ⟨_, hsp8, byteListOk_append hokLo hokHi, by rw [byteListLen_append, hlLo, hlHi]; exact Nat.le_refl 8,
-                    getU64TrimmedLEAux_8_split wLoLt wHiLt rLo rHi⟩
-                refine ⟨rfl, by dsimp only; omega, hsumHi, hrHi, ?_⟩
-                unfold Ixon.getTagNWide
-                simp only [show (3 : Nat) ≠ 0 by decide, show (3 : Nat) ≠ 1 by decide,
-                  show (3 : Nat) ≠ 2 by decide, ↓reduceIte, hr5]
-                refine PrefixReadsN.bind_ge (by decide) hr8 ?_
-                have htoNat : (UInt64.ofNat ((popWordLE s).word + 2 ^ 32 * (popWordLE (popWordLE s).rest).word)).toNat =
-                    (popWordLE s).word + 4294967296 * (popWordLE (popWordLE s).rest).word :=
-                  uint64_toNat_ofNat_lt (by omega)
-                rw [htoNat, ite_eq_left hlt64, hvalEq]
-                exact PrefixReadsN.pure _
-              · subst h; cases ht
+              obtain ⟨hloLt, hhiLt, hvalEq⟩ := addU64Split_ok_spec (by omega) wLoLt ht
+              have hvalEq' : (addU64Split 1 r5Lo (popWordLE (popWordLE s).rest).word (popWordLE s).word).hi * 4294967296 +
+                  (addU64Split 1 r5Lo (popWordLE (popWordLE s).rest).word (popWordLE s).word).lo =
+                  (4294967296 + r5Lo) + ((popWordLE s).word + 4294967296 * (popWordLE (popWordLE s).rest).word) := by
+                omega
+              have hlt64 : (4294967296 + r5Lo) +
+                  ((popWordLE s).word + 4294967296 * (popWordLE (popWordLE s).rest).word) < 2 ^ 64 := by
+                omega
+              have hsp8 : s = byteListAppend (byteListAppend (prependWordLE (popWordLE s).word .nil)
+                  (prependWordLE (popWordLE (popWordLE s).rest).word .nil))
+                  (popWordLE (popWordLE s).rest).rest :=
+                calc s = prependWordLE (popWordLE s).word (popWordLE s).rest := hsLo
+                  _ = byteListAppend (prependWordLE (popWordLE s).word .nil) (popWordLE s).rest :=
+                        prependWordLE_append_eq rfl
+                  _ = byteListAppend (prependWordLE (popWordLE s).word .nil)
+                        (prependWordLE (popWordLE (popWordLE s).rest).word (popWordLE (popWordLE s).rest).rest) :=
+                        congrArg (byteListAppend _) hsHi
+                  _ = byteListAppend (prependWordLE (popWordLE s).word .nil)
+                        (byteListAppend (prependWordLE (popWordLE (popWordLE s).rest).word .nil)
+                          (popWordLE (popWordLE s).rest).rest) :=
+                        congrArg (byteListAppend _) (prependWordLE_append_eq rfl)
+                  _ = _ := (byteListAppend_assoc _ _ _).symm
+              have hr8 : PrefixReadsN (Ixon.getU64TrimmedLEAux 8) 8 s
+                  (popWordLE (popWordLE s).rest).rest
+                  (UInt64.ofNat ((popWordLE s).word + 2 ^ 32 * (popWordLE (popWordLE s).rest).word)) :=
+                ⟨_, hsp8, byteListOk_append hokLo hokHi, by rw [byteListLen_append, hlLo, hlHi]; exact Nat.le_refl 8,
+                  getU64TrimmedLEAux_8_split wLoLt wHiLt rLo rHi⟩
+              refine ⟨rfl, hloLt, hhiLt, hrHi, ?_⟩
+              unfold Ixon.getTagNWide
+              simp only [show (3 : Nat) ≠ 0 by decide, show (3 : Nat) ≠ 1 by decide,
+                show (3 : Nat) ≠ 2 by decide, ↓reduceIte, hr5]
+              refine PrefixReadsN.bind_ge (by decide) hr8 ?_
+              have htoNat : (UInt64.ofNat ((popWordLE s).word + 2 ^ 32 * (popWordLE (popWordLE s).rest).word)).toNat =
+                  (popWordLE s).word + 4294967296 * (popWordLE (popWordLE s).rest).word :=
+                uint64_toNat_ofNat_lt (by omega)
+              rw [htoNat, ite_eq_left hlt64, hvalEq']
+              exact PrefixReadsN.pure _
         | succ _ =>
           simp only [parseTagNWide] at h; subst h; cases ht
 
@@ -3631,6 +3645,7 @@ theorem parseWBinderNode_reads {s : ByteList} {res : ParseWBinderNode}
             exact PrefixReadsN.pure _
           | 2 =>
             simp only [htr] at h; rw [htr] at hTagAnd
+            unfold parseWBinderNodeIfAllZero at h; dsimp only at h
             generalize hpCntDef : parseTagN0Small pB.rest = pCnt at h
             cases hpCntOk : pCnt.ok with
             | false => simp only [hpCntOk] at h; subst h; cases ht

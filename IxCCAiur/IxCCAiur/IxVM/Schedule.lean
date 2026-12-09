@@ -73,7 +73,6 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.Wire.ioReadTagWords
   IxCCAiur.IxVM.Wire.ioReadAuthChannel
   IxCCAiur.IxVM.IxonWire.quadAt
-  IxCCAiur.IxVM.IxonWire.quadOfCrumb
   IxCCAiur.IxVM.IxonWire.validDefAssertsCode
   IxCCAiur.IxVM.IxonWire.validAllModeCode
   IxCCAiur.IxVM.IxonWire.parseTagN0Small
@@ -223,9 +222,30 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.Wire.digestWordsInList
   IxCCAiur.IxVM.IxonWire.prependTagN0
   IxCCAiur.IxVM.IxonWire.prependTagN4
+  IxCCAiur.IxVM.IxonWire.quadOfCrumb
+  IxCCAiur.IxVM.IxonWire.mkRadixKey
+  IxCCAiur.IxVM.IxonWire.radixKeyQuadAtRem
+  IxCCAiur.IxVM.IxonWire.addrNatPick
+  IxCCAiur.IxVM.IxonWire.addrNatLookupAux
+  IxCCAiur.IxVM.IxonWire.addrNatLookupLeaf
   IxCCAiur.IxVM.IxonWire.addrNatLookup
+  IxCCAiur.IxVM.IxonWire.addrNatSplitLeaf
+  IxCCAiur.IxVM.IxonWire.addrNatInsertLeaf
+  IxCCAiur.IxVM.IxonWire.addrNatInsertAux
   IxCCAiur.IxVM.IxonWire.addrNatInsert
+  IxCCAiur.IxVM.IxonWire.blobTriePick
+  IxCCAiur.IxVM.IxonWire.blobTrieLookupAux
+  IxCCAiur.IxVM.IxonWire.blobTrieLookupLeaf
+  IxCCAiur.IxVM.IxonWire.blobTrieSplitLeaf
+  IxCCAiur.IxVM.IxonWire.blobTrieInsertLeaf
+  IxCCAiur.IxVM.IxonWire.blobTrieInsertAux
+  IxCCAiur.IxVM.ClaimVerify.constTriePick
+  IxCCAiur.IxVM.ClaimVerify.constTrieLookupAux
+  IxCCAiur.IxVM.ClaimVerify.constTrieLookupLeaf
   IxCCAiur.IxVM.ClaimVerify.constTrieLookup
+  IxCCAiur.IxVM.ClaimVerify.constTrieSplitLeaf
+  IxCCAiur.IxVM.ClaimVerify.constTrieInsertLeaf
+  IxCCAiur.IxVM.ClaimVerify.constTrieInsertAux
   IxCCAiur.IxVM.ClaimVerify.constTrieInsert
   IxCCAiur.IxVM.IxonWire.skipWExprFuel
   IxCCAiur.IxVM.IxonWire.skipWExprListFuel
@@ -268,6 +288,7 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.IxonWire.parseWMutConsts
   IxCCAiur.IxVM.IxonWire.parseWBinderBlockList
   IxCCAiur.IxVM.IxonWire.parseWBinderBlockListTypOnly
+  IxCCAiur.IxVM.IxonWire.parseWBinderNodeIfAllZero
   IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
   IxCCAiur.IxVM.IxonWire.checkWRoleTable
   IxCCAiur.IxVM.IxonWire.allRolesBoundB
@@ -959,11 +980,24 @@ attribute [circuit_group "ixvm_wire"]
   IxCCAiur.IxVM.Wire.digestWordsInList
 
 attribute [circuit_group "ixvm_trie"]
+  IxCCAiur.IxVM.IxonWire.quadOfCrumb
+  IxCCAiur.IxVM.IxonWire.mkRadixKey
+  IxCCAiur.IxVM.IxonWire.radixKeyQuadAtRem
+  IxCCAiur.IxVM.IxonWire.addrNatPick
+  IxCCAiur.IxVM.IxonWire.addrNatLookupAux
+  IxCCAiur.IxVM.IxonWire.addrNatLookupLeaf
   IxCCAiur.IxVM.IxonWire.addrNatLookup
+  IxCCAiur.IxVM.IxonWire.addrNatSplitLeaf
+  IxCCAiur.IxVM.IxonWire.addrNatInsertLeaf
+  IxCCAiur.IxVM.IxonWire.addrNatInsertAux
   IxCCAiur.IxVM.IxonWire.addrNatInsert
+  IxCCAiur.IxVM.IxonWire.blobTriePick
   IxCCAiur.IxVM.IxonWire.blobTrieLookup
   IxCCAiur.IxVM.IxonWire.blobTrieLookupAux
+  IxCCAiur.IxVM.IxonWire.blobTrieLookupLeaf
   IxCCAiur.IxVM.IxonWire.blobTrieInsert
+  IxCCAiur.IxVM.IxonWire.blobTrieSplitLeaf
+  IxCCAiur.IxVM.IxonWire.blobTrieInsertLeaf
   IxCCAiur.IxVM.IxonWire.blobTrieInsertAux
   IxCCAiur.IxVM.IxonWire.idxBoolLookup
   IxCCAiur.IxVM.IxonWire.idxBoolInsertFuel
@@ -985,7 +1019,13 @@ attribute [circuit_group "ixvm_trie"]
   IxCCAiur.IxVM.IxonWire.idxBinderLookup
   IxCCAiur.IxVM.IxonWire.idxBinderInsertFuel
   IxCCAiur.IxVM.IxonWire.lookupBinderTree
+  IxCCAiur.IxVM.ClaimVerify.constTriePick
+  IxCCAiur.IxVM.ClaimVerify.constTrieLookupAux
+  IxCCAiur.IxVM.ClaimVerify.constTrieLookupLeaf
   IxCCAiur.IxVM.ClaimVerify.constTrieLookup
+  IxCCAiur.IxVM.ClaimVerify.constTrieSplitLeaf
+  IxCCAiur.IxVM.ClaimVerify.constTrieInsertLeaf
+  IxCCAiur.IxVM.ClaimVerify.constTrieInsertAux
   IxCCAiur.IxVM.ClaimVerify.constTrieInsert
   IxCCAiur.IxVM.ClaimVerify.recsTrieLookup
   IxCCAiur.IxVM.ClaimVerify.recsTrieLookupAux
@@ -1069,6 +1109,7 @@ attribute [circuit_group "ixvm_ixon_dec"]
   IxCCAiur.IxVM.IxonWire.parseWBinderBlockListTypOnly
   IxCCAiur.IxVM.IxonWire.parseWBinderNodeList
   IxCCAiur.IxVM.IxonWire.parseWBinderNode
+  IxCCAiur.IxVM.IxonWire.parseWBinderNodeIfAllZero
 
 attribute [circuit_group "ixvm_ixon_ser"]
   IxCCAiur.IxVM.IxonWire.serWExpr

@@ -935,14 +935,25 @@ def parseAddrBytes (s : ByteList) : ParseAddr :=
 /-- `2^32`, strictly below the `2^56` scalar bound. -/
 def two32 : Nat := 4294967296
 
-/-- Add a small `Nat` offset `off` (split as `offHi * 2^32 + offLo`) to a
-64-bit `(hi32, lo32)` pair, rejecting overflow at `2^64`. -/
-def addU64Split (offHi offLo hi32 lo32 : Nat) : Bool × Nat × Nat :=
+/-- Monomorphic result of `addU64Split`, avoiding polymorphic `Bool × Nat × Nat` (`Prod`)
+so `BigNatLower.bigDataFields` never pollutes `Prod` across the kernel. -/
+structure AddU64Split where
+  ok : Bool
+  hi : Nat
+  lo : Nat
+  deriving BEq, DecidableEq, Repr
+
+/-- Add a small `Nat` offset `off` (split as `offHi * 2^32 + offLo`, with `offLo, lo32 < 2^32`)
+to a 64-bit `(hi32, lo32)` pair, rejecting overflow at `2^64`. Uses a branch on `sumLo < two32`
+rather than `div/mod two32` to avoid wide arithmetic in `BigNatLower`. -/
+def addU64Split (offHi offLo hi32 lo32 : Nat) : AddU64Split :=
   let sumLo := offLo + lo32
-  let carry := sumLo / two32
-  let outLo := sumLo % two32
-  let sumHi := offHi + hi32 + carry
-  if sumHi < two32 then (true, sumHi, outLo) else (false, 0, 0)
+  if sumLo < two32 then
+    let sumHi := offHi + hi32
+    if sumHi < two32 then { ok := true, hi := sumHi, lo := sumLo } else { ok := false, hi := 0, lo := 0 }
+  else
+    let sumHi := offHi + hi32 + 1
+    if sumHi < two32 then { ok := true, hi := sumHi, lo := sumLo - two32 } else { ok := false, hi := 0, lo := 0 }
 
 /-- Read `k` little-endian bytes (`k ∈ {2, 3, 4}`) into one `Nat < 2^32`. -/
 def parseU32TrimmedLE : Nat → ByteList → ParseU8
@@ -962,22 +973,22 @@ def parseTagNWide (flag c r2 r3 r4 r5Lo : Nat) (s : ByteList) : ParseTagN :=
     let x := parseU32TrimmedLE 2 s
     match x.ok with
     | true =>
-      let (ok, hi, lo) := addU64Split 0 r2 0 x.val
-      { ok := ok, flag := flag, lo32 := lo, hi32 := hi, rest := x.rest }
+      let r := addU64Split 0 r2 0 x.val
+      { ok := r.ok, flag := flag, lo32 := r.lo, hi32 := r.hi, rest := x.rest }
     | false => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
   | 1 =>
     let x := parseU32TrimmedLE 3 s
     match x.ok with
     | true =>
-      let (ok, hi, lo) := addU64Split 0 r3 0 x.val
-      { ok := ok, flag := flag, lo32 := lo, hi32 := hi, rest := x.rest }
+      let r := addU64Split 0 r3 0 x.val
+      { ok := r.ok, flag := flag, lo32 := r.lo, hi32 := r.hi, rest := x.rest }
     | false => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
   | 2 =>
     let x := parseU32TrimmedLE 4 s
     match x.ok with
     | true =>
-      let (ok, hi, lo) := addU64Split 0 r4 0 x.val
-      { ok := ok, flag := flag, lo32 := lo, hi32 := hi, rest := x.rest }
+      let r := addU64Split 0 r4 0 x.val
+      { ok := r.ok, flag := flag, lo32 := r.lo, hi32 := r.hi, rest := x.rest }
     | false => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
   | 3 =>
     let pLo := popWordLE s
@@ -987,8 +998,8 @@ def parseTagNWide (flag c r2 r3 r4 r5Lo : Nat) (s : ByteList) : ParseTagN :=
       let pHi := popWordLE pLo.rest
       match pHi.ok with
       | true =>
-        let (ok, hi, lo) := addU64Split 1 r5Lo pHi.word pLo.word
-        { ok := ok, flag := flag, lo32 := lo, hi32 := hi, rest := pHi.rest }
+        let r := addU64Split 1 r5Lo pHi.word pLo.word
+        { ok := r.ok, flag := flag, lo32 := r.lo, hi32 := r.hi, rest := pHi.rest }
       | false => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
   | _ => { ok := false, flag := 0, lo32 := 0, hi32 := 0, rest := s }
 

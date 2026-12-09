@@ -2019,59 +2019,161 @@ private theorem blobBucketLookup_insert_mem (k k' : DigestWords) (v' : ByteList)
         rw [h2] at h
         exact blobBucketLookup_insert_mem k k' v' rest h
 
-private theorem blobTrieLookupAux_insertAux_mem
-    (k k' : DigestWords) (v' : ByteList) (r r' : SplitRadix6) :
-    ∀ (rem depth : Nat) (t : BlobTrie) {bs : ByteList},
-      blobTrieLookupAux k r depth (blobTrieInsertAux k' v' r' rem depth t) = some bs →
-      (k = k' ∧ bs = v') ∨ blobTrieLookupAux k r depth t = some bs
-  | 0, _, .empty, _, h => by
-    unfold blobTrieInsertAux blobTrieLookupAux at h
+private def blobTrieDescendRem (rk : RadixKey) : Nat → BlobTrie → BlobTrie
+  | 0, t => t
+  | rem + 1, t =>
+    match t with
+    | .branch c0 c1 c2 c3 =>
+      match radixKeyQuadAtRem rk rem with
+      | .q0 => blobTrieDescendRem rk rem c0
+      | .q1 => blobTrieDescendRem rk rem c1
+      | .q2 => blobTrieDescendRem rk rem c2
+      | .q3 => blobTrieDescendRem rk rem c3
+    | _ => t
+
+private theorem blobTriePick_eq (c : Nat) (t : BlobTrie) :
+    blobTriePick c t =
+      match t with
+      | .branch c0 c1 c2 c3 =>
+        match quadOfCrumb c with
+        | .q0 => c0 | .q1 => c1 | .q2 => c2 | .q3 => c3
+      | _ => t := by
+  cases t with
+  | empty | leaf _ _ | bucket _ => rfl
+  | branch _ _ _ _ =>
+    match c with
+    | 0 | 1 | 2 | _ + 3 => rfl
+
+private theorem blobTrieDescendRem_nonBranch (rk : RadixKey) :
+    ∀ (rem : Nat) (t : BlobTrie),
+      (match t with | .branch .. => False | _ => True) →
+      blobTrieDescendRem rk rem t = t
+  | 0, _, _ => rfl
+  | _ + 1, .empty, _ | _ + 1, .leaf _ _, _ | _ + 1, .bucket _, _ => rfl
+  | _ + 1, .branch .., h => False.elim h
+
+private theorem blobTriePick_step (rk : RadixKey) (rem c : Nat) (t : BlobTrie)
+    (hc : radixKeyQuadAtRem rk rem = quadOfCrumb c) :
+    blobTrieDescendRem rk (rem + 1) t = blobTrieDescendRem rk rem (blobTriePick c t) := by
+  cases t with
+  | empty | leaf _ _ | bucket _ =>
+    simp only [blobTriePick, blobTrieDescendRem]
+    exact (blobTrieDescendRem_nonBranch rk rem _ trivial).symm
+  | branch c0 c1 c2 c3 =>
+    simp only [blobTrieDescendRem, hc, blobTriePick_eq]
+    cases quadOfCrumb c <;> rfl
+
+private theorem blobTrieLookupAux_eq_descendRem (k : DigestWords) (t : BlobTrie) :
+    blobTrieLookupAux k.w0 t = blobTrieDescendRem (mkRadixKey k) 6 t := by
+  rw [blobTriePick_step _ 5 _ _ rfl,
+      blobTriePick_step _ 4 _ _ rfl,
+      blobTriePick_step _ 3 _ _ rfl,
+      blobTriePick_step _ 2 _ _ rfl]
+  unfold blobTrieLookupAux
+  dsimp only
+  cases ht4 : blobTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c3
+      (blobTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c2
+        (blobTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c1
+          (blobTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c0 t))) with
+  | empty | leaf _ _ | bucket _ =>
+    exact (blobTrieDescendRem_nonBranch _ 2 _ trivial).symm
+  | branch a0 a1 a2 a3 =>
+    rw [blobTriePick_step _ 1 _ _ rfl, blobTriePick_step _ 0 _ _ rfl]
+    rfl
+
+private theorem blobTrieLookup_eq_descendRem (t : BlobTrie) (k : DigestWords) :
+    blobTrieLookup t k = blobTrieLookupLeaf (blobTrieDescendRem (mkRadixKey k) 6 t) k := by
+  cases t with
+  | empty => rfl
+  | leaf _ _ => rfl
+  | bucket _ => rfl
+  | branch _ _ _ _ =>
+    unfold blobTrieLookup
+    rw [blobTrieLookupAux_eq_descendRem]
+
+private theorem blobTrieSplitLeaf_mem
+    (k k' ek : DigestWords) (v' ev : ByteList) :
+    ∀ (rem : Nat) {bs : ByteList},
+      blobTrieLookupLeaf (blobTrieDescendRem (mkRadixKey k) rem
+        (blobTrieSplitLeaf (mkRadixKey k') (mkRadixKey ek) v' ev (.leaf k' v') (.leaf ek ev) rem)) k = some bs →
+      (k = k' ∧ bs = v') ∨ blobTrieLookupLeaf (.leaf ek ev) k = some bs
+  | 0, _, h => by
+    simp only [blobTrieSplitLeaf, mkRadixKey, blobTrieDescendRem, blobTrieLookupLeaf, blobBucketLookup] at h
+    cases h1 : digestWordsEq k' k with
+    | true => rw [h1] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h1).symm, rfl⟩
+    | false =>
+      rw [h1] at h; dsimp only at h
+      cases h2 : digestWordsEq ek k with
+      | false => rw [h2] at h; exact nomatch h
+      | true => rw [h2] at h; cases h; exact Or.inr (by simp only [blobTrieLookupLeaf, h2])
+  | rem + 1, _, h => by
+    unfold blobTrieSplitLeaf at h; dsimp only at h
+    cases hq' : radixKeyQuadAtRem (mkRadixKey k') rem <;>
+      cases heq : radixKeyQuadAtRem (mkRadixKey ek) rem <;>
+      cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
+      simp only [hq', heq, blobTrieDescendRem, hq] at h
+    all_goals
+      first
+      | exact blobTrieSplitLeaf_mem k k' ek v' ev rem h
+      | (rw [blobTrieDescendRem_nonBranch _ rem (.leaf ek ev) trivial] at h; exact Or.inr h)
+      | (rw [blobTrieDescendRem_nonBranch _ rem .empty trivial] at h; exact nomatch h)
+      | (rw [blobTrieDescendRem_nonBranch _ rem (.leaf k' v') trivial] at h;
+         simp only [blobTrieLookupLeaf] at h;
+         cases h1 : digestWordsEq k' k with
+         | false => rw [h1] at h; exact nomatch h
+         | true => rw [h1] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h1).symm, rfl⟩)
+
+private theorem blobTrieDescendRem_insertAux_mem
+    (k k' : DigestWords) (v' : ByteList) :
+    ∀ (rem : Nat) (t : BlobTrie) {bs : ByteList},
+      blobTrieLookupLeaf (blobTrieDescendRem (mkRadixKey k) rem
+        (blobTrieInsertAux (mkRadixKey k') v' rem t)) k = some bs →
+      (k = k' ∧ bs = v') ∨ blobTrieLookupLeaf (blobTrieDescendRem (mkRadixKey k) rem t) k = some bs
+  | 0, .empty, _, h => by
+    simp only [blobTrieInsertAux, blobTrieInsertLeaf, mkRadixKey, blobTrieDescendRem, blobTrieLookupLeaf] at h
     cases heq : digestWordsEq k' k with
     | false => rw [heq] at h; exact nomatch h
     | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
-  | 0, _, .leaf ek ev, _, h => by
-    unfold blobTrieInsertAux at h
-    dsimp only at h
+  | 0, .leaf ek ev, _, h => by
+    simp only [blobTrieInsertAux, blobTrieInsertLeaf, mkRadixKey, blobTrieDescendRem] at h
     cases h1 : digestWordsEq ek k' with
     | true =>
-      rw [h1] at h; dsimp only at h
-      unfold blobTrieLookupAux at h
+      rw [h1] at h; simp only [blobTrieLookupLeaf] at h
       cases h2 : digestWordsEq ek k with
       | false => rw [h2] at h; exact nomatch h
       | true =>
         rw [h2] at h; cases h
         exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
     | false =>
-      rw [h1] at h; dsimp only at h
-      unfold blobTrieLookupAux blobBucketLookup at h
+      rw [h1] at h; simp only [blobTrieLookupLeaf, blobBucketLookup] at h
       cases h2 : digestWordsEq k' k with
       | true => rw [h2] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h2).symm, rfl⟩
       | false =>
         rw [h2] at h; dsimp only at h
-        unfold blobBucketLookup at h
         cases h3 : digestWordsEq ek k with
         | false => rw [h3] at h; exact nomatch h
         | true =>
           rw [h3] at h; cases h
-          exact Or.inr (by unfold blobTrieLookupAux; rw [h3])
-  | 0, _, .bucket es, _, h => by
-    unfold blobTrieInsertAux at h
-    dsimp only at h
-    unfold blobTrieLookupAux at h ⊢
+          exact Or.inr (by simp only [blobTrieDescendRem, blobTrieLookupLeaf, h3])
+  | 0, .bucket es, _, h => by
+    simp only [blobTrieInsertAux, blobTrieInsertLeaf, mkRadixKey, blobTrieDescendRem, blobTrieLookupLeaf] at h
+    simp only [blobTrieDescendRem, blobTrieLookupLeaf]
     exact blobBucketLookup_insert_mem k k' v' es h
-  | 0, _, .branch _ _ _ _, _, h => Or.inr h
-  | rem + 1, _, .empty, _, h => by
-    unfold blobTrieInsertAux blobTrieLookupAux at h
+  | 0, .branch _ _ _ _, _, h => Or.inr h
+  | rem + 1, .empty, _, h => by
+    simp only [blobTrieInsertAux, blobTrieInsertLeaf, mkRadixKey] at h
+    rw [blobTrieDescendRem_nonBranch _ (rem + 1) (.leaf k' v') trivial] at h
+    simp only [blobTrieLookupLeaf] at h
     cases heq : digestWordsEq k' k with
     | false => rw [heq] at h; exact nomatch h
     | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
-  | rem + 1, depth, .leaf ek ev, _, h => by
-    unfold blobTrieInsertAux at h
-    dsimp only at h
+  | rem + 1, .leaf ek ev, _, h => by
+    simp only [blobTrieInsertAux, blobTrieInsertLeaf, mkRadixKey] at h
     cases h1 : digestWordsEq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
-      unfold blobTrieLookupAux at h
+      rw [blobTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek v') trivial] at h
+      simp only [blobTrieLookupLeaf] at h
       cases h2 : digestWordsEq ek k with
       | false => rw [h2] at h; exact nomatch h
       | true =>
@@ -2079,61 +2181,43 @@ private theorem blobTrieLookupAux_insertAux_mem
         exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
     | false =>
       rw [h1] at h; dsimp only at h
-      cases hq' : quadAt r' depth <;> rw [hq'] at h <;> dsimp only at h <;>
-        unfold blobTrieLookupAux at h <;> dsimp only at h <;>
-        cases hq : quadAt r depth <;> rw [hq] at h <;> dsimp only at h
-      all_goals
-        first
-        | (rcases blobTrieLookupAux_insertAux_mem k k' v' r r' rem (Nat.succ depth) _ h with hHit | hOld
-           · exact Or.inl hHit
-           · cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> rw [heqQ] at hOld <;>
-               dsimp only [blobTrieLookupAux] at hOld ⊢ <;>
-               (first | exact Or.inr hOld | cases hOld))
-        | (cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> rw [heqQ] at h <;>
-             dsimp only [blobTrieLookupAux] at h ⊢ <;>
-             (first | exact Or.inr h | cases h))
-  | rem + 1, _, .bucket es, _, h => by
-    unfold blobTrieInsertAux at h
-    dsimp only at h
-    unfold blobTrieLookupAux at h ⊢
+      rw [blobTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek ev) trivial]
+      exact blobTrieSplitLeaf_mem k k' ek v' ev (rem + 1) h
+  | rem + 1, .bucket es, _, h => by
+    simp only [blobTrieInsertAux, blobTrieInsertLeaf, mkRadixKey] at h
+    rw [blobTrieDescendRem_nonBranch _ (rem + 1) _ trivial] at h
+    rw [blobTrieDescendRem_nonBranch _ (rem + 1) _ trivial]
+    simp only [blobTrieLookupLeaf] at h ⊢
     exact blobBucketLookup_insert_mem k k' v' es h
-  | rem + 1, depth, .branch c0 c1 c2 c3, _, h => by
-    unfold blobTrieInsertAux at h
-    dsimp only at h
-    cases hq' : quadAt r' depth <;> rw [hq'] at h <;> dsimp only at h <;>
-      unfold blobTrieLookupAux at h ⊢ <;> dsimp only at h ⊢ <;>
-      cases hq : quadAt r depth <;> rw [hq] at h <;> dsimp only at h ⊢
+  | rem + 1, .branch c0 c1 c2 c3, _, h => by
+    unfold blobTrieInsertAux at h; dsimp only at h
+    cases hq' : radixKeyQuadAtRem (mkRadixKey k') rem <;>
+      cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
+      simp only [hq', blobTrieDescendRem, hq] at h ⊢
     all_goals
       first
-      | exact blobTrieLookupAux_insertAux_mem k k' v' r r' rem (Nat.succ depth) _ h
+      | exact blobTrieDescendRem_insertAux_mem k k' v' rem _ h
       | exact Or.inr h
-
-private theorem blobTrieLookup_eq_aux (t : BlobTrie) (k : DigestWords) :
-    blobTrieLookup t k = blobTrieLookupAux k (splitRadix6Fast k.w0) 0 t := by
-  cases t <;> rfl
 
 theorem blobTrieLookup_insert_mem (t : BlobTrie) (k k' : DigestWords) (v' : ByteList) {bs : ByteList}
     (h : blobTrieLookup (blobTrieInsert t k' v') k = some bs) :
     (k = k' ∧ bs = v') ∨ blobTrieLookup t k = some bs := by
   cases t with
   | empty =>
-    unfold blobTrieInsert blobTrieLookup at h
+    unfold blobTrieInsert blobTrieLookup blobTrieLookupLeaf at h
     dsimp only at h
     cases heq : digestWordsEq k' k with
     | false => rw [heq] at h; exact nomatch h
     | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
   | leaf ek ev =>
-    rw [blobTrieLookup_eq_aux] at h ⊢
-    exact blobTrieLookupAux_insertAux_mem k k' v' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0) 6 0
-      (.leaf ek ev) h
+    rw [blobTrieLookup_eq_descendRem] at h ⊢
+    exact blobTrieDescendRem_insertAux_mem k k' v' 6 (.leaf ek ev) h
   | branch c0 c1 c2 c3 =>
-    rw [blobTrieLookup_eq_aux] at h ⊢
-    exact blobTrieLookupAux_insertAux_mem k k' v' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0) 6 0
-      (.branch c0 c1 c2 c3) h
+    rw [blobTrieLookup_eq_descendRem] at h ⊢
+    exact blobTrieDescendRem_insertAux_mem k k' v' 6 (.branch c0 c1 c2 c3) h
   | bucket es =>
-    rw [blobTrieLookup_eq_aux] at h ⊢
-    exact blobTrieLookupAux_insertAux_mem k k' v' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0) 6 0
-      (.bucket es) h
+    rw [blobTrieLookup_eq_descendRem] at h ⊢
+    exact blobTrieDescendRem_insertAux_mem k k' v' 6 (.bucket es) h
 
 private theorem blobTrieOfList_lookup_mem :
     ∀ (xs : List (DigestWords × ByteList)) (acc : BlobTrie) {k : DigestWords} {bs : ByteList},
