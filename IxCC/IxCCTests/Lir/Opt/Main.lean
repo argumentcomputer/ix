@@ -3,6 +3,7 @@ import IxCCTests.Lir.Opt.TagUnswitch
 import IxCCTests.Lir.Opt.GuardPeel
 import IxCCTests.Lir.Opt.LinTests
 import IxCCTests.Lir.Opt.KeptDefTests
+import IxCCTests.Lir.Opt.TraceCodecTests
 
 /-! Standalone test & benchmark runner for `Lir.Opt`. -/
 
@@ -29,6 +30,9 @@ def main (args : List String) : IO UInt32 := do
   IO.println "=== Lir.Opt register-definition facts (kept registers) ==="
   IxCCTests.Lir.Opt.KeptDefTests.run
   IO.println "  [ok] aes-shaped if-converted loop and unrolled byte copy accepted; false or mismatched definitions rejected"
+
+  IO.println "=== Lir.Opt trace codec ==="
+  IxCCTests.Lir.Opt.TraceCodecTests.run
 
   IO.println "=== Lir.Opt Negative-Control Mutant Suite ==="
   let nMut ← negativeControls
