@@ -33,6 +33,18 @@ open IxCC.Rt.LowerRaw (RawTables lirWidth aluWidth isRawVar hasRawVar divModRawW
 structure NatSlow where
   entry : Lam.Prim → Option FunId := fun _ => none
 
+/-- The deopt context of a fast copy (design §10.2.4, "raw representation with deopt edges"): a
+failing edge at program point `sel` (`Live.selOf`) becomes a cold stub that passes the registers
+live there (`live`), retagged where the generic copy `gen` keeps them tagged (`genWidth`), with the
+selector to `gen`. -/
+structure Deopt where
+  gen : FunId
+  live : Src.NatMap (List VReg)
+  /-- The selector of each block's first point. -/
+  base : Src.NatMap Nat
+  genWidth : VReg → Option Src.Width
+  sel : Nat := 0
+
 /-- `LowerRaw`'s tables with the slow-path entries and the tagged registers statically known to
 hold an immediate (`immVarsOf`). -/
 structure CellTables extends RawTables where
@@ -41,6 +53,30 @@ structure CellTables extends RawTables where
   /-- The `.packed .w64` array allocator (capacity in; one reference, size `0`) leaf cells for
   naturals from `2^63` on come from, or `none`: such a natural fails with `natOverflow`. -/
   leafAlloc : Option FunId := none
+  /-- The generic copy of a two-copy callee and the arguments it takes after its selector: a
+  generic copy calls generic copies (selector `0`, arguments padded). -/
+  genCall : FunId → Option (FunId × Nat) := fun _ => none
+  /-- Present while lowering a fast copy: its failing edges deopt. -/
+  deopt : Option Deopt := none
+
+/-- The tables at the first point of block `b`. -/
+def CellTables.atBlock (R : CellTables) (b : Nat) : CellTables :=
+  { R with deopt := R.deopt.map fun D => { D with sel := D.base.getD b 0 } }
+
+/-- The tables `n` points further. -/
+def CellTables.skip (R : CellTables) (n : Nat) : CellTables :=
+  { R with deopt := R.deopt.map fun D => { D with sel := D.sel + n } }
+
+/-- The tables at the next point. -/
+def CellTables.next (R : CellTables) : CellTables :=
+  { R with deopt := R.deopt.map fun D => { D with sel := D.sel + 1 } }
+
+/-- The callee and arguments of a call from these tables' copy: a two-copy callee's generic copy
+with selector `0` and padding when `genCall` names one. -/
+def CellTables.callTo (R : CellTables) (g : FunId) (as : List Lir.Arg) : FunId × List Lir.Arg :=
+  match R.genCall g with
+  | some (g', w) => (g', .imm 0 :: as ++ List.replicate (w - as.length) (.imm 1))
+  | none => (g, as)
 
 /-! ## Operands statically known to be immediates -/
 
@@ -153,6 +189,72 @@ def checked64Cells (alloc? : Option FunId) (x : VReg) (r : Lir.Arg) : M Unit :=
     close (.jump ⟨.loc join, [t]⟩)
     openAt join [x]
 
+/-! ## Deopt stubs -/
+
+/-- `close`, marking the block cold. -/
+def closeCold (t : PTerm) : M Unit := modify fun st =>
+  { st with done := st.done.insert st.cur { params := st.params, body := st.acc.reverse, term := t
+                                            cold := true }
+            params := [], acc := [] }
+
+/-- The raw `r` of width `w` as a tagged natural, in cold blocks (`checked64Cells` from width 64). -/
+def retagCold (f : FunId) (alloc? : Option FunId) (w : Src.Width) (r : VReg) : M Lir.Arg :=
+  if w != .w64 then temp (retag (.v r))
+  else match alloc? with
+    | none => throw (.internal f "a deopt stub retags a 64-bit register with no leaf allocator")
+    | some alloc => do
+      let c ← freshReg
+      let t ← freshReg
+      let x ← freshReg
+      let small ← newLabel
+      let big ← newLabel
+      let join ← newLabel
+      closeCold (.br .ugt (.v r) (.imm 0x7fffffffffffffff) (loc big) (loc small))
+      put big { body := leafStmts alloc c [.v r], term := .jump ⟨.loc join, [.v c]⟩, cold := true }
+      put small { body := [.assign t (retag (.v r))], term := .jump ⟨.loc join, [.v t]⟩
+                  cold := true }
+      openAt join [x]
+      pure (.v x)
+
+/-- Register `v` of the fast copy in the generic copy's representation. -/
+def toGeneric (f : FunId) (R : CellTables) (D : Deopt) (v : VReg) : M Lir.Arg :=
+  match R.varWidth f v, D.genWidth v with
+  | some w, none => retagCold f R.leafAlloc w v
+  | a, b =>
+    if a == b then pure (.v v)
+    else throw (.internal f s!"register {v} has different raw widths in the two copies")
+
+/-- A cold stub entering the generic copy at point `sel` with its live registers (`ovr`: a
+register bound to a tagged value instead), leaving the open block as it was. -/
+def stub (f : FunId) (R : CellTables) (D : Deopt) (sel : Nat) (ovr : Option (VReg × VReg)) :
+    M Nat := do
+  let saved ← get
+  let l ← newLabel
+  openAt l
+  let args ← (D.live.getD sel []).mapM fun v =>
+    match ovr with
+    | some (x, t) => if v == x then pure (Lir.Arg.v t) else toGeneric f R D v
+    | none => toGeneric f R D v
+  closeCold (.tail D.gen (.imm (UInt64.ofNat sel) :: args))
+  modify fun st => { st with cur := saved.cur, params := saved.params, acc := saved.acc }
+  pure l
+
+/-- The target of a failing edge before the current instruction's effect: `fail natOverflow`,
+or in a fast copy a stub re-entering the generic copy at the same point. -/
+def failHere (f : FunId) (R : CellTables) : M Nat :=
+  match R.deopt with
+  | none => coldBlock (.fail .natOverflow)
+  | some D => stub f R D D.sel none
+
+/-- The target of a failing edge after the current instruction bound `x` to the tagged `t`
+(an untag into a raw `x`): in a fast copy whose generic copy keeps `x` tagged, a stub entering
+at the next point with `x` bound to `t`; else `fail natOverflow`. -/
+def failAfter (f : FunId) (R : CellTables) (x t : VReg) : M Nat :=
+  match R.deopt with
+  | some D => if (D.genWidth x).isNone then stub f R D (D.sel + 1) (some (x, t))
+              else coldBlock (.fail .natOverflow)
+  | none => coldBlock (.fail .natOverflow)
+
 /-- `LowerRaw.deliverRaw` with `checked64Cells`. -/
 def deliverCells (alloc? : Option FunId) (x : VReg) (want : Option Src.Width) (srcW : Src.Width)
     (r : Lir.Arg) : M Unit :=
@@ -190,12 +292,12 @@ def tagTest (ts : List Lir.Arg) (slow : Nat) : M Unit := do
 /-- `fast slow? r` computes `op`'s result into `r` on immediates (`slow?`: where its overflow
 edge may go); the operands `ts` are tag-tested first. With no entry the result lands in `x`
 directly and both edges fail; with one, both edges call it and the results join in `x`. -/
-def guarded (S : NatSlow) (op : Lam.Prim) (as ts : List Lir.Arg) (x : VReg)
+def guarded (S : NatSlow) (bad : M Nat) (op : Lam.Prim) (as ts : List Lir.Arg) (x : VReg)
     (fast : Option Nat → VReg → M Unit) : M Unit :=
   match S.entry op with
   | none => do
     if !ts.isEmpty then
-      let bad ← coldBlock (.fail .natOverflow)
+      let bad ← bad
       tagTest ts bad
     fast none x
   | some _ => do
@@ -209,10 +311,10 @@ def guarded (S : NatSlow) (op : Lam.Prim) (as ts : List Lir.Arg) (x : VReg)
 
 /-- A tagged primitive with cells (`known`: the operands known to be immediates). `natAdd`'s
 carry goes to the slow edge when there is an entry; every other fast path is `Lower.primitive`'s. -/
-def primCells (f : FunId) (T : Tables) (S : NatSlow) (x : VReg) (op : Lam.Prim)
+def primCells (f : FunId) (T : Tables) (S : NatSlow) (bad : M Nat) (x : VReg) (op : Lam.Prim)
     (as : List Lir.Arg) (known : List Bool) : M Unit :=
   if !isNatPrim op then Lower.primitive f T x op as
-  else guarded S op as (untested op as known) x fun slow? r =>
+  else guarded S bad op as (untested op as known) x fun slow? r =>
     match op, as, slow? with
     | .natAdd, [a, b], some slow => do
       let (a', b') ← match a, b with
@@ -227,7 +329,7 @@ def primCells (f : FunId) (T : Tables) (S : NatSlow) (x : VReg) (op : Lam.Prim)
 /-- `Lower.proj` with the `natSucc` peel of a possibly-cell tagged `y` guarded as `natPred`. -/
 def projCells (f : FunId) (R : CellTables) (x y : VReg) (c : Key.CtorKey) (i : Nat) : M Unit :=
   if R.base.known.natSucc == some c && !R.immVar f y then
-    guarded R.slow .natPred [.v y] [.v y] x fun _ r => proj f R.base r y c i
+    guarded R.slow (failHere f R) .natPred [.v y] [.v y] x fun _ r => proj f R.base r y c i
   else proj f R.base x y c i
 
 /-! ## The raw-aware lowering -/
@@ -237,7 +339,7 @@ def projCells (f : FunId) (R : CellTables) (x y : VReg) (c : Key.CtorKey) (i : N
 it below `2^w`). Below width 64 it is an immediate: untag it. At width 64 it may be a cell: an
 immediate is untagged; a cell of one limb gives the limb; a longer cell (a natural from `2^64`
 on, which the layout excludes) fails with `natOverflow`. -/
-def untagW (w : Src.Width) (t : VReg) : M Lir.Arg :=
+def untagW (w : Src.Width) (t : VReg) (fail : M Nat) : M Lir.Arg :=
   if w != .w64 then bin .shr (.v t) (.imm 1)
   else do
     let r ← freshReg
@@ -248,7 +350,7 @@ def untagW (w : Src.Width) (t : VReg) : M Lir.Arg :=
     let cell ← newLabel
     let one ← newLabel
     let join ← newLabel
-    let bad ← coldBlock (.fail .natOverflow)
+    let bad ← fail
     close (.br .tz (.v t) (.imm 1) (loc cell) (loc imm))
     put imm { body := [.assign u (.bin .shr .w64 (.v t) (.imm 1))]
               term := .jump ⟨.loc join, [.v u]⟩ }
@@ -267,7 +369,7 @@ def toRaw (f : FunId) (R : CellTables) : Fir.Arg → M (Option Lir.Arg)
   | .var y =>
     if (R.varWidth f y).isSome then pure (some (.v y))
     else if R.immVar f y then do pure (some (← bin .shr (.v y) (.imm 1)))
-    else do pure (some (← untagW .w64 y))
+    else do pure (some (← untagW .w64 y (failHere f R)))
   | .lit (.nat n) => pure (if n < 2 ^ 64 then some (.imm (UInt64.ofNat n)) else none)
   | .lit (.str _) => throw (.string f)
   | .erased => pure none
@@ -307,7 +409,10 @@ def withCoercedArgs (f : FunId) (R : CellTables) (ws : List (Option Src.Width))
     (as : List Fir.Arg) (k : List Lir.Arg → M Unit) : M Bool := do
   match ← coerceArgs f R ws as with
   | some las => k las; pure true
-  | none => close (.fail .natOverflow); pure false
+  | none =>
+    match R.deopt with
+    | none => close (.fail .natOverflow); pure false
+    | some _ => close (.jump (loc (← failHere f R))); pure false
 
 /-- Direct edge lowering when no argument needs runtime coercion (zero extra blocks). -/
 def edgeDirect (f : FunId) (R : CellTables) (src : Nat) (e : Cfg.Edge) : M PEdge := do
@@ -316,7 +421,7 @@ def edgeDirect (f : FunId) (R : CellTables) (src : Nat) (e : Cfg.Edge) : M PEdge
   let rawFlags := ws.map Option.isSome
   match ← operandsAt f rawFlags e.args with
   | some as => pure ⟨.blk e.target, as⟩
-  | none => pure (loc (← coldBlock (.fail .natOverflow)))
+  | none => pure (loc (← failHere f R))
 
 /-- Whether a tagged edge position receives a literal with no immediate word (`2^63` on), which
 the trampoline places in a leaf cell. -/
@@ -344,6 +449,23 @@ def edgeRaw (f : FunId) (R : CellTables) (src : Nat) (e : Cfg.Edge) : M PEdge :=
     modify fun st => { st with cur := savedCur.cur, params := savedCur.params, acc := savedCur.acc }
     pure (loc tramp)
 
+/-- `natRaw64` whose overflow-checked `natAdd`/`natMul` carry goes to `failHere` (a deopt stub in
+a fast copy). -/
+def natRaw64Cells (f : FunId) (R : CellTables) (x : VReg) (op : Lam.Prim) (as : List Lir.Arg) :
+    M Unit :=
+  match R.checkedVar f x, op, as with
+  | true, .natAdd, [a, b] => do
+    let bad ← failHere f R
+    let cont ← newLabel
+    close (.brOvf .addC x a b (loc cont) (loc bad))
+    openAt cont
+  | true, .natMul, [a, b] => do
+    let bad ← failHere f R
+    let cont ← newLabel
+    close (.brOvf .mulOvf x a b (loc cont) (loc bad))
+    openAt cont
+  | c, op, as => natRaw64 f x c op as
+
 /-- One instruction under `LowerRaw`. -/
 def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
   | .bind x (.fir (.arg a)) =>
@@ -368,30 +490,31 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
           | _ => pure ()
       else
         withCoercedArgs f R [none, none] [a, b] fun las =>
-          primCells f R.base R.slow x op las [R.known f a, R.known f b]
+          primCells f R.base R.slow (failHere f R) x op las [R.known f a, R.known f b]
     | _, _ =>
       if (R.varWidth f x).isSome && isNatRaw64 op as then
         withCoercedArgs f R (List.replicate as.length (some .w64)) as
-          (natRaw64 f x (R.checkedVar f x) op)
+          (natRaw64Cells f R x op)
       else
         withCoercedArgs f R (List.replicate as.length none) as fun las => do
           match R.varWidth f x with
           | some w => do
             let t ← freshReg
-            primCells f R.base R.slow t op las (as.map (R.known f))
-            assign x (.arg (← untagW w t))
-          | none => primCells f R.base R.slow x op las (as.map (R.known f))
+            primCells f R.base R.slow (failHere f R) t op las (as.map (R.known f))
+            assign x (.arg (← untagW w t (failAfter f R x t)))
+          | none => primCells f R.base R.slow (failHere f R) x op las (as.map (R.known f))
   | .bind x (.fir (.call g as)) =>
     withCoercedArgs f R (R.paramWidths g 0) as fun las => do
+      let (g', las') := R.callTo g las
       match R.varWidth f x, R.retWidth g with
-      | some _, some _ | none, none => emit (.call [x] g las)
+      | some _, some _ | none, none => emit (.call [x] g' las')
       | some w, none => do
         let t ← freshReg
-        emit (.call [t] g las)
-        assign x (.arg (← untagW w t))
+        emit (.call [t] g' las')
+        assign x (.arg (← untagW w t (failAfter f R x t)))
       | none, some w => do
         let t ← freshReg
-        emit (.call [t] g las)
+        emit (.call [t] g' las')
         deliverCells R.leafAlloc x none w (.v t)
   | .bind _ (.fir (.ctor ..)) => throw (.form f "a Fir constructor in Cfg")
   | .bind _ (.fir (.proj ..)) => throw (.form f "a Fir projection in Cfg")
@@ -411,13 +534,13 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
     | some w => do
       let t ← freshReg
       projCells f R t y c i
-      assign x (.arg (← untagW w t))
+      assign x (.arg (← untagW w t (failAfter f R x t)))
     | none => projCells f R x y c i
     pure true
 
 def instrsRaw (f : FunId) (R : CellTables) : List Cfg.Instr → M Bool
   | [] => pure true
-  | i :: is => do if ← instrRaw f R i then instrsRaw f R is else pure false
+  | i :: is => do if ← instrRaw f R i then instrsRaw f R.next is else pure false
 
 def chainRaw (f : FunId) (R : CellTables) (src : Nat) (x : Lir.Arg) :
     List (Lir.Arg × Cfg.Edge) → Cfg.Edge → M Unit
@@ -488,16 +611,17 @@ def termRaw (f : FunId) (R : CellTables) (src : Nat) : Cfg.Term → M Unit
       | _ => pure ()
   | .tcall g as => do
     let _ ← withCoercedArgs f R (R.paramWidths g 0) as fun las => do
+      let (g', las') := R.callTo g las
       match R.retWidth f, R.retWidth g with
-      | some _, some _ | none, none => close (.tail g las)
+      | some _, some _ | none, none => close (.tail g' las')
       | some w, none => do
         let t ← freshReg
-        emit (.call [t] g las)
-        let u ← untagW w t
+        emit (.call [t] g' las')
+        let u ← untagW w t (coldBlock (.fail .natOverflow))
         close (.ret u)
       | none, some w => do
         let t ← freshReg
-        emit (.call [t] g las)
+        emit (.call [t] g' las')
         let r ← freshReg
         deliverCells R.leafAlloc r none w (.v t)
         close (.ret (.v r))
@@ -526,7 +650,7 @@ def fusedEndRaw (f : FunId) (R : CellTables) (src : Nat) (b : Cfg.Block) (c : Li
       if !raw then
         let ts := untested (compareOp c) [la, la'] [R.known f a, R.known f a']
         if !ts.isEmpty then
-          let bad ← coldBlock (.fail .natOverflow)
+          let bad ← failHere f R
           tagTest ts bad
       match b.term with
       | .switch _ alts d => fusedSwitchRaw f R src c la la' alts d
@@ -535,12 +659,13 @@ def fusedEndRaw (f : FunId) (R : CellTables) (src : Nat) (b : Cfg.Block) (c : Li
 
 def blockCodeRaw (f : FunId) (R : CellTables) (uses : Src.NatMap Nat) (src : Nat)
     (b : Cfg.Block) : M Unit :=
+  let R := R.atBlock src
   match fusable R.base uses b with
   | some (init, c, a, a') =>
     if fusedTested f R c a a' && (R.slow.entry (compareOp c)).isSome then do
-      if ← instrsRaw f R b.body then termRaw f R src b.term
-    else do if ← instrsRaw f R init then fusedEndRaw f R src b c a a'
-  | none => do if ← instrsRaw f R b.body then termRaw f R src b.term
+      if ← instrsRaw f R b.body then termRaw f (R.skip b.body.length) src b.term
+    else do if ← instrsRaw f R init then fusedEndRaw f (R.skip init.length) src b c a a'
+  | none => do if ← instrsRaw f R b.body then termRaw f (R.skip b.body.length) src b.term
 
 def blockRaw (f : FunId) (R : CellTables) (uses : Src.NatMap Nat) (src : Nat) (entry : Bool)
     (b : Cfg.Block) : M Unit := do

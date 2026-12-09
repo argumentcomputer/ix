@@ -173,4 +173,73 @@ def genericFunction (R : CellTables) (f : FunId) (fd : Cfg.Fun) (sels : List Nat
     { name := s!"f{f}g", params := sel :: args, results := 1, blocks := (pruneWith seen raw).toArray
       conv := .internal })
 
+/-! ## Two copies -/
+
+/-- The functions `fd` calls or tail-calls. -/
+def callees (fd : Cfg.Fun) : List FunId :=
+  fd.blocks.flatMap fun b =>
+    (b.body.filterMap fun
+      | .bind _ (.fir (.call g _)) => some g
+      | _ => none) ++
+    (match b.term with
+     | .tcall g _ => [g]
+     | _ => [])
+
+/-- Whether `f` gets two copies: one of its registers has a raw width under the fast tables `RF`
+that the generic tables `RG` do not give it, or a callee's parameters differ between them. -/
+def twoCopy (RF RG : CellTables) (f : FunId) (fd : Cfg.Fun) : Bool :=
+  (fd.blocks.flatMap Cfg.Check.blockDefs).any (fun v => RF.varWidth f v != RG.varWidth f v) ||
+    (callees fd).any fun g => RF.paramWidths g 0 != RG.paramWidths g 0
+
+/-- The points a fast copy's stubs enter its generic copy `gen` at. -/
+def stubSels (gen : FunId) (F : Lir.Func) : List Nat :=
+  (F.blocks.toList.filterMap fun b =>
+    match b.term with
+    | .tail g (.imm s :: _) => if g == gen then some s.toNat else none
+    | _ => none).eraseDups
+
+/-- Pad every stub's tail call to `gen` to `width` arguments after the selector. -/
+def padStubs (gen width : Nat) (F : Lir.Func) : Lir.Func :=
+  { F with
+    blocks := F.blocks.map fun b =>
+      match b.term with
+      | .tail g (s :: as) =>
+        if g == gen then { b with term := .tail g (s :: as ++ List.replicate (width - as.length) (.imm 1)) }
+        else b
+      | _ => b }
+
+/-- The two-copy lowering of the functions `fs` of `P`: a fast copy of every function, under `RF`
+(at its own index), and for each two-copy function (`twoCopy`) a generic copy under `RG` (at
+`genBase + j`, in order). A fast copy's failing edges enter its generic copy (`Deopt`); fast copies
+call fast copies, generic copies call generic copies (`genCall`). -/
+def functionsTwo (RF RG : CellTables) (P : Cfg.Program) (roots : List (FunId × String))
+    (fs : List Nat) (genBase : Nat) : Except Error (List Lir.Func × List Lir.Func) := do
+  let funs ← fs.mapM fun f => do
+    let some fd := P.fun? f | throw (.missingFun f)
+    pure (f, fd)
+  let two := funs.filter fun (f, fd) => twoCopy RF RG f fd
+  let genOf : Src.NatMap FunId := Src.NatMap.ofList (two.zipIdx.map fun ((f, _), j) => (f, genBase + j))
+  let fast ← funs.mapM fun (f, fd) => do
+    let conv := match roots.lookup f with
+      | some s => .sysvExport s
+      | none => .internal
+    match genOf.get? f with
+    | none => pure (f, (← function RF f fd conv), 0)
+    | some gen =>
+      let some L := Live.blockLive fd | throw (.internal f "liveness did not converge")
+      let live := Live.pointLive fd L
+      let base := Src.NatMap.ofList ((List.range fd.blocks.length).map fun b => (b, Live.selBase fd b))
+      let R := { RF with deopt := some { gen, live, base, genWidth := RG.varWidth f } }
+      let F ← function R f fd conv
+      let arity := ((fd.blocks.head?.map (·.params.length)).getD 0)
+      let width := (stubSels gen F).foldl (fun m s => max m (live.getD s []).length) arity
+      pure (f, padStubs gen width F, width)
+  let widthOf : Src.NatMap Nat := Src.NatMap.ofList (fast.map fun (f, _, w) => (f, w))
+  let RG' := { RG with genCall := fun g => (genOf.get? g).map fun g' => (g', widthOf.getD g 0) }
+  let gens ← two.mapM fun (f, fd) => do
+    let gen := genOf.getD f 0
+    let some (_, F, width) := fast.find? (·.1 == f) | throw (.missingFun f)
+    genericFunction RG' f fd (stubSels gen F) width
+  pure (fast.map (·.2.1), gens)
+
 end IxCC.Rt.NatCells.Generic
