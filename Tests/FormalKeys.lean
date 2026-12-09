@@ -47,6 +47,19 @@ where
 
 open Ix.Cli Ix.Cli.FormalAiur in
 def main (args : List String) : IO UInt32 := do
+  if let ["--tiling2", bundleDir, outDir] := args then
+    let gpus := (← Ix.Cli.FormalAiur.resources).gpus
+    let (hasDevice, device) ← if gpus > 0 then
+        let first := ((← IO.getEnv "MULTI_STARK_CUDA_DEVICE").bind String.toNat?).getD 0
+        pure (true, first.toUInt32)
+      else
+        pure (false, (0 : UInt32))
+    let cacheDir ← match ← IO.getEnv "IX_PROVER_KEY_CACHE" with
+      | some d => pure d
+      | none => pure ""
+    let lines ← StarkShrinker.exportTiling2PinsRaw bundleDir outDir hasDevice device cacheDir
+    IO.print lines
+    return 0
   let opts ← IO.ofExcept (parseKeysArgs args)
   let registry ← Ix.FormalProver.Registry.new
   let targets : Array Ix.FormalProver.Target := #[.ixvm, .verifier, .aggregation]

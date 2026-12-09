@@ -38,8 +38,14 @@ structure Options where
   devKeys : Bool := false
   /-- Optional directory for disk-backed LDE spilling during `--stark` / `--stark-zk`
   proving (`--spill-dir`, or `IX_SHRINK_SPILL_DIR`; production `lb=4` proving
-  spills automatically to `~/.ix/cache/stark-spill` unless disabled). -/
+  spills automatically to NVMe or `~/.ix/cache/stark-spill` unless disabled). -/
   spillDir : Option String := none
+  /-- Explicit opt-out from the default multi-hop `lean-tiling2-v1` (~400 KiB)
+  shrinker to the 1-hop wide `compiled-trace-v1` (~5 MiB) shrinker (`--1hop`). -/
+  oneHop : Bool := false
+  /-- Optional directory containing a `lean-tiling2-v1` multi-hop bundle
+  (`bundle.json`, default `IX_TILING2_BUNDLE_DIR` or `.lake/aiur/tiling2-4hop`). -/
+  tiling2Bundle : Option String := none
 
 /-- Resolve `--curve`, `--bn254`, and `--bls12-381` flags cleanly, rejecting
 conflicting or unknown curve selections. -/
@@ -113,10 +119,14 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
       throw <| IO.userError "--dev-kzg-srs, --fresh and --out are not used with --stark / --stark-zk"
     -- The Johnson figures are classical query-phase estimates, not theorems about the shipped
     -- verifier; 32-byte BLAKE3 gives about 85-bit post-quantum collision resistance.
-    let paramsDesc := if opts.compact then
-        "CheckEnv: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK (IXSTARK6 v3, lb=4, q=55, qpow=30, mla=3, lfp=8, compact-v1, 137.53b classical Johnson query-phase estimate); Catalog roots use the same configuration"
+    let loweringDesc := if opts.oneHop then
+        "1-hop compiled-trace-v1 (~5 MiB)"
       else
-        "CheckEnv: Lean-compiled Aiur COMPACT_400KB_BALANCED (IXSTARK6 v3, lb=4, q=58, qpow=28, mla=3, lfp=8, compact-v1, 141.39b classical Johnson query-phase estimate; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST); Catalog roots use the same configuration"
+        "multi-hop lean-tiling2-v1 (~400 KiB)"
+    let paramsDesc := if opts.compact then
+        s!"CheckEnv: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK ({loweringDesc}, IXSTARK6 v3, lb=4, q=55, qpow=30, mla=3, lfp=8, compact-v1, 137.53b classical Johnson query-phase estimate); Catalog roots use the same configuration"
+      else
+        s!"CheckEnv: Lean-compiled Aiur COMPACT_400KB_BALANCED ({loweringDesc}, IXSTARK6 v3, lb=4, q=58, qpow=28, mla=3, lfp=8, compact-v1, 141.39b classical Johnson query-phase estimate; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST); Catalog roots use the same configuration"
     if zk then
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-zk, Protocol v6-zk, zero-knowledge by design; CertiFRI proves Lean-model ROM HVZK while no hiding property is proved for the shipped Rust prover, transparent, {paramsDesc})"
     else
@@ -125,6 +135,10 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
     throw <| IO.userError "--compact requires --stark or --stark-zk"
   if opts.spillDir.isSome then
     throw <| IO.userError "--spill-dir requires --stark or --stark-zk"
+  if opts.oneHop then
+    throw <| IO.userError "--1hop requires --stark or --stark-zk"
+  if opts.tiling2Bundle.isSome then
+    throw <| IO.userError "--tiling2-bundle requires --stark or --stark-zk"
   let some aiur := opts.aiur | throw (IO.userError Compression.stagesRequired)
   if opts.curve != "bn254" then
     throw <| IO.userError "--aiur-gl / --aiur-chain produce BN254 KZG proofs; BLS12-381 needs --aiur-stages"
@@ -181,24 +195,67 @@ def readStageEnvelope (summary out curve : String) : IO (Lean.Json × ByteArray)
     throw (IO.userError s!"{envelopePath} does not carry the {curve} L3 proof tag")
   return (l3, l3ProofBytes)
 
+private def resolveTiling2BundleDir (explicit? : Option String) : IO System.FilePath := do
+  if let some dir := explicit? then
+    if !dir.isEmpty then return System.FilePath.mk dir
+  if let some dir ← IO.getEnv "IX_TILING2_BUNDLE_DIR" then
+    if !dir.isEmpty then return System.FilePath.mk dir
+  let root ← FormalAiur.repoRoot
+  return root / ".lake" / "aiur" / "tiling2-4hop"
+
+private def resolveProverKeyCacheDir : IO String := do
+  if let some dir ← IO.getEnv "IX_PROVER_KEY_CACHE" then
+    if !dir.isEmpty then return dir
+  let nvme : System.FilePath := "/opt/dlami/nvme"
+  if ← nvme.isDir then
+    return (nvme / "ix-prover-key-cache").toString
+  return ((← StoreIO.toIO Store.getHomeDir) / ".ix" / "cache" / "tiling2-pk").toString
+
 /-- Shrink the aggregate root `addr` (`CheckEnv` or `Catalog`) into an
-`IXSTARK6\0` v3 envelope with the Lean-compiled Aiur shrinker. The shrink runs in its
-pinned configuration over the pinned recursive verifier artifact and checks
-its key against `tools/formal-aiur.keys`; with `devKeys` it instead takes
-packages and lowering from the environment (`StarkShrinker.resolveAiurArtifacts`,
-`StarkShrinker.resolveWideExport`; two hops when a `CompressWrap` package is
-configured) and marks the proof as a development proof. -/
+`IXSTARK6\0` v3 envelope with the Lean-compiled Aiur shrinker. By default
+(`oneHop = false`), runs the compact multi-hop `lean-tiling2-v1` (~400 KiB)
+chain; with `oneHop = true` (`--1hop`), runs the 1-hop wide `compiled-trace-v1`
+(~5 MiB) configuration. Keys are checked against `tools/formal-aiur.keys` unless
+`devKeys = true`. -/
 private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     (setup : String) (vk statement : ByteArray) (isZk compact devKeys : Bool)
-    (spillDir : Option String) :
+    (spillDir : Option String) (oneHop : Bool) (tiling2Bundle : Option String) :
     IO ByteArray := do
-  let (hasDevice, device) := match (p.flag? "gpu-device").map (·.as! Nat) with
-    | some d => (true, d.toUInt32)
-    | none => (false, (0 : UInt32))
+  let (hasDevice, device) ← match (p.flag? "gpu-device").map (·.as! Nat) with
+    | some d => pure (true, d.toUInt32)
+    | none => do
+      let gpus := (← FormalAiur.resources).gpus
+      if gpus > 0 then
+        let first := ((← IO.getEnv "MULTI_STARK_CUDA_DEVICE").bind String.toNat?).getD 0
+        pure (true, first.toUInt32)
+      else
+        pure (false, (0 : UInt32))
   let spillStr := spillDir.getD ""
+  let rawAggr ← FormalAggregate.rawProof .aggr wrapper.proof
+  if !oneHop then
+    match wrapper.claim with
+    | .checkEnv .. | .catalog _ => pure ()
+    | _ => throw <| IO.userError "native STARK shrinking requires a CheckEnv or Catalog claim"
+    let bundleDir ← resolveTiling2BundleDir tiling2Bundle
+    let manifestPath := bundleDir / "bundle.json"
+    unless ← manifestPath.pathExists do
+      throw <| IO.userError s!"lean-tiling2-v1 bundle manifest not found at {manifestPath}; \
+        pass --tiling2-bundle <DIR> (or set IX_TILING2_BUNDLE_DIR) to a built multi-hop bundle, \
+        or pass --1hop to use the 1-hop ~5 MiB wide shrinker"
+    let cacheDir ← resolveProverKeyCacheDir
+    if devKeys then
+      IO.eprintln StarkShrinker.devKeysWarning
+    else
+      StarkShrinker.noteIgnoredDevVariables
+    Compression.releaseGpuMemory
+    let keysLabel := if devKeys then "unpinned development keys" else "pinned keys"
+    IO.eprintln s!"Shrinking aggregate root {addr} with {setup} [lean-tiling2-v1, {keysLabel}]."
+    return ← StarkShrinker.shrinkAiurTiling2Raw
+      bundleDir.toString vk statement rawAggr
+      isZk compact hasDevice device
+      spillStr cacheDir StarkShrinker.pinText devKeys
   let verifierPath ← FormalAiur.verifierArtifactPath p
   let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
-  let rawAggr ← FormalAggregate.rawProof .aggr wrapper.proof
   match wrapper.claim with
   | .checkEnv .. =>
     let (outerPath, outerDigest, hop1Path, hop1Layout, wideBin, wideCache) ← if devKeys then
@@ -248,7 +305,8 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   let statement := ctx.statementBytes wrapper.claim
   let proof ← match opts.stark, opts.aiur with
     | some zk, _ =>
-      shrink p addr wrapper setup ctx.aggr.key statement zk opts.compact opts.devKeys opts.spillDir
+      shrink p addr wrapper setup ctx.aggr.key statement zk opts.compact opts.devKeys
+        opts.spillDir opts.oneHop opts.tiling2Bundle
     | none, none => throw (IO.userError Compression.stagesRequired)
     | none, some aiur => do
       Compression.checkClaim (Ix.Claim.ser wrapper.claim) statement
@@ -310,7 +368,9 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
       out := (p.flag? "out").map (·.as! String)
       aiur
       devKeys := p.hasFlag "dev-keys"
-      spillDir := (p.flag? "spill-dir").map (·.as! String) }
+      spillDir := (p.flag? "spill-dir").map (·.as! String)
+      oneHop := p.hasFlag "1hop"
+      tiling2Bundle := (p.flag? "tiling2-bundle").map (·.as! String) }
     let input := p.positionalArg! "proof" |>.as! String
     -- Without Aiur artifacts the options are checked before the input is read;
     -- the Aiur preflight, which loads the pinned artifacts and keys, runs only
@@ -392,6 +452,8 @@ def compressCmd : Cli.Cmd := `[Cli|
     "stark-128"; "Alias of --stark (an older name: about 124 bits are proved, not 128)."
     "stark-128-zk"; "Alias of --stark-zk (an older name: up to 123.7 / 123 bits classical ROM soundness are proved, not 128)."
     "compact"; "With --stark or --stark-zk: use ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8) instead of COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST lb=4, q=62, qpow=24)."
+    "1hop"; "With --stark or --stark-zk: use the 1-hop wide compiled-trace-v1 shrinker (~5 MiB) instead of the default multi-hop lean-tiling2-v1 shrinker (~400 KiB)."
+    "tiling2-bundle" : String; "With --stark or --stark-zk: directory containing the lean-tiling2-v1 multi-hop bundle (`bundle.json`; overrides IX_TILING2_BUNDLE_DIR and .lake/aiur/tiling2-4hop)."
     "dev-keys"; "With --stark / --stark-zk on a CheckEnv root: do not check the outer shrinker key against tools/formal-aiur.keys, honour IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT (wide 1 or 2 hops) and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE or the checkout's MultiStark wide_export, and mark the proof as a development proof accepted only by `ix verify --dev-keys` (`theorem: none`). Also allows an explicit custom compiled IxVM-C override (bare --dev-keys never bypasses the committed ixvm-c pin; unsupported for inner --ixvm-a)."
     "aiur-shrinker"; "Deprecated and ignored: --stark / --stark-zk always use the Aiur shrinker."
     "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: runs kernel diagnostic table admission over them (cache off by default; opt in via IX_TABLE_ADMISSION_CACHE=1; does not waive --allow-custom-binding)."

@@ -415,6 +415,16 @@ whenever either pin file changes. -/
 lean_lib FormalAiurKeys where
   needs := #[formalAiurKeys, ixvmCPin]
 
+/-- The committed outer-VK and metadata digest manifest for pinned multi-hop
+`lean-tiling2-v1` verification (`Scripts/CheckFormalKeys.lean --update-tiling2`). -/
+input_file formalTiling2Keys where
+  path := "tools/ep1-tiling2/manifest.json"
+  text := true
+
+/-- The `lean-tiling2-v1` outer manifest, embedded in `FormalTiling2Keys`. -/
+lean_lib FormalTiling2Keys where
+  needs := #[formalTiling2Keys]
+
 /-- The main library, with Lake's default root: the module `Ix` (`Ix.lean`) and
 its imports, not every module under `Ix/`. A module that `Ix.lean` does not
 import, such as `Ix.Cert.Audit`, is built only when named, as the

@@ -27,6 +27,19 @@ pub struct OuterFriParams {
 }
 
 impl OuterFriParams {
+  /// Standard Protocol `v6` binary-FRI parameters (`lb=2, q=128, qpow=20`,
+  /// `cap=0, max_log_arity=1, log_final_poly_len=0`), matching
+  /// `aiur::stark::Parameters::DEFAULT` for transparent intermediate hops.
+  pub const BINARY_DEFAULT: Self = Self {
+    log_blowup: 2,
+    num_queries: 128,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 20,
+    cap_height: 0,
+    max_log_arity: 1,
+    log_final_poly_len: 0,
+  };
+
   /// Legacy binary-FRI profile outside the proved production presets (`lb=4, q=66, qpow=20`, `cap=0,
   /// max_log_arity=1, log_final_poly_len=8`): 149.03b finite-`m` Johnson,
   /// 80.19b provable unique-decoding, 284b conjectured.

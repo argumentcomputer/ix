@@ -1067,21 +1067,53 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
   let expectedClaim := (Address.blake3 stmtBytes).hash
   let (raw, tiling2Meta?, outerVkBytes?) ← match lowering with
     | .leanTiling2V1 => do
-      let some outerVkInput := (p.flag? "outer-vk").map (·.as! String)
-        | throw (IO.userError s!"shrunk STARK proof {label} uses lean-tiling2-v1 lowering ({hops}-hop); \
-            pass --outer-vk <VK> and --outer-meta <META.json> to verify")
-      let some outerMetaInput := (p.flag? "outer-meta").map (·.as! String)
-        | throw (IO.userError s!"shrunk STARK proof {label} uses lean-tiling2-v1 lowering ({hops}-hop); \
+      let outerVkInput? := (p.flag? "outer-vk").map (·.as! String)
+      let outerMetaInput? := (p.flag? "outer-meta").map (·.as! String)
+      let (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest) ←
+        match outerVkInput?, outerMetaInput? with
+        | some outerVkInput, some outerMetaInput => do
+          let (outerVkBytes, storeVkAddr?) ← readOuterInputBytes outerVkInput
+          let (metaBytes, storeMetaAddr?) ← readOuterInputBytes outerMetaInput
+          let expectedOuterVkDigest ← IO.ofExcept <|
+            checkOuterInputPin s!"shrunk STARK proof {label}" "outer-vk" "outer-vk-digest"
+              outerVkBytes storeVkAddr? ((p.flag? "outer-vk-digest").map (·.as! String)) devKeys
+          let expectedOuterMetaDigest ← IO.ofExcept <|
+            checkOuterInputPin s!"shrunk STARK proof {label}" "outer-meta" "outer-meta-digest"
+              metaBytes storeMetaAddr? ((p.flag? "outer-meta-digest").map (·.as! String))
+              (devKeys && expectedOuterVkDigest.isEmpty)
+          pure (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest)
+        | some _, none =>
+          throw (IO.userError s!"shrunk STARK proof {label} uses lean-tiling2-v1 lowering ({hops}-hop); \
             pass --outer-meta <META.json> alongside --outer-vk <VK>")
-      let (outerVkBytes, storeVkAddr?) ← readOuterInputBytes outerVkInput
-      let (metaBytes, storeMetaAddr?) ← readOuterInputBytes outerMetaInput
-      let expectedOuterVkDigest ← IO.ofExcept <|
-        checkOuterInputPin s!"shrunk STARK proof {label}" "outer-vk" "outer-vk-digest"
-          outerVkBytes storeVkAddr? ((p.flag? "outer-vk-digest").map (·.as! String)) devKeys
-      let expectedOuterMetaDigest ← IO.ofExcept <|
-        checkOuterInputPin s!"shrunk STARK proof {label}" "outer-meta" "outer-meta-digest"
-          metaBytes storeMetaAddr? ((p.flag? "outer-meta-digest").map (·.as! String))
-          (devKeys && expectedOuterVkDigest.isEmpty)
+        | none, some _ =>
+          throw (IO.userError s!"shrunk STARK proof {label} uses lean-tiling2-v1 lowering ({hops}-hop); \
+            pass --outer-vk <VK> alongside --outer-meta <META.json>")
+        | none, none => do
+          if p.hasFlag "outer-vk-digest" || p.hasFlag "outer-meta-digest" then
+            throw (IO.userError "--outer-vk-digest / --outer-meta-digest require --outer-vk and --outer-meta")
+          if devKeys then
+            throw (IO.userError s!"shrunk STARK proof {label} uses lean-tiling2-v1 lowering ({hops}-hop) \
+              with --dev-keys; pass --outer-vk <VK> and --outer-meta <META.json> explicitly")
+          let some isZk := StarkShrinker.aiurEnvelopeIsZk proofBytes
+            | throw (IO.userError s!"shrunk STARK proof {label}: unknown or truncated IXSTARK6 v3 mode tag")
+          let some profile := StarkShrinker.aiurEnvelopeProfile proofBytes
+            | throw (IO.userError s!"shrunk STARK proof {label}: unadmitted or truncated IXSTARK6 v3 outer FRI profile")
+          let bundled ← IO.ofExcept (StarkShrinker.bundledTiling2Pin hops isZk profile)
+          let outerDir ← match ← IO.getEnv "IX_TILING2_OUTER_DIR" with
+            | some d =>
+              if !d.isEmpty then pure (System.FilePath.mk d)
+              else pure ((← repoRoot) / "tools" / "ep1-tiling2")
+            | none => pure ((← repoRoot) / "tools" / "ep1-tiling2")
+          let outerVkBytes ← IO.FS.readBinFile (outerDir / bundled.vkFile)
+          let metaBytes ← IO.FS.readBinFile (outerDir / bundled.metaFile)
+          -- Verify both disk files against the Lean compiled-in digests before FFI.
+          let expectedOuterVkDigest ← IO.ofExcept <|
+            checkOuterInputPin s!"shrunk STARK proof {label}" "outer-vk" "outer-vk-digest"
+              outerVkBytes none (some (toString bundled.vkDigest)) false
+          let expectedOuterMetaDigest ← IO.ofExcept <|
+            checkOuterInputPin s!"shrunk STARK proof {label}" "outer-meta" "outer-meta-digest"
+              metaBytes none (some (toString bundled.metaDigest)) false
+          pure (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest)
       let some metaJson := String.fromUTF8? metaBytes
         | throw (IO.userError s!"shrunk STARK proof {label}: --outer-meta is not valid UTF-8")
       let tiling2Meta ← IO.ofExcept (StarkShrinker.parseTiling2PinnedMeta metaJson)
