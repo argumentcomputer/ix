@@ -1419,7 +1419,8 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
         | .borrowed _ => Γ₂.setBorrow x := by
       rw [hsigEq] at hEq'
       have hshF : (lamSig op args.length nc).shareRead = false := by cases nc <;> rfl
-      simp only [hrelF, hshF, DeepCtx.cutDunIf_false, Bool.false_eq_true, ↓reduceIte] at hEq'
+      simp only [hrelF, hshF, DeepCtx.cutDunIf_false, Bool.false_eq_true, ↓reduceIte,
+        Ctx.freshDun_of_never (lamSig_freshDun op args.length nc), Ctx.markDun_false] at hEq'
       exact hEq'
     have hresCase : (lamSig op args.length nc).result = .imm ∨
         (lamSig op args.length nc).result = .fresh true := by

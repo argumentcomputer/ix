@@ -731,7 +731,8 @@ theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x :
           let isD := match op with
             | .arr aop => arrResultIsDun Γ aop args allCD
             | _ => false
-          if isD then Γ₃.addDunOwn x else Γ₃.addUniqOwn x
+          { (if isD then Γ₃.addDunOwn x else Γ₃.addUniqOwn x) with
+            ctx := (Γ₃.ctx.addUniqOwn x).markDun x (Γ.ctx.freshDun sig args) }
         | .fresh false => Γ₃.addOwn x 1
         | .borrowed _ => Γ₃.setBorrow x := by
   unfold primStepDeep at h
@@ -768,7 +769,8 @@ theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x :
               let isD := match op with
                 | .arr aop => arrResultIsDun Γ aop args allCD
                 | _ => false
-              if isD then Γ₃.addDunOwn x else Γ₃.addUniqOwn x
+              { (if isD then Γ₃.addDunOwn x else Γ₃.addUniqOwn x) with
+                ctx := (Γ₃.ctx.addUniqOwn x).markDun x (Γ.ctx.freshDun sig args) }
             | .fresh false =>
               (match op with
                 | .arr aop =>
@@ -815,8 +817,8 @@ theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x :
           | true =>
             cases op with
             | arr aop =>
-              cases hd : Γ.arrResultIsDun aop args allCD <;> simp [hd, addDunOwn, addUniqOwn, h3ctx]
-            | _ => simp [addUniqOwn, h3ctx]
+              simp [h3ctx]
+            | _ => simp [h3ctx]
         | borrowed _ => simp [setBorrow, h3ctx]
 
 theorem bindStepDeep_ctx {Γ Γ' : DeepCtx} {x : Var} {r : Fir.Rhs}

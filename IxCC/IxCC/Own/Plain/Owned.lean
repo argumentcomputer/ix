@@ -575,11 +575,32 @@ def markImm : Ctx → List ArgUse → List Arg → Ctx
   | Γ, _ :: us, _ :: as => markImm Γ us as
   | Γ, _, _ => Γ
 
+/-- Every argument at a `.consume` position is deeply unique (`Ctx.argDun`). Read before the
+arguments are taken: a non-immediate `dun` variable holds one token, so consuming it twice fails
+the second take. -/
+def Ctx.consumedDun (Γ : Ctx) : List ArgUse → List Arg → Bool
+  | .consume :: us, a :: as => Γ.argDun a && Γ.consumedDun us as
+  | _ :: us, _ :: as => Γ.consumedDun us as
+  | _, _ => true
+
+/-- Whether a primitive's `.fresh true` result is deeply unique, as `sig.freshDun` says, read on
+the context before the arguments are taken. -/
+def Ctx.freshDun (Γ : Ctx) (sig : PrimSig) (args : List Arg) : Bool :=
+  match sig.freshDun with
+  | .never => false
+  | .always => true
+  | .consumed => Γ.consumedDun sig.args args
+  | .immFill =>
+    match args with
+    | [_, .var y] => Γ.isImm y && Γ.isDun y
+    | [_, _] => true
+    | _ => false
+
 /-- **`x := prim args` under signature `sig`**: every argument available; the consumed ones
 taken; the read ones still held; a release if the primitive may free; only the immediate deeply
 unique variables kept if the result may share a read argument's cells (`shareRead`); then the
-result bound as the signature says. With `PrimSig.scalar` this is `bindCtx`'s primitive case
-(`primStep_conservative`). -/
+result bound as the signature says, a fresh unique result deeply unique when `Ctx.freshDun` says
+so. With `PrimSig.scalar` this is `bindCtx`'s primitive case (`primStep_conservative`). -/
 def primStep (Γ : Ctx) (sig : PrimSig) (x : Var) (args : List Arg) : Except String Ctx := do
   Γ.needArgs args
   let Γ₁ ← takeConsumed Γ sig.args args
@@ -588,7 +609,7 @@ def primStep (Γ : Ctx) (sig : PrimSig) (x : Var) (args : List Arg) : Except Str
   let Γ₃ := (if sig.release then Γ₂.release else Γ₂).cutDunIf sig.shareRead
   match sig.result with
   | .imm => pure (Γ₃.setImmUniq x)
-  | .fresh true => pure (Γ₃.addUniqOwn x)
+  | .fresh true => pure ((Γ₃.addUniqOwn x).markDun x (Γ.freshDun sig args))
   | .fresh false => pure (Γ₃.addOwn x 1)
   | .borrowed _ => pure (Γ₃.setBorrow x)
 
@@ -1393,7 +1414,8 @@ def primStepDeep (Γ : DeepCtx) (op : Lam.Prim) (sig : PrimSig) (x : Var) (args 
     let isD := match op with
       | .arr aop => arrResultIsDun Γ aop args allConsumeDun
       | _ => false
-    pure (if isD then Γ₃.addDunOwn x else Γ₃.addUniqOwn x)
+    pure { (if isD then Γ₃.addDunOwn x else Γ₃.addUniqOwn x) with
+      ctx := (Γ₃.ctx.addUniqOwn x).markDun x (Γ.ctx.freshDun sig args) }
   | .fresh false => pure (Γ₃.addOwn x 1)
   | .borrowed _ => pure (Γ₃.setBorrow x)
 

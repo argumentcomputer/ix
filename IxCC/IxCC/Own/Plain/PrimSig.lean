@@ -49,15 +49,28 @@ inductive ResUse where
   | borrowed (ofArg : Nat)
   deriving DecidableEq, Repr, Inhabited
 
+/-- When a primitive's fresh, statically unique result is also deeply unique (`Ctx.freshDun`):
+`always` (an array of no elements), `consumed` (every consumed argument is deeply unique: the
+result holds those values, or reuses a consumed array's cell), `immFill` (the second of two
+arguments is a deeply unique immediate, and every element is that immediate). -/
+inductive FreshDun where
+  | never
+  | always
+  | consumed
+  | immFill
+  deriving DecidableEq, Repr, Inhabited
+
 /-- **A primitive's ownership signature.** `release`: the primitive may free a cell (it drops an
 overwritten element, or the last reference of a consumed array), which ends every epoch borrow.
 `shareRead`: the result may share cells reachable from a read argument (it retains the elements
-of a read array or list), so a cell of a deeply unique value may gain a reference. -/
+of a read array or list), so a cell of a deeply unique value may gain a reference. `freshDun`:
+when a `.fresh true` result is also deeply unique. -/
 structure PrimSig where
   args : List ArgUse
   result : ResUse
   release : Bool
   shareRead : Bool := false
+  freshDun : FreshDun := .never
   deriving Repr, Inhabited
 
 /-- The signature of every primitive today: literals in, an immediate out. -/
@@ -123,13 +136,17 @@ wrong when the count is `0`. The meaning these signatures are checked against is
 `Own.Plain.evalArr` (`Semantics.lean`): `set`, `push` and `pop` of an array with one reference
 update it in place, every other array result is a copy whose elements are retained. -/
 def arrSig : Src.ArrOp → PrimSig
-  | .empty => { args := [.read], result := .fresh true, release := false }
-  | .replicate => { args := [.read, .consume], result := .fresh true, release := true }
+  | .empty => { args := [.read], result := .fresh true, release := false, freshDun := .always }
+  | .replicate =>
+    { args := [.read, .consume], result := .fresh true, release := true, freshDun := .immFill }
   | .size => { args := [.read], result := .imm, release := false }
   | .get => { args := [.read, .read], result := .borrowed 0, release := false }
-  | .set => { args := [.consume, .read, .consume], result := .fresh true, release := true }
-  | .push => { args := [.consume, .consume], result := .fresh true, release := true }
-  | .pop => { args := [.consume], result := .fresh true, release := true }
+  | .set =>
+    { args := [.consume, .read, .consume], result := .fresh true, release := true,
+      freshDun := .consumed }
+  | .push =>
+    { args := [.consume, .consume], result := .fresh true, release := true, freshDun := .consumed }
+  | .pop => { args := [.consume], result := .fresh true, release := true, freshDun := .consumed }
   | .append =>
     { args := [.consume, .read], result := .fresh true, release := true, shareRead := true }
   | .extract =>

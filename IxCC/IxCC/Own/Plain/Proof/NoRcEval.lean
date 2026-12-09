@@ -2405,7 +2405,7 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                           | lit _ | erased => exact ihu _ _
                         | consume | read => exact ihu _ _
                   have hpEq : Γ'.ctx.pbrw = Γ.ctx.pbrw := by
-                    rw [hEq]
+                    rw [hEq, Ctx.pbrw_markDun]
                     have hbr : ∀ (c0 : Ctx) res, (bindResult c0 x res).pbrw = c0.pbrw := by
                       intro c0 res; cases res with | imm => rfl | fresh b => cases b <;> rfl | borrowed _ => rfl
                     rw [hbr]

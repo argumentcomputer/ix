@@ -386,9 +386,13 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
   have hbal : Balance H external (owned₂ ++ slotVals) :=
     (SameRefs.append hs (SameRefs.refl slotVals)).balance st.counts
   have himm : ImmVal v := sound.result.1
+  have hnd : ∀ r, sig.result = r → r ≠ .fresh true → Γ.resultDun sig args = false :=
+    fun r h hr => Ctx.resultDun_of_ne (h ▸ hr)
   -- the result
   cases hres : sig.result with
-  | imm => exact ⟨owned₂, pre₃.bindImmUniq hx hd sound.result.weakenStrict hbal, hs⟩
+  | imm =>
+    rw [hnd _ hres (by decide), Ctx.markDun_false]
+    exact ⟨owned₂, pre₃.bindImmUniq hx hd sound.result.weakenStrict hbal, hs⟩
   | fresh unique =>
     have hcons : SameRefs owned₂ (v :: owned₂) := (SameRefs.imm_cons himm owned₂).symm
     have hbal' : Balance H external ((v :: owned₂) ++ slotVals) :=
@@ -396,10 +400,16 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
     have hpv : ∀ l, pre₃.localPriv l → v ≠ .loc l := fun l _ => himm l
     cases unique with
     | true =>
-      exact ⟨v :: owned₂, pre₃.bindUniqOwned hx hd hbal' sound.result.weakenStrict.toUniqVal hpv,
+      exact ⟨v :: owned₂,
+        (pre₃.bindUniqOwned hx hd hbal' sound.result.weakenStrict.toUniqVal hpv).markDun
+          (fun _ => ⟨by simp [Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
+            DunVal.of_immUniq sound.result.weakenStrict⟩),
         hs.trans hcons⟩
-    | false => exact ⟨v :: owned₂, pre₃.bindOwned hx hd hbal' hpv, hs.trans hcons⟩
+    | false =>
+      rw [hnd _ hres (by decide), Ctx.markDun_false]
+      exact ⟨v :: owned₂, pre₃.bindOwned hx hd hbal' hpv, hs.trans hcons⟩
   | borrowed ofArg =>
+    rw [hnd _ hres (fun h => by cases h), Ctx.markDun_false]
     have hbrw : BorrowVal H v := by
       cases v with
       | loc l => exact absurd rfl (himm l)
