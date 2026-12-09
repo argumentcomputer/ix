@@ -40,8 +40,7 @@
     {
       "id": "A-BS2", "annotation": "@[bounded_stack]", "source": "BS2/Source.lean", "consts": ["entry"],
       "fixture": "BS2",
-      "expect": { "outcome": "refused", "code": "assert.bounded_stack", "message_contains": ["fib (#", "@[bounded_stack]: "] },
-      "known_failure": "refused, but not by the stack check: `assert.erased: fib (#e9c8…b4): definition carrying assertions was erased or stubbed before Cfg`; the non-tail recursive `fib` does not reach Cfg as a function of its own (the tail-recursive A-BS1 `gcdFuel` does)"
+      "expect": { "outcome": "refused", "code": "assert.bounded_stack", "message_contains": ["fib (#", "@[bounded_stack]: "] }
     },
     {
       "id": "A-W1", "annotation": "@[unique] parameter and result", "source": "W1/Source.lean", "consts": ["entry"],
@@ -92,6 +91,31 @@
       "note": "before declaredConst (Ix/Compile/SourceContract/Elab.lean) the elaborator resolved the declared name as a reference, which is ambiguous against the exported Insert.insert",
       "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
       "known_failure": "ixcc refuses the valid program: `assert.contract.written: insert (#4045…0b) parameter 0 (v0): @[unique] not honoured`, although `insert` is called on a fresh State, as A-W1's `bump` (accepted); unlike A-W1, State has one field"
+    },
+    {
+      "id": "A-IN1", "annotation": "@[no_rc] loop called from unasserted callers", "source": "IN1/Source.lean", "consts": ["a", "b"],
+      "fixture": "IN1",
+      "note": "FirOpt inlines the asserted loop into an unasserted root, where its copy would not be checked; refused by checkFirInline (before it: refused assert.erased, the stub left behind counting as erasure)",
+      "expect": { "outcome": "refused", "code": "assert.inline", "message_contains": ["loop (#", "FIR optimisation removed the call into its code"] }
+    },
+    {
+      "id": "A-IN2", "annotation": "@[no_rc] helper applied through a closure", "source": "IN2/Source.lean", "consts": ["a", "b"],
+      "fixture": "IN2",
+      "note": "the small non-recursive asserted bump is applied through apply (a closure, so a dispatcher) from a and directly from b; refused by checkFirInline (before it: refused assert.erased)",
+      "expect": { "outcome": "refused", "code": "assert.inline", "message_contains": ["bump (#", "FIR optimisation removed the call into its code"] }
+    },
+    {
+      "id": "A-NR3", "annotation": "@[no_rc] loop inlined into an @[no_rc] caller", "source": "NR3/Source.lean", "consts": ["runLoop"],
+      "fixture": "NR3",
+      "note": "the A-NR2 source of 469f6db81: FirOpt inlines loop into runLoop, whose @[no_rc] subsumes loop's, so the copy is checked there and the stub of loop is not erasure",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "refused by the @[no_rc] check of runLoop, which now holds loop's code: `assert.no_rc: runLoop (#443a…0841) @[no_rc]: RC operation reachable in call graph (function 9 is a reference-counting procedure; semantic check: f0: no_rc: dec of non-deeply-unique v0 requires dynamic RC)`; before checkFirInline it was refused assert.erased (the stub of loop counted as erasure)"
+    },
+    {
+      "id": "A-ER1", "annotation": "@[no_rc] on a constant with no code left", "source": "ER1/Source.lean", "consts": ["entry"],
+      "fixture": "ER1",
+      "note": "helper is called only from a branch the middle end removes: every function of helper is a stub unreachable before FirOpt, so no function carries its assertion",
+      "expect": { "outcome": "refused", "code": "assert.erased", "message_contains": ["helper (#"] }
     }
   ]
 }

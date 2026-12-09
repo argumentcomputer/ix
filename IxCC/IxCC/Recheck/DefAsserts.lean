@@ -658,6 +658,9 @@ structure CheckCtx where
   functions reachable from its exports, on routes that run `FirOpt`: `checkPreAnfAsserts` lets a
   stub through when its function is below that size and unreachable there. -/
   preOptReach : Option (Nat × NatSet) := none
+  /-- On routes that run `FirOpt`: the FIR program it started from (`none` when the ANF program
+  does not lower again) and the one it produced (`checkFirInline`). -/
+  firOpt : Option (Option Fir.Program × Fir.Program) := none
 
 /-- `CheckCtx.preOptReach` of an ANF program: the size of its FIR lowering and the functions
 reachable from the exports there. -/
@@ -862,15 +865,115 @@ def checkPreAnfAsserts (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts
     let couldRun (f : Nat) : Bool := match ctx.preOptReach with
       | some (size, reach) => size ≤ f || reach.contains f
       | none => true
+    -- with `checkFirInline` in force, a stub that could run held code `FirOpt` moved into its
+    -- callers, which that check holds to the constant's assertions; it is a copy, not erasure
+    let absorbs (c : CId) : Bool := match ctx.firOpt with
+      | some (some _, _) => !ctx.writtenOrigins.contains c
+      | _ => false
     let (surviving, stubbed) : NatSet × NatSet :=
       ctx.cfg.funList.foldl (fun (surv, stub) (f, fd) =>
         match gkeyOrigin? fd.key with
         | some c =>
           if cfgFunIsTrapStub ctx.cfg.size fd then
-            (surv, if couldRun f then NatSet.insert stub c else stub)
+            if !couldRun f then (surv, stub)
+            else if absorbs c then (NatSet.insert surv c, stub)
+            else (surv, NatSet.insert stub c)
           else (NatSet.insert surv c, stub)
         | none => (surv, stub)) (.leaf, .leaf)
     checkPreAnfLoop L asserts ctx.writtenOrigins surviving stubbed reach
+
+/-! ## Calls into asserted code across `FirOpt` -/
+
+/-- The source constant FIR function `f` of `P` originates from. -/
+def firOrigin? (P : Fir.Program) (f : Fir.FunId) : Option CId :=
+  (P.fun? f).bind fun fd => gkeyOrigin? fd.key
+
+/-- Whether FIR function `f` of `P` runs no code: missing, or a `.trap` stub. -/
+def firStub (P : Fir.Program) (f : Fir.FunId) : Bool :=
+  match P.fun? f with
+  | some fd => match fd.body with
+    | .trap => true
+    | _ => false
+  | none => true
+
+/-- Whether caller `h` of `P` needs no call into constant `c` to keep `c`'s code checked: `h`
+is `c`'s own (checked under `a`) or its assertions subsume `a` (`checkFunAsserts` reads a copy
+of `c`'s code there under assertions at least as strong). -/
+def firCovers (asserts : NatMap _root_.Ixon.DefAsserts) (P : Fir.Program) (c : CId)
+    (a : _root_.Ixon.DefAsserts) (h : Fir.FunId) : Bool :=
+  match P.fun? h with
+  | some fd => gkeyOrigin? fd.key == some c || assertsLe a (keyAsserts asserts fd.key)
+  | none => false
+
+/-- The responsibility walk of `checkFirInline` for constant `c` (assertions `a`): each `h` of
+`todo` that runs no code in `post` hands its place to its reachable callers in `pre`
+(`preRev`), its code having moved there or died; one that runs code must be covered
+(`firCovers`) or still call a function of `c` directly. -/
+def firInlineWalk (asserts : NatMap _root_.Ixon.DefAsserts) (pre post : Fir.Program)
+    (preReach : NatSet) (preRev postEdges : NatMap (List Fir.FunId)) (c : CId)
+    (a : _root_.Ixon.DefAsserts) : Nat → NatSet → List Fir.FunId → Except Err Unit
+  | 0, _, [] => pure ()
+  | 0, _, _ :: _ =>
+    throw { stage := .rt, code := "assert.reach",
+            message := s!"constant {c}: the walk over calls into its code ran out of fuel" }
+  | _ + 1, _, [] => pure ()
+  | fuel + 1, seen, h :: rest => do
+    if seen.contains h then
+      firInlineWalk asserts pre post preReach preRev postEdges c a fuel seen rest
+    else if firStub post h then
+      let callers := (preRev.getD h []).filter preReach.contains
+      firInlineWalk asserts pre post preReach preRev postEdges c a fuel (seen.insert h)
+        (callers ++ rest)
+    else if firCovers asserts pre c a h then
+      firInlineWalk asserts pre post preReach preRev postEdges c a fuel (seen.insert h) rest
+    else if (postEdges.getD h []).any fun g => firOrigin? post g == some c then
+      firInlineWalk asserts pre post preReach preRev postEdges c a fuel (seen.insert h) rest
+    else
+      throw { stage := .rt, code := "assert.inline",
+              message := s!"constant {c}: FIR optimisation removed the call into its code from \
+                function {h}, whose assertions do not subsume the callee's" }
+
+/-- The asserted constants checked by `checkFirInline`, one at a time. -/
+def checkFirInlineLoop (asserts : NatMap _root_.Ixon.DefAsserts) (pre post : Fir.Program)
+    (preReach : NatSet) (preEdges preRev postEdges : NatMap (List Fir.FunId)) (fuel : Nat) :
+    List (CId × _root_.Ixon.DefAsserts) → Except Err Unit
+  | [] => pure ()
+  | (c, a) :: rest => do
+    if a != ({} : _root_.Ixon.DefAsserts) then
+      let seeds := pre.funList.filterMap fun (h, _) =>
+        if preReach.contains h &&
+            (preEdges.getD h []).any (fun f => firOrigin? pre f == some c) then some h else none
+      firInlineWalk asserts pre post preReach preRev postEdges c a fuel .leaf seeds
+    checkFirInlineLoop asserts pre post preReach preEdges preRev postEdges fuel rest
+
+/-- **Calls into asserted code survive `FirOpt`.** `checkFunAsserts` reads each function of an
+asserted constant `c`; code of `c` that `FirOpt` copies into a function of another constant
+escapes it. So, for each `c` with assertions `a`: every function `h` reachable in the FIR program
+`FirOpt` started from that calls a function of `c` directly, and is neither `c`'s own nor carries
+assertions subsuming `a`, still calls a function of `c` directly in the program `FirOpt` produced.
+Any `h` on the way, covered or not, that runs no code there (a stub: inlined or pruned) hands the
+obligation to its reachable callers, up to the exports, which are never stubbed: a copy of `c`'s
+code in a covered function that was itself inlined elsewhere is followed to where it went. Function ids are
+stable across `FirOpt` (new functions are numbered from the old size).
+
+What this does not see: a call site of `c` copied into `h` while another call site of `c` in
+`h` stays (the count of call sites is not compared), and a function that keeps no call of `c`
+because an optimisation proved the call dead. The first can happen: the
+inliner spends its size budget per call site. -/
+def checkFirInline (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts) :
+    Except Err Unit :=
+  match ctx.firOpt with
+  | none => pure ()
+  | some (none, _) =>
+    if asserts.toList.any (fun (_, a) => a != ({} : _root_.Ixon.DefAsserts)) then
+      throw { stage := .rt, code := "assert.reach",
+              message := "the FIR program FirOpt started from could not be rebuilt" }
+    else pure ()
+  | some (some pre, post) =>
+    let (preEdges, preRev, _, preTotal) := Own.Plain.SmallInline.buildCallGraph pre
+    let (postEdges, _, _, _) := Own.Plain.SmallInline.buildCallGraph post
+    checkFirInlineLoop asserts pre post (Own.Plain.SmallInline.reachable pre) preEdges preRev
+      postEdges (2 * (pre.size + preTotal) + 1) asserts.toList
 
 /-- Enforce decoded Ixon v5 `DefAsserts` and (on plain-RC routes carrying `ctx.rcOwn`)
 written `@borrowed`/`@unique` contracts (`Own.Plain.writtenHonouredE`, DO-25) over a
@@ -889,6 +992,7 @@ def check (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts)
         fun message => { stage := .cert, code := "assert.contract.written", message }
     | none => pure ()
   checkPreAnfAsserts ctx asserts
+  checkFirInline ctx asserts
   let noRcFuns := semanticNoRcSet ctx.cfg asserts
   checkAllLoop ctx asserts witness? noRcFuns ctx.cfg.funList
 
@@ -1170,7 +1274,8 @@ def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
       own := front.own
       dynRcProcs := dynRcProcIds front }
     writtenOrigins := writtenContractOrigins front.src
-    preOptReach := preOptReachOf front.anf }
+    preOptReach := preOptReachOf front.anf
+    firOpt := some ((Fir.lowerArr front.anf).toOption <|> (Fir.lower front.anf).toOption, front.fir) }
 
 /-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Artifact` and its
 frame layouts (identifying all RC, allocation, and array/reuse runtime

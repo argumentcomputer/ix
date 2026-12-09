@@ -17,8 +17,14 @@ and the ownership suite in [`fixtures/ownership`](../fixtures/ownership/README.m
 Claim coverage: an assertion is checked on the functions of the compiled
 program, that is, the target's reachable closure. Assertions on constants that
 are in the `.ixe` but have no compiled function in that reach (never reached, or
-inlined into a caller, which `checkMidNoUnsafeInline` gates) are not checked by
-the per-function checkers and are not part of the claim. A compile whose closure
+inlined into a caller) are not checked by the per-function checkers and are not part of
+the claim. Inlining an asserted constant into a caller whose assertions do not subsume it is
+refused (`assert.inline`): in the middle end each inlining step is checked
+(`checkMidNoUnsafeInline`); after the FIR optimiser `FirOpt`, which has no assertion gate of
+its own, `checkFirInline` refuses a program in which a function that called the constant
+before `FirOpt` (or, when that function became a stub, a caller in its place) calls none of
+its functions after it. That FIR check compares calls, not code: a copy made beside a call
+site that stays is not seen. A compile whose closure
 carries assertions prints the count, and names the constants it does not claim:
 `assertions: N checked on constants the target reaches[; M not claimed, no
 compiled function in the target's reach: Name (#address), …]`.
