@@ -49,10 +49,10 @@ def shippedClaim (v : IxCC.Exe.Cert.VerifiedExe) (abi : Abi) (roleTable : Ixon.A
 at `.grounded` accepts `bytes`, and whenever the verified claim names a role table there are
 committed environment bytes for which `LayoutIs`, `Tier1` (or, for a standard-input
 executable, `Tier1Stdin`) and `Tier2` hold on `bytes`, over `shippedClaim`. -/
-def GroundedShipped.{u} (limits : Ix.Kernel.Admission.Limits) (trust : IxCC.Exe.Cert.BigNatTrust)
+def GroundedShipped.{u} (limits : Ix.Kernel.Admission.Limits)
     (bytes : ByteArray) : Prop :=
   ∃ vc : IxCC.Exe.Cert.VerifiedExeCertified,
-    IxCC.Exe.Cert.verifyExeBytesCertified .grounded bytes none none limits trust = .ok vc ∧
+    IxCC.Exe.Cert.verifyExeBytesCertified .grounded bytes none none limits = .ok vc ∧
     ∀ roleTable, vc.verified.claim.roleTable = some roleTable →
       ∃ (vg : IxCC.Exe.Cert.VerifiedExeGrounded) (envBytes : ByteArray),
         vg.verified = vc.verified ∧
@@ -69,9 +69,9 @@ def GroundedShipped.{u} (limits : Ix.Kernel.Admission.Limits) (trust : IxCC.Exe.
 `Cli.Embedded` at the grounded level (what `compile --exe --embed-cert` writes by default),
 the executable verifier accepted its bytes, and `GroundedShipped` holds of them. -/
 theorem Embedded.shipped_of_grounded.{u} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} {level : X86.Exe.Cert.CertLevel}
-    (e : IxCC.Cli.Embedded limits trust level) (hl : level = .grounded) :
-    GroundedShipped.{u} limits trust e.bytes := by
+    {level : X86.Exe.Cert.CertLevel}
+    (e : IxCC.Cli.Embedded limits level) (hl : level = .grounded) :
+    GroundedShipped.{u} limits e.bytes := by
   subst hl
   obtain ⟨vc, hv⟩ := e.verified
   refine ⟨vc, hv, fun roleTable hrole => ?_⟩
@@ -124,8 +124,8 @@ and `Tier2` hold on the file over `shippedClaim`. Every case rests on the shape 
 trailer ships, checked, never on one the verifier produced. -/
 theorem shipped_of_verifyExeBytesCertified.{u} {minLevel : X86.Exe.Cert.CertLevel}
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} {noTrap : Bool} {vc : IxCC.Exe.Cert.VerifiedExeCertified}
-    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits trust noTrap =
+    {noTrap : Bool} {vc : IxCC.Exe.Cert.VerifiedExeCertified}
+    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits noTrap =
       .ok vc)
     (hkind : vc.verified.exeKind = .plain) :
     (vc.enforcedLevel = .shaped → vc.trapAllowed = false →
@@ -186,10 +186,10 @@ shipped-file theorem (`Embedded.shipped_of_grounded`). No fact about how `compil
 `r` is needed: the acceptance is a field of `Cli.Embedded`, which `Cli.embedCertified` fills
 with the verifier run it performed, at the level `Compiled` is indexed by. -/
 theorem compileCore_embedded_grounded.{u} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} {level : X86.Exe.Cert.CertLevel}
-    (r : IxCC.Cli.Compiled limits trust level) {e : IxCC.Cli.Embedded limits trust level}
+    {level : X86.Exe.Cert.CertLevel}
+    (r : IxCC.Cli.Compiled limits level) {e : IxCC.Cli.Embedded limits level}
     (_hexe : r.exe = some (.embedded e)) (hl : level = .grounded) :
-    GroundedShipped.{u} limits trust e.bytes :=
+    GroundedShipped.{u} limits e.bytes :=
   Embedded.shipped_of_grounded.{u} e hl
 
 /-- **`ixcc compile --exe` without a level flag is grounded.** Whatever `Cli.compileCore`
@@ -204,8 +204,7 @@ theorem compileCore_default_grounded.{u} {o : IxCC.Cli.Options}
     (_h : IxCC.Cli.compileCore o limits hooks cfg inp bytes eqBytes certRoots bigNatLib?
       certText? = .ok r)
     (hd : o.certLevelExplicit = false) {e} (hexe : r.exe = some (.embedded e)) :
-    GroundedShipped.{u} limits
-      { expectedDigest? := o.expectBigNatDigest, trustedLib? := bigNatLib? } e.bytes :=
+    GroundedShipped.{u} limits e.bytes :=
   compileCore_embedded_grounded.{u} r hexe (by simp [IxCC.Cli.Options.effectiveCertLevel, hd])
 
 
@@ -217,10 +216,10 @@ trailer-less bytes for the optimised routes. -/
 theorem buildExecutable_plain {o : IxCC.Cli.Options} {cfg : Recheck.Config} {inp : Recheck.Input}
     {certRoots : List String} {cc : IxCC.Cli.CliCert} {text : String} {a : Recheck.Artifact}
     {bytes eqBytes : ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} {trapAllowed : Bool} {shapeBytes : ByteArray}
-    {x : IxCC.Cli.ExeOut limits trust o.effectiveCertLevel}
+    {trapAllowed : Bool} {shapeBytes : ByteArray}
+    {x : IxCC.Cli.ExeOut limits o.effectiveCertLevel}
     (hemb : o.embedCert = false) (hm : o.machine = false) (hs : o.stdin = false)
-    (h : IxCC.Cli.buildExecutable o cfg inp certRoots cc text a bytes eqBytes limits trust
+    (h : IxCC.Cli.buildExecutable o cfg inp certRoots cc text a bytes eqBytes limits
       trapAllowed shapeBytes = .ok x) :
     ∃ (inp' : X86.Exe.Input) (ce : X86.Exe.Certified inp'),
       IxCC.Exe.build a o.layout = .ok ⟨inp', ce⟩ ∧ x = .core ce.bytes ce.plan.placement := by

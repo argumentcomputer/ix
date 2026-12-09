@@ -55,6 +55,6 @@ def run : IO Unit := do
       env := input.env.root, roleTable := input.env.bindingAddress, target, policy := .plainRc,
       abiArity := 0, elfHash := default }
     expectRefused s!"{root} verifyCertSinglePass"
-      (Exe.Cert.verifyCertSinglePass (Recheck.Config.forInput cfg input) input claim text)
+      (Exe.Cert.verifyCertSinglePass (Recheck.Config.forInput cfg input) input claim .rc text)
 
 end IxCCTests.Recheck.Rc.NatCellsIO

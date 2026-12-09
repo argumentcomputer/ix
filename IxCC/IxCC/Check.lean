@@ -42,8 +42,7 @@ verifier `p` names (`verifyExeBytesGrounded`, `…GroundedT`, `…GroundedBytes`
 def run (p : Params) (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (bigNatTrust : BigNatTrust := {}) :
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExeCertified := do
   let q ← trailerParams exeBytes
   let () ← requireBool (decide (q = p))
@@ -85,7 +84,7 @@ def run (p : Params) (exeBytes : ByteArray)
       pure { verified := vs.verified, enforcedLevel := .shaped,
              shapeCert? := some vs.shapeCert, abi? := none }
   | .replayOnly =>
-    let v ← verifyExeBytesAny exeBytes extEnv? extEq? limits bigNatTrust
+    let v ← verifyExeBytesAny exeBytes extEnv? extEq? limits
     pure { verified := v, enforcedLevel := .replayOnly,
            shapeCert? := none, abi? := none, trapAllowed := p.trapAllowed }
 
@@ -103,7 +102,7 @@ def verifyExeBytesCertified (minLevel : CertLevel) (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (bigNatTrust : BigNatTrust := {}) (noTrap : Bool := false) :
+    (noTrap : Bool := false) :
     Except Err VerifiedExeCertified := do
   let p ← Check.trailerParams exeBytes
   if p.level.rank < minLevel.rank then
@@ -114,7 +113,7 @@ def verifyExeBytesCertified (minLevel : CertLevel) (exeBytes : ByteArray)
     throw (Exe.err "exe.cert.trap"
       "executable is certified on the trap-allowing route (its source may trap, and it reports \
         the trap), but a trap-free executable is required (drop --no-trap to accept it)")
-  Check.run p exeBytes extEnv? extEq? limits bigNatTrust
+  Check.run p exeBytes extEnv? extEq? limits
 
 theorem exeKind_beq_eq_decide (a b : ExeKind) : (a == b) = decide (a = b) := by
   cases a <;> cases b <;> rfl
@@ -186,8 +185,8 @@ theorem requireBool_ok {c : Bool} {e : Err} {u : Unit} (h : requireBool c e = .o
 /-- `Check.run` accepts only at the parameters the trailer records, at the base ISA tier, and
 on the trap-allowing route for a standard-input executable. -/
 theorem _root_.IxCC.Check.run_params {p : Check.Params} {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {limits : Ix.Kernel.Admission.Limits} {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
-    (h : Check.run p exeBytes extEnv? extEq? limits bigNatTrust = .ok vc) :
+    {limits : Ix.Kernel.Admission.Limits} {vc : VerifiedExeCertified}
+    (h : Check.run p exeBytes extEnv? extEq? limits = .ok vc) :
     Check.trailerParams exeBytes = .ok p ∧ p.isa = .base ∧
       (p.exeKind = .bytes → p.trapAllowed = true) := by
   unfold Check.run at h
@@ -214,8 +213,8 @@ theorem _root_.IxCC.Check.run_params {p : Check.Params} {exeBytes : ByteArray} {
 the recorded executable kind and route. -/
 theorem _root_.IxCC.Check.run_grounded {trap : Bool} {kind : ExeKind} {isa : Xv.Select.IsaTarget}
     {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {limits : Ix.Kernel.Admission.Limits} {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
-    (h : Check.run ⟨.grounded, trap, kind, isa⟩ exeBytes extEnv? extEq? limits bigNatTrust =
+    {limits : Ix.Kernel.Admission.Limits} {vc : VerifiedExeCertified}
+    (h : Check.run ⟨.grounded, trap, kind, isa⟩ exeBytes extEnv? extEq? limits =
       .ok vc) :
     ∃ vg : VerifiedExeGrounded, vg.verified = vc.verified ∧ vc.shapeCert? = some vg.shapeCert ∧
       vc.trapAllowed = trap ∧
@@ -237,8 +236,8 @@ theorem _root_.IxCC.Check.run_grounded {trap : Bool} {kind : ExeKind} {isa : Xv.
 recorded route; a standard-input executable is refused at this level. -/
 theorem _root_.IxCC.Check.run_shaped {trap : Bool} {kind : ExeKind} {isa : Xv.Select.IsaTarget}
     {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {limits : Ix.Kernel.Admission.Limits} {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
-    (h : Check.run ⟨.shaped, trap, kind, isa⟩ exeBytes extEnv? extEq? limits bigNatTrust =
+    {limits : Ix.Kernel.Admission.Limits} {vc : VerifiedExeCertified}
+    (h : Check.run ⟨.shaped, trap, kind, isa⟩ exeBytes extEnv? extEq? limits =
       .ok vc) :
     ∃ vs : VerifiedExeShaped, vs.verified = vc.verified ∧ vc.shapeCert? = some vs.shapeCert ∧
       vc.trapAllowed = trap ∧ kind ≠ .bytes ∧
@@ -260,11 +259,11 @@ theorem _root_.IxCC.Check.run_shaped {trap : Bool} {kind : ExeKind} {isa : Xv.Se
 recorded trap-allowing flag. -/
 theorem _root_.IxCC.Check.run_replayOnly {trap : Bool} {kind : ExeKind}
     {isa : Xv.Select.IsaTarget} {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {limits : Ix.Kernel.Admission.Limits} {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
-    (h : Check.run ⟨.replayOnly, trap, kind, isa⟩ exeBytes extEnv? extEq? limits bigNatTrust =
+    {limits : Ix.Kernel.Admission.Limits} {vc : VerifiedExeCertified}
+    (h : Check.run ⟨.replayOnly, trap, kind, isa⟩ exeBytes extEnv? extEq? limits =
       .ok vc) :
     vc.trapAllowed = trap ∧
-      verifyExeBytesAny exeBytes extEnv? extEq? limits bigNatTrust = .ok vc.verified := by
+      verifyExeBytesAny exeBytes extEnv? extEq? limits = .ok vc.verified := by
   unfold Check.run at h
   obtain ⟨_, -, h⟩ := except_bind_ok h
   obtain ⟨_, -, h⟩ := except_bind_ok h
@@ -278,8 +277,8 @@ theorem _root_.IxCC.Check.run_replayOnly {trap : Bool} {kind : ExeKind}
 /-- `Check.run` reports the level and trap-allowing route it checked at. -/
 theorem _root_.IxCC.Check.run_enforced {p : Check.Params} {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
-    (h : Check.run p exeBytes extEnv? extEq? limits bigNatTrust = .ok vc) :
+    {vc : VerifiedExeCertified}
+    (h : Check.run p exeBytes extEnv? extEq? limits = .ok vc) :
     vc.enforcedLevel = p.level ∧ vc.trapAllowed = p.trapAllowed := by
   obtain ⟨level, trap, kind, isa⟩ := p
   cases level with
@@ -328,12 +327,12 @@ theorem _root_.IxCC.Check.run_enforced {p : Check.Params} {exeBytes : ByteArray}
 trailer records, which are at least `minLevel` and not trap-allowing under `noTrap`. -/
 theorem verifyExeBytesCertified_run {minLevel : CertLevel} {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {bigNatTrust : BigNatTrust} {noTrap : Bool} {vc : VerifiedExeCertified}
-    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits bigNatTrust noTrap =
+    {noTrap : Bool} {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits noTrap =
       .ok vc) :
     ∃ p : Check.Params, Check.trailerParams exeBytes = .ok p ∧
       minLevel.rank ≤ p.level.rank ∧ (noTrap = true → p.trapAllowed = false) ∧
-      Check.run p exeBytes extEnv? extEq? limits bigNatTrust = .ok vc := by
+      Check.run p exeBytes extEnv? extEq? limits = .ok vc := by
   unfold verifyExeBytesCertified at h
   cases hp : Check.trailerParams exeBytes with
   | error e => simp [hp, bind, Except.bind] at h
@@ -357,8 +356,8 @@ theorem verifyExeBytesCertified_run {minLevel : CertLevel} {exeBytes : ByteArray
 `minLevel`. -/
 theorem verifyExeBytesCertified_enforced {minLevel : CertLevel} {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {bigNatTrust : BigNatTrust} {noTrap : Bool} {vc : VerifiedExeCertified}
-    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits bigNatTrust noTrap =
+    {noTrap : Bool} {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits noTrap =
       .ok vc) :
     trailerCertLevel exeBytes = .ok vc.enforcedLevel ∧
       trailerTrapAllowed exeBytes = .ok vc.trapAllowed ∧

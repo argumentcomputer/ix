@@ -1059,17 +1059,17 @@ a wrapper over `Check.run`): whenever it accepts `exeBytes` at `minLevel` (with 
 No case runs a shape producer. Stated at any kernel `limits`. -/
 theorem verifyExeBytesCertified_sound_at {minLevel : X86.Exe.Cert.CertLevel}
     {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {bigNatTrust : Exe.Cert.BigNatTrust} {noTrap : Bool} {c : Exe.Cert.VerifiedExeCertified}
+    {noTrap : Bool} {c : Exe.Cert.VerifiedExeCertified}
     {limits : Ix.Kernel.Admission.Limits}
     (h : Exe.Cert.verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
-      limits bigNatTrust noTrap = .ok c) :
+      limits noTrap = .ok c) :
     ∃ p : Check.Params, Check.trailerParams exeBytes = .ok p ∧ p.isa = .base ∧
-      Check.run p exeBytes extEnv? extEq? limits bigNatTrust = .ok c ∧
+      Check.run p exeBytes extEnv? extEq? limits = .ok c ∧
       Exe.Cert.trailerCertLevel exeBytes = .ok p.level ∧
       c.enforcedLevel = p.level ∧ c.trapAllowed = p.trapAllowed ∧
       minLevel.rank ≤ c.enforcedLevel.rank ∧ (noTrap = true → c.trapAllowed = false) ∧
       (p.level = .replayOnly → minLevel = .replayOnly ∧
-        Exe.Cert.verifyExeBytesAny exeBytes extEnv? extEq? limits bigNatTrust = .ok c.verified) ∧
+        Exe.Cert.verifyExeBytesAny exeBytes extEnv? extEq? limits = .ok c.verified) ∧
       (p.level = .shaped → p.exeKind ≠ .bytes ∧
         ∃ vs : Exe.Cert.VerifiedExeShaped, vs.verified = c.verified ∧
           (p.trapAllowed = true →
@@ -1111,17 +1111,17 @@ theorem verifyExeBytesCertified_sound_at {minLevel : X86.Exe.Cert.CertLevel}
 /-- The `defaultLimits` instance of `verifyExeBytesCertified_sound_at`. -/
 theorem verifyExeBytesCertified_sound {minLevel : X86.Exe.Cert.CertLevel}
     {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {bigNatTrust : Exe.Cert.BigNatTrust} {noTrap : Bool} {c : Exe.Cert.VerifiedExeCertified}
+    {noTrap : Bool} {c : Exe.Cert.VerifiedExeCertified}
     (h : Exe.Cert.verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
-      Src.KernelFront.defaultLimits bigNatTrust noTrap = .ok c) :
+      Src.KernelFront.defaultLimits noTrap = .ok c) :
     ∃ p : Check.Params, Check.trailerParams exeBytes = .ok p ∧ p.isa = .base ∧
-      Check.run p exeBytes extEnv? extEq? Src.KernelFront.defaultLimits bigNatTrust = .ok c ∧
+      Check.run p exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok c ∧
       Exe.Cert.trailerCertLevel exeBytes = .ok p.level ∧
       c.enforcedLevel = p.level ∧ c.trapAllowed = p.trapAllowed ∧
       minLevel.rank ≤ c.enforcedLevel.rank ∧ (noTrap = true → c.trapAllowed = false) ∧
       (p.level = .replayOnly → minLevel = .replayOnly ∧
-        Exe.Cert.verifyExeBytesAny exeBytes extEnv? extEq? Src.KernelFront.defaultLimits
-          bigNatTrust = .ok c.verified) ∧
+        Exe.Cert.verifyExeBytesAny exeBytes extEnv? extEq? Src.KernelFront.defaultLimits =
+          .ok c.verified) ∧
       (p.level = .shaped → p.exeKind ≠ .bytes ∧
         ∃ vs : Exe.Cert.VerifiedExeShaped, vs.verified = c.verified ∧
           (p.trapAllowed = true → Exe.Cert.verifyExeBytesShapedT exeBytes extEnv? extEq?

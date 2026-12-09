@@ -21,8 +21,8 @@ flag is the accepted record's `trapAllowed`; a standard-input file was accepted 
 and by `verifyExeBytesGrounded` when it is not. -/
 theorem verifyExeBytesCertified_grounded_route {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {bigNatTrust : BigNatTrust} {noTrap : Bool} {vc : VerifiedExeCertified}
-    (h : verifyExeBytesCertified .grounded exeBytes extEnv? extEq? limits bigNatTrust noTrap =
+    {noTrap : Bool} {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified .grounded exeBytes extEnv? extEq? limits noTrap =
       .ok vc) :
     ∃ vg : VerifiedExeGrounded, vg.verified = vc.verified ∧
       trailerTrapAllowed exeBytes = .ok vc.trapAllowed ∧
@@ -49,8 +49,8 @@ grounded verifiers', with the same verified record (`verifyExeBytesCertified_gro
 says which). -/
 theorem verifyExeBytesCertified_grounded {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {bigNatTrust : BigNatTrust} {noTrap : Bool} {vc : VerifiedExeCertified}
-    (h : verifyExeBytesCertified .grounded exeBytes extEnv? extEq? limits bigNatTrust noTrap =
+    {noTrap : Bool} {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified .grounded exeBytes extEnv? extEq? limits noTrap =
       .ok vc) :
     ∃ vg : VerifiedExeGrounded, vg.verified = vc.verified ∧
       (verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg ∨
@@ -69,8 +69,8 @@ theorem verifyExeBytesCertified_grounded {exeBytes : ByteArray}
 with the shaped verifiers. -/
 theorem verifyExeBytesCertified_shaped_route {minLevel : CertLevel} {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {bigNatTrust : BigNatTrust} {noTrap : Bool} {vc : VerifiedExeCertified}
-    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits bigNatTrust noTrap =
+    {noTrap : Bool} {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits noTrap =
       .ok vc)
     (hl : trailerCertLevel exeBytes = .ok .shaped) :
     ∃ vs : VerifiedExeShaped, vs.verified = vc.verified ∧
@@ -97,8 +97,8 @@ is one of the three shaped verifiers': `verifyExeBytesShaped` (scalar shape),
 input), with the same verified record (`verifyExeBytesCertified_shaped_route` says which). -/
 theorem verifyExeBytesCertified_shaped {minLevel : CertLevel} {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {bigNatTrust : BigNatTrust} {noTrap : Bool} {vc : VerifiedExeCertified}
-    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits bigNatTrust noTrap =
+    {noTrap : Bool} {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits noTrap =
       .ok vc)
     (hl : trailerCertLevel exeBytes = .ok .shaped) :
     ∃ vs : VerifiedExeShaped, vs.verified = vc.verified ∧

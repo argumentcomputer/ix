@@ -267,9 +267,9 @@ theorem checkGroundReplayExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
 a plain-RC object, and the data-result gate on the replayed artifact's source under the
 certificate's relevance annotation, so `groundCheckExtRes_sound` applies to `a.src`. -/
 theorem checkArtifactGroundedExt_ground {inp : Recheck.Input} {policy : CompilePolicy}
-    {target : Ixon.Address} {kind : X86.Exe.Cert.ExeKind} {n : Nat} {certText : String}
-    {a : Recheck.Artifact} {sig : List FoTyExtP × FoTyExtP}
-    (h : Exe.Cert.checkArtifactGroundedExt inp policy target kind n certText a = .ok sig) :
+    {target : Ixon.Address} {kind : X86.Exe.Cert.ExeKind} {n : Nat} {route : X86.Exe.Cert.Route}
+    {certText : String} {a : Recheck.Artifact} {sig : List FoTyExtP × FoTyExtP}
+    (h : Exe.Cert.checkArtifactGroundedExt inp policy target kind n route certText a = .ok sig) :
     (policy == .plainRc) = true ∧ (kind == .plain) = true ∧
       ∃ ann, groundCheckExtRes inp.kernel a.src ann n target = .ok sig := by
   unfold Exe.Cert.checkArtifactGroundedExt at h
@@ -277,16 +277,13 @@ theorem checkArtifactGroundedExt_ground {inp : Recheck.Input} {policy : CompileP
   · have hp' := hp
     simp only [Bool.and_eq_true] at hp'
     refine ⟨hp'.1, hp'.2, ?_⟩
-    by_cases hb : Recheck.BigNatReplay.isBigNatCertText certText = true
-    · simp [hp, hb, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind,
-        Except.bind] at h
-    · cases hr : Exe.Cert.relevanceOfCertText policy certText with
-      | error e =>
-        simp [hp, hb, hr, bind, Except.bind] at h
-      | ok ann =>
-        refine ⟨ann, ?_⟩
-        simp only [hp, hb, hr, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
-        exact mapError_eq_ok h
+    cases hr : Exe.Cert.relevanceOfCertText policy route certText with
+    | error e =>
+      simp [hp, hr, bind, Except.bind] at h
+    | ok ann =>
+      refine ⟨ann, ?_⟩
+      simp only [hp, hr, ↓reduceIte, bind, Except.bind] at h
+      exact mapError_eq_ok h
   · simp [hp, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind, Except.bind] at h
 
 /-- **A grounded data-result object on the `--opt` route** (plain RC with certified LIR
@@ -305,7 +302,7 @@ theorem checkArtifactGroundedExt_object_sound {V : Type w} [Ix.Kernel.SetTheory 
     {shapeBytes : ByteArray} (hs : Exe.Cert.checkArtifactShape .plainRc .plain n shapeBytes a.toRecheckArtifact = .ok sc)
     {inp : Recheck.Input} {target : Ixon.Address} {certText : String}
     {sig : List FoTyExtP × FoTyExtP}
-    (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target .plain n certText
+    (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target .plain n .rcOpt certText
       a.toRecheckArtifact = .ok sig)
     (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size) :
     sig.1 = List.replicate n .nat ∧
@@ -368,7 +365,7 @@ theorem checkArtifactGroundedExt_object_sound_rc {V : Type w} [Ix.Kernel.SetTheo
     {shapeBytes : ByteArray} (hs : Exe.Cert.checkArtifactShape .plainRc .plain n shapeBytes a = .ok sc)
     {inp : Recheck.Input} {target : Ixon.Address} {certText : String}
     {sig : List FoTyExtP × FoTyExtP}
-    (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target .plain n certText a = .ok sig)
+    (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target .plain n .rc certText a = .ok sig)
     (D : X86.Driver) (hD : D.Ok rc.backend.encoded.text.size) :
     sig.1 = List.replicate n .nat ∧
     ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),

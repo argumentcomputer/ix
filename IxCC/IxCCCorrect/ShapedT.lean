@@ -176,8 +176,8 @@ executable whose trailer records the shaped level**: the acceptance of the verif
 `CorrectTodayShippedNoStuckAt`, or the standard-input route's (`verifyExeBytesShapedBytes`). -/
 theorem shipped_of_verifyExeBytesCertified_shaped {minLevel : X86.Exe.Cert.CertLevel}
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} {vc : IxCC.Exe.Cert.VerifiedExeCertified}
-    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits trust = .ok vc)
+    {vc : IxCC.Exe.Cert.VerifiedExeCertified}
+    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits = .ok vc)
     (hl : IxCC.Exe.Cert.trailerCertLevel exe = .ok .shaped)
     (hkind : vc.verified.exeKind = .plain) :
     CorrectTodayShippedNoWrongAt limits vc.verified.claim exe ∨
@@ -196,8 +196,8 @@ theorem shipped_of_verifyExeBytesCertified_shaped {minLevel : X86.Exe.Cert.CertL
 acceptance ran, so the file never goes wrong (`CorrectTodayShippedNoWrongAt`). -/
 theorem shipped_of_verifyExeBytesCertified_shaped_trapFree {minLevel : X86.Exe.Cert.CertLevel}
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} {noTrap : Bool} {vc : IxCC.Exe.Cert.VerifiedExeCertified}
-    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits trust noTrap =
+    {noTrap : Bool} {vc : IxCC.Exe.Cert.VerifiedExeCertified}
+    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits noTrap =
       .ok vc)
     (hl : IxCC.Exe.Cert.trailerCertLevel exe = .ok .shaped)
     (ht : IxCC.Exe.Cert.trailerTrapAllowed exe = .ok false)
@@ -213,8 +213,8 @@ file): the trap-allowing route's acceptance ran, so the file is never stuck and 
 of the source (`CorrectTodayShippedNoStuckAt`). -/
 theorem shipped_of_verifyExeBytesCertified_shaped_trap {minLevel : X86.Exe.Cert.CertLevel}
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} {noTrap : Bool} {vc : IxCC.Exe.Cert.VerifiedExeCertified}
-    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits trust noTrap =
+    {noTrap : Bool} {vc : IxCC.Exe.Cert.VerifiedExeCertified}
+    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits noTrap =
       .ok vc)
     (hl : IxCC.Exe.Cert.trailerCertLevel exe = .ok .shaped)
     (ht : IxCC.Exe.Cert.trailerTrapAllowed exe = .ok true)

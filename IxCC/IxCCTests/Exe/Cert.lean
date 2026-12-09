@@ -158,6 +158,14 @@ private def tamperControls (a : Assert) (label : String) (bytes : ByteArray)
   let badRoute := bytes.set! (pageEnd + 10) 0x04
   expectRefused a s!"{label}: invalid .ix.cert route byte" badRoute
   n := n + 1
+  -- the verifier parses the certificate as the route the payload records, so every other valid
+  -- route is refused (a different format, or a route the claim's policy does not admit)
+  let routeByte := bytes.get! (pageEnd + 10)
+  for r in [(0 : UInt8), 1, 2, 3] do
+    if r != routeByte then
+      expectRefused a s!"{label}: .ix.cert route byte {routeByte} flipped to {r}"
+        (bytes.set! (pageEnd + 10) r)
+      n := n + 1
   -- 5. Tampered `.ix.cert` payload internals (claim, cert text, embedded .ixe)
   let payloadEnd := pageEnd + v.payloadSize
   -- the shipped shape certificate closes the payload; the replay-only verifier does not read it,

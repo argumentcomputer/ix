@@ -166,46 +166,44 @@ end IxCC.Recheck.OptReplay
 namespace IxCC.Exe.Cert
 open IxCC.Recheck
 open IxCC.Own.Plain.Certificate (isNatCells)
+open IxCC.X86.Exe.Cert (Route)
 
 theorem replayArtifact_plainRc_error {cfg : Recheck.Config} {prog : Src.Program} {certText : String}
-    {bnt : BigNatTrust} {c : RcReplay.Cert} {e0 : Err}
-    (hopt : OptReplay.isRcOptCertText certText = false)
+    {c : RcReplay.Cert} {e0 : Err}
     (hparse : RcReplay.Cert.ofText certText = .ok c)
     (hrun : RcReplay.runUnified cfg prog c = .error e0) :
-    ∃ e, replayArtifact cfg prog .plainRc certText bnt = .error e := by
+    ∃ e, replayArtifact cfg prog .plainRc .rc certText = .error e := by
   refine ⟨e0, ?_⟩
-  simp only [replayArtifact, hopt, Bool.false_eq_true, ↓reduceIte, hparse, Except.mapError, bind,
-    Except.bind, hrun]
+  simp only [replayArtifact, hparse, Except.mapError, bind, Except.bind, hrun]
 
 theorem replayArtifact_plainRcOpt_error {cfg : Recheck.Config} {prog : Src.Program}
-    {certText : String} {bnt : BigNatTrust} {c : OptReplay.RcOptReplayCert} {e0 : Err}
-    (hopt : OptReplay.isRcOptCertText certText = true)
+    {certText : String} {c : OptReplay.RcOptReplayCert} {e0 : Err}
     (hparse : OptReplay.RcOptReplayCert.ofText certText = .ok c)
     (hrun : OptReplay.runOptRc cfg prog c = .error e0) :
-    ∃ e, replayArtifact cfg prog .plainRc certText bnt = .error e := by
+    ∃ e, replayArtifact cfg prog .plainRc .rcOpt certText = .error e := by
   refine ⟨e0, ?_⟩
-  simp only [replayArtifact, hopt, ↓reduceIte, hparse, Except.mapError, bind, Except.bind, hrun]
+  simp only [replayArtifact, hparse, Except.mapError, bind, Except.bind, hrun]
 
 /-- The reference multi-pass check fails wherever its replay fails. -/
 theorem verifyCertMultiPass_of_replay_error {cfg : Recheck.Config} {inp : Recheck.Input}
-    {claim : CompileClaim} {certText : String} {limits : Ix.Kernel.Admission.Limits}
-    {bnt : BigNatTrust} {e0 : Err}
-    (hrep : replayArtifact cfg inp.program claim.policy certText bnt = .error e0)
-    (a : Recheck.Artifact) : verifyCertMultiPass cfg inp claim certText limits bnt ≠ .ok a := by
+    {claim : CompileClaim} {route : Route} {certText : String}
+    {limits : Ix.Kernel.Admission.Limits} {e0 : Err}
+    (hrep : replayArtifact cfg inp.program claim.policy route certText = .error e0)
+    (a : Recheck.Artifact) : verifyCertMultiPass cfg inp claim route certText limits ≠ .ok a := by
   intro h
   unfold verifyCertMultiPass at h
-  cases h1 : (checkCertSeedClosure inp claim.target claim.policy certText limits).mapError
+  cases h1 : (checkCertSeedClosure inp claim.target claim.policy route certText limits).mapError
       (fun e => Exe.err "exe.cert.kf4" e) with
   | error e => rw [h1] at h; cases h
   | ok s =>
     rw [h1] at h
     simp only [bind, Except.bind] at h
-    cases h2 : requireBool (checkCertCanonicalRelevance cfg inp claim.policy certText)
+    cases h2 : requireBool (checkCertCanonicalRelevance cfg inp claim.policy route certText)
         (Exe.err "exe.cert.relevance" "canonical relevance check failed") with
     | error e => rw [h2] at h; cases h
     | ok u =>
       rw [h2] at h
-      cases h3 : requireBool (checkCertDefAsserts cfg inp claim.policy certText bnt)
+      cases h3 : requireBool (checkCertDefAsserts cfg inp claim.policy route certText)
           (Exe.err "exe.cert.asserts" "Definition.asserts check failed") with
       | error e => rw [h3] at h; cases h
       | ok u' =>
@@ -214,25 +212,25 @@ theorem verifyCertMultiPass_of_replay_error {cfg : Recheck.Config} {inp : Rechec
 
 /-- **`verify-exe` accepts no plain-RC program in the big-`Nat` mode** (until the machine-level
 theorem at `true` exists): its certificate check (`verifyCertSinglePass`, which `verifyExeBytes`
-runs on the certificate text in the file's trailer) refuses every plain-RC certificate, plain or
-`--opt`, whose ownership part carries the mode's tag. -/
+runs on the certificate text in the file's trailer under the trailer's route) refuses every
+plain-RC certificate, plain or `--opt`, whose ownership part carries the mode's tag. -/
 theorem verifyCertSinglePass_natCells {cfg : Recheck.Config} {inp : Recheck.Input}
-    {claim : CompileClaim} {certText : String} {limits : Ix.Kernel.Admission.Limits}
-    {bnt : BigNatTrust} (hpol : claim.policy = .plainRc)
-    (hown : (∃ c, OptReplay.isRcOptCertText certText = false ∧
+    {claim : CompileClaim} {route : Route} {certText : String}
+    {limits : Ix.Kernel.Admission.Limits} (hpol : claim.policy = .plainRc)
+    (hown : (∃ c, route = .rc ∧
         RcReplay.Cert.ofText certText = .ok c ∧ isNatCells c.own = true) ∨
-      (∃ c, OptReplay.isRcOptCertText certText = true ∧
+      (∃ c, route = .rcOpt ∧
         OptReplay.RcOptReplayCert.ofText certText = .ok c ∧ isNatCells c.rc.own = true))
-    (a : Recheck.Artifact) : verifyCertSinglePass cfg inp claim certText limits bnt ≠ .ok a := by
+    (a : Recheck.Artifact) : verifyCertSinglePass cfg inp claim route certText limits ≠ .ok a := by
   intro h
   have hm := verifyCertSinglePass_ok_iff.mp h
-  rcases hown with ⟨c, hopt, hparse, hnc⟩ | ⟨c, hopt, hparse, hnc⟩
+  rcases hown with ⟨c, rfl, hparse, hnc⟩ | ⟨c, rfl, hparse, hnc⟩
   · obtain ⟨e0, hrun⟩ := RcReplay.runUnified_natCells (cfg := cfg) (P := inp.program) (ll := {}) hnc
-    obtain ⟨e, hrep⟩ := replayArtifact_plainRc_error (bnt := bnt) hopt hparse hrun
+    obtain ⟨e, hrep⟩ := replayArtifact_plainRc_error hparse hrun
     rw [← hpol] at hrep
     exact verifyCertMultiPass_of_replay_error hrep a hm
   · obtain ⟨e0, hrun⟩ := OptReplay.runOptRc_natCells (cfg := cfg) (P := inp.program) hnc
-    obtain ⟨e, hrep⟩ := replayArtifact_plainRcOpt_error (bnt := bnt) hopt hparse hrun
+    obtain ⟨e, hrep⟩ := replayArtifact_plainRcOpt_error hparse hrun
     rw [← hpol] at hrep
     exact verifyCertMultiPass_of_replay_error hrep a hm
 
