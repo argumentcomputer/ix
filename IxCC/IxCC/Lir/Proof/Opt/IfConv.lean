@@ -2724,7 +2724,7 @@ private theorem ifConv_unpack {p q : Program} {fi : FunId} {b : Label} (d : IfCo
     IfConvUnpacked d := by
   have hbLt : b < d.F.blocks.size := (Array.getElem?_eq_some_iff.1 d.hb).1
   have hok := d.hOk
-  unfold ifConvDiamondOk at hok
+  unfold ifConvDiamondOk ifConvDiamondOkWith at hok
   rw [d.hb] at hok
   dsimp only at hok
   rw [d.hTerm] at hok

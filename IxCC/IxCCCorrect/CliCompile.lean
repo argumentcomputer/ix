@@ -7,7 +7,9 @@ import IxCC.Exe.CertGrounded
 `Cli.compileCore` is everything `compile` computes between reading its inputs and writing
 its outputs; `Cli.compilePlan` reads the inputs, calls it once and writes what it returned.
 An `--exe --embed-cert` executable it returns is an `Cli.Embedded`, which carries the
-executable verifier's acceptance of its exact bytes at the level enforced. At the grounded
+executable verifier's acceptance of its exact bytes at the level enforced; `compileCore`'s
+result is indexed by `Options.effectiveCertLevel`, which is `.grounded` unless a level flag
+asks for less (`compileCore_default_grounded`). At the grounded
 level that acceptance is one of the three grounded verifiers'
 (`Exe.Cert.verifyExeBytesCertified_grounded`), so the written file meets the shipped-file
 conclusion of `correctGroundedShipped_of_verifyExeBytesGrounded` (scalar shape),
@@ -42,29 +44,35 @@ def shippedClaim (v : IxCC.Exe.Cert.VerifiedExe) (abi : Abi) (roleTable : Ixon.A
   tiers := { functional := true, safety := true, total := false }
 }
 
+/-- **The shipped-file conclusion for a grounded executable's bytes**: the executable verifier
+at `.grounded` accepts `bytes`, and whenever the verified claim names a role table there are
+committed environment bytes for which `LayoutIs`, `Tier1` (or, for a standard-input
+executable, `Tier1Stdin`) and `Tier2` hold on `bytes`, over `shippedClaim`. -/
+def GroundedShipped.{u} (limits : Ix.Kernel.Admission.Limits) (trust : IxCC.Exe.Cert.BigNatTrust)
+    (bytes : ByteArray) : Prop :=
+  ∃ vc : IxCC.Exe.Cert.VerifiedExeCertified,
+    IxCC.Exe.Cert.verifyExeBytesCertified .grounded bytes none none limits trust = .ok vc ∧
+    ∀ roleTable, vc.verified.claim.roleTable = some roleTable →
+      ∃ (vg : IxCC.Exe.Cert.VerifiedExeGrounded) (envBytes : ByteArray),
+        vg.verified = vc.verified ∧
+        ((LayoutIs (shippedClaim vg.verified vg.abi roleTable limits) bytes ∧
+            Tier1.{u} (shippedClaim vg.verified vg.abi roleTable limits) envBytes bytes ∧
+            Tier2 (shippedClaim vg.verified vg.abi roleTable limits) bytes) ∨
+          ∃ addrs : BytesAddrs, vg.abi.convention = .stdinBytes addrs ∧
+            LayoutIs (shippedClaim vg.verified vg.abi roleTable limits) bytes ∧
+            Tier1Stdin.{u} (shippedClaim vg.verified vg.abi roleTable limits) addrs envBytes
+              bytes ∧
+            Tier2 (shippedClaim vg.verified vg.abi roleTable limits) bytes)
+
 /-- **A grounded `--embed-cert` executable meets the shipped-file theorem.** For an
 `Cli.Embedded` at the grounded level (what `compile --exe --embed-cert` writes by default),
-the executable verifier accepted its bytes, and whenever the verified claim names a role table
-there are committed environment bytes for which `LayoutIs`, `Tier1` (or, for a standard-input
-executable, `Tier1Stdin`) and `Tier2` hold on those bytes, over `shippedClaim`. -/
+the executable verifier accepted its bytes, and `GroundedShipped` holds of them. -/
 theorem Embedded.shipped_of_grounded.{u} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} (e : IxCC.Cli.Embedded limits trust)
-    (hl : e.level = .grounded) :
-    ∃ vc : IxCC.Exe.Cert.VerifiedExeCertified,
-      IxCC.Exe.Cert.verifyExeBytesCertified .grounded e.bytes none none limits trust = .ok vc ∧
-      ∀ roleTable, vc.verified.claim.roleTable = some roleTable →
-        ∃ (vg : IxCC.Exe.Cert.VerifiedExeGrounded) (envBytes : ByteArray),
-          vg.verified = vc.verified ∧
-          ((LayoutIs (shippedClaim vg.verified vg.abi roleTable limits) e.bytes ∧
-              Tier1.{u} (shippedClaim vg.verified vg.abi roleTable limits) envBytes e.bytes ∧
-              Tier2 (shippedClaim vg.verified vg.abi roleTable limits) e.bytes) ∨
-            ∃ addrs : BytesAddrs, vg.abi.convention = .stdinBytes addrs ∧
-              LayoutIs (shippedClaim vg.verified vg.abi roleTable limits) e.bytes ∧
-              Tier1Stdin.{u} (shippedClaim vg.verified vg.abi roleTable limits) addrs envBytes
-                e.bytes ∧
-              Tier2 (shippedClaim vg.verified vg.abi roleTable limits) e.bytes) := by
+    {trust : IxCC.Exe.Cert.BigNatTrust} {level : X86.Exe.Cert.CertLevel}
+    (e : IxCC.Cli.Embedded limits trust level) (hl : level = .grounded) :
+    GroundedShipped.{u} limits trust e.bytes := by
+  subst hl
   obtain ⟨vc, hv⟩ := e.verified
-  rw [hl] at hv
   refine ⟨vc, hv, fun roleTable hrole => ?_⟩
   obtain ⟨vg, hvg, hcase⟩ := IxCC.Exe.Cert.verifyExeBytesCertified_grounded hv
   have hrole' : vg.verified.claim.roleTable = some roleTable := hvg ▸ hrole
@@ -82,25 +90,29 @@ theorem Embedded.shipped_of_grounded.{u} {limits : Ix.Kernel.Admission.Limits}
 when embedded at the grounded level, accepted by the executable verifier and meets the
 shipped-file theorem (`Embedded.shipped_of_grounded`). No fact about how `compileCore` computed
 `r` is needed: the acceptance is a field of `Cli.Embedded`, which `Cli.embedCertified` fills
-with the verifier run it performed. -/
+with the verifier run it performed, at the level `Compiled` is indexed by. -/
 theorem compileCore_embedded_grounded.{u} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} (r : IxCC.Cli.Compiled limits trust)
-    {e : IxCC.Cli.Embedded limits trust}
-    (_hexe : r.exe = some (.embedded e)) (hl : e.level = .grounded) :
-    ∃ vc : IxCC.Exe.Cert.VerifiedExeCertified,
-      IxCC.Exe.Cert.verifyExeBytesCertified .grounded e.bytes none none limits trust = .ok vc ∧
-      ∀ roleTable, vc.verified.claim.roleTable = some roleTable →
-        ∃ (vg : IxCC.Exe.Cert.VerifiedExeGrounded) (envBytes : ByteArray),
-          vg.verified = vc.verified ∧
-          ((LayoutIs (shippedClaim vg.verified vg.abi roleTable limits) e.bytes ∧
-              Tier1.{u} (shippedClaim vg.verified vg.abi roleTable limits) envBytes e.bytes ∧
-              Tier2 (shippedClaim vg.verified vg.abi roleTable limits) e.bytes) ∨
-            ∃ addrs : BytesAddrs, vg.abi.convention = .stdinBytes addrs ∧
-              LayoutIs (shippedClaim vg.verified vg.abi roleTable limits) e.bytes ∧
-              Tier1Stdin.{u} (shippedClaim vg.verified vg.abi roleTable limits) addrs envBytes
-                e.bytes ∧
-              Tier2 (shippedClaim vg.verified vg.abi roleTable limits) e.bytes) :=
+    {trust : IxCC.Exe.Cert.BigNatTrust} {level : X86.Exe.Cert.CertLevel}
+    (r : IxCC.Cli.Compiled limits trust level) {e : IxCC.Cli.Embedded limits trust level}
+    (_hexe : r.exe = some (.embedded e)) (hl : level = .grounded) :
+    GroundedShipped.{u} limits trust e.bytes :=
   Embedded.shipped_of_grounded.{u} e hl
+
+/-- **`ixcc compile --exe` without a level flag is grounded.** Whatever `Cli.compileCore`
+returns for options with no certification-level flag is indexed by `.grounded`, so an
+`--embed-cert` executable it returns meets `GroundedShipped`: the default never records or
+verifies a weaker level. -/
+theorem compileCore_default_grounded.{u} {o : IxCC.Cli.Options}
+    {limits : Ix.Kernel.Admission.Limits} {hooks : IxCC.Cli.PipelineHooks}
+    {cfg : Recheck.Config} {inp : Recheck.Input} {bytes eqBytes : ByteArray}
+    {certRoots : List String} {bigNatLib? : Option IxCC.Rt.BigNat.CompiledBigNatLib}
+    {certText? : Option String} {r}
+    (_h : IxCC.Cli.compileCore o limits hooks cfg inp bytes eqBytes certRoots bigNatLib?
+      certText? = .ok r)
+    (hd : o.certLevelExplicit = false) {e} (hexe : r.exe = some (.embedded e)) :
+    GroundedShipped.{u} limits
+      { expectedDigest? := o.expectBigNatDigest, trustedLib? := bigNatLib? } e.bytes :=
+  compileCore_embedded_grounded.{u} r hexe (by simp [IxCC.Cli.Options.effectiveCertLevel, hd])
 
 
 /-- **`ixcc compile --exe` without `--embed-cert`** (neither `--machine` nor `--stdin`): the
@@ -111,7 +123,7 @@ trailer-less bytes for the optimised routes. -/
 theorem buildExecutable_plain {o : IxCC.Cli.Options} {cfg : Recheck.Config} {inp : Recheck.Input}
     {certRoots : List String} {cc : IxCC.Cli.CliCert} {text : String} {a : Recheck.Artifact}
     {bytes eqBytes : ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} {x : IxCC.Cli.ExeOut limits trust}
+    {trust : IxCC.Exe.Cert.BigNatTrust} {x : IxCC.Cli.ExeOut limits trust o.effectiveCertLevel}
     (hemb : o.embedCert = false) (hm : o.machine = false) (hs : o.stdin = false)
     (h : IxCC.Cli.buildExecutable o cfg inp certRoots cc text a bytes eqBytes limits trust = .ok x) :
     ∃ (inp' : X86.Exe.Input) (ce : X86.Exe.Certified inp'),

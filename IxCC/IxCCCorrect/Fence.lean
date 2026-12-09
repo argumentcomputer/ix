@@ -1145,6 +1145,9 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.compileCore_embedded_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.compileCore_embedded_grounded
 
+/-- info: 'IxCC.Correct.compileCore_default_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileCore_default_grounded
+
 /-- info: 'IxCC.Correct.buildExecutable_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.buildExecutable_plain
 
@@ -1170,6 +1173,17 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.checkGroundReplayExt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.checkGroundReplayExt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_object_sound_rc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_object_sound_rc
+
+-- the theorem each data-result status line names exists under that name
+#guard IxCC.Cli.groundedDataTheorem .noOpt == (``IxCC.Correct.checkGroundReplayExt_object_sound).toString
+#guard IxCC.Cli.groundedDataTheorem .rc == (``IxCC.Correct.checkArtifactGroundedExt_object_sound_rc).toString
+#guard IxCC.Cli.groundedDataTheorem .opt == (``IxCC.Correct.checkArtifactGroundedExt_object_sound).toString
 
 /-- info: 'IxCC.Correct.checkArtifactGroundedExt_ground' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_ground

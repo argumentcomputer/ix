@@ -132,13 +132,11 @@ theorem correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT {exe : ByteArray}
         · exact fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact (hns ns ((parseArgsList_ok_length hparse).trans hlen) hst).elim
   · rw [hpol] at hshape
-    obtain ⟨-, hc, -, hr⟩ := IxCC.Exe.Cert.checkArtifactShapeT_checks hshape
-    have hr := hr rfl
     rcases hRcRun hpol with ⟨cert, rcArt, -, hrun, hto⟩ | ⟨cert, rcOptArt, -, hrun, rfl⟩
-    · rw [rcToRecheck_src hto] at hc hr
+    · obtain ⟨hs, hc, ha, hcfg⟩ := IxCC.Exe.Cert.rcToRecheck_fields hto
       have hns : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ SourceStuck rcArt.front.source ns :=
-        fun ns hlen ⟨k, hk⟩ => IxCC.SrcShape.rc_neverStuck_of_checkT_nat (f := rcArt.front) hc ns
-          (by rw [hlen, harityEq]; exact hr) k hk
+        fun ns hlen ⟨k, hk⟩ => IxCC.Exe.Cert.checkArtifactShapeT_plainRc_notStuck hshape hs hc ha
+          hcfg ns (hlen.trans harityEq) k hk
       refine ⟨envBytes, equations, vs.verified.rootNames, inp,
         srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view, SourceTraps rcArt.front.source, SourceStuck rcArt.front.source,
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -154,8 +152,8 @@ theorem correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT {exe : ByteArray}
         · exact fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact (hns ns ((parseArgsList_ok_length hparse).trans hlen) hst).elim
     · have hns : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ SourceStuck rcOptArt.front.source ns :=
-        fun ns hlen ⟨k, hk⟩ => IxCC.SrcShape.rc_neverStuck_of_checkT_nat (f := rcOptArt.front) hc ns
-          (by rw [hlen, harityEq]; exact hr) k hk
+        fun ns hlen ⟨k, hk⟩ => IxCC.Exe.Cert.checkArtifactShapeT_plainRc_notStuck hshape rfl rfl rfl
+          rfl ns (hlen.trans harityEq) k hk
       refine ⟨envBytes, equations, vs.verified.rootNames, inp,
         srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view, SourceTraps rcOptArt.front.source, SourceStuck rcOptArt.front.source,
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,

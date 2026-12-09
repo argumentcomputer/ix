@@ -84,6 +84,12 @@ import IxCC.Compile.Proof
 /-- info: 'IxCC.Compile.checkShapeRc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Compile.checkShapeRc_object_sound
 
+/-- info: 'IxCC.Compile.checkShapeRcT_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Compile.checkShapeRcT_object_sound
+
+/-- info: 'IxCC.Exe.Cert.checkArtifactShapeT_plainRc_notStuck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.checkArtifactShapeT_plainRc_notStuck
+
 /-- info: 'IxCC.Exe.Cert.verifyExeBytesGroundedWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesGroundedWith_sound
 

@@ -600,7 +600,8 @@ def variants (p : Program) (datas : List DataDecl) (words generic : List (Width 
 def prune (p : Program) : Nat → Cert → Cert
   | 0, c => c
   | n + 1, c =>
-    let keep := c.insts.filter fun e => entryOk p c e.1 e.2.1 e.2.2
+    let idx := instIndex c.insts
+    let keep := c.insts.filter fun e => entryOkL (instsAt idx) p c e.1 e.2.1 e.2.2
     if keep.length == c.insts.length then c else prune p n { c with insts := keep }
 
 /-- The certificate with the ranged variants, pruned; as it is where no width is met. -/

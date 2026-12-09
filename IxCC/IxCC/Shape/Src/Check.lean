@@ -1,4 +1,5 @@
 import IxCC.Shape.Src.Judgment
+import IxCC.Src.Proof.NatMap
 
 /-!
 # The shape decision (`IxCC.Shape.Src.Check`; was `IxCCCorrect.Shape2Check`, which re-exports it)
@@ -1439,5 +1440,213 @@ theorem neverWrong_of_cert_enum {f : Recheck.Front} {cert : Cert}
     NeverWrong f.source (r, ns) :=
   neverWrong_of_shape (sig := cert.sig) (ρ := .enum B) (sigOk_of_cert h) hroot ns hc
     (view_enum_ok (sig := cert.sig) hB hcs)
+
+/-! ## `entryOk` with an indexed instance lookup
+
+`synth` finds a constant's candidates by a scan of the instance list (`instsOf`), once per
+constant node it visits, and every instance of a certificate is checked by `entryOk`. The
+functions below are `synth` and `entryOk` with the lookup a parameter, read from the instance
+list grouped by constant (`instIndex`) built once per certificate; `entryOkIdx_eq` proves the
+result equal to `entryOk`'s. -/
+
+/-- `NatMap.get?_setF` with a proof free of `Classical.choice` (the shape fences pin the
+axioms of `certOkT_of_certOk`). -/
+private theorem get?_setF_cf {α : Type} : ∀ (fuel : Nat) (m : NatMap α) (k : Nat)
+    (x : Option α) (k' : Nat),
+    k < fuel → (NatMap.setF fuel m k x).get? k' = if k' = k then x else m.get? k'
+  | 0, _, _, _, _, h => absurd h (Nat.not_lt_zero _)
+  | fuel + 1, m, k, x, k', h => by
+    rw [NatMap.get?_parts m k']
+    unfold NatMap.setF
+    obtain ⟨v, z, o⟩ := m.parts
+    dsimp only
+    have hz : ((0 : Nat) == 0) = true := rfl
+    by_cases hk' : k' = 0
+    · subst hk'
+      by_cases hk : k = 0
+      · subst hk
+        rfl
+      · have hk0 : (k == 0) = false := by simpa using hk
+        rw [ite_eq_right (Ne.symm hk)]
+        by_cases he : k % 2 = 0
+        · have he' : (k % 2 == 0) = true := by simpa using he
+          simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, NatMap.get?, hz]
+        · have he' : (k % 2 == 0) = false := by simpa using he
+          simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, NatMap.get?, hz]
+    · have h0 : (k' == 0) = false := by simpa using hk'
+      by_cases hk : k = 0
+      · subst hk
+        simp only [hz, ↓reduceIte, NatMap.get?, h0, Bool.false_eq_true]
+        rw [ite_eq_right hk']
+      · have hk0 : (k == 0) = false := by simpa using hk
+        by_cases he : k % 2 = 0
+        · have he' : (k % 2 == 0) = true := by simpa using he
+          simp only [hk0, he', h0, Bool.false_eq_true, ↓reduceIte, NatMap.get?]
+          by_cases he2 : k' % 2 = 0
+          · have he2' : (k' % 2 == 0) = true := by simpa using he2
+            simp only [he2', ↓reduceIte]
+            rw [get?_setF_cf fuel z (k / 2) x (k' / 2) (by omega)]
+            by_cases heq : k' = k
+            · subst heq
+              rw [ite_eq_left rfl, ite_eq_left rfl]
+            · have hne : k' / 2 ≠ k / 2 := by omega
+              rw [ite_eq_right hne, ite_eq_right heq]
+          · have he2' : (k' % 2 == 0) = false := by simpa using he2
+            have hne : k' ≠ k := by omega
+            simp only [he2', Bool.false_eq_true, ↓reduceIte]
+            rw [ite_eq_right hne]
+        · have he' : (k % 2 == 0) = false := by simpa using he
+          simp only [hk0, he', h0, Bool.false_eq_true, ↓reduceIte, NatMap.get?]
+          by_cases he2 : k' % 2 = 0
+          · have he2' : (k' % 2 == 0) = true := by simpa using he2
+            have hne : k' ≠ k := by omega
+            simp only [he2', ↓reduceIte]
+            rw [ite_eq_right hne]
+          · have he2' : (k' % 2 == 0) = false := by simpa using he2
+            simp only [he2', Bool.false_eq_true, ↓reduceIte]
+            rw [get?_setF_cf fuel o (k / 2) x (k' / 2) (by omega)]
+            by_cases heq : k' = k
+            · subst heq
+              rw [ite_eq_left rfl, ite_eq_left rfl]
+            · have hne : k' / 2 ≠ k / 2 := by omega
+              rw [ite_eq_right hne, ite_eq_right heq]
+
+
+/-- The instances grouped by constant, each group in list order. -/
+def instIndex (l : List (CId × Levels × Shape)) : NatMap (List (Levels × Shape)) :=
+  l.foldr (fun e m => m.insert e.1 ((e.2.1, e.2.2) :: m.getD e.1 [])) .empty
+
+/-- `instsOf`, read from an index. -/
+def instsAt (m : NatMap (List (Levels × Shape))) (c : CId) (ls : Levels) : List Shape :=
+  (m.getD c []).filterMap fun e => if e.1 = ls then some e.2 else none
+
+theorem instsAt_instIndex :
+    ∀ (l : List (CId × Levels × Shape)) (c : CId) (ls : Levels),
+      instsAt (instIndex l) c ls = instsOf l c ls
+  | [], c, ls => by simp [instsAt, instIndex, NatMap.getD, NatMap.empty, NatMap.get?, instsOf]
+  | (c', ls', σ) :: l, c, ls => by
+    have ih := instsAt_instIndex l c ls
+    have hidx : instIndex ((c', ls', σ) :: l)
+        = (instIndex l).insert c' ((ls', σ) :: (instIndex l).getD c' []) := rfl
+    unfold instsAt NatMap.getD at ih ⊢
+    rw [hidx, NatMap.insert, get?_setF_cf _ _ _ _ _ (Nat.lt_succ_self _)]
+    unfold instsOf
+    by_cases hc : c = c'
+    · subst hc
+      rw [ite_eq_left rfl, Option.getD_some, List.filterMap_cons]
+      by_cases hl : ls' = ls
+      · rw [ite_eq_left hl, ite_eq_left ⟨rfl, hl⟩]
+        exact congrArg _ ih
+      · rw [ite_eq_right hl, ite_eq_right (fun h => hl h.2)]
+        exact ih
+    · rw [ite_eq_right hc, ite_eq_right (fun h => hc h.1.symm)]
+      exact ih
+
+/-- `synth` with the instance lookup `look`. -/
+def synthL (look : CId → Levels → List Shape) (datas : List DataDecl) (lets : List Shape)
+    (ls : Levels) :
+    List Shape → Term → Exp → List Shape
+  | Γ, .var i, _ => ((Γ[i]?).toList).flatMap parts
+  | _, .natLit n, e =>
+    .nat :: (match e with
+      | .full (.natLt b) => if n < b then [.natLt b] else []
+      | _ => [])
+  | _, .strLit _, _ => [.any]
+  | _, .sort _, _ => [.irr]
+  | _, .pi _ _ _, _ => [.irr]
+  | _, .const c us, _ => (look c (us.map (evalUniv ls))).flatMap parts
+  | Γ, .app f a _ r, e =>
+    let asN := synthL look datas lets ls Γ a .none
+    appStep (r.irrAt ls) (readsExp a) (isLam a) (fun e => synthL look datas lets ls Γ a e) asN e
+      (match f with
+      | .lam _ _ _ =>
+        (if r.irrAt ls then [Shape.irr] else asN).flatMap fun σ =>
+          synthL look datas lets ls Γ f (.dom σ)
+      | _ => synthL look datas lets ls Γ f (fnExp e))
+  | Γ, .lam b _ body, e =>
+    match e with
+    | .full (.fn σ τ) =>
+      if b.propWhen.allowsBeta ls then
+        if chkWith (fun e => synthL look datas lets ls (σ :: Γ) body e) (isLam body) τ then
+          [.fn σ τ]
+        else []
+      else []
+    | .dom σ =>
+      if b.propWhen.allowsBeta ls then
+        (synthL look datas lets ls (σ :: Γ) body .none).map fun τ => .fn σ τ
+      else []
+    | _ => []
+  | Γ, .letE _ _ r _ v body, e =>
+    if r.irrAt ls then synthL look datas lets ls (.irr :: Γ) body e
+    else (synthL look datas lets ls Γ v .none ++
+        (if isLam v then
+          lets.filter fun σ => chkWith (fun e => synthL look datas lets ls Γ v e) true σ
+        else [])).flatMap fun σ => synthL look datas lets ls (σ :: Γ) body e
+  | Γ, .proj s i e', _ =>
+    ((synthL look datas lets ls Γ e' .none).flatMap fun σ => projRes datas s i σ).flatMap parts
+
+theorem synthL_eq {look : CId → Levels → List Shape} {insts : List (CId × Levels × Shape)}
+    (hl : ∀ c ls, look c ls = instsOf insts c ls) (datas : List DataDecl) (lets : List Shape)
+    (ls : Levels) :
+    ∀ (t : Term) (Γ : List Shape) (e : Exp),
+      synthL look datas lets ls Γ t e = synth insts datas lets ls Γ t e := by
+  intro t
+  induction t with
+  | const c us => intro Γ e; simp [synthL, synth, hl]
+  | app f a m r ihf iha =>
+    intro Γ e
+    rw [synthL.eq_def, synth.eq_def]
+    simp only [ihf, iha]
+  | lam b d body ihd ihb =>
+    intro Γ e
+    cases e with
+    | full σ => cases σ <;> simp only [synthL, synth, ihb]
+    | _ => simp only [synthL, synth, ihb]
+  | letE nonDep m r ty v body _ ihv ihb => intro Γ e; simp only [synthL, synth, ihv, ihb]
+  | natLit n =>
+    intro Γ e
+    cases e with
+    | full σ => cases σ <;> rfl
+    | _ => rfl
+  | proj s i e' ih => intro Γ e; simp only [synthL, synth, ih]
+  | _ => intro Γ e; simp only [synthL, synth]
+
+/-- `entryOk` with `synth` read through the lookup `look` where it synthesizes a body. -/
+def entryOkL (look : CId → Levels → List Shape) (p : Program) (cert : Cert) (c : CId)
+    (ls : Levels) (σ : Shape) : Bool :=
+  match p.table.resolveOf c with
+  | some (.eqn _ body) =>
+    chkWith (fun e => synthL look cert.datas cert.lets ls [] body e) (isLam body) σ
+  | none =>
+    match p.decl? c with
+    | some (.defn .defn .safe _ _ v) =>
+      chkWith (fun e => synthL look cert.datas cert.lets ls [] v e) (isLam v) σ
+    | some (.defn .opaq .safe _ _ v) =>
+      p.table.isOpaqueByValue c &&
+        chkWith (fun e => synthL look cert.datas cert.lets ls [] v e) (isLam v) σ
+    | _ => entryOk p cert c ls σ
+  | _ => entryOk p cert c ls σ
+
+theorem entryOkL_eq {look : CId → Levels → List Shape} {p : Program} {cert : Cert}
+    (hl : ∀ c ls, look c ls = instsOf cert.insts c ls) (c : CId) (ls : Levels) (σ : Shape) :
+    entryOkL look p cert c ls σ = entryOk p cert c ls σ := by
+  have hs := synthL_eq hl cert.datas cert.lets ls
+  unfold entryOkL
+  split
+  · rename_i body hres
+    simp only [entryOk, hres, hs]
+  · rename_i hres
+    split
+    · rename_i v hd
+      simp only [entryOk, hres, hd, hs]
+    · rename_i v hd
+      simp only [entryOk, hres, hd, hs]
+    · rfl
+  · rfl
+
+/-- `entryOk` through the index of `cert`'s instances. -/
+theorem entryOkIdx_eq (p : Program) (cert : Cert) (c : CId) (ls : Levels) (σ : Shape) :
+    entryOkL (instsAt (instIndex cert.insts)) p cert c ls σ = entryOk p cert c ls σ :=
+  entryOkL_eq (instsAt_instIndex cert.insts) c ls σ
 
 end IxCC.SrcShape

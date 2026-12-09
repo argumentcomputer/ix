@@ -89,9 +89,9 @@ def checkArtifactShapeT (policy : CompilePolicy) (kind : ExeKind) (arity : Nat)
   else if SrcShape.certOkT a.src sc then
     match policy with
     | .plainRc =>
-      if SrcShape.natRootOk a.src sc 0 arity then .ok sc
+      if SrcShape.artDataRootOk a sc 0 arity then .ok sc
       else .error { stage := .cert, code := "shape.root",
-                    message := s!"root 0 is not a Nat root of the plain-RC trap-allowing shape certificate at {arity} parameters" }
+                    message := s!"root 0 is not a Nat or first-order data root of the plain-RC trap-allowing shape certificate at {arity} parameters" }
     | .immortal | .zeroRc =>
       if SrcShape.rootOk a.front sc 0 arity then .ok sc
       else .error { stage := .cert, code := "shape.root",
@@ -1126,7 +1126,7 @@ theorem checkArtifactShapeT_checks {policy : CompilePolicy} {kind : ExeKind}
     (h : checkArtifactShapeT policy kind arity a = .ok sc) :
     kind = .plain ∧ SrcShape.certOkT a.src sc = true ∧
     ((policy = .immortal ∨ policy = .zeroRc) → SrcShape.rootOk a.front sc 0 arity = true) ∧
-    (policy = .plainRc → SrcShape.natRootOk a.src sc 0 arity = true) := by
+    (policy = .plainRc → SrcShape.artDataRootOk a sc 0 arity = true) := by
   cases kind with
   | bytes => simp [checkArtifactShapeT] at h
   | machine => simp [checkArtifactShapeT] at h
@@ -1143,7 +1143,7 @@ theorem checkArtifactShapeT_checks {policy : CompilePolicy} {kind : ExeKind}
         cases policy with
         | plainRc =>
           dsimp only at h
-          cases hr : SrcShape.natRootOk a.src (SrcShape.Produce.produceAllT a.src (a.src.roots.map (·.2))) 0 arity with
+          cases hr : SrcShape.artDataRootOk a (SrcShape.Produce.produceAllT a.src (a.src.roots.map (·.2))) 0 arity with
           | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
           | true =>
             simp only [hr, ↓reduceIte, Except.ok.injEq] at h
@@ -1161,6 +1161,21 @@ theorem checkArtifactShapeT_checks {policy : CompilePolicy} {kind : ExeKind}
             refine ⟨rfl, hc, fun _ => hr, ?_⟩
             intro hp
             cases hp
+
+/-- **No input of the executable's arity is stuck** (plain RC): acceptance by `checkArtifactShapeT`
+gives `NeverStuck` at root 0 of any reference-counted front `a` is the projection of
+(`rcToRecheck_fields`; `RcOptArtifact.toRecheckArtifact` by `rfl`). The source may still trap. -/
+theorem checkArtifactShapeT_plainRc_notStuck {kind : ExeKind} {arity : Nat}
+    {a : Recheck.Artifact} {sc : SrcShape.Cert}
+    (h : checkArtifactShapeT .plainRc kind arity a = .ok sc) {f : Recheck.RcReplay.Front}
+    (hs : f.src = a.src) (hc : f.checked = a.checked) (ha : f.anf = a.anf)
+    (hcfg : f.cfg.base = a.cfg) (ns : List Nat) (hns : ns.length = arity) :
+    IxCC.Progress.NeverStuck f.source (0, ns) := by
+  obtain ⟨-, hcert, -, hr⟩ := checkArtifactShapeT_checks h
+  have hr := hr rfl
+  rw [← hns] at hr
+  rw [← hs] at hcert
+  exact SrcShape.rc_neverStuck_of_dataRootT hcert ns (SrcShape.rcDataRootOk_of_art hs hc ha hcfg hr)
 
 /-- **No input of the executable's arity is stuck** (immortal / zero-RC): acceptance by
 `checkArtifactShapeT` gives `NeverStuck` at root 0 of the replayed front. The source may still

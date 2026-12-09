@@ -2,6 +2,7 @@ import IxCCCorrect.GroundExt
 import IxCC.Ground.ExtRes
 import IxCC.Compile.Proof
 import IxCC.Exe.CertShaped
+import IxCC.VerifySound
 
 /-!
 # Soundness of the data-result grounding gate (`IxCCCorrect.GroundExtRes`)
@@ -287,5 +288,133 @@ theorem checkArtifactGroundedExt_ground {inp : Recheck.Input} {policy : CompileP
         simp only [hp, hb, hr, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
         exact mapError_eq_ok h
   · simp [hp, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind, Except.bind] at h
+
+/-- **A grounded data-result object on the `--opt` route** (plain RC with certified LIR
+optimization; what `compile -o` grounds by default): the plain-RC optimized replay produced
+`a`, `Exe.Cert.checkArtifactShape` accepted its projection at `n` parameters, and the
+data-result gate `Exe.Cert.checkArtifactGroundedExt` grounded root 0. On every covered input
+`ns` of arity `n`, a value `w` the linked object returns is the root's view of a value `sv`
+SrcEval returns, and in every kernel model, `sv` read as a kernel term `eo` at the grounded
+result type denotes what the kernel application of the root to the inputs denotes; the object
+goes wrong at no clock. The conclusion has the shape of `checkGroundReplayExt_object_sound`
+(`--no-opt`); the kernel half is stated per reading `eo`, as there. -/
+theorem checkArtifactGroundedExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.OptReplay.RcOptReplayCert}
+    {a : Recheck.OptReplay.RcOptArtifact} (hrun : Recheck.OptReplay.runOptRc cfg P c = .ok a)
+    {n : Nat} {sc : SrcShape.Cert}
+    (hs : Exe.Cert.checkArtifactShape .plainRc .plain n a.toRecheckArtifact = .ok sc)
+    {inp : Recheck.Input} {target : Ixon.Address} {certText : String}
+    {sig : List FoTyExtP × FoTyExtP}
+    (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target .plain n certText
+      a.toRecheckArtifact = .ok sig)
+    (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size) :
+    sig.1 = List.replicate n .nat ∧
+    ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),
+      a.front.src.roots.head? = some (target, root) ∧
+      keyOf inp.kernel.acc target = some (κ root) ∧
+      ∀ (ns : List Nat), ns.length = n → a.front.Covered c.rc (0, ns) →
+        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+          ∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
+            a.front.view 0 ((Lam.Erase.eraseVal
+              (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
+                Lam.Erase.Proof.obsV) = some w ∧
+            ∀ (M : Model V inp.kernel.acc.env) {es : List KExpr} {eo : KExpr},
+              foArgsExtPB a.front.src sch κ sig.1 (ns.map .lit) es = true →
+              foValExtPB a.front.src sch κ sig.2 sv eo = true →
+              ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V),
+                Denotes M.cval inp.kernel.acc.env φ ρ
+                  (Expr.mkAppN (.const (κ root) []) es) X →
+                Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∧
+        (∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong) := by
+  obtain ⟨-, -, ann, hg'⟩ := checkArtifactGroundedExt_ground hg
+  replace hg' : groundCheckExtRes inp.kernel a.front.src ann n target = .ok sig := hg'
+  obtain ⟨hargs, sch, κ, root, hroot, hkey, hden⟩ := groundCheckExtRes_sound (V := V) hg'
+  refine ⟨hargs, sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
+  have hnw : ¬ a.front.GoesWrong (0, ns) :=
+    Exe.Cert.checkArtifactShape_plainRc_notWrong hs rfl rfl rfl rfl ns hns
+  obtain ⟨hobj, hnwObj⟩ := IxCC.rcOpt_sound_of_neverWrong hrun D hD (0, ns) hi
+    (IxCC.Progress.rc_not_goesWrong_iff.1 hnw)
+  refine ⟨fun k w hw => ?_, hnwObj⟩
+  obtain ⟨k', v, hv, hview⟩ := hobj k w hw
+  have hr0 : a.front.src.roots[0]? = some (target, root) := by
+    cases hl : a.front.src.roots with
+    | nil => rw [hl] at hroot; cases hroot
+    | cons x xs => rw [hl] at hroot; simpa using hroot
+  change Lam.Erase.Proof.srcRun ⟨a.front.src, a.front.checked⟩ (0, ns) k' = .ok v at hv
+  unfold Lam.Erase.Proof.srcRun at hv
+  rw [hr0] at hv
+  dsimp only at hv
+  cases hsv : IxCC.Src.run a.front.src k' root (ns.map .lit) with
+  | ok sv =>
+    rw [hsv] at hv
+    cases hv
+    exact ⟨k', sv, hsv, hview, fun M es eo hA hO φ ρ X hX => hden M hA hsv hO φ ρ X hX⟩
+  | stuck => rw [hsv] at hv; cases hv
+  | trap => rw [hsv] at hv; cases hv
+  | timeout => rw [hsv] at hv; cases hv
+  | resource r => rw [hsv] at hv; cases hv
+
+/-- **A grounded data-result object on `compile`'s plain-RC route without `--opt`** (a sidecar,
+a certificate or several flags taking `Cli.compileCore` rather than `Compile.check`): the
+plain-RC replay produced `rc`, its projection `a` (`toRecheckArtifact`, same backend and so the
+same object) passed `Exe.Cert.checkArtifactShape` at `n` parameters, and the data-result gate
+`Exe.Cert.checkArtifactGroundedExt` grounded root 0. The conclusion is that of
+`checkArtifactGroundedExt_object_sound`, about `rc`'s linked object. -/
+theorem checkArtifactGroundedExt_object_sound_rc {V : Type w} [Ix.Kernel.SetTheory V]
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
+    {rc : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok rc)
+    {a : Recheck.Artifact} (hto : rc.toRecheckArtifact c = .ok a)
+    {n : Nat} {sc : SrcShape.Cert}
+    (hs : Exe.Cert.checkArtifactShape .plainRc .plain n a = .ok sc)
+    {inp : Recheck.Input} {target : Ixon.Address} {certText : String}
+    {sig : List FoTyExtP × FoTyExtP}
+    (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target .plain n certText a = .ok sig)
+    (D : X86.Driver) (hD : D.Ok rc.backend.encoded.text.size) :
+    sig.1 = List.replicate n .nat ∧
+    ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),
+      rc.front.src.roots.head? = some (target, root) ∧
+      keyOf inp.kernel.acc target = some (κ root) ∧
+      ∀ (ns : List Nat), ns.length = n → rc.front.Covered c (0, ns) →
+        (∀ k w, Sem.Lang.run (rc.linked D) (0, ns) k = .ok w →
+          ∃ k' sv, IxCC.Src.run rc.front.src k' root (ns.map .lit) = .ok sv ∧
+            rc.front.view 0 ((Lam.Erase.eraseVal
+              (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) sv).bind
+                Lam.Erase.Proof.obsV) = some w ∧
+            ∀ (M : Model V inp.kernel.acc.env) {es : List KExpr} {eo : KExpr},
+              foArgsExtPB rc.front.src sch κ sig.1 (ns.map .lit) es = true →
+              foValExtPB rc.front.src sch κ sig.2 sv eo = true →
+              ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V),
+                Denotes M.cval inp.kernel.acc.env φ ρ
+                  (Expr.mkAppN (.const (κ root) []) es) X →
+                Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∧
+        (∀ k, ¬ (Sem.Lang.run (rc.linked D) (0, ns) k).GoesWrong) := by
+  obtain ⟨hsrc, hchk, hanf, hcfg⟩ := Exe.Cert.rcToRecheck_fields hto
+  obtain ⟨-, -, ann, hg'⟩ := checkArtifactGroundedExt_ground hg
+  rw [← hsrc] at hg'
+  obtain ⟨hargs, sch, κ, root, hroot, hkey, hden⟩ := groundCheckExtRes_sound (V := V) hg'
+  refine ⟨hargs, sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
+  have hnw : ¬ rc.front.GoesWrong (0, ns) :=
+    Exe.Cert.checkArtifactShape_plainRc_notWrong hs hsrc hchk hanf hcfg ns hns
+  obtain ⟨hobj, hnwObj⟩ := IxCC.Progress.rc_sound_of_neverWrong hrun D hD (0, ns) hi
+    (IxCC.Progress.rc_not_goesWrong_iff.1 hnw)
+  refine ⟨fun k w hw => ?_, hnwObj⟩
+  obtain ⟨k', v, hv, hview⟩ := hobj k w hw
+  have hr0 : rc.front.src.roots[0]? = some (target, root) := by
+    cases hl : rc.front.src.roots with
+    | nil => rw [hl] at hroot; cases hroot
+    | cons x xs => rw [hl] at hroot; simpa using hroot
+  change Lam.Erase.Proof.srcRun ⟨rc.front.src, rc.front.checked⟩ (0, ns) k' = .ok v at hv
+  unfold Lam.Erase.Proof.srcRun at hv
+  rw [hr0] at hv
+  dsimp only at hv
+  cases hsv : IxCC.Src.run rc.front.src k' root (ns.map .lit) with
+  | ok sv =>
+    rw [hsv] at hv
+    cases hv
+    exact ⟨k', sv, hsv, hview, fun M es eo hA hO φ ρ X hX => hden M hA hsv hO φ ρ X hX⟩
+  | stuck => rw [hsv] at hv; cases hv
+  | trap => rw [hsv] at hv; cases hv
+  | timeout => rw [hsv] at hv; cases hv
+  | resource r => rw [hsv] at hv; cases hv
 
 end IxCC.Correct

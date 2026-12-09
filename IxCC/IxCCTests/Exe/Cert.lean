@@ -369,13 +369,30 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
      "-o", (work / "k1_multiroot_grounded.o").toString])
   expect a (mrCode != 0 && (mrOut.splitOn "ground.multiroot").length > 1)
     s!"S7-5: compile --opt --grounded with several roots refused with ground.multiroot (exit {mrCode}): {mrOut}"
-  -- Routes grounding does not cover fall back to --shape-only by default, visibly
+  -- Routes grounding does not cover are refused at the default level, naming --shape-only, and
+  -- accepted at --shape-only
+  let mdObj := work / "k1_multiroot_default.o"
   let (mdOut, mdCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["compile", "fixtures/ixon-v4/k1/k1.ixe", "--equations", "fixtures/ixon-v4/k1/equations.json",
-     "--root", "K1.fib", "--root", "K1.gcd", "-o", (work / "k1_multiroot_default.o").toString])
-  expect a (mdCode == 0 && (mdOut.splitOn "grounding does not cover").length > 1 &&
-      (mdOut.splitOn "certification: shaped").length > 1)
-    s!"S7-5: default compile with several roots falls back to shaped with a note (exit {mdCode}): {mdOut}"
+     "--root", "K1.fib", "--root", "K1.gcd", "-o", mdObj.toString])
+  expect a (mdCode == 1 && (mdOut.splitOn "ground.multiroot").length > 1 &&
+      (mdOut.splitOn IxCC.Cli.shapeOnlyHint).length > 1 &&
+      (mdOut.splitOn "certification:").length == 1 && !(← mdObj.pathExists))
+    s!"S7-5: default compile with several roots refused naming --shape-only, nothing written (exit {mdCode}): {mdOut}"
+  let (msOut, msCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", "fixtures/ixon-v4/k1/k1.ixe", "--equations", "fixtures/ixon-v4/k1/equations.json",
+     "--root", "K1.fib", "--root", "K1.gcd", "--shape-only", "-o", (work / "k1_multiroot_shaped.o").toString])
+  expect a (msCode == 0 && (msOut.splitOn "certification: shaped").length > 1 &&
+      (msOut.splitOn "ixcc: note").length == 1)
+    s!"S7-5: compile --shape-only with several roots accepted at shaped (exit {msCode}): {msOut}"
+  let mchExe := work / "mach_default_refused"
+  let (mcOut, mcCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", "fixtures/corpus/phase1-machines/machines.ixe", "--equations",
+     "fixtures/corpus/phase1-machines/machines.equations.json", "--root", "Machines.fibMain",
+     "--exe", mchExe.toString, "--machine"])
+  expect a (mcCode == 2 && (mcOut.splitOn "refuses --machine").length > 1 &&
+      (mcOut.splitOn IxCC.Cli.shapeOnlyHint).length > 1 && !(← mchExe.pathExists))
+    s!"S7-5: default compile --machine refused naming --shape-only, nothing written (exit {mcCode}): {mcOut}"
   -- A pair root: HOOK (a) types it (a first-order data root of `Nat`s on plain RC); the scalar
   -- grounding refuses its result type and the data-result gate grounds it, so the default and
   -- --grounded levels are both grounded, without a note
@@ -383,13 +400,29 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
     "fixtures/ixon-v4/bench-pairs/const_fold.equations.json", "--root", "entry", "--rc", "on", "--opt"]
   let (prOut, prCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     (["compile"] ++ pairRef ++ ["-o", (work / "const_fold_default.o").toString]))
-  expect a (prCode == 0 && (prOut.splitOn "certification: grounded").length > 1 &&
-      (prOut.splitOn "note").length == 1)
+  expect a (prCode == 0 && (prOut.splitOn "certification: grounded, data result (").length > 1 &&
+      (prOut.splitOn "Tier1/Tier2 grounding verified").length == 1 &&
+      (prOut.splitOn "ixcc: note").length == 1)
     s!"S7-5: default compile of a pair root is grounded by the data-result gate (exit {prCode}): {prOut}"
   let (pgOut, pgCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     (["compile"] ++ pairRef ++ ["--grounded", "-o", (work / "const_fold_grounded.o").toString]))
-  expect a (pgCode == 0 && (pgOut.splitOn "certification: grounded").length > 1)
+  expect a (pgCode == 0 && (pgOut.splitOn "certification: grounded, data result (").length > 1)
     s!"S7-5: compile --grounded of a pair root accepted by the data-result gate (exit {pgCode}): {pgOut}"
+  -- the data-result gate covers object output only: at the default level an executable of a pair
+  -- root is refused by grounding, naming --shape-only; under --shape-only the executable writer
+  -- declines it
+  let pairExe := work / "const_fold_exe"
+  let (pdOut, pdCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    (["compile"] ++ pairRef ++ ["--exe", pairExe.toString, "--embed-cert"]))
+  expect a (pdCode == 1 && (pdOut.splitOn "ground.").length > 1 &&
+      (pdOut.splitOn IxCC.Cli.shapeOnlyHint).length > 1 &&
+      (pdOut.splitOn "certification:").length == 1 && !(← pairExe.pathExists))
+    s!"S7-5: default compile --exe of a pair root refused by grounding naming --shape-only (exit {pdCode}): {pdOut}"
+  let (peOut, peCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    (["compile"] ++ pairRef ++ ["--exe", pairExe.toString, "--embed-cert", "--shape-only"]))
+  expect a (peCode != 0 && (peOut.splitOn "exe.result").length > 1 &&
+      (peOut.splitOn "data result").length == 1 && !(← pairExe.pathExists))
+    s!"S7-5: compile --shape-only --exe of a pair root declined with exe.result (exit {peCode}): {peOut}"
   let (psOut, psCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     (["compile"] ++ pairRef ++ ["--shape-only", "-o", (work / "const_fold_shaped.o").toString]))
   expect a (psCode == 0 && (psOut.splitOn "certification: shaped (").length > 1 &&
@@ -399,23 +432,34 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
   let (pnOut, pnCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["compile", "fixtures/ixon-v4/bench-pairs/const_fold.ixe", "--root", "entry", "--no-opt",
      "-o", (work / "const_fold_noopt.o").toString])
-  expect a (pnCode == 0 && (pnOut.splitOn "certification: grounded").length > 1)
+  expect a (pnCode == 0 && (pnOut.splitOn "certification: grounded, data result (").length > 1)
     s!"S7-5: default --no-opt compile of a pair root is grounded (exit {pnCode}): {pnOut}"
   let (pnGOut, pnGCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["compile", "fixtures/ixon-v4/bench-pairs/const_fold.ixe", "--root", "entry", "--no-opt",
      "--grounded", "-o", (work / "const_fold_noopt_grounded.o").toString])
-  expect a (pnGCode == 0 && (pnGOut.splitOn "certification: grounded").length > 1)
+  expect a (pnGCode == 0 && (pnGOut.splitOn "certification: grounded, data result (").length > 1)
     s!"S7-5: --no-opt --grounded compile of a pair root accepted (exit {pnGCode}): {pnGOut}"
   -- An executable renders a Nat or a constructor without fields, so the trailer check uses a
   -- `Bool` root on plain RC, which HOOK (a) types only as a `Nat` root
   let bdir := "fixtures/corpus/phase1-boundary"
-  let beqExe := work / "beq_rc_default"
+  let beqArgs := ["compile", s!"{bdir}/boundary.ixe", "--equations", s!"{bdir}/boundary.equations.json",
+    "--root", "Boundary.beq", "--rc", "on", "--opt"]
+  for (label, flags) in [("default level", ([] : List String)), ("--grounded", ["--grounded"]),
+      ("--shape-only", ["--shape-only"])] do
+    let refusedExe := work / "beq_rc_refused"
+    let (brOut, brCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (beqArgs ++ flags ++ ["--exe", refusedExe.toString, "--embed-cert"]))
+    expect a (brCode == 1 && (brOut.splitOn "shape.root").length > 1 &&
+        (brOut.splitOn IxCC.Cli.replayOnlyHint).length > 1 &&
+        (brOut.splitOn "certification:").length == 1 && !(← refusedExe.pathExists))
+      s!"S7-5: compile --exe ({label}) of a Bool plain-RC root refused naming --replay-only, \
+        nothing written (exit {brCode}): {brOut}"
+  let beqExe := work / "beq_rc_replay_only"
   let (beOut, beCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["compile", s!"{bdir}/boundary.ixe", "--equations", s!"{bdir}/boundary.equations.json",
-     "--root", "Boundary.beq", "--rc", "on", "--opt", "--exe", beqExe.toString, "--embed-cert"])
-  expect a (beCode == 0 &&
-      (beOut.splitOn "certification: replayed only (root result type not covered by the shape check").length > 1)
-    s!"S7-5: default compile --exe of a Bool plain-RC root falls back to replay-only (exit {beCode}): {beOut}"
+    (beqArgs ++ ["--replay-only", "--exe", beqExe.toString, "--embed-cert"]))
+  expect a (beCode == 0 && (beOut.splitOn "certification: replay-only").length > 1 &&
+      (beOut.splitOn "ixcc: note").length == 1)
+    s!"S7-5: compile --replay-only --exe of a Bool plain-RC root accepted at replay-only (exit {beCode}): {beOut}"
   let beqBytes ← IO.FS.readBinFile beqExe
   let beqLevelOk : Bool := match IxCC.verifyExeBytesCertified .replayOnly beqBytes with
     | .ok c => c.enforcedLevel == .replayOnly
@@ -425,7 +469,7 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
       (["--replay-only"], 0)] do
     let (bvOut, bvCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
       (["verify-exe", beqExe.toString] ++ flags))
-    expectEq a bvCode code s!"S7-5: verify-exe {flags} on a replay-only fallback executable: {bvOut}"
+    expectEq a bvCode code s!"S7-5: verify-exe {flags} on a replay-only executable: {bvOut}"
     if code == 0 then
       expect a ((bvOut.splitOn "certification: replay-only").length > 1)
         s!"S7-5: verify-exe --replay-only reports the replay-only level: {bvOut}"
@@ -600,8 +644,11 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       expect a (c.shape?.map (·.1) == some .array)
         "array-qsort: IxCC.verifyExeBytesCertified .shaped reports the array shape mode"
     | .error e => expect a false s!"array-qsort: IxCC.verifyExeBytesCertified .shaped refused: {e.render}"
-    let vcAq ← IxCC.Cli.main ["verify-exe", aqExe.toString]
-    expectEq a vcAq 0 "ixcc verify-exe (array-qsort, shaped)"
+    let (vcAqDefOut, vcAqDef) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", aqExe.toString])
+    expect a (vcAqDef == 3 && (vcAqDefOut.splitOn "carries certification level shaped").length > 1)
+      s!"default ixcc verify-exe refuses a shaped executable (array-qsort, exit {vcAqDef}): {vcAqDefOut}"
+    let vcAq ← IxCC.Cli.main ["verify-exe", aqExe.toString, "--shape-only"]
+    expectEq a vcAq 0 "ixcc verify-exe --shape-only (array-qsort, shaped)"
     if o.run then
       runChecked a "array_qsort_shaped 1000" aqExe ["1000"] 0 "1000413603308\n" ""
   out := out.push "array_qsort_shaped (plain, shaped, trap-allowing): compiled and verified"
@@ -808,7 +855,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     "fib mode 0x02 exposes coreHash, metrics, and decoded CertMode02Payload"
   checkHardenedLayout a "fib_opt_m02_cert" fibM2Bytes vFibM2.coreSize
   let vcm2 ← IxCC.Cli.main ["verify-exe", fibM2Exe.toString]
-  expectEq a vcm2 0 "ixcc verify-exe mode 0x02 (fib --opt)"
+  expectEq a vcm2 3 "default ixcc verify-exe refuses a shaped mode 0x02 executable (fib --opt --shape-only)"
   let vcm2 ← IxCC.Cli.main ["verify-exe", fibM2Exe.toString, "--shape-only"]
   expectEq a vcm2 0 "ixcc verify-exe --shape-only mode 0x02 (fib --opt)"
   -- Mode 0x02 field-specific byte-tamper negative controls (magic, mode, certKind, proto, certLevel,

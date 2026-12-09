@@ -1,4 +1,5 @@
 import IxCC.Shape.Src.Tree
+import IxCC.Shape.Src.CheckT
 
 /-! Required axiom fences for the source-level shape discipline in production
 (`IxCC.Shape.Progress`, `IxCC.Shape.Src.*`): the progress statements' discharge lemmas (moved
@@ -168,6 +169,9 @@ case. Each is within
 
 /-- info: 'IxCC.SrcShape.rc_neverWrong_of_dataRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.rc_neverWrong_of_dataRoot
+
+/-- info: 'IxCC.SrcShape.rc_neverStuck_of_dataRootT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.rc_neverStuck_of_dataRootT
 
 /-- info: 'IxCC.SrcShape.rcDataRootOk_of_art' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.rcDataRootOk_of_art
