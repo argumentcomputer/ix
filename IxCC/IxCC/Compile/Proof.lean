@@ -451,6 +451,66 @@ theorem checkShapeRc_notWrong {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : Sr
   rw [← hns] at hr
   exact IxCC.Progress.rc_not_goesWrong_iff.2 (SrcShape.rc_neverWrong_of_check hc ns hr)
 
+/-- What `checkShapeZeroT` checked: `SrcShape.certOkT` and `SrcShape.rootOk` at `n`. -/
+theorem checkShapeZeroT_checks {a : Recheck.Artifact} {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeZeroT a n = .ok sc) :
+    sc = shapeCertTOf a.src ∧
+    SrcShape.certOkT a.src sc = true ∧
+    SrcShape.rootOk a.front sc 0 n = true := by
+  unfold checkShapeZeroT at h
+  try simp only at h
+  split at h
+  · cases h
+  · split at h
+    · rename_i hc
+      split at h
+      · rename_i hr
+        cases h
+        exact ⟨rfl, hc, hr⟩
+      · cases h
+    · cases h
+
+/-- What `checkShapeRcT` checked: `SrcShape.certOkT` and `SrcShape.natRootOk` at `n`. -/
+theorem checkShapeRcT_checks {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeRcT a n = .ok sc) :
+    sc = shapeCertTOf a.front.src ∧
+    SrcShape.certOkT a.front.src sc = true ∧
+    SrcShape.natRootOk a.front.src sc 0 n = true := by
+  unfold checkShapeRcT at h
+  try simp only at h
+  split at h
+  · cases h
+  · split at h
+    · rename_i hc
+      split at h
+      · rename_i hr
+        cases h
+        exact ⟨rfl, hc, hr⟩
+      · cases h
+    · cases h
+
+/-- **No input of arity `n` is stuck** (zero-RC-format path): acceptance by `checkShapeZeroT`
+gives `NeverStuck` at root 0; the source may trap. -/
+theorem checkShapeZeroT_notStuck {a : Recheck.Artifact} {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeZeroT a n = .ok sc) (ns : List Nat) (hns : ns.length = n) :
+    IxCC.Progress.NeverStuck a.front.source (0, ns) := by
+  obtain ⟨-, hc, hr⟩ := checkShapeZeroT_checks h
+  rw [← hns] at hr
+  unfold SrcShape.rootOk at hr
+  simp only [Bool.or_eq_true] at hr
+  rcases hr with hn | hn
+  · exact SrcShape.neverStuck_of_checkT_nat (f := a.front) hc ns hn
+  · exact SrcShape.neverStuck_of_checkT_enum (f := a.front) hc ns hn
+
+/-- **No input of arity `n` is stuck** (plain-RC path): acceptance by `checkShapeRcT` gives
+`NeverStuck` at root 0 of the RC front; the source may trap. -/
+theorem checkShapeRcT_notStuck {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeRcT a n = .ok sc) (ns : List Nat) (hns : ns.length = n) :
+    IxCC.Progress.NeverStuck a.front.source (0, ns) := by
+  obtain ⟨-, hc, hr⟩ := checkShapeRcT_checks h
+  rw [← hns] at hr
+  exact SrcShape.rc_neverStuck_of_checkT_nat hc ns hr
+
 /-- **A successful `compileShaped` is a successful `check`, `build`, and HOOK (a)
 `checkShape`.** -/
 theorem compileShaped_parts {envBytes : ByteArray} {target : Ixon.Address} {opts : Options}

@@ -1320,18 +1320,52 @@ def embedOutput (envBytes : ByteArray) (opts : Compile.Options) (c : Compile.Che
       "the executable verifier returned another claim, cert mode, or cert level than the one compiled")
   pure (file, paySz, out.claim.legacy)
 
+/-- HOOK (a) on what `Compile.check` accepted: the scalar discipline (`Compile.checkShape`), else,
+for a plain executable refused on its shape, the trap-allowing one (`Compile.checkShapeT`).
+Returns whether the trap-allowing check is the one that accepted. -/
+def checkShapeOrT (rep : Compile.Replay) (n : Nat) (kind : X86.Exe.Cert.ExeKind) :
+    Except Err Bool :=
+  match Compile.checkShape rep n with
+  | .ok _ => .ok false
+  | .error e =>
+    if kind == .plain && e.code.startsWith "shape." then
+      match Compile.checkShapeT rep n with
+      | .ok _ => .ok true
+      | .error eT => .error { e with message := s!"{e.message}; trap-allowing shape check: {eT.message}" }
+    else .error e
+
+/-- HOOK (a) on a replayed artifact: `Exe.Cert.checkArtifactShape`, else, for a plain executable
+refused on its shape, `Exe.Cert.checkArtifactShapeT`. Returns whether the trap-allowing check is
+the one that accepted. -/
+def checkArtifactShapeOrT (policy : CompilePolicy) (kind : X86.Exe.Cert.ExeKind) (arity : Nat)
+    (a : Artifact) : Except Err Bool :=
+  match Exe.Cert.checkArtifactShape policy kind arity a with
+  | .ok _ => .ok false
+  | .error e =>
+    if kind == .plain && e.code.startsWith "shape." then
+      match Exe.Cert.checkArtifactShapeT policy kind arity a with
+      | .ok _ => .ok true
+      | .error eT => .error { e with message := s!"{e.message}; trap-allowing shape check: {eT.message}" }
+    else .error e
+
 /-- Honest user-facing status line for each enforced certification level. -/
-def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false) : String :=
+def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
+    (trapAllowed : Bool := false) : String :=
   match lvl with
+  | .shaped =>
+    if trapAllowed then
+      "certification: shaped, trap-allowing (HOOK (a) array shape verified, no stuck-source escape; \
+        the source may trap and the executable reports it; grounding not run — kernel meaning not \
+        established)"
+    else
+      "certification: shaped (HOOK (a) shape verified, no stuck-source escape; \
+        grounding not run — kernel meaning not established)"
   | .grounded =>
     if viaDefaultExe then
       "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2 grounding \
         verified; Compile.compileCertifiedGrounded)"
     else
       "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2 grounding verified)"
-  | .shaped =>
-    "certification: shaped (HOOK (a) shape verified, no stuck-source escape; \
-      grounding not run — kernel meaning not established)"
   | .replayOnly =>
     "certification: replay-only (shape and grounding NOT enforced; stuck-source escape present)"
 
@@ -1362,6 +1396,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   let a := c.replay.artifact
   let mut outputs : Array Output := #[]
   let mut stdout : Array String := #[]
+  let mut trapAllowed := false
   if let some f := o.out then outputs := outputs.push { path := f, bytes := a.object }
   if let some f := o.exe then
     let out ← compileStep fun _ => Compile.build target opts c
@@ -1371,8 +1406,8 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
         Compile.checkShape c.replay (Compile.paramsOf opts.kind out.claim.arity)
       let () ← compileStep fun _ => Compile.groundHookTier1 c out sc
     | .shaped =>
-      let _ ← compileStep fun _ =>
-        Compile.checkShape c.replay (Compile.paramsOf opts.kind out.claim.arity)
+      trapAllowed ← compileStep fun _ =>
+        checkShapeOrT c.replay (Compile.paramsOf opts.kind out.claim.arity) opts.kind
     | .replayOnly => pure ()
     let (exeBytes, certInfo?) ← if o.embedCert then do
         let verifyFn := fun b =>
@@ -1383,7 +1418,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
       else pure (out.exe, none)
     outputs := outputs.push { path := f, bytes := exeBytes, executable := true }
     if let some (_, claim) := certInfo? then stdout := stdout.push (claimLine claim)
-    stdout := stdout.push (certStatusLine o.effectiveCertLevel (viaDefaultExe := true))
+    stdout := stdout.push (certStatusLine o.effectiveCertLevel (viaDefaultExe := true) trapAllowed)
     if o.stats then
       let sizes := match certInfo? with
         | some (paySz, _) => s!"core {out.exe.size}, .ix.cert {paySz}, "
@@ -1397,9 +1432,10 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
       let sc ← compileStep fun _ => Compile.checkShape c.replay (Compile.paramsOf opts.kind arity)
       let _ ← compileStep fun _ => Compile.checkGroundReplay c.inp c.replay opts.kind target sc
     | .shaped =>
-      let _ ← compileStep fun _ => Compile.checkShape c.replay (Compile.paramsOf opts.kind arity)
+      trapAllowed ← compileStep fun _ =>
+        checkShapeOrT c.replay (Compile.paramsOf opts.kind arity) opts.kind
     | .replayOnly => pure ()
-    stdout := stdout.push (certStatusLine o.effectiveCertLevel)
+    stdout := stdout.push (certStatusLine o.effectiveCertLevel (trapAllowed := trapAllowed))
   if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := c.cert.toUTF8 }
   if let some f := o.signatures then
     outputs := outputs.push { path := f, bytes := ((signaturesJson a).pretty ++ "\n").toUTF8 }
@@ -1479,7 +1515,7 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
     if let some m := v.metrics? then
       out := out.push s!"metrics: code {m.codeBytes} bytes, static-cost {m.staticCost}, \
         max-stack {m.maxStackBytes} bytes, elf {m.elfBytes} bytes, policy-tier {m.policyTier}"
-  out := out.push (certStatusLine vc.enforcedLevel)
+  out := out.push (certStatusLine vc.enforcedLevel (trapAllowed := vc.trapAllowed))
   if o.stats then
     out := out.push s!"layout: stack {v.layout.stack} bytes, region {v.layout.region} bytes, roots {v.rootNames}"
     out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
@@ -1608,6 +1644,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   if let some l := Src.Table.wordHintLine hints then IO.eprintln l
   let mut outputs : Array Output := #[]
   let mut stdout : Array String := postLines
+  let mut trapAllowed := false
   let o ← if o.command == "compile" && !o.certLevelExplicit &&
       o.effectiveCertLevel == .grounded && a.roots.length != 1 then do
       IO.eprintln (groundFallbackNote s!"{a.roots.length} roots")
@@ -1648,12 +1685,12 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         if a.roots.length == 1 then
           let arity := (a.roots.head?.map (·.params)).getD 0
-          let _ ← phase .declined (lift fun _ =>
-            Exe.Cert.checkArtifactShape shapePolicy exeKind arity a)
+          trapAllowed ← phase .declined (lift fun _ =>
+            checkArtifactShapeOrT shapePolicy exeKind arity a)
         else
           let _ ← phase .declined (lift fun _ =>
             Exe.Cert.checkAllRootsShape shapePolicy a)
-      stdout := stdout.push (certStatusLine .shaped)
+      stdout := stdout.push (certStatusLine .shaped (trapAllowed := trapAllowed))
     | .replayOnly =>
       stdout := stdout.push (certStatusLine .replayOnly)
   if let some f := o.out then outputs := outputs.push { path := f, bytes := a.object }

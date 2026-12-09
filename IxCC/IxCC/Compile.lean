@@ -5,6 +5,7 @@ import IxCC.Exe
 import IxCC.X86.Exe.Cert
 import IxCC.Shape.Src.Hook
 import IxCC.Shape.Src.Produce
+import IxCC.Shape.Src.ProduceT
 import IxCC.Ground.Pipeline
 
 /-! # `compile`: the compiler as one pure function (`IxCC.Compile`)
@@ -566,6 +567,45 @@ parameters. Eliminates the "source goes wrong" escape (`checkShapeZero_notWrong`
 def checkShape : Replay → Nat → Except Err SrcShape.Cert
   | .zero _ a, n => checkShapeZero a n
   | .plain _ rc _, n => checkShapeRc rc n
+
+/-- Untrusted trap-allowing shape certificate (`produceAllT`) proposed for all roots of a checked
+source program; soundness rests solely on `SrcShape.certOkT` and the root checks. -/
+def shapeCertTOf (src : Src.Program) : SrcShape.Cert :=
+  SrcShape.Produce.produceAllT src (src.roots.map (·.2))
+
+/-- **HOOK (a), trap-allowing discipline, on a zero-RC-format replay artifact** at `n`
+parameters: `SrcShape.certOkT` and `SrcShape.rootOk`. Admits array programs; acceptance gives
+`NeverStuck` at root 0 (`checkShapeZeroT_notStuck`), not `NeverWrong`. -/
+def checkShapeZeroT (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
+  let sc := shapeCertTOf a.src
+  if maxShapeInsts < sc.insts.length then
+    .error (shapeErr "shape.large"
+      s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
+  else if SrcShape.certOkT a.src sc then
+    if SrcShape.rootOk a.front sc 0 n then .ok sc
+    else .error (shapeErr "shape.root"
+      s!"root 0 is not a Nat or enumeration root of the trap-allowing shape certificate at {n} parameters")
+  else
+    .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
+
+/-- **HOOK (a), trap-allowing discipline, on a plain-RC replay artifact** at `n` parameters:
+`SrcShape.certOkT` and `SrcShape.natRootOk` on the RC front's source. -/
+def checkShapeRcT (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
+  let sc := shapeCertTOf a.front.src
+  if maxShapeInsts < sc.insts.length then
+    .error (shapeErr "shape.large"
+      s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
+  else if SrcShape.certOkT a.front.src sc then
+    if SrcShape.natRootOk a.front.src sc 0 n then .ok sc
+    else .error (shapeErr "shape.root"
+      s!"root 0 is not a Nat root of the plain-RC trap-allowing shape certificate at {n} parameters")
+  else
+    .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
+
+/-- **HOOK (a), trap-allowing discipline**, on what `Compile.check` accepted. -/
+def checkShapeT : Replay → Nat → Except Err SrcShape.Cert
+  | .zero _ a, n => checkShapeZeroT a n
+  | .plain _ rc _, n => checkShapeRcT rc n
 
 /-- **HOOK (b): parametric grounding hook** run after `check`, `build`, and HOOK (a)
 (`checkShape`). Instantiated in production by `groundHookTier1` (`compileCertifiedGrounded`). -/

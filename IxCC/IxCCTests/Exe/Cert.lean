@@ -510,6 +510,41 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     runChecked a "fib_cert bad arg" fibExe ["nope"] 3 "" "ixcc: an argument is not a decimal natural number\n"
   out := out.push s!"fib_cert (plain, grounded): core {vFib.coreSize} B, total {fibBytes.size} B, {nTamper} tamper/smuggling controls refused"
 
+  -- 1b. An array program (array-qsort) at `--shape-only`: the scalar shape check refuses it and
+  --     the trap-allowing one (`certOkT`) accepts it, so the executable verifies at `.shaped`,
+  --     trap-allowing.
+  let arrFx := "fixtures/ixon-v4/bench-arrays"
+  let aqExe := work / "array_qsort_shaped"
+  let cAq ← IxCC.Cli.main ["compile", s!"{arrFx}/array-qsort.ixe", "--equations",
+    s!"{arrFx}/array-qsort.equations.json", "--shape-only", "--exe", aqExe.toString, "--embed-cert"]
+  expectEq a cAq 0 "ixcc compile --shape-only --exe --embed-cert (array-qsort)"
+  if cAq == 0 then
+    let aqBytes ← IO.FS.readBinFile aqExe
+    match verifyExeBytesShaped aqBytes with
+    | .ok _ => expect a false "array-qsort: the scalar shape verifier accepted an array program"
+    | .error e =>
+      expect a (e.code.startsWith "shape.")
+        s!"array-qsort: the scalar shape verifier refuses at the shape check (got {e.code})"
+    match verifyExeBytesShapedT aqBytes with
+    | .ok _ => pure ()
+    | .error e => expect a false s!"array-qsort: verifyExeBytesShapedT refused: {e.render}"
+    match IxCC.Exe.Cert.verifyExeBytesCertified .shaped aqBytes with
+    | .ok c =>
+      expect a (c.enforcedLevel == .shaped && c.trapAllowed && c.verified.certLevel == .shaped)
+        "array-qsort: verified at .shaped, trap-allowing"
+    | .error e => expect a false s!"array-qsort: verifyExeBytesCertified .shaped refused: {e.render}"
+    match IxCC.verifyExeBytesCertified .shaped aqBytes with
+    | .ok c =>
+      expect a (c.shape?.map (·.1) == some .array)
+        "array-qsort: IxCC.verifyExeBytesCertified .shaped reports the array shape mode"
+    | .error e => expect a false s!"array-qsort: IxCC.verifyExeBytesCertified .shaped refused: {e.render}"
+    let vcAq ← IxCC.Cli.main ["verify-exe", aqExe.toString]
+    expectEq a vcAq 0 "ixcc verify-exe (array-qsort, shaped)"
+    if o.run then
+      runChecked a "array_qsort_shaped 1000" aqExe ["1000"] 0 "1000413603308\n" ""
+  out := out.push "array_qsort_shaped (plain, shaped, trap-allowing): compiled and verified"
+
+
   -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy; optimized and grounded by default)
   let fibRcExe := work / "fib_rc_cert"
   let c2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
