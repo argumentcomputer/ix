@@ -1,6 +1,6 @@
 import IxCCTests.Exe.Run
 import IxCC.Exe.Cert
-import IxCC.Exe.CertShaped
+import IxCC.Check
 import IxCC.CompileClaim
 import IxCC.VerifySound
 

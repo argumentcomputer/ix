@@ -13,7 +13,7 @@ import IxCC.Ground.ExtRes
 Strengthens `IxCC.Exe.Cert.verifyExeBytes` with production HOOK (a) shape verification
 (`checkArtifactShape`, `checkAllRootsShape`, `verifyExeBytesShaped`) and production
 HOOK (b) kernel-meaning grounding verification (`checkArtifactGrounded`,
-`verifyExeBytesGrounded`, `verifyExeBytesCertified`) without modifying `verifyExeBytes` or
+`verifyExeBytesGrounded`) without modifying `verifyExeBytes` or
 introducing an import cycle with `IxCC.Shape.Progress`:
 
 - `checkArtifactShape` / `checkAllRootsShape`: verifies the untrusted shape producer's
@@ -23,9 +23,9 @@ introducing an import cycle with `IxCC.Shape.Progress`:
 - `checkArtifactGrounded`: runs production `IxCC.Correct.groundShapeCheck` (zero-RC /
   immortal) or `IxCC.Correct.groundShapeCheckRc` (plain-RC) on the exact replayed artifact
   and shape certificate, failing closed on `--bignat`, `--opt`, and `--machine`.
-- `verifyExeBytesShaped` / `verifyExeBytesGrounded` / `verifyExeBytesCertified`: single-pass
-  `.ix.cert` Mode `0x01` / `0x02` verifiers with anti-downgrade `CertLevel` enforcement
-  (used by `ixcc verify-exe`), failing closed on BigNat and any check refusal.
+- `verifyExeBytesShaped` / `verifyExeBytesGrounded`: single-pass `.ix.cert` Mode `0x01` /
+  `0x02` verifiers, the level stages of `IxCC.Check.run`, failing closed on BigNat and any
+  check refusal.
 - `verifyExeBytesShaped_sound_at` / `verifyExeBytesGrounded_sound`: end-to-end soundness
   parametric in arbitrary kernel `limits`. -/
 
@@ -244,8 +244,7 @@ structure VerifiedExeGrounded where
   shapeCert : SrcShape.Cert
   abi : IxCC.Correct.Abi
 
-/-- Unified verification result returned by `verifyExeBytesCertified`, carrying the
-enforced certification level (`≥ minLevel` and `= embedded certLevel`). -/
+/-- Verification result of `IxCC.Check.run`, carrying the certification level it checked at. -/
 structure VerifiedExeCertified where
   verified : VerifiedExe
   enforcedLevel : CertLevel
@@ -910,66 +909,6 @@ def verifyExeBytesGroundedBytes (exeBytes : ByteArray)
     }
   else
     throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
-
-/-- **Anti-downgrade certification-level verifier used by `ixcc verify-exe`**:
-reads the embedded `certLevel` and trap-allowing flag from the `.ix.cert` trailer, refuses
-fail-closed if `embeddedLevel < minLevel`, or if `noTrap` and the trailer records the
-trap-allowing route, and verifies at `embeddedLevel` on the route the trailer records (never
-downgrading a `.grounded` or `.shaped` executable to a weaker check, and never retrying a
-trap-free file on the trap-allowing route). Standard-input (`ExeKind.bytes`) executables record
-the trap-allowing route and are dispatched to `verifyExeBytesGroundedBytes` /
-`verifyExeBytesShapedBytes`. -/
-def verifyExeBytesCertified (minLevel : CertLevel) (exeBytes : ByteArray)
-    (extEnv? : Option ByteArray := none)
-    (extEq? : Option ByteArray := none)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (bigNatTrust : BigNatTrust := {}) (noTrap : Bool := false) :
-    Except Err VerifiedExeCertified := do
-  let embedded ← trailerCertLevel exeBytes
-  if embedded.rank < minLevel.rank then
-    throw (Exe.err "exe.cert.level"
-      s!"executable carries certification level {embedded.render}, below required {minLevel.render} \
-        (pass --shape-only or --uncertified to accept a weaker level)")
-  let trap ← trailerTrapAllowed exeBytes
-  if noTrap && trap then
-    throw (Exe.err "exe.cert.trap"
-      "executable is certified on the trap-allowing route (its source may trap, and it reports \
-        the trap), but a trap-free executable is required (drop --no-trap to accept it)")
-  let isBytes := isBytesExePayload exeBytes
-  if isBytes && !trap then
-    throw (Exe.err "exe.cert.trap"
-      "a standard-input executable's trailer must record the trap-allowing route")
-  match embedded with
-  | .grounded =>
-    if isBytes then
-      let vg ← verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits
-      pure { verified := vg.verified, enforcedLevel := .grounded,
-             shapeCert? := some vg.shapeCert, abi? := some vg.abi, trapAllowed := true }
-    else if trap then
-      let vg ← verifyExeBytesGroundedT exeBytes extEnv? extEq? limits
-      pure { verified := vg.verified, enforcedLevel := .grounded,
-             shapeCert? := some vg.shapeCert, abi? := some vg.abi, trapAllowed := true }
-    else
-      let vg ← verifyExeBytesGrounded exeBytes extEnv? extEq? limits
-      pure { verified := vg.verified, enforcedLevel := .grounded,
-             shapeCert? := some vg.shapeCert, abi? := some vg.abi }
-  | .shaped =>
-    if isBytes then
-      let vs ← verifyExeBytesShapedBytes exeBytes extEnv? extEq? limits
-      pure { verified := vs.verified, enforcedLevel := .shaped,
-             shapeCert? := some vs.shapeCert, abi? := none, trapAllowed := true }
-    else if trap then
-      let vs ← verifyExeBytesShapedT exeBytes extEnv? extEq? limits
-      pure { verified := vs.verified, enforcedLevel := .shaped,
-             shapeCert? := some vs.shapeCert, abi? := none, trapAllowed := true }
-    else
-      let vs ← verifyExeBytesShaped exeBytes extEnv? extEq? limits
-      pure { verified := vs.verified, enforcedLevel := .shaped,
-             shapeCert? := some vs.shapeCert, abi? := none }
-  | .replayOnly =>
-    let v ← verifyExeBytesAny exeBytes extEnv? extEq? limits bigNatTrust
-    pure { verified := v, enforcedLevel := .replayOnly,
-           shapeCert? := none, abi? := none, trapAllowed := trap }
 
 /-! ## Proofs -/
 

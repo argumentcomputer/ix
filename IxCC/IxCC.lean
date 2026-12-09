@@ -622,6 +622,7 @@ import IxCC.Ground.ArrayCheck
 import IxCC.Ground.Claim
 import IxCC.Ground.Pipeline
 import IxCC.Exe.CertShaped
+import IxCC.Check
 import IxCC.Exe.Cert.NatCells
 import IxCC.X86.Exe.Plain.Proof.Spec
 import IxCC.X86.Exe.Plain.Proof.Blocks

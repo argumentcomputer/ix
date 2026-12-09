@@ -1,4 +1,4 @@
-import IxCC.Exe.CertShaped
+import IxCC.Check
 
 /-! # `verifyExeBytesCertified` at the grounded and shaped levels
 
@@ -33,31 +33,16 @@ theorem verifyExeBytesCertified_grounded_route {exeBytes : ByteArray}
         verifyExeBytesGroundedT exeBytes extEnv? extEq? limits = .ok vg) ∧
       (vc.trapAllowed = false →
         verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg) := by
-  unfold verifyExeBytesCertified at h
-  cases hl : trailerCertLevel exeBytes with
-  | error e => rw [hl] at h; cases h
-  | ok lvl =>
-    rw [hl] at h
-    cases lvl with
-    | replayOnly => simp [bind, Except.bind, CertLevel.rank] at h
-    | shaped => simp [bind, Except.bind, CertLevel.rank] at h
-    | grounded =>
-      simp only [bind, Except.bind, CertLevel.rank, Nat.lt_irrefl, ↓reduceIte] at h
-      cases ht : trailerTrapAllowed exeBytes with
-      | error e => rw [ht] at h; cases h
-      | ok trap =>
-        rw [ht] at h
-        dsimp only at h
-        cases trap <;> cases noTrap <;> cases hb : isBytesExePayload exeBytes <;>
-          simp only [hb, Bool.and_true, Bool.and_false,
-            Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte] at h <;>
-          first
-          | (cases h; done)
-          | (split at h
-             · cases h
-             · rename_i vg hv
-               cases h
-               refine ⟨vg, rfl, ?_, ?_, ?_, ?_, ?_⟩ <;> simp_all)
+  obtain ⟨p, hp, hmin, hnt, hrun⟩ := verifyExeBytesCertified_run h
+  obtain ⟨-, ht, hb⟩ := trailerParams_spec hp
+  obtain ⟨level, trap, kind, isa⟩ := p
+  cases level with
+  | replayOnly => simp [CertLevel.rank] at hmin
+  | shaped => simp [CertLevel.rank] at hmin
+  | grounded =>
+    obtain ⟨vg, hvg, htr, hB, hT, hS⟩ := Check.run_grounded hrun
+    subst htr
+    refine ⟨vg, hvg, ht, hnt, ?_, ?_, ?_⟩ <;> cases kind <;> simp_all [exeKind_beq_eq_decide]
 
 /-- An acceptance by `verifyExeBytesCertified` at the grounded level is one of the three
 grounded verifiers', with the same verified record (`verifyExeBytesCertified_grounded_route`
@@ -97,26 +82,14 @@ theorem verifyExeBytesCertified_shaped_route {minLevel : CertLevel} {exeBytes : 
         verifyExeBytesShapedT exeBytes extEnv? extEq? limits = .ok vs) ∧
       (vc.trapAllowed = false →
         verifyExeBytesShaped exeBytes extEnv? extEq? limits = .ok vs) := by
-  unfold verifyExeBytesCertified at h
-  rw [hl] at h
-  simp only [bind, Except.bind] at h
-  split at h
-  · cases h
-  · cases ht : trailerTrapAllowed exeBytes with
-    | error e => rw [ht] at h; cases h
-    | ok trap =>
-      rw [ht] at h
-      dsimp only at h
-      cases trap <;> cases noTrap <;> cases hb : isBytesExePayload exeBytes <;>
-        simp only [hb, Bool.and_true, Bool.and_false,
-          Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte] at h <;>
-        first
-        | (cases h; done)
-        | (split at h
-           · cases h
-           · rename_i vs hv
-             cases h
-             refine ⟨vs, rfl, ?_, ?_, ?_, ?_, ?_⟩ <;> simp_all)
+  obtain ⟨p, hp, -, hnt, hrun⟩ := verifyExeBytesCertified_run h
+  obtain ⟨hl', ht, hb⟩ := trailerParams_spec hp
+  obtain ⟨level, trap, kind, isa⟩ := p
+  have hlev : level = .shaped := Except.ok.inj (hl'.symm.trans hl)
+  subst hlev
+  obtain ⟨vs, hvs, htr, hk, hT, hS⟩ := Check.run_shaped hrun
+  subst htr
+  refine ⟨vs, hvs, ht, hnt, ?_, ?_, ?_⟩ <;> cases kind <;> simp_all [exeKind_beq_eq_decide]
 
 /-- An acceptance by `verifyExeBytesCertified` of a file whose trailer records the shaped level
 is one of the three shaped verifiers': `verifyExeBytesShaped` (scalar shape),

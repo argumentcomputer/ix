@@ -9,7 +9,7 @@ import IxCC.Exe
 import IxCC.Exe.Cert.Proof
 import IxCC.X86.ELFCheckK
 import IxCC.X86.Exe.Cert
-import IxCC.Exe.CertShaped
+import IxCC.Check
 
 /-! # Pure soundness verifier core and deterministic quality metrics (`IxCC.VerifySound`)
 
