@@ -12,7 +12,9 @@ environment holding the Lir values of the registers the instructions read),
 they run from `σ` and `mem` to `mem'`, give each register `s` defines its
 Lir value, and change no other register below the first fresh one.
 
-- `selectBin_ok`, `selectAssign_ok`: each assignment rule (`AssignOk`).
+- `selectBin_ok`, `selectAssign_ok`: each assignment rule (`AssignOk`; `AssignOkK` for the
+  narrow `and`/`or`/`xor` and shift rules, which read the site's stable values to leave
+  out a `movzx`).
 - `selectStore_ok`: rule 8's address (folded unless the fold would reach a
   protected context cell) with `mov m, r` or `mov m, imm`; a store writes the
   low `w` bytes of its value, so an immediate with the same low bits is
@@ -69,7 +71,7 @@ theorem write?_congr {mem : X86.Memory} {w : Width} {addr v v' : Word} (h : w.tr
 
 theorem selectBin_ok {i : Nat} {x : VReg} {o : Lir.BinOp} {w : Width} {a b : Lir.Arg} {c : Ctx} {st st' : St}
     {is : List (Inst VReg)} (hi : c.pos = i) (h : selectBin i x o w a b c st = .ok (is, st')) :
-    AssignOk c st st' x (.bin o w a b) is := by
+    AssignOkK c st st' x (.bin o w a b) is := by
   unfold selectBin at h
   cases o
   · exact selectAlu_ok (.inl rfl) hi h
@@ -77,17 +79,17 @@ theorem selectBin_ok {i : Nat} {x : VReg} {o : Lir.BinOp} {w : Width} {a b : Lir
   · exact selectAlu_ok (.inr (.inr (.inl rfl))) hi h
   · exact selectAlu_ok (.inr (.inr (.inr (.inl rfl)))) hi h
   · exact selectAlu_ok (.inr (.inr (.inr (.inr rfl)))) hi h
-  · exact selectMul_ok hi h
+  · exact (selectMul_ok hi h).known
   · exact selectShift_ok (.inl rfl) h
   · exact selectShift_ok (.inr (.inl rfl)) h
   · exact selectShift_ok (.inr (.inr rfl)) h
-  · exact selectRotate_ok (.inl rfl) h
-  · exact selectRotate_ok (.inr rfl) h
-  · exact selectDiv_ok (rem := false) hi h
-  · exact selectDiv_ok (rem := true) hi h
+  · exact (selectRotate_ok (.inl rfl) h).known
+  · exact (selectRotate_ok (.inr rfl) h).known
+  · exact (selectDiv_ok (rem := false) hi h).known
+  · exact (selectDiv_ok (rem := true) hi h).known
 
 theorem selectAssign_ok {i : Nat} {x : VReg} {r : Lir.Rhs} {c : Ctx} {st st' : St} {is : List (Inst VReg)}
-    (hi : c.pos = i) (h : selectAssign i x r c st = .ok (is, st')) : AssignOk c st st' x r is := by
+    (hi : c.pos = i) (h : selectAssign i x r c st = .ok (is, st')) : AssignOkK c st st' x r is := by
   unfold selectAssign at h
   cases r with
   | arg a =>
@@ -95,14 +97,14 @@ theorem selectAssign_ok {i : Nat} {x : VReg} {r : Lir.Rhs} {c : Ctx} {st st' : S
     | v a =>
       sel_simp [Option.some.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      exact move_ok
-    | imm k => exact movImm_ok h
+      exact move_ok.known
+    | imm k => exact (movImm_ok h).known
   | bin o w a b => exact selectBin_ok hi h
-  | load w e m => exact selectLoad_ok h
-  | addr m => exact lea_ok h
-  | select cond w a b t f => exact selectSelect_ok hi h
-  | test cond w a b => exact selectTest_ok h
-  | bsr64 a => exact selectBsr64_ok h
+  | load w e m => exact (selectLoad_ok h).known
+  | addr m => exact (lea_ok h).known
+  | select cond w a b t f => exact (selectSelect_ok hi h).known
+  | test cond w a b => exact (selectTest_ok h).known
+  | bsr64 a => exact (selectBsr64_ok h).known
 
 /-! ## Stores -/
 
@@ -185,6 +187,31 @@ theorem AssignOk.stmt {c : Ctx} {st st' : St} {x : VReg} {r : Lir.Rhs} {is : Lis
   obtain ⟨v, hv, rfl, rfl⟩ := hx
   obtain ⟨σ', he, hxv, hu'⟩ := h.2 N ρ σ mem ctx v hcl hN (hd x (by simp [Lir.Stmt.defs]))
     (fun u hu'' => hu u (by simpa [Lir.Stmt.uses] using hu'')) hv hp hag
+  refine ⟨σ', he, fun u hlt => ⟨fun hmem => ?_, fun hmem => hu' u hlt (by simpa [Lir.Stmt.defs] using hmem)⟩⟩
+  simp only [Lir.Stmt.defs, List.mem_singleton] at hmem
+  subst hmem
+  simp [hxv]
+
+/-- `StmtOk` for a statement whose rule may also rely on the site's stable values
+(`Known`). -/
+def StmtOkK (c : Ctx) (st st' : St) (s : Lir.Stmt) (is : List (Inst VReg)) : Prop :=
+  Ext c st st' ∧ ∀ N (ρ σ ρ' : Env) mem mem' ctx, CtxLow c N → N ≤ st.next → (∀ u ∈ s.uses, u < N) →
+    (∀ u ∈ s.defs, u < N) → s.exec ρ mem ctx = some (ρ', mem') → Pend c st st' ρ mem ctx →
+    Known c ρ mem ctx → Agree N (readsOf is) ρ σ →
+    ∃ σ', execSeq σ mem ctx is = some (σ', mem') ∧
+      ∀ u, u < st.next → (u ∈ s.defs → σ'[u]? = ρ'[u]?) ∧ (u ∉ s.defs → σ'[u]? = σ[u]?)
+
+theorem StmtOk.known {c : Ctx} {st st' : St} {s : Lir.Stmt} {is : List (Inst VReg)}
+    (h : StmtOk c st st' s is) : StmtOkK c st st' s is :=
+  ⟨h.1, fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp _ hag => h.2 N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hag⟩
+
+theorem AssignOkK.stmt {c : Ctx} {st st' : St} {x : VReg} {r : Lir.Rhs} {is : List (Inst VReg)}
+    (h : AssignOkK c st st' x r is) : StmtOkK c st st' (.assign x r) is := by
+  refine ⟨h.1, fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hk hag => ?_⟩
+  simp only [Lir.Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
+  obtain ⟨v, hv, rfl, rfl⟩ := hx
+  obtain ⟨σ', he, hxv, hu'⟩ := h.2 N ρ σ mem ctx v hcl hN (hd x (by simp [Lir.Stmt.defs]))
+    (fun u hu'' => hu u (by simpa [Lir.Stmt.uses] using hu'')) hv hp hk hag
   refine ⟨σ', he, fun u hlt => ⟨fun hmem => ?_, fun hmem => hu' u hlt (by simpa [Lir.Stmt.defs] using hmem)⟩⟩
   simp only [Lir.Stmt.defs, List.mem_singleton] at hmem
   subst hmem
@@ -1773,11 +1800,11 @@ theorem selectLimb_ok {i : Nat} {r1 r2 : VReg} {op : Lir.LimbOp} {c : Ctx} {st s
 /-! ## Statements -/
 
 theorem selectStmt_ok {i : Nat} {s : Lir.Stmt} {c : Ctx} {st st' : St} {is : List (Inst VReg)} (hi : c.pos = i)
-    (hs : s.isCall = false) (h : selectStmt i s c st = .ok (is, st')) : StmtOk c st st' s is := by
+    (hs : s.isCall = false) (h : selectStmt i s c st = .ok (is, st')) : StmtOkK c st st' s is := by
   cases s with
   | assign x r => exact (selectAssign_ok hi h).stmt
-  | limb r1 r2 op => exact selectLimb_ok hi h
-  | store w m a => exact selectStore_ok h
+  | limb r1 r2 op => exact (selectLimb_ok hi h).known
+  | store w m a => exact (selectStore_ok h).known
   | call rs f as => simp [Lir.Stmt.isCall] at hs
 
 /-- A call's arguments in registers, immediates materialized before it. -/

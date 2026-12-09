@@ -1,5 +1,6 @@
 import IxCC.Xv.Select.Producer
 import IxCC.Xv.Select.IsaTarget
+import IxCC.Xv.Select.Narrow
 
 /-!
 # Statement rules
@@ -21,7 +22,7 @@ The rules for Lir statements, each named for the firing counts:
 | `x := a udiv b`, `a urem b` | `xor hi32, hi32; div r/m` with `a`, `hi` fixed `rax`, `rdx` | 12 (`div.quot`, `div.rem`, `div.load`) |
 | `x := select c w a b t f` | `fused cmp/test (cmovcc)` with `x` tied to `f` | 10 (`select.cmov`) |
 | `x := test c w a b` | `fused cmp/test (setcc)` with `x` zeroed first (an early definition) | 11 (`test.setcc`) |
-| narrow (w8, w16) arithmetic | the w32 row (shifts: the w8/w16 row), then `movzx` | `alu.narrow` |
+| narrow (w8, w16) arithmetic | the w32 row (shifts: the w8/w16 row), then `movzx` unless the result is already zero-extended (`argFits`) | `alu.narrow` |
 | `x := load w zero m` | `mov r64/r32, m`, `movzx r32, m8/m16` | `load.*` |
 | `x := load w sign m` | zero-extending load, `xor 2^(w−1)`, `add −2^(w−1)` | `load.sext` |
 | `store w m a` | `mov m, r` or `mov m, imm` | `store.*` |
@@ -31,7 +32,10 @@ Lir results are zero-extended at every width; 32-bit machine writes
 zero-extend too, and narrower ones do not, so narrow arithmetic runs at
 width 32 (its low bits depend only on its operands' low bits), narrow
 shifts run at their own width (a right shift reads only the low `w` bits),
-and both are zero-extended with `movzx`; narrow division zero-extends its
+and both are zero-extended with `movzx`, except where
+the operands already fit the width (`Select.Narrow`: `and` with one fitting
+operand, `or`/`xor` with two, a shift of a fitting operand), so the extension
+is the identity; narrow division zero-extends its
 operands to 32 bits first. Shift counts are masked alike by Lir and the
 machine (63 at width 64, else 31). A sign-extending load uses `movzx`, `xor`
 and `add` until `movsx` joins the table. -/
@@ -60,6 +64,10 @@ def narrowWidth (w : X86.Width) : Bool := w == .w8 || w == .w16
 
 /-- The width a Lir operation at `w` runs at: 32 for narrow widths. -/
 def opWidth (w : X86.Width) : X86.Width := if narrowWidth w then .w32 else w
+
+/-- The width a narrow result is re-extended at: `w`, or 32 (no extension) when the
+result is already zero-extended (`fits`). -/
+def extWidth (fits : Bool) (w : X86.Width) : X86.Width := if narrowWidth w && fits then .w32 else w
 
 /-- Zero-extend a narrow result computed in `dst` into `x`. -/
 def narrowed (w : X86.Width) (x dst : VReg) (body : List (Inst VReg)) : SelM (List (Inst VReg)) := do
@@ -128,7 +136,8 @@ def selectAlu (i : Nat) (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Ar
     if let some out ← leaAdd? x o a b then return out
   let narrow := narrowWidth w
   let wo := opWidth w
-  let dst ← if narrow then fresh else pure x
+  let ext := extWidth (aluFits (← read) o w a b) w
+  let dst ← if narrowWidth ext then fresh else pure x
   let mn := aluMnemonic o
   let trunc (k : Word) : Word := if narrow then w.truncate k else k
   let body ← match a, b with
@@ -136,11 +145,11 @@ def selectAlu (i : Nat) (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Ar
         -- Rule 9: a single-use load operand folds into `op r, m`.
         if let some m ← sinkLoad? b i wo.bytes then
           fire "alu.load"
-          return ← narrowed w x dst [.op (row mn wo .RM) [dst] [.r a, .m m]]
+          return ← narrowed ext x dst [.op (row mn wo .RM) [dst] [.r a, .m m]]
         if o != .sub then
           if let some m ← sinkLoad? a i wo.bytes then
             fire "alu.load"
-            return ← narrowed w x dst [.op (row mn wo .RM) [dst] [.r b, .m m]]
+            return ← narrowed ext x dst [.op (row mn wo .RM) [dst] [.r b, .m m]]
         let (a, b) ← if o == .sub then pure (a, b) else tieOrder a b
         fire "alu.rr"
         pure [.op (row mn wo .MR) [dst] [.r a, .r b]]
@@ -156,7 +165,7 @@ def selectAlu (i : Nat) (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Ar
     | .imm ka, .imm kb => do
         let (t, pre) ← materialize ka
         pure (pre ++ (← aluImm mn wo dst t (trunc kb)))
-  narrowed w x dst body
+  narrowed ext x dst body
 
 /-- `dst := a * k` at width `wo` (untied three-operand `imul`). -/
 def mulImm (wo : X86.Width) (dst a : VReg) (k : Word) : SelM (List (Inst VReg)) := do
@@ -208,6 +217,7 @@ def selectShift (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Arg) : Sel
   let liveOn ← match a with
     | .v y => do pure (decide ((← useCount y) > 1))
     | .imm _ => pure false
+  let ext := extWidth (argFits (← read) w.bits narrowFuel a) w
   let (a, pre) ← argReg a
   let mn := shiftMnemonic o
   match b with
@@ -220,13 +230,13 @@ def selectShift (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Arg) : Sel
         if let some am := encodeTerms [(.r a, 2 ^ s)] 0 then
           fire "shl.lea"
           return pre ++ [.op leaRow [x] [.m am]]
-      let dst ← if narrowWidth w then fresh else pure x
+      let dst ← if narrowWidth ext then fresh else pure x
       fire "shift.imm"
-      return pre ++ (← narrowed w x dst [.op (row mn w .MI) [dst] [.r a, .i (UInt64.ofNat s)]])
+      return pre ++ (← narrowed ext x dst [.op (row mn w .MI) [dst] [.r a, .i (UInt64.ofNat s)]])
   | .v c =>
-      let dst ← if narrowWidth w then fresh else pure x
+      let dst ← if narrowWidth ext then fresh else pure x
       fire "shift.cl"
-      return pre ++ (← narrowed w x dst [.op (row mn w .MC) [dst] [.r a, .r c]])
+      return pre ++ (← narrowed ext x dst [.op (row mn w .MC) [dst] [.r a, .r c]])
 
 /-- `x := a rotate b` (rule 12): by a constant count (masked modulo `w.bits`)
 or by a register in `cl`. -/

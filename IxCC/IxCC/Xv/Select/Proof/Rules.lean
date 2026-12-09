@@ -18,7 +18,7 @@ Proves:
 3. **`selectMulWideWith_base_onlyBase` / `selectLimbWith_base_onlyBase`**: targeting
    `IsaTarget.base` emits strictly portable x86-64-v1 rows (`Op.isBase = true`, zero BMI2/ADX)
    so `Ring0` x86-64-v1 admission succeeds cleanly on `mulWide64`/`mulAddCarry64` programs.
-4. **`selectStmtWith_ok`**: `selectStmtWith isa` satisfies `StmtOk` for every `isa : IsaTarget`.
+4. **`selectStmtWith_ok`**: `selectStmtWith isa` satisfies `StmtOkK` for every `isa : IsaTarget`.
 5. **`selectWith` & `selectWith_sim`**: ISA-targeted program selection (`selectWith .v3 = Select.select`,
    `selectWith .base` demoting BMI2 `mulxVRM` to x86-64-v1 `mulM`) simulates `Lir.eval` with exact
    identity clock (`Sem.Sim Eq id`).
@@ -1158,19 +1158,19 @@ private theorem pend_same_nc {c : Ctx} {st st0 st' : St} {ρ : Env} {mem : X86.M
 
 private theorem stmtOk_upgrade {c : Ctx} {st st0 st' : St} {s : Lir.Stmt} {is0 : List (Inst VReg)}
     (hnext : st0.next = st'.next) (hcons : st0.consumed = st'.consumed)
-    (hok : StmtOk c st st0 s is0) : StmtOk c st st' s (is0.map upgradeBmi2Inst) := by
-  refine ⟨ext_same_nc hnext hcons hok.1, fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hag => ?_⟩
+    (hok : StmtOkK c st st0 s is0) : StmtOkK c st st' s (is0.map upgradeBmi2Inst) := by
+  refine ⟨ext_same_nc hnext hcons hok.1, fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hk hag => ?_⟩
   rw [readsOf_upgradeBmi2] at hag
-  obtain ⟨σ', he, hres⟩ := hok.2 N ρ σ ρ' mem mem' ctx hcl hN hu hd hx (pend_same_nc hcons hp) hag
+  obtain ⟨σ', he, hres⟩ := hok.2 N ρ σ ρ' mem mem' ctx hcl hN hu hd hx (pend_same_nc hcons hp) hk hag
   exact ⟨σ', execSeq_upgradeBmi2 he, hres⟩
 
 theorem selectShiftWith_v3_ok {i : Nat} {x : VReg} {o : Lir.BinOp} {w : X86.Width} {a b : Lir.Arg}
     {c : Ctx} {st st' : St} {is : List (Inst VReg)} (hi : c.pos = i)
     (ho : o = .shl ∨ o = .shr ∨ o = .sar)
     (h : selectShiftWith .v3 x o w a b c st = .ok (is, st')) :
-    StmtOk c st st' (.assign x (.bin o w a b)) is := by
+    StmtOkK c st st' (.assign x (.bin o w a b)) is := by
   have hbase : ∀ is0 st0, selectShift x o w a b c st = .ok (is0, st0) →
-      StmtOk c st st0 (.assign x (.bin o w a b)) is0 := fun is0 st0 h0 => by
+      StmtOkK c st st0 (.assign x (.bin o w a b)) is0 := fun is0 st0 h0 => by
     have hbin : selectStmt i (.assign x (.bin o w a b)) c st = .ok (is0, st0) := by
       rcases ho with rfl | rfl | rfl <;> exact h0
     exact selectStmt_ok hi rfl hbin
@@ -1189,12 +1189,12 @@ theorem selectShiftWith_v3_ok {i : Nat} {x : VReg} {o : Lir.BinOp} {w : X86.Widt
           unfold selectShift
           cases a with
           | v y =>
-              dsimp only; rw [useCount_bind, pure_bind, bind_ok]; refine ⟨(a', pre), st1, ha, ?_⟩
-              simp only [hnn, Bool.false_eq_true, ↓reduceIte, narrowed]
+              dsimp only; rw [useCount_bind, pure_bind, read_bind, bind_ok]; refine ⟨(a', pre), st1, ha, ?_⟩
+              simp only [extWidth, hnn, Bool.false_and, Bool.false_eq_true, ↓reduceIte, narrowed]
               rw [pure_bind, fire_bind]; rfl
           | imm ka =>
-              dsimp only; rw [pure_bind, bind_ok]; refine ⟨(a', pre), st1, ha, ?_⟩
-              simp only [hnn, Bool.false_eq_true, ↓reduceIte, narrowed]
+              dsimp only; rw [pure_bind, read_bind, bind_ok]; refine ⟨(a', pre), st1, ha, ?_⟩
+              simp only [extWidth, hnn, Bool.false_and, Bool.false_eq_true, ↓reduceIte, narrowed]
               rw [pure_bind, fire_bind]; rfl
         have hmap : pre ++ [Inst.op (bmi2ShiftOp o w) [x] [.r a', .r cv]] =
             (pre ++ [Inst.op (row (shiftMnemonic o) w .MC) [x] [.r a', .r cv]]).map upgradeBmi2Inst := by
@@ -1211,9 +1211,9 @@ theorem selectRotateWith_v3_ok {i : Nat} {x : VReg} {o : Lir.BinOp} {w : X86.Wid
     {c : Ctx} {st st' : St} {is : List (Inst VReg)} (hi : c.pos = i)
     (ho : o = .rol ∨ o = .ror)
     (h : selectRotateWith .v3 x o w a b c st = .ok (is, st')) :
-    StmtOk c st st' (.assign x (.bin o w a b)) is := by
+    StmtOkK c st st' (.assign x (.bin o w a b)) is := by
   have hbase : ∀ is0 st0, selectRotate x o w a b c st = .ok (is0, st0) →
-      StmtOk c st st0 (.assign x (.bin o w a b)) is0 := fun is0 st0 h0 => by
+      StmtOkK c st st0 (.assign x (.bin o w a b)) is0 := fun is0 st0 h0 => by
     have hbin : selectStmt i (.assign x (.bin o w a b)) c st = .ok (is0, st0) := by
       rcases ho with rfl | rfl <;> exact h0
     exact selectStmt_ok hi rfl hbin
@@ -1378,10 +1378,10 @@ theorem selectLimbWith_base_eq_demote {i : Nat} {r1 r2 : VReg} {op : Lir.LimbOp}
               map_demoteMulx_of_onlyBase (argReg_onlyBase hc), demoteMulxInst]
 
 /-- **ISA-gated statement selection soundness**: for every `isa : IsaTarget` (`.base` or `.v3`),
-every non-call statement selected by `selectStmtWith isa` satisfies `StmtOk`. -/
+every non-call statement selected by `selectStmtWith isa` satisfies `StmtOkK`. -/
 theorem selectStmtWith_ok (isa : IsaTarget) {i : Nat} {s : Lir.Stmt} {c : Ctx} {st st' : St}
     {is : List (Inst VReg)} (hi : c.pos = i) (hs : s.isCall = false)
-    (h : selectStmtWith isa i s c st = .ok (is, st')) : StmtOk c st st' s is := by
+    (h : selectStmtWith isa i s c st = .ok (is, st')) : StmtOkK c st st' s is := by
   cases isa with
   | v3 =>
       cases s with
@@ -1408,9 +1408,9 @@ theorem selectStmtWith_ok (isa : IsaTarget) {i : Nat} {s : Lir.Stmt} {c : Ctx} {
       | limb r1 r2 op =>
           obtain ⟨isV3, hV3, rfl⟩ := selectLimbWith_base_eq_demote h
           have hok := selectStmt_ok (s := .limb r1 r2 op) hi rfl hV3
-          refine ⟨hok.1, fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hag => ?_⟩
+          refine ⟨hok.1, fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hk hag => ?_⟩
           rw [readsOf_demoteMulx] at hag
-          obtain ⟨σ', he, hres⟩ := hok.2 N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hag
+          obtain ⟨σ', he, hres⟩ := hok.2 N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hk hag
           exact ⟨σ', execSeq_demoteMulx he, hres⟩
       | assign x r =>
           have h' : selectAssign i x r c st = .ok (is, st') := by

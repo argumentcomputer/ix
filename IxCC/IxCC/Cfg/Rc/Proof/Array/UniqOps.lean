@@ -184,14 +184,14 @@ private theorem packed_reuse_balance {H : Heap nc} {external : Nat → Nat}
   · subst hk
     rw [Own.Rc.dynCount_fresh H] at hb0
     have hneL : ¬ RVal.loc l = RVal.loc H.size := fun e => by cases e; omega
-    simp only [↓reduceIte, hneL, refsIn, Nat.add_zero] at hb0 ⊢; omega
+    simp only [↓reduceIte, hneL] at hb0 ⊢; omega
   · by_cases hkl : k = l
     · subst hkl
       have hneSz : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hk rfl
-      simp only [hk, ↓reduceIte, hneSz, refsIn, Nat.add_zero] at hb0 ⊢; omega
+      simp only [hk, ↓reduceIte, hneSz, Nat.add_zero] at hb0 ⊢; omega
     · have hneSz : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hk rfl
       have hneL : ¬ RVal.loc l = RVal.loc k := fun e => by cases e; exact hkl rfl
-      simp only [hk, hkl, ↓reduceIte, hneSz, hneL, refsIn, Nat.add_zero] at hb0 ⊢; omega
+      simp only [hk, hkl, ↓reduceIte, hneSz, hneL, Nat.add_zero] at hb0 ⊢; omega
 
 private theorem uniq_set_store {mem : Memory} {a x : Word} {cls cap : Nat} {k : ElemKind}
     {xs : List Word} (h : ArrCell mem a 1 cls cap k xs) {j : Nat} (hj : j < xs.length) :
@@ -1584,12 +1584,12 @@ theorem wrapPushUniqRawK_spec_ok {P : Lir.Program} {t : ArrStaticFns}
                 LiveArrKind.of_arrCell (placeAddr_new addresses H.size b) hcb
               refine ⟨slotA.address, wV, rfl, Or.inl ⟨b, mem', bump',
                 placeAddr addresses H.size b, slots', IxCC.Rt.Rc.Array.pushFree lists' slotA.cls slotA.address,
-                xs.length + 5, ?_, hready'.congr_external hext, placeAddr_new addresses H.size b,
+                copyCharges (.packed pw) xs.length + 5, ?_, hready'.congr_external hext, placeAddr_new addresses H.size b,
                 fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind,
                 hpost.readable, hpost.writable⟩⟩
               refine returns1_of_star (lbl := 2) (env' := (env2 slotA.address wV).insert 3 b)
                 hfn rfl rfl (by arg_eval) (fun rest => ?_)
-              refine star_cast ((hto2 rest).trans (c' := xs.length + 5) ?_) (by omega)
+              refine star_cast ((hto2 rest).trans (c' := copyCharges (.packed pw) xs.length + 5) ?_) (by omega)
               exact star_call1_wrap (c' := 0) hfn rfl (by body_pos) rfl
                 (evalArgs2 (by unfold env2; arg_eval) (by unfold env2; arg_eval))
                 hpu rfl hpushRet (.refl _) (by omega)

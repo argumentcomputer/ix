@@ -76,21 +76,22 @@ theorem shift_close (w : Width) (op : X86.ShiftOp) (a k : Word) :
 /-! ## `shl/shr/sar` -/
 
 /-- A shift by a constant once the operand is in a register. -/
-def shiftImmTail (x : VReg) (mn : X86.Mnemonic) (w : X86.Width) (a : VReg) (s : Nat) (pre : List (Inst VReg)) :
-    SelM (List (Inst VReg)) := do
-  let dst ← if narrowWidth w then fresh else pure x
+def shiftImmTail (x : VReg) (mn : X86.Mnemonic) (w ext : X86.Width) (a : VReg) (s : Nat)
+    (pre : List (Inst VReg)) : SelM (List (Inst VReg)) := do
+  let dst ← if narrowWidth ext then fresh else pure x
   fire "shift.imm"
-  return pre ++ (← narrowed w x dst [.op (row mn w .MI) [dst] [.r a, .i (UInt64.ofNat s)]])
+  return pre ++ (← narrowed ext x dst [.op (row mn w .MI) [dst] [.r a, .i (UInt64.ofNat s)]])
 
 /-- A shift by `cl` once the operand is in a register. -/
-def shiftClTail (x : VReg) (mn : X86.Mnemonic) (w : X86.Width) (a c : VReg) (pre : List (Inst VReg)) :
+def shiftClTail (x : VReg) (mn : X86.Mnemonic) (w ext : X86.Width) (a c : VReg) (pre : List (Inst VReg)) :
     SelM (List (Inst VReg)) := do
-  let dst ← if narrowWidth w then fresh else pure x
+  let dst ← if narrowWidth ext then fresh else pure x
   fire "shift.cl"
-  return pre ++ (← narrowed w x dst [.op (row mn w .MC) [dst] [.r a, .r c]])
+  return pre ++ (← narrowed ext x dst [.op (row mn w .MC) [dst] [.r a, .r c]])
 
-/-- `selectShift` once it knows whether the operand lives on, as in `Select.Rules`. -/
-def shiftBody (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Arg) (liveOn : Bool) :
+/-- `selectShift` once it knows whether the operand lives on and the width it re-extends at
+(`extWidth`), as in `Select.Rules`. -/
+def shiftBody (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Arg) (liveOn : Bool) (ext : X86.Width) :
     SelM (List (Inst VReg)) := do
   let (a, pre) ← argReg a
   let mn := shiftMnemonic o
@@ -104,38 +105,48 @@ def shiftBody (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Arg) (liveOn
         if let some am := encodeTerms [(.r a, 2 ^ s)] 0 then
           fire "shl.lea"
           return pre ++ [.op leaRow [x] [.m am]]
-      shiftImmTail x mn w a s pre
-  | .v c => shiftClTail x mn w a c pre
+      shiftImmTail x mn w ext a s pre
+  | .v c => shiftClTail x mn w ext a c pre
 
 theorem selectShift_eq (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Arg) :
     selectShift x o w a b = (do
       let liveOn ← match a with
         | .v y => do pure (decide ((← useCount y) > 1))
         | .imm _ => pure false
-      shiftBody x o w a b liveOn) := rfl
+      let ext := extWidth (argFits (← read) w.bits narrowFuel a) w
+      shiftBody x o w a b liveOn ext) := rfl
 
-/-- A narrowed shift row: the destination, then the narrowing. -/
-theorem shiftRow_ok (op : X86.ShiftOp) {form : X86.OpEn} {x : VReg} {w : Width} {b : XArg VReg}
+/-- A narrowed shift row: the destination, then the narrowing, which is left out
+(`ext = .w32` for a narrow `w`) when the operand fits, since the narrow row keeps
+the destination's upper bits, those of the operand it is tied to. -/
+theorem shiftRow_ok (op : X86.ShiftOp) {form : X86.OpEn} {x : VReg} {w ext : Width} {b : XArg VReg}
     {pre : List (Inst VReg)} {c : Ctx} {st st' : St} {is : List (Inst VReg)} {name : String}
+    (hext : ext = w ∨ (ext = .w32 ∧ narrowWidth w = true))
     (h : (do
-      let dst ← if narrowWidth w then fresh else pure x
+      let dst ← if narrowWidth ext then fresh else pure x
       fire name
-      return pre ++ (← narrowed w x dst [.op (row op.mnemonic w form) [dst] [.r a, b]])) c st = .ok (is, st'))
+      return pre ++ (← narrowed ext x dst [.op (row op.mnemonic w form) [dst] [.r a, b]])) c st = .ok (is, st'))
     (hrow : ∀ (σ : Env) mem ctx dst va vk, σ[a]? = some va → b.valIn σ mem ctx w = some vk →
       Inst.exec σ mem ctx (.op (row op.mnemonic w form) [dst] [.r a, b]) = some (σ.insert dst (shiftResult op w va vk), mem)) :
     st.next ≤ st'.next ∧ st'.consumed = st.consumed ∧ ∃ js, is = pre ++ js ∧ a ∈ readsOf js ∧
       (∀ u ∈ b.regs, u ∈ readsOf js) ∧
       ∀ σ mem ctx va vk, σ[a]? = some va → b.valIn σ mem ctx w = some vk → x < st.next →
+        (ext ≠ w → va.toNat < 2 ^ w.bits) →
         Computes js σ mem ctx st.next x (w.truncate (shiftResult op w va vk)) := by
-  by_cases hn : narrowWidth w = true
-  · sel_simp [hn] at h
+  by_cases hn : narrowWidth ext = true
+  · have hew : ext = w := by
+      rcases hext with h' | ⟨rfl, _⟩
+      · exact h'
+      · exact absurd hn (by decide)
+    subst hew
+    sel_simp [hn] at h
     rw [bind_ok] at h
     obtain ⟨js, st₁, h₁, h⟩ := h
     sel_simp [Option.some.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     obtain ⟨hn₁, hc₁, hr₁, hv₁⟩ := narrowed_spec h₁
     refine ⟨by simp [hn₁], by simp [hc₁], js, rfl, hr₁ a (by simp [Inst.uses, xargsRegs, XArg.regs]),
-      fun u hu => hr₁ u (by simp [Inst.uses, xargsRegs, hu]), fun σ mem ctx va vk ha hb hx => ?_⟩
+      fun u hu => hr₁ u (by simp [Inst.uses, xargsRegs, hu]), fun σ mem ctx va vk ha hb hx _ => ?_⟩
     have := hv₁ σ mem ctx st.next _ (fun h' => by simp [hn] at h') (fun _ => ⟨Nat.le_refl _, hx⟩)
       (Computes.single (hrow σ mem ctx st.next va vk ha hb))
     rwa [shift_close] at this
@@ -146,15 +157,33 @@ theorem shiftRow_ok (op : X86.ShiftOp) {form : X86.OpEn} {x : VReg} {w : Width} 
     obtain ⟨rfl, rfl⟩ := h
     obtain ⟨hn₁, hc₁, hr₁, hv₁⟩ := narrowed_spec h₁
     refine ⟨by simp [hn₁], by simp [hc₁], js, rfl, hr₁ a (by simp [Inst.uses, xargsRegs, XArg.regs]),
-      fun u hu => hr₁ u (by simp [Inst.uses, xargsRegs, hu]), fun σ mem ctx va vk ha hb hx => ?_⟩
+      fun u hu => hr₁ u (by simp [Inst.uses, xargsRegs, hu]), fun σ mem ctx va vk ha hb hx hf => ?_⟩
     have := hv₁ σ mem ctx st.next _ (fun _ => rfl) (fun h' => absurd h' hn)
       (Computes.single (hrow σ mem ctx x va vk ha hb))
-    rwa [shift_close] at this
+    simp only [hn, Bool.false_eq_true, ↓reduceIte] at this
+    by_cases hnw : narrowWidth w = true
+    · have hne : ext ≠ w := fun h' => by rw [h'] at hn; exact hn hnw
+      rw [← shift_fits hnw op (hf hne) vk]
+      exact this
+    · have hc := shift_close w op va vk
+      simp only [Bool.not_eq_true] at hnw
+      simp only [hnw, Bool.false_eq_true, ↓reduceIte] at hc
+      rwa [← hc]
 
 theorem shiftBody_ok {x : VReg} {o : Lir.BinOp} (ho : IsShift o) {w : Width} {a b : Lir.Arg} {liveOn : Bool}
-    {c : Ctx} {st st' : St} {is : List (Inst VReg)} (hlive : ∀ k, a = .imm k → liveOn = false)
-    (h : shiftBody x o w a b liveOn c st = .ok (is, st')) : AssignOk c st st' x (.bin o w a b) is := by
+    {ext : Width} {c : Ctx} {st st' : St} {is : List (Inst VReg)}
+    (hext : ext = w ∨ (ext = .w32 ∧ narrowWidth w = true ∧ ∀ {ρ : Env} {mem : X86.Memory} {ctx va : Word},
+      Known c ρ mem ctx → a.eval ρ = some va → va.toNat < 2 ^ w.bits))
+    (hlive : ∀ k, a = .imm k → liveOn = false)
+    (h : shiftBody x o w a b liveOn ext c st = .ok (is, st')) : AssignOkK c st st' x (.bin o w a b) is := by
   have hmn := shiftOf_mnemonic ho
+  have hext' : ext = w ∨ (ext = .w32 ∧ narrowWidth w = true) := hext.imp id (fun ⟨h₁, h₂, _⟩ => ⟨h₁, h₂⟩)
+  have hfit : ext ≠ w → ∀ {ρ : Env} {mem : X86.Memory} {ctx va : Word}, Known c ρ mem ctx →
+      a.eval ρ = some va → va.toNat < 2 ^ w.bits := by
+    intro hne ρ mem ctx va hk ha
+    rcases hext with h' | ⟨_, _, hf⟩
+    · exact absurd h' hne
+    · exact hf hk ha
   unfold shiftBody at h
   rw [bind_ok] at h
   obtain ⟨⟨a', pre⟩, st₁, h₁, h⟩ := h
@@ -181,7 +210,7 @@ theorem shiftBody_ok {x : VReg} {o : Lir.BinOp} (ho : IsShift o) {w : Width} {a 
     by_cases hz : ((k &&& Lir.shiftMask w).toNat == 0) = true
     · sel_simp [hz] at h
       obtain ⟨rfl, rfl⟩ := h
-      refine ⟨(Ext.of_le hn₁ hc₁).trans (Ext.fire c _ _), fun N ρ σ mem ctx v hcl hN hx hu hev hp hag => ?_⟩
+      refine ⟨(Ext.of_le hn₁ hc₁).trans (Ext.fire c _ _), fun N ρ σ mem ctx v hcl hN hx hu hev hp hk hag => ?_⟩
       obtain ⟨va, vb, ha, hb, rfl⟩ := lir ρ mem ctx v hev
       simp only [Lir.Arg.eval, Option.some.injEq] at hb
       subst hb
@@ -196,22 +225,23 @@ theorem shiftBody_ok {x : VReg} {o : Lir.BinOp} (ho : IsShift o) {w : Width} {a 
         rw [insert_ne (Ne.symm hne), hab₁ u hu']
     · sel_simp [hz] at h
       -- the general immediate shift
-      have imm_tail : shiftImmTail x (shiftOf o).mnemonic w a' (k &&& Lir.shiftMask w).toNat pre c st₁ =
-          .ok (is, st') → AssignOk c st st' x (.bin o w a (.imm k)) is := by
+      have imm_tail : shiftImmTail x (shiftOf o).mnemonic w ext a' (k &&& Lir.shiftMask w).toNat pre c st₁ =
+          .ok (is, st') → AssignOkK c st st' x (.bin o w a (.imm k)) is := by
         intro h
-        obtain ⟨hn₂, hc₂, js, rfl, hra, -, hv₂⟩ := shiftRow_ok (shiftOf o) h
+        obtain ⟨hn₂, hc₂, js, rfl, hra, -, hv₂⟩ := shiftRow_ok (shiftOf o) hext' h
           (fun σ mem ctx dst va vk ha hb => by
             simp only [XArg.valIn, Option.some.injEq] at hb
             subst hb
             exact exec_shiftI (shiftOf o) w _ ha)
-        refine ⟨Ext.of_le (Nat.le_trans hn₁ hn₂) (by rw [hc₂, hc₁]), fun N ρ σ mem ctx v hcl hN hx hu hev hp hag => ?_⟩
+        refine ⟨Ext.of_le (Nat.le_trans hn₁ hn₂) (by rw [hc₂, hc₁]), fun N ρ σ mem ctx v hcl hN hx hu hev hp hk hag => ?_⟩
         obtain ⟨va, vb, ha, hb, rfl⟩ := lir ρ mem ctx v hev
         simp only [Lir.Arg.eval, Option.some.injEq] at hb
         subst hb
         obtain ⟨σ₁, he₁, ha₁, hab₁⟩ := opnd N ρ σ mem ctx va _ hN (bin_uses_left hu) ha
           (by simp [hr₁, hra]) hag
         refine Computes.append he₁ hab₁ ?_
-        have := (hv₂ σ₁ mem ctx va _ ha₁ rfl (Nat.lt_of_lt_of_le hx (Nat.le_trans hN hn₁))).mono hn₁
+        have := (hv₂ σ₁ mem ctx va _ ha₁ rfl (Nat.lt_of_lt_of_le hx (Nat.le_trans hN hn₁))
+          (fun hne => hfit hne hk ha)).mono hn₁
         rwa [shiftResult_count (shiftCount_masked w k)] at this
       by_cases hlea : (o == .shl && w == .w64 && decide ((k &&& Lir.shiftMask w).toNat ≤ 3) && liveOn) = true
       · sel_simp [hlea] at h
@@ -229,7 +259,7 @@ theorem shiftBody_ok {x : VReg} {o : Lir.BinOp} (ho : IsShift o) {w : Width} {a 
           | v y =>
             simp only [argReg, pure_run, Except.ok.injEq, Prod.mk.injEq] at h₁
             obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h₁
-            refine ⟨Ext.fire c _ _, fun N ρ σ mem ctx v hcl hN hx hu hev hp hag => ?_⟩
+            refine ⟨Ext.fire c _ _, fun N ρ σ mem ctx v hcl hN hx hu hev hp hk hag => ?_⟩
             obtain ⟨va, vb, ha, hb, rfl⟩ := lir ρ mem ctx v hev
             simp only [Lir.Arg.eval, Option.some.injEq] at ha hb
             subst hb
@@ -252,11 +282,11 @@ theorem shiftBody_ok {x : VReg} {o : Lir.BinOp} (ho : IsShift o) {w : Width} {a 
         exact imm_tail h
   | v c' =>
     sel_simp [Option.some.injEq] at h
-    obtain ⟨hn₂, hc₂, js, rfl, hra, hrc, hv₂⟩ := shiftRow_ok (shiftOf o) h
+    obtain ⟨hn₂, hc₂, js, rfl, hra, hrc, hv₂⟩ := shiftRow_ok (shiftOf o) hext' h
       (fun σ mem ctx dst va vk ha hb => by
         simp only [XArg.valIn] at hb
         exact exec_shiftC (shiftOf o) w ha hb)
-    refine ⟨Ext.of_le (Nat.le_trans hn₁ hn₂) (by rw [hc₂, hc₁]), fun N ρ σ mem ctx v hcl hN hx hu hev hp hag => ?_⟩
+    refine ⟨Ext.of_le (Nat.le_trans hn₁ hn₂) (by rw [hc₂, hc₁]), fun N ρ σ mem ctx v hcl hN hx hu hev hp hk hag => ?_⟩
     obtain ⟨va, vb, ha, hb, rfl⟩ := lir ρ mem ctx v hev
     obtain ⟨σ₁, he₁, ha₁, hab₁⟩ := opnd N ρ σ mem ctx va _ hN (bin_uses_left hu) ha
       (by simp [hr₁, hra]) hag
@@ -265,19 +295,29 @@ theorem shiftBody_ok {x : VReg} {o : Lir.BinOp} (ho : IsShift o) {w : Width} {a 
       rw [hab₁ c' (Nat.lt_of_lt_of_le hcN hN)]
       exact hag.get (by simp [hr₁]; exact hrc c' (by simp [XArg.regs])) hcN hb
     refine Computes.append he₁ hab₁ ?_
-    exact (hv₂ σ₁ mem ctx va vb ha₁ hc₁' (Nat.lt_of_lt_of_le hx (Nat.le_trans hN hn₁))).mono hn₁
+    exact (hv₂ σ₁ mem ctx va vb ha₁ hc₁' (Nat.lt_of_lt_of_le hx (Nat.le_trans hN hn₁))
+      (fun hne => hfit hne hk ha)).mono hn₁
 
 theorem selectShift_ok {x : VReg} {o : Lir.BinOp} (ho : IsShift o) {w : Width} {a b : Lir.Arg}
     {c : Ctx} {st st' : St} {is : List (Inst VReg)} (h : selectShift x o w a b c st = .ok (is, st')) :
-    AssignOk c st st' x (.bin o w a b) is := by
+    AssignOkK c st st' x (.bin o w a b) is := by
   rw [selectShift_eq] at h
+  have hext : extWidth (argFits c w.bits narrowFuel a) w = w ∨
+      (extWidth (argFits c w.bits narrowFuel a) w = .w32 ∧ narrowWidth w = true ∧
+        ∀ {ρ : Env} {mem : X86.Memory} {ctx va : Word}, Known c ρ mem ctx → a.eval ρ = some va →
+          va.toNat < 2 ^ w.bits) := by
+    unfold extWidth
+    by_cases hf : (narrowWidth w && argFits c w.bits narrowFuel a) = true
+    · simp only [Bool.and_eq_true] at hf
+      exact .inr ⟨by simp [hf.1, hf.2], hf.1, fun hk ha => argFits_spec hk _ a _ hf.2 ha⟩
+    · exact .inl (by simp only [hf, Bool.false_eq_true, ↓reduceIte])
   cases a with
   | v y =>
     sel_simp [Option.some.injEq] at h
-    exact shiftBody_ok ho (fun _ h => by cases h) h
+    exact shiftBody_ok ho hext (fun _ h => by cases h) h
   | imm k =>
     sel_simp [Option.some.injEq] at h
-    exact shiftBody_ok ho (fun _ _ => rfl) h
+    exact shiftBody_ok ho hext (fun _ _ => rfl) h
 
 
 /-! ## `rol/ror` -/

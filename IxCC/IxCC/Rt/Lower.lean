@@ -2865,6 +2865,9 @@ structure RawTables where
   varWidth : FunId → VReg → Option Src.Width := fun _ _ => none
   paramWidths : FunId → Nat → List (Option Src.Width) := fun _ _ => []
   retWidth : FunId → Option Src.Width := fun _ => none
+  /-- The raw registers whose natural is not bounded by their width's layout: `natAdd` and
+  `natMul` into them are overflow-checked (`natRaw64`'s `checked`). -/
+  checkedVar : FunId → VReg → Bool := fun _ _ => false
 
 def lirWidth : Src.Width → Lir.Width
   | .w8 => .w8 | .w16 => .w16 | .w32 => .w32 | .w64 => .w64
@@ -3071,12 +3074,18 @@ def isNatRaw64 : Lam.Prim → List Fir.Arg → Bool
   | .natShr, [_, _] => true
   | _, _ => false
 
-/-- Direct raw 64-bit lowering for bounded `Nat` primitives when the destination is certified raw
-(`R.varWidth f x = some sw`, so the result fits in `< sw.size ≤ 2^64`). Emits direct `.w64` LIR
-operations with zero tag/untag shifts and zero `brOvf` checks. -/
-def natRaw64 (f : FunId) (x : VReg) : Lam.Prim → List Lir.Arg → M Unit
-  | .natAdd, [a, b] => assign x (.bin .add .w64 a b)
-  | .natMul, [a, b] => assign x (.bin .mul .w64 a b)
+/-- Direct raw 64-bit lowering of `Nat` primitives into a raw destination `x`, with no tag or
+untag shift. With `checked = false` (a destination whose layout bounds the result below its
+width) `natAdd` and `natMul` are plain `.w64` operations. With `checked = true` (a 64-bit
+destination of unbounded shape) they are `brOvf addC`/`mulOvf` and fail with `natOverflow` when
+the result reaches `2^64`; the other primitives never exceed their first operand or `2^64`. -/
+def natRaw64 (f : FunId) (x : VReg) (checked : Bool) : Lam.Prim → List Lir.Arg → M Unit
+  | .natAdd, [a, b] =>
+    if checked then check .natOverflow fun ok bad => .brOvf .addC x a b ok bad
+    else assign x (.bin .add .w64 a b)
+  | .natMul, [a, b] =>
+    if checked then check .natOverflow fun ok bad => .brOvf .mulOvf x a b ok bad
+    else assign x (.bin .mul .w64 a b)
   | .natSub, [a, b] => do
     let d ← temp (.bin .sub .w64 a b)
     assign x (.select .ult .w64 a b (.imm 0) d)
@@ -3128,7 +3137,8 @@ def instrRaw (f : FunId) (R : RawTables) : Cfg.Instr → M Bool
         withCoercedArgs f R [none, none] [a, b] (primitive f R.base x op)
     | _, _ =>
       if (R.varWidth f x).isSome && isNatRaw64 op as then
-        withCoercedArgs f R (List.replicate as.length (some .w64)) as (natRaw64 f x op)
+        withCoercedArgs f R (List.replicate as.length (some .w64)) as
+          (natRaw64 f x (R.checkedVar f x) op)
       else
         withCoercedArgs f R (List.replicate as.length none) as fun las => do
           if (R.varWidth f x).isSome then do

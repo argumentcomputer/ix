@@ -4,9 +4,9 @@ import IxCC.Rt.Rc.Array.Proof.OpsShared
 
 | procedure | path | theorem | charges |
 | --- | --- | --- | --- |
-| `push k` | unique and full: grown, old cell recycled | `push_grow` | `n + 4` |
-| `push (.packed w)` | shared | `push_shared_packed` | `n + 5` |
-| `pop (.packed w)` | shared, non-empty | `pop_shared_packed` | `n + 4` |
+| `push k` | unique and full: grown, old cell recycled | `push_grow` | `copyCharges k n + 4` |
+| `push (.packed w)` | shared | `push_shared_packed` | `copyCharges (.packed w) n + 5` |
+| `pop (.packed w)` | shared, non-empty | `pop_shared_packed` | `copyCharges (.packed w) (n - 1) + 5` |
 
 Growth moves the elements (no increment, no release: the references move with them) into a cell
 of `growCap k n` elements (twice the size, at least one more, at most `k.maxCap`), appends, and
@@ -87,7 +87,7 @@ theorem push_grow_step {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
     (ha : Allocated base bump lists a (classBytes cls)) (hlt : xs.length < k.maxCap)
     (hx : k.Fits x) (hroom : AllocRoom bump limit lists k (growCap k xs.length)) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (pushEnv a x) mem ctx (xs.length + 4) b mem' ∧
+      Returns1 P fn (pushEnv a x) mem ctx (copyCharges k xs.length + 4) b mem' ∧
       ArrCell mem' b 1 (allocClass k (growCap k xs.length))
         (k.capOfClass (allocClass k (growCap k xs.length))) k (xs ++ [x]) ∧
       ArrayAllocator mem' ctx base bump' limit (pushFree lists' cls a) ∧
@@ -217,7 +217,7 @@ theorem push_grow_step {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
         (by arg_eval) (by arg_eval)) ?_
       refine star_assign hfn rfl (by body_pos) rfl (rhs_select_eval (by arg_eval) (by arg_eval)
         (by arg_eval) (by arg_eval)) ?_
-      refine star_call1_eq (c' := xs.length + 1) hfn rfl (by body_pos) rfl
+      refine star_call1_eq (c' := copyCharges k xs.length + 1) hfn rfl (by body_pos) rfl
         (evalArgs1 (by rw [← hgc]; arg_eval)) hf.alloc rfl hret ?_ (by omega)
       refine star_call0_eq (c' := 0) hfn rfl (by body_pos) rfl
         (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl
@@ -265,7 +265,7 @@ theorem push_grow {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
     (ha : Allocated base bump lists a (classBytes cls)) (hlt : xs.length < k.maxCap)
     (hx : k.Fits x) (hroom : AllocRoom bump limit lists k (growCap k xs.length)) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (pushEnv a x) mem ctx (xs.length + 4) b mem' ∧
+      Returns1 P fn (pushEnv a x) mem ctx (copyCharges k xs.length + 4) b mem' ∧
       ArrCell mem' b 1 (allocClass k (growCap k xs.length))
         (k.capOfClass (allocClass k (growCap k xs.length))) k (xs ++ [x]) ∧
       ArrayAllocator mem' ctx base bump' limit (pushFree lists' cls a) ∧

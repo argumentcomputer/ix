@@ -2,6 +2,7 @@ import IxCCTests.Xv.Diff
 import IxCCTests.Xv.Cases
 import IxCCTests.Xv.XlCases
 import IxCCTests.Xv.KernelEval
+import IxCCTests.Xv.NarrowTests
 
 /-!
 # `check-xv-select`

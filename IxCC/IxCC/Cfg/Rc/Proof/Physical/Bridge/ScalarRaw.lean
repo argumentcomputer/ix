@@ -2088,8 +2088,9 @@ theorem direct_operands_slotsW {addresses : AddressMap} {R : LowerRaw.RawTables}
                         | none => simp [hvy] at hySome
                         | some sw' =>
                           obtain ⟨word, hreg, hraw⟩ := raws.word hva hvy
-                          obtain ⟨_, rfl⟩ := hraw
-                          refine ⟨UInt64.ofNat n, hreg, ⟨hlt, rfl⟩, ?_⟩
+                          obtain ⟨hlt', rfl⟩ := hraw
+                          refine ⟨UInt64.ofNat n, hreg,
+                            ⟨WantFit.lt_size hlt (Nat.lt_of_lt_of_le hlt' (width_size_le_u64 sw')), rfl⟩, ?_⟩
                           intro z eq; cases eq; exact words.dom hva
                       | lit l =>
                         cases l with
@@ -2097,12 +2098,14 @@ theorem direct_operands_slotsW {addresses : AddressMap} {R : LowerRaw.RawTables}
                           simp only [Own.evalArg, Option.some.injEq, Own.RVal.lit.injEq,
                             Lam.Lit.nat.injEq] at hva
                           subst hva
-                          have hlt64 : m < 2 ^ 64 := Nat.lt_of_lt_of_le hlt (width_size_le_u64 sw)
-                          simp only [Option.isSome_some, Lower.operandAt, Lower.rawOperand,
-                            hlt64, ↓reduceIte, pure, Except.pure, Except.ok.injEq,
-                            Option.some.injEq] at h1
-                          subst h1
-                          exact ⟨UInt64.ofNat m, rfl, ⟨hlt, rfl⟩, ArgReads.imm _ _⟩
+                          by_cases hlt64 : m < 2 ^ 64
+                          · simp only [Option.isSome_some, Lower.operandAt, Lower.rawOperand,
+                              hlt64, ↓reduceIte, pure, Except.pure, Except.ok.injEq,
+                              Option.some.injEq] at h1
+                            subst h1
+                            exact ⟨UInt64.ofNat m, rfl, ⟨WantFit.lt_size hlt hlt64, rfl⟩,
+                              ArgReads.imm _ _⟩
+                          · simp [Lower.operandAt, Lower.rawOperand, hlt64, pure, Except.pure] at h1
                         | str s => simp [Own.evalArg] at hva
                       | erased => simp [Own.evalArg] at hva
                   obtain ⟨ws', hws', hslots, hreads⟩ :=

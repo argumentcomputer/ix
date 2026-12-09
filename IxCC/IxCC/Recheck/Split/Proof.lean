@@ -217,6 +217,33 @@ private theorem selPure_pureBetween (j i : Nat) : SelPure (pureBetween j i) := b
   rw [h1, h2, heff]
   exact ⟨hst, rfl, rfl⟩
 
+/-- `argFits` reads only the block-local fields of the context, never `Ctx.fn`. -/
+private theorem argFits_fn {c c' : Ctx} (hc : c' = { c with fn := c'.fn }) (bits : Nat) :
+    ∀ (fuel : Nat) (a : Lir.Arg), argFits c' bits fuel a = argFits c bits fuel a := by
+  rw [hc]
+  intro fuel
+  induction fuel with
+  | zero => intro a; cases a <;> rfl
+  | succ n ih =>
+      intro a
+      cases a with
+      | imm k => rfl
+      | v y => simp only [argFits, ih]
+
+private theorem aluFits_fn {c c' : Ctx} (hc : c' = { c with fn := c'.fn })
+    (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Arg) : aluFits c' o w a b = aluFits c o w a b := by
+  simp only [aluFits, argFits_fn hc]
+
+/-- `read` itself observes `Ctx.fn`, so a continuation of it is pure when it is pure for each
+context and does not distinguish contexts that differ only in `fn`. -/
+private theorem selPure_read_bind {β : Type} {k : Ctx → SelM β} (hk : ∀ c, SelPure (k c))
+    (hinv : ∀ c c' : Ctx, c' = { c with fn := c'.fn } → k c' = k c) : SelPure (read >>= k) := by
+  intro c₁ c₂ st hst hc
+  have h1 : (read >>= k) c₁ st = k c₁ c₁ st := rfl
+  have h2 : (read >>= k) c₂ st = k c₂ c₂ st := rfl
+  rw [h1, h2, hinv c₁ c₂ hc]
+  exact hk c₁ c₁ c₂ st hst hc
+
 syntax "sel_pure" "[" term,* "]" : tactic
 macro_rules
   | `(tactic| sel_pure [$extras,*]) =>
@@ -233,6 +260,8 @@ macro_rules
         | with_reducible exact selPure_pureBetween _ _
         $[| with_reducible exact $extras]*
         | with_reducible apply selPure_pure
+        | with_reducible refine selPure_read_bind (fun _ => ?_) (fun _ _ hc => by
+            first | (simp only [argFits_fn hc]; done) | (simp only [aluFits_fn hc]; done))
         | with_reducible refine selPure_bind ?_ (fun _ => ?_)
         | with_reducible apply selPure_ite
         | with_reducible refine selPure_dite _ (fun _ => ?_) (fun _ => ?_)

@@ -813,7 +813,7 @@ theorem arrShape_wantFit_var {F : Fir.Program} {f : Nat} {fd : Fir.Fun} {H : Own
   | none => trivial
   | some sw =>
     have hle := (hparts.varsOk hfd hvw).2
-    exact WantFit_of_den_natLt hden hv hle
+    exact WantFit_of_den_natFit hden hv hle
 
 theorem arrShape_arg_valRepOk {F : Fir.Program} {H : Own.Heap} {addresses : AddressMap}
     {mem : X86.Memory} {f : Nat} {Γ : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
@@ -1317,7 +1317,7 @@ theorem arr_inc_marker_step
   have hfit0 : WantFit ((arrLayoutOf F).varWidth source.fn dummy) (.lit (.nat 0)) := by
     cases h : (arrLayoutOf F).varWidth source.fn dummy with
     | none => trivial
-    | some sw => exact ⟨0, rfl, sw.size_pos⟩
+    | some sw => exact ⟨0, rfl, fun _ => sw.size_pos⟩
   cases hwx : (arrLayoutOf F).varWidth source.fn x with
   | none =>
     have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
@@ -1520,7 +1520,7 @@ theorem arr_dec_marker_step
   have hfit0 : WantFit ((arrLayoutOf F).varWidth source.fn dummy) (.lit (.nat 0)) := by
     cases h : (arrLayoutOf F).varWidth source.fn dummy with
     | none => trivial
-    | some sw => exact ⟨0, rfl, sw.size_pos⟩
+    | some sw => exact ⟨0, rfl, fun _ => sw.size_pos⟩
   cases hwx : (arrLayoutOf F).varWidth source.fn x with
   | none =>
     have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
@@ -1763,7 +1763,7 @@ theorem arr_free_marker_step
   have hfit0 : WantFit ((arrLayoutOf F).varWidth source.fn dummy) (.lit (.nat 0)) := by
     cases h : (arrLayoutOf F).varWidth source.fn dummy with
     | none => trivial
-    | some sw => exact ⟨0, rfl, sw.size_pos⟩
+    | some sw => exact ⟨0, rfl, fun _ => sw.size_pos⟩
   have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
       (marker P.base.size dummy (.dec x)) uniqSets =
       .ok (.bind dummy (.fir (.call (ArrayNative.freeLeafId (layoutOf P)) [.var x]))) :=
@@ -2645,7 +2645,7 @@ theorem arr_fieldless_result
         | none => rfl
         | some sw =>
           exfalso
-          obtain ⟨_, hc, _⟩ := ValOk_of_den_natLt (Own.Proof.den_ctor0 H ctor) hvalOk
+          obtain ⟨_, hc, _⟩ := ValOk_of_den_natFit (Own.Proof.den_ctor0 H ctor) hvalOk
             (hparts.varsOk sourceLookup hvw).2
           cases hc
       have hresRep : RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory)
@@ -3124,7 +3124,7 @@ theorem arr_scalar_prim_result
             | none => rfl
             | some sw =>
               exfalso
-              obtain ⟨n, hvalNat, _⟩ := ValOk_of_den_natLt den hvalOk (hparts.varsOk sourceLookup hvw).2
+              obtain ⟨n, hvalNat, _⟩ := ValOk_of_den_natFit den hvalOk (hparts.varsOk sourceLookup hvw).2
               have hresP := result
               unfold Own.primResult at hresP
               cases hna : Own.natArgs values with
@@ -3154,7 +3154,10 @@ theorem arr_scalar_prim_result
           rcases CursorRaw.step_prim_nonWord (source := { source with rest := .bind x (.fir (.prim op args)) :: rest })
               (arrTablesOf_boolsOk P pairs) hpow hgcd before.frame.lookup pos
               before.frame.words before.frame.raws supply rfl hnotW hnotA hcmpTagged real fullEffect
-              hfitRes memory context callers with
+              hfitRes (fun hc sw n hvw hv => by
+                obtain ⟨n', hn', hlt⟩ := ValOk_of_den_natLt den hvalOk
+                  (ArrLayout.checkedVar_false (L := arrLayoutOf F) hc hvw)
+                rw [hv] at hn'; cases hn'; exact hlt) memory context callers with
             ⟨_, ⟨charge, after, afterRun, trace, hcurAfter, hWafter, hRafter, hdone⟩ | failed⟩
           · refine .inl ⟨charge, after, afterRun,
               by rw [hinit, arr_state_eq (mem := memory) (context := context) (callers := callers) afterRun]; exact trace,
@@ -3896,7 +3899,7 @@ theorem arr_allocation_result
         | none => rfl
         | some sw =>
           exfalso
-          obtain ⟨_, hlit, _⟩ := ValOk_of_den_natLt hdenNew hvalOk (hparts.varsOk sourceLookup hvw).2
+          obtain ⟨_, hlit, _⟩ := ValOk_of_den_natFit hdenNew hvalOk (hparts.varsOk sourceLookup hvw).2
           rw [Own.Proof.alloc_fst] at hlit; cases hlit
       have hfitRes : WantFit ((arrLayoutOf F).varWidth source.fn x) allocated.1 := by
         rw [hxTagged]; trivial
@@ -4419,7 +4422,7 @@ theorem arr_projection_result
               | none => rfl
               | some sw =>
                 exfalso
-                obtain ⟨n, rfl, _⟩ := ValOk_of_den_natLt hdy (before.shape.envOk y wy hwy)
+                obtain ⟨n, rfl, _⟩ := ValOk_of_den_natFit hdy (before.shape.envOk y wy hwy)
                   (hparts.varsOk sourceLookup hvw).2
                 cases n with
                 | zero =>

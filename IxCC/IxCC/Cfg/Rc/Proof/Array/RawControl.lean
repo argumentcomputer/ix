@@ -178,7 +178,7 @@ theorem coerceArgs_some_wantsFit64 {f : Fir.FunId} {R : LowerRaw.RawTables}
                 dsimp only [WantsNat] at hwn
                 rw [hw0] at h1 hwn
                 obtain ⟨n, rfl⟩ := hwn.1
-                exact ⟨n, rfl, toRaw_some_lt64 words raws h1 (hlive a (by simp)) ha⟩
+                exact ⟨n, rfl, fun _ => toRaw_some_lt64 words raws h1 (hlive a (by simp)) ha⟩
             · rw [ht]
               exact coerceArgs_some_wantsFit64 words raws h3
                 (fun b hb => hlive b (by simp [hb])) hvas hwn.2
@@ -274,7 +274,7 @@ theorem coerceArgs_none_fails {f : Fir.FunId} {R : LowerRaw.RawTables}
                 dsimp only [WantsNat] at hwn
                 rw [hw0] at h1 hwn
                 obtain ⟨n, rfl⟩ := hwn.1
-                exact ⟨n, rfl, toRaw_some_lt64 words raws h1 (hlive a (by simp)) ha⟩
+                exact ⟨n, rfl, fun _ => toRaw_some_lt64 words raws h1 (hlive a (by simp)) ha⟩
             have h1' : (LowerRaw.coerceAt f R (toW64Opt (ws.headD none)) a).run st =
                 .ok (some la, stA) := by
               rw [coerceAt_toW64Opt]; exact h1
@@ -439,7 +439,7 @@ theorem CursorRaw.step_word_any {R : LowerRaw.RawTables} {P : Cfg.Program} {lp :
                     (Nat.le_refl _) (Nat.lt_of_lt_of_le real hsup1)
                     ρl₁ mem callers ns ws' resNat hlas hrelNs hreads hsem
                 have hrawRes : RawValW sw (.lit (.nat resNat)) resW :=
-                  RawValW.of_toNat hresToNat hltSw
+                  RawValW.of_toNat hresToNat (WantFit.lt_size_of_toNat hltSw hresToNat)
                 have hkeepAll : ∀ y < bound, y ≠ x → ∀ w0, target.env[y]? = some w0 →
                     ρl'[y]? = some w0 := by
                   intro y hy hne w0 hw0
@@ -531,7 +531,7 @@ private theorem wantsFit_of_w64_and_narrow :
           by_cases h64 : sw = .w64
           · subst h64; exact h1
           · have h0 : ws.getD 0 none = some sw := by cases ws <;> simp at hw0 <;> exact hw0
-            exact hn 0 sw v h0 rfl h64
+            exact let ⟨n, h, hlt⟩ := hn 0 sw v h0 rfl h64; ⟨n, h, fun _ => hlt⟩
       · have hi : ws.getD (i + 1) none = some sw := by
           cases ws with
           | nil => simp at hsw
@@ -1212,7 +1212,7 @@ theorem CursorRaw.tail_step {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir
           refine .inl ⟨finalFrame, retW >>> 1, ?_,
             ⟨rfl, function, lb, .v (st₁.fresh + 1), targetLookup, hlb, hsize.symm, htermL,
               by simp [finalFrame, ρlFin]⟩,
-            RawValW.of_toNat hshrToNat hltWf⟩
+            RawValW.of_toNat hshrToNat (WantFit.lt_size_of_toNat hltWf hshrToNat)⟩
           have h1 := Lir.star_of_step hretStep
           rw [← hstPost] at h1
           exact h1.trans hstarShr

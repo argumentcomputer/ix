@@ -75,7 +75,7 @@ private theorem arrShape_wantFit_ret {F : Fir.Program} {f : Nat} {fd : Fir.Fun} 
   | none => trivial
   | some sw =>
     have hle := (hparts.retOk hfd hrw).2
-    exact WantFit_of_den_natLt hden hv hle
+    exact WantFit_of_den_natFit hden hv hle
 
 private theorem arrShape_params_eq {fs : Fir.Shape.FunShapes} {ps : List Fir.Var}
     {σs : List Shape.Shape} (h : Fir.Shape.ParamsOk fs ps σs) :
@@ -3038,10 +3038,10 @@ private theorem slotValW_same_rawness {F : Fir.Program} {srcFn calleeFn : Nat} {
   · simp [h1, h2] at hsame
   · rename_i w1 w2
     rw [h2] at hrep
-    obtain ⟨n, hvEq, _, hwEq⟩ := hrep.lit
-    obtain ⟨n', hvEq', hn1⟩ := ValOk_of_den_natLt hden hvalOk (hparts.retOk hsrc h1).2
+    obtain ⟨n, hvEq, hn2, hwEq⟩ := hrep.lit
+    obtain ⟨n', hvEq', hn1⟩ := ValOk_of_den_natFit hden hvalOk (hparts.retOk hsrc h1).2
     subst hvEq; cases hvEq'
-    exact ⟨hn1, hwEq⟩
+    exact ⟨WantFit.lt_size hn1 (Nat.lt_of_lt_of_le hn2 (IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW.width_size_le_u64 w2)), hwEq⟩
 
 set_option maxHeartbeats 800000 in
 /-- **`.tcall f args`** on the certified RC array route (self-tail via `CursorRaw.jump_step`,

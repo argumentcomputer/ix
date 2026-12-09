@@ -141,7 +141,7 @@ private def env0 : Own.Env := Src.NatMap.insert .leaf 0 (.loc 0)
 
 -- Empty array immediate `.ctor0 (Fir.arrInfo 0)`: pure no-op!
 private def envEmpty : Own.Env := Src.NatMap.insert .leaf 0 (.ctor0 (Fir.arrInfo 0))
-#guard match evalEnsureUnique envEmpty {} 0 with
+#guard match evalEnsureUnique envEmpty ({} : Own.Heap) 0 with
   | .ok (.ctor0 c, H') => c == Fir.arrInfo 0 && H'.size == 0
   | _ => false
 

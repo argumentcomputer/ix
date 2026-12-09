@@ -319,6 +319,8 @@ theorem stmt_next {p : Lir.Program} {q : VProgram} {mem mem' : X86.Memory} {ctx 
       (ctxLow_block hB fr.fn (useCounts F) fr.label) hle hsu hsd hx
       (PendInv.pend (c' := { blockCtx fr.fn (useCounts F) fr.label B.body.toList with site := some fr.pos })
         (blockCtx_ok _ _ _ _) rfl rfl rfl hok.1 hpend)
+      (PendInv.known (c' := { blockCtx fr.fn (useCounts F) fr.label B.body.toList with site := some fr.pos })
+        rfl rfl rfl hpend)
       (henv.agree (readsOf_avoid hav hsub))
     obtain ⟨xmms', hstar⟩ := xv_star_seq (rest := rest') hxf' hxb' seg (segs.take fr.pos).flatten
       ((segs.drop (fr.pos + 1)).flatten ++ pre) fr' xmms mem mem' σ' rfl rfl (by rw [hbody, hsplit])

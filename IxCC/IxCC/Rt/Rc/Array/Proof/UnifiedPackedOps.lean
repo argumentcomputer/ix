@@ -137,7 +137,7 @@ theorem UnifiedAllocatorReady.unique_inplace_arrKindsPreserved
     {H H' : Heap nc} {addresses : AddressMap} {mem mem' : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    {lA : Nat} {slotA : Slot} (hsmA : slotA ∈ slots) (hskA : slotA.kind = .live lA)
+    {lA : Nat} {slotA : Slot} (hsmA : slotA ∈ slots) (_hskA : slotA.kind = .live lA)
     (hpost : MemFrame mem mem'
       (fun y => slotA.address.toNat + 8 ≤ y ∧ y < slotA.address.toNat + classBytes slotA.cls))
     (hlive : ∀ l refs mode body, l < H.size → H'.cell? l = some (.live refs mode body) →
@@ -329,14 +329,14 @@ private theorem packed_reuse_balance {H : Heap nc} {external : Nat → Nat}
   · subst hk
     rw [Own.Rc.dynCount_fresh H] at hb0
     have hneL : ¬ RVal.loc l = RVal.loc H.size := fun e => by cases e; omega
-    simp only [↓reduceIte, hneL, refsIn, Nat.add_zero] at hb0 ⊢; omega
+    simp only [↓reduceIte, hneL] at hb0 ⊢; omega
   · by_cases hkl : k = l
     · subst hkl
       have hneSz : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hk rfl
-      simp only [hk, ↓reduceIte, hneSz, refsIn, Nat.add_zero] at hb0 ⊢; omega
+      simp only [hk, ↓reduceIte, hneSz, Nat.add_zero] at hb0 ⊢; omega
     · have hneSz : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hk rfl
       have hneL : ¬ RVal.loc l = RVal.loc k := fun e => by cases e; exact hkl rfl
-      simp only [hk, hkl, ↓reduceIte, hneSz, hneL, refsIn, Nat.add_zero] at hb0 ⊢; omega
+      simp only [hk, hkl, ↓reduceIte, hneSz, hneL, Nat.add_zero] at hb0 ⊢; omega
 
 /-! ## Section 2: `wrapGetRawK` (`.ok` and `.trap`) -/
 
@@ -725,14 +725,14 @@ theorem wrapSetRawK_spec_ok
                 by_cases hks : k = H.size
                 · subst hks; rw [Own.Rc.dynCount_fresh H] at hb0
                   have hneL : ¬ RVal.loc l = RVal.loc H.size := fun e => by cases e; omega
-                  simp only [↓reduceIte, hneL, refsIn, Nat.add_zero] at hb0 ⊢; omega
+                  simp only [↓reduceIte, hneL] at hb0 ⊢; omega
                 · by_cases hkl : k = l
                   · subst hkl
                     have hneS : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hks rfl
-                    simp only [hks, ↓reduceIte, hneS, dynCount, hcA, refsIn, Nat.add_zero] at hb0 ⊢; omega
+                    simp only [hks, ↓reduceIte, hneS, dynCount, hcA, Nat.add_zero] at hb0 ⊢; omega
                   · have hneS : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hks rfl
                     have hneL : ¬ RVal.loc l = RVal.loc k := fun e => by cases e; exact hkl rfl
-                    simp only [hks, hkl, ↓reduceIte, hneS, hneL, refsIn, Nat.add_zero] at hb0 ⊢; omega
+                    simp only [hks, hkl, ↓reduceIte, hneS, hneL, Nat.add_zero] at hb0 ⊢; omega
               obtain ⟨slots', hready'⟩ := h.install_fresh_arr_dec hHok trivial hcA hsh haA hacA'
                 ⟨hctorA, hneA, hrelA⟩ trivial hneSet hstep halloc' hcb hrelSet hvbSet hpost hflSet hbal'
               have hak' := h.allocStep_dec_arrKindsPreserved hsmA hstep hpost (fun l' r' m' b' hl' hc' => by
@@ -750,13 +750,13 @@ theorem wrapSetRawK_spec_ok
                   arrNextExternal external .set [.loc l, .lit (.nat j), v] (.loc H.size) := by
                 funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn, hnlV k]
               refine ⟨slotA.address, UInt64.ofNat j, wV, rfl, Or.inl ⟨b, mem', bump',
-                placeAddr addresses H.size b, slots', lists', xs.length + 6, ?_, hready'.congr_external hext,
+                placeAddr addresses H.size b, slots', lists', copyCharges (.packed pw) xs.length + 6, ?_, hready'.congr_external hext,
                 placeAddr_new addresses H.size b, fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                 hak', hnewKind, hpost.readable, hpost.writable⟩⟩
               refine returns1_of_star (lbl := 2)
                 (env' := (env3 slotA.address (UInt64.ofNat j) wV).insert 3 b)
                 hfn rfl rfl (by arg_eval) (fun rest => ?_)
-              refine star_cast ((hto2 rest).trans (c' := xs.length + 6) ?_) (by omega)
+              refine star_cast ((hto2 rest).trans (c' := copyCharges (.packed pw) xs.length + 6) ?_) (by omega)
               exact star_call1_wrap (c' := 0) hfn rfl (by body_pos) rfl
                 (evalArgs3 (by unfold env3; arg_eval) (by unfold env3; arg_eval) (by unfold env3; arg_eval))
                 (hok.packedSet pw) rfl hsetRet (.refl _) (by omega)
@@ -1025,12 +1025,12 @@ theorem wrapPushRawK_spec
                   LiveArrKind.of_arrCell (placeAddr_new addresses H.size b) hcb
                 refine ⟨slotA.address, wV, rfl, Or.inl ⟨b, mem', bump',
                   placeAddr addresses H.size b, slots', pushFree lists' slotA.cls slotA.address,
-                  xs.length + 5, ?_, hready'.congr_external hext, placeAddr_new addresses H.size b,
+                  copyCharges (.packed pw) xs.length + 5, ?_, hready'.congr_external hext, placeAddr_new addresses H.size b,
                   fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind,
                   hpost.readable, hpost.writable⟩⟩
                 refine returns1_of_star (lbl := 2) (env' := (env2 slotA.address wV).insert 3 b)
                   hfn' rfl rfl (by arg_eval) (fun rest => ?_)
-                refine star_cast ((hto2 rest).trans (c' := xs.length + 5) ?_) (by omega)
+                refine star_cast ((hto2 rest).trans (c' := copyCharges (.packed pw) xs.length + 5) ?_) (by omega)
                 exact star_call1_wrap (c' := 0) hfn' rfl (by body_pos) rfl
                   (evalArgs2 (by unfold env2; arg_eval) (by unfold env2; arg_eval))
                   (hok.packedPush pw) rfl hpushRet (.refl _) (by omega)
@@ -1110,14 +1110,14 @@ theorem wrapPushRawK_spec
                 by_cases hks : k = H.size
                 · subst hks; rw [Own.Rc.dynCount_fresh H] at hb0
                   have hneL : ¬ RVal.loc l = RVal.loc H.size := fun e => by cases e; omega
-                  simp only [↓reduceIte, hneL, refsIn, Nat.add_zero] at hb0 ⊢; omega
+                  simp only [↓reduceIte, hneL] at hb0 ⊢; omega
                 · by_cases hkl : k = l
                   · subst hkl
                     have hneS : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hks rfl
-                    simp only [hks, ↓reduceIte, hneS, dynCount, hcA, refsIn, Nat.add_zero] at hb0 ⊢; omega
+                    simp only [hks, ↓reduceIte, hneS, dynCount, hcA, Nat.add_zero] at hb0 ⊢; omega
                   · have hneS : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hks rfl
                     have hneL : ¬ RVal.loc l = RVal.loc k := fun e => by cases e; exact hkl rfl
-                    simp only [hks, hkl, ↓reduceIte, hneS, hneL, refsIn, Nat.add_zero] at hb0 ⊢; omega
+                    simp only [hks, hkl, ↓reduceIte, hneS, hneL, Nat.add_zero] at hb0 ⊢; omega
               obtain ⟨slots', hready'⟩ := h.install_fresh_arr_dec hHok trivial hcA hsh haA hacA'
                 ⟨hctorA, hneA, hrelA⟩ trivial hnePush hstep halloc' hcb hrelPush hvbPush hpost hflPush hbal'
               have hak' := h.allocStep_dec_arrKindsPreserved hsmA hstep hpost (fun l' r' m' b' hl' hc' => by
@@ -1135,12 +1135,12 @@ theorem wrapPushRawK_spec
                   arrNextExternal external .push [.loc l, v] (.loc H.size) := by
                 funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn, hnlV k]
               refine ⟨slotA.address, wV, rfl, Or.inl ⟨b, mem', bump',
-                placeAddr addresses H.size b, slots', lists', xs.length + 6, ?_, hready'.congr_external hext,
+                placeAddr addresses H.size b, slots', lists', copyCharges (.packed pw) xs.length + 6, ?_, hready'.congr_external hext,
                 placeAddr_new addresses H.size b, fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                 hak', hnewKind, hpost.readable, hpost.writable⟩⟩
               refine returns1_of_star (lbl := 2) (env' := (env2 slotA.address wV).insert 3 b)
                 hfn' rfl rfl (by arg_eval) (fun rest => ?_)
-              refine star_cast ((hto2 rest).trans (c' := xs.length + 6) ?_) (by omega)
+              refine star_cast ((hto2 rest).trans (c' := copyCharges (.packed pw) xs.length + 6) ?_) (by omega)
               exact star_call1_wrap (c' := 0) hfn' rfl (by body_pos) rfl
                 (evalArgs2 (by unfold env2; arg_eval) (by unfold env2; arg_eval))
                 (hok.packedPush pw) rfl hpushRet (.refl _) (by omega)
@@ -1240,7 +1240,7 @@ theorem wrapPopK_packed_spec
                 have : us.length = 0 := by rw [hbf] at hlenEq; simp at hlenEq; omega
                 cases us with | nil => rfl | cons _ _ => simp at this
             rw [hdropNil] at hplace
-            simp only [Own.Plain.placeArr, Own.Plain.consumedVals, Own.Plain.arrSig, Option.map_eq_some_iff] at hplace
+            simp only [Own.Plain.placeArr, Own.Plain.consumedVals, Own.Plain.arrSig] at hplace
             have hready' := h.congr_external (external' := fun k => (external k - refsIn k [.loc l]) + refsIn k [.loc l]) (by
               funext k; by_cases hk : l = k
               · subst hk; simp [refsIn]; omega
@@ -1415,14 +1415,14 @@ theorem wrapPopK_packed_spec
                   by_cases hks : k = H.size
                   · subst hks; rw [Own.Rc.dynCount_fresh H] at hb0
                     have hneL : ¬ RVal.loc l = RVal.loc H.size := fun e => by cases e; omega
-                    simp only [↓reduceIte, hneL, refsIn, Nat.add_zero] at hb0 ⊢; omega
+                    simp only [↓reduceIte, hneL] at hb0 ⊢; omega
                   · by_cases hkl : k = l
                     · subst hkl
                       have hneS : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hks rfl
-                      simp only [hks, ↓reduceIte, hneS, dynCount, hcA, refsIn, Nat.add_zero] at hb0 ⊢; omega
+                      simp only [hks, ↓reduceIte, hneS, dynCount, hcA, Nat.add_zero] at hb0 ⊢; omega
                     · have hneS : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hks rfl
                       have hneL : ¬ RVal.loc l = RVal.loc k := fun e => by cases e; exact hkl rfl
-                      simp only [hks, hkl, ↓reduceIte, hneS, hneL, refsIn, Nat.add_zero] at hb0 ⊢; omega
+                      simp only [hks, hkl, ↓reduceIte, hneS, hneL, Nat.add_zero] at hb0 ⊢; omega
                 obtain ⟨slots', hready'⟩ := h.install_fresh_arr_dec hHok trivial hcA hsh haA hacA'
                   ⟨hctorA, hneA, hrelA⟩ trivial hneDrop hstep halloc' hcb hrelDrop hvbDrop hpost hflDrop hbal'
                 have hak' := h.allocStep_dec_arrKindsPreserved hsmA hstep hpost (fun l' r' m' b' hl' hc' => by
@@ -1437,13 +1437,13 @@ theorem wrapPopK_packed_spec
                 have hnewKind : LiveArrKind (placeAddr addresses H.size b) mem' H.size (.packed pw) :=
                   LiveArrKind.of_arrCell (placeAddr_new addresses H.size b) hcb
                 refine ⟨slotA.address, rfl, Or.inl ⟨b, mem', bump', placeAddr addresses H.size b,
-                  slots', lists', xs.length + 6, ?_, hready'.congr_external hext,
+                  slots', lists', copyCharges (.packed pw) (xs.length - 1) + 7, ?_, hready'.congr_external hext,
                   placeAddr_new addresses H.size b, fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                   hak', hnewKind, hpost.readable, hpost.writable⟩⟩
                 refine returns1_of_star (lbl := 4)
                   (env' := ((env1 slotA.address).insert 1 (UInt64.ofNat xs.length)).insert 2 b) hfn'
                   rfl rfl (by arg_eval) (fun rest => ?_)
-                refine star_cast ((hto4 rest).trans (c' := xs.length + 5) ?_) (by omega)
+                refine star_cast ((hto4 rest).trans (c' := copyCharges (.packed pw) (xs.length - 1) + 6) ?_) (by omega)
                 exact star_call1_wrap (c' := 0) hfn' rfl (by body_pos) rfl (evalArgs1 (by unfold env1; arg_eval))
                   (hok.packedPop pw) rfl hpopRet (.refl _) (by omega)
               · have href := refused_of_not_room' (by have := hacA.len_le_maxCap; omega) hroom
@@ -1462,7 +1462,7 @@ theorem wrapPopK_packed_spec
 private theorem wrapReplicateRawK_loop
     {P : Program} {t : ArrStaticFns} {pw : X86.Width} {fn : FunId}
     (hfn : P.funcs[fn]? = some (wrapReplicateRawK (t.forKind (.packed pw)) (.packed pw)))
-    {ctx b wV : Word} {cls cap n : Nat} (hnCap : n ≤ cap) (hfits : (ElemKind.packed pw).Fits wV) :
+    {ctx b wV : Word} {cls cap n : Nat} (hnCap : n ≤ cap) (_hfits : (ElemKind.packed pw).Fits wV) :
     ∀ (rem : Nat) (j : Nat), j + rem = n →
       ∀ {mem : Memory} {e : Env},
         ArrShell mem b 1 cls cap (.packed pw) 0 →
@@ -1592,7 +1592,7 @@ theorem wrapReplicateRawK_spec
       have hrefsV : ∀ k, refsIn k [v] = 0 := fun k => by
         cases hv : v with | loc ch => exact absurd hv (hnlV ch) | lit _ | ctor0 _ | erased => simp [refsIn]
       have hplace : Own.Plain.placeArr H .replicate [.lit (.nat n), v] (List.replicate n v) = .ok (res, H') := by
-        simp only [Own.Plain.evalArr, List.map, Src.ArrOp.eval, Own.pmodel, Own.PVal.asNat, Option.map_some] at heval
+        simp only [Own.Plain.evalArr, List.map, Src.ArrOp.eval, Own.pmodel, Own.PVal.asNat] at heval
         rw [show List.replicate n (Own.PVal.val v) = (List.replicate n v).map Own.PVal.val by simp,
           Own.Plain.pvals_map] at heval
         exact heval

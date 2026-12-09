@@ -249,6 +249,7 @@ def rawTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program) :
     Rt.LowerRaw.RawTables where
   base := { Rt.Lower.tables consumed with natPow := l.init + 1, natGcd := l.init + 2 }
   varWidth := fun f x => L.varWidth f x
+  checkedVar := fun f x => L.checkedVar f x
   paramWidths := fun g b =>
     if g < l.sourceCount then
       match consumed.fun? g with

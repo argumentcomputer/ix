@@ -294,13 +294,31 @@ open IxCC.Src (NatMap)
 
 /-! ### Value-side fitting predicates (`WantFit` / `WantsFit`) -/
 
-/-- Value-side fitting condition for coercing `v` into a slot of layout `want`:
-no constraint for a tagged slot (`none`), and a `Nat` literal below `sw.size` for a raw slot
-(`some sw`). -/
+/-- Value-side fitting condition for coercing `v` into a slot of layout `want`: no constraint
+for a tagged slot (`none`); a `Nat` literal for a raw slot (`some sw`), below `sw.size` when the
+slot is narrower than 64 bits. A 64-bit slot holds any natural, so its bound `n < 2^64` is not
+promised here: the lowering establishes it when it writes the slot (an overflow-checked
+operation, an untagged immediate, a raw word) or fails with `natOverflow`. -/
 def WantFit (w : Option Src.Width) (v : Own.RVal) : Prop :=
   match w with
   | none => True
-  | some sw => ∃ n, v = .lit (.nat n) ∧ n < sw.size
+  | some sw => ∃ n, v = .lit (.nat n) ∧ (sw ≠ .w64 → n < sw.size)
+
+/-- A `WantFit` bound at width `sw` from any proof that `n` is below `2^64`. -/
+theorem WantFit.lt_size {sw : Src.Width} {n : Nat} (hfit : sw ≠ .w64 → n < sw.size)
+    (h64 : n < 2 ^ 64) : n < sw.size := by
+  by_cases hsw : sw = .w64
+  · subst hsw; simpa [Src.Width.size, Src.Width.bits] using h64
+  · exact hfit hsw
+
+/-- A `WantFit` bound at width `sw` from the number's 64-bit word. -/
+theorem WantFit.lt_size_of_toNat {sw : Src.Width} {n : Nat} {r : Word}
+    (hfit : sw ≠ .w64 → n < sw.size) (h : r.toNat = n) : n < sw.size :=
+  WantFit.lt_size hfit (h ▸ r.toNat_lt)
+
+theorem WantFit.of_lt {sw : Src.Width} {n : Nat} (h : n < sw.size) :
+    WantFit (some sw) (.lit (.nat n)) :=
+  ⟨n, rfl, fun _ => h⟩
 
 theorem WantFit.of_valOk {cert : Fir.Shape.ShapeCert} {enc : Fir.Shape.ArrEnc} {H : Own.Heap}
     {fuel : Nat} {sw : Src.Width} {v : Own.RVal} {fv : Fir.Val}
@@ -309,7 +327,7 @@ theorem WantFit.of_valOk {cert : Fir.Shape.ShapeCert} {enc : Fir.Shape.ArrEnc} {
     WantFit (some sw) v := by
   obtain ⟨word, hw⟩ := RawValW.of_valOk htf hok
   obtain ⟨n, rfl, lt, _⟩ := hw.lit
-  exact ⟨n, rfl, lt⟩
+  exact WantFit.of_lt lt
 
 /-- List lifting of `WantFit` (missing widths default to tagged `none`). -/
 inductive WantsFit : List (Option Src.Width) → List Own.RVal → Prop
@@ -813,9 +831,9 @@ theorem coerceAt_run {f : Fir.FunId} {R : LowerRaw.RawTables} {lp : Lir.Program}
     exact toTagged_run hF hH hrun hC hl ho hsup words raws hlive heval
   | some sw =>
     obtain ⟨n, rfl, hlt⟩ := hfit
-    obtain ⟨ρl', w, hstar, hkeep, hla, _, rfl, hreads⟩ :=
+    obtain ⟨ρl', w, hstar, hkeep, hla, hlt64, rfl, hreads⟩ :=
       toRaw_star hF hH hrun hC ho hsup words raws hlive heval
-    exact .inl ⟨ρl', UInt64.ofNat n, hstar, hkeep, hla, ⟨hlt, rfl⟩, hreads⟩
+    exact .inl ⟨ρl', UInt64.ofNat n, hstar, hkeep, hla, ⟨WantFit.lt_size hlt hlt64, rfl⟩, hreads⟩
 
 /-- **Execution of `LowerRaw.coerceArgs f R ws as` when it succeeds**: takes 0 clock steps to
 produce operands `las` evaluating to `words'` matching `SlotsRelW addresses ws vs words'`,

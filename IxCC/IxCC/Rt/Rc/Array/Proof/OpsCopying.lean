@@ -4,8 +4,8 @@ import IxCC.Rt.Rc.Array.Proof.OpsGrow
 
 | procedure | path | theorem | charges |
 | --- | --- | --- | --- |
-| `push (.packed w)` | shared | `push_shared_packed` | `n + 5` |
-| `pop (.packed w)` | shared, non-empty | `pop_shared_packed` | `n + 4` |
+| `push (.packed w)` | shared | `push_shared_packed` | `copyCharges (.packed w) n + 5` |
+| `pop (.packed w)` | shared, non-empty | `pop_shared_packed` | `copyCharges (.packed w) (n - 1) + 5` |
 
 As `set_shared_packed`: the fresh cell, the old array with one reference fewer, the allocator
 kept, the cells allocated, and the frame. -/
@@ -36,7 +36,7 @@ theorem push_shared_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Wi
     (hx : (ElemKind.packed w).Fits x)
     (hroom : AllocRoom bump limit lists (.packed w) (xs.length + 1)) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (pushEnv a x) mem ctx (xs.length + 5) b mem' ∧
+      Returns1 P fn (pushEnv a x) mem ctx (copyCharges (.packed w) xs.length + 5) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) (xs.length + 1))
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) (xs.length + 1))) (.packed w)
         (xs ++ [x]) ∧
@@ -121,7 +121,7 @@ theorem push_shared_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Wi
       refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
       refine star_assign hfn rfl (by body_pos) rfl (rhs_bin_eval (by arg_eval) (by arg_eval)
         (binOp_add64 xs.length 1 (by omega))) ?_
-      refine star_call1_eq (c' := xs.length + 2) hfn rfl (by body_pos) rfl
+      refine star_call1_eq (c' := copyCharges (.packed w) xs.length + 2) hfn rfl (by body_pos) rfl
         (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
       refine star_call0_eq (c' := 1) hfn rfl (by body_pos) rfl
         (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl
@@ -150,7 +150,7 @@ theorem push_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hx : (ElemKind.packed w).Fits x)
     (hroom : AllocRoom bump limit lists (.packed w) (xs.length + 1)) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (pushEnv a x) mem ctx (xs.length + 5) b mem' ∧
+      Returns1 P fn (pushEnv a x) mem ctx (copyCharges (.packed w) xs.length + 5) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) (xs.length + 1))
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) (xs.length + 1))) (.packed w)
         (xs ++ [x]) ∧
@@ -175,7 +175,7 @@ theorem pop_shared_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Wid
     (ha : Allocated base bump lists a (classBytes cls)) (hne : xs ≠ [])
     (hroom : AllocRoom bump limit lists (.packed w) (xs.length - 1)) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (({} : Env).insert 0 a) mem ctx (xs.length + 4) b mem' ∧
+      Returns1 P fn (({} : Env).insert 0 a) mem ctx (copyCharges (.packed w) (xs.length - 1) + 5) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) (xs.length - 1))
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) (xs.length - 1))) (.packed w)
         xs.dropLast ∧
@@ -235,7 +235,7 @@ theorem pop_shared_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Wid
       refine star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hne'
         (evalArgs_nil _) rfl rfl ?_
       refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
-      refine star_call1_eq (c' := xs.length - 1 + 2) hfn rfl (by body_pos) rfl
+      refine star_call1_eq (c' := copyCharges (.packed w) (xs.length - 1) + 2) hfn rfl (by body_pos) rfl
         (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
       refine star_call0_eq (c' := 1) hfn rfl (by body_pos) rfl
         (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl
@@ -259,7 +259,7 @@ theorem pop_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (ha : Allocated base bump lists a (classBytes cls)) (hne : xs ≠ [])
     (hroom : AllocRoom bump limit lists (.packed w) (xs.length - 1)) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (({} : Env).insert 0 a) mem ctx (xs.length + 4) b mem' ∧
+      Returns1 P fn (({} : Env).insert 0 a) mem ctx (copyCharges (.packed w) (xs.length - 1) + 5) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) (xs.length - 1))
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) (xs.length - 1))) (.packed w)
         xs.dropLast ∧

@@ -283,7 +283,7 @@ theorem wrapEmpty_spec {P : Program}
     | none => simp [hnat] at heval
     | some _ =>
       rw [hnat] at heval
-      simp only [Own.pmodel, Own.PVal.arr, Own.Plain.pvals, Own.Plain.placeArr,
+      simp only [Own.pmodel, Own.Plain.pvals, Own.Plain.placeArr,
         Own.Plain.consumedVals, Own.Plain.arrSig, dropAll, Option.map_some, Sem.Result.ofOption,
         Sem.Result.ok.injEq, Prod.mk.injEq] at heval
       obtain ⟨rfl, rfl⟩ := heval
@@ -547,7 +547,7 @@ theorem wrapSet_spec_trapN {P : Program} {t : ArrStaticFns}
         simp only [List.length_map] at heval
         by_cases hlt : idx < fs.length
         · exfalso
-          simp only [hlt, ↓reduceIte, Own.pmodel, Own.PVal.arr, ← List.map_set, Own.Plain.pvals_map] at heval
+          simp only [hlt, ↓reduceIte, Own.pmodel, ← List.map_set, Own.Plain.pvals_map] at heval
           cases hus : fs.set idx v with
           | nil =>
             have hlen0 : (fs.set idx v).length = 0 := by rw [hus]; rfl
@@ -634,7 +634,7 @@ theorem wrapSet_spec_okN {P : Program} {t : ArrStaticFns}
         rw [hasP, hnat] at heval
         simp only [List.length_map] at heval
         by_cases hlt : idx < fs.length
-        · simp only [hlt, ↓reduceIte, Own.pmodel, Own.PVal.arr, ← List.map_set, Own.Plain.pvals_map] at heval
+        · simp only [hlt, ↓reduceIte, Own.pmodel, ← List.map_set, Own.Plain.pvals_map] at heval
           obtain ⟨hidxLt, _, hshr⟩ := valueWord_nat_shr1 hw1
           rcases boxed_arr_eq_kind h hHok (hc0 a List.mem_cons_self) hw0 has hkIn with
             ⟨_, rfl, _, _⟩ |
@@ -782,7 +782,7 @@ theorem wrapSet_spec_okN {P : Program} {t : ArrStaticFns}
                         have hne2 : ¬ RVal.loc l = RVal.loc k := fun e => by cases e; exact hk2 rfl
                         have hk2' : ¬ k = l := Ne.symm hk2
                         simp only [hk1, hk2', ↓reduceIte, ext1, arrNextExternal, Own.Plain.consumedVals,
-                          Own.Plain.arrSig, arrResTokens, hne1, hne2]
+                          Own.Plain.arrSig, arrResTokens]
                         have hcons_k : refsIn k [v] ≤ external k := by
                           simpa [refsIn, hne2] using hhc
                         have hcl_k : refsIn k [.loc l, v] = refsIn k [v] := by simp [refsIn, hne2]
@@ -1081,7 +1081,7 @@ theorem wrapPush_spec {P : Program} {t : ArrStaticFns}
     | some ps =>
       obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
       rw [hasP] at heval
-      simp only [Own.pmodel, Own.PVal.arr] at heval
+      simp only [Own.pmodel] at heval
       have hmapApp : fs.map Own.PVal.val ++ [Own.PVal.val v] = (fs ++ [v]).map Own.PVal.val := by
         simp
       rw [hmapApp, Own.Plain.pvals_map] at heval
@@ -1372,6 +1372,7 @@ theorem wrapPush_spec {P : Program} {t : ArrStaticFns}
                 obtain ⟨b, mem', bump', lists', hpushRet, hcb, halloc', _, hkeep, hfr, hstep⟩ :=
                   push_grow_step hok.push hok.fns h.toArrayAllocator hacA hallocA hltCap
                     (ElemKind.boxed_fits w1) hgrowRoom
+                simp only [copyCharges_boxed] at hpushRet
                 obtain ⟨slots', hready'⟩ := h.grow_unique_arr hHok hcA hsmA hskA haA trivial husNe hreuse
                   hstep halloc' hcb hrelUs hvbUs hfr hflUs hbal1
                 have hak' : ArrKindsPreserved H H₁ addresses (placeAddr addresses H.size b) mem mem' := by
@@ -1617,7 +1618,7 @@ theorem wrapPop_spec {P : Program} {t : ArrStaticFns}
     | some ps =>
       obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
       rw [hasP] at heval
-      simp only [Own.pmodel, Own.PVal.arr] at heval
+      simp only [Own.pmodel] at heval
       have hmapDL : (fs.map Own.PVal.val).dropLast = fs.dropLast.map Own.PVal.val := by
         simp [List.dropLast_eq_take]
       rw [hmapDL, Own.Plain.pvals_map] at heval
@@ -2088,7 +2089,7 @@ private theorem wrapReplicate_loop {P : Program} {t : ArrStaticFns}
     {slots : List Slot} {lists lists' : Nat → List Word}
     {b w1 : Word} {cls cap n : Nat} {v : RVal}
     (hnCap : n ≤ cap) (hnPos : 0 < n) (hw1 : valueWord addresses v = some w1)
-    (hstep : AllocStep bump lists cls b bump' lists')
+    (_hstep : AllocStep bump lists cls b bump' lists')
     (hsub : ∀ c a, a ∈ lists' c → a ∈ lists c)
     (hvb : Own.Plain.Bounded bump.toNat v ∨ True)
     (hallocDisj : ∀ s ∈ slots, s.kind ≠ .free →
@@ -2484,7 +2485,7 @@ theorem wrapReplicate_specN {P : Program} {t : ArrStaticFns}
     | some n =>
       have hveq := hno.asNat_val hnat; subst hveq
       rw [hnat] at heval
-      simp only [Own.pmodel, Own.PVal.arr, ← List.map_replicate, Own.Plain.pvals_map] at heval
+      simp only [Own.pmodel, ← List.map_replicate, Own.Plain.pvals_map] at heval
       obtain ⟨hnLt, _, hshr⟩ := valueWord_nat_shr1 hw0
       have hn64 : n < 2 ^ 64 := by unfold Rt.natLimit at hnLt; omega
       have hcons' : ∀ k, refsIn k [v] ≤ external k := by
@@ -2769,7 +2770,7 @@ theorem wrapExtract_specN {P : Program} {t : ArrStaticFns}
           have hspEq := hno.asNat_val hsp; subst hspEq
           obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
           rw [hasP, hst, hsp] at heval
-          simp only [Own.pmodel, Own.PVal.arr] at heval
+          simp only [Own.pmodel] at heval
           have hmapEx : Src.ArraySpec.extractList (fs.map Own.PVal.val) start stop =
               (Src.ArraySpec.extractList fs start stop).map Own.PVal.val := by
             simp [Src.ArraySpec.extractList]
@@ -2945,7 +2946,7 @@ theorem wrapCopySlice_specN {P : Program} {t : ArrStaticFns}
               obtain ⟨fsS, hS, rfl⟩ := Own.Plain.pmodel_asArr_val hasS
               obtain ⟨fsD, hD, rfl⟩ := Own.Plain.pmodel_asArr_val hasD
               rw [hasS, hso, hasD, hdo, hln] at heval
-              simp only [Own.pmodel, Own.PVal.arr] at heval
+              simp only [Own.pmodel] at heval
               have hmapCS : Src.ArraySpec.copySliceList (fsS.map Own.PVal.val) sOff
                   (fsD.map Own.PVal.val) dOff len =
                   (Src.ArraySpec.copySliceList fsS sOff fsD dOff len).map Own.PVal.val := by
@@ -3307,7 +3308,7 @@ theorem wrapAppend_spec {P : Program} {t : ArrStaticFns}
         obtain ⟨fsA, hA, rfl⟩ := Own.Plain.pmodel_asArr_val hasA
         obtain ⟨fsB, hB, rfl⟩ := Own.Plain.pmodel_asArr_val hasB
         rw [hasA, hasB] at heval
-        simp only [Own.pmodel, Own.PVal.arr, ← List.map_append, Own.Plain.pvals_map] at heval
+        simp only [Own.pmodel, ← List.map_append, Own.Plain.pvals_map] at heval
         have hcons' : ∀ k, refsIn k [a] ≤ external k := by
           simpa [Own.Plain.consumedVals, Own.Plain.arrSig] using hcons
         rcases boxed_arr_eq_kind h hHok (hc0 a (by simp)) hw0 hA hkA with

@@ -82,7 +82,8 @@ theorem copySlice_tail_step {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
       AllocStep bump lists (allocClass k N) b bump' lists' ∧
       ∀ (cd : Nat) (mem4 : Memory), Returns0 P t.dec (decArrEnv d) mem3 ctx cd mem4 →
         ∀ rest : List Frame, Sem.Star (semStep P)
-          (State.mk mem ctx ({ fn, label := 2, pos := 0, env := e } :: rest)) (N + 7 + cd)
+          (State.mk mem ctx ({ fn, label := 2, pos := 0, env := e } :: rest))
+            (copyCharges k d0 + copyCharges k n + copyCharges k (zs.length - s3) + 7 + cd)
           (State.mk mem4 ctx ({ fn, label := 2, pos := 6, env := e.insert 18 b } :: rest)) := by
   obtain ⟨hlo, hhi, hcap⟩ := allocClass_spec k hN
   obtain ⟨b, m1, bump', lists', hret, hD⟩ := alloc_returns hf.alloc hf.classFor hf.classWords
@@ -238,12 +239,15 @@ theorem copySlice_tail_step {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
         exact ⟨by omega, by omega⟩)))
   refine ⟨b, m4.write .w64 (b + 8) (UInt64.ofNat N), bump', lists', hcell5, hal5, hD.allocated,
     hD.keeps, hsepS, hsepD, hframe, hD.step, fun cd m6 hdec rest => ?_⟩
-  refine star_call1_eq (c' := d0 + n + (zs.length - s3) + 4 + cd) hfn rfl (by body_pos) rfl
+  refine star_call1_eq
+    (c' := copyCharges k d0 + copyCharges k n + copyCharges k (zs.length - s3) + 4 + cd)
+    hfn rfl (by body_pos) rfl
     (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
-  refine star_call0_eq (c' := n + (zs.length - s3) + 3 + cd) hfn rfl (by body_pos) rfl
+  refine star_call0_eq (c' := copyCharges k n + copyCharges k (zs.length - s3) + 3 + cd) hfn rfl
+    (by body_pos) rfl
     (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy
     rfl hcopy1 ?_ (by omega)
-  refine star_call0_eq (c' := (zs.length - s3) + 2 + cd) hfn rfl (by body_pos) rfl
+  refine star_call0_eq (c' := copyCharges k (zs.length - s3) + 2 + cd) hfn rfl (by body_pos) rfl
     (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy
     rfl hcopy2 ?_ (by omega)
   refine star_call0_eq (c' := cd + 1) hfn rfl (by body_pos) rfl
@@ -284,7 +288,8 @@ theorem copySlice_tail {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
       MemFrame mem mem3 (fun x => AllocBytes ctx lists x ∨ CellBytes b (allocClass k N) x) ∧
       ∀ (cd : Nat) (mem4 : Memory), Returns0 P t.dec (decArrEnv d) mem3 ctx cd mem4 →
         ∀ rest : List Frame, Sem.Star (semStep P)
-          (State.mk mem ctx ({ fn, label := 2, pos := 0, env := e } :: rest)) (N + 7 + cd)
+          (State.mk mem ctx ({ fn, label := 2, pos := 0, env := e } :: rest))
+            (copyCharges k d0 + copyCharges k n + copyCharges k (zs.length - s3) + 7 + cd)
           (State.mk mem4 ctx ({ fn, label := 2, pos := 6, env := e.insert 18 b } :: rest)) := by
   obtain ⟨b, mem3, bump', lists', h1, h2', h3, h4, h5, h6, h7, _, h8⟩ :=
     copySlice_tail_step hfn hf halloc hs hsA hd hdA hn0 hd0 hd0s3 hs3L hsum hc3 hLN hDN hN hroom
@@ -443,6 +448,7 @@ theorem copySlice_boxed_run_step {P : Program} {fn : FunId} {t : Fns}
   obtain ⟨b, mem3, bump', lists', hcell, hal3, hAl, hkeep, _, hsepD, hfr3, hstep, htail⟩ :=
     copySlice_tail_step hfn hf halI hsI hsA hdI hdA hn0 hd0 hd0s3 hs3L hsum hc3 hLN hDN hN hroom
       h0 h2 h9 h10 h12 h13 h15 h16
+  simp only [copyCharges_boxed] at htail
   have hframe : MemFrame mem mem3 (fun x => AllocBytes ctx lists x ∨ CellBytes b
       (allocClass .boxed N) x ∨ CountWords (zs.take d0 ++ (ys.drop s0).take n ++
         (zs.drop s3).take (zs.length - s3)) x) :=
@@ -461,7 +467,7 @@ theorem copySlice_boxed_run_step {P : Program} {fn : FunId} {t : Fns}
     (evalArgs3 (by arg_eval) (by arg_eval) (by arg_eval)) hf.incs rfl hRA ?_ (by omega)
   refine star_call0_eq (c' := 2 * (zs.length - s3) + N + 8 + cd) hfn rfl (by body_pos) rfl
     (evalArgs3 (by arg_eval) (by arg_eval) (by arg_eval)) hf.incs rfl hRB ?_ (by omega)
-  refine star_call0_eq (c' := N + 7 + cd) hfn rfl (by body_pos) rfl
+  refine star_call0_eq (c' := d0 + n + (zs.length - s3) + 7 + cd) hfn rfl (by body_pos) rfl
     (evalArgs3 (by arg_eval) (by arg_eval) (by arg_eval)) hf.incs rfl hRC ?_ (by omega)
   refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
   exact htail cd m4 hdec rest
