@@ -17,6 +17,7 @@ import IxCC.Exe.Cert
 import IxCC.VerifySound
 import IxCC.Exe.CertShaped
 import IxCC.Exe.Isa
+import IxCC.Exe.CertGrounded
 import IxCC.Rt.BigNat.Link
 import IxCC.Rt.BigNat.LowerBig
 import IxCC.Cli.Thread
@@ -1249,36 +1250,6 @@ def claimLine (c : CompileClaim) : String :=
   s!"executable certificate verified: target {c.target}, policy {repr c.policy}, \
     environment root {c.env}"
 
-/-- `--embed-cert`: the certified executable of `a` (`Exe.Cert.buildCertifiedExe`), its claim
-binding the policy `Exe.Cert.policyOfArtifact` gives (a refusal by its recheck is a rejection,
-never a weaker label), once `verify` (the executable verifier, `Exe.Cert.verifyExeBytes`, what
-`verify-exe` runs, under the run's kernel limits) has accepted the very bytes to be written and
-returned the claim built (else rejected, and nothing is written). -/
-def embedCertified (cfg : Config) (inp : Input) (rootSelection : List String) (cc : CliCert)
-    (text : String) (a : Artifact) (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout)
-    (envBytes eqBytes : ByteArray) (limits : Ix.Kernel.Admission.Limits)
-    (verify : ByteArray → Except Err Exe.Cert.VerifiedExe :=
-      fun b => Exe.Cert.verifyExeBytes b none none limits)
-    (certMode : UInt8 := X86.Exe.Cert.modeRecheck)
-    (certLevel : X86.Exe.Cert.CertLevel := .replayOnly) :
-    ExceptT Failure IO Exe.Cert.BuiltCertifiedExe := do
-  let isPlainRc := cc.isPlainRc
-  let policy ← phase .rejected (lift fun _ =>
-    if kind == .bytes then Exe.Cert.policyOfArtifactBytes cfg inp a isPlainRc text
-    else Exe.Cert.policyOfArtifact cfg inp a isPlainRc text)
-  let built ← phase .declined (lift fun _ =>
-    if certMode == X86.Exe.Cert.modeSuccinct then
-      Exe.Cert.buildCertifiedExeMode02 inp rootSelection policy text a kind layout envBytes eqBytes
-        (certLevel := certLevel)
-    else
-      Exe.Cert.buildCertifiedExe inp rootSelection policy text a kind layout envBytes eqBytes
-        (certLevel := certLevel))
-  let v ← phase .rejected (lift fun _ => verify built.bytes)
-  unless v.claim == built.claim && v.certMode == built.certMode && v.certLevel == certLevel do
-    failure .rejected (Exe.err "exe.cert.claim"
-      "the executable verifier returned another claim, cert mode, or cert level than the one built")
-  pure built
-
 /-! ## The pure-compiler path (`Compile.compile`) -/
 
 /-- Whether a run delegates directly to `IxCC.Compile.compile` (`compile --no-opt` with no
@@ -1436,21 +1407,28 @@ def isaName : Xv.Select.IsaTarget → String
 def requiresLine (p : X86.Program) : String :=
   s!"requires: {(Exe.Cert.requiredIsaOf p).render}"
 
+/-- A pure step whose failures are `k` (`classify`): `phase` without the IO. -/
+def stepE {α : Type} (k : Outcome) (x : Except Err α) : Except Failure α :=
+  x.mapError fun e => { outcome := classify k e, err := e }
+
+/-- A failure of outcome `k` with error `e`, in the pure compiler. -/
+def failE {α : Type} (k : Outcome) (e : Err) : Except Failure α := .error { outcome := k, err := e }
+
 /-- `compile`'s check of a build against its tier (`--isa`, base by default). The routes that
 select for a target meet it by construction; the others (plain RC without `--opt`, standard
 input, BigNat) select with BMI2 `mulx`. An explicit `--isa` the build exceeds is refused; a
-default build that needs x86-64-v3 is kept with a note on standard error. -/
-def tierCheck (o : Options) (p : X86.Program) : ExceptT Failure IO Unit := do
+default build that needs x86-64-v3 is kept, with the note returned for standard error. -/
+def tierCheck (o : Options) (p : X86.Program) : Except Failure (Option String) := do
   let req := Exe.Cert.requiredIsaOf p
   let tier := o.isa.getD .base
-  unless req.within tier do
-    if o.isa.isSome then
-      failure .declined (cliErr "x86.isa"
-        s!"the build requires {req.render}, beyond --isa {isaName tier} (this route does not \
-          select for the target)")
-    else
-      IO.eprintln s!"ixcc: note: this build requires {req.render}; its route does not select for \
-        the default x86-64 base target (pass --isa v3 to accept this explicitly)"
+  if req.within tier then pure none
+  else if o.isa.isSome then
+    failE .declined (cliErr "x86.isa"
+      s!"the build requires {req.render}, beyond --isa {isaName tier} (this route does not \
+        select for the target)")
+  else
+    pure (some s!"ixcc: note: this build requires {req.render}; its route does not select for \
+      the default x86-64 base target (pass --isa v3 to accept this explicitly)")
 
 def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
     (trapAllowed : Bool := false) : String :=
@@ -1543,7 +1521,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
         checkShapeOrT c.replay (Compile.paramsOf opts.kind arity) opts.kind
     | .replayOnly => pure ()
     stdout := stdout.push (certStatusLine o.effectiveCertLevel (trapAllowed := trapAllowed))
-  tierCheck o a.backend.program
+  if let some n ← ExceptT.mk (pure (tierCheck o a.backend.program)) then IO.eprintln n
   stdout := stdout.push (requiresLine a.backend.program)
   if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := c.cert.toUTF8 }
   if let some f := o.signatures then
@@ -1651,35 +1629,217 @@ structure PipelineHooks where
   status lines to append to stdout. -/
   postObjectCheck : Artifact → Except Err (Array String) := fun _ => .ok #[]
 
-/-- Build the standalone executable requested by `--exe` (plain, `--machine`, or `--embed-cert`
-in mode `0x01`/`0x02`) and return its bytes, placement, and optional claim summary. -/
+/-! ## What `compile` and `check-cert` compute, as one pure function -/
+
+/-- An `--embed-cert` executable together with the evidence that the executable verifier at
+`level`, under the run's kernel limits and BigNat trust, accepted these very bytes
+(`Exe.Cert.verifyExeBytesCertified`, what `verify-exe` runs). -/
+structure Embedded (limits : Ix.Kernel.Admission.Limits) (trust : Exe.Cert.BigNatTrust) where
+  level : X86.Exe.Cert.CertLevel
+  bytes : ByteArray
+  placement : X86.Exe.Placement
+  coreSize : Nat
+  payloadSize : Nat
+  claim : CompileClaim
+  verified : ∃ vc, Exe.Cert.verifyExeBytesCertified level bytes none none limits trust = .ok vc
+
+/-- The executable `compile --exe` writes: with `--embed-cert` the verified trailered file,
+otherwise the core `Exe.build`, `Exe.buildMachine` or `Exe.buildBytesFor` returned. -/
+inductive ExeOut (limits : Ix.Kernel.Admission.Limits) (trust : Exe.Cert.BigNatTrust) where
+  | embedded (e : Embedded limits trust)
+  | core (bytes : ByteArray) (placement : X86.Exe.Placement)
+
+def ExeOut.bytes {limits : Ix.Kernel.Admission.Limits} {trust : Exe.Cert.BigNatTrust} :
+    ExeOut limits trust → ByteArray
+  | .embedded e => e.bytes
+  | .core b _ => b
+
+def ExeOut.placement {limits : Ix.Kernel.Admission.Limits} {trust : Exe.Cert.BigNatTrust} :
+    ExeOut limits trust → X86.Exe.Placement
+  | .embedded e => e.placement
+  | .core _ p => p
+
+/-- `--embed-cert` under the executable verifier `verify`: the certified executable of `a`
+(`Exe.Cert.buildCertifiedExe`, or its mode `0x02` envelope), its claim binding the policy
+`Exe.Cert.policyOfArtifact` gives (a refusal by its recheck is a rejection, never a weaker label),
+returned only once `verify` has accepted the very bytes to be written and returned the claim,
+cert mode and level built. -/
+def embedCertifiedWith (verify : ByteArray → Except Err Exe.Cert.VerifiedExeCertified)
+    (cfg : Config) (inp : Input) (rootSelection : List String) (cc : CliCert)
+    (text : String) (a : Artifact) (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout)
+    (envBytes eqBytes : ByteArray) (certMode : UInt8) (certLevel : X86.Exe.Cert.CertLevel) :
+    Except Failure { b : Exe.Cert.BuiltCertifiedExe // ∃ vc, verify b.bytes = .ok vc } := do
+  let policy ← stepE .rejected
+    (if kind == .bytes then Exe.Cert.policyOfArtifactBytes cfg inp a cc.isPlainRc text
+     else Exe.Cert.policyOfArtifact cfg inp a cc.isPlainRc text)
+  let built ← stepE .declined
+    (if certMode == X86.Exe.Cert.modeSuccinct then
+      Exe.Cert.buildCertifiedExeMode02 inp rootSelection policy text a kind layout envBytes eqBytes
+        (certLevel := certLevel)
+    else
+      Exe.Cert.buildCertifiedExe inp rootSelection policy text a kind layout envBytes eqBytes
+        (certLevel := certLevel))
+  match hv : verify built.bytes with
+  | .error e => failE (classify .rejected e) e
+  | .ok vc =>
+    let v := vc.verified
+    unless v.claim == built.claim && v.certMode == built.certMode && v.certLevel == certLevel do
+      failE .rejected (Exe.err "exe.cert.claim"
+        "the executable verifier returned another claim, cert mode, or cert level than the one built")
+    pure ⟨built, vc, hv⟩
+
+/-- `--embed-cert`: `embedCertifiedWith` under the executable verifier at `certLevel`
+(`Exe.Cert.verifyExeBytesCertified`, what `verify-exe` runs). -/
+def embedCertified (cfg : Config) (inp : Input) (rootSelection : List String) (cc : CliCert)
+    (text : String) (a : Artifact) (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout)
+    (envBytes eqBytes : ByteArray) (limits : Ix.Kernel.Admission.Limits)
+    (trust : Exe.Cert.BigNatTrust) (certMode : UInt8) (certLevel : X86.Exe.Cert.CertLevel) :
+    Except Failure (Embedded limits trust) := do
+  let ⟨built, hv⟩ ← embedCertifiedWith
+    (fun b => Exe.Cert.verifyExeBytesCertified certLevel b none none limits trust)
+    cfg inp rootSelection cc text a kind layout envBytes eqBytes certMode certLevel
+  pure { level := certLevel, bytes := built.bytes, placement := built.placement,
+         coreSize := built.coreSize, payloadSize := built.payloadSize, claim := built.claim,
+         verified := hv }
+
+/-- The standalone executable requested by `--exe`: `--embed-cert` (`embedCertified`), else
+the core of a `--machine`, `--stdin` or plain executable. -/
 def buildExecutable (o : Options) (cfg : Config) (inp : Input) (certRoots : List String)
     (cliCert : CliCert) (text : String) (a : Artifact) (bytes eqBytes : ByteArray)
-    (limits : Ix.Kernel.Admission.Limits) (bigNatTrust : Exe.Cert.BigNatTrust) :
-    ExceptT Failure IO (ByteArray × X86.Exe.Placement × Option (Nat × Nat × CompileClaim)) := do
-  if o.embedCert then do
+    (limits : Ix.Kernel.Admission.Limits) (trust : Exe.Cert.BigNatTrust) :
+    Except Failure (ExeOut limits trust) := do
+  if o.embedCert then
     let exeKind : X86.Exe.Cert.ExeKind :=
       if o.machine then .machine else if o.stdin then .bytes else .plain
-    let verifyFn := fun b =>
-      (Exe.Cert.verifyExeBytesCertified o.effectiveCertLevel b none none limits bigNatTrust).map (·.verified)
-    let built ← embedCertified cfg inp certRoots cliCert text a exeKind o.layout bytes eqBytes limits
-      (verify := verifyFn)
-      (certMode := o.certMode)
-      (certLevel := o.effectiveCertLevel)
-    pure (built.bytes, built.placement, some (built.coreSize, built.payloadSize, built.claim))
-  else if o.machine then do
+    .embedded <$> embedCertified cfg inp certRoots cliCert text a exeKind o.layout bytes eqBytes
+      limits trust o.certMode o.effectiveCertLevel
+  else if o.machine then
     let L : X86.Exe.Machine.Layout := { stack := o.layout.stack, region := o.layout.region }
-    let ⟨_, exe⟩ ← phase .declined (lift fun _ => Exe.buildMachine a L)
-    pure (exe.checked.bytes, exe.checked.plan.placement, none)
-  else if o.stdin then do
-    let ⟨_, exe⟩ ← phase .declined (lift fun _ =>
-      Exe.buildBytesFor a o.layout (allowArr := cliCert.isPlainRc))
-    pure (exe.checked.bytes, exe.checked.plan.placement, none)
-  else do
-    let ⟨_, exe⟩ ← phase .declined (lift fun _ => Exe.build a o.layout)
-    pure (exe.bytes, exe.plan.placement, none)
+    let ⟨_, exe⟩ ← stepE .declined (Exe.buildMachine a L)
+    pure (.core exe.checked.bytes exe.checked.plan.placement)
+  else if o.stdin then
+    let ⟨_, exe⟩ ← stepE .declined (Exe.buildBytesFor a o.layout (allowArr := cliCert.isPlainRc))
+    pure (.core exe.checked.bytes exe.checked.plan.placement)
+  else
+    let ⟨_, exe⟩ ← stepE .declined (Exe.build a o.layout)
+    pure (.core exe.bytes exe.plan.placement)
 
-/-- `compile` and `check-cert`, the kernel under `limits`: everything they write and print. -/
+/-- Everything `compile` and `check-cert` compute after reading their inputs. -/
+structure Compiled (limits : Ix.Kernel.Admission.Limits) (trust : Exe.Cert.BigNatTrust) where
+  /-- The options after the multi-root fallback from `--grounded` to `--shape-only`. -/
+  opts : Options
+  text : String
+  cliCert : CliCert
+  artifact : Artifact
+  outcomes : Option (List Xv.Alloc.Outcome)
+  policy : Option String
+  hints : Array Src.Diag
+  postLines : Array String
+  /-- The status line of the certification level enforced (`compile` only). -/
+  status : Option String
+  exe : Option (ExeOut limits trust)
+  /-- Notes for standard error, in order. -/
+  notes : Array String
+
+/-- **What `compile` and `check-cert` compute**, as a pure function of the options, the
+ingested input and the bytes read: the certificate text (`--cert`'s, or produced by the `--rc`
+policy choice, with the inline-budget retry), its acceptance by the certificate checker
+(`hooks.verifyCertText`) and the seed-closure check, the multi-root fallback, the shape and
+grounding checks of the level enforced, the executable (`buildExecutable`) and the tier check.
+`compilePlan` only reads the inputs before it and prints and writes after it; `-o` writes
+`artifact.object`, `--exe` writes `exe`'s bytes. -/
+def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : PipelineHooks)
+    (cfg : Config) (inp : Input) (bytes eqBytes : ByteArray) (certRoots : List String)
+    (bigNatLib? : Option Rt.BigNat.CompiledBigNatLib) (certText? : Option String) :
+    Except Failure (Compiled limits { expectedDigest? := o.expectBigNatDigest,
+                                      trustedLib? := bigNatLib? }) := do
+  let trust : Exe.Cert.BigNatTrust :=
+    { expectedDigest? := o.expectBigNatDigest, trustedLib? := bigNatLib? }
+  -- a root whose caller would pass a closure has no meaningful caller: refused
+  -- before anything is produced (every producer refuses it too, `produceClosures`)
+  if o.command == "compile" then stepE .declined (checkFnParams cfg.names inp.program)
+  -- Every compilation mode produces a self-contained certificate text, then verifies it with
+  -- `hooks.verifyCertText` and `Compile.seedClosure`.
+  let produceRun := fun (cfg : Config) => show Except Failure _ from do
+    let (text, outcomes, policy, hints) ←
+      match certText? with
+      | some t => pure (t, none, none, #[])
+      | none =>
+        if o.bignat then
+          let some lib := bigNatLib?
+            | failE .internal { stage := .rt, code := "rt.internal", message := "missing BigNat library" }
+          let p ← stepE .declined
+            (BigNatReplay.produceWith cfg lib inp o.opt (withPlan := true) (embedLib := true))
+          pure (p.text, some p.alloc, none, p.wordHints)
+        else
+          let (text, outcomes, policy, hints) ← stepE .declined
+            (if o.stdin then produceTextBytes o.opt o.rc cfg inp else produceTextWith o.opt o.rc cfg inp)
+          pure (text, some outcomes, policy, hints)
+    let (cliCert, a) ← stepE .rejected
+      (if o.stdin then checkTextBytes cfg inp text else hooks.verifyCertText cfg inp text trust)
+    for (target, _) in inp.program.roots do
+      stepE .rejected (Compile.seedClosure inp target cliCert.base.table limits)
+    pure (text, cliCert, outcomes, policy, a, hints)
+  let (text, cliCert, outcomes, policy, a, hints) ←
+    if certText?.isNone then withRetry cfg produceRun else produceRun cfg
+  let postLines ← stepE .rejected (hooks.postObjectCheck a)
+  let mut notes : Array String := #[]
+  if let some l := Src.Table.wordHintLine hints then notes := notes.push l
+  let mut trapAllowed := false
+  let mut status : Option String := none
+  let o ← if o.command == "compile" && !o.certLevelExplicit &&
+      o.effectiveCertLevel == .grounded && a.roots.length != 1 then do
+      notes := notes.push (groundFallbackNote s!"{a.roots.length} roots")
+      pure { o with certLevel := .shaped, certLevelExplicit := true }
+    else pure o
+  if o.command == "compile" then
+    match o.effectiveCertLevel with
+    | .grounded =>
+      if cliCert matches .bigNat _ then
+        failE .rejected (Exe.err "exe.cert.bignat"
+          "--certified (grounded) refuses BigNat certificates (pass --uncertified / --replay-only)")
+      if a.roots.length != 1 then
+        failE .declined (Exe.err "ground.multiroot"
+          s!"--certified (grounded) covers single-root builds only, got {a.roots.length} roots (pass --shape-only or --uncertified)")
+      let shapePolicy : CompilePolicy := if cliCert.isPlainRc then .plainRc else .immortal
+      let some (target, _) := inp.program.roots.head?
+        | failE .declined (Exe.err "exe.cert.root" "ingested program has no root")
+      if o.stdin then
+        let sc ← stepE .declined (Exe.Cert.checkArtifactShapeBytes a)
+        let _ ← stepE .declined (Exe.Cert.checkArtifactGroundedBytes inp shapePolicy target text a sc)
+      else
+        let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
+        let arity := (a.roots.head?.map (·.params)).getD 0
+        trapAllowed ← stepE .declined
+          (checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a)
+      status := some (certStatusLine .grounded (trapAllowed := trapAllowed))
+    | .shaped =>
+      if cliCert matches .bigNat _ then
+        failE .rejected (Exe.err "exe.cert.bignat"
+          "--shape-only refuses BigNat certificates (lowerRepBig refinement unproved; pass --uncertified)")
+      let shapePolicy : CompilePolicy := if cliCert.isPlainRc then .plainRc else .immortal
+      if o.stdin then
+        let _ ← stepE .declined (Exe.Cert.checkArtifactShapeBytes a)
+      else
+        let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
+        if a.roots.length == 1 then
+          let arity := (a.roots.head?.map (·.params)).getD 0
+          trapAllowed ← stepE .declined (checkArtifactShapeOrT shapePolicy exeKind arity a)
+        else
+          let _ ← stepE .declined (Exe.Cert.checkAllRootsShape shapePolicy a)
+      status := some (certStatusLine .shaped (trapAllowed := trapAllowed))
+    | .replayOnly =>
+      status := some (certStatusLine .replayOnly)
+  let exe ← match o.exe with
+    | some _ => some <$> buildExecutable o cfg inp certRoots cliCert text a bytes eqBytes limits trust
+    | none => pure none
+  if o.command == "compile" then
+    if let some n ← tierCheck o a.backend.program then notes := notes.push n
+  pure { opts := o, text, cliCert, artifact := a, outcomes, policy, hints, postLines, status, exe,
+         notes }
+
+/-- `compile` and `check-cert`, the kernel under `limits`: read the inputs, run `compileCore`,
+then print and write what it returned. -/
 def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     (hooks : PipelineHooks := {}) : ExceptT Failure IO Plan := do
   if o.command == "compile" && o.machine && !o.certLevelExplicit then
@@ -1715,9 +1875,6 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       let ((inp, nProps, tAutoMs, eqBytes), tIngress) ← timed (ingressAuto bytes o.roots limits o.embedCert)
       pure (bytes, eqBytes, inp, tRead, tIngress, some (nProps, tAutoMs), inp.names)
   let cfg := { Config.forInput {} inp with isa := some (o.isa.getD .base), requireIsa := o.isa }
-  -- a root whose caller would pass a closure has no meaningful caller: refused
-  -- before anything is produced (every producer refuses it too, `produceClosures`)
-  if o.command == "compile" then phase .declined (lift fun _ => checkFnParams cfg.names inp.program)
   -- Load or bootstrap-compile the pure-Lean BigNat runtime library when `--bignat`
   -- was requested, or load strictly from `--bignat-lib FILE` when verifying a cert.
   let (bigNatLib?, tLib?) ←
@@ -1729,98 +1886,32 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       pure (some lib, some tLib)
     else
       pure (none, none)
-  let bigNatTrust : Exe.Cert.BigNatTrust :=
-    { expectedDigest? := o.expectBigNatDigest
-      trustedLib? := bigNatLib? }
-  -- `policy`: the policy `--rc auto` compiled under, reported on standard output.
-  -- Every compilation mode produces a self-contained certificate text read back inside the
-  -- producer, then verifies it with `hooks.verifyCertText` and `Compile.seedClosure`.
-  let produceRun := fun (cfg : Config) => show ExceptT Failure IO _ from do
-    let ((text, outcomes, policy, hints), tProduce) ← timed do
-      match o.cert with
-      | some f => pure (← phase .usage (readText f), none, none, #[])
-      | none =>
-        if o.bignat then
-          let some lib := bigNatLib?
-            | failure .internal { stage := .rt, code := "rt.internal", message := "missing BigNat library" }
-          let p ← phase .declined (lift fun _ =>
-            BigNatReplay.produceWith cfg lib inp o.opt (withPlan := true) (embedLib := true))
-          pure (p.text, some p.alloc, none, p.wordHints)
-        else
-          let (text, outcomes, policy, hints) ← phase .declined (lift fun _ =>
-            if o.stdin then produceTextBytes o.opt o.rc cfg inp else produceTextWith o.opt o.rc cfg inp)
-          pure (text, some outcomes, policy, hints)
-    let ((cliCert, a), tRun) ← timed (phase .rejected (lift fun _ =>
-      if o.stdin then checkTextBytes cfg inp text else hooks.verifyCertText cfg inp text bigNatTrust))
-    for (target, _) in inp.program.roots do
-      phase .rejected (lift fun _ => Compile.seedClosure inp target cliCert.base.table limits)
-    pure (text, cliCert, outcomes, policy, tProduce, a, tRun, hints)
-  let (text, cliCert, outcomes, policy, tProduce, a, tRun, hints) ←
-    if o.cert.isNone then withRetry cfg produceRun else produceRun cfg
-  let postLines ← phase .rejected (lift fun _ => hooks.postObjectCheck a)
-  if let some l := Src.Table.wordHintLine hints then IO.eprintln l
+  let certText? ← match o.cert with
+    | some f => some <$> phase .usage (readText f)
+    | none => pure none
+  let (r, tCompile) ← timed (ExceptT.mk (IO.lazyPure fun _ =>
+    compileCore o limits hooks cfg inp bytes eqBytes certRoots bigNatLib? certText?))
+  for n in r.notes do IO.eprintln n
+  let o := r.opts
+  let a := r.artifact
+  let text := r.text
+  let cliCert := r.cliCert
   let mut outputs : Array Output := #[]
-  let mut stdout : Array String := postLines
-  let mut trapAllowed := false
-  let o ← if o.command == "compile" && !o.certLevelExplicit &&
-      o.effectiveCertLevel == .grounded && a.roots.length != 1 then do
-      IO.eprintln (groundFallbackNote s!"{a.roots.length} roots")
-      pure { o with certLevel := .shaped, certLevelExplicit := true }
-    else pure o
-  if o.command == "compile" then
-    match o.effectiveCertLevel with
-    | .grounded =>
-      if cliCert matches .bigNat _ then
-        failure .rejected (Exe.err "exe.cert.bignat"
-          "--certified (grounded) refuses BigNat certificates (pass --uncertified / --replay-only)")
-      if a.roots.length != 1 then
-        failure .declined (Exe.err "ground.multiroot"
-          s!"--certified (grounded) covers single-root builds only, got {a.roots.length} roots (pass --shape-only or --uncertified)")
-      let shapePolicy : CompilePolicy := if cliCert.isPlainRc then .plainRc else .immortal
-      let some (target, _) := inp.program.roots.head?
-        | failure .declined (Exe.err "exe.cert.root" "ingested program has no root")
-      if o.stdin then
-        let sc ← phase .declined (lift fun _ => Exe.Cert.checkArtifactShapeBytes a)
-        let _ ← phase .declined (lift fun _ =>
-          Exe.Cert.checkArtifactGroundedBytes inp shapePolicy target text a sc)
-      else
-        let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
-        let arity := (a.roots.head?.map (·.params)).getD 0
-        trapAllowed ← phase .declined (lift fun _ =>
-          checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a)
-      stdout := stdout.push (certStatusLine .grounded (trapAllowed := trapAllowed))
-    | .shaped =>
-      if cliCert matches .bigNat _ then
-        failure .rejected (Exe.err "exe.cert.bignat"
-          "--shape-only refuses BigNat certificates (lowerRepBig refinement unproved; pass --uncertified)")
-      let shapePolicy : CompilePolicy := if cliCert.isPlainRc then .plainRc else .immortal
-      if o.stdin then
-        let _ ← phase .declined (lift fun _ => Exe.Cert.checkArtifactShapeBytes a)
-      else
-        let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
-        if a.roots.length == 1 then
-          let arity := (a.roots.head?.map (·.params)).getD 0
-          trapAllowed ← phase .declined (lift fun _ =>
-            checkArtifactShapeOrT shapePolicy exeKind arity a)
-        else
-          let _ ← phase .declined (lift fun _ =>
-            Exe.Cert.checkAllRootsShape shapePolicy a)
-      stdout := stdout.push (certStatusLine .shaped (trapAllowed := trapAllowed))
-    | .replayOnly =>
-      stdout := stdout.push (certStatusLine .replayOnly)
+  let mut stdout : Array String := r.postLines
+  if let some l := r.status then stdout := stdout.push l
   if let some f := o.out then outputs := outputs.push { path := f, bytes := a.object }
-  if let some f := o.exe then
-    let (exeBytes, p, certInfo?) ← buildExecutable o cfg inp certRoots cliCert text a bytes eqBytes limits bigNatTrust
-    outputs := outputs.push { path := f, bytes := exeBytes, executable := true }
-    if let some (_, _, claim) := certInfo? then stdout := stdout.push (claimLine claim)
+  if let (some f, some exe) := (o.exe, r.exe) then
+    outputs := outputs.push { path := f, bytes := exe.bytes, executable := true }
+    if let .embedded e := exe then stdout := stdout.push (claimLine e.claim)
     if o.stats then
-      match certInfo? with
-      | some (coreSz, certSz, _) =>
-        stdout := stdout.push s!"executable: {exeBytes.size} bytes (core {coreSz}, .ix.cert {certSz}, \
+      let p := exe.placement
+      match exe with
+      | .embedded e =>
+        stdout := stdout.push s!"executable: {e.bytes.size} bytes (core {e.coreSize}, .ix.cert {e.payloadSize}, \
           object text {p.textSize}, shell {p.shellSize}), \
           stack {o.layout.stack} bytes, region {o.layout.region} bytes"
-      | none =>
-        stdout := stdout.push s!"executable: {exeBytes.size} bytes (object text {p.textSize}, shell {p.shellSize}), \
+      | .core b _ =>
+        stdout := stdout.push s!"executable: {b.size} bytes (object text {p.textSize}, shell {p.shellSize}), \
           stack {o.layout.stack} bytes, region {o.layout.region} bytes"
   -- exactly the text that was verified
   if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := text.toUTF8 }
@@ -1832,8 +1923,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   if o.command == "check-cert" then
     stdout := stdout.push s!"certificate accepted: object {a.object.size} bytes, text {a.backend.encoded.text.size} bytes, \
       exports {a.roots.map (·.symbol)}"
-  if let some p := policy then stdout := stdout.push s!"rc policy: {p}"
-  if o.command == "compile" then tierCheck o a.backend.program
+  if let some p := r.policy then stdout := stdout.push s!"rc policy: {p}"
   stdout := stdout.push (requiresLine a.backend.program)
   if o.stats then
     stdout := stdout.push (envelopeLine inp)
@@ -1844,10 +1934,10 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       stdout := stdout.push s!"auto-hints: {nProps} proposals in {tAuto} ms"
     let cert := cliCert.base
     let certBytes := if text.endsWith "\n" then text.utf8ByteSize - 1 else text.utf8ByteSize
-    let producer := if o.cert.isSome then "certificate read" else "produce"
+    let producer := if o.cert.isSome then "certificate read and run" else "produce and run"
     let libStr := match tLib? with | some tLib => s!", bignat-lib {tLib} ms" | none => ""
     stdout := stdout.push s!"time: read {tRead} ms, ingress {tIngress} ms (the kernel's acceptance included){libStr}, \
-      {producer} {tProduce} ms, run {tRun} ms"
+      {producer} {tCompile} ms"
     stdout := stdout.push s!"certificate: {certBytes} bytes of JSON; {cert.table.resolve.length} table entries, \
       {cert.relevance.nodes.length} annotated terms, {cert.mid.steps.length} middle-end steps, \
       {cert.alloc.length} allocations, {cert.frames.length} frame layouts"
@@ -1863,8 +1953,8 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
         "lir.opt: enabled (certified OptReplay; covered by certificate replay)")
     if o.splitRecheck then
       stdout := stdout.push "split-recheck: enabled (Recheck.Split per-function back-half rechecker)"
-    for l in statsLines a outcomes do stdout := stdout.push l
-    for d in hints do stdout := stdout.push s!"hint: {d.message}"
+    for l in statsLines a r.outcomes do stdout := stdout.push l
+    for d in r.hints do stdout := stdout.push s!"hint: {d.message}"
   pure { outputs, stdout }
 
 /-- Construct `PipelineHooks` from parsed CLI `Options` (`--split-recheck`, `--check-ct`). -/

@@ -282,13 +282,45 @@ The theorems hold under the following assumptions.
 - **Lean.** Lean's kernel checks the proofs. The CLI checker is compiled Lean code, so the Lean
   compiler, runtime and the `@[extern]` / `@[implemented_by]` / `@[csimp]` declarations listed
   in `docs/trusted-externs.json` are trusted to implement the functions the theorems are about.
-- **The CLI composition.** No theorem is stated about `Cli.compilePlan` or `Cli.verifyPlan` as
-  functions; that they call the verified functions in the stated order is established by
-  reading.
-  - For `--embed-cert` output and for `verify-exe`, the file-level theorems apply to the bytes
-    the verifier accepted.
-  - An `--exe` written without `--embed-cert`, and an `-o` object, passed the same checks. The
-    file-level theorems are not stated for those outputs.
+- **The CLI shell.** Everything `compile` and `check-cert` decide after reading their inputs is
+  one pure function, `Cli.compileCore`. It covers:
+  - the `--rc` policy choice and the inline-budget retry;
+  - the certificate checker, including the `--isa` gate;
+  - the seed-closure check;
+  - the fallback from grounded to shaped for a multi-root build;
+  - the shape and grounding checks of the level enforced;
+  - the executable build;
+  - the tier check.
+
+  `Cli.compilePlan` reads the closure, sidecars, certificate and BigNat library, calls
+  `compileCore` once, then prints and writes what it returned. The following theorems are
+  stated about that function (`IxCCCorrect/CliCompile.lean`, fenced in
+  `IxCCCorrect/Fence.lean`):
+  - **`--exe --embed-cert` at the grounded level** (`compileCore_embedded_grounded`). The
+    returned executable carries the executable verifier's acceptance of its exact bytes.
+    `compileCore` builds the file, runs `Exe.Cert.verifyExeBytesCertified` on it, and returns
+    it only on acceptance with the claim it built. Through `verifyExeBytesCertified_grounded`
+    and the three shipped-file theorems (§3), the written file meets `LayoutIs ∧ Tier1 ∧ Tier2`
+    (`Tier1Stdin` for `--stdin`). These hold over the verified claim, whenever that claim names
+    a role table.
+  - **`--exe` without `--embed-cert`** (`buildExecutable_plain`). The bytes written are the
+    `Exe.build` image of the artifact the certificate checker and the grounding check accepted.
+    `--embed-cert` wraps that same image in its trailer. No theorem states `Tier1`/`Tier2` of
+    the trailer-less image on the optimised routes the default compile takes. The missing piece
+    is a bridge from the CLI's `checkText` + `checkArtifactGrounded(T)` acceptance to
+    `Recheck.run` + `groundShapeCheck`, plus a core-image `Tier1` theorem for those routes.
+    `compileCertifiedGrounded_sound` covers only the unoptimised `Compile.build` route
+    (`--no-opt` without a sidecar).
+  - **`-o`.** The object is `artifact.object` of the same accepted artifact. No file-level
+    theorem is stated about it.
+
+  Outside every theorem:
+  - the IO around `compileCore`: reading files, writing bytes, printing;
+  - argument parsing;
+  - the check that `compilePlan` writes exactly the bytes `compileCore` returned, which is
+    established by reading.
+
+  `verify-exe` (`Cli.verifyPlan`) applies the file-level theorems to the bytes it accepted.
 - **IxCK.**
   - Its reader and admission.
   - Its model-existence theorem, from which `HasModel` comes.

@@ -26,6 +26,7 @@ import IxCCCorrect.SpineIota
 import IxCCCorrect.Unique
 import IxCCCorrect.Trailer
 import IxCCCorrect.VerifySoundShipped
+import IxCCCorrect.CliCompile
 import IxCCCorrect.VerifySoundStdin
 import IxCCCorrect.VerifySoundStdinA
 import IxCCCorrect.Ep1Bridge
@@ -1130,3 +1131,17 @@ routes and the progress targets are definitions and have no fence. -/
  Classical.choice,
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGroundedBytes
+
+/-! ## `IxCCCorrect.CliCompile` -/
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_grounded
+
+/-- info: 'IxCC.Correct.Embedded.shipped_of_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Embedded.shipped_of_grounded
+
+/-- info: 'IxCC.Correct.compileCore_embedded_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileCore_embedded_grounded
+
+/-- info: 'IxCC.Correct.buildExecutable_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.buildExecutable_plain
