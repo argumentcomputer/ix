@@ -844,47 +844,6 @@ theorem ingressHints_parts {bytes : ByteArray} {rawHints : Src.Hints}
                     exact ⟨rfl, hacc, hspec.1, hspec.2, hrd, rfl,
                       chosen, records, rawProg, rfl, hempty, hreach, hprog, rfl⟩
 
-/-- `ingress` is `ingressHints` on the sidecar its JSON text reads as. -/
-theorem ingress_ok {bytes : ByteArray} {equations : Lean.Json}
-    {roots : List String} {limits : Ix.Kernel.Admission.Limits} {inp : Input}
-    (h : ingress bytes equations roots limits = .ok inp) :
-    ∃ hints, Src.Hints.ofK1Json equations = .ok hints ∧
-      ingressHints bytes hints roots limits = .ok inp := by
-  unfold ingress hintsOfJson at h
-  cases hh : Src.Hints.ofK1Json equations with
-  | error e => simp [hh, bind, Except.bind, Except.mapError] at h
-  | ok hints =>
-    simp only [hh, Except.mapError, bind, Except.bind] at h
-    exact ⟨hints, rfl, h⟩
-
-/-- `ingressHints_parts` for `ingress`, with the sidecar its JSON text reads as. -/
-theorem ingress_parts {bytes : ByteArray} {equations : Lean.Json}
-    {roots : List String} {limits : Ix.Kernel.Admission.Limits} {inp : Input}
-    (h : ingress bytes equations roots limits = .ok inp) :
-    Ixon.V3.decodeAnonymousEnv bytes = .ok inp.env ∧
-    Src.KernelFront.accept inp.env limits = .ok inp.kernel.acc ∧
-    Src.KernelFront.AcceptedFrom inp.env limits inp.kernel.acc ∧
-    Ix.Kernel.Admission.checkBytesTieredUsing (Src.KernelFront.preludeSource inp.kernel.acc.pre)
-      Src.KernelFront.hash inp.kernel.acc.binding inp.kernel.acc.limits inp.kernel.acc.records
-      inp.kernel.acc.blobs inp.kernel.acc.hints.lookup = .ok (inp.kernel.acc.env, inp.kernel.acc.tier) ∧
-    Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
-    inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env ∧
-    ∃ rawHints chosen records rawProg,
-      Src.Hints.ofK1Json equations = .ok rawHints ∧
-      selectRoots rawHints.roots roots = .ok chosen ∧
-      chosen.isEmpty = false ∧
-      Src.Ingress.reach inp.env (Src.Ingress.Seeds.of rawHints
-        (Src.KernelFront.pinsOfTable inp.kernel.acc.table)) = .ok records ∧
-      Src.Ingress.readConsts inp.env records (chosen.map (·.1)) = .ok rawProg ∧
-      inp.program = { rawProg with
-        known := Src.Pinned.known
-          { rawProg with known := { pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table } } } := by
-  obtain ⟨hints, hh, hi⟩ := ingress_ok h
-  obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, chosen, records, rawProg, hsel, hemp, hreach, hprog,
-    hP⟩ := ingressHints_parts hi
-  exact ⟨hdec, hacc, hfrom, htier, hrd, hfe, hints, chosen, records, rawProg, hh, hsel, hemp,
-    hreach, hprog, hP⟩
-
 /-- Projection from `Recheck.run` to the front-end recheck step `Recheck.front`
 (`Src.Table.ofCert`, then `Src.Recheck.annotation`, which runs `Lazify.run`). -/
 theorem run_front {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
