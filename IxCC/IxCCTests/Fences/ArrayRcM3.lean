@@ -127,6 +127,30 @@ Every theorem depends strictly on subsets of `[propext, Classical.choice, Quot.s
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_recycled_session' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_recycled_session
 
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_public_entry_eval_sim_boxed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_public_entry_eval_sim_boxed
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.ArrBoxedEntry.of_export' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.ArrBoxedEntry.of_export
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_recycled_call_and_release_idle' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_recycled_call_and_release_idle
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_recycled_session_idle' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_recycled_session_idle
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrValidSessionCall_of_export' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrValidSessionCall_of_export
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.ArrRecycledPrefix.final_heapState' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.ArrRecycledPrefix.final_heapState
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.ArrRecycledPrefix.append' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.ArrRecycledPrefix.append
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.ArrRecycledPrefix.next_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.ArrRecycledPrefix.next_entry
+
 /-- info: 'IxCC.Recheck.RcReplay.unified_public_drop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.unified_public_drop
 

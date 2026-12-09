@@ -511,10 +511,26 @@ private theorem export_repsOk_of_paramsOk {cert : Fir.Shape.ShapeCert} {rep : Ra
   | _ :: _, _, [], .cons _, _, hlen, _ => by simp at hlen
   | [], [], _ :: _, .nil, _, hlen, _ => by simp at hlen
 
-/-- Entry simulation on the unsplit source stage `arrSourceStage`. -/
-theorem arr_entry_eval_sim
+/-- Root `f` with source function `fd` has the boxed entry interface in the verified layout of
+`F`: a tagged (non-raw) result, and every parameter a tagged register with the unconstrained
+shape `.any`. Every export has it (`ArrBoxedEntry.of_export`); an internal function has it when
+the layout did not specialise its parameters or result. -/
+def ArrBoxedEntry (F : Fir.Program) (f : Nat) (fd : Fir.Fun) : Prop :=
+  (arrLayoutOf F).retWidth f = none ∧
+    ∀ p ∈ fd.params, (arrLayoutOf F).varWidth f p.1 = none ∧
+      ((arrLayoutOf F).cert.fn f).var p.1 = .any
+
+theorem ArrBoxedEntry.of_export
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
-    (exported : root ∈ F.exports)
+    (exported : root ∈ F.exports) (sourceLookup : F.fun? root = some sourceFunction) :
+    ArrBoxedEntry F root sourceFunction :=
+  admission.arrLayoutParts.exportsOk exported sourceLookup
+
+/-- Entry simulation on the unsplit source stage `arrSourceStage`, at any root with the boxed
+entry interface. -/
+theorem arr_entry_eval_sim_boxed
+    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
+    (entry : ArrBoxedEntry F root sourceFunction)
     (sourceLookup : F.fun? root = some sourceFunction)
     (den : Sem.Forall2 (Own.Proof.Den H) values logical)
     (balance : Own.Rc.Balance H external (Own.Plain.selectOwnedVals (borrows.getD root []) values))
@@ -536,7 +552,7 @@ theorem arr_entry_eval_sim
       (fun clock => Lir.eval lp clock words memory context) := by
   dsimp only
   have hparts := admission.arrLayoutParts
-  obtain ⟨hretNone, hparamsExp⟩ := hparts.exportsOk exported sourceLookup
+  obtain ⟨hretNone, hparamsExp⟩ := entry
   obtain ⟨hpsOk, _⟩ := hparts.checked.funs root sourceFunction sourceLookup
   have hrepW : RawW.SlotsRelW addresses
       ((sourceFunction.params.map Prod.fst).map ((arrLayoutOf F).varWidth root)) values words := by
@@ -611,6 +627,39 @@ theorem arr_entry_eval_sim
         ⟨memory, rfl, arrKindsPreserved_refl H addresses memory⟩ (by omega) body)
       (.inl rfl) (.inl rfl)
 
+/-- **End-to-end FIR → `ArrayPublic.lower` LIR simulation** at any root with the boxed entry
+interface (`ArrBoxedEntry`; every export has it), retaining the complete physical `ArrReturned`
+witness (heap, denotation, balanced unified allocator), covering all 12/12 `Src.ArrOp`s
+(including boxed `ofList` and `toList`). -/
+theorem arr_public_entry_eval_sim_boxed
+    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
+    (entry : ArrBoxedEntry F root sourceFunction)
+    (sourceLookup : F.fun? root = some sourceFunction)
+    (den : Sem.Forall2 (Own.Proof.Den H) values logical)
+    (balance : Own.Rc.Balance H external (Own.Plain.selectOwnedVals (borrows.getD root []) values))
+    (hbrw : ∀ v, v ∈ Own.Plain.selectBorrowedVals (borrows.getD root []) values →
+      Own.Plain.ReachableFrom H external v)
+    (huniq : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD root [])
+        (uniqs.getD root ([], false)).1 values →
+      Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD root []) values) v)
+    (represented : Rt.Proof.ListRel (fun value word => valueWord addresses value = some word) values words)
+    (compatible : ∀ value ∈ values, ArrValueCtorOk (arrTablesOf P pairs) value)
+    (allBoxed : ∀ value ∈ values, RawW.AllBoxed (arrRepModel H addresses memory) value)
+    (arity : values.length = sourceFunction.params.length)
+    (heap : ArrHeapState P pairs H addresses memory external
+      (Own.Plain.selectOwnedVals (borrows.getD root []) values)
+      context base bump limit regionBytes slots lists) :
+    let raw := arrSourceStage P (arrRawSource config F P pairs) root ll
+    Sem.Sim (ArrReturnedOutput P pairs raw H addresses external context base limit regionBytes)
+      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (fun clock => Fir.run F clock root logical)
+      (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory context) :=
+  (Sem.Sim.comp (Lir.eval_mono _ words memory context)
+    (arr_entry_eval_sim_boxed admission entry sourceLookup den balance hbrw huniq represented compatible allBoxed arity heap)
+    (ArrayInline.arr_inlined_eval_sim accepted admission.consuming admission.lowering root words memory context)).mono
+    (by rintro _ _ ⟨_, hret, rfl⟩; exact hret)
+
 /-- **End-to-end FIR → `ArrayPublic.lower` LIR simulation** at any exported root, retaining the
 complete physical `ArrReturned` witness (heap, denotation, balanced unified allocator), covering
 all 12/12 `Src.ArrOp`s (including boxed `ofList` and `toList`). -/
@@ -638,10 +687,9 @@ theorem arr_public_entry_eval_sim
       (ArrayInline.arrInlineEntryClock lowered.runtime.program)
       (fun clock => Fir.run F clock root logical)
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory context) :=
-  (Sem.Sim.comp (Lir.eval_mono _ words memory context)
-    (arr_entry_eval_sim admission exported sourceLookup den balance hbrw huniq represented compatible allBoxed arity heap)
-    (ArrayInline.arr_inlined_eval_sim accepted admission.consuming admission.lowering root words memory context)).mono
-    (by rintro _ _ ⟨_, hret, rfl⟩; exact hret)
+  arr_public_entry_eval_sim_boxed admission accepted
+    (ArrBoxedEntry.of_export admission exported sourceLookup) sourceLookup den balance hbrw huniq
+    represented compatible allBoxed arity heap
 
 /-- Behavioral refinement corollary (`Sem.Behaviour.Refines`) for `ArrayPublic.lower`. -/
 theorem arr_public_entry_eval_refines

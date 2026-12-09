@@ -1187,9 +1187,10 @@ including immediates. Ownership comes from the return invariant, never from
 successful readback or a header inspection. With no external owners, the
 ordered-heap invariant proves complete reclamation (`ArrHeapState.reclaimed`).
 
-`arr_recycled_entry` starts another
-numeric root from that reached heap without resetting the bump pointer or
-free lists, and `arr_recycled_session` threads the arena through any finite
+`arr_recycled_entry` starts another call, at any root with the boxed entry
+interface (`ArrBoxedEntry`: tagged result and `.any`-shaped tagged parameters,
+which every export has), on numeric arguments from that reached heap without
+resetting the bump pointer or free lists, and `arr_recycled_session` threads the arena through any finite
 sequence of calls and releases. The emitted drop export also has its backend ABI
 simulation under `EntryBase` (`RcReplay.drop_sim_linked_unified`). These are operation-composition results, not an
 unconditional theorem that every successful arbitrary `DriverSession` trace
