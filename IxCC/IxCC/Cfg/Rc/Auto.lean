@@ -13,7 +13,8 @@ Extends RC program checking so array-free programs may pass either the shallow o
 (`Own.Plain.checkOwned`) or the deep-uniqueness ownership checker (`Own.Plain.checkDeepOwned`) via
 `Own.Plain.checkOwnedAuto`, without altering the `ixcc/own-plain/3` JSON certificate format or
 `RcRawCert`. `Public.lowerUnifiedAuto` is the one plain-RC lowering entry: `ArrayPublic.lower`
-for every program except array-free ones admitted with deep uniqueness.
+for every program except an array-free one whose certificate only the deep checker accepts
+(`Public.usesArrLowering`).
 
 When `useDeepStaticFree` holds (array-free programs accepted by `Own.Plain.checkDeepOwned` under
 `Own.Plain.inferDeepAuto`), `Native.lowerAuto` lowers `dun`-proved `.dec`, `.dropSlot`, and `dun`
@@ -231,16 +232,18 @@ def lowerAuto (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Pl
   program.check
   return { runtime := { original with program }, drop }
 
-/-- Whether `lowerUnifiedAuto` takes the array lowering `ArrayPublic.lower`: every program except
-an array-free one admitted with deep uniqueness (`useDeepStaticFree`), whose count-free static
-frees only `Public.lowerAuto` emits. -/
+/-- Whether `lowerUnifiedAuto` takes the array lowering `ArrayPublic.lower`: every program whose
+ownership certificate the shallow checker `Own.Plain.checkOwned` accepts, and every program not
+admitted with deep uniqueness. Only a certificate that needs the deep checker (`@[no_rc]` code and
+written `@unique` contracts that FBIP does not honour) takes `Public.lowerAuto`'s count-free
+static frees. -/
 def usesArrLowering (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
-  !useDeepStaticFree F bodies borrows uniqs
+  !useDeepStaticFree F bodies borrows uniqs || Own.Plain.checkOwned F bodies borrows uniqs
 
 /-- Certified plain-RC public lowering: `ArrayPublic.lower` (width-parametric raw registers,
 `Gen.decArr`) for every program `usesArrLowering` admits, and `Public.lowerAuto`'s count-free
-static-free lowering for array-free programs admitted with deep uniqueness. -/
+static-free lowering for the array-free programs whose certificate only the deep checker accepts. -/
 def lowerUnifiedAuto (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)

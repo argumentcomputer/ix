@@ -230,8 +230,8 @@ structure ProducedFir where
   /-- Pre-normalization optimized FIR (`FirOpt.runRaw rawFir`), preserving written
   `contracts`/`result`/`letContracts` on the exact `fir` function IDs. -/
   firRawOpt : Fir.Program := fir
-  /-- Whether any source constant carries `@[no_rc]` (used to engage deep-uniqueness
-  ownership synthesis even when `preferDeepOverFull` ties with standard FBIP). -/
+  /-- Whether any source constant carries `@[no_rc]`, which makes the producer propose
+  deep-uniqueness ownership. -/
   hasNoRc : Bool := false
   tableCert : Src.Table.TableCert
   relevance : Src.Relevance.Ann
@@ -569,67 +569,6 @@ private def finishPlainRcArrayWith (cfg : Config) (front : ProducedFir)
   let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownJson }
   pure { cert, text, read, front, own, alloc := allocated.outcomes }
 
-/-- Static RC operation counts across an ownership-annotated program, used by
-`preferDeepOverFull` to gate deep-uniqueness ownership against standard FBIP. -/
-structure RcOpCounts where
-  incs : Nat := 0
-  decs : Nat := 0
-  dynResets : Nat := 0
-  uniqResets : Nat := 0
-  dynReuses : Nat := 0
-  uniqReuses : Nat := 0
-  deriving Repr, DecidableEq
-
-def RcOpCounts.add (a b : RcOpCounts) : RcOpCounts :=
-  { incs := a.incs + b.incs
-    decs := a.decs + b.decs
-    dynResets := a.dynResets + b.dynResets
-    uniqResets := a.uniqResets + b.uniqResets
-    dynReuses := a.dynReuses + b.dynReuses
-    uniqReuses := a.uniqReuses + b.uniqReuses }
-
-mutual
-def countCodeRcOps : Own.Plain.Code → RcOpCounts
-  | .act (.inc _ n) k => RcOpCounts.add { incs := n } (countCodeRcOps k)
-  | .act (.dec _) k => RcOpCounts.add { decs := 1 } (countCodeRcOps k)
-  | .bind _ _ k | .dropSlot _ k | .ensureUnique _ _ k => countCodeRcOps k
-  | .reset _ _ _ _ u k =>
-    RcOpCounts.add (if u then { uniqResets := 1 } else { dynResets := 1 }) (countCodeRcOps k)
-  | .reuse _ _ _ _ u k =>
-    RcOpCounts.add (if u then { uniqReuses := 1 } else { dynReuses := 1 }) (countCodeRcOps k)
-  | .jp _ _ _ _ b k => RcOpCounts.add (countCodeRcOps b) (countCodeRcOps k)
-  | .case _ alts d =>
-    RcOpCounts.add (countAltsRcOps alts) (match d with | some c => countCodeRcOps c | none => {})
-  | .jmp .. | .ret .. | .tcall .. | .trap => {}
-
-def countAltsRcOps : List Own.Plain.Alt → RcOpCounts
-  | [] => {}
-  | .mk _ b :: rest => RcOpCounts.add (countCodeRcOps b) (countAltsRcOps rest)
-end
-
-def RcOpCounts.ofMap : Src.NatMap Own.Plain.Code → RcOpCounts
-  | .leaf => {}
-  | .node v z o =>
-    let mv := match v with | some c => countCodeRcOps c | none => {}
-    RcOpCounts.add mv (RcOpCounts.add (ofMap z) (ofMap o))
-
-/-- Cost gate choosing between the deep-uniqueness ownership proposal (`deepBodies`) and
-the standard borrow/FBIP proposal (`fullBodies`). Picks `deep` only when it Pareto-dominates
-`full` on static RC operations: no increase in `inc`, `dec`, or dynamic `reset`/`reuse`
-counts, and at least one strict reduction in dynamic RC ops or strict increase in
-statically-unique `reset`/`reuse` ops. -/
-def preferDeepOverFull (deepBodies fullBodies : Src.NatMap Own.Plain.Code) : Bool :=
-  let d := RcOpCounts.ofMap deepBodies
-  let f := RcOpCounts.ofMap fullBodies
-  let dDyn := d.dynResets + d.dynReuses
-  let fDyn := f.dynResets + f.dynReuses
-  let dUniq := d.uniqResets + d.uniqReuses
-  let fUniq := f.uniqResets + f.uniqReuses
-  d.incs ≤ f.incs &&
-    d.decs ≤ f.decs &&
-    dDyn ≤ fDyn &&
-    (dDyn < fDyn || d.incs < f.incs || d.decs < f.decs || dUniq > fUniq)
-
 /-- Shared plain-RC ownership-proposal selection cascade (array-aware or array-free),
 invoking `finish own ownJson` on each candidate in priority order after enforcing
 `checkBudget` and `checkOwnJsonLimits`. Shared by `finishPlainRcCert` (`--rc on`) and
@@ -669,13 +608,13 @@ def withPlainRcProposal {α : Type} (front : ProducedFir)
         let arrOwn : Own.Plain.Program := { source := enriched, bodies }
         tryProp arrOwn (Own.Plain.Certificate.encode bodies)
   else
-    let (deepBodies, deepBorrows, deepUniqs, _, _, _) := Own.Plain.Live.liveMapDeep enriched
     let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull enriched
     let needDeep := front.hasNoRc || !Own.Plain.writtenHonoured enriched fbipBorrows fbipUniqs
     let deepAttempt : Except Err α := do
-      unless needDeep || preferDeepOverFull deepBodies fbipBodies do
+      unless needDeep do
         throw { stage := .cert, code := "own.plain",
-                message := "deep-unique FBIP did not improve static RC cost over standard FBIP" }
+                message := "deep-unique ownership is proposed only for @[no_rc] code and unhonoured written contracts" }
+      let (deepBodies, deepBorrows, deepUniqs, _, _, _) := Own.Plain.Live.liveMapDeep enriched
       let deepOwn : Own.Plain.Program :=
         { source := enriched, bodies := deepBodies, borrows := deepBorrows, uniqs := deepUniqs }
       tryProp deepOwn (Own.Plain.Certificate.encodeFull front.fir deepBodies deepBorrows deepUniqs)

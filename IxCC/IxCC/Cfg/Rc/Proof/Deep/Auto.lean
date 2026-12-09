@@ -111,7 +111,8 @@ theorem Public.useDeepStaticFree_of_not_usesArrLowering {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {borrows : Own.Plain.BorrowSigs}
     {uniqs : Own.Plain.UniqSigs} (h : Public.usesArrLowering F bodies borrows uniqs = false) :
     useDeepStaticFree F bodies borrows uniqs = true := by
-  simpa [Public.usesArrLowering] using h
+  simp only [Public.usesArrLowering, Bool.or_eq_false_iff, Bool.not_eq_false'] at h
+  exact h.1
 
 theorem checkProgramAuto_arr_iff {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {candidate : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}

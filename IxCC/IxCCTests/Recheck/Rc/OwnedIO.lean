@@ -183,9 +183,9 @@ def admitAndRun (logs : FilePath) (label root : String) (fr : Front) (m : Src.Na
 
 /-- A correct placement other than the canonical one: refused by the old check, admitted, and its
 object (another than the canonical certificate's) returns every value; each case's heap high water
-is printed beside the canonical object's. Production `RcReplay.produce` emits the object of its
-first proposal: the deep-unique FBIP placement where `preferDeepOverFull` picks it, the FBIP
-liveness placement otherwise. -/
+is printed beside the canonical object's. Production `RcReplay.produce` emits the FBIP liveness
+object: the deep-unique placement is proposed only for `@[no_rc]` code and written contracts
+FBIP does not honour, and these roots carry neither. -/
 def liveness (logs : FilePath) : IO Unit := do
   for root in roots do
     let fr ← front root
@@ -204,21 +204,10 @@ def liveness (logs : FilePath) : IO Unit := do
     let liveCertF ← IO.ofExcept ((finishWith fr.cfg fr.front liveF liveFB liveFU true).mapError (·.render))
     let liveArtF ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program liveCertF).mapError
       fun e => s!"{root}: the verifier refused the FBIP liveness placement: {e.render}")
-    let (deepB, deepBorrows, deepUniqs, _, _, _) := Own.Plain.Live.liveMapDeep fr.front.fir
     let (_, prodArt) ← IO.ofExcept ((Recheck.RcReplay.produce (ReplayIO.config root) fr.input).mapError
       (·.render))
-    -- production's first proposal: deep-unique FBIP when its static RC cost Pareto-dominates
-    -- standard FBIP (`preferDeepOverFull`), standard FBIP otherwise
-    if Recheck.RcReplay.preferDeepOverFull deepB liveF then
-      let deepCert ← IO.ofExcept
-        ((finishWith fr.cfg fr.front deepB deepBorrows deepUniqs true).mapError (·.render))
-      let deepArt ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program deepCert).mapError
-        fun e => s!"{root}: the verifier refused the deep-unique FBIP placement: {e.render}")
-      unless prodArt.backend.object == deepArt.backend.object do
-        fail s!"{root}: production RcReplay.produce did not emit the deep-unique FBIP object"
-    else
-      unless prodArt.backend.object == liveArtF.backend.object do
-        fail s!"{root}: production RcReplay.produce did not emit the FBIP liveness object"
+    unless prodArt.backend.object == liveArtF.backend.object do
+      fail s!"{root}: production RcReplay.produce did not emit the FBIP liveness object"
     let _ ← runNative logs s!"live-borrow-{root}" liveArtB (listCases root) (listWant root)
     let fbipHigh ← runNative logs s!"live-fbip-{root}" liveArtF (listCases root) (listWant root)
     let canonicalCert ← IO.ofExcept ((finishWith fr.cfg fr.front fr.canonical).mapError (·.render))
