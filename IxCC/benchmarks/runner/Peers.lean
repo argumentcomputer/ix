@@ -30,9 +30,11 @@ computation, the fixture's Lean `entry` ([fixtures](../fixtures/README.md)):
 Subcommands, run from `IxCC/benchmarks/runner` inside the root development
 shell and `comparisons/shell.nix` (which export the `BENCH_*` compilers):
 
-- `freeze OUT [--ix PATH] [--suite core|extended|all]`: freezes each fixture's
+- `freeze OUT [--ix PATH] [--suite core|extended|all|annotated]`: freezes each fixture's
   anonymous closure of `entry` with `--equations --word-equations`
-  (`ix/compile-equations/2`, normalized natively by `ixcc`).
+  (`ix/compile-equations/2`, normalized natively by `ixcc`). `--suite annotated` selects the
+  annotated variants of `comparisons/annotated-fixtures.json`, each beside its plain fixture;
+  their sources import ix's mode syntax, so only `ixcc` rows build them (`--rows`).
 - `build OUT`: builds every selected row's process-profile program, and for K1
   its entry-profile program; `OUT/build.json` records each outcome, memory
   policy, `--embed-cert` / `--rc-twins` / `--fair-big-div` settings, commands,
@@ -284,22 +286,41 @@ def verifyLevelFlags (level : Option String) : List String :=
 
 /-! ## Manifest loading (core + optional extended fixtures) -/
 
+/-- The fixtures of an `ixcc/benchmark-extra-fixtures/1` file, none when it is absent. -/
+def loadFixtureFile (path : FilePath) : IO (Array Fixture) := do
+  unless ← path.pathExists do return #[]
+  let json ← IO.ofExcept (Json.parse (← IO.FS.readFile path))
+  IO.ofExcept do
+    let arr ← (← json.getObjVal? "fixtures").getArr?
+    arr.mapM Fixture.parse
+
+/-- The suffix naming an annotated variant `<plain>-annot` of fixture `<plain>`. -/
+def annotSuffix : String := "-annot"
+
+/-- `--suite annotated`: the annotated variants (`comparisons/annotated-fixtures.json`), each
+preceded by its plain fixture, looked up in the core manifest, `extra-fixtures.json` and
+`extra-fixtures-rust-parity.json`. -/
+def annotatedSuite (core : Array Fixture) (extra : Array Fixture) : IO (Array Fixture) := do
+  let parity ← loadFixtureFile (comparisonsDir / "extra-fixtures-rust-parity.json")
+  let annotated ← loadFixtureFile (comparisonsDir / "annotated-fixtures.json")
+  let plain := core ++ extra ++ parity
+  annotated.foldlM (init := #[]) fun acc a => do
+    let base := (a.name.dropSuffix annotSuffix).toString
+    match plain.find? (·.name == base) with
+    | some p => pure (acc.push p |>.push a)
+    | none => throw (IO.userError s!"annotated fixture {a.name}: no plain fixture {base}")
+
 def loadManifest (suite : String) : IO Manifest := do
   let core ← Manifest.load (fixturesRoot / "manifest.json")
-  let extraPath := comparisonsDir / "extra-fixtures.json"
   let extraFixtures ←
     if suite == "core" then pure #[]
-    else if ← extraPath.pathExists then
-      let json ← IO.ofExcept (Json.parse (← IO.FS.readFile extraPath))
-      IO.ofExcept do
-        let arr ← (← json.getObjVal? "fixtures").getArr?
-        arr.mapM Fixture.parse
-    else pure #[]
+    else loadFixtureFile (comparisonsDir / "extra-fixtures.json")
   match suite with
   | "core" => pure core
   | "extended" => pure { core with fixtures := extraFixtures }
   | "all" => pure { core with fixtures := core.fixtures ++ extraFixtures }
-  | other => throw (IO.userError s!"unknown --suite '{other}' (expected core|extended|all)")
+  | "annotated" => pure { core with fixtures := ← annotatedSuite core.fixtures extraFixtures }
+  | other => throw (IO.userError s!"unknown --suite '{other}' (expected core|extended|all|annotated)")
 
 /-! ## Process helpers -/
 
@@ -369,10 +390,21 @@ def freezeOne (ix : String) (dir : FilePath) (f : Fixture) : IO Json := do
   let anonIxe := dir / s!"{f.name}.ixe"
   let eqsPath := dir / s!"{f.name}.equations.json"
   let cwd ← IO.FS.realPath fixturesRoot
+  -- ix elaborates a source against the Lake workspace it runs in; an annotated source imports
+  -- ix's own mode syntax, so it is copied out and compiled from the repository root.
+  let (runDir, srcArg) ← if f.variant == "annotated" then do
+      let copy := (← IO.FS.realPath work) / s!"{f.name}.lean"
+      IO.FS.writeFile copy (← IO.FS.readFile (cwd / f.lean))
+      pure (← IO.FS.realPath (cwd / ".." / ".." / ".."), copy.toString)
+    else pure (cwd, f.lean)
+  let anonIxe ← if anonIxe.isAbsolute then pure anonIxe
+    else pure ((← IO.FS.realPath dir) / s!"{f.name}.ixe")
+  let eqsPath ← if eqsPath.isAbsolute then pure eqsPath
+    else pure ((← IO.FS.realPath dir) / s!"{f.name}.equations.json")
   let args := ["compile", "--no-build", "--consts", f.entryName,
     "--equations", "--word-equations",
-    "--out", anonIxe.toString, "--equations-out", eqsPath.toString, f.lean]
-  let (o, anonMs) ← timed (exec ix args (cwd := some cwd))
+    "--out", anonIxe.toString, "--equations-out", eqsPath.toString, srcArg]
+  let (o, anonMs) ← timed (exec ix args (cwd := some runDir))
   IO.FS.writeFile (work / "anon.log") (o.stdout ++ o.stderr)
   if o.exitCode != 0 then
     throw (IO.userError s!"{f.name}: ix compile exited {o.exitCode}:\n{firstLines o.stderr 30}")
@@ -1704,8 +1736,8 @@ def cmdReport (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
 def usage : String :=
   "usage: bench-peers COMMAND OUT [OPTIONS]   (run from IxCC/benchmarks/runner)\n\
    \n\
-   freeze    OUT [--ix PATH] [--closures DIR] [--fixtures a,b] [--suite core|extended|all]\n\
-   build     OUT [--rows r,s] [--fixtures a,b] [--suite core|extended|all] [--closures DIR]\n\
+   freeze    OUT [--ix PATH] [--closures DIR] [--fixtures a,b] [--suite core|extended|all|annotated]\n\
+   build     OUT [--rows r,s] [--fixtures a,b] [--suite core|extended|all|annotated] [--closures DIR]\n\
    \x20          [--ixcc PATH] [--bignat-lib FILE] [--oxcaml DIR]\n\
    \x20          [--rc-twins | --no-rc-twins] [--fair-big-div | --no-fair-big-div]\n\
    \x20          [--embed-cert | --no-embed-cert] [--cert-mode 01|02] [--stack BYTES] [--region BYTES]\n\
@@ -1714,7 +1746,7 @@ def usage : String :=
    calibrate OUT [--cpu N] [--target-ms T] [--rows ..] [--fixtures ..] [--suite ..]\n\
    measure   OUT [--profile process|entry] [--cpu N] [--blocks B] [--timeout S]\n\
    \x20          [--gate MAXBUSY [--gate-wait S] [--gate-attempts A]] [--rows ..] [--fixtures ..] [--suite ..]\n\
-   report    OUT [--base ROW] [--suite core|extended|all]\n\
+   report    OUT [--base ROW] [--suite core|extended|all|annotated]\n\
    \n\
    Rows: " ++ ", ".intercalate (rowDefs.map (·.name)) ++ "\n\
    Default rows: " ++ ",".intercalate defaultRows ++ "\n\
