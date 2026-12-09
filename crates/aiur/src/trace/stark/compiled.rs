@@ -10,10 +10,13 @@
 //! Binding is by fingerprint: the bundle's [`compiled_fingerprint`] must
 //! equal that of the backend's own population description, which covers the
 //! trace artifact, the certified placements, the seed schema, the hint
-//! contract and the ABI version. A stale bundle is rejected, never ignored.
-//! Under `AIUR_GPU_TRACE=compiled` a program with no matching registered
-//! bundle is rejected as well; under `AIUR_GPU_TRACE=compiled+generated`
-//! it warns and falls back to the interpreter.
+//! contract and the ABI version. Under explicit `AIUR_GPU_TRACE=compiled`, a
+//! stale or unmatched bundle is rejected as a hard error. Under the default
+//! (unset `AIUR_GPU_TRACE`, or explicit `AIUR_GPU_TRACE=compiled-or-cpu`), an
+//! unmatched or stale bundle warns and falls back to CPU trace population
+//! rather than the serialized GPU interpreter; under
+//! `AIUR_GPU_TRACE=compiled+generated`, it warns and falls back to the GPU
+//! interpreter.
 //! Circuits a bundle does not cover keep the CPU provider, or with
 //! `AIUR_GPU_TRACE=compiled+generated` the interpreter.
 use super::*;
@@ -113,17 +116,37 @@ impl Selection {
   }
 }
 
+/// Fallback behavior when no compiled trace bundle matches a program, the
+/// matching bundle's fingerprint/ABI is stale, or a circuit is uncovered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Fallback {
+  /// Hard error on unmatched or stale bundles (`AIUR_GPU_TRACE=compiled`);
+  /// uncovered circuits fall back to CPU host population.
+  Strict,
+  /// Warn and fall back to CPU host population on unmatched, stale, or
+  /// zero-bound bundles (default unset `AIUR_GPU_TRACE`, or
+  /// `AIUR_GPU_TRACE=compiled-or-cpu`); uncovered circuits run on CPU.
+  Cpu,
+  /// Warn and fall back to the GPU interpreter on unmatched, stale, or
+  /// uncovered circuits (`AIUR_GPU_TRACE=compiled+generated`).
+  Interpreter,
+}
+
 /// Selects the registered bundles whose `program` matches `identity`.
-/// Under strict `AIUR_GPU_TRACE=compiled` (`!interpreter`), having registered
-/// bundles with none matching `identity` is a hard error rather than silently
-/// falling back to CPU host population; under `compiled+generated`, it warns
+/// Under [`Fallback::Strict`] (`AIUR_GPU_TRACE=compiled`), having no matching
+/// bundle is a hard error; under [`Fallback::Cpu`] (default unset /
+/// `compiled-or-cpu`), it warns and returns `Ok(None)` for CPU trace
+/// population; under [`Fallback::Interpreter`] (`compiled+generated`), it warns
 /// and returns `Ok(None)` so the GPU interpreter fills the program's circuits.
 fn match_program<'a>(
   bundles: &[&'a Bundle],
   identity: &str,
-  interpreter: bool,
+  fallback: Fallback,
 ) -> Result<Option<Vec<&'a Bundle>>, String> {
   if bundles.is_empty() {
+    if fallback == Fallback::Cpu {
+      return Ok(None);
+    }
     return Err(
       "AIUR_GPU_TRACE=compiled, but no compiled trace bundle is registered"
         .into(),
@@ -139,38 +162,57 @@ fn match_program<'a>(
     .map(|b| format!("{} ({})", b.tag, b.program))
     .collect::<Vec<_>>()
     .join(", ");
-  if !interpreter {
-    return Err(format!(
+  match fallback {
+    Fallback::Strict => Err(format!(
       "AIUR_GPU_TRACE=compiled: no registered compiled trace bundle matches \
        program {identity} (registered: {registered}); rebuild with the \
-       current artifact or use AIUR_GPU_TRACE=compiled+generated"
-    ));
+       current artifact or use AIUR_GPU_TRACE=compiled-or-cpu / \
+       AIUR_GPU_TRACE=compiled+generated"
+    )),
+    Fallback::Cpu => {
+      eprintln!(
+        "[aiur/gpu] no registered compiled trace bundle matches program \
+         {identity} (registered: {registered}); falling back to CPU trace \
+         population"
+      );
+      Ok(None)
+    },
+    Fallback::Interpreter => {
+      eprintln!(
+        "[aiur/gpu] no registered compiled trace bundle matches program \
+         {identity} (registered: {registered}); falling back to GPU interpreter"
+      );
+      Ok(None)
+    },
   }
-  eprintln!(
-    "[aiur/gpu] no registered compiled trace bundle matches program \
-     {identity} (registered: {registered}); falling back to GPU interpreter"
-  );
-  Ok(None)
 }
 
 /// Binds the registered bundle matching `backend` and restricts the device
-/// circuits to those it covers, unless `interpreter` keeps the others. Only
-/// circuits the interpreter's record upload supports (`circuits[ci]`) can be
-/// compiled; `callees` is the upload's list of lookup tables.
+/// circuits to those it covers, unless `fallback == Fallback::Interpreter`
+/// keeps the others. Returns `Ok(None)` under [`Fallback::Cpu`] when no
+/// matching bundle applies (or zero circuits bind) so callers skip device
+/// trace population and use parallel CPU population instead. Only circuits
+/// the interpreter's record upload supports (`circuits[ci]`) can be compiled;
+/// `callees` is the upload's list of lookup tables.
 pub(super) fn select<B: WitnessField>(
   backend: &Backend<'_, '_, B>,
   circuits: &mut [bool],
   callees: &mut Vec<Source>,
-  interpreter: bool,
-) -> Result<Selection, String> {
+  fallback: Fallback,
+) -> Result<Option<Selection>, String> {
   let bundles = BUNDLES.lock().unwrap_or_else(PoisonError::into_inner).clone();
   let identity = program_identity(backend.plan.program().program());
-  let Some(candidates) = match_program(&bundles, &identity, interpreter)?
-  else {
-    return Ok(Selection {
-      tag: "none",
-      circuits: (0..circuits.len()).map(|_| None).collect(),
-    });
+  let Some(candidates) = match_program(&bundles, &identity, fallback)? else {
+    return match fallback {
+      Fallback::Cpu => Ok(None),
+      Fallback::Interpreter => Ok(Some(Selection {
+        tag: "none",
+        circuits: (0..circuits.len()).map(|_| None).collect(),
+      })),
+      Fallback::Strict => {
+        unreachable!("strict match_program never returns Ok(None)")
+      },
+    };
   };
   let first = candidates[0];
   let expected = compiled_fingerprint(&backend.plan.describe()?);
@@ -179,27 +221,45 @@ pub(super) fn select<B: WitnessField>(
     .copied()
     .find(|b| b.fingerprint == expected && b.abi == COMPILED_ABI_VERSION)
   else {
-    if interpreter {
-      eprintln!(
-        "[aiur/gpu] compiled trace bundle {} (built for {} ABI {}) does not \
-         match loaded {} trace plan ({} ABI {}); falling back to GPU interpreter",
-        first.tag,
-        first.fingerprint,
-        first.abi,
-        identity,
-        expected,
-        COMPILED_ABI_VERSION
-      );
-      return Ok(Selection {
-        tag: "none",
-        circuits: (0..circuits.len()).map(|_| None).collect(),
-      });
+    match fallback {
+      Fallback::Cpu => {
+        eprintln!(
+          "[aiur/gpu] compiled trace bundle {} (built for {} ABI {}) does not \
+           match loaded {} trace plan ({} ABI {}); falling back to CPU trace \
+           population",
+          first.tag,
+          first.fingerprint,
+          first.abi,
+          identity,
+          expected,
+          COMPILED_ABI_VERSION
+        );
+        return Ok(None);
+      },
+      Fallback::Interpreter => {
+        eprintln!(
+          "[aiur/gpu] compiled trace bundle {} (built for {} ABI {}) does not \
+           match loaded {} trace plan ({} ABI {}); falling back to GPU interpreter",
+          first.tag,
+          first.fingerprint,
+          first.abi,
+          identity,
+          expected,
+          COMPILED_ABI_VERSION
+        );
+        return Ok(Some(Selection {
+          tag: "none",
+          circuits: (0..circuits.len()).map(|_| None).collect(),
+        }));
+      },
+      Fallback::Strict => {
+        return Err(format!(
+          "stale compiled trace bundle {}: built for {} (ABI {}), this trace \
+           plan is {expected} (ABI {COMPILED_ABI_VERSION})",
+          first.tag, first.fingerprint, first.abi
+        ));
+      },
     }
-    return Err(format!(
-      "stale compiled trace bundle {}: built for {} (ABI {}), this trace \
-       plan is {expected} (ABI {COMPILED_ABI_VERSION})",
-      first.tag, first.fingerprint, first.abi
-    ));
   };
   let function = |name: &str| {
     backend
@@ -233,8 +293,10 @@ pub(super) fn select<B: WitnessField>(
       chosen[ci] = Some(compiled);
     }
   }
-  if !interpreter {
-    callees.clear();
+  if fallback != Fallback::Interpreter {
+    // Keep existing `callees` slots intact: `aiur_gpu_count_ranges` still runs
+    // `plans.programs[f].code` with slot indices baked during `DevicePlans::select`,
+    // while `Image::new` leaves unused slots empty (`count = 0`, zero allocation).
     for (on, compiled) in circuits.iter_mut().zip(&chosen) {
       *on = compiled.is_some();
     }
@@ -264,7 +326,11 @@ pub(super) fn select<B: WitnessField>(
     }
     bound.push(Some(Bound { launch: compiled.launch, callees: slots }));
   }
-  Ok(Selection { tag: bundle.tag, circuits: bound })
+  let selection = Selection { tag: bundle.tag, circuits: bound };
+  if fallback == Fallback::Cpu && selection.bound() == 0 {
+    return Ok(None);
+  }
+  Ok(Some(selection))
 }
 
 unsafe extern "C" {
@@ -645,7 +711,7 @@ mod tests {
 
   #[test]
   fn match_program_errors_when_no_bundle_is_registered() {
-    let Err(err) = match_program(&[], "prog-aaaa", false) else {
+    let Err(err) = match_program(&[], "prog-aaaa", Fallback::Strict) else {
       panic!("expected error when no bundle is registered");
     };
     assert!(err.contains("no compiled trace bundle is registered"), "{err}");
@@ -653,7 +719,9 @@ mod tests {
 
   #[test]
   fn match_program_strict_rejects_mismatched_program_identity() {
-    let Err(err) = match_program(&[&SAMPLE_BUNDLE], "prog-bbbb", false) else {
+    let Err(err) =
+      match_program(&[&SAMPLE_BUNDLE], "prog-bbbb", Fallback::Strict)
+    else {
       panic!("expected error when program identity does not match");
     };
     assert!(err.contains("AIUR_GPU_TRACE=compiled"), "{err}");
@@ -662,16 +730,30 @@ mod tests {
   }
 
   #[test]
+  fn match_program_cpu_mode_falls_back_on_mismatch_or_empty() {
+    assert!(match_program(&[], "prog-aaaa", Fallback::Cpu).unwrap().is_none());
+    assert!(
+      match_program(&[&SAMPLE_BUNDLE], "prog-bbbb", Fallback::Cpu)
+        .unwrap()
+        .is_none()
+    );
+  }
+
+  #[test]
   fn match_program_interpreter_mode_falls_back_on_mismatch() {
     assert!(
-      match_program(&[&SAMPLE_BUNDLE], "prog-bbbb", true).unwrap().is_none()
+      match_program(&[&SAMPLE_BUNDLE], "prog-bbbb", Fallback::Interpreter)
+        .unwrap()
+        .is_none()
     );
   }
 
   #[test]
   fn match_program_selects_matching_bundle() {
     let matched =
-      match_program(&[&SAMPLE_BUNDLE], "prog-aaaa", false).unwrap().unwrap();
+      match_program(&[&SAMPLE_BUNDLE], "prog-aaaa", Fallback::Strict)
+        .unwrap()
+        .unwrap();
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].tag, "ixvm");
   }

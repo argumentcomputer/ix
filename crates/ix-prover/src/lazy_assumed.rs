@@ -1058,8 +1058,24 @@ fn locate_pure_verify_store<W>(
     {
       verify_witnesses_fn = Some((f, func.result.clone()));
     }
+    // `preloadBlockRefsStore` takes exactly 3 live params
+    // `(Store, LoadedEnv, List DigestWords)` and returns `LoadedEnv` (pre-Wave 18)
+    // or `Option LoadedEnv` (Wave 18 Stage 1+). Requiring `live_param_count == 3`
+    // avoids confusing it with `preloadIndRefsStore` (5 params) or
+    // `promoteAssumedModeledLoopStore` (11 params), which also return `Option LoadedEnv`.
+    let live_param_count = func
+      .params
+      .iter()
+      .filter(|p| type_width_with(p, enum_index, enum_widths) > 0)
+      .count();
+    let returns_loaded_env = strip_ptr(&func.result) == &loaded_env_core
+      || option_some_fields_with(&func.result, enums, enum_index, enum_widths)
+        .is_some_and(|fs| {
+          fs.len() == 1 && strip_ptr(fs[0]) == &loaded_env_core
+        });
     if preload_block_refs_fn.is_none()
-      && strip_ptr(&func.result) == &loaded_env_core
+      && live_param_count == 3
+      && returns_loaded_env
       && func.params.iter().any(|p| strip_ptr(p) == &loaded_env_core)
     {
       let mut off = 0usize;
@@ -3945,16 +3961,10 @@ fn close_compiled_demanded_with_overlay(
       // planning (`inferStructFieldSortsAssumed`, `piResultSortAssumed`,
       // `finalizeAssumedExpr`, `tryProjRewriteDefn`, or owned inductive
       // checking), traverse its dependency graph to arbitrary depth strictly
-      // within `overlay_queried`.
-      if overlay_queried.is_some()
-        && (is_owned_class
-          || is_native_major
-          || meta.has_prop_struct_indc
-          || meta.has_undecided_binders
-          || meta.needs_unannot_fallback
-          || dprj_parent_unannot
-          || !proj_targets.is_empty())
-      {
+      // within `overlay_queried`. Since Wave 18 Stage 1 ignores untrusted
+      // `c.binders` on assumed constants (`mkRootConvCtx conv []`), any
+      // constant in `needed` may invoke `annotateFinal` against `acc.trie`.
+      if overlay_queried.is_some() {
         push_overlay(raw, &mut overlay_visited, &mut overlay_queue);
       }
     }
@@ -4426,11 +4436,17 @@ pub fn expand_params_filter(
           }
         }
       },
-      ConstantInfo::Muts(_) if is_modeled_blk => {
-        // Modeled 1-inductive blocks inspect `.iPrj` refs in `st.consts`
-        // (`blockIsModeled` / `addrIsInductive`).
+      ConstantInfo::Muts(ms)
+        if is_modeled_blk
+          || ms.iter().filter(|m| matches!(m, MutConst::Indc(_))).count()
+            == 1 =>
+      {
+        // Wave 18 Finding 39: every 1-inductive `.muts` block runs
+        // `collectNestedContainerRefs` + fail-closed `preloadBlockRefsStore`
+        // on its candidate container refs (which may be `.iPrj` or `Defn`
+        // aliases inspected by `addrIsInductive`).
         for r in &c.refs {
-          if is_iprj_const(env, r) {
+          if const_exists(env, r) {
             let r_raw = *r.as_bytes();
             if needed.insert(r_raw) {
               queue.push(r_raw);

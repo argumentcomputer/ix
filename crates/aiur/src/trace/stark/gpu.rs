@@ -1858,9 +1858,13 @@ impl DevicePlans {
   }
 
   /// The device population `AIUR_GPU_TRACE` selects. Unset, it is
-  /// `compiled+generated` when a compiled bundle is registered and lookups
-  /// run on the device, and host population otherwise: the interpreter
-  /// fills the circuits a bundle skips instead of the host.
+  /// `compiled-or-cpu` when a compiled bundle is registered and lookups run on
+  /// the device: compiled CUDA writers run for programs whose bundle matches,
+  /// while uncovered circuits and unmatched programs (such as
+  /// `MultiStark::ix_aggr`) use fast parallel CPU host population rather than
+  /// the serialized GPU interpreter. Explicit `AIUR_GPU_TRACE=compiled` stays
+  /// strict (erroring on unmatched/stale bundles), while
+  /// `AIUR_GPU_TRACE=compiled+generated` keeps the GPU interpreter fallback.
   pub(super) fn from_env<B: WitnessField>(
     backend: &Backend<'_, '_, B>,
   ) -> Result<Option<Self>, String> {
@@ -1868,7 +1872,7 @@ impl DevicePlans {
       Err(std::env::VarError::NotPresent)
         if backend.gpu_lookup_only && compiled::registered() =>
       {
-        Ok("compiled+generated".to_owned())
+        Ok("compiled-or-cpu".to_owned())
       },
       mode => mode,
     };
@@ -1882,25 +1886,34 @@ impl DevicePlans {
         }
         Self::select(backend, allowlist()?.as_deref()).map(Some)
       },
-      Ok(mode @ ("compiled" | "compiled+generated")) => {
+      Ok(mode @ ("compiled" | "compiled-or-cpu" | "compiled+generated")) => {
         if !backend.gpu_lookup_only {
           return Err(format!(
             "AIUR_GPU_TRACE={mode} requires device lookups (unset AIUR_TRACE_ONLY_LOOKUPS=0)"
           ));
         }
+        let fallback = match mode {
+          "compiled" => compiled::Fallback::Strict,
+          "compiled-or-cpu" => compiled::Fallback::Cpu,
+          "compiled+generated" => compiled::Fallback::Interpreter,
+          _ => unreachable!(),
+        };
         let mut plans = Self::select(backend, allowlist()?.as_deref())?;
-        let selection = compiled::select(
+        let Some(selection) = compiled::select(
           backend,
           &mut plans.circuits,
           &mut plans.callees,
-          mode == "compiled+generated",
-        )?;
+          fallback,
+        )?
+        else {
+          return Ok(None);
+        };
         plans.compiled = Some(Arc::new(selection));
         Ok(Some(plans))
       },
       Ok("cpu" | "") | Err(_) => Ok(None),
       Ok(other) => Err(format!(
-        "AIUR_GPU_TRACE must be cpu, generated, compiled or compiled+generated, not {other:?}"
+        "AIUR_GPU_TRACE must be cpu, generated, compiled, compiled-or-cpu or compiled+generated, not {other:?}"
       )),
     }
   }
