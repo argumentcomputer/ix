@@ -7,8 +7,8 @@ import IxCC.Lir.Gc
 /-!
 # Certified `--opt` Replay Core & JSON Codec (`Recheck.OptReplay`)
 
-Executable definitions, JSON serialization (`"ixcc/opt-cert/2"` and
-`"ixcc/rc-opt-cert/2"`), certified replay entry points (`runOpt`,
+Executable definitions, JSON serialization (`"ixcc/opt-cert/3"` and
+`"ixcc/rc-opt-cert/3"`), certified replay entry points (`runOpt`,
 `runOptWithContracts`, `runOptRc`), `DefAsserts` checkers, and untrusted
 producers (`produceOpt`, `produceOptWith`, `produceOptRc`, `produceOptRcWith`)
 for validated `Lir` SSA optimization.
@@ -62,7 +62,7 @@ def checkOptCert (p optLir : Lir.Program) (optPlan : Option Lir.Opt.ProgPlan) :
                      message := s!"lir.opt: optimized program not well-formed: {msg}" }
         | .ok () => .ok optLir
 
-/-! ## JSON Codec (`"ixcc/opt-cert/2"`, `"ixcc/rc-opt-cert/2"`) -/
+/-! ## JSON Codec (`"ixcc/opt-cert/3"`, `"ixcc/rc-opt-cert/3"`) -/
 
 namespace OptJson
 
@@ -70,13 +70,14 @@ open Lean (Json)
 open IxCC.Recheck.CertJson (Dec str nat arr getNat getStr getBool getArr listOf nats pair)
 
 /-- Format tag for certified zero-RC / immortal `--opt` certificates. -/
-def optCertFormat : String := "ixcc/opt-cert/2"
+def optCertFormat : String := "ixcc/opt-cert/3"
 
 /-- Format tag for certified plain-RC `--opt` certificates. -/
-def rcOptCertFormat : String := "ixcc/rc-opt-cert/2"
+def rcOptCertFormat : String := "ixcc/rc-opt-cert/3"
 
 /-- Certificate formats this replay no longer reads; refused by name. -/
-def retiredOptCertFormats : List String := ["ixcc/opt-cert/1", "ixcc/rc-opt-cert/1"]
+def retiredOptCertFormats : List String :=
+  ["ixcc/opt-cert/1", "ixcc/rc-opt-cert/1", "ixcc/opt-cert/2", "ixcc/rc-opt-cert/2"]
 
 /-- Maximum nesting depth allowed when decoding `Lir.Opt.SymExpr`. -/
 def maxSymExprDepth : Nat := 256
@@ -492,6 +493,61 @@ def funcPatch? (j : Json) : Dec Lir.Opt.FuncPatch := do
              blocks := ← listOf (pair getNat block?) blocks }
   | _ => throw s!"bad Lir.Opt.FuncPatch {j.compress}"
 
+/-- A run: a copy as `[start, len]`, an item `x` as `[x]`. -/
+def runJson {α : Type} (f : α → Json) : Lir.Opt.Run α → Json
+  | .copy s n => arr [nat s, nat n]
+  | .lit a => arr [f a]
+
+def run? {α : Type} (f : Json → Dec α) (j : Json) : Dec (Lir.Opt.Run α) := do
+  match ← getArr j with
+  | [s, n] => return .copy (← getNat s) (← getNat n)
+  | [a] => return .lit (← f a)
+  | _ => throw s!"bad Lir.Opt.Run {(j.compress.take 80).toString}"
+
+def runsJson {α : Type} (f : α → Json) (rs : List (Lir.Opt.Run α)) : Json := arr (rs.map (runJson f))
+
+def runs? {α : Type} (f : Json → Dec α) (j : Json) : Dec (List (Lir.Opt.Run α)) := listOf (run? f) j
+
+/-- A register binding; the identity binding `(y, reg y)` as just `y`. -/
+def bindJson (b : Lir.VReg × Lir.Opt.SymExpr) : Json :=
+  if b.2 == .reg b.1 then nat b.1 else arr [nat b.1, symExprJson b.2]
+
+def bind? (j : Json) : Dec (Lir.VReg × Lir.Opt.SymExpr) :=
+  match j with
+  | .num _ => do let y ← getNat j; return (y, .reg y)
+  | _ => pair getNat symExpr? j
+
+def invCodeJson (c : Lir.Opt.InvCode) : Json :=
+  arr [optJson nat c.parent, runsJson nat c.srcDef, runsJson bindJson c.tgtOf,
+    runsJson bindJson c.srcEq, runsJson pfactJson c.facts, runsJson memFactJson c.memEq]
+
+def invCode? (j : Json) : Dec Lir.Opt.InvCode := do
+  match ← getArr j with
+  | [parent, srcDef, tgtOf, srcEq, facts, memEq] =>
+    return { parent := ← opt? getNat parent, srcDef := ← runs? getNat srcDef
+             tgtOf := ← runs? bind? tgtOf, srcEq := ← runs? bind? srcEq
+             facts := ← runs? pfact? facts, memEq := ← runs? memFact? memEq }
+  | _ => throw s!"bad Lir.Opt.InvCode {(j.compress.take 80).toString}"
+
+def blockCodeJson (bc : Lir.Opt.BlockCode) : Json :=
+  arr [nat bc.target, arr (bc.invs.map invCodeJson)]
+
+def blockCode? (j : Json) : Dec Lir.Opt.BlockCode := do
+  match ← getArr j with
+  | [target, invs] => return { target := ← getNat target, invs := ← listOf invCode? invs }
+  | _ => throw s!"bad Lir.Opt.BlockCode {(j.compress.take 80).toString}"
+
+def planCodeJson (pc : Lir.Opt.PlanCode) : Json :=
+  arr [arr (pc.blocks.toList.map (optJson blockCodeJson)),
+    arr (pc.extra.map fun (l, bc) => arr [nat l, blockCodeJson bc])]
+
+def planCode? (j : Json) : Dec Lir.Opt.PlanCode := do
+  match ← getArr j with
+  | [blocks, extra] =>
+    return { blocks := (← listOf (opt? blockCode?) blocks).toArray
+             extra := ← listOf (pair getNat blockCode?) extra }
+  | _ => throw s!"bad Lir.Opt.PlanCode {(j.compress.take 80).toString}"
+
 def boolsJson (bs : Array Bool) : Json := arr (bs.toList.map Json.bool)
 
 def bools? (j : Json) : Dec (Array Bool) := return (← listOf getBool j).toArray
@@ -510,7 +566,7 @@ def stepJson : Lir.Opt.Step → Json
   | .sinkLoad fi b pos x w ext addr t1 in1 t2? in2 =>
       arr [str "sl", nat fi, nat b, nat pos, nat x, widthJson w, extJson ext, addrJson addr, nat t1,
         boolsJson in1, optJson (fun (l, v) => arr [nat l, nat v]) t2?, boolsJson in2]
-  | .check fi pt pl => arr [str "ck", nat fi, funcPatchJson pt, funcPlanJson pl]
+  | .check fi pt pc => arr [str "ck", nat fi, funcPatchJson pt, planCodeJson pc]
 
 def step? (j : Json) : Dec Lir.Opt.Step := do
   match ← getArr j with
@@ -528,12 +584,24 @@ def step? (j : Json) : Dec Lir.Opt.Step := do
   | [.str "sl", fi, b, pos, x, w, ext, addr, t1, in1, t2, in2] =>
       return .sinkLoad (← getNat fi) (← getNat b) (← getNat pos) (← getNat x) (← width? w) (← ext? ext)
         (← addr? addr) (← getNat t1) (← bools? in1) (← opt? (pair getNat getNat) t2) (← bools? in2)
-  | [.str "ck", fi, pt, pl] => return .check (← getNat fi) (← funcPatch? pt) (← funcPlan? pl)
+  | [.str "ck", fi, pt, pc] => return .check (← getNat fi) (← funcPatch? pt) (← planCode? pc)
   | _ => throw s!"bad Lir.Opt.Step {(j.compress.take 80).toString}"
 
 def traceJson (t : Lir.Opt.Trace) : Json := arr (t.map stepJson)
 
 def trace? (j : Json) : Dec Lir.Opt.Trace := listOf step? j
+
+/-- `Src.Hints.checkJsonText`'s token checks without its size limit. An optimisation certificate
+grows with the program it optimises, and its checker bounds what each step rebuilds against the
+function the step applies to (`Lir.Opt.checkStep`), so parsing need only be linear in the text. -/
+def checkCertTokens (text : String) : Except String Unit :=
+  let s := Src.Hints.scanJson text
+  if s.maxDepth > Src.Hints.maxJsonDepth then
+    .error s!"JSON nesting depth {s.maxDepth} exceeds maximum {Src.Hints.maxJsonDepth}"
+  else if s.maxDigits > Src.Hints.maxJsonDigits then
+    .error s!"JSON number token of {s.maxDigits} digits exceeds maximum {Src.Hints.maxJsonDigits}"
+  else if s.expOrFrac then .error "scientific or fractional number"
+  else .ok ()
 
 /-- Refuse a retired format by name, and any other format but `expected`. -/
 def checkFormat (what expected f : String) : Dec Unit := do
@@ -581,7 +649,7 @@ def OptReplayCert.toText (c : OptReplayCert) : String :=
   (OptJson.optCertJson c).compress
 
 def OptReplayCert.ofText (text : String) : Except String OptReplayCert := do
-  CertJson.checkJsonText text
+  OptJson.checkCertTokens text
   let j ← Lean.Json.parse text
   OptJson.optCert? j
 
@@ -606,7 +674,7 @@ def RcOptReplayCert.toText (c : RcOptReplayCert) : String :=
   (OptJson.rcOptCertJson c).compress
 
 def RcOptReplayCert.ofText (text : String) : Except String RcOptReplayCert := do
-  CertJson.checkJsonText text
+  OptJson.checkCertTokens text
   let j ← Lean.Json.parse text
   OptJson.rcOptCert? j
 
@@ -739,7 +807,7 @@ def checkOptWithReading (rd : Src.KernelFront.Reading) (art : OptArtifact)
   DefAsserts.check postCtx asserts witness?
 
 /-- **Verifier-side zero-RC written-contract guarantee for `OptReplay.checkOptWithReading`**:
-any `ixcc/opt-cert/2` accepted by `checkOptWithReading` carries no enforced written
+any `ixcc/opt-cert/3` accepted by `checkOptWithReading` carries no enforced written
 `@borrowed`/`@unique` contract in its contract-enriched FIR. -/
 theorem checkOptWithReading_writtenHonoured_zeroRc {rd : Src.KernelFront.Reading}
     {art : OptArtifact} {cert : OptReplayCert} {witness? : Option DefAsserts.StackWitness}
@@ -1091,7 +1159,7 @@ def compileOptRc (cfg : Config) (inp : Recheck.Input) :
     [.inlineCall 0 1 2, .inlineTail 0 3, .versionOddFunc 0 [1, 2], .versionOddLoop 0 1 [0] [3],
      .ifConv 0 4, .unroll 0 1 3, .stripMine 0 1 2 3 4 5, .mergeJump 0 1 2, .splitEdges 0,
      .sinkLoad 0 1 2 3 .w32 .zero { base := some (.v 0), disp := 8 } 4 #[true, false] (some (5, 6))
-       #[false], .check 0 pt fp]
+       #[false], .check 0 pt (Lir.Opt.PlanCode.literal fp)]
   let cert : OptReplayCert := { base := {}, trace }
   match OptReplayCert.ofText cert.toText with
   | .ok c => c.trace == trace

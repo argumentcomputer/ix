@@ -30,14 +30,18 @@ namespace IxCC.Lir.Opt
 open IxCC.Lir (FunId Func Program Word eval)
 open IxCC.Sem (Sim)
 
-theorem checkStep_withMain (p : Program) (g fi : FunId) (pt : FuncPatch) (pl : FuncPlan) :
+theorem checkStep_withMain (p : Program) (g fi : FunId) (pt : FuncPatch) (pl : PlanCode) :
     checkStep { p with main := g } fi pt pl = (checkStep p fi pt pl).map fun q => { q with main := g } := by
   unfold checkStep
   cases p.funcs[fi]? with
   | none => rfl
   | some F =>
       dsimp only
-      split <;> rfl
+      split
+      · split
+        · rfl
+        · split <;> rfl
+      · rfl
 
 theorem applyStep_withMain (p : Program) (g : FunId) (s : Step) :
     applyStep { p with main := g } s = (applyStep p s).map fun q => { q with main := g } := by
@@ -60,9 +64,10 @@ theorem applyStep_withMain (p : Program) (g : FunId) (s : Step) :
   | sinkLoad fi b pos x w ext addr t1 in1 t2 in2 => exact sinkLoadSite_withMain g
   | check fi pt pl => exact checkStep_withMain p g fi pt pl
 
-theorem checkStep_spec {p q : Program} {fi : FunId} {pt : FuncPatch} {pl : FuncPlan}
-    (h : checkStep p fi pt pl = some q) :
-    ∃ F, p.funcs[fi]? = some F ∧ checkFuncWithPlan F (pt.apply F) pl = true ∧
+theorem checkStep_spec {p q : Program} {fi : FunId} {pt : FuncPatch} {pc : PlanCode}
+    (h : checkStep p fi pt pc = some q) :
+    ∃ F pl, p.funcs[fi]? = some F ∧ pc.expand (planListBound F (pt.apply F)) = some pl ∧
+      checkFuncWithPlan F (pt.apply F) pl = true ∧
       q = { p with funcs := p.funcs.set! fi (pt.apply F) } := by
   unfold checkStep at h
   cases hF : p.funcs[fi]? with
@@ -70,11 +75,15 @@ theorem checkStep_spec {p q : Program} {fi : FunId} {pt : FuncPatch} {pl : FuncP
   | some F =>
       simp only [hF] at h
       split at h
-      · rename_i hc
-        cases h
-        exact ⟨F, rfl, hc, rfl⟩
+      · split at h
+        · cases h
+        · rename_i pl hpl
+          split at h
+          · rename_i hc
+            cases h
+            exact ⟨F, pl, rfl, hpl, hc, rfl⟩
+          · cases h
       · cases h
-
 /-- One step simulates under its clock map. -/
 theorem applyStep_sim {p q : Program} {s : Step} (h : applyStep p s = some q)
     (args : List Word) (mem : X86.Memory) (ctx : Word) :
@@ -106,7 +115,7 @@ theorem applyStep_sim {p q : Program} {s : Step} (h : applyStep p s = some q)
       exact splitCriticalEdgesAt_sim p fi args mem ctx
   | sinkLoad fi b pos x w ext addr t1 in1 t2 in2 => exact sinkLoadSite_sim h args mem ctx
   | check fi pt pl =>
-      obtain ⟨F, hF, hc, rfl⟩ := checkStep_spec h
+      obtain ⟨F, _, hF, _, hc, rfl⟩ := checkStep_spec h
       exact checkProgramWithPlan_sim (checkProgramWithPlan_setFunc hF hc) args mem ctx
 
 /-- One step preserves `main`, the function count and every function's interface. -/
@@ -131,7 +140,7 @@ theorem applyStep_sameIface {p q : Program} {s : Step} (h : applyStep p s = some
       exact (splitCriticalEdgesAt_sameIfaceAt p fi).1
   | sinkLoad fi b pos x w ext addr t1 in1 t2 in2 => exact (sinkLoadSite_sameIfaceAt h).1
   | check fi pt pl =>
-      obtain ⟨F, hF, hc, rfl⟩ := checkStep_spec h
+      obtain ⟨F, _, hF, _, hc, rfl⟩ := checkStep_spec h
       unfold checkFuncWithPlan at hc
       simp only [Bool.and_eq_true, beq_iff_eq] at hc
       exact sameIface_of_set hF hc.1.1.1.1.2 hc.1.1.1.1.1.1 hc.1.1.1.1.1.2

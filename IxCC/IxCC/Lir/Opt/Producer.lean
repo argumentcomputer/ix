@@ -23,10 +23,97 @@ open IxCC.Lir (FunId Label Func Program)
 /-- Steps recorded by a stage. -/
 abbrev Steps := Array Step
 
-/-- Replace function `fi` (currently `F`) by the validated `G` under `pl`, as its patch. -/
-def setChecked (p : Program) (fi : FunId) (F G : Func) (pl : FuncPlan) : Program × Step :=
+/-! ## Coding plans against earlier invariants -/
+
+/-- Runs stating `child` against `parent`: maximal copies of contiguous parent ranges, items
+where no parent item matches. `cur` is the copy being extended. -/
+def encodeRuns {α : Type} [BEq α] (parent : Array α) : Option (Nat × Nat) → List α → List (Run α)
+  | none, [] => []
+  | some (s, n), [] => [.copy s n]
+  | some (s, n), x :: xs =>
+      if parent[s + n]? == some x then encodeRuns parent (some (s, n + 1)) xs
+      else .copy s n :: match parent.findIdx? (· == x) with
+        | some i => encodeRuns parent (some (i, 1)) xs
+        | none => .lit x :: encodeRuns parent none xs
+  | none, x :: xs =>
+      match parent.findIdx? (· == x) with
+      | some i => encodeRuns parent (some (i, 1)) xs
+      | none => .lit x :: encodeRuns parent none xs
+
+/-- `inv` stated against invariant `parent` of `done`. -/
+def encodeInv (done : Array BlockInv) (parent : Option Nat) (inv : BlockInv) : InvCode :=
+  let base : BlockInv := match parent with
+    | some i => done[i]?.getD {}
+    | none => {}
+  { parent
+    srcDef := encodeRuns base.srcDef.toArray none inv.srcDef
+    tgtOf := encodeRuns base.tgtOf.toArray none inv.tgtOf
+    srcEq := encodeRuns base.srcEq.toArray none inv.srcEq
+    facts := encodeRuns base.facts.toArray none inv.facts
+    memEq := encodeRuns base.memEq.toArray none inv.memEq }
+
+/-- Number of runs of a coded invariant. -/
+def InvCode.cost (c : InvCode) : Nat :=
+  c.srcDef.length + c.tgtOf.length + c.srcEq.length + c.facts.length + c.memEq.length
+
+/-- `inv` stated against whichever candidate parent (or none) needs the fewest runs. -/
+def bestInv (done : Array BlockInv) (cands : List Nat) (inv : BlockInv) : InvCode :=
+  cands.foldl (init := encodeInv done none inv) fun best i =>
+    if i < done.size then
+      let c := encodeInv done (some i) inv
+      if c.cost < best.cost then c else best
+    else best
+
+/-- Code a block plan, its invariants numbered from `done.size`; each may be stated against the
+invariant just before it or against `cands`. -/
+def encodeBlock (done : Array BlockInv) (cands : List Nat) (bp : BlockPlan) :
+    Array BlockInv × BlockCode :=
+  let (done', codes) := (bp.entryInv :: bp.afterCalls).foldl (init := (done, (#[] : Array InvCode)))
+    fun (d, cs) inv =>
+      let cands' := if d.size = 0 then cands else (d.size - 1) :: cands
+      (d.push inv, cs.push (bestInv d cands' inv))
+  (done', { target := bp.target, invs := codes.toList })
+
+/-- Code `pl` (a plan for source function `F`), stating each block's invariants against those of
+its immediate dominator in `F`, and an extra block's against its source block's. -/
+def encodePlan (F : Func) (pl : FuncPlan) : PlanCode :=
+  let idom := F.idoms
+  let spanOf (span : Array (Option (Nat × Nat))) (l : Label) : List Nat :=
+    match span[l]? with
+    | some (some (a, b)) => if a = b then [a] else [a, b]
+    | _ => []
+  let domCands (span : Array (Option (Nat × Nat))) (l : Label) : List Nat :=
+    match idom[l]? with
+    | some (some d) => spanOf span d
+    | _ => []
+  let (done, span, blocks) := (List.range pl.blocks.size).foldl
+    (init := ((#[] : Array BlockInv), Array.replicate pl.blocks.size (none : Option (Nat × Nat)),
+      (#[] : Array (Option BlockCode))))
+    fun (done, span, out) l =>
+      match pl.blocks[l]? with
+      | some (some bp) =>
+          let (done', bc) := encodeBlock done (domCands span l) bp
+          (done', span.set! l (some (done.size, done'.size - 1)), out.push (some bc))
+      | _ => (done, span, out.push none)
+  let (_, extra) := pl.extra.foldl (init := (done, (#[] : Array (Label × BlockCode))))
+    fun (done, out) (l, bp) =>
+      let (done', bc) := encodeBlock done (spanOf span l ++ domCands span l) bp
+      (done', out.push (l, bc))
+  { blocks, extra := extra.toList }
+
+/-- Replace function `fi` (currently `F`) by the validated `G` under `pl`, as its patch, with
+the plan coded so that it expands to `pl` within `planListBound`; `none` if it cannot be. -/
+def setChecked (p : Program) (fi : FunId) (F G : Func) (pl : FuncPlan) : Option (Program × Step) :=
   let pt := FuncPatch.diff F G
-  ({ p with funcs := p.funcs.set! fi (pt.apply F) }, .check fi pt pl)
+  let G' := pt.apply F
+  let bound := planListBound F G'
+  let pc? : Option PlanCode :=
+    let enc := encodePlan F pl
+    if enc.expand bound == some pl then some enc
+    else
+      let lit := PlanCode.literal pl
+      if lit.expand bound == some pl then some lit else none
+  pc?.map fun pc => ({ p with funcs := p.funcs.set! fi G' }, .check fi pt pc)
 
 /-- `runLocalAt` with its step. -/
 def localAtT (p : Program) (fi : FunId) : Program × Steps :=
@@ -37,16 +124,18 @@ def localAtT (p : Program) (fi : FunId) : Program × Steps :=
       else match optimizeFuncWithPlan F with
       | (_, none) => (p, #[])
       | (G, some pl) =>
-          let (cand, s) := setChecked p fi F G pl
-          if checkFuncWf cand fi then (cand, #[s]) else (p, #[])
+          match setChecked p fi F G pl with
+          | some (cand, s) => if checkFuncWf cand fi then (cand, #[s]) else (p, #[])
+          | none => (p, #[])
 
 /-- A validated replacement of `fi` by `G` whose plan is inferred, kept if it checks and leaves
 `fi` well formed. -/
 def inferredAtT (p : Program) (fi : FunId) (F G : Func) : Program × Steps :=
   let pl := inferFuncPlan F G
   if checkFuncWithPlan F G pl then
-    let (cand, s) := setChecked p fi F G pl
-    if checkFuncWf cand fi then (cand, #[s]) else (p, #[])
+    match setChecked p fi F G pl with
+    | some (cand, s) => if checkFuncWf cand fi then (cand, #[s]) else (p, #[])
+    | none => (p, #[])
   else (p, #[])
 
 /-- `runCompactAt` with its step. -/
@@ -282,8 +371,9 @@ def checkedPairsT (p : Program) (pair : Nat → Func × Option FuncPlan) : Progr
   (List.range p.funcs.size).foldl (init := (p, #[])) fun (q, acc) fi =>
     match p.funcs[fi]?, pair fi with
     | some F, (G, some pl) =>
-        let (q', s) := setChecked q fi F G pl
-        (q', acc.push s)
+        match setChecked q fi F G pl with
+        | some (q', s) => (q', acc.push s)
+        | none => (q, acc)
     | _, _ => (q, acc)
 
 /-- `runLocal` with its steps. -/
