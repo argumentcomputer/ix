@@ -819,7 +819,7 @@ theorem ingress_parts {bytes : ByteArray} {equations : Lean.Json}
           | ok acc =>
             rw [hacc] at h
             simp only at h
-            cases hmode : Src.KernelFront.defaultModeCheck acc with
+            cases hmode : Src.KernelFront.defaultModeCheck { acc with eqns := modeCheckEqns rawHints } with
             | error e => rw [hmode] at h; cases h
             | ok _ =>
               rw [hmode] at h

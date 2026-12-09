@@ -295,6 +295,10 @@ structure Accepted where
   /-- **The entry's accept.** -/
   accepted : Ix.Kernel.Admission.checkBytesTieredUsing (preludeSource pre) hash binding limits
     records blobs hints.lookup = .ok (env, tier)
+  /-- Untrusted `(definition, equation theorem)` pairs from the sidecar's `eqn` proposals, from
+  which `resourceModeCheck` binds its run table (`runTableOf`); empty, recursion is read through
+  the kernel's recursors. -/
+  eqns : List (KAddr × KAddr) := []
   /-- The records, decoded by the kernel's canonical decoder, in check order. -/
   constants : List (KAddr × KConstant)
   decoded : Ix.Kernel.Admission.decodeWithin limits records = .ok constants
@@ -515,6 +519,19 @@ def modeCheckSeeds (s : IxCK.Resource.Subject) : Except String (List KAddr) := d
   else
     return s.seeds
 
+/-- **The run table of IxCC's `N5` mode check**, as `ix compile`'s (`Ix.ModeCheck.runTableOf`):
+the equation theorem of each proposed definition whose record carries a non-default mode or an
+assertion. The pairs are untrusted: a theorem is a kernel-accepted record, and the reading takes
+from it only equations `∀ xs, f xs = rhs` (`IxCK.Resource.Reading.runTable`), so a wrong
+proposal can make the check refuse, never accept. -/
+def runTableOf (s : IxCK.Resource.Subject) (eqns : List (KAddr × KAddr)) : List KAddr :=
+  (eqns.filterMap fun (f, t) => do
+    let r ← Ix.Kernel.Reader.resolve s.store f
+    let c ← s.store r.block
+    match IxCK.Resource.recordDefault c with
+    | .ok false => some t
+    | _ => none).eraseDups
+
 /-- N5 resource-mode checking gate backed by `IxCK.Resource.check`. -/
 def resourceModeCheck (acc : Accepted) : Except Refusal Unit := do
   for (a, c) in acc.constants do
@@ -540,7 +557,8 @@ def resourceModeCheck (acc : Accepted) : Except Refusal Unit := do
   | .ok false =>
     let seeds ← (modeCheckSeeds subject).mapError fun e =>
       { stage := .modeCheck, outcome := some .rejected, message := s!"malformed modes: {e}" }
-    match IxCK.Resource.check modeCheckLimits acc.env { subject with seeds } with
+    let runTable := runTableOf subject acc.eqns
+    match IxCK.Resource.check modeCheckLimits acc.env { subject with seeds, runTable } with
     | .accept _ _ => pure ()
     | .refuse at_ w =>
       throw { stage := .modeCheck, outcome := some .rejected,

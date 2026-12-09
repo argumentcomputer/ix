@@ -11,8 +11,9 @@ annotation, with the `ixcc` verdict that should hold on its frozen closure.
   certification line, or refusal code and message with `expect`. An entry with `known_failure`
   is expected to differ: it is reported, and the suite fails if it starts to pass, so the entry is
   flipped rather than left stale.
-* `tests-annot freeze --ix PATH` re-runs the producer, ix's
-  `compile --no-build --consts ROOTS --equations --word-equations`, on every source. ix elaborates
+* `tests-annot freeze --ix PATH [--only ID,…]` re-runs the producer, ix's
+  `compile --no-build --consts ROOTS --equations --word-equations`, on every source (with
+  `--only`, on the listed ids). ix elaborates
   a source against the libraries of the Lake workspace the file sits in, so each source is copied
   into a scratch directory and compiled from the repository root, whose libraries provide
   `Ix.Compile.SourceContract.Elab`.
@@ -129,7 +130,7 @@ def runCheck (ixcc : String) (allowUnfrozen : Bool) : IO UInt32 := do
 this package's; unset, ix uses the workspace it runs in, the repository root's. -/
 def leanPathUnset : Array (String × Option String) := #[("LEAN_PATH", none)]
 
-def runFreeze (ix : String) : IO UInt32 := do
+def runFreeze (ix : String) (only : List String := []) : IO UInt32 := do
   let entries ← readEntries
   let ix ← IO.FS.realPath ix
   let fixtures ← IO.FS.realPath fixtureDir
@@ -137,6 +138,7 @@ def runFreeze (ix : String) : IO UInt32 := do
   let tmp ← IO.FS.createTempDir
   let mut bad := 0
   for e in entries do
+    unless only.isEmpty || only.contains e.id do continue
     let src := tmp / s!"{e.fixture}.lean"
     IO.FS.writeFile src (← IO.FS.readFile (fixtureDir / "src" / e.source))
     let out ← IO.Process.output
@@ -158,6 +160,7 @@ def runFreeze (ix : String) : IO UInt32 := do
 
 def main : List String → IO UInt32
   | ["freeze", "--ix", ix] => runFreeze ix
+  | ["freeze", "--ix", ix, "--only", ids] => runFreeze ix (ids.splitOn ",")
   | args => do
     let rec go (ixcc : String) (allow : Bool) : List String → IO UInt32
       | [] => runCheck ixcc allow

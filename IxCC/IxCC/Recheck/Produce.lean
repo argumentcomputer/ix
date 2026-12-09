@@ -88,6 +88,11 @@ def kernelLimitCode : Ix.Kernel.Admission.Resource → String
   | .depth => "kernel.limit.maxDepth"
   | .levelBudget => "kernel.limit.levelBudget"
 
+/-- The sidecar's `eqn` pairs at the kernel's addresses, from which the mode check binds its run
+table (`Src.KernelFront.runTableOf`). -/
+def modeCheckEqns (h : Src.Hints) : List (Src.KernelFront.KAddr × Src.KernelFront.KAddr) :=
+  h.eqns.map fun (f, t) => (Src.KernelFront.kaddr f, Src.KernelFront.kaddr t)
+
 /-- **Ingress**: decode the envelope, choose the roots, the certified kernel's
 acceptance of the whole environment (refused with the kernel's reason and
 classification, code `kernel`, or `kernelLimitCode` for a decline by a limit; only role-bound environments
@@ -111,7 +116,7 @@ def ingress (bytes : ByteArray) (equations : Lean.Json) (roots : List String := 
   let hints := { sidecar with roots := chosen }
   let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
     { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
-  (modeCheck acc).mapError fun r =>
+  (modeCheck { acc with eqns := modeCheckEqns sidecar }).mapError fun r =>
     { stage := .ingress, code := "mode-check", message := r.report }
   let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of sidecar
       (Src.KernelFront.pinsOfTable acc.table))).mapError fun m =>
