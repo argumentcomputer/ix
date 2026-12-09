@@ -327,7 +327,7 @@ def ownJsonFitsLimits (ownJson : Lean.Json) : Bool :=
 
 /-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate from an already-produced
 `ProducedFir` and a proposed `Own.Plain.Program`, passing through `Certificate.admit`
-(`checkOwnedAuto`, `capturedWork ≤ Anf.maxCapturedWork`, `paramTotal ≤ Anf.maxParamTotal`),
+(`checkOwnedAuto`, `capturedWork ≤ capturedBudget`, `paramTotal ≤ Anf.maxParamTotal`),
 written-contract verification (`writtenHonouredE`, DO-25), RC lowering, backend
 allocation/layout, and `Cert.readBack`. -/
 def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Program)
@@ -537,7 +537,7 @@ end ArrLive
 private def finishPlainRcArrayWith (cfg : Config) (front : ProducedFir)
     (own : Own.Plain.Program) (ownJson : Lean.Json)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Produced := do
-  (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork own.bodies).mapError fun message =>
+  (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) own.bodies).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   checkOwnJsonLimits ownJson
   let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
@@ -584,7 +584,7 @@ def withPlainRcProposal {α : Type} (front : ProducedFir)
     throw { stage := .cert, code := failCode,
             message := "own.cert.check: ownership proposal or source domain refused" }
   let tryProp (own : Own.Plain.Program) (ownJson : Lean.Json) : Except Err α := do
-    (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork own.bodies).mapError fun message =>
+    (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) own.bodies).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
     checkOwnJsonLimits ownJson
     finish own ownJson

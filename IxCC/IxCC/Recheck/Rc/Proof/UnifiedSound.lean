@@ -264,7 +264,7 @@ theorem runFrontUnified_exports_lt {cfg : Config} {P : Src.Program} {c : Cert} {
 
 theorem runFrontUnified_budget {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P c ll = .ok f) :
-    Own.Plain.Certificate.capturedWork f.own.bodies ≤ Anf.maxCapturedWork :=
+    Own.Plain.Certificate.capturedWork f.own.bodies ≤ Own.Plain.Certificate.capturedBudget f.fir :=
   Own.Plain.Certificate.admit_budget (runFrontUnified_spec accepted).2.2.2.2.1
 
 theorem runFrontUnified_paramTotal {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}

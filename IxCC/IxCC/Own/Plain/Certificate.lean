@@ -482,7 +482,7 @@ The ownership checker takes, at each jump, one token of every variable the targe
 and at each declaration walks the captured list; a join may capture its whole lexical scope and be
 jumped to from every branch, so its work is not linear in the certificate. Admission first sums
 that work over the decoded map (a linear walk; `capturedCode` resolves a jump's target as the
-checker's `Δ` does) and refuses a certificate past `budget` (by default `Anf.maxCapturedWork`)
+checker's `Δ` does) and refuses a certificate past `budget` (by default `capturedBudget F`)
 before the checker runs. A refusal is policy, not soundness: acceptance is monotone in the budget
 (`admit_mono`). `RcReplay.runFrontUnified` runs the checker twice more on the admitted map
 (`checkScopedProgramAuto`, `Public.lowerUnifiedAuto`); their bound rests on `admit` having run first on the same
@@ -521,12 +521,23 @@ def capturedWork (bodies : Src.NatMap Code) : Nat :=
 def checkBudget (budget : Nat) (bodies : Src.NatMap Code) : Except String Unit :=
   let work := capturedWork bodies
   if work ≤ budget then .ok ()
-  else .error s!"own.cert.budget: the ownership certificate makes the checker take {work} captured tokens (jumps and join declarations), past the limit {budget} (Anf.maxCapturedWork)"
+  else .error s!"own.cert.budget: the ownership certificate makes the checker take {work} captured tokens (jumps and join declarations), past the limit {budget} (capturedBudget)"
 
 theorem checkBudget_ok {budget : Nat} {bodies : Src.NatMap Code} :
     checkBudget budget bodies = .ok () ↔ capturedWork bodies ≤ budget := by
   simp only [checkBudget]
   split <;> simp_all
+
+/-- The source program's nodes: the sum of its function bodies' sizes. -/
+def sourceNodes (F : Fir.Program) : Nat :=
+  F.funs.toList.foldl (fun acc (_, fd) => acc + fd.body.size) 0
+
+/-- **The captured-work budget of a certificate for `F`**: `Anf.maxCapturedWork` plus
+`Anf.capturedWorkPerNode` for each source node. The bound is linear in the program checked, not a
+constant, so the checker's time on an admitted certificate grows with the program (at most the
+captured tokens per node above, times the nodes). -/
+def capturedBudget (F : Fir.Program) : Nat :=
+  Anf.maxCapturedWork + Anf.capturedWorkPerNode * sourceNodes F
 
 /-! ## The parameter total
 
@@ -588,7 +599,7 @@ def checkRefusal (domain : Bool) (F : Fir.Program) (bodies : Src.NatMap Code)
 the program alone), the decoded map within the captured-work budget (linear), and the map accepted
 by the ownership checker, which judges any placement of `inc`/`dec`, `@[borrowed]`, `reset`/`reuse`,
 and `@[unique]` signatures (`Own.Plain.checkOwned`). -/
-def admit (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxCapturedWork)
+def admit (F : Fir.Program) (j : Json) (budget : Nat := capturedBudget F)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   checkParamTotal params F
   let (bodies, borrows, uniqs) ← decodeFull F j
@@ -596,7 +607,7 @@ def admit (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxCapturedWork)
   if checkOwnedAuto F bodies borrows uniqs then return { source := F, bodies, borrows, uniqs }
   else throw (checkRefusal (programDomain F) F bodies borrows uniqs)
 
-def ofText (F : Fir.Program) (text : String) (budget : Nat := Anf.maxCapturedWork)
+def ofText (F : Fir.Program) (text : String) (budget : Nat := capturedBudget F)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   Src.Hints.checkJsonText text
   admit F (← Json.parse text) budget params
@@ -604,7 +615,7 @@ def ofText (F : Fir.Program) (text : String) (budget : Nat := Anf.maxCapturedWor
 /-- Contract-aware certificate admission: the same, with the checker's contract-aware domain
 (`checkContractOwnedAuto`), admitting all frontend binder and let contract annotations (`0`, `1`,
 `&`, `*`, `!`, `~`, `let borrow`) and array-free deep uniqueness. -/
-def admitContract (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxCapturedWork)
+def admitContract (F : Fir.Program) (j : Json) (budget : Nat := capturedBudget F)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   checkParamTotal params F
   let (bodies, borrows, uniqs) ← decodeFull F j
@@ -612,7 +623,7 @@ def admitContract (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxCapturedW
   if checkContractOwnedAuto F bodies borrows uniqs then return { source := F, bodies, borrows, uniqs }
   else throw (checkRefusal (contractProgramDomain F) F bodies borrows uniqs)
 
-def ofTextContract (F : Fir.Program) (text : String) (budget : Nat := Anf.maxCapturedWork)
+def ofTextContract (F : Fir.Program) (text : String) (budget : Nat := capturedBudget F)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   Src.Hints.checkJsonText text
   admitContract F (← Json.parse text) budget params
@@ -632,7 +643,7 @@ def checkContractHonouredRefusal (F : Fir.Program) (bodies : Src.NatMap Code)
 /-- Contract-aware certificate admission enforcing written `@borrowed`/`@unique` lower bounds
 (`checkContractOwnedHonoured`, O1 / DO-25): refuses with a named contract diagnostic whenever a
 written annotation is not satisfied by the verified `(borrows, uniqs)` signatures. -/
-def admitContractHonoured (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxCapturedWork)
+def admitContractHonoured (F : Fir.Program) (j : Json) (budget : Nat := capturedBudget F)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   checkParamTotal params F
   let (bodies, borrows, uniqs) ← decodeFull F j
@@ -642,7 +653,7 @@ def admitContractHonoured (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxC
   else
     throw (checkContractHonouredRefusal F bodies borrows uniqs)
 
-def ofTextContractHonoured (F : Fir.Program) (text : String) (budget : Nat := Anf.maxCapturedWork)
+def ofTextContractHonoured (F : Fir.Program) (text : String) (budget : Nat := capturedBudget F)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   Src.Hints.checkJsonText text
   admitContractHonoured F (← Json.parse text) budget params

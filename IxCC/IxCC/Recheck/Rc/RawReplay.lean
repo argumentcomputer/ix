@@ -234,7 +234,7 @@ def decodeRawUniqs (items : List (Fir.FunId × List Bool × Bool)) :
 /-- Pure algebraic ownership admission: enforces parameter total, decodes algebraic
 bodies/borrows/uniqs, enforces captured-work budget, and runs `Own.Plain.checkOwned`. -/
 def admitRaw (F : Fir.Program) (c : RcRawCert)
-    (budget : Nat := Anf.maxCapturedWork) (params : Nat := Anf.maxParamTotal) :
+    (budget : Nat := Own.Plain.Certificate.capturedBudget F) (params : Nat := Anf.maxParamTotal) :
     Except RawReplayError Own.Plain.Program := do
   unless Own.Plain.Certificate.paramTotal F ≤ params do throw .paramLimit
   let bodies ← decodeRawBodyMap F.ctors Own.Plain.Certificate.maxDepth c.bodies F.funs
@@ -1101,7 +1101,7 @@ theorem runRaw_sound_at {cfg : Config} {P : Src.Program} {c : RcRawCert} {a : Ar
 /-- Captured-work budget bound for pure algebraic plain-RC replay. -/
 theorem runRaw_budget {cfg : Config} {P : Src.Program} {c : RcRawCert} {f : Front}
     (accepted : runFrontRaw cfg P c = .ok f) :
-    Own.Plain.Certificate.capturedWork f.own.bodies ≤ Anf.maxCapturedWork :=
+    Own.Plain.Certificate.capturedWork f.own.bodies ≤ Own.Plain.Certificate.capturedBudget f.fir :=
   runFrontUnified_budget (runFrontRaw_to_runFront accepted)
 
 /-- Parameter total bound for pure algebraic plain-RC replay. -/

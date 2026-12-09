@@ -15,7 +15,10 @@ past it. A liveness placement captures only the parameters: 1,033,856 and 1,039,
 it. Confirmed on 2026-11-13, after the shrink walk's `succBle` rule turned each `Nat.blt s m` into
 `natBlt` and changed both roots' objects and certificates: `tests-rc-certificate fresh` (in the
 `rc-native` check) reports `fanUnder`'s canonical captured work as 1,044,352 (admitted at that
-budget, refused at 1,044,351) and `fanOver`'s as 1,049,600 (refused).
+budget, refused at 1,044,351) and `fanOver`'s as 1,049,600 (refused at that budget). Admission now allows
+`Anf.maxCapturedWork` plus 256 captured tokens per source node (`Own.Plain.Certificate.capturedBudget`),
+so both roots are within the budget of their own program; the 2²⁰ boundary stays as the base that
+`tests-rc-certificate` refuses `fanOver`'s canonical certificate at.
 
 The parts keep the certificate's text within the verifier's limits. The canonical placement gives
 `n` one `inc` per extra copy passed, and each nests the ownership code one level, so a part of two

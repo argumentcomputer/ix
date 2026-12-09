@@ -237,12 +237,20 @@ def maxBackWork : Nat := 1 <<< 28
 captured list and over join declarations of their own). A join may capture its whole lexical
 scope and be jumped to from every branch, so within the node budgets above the checker's work is
 quadratic (603 s measured for 4,096 globals of 255 nodes, each a join capturing 2,049 parameters
-jumped to 127 times); `Own.Plain.Certificate.admit` refuses past this before the checker runs,
-which bounds one run to about a second. The largest registered program needs 1,925 (canonical
+jumped to 127 times); `Own.Plain.Certificate.admit` refuses past this plus
+`capturedWorkPerNode` per source node (`Own.Plain.Certificate.capturedBudget`) before the checker
+runs, so a run takes about a second plus time linear in the program. The largest registered program needs 1,925 (canonical
 placement, `Machines.fibMain`; 145 with a liveness placement): 545× headroom. Acceptance is
 monotone in the limit (`Own.Plain.Certificate.admit_mono`); see `docs/data-and-roots-design.md`,
 "The ownership checker". -/
 def maxCapturedWork : Nat := 1 <<< 20
+
+/-- Captured tokens each source node adds to the captured-work budget
+(`Own.Plain.Certificate.capturedBudget`). A jump or join declaration is one node and takes at most
+the variables in its scope; the consumer's expression depth (256) bounds what one function binds
+through nested `let`s and parameters for the programs it reads, so a certificate whose joins
+capture at most that many per node stays within the budget whatever the program's size. -/
+def capturedWorkPerNode : Nat := 256
 
 /-- Parameters a program may have in all, over its functions and the join points their bodies
 declare (`Own.Plain.Certificate.paramTotal`). Parameters cost no node in the budgets above (a join

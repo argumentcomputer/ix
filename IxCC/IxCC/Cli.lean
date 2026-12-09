@@ -117,7 +117,7 @@ certificate is produced and replayed; otherwise the immortal policy (never weake
 contracts or `assert.*`). It prints `rc policy: …` naming the policy it compiled under, and for
 the immortal fallback the reason plain RC was refused (stage, code and message: for example
 `cert: own.plain: own.cert.budget: …` with the measured captured work and the limit when the
-ownership certificate is past `Anf.maxCapturedWork`). `--rc on` enforces strict plain RC (declining
+ownership certificate is past `Own.Plain.Certificate.capturedBudget`). `--rc on` enforces strict plain RC (declining
 programs outside its domain). `--rc off` (legacy/baseline opt-out) compiles a zero-RC-format
 certificate on the immortal backend.
 

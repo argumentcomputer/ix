@@ -76,7 +76,7 @@ theorem admitContract_natCells {F : Fir.Program} {j : Json} {budget params : Nat
 end IxCC.Own.Plain.Certificate
 
 namespace IxCC.Recheck.RcReplay
-open IxCC.Own.Plain.Certificate (isNatCells admit_natCells)
+open IxCC.Own.Plain.Certificate (isNatCells admit_natCells capturedBudget)
 
 /-- The unified plain-RC front half refuses a certificate in the big-`Nat` mode. -/
 theorem runFrontUnified_natCells {cfg : Config} {P : Src.Program} {c : Cert}
@@ -86,7 +86,7 @@ theorem runFrontUnified_natCells {cfg : Config} {P : Src.Program} {c : Cert}
   | error e => exact ⟨e, rfl⟩
   | ok f =>
     obtain ⟨_, _, _, _, ha, _⟩ := runFrontUnified_spec hr
-    obtain ⟨e, he⟩ := admit_natCells (F := f.fir) (budget := Anf.maxCapturedWork)
+    obtain ⟨e, he⟩ := admit_natCells (F := f.fir) (budget := capturedBudget f.fir)
       (params := Anf.maxParamTotal) h
     rw [ha] at he
     cases he
@@ -107,7 +107,7 @@ theorem runUnified_natCells {cfg : Config} {P : Src.Program} {c : Cert}
 theorem runArrFirFront_natCells {cfg : Config} {fir : Fir.Program} {own : Lean.Json}
     {ll : Rt.Rc.Array.ListLayout} (h : isNatCells own = true) :
     ∃ e, runArrFirFront cfg fir own ll = .error e := by
-  obtain ⟨e, he⟩ := admit_natCells (F := fir) (budget := Anf.maxCapturedWork)
+  obtain ⟨e, he⟩ := admit_natCells (F := fir) (budget := capturedBudget fir)
     (params := Anf.maxParamTotal) h
   unfold runArrFirFront
   simp only [he, Except.mapError, bind, Except.bind]

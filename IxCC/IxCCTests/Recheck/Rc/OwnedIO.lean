@@ -7,7 +7,7 @@ import IxCCTests.Own.Owned.Mutate
 
 Since heap stage 2's second milestone, certificate admission (`Own.Plain.Certificate.admit`) runs the
 ownership checker (`Own.Plain.checkOwned`), which judges any placement of `inc`/`dec`, behind the
-captured-work budget (`Anf.maxCapturedWork`). Against the complete verifier (`RcReplay.runUnified`) and
+captured-work budget (`Own.Plain.Certificate.capturedBudget`). Against the complete verifier (`RcReplay.runUnified`) and
 native runs of the objects it validates:
 
 * **a correct placement other than the canonical one** (the liveness producer's, `Live`, untrusted)
@@ -19,10 +19,11 @@ native runs of the objects it validates:
 * **the two cases the canonical producer never emits**, each in an admitted certificate whose
   object runs correctly: an `inc`/`dec` pair on an immediate, and the `inc` of a projected
   (borrowed) variable moved past the next binding;
-* **the budget** (`fixtures/rc/budget`): past the limit, the plain-RC producer refuses with
-  `own.cert.budget` (the measured work and the limit in the message), a certificate made by hand
-  is refused by the verifier with it, and the automatic policy compiles under the immortal policy
-  carrying that reason; within the limit, plain RC compiles, verifies and runs; acceptance at two
+* **the budget** (`fixtures/rc/budget`): `fanOver`'s canonical certificate is past the base
+  (`Anf.maxCapturedWork`), refused there with `own.cert.budget` (the measured work and the limit in
+  the message), and within the program's budget (`Own.Plain.Certificate.capturedBudget`, linear in
+  its nodes), where it compiles, verifies and runs; `fanUnder`, within the base, compiles, verifies
+  and runs under plain RC; acceptance at two
   budgets around the measured work (`admit_mono`, `checkBudget_ok`). -/
 
 set_option autoImplicit false
@@ -301,33 +302,31 @@ def budget (logs : FilePath) : IO Unit := do
   let guard ← IO.Process.output {
     cmd := "sha256sum", args := #["--status", "--check", (budgetDir / "manifest.sha256").toString] }
   unless guard.exitCode == 0 do fail "RC budget input fixture identity changed"
-  let limit := Anf.maxCapturedWork
-  -- `fanOver`: canonical placement exceeds the captured-work budget; liveness shrinks join captures
-  -- below the budget, while both the explicit canonical certificate and a liveness-exceeding
-  -- synthetic FIR program are refused with `own.cert.budget`.
+  let base := Anf.maxCapturedWork
+  -- `fanOver`: canonical placement is past the program-independent part of the budget
+  -- (`Anf.maxCapturedWork`) and within the program's budget (`capturedBudget`, linear in its
+  -- nodes): refused at the base, admitted, compiled and run at the default.
   let input ← budgetSource "fanOver"
   let cfg0 : Recheck.Config := { names := ["fanOver"] }
   let cfg := cfg0.forInput input
   let fr ← IO.ofExcept ((Recheck.RcReplay.produceFir cfg input).mapError (·.render))
+  let limit := Own.Plain.Certificate.capturedBudget fr.fir
   let canonicalOwn := Own.Plain.Program.canonicalForSrc fr.src fr.fir
   let canonical := canonicalOwn.bodies
   let work := Own.Plain.Certificate.capturedWork canonical
-  unless work > limit do fail s!"fanOver: canonical captured work {work} is within the limit {limit}"
-  let .error want := Own.Plain.Certificate.checkBudget limit canonical | fail "fanOver: within budget"
+  unless base < work && work ≤ limit do
+    fail s!"fanOver: canonical captured work {work} is not between the base {base} and the budget {limit}"
+  let .error want := Own.Plain.Certificate.checkBudget base canonical | fail "fanOver: within the base"
   unless (want.splitOn s!"take {work} captured tokens").length > 1 &&
-      (want.splitOn s!"past the limit {limit}").length > 1 do
+      (want.splitOn s!"past the limit {base}").length > 1 do
     fail s!"fanOver: the budget refusal does not name the work and the limit: {want}"
-  let refusedWith (label : String) (r : Except Recheck.Err Unit) : IO Unit := do
-    match r with
-    | .ok () => fail s!"{label}: accepted past the budget"
-    | .error e =>
-      unless e.stage == .cert && e.code == "own.plain" && e.message == want do
-        fail s!"{label}: expected cert/own.plain: {want}, got {e.render}"
-  refusedWith "fanOver canonical finishPlainRcWith"
-    ((Recheck.RcReplay.finishPlainRcWith cfg fr canonicalOwn).map fun _ => ())
   let handMade ← IO.ofExcept ((finishWith cfg fr canonical).mapError (·.render))
-  refusedWith "fanOver hand-made canonical certificate"
-    ((Recheck.RcReplay.runUnified cfg input.program handMade).map fun _ => ())
+  match Own.Plain.Certificate.admit fr.fir handMade.own base with
+  | .ok _ => fail "fanOver canonical: admitted at the base budget"
+  | .error e => unless e == want do fail s!"fanOver canonical at the base: expected {want}, got {e}"
+  let canonArt ← IO.ofExcept
+    ((Recheck.RcReplay.runUnified cfg input.program handMade).mapError (·.render))
+  let _ ← runNative logs "budget-fanOver-canonical" canonArt fanCases (fanWant "fanOver")
   -- Under liveness, `fanOver` drops the 2 dead captures per fan function and fits within `limit`.
   let (overCert, overArt) ← IO.ofExcept ((Recheck.RcReplay.produce cfg0 input).mapError (·.render))
   let (overBodies, _, _) ← IO.ofExcept (Own.Plain.Certificate.decodeFull fr.fir overCert.own)
@@ -355,7 +354,7 @@ def budget (logs : FilePath) : IO Unit := do
     | .ok _ => fail "fanOver (v1 liveness): admitted under a budget below its work"
     | .error e => unless e.startsWith "own.cert.budget: " do fail s!"fanOver (v1 liveness): budget {v1Work - 1}: {e}"
   -- Synthetic budget-exceeding program even under liveness + borrows: duplicate one fan function
-  -- and mark all fan functions exported so their 198 parameters stay owned and captured work > limit.
+  -- and mark all fan functions exported so their 198 parameters stay owned and captured work > the base.
   let some fanFn := (List.range fr.fir.size).findSome? fun f => do
     let fd ← fr.fir.fun? f
     if fd.params.length ≥ 198 then some fd else none
@@ -367,18 +366,20 @@ def budget (logs : FilePath) : IO Unit := do
       exports := List.range (fr.fir.size + 1) }
   let (overLiveBodies, overLiveBorrows) := Own.Plain.Live.liveMapWith overLiveFir
   let overLiveWork := Own.Plain.Certificate.capturedWork overLiveBodies
-  unless overLiveWork > limit do
-    fail s!"fanOver+1: liveness captured work {overLiveWork} is still within limit {limit}"
-  match Own.Plain.Certificate.admit overLiveFir (Own.Plain.Certificate.encodeWith overLiveBodies overLiveBorrows) with
-  | .ok _ => fail "fanOver+1: liveness certificate admitted past the budget"
-  | .error e => unless e.startsWith "own.cert.budget: " do fail s!"fanOver+1 admit: {e}"
-  match Recheck.RcReplay.finishPlainRcCert cfg { fr with fir := overLiveFir } with
-  | .ok _ => fail "fanOver+1: finishPlainRcCert accepted past the budget"
-  | .error e =>
-    unless e.stage == .cert && e.code == "own.plain" && e.message.startsWith "own.cert.budget: " do
-      fail s!"fanOver+1 finishPlainRcCert: expected cert/own.plain own.cert.budget, got {e.render}"
-  IO.println s!"PASS budget past the limit (fanOver canonical {work} > {limit}, fanOver+1 liveness {overLiveWork} > {limit}): refused by producer and verifier; liveness shrinks fanOver to {overWork} ≤ {limit} and runs cleanly"
-  -- within the limit
+  let overLiveLimit := Own.Plain.Certificate.capturedBudget overLiveFir
+  unless base < overLiveWork && overLiveWork ≤ overLiveLimit && limit < overLiveLimit do
+    fail s!"fanOver+1: liveness captured work {overLiveWork} is not between the base {base} and its budget {overLiveLimit} (fanOver's {limit})"
+  let overLiveJson := Own.Plain.Certificate.encodeWith overLiveBodies overLiveBorrows
+  match Own.Plain.Certificate.admit overLiveFir overLiveJson base with
+  | .ok _ => fail "fanOver+1: liveness certificate admitted past the base budget"
+  | .error e => unless e.startsWith "own.cert.budget: " do fail s!"fanOver+1 admit at the base: {e}"
+  match Own.Plain.Certificate.admit overLiveFir overLiveJson (overLiveWork - 1) with
+  | .ok _ => fail "fanOver+1: liveness certificate admitted below its work"
+  | .error e => unless e.startsWith "own.cert.budget: " do fail s!"fanOver+1 admit below its work: {e}"
+  unless (Own.Plain.Certificate.admit overLiveFir overLiveJson).isOk do
+    fail "fanOver+1: liveness certificate refused at its budget"
+  IO.println s!"PASS budget past the base (fanOver canonical {work}, fanOver+1 liveness {overLiveWork} > {base}): refused at the base, canonical fanOver within its budget {limit} compiles and runs; liveness shrinks fanOver to {overWork}"
+  -- within the base
   let input ← budgetSource "fanUnder"
   let cfg0 : Recheck.Config := { names := ["fanUnder"] }
   let cfg := cfg0.forInput input
@@ -386,12 +387,12 @@ def budget (logs : FilePath) : IO Unit := do
   let fr ← IO.ofExcept ((Recheck.RcReplay.produceFir cfg input).mapError (·.render))
   let canonUnder := (Own.Plain.Program.canonicalForSrc fr.src fr.fir).bodies
   let canonWork := Own.Plain.Certificate.capturedWork canonUnder
-  unless canonWork ≤ limit && canonWork + fanFunctions * (fanLeaves + 1) > limit do
-    fail s!"fanUnder: canonical captured work {canonWork} is not just within the limit {limit}"
+  unless canonWork ≤ base && canonWork + fanFunctions * (fanLeaves + 1) > base do
+    fail s!"fanUnder: canonical captured work {canonWork} is not just within the base {base}"
   let (bodies, _, _) ← IO.ofExcept (Own.Plain.Certificate.decodeFull fr.fir cert.own)
   let work := Own.Plain.Certificate.capturedWork bodies
-  unless work ≤ canonWork && work ≤ limit do
-    fail s!"fanUnder: liveness captured work {work} exceeds canonical {canonWork} or limit {limit}"
+  unless work ≤ canonWork && work ≤ base do
+    fail s!"fanUnder: liveness captured work {work} exceeds canonical {canonWork} or base {base}"
   let _ ← runNative logs "budget-fanUnder" artifact fanCases (fanWant "fanUnder")
   if work > 0 then
     match Own.Plain.Certificate.admit fr.fir cert.own (work - 1) with
@@ -399,11 +400,11 @@ def budget (logs : FilePath) : IO Unit := do
     | .error e => unless e.startsWith "own.cert.budget: " do fail s!"fanUnder: budget {work - 1}: {e}"
   let some p := (Own.Plain.Certificate.admit fr.fir cert.own work).toOption |
     fail "fanUnder: refused at a budget equal to its work"
-  let some p' := (Own.Plain.Certificate.admit fr.fir cert.own limit).toOption |
+  let some p' := (Own.Plain.Certificate.admit fr.fir cert.own).toOption |
     fail "fanUnder: refused at the default budget"
   unless Own.Plain.bodyMapEq p.bodies p'.bodies && Own.Plain.bodyMapEq p.bodies bodies do
     fail "fanUnder: admitted as different programs at two budgets"
-  IO.println s!"PASS budget within the limit (fanUnder, liveness {work} ≤ canonical {canonWork} ≤ {limit}): compiles, verifies, {fanCases.length} values; admitted at {work} and {limit}"
+  IO.println s!"PASS budget within the base (fanUnder, liveness {work} ≤ canonical {canonWork} ≤ {base}): compiles, verifies, {fanCases.length} values; admitted at {work} and at its budget"
 
 /-! ## A join's captured list reordered -/
 
