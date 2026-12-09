@@ -2066,8 +2066,7 @@ mod tests {
       .unwrap();
 
     // Expect weight 1 for `main` and weight 4 for vectorized `worker`.
-    let weights = ixvm::pin::circuit_row_weights(&vk.system().circuits);
-    assert_eq!(weights, vec![1, 4]);
+    assert_eq!(vk.admission().row_weights, vec![1, 4]);
 
     let record = checked.execute("main", vec![Val::ONE]).unwrap();
     let plan_summary =

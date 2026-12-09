@@ -1219,8 +1219,7 @@ impl Formal {
     let is_ixvm_a = is_ixvm_a_program(ixvm.program().checked());
     let ixvm_index = function_index(ixvm, ixvm_entry, 8)?;
     let aggr_index = function_index(aggr, AGGR_ENTRY, 16)?;
-    let ixvm_weights =
-      ixvm::pin::circuit_row_weights(&ixvm.verifier().system().circuits);
+    let ixvm_weights = ixvm.row_weights().to_vec();
     let ixvm_row_cap = ixvm.program().row_cap();
     if let Some(cap) = ixvm_row_cap
       && (cap == 0 || cap > ixvm::pin::GOLDILOCKS_MAX_ROW_CAP)

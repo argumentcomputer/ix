@@ -900,7 +900,7 @@ pub fn circuit_row_weight(
 pub fn circuit_row_weights(
   circuits: &[multi_stark::system::Circuit<multi_stark::types::Val>],
 ) -> Vec<u64> {
-  circuits.iter().map(circuit_row_weight).collect()
+  aiur::trace::stark::batch::analyze_system_admission(circuits).row_weights
 }
 
 /// Sum `C6`-weighted logical trace rows `∑ 2^ld * weight(c)` across every
@@ -963,8 +963,7 @@ pub fn batch_proof_trace_rows(
   vk: &aiur::trace::stark::VerifyingKey,
   proof: &aiur::trace::stark::BatchProof,
 ) -> Result<u128, String> {
-  let weights = circuit_row_weights(&vk.system().circuits);
-  batch_proof_trace_rows_weighted(&weights, proof)
+  batch_proof_trace_rows_weighted(&vk.admission().row_weights, proof)
 }
 
 /// Enforce `row_cap` (defaulting to [`GOLDILOCKS_MAX_ROW_CAP`] = `2^39` when
@@ -998,8 +997,7 @@ pub fn check_proof_row_cap(
   proof: &aiur::trace::stark::BatchProof,
   row_cap: Option<u64>,
 ) -> Result<u128, String> {
-  let weights = circuit_row_weights(&vk.system().circuits);
-  check_proof_row_cap_weighted(&weights, proof, row_cap)
+  check_proof_row_cap_weighted(&vk.admission().row_weights, proof, row_cap)
 }
 
 #[cfg(test)]

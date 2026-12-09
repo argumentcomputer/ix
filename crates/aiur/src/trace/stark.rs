@@ -2059,7 +2059,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   /// Precomputed static admission metrics for this backend's immutable
   /// `self.system.circuits` (computed at most once).
-  pub(super) fn admission(&self) -> &batch::SystemAdmission {
+  pub fn admission(&self) -> &batch::SystemAdmission {
     self
       .admission
       .get_or_init(|| batch::analyze_system_admission(&self.system.circuits))

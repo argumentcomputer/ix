@@ -372,8 +372,7 @@ impl System {
     let plan = program.plan()?;
     let verifier = Backend::for_batch_verification(plan, parameters.into())?;
     let key = verifier.verifying_key_bytes()?;
-    let row_weights =
-      ixvm::pin::circuit_row_weights(&verifier.system().circuits);
+    let row_weights = verifier.admission().row_weights.clone();
     SYSTEMS.fetch_add(1, Ordering::Relaxed);
     let entry = program.first_entry().unwrap_or("<unknown>");
     eprintln!(
@@ -412,6 +411,10 @@ impl System {
 
   pub(crate) fn verifier(&self) -> &Prover {
     &self.0.verifier
+  }
+
+  pub(crate) fn row_weights(&self) -> &[u64] {
+    &self.0.row_weights
   }
 
   /// The identity of `entry`'s claims, from a claim over zero arguments.
