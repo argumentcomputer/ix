@@ -442,6 +442,13 @@ result is a pair, a tuple or a list. -/
 def groundResultTypeRefusal (e : Err) : Bool :=
   e.code == "ground.tier1" && e.message.startsWith "resultType:"
 
+/-- A refusal by the array grounding check (`ground.tier1` on the trap-allowing route) of root 0's
+result type: no constant ends its declared type (`resultType`), or the constant is not a field-less
+enumeration (`root: rootEnums`), as for a root returning a `ByteArray` or an `Array`. -/
+def groundArrayResultRefusal (e : Err) : Bool :=
+  e.code == "ground.tier1" &&
+    (e.message.startsWith "resultType:" || e.message.startsWith "root: rootEnums")
+
 /-- What the default level decided for root 0. -/
 inductive LevelDecision where
   /-- The check of the level asked for accepted (whether trap-allowing, and whether grounding
@@ -1462,6 +1469,8 @@ on its shape, the trap-allowing shape discipline and the array grounding (`Compi
 stays refused, except, when `dataResults` is set (object output; the executable route has no
 data-result reader), a plain build whose result type grounding refuses (`groundResultTypeRefusal`):
 that one is grounded by the data-result gate `Compile.checkGroundReplayExt` when it accepts.
+Likewise on the trap-allowing route: a result type the array grounding refuses
+(`groundArrayResultRefusal`) is grounded by `Compile.checkGroundReplayAExt` when it accepts.
 Returns whether the trap-allowing route is the one that accepted, and whether the data-result gate
 is. -/
 def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
@@ -1480,7 +1489,16 @@ def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
   | .error e =>
     if kind == .plain && e.code.startsWith "shape." then
       match Compile.checkShapeT rep n with
-      | .ok sc => (Compile.checkGroundReplayT inp rep kind target sc).map fun _ => (true, false)
+      | .ok sc =>
+        match Compile.checkGroundReplayT inp rep kind target sc with
+        | .ok _ => .ok (true, false)
+        | .error eA =>
+          if dataResults && kind == .plain && groundArrayResultRefusal eA then
+            match Compile.checkGroundReplayAExt inp rep n target with
+            | .ok _ => .ok (true, true)
+            | .error eX =>
+              .error { eA with message := s!"{eA.message}; array data-result grounding: {eX.message}" }
+          else .error eA
       | .error eT => .error { e with message := s!"{e.message}; trap-allowing shape check: {eT.message}" }
     else .error e
 
@@ -1488,7 +1506,9 @@ def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
 `Exe.Cert.checkArtifactGrounded`, else, for a plain executable refused on its shape,
 `Exe.Cert.checkArtifactShapeT` and `Exe.Cert.checkArtifactGroundedT`. When `dataResults` is set
 (object output only), a plain-RC root whose result type grounding refuses is grounded by
-`Exe.Cert.checkArtifactGroundedExt` when it accepts. Returns whether the trap-allowing route is the
+`Exe.Cert.checkArtifactGroundedExt` when it accepts, and on the trap-allowing route one whose
+result type the array grounding refuses (`groundArrayResultRefusal`) by
+`Exe.Cert.checkArtifactGroundedAExt`. Returns whether the trap-allowing route is the
 one that accepted, and whether the data-result gate is. -/
 def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (target : Ixon.Address) (kind : X86.Exe.Cert.ExeKind) (arity : Nat)
@@ -1508,7 +1528,15 @@ def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
     if kind == .plain && e.code.startsWith "shape." then
       match Exe.Cert.checkArtifactShapeT policy kind arity a with
       | .ok sc =>
-        (Exe.Cert.checkArtifactGroundedT cfg inp policy target kind certText a sc).map fun _ => (true, false)
+        match Exe.Cert.checkArtifactGroundedT cfg inp policy target kind certText a sc with
+        | .ok _ => .ok (true, false)
+        | .error eA =>
+          if dataResults && kind == .plain && policy == .plainRc && groundArrayResultRefusal eA then
+            match Exe.Cert.checkArtifactGroundedAExt inp policy target kind arity certText a with
+            | .ok _ => .ok (true, true)
+            | .error eX =>
+              .error { eA with message := s!"{eA.message}; array data-result grounding: {eX.message}" }
+          else .error eA
       | .error eT => .error { e with message := s!"{e.message}; trap-allowing shape check: {eT.message}" }
     else .error e
 
@@ -1566,7 +1594,13 @@ def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false
       "certification: shaped (HOOK (a) shape verified, no stuck-source escape; \
         grounding not run — kernel meaning not established)"
   | .grounded =>
-    if dataResult then
+    if dataResult && trapAllowed then
+      "certification: grounded, trap-allowing, data result (HOOK (a) array shape + HOOK (b) array \
+        data-result grounding verified; object-level: a returned value is the view of SrcEval's \
+        value, and that value's kernel reading denotes the kernel's meaning of the call, per \
+        reading; or the source traps and the object reports it; \
+        IxCC.Correct.checkGroundReplayAExt_object_sound)"
+    else if dataResult then
       "certification: grounded, data result (HOOK (a) shape + HOOK (b) data-result grounding \
         verified; object-level: a returned value is the view of SrcEval's value, and that value's \
         kernel reading denotes the kernel's meaning of the call, per reading; not Tier1/Tier2; \

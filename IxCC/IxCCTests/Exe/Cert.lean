@@ -3,6 +3,7 @@ import IxCC.Exe.Cert
 import IxCC.Exe.CertShaped
 import IxCC.CompileClaim
 import IxCC.VerifySound
+import IxCC.Compile
 
 /-! # Hardened `.ix.cert` v1, `ixcc verify-exe`, and `KF-4`/`FE-4` Controls
 
@@ -670,6 +671,58 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     expect a (eCode != 0 && (eOut.splitOn "exe.result").length > 1 && !(← exe.pathExists))
       s!"{root}: compile --exe declines an array root with exe.result (exit {eCode}): {eOut}"
     out := out.push s!"{name} (plain RC, array root, shaped, trap-allowing): compiled, certificate re-checked"
+
+  -- 1d'. `ByteArray` roots at the default level (`--rc on`, no level flag): the array grounding
+  --      refuses the result type and the array data-result gate (`groundCheckAExtRes`) grounds
+  --      it; `check-cert` re-accepts the certificate.
+  let baRoots : List (String × String) :=
+    [("Blake3Bench.mkInput", "blake3_mk_input_grounded"), ("entry", "blake3_entry_grounded")]
+  for (root, name) in baRoots do
+    let closureArgs := [s!"{arrFx}/blake3.ixe", "--equations", s!"{arrFx}/blake3.equations.json",
+      "--root", root]
+    let certFile := work / s!"{name}.cert.json"
+    let (gOut, gCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile"] ++ closureArgs ++ ["--rc", "on", "-o", (work / s!"{name}.o").toString,
+        "--emit-cert", certFile.toString]))
+    expect a (gCode == 0 &&
+        (gOut.splitOn "certification: grounded, trap-allowing, data result (").length > 1)
+      s!"{root}: default-level compile --rc on grounded, trap-allowing, data result (exit {gCode}): {gOut}"
+    if gCode == 0 then
+      let (vOut, vCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+        (["check-cert"] ++ closureArgs ++ ["--cert", certFile.toString]))
+      expectEq a vCode 0 s!"ixcc check-cert ({root}, grounded): {vOut}"
+    out := out.push s!"{name} (plain RC, ByteArray root, grounded, trap-allowing): compiled, certificate re-checked"
+
+  -- Negative control, on `Compile.check`'s replay: the result's canonical facts hold on the
+  -- program as compiled; with its pinned `Array.mk` withdrawn they fail (`byteArrayResFactsB`),
+  -- and the gate refuses at `resultCanon`.
+  let bBytes ← IO.FS.readBinFile s!"{arrFx}/blake3.ixe"
+  let chosen := do
+    let env ← Ixon.V3.decodeAnonymousEnv bBytes
+    Src.AutoHints.resolveRoots env ["Blake3Bench.mkInput"]
+  match chosen with
+  | .ok #[(target, name)] =>
+    match Compile.check bBytes target { rc := .on, name } with
+    | .ok c =>
+      match Compile.checkGroundReplayAExt c.inp c.replay 1 target with
+      | .ok r => expect a (r == .byteArray) "blake3 mkInput: array data-result gate accepts at .byteArray"
+      | .error e =>
+        expect a (!e.message.startsWith "resultCanon:")
+          s!"blake3 mkInput: the result's canonical facts hold on the untampered program: {e.message}"
+      match c.replay with
+      | .plain cert rc art =>
+        let src := rc.front.src
+        let src' := { src with known := { src.known with arrayMk := none } }
+        let rc' := { rc with front := { rc.front with src := src' } }
+        match Compile.checkGroundReplayAExt c.inp (.plain cert rc' art) 1 target with
+        | .ok _ => expect a false "blake3 mkInput: the gate accepted a result whose canonical facts fail"
+        | .error e =>
+          expect a (e.code == "ground.ext" && e.message.startsWith "resultCanon:")
+            s!"blake3 mkInput (Array.mk pin withdrawn): refused at resultCanon: {e.message}"
+      | _ => expect a false "blake3 mkInput: --rc on did not take the plain-RC route"
+    | .error e => expect a false s!"blake3 mkInput: Compile.check refused: {e.code}: {e.message}"
+  | _ => expect a false "blake3 mkInput: root not resolved to one address"
+  out := out.push "blake3 mkInput: array data-result gate refuses a result whose canonical facts fail"
 
   -- 1e. Nested wrappers and arrays (`fixtures/ixon-v4/bench-nested`) at `--rc on --shape-only`:
   --     accepted roots, then the refused nestings (a wrapper of a wrapper, a wrapper as an

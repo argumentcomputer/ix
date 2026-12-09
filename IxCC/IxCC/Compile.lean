@@ -652,6 +652,19 @@ def checkGroundReplayExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target 
     .error { stage := .cert, code := "ground.ext",
              message := "data-result grounding covers the plain-RC route only" }
 
+/-- **HOOK (b) for a data result on the array route** (plain-RC objects, under the trap-allowing
+shape check `checkShapeRcT`): the array grounding gate `IxCC.Correct.groundCheckAExtRes` on the
+replayed front's source at `n` `Nat` parameters, returning the validated result type. -/
+def checkGroundReplayAExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target : Ixon.Address) :
+    Except Err IxCC.Correct.FoTyExtP :=
+  match rep with
+  | .plain cert rc _ =>
+    (IxCC.Correct.groundCheckAExtRes inp.kernel rc.front.src cert.base.relevance n target).mapError
+      fun msg => { stage := .cert, code := "ground.ext", message := msg }
+  | _ =>
+    .error { stage := .cert, code := "ground.ext",
+             message := "data-result grounding covers the plain-RC route only" }
+
 /-- **HOOK (b) on the array route**: `checkGroundReplay` with the array grounding decisions
 `IxCC.Correct.groundShapeCheckA` (zero-RC / immortal) and `groundShapeCheckRcFrontA` (plain-RC, on
 the replayed front), against a certificate `checkShapeT` verified. -/

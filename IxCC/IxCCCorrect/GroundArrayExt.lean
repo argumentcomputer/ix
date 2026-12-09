@@ -146,6 +146,66 @@ theorem groundCheckAExtRes_sound {k : Src.KernelFront.Kernel} {src : Program}
     next => cases h
     next => cases h
 
+/-- **A grounded data-result object on the array route** (plain RC, `--no-opt`): the
+trap-allowing shape check `checkShapeRcT` and the array data-result grounding
+`checkGroundReplayAExt` accepted root 0 at `n` parameters. On every covered input `ns` of arity
+`n`, a value `w` the linked object returns is either the root's view of a value `sv` SrcEval
+returns, where in every kernel model each kernel reading `eo` of `sv` at the grounded result type
+denotes one set with the kernel application of the root to the literals `ns`; or SrcEval traps on
+that input. The object is stuck at no clock. -/
+theorem checkGroundReplayAExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
+    {a : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a)
+    {n : Nat} {sc : SrcShape.Cert} (hs : Compile.checkShapeRcT a n = .ok sc)
+    {inp : Recheck.Input} {art : Recheck.Artifact} {target : Ixon.Address} {res : FoTyExtP}
+    (hg : Compile.checkGroundReplayAExt inp (.plain c a art) n target = .ok res)
+    (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size) :
+    ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),
+      a.front.src.roots.head? = some (target, root) ∧
+      keyOf inp.kernel.acc target = some (κ root) ∧
+      ∀ (ns : List Nat), ns.length = n → a.front.Covered c (0, ns) →
+        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+          (∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
+            a.front.view 0 ((Lam.Erase.eraseVal
+              (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
+                Lam.Erase.Proof.obsV) = some w ∧
+            ∀ (M : Model V inp.kernel.acc.env) {eo : KExpr},
+              foValExtPB a.front.src sch κ res sv eo = true →
+              ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X,
+                Denotes M.cval inp.kernel.acc.env φ ρ
+                  (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X ∧
+                Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∨
+          ∃ k', Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+            (0, ns) k' = .trap) ∧
+        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
+  unfold Compile.checkGroundReplayAExt at hg
+  dsimp only at hg
+  obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, hroot, hkey, hG⟩ :=
+    groundCheckAExtRes_sound (mapError_eq_ok hg)
+  refine ⟨sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
+  obtain ⟨hobj, hnst⟩ := Compile.checkShapeRcT_object_sound hrun hs D hD ns hns hi
+  refine ⟨fun k w hw => ?_, hnst⟩
+  rcases hobj k w hw with ⟨k', v, hv, hview⟩ | htrap
+  · refine .inl ?_
+    have hr0 : a.front.src.roots[0]? = some (target, root) := by
+      cases hl : a.front.src.roots with
+      | nil => rw [hl] at hroot; cases hroot
+      | cons x xs => rw [hl] at hroot; simpa using hroot
+    change Lam.Erase.Proof.srcRun ⟨a.front.src, a.front.checked⟩ (0, ns) k' = .ok v at hv
+    unfold Lam.Erase.Proof.srcRun at hv
+    rw [hr0] at hv
+    dsimp only at hv
+    cases hsv : IxCC.Src.run a.front.src k' root (ns.map .lit) with
+    | ok sv =>
+      rw [hsv] at hv
+      cases hv
+      refine ⟨k', sv, hsv, hview, fun M eo hO φ ρ => ?_⟩
+      subst hns
+      rw [foValExtPB_eq] at hO
+      exact hG.same M hsv (foValExt_of_check hO) φ ρ
+    | _ => rw [hsv] at hv; cases hv
+  · exact .inr htrap
+
 /-! ## Axiom pins -/
 
 /-- info: 'IxCC.Correct.GroundedNatALExt.same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -153,5 +213,8 @@ theorem groundCheckAExtRes_sound {k : Src.KernelFront.Kernel} {src : Program}
 
 /-- info: 'IxCC.Correct.groundCheckAExtRes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.groundCheckAExtRes_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplayAExt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayAExt_object_sound
 
 end IxCC.Correct

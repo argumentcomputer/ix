@@ -628,6 +628,23 @@ def checkArtifactGroundedExt (inp : Recheck.Input) (policy : CompilePolicy)
   (IxCC.Correct.groundCheckExtRes inp.kernel a.src ann n target).mapError
     fun msg => { stage := .cert, code := "ground.ext", message := msg }
 
+/-- **HOOK (b) for a data result on the array route** (plain-RC objects under the trap-allowing
+shape check, with or without `--opt`): the array grounding gate
+`IxCC.Correct.groundCheckAExtRes` on the replayed artifact's source at `n` `Nat` parameters,
+under the certificate's relevance annotation. Executables are refused, as for
+`checkArtifactGroundedExt`. -/
+def checkArtifactGroundedAExt (inp : Recheck.Input) (policy : CompilePolicy)
+    (target : Ixon.Address) (kind : ExeKind) (n : Nat) (certText : String)
+    (a : Recheck.Artifact) : Except Err IxCC.Correct.FoTyExtP := do
+  unless policy == .plainRc && kind == .plain do
+    throw { stage := .cert, code := "ground.ext",
+            message := "data-result grounding covers plain-RC objects only" }
+  if BigNatReplay.isBigNatCertText certText then
+    throw (Exe.err "exe.cert.bignat" "HOOK (b) grounding refuses BigNat certificates")
+  let ann ← relevanceOfCertText policy certText
+  (IxCC.Correct.groundCheckAExtRes inp.kernel a.src ann n target).mapError
+    fun msg => { stage := .cert, code := "ground.ext", message := msg }
+
 /-- **HOOK (b) for standard-input `ByteArray` executables (`checkArtifactGroundedBytes`)**:
 runs production `IxCC.Correct.groundShapeCheckStdinA` (Route M `LetTyped` + F6a `Array`) across
 all four certified stdin paths (zero-RC / immortal, plain-RC, zero-RC `--opt`, plain-RC `--opt`),
