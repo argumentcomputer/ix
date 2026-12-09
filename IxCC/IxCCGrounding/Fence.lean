@@ -17,6 +17,7 @@ import IxCCGrounding.BigNatBridge
 import IxCCGrounding.BigNatRoot
 import IxCCGrounding.ArrayTheoremFree
 import IxCCGrounding.Guess
+import IxCCGrounding.ArrayLt
 
 /-! # The grounding library's axiom fence: every theorem presented as proved uses at most
 the three standard axioms. Building the library checks it (`#guard_msgs`). -/
@@ -2501,3 +2502,14 @@ example : ∀ {env ak lo kc kThm},
 
 /-- info: 'IxCC.Grounding.recShapeNoParamsRec_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.recShapeNoParamsRec_of
+
+/-! Trap-free arrays: the in-range statement of `Array.getInternal` (`ArrayLt`). -/
+
+/-- info: 'IxCC.Grounding.arrayLtStmtOk_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayLtStmtOk_of_check
+
+/-- info: 'IxCC.Grounding.getInternal_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.getInternal_lt
+
+/-- info: 'IxCC.Grounding.arrayNoTrap_of_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayNoTrap_of_facts

@@ -623,6 +623,7 @@ import IxCC.Ground.WordCheck
 import IxCC.Ground.ExtraCheck
 import IxCC.Ground.LetTyped
 import IxCC.Ground.ArrayCheck
+import IxCC.Ground.ArrayLtCheck
 import IxCC.Ground.Claim
 import IxCC.Ground.Pipeline
 import IxCC.Exe.CertShaped
