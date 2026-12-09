@@ -55,10 +55,13 @@ explicit idempotent flag).
 single-root plain build on the immortal, zero-RC and plain-RC policies, with or without `--opt`.
 Two routes grounding does not cover fall back to `--shape-only` with a note on standard error
 and the level recorded in the trailer and the status line: `--machine` and several roots.
-A root whose result type HOOK (a) does not cover (anything but a `Nat` or, off plain RC, an
-enumeration) falls back the same way to `--replay-only` (`shapeRootFallback`). Everything else
-grounding cannot establish stays refused (`--bignat`, which needs `--uncertified`, and programs
-the grounding check rejects). An explicit level flag never falls back. `verify-exe` defaults to `--shape-only`, reports the level an executable records, and never
+A root the shape check accepts and whose result type grounding refuses (`resultType`: a pair, a
+tuple, a list; `groundedFallback`) falls back the same way to `--shape-only`. A root whose result
+type HOOK (a) does not cover (anything but a `Nat`, a first-order data tree of `Nat`s on plain
+RC, or, off plain RC, an enumeration) falls back to `--replay-only` (`shapeRootFallback`).
+Everything else grounding cannot establish stays refused (`--bignat`, which needs
+`--uncertified`, and programs the grounding check rejects). An explicit level flag never falls
+back. `verify-exe` defaults to `--shape-only`, reports the level an executable records, and never
 verifies below it; `verify-exe --grounded` refuses a shaped executable.
 
 **The pure-compiler path (`defaultPlan?`).** `ixcc compile CLOSURE.ixe --no-opt [--root R]` with no
@@ -362,8 +365,9 @@ def usage : String :=
     "  --certified / --grounded: replay + HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2",
     "      grounding (fail-closed; refuses --bignat, --machine, several roots, and ungrounded",
     "      programs); the default for compile, which falls back to --shape-only with a note on",
-    "      standard error for --machine and several roots, and to --replay-only for a root whose",
-    "      result is not a Nat (or, off plain RC, an enumeration);",
+    "      standard error for --machine, several roots and a data result grounding refuses (a",
+    "      pair, tuple or list of Nats), and to --replay-only for a root whose result the shape",
+    "      check does not type;",
     "  --shape-only / --strict-shape: replay + HOOK (a) shape only (eliminates the stuck-source escape;",
     "      grounding not run — kernel meaning not established; refuses --bignat); the default for",
     "      verify-exe, which reports and never accepts below the level an executable records;",
@@ -432,11 +436,51 @@ def shapeRootFallback (levelDefaulted : Bool) (r : Except Err Bool) :
   | .ok t => .ok (.ok t)
   | .error e => if levelDefaulted && e.code == "shape.root" then .ok (.error e.message) else .error e
 
+/-- A refusal by the grounding check's own result-type verdict: `resTy` found no constant at the
+end of root 0's declared type (`resultType`, reported under `ground.tier1`), as for a root whose
+result is a pair, a tuple or a list. -/
+def groundResultTypeRefusal (e : Err) : Bool :=
+  e.code == "ground.tier1" && e.message.startsWith "resultType:"
+
+/-- What the default level decided for root 0. -/
+inductive LevelDecision where
+  /-- The check of the level asked for accepted (whether trap-allowing). -/
+  | accept (trapAllowed : Bool)
+  /-- Grounding refused the root's result type, and the shape check alone accepted
+  (whether trap-allowing): the build is recorded `.shaped`. -/
+  | shaped (why : String) (trapAllowed : Bool)
+  /-- The shape check refused root 0 with its own root verdict: the build is recorded
+  `.replayOnly`. -/
+  | replay (why : String)
+
+/-- The default-level decision of a grounded build. `grounded` is HOOK (a) + HOOK (b);
+`shapeOnly` HOOK (a) alone, run only when grounding refused the root's result type
+(`groundResultTypeRefusal`) while no level flag was given, so the build falls back to
+`.shaped` on the shape check's own acceptance. A `shape.root` refusal falls back to
+`.replayOnly` (`shapeRootFallback`). Every other refusal, and every refusal under an explicit
+level, stays a refusal. -/
+def groundedFallback (levelDefaulted : Bool) (grounded : Except Err Bool)
+    (shapeOnly : Unit → Except Err Bool) : Except Err LevelDecision :=
+  match grounded with
+  | .ok t => .ok (.accept t)
+  | .error e =>
+    if levelDefaulted && groundResultTypeRefusal e then
+      (shapeOnly ()).map (.shaped e.message)
+    else
+      match shapeRootFallback levelDefaulted (.error e) with
+      | .ok (.error why) => .ok (.replay why)
+      | .ok (.ok t) => .ok (.accept t)
+      | .error e => .error e
+
+/-- The `groundFallbackNote` reason of a `.shaped` fallback on the root's result type. -/
+def resultTypeFallbackWhy (why : String) : String :=
+  s!"grounding refused root 0's result type ({why})"
+
 /-- The note a default `compile` prints on standard error when it records `.replayOnly` because
 the shape check does not type root 0's result. -/
 def rootFallbackNote (why : String) : String :=
-  s!"ixcc: note: {why}; the shape check covers only Nat roots (and enumeration roots off plain \
-    RC), so this build is certified --replay-only (recorded in the certificate level; pass \
+  s!"ixcc: note: {why}; the shape check covers only Nat roots, first-order data roots of Nats \
+    on plain RC, and enumeration roots off plain RC, so this build is certified --replay-only (recorded in the certificate level; pass \
     --grounded or --shape-only to refuse instead)"
 
 /-- The status line of a build recorded `.replayOnly` by `shapeRootFallback`. -/
@@ -1545,14 +1589,20 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   if let some f := o.exe then
     let out ← compileStep fun _ => Compile.build target opts c
     let params := Compile.paramsOf opts.kind out.claim.arity
-    let decided : Except String Bool ← compileStep fun _ => match level with
-      | .grounded => shapeRootFallback levelDefaulted
+    let decided : LevelDecision ← compileStep fun _ => match level with
+      | .grounded => groundedFallback levelDefaulted
           (checkShapeGroundOrT c.inp c.replay params out.claim.options.kind out.claim.target)
-      | .shaped => shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)
-      | .replayOnly => .ok (.ok false)
+          (fun _ => checkShapeOrT c.replay params opts.kind)
+      | .shaped => (shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)).map
+          fun | .ok t => .accept t | .error why => .replay why
+      | .replayOnly => .ok (.accept false)
     match decided with
-    | .ok t => trapAllowed := t
-    | .error why =>
+    | .accept t => trapAllowed := t
+    | .shaped why t =>
+      IO.eprintln (groundFallbackNote (resultTypeFallbackWhy why))
+      level := .shaped
+      trapAllowed := t
+    | .replay why =>
       IO.eprintln (rootFallbackNote why)
       level := .replayOnly
       rootFallback := some why
@@ -1577,16 +1627,22 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   else
     let arity := (a.roots.head?.map (·.params)).getD 0
     let params := Compile.paramsOf opts.kind arity
-    let decided : Except String Bool ← compileStep fun _ => match level with
-      | .grounded => shapeRootFallback levelDefaulted
+    let decided : LevelDecision ← compileStep fun _ => match level with
+      | .grounded => groundedFallback levelDefaulted
           (checkShapeGroundOrT c.inp c.replay params opts.kind target)
-      | .shaped => shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)
-      | .replayOnly => .ok (.ok false)
+          (fun _ => checkShapeOrT c.replay params opts.kind)
+      | .shaped => (shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)).map
+          fun | .ok t => .accept t | .error why => .replay why
+      | .replayOnly => .ok (.accept false)
     match decided with
-    | .ok t =>
+    | .accept t =>
       trapAllowed := t
       stdout := stdout.push (certStatusLine level (trapAllowed := trapAllowed))
-    | .error why =>
+    | .shaped why t =>
+      IO.eprintln (groundFallbackNote (resultTypeFallbackWhy why))
+      trapAllowed := t
+      stdout := stdout.push (certStatusLine .shaped (trapAllowed := trapAllowed))
+    | .replay why =>
       IO.eprintln (rootFallbackNote why)
       stdout := stdout.push rootFallbackStatus
   if let some n ← ExceptT.mk (pure (tierCheck o a.backend.program)) then IO.eprintln n
@@ -1856,6 +1912,7 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
   let mut trapAllowed := false
   let mut status : Option String := none
   let mut rootFallback : Option String := none
+  let mut shapedFallback : Option String := none
   let levelDefaulted := !o.certLevelExplicit
   let o ← if o.command == "compile" && !o.certLevelExplicit &&
       o.effectiveCertLevel == .grounded && a.roots.length != 1 then do
@@ -1882,12 +1939,17 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
       else
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         let arity := (a.roots.head?.map (·.params)).getD 0
-        match ← stepE .declined (shapeRootFallback levelDefaulted
-            (checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a)) with
-        | .ok t => trapAllowed := t
-        | .error why => rootFallback := some why
+        match ← stepE .declined (groundedFallback levelDefaulted
+            (checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a)
+            (fun _ => checkArtifactShapeOrT shapePolicy exeKind arity a)) with
+        | .accept t => trapAllowed := t
+        | .shaped why t =>
+          trapAllowed := t
+          shapedFallback := some why
+        | .replay why => rootFallback := some why
       if rootFallback.isNone then
-        status := some (certStatusLine .grounded (trapAllowed := trapAllowed))
+        status := some (certStatusLine (if shapedFallback.isSome then .shaped else .grounded)
+          (trapAllowed := trapAllowed))
     | .shaped =>
       if cliCert matches .bigNat _ then
         failE .rejected (Exe.err "exe.cert.bignat"
@@ -1914,6 +1976,9 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
       notes := notes.push (rootFallbackNote why)
       status := some rootFallbackStatus
       pure { o with certLevel := .replayOnly, certLevelExplicit := true }
+    else if let some why := shapedFallback then do
+      notes := notes.push (groundFallbackNote (resultTypeFallbackWhy why))
+      pure { o with certLevel := .shaped, certLevelExplicit := true }
     else pure o
   let exe ← match o.exe with
     | some _ => some <$> buildExecutable o cfg inp certRoots cliCert text a bytes eqBytes limits trust

@@ -120,33 +120,60 @@ When the certification level is not given on the command line, `compile` falls b
 records it in the `.ix.cert` trailer. It does this for:
 
 - `--machine` executables;
-- builds with several roots.
+- builds with several roots;
+- a root the shape check accepts whose result type grounding refuses: a first-order data
+  result of `Nat`s (a pair, a nested tuple, a list) on the plain-RC route.
 
 An explicit `--grounded` / `--certified` never falls back; it refuses these cases.
 
-**Shaped and grounded cover `Nat` and enumeration roots only.** HOOK (a) types root 0's result
-with `SrcShape.natRootOk` on the plain-RC route and `SrcShape.rootOk` (`Nat` or an
-enumeration) on the zero-RC route (`IxCC/Shape/Src/Hook.lean`). A root returning a pair, a
-list or any other data has no shaped or grounded build. When the level is not given on the
-command line, such a root falls back to `--replay-only` instead: `compile` prints a note on
-standard error naming the refusal, prints `certification: replayed only (root result type not
-covered by the shape check; …)`, and records `replay-only` in the `.ix.cert` trailer. The
-decision is the hook's own `shape.root` refusal (`Cli.shapeRootFallback`), not a separate
-test. An explicit `--grounded` or `--shape-only` refuses the root. `verify-exe` reads the
-trailer: it refuses such a file by default and under `--grounded` or `--shape-only`, and
-accepts it only under `--replay-only`, reporting that level.
+**What the shape check types.** HOOK (a) types root 0's result with `SrcShape.rcDataRootOk` /
+`artDataRootOk` on the plain-RC route (`IxCC/Shape/Src/Tree.lean`): a `Nat`, or a first-order
+constructor tree of `Nat`s that the root's reference-counted tree view reads at its readback
+type. On the zero-RC route it uses `SrcShape.rootOk` (`Nat` or an enumeration). Grounding
+(HOOK (b)) types `Nat` and enumeration results only: its result type (`Ground.Pipeline.resTy`)
+needs a declared type ending in a constant, and refuses a pair or a list with `ground.tier1:
+resultType: …`.
 
-Of the benchmark fixtures, these have a non-`Nat` `entry` and are therefore replay-only at the
-default level; the theorems of §1 and this section say nothing about them:
+- **Data root, shape check accepts.** At the default level the build falls back to shaped on
+  grounding's own `resultType` refusal (`Cli.groundResultTypeRefusal`, `Cli.groundedFallback`),
+  with the note `grounding refused root 0's result type (…)`, the status line `certification:
+  shaped (…)` and `shaped` in the trailer. `--shape-only` accepts the root without a note;
+  `--grounded` refuses it.
+- **Root the shape check refuses.** At the default level the build falls back to
+  `--replay-only`: `compile` prints a note naming the refusal, prints `certification: replayed
+  only (root result type not covered by the shape check; …)`, and records `replay-only` in the
+  trailer. The decision is the hook's own `shape.root` refusal (`Cli.shapeRootFallback`). An
+  explicit `--grounded` or `--shape-only` refuses the root. `verify-exe` refuses such a file by
+  default and under `--grounded` or `--shape-only`, and accepts it only under `--replay-only`.
 
-| fixture | `entry` result |
-|---|---|
-| `list-qsort` | `Nat × Nat` |
-| `reverse` | `Nat × Nat` |
-| `const_fold` | `Nat × Nat` |
-| `rbmap_checkpoint` | `Nat × Nat` |
-| `binarytrees` | `UInt32 × List (Nat × Nat × UInt32) × UInt32` |
-| `blake3` | `ByteArray` |
+**Data roots are objects, not executables.** The executable writer renders a `Nat` or a
+constructor without fields, and declines a data root with `exe.result`. A data root is compiled
+with `-o` and its result read by the caller (`benchmarks/comparisons/ixcc_harness.c`). The
+object-level statement at the shaped level is `Compile.checkShapeRc_object_sound`
+(`IxCC/Compile/Proof.lean`, `--no-opt`). On every covered input of the root's arity:
+- a value the linked object returns is the root's view (`front.view 0`, the tree view at its
+  readback type) of a value SrcEval returns;
+- the object goes wrong at no clock.
+
+On the `--opt` route, `Exe.Cert.checkArtifactShape_plainRc_notWrong` gives the same
+never-goes-wrong premise for `rcOpt_sound_of_neverWrong` (`IxCCCorrect/VerifySound.lean`).
+There is no file-level theorem for `-o` (§9): what the harness reads from the heap object is
+its own decoding of the view.
+
+The benchmark fixtures with a non-`Nat` `entry`, and the level each gets at the default level
+(`--rc on --opt`):
+
+| fixture | `entry` result | default level | why |
+|---|---|---|---|
+| `list-qsort` | `Nat × Nat` | shaped | data root the shape check types; grounding refuses its result type |
+| `reverse` | `Nat × Nat` | shaped | as `list-qsort` |
+| `const_fold` | `Nat × Nat` | shaped | as `list-qsort` |
+| `rbmap_checkpoint` | `Nat × Nat` | replay-only | the untrusted shape producer proposes no instance for `entry`, so the shape check refuses the root (`shape.root`) |
+| `binarytrees` | `UInt32 × List (Nat × Nat × UInt32) × UInt32` | replay-only | `UInt32` fields: the readback has no word leaf |
+| `blake3` | `ByteArray` | replay-only | the readback has no bytes leaf |
+
+The theorems of §1 say nothing about these fixtures. For the shaped ones, the statement is the
+object-level one above.
 
 `verify-exe` defaults to `--shape-only` and verifies at the level the trailer records, never
 below it.
@@ -219,8 +246,11 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 |---|---|
 | `--bignat` at `grounded` or `shaped` | Refused. `--bignat` requires `--uncertified` / `--replay-only`. |
 | At the default level, a program that grounding or the shape check rejects for any reason other than root 0's result type | Refused, exit 1. The only fallback is from the scalar shape check to the array route (§1), at the same level. |
-| At the default level, a root whose result is neither `Nat` nor an enumeration (`Nat` only on the plain-RC route) | Falls back to replay-only, with a note (§2). |
-| `--grounded` or `--shape-only` on such a root | Refused. |
+| At the default level, a root the shape check types whose result type grounding refuses (`resultType`: a first-order data result of `Nat`s on the plain-RC route) | Falls back to shaped, with a note (§2). |
+| `--grounded` on such a root | Refused (`ground.tier1: resultType: …`). |
+| At the default level, a root whose result the shape check does not type (anything but `Nat`, on the plain-RC route a first-order data tree of `Nat`s, and on the zero-RC route an enumeration) | Falls back to replay-only, with a note (§2). |
+| `--grounded` or `--shape-only` on such a root | Refused (`shape.root`). |
+| `--exe` on a root whose result is data (anything but a `Nat` or a constructor without fields) | Refused (`exe.result`) at every level; compile it with `-o` (§2). |
 | `--grounded` with `--machine` or several roots | Refused. |
 | `verify-exe` on a file whose trailer records a level below the requested one | Refused. |
 | `verify-exe` on a BigNat file without `--bignat-lib` / `--expect-bignat-digest` | Refused. |
@@ -332,7 +362,8 @@ The theorems hold under the following assumptions.
   - the `--rc` policy choice and the inline-budget retry;
   - the certificate checker, including the `--isa` gate;
   - the seed-closure check;
-  - the fallback from grounded to shaped for a multi-root build;
+  - the fallback from grounded to shaped for a multi-root build, and, at the default level,
+    for a root whose result type grounding refuses and the shape check accepts;
   - the fallback to replay-only, at the default level, for a root whose result type HOOK (a)
     does not cover;
   - the shape and grounding checks of the level enforced;

@@ -19,8 +19,8 @@ the replay) on that text before it writes anything. Two parts:
   reason and writes a certificate `check-cert` accepts; `deep168`'s nests 509 and compiles under
   every mode, and `check-cert` accepts each certificate written, through the command line;
 * **data roots at the shaped level** (`dataRoots`, also run alone by `--data-roots`): a pair root
-  and a pair-of-lists root compile under `--rc on --shape-only`, a data root is still refused at
-  the grounded level, and the plain-RC shape check refuses the pair root at another parameter
+  and a pair-of-lists root compile under `--rc on --shape-only`, `--grounded` refuses a data root
+  on its result type while the default level falls back to shaped, and the plain-RC shape check refuses the pair root at another parameter
   count and under an entry map that does not read it. -/
 
 set_option autoImplicit false
@@ -169,7 +169,8 @@ def ixccOut (args : List String) : IO (UInt32 × String) := do
 
 /-- **Data roots at the shaped level** (plain RC): `deep168 : Nat → Nat × Nat` and
 `sharedReverse : Nat → Nat → List Nat × List Nat` compile at `--shape-only` on the default
-(`--opt`) route, `deep168` also on `--no-opt`; the grounded level still refuses a data root;
+(`--opt`) route, `deep168` also on `--no-opt`; `--grounded` refuses a data root on its result
+type and the default level falls back to shaped;
 and the plain-RC shape check (`Compile.checkShapeRc`, `SrcShape.rcDataRootOk`) refuses the pair
 root at another parameter count and under an entry map that does not read it. -/
 def dataRoots (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
@@ -193,10 +194,18 @@ def dataRoots (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
   let obj := work / "deep168.grounded.o"
   let (code, msg) ← ixccOut ["compile", (deep / "anonymous.ixe").toString, "--equations",
     (deep / "consumer.equations.json").toString, "--root", "IxCCTests.Cert.Deep.deep168",
+    "--rc", "on", "--grounded", "-o", obj.toString]
+  expect r (code == 1 && (msg.splitOn "resultType:").length > 1 && !(← obj.pathExists))
+    s!"deep168 --rc on --grounded: exit {code}, expected 1 with a result-type refusal and no object: {msg}"
+  out := out.push "deep168 --rc on --grounded: refused on its result type by the grounding check, no object"
+  let obj := work / "deep168.default.o"
+  let (code, msg) ← ixccOut ["compile", (deep / "anonymous.ixe").toString, "--equations",
+    (deep / "consumer.equations.json").toString, "--root", "IxCCTests.Cert.Deep.deep168",
     "--rc", "on", "-o", obj.toString]
-  expect r (code == 1 && (msg.splitOn "ground.").length > 1 && !(← obj.pathExists))
-    s!"deep168 --rc on (grounded): exit {code}, expected 1 with a grounding refusal and no object: {msg}"
-  out := out.push "deep168 --rc on (grounded, the default): refused by the grounding check, no object"
+  expect r (code == 0 && (msg.splitOn "grounding refused root 0's result type").length > 1 &&
+      (msg.splitOn shapedLine).length > 1 && (← obj.pathExists))
+    s!"deep168 --rc on (default level): exit {code}, expected 0, a note and the shaped status line: {msg}"
+  out := out.push "deep168 --rc on (default level): falls back to shaped with a note"
   let case168 : Case := { label := "deep168", closure := deep / "anonymous.ixe"
                           equations := deep / "consumer.equations.json"
                           roots := ["IxCCTests.Cert.Deep.deep168"] }
