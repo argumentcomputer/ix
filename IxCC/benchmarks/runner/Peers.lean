@@ -35,9 +35,13 @@ shell and `comparisons/shell.nix` (which export the `BENCH_*` compilers):
 - `build OUT`: builds every selected row's process-profile program, and for K1
   its entry-profile program; `OUT/build.json` records each outcome, memory
   policy, `--embed-cert` / `--rc-twins` / `--fair-big-div` settings, commands,
-  digests, compile times and sizes.
+  digests, compile times and sizes, and for every `ixcc` build the certification
+  level `ixcc` stated (`cert_level`) and the explicit level flag the fixture table
+  gave it with the reason (`level_flag`, `level_reason`; `fixtureLevel?`). A build
+  the default level does not cover is built only with such a flag; one built
+  below grounded without a flag is recorded as `failed (level)`.
 - `check OUT [--bench]`: verifies standalone `--embed-cert` binaries via
-  `ixcc verify-exe` and checks every program at test (and with `--bench`, bench)
+  `ixcc verify-exe` at the recorded level and checks every program at test (and with `--bench`, bench)
   size against its oracle; writes `OUT/check.json`.
 - `calibrate OUT`: entry-profile repetitions per row (K1).
 - `measure OUT --profile process|entry`: paired, randomised blocks on one
@@ -230,6 +234,44 @@ def harnessMacro? (f : Fixture) : Option String :=
   | "ByteArray" => some "RET_BLAKE3"
   | _ => if f.name == "binarytrees" then some "RET_BINARYTREES" else some "RET_UNSUPPORTED"
 
+/-- The command line's certification-level flags. -/
+def levelFlagNames : List String :=
+  ["--certified", "--grounded", "--shape-only", "--strict-shape", "--uncertified", "--replay-only"]
+
+/-- **The fixtures `ixcc compile`'s default level (grounded) does not cover**, on an `ixcc` row
+with `--rc` flags `rowFlags`: the explicit level flag the row builds them with, and why. The
+default never lowers the level by itself, so without an entry here such a build is declined
+(and recorded as declined), never built at a weaker level unnoticed. -/
+def fixtureLevel? (f : Fixture) (rowFlags : List String) : Option (String × String) :=
+  match f.name with
+  | "rbmap_checkpoint" => some ("--replay-only",
+      "the shape check refuses entry's own body in its first pruning round (shape.root)")
+  | "binarytrees" => some ("--replay-only",
+      "UInt32 fields in the result: the readback has no word leaf (shape.root)")
+  | "blake3" => some ("--replay-only",
+      "ByteArray result: the readback has no bytes leaf (shape.root)")
+  | _ =>
+    if resultType f == "Nat × Nat" && (rowFlags.zip rowFlags.tail).contains ("--rc", "off") then
+      some ("--replay-only",
+        "a pair result on the zero-RC route: its shape check types Nat and enumeration roots only (shape.root)")
+    else none
+
+/-- The certification level a build's status line states (`certification: LEVEL (…)`), the
+level the binary was certified at; `none` when `ixcc` printed no status line. -/
+def certLevelOf (stdout : String) : Option String :=
+  (stdout.splitOn "\n").findSome? fun l =>
+    if l.startsWith "certification: " then
+      some ((((l.splitOn " (").headD "").splitOn "certification: ").getLastD "")
+    else none
+
+/-- The `verify-exe` level flag that accepts a file certified at `level` (`certLevelOf`): the
+verifier defaults to grounded and never accepts less without a flag. -/
+def verifyLevelFlags (level : Option String) : List String :=
+  match level with
+  | some l => if l.startsWith "replay-only" then ["--replay-only"]
+    else if l.startsWith "shaped" then ["--shape-only"] else []
+  | none => []
+
 /-! ## Manifest loading (core + optional extended fixtures) -/
 
 def loadManifest (suite : String) : IO Manifest := do
@@ -386,6 +428,11 @@ structure Rec where
   closurePath : Option String := none
   equationsPath : Option String := none
   objSha256 : Option String := none
+  /-- The certification level `ixcc` stated for this build (`certLevelOf`). -/
+  certLevel : Option String := none
+  /-- The explicit level flag the build was given (`fixtureLevel?`), and why. -/
+  levelFlag : Option String := none
+  levelReason : Option String := none
   artifact : String := ""
   deriving Inhabited
 
@@ -402,7 +449,9 @@ def Rec.json (r : Rec) : Json := Json.mkObj [
   ("sha256", optJ r.sha256), ("text_bytes", optJ r.textBytes), ("file_bytes", optJ r.fileBytes),
   ("embed_cert", toJson r.embedCert), ("cert_path", optJ r.certPath),
   ("closure_path", optJ r.closurePath), ("equations_path", optJ r.equationsPath),
-  ("obj_sha256", optJ r.objSha256), ("artifact", .str r.artifact)]
+  ("obj_sha256", optJ r.objSha256), ("artifact", .str r.artifact),
+  ("cert_level", optJ r.certLevel), ("level_flag", optJ r.levelFlag),
+  ("level_reason", optJ r.levelReason)]
 
 def Rec.parse (j : Json) : Except String Rec := do
   let s (k : String) : Except String String := (j.getObjValD k).getStr?
@@ -427,7 +476,10 @@ def Rec.parse (j : Json) : Except String Rec := do
     closurePath := (s "closure_path").toOption,
     equationsPath := (s "equations_path").toOption,
     objSha256 := (s "obj_sha256").toOption,
-    artifact := (s "artifact").toOption.getD "" }
+    artifact := (s "artifact").toOption.getD "",
+    certLevel := (s "cert_level").toOption,
+    levelFlag := (s "level_flag").toOption,
+    levelReason := (s "level_reason").toOption }
 
 def Rec.runEnv (r : Rec) : Array (String × Option String) :=
   (r.env.map fun (k, v) => (k, some v)).toArray ++ (r.unset.map fun k => (k, none)).toArray
@@ -528,6 +580,9 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (bignat : Bool) (f :
   let eqExists ← eqs.pathExists
   let eqFlags := if eqExists then ["--equations", eqs.toString] else []
   let libFlags := if bignat then (match c.o.bignatLib with | some l => ["--bignat-lib", l] | none => []) else []
+  let level? := if (flags ++ c.o.ixccFlags).any levelFlagNames.contains then none
+    else fixtureLevel? f flags
+  let levelFlags := (level?.map fun (flag, _) => [flag]).getD []
   let wantEmbed := macro?.isNone && !rd.diagnostic && c.o.embedCert
   let wantEmitCert := macro?.isSome && macro? != some "RET_UNSUPPORTED" && !rd.diagnostic && c.o.embedCert
   let mkArgs (embed emitCert : Bool) : List String :=
@@ -540,7 +595,7 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (bignat : Bool) (f :
         ["--emit-cert", certFile.toString]
       else []
     ["compile", closure.toString] ++ eqFlags ++ ["--root", f.entryName, "-o", obj.toString] ++
-      exeFlags ++ flags ++ c.o.ixccFlags ++ libFlags ++ ["--stats"]
+      exeFlags ++ flags ++ c.o.ixccFlags ++ levelFlags ++ libFlags ++ ["--stats"]
   let runCompile (embed emitCert : Bool) := do
     let args := mkArgs embed emitCert
     let (o, ms) ← timed (exec c.o.ixcc args (env := #[("IX_BIGNAT_LIB", c.o.bignatLib)]))
@@ -567,12 +622,19 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (bignat : Bool) (f :
   let rec0 : Rec := { base with
     commands := #[c.o.ixcc :: args], compileMs := some ms,
     textBytes := ← textBytes obj, embedCert := didEmbed,
-    certPath := certReal, closurePath := closureReal, equationsPath := eqsReal, objSha256 := objSha }
+    certPath := certReal, closurePath := closureReal, equationsPath := eqsReal, objSha256 := objSha,
+    certLevel := if o.exitCode == 0 then certLevelOf o.stdout else none,
+    levelFlag := level?.map (·.1), levelReason := level?.map (·.2) }
   let status := match o.exitCode with
     | 0 => "built" | 1 => "declined" | 6 => "declined (kernel limit)" | 3 => "rejected"
     | 2 => "failed (usage)" | _ => s!"failed (exit {o.exitCode})"
   if o.exitCode != 0 then
     return [{ rec0 with status, detail := firstLines o.stderr 20, embedCert := false, certPath := none }]
+  let explicitLevel := level?.isSome || (flags ++ c.o.ixccFlags).any levelFlagNames.contains
+  if o.exitCode == 0 && !explicitLevel && !(rec0.certLevel.any (·.startsWith "grounded")) then
+    let built := rec0.certLevel.getD "an unstated level"
+    let detail := s!"built at {built} without a level flag; the default must be grounded"
+    return [{ rec0 with status := "failed (level)", embedCert := false, certPath := none, detail }]
   let process ← match macro? with
     | none =>
       let art := if didEmbed then s!"standalone --exe --embed-cert (mode {c.o.certMode})" else "standalone --exe"
@@ -1080,7 +1142,7 @@ def cmdCheck (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
     if certGateOk && r.embedCert && r.profile == "process" then
       certKind := some "verify-exe"
       if let some bin := r.binary then
-        let vout ← exec o.ixcc ["verify-exe", bin]
+        let vout ← exec o.ixcc (["verify-exe", bin] ++ verifyLevelFlags r.certLevel)
         if vout.exitCode != 0 then
           certGateOk := false
           certGateWhy := s!"ixcc verify-exe failed (exit {vout.exitCode}): {firstLines (vout.stderr ++ vout.stdout) 6}"
