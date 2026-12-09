@@ -663,15 +663,16 @@ theorem rc_neverStuck_of_treeRootT {f : Recheck.RcReplay.Front} {sc : Cert}
       exact neverStuck_of_checkT (view := f.view) h hroot ns hc'
         (rc_view_tree_okT hty hmap hread)
 
-/-- **Never stuck at a root of the plain-RC shape checkers** (`rcDataRootOk`: a `Nat` root or a
-first-order data root), under the trap-allowing certificate check. -/
+/-- **Never stuck at a root of the plain-RC shape checkers** (`rcDataRootOk`: a `Nat` root, an
+enumeration root or a first-order data root), under the trap-allowing certificate check. -/
 theorem rc_neverStuck_of_dataRootT {f : Recheck.RcReplay.Front} {sc : Cert}
     (h : certOkT f.src sc = true) {r : Nat} (ns : List Nat)
     (hn : rcDataRootOk f sc r ns.length = true) : NeverStuck f.source (r, ns) := by
-  unfold rcDataRootOk at hn
+  unfold rcDataRootOk rcRootOk at hn
   simp only [Bool.or_eq_true] at hn
-  rcases hn with hn | hn
+  rcases hn with (hn | hn) | hn
   · exact rc_neverStuck_of_checkT_nat h ns hn
+  · exact rc_neverStuck_of_checkT_enum h ns hn
   · exact rc_neverStuck_of_treeRootT h ns hn
 
 end TreeT

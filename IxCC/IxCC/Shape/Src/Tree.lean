@@ -572,20 +572,21 @@ def treeMapOn (src : Src.Program) (checked : Src.Relevance.Checked) (T : List La
     | _, _ => []
   | none => []
 
-/-- **A root of the plain-RC shape checkers**: a `Nat` root, or a tree root (a first-order
-constructor tree of `Nat`s: a pair, a list, a tree of them) under the proposed entry map. -/
+/-- **A root of the plain-RC shape checkers**: `rcRootOk` (a `Nat` root, an enumeration root,
+or a tree root: a first-order constructor tree of `Nat`s such as a pair, a list, a tree of
+them) under the proposed entry map. -/
 def rcDataRootOk (f : Recheck.RcReplay.Front) (sc : Cert) (r n : Nat) : Bool :=
-  natRootOk f.src sc r n ||
-    treeRootOk f sc (treeMapOn f.src f.checked f.anf.ctors f.tys sc r n) r n
+  rcRootOk f sc (treeMapOn f.src f.checked f.anf.ctors f.tys sc r n) r n
 
 /-- **Functional progress at a root of the plain-RC shape checkers, from the checks.** -/
 theorem rc_neverWrong_of_dataRoot {f : Recheck.RcReplay.Front} {sc : Cert}
     (h : certOk f.src sc = true) {r : Nat} (ns : List Nat)
     (hn : rcDataRootOk f sc r ns.length = true) : NeverWrong f.source (r, ns) := by
-  unfold rcDataRootOk at hn
+  unfold rcDataRootOk rcRootOk at hn
   simp only [Bool.or_eq_true] at hn
-  rcases hn with hn | hn
+  rcases hn with (hn | hn) | hn
   · exact rc_neverWrong_of_check h ns hn
+  · exact rc_neverWrong_of_enumRoot h ns hn
   · exact rc_neverWrong_of_treeRoot h ns hn
 
 /-- The readback types of a replayed artifact's roots, as the reference-counted front whose
@@ -593,11 +594,26 @@ projection it is computes them (`Recheck.RcReplay.Front.tys`). -/
 def artTys (a : Recheck.Artifact) (r : Nat) : Option (Rt.Sig × Rt.FoTy) :=
   (a.src.roots[r]?).bind fun entry => Recheck.rootTy a.src a.cfg entry.2
 
+/-- `rcEnumRootOk` on a replayed `Recheck.Artifact`, reading through the view its front would
+have (`Recheck.RcReplay.treeViewOf` over the Anf constructors and `artTys`). -/
+def artEnumRootOk (a : Recheck.Artifact) (sc : Cert) (r n : Nat) : Bool :=
+  match a.src.roots[r]? with
+  | some (_, c) =>
+    sc.enums.any fun e =>
+      decide (lookupEnum sc.enums e.1 = some e.2) &&
+      decide ((c, ([] : Levels), arrows (List.replicate n .nat) (.enum e.1)) ∈ sc.insts) &&
+      e.2.all fun c' =>
+        decide ((IxCC.Lam.Erase.Input.ofProgram a.src a.checked).lvls c' = 0) &&
+        (Recheck.RcReplay.treeViewOf a.anf.ctors (artTys a) r (Lang.obs (S := CheckedProgram)
+          ((IxCC.Lam.Erase.Input.ofProgram a.src a.checked, Value.con c' [] [] []) :
+            Lang.Val CheckedProgram))).isSome
+  | none => false
+
 /-- `rcDataRootOk` on a replayed `Recheck.Artifact` (`RcReplay.Artifact.toRecheckArtifact`,
 `OptReplay.RcOptArtifact.toRecheckArtifact` keep the front's source, annotation, Anf program and
 base Cfg program). -/
 def artDataRootOk (a : Recheck.Artifact) (sc : Cert) (r n : Nat) : Bool :=
-  natRootOk a.src sc r n ||
+  natRootOk a.src sc r n || artEnumRootOk a sc r n ||
     treeRootOkOn a.src a.checked a.anf.ctors (artTys a) sc
       (treeMapOn a.src a.checked a.anf.ctors (artTys a) sc r n) r n
 
@@ -609,8 +625,8 @@ theorem rcDataRootOk_of_art {f : Recheck.RcReplay.Front} {a : Recheck.Artifact}
   have e : f.tys = artTys a := by
     funext r
     simp only [Recheck.RcReplay.Front.tys, artTys, hs, hcfg]
-  unfold rcDataRootOk treeRootOk
-  unfold artDataRootOk at h
+  unfold rcDataRootOk rcRootOk treeRootOk rcEnumRootOk Recheck.RcReplay.Front.view
+  unfold artDataRootOk artEnumRootOk at h
   rw [e, hs, hc, ha]
   exact h
 

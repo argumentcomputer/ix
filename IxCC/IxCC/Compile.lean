@@ -551,7 +551,7 @@ def checkShapeZero (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert :
 
 /-- **HOOK (a) on a plain-RC replay artifact** at `n` parameters: checks `sc` against
 `a.front.src` via `SrcShape.certOk` and checks root 0 via `SrcShape.rcDataRootOk` (a `Nat`
-root, or a first-order constructor tree of `Nat`s that the root's tree view reads). -/
+root, an enumeration root, or a first-order constructor tree of `Nat`s that the root's tree view reads). -/
 def checkShapeRc (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
   let sc := shapeCertOf a.front.src
   if maxShapeInsts < sc.insts.length then
@@ -592,8 +592,8 @@ def checkShapeZeroT (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert 
     .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
 
 /-- **HOOK (a), trap-allowing discipline, on a plain-RC replay artifact** at `n` parameters:
-`SrcShape.certOkT` on the RC front's source and `SrcShape.rcDataRootOk` (a `Nat` root or a
-first-order data root). -/
+`SrcShape.certOkT` on the RC front's source and `SrcShape.rcDataRootOk` (a `Nat` root, an
+enumeration root or a first-order data root). -/
 def checkShapeRcT (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
   let sc := shapeCertTOf a.front.src
   if maxShapeInsts < sc.insts.length then

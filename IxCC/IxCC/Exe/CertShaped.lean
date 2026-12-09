@@ -17,8 +17,8 @@ introducing an import cycle with `IxCC.Shape.Progress`:
 
 - `checkArtifactShape` / `checkAllRootsShape`: verifies the untrusted shape producer's
   certificate on the replayed `Recheck.Artifact` via `SrcShape.certOk` and `SrcShape.rootOk`
-  (zero-RC / immortal) or `SrcShape.artDataRootOk` (plain-RC: a `Nat` root or a first-order
-  data root read by the reference-counted tree view).
+  (zero-RC / immortal) or `SrcShape.artDataRootOk` (plain-RC: a `Nat` root, an enumeration
+  root or a first-order data root read by the reference-counted tree view).
 - `checkArtifactGrounded`: runs production `IxCC.Correct.groundShapeCheck` (zero-RC /
   immortal) or `IxCC.Correct.groundShapeCheckRc` (plain-RC) on the exact replayed artifact
   and shape certificate, failing closed on `--bignat`, `--opt`, and `--machine`.
