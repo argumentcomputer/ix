@@ -217,6 +217,18 @@ private def countPshufd (p : VProgram) : Nat :=
 -- And lowers cleanly through `Alloc → Validate → Stacking → X86.Encode`
 #guard lowerAndCheck arxOpt == true
 
+private def countPshufb (p : VProgram) : Nat :=
+  p.funcs.foldl (fun n f =>
+    f.blocks.foldl (fun n b =>
+      b.body.foldl (fun n i => match i with | .vec (.vbin .pshufb ..) => n + 1 | _ => n) n) n) 0
+
+-- Byte-multiple rotates (16, 24) stay `psrld`/`pslld`/`por` on the portable target: the
+-- selector's SLP pass emits no SSSE3 `pshufb`, so the result is admitted at `.base`.
+#guard countPshufb arxOpt == 0
+#guard progAllowsIsa .base arxOpt == true
+#guard countPshufb (RegSimd.optProgramWith .base arxTwoBlockProg) == 0
+#guard progAllowsIsa .base (RegSimd.optProgramWith .base arxTwoBlockProg) == true
+
 -- Bit-exact `Xv.eval` agreement on a seeded 16-word state buffer
 private def evalWords (p : VProgram) : Option (List Word × List Word) :=
   let mem := Region.initial 42
