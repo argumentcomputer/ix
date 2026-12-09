@@ -115,7 +115,10 @@ certificate is produced and replayed; otherwise the immortal policy (never weake
 contracts or `assert.*`). It prints `rc policy: …` naming the policy it compiled under, and for
 the immortal fallback the reason plain RC was refused (stage, code and message: for example
 `cert: own.plain: own.cert.budget: …` with the measured captured work and the limit when the
-ownership certificate is past `Anf.maxCapturedWork`). `--rc on` enforces strict plain RC (declining
+ownership certificate is past `Anf.maxCapturedWork`). When the closure carries definition
+assertions (`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`), `compile` prints `assertions: N checked
+…`: the assertions of constants with a compiled function in the target's reach, which the claim
+covers; assertions on constants outside that reach are listed as not claimed. `--rc on` enforces strict plain RC (declining
 programs outside its domain). `--rc off` (legacy/baseline opt-out) compiles a zero-RC-format
 certificate on the immortal backend.
 
@@ -1325,15 +1328,36 @@ def originLabel (inp : Input) (names : Std.HashMap _root_.Address String) (c : N
     | none => some s!"#{a}"
   | _ => none
 
+/-- The closure's name table keyed by record address (empty when the closure has none). -/
+def originNames (inp : Input) : Std.HashMap _root_.Address String :=
+  match Src.AutoHints.extractNamedMap inp.env with
+  | .ok m => m.fold (fun acc n a => acc.insert (Src.KernelFront.kaddr a) n) {}
+  | .error _ => {}
+
+/-- The assertion line of a compile, `none` when no constant of the closure carries a
+non-default `Definition.asserts`. A constant counts as checked when some function of the
+replayed program originates from it: the assertion checkers run over every such function. The
+others have no compiled function in the target's reach (never reached, or inlined into a caller,
+which `checkMidNoUnsafeInline` gates); their assertions are not part of the claim, and the line
+names them. -/
+def assertsLine (inp : Input) (a : Artifact) : Option String :=
+  let written := (inp.kernel.rd.assertsMap inp.program).toList.map (·.1)
+  if written.isEmpty then none else
+  let reached := a.cfg.funList.filterMap fun (_, fd) => DefAsserts.gkeyOrigin? fd.key
+  let (checked, unreached) := written.partition reached.contains
+  let base := s!"assertions: {checked.length} checked on constants the target reaches"
+  if unreached.isEmpty then some base else
+  let names := originNames inp
+  let labels := unreached.map fun c => (originLabel inp names c).getD s!"constant {c}"
+  some s!"{base}; {unreached.length} not claimed, no compiled function in the target's reach: \
+    {", ".intercalate labels}"
+
 /-- Name the source constants an `assert.*` refusal mentions: the checkers write a source
 constant as `constant <c>` (its ingress index), which only the CLI, holding the closure's
 reading and name table, can turn into `originLabel`. Other errors are unchanged. -/
 def nameOrigins (inp : Input) (e : Err) : Err :=
   if !e.code.startsWith "assert." then e else
-  let names : Std.HashMap _root_.Address String :=
-    match Src.AutoHints.extractNamedMap inp.env with
-    | .ok m => m.fold (fun acc n a => acc.insert (Src.KernelFront.kaddr a) n) {}
-    | .error _ => {}
+  let names := originNames inp
   let parts := e.message.splitOn "constant "
   let rest := parts.tail.map fun p =>
     let digits := (p.takeWhile Char.isDigit).toString
@@ -1665,6 +1689,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     trapAllowed := t
     stdout := stdout.push (certStatusLine level (trapAllowed := trapAllowed) (dataResult := d))
   if let some n ← ExceptT.mk (pure (tierCheck o a.backend.program)) then IO.eprintln n
+  if let some l := assertsLine c.inp a then stdout := stdout.push l
   stdout := stdout.push (requiresLine a.backend.program)
   if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := c.cert.toUTF8 }
   if let some f := o.signatures then
@@ -2074,6 +2099,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     stdout := stdout.push s!"certificate accepted: object {a.object.size} bytes, text {a.backend.encoded.text.size} bytes, \
       exports {a.roots.map (·.symbol)}"
   if let some p := r.policy then stdout := stdout.push s!"rc policy: {p}"
+  if let some l := assertsLine inp a then stdout := stdout.push l
   stdout := stdout.push (requiresLine a.backend.program)
   if o.stats then
     stdout := stdout.push (envelopeLine inp)
