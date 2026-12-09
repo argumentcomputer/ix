@@ -86,11 +86,40 @@ theorem Embedded.shipped_of_grounded.{u} {limits : Ix.Kernel.Admission.Limits}
       correctGroundedShipped_of_verifyExeBytesGroundedBytes.{u} h hrole'
     exact ⟨vg, envBytes, hvg, .inr ⟨addrs, hconv, hc⟩⟩
 
+/-- **No run of the file reaches a state the processor's specification leaves open**
+(`Process.Unspecified`): the second clause of `Tier2` without the system-call envelope. -/
+def NeverUnspecified (exe : ByteArray) : Prop :=
+  ∀ args, ArgsOk args → ∀ s₀, LoadedFile exe args s₀ →
+    ∀ σ s, FileRun exe s₀ σ s → ¬ Unspecified (execImage exe) s
+
+/-- A file that never goes wrong never reaches an unspecified state: such a state continues
+with an undocumented system call (`Run.other_of_unspecified`), which `PlainExeOutcome` with an
+empty escape excludes. -/
+theorem CorrectTodayShippedNoWrongAt.neverUnspecified {limits : Ix.Kernel.Admission.Limits}
+    {claim : CompileClaim} {exe : ByteArray} (h : CorrectTodayShippedNoWrongAt limits claim exe) :
+    NeverUnspecified exe := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfile⟩ := h
+  intro args hargs s₀ hload σ s hr hu
+  obtain ⟨_, _, _, hfalse, _⟩ := IxCC.Exe.Plain.PlainExeOutcome.goesWrong_of_other
+    ((hfile args hargs s₀ hload).1 _ (Run.other_of_unspecified hr hu 0))
+  exact hfalse
+
+/-- A file that is never stuck never reaches an unspecified state: `PlainExeOutcomeT` with an
+empty escape excludes the undocumented system call such a state continues with. -/
+theorem CorrectTodayShippedNoStuckAt.neverUnspecified {limits : Ix.Kernel.Admission.Limits}
+    {claim : CompileClaim} {exe : ByteArray} (h : CorrectTodayShippedNoStuckAt limits claim exe) :
+    NeverUnspecified exe := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfile⟩ := h
+  intro args hargs s₀ hload σ s hr hu
+  obtain ⟨_, _, _, hfalse, _⟩ := IxCC.Exe.Plain.PlainExeOutcomeT.goesWrong_of_other
+    ((hfile args hargs s₀ hload).1 _ (Run.other_of_unspecified hr hu 0))
+  exact hfalse
+
 /-- **What `verify-exe` establishes on a plain executable, by the level its trailer records.**
 Whenever `Exe.Cert.verifyExeBytesCertified` (`Check.run` at the recorded parameters) accepts a
 plain file: at the shaped level the file never goes wrong (`CorrectTodayShippedNoWrongAt`) on
 the trap-free route and is never stuck (`CorrectTodayShippedNoStuckAt`) on the trap-allowing
-one; at the grounded level, whenever the verified claim names a role table, `LayoutIs`, `Tier1`
+one, and on both no run reaches an unspecified state (`NeverUnspecified`); at the grounded level, whenever the verified claim names a role table, `LayoutIs`, `Tier1`
 and `Tier2` hold on the file over `shippedClaim`. Every case rests on the shape certificate the
 trailer ships, checked, never on one the verifier produced. -/
 theorem shipped_of_verifyExeBytesCertified.{u} {minLevel : X86.Exe.Cert.CertLevel}
@@ -100,9 +129,9 @@ theorem shipped_of_verifyExeBytesCertified.{u} {minLevel : X86.Exe.Cert.CertLeve
       .ok vc)
     (hkind : vc.verified.exeKind = .plain) :
     (vc.enforcedLevel = .shaped → vc.trapAllowed = false →
-      CorrectTodayShippedNoWrongAt limits vc.verified.claim exe) ∧
+      CorrectTodayShippedNoWrongAt limits vc.verified.claim exe ∧ NeverUnspecified exe) ∧
     (vc.enforcedLevel = .shaped → vc.trapAllowed = true →
-      CorrectTodayShippedNoStuckAt limits vc.verified.claim exe) ∧
+      CorrectTodayShippedNoStuckAt limits vc.verified.claim exe ∧ NeverUnspecified exe) ∧
     (vc.enforcedLevel = .grounded → ∀ roleTable, vc.verified.claim.roleTable = some roleTable →
       ∃ (vg : IxCC.Exe.Cert.VerifiedExeGrounded) (envBytes : ByteArray),
         vg.verified = vc.verified ∧
@@ -118,17 +147,19 @@ theorem shipped_of_verifyExeBytesCertified.{u} {minLevel : X86.Exe.Cert.CertLeve
   · rw [hs] at he
     subst he
     rw [← htr, hf] at ht
-    exact shipped_of_verifyExeBytesCertified_shaped_trapFree h hl ht hkind
+    have hc := shipped_of_verifyExeBytesCertified_shaped_trapFree h hl ht hkind
+    exact ⟨hc, hc.neverUnspecified⟩
   · rw [hs] at he
     subst he
     rw [← htr, htt] at ht
-    obtain ⟨-, -, -, hk, -⟩ := IxCC.Check.run_shaped hrun
+    obtain ⟨-, -, -, -, hk, -⟩ := IxCC.Check.run_shaped hrun
     have hb' : IxCC.Exe.Cert.isBytesExePayload exe = false := by
       rw [hb]; cases kind <;> simp_all [IxCC.Exe.Cert.exeKind_beq_eq_decide]
-    exact shipped_of_verifyExeBytesCertified_shaped_trap h hl ht hb' hkind
+    have hc := shipped_of_verifyExeBytesCertified_shaped_trap h hl ht hb' hkind
+    exact ⟨hc, hc.neverUnspecified⟩
   · rw [hg] at he
     subst he
-    obtain ⟨vg, hvg, -, hB, hT, hS⟩ := IxCC.Check.run_grounded hrun
+    obtain ⟨vg, hvg, -, -, hB, hT, hS⟩ := IxCC.Check.run_grounded hrun
     have hrole' : vg.verified.claim.roleTable = some roleTable := hvg ▸ hrole
     have hkind' : vg.verified.exeKind = .plain := hvg ▸ hkind
     cases hk : kind

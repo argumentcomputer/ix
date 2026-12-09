@@ -217,7 +217,8 @@ theorem _root_.IxCC.Check.run_grounded {trap : Bool} {kind : ExeKind} {isa : Xv.
     {limits : Ix.Kernel.Admission.Limits} {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
     (h : Check.run ⟨.grounded, trap, kind, isa⟩ exeBytes extEnv? extEq? limits bigNatTrust =
       .ok vc) :
-    ∃ vg : VerifiedExeGrounded, vg.verified = vc.verified ∧ vc.trapAllowed = trap ∧
+    ∃ vg : VerifiedExeGrounded, vg.verified = vc.verified ∧ vc.shapeCert? = some vg.shapeCert ∧
+      vc.trapAllowed = trap ∧
       (kind = .bytes → verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits = .ok vg) ∧
       (kind ≠ .bytes → trap = true →
         verifyExeBytesGroundedT exeBytes extEnv? extEq? limits = .ok vg) ∧
@@ -230,7 +231,7 @@ theorem _root_.IxCC.Check.run_grounded {trap : Bool} {kind : ExeKind} {isa : Xv.
   obtain ⟨_, -, h⟩ := except_bind_ok h
   cases kind <;> cases trap <;> simp at hbt <;> simp at h <;>
     obtain ⟨vg, hv, h⟩ := except_bind_ok h <;> cases h <;>
-    exact ⟨vg, rfl, rfl, by simp [hv], by simp [hv], by simp [hv]⟩
+    exact ⟨vg, rfl, rfl, rfl, by simp [hv], by simp [hv], by simp [hv]⟩
 
 /-- `Check.run`'s acceptance at the shaped level is the acceptance of the shaped verifier for the
 recorded route; a standard-input executable is refused at this level. -/
@@ -239,8 +240,8 @@ theorem _root_.IxCC.Check.run_shaped {trap : Bool} {kind : ExeKind} {isa : Xv.Se
     {limits : Ix.Kernel.Admission.Limits} {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
     (h : Check.run ⟨.shaped, trap, kind, isa⟩ exeBytes extEnv? extEq? limits bigNatTrust =
       .ok vc) :
-    ∃ vs : VerifiedExeShaped, vs.verified = vc.verified ∧ vc.trapAllowed = trap ∧
-      kind ≠ .bytes ∧
+    ∃ vs : VerifiedExeShaped, vs.verified = vc.verified ∧ vc.shapeCert? = some vs.shapeCert ∧
+      vc.trapAllowed = trap ∧ kind ≠ .bytes ∧
       (trap = true → verifyExeBytesShapedT exeBytes extEnv? extEq? limits = .ok vs) ∧
       (trap = false → verifyExeBytesShaped exeBytes extEnv? extEq? limits = .ok vs) := by
   unfold Check.run at h
@@ -253,7 +254,7 @@ theorem _root_.IxCC.Check.run_shaped {trap : Bool} {kind : ExeKind} {isa : Xv.Se
     | (cases h; done)
     | (obtain ⟨vs, hv, h⟩ := except_bind_ok h
        cases h
-       exact ⟨vs, rfl, rfl, by simp, by simp [hv], by simp [hv]⟩)
+       exact ⟨vs, rfl, rfl, rfl, by simp, by simp [hv], by simp [hv]⟩)
 
 /-- `Check.run`'s acceptance at the replay-only level is `verifyExeBytesAny`'s, with the
 recorded trap-allowing flag. -/
@@ -295,7 +296,7 @@ theorem _root_.IxCC.Check.run_enforced {p : Check.Params} {exeBytes : ByteArray}
     cases h
     rfl
   | shaped =>
-    obtain ⟨_, -, ht, -⟩ := Check.run_shaped h
+    obtain ⟨_, -, -, ht, -⟩ := Check.run_shaped h
     refine ⟨?_, ht⟩
     unfold Check.run at h
     obtain ⟨_, -, h⟩ := except_bind_ok h
@@ -309,7 +310,7 @@ theorem _root_.IxCC.Check.run_enforced {p : Check.Params} {exeBytes : ByteArray}
          cases h
          rfl)
   | grounded =>
-    obtain ⟨_, -, ht, -⟩ := Check.run_grounded h
+    obtain ⟨_, -, -, ht, -⟩ := Check.run_grounded h
     refine ⟨?_, ht⟩
     unfold Check.run at h
     obtain ⟨_, -, h⟩ := except_bind_ok h

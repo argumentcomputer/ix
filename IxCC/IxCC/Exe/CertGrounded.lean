@@ -40,7 +40,7 @@ theorem verifyExeBytesCertified_grounded_route {exeBytes : ByteArray}
   | replayOnly => simp [CertLevel.rank] at hmin
   | shaped => simp [CertLevel.rank] at hmin
   | grounded =>
-    obtain ⟨vg, hvg, htr, hB, hT, hS⟩ := Check.run_grounded hrun
+    obtain ⟨vg, hvg, -, htr, hB, hT, hS⟩ := Check.run_grounded hrun
     subst htr
     refine ⟨vg, hvg, ht, hnt, ?_, ?_, ?_⟩ <;> cases kind <;> simp_all [exeKind_beq_eq_decide]
 
@@ -87,7 +87,7 @@ theorem verifyExeBytesCertified_shaped_route {minLevel : CertLevel} {exeBytes : 
   obtain ⟨level, trap, kind, isa⟩ := p
   have hlev : level = .shaped := Except.ok.inj (hl'.symm.trans hl)
   subst hlev
-  obtain ⟨vs, hvs, htr, hk, hT, hS⟩ := Check.run_shaped hrun
+  obtain ⟨vs, hvs, -, htr, hk, hT, hS⟩ := Check.run_shaped hrun
   subst htr
   refine ⟨vs, hvs, ht, hnt, ?_, ?_, ?_⟩ <;> cases kind <;> simp_all [exeKind_beq_eq_decide]
 

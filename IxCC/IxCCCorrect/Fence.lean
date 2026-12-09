@@ -1177,6 +1177,12 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.shipped_of_verifyExeBytesCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.shipped_of_verifyExeBytesCertified
 
+/-- info: 'IxCC.Correct.CorrectTodayShippedNoWrongAt.neverUnspecified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.CorrectTodayShippedNoWrongAt.neverUnspecified
+
+/-- info: 'IxCC.Correct.CorrectTodayShippedNoStuckAt.neverUnspecified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.CorrectTodayShippedNoStuckAt.neverUnspecified
+
 /-- info: 'IxCC.Correct.compileCore_embedded_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.compileCore_embedded_grounded
 

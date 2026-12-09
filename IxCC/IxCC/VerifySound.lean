@@ -1545,13 +1545,13 @@ theorem verifyExeBytesCertified_sound_at {minLevel : X86.Exe.Cert.CertLevel}
     obtain ⟨level, trap, kind, isa⟩ := p
     simp only at hlev
     subst hlev
-    obtain ⟨vs, hvs, -, hk, hT, hS⟩ := Check.run_shaped hrun
+    obtain ⟨vs, hvs, -, -, hk, hT, hS⟩ := Check.run_shaped hrun
     exact ⟨hk, vs, hvs, hT, hS⟩
   · intro hlev
     obtain ⟨level, trap, kind, isa⟩ := p
     simp only at hlev
     subst hlev
-    obtain ⟨vg, hvg, -, hB, hT, hS⟩ := Check.run_grounded hrun
+    obtain ⟨vg, hvg, -, -, hB, hT, hS⟩ := Check.run_grounded hrun
     exact ⟨vg, hvg, hB, hT, hS⟩
 
 /-- The `defaultLimits` instance of `verifyExeBytesCertified_sound_at`. -/
