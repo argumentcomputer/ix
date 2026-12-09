@@ -634,6 +634,27 @@ def checkGroundReplay (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.
     .error { stage := .cert, code := "ground.kind",
              message := "stdin executables are grounded through the byte-root verifier" }
 
+/-- **HOOK (b) on the array route**: `checkGroundReplay` with the array grounding decisions
+`IxCC.Correct.groundShapeCheckA` (zero-RC / immortal) and `groundShapeCheckRcFrontA` (plain-RC, on
+the replayed front), against a certificate `checkShapeT` verified. -/
+def checkGroundReplayT (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.ExeKind)
+    (target : Ixon.Address) (sc : SrcShape.Cert) : Except Err IxCC.Correct.Abi :=
+  match kind, rep with
+  | .plain, .zero cert a =>
+    match IxCC.Correct.groundShapeCheckA inp cert a sc target with
+    | .ok abi => .ok abi
+    | .error msg => .error { stage := .cert, code := "ground.tier1", message := msg }
+  | .plain, .plain cert rc _ =>
+    match IxCC.Correct.groundShapeCheckRcFrontA inp cert rc.front sc target with
+    | .ok abi => .ok abi
+    | .error msg => .error { stage := .cert, code := "ground.tier1", message := msg }
+  | .machine, _ =>
+    .error { stage := .cert, code := "ground.kind",
+             message := "grounding covers plain executables only (use --shape-only for machines)" }
+  | .bytes, _ =>
+    .error { stage := .cert, code := "ground.kind",
+             message := "stdin executables are grounded through the byte-root verifier" }
+
 /-- **HOOK (b): production kernel-meaning grounding hook** for `compileGrounded`.
 Runs `IxCC.Correct.groundShapeCheck` (zero-RC / immortal) or `groundShapeCheckRc`
 (plain-RC) on the exact replay artifact and shape certificate `sc` verified by HOOK (a),

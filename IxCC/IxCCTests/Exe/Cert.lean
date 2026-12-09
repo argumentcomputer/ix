@@ -544,6 +544,37 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       runChecked a "array_qsort_shaped 1000" aqExe ["1000"] 0 "1000413603308\n" ""
   out := out.push "array_qsort_shaped (plain, shaped, trap-allowing): compiled and verified"
 
+  -- 1c. The same program at the default level: grounded on the array route
+  --     (`groundShapeCheckRcFrontA` / `groundShapeCheckA`, `verifyExeBytesGroundedT`).
+  let aqgExe := work / "array_qsort_grounded"
+  let cAqg ← IxCC.Cli.main ["compile", s!"{arrFx}/array-qsort.ixe", "--equations",
+    s!"{arrFx}/array-qsort.equations.json", "--exe", aqgExe.toString, "--embed-cert"]
+  expectEq a cAqg 0 "ixcc compile --exe --embed-cert (array-qsort, default grounded)"
+  if cAqg == 0 then
+    let aqgBytes ← IO.FS.readBinFile aqgExe
+    match verifyExeBytesGrounded aqgBytes with
+    | .ok _ => expect a false "array-qsort: the scalar grounded verifier accepted an array program"
+    | .error e =>
+      expect a (e.code.startsWith "shape.")
+        s!"array-qsort: the scalar grounded verifier refuses at the shape check (got {e.code})"
+    match verifyExeBytesGroundedT aqgBytes with
+    | .ok _ => pure ()
+    | .error e => expect a false s!"array-qsort: verifyExeBytesGroundedT refused: {e.render}"
+    match IxCC.Exe.Cert.verifyExeBytesCertified .grounded aqgBytes with
+    | .ok c =>
+      expect a (c.enforcedLevel == .grounded && c.trapAllowed && c.verified.certLevel == .grounded)
+        "array-qsort: verified at .grounded, trap-allowing"
+    | .error e => expect a false s!"array-qsort: verifyExeBytesCertified .grounded refused: {e.render}"
+    match IxCC.verifyExeBytesCertified .grounded aqgBytes with
+    | .ok c =>
+      expect a (c.enforcedLevel == .grounded && c.shape?.map (·.1) == some .array)
+        "array-qsort: IxCC.verifyExeBytesCertified .grounded reports the array shape mode"
+    | .error e => expect a false s!"array-qsort: IxCC.verifyExeBytesCertified .grounded refused: {e.render}"
+    let vcAqg ← IxCC.Cli.main ["verify-exe", aqgExe.toString, "--grounded"]
+    expectEq a vcAqg 0 "ixcc verify-exe --grounded (array-qsort)"
+    if o.run then
+      runChecked a "array_qsort_grounded 1000" aqgExe ["1000"] 0 "1000413603308\n" ""
+  out := out.push "array_qsort_grounded (plain, grounded, trap-allowing): compiled and verified"
 
   -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy; optimized and grounded by default)
   let fibRcExe := work / "fib_rc_cert"

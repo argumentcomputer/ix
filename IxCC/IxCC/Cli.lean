@@ -1348,6 +1348,40 @@ def checkArtifactShapeOrT (policy : CompilePolicy) (kind : X86.Exe.Cert.ExeKind)
       | .error eT => .error { e with message := s!"{e.message}; trap-allowing shape check: {eT.message}" }
     else .error e
 
+/-- HOOK (a) + HOOK (b) on what `Compile.check` accepted: the scalar shape discipline and its
+grounding (`Compile.checkShape`, `Compile.checkGroundReplay`), else, for a plain executable refused
+on its shape, the trap-allowing shape discipline and the array grounding (`Compile.checkShapeT`,
+`Compile.checkGroundReplayT`). A program the scalar shape check accepts and its grounding refuses
+stays refused. Returns whether the trap-allowing route is the one that accepted. -/
+def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
+    (kind : X86.Exe.Cert.ExeKind) (target : Ixon.Address) : Except Err Bool :=
+  match Compile.checkShape rep n with
+  | .ok sc => (Compile.checkGroundReplay inp rep kind target sc).map fun _ => false
+  | .error e =>
+    if kind == .plain && e.code.startsWith "shape." then
+      match Compile.checkShapeT rep n with
+      | .ok sc => (Compile.checkGroundReplayT inp rep kind target sc).map fun _ => true
+      | .error eT => .error { e with message := s!"{e.message}; trap-allowing shape check: {eT.message}" }
+    else .error e
+
+/-- HOOK (a) + HOOK (b) on a replayed artifact: `Exe.Cert.checkArtifactShape` and
+`Exe.Cert.checkArtifactGrounded`, else, for a plain executable refused on its shape,
+`Exe.Cert.checkArtifactShapeT` and `Exe.Cert.checkArtifactGroundedT`. Returns whether the
+trap-allowing route is the one that accepted. -/
+def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
+    (policy : CompilePolicy) (target : Ixon.Address) (kind : X86.Exe.Cert.ExeKind) (arity : Nat)
+    (certText : String) (a : Artifact) : Except Err Bool :=
+  match Exe.Cert.checkArtifactShape policy kind arity a with
+  | .ok sc =>
+    (Exe.Cert.checkArtifactGrounded cfg inp policy target kind certText a sc).map fun _ => false
+  | .error e =>
+    if kind == .plain && e.code.startsWith "shape." then
+      match Exe.Cert.checkArtifactShapeT policy kind arity a with
+      | .ok sc =>
+        (Exe.Cert.checkArtifactGroundedT cfg inp policy target kind certText a sc).map fun _ => true
+      | .error eT => .error { e with message := s!"{e.message}; trap-allowing shape check: {eT.message}" }
+    else .error e
+
 /-- Honest user-facing status line for each enforced certification level. -/
 def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
     (trapAllowed : Bool := false) : String :=
@@ -1361,7 +1395,11 @@ def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false
       "certification: shaped (HOOK (a) shape verified, no stuck-source escape; \
         grounding not run — kernel meaning not established)"
   | .grounded =>
-    if viaDefaultExe then
+    if trapAllowed then
+      "certification: grounded, trap-allowing (HOOK (a) array shape + HOOK (b) kernel-meaning \
+        Tier1/Tier2 grounding verified; the source may trap and the executable reports it, never \
+        printing an answer)"
+    else if viaDefaultExe then
       "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2 grounding \
         verified; Compile.compileCertifiedGrounded)"
     else
@@ -1402,9 +1440,9 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     let out ← compileStep fun _ => Compile.build target opts c
     match o.effectiveCertLevel with
     | .grounded =>
-      let sc ← compileStep fun _ =>
-        Compile.checkShape c.replay (Compile.paramsOf opts.kind out.claim.arity)
-      let () ← compileStep fun _ => Compile.groundHookTier1 c out sc
+      trapAllowed ← compileStep fun _ =>
+        checkShapeGroundOrT c.inp c.replay (Compile.paramsOf opts.kind out.claim.arity)
+          out.claim.options.kind out.claim.target
     | .shaped =>
       trapAllowed ← compileStep fun _ =>
         checkShapeOrT c.replay (Compile.paramsOf opts.kind out.claim.arity) opts.kind
@@ -1429,8 +1467,8 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     let arity := (a.roots.head?.map (·.params)).getD 0
     match o.effectiveCertLevel with
     | .grounded =>
-      let sc ← compileStep fun _ => Compile.checkShape c.replay (Compile.paramsOf opts.kind arity)
-      let _ ← compileStep fun _ => Compile.checkGroundReplay c.inp c.replay opts.kind target sc
+      trapAllowed ← compileStep fun _ =>
+        checkShapeGroundOrT c.inp c.replay (Compile.paramsOf opts.kind arity) opts.kind target
     | .shaped =>
       trapAllowed ← compileStep fun _ =>
         checkShapeOrT c.replay (Compile.paramsOf opts.kind arity) opts.kind
@@ -1669,11 +1707,9 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       else
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         let arity := (a.roots.head?.map (·.params)).getD 0
-        let sc ← phase .declined (lift fun _ =>
-          Exe.Cert.checkArtifactShape shapePolicy exeKind arity a)
-        let _ ← phase .declined (lift fun _ =>
-          Exe.Cert.checkArtifactGrounded cfg inp shapePolicy target exeKind text a sc)
-      stdout := stdout.push (certStatusLine .grounded)
+        trapAllowed ← phase .declined (lift fun _ =>
+          checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a)
+      stdout := stdout.push (certStatusLine .grounded (trapAllowed := trapAllowed))
     | .shaped =>
       if cliCert matches .bigNat _ then
         failure .rejected (Exe.err "exe.cert.bignat"
