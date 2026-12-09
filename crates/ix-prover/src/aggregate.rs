@@ -1279,7 +1279,7 @@ impl Formal {
     };
     let spill_dir = resolve_prover_spill_dir()?;
     let host_ram_limit_bytes = options.max_ram_bytes;
-    ixvm::register_compiled_trace();
+    crate::register_compiled_traces();
     eprintln!(
       "[lanes] active executors: ixvm={}, aggr={}",
       ixvm.program().executor().name(),

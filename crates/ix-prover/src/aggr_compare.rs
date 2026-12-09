@@ -314,6 +314,7 @@ fn prove_and_verify_aggr(
   record: &Execution<Field>,
   pub_args: &[u64],
 ) -> Result<ProveMetrics, String> {
+  crate::register_compiled_traces();
   let prover = system.prover(None)?;
   let args = system.program().checked().field().decode(pub_args)?;
   let options = Options { max_ram_bytes: Some(8 << 30), ..Options::default() };
