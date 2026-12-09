@@ -37,9 +37,6 @@ ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]
     [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]
     [--expect-target ADDR] [--expect-env ADDR]
     [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats]
-ixcc thread-exe --obj WORKER.o -o OUT.elf [--root NAME] [--arity 2..5] [--reduce sum|xor]
-    [--threads 1..64] [--stack BYTES] [--region BYTES] [--shared-input FILE] [--stats]
-ixcc thread-exe verify OUT.elf [--stats]
 ```
 
 **Production defaults.** `ixcc compile` defaults to `--rc auto` (certified zero-RC when heap-free,
@@ -340,9 +337,6 @@ def usage : String :=
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
     "      [--expect-target ADDR] [--expect-env ADDR]",
     "      [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats]",
-    "  ixcc thread-exe --obj WORKER.o -o OUT.elf [--root NAME] [--arity 2..5] [--reduce sum|xor]",
-    "      [--threads 1..64] [--stack BYTES] [--region BYTES] [--shared-input FILE] [--stats]",
-    "  ixcc thread-exe verify OUT.elf [--stats]",
     "dump levels: lam anf fir cfg lir xv xl all",
     "defaults: --rc auto (certified zero-RC/plain-RC; --rc on strict, --rc off legacy immortal)",
     "      and certified validated Lir SSA optimization enabled (OptReplay, ixcc/opt-cert/1 or",
@@ -357,6 +351,7 @@ def usage : String :=
     "      verify-exe, which reports and never accepts below the level an executable records;",
     "  --uncertified / --replay-only: mandatory certificate replay only (neither shape nor grounding",
     "      enforced; stuck-source escape present; required for --bignat and loops outside shape);",
+    "thread-exe is not available (worker objects are not certificate-replayed);",
     "--split-recheck uses the certified per-function split back-half rechecker (Recheck.Split);",
     "--check-ct verifies constant-time non-interference on compiled x86-64 machine code (X86.Ct);",
     "--bignat runs lib-pinned partial-replay arbitrary-precision Nat compilation (BigNatReplay,",
@@ -1739,11 +1734,20 @@ def limitOfCode (code : String) : Option Ix.Kernel.Admission.Resource :=
     Ix.Kernel.Admission.Resource.levelBudget].find?
     (kernelLimitCode · == code)
 
+/-- Why `thread-exe` is refused: it links a worker object that no certificate replay checked,
+and `thread-exe verify` checks headers only (it neither re-checks the code nor refuses a
+writable and executable segment). The library (`IxCC.Cli.Thread`) stays available to tests. -/
+def threadExeRefusal : String :=
+  "thread-exe is not available: it links a worker object that no certificate replay checks, and its verifier checks headers only"
+
 /-- Pre-dispatch table for self-contained subcommands that manage their own option parsing
-and exit codes (`thread-exe` / `threads` / `--threads`). -/
-def dispatchExternalSubcommand? (cmd : String) (rest : List String) : Option (IO UInt32) :=
+and exit codes. `thread-exe` / `threads` / `--threads` are refused (exit 2,
+`threadExeRefusal`). -/
+def dispatchExternalSubcommand? (cmd : String) (_rest : List String) : Option (IO UInt32) :=
   match cmd with
-  | "thread-exe" | "threads" | "--threads" => some (IxCC.Cli.Thread.run rest)
+  | "thread-exe" | "threads" | "--threads" => some do
+    IO.eprintln s!"ixcc: {threadExeRefusal}"
+    return Outcome.usage.exitCode
   | _ => none
 
 /-- The command line; the exit code (the module's table): 0, 1 declined, 2 a usage error, 3

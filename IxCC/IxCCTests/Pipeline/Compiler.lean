@@ -804,6 +804,13 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     expectEq a code 2 s!"{flags}: exit code"
     expect a (has msg needle) s!"{flags}: the refusal does not say {needle}: {msg}"
     noneLeft s!"{flags}" [obj]
+  -- `thread-exe` is refused
+  for args in [["thread-exe", "--obj", (w / "worker.o").toString, "-o", (w / "t.elf").toString],
+      ["thread-exe", "verify", (w / "t.elf").toString], ["threads", "--help"]] do
+    let (code, msg) ← cliCapture t args
+    expectEq a code 2 s!"{args}: exit code ({msg})"
+    expect a (has msg "thread-exe is not available") s!"{args}: the refusal does not say why: {msg}"
+    expect a (!(← (w / "t.elf").pathExists)) s!"{args}: wrote an executable"
   for (label, flags) in [("zero-RC", ["--opt", "--grounded"]), ("plain-RC", ["--opt", "--grounded", "--rc", "on"])] do
     let gOptExe := w / "fib.opt.grounded.exe"
     let (code, msg) ← cliCapture t (["compile"] ++ fib ++ flags ++ ["--exe", gOptExe.toString, "--embed-cert"])
