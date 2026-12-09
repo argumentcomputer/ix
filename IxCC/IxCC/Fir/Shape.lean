@@ -557,16 +557,16 @@ def arrShape (op : Src.ArrOp) (σs : List Shape) : Shape :=
     | _ => .any
 
 /-- Decides the array rules at a target shape: `arrShape` weakens to it, or a fresh `empty` or
-`replicate` takes its element shape from it. The two representation primitives of `Nat` are
-refused (`Src.ArrOp.isRep`) until their native procedures are proved (IxMP track 2, stage R-3);
-their rules (`ArrOk.toLimbs`, `ArrOk.ofLimbs`) are sound and stated for that stage. -/
+`replicate` takes its element shape from it. The representation primitives of `Nat`
+(`toLimbs`, `ofLimbs`) are decided by the same rules (`ArrOk.toLimbs`, `ArrOk.ofLimbs`); whether a
+lowering implements them is the lowering's own check. -/
 def arrOk (op : Src.ArrOp) (σs : List Shape) (τ : Shape) : Bool :=
-  !op.isRep && ((arrShape op σs).le τ ||
+  (arrShape op σs).le τ ||
     match op, σs, τ with
     | .empty, [_], .arr _ (some 0) => true
     | .empty, [_], .arr _ none => true
     | .replicate, [_, ν], .arr e none => ν.le e
-    | _, _, _ => false)
+    | _, _, _ => false
 
 /-- Decides a primitive's rules at a target shape: an array primitive by `arrOk`, any other by
 `primShape`. -/

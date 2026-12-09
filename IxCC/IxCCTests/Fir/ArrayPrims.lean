@@ -19,8 +19,8 @@ hand-written Fir: one function `fun n => …` per root, its bindings numbered fr
 * The shape certificate (`Fir.Shape.check`) accepts a hand-written certificate with typed array
   shapes (`ArrOk`: element shapes kept, static lengths tracked, `size` of a known length bounded),
   refuses two wrong ones, and accepts what the producer proposes for the typed function and for
-  the roots without `toLimbs`/`ofLimbs` (which `Fir.Shape.arrOk` refuses, so the producer's
-  certificate for all the roots is the trivial one); the typed
+  the roots without `toLimbs`/`ofLimbs` (the producer proposes no accepted certificate for
+  those yet, so the one for all the roots is the trivial one); the typed
   function returns a value of its result shape at every argument, at Fir and at Own.
 * The ownership checker takes an array primitive under its signature; on the reference-counted
   route (`Own.Plain`), hand-placed candidates are accepted by `checkOwned`, agree with Fir (traps
@@ -114,10 +114,10 @@ def programOf (rs : List (String × Code × (Nat → Option FVal))) : FProgram :
 
 def program : FProgram := programOf roots
 
-/-- Whether a chain of bindings applies a representation primitive of `Nat` (`Src.ArrOp.isRep`),
-which the shape check refuses. -/
+/-- Whether a chain of bindings applies a representation primitive of `Nat` (`toLimbs`,
+`ofLimbs`). -/
 def usesRep : Code → Bool
-  | .bind _ (.prim (.arr op) _) k => op.isRep || usesRep k
+  | .bind _ (.prim (.arr .toLimbs) _) _ | .bind _ (.prim (.arr .ofLimbs) _) _ => true
   | .bind _ _ k => usesRep k
   | _ => false
 
@@ -237,8 +237,6 @@ def run (a : Assert) : IO (Array String) := do
     "the producer's certificate for the typed function is refused"
   expect a (IxCC.Fir.ShapeInfer.run repFreeProgram).2
     "the producer's certificate for the array roots is refused"
-  expect a (!(IxCC.Fir.ShapeInfer.run F).2)
-    "a certificate for roots applying toLimbs/ofLimbs is accepted, although arrOk refuses them"
   let To := IxCC.Own.immortal typed
   for n in args do
     let rf ← runFir typed clock 0 [n]

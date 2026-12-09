@@ -1972,8 +1972,6 @@ theorem arrOk_rhsOk {P : Program} {cert : ShapeCert} {fs : FunShapes} {op : Src.
   have hw : ∀ e : Shape, (Shape.arr e (some 0)).le (.arr e none) = true := fun e => by
     simp [Shape.le, Shape.le_refl]
   unfold arrOk at h
-  simp only [Bool.and_eq_true] at h
-  obtain ⟨-, h⟩ := h
   simp only [Bool.or_eq_true] at h
   rcases h with h | h
   · exact .weaken (.arr hargs (arrShape_ok op σs)) h
