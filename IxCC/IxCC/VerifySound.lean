@@ -1345,22 +1345,24 @@ when `verifyExeBytesShapeChecked` accepts an executable (`exeBytes`), establishe
 4. **All-routes (`8/8`) semantic soundness + W3 discharge (`GroundedReplaySound`)**:
    across ALL 4 certified routes (`.zero`, `.opt`, `.plainRc`, `.rcOpt`),
    discharges `GoesWrong` on `.scalar` (`certOk`) and discharges `.stuck`
-   on `.array` (`certOkT`), with zero `.bigNat` escape. -/
-theorem verifyExeBytesShapeChecked_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+   on `.array` (`certOkT`), with zero `.bigNat` escape.
+Stated at any kernel `limits`. -/
+theorem verifyExeBytesShapeChecked_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {g : ShapeCheckedVerifiedExe}
-    (h : verifyExeBytesShapeChecked exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok g) :
-    Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} = .ok g.verified ∧
+    {limits : Ix.Kernel.Admission.Limits}
+    (h : verifyExeBytesShapeChecked exeBytes extEnv? extEq? limits = .ok g) :
+    Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? limits {} = .ok g.verified ∧
     g.verified.isBigNat = false ∧
     ∃ (inp : Recheck.Input) (certText : String) (rep : Exe.Cert.VerifiedReplay),
       let cfg : Recheck.Config := Recheck.Config.forInput { names := g.verified.rootNames } inp
-      Exe.Cert.verifyExeBytesTyped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} =
+      Exe.Cert.verifyExeBytesTyped exeBytes extEnv? extEq? limits {} =
         .ok (g.verified, rep) ∧
       ReplayShapeOk g.verified.claim.abiArity g.shapeMode g.shapeCert rep ∧
       Exe.Cert.checkCertDefAsserts cfg inp g.verified.claim.policy certText {} = true ∧
       GroundedReplaySound cfg inp.program g.verified.claim.abiArity g.shapeMode g.shapeCert rep := by
   unfold verifyExeBytesShapeChecked at h
   simp only [bind, Except.bind] at h
-  cases htyped : Exe.Cert.verifyExeBytesTyped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} with
+  cases htyped : Exe.Cert.verifyExeBytesTyped exeBytes extEnv? extEq? limits {} with
   | error e => simp [htyped] at h
   | ok vr =>
     obtain ⟨v, rep⟩ := vr
@@ -1371,13 +1373,13 @@ theorem verifyExeBytesShapeChecked_sound {exeBytes : ByteArray} {extEnv? extEq? 
       obtain ⟨mode, sc⟩ := p
       simp only [hsh, pure, Except.pure, Except.ok.injEq] at h
       subst h
-      have hv : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} = .ok v := by
+      have hv : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? limits {} = .ok v := by
         unfold Exe.Cert.verifyExeBytes Exe.Cert.verifyExeBytesCore
         simp [htyped, Functor.map, Except.map]
-      have hnoBn : v.isBigNat = false := Exe.Cert.verifyExeBytes_default_noBigNat hv
+      have hnoBn : v.isBigNat = false := Exe.Cert.verifyExeBytes_default_noBigNat_at hv
       obtain ⟨_, _, _, _, certText, inp, _, _, _,
         htvalid, -, -, -, -, -, -, -, -, -, -, -, -, hass, -, -, -, -, -, -, -, -, -, -, -⟩ :=
-        Exe.Cert.verifyExeBytesTyped_sound htyped
+        Exe.Cert.verifyExeBytesTyped_sound_at htyped
       have hshOk := checkReplayShape_ok hsh
       refine ⟨hv, hnoBn, inp, certText, rep, rfl, hshOk, hass, ?_⟩
       cases rep with
@@ -1432,6 +1434,34 @@ theorem verifyExeBytesShapeChecked_sound {exeBytes : ByteArray} {extEnv? extEq? 
       | bigNat _ _ _ =>
         exact hshOk.elim
 
+/-- **Shape-level executable soundness (`verifyExeBytesShapeChecked`, no grounding)**:
+when `verifyExeBytesShapeChecked` accepts an executable (`exeBytes`), establishes:
+1. Full `Exe.Cert.verifyExeBytes` acceptance under empty `BigNatTrust := {}`
+   (refusing uncertified `--bignat`: `g.verified.isBigNat = false`);
+2. Full `KF-4` + `SP-0` + `N5` kernel admission, canonical relevance,
+   `checkCertDefAsserts = true`, and hardened `.ix.cert` trailer invariants;
+3. Route-accurate certified `SrcShape` verification (`ReplayShapeOk`:
+   `frontRootsOk` on zero-RC/immortal fronts, `rcPlainRootOk` against RC
+   `treeViewOf` on plain-RC fronts);
+4. **All-routes (`8/8`) semantic soundness + W3 discharge (`GroundedReplaySound`)**:
+   across ALL 4 certified routes (`.zero`, `.opt`, `.plainRc`, `.rcOpt`),
+   discharges `GoesWrong` on `.scalar` (`certOk`) and discharges `.stuck`
+   on `.array` (`certOkT`), with zero `.bigNat` escape.
+The `defaultLimits` instance of `verifyExeBytesShapeChecked_sound_at`. -/
+theorem verifyExeBytesShapeChecked_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {g : ShapeCheckedVerifiedExe}
+    (h : verifyExeBytesShapeChecked exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok g) :
+    Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} = .ok g.verified ∧
+    g.verified.isBigNat = false ∧
+    ∃ (inp : Recheck.Input) (certText : String) (rep : Exe.Cert.VerifiedReplay),
+      let cfg : Recheck.Config := Recheck.Config.forInput { names := g.verified.rootNames } inp
+      Exe.Cert.verifyExeBytesTyped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits {} =
+        .ok (g.verified, rep) ∧
+      ReplayShapeOk g.verified.claim.abiArity g.shapeMode g.shapeCert rep ∧
+      Exe.Cert.checkCertDefAsserts cfg inp g.verified.claim.policy certText {} = true ∧
+      GroundedReplaySound cfg inp.program g.verified.claim.abiArity g.shapeMode g.shapeCert rep :=
+  verifyExeBytesShapeChecked_sound_at h
+
 /-- `trailerCertLevel` agrees with `g.verified.certLevel` whenever `verifyExeBytesShapeChecked` succeeds. -/
 theorem verifyExeBytesShapeChecked_certLevel {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {limits : Ix.Kernel.Admission.Limits} {g : ShapeCheckedVerifiedExe}
@@ -1462,7 +1492,100 @@ whenever `verifyExeBytesCertified minLevel exeBytes extEnv? extEq? defaultLimits
 5. Whenever `c.enforcedLevel ≠ .replayOnly` (equivalently `minLevel ≠ .replayOnly ∨
    c.verified.certLevel ≠ .replayOnly`), full single-pass `verifyExeBytesShapeChecked` (8/8
    `VerifiedReplay` + `checkReplayShape` + `DefAsserts` + fail-closed `BigNatTrust := {}`)
-   succeeded on `exeBytes`. -/
+   succeeded on `exeBytes`.
+Stated at any kernel `limits`. -/
+theorem verifyExeBytesCertified_sound_at {minLevel : X86.Exe.Cert.CertLevel}
+    {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {bigNatTrust : Exe.Cert.BigNatTrust} {c : CertifiedVerifiedExe}
+    {limits : Ix.Kernel.Admission.Limits}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
+      limits bigNatTrust = .ok c) :
+    c.enforcedLevel = X86.Exe.Cert.CertLevel.max minLevel c.verified.certLevel ∧
+    minLevel.rank ≤ c.verified.certLevel.rank ∧
+    minLevel.rank ≤ c.enforcedLevel.rank ∧
+    c.verified.certLevel.rank ≤ c.enforcedLevel.rank ∧
+    (c.enforcedLevel = .replayOnly →
+      minLevel = .replayOnly ∧ c.verified.certLevel = .replayOnly ∧
+      Exe.Cert.verifyExeBytes exeBytes extEnv? extEq?
+        limits bigNatTrust = .ok c.verified) ∧
+    (c.enforcedLevel ≠ .replayOnly →
+      ∃ g : ShapeCheckedVerifiedExe,
+        verifyExeBytesShapeChecked exeBytes extEnv? extEq? limits = .ok g ∧
+        g.verified = c.verified ∧
+        c.shape? = some (g.shapeMode, g.shapeCert)) ∧
+    (c.enforcedLevel = .grounded →
+      ∃ vc : Exe.Cert.VerifiedExeCertified,
+        Exe.Cert.verifyExeBytesCertified .grounded exeBytes extEnv? extEq?
+          limits = .ok vc) := by
+  unfold verifyExeBytesCertified at h
+  simp only [bind, Except.bind] at h
+  cases hemb : Exe.Cert.trailerCertLevel exeBytes with
+  | error e => simp [hemb] at h
+  | ok embedded =>
+    simp only [hemb] at h
+    by_cases hlt : embedded.rank < minLevel.rank
+    · simp [hlt, throw, throwThe, MonadExceptOf.throw] at h
+    · have hge : minLevel.rank ≤ embedded.rank := Nat.le_of_not_lt hlt
+      simp only [hlt, ↓reduceIte] at h
+      cases heff : X86.Exe.Cert.CertLevel.max minLevel embedded with
+      | replayOnly =>
+        simp only [heff] at h
+        cases hv : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq?
+            limits bigNatTrust with
+        | error e => simp [hv] at h
+        | ok v =>
+          simp only [hv, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          have hlv : embedded = v.certLevel :=
+            Except.ok.inj (hemb.symm.trans (Exe.Cert.verifyExeBytes_certLevel hv))
+          subst hlv
+          have ⟨hmin0, hemb0⟩ := (X86.Exe.Cert.CertLevel.max_eq_replayOnly_iff minLevel v.certLevel).1 heff
+          refine ⟨heff.symm, hge, heff ▸ X86.Exe.Cert.CertLevel.rank_max_left minLevel v.certLevel,
+            heff ▸ X86.Exe.Cert.CertLevel.rank_max_right minLevel v.certLevel,
+            (fun _ => ⟨hmin0, hemb0, rfl⟩), (fun hne => absurd rfl hne), (fun heq => by cases heq)⟩
+      | shaped =>
+        simp only [heff] at h
+        cases hg : verifyExeBytesShapeChecked exeBytes extEnv? extEq? limits with
+        | error e => simp [hg] at h
+        | ok g =>
+          simp only [hg, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          have hlv : embedded = g.verified.certLevel :=
+            Except.ok.inj (hemb.symm.trans (verifyExeBytesShapeChecked_certLevel hg))
+          subst hlv
+          refine ⟨heff.symm, hge, heff ▸ X86.Exe.Cert.CertLevel.rank_max_left minLevel g.verified.certLevel,
+            heff ▸ X86.Exe.Cert.CertLevel.rank_max_right minLevel g.verified.certLevel,
+            (fun heq => by cases heq), (fun _ => ⟨g, rfl, rfl, rfl⟩), (fun heq => by cases heq)⟩
+      | grounded =>
+        simp only [heff] at h
+        cases hg : verifyExeBytesShapeChecked exeBytes extEnv? extEq? limits with
+        | error e => simp [hg] at h
+        | ok g =>
+          cases hvg : Exe.Cert.verifyExeBytesCertified .grounded exeBytes extEnv? extEq?
+              limits with
+          | error e => simp [hg, hvg] at h
+          | ok vg =>
+            simp only [hg, hvg, pure, Except.pure, Except.ok.injEq] at h
+            subst h
+            have hlv : embedded = g.verified.certLevel :=
+              Except.ok.inj (hemb.symm.trans (verifyExeBytesShapeChecked_certLevel hg))
+            subst hlv
+            refine ⟨heff.symm, hge, heff ▸ X86.Exe.Cert.CertLevel.rank_max_left minLevel g.verified.certLevel,
+              heff ▸ X86.Exe.Cert.CertLevel.rank_max_right minLevel g.verified.certLevel,
+              (fun heq => by cases heq), (fun _ => ⟨g, rfl, rfl, rfl⟩), (fun _ => ⟨vg, rfl⟩)⟩
+
+/-- **Anti-downgrade soundness of `verifyExeBytesCertified`**:
+whenever `verifyExeBytesCertified minLevel exeBytes extEnv? extEq? defaultLimits bigNatTrust = .ok c`:
+1. `c.enforcedLevel = CertLevel.max minLevel c.verified.certLevel`;
+2. `minLevel.rank ≤ c.verified.certLevel.rank` (no downward tamper below `minLevel`);
+3. `minLevel.rank ≤ c.enforcedLevel.rank ∧ c.verified.certLevel.rank ≤ c.enforcedLevel.rank`;
+4. `.replayOnly` is accepted ONLY when BOTH `minLevel = .replayOnly` AND
+   `c.verified.certLevel = .replayOnly`;
+5. Whenever `c.enforcedLevel ≠ .replayOnly` (equivalently `minLevel ≠ .replayOnly ∨
+   c.verified.certLevel ≠ .replayOnly`), full single-pass `verifyExeBytesShapeChecked` (8/8
+   `VerifiedReplay` + `checkReplayShape` + `DefAsserts` + fail-closed `BigNatTrust := {}`)
+   succeeded on `exeBytes`.
+The `defaultLimits` instance of `verifyExeBytesCertified_sound_at`. -/
 theorem verifyExeBytesCertified_sound {minLevel : X86.Exe.Cert.CertLevel}
     {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {bigNatTrust : Exe.Cert.BigNatTrust} {c : CertifiedVerifiedExe}
@@ -1484,62 +1607,7 @@ theorem verifyExeBytesCertified_sound {minLevel : X86.Exe.Cert.CertLevel}
     (c.enforcedLevel = .grounded →
       ∃ vc : Exe.Cert.VerifiedExeCertified,
         Exe.Cert.verifyExeBytesCertified .grounded exeBytes extEnv? extEq?
-          Src.KernelFront.defaultLimits = .ok vc) := by
-  unfold verifyExeBytesCertified at h
-  simp only [bind, Except.bind] at h
-  cases hemb : Exe.Cert.trailerCertLevel exeBytes with
-  | error e => simp [hemb] at h
-  | ok embedded =>
-    simp only [hemb] at h
-    by_cases hlt : embedded.rank < minLevel.rank
-    · simp [hlt, throw, throwThe, MonadExceptOf.throw] at h
-    · have hge : minLevel.rank ≤ embedded.rank := Nat.le_of_not_lt hlt
-      simp only [hlt, ↓reduceIte] at h
-      cases heff : X86.Exe.Cert.CertLevel.max minLevel embedded with
-      | replayOnly =>
-        simp only [heff] at h
-        cases hv : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq?
-            Src.KernelFront.defaultLimits bigNatTrust with
-        | error e => simp [hv] at h
-        | ok v =>
-          simp only [hv, pure, Except.pure, Except.ok.injEq] at h
-          subst h
-          have hlv : embedded = v.certLevel :=
-            Except.ok.inj (hemb.symm.trans (Exe.Cert.verifyExeBytes_certLevel hv))
-          subst hlv
-          have ⟨hmin0, hemb0⟩ := (X86.Exe.Cert.CertLevel.max_eq_replayOnly_iff minLevel v.certLevel).1 heff
-          refine ⟨heff.symm, hge, heff ▸ X86.Exe.Cert.CertLevel.rank_max_left minLevel v.certLevel,
-            heff ▸ X86.Exe.Cert.CertLevel.rank_max_right minLevel v.certLevel,
-            (fun _ => ⟨hmin0, hemb0, rfl⟩), (fun hne => absurd rfl hne), (fun heq => by cases heq)⟩
-      | shaped =>
-        simp only [heff] at h
-        cases hg : verifyExeBytesShapeChecked exeBytes extEnv? extEq? Src.KernelFront.defaultLimits with
-        | error e => simp [hg] at h
-        | ok g =>
-          simp only [hg, pure, Except.pure, Except.ok.injEq] at h
-          subst h
-          have hlv : embedded = g.verified.certLevel :=
-            Except.ok.inj (hemb.symm.trans (verifyExeBytesShapeChecked_certLevel hg))
-          subst hlv
-          refine ⟨heff.symm, hge, heff ▸ X86.Exe.Cert.CertLevel.rank_max_left minLevel g.verified.certLevel,
-            heff ▸ X86.Exe.Cert.CertLevel.rank_max_right minLevel g.verified.certLevel,
-            (fun heq => by cases heq), (fun _ => ⟨g, rfl, rfl, rfl⟩), (fun heq => by cases heq)⟩
-      | grounded =>
-        simp only [heff] at h
-        cases hg : verifyExeBytesShapeChecked exeBytes extEnv? extEq? Src.KernelFront.defaultLimits with
-        | error e => simp [hg] at h
-        | ok g =>
-          cases hvg : Exe.Cert.verifyExeBytesCertified .grounded exeBytes extEnv? extEq?
-              Src.KernelFront.defaultLimits with
-          | error e => simp [hg, hvg] at h
-          | ok vg =>
-            simp only [hg, hvg, pure, Except.pure, Except.ok.injEq] at h
-            subst h
-            have hlv : embedded = g.verified.certLevel :=
-              Except.ok.inj (hemb.symm.trans (verifyExeBytesShapeChecked_certLevel hg))
-            subst hlv
-            refine ⟨heff.symm, hge, heff ▸ X86.Exe.Cert.CertLevel.rank_max_left minLevel g.verified.certLevel,
-              heff ▸ X86.Exe.Cert.CertLevel.rank_max_right minLevel g.verified.certLevel,
-              (fun heq => by cases heq), (fun _ => ⟨g, rfl, rfl, rfl⟩), (fun _ => ⟨vg, rfl⟩)⟩
+          Src.KernelFront.defaultLimits = .ok vc) :=
+  verifyExeBytesCertified_sound_at h
 
 end IxCC

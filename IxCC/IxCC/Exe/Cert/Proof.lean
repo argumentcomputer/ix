@@ -1682,7 +1682,183 @@ theorem verifyCertSinglePassTyped_sound {cfg : Recheck.Config} {inp : Recheck.In
 /-- Exact decomposition of `verifyExeBytesTyped`: establishes every guarantee of
 `verifyExeBytes_sound` for the EXACT returned typed replay `rep` — including
 `TypedReplayValid` (preserving `Recheck.RcReplay.Front`, `OptArtifact`, and
-`RcOptArtifact`) and exact root-0 `abiArity` match. -/
+`RcOptArtifact`) and exact root-0 `abiArity` match.
+Stated at any kernel `limits`. -/
+theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {bigNatTrust : BigNatTrust} {v : VerifiedExe} {rep : VerifiedReplay}
+    {limits : Ix.Kernel.Admission.Limits}
+    (h : verifyExeBytesTyped exeBytes extEnv? extEq? limits bigNatTrust =
+      .ok (v, rep)) :
+    let a := rep.toRecheckArtifact
+    ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
+      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (tc : Src.Table.TableCert)
+      (cl : CompileClaim.ClosureAccepted inp v.claim.target tc limits)
+      (expectedCore : ByteArray),
+      let selCfg : Recheck.Config := { names := v.rootNames }
+      let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+      TypedReplayValid cfg inp.program v.claim.policy certText bigNatTrust rep ∧
+      (∃ r, a.roots.head? = some r ∧ r.params = v.claim.abiArity) ∧
+      extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
+      ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
+       (v.certMode = modeSuccinct ∧ ∃ m02,
+          decodeMode02Payload payloadBytes = .ok m02 ∧
+          m02.certKind = .soundness ∧
+          m02.proofBytes.isEmpty = true ∧
+          Payload.decode m02.bundleBytes = .ok payload ∧
+          v.mode02? = some m02 ∧
+          v.coreHash? = some m02.coreHash ∧
+          v.metrics? = some m02.metrics ∧
+          v.claim.roleTable = some m02.roleTableAddr ∧
+          IxCC.checkMode02Header m02 expectedCore v.claim.env m02.roleTableAddr v.claim.target v.layout
+            (IxCC.computeQualityMetrics a expectedCore (policyTierOf v.claim.policy)) = true)) ∧
+      CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
+      Recheck.ingress envBytes equations
+        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+        limits = .ok inp ∧
+      inp.env.root = v.claim.env ∧
+      inp.env.bindingAddress = v.claim.roleTable ∧
+      checkCertSeedClosure inp v.claim.target v.claim.policy certText
+        limits = .ok ⟨tc, cl⟩ ∧
+      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+        limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      checkCertCanonicalRelevance cfg inp v.claim.policy certText = true ∧
+      checkCertDefAsserts cfg inp v.claim.policy certText bigNatTrust = true ∧
+      verifyProgramAny cfg inp.program v.claim certText bigNatTrust = true ∧
+      checkTrailer expectedCore payloadBytes exeBytes = true ∧
+      zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
+      (∀ i, expectedCore.size ≤ i → i < X86.Exe.alignUp expectedCore.size certPageSize →
+        exeBytes.data[i]? = some trapByte) ∧
+      exeBytes.extract (X86.Exe.alignUp expectedCore.size certPageSize)
+        (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size) = payloadBytes ∧
+      exeBytes.size = X86.Exe.alignUp
+        (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
+        shdrTableSize ∧
+      (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
+        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+          optArt.toRecheckArtifact = a)) ∧
+      (v.isBigNat = true →
+        v.claim.policy = .immortal ∧
+        ∃ cert lib bnArt, BigNatReplay.BigNatReplayCert.ofText certText = .ok cert ∧
+          resolveBigNatLib bigNatTrust cert = .ok lib ∧
+          BigNatReplay.run cfg lib inp.program cert = .ok bnArt ∧
+          bnArt.toRecheckArtifact = a) ∧
+      (v.claim.policy = .plainRc →
+        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+          Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+          rcArt.toRecheckArtifact cert = .ok a) ∨
+        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
+          rcOptArt.toRecheckArtifact = a)) ∧
+      (v.exeKind = .plain →
+        ∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
+          Exe.build a v.layout = .ok ⟨i, ce⟩ ∧ ce.bytes = expectedCore) ∧
+      (v.exeKind = .machine →
+        let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
+        ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
+          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) := by
+  unfold verifyExeBytesTyped at h
+  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
+  have hext := except_mapError_ok hextM
+  obtain ⟨mode, hmodeM, h⟩ := except_bind_ok h
+  split at h
+  · -- Mode 0x01 (`modeRecheck`)
+    obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
+    have hdec := except_mapError_ok hdecM
+    obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+    have hclm := optionToExcept_ok hclmE
+    obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+    obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
+    obtain ⟨certText, -, h⟩ := except_bind_ok h
+    obtain ⟨equations, -, h⟩ := except_bind_ok h
+    obtain ⟨inp, hing, h⟩ := except_bind_ok h
+    obtain ⟨_, hIdU, h⟩ := except_bind_ok h
+    have hIdCheck := requireBool_ok hIdU
+    simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
+    obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
+    obtain ⟨rep', hsingleT, h⟩ := except_bind_ok h
+    obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
+    obtain ⟨_, htrU, h⟩ := except_bind_ok h
+    have htr := requireBool_ok htrU
+    simp only [Bool.and_eq_true, beq_iff_eq] at htr
+    obtain ⟨hcoreEq, hchk⟩ := htr
+    cases h
+    obtain ⟨hsingle, htyped, hparams⟩ := verifyCertSinglePassTyped_sound hsingleT
+    obtain ⟨tc, cl, hkf4, hacc, hrest, hmod, hrel, hass, hvp, hImmRun, hBigNatRun, hRcRun, hPlain, hMachine⟩ :=
+      verifyExePayload_body_sound_at hsingle hcore
+    rw [hcoreEq] at hext
+    exact ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, expectedCore,
+      htyped, hparams, hext, .inl ⟨rfl, hdec⟩, hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
+      hrel, hass, hvp, hchk,
+      checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
+      (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
+      hImmRun, hBigNatRun, hRcRun, hPlain, hMachine⟩
+  · split at h
+    · -- Mode 0x02 (`modeSuccinct`)
+      obtain ⟨m02, hm02M, h⟩ := except_bind_ok h
+      have hm02 := except_mapError_ok hm02M
+      obtain ⟨_, hkindU, h⟩ := except_bind_ok h
+      have hkindEq : m02.certKind = .soundness := by
+        have hk := requireBool_ok hkindU
+        cases hm : m02.certKind with
+        | soundness => rfl
+        | production => rw [hm] at hk; cases hk
+      obtain ⟨_, hproofU, h⟩ := except_bind_ok h
+      have hproofEmpty : m02.proofBytes.isEmpty = true := requireBool_ok hproofU
+      obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
+      have hdec := except_mapError_ok hdecM
+      obtain ⟨_, hlvU, h⟩ := except_bind_ok h
+      obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+      have hclm := optionToExcept_ok hclmE
+      obtain ⟨roleTableAddr, hroleE, h⟩ := except_bind_ok h
+      have hroleSome := optionToExcept_ok hroleE
+      obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+      obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
+      obtain ⟨certText, -, h⟩ := except_bind_ok h
+      obtain ⟨equations, -, h⟩ := except_bind_ok h
+      obtain ⟨inp, hing, h⟩ := except_bind_ok h
+      obtain ⟨_, hIdU, h⟩ := except_bind_ok h
+      have hIdCheck := requireBool_ok hIdU
+      simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
+      obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
+      obtain ⟨rep', hsingleT, h⟩ := except_bind_ok h
+      obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
+      obtain ⟨_, htrU, h⟩ := except_bind_ok h
+      have htr := requireBool_ok htrU
+      simp only [Bool.and_eq_true, beq_iff_eq] at htr
+      obtain ⟨hcoreEq, hchk⟩ := htr
+      obtain ⟨_, hm02HdrU, h⟩ := except_bind_ok h
+      have hm02Hdr := requireBool_ok hm02HdrU
+      have hm02Parts := IxCC.checkMode02Header_ok hm02Hdr
+      cases h
+      obtain ⟨hsingle, htyped, hparams⟩ := verifyCertSinglePassTyped_sound hsingleT
+      obtain ⟨tc, cl, hkf4, hacc, hrest, hmod, hrel, hass, hvp, hImmRun, hBigNatRun, hRcRun, hPlain, hMachine⟩ :=
+        verifyExePayload_body_sound_at hsingle hcore
+      rw [hcoreEq] at hext
+      have hmetEq : m02.metrics =
+          IxCC.computeQualityMetrics rep.toRecheckArtifact expectedCore (policyTierOf claim.policy) :=
+        hm02Parts.2.2.2.2.2
+      have hroleEq : roleTableAddr = m02.roleTableAddr := hm02Parts.2.2.1.symm
+      rw [hroleEq] at hroleSome hm02Hdr
+      exact ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, expectedCore,
+        htyped, hparams, hext,
+        .inr ⟨rfl, m02, hm02, hkindEq, hproofEmpty, hdec, rfl, rfl, congrArg some hmetEq.symm, hroleSome, hm02Hdr⟩,
+        hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
+        hrel, hass, hvp, hchk,
+        checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
+        (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
+        hImmRun, hBigNatRun, hRcRun, hPlain, hMachine⟩
+    · cases h
+
+/-- Exact decomposition of `verifyExeBytesTyped`: establishes every guarantee of
+`verifyExeBytes_sound` for the EXACT returned typed replay `rep` — including
+`TypedReplayValid` (preserving `Recheck.RcReplay.Front`, `OptArtifact`, and
+`RcOptArtifact`) and exact root-0 `abiArity` match.
+The `defaultLimits` instance of `verifyExeBytesTyped_sound_at`. -/
 theorem verifyExeBytesTyped_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {bigNatTrust : BigNatTrust} {v : VerifiedExe} {rep : VerifiedReplay}
     (h : verifyExeBytesTyped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits bigNatTrust =
@@ -1758,102 +1934,98 @@ theorem verifyExeBytesTyped_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
       (v.exeKind = .machine →
         let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
         ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
-          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) := by
-  unfold verifyExeBytesTyped at h
-  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
-  have hext := except_mapError_ok hextM
-  obtain ⟨mode, hmodeM, h⟩ := except_bind_ok h
-  split at h
-  · -- Mode 0x01 (`modeRecheck`)
-    obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
-    have hdec := except_mapError_ok hdecM
-    obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
-    have hclm := optionToExcept_ok hclmE
-    obtain ⟨envBytes, -, h⟩ := except_bind_ok h
-    obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
-    obtain ⟨certText, -, h⟩ := except_bind_ok h
-    obtain ⟨equations, -, h⟩ := except_bind_ok h
-    obtain ⟨inp, hing, h⟩ := except_bind_ok h
-    obtain ⟨_, hIdU, h⟩ := except_bind_ok h
-    have hIdCheck := requireBool_ok hIdU
-    simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
-    obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
-    obtain ⟨rep', hsingleT, h⟩ := except_bind_ok h
-    obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
-    obtain ⟨_, htrU, h⟩ := except_bind_ok h
-    have htr := requireBool_ok htrU
-    simp only [Bool.and_eq_true, beq_iff_eq] at htr
-    obtain ⟨hcoreEq, hchk⟩ := htr
-    cases h
-    obtain ⟨hsingle, htyped, hparams⟩ := verifyCertSinglePassTyped_sound hsingleT
-    obtain ⟨tc, cl, hkf4, hacc, hrest, hmod, hrel, hass, hvp, hImmRun, hBigNatRun, hRcRun, hPlain, hMachine⟩ :=
-      verifyExePayload_body_sound hsingle hcore
-    rw [hcoreEq] at hext
-    exact ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, expectedCore,
-      htyped, hparams, hext, .inl ⟨rfl, hdec⟩, hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
-      hrel, hass, hvp, hchk,
-      checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
-      (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
-      hImmRun, hBigNatRun, hRcRun, hPlain, hMachine⟩
-  · split at h
-    · -- Mode 0x02 (`modeSuccinct`)
-      obtain ⟨m02, hm02M, h⟩ := except_bind_ok h
-      have hm02 := except_mapError_ok hm02M
-      obtain ⟨_, hkindU, h⟩ := except_bind_ok h
-      have hkindEq : m02.certKind = .soundness := by
-        have hk := requireBool_ok hkindU
-        cases hm : m02.certKind with
-        | soundness => rfl
-        | production => rw [hm] at hk; cases hk
-      obtain ⟨_, hproofU, h⟩ := except_bind_ok h
-      have hproofEmpty : m02.proofBytes.isEmpty = true := requireBool_ok hproofU
-      obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
-      have hdec := except_mapError_ok hdecM
-      obtain ⟨_, hlvU, h⟩ := except_bind_ok h
-      obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
-      have hclm := optionToExcept_ok hclmE
-      obtain ⟨roleTableAddr, hroleE, h⟩ := except_bind_ok h
-      have hroleSome := optionToExcept_ok hroleE
-      obtain ⟨envBytes, -, h⟩ := except_bind_ok h
-      obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
-      obtain ⟨certText, -, h⟩ := except_bind_ok h
-      obtain ⟨equations, -, h⟩ := except_bind_ok h
-      obtain ⟨inp, hing, h⟩ := except_bind_ok h
-      obtain ⟨_, hIdU, h⟩ := except_bind_ok h
-      have hIdCheck := requireBool_ok hIdU
-      simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
-      obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
-      obtain ⟨rep', hsingleT, h⟩ := except_bind_ok h
-      obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
-      obtain ⟨_, htrU, h⟩ := except_bind_ok h
-      have htr := requireBool_ok htrU
-      simp only [Bool.and_eq_true, beq_iff_eq] at htr
-      obtain ⟨hcoreEq, hchk⟩ := htr
-      obtain ⟨_, hm02HdrU, h⟩ := except_bind_ok h
-      have hm02Hdr := requireBool_ok hm02HdrU
-      have hm02Parts := IxCC.checkMode02Header_ok hm02Hdr
-      cases h
-      obtain ⟨hsingle, htyped, hparams⟩ := verifyCertSinglePassTyped_sound hsingleT
-      obtain ⟨tc, cl, hkf4, hacc, hrest, hmod, hrel, hass, hvp, hImmRun, hBigNatRun, hRcRun, hPlain, hMachine⟩ :=
-        verifyExePayload_body_sound hsingle hcore
-      rw [hcoreEq] at hext
-      have hmetEq : m02.metrics =
-          IxCC.computeQualityMetrics rep.toRecheckArtifact expectedCore (policyTierOf claim.policy) :=
-        hm02Parts.2.2.2.2.2
-      have hroleEq : roleTableAddr = m02.roleTableAddr := hm02Parts.2.2.1.symm
-      rw [hroleEq] at hroleSome hm02Hdr
-      exact ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, expectedCore,
-        htyped, hparams, hext,
-        .inr ⟨rfl, m02, hm02, hkindEq, hproofEmpty, hdec, rfl, rfl, congrArg some hmetEq.symm, hroleSome, hm02Hdr⟩,
-        hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
-        hrel, hass, hvp, hchk,
-        checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
-        (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
-        hImmRun, hBigNatRun, hRcRun, hPlain, hMachine⟩
-    · cases h
+          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) :=
+  verifyExeBytesTyped_sound_at h
 
 /-- Exact decomposition of `verifyExeBytesCore`: establishes every guarantee of
-`verifyExeBytes_sound` for the EXACT returned artifact `a`. -/
+`verifyExeBytes_sound` for the EXACT returned artifact `a`.
+Stated at any kernel `limits`. -/
+theorem verifyExeBytesCore_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {bigNatTrust : BigNatTrust} {v : VerifiedExe} {a : Recheck.Artifact}
+    {limits : Ix.Kernel.Admission.Limits}
+    (h : verifyExeBytesCore exeBytes extEnv? extEq? limits bigNatTrust = .ok (v, a)) :
+    ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
+      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (tc : Src.Table.TableCert)
+      (cl : CompileClaim.ClosureAccepted inp v.claim.target tc limits)
+      (expectedCore : ByteArray),
+      let selCfg : Recheck.Config := { names := v.rootNames }
+      let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+      extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
+      ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
+       (v.certMode = modeSuccinct ∧ ∃ m02,
+          decodeMode02Payload payloadBytes = .ok m02 ∧
+          m02.certKind = .soundness ∧
+          m02.proofBytes.isEmpty = true ∧
+          Payload.decode m02.bundleBytes = .ok payload ∧
+          v.mode02? = some m02 ∧
+          v.coreHash? = some m02.coreHash ∧
+          v.metrics? = some m02.metrics ∧
+          v.claim.roleTable = some m02.roleTableAddr ∧
+          IxCC.checkMode02Header m02 expectedCore v.claim.env m02.roleTableAddr v.claim.target v.layout
+            (IxCC.computeQualityMetrics a expectedCore (policyTierOf v.claim.policy)) = true)) ∧
+      CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
+      Recheck.ingress envBytes equations
+        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+        limits = .ok inp ∧
+      inp.env.root = v.claim.env ∧
+      inp.env.bindingAddress = v.claim.roleTable ∧
+      checkCertSeedClosure inp v.claim.target v.claim.policy certText
+        limits = .ok ⟨tc, cl⟩ ∧
+      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+        limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      checkCertCanonicalRelevance cfg inp v.claim.policy certText = true ∧
+      checkCertDefAsserts cfg inp v.claim.policy certText bigNatTrust = true ∧
+      verifyProgramAny cfg inp.program v.claim certText bigNatTrust = true ∧
+      checkTrailer expectedCore payloadBytes exeBytes = true ∧
+      zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
+      (∀ i, expectedCore.size ≤ i → i < X86.Exe.alignUp expectedCore.size certPageSize →
+        exeBytes.data[i]? = some trapByte) ∧
+      exeBytes.extract (X86.Exe.alignUp expectedCore.size certPageSize)
+        (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size) = payloadBytes ∧
+      exeBytes.size = X86.Exe.alignUp
+        (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
+        shdrTableSize ∧
+      (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
+        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+          optArt.toRecheckArtifact = a)) ∧
+      (v.isBigNat = true →
+        v.claim.policy = .immortal ∧
+        ∃ cert lib bnArt, BigNatReplay.BigNatReplayCert.ofText certText = .ok cert ∧
+          resolveBigNatLib bigNatTrust cert = .ok lib ∧
+          BigNatReplay.run cfg lib inp.program cert = .ok bnArt ∧
+          bnArt.toRecheckArtifact = a) ∧
+      (v.claim.policy = .plainRc →
+        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+          Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+          rcArt.toRecheckArtifact cert = .ok a) ∨
+        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
+          rcOptArt.toRecheckArtifact = a)) ∧
+      (v.exeKind = .plain →
+        ∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
+          Exe.build a v.layout = .ok ⟨i, ce⟩ ∧ ce.bytes = expectedCore) ∧
+      (v.exeKind = .machine →
+        let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
+        ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
+          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) := by
+  unfold verifyExeBytesCore at h
+  cases ht : verifyExeBytesTyped exeBytes extEnv? extEq? limits bigNatTrust with
+  | error e => simp [ht, Functor.map, Except.map] at h
+  | ok vr =>
+    obtain ⟨v', rep⟩ := vr
+    simp only [ht, Functor.map, Except.map, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨pb, pl, eb, eqs, ct, inp, tc, cl, ec, -, -, hrest⟩ := verifyExeBytesTyped_sound_at ht
+    exact ⟨pb, pl, eb, eqs, ct, inp, tc, cl, ec, hrest⟩
+
+/-- Exact decomposition of `verifyExeBytesCore`: establishes every guarantee of
+`verifyExeBytes_sound` for the EXACT returned artifact `a`.
+The `defaultLimits` instance of `verifyExeBytesCore_sound_at`. -/
 theorem verifyExeBytesCore_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {bigNatTrust : BigNatTrust} {v : VerifiedExe} {a : Recheck.Artifact}
     (h : verifyExeBytesCore exeBytes extEnv? extEq? Src.KernelFront.defaultLimits bigNatTrust = .ok (v, a)) :
@@ -1925,16 +2097,8 @@ theorem verifyExeBytesCore_sound {exeBytes : ByteArray} {extEnv? extEq? : Option
       (v.exeKind = .machine →
         let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
         ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
-          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) := by
-  unfold verifyExeBytesCore at h
-  cases ht : verifyExeBytesTyped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits bigNatTrust with
-  | error e => simp [ht, Functor.map, Except.map] at h
-  | ok vr =>
-    obtain ⟨v', rep⟩ := vr
-    simp only [ht, Functor.map, Except.map, Except.ok.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    obtain ⟨pb, pl, eb, eqs, ct, inp, tc, cl, ec, -, -, hrest⟩ := verifyExeBytesTyped_sound ht
-    exact ⟨pb, pl, eb, eqs, ct, inp, tc, cl, ec, hrest⟩
+          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) :=
+  verifyExeBytesCore_sound_at h
 
 /-- **End-to-end soundness of `verifyExeBytes`** (covering BOTH `.ix.cert` Mode `0x01`
 replay payloads and Mode `0x02` succinct envelopes): any certified executable
@@ -1946,7 +2110,103 @@ pointer bytes, fills the entire RX page tail `[coreSize .. alignUp coreSize 4096
 strictly with `0xCC` (`int3`), places `.ix.cert` page-aligned at `pageEnd`,
 and ends flush at EOF. In Mode `0x02`, additionally binds `decodeMode02Payload`,
 `coreHash`, `claimEnvAddr`, `roleTableAddr`, `targetAddr`, `layout`, and exact
-static `QualityMetrics`. -/
+static `QualityMetrics`.
+Stated at any kernel `limits`. -/
+theorem verifyExeBytes_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {bigNatTrust : BigNatTrust} {v : VerifiedExe}
+    {limits : Ix.Kernel.Admission.Limits}
+    (h : verifyExeBytes exeBytes extEnv? extEq? limits bigNatTrust = .ok v) :
+    ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
+      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (tc : Src.Table.TableCert)
+      (cl : CompileClaim.ClosureAccepted inp v.claim.target tc limits)
+      (a : Recheck.Artifact) (expectedCore : ByteArray),
+      let selCfg : Recheck.Config := { names := v.rootNames }
+      let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+      extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
+      ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
+       (v.certMode = modeSuccinct ∧ ∃ m02,
+          decodeMode02Payload payloadBytes = .ok m02 ∧
+          m02.certKind = .soundness ∧
+          m02.proofBytes.isEmpty = true ∧
+          Payload.decode m02.bundleBytes = .ok payload ∧
+          v.mode02? = some m02 ∧
+          v.coreHash? = some m02.coreHash ∧
+          v.metrics? = some m02.metrics ∧
+          v.claim.roleTable = some m02.roleTableAddr ∧
+          IxCC.checkMode02Header m02 expectedCore v.claim.env m02.roleTableAddr v.claim.target v.layout
+            (IxCC.computeQualityMetrics a expectedCore (policyTierOf v.claim.policy)) = true)) ∧
+      CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
+      Recheck.ingress envBytes equations
+        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+        limits = .ok inp ∧
+      inp.env.root = v.claim.env ∧
+      inp.env.bindingAddress = v.claim.roleTable ∧
+      checkCertSeedClosure inp v.claim.target v.claim.policy certText
+        limits = .ok ⟨tc, cl⟩ ∧
+      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+        limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      checkCertCanonicalRelevance cfg inp v.claim.policy certText = true ∧
+      checkCertDefAsserts cfg inp v.claim.policy certText bigNatTrust = true ∧
+      verifyProgramAny cfg inp.program v.claim certText bigNatTrust = true ∧
+      checkTrailer expectedCore payloadBytes exeBytes = true ∧
+      zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
+      (∀ i, expectedCore.size ≤ i → i < X86.Exe.alignUp expectedCore.size certPageSize →
+        exeBytes.data[i]? = some trapByte) ∧
+      exeBytes.extract (X86.Exe.alignUp expectedCore.size certPageSize)
+        (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size) = payloadBytes ∧
+      exeBytes.size = X86.Exe.alignUp
+        (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
+        shdrTableSize ∧
+      (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
+        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+          optArt.toRecheckArtifact = a)) ∧
+      (v.isBigNat = true →
+        v.claim.policy = .immortal ∧
+        ∃ cert lib bnArt, BigNatReplay.BigNatReplayCert.ofText certText = .ok cert ∧
+          resolveBigNatLib bigNatTrust cert = .ok lib ∧
+          BigNatReplay.run cfg lib inp.program cert = .ok bnArt ∧
+          bnArt.toRecheckArtifact = a) ∧
+      (v.claim.policy = .plainRc →
+        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+          Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+          rcArt.toRecheckArtifact cert = .ok a) ∨
+        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
+          rcOptArt.toRecheckArtifact = a)) ∧
+      (v.exeKind = .plain →
+        ∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
+          Exe.build a v.layout = .ok ⟨i, ce⟩ ∧ ce.bytes = expectedCore) ∧
+      (v.exeKind = .machine →
+        let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
+        ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
+          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) := by
+  unfold verifyExeBytes at h
+  cases hc : verifyExeBytesCore exeBytes extEnv? extEq? limits bigNatTrust with
+  | error e => simp [hc, Functor.map, Except.map] at h
+  | ok va =>
+    obtain ⟨v', a⟩ := va
+    simp only [hc, Functor.map, Except.map, Except.ok.injEq] at h
+    subst h
+    obtain ⟨pb, pl, eb, eqs, ct, inp, tc, cl, ec, hrest⟩ := verifyExeBytesCore_sound_at hc
+    exact ⟨pb, pl, eb, eqs, ct, inp, tc, cl, a, ec, hrest⟩
+
+/-- **End-to-end soundness of `verifyExeBytes`** (covering BOTH `.ix.cert` Mode `0x01`
+replay payloads and Mode `0x02` succinct envelopes): any certified executable
+accepted by `verifyExeBytes` at default kernel limits deterministically
+re-assembles its checked core `expectedCore` from a `KF-4` + `SP-0` + `N5`
+logically-accepted `CompileClaim` (either standard or certified `--opt`),
+matches `expectedCore` byte-for-byte after zeroing only the 12 ELF64 shdr
+pointer bytes, fills the entire RX page tail `[coreSize .. alignUp coreSize 4096)`
+strictly with `0xCC` (`int3`), places `.ix.cert` page-aligned at `pageEnd`,
+and ends flush at EOF. In Mode `0x02`, additionally binds `decodeMode02Payload`,
+`coreHash`, `claimEnvAddr`, `roleTableAddr`, `targetAddr`, `layout`, and exact
+static `QualityMetrics`.
+The `defaultLimits` instance of `verifyExeBytes_sound_at`. -/
 theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {bigNatTrust : BigNatTrust} {v : VerifiedExe}
     (h : verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits bigNatTrust = .ok v) :
@@ -2018,33 +2278,36 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
       (v.exeKind = .machine →
         let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
         ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
-          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) := by
-  unfold verifyExeBytes at h
-  cases hc : verifyExeBytesCore exeBytes extEnv? extEq? Src.KernelFront.defaultLimits bigNatTrust with
-  | error e => simp [hc, Functor.map, Except.map] at h
-  | ok va =>
-    obtain ⟨v', a⟩ := va
-    simp only [hc, Functor.map, Except.map, Except.ok.injEq] at h
-    subst h
-    obtain ⟨pb, pl, eb, eqs, ct, inp, tc, cl, ec, hrest⟩ := verifyExeBytesCore_sound hc
-    exact ⟨pb, pl, eb, eqs, ct, inp, tc, cl, a, ec, hrest⟩
+          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) :=
+  verifyExeBytes_sound_at h
 
 /-- **Fail-closed default**: with default empty `bigNatTrust := {}`, `verifyExeBytes`
-NEVER accepts a BigNat executable (`v.isBigNat = false`). -/
-theorem verifyExeBytes_default_noBigNat {exeBytes : ByteArray}
+NEVER accepts a BigNat executable (`v.isBigNat = false`).
+Stated at any kernel `limits`. -/
+theorem verifyExeBytes_default_noBigNat_at {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {v : VerifiedExe}
-    (h : verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v) :
+    {limits : Ix.Kernel.Admission.Limits}
+    (h : verifyExeBytes exeBytes extEnv? extEq? limits = .ok v) :
     v.isBigNat = false := by
   cases hbn : v.isBigNat with
   | false => rfl
   | true =>
     obtain ⟨_, _, _, _, _, _, _, _, _, _,
       -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -,
-      -, hBigNatRun, -, -, -⟩ := verifyExeBytes_sound h
+      -, hBigNatRun, -, -, -⟩ := verifyExeBytes_sound_at h
     obtain ⟨_, cert, lib, _, _, hres, -, -⟩ := hBigNatRun hbn
     obtain ⟨e, herr⟩ := resolveBigNatLib_empty_error cert
     rw [herr] at hres
     cases hres
+
+/-- **Fail-closed default**: with default empty `bigNatTrust := {}`, `verifyExeBytes`
+NEVER accepts a BigNat executable (`v.isBigNat = false`).
+The `defaultLimits` instance of `verifyExeBytes_default_noBigNat_at`. -/
+theorem verifyExeBytes_default_noBigNat {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {v : VerifiedExe}
+    (h : verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v) :
+    v.isBigNat = false :=
+  verifyExeBytes_default_noBigNat_at h
 
 /-- **Mode `0x02` soundness corollary of `verifyExeBytes`**: when `verifyExeBytes`
 accepts a Mode `0x02` executable (`v.certMode = modeSuccinct`), the decoded
