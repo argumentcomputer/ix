@@ -1,5 +1,5 @@
 import IxCC.Cfg.Rc.ArrayInline
-import IxCC.Rt.NatCells.LowerRaw
+import IxCC.Rt.NatCells.Generic
 
 /-! # The RC array lowering with naturals' leaf cells (`IxCC.Cfg.Rc.NatCells`)
 
