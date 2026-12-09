@@ -267,9 +267,9 @@ theorem checkGroundReplayExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
 a plain-RC object, and the data-result gate on the replayed artifact's source under the
 certificate's relevance annotation, so `groundCheckExtRes_sound` applies to `a.src`. -/
 theorem checkArtifactGroundedExt_ground {inp : Recheck.Input} {policy : CompilePolicy}
-    {target : Ixon.Address} {kind : X86.Exe.Cert.ExeKind} {n : Nat} {route : X86.Exe.Cert.Route}
-    {certText : String} {a : Recheck.Artifact} {sig : List FoTyExtP × FoTyExtP}
-    (h : Exe.Cert.checkArtifactGroundedExt inp policy target kind n route certText a = .ok sig) :
+    {target : Ixon.Address} {kind : X86.Exe.Cert.ExeKind} {n : Nat} {rc : Recheck.RouteCert}
+    {a : Recheck.Artifact} {sig : List FoTyExtP × FoTyExtP}
+    (h : Exe.Cert.checkArtifactGroundedExt inp policy target kind n rc a = .ok sig) :
     (policy == .plainRc) = true ∧ (kind == .plain) = true ∧
       ∃ ann, groundCheckExtRes inp.kernel a.src ann n target = .ok sig := by
   unfold Exe.Cert.checkArtifactGroundedExt at h
@@ -277,7 +277,7 @@ theorem checkArtifactGroundedExt_ground {inp : Recheck.Input} {policy : CompileP
   · have hp' := hp
     simp only [Bool.and_eq_true] at hp'
     refine ⟨hp'.1, hp'.2, ?_⟩
-    cases hr : Exe.Cert.relevanceOfCertText policy route certText with
+    cases hr : Exe.Cert.relevanceOfRouteCert policy rc with
     | error e =>
       simp [hp, hr, bind, Except.bind] at h
     | ok ann =>
@@ -300,9 +300,9 @@ theorem checkArtifactGroundedExt_object_sound {V : Type w} [Ix.Kernel.SetTheory 
     {a : Recheck.OptReplay.RcOptArtifact} (hrun : Recheck.OptReplay.runOptRc cfg P c = .ok a)
     {n : Nat} {sc : SrcShape.Cert}
     {shapeBytes : ByteArray} (hs : Exe.Cert.checkArtifactShape .plainRc .plain n shapeBytes a.toRecheckArtifact = .ok sc)
-    {inp : Recheck.Input} {target : Ixon.Address} {certText : String}
+    {inp : Recheck.Input} {target : Ixon.Address} {rc : Recheck.RouteCert}
     {sig : List FoTyExtP × FoTyExtP}
-    (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target .plain n .rcOpt certText
+    (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target .plain n rc
       a.toRecheckArtifact = .ok sig)
     (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size) :
     sig.1 = List.replicate n .nat ∧
@@ -363,9 +363,9 @@ theorem checkArtifactGroundedExt_object_sound_rc {V : Type w} [Ix.Kernel.SetTheo
     {a : Recheck.Artifact} (hto : rc.toRecheckArtifact c = .ok a)
     {n : Nat} {sc : SrcShape.Cert}
     {shapeBytes : ByteArray} (hs : Exe.Cert.checkArtifactShape .plainRc .plain n shapeBytes a = .ok sc)
-    {inp : Recheck.Input} {target : Ixon.Address} {certText : String}
+    {inp : Recheck.Input} {target : Ixon.Address} {rcert : Recheck.RouteCert}
     {sig : List FoTyExtP × FoTyExtP}
-    (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target .plain n .rc certText a = .ok sig)
+    (hg : Exe.Cert.checkArtifactGroundedExt inp .plainRc target .plain n rcert a = .ok sig)
     (D : X86.Driver) (hD : D.Ok rc.backend.encoded.text.size) :
     sig.1 = List.replicate n .nat ∧
     ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root : CId),

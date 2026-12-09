@@ -1951,24 +1951,31 @@ theorem verifyProgramUpperHalf_iff (u : UpperHalfSip) (P : Src.Program) :
        | some textSize => checkUpperCanonical (u.sipRegion textSize)
        | none => false) = true := by
   unfold UpperHalfSip.verifyProgram UpperHalfSip.toRing0Sip Ring0Sip.verifyProgramWithTextSize?
-    CompileClaim.verifyProgram CompilePolicy.stdRoute Ring0Sip.verifiedTextSize?
-  cases hwf : u.claim.checkWellFormed
-  · simp
-  · simp only [Bool.true_and, ite_true]
-    cases hhead : P.roots.head? with
-    | none => simp
-    | some pair =>
-      rcases pair with ⟨rootAddr, rootId⟩
-      simp only
-      by_cases htarget : (rootAddr == u.claim.target) = true
-      · simp only [htarget, ite_true]
-        cases hpol : u.claim.policy with
-        | immortal =>
+    CompilePolicy.stdRoute Ring0Sip.verifiedTextSize?
+  cases hpol : u.claim.policy with
+  | immortal =>
+    simp only
+    cases hcert : Recheck.Cert.ofText u.certText with
+    | error e =>
+      rw [verifyProgram_plain_ofText_error hcert]
+      simp only [Bool.false_eq_true, false_and, iff_false]
+      rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases u.claim.checkWellFormed <;> simp
+    | ok cert =>
+      have hd : Recheck.RouteCert.decodeText .plain u.certText = .ok (.plain cert) :=
+        Recheck.RouteCert.decodeText_of_readsText (rc := .plain cert) hcert
+      rw [CompileClaim.verifyProgram_eq_of_decodeText hd]
+      unfold CompileClaim.verifyProgramRc
+      simp only [hpol]
+      cases hwf : u.claim.checkWellFormed
+      · simp
+      · simp only [Bool.true_and, ite_true]
+        cases hhead : P.roots.head? with
+        | none => simp
+        | some pair =>
+          rcases pair with ⟨rootAddr, rootId⟩
           simp only
-          cases hcert : Recheck.Cert.ofText u.certText with
-          | error _ => simp
-          | ok cert =>
-            simp only
+          by_cases htarget : (rootAddr == u.claim.target) = true
+          · simp only [htarget, ite_true]
             cases hrun : Recheck.run u.cfg P cert with
             | error _ => simp
             | ok a =>
@@ -1981,12 +1988,30 @@ theorem verifyProgramUpperHalf_iff (u : UpperHalfSip) (P : Src.Program) :
                   (root.params == u.claim.abiArity) &&
                   (Ixon.Address.blake3Pure a.object == u.claim.elfHash) &&
                   Xv.Select.programAllowsIsa u.cfg.requireIsa a.backend.program) <;> simp
-        | zeroRc =>
+          · simp [htarget]
+  | zeroRc =>
+    simp only
+    cases hcert : Recheck.Cert.ofText u.certText with
+    | error e =>
+      rw [verifyProgram_plain_ofText_error hcert]
+      simp only [Bool.false_eq_true, false_and, iff_false]
+      rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases u.claim.checkWellFormed <;> simp
+    | ok cert =>
+      have hd : Recheck.RouteCert.decodeText .plain u.certText = .ok (.plain cert) :=
+        Recheck.RouteCert.decodeText_of_readsText (rc := .plain cert) hcert
+      rw [CompileClaim.verifyProgram_eq_of_decodeText hd]
+      unfold CompileClaim.verifyProgramRc
+      simp only [hpol]
+      cases hwf : u.claim.checkWellFormed
+      · simp
+      · simp only [Bool.true_and, ite_true]
+        cases hhead : P.roots.head? with
+        | none => simp
+        | some pair =>
+          rcases pair with ⟨rootAddr, rootId⟩
           simp only
-          cases hcert : Recheck.Cert.ofText u.certText with
-          | error _ => simp
-          | ok cert =>
-            simp only
+          by_cases htarget : (rootAddr == u.claim.target) = true
+          · simp only [htarget, ite_true]
             cases hrun : Recheck.runWithContracts u.cfg P cert with
             | error _ => simp
             | ok a =>
@@ -2000,12 +2025,30 @@ theorem verifyProgramUpperHalf_iff (u : UpperHalfSip) (P : Src.Program) :
                   (root.params == u.claim.abiArity) &&
                   (Ixon.Address.blake3Pure a.object == u.claim.elfHash) &&
                   Xv.Select.programAllowsIsa u.cfg.requireIsa a.backend.program) <;> simp
-        | plainRc =>
+          · simp [htarget]
+  | plainRc =>
+    simp only
+    cases hcert : Recheck.RcReplay.Cert.ofText u.certText with
+    | error e =>
+      rw [verifyProgram_rc_ofText_error hcert]
+      simp only [Bool.false_eq_true, false_and, iff_false]
+      rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases u.claim.checkWellFormed <;> simp
+    | ok cert =>
+      have hd : Recheck.RouteCert.decodeText .rc u.certText = .ok (.rc cert) :=
+        Recheck.RouteCert.decodeText_of_readsText (rc := .rc cert) hcert
+      rw [CompileClaim.verifyProgram_eq_of_decodeText hd]
+      unfold CompileClaim.verifyProgramRc
+      simp only [hpol]
+      cases hwf : u.claim.checkWellFormed
+      · simp
+      · simp only [Bool.true_and, ite_true]
+        cases hhead : P.roots.head? with
+        | none => simp
+        | some pair =>
+          rcases pair with ⟨rootAddr, rootId⟩
           simp only
-          cases hcert : Recheck.RcReplay.Cert.ofText u.certText with
-          | error _ => simp
-          | ok cert =>
-            simp only
+          by_cases htarget : (rootAddr == u.claim.target) = true
+          · simp only [htarget, ite_true]
             cases hrun : Recheck.RcReplay.runUnified u.cfg P cert with
             | error _ => simp
             | ok a =>
@@ -2018,7 +2061,7 @@ theorem verifyProgramUpperHalf_iff (u : UpperHalfSip) (P : Src.Program) :
                   (root.params == u.claim.abiArity) &&
                   (Ixon.Address.blake3Pure a.backend.object == u.claim.elfHash) &&
                   Xv.Select.programAllowsIsa u.cfg.requireIsa a.backend.program) <;> simp
-      · simp [htarget]
+          · simp [htarget]
 
 /-- **Admitted Ring-0 Upper-Half SIP Read+Write Frame Theorem (`admittedRing0Sip_rw_frame`)**:
 For any upper-half Ring-0 SIP passing `u.verifyProgram P = true` (under `.immortal`,

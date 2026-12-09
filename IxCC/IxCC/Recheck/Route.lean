@@ -91,6 +91,30 @@ theorem decodeText_ok {route : Route} {text : String} {rc : RouteCert}
     obtain ⟨c, hc, rfl⟩ := map_ok h
     exact ⟨rfl, mapError_ok hc⟩
 
+/-- Text that reads as `rc` decodes, along `rc`'s route, to `rc`. -/
+theorem decodeText_of_readsText {text : String} {rc : RouteCert} (h : rc.ReadsText text) :
+    decodeText rc.route text = .ok rc := by
+  cases rc with
+  | plain c =>
+    show RouteCert.plain <$> Cert.ofText text = _
+    rw [show Cert.ofText text = .ok c from h]
+    rfl
+  | opt c =>
+    show RouteCert.opt <$> OptReplay.OptReplayCert.parse text = _
+    unfold OptReplay.OptReplayCert.parse
+    rw [show OptReplay.OptReplayCert.ofText text = .ok c from h]
+    rfl
+  | rc c =>
+    show RouteCert.rc <$> RcReplay.Cert.parse text = _
+    unfold RcReplay.Cert.parse
+    rw [show RcReplay.Cert.ofText text = .ok c from h]
+    rfl
+  | rcOpt c =>
+    show RouteCert.rcOpt <$> OptReplay.RcOptReplayCert.parse text = _
+    unfold OptReplay.RcOptReplayCert.parse
+    rw [show OptReplay.RcOptReplayCert.ofText text = .ok c from h]
+    rfl
+
 end RouteCert
 
 end IxCC.Recheck

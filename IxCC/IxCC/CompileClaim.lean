@@ -7,6 +7,7 @@ import IxCC.Recheck.OptReplayCore
 import IxCC.Ixon.PureHash
 import IxCC.CompileClaim.Closure
 import IxCC.X86.Exe.Cert
+import IxCC.Recheck.Route
 
 /-! # `CompileClaim`: End-to-End `Ixon.Address` ↔ ELF64 Hash Bridge
 
@@ -399,114 +400,106 @@ def checkPlainRcRoot (src : Src.Program) (root : Recheck.Root) : Bool :=
   rootParamsAllNat src root && root.ty.isSome
 
 /-- **LEGACY / KERNEL-LESS CHECK (FE-4)**: Verify a `CompileClaim` against a
-caller-supplied `Src.Program` without checking the certified kernel acceptance
-of the program's theorems. Do NOT use on untrusted `Src.Program`s (bogus theorem
-proofs are not checked here); prefer `verifyBytes` or `verifyProgramChecked`
-(which requires a `KernelAccepted` witness backed by `Ix.Kernel.Admission.checkBytes`). -/
-def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (route : Route)
-    (certText : String) : Bool :=
+caller-supplied `Src.Program` and a typed replay certificate, without checking the
+certified kernel acceptance of the program's theorems. The certificate's constructor is
+its route; each policy admits the routes its arm lists. Do NOT use on untrusted
+`Src.Program`s (bogus theorem proofs are not checked here); prefer `verifyBytes` or
+`verifyProgramChecked` (which requires a `KernelAccepted` witness backed by
+`Ix.Kernel.Admission.checkBytes`). -/
+def verifyProgramRc (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
+    (rc : Recheck.RouteCert) : Bool :=
   c.checkWellFormed &&
     match P.roots.head? with
     | some (rootAddr, _) =>
       if rootAddr == c.target then
         match c.policy with
         | .immortal =>
-          match route with
-          | .plain =>
-            match Recheck.Cert.ofText certText with
-            | .ok cert =>
-              match Recheck.run cfg P cert with
-              | .ok a =>
-                match a.roots.head? with
-                | some root =>
-                  checkImmortalRoot a.src root &&
-                    (root.params == c.abiArity) &&
-                    (Ixon.Address.blake3Pure a.object == c.elfHash) &&
-                      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
-                | none => false
-              | .error _ => false
+          match rc with
+          | .plain cert =>
+            match Recheck.run cfg P cert with
+            | .ok a =>
+              match a.roots.head? with
+              | some root =>
+                checkImmortalRoot a.src root &&
+                  (root.params == c.abiArity) &&
+                  (Ixon.Address.blake3Pure a.object == c.elfHash) &&
+                    Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+              | none => false
             | .error _ => false
-          | .opt =>
-            match Recheck.OptReplay.OptReplayCert.ofText certText with
-            | .ok cert =>
-              match Recheck.OptReplay.runOpt cfg P cert with
-              | .ok a =>
-                match a.roots.head? with
-                | some root =>
-                  checkImmortalRoot a.front.src root &&
-                    (root.params == c.abiArity) &&
-                    (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
-                      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
-                | none => false
-              | .error _ => false
+          | .opt cert =>
+            match Recheck.OptReplay.runOpt cfg P cert with
+            | .ok a =>
+              match a.roots.head? with
+              | some root =>
+                checkImmortalRoot a.front.src root &&
+                  (root.params == c.abiArity) &&
+                  (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
+                    Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+              | none => false
             | .error _ => false
-          | .rc | .rcOpt => false
+          | .rc _ | .rcOpt _ => false
         | .zeroRc =>
-          match route with
-          | .plain =>
-            match Recheck.Cert.ofText certText with
-            | .ok cert =>
-              match Recheck.runWithContracts cfg P cert with
-              | .ok a =>
-                match a.roots.head? with
-                | some root =>
-                  checkImmortalRoot a.src root &&
-                    (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
-                    (root.params == c.abiArity) &&
-                    (Ixon.Address.blake3Pure a.object == c.elfHash) &&
-                      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
-                | none => false
-              | .error _ => false
+          match rc with
+          | .plain cert =>
+            match Recheck.runWithContracts cfg P cert with
+            | .ok a =>
+              match a.roots.head? with
+              | some root =>
+                checkImmortalRoot a.src root &&
+                  (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
+                  (root.params == c.abiArity) &&
+                  (Ixon.Address.blake3Pure a.object == c.elfHash) &&
+                    Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+              | none => false
             | .error _ => false
-          | .opt =>
-            match Recheck.OptReplay.OptReplayCert.ofText certText with
-            | .ok cert =>
-              match Recheck.OptReplay.runOptWithContracts cfg P cert with
-              | .ok a =>
-                match a.roots.head? with
-                | some root =>
-                  checkImmortalRoot a.front.src root &&
-                    (Own.Plain.selectRcPolicyForSrc a.front.src a.front.fir == .zeroRc) &&
-                    (root.params == c.abiArity) &&
-                    (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
-                      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
-                | none => false
-              | .error _ => false
+          | .opt cert =>
+            match Recheck.OptReplay.runOptWithContracts cfg P cert with
+            | .ok a =>
+              match a.roots.head? with
+              | some root =>
+                checkImmortalRoot a.front.src root &&
+                  (Own.Plain.selectRcPolicyForSrc a.front.src a.front.fir == .zeroRc) &&
+                  (root.params == c.abiArity) &&
+                  (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
+                    Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+              | none => false
             | .error _ => false
-          | .rc | .rcOpt => false
+          | .rc _ | .rcOpt _ => false
         | .plainRc =>
-          match route with
-          | .rc =>
-            match Recheck.RcReplay.Cert.ofText certText with
-            | .ok cert =>
-              match Recheck.RcReplay.runUnified cfg P cert with
-              | .ok a =>
-                match a.roots.head? with
-                | some root =>
-                  checkPlainRcRoot a.front.src root &&
-                    (root.params == c.abiArity) &&
-                    (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
-                      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
-                | none => false
-              | .error _ => false
+          match rc with
+          | .rc cert =>
+            match Recheck.RcReplay.runUnified cfg P cert with
+            | .ok a =>
+              match a.roots.head? with
+              | some root =>
+                checkPlainRcRoot a.front.src root &&
+                  (root.params == c.abiArity) &&
+                  (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
+                    Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+              | none => false
             | .error _ => false
-          | .rcOpt =>
-            match Recheck.OptReplay.RcOptReplayCert.ofText certText with
-            | .ok cert =>
-              match Recheck.OptReplay.runOptRc cfg P cert with
-              | .ok a =>
-                match a.roots.head? with
-                | some root =>
-                  checkPlainRcRoot a.front.src root &&
-                    (root.params == c.abiArity) &&
-                    (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
-                      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
-                | none => false
-              | .error _ => false
+          | .rcOpt cert =>
+            match Recheck.OptReplay.runOptRc cfg P cert with
+            | .ok a =>
+              match a.roots.head? with
+              | some root =>
+                checkPlainRcRoot a.front.src root &&
+                  (root.params == c.abiArity) &&
+                  (Ixon.Address.blake3Pure a.backend.object == c.elfHash) &&
+                    Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program
+              | none => false
             | .error _ => false
-          | .plain | .opt => false
+          | .plain _ | .opt _ => false
       else false
     | none => false
+
+/-- `verifyProgramRc` on certificate text read as the format `route` names
+(`Recheck.RouteCert.decodeText`); unreadable text is refused. -/
+def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (route : Route)
+    (certText : String) : Bool :=
+  match Recheck.RouteCert.decodeText route certText with
+  | .ok rc => verifyProgramRc cfg P c rc
+  | .error _ => false
 
 /-- Select the root names for `verifyBytes`: use `cfg.names` when provided, or
 the sidecar root matching `target` when the sidecar lists multiple roots. -/

@@ -459,15 +459,15 @@ def relevanceOfRouteCert (policy : CompilePolicy) (rc : Recheck.RouteCert) :
 
 /-- **HOOK (b) for a data result** (plain-RC objects, with or without `--opt`): the data-result
 grounding gate `IxCC.Correct.groundCheckExtRes` on the replayed artifact's source at `n` `Nat`
-parameters, under the certificate's relevance annotation. Executables are refused: they render
-a `Nat` or a field-less constructor only. -/
+parameters, under the relevance annotation of the typed certificate `rc`. Executables are
+refused: they render a `Nat` or a field-less constructor only. -/
 def checkArtifactGroundedExt (inp : Recheck.Input) (policy : CompilePolicy)
-    (target : Ixon.Address) (kind : ExeKind) (n : Nat) (route : Route) (certText : String)
+    (target : Ixon.Address) (kind : ExeKind) (n : Nat) (rc : Recheck.RouteCert)
     (a : Recheck.Artifact) : Except Err (List IxCC.Correct.FoTyExtP × IxCC.Correct.FoTyExtP) := do
   unless policy == .plainRc && kind == .plain do
     throw { stage := .cert, code := "ground.ext",
             message := "data-result grounding covers plain-RC objects only" }
-  let ann ← relevanceOfCertText policy route certText
+  let ann ← relevanceOfRouteCert policy rc
   (IxCC.Correct.groundCheckExtRes inp.kernel a.src ann n target).mapError
     fun msg => { stage := .cert, code := "ground.ext", message := msg }
 

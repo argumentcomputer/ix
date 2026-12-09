@@ -1155,6 +1155,22 @@ theorem ring0Safety_of_parts {sip : Ring0Sip} {Covered : (Nat × List Nat) → P
     · intro kpt hkpt
       exact kernelTablesPreserved_of_session_runCalls (s := s) hOk' (hs ▸ hkpt) hcalls
 
+/-- `CompileClaim.verifyProgram` refuses text the standard reader of its route refuses. -/
+theorem verifyProgram_plain_ofText_error {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {t : String} {e : Recheck.Err} (h : Recheck.Cert.ofText t = .error e) :
+    CompileClaim.verifyProgram cfg P c .plain t = false := by
+  unfold CompileClaim.verifyProgram Recheck.RouteCert.decodeText
+  rw [h]
+  rfl
+
+/-- `CompileClaim.verifyProgram` refuses text the plain-RC reader refuses. -/
+theorem verifyProgram_rc_ofText_error {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {t : String} {e : String} (h : Recheck.RcReplay.Cert.ofText t = .error e) :
+    CompileClaim.verifyProgram cfg P c .rc t = false := by
+  unfold CompileClaim.verifyProgram Recheck.RouteCert.decodeText Recheck.RcReplay.Cert.parse
+  rw [h]
+  rfl
+
 /-- Single-pass `Ring0Sip.verifyProgram` is logically equivalent to
 `CompileClaim.verifyProgram` together with `sip.driver.checkCanonical` on
 `sip.verifiedTextSize? P`. -/
@@ -1165,24 +1181,31 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
        | some textSize => sip.driver.checkCanonical textSize
        | none => false) = true := by
   unfold Ring0Sip.verifyProgram Ring0Sip.verifyProgramWithTextSize?
-    CompileClaim.verifyProgram CompilePolicy.stdRoute Ring0Sip.verifiedTextSize?
-  cases hwf : sip.claim.checkWellFormed
-  · simp
-  · simp only [Bool.true_and, ite_true]
-    cases hhead : P.roots.head? with
-    | none => simp
-    | some pair =>
-      rcases pair with ⟨rootAddr, rootId⟩
-      simp only
-      by_cases htarget : (rootAddr == sip.claim.target) = true
-      · simp only [htarget, ite_true]
-        cases hpol : sip.claim.policy with
-        | immortal =>
+    CompilePolicy.stdRoute Ring0Sip.verifiedTextSize?
+  cases hpol : sip.claim.policy with
+  | immortal =>
+    simp only
+    cases hcert : Recheck.Cert.ofText sip.certText with
+    | error e =>
+      rw [verifyProgram_plain_ofText_error hcert]
+      simp only [Bool.false_eq_true, false_and, iff_false]
+      rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases sip.claim.checkWellFormed <;> simp
+    | ok cert =>
+      have hd : Recheck.RouteCert.decodeText .plain sip.certText = .ok (.plain cert) :=
+        Recheck.RouteCert.decodeText_of_readsText (rc := .plain cert) hcert
+      rw [CompileClaim.verifyProgram_eq_of_decodeText hd]
+      unfold CompileClaim.verifyProgramRc
+      simp only [hpol]
+      cases hwf : sip.claim.checkWellFormed
+      · simp
+      · simp only [Bool.true_and, ite_true]
+        cases hhead : P.roots.head? with
+        | none => simp
+        | some pair =>
+          rcases pair with ⟨rootAddr, rootId⟩
           simp only
-          cases hcert : Recheck.Cert.ofText sip.certText with
-          | error _ => simp
-          | ok cert =>
-            simp only
+          by_cases htarget : (rootAddr == sip.claim.target) = true
+          · simp only [htarget, ite_true]
             cases hrun : Recheck.run sip.cfg P cert with
             | error _ => simp
             | ok a =>
@@ -1195,12 +1218,30 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
                   (root.params == sip.claim.abiArity) &&
                   (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) &&
                   Xv.Select.programAllowsIsa sip.cfg.requireIsa a.backend.program) <;> simp
-        | zeroRc =>
+          · simp [htarget]
+  | zeroRc =>
+    simp only
+    cases hcert : Recheck.Cert.ofText sip.certText with
+    | error e =>
+      rw [verifyProgram_plain_ofText_error hcert]
+      simp only [Bool.false_eq_true, false_and, iff_false]
+      rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases sip.claim.checkWellFormed <;> simp
+    | ok cert =>
+      have hd : Recheck.RouteCert.decodeText .plain sip.certText = .ok (.plain cert) :=
+        Recheck.RouteCert.decodeText_of_readsText (rc := .plain cert) hcert
+      rw [CompileClaim.verifyProgram_eq_of_decodeText hd]
+      unfold CompileClaim.verifyProgramRc
+      simp only [hpol]
+      cases hwf : sip.claim.checkWellFormed
+      · simp
+      · simp only [Bool.true_and, ite_true]
+        cases hhead : P.roots.head? with
+        | none => simp
+        | some pair =>
+          rcases pair with ⟨rootAddr, rootId⟩
           simp only
-          cases hcert : Recheck.Cert.ofText sip.certText with
-          | error _ => simp
-          | ok cert =>
-            simp only
+          by_cases htarget : (rootAddr == sip.claim.target) = true
+          · simp only [htarget, ite_true]
             cases hrun : Recheck.runWithContracts sip.cfg P cert with
             | error _ => simp
             | ok a =>
@@ -1214,12 +1255,30 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
                   (root.params == sip.claim.abiArity) &&
                   (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) &&
                   Xv.Select.programAllowsIsa sip.cfg.requireIsa a.backend.program) <;> simp
-        | plainRc =>
+          · simp [htarget]
+  | plainRc =>
+    simp only
+    cases hcert : Recheck.RcReplay.Cert.ofText sip.certText with
+    | error e =>
+      rw [verifyProgram_rc_ofText_error hcert]
+      simp only [Bool.false_eq_true, false_and, iff_false]
+      rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases sip.claim.checkWellFormed <;> simp
+    | ok cert =>
+      have hd : Recheck.RouteCert.decodeText .rc sip.certText = .ok (.rc cert) :=
+        Recheck.RouteCert.decodeText_of_readsText (rc := .rc cert) hcert
+      rw [CompileClaim.verifyProgram_eq_of_decodeText hd]
+      unfold CompileClaim.verifyProgramRc
+      simp only [hpol]
+      cases hwf : sip.claim.checkWellFormed
+      · simp
+      · simp only [Bool.true_and, ite_true]
+        cases hhead : P.roots.head? with
+        | none => simp
+        | some pair =>
+          rcases pair with ⟨rootAddr, rootId⟩
           simp only
-          cases hcert : Recheck.RcReplay.Cert.ofText sip.certText with
-          | error _ => simp
-          | ok cert =>
-            simp only
+          by_cases htarget : (rootAddr == sip.claim.target) = true
+          · simp only [htarget, ite_true]
             cases hrun : Recheck.RcReplay.runUnified sip.cfg P cert with
             | error _ => simp
             | ok a =>
@@ -1232,7 +1291,7 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
                   (root.params == sip.claim.abiArity) &&
                   (Ixon.Address.blake3Pure a.backend.object == sip.claim.elfHash) &&
                   Xv.Select.programAllowsIsa sip.cfg.requireIsa a.backend.program) <;> simp
-      · simp [htarget]
+          · simp [htarget]
 
 /-- **End-to-End Ring-0 Certified-Compilation Admission Theorem (`verifyRing0Sip_sound`)**:
 Any `Ring0Sip` that passes `sip.verifyProgram P = true` (under `.immortal`,

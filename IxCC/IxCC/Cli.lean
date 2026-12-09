@@ -743,6 +743,15 @@ def CliCert.route? : CliCert → Option X86.Exe.Cert.Route
   | .plainRcOpt _ => some .rcOpt
   | .bigNat _ => none
 
+/-- The typed replay certificate the checker consumes; `none` for a big-Nat certificate, which
+no route names. -/
+def CliCert.routeCert? : CliCert → Option RouteCert
+  | .zeroRc c => some (.plain c)
+  | .zeroRcOpt c => some (.opt c)
+  | .plainRc c => some (.rc c)
+  | .plainRcOpt c => some (.rcOpt c)
+  | .bigNat _ => none
+
 def CliCert.isPlainRc : CliCert → Bool
   | .plainRc _ | .plainRcOpt _ => true
   | .zeroRc _ | .zeroRcOpt _ | .bigNat _ => false
@@ -1455,24 +1464,24 @@ def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
     else .error e
 
 /-- HOOK (a) + HOOK (b) on a replayed artifact: `Exe.Cert.checkArtifactShape` and
-`Exe.Cert.checkArtifactGrounded`, else, for a plain executable refused on its shape,
-`Exe.Cert.checkArtifactShapeT` and `Exe.Cert.checkArtifactGroundedT`. When `dataResults` is set
-(object output only), a plain-RC root whose result type grounding refuses is grounded by
-`Exe.Cert.checkArtifactGroundedExt` when it accepts. Returns whether the trap-allowing route is the
-one that accepted, and whether the data-result gate is, and the
+`Check.groundedFor false`, else, for a plain executable refused on its shape,
+`Exe.Cert.checkArtifactShapeT` and `Check.groundedFor true`, all on the typed certificate `rc`.
+When `dataResults` is set (object output only), a plain-RC root whose result type grounding
+refuses is grounded by `Exe.Cert.checkArtifactGroundedExt` when it accepts. Returns whether the
+trap-allowing route is the one that accepted, and whether the data-result gate is, and the
 shape certificate it accepted, proposed by the untrusted producer. -/
 def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (target : Ixon.Address) (kind : X86.Exe.Cert.ExeKind) (arity : Nat)
-    (route : X86.Exe.Cert.Route) (certText : String) (a : Artifact) (dataResults : Bool) :
+    (rc : RouteCert) (a : Artifact) (dataResults : Bool) :
     Except Err (Bool × Bool × SrcShape.Cert) :=
   let sc0 := Exe.Cert.produceShape a
   match Exe.Cert.checkArtifactShape policy kind arity (Shape.Codec.encode sc0) a with
   | .ok sc =>
-    match Exe.Cert.checkArtifactGrounded cfg inp policy target kind route certText a sc with
+    match Check.groundedFor false cfg inp policy target kind rc a sc with
     | .ok _ => .ok (false, false, sc)
     | .error e =>
       if dataResults && kind == .plain && policy == .plainRc && groundResultTypeRefusal e then
-        match Exe.Cert.checkArtifactGroundedExt inp policy target kind arity route certText a with
+        match Exe.Cert.checkArtifactGroundedExt inp policy target kind arity rc a with
         | .ok _ => .ok (false, true, sc)
         | .error eX => .error { e with message := s!"{e.message}; data-result grounding: {eX.message}" }
       else .error e
@@ -1481,7 +1490,7 @@ def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
       let scT0 := Exe.Cert.produceShapeT a
       match Exe.Cert.checkArtifactShapeT policy kind arity (Shape.Codec.encode scT0) a with
       | .ok sc =>
-        (Exe.Cert.checkArtifactGroundedT cfg inp policy target kind route certText a sc).map fun _ =>
+        (Check.groundedFor true cfg inp policy target kind rc a sc).map fun _ =>
           (true, false, sc)
       | .error eT => .error { e with message := s!"{e.message}; trap-allowing shape check: {eT.message}" }
     else .error e
@@ -1927,7 +1936,7 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
     let lvl := o.effectiveCertLevel
     match lvl with
     | .grounded =>
-      let some route := cliCert.route?
+      let some rc := cliCert.routeCert?
         | failE .rejected (Exe.err "exe.cert.bignat"
             "--certified (grounded) refuses BigNat certificates (pass --uncertified / --replay-only)")
       if a.roots.length != 1 then
@@ -1940,7 +1949,7 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
         -- the standard-input shape check is `certOkT`: the source may trap
         let shipped := Shape.Codec.encode (Exe.Cert.produceShapeBytes a)
         let sc ← stepLevel lvl (Exe.Cert.checkArtifactShapeBytes shipped a)
-        let _ ← stepLevel lvl (Exe.Cert.checkArtifactGroundedBytes inp shapePolicy target route text a sc)
+        let _ ← stepLevel lvl (Exe.Cert.checkArtifactGroundedBytesRc inp shapePolicy target rc a sc)
         trapAllowed := true
         shapeBytes := shipped
         status := some (certStatusLine .grounded (trapAllowed := true))
@@ -1948,7 +1957,7 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         let arity := (a.roots.head?.map (·.params)).getD 0
         let (t, d, sc?) ← stepE .declined (checkAtLevel lvl
-          (fun _ => checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity route text a
+          (fun _ => checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity rc a
             (dataResults := o.exe.isNone))
           (fun _ => checkArtifactShapeOrT shapePolicy exeKind arity a))
         trapAllowed := t

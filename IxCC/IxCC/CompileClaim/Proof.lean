@@ -779,6 +779,583 @@ theorem rcOptRun_goesWrong_plainRoot {cfg : Recheck.Config} {P : Src.Program}
 /-! ## Program-level soundness (`verifyProgram`: standard `"ixcc/cert/1"` / `"ixcc/rc-cert/2"`
 and certified `--opt` `"ixcc/opt-cert/1"` / `"ixcc/rc-opt-cert/1"`) -/
 
+/-- `verifyProgram` on text that reads as `rc` is `verifyProgramRc` on `rc`. -/
+theorem verifyProgram_eq_of_decodeText {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {route : Route} {certText : String} {rc : Recheck.RouteCert}
+    (h : Recheck.RouteCert.decodeText route certText = .ok rc) :
+    verifyProgram cfg P c route certText = verifyProgramRc cfg P c rc := by
+  unfold verifyProgram
+  simp only [h]
+
+/-- Soundness of `CompileClaim.verifyProgramRc` on a standard certificate
+under `.immortal` policy. -/
+theorem verifyProgramRc_immortal_sound_std {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {cert : Recheck.Cert}
+    (hpol : c.policy = .immortal)
+    (hver : verifyProgramRc cfg P c (.plain cert) = true) :
+    ∃ (a : Recheck.Artifact) (rootId : Src.CId) (root : Recheck.Root)
+      (sig : Rt.Sig) (ty : Rt.FoTy),
+      c.WellFormed ∧
+      P.roots.head? = some (c.target, rootId) ∧
+      Recheck.run cfg P cert = .ok a ∧
+      Recheck.front cfg P cert = .ok (a.src, a.checked) ∧
+      a.roots.head? = some root ∧
+      rootParamsAllNat a.src root = true ∧
+      root.ty = some (sig, ty) ∧
+      isImmortalViewType sig ty = true ∧
+      root.params = c.abiArity ∧
+      Ixon.Address.blake3Pure a.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
+        ∀ (i : Nat × List Nat), a.front.Covered cert i →
+          (∀ k w, Lang.run (a.linked D) i k = .ok w →
+            (∃ k' v, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k' = .ok v ∧
+              a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+          (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+          ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
+            (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+              ∃ k failure, Lang.run (a.linked D) i k = .resource failure) := by
+  unfold verifyProgramRc at hver
+  rw [Bool.and_eq_true] at hver
+  rcases hver with ⟨hwf_b, hver⟩
+  have hwf := (checkWellFormed_iff c).mp hwf_b
+  cases hhead : P.roots.head? with
+  | none => simp [hhead] at hver
+  | some pair =>
+    obtain ⟨rootAddr, rootId⟩ := pair
+    simp only [hhead, hpol] at hver
+    split at hver
+    · next htarget =>
+      have htargetEq : rootAddr = c.target := eq_of_beq htarget
+      subst htargetEq
+      cases hrun : Recheck.run cfg P cert with
+      | error _ => simp [hrun] at hver
+      | ok a =>
+        simp only [hrun] at hver
+        cases hahead : a.roots.head? with
+        | none => simp [hahead] at hver
+        | some root =>
+          simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
+          rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
+          unfold checkImmortalRoot at hrootOk
+          rw [Bool.and_eq_true] at hrootOk
+          rcases hrootOk with ⟨hnatParams, htyOk⟩
+          cases hty : root.ty with
+          | none => simp [hty] at htyOk
+          | some st =>
+            rcases st with ⟨sig, ty⟩
+            simp only [hty] at htyOk
+            refine ⟨a, rootId, root, sig, ty, hwf, rfl, rfl,
+              Recheck.run_front hrun, hahead, hnatParams, hty, htyOk, hparams, hhash, hisa,
+              fun ns hl => Recheck.Artifact.covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
+            intro D hD
+            exact ⟨Recheck.object_refines hrun D hD, fun i hi => Recheck.sound hrun D hD i hi⟩
+    · cases hver
+
+/-- Soundness of `CompileClaim.verifyProgramRc` under `.immortal` policy (covering both
+standard `"ixcc/cert/1"` via `Recheck.sound` and certified `--opt` `"ixcc/opt-cert/1"`
+via `OptReplay.runOpt_sound`). -/
+theorem verifyProgramRc_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .immortal)
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (rootId : Src.CId) (root : Recheck.Root)
+      (sig : Rt.Sig) (ty : Rt.FoTy),
+      c.WellFormed ∧
+      P.roots.head? = some (c.target, rootId) ∧
+      rc = .plain cert ∧
+      Recheck.run cfg P cert = .ok a ∧
+      Recheck.front cfg P cert = .ok (a.src, a.checked) ∧
+      a.roots.head? = some root ∧
+      rootParamsAllNat a.src root = true ∧
+      root.ty = some (sig, ty) ∧
+      isImmortalViewType sig ty = true ∧
+      root.params = c.abiArity ∧
+      Ixon.Address.blake3Pure a.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
+        ∀ (i : Nat × List Nat), a.front.Covered cert i →
+          (∀ k w, Lang.run (a.linked D) i k = .ok w →
+            (∃ k' v, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k' = .ok v ∧
+              a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+          (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+          ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
+            (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+              ∃ k failure, Lang.run (a.linked D) i k = .resource failure)) ∨
+    (
+      ∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact)
+        (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+        c.WellFormed ∧
+        P.roots.head? = some (c.target, rootId) ∧
+        rc = .opt cert ∧
+        Recheck.OptReplay.runOpt cfg P cert = .ok a ∧
+        Recheck.front cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
+        a.roots.head? = some root ∧
+        rootParamsAllNat a.front.src root = true ∧
+        root.ty = some (sig, ty) ∧
+        isImmortalViewType sig ty = true ∧
+        root.params = c.abiArity ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+        (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert.base (0, ns)) ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Sem.RefinesOn (a.front.Covered cert.base) a.front.source (a.linked D) ∧
+          ∀ (i : Nat × List Nat), a.front.Covered cert.base i →
+            (∀ k w, Lang.run (a.linked D) i k = .ok w →
+              (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k' = .ok v ∧
+                a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+            (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+            ((∀ k, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k = .timeout) →
+              (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+                ∃ k failure, Lang.run (a.linked D) i k = .resource failure)) := by
+  cases rc with
+  | plain cert =>
+    obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead, hnat, hty, htyOk,
+      hparams, hhash, hisa, hcov, hsem⟩ := verifyProgramRc_immortal_sound_std hpol hver
+    exact .inl ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
+      hnat, hty, htyOk, hparams, hhash, hisa, hcov, hsem⟩
+  | opt cert =>
+    right
+    unfold verifyProgramRc at hver
+    rw [Bool.and_eq_true] at hver
+    rcases hver with ⟨hwf_b, hver⟩
+    have hwf := (checkWellFormed_iff c).mp hwf_b
+    cases hhead : P.roots.head? with
+    | none => simp [hhead] at hver
+    | some pair =>
+      obtain ⟨rootAddr, rootId⟩ := pair
+      simp only [hhead, hpol] at hver
+      split at hver
+      · next htarget =>
+        have htargetEq : rootAddr = c.target := eq_of_beq htarget
+        subst htargetEq
+        cases hrun : Recheck.OptReplay.runOpt cfg P cert with
+        | error _ => simp [hrun] at hver
+        | ok a =>
+          simp only [hrun] at hver
+          cases hahead : a.roots.head? with
+          | none => simp [hahead] at hver
+          | some root =>
+            simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
+            rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
+            unfold checkImmortalRoot at hrootOk
+            rw [Bool.and_eq_true] at hrootOk
+            rcases hrootOk with ⟨hnatParams, htyOk⟩
+            cases hty : root.ty with
+            | none => simp [hty] at htyOk
+            | some st =>
+              rcases st with ⟨sig, ty⟩
+              simp only [hty] at htyOk
+              refine ⟨cert, a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
+                optRun_front hrun, hahead, hnatParams, hty, htyOk, hparams, hhash, hisa,
+                fun ns hl => optRun_covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
+              intro D hD
+              exact ⟨Recheck.OptReplay.runOpt_refines hrun D hD,
+                fun i hi => Recheck.OptReplay.runOpt_sound hrun D hD i hi⟩
+      · cases hver
+  | rc _ | rcOpt _ =>
+    exfalso
+    unfold verifyProgramRc at hver
+    cases hhead : P.roots.head? with
+    | none => simp [hhead] at hver
+    | some pair =>
+      obtain ⟨rootAddr, rootId⟩ := pair
+      simp [hhead, hpol] at hver
+
+/-- Soundness of `CompileClaim.verifyProgramRc` on a standard certificate
+under `.zeroRc` policy. -/
+theorem verifyProgramRc_zeroRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {cert : Recheck.Cert}
+    (hpol : c.policy = .zeroRc)
+    (hver : verifyProgramRc cfg P c (.plain cert) = true) :
+    ∃ (a : Recheck.Artifact) (rootId : Src.CId) (root : Recheck.Root)
+      (sig : Rt.Sig) (ty : Rt.FoTy),
+      c.WellFormed ∧
+      P.roots.head? = some (c.target, rootId) ∧
+      Recheck.runWithContracts cfg P cert = .ok a ∧
+      Recheck.run cfg P cert = .ok a ∧
+      Recheck.front cfg P cert = .ok (a.src, a.checked) ∧
+      Own.Plain.selectRcPolicyForSrc a.src a.front.fir = .zeroRc ∧
+      Own.Plain.checkContractPlainMap a.front.fir (Own.Plain.Program.canonical a.front.fir).bodies = true ∧
+      a.roots.head? = some root ∧
+      rootParamsAllNat a.src root = true ∧
+      root.ty = some (sig, ty) ∧
+      isImmortalViewType sig ty = true ∧
+      root.params = c.abiArity ∧
+      Ixon.Address.blake3Pure a.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        Sem.RefinesOn (a.front.Covered cert) (⟨a.src, a.checked⟩ : CheckedProgram)
+          (Own.Plain.Program.canonical a.fir) ∧
+        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
+        ∀ (i : Nat × List Nat), a.front.Covered cert i →
+          (∀ k w, Lang.run (a.linked D) i k = .ok w →
+            (∃ k' v, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k' = .ok v ∧
+              a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+          (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+          ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
+            (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+              ∃ k failure, Lang.run (a.linked D) i k = .resource failure) := by
+  unfold verifyProgramRc at hver
+  rw [Bool.and_eq_true] at hver
+  rcases hver with ⟨hwf_b, hver⟩
+  have hwf := (checkWellFormed_iff c).mp hwf_b
+  cases hhead : P.roots.head? with
+  | none => simp [hhead] at hver
+  | some pair =>
+    obtain ⟨rootAddr, rootId⟩ := pair
+    simp only [hhead, hpol] at hver
+    split at hver
+    · next htarget =>
+      have htargetEq : rootAddr = c.target := eq_of_beq htarget
+      subst htargetEq
+      cases hrunC : Recheck.runWithContracts cfg P cert with
+      | error _ => simp [hrunC] at hver
+      | ok a =>
+        simp only [hrunC] at hver
+        cases hahead : a.roots.head? with
+        | none => simp [hahead] at hver
+        | some root =>
+          simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
+          rcases hver with ⟨⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩, hisa⟩
+          unfold checkImmortalRoot at hrootOk
+          rw [Bool.and_eq_true] at hrootOk
+          rcases hrootOk with ⟨hnatParams, htyOk⟩
+          cases hty : root.ty with
+          | none => simp [hty] at htyOk
+          | some st =>
+            rcases st with ⟨sig, ty⟩
+            simp only [hty] at htyOk
+            obtain ⟨hrun, hcheckMap⟩ := Recheck.runWithContracts_parts hrunC
+            have hcheckOwn : a.checkContractOwn = true :=
+              (Recheck.Artifact.checkContractOwn_iff a).mpr hcheckMap
+            refine ⟨a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
+              Recheck.run_front hrun, hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk,
+              hparams, hhash, hisa,
+              fun ns hl => Recheck.Artifact.covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
+            intro D hD
+            exact ⟨Recheck.recheck_contract_own_refines hrun hcheckOwn,
+              Recheck.object_refines hrun D hD,
+              fun i hi => Recheck.sound hrun D hD i hi⟩
+    · cases hver
+
+/-- Soundness of `CompileClaim.verifyProgramRc` under `.zeroRc` policy (covering both
+standard `"ixcc/cert/1"` and certified `--opt` `"ixcc/opt-cert/1"`). -/
+theorem verifyProgramRc_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .zeroRc)
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (rootId : Src.CId) (root : Recheck.Root)
+      (sig : Rt.Sig) (ty : Rt.FoTy),
+      c.WellFormed ∧
+      P.roots.head? = some (c.target, rootId) ∧
+      rc = .plain cert ∧
+      Recheck.runWithContracts cfg P cert = .ok a ∧
+      Recheck.run cfg P cert = .ok a ∧
+      Recheck.front cfg P cert = .ok (a.src, a.checked) ∧
+      Own.Plain.selectRcPolicyForSrc a.src a.front.fir = .zeroRc ∧
+      Own.Plain.checkContractPlainMap a.front.fir (Own.Plain.Program.canonical a.front.fir).bodies = true ∧
+      a.roots.head? = some root ∧
+      rootParamsAllNat a.src root = true ∧
+      root.ty = some (sig, ty) ∧
+      isImmortalViewType sig ty = true ∧
+      root.params = c.abiArity ∧
+      Ixon.Address.blake3Pure a.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        Sem.RefinesOn (a.front.Covered cert) (⟨a.src, a.checked⟩ : CheckedProgram)
+          (Own.Plain.Program.canonical a.fir) ∧
+        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
+        ∀ (i : Nat × List Nat), a.front.Covered cert i →
+          (∀ k w, Lang.run (a.linked D) i k = .ok w →
+            (∃ k' v, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k' = .ok v ∧
+              a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+          (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+          ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
+            (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+              ∃ k failure, Lang.run (a.linked D) i k = .resource failure)) ∨
+    (
+      ∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact)
+        (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+        c.WellFormed ∧
+        P.roots.head? = some (c.target, rootId) ∧
+        rc = .opt cert ∧
+        Recheck.OptReplay.runOptWithContracts cfg P cert = .ok a ∧
+        Recheck.OptReplay.runOpt cfg P cert = .ok a ∧
+        Recheck.front cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
+        Own.Plain.selectRcPolicyForSrc a.front.src a.front.fir = .zeroRc ∧
+        Own.Plain.checkContractPlainMap a.front.fir (Own.Plain.Program.canonical a.front.fir).bodies = true ∧
+        a.roots.head? = some root ∧
+        rootParamsAllNat a.front.src root = true ∧
+        root.ty = some (sig, ty) ∧
+        isImmortalViewType sig ty = true ∧
+        root.params = c.abiArity ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+        (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert.base (0, ns)) ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Sem.RefinesOn (a.front.Covered cert.base) (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+            (Own.Plain.Program.canonical a.front.fir) ∧
+          Sem.RefinesOn (a.front.Covered cert.base) a.front.source (a.linked D) ∧
+          ∀ (i : Nat × List Nat), a.front.Covered cert.base i →
+            (∀ k w, Lang.run (a.linked D) i k = .ok w →
+              (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k' = .ok v ∧
+                a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+            (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+            ((∀ k, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k = .timeout) →
+              (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+                ∃ k failure, Lang.run (a.linked D) i k = .resource failure)) := by
+  cases rc with
+  | plain cert =>
+    obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrunC, hrun, hfront, hrcPol, hcheckMap,
+      hahead, hnat, hty, htyOk, hparams, hhash, hisa, hcov, hsem⟩ :=
+      verifyProgramRc_zeroRc_sound_std hpol hver
+    exact .inl ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrunC, hrun, hfront,
+      hrcPol, hcheckMap, hahead, hnat, hty, htyOk, hparams, hhash, hisa, hcov, hsem⟩
+  | opt cert =>
+    right
+    unfold verifyProgramRc at hver
+    rw [Bool.and_eq_true] at hver
+    rcases hver with ⟨hwf_b, hver⟩
+    have hwf := (checkWellFormed_iff c).mp hwf_b
+    cases hhead : P.roots.head? with
+    | none => simp [hhead] at hver
+    | some pair =>
+      obtain ⟨rootAddr, rootId⟩ := pair
+      simp only [hhead, hpol] at hver
+      split at hver
+      · next htarget =>
+        have htargetEq : rootAddr = c.target := eq_of_beq htarget
+        subst htargetEq
+        cases hrunC : Recheck.OptReplay.runOptWithContracts cfg P cert with
+        | error _ => simp [hrunC] at hver
+        | ok a =>
+          simp only [hrunC] at hver
+          cases hahead : a.roots.head? with
+          | none => simp [hahead] at hver
+          | some root =>
+            simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
+            rcases hver with ⟨⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩, hisa⟩
+            unfold checkImmortalRoot at hrootOk
+            rw [Bool.and_eq_true] at hrootOk
+            rcases hrootOk with ⟨hnatParams, htyOk⟩
+            cases hty : root.ty with
+            | none => simp [hty] at htyOk
+            | some st =>
+              rcases st with ⟨sig, ty⟩
+              simp only [hty] at htyOk
+              obtain ⟨hrun, hcheckMap, hownRef⟩ := optRunWithContracts_parts hrunC
+              refine ⟨cert, a, rootId, root, sig, ty, hwf, rfl, rfl,
+                hrunC, hrun, optRun_front hrun, hrcPol, hcheckMap, hahead, hnatParams,
+                hty, htyOk, hparams, hhash, hisa,
+                fun ns hl => optRun_covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
+              intro D hD
+              exact ⟨hownRef, Recheck.OptReplay.runOpt_refines hrun D hD,
+                fun i hi => Recheck.OptReplay.runOpt_sound hrun D hD i hi⟩
+      · cases hver
+  | rc _ | rcOpt _ =>
+    exfalso
+    unfold verifyProgramRc at hver
+    cases hhead : P.roots.head? with
+    | none => simp [hhead] at hver
+    | some pair =>
+      obtain ⟨rootAddr, rootId⟩ := pair
+      simp [hhead, hpol] at hver
+
+/-- Soundness of `CompileClaim.verifyProgramRc` on a standard certificate
+under `.plainRc` policy. -/
+theorem verifyProgramRc_plainRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {cert : Recheck.RcReplay.Cert}
+    (hpol : c.policy = .plainRc)
+    (hver : verifyProgramRc cfg P c (.rc cert) = true) :
+    ∃ (a : Recheck.RcReplay.Artifact) (rootId : Src.CId)
+      (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+      c.WellFormed ∧
+      P.roots.head? = some (c.target, rootId) ∧
+      Recheck.RcReplay.runUnified cfg P cert = .ok a ∧
+      Recheck.front cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
+      a.roots.head? = some root ∧
+      rootParamsAllNat a.front.src root = true ∧
+      root.ty = some (sig, ty) ∧
+      root.params = c.abiArity ∧
+      Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
+        ∀ (i : Nat × List Nat), a.front.Covered cert i →
+          (∀ clock output, Lang.run (a.linked D) i clock = .ok output →
+            (∃ sourceClock value,
+              Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+                i sourceClock = .ok value ∧
+              a.front.view i.1 (Lang.obs value) = some output) ∨ a.front.GoesWrong i) ∧
+          (¬ a.front.GoesWrong i →
+            ∀ clock, ¬ (Lang.run (a.linked D) i clock).GoesWrong) ∧
+          ((∀ clock, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+              i clock = .timeout) →
+            (∀ clock, Lang.run (a.linked D) i clock = .timeout) ∨
+              ∃ clock resource, Lang.run (a.linked D) i clock = .resource resource) := by
+  unfold verifyProgramRc at hver
+  rw [Bool.and_eq_true] at hver
+  rcases hver with ⟨hwf_b, hver⟩
+  have hwf := (checkWellFormed_iff c).mp hwf_b
+  cases hhead : P.roots.head? with
+  | none => simp [hhead] at hver
+  | some pair =>
+    obtain ⟨rootAddr, rootId⟩ := pair
+    simp only [hhead, hpol] at hver
+    split at hver
+    · next htarget =>
+      have htargetEq : rootAddr = c.target := eq_of_beq htarget
+      subst htargetEq
+      cases hrun : Recheck.RcReplay.runUnified cfg P cert with
+      | error _ => simp [hrun] at hver
+      | ok a =>
+        simp only [hrun] at hver
+        cases hahead : a.roots.head? with
+        | none => simp [hahead] at hver
+        | some root =>
+          simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
+          rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
+          unfold checkPlainRcRoot at hrootOk
+          rw [Bool.and_eq_true] at hrootOk
+          rcases hrootOk with ⟨hnatParams, htySome⟩
+          cases hty : root.ty with
+          | none => simp [hty] at htySome
+          | some st =>
+            rcases st with ⟨sig, ty⟩
+            refine ⟨a, rootId, root, sig, ty, hwf, rfl, rfl,
+              Recheck.RcReplay.runUnified_front hrun, hahead, hnatParams, hty, hparams, hhash, hisa,
+              fun ns hl => Recheck.RcReplay.Artifact.covered_head_unified hrun hahead hnatParams
+                (hl.trans hparams.symm), ?_⟩
+            intro D hD
+            exact ⟨Recheck.RcReplay.object_refinesUnified hrun D hD,
+              fun i hi => Recheck.RcReplay.soundUnified hrun D hD i hi⟩
+    · cases hver
+
+/-- Soundness of `CompileClaim.verifyProgramRc` under `.plainRc` policy (covering both
+standard `"ixcc/rc-cert/2"` via `RcReplay.soundUnified` and certified `--opt`
+`"ixcc/rc-opt-cert/1"` via `OptReplay.runOpt_rc_sound`). -/
+theorem verifyProgramRc_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .plainRc)
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (rootId : Src.CId)
+      (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+      c.WellFormed ∧
+      P.roots.head? = some (c.target, rootId) ∧
+      rc = .rc cert ∧
+      Recheck.RcReplay.runUnified cfg P cert = .ok a ∧
+      Recheck.front cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
+      a.roots.head? = some root ∧
+      rootParamsAllNat a.front.src root = true ∧
+      root.ty = some (sig, ty) ∧
+      root.params = c.abiArity ∧
+      Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
+        ∀ (i : Nat × List Nat), a.front.Covered cert i →
+          (∀ clock output, Lang.run (a.linked D) i clock = .ok output →
+            (∃ sourceClock value,
+              Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+                i sourceClock = .ok value ∧
+              a.front.view i.1 (Lang.obs value) = some output) ∨ a.front.GoesWrong i) ∧
+          (¬ a.front.GoesWrong i →
+            ∀ clock, ¬ (Lang.run (a.linked D) i clock).GoesWrong) ∧
+          ((∀ clock, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+              i clock = .timeout) →
+            (∀ clock, Lang.run (a.linked D) i clock = .timeout) ∨
+              ∃ clock resource, Lang.run (a.linked D) i clock = .resource resource)) ∨
+    (
+      ∃ (cert : Recheck.OptReplay.RcOptReplayCert) (a : Recheck.OptReplay.RcOptArtifact)
+        (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+        c.WellFormed ∧
+        P.roots.head? = some (c.target, rootId) ∧
+        rc = .rcOpt cert ∧
+        Recheck.OptReplay.runOptRc cfg P cert = .ok a ∧
+        Recheck.front cfg P cert.rc.base = .ok (a.front.src, a.front.checked) ∧
+        a.roots.head? = some root ∧
+        rootParamsAllNat a.front.src root = true ∧
+        root.ty = some (sig, ty) ∧
+        root.params = c.abiArity ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+        (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert.rc (0, ns)) ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Sem.RefinesOn (a.front.Covered cert.rc) a.front.source (a.linked D) ∧
+          ∀ (i : Nat × List Nat), a.front.Covered cert.rc i →
+            (∀ clock output, Lang.run (a.linked D) i clock = .ok output →
+              (∃ sourceClock value,
+                Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+                  i sourceClock = .ok value ∧
+                a.front.view i.1 (Lang.obs value) = some output) ∨ a.front.GoesWrong i) ∧
+            (¬ a.front.GoesWrong i →
+              ∀ clock, ¬ (Lang.run (a.linked D) i clock).GoesWrong) ∧
+            ((∀ clock, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+                i clock = .timeout) →
+              (∀ clock, Lang.run (a.linked D) i clock = .timeout) ∨
+                ∃ clock resource, Lang.run (a.linked D) i clock = .resource resource)) := by
+  cases rc with
+  | rc cert =>
+    obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead, hnat, hty,
+      hparams, hhash, hisa, hcov, hsem⟩ := verifyProgramRc_plainRc_sound_std hpol hver
+    exact .inl ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
+      hnat, hty, hparams, hhash, hisa, hcov, hsem⟩
+  | rcOpt cert =>
+    right
+    unfold verifyProgramRc at hver
+    rw [Bool.and_eq_true] at hver
+    rcases hver with ⟨hwf_b, hver⟩
+    have hwf := (checkWellFormed_iff c).mp hwf_b
+    cases hhead : P.roots.head? with
+    | none => simp [hhead] at hver
+    | some pair =>
+      obtain ⟨rootAddr, rootId⟩ := pair
+      simp only [hhead, hpol] at hver
+      split at hver
+      · next htarget =>
+        have htargetEq : rootAddr = c.target := eq_of_beq htarget
+        subst htargetEq
+        cases hrun : Recheck.OptReplay.runOptRc cfg P cert with
+        | error _ => simp [hrun] at hver
+        | ok a =>
+          simp only [hrun] at hver
+          cases hahead : a.roots.head? with
+          | none => simp [hahead] at hver
+          | some root =>
+            simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
+            rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
+            unfold checkPlainRcRoot at hrootOk
+            rw [Bool.and_eq_true] at hrootOk
+            rcases hrootOk with ⟨hnatParams, htySome⟩
+            cases hty : root.ty with
+            | none => simp [hty] at htySome
+            | some st =>
+              rcases st with ⟨sig, ty⟩
+              refine ⟨cert, a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
+                rcOptRun_front hrun, hahead, hnatParams, hty, hparams, hhash, hisa,
+                fun ns hl => rcOptRun_covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
+              intro D hD
+              exact ⟨Recheck.OptReplay.runOpt_rc_refines hrun D hD,
+                fun i hi => Recheck.OptReplay.runOpt_rc_sound hrun D hD i hi⟩
+      · cases hver
+  | plain _ | opt _ =>
+    exfalso
+    unfold verifyProgramRc at hver
+    cases hhead : P.roots.head? with
+    | none => simp [hhead] at hver
+    | some pair =>
+      obtain ⟨rootAddr, rootId⟩ := pair
+      simp [hhead, hpol] at hver
+
 /-- Standard-certificate (`Recheck.Cert.ofText`) soundness of `CompileClaim.verifyProgram`
 under `.immortal` policy. -/
 theorem verifyProgram_immortal_sound_std {cfg : Recheck.Config} {P : Src.Program}
@@ -810,42 +1387,9 @@ theorem verifyProgram_immortal_sound_std {cfg : Recheck.Config} {P : Src.Program
           ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
             (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
               ∃ k failure, Lang.run (a.linked D) i k = .resource failure) := by
-  unfold verifyProgram at hver
-  rw [Bool.and_eq_true] at hver
-  rcases hver with ⟨hwf_b, hver⟩
-  have hwf := (checkWellFormed_iff c).mp hwf_b
-  cases hhead : P.roots.head? with
-  | none => simp [hhead] at hver
-  | some pair =>
-    obtain ⟨rootAddr, rootId⟩ := pair
-    simp only [hhead, hpol, hcert] at hver
-    split at hver
-    · next htarget =>
-      have htargetEq : rootAddr = c.target := eq_of_beq htarget
-      subst htargetEq
-      cases hrun : Recheck.run cfg P cert with
-      | error _ => simp [hrun] at hver
-      | ok a =>
-        simp only [hrun] at hver
-        cases hahead : a.roots.head? with
-        | none => simp [hahead] at hver
-        | some root =>
-          simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-          rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
-          unfold checkImmortalRoot at hrootOk
-          rw [Bool.and_eq_true] at hrootOk
-          rcases hrootOk with ⟨hnatParams, htyOk⟩
-          cases hty : root.ty with
-          | none => simp [hty] at htyOk
-          | some st =>
-            rcases st with ⟨sig, ty⟩
-            simp only [hty] at htyOk
-            refine ⟨a, rootId, root, sig, ty, hwf, rfl, rfl,
-              Recheck.run_front hrun, hahead, hnatParams, hty, htyOk, hparams, hhash, hisa,
-              fun ns hl => Recheck.Artifact.covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
-            intro D hD
-            exact ⟨Recheck.object_refines hrun D hD, fun i hi => Recheck.sound hrun D hD i hi⟩
-    · cases hver
+  exact verifyProgramRc_immortal_sound_std hpol
+    ((verifyProgram_eq_of_decodeText
+      (Recheck.RouteCert.decodeText_of_readsText (rc := .plain cert) hcert)).symm.trans hver)
 
 /-- Soundness of `CompileClaim.verifyProgram` under `.immortal` policy (covering both
 standard `"ixcc/cert/1"` via `Recheck.sound` and certified `--opt` `"ixcc/opt-cert/1"`
@@ -905,74 +1449,20 @@ theorem verifyProgram_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
             ((∀ k, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k = .timeout) →
               (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
                 ∃ k failure, Lang.run (a.linked D) i k = .resource failure)) := by
-  cases route with
-  | plain =>
-    cases hcert : Recheck.Cert.ofText certText with
-    | ok cert =>
-      obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead, hnat, hty, htyOk,
-        hparams, hhash, hisa, hcov, hsem⟩ := verifyProgram_immortal_sound_std hpol hcert hver
-      exact .inl ⟨rfl, cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
-        hnat, hty, htyOk, hparams, hhash, hisa, hcov, hsem⟩
-    | error _ =>
-      exfalso
-      unfold verifyProgram at hver
-      cases hhead : P.roots.head? with
-      | none => simp [hhead] at hver
-      | some pair =>
-        obtain ⟨rootAddr, rootId⟩ := pair
-        simp [hhead, hpol, hcert] at hver
-  | opt =>
-    right
-    refine ⟨rfl, ?_⟩
-    unfold verifyProgram at hver
-    rw [Bool.and_eq_true] at hver
-    rcases hver with ⟨hwf_b, hver⟩
-    have hwf := (checkWellFormed_iff c).mp hwf_b
-    cases hhead : P.roots.head? with
-    | none => simp [hhead] at hver
-    | some pair =>
-      obtain ⟨rootAddr, rootId⟩ := pair
-      simp only [hhead, hpol] at hver
-      split at hver
-      · next htarget =>
-        have htargetEq : rootAddr = c.target := eq_of_beq htarget
-        subst htargetEq
-        cases hoc : Recheck.OptReplay.OptReplayCert.ofText certText with
-        | error _ => simp [hoc] at hver
-        | ok cert =>
-          simp only [hoc] at hver
-          cases hrun : Recheck.OptReplay.runOpt cfg P cert with
-          | error _ => simp [hrun] at hver
-          | ok a =>
-            simp only [hrun] at hver
-            cases hahead : a.roots.head? with
-            | none => simp [hahead] at hver
-            | some root =>
-              simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-              rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
-              unfold checkImmortalRoot at hrootOk
-              rw [Bool.and_eq_true] at hrootOk
-              rcases hrootOk with ⟨hnatParams, htyOk⟩
-              cases hty : root.ty with
-              | none => simp [hty] at htyOk
-              | some st =>
-                rcases st with ⟨sig, ty⟩
-                simp only [hty] at htyOk
-                refine ⟨cert, a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
-                  optRun_front hrun, hahead, hnatParams, hty, htyOk, hparams, hhash, hisa,
-                  fun ns hl => optRun_covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
-                intro D hD
-                exact ⟨Recheck.OptReplay.runOpt_refines hrun D hD,
-                  fun i hi => Recheck.OptReplay.runOpt_sound hrun D hD i hi⟩
-      · cases hver
-  | rc | rcOpt =>
-    exfalso
-    unfold verifyProgram at hver
-    cases hhead : P.roots.head? with
-    | none => simp [hhead] at hver
-    | some pair =>
-      obtain ⟨rootAddr, rootId⟩ := pair
-      simp [hhead, hpol] at hver
+  unfold verifyProgram at hver
+  cases hd : Recheck.RouteCert.decodeText route certText with
+  | error _ => simp [hd] at hver
+  | ok rc =>
+    simp only [hd] at hver
+    obtain ⟨hroute, hreads⟩ := Recheck.RouteCert.decodeText_ok hd
+    subst hroute
+    rcases verifyProgramRc_immortal_sound hpol hver with
+      ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hrc, rest⟩ |
+      ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hrc, rest⟩
+    · subst hrc
+      exact .inl ⟨rfl, cert, a, rootId, root, sig, ty, hwf, hhead, hreads, rest⟩
+    · subst hrc
+      exact .inr ⟨rfl, cert, a, rootId, root, sig, ty, hwf, hhead, hreads, rest⟩
 
 /-- Standard-certificate (`Recheck.Cert.ofText`) soundness of `CompileClaim.verifyProgram`
 under `.zeroRc` policy. -/
@@ -1010,48 +1500,9 @@ theorem verifyProgram_zeroRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
           ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
             (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
               ∃ k failure, Lang.run (a.linked D) i k = .resource failure) := by
-  unfold verifyProgram at hver
-  rw [Bool.and_eq_true] at hver
-  rcases hver with ⟨hwf_b, hver⟩
-  have hwf := (checkWellFormed_iff c).mp hwf_b
-  cases hhead : P.roots.head? with
-  | none => simp [hhead] at hver
-  | some pair =>
-    obtain ⟨rootAddr, rootId⟩ := pair
-    simp only [hhead, hpol, hcert] at hver
-    split at hver
-    · next htarget =>
-      have htargetEq : rootAddr = c.target := eq_of_beq htarget
-      subst htargetEq
-      cases hrunC : Recheck.runWithContracts cfg P cert with
-      | error _ => simp [hrunC] at hver
-      | ok a =>
-        simp only [hrunC] at hver
-        cases hahead : a.roots.head? with
-        | none => simp [hahead] at hver
-        | some root =>
-          simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-          rcases hver with ⟨⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩, hisa⟩
-          unfold checkImmortalRoot at hrootOk
-          rw [Bool.and_eq_true] at hrootOk
-          rcases hrootOk with ⟨hnatParams, htyOk⟩
-          cases hty : root.ty with
-          | none => simp [hty] at htyOk
-          | some st =>
-            rcases st with ⟨sig, ty⟩
-            simp only [hty] at htyOk
-            obtain ⟨hrun, hcheckMap⟩ := Recheck.runWithContracts_parts hrunC
-            have hcheckOwn : a.checkContractOwn = true :=
-              (Recheck.Artifact.checkContractOwn_iff a).mpr hcheckMap
-            refine ⟨a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
-              Recheck.run_front hrun, hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk,
-              hparams, hhash, hisa,
-              fun ns hl => Recheck.Artifact.covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
-            intro D hD
-            exact ⟨Recheck.recheck_contract_own_refines hrun hcheckOwn,
-              Recheck.object_refines hrun D hD,
-              fun i hi => Recheck.sound hrun D hD i hi⟩
-    · cases hver
+  exact verifyProgramRc_zeroRc_sound_std hpol
+    ((verifyProgram_eq_of_decodeText
+      (Recheck.RouteCert.decodeText_of_readsText (rc := .plain cert) hcert)).symm.trans hver)
 
 /-- Soundness of `CompileClaim.verifyProgram` under `.zeroRc` policy (covering both
 standard `"ixcc/cert/1"` and certified `--opt` `"ixcc/opt-cert/1"`). -/
@@ -1120,77 +1571,20 @@ theorem verifyProgram_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
             ((∀ k, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k = .timeout) →
               (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
                 ∃ k failure, Lang.run (a.linked D) i k = .resource failure)) := by
-  cases route with
-  | plain =>
-    cases hcert : Recheck.Cert.ofText certText with
-    | ok cert =>
-      obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrunC, hrun, hfront, hrcPol, hcheckMap,
-        hahead, hnat, hty, htyOk, hparams, hhash, hisa, hcov, hsem⟩ :=
-        verifyProgram_zeroRc_sound_std hpol hcert hver
-      exact .inl ⟨rfl, cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrunC, hrun, hfront,
-        hrcPol, hcheckMap, hahead, hnat, hty, htyOk, hparams, hhash, hisa, hcov, hsem⟩
-    | error _ =>
-      exfalso
-      unfold verifyProgram at hver
-      cases hhead : P.roots.head? with
-      | none => simp [hhead] at hver
-      | some pair =>
-        obtain ⟨rootAddr, rootId⟩ := pair
-        simp [hhead, hpol, hcert] at hver
-  | opt =>
-    right
-    refine ⟨rfl, ?_⟩
-    unfold verifyProgram at hver
-    rw [Bool.and_eq_true] at hver
-    rcases hver with ⟨hwf_b, hver⟩
-    have hwf := (checkWellFormed_iff c).mp hwf_b
-    cases hhead : P.roots.head? with
-    | none => simp [hhead] at hver
-    | some pair =>
-      obtain ⟨rootAddr, rootId⟩ := pair
-      simp only [hhead, hpol] at hver
-      split at hver
-      · next htarget =>
-        have htargetEq : rootAddr = c.target := eq_of_beq htarget
-        subst htargetEq
-        cases hoc : Recheck.OptReplay.OptReplayCert.ofText certText with
-        | error _ => simp [hoc] at hver
-        | ok cert =>
-          simp only [hoc] at hver
-          cases hrunC : Recheck.OptReplay.runOptWithContracts cfg P cert with
-          | error _ => simp [hrunC] at hver
-          | ok a =>
-            simp only [hrunC] at hver
-            cases hahead : a.roots.head? with
-            | none => simp [hahead] at hver
-            | some root =>
-              simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-              rcases hver with ⟨⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩, hisa⟩
-              unfold checkImmortalRoot at hrootOk
-              rw [Bool.and_eq_true] at hrootOk
-              rcases hrootOk with ⟨hnatParams, htyOk⟩
-              cases hty : root.ty with
-              | none => simp [hty] at htyOk
-              | some st =>
-                rcases st with ⟨sig, ty⟩
-                simp only [hty] at htyOk
-                obtain ⟨hrun, hcheckMap, hownRef⟩ := optRunWithContracts_parts hrunC
-                refine ⟨cert, a, rootId, root, sig, ty, hwf, rfl, rfl,
-                  hrunC, hrun, optRun_front hrun, hrcPol, hcheckMap, hahead, hnatParams,
-                  hty, htyOk, hparams, hhash, hisa,
-                  fun ns hl => optRun_covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
-                intro D hD
-                exact ⟨hownRef, Recheck.OptReplay.runOpt_refines hrun D hD,
-                  fun i hi => Recheck.OptReplay.runOpt_sound hrun D hD i hi⟩
-      · cases hver
-  | rc | rcOpt =>
-    exfalso
-    unfold verifyProgram at hver
-    cases hhead : P.roots.head? with
-    | none => simp [hhead] at hver
-    | some pair =>
-      obtain ⟨rootAddr, rootId⟩ := pair
-      simp [hhead, hpol] at hver
+  unfold verifyProgram at hver
+  cases hd : Recheck.RouteCert.decodeText route certText with
+  | error _ => simp [hd] at hver
+  | ok rc =>
+    simp only [hd] at hver
+    obtain ⟨hroute, hreads⟩ := Recheck.RouteCert.decodeText_ok hd
+    subst hroute
+    rcases verifyProgramRc_zeroRc_sound hpol hver with
+      ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hrc, rest⟩ |
+      ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hrc, rest⟩
+    · subst hrc
+      exact .inl ⟨rfl, cert, a, rootId, root, sig, ty, hwf, hhead, hreads, rest⟩
+    · subst hrc
+      exact .inr ⟨rfl, cert, a, rootId, root, sig, ty, hwf, hhead, hreads, rest⟩
 
 /-- Standard-certificate (`RcReplay.Cert.ofText`) soundness of `CompileClaim.verifyProgram`
 under `.plainRc` policy. -/
@@ -1226,43 +1620,9 @@ theorem verifyProgram_plainRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
               i clock = .timeout) →
             (∀ clock, Lang.run (a.linked D) i clock = .timeout) ∨
               ∃ clock resource, Lang.run (a.linked D) i clock = .resource resource) := by
-  unfold verifyProgram at hver
-  rw [Bool.and_eq_true] at hver
-  rcases hver with ⟨hwf_b, hver⟩
-  have hwf := (checkWellFormed_iff c).mp hwf_b
-  cases hhead : P.roots.head? with
-  | none => simp [hhead] at hver
-  | some pair =>
-    obtain ⟨rootAddr, rootId⟩ := pair
-    simp only [hhead, hpol, hcert] at hver
-    split at hver
-    · next htarget =>
-      have htargetEq : rootAddr = c.target := eq_of_beq htarget
-      subst htargetEq
-      cases hrun : Recheck.RcReplay.runUnified cfg P cert with
-      | error _ => simp [hrun] at hver
-      | ok a =>
-        simp only [hrun] at hver
-        cases hahead : a.roots.head? with
-        | none => simp [hahead] at hver
-        | some root =>
-          simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-          rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
-          unfold checkPlainRcRoot at hrootOk
-          rw [Bool.and_eq_true] at hrootOk
-          rcases hrootOk with ⟨hnatParams, htySome⟩
-          cases hty : root.ty with
-          | none => simp [hty] at htySome
-          | some st =>
-            rcases st with ⟨sig, ty⟩
-            refine ⟨a, rootId, root, sig, ty, hwf, rfl, rfl,
-              Recheck.RcReplay.runUnified_front hrun, hahead, hnatParams, hty, hparams, hhash, hisa,
-              fun ns hl => Recheck.RcReplay.Artifact.covered_head_unified hrun hahead hnatParams
-                (hl.trans hparams.symm), ?_⟩
-            intro D hD
-            exact ⟨Recheck.RcReplay.object_refinesUnified hrun D hD,
-              fun i hi => Recheck.RcReplay.soundUnified hrun D hD i hi⟩
-    · cases hver
+  exact verifyProgramRc_plainRc_sound_std hpol
+    ((verifyProgram_eq_of_decodeText
+      (Recheck.RouteCert.decodeText_of_readsText (rc := .rc cert) hcert)).symm.trans hver)
 
 /-- Soundness of `CompileClaim.verifyProgram` under `.plainRc` policy (covering both
 standard `"ixcc/rc-cert/2"` via `RcReplay.soundUnified` and certified `--opt`
@@ -1328,73 +1688,20 @@ theorem verifyProgram_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
                 i clock = .timeout) →
               (∀ clock, Lang.run (a.linked D) i clock = .timeout) ∨
                 ∃ clock resource, Lang.run (a.linked D) i clock = .resource resource)) := by
-  cases route with
-  | rc =>
-    cases hcert : Recheck.RcReplay.Cert.ofText certText with
-    | ok cert =>
-      obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead, hnat, hty,
-        hparams, hhash, hisa, hcov, hsem⟩ := verifyProgram_plainRc_sound_std hpol hcert hver
-      exact .inl ⟨rfl, cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
-        hnat, hty, hparams, hhash, hisa, hcov, hsem⟩
-    | error _ =>
-      exfalso
-      unfold verifyProgram at hver
-      cases hhead : P.roots.head? with
-      | none => simp [hhead] at hver
-      | some pair =>
-        obtain ⟨rootAddr, rootId⟩ := pair
-        simp [hhead, hpol, hcert] at hver
-  | rcOpt =>
-    right
-    refine ⟨rfl, ?_⟩
-    unfold verifyProgram at hver
-    rw [Bool.and_eq_true] at hver
-    rcases hver with ⟨hwf_b, hver⟩
-    have hwf := (checkWellFormed_iff c).mp hwf_b
-    cases hhead : P.roots.head? with
-    | none => simp [hhead] at hver
-    | some pair =>
-      obtain ⟨rootAddr, rootId⟩ := pair
-      simp only [hhead, hpol] at hver
-      split at hver
-      · next htarget =>
-        have htargetEq : rootAddr = c.target := eq_of_beq htarget
-        subst htargetEq
-        cases hoc : Recheck.OptReplay.RcOptReplayCert.ofText certText with
-        | error _ => simp [hoc] at hver
-        | ok cert =>
-          simp only [hoc] at hver
-          cases hrun : Recheck.OptReplay.runOptRc cfg P cert with
-          | error _ => simp [hrun] at hver
-          | ok a =>
-            simp only [hrun] at hver
-            cases hahead : a.roots.head? with
-            | none => simp [hahead] at hver
-            | some root =>
-              simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-              rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
-              unfold checkPlainRcRoot at hrootOk
-              rw [Bool.and_eq_true] at hrootOk
-              rcases hrootOk with ⟨hnatParams, htySome⟩
-              cases hty : root.ty with
-              | none => simp [hty] at htySome
-              | some st =>
-                rcases st with ⟨sig, ty⟩
-                refine ⟨cert, a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
-                  rcOptRun_front hrun, hahead, hnatParams, hty, hparams, hhash, hisa,
-                  fun ns hl => rcOptRun_covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
-                intro D hD
-                exact ⟨Recheck.OptReplay.runOpt_rc_refines hrun D hD,
-                  fun i hi => Recheck.OptReplay.runOpt_rc_sound hrun D hD i hi⟩
-      · cases hver
-  | plain | opt =>
-    exfalso
-    unfold verifyProgram at hver
-    cases hhead : P.roots.head? with
-    | none => simp [hhead] at hver
-    | some pair =>
-      obtain ⟨rootAddr, rootId⟩ := pair
-      simp [hhead, hpol] at hver
+  unfold verifyProgram at hver
+  cases hd : Recheck.RouteCert.decodeText route certText with
+  | error _ => simp [hd] at hver
+  | ok rc =>
+    simp only [hd] at hver
+    obtain ⟨hroute, hreads⟩ := Recheck.RouteCert.decodeText_ok hd
+    subst hroute
+    rcases verifyProgramRc_plainRc_sound hpol hver with
+      ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hrc, rest⟩ |
+      ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hrc, rest⟩
+    · subst hrc
+      exact .inl ⟨rfl, cert, a, rootId, root, sig, ty, hwf, hhead, hreads, rest⟩
+    · subst hrc
+      exact .inr ⟨rfl, cert, a, rootId, root, sig, ty, hwf, hhead, hreads, rest⟩
 
 /-- End-to-end byte-level soundness of `CompileClaim.verifyBytes` under `.immortal` policy
 (covering both standard `"ixcc/cert/1"` and certified `--opt` `"ixcc/opt-cert/1"`),
