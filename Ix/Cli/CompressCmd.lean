@@ -28,7 +28,7 @@ structure Options where
   /-- `some zk` shrinks into an Endpoint 1 STARK (`--stark-zk` when `zk`);
   `none` compresses to KZG through `aiur`. -/
   stark : Option Bool := none
-  compact : Bool := false
+  compact : Bool := true
   devKzgSrs : Bool := false
   out : Option String := none
   fresh : Bool := false
@@ -86,6 +86,21 @@ def finalOf : String → Except String Bool
       with `ix compress --aiur-stages`"
   | other => .error s!"unknown compression output {other}: expected stark or stark-zk"
 
+/-- Whether `IX_AIUR_SHRINK_FAST_POW` selects the low-PoW outer FRI profile. -/
+def fastPowRequested : IO Bool := do
+  return (← IO.getEnv "IX_AIUR_SHRINK_FAST_POW") matches some "1" | some "true" | some "TRUE"
+
+/-- Resolve the outer FRI `compact` mode from `--compact`, `--balanced`, and
+`IX_AIUR_SHRINK_FAST_POW`. Defaults to `true` (`ULTRA_COMPACT_400KB_ZK`) unless
+`--balanced` is passed or `IX_AIUR_SHRINK_FAST_POW` is set without an explicit
+`--compact`. -/
+def resolveCompact (p : Cli.Parsed) : IO Bool := do
+  if p.hasFlag "compact" then
+    return true
+  if p.hasFlag "balanced" then
+    return false
+  return !(← fastPowRequested)
+
 /-- Check what can be checked before proving: the options are consistent and,
 for KZG, the Aiur artifacts, keys and setup agree. Returns the setup
 description. -/
@@ -111,6 +126,8 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
     throw <| IO.userError "default compiled IxVM (IxVM-C) compression requires --stark or \
       --stark-zk (pass --ixvm-a for legacy pairing endpoints)"
   if let some zk := opts.stark then
+    if p.hasFlag "compact" && p.hasFlag "balanced" then
+      throw <| IO.userError "choose at most one of --compact and --balanced"
     if opts.aiur.isSome then
       throw <| IO.userError "--aiur-gl / --aiur-chain cannot be combined with --stark / --stark-zk"
     if p.hasFlag "curve" || p.hasFlag "bn254" || p.hasFlag "bls12-381" then
@@ -133,8 +150,10 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-zk, Protocol v6-zk, zero-knowledge by design; CertiFRI proves Lean-model ROM HVZK while no hiding property is proved for the shipped Rust prover, transparent, {paramsDesc})"
     else
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark, Protocol v6, transparent NON-ZK, {paramsDesc})"
-  if opts.compact then
+  if p.hasFlag "compact" then
     throw <| IO.userError "--compact requires --stark or --stark-zk"
+  if p.hasFlag "balanced" then
+    throw <| IO.userError "--balanced requires --stark or --stark-zk"
   if opts.spillDir.isSome then
     throw <| IO.userError "--spill-dir requires --stark or --stark-zk"
   if opts.oneHop then
@@ -203,23 +222,156 @@ private def resolveTiling2BundleDir (explicit? : Option String) : IO System.File
   if let some dir ← IO.getEnv "IX_TILING2_BUNDLE_DIR" then
     if !dir.isEmpty then return System.FilePath.mk dir
   let root ← FormalAiur.repoRoot
-  return root / ".lake" / "aiur" / "tiling2-4hop"
+  let primary := root / ".lake" / "aiur" / "tiling2-4hop"
+  if ← (primary / "bundle.json").pathExists then
+    return primary
+  let fallback := root / "tools" / "ep1-tiling2"
+  if ← (fallback / "bundle.json").pathExists then
+    return fallback
+  return primary
 
-/-- Verify that the `lean-tiling2-v1` multi-hop bundle manifest exists before
-starting a long prove pipeline (`ix prove --compress stark[-zk]`). No-op when
-`--1hop` is selected or `--stark` / `--stark-zk` is not active. -/
+private def resolveBundleFile (bundleDir : System.FilePath) (rel : String) : System.FilePath :=
+  if rel.startsWith "/" then System.FilePath.mk rel else bundleDir / rel
+
+private def requireBundleFile (bundleDir : System.FilePath) (label rel : String) : IO Unit := do
+  if rel.isEmpty then
+    throw <| IO.userError s!"tiling2 bundle {label} path is empty"
+  let path := resolveBundleFile bundleDir rel
+  unless ← path.pathExists do
+    throw <| IO.userError s!"tiling2 bundle {label} not found at {path}"
+
+private def optionalNonEmptyString (j : Lean.Json) (field : String) :
+    Except String (Option String) := do
+  match j.getObjVal? field with
+  | .error _ | .ok .null => return none
+  | .ok val =>
+    let s ← val.getStr?.mapError fun e => s!"{field}: {e}"
+    return if s.isEmpty then none else some s
+
+/-- Whether `pinText` (`tools/formal-aiur.keys`) carries a well-formed
+`shrinker <mode> <profile> <hops> <lowering> <64-hex>` pin line. -/
+def hasShrinkerPin (pinText mode profile : String) (hops : Nat) (lowering : String) : Bool :=
+  let targetHops := toString hops
+  let isLowerHexChar (c : Char) : Bool :=
+    ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
+  (pinText.splitOn "\n").any fun raw =>
+    match raw.trimAscii.toString.splitOn " " with
+    | ["shrinker", m, p, h, l, key] =>
+      m == mode && p == profile && h == targetHops && l == lowering &&
+        key.length == 64 && key.all isLowerHexChar
+    | _ => false
+
+/-- Parse `bundleDir/bundle.json`, verify all referenced hop artifacts exist on
+disk, and return the bundle's hop count. -/
+private def validateTiling2BundleFiles (bundleDir : System.FilePath) : IO Nat := do
+  let manifestPath := bundleDir / "bundle.json"
+  unless ← manifestPath.pathExists do
+    throw <| IO.userError s!"lean-tiling2-v1 bundle manifest not found at {manifestPath} \
+      (also checked tools/ep1-tiling2/bundle.json); pass --tiling2-bundle <DIR> (or set \
+      IX_TILING2_BUNDLE_DIR) to a built multi-hop bundle, or pass --1hop to use the 1-hop \
+      ~5 MiB wide shrinker"
+  let manifestText ← IO.FS.readFile manifestPath
+  let doc ← IO.ofExcept <| (Lean.Json.parse manifestText).mapError fun e =>
+    s!"invalid {manifestPath}: {e}"
+  let ver ← IO.ofExcept <| (doc.getObjValAs? Nat "version").mapError fun e =>
+    s!"{manifestPath}: version: {e}"
+  unless ver == 1 do
+    throw <| IO.userError
+      s!"unsupported tiling2 bundle version {ver} in {manifestPath} (expected 1)"
+  let hops ← IO.ofExcept <| (doc.getObjValAs? Nat "hops").mapError fun e =>
+    s!"{manifestPath}: hops: {e}"
+  if hops == 0 || hops > StarkShrinker.maxAiurHops then
+    throw <| IO.userError
+      s!"{manifestPath}: hops={hops} out of supported range 1..={StarkShrinker.maxAiurHops}"
+  let intermediate ← match doc.getObjVal? "intermediate" with
+    | .error _ | .ok .null => pure #[]
+    | .ok arr => IO.ofExcept <| arr.getArr?.mapError fun e =>
+        s!"{manifestPath}: intermediate: {e}"
+  unless hops == intermediate.size + 1 do
+    throw <| IO.userError
+      s!"{manifestPath}: hops={hops} disagrees with {intermediate.size} intermediate hop(s)"
+  for i in [:intermediate.size] do
+    let h := intermediate[i]!
+    let label := s!"intermediate[{i}]"
+    let pkg ← IO.ofExcept <| (h.getObjValAs? String "package").mapError fun e =>
+      s!"{manifestPath}: {label}.package: {e}"
+    requireBundleFile bundleDir s!"{label}.package" pkg
+    if let some fri ← IO.ofExcept (optionalNonEmptyString h "fri") then
+      unless fri == "binary" || fri == "balanced" || fri == "fast" || fri == "compact" do
+        throw <| IO.userError
+          s!"{manifestPath}: {label}.fri: unknown preset `{fri}` \
+            (expected binary, balanced, fast, or compact)"
+    let kind ← IO.ofExcept <| (h.getObjValAs? String "kind").mapError fun e =>
+      s!"{manifestPath}: {label}.kind: {e}"
+    match kind with
+    | "wide" =>
+      if let some layout ← IO.ofExcept (optionalNonEmptyString h "layout") then
+        requireBundleFile bundleDir s!"{label}.layout" layout
+    | "tiling2" =>
+      let layout ← IO.ofExcept <| (h.getObjValAs? String "layout_json").mapError fun e =>
+        s!"{manifestPath}: {label}.layout_json: {e}"
+      let fixed ← IO.ofExcept <| (h.getObjValAs? String "fixed_bin").mapError fun e =>
+        s!"{manifestPath}: {label}.fixed_bin: {e}"
+      requireBundleFile bundleDir s!"{label}.layout_json" layout
+      requireBundleFile bundleDir s!"{label}.fixed_bin" fixed
+      if let some tables ← IO.ofExcept (optionalNonEmptyString h "tables_bin") then
+        requireBundleFile bundleDir s!"{label}.tables_bin" tables
+    | other =>
+      throw <| IO.userError
+        s!"{manifestPath}: {label}: unknown intermediate hop kind `{other}` \
+          (expected `wide` or `tiling2`)"
+  let outer ← IO.ofExcept <| (doc.getObjVal? "outer").mapError fun e =>
+    s!"{manifestPath}: outer: {e}"
+  let outerPkg ← IO.ofExcept <| (outer.getObjValAs? String "package").mapError fun e =>
+    s!"{manifestPath}: outer.package: {e}"
+  let outerLayout ← IO.ofExcept <| (outer.getObjValAs? String "layout_json").mapError fun e =>
+    s!"{manifestPath}: outer.layout_json: {e}"
+  let outerFixed ← IO.ofExcept <| (outer.getObjValAs? String "fixed_bin").mapError fun e =>
+    s!"{manifestPath}: outer.fixed_bin: {e}"
+  requireBundleFile bundleDir "outer.package" outerPkg
+  requireBundleFile bundleDir "outer.layout_json" outerLayout
+  requireBundleFile bundleDir "outer.fixed_bin" outerFixed
+  if let some tables ← IO.ofExcept (optionalNonEmptyString outer "tables_bin") then
+    requireBundleFile bundleDir "outer.tables_bin" tables
+  return hops
+
+/-- Verify that the `lean-tiling2-v1` multi-hop bundle manifest parses, all
+referenced hop artifacts exist, and (unless `--dev-keys` is set) a matching
+`shrinker` verifying-key pin exists in `tools/formal-aiur.keys` before starting
+a long prove pipeline (`ix prove --compress stark[-zk]` or `ix compress --stark[-zk]`).
+No-op when `--1hop` is selected or `--stark` / `--stark-zk` is not active. -/
 def checkTiling2Bundle (opts : Options) : IO Unit := do
-  if opts.stark.isSome && !opts.oneHop then
-    let bundleDir ← resolveTiling2BundleDir opts.tiling2Bundle
-    let manifestPath := bundleDir / "bundle.json"
-    unless ← manifestPath.pathExists do
-      throw <| IO.userError s!"lean-tiling2-v1 bundle manifest not found at {manifestPath}; \
-        pass --tiling2-bundle <DIR> (or set IX_TILING2_BUNDLE_DIR) to a built multi-hop bundle, \
-        or pass --1hop to use the 1-hop ~5 MiB wide shrinker"
+  if let some isZk := opts.stark then
+    if !opts.oneHop then
+      let bundleDir ← resolveTiling2BundleDir opts.tiling2Bundle
+      let hops ← validateTiling2BundleFiles bundleDir
+      unless opts.devKeys do
+        let mode := if isZk then "stark-zk" else "stark"
+        let fastPow ← fastPowRequested
+        let profile := if opts.compact then "compact"
+          else if fastPow then "fast"
+          else "balanced"
+        unless hasShrinkerPin StarkShrinker.pinText mode profile hops "lean-tiling2-v1" do
+          throw <| IO.userError s!"no pinned verifying key in tools/formal-aiur.keys for \
+            `shrinker {mode} {profile} {hops} lean-tiling2-v1`; populate it via \
+            `lake env lean --run Scripts/CheckFormalKeys.lean --update-tiling2 {bundleDir}`, \
+            pass --dev-keys for unpinned development proving, or pass --1hop"
 
+private def isDisableCacheToken (s : String) : Bool :=
+  match s.trimAscii.toString.toLower with
+  | "0" | "off" | "none" | "false" => true
+  | _ => false
+
+/-- Resolve the `ProverKeyCache` directory from `IX_SHRINK_PROVER_CACHE` (with
+`IX_PROVER_KEY_CACHE` accepted as a legacy alias). Disable tokens
+(`0`/`off`/`none`/`false`, case-insensitive) normalize to `"none"` so the Rust
+FFI disables caching instead of creating a literal `./0` directory. -/
 private def resolveProverKeyCacheDir : IO String := do
-  if let some dir ← IO.getEnv "IX_PROVER_KEY_CACHE" then
-    if !dir.isEmpty then return dir
+  for var in #["IX_SHRINK_PROVER_CACHE", "IX_PROVER_KEY_CACHE"] do
+    if let some raw ← IO.getEnv var then
+      let trimmed := raw.trimAscii.toString
+      if !trimmed.isEmpty then
+        return if isDisableCacheToken trimmed then "none" else trimmed
   return ""
 
 /-- Shrink the aggregate root `addr` (`CheckEnv` or `Catalog`) into an
@@ -248,11 +400,7 @@ private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     | .checkEnv .. | .catalog _ => pure ()
     | _ => throw <| IO.userError "native STARK shrinking requires a CheckEnv or Catalog claim"
     let bundleDir ← resolveTiling2BundleDir tiling2Bundle
-    let manifestPath := bundleDir / "bundle.json"
-    unless ← manifestPath.pathExists do
-      throw <| IO.userError s!"lean-tiling2-v1 bundle manifest not found at {manifestPath}; \
-        pass --tiling2-bundle <DIR> (or set IX_TILING2_BUNDLE_DIR) to a built multi-hop bundle, \
-        or pass --1hop to use the 1-hop ~5 MiB wide shrinker"
+    let _ ← validateTiling2BundleFiles bundleDir
     let cacheDir ← resolveProverKeyCacheDir
     if devKeys then
       IO.eprintln StarkShrinker.devKeysWarning
@@ -308,6 +456,7 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   checkInput wrapper opts.stark.isSome
   unless FormalCompress.isFormalRoot wrapper.proof do
     throw <| IO.userError "compression requires a formal aggregate root (IXAGGR2); legacy Aiur roots are retired"
+  checkTiling2Bundle opts
   -- The statement comes from the same aggregation context `ix verify --aggregate` uses,
   -- without loading or preparing IxVM (unless `--ixvm-compiled` is selected).
   let ctx ← match vctx? with
@@ -371,10 +520,11 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
       IO.eprintln "compress: --aiur-shrinker is deprecated and has no effect; --stark / --stark-zk always use the Aiur shrinker"
     let curve ← IO.ofExcept (resolveCurve p)
     let aiur ← if AiurCompression.selected p then some <$> AiurCompression.options p else pure none
+    let compact ← resolveCompact p
     let opts : Options := {
       curve
       stark
-      compact := p.hasFlag "compact"
+      compact
       fresh := p.hasFlag "fresh"
       devKzgSrs := p.hasFlag "dev-kzg-srs"
       out := (p.flag? "out").map (·.as! String)
@@ -463,9 +613,10 @@ def compressCmd : Cli.Cmd := `[Cli|
     "stark-zk"; "Endpoint 1: as --stark with Protocol v6-zk (Fp^3, zero trusted setup), blinded by design; CertiFRI proves an ROM HVZK theorem for a Lean v6-zk model, while no hiding property is proved for the shipped Rust prover. Classical ROM soundness of the hiding outer proof is proved up to 123.7 bits (123 bits simplified) by `OuterCompact.outerVerify_zk_sound_bits_123_7` / `outerVerify_zk_sound_pinnedVk_bits_123_7` / `outerVerify_zk_sound_bits_123`, composed constructively in `Refine.H3.CompiledIxVMOuterE2E`, `ConstructiveMultiHopE2E`, and `CompiledIxVMDlcOuterE2E`."
     "stark-128"; "Alias of --stark (an older name: about 124 bits are proved, not 128)."
     "stark-128-zk"; "Alias of --stark-zk (an older name: up to 123.7 / 123 bits classical ROM soundness are proved, not 128)."
-    "compact"; "With --stark or --stark-zk: use ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8) instead of COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST lb=4, q=62, qpow=24)."
+    "compact"; "With --stark or --stark-zk: use ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8), the default; overrides IX_AIUR_SHRINK_FAST_POW."
+    "balanced"; "With --stark or --stark-zk: use COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST lb=4, q=62, qpow=24) instead of the default ULTRA_COMPACT_400KB_ZK."
     "1hop"; "With --stark or --stark-zk: use the 1-hop wide compiled-trace-v1 shrinker (~5 MiB) instead of the default multi-hop lean-tiling2-v1 shrinker (~400 KiB)."
-    "tiling2-bundle" : String; "With --stark or --stark-zk: directory containing the lean-tiling2-v1 multi-hop bundle (`bundle.json`; overrides IX_TILING2_BUNDLE_DIR and .lake/aiur/tiling2-4hop)."
+    "tiling2-bundle" : String; "With --stark or --stark-zk: directory containing the lean-tiling2-v1 multi-hop bundle (`bundle.json`; overrides IX_TILING2_BUNDLE_DIR, .lake/aiur/tiling2-4hop, and tools/ep1-tiling2)."
     "dev-keys"; "With --stark / --stark-zk on a CheckEnv root: do not check the outer shrinker key against tools/formal-aiur.keys, honour IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT (wide 1 or 2 hops) and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE or the checkout's MultiStark wide_export, and mark the proof as a development proof accepted only by `ix verify --dev-keys` (`theorem: none`). Also allows an explicit custom compiled IxVM-C override (bare --dev-keys never bypasses the committed ixvm-c pin; unsupported for inner --ixvm-a)."
     "aiur-shrinker"; "Deprecated and ignored: --stark / --stark-zk always use the Aiur shrinker."
     "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: runs kernel diagnostic table admission over them (cache off by default; opt in via IX_TABLE_ADMISSION_CACHE=1; does not waive --allow-custom-binding)."

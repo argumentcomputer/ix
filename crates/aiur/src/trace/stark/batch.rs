@@ -5390,14 +5390,15 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       .enumerate()
       .map(|(ci, matrix)| match device.height(ci) {
         Some(height) if begin < height => {
-          TraceSource::Generated(Arc::new(gpu::DeviceTrace {
-            record: Arc::clone(device),
-            circuit: ci,
-            base: begin,
-            height: max_rows.min(height - begin),
-            real_rows: max_rows.min(height - begin),
-            rows: None,
-          }))
+          let rows = max_rows.min(height - begin);
+          TraceSource::Generated(Arc::new(gpu::DeviceTrace::new(
+            Arc::clone(device),
+            ci,
+            begin,
+            rows,
+            rows,
+            None,
+          )))
         },
         _ => TraceSource::Host(matrix),
       })

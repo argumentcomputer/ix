@@ -17,9 +17,32 @@ pub enum RetentionPolicy {
 
 /// Committed cells (stage-one, stage-two and quotient columns over padded
 /// rows) per trace shard that a CUDA prover plans to unless told otherwise
-/// (override with `AIUR_TRACE_SHARD_MAX_CELLS`; 1.5e9 matches CLI help & docs
-/// and leaves headroom for Mathlib and 32–96 GiB hosts without OOM).
+/// (override with `AIUR_TRACE_SHARD_MAX_CELLS`; 1.5e9 leaves headroom on
+/// 32–128 GiB GPUs, including 96 GiB Blackwell cards where `ix_aggr` joins
+/// approach the VRAM budget at 1.5e9).
 pub const DEFAULT_DEVICE_CELLS: u64 = 1_500_000_000;
+
+/// Committed-cell cap per trace shard used on GPUs with at least
+/// [`LARGE_VRAM_THRESHOLD_BYTES`] total VRAM (e.g. H200 / B200).
+pub const LARGE_VRAM_DEVICE_CELLS: u64 = 2_000_000_000;
+
+/// Minimum total device VRAM (140 GiB) required to raise the default shard
+/// cell budget from [`DEFAULT_DEVICE_CELLS`] to [`LARGE_VRAM_DEVICE_CELLS`].
+pub const LARGE_VRAM_THRESHOLD_BYTES: u64 = 140 << 30;
+
+/// Default committed-cell cap for a CUDA device with `total_vram_bytes` of
+/// memory. GPUs at or below 128 GiB keep [`DEFAULT_DEVICE_CELLS`] so device
+/// peaks stay inside VRAM and preserve `ShardedMode::Prefetch` headroom.
+pub const fn default_device_cells_for_vram(
+  total_vram_bytes: Option<u64>,
+) -> u64 {
+  match total_vram_bytes {
+    Some(bytes) if bytes >= LARGE_VRAM_THRESHOLD_BYTES => {
+      LARGE_VRAM_DEVICE_CELLS
+    },
+    _ => DEFAULT_DEVICE_CELLS,
+  }
+}
 
 /// Rows per circuit per trace shard that a cell-bounded plan stays within
 /// unless `max_rows` says otherwise. Of two layouts with the same committed
@@ -357,7 +380,7 @@ impl Options {
     if self.max_cells.is_some() || !cfg!(feature = "cuda") {
       return Ok(self.max_cells);
     }
-    configured_cells().map(Some)
+    configured_cells_for_device(self.device).map(Some)
   }
 
   /// The row cap each shard is planned to: `max_rows` when given, otherwise
@@ -389,18 +412,38 @@ pub fn read_layout(path: &str) -> Result<streaming::BatchLayout, String> {
   serde_json::from_value(layout).map_err(|e| format!("{path}: {e}"))
 }
 
-/// The committed-cell limit per shard a controller sizes its workspace for:
-/// `AIUR_TRACE_SHARD_MAX_CELLS`, otherwise [`DEFAULT_DEVICE_CELLS`].
-pub fn configured_cells() -> Result<u64, String> {
+/// Committed-cell limit per shard for `device`: `AIUR_TRACE_SHARD_MAX_CELLS`
+/// when set, otherwise scaled from `device`'s total VRAM via
+/// [`default_device_cells_for_vram`].
+pub fn configured_cells_for_device(device: Option<i32>) -> Result<u64, String> {
   match std::env::var("AIUR_TRACE_SHARD_MAX_CELLS") {
     Ok(value) => {
       value.parse::<u64>().ok().filter(|&n| n > 0).ok_or_else(|| {
         "AIUR_TRACE_SHARD_MAX_CELLS must be a positive integer".into()
       })
     },
-    Err(std::env::VarError::NotPresent) => Ok(DEFAULT_DEVICE_CELLS),
+    Err(std::env::VarError::NotPresent) => {
+      #[cfg(feature = "cuda")]
+      let total_vram = if gpu_count() > 0 {
+        gpu::device_total_bytes(device.unwrap_or(0))
+      } else {
+        None
+      };
+      #[cfg(not(feature = "cuda"))]
+      let total_vram = {
+        let _ = device;
+        None
+      };
+      Ok(default_device_cells_for_vram(total_vram))
+    },
     Err(error) => Err(format!("AIUR_TRACE_SHARD_MAX_CELLS: {error}")),
   }
+}
+
+/// The committed-cell limit per shard a controller sizes its workspace for:
+/// `AIUR_TRACE_SHARD_MAX_CELLS`, otherwise scaled from device 0's total VRAM.
+pub fn configured_cells() -> Result<u64, String> {
+  configured_cells_for_device(None)
 }
 
 /// The default host budget, `MemTotal` less the one host reservation
@@ -1573,5 +1616,42 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       (1, true) => trace + lookups + staging,
       _ => trace + lookups + next_trace + next_lookups + staging,
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{
+    DEFAULT_DEVICE_CELLS, LARGE_VRAM_DEVICE_CELLS, LARGE_VRAM_THRESHOLD_BYTES,
+    default_device_cells_for_vram,
+  };
+
+  #[test]
+  fn default_device_cells_scales_above_140_gib() {
+    assert_eq!(default_device_cells_for_vram(None), DEFAULT_DEVICE_CELLS);
+    assert_eq!(
+      default_device_cells_for_vram(Some(80 << 30)),
+      DEFAULT_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(96 << 30)),
+      DEFAULT_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(128 << 30)),
+      DEFAULT_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(LARGE_VRAM_THRESHOLD_BYTES - 1)),
+      DEFAULT_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(LARGE_VRAM_THRESHOLD_BYTES)),
+      LARGE_VRAM_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(192 << 30)),
+      LARGE_VRAM_DEVICE_CELLS
+    );
   }
 }

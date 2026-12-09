@@ -1401,6 +1401,26 @@ def compiledAggrTests : IO Spec := do
     Ix.Cli.FormalAggregate.extractAggrEmbeddedAllowedWords synthPreamble == some allowedWords &&
     (Ix.Cli.FormalAggregate.extractAggrEmbeddedAllowedWords (synthPreamble.extract 0 10)).isNone
 
+  let autoBindingDecisionOk :=
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 0 false false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 1 false false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 4 false false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      (Ix.Cli.FormalAggregate.autoBindingMinShards - 1) false false &&
+    Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      Ix.Cli.FormalAggregate.autoBindingMinShards false false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      Ix.Cli.FormalAggregate.autoBindingMinShards true false &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      Ix.Cli.FormalAggregate.autoBindingMinShards false true &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 28 true true
+  let autoBindingCliOk :=
+    parseOk proveCmd ["--ixe", "e.ixe", "--ixes", "m.ixes", "--aggregate", "--no-assume-binding"] &&
+    (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd ["--no-assume-binding"]) &&
+    (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd
+      ["--ixe", "e.ixe", "--ixes", "m.ixes", "--aggregate",
+       "--no-assume-binding", "--binding-proof", "b.proof"])
+
   return do
     itBool "pinnedAllowedForCompiledFixedIxvmAggr accepts pinned pkg digest with matching baked key"
       fixedPkgOk
@@ -1446,6 +1466,8 @@ def compiledAggrTests : IO Spec := do
       devKeysFailClosedOk
     itBool "--ixvm-a mutual exclusion with --ixvm-compiled*, default IxVM-C legacy pairing refusal, and extractAggrEmbeddedAllowedWords work and fail closed"
       (ixvmAConflictOk && defaultLegacyRefused && extractAllowedOk)
+    itBool "FormalAggregate.shouldAutoAmortizeBinding and prove --no-assume-binding guard behave and fail closed"
+      (autoBindingDecisionOk && autoBindingCliOk)
 
 def suite : IO Spec := do
   let standing ← standingTests

@@ -266,6 +266,9 @@ extern "C" fn rs_stark_shrinker_shrink_aiur(
         )
       }
     };
+    // Return freed allocator pages to OS MemAvailable before multi-stark sizes
+    // host LDE spill headroom for the outer proof.
+    ix_common::release_host_memory();
     let output = if crate::texray::enabled() {
       tracing_texray::examine(tracing::info_span!("aiur/shrink"))
         .in_scope(run_shrink)?
@@ -769,6 +772,9 @@ extern "C" fn rs_stark_shrinker_shrink_aiur_tiling2(
     let (inter_specs, outer_art) = bundle.specs();
     let run_shrink =
       || shrink_aiur_nhop_tiling2(&inter_specs, outer_art, inner, &config);
+    // Return freed allocator pages to OS MemAvailable before multi-stark sizes
+    // host LDE spill headroom for the multi-hop chain.
+    ix_common::release_host_memory();
     let output = if crate::texray::enabled() {
       tracing_texray::examine(tracing::info_span!("aiur/shrink"))
         .in_scope(run_shrink)?

@@ -301,6 +301,14 @@ fn device_free(device: i32) -> u64 {
   if status == 0 { free as u64 } else { 0 }
 }
 
+/// Total VRAM bytes on `device`, or `None` if the query fails.
+pub(super) fn device_total_bytes(device: i32) -> Option<u64> {
+  let (mut free, mut total) = (0usize, 0usize);
+  // SAFETY: both output pointers refer to initialized, writable values.
+  let status = unsafe { aiur_gpu_memory_info(device, &mut free, &mut total) };
+  (status == 0 && total > 0).then_some(total as u64)
+}
+
 /// CUDA runtime status code for `cudaErrorMemoryAllocation`.
 const CUDA_ERROR_MEMORY_ALLOCATION: i32 = 2;
 
@@ -309,6 +317,21 @@ const CUDA_ERROR_MEMORY_ALLOCATION: i32 = 2;
 /// multi-GiB temporary device allocations when multi-stark falls back to host
 /// `write_rows` under tight VRAM pressure.
 const WRITE_ROWS_TILE_BYTES: usize = 64 << 20;
+
+/// Target aligned host-cache chunk size (8 MiB) for small host-side
+/// [`DeviceTrace::write_rows`] requests (e.g. `multi-stark`'s 512 KiB Rayon
+/// pinning tiles). Amortizes GPU launches and stream synchronizations (~16×
+/// larger than 512 KiB) while fitting `2×` active chunks per worker thread.
+const WRITE_ROWS_CACHE_CHUNK_BYTES: usize = 8 << 20;
+
+/// Baseline upper bound (512 MiB) on cached host chunks retained per
+/// [`DeviceTrace`]; scaled up if needed so every Rayon worker has `2×` chunk
+/// headroom without FIFO thrashing.
+const WRITE_ROWS_CACHE_MAX_BYTES: usize = 512 << 20;
+
+/// Maximum evicted chunk buffers kept page-faulted for immediate reuse by
+/// [`HostChunkCache`], avoiding repeated `mmap`/`munmap` TLB shootdowns.
+const WRITE_ROWS_CACHE_SPARE_BUFFERS: usize = 4;
 
 /// A device allocation, freed on drop.
 struct Buffer {
@@ -1857,22 +1880,44 @@ impl DevicePlans {
     (causes, format!("unsupported population plans: {}", names.join(", ")))
   }
 
+  /// Default `AIUR_GPU_TRACE` mode when the environment variable is unset.
+  pub(super) const fn default_mode_when_unset(
+    gpu_lookup_only: bool,
+    has_gpu: bool,
+    compiled_registered: bool,
+  ) -> Option<&'static str> {
+    if !gpu_lookup_only || !has_gpu {
+      None
+    } else if compiled_registered {
+      Some("compiled-or-cpu")
+    } else {
+      Some("generated")
+    }
+  }
+
   /// The device population `AIUR_GPU_TRACE` selects. Unset, it is
-  /// `compiled-or-cpu` when a compiled bundle is registered and lookups run on
-  /// the device: compiled CUDA writers run for programs whose bundle matches,
-  /// while uncovered circuits and unmatched programs (such as
-  /// `MultiStark::ix_aggr`) use fast parallel CPU host population rather than
-  /// the serialized GPU interpreter. Explicit `AIUR_GPU_TRACE=compiled` stays
+  /// `compiled-or-cpu` when a compiled bundle is registered and a CUDA device
+  /// with device lookups is available (compiled CUDA writers run for programs
+  /// whose bundle matches, while uncovered circuits and unmatched programs use
+  /// fast parallel CPU host population rather than the serialized GPU
+  /// interpreter), `generated` when a CUDA device with device lookups is
+  /// available without a compiled bundle, and host population otherwise (or
+  /// with `AIUR_GPU_TRACE=cpu`). Explicit `AIUR_GPU_TRACE=compiled` stays
   /// strict (erroring on unmatched/stale bundles), while
   /// `AIUR_GPU_TRACE=compiled+generated` keeps the GPU interpreter fallback.
   pub(super) fn from_env<B: WitnessField>(
     backend: &Backend<'_, '_, B>,
   ) -> Result<Option<Self>, String> {
     let mode = match std::env::var("AIUR_GPU_TRACE") {
-      Err(std::env::VarError::NotPresent)
-        if backend.gpu_lookup_only && compiled::registered() =>
-      {
-        Ok("compiled-or-cpu".to_owned())
+      Err(std::env::VarError::NotPresent) => {
+        match Self::default_mode_when_unset(
+          backend.gpu_lookup_only,
+          planning::gpu_count() > 0,
+          compiled::registered(),
+        ) {
+          Some(default_mode) => Ok(default_mode.to_owned()),
+          None => Err(std::env::VarError::NotPresent),
+        }
       },
       mode => mode,
     };
@@ -5384,6 +5429,79 @@ fn population_status(
   ))
 }
 
+/// Bounded FIFO cache of aligned host trace chunks owned by one
+/// [`DeviceTrace`]. Read hits acquire only `RwLock::read` and clone an
+/// `Arc<Vec<Val>>` so parallel host readers copy out without contention;
+/// uniquely-owned evicted buffers are recycled via `spare` to avoid `mmap`/
+/// `munmap` TLB shootdowns on steady-state sweeps.
+#[derive(Default)]
+pub(super) struct HostChunkCache {
+  chunks: FxHashMap<usize, Arc<Vec<Val>>>,
+  order: std::collections::VecDeque<usize>,
+  spare: Vec<Vec<Val>>,
+}
+
+impl HostChunkCache {
+  pub(super) fn get(&self, chunk_idx: usize) -> Option<Arc<Vec<Val>>> {
+    self.chunks.get(&chunk_idx).map(Arc::clone)
+  }
+
+  pub(super) fn take_spare(&mut self, min_cells: usize) -> Option<Vec<Val>> {
+    let pos = self.spare.iter().position(|buf| buf.capacity() >= min_cells)?;
+    Some(self.spare.swap_remove(pos))
+  }
+
+  pub(super) fn insert(
+    &mut self,
+    chunk_idx: usize,
+    chunk: Arc<Vec<Val>>,
+    max_slots: usize,
+  ) {
+    let limit = max_slots.max(1);
+    if self.chunks.contains_key(&chunk_idx) {
+      return;
+    }
+    while self.chunks.len() >= limit {
+      let Some(evicted_idx) = self.order.pop_front() else {
+        break;
+      };
+      if let Some(evicted) = self.chunks.remove(&evicted_idx)
+        && self.spare.len() < WRITE_ROWS_CACHE_SPARE_BUFFERS
+        && let Ok(mut buf) = Arc::try_unwrap(evicted)
+      {
+        buf.clear();
+        self.spare.push(buf);
+      }
+    }
+    self.chunks.insert(chunk_idx, chunk);
+    self.order.push_back(chunk_idx);
+  }
+
+  pub(super) fn clear(&mut self) {
+    self.chunks.clear();
+    self.order.clear();
+    self.spare.clear();
+  }
+}
+
+/// Geometry of the aligned chunk covering logical row `row` (`row < height`):
+/// returns `(chunk_idx, chunk_start, chunk_len, offset_in_chunk, take)` where
+/// `take` is the contiguous row count available in that chunk up to
+/// `remaining`.
+pub(super) fn write_rows_chunk_window(
+  row: usize,
+  height: usize,
+  chunk_rows: usize,
+  remaining: usize,
+) -> (usize, usize, usize, usize, usize) {
+  let chunk_idx = row / chunk_rows;
+  let chunk_start = chunk_idx * chunk_rows;
+  let chunk_len = chunk_rows.min(height - chunk_start);
+  let offset_in_chunk = row - chunk_start;
+  let take = (chunk_len - offset_in_chunk).min(remaining);
+  (chunk_idx, chunk_start, chunk_len, offset_in_chunk, take)
+}
+
 /// Rows `base..base + height` of a device circuit: one batch shard.
 pub(super) struct DeviceTrace {
   pub(super) record: Arc<DeviceRecord>,
@@ -5393,6 +5511,207 @@ pub(super) struct DeviceTrace {
   pub(super) real_rows: usize,
   /// The shard's image, for a per-shard record.
   pub(super) rows: Option<Arc<ShardRows>>,
+  /// Per-shard bounded host chunk cache for small parallel `write_rows` reads.
+  /// Lock ordering: always acquired alone (read fast path) or inside
+  /// `record.write_rows_tile` (miss double-check and insert), never before
+  /// `record.write_rows_tile` or `record.state`.
+  host_cache: RwLock<HostChunkCache>,
+}
+
+impl DeviceTrace {
+  pub(super) fn new(
+    record: Arc<DeviceRecord>,
+    circuit: usize,
+    base: usize,
+    height: usize,
+    real_rows: usize,
+    rows: Option<Arc<ShardRows>>,
+  ) -> Self {
+    Self {
+      record,
+      circuit,
+      base,
+      height,
+      real_rows,
+      rows,
+      host_cache: RwLock::new(HostChunkCache::default()),
+    }
+  }
+
+  /// Populate and download `output.len() / width` contiguous rows starting at
+  /// logical row `first` (wrapping modulo `self.height`) into uninitialized
+  /// slice `output`, reusing the locked bounded GPU scratch tile `cached`.
+  /// On `Ok(())`, every element of `output` has been overwritten with a
+  /// canonical `Val` word from `aiur_gpu_download`.
+  fn download_range_uninit_locked(
+    &self,
+    cached: &mut Option<DownloadTile>,
+    first: usize,
+    width: usize,
+    row_bytes: usize,
+    output: &mut [MaybeUninit<Val>],
+  ) -> Result<(), String> {
+    let rows = output.len() / width;
+    if rows == 0 {
+      return Ok(());
+    }
+    let mut tile_rows =
+      (WRITE_ROWS_TILE_BYTES / row_bytes.max(1)).max(1).min(rows);
+    let needed_bytes = tile_rows * row_bytes;
+    // Reuse a cached bounded download tile (<= 64 MiB) when large enough so
+    // small host-evaluation chunks avoid per-call async alloc/free churn.
+    if cached.as_ref().is_none_or(|tile| tile.bytes < needed_bytes) {
+      if cached.take().is_some() {
+        // Flush the previous tile's async free before growing so the driver
+        // pool can reclaim its pages immediately.
+        // SAFETY: synchronizes the calling thread's per-thread stream.
+        let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+      }
+      let tile = loop {
+        let bytes = tile_rows * row_bytes;
+        match Buffer::new(self.record.device, bytes) {
+          Ok(buffer) => break DownloadTile { buffer, bytes },
+          Err(err) => {
+            let shed = self.record.shed_prefetched();
+            // SAFETY: synchronizes the calling thread's per-thread stream so
+            // freed blocks return to the device pool before retrying.
+            let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+            multi_stark::cuda::release_device_memory();
+            if shed {
+              continue;
+            }
+            if tile_rows > 1 {
+              tile_rows = (tile_rows / 2).max(1);
+              let _ = err;
+              continue;
+            }
+            return Err(err);
+          },
+        }
+      };
+      *cached = Some(tile);
+    }
+    let tile_ptr: *mut u64 =
+      cached.as_ref().expect("cached download tile").buffer.as_ptr();
+    let mut done = 0usize;
+    while done < rows {
+      let take = tile_rows.min(rows - done);
+      if let Err(err) = self.record.populate(
+        self.circuit,
+        self.rows.as_ref(),
+        tile_ptr,
+        self.base,
+        (first + done) % self.height,
+        take,
+        self.height,
+        self.real_rows,
+      ) {
+        // Discard any freshly allocated tile whose stream allocation may not
+        // have synchronized yet before propagating the failure.
+        *cached = None;
+        // SAFETY: synchronizes the calling thread's per-thread stream.
+        let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+        return Err(err);
+      }
+      let out_slice = &mut output[done * width..(done + take) * width];
+      // SAFETY: `Goldilocks` is `#[repr(transparent)]` over `u64`, and
+      // `MaybeUninit<Val>` has identical layout; `aiur_gpu_download` writes
+      // `out_slice.len() * 8` bytes of canonical field words.
+      if let Err(err) = check(
+        unsafe {
+          aiur_gpu_download(
+            self.record.device,
+            out_slice.as_mut_ptr().cast(),
+            tile_ptr.cast(),
+            out_slice.len() * 8,
+          )
+        },
+        "GPU population download",
+      ) {
+        *cached = None;
+        // SAFETY: synchronizes the calling thread's per-thread stream.
+        let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+        return Err(err);
+      }
+      done += take;
+    }
+    Ok(())
+  }
+
+  fn download_range_locked(
+    &self,
+    cached: &mut Option<DownloadTile>,
+    first: usize,
+    width: usize,
+    row_bytes: usize,
+    output: &mut [Val],
+  ) -> Result<(), String> {
+    // SAFETY: `MaybeUninit<Val>` has identical layout to `Val`, and
+    // `download_range_uninit_locked` only writes valid initialized `Val` words.
+    let uninit = unsafe {
+      std::slice::from_raw_parts_mut(
+        output.as_mut_ptr().cast::<MaybeUninit<Val>>(),
+        output.len(),
+      )
+    };
+    self.download_range_uninit_locked(cached, first, width, row_bytes, uninit)
+  }
+
+  fn get_or_populate_chunk(
+    &self,
+    chunk_idx: usize,
+    chunk_start: usize,
+    chunk_len: usize,
+    width: usize,
+    row_bytes: usize,
+    max_slots: usize,
+  ) -> Result<Arc<Vec<Val>>, String> {
+    if let Some(hit) = self
+      .host_cache
+      .read()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .get(chunk_idx)
+    {
+      return Ok(hit);
+    }
+    let mut cached = self.record.write_rows_tile.lock().map_err(poisoned)?;
+    if let Some(hit) = self
+      .host_cache
+      .read()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .get(chunk_idx)
+    {
+      return Ok(hit);
+    }
+    let cells =
+      chunk_len.checked_mul(width).ok_or("generated chunk overflow")?;
+    let mut buf = self
+      .host_cache
+      .write()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .take_spare(cells)
+      .unwrap_or_else(|| Vec::with_capacity(cells));
+    buf.clear();
+    self.download_range_uninit_locked(
+      &mut cached,
+      chunk_start,
+      width,
+      row_bytes,
+      &mut buf.spare_capacity_mut()[..cells],
+    )?;
+    // SAFETY: `download_range_uninit_locked` returned `Ok(())`, which
+    // initialized every element in `0..cells` with canonical `Val` words.
+    unsafe {
+      buf.set_len(cells);
+    }
+    let arc = Arc::new(buf);
+    self
+      .host_cache
+      .write()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .insert(chunk_idx, Arc::clone(&arc), max_slots);
+    Ok(arc)
+  }
 }
 
 impl TraceGenerator<Val> for DeviceTrace {
@@ -5410,86 +5729,48 @@ impl TraceGenerator<Val> for DeviceTrace {
       return;
     }
     let row_bytes = width.checked_mul(8).expect("generated row byte overflow");
-    let mut chunk_rows =
-      (WRITE_ROWS_TILE_BYTES / row_bytes.max(1)).max(1).min(rows);
+    let chunk_rows = (WRITE_ROWS_CACHE_CHUNK_BYTES / row_bytes.max(1))
+      .max(1)
+      .min(self.height);
     let mut run = || -> Result<(), String> {
-      let mut cached = self.record.write_rows_tile.lock().map_err(poisoned)?;
-      let needed_bytes = chunk_rows * row_bytes;
-      // Reuse a cached bounded download tile (<= 64 MiB) when large enough so
-      // small host-evaluation chunks avoid per-call async alloc/free churn.
-      if cached.as_ref().is_none_or(|tile| tile.bytes < needed_bytes) {
-        if cached.take().is_some() {
-          // Flush the previous tile's async free before growing so the driver
-          // pool can reclaim its pages immediately.
-          // SAFETY: synchronizes the calling thread's per-thread stream.
-          let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
-        }
-        let tile = loop {
-          let bytes = chunk_rows * row_bytes;
-          match Buffer::new(self.record.device, bytes) {
-            Ok(buffer) => break DownloadTile { buffer, bytes },
-            Err(err) => {
-              let shed = self.record.shed_prefetched();
-              // SAFETY: synchronizes the calling thread's per-thread stream so
-              // freed blocks return to the device pool before retrying.
-              let _ =
-                unsafe { aiur_gpu_stream_synchronize(self.record.device) };
-              multi_stark::cuda::release_device_memory();
-              if shed {
-                continue;
-              }
-              if chunk_rows > 1 {
-                chunk_rows = (chunk_rows / 2).max(1);
-                let _ = err;
-                continue;
-              }
-              return Err(err);
-            },
-          }
-        };
-        *cached = Some(tile);
+      // Requests already at or above one cache chunk stream directly into
+      // `output` without allocating duplicate host-cache buffers.
+      if rows >= chunk_rows {
+        let mut cached =
+          self.record.write_rows_tile.lock().map_err(poisoned)?;
+        return self.download_range_locked(
+          &mut cached,
+          first,
+          width,
+          row_bytes,
+          output,
+        );
       }
-      let tile_ptr: *mut u64 =
-        cached.as_ref().expect("cached download tile").buffer.as_ptr();
+      let chunk_bytes = chunk_rows.saturating_mul(row_bytes).max(1);
+      #[cfg(feature = "parallel")]
+      let workers = rayon::current_num_threads();
+      #[cfg(not(feature = "parallel"))]
+      let workers = 1usize;
+      let max_slots = (WRITE_ROWS_CACHE_MAX_BYTES / chunk_bytes)
+        .max(workers.saturating_mul(2))
+        .max(1);
       let mut done = 0usize;
       while done < rows {
-        let take = chunk_rows.min(rows - done);
-        if let Err(err) = self.record.populate(
-          self.circuit,
-          self.rows.as_ref(),
-          tile_ptr,
-          self.base,
-          (first + done) % self.height,
-          take,
-          self.height,
-          self.real_rows,
-        ) {
-          // Discard any freshly allocated tile whose stream allocation may not
-          // have synchronized yet before propagating the failure.
-          *cached = None;
-          // SAFETY: synchronizes the calling thread's per-thread stream.
-          let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
-          return Err(err);
-        }
-        let out_slice = &mut output[done * width..(done + take) * width];
-        // SAFETY: `Goldilocks` is `#[repr(transparent)]` over `u64`; the tile
-        // holds `out_slice.len()` canonical words.
-        if let Err(err) = check(
-          unsafe {
-            aiur_gpu_download(
-              self.record.device,
-              out_slice.as_mut_ptr().cast(),
-              tile_ptr.cast(),
-              out_slice.len() * 8,
-            )
-          },
-          "GPU population download",
-        ) {
-          *cached = None;
-          // SAFETY: synchronizes the calling thread's per-thread stream.
-          let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
-          return Err(err);
-        }
+        let row = (first + done) % self.height;
+        let (chunk_idx, chunk_start, chunk_len, offset_in_chunk, take) =
+          write_rows_chunk_window(row, self.height, chunk_rows, rows - done);
+        let chunk = self.get_or_populate_chunk(
+          chunk_idx,
+          chunk_start,
+          chunk_len,
+          width,
+          row_bytes,
+          max_slots,
+        )?;
+        let src_start = offset_in_chunk * width;
+        let dst_start = done * width;
+        output[dst_start..dst_start + take * width]
+          .copy_from_slice(&chunk[src_start..src_start + take * width]);
         done += take;
       }
       Ok(())
@@ -5542,6 +5823,11 @@ impl TraceGenerator<Val> for DeviceTrace {
     usize::try_from(workspace_bytes(words)).unwrap_or(usize::MAX)
   }
   fn release_device(&self, device_id: i32) {
+    self
+      .host_cache
+      .write()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .clear();
     if self.record.releasable {
       self.record.release(device_id);
     }

@@ -1847,14 +1847,14 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       && device.height(ci).is_some()
     {
       return Ok((
-        TraceSource::Generated(std::sync::Arc::new(gpu::DeviceTrace {
-          record: device.clone(),
-          circuit: ci,
-          base: slice.first,
-          height: slice.height,
-          real_rows: slice.rows,
-          rows: rows.cloned(),
-        })),
+        TraceSource::Generated(std::sync::Arc::new(gpu::DeviceTrace::new(
+          device.clone(),
+          ci,
+          slice.first,
+          slice.height,
+          slice.rows,
+          rows.cloned(),
+        ))),
         RangeCounts::default(),
       ));
     }

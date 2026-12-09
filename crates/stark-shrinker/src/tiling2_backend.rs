@@ -37,11 +37,12 @@ use aiur::{
   Execution,
   field::NativeField,
   trace::{
-    Trace, TracePlan,
+    Trace, TraceArtifact, TracePlan,
     stark::wide::{WideOuterProof, min_outer_log_height},
   },
 };
 use multi_stark::{
+  batch::{BatchPreamble, BatchProof},
   cache::ProverKeyCache,
   config::ProofConfig,
   expr::{ColRef, Expr, RowOffset, Source},
@@ -55,6 +56,7 @@ use multi_stark::{
   },
   p3_field::{PrimeCharacteristicRing, PrimeField64, TwoAdicField},
   p3_matrix::{Matrix, dense::RowMajorMatrix},
+  pinning::BatchPins,
   system::{
     Circuit, CircuitInputs, ProverKey, System, compute_vk_digest,
     compute_vk_digest_with_domain,
@@ -63,11 +65,12 @@ use multi_stark::{
     Commitment, CommitmentParameters, ExtVal3, FriParameters,
     GoldilocksBlake3V6Config, GoldilocksBlake3V6ZkConfig, Val,
   },
+  witness::{PreparedWitness, TraceGenerator, TraceSource},
 };
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 /// Format tag emitted by `tiling_export2 --goldilocks`.
 pub const TILING_V2_LAYOUT_FORMAT: &str = "ix-tiling-v2-layout-1";
@@ -2651,6 +2654,28 @@ fn analyze_wide_unit_lookups(
   Ok(WideUnitLookupInfo { callable_id, chunked_recv, chunked_sends, emits })
 }
 
+/// For each function callable `0..artifact.functions.len()`, report whether
+/// its representative chip carries a recursive depth column (which appends one
+/// depth word to the function's call-bus payload).
+fn function_has_depth<W>(
+  artifact: &TraceArtifact<W>,
+) -> Result<Vec<bool>, String> {
+  let chips: FxHashMap<&str, bool> = artifact
+    .chips
+    .iter()
+    .map(|c| (c.name.as_str(), c.depth.column.is_some()))
+    .collect();
+  artifact
+    .functions
+    .iter()
+    .map(|f| {
+      chips.get(f.chip.as_str()).copied().ok_or_else(|| {
+        format!("function {} references unknown chip {}", f.name, f.chip)
+      })
+    })
+    .collect()
+}
+
 /// Pack all witness traces for `layout` in parallel using Rayon.
 /// Returns `(traces_in_system_order, encoded_narrow_claims)`.
 pub fn pack_tiling2_witness_parallel(
@@ -2723,6 +2748,12 @@ pub fn pack_tiling2_witness_parallel(
     Vec::with_capacity(wide_unit_specs.len());
   let mut wide_unit_infos: Vec<WideUnitLookupInfo> =
     Vec::with_capacity(wide_unit_specs.len());
+  let checked_prog = plan.program();
+  let fn_has_depth = if wide_unit_specs.is_empty() {
+    Vec::new()
+  } else {
+    function_has_depth(plan.artifact())?
+  };
   for wu in wide_unit_specs {
     let &mi = chip_index.get(wu.chip.as_str()).ok_or_else(|| {
       format!("wide unit {:?} not found in package trace", wu.chip)
@@ -2760,7 +2791,6 @@ pub fn pack_tiling2_witness_parallel(
       rows_vec.push(row);
     }
     wide_unit_rows.push(rows_vec);
-    let checked_prog = plan.program();
     let callable_payload_len = |sub: usize| -> Result<usize, String> {
       let in_w = checked_prog.input_width(sub).ok_or_else(|| {
         format!("wide unit {}: unknown callable id {sub} input width", wu.chip)
@@ -2768,7 +2798,8 @@ pub fn pack_tiling2_witness_parallel(
       let out_w = checked_prog.output_width(sub).ok_or_else(|| {
         format!("wide unit {}: unknown callable id {sub} output width", wu.chip)
       })?;
-      Ok(in_w + out_w)
+      let has_depth = fn_has_depth.get(sub).copied().unwrap_or(false);
+      Ok(in_w + out_w + usize::from(has_depth))
     };
     wide_unit_infos.push(analyze_wide_unit_lookups(
       wu,
@@ -4032,7 +4063,7 @@ impl Tiling2OuterBackend {
   }
 
   /// Prove pre-packed witness traces as a 1-shard Protocol `v6` `BatchProof`
-  /// via streaming `prove_stage_1_streaming` + `prove_one_shard` (requiring
+  /// via streaming `prove_stage_1_streaming` (requiring
   /// `config.stage_1_pinning == true` and transparent `ShrinkMode::Stark128`),
   /// suitable as an intermediate `LeanTiling2V1` hop.
   pub fn prove_batch_packed(
@@ -4041,11 +4072,7 @@ impl Tiling2OuterBackend {
     narrow_claims: Vec<Vec<Val>>,
     drop_key_after_prove: bool,
   ) -> Result<
-    (
-      Vec<Vec<Val>>,
-      multi_stark::batch::BatchProof<GoldilocksBlake3V6Config>,
-      Vec<(usize, usize)>,
-    ),
+    (Vec<Vec<Val>>, BatchProof<GoldilocksBlake3V6Config>, Vec<(usize, usize)>),
     String,
   > {
     if !self.config.stage_1_pinning {
@@ -4074,21 +4101,87 @@ impl Tiling2OuterBackend {
       traces.iter().map(|t| (t.height(), t.width())).collect();
     let claim_refs: Vec<&[Val]> =
       narrow_claims.iter().map(Vec::as_slice).collect();
+    let spill_enabled = self.config.spill_dir.is_some();
     let batch = match &mut self.system {
       Tiling2OuterSystem::Transparent { system, key, .. } => {
-        // Use streaming Stage-1 commitment + `prove_one_shard` instead of
-        // `SystemWitness::from_stage_1` + `prove_batch`, avoiding
-        // materializing multi-circuit lookup value tables in anonymous host
-        // RAM and enabling disk-backed Stage-1 LDE spilling.
-        let stage1 = system.prove_stage_1_streaming(traces);
+        // When disk spilling is enabled, a mixed hybrid commitment can hold
+        // resident wide units alongside spilled shard LDEs. Calling
+        // `prove_one_shard` invokes `stage_1_pins` ->
+        // `get_evaluations_on_domain` -> `CudaMmcs::get_matrices`, which
+        // materializes every spilled sibling LDE into host RAM at once.
+        // Evaluating `z0` pins directly from the 1x host preprocessed and main
+        // traces avoids `get_matrices` completely and releases the 1x main
+        // traces before round 2.
+        let prove_with_key =
+          |system: &System<GoldilocksBlake3V6Config>,
+           k: &ProverKey<GoldilocksBlake3V6Config>,
+           traces: Vec<RowMajorMatrix<Val>>|
+           -> Result<BatchProof<GoldilocksBlake3V6Config>, String> {
+            if spill_enabled {
+              let arc_traces: Vec<Arc<RowMajorMatrix<Val>>> =
+                traces.into_iter().map(Arc::new).collect();
+              let stage1 =
+                system.prove_stage_1_streaming(arc_traces.iter().map(|t| {
+                  TraceSource::<Val>::Generated(Arc::new(ArcMatrixGenerator(
+                    Arc::clone(t),
+                  )))
+                }));
+              let preamble = BatchPreamble {
+                headers: vec![stage1.header(&claim_refs)],
+                messages: Vec::new(),
+              };
+              let pinning = system.pinning_transcript(&preamble);
+              let point = pinning.point();
+              let fixed = pinned_eval::fixed_values_from_system(
+                system,
+                k,
+                &stage1.active,
+                point,
+              );
+              let host_traces = arc_traces
+                .into_iter()
+                .map(|arc| {
+                  let mat =
+                    Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone());
+                  TraceSource::Host(mat)
+                })
+                .collect();
+              let shard_pins = system.witness_pins(
+                PreparedWitness { traces: host_traces, lookups: Vec::new() },
+                &fixed,
+                point,
+              );
+              let pins = BatchPins::new(vec![shard_pins]);
+              let transcript = pinning.absorb(pins.values());
+              let proof = system
+                .prove_batch_shard(
+                  k,
+                  stage1,
+                  &claim_refs,
+                  &transcript,
+                  &pins,
+                  0,
+                )
+                .map_err(|e| {
+                  format!("tiling2 intermediate prove_batch_shard failed: {e}")
+                })?;
+              Ok(BatchProof {
+                preamble,
+                proofs: vec![proof],
+                pinned: pins.into_values(),
+              })
+            } else {
+              let stage1 = system.prove_stage_1_streaming(traces);
+              system.prove_one_shard(k, &claim_refs, stage1).map_err(|e| {
+                format!("tiling2 intermediate prove_one_shard failed: {e}")
+              })
+            }
+          };
         let b = if drop_key_after_prove {
           let k = key
             .take()
             .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
-          let b =
-            system.prove_one_shard(&k, &claim_refs, stage1).map_err(|e| {
-              format!("tiling2 intermediate prove_one_shard failed: {e}")
-            })?;
+          let b = prove_with_key(system, &k, traces)?;
           drop(k);
           #[cfg(feature = "cuda")]
           multi_stark::cuda::release_device_memory();
@@ -4097,9 +4190,7 @@ impl Tiling2OuterBackend {
           let k = key
             .as_ref()
             .ok_or("verifier-only Tiling2OuterBackend cannot prove")?;
-          system.prove_one_shard(k, &claim_refs, stage1).map_err(|e| {
-            format!("tiling2 intermediate prove_one_shard failed: {e}")
-          })?
+          prove_with_key(system, k, traces)?
         };
         system.verify_batch(&b).map_err(|e| {
           format!("tiling2 intermediate batch self-verify failed: {e:?}")
@@ -4128,11 +4219,7 @@ impl Tiling2OuterBackend {
     wide_claim: &[Val],
     drop_key_after_prove: bool,
   ) -> Result<
-    (
-      Vec<Vec<Val>>,
-      multi_stark::batch::BatchProof<GoldilocksBlake3V6Config>,
-      Vec<(usize, usize)>,
-    ),
+    (Vec<Vec<Val>>, BatchProof<GoldilocksBlake3V6Config>, Vec<(usize, usize)>),
     String,
   > {
     if !self.config.stage_1_pinning {
@@ -5321,6 +5408,175 @@ impl Tiling2PinnedVkVerifier {
         Ok((claims, active))
       },
     }
+  }
+}
+
+/// Streaming `TraceGenerator` backed by a shared 1x host trace matrix.
+///
+/// Only used when `spill_dir` is set, where `commit_main_streaming`
+/// materializes each trace sequentially on host via `write_rows` so the
+/// caller retains the 1x host trace for `witness_pins` without duplicating all
+/// traces upfront.
+struct ArcMatrixGenerator(Arc<RowMajorMatrix<Val>>);
+
+impl TraceGenerator<Val> for ArcMatrixGenerator {
+  fn height(&self) -> usize {
+    self.0.height()
+  }
+
+  fn width(&self) -> usize {
+    self.0.width()
+  }
+
+  fn write_rows(&self, first: usize, output: &mut [Val]) {
+    let width = self.0.width();
+    let height = self.0.height();
+    if width == 0 || output.is_empty() {
+      return;
+    }
+    assert_eq!(output.len() % width, 0, "partial generated row");
+    assert!(height > 0, "write_rows on empty matrix");
+    let rows = output.len() / width;
+    let mut done = 0usize;
+    while done < rows {
+      let src_row = (first + done) % height;
+      let take = (rows - done).min(height - src_row);
+      let src_start = src_row * width;
+      let dst_start = done * width;
+      let cells = take * width;
+      output[dst_start..dst_start + cells]
+        .copy_from_slice(&self.0.values[src_start..src_start + cells]);
+      done += take;
+    }
+  }
+
+  #[cfg(feature = "cuda")]
+  fn write_device_rows(
+    &self,
+    _output: multi_stark::cuda::DeviceTraceView<'_>,
+  ) -> Result<(), String> {
+    Err(
+      "ArcMatrixGenerator is only used with disk-spilled streaming commits"
+        .to_string(),
+    )
+  }
+}
+
+/// Exact parallel barycentric evaluation over 1x host matrices for stage-1
+/// pinning without reading spilled LDEs from `ProverData`.
+mod pinned_eval {
+  use multi_stark::{
+    config::ProofConfig,
+    p3_matrix::{Matrix, dense::RowMajorMatrix},
+    system::{ProverKey, System},
+    traits::{
+      Algebra, EvaluationDomain, Field, Pcs, TwoAdicField, batch_inverse,
+    },
+    types::{ExtVal3, GoldilocksBlake3V6Config, Val},
+  };
+  use rayon::prelude::*;
+
+  const WEIGHT_BLOCK_ROWS: usize = 1 << 10;
+
+  fn row_weights(
+    generator: Val,
+    shift: Val,
+    z: ExtVal3,
+    first: usize,
+    len: usize,
+  ) -> Vec<ExtVal3> {
+    let start = shift * generator.exp_u64(first as u64);
+    let points: Vec<Val> =
+      generator.powers().take(len).map(|power| start * power).collect();
+    let differences: Vec<ExtVal3> =
+      points.iter().map(|&x| z - ExtVal3::from(x)).collect();
+    batch_inverse(&differences)
+      .into_iter()
+      .zip(points)
+      .map(|(inverse, x)| inverse * x)
+      .collect()
+  }
+
+  /// Evaluate every column of `evals` (over `shift * <g>` in natural order)
+  /// at `z` via exact parallel barycentric interpolation.
+  pub(super) fn evaluate_columns(
+    evals: &RowMajorMatrix<Val>,
+    shift: Val,
+    z: ExtVal3,
+  ) -> Vec<ExtVal3> {
+    let height = evals.height();
+    let width = evals.width();
+    let zero = <ExtVal3 as Algebra<ExtVal3>>::ZERO;
+    if height == 0 {
+      return vec![zero; width];
+    }
+    assert!(height.is_power_of_two(), "trace height must be a power of two");
+    let log_n = height.trailing_zeros() as usize;
+    let generator = Val::two_adic_generator(log_n);
+    let block_rows = WEIGHT_BLOCK_ROWS.clamp(1, height);
+    let sums = (0..height.div_ceil(block_rows))
+      .into_par_iter()
+      .fold(
+        || vec![zero; width],
+        |mut acc, block| {
+          let first = block * block_rows;
+          let len = block_rows.min(height - first);
+          let weights = row_weights(generator, shift, z, first, len);
+          for (row, &weight) in weights.iter().enumerate() {
+            let start = (first + row) * width;
+            let values = &evals.values[start..start + width];
+            for (sum, &value) in acc.iter_mut().zip(values) {
+              *sum += weight * value;
+            }
+          }
+          acc
+        },
+      )
+      .reduce(
+        || vec![zero; width],
+        |mut left, right| {
+          for (l, r) in left.iter_mut().zip(right) {
+            *l += r;
+          }
+          left
+        },
+      );
+    let shift_pow_n = shift.exp_power_of_2(log_n);
+    let factor = (z.exp_power_of_2(log_n) - ExtVal3::from(shift_pow_n))
+      * ExtVal3::from((Val::from_usize(height) * shift_pow_n).inverse());
+    sums.into_iter().map(|sum| sum * factor).collect()
+  }
+
+  /// Evaluate fixed-column values at `point` for active preprocessed circuits,
+  /// reading from the 1x host `circuit.preprocessed` matrix whenever retained
+  /// instead of touching `ProverData` via `get_evaluations_on_domain`.
+  pub(super) fn fixed_values_from_system(
+    system: &System<GoldilocksBlake3V6Config>,
+    key: &ProverKey<GoldilocksBlake3V6Config>,
+    active: &[bool],
+    point: ExtVal3,
+  ) -> Vec<Option<Vec<ExtVal3>>> {
+    let pcs = system.config.pcs();
+    active
+      .iter()
+      .enumerate()
+      .map(|(ci, &is_active)| {
+        if !is_active || system.preprocessed_indices[ci].is_none() {
+          return None;
+        }
+        if let Some(prep) = system.circuits[ci].preprocessed.as_ref() {
+          if prep.height() == 0 {
+            let zero = <ExtVal3 as Algebra<ExtVal3>>::ZERO;
+            return Some(vec![zero; prep.width()]);
+          }
+          let shift =
+            pcs.natural_domain_for_degree(prep.height()).first_point();
+          Some(evaluate_columns(prep, shift, point))
+        } else {
+          Some(system.fixed_values_at(key, ci, point))
+        }
+      })
+      .collect()
   }
 }
 
@@ -6574,5 +6830,110 @@ mod tests {
         Tiling2OuterSystem::Zk { .. } => unreachable!(),
       }
     }
+  }
+
+  #[test]
+  fn arc_matrix_generator_writes_and_wraps_rows() {
+    let values: Vec<Val> = (1..=12u64).map(Val::from_u64).collect();
+    let mat = Arc::new(RowMajorMatrix::new(values.clone(), 3));
+    let generator = ArcMatrixGenerator(Arc::clone(&mat));
+    assert_eq!(generator.height(), 4);
+    assert_eq!(generator.width(), 3);
+
+    let mut full = vec![Val::ZERO; 12];
+    generator.write_rows(0, &mut full);
+    assert_eq!(full, values);
+
+    let mut wrapped = vec![Val::ZERO; 15];
+    generator.write_rows(3, &mut wrapped);
+    let expected: Vec<Val> =
+      [10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        .into_iter()
+        .map(Val::from_u64)
+        .collect();
+    assert_eq!(wrapped, expected);
+
+    let mut empty = Vec::new();
+    generator.write_rows(0, &mut empty);
+  }
+
+  #[test]
+  fn pinned_eval_matches_horner_polynomials() {
+    fn horner(coeffs: &[u64], x: ExtVal3) -> ExtVal3 {
+      coeffs
+        .iter()
+        .rev()
+        .fold(ExtVal3::ZERO, |acc, &c| acc * x + ExtVal3::from_u64(c))
+    }
+
+    let columns = [[1u64, 2, 3, 4], [5, 0, 0, 9]];
+    let z =
+      ExtVal3::new([Val::from_u64(11), Val::from_u64(24), Val::from_u64(37)]);
+    let expected: Vec<ExtVal3> =
+      columns.iter().map(|c| horner(c, z)).collect();
+    let g = Val::two_adic_generator(2);
+    for shift in [Val::ONE, Val::from_u64(7)] {
+      let mut values = Vec::new();
+      let mut x = shift;
+      for _ in 0..4 {
+        for c in &columns {
+          let y = c
+            .iter()
+            .rev()
+            .fold(Val::ZERO, |acc, &k| acc * x + Val::from_u64(k));
+          values.push(y);
+        }
+        x *= g;
+      }
+      let mat = RowMajorMatrix::new(values, 2);
+      assert_eq!(pinned_eval::evaluate_columns(&mat, shift, z), expected);
+    }
+  }
+
+  #[test]
+  fn function_has_depth_flags_only_recursive_functions() {
+    use aiur::trace::{Chip, ChipDepth, FunctionPlan};
+
+    let chip = |name: &str, depth_col: Option<usize>| Chip {
+      name: name.into(),
+      width: 4,
+      activation: 3,
+      inputs: vec![0],
+      output: vec![],
+      constraints: vec![],
+      sends: vec![],
+      memory: vec![],
+      depth: ChipDepth { column: depth_col, rank: 0, slots: vec![] },
+    };
+    let func = |name: &str, chip_name: &str| FunctionPlan {
+      name: name.into(),
+      chip: chip_name.into(),
+      witnesses: 0,
+      inputs: vec![0],
+      output: vec![],
+      steps: vec![],
+      writes: vec![],
+    };
+    let artifact = TraceArtifact {
+      version: 1,
+      modulus: Val::ORDER_U64,
+      limbs: vec![],
+      functions: vec![
+        func("plain_fn", "plain_chip"),
+        func("rec_fn", "rec_chip"),
+      ],
+      chips: vec![chip("plain_chip", None), chip("rec_chip", Some(2))],
+      groups: vec![],
+      vectorized: vec![],
+    };
+    let flags = function_has_depth(&artifact).unwrap();
+    assert_eq!(flags, vec![false, true]);
+    assert!(!flags.get(2).copied().unwrap_or(false));
+
+    let bad = TraceArtifact {
+      functions: vec![func("orphan", "missing_chip")],
+      ..artifact
+    };
+    assert!(function_has_depth(&bad).is_err());
   }
 }

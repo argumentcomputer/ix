@@ -325,6 +325,24 @@ extern "C" fn rs_formal_registry_system(
   })
 }
 
+/// `Ix.FormalProver.Registry.systemFriAware : @& Registry → @& Program →
+/// @& ProtocolParameters → IO System`: like `rs_formal_registry_system`, using
+/// `LookupGroupPolicy::FriAware` to narrow Stage-2 LogUp columns.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_registry_system_fri_aware(
+  registry: Borrowed<'_, FormalRegistry>,
+  program: Borrowed<'_, FormalProgram>,
+  params: LeanProtocolParameters<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    let system = registry
+      .get()
+      .0
+      .system_fri_aware(&program.get().0, records::parameters(params)?)?;
+    Ok(LeanExternal::alloc(&SYSTEM_CLASS, FormalSystem(system)))
+  })
+}
+
 /// `Ix.FormalProver.counters : IO (Nat × Nat × Nat × Nat)`: programs, plans,
 /// systems and proving backends constructed by this process.
 #[unsafe(no_mangle)]

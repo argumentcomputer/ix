@@ -1040,17 +1040,9 @@ pub struct AiurShrinkerOptions {
   pub native_execute: Option<NativeExecuteHook>,
 }
 
-/// Prefer `/opt/dlami/nvme/<subpath>` when instance NVMe exists and is
-/// writable; otherwise fall back to `~/.ix/cache/<subpath>` (or
-/// `$TMPDIR/ix-<subpath>`).
+/// Default scratch directory under `~/.ix/cache/<subpath>` (or
+/// `$TMPDIR/ix-<subpath>` when `$HOME` is unset).
 fn default_scratch_subdir(subpath: &str) -> PathBuf {
-  let nvme = Path::new("/opt/dlami/nvme");
-  if nvme.is_dir() {
-    let dir = nvme.join(format!("ix-{subpath}"));
-    if std::fs::create_dir_all(&dir).is_ok() {
-      return dir;
-    }
-  }
   match std::env::var_os("HOME") {
     Some(home) if !home.is_empty() => {
       PathBuf::from(home).join(".ix").join("cache").join(subpath)
@@ -1059,22 +1051,35 @@ fn default_scratch_subdir(subpath: &str) -> PathBuf {
   }
 }
 
-/// Default disk-spill directory, preferring `/opt/dlami/nvme/ix-stark-spill`
-/// when present and writable, else `~/.ix/cache/stark-spill`.
+/// Default disk-spill directory (`~/.ix/cache/stark-spill`).
 fn default_auto_spill_dir() -> PathBuf {
   default_scratch_subdir("stark-spill")
 }
 
-/// Resolve the effective `ProverKeyCache` directory for outer STARK proving.
-fn resolve_effective_prover_cache_dir(
+fn is_disabled_cache_token(s: &str) -> bool {
+  matches!(
+    s.trim().to_ascii_lowercase().as_str(),
+    "0" | "off" | "none" | "false"
+  )
+}
+
+fn resolve_prover_cache_from(
   explicit: Option<&Path>,
+  primary_env: Option<&str>,
+  alias_env: Option<&str>,
 ) -> Option<PathBuf> {
   if let Some(dir) = explicit {
+    if let Some(s) = dir.to_str() {
+      let trimmed = s.trim();
+      if trimmed.is_empty() || is_disabled_cache_token(trimmed) {
+        return None;
+      }
+    }
     return Some(dir.to_path_buf());
   }
-  if let Ok(raw) = std::env::var("IX_SHRINK_PROVER_CACHE") {
+  for raw in [primary_env, alias_env].into_iter().flatten() {
     let trimmed = raw.trim();
-    if matches!(trimmed, "0" | "off" | "none" | "false") {
+    if is_disabled_cache_token(trimmed) {
       return None;
     }
     if !trimmed.is_empty() {
@@ -1082,6 +1087,17 @@ fn resolve_effective_prover_cache_dir(
     }
   }
   Some(default_scratch_subdir("stark-prover-keys"))
+}
+
+/// Resolve the effective `ProverKeyCache` directory for outer STARK proving.
+/// Honors explicit overrides (treating `0`/`off`/`none`/`false` as disabled),
+/// then `IX_SHRINK_PROVER_CACHE`, then the legacy alias `IX_PROVER_KEY_CACHE`.
+fn resolve_effective_prover_cache_dir(
+  explicit: Option<&Path>,
+) -> Option<PathBuf> {
+  let primary = std::env::var("IX_SHRINK_PROVER_CACHE").ok();
+  let alias = std::env::var("IX_PROVER_KEY_CACHE").ok();
+  resolve_prover_cache_from(explicit, primary.as_deref(), alias.as_deref())
 }
 
 /// Resolve the effective disk-spill directory for STARK proving:
@@ -7468,5 +7484,36 @@ mod tests {
       err.contains("leaves preprocessed circuit 0 inactive"),
       "unexpected zk error: {err}"
     );
+  }
+
+  #[test]
+  fn resolve_prover_cache_honors_disable_tokens_and_alias() {
+    for off in ["0", "off", "NONE", "False", "  "] {
+      assert_eq!(
+        resolve_prover_cache_from(Some(Path::new(off)), None, None),
+        None
+      );
+    }
+    assert_eq!(
+      resolve_prover_cache_from(
+        Some(Path::new("/tmp/explicit")),
+        Some("0"),
+        Some("/tmp/alias")
+      ),
+      Some(PathBuf::from("/tmp/explicit"))
+    );
+    assert_eq!(
+      resolve_prover_cache_from(None, Some("0"), Some("/tmp/alias")),
+      None
+    );
+    assert_eq!(
+      resolve_prover_cache_from(None, Some("/tmp/primary"), Some("/tmp/alias")),
+      Some(PathBuf::from("/tmp/primary"))
+    );
+    assert_eq!(
+      resolve_prover_cache_from(None, Some("  "), Some("/tmp/alias")),
+      Some(PathBuf::from("/tmp/alias"))
+    );
+    assert_eq!(resolve_prover_cache_from(None, None, Some("off")), None);
   }
 }

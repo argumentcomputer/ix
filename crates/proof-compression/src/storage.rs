@@ -84,7 +84,8 @@ pub(crate) fn fadvise_sequential(file: &File) {
   let _ = file;
 }
 
-/// Total host RAM in GiB, cached for the lifetime of the process.
+/// Effective host RAM in GiB (respecting static cgroup memory limits), cached
+/// for the lifetime of the process.
 #[cfg(all(
   target_os = "linux",
   any(
@@ -95,17 +96,7 @@ pub(crate) fn fadvise_sequential(file: &File) {
 ))]
 fn total_host_gib() -> Option<usize> {
   static TOTAL: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
-  *TOTAL.get_or_init(|| {
-    let meminfo = fs::read_to_string("/proc/meminfo").ok()?;
-    let kib = meminfo
-      .lines()
-      .find_map(|line| line.strip_prefix("MemTotal:"))?
-      .split_whitespace()
-      .next()?
-      .parse::<usize>()
-      .ok()?;
-    Some(kib >> 20)
-  })
+  *TOTAL.get_or_init(|| record_pool::host::total_memory().map(|b| b >> 30))
 }
 
 /// Whether `fadvise_dontneed` should evict page-cache entries. On hosts with

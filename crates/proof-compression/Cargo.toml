@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 aiur = { path = "../aiur", default-features = false, features = ["stark"] }
 multi-stark = { workspace = true }
+record-pool = { workspace = true }
 stark-key = { path = "../stark-key" }
 stark-verifier = { path = "../stark-verifier" }
 ark-bls12-381 = { version = "0.5", features = ["curve"] }
