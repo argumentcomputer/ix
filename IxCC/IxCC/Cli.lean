@@ -1452,6 +1452,15 @@ def tierCheck (o : Options) (p : X86.Program) : Except Failure (Option String) :
     pure (some s!"ixcc: note: this build requires {req.render}; its route does not select for \
       the default x86-64 base target (pass --isa v3 to accept this explicitly)")
 
+/-- A certification line as printed for an `--exe` build: under `--no-embed-cert` the
+executable carries no certificate, so the line is qualified as a statement about the compiled
+artifact only. -/
+def qualifyNoEmbed (noEmbedCert : Bool) (line : String) : String :=
+  if noEmbedCert then
+    s!"{line}; checked on the compiled artifact only: the --no-embed-cert executable carries no \
+      certificate and no end-to-end claim"
+  else line
+
 def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
     (trapAllowed : Bool := false) : String :=
   match lvl with
@@ -1525,7 +1534,8 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
       else pure (out.exe, none)
     outputs := outputs.push { path := f, bytes := exeBytes, executable := true }
     if let some (_, claim) := certInfo? then stdout := stdout.push (claimLine claim)
-    stdout := stdout.push (certStatusLine o.effectiveCertLevel (viaDefaultExe := true) trapAllowed)
+    stdout := stdout.push <| qualifyNoEmbed o.noEmbedCert
+      (certStatusLine o.effectiveCertLevel (viaDefaultExe := true) trapAllowed)
     if o.stats then
       let sizes := match certInfo? with
         | some (paySz, _) => s!"core {out.exe.size}, .ix.cert {paySz}, "
@@ -1927,10 +1937,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   let mut outputs : Array Output := #[]
   let mut stdout : Array String := r.postLines
   if let some l := r.status then
-    stdout := stdout.push (if o.noEmbedCert then
-      s!"{l}; checked on the compiled artifact only: the --no-embed-cert executable carries no \
-        certificate and no end-to-end claim"
-    else l)
+    stdout := stdout.push (qualifyNoEmbed o.noEmbedCert l)
   if let some f := o.out then outputs := outputs.push { path := f, bytes := a.object }
   if let (some f, some exe) := (o.exe, r.exe) then
     outputs := outputs.push { path := f, bytes := exe.bytes, executable := true }
