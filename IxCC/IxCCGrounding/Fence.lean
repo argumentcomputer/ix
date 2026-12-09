@@ -18,6 +18,7 @@ import IxCCGrounding.BigNatRoot
 import IxCCGrounding.ArrayTheoremFree
 import IxCCGrounding.Guess
 import IxCCGrounding.ArrayLt
+import IxCCGrounding.EmptyRec
 
 /-! # The grounding library's axiom fence: every theorem presented as proved uses at most
 the three standard axioms. Building the library checks it (`#guard_msgs`). -/
@@ -2513,3 +2514,14 @@ example : ∀ {env ak lo kc kThm},
 
 /-- info: 'IxCC.Grounding.arrayNoTrap_of_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.arrayNoTrap_of_facts
+
+/-! Trap-free empty eliminators: F4 is unreachable from fitting arguments (`EmptyRec`). -/
+
+/-- info: 'IxCC.Grounding.emptyShapeAt_unfit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.emptyShapeAt_unfit
+
+/-- info: 'IxCC.Grounding.emptyRec_unfit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.emptyRec_unfit
+
+/-- info: 'IxCC.Grounding.emptyCases_unfit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.emptyCases_unfit
