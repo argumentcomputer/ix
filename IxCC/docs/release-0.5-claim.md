@@ -152,11 +152,15 @@ shape check's decision above.
     inductive, constructor and projections. For a list: the list basis and the stored
     canonicalization keys.
 
-  If the gate accepts, the build is `grounded` with no note, at the default level and under
-  `--grounded`. The status line is `certification: grounded, data result (… object-level …;
-  not Tier1/Tier2; IxCC.Correct.checkGroundReplayExt_object_sound)`, not the `Nat` root's
-  Tier1/Tier2 line. It names the statement below. A data root has no executable (`exe.result`),
-  so there is no trailer for it and `verify-exe` never reports this level.
+  If the gate accepts, the recorded level is `grounded` with no note, at the default level and
+  under `--grounded`. The status line is `certification: kernel-checked source, output
+  conditional, data result (… object-level, conditional …; not Tier1/Tier2;
+  IxCC.Correct.checkGroundReplayExt_object_sound, …)`, not the `Nat` root's Tier1/Tier2 line.
+  The theorem it names concludes about a returned value only through a kernel reading `eo` of
+  SrcEval's value (`foValExtPB … sv eo = true`), and no lemma yet proves that such a reading
+  exists for every result, so the line does not claim the grounded level for the output. A data
+  root has no executable (`exe.result`), so there is no trailer for it and `verify-exe` never
+  reports this level.
 - **Data root, shape check accepts, both grounding checks refuse.** At the default level the
   build falls back to shaped. The decision is grounding's own `resultType` refusal
   (`Cli.groundResultTypeRefusal`, `Cli.groundedFallback`). It prints the note `grounding
@@ -227,9 +231,9 @@ The benchmark fixtures with a non-`Nat` `entry`, and the level each gets at the 
 
 | fixture | `entry` result | default level | why |
 |---|---|---|---|
-| `list-qsort` | `Nat × Nat` | grounded (data result) | data root the shape check types; the data-result gate grounds it |
-| `reverse` | `Nat × Nat` | grounded (data result) | as `list-qsort` |
-| `const_fold` | `Nat × Nat` | grounded (data result) | as `list-qsort` |
+| `list-qsort` | `Nat × Nat` | grounded level, output conditional (data result) | data root the shape check types; the data-result gate grounds it |
+| `reverse` | `Nat × Nat` | grounded level, output conditional (data result) | as `list-qsort` |
+| `const_fold` | `Nat × Nat` | grounded level, output conditional (data result) | as `list-qsort` |
 | `rbmap_checkpoint` | `Nat × Nat` | replay-only | the shape check refuses `entry`'s own body in its first pruning round (`shape.root`). This is a checker refusal, not a producer gap; the missing rule is not yet identified |
 | `binarytrees` | `UInt32 × List (Nat × Nat × UInt32) × UInt32` | replay-only | `UInt32` fields: the readback has no word leaf |
 | `blake3` | `ByteArray` | shaped, trap-allowing with `--shape-only` (measured); refused at the default level (`ground.tier1: root: rootEnums`, measured): `Ground.resTy` reads `ByteArray` as an enumeration (`FoTy.enum`), which it is not | `ByteArray` is a one-field wrapper of `Array UInt8`; the readback type is `.arr .nat` (bytes as numbers) |
@@ -323,7 +327,7 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 |---|---|
 | `--bignat` at `grounded` or `shaped` | Refused. `--bignat` requires `--uncertified` / `--replay-only`. |
 | At the default level, a program that grounding or the shape check rejects for any reason other than root 0's result type | Refused, exit 1. The only fallback is from the scalar shape check to the array route (§1), at the same level. |
-| A root the shape check types whose result type the scalar grounding check refuses (`resultType`: a first-order data result of `Nat`s on the plain-RC route), `-o` | Grounded if the data-result gate accepts (§2). Otherwise it falls back to shaped at the default level, with a note, and `--grounded` refuses it (`ground.tier1: resultType: …; data-result grounding: …`). |
+| A root the shape check types whose result type the scalar grounding check refuses (`resultType`: a first-order data result of `Nat`s on the plain-RC route), `-o` | Grounded level recorded if the data-result gate accepts (§2); the status line says the output claim is conditional. Otherwise it falls back to shaped at the default level, with a note, and `--grounded` refuses it (`ground.tier1: resultType: …; data-result grounding: …`). |
 | At the default level, a root whose result the shape check does not type (anything but `Nat`, on the plain-RC route a first-order data tree of `Nat`s, and on the zero-RC route an enumeration) | Falls back to replay-only, with a note (§2). |
 | `--grounded` or `--shape-only` on such a root | Refused (`shape.root`). |
 | `--exe` on a root whose result is data (anything but a `Nat` or a constructor without fields) | Refused (`exe.result`) at every level; compile it with `-o` (§2). |

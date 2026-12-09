@@ -1597,18 +1597,20 @@ def certStatusLineBacked (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool :=
         grounding not run — kernel meaning not established)"
   | .grounded =>
     if dataResult && trapAllowed then
-      "certification: grounded, trap-allowing, data result (HOOK (a) array shape + HOOK (b) array \
-        data-result grounding verified; object-level: a returned value is the view of SrcEval's \
-        value, and that value's kernel reading denotes the kernel's meaning of the call, per \
-        reading; or the source traps and the object reports it; \
+      "certification: kernel-checked source, output conditional, trap-allowing, data result \
+        (HOOK (a) array shape + HOOK (b) array data-result grounding verified; object-level, \
+        conditional: a returned value is the view of SrcEval's value, and that value's kernel \
+        reading, whenever one exists, denotes the kernel's meaning of the call; that a reading \
+        exists is not proved; or the source traps and the object reports it; \
         IxCC.Correct.checkGroundReplayAExt_object_sound, \
         checkArtifactGroundedAExt_rc_object_sound, checkArtifactGroundedAExt_rcOpt_object_sound)"
     else if dataResult then
-      "certification: grounded, data result (HOOK (a) shape + HOOK (b) data-result grounding \
-        verified; object-level: a returned value is the view of SrcEval's value, and that value's \
-        kernel reading denotes the kernel's meaning of the call, per reading; not Tier1/Tier2; \
-        IxCC.Correct.checkGroundReplayExt_object_sound, checkArtifactGroundedExt_rc_object_sound, \
-        checkArtifactGroundedExt_rcOpt_object_sound)"
+      "certification: kernel-checked source, output conditional, data result (HOOK (a) shape + \
+        HOOK (b) data-result grounding verified; object-level, conditional: a returned value is \
+        the view of SrcEval's value, and that value's kernel reading, whenever one exists, \
+        denotes the kernel's meaning of the call; that a reading exists is not proved; not \
+        Tier1/Tier2; IxCC.Correct.checkGroundReplayExt_object_sound, \
+        checkArtifactGroundedExt_rc_object_sound, checkArtifactGroundedExt_rcOpt_object_sound)"
     else if trapAllowed then
       "certification: grounded, trap-allowing (HOOK (a) array shape + HOOK (b) kernel-meaning \
         Tier1/Tier2 grounding verified; the source may trap and the executable reports it, never \
