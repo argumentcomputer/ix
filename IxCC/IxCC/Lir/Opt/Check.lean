@@ -2080,12 +2080,19 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
   -- Second chance for computed registers the ordered pass skipped because an operand follows
   -- them in `ltOrder`: an equation over registers that have no equation of their own cannot
   -- close a cycle, so it is added (and later ones may not refer to it). A register of known
-  -- parity is skipped: the parity and range facts the edge carries are keyed by its name.
+  -- parity is skipped: the parity and range facts the edge carries are keyed by its name. So is
+  -- a register whose value the target holds (under its own name or a live target register): the
+  -- equation is for values the target eliminated. Given one, the register is expanded in every
+  -- later invariant, so the target bindings, equations and facts the following edges state over
+  -- its name (`findSrcReg`, `isFixed`) stop matching and the checker rejects the plan.
+  let tgtHeld : List SymExpr :=
+    tgtEnv1.toList.filterMap fun (y, ty) => if liveG.contains y then some ty.norm else none
   let srcEqOrd := srcEq0
   let srcEq0 := orderedDefs.foldl (init := srcEq0) fun acc x =>
-    if acc.any (·.1 == x) || parityOf facts (srcLookup srcEnv1 x).norm != .unknown then acc
+    let sx := (srcLookup srcEnv1 x).norm
+    if acc.any (·.1 == x) || (tgtEnv1.get? x).isSome || tgtHeld.contains sx ||
+        parityOf facts sx != .unknown then acc
     else
-      let sx := (srcLookup srcEnv1 x).norm
       let leafOk (v : VReg) : Bool := v != x && srcDef1.contains v && !(acc.any (·.1 == v))
       let cand? : Option SymExpr :=
         match sx with
