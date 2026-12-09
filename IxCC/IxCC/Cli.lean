@@ -1695,9 +1695,7 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
     Exe.Cert.verifyExeBytesCertified o.effectiveCertLevel exeBytes extEnv? extEq? limits bigNatTrust
       (noTrap := o.noTrap)))
   let v := vc.verified
-  let (art, tTier) ← phase .rejected (timed (lift fun _ =>
-    Exe.Cert.replayedArtifact exeBytes extEnv? extEq? limits bigNatTrust))
-  let req := Exe.Cert.requiredIsaOf art.backend.program
+  let req := v.requiredIsa
   if let some t := o.isa then
     unless req.within t do
       failure .rejected (Exe.err "exe.isa"
@@ -1738,10 +1736,10 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
       out := out.push s!"metrics: code {m.codeBytes} bytes, static-cost {m.staticCost}, \
         max-stack {m.maxStackBytes} bytes, elf {m.elfBytes} bytes, policy-tier {m.policyTier}"
   out := out.push (certStatusLine vc.enforcedLevel (trapAllowed := vc.trapAllowed))
-  out := out.push (requiresLine art.backend.program)
+  out := out.push s!"requires: {req.render}"
   if o.stats then
     out := out.push s!"layout: stack {v.layout.stack} bytes, region {v.layout.region} bytes, roots {v.rootNames}"
-    out := out.push s!"time: read {tRead} ms, verify {tVerify} ms, tier replay {tTier} ms"
+    out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
   pure { stdout := out }
 
 /-! ## Modular pipeline & subcommand extension hooks -/

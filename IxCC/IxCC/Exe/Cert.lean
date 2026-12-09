@@ -372,7 +372,33 @@ def resolveBigNatLib (trust : BigNatTrust) (cert : BigNatReplay.BigNatReplayCert
           "embedded BigNat library digest disagrees with expected digest")
       | none => .ok extLib
 
-/-- Summary of a successfully verified certified executable. -/
+/-- The weakest x86-64 tier a typed program runs on. `beyondV3` is a program with a row
+neither tier admits (AES-NI or PCLMULQDQ: `Op.isaTier` assigns no row to AVX2). -/
+inductive RequiredIsa where
+  | base
+  | v3
+  | beyondV3
+  deriving DecidableEq, Repr, Inhabited
+
+def requiredIsaOf (p : X86.Program) : RequiredIsa :=
+  if Xv.Select.IsaTarget.base.programAllows p then .base
+  else if Xv.Select.IsaTarget.v3.programAllows p then .v3
+  else .beyondV3
+
+def RequiredIsa.render : RequiredIsa → String
+  | .base => "x86-64 base"
+  | .v3 => "x86-64-v3"
+  | .beyondV3 => "beyond x86-64-v3 (AES-NI or PCLMULQDQ rows)"
+
+/-- Whether a processor of tier `t` runs a program requiring `r`. -/
+def RequiredIsa.within : RequiredIsa → Xv.Select.IsaTarget → Bool
+  | .base, _ => true
+  | .v3, t => t == .v3
+  | .beyondV3, _ => false
+
+/-- Summary of a successfully verified certified executable. `requiredIsa` is read off the
+program the verifier's own replay produced (`requiredIsaOf`), so it is the tier of the shipped
+code, not a trailer field. -/
 structure VerifiedExe where
   claim : CompileClaim
   exeKind : ExeKind
@@ -381,6 +407,7 @@ structure VerifiedExe where
   coreSize : Nat
   payloadSize : Nat
   objectSize : Nat
+  requiredIsa : RequiredIsa
   certMode : UInt8 := modeRecheck
   certLevel : CertLevel := .replayOnly
   coreHash? : Option Ixon.Address := none
@@ -1192,6 +1219,7 @@ def verifyExeBytesTyped (exeBytes : ByteArray)
       coreSize := expectedCore.size
       payloadSize := payloadBytes.size
       objectSize := a.object.size
+      requiredIsa := requiredIsaOf a.backend.program
       certMode := modeRecheck
       certLevel := payload.certLevel
       isBigNat := isBn
@@ -1255,6 +1283,7 @@ def verifyExeBytesTyped (exeBytes : ByteArray)
       coreSize := expectedCore.size
       payloadSize := payloadBytes.size
       objectSize := a.object.size
+      requiredIsa := requiredIsaOf a.backend.program
       certMode := modeSuccinct
       certLevel := payload.certLevel
       coreHash? := some m02.coreHash
@@ -1520,6 +1549,7 @@ def verifyExeBytesStdin (exeBytes : ByteArray)
       coreSize := expectedCore.size
       payloadSize := payloadBytes.size
       objectSize := a.object.size
+      requiredIsa := requiredIsaOf a.backend.program
       certMode := modeRecheck
       certLevel := payload.certLevel
     }
@@ -1576,6 +1606,7 @@ def verifyExeBytesStdin (exeBytes : ByteArray)
       coreSize := expectedCore.size
       payloadSize := payloadBytes.size
       objectSize := a.object.size
+      requiredIsa := requiredIsaOf a.backend.program
       certMode := modeSuccinct
       certLevel := payload.certLevel
       coreHash? := some m02.coreHash

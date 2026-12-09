@@ -1151,6 +1151,15 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Check.run_shaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Check.run_shaped
 
+/-- info: 'IxCC.Check.run_replayOnly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Check.run_replayOnly
+
+/-- info: 'IxCC.Check.run_enforced' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Check.run_enforced
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_enforced' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_enforced
+
 /-! ## `IxCCCorrect.CliCompile` -/
 
 /-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1164,6 +1173,9 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.Embedded.shipped_of_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Embedded.shipped_of_grounded
+
+/-- info: 'IxCC.Correct.shipped_of_verifyExeBytesCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.shipped_of_verifyExeBytesCertified
 
 /-- info: 'IxCC.Correct.compileCore_embedded_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.compileCore_embedded_grounded

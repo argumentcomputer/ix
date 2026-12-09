@@ -255,6 +255,74 @@ theorem _root_.IxCC.Check.run_shaped {trap : Bool} {kind : ExeKind} {isa : Xv.Se
        cases h
        exact ⟨vs, rfl, rfl, by simp, by simp [hv], by simp [hv]⟩)
 
+/-- `Check.run`'s acceptance at the replay-only level is `verifyExeBytesAny`'s, with the
+recorded trap-allowing flag. -/
+theorem _root_.IxCC.Check.run_replayOnly {trap : Bool} {kind : ExeKind}
+    {isa : Xv.Select.IsaTarget} {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
+    (h : Check.run ⟨.replayOnly, trap, kind, isa⟩ exeBytes extEnv? extEq? limits bigNatTrust =
+      .ok vc) :
+    vc.trapAllowed = trap ∧
+      verifyExeBytesAny exeBytes extEnv? extEq? limits bigNatTrust = .ok vc.verified := by
+  unfold Check.run at h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  simp only at h
+  obtain ⟨v, hv, h⟩ := except_bind_ok h
+  cases h
+  exact ⟨rfl, hv⟩
+
+/-- `Check.run` reports the level and trap-allowing route it checked at. -/
+theorem _root_.IxCC.Check.run_enforced {p : Check.Params} {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
+    (h : Check.run p exeBytes extEnv? extEq? limits bigNatTrust = .ok vc) :
+    vc.enforcedLevel = p.level ∧ vc.trapAllowed = p.trapAllowed := by
+  obtain ⟨level, trap, kind, isa⟩ := p
+  cases level with
+  | replayOnly =>
+    obtain ⟨ht, -⟩ := Check.run_replayOnly h
+    refine ⟨?_, ht⟩
+    unfold Check.run at h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    simp only at h
+    obtain ⟨v, -, h⟩ := except_bind_ok h
+    cases h
+    rfl
+  | shaped =>
+    obtain ⟨_, -, ht, -⟩ := Check.run_shaped h
+    refine ⟨?_, ht⟩
+    unfold Check.run at h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    cases kind <;> cases trap <;> simp at h <;>
+      first
+      | (cases h; done)
+      | (obtain ⟨_, -, h⟩ := except_bind_ok h
+         cases h
+         rfl)
+  | grounded =>
+    obtain ⟨_, -, ht, -⟩ := Check.run_grounded h
+    refine ⟨?_, ht⟩
+    unfold Check.run at h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    cases kind <;> cases trap <;> simp at h <;>
+      first
+      | (cases h; done)
+      | (obtain ⟨_, -, h⟩ := except_bind_ok h
+         cases h
+         rfl)
+
 /-- What `verifyExeBytesCertified` accepts is `Check.run`'s acceptance at the parameters the
 trailer records, which are at least `minLevel` and not trap-allowing under `noTrap`. -/
 theorem verifyExeBytesCertified_run {minLevel : CertLevel} {exeBytes : ByteArray}
@@ -283,5 +351,21 @@ theorem verifyExeBytesCertified_run {minLevel : CertLevel} {exeBytes : ByteArray
         · have hnt : (noTrap && p.trapAllowed) = false := by
             cases noTrap <;> cases htr : p.trapAllowed <;> simp_all
           simpa [hl, hnt] using h
+
+/-- `verifyExeBytesCertified` reports the level and route the trailer records, never below
+`minLevel`. -/
+theorem verifyExeBytesCertified_enforced {minLevel : CertLevel} {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {bigNatTrust : BigNatTrust} {noTrap : Bool} {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits bigNatTrust noTrap =
+      .ok vc) :
+    trailerCertLevel exeBytes = .ok vc.enforcedLevel ∧
+      trailerTrapAllowed exeBytes = .ok vc.trapAllowed ∧
+      minLevel.rank ≤ vc.enforcedLevel.rank ∧ (noTrap = true → vc.trapAllowed = false) := by
+  obtain ⟨p, hp, hmin, hnt, hrun⟩ := verifyExeBytesCertified_run h
+  obtain ⟨hl, ht, -⟩ := trailerParams_spec hp
+  obtain ⟨he, htr⟩ := Check.run_enforced hrun
+  rw [he, htr]
+  exact ⟨hl, ht, hmin, hnt⟩
 
 end IxCC.Exe.Cert

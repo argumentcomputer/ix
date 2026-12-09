@@ -311,6 +311,7 @@ def verifyExeBytesShapedWith
         coreSize := expectedCore.size
         payloadSize := payloadBytes.size
         objectSize := a.object.size
+        requiredIsa := requiredIsaOf a.backend.program
         certMode := modeRecheck
         certLevel := payload.certLevel
         isBigNat := isBn
@@ -378,6 +379,7 @@ def verifyExeBytesShapedWith
         coreSize := expectedCore.size
         payloadSize := payloadBytes.size
         objectSize := a.object.size
+        requiredIsa := requiredIsaOf a.backend.program
         certMode := modeSuccinct
         certLevel := payload.certLevel
         coreHash? := some m02.coreHash
@@ -473,6 +475,7 @@ def verifyExeBytesGroundedWith
         coreSize := expectedCore.size
         payloadSize := payloadBytes.size
         objectSize := a.object.size
+        requiredIsa := requiredIsaOf a.backend.program
         certMode := modeRecheck
         certLevel := payload.certLevel
         isBigNat := isBn
@@ -542,6 +545,7 @@ def verifyExeBytesGroundedWith
         coreSize := expectedCore.size
         payloadSize := payloadBytes.size
         objectSize := a.object.size
+        requiredIsa := requiredIsaOf a.backend.program
         certMode := modeSuccinct
         certLevel := payload.certLevel
         coreHash? := some m02.coreHash
@@ -717,6 +721,7 @@ def verifyExeBytesShapedBytes (exeBytes : ByteArray)
         coreSize := expectedCore.size
         payloadSize := payloadBytes.size
         objectSize := a.object.size
+        requiredIsa := requiredIsaOf a.backend.program
         certMode := modeRecheck
         certLevel := payload.certLevel
       }
@@ -777,6 +782,7 @@ def verifyExeBytesShapedBytes (exeBytes : ByteArray)
         coreSize := expectedCore.size
         payloadSize := payloadBytes.size
         objectSize := a.object.size
+        requiredIsa := requiredIsaOf a.backend.program
         certMode := modeSuccinct
         certLevel := payload.certLevel
         coreHash? := some m02.coreHash
@@ -836,6 +842,7 @@ def verifyExeBytesGroundedBytes (exeBytes : ByteArray)
         coreSize := expectedCore.size
         payloadSize := payloadBytes.size
         objectSize := a.object.size
+        requiredIsa := requiredIsaOf a.backend.program
         certMode := modeRecheck
         certLevel := payload.certLevel
       }
@@ -898,6 +905,7 @@ def verifyExeBytesGroundedBytes (exeBytes : ByteArray)
         coreSize := expectedCore.size
         payloadSize := payloadBytes.size
         objectSize := a.object.size
+        requiredIsa := requiredIsaOf a.backend.program
         certMode := modeSuccinct
         certLevel := payload.certLevel
         coreHash? := some m02.coreHash

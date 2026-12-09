@@ -1,9 +1,11 @@
 import IxCC.Exe.Cert
 
-/-! # The x86-64 tier an executable requires (`Exe.Cert.requiredIsa`)
+/-! # The x86-64 tier an executable requires (`Exe.Cert.requiredIsaOf`)
 
-The tier is read off the program a verifier replays, not off the trailer: the trailer
-records no target, and a replayed program is the shipped one byte for byte. Every route
+The tier (`VerifiedExe.requiredIsa`, defined with `VerifiedExe` in `Exe/Cert.lean`) is read
+off the program the verifier's own replay produced, not off the trailer, and a replayed
+program is the shipped one byte for byte. This module proves what an accepted tier means
+(`requiredIsaOf_within`). Every route
 replays to a `Recheck.Artifact` whose `backend.program` is the typed x86 program the object
 encodes, so the check covers the routes that never select for a target (plain RC, the
 standard-input routes, BigNat with its limb library) as well as those that do.
@@ -24,30 +26,6 @@ namespace IxCC.Exe.Cert
 open IxCC.Recheck
 open IxCC.X86.Exe.Cert
 open IxCC.Xv.Select (IsaTarget)
-
-/-- The weakest x86-64 tier a typed program runs on. `beyondV3` is a program with a row
-neither tier admits (AES-NI or PCLMULQDQ: `Op.isaTier` assigns no row to AVX2). -/
-inductive RequiredIsa where
-  | base
-  | v3
-  | beyondV3
-  deriving DecidableEq, Repr, Inhabited
-
-def requiredIsaOf (p : X86.Program) : RequiredIsa :=
-  if IsaTarget.base.programAllows p then .base
-  else if IsaTarget.v3.programAllows p then .v3
-  else .beyondV3
-
-def RequiredIsa.render : RequiredIsa → String
-  | .base => "x86-64 base"
-  | .v3 => "x86-64-v3"
-  | .beyondV3 => "beyond x86-64-v3 (AES-NI or PCLMULQDQ rows)"
-
-/-- Whether a processor of tier `t` runs a program requiring `r`. -/
-def RequiredIsa.within : RequiredIsa → IsaTarget → Bool
-  | .base, _ => true
-  | .v3, t => t == .v3
-  | .beyondV3, _ => false
 
 private theorem allowsOp_of_base {t : IsaTarget} {o : X86.Op}
     (h : IsaTarget.base.allowsOp o = true) : t.allowsOp o = true := by
@@ -88,41 +66,5 @@ theorem requiredIsaOf_within {p : X86.Program} {t : IsaTarget}
         exact absurd h (by decide)
       · exact hv
     · simp only [hb, hv, Bool.false_eq_true, ↓reduceIte, RequiredIsa.within] at h
-
-/-- The artifact an executable's embedded certificate replays to, by the verifier's own
-replay (`verifyCertSinglePassBytes` for a standard-input executable, `verifyExeBytesTyped`
-otherwise). -/
-def replayedArtifact (exeBytes : ByteArray)
-    (extEnv? : Option ByteArray := none)
-    (extEq? : Option ByteArray := none)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (bigNatTrust : BigNatTrust := {}) : Except Err Recheck.Artifact := do
-  if isBytesExePayload exeBytes then
-    let (_, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
-      Exe.err "exe.cert.trailer" e.render
-    let mode ← (payloadModeOf payloadBytes).mapError fun e =>
-      Exe.err "exe.cert.payload" e.render
-    let inner ← if mode == modeSuccinct then
-        (decodeMode02Payload payloadBytes).map (·.bundleBytes) |>.mapError fun e =>
-          Exe.err "exe.cert.payload" e.render
-      else pure payloadBytes
-    let payload ← (Payload.decode inner).mapError fun e =>
-      Exe.err "exe.cert.payload" e.render
-    let claim ← optionToExcept
-      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert")
-      (CompileClaim.ofClaimBytes payload.claimBytes)
-    let envBytes ← resolveEnvBytes payload extEnv?
-    let eqRaw ← resolveEqBytes payload extEq?
-    let certText ← optionToExcept
-      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
-      (String.fromUTF8? payload.certBytes)
-    let equations ← parseEquationsJson eqRaw
-    let selCfg : Recheck.Config := { names := payload.rootNames }
-    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
-    let inp ← Recheck.ingress envBytes equations roots limits
-    verifyCertSinglePassBytes (Recheck.Config.forInput selCfg inp) inp claim certText limits
-  else
-    let (_, rep) ← verifyExeBytesTyped exeBytes extEnv? extEq? limits bigNatTrust
-    pure rep.toRecheckArtifact
 
 end IxCC.Exe.Cert

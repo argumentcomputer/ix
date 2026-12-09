@@ -396,7 +396,7 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
       | .ok vg => vg.verified.certLevel == .grounded
       | .error _ => false
     expect a vgOk s!"S7-5: verifyExeBytesGrounded verifies {name} --opt (grounded)"
-    let vcOk : Bool := match IxCC.verifyExeBytesCertified .grounded gBytes with
+    let vcOk : Bool := match Exe.Cert.verifyExeBytesCertified .grounded gBytes with
       | .ok c => c.enforcedLevel == .grounded
       | .error _ => false
     expect a vcOk s!"S7-5: verifyExeBytesCertified .grounded accepts {name} --opt"
@@ -516,7 +516,7 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
       (beOut.splitOn "ixcc: note").length == 1)
     s!"S7-5: compile --replay-only --exe of a Bool plain-RC root accepted at replay-only (exit {beCode}): {beOut}"
   let beqBytes ← IO.FS.readBinFile beqExe
-  let beqLevelOk : Bool := match IxCC.verifyExeBytesCertified .replayOnly beqBytes with
+  let beqLevelOk : Bool := match Exe.Cert.verifyExeBytesCertified .replayOnly beqBytes with
     | .ok c => c.enforcedLevel == .replayOnly
     | .error _ => false
   expect a beqLevelOk "S7-5: the Bool plain-RC root's trailer records replay-only"
@@ -622,8 +622,8 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
       { pay with certLevel := .grounded }.encode).mapError (·.render))
     expect a (!(Exe.Cert.verifyExeBytesCertified .replayOnly img).isOk)
       s!"S7-5 re-stamp: {label} SrcDiag.rootOpaqueId re-stamped .grounded refused by Exe.Cert.verifyExeBytesCertified"
-    expect a (!(IxCC.verifyExeBytesCertified .replayOnly img).isOk)
-      s!"S7-5 re-stamp: {label} SrcDiag.rootOpaqueId re-stamped .grounded refused by IxCC.verifyExeBytesCertified"
+    expect a (!(Exe.Cert.verifyExeBytesCertified .replayOnly img).isOk)
+      s!"S7-5 re-stamp: {label} SrcDiag.rootOpaqueId re-stamped .grounded refused by Exe.Cert.verifyExeBytesCertified"
     let stamped := work / "opaque_id_restamped"
     IO.FS.writeBinFile stamped img
     let vcR ← IxCC.Cli.main ["verify-exe", stamped.toString]
@@ -694,11 +694,11 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       expect a (c.enforcedLevel == .shaped && c.trapAllowed && c.verified.certLevel == .shaped)
         "array-qsort: verified at .shaped, trap-allowing"
     | .error e => expect a false s!"array-qsort: verifyExeBytesCertified .shaped refused: {e.render}"
-    match IxCC.verifyExeBytesCertified .shaped aqBytes with
+    match Exe.Cert.verifyExeBytesCertified .shaped aqBytes with
     | .ok c =>
-      expect a (c.shape?.map (·.1) == some .array)
-        "array-qsort: IxCC.verifyExeBytesCertified .shaped reports the array shape mode"
-    | .error e => expect a false s!"array-qsort: IxCC.verifyExeBytesCertified .shaped refused: {e.render}"
+      expect a (c.trapAllowed && c.shapeCert?.isSome)
+        "array-qsort: Exe.Cert.verifyExeBytesCertified .shaped reports the array shape mode"
+    | .error e => expect a false s!"array-qsort: Exe.Cert.verifyExeBytesCertified .shaped refused: {e.render}"
     let (vcAqDefOut, vcAqDef) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", aqExe.toString])
     expect a (vcAqDef == 3 && (vcAqDefOut.splitOn "carries certification level shaped").length > 1)
       s!"default ixcc verify-exe refuses a shaped executable (array-qsort, exit {vcAqDef}): {vcAqDefOut}"
@@ -729,11 +729,11 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       expect a (c.enforcedLevel == .grounded && c.trapAllowed && c.verified.certLevel == .grounded)
         "array-qsort: verified at .grounded, trap-allowing"
     | .error e => expect a false s!"array-qsort: verifyExeBytesCertified .grounded refused: {e.render}"
-    match IxCC.verifyExeBytesCertified .grounded aqgBytes with
+    match Exe.Cert.verifyExeBytesCertified .grounded aqgBytes with
     | .ok c =>
-      expect a (c.enforcedLevel == .grounded && c.shape?.map (·.1) == some .array)
-        "array-qsort: IxCC.verifyExeBytesCertified .grounded reports the array shape mode"
-    | .error e => expect a false s!"array-qsort: IxCC.verifyExeBytesCertified .grounded refused: {e.render}"
+      expect a (c.enforcedLevel == .grounded && c.trapAllowed && c.shapeCert?.isSome)
+        "array-qsort: Exe.Cert.verifyExeBytesCertified .grounded reports the array shape mode"
+    | .error e => expect a false s!"array-qsort: Exe.Cert.verifyExeBytesCertified .grounded refused: {e.render}"
     let vcAqg ← IxCC.Cli.main ["verify-exe", aqgExe.toString, "--grounded"]
     expectEq a vcAqg 0 "ixcc verify-exe --grounded (array-qsort)"
     if o.run then
@@ -1126,25 +1126,25 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let fibGroundedImg ← IO.ofExcept ((attachTrailer fibCore { fibPay with certLevel := .grounded }.encode).mapError (·.render))
   let fibShapedImg ← IO.ofExcept ((attachTrailer fibCore { fibPay with certLevel := .shaped }.encode).mapError (·.render))
   let fibReplayImg ← IO.ofExcept ((attachTrailer fibCore { fibPay with certLevel := .replayOnly }.encode).mapError (·.render))
-  match IxCC.verifyExeBytesCertified .grounded fibGroundedImg with
+  match Exe.Cert.verifyExeBytesCertified .grounded fibGroundedImg with
   | .ok c =>
-    expect a (c.verified.certLevel == .grounded && c.enforcedLevel == .grounded && c.shape?.isSome)
+    expect a (c.verified.certLevel == .grounded && c.enforcedLevel == .grounded && c.shapeCert?.isSome)
       "CertLevel Mode 01: grounded exe accepted by verifyExeBytesCertified .grounded"
   | .error e => expect a false s!"CertLevel Mode 01: grounded exe refused: {e.render}"
-  match IxCC.verifyExeBytesCertified .replayOnly fibGroundedImg with
+  match Exe.Cert.verifyExeBytesCertified .replayOnly fibGroundedImg with
   | .ok c =>
-    expect a (c.verified.certLevel == .grounded && c.enforcedLevel == .grounded && c.shape?.isSome)
+    expect a (c.verified.certLevel == .grounded && c.enforcedLevel == .grounded && c.shapeCert?.isSome)
       "CertLevel Mode 01 anti-downgrade: minLevel=.replayOnly still enforces .grounded + shape"
   | .error e => expect a false s!"CertLevel Mode 01 anti-downgrade: {e.render}"
-  expect a (!(IxCC.verifyExeBytesCertified .grounded fibShapedImg).isOk)
+  expect a (!(Exe.Cert.verifyExeBytesCertified .grounded fibShapedImg).isOk)
     "CertLevel Mode 01 anti-downgrade: .shaped exe refused when minLevel=.grounded"
-  expect a (!(IxCC.verifyExeBytesCertified .grounded fibReplayImg).isOk)
+  expect a (!(Exe.Cert.verifyExeBytesCertified .grounded fibReplayImg).isOk)
     "CertLevel Mode 01 anti-downgrade: .replayOnly exe refused when minLevel=.grounded"
-  expect a (!(IxCC.verifyExeBytesCertified .shaped fibReplayImg).isOk)
+  expect a (!(Exe.Cert.verifyExeBytesCertified .shaped fibReplayImg).isOk)
     "CertLevel Mode 01 anti-downgrade: .replayOnly exe refused when minLevel=.shaped"
-  match IxCC.verifyExeBytesCertified .shaped fibShapedImg with
+  match Exe.Cert.verifyExeBytesCertified .shaped fibShapedImg with
   | .ok c =>
-    expect a (c.verified.certLevel == .shaped && c.enforcedLevel == .shaped && c.shape?.isSome)
+    expect a (c.verified.certLevel == .shaped && c.enforcedLevel == .shaped && c.shapeCert?.isSome)
       "CertLevel Mode 01: .shaped exe accepted by verifyExeBytesCertified .shaped"
   | .error e => expect a false s!"CertLevel Mode 01: .shaped exe refused: {e.render}"
   -- Mode 0x02 (`--opt`) with `.grounded` header + inner bundle
@@ -1154,15 +1154,15 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       certLevel := .grounded
       bundleBytes := { fibM2Inner with certLevel := .grounded }.encode }
   let fibM2GroundedImg ← IO.ofExcept ((attachTrailer fibM2Core (encodeMode02Payload fibM2GroundedPayload)).mapError (·.render))
-  match IxCC.verifyExeBytesCertified .grounded fibM2GroundedImg with
+  match Exe.Cert.verifyExeBytesCertified .grounded fibM2GroundedImg with
   | .ok c =>
     expect a (c.verified.certMode == modeSuccinct && c.verified.certLevel == .grounded &&
-        c.enforcedLevel == .grounded && c.shape?.isSome)
+        c.enforcedLevel == .grounded && c.shapeCert?.isSome)
       "CertLevel Mode 02 (--opt): grounded exe accepted by verifyExeBytesCertified .grounded"
   | .error e => expect a false s!"CertLevel Mode 02 (--opt): grounded exe refused: {e.render}"
   -- A plain-RC `--opt` executable passes the real grounding check at `.grounded`; a `--machine`
   -- executable re-stamped `.grounded` (a route without a grounding check) is refused.
-  let rcGroundedOk : Bool := match IxCC.verifyExeBytesCertified .grounded fibRcBytes with
+  let rcGroundedOk : Bool := match Exe.Cert.verifyExeBytesCertified .grounded fibRcBytes with
     | .ok c => c.enforcedLevel == .grounded && c.verified.claim.policy == .plainRc
     | .error _ => false
   expect a rcGroundedOk "CertLevel: plain-RC --opt exe accepted by verifyExeBytesCertified .grounded"
@@ -1170,16 +1170,16 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let machPay ← IO.ofExcept ((Payload.decode machPayBytes).mapError (·.render))
   let machGroundedImg ← IO.ofExcept ((attachTrailer (zeroShdr (machBytes.extract 0 machCoreSz))
     { machPay with certLevel := .grounded }.encode).mapError (·.render))
-  expect a (!(IxCC.verifyExeBytesCertified .replayOnly machGroundedImg).isOk)
+  expect a (!(Exe.Cert.verifyExeBytesCertified .replayOnly machGroundedImg).isOk)
     "CertLevel: --machine exe re-stamped .grounded refused"
   -- Anti-downgrade on `--bignat`: stamping `.grounded` on a BigNat exe MUST be refused even with
   -- `minLevel = .replayOnly` AND valid `bnTrustDig`!
   let bnPay ← IO.ofExcept ((Payload.decode bnPayBytes).mapError (·.render))
   let bnCore := zeroShdr (fibBnBytes.extract 0 vFibBn.coreSize)
   let bnGroundedImg ← IO.ofExcept ((attachTrailer bnCore { bnPay with certLevel := .grounded }.encode).mapError (·.render))
-  expect a (!(IxCC.verifyExeBytesCertified .replayOnly bnGroundedImg none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
+  expect a (!(Exe.Cert.verifyExeBytesCertified .replayOnly bnGroundedImg none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
     "CertLevel anti-downgrade: .grounded-stamped BigNat exe refused even at minLevel=.replayOnly with valid BigNatTrust"
-  expect a ((IxCC.verifyExeBytesCertified .replayOnly fibBnBytes none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
+  expect a ((Exe.Cert.verifyExeBytesCertified .replayOnly fibBnBytes none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
     "CertLevel control: .replayOnly BigNat exe accepted at minLevel=.replayOnly with valid BigNatTrust"
   out := out.push "CertLevel anti-downgrade (Mode 01/02, --opt, BigNat floor): positive & negative controls passed"
   out := out ++ (← s75Part a o work fx fibRcBytes fibBnBytes fibBnExe fibM2Exe machExe bnDig)

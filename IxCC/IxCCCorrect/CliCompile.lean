@@ -1,6 +1,7 @@
 import IxCCCorrect.VerifySoundShipped
 import IxCC.Cli
 import IxCC.Exe.CertGrounded
+import IxCCCorrect.ShapedT
 
 /-! # What `ixcc compile` writes
 
@@ -84,6 +85,68 @@ theorem Embedded.shipped_of_grounded.{u} {limits : Ix.Kernel.Admission.Limits}
   · obtain ⟨envBytes, addrs, hconv, hc⟩ :=
       correctGroundedShipped_of_verifyExeBytesGroundedBytes.{u} h hrole'
     exact ⟨vg, envBytes, hvg, .inr ⟨addrs, hconv, hc⟩⟩
+
+/-- **What `verify-exe` establishes on a plain executable, by the level its trailer records.**
+Whenever `Exe.Cert.verifyExeBytesCertified` (`Check.run` at the recorded parameters) accepts a
+plain file: at the shaped level the file never goes wrong (`CorrectTodayShippedNoWrongAt`) on
+the trap-free route and is never stuck (`CorrectTodayShippedNoStuckAt`) on the trap-allowing
+one; at the grounded level, whenever the verified claim names a role table, `LayoutIs`, `Tier1`
+and `Tier2` hold on the file over `shippedClaim`. Every case rests on the shape certificate the
+trailer ships, checked, never on one the verifier produced. -/
+theorem shipped_of_verifyExeBytesCertified.{u} {minLevel : X86.Exe.Cert.CertLevel}
+    {exe : ByteArray} {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {trust : IxCC.Exe.Cert.BigNatTrust} {noTrap : Bool} {vc : IxCC.Exe.Cert.VerifiedExeCertified}
+    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits trust noTrap =
+      .ok vc)
+    (hkind : vc.verified.exeKind = .plain) :
+    (vc.enforcedLevel = .shaped → vc.trapAllowed = false →
+      CorrectTodayShippedNoWrongAt limits vc.verified.claim exe) ∧
+    (vc.enforcedLevel = .shaped → vc.trapAllowed = true →
+      CorrectTodayShippedNoStuckAt limits vc.verified.claim exe) ∧
+    (vc.enforcedLevel = .grounded → ∀ roleTable, vc.verified.claim.roleTable = some roleTable →
+      ∃ (vg : IxCC.Exe.Cert.VerifiedExeGrounded) (envBytes : ByteArray),
+        vg.verified = vc.verified ∧
+        LayoutIs (shippedClaim vg.verified vg.abi roleTable limits) exe ∧
+        Tier1.{u} (shippedClaim vg.verified vg.abi roleTable limits) envBytes exe ∧
+        Tier2 (shippedClaim vg.verified vg.abi roleTable limits) exe) := by
+  obtain ⟨p, hp, -, -, hrun⟩ := IxCC.Exe.Cert.verifyExeBytesCertified_run h
+  obtain ⟨hl, ht, hb⟩ := IxCC.Exe.Cert.trailerParams_spec hp
+  obtain ⟨he, htr⟩ := IxCC.Check.run_enforced hrun
+  obtain ⟨level, trap, kind, isa⟩ := p
+  simp only at he htr hl ht hb
+  refine ⟨fun hs hf => ?_, fun hs htt => ?_, fun hg roleTable hrole => ?_⟩
+  · rw [hs] at he
+    subst he
+    rw [← htr, hf] at ht
+    exact shipped_of_verifyExeBytesCertified_shaped_trapFree h hl ht hkind
+  · rw [hs] at he
+    subst he
+    rw [← htr, htt] at ht
+    obtain ⟨-, -, -, hk, -⟩ := IxCC.Check.run_shaped hrun
+    have hb' : IxCC.Exe.Cert.isBytesExePayload exe = false := by
+      rw [hb]; cases kind <;> simp_all [IxCC.Exe.Cert.exeKind_beq_eq_decide]
+    exact shipped_of_verifyExeBytesCertified_shaped_trap h hl ht hb' hkind
+  · rw [hg] at he
+    subst he
+    obtain ⟨vg, hvg, -, hB, hT, hS⟩ := IxCC.Check.run_grounded hrun
+    have hrole' : vg.verified.claim.roleTable = some roleTable := hvg ▸ hrole
+    have hkind' : vg.verified.exeKind = .plain := hvg ▸ hkind
+    cases hk : kind
+    · cases trap
+      · obtain ⟨envBytes, hc⟩ := correctGroundedShipped_of_verifyExeBytesGrounded.{u} (hS rfl) hrole'
+        exact ⟨vg, envBytes, hvg, hc⟩
+      · obtain ⟨envBytes, hc⟩ :=
+          correctGroundedShippedA_of_verifyExeBytesGroundedT.{u} (hT (by simp [hk]) rfl) hrole'
+        exact ⟨vg, envBytes, hvg, hc⟩
+    · cases trap
+      · obtain ⟨envBytes, hc⟩ := correctGroundedShipped_of_verifyExeBytesGrounded.{u} (hS rfl) hrole'
+        exact ⟨vg, envBytes, hvg, hc⟩
+      · obtain ⟨envBytes, hc⟩ :=
+          correctGroundedShippedA_of_verifyExeBytesGroundedT.{u} (hT (by simp [hk]) rfl) hrole'
+        exact ⟨vg, envBytes, hvg, hc⟩
+    · have := (IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound (hB hk)).2.1
+      rw [hkind'] at this
+      cases this
 
 /-- **`ixcc compile --exe` at the grounded level.** The executable in a `Cli.Compiled` (what
 `Cli.compileCore` returns, and `Cli.compilePlan` writes to the `--exe` path byte for byte) is,
