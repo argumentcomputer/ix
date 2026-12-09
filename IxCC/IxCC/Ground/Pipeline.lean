@@ -1223,4 +1223,135 @@ def groundShapeCheckStdinA (k : Src.KernelFront.Kernel) (src : Program)
         else
           groundCheckStdinA k src checked ann view ids target
 
+/-! ### Array programs at `Nat` arguments (`groundShapeCheckA`)
+
+The grounding of a root of `Nat` parameters whose program uses `Array` entries: `groundOkB`'s
+parts with the word family's check replaced by the Route M + F6a array check (`groundCheckArrL`,
+`headRegimeSBL`, `arrOkCtorPB`, as on the standard-input route), the closure and instance witnesses
+extended by the constructors F6a materializes, and the trap-allowing shape check (`certOkT`). -/
+
+/-- **The array grounding decision** at root `root` of `Nat` parameters. -/
+def groundOkBAL (src : Program) (ann : Src.Relevance.Ann) (I : Lam.Erase.Input) (view : View)
+    (key : Ixon.Address → Option KKey) (target addr : Ixon.Address) (root : CId) (res : FoTy)
+    (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
+    (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) : Bool :=
+  rootCheck src env' κ Sl ann root (List.replicate (arityOf src root) FoTy.nat) res &&
+  groundCheckArrL src env' κ lpsOf ann Sl aux &&
+  noCanonAB src env' κ Sl &&
+  litDefsB env' &&
+  instCheckB src env' κ lpsOf [root] Inst &&
+  headRegimeSBL src env' κ lpsOf ann Sl &&
+  arrOkCtorPB src ann Inst &&
+  decide (addr = target) &&
+  decide (key target = some (κ root)) &&
+  resultOkB src I view key κ res
+
+theorem groundOkBAL_sound {src : Program} {ann : Src.Relevance.Ann} {I : Lam.Erase.Input}
+    {view : View} {key : Ixon.Address → Option KKey} {target addr : Ixon.Address} {root : CId}
+    {res : FoTy} {κ : CId → KKey} {lpsOf : CId → List Nat} {Sl : List CId} {env' : KEnv}
+    {Inst : List (CId × Levels)} {aux : ArrayAuxKeys}
+    (h : groundOkBAL src ann I view key target addr root res κ lpsOf Sl env' Inst aux = true) :
+    rootCheck src env' κ Sl ann root (List.replicate (arityOf src root) FoTy.nat) res = true ∧
+    groundCheckArrL src env' κ lpsOf ann Sl aux = true ∧ noCanonAB src env' κ Sl = true ∧
+    litDefsB env' = true ∧ instCheckB src env' κ lpsOf [root] Inst = true ∧
+    headRegimeSBL src env' κ lpsOf ann Sl = true ∧ arrOkCtorPB src ann Inst = true ∧
+    addr = target ∧ key target = some (κ root) ∧ resultOkB src I view key κ res = true := by
+  simp only [groundOkBAL, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩ := h
+  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
+
+/-- **The first refusal of `groundOkBAL`, by name** (diagnostic). -/
+def groundRefusalAL (src : Program) (ann : Src.Relevance.Ann) (I : Lam.Erase.Input) (view : View)
+    (key : Ixon.Address → Option KKey) (target addr : Ixon.Address) (root : CId) (res : FoTy)
+    (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
+    (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) (walked : Bool) : String :=
+  let args := List.replicate (arityOf src root) FoTy.nat
+  let falseOf := fun (ps : List (String × Bool)) => ps.filterMap fun x => if x.2 then none else some x.1
+  let parts : List (String × (Unit → Bool) × (Unit → String)) :=
+    [("root", fun _ => rootCheck src env' κ Sl ann root args res,
+        fun _ => ",".intercalate (falseOf (rootParts src env' κ Sl ann root args res))),
+     ("checkArrL", fun _ => groundCheckArrL src env' κ lpsOf ann Sl aux,
+        fun _ =>
+          let bad := falseOf (checkPartsArrL src env' κ lpsOf ann Sl aux)
+          ",".intercalate (if bad.isEmpty then ["punitSort"] else bad)),
+     ("noCanon", fun _ => noCanonAB src env' κ Sl, fun _ => ""),
+     ("litDefs", fun _ => litDefsB env', fun _ => ""),
+     ("instCheck", fun _ => instCheckB src env' κ lpsOf [root] Inst,
+        fun _ => if walked then "" else "the instance walk ran out of fuel"),
+     ("headRegimeL", fun _ => headRegimeSBL src env' κ lpsOf ann Sl, fun _ => ""),
+     ("arrOk", fun _ => arrOkCtorPB src ann Inst, fun _ => ""),
+     ("target", fun _ => decide (addr = target) && decide (key target = some (κ root)),
+        fun _ => if addr = target then "the reader's key for the target is not the reading's"
+          else "root 0 is not the claimed address"),
+     ("result", fun _ => resultOkB src I view key κ res, fun _ => "")]
+  match parts.find? fun x => !x.2.1 () with
+  | some (name, _, detail) =>
+    let d := detail ()
+    if d.isEmpty then name else s!"{name}: {d}"
+  | none => "none"
+
+/-- **The array grounding check**: `groundCheck` with `groundOkBAL` on the closure and instance
+witnesses extended by the constructors F6a materializes (`slWithArraysP`, `instWithArraysP`) and
+the array clause's keys found by `arrayAuxOfEnv?` (untrusted; `groundCheckArrL` checks them). -/
+def groundCheckA (k : Src.KernelFront.Kernel) (src : Program) (checked : Src.Relevance.Checked)
+    (ann : Src.Relevance.Ann) (view : View) (target : Ixon.Address) : Except String Abi :=
+  match src.roots.head? with
+  | none => .error "noRoot"
+  | some (addr, root) =>
+    match resTy src root with
+    | none => .error "resultType: the root's declared type does not end in a constant"
+    | some res =>
+      let κ := keyMap k.rd
+      let Sl := slWithArraysP src (closureOf src root)
+      if budgetB src k.acc.env κ Sl then
+        let lpsOf := lpsMap k.acc.env κ
+        let env' := selEnv src k.acc.env κ Sl
+        let walk := instWalk src [root] instFuel
+        let Inst := instWithArraysP src (walk.getD [])
+        let cx := k.acc.ctx
+        let key : Ixon.Address → Option KKey :=
+          fun a => (cx.keyAt (Src.KernelFront.kaddr a)).toOption
+        let I := Lam.Erase.Input.ofProgram src checked
+        let aux := (arrayAuxOfEnv? k.acc.env key).getD arrayAuxDummy
+        if groundOkBAL src ann I view key target addr root res κ lpsOf Sl env' Inst aux then
+          .ok (abiOf src I view root res)
+        else
+          .error (groundRefusalAL src ann I view key target addr root res κ lpsOf Sl env' Inst aux
+            walk.isSome)
+      else
+        .error "budget: the kernel's stored terms of the root's closure exceed 2^24 tree nodes"
+
+/-- **The array grounding check with the trap-allowing shape check**, on a checked source and its
+root view: `groundCheckA`, then `SrcShape.certOkT` and `shapeRootB` at root 0. Shared by the
+immortal / zero-RC (`groundShapeCheckA`) and plain-RC (`groundShapeCheckRcFrontA`) routes. -/
+def groundShapeCheckSrcA (k : Src.KernelFront.Kernel) (src : Program)
+    (checked : Src.Relevance.Checked) (ann : Src.Relevance.Ann) (view : View)
+    (sc : SrcShape.Cert) (target : Ixon.Address) : Except String Abi :=
+  match groundCheckA k src checked ann view target with
+  | .error e => .error e
+  | .ok abi =>
+    match src.roots.head? with
+    | none => .error "noRoot"
+    | some (_, root) =>
+      match resTy src root with
+      | none => .error "resultType"
+      | some res =>
+        if SrcShape.certOkT src sc then
+          if shapeRootB src sc root (arityOf src root) res then .ok abi
+          else .error "shape: the certificate does not list root 0 at its first-order type"
+        else .error "shape: certOkT refused the certificate"
+
+/-- **Array grounding + trap-allowing shape (immortal / zero-RC, with or without `--opt`)** on the
+replayed artifact and the base certificate's relevance annotation. -/
+def groundShapeCheckA (inp : Recheck.Input) (c : Recheck.Cert) (a : Recheck.Artifact)
+    (sc : SrcShape.Cert) (target : Ixon.Address) : Except String Abi :=
+  groundShapeCheckSrcA inp.kernel a.src a.checked c.relevance (a.front.view 0) sc target
+
+/-- **Array grounding + trap-allowing shape (plain-RC, with or without `--opt`)** on a replayed RC
+front and the RC certificate's relevance annotation. -/
+def groundShapeCheckRcFrontA (inp : Recheck.Input) (c : Recheck.RcReplay.Cert)
+    (f : Recheck.RcReplay.Front) (sc : SrcShape.Cert) (target : Ixon.Address) :
+    Except String Abi :=
+  groundShapeCheckSrcA inp.kernel f.src f.checked c.base.relevance (f.view 0) sc target
+
 end IxCC.Correct
