@@ -146,8 +146,10 @@ resultType: …`.
     canonicalization keys.
 
   If the gate accepts, the build is `grounded` with no note, at the default level and under
-  `--grounded`. The status line is the same `certification: grounded (…)` line a `Nat` root
-  gets. For a data root it means the statement below, not the Tier1/Tier2 claim of §1.
+  `--grounded`. The status line is `certification: grounded, data result (… object-level …;
+  not Tier1/Tier2; IxCC.Correct.checkGroundReplayExt_object_sound)`, not the `Nat` root's
+  Tier1/Tier2 line. It names the statement below. A data root has no executable (`exe.result`),
+  so there is no trailer for it and `verify-exe` never reports this level.
 - **Data root, shape check accepts, both grounding checks refuse.** At the default level the
   build falls back to shaped. The decision is grounding's own `resultType` refusal
   (`Cli.groundResultTypeRefusal`, `Cli.groundedFallback`). It prints the note `grounding

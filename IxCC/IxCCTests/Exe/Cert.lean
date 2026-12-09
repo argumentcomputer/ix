@@ -383,13 +383,21 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
     "fixtures/ixon-v4/bench-pairs/const_fold.equations.json", "--root", "entry", "--rc", "on", "--opt"]
   let (prOut, prCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     (["compile"] ++ pairRef ++ ["-o", (work / "const_fold_default.o").toString]))
-  expect a (prCode == 0 && (prOut.splitOn "certification: grounded").length > 1 &&
-      (prOut.splitOn "note").length == 1)
+  expect a (prCode == 0 && (prOut.splitOn "certification: grounded, data result (").length > 1 &&
+      (prOut.splitOn "Tier1/Tier2 grounding verified").length == 1 &&
+      (prOut.splitOn "ixcc: note").length == 1)
     s!"S7-5: default compile of a pair root is grounded by the data-result gate (exit {prCode}): {prOut}"
   let (pgOut, pgCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     (["compile"] ++ pairRef ++ ["--grounded", "-o", (work / "const_fold_grounded.o").toString]))
-  expect a (pgCode == 0 && (pgOut.splitOn "certification: grounded").length > 1)
+  expect a (pgCode == 0 && (pgOut.splitOn "certification: grounded, data result (").length > 1)
     s!"S7-5: compile --grounded of a pair root accepted by the data-result gate (exit {pgCode}): {pgOut}"
+  -- the data-result gate covers object output only: an executable of a pair root is declined
+  let pairExe := work / "const_fold_exe"
+  let (peOut, peCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    (["compile"] ++ pairRef ++ ["--exe", pairExe.toString, "--embed-cert"]))
+  expect a (peCode != 0 && (peOut.splitOn "exe.result").length > 1 &&
+      (peOut.splitOn "data result").length == 1 && !(← pairExe.pathExists))
+    s!"S7-5: compile --exe of a pair root declined with exe.result (exit {peCode}): {peOut}"
   let (psOut, psCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     (["compile"] ++ pairRef ++ ["--shape-only", "-o", (work / "const_fold_shaped.o").toString]))
   expect a (psCode == 0 && (psOut.splitOn "certification: shaped (").length > 1 &&
@@ -399,12 +407,12 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
   let (pnOut, pnCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["compile", "fixtures/ixon-v4/bench-pairs/const_fold.ixe", "--root", "entry", "--no-opt",
      "-o", (work / "const_fold_noopt.o").toString])
-  expect a (pnCode == 0 && (pnOut.splitOn "certification: grounded").length > 1)
+  expect a (pnCode == 0 && (pnOut.splitOn "certification: grounded, data result (").length > 1)
     s!"S7-5: default --no-opt compile of a pair root is grounded (exit {pnCode}): {pnOut}"
   let (pnGOut, pnGCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["compile", "fixtures/ixon-v4/bench-pairs/const_fold.ixe", "--root", "entry", "--no-opt",
      "--grounded", "-o", (work / "const_fold_noopt_grounded.o").toString])
-  expect a (pnGCode == 0 && (pnGOut.splitOn "certification: grounded").length > 1)
+  expect a (pnGCode == 0 && (pnGOut.splitOn "certification: grounded, data result (").length > 1)
     s!"S7-5: --no-opt --grounded compile of a pair root accepted (exit {pnGCode}): {pnGOut}"
   -- An executable renders a Nat or a constructor without fields, so the trailer check uses a
   -- `Bool` root on plain RC, which HOOK (a) types only as a `Nat` root
