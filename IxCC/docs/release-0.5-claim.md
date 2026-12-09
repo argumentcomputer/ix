@@ -231,7 +231,8 @@ secret data.
 
 - **Default builds target the x86-64 base on the routes that select for a target.** These are
   the zero-RC routes (with and without `--opt`) and the plain-RC `--opt` routes. There,
-  selection demotes `mulx` to `mul r/m64` and keeps shifts and rotates portable.
+  selection demotes `mulx` to `mul r/m64` and keeps shifts and rotates portable (SIMD
+  rotates by whole bytes stay `psrld`/`pslld`/`por`; `pshufb` is emitted only for v3).
   `--isa v3` opts into BMI2 (`mulx`, `shlx`/`shrx`/`sarx`, `rorx`) and ADX carry chains.
 - **Other routes may still need x86-64-v3.** Plain RC without `--opt`, the standard-input
   routes (`--stdin`) and `--bignat` select with `Xv.Select.select`. That emits BMI2 `mulx` for
@@ -243,10 +244,13 @@ secret data.
   trailer. `compile`, `check-cert` and `verify-exe` print `requires: x86-64 base` or
   `requires: x86-64-v3`, read off the replayed program (`Exe.Cert.requiredIsaOf`, sound by
   `requiredIsaOf_within`). `verify-exe --isa base|v3` refuses (exit 3) an executable that
-  requires more. The check covers the backend program. The executable shells (startup, the
-  standard-input reader, the machine driver) sit outside it. That they use only portable rows is
-  established by inspection, not checked. `verify-exe` replays for the base target, so `--isa v3 --exe` needs
-  `--no-embed-cert`; a v3 object is checked with `check-cert --isa v3`.
+  requires more. The check covers the backend program, and no callee escapes it: an executable
+  links no code from outside the program (the writer refuses relocations). The executable shells
+  (startup, the standard-input reader, the machine driver) sit outside it, and are base-tier by
+  theorem whatever they are built for: `X86.Exe.shell_allows_base`,
+  `X86.Exe.Bytes.shell_allows_base` and `X86.Exe.Machine.shell_allows_base`. `verify-exe`
+  replays for the base target, so `--isa v3 --exe` needs `--no-embed-cert`; a v3 object is
+  checked with `check-cert --isa v3`.
 - **The processor model is IxCC's own.**
   - Its decoder and semantics define `Unspecified`, `ByteEval` and the traces the theorems
     quantify over.
@@ -363,4 +367,6 @@ The theorems hold under the following assumptions.
   - IxCC's x86-64 decoder and semantics (§6).
   - The Linux process, loader and system-call model (`X86.Exe.Process`, `LoadedFile`).
   - The seccomp filter model.
-  - For BMI2 instructions, the processor's support for them.
+  - For every row beyond the x86-64 base, the processor's support for its extension: BMI2
+    (`mulx`, `shlx`/`shrx`/`sarx`, `rorx`), ADX (`adcx`/`adox`), LZCNT, TZCNT (BMI1), SSSE3
+    (`pshufb`) and POPCNT (SSE4.2); `requires:` names the tier a file needs.

@@ -8,9 +8,16 @@ replays to a `Recheck.Artifact` whose `backend.program` is the typed x86 program
 encodes, so the check covers the routes that never select for a target (plain RC, the
 standard-input routes, BigNat with its limb library) as well as those that do.
 
-What it does not cover is the executable's shell (startup, the standard-input reader, the
-machine driver), which is emitted outside the backend program. That those shells use only
-portable x86-64 rows is established by inspection, not checked. -/
+No callee escapes the check: `IsaTarget.instrAllows` passes `call`, `callRuntime` and
+`unwind` without a row check because a `call` targets a block of the same checked program,
+an `unwind` executes `X86.unwindRow` (a base `mov`), and a `callRuntime` is an external
+relocation, which the executable writer refuses (`X86.Exe.objectPartsFor`, `.relocations`),
+so no executable links code from outside the program.
+
+The executable's shell (startup, the standard-input reader, the machine driver) is emitted
+outside the backend program and rebuilt byte for byte by `verify-exe`; that each shell uses
+only base-tier rows, whatever it is built for, is proved: `X86.Exe.shell_allows_base`,
+`X86.Exe.Bytes.shell_allows_base` and `X86.Exe.Machine.shell_allows_base`. -/
 
 namespace IxCC.Exe.Cert
 
@@ -19,7 +26,7 @@ open IxCC.X86.Exe.Cert
 open IxCC.Xv.Select (IsaTarget)
 
 /-- The weakest x86-64 tier a typed program runs on. `beyondV3` is a program with a row
-neither tier admits (AES-NI, PCLMULQDQ, AVX2). -/
+neither tier admits (AES-NI or PCLMULQDQ: `Op.isaTier` assigns no row to AVX2). -/
 inductive RequiredIsa where
   | base
   | v3
@@ -34,7 +41,7 @@ def requiredIsaOf (p : X86.Program) : RequiredIsa :=
 def RequiredIsa.render : RequiredIsa → String
   | .base => "x86-64 base"
   | .v3 => "x86-64-v3"
-  | .beyondV3 => "beyond x86-64-v3 (AES-NI, PCLMULQDQ or AVX2 rows)"
+  | .beyondV3 => "beyond x86-64-v3 (AES-NI or PCLMULQDQ rows)"
 
 /-- Whether a processor of tier `t` runs a program requiring `r`. -/
 def RequiredIsa.within : RequiredIsa → IsaTarget → Bool
