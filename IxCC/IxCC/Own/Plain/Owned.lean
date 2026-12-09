@@ -43,6 +43,14 @@ namespace IxCC.Own.Plain
 
 open IxCC.Fir (Var JoinId FunId Arg Rhs)
 
+/-- Per-function deep-uniqueness signature: `(paramDuns, retDun)`. -/
+abbrev DunSigs := UniqSigs
+
+/-- Componentwise conjunction of two boolean masks. -/
+def zipAnd : List Bool → List Bool → List Bool
+  | a :: as, b :: bs => (a && b) :: zipAnd as bs
+  | _, _ => []
+
 /-- Structural emptiness test for `Src.NatMap`. -/
 def mapIsEmpty {α : Type} : Src.NatMap α → Bool
   | .leaf => true
@@ -129,6 +137,21 @@ def argDun (Γ : Ctx) : Arg → Bool
 /-- Read before the arguments are consumed. A non-immediate `dun` variable has one token, so a
 repeated one fails the second `take`. -/
 def allDun (Γ : Ctx) (args : List Arg) : Bool := args.all Γ.argDun
+
+/-- Every argument at a non-borrowed position (`bs`, a missing flag meaning owned) whose flag in
+the callee's deep-uniqueness mask `ds` is set is deeply unique. Read before the arguments are
+consumed: a non-immediate `dun` variable holds one token, so passing it twice fails a take. -/
+def dunArgs (Γ : Ctx) : List Bool → List Bool → List Arg → Bool
+  | [], _, _ => true
+  | _ :: _, _, [] => true
+  | d :: ds, bs, a :: as => (bs.headD false || !d || Γ.argDun a) && Γ.dunArgs ds bs.tail as
+
+/-- The call-argument rule of a binding: a call passes deeply unique arguments to the callee's
+deep-unique parameters (`dunArgs`); every other right-hand side passes. -/
+def callDunOk (Γ : Ctx) (r : Rhs) (borrows : BorrowSigs) (duns : DunSigs) : Bool :=
+  match r with
+  | .call f args => Γ.dunArgs (duns.getD f ([], false)).1 (borrows.getD f []) args
+  | _ => true
 
 def setBorrow (Γ : Ctx) (x : Var) : Ctx := { Γ with brw := Γ.brw.insert x Γ.epoch }
 
@@ -449,16 +472,25 @@ def entryUnique : List Var → List Bool → List Bool → List Var
   | _ :: ps, [], false :: us => entryUnique ps [] us
   | _, [], [] => []
 
+/-- The deeply unique parameters at function entry: the owned ones marked in both `uniqs` and
+`duns`. Empty when the function has no deep-uniqueness mask. -/
+def entryDun (params : List Var) (borrows uniqs : List Bool) : List Bool → Src.NatSet
+  | [] => .leaf
+  | d :: ds => Src.NatMap.ofList
+      ((entryUnique params borrows (zipAnd uniqs (d :: ds))).map (·, ()))
+
 /-- Function entry context with borrow mask `borrows` and optional uniqueness mask `uniqs`.
 Specializes definitionally to `entry` when `borrows = []` and `uniqs = []`. -/
-def entryWith (params : List Var) (borrows : List Bool) (uniqs : List Bool := []) : Ctx :=
+def entryWith (params : List Var) (borrows : List Bool) (uniqs : List Bool := [])
+    (duns : List Bool := []) : Ctx :=
   let owned := entryOwned params borrows
   let borrowed := entryBorrowed params borrows
   let unique := entryUnique params borrows uniqs
   { own := Src.NatMap.ofList (owned.map (·, 1))
     pbrw := Src.NatMap.ofList (borrowed.map (·, ()))
     uniq := Src.NatMap.ofList (unique.map (·, ()))
-    total := owned.length }
+    total := owned.length
+    dun := entryDun params borrows uniqs duns }
 
 /-- At a terminal: every token and reset slot the path holds has been consumed. -/
 def closed (Γ : Ctx) (what : String) : Except String Unit :=
@@ -585,16 +617,8 @@ abbrev JCtx := Src.NatMap (List Var)
 /-- Join-point parameter uniqueness mask: join id to per-parameter `@[unique]` flags. -/
 abbrev JUniq := Src.NatMap (List Bool)
 
-/-- Per-function deep-uniqueness signature: `(paramDuns, retDun)`. -/
-abbrev DunSigs := UniqSigs
-
 /-- Per-join-point deep-uniqueness masks. -/
 abbrev JDun := JUniq
-
-/-- Componentwise conjunction of two boolean masks. -/
-def zipAnd : List Bool → List Bool → List Bool
-  | a :: as, b :: bs => (a && b) :: zipAnd as bs
-  | _, _ => []
 
 mutual
 /-- Whether `Code` contains any `.ensureUnique` step. -/
@@ -634,6 +658,8 @@ def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
     checkCode Δ (← Γ.dec x) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .bind x r k => do
     if Γ.known x then throw s!"v{x} rebound"
+    unless Γ.callDunOk r borrows duns do
+      throw s!"v{x}: an argument passed to a deep-unique parameter is not deeply unique"
     checkCode Δ (← bindStep Γ x r borrows uniqs ctors natCells) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .reset s x ctor fields uniq k => do
     if uniq && !allowUniqReset then
@@ -665,18 +691,23 @@ def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
     checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
     checkOpt Δ Γ dflt borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
   | .ret a => do
-    if retUniq then
-      match a with
-      | .var y =>
-        unless Γ.isUniq y do
-          throw s!"return v{y}: not statically unique for @[unique] return"
-      | _ => pure ()
+    match a with
+    | .var y =>
+      if retUniq && !Γ.isUniq y then
+        throw s!"return v{y}: not statically unique for @[unique] return"
+      if retDun && !Γ.isDun y then
+        throw s!"return v{y}: not deeply unique for deep-unique return"
+    | _ => pure ()
     (← Γ.takeArg a).closed "return"
   | .tcall f args => do
     let bs := borrows.getD f []
     let (us, calleeRetU) := uniqs.getD f ([], false)
     if retUniq && !calleeRetU then
       throw s!"tail call of f{f}: callee does not guarantee @[unique] return"
+    if retDun && !(duns.getD f ([], false)).2 then
+      throw s!"tail call of f{f}: callee does not guarantee deep-unique return"
+    unless Γ.dunArgs (duns.getD f ([], false)).1 bs args do
+      throw s!"tail call of f{f}: an argument passed to a deep-unique parameter is not deeply unique"
     let Γ₁ ← Γ.takeOwnedUniqueArgs bs us args
     Γ₁.checkTailBorrowed bs args
     Γ₁.closed s!"tail call of f{f}"

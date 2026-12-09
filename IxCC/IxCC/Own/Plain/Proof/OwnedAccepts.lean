@@ -51,7 +51,7 @@ theorem checkCode_bind_of {Δ : JCtx} {Γ Γ' : Ctx} {x : Var} {r : Fir.Rhs} {k 
     (hc : checkCode Δ Γ' k .leaf .leaf false ctors known = .ok ())
     (hr : r.isArrPrim = false := by rfl) :
     checkCode Δ Γ (.bind x r k) .leaf .leaf false ctors known = .ok () := by
-  simp only [checkCode, hk, Bool.false_eq_true, ↓reduceIte]
+  simp only [checkCode, hk, Bool.false_eq_true, ↓reduceIte, Ctx.callDunOk_leaf]
   rw [bindStep_eq_bindCtx _ _ _ _ _ _ hr, hb]
   exact hc
 
@@ -87,15 +87,16 @@ theorem checkCode_ret_of {Δ : JCtx} {Γ Γ' : Ctx} {a : Arg}
     {ctors : List Lam.CtorInfo} {known : Lam.Known} (h1 : Γ.takeArg a = .ok Γ')
     (h2 : Γ'.closed "return" = .ok ()) :
     checkCode Δ Γ (.ret a) .leaf .leaf false ctors known = .ok () := by
-  simp only [checkCode, Bool.false_eq_true, ↓reduceIte]
-  exact except_bind_of_ok h1 h2
+  cases a <;>
+    simp only [checkCode, Bool.false_and, Bool.false_eq_true, ↓reduceIte] <;>
+    exact except_bind_of_ok h1 h2
 
 theorem checkCode_tcall_of {Δ : JCtx} {Γ Γ' : Ctx} {f : Fir.FunId} {args : List Arg}
     {ctors : List Lam.CtorInfo} {known : Lam.Known}
     (h1 : Γ.takeArgs args = .ok Γ') (h2 : Γ'.closed s!"tail call of f{f}" = .ok ()) :
     checkCode Δ Γ (.tcall f args) .leaf .leaf false ctors known = .ok () := by
   simp only [checkCode, Src.NatMap.getD, Src.NatMap.get?, Option.getD_none, Bool.false_and,
-    Bool.false_eq_true, ↓reduceIte, Ctx.takeOwnedUniqueArgs_nil_us, Ctx.takeOwnedArgs_nil]
+    Bool.false_eq_true, ↓reduceIte, Ctx.dunArgs, Ctx.takeOwnedUniqueArgs_nil_us, Ctx.takeOwnedArgs_nil]
   refine except_bind_of_ok h1 ?_
   have htb : Γ'.checkTailBorrowed [] args = .ok () := by
     cases args with

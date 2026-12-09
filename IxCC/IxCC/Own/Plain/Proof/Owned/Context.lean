@@ -1003,7 +1003,7 @@ theorem entryWith_all_false_us (ps : List Var) (bs us : List Bool)
     (hb : bs.all (!·) = true) (hu : us.all (!·) = true) :
     entryWith ps bs us = entry ps := by
   simp [entryWith, entry, entryOwned_all_false ps bs hb, entryBorrowed_all_false ps bs hb,
-    entryUnique_all_false ps bs us hu, Src.NatMap.ofList]
+    entryUnique_all_false ps bs us hu, Src.NatMap.ofList, entryDun]
 
 theorem entryWith_all_false (ps : List Var) (bs : List Bool) (h : bs.all (!·) = true) :
     entryWith ps bs = entry ps :=

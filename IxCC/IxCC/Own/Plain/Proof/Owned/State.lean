@@ -131,7 +131,7 @@ def AtClockOwned (F : Fir.Program) (candidate : Src.NatMap Code) (k : Nat)
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun →
     scopeOk (signatures F) live (stackArities Jf) (eraseCode c) = true →
     checkCode Δ Γ c borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 natCells duns retDun = .ok () →
-    ResultRelFull H external priv F.ctors retUniq strictCtor0 false (Fir.eval F k ρf Jf (eraseCode c))
+    ResultRelFull H external priv F.ctors retUniq strictCtor0 retDun (Fir.eval F k ρf Jf (eraseCode c))
       (eval { source := F, bodies := candidate, borrows, uniqs } k ρo Jo H c slots)
 
 /-! ## The stack under bindings, declarations and jumps -/

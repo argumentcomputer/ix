@@ -49,9 +49,34 @@ theorem checkCode_bindStep {Δ : JCtx} {Γ : Ctx} {x : Var} {r : Fir.Rhs} {k : C
   simp only [checkCode] at h
   cases hk : Γ.known x
   · simp only [hk, Bool.false_eq_true, ↓reduceIte] at h
+    cases hd : Γ.callDunOk r borrows duns
+    · simp only [hd, Bool.false_eq_true, ↓reduceIte] at h
+      cases h
+    simp only [hd, ↓reduceIte] at h
     cases hb : bindStep Γ x r borrows uniqs ctors natCells with
     | error e => rw [hb] at h; cases h
     | ok Γ' => rw [hb] at h; exact ⟨Γ', rfl, h⟩
+  · simp only [hk, ↓reduceIte] at h
+    cases h
+
+/-- With no deep-uniqueness signatures every binding passes the call-argument rule. -/
+theorem Ctx.callDunOk_leaf (Γ : Ctx) (r : Fir.Rhs) (borrows : BorrowSigs) :
+    Γ.callDunOk r borrows .leaf = true := by
+  cases r <;> rfl
+
+/-- A binding's call passes deeply unique arguments to the callee's deep-unique parameters. -/
+theorem checkCode_bind_dunArgs {Δ : JCtx} {Γ : Ctx} {x : Var} {r : Fir.Rhs} {k : Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool} {duns : DunSigs} {retDun : Bool}
+    (h : checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun = .ok ()) :
+    Γ.callDunOk r borrows duns = true := by
+  simp only [checkCode] at h
+  cases hk : Γ.known x
+  · simp only [hk, Bool.false_eq_true, ↓reduceIte] at h
+    cases hd : Γ.callDunOk r borrows duns
+    · simp only [hd, Bool.false_eq_true, ↓reduceIte] at h
+      cases h
+    · rfl
   · simp only [hk, ↓reduceIte] at h
     cases h
 
@@ -217,29 +242,81 @@ theorem checkCode_case {Δ : JCtx} {Γ : Ctx} {x : Var} {alts : List Alt} {d : O
   obtain ⟨⟨⟩, h2, h3⟩ := except_bind_ok' h
   exact ⟨h1, h2, h3⟩
 
+/-- What an accepted return established, with the deep-uniqueness return check. -/
+theorem checkCode_ret_full {Δ : JCtx} {Γ : Ctx} {a : Arg}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool} {duns : DunSigs} {retDun : Bool}
+    (h : checkCode Δ Γ (.ret a) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun = .ok ()) :
+    (retUniq = true → ∀ y, a = .var y → Γ.isUniq y = true) ∧
+      (retDun = true → ∀ y, a = .var y → Γ.isDun y = true) ∧
+      ∃ Γ', Γ.takeArg a = .ok Γ' ∧ Γ'.closed "return" = .ok () := by
+  simp only [checkCode] at h
+  cases a with
+  | lit _ | erased =>
+    refine ⟨fun _ _ he => (nomatch he), fun _ _ he => (nomatch he), ?_⟩
+    first
+      | exact except_bind_ok' h
+      | (obtain ⟨⟨⟩, -, h⟩ := except_bind_ok' h; exact except_bind_ok' h)
+  | var y =>
+    cases hu : (retUniq && !Γ.isUniq y) with
+    | true => simp [hu, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    | false =>
+      simp only [hu, Bool.false_eq_true, ↓reduceIte] at h
+      cases hd : (retDun && !Γ.isDun y) with
+      | true => simp [hd, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      | false =>
+        simp only [hd, Bool.false_eq_true, ↓reduceIte] at h
+        refine ⟨fun hr y' he => ?_, fun hr y' he => ?_, except_bind_ok' h⟩
+        · cases he; subst hr; simpa using hu
+        · cases he; subst hr; simpa using hd
+
 theorem checkCode_ret {Δ : JCtx} {Γ : Ctx} {a : Arg}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool} {duns : DunSigs} {retDun : Bool}
     (h : checkCode Δ Γ (.ret a) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun = .ok ()) :
     (retUniq = true → ∀ y, a = .var y → Γ.isUniq y = true) ∧
-      ∃ Γ', Γ.takeArg a = .ok Γ' ∧ Γ'.closed "return" = .ok () := by
+      ∃ Γ', Γ.takeArg a = .ok Γ' ∧ Γ'.closed "return" = .ok () :=
+  ⟨(checkCode_ret_full h).1, (checkCode_ret_full h).2.2⟩
+
+/-- An accepted return of a deep-unique function returns a deeply unique variable. -/
+theorem checkCode_ret_dun {Δ : JCtx} {Γ : Ctx} {a : Arg}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool} {duns : DunSigs} {retDun : Bool}
+    (h : checkCode Δ Γ (.ret a) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun = .ok ()) :
+    retDun = true → ∀ y, a = .var y → Γ.isDun y = true :=
+  (checkCode_ret_full h).2.1
+
+/-- What an accepted tail call established, with the deep-uniqueness checks. -/
+theorem checkCode_tcall_full {Δ : JCtx} {Γ : Ctx} {f : Fir.FunId} {args : List Arg}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool} {duns : DunSigs} {retDun : Bool}
+    (h : checkCode Δ Γ (.tcall f args) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun = .ok ()) :
+    (retUniq = true → (uniqs.getD f ([], false)).2 = true) ∧
+      (retDun = true → (duns.getD f ([], false)).2 = true) ∧
+      Γ.dunArgs (duns.getD f ([], false)).1 (borrows.getD f []) args = true ∧
+      ∃ Γ', Γ.takeOwnedUniqueArgs (borrows.getD f []) (uniqs.getD f ([], false)).1 args = .ok Γ' ∧
+        Γ'.checkTailBorrowed (borrows.getD f []) args = .ok () ∧
+        Γ'.closed s!"tail call of f{f}" = .ok () := by
   simp only [checkCode] at h
-  cases retUniq with
+  cases hu : (retUniq && !(uniqs.getD f ([], false)).2) with
+  | true => simp [hu, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
   | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
-    exact ⟨(fun hc => by cases hc), except_bind_ok' h⟩
-  | true =>
-    simp only [↓reduceIte] at h
-    cases a with
-    | lit _ | erased =>
-      exact ⟨(fun _ _ he => by cases he), except_bind_ok' h⟩
-    | var y =>
-      cases hu : Γ.isUniq y with
+    simp only [hu, Bool.false_eq_true, ↓reduceIte] at h
+    cases hd : (retDun && !(duns.getD f ([], false)).2) with
+    | true => simp [hd, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    | false =>
+      simp only [hd, Bool.false_eq_true, ↓reduceIte] at h
+      cases ha : Γ.dunArgs (duns.getD f ([], false)).1 (borrows.getD f []) args with
       | false =>
-        simp [hu, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+        simp only [ha, Bool.false_eq_true, ↓reduceIte] at h
+        cases h
       | true =>
-        simp only [hu, ↓reduceIte] at h
-        refine ⟨(fun _ y' he => by cases he; exact hu), except_bind_ok' h⟩
+        simp only [ha, ↓reduceIte] at h
+        obtain ⟨Γ', h1, h⟩ := except_bind_ok' h
+        obtain ⟨⟨⟩, h2, h3⟩ := except_bind_ok' h
+        refine ⟨fun hr => ?_, fun hr => ?_, rfl, Γ', h1, h2, h3⟩
+        · subst hr; simpa using hu
+        · subst hr; simpa using hd
 
 theorem checkCode_tcall {Δ : JCtx} {Γ : Ctx} {f : Fir.FunId} {args : List Arg}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
@@ -248,20 +325,18 @@ theorem checkCode_tcall {Δ : JCtx} {Γ : Ctx} {f : Fir.FunId} {args : List Arg}
     (retUniq = true → (uniqs.getD f ([], false)).2 = true) ∧
       ∃ Γ', Γ.takeOwnedUniqueArgs (borrows.getD f []) (uniqs.getD f ([], false)).1 args = .ok Γ' ∧
         Γ'.checkTailBorrowed (borrows.getD f []) args = .ok () ∧
-        Γ'.closed s!"tail call of f{f}" = .ok () := by
-  simp only [checkCode] at h
-  by_cases hret : (retUniq && !(uniqs.getD f ([], false)).2) = true
-  · simp [hret, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-  · have hretF : (retUniq && !(uniqs.getD f ([], false)).2) = false := by
-      cases hb : (retUniq && !(uniqs.getD f ([], false)).2)
-      · rfl
-      · exact absurd hb hret
-    simp only [hretF, Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨Γ', h1, h⟩ := except_bind_ok' h
-    obtain ⟨⟨⟩, h2, h3⟩ := except_bind_ok' h
-    refine ⟨fun hr => ?_, Γ', h1, h2, h3⟩
-    subst hr
-    simpa using hretF
+        Γ'.closed s!"tail call of f{f}" = .ok () :=
+  ⟨(checkCode_tcall_full h).1, (checkCode_tcall_full h).2.2.2⟩
+
+/-- An accepted tail call keeps the deep-uniqueness return guarantee and passes deeply unique
+arguments to the callee's deep-unique parameters. -/
+theorem checkCode_tcall_dun {Δ : JCtx} {Γ : Ctx} {f : Fir.FunId} {args : List Arg}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool} {duns : DunSigs} {retDun : Bool}
+    (h : checkCode Δ Γ (.tcall f args) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun = .ok ()) :
+    (retDun = true → (duns.getD f ([], false)).2 = true) ∧
+      Γ.dunArgs (duns.getD f ([], false)).1 (borrows.getD f []) args = true :=
+  ⟨(checkCode_tcall_full h).2.1, (checkCode_tcall_full h).2.2.1⟩
 
 theorem checkAlts_cons {Δ : JCtx} {Γ : Ctx} {x : Var} {key : Key.CtorKey} {body : Code}
     {rest : List Alt} {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
