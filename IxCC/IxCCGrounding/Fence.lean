@@ -1557,7 +1557,7 @@ landed statements (which keep their text and the sets above) -/
 /-- info: 'IxCC.Grounding.lt4_of' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.lt4_of
 
-/-- info: 'IxCC.Grounding.tower_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Grounding.tower_of' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.tower_of
 
 /-- info: 'IxCC.Grounding.towPins_of' depends on axioms: [propext] -/
@@ -1566,7 +1566,7 @@ landed statements (which keep their text and the sets above) -/
 /-- info: 'IxCC.Grounding.towIn_of' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.towIn_of
 
-/-- info: 'IxCC.Grounding.width_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Grounding.width_of' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.width_of
 
 /-- info: 'IxCC.Grounding.head_of' depends on axioms: [propext, Quot.sound] -/
@@ -1578,7 +1578,7 @@ landed statements (which keep their text and the sets above) -/
 /-- info: 'IxCC.Grounding.widthTable_lookup' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.widthTable_lookup
 
-/-- info: 'IxCC.Grounding.wordFacts_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Grounding.wordFacts_of_check' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.wordFacts_of_check
 
 /-- info: 'IxCC.Grounding.sans_of_checkW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -2332,7 +2332,7 @@ end ConclusionsW3
 
 /-! ## BigNat Layer-3 `Array` (F6a) & `LimbOps` (F6l) firing (`ArrayFire`, `LimbFire`, `BigNatRoot`) -/
 
-/-- info: 'IxCC.Grounding.limbFacts_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Grounding.limbFacts_of_check' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.limbFacts_of_check
 
 /-- info: 'IxCC.Grounding.divWide64_pf_pt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -2455,7 +2455,7 @@ example : ∀ {env ak lo kc kThm},
 /-- info: 'IxCC.Grounding.stmts_of' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.stmts_of
 
-/-- info: 'IxCC.Grounding.wordFactsOnly_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Grounding.wordFactsOnly_of_check' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.wordFactsOnly_of_check
 
 /-! IxMP lane R, E1: `getInternal` and `Array.mk` in the array clause (`ArrayFire`). -/

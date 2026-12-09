@@ -138,7 +138,7 @@ theorem tower_of {tk : TowKeys} {ta : TowAux} (h : towerB env tk ta = true) :
       rcases i with _ | _ | i
       · exact ⟨e0, he0, a0, b0, c0, rfl, d0⟩
       · exact ⟨e1, he1, a1, b1, c1, (of_decide_eq_true hoff).symm, d1⟩
-      · omega
+      · exact (Nat.not_succ_le_zero _ (Nat.le_of_succ_le_succ (Nat.le_of_succ_le_succ hi))).elim
     · cases hpf
   · split at hu
     · rename_i cv hfu
