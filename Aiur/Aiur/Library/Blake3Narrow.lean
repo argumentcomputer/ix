@@ -5,15 +5,14 @@ import Aiur.Library.List
 import Aiur.Library.Field
 import Aiur.Library.Bytes
 
-/-! Narrow-tiling Blake3 implementation with non-`inline` `Blake3::g_function`,
-factored `take_block` (`take_u32` → `take4_u32` → `take_block`), and
-tail-recursive `compress_rounds` (1 round per call × 7 rounds).
+/-! Narrow-tiling Blake3 implementation with non-`inline` `Blake3::g_function`
+and factored `take_block` (`take_u32` → `take4_u32` → `take_block`).
 
 This is a dedicated copy of `Aiur.Library.Blake3` leaving `Blake3.lean` untouched so
 existing pinned `ixvm` / `aggregation` / `compress-wrap` keys remain byte-identical.
-Making `g_function` and `compress_rounds` separate callable units allows
-`Periodic.mixed_heap_sound` (`tiling_export2`) to keep them as dedicated compact wide
-units while narrow-tiling the rest of the recursive verifier. -/
+Making `g_function` a separate callable unit allows `Periodic.mixed_heap_sound`
+(`tiling_export2`) to keep `Blake3::g_function` as a dedicated wide unit while
+narrow-tiling `Blake3::compress` and the rest of the recursive verifier. -/
 namespace Aiur.Library.Blake3Narrow
 open Aiur
 
@@ -367,10 +366,10 @@ module Blake3 {
   }
 
   -- Zero-capacity channel carrier for `Periodic.mixed_heap_sound` (`Option B`)
-  -- when `Blake3::compress` or `Blake3::compress_rounds` is laid out wide alongside
-  -- `Blake3::g_function`: keeps `Blake3::g_function`, `UInt8::from_field`, and
-  -- `UInt32::xor` (`UInt8::raw_xor`) present outside those wide units so
-  -- `tiling_export2`'s `chooseCarriers` can attach it at `cap = 0` (zero runtime rows).
+  -- when `Blake3::compress` is also laid out wide alongside `Blake3::g_function`:
+  -- keeps `Blake3::g_function`, `UInt8::from_field`, and `UInt32::xor`
+  -- (`UInt8::raw_xor`) present outside `Blake3::compress` so `tiling_export2`'s
+  -- `chooseCarriers` can attach it at `cap = 0` (zero runtime rows).
   fn compress_channel_carrier() -> () {
     let z = UInt32::ZERO;
     let _g = g_function(z, z, z, z, z, z);
@@ -487,21 +486,6 @@ module Blake3 {
     compress(chaining_value, block_words, counter, block_len, flags)
   }
 
-  fn compress_rounds(state: [U32; 32], rem: Field) -> [U32; 16] {
-    let s = compress_inner_j(state);
-    match rem {
-      0 => {
-        [
-          s[0],  s[1],  s[2],  s[3],
-          s[4],  s[5],  s[6],  s[7],
-          s[8],  s[9],  s[10], s[11],
-          s[12], s[13], s[14], s[15]
-        ]
-      },
-      _ => { compress_rounds(permute_state(s), rem - 1) },
-    }
-  }
-
   fn compress(
     chaining_value: [U32; 8],
     block_words: [U32; 16],
@@ -530,7 +514,13 @@ module Blake3 {
          block_words[8],    block_words[9],   block_words[10],   block_words[11],
         block_words[12],   block_words[13],   block_words[14],   block_words[15]
     ];
-    let s7 = compress_rounds(s0, 6);
+    let s1 = permute_state(compress_inner_j(s0));
+    let s2 = permute_state(compress_inner_j(s1));
+    let s3 = permute_state(compress_inner_j(s2));
+    let s4 = permute_state(compress_inner_j(s3));
+    let s5 = permute_state(compress_inner_j(s4));
+    let s6 = permute_state(compress_inner_j(s5));
+    let s7 = compress_inner_j(s6);
     let output0 = UInt32::xor(s7[0], s7[8]);
     let output1 = UInt32::xor(s7[1], s7[9]);
     let output2 = UInt32::xor(s7[2], s7[10]);
