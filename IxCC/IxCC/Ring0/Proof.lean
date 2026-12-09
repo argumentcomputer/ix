@@ -1251,7 +1251,7 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
     | error _ => simp [Ring0Sip.verifiedTextSize?, hpol, hcert] at hcanonCheck
     | ok cert =>
       obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead,
-        hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩ :=
+        hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ :=
         CompileClaim.verifyProgram_immortal_sound_std hpol hcert hclaimVer
       simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
       have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
@@ -1269,7 +1269,7 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
     | error _ => simp [Ring0Sip.verifiedTextSize?, hpol, hcert] at hcanonCheck
     | ok cert =>
       obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrunC, hrun, hfront,
-        hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩ :=
+        hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ :=
         CompileClaim.verifyProgram_zeroRc_sound_std hpol hcert hclaimVer
       simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrunC] at hcanonCheck
       have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
@@ -1288,7 +1288,7 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
     | error _ => simp [Ring0Sip.verifiedTextSize?, hpol, hcert] at hcanonCheck
     | ok cert =>
       obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead,
-        hnatParams, hty, hparams, hhash, hcov, hsem⟩ :=
+        hnatParams, hty, hparams, hhash, -, hcov, hsem⟩ :=
         CompileClaim.verifyProgram_plainRc_sound_std hpol hcert hclaimVer
       simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
       have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=

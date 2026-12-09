@@ -123,6 +123,31 @@ records it in the `.ix.cert` trailer. It does this for:
 - builds with several roots.
 
 An explicit `--grounded` / `--certified` never falls back; it refuses these cases.
+
+**Shaped and grounded cover `Nat` and enumeration roots only.** HOOK (a) types root 0's result
+with `SrcShape.natRootOk` on the plain-RC route and `SrcShape.rootOk` (`Nat` or an
+enumeration) on the zero-RC route (`IxCC/Shape/Src/Hook.lean`). A root returning a pair, a
+list or any other data has no shaped or grounded build. When the level is not given on the
+command line, such a root falls back to `--replay-only` instead: `compile` prints a note on
+standard error naming the refusal, prints `certification: replayed only (root result type not
+covered by the shape check; …)`, and records `replay-only` in the `.ix.cert` trailer. The
+decision is the hook's own `shape.root` refusal (`Cli.shapeRootFallback`), not a separate
+test. An explicit `--grounded` or `--shape-only` refuses the root. `verify-exe` reads the
+trailer: it refuses such a file by default and under `--grounded` or `--shape-only`, and
+accepts it only under `--replay-only`, reporting that level.
+
+Of the benchmark fixtures, these have a non-`Nat` `entry` and are therefore replay-only at the
+default level; the theorems of §1 and this section say nothing about them:
+
+| fixture | `entry` result |
+|---|---|
+| `list-qsort` | `Nat × Nat` |
+| `reverse` | `Nat × Nat` |
+| `const_fold` | `Nat × Nat` |
+| `rbmap_checkpoint` | `Nat × Nat` |
+| `binarytrees` | `UInt32 × List (Nat × Nat × UInt32) × UInt32` |
+| `blake3` | `ByteArray` |
+
 `verify-exe` defaults to `--shape-only` and verifies at the level the trailer records, never
 below it.
 
@@ -193,7 +218,9 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 | Request | Result |
 |---|---|
 | `--bignat` at `grounded` or `shaped` | Refused. `--bignat` requires `--uncertified` / `--replay-only`. |
-| At the default level, a program that grounding or the shape check rejects (for example, a result that is neither `Nat` nor an enumeration) | Refused, exit 1. The only fallback is from the scalar shape check to the array route (§1), at the same level. Nothing falls back to a weaker level. |
+| At the default level, a program that grounding or the shape check rejects for any reason other than root 0's result type | Refused, exit 1. The only fallback is from the scalar shape check to the array route (§1), at the same level. |
+| At the default level, a root whose result is neither `Nat` nor an enumeration (`Nat` only on the plain-RC route) | Falls back to replay-only, with a note (§2). |
+| `--grounded` or `--shape-only` on such a root | Refused. |
 | `--grounded` with `--machine` or several roots | Refused. |
 | `verify-exe` on a file whose trailer records a level below the requested one | Refused. |
 | `verify-exe` on a BigNat file without `--bignat-lib` / `--expect-bignat-digest` | Refused. |
@@ -231,7 +258,8 @@ secret data.
 
 - **Default builds target the x86-64 base on the routes that select for a target.** These are
   the zero-RC routes (with and without `--opt`) and the plain-RC `--opt` routes. There,
-  selection demotes `mulx` to `mul r/m64` and keeps shifts and rotates portable.
+  selection demotes `mulx` to `mul r/m64` and keeps shifts and rotates portable (SIMD
+  rotates by whole bytes stay `psrld`/`pslld`/`por`; `pshufb` is emitted only for v3).
   `--isa v3` opts into BMI2 (`mulx`, `shlx`/`shrx`/`sarx`, `rorx`) and ADX carry chains.
 - **Other routes may still need x86-64-v3.** Plain RC without `--opt`, the standard-input
   routes (`--stdin`) and `--bignat` select with `Xv.Select.select`. That emits BMI2 `mulx` for
@@ -243,10 +271,13 @@ secret data.
   trailer. `compile`, `check-cert` and `verify-exe` print `requires: x86-64 base` or
   `requires: x86-64-v3`, read off the replayed program (`Exe.Cert.requiredIsaOf`, sound by
   `requiredIsaOf_within`). `verify-exe --isa base|v3` refuses (exit 3) an executable that
-  requires more. The check covers the backend program. The executable shells (startup, the
-  standard-input reader, the machine driver) sit outside it. That they use only portable rows is
-  established by inspection, not checked. `verify-exe` replays for the base target, so `--isa v3 --exe` needs
-  `--no-embed-cert`; a v3 object is checked with `check-cert --isa v3`.
+  requires more. The check covers the backend program, and no callee escapes it: an executable
+  links no code from outside the program (the writer refuses relocations). The executable shells
+  (startup, the standard-input reader, the machine driver) sit outside it, and are base-tier by
+  theorem whatever they are built for: `X86.Exe.shell_allows_base`,
+  `X86.Exe.Bytes.shell_allows_base` and `X86.Exe.Machine.shell_allows_base`. `verify-exe`
+  replays for the base target, so `--isa v3 --exe` needs `--no-embed-cert`; a v3 object is
+  checked with `check-cert --isa v3`.
 - **The processor model is IxCC's own.**
   - Its decoder and semantics define `Unspecified`, `ByteEval` and the traces the theorems
     quantify over.
@@ -302,6 +333,8 @@ The theorems hold under the following assumptions.
   - the certificate checker, including the `--isa` gate;
   - the seed-closure check;
   - the fallback from grounded to shaped for a multi-root build;
+  - the fallback to replay-only, at the default level, for a root whose result type HOOK (a)
+    does not cover;
   - the shape and grounding checks of the level enforced;
   - the executable build;
   - the tier check.
@@ -363,4 +396,6 @@ The theorems hold under the following assumptions.
   - IxCC's x86-64 decoder and semantics (§6).
   - The Linux process, loader and system-call model (`X86.Exe.Process`, `LoadedFile`).
   - The seccomp filter model.
-  - For BMI2 instructions, the processor's support for them.
+  - For every row beyond the x86-64 base, the processor's support for its extension: BMI2
+    (`mulx`, `shlx`/`shrx`/`sarx`, `rorx`), ADX (`adcx`/`adox`), LZCNT, TZCNT (BMI1), SSSE3
+    (`pshufb`) and POPCNT (SSE4.2); `requires:` names the tier a file needs.

@@ -449,4 +449,18 @@ it, and establish the contract at its calls; refuse if any fails. -/
 def writeChecked (L : Layout) (step : String) (object : ByteArray) : Except Error (Certified L step object) :=
   writeCheckedFor (frame L step) L object
 
+/-- Every row of the machine-driver shell, its branches' flag producers included, is a portable
+x86-64 (base tier) row, whatever the layout and data it is built for. -/
+theorem shell_allows_base (L : Layout) (step : String) (data : Nat) :
+    (shell L step data).allows .base = true := by
+  simp only [shell, Shell.Program.allows, Array.toList_append, List.all_append, List.map_cons,
+    List.map_nil, Failure.all, List.all_cons, List.all_nil, Bool.and_eq_true, and_true, ins, movI,
+    movR, ld, ld8, st, st8, addI, subI, andI, addR, subR, shrI, call, cmpI, cmpR, ifNonzero, jump,
+    blk, messageBlock, Shell.allows_mov_base, Shell.allows_alu_base, Shell.termAllows_compare_base]
+  repeat' apply And.intro
+  all_goals first
+    | exact True.intro
+    | rfl
+    | (split <;> first | rfl | simp only [Shell.termAllows_compare_base])
+
 end IxCC.X86.Exe.Machine

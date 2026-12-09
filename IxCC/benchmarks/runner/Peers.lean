@@ -10,11 +10,11 @@ computation, the fixture's Lean `entry` ([fixtures](../fixtures/README.md)):
 
 | Row | Memory policy | Build |
 | --- | --- | --- |
-| `ixcc` | RC (auto, fallback immortal) | certified: `ixcc compile --rc auto` (`--embed-cert` on standalone `--exe`) |
-| `ixcc-off` | immortal bump (zero free) | certified: `ixcc compile --rc off` |
+| `ixcc` | RC (auto, fallback immortal) | certified: `ixcc compile --rc auto --no-opt` (`--embed-cert` on standalone `--exe`) |
+| `ixcc-off` | immortal bump (zero free) | certified: `ixcc compile --rc off --no-opt` |
 | `ixcc-opt` | RC (auto, fallback immortal) | certified: `ixcc compile --rc auto --opt` (`OptReplay`) |
 | `ixcc-off-opt` | immortal bump (zero free) | certified: `ixcc compile --rc off --opt` (`OptReplay`) |
-| `ixcc-rc` | plain RC + cell reuse | certified: `ixcc compile --rc on` (`ixcc/rc-cert/2`) |
+| `ixcc-rc` | plain RC + cell reuse | certified: `ixcc compile --rc on --no-opt` (`ixcc/rc-cert/2`) |
 | `ixcc-rc-opt` | plain RC + cell reuse | certified: `ixcc compile --rc on --opt` (`ixcc/rc-opt-cert/1`) |
 | `ixcc-bignat` (diagnostic, K4–K5) | immortal bump (zero free) | `ixcc compile --rc off --bignat` (diagnostic until `lowerRepBig` refinement & C-1 pinning) |
 | `ixcc-bignat-opt` (diagnostic, K4–K5) | immortal bump (zero free) | `ixcc compile --rc off --bignat --opt` (diagnostic, same reason) |
@@ -87,21 +87,21 @@ structure RowDef where
   deriving Inhabited
 
 def rowDefs : List RowDef := [
-  { name := "ixcc", kind := .ixcc ["--rc", "auto"] false,
+  { name := "ixcc", kind := .ixcc ["--rc", "auto", "--no-opt"] false,
     memoryPolicy := "RC (auto, fallback immortal)",
-    note := "certified: ixcc compile --rc auto (explicitly passed; plain RC where accepted, immortal bump arena on decline)" },
-  { name := "ixcc-off", kind := .ixcc ["--rc", "off"] false,
+    note := "certified: ixcc compile --rc auto --no-opt (explicitly passed; plain RC where accepted, immortal bump arena on decline)" },
+  { name := "ixcc-off", kind := .ixcc ["--rc", "off", "--no-opt"] false,
     memoryPolicy := "immortal bump (zero free)",
-    note := "certified: ixcc compile --rc off (immortal bump-allocated region; pair with ixcc-rc and peak RSS)" },
+    note := "certified: ixcc compile --rc off --no-opt (immortal bump-allocated region; pair with ixcc-rc and peak RSS)" },
   { name := "ixcc-opt", kind := .ixcc ["--rc", "auto", "--opt"] false,
     memoryPolicy := "RC (auto, fallback immortal)",
     note := "certified: ixcc compile --rc auto --opt (OptReplay: ixcc/opt-cert/1 or ixcc/rc-opt-cert/1)" },
   { name := "ixcc-off-opt", kind := .ixcc ["--rc", "off", "--opt"] false,
     memoryPolicy := "immortal bump (zero free)",
     note := "certified: ixcc compile --rc off --opt (OptReplay: ixcc/opt-cert/1 on immortal bump region)" },
-  { name := "ixcc-rc", kind := .ixcc ["--rc", "on"] false,
+  { name := "ixcc-rc", kind := .ixcc ["--rc", "on", "--no-opt"] false,
     memoryPolicy := "plain RC + cell reuse",
-    note := "certified: ixcc compile --rc on (ixcc/rc-cert/2; single-threaded RC with Perceus-style cell reuse)" },
+    note := "certified: ixcc compile --rc on --no-opt (ixcc/rc-cert/2; single-threaded RC with Perceus-style cell reuse)" },
   { name := "ixcc-rc-opt", kind := .ixcc ["--rc", "on", "--opt"] false,
     memoryPolicy := "plain RC + cell reuse",
     note := "certified: ixcc compile --rc on --opt (ixcc/rc-opt-cert/1; plain RC + OptReplay)" },

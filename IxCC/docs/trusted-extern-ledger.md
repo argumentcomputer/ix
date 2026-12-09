@@ -851,18 +851,18 @@ executable with no C compiler, C library, linker or assembler
 ([`IxCC/Exe.lean`](../IxCC/Exe.lean), [`X86/Exe/`](../IxCC/X86/Exe)): the
 object's text byte for byte, read-only data (a seccomp filter and the
 messages), and a *shell* that sets up the calls the model `X86.Driver` describes.
-The shell is trusted code, about 950 bytes: platform code written as typed
+The shell is about 950 bytes of platform code written as typed
 x86 and encoded by the compiler's own encoder, with the system call (`0F 05`)
 as a constructor of its own instruction type (`X86/Exe/Shell.lean`), never a
 row of the program instruction table, so compiled program text still cannot
-contain it. The entry assumes what [`X86/Exe/Code.lean`](../IxCC/X86/Exe/Code.lean)
-says the shell does: confine the process (no new privileges, then a seccomp
+contain it. [`X86/Exe/Code.lean`](../IxCC/X86/Exe/Code.lean)
+says what the shell does: confine the process (no new privileges, then a seccomp
 filter allowing only `write` to file descriptors 1 and 2 and `exit`), parse
 exactly the root's parameter count of decimal numerals from the initial stack,
 store the stack budget at `region + 16`, call `cx_init` and the root on the
 static stack by direct calls, and print the value (`n` for a `Nat`, `#k` for a
-constructor without fields) or a message and a fixed status per failure. It
-also assumes the kernel loads the file as its program headers say (the file
+constructor without fields) or a message and a fixed status per failure. The
+entry assumes the kernel loads the file as its program headers say (the file
 read and execute at `0x400000`, a zero-filled read-write segment at
 `0x10000000` holding the stack and then the region) and enters it with the
 System V initial stack. What is proved: `Layout.driver_canonicalOk`, every
@@ -875,10 +875,12 @@ site and the root from its own (`X86.LinkedAt`; `Recheck.sound_at` holds for
 it). That a run the model shows non-faulting touches only modelled memory is
 `X86.ByteAgree`'s theorem. The driver model's entry
 (`x86-phase1-runtime-driver-model`) covers the native gates' test executables,
-which replaced the C driver in X1. This shell is retired on its own: the
-shell proof (X0-P) takes the generic machine shell below first, and this one
-stays ledgered until byte executables (X3) can replace its parsing and
-rendering.
+which replaced the C driver in X1. The shell's behaviour is now proved under the
+platform specifications the machine shell's entry below states
+(`X86.Exe.Plain.plain_shell_sound`; `X86.Exe.Bytes.byte_shell_sound` for the
+standard-input shell), and its rows are base-tier x86-64
+(`X86.Exe.shell_allows_base`); what this entry still assumes is those
+specifications and the kernel's loading of the file.
 
 **The numeric state machines' generic shell (specification assumption
 `x86-linux-machine-shell`).** `ixcc compile --exe FILE --machine` writes the
@@ -963,7 +965,7 @@ Four additional public fences retain the ordinary logical axiom basis.
 | Local ISA semantics | Agreement of the local byte machine with actual x86-64, including canonical addresses, unified code fetch, memory permissions, flags, faults, and the caller ABI. Compiler-contract traps must be proved unreachable; they are not hardware exceptions. | E1 and E2 prove local-to-local agreement. The [S0 readiness decision](x86-reference-model.md) pins the Sail snapshot; reference execution comparison, the Lean adapter, and S2 agreement remain pending. |
 | Encoder stream/layout | Discharged for successful certified production emission. Raw `Encode.encode`/`Program.encode` clients must validate their output or prove the same facts. | `Stream.check_sound` checks every boundary, canonical position, target and relocation. Complete-stream proofs cover call-free execution and internal calls under concrete `SafeTrace` conditions, including residual return-slot bytes. `ELFLink` proves checked PC32 application and runtime CALL transfer. External procedure bodies still require their semantic/ABI contracts. |
 | Runtime driver model | `X86.Driver`/`X86.Linked` model initialization and the root call for accepted scalar and bounded RC objects. The same entry describes `DriverSession`'s separate owned raw-word drop protocol; it does not upgrade the one-call theorem to arbitrary-session adequacy. | Existing pipeline gates plus `tests-rt-rc`, `tests-rc-certificate` and `tests-driver-session` check complete values, ABI, reclamation and same-region reuse. The callers are executables IxCC writes (the production and the test shell); the loader's mapping, the shells' code, source adequacy and general whole-call session framing remain explicit. |
-| Standalone executable shell | `x86-linux-exe-shell`: the shell of `ixcc compile --exe` and the kernel's loading of the static executable, as `X86/Exe/Code.lean` describes them | `Layout.driver_canonicalOk` (the layout keeps the driver contract), `X86.Exe.check_sound` (the file's structure); `tests-corpus --exe` and `tests-exe`. The shell's behaviour from the loader's post-state is not proved; it stays ledgered until byte executables (X3) can replace it |
+| Standalone executable shell | `x86-linux-exe-shell`: the shell of `ixcc compile --exe` and the kernel's loading of the static executable, as `X86/Exe/Code.lean` describes them | `Layout.driver_canonicalOk` (the layout keeps the driver contract), `X86.Exe.check_sound` (the file's structure); `tests-corpus --exe` and `tests-exe`. The shell's behaviour from the loader's post-state is proved under the same platform specifications as `x86-linux-machine-shell` (`Process.Loaded`, `Process.Syscall`, `Process.Step`): `X86.Exe.Plain.plain_shell_sound`, and for the standard-input shell `X86.Exe.Bytes.byte_shell_sound`. Every row of each shell (plain, standard-input, machine) is a base-tier x86-64 row: `X86.Exe.shell_allows_base`, `X86.Exe.Bytes.shell_allows_base`, `X86.Exe.Machine.shell_allows_base`. What stays ledgered is those platform specifications |
 | Numeric state machines' shell | `x86-linux-machine-shell`: the platform under the generic request shell of `ixcc compile --exe --machine`, exactly `Process.Loaded` (the loader's post-state), `Process.Syscall` (the four system calls) and `Process.Step` (the processor, fetching from the file, promising nothing where the byte machine does not say what the processor does), a memory fault or divide error ending the process, and the environment (no tracer, no inherited seccomp filter or supervisor changing the four calls, no outside writer, one thread); the shell's code is proved | `X86.Exe.Machine.Layout.driver_canonicalOk` (the contract at every call, from any bytes), `X86.Exe.checkFor_sound`, the session theorem over the linked-object model (`Exe.Machine.session_sound`) and over the shell's two call sites (`machine_session_sound_at`), `X86.ByteAgree` (a non-faulting model run is the process's and writes only the model's mapping), `X86.Exe.Shell.check_sound` (the shell's text in the written file, checked by the writer), `X86.Exe.Process.call_lifts` and `two_calls` (each call on the process); **`X86.Exe.Process.shell_sound`** (the shell realises the session model) and **`machine_exe_sound`**, **`Rc.machine_exe_sound`** (the executable theorems), with their corollaries `shell_unspecified` and `machine_exe_unspecified` (a state where `Process.Step` promises nothing is reached only past the point where the source goes wrong); `tests-exe` (the `phase1-machines` roots, `fib` against `--exe`, `echo` against Lean's interpreter and the model on the byte evaluator, the process simulated as the specifications allow against the session model) and `tests-corpus` |
 | ELF serialization and system loading | Independent interpretation is discharged for successful `ELF.writeChecked` output. Raw `ELF.write` clients lack that certificate. Actual system linker/loader behavior remains assumed. | `ELFRead` independently parses actual fields; `ELF.check_sound` certifies text, bounded/aligned/nonoverlapping sections, export placement, symbols, relocations, non-executable stack and exact provenance. `ObjectEval` begins from the parsed export and text. A real loader must implement the proved PC32 rule, map immutable executable text, resolve named procedures and enter with the stated ABI. |
 
