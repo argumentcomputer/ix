@@ -414,32 +414,27 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
      "--grounded", "-o", (work / "const_fold_noopt_grounded.o").toString])
   expect a (pnGCode == 0 && (pnGOut.splitOn "certification: grounded, data result (").length > 1)
     s!"S7-5: --no-opt --grounded compile of a pair root accepted (exit {pnGCode}): {pnGOut}"
-  -- An executable renders a Nat or a constructor without fields, so the trailer check uses a
-  -- `Bool` root on plain RC, which HOOK (a) types only as a `Nat` root
+  -- An executable renders a Nat or a constructor without fields; a `Bool` root on plain RC is an
+  -- enumeration root, which HOOK (a) types and Tier1 grounds, so the default level records
+  -- grounded in the trailer, without a fallback note, and every verify-exe level accepts it
   let bdir := "fixtures/corpus/phase1-boundary"
   let beqExe := work / "beq_rc_default"
   let (beOut, beCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["compile", s!"{bdir}/boundary.ixe", "--equations", s!"{bdir}/boundary.equations.json",
      "--root", "Boundary.beq", "--rc", "on", "--opt", "--exe", beqExe.toString, "--embed-cert"])
-  expect a (beCode == 0 &&
-      (beOut.splitOn "certification: replayed only (root result type not covered by the shape check").length > 1)
-    s!"S7-5: default compile --exe of a Bool plain-RC root falls back to replay-only (exit {beCode}): {beOut}"
+  expect a (beCode == 0 && (beOut.splitOn "certification: grounded").length > 1 &&
+      (beOut.splitOn "ixcc: note").length == 1)
+    s!"S7-5: default compile --exe of a Bool plain-RC root is grounded without a note (exit {beCode}): {beOut}"
   let beqBytes ← IO.FS.readBinFile beqExe
-  let beqLevelOk : Bool := match IxCC.verifyExeBytesCertified .replayOnly beqBytes with
-    | .ok c => c.enforcedLevel == .replayOnly
+  let beqLevelOk : Bool := match IxCC.verifyExeBytesCertified .grounded beqBytes with
+    | .ok c => c.enforcedLevel == .grounded
     | .error _ => false
-  expect a beqLevelOk "S7-5: the Bool plain-RC root's trailer records replay-only"
-  for (flags, code) in [([], (3 : UInt32)), (["--grounded"], 3), (["--shape-only"], 3),
-      (["--replay-only"], 0)] do
+  expect a beqLevelOk "S7-5: the Bool plain-RC root's trailer records grounded"
+  for flags in [[], ["--grounded"], ["--shape-only"], ["--replay-only"]] do
     let (bvOut, bvCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
       (["verify-exe", beqExe.toString] ++ flags))
-    expectEq a bvCode code s!"S7-5: verify-exe {flags} on a replay-only fallback executable: {bvOut}"
-    if code == 0 then
-      expect a ((bvOut.splitOn "certification: replay-only").length > 1)
-        s!"S7-5: verify-exe --replay-only reports the replay-only level: {bvOut}"
-    else
-      expect a ((bvOut.splitOn "carries certification level replay-only").length > 1)
-        s!"S7-5: verify-exe {flags} names the recorded replay-only level: {bvOut}"
+    expect a (bvCode == 0 && (bvOut.splitOn "certification: grounded").length > 1)
+      s!"S7-5: verify-exe {flags} on a grounded Bool plain-RC executable reports grounded (exit {bvCode}): {bvOut}"
   -- Mode 0x02 default grounded roundtrip
   let fibCertM2Exe := work / "fib_certified_m02"
   let cCertM2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--root", fibTargetHex, "--no-opt",
