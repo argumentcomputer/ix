@@ -219,18 +219,23 @@ secret data.
 
 ## 6. Processor and ISA assumptions
 
-- **The default build assumes an x86-64-v3 processor.** Without `--isa`,
-  `Xv.Select.selectMulWide` (`IxCC/Xv/Select/Rules.lean`) emits `mulx` for every `mulWide64`
-  limb operation. The BigNat runtime and the limb primitives produce such operations. A file
-  that contains `mulx` needs a BMI2 processor and gets `SIGILL` without one.
-- **`--isa base|v3` binds a target on the `--opt` routes only.** `compile --isa base` selects
-  portable x86-64-v1 rows (`mul r/m64` for `mulx`). `compile` and `check-cert` with `--isa`
-  refuse a certificate whose replayed program runs an instruction the target does not admit
-  (`Xv.Select.programAllowsIsa`, also a conjunct of `CompileClaim.verifyProgram` and of the
-  `Ring0` checks). `--isa` is refused with `--no-opt`, `--bignat`, `--stdin` and
-  `--embed-cert`.
-- **The ISA is not recorded.** No ISA tier appears in the claim, the certificate or the
-  trailer. `verify-exe` replays every executable with no target, so it never enforces one.
+- **Default builds target the x86-64 base on the routes that select for a target.** These are
+  the zero-RC routes (with and without `--opt`) and the plain-RC `--opt` routes. There,
+  selection demotes `mulx` to `mul r/m64` and keeps shifts and rotates portable.
+  `--isa v3` opts into BMI2 (`mulx`, `shlx`/`shrx`/`sarx`, `rorx`) and ADX carry chains.
+- **Other routes may still need x86-64-v3.** Plain RC without `--opt`, the standard-input
+  routes (`--stdin`) and `--bignat` select with `Xv.Select.select`. That emits BMI2 `mulx` for
+  every `mulWide64` limb operation, which the BigNat runtime and the limb primitives produce.
+  `compile` refuses such a build when `--isa base` is given. Without a tier flag it keeps the
+  build and prints a note on standard error that it requires x86-64-v3. A file that contains
+  `mulx` gets `SIGILL` on a processor without BMI2.
+- **The tier is derived, not recorded.** No tier appears in the claim, the certificate or the
+  trailer. `compile`, `check-cert` and `verify-exe` print `requires: x86-64 base` or
+  `requires: x86-64-v3`, read off the replayed program (`Exe.Cert.requiredIsaOf`, sound by
+  `requiredIsaOf_within`). `verify-exe --isa base|v3` refuses (exit 3) an executable that
+  requires more. The check covers the backend program; the executable shells sit outside it
+  and use only portable rows. `verify-exe` replays for the base target, so `--isa v3` does not
+  combine with `--embed-cert`; a v3 object is checked with `check-cert --isa v3`.
 - **The processor model is IxCC's own.**
   - Its decoder and semantics define `Unspecified`, `ByteEval` and the traces the theorems
     quantify over.
