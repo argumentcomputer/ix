@@ -914,7 +914,7 @@ private def produceAutoWith (opt : Bool) (cfg : Config) (inp : Input) :
         front.wordHints)
 
 /-- The certificate text `compile` writes under optimization flag `opt` and `--rc` mode `rc`
-(the producer's file text, read back through the verifier's reader inside the producer), with the
+(the producer's certificate file text), with the
 allocation outcomes, for `--rc auto` the policy compiled under, and the word hints after admission
 (stage W1). -/
 def produceTextWith (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :

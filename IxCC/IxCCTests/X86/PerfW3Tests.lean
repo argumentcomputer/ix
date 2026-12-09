@@ -538,6 +538,34 @@ private def runTamperControls (inp : Recheck.Input) (optCert : OptReplayCert)
         need (!(runOptRc cfg inp.program { rcCert with trace := t }).isOk)
           s!"tamper: runOptRc accepted a trace with {what}!"
 
+  -- 2. The certificate text round-trips through the binary trace codec; trace bytes that are
+  --    truncated, extended, or altered in one byte either fail to decode or decode to a trace
+  --    that replay checks as such.
+  let text := optCert.toText
+  need ((OptReplayCert.ofText text).toOption.map (·.trace) == some optCert.trace)
+    "tamper: the zero-RC certificate text does not read back"
+  need ((RcOptReplayCert.ofText rcCert.toText).toOption.map (·.trace) == some rcCert.trace)
+    "tamper: the plain-RC certificate text does not read back"
+  match text.splitOn "\n" with
+  | [f, base, hex] =>
+    let mutants : List (String × String) :=
+      [("truncated trace bytes", hex.dropEnd 2 |>.toString), ("a trailing trace byte", hex ++ "00"),
+       ("upper-case hex", hex.toUpper), ("an odd hex length", hex.dropEnd 1 |>.toString)] ++
+      ((List.range 8).map fun k =>
+        let i := (hex.length / 2 / 8 * k + 40) * 2
+        let cs := hex.toList
+        let c := cs.getD i '0'
+        let c' := if c == 'f' then '0' else if c == '9' then 'a' else Char.ofNat (c.toNat + 1)
+        (s!"trace byte {i / 2} altered", String.ofList (cs.set i c')))
+    for (what, hex') in mutants do
+      match OptReplayCert.ofText s!"{f}\n{base}\n{hex'}" with
+      | .error _ => pure ()
+      | .ok c =>
+        need (c.trace != optCert.trace) s!"tamper: {what} decoded to the original trace"
+        if (runOpt cfg inp.program c).isOk then
+          printlnFlush s!"  ({what}: decoded to another trace the checker accepts)"
+  | _ => need false "tamper: the zero-RC certificate is not three lines"
+
   -- 4. Reserved register controls: rsp and r15 ALWAYS rejected even when allowRbp = true;
   --    rbp rejected under default allowRbp = false and accepted under allowRbp = true.
   let env13 : Xv.Xl.Env := { allowRbp := false }

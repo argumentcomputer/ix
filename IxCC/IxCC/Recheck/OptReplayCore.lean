@@ -2,13 +2,14 @@ import IxCC.Recheck
 import IxCC.Recheck.Rc.Replay
 import IxCC.Recheck.Rc.Produce
 import IxCC.Lir.Opt.Producer
+import IxCC.Lir.Opt.TraceCodec
 import IxCC.Lir.Gc
 
 /-!
-# Certified `--opt` Replay Core & JSON Codec (`Recheck.OptReplay`)
+# Certified `--opt` Replay Core and Certificate Container (`Recheck.OptReplay`)
 
-Executable definitions, JSON serialization (`"ixcc/opt-cert/3"` and
-`"ixcc/rc-opt-cert/3"`), certified replay entry points (`runOpt`,
+Executable definitions, the certificate container (`"ixcc/opt-cert/4"` and
+`"ixcc/rc-opt-cert/4"`, binary trace), certified replay entry points (`runOpt`,
 `runOptWithContracts`, `runOptRc`), `DefAsserts` checkers, and untrusted
 producers (`produceOpt`, `produceOptWith`, `produceOptRc`, `produceOptRcWith`)
 for validated `Lir` SSA optimization.
@@ -62,22 +63,12 @@ def checkOptCert (p optLir : Lir.Program) (optPlan : Option Lir.Opt.ProgPlan) :
                      message := s!"lir.opt: optimized program not well-formed: {msg}" }
         | .ok () => .ok optLir
 
-/-! ## JSON Codec (`"ixcc/opt-cert/3"`, `"ixcc/rc-opt-cert/3"`) -/
+/-! ## JSON codec of `Lir` programs and plans (the BigNat route's library certificate) -/
 
 namespace OptJson
 
 open Lean (Json)
 open IxCC.Recheck.CertJson (Dec str nat arr getNat getStr getBool getArr listOf nats pair)
-
-/-- Format tag for certified zero-RC / immortal `--opt` certificates. -/
-def optCertFormat : String := "ixcc/opt-cert/3"
-
-/-- Format tag for certified plain-RC `--opt` certificates. -/
-def rcOptCertFormat : String := "ixcc/rc-opt-cert/3"
-
-/-- Certificate formats this replay no longer reads; refused by name. -/
-def retiredOptCertFormats : List String :=
-  ["ixcc/opt-cert/1", "ixcc/rc-opt-cert/1", "ixcc/opt-cert/2", "ixcc/rc-opt-cert/2"]
 
 /-- Maximum nesting depth allowed when decoding `Lir.Opt.SymExpr`. -/
 def maxSymExprDepth : Nat := 256
@@ -483,117 +474,8 @@ def progPlanJson (pp : Lir.Opt.ProgPlan) : Json :=
 def progPlan? (j : Json) : Dec Lir.Opt.ProgPlan := do
   return { funcs := (← listOf (opt? funcPlan?) j).toArray }
 
-def funcPatchJson (pt : Lir.Opt.FuncPatch) : Json :=
-  arr [nat pt.size, arr (pt.blocks.map fun (l, b) => arr [nat l, blockJson b])]
-
-def funcPatch? (j : Json) : Dec Lir.Opt.FuncPatch := do
-  match ← getArr j with
-  | [size, blocks] =>
-    return { size := ← getNat size
-             blocks := ← listOf (pair getNat block?) blocks }
-  | _ => throw s!"bad Lir.Opt.FuncPatch {j.compress}"
-
-/-- A run: a copy as `[start, len]`, an item `x` as `[x]`. -/
-def runJson {α : Type} (f : α → Json) : Lir.Opt.Run α → Json
-  | .copy s n => arr [nat s, nat n]
-  | .lit a => arr [f a]
-
-def run? {α : Type} (f : Json → Dec α) (j : Json) : Dec (Lir.Opt.Run α) := do
-  match ← getArr j with
-  | [s, n] => return .copy (← getNat s) (← getNat n)
-  | [a] => return .lit (← f a)
-  | _ => throw s!"bad Lir.Opt.Run {(j.compress.take 80).toString}"
-
-def runsJson {α : Type} (f : α → Json) (rs : List (Lir.Opt.Run α)) : Json := arr (rs.map (runJson f))
-
-def runs? {α : Type} (f : Json → Dec α) (j : Json) : Dec (List (Lir.Opt.Run α)) := listOf (run? f) j
-
-/-- A register binding; the identity binding `(y, reg y)` as just `y`. -/
-def bindJson (b : Lir.VReg × Lir.Opt.SymExpr) : Json :=
-  if b.2 == .reg b.1 then nat b.1 else arr [nat b.1, symExprJson b.2]
-
-def bind? (j : Json) : Dec (Lir.VReg × Lir.Opt.SymExpr) :=
-  match j with
-  | .num _ => do let y ← getNat j; return (y, .reg y)
-  | _ => pair getNat symExpr? j
-
-def invCodeJson (c : Lir.Opt.InvCode) : Json :=
-  arr [optJson nat c.parent, runsJson nat c.srcDef, runsJson bindJson c.tgtOf,
-    runsJson bindJson c.srcEq, runsJson pfactJson c.facts, runsJson memFactJson c.memEq]
-
-def invCode? (j : Json) : Dec Lir.Opt.InvCode := do
-  match ← getArr j with
-  | [parent, srcDef, tgtOf, srcEq, facts, memEq] =>
-    return { parent := ← opt? getNat parent, srcDef := ← runs? getNat srcDef
-             tgtOf := ← runs? bind? tgtOf, srcEq := ← runs? bind? srcEq
-             facts := ← runs? pfact? facts, memEq := ← runs? memFact? memEq }
-  | _ => throw s!"bad Lir.Opt.InvCode {(j.compress.take 80).toString}"
-
-def blockCodeJson (bc : Lir.Opt.BlockCode) : Json :=
-  arr [nat bc.target, arr (bc.invs.map invCodeJson)]
-
-def blockCode? (j : Json) : Dec Lir.Opt.BlockCode := do
-  match ← getArr j with
-  | [target, invs] => return { target := ← getNat target, invs := ← listOf invCode? invs }
-  | _ => throw s!"bad Lir.Opt.BlockCode {(j.compress.take 80).toString}"
-
-def planCodeJson (pc : Lir.Opt.PlanCode) : Json :=
-  arr [arr (pc.blocks.toList.map (optJson blockCodeJson)),
-    arr (pc.extra.map fun (l, bc) => arr [nat l, blockCodeJson bc])]
-
-def planCode? (j : Json) : Dec Lir.Opt.PlanCode := do
-  match ← getArr j with
-  | [blocks, extra] =>
-    return { blocks := (← listOf (opt? blockCode?) blocks).toArray
-             extra := ← listOf (pair getNat blockCode?) extra }
-  | _ => throw s!"bad Lir.Opt.PlanCode {(j.compress.take 80).toString}"
-
-def boolsJson (bs : Array Bool) : Json := arr (bs.toList.map Json.bool)
-
-def bools? (j : Json) : Dec (Array Bool) := return (← listOf getBool j).toArray
-
-def stepJson : Lir.Opt.Step → Json
-  | .inlineCall fi blk pos => arr [str "ic", nat fi, nat blk, nat pos]
-  | .inlineTail fi blk => arr [str "it", nat fi, nat blk]
-  | .versionOddFunc fi odd => arr [str "vf", nat fi, arr (odd.map nat)]
-  | .versionOddLoop fi h idxs outers =>
-      arr [str "vl", nat fi, nat h, arr (idxs.map nat), arr (outers.map nat)]
-  | .ifConv fi b av => arr [str "if", nat fi, nat b, arr (av.toList.map fun rs => arr (rs.map nat))]
-  | .unroll fi h U => arr [str "ur", nat fi, nat h, nat U]
-  | .stripMine fi ph h b iv st => arr [str "sm", nat fi, nat ph, nat h, nat b, nat iv, nat st]
-  | .mergeJump fi a b => arr [str "mj", nat fi, nat a, nat b]
-  | .splitEdges fi => arr [str "se", nat fi]
-  | .sinkLoad fi b pos x w ext addr t1 in1 t2? in2 =>
-      arr [str "sl", nat fi, nat b, nat pos, nat x, widthJson w, extJson ext, addrJson addr, nat t1,
-        boolsJson in1, optJson (fun (l, v) => arr [nat l, nat v]) t2?, boolsJson in2]
-  | .check fi pt pc => arr [str "ck", nat fi, funcPatchJson pt, planCodeJson pc]
-
-def step? (j : Json) : Dec Lir.Opt.Step := do
-  match ← getArr j with
-  | [.str "ic", fi, blk, pos] => return .inlineCall (← getNat fi) (← getNat blk) (← getNat pos)
-  | [.str "it", fi, blk] => return .inlineTail (← getNat fi) (← getNat blk)
-  | [.str "vf", fi, odd] => return .versionOddFunc (← getNat fi) (← nats odd)
-  | [.str "vl", fi, h, idxs, outers] =>
-      return .versionOddLoop (← getNat fi) (← getNat h) (← nats idxs) (← nats outers)
-  | [.str "if", fi, b, av] => return .ifConv (← getNat fi) (← getNat b) (← listOf nats av).toArray
-  | [.str "ur", fi, h, u] => return .unroll (← getNat fi) (← getNat h) (← getNat u)
-  | [.str "sm", fi, ph, h, b, iv, st] =>
-      return .stripMine (← getNat fi) (← getNat ph) (← getNat h) (← getNat b) (← getNat iv) (← getNat st)
-  | [.str "mj", fi, a, b] => return .mergeJump (← getNat fi) (← getNat a) (← getNat b)
-  | [.str "se", fi] => return .splitEdges (← getNat fi)
-  | [.str "sl", fi, b, pos, x, w, ext, addr, t1, in1, t2, in2] =>
-      return .sinkLoad (← getNat fi) (← getNat b) (← getNat pos) (← getNat x) (← width? w) (← ext? ext)
-        (← addr? addr) (← getNat t1) (← bools? in1) (← opt? (pair getNat getNat) t2) (← bools? in2)
-  | [.str "ck", fi, pt, pc] => return .check (← getNat fi) (← funcPatch? pt) (← planCode? pc)
-  | _ => throw s!"bad Lir.Opt.Step {(j.compress.take 80).toString}"
-
-def traceJson (t : Lir.Opt.Trace) : Json := arr (t.map stepJson)
-
-def trace? (j : Json) : Dec Lir.Opt.Trace := listOf step? j
-
-/-- `Src.Hints.checkJsonText`'s token checks without its size limit. An optimisation certificate
-grows with the program it optimises, and its checker bounds what each step rebuilds against the
-function the step applies to (`Lir.Opt.checkStep`), so parsing need only be linear in the text. -/
+/-- `Src.Hints.checkJsonText`'s token checks without its size limit. A backend certificate grows
+with the program it certifies, so parsing need only be linear in the text. -/
 def checkCertTokens (text : String) : Except String Unit :=
   let s := Src.Hints.scanJson text
   if s.maxDepth > Src.Hints.maxJsonDepth then
@@ -603,55 +485,94 @@ def checkCertTokens (text : String) : Except String Unit :=
   else if s.expOrFrac then .error "scientific or fractional number"
   else .ok ()
 
-/-- Refuse a retired format by name, and any other format but `expected`. -/
-def checkFormat (what expected f : String) : Dec Unit := do
-  if retiredOptCertFormats.contains f then
-    throw s!"{what}: certificate format {f} is retired; recompile to produce {expected}"
-  unless f == expected do throw s!"{what}: unsupported format {f}"
-
-def optCertJson (c : OptReplayCert) : Json :=
-  Json.arr #[str optCertFormat, CertJson.cert c.base, traceJson c.trace]
-
-def optCert? (j : Json) : Dec OptReplayCert := do
-  match ← getArr j with
-  | .str f :: rest =>
-    checkFormat "opt.cert" optCertFormat f
-    match rest with
-    | [base, trace] => return { base := ← CertJson.cert? base, trace := ← trace? trace }
-    | _ => throw "opt.cert: unsupported certificate envelope"
-  | _ => throw "opt.cert: unsupported certificate envelope"
-
-def rcOptCertJson (c : RcOptReplayCert) : Json :=
-  Json.arr #[str rcOptCertFormat, CertJson.cert c.rc.base, c.rc.own, traceJson c.trace]
-
-def rcOptCert? (j : Json) : Dec RcOptReplayCert := do
-  match ← getArr j with
-  | .str f :: rest =>
-    checkFormat "rc.opt.cert" rcOptCertFormat f
-    match rest with
-    | [base, own, trace] =>
-      return { rc := { base := ← CertJson.cert? base, own }, trace := ← trace? trace }
-    | _ => throw "rc.opt.cert: unsupported certificate envelope"
-  | _ => throw "rc.opt.cert: unsupported certificate envelope"
-
 end OptJson
 
-/-- Whether `text` begins with an `"ixcc/opt-cert/…"` JSON envelope tag (retired versions
-included, so that their parser refuses them by name). -/
-def isOptCertText (text : String) : Bool :=
-  text.trimAscii.toString.startsWith "[\"ixcc/opt-cert/"
+/-! ## Certificate container (`"ixcc/opt-cert/4"`, `"ixcc/rc-opt-cert/4"`)
 
-/-- Whether `text` begins with an `"ixcc/rc-opt-cert/…"` JSON envelope tag. -/
+A certificate is lines: the format tag, the backend certificate's JSON (`CertJson.cert`), for the
+plain-RC route the ownership proposal's JSON, and the optimisation trace's binary encoding
+(`Lir.Opt.TraceCodec`) as lower-case hex. The checker reads the trace only through
+`TraceCodec.decode`. -/
+
+/-- Format tag for certified zero-RC / immortal `--opt` certificates. -/
+def optCertFormat : String := "ixcc/opt-cert/4"
+
+/-- Format tag for certified plain-RC `--opt` certificates. -/
+def rcOptCertFormat : String := "ixcc/rc-opt-cert/4"
+
+/-- Certificate formats this replay no longer reads (the JSON trace envelopes); refused by name. -/
+def retiredOptCertFormats : List String :=
+  ["ixcc/opt-cert/1", "ixcc/rc-opt-cert/1", "ixcc/opt-cert/2", "ixcc/rc-opt-cert/2",
+   "ixcc/opt-cert/3", "ixcc/rc-opt-cert/3"]
+
+def hexDigit (n : UInt8) : Char :=
+  if n < 10 then Char.ofNat (48 + n.toNat) else Char.ofNat (87 + n.toNat)
+
+def toHexN (bs : ByteArray) : Nat → Nat → String → String
+  | 0, _, s => s
+  | n + 1, i, s =>
+    let b := bs[i]?.getD 0
+    toHexN bs n (i + 1) ((s.push (hexDigit (b >>> 4))).push (hexDigit (b &&& 15)))
+
+def toHex (bs : ByteArray) : String := toHexN bs bs.size 0 ""
+
+def hexValue (c : UInt8) : Option UInt8 :=
+  if 48 ≤ c ∧ c ≤ 57 then some (c - 48) else if 97 ≤ c ∧ c ≤ 102 then some (c - 87) else none
+
+def ofHexN (s : ByteArray) : Nat → Nat → ByteArray → Option ByteArray
+  | 0, _, acc => some acc
+  | n + 1, i, acc => do
+    let hi ← hexValue (← s[i]?)
+    let lo ← hexValue (← s[i + 1]?)
+    ofHexN s n (i + 2) (acc.push ((hi <<< 4) ||| lo))
+
+/-- Lower-case hex digits, two per byte; `none` on any other character or an odd length. -/
+def ofHex (s : String) : Option ByteArray :=
+  let u := s.toUTF8
+  if u.size % 2 = 0 then ofHexN u (u.size / 2) 0 (ByteArray.emptyWithCapacity (u.size / 2))
+  else none
+
+/-- The refusal of a certificate whose first line `first` is not format `expected`, naming a
+retired JSON format. -/
+def formatError (what expected first : String) : String :=
+  let named := if first.startsWith "[\"" then (first.splitOn "\"").getD 1 "" else first
+  if retiredOptCertFormats.contains named then
+    s!"{what}: certificate format {named} is retired; recompile to produce {expected}"
+  else s!"{what}: unsupported format {(named.take 40).toString}"
+
+def jsonOfText (text : String) : Except String Lean.Json := do
+  OptJson.checkCertTokens text
+  Lean.Json.parse text
+
+def traceOfHex (what hex : String) : Except String Lir.Opt.Trace :=
+  match ofHex hex with
+  | none => .error s!"{what}: trace is not lower-case hex"
+  | some bs =>
+    match Lir.Opt.TraceCodec.decode bs with
+    | some t => .ok t
+    | none => .error s!"{what}: malformed {Lir.Opt.TraceCodec.formatTag} trace"
+
+/-- Whether `text` names an `"ixcc/opt-cert/…"` format, binary-trace or retired JSON. -/
+def isOptCertText (text : String) : Bool :=
+  let t := text.trimAscii.toString
+  t.startsWith "ixcc/opt-cert/" || t.startsWith "[\"ixcc/opt-cert/"
+
+/-- Whether `text` names an `"ixcc/rc-opt-cert/…"` format. -/
 def isRcOptCertText (text : String) : Bool :=
-  text.trimAscii.toString.startsWith "[\"ixcc/rc-opt-cert/"
+  let t := text.trimAscii.toString
+  t.startsWith "ixcc/rc-opt-cert/" || t.startsWith "[\"ixcc/rc-opt-cert/"
 
 def OptReplayCert.toText (c : OptReplayCert) : String :=
-  (OptJson.optCertJson c).compress
+  s!"{optCertFormat}\n{(CertJson.cert c.base).compress}\n{toHex (Lir.Opt.TraceCodec.encode c.trace)}"
 
-def OptReplayCert.ofText (text : String) : Except String OptReplayCert := do
-  OptJson.checkCertTokens text
-  let j ← Lean.Json.parse text
-  OptJson.optCert? j
+def OptReplayCert.ofText (text : String) : Except String OptReplayCert :=
+  match text.trimAscii.toString.splitOn "\n" with
+  | [f, base, trace] =>
+    if f == optCertFormat then do
+      return { base := ← CertJson.cert? (← jsonOfText base), trace := ← traceOfHex "opt.cert" trace }
+    else .error (formatError "opt.cert" optCertFormat f)
+  | f :: _ => .error (formatError "opt.cert" optCertFormat f)
+  | [] => .error "opt.cert: empty certificate"
 
 def OptReplayCert.parse (text : String) : Except Err OptReplayCert :=
   (OptReplayCert.ofText text).mapError fun message =>
@@ -659,24 +580,19 @@ def OptReplayCert.parse (text : String) : Except Err OptReplayCert :=
 
 def OptReplayCert.toFile (c : OptReplayCert) : String := c.toText ++ "\n"
 
-structure OptReplayCert.Read where
-  text : String
-  cert : OptReplayCert
-  read : OptReplayCert.parse text = .ok cert
-
-def OptReplayCert.readBack (c : OptReplayCert) : Except Err OptReplayCert.Read :=
-  let text := c.toFile
-  match h : OptReplayCert.parse text with
-  | .ok d => .ok ⟨text, d, h⟩
-  | .error e => .error e
-
 def RcOptReplayCert.toText (c : RcOptReplayCert) : String :=
-  (OptJson.rcOptCertJson c).compress
+  s!"{rcOptCertFormat}\n{(CertJson.cert c.rc.base).compress}\n{c.rc.own.compress}\n\
+    {toHex (Lir.Opt.TraceCodec.encode c.trace)}"
 
-def RcOptReplayCert.ofText (text : String) : Except String RcOptReplayCert := do
-  OptJson.checkCertTokens text
-  let j ← Lean.Json.parse text
-  OptJson.rcOptCert? j
+def RcOptReplayCert.ofText (text : String) : Except String RcOptReplayCert :=
+  match text.trimAscii.toString.splitOn "\n" with
+  | [f, base, own, trace] =>
+    if f == rcOptCertFormat then do
+      return { rc := { base := ← CertJson.cert? (← jsonOfText base), own := ← jsonOfText own },
+               trace := ← traceOfHex "rc.opt.cert" trace }
+    else .error (formatError "rc.opt.cert" rcOptCertFormat f)
+  | f :: _ => .error (formatError "rc.opt.cert" rcOptCertFormat f)
+  | [] => .error "rc.opt.cert: empty certificate"
 
 def RcOptReplayCert.parse (text : String) : Except Err RcOptReplayCert :=
   (RcOptReplayCert.ofText text).mapError fun message =>
@@ -684,16 +600,6 @@ def RcOptReplayCert.parse (text : String) : Except Err RcOptReplayCert :=
 
 def RcOptReplayCert.toFile (c : RcOptReplayCert) : String := c.toText ++ "\n"
 
-structure RcOptReplayCert.Read where
-  text : String
-  cert : RcOptReplayCert
-  read : RcOptReplayCert.parse text = .ok cert
-
-def RcOptReplayCert.readBack (c : RcOptReplayCert) : Except Err RcOptReplayCert.Read :=
-  let text := c.toFile
-  match h : RcOptReplayCert.parse text with
-  | .ok d => .ok ⟨text, d, h⟩
-  | .error e => .error e
 
 /-! ## Zero-RC / Immortal Certified `--opt` Replay -/
 
@@ -934,7 +840,6 @@ def checkRcOptWithReading (rd : Src.KernelFront.Reading) (art : RcOptArtifact)
 structure ProducedOpt where
   cert : OptReplayCert
   text : String
-  read : OptReplayCert.parse text = .ok cert
   alloc : List Xv.Alloc.Outcome
   wordHints : Array Src.Diag
 
@@ -942,7 +847,6 @@ structure ProducedOpt where
 structure ProducedOptRc where
   cert : RcOptReplayCert
   text : String
-  read : RcOptReplayCert.parse text = .ok cert
   front : RcReplay.ProducedFir
   alloc : List Xv.Alloc.Outcome
 
@@ -973,11 +877,11 @@ def finishZeroRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) :
   let built : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← OptReplayCert.readBack { base := built, trace := optTrace }
-  pure { cert, text, read, alloc := r.outcomes, wordHints := front.wordHints }
+  let cert : OptReplayCert := { base := built, trace := optTrace }
+  pure { cert, text := cert.toFile, alloc := r.outcomes, wordHints := front.wordHints }
 
 /-- Untrusted producer for zero-RC / immortal certified `--opt` replay, returning
-the read-back certificate text, outcomes, and word hints for the CLI. -/
+the certificate file text, outcomes, and word hints for the CLI. -/
 def produceOptWith (cfg : Config) (inp : Recheck.Input) :
     Except Err ProducedOpt := do
   let cfg := cfg.forInput inp
@@ -1006,8 +910,8 @@ def produceOptWith (cfg : Config) (inp : Recheck.Input) :
   let built : Recheck.Cert :=
     { table := Src.Table.TableCert.ofTable ps.table, relevance := ps.ann, mid := trace.cert,
       alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← OptReplayCert.readBack { base := built, trace := optTrace }
-  pure { cert, text, read, alloc := r.outcomes, wordHints := ps.wordHints }
+  let cert : OptReplayCert := { base := built, trace := optTrace }
+  pure { cert, text := cert.toFile, alloc := r.outcomes, wordHints := ps.wordHints }
 
 /-- Untrusted producer for zero-RC / immortal certified `--opt` replay.
 Runs the front end, lowers to `Lir`, runs the traced optimiser `Lir.Opt.runTraced`
@@ -1066,8 +970,8 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← RcOptReplayCert.readBack { rc := { base, own := ownJson }, trace := optTrace }
-  pure { cert, text, read, front, alloc := allocated.outcomes }
+  let cert : RcOptReplayCert := { rc := { base, own := ownJson }, trace := optTrace }
+  pure { cert, text := cert.toFile, front, alloc := allocated.outcomes }
 
 /-- Finish a plain-RC certified `--opt` certificate from an already-produced `ProducedFir`
 (unified 12/12 array-aware dispatch, sharing `RcReplay.withPlainRcProposal`). -/
@@ -1076,7 +980,7 @@ def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) :
   RcReplay.withPlainRcProposal front fun own ownJson =>
     finishPlainRcOptWith cfg front own (some ownJson)
 
-/-- Untrusted producer for plain-RC certified `--opt` replay, returning the read-back
+/-- Untrusted producer for plain-RC certified `--opt` replay, returning the
 certificate text, front-end witness, and allocation outcomes. -/
 def produceOptRcWith (cfg : Config) (inp : Recheck.Input) :
     Except Err ProducedOptRc := do
@@ -1169,6 +1073,19 @@ def compileOptRc (cfg : Config) (inp : Recheck.Input) :
   match OptReplayCert.ofText "[\"ixcc/opt-cert/1\",{},[],null]" with
   | .error e => (e.splitOn "retired").length == 2
   | .ok _ => false
+
+#guard
+  match OptReplayCert.ofText "[\"ixcc/opt-cert/3\",{},[]]" with
+  | .error e => (e.splitOn "ixcc/opt-cert/3 is retired").length == 2
+  | .ok _ => false
+
+#guard
+  match RcOptReplayCert.ofText "[\"ixcc/rc-opt-cert/3\",{},null,[]]" with
+  | .error e => (e.splitOn "ixcc/rc-opt-cert/3 is retired").length == 2
+  | .ok _ => false
+
+#guard (ofHex (toHex ⟨#[0, 15, 16, 255]⟩)).map (·.data) == some #[0, 15, 16, 255]
+#guard (ofHex "0F").isNone && (ofHex "abc").isNone && (ofHex "").map (·.size) == some 0
 
 #guard (OptJson.word? (CertJson.nat (2 ^ 64))).isOk == false
 #guard (OptJson.word? (CertJson.nat (2 ^ 64 - 1))).toOption == some (UInt64.ofNat (2 ^ 64 - 1))

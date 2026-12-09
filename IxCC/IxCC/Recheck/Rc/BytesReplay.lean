@@ -379,8 +379,8 @@ def finishZeroRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
   let built : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← OptReplayCert.readBack { base := built, trace := optTrace }
-  pure { cert, text, read, alloc := r.outcomes, wordHints := front.wordHints }
+  let cert : OptReplayCert := { base := built, trace := optTrace }
+  pure { cert, text := cert.toFile, alloc := r.outcomes, wordHints := front.wordHints }
 
 /-- Untrusted producer for zero-RC / immortal `--opt --stdin`. -/
 def produceOptWithBytes (cfg : Config) (inp : Recheck.Input) :
@@ -426,8 +426,8 @@ private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedF
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← RcOptReplayCert.readBack { rc := { base, own := ownJson }, trace := optTrace }
-  pure { cert, text, read, front, alloc := allocated.outcomes }
+  let cert : RcOptReplayCert := { rc := { base, own := ownJson }, trace := optTrace }
+  pure { cert, text := cert.toFile, front, alloc := allocated.outcomes }
 
 /-- Finish a plain-RC certified `--opt --stdin` certificate from `front`. -/
 def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
