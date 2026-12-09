@@ -1,6 +1,4 @@
 import IxCC.Own.Plain.Proof.Certificate
-import IxCC.Recheck.Rc.Proof.Replay
-import IxCC.Recheck.Rc.Proof.Parts
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Recheck.OptReplay
 import IxCC.Exe.Cert.Proof
@@ -14,7 +12,7 @@ mode. This file proves that every replay of a text certificate refuses the tag:
 
 * `decodeFull_natCells`: the decoder knows only the default tags v1-v3;
 * `admit_natCells`, `admitContract_natCells`: admission refuses it (the only reader of the tag);
-* `RcReplay.runFront_natCells`, `run_natCells`, `runFrontUnified_natCells`, `runUnified_natCells`,
+* `RcReplay.runFrontUnified_natCells`, `runUnified_natCells`,
   `runArrFirFront_natCells`, `runArrFir_natCells`, `OptReplay.runOptRc_natCells`: the plain-RC replays
   (`check-cert`, `compile --cert`) and the `--opt` one refuse a certificate whose ownership part
   carries it;
@@ -79,28 +77,6 @@ end IxCC.Own.Plain.Certificate
 
 namespace IxCC.Recheck.RcReplay
 open IxCC.Own.Plain.Certificate (isNatCells admit_natCells)
-
-/-- The plain-RC front half refuses a certificate in the big-`Nat` mode. -/
-theorem runFront_natCells {cfg : Config} {P : Src.Program} {c : Cert}
-    (h : isNatCells c.own = true) : ∃ e, runFront cfg P c = .error e := by
-  cases hr : runFront cfg P c with
-  | error e => exact ⟨e, rfl⟩
-  | ok f =>
-    obtain ⟨_, _, _, _, ha, _⟩ := runFront_spec hr
-    obtain ⟨e, he⟩ := admit_natCells (F := f.fir) (budget := Anf.maxCapturedWork)
-      (params := Anf.maxParamTotal) h
-    rw [ha] at he
-    cases he
-
-/-- The plain-RC replay (`check-cert`, `compile --cert`) refuses a certificate in the big-`Nat` mode. -/
-theorem run_natCells {cfg : Config} {P : Src.Program} {c : Cert}
-    (h : isNatCells c.own = true) : ∃ e, run cfg P c = .error e := by
-  cases hr : run cfg P c with
-  | error e => exact ⟨e, rfl⟩
-  | ok a =>
-    obtain ⟨e, he⟩ := runFront_natCells (cfg := cfg) (P := P) h
-    rw [(run_parts hr).1] at he
-    cases he
 
 /-- The unified plain-RC front half refuses a certificate in the big-`Nat` mode. -/
 theorem runFrontUnified_natCells {cfg : Config} {P : Src.Program} {c : Cert}

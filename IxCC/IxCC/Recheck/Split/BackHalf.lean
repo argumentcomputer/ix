@@ -27,7 +27,6 @@ Stacking facts / frame-layout check / rbp check`) into:
    - `backTypedSplit` / `backTypedSplitMemo` (exact twin of `Recheck.backTyped`)
    - `runOptSplit` / `runOptSplitMemo` (exact twin of `Recheck.OptReplay.runOpt`)
    - `runOptRcSplit` / `runOptRcSplitMemo` (exact twin of `Recheck.OptReplay.runOptRc`)
-   - `runRcSplit` / `runRcSplitMemo` (exact twin of `Recheck.RcReplay.run`)
    - `runRcUnifiedSplit` / `runRcUnifiedSplitMemo` (exact twin of `Recheck.RcReplay.runUnified`)
 
 Exact checker equality (`runSplit_eq`, `runSplitMemo_eq`, and the soundness
@@ -763,46 +762,6 @@ def runOptRcSplitMemo (memo : FuncMemo) (cfg : Config) (P : Src.Program)
               let roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows
               pure { front := f, optLir, xv, xl, backend, roots }
             (out, memo')
-
-/-- Split twin of `Recheck.RcReplay.run`. -/
-def runRcSplit (cfg : Config) (P : Src.Program) (c : RcReplay.Cert) :
-    Except Err RcReplay.Artifact := do
-  let f ← RcReplay.runFront cfg P c
-  let root := (f.src.roots.head?.map (·.1)).getD default
-  let provenance := cfg.provenance.getD (.ixir1Policy root 3 1)
-  let cfg := { cfg with provenance := some provenance }
-  let rcEnv := f.env (Recheck.replayEnv cfg c.base)
-  let (_, xl, stacked, program, exports) ←
-    backHalfSplit f.lowered.program c.base.alloc c.base.frames c.base.order f.reps rcEnv
-      Err.ofBackend
-  Recheck.checkSymbols stacked.exports
-  let backend ← (Backend.finish xl.main stacked program exports provenance).mapError Err.ofBackend
-  let rows := (List.range f.src.roots.length).zip
-    (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
-  return { front := f, backend, roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows }
-
-/-- Memoized split twin of `Recheck.RcReplay.run`. -/
-def runRcSplitMemo (memo : FuncMemo) (cfg : Config) (P : Src.Program) (c : RcReplay.Cert) :
-    Except Err RcReplay.Artifact × FuncMemo :=
-  match RcReplay.runFront cfg P c with
-  | .error e => (.error e, memo)
-  | .ok f =>
-      let root := (f.src.roots.head?.map (·.1)).getD default
-      let provenance := cfg.provenance.getD (.ixir1Policy root 3 1)
-      let cfg := { cfg with provenance := some provenance }
-      let rcEnv := f.env (Recheck.replayEnv cfg c.base)
-      let (res, memo') :=
-        backHalfSplitMemo memo f.lowered.program c.base.alloc c.base.frames c.base.order
-          f.reps rcEnv Err.ofBackend
-      let out : Except Err RcReplay.Artifact := do
-        let (_, xl, stacked, program, exports) ← res
-        Recheck.checkSymbols stacked.exports
-        let backend ← (Backend.finish xl.main stacked program exports provenance).mapError
-          Err.ofBackend
-        let rows := (List.range f.src.roots.length).zip
-          (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
-        return { front := f, backend, roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows }
-      (out, memo')
 
 /-- Split twin of `Recheck.RcReplay.runUnified`. -/
 def runRcUnifiedSplit (cfg : Config) (P : Src.Program) (c : RcReplay.Cert)

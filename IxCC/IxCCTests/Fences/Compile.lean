@@ -475,14 +475,14 @@ plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 /-- info: 'IxCC.Recheck.discover_treeView' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.discover_treeView
 
-/-- info: 'IxCC.Recheck.RcReplay.runFront_ctors' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFront_ctors
+/-- info: 'IxCC.Recheck.RcReplay.runFrontUnified_ctors' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFrontUnified_ctors
 
-/-- info: 'IxCC.Recheck.RcReplay.runFront_boolKnown' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFront_boolKnown
+/-- info: 'IxCC.Recheck.RcReplay.runFrontUnified_boolKnown' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFrontUnified_boolKnown
 
-/-- info: 'IxCC.Recheck.RcReplay.Front.boolRows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.boolRows
+/-- info: 'IxCC.Recheck.RcReplay.Front.boolRows_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.boolRows_unified
 
 /-- info: 'IxCC.Recheck.RcReplay.isImmortalViewType_boolSig' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.isImmortalViewType_boolSig
@@ -490,14 +490,14 @@ plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 /-- info: 'IxCC.Recheck.RcReplay.treeView_flat' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.treeView_flat
 
-/-- info: 'IxCC.Recheck.RcReplay.Front.view_plainShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.view_plainShape
+/-- info: 'IxCC.Recheck.RcReplay.Front.view_plainShape_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.view_plainShape_unified
 
-/-- info: 'IxCC.Recheck.RcReplay.Front.goesWrong_plainShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.goesWrong_plainShape
+/-- info: 'IxCC.Recheck.RcReplay.Front.goesWrong_plainShape_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.goesWrong_plainShape_unified
 
-/-- info: 'IxCC.Recheck.RcReplay.Artifact.goesWrong_plainRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Artifact.goesWrong_plainRoot
+/-- info: 'IxCC.Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified
 
 /-- info: 'IxCC.CompileClaim.verifyProgram_immortal_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_immortal_shape

@@ -23,7 +23,7 @@ where the time goes.
 
 `stages` mirrors `Recheck.produceWith` (and, for `--rc on` and `auto`, the
 plain-RC producer and the policy choice of `RcReplay.produceAuto`) and then
-the checker (`Recheck.run`, `RcReplay.run`), timing each step and counting
+the checker (`Recheck.run`, `RcReplay.runUnified`), timing each step and counting
 its allocations (the runtime's heartbeats); with `PERF_DETAIL` set it also
 times the allocator's and `Backend.finish`'s parts. `anfStages` does the same
 from an Anf program (`anfProgram`: the loop shapes `loop` and `loop0`, or one
@@ -226,7 +226,7 @@ def zeroCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.Cert 
            allowRbp := cfg.env.allowRbp }
 
 /-- The plain-RC certificate from a front half (`RcReplay.finishPlainRcWith` on the canonical
-map). It lowers as the replay (`RcReplay.runFront`) does, through `Raw.withLayout` and
+map). It lowers as the replay (`RcReplay.runFrontUnified`) does, through `Raw.withLayout` and
 `Cfg.Rc.Public.lowerAuto`: the certificate's allocation outcomes are checked against that
 lowering's program, so any other lowering is refused at `alloc.shape`. -/
 def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcReplay.Cert := do
@@ -359,7 +359,7 @@ def stages (file eqs : System.FilePath) (mode : String) (roots : List String) : 
       pure s!"zero-rc, certificate {c.toText.utf8ByteSize} bytes, object {size} bytes"
     let plain : IO String := do
       let c ← plainCert rows cfg f
-      let a ← stage rows "check (plain-RC replay)" fun _ => Recheck.RcReplay.run cfg inp.program c
+      let a ← stage rows "check (plain-RC replay)" fun _ => Recheck.RcReplay.runUnified cfg inp.program c
       pure s!"plain-rc, certificate {c.toText.utf8ByteSize} bytes, object {a.backend.object.size} bytes"
     match policy with
     | .zeroRc => zero

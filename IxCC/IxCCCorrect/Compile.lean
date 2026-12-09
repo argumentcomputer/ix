@@ -364,7 +364,7 @@ theorem compiledAs_of_stages {envBytes : ByteArray} {target : Ixon.Address}
 and `opts`, the claim's digest is that of the returned file, and `CompiledToday`
 holds of the claim, the environment's bytes and the file.
 
-Its proof uses the checker's soundness (`Recheck.sound`, `RcReplay.sound`, through
+Its proof uses the checker's soundness (`Recheck.sound`, `RcReplay.soundUnified`, through
 the executable theorems) and nothing about the producer: `compile` builds the file
 from the artifact the checker made for the producer's certificate. -/
 theorem compile_today {envBytes : ByteArray} {target : Ixon.Address} {opts : Compile.Options}

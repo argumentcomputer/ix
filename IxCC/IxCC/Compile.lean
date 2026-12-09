@@ -30,7 +30,7 @@ envBytes ─decode─→ ─kernel acceptance, N5 modes─→ ─hints derived, 
 ```
 
 **The certificate is an internal value.** `compile` is the deterministic producer
-followed by the certificate checker (`Recheck.run` or `RcReplay.run`, behind Stage A
+followed by the certificate checker (`Recheck.run` or `RcReplay.runUnified`, behind Stage A
 and the definition assertions: `checkZero`, `checkPlain`). The executable is built
 from the artifact the checker made, never from anything the producer computed, so
 `compile … = .ok out` implies that the checker accepted a certificate for the
@@ -256,7 +256,7 @@ def checkZero (cfg : Config) (inp : Input) (cert : Recheck.Cert) : Except Err Re
   DefAsserts.runWithReading cfg inp.program inp.kernel.rd cert
 
 /-- **The certificate checker on a plain-RC certificate**: Stage A, the replay
-(`RcReplay.run`), the definition assertions, and the artifact in the immortal
+(`RcReplay.runUnified`), the definition assertions, and the artifact in the immortal
 replay's shape. -/
 def checkPlain (cfg : Config) (inp : Input) (cert : RcReplay.Cert) :
     Except Err (RcReplay.Artifact × Recheck.Artifact) := do

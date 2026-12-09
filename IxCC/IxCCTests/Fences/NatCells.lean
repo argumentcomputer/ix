@@ -22,12 +22,6 @@ Every text verifier entry refuses an ownership certificate under the big-`Nat` m
 /-- info: 'IxCC.Own.Plain.Certificate.admitContract_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContract_natCells
 
-/-- info: 'IxCC.Recheck.RcReplay.runFront_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFront_natCells
-
-/-- info: 'IxCC.Recheck.RcReplay.run_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.run_natCells
-
 /-- info: 'IxCC.Recheck.RcReplay.runFrontUnified_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFrontUnified_natCells
 

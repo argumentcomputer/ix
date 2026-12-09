@@ -7,7 +7,7 @@ import IxCCTests.Own.Owned.Mutate
 
 Since heap stage 2's second milestone, certificate admission (`Own.Plain.Certificate.admit`) runs the
 ownership checker (`Own.Plain.checkOwned`), which judges any placement of `inc`/`dec`, behind the
-captured-work budget (`Anf.maxCapturedWork`). Against the complete verifier (`RcReplay.run`) and
+captured-work budget (`Anf.maxCapturedWork`). Against the complete verifier (`RcReplay.runUnified`) and
 native runs of the objects it validates:
 
 * **a correct placement other than the canonical one** (the liveness producer's, `Live`, untrusted)
@@ -35,7 +35,7 @@ def fail {α : Type} (msg : String) : IO α := throw (IO.userError msg)
 
 /-- The plain-RC certificate for any ownership map: `finishPlainRcWith` with `bodies` in place of
 the canonical map and without its admission (test-only and untrusted: the verifier decides). It
-lowers as the replay (`RcReplay.runFront`) does, through `Raw.withLayout` and
+lowers as the replay (`RcReplay.runFrontUnified`) does, through `Raw.withLayout` and
 `Cfg.Rc.Public.lowerAuto`: the certificate's allocation outcomes are checked against that lowering's
 program, so any other lowering is refused at `alloc.shape`. -/
 def finishWith (cfg : Recheck.Config) (front : Recheck.RcReplay.ProducedFir)
@@ -172,7 +172,7 @@ def front (root : String) : IO Front := do
 def admitAndRun (logs : FilePath) (label root : String) (fr : Front) (m : Src.NatMap Code) :
     IO Recheck.RcReplay.Artifact := do
   let cert ← IO.ofExcept ((finishWith fr.cfg fr.front m).mapError (·.render))
-  let artifact ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program cert).mapError
+  let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program cert).mapError
     fun e => s!"{label}: the verifier refused: {e.render}")
   let _ ← runNative logs label artifact (listCases root) (listWant root)
   return artifact
@@ -192,15 +192,15 @@ def liveness (logs : FilePath) : IO Unit := do
     if Own.Plain.checkPlainMap fr.front.fir live then
       fail s!"{root}: the canonical check accepts the liveness map"
     let cert ← IO.ofExcept ((finishWith fr.cfg fr.front live).mapError (·.render))
-    let artifact ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program cert).mapError
+    let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program cert).mapError
       fun e => s!"{root}: the verifier refused the liveness placement: {e.render}")
     let (liveB, liveSigs) := Own.Plain.Live.liveMapWith fr.front.fir
     let liveCertB ← IO.ofExcept ((finishWith fr.cfg fr.front liveB liveSigs).mapError (·.render))
-    let liveArtB ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program liveCertB).mapError
+    let liveArtB ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program liveCertB).mapError
       fun e => s!"{root}: the verifier refused the borrowed liveness placement: {e.render}")
     let (liveF, liveFB, liveFU) := Own.Plain.Live.liveMapFull fr.front.fir
     let liveCertF ← IO.ofExcept ((finishWith fr.cfg fr.front liveF liveFB liveFU true).mapError (·.render))
-    let liveArtF ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program liveCertF).mapError
+    let liveArtF ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program liveCertF).mapError
       fun e => s!"{root}: the verifier refused the FBIP liveness placement: {e.render}")
     let (deepB, deepBorrows, deepUniqs, _, _, _) := Own.Plain.Live.liveMapDeep fr.front.fir
     let (_, prodArt) ← IO.ofExcept ((Recheck.RcReplay.produce (ReplayIO.config root) fr.input).mapError
@@ -210,7 +210,7 @@ def liveness (logs : FilePath) : IO Unit := do
     if Recheck.RcReplay.preferDeepOverFull deepB liveF then
       let deepCert ← IO.ofExcept
         ((finishWith fr.cfg fr.front deepB deepBorrows deepUniqs true).mapError (·.render))
-      let deepArt ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program deepCert).mapError
+      let deepArt ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program deepCert).mapError
         fun e => s!"{root}: the verifier refused the deep-unique FBIP placement: {e.render}")
       unless prodArt.backend.object == deepArt.backend.object do
         fail s!"{root}: production RcReplay.produce did not emit the deep-unique FBIP object"
@@ -220,7 +220,7 @@ def liveness (logs : FilePath) : IO Unit := do
     let _ ← runNative logs s!"live-borrow-{root}" liveArtB (listCases root) (listWant root)
     let fbipHigh ← runNative logs s!"live-fbip-{root}" liveArtF (listCases root) (listWant root)
     let canonicalCert ← IO.ofExcept ((finishWith fr.cfg fr.front fr.canonical).mapError (·.render))
-    let canonicalArt ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program canonicalCert).mapError
+    let canonicalArt ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program canonicalCert).mapError
       fun e => s!"{root}: the verifier refused the canonical placement: {e.render}")
     if canonicalArt.backend.object == artifact.backend.object then
       fail s!"{root}: the liveness certificate's object is the canonical certificate's"
@@ -251,7 +251,7 @@ def wrongPlacements : IO Unit := do
             let canonicalCert ← IO.ofExcept ((Recheck.RcReplay.produce (ReplayIO.config root) fr.input).mapError
               (·.render))
             let cert := { canonicalCert.1 with own := Own.Plain.Certificate.encode m' }
-            match Recheck.RcReplay.run fr.cfg fr.input.program cert with
+            match Recheck.RcReplay.runUnified fr.cfg fr.input.program cert with
             | .ok _ => fail s!"{kind.name} ({root}, {mname}, f{f}, site {target}): the verifier accepted a wrong placement"
             | .error e =>
               let want := s!"own.cert.check: ownership proposal refused: {reason}"
@@ -277,7 +277,7 @@ def neverEmitted (logs : FilePath) : IO Unit := do
         unless Own.Plain.checkOwned fr.front.fir m' do continue
         let artifact ← admitAndRun logs s!"{label}-{root}" root fr m'
         let base ← IO.ofExcept ((finishWith fr.cfg fr.front m).mapError (·.render))
-        let baseArt ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program base).mapError (·.render))
+        let baseArt ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program base).mapError (·.render))
         let same := baseArt.backend.object == artifact.backend.object
         IO.println s!"PASS {label} ({root}, {mname} map edited): admitted, {(listCases root).length} values; object {if same then "identical to" else "differs from"} the unedited map's"
         done := true
@@ -336,7 +336,7 @@ def budget (logs : FilePath) : IO Unit := do
     ((Recheck.RcReplay.finishPlainRcWith cfg fr canonicalOwn).map fun _ => ())
   let handMade ← IO.ofExcept ((finishWith cfg fr canonical).mapError (·.render))
   refusedWith "fanOver hand-made canonical certificate"
-    ((Recheck.RcReplay.run cfg input.program handMade).map fun _ => ())
+    ((Recheck.RcReplay.runUnified cfg input.program handMade).map fun _ => ())
   -- Under liveness, `fanOver` drops the 2 dead captures per fan function and fits within `limit`.
   let (overCert, overArt) ← IO.ofExcept ((Recheck.RcReplay.produce cfg0 input).mapError (·.render))
   let (overBodies, _, _) ← IO.ofExcept (Own.Plain.Certificate.decodeFull fr.fir overCert.own)
@@ -453,13 +453,13 @@ def capturedOrder (logs : FilePath) : IO Unit := do
     let (prodCert, prodArt) ← IO.ofExcept ((Recheck.RcReplay.produce cfg0 fr.input).mapError
       (·.render))
     let swapped := { prodCert with own := Own.Plain.Certificate.encode m' }
-    let withProdDecisions ← match Recheck.RcReplay.run fr.cfg fr.input.program swapped with
+    let withProdDecisions ← match Recheck.RcReplay.runUnified fr.cfg fr.input.program swapped with
       | .ok art => do
         let _ ← runNative logs s!"order-prod-decisions-{root}" art cases want
         pure s!"validated, object {if art.backend.object == prodArt.backend.object then "identical to" else "different from"} the liveness one, values right"
       | .error e => pure s!"refused at {e.stage.name}/{e.code}"
     let fresh ← IO.ofExcept ((finishWith fr.cfg fr.front m').mapError (·.render))
-    let art ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program fresh).mapError
+    let art ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program fresh).mapError
       fun e => s!"{root}: the reordered map with its own decisions was refused: {e.render}")
     let _ ← runNative logs s!"order-fresh-decisions-{root}" art cases want
     IO.println s!"PASS reordered captured list ({root}): admitted; with the liveness backend decisions {withProdDecisions}; with its own decisions validated, object {if art.backend.object == prodArt.backend.object then "identical to" else "different from"} the liveness one, {cases.length} values right"

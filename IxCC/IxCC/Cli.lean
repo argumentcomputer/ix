@@ -79,7 +79,7 @@ when no `--root` is given) and `cx_init` (`IxCC.X86.Driver` models how they are
 called; `--exe` writes an executable that calls them). With `--cert`, the
 given certificate replaces `produce`'s (so the recheck needs nothing from the
 producer). `check-cert` runs its verifier (`checkText`: the text read with every
-text and decode limit, Stage A, `Recheck.run` or `RcReplay.run`) on a certificate's
+text and decode limit, Stage A, `Recheck.run` or `RcReplay.runUnified`) on a certificate's
 text and reports acceptance or the rejection. `compile` runs the same verifier on
 the text it writes: the producer's certificate file text, which the producer has
 already read back through the same reader (`Cert.readBack`), or the given file's

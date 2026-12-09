@@ -111,7 +111,7 @@ def defBound (f : Func) : Nat :=
 
 /-- The definition sites of registers, by register: a dense array of
 `Option (Label × position)` indexed by register (`VReg` is a `Nat`), sized by
-`defBound`. Kernel-evaluable (no hash map): `RcReplay.run` reaches `checkSsa`. -/
+`defBound`. Kernel-evaluable (no hash map): `RcReplay.runUnified` reaches `checkSsa`. -/
 abbrev DefSites := Array (Option (Label × Nat))
 
 def DefSites.get? (defs : DefSites) (x : VReg) : Option (Label × Nat) :=

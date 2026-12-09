@@ -1,7 +1,7 @@
 import IxCC.Recheck.Split.Proof
 
 /-! Required axiom fences for the split recheck (`IxCC.Recheck.Split.Proof`): the equalities of the split
-runs with the monolithic ones (`runSplit_eq`, `runOptSplit_eq`, `runOptRcSplit_eq`, `runRcSplit_eq`,
+runs with the monolithic ones (`runSplit_eq`, `runOptSplit_eq`, `runOptRcSplit_eq`,
 `runRcUnifiedSplit_eq`, their memoised forms) that `--split-recheck` rests on, and the soundness
 corollaries.
 
@@ -36,12 +36,6 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 
 /-- info: 'IxCC.Recheck.Split.runOptSplit_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Split.runOptSplit_eq
-
-/-- info: 'IxCC.Recheck.Split.runRcSplitMemo_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.Split.runRcSplitMemo_eq
-
-/-- info: 'IxCC.Recheck.Split.runRcSplit_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.Split.runRcSplit_eq
 
 /-- info: 'IxCC.Recheck.Split.runRcUnifiedSplitMemo_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Split.runRcUnifiedSplitMemo_eq

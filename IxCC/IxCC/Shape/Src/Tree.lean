@@ -423,7 +423,7 @@ def rcCheckShaped (a : Recheck.RcReplay.Artifact) (sc : Cert) (ms : List (List (
     (arities : List Nat) : Bool :=
   certOk a.front.src sc && rcRootsOk a.front sc ms 0 arities
 
-/-- **`RcReplay.sound` with no escape, from the replay and the shape check.** For a
+/-- **`RcReplay.soundUnified` with no escape, from the replay and the shape check.** For a
 caller that has run the replay already (`compile`'s plain-RC checker). -/
 theorem rcCheckShaped_sound {cfg : Recheck.Config} {P : Src.Program}
     {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a)

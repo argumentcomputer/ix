@@ -26,7 +26,7 @@ standalone Linux x86-64 executables (`X86.Exe.Cert`):
      under committed `preludeFor` + committed `defaultBinding` + `N5` mode
      checking (`CompileClaim.checkCertSeedClosure`), canonical relevance
      (`Stage A`), Ixon v5 `Definition.asserts` (`EM-0`), and `Recheck.run` /
-     `runWithContracts` / `RcReplay.run` + `CompileClaim.verifyProgram`.
+     `runWithContracts` / `RcReplay.runUnified` + `CompileClaim.verifyProgram`.
   4. Deterministically re-assembles `expectedCore` via `Exe.build` or
      `Exe.buildMachine` (`planFor` + `assembleFor` + `checkFor` + `Shell.check`).
   5. Checks exact whole-image equality via `X86.Exe.Cert.checkTrailer` (blocking

@@ -797,7 +797,7 @@ def produceImmortal (cfg : Config) (input : Recheck.Input) (front : ProducedFir)
   return (p, artifact)
 
 /-- The plain-RC certificate for an already-produced front end, its replay
-(`RcReplay.run`), and decoded Ixon v5 `DefAsserts` enforcement. -/
+(`RcReplay.runUnified`), and decoded Ixon v5 `DefAsserts` enforcement. -/
 def producePlain (cfg : Config) (input : Recheck.Input) (front : ProducedFir) :
     Except Err (Produced × Artifact) := do
   let p ← finishPlainRcCert cfg front

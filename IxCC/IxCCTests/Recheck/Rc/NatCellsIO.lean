@@ -46,7 +46,7 @@ def run : IO Unit := do
     let text := ({ cert with own := retag cert.own } : Recheck.RcReplay.Cert).toText
     let tagged ← IO.ofExcept (Recheck.RcReplay.Cert.ofText text)
     unless isNatCells tagged.own do throw (IO.userError s!"{root}: the tag did not survive the text")
-    expectRefused s!"{root} run" (Recheck.RcReplay.run cfg input.program tagged)
+    expectRefused s!"{root} run" (Recheck.RcReplay.runUnified cfg input.program tagged)
     expectRefused s!"{root} runUnified" (Recheck.RcReplay.runUnified cfg input.program tagged)
     expectRefused s!"{root} runOptRc"
       (Recheck.OptReplay.runOptRc cfg input.program { rc := tagged, optLir := default })

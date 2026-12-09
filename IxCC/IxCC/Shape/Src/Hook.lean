@@ -341,7 +341,7 @@ theorem rc_neverWrong_of_check {f : Recheck.RcReplay.Front} {sc : Cert}
     exact neverWrong_of_shape_view (sig := sc.sig) (view := f.view) (sigOk_of_cert h) hroot ns
       hn.1 (rc_view_nat_ok (rc_tys_nat_of_resultTy hroot hn.2))
 
-/-- **`RcReplay.sound` for a shaped root of any result shape, given that the tree view
+/-- **`RcReplay.soundUnified` for a shaped root of any result shape, given that the tree view
 reads the shape.** The reference-counted path reads first-order constructor trees
 back, so a root may return a list or a tree. What is left as a hypothesis is `hview`:
 the root's view accepts every value of the result shape. For `nat` it is

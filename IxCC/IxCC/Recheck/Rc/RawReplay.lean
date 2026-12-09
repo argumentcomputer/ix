@@ -1,6 +1,5 @@
 import IxCC.Recheck.Rc.Replay
 import IxCC.Recheck.Rc.Produce
-import IxCC.Recheck.Rc.Proof.ObjectSound
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Own.Plain.Proof.Certificate
 import IxCC.Exe.Plain.Exe
@@ -15,7 +14,7 @@ on the execution path.
 Soundness (`runRaw_to_run`, `runRaw_sound`, `runRaw_sound_at`,
 `runRaw_plain_exe_sound`) is established by constructing a proof-only JSON
 certificate `c.toCert` and proving that any `RcRawCert` accepted by `runRaw`
-produces the exact same `Artifact` as `RcReplay.run` on `c.toCert`, reusing all
+produces the exact same `Artifact` as `RcReplay.runUnified` on `c.toCert`, reusing all
 existing `RcReplay` refinement and standalone-executable theorems unchanged. -/
 
 set_option autoImplicit false
@@ -350,10 +349,10 @@ def runRawHonoured (cfg : Config) (P : Src.Program) (c : RcRawCert) :
     Except RawReplayError Artifact :=
   (runRawFullHonoured cfg P c).map RawFull.artifact
 
-/-! ## Proof-only JSON witness and exact bridge to `RcReplay.run`
+/-! ## Proof-only JSON witness and exact bridge to `RcReplay.runUnified`
 
 None of the definitions below are called by `runRaw` or `runRawFull`; they exist
-solely to discharge `RcReplay.run cfg P c.toCert = .ok a` so every existing
+solely to discharge `RcReplay.runUnified cfg P c.toCert = .ok a` so every existing
 `RcReplay` and `Exe.Plain.Rc` theorem applies immediately. -/
 
 open Lean (Json)

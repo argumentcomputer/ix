@@ -36,12 +36,12 @@ frame theorems (`multi_sip_frame`, `pairwiseDisjointSips_frame`) live in
      `IxCC/docs/compiler-design.md`). Note that
      `ret` pops its target from the stack frame; stack-slot integrity is a
      semantic property established by the backend simulation proof (`Recheck.sound`
-     / `RcReplay.sound`), not by `Stream.check` alone.
+     / `RcReplay.soundUnified`), not by `Stream.check` alone.
 
 2. **Certified-Compilation Admission & Driver Checking**:
    - `Ring0Sip.verifyProgram` runs `CompileClaim.verifyProgram` (which replays
      the full compiler certificate via `Recheck.run`, `Recheck.runWithContracts`,
-     or `Recheck.RcReplay.run` and checks `elfHash`, `target`, `abiArity`, and
+     or `Recheck.RcReplay.runUnified` and checks `elfHash`, `target`, `abiArity`, and
      observable root signatures) AND checks `sip.driver.checkCanonical textSize`
      so `sip.driver.CanonicalOk textSize` is verified executable data, never an
      unverified external hypothesis.

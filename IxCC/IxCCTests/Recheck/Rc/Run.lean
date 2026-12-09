@@ -89,16 +89,13 @@ def verifyContractsAndPolicy : IO Unit := do
   IO.println "PASS contract-aware canonicalForSrc (.borrow/.unique), selectPolicy, and single-pass produceAuto"
 
   -- M-4 regression: plain-RC cert produced with `allowRbp := true` MUST replay under
-  -- both `RcReplay.run` and `RcReplay.runUnified` even when verifier passes `allowRbp := false`
+  -- `RcReplay.runUnified` even when verifier passes `allowRbp := false`
   -- (and vice versa for `allowRbp := false` cert under `allowRbp := true` verifier)!
   let cfg14 : Recheck.Config := { cfg with env := { allowRbp := true } }
   let cfg13 : Recheck.Config := { cfg with env := { allowRbp := false } }
   let (cert14, art14) ← IO.ofExcept ((Recheck.RcReplay.produce cfg14 input).mapError (·.message))
   unless cert14.base.allowRbp == true do
     throw (IO.userError "M-4: expected produce with allowRbp=true to record cert.base.allowRbp=true")
-  let art14From13 ← IO.ofExcept ((Recheck.RcReplay.run cfg13 input.program cert14).mapError (·.message))
-  unless art14From13.backend.object == art14.backend.object do
-    throw (IO.userError "M-4: RcReplay.run under cfg.env.allowRbp=false diverged on allowRbp=true cert")
   let art14UniFrom13 ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg13 input.program cert14).mapError (·.message))
   unless art14UniFrom13.backend.object == art14.backend.object do
     throw (IO.userError "M-4: RcReplay.runUnified under cfg.env.allowRbp=false diverged on allowRbp=true cert")
@@ -108,7 +105,7 @@ def verifyContractsAndPolicy : IO Unit := do
   let art13From14 ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg14 input.program cert13).mapError (·.message))
   unless art13From14.backend.object == art13.backend.object do
     throw (IO.userError "M-4: RcReplay.runUnified under cfg.env.allowRbp=true diverged on allowRbp=false cert")
-  IO.println "PASS M-4: RcReplay.run and runUnified honor cert.base.allowRbp across cfg.env.allowRbp"
+  IO.println "PASS M-4: RcReplay.runUnified honours cert.base.allowRbp across cfg.env.allowRbp"
 
   -- M-1 regression: `DefAsserts.rcProcIds` branches on `front.fir.hasArrPrim` so read-only
   -- array helpers (`classFor`/`classWords`/`copy`/`size`/`get`/`wrapEmpty`/`wrapSize`/`wrapGet`)

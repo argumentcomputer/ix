@@ -305,8 +305,8 @@ def runRing0Tests : IO Unit := do
   check "sip1 (gcd plainRc) policy is .plainRc and verifyProgram accepts"
     (gcdRcClaim.policy == .plainRc && sip1Rc.verifyProgram gcdInp.program && sip1Rc.verifyBytes gcdBytes gcdJson)
   let gcdRcCertParsed ← IO.ofExcept (RcReplay.Cert.ofText gcdRcCert)
-  let gcdRcArt ← ofErr "Ring0 gcd plainRc RcReplay.run" fun _ =>
-    RcReplay.run (Config.forInput gcdCfg gcdInp) gcdInp.program gcdRcCertParsed
+  let gcdRcArt ← ofErr "Ring0 gcd plainRc RcReplay.runUnified" fun _ =>
+    RcReplay.runUnified (Config.forInput gcdCfg gcdInp) gcdInp.program gcdRcCertParsed
 
   -- 2. Compile SIP 2 (`OS16-plain` heap list build + reverse + sum) and verify its Ring-0 PCC claim
   let osIxe : FilePath := "fixtures/ownership/OS16-plain.ixe"
@@ -334,8 +334,8 @@ def runRing0Tests : IO Unit := do
     (!( { sip2 with claim := { osClaim with elfHash := badAddr } }.verifyProgram osInp.program ))
 
   let osCertParsed ← IO.ofExcept (RcReplay.Cert.ofText osCert)
-  let osArt ← ofErr "Ring0 OS16-plain RcReplay.run" fun _ =>
-    RcReplay.run (Config.forInput osCfg osInp) osInp.program osCertParsed
+  let osArt ← ofErr "Ring0 OS16-plain RcReplay.runUnified" fun _ =>
+    RcReplay.runUnified (Config.forInput osCfg osInp) osInp.program osCertParsed
 
   let text1 := gcdRcArt.backend.encoded.text
   let text2 := osArt.backend.encoded.text

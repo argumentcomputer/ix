@@ -1,4 +1,4 @@
-import IxCC.Recheck.Rc.Proof.ObjectSound
+import IxCC.Recheck.Rc.Proof.Back
 import IxCC.Cfg.Rc.Proof.Array.Sound
 import IxCC.Fir.Proof.ArrayLower
 import IxCC.Fir.Proof.Retained

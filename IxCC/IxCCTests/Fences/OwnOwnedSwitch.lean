@@ -2,7 +2,7 @@ import IxCC.Cfg.Rc.Proof.Native.PhysicalSimulation
 import IxCC.Cfg.Rc.Proof.Owned.Admission
 import IxCC.Own.Plain.Proof.Certificate
 import IxCC.Own.Plain.Proof.Retained
-import IxCC.Recheck.Rc.Proof.Replay
+import IxCC.Recheck.Rc.Proof.UnifiedSound
 
 /-! Exact axiom inventory of heap stage 2's second landing: the verifier over the ownership
 checker (the activation layer's new steps, the allocation step for a multiset of tokens, admission
@@ -89,8 +89,8 @@ lemmas strengthened for it, and that nothing admitted before the switch is refus
 /-- info: 'IxCC.Own.Plain.Certificate.checkBudget_ok' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.checkBudget_ok
 
-/-- info: 'IxCC.Recheck.RcReplay.runFront_budget' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFront_budget
+/-- info: 'IxCC.Recheck.RcReplay.runFrontUnified_budget' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFrontUnified_budget
 
 /-- info: 'IxCC.Own.Plain.owned_call_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.owned_call_sim

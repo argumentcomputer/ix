@@ -14,7 +14,7 @@ import Lean.Compiler.IR.EmitUtil
 
 Two complementary build-time audits over the certified verification stack:
 
-1. **Kernel-evaluable style audit (`violations`)** over `Recheck.run` and `RcReplay.run`, covering
+1. **Kernel-evaluable style audit (`violations`)** over `Recheck.run` and `RcReplay.runUnified`, covering
    **all** project and dependency namespaces (`IxCC.*`, `IxCK.*`, `Blake3.*`,
    NOT just `IxCC.*`): no constant on the path may use well-founded recursion,
    hash maps, `implemented_by`/`extern`, library `Array` loops, or `ByteArray`
@@ -117,12 +117,12 @@ run_cmd do
   unless found.isEmpty do
     throwError "Recheck.run's path is not in kernel-evaluable style: {found.toList}"
 
-/-! The plain-RC replay too: `RcReplay.run`'s path (its own lowering, the Lir graph and
+/-! The plain-RC replay too: `RcReplay.runUnified`'s path (its own lowering, the Lir graph and
 well-formedness checks, critical-edge splitting) is in kernel-evaluable style. -/
 
 run_cmd do
   let env ← getEnv
-  let found := violations env ``IxCC.Recheck.RcReplay.run
+  let found := violations env ``IxCC.Recheck.RcReplay.runUnified
   unless found.isEmpty do
     throwError "RcReplay.run's path is not in kernel-evaluable style: {found.toList}"
 
@@ -524,13 +524,11 @@ def kernelRulings : RuntimeRulings where
   elaborationModules := #[`IxCK.Kernel.BasisGen]
   partialModules := #[`IxCC.Key]
 
-/- Pure-Lean `Recheck.run` and `Recheck.RcReplay.run` closures: strictly `Init`
+/- Pure-Lean `Recheck.run` and `Recheck.RcReplay.runUnified` closures: strictly `Init`
 and `Std`, only the 6 proved `@[csimp]`s and `IxCC.Key`'s `deriving Repr` (no
 `unsafe`, `extern`, or `implemented_by` anywhere in `IxCC.*`, `IxCK.*`, or
 `Blake3.*`). -/
 run_cmd checkRuntimeWith #[``IxCC.Recheck.run] #[`Init, `Std] recheckRulings
-
-run_cmd checkRuntimeWith #[``IxCC.Recheck.RcReplay.run] #[`Init, `Std] recheckRulings
 
 run_cmd checkRuntimeWith #[``IxCC.Recheck.RcReplay.runUnified] #[`Init, `Std] recheckRulings
 

@@ -1248,7 +1248,7 @@ used in `Anf/Shrink.lean` only, `Shrink.produce` in `Anf/Pipeline.lean` only
 (the middle end's producer), and that producer (`Pipeline.produce`,
 `produceOnce`) only there and in the producers (`Recheck/Produce.lean`,
 `Recheck/Rc/Produce.lean`): none in the checker
-(`Recheck.run`, `RcReplay.run`, `verifyProgram` and what they call), whose
+(`Recheck.run`, `RcReplay.runUnified`, `verifyProgram` and what they call), whose
 shrink walks are `Shrink.cfg`'s (the first `example` above), and none in the
 command line, whose configuration is the default (the other two). That the
 checker re-derives the choice, refusing a deviating producer's certificate

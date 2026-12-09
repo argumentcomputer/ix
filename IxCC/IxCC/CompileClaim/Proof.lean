@@ -1,7 +1,7 @@
 import IxCC.CompileClaim
 import IxCC.Compiler.Proof
 import IxCC.Recheck.Proof.Soundness
-import IxCC.Recheck.Rc.Proof.ObjectSound
+import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Recheck.Proof.RootShape
 import IxCC.Recheck.Rc.Proof.RootTree
 import IxCC.Recheck.OptReplay
@@ -2051,7 +2051,7 @@ case of the plain-RC `GoesWrong` (the view rejects the result) happens there
 only when the result is not of the root's plain-RC shape: the constructor
 trees of its declared first-order type, or its `ResultShape` for a root
 returning the pinned `Nat` or `Bool` (`Recheck.RcReplay.RootWrongOffPlainShape`,
-`Recheck.RcReplay.Artifact.goesWrong_plainRoot`). -/
+`Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified`). -/
 
 /-- Under `.plainRc`, `verifyProgram`'s artifact (standard or certified `--opt`) goes wrong
 at the claim's root only off the root's plain-RC shape. -/

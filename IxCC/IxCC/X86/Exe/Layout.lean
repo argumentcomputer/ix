@@ -36,7 +36,7 @@ file `other` for both calls. The shell calls them from two call sites (two
 return addresses, `driver` at each) and enters them with different
 caller-saved registers. `X86.LinkedAt` models such a caller: the root is
 called from a `Driver.Site` of its own, and the object theorems hold for it
-(`Recheck.sound_at`, `RcReplay.sound_at`).
+(`Recheck.sound_at`, `RcReplay.soundUnified_at`).
 -/
 
 namespace IxCC.X86.Exe

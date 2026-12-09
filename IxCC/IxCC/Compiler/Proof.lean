@@ -1,7 +1,6 @@
 import IxCC.Recheck
 import IxCC.Recheck.Proof.Compile
 import IxCC.Recheck.Rc.Produce
-import IxCC.Recheck.Rc.Proof.ObjectSound
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Own.Plain.Proof.Language
 import IxCC.Own.Plain.Proof.Certificate
@@ -424,7 +423,7 @@ theorem produceImmortal_parts {cfg : Recheck.Config} {inp : Recheck.Input}
       exact ⟨rfl, (Recheck.DefAsserts.runWithReading_ok hr).1⟩
 
 /-- What `RcReplay.producePlain` computed: the plain-RC certificate and its
-`RcReplay.run`. -/
+`RcReplay.runUnified`. -/
 theorem producePlain_parts {cfg : Recheck.Config} {inp : Recheck.Input}
     {front : Recheck.RcReplay.ProducedFir} {p : Recheck.RcReplay.Produced}
     {a : Recheck.RcReplay.Artifact}
@@ -455,7 +454,7 @@ theorem produceImmortal_text {cfg : Recheck.Config} {inp : Recheck.Input}
 
 /-- **The plain-RC finisher's text is what was verified.** The plain-RC certificate file text
 `RcReplay.producePlain` produced (`finishPlainRcCert`'s `text`) is read by the verifier's reader
-(`RcReplay.Cert.parse`) as exactly the certificate `RcReplay.run` accepted. -/
+(`RcReplay.Cert.parse`) as exactly the certificate `RcReplay.runUnified` accepted. -/
 theorem producePlain_text {cfg : Recheck.Config} {inp : Recheck.Input}
     {front : Recheck.RcReplay.ProducedFir} {p : Recheck.RcReplay.Produced}
     {a : Recheck.RcReplay.Artifact}
@@ -856,12 +855,5 @@ theorem run_front {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
     (h : run cfg P c = .ok a) :
     front cfg P c = .ok (a.src, a.checked) :=
   (runLir_spec (run_parts h).1).1
-
-/-- Projection from `Recheck.RcReplay.run` to the front-end recheck step
-`Recheck.front` (`Src.Table.ofCert`, then `Src.Recheck.annotation`, which runs `Lazify.run`). -/
-theorem RcReplay.run_front {cfg : Config} {P : Src.Program} {c : RcReplay.Cert}
-    {a : RcReplay.Artifact} (h : RcReplay.run cfg P c = .ok a) :
-    front cfg P c.base = .ok (a.front.src, a.front.checked) :=
-  (RcReplay.runFront_spec (RcReplay.run_parts h).1).1
 
 end IxCC.Recheck

@@ -18,7 +18,7 @@ axioms:
   `runSplit_sound_of_eval`, `runSplit_sound_nat`, `runSplit_sound_ctor0`:
   every existing end-to-end soundness theorem carries over unchanged.
 - `runOptSplit_eq`, `runOptSplitMemo_eq`, `runOptRcSplit_eq`,
-  `runOptRcSplitMemo_eq`, `runRcSplit_eq`, `runRcSplitMemo_eq`,
+  `runOptRcSplitMemo_eq`,
   `runRcUnifiedSplit_eq`, `runRcUnifiedSplitMemo_eq`:
   exact checker equality for the `--opt` and plain-RC split/memoized drivers.
 -/
@@ -1916,47 +1916,6 @@ theorem runOptRcSplitMemo_eq {memo : FuncMemo} (hm : memo.Valid)
           have h := backHalfSplitMemo_eq hm compactLir cert.rc.base.alloc cert.rc.base.frames cert.rc.base.order
             bcfg.reps bcfg.env Err.ofBackend
           exact ⟨by rw [h.1], h.2⟩
-
-/-- Exact equality of `runRcSplit` with `Recheck.RcReplay.run`. -/
-theorem runRcSplit_eq (cfg : Config) (P : Src.Program) (c : RcReplay.Cert) :
-    runRcSplit cfg P c = RcReplay.run cfg P c := by
-  unfold runRcSplit RcReplay.run
-  cases RcReplay.runFront cfg P c with
-  | error _ => rfl
-  | ok f =>
-      simp only [bind, Except.bind]
-      let root := (f.src.roots.head?.map (·.1)).getD default
-      let provenance := cfg.provenance.getD (.ixir1Policy root 3 1)
-      let cfg' := { cfg with provenance := some provenance }
-      let rcEnv := f.env (Recheck.replayEnv cfg' c.base)
-      let bcfg := { Recheck.backendConfig cfg' f.lowered root c.base with reps := f.reps, env := rcEnv }
-      have hb := backHalfSplit_eq f.lowered.program c.base.alloc c.base.frames c.base.order
-        f.reps rcEnv bcfg.provenance Err.ofBackend
-      have hcfg : ({ layouts := some c.base.frames, order := some c.base.order,
-                     reps := f.reps, provenance := bcfg.provenance, env := rcEnv } : Backend.Config) = bcfg :=
-        backendConfig_reconstruct bcfg c.base.frames c.base.order rfl rfl rfl rfl
-      unfold RcReplay.backTyped
-      rw [hb, hcfg]
-
-/-- Exact equality + cache coherence for `runRcSplitMemo`. -/
-theorem runRcSplitMemo_eq {memo : FuncMemo} (hm : memo.Valid)
-    (cfg : Config) (P : Src.Program) (c : RcReplay.Cert) :
-    (runRcSplitMemo memo cfg P c).1 = RcReplay.run cfg P c ∧
-    (runRcSplitMemo memo cfg P c).2.Valid := by
-  unfold runRcSplitMemo
-  rw [← runRcSplit_eq]
-  unfold runRcSplit
-  cases RcReplay.runFront cfg P c with
-  | error _ => exact ⟨rfl, hm⟩
-  | ok f =>
-      dsimp only [bind, Except.bind]
-      let root := (f.src.roots.head?.map (·.1)).getD default
-      let provenance := cfg.provenance.getD (.ixir1Policy root 3 1)
-      let cfg' := { cfg with provenance := some provenance }
-      let rcEnv := f.env (Recheck.replayEnv cfg' c.base)
-      have h := backHalfSplitMemo_eq hm f.lowered.program c.base.alloc c.base.frames c.base.order
-        f.reps rcEnv Err.ofBackend
-      exact ⟨by rw [h.1], h.2⟩
 
 /-- Exact equality of `runRcUnifiedSplit` with `Recheck.RcReplay.runUnified`. -/
 theorem runRcUnifiedSplit_eq (cfg : Config) (P : Src.Program) (c : RcReplay.Cert)

@@ -218,8 +218,8 @@ inputs are covered). -/
 /-- info: 'IxCC.Recheck.Artifact.covered_head' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Artifact.covered_head
 
-/-- info: 'IxCC.Recheck.RcReplay.Artifact.covered_head' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Artifact.covered_head
+/-- info: 'IxCC.Recheck.RcReplay.Artifact.covered_head_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Artifact.covered_head_unified
 
 /-! A root whose caller would pass a closure (`Recheck.fnParam?`): the parameter
 it refuses is in the declared telescope and is not `Nat`. A call in tail

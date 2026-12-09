@@ -4,14 +4,12 @@ import IxCC.Backend.Proof.Emit
 import IxCC.Recheck.Proof.Parts
 import IxCC.Recheck.Proof.Front
 import IxCC.Recheck.Rc.Proof.Parts
-import IxCC.Recheck.Rc.Proof.Roots
-import IxCC.Recheck.Rc.Proof.Exports
-import IxCC.Recheck.Rc.Proof.FrontParts
+import IxCC.Recheck.Rc.Proof.UnifiedSound
 
 /-!
 # The executable theorems (X0-P)
 
-For an object `Recheck.run` (or `RcReplay.run`) made, whose first root
+For an object `Recheck.run` (or `RcReplay.runUnified`) made, whose first root
 `Exe.machine` accepts, and the executable `Machine.writeChecked` wrote of it,
 every finite trace of the process from the loader's post-state, under the
 platform's system calls, is one `Process.Outcome` allows for the source's
@@ -202,7 +200,7 @@ theorem machine_exe_unspecified (h : Recheck.run cfg P c = .ok a) {r : Recheck.R
 
 end Immortal
 
-/-- `toRecheckArtifact`'s artifact: `RcReplay.run`'s levels, object and roots. -/
+/-- `toRecheckArtifact`'s artifact: `RcReplay.runUnified`'s levels, object and roots. -/
 theorem toRecheck_spec {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact} {a' : Recheck.Artifact}
     (h' : a.toRecheckArtifact c = .ok a') :
     ∃ xv xl, a' =
