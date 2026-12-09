@@ -149,6 +149,54 @@ theorem getNat_putNat (n : Nat) (r : List UInt8) (h : n < natBound) :
 theorem getBool_putBool (b : Bool) (r : List UInt8) : getBool (putBool b ++ r) = some (b, r) := by
   cases b <;> rfl
 
+theorem getListN_putList {α : Type} {f : Dec α} {put : α → List UInt8} (xs : List α)
+    (r : List UInt8) (h : ∀ x ∈ xs, ∀ r, f (put x ++ r) = some (x, r)) :
+    getListN f xs.length (xs.flatMap put ++ r) = some (xs, r) := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.length_cons, List.flatMap_cons, List.append_assoc, getListN,
+      h x List.mem_cons_self, ih (fun y hy => h y (List.mem_cons_of_mem x hy))]
+
+private theorem length_le_flatMap {α : Type} {put : α → List UInt8} (xs : List α)
+    (hne : ∀ x ∈ xs, put x ≠ []) : xs.length ≤ (xs.flatMap put).length := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    simp only [List.flatMap_cons, List.length_append, List.length_cons]
+    have h1 : 0 < (put x).length := by
+      cases hp : put x with
+      | nil => exact absurd hp (hne x List.mem_cons_self)
+      | cons _ _ => simp
+    have h2 := ih (fun y hy => hne y (List.mem_cons_of_mem x hy))
+    omega
+
+/-- A list round-trips when its count is below `natBound` and each element round-trips from a
+nonempty encoding. -/
+theorem getList_putList {α : Type} {f : Dec α} {put : α → List UInt8} (xs : List α)
+    (r : List UInt8) (hlen : xs.length < natBound) (hne : ∀ x ∈ xs, put x ≠ [])
+    (h : ∀ x ∈ xs, ∀ r, f (put x ++ r) = some (x, r)) :
+    getList f (putList put xs ++ r) = some (xs, r) := by
+  have hle : xs.length ≤ (xs.flatMap put ++ r).length := by
+    have := length_le_flatMap xs hne
+    simp only [List.length_append]
+    omega
+  simp only [getList, putList, List.append_assoc, getNat_putNat _ _ hlen, hle, ↓reduceIte,
+    getListN_putList xs r h]
+
+theorem getPair_putPair {α β : Type} {f : Dec α} {g : Dec β} {putA : α → List UInt8}
+    {putB : β → List UInt8} (p : α × β) (r : List UInt8)
+    (hf : ∀ r, f (putA p.1 ++ r) = some (p.1, r)) (hg : ∀ r, g (putB p.2 ++ r) = some (p.2, r)) :
+    getPair f g (putPair putA putB p ++ r) = some (p, r) := by
+  simp only [getPair, putPair, List.append_assoc, hf, hg]
+
+theorem getOption_putOption {α : Type} {f : Dec α} {put : α → List UInt8} (o : Option α)
+    (r : List UInt8) (h : ∀ a ∈ o, ∀ r, f (put a ++ r) = some (a, r)) :
+    getOption f (putOption put o ++ r) = some (o, r) := by
+  cases o with
+  | none => rfl
+  | some a => simp only [putOption, List.cons_append, getOption, h a rfl]
+
 /-! ## Hostile inputs -/
 
 #guard getNat [] == none
