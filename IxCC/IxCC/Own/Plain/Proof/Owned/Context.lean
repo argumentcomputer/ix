@@ -274,6 +274,35 @@ theorem isDun_setImmUniq : (Γ.setImmUniq x).isDun y = (decide (y = x) || Γ.isD
   split <;> simp_all
 theorem dun_clearUniq : (Γ.clearUniq x).dun = interSet Γ.imm (Γ.dun.erase x) := rfl
 
+section markDun
+variable (d : Bool)
+@[simp] theorem imm_markDun : (Γ.markDun x d).imm = Γ.imm := rfl
+@[simp] theorem own_markDun : (Γ.markDun x d).own = Γ.own := rfl
+@[simp] theorem brw_markDun : (Γ.markDun x d).brw = Γ.brw := rfl
+@[simp] theorem pbrw_markDun : (Γ.markDun x d).pbrw = Γ.pbrw := rfl
+@[simp] theorem ctorOf_markDun : (Γ.markDun x d).ctorOf = Γ.ctorOf := rfl
+@[simp] theorem projOf_markDun : (Γ.markDun x d).projOf = Γ.projOf := rfl
+@[simp] theorem uniq_markDun : (Γ.markDun x d).uniq = Γ.uniq := rfl
+@[simp] theorem rset_markDun : (Γ.markDun x d).rset = Γ.rset := rfl
+@[simp] theorem epoch_markDun : (Γ.markDun x d).epoch = Γ.epoch := rfl
+@[simp] theorem total_markDun : (Γ.markDun x d).total = Γ.total := rfl
+@[simp] theorem isImm_markDun : (Γ.markDun x d).isImm y = Γ.isImm y := rfl
+@[simp] theorem isPbrw_markDun : (Γ.markDun x d).isPbrw y = Γ.isPbrw y := rfl
+@[simp] theorem isUniq_markDun : (Γ.markDun x d).isUniq y = Γ.isUniq y := rfl
+@[simp] theorem tokens_markDun : (Γ.markDun x d).tokens y = Γ.tokens y := rfl
+@[simp] theorem borrowed_markDun : (Γ.markDun x d).borrowed y = Γ.borrowed y := rfl
+@[simp] theorem avail_markDun : (Γ.markDun x d).avail y = Γ.avail y := rfl
+@[simp] theorem known_markDun : (Γ.markDun x d).known y = Γ.known y := rfl
+@[simp] theorem markDun_false : Γ.markDun x false = Γ := rfl
+theorem isDun_markDun :
+    (Γ.markDun x d).isDun y = (d && decide (y = x) || Γ.isDun y) := by
+  cases d
+  · simp [markDun, isDun]
+  · simp only [isDun, markDun, ↓reduceIte, Src.NatSet.insert, Src.NatMap.contains,
+      Src.NatMap.get?_insert]
+    split <;> simp_all
+end markDun
+
 theorem borrowed_eq : Γ.borrowed y = (Γ.brw.get? y == some Γ.epoch) := rfl
 
 theorem avail_eq : Γ.avail y = (Γ.isImm y || decide (0 < Γ.tokens y) || Γ.borrowed y || Γ.isPbrw y) := rfl

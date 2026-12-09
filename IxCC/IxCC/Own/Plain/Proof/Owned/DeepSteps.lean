@@ -252,55 +252,6 @@ theorem DeepOwnedState.pbrw_avoid_dun {functions : Signatures} {H : Heap nc}
   exact (IsoClosed.of_deepUniqVal st.flat.counts hd).not_reachableFrom
     (fun j hrj => by obtain ⟨_, _, hext, _⟩ := hd.2 j hrj; exact hext) hreach k hrk rfl
 
-/-- Allocation of a fresh cell whose fields are all `DeepUniqVal` in `H` produces a `DeepUniqVal`
-root cell in `H' = (H.alloc .rc b).2`. -/
-theorem DeepUniqVal.of_alloc_fields {ctors : List Lam.CtorInfo} {H : Heap nc}
-    {external : Nat → Nat} {owned' : List RVal} {b : Body} {strictCtor0 : Bool}
-    (hu : UniqVal ctors (H.alloc .rc b).2 external owned' (H.alloc .rc b).1 strictCtor0)
-    (hfields : ∀ u, u ∈ b.fields →
-      (∀ c, u = .ctor0 c → strictCtor0 = true →
-        ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0) ∧
-      ∀ k, ReachFromVal H u k →
-        ∃ bk, H.cell? k = some (.live 1 .dyn bk) ∧ external k = 0 ∧
-          (∀ c, RVal.ctor0 c ∈ bk.fields → strictCtor0 = true →
-            ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0)) :
-    DeepUniqVal ctors (H.alloc .rc b).2 external owned' (H.alloc .rc b).1 strictCtor0 := by
-  refine ⟨hu, ?_⟩
-  have hloc : (H.alloc .rc b).1 = .loc H.size := rfl
-  have hcNew : (H.alloc .rc b).2.cell? H.size = some (.live 1 .dyn b) := by
-    simp [Heap.alloc, Heap.cell?, Heap.size, AllocPol.mode]
-  have hextNew : external H.size = 0 := by
-    rw [hloc] at hu
-    obtain ⟨_, _, hext, _, _⟩ := hu
-    exact hext
-  have hsplit : ∀ q, ReachFromVal (H.alloc .rc b).2 (.loc H.size) q →
-      q = H.size ∨ ∃ u, u ∈ b.fields ∧ ReachFromVal H u q := by
-    intro q hrq
-    induction hrq with
-    | root hv => cases hv; exact Or.inl rfl
-    | @step p' rc'' m'' b'' q' hrp' hcp' hmq' ih =>
-      rcases ih with rfl | ⟨u, hu', hru⟩
-      · rw [hcNew] at hcp'
-        obtain ⟨-, -, rfl⟩ := Cell.live.inj (Option.some.inj hcp')
-        exact Or.inr ⟨.loc q', hmq', .root rfl⟩
-      · obtain ⟨bp', hcp0', _, _⟩ := (hfields u hu').2 p' hru
-        have hlt' : p' < H.size := Proof.cell?_some hcp0'
-        have hne' : p' ≠ H.cells.size := Nat.ne_of_lt hlt'
-        have hcellEq' : (H.alloc .rc b).2.cell? p' = H.cell? p' := by
-          simp [Heap.alloc, Heap.cell?, Array.getElem?_push, hne']
-        rw [hcellEq'] at hcp'
-        exact Or.inr ⟨u, hu', .step hru hcp' hmq'⟩
-  intro k hrk
-  rw [hloc] at hrk
-  rcases hsplit k hrk with rfl | ⟨u, hu', hruk⟩
-  · refine ⟨b, hcNew, hextNew, fun c hc => (hfields (.ctor0 c) hc).1 c rfl⟩
-  · obtain ⟨bk, hck, hextk, hleaf⟩ := (hfields u hu').2 k hruk
-    have hlt : k < H.size := Proof.cell?_some hck
-    have hne : k ≠ H.cells.size := Nat.ne_of_lt hlt
-    have hcellEq : (H.alloc .rc b).2.cell? k = H.cell? k := by
-      simp [Heap.alloc, Heap.cell?, Array.getElem?_push, hne]
-    exact ⟨bk, hcellEq.trans hck, hextk, hleaf⟩
-
 /-- Reusing a unique cell `l` (`Rc.reuseCell H l b = some (r, H')`) with `DeepUniqVal` fields
 that cannot reach `l` produces a `DeepUniqVal` root cell in `H'`. -/
 theorem DeepUniqVal.of_reuse_fields {ctors : List Lam.CtorInfo} {H H' : Heap nc}

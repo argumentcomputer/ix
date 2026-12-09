@@ -645,7 +645,9 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
             cases hEq; omega
           exact ⟨(H.alloc .rc { ctor := c, fields := vs }).1, (H.alloc .rc { ctor := c, fields := vs }).2,
             (H.alloc .rc { ctor := c, fields := vs }).1 :: owned₁, hr,
-            pre₂.bindUniqOwned hx hresult hbal' hvU hpvNew, hreach,
+            (pre₂.bindUniqOwned hx hresult hbal' hvU hpvNew).markDun (fun hd =>
+              ⟨by simp [Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
+                DunVal.of_alloc_fields hbal' hvU (st.pre.allDun_fields hvs hd)⟩), hreach,
             hprivLoc.mono (fun _ h => Or.inl h)⟩
       · simp [Fir.evalRhs, hws, harity] at hw
   | proj y key i =>

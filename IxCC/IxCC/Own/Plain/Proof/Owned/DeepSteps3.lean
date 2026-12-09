@@ -989,8 +989,8 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
         simp only [ht, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hbind
         obtain ⟨htc, hsub1⟩ := DeepCtx.takeArgsCheckDun_ctx ht
         have hwk1 := Ctx.takeArgs_weaker htc
-        have hctxEq' : Γ'.ctx = Γ₁.ctx.addUniqOwn x := by
-          rw [← hbind]; cases allDun <;> rfl
+        have hctxEq' : Γ'.ctx = (Γ₁.ctx.addUniqOwn x).markDun x (Γ.ctx.allDun args) := by
+          rw [← hbind]
         have hflF : c.fieldless = false := by
           simp only [Fir.CtorInfo.fieldless]; exact har
         have hAlloc : ∃ vs, Own.evalArgs ρo args = some vs ∧
@@ -1047,7 +1047,7 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
                 simpa [had, DeepCtx.isDun, DeepCtx.addDunOwn, Src.NatSet.insert,
                   Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ hyx] using hy
               | false => simp only [had, Bool.false_eq_true, ↓reduceIte, DeepCtx.addUniqOwn] at hy; exact hy
-            simp only [Ctx.isUniq, Ctx.addUniqOwn, Src.NatSet.insert, Src.NatMap.contains,
+            simp only [Ctx.isUniq, Ctx.uniq_markDun, Ctx.addUniqOwn, Src.NatSet.insert, Src.NatMap.contains,
               Src.NatMap.get?_insert_ne _ _ hyx]
             exact hsub1U y hy1
         have hdun' : ∀ y, Γ'.isDun y = true →
@@ -1111,11 +1111,11 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
                apply hwk1.avail
                rw [hctxEq'] at hy
                simp only [Ctx.avail_eq, Ctx.isImm, Ctx.tokens_eq, Ctx.borrowed_eq, Ctx.isPbrw,
-                 Ctx.addUniqOwn, Ctx.addOwn, Src.NatMap.get?_insert_ne _ _ hyx] at hy ⊢
+                 Ctx.markDun, Ctx.addUniqOwn, Ctx.addOwn, Src.NatMap.get?_insert_ne _ _ hyx] at hy ⊢
                exact hy,
            fun k hk s hs => st.isoNoSlot k hk s (by rw [hctxEq'] at hs; simpa [Src.NatMap.contains, hwk1.rset] using hs),
            hsub', hdun',
-           by rw [hctxEq']; simp only [Ctx.addUniqOwn, Ctx.addOwn, hwk1.pbrw]
+           by rw [hctxEq']; simp only [Ctx.markDun, Ctx.addUniqOwn, Ctx.addOwn, hwk1.pbrw]
               exact st.stack.bind x (H.alloc .rc { ctor := c, fields := vs }).1 w hx,
            st.scope.bind x⟩,
           hreach, hiso⟩

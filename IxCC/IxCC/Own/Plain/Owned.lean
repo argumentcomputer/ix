@@ -117,6 +117,19 @@ reaches no heap cell, so it is also deeply unique. -/
 def setImmUniq (Γ : Ctx) (x : Var) : Ctx :=
   { Γ.setImm x with uniq := Γ.uniq.insert x, dun := Γ.dun.insert x }
 
+/-- When `d`, records `x` as deeply unique; every other component is unchanged. -/
+def markDun (Γ : Ctx) (x : Var) (d : Bool) : Ctx :=
+  { Γ with dun := if d then Γ.dun.insert x else Γ.dun }
+
+/-- A deeply unique constructor argument: a literal, an erased value, or a `dun` variable. -/
+def argDun (Γ : Ctx) : Arg → Bool
+  | .var y => Γ.isDun y
+  | _ => true
+
+/-- Read before the arguments are consumed. A non-immediate `dun` variable has one token, so a
+repeated one fails the second `take`. -/
+def allDun (Γ : Ctx) (args : List Arg) : Bool := args.all Γ.argDun
+
 def setBorrow (Γ : Ctx) (x : Var) : Ctx := { Γ with brw := Γ.brw.insert x Γ.epoch }
 
 def setPbrw (Γ : Ctx) (x : Var) : Ctx := { Γ with pbrw := Γ.pbrw.insert x }
@@ -477,7 +490,7 @@ def bindCtx (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
   | .arg _ => .ok (Γ.setImmUniq x)
   | .ctor c args =>
     if c.arity == 0 then .ok (if ctor0Valid ctors c then Γ.setImmUniq x else Γ.setImm x)
-    else do return (← Γ.takeArgs args).addUniqOwn x
+    else do return ((← Γ.takeArgs args).addUniqOwn x).markDun x (Γ.allDun args)
   | .call f args => do
     let bs := borrows.getD f []
     let (us, retU) := uniqs.getD f ([], false)
@@ -1369,7 +1382,8 @@ def bindStepDeep (Γ : DeepCtx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .le
       .ok (if ctor0Valid ctors c then Γ.setImmDun x else Γ.setImm x)
     else do
       let (Γ₁, allDun) ← takeArgsCheckDun Γ args
-      return if allDun then Γ₁.addDunOwn x else Γ₁.addUniqOwn x
+      return { (if allDun then Γ₁.addDunOwn x else Γ₁.addUniqOwn x) with
+        ctx := (Γ₁.ctx.addUniqOwn x).markDun x (Γ.ctx.allDun args) }
   | .call f args => do
     let bs := borrows.getD f []
     let (us, retU) := uniqs.getD f ([], false)

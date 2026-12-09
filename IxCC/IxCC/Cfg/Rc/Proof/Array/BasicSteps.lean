@@ -3973,11 +3973,14 @@ theorem arr_allocation_result
           rw [Own.Proof.alloc_fst] at hEq; cases hEq
           have := (pre₁.localPriv_closed.1 _ (pre₁.localPrivK_of_privPreserved pre₂ hprivLoc hl)); omega
         have state : Own.Plain.OwnedState (Own.Plain.signatures F) allocated.2 external (live ++ [x])
-            (Γ₁.addUniqOwn x) (sourceEnv.insert x (.ctor ctor logical))
+            ((Γ₁.addUniqOwn x).markDun x (Γ.allDun args)) (sourceEnv.insert x (.ctor ctor logical))
             (ownedEnv.insert x allocated.1) (allocated.1 :: owned₁) lex Δ sourceJoins ownedJoins
             borrows uniqs retUniq F.ctors F.known priv rslots slotVals
             jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
-          pre₂.bindUniqOwned fresh hdenNew hbal' huniqNew hnoPrivNew
+          (pre₂.bindUniqOwned fresh hdenNew hbal' huniqNew hnoPrivNew).markDun (fun hd =>
+            ⟨by simp [Own.Plain.Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
+              Own.Plain.DunVal.of_alloc_fields hbal' huniqNew
+                (before.owned.pre.allDun_fields ownArgs hd)⟩)
         -- Build `ValRepOk` for the freshly allocated constructor cell
         have hlb := LiveBack.of_alloc H .rc { ctor, fields }
         have hliveFwd : ∀ l' r0 m b, l' < H.size → H.cell? l' = some (.live r0 m b) →
@@ -4071,7 +4074,7 @@ theorem arr_allocation_result
         have havailSub : ∀ z, z ≠ x → (Γ₁.addUniqOwn x).avail z = true → Γ.avail z = true :=
           fun z hne hz => weaker.avail (ctx_addUniqOwn_avail_ne hne hz)
         have hshape' : ArrShapeState F allocated.2 (placeAddr addresses H.size address) mem'
-            source.fn (Γ₁.addUniqOwn x) (sourceEnv.insert x (.ctor ctor logical))
+            source.fn ((Γ₁.addUniqOwn x).markDun x (Γ.allDun args)) (sourceEnv.insert x (.ctor ctor logical))
             (ownedEnv.insert x allocated.1) sourceJoins ownedJoins k :=
           arrShape_bind_update before.shape heap.ready heap.ordered hak hlb before.lexical.2.2.2.1
             ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkFs⟩
@@ -4098,11 +4101,11 @@ theorem arr_allocation_result
             slots' lists' :=
           ⟨hready'', Own.Rc.heapOk_alloc heap.ordered hbodyOrd,
             heap.compatible.alloc hbodyOk, heap.extent⟩
-        have huok' : ArrayUniq.UOk (Γ₁.addUniqOwn x)
+        have huok' : ArrayUniq.UOk ((Γ₁.addUniqOwn x).markDun x (Γ.allDun args))
             (ArrayUniq.stepUniqBind uniqVars x (.ctor ctor args) uniqs F.ctors) :=
           before.uok.bindStep hbindOrig (fun y hu hi => (before.owned.uniqOk y hu).1 hi)
         have activation : ArrActivation F P pairs lp allocated.2 (placeAddr addresses H.size address)
-            mem' external (live ++ [x]) (Γ₁.addUniqOwn x) Δ
+            mem' external (live ++ [x]) ((Γ₁.addUniqOwn x).markDun x (Γ.allDun args)) Δ
             (sourceEnv.insert x (.ctor ctor logical)) (ownedEnv.insert x allocated.1)
             (allocated.1 :: owned₁) lex sourceJoins ownedJoins k
             (funcFirst bodies source.fn sourceFunction) function
@@ -4129,7 +4132,7 @@ theorem arr_allocation_result
           ⟨mem', rfl, hak⟩ (by omega)
           (next allocated.2 (placeAddr addresses H.size address) external retUniq priv rslots slotVals
             jUniqs (ArrayUniq.stepUniqBind uniqVars x (.ctor ctor args) uniqs F.ctors)
-            (live ++ [x]) (Γ₁.addUniqOwn x) Δ (sourceEnv.insert x (.ctor ctor logical))
+            (live ++ [x]) ((Γ₁.addUniqOwn x).markDun x (Γ.allDun args)) Δ (sourceEnv.insert x (.ctor ctor logical))
             (ownedEnv.insert x allocated.1) (allocated.1 :: owned₁) lex ownedJoins sourceFunction
             function { source with rest := tail, env := source.env.insert x allocated.1 } after
             mem' context base bump' limit regionBytes slots' lists' callers sourceLookup

@@ -721,7 +721,7 @@ theorem deep_allocation_result
   obtain ⟨Γ₁, taken, hΓ'Eq⟩ := Own.Plain.except_bind_ok hctx
   have hpbrwEq : Γ'.ctx.pbrw = Γ.ctx.pbrw := by
     simp only [pure, Except.pure, Except.ok.injEq] at hΓ'Eq
-    rw [← hΓ'Eq]; simp only [Own.Plain.Ctx.pbrw_addUniqOwn, (Own.Plain.Ctx.takeArgs_weaker taken).pbrw]
+    rw [← hΓ'Eq]; simp only [Own.Plain.Ctx.pbrw_markDun, Own.Plain.Ctx.pbrw_addUniqOwn, (Own.Plain.Ctx.takeArgs_weaker taken).pbrw]
   obtain ⟨fields, logical, owned₁, ownArgs, sourceArgs, den, inv₁, refs, _⟩ :=
     Own.Plain.takeArgs_sem before.owned.takeInv taken
   have arity : fields.length = ctor.arity := (Own.evalArgs_length ownedEnv ownArgs).trans argsArity

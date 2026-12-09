@@ -193,10 +193,13 @@ theorem allocation_resultN {natCells : Bool}
       have hlt : l < H.size := (pre₁.localPriv_closed.1 _ (pre₁.localPrivK_of_privPreserved pre₂ hprivLoc hl))
       simp only [allocated, Own.Heap.alloc, Own.Heap.size] at hEq hlt
       cases hEq; omega
-    have state := pre₂.bindUniqOwned fresh result hbal' hvU hpvNew
+    have state := (pre₂.bindUniqOwned fresh result hbal' hvU hpvNew).markDun
+      (x := x) (d := Γ.allDun args) (fun hd =>
+      ⟨by simp [Own.Plain.Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
+        Own.Plain.DunVal.of_alloc_fields hbal' hvU (before.owned.pre.allDun_fields ownArgs hd)⟩)
     have activation : Activation F P pairs
         (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) allocated.2
-        (placeFresh addresses H.size address) external (live ++ [x]) (Γ₁.addUniqOwn x) Δ
+        (placeFresh addresses H.size address) external (live ++ [x]) ((Γ₁.addUniqOwn x).markDun x (Γ.allDun args)) Δ
         (sourceEnv.insert x (.ctor ctor logical)) (ownedEnv.insert x allocated.1)
         (allocated.1 :: owned₁) lex sourceJoins ownedJoins k
         (funcFirst bodies source.fn sourceFunction) function
@@ -222,7 +225,7 @@ theorem allocation_resultN {natCells : Bool}
     exact ResultAt.prefix trace hreach (hprivLoc.mono (fun _ h => Or.inl h)) history
       (by omega)
       (next allocated.2 (placeFresh addresses H.size address) external retUniq priv rslots slotVals
-        jUniqs (live ++ [x]) (Γ₁.addUniqOwn x) Δ
+        jUniqs (live ++ [x]) ((Γ₁.addUniqOwn x).markDun x (Γ.allDun args)) Δ
         (sourceEnv.insert x (.ctor ctor logical)) (ownedEnv.insert x allocated.1)
         (allocated.1 :: owned₁) lex ownedJoins sourceFunction function
         {source with rest := tail, env := source.env.insert x allocated.1}

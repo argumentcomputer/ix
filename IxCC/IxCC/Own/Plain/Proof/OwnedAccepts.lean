@@ -433,11 +433,13 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
       rintro Γ₁ ⟨t₁, h₁⟩ ⟨Γ₂, ht, h₂⟩
       have hknown := shape_unknown h₁ hx' hxi
       cases hc : c.arity == 0
-      · have hb : bindCtx Γ₁ x (.ctor c args) .leaf .leaf ctors = .ok (Γ₂.addUniqOwn x) := by
+      · have hb : bindCtx Γ₁ x (.ctor c args) .leaf .leaf ctors =
+            .ok ((Γ₂.addUniqOwn x).markDun x (Γ₁.allDun args)) := by
           simp only [bindCtx, hc, Bool.false_eq_true, ↓reduceIte, ht] <;> rfl
         refine checkCode_bind_of hknown hb ?_
         rw [show nextImm imm x (.ctor c args) = imm by simp [nextImm, isImmRhs, hc]]
-        exact lowerCode_checks functions k (canon_bindUniqOwn h hx' h₂ h.immIn imm h.immSub) hk hfk
+        exact lowerCode_checks functions k
+          ((canon_bindUniqOwn h hx' h₂ h.immIn imm h.immSub).markDun x _) hk hfk
       · have hnil : args = [] := by
           rw [beq_iff_eq] at hc
           rw [hc] at hlen

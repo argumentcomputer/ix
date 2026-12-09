@@ -1183,6 +1183,75 @@ theorem OwnedPre.cutDunIf (pre : OwnedPre functions H external live Γ ρf ρo o
   pre.weaker (Ctx.cutDunIf_weaker Γ cut)
     (by obtain ⟨t, ht, hr⟩ := pre.roots; exact ⟨t, ht.same rfl rfl, hr⟩) (fun _ => Nat.le_refl _)
 
+/-- Marking `x` deeply unique needs `x` unique and its value a `DunVal`. -/
+theorem OwnedState.markDun (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0) {x : Var} {d : Bool}
+    (hx : d = true → Γ.isUniq x = true ∧
+      ∃ v, ρo.get? x = some v ∧ DunVal ctors H external (owned ++ slotVals) v strictCtor0) :
+    OwnedState functions H external live (Γ.markDun x d) ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+  cases d with
+  | false => exact st
+  | true =>
+    obtain ⟨hu, hv⟩ := hx rfl
+    obtain ⟨toks, htok, hr⟩ := st.roots
+    obtain ⟨skeys, hsk, hsr⟩ := st.slotRoots
+    exact { st with
+      roots := ⟨toks, htok.same rfl rfl, hr⟩
+      slotRoots := ⟨skeys, hsk.same rfl, hsr⟩
+      dunSubUniq := fun y hy => by
+        rw [Ctx.isDun_markDun] at hy
+        by_cases hyx : y = x
+        · subst hyx; exact hu
+        · simp only [hyx, decide_false, Bool.and_false, Bool.false_or] at hy
+          exact st.dunSubUniq y hy
+      dunOk := fun y hy => by
+        rw [Ctx.isDun_markDun] at hy
+        by_cases hyx : y = x
+        · subst hyx; exact hv
+        · simp only [hyx, decide_false, Bool.and_false, Bool.false_or] at hy
+          exact st.dunOk y hy }
+
+/-- The values of deeply unique arguments (`Ctx.allDun`) satisfy the strict zero-arity leaf
+condition and reach only `.live 1 .dyn` cells with no external owner and valid leaves. -/
+theorem OwnedPre.allDun_fields (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0) :
+    ∀ {args : List Arg} {vs : List RVal}, Own.evalArgs ρo args = some vs →
+      Γ.allDun args = true → ∀ u, u ∈ vs →
+      (∀ c, u = .ctor0 c → strictCtor0 = true →
+        ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0) ∧
+      ∀ k, ReachFromVal H u k →
+        ∃ bk, H.cell? k = some (.live 1 .dyn bk) ∧ external k = 0 ∧
+          (∀ c, RVal.ctor0 c ∈ bk.fields → strictCtor0 = true →
+            ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0)
+  | [], vs, hev, _, u, hu => by
+    simp [Own.evalArgs] at hev; subst hev; cases hu
+  | a :: as, vs, hev, hall, u, hu => by
+    simp only [Ctx.allDun, List.all_cons, Bool.and_eq_true] at hall
+    cases ha : Own.evalArg ρo a with
+    | none => simp [Own.evalArgs, ha] at hev
+    | some v0 =>
+      cases has : Own.evalArgs ρo as with
+      | none => simp [Own.evalArgs, ha, has] at hev
+      | some vs' =>
+        have : v0 :: vs' = vs := by simpa [Own.evalArgs, ha, has] using hev
+        subst this
+        rcases List.mem_cons.mp hu with rfl | hu'
+        · cases a with
+          | var y =>
+            obtain ⟨v, hv, hd⟩ := pre.dunOk y hall.1
+            have : v = u := Option.some.inj (hv.symm.trans ha); subst this
+            exact ⟨fun c hc => (by subst hc; exact hd.1.1), hd.1.2⟩
+          | lit l =>
+            simp only [Own.evalArg, Option.some.injEq] at ha; subst ha
+            exact ⟨fun c hc => (by cases hc),
+              fun _ hr => False.elim (ReachFromVal.imm_false (fun _ h => by cases h) hr)⟩
+          | erased =>
+            simp only [Own.evalArg, Option.some.injEq] at ha; subst ha
+            exact ⟨fun c hc => (by cases hc),
+              fun _ hr => False.elim (ReachFromVal.imm_false (fun _ h => by cases h) hr)⟩
+        · exact pre.allDun_fields has hall.2 u hu'
+
 end
 
 end IxCC.Own.Plain

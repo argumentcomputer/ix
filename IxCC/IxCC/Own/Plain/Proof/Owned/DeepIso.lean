@@ -890,8 +890,7 @@ theorem bindStepDeep_ctx {Γ Γ' : DeepCtx} {x : Var} {r : Fir.Rhs}
         rw [← h]
         obtain ⟨htc, _⟩ := takeArgsCheckDun_ctx ht
         simp only [bindStep, bindCtx, ha, Bool.false_eq_true, ↓reduceIte, htc,
-          bind, Except.bind, pure, Except.pure, Except.ok.injEq]
-        cases allD <;> simp [addDunOwn, addUniqOwn]
+          bind, Except.bind, pure, Except.pure]
   | call f args =>
     simp only [bindStepDeep] at h
     cases ht : Γ.takeOwnedUniqDunArgs (borrows.getD f []) (uniqs.getD f ([], false)).1

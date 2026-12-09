@@ -155,6 +155,11 @@ theorem Shape.setProj {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var �
   ⟨h.imm, h.tokens, h.brw, h.pbrw, h.rset,
     by obtain ⟨toks, ht⟩ := h.toks; exact ⟨toks, ht.same rfl rfl⟩, h.immZero, h.own⟩
 
+theorem Shape.markDun {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var → Prop}
+    (h : Shape Γ I t P) (x : Var) (d : Bool) : Shape (Γ.markDun x d) I t P :=
+  ⟨h.imm, h.tokens, h.brw, h.pbrw, h.rset,
+    by obtain ⟨toks, ht⟩ := h.toks; exact ⟨toks, ht.same rfl rfl⟩, h.immZero, h.own⟩
+
 /-! ## Action lists -/
 
 theorem actionPrefix_append (as bs : List Action) (k : Code) :
@@ -691,6 +696,10 @@ theorem Canon.setCtor (h : Canon Γ Δ live joins imm arities) (x : Var) (key : 
 theorem Canon.setProj (h : Canon Γ Δ live joins imm arities) (x y : Var) (key : Key.CtorKey) (idx : Nat) :
     Canon (Γ.setProj x y key idx) Δ live joins imm arities :=
   ⟨h.shape.setProj x y key idx, h.immSub, h.immIn, h.jctx, h.capIn, h.arity, h.nodup⟩
+
+theorem Canon.markDun (h : Canon Γ Δ live joins imm arities) (x : Var) (d : Bool) :
+    Canon (Γ.markDun x d) Δ live joins imm arities :=
+  ⟨h.shape.markDun x d, h.immSub, h.immIn, h.jctx, h.capIn, h.arity, h.nodup⟩
 
 end
 
