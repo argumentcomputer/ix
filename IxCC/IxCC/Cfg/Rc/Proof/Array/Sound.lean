@@ -1,6 +1,7 @@
 import IxCC.Cfg.Rc.Proof.Array.ControlSteps
 import IxCC.Cfg.Rc.Proof.Array.ReuseSteps
 import IxCC.Cfg.Rc.Proof.Array.Inline
+import IxCC.Cfg.Rc.Proof.FastDecArr
 import IxCC.Cfg.Rc.Proof.Physical.PublicInit
 import IxCC.Cfg.Rc.Proof.Physical.PublicEval
 import IxCC.Cfg.Rc.Proof.Native.HeapInit
@@ -18,7 +19,7 @@ soundness chain for the certified RC array route (`ArrayPublic.lower`):
 * `arr_public_init_heap`: executing `cx_init` initializes `ArrHeapState` over the empty unified
   heap via `Gen.AllocatorReady.toUnified`.
 * `arr_public_drop_sound`: executing `cx_drop` (`Public.dropWrapper (layoutOf P).decProc`) runs
-  `Gen.decArr`, drops the root via `Own.Rc.dropAll`, and preserves `ArrHeapState` with zero leaks.
+  `FastDecArr.fastDecArr` (which executes as `Gen.decArr`, `FastDecArr.install_forward_eq`), drops the root via `Own.Rc.dropAll`, and preserves `ArrHeapState` with zero leaks.
 * `arr_public_entry_eval_sim` / `arr_public_entry_eval_refines`: full `Sem.Sim` and
   `Sem.Behaviour.Refines` from `Fir.run` to `Lir.eval { lowered.runtime.program with main := root }`.
 * `arr_object_call_sound`: full composition with `Backend.call_sim_export` into x86-64 machine-code
@@ -174,10 +175,13 @@ theorem arr_accepted_init {config : Rt.Config} {F : Fir.Program}
       rw [rawPublicArrProgram, Array.getElem?_push_lt hlt] at h1
       rw [Array.getElem?_eq_getElem hlt]
       exact h1
-    have hinl : (ArrayInline.inlineProgram (layoutOf P)
+    have hneInit : (layoutOf P).init ≠ (layoutOf P).decProc := by
+      simp only [Layout.init, Layout.decProc, Layout.incProc]; omega
+    have hinl : (ArrayInline.finishProgram (layoutOf P)
         (ArrayNative.rawProgram (layoutOf P) funcs main ll)).funcs[(layoutOf P).init]? =
         some Rt.Procs.cxInit := by
-      rw [ArrayInline.inlineProgram_get_ge (layoutOf P) _ hge]
+      rw [ArrayInline.finishProgram_get_ne (layoutOf P) _ hneInit,
+        ArrayInline.inlineProgram_get_ge (layoutOf P) _ hge]
       exact hraw
     simp only [Lir.Program.splitCriticalEdges_eq, Array.getElem?_map, hinl, Option.map_some,
       Public.Spec.cxInit_split]
@@ -205,9 +209,12 @@ theorem arr_public_init_heap {config : Rt.Config} {F : Fir.Program}
     arrHeapCtorOk_empty _, extent⟩
   exact ready.toUnified (fun _ _ _ _ hc => by simp [Own.Heap.cell?] at hc)
 
-/-- Calling `cx_drop` (`lowered.drop`) on any live root `value` runs unified `Gen.decArr`, drops
-`value` via `Own.Rc.dropAll`, and restores `ArrHeapState` over the remaining roots. -/
-theorem arr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
+/-- Calling `cx_drop` (`lowered.drop`) on any live root `value` runs the release (`fastDecArr`, which
+executes as `Gen.decArr`, `FastDecArr.install_forward_eq`), drops
+`value` via `Own.Rc.dropAll`, restores `ArrHeapState` over the remaining roots, and changes no
+permission and no byte outside the arena `[base, bump)` and the class-head table
+(`Gen.ProtectedFrame`). -/
+theorem arr_public_drop_protected {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
@@ -225,6 +232,7 @@ theorem arr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
       Own.Rc.dropAll H [value] = some H' ∧
       ArrHeapState P pairs H' addresses mem' external []
         context base bump limit regionBytes slots' lists' ∧
+      Gen.ProtectedFrame memory mem' context base bump ∧
       ∀ clock, 1 + charges ≤ clock →
         Lir.eval { lowered.runtime.program with main := lowered.drop }
           clock [word] memory context = .ok ([1], mem') := by
@@ -235,7 +243,7 @@ theorem arr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
   rw [hfn] at hfn'; cases hfn'
   have hdropIdx : lowered.drop = (ArrayNative.rawProgram (layoutOf P) funcs main' ll).funcs.size := by
     rw [hlowEq]
-    simp [Public.Spec.assemble, hprog, Lir.Program.splitCriticalEdges_eq, ArrayInline.inlineProgram]
+    simp [Public.Spec.assemble, hprog, Lir.Program.splitCriticalEdges_eq]
   let rawDrop := rawPublicArrProgram (layoutOf P) funcs lowered.drop ll
   let inlDrop := ArrayInline.inlineProgram (layoutOf P) rawDrop
   have hdropGe : (layoutOf P).sourceCount ≤ lowered.drop := by
@@ -252,7 +260,7 @@ theorem arr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
       (fun k => external k + refsIn k [value]) context base bump limit slots lists := by
     refine heap.ready.congr_external ?_
     funext k; simp [holdRoots]
-  obtain ⟨H', mem', slots', lists', charges, hdrop, hready', _, hret0⟩ :=
+  obtain ⟨H', mem', slots', lists', charges, hdrop, hready', hprot, hret0⟩ :=
     decArr_release_unified hprocRaw hreadySplit hvw
   have hbal : Balance H external [value] := by
     intro k
@@ -267,7 +275,6 @@ theorem arr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
       context base bump limit regionBytes slots' lists' :=
     ⟨hready'.congr_external (by funext k; simp [holdRoots, refsIn]), hHok',
       heap.compatible.dropAll H [value] hdrop, heap.extent⟩
-  refine ⟨H', mem', slots', lists', charges, hdrop, heap', ?_⟩
   let wEnv : Lir.Env := ({} : Lir.Env).insert 0 word
   let fDrop0 : Lir.Frame := { fn := lowered.drop, label := 0, pos := 0, env := wEnv }
   let fDrop1 : Lir.Frame := { fn := lowered.drop, label := 0, pos := 1, env := wEnv }
@@ -297,17 +304,57 @@ theorem arr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
       { mem := memory, ctx := context, stack := [fDrop0] } (1 + charges)
       { mem := mem', ctx := context, stack := [fDrop1] } :=
     (Sem.Star.single (Lir.semStep_next.mpr hcall)).trans hprocStar
-  intro clock hclk
   have hreaches : Sem.Reaches (Lir.semStep inlDrop)
-      { mem := memory, ctx := context, stack := [fDrop0] } clock (.ok ([1], mem')) :=
-    Sem.Reaches.of_final hstar (Lir.semStep_done.mpr hdone ▸ .done) hclk
-  have hinlEval : Lir.eval inlDrop clock [word] memory context = .ok ([1], mem') :=
+      { mem := memory, ctx := context, stack := [fDrop0] } (1 + charges) (.ok ([1], mem')) :=
+    Sem.Reaches.of_final hstar (Lir.semStep_done.mpr hdone ▸ .done) (Nat.le_refl _)
+  have hinlEval : Lir.eval inlDrop (1 + charges) [word] memory context = .ok ([1], mem') :=
     (Lir.runs_eval hinitState).eq hreaches
-  have hsplit : { lowered.runtime.program with main := lowered.drop } = inlDrop.splitCriticalEdges :=
+  let instDrop := ArrayInline.finishProgram (layoutOf P) rawDrop
+  obtain ⟨clock', hinstEval⟩ : ∃ clock', Lir.eval instDrop clock' [word] memory context =
+      .ok ([1], mem') := by
+    obtain ⟨clock', h⟩ := FastDecArr.install_forward_eq (p := inlDrop) hprocRaw
+      (by rw [hinlEval]; intro h; cases h) (by rw [hinlEval]; intro h; cases h)
+    exact ⟨clock', h.trans hinlEval⟩
+  refine ⟨H', mem', slots', lists', clock', hdrop, heap', hprot, ?_⟩
+  intro clock hclk
+  have hinstClock : Lir.eval instDrop clock [word] memory context = .ok ([1], mem') := by
+    have hmono : Lir.eval instDrop clock [word] memory context =
+        Lir.eval instDrop clock' [word] memory context :=
+      Lir.eval_mono instDrop [word] memory context (k := clock') (k' := clock) (by omega)
+        (show Lir.eval instDrop clock' [word] memory context ≠ _ by
+          rw [hinstEval]; intro h; cases h)
+    exact hmono.trans hinstEval
+  have hsplit : { lowered.runtime.program with main := lowered.drop } = instDrop.splitCriticalEdges :=
     ArrayInline.arr_inlined_program_eq accepted hca hfn lowered.drop
-  have htr := program_eval_transfer (hsplit ▸ Public.Spec.program_split inlDrop)
-    clock [word] memory context (by rw [hinlEval]; intro h; cases h)
-  exact htr.trans hinlEval
+  have htr := program_eval_transfer (hsplit ▸ Public.Spec.program_split instDrop)
+    clock [word] memory context (by rw [hinstClock]; intro h; cases h)
+  exact htr.trans hinstClock
+
+/-- `arr_public_drop_protected` without the frame-protection conjunct. -/
+theorem arr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
+    (hca : ArrayNative.consumeAll P (arrLayoutOf F) (arrUniqSetsOf F bodies borrows uniqs) = .ok pairs)
+    (hfn : Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
+      (List.range P.base.size) = .ok funcs)
+    {H : Own.Heap} {addresses : AddressMap} {memory : X86.Memory} {external : Nat → Nat}
+    {value : Own.RVal} {word context base bump limit : Lir.Word} {regionBytes : Nat}
+    {slots : List Slot} {lists : Nat → List Lir.Word}
+    (hvw : valueWord addresses value = some word)
+    (heap : ArrHeapState P pairs H addresses memory external [value]
+      context base bump limit regionBytes slots lists) :
+    ∃ H' mem' slots' lists' charges,
+      Own.Rc.dropAll H [value] = some H' ∧
+      ArrHeapState P pairs H' addresses mem' external []
+        context base bump limit regionBytes slots' lists' ∧
+      ∀ clock, 1 + charges ≤ clock →
+        Lir.eval { lowered.runtime.program with main := lowered.drop }
+          clock [word] memory context = .ok ([1], mem') := by
+  obtain ⟨H', mem', slots', lists', charges, hdrop, heap', _, heval⟩ :=
+    arr_public_drop_protected accepted hca hfn hvw heap
+  exact ⟨H', mem', slots', lists', charges, hdrop, heap', heval⟩
 
 /-! ## Section 3: Entry Simulation (`arr_public_entry_eval_sim`) & Object Soundness (`arr_object_call_sound`) -/
 

@@ -588,15 +588,18 @@ private theorem arrAssembled_function {original : Rt.Lowered} {layout : Layout}
     {functions : List Lir.Func} {main f : Nat} {ll : ListLayout} {function : Lir.Func}
     (hlt : f < layout.sourceCount)
     (program : original.program =
-      (Cfg.Rc.ArrayInline.inlineProgram layout
+      (Cfg.Rc.ArrayInline.finishProgram layout
         (Cfg.Rc.ArrayNative.rawProgram layout functions main ll)).splitCriticalEdges)
     (lookup : (Cfg.Rc.ArrayNative.rawProgram layout functions main ll).funcs[f]? = some function) :
     (Cfg.Rc.Public.Spec.assemble original layout).runtime.program.funcs[f]? =
       some (Cfg.Rc.ArrayInline.inlineFunc layout function).splitCriticalEdges := by
   have actual : original.program.funcs[f]? =
       some (Cfg.Rc.ArrayInline.inlineFunc layout function).splitCriticalEdges := by
+    have hne : f ≠ layout.decProc := by
+      simp only [Layout.decProc, Layout.incProc]; omega
     rw [program]
-    simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.inlineProgram_get_lt layout _ hlt, lookup]
+    simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.finishProgram_get_ne layout _ hne,
+      Cfg.Rc.ArrayInline.inlineProgram_get_lt layout _ hlt, lookup]
   exact (Cfg.Rc.Public.Spec.assemble_existing original layout
     (Array.getElem?_eq_some_iff.mp actual).1).trans actual
 
@@ -647,8 +650,11 @@ theorem arr_public_root {config : Rt.Config} {F : Fir.Program}
   · change fn ≠ original.program.funcs.size
     have splitLookup : original.program.funcs[fn]? =
         some (Cfg.Rc.ArrayInline.inlineFunc (layoutOf P) function).splitCriticalEdges := by
+      have hne : fn ≠ (layoutOf P).decProc := by
+        simp only [layoutOf, Layout.decProc, Layout.incProc]; omega
       rw [program]
-      simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.inlineProgram_get_lt (layoutOf P) _ range, raw]
+      simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.finishProgram_get_ne (layoutOf P) _ hne,
+        Cfg.Rc.ArrayInline.inlineProgram_get_lt (layoutOf P) _ range, raw]
     exact Nat.ne_of_lt (Array.getElem?_eq_some_iff.mp splitLookup).1
 
 theorem arr_public_init {config : Rt.Config} {F : Fir.Program}
@@ -673,7 +679,7 @@ theorem arr_public_init {config : Rt.Config} {F : Fir.Program}
     omega
   have hltInit : original.init < original.program.funcs.size := by
     rw [program, init, Lir.Program.splitCriticalEdges_eq]
-    simpa [Cfg.Rc.ArrayInline.inlineProgram] using hltRaw
+    simpa using hltRaw
   exact ⟨Rt.Procs.cxInit, hinit, rfl, rfl, Nat.ne_of_lt hltInit⟩
 
 theorem arr_public_roots {config : Rt.Config} {F : Fir.Program}

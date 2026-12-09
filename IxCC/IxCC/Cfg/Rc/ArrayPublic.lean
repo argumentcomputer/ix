@@ -4,14 +4,15 @@ import IxCC.Cfg.Rc.ArrayInline
 
 Wraps `Cfg.Rc.ArrayInline.lowerPublic` (inline RC + array fast paths for `inc`, `dec`,
 `Array.empty`, `Array.size`, bounds-checked `Array.get`, and unique in-place `Array.set`,
-with the public `cx_drop` export calling unified `Gen.decArr`). `Cfg.Rc.Public.lowerUnifiedAuto`
+with the public `cx_drop` export calling the unified release at `l.decProc`: `Gen.decArr`
+replaced by `FastDecArr.fastDecArr`). `Cfg.Rc.Public.lowerUnifiedAuto`
 lowers every program through it except array-free ones admitted with deep uniqueness. -/
 
 set_option autoImplicit false
 
 namespace IxCC.Cfg.Rc.Native
 
-/-- Exact caller-saved clobber sets for the certified RC array route (`Gen.decArr` +
+/-- Exact caller-saved clobber sets for the certified RC array route (`FastDecArr.fastDecArr` +
 `Rt.Rc.Array.Ops` + tagged-ABI wrappers): preserves all tight core RC clobbers from
 `Layout.clobbers` and adds minimal caller-saved clobber sets for leaf/read-only array runtime
 procedures (`arrClassFor`, `arrClassWords`, `Ops.size`, `Ops.get`, `Ops.allocCell`,
@@ -41,7 +42,7 @@ open IxCC.Cfg.Rc.Native
 open IxCC.Cfg.Rc.Public
 
 /-- Lower an array-using `Cfg.Rc.Program` to a `Public.Lowered` runtime with certified inline
-RC & array fast paths (`ArrayInline.lowerPublic`) and `cx_drop` calling unified `Gen.decArr`. -/
+RC & array fast paths (`ArrayInline.lowerPublic`) and `cx_drop` calling the unified release (`FastDecArr.fastDecArr`). -/
 def lower (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)

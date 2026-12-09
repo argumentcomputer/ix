@@ -1173,7 +1173,7 @@ private theorem raw_to_arrLowered_eval_sim {config : Rt.Config} {F : Fir.Program
     (hfn : Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
       (List.range P.base.size) = .ok funcs)
     (target : Nat) (words : List Lir.Word) (memory : X86.Memory) (context : Lir.Word) :
-    Sem.Sim Eq (Cfg.Rc.ArrayInline.arrInlineClock lowered.runtime.program)
+    Sem.Sim Eq (Cfg.Rc.ArrayInline.arrLoweredClock lowered.runtime.program)
       (fun clock => Lir.eval (rawPublicArrProgram (layoutOf P) funcs target ll)
         clock words memory context)
       (fun clock => Lir.eval { lowered.runtime.program with main := target }
@@ -1182,20 +1182,28 @@ private theorem raw_to_arrLowered_eval_sim {config : Rt.Config} {F : Fir.Program
     simpa [layoutOf] using (functionsRaw_spec hfn).1
   let raw := rawPublicArrProgram (layoutOf P) funcs target ll
   let inl := Cfg.Rc.ArrayInline.inlineProgram (layoutOf P) raw
+  let inst := Cfg.Rc.ArrayInline.finishProgram (layoutOf P) raw
   have hrt : Cfg.Rc.ArrayInline.ArrRuntimeFuncs (layoutOf P) raw :=
     rawPublicArrProgram_arrRuntimeFuncs hlen target ll
   have hrtReuse : Cfg.Rc.ArrayInline.ArrReuseRuntimeFuncs (layoutOf P) raw :=
     rawPublicArrProgram_arrReuseRuntimeFuncs hlen target ll
-  have hsplitEq : { lowered.runtime.program with main := target } = inl.splitCriticalEdges :=
+  have hdecGe : (layoutOf P).sourceCount ≤ (layoutOf P).decProc := by
+    simp only [Cfg.Rc.Native.Layout.decProc, Cfg.Rc.Native.Layout.incProc]; omega
+  have hdecInl : inl.funcs[(layoutOf P).decProc]? = some Rt.Rc.Gen.decArr := by
+    rw [Cfg.Rc.ArrayInline.inlineProgram_get_ge (layoutOf P) raw hdecGe]
+    exact hrt.decProc
+  have hsplitEq : { lowered.runtime.program with main := target } = inst.splitCriticalEdges :=
     arr_inlined_program_eq accepted hca hfn target
+  have hleInst : ∀ n, Lir.fuelFor inst n ≤ Lir.fuelFor lowered.runtime.program n := fun n => by
+    have h1 := Cfg.Rc.Inline.fuelFor_le_split inst n
+    have hsame : Lir.fuelFor inst.splitCriticalEdges n = Lir.fuelFor lowered.runtime.program n := by
+      rw [← hsplitEq]; rfl
+    omega
+  have hle : ∀ n, Lir.fuelFor inl n ≤ Lir.fuelFor lowered.runtime.program n := fun n =>
+    Nat.le_trans (Cfg.Rc.FastDecArr.fuelFor_le_install hdecInl n) (hleInst n)
   have hfuel : ∀ k, Cfg.Rc.ArrayInline.arrInlineClock inl k ≤
       Cfg.Rc.ArrayInline.arrInlineClock lowered.runtime.program k := by
     intro k
-    have hle : ∀ n, Lir.fuelFor inl n ≤ Lir.fuelFor lowered.runtime.program n := fun n => by
-      have h1 := Cfg.Rc.Inline.fuelFor_le_split inl n
-      have hsame : Lir.fuelFor inl.splitCriticalEdges n = Lir.fuelFor lowered.runtime.program n := by
-        rw [← hsplitEq]; rfl
-      omega
     have hmono : ∀ {a b}, a ≤ b →
         Lir.fuelFor lowered.runtime.program a ≤ Lir.fuelFor lowered.runtime.program b :=
       fun hab => by unfold Lir.fuelFor; exact Nat.mul_le_mul_right _ (by omega)
@@ -1206,20 +1214,28 @@ private theorem raw_to_arrLowered_eval_sim {config : Rt.Config} {F : Fir.Program
     have h1 := Nat.le_trans (hle (k + 4 * Lir.fuelFor inl k)) (hmono hk1)
     omega
   have hsimInl := Cfg.Rc.ArrayInline.inlineProgram_sim_clock hrt hrtReuse words memory context hfuel
-  have hsim2 : Sem.Sim Eq id
+  have hsimInst : Sem.Sim Eq (fun k => k + 3 * Lir.fuelFor lowered.runtime.program k)
       (fun clock => Lir.eval inl clock words memory context)
+      (fun clock => Lir.eval inst clock words memory context) :=
+    Cfg.Rc.FastDecArr.install_sim_clock hdecInl words memory context (fun k => by
+      have := hleInst k
+      change k + 3 * Lir.fuelFor inst k ≤ k + 3 * Lir.fuelFor lowered.runtime.program k
+      omega)
+  have hsim2 : Sem.Sim Eq id
+      (fun clock => Lir.eval inst clock words memory context)
       (fun clock => Lir.eval { lowered.runtime.program with main := target } clock words memory context) := {
     forward := fun k _ => by
-      by_cases hst : Lir.eval inl k words memory context = .stuck
+      by_cases hst : Lir.eval inst k words memory context = .stuck
       · exact ⟨k, by rw [hst]; exact .stuck⟩
-      · have htr := program_eval_transfer (hsplitEq ▸ Cfg.Rc.Public.Spec.program_split inl) k words memory context hst
+      · have htr := program_eval_transfer (hsplitEq ▸ Cfg.Rc.Public.Spec.program_split inst) k words memory context hst
         exact ⟨k, by rw [htr]; exact Sem.Result.Refines.refl fun _ => rfl⟩
     timeout := fun k hto => by
-      have hst : Lir.eval inl k words memory context ≠ .stuck := by
+      have hst : Lir.eval inst k words memory context ≠ .stuck := by
         intro h; cases h.symm.trans hto
-      exact .inl ((program_eval_transfer (hsplitEq ▸ Cfg.Rc.Public.Spec.program_split inl) k words memory context hst).trans hto) }
-  exact (Sem.Sim.comp (Lir.eval_mono _ words memory context) hsimInl hsim2).mono
-    (by rintro _ _ ⟨_, rfl, rfl⟩; rfl)
+      exact .inl ((program_eval_transfer (hsplitEq ▸ Cfg.Rc.Public.Spec.program_split inst) k words memory context hst).trans hto) }
+  have hcomp12 := Sem.Sim.comp (Lir.eval_mono inst words memory context) hsimInl hsimInst
+  exact (Sem.Sim.comp (Lir.eval_mono _ words memory context) hcomp12 hsim2).mono
+    (by rintro _ _ ⟨_, ⟨_, rfl, rfl⟩, rfl⟩; rfl)
 
 /-- Helper: step a `bytesArrEntry` call to `wrapFn` given an `.ok ([r], mem2)` or `.resource res`
 outcome of `{ prog' with main := wrapFn }`, either yielding a `.resource res` refinement or

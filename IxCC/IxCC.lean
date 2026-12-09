@@ -586,6 +586,7 @@ import IxCC.Rt.Rc.Array.Proof.OpsListBoxed
 import IxCC.Rt.Readback.Array
 import IxCC.Cfg.Rc.Layout
 import IxCC.Cfg.Rc.Inline
+import IxCC.Cfg.Rc.FastDecArr
 import IxCC.Cfg.Rc.Prune
 import IxCC.BigNat.Entry
 import IxCC.BigNat.Bootstrap
@@ -660,6 +661,7 @@ import IxCC.Exe.Plain.Kept
 import IxCC.Exe.Plain.Trap
 import IxCC.Exe.Plain.OptTrap
 import IxCC.Recheck.Rc.RawOptReplay
+import IxCC.Cfg.Rc.Proof.FastDecArr
 import IxCC.Cfg.Rc.Proof.Array.Sound
 import IxCC.Recheck.OptReplay
 import IxCC.Recheck.BigNatReplay
