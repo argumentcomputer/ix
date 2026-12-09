@@ -260,7 +260,7 @@ def runFrontRaw (cfg : Config) (P : Src.Program) (c : RcRawCert) :
   let (lam, _) ← (Lam.erase src checked).mapError fun _ => .erase
   let anf ← (Recheck.anfOf c.base src lam).mapError fun _ => .anf
   let rawFir ← (Fir.lowerArr anf).mapError fun _ => .fir
-  let fir := Own.Plain.FirOpt.run rawFir
+  let fir := Own.Plain.FirOpt.run cfg.copyGate rawFir
   let own ← admitRaw fir c
   let some candidate₀ := Cfg.Rc.generate fir own.bodies | throw .rcGenerate
   let candidate := if fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout fir candidate₀
@@ -885,18 +885,18 @@ theorem runFrontRaw_to_runFront {cfg : Config} {P : Src.Program} {c : RcRawCert}
         | error e => simp [hfir] at h
         | ok rawFir =>
           simp only [hfir] at h
-          cases hown : admitRaw (Own.Plain.FirOpt.run rawFir) c with
+          cases hown : admitRaw (Own.Plain.FirOpt.run cfg.copyGate rawFir) c with
           | error e => simp [hown] at h
           | ok own =>
             simp only [hown] at h
-            cases hgen : Cfg.Rc.generate (Own.Plain.FirOpt.run rawFir) own.bodies with
+            cases hgen : Cfg.Rc.generate (Own.Plain.FirOpt.run cfg.copyGate rawFir) own.bodies with
             | none => simp [hgen] at h
             | some cand₀ =>
               simp only [hgen] at h
               generalize hlay :
-                (if (Own.Plain.FirOpt.run rawFir).hasArrPrim then cand₀
-                 else Cfg.Rc.Raw.withLayout (Own.Plain.FirOpt.run rawFir) cand₀) = cand at h
-              cases hsc : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run rawFir) own.bodies cand
+                (if (Own.Plain.FirOpt.run cfg.copyGate rawFir).hasArrPrim then cand₀
+                 else Cfg.Rc.Raw.withLayout (Own.Plain.FirOpt.run cfg.copyGate rawFir) cand₀) = cand at h
+              cases hsc : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run cfg.copyGate rawFir) own.bodies cand
                   own.borrows own.uniqs with
               | false => simp [hsc] at h
               | true =>
@@ -906,7 +906,7 @@ theorem runFrontRaw_to_runFront {cfg : Config} {P : Src.Program} {c : RcRawCert}
                 | true =>
                   simp only [hpar, ↓reduceIte] at h
                   cases hlow : Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names }
-                      (Own.Plain.FirOpt.run rawFir) own.bodies cand own.borrows own.uniqs with
+                      (Own.Plain.FirOpt.run cfg.copyGate rawFir) own.bodies cand own.borrows own.uniqs with
                   | error e => simp [hlow] at h
                   | ok lowered =>
                     simp only [hlow, Except.ok.injEq] at h

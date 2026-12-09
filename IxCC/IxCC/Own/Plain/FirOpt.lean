@@ -23,6 +23,11 @@ Composes the formally proved `Fir.Program → Fir.Program` passes before ownersh
 4. `Own.Plain.UnboxProd`: loop-carried constructed-product worker-wrapper unboxing;
 5. `Own.Plain.ArityRaise`: worker-wrapper arity raising for non-escaping single-constructor record/struct parameters (two rounds);
 6. `Own.Plain.SmallInline`: non-recursive DAG small-helper & single-use inliner (2 bottom-up rounds);
+   it and `UnboxReturn` are the passes that copy a function's body into its callers, and both
+   consult the copy gate `A` (`CopyGate.mayCopy`): asserted code is copied only into callers whose
+   assertions subsume it. The passes that create workers (`TailAssoc`, `UnboxProd`, `ArityRaise`,
+   `UnboxProd`'s return workers) key them `.worker`/`.spec` of the original key or keep that key,
+   so a worker keeps its origin and is checked under its origin's assertions;
 7. `Own.Plain.UnboxReturn`: multi-value return unboxing for small single-constructor record returns;
 8. `Own.Plain.SpecInline`: join-point constructor parameter unpacking and dead constructor cleanup;
 9. `Own.Plain.ProjHoist`: join-point hoisting, known-constructor `jp` case-inlining, top-down single-constructor `jp` unpacking, dominated `.proj` CSE, and pre-call canonical-constructor `.proj` hoisting;
@@ -45,16 +50,16 @@ open IxCC.Fir (Program)
 /-- Run the certified FIR optimization pipeline, preserving surface contract metadata
 (`contracts`, `result`, `letContracts`) for contract-aware ownership analysis and
 written-contract enforcement (`writtenHonoured`). -/
-def runRaw (P : Fir.Program) : Fir.Program :=
+def runRaw (A : CopyGate.Gate) (P : Fir.Program) : Fir.Program :=
   AlphaRename.run (PreLoopAlias.run (NatDemand.run (ArrLitFuse.run (LoopUnroll.run (Sink.run
-    (ProjHoist.run (SpecInline.run (UnboxReturn.run (SmallInline.run (ArityRaise.run
+    (ProjHoist.run (SpecInline.run (UnboxReturn.run A (SmallInline.run A (ArityRaise.run
       (UnboxProd.run (TailAssoc.run (CafHoist.run (Sink.run P))))))))))))))
 
 /-- Run the certified FIR optimization pipeline and normalize surface contract metadata
 via `plainLowerFir` (identity whenever `programDomain = true`) so contract-annotated
 programs enter the plain-RC checker/lowering pipeline while preserving exact `Fir.firRun`
 semantics. -/
-def run (P : Fir.Program) : Fir.Program :=
-  plainLowerFir (runRaw P)
+def run (A : CopyGate.Gate) (P : Fir.Program) : Fir.Program :=
+  plainLowerFir (runRaw A P)
 
 end IxCC.Own.Plain.FirOpt

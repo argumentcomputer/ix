@@ -42,15 +42,15 @@ open IxCC IxCC.Fir IxCC.Ixon IxCC.Own.Plain
 #guard_msgs in #print axioms IxCC.Own.Plain.UnboxReturn.unboxReturn_sound
 
 example (P : Program) (i : Nat × List Nat) :
-    Sem.Sim Eq UnboxReturn.clockMap (firRun P i) (firRun (UnboxReturn.run P) i) :=
-  UnboxReturn.run_sim P i
+    Sem.Sim Eq UnboxReturn.clockMap (firRun P i) (firRun (UnboxReturn.run .leaf P) i) :=
+  UnboxReturn.run_sim .leaf P i
 
 example (P : Program) (i : Nat × List Nat) :
-    Sem.Behaviour.Refines Eq (Sem.Lang.behaviour P i) (Sem.Lang.behaviour (UnboxReturn.run P) i) :=
-  UnboxReturn.run_retained P i
+    Sem.Behaviour.Refines Eq (Sem.Lang.behaviour P i) (Sem.Lang.behaviour (UnboxReturn.run .leaf P) i) :=
+  UnboxReturn.run_retained .leaf P i
 
-example (P : Program) : Sem.Refines P (UnboxReturn.run P) :=
-  UnboxReturn.unboxReturn_sound P
+example (P : Program) : Sem.Refines P (UnboxReturn.run .leaf P) :=
+  UnboxReturn.unboxReturn_sound .leaf P
 
 /-! ## Shared constructor / program builders & equality helpers -/
 
@@ -166,7 +166,7 @@ private def funHasCallTo (P : Program) (f target : FunId) : Bool :=
   | none => false
 
 private def checkParity (P : Program) (r : Nat) (inputs : List (List Nat)) (clock : Nat := 120) : Bool :=
-  let P' := UnboxReturn.run P
+  let P' := UnboxReturn.run .leaf P
   inputs.all fun args =>
     resEq (firRun P (r, args) clock) (firRun P' (r, args) clock)
 
@@ -197,7 +197,7 @@ private def f0ArrPairCaller : Fun :=
     .ret (.var 6)
 
 private def progArrPair : Program := mkProg [f0ArrPairCaller, f1ArrPair] [0, 1]
-private def progArrPairOpt : Program := UnboxReturn.run progArrPair
+private def progArrPairOpt : Program := UnboxReturn.run .leaf progArrPair
 
 #guard Fir.wellFormed progArrPair == true
 #guard Fir.wellFormed progArrPairOpt == true
@@ -238,12 +238,18 @@ private def f0TripleCaller : Fun :=
     .ret (.var 9)
 
 private def progTriple : Program := mkProg [f0TripleCaller, f1Triple] [0]
-private def progTripleOpt : Program := UnboxReturn.run progTriple
+private def progTripleOpt : Program := UnboxReturn.run .leaf progTriple
 
 #guard Fir.wellFormed progTriple == true
 #guard Fir.wellFormed progTripleOpt == true
 #guard funCtorCount progTripleOpt 0 kProd3 == 0
 #guard funProjCount progTripleOpt 0 kProd3 == 0
+-- Copy gate: with the callee (constant 1001) `@[no_rc]` and the caller (constant 1000)
+-- unasserted, the callee's body is not spliced into the caller; a `@[no_alloc]` caller takes it.
+#guard funHasCallTo (UnboxReturn.run ((Src.NatMap.leaf : CopyGate.Gate).insert 1001
+  { alloc := .noRc }) progTriple) 0 1 == true
+#guard funHasCallTo (UnboxReturn.run (((Src.NatMap.leaf : CopyGate.Gate).insert 1001
+  { alloc := .noRc }).insert 1000 { alloc := .noAlloc }) progTriple) 0 1 == false
 #guard funHasCallTo progTripleOpt 0 1 == false
 #guard checkParity progTriple 0 [[1, 5], [4, 20]]
 #guard isOkNat (firRun progTripleOpt (0, [4, 20]) 80) 74
@@ -270,7 +276,7 @@ private def f0QuadCaller : Fun :=
     .ret (.var 9)
 
 private def progQuad : Program := mkProg [f0QuadCaller, f1Quad] [0]
-private def progQuadOpt : Program := UnboxReturn.run progQuad
+private def progQuadOpt : Program := UnboxReturn.run .leaf progQuad
 
 #guard Fir.wellFormed progQuad == true
 #guard Fir.wellFormed progQuadOpt == true
@@ -311,7 +317,7 @@ private def f0SelfRecCaller : Fun :=
     .ret (.var 6)
 
 private def progSelfRec : Program := mkProg [f0SelfRecCaller, f1SelfRec] [0]
-private def progSelfRecOpt : Program := UnboxReturn.run progSelfRec
+private def progSelfRecOpt : Program := UnboxReturn.run .leaf progSelfRec
 
 #guard Fir.wellFormed progSelfRec == true
 #guard Fir.wellFormed progSelfRecOpt == true
@@ -353,7 +359,7 @@ private def f0InternalJpCaller : Fun :=
     .ret (.var 6)
 
 private def progInternalJp : Program := mkProg [f0InternalJpCaller, f1InternalJp] [0]
-private def progInternalJpOpt : Program := UnboxReturn.run progInternalJp
+private def progInternalJpOpt : Program := UnboxReturn.run .leaf progInternalJp
 
 #guard Fir.wellFormed progInternalJp == true
 #guard Fir.wellFormed progInternalJpOpt == true
@@ -421,7 +427,7 @@ private def f4TwoArmEsc : Fun :=
 
 private def progMixed : Program :=
   mkProg [f0NonEsc, f1PureEsc, f2MixedEsc, f3MkPair, f4TwoArmEsc] [0, 1, 2, 3, 4]
-private def progMixedOpt : Program := UnboxReturn.run progMixed
+private def progMixedOpt : Program := UnboxReturn.run .leaf progMixed
 
 #guard Fir.wellFormed progMixed == true
 #guard Fir.wellFormed progMixedOpt == true
@@ -463,7 +469,7 @@ private def f0CaseCaller : Fun :=
       none
 
 private def progCase : Program := mkProg [f0CaseCaller, mkFun 1 [0, 1] f3MkPair.body] [0]
-private def progCaseOpt : Program := UnboxReturn.run progCase
+private def progCaseOpt : Program := UnboxReturn.run .leaf progCase
 
 #guard Fir.wellFormed progCase == true
 #guard Fir.wellFormed progCaseOpt == true
@@ -480,14 +486,14 @@ private def f1UniqueContract : Fun :=
   mkFun 1 [0, 1] f3MkPair.body (result := .unique)
 
 private def progUniqueContract : Program := mkProg [f0CaseCaller, f1UniqueContract] [0]
-#guard funHasCallTo (UnboxReturn.run progUniqueContract) 0 1 == true
+#guard funHasCallTo (UnboxReturn.run .leaf progUniqueContract) 0 1 == true
 
 -- 8b. Callee with written param contract (`contracts := [.borrowed, .once]`)
 private def f1ParamContract : Fun :=
   mkFun 1 [0, 1] f3MkPair.body (contracts := [.borrowed, .once])
 
 private def progParamContract : Program := mkProg [f0CaseCaller, f1ParamContract] [0]
-#guard funHasCallTo (UnboxReturn.run progParamContract) 0 1 == true
+#guard funHasCallTo (UnboxReturn.run .leaf progParamContract) 0 1 == true
 
 -- 8c. Callee returning mixed constructors (`kLeft` vs `kRight`)
 private def f1MixedCtor : Fun :=
@@ -507,7 +513,7 @@ private def f0MixedCtorCaller : Fun :=
       none
 
 private def progMixedCtor : Program := mkProg [f0MixedCtorCaller, f1MixedCtor] [0]
-#guard funHasCallTo (UnboxReturn.run progMixedCtor) 0 1 == true
+#guard funHasCallTo (UnboxReturn.run .leaf progMixedCtor) 0 1 == true
 
 -- 8d. Callee returning a `Nat` constructor (`known.natSucc`)
 private def f1NatCtor : Fun :=
@@ -522,7 +528,7 @@ private def f0NatCtorCaller : Fun :=
     .ret (.var 2)
 
 private def progNatCtor : Program := mkProg [f0NatCtorCaller, f1NatCtor] [0]
-#guard funHasCallTo (UnboxReturn.run progNatCtor) 0 1 == true
+#guard funHasCallTo (UnboxReturn.run .leaf progNatCtor) 0 1 == true
 
 -- 8e. Callee with non-tail self-call (not tail-recursive)
 private def f1NonTailRec : Fun :=
@@ -545,7 +551,7 @@ private def f0NonTailCaller : Fun :=
     .ret (.var 2)
 
 private def progNonTail : Program := mkProg [f0NonTailCaller, f1NonTailRec] [0]
-#guard funHasCallTo (UnboxReturn.run progNonTail) 0 1 == true
+#guard funHasCallTo (UnboxReturn.run .leaf progNonTail) 0 1 == true
 
 -- 8f. Out-of-range arity: arity 0 (`ciUnit0`) and arity 5 (`ciProd5`)
 private def f1Unit0 : Fun :=
@@ -555,7 +561,7 @@ private def f0Unit0Caller : Fun :=
     .bind 1 (.call 1 [.var 0]) <|
     .case 1 [.mk kUnit0 (.ret (.var 0))] none
 private def progUnit0 : Program := mkProg [f0Unit0Caller, f1Unit0] [0]
-#guard funHasCallTo (UnboxReturn.run progUnit0) 0 1 == true
+#guard funHasCallTo (UnboxReturn.run .leaf progUnit0) 0 1 == true
 
 private def f1Prod5 : Fun :=
   mkFun 1 [0] <|
@@ -567,6 +573,6 @@ private def f0Prod5Caller : Fun :=
     .bind 2 (.proj 1 kProd5 0) <|
     .ret (.var 2)
 private def progProd5 : Program := mkProg [f0Prod5Caller, f1Prod5] [0]
-#guard funHasCallTo (UnboxReturn.run progProd5) 0 1 == true
+#guard funHasCallTo (UnboxReturn.run .leaf progProd5) 0 1 == true
 
 end IxCCTests.Own.Plain.UnboxReturnTests

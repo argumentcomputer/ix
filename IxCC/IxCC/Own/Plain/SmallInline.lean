@@ -1,4 +1,4 @@
-import IxCC.Fir.Syntax
+import IxCC.Own.Plain.CopyGate
 
 /-! # Certified FIR Small-Helper & Single-Use Inliner (`IxCC.Own.Plain.SmallInline`)
 
@@ -251,6 +251,8 @@ structure InlineCallee where
   straight : Bool
   cost : Nat
   selfRec : Bool := false
+  /-- Callers this callee may not be inlined into (`CopyGate.denied`). -/
+  deny : Src.NatSet := .leaf
 
 abbrev InlineEnv := Src.NatMap InlineCallee
 
@@ -260,7 +262,8 @@ verifier enforcement (`Own.Plain.writtenHonouredE` and `DefAsserts.checkPreAnfAs
 def hasWrittenContract (fd : Fun) : Bool :=
   fd.result.isUnique || fd.contracts.any (fun c => c.isBorrowed || c.isUnique)
 
-def buildInlineEnvWith (P : Program) (cyclic selfOnly : Src.NatSet) (counts : Src.NatMap Nat) : InlineEnv :=
+def buildInlineEnvWith (A : CopyGate.Gate) (P : Program) (cyclic selfOnly : Src.NatSet)
+    (counts : Src.NatMap Nat) : InlineEnv :=
   let exportsSet := Src.NatSet.ofList P.exports
   P.funList.foldl (fun env (g, fd) =>
     if allDistinct (fd.params.map (·.1)) && !hasRecJp fd.body && !hasWrittenContract fd then
@@ -270,19 +273,21 @@ def buildInlineEnvWith (P : Program) (cyclic selfOnly : Src.NatSet) (counts : Sr
         let smallOk := c ≤ maxSmallSize
         let singleOk := counts.getD g 0 == 1 && !exportsSet.contains g && c ≤ maxSingleUseSize
         if (smallOk || singleOk) && (straight || !hasCloCtor fd.body) then
-          env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, straight, c, false⟩
+          env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, straight, c, false,
+            CopyGate.denied A P fd.key⟩
         else env
       else if selfOnly.contains g && !exportsSet.contains g && !hasCloCtor fd.body &&
           isSelfTailOnly g fd.params.length fd.body && hasSelfTcall g fd.body && hasRet fd.body &&
           returnsLocalCtor P.known .leaf fd.body && c ≤ maxSelfRecSize && counts.getD g 0 ≤ 2 then
-        env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, false, c, true⟩
+        env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, false, c, true,
+          CopyGate.denied A P fd.key⟩
       else env
     else env) .leaf
 
-def buildInlineEnv (P : Program) : InlineEnv :=
+def buildInlineEnv (A : CopyGate.Gate) (P : Program) : InlineEnv :=
   let (edges, revEdges, counts, totalEdges) := buildCallGraph P
   let (cyclic, selfOnly) := cyclicAndSelfFuns (P.funList.map (·.1)) edges revEdges totalEdges
-  buildInlineEnvWith P cyclic selfOnly counts
+  buildInlineEnvWith A P cyclic selfOnly counts
 
 /-! ## Shift-offset renaming and continuation splicing -/
 
@@ -375,7 +380,7 @@ def pickCallee (fenv : InlineEnv) (self : FunId) (st : ExpSt) (g : FunId)
   | none => none
   | some ic =>
     let cost := ic.cost + ic.fd.params.length + extra
-    if g != self && nArgs == ic.fd.params.length &&
+    if g != self && !ic.deny.contains self && nArgs == ic.fd.params.length &&
         (allowSelfRec || !ic.selfRec) &&
         st.callerSz + cost ≤ maxCallerSize && cost ≤ st.progRem then
       some (ic, cost)
@@ -468,13 +473,13 @@ def inlineRoundWith (hot : Src.NatSet) (fenv : InlineEnv) (P : Program) : Progra
   let (funs2, _) := mapFunsWhere (fun k => !hot.contains k) (inlineFun fenv) 0 1 bud1 funs1
   { P with funs := funs2 }
 
-def inlineRound (P : Program) : Program :=
+def inlineRound (A : CopyGate.Gate) (P : Program) : Program :=
   let funs := P.funList
   let (edges, revEdges, counts, totalEdges) := buildCallGraph P
   let (cyclic, selfOnly) := cyclicAndSelfFuns (funs.map (·.1)) edges revEdges totalEdges
   let hot := funs.foldl (fun s (f, fd) =>
     if cyclic.contains f || hasRecJp fd.body then s.insert f else s) .leaf
-  inlineRoundWith hot (buildInlineEnvWith P cyclic selfOnly counts) P
+  inlineRoundWith hot (buildInlineEnvWith A P cyclic selfOnly counts) P
 
 /-! ## Dead unreachable-callee stubbing (preserves dense `P.size` & `programDomain`) -/
 
@@ -536,7 +541,9 @@ def reachable (P : Program) : Src.NatSet :=
   let (edges, _, _, totalEdges) := buildCallGraph P
   reachDfs edges (P.funList.length + totalEdges + P.exports.length + 1) .leaf P.exports
 
-def run (P : Program) : Program :=
-  pruneUnreachable (inlineRound (pruneUnreachable (inlineRound (pruneUnreachable P))))
+/-- Two inlining rounds under copy gate `A`: no callee is inlined into a caller whose
+assertions do not subsume its own. -/
+def run (A : CopyGate.Gate) (P : Program) : Program :=
+  pruneUnreachable (inlineRound A (pruneUnreachable (inlineRound A (pruneUnreachable P))))
 
 end IxCC.Own.Plain.SmallInline

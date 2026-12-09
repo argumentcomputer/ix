@@ -1,4 +1,5 @@
 import IxCC.Fir.Semantics
+import IxCC.Own.Plain.CopyGate
 
 /-! # Certified Multi-Value Return Unboxing (`IxCC.Own.Plain.UnboxReturn`)
 
@@ -322,12 +323,14 @@ structure RetCallee where
   joins : Nat
   cost : Nat
   selfRec : Bool
+  /-- Callers whose call sites this callee may not be spliced into (`CopyGate.denied`). -/
+  deny : Src.NatSet := .leaf
   deriving Inhabited
 
 abbrev RetEnv := Src.NatMap RetCallee
 
 /-- Build the table of product-returning callees eligible for return unboxing. -/
-def buildRetEnv (P : Program) : RetEnv :=
+def buildRetEnv (A : CopyGate.Gate) (P : Program) : RetEnv :=
   P.funList.foldl (fun env (g, fd) =>
     if allDistinct (fd.params.map (·.1)) && !hasWrittenContract fd then
       match findReturnCtor P.known [] fd.body with
@@ -343,7 +346,8 @@ def buildRetEnv (P : Program) : RetEnv :=
               vars := varBoundFun fd
               joins := joinBoundCode fd.body
               cost := cost
-              selfRec := hasSelfTcall g fd.body }
+              selfRec := hasSelfTcall g fd.body
+              deny := CopyGate.denied A P fd.key }
         else env
     else env) .leaf
 
@@ -573,7 +577,7 @@ def pickRetCallee (renv : RetEnv) (self : FunId) (st : ExpSt)
   | some rc =>
     let extra := if rc.selfRec then 4 else 2
     let cost := rc.cost + rc.fd.params.length + rc.ctor.arity + extra
-    if g != self && nArgs == rc.fd.params.length &&
+    if g != self && !rc.deny.contains self && nArgs == rc.fd.params.length &&
         hasProjOrCase r rc.ctor.key k &&
         st.callerSz + cost ≤ maxCallerSize && cost ≤ st.progRem then
       some (rc, cost)
@@ -671,12 +675,12 @@ def unboxReturnWith (renv : RetEnv) (P : Program) : Program :=
   { P with funs := funs' }
 
 /-- Single round of certified multi-value return unboxing. -/
-def step (P : Program) : Program :=
-  unboxReturnWith (buildRetEnv P) P
+def step (A : CopyGate.Gate) (P : Program) : Program :=
+  unboxReturnWith (buildRetEnv A P) P
 
 /-- Certified multi-value return unboxing pass (`Fir.Program → Fir.Program`). -/
-def run (P : Program) : Program :=
-  step P
+def run (A : CopyGate.Gate) (P : Program) : Program :=
+  step A P
 
 /-! ## Pure diagnostic counters (for tests & metrics) -/
 

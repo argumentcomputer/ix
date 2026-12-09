@@ -1820,7 +1820,7 @@ private def validMidPositiveOk : Bool :=
           match Fir.lower anf with
           | .error _ => false
           | .ok rawFir =>
-            let optRawFir := Own.Plain.FirOpt.runRaw rawFir
+            let optRawFir := Own.Plain.FirOpt.runRaw .leaf rawFir
             let optFir := plainLowerFir optRawFir
             let enrichedFir := enrichWrittenContractsFrom validMidSrc anf optFir
             match buildLiveRcCtxs enrichedFir false with

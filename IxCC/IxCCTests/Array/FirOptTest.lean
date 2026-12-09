@@ -155,7 +155,7 @@ private def testCafHoistDirect (logs : System.FilePath) (c : IO.Ref Nat) : IO Un
   -- f2 should no longer call f1 after hoisting
   let f2Body := (P'.fun? 2).map (·.body) |>.getD .trap
   assertTrue c (!hasCallTo 1 f2Body) "cafDirect hoisted f1 out of f2 loop"
-  let Popt := Own.Plain.FirOpt.run P
+  let Popt := Own.Plain.FirOpt.run .leaf P
   let nNat ← compileAndRun logs "firopt-caf-direct" Popt ["entry"] fun h => do
     let _ ← freshArena h 65536
     for n in [0, 1, 4, 10] do
@@ -229,7 +229,7 @@ private def testSpecInlineAndNatDemand (logs : System.FilePath) (c : IO.Ref Nat)
        .jmp 0 [v 3])
   let P := mkOptProg [f0, f1, f2, f3] [0]
   let Pspec := Own.Plain.SpecInline.run P
-  let Pfull := Own.Plain.FirOpt.run P
+  let Pfull := Own.Plain.FirOpt.run .leaf P
   for n in [0, 3, 7, 19] do
     let want := (n + 5) * 2
     assertEq c (evalNat P [n]) (some want) s!"specInline src n={n}"
@@ -276,7 +276,7 @@ private def testAlphaRenameAndUnboxProd (logs : System.FilePath) (c : IO.Ref Nat
     .bind 2 (.call 2 [v 0, v 1]) <|
     .tcall 1 [v 2, lit 1, lit 2, lit 3, lit 4, lit 5, lit 6, lit 7]
   let P := mkOptProg [f0, f1, f2] [0]
-  let P' := Own.Plain.FirOpt.run P
+  let P' := Own.Plain.FirOpt.run .leaf P
   for n in [0, 1, 5, 10] do
     let want := (n * (n + 1)) / 2 + 28
     assertEq c (evalNat P [n]) (some want) s!"unbox+tcall8 src n={n}"

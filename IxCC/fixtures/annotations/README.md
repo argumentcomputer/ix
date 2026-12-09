@@ -36,9 +36,10 @@ build `Fir` programs by hand.
 | A-SH1 | A-SH0 with the field `@[shared]` | `assert.no_rc`; known failure: field modes are not ingested |
 | A-SC1 | `@[unique]` on a binder of a `where` helper | accepted; known failure: ix does not parse the mode |
 | A-SC2 | `@[unique]` on a root-namespace `def insert` (shares its name with `Insert.insert`) | accepted |
-| A-IN1 | `@[no_rc] loop` called from the unasserted roots `a` and `b`; `FirOpt` inlines it into a root | `assert.inline` naming `loop` |
-| A-IN2 | `@[no_rc] bump` applied through a closure from `a` and directly from `b` | `assert.inline` naming `bump` |
-| A-NR3 | the earlier A-NR2: `@[no_rc] loop` with an unannotated `step`, inlined into `@[no_rc] runLoop` | accepted; known failure: `runLoop`'s own `@[no_rc]` check refuses a dec |
+| A-IN1 | `@[no_rc] loop` called from the unasserted `a` and `b` (root `entry`); the copy gate keeps it out of them | `assert.no_rc` naming `loop` (checked in its own body: it incs the fields of its unannotated `State`) |
+| A-IN2 | `@[no_rc] bump` applied through a closure from `a` and directly from `b` (root `entry`) | accepted: `bump` is copied into neither the dispatcher nor `b` and passes in its own body |
+| A-IN3 | `@[no_rc] mix` called at two sites of the unasserted root `entry` (an inliner could copy one site and keep the other) | accepted: the copy gate inlines neither, `mix` is checked in its own body |
+| A-NR3 | the earlier A-NR2: `@[no_rc] loop` with an unannotated `step`, inlined into `@[no_rc] runLoop` | accepted; known failure: `runLoop` decs its Nat parameter (Nat parameters stay tagged; immediate-parameter signatures are designed on another lane) |
 | A-ER1 | `@[no_rc] helper` called only from a branch the middle end removes | `assert.erased` naming `helper` |
 
 ## Running and refreezing

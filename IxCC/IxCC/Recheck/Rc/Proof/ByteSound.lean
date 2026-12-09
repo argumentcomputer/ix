@@ -662,7 +662,7 @@ theorem src_fir_bytes_unified {cfg : Config} {P : Src.Program} {c : Cert}
   have hrawExp : rootFn ∈ rawFir.exports := by
     rw [(Fir.Proof.lowerArr_fields hfir).2.1]
     exact List.mem_of_getElem? hanf0
-  obtain ⟨sf, hsfOpt, hsfLen⟩ := Own.Plain.FirOpt.run_export_fun_params rawFir hrawExp hfdRaw
+  obtain ⟨sf, hsfOpt, hsfLen⟩ := Own.Plain.FirOpt.run_export_fun_params (A := cfg.copyGate) rawFir hrawExp hfdRaw
   rw [hopt] at hsfOpt
   have hltFir : rootFn < f.fir.size := by
     have h1 : rootFn < rawFir.size := by rw [(Fir.Proof.lowerArr_fields hfir).1]; exact hfnLt

@@ -499,7 +499,7 @@ private def smallChainProg : Fir.Program :=
           (.bind 2 (.prim .natAdd [.var 1, .var 1]) (.ret (.var 2))), vars := 3 }]
     size := 3, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run smallChainProg).fun? 0 with
+#guard match (SmallInline.run .leaf smallChainProg).fun? 0 with
   | some fd => !hasCallCode fd.body && !hasJpCode fd.body
   | none => false
 
@@ -515,7 +515,7 @@ private def branchingHelperProg : Fir.Program :=
           .mk natSuccKey (.bind 1 (.proj 0 natSuccKey 0) (.ret (.var 1)))] none, vars := 2 }]
     size := 2, exports := [0], ctors := listCtors, known := listKnown }
 
-#guard match (SmallInline.run branchingHelperProg).fun? 0 with
+#guard match (SmallInline.run .leaf branchingHelperProg).fun? 0 with
   | some fd => !hasCallCode fd.body && hasJpCode fd.body
   | none => false
 
@@ -530,7 +530,7 @@ private def mutRecProg : Fir.Program :=
         body := .tcall 1 [.var 0], vars := 1 }]
     size := 3, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run mutRecProg).fun? 0 with
+#guard match (SmallInline.run .leaf mutRecProg).fun? 0 with
   | some fd => hasCallCode fd.body
   | none => false
 
@@ -543,7 +543,7 @@ private def recJpHelperProg : Fir.Program :=
         body := .jp 0 [1] true (.ret (.var 1)) (.jmp 0 [.var 0]), vars := 2, joins := 1 }]
     size := 2, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run recJpHelperProg).fun? 0 with
+#guard match (SmallInline.run .leaf recJpHelperProg).fun? 0 with
   | some fd => hasCallCode fd.body
   | none => false
 
@@ -560,12 +560,12 @@ private def singleUseBigProg : Fir.Program :=
         body := mkAddChain 90 0, vars := 91 }]
     size := 2, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run singleUseBigProg).fun? 0 with
+#guard match (SmallInline.run .leaf singleUseBigProg).fun? 0 with
   | some fd => !hasCallCode fd.body && !hasJpCode fd.body
   | none => false
 
 -- (f) Dead single-use callee is stubbed to `.trap` after inlining (keeping `P.size` & `programDomain`):
-#guard match (SmallInline.run singleUseBigProg).fun? 1 with
+#guard match (SmallInline.run .leaf singleUseBigProg).fun? 1 with
   | some fd => match fd.body with | .trap => true | _ => false
   | none => false
 
@@ -583,7 +583,7 @@ private def wrapperToCycleProg : Fir.Program :=
         body := .tcall 2 [.var 0], vars := 1 }]
     size := 4, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run wrapperToCycleProg).fun? 0, (SmallInline.run wrapperToCycleProg).fun? 1 with
+#guard match (SmallInline.run .leaf wrapperToCycleProg).fun? 0, (SmallInline.run .leaf wrapperToCycleProg).fun? 1 with
   | some f0, some f1 =>
     (match f0.body with
       | .bind 2 (.arg (.var 0)) (.bind 1 (.call 2 [.var 2]) (.ret (.var 1))) => true
@@ -914,12 +914,12 @@ private def selfRecNestedPairProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
     ctors := elideCtors, known := arrFuseKnown }
 
-#guard match (SpecInline.run (SmallInline.run selfRecNestedPairProg)).fun? 0 with
+#guard match (SpecInline.run (SmallInline.run .leaf selfRecNestedPairProg)).fun? 0 with
   | some fd0 => countCallsTo 1 fd0.body == 0 && countCtorKeyCode pairKeyE fd0.body == 0
   | none => false
 
 #guard match Fir.run selfRecNestedPairProg 30 0 [.lit (.nat 4)],
-             Fir.run (SpecInline.run (SmallInline.run selfRecNestedPairProg)) 30 0 [.lit (.nat 4)] with
+             Fir.run (SpecInline.run (SmallInline.run .leaf selfRecNestedPairProg)) 30 0 [.lit (.nat 4)] with
   | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 19)
   | _, _ => false
 
@@ -947,12 +947,12 @@ private def selfRecScalarProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
     ctors := elideCtors, known := arrFuseKnown }
 
-#guard match (SmallInline.run selfRecScalarProg).fun? 0 with
+#guard match (SmallInline.run .leaf selfRecScalarProg).fun? 0 with
   | some fd0 => countCallsTo 1 fd0.body == 2
   | none => false
 
 #guard match Fir.run selfRecScalarProg 40 0 [.lit (.nat 4)],
-             Fir.run (SmallInline.run selfRecScalarProg) 40 0 [.lit (.nat 4)] with
+             Fir.run (SmallInline.run .leaf selfRecScalarProg) 40 0 [.lit (.nat 4)] with
   | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 20)
   | _, _ => false
 
@@ -1146,12 +1146,12 @@ private def selfRecTwoExtMultiArmProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
     ctors := elideCtors, known := arrFuseKnown }
 
-#guard match (SpecInline.run (SmallInline.run selfRecTwoExtMultiArmProg)).fun? 0 with
+#guard match (SpecInline.run (SmallInline.run .leaf selfRecTwoExtMultiArmProg)).fun? 0 with
   | some fd0 => countCallsTo 1 fd0.body == 0 && countCtorKeyCode pairKeyE fd0.body == 0
   | none => false
 
 #guard match Fir.run selfRecTwoExtMultiArmProg 40 0 [.lit (.nat 3), .lit (.nat 2)],
-             Fir.run (SpecInline.run (SmallInline.run selfRecTwoExtMultiArmProg)) 40 0
+             Fir.run (SpecInline.run (SmallInline.run .leaf selfRecTwoExtMultiArmProg)) 40 0
                [.lit (.nat 3), .lit (.nat 2)] with
   | .ok v1, .ok v2 => v1 == v2
   | _, _ => false
@@ -1401,7 +1401,7 @@ private def loopInnerJpU8Prog : Fir.Program :=
   | none => false
 
 #guard
-  let optP := FirOpt.run loopInnerJpU8Prog
+  let optP := FirOpt.run .leaf loopInnerJpU8Prog
   let (cert, ok) := Fir.ShapeInfer.run optP
   let allJpsDistinct := (optP.funs.toList).all fun (_, fd) => allDistinctIds (collectJpIds fd.body)
   let retPackedU8 := match (cert.fn 0).ret with
@@ -1412,17 +1412,17 @@ private def loopInnerJpU8Prog : Fir.Program :=
 
 -- In-bounds fast path, OOB fallback, and non-zero start fallback all preserve exact `Fir.run` parity.
 #guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 0), .lit (.nat 6)],
-             Fir.run (FirOpt.run loopInnerJpU8Prog) 40 0 [.lit (.nat 0), .lit (.nat 6)] with
+             Fir.run (FirOpt.run .leaf loopInnerJpU8Prog) 40 0 [.lit (.nat 0), .lit (.nat 6)] with
   | .ok v1, .ok v2 => v1 == v2
   | _, _ => false
 
 #guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 0), .lit (.nat 2)],
-             Fir.run (FirOpt.run loopInnerJpU8Prog) 40 0 [.lit (.nat 0), .lit (.nat 2)] with
+             Fir.run (FirOpt.run .leaf loopInnerJpU8Prog) 40 0 [.lit (.nat 0), .lit (.nat 2)] with
   | .ok v1, .ok v2 => v1 == v2
   | _, _ => false
 
 #guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 2), .lit (.nat 6)],
-             Fir.run (FirOpt.run loopInnerJpU8Prog) 40 0 [.lit (.nat 2), .lit (.nat 6)] with
+             Fir.run (FirOpt.run .leaf loopInnerJpU8Prog) 40 0 [.lit (.nat 2), .lit (.nat 6)] with
   | .ok v1, .ok v2 => v1 == v2
   | _, _ => false
 
@@ -1494,12 +1494,12 @@ private def selfRecVarBoundProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1, f2], size := 3, exports := [0],
     ctors := loopUnrollCtors, known := loopUnrollKnown }
 
-#guard match (SmallInline.run selfRecVarBoundProg).fun? 0 with
+#guard match (SmallInline.run .leaf selfRecVarBoundProg).fun? 0 with
   | some fd0 => countCallsTo 1 fd0.body == 1 && countCallsTo 2 fd0.body == 1
   | none => false
 
 #guard match Fir.run selfRecVarBoundProg 40 0 [.lit (.nat 6), .lit (.nat 3)],
-             Fir.run (SmallInline.run selfRecVarBoundProg) 40 0 [.lit (.nat 6), .lit (.nat 3)] with
+             Fir.run (SmallInline.run .leaf selfRecVarBoundProg) 40 0 [.lit (.nat 6), .lit (.nat 3)] with
   | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 12)
   | _, _ => false
 

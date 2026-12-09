@@ -294,7 +294,7 @@ def runFront (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Front := d
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
   let anf ← Recheck.anfOf c.base src lam
   let rawFir ← (Fir.lower anf).mapError Err.ofFir
-  let fir := Own.Plain.FirOpt.run rawFir
+  let fir := Own.Plain.FirOpt.run cfg.copyGate rawFir
   let own ← (Own.Plain.Certificate.admit fir c.own).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate₀ := Cfg.Rc.generate fir own.bodies |
@@ -438,7 +438,7 @@ def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert)
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
   let anf ← Recheck.anfOf c.base src lam
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
-  let fir := Own.Plain.FirOpt.run rawFir
+  let fir := Own.Plain.FirOpt.run cfg.copyGate rawFir
   let own ← (Own.Plain.Certificate.admit fir c.own).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate₀ := Cfg.Rc.generate fir own.bodies |

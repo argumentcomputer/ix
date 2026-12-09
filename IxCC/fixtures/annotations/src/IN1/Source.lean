@@ -16,3 +16,5 @@ structure State where
 def a (n : Nat) : Nat := (loop n ⟨n, 0⟩).total
 
 def b (n : Nat) : Nat := (loop n ⟨0, n⟩).count + (loop n ⟨1, n⟩).count
+
+def entry (n : Nat) : Nat := a n + b n

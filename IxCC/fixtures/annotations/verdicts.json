@@ -93,23 +93,29 @@
       "known_failure": "ixcc refuses the valid program: `assert.contract.written: insert (#4045…0b) parameter 0 (v0): @[unique] not honoured`, although `insert` is called on a fresh State, as A-W1's `bump` (accepted); unlike A-W1, State has one field"
     },
     {
-      "id": "A-IN1", "annotation": "@[no_rc] loop called from unasserted callers", "source": "IN1/Source.lean", "consts": ["a", "b"],
+      "id": "A-IN1", "annotation": "@[no_rc] loop called from unasserted callers", "source": "IN1/Source.lean", "consts": ["entry"],
       "fixture": "IN1",
-      "note": "FirOpt inlines the asserted loop into an unasserted root, where its copy would not be checked; refused by checkFirInline (before it: refused assert.erased, the stub left behind counting as erasure)",
-      "expect": { "outcome": "refused", "code": "assert.inline", "message_contains": ["loop (#", "FIR optimisation removed the call into its code"] }
+      "note": "entry calls the unasserted a and b, which call the asserted loop. FirOpt's copy gate keeps loop out of the unasserted callers (without the gate it was inlined into a root and refused assert.inline by checkFirInline; before that, assert.erased), so loop is checked in its own body, where reading the fields of its unannotated State incs them: the verdict is the honest one for this source",
+      "expect": { "outcome": "refused", "code": "assert.no_rc", "message_contains": ["loop (#", "@[no_rc]: ", "dynamic inc"] }
     },
     {
-      "id": "A-IN2", "annotation": "@[no_rc] helper applied through a closure", "source": "IN2/Source.lean", "consts": ["a", "b"],
+      "id": "A-IN2", "annotation": "@[no_rc] helper applied through a closure", "source": "IN2/Source.lean", "consts": ["entry"],
       "fixture": "IN2",
-      "note": "the small non-recursive asserted bump is applied through apply (a closure, so a dispatcher) from a and directly from b; refused by checkFirInline (before it: refused assert.erased)",
-      "expect": { "outcome": "refused", "code": "assert.inline", "message_contains": ["bump (#", "FIR optimisation removed the call into its code"] }
+      "note": "the small non-recursive asserted bump is applied through apply (a closure, so a dispatcher) from a and directly from b. FirOpt's copy gate inlines bump into neither the dispatcher nor b (without the gate: refused assert.inline by checkFirInline; before it, assert.erased), and bump passes @[no_rc] in its own body",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-IN3", "annotation": "@[no_rc] helper called twice from an unasserted caller", "source": "IN3/Source.lean", "consts": ["entry"],
+      "fixture": "IN3",
+      "note": "the shape of the inlining hole: entry calls the small asserted mix at two sites, so an inliner could copy one and keep the other, leaving entry calling mix while holding an unchecked copy. FirOpt's copy gate inlines neither site, mix is checked in its own body, and checkFirInline refuses any loss of a call site into mix from entry (unit test: IxCCTests/Own/Plain/CopyGateTests.lean)",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
     },
     {
       "id": "A-NR3", "annotation": "@[no_rc] loop inlined into an @[no_rc] caller", "source": "NR3/Source.lean", "consts": ["runLoop"],
       "fixture": "NR3",
       "note": "the A-NR2 source of 469f6db81: FirOpt inlines loop into runLoop, whose @[no_rc] subsumes loop's, so the copy is checked there and the stub of loop is not erasure",
       "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
-      "known_failure": "refused by the @[no_rc] check of runLoop, which now holds loop's code: `assert.no_rc: runLoop (#443a…0841) @[no_rc]: RC operation reachable in call graph (function 9 is a reference-counting procedure; semantic check: f0: no_rc: dec of non-deeply-unique v0 requires dynamic RC)`; before checkFirInline it was refused assert.erased (the stub of loop counted as erasure)"
+      "known_failure": "the scalar-path Nat count issue (Nat parameters stay tagged objects; the fix, immediate-parameter signatures, is designed on another lane): runLoop owns its Nat parameter n, passes it to loop's specialisation (which borrows it and peels it with Nat.casesOn), and must then dec it, since a tagged Nat may be a heap bignum; that dec is the refusal: `assert.no_rc: runLoop (#443a…0841) @[no_rc]: RC operation reachable in call graph (function 9 is a reference-counting procedure; semantic check: f0: no_rc: dec of non-deeply-unique v0 requires dynamic RC)`; before checkFirInline it was refused assert.erased (the stub of loop counted as erasure)"
     },
     {
       "id": "A-ER1", "annotation": "@[no_rc] on a constant with no code left", "source": "ER1/Source.lean", "consts": ["entry"],

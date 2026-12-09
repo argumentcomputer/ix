@@ -17,7 +17,7 @@ theorem runFront_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
     Recheck.front cfg P c.base = .ok (f.src, f.checked) ∧
     (∃ st, Lam.erase f.src f.checked = .ok (f.lam, st)) ∧
     Recheck.anfOf c.base f.src f.lam = .ok f.anf ∧
-    (∃ rawFir, Fir.lower f.anf = .ok rawFir ∧ Own.Plain.FirOpt.run rawFir = f.fir) ∧
+    (∃ rawFir, Fir.lower f.anf = .ok rawFir ∧ Own.Plain.FirOpt.run cfg.copyGate rawFir = f.fir) ∧
     Own.Plain.Certificate.admit f.fir c.own = .ok f.own ∧
     Cfg.Rc.generate f.fir f.own.bodies f.cfg.raw = some f.cfg ∧
     Cfg.Rc.checkScopedProgramAuto f.fir f.own.bodies f.cfg f.own.borrows f.own.uniqs = true := by
@@ -41,17 +41,17 @@ theorem runFront_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
         | error e => rw [hfir] at accepted; cases accepted
         | ok rawFir =>
           simp only [hfir] at accepted
-          cases hown : Own.Plain.Certificate.admit (Own.Plain.FirOpt.run rawFir) c.own with
+          cases hown : Own.Plain.Certificate.admit (Own.Plain.FirOpt.run cfg.copyGate rawFir) c.own with
           | error e => rw [hown] at accepted; cases accepted
           | ok own =>
             simp only [hown] at accepted
-            cases hgen : Cfg.Rc.generate (Own.Plain.FirOpt.run rawFir) own.bodies with
+            cases hgen : Cfg.Rc.generate (Own.Plain.FirOpt.run cfg.copyGate rawFir) own.bodies with
             | none => rw [hgen] at accepted; cases accepted
             | some candidate₀ =>
               simp only [hgen] at accepted
-              generalize hlayout : Cfg.Rc.Raw.withLayout (Own.Plain.FirOpt.run rawFir) candidate₀ =
+              generalize hlayout : Cfg.Rc.Raw.withLayout (Own.Plain.FirOpt.run cfg.copyGate rawFir) candidate₀ =
                 candidate at accepted
-              cases hscope : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
+              cases hscope : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run cfg.copyGate rawFir) own.bodies candidate own.borrows own.uniqs with
               | false => simp [hscope] at accepted
               | true =>
                 simp only [hscope, ↓reduceIte, pure, Except.pure] at accepted
@@ -62,7 +62,7 @@ theorem runFront_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
                   cases u
                   simp only [hparams] at accepted
                   cases hnative : Cfg.Rc.Public.lowerAuto { names := cfg.names }
-                      (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
+                      (Own.Plain.FirOpt.run cfg.copyGate rawFir) own.bodies candidate own.borrows own.uniqs with
                   | error e => rw [hnative] at accepted; cases accepted
                   | ok lowered =>
                     simp only [hnative, Except.ok.injEq] at accepted

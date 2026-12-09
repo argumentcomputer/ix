@@ -41,22 +41,7 @@ open IxCC.Src (CId NatMap NatSet)
 
 /-! ## Mapping compiled globals back to source constants -/
 
-/-- The originating `Src.CId` of a compiled global key `Key.GKey`, if any.
-Specialisations, workers, lifted lambdas, and root entries inherit the source
-constant of their origin. -/
-def gkeyOrigin? : Key.GKey → Option CId
-  | .const c _ => some c
-  | .byName c _ => some c
-  | .recStar r _ => some r
-  | .wrapper (.ctor c) _ | .wrapper (.quotMk c) _ | .wrapper (.quotLift c) _
-  | .wrapper (.recr c) _ | .wrapper (.cases c) _ => some c
-  | .wrapper _ _ => none
-  | .spec g _ => gkeyOrigin? g
-  | .worker g _ => gkeyOrigin? g
-  | .lam g _ => gkeyOrigin? g
-  | .dispatch _ => none
-  | .entry g _ => gkeyOrigin? g
-
+export Own.Plain.CopyGate (gkeyOrigin? keyAsserts allocRank assertsLe)
 
 /-- How a refusal names a global with key `k`: `constant <c>` for its source constant `c` (the
 CLI replaces this with the constant's name and address), else `fallback`. -/
@@ -64,28 +49,11 @@ def keyLabel (k : Key.GKey) (fallback : String) : String :=
   match gkeyOrigin? k with
   | some c => s!"constant {c}"
   | none => fallback
-/-- Look up the Ixon v5 `DefAsserts` governing a compiled global key `k`. -/
-def keyAsserts (asserts : NatMap _root_.Ixon.DefAsserts) (k : Key.GKey) :
-    _root_.Ixon.DefAsserts :=
-  match gkeyOrigin? k with
-  | some c => (asserts.get? c).getD {}
-  | none => {}
 
 /-- Look up the Ixon v5 `DefAsserts` governing `Cfg.Fun` `fd`. -/
 def funAsserts (asserts : NatMap _root_.Ixon.DefAsserts) (fd : Cfg.Fun) :
     _root_.Ixon.DefAsserts :=
   keyAsserts asserts fd.key
-
-/-- Strength order on `AllocAssert`: `unrestricted ≤ noRc ≤ noAlloc`. -/
-def allocRank : _root_.Ixon.AllocAssert → Nat
-  | .unrestricted => 0
-  | .noRc => 1
-  | .noAlloc => 2
-
-/-- Whether `caller`'s assertions are at least as strong as `callee`'s. -/
-def assertsLe (callee caller : _root_.Ixon.DefAsserts) : Bool :=
-  decide (allocRank callee.alloc ≤ allocRank caller.alloc) &&
-  (!callee.boundedStack || caller.boundedStack)
 
 /-! ## Pre-ANF reachability & inline-preservation checks (`H-7`) -/
 
@@ -905,12 +873,37 @@ def firCovers (asserts : NatMap _root_.Ixon.DefAsserts) (P : Fir.Program) (c : C
   | some fd => gkeyOrigin? fd.key == some c || assertsLe a (keyAsserts asserts fd.key)
   | none => false
 
+mutual
+/-- The direct call sites (`call`, `tcall`) in `code` whose callee is a function of constant `c`
+in `P`. -/
+def firCallsInto (P : Fir.Program) (c : CId) : Fir.Code → Nat
+  | .bind _ (.call g _) k => (if firOrigin? P g == some c then 1 else 0) + firCallsInto P c k
+  | .bind _ _ k => firCallsInto P c k
+  | .jp _ _ _ b k => firCallsInto P c b + firCallsInto P c k
+  | .case _ alts d => firCallsIntoAlts P c alts + firCallsIntoOpt P c d
+  | .tcall g _ => if firOrigin? P g == some c then 1 else 0
+  | .jmp .. | .ret _ | .trap => 0
+def firCallsIntoAlts (P : Fir.Program) (c : CId) : List Fir.Alt → Nat
+  | [] => 0
+  | .mk _ b :: r => firCallsInto P c b + firCallsIntoAlts P c r
+def firCallsIntoOpt (P : Fir.Program) (c : CId) : Option Fir.Code → Nat
+  | none => 0
+  | some b => firCallsInto P c b
+end
+
+/-- The direct call sites into constant `c` in the body of function `h` of `P`. -/
+def firFunCallsInto (P : Fir.Program) (c : CId) (h : Fir.FunId) : Nat :=
+  match P.fun? h with
+  | some fd => firCallsInto P c fd.body
+  | none => 0
+
 /-- The responsibility walk of `checkFirInline` for constant `c` (assertions `a`): each `h` of
 `todo` that runs no code in `post` hands its place to its reachable callers in `pre`
 (`preRev`), its code having moved there or died; one that runs code must be covered
-(`firCovers`) or still call a function of `c` directly. -/
+(`firCovers`) or keep in `post` at least as many direct call sites into `c` as it had in `pre`,
+and at least one. -/
 def firInlineWalk (asserts : NatMap _root_.Ixon.DefAsserts) (pre post : Fir.Program)
-    (preReach : NatSet) (preRev postEdges : NatMap (List Fir.FunId)) (c : CId)
+    (preReach : NatSet) (preRev : NatMap (List Fir.FunId)) (c : CId)
     (a : _root_.Ixon.DefAsserts) : Nat → NatSet → List Fir.FunId → Except Err Unit
   | 0, _, [] => pure ()
   | 0, _, _ :: _ =>
@@ -919,23 +912,23 @@ def firInlineWalk (asserts : NatMap _root_.Ixon.DefAsserts) (pre post : Fir.Prog
   | _ + 1, _, [] => pure ()
   | fuel + 1, seen, h :: rest => do
     if seen.contains h then
-      firInlineWalk asserts pre post preReach preRev postEdges c a fuel seen rest
+      firInlineWalk asserts pre post preReach preRev c a fuel seen rest
     else if firStub post h then
       let callers := (preRev.getD h []).filter preReach.contains
-      firInlineWalk asserts pre post preReach preRev postEdges c a fuel (seen.insert h)
+      firInlineWalk asserts pre post preReach preRev c a fuel (seen.insert h)
         (callers ++ rest)
     else if firCovers asserts pre c a h then
-      firInlineWalk asserts pre post preReach preRev postEdges c a fuel (seen.insert h) rest
-    else if (postEdges.getD h []).any fun g => firOrigin? post g == some c then
-      firInlineWalk asserts pre post preReach preRev postEdges c a fuel (seen.insert h) rest
+      firInlineWalk asserts pre post preReach preRev c a fuel (seen.insert h) rest
+    else if decide (max (firFunCallsInto pre c h) 1 ≤ firFunCallsInto post c h) then
+      firInlineWalk asserts pre post preReach preRev c a fuel (seen.insert h) rest
     else
       throw { stage := .rt, code := "assert.inline",
-              message := s!"constant {c}: FIR optimisation removed the call into its code from \
+              message := s!"constant {c}: FIR optimisation removed a call into its code from \
                 function {h}, whose assertions do not subsume the callee's" }
 
 /-- The asserted constants checked by `checkFirInline`, one at a time. -/
 def checkFirInlineLoop (asserts : NatMap _root_.Ixon.DefAsserts) (pre post : Fir.Program)
-    (preReach : NatSet) (preEdges preRev postEdges : NatMap (List Fir.FunId)) (fuel : Nat) :
+    (preReach : NatSet) (preEdges preRev : NatMap (List Fir.FunId)) (fuel : Nat) :
     List (CId × _root_.Ixon.DefAsserts) → Except Err Unit
   | [] => pure ()
   | (c, a) :: rest => do
@@ -943,23 +936,28 @@ def checkFirInlineLoop (asserts : NatMap _root_.Ixon.DefAsserts) (pre post : Fir
       let seeds := pre.funList.filterMap fun (h, _) =>
         if preReach.contains h &&
             (preEdges.getD h []).any (fun f => firOrigin? pre f == some c) then some h else none
-      firInlineWalk asserts pre post preReach preRev postEdges c a fuel .leaf seeds
-    checkFirInlineLoop asserts pre post preReach preEdges preRev postEdges fuel rest
+      firInlineWalk asserts pre post preReach preRev c a fuel .leaf seeds
+    checkFirInlineLoop asserts pre post preReach preEdges preRev fuel rest
 
 /-- **Calls into asserted code survive `FirOpt`.** `checkFunAsserts` reads each function of an
 asserted constant `c`; code of `c` that `FirOpt` copies into a function of another constant
-escapes it. So, for each `c` with assertions `a`: every function `h` reachable in the FIR program
-`FirOpt` started from that calls a function of `c` directly, and is neither `c`'s own nor carries
-assertions subsuming `a`, still calls a function of `c` directly in the program `FirOpt` produced.
-Any `h` on the way, covered or not, that runs no code there (a stub: inlined or pruned) hands the
-obligation to its reachable callers, up to the exports, which are never stubbed: a copy of `c`'s
-code in a covered function that was itself inlined elsewhere is followed to where it went. Function ids are
-stable across `FirOpt` (new functions are numbered from the old size).
+escapes it. `FirOpt`'s copy gate (`Own.Plain.CopyGate`, from `Config.copyGate`) makes no such
+copy; this check does not trust it. For each `c` with assertions `a`: every function `h`
+reachable in the FIR program `FirOpt` started from that calls a function of `c` directly, and is
+neither `c`'s own nor carries assertions subsuming `a`, has in the program `FirOpt` produced at
+least as many direct call sites into functions of `c` as before, and at least one: losing any
+of them is refused, whether a copy of `c`'s code replaced it or not. Any `h` on the way, covered
+or not, that runs no code there (a stub: inlined or pruned) hands the obligation to its
+reachable callers, up to the exports, which are never stubbed: a copy of `c`'s code in a
+covered function that was itself inlined elsewhere is followed to where it went. Function ids
+are stable across `FirOpt` (new functions are numbered from the old size).
 
-What this does not see: a call site of `c` copied into `h` while another call site of `c` in
-`h` stays (the count of call sites is not compared), and a function that keeps no call of `c`
-because an optimisation proved the call dead. The first can happen: the
-inliner spends its size budget per call site. -/
+Not proved: that an accepted program holds no copy of `c`'s code outside functions of `c` and
+of subsuming constants. The count is a necessary condition for a copy, not a provenance
+argument: a pass that duplicated one call site into `c` while inlining another (none of
+`FirOpt`'s does across functions under the gate) would balance the count; and a stub's callers
+are held to one call site, not to the number they inherited from it. Incomplete: a pass that
+proves a call site dead (a folded `case`) in a non-subsuming caller is refused too. -/
 def checkFirInline (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts) :
     Except Err Unit :=
   match ctx.firOpt with
@@ -971,9 +969,8 @@ def checkFirInline (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts) :
     else pure ()
   | some (some pre, post) =>
     let (preEdges, preRev, _, preTotal) := Own.Plain.SmallInline.buildCallGraph pre
-    let (postEdges, _, _, _) := Own.Plain.SmallInline.buildCallGraph post
     checkFirInlineLoop asserts pre post (Own.Plain.SmallInline.reachable pre) preEdges preRev
-      postEdges (2 * (pre.size + preTotal) + 1) asserts.toList
+      (2 * (pre.size + preTotal) + 1) asserts.toList
 
 /-- Enforce decoded Ixon v5 `DefAsserts` and (on plain-RC routes carrying `ctx.rcOwn`)
 written `@borrowed`/`@unique` contracts (`Own.Plain.writtenHonouredE`, DO-25) over a

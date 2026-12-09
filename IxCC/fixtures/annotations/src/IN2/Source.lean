@@ -15,3 +15,5 @@ def apply (f : State → State) (s : State) : State := f s
 def a (n : Nat) : Nat := (apply bump ⟨n, 0⟩).total
 
 def b (n : Nat) : Nat := (bump ⟨0, n⟩).count
+
+def entry (n : Nat) : Nat := a n + b n

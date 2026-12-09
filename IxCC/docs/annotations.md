@@ -20,11 +20,14 @@ are in the `.ixe` but have no compiled function in that reach (never reached, or
 inlined into a caller) are not checked by the per-function checkers and are not part of
 the claim. Inlining an asserted constant into a caller whose assertions do not subsume it is
 refused (`assert.inline`): in the middle end each inlining step is checked
-(`checkMidNoUnsafeInline`); after the FIR optimiser `FirOpt`, which has no assertion gate of
-its own, `checkFirInline` refuses a program in which a function that called the constant
-before `FirOpt` (or, when that function became a stub, a caller in its place) calls none of
-its functions after it. That FIR check compares calls, not code: a copy made beside a call
-site that stays is not seen. A compile whose closure
+(`checkMidNoUnsafeInline`). The FIR optimiser `FirOpt` gates its two passes that copy a
+function's body into callers (`SmallInline`, `UnboxReturn`; `Own.Plain.CopyGate`, fed the
+assertions the kernel reading decodes through `Config.copyGate`): asserted code is copied only
+into callers whose assertions subsume it. Without trusting the gate, `checkFirInline` refuses a
+program in which a function that called the constant before `FirOpt` (or, when that function
+became a stub, a caller in its place) has fewer direct call sites into the constant's functions
+after it than before, or none. Not proved: that check counts call sites, it does not track where
+code came from (`checkFirInline`'s docstring lists what a count cannot see). A compile whose closure
 carries assertions prints the count, and names the constants it does not claim:
 `assertions: N checked on constants the target reaches[; M not claimed, no
 compiled function in the target's reach: Name (#address), …]`.

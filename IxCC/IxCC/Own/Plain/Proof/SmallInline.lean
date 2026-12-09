@@ -32,13 +32,13 @@ theorem pruneUnreachable_size (P : Program) : (pruneUnreachable P).size = P.size
 theorem pruneUnreachable_exports (P : Program) : (pruneUnreachable P).exports = P.exports := pruneWith_exports _ P
 theorem pruneUnreachable_ctors (P : Program) : (pruneUnreachable P).ctors = P.ctors := pruneWith_ctors _ P
 theorem pruneUnreachable_known (P : Program) : (pruneUnreachable P).known = P.known := pruneWith_known _ P
-theorem run_size (P : Program) : (run P).size = P.size := by
+theorem run_size (A : CopyGate.Gate) (P : Program) : (run A P).size = P.size := by
   simp only [run, pruneUnreachable_size, inlineRound, inlineRoundWith_size]
-theorem run_exports (P : Program) : (run P).exports = P.exports := by
+theorem run_exports (A : CopyGate.Gate) (P : Program) : (run A P).exports = P.exports := by
   simp only [run, pruneUnreachable_exports, inlineRound, inlineRoundWith_exports]
-theorem run_ctors (P : Program) : (run P).ctors = P.ctors := by
+theorem run_ctors (A : CopyGate.Gate) (P : Program) : (run A P).ctors = P.ctors := by
   simp only [run, pruneUnreachable_ctors, inlineRound, inlineRoundWith_ctors]
-theorem run_known (P : Program) : (run P).known = P.known := by
+theorem run_known (A : CopyGate.Gate) (P : Program) : (run A P).known = P.known := by
   simp only [run, pruneUnreachable_known, inlineRound, inlineRoundWith_known]
 
 theorem evalRhs_inlineRoundWith (hot : Src.NatSet) (fenv : InlineEnv) (P : Program) (ρ : Env) (r : Rhs) :
@@ -135,8 +135,8 @@ def ValidEnv (P : Program) (fenv : InlineEnv) : Prop :=
     (ic.straight = true → isStraightLine ic.fd.body = true) ∧
     (ic.selfRec = true → isSelfTailOnly g ic.fd.params.length ic.fd.body = true)
 
-theorem buildInlineEnvWith_valid (P : Program) (cyclic selfOnly : Src.NatSet) (counts : Src.NatMap Nat) :
-    ValidEnv P (buildInlineEnvWith P cyclic selfOnly counts) := by
+theorem buildInlineEnvWith_valid (A : CopyGate.Gate) (P : Program) (cyclic selfOnly : Src.NatSet) (counts : Src.NatMap Nat) :
+    ValidEnv P (buildInlineEnvWith A P cyclic selfOnly counts) := by
   unfold buildInlineEnvWith; dsimp only
   suffices ∀ (xs : List (FunId × Fun)) (acc : InlineEnv),
       (∀ p ∈ xs, P.fun? p.1 = some p.2) → ValidEnv P acc →
@@ -148,12 +148,14 @@ theorem buildInlineEnvWith_valid (P : Program) (cyclic selfOnly : Src.NatSet) (c
             let smallOk := c ≤ maxSmallSize
             let singleOk := counts.getD g 0 == 1 && !(Src.NatSet.ofList P.exports).contains g && c ≤ maxSingleUseSize
             if (smallOk || singleOk) && (straight || !hasCloCtor fd.body) then
-              env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, straight, c, false⟩
+              env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, straight, c, false,
+                CopyGate.denied A P fd.key⟩
             else env
           else if selfOnly.contains g && !(Src.NatSet.ofList P.exports).contains g && !hasCloCtor fd.body &&
               isSelfTailOnly g fd.params.length fd.body && hasSelfTcall g fd.body && hasRet fd.body &&
               returnsLocalCtor P.known .leaf fd.body && c ≤ maxSelfRecSize && counts.getD g 0 ≤ 2 then
-            env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, false, c, true⟩
+            env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, false, c, true,
+              CopyGate.denied A P fd.key⟩
           else env
         else env) acc) by
     refine this P.funList .leaf (fun p hp => ?_) (fun _ _ h => by simp [Src.NatMap.get?] at h)
@@ -190,8 +192,8 @@ theorem buildInlineEnvWith_valid (P : Program) (cyclic selfOnly : Src.NatSet) (c
         · exact hAcc
     · exact hAcc
 
-theorem buildInlineEnv_valid (P : Program) : ValidEnv P (buildInlineEnv P) :=
-  buildInlineEnvWith_valid P _ _ _
+theorem buildInlineEnv_valid (A : CopyGate.Gate) (P : Program) : ValidEnv P (buildInlineEnv A P) :=
+  buildInlineEnvWith_valid A P _ _ _
 
 private theorem pickCallee_spec {P : Program} {fenv : InlineEnv} (hValid : ValidEnv P fenv)
     {self : FunId} {st : ExpSt} {g : FunId} {nArgs extra : Nat} {allowSelfRec : Bool}
@@ -2752,14 +2754,14 @@ theorem pruneUnreachable_export_fun? (P : Program) {f : FunId} (hf : f ∈ P.exp
     (pruneUnreachable P).fun? f = P.fun? f :=
   pruneWith_export_fun? _ P hf
 
-theorem run_export_fun_params (P : Program) {f : FunId} {fd : Fun}
+theorem run_export_fun_params (A : CopyGate.Gate) (P : Program) {f : FunId} {fd : Fun}
     (hf : f ∈ P.exports) (hfd : P.fun? f = some fd) :
-    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+    ∃ fd', (run A P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
   unfold run
   let P0 := pruneUnreachable P
-  let P1 := inlineRound P0
+  let P1 := inlineRound A P0
   let P1p := pruneUnreachable P1
-  let P2 := inlineRound P1p
+  let P2 := inlineRound A P1p
   have hf0 : f ∈ P0.exports := by simpa [P0, pruneUnreachable_exports] using hf
   have hf1 : f ∈ P1.exports := by simpa [P1, inlineRound, inlineRoundWith_exports] using hf0
   have hf1p : f ∈ P1p.exports := by simpa [P1p, pruneUnreachable_exports] using hf1
@@ -2772,13 +2774,13 @@ theorem run_export_fun_params (P : Program) {f : FunId} {fd : Fun}
     (pruneUnreachable_export_fun? P2 hf2).trans h2
   exact ⟨_, h2p, by simp [inlineFun_params]⟩
 
-theorem run_export_call_sim (P : Program) {f : FunId} (hf : f ∈ P.exports) (args : List Val) :
-    Sim Eq clockMap (fun k => Fir.run P k f args) (fun k => Fir.run (run P) k f args) := by
+theorem run_export_call_sim (A : CopyGate.Gate) (P : Program) {f : FunId} (hf : f ∈ P.exports) (args : List Val) :
+    Sim Eq clockMap (fun k => Fir.run P k f args) (fun k => Fir.run (run A P) k f args) := by
   unfold run
   let P0 := pruneUnreachable P
-  let P1 := inlineRound P0
+  let P1 := inlineRound A P0
   let P1p := pruneUnreachable P1
-  let P2 := inlineRound P1p
+  let P2 := inlineRound A P1p
   have hf0 : f ∈ P0.exports := by simpa [P0, pruneUnreachable_exports] using hf
   have hf1 : f ∈ P1.exports := by simpa [P1, inlineRound, inlineRoundWith_exports] using hf0
   have hf1p : f ∈ P1p.exports := by simpa [P1p, pruneUnreachable_exports] using hf1
@@ -2789,43 +2791,43 @@ theorem run_export_call_sim (P : Program) {f : FunId} (hf : f ∈ P.exports) (ar
     have h1 : (fun k => Fir.run P1p k f args) = (fun k => Fir.run P1 k f args) :=
       funext fun k => run_call_pruneWith _ P1 hf1 args k
     rw [← h0, h1]
-    exact inlineRoundWith_call_sim (buildInlineEnvWith_valid P0 _ _ _) f args
+    exact inlineRoundWith_call_sim (buildInlineEnvWith_valid A P0 _ _ _) f args
   have s2 : Sim Eq roundClock (fun k => Fir.run P1p k f args)
       (fun k => Fir.run (pruneUnreachable P2) k f args) := by
     have h2 : (fun k => Fir.run (pruneUnreachable P2) k f args) = (fun k => Fir.run P2 k f args) :=
       funext fun k => run_call_pruneWith _ P2 hf2 args k
     rw [h2]
-    exact inlineRoundWith_call_sim (buildInlineEnvWith_valid P1p _ _ _) f args
+    exact inlineRoundWith_call_sim (buildInlineEnvWith_valid A P1p _ _ _) f args
   exact (Sim.comp (Fir.run_mono (pruneUnreachable P2) f args) s1 s2).mono
     fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
 
-theorem inlineRound_sim (P : Program) (i : Nat × List Nat) :
-    Sim Eq roundClock (firRun P i) (firRun (inlineRound P) i) :=
-  inlineRoundWith_sim (buildInlineEnvWith_valid P _ _ _) i
+theorem inlineRound_sim (A : CopyGate.Gate) (P : Program) (i : Nat × List Nat) :
+    Sim Eq roundClock (firRun P i) (firRun (inlineRound A P) i) :=
+  inlineRoundWith_sim (buildInlineEnvWith_valid A P _ _ _) i
 
-theorem run_sim (P : Program) (i : Nat × List Nat) :
-    Sim Eq clockMap (firRun P i) (firRun (run P) i) := by
+theorem run_sim (A : CopyGate.Gate) (P : Program) (i : Nat × List Nat) :
+    Sim Eq clockMap (firRun P i) (firRun (run A P) i) := by
   unfold run
   let P0 := pruneUnreachable P
-  let P1 := inlineRound P0
+  let P1 := inlineRound A P0
   let P1p := pruneUnreachable P1
-  let P2 := inlineRound P1p
+  let P2 := inlineRound A P1p
   have h0 : firRun P0 i = firRun P i := firRun_pruneUnreachable P i
   have h1 : firRun P1p i = firRun P1 i := firRun_pruneUnreachable P1 i
   have h2 : firRun (pruneUnreachable P2) i = firRun P2 i := firRun_pruneUnreachable P2 i
   have s1 : Sim Eq roundClock (firRun P i) (firRun P1p i) := by
-    rw [← h0, h1]; exact inlineRound_sim P0 i
+    rw [← h0, h1]; exact inlineRound_sim A P0 i
   have s2 : Sim Eq roundClock (firRun P1p i) (firRun (pruneUnreachable P2) i) := by
-    rw [h2]; exact inlineRound_sim P1p i
+    rw [h2]; exact inlineRound_sim A P1p i
   exact (Sim.comp (Lang.mono (pruneUnreachable P2) i) s1 s2).mono
     fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
 
-theorem run_retained (P : Program) (i : Nat × List Nat) :
-    Sem.Behaviour.Refines Eq (Lang.behaviour P i) (Lang.behaviour (run P) i) :=
-  (run_sim P i).refines (Lang.mono P i) (Lang.mono (run P) i)
+theorem run_retained (A : CopyGate.Gate) (P : Program) (i : Nat × List Nat) :
+    Sem.Behaviour.Refines Eq (Lang.behaviour P i) (Lang.behaviour (run A P) i) :=
+  (run_sim A P i).refines (Lang.mono P i) (Lang.mono (run A P) i)
 
-theorem run_refines (P : Program) : Sem.Refines P (run P) :=
+theorem run_refines (A : CopyGate.Gate) (P : Program) : Sem.Refines P (run A P) :=
   Sem.Refines.of_sim (R := Lang.ObsEq) (fun _ _ h => h) fun i =>
-    ⟨clockMap, (run_sim P i).mono fun _ _ h => by rw [h]; rfl⟩
+    ⟨clockMap, (run_sim A P i).mono fun _ _ h => by rw [h]; rfl⟩
 
 end IxCC.Own.Plain.SmallInline

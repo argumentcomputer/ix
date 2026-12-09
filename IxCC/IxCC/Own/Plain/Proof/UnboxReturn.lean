@@ -8,7 +8,7 @@ import IxCC.Src.Proof.NatMap
 
 Proves that `Own.Plain.UnboxReturn.run : Fir.Program → Fir.Program` preserves
 `size`, `exports`, `ctors`, `known`, and full `Fir.firRun` semantic refinement
-(`run_sim`, `run_retained`, `unboxReturn_sound : Sem.Refines P (run P)`). -/
+(`run_sim`, `run_retained`, `unboxReturn_sound : Sem.Refines P (run A P)`). -/
 
 set_option autoImplicit false
 
@@ -28,16 +28,16 @@ theorem unboxReturnWith_ctors (renv : RetEnv) (P : Program) :
 theorem unboxReturnWith_known (renv : RetEnv) (P : Program) :
     (unboxReturnWith renv P).known = P.known := rfl
 
-theorem step_size (P : Program) : (step P).size = P.size := rfl
-theorem step_exports (P : Program) : (step P).exports = P.exports := rfl
-theorem step_ctors (P : Program) : (step P).ctors = P.ctors := rfl
-theorem step_known (P : Program) : (step P).known = P.known := rfl
+theorem step_size (A : CopyGate.Gate) (P : Program) : (step A P).size = P.size := rfl
+theorem step_exports (A : CopyGate.Gate) (P : Program) : (step A P).exports = P.exports := rfl
+theorem step_ctors (A : CopyGate.Gate) (P : Program) : (step A P).ctors = P.ctors := rfl
+theorem step_known (A : CopyGate.Gate) (P : Program) : (step A P).known = P.known := rfl
 
-theorem run_size (P : Program) : (run P).size = P.size := rfl
-theorem run_size_le (P : Program) : P.size ≤ (run P).size := Nat.le_refl _
-theorem run_exports (P : Program) : (run P).exports = P.exports := rfl
-theorem run_ctors (P : Program) : (run P).ctors = P.ctors := rfl
-theorem run_known (P : Program) : (run P).known = P.known := rfl
+theorem run_size (A : CopyGate.Gate) (P : Program) : (run A P).size = P.size := rfl
+theorem run_size_le (A : CopyGate.Gate) (P : Program) : P.size ≤ (run A P).size := Nat.le_refl _
+theorem run_exports (A : CopyGate.Gate) (P : Program) : (run A P).exports = P.exports := rfl
+theorem run_ctors (A : CopyGate.Gate) (P : Program) : (run A P).ctors = P.ctors := rfl
+theorem run_known (A : CopyGate.Gate) (P : Program) : (run A P).known = P.known := rfl
 
 theorem evalRhs_unboxReturnWith (renv : RetEnv) (P : Program) (ρ : Env) (r : Rhs) :
     Fir.evalRhs (unboxReturnWith renv P) ρ r = Fir.evalRhs P ρ r := by
@@ -185,7 +185,7 @@ def ValidRetEnv (P : Program) (renv : RetEnv) : Prop :=
     returnsProduct g rc.fd.params.length rc.ctor [] rc.fd.body = true ∧
     (rc.selfRec = false → hasSelfTcall g rc.fd.body = false)
 
-theorem buildRetEnv_valid (P : Program) : ValidRetEnv P (buildRetEnv P) := by
+theorem buildRetEnv_valid (A : CopyGate.Gate) (P : Program) : ValidRetEnv P (buildRetEnv A P) := by
   unfold buildRetEnv
   have hfold : ∀ (xs : List (FunId × Fun)) (env : RetEnv),
       ValidRetEnv P env →
@@ -201,7 +201,8 @@ theorem buildRetEnv_valid (P : Program) : ValidRetEnv P (buildRetEnv P) := by
                 returnsProduct g fd.params.length ci [] fd.body then
               env.insert g
                 { fd := fd, ctor := ci, vars := varBoundFun fd, joins := joinBoundCode fd.body,
-                  cost := cost, selfRec := hasSelfTcall g fd.body }
+                  cost := cost, selfRec := hasSelfTcall g fd.body,
+                  deny := CopyGate.denied A P fd.key }
             else env
         else env) env) := by
     intro xs
@@ -3839,18 +3840,18 @@ theorem unboxReturnWith_sim {P : Program} {renv : RetEnv}
         · simp only [Sem.entryRun, he, hlt, ↓reduceIte]
           exact Sim.bindStuck (hCall f (litArgs (ns.take fd.params.length))) fun _ _ _ => rfl
 
-theorem run_sim (P : Program) (i : Nat × List Nat) :
-    Sim Eq clockMap (firRun P i) (firRun (run P) i) :=
-  unboxReturnWith_sim (buildRetEnv_valid P) i
+theorem run_sim (A : CopyGate.Gate) (P : Program) (i : Nat × List Nat) :
+    Sim Eq clockMap (firRun P i) (firRun (run A P) i) :=
+  unboxReturnWith_sim (buildRetEnv_valid A P) i
 
-theorem run_retained (P : Program) (i : Nat × List Nat) :
-    Sem.Behaviour.Refines Eq (Lang.behaviour P i) (Lang.behaviour (run P) i) :=
-  (run_sim P i).refines (Lang.mono P i) (Lang.mono (run P) i)
+theorem run_retained (A : CopyGate.Gate) (P : Program) (i : Nat × List Nat) :
+    Sem.Behaviour.Refines Eq (Lang.behaviour P i) (Lang.behaviour (run A P) i) :=
+  (run_sim A P i).refines (Lang.mono P i) (Lang.mono (run A P) i)
 
 /-- End-to-end semantic refinement theorem for certified multi-value return unboxing. -/
-theorem unboxReturn_sound (P : Program) : Sem.Refines P (run P) :=
+theorem unboxReturn_sound (A : CopyGate.Gate) (P : Program) : Sem.Refines P (run A P) :=
   Sem.Refines.of_sim (R := Lang.ObsEq) (fun _ _ h => h) fun i =>
-    ⟨clockMap, (run_sim P i).mono fun _ _ h => by rw [h]; rfl⟩
+    ⟨clockMap, (run_sim A P i).mono fun _ _ h => by rw [h]; rfl⟩
 
 theorem unboxReturnWith_call_sim {P : Program} {renv : RetEnv}
     (hValid : ValidRetEnv P renv) (fid : FunId) (args : List Val) :
@@ -3871,13 +3872,13 @@ theorem unboxReturnWith_call_sim {P : Program} {renv : RetEnv}
     exact Or.inl (hbr.timeout_of rfl)
 
 /-- Call-level simulation for `UnboxReturn.run` on every callee. -/
-theorem run_call_sim (P : Program) (f : FunId) (vs : List Val) :
-    Sim Eq clockMap (fun k => Fir.run P k f vs) (fun k => Fir.run (run P) k f vs) :=
-  unboxReturnWith_call_sim (buildRetEnv_valid P) f vs
+theorem run_call_sim (A : CopyGate.Gate) (P : Program) (f : FunId) (vs : List Val) :
+    Sim Eq clockMap (fun k => Fir.run P k f vs) (fun k => Fir.run (run A P) k f vs) :=
+  unboxReturnWith_call_sim (buildRetEnv_valid A P) f vs
 
-theorem run_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
-    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
-  obtain ⟨bud, h⟩ := unboxReturnWith_fun?_some (buildRetEnv P) P hfd
+theorem run_fun_params (A : CopyGate.Gate) (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (run A P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  obtain ⟨bud, h⟩ := unboxReturnWith_fun?_some (buildRetEnv A P) P hfd
   exact ⟨_, h, by rw [expandFun_params]⟩
 
 end IxCC.Own.Plain.UnboxReturn

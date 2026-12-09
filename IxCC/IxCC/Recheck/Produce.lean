@@ -314,9 +314,11 @@ def produceFir (cfg : Config) (inp : Input) : Except Err Cert := do
   pure { table := Src.Table.TableCert.ofTable table, relevance := ann, mid := trace.cert }
 
 /-- The configuration for an input: its root names unless the configuration
-gives some. -/
+gives some, and the FIR copy gate over the assertions the kernel reading decodes. -/
 def Config.forInput (cfg : Config) (inp : Input) : Config :=
-  if cfg.names.isEmpty then { cfg with names := inp.names } else cfg
+  if cfg.names.isEmpty then
+    { cfg with names := inp.names, copyGate := inp.kernel.rd.assertsMap inp.program }
+  else { cfg with copyGate := inp.kernel.rd.assertsMap inp.program }
 
 /-- The compiler on an ingested program: `produce`, `run`, and decoded Ixon v5
 `DefAsserts` enforcement (`DefAsserts.runWithReading`). -/

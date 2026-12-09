@@ -55,7 +55,7 @@ theorem source_retained {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
     (Cfg.Rc.checkProgramAuto_parts (Cfg.Rc.checkScopedProgramAuto_parts checked).1).1 hexp i
   have tailCfg := Sem.Sim.comp (Lang.mono f.cfg i) heap (Cfg.Rc.checked_retained_auto checked i)
   have sinkTail := Sem.Sim.comp (Lang.mono f.cfg i)
-    (hsink ▸ Own.Plain.FirOpt.run_sim rawFir i) tailCfg
+    (hsink ▸ Own.Plain.FirOpt.run_sim (A := cfg.copyGate) rawFir i) tailCfg
   have all := Sem.Sim.comp (Lang.mono f.cfg i) (Fir.Proof.lower_retained fir i) sinkTail
   have tail := (all.mono (R' := HeapWitness f.anf) fun _ _ ⟨logical, related, _, heq, middle, den, equal⟩ => by
     subst heq
