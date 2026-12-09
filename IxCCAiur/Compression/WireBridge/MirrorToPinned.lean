@@ -333,10 +333,11 @@ theorem verifyBatchBytesPinned_of_mirrorTail
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hrun : MirrorRunnable kb pb k) (htail : MirrorPcsTail kb pb k) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true := by
   obtain ⟨-, -, S₀, hS₀, -, -, -, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
-  exact verifyBatchBytesPinned_of_obligations hacc hk hkey hunseg
+  exact verifyBatchBytesPinned_of_obligations hacc hk hkey hunseg hwt
     (fun a ha => (hrun a S₀ ha hS₀).checks.claimsCov) (keyCircuits_of_keyOk hk hkey)
     fun a S ha hS => batchObligations_of_mirrorTail hacc hk hkey ha hS (hrun a S ha hS).toQ
       (htail a S ha hS)
@@ -348,11 +349,12 @@ theorem verifyBatchBytesPinnedQ_of_mirrorTail {qlog : CertiFri.Stark.Circuit Gol
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hrun : MirrorRunnableQ qlog kb pb k) (htail : MirrorPcsTail kb pb k) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ qlog kb cb
       (Ix.Cert.MultiStark.Pinned.proofMessagesBytes pb) pb = true := by
   obtain ⟨-, -, S₀, hS₀, -, -, -, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
-  exact verifyBatchBytesPinnedQ_of_obligations hacc hk hkey hunseg
+  exact verifyBatchBytesPinnedQ_of_obligations hacc hk hkey hunseg hwt
     (fun a ha => (hrun a S₀ ha hS₀).checks.claimsCov) (keyCircuits_of_keyOk hk hkey)
     fun a S ha hS => batchObligations_of_mirrorTail hacc hk hkey ha hS (hrun a S ha hS)
       (htail a S ha hS)
@@ -367,9 +369,10 @@ theorem verifyBatchBytesPinned_of_mirror
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hrun : MirrorRunnable kb pb k) (hagree : MirrorPcsAgree kb pb k) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true :=
-  verifyBatchBytesPinned_of_mirrorTail hacc hk hkey hunseg hrun (mirrorPcsTail_of_agree hagree)
+  verifyBatchBytesPinned_of_mirrorTail hacc hk hkey hunseg hwt hrun (mirrorPcsTail_of_agree hagree)
 
 /-- **The recursion entry's mirror gives CertiFRI's pinned verifier.** As
 `verifyBatchBytesPinned_of_mirror`, for an accepting run of `verifyMultiStarkProofPure sd cd`;
@@ -380,12 +383,13 @@ theorem verifyBatchBytesPinned_of_recursionEntry_mirror
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hrun : MirrorRunnable kb pb k) (hagree : MirrorPcsAgree kb pb k) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd := by
   obtain ⟨hs, hcl, -⟩ := verifyMultiStarkProofWithFloor_eq_one_iff.1 hacc
-  exact ⟨verifyBatchBytesPinned_of_mirror (recursionEntry_mirrorAccepts hacc) hk hkey hunseg hrun hagree,
+  exact ⟨verifyBatchBytesPinned_of_mirror (recursionEntry_mirrorAccepts hacc) hk hkey hunseg hwt hrun hagree,
     hs, hcl⟩
 
 /-- **A child the aggregator's mirror accepts passes CertiFRI's pinned verifier.** As
@@ -397,13 +401,14 @@ theorem verifyBatchBytesPinned_of_aggrChild_mirror
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true)
     (hrun : MirrorRunnable kb pb k) (hagree : MirrorPcsAgree kb pb k) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) =
         childVkDigest kind ixvmVkDigest selfVkDigest := by
   rw [aggrVerifyChildBytes_eq_entry] at hacc
   obtain ⟨hpinned, hs, -⟩ :=
-    verifyBatchBytesPinned_of_recursionEntry_mirror hacc hk hkey hunseg hrun hagree
+    verifyBatchBytesPinned_of_recursionEntry_mirror hacc hk hkey hunseg hwt hrun hagree
   exact ⟨hpinned, hs⟩
 
 /-! ## Satisfiability of the runnable PCS checks

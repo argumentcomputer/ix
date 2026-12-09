@@ -1965,6 +1965,7 @@ private theorem friProofWf_of_pcsFriVerifyF {fuel lb lf mla nq cpb qpb pin : Nat
   obtain ⟨-, h23⟩ := ne_zero_of_ite_zero (f := id) h23 rfl
   obtain ⟨-, h23⟩ := ne_zero_of_ite_zero (f := id) h23 rfl
   obtain ⟨-, h23⟩ := ne_zero_of_ite_zero (f := id) h23 rfl
+  obtain ⟨-, h23⟩ := ne_zero_of_ite_zero (f := id) h23 rfl
   simp only [bne_iff_ne, not_not] at hc1 hc2 hc3 hc4
   exact friProofWf_of_pcsFriTail hLbPos hNqLt hLdsLt hc1 hc2 hc3 hc4 hW1 hW2 hWq hWp wfPfri h23
 
@@ -2169,6 +2170,7 @@ private theorem verifyBatchF_accept {fuel : Nat} {S : SysKey} {B : BatchProof}
   obtain ⟨_, h⟩ := ite_batch_ok_bb h
   obtain ⟨_, h⟩ := ite_batch_ok_bb h
   obtain ⟨h7, h⟩ := ite_batch_ok_bb h
+  obtain ⟨_, h⟩ := ite_batch_ok_bb h
   obtain ⟨_, h⟩ := ite_batch_ok_bb h
   obtain ⟨_, h⟩ := ite_batch_ok_bb h
   obtain ⟨h10, h⟩ := ite_batch_ok_bb h
@@ -2539,6 +2541,8 @@ private theorem verifyBatchWithFloorF_claims_eq {fuel : Nat} {S : SysKey} {B : B
   simp only [h5, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢
   by_cases h6 : (assertClosurePairs B.messages u64Zero u64Zero 0 == 0) = true; · simp [h6] at hAcc
   simp only [h6, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢
+  by_cases h6b : (assertNoForbiddenMemseg S.circuits == 0) = true; · simp [h6b] at hAcc
+  simp only [h6b, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢
   set romWidths := systemRomWidths S.circuits
   set cw := assertClosureWidthsLoop B.messages romWidths 0
   by_cases h7 : (cw.fst == 0 || decide (cw.snd > numShards * natListLen romWidths)) = true; · simp [h7] at hAcc

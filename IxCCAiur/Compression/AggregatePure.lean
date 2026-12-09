@@ -587,9 +587,11 @@ def aggrSeekSubject (target : DigestBytes) (subjects : DigestBytesList) : SeekSu
     else { found := 0, rest := subjects }
 termination_by structural subjects
 
-/-- Verify `output = (left ∪ right) \ subjects` on sorted lists (`Aggregation::aggr_assert_difference`). -/
+/-- Verify unidirectional DAG discharge `output = left ∪ (right \ leftSubjects)` on sorted lists
+(`Aggregation::aggr_assert_difference`, F52: left assumptions and shared assumptions are always
+preserved; only right-only assumptions `source == 2` may be discharged by `leftSubjects`). -/
 @[circuit_noinline]
-def aggrAssertDifferenceFuel (fuel : Nat) (left right subjects output : DigestBytesList) : Nat :=
+def aggrAssertDifferenceFuel (fuel : Nat) (left right leftSubjects output : DigestBytesList) : Nat :=
   match fuel with
   | 0 => 0
   | fuel' + 1 =>
@@ -598,22 +600,30 @@ def aggrAssertDifferenceFuel (fuel : Nat) (left right subjects output : DigestBy
       match output with
       | .nil => 1
       | .cons _ _ => 0
-    | .more cand _ leftRest rightRest =>
-      let seek := aggrSeekSubject cand subjects
-      if seek.found == 1 then
-        aggrAssertDifferenceFuel fuel' leftRest rightRest seek.rest output
+    | .more cand source leftRest rightRest =>
+      if source == 2 then
+        let seek := aggrSeekSubject cand leftSubjects
+        if seek.found == 1 then
+          aggrAssertDifferenceFuel fuel' leftRest rightRest seek.rest output
+        else
+          match output with
+          | .nil => 0
+          | .cons actual outRest =>
+            if digestBytesEq cand actual == 1 then
+              aggrAssertDifferenceFuel fuel' leftRest rightRest seek.rest outRest
+            else 0
       else
         match output with
         | .nil => 0
         | .cons actual outRest =>
           if digestBytesEq cand actual == 1 then
-            aggrAssertDifferenceFuel fuel' leftRest rightRest seek.rest outRest
+            aggrAssertDifferenceFuel fuel' leftRest rightRest leftSubjects outRest
           else 0
 termination_by structural fuel
 
 @[circuit_inline]
-def aggrAssertDifference (left right subjects output : DigestBytesList) : Nat :=
-  aggrAssertDifferenceFuel (digestBytesListLen left + digestBytesListLen right + 1) left right subjects output
+def aggrAssertDifference (left right leftSubjects output : DigestBytesList) : Nat :=
+  aggrAssertDifferenceFuel (digestBytesListLen left + digestBytesListLen right + 1) left right leftSubjects output
 
 /-- Lookup a candidate assumption's structural discharge choice bytes in `PathTable`. -/
 @[circuit_noinline]
@@ -643,10 +653,10 @@ def aggrFoldPath (hash : DigestBytes) (remaining : Nat) (s : ByteList) : ParseDi
         aggrFoldPath parent rem' rsib.rest
 termination_by structural remaining
 
-/-- Verify one structural discharge choice (`Aggregation::aggr_discharge_choice`):
+/-- Verify one structural discharge choice (`Aggregation::aggr_discharge_choice`, F52):
 returns `ok = 1, val = 0` for carried, `ok = 1, val = 1` for discharged by a verified Merkle
-path into the opposite child's subject root (`source = 0 → rightRoot`, `source = 2 → leftRoot`,
-rejecting shared `source = 1`), or `ok = 0` on any failure. -/
+path into the left child's subject root (`source = 2` ONLY, rejecting `source = 0` and shared
+`source = 1` so cyclic assumption discharge is impossible), or `ok = 0` on any failure. -/
 @[circuit_noinline]
 def aggrVerifyDischargeChoice (candidate : DigestBytes) (source : Nat)
     (leftRoot rightRoot : DigestBytes) (choiceBytes : ByteList) : ParseNat :=
@@ -673,16 +683,9 @@ def aggrVerifyDischargeChoice (candidate : DigestBytes) (source : Nat)
             match rlsib.rest with
             | .cons _ _ => bad
             | .nil =>
-              if source == 0 then
-                if rls.val == 0 && digestBytesEq rlsib.val leftRoot == 1 &&
-                   digestBytesEq rf.val rightRoot == 1 then
-                  { ok := 1, val := 1, rest := .nil }
-                else bad
-              else if source == 2 then
-                if rls.val == 1 && digestBytesEq rlsib.val rightRoot == 1 &&
-                   digestBytesEq rf.val leftRoot == 1 then
-                  { ok := 1, val := 1, rest := .nil }
-                else bad
+              if source == 2 && rls.val == 1 && digestBytesEq rlsib.val rightRoot == 1 &&
+                 digestBytesEq rf.val leftRoot == 1 then
+                { ok := 1, val := 1, rest := .nil }
               else bad
 
 /-- Verify structural assumption discharge across two sorted assumption lists
@@ -1029,8 +1032,9 @@ def aggrParseEvalAssumption (bytes : ByteList) : ParseEvalAssumptionOut :=
         circuit := .someCircuitRef rVk.val rEntry.val }
   else bad
 
-/-- Parse child 0 of Shape `18` (`Aggregation::aggr_parse_eval_assumed`):
-admits ONLY tags `228`/`229`, format `4`, and validators `∈ {10, 11, 12, 13}` (never `3`/`4`/`5`/`14`/`15`). -/
+/-- Parse child 0 of Shape `18` (`Aggregation::aggr_parse_eval_assumed`, F46):
+admits ONLY tags `228`/`229`, format `4`, and validators `∈ {10, 11, 12, 13, 16, 17}`
+(never `3`/`4`/`5`/`14`/`15`). -/
 @[circuit_noinline]
 def aggrParseEvalAssumed (bytes : ByteList) : ParseEvalAssumedOut :=
   let bad : ParseEvalAssumedOut :=
@@ -1054,7 +1058,7 @@ def aggrParseEvalAssumed (bytes : ByteList) : ParseEvalAssumedOut :=
   if rAsm.ok == 0 then bad else
   let ctx : CheckEnvCtx :=
     { spec := rSpec.val, binding := rBind.val, axioms := rAx.val, validator := rVal.val }
-  if rVal.val == 10 || rVal.val == 11 then
+  if rVal.val == 10 || rVal.val == 11 || rVal.val == 16 || rVal.val == 17 then
     let rEval := readDigest rAsm.rest
     if rEval.ok == 0 then bad else
     match rEval.rest with
@@ -1077,18 +1081,21 @@ def aggrParseEvalAssumed (bytes : ByteList) : ParseEvalAssumedOut :=
           assumptions := rAsm.val, evalRoot := evalRoot, linked := .some rLnk.val }
   else bad
 
-/-- Parse the output claim of Shape `18` (`Aggregation::aggr_parse_eval_discharge_out`):
-- Linked output (`outValidator == linkedVal`, where `10/12 → 12`, `11/13 → 13`): carries `evalOpt` and mandatory `linkedRoot`.
-- Unlinked output requires `c0Validator ∈ {10, 11}` (validators `12`/`13` can NEVER transition to unlinked!):
-  - Partial step (`outValidator == c0Validator`): carries mandatory `evalRoot`, `linked = none`.
-  - Full Mode 2 discharge (`outValidator == c0Validator + 4`, i.e., `10 → 14` or `11 → 15`, NEVER `3`/`4`/`5`): `eval = none`, `linked = none`. -/
+/-- Parse the output claim of Shape `18` (`Aggregation::aggr_parse_eval_discharge_out`, F46):
+- Mode 3a linked output (`outValidator == linkedVal`, `12 + ba`): allowed ONLY from `10/12 → 12`
+  or `11/13 → 13` (Mode 2 partial validators `16/17` can NEVER transition to `12/13`).
+- Mode 2 unlinked output: allowed ONLY from `10/16` (`ba = 0`) or `11/17` (`ba = 1`)
+  (linked validators `12/13` can NEVER transition to unlinked!):
+  - Partial step (`outValidator == 16 + ba`): carries mandatory `evalRoot`, `linked = none`.
+  - Full Mode 2 discharge (`outValidator == 14 + ba`): `eval = none`, `linked = none`. -/
 @[circuit_noinline]
 def aggrParseEvalDischargeOut (bytes : ByteList) (expectedTag c0Validator : Nat) :
     ParseEvalDischargeOut :=
   let bad : ParseEvalDischargeOut :=
     { ok := 0, ctx := dummyCheckEnvCtx, target := dummyDigestBytes
       assumptions := .none, evalOpt := .none, linkedOpt := .none }
-  if c0Validator != 10 && c0Validator != 11 && c0Validator != 12 && c0Validator != 13 then bad else
+  if c0Validator != 10 && c0Validator != 11 && c0Validator != 12 && c0Validator != 13 &&
+     c0Validator != 16 && c0Validator != 17 then bad else
   let rTag := readU8 bytes
   if rTag.ok == 0 || rTag.val != expectedTag then bad else
   let rFmt := readU8 rTag.rest
@@ -1108,8 +1115,12 @@ def aggrParseEvalDischargeOut (bytes : ByteList) (expectedTag c0Validator : Nat)
   let outVal := rVal.val
   let ctx : CheckEnvCtx :=
     { spec := rSpec.val, binding := rBind.val, axioms := rAx.val, validator := outVal }
-  let linkedVal := if c0Validator == 10 || c0Validator == 12 then 12 else 13
+  let ba := if c0Validator == 10 || c0Validator == 12 || c0Validator == 16 then 0 else 1
+  let linkedVal := 12 + ba
+  let mode2PartialVal := 16 + ba
+  let mode2FinalVal := 14 + ba
   if outVal == linkedVal then
+    if c0Validator == mode2PartialVal then bad else
     let rEvalOpt := readOptAddr rAsm.rest
     if rEvalOpt.ok == 0 then bad else
     let rLnk := readDigest rEvalOpt.rest
@@ -1119,22 +1130,21 @@ def aggrParseEvalDischargeOut (bytes : ByteList) (expectedTag c0Validator : Nat)
     | .nil =>
       { ok := 1, ctx := ctx, target := rTgt.val, assumptions := rAsm.val
         evalOpt := rEvalOpt.val, linkedOpt := .some rLnk.val }
-  else if c0Validator == 10 || c0Validator == 11 then
-    if outVal == c0Validator then
-      let rEval := readDigest rAsm.rest
-      if rEval.ok == 0 then bad else
-      match rEval.rest with
-      | .cons _ _ => bad
-      | .nil =>
-        { ok := 1, ctx := ctx, target := rTgt.val, assumptions := rAsm.val
-          evalOpt := .some rEval.val, linkedOpt := .none }
-    else if outVal == c0Validator + 4 then
-      match rAsm.rest with
-      | .cons _ _ => bad
-      | .nil =>
-        { ok := 1, ctx := ctx, target := rTgt.val, assumptions := rAsm.val
-          evalOpt := .none, linkedOpt := .none }
-    else bad
+  else if c0Validator == linkedVal then bad
+  else if outVal == mode2PartialVal then
+    let rEval := readDigest rAsm.rest
+    if rEval.ok == 0 then bad else
+    match rEval.rest with
+    | .cons _ _ => bad
+    | .nil =>
+      { ok := 1, ctx := ctx, target := rTgt.val, assumptions := rAsm.val
+        evalOpt := .some rEval.val, linkedOpt := .none }
+  else if outVal == mode2FinalVal then
+    match rAsm.rest with
+    | .cons _ _ => bad
+    | .nil =>
+      { ok := 1, ctx := ctx, target := rTgt.val, assumptions := rAsm.val
+        evalOpt := .none, linkedOpt := .none }
   else bad
 
 /-! ### Context, Axiom Merge, Role-Binding Class, Security Envelope, Linked Merge, & `@Eq` Checks -/
@@ -1832,7 +1842,7 @@ def verifyShapePairFlat (enforceFloor leftKind rightKind : Nat) (ap : AllowedPar
   if aggrAssertDisjoint tLS.val tLA.val == 0 then 0 else
   if aggrAssertDisjoint tRS.val tRA.val == 0 then 0 else
   if aggrAssertDisjointUnion tLS.val tRS.val tOS.val == 0 then 0 else
-  aggrAssertDifference tLA.val tRA.val tOS.val tOA.val
+  aggrAssertDifference tLA.val tRA.val tLS.val tOA.val
 
 /-- Shapes `6–9` (`Aggregation::aggr_pair_structural`): structural Merkle pair fold & axiom merge. -/
 @[circuit_noinline]
@@ -1940,6 +1950,7 @@ def verifyShapeRangeRoot (enforceFloor : Nat) (ap : AllowedParams)
   let romWidths := systemRomWidths pSys.val.circuits
   let cw := assertClosureWidthsLoop pPre.messages romWidths 0
   if cw.fst == 0 || cw.snd > k * natListLen romWidths then 0 else
+  if assertNoForbiddenMemseg pSys.val.circuits == 0 then 0 else
   if assertUnsegmentedRomShardsOk pSys.val.circuits pPre.headers == 0 then 0 else
   let bfs := batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned
   if bfs.ok == 0 then 0 else
@@ -2003,11 +2014,9 @@ def verifyShapeCrossBinding (enforceFloor : Nat) (ap : AllowedParams)
       w.leftAxTreeBytes w.rightAxTreeBytes w.outAxTreeBytes == 0 then 0 else
   if digestBytesEq pL.root pR.root == 1 then 0 else
   if digestBytesEq pO.root (aggrNodeHash pL.root pR.root) == 0 then 0 else
-  let tLA := aggrCheckOptionalTree pL.assumptions w.leftAsmTreeBytes
-  let tRA := aggrCheckOptionalTree pR.assumptions w.rightAsmTreeBytes
-  let tOA := aggrCheckOptionalTree pO.assumptions w.outAsmTreeBytes
-  if tLA.ok * tRA.ok * tOA.ok == 0 then 0 else
-  aggrAssertStructuralDifference tLA.val tRA.val pL.root pR.root tOA.val w.structuralPaths
+  if optAddrEq pL.assumptions .none == 0 then 0 else
+  if optAddrEq pR.assumptions .none == 0 then 0 else
+  optAddrEq pO.assumptions .none
 
 /-- Helper for Shape `16`: extract sorted catalog member list from an unconditional `CheckEnv`
 (`validator ∈ {3, 5}`) or an existing `Catalog` (`Aggregation::aggr_catalog_part`). -/
@@ -2142,7 +2151,9 @@ def verifyShapeDischargeEval (enforceFloor : Nat) (ap : AllowedParams)
   let rC1Tag := readU8 w.child1Preimage
   if rC1Tag.ok == 0 then 0 else
   if rC1Tag.val == 228 then
-    -- Mode 2 (`@Eq` `Claim.check`)
+    -- Mode 2 (`@Eq` `Claim.check`, F46: strictly unlinked input & output)
+    if optAddrEq p0.linked .none == 0 then 0 else
+    if optAddrEq pOut.linkedOpt .none == 0 then 0 else
     let pC1 := aggrParseCheck w.child1Preimage
     if pC1.ok == 0 then 0 else
     if pC1.ctx.validator != 3 then 0 else
@@ -2151,8 +2162,6 @@ def verifyShapeDischargeEval (enforceFloor : Nat) (ap : AllowedParams)
     if optAddrEq pC1.assumptions .none == 0 then 0 else
     if aggrVerifyEqCheckRecord pC1.root p0.ctx.binding pLeaf.lhs pLeaf.rhs pLeaf.typ
         w.extraPreimage1 w.extraPreimage2 == 0 then 0 else
-    if aggrAssertLinkedMerge p0.linked .none pOut.linkedOpt
-        w.leftAsmTreeBytes w.rightAsmTreeBytes == 0 then 0 else
     aggrAssertAxiomsMerge p0.ctx.axioms pC1.ctx.axioms pOut.ctx.axioms
       w.leftAxTreeBytes w.rightAxTreeBytes w.outAxTreeBytes
   else if rC1Tag.val == 232 then
@@ -2357,18 +2366,23 @@ private def listABCD : DigestBytesList :=
 #guard aggrAssertDisjointUnion listAB listBC listABC == 0
 #guard aggrAssertDisjoint listAB listCD == 1
 #guard aggrAssertDisjoint listAB listBC == 0
-#guard aggrAssertDifference (.cons testAddrC .nil) (.cons testAddrA .nil) listABCD .nil == 1
+-- F52 unidirectional DAG discharge: right-only A discharged by leftSubjects, left-only C preserved!
+#guard aggrAssertDifference (.cons testAddrC .nil) (.cons testAddrA .nil) listABCD (.cons testAddrC .nil) == 1
+#guard aggrAssertDifference (.cons testAddrC .nil) (.cons testAddrA .nil) listABCD .nil == 0
 #guard aggrAssertDifference (.cons testAddrC .nil) (.cons testAddrD .nil) listAB (.cons testAddrC (.cons testAddrD .nil)) == 1
 
--- Structural discharge: candidate C from left (source = 0) discharged by rightRoot = leaf(C)
+-- F52 structural discharge: ONLY right-only (source = 2) discharged by leftRoot = leaf(A)!
 private def rootA : DigestBytes := aggrLeafHash testAddrA
 private def rootC : DigestBytes := aggrLeafHash testAddrC
-private def validPathLeftToRight : ByteList :=
+private def validPathRightToLeft : ByteList :=
+  .cons 1 (.cons 1 (.cons 1 (digestBytesOnto rootC .nil)))
+private def invalidPathLeftToRight : ByteList :=
   .cons 1 (.cons 1 (.cons 0 (digestBytesOnto rootA .nil)))
-#guard (aggrVerifyDischargeChoice testAddrC 0 rootA rootC validPathLeftToRight).ok == 1
-#guard (aggrVerifyDischargeChoice testAddrC 0 rootA rootC validPathLeftToRight).val == 1
--- Shared assumption (source = 1) can NEVER be discharged!
-#guard (aggrVerifyDischargeChoice testAddrC 1 rootA rootC validPathLeftToRight).ok == 0
+#guard (aggrVerifyDischargeChoice testAddrA 2 rootA rootC validPathRightToLeft).ok == 1
+#guard (aggrVerifyDischargeChoice testAddrA 2 rootA rootC validPathRightToLeft).val == 1
+-- Left-only (source = 0) and shared (source = 1) assumptions can NEVER be discharged!
+#guard (aggrVerifyDischargeChoice testAddrC 0 rootA rootC invalidPathLeftToRight).ok == 0
+#guard (aggrVerifyDischargeChoice testAddrC 1 rootA rootC validPathRightToLeft).ok == 0
 
 -- 4. Allowed-blob binding (exact 80 bytes) & tamper rejection
 private def testAllowedBytes : ByteList :=
@@ -2417,16 +2431,27 @@ private def mkEvalDischargeClaimBytes (tag val : Nat) (extra : ByteList) : ByteL
       (digestBytesOnto testAddrB
         (.cons 0 (digestBytesOnto testAddrC (.cons 0 extra)))))))
 
--- Mode 2 full unlinked discharge: 10 → 14 and 11 → 15 ACCEPTED
+-- Mode 2 partial (10/16 → 16, 11/17 → 17) & full unlinked discharge (10/16 → 14, 11/17 → 15) ACCEPTED
+#guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 16 (digestBytesOnto testAddrD .nil)) 229 10).ok == 1
+#guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 16 (digestBytesOnto testAddrD .nil)) 229 16).ok == 1
+#guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 17 (digestBytesOnto testAddrD .nil)) 229 11).ok == 1
 #guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 14 .nil) 229 10).ok == 1
+#guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 14 .nil) 229 16).ok == 1
 #guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 15 .nil) 229 11).ok == 1
--- Standard validators 3, 4, 5 REJECTED from ANY Shape 18 discharge!
+#guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 15 .nil) 229 17).ok == 1
+-- Raw evalAssumed (10/11) and standard validators (3/4/5) REJECTED as Shape 18 outputs!
+#guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 10 (digestBytesOnto testAddrD .nil)) 229 10).ok == 0
 #guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 3 .nil) 229 10).ok == 0
 #guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 4 .nil) 229 11).ok == 0
 #guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 5 .nil) 229 10).ok == 0
--- Linked claims (12/13) can NEVER transition to unlinked 14/15/3/4!
+-- Mode 2 partial (16/17) can NEVER transition to linked 12/13, and linked (12/13) can NEVER go unlinked!
+#guard (aggrParseEvalDischargeOut
+  (mkEvalDischargeClaimBytes 229 12 (.cons 0 (digestBytesOnto testAddrD .nil))) 229 16).ok == 0
+#guard (aggrParseEvalDischargeOut
+  (mkEvalDischargeClaimBytes 229 13 (.cons 0 (digestBytesOnto testAddrD .nil))) 229 17).ok == 0
 #guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 14 .nil) 229 12).ok == 0
 #guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 15 .nil) 229 13).ok == 0
+#guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 16 (digestBytesOnto testAddrD .nil)) 229 12).ok == 0
 #guard (aggrParseEvalDischargeOut (mkEvalDischargeClaimBytes 229 3 .nil) 229 12).ok == 0
 -- Mode 3a linked output (10 → 12, 12 → 12) ACCEPTED when linked root is present
 #guard (aggrParseEvalDischargeOut

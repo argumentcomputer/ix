@@ -258,12 +258,13 @@ theorem verifyBatchBytesPinnedQ_of_strict {qlog : CertiFri.Stark.Circuit Goldilo
     (h : verifyRootBytesStrictQ qlog r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb pb =
       true)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
-    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false) :
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ qlog kb cb
       (Ix.Cert.MultiStark.Pinned.proofMessagesBytes pb) pb = true := by
   simp only [verifyRootBytesStrictQ, hk, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨hacc, hone⟩, hrest⟩ := h
-  refine verifyBatchBytesPinnedQ_of_mirrorRunnable hacc hk hkey hunseg
+  refine verifyBatchBytesPinnedQ_of_mirrorRunnable hacc hk hkey hunseg hwt
     (MirrorFixture.mirrorRunnableFull_of_b ?_)
   unfold MirrorFixture.mirrorRunnableFullBQ
   unfold restRunnableBQ at hrest
@@ -282,10 +283,11 @@ theorem verifyBatchBytesPinned_of_strict
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (h : verifyRootBytesStrict r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb pb = true)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
-    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false) :
+    (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
+    (hwt : keyRowWeightsMirrorOk k = true) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true := by
   rw [Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_eq_q]
-  exact verifyBatchBytesPinnedQ_of_strict (qlog := Stark.quotientLog) h hk hkey hunseg
+  exact verifyBatchBytesPinnedQ_of_strict (qlog := Stark.quotientLog) h hk hkey hunseg hwt
 
 end WireBridge
 

@@ -541,7 +541,7 @@ theorem accepts_spec {a : PcsArgs} (h : a.Accepts) :
     by_contra hne
     rw [ite_eq_left (by simpa using hne)] at h'
     cases h'
-  have h := hstep (hstep (hstep (hstep h)))
+  have h := hstep (hstep (hstep (hstep (hstep h))))
   generalize hcolEq : sampleExtN _ _ = colRes at h
   have e1 : a.colRes = colRes := hcolEq
   by_cases hcol0 : colRes.ok = 0

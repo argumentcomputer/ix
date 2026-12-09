@@ -1635,7 +1635,7 @@ theorem compiled_ixvm_package_args_single_run_soundness_bounded_withCap
     Pinned.soundness_verifyBatchBytes_imported_field_base_tight hdec hkey hbase hplain hfixed hsys
       hT hcommit hbl hqn hqpow s₀
   have hw : key.wireOk = true := by
-    simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+    simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.1.2
   have hsysT := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hcommit
   have hfam : Pinned.familySystem key = some (sys.withFixedCommit default) := by
     simp [Pinned.familySystem, hfixed, Pinned.templateKey_eq, hsysT]
@@ -1722,7 +1722,7 @@ theorem compiled_ixvm_package_args_two_run_soundness_bounded_withCap
     Pinned.soundness_verifyBatchBytes_imported_field_base_tight hdec hkey hbase hplain hfixed hsys
       hT hcommit hbl hqn hqpow s₀
   have hw : key.wireOk = true := by
-    simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+    simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.1.2
   have hsysT := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hcommit
   have hfam : Pinned.familySystem key = some (sys.withFixedCommit default) := by
     simp [Pinned.familySystem, hfixed, Pinned.templateKey_eq, hsysT]
@@ -1898,7 +1898,7 @@ theorem compiled_ixvm_package_args_single_run_soundness_bounded (V : Type w) [Ix
     Pinned.soundness_verifyBatchBytes_imported_field_base_tight hdec hkey hbase hplain hfixed hsys
       hT hcommit hbl hqn hqpow s₀
   have hw : key.wireOk = true := by
-    simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+    simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.1.2
   have hsysT := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hcommit
   have hfam : Pinned.familySystem key = some (sys.withFixedCommit default) := by
     simp [Pinned.familySystem, hfixed, Pinned.templateKey_eq, hsysT]
@@ -1982,7 +1982,7 @@ theorem compiled_ixvm_package_args_two_run_soundness_bounded (V : Type w) [Ix.Ke
     Pinned.soundness_verifyBatchBytes_imported_field_base_tight hdec hkey hbase hplain hfixed hsys
       hT hcommit hbl hqn hqpow s₀
   have hw : key.wireOk = true := by
-    simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+    simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.1.2
   have hsysT := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hcommit
   have hfam : Pinned.familySystem key = some (sys.withFixedCommit default) := by
     simp [Pinned.familySystem, hfixed, Pinned.templateKey_eq, hsysT]

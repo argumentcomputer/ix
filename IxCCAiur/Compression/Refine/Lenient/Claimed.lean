@@ -426,21 +426,21 @@ theorem ch_sample_ext_claimed {N : Nat} {names : String → Prop} {rom : ROM F}
     (claims : CallsClaimed names rom claimed cs)
     (hs : ChRep h st ip op) (ob : ObsFn W "Transcript::ch_sample_ext" [ip, op] h r h' cs) :
     (chSampleExtF N st).ok = 1 ∧ Heap.Extends h h' ∧ RepExtSample h' (chSampleExtF N st) r := by
-  obtain ⟨m0, cs0, c0, i0, o0, m1, cs1, c1, i1, o1, m2, cs2, c2, i2, o2, e0, e1, e2, hr, hh,
-    hcalls⟩ := MultiStarkSource.Aggregate.Obs.«Transcript::ch_sample_ext».obs ob
+  cases MultiStarkSource.Aggregate.Obs.«Transcript::ch_sample_ext».obs ob with
+  | run m0 cs0 c0 i0 o0 m1 cs1 c1 i1 o1 m2 cs2 c2 i2 o2 e0 e1 e2 hr hh hcalls =>
   subst hcalls
   obtain ⟨k0, x0, w0⟩ := ch_sample_field_claimed valid hname table
-    (claims.mono (by intro c hc; simp only [List.mem_cons, List.mem_append] at hc ⊢; tauto)) hs e0
+    (claims.mono (by intro c hc; rcases List.mem_cons.mp hc with rfl | hc <;> simp [hc])) hs e0
   obtain ⟨hw0, i0', o0', he0, hc0⟩ := w0
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he0
   obtain ⟨rfl, rfl, rfl⟩ := he0
   obtain ⟨k1, x1, w1⟩ := ch_sample_field_claimed valid hname table
-    (claims.mono (by intro c hc; simp only [List.mem_cons, List.mem_append] at hc ⊢; tauto)) hc0 e1
+    (claims.mono (by intro c hc; rcases List.mem_cons.mp hc with rfl | hc <;> simp [hc])) hc0 e1
   obtain ⟨hw1, i1', o1', he1, hc1⟩ := w1
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he1
   obtain ⟨rfl, rfl, rfl⟩ := he1
   obtain ⟨k2, x2, w2⟩ := ch_sample_field_claimed valid hname table
-    (claims.mono (by intro c hc; simp only [List.mem_cons, List.mem_append] at hc ⊢; tauto)) hc1 e2
+    (claims.mono (by intro c hc; rcases List.mem_cons.mp hc with rfl | hc <;> simp [hc])) hc1 e2
   obtain ⟨hw2, i2', o2', he2, hc2⟩ := w2
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he2
   obtain ⟨rfl, rfl, rfl⟩ := he2

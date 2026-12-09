@@ -77,7 +77,7 @@ theorem aiurProfile_shards_le (k : Key) : (aiurProfile k).bounds.shards ≤ 2 ^ 
 theorem wireOk_of_pinnedKeyOk {k : Key} (hk : Pinned.keyOk k = true) : k.wireOk = true := by
   unfold Pinned.keyOk at hk
   simp only [Bool.and_eq_true] at hk
-  exact hk.2
+  exact hk.1.2
 
 /-- Fixed-budget specialization at `T ≤ 2^60` for a 124-bit bound (`1 / 2^64`). -/
 theorem budget_60_of_bits_124 {p T : ℝ} (hp : p ≤ T / 2 ^ 124) (hT : T ≤ 2 ^ 60) :
@@ -266,6 +266,7 @@ theorem compiled_recursive_to_pinnedWeak_bits_124 {front : Driver.Front} {i : Na
                       decodeKey kb = some kIn →
                       Pinned.keyOk kIn = true →
                       Pinned.keyHasUnsegmentedRom kIn = false →
+                      WireBridge.keyRowWeightsMirrorOk kIn = true →
                       FixedTables.programKeyBoundsOk kb = true →
                       Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
                         Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure kb) =
@@ -291,6 +292,7 @@ theorem compiled_recursive_to_pinnedWeak_bits_124 {front : Driver.Front} {i : Na
           decodeKey kb = some kIn →
           Pinned.keyOk kIn = true →
           Pinned.keyHasUnsegmentedRom kIn = false →
+          WireBridge.keyRowWeightsMirrorOk kIn = true →
           FixedTables.programKeyBoundsOk kb = true →
           Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
             Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure kb) =
@@ -315,9 +317,9 @@ theorem compiled_recursive_to_pinnedWeak_bits_124 {front : Driver.Front} {i : Na
                 WireBridge.streamFits_ofBytes_of_lt (by simpa using lt_trans hc32 (by decide))⟩,
                WireBridge.streamFits_ofBytes_of_lt (by simpa using lt_trans hp32 (by decide))⟩
       refine ⟨⟨kb.toArray⟩, ⟨cb.toArray⟩, ⟨pb.toArray⟩, hrec',
-        fun hone hdecIn hkeyIn hunsegIn hboundsIn => ?_⟩
+        fun hone hdecIn hkeyIn hunsegIn hwtIn hboundsIn => ?_⟩
       have hw := WireBridge.verifyBatchBytesPinnedWeak_of_verifyRecursive hrec' hfit hone hdecIn
-        hkeyIn hunsegIn hboundsIn
+        hkeyIn hunsegIn hwtIn hboundsIn
       exact ⟨hw.1, hw.2.2.2.1, hw.2.2.2.2⟩)
   exact nativeBound_to_bits_124 hdec hsys himp hnb
 

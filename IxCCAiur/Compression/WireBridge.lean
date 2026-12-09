@@ -126,7 +126,7 @@ namespace WireBridge
 #guard_msgs (whitespace := lax) in
 #print axioms preambleCoveredOk_two_claims
 
-/-- info: 'WireBridge.lookupWidth_differs' depends on axioms: [propext] -/
+/-- info: 'WireBridge.lookupWidth_differs' does not depend on any axioms -/
 #guard_msgs (whitespace := lax) in
 #print axioms lookupWidth_differs
 

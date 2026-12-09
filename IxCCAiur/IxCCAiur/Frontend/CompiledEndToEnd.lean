@@ -315,7 +315,7 @@ private theorem fe_wireOk_of_pinnedKeyOk {k : Key} (hk : Pinned.keyOk k = true) 
     k.wireOk = true := by
   unfold Pinned.keyOk at hk
   simp only [Bool.and_eq_true] at hk
-  exact hk.2
+  exact hk.1.2
 
 private theorem pinned_key_decode_and_fixedOk {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks}

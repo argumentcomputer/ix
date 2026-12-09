@@ -36,6 +36,7 @@ theorem children_weakAccepted {R : RepIface} (L : SliceLeaves R) (E : EntryLeave
       ∀ k, CertiFri.P3.Wire.decodeKey (childDec R cs i).1 = some k →
         Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
+        WireBridge.keyRowWeightsMirrorOk k = true →
         Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk (childDec R cs i).1 = true →
         Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true →
         Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak (childDec R cs i).1

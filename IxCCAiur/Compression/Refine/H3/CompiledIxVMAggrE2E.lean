@@ -84,7 +84,7 @@ open IxCC.AiurBackend.StructuredEntry (functionsOnly)
 open IxCC.AiurBackend.BigNatWholeProof (BigPtrEqClockBudgetRelative)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
-  (CertifiedCutoverReport evaluateCertifiedCutoverChecks certifiedCutoverChecks_implies_hyps
+  (CertifiedCutoverReport evaluateCertifiedCutoverChecks certifiedCutoverChecks_opt_implies_hyps
    activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
 open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
 open IxCC.AiurBackend.Driver
@@ -112,10 +112,11 @@ open IxCCAiur.IxVM.CompiledChain
    rootChecksFields8B rootFactsFields8_of_checks rootFactsFields8_of_checks_result
    compiledIxVMConclusion_of_fieldPlainBase_bounded_withCap)
 open IxCCAiur.IxVM.CompiledEndToEnd
-  (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow)
+  (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow
+   verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold)
 open IxCCAiur.IxVM.CompiledDriverBridge
-  (linkTypedWithEnv_prepared_entries_eq certifiedIxVMLinkedBelow_of_driverCertified
-   bigPtrEqClockBudgetRelative_of_cutover_checkActivePtrEq)
+  (linkTypedWithEnv_prepared_entries_eq certifiedIxVMLinkedBelow_of_driverCertifiedOpt
+   bigPtrEqClockBudgetRelative_of_cutoverOpt_checkActivePtrEq strictOk_parts_opt_cdb)
 open Refine.H3.CompiledPcd
   (CompiledAggrEntrySound CompiledAggrStepWitness compiledAggrStepWitness_of_checkedBatch
    CompiledAggregateExecutionRel CompiledAggrWitnessedRel)
@@ -133,19 +134,6 @@ private theorem simBound_nonneg_e2e (NT SQ Qc Wc : ℕ) :
     have : (Qc : ℝ) * ((Qc : ℝ) - 1) + (Qc : ℝ) = (Qc : ℝ) ^ 2 := by ring
     rw [this]; positivity
   positivity
-
-private theorem strictOk_parts_e2e {l : TypedLinked} {fuelEraseMin rootIdx : Nat} {fr : Front}
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true) :
-    (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true ∧
-    IxCC.AiurBackend.CertifiedBuild.checkActivePtrEqCtorBounded (functionsOnly l.firWork)
-      l.lowered.cert l.resolvedSched l.bigNatPlan = true := by
-  unfold CertifiedCutoverReport.strictOk at hStrict
-  simp only [Bool.and_eq_true] at hStrict
-  obtain ⟨⟨hMand, hPtrB⟩, _⟩ := hStrict
-  unfold evaluateCertifiedCutoverChecks at hPtrB
-  dsimp only at hPtrB
-  simp only [Bool.and_eq_true] at hPtrB
-  exact ⟨hMand, hPtrB.2⟩
 
 private theorem compiledIxVMKeyPin_facts_e2e
     {source : Generic.Source Fp} {entry : String}
@@ -357,11 +345,12 @@ private theorem driver_strict_to_certified_and_artifact
     (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
-    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+      constFold partialEvalTargeted true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -372,7 +361,7 @@ private theorem driver_strict_to_certified_and_artifact
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {idV : String → Except String Nat}
     (certV : CompiledCertOf l.prepared.environment.source l.entry idV)
     (hDepthCap :
@@ -389,18 +378,18 @@ private theorem driver_strict_to_certified_and_artifact
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCap)
-        0 = true) :
+        0 constFold = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source l.entry certV := by
-  obtain ⟨hMand, hPtr⟩ := strictOk_parts_e2e hStrict
-  have hCut := certifiedCutoverChecks_implies_hyps l fuelEraseMin false rootIdx (some fr) hMand
+  obtain ⟨hMand, hPtr⟩ := strictOk_parts_opt_cdb hStrict
+  have hCut := certifiedCutoverChecks_opt_implies_hyps l fuelEraseMin false rootIdx (some fr) constFold hMand
   obtain ⟨_, _, _, sel, hfind, hname⟩ := hCut.aliasSelected
   have hentries : l.prepared.entries = [l.entry] :=
     linkTypedWithEnv_prepared_entries_eq hLinkDrv ⟨sel, hfind, hname⟩
   exact ⟨⟨certV.toModulesArtifact l.prepared hentries⟩,
-    verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow
-      (certifiedIxVMLinkedBelow_of_driverCertified hFrontDrv hLinkDrv hMand hBind hRunTrans c23 hBindFids)
-      certV (bigPtrEqClockBudgetRelative_of_cutover_checkActivePtrEq hMand hPtr) hDepthCap hHfuel⟩
+    verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold
+      (certifiedIxVMLinkedBelow_of_driverCertifiedOpt hFrontDrv hLinkDrv hMand hBind hRunTrans c23 hBindFids)
+      certV (bigPtrEqClockBudgetRelative_of_cutoverOpt_checkActivePtrEq hMand hPtr) hDepthCap hHfuel⟩
 
 private theorem driver_strict_fused_to_certified_and_artifact
     {rowCap : Nat}
@@ -426,7 +415,7 @@ private theorem driver_strict_fused_to_certified_and_artifact
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     (hStubs : (l.loweredPreFuse?.map fun lpRun =>
       IxCC.AiurBackend.CertifiedBindings23.checkCertifiedBindings23EntryStubs
         lpRun.program.functions c23.bindings23) = some true)
@@ -581,6 +570,7 @@ private theorem exists_root_of_isVmNode_e2e {kA kV : Key} {n : ByteNode}
 private theorem keyOk_keyWith_e2e (k : Key) (d d' : Digest) :
     Pinned.keyOk (keyWith k d) = Pinned.keyOk (keyWith k d') := by
   unfold Pinned.keyOk
+  congr 1
   congr 1
   congr 1
   unfold Pinned.keyAdmissionOk Pinned.pinnedBuild Key.buildSystem
@@ -957,11 +947,12 @@ variable (V : Type w) [Ix.Kernel.SetTheory V]
   (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
   {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
   {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-  {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+  {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     false false false compression fuelErase fuelEraseMin deadFieldErase
-    false partialEvalTargeted true true = .ok l)
-  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    constFold partialEvalTargeted true true = .ok l)
+  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+    none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
   (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -972,7 +963,7 @@ variable (V : Type w) [Ix.Kernel.SetTheory V]
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
-  (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+  (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
   {groupsV : List (String × List String)}
   {idV : String → Except String Nat}
   {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1002,7 +993,7 @@ theorem compiled_ixvm_leaf_sound_driver_strict_withCap
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCap)
-        0 = true)
+        0 constFold = true)
     {pre : BatchPreamble Goldilocks Digest} {d : Digest8}
     (hFacts : LeafFactsWithCap rowCap kV sysV
       (FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables)
@@ -1029,7 +1020,7 @@ theorem compiled_ixvm_leaf_sound_driver_strict
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           (2 ^ 39))
-        0 = true)
+        0 constFold = true)
     {pre : BatchPreamble Goldilocks Digest} {d : Digest8}
     (hFacts : LeafFacts kV sysV
       (FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables)
@@ -1057,7 +1048,7 @@ theorem compiled_ixvm_leaf_VSet_sound_driver_strict_withCap
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           rowCap)
-        0 = true)
+        0 constFold = true)
     {pre : BatchPreamble Goldilocks Digest} {d : Digest8}
     (hFacts : LeafFactsWithCap rowCap kV sysV
       (FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables)
@@ -1086,7 +1077,7 @@ theorem compiled_ixvm_leaf_VSet_sound_driver_strict
         (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
           (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
           (2 ^ 39))
-        0 = true)
+        0 constFold = true)
     {pre : BatchPreamble Goldilocks Digest} {d : Digest8}
     (hFacts : LeafFacts kV sysV
       (FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables)
@@ -1506,7 +1497,7 @@ combines on `(dB, dA)` (`Binding` run `dB`, typing run `dA`):
 1. `IxVMTwoRunConclusion VSet.{u} dA dB` (`Binding + Check` composed model + role-table agreement +
    `PrimEqnEnv` + `EnvExt` transport),
 2. `IxVMTwoRunCheckEnvConclusion VSet.{u} dA dB` (`Binding + CheckEnv` composed model + role-table
-   agreement + `PrimEqnEnv` + `EnvExt`/`EnvExtThmBlind` transport + non-empty seed tree),
+   agreement + `PrimEqnEnv` + `EnvExt`/`EnvExtCoherent` transport + non-empty seed tree),
 3. `IxVMNoFalseBindingAndCheckCollision VSet.{u} dB dA` (two-run `Binding + Check` `no-False`
    modulo pure 3-way run-hashed BLAKE3 collision), AND
 4. `IxVMNoFalseBindingAndCheckEnvCollision VSet.{u} dB dA` (two-run `Binding + CheckEnv` `no-False`
@@ -2593,7 +2584,8 @@ private theorem validatorMode_isLinked_false_of_discharged
   cases mode with
   | validated _ | literalClass _ => rfl
   | assumedBinding _ | evalAssumed _ | bindingEvalAssumed _
-  | linked _ | bindingLinked _ | evalDischarged _ | bindingEvalDischarged _ =>
+  | linked _ | bindingLinked _ | evalDischarged _ | bindingEvalDischarged _
+  | evalMode2Partial _ | bindingEvalMode2Partial _ =>
     cases hDis
 
 private theorem validatorMode_bindingCond_of_discharged {P : _root_.Address → Prop}
@@ -2603,7 +2595,8 @@ private theorem validatorMode_bindingCond_of_discharged {P : _root_.Address → 
   cases mode with
   | validated _ | literalClass _ => trivial
   | assumedBinding _ | evalAssumed _ | bindingEvalAssumed _
-  | linked _ | bindingLinked _ | evalDischarged _ | bindingEvalDischarged _ =>
+  | linked _ | bindingLinked _ | evalDischarged _ | bindingEvalDischarged _
+  | evalMode2Partial _ | bindingEvalMode2Partial _ =>
     cases hDis
 
 section PartitionCoherenceAndModels
@@ -2680,6 +2673,74 @@ theorem pcdCompiledPartitionCoherence_of_topoOrdered :
     (fun pB bindingBytes shards hMap hVP =>
       IxCC.AiurBackend.Sq8PartitionCoherence.partitionOrderedCoherent_of_topoOrdered
         Ix.Kernel.VSet.{u} (hTopo pB bindingBytes shards hMap hVP))
+
+include hbSize hRoleSpecBind hSeedsAlign hCidx in
+/-- **Stage 2 Move 1 Discharged `CompiledPartitionCoherence.{u + 1}` Builder
+(`pcdCompiledPartitionCoherence_move1_of_verifiedPartition`):**
+constructs `CompiledPartitionCoherence.{u + 1}` directly via
+`PartitionGlue.compiledPartitionCoherence_move1_VSet_of_verifiedPartition` from concrete
+`PartitionDagClosed` + `CrossEnvKernelEvalAgree` (ZERO opaque `PartitionMove1Closed`,
+ZERO `PartitionOrderedCoherent`). -/
+theorem pcdCompiledPartitionCoherence_move1_of_verifiedPartition
+    (hDag : ∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
+      (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b shards →
+      IxCCAiur.IxVM.PartitionGlue.PartitionDagClosed pB b shards)
+    (hAgree : ∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
+      (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b shards →
+      IxCCAiur.IxVM.PartitionGlue.CrossEnvKernelEvalAgree pB b shards) :
+    Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.{u + 1}
+      (PcdRawVerdict hΩ b) b assumed view entries :=
+  IxCCAiur.IxVM.PartitionGlue.compiledPartitionCoherence_move1_VSet_of_verifiedPartition hΩ hbSize
+    (pcdLeafVerdictToVerifyParams hΩ b) hRoleSpecBind hSeedsAlign hCidx hDag hAgree
+
+include hbSize hRoleSpecBind hSeedsAlign hCidx in
+/-- **Stage 2 Move 1 Canonical Pre-Annotated `CompiledPartitionCoherence.{u + 1}` Builder
+(`pcdCompiledPartitionCoherence_move1_canonical`):**
+discharges `PartitionMove1Closed` constructively via
+`PartitionGlue.partitionMove1Closed_of_verifiedPartition_canonical` (ZERO opaque
+`PartitionMove1Closed`, ZERO `CrossEnvKernelEvalAgree`, ZERO `PartitionOrderedCoherent`). -/
+theorem pcdCompiledPartitionCoherence_move1_canonical
+    (hNoCol : ∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
+      (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b shards →
+      ¬ IxCCAiur.IxVM.PartitionGlue.PartitionLoadedCollision pB bindingBytes b shards)
+    (hChan : ∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
+      (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b shards →
+      IxCCAiur.IxVM.PartitionGlue.PartitionChannelConsistent pB b shards)
+    (hDag : ∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
+      (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b shards →
+      IxCCAiur.IxVM.PartitionGlue.PartitionDagClosed pB b shards)
+    (hCanon : ∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
+      (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b shards →
+      IxCCAiur.IxVM.PartitionGlue.PartitionCanonicalPreAnnot pB b shards) :
+    Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.{u + 1}
+      (PcdRawVerdict hΩ b) b assumed view entries :=
+  IxCCAiur.IxVM.PartitionGlue.compiledPartitionCoherence_move1_VSet hΩ hbSize
+    (pcdLeafVerdictToVerifyParams hΩ b) hRoleSpecBind hSeedsAlign hCidx
+    (fun pB bindingBytes shards hMap hVP =>
+      IxCCAiur.IxVM.PartitionGlue.partitionMove1Closed_of_verifiedPartition_canonical hVP
+        (hNoCol pB bindingBytes shards hMap hVP)
+        (hChan pB bindingBytes shards hMap hVP)
+        (hDag pB bindingBytes shards hMap hVP)
+        (hCanon pB bindingBytes shards hMap hVP))
+
 include hDis hNotFails hPart in
 /-- Given `CompiledPartitionCoherence.{u + 1}` and `PcdTreeClosedPartition` under
 `¬ CompiledIxVMVSetFullConsumerFails`, composes any `PinnedAcceptedAggrTree` over concrete
@@ -2937,7 +2998,7 @@ def ShardedPartitionGluedOutcome (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
            c ∈ added) ∧
        IxCCAiur.IxVM.PartitionGlue.PartitionScheduleFrom shards.length resB.2
          (fun j => (leafRess j).2) X_final ∧
-       (∀ j : Fin shards.length, Ix.Kernel.EnvExtThmBlind (leafRess j).2 X_final) ∧
+       (∀ j : Fin shards.length, Ix.Kernel.EnvExtCoherent (leafRess j).2 X_final) ∧
        (∀ s ∈ IxCCAiur.IxVM.ClaimVerify.nonInertBindingAddrs rtB.bound,
          IxCCAiur.IxVM.ConditionalSound.SeedStoredInEnv rtB IxCCAiur.IxVM.blake3PureWords stB X_final s) ∧
        (∀ j : Fin shards.length,
@@ -3120,22 +3181,425 @@ theorem shardedPartitionGluedOutcome_of_not_fullFails_topoOrdered
       IxCC.AiurBackend.Sq8PartitionCoherence.partitionOrderedCoherent_of_topoOrdered
         Ix.Kernel.VSet.{u} (hTopo pBind shards hMap hVP))
 end ShardedGlueDeterministic
+
+/-- **Stage 2 Move 1 Canonical Pre-Annotated Sharded Partition Gluing Outcome
+(`ShardedPartitionMove1CanonicalOutcome`):**
+discharged directly from `PartitionGlue.gluePartition_move1_VSet_canonical` with ZERO opaque
+`PartitionMove1Closed`, ZERO `CrossEnvKernelEvalAgree`, and ZERO `PartitionOrderedCoherent`:
+exhibits extracted verified `(pBind, shards)` matching `(bindRef, b, shardSpecs)` such that
+EITHER a concrete run-hashed / loaded-env BLAKE3 collision occurred OR the glued environment
+`X_final` admits `Nonempty (Ix.Kernel.Model VSet.{u} X_final)`, `Ix.Kernel.Consistent X_final`,
+no `Empty`, non-empty `X_final.consts` for non-empty `shards`, and per-seed `no-False`! -/
+def ShardedPartitionMove1CanonicalOutcome (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (bindRef : ByteArray) (b : _root_.Address)
+    (shardSpecs : List (ByteArray × Ix.Claim)) : Prop :=
+  ∃ (pBind : IxCCAiur.IxVM.VerifyParams) (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+    shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
+    ParamsByteListOk pBind ∧
+    IxCCAiur.IxVM.blake3PureWords pBind.claim =
+      IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) ∧
+    (∀ s ∈ shards, ParamsByteListOk s.params ∧
+      IxCCAiur.IxVM.blake3PureWords s.params.claim =
+        IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure s.claimBytes)) ∧
+    (ClaimBytesCollision pBind bindRef ∨
+     (∃ s ∈ shards, ClaimBytesCollision s.params s.claimBytes) ∨
+     IxCCAiur.IxVM.PartitionGlue.PartitionLoadedCollision pBind bindRef b shards ∨
+     ∃ (rtB : WRoleTable) (stB : IxCCAiur.IxVM.ClaimVerify.LoadedEnv)
+       (dsB : List (Ix.Kernel.Declaration .anon)) (evB : Ix.Kernel.Evidences .anon)
+       (preB : Bool) (resB : Ix.Kernel.FinalEnv .anon × Ix.Kernel.Env .anon)
+       (X_final : Ix.Kernel.Env .anon)
+       (leafSts : Fin shards.length → IxCCAiur.IxVM.ClaimVerify.LoadedEnv)
+       (leafSeeds : Fin shards.length → List DigestWords)
+       (leafRess : Fin shards.length → Ix.Kernel.FinalEnv .anon × Ix.Kernel.Env .anon),
+       IxCCAiur.IxVM.PartitionGlue.BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
+       (∃ bsB, pBind.index.readRole (IxCCAiur.IxVM.WireLift.digestWordsOfAddress b) = some bsB ∧
+         IxCCAiur.IxVM.blake3PureWords bsB = IxCCAiur.IxVM.WireLift.digestWordsOfAddress b ∧
+         IxCCAiur.IxVM.IxonWire.parseWRoleTableExact bsB = some rtB ∧
+         IxCCAiur.IxVM.IxonWire.checkWRoleTable rtB = true) ∧
+       @Nonempty (@Ix.Kernel.Model .anon Ix.Kernel.VSet.{u}
+         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) X_final) ∧
+       Ix.Kernel.Consistent X_final ∧
+       (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
+       (shards ≠ [] → X_final.consts ≠ []) ∧
+       ∀ (j : Fin shards.length),
+         IxCCAiur.IxVM.PartitionGlue.ShardPreparedAt rtB b (shards[j.1]'j.2)
+           (leafSts j) (leafSeeds j) (leafRess j) ∧
+         ∀ a ∈ leafSeeds j,
+           ∃ lc raw pc,
+             IxCCAiur.IxVM.ClaimVerify.constTrieLookup (leafSts j).consts a = some lc ∧
+             (shards[j.1]'j.2).params.index.readConst a = some raw ∧
+             lc.c = pc.c ∧
+             IxCCAiur.IxVM.IxonWire.parseWConstantWithRefs raw = some pc ∧
+             (((∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) →
+               ∀ d0 p1,
+                 IxCCAiur.IxVM.IxonWire.wSingletonToDeclPreWith rtB (leafSts j).modelKeys a lc.c
+                   (IxCCAiur.IxVM.ClaimVerify.hintOfTag lc.hintTag) (leafSts j).blobs =
+                   some (d0, p1) →
+                 (∀ cv val hint, d0 = .defnDecl cv val hint → cv.type ≠ .const Ix.Kernel.falseName []) ∧
+                 (∀ cv val, d0 = .thmDecl cv val → cv.type ≠ .const Ix.Kernel.falseName []) ∧
+                 (∀ cv val, d0 = .opaqueDecl cv val → Ix.Kernel.keyIsCompilerTrustOpaqueFO cv.name = false →
+                   cv.type ≠ .const Ix.Kernel.falseName []) ∧
+                 (∀ cv, d0 = .axiomDecl cv →
+                   Ix.Kernel.keyIsCompilerTrustAxiomFO cv.name = false →
+                   cv.name ≠ Ix.Kernel.quotSoundName →
+                   cv.name ≠ Ix.Kernel.sorryAxName →
+                   cv.type ≠ .const Ix.Kernel.falseName [])))
+
+/-- **Stage 2 Move 1 Deterministic Canonical PCD-Tree Sharded Partition Gluing Theorem:**
+discharges `ShardedPartitionMove1CanonicalOutcome` directly from
+`¬ CompiledIxVMVSetFullConsumerFails` + `PcdShardedPartitionWitness` +
+`PartitionChannelConsistent` + `PartitionDagClosed` + `PartitionCanonicalPreAnnot` via
+`PartitionGlue.gluePartition_move1_VSet_canonical` (ZERO opaque `PartitionMove1Closed`,
+ZERO `CrossEnvKernelEvalAgree`, ZERO `PartitionOrderedCoherent`). -/
+theorem shardedPartitionMove1CanonicalOutcome_of_not_fullFails
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hNotFails : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l)
+    {bindRef : ByteArray} {b : _root_.Address} {shardSpecs : List (ByteArray × Ix.Claim)}
+    (hPart : PcdShardedPartitionWitness kA kV idxV ch n₀ d l bindRef b shardSpecs)
+    (hChan : ∀ (pBind : IxCCAiur.IxVM.VerifyParams)
+        (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
+      IxCCAiur.IxVM.PartitionGlue.PartitionChannelConsistent pBind b shards)
+    (hDag : ∀ (pBind : IxCCAiur.IxVM.VerifyParams)
+        (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
+      IxCCAiur.IxVM.PartitionGlue.PartitionDagClosed pBind b shards)
+    (hCanon : ∀ (pBind : IxCCAiur.IxVM.VerifyParams)
+        (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
+      IxCCAiur.IxVM.PartitionGlue.PartitionCanonicalPreAnnot pBind b shards) :
+    ShardedPartitionMove1CanonicalOutcome.{u} hΩ bindRef b shardSpecs := by
+  obtain ⟨hBindDe, ⟨pB, nB, dB, hpB, hnB, hVmB, hclB, hDigB⟩, hShardsSpec⟩ := hPart
+  have hLeafB : IxVMVSetFullLeafConclusion hΩ dB :=
+    Classical.byContradiction fun hnot =>
+      hNotFails (Or.inl ⟨pB, nB, dB, hpB, hnB, hVmB, hclB, hnot⟩)
+  obtain ⟨⟨_, pBind, hOkB, hvB, hHashB, _, _, _⟩, _⟩ := hLeafB
+  obtain ⟨shards, hMapEq, hShardsInfo⟩ :=
+    pcdExtractShardLeafInputs hΩ hNotFails shardSpecs hShardsSpec
+  refine ⟨pBind, shards, hMapEq, hOkB, hHashB.trans hDigB.symm,
+    fun s hs => let ⟨hok, _, _, hhash, _⟩ := hShardsInfo s hs; ⟨hok, hhash⟩, ?_⟩
+  by_cases hBindEq : IxCCAiur.IxVM.Wire.byteArrayOfByteList pBind.claim = bindRef
+  · have hVerB :
+        let dw := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef)
+        IxCCAiur.IxVM.verify pBind dw.w0 dw.w1 dw.w2 dw.w3 dw.w4 dw.w5 dw.w6 dw.w7 = 1 := by
+      dsimp only
+      rw [hDigB]
+      exact hvB
+    by_cases hAllVer : ∀ s ∈ shards,
+        let dS := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure s.claimBytes)
+        IxCCAiur.IxVM.verify s.params dS.w0 dS.w1 dS.w2 dS.w3 dS.w4 dS.w5 dS.w6 dS.w7 = 1
+    · have hVP : IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards :=
+        { bindOk := hOkB
+          bindDe := hBindDe
+          bindVer := hVerB
+          shardsValid := fun s hs =>
+            let ⟨hok, hde, hsc, _, _⟩ := hShardsInfo s hs
+            ⟨hok, hde, hsc, hAllVer s hs⟩ }
+      exact Or.inr (Or.inr
+        (IxCCAiur.IxVM.PartitionGlue.gluePartition_move1_VSet_canonical hΩ hVP
+          (hChan pBind shards hMapEq hVP)
+          (hDag pBind shards hMapEq hVP)
+          (hCanon pBind shards hMapEq hVP)))
+    · have hColEx : ∃ s ∈ shards, ClaimBytesCollision s.params s.claimBytes := by
+        obtain ⟨s, hns⟩ := Classical.not_forall.mp hAllVer
+        have hs : s ∈ shards := Classical.byContradiction fun h => hns fun hm => absurd hm h
+        have hnot : ¬ (let dS := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure s.claimBytes)
+            IxCCAiur.IxVM.verify s.params dS.w0 dS.w1 dS.w2 dS.w3 dS.w4 dS.w5 dS.w6 dS.w7 = 1) :=
+          fun hp => hns fun _ => hp
+        rcases (hShardsInfo s hs).2.2.2.2 with hCol | hOk
+        · exact ⟨s, hs, hCol⟩
+        · exact absurd hOk hnot
+      exact Or.inr (Or.inl hColEx)
+  · have hSzB : (_root_.Address.blake3Pure bindRef).hash.size = 32 :=
+      (_root_.Blake3.Pure.hash bindRef).property
+    refine Or.inl ⟨hBindEq, ?_⟩
+    apply IxCCAiur.IxVM.PartitionGlue.addressBlake3_eq_of_blake3PureWords_eq hSzB
+    rw [hHashB, ← hDigB]
 end Track6PartB
 
-section TopoOrderedDeterministic
+/-! ### Finding 48: Root- & Leaf-Linked `PinnedAcceptedAggrTree` Extraction (ZERO Disconnected `∨ False`, ZERO Unlinked `t`) -/
 
-/-- **Combined `hCoh`-free `VSet.{u}` + `TopoShardOrdered` Sharded Gluing + `CompiledLeaf`
-Depth-`d` Failure Event (`PcdCompiledLeafShardedTopoFails`):**
-captures all three simultaneous guarantees on an accepted depth-`d` PCD tree:
-1. Full single-leaf and two-run `VSet.{u}` consistency + 3-way run-hashed `no-False`
-   (`CompiledIxVMVSetFullConsumerFails`),
-2. Direct `PartitionGlue.gluePartition_actually_hashed_byte_tied` gluing under structural
-   `Sq8PartitionCoherence.TopoShardOrdered` (`ShardedPartitionGluedOutcome`), AND
-3. Concrete `CompiledLeaf` sharded `PinnedAcceptedAggrTree` kernel model (`AggrDerivation19`,
-   `AggrNodeHolds`, `t.dynamicLinkDischarges = 0`, `SeedStoredAt`,
-   `Nonempty (Ix.Kernel.Model VSet.{u} env) ∧ Consistent env` modulo run/view BLAKE3 collision)
-   under structural `Sq8PartitionCoherence.TopoShardOrdered`. -/
-def PcdCompiledLeafShardedTopoFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+section RootLeafLinkedAggrExtraction
+
+/-- The PCD root node `n₀` carries the two-digest aggregation claim `(allowedDig, outDig)` in
+`n₀.2.1`, linking the extracted aggregation witness tree directly to the adversary's accepted
+PCD root `n₀`. -/
+def PcdRootAggrClaims (n₀ : ByteNode) (allowedDig outDig : StarkWire.Digest32Words) : Prop :=
+  ∃ (aggrIdx : ℕ) (a b : Digest8),
+    ClaimsForOf aggrIdx (tupleWords (digestPair a b)) n₀.2.1 ∧
+    digest32OfDigest8 a = allowedDig ∧
+    digest32OfDigest8 b = outDig
+
+/-- Every kind-0 (`IxVM`) child proof witness invoked inside the aggregation witness tree `tW`
+(`AggregateSpec.TreeUsesChild tW w ∧ AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig`)
+matches a depth-`≤ d` kind-0 compiled-IxVM node in the adversary's extracted PCD tree
+`(ch, n₀, d, l)` carrying the exact same digest `dig`. -/
+def PcdAggrTreeLeavesInPcd (kA kV : Key) (idxV : ℕ)
+    (ch : Log ByteAns → ByteNode → List ByteNode)
+    (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns)
+    (allowedDig : StarkWire.Digest32Words) (tW : AggregatePure.AggrTreeWitness) : Prop :=
+  ∀ {ap : AggregatePure.AllowedParams} {w : AggregatePure.ChildProofWitness}
+      {dig : StarkWire.Digest32Words},
+    AggregateSpec.TreeUsesChild tW w →
+    AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig →
+    ∃ (p : List ℕ) (n : ByteNode) (dd : Digest8),
+      p.length ≤ d ∧ nodeAt ch l n₀ p = some n ∧
+      IsVmNode kA kV n ∧ ClaimsFor idxV dd n.2.1 ∧
+      digest32OfDigest8 dd = dig
+
+/-- Leaf-level compiled-IxVM soundness summary across every kind-0 child witness in `leafScope`.
+Discharged directly from `¬ CompiledIxVMVSetFullConsumerFails` + `PcdAggrTreeLeavesInPcd`
+(`treeLeafConclusionsHold_of_not_fullFails`) and used to guard the semantic discharge hooks in
+`PcdAggrNonLeafCtx` so that no unguarded `ixvmLeaf_sound` or `dynLink_valid` turns a failure
+event into `∨ False`. -/
+def TreeLeafConclusionsHold (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (allowedDig : StarkWire.Digest32Words)
+    (leafScope : AggregatePure.ChildProofWitness → Prop) : Prop :=
+  ∀ {ap : AggregatePure.AllowedParams} {w : AggregatePure.ChildProofWitness}
+      {dig : StarkWire.Digest32Words},
+    leafScope w →
+    AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig →
+    ∃ dd : Digest8, digest32OfDigest8 dd = dig ∧ IxVMVSetFullLeafConclusion hΩ dd
+
+/-- Discharges `TreeLeafConclusionsHold` across all kind-0 leaves of `tW` directly from
+`¬ CompiledIxVMVSetFullConsumerFails` + `PcdAggrTreeLeavesInPcd`. -/
+theorem treeLeafConclusionsHold_of_not_fullFails
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    {allowedDig : StarkWire.Digest32Words} {tW : AggregatePure.AggrTreeWitness}
+    (hNotFails : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l)
+    (hLeaves : PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW) :
+    TreeLeafConclusionsHold hΩ allowedDig (AggregateSpec.TreeUsesChild tW) := by
+  intro ap w dig hUse hChild
+  obtain ⟨p, n, dd, hp, hn, hVm, hcl, hDig⟩ := hLeaves hUse hChild
+  exact ⟨dd, hDig, Classical.byContradiction fun hNot =>
+    hNotFails (Or.inl ⟨p, n, dd, hp, hn, hVm, hcl, hNot⟩)⟩
+
+/-- **Root- & Leaf-Linked Non-Leaf Aggregation Context (`PcdAggrNonLeafCtx`):**
+carries the decoder/commitment/wire-statement bridge `(dec, com, stmts)` and shape-level semantic
+hooks WITHOUT assuming an unconstrained `ixvmLeaf_sound` upfront:
+- Base-leaf soundness (`ixvmLeaf_sound`) is derived ONLY from `IxVMVSetFullLeafConclusion hΩ dd`
+  via `leafConclusion_to_ixvmLeafFact` once `TreeLeafConclusionsHold` is discharged from
+  `¬ CompiledIxVMVSetFullConsumerFails` + `PcdAggrTreeLeavesInPcd`.
+- Guarding the shape-specific semantic discharge hooks by `TreeLeafConclusionsHold` ensures that:
+  1. NO predicate can collapse to `∨ False` via an unconstrained `AggrTreeBuildCtx`;
+  2. Weakening the existential witness inside `Pcd*RootFails` makes `¬ Pcd*VSetFails` strictly
+     STRONGER as a cryptographic soundness guarantee; and
+  3. Any forged root breaking `TreeLeafConclusionsHold` constructively inhabits
+     `PcdAggrNonLeafCtx` over `canonicalAggrDecodersOn tbl` (`ofCanonicalForged`). -/
+structure PcdAggrNonLeafCtx (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry)
+    (batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop)
+    (allowedDigest : StarkWire.Digest32Words) (tbl : List ByteArray)
+    (leafScope : AggregatePure.ChildProofWitness → Prop) : Type where
+  dec : AggregateSpec.AggrTreeDecoders
+  com : AggregateSpec.AggrTreeCommitments tbl dec
+  stmts : AggregateSpec.AggrTreeWireStmts tbl dec
+  residualMonoid_eq : sem.residualMonoid = Ix.Cert.Aggr.kResidualMonoid
+  leafConclusion_to_ixvmLeafFact :
+    TreeLeafConclusionsHold hΩ allowedDigest leafScope →
+    ∀ {ap : AggregatePure.AllowedParams} {w : AggregatePure.ChildProofWitness}
+      {dig : StarkWire.Digest32Words} {dd : Digest8},
+      leafScope w →
+      AggregateSpec.ChildDigestAccepted 0 ap allowedDigest w dig →
+      digest32OfDigest8 dd = dig →
+      IxVMVSetFullLeafConclusion hΩ dd →
+      AggregateSpec.IxvmLeafFact sem (dec.stmtOfDigest dig)
+  eqCheck_to_evalValid :
+    TreeLeafConclusionsHold hΩ allowedDigest leafScope →
+    ∀ {binding constAddr remLeaf : StarkWire.DigestBytes} {Ax : _root_.Address → Prop}
+      {leafBytes bindBytes recBytes : StarkWire.ByteList},
+      let pLeaf := AggregatePure.aggrParseEvalAssumption leafBytes
+      CompressWrapSpec.byteListToByteArray leafBytes ∈ tbl →
+      StarkWire.packDigest (StarkWire.blake3HashBytes leafBytes) =
+        AggregatePure.packAddress remLeaf →
+      pLeaf.ok = 1 →
+      AggregatePure.aggrVerifyEqCheckRecord constAddr binding pLeaf.lhs pLeaf.rhs pLeaf.typ
+        bindBytes recBytes = 1 →
+      sem.Checked (AggregateSpec.digestBytesToAddress binding) Ax (fun _ => False) (fun _ => False)
+        (AggregateSpec.digestBytesToAddress constAddr) →
+      sem.EvalValid (AggregateSpec.digestBytesToAddress binding) Ax (dec.evalLeafOf remLeaf)
+  rangeLeaf_residual :
+    TreeLeafConclusionsHold hΩ allowedDigest leafScope →
+    ∀ {ap outDig w},
+      AggregatePure.verifyShapeRangeLeaf 1 ap outDig w = 1 →
+      let pRng := AggregatePure.aggrParseRange w.outputBytes
+      let lo := StarkWire.glValBytes pRng.lo
+      let hi := StarkWire.glValBytes pRng.hi
+      let rPrfs := StarkWire.readShardProofVecN
+        (StarkWire.readCount w.rangeShardProofsBytes).rest (hi - lo)
+      ∀ s, lo ≤ s → s < hi →
+        sem.shardResidual (dec.batchIdOf pRng.batchDigest) s =
+          AggregateSpec.shardProofResidualAt rPrfs.val lo s
+  rangeRoot_batch :
+    TreeLeafConclusionsHold hΩ allowedDigest leafScope →
+    ∀ {ap outDig w},
+      AggregatePure.verifyShapeRangeRoot 1 ap allowedDigest outDig w = 1 →
+      let bid := dec.batchIdOf (AggregatePure.aggrParseRange w.child0Preimage).batchDigest
+      sem.shardCount bid = AggregateSpec.rangeRootShardCount w ∧
+      sem.messagesAcc bid = AggregateSpec.rangeRootMessagesAcc w ∧
+      ∃ mode S A Ax EvalA,
+        mode.isLinked = false ∧
+        dec.stmtOfDigest outDig = .checkEnv mode S A Ax EvalA (fun _ => False) ∧
+        batchClaim bid mode S A Ax EvalA
+  bindingClass_sound :
+    TreeLeafConclusionsHold hΩ allowedDigest leafScope →
+    ∀ {binding bindingBytes},
+      (AggregatePure.aggrBindingClass binding bindingBytes).ok = 1 →
+      sem.LiteralClassOf (AggregateSpec.digestBytesToAddress binding)
+        (AggregateSpec.digestBytesToAddress (AggregatePure.aggrBindingClass binding bindingBytes).cls)
+  dynLink_bridge_isSome : ∀ {pDL},
+    (dec.dynLinkOf pDL).bridge?.isSome →
+    ∃ bSpec bBind tgtConst codec certConst,
+      pDL.bridge = .someBridge bSpec bBind tgtConst codec certConst
+  dynLink_vkDigest : ∀ {pDL},
+    (dec.dynLinkOf pDL).circuit.vkDigest = AggregateSpec.digestBytesToAddress pDL.vkDigest
+  dynLink_valid :
+    TreeLeafConclusionsHold hΩ allowedDigest leafScope →
+    ∀ {ap outDig w},
+      AggregatePure.verifyShapeDynamicLink 1 ap allowedDigest outDig w = 1 →
+      sem.DynamicLinkValid (dec.dynLinkOf (AggregatePure.aggrParseDynamicLink w.outputBytes))
+  linkedRecords_sound :
+    TreeLeafConclusionsHold hΩ allowedDigest leafScope →
+    ∀ {p0 : AggregatePure.ParseEvalAssumedOut} {pDL : AggregatePure.ParseDynamicLinkOut}
+      {pLeaf : AggregatePure.ParseEvalAssumptionOut}
+      {remLeaf dlSpec dlBind tgtConst certConst leafVk : StarkWire.DigestBytes}
+      {codec leafEntry : StarkWire.U64Bytes} {leafBytes : StarkWire.ByteList},
+      CompressWrapSpec.byteListToByteArray leafBytes ∈ tbl →
+      AggregateSpec.aggrLinkedEntryPreimage pDL.vkDigest pDL.entryIdx codec tgtConst certConst
+        pLeaf.typ dlSpec dlBind ∈ tbl →
+      StarkWire.packDigest (StarkWire.blake3HashBytes leafBytes) =
+        AggregatePure.packAddress remLeaf →
+      AggregatePure.aggrParseEvalAssumption leafBytes = pLeaf →
+      pLeaf.ok = 1 →
+      pLeaf.circuit = .someCircuitRef leafVk leafEntry →
+      pDL.bridge = .someBridge dlSpec dlBind tgtConst codec certConst →
+      pDL.vkDigest = leafVk →
+      pDL.entryIdx = leafEntry →
+      dlSpec = p0.ctx.spec →
+      dlBind = p0.ctx.binding →
+      codec = StarkWire.u64BytesOfU32 1 →
+      AggregatePure.aggrAssertPackedAddrU64s pDL.pubInputs pLeaf.lhs = 1 →
+      AggregatePure.aggrAssertPackedAddrU64s pDL.pubOutputs pLeaf.rhs = 1 →
+      sem.LinkedRecords (dec.dynLinkOf pDL) (AggregateSpec.digestBytesToAddress p0.ctx.binding)
+        (dec.evalLeafOf remLeaf)
+        (dec.linkedEntryOf (AggregatePure.aggrLinkedEntryAddr pDL.vkDigest pDL.entryIdx codec
+          tgtConst certConst pLeaf.typ dlSpec dlBind))
+
+/-- Constructive canonical `PcdAggrNonLeafCtx` builder for ANY forged tree breaking
+`TreeLeafConclusionsHold` over a finite witness table satisfying `Blake3BindingOn tbl`
+(used to prove forged-root refutability with ZERO opaque `ctxNL` assumption). -/
+def PcdAggrNonLeafCtx.ofCanonicalForged
+    {hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}}
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {allowedDigest : StarkWire.Digest32Words} {tbl : List ByteArray}
+    {leafScope : AggregatePure.ChildProofWitness → Prop}
+    (hB : AggregateSpec.Blake3BindingOn tbl)
+    (hMon : sem.residualMonoid = Ix.Cert.Aggr.kResidualMonoid)
+    (hForged : ¬ TreeLeafConclusionsHold hΩ allowedDigest leafScope) :
+    PcdAggrNonLeafCtx hΩ sem batchClaim allowedDigest tbl leafScope where
+  dec := AggregateSpec.canonicalAggrDecodersOn tbl
+  com := AggregateSpec.canonicalAggrDecodersOn_commitments hB
+  stmts := AggregateSpec.canonicalAggrDecodersOn_wireStmts hB
+  residualMonoid_eq := hMon
+  leafConclusion_to_ixvmLeafFact := fun h => False.elim (hForged h)
+  eqCheck_to_evalValid := fun h => False.elim (hForged h)
+  rangeLeaf_residual := fun h => False.elim (hForged h)
+  rangeRoot_batch := fun h => False.elim (hForged h)
+  bindingClass_sound := fun h => False.elim (hForged h)
+  dynLink_bridge_isSome := fun {pDL} h => by
+    cases hbr : pDL.bridge with
+    | noBridge =>
+      simp [AggregateSpec.canonicalAggrDecodersOn, AggregateSpec.canonicalDynLinkOf, hbr] at h
+    | someBridge bSpec bBind tgtConst codec certConst =>
+      exact ⟨bSpec, bBind, tgtConst, codec, certConst, rfl⟩
+  dynLink_vkDigest := rfl
+  dynLink_valid := fun h => False.elim (hForged h)
+  linkedRecords_sound := fun h => False.elim (hForged h)
+
+/-- Promotes a `PcdAggrNonLeafCtx` into a leaf-scoped `AggrTreeBuildCtx` once
+`TreeLeafConclusionsHold` has been discharged from `¬ CompiledIxVMVSetFullConsumerFails` +
+`PcdAggrTreeLeavesInPcd` (Interface I3 bridge to Lane 3B's `leafScope`). -/
+def PcdAggrNonLeafCtx.toBuildCtx
+    {hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}}
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {allowedDigest : StarkWire.Digest32Words} {tbl : List ByteArray}
+    {leafScope : AggregatePure.ChildProofWitness → Prop}
+    (ctxNL : PcdAggrNonLeafCtx hΩ sem batchClaim allowedDigest tbl leafScope)
+    (hHold : TreeLeafConclusionsHold hΩ allowedDigest leafScope) :
+    AggregateSpec.AggrTreeBuildCtx sem batchClaim allowedDigest tbl leafScope where
+  dec := ctxNL.dec
+  com := ctxNL.com
+  stmts := ctxNL.stmts
+  props :=
+    { residualMonoid_eq := ctxNL.residualMonoid_eq
+      ixvmLeaf_sound := fun hScope hChild =>
+        let ⟨_, hDig, hConc⟩ := hHold hScope hChild
+        ctxNL.leafConclusion_to_ixvmLeafFact hHold hScope hChild hDig hConc
+      eqCheck_to_evalValid := ctxNL.eqCheck_to_evalValid hHold
+      rangeLeaf_residual := ctxNL.rangeLeaf_residual hHold
+      rangeRoot_batch := ctxNL.rangeRoot_batch hHold
+      bindingClass_sound := ctxNL.bindingClass_sound hHold
+      dynLink_bridge_isSome := ctxNL.dynLink_bridge_isSome
+      dynLink_vkDigest := ctxNL.dynLink_vkDigest
+      dynLink_valid := ctxNL.dynLink_valid hHold
+      linkedRecords_sound := ctxNL.linkedRecords_sound hHold }
+
+/-- **Root- & Leaf-Linked `PinnedAcceptedAggrTree` Extraction (`extractPinnedAggrTree_of_not_fullFails`):**
+discharges `TreeLeafConclusionsHold` from `¬ CompiledIxVMVSetFullConsumerFails` +
+`PcdAggrTreeLeavesInPcd`, builds the leaf-scoped `AggrTreeBuildCtx`, and extracts the concrete
+`PinnedAcceptedAggrTree` at `ctxNL.dec.stmtOfDigest outDig` via
+`AggregateSpec.verifyAggregateRoot_to_acceptedAggrTree_on`! -/
+theorem extractPinnedAggrTree_of_not_fullFails
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    {allowedDig outDig : StarkWire.Digest32Words} {tbl : List ByteArray}
+    {tW : AggregatePure.AggrTreeWitness}
+    (hNotFails : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l)
+    (ctxNL : PcdAggrNonLeafCtx hΩ sem batchClaim allowedDig tbl (AggregateSpec.TreeUsesChild tW))
+    (hok : AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1)
+    (hcov : AggregateSpec.AggrTreeCovered tbl tW)
+    (hadm : AggregateSpec.AllTreeChildrenPinnedAdmissible tW)
+    (hLeaves : PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW) :
+    Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim (ctxNL.dec.stmtOfDigest outDig)) := by
+  have hHold : TreeLeafConclusionsHold hΩ allowedDig (AggregateSpec.TreeUsesChild tW) :=
+    treeLeafConclusionsHold_of_not_fullFails hΩ hNotFails hLeaves
+  exact (AggregateSpec.verifyAggregateRoot_to_acceptedAggrTree_on hok (ctxNL.toBuildCtx hHold)
+    hcov hadm (fun _ h => h)).2.1
+
+/-- **Root- & Leaf-Linked `CompiledLeaf` + `PartitionOrderedCoherent` Sharded Failure Disjunct
+(`PcdCompiledLeafShardedCoherentRootFails`):**
+eliminates the unlinked universal `t : PinnedAcceptedAggrTree` quantifier across all four
+`compiled_ixvm_driver_aggr_compiledLeaf_sharded_*` theorems by binding `tW` directly to `n₀.2.1`
+(`PcdRootAggrClaims`) and to the adversary's depth-`≤ d` kind-0 leaves (`PcdAggrTreeLeavesInPcd`). -/
+def PcdCompiledLeafShardedCoherentRootFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (cfg : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig)
     (view : IxVM.Refinement.View) (hashedBlobs refs : List ByteArray)
     (b₀ : _root_.Address) (entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
@@ -3149,6 +3613,216 @@ def PcdCompiledLeafShardedTopoFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   let batchClaim := pcdShardedBatchClaim.{u} Dep (fun _ _ => False) (fun _ _ => False)
     (fun _ _ => False) view hashedBlobs refs b₀
     (Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds entries)
+  ∃ (assumed : Bool) (S : _root_.Address → Prop)
+    (mode : _root_.Aggr.ValidatorMode _root_.Address)
+    (allowedDig outDig : StarkWire.Digest32Words)
+    (tbl : List ByteArray) (tW : AggregatePure.AggrTreeWitness)
+    (ctxNL : PcdAggrNonLeafCtx hΩ sem batchClaim allowedDig tbl (AggregateSpec.TreeUsesChild tW)),
+    mode.isBindingDischarged = true ∧
+    PcdTreeClosedPartition kA kV idxV ch n₀ d l b₀ assumed view entries ∧
+    (∀ x, S x ↔ x ∈ Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds entries) ∧
+    (∀ (tblBytes : ByteArray) (rtB : WRoleTable),
+      _root_.Address.blake3Pure tblBytes = b₀ →
+      IxCCAiur.IxVM.IxonWire.parseWRoleTableExact (IxCCAiur.IxVM.Wire.byteListOfByteArray tblBytes) = some rtB →
+      IxCCAiur.IxVM.IxonWire.checkWRoleTable rtB = true →
+      IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true →
+      ∃ tRole, IxCCAiur.IxVM.PartitionGlue.RoleTableRefinesSpec tblBytes rtB tRole) ∧
+    (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
+        (p : IxCCAiur.IxVM.VerifyParams) (seeds : List DigestWords),
+      e ∈ entries →
+      Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds →
+      IxCCAiur.IxVM.PartitionGlue.shardSeedsOf p e.claim = some seeds →
+      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ seeds) ∧
+    (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
+        (p : IxCCAiur.IxVM.VerifyParams) (s : _root_.Address)
+        (raw : IxCCAiur.IxVM.Wire.ByteList) (c : Ixon.Constant)
+        (ms : Array Ixon.MutConst),
+      e ∈ entries → ParamsByteListOk p →
+      (let dS := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure e.claimBytes)
+       IxCCAiur.IxVM.verify p dS.w0 dS.w1 dS.w2 dS.w3 dS.w4 dS.w5 dS.w6 dS.w7 = 1) →
+      p.index.readConst (IxCCAiur.IxVM.WireLift.digestWordsOfAddress s) = some raw →
+      Ixon.deConstantExact (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) = .ok c →
+      c.info = .muts ms →
+      ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
+      ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j) ∧
+    (∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
+        (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b₀ shards →
+      IxCCAiur.IxVM.PartitionGlue.PartitionOrderedCoherent Ix.Kernel.VSet.{u} pB b₀ shards) ∧
+    PcdRootAggrClaims n₀ allowedDig outDig ∧
+    AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1 ∧
+    AggregateSpec.AggrTreeCovered tbl tW ∧
+    AggregateSpec.AllTreeChildrenPinnedAdmissible tW ∧
+    PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW ∧
+    ctxNL.dec.stmtOfDigest outDig =
+      .checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False) ∧
+    ¬ ((∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
+       (∀ x y, S x → sem.Dep x y → S y) ∧
+       _root_.Aggr.AggrDerivation19 sem batchClaim
+         (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
+       _root_.Aggr.AggrNodeHolds sem
+         (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
+       (∃ t : AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
+         (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)),
+         t.dynamicLinkDischarges = 0) ∧
+       (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
+           (entryBlobs : List (List ByteArray)),
+         (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b₀)) ∧
+         PcdLeafRunOk hΩ b₀ (_root_.Address.blake3Pure bindingBytes) bindBlobs ∧
+         List.Forall₂ (fun e blobs => PcdLeafRunOk hΩ b₀ e.claimDigest blobs) entries entryBlobs ∧
+         (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision view (bindBlobs ++ entryBlobs.flatten)
+             (bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries) ∨
+           ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
+             tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
+             _root_.Address.blake3Pure tblBytes = b₀ ∧
+             Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
+             tRole.check = .ok () ∧
+             IxVM.Consistency.AllBound tRole ∧
+             (∀ s, S s → Ix.Cert.Aggr.CompiledLeaf.SeedStoredAt tRole
+               (bindBlobs ++ entryBlobs.flatten) env s) ∧
+             Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} env) ∧
+             @Ix.Kernel.Consistent .anon env)))
+
+/-- Deterministic soundness for `PcdCompiledLeafShardedCoherentRootFails`: extracts the concrete
+`PinnedAcceptedAggrTree` from the adversary's root `n₀` and leaves, then discharges the full
+`CompiledLeaf` + `PartitionGlue` kernel model conclusion. -/
+theorem not_pcdCompiledLeafShardedCoherentRootFails_of_not_fullFails
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {cfg : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig}
+    {view : IxVM.Refinement.View} {hashedBlobs refs : List ByteArray}
+    {b₀ : _root_.Address} {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
+    {Dep : _root_.Address → _root_.Address → Prop}
+    {kA kV : Key} {idxV : ℕ}
+    {ch : Log ByteAns → ByteNode → List ByteNode} {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hNotFails : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l) :
+    ¬ PcdCompiledLeafShardedCoherentRootFails hΩ cfg view hashedBlobs refs b₀ entries Dep
+        kA kV idxV ch n₀ d l := by
+  rintro ⟨assumed, S, mode, allowedDig, outDig, tbl, tW, ctxNL, hDis, hPart, hS,
+    hRoleSpecBind, hSeedsAlign, hCidx, hCoh, _, hok, hcov, hadm, hLeaves, hStmt, hNotMod⟩
+  obtain ⟨t⟩ := hStmt ▸ extractPinnedAggrTree_of_not_fullFails hΩ hNotFails ctxNL hok hcov hadm hLeaves
+  obtain ⟨_, _, _, _, _, hBindDe, _⟩ := hPart.binding_exists
+  have hbSize := claimDe_binding_b_size hBindDe
+  have hCohCompiled := pcdCompiledPartitionCoherence hΩ hbSize (assumed := assumed)
+    hRoleSpecBind hSeedsAlign hCidx hCoh
+  obtain ⟨hChk, hDep, hDeriv, hHolds, hZero, hMod⟩ :=
+    pcd_pinnedAcceptedAggrTree_compiledLeaf_sharded_model hΩ hDis hNotFails hPart hCohCompiled hS t
+  exact hNotMod ⟨hChk, hDep, hDeriv, hHolds, ⟨t, hZero⟩, hMod⟩
+
+end RootLeafLinkedAggrExtraction
+
+section TopoOrderedDeterministic
+
+/-- **Root- & Leaf-Linked `CompiledLeaf` + `TopoShardOrdered` Sharded Failure Disjunct
+(`PcdCompiledLeafShardedTopoRootFails`):**
+replaces the unlinked universal `t : PinnedAcceptedAggrTree` quantifier in
+`PcdCompiledLeafShardedTopoFails` with concrete root (`PcdRootAggrClaims n₀`) and leaf
+(`PcdAggrTreeLeavesInPcd`) linkage extracting `t` from the adversary's verified PCD tree. -/
+def PcdCompiledLeafShardedTopoRootFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (cfg : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig)
+    (view : IxVM.Refinement.View) (hashedBlobs refs : List ByteArray)
+    (b₀ : _root_.Address) (entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
+    (Dep : _root_.Address → _root_.Address → Prop)
+    (kA kV : Key) (idxV : ℕ)
+    (ch : Log ByteAns → ByteNode → List ByteNode)
+    (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
+  letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  let sem := pcdCompiledLeafShardedAggrSemantics.{u} cfg view hashedBlobs refs b₀
+    (Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds entries) Dep
+  let batchClaim := pcdShardedBatchClaim.{u} Dep (fun _ _ => False) (fun _ _ => False)
+    (fun _ _ => False) view hashedBlobs refs b₀
+    (Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds entries)
+  ∃ (assumed : Bool) (S : _root_.Address → Prop)
+    (mode : _root_.Aggr.ValidatorMode _root_.Address)
+    (allowedDig outDig : StarkWire.Digest32Words)
+    (tbl : List ByteArray) (tW : AggregatePure.AggrTreeWitness)
+    (ctxNL : PcdAggrNonLeafCtx hΩ sem batchClaim allowedDig tbl (AggregateSpec.TreeUsesChild tW)),
+    mode.isBindingDischarged = true ∧
+    PcdTreeClosedPartition kA kV idxV ch n₀ d l b₀ assumed view entries ∧
+    (∀ x, S x ↔ x ∈ Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds entries) ∧
+    (∀ (tblBytes : ByteArray) (rtB : WRoleTable),
+      _root_.Address.blake3Pure tblBytes = b₀ →
+      IxCCAiur.IxVM.IxonWire.parseWRoleTableExact (IxCCAiur.IxVM.Wire.byteListOfByteArray tblBytes) = some rtB →
+      IxCCAiur.IxVM.IxonWire.checkWRoleTable rtB = true →
+      IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true →
+      ∃ tRole, IxCCAiur.IxVM.PartitionGlue.RoleTableRefinesSpec tblBytes rtB tRole) ∧
+    (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
+        (p : IxCCAiur.IxVM.VerifyParams) (seeds : List DigestWords),
+      e ∈ entries →
+      Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds →
+      IxCCAiur.IxVM.PartitionGlue.shardSeedsOf p e.claim = some seeds →
+      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ seeds) ∧
+    (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
+        (p : IxCCAiur.IxVM.VerifyParams) (s : _root_.Address)
+        (raw : IxCCAiur.IxVM.Wire.ByteList) (c : Ixon.Constant)
+        (ms : Array Ixon.MutConst),
+      e ∈ entries → ParamsByteListOk p →
+      (let dS := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure e.claimBytes)
+       IxCCAiur.IxVM.verify p dS.w0 dS.w1 dS.w2 dS.w3 dS.w4 dS.w5 dS.w6 dS.w7 = 1) →
+      p.index.readConst (IxCCAiur.IxVM.WireLift.digestWordsOfAddress s) = some raw →
+      Ixon.deConstantExact (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) = .ok c →
+      c.info = .muts ms →
+      ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
+      ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j) ∧
+    (∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
+        (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b₀ shards →
+      IxCC.AiurBackend.Sq8PartitionCoherence.TopoShardOrdered Ix.Kernel.VSet.{u} pB b₀ shards) ∧
+    PcdRootAggrClaims n₀ allowedDig outDig ∧
+    AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1 ∧
+    AggregateSpec.AggrTreeCovered tbl tW ∧
+    AggregateSpec.AllTreeChildrenPinnedAdmissible tW ∧
+    PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW ∧
+    ctxNL.dec.stmtOfDigest outDig =
+      .checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False) ∧
+    ¬ ((∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
+       (∀ x y, S x → sem.Dep x y → S y) ∧
+       _root_.Aggr.AggrDerivation19 sem batchClaim
+         (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
+       _root_.Aggr.AggrNodeHolds sem
+         (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
+       (∃ t : AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
+         (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)),
+         t.dynamicLinkDischarges = 0) ∧
+       (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
+           (entryBlobs : List (List ByteArray)),
+         (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b₀)) ∧
+         PcdLeafRunOk hΩ b₀ (_root_.Address.blake3Pure bindingBytes) bindBlobs ∧
+         List.Forall₂ (fun e blobs => PcdLeafRunOk hΩ b₀ e.claimDigest blobs) entries entryBlobs ∧
+         (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision view (bindBlobs ++ entryBlobs.flatten)
+             (bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries) ∨
+           ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
+             tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
+             _root_.Address.blake3Pure tblBytes = b₀ ∧
+             Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
+             tRole.check = .ok () ∧
+             IxVM.Consistency.AllBound tRole ∧
+             (∀ s, S s → Ix.Cert.Aggr.CompiledLeaf.SeedStoredAt tRole
+               (bindBlobs ++ entryBlobs.flatten) env s) ∧
+             Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} env) ∧
+             @Ix.Kernel.Consistent .anon env)))
+
+/-- **Combined `hCoh`-free `VSet.{u}` + `TopoShardOrdered` Sharded Gluing + Root- and Leaf-Linked
+`CompiledLeaf` Depth-`d` Failure Event (`PcdCompiledLeafShardedTopoFails`):**
+captures all three simultaneous guarantees on an accepted depth-`d` PCD tree:
+1. Full single-leaf and two-run `VSet.{u}` consistency + 3-way run-hashed `no-False`
+   (`CompiledIxVMVSetFullConsumerFails`),
+2. Direct `PartitionGlue.gluePartition_actually_hashed_byte_tied` gluing under structural
+   `Sq8PartitionCoherence.TopoShardOrdered` (`ShardedPartitionGluedOutcome`), AND
+3. Root- and leaf-linked concrete `CompiledLeaf` sharded `PinnedAcceptedAggrTree` kernel model
+   (`PcdCompiledLeafShardedTopoRootFails`, tying `tW` directly to `n₀.2.1` and depth-`≤ d` leaves). -/
+def PcdCompiledLeafShardedTopoFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (cfg : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig)
+    (view : IxVM.Refinement.View) (hashedBlobs refs : List ByteArray)
+    (b₀ : _root_.Address) (entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
+    (Dep : _root_.Address → _root_.Address → Prop)
+    (kA kV : Key) (idxV : ℕ)
+    (ch : Log ByteAns → ByteNode → List ByteNode)
+    (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
+  letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l ∨
   (∃ (bindRef : ByteArray) (b : _root_.Address)
       (shardSpecs : List (ByteArray × Ix.Claim)),
@@ -3159,67 +3833,8 @@ def PcdCompiledLeafShardedTopoFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
         IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
         IxCC.AiurBackend.Sq8PartitionCoherence.TopoShardOrdered Ix.Kernel.VSet.{u} pBind b shards) ∧
       ¬ ShardedPartitionGluedOutcome.{u} hΩ bindRef b shardSpecs) ∨
-  (∃ (assumed : Bool) (S : _root_.Address → Prop)
-      (mode : _root_.Aggr.ValidatorMode _root_.Address),
-      mode.isBindingDischarged = true ∧
-      PcdTreeClosedPartition kA kV idxV ch n₀ d l b₀ assumed view entries ∧
-      (∀ x, S x ↔ x ∈ Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds entries) ∧
-      (∀ (tblBytes : ByteArray) (rtB : WRoleTable),
-        _root_.Address.blake3Pure tblBytes = b₀ →
-        IxCCAiur.IxVM.IxonWire.parseWRoleTableExact (IxCCAiur.IxVM.Wire.byteListOfByteArray tblBytes) = some rtB →
-        IxCCAiur.IxVM.IxonWire.checkWRoleTable rtB = true →
-        IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true →
-        ∃ tRole, IxCCAiur.IxVM.PartitionGlue.RoleTableRefinesSpec tblBytes rtB tRole) ∧
-      (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
-          (p : IxCCAiur.IxVM.VerifyParams) (seeds : List DigestWords),
-        e ∈ entries →
-        Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds →
-        IxCCAiur.IxVM.PartitionGlue.shardSeedsOf p e.claim = some seeds →
-        ∀ s ∈ e.seeds, s.hash.size = 32 ∧ IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ seeds) ∧
-      (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
-          (p : IxCCAiur.IxVM.VerifyParams) (s : _root_.Address)
-          (raw : IxCCAiur.IxVM.Wire.ByteList) (c : Ixon.Constant)
-          (ms : Array Ixon.MutConst),
-        e ∈ entries → ParamsByteListOk p →
-        (let dS := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure e.claimBytes)
-         IxCCAiur.IxVM.verify p dS.w0 dS.w1 dS.w2 dS.w3 dS.w4 dS.w5 dS.w6 dS.w7 = 1) →
-        p.index.readConst (IxCCAiur.IxVM.WireLift.digestWordsOfAddress s) = some raw →
-        Ixon.deConstantExact (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) = .ok c →
-        c.info = .muts ms →
-        ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
-        ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j) ∧
-      (∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
-          (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
-        shards.map (fun s => (s.claimBytes, s.claim)) =
-          entries.map (fun e => (e.claimBytes, e.claim)) →
-        IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b₀ shards →
-        IxCC.AiurBackend.Sq8PartitionCoherence.TopoShardOrdered Ix.Kernel.VSet.{u} pB b₀ shards) ∧
-      ∃ (t : AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
-          (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))),
-        ¬ ((∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
-           (∀ x y, S x → sem.Dep x y → S y) ∧
-           _root_.Aggr.AggrDerivation19 sem batchClaim
-             (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
-           _root_.Aggr.AggrNodeHolds sem
-             (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
-           t.dynamicLinkDischarges = 0 ∧
-           (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
-               (entryBlobs : List (List ByteArray)),
-             (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b₀)) ∧
-             PcdLeafRunOk hΩ b₀ (_root_.Address.blake3Pure bindingBytes) bindBlobs ∧
-             List.Forall₂ (fun e blobs => PcdLeafRunOk hΩ b₀ e.claimDigest blobs) entries entryBlobs ∧
-             (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision view (bindBlobs ++ entryBlobs.flatten)
-                 (bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries) ∨
-               ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
-                 tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
-                 _root_.Address.blake3Pure tblBytes = b₀ ∧
-                 Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
-                 tRole.check = .ok () ∧
-                 IxVM.Consistency.AllBound tRole ∧
-                 (∀ s, S s → Ix.Cert.Aggr.CompiledLeaf.SeedStoredAt tRole
-                   (bindBlobs ++ entryBlobs.flatten) env s) ∧
-                 Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} env) ∧
-                 @Ix.Kernel.Consistent .anon env))))
+  PcdCompiledLeafShardedTopoRootFails hΩ cfg view hashedBlobs refs b₀ entries Dep
+    kA kV idxV ch n₀ d l
 
 /-- Deterministic tree soundness: if every node at depth `≤ d` is valid and every valid kind-0 node
 satisfies `CompiledIxVMLeafValidFullVSet`, then `CompiledIxVMVSetFullConsumerFails` is false. -/
@@ -3247,20 +3862,25 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   {kA kV : Key} {idxV : ℕ}
 
 /-- Deterministic tree soundness: if `¬ CompiledIxVMVSetFullConsumerFails` holds, then the entire
-3-way `PcdCompiledLeafShardedTopoFails` event is ruled out. -/
+3-way root- and leaf-linked `PcdCompiledLeafShardedTopoFails` event is ruled out. -/
 theorem not_pcdCompiledLeafShardedTopoFails_of_not_fullFails
     {ch : Log ByteAns → ByteNode → List ByteNode} {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
     (hNotFails : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l) :
     ¬ PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
         kA kV idxV ch n₀ d l := by
   rintro (hFull | ⟨bindRef, b, shardSpecs, hPart, hTopo, hNotGlue⟩ |
-      ⟨assumed, S, mode, hDis, hPart, hS, hRoleSpecBind, hSeedsAlign, hCidx, hTopo, t, hNotMod⟩)
+      ⟨assumed, S, mode, allowedDig, outDig, tbl, tW, ctxNL, hDis, hPart, hS,
+        hRoleSpecBind, hSeedsAlign, hCidx, hTopo, _, hok, hcov, hadm, hLeaves, hStmt, hNotMod⟩)
   · exact hNotFails hFull
   · exact hNotGlue (shardedPartitionGluedOutcome_of_not_fullFails_topoOrdered hΩ hNotFails hPart hTopo)
-  · obtain ⟨_, bindingSpec, _, _, _, hBindDe, _⟩ := hPart.binding_exists
+  · obtain ⟨t⟩ := hStmt ▸ extractPinnedAggrTree_of_not_fullFails hΩ hNotFails ctxNL hok hcov hadm hLeaves
+    obtain ⟨_, _, _, _, _, hBindDe, _⟩ := hPart.binding_exists
     have hbSize := claimDe_binding_b_size hBindDe
-    exact hNotMod (pcd_pinnedAcceptedAggrTree_compiledLeaf_sharded_model_topoOrdered hΩ hbSize hDis
-      hNotFails hPart hRoleSpecBind hSeedsAlign hCidx hTopo hS t)
+    obtain ⟨hChk, hDep, hDeriv, hHolds, hZero, hMod⟩ :=
+      pcd_pinnedAcceptedAggrTree_compiledLeaf_sharded_model_topoOrdered hΩ hbSize hDis
+        hNotFails hPart hRoleSpecBind hSeedsAlign hCidx hTopo hS t
+    exact hNotMod ⟨hChk, hDep, hDeriv, hHolds, ⟨t, hZero⟩, hMod⟩
+
 /-- Deterministic tree soundness for `PcdCompiledLeafShardedTopoFails`: any all-valid depth-`≤ d`
 tree whose valid kind-0 leaves satisfy `CompiledIxVMLeafValidFullVSet` rules out the entire 3-way
 `VSet.{u}` + `TopoShardOrdered` sharded failure event (for both compiled AND handwritten
@@ -3311,7 +3931,7 @@ private theorem pinnedAcceptedAggrTree_catalog_zero_dynamicLinkDischarges_aux
   | rangeLeaf _ _ _ | rangeJoin _ _ _ _ | rangeRoot _ _ _ _ _
   | dischargeBinding _ _ _ _ _ | crossBinding _ _ _ _ _ _ _ _ _ _
   | dynamicLink _ _ _ _ _ _ | dischargeEvalStep _ _ _ _ _ _ _
-  | dischargeEvalAll _ _ _ _ _ _ _ | dischargeEvalLinkedFinal _ _ _ _ _ _ _
+  | dischargeEvalAll _ _ _ _ _ _ _
   | dischargeEvalViaDynamicLink _ _ _ _ _ _ _ _ =>
     intro _ hEq
     cases hEq
@@ -3330,6 +3950,91 @@ theorem pinnedAcceptedAggrTree_catalog_zero_dynamicLinkDischarges
     t.dynamicLinkDischarges = 0 :=
   pinnedAcceptedAggrTree_catalog_zero_dynamicLinkDischarges_aux t members rfl
 
+/-- **Root- & Leaf-Linked Shape-16 `Catalog` (`.ixc`) Failure Disjunct (`PcdCatalogRootFails`):**
+replaces the unlinked universal `t : PinnedAcceptedAggrTree` quantifier in `PcdCatalogVSetFails`
+with concrete root (`PcdRootAggrClaims n₀`) and leaf (`PcdAggrTreeLeavesInPcd`) linkage extracting
+`t` from the adversary's verified PCD tree. -/
+def PcdCatalogRootFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry)
+    (batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop)
+    (ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop)
+    (kA kV : Key) (idxV : ℕ)
+    (ch : Log ByteAns → ByteNode → List ByteNode)
+    (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
+  letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  ∃ (members : (_root_.Address × (_root_.Address → Prop) × (_root_.Address → Prop)) → Prop)
+    (allowedDig outDig : StarkWire.Digest32Words)
+    (tbl : List ByteArray) (tW : AggregatePure.AggrTreeWitness)
+    (ctxNL : PcdAggrNonLeafCtx hΩ sem batchClaim allowedDig tbl (AggregateSpec.TreeUsesChild tW)),
+    PcdRootAggrClaims n₀ allowedDig outDig ∧
+    AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1 ∧
+    AggregateSpec.AggrTreeCovered tbl tW ∧
+    AggregateSpec.AllTreeChildrenPinnedAdmissible tW ∧
+    PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW ∧
+    ctxNL.dec.stmtOfDigest outDig = .catalogStmt members ∧
+    ¬ (_root_.Aggr.AggrDerivation19 sem batchClaim (.catalogStmt members) ∧
+       _root_.Aggr.AggrNodeHolds sem (.catalogStmt members) ∧
+       (∃ t : AggregateSpec.PinnedAcceptedAggrTree sem batchClaim (.catalogStmt members),
+         t.dynamicLinkDischarges = 0) ∧
+       (∀ b S Ax, members (b, S, Ax) → ∀ x, S x → ValidElem b Ax x) ∧
+       (∀ (b : _root_.Address) (S : _root_.Address → Prop)
+          (assumed : Bool) (view : IxVM.Refinement.View)
+          (entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry),
+         members (b, S, fun _ => False) →
+         PcdTreeClosedPartition kA kV idxV ch n₀ d l b assumed view entries →
+         (∀ x, S x ↔ x ∈ Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds entries) →
+         (∀ (tblBytes : ByteArray) (rtB : WRoleTable),
+           _root_.Address.blake3Pure tblBytes = b →
+           IxCCAiur.IxVM.IxonWire.parseWRoleTableExact (IxCCAiur.IxVM.Wire.byteListOfByteArray tblBytes) = some rtB →
+           IxCCAiur.IxVM.IxonWire.checkWRoleTable rtB = true →
+           IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true →
+           ∃ tRole, IxCCAiur.IxVM.PartitionGlue.RoleTableRefinesSpec tblBytes rtB tRole) →
+         (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
+             (p : IxCCAiur.IxVM.VerifyParams) (seeds : List DigestWords),
+           e ∈ entries →
+           Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds →
+           IxCCAiur.IxVM.PartitionGlue.shardSeedsOf p e.claim = some seeds →
+           ∀ s ∈ e.seeds, s.hash.size = 32 ∧ IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ seeds) →
+         (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
+             (p : IxCCAiur.IxVM.VerifyParams) (s : _root_.Address)
+             (raw : IxCCAiur.IxVM.Wire.ByteList) (c : Ixon.Constant)
+             (ms : Array Ixon.MutConst),
+           e ∈ entries → ParamsByteListOk p →
+           (let dS := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure e.claimBytes)
+            IxCCAiur.IxVM.verify p dS.w0 dS.w1 dS.w2 dS.w3 dS.w4 dS.w5 dS.w6 dS.w7 = 1) →
+           p.index.readConst (IxCCAiur.IxVM.WireLift.digestWordsOfAddress s) = some raw →
+           Ixon.deConstantExact (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) = .ok c →
+           c.info = .muts ms →
+           ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
+           ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j) →
+         (∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
+             (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+           shards.map (fun s => (s.claimBytes, s.claim)) =
+             entries.map (fun e => (e.claimBytes, e.claim)) →
+           IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b shards →
+           IxCC.AiurBackend.Sq8PartitionCoherence.TopoShardOrdered Ix.Kernel.VSet.{u} pB b shards) →
+         ∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
+           (entryBlobs : List (List ByteArray)),
+           (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)) ∧
+           PcdLeafRunOk hΩ b (_root_.Address.blake3Pure bindingBytes) bindBlobs ∧
+           List.Forall₂ (fun e blobs => PcdLeafRunOk hΩ b e.claimDigest blobs) entries entryBlobs ∧
+           (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision view (bindBlobs ++ entryBlobs.flatten)
+               (bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries) ∨
+             ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
+               tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
+               _root_.Address.blake3Pure tblBytes = b ∧
+               Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
+               tRole.check = .ok () ∧
+               IxVM.Consistency.AllBound tRole ∧
+               (∀ s, S s → Ix.Cert.Aggr.CompiledLeaf.SeedStoredAt tRole
+                 (bindBlobs ++ entryBlobs.flatten) env s) ∧
+               Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} env) ∧
+               @Ix.Kernel.Consistent .anon env)))
+
 /-- **Combined Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered`
 Depth-`d` Failure Event (`PcdCatalogVSetFails`):**
 captures all three simultaneous guarantees on an accepted depth-`d` compiled-IxVM PCD tree for a
@@ -3339,12 +4044,8 @@ captures all three simultaneous guarantees on an accepted depth-`d` compiled-IxV
 2. Direct `PartitionGlue.gluePartition_actually_hashed_byte_tied` sharded gluing under structural
    `Sq8PartitionCoherence.TopoShardOrdered` (`ShardedPartitionGluedOutcome`) for EVERY member
    binding `b` in the depth-`≤ d` tree, AND
-3. Full Shape-16 `Catalog` soundness (`AggrDerivation19`, `AggrNodeHolds`,
-   `t.dynamicLinkDischarges = 0`, `∀ b S Ax, members (b, S, Ax) → ∀ x, S x → ValidElem b Ax x`
-   under `WellFounded (fun y x => sem.Dep x y)` and `hStep`) TOGETHER WITH per-member unconditional
-   (`Ax = ∅`) `CompiledLeaf` concrete `VSet.{u}` `Model` + `Consistent` + `SeedStoredAt` +
-   `AllBound` (modulo run/view BLAKE3 collision) for EVERY unconditional catalog member `(b, S, ∅)`
-   whose compiled-IxVM leaves form a `PcdTreeClosedPartition` under `TopoShardOrdered`. -/
+3. Root- and leaf-linked Shape-16 `Catalog` soundness (`PcdCatalogRootFails`, extracting `t` from
+   the adversary's verified root `n₀.2.1` and depth-`≤ d` leaves). -/
 def PcdCatalogVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
@@ -3367,65 +4068,7 @@ def PcdCatalogVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
         IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
         IxCC.AiurBackend.Sq8PartitionCoherence.TopoShardOrdered Ix.Kernel.VSet.{u} pBind b shards) ∧
       ¬ ShardedPartitionGluedOutcome.{u} hΩ bindRef b shardSpecs) ∨
-  (∃ (members : (_root_.Address × (_root_.Address → Prop) × (_root_.Address → Prop)) → Prop)
-      (t : AggregateSpec.PinnedAcceptedAggrTree sem batchClaim (.catalogStmt members)),
-      ¬ (_root_.Aggr.AggrDerivation19 sem batchClaim (.catalogStmt members) ∧
-         _root_.Aggr.AggrNodeHolds sem (.catalogStmt members) ∧
-         t.dynamicLinkDischarges = 0 ∧
-         (∀ b S Ax, members (b, S, Ax) → ∀ x, S x → ValidElem b Ax x) ∧
-         (∀ (b : _root_.Address) (S : _root_.Address → Prop)
-            (assumed : Bool) (view : IxVM.Refinement.View)
-            (entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry),
-           members (b, S, fun _ => False) →
-           PcdTreeClosedPartition kA kV idxV ch n₀ d l b assumed view entries →
-           (∀ x, S x ↔ x ∈ Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds entries) →
-           (∀ (tblBytes : ByteArray) (rtB : WRoleTable),
-             _root_.Address.blake3Pure tblBytes = b →
-             IxCCAiur.IxVM.IxonWire.parseWRoleTableExact (IxCCAiur.IxVM.Wire.byteListOfByteArray tblBytes) = some rtB →
-             IxCCAiur.IxVM.IxonWire.checkWRoleTable rtB = true →
-             IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true →
-             ∃ tRole, IxCCAiur.IxVM.PartitionGlue.RoleTableRefinesSpec tblBytes rtB tRole) →
-           (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
-               (p : IxCCAiur.IxVM.VerifyParams) (seeds : List DigestWords),
-             e ∈ entries →
-             Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds →
-             IxCCAiur.IxVM.PartitionGlue.shardSeedsOf p e.claim = some seeds →
-             ∀ s ∈ e.seeds, s.hash.size = 32 ∧ IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ seeds) →
-           (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
-               (p : IxCCAiur.IxVM.VerifyParams) (s : _root_.Address)
-               (raw : IxCCAiur.IxVM.Wire.ByteList) (c : Ixon.Constant)
-               (ms : Array Ixon.MutConst),
-             e ∈ entries → ParamsByteListOk p →
-             (let dS := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure e.claimBytes)
-              IxCCAiur.IxVM.verify p dS.w0 dS.w1 dS.w2 dS.w3 dS.w4 dS.w5 dS.w6 dS.w7 = 1) →
-             p.index.readConst (IxCCAiur.IxVM.WireLift.digestWordsOfAddress s) = some raw →
-             Ixon.deConstantExact (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) = .ok c →
-             c.info = .muts ms →
-             ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
-             ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j) →
-           (∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
-               (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
-             shards.map (fun s => (s.claimBytes, s.claim)) =
-               entries.map (fun e => (e.claimBytes, e.claim)) →
-             IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b shards →
-             IxCC.AiurBackend.Sq8PartitionCoherence.TopoShardOrdered Ix.Kernel.VSet.{u} pB b shards) →
-           ∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
-             (entryBlobs : List (List ByteArray)),
-             (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)) ∧
-             PcdLeafRunOk hΩ b (_root_.Address.blake3Pure bindingBytes) bindBlobs ∧
-             List.Forall₂ (fun e blobs => PcdLeafRunOk hΩ b e.claimDigest blobs) entries entryBlobs ∧
-             (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision view (bindBlobs ++ entryBlobs.flatten)
-                 (bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries) ∨
-               ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
-                 tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
-                 _root_.Address.blake3Pure tblBytes = b ∧
-                 Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
-                 tRole.check = .ok () ∧
-                 IxVM.Consistency.AllBound tRole ∧
-                 (∀ s, S s → Ix.Cert.Aggr.CompiledLeaf.SeedStoredAt tRole
-                   (bindBlobs ++ entryBlobs.flatten) env s) ∧
-                 Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} env) ∧
-                 @Ix.Kernel.Consistent .anon env))))
+  PcdCatalogRootFails hΩ sem batchClaim ValidElem kA kV idxV ch n₀ d l
 
 section NotCatalogFails
 variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -3443,21 +4086,24 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
 include hWf hStep
 
 /-- Deterministic tree soundness: if `¬ CompiledIxVMVSetFullConsumerFails` holds, then the entire
-3-way `PcdCatalogVSetFails` event is ruled out under `WellFounded (fun y x => sem.Dep x y)` and
-`hStep`. -/
+3-way root- and leaf-linked `PcdCatalogVSetFails` event is ruled out under
+`WellFounded (fun y x => sem.Dep x y)` and `hStep`. -/
 theorem not_pcdCatalogVSetFails_of_not_fullFails
     {ch : Log ByteAns → ByteNode → List ByteNode} {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
     (hNotFails : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l) :
     ¬ PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch n₀ d l := by
-  rintro (hFull | ⟨bindRef, b, shardSpecs, hPart, hTopo, hNotGlue⟩ | ⟨members, t, hNotCat⟩)
+  rintro (hFull | ⟨bindRef, b, shardSpecs, hPart, hTopo, hNotGlue⟩ |
+      ⟨members, allowedDig, outDig, tbl, tW, ctxNL, _, hok, hcov, hadm, hLeaves, hStmt, hNotCat⟩)
   · exact hNotFails hFull
   · exact hNotGlue (shardedPartitionGluedOutcome_of_not_fullFails_topoOrdered hΩ hNotFails hPart hTopo)
-  · refine hNotCat ⟨t.toDerivation19, _root_.Aggr.aggrDerivation19_invariant t.toDerivation19,
-      pinnedAcceptedAggrTree_catalog_zero_dynamicLinkDischarges t,
+  · obtain ⟨t⟩ := hStmt ▸ extractPinnedAggrTree_of_not_fullFails hΩ hNotFails ctxNL hok hcov hadm hLeaves
+    refine hNotCat ⟨t.toDerivation19, _root_.Aggr.aggrDerivation19_invariant t.toDerivation19,
+      ⟨t, pinnedAcceptedAggrTree_catalog_zero_dynamicLinkDischarges t⟩,
       _root_.Aggr.aggrDerivation19_catalog_sound hWf hStep t.toDerivation19, ?_⟩
     intro b S assumed view entries _ hPart hS hRoleSpecBind hSeedsAlign hCidx hTopo
     exact pcdTreeClosedPartition_compiledLeaf_model_topoOrdered hΩ hNotFails hPart hS
       hRoleSpecBind hSeedsAlign hCidx hTopo
+
 /-- Deterministic tree soundness for `PcdCatalogVSetFails`: any all-valid depth-`≤ d` PCD tree
 whose valid kind-0 leaves satisfy `CompiledIxVMLeafValidFullVSet` rules out the entire 3-way
 multi-member Shape-16 `Catalog` + `VSet.{u}` + `TopoShardOrdered` failure event (for compiled,
@@ -3475,18 +4121,60 @@ end CatalogDeterministic
 
 section DynamicLinkAndLinkedCheckEnvDeterministic
 
+/-- **Root- & Leaf-Linked Bridged Shape-17 `DynamicLink` Failure Disjunct (`PcdDynamicLinkRootFails`):**
+eliminates the disconnected `∨ False` disjunct in `PcdDynamicLinkVSetFails` by binding the
+adversary's verified aggregation tree `tW` directly to `n₀.2.1` (`PcdRootAggrClaims`) and to
+depth-`≤ d` kind-0 compiled-IxVM leaves (`PcdAggrTreeLeavesInPcd`), requiring at least one
+kind-0 bridge/leaf child (`∃ w ap dig, TreeUsesChild tW w ∧ ChildDigestAccepted 0 ap allowedDig w dig`,
+matching `fibDlcBridgedStmt`) so that `¬ CompiledIxVMVSetFullConsumerFails` is genuinely exercised
+when extracting `t : PinnedAcceptedAggrTree`. -/
+def PcdDynamicLinkRootFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (accepts : Ix.DynamicLink.TraceRelation)
+    (sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry)
+    (batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop)
+    (kA kV : Key) (idxV : ℕ)
+    (ch : Log ByteAns → ByteNode → List ByteNode)
+    (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
+  ∃ (s : Ix.DynamicLink.DynamicLinkStatement)
+    (allowedDig outDig : StarkWire.Digest32Words)
+    (tbl : List ByteArray) (tW : AggregatePure.AggrTreeWitness)
+    (ctxNL : PcdAggrNonLeafCtx hΩ sem batchClaim allowedDig tbl (AggregateSpec.TreeUsesChild tW)),
+    PcdRootAggrClaims n₀ allowedDig outDig ∧
+    AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1 ∧
+    AggregateSpec.AggrTreeCovered tbl tW ∧
+    AggregateSpec.AllTreeChildrenPinnedAdmissible tW ∧
+    PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW ∧
+    (∃ (w : AggregatePure.ChildProofWitness) (ap : AggregatePure.AllowedParams)
+       (dig : StarkWire.Digest32Words),
+       AggregateSpec.TreeUsesChild tW w ∧
+       AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig) ∧
+    ctxNL.dec.stmtOfDigest outDig = .dynamicLinkStmt s ∧
+    ¬ (Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim (.dynamicLinkStmt s)) ∧
+       _root_.Aggr.AggrDerivation19 sem batchClaim (.dynamicLinkStmt s) ∧
+       _root_.Aggr.AggrNodeHolds sem (.dynamicLinkStmt s) ∧
+       sem.DynamicLinkValid s ∧
+       (∀ (α β : Type) (encode : α → β → Array UInt64) (R : α → β → Prop) (x : α) (y : β),
+         encode x y = s.expectedMultiStarkClaim →
+         Ix.DynamicLink.EvalSound accepts s.circuit.vkDigest s.circuit.entryIdx encode R →
+         R x y) ∧
+       (∀ (α : Type) (encode : α → Array UInt64) (P : α → Prop) (x : α),
+         encode x = s.expectedMultiStarkClaim →
+         Ix.DynamicLink.PropSound accepts s.circuit.vkDigest s.circuit.entryIdx encode P →
+         P x))
+
 /-- **Combined Shape-17 `DynamicLink` (`EvalSound → R x y` & `PropSound → P x`) + `VSet.{u}` +
 `TopoShardOrdered` Depth-`d` Failure Event (`PcdDynamicLinkVSetFails`):**
 captures all three simultaneous guarantees on an accepted depth-`d` compiled-IxVM PCD tree rooted
-at a Shape-17 external dynamic-circuit linking claim (`DynamicLinkStatement`):
+at a bridged/leaf-bearing Shape-17 external dynamic-circuit linking claim (`DynamicLinkStatement`):
 1. Full single-leaf and two-run `VSet.{u}` consistency + pure 3-way run-hashed `no-False` across
    every compiled-IxVM leaf and leaf-pair at depth `≤ d` (`CompiledIxVMVSetFullConsumerFails`),
 2. Direct `PartitionGlue.gluePartition_actually_hashed_byte_tied` sharded gluing under structural
    `Sq8PartitionCoherence.TopoShardOrdered` (`ShardedPartitionGluedOutcome`), AND
-3. Full Shape-17 `DynamicLink` soundness (`AggrDerivation19`, `AggrNodeHolds`,
-   `sem.DynamicLinkValid s`, Tier-1 evaluation reification `EvalSound → R x y`, AND Tier-1
-   predicate reification `PropSound → P x`) for EVERY `PinnedAcceptedAggrTree` rooted at
-   `.dynamicLinkStmt s`. -/
+3. Root- and leaf-linked Shape-17 `DynamicLink` soundness (`PcdDynamicLinkRootFails`, ZERO `∨ False`). -/
 def PcdDynamicLinkVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (accepts : Ix.DynamicLink.TraceRelation)
     (sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
@@ -3509,19 +4197,7 @@ def PcdDynamicLinkVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
         IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
         IxCC.AiurBackend.Sq8PartitionCoherence.TopoShardOrdered Ix.Kernel.VSet.{u} pBind b shards) ∧
       ¬ ShardedPartitionGluedOutcome.{u} hΩ bindRef b shardSpecs) ∨
-  (∃ (s : Ix.DynamicLink.DynamicLinkStatement),
-      Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim (.dynamicLinkStmt s)) ∧
-      ¬ (_root_.Aggr.AggrDerivation19 sem batchClaim (.dynamicLinkStmt s) ∧
-         _root_.Aggr.AggrNodeHolds sem (.dynamicLinkStmt s) ∧
-         sem.DynamicLinkValid s ∧
-         (∀ (α β : Type) (encode : α → β → Array UInt64) (R : α → β → Prop) (x : α) (y : β),
-           encode x y = s.expectedMultiStarkClaim →
-           Ix.DynamicLink.EvalSound accepts s.circuit.vkDigest s.circuit.entryIdx encode R →
-           R x y) ∧
-         (∀ (α : Type) (encode : α → Array UInt64) (P : α → Prop) (x : α),
-           encode x = s.expectedMultiStarkClaim →
-           Ix.DynamicLink.PropSound accepts s.circuit.vkDigest s.circuit.entryIdx encode P →
-           P x)))
+  PcdDynamicLinkRootFails hΩ accepts sem batchClaim kA kV idxV ch n₀ d l
 
 section NotDynamicLinkFails
 variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -3544,16 +4220,19 @@ theorem not_pcdDynamicLinkVSetFails_of_not_fullFails
     {ch : Log ByteAns → ByteNode → List ByteNode} {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
     (hNotFails : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l) :
     ¬ PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV ch n₀ d l := by
-  rintro (hFull | ⟨bindRef, b, shardSpecs, hPart, hTopo, hNotGlue⟩ | ⟨s, ⟨t⟩, hNotDL⟩)
+  rintro (hFull | ⟨bindRef, b, shardSpecs, hPart, hTopo, hNotGlue⟩ |
+      ⟨s, allowedDig, outDig, tbl, tW, ctxNL, _, hok, hcov, hadm, hLeaves, _, hStmt, hNotDL⟩)
   · exact hNotFails hFull
   · exact hNotGlue (shardedPartitionGluedOutcome_of_not_fullFails_topoOrdered hΩ hNotFails hPart hTopo)
-  · have hValid : sem.DynamicLinkValid s := _root_.Aggr.aggrDerivation19_dynamicLink_sound t.toDerivation19
-    refine hNotDL ⟨t.toDerivation19, _root_.Aggr.aggrDerivation19_invariant t.toDerivation19,
+  · obtain ⟨t⟩ := hStmt ▸ extractPinnedAggrTree_of_not_fullFails hΩ hNotFails ctxNL hok hcov hadm hLeaves
+    have hValid : sem.DynamicLinkValid s := _root_.Aggr.aggrDerivation19_dynamicLink_sound t.toDerivation19
+    refine hNotDL ⟨⟨t⟩, t.toDerivation19, _root_.Aggr.aggrDerivation19_invariant t.toDerivation19,
       hValid,
       fun α β encode R x y hEnc hBridge =>
         Ix.DynamicLink.reify_accepted_eval_trace (hDLTrace s hValid) hEnc hBridge,
       fun α encode P x hEnc hBridge =>
         Ix.DynamicLink.reify_accepted_prop_trace (hDLTrace s hValid) hEnc hBridge⟩
+
 /-- Deterministic tree soundness for `PcdDynamicLinkVSetFails`: any all-valid depth-`≤ d` PCD
 tree whose valid kind-0 leaves satisfy `CompiledIxVMLeafValidFullVSet` rules out the entire 3-way
 Shape-17 `DynamicLink` + `VSet.{u}` + `TopoShardOrdered` failure event. -/
@@ -3567,6 +4246,43 @@ theorem not_pcdDynamicLinkVSetFails_of_valid
     (not_compiledIxVMVSetFullConsumerFails_of_valid hΩ hall hleaf)
 end NotDynamicLinkFails
 
+/-- **Root- & Leaf-Linked Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` Failure Disjunct
+(`PcdLinkedCheckEnvRootFails`):**
+eliminates the disconnected `∨ False` disjunct in `PcdLinkedCheckEnvVSetFails` by binding the
+adversary's verified aggregation tree `tW` directly to `n₀.2.1` (`PcdRootAggrClaims`) and to
+depth-`≤ d` kind-0 compiled-IxVM leaves (`PcdAggrTreeLeavesInPcd`). -/
+def PcdLinkedCheckEnvRootFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry)
+    (batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop)
+    (ValidLinked : _root_.Address → (_root_.Address → Prop) →
+      (Ix.DynamicLink.LinkedCircuitEntry → Prop) → _root_.Address → Prop)
+    (kA kV : Key) (idxV : ℕ)
+    (ch : Log ByteAns → ByteNode → List ByteNode)
+    (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
+  ∃ (b : _root_.Address) (S Ax : _root_.Address → Prop)
+    (Linked : Ix.DynamicLink.LinkedCircuitEntry → Prop)
+    (allowedDig outDig : StarkWire.Digest32Words)
+    (tbl : List ByteArray) (tW : AggregatePure.AggrTreeWitness)
+    (ctxNL : PcdAggrNonLeafCtx hΩ sem batchClaim allowedDig tbl (AggregateSpec.TreeUsesChild tW)),
+    PcdRootAggrClaims n₀ allowedDig outDig ∧
+    AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1 ∧
+    AggregateSpec.AggrTreeCovered tbl tW ∧
+    AggregateSpec.AllTreeChildrenPinnedAdmissible tW ∧
+    PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW ∧
+    ctxNL.dec.stmtOfDigest outDig =
+      .checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked ∧
+    ¬ (Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
+         (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked)) ∧
+       _root_.Aggr.AggrDerivation19 sem batchClaim
+         (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked) ∧
+       _root_.Aggr.AggrNodeHolds sem
+         (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked) ∧
+       (∀ x, S x → ValidLinked b Ax Linked x))
+
 /-- **Combined Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` + `VSet.{u}` + `TopoShardOrdered`
 Depth-`d` Failure Event (`PcdLinkedCheckEnvVSetFails`):**
 captures all three simultaneous guarantees on an accepted depth-`d` compiled-IxVM PCD tree rooted
@@ -3575,10 +4291,8 @@ at a Mode-1 / Mode-3a linked validator (`ValidatorMode.linked b`, validator `12`
    every compiled-IxVM leaf and leaf-pair at depth `≤ d` (`CompiledIxVMVSetFullConsumerFails`),
 2. Direct `PartitionGlue.gluePartition_actually_hashed_byte_tied` sharded gluing under structural
    `Sq8PartitionCoherence.TopoShardOrdered` (`ShardedPartitionGluedOutcome`), AND
-3. Full Shape-18 Linked `CheckEnv` soundness (`AggrDerivation19`, `AggrNodeHolds`, and
-   `∀ x, S x → ValidLinked b Ax Linked x` under `WellFounded (fun y x => sem.Dep x y)` and
-   `hStep`) for EVERY `PinnedAcceptedAggrTree` rooted at
-   `.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked`. -/
+3. Root- and leaf-linked Shape-18 Linked `CheckEnv` soundness (`PcdLinkedCheckEnvRootFails`,
+   ZERO `∨ False`). -/
 def PcdLinkedCheckEnvVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
@@ -3602,15 +4316,7 @@ def PcdLinkedCheckEnvVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
         IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
         IxCC.AiurBackend.Sq8PartitionCoherence.TopoShardOrdered Ix.Kernel.VSet.{u} pBind b shards) ∧
       ¬ ShardedPartitionGluedOutcome.{u} hΩ bindRef b shardSpecs) ∨
-  (∃ (b : _root_.Address) (S Ax : _root_.Address → Prop)
-      (Linked : Ix.DynamicLink.LinkedCircuitEntry → Prop),
-      Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
-        (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked)) ∧
-      ¬ (_root_.Aggr.AggrDerivation19 sem batchClaim
-           (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked) ∧
-         _root_.Aggr.AggrNodeHolds sem
-           (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked) ∧
-         (∀ x, S x → ValidLinked b Ax Linked x)))
+  PcdLinkedCheckEnvRootFails hΩ sem batchClaim ValidLinked kA kV idxV ch n₀ d l
 
 section NotLinkedCheckEnvFails
 variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -3634,11 +4340,14 @@ theorem not_pcdLinkedCheckEnvVSetFails_of_not_fullFails
     {ch : Log ByteAns → ByteNode → List ByteNode} {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
     (hNotFails : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l) :
     ¬ PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV ch n₀ d l := by
-  rintro (hFull | ⟨bindRef, b, shardSpecs, hPart, hTopo, hNotGlue⟩ | ⟨b, S, Ax, Linked, ⟨t⟩, hNotL⟩)
+  rintro (hFull | ⟨bindRef, b, shardSpecs, hPart, hTopo, hNotGlue⟩ |
+      ⟨b, S, Ax, Linked, allowedDig, outDig, tbl, tW, ctxNL, _, hok, hcov, hadm, hLeaves, hStmt, hNotL⟩)
   · exact hNotFails hFull
   · exact hNotGlue (shardedPartitionGluedOutcome_of_not_fullFails_topoOrdered hΩ hNotFails hPart hTopo)
-  · exact hNotL ⟨t.toDerivation19, _root_.Aggr.aggrDerivation19_invariant t.toDerivation19,
+  · obtain ⟨t⟩ := hStmt ▸ extractPinnedAggrTree_of_not_fullFails hΩ hNotFails ctxNL hok hcov hadm hLeaves
+    exact hNotL ⟨⟨t⟩, t.toDerivation19, _root_.Aggr.aggrDerivation19_invariant t.toDerivation19,
       _root_.Aggr.aggrDerivation19_linked_checkEnv_sound hWf hStep t.toDerivation19⟩
+
 /-- Deterministic tree soundness for `PcdLinkedCheckEnvVSetFails`: any all-valid depth-`≤ d` PCD
 tree whose valid kind-0 leaves satisfy `CompiledIxVMLeafValidFullVSet` rules out the entire 3-way
 Shape-18 Linked `CheckEnv` + `VSet.{u}` + `TopoShardOrdered` failure event. -/
@@ -4590,11 +5299,12 @@ variable (V : Type w) [Ix.Kernel.SetTheory V]
   (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
   {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
   {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-  {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+  {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     false false false compression fuelErase fuelEraseMin deadFieldErase
-    false partialEvalTargeted true true = .ok l)
-  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    constFold partialEvalTargeted true true = .ok l)
+  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+    none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
   (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -4605,7 +5315,7 @@ variable (V : Type w) [Ix.Kernel.SetTheory V]
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
-  (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+  (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
   {groupsV : List (String × List String)}
   {idV : String → Except String Nat}
   {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -4638,7 +5348,7 @@ variable
       (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
         (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
         rowCap)
-      0 = true)
+      0 constFold = true)
   (s₀ : Digest)
 include hdecA hchkA hsA
   hFrontDrv hLinkDrv hStrict hBind hRunTrans hBindFids
@@ -5595,67 +6305,8 @@ theorem compiled_ixvm_driver_aggr_compiledLeaf_sharded_VSet_bits_123_strict_with
                       IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
                       IxCCAiur.IxVM.PartitionGlue.PartitionOrderedCoherent Ix.Kernel.VSet.{u} pBind b shards) ∧
                     ¬ ShardedPartitionGluedOutcome.{u} hΩ bindRef b shardSpecs) ∨
-                 (∃ (assumed : Bool) (S : _root_.Address → Prop)
-                    (mode : _root_.Aggr.ValidatorMode _root_.Address),
-                    mode.isBindingDischarged = true ∧
-                    PcdTreeClosedPartition kA kV idxV ch (root r.1) d l b₀ assumed view entries ∧
-                    (∀ x, S x ↔ x ∈ Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds entries) ∧
-                    (∀ (tblBytes : ByteArray) (rtB : WRoleTable),
-                      _root_.Address.blake3Pure tblBytes = b₀ →
-                      IxCCAiur.IxVM.IxonWire.parseWRoleTableExact (IxCCAiur.IxVM.Wire.byteListOfByteArray tblBytes) = some rtB →
-                      IxCCAiur.IxVM.IxonWire.checkWRoleTable rtB = true →
-                      IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true →
-                      ∃ tRole, IxCCAiur.IxVM.PartitionGlue.RoleTableRefinesSpec tblBytes rtB tRole) ∧
-                    (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
-                        (p : IxCCAiur.IxVM.VerifyParams) (seeds : List DigestWords),
-                      e ∈ entries →
-                      Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds →
-                      IxCCAiur.IxVM.PartitionGlue.shardSeedsOf p e.claim = some seeds →
-                      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ seeds) ∧
-                    (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
-                        (p : IxCCAiur.IxVM.VerifyParams) (s : _root_.Address)
-                        (raw : IxCCAiur.IxVM.Wire.ByteList) (c : Ixon.Constant)
-                        (ms : Array Ixon.MutConst),
-                      e ∈ entries → ParamsByteListOk p →
-                      (let dS := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure e.claimBytes)
-                       IxCCAiur.IxVM.verify p dS.w0 dS.w1 dS.w2 dS.w3 dS.w4 dS.w5 dS.w6 dS.w7 = 1) →
-                      p.index.readConst (IxCCAiur.IxVM.WireLift.digestWordsOfAddress s) = some raw →
-                      Ixon.deConstantExact (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) = .ok c →
-                      c.info = .muts ms →
-                      ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
-                      ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j) ∧
-                    (∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
-                        (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
-                      shards.map (fun s => (s.claimBytes, s.claim)) =
-                        entries.map (fun e => (e.claimBytes, e.claim)) →
-                      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b₀ shards →
-                      IxCCAiur.IxVM.PartitionGlue.PartitionOrderedCoherent Ix.Kernel.VSet.{u} pB b₀ shards) ∧
-                    ∃ (t : AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
-                        (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))),
-                      ¬ ((∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
-                         (∀ x y, S x → sem.Dep x y → S y) ∧
-                         _root_.Aggr.AggrDerivation19 sem batchClaim
-                           (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
-                         _root_.Aggr.AggrNodeHolds sem
-                           (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
-                         t.dynamicLinkDischarges = 0 ∧
-                         (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
-                             (entryBlobs : List (List ByteArray)),
-                           (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b₀)) ∧
-                           PcdLeafRunOk hΩ b₀ (_root_.Address.blake3Pure bindingBytes) bindBlobs ∧
-                           List.Forall₂ (fun e blobs => PcdLeafRunOk hΩ b₀ e.claimDigest blobs) entries entryBlobs ∧
-                           (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision view (bindBlobs ++ entryBlobs.flatten)
-                               (bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries) ∨
-                             ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
-                               tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
-                               _root_.Address.blake3Pure tblBytes = b₀ ∧
-                               Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
-                               tRole.check = .ok () ∧
-                               IxVM.Consistency.AllBound tRole ∧
-                               (∀ s, S s → Ix.Cert.Aggr.CompiledLeaf.SeedStoredAt tRole
-                                 (bindBlobs ++ entryBlobs.flatten) env s) ∧
-                               Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} env) ∧
-                               @Ix.Kernel.Consistent .anon env))))))
+                 PcdCompiledLeafShardedCoherentRootFails hΩ cfg view hashedBlobs refs b₀ entries Dep
+                   kA kV idxV ch (root r.1) d l))
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
                 (sysV.withFixedCommit default) TV) adv) root) [] ≤
               work / 2 ^ 123 + ∑ k : Fin d, κ k Q := by
@@ -5672,15 +6323,10 @@ theorem compiled_ixvm_driver_aggr_compiledLeaf_sharded_VSet_bits_123_strict_with
   refine ⟨hMod, hpinF, hclV, hchkV, htree, vA, hvA, vV, hvV,
     compiled_aggr_pcd_map_event hpcd (fun _ _ _ h => h) (fun _ h => h)
       fun _ _ _ _ _ _ ⟨hacc, hBad⟩ => ⟨hacc, Classical.byContradiction fun hNotFails => ?_⟩⟩
-  rcases hBad with hFull | ⟨_, _, _, hPart, hCoh, hNotGlue⟩ |
-      ⟨assumed, _, _, hDis, hPart, hS, hRoleSpecBind, hSeedsAlign, hCidx, hCoh, t, hNotMod⟩
+  rcases hBad with hFull | ⟨_, _, _, hPart, hCoh, hNotGlue⟩ | hRoot
   · exact hNotFails hFull
   · exact hNotGlue (shardedPartitionGluedOutcome_of_not_fullFails hΩ hNotFails hPart hCoh)
-  · obtain ⟨_, _, _, _, _, hBindDe, _⟩ := hPart.binding_exists
-    have hbSize := claimDe_binding_b_size hBindDe
-    have hCohCompiled := pcdCompiledPartitionCoherence hΩ hbSize (assumed := assumed)
-      hRoleSpecBind hSeedsAlign hCidx hCoh
-    exact hNotMod (pcd_pinnedAcceptedAggrTree_compiledLeaf_sharded_model hΩ hDis hNotFails hPart hCohCompiled hS t)
+  · exact not_pcdCompiledLeafShardedCoherentRootFails_of_not_fullFails hΩ hNotFails hRoot
 /-- **Concrete-`κ` + Fixed-Budget (`2^60` / `2^80`) Corollary for Track 6 Part B
 `CompiledLeaf` + `PartitionGlue` Sharded-Tree (`rowCap ≤ 2^39`):** -/
 theorem compiled_ixvm_driver_aggr_compiledLeaf_sharded_concrete_kappa_123_strict_withCap :
@@ -5774,67 +6420,8 @@ theorem compiled_ixvm_driver_aggr_compiledLeaf_sharded_concrete_kappa_123_strict
                       IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
                       IxCCAiur.IxVM.PartitionGlue.PartitionOrderedCoherent Ix.Kernel.VSet.{u} pBind b shards) ∧
                     ¬ ShardedPartitionGluedOutcome.{u} hΩ bindRef b shardSpecs) ∨
-                 (∃ (assumed : Bool) (S : _root_.Address → Prop)
-                    (mode : _root_.Aggr.ValidatorMode _root_.Address),
-                    mode.isBindingDischarged = true ∧
-                    PcdTreeClosedPartition kA kV idxV ch (root r.1) d l b₀ assumed view entries ∧
-                    (∀ x, S x ↔ x ∈ Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds entries) ∧
-                    (∀ (tblBytes : ByteArray) (rtB : WRoleTable),
-                      _root_.Address.blake3Pure tblBytes = b₀ →
-                      IxCCAiur.IxVM.IxonWire.parseWRoleTableExact (IxCCAiur.IxVM.Wire.byteListOfByteArray tblBytes) = some rtB →
-                      IxCCAiur.IxVM.IxonWire.checkWRoleTable rtB = true →
-                      IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true →
-                      ∃ tRole, IxCCAiur.IxVM.PartitionGlue.RoleTableRefinesSpec tblBytes rtB tRole) ∧
-                    (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
-                        (p : IxCCAiur.IxVM.VerifyParams) (seeds : List DigestWords),
-                      e ∈ entries →
-                      Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds →
-                      IxCCAiur.IxVM.PartitionGlue.shardSeedsOf p e.claim = some seeds →
-                      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ seeds) ∧
-                    (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
-                        (p : IxCCAiur.IxVM.VerifyParams) (s : _root_.Address)
-                        (raw : IxCCAiur.IxVM.Wire.ByteList) (c : Ixon.Constant)
-                        (ms : Array Ixon.MutConst),
-                      e ∈ entries → ParamsByteListOk p →
-                      (let dS := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure e.claimBytes)
-                       IxCCAiur.IxVM.verify p dS.w0 dS.w1 dS.w2 dS.w3 dS.w4 dS.w5 dS.w6 dS.w7 = 1) →
-                      p.index.readConst (IxCCAiur.IxVM.WireLift.digestWordsOfAddress s) = some raw →
-                      Ixon.deConstantExact (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) = .ok c →
-                      c.info = .muts ms →
-                      ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
-                      ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j) ∧
-                    (∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
-                        (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
-                      shards.map (fun s => (s.claimBytes, s.claim)) =
-                        entries.map (fun e => (e.claimBytes, e.claim)) →
-                      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b₀ shards →
-                      IxCCAiur.IxVM.PartitionGlue.PartitionOrderedCoherent Ix.Kernel.VSet.{u} pB b₀ shards) ∧
-                    ∃ (t : AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
-                        (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))),
-                      ¬ ((∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
-                         (∀ x y, S x → sem.Dep x y → S y) ∧
-                         _root_.Aggr.AggrDerivation19 sem batchClaim
-                           (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
-                         _root_.Aggr.AggrNodeHolds sem
-                           (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
-                         t.dynamicLinkDischarges = 0 ∧
-                         (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
-                             (entryBlobs : List (List ByteArray)),
-                           (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b₀)) ∧
-                           PcdLeafRunOk hΩ b₀ (_root_.Address.blake3Pure bindingBytes) bindBlobs ∧
-                           List.Forall₂ (fun e blobs => PcdLeafRunOk hΩ b₀ e.claimDigest blobs) entries entryBlobs ∧
-                           (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision view (bindBlobs ++ entryBlobs.flatten)
-                               (bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries) ∨
-                             ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
-                               tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
-                               _root_.Address.blake3Pure tblBytes = b₀ ∧
-                               Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
-                               tRole.check = .ok () ∧
-                               IxVM.Consistency.AllBound tRole ∧
-                               (∀ s, S s → Ix.Cert.Aggr.CompiledLeaf.SeedStoredAt tRole
-                                 (bindBlobs ++ entryBlobs.flatten) env s) ∧
-                               Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} env) ∧
-                               @Ix.Kernel.Consistent .anon env))))))
+                 PcdCompiledLeafShardedCoherentRootFails hΩ cfg view hashedBlobs refs b₀ entries Dep
+                   kA kV idxV ch (root r.1) d l))
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
                 (sysV.withFixedCommit default) TV) adv) root) []
             p ≤ (1 + (d : ℝ)) * (work / 2 ^ 123) ∧
@@ -6686,7 +7273,7 @@ variable
       (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
         (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
         (2 ^ 39))
-      0 = true)
+      0 constFold = true)
   (s₀ : Digest)
 include hdecA hchkA hsA
   hFrontDrv hLinkDrv hStrict hBind hRunTrans hBindFids
@@ -7562,67 +8149,8 @@ theorem compiled_ixvm_driver_aggr_compiledLeaf_sharded_VSet_bits_123_strict :
                       IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
                       IxCCAiur.IxVM.PartitionGlue.PartitionOrderedCoherent Ix.Kernel.VSet.{u} pBind b shards) ∧
                     ¬ ShardedPartitionGluedOutcome.{u} hΩ bindRef b shardSpecs) ∨
-                 (∃ (assumed : Bool) (S : _root_.Address → Prop)
-                    (mode : _root_.Aggr.ValidatorMode _root_.Address),
-                    mode.isBindingDischarged = true ∧
-                    PcdTreeClosedPartition kA kV idxV ch (root r.1) d l b₀ assumed view entries ∧
-                    (∀ x, S x ↔ x ∈ Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds entries) ∧
-                    (∀ (tblBytes : ByteArray) (rtB : WRoleTable),
-                      _root_.Address.blake3Pure tblBytes = b₀ →
-                      IxCCAiur.IxVM.IxonWire.parseWRoleTableExact (IxCCAiur.IxVM.Wire.byteListOfByteArray tblBytes) = some rtB →
-                      IxCCAiur.IxVM.IxonWire.checkWRoleTable rtB = true →
-                      IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true →
-                      ∃ tRole, IxCCAiur.IxVM.PartitionGlue.RoleTableRefinesSpec tblBytes rtB tRole) ∧
-                    (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
-                        (p : IxCCAiur.IxVM.VerifyParams) (seeds : List DigestWords),
-                      e ∈ entries →
-                      Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds →
-                      IxCCAiur.IxVM.PartitionGlue.shardSeedsOf p e.claim = some seeds →
-                      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ seeds) ∧
-                    (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
-                        (p : IxCCAiur.IxVM.VerifyParams) (s : _root_.Address)
-                        (raw : IxCCAiur.IxVM.Wire.ByteList) (c : Ixon.Constant)
-                        (ms : Array Ixon.MutConst),
-                      e ∈ entries → ParamsByteListOk p →
-                      (let dS := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure e.claimBytes)
-                       IxCCAiur.IxVM.verify p dS.w0 dS.w1 dS.w2 dS.w3 dS.w4 dS.w5 dS.w6 dS.w7 = 1) →
-                      p.index.readConst (IxCCAiur.IxVM.WireLift.digestWordsOfAddress s) = some raw →
-                      Ixon.deConstantExact (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) = .ok c →
-                      c.info = .muts ms →
-                      ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
-                      ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j) ∧
-                    (∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
-                        (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
-                      shards.map (fun s => (s.claimBytes, s.claim)) =
-                        entries.map (fun e => (e.claimBytes, e.claim)) →
-                      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b₀ shards →
-                      IxCCAiur.IxVM.PartitionGlue.PartitionOrderedCoherent Ix.Kernel.VSet.{u} pB b₀ shards) ∧
-                    ∃ (t : AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
-                        (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))),
-                      ¬ ((∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
-                         (∀ x y, S x → sem.Dep x y → S y) ∧
-                         _root_.Aggr.AggrDerivation19 sem batchClaim
-                           (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
-                         _root_.Aggr.AggrNodeHolds sem
-                           (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
-                         t.dynamicLinkDischarges = 0 ∧
-                         (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
-                             (entryBlobs : List (List ByteArray)),
-                           (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b₀)) ∧
-                           PcdLeafRunOk hΩ b₀ (_root_.Address.blake3Pure bindingBytes) bindBlobs ∧
-                           List.Forall₂ (fun e blobs => PcdLeafRunOk hΩ b₀ e.claimDigest blobs) entries entryBlobs ∧
-                           (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision view (bindBlobs ++ entryBlobs.flatten)
-                               (bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries) ∨
-                             ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
-                               tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
-                               _root_.Address.blake3Pure tblBytes = b₀ ∧
-                               Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
-                               tRole.check = .ok () ∧
-                               IxVM.Consistency.AllBound tRole ∧
-                               (∀ s, S s → Ix.Cert.Aggr.CompiledLeaf.SeedStoredAt tRole
-                                 (bindBlobs ++ entryBlobs.flatten) env s) ∧
-                               Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} env) ∧
-                               @Ix.Kernel.Consistent .anon env))))))
+                 PcdCompiledLeafShardedCoherentRootFails hΩ cfg view hashedBlobs refs b₀ entries Dep
+                   kA kV idxV ch (root r.1) d l))
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
                 (sysV.withFixedCommit default) TV) adv) root) [] ≤
               work / 2 ^ 123 + ∑ k : Fin d, κ k Q := by
@@ -7724,67 +8252,8 @@ theorem compiled_ixvm_driver_aggr_compiledLeaf_sharded_concrete_kappa_123_strict
                       IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
                       IxCCAiur.IxVM.PartitionGlue.PartitionOrderedCoherent Ix.Kernel.VSet.{u} pBind b shards) ∧
                     ¬ ShardedPartitionGluedOutcome.{u} hΩ bindRef b shardSpecs) ∨
-                 (∃ (assumed : Bool) (S : _root_.Address → Prop)
-                    (mode : _root_.Aggr.ValidatorMode _root_.Address),
-                    mode.isBindingDischarged = true ∧
-                    PcdTreeClosedPartition kA kV idxV ch (root r.1) d l b₀ assumed view entries ∧
-                    (∀ x, S x ↔ x ∈ Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds entries) ∧
-                    (∀ (tblBytes : ByteArray) (rtB : WRoleTable),
-                      _root_.Address.blake3Pure tblBytes = b₀ →
-                      IxCCAiur.IxVM.IxonWire.parseWRoleTableExact (IxCCAiur.IxVM.Wire.byteListOfByteArray tblBytes) = some rtB →
-                      IxCCAiur.IxVM.IxonWire.checkWRoleTable rtB = true →
-                      IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true →
-                      ∃ tRole, IxCCAiur.IxVM.PartitionGlue.RoleTableRefinesSpec tblBytes rtB tRole) ∧
-                    (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
-                        (p : IxCCAiur.IxVM.VerifyParams) (seeds : List DigestWords),
-                      e ∈ entries →
-                      Ix.Cert.Aggr.ShardClaimSeeds e.claim view e.seeds →
-                      IxCCAiur.IxVM.PartitionGlue.shardSeedsOf p e.claim = some seeds →
-                      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ seeds) ∧
-                    (∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
-                        (p : IxCCAiur.IxVM.VerifyParams) (s : _root_.Address)
-                        (raw : IxCCAiur.IxVM.Wire.ByteList) (c : Ixon.Constant)
-                        (ms : Array Ixon.MutConst),
-                      e ∈ entries → ParamsByteListOk p →
-                      (let dS := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure e.claimBytes)
-                       IxCCAiur.IxVM.verify p dS.w0 dS.w1 dS.w2 dS.w3 dS.w4 dS.w5 dS.w6 dS.w7 = 1) →
-                      p.index.readConst (IxCCAiur.IxVM.WireLift.digestWordsOfAddress s) = some raw →
-                      Ixon.deConstantExact (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) = .ok c →
-                      c.info = .muts ms →
-                      ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
-                      ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j) ∧
-                    (∀ (pB : IxCCAiur.IxVM.VerifyParams) (bindingBytes : ByteArray)
-                        (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
-                      shards.map (fun s => (s.claimBytes, s.claim)) =
-                        entries.map (fun e => (e.claimBytes, e.claim)) →
-                      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pB bindingBytes b₀ shards →
-                      IxCCAiur.IxVM.PartitionGlue.PartitionOrderedCoherent Ix.Kernel.VSet.{u} pB b₀ shards) ∧
-                    ∃ (t : AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
-                        (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))),
-                      ¬ ((∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
-                         (∀ x y, S x → sem.Dep x y → S y) ∧
-                         _root_.Aggr.AggrDerivation19 sem batchClaim
-                           (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
-                         _root_.Aggr.AggrNodeHolds sem
-                           (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) ∧
-                         t.dynamicLinkDischarges = 0 ∧
-                         (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
-                             (entryBlobs : List (List ByteArray)),
-                           (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b₀)) ∧
-                           PcdLeafRunOk hΩ b₀ (_root_.Address.blake3Pure bindingBytes) bindBlobs ∧
-                           List.Forall₂ (fun e blobs => PcdLeafRunOk hΩ b₀ e.claimDigest blobs) entries entryBlobs ∧
-                           (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision view (bindBlobs ++ entryBlobs.flatten)
-                               (bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries) ∨
-                             ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
-                               tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
-                               _root_.Address.blake3Pure tblBytes = b₀ ∧
-                               Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
-                               tRole.check = .ok () ∧
-                               IxVM.Consistency.AllBound tRole ∧
-                               (∀ s, S s → Ix.Cert.Aggr.CompiledLeaf.SeedStoredAt tRole
-                                 (bindBlobs ++ entryBlobs.flatten) env s) ∧
-                               Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} env) ∧
-                               @Ix.Kernel.Consistent .anon env))))))
+                 PcdCompiledLeafShardedCoherentRootFails hΩ cfg view hashedBlobs refs b₀ entries Dep
+                   kA kV idxV ch (root r.1) d l))
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
                 (sysV.withFixedCommit default) TV) adv) root) []
             p ≤ (1 + (d : ℝ)) * (work / 2 ^ 123) ∧
@@ -8324,11 +8793,12 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
   {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
   {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-  {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+  {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     false false false compression fuelErase fuelEraseMin deadFieldErase
-    false partialEvalTargeted true true = .ok l)
-  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+    constFold partialEvalTargeted true true = .ok l)
+  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+    none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
   (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -8339,7 +8809,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
-  (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+  (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
   {groupsV : List (String × List String)}
   {idV : String → Except String Nat}
   {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -8369,7 +8839,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
         (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
         rowCap)
-      0 = true)
+      0 constFold = true)
   (s₀ : Digest)
 include hΩ sem batchClaim ValidLinked hWf hStep
   hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBindFids
@@ -8540,7 +9010,7 @@ theorem compiled_ixvm_leaf_sound_driver_strict_withCap_fused
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     (hStubs : (l.loweredPreFuse?.map fun lpRun =>
       IxCC.AiurBackend.CertifiedBindings23.checkCertifiedBindings23EntryStubs
         lpRun.program.functions c23.bindings23) = some true)
@@ -8623,7 +9093,7 @@ theorem compiled_ixvm_driver_aggr_e2e_bits_123_strict_withCap_fused
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     (hStubs : (l.loweredPreFuse?.map fun lpRun =>
       IxCC.AiurBackend.CertifiedBindings23.checkCertifiedBindings23EntryStubs
         lpRun.program.functions c23.bindings23) = some true)
@@ -8793,7 +9263,7 @@ theorem compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict_
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
-    (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+    (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     (hStubs : (l.loweredPreFuse?.map fun lpRun =>
       IxCC.AiurBackend.CertifiedBindings23.checkCertifiedBindings23EntryStubs
         lpRun.program.functions c23.bindings23) = some true)
@@ -9293,5 +9763,405 @@ section AxiomFences
 #print axioms compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict_withCap_fused
 
 end AxiomFences
+
+/-! ## Section 7c: Finding 48 Anti-Vacuity & Forged-Root Refutability Controls + Stage 2 Move 1 Fences -/
+
+section Finding48AntiVacuityControls
+
+/-- **Root-Linkage Control (`not_pcdRootAggrClaims_empty`):**
+a PCD root node with empty claims bytes (`n₀.2.1 = ByteArray.empty`) CANNOT satisfy
+`PcdRootAggrClaims` (unlike unlinked universal `PinnedAcceptedAggrTree` quantifiers). -/
+theorem not_pcdRootAggrClaims_empty {n₀ : ByteNode} {allowedDig outDig : StarkWire.Digest32Words}
+    (hEmpty : n₀.2.1 = ByteArray.empty) :
+    ¬ PcdRootAggrClaims n₀ allowedDig outDig := by
+  rintro ⟨_, _, _, ⟨c, hDec, _⟩, _, _⟩
+  rw [hEmpty] at hDec
+  have hNone : CertiFri.P3.Wire.decodeClaims ByteArray.empty = none := rfl
+  rw [hNone] at hDec
+  cases hDec
+
+/-- Empty root claims unconditionally rule out `PcdCompiledLeafShardedCoherentRootFails`. -/
+theorem not_pcdCompiledLeafShardedCoherentRootFails_empty_claims
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {cfg : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig}
+    {view : IxVM.Refinement.View} {hashedBlobs refs : List ByteArray}
+    {b₀ : _root_.Address} {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
+    {Dep : _root_.Address → _root_.Address → Prop}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hEmpty : n₀.2.1 = ByteArray.empty) :
+    ¬ PcdCompiledLeafShardedCoherentRootFails hΩ cfg view hashedBlobs refs b₀ entries Dep
+        kA kV idxV ch n₀ d l := by
+  rintro ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hRoot, _, _, _, _, _, _⟩
+  exact not_pcdRootAggrClaims_empty hEmpty hRoot
+
+/-- Empty root claims unconditionally rule out `PcdCompiledLeafShardedTopoRootFails`. -/
+theorem not_pcdCompiledLeafShardedTopoRootFails_empty_claims
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {cfg : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig}
+    {view : IxVM.Refinement.View} {hashedBlobs refs : List ByteArray}
+    {b₀ : _root_.Address} {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
+    {Dep : _root_.Address → _root_.Address → Prop}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hEmpty : n₀.2.1 = ByteArray.empty) :
+    ¬ PcdCompiledLeafShardedTopoRootFails hΩ cfg view hashedBlobs refs b₀ entries Dep
+        kA kV idxV ch n₀ d l := by
+  rintro ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hRoot, _, _, _, _, _, _⟩
+  exact not_pcdRootAggrClaims_empty hEmpty hRoot
+
+/-- Empty root claims unconditionally rule out `PcdCatalogRootFails`. -/
+theorem not_pcdCatalogRootFails_empty_claims
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hEmpty : n₀.2.1 = ByteArray.empty) :
+    ¬ PcdCatalogRootFails hΩ sem batchClaim ValidElem kA kV idxV ch n₀ d l := by
+  rintro ⟨_, _, _, _, _, _, hRoot, _, _, _, _, _, _⟩
+  exact not_pcdRootAggrClaims_empty hEmpty hRoot
+
+/-- Empty root claims unconditionally rule out `PcdDynamicLinkRootFails`. -/
+theorem not_pcdDynamicLinkRootFails_empty_claims
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {accepts : Ix.DynamicLink.TraceRelation}
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hEmpty : n₀.2.1 = ByteArray.empty) :
+    ¬ PcdDynamicLinkRootFails hΩ accepts sem batchClaim kA kV idxV ch n₀ d l := by
+  rintro ⟨_, _, _, _, _, _, hRoot, _, _, _, _, _, _, _⟩
+  exact not_pcdRootAggrClaims_empty hEmpty hRoot
+
+/-- Empty root claims unconditionally rule out `PcdLinkedCheckEnvRootFails`. -/
+theorem not_pcdLinkedCheckEnvRootFails_empty_claims
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {ValidLinked : _root_.Address → (_root_.Address → Prop) →
+      (Ix.DynamicLink.LinkedCircuitEntry → Prop) → _root_.Address → Prop}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hEmpty : n₀.2.1 = ByteArray.empty) :
+    ¬ PcdLinkedCheckEnvRootFails hΩ sem batchClaim ValidLinked kA kV idxV ch n₀ d l := by
+  rintro ⟨_, _, _, _, _, _, _, _, _, hRoot, _, _, _, _, _, _⟩
+  exact not_pcdRootAggrClaims_empty hEmpty hRoot
+
+/-- **Anti-`∨ False` Non-Equivalence Control (Shape 17 `DynamicLink`):**
+proves `PcdDynamicLinkVSetFails` is strictly stronger than `CompiledIxVMVSetFullConsumerFails`
+alone: on ANY verified bridged Shape-17 root whose leaves satisfy `¬ CompiledIxVMVSetFullConsumerFails`,
+an empty trace relation (`accepts := fun _ _ _ => False`) genuinely triggers
+`PcdDynamicLinkVSetFails` while `CompiledIxVMVSetFullConsumerFails` is FALSE! -/
+theorem pcdDynamicLinkVSetFails_not_equiv_fullFails
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    {s : Ix.DynamicLink.DynamicLinkStatement}
+    {allowedDig outDig : StarkWire.Digest32Words}
+    {tbl : List ByteArray} {tW : AggregatePure.AggrTreeWitness}
+    (ctxNL : PcdAggrNonLeafCtx hΩ sem batchClaim allowedDig tbl (AggregateSpec.TreeUsesChild tW))
+    (hNotFull : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l)
+    (hRoot : PcdRootAggrClaims n₀ allowedDig outDig)
+    (hok : AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1)
+    (hcov : AggregateSpec.AggrTreeCovered tbl tW)
+    (hadm : AggregateSpec.AllTreeChildrenPinnedAdmissible tW)
+    (hLeaves : PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW)
+    (hBridged : ∃ (w : AggregatePure.ChildProofWitness) (ap : AggregatePure.AllowedParams)
+        (dig : StarkWire.Digest32Words),
+        AggregateSpec.TreeUsesChild tW w ∧
+        AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig)
+    (hStmt : ctxNL.dec.stmtOfDigest outDig = .dynamicLinkStmt s) :
+    ¬ (PcdDynamicLinkVSetFails hΩ (fun _ _ _ => False) sem batchClaim kA kV idxV ch n₀ d l ↔
+       CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l) := by
+  intro hIff
+  apply hNotFull
+  apply hIff.mp
+  refine Or.inr (Or.inr ⟨s, allowedDig, outDig, tbl, tW, ctxNL, hRoot, hok, hcov, hadm,
+    hLeaves, hBridged, hStmt, ?_⟩)
+  intro hGood
+  exact hGood.2.2.2.2.1 Unit Unit (fun _ _ => s.expectedMultiStarkClaim) (fun _ _ => False) () ()
+    rfl (fun _ _ hAcc => False.elim hAcc)
+
+/-- **Anti-`∨ False` Non-Equivalence Control (Shape 16 `Catalog`):**
+on ANY verified Shape-16 catalog root carrying a non-empty member `S` while
+`¬ CompiledIxVMVSetFullConsumerFails` holds, setting `ValidElem := fun _ _ _ => False` genuinely
+triggers `PcdCatalogVSetFails` while `CompiledIxVMVSetFullConsumerFails` is FALSE! -/
+theorem pcdCatalogVSetFails_not_equiv_fullFails
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    {members : (_root_.Address × (_root_.Address → Prop) × (_root_.Address → Prop)) → Prop}
+    {b₀ x₀ : _root_.Address} {S₀ Ax₀ : _root_.Address → Prop}
+    {allowedDig outDig : StarkWire.Digest32Words}
+    {tbl : List ByteArray} {tW : AggregatePure.AggrTreeWitness}
+    (ctxNL : PcdAggrNonLeafCtx hΩ sem batchClaim allowedDig tbl (AggregateSpec.TreeUsesChild tW))
+    (hNotFull : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l)
+    (hRoot : PcdRootAggrClaims n₀ allowedDig outDig)
+    (hok : AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1)
+    (hcov : AggregateSpec.AggrTreeCovered tbl tW)
+    (hadm : AggregateSpec.AllTreeChildrenPinnedAdmissible tW)
+    (hLeaves : PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW)
+    (hStmt : ctxNL.dec.stmtOfDigest outDig = .catalogStmt members)
+    (hMem : members (b₀, S₀, Ax₀)) (hSx : S₀ x₀) :
+    ¬ (PcdCatalogVSetFails hΩ sem batchClaim (fun _ _ _ => False) kA kV idxV ch n₀ d l ↔
+       CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l) := by
+  intro hIff
+  apply hNotFull
+  apply hIff.mp
+  refine Or.inr (Or.inr ⟨members, allowedDig, outDig, tbl, tW, ctxNL, hRoot, hok, hcov, hadm,
+    hLeaves, hStmt, ?_⟩)
+  intro hGood
+  exact hGood.2.2.2.1 b₀ S₀ Ax₀ hMem x₀ hSx
+
+/-- **Anti-`∨ False` Non-Equivalence Control (Shape 18 Linked `CheckEnv`):**
+on ANY verified Shape-18 linked `CheckEnv` root with a non-empty subject set `S` while
+`¬ CompiledIxVMVSetFullConsumerFails` holds, setting `ValidLinked := fun _ _ _ _ => False`
+genuinely triggers `PcdLinkedCheckEnvVSetFails` while `CompiledIxVMVSetFullConsumerFails` is FALSE! -/
+theorem pcdLinkedCheckEnvVSetFails_not_equiv_fullFails
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    {b₀ x₀ : _root_.Address} {S₀ Ax₀ : _root_.Address → Prop}
+    {Linked₀ : Ix.DynamicLink.LinkedCircuitEntry → Prop}
+    {allowedDig outDig : StarkWire.Digest32Words}
+    {tbl : List ByteArray} {tW : AggregatePure.AggrTreeWitness}
+    (ctxNL : PcdAggrNonLeafCtx hΩ sem batchClaim allowedDig tbl (AggregateSpec.TreeUsesChild tW))
+    (hNotFull : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l)
+    (hRoot : PcdRootAggrClaims n₀ allowedDig outDig)
+    (hok : AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1)
+    (hcov : AggregateSpec.AggrTreeCovered tbl tW)
+    (hadm : AggregateSpec.AllTreeChildrenPinnedAdmissible tW)
+    (hLeaves : PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW)
+    (hStmt : ctxNL.dec.stmtOfDigest outDig =
+      .checkEnv (.linked b₀) S₀ (fun _ => False) Ax₀ (fun _ => False) Linked₀)
+    (hSx : S₀ x₀) :
+    ¬ (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim (fun _ _ _ _ => False) kA kV idxV ch n₀ d l ↔
+       CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l) := by
+  intro hIff
+  apply hNotFull
+  apply hIff.mp
+  refine Or.inr (Or.inr ⟨b₀, S₀, Ax₀, Linked₀, allowedDig, outDig, tbl, tW, ctxNL, hRoot, hok,
+    hcov, hadm, hLeaves, hStmt, ?_⟩)
+  intro hGood
+  exact hGood.2.2.2 x₀ hSx
+
+/-- **Constructive Forged-Root Refutability Control (Shape 17 `DynamicLink`, ZERO `ctxNL` Hypothesis):**
+even when `hDLTrace` holds, ANY forged bridged Shape-17 root whose witness table satisfies
+`Blake3BindingOn tbl`, whose kind-0 leaf is forged, and whose decoded statement fails
+`sem.DynamicLinkValid s` genuinely triggers `PcdDynamicLinkRootFails` (via
+`PcdAggrNonLeafCtx.ofCanonicalForged`)! -/
+theorem pcdDynamicLinkRootFails_of_forged_root
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {accepts : Ix.DynamicLink.TraceRelation}
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    {s : Ix.DynamicLink.DynamicLinkStatement}
+    {allowedDig outDig : StarkWire.Digest32Words}
+    {tbl : List ByteArray} {tW : AggregatePure.AggrTreeWitness}
+    (hB : AggregateSpec.Blake3BindingOn tbl)
+    (hMon : sem.residualMonoid = Ix.Cert.Aggr.kResidualMonoid)
+    (hRoot : PcdRootAggrClaims n₀ allowedDig outDig)
+    (hok : AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1)
+    (hcov : AggregateSpec.AggrTreeCovered tbl tW)
+    (hadm : AggregateSpec.AllTreeChildrenPinnedAdmissible tW)
+    (hLeaves : PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW)
+    (hForgedLeaf : ∃ (w : AggregatePure.ChildProofWitness) (ap : AggregatePure.AllowedParams)
+        (dig : StarkWire.Digest32Words),
+        AggregateSpec.TreeUsesChild tW w ∧
+        AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig ∧
+        ∀ dd : Digest8, digest32OfDigest8 dd = dig → ¬ IxVMVSetFullLeafConclusion hΩ dd)
+    (hStmt : (AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest outDig = .dynamicLinkStmt s)
+    (hBad : ¬ sem.DynamicLinkValid s) :
+    PcdDynamicLinkRootFails hΩ accepts sem batchClaim kA kV idxV ch n₀ d l := by
+  obtain ⟨w, ap, dig, hUse, hChild, hNoConc⟩ := hForgedLeaf
+  have hNotHold : ¬ TreeLeafConclusionsHold hΩ allowedDig (AggregateSpec.TreeUsesChild tW) := by
+    intro hHold
+    obtain ⟨dd, hDig, hConc⟩ := hHold hUse hChild
+    exact hNoConc dd hDig hConc
+  exact ⟨s, allowedDig, outDig, tbl, tW,
+    PcdAggrNonLeafCtx.ofCanonicalForged hB hMon hNotHold,
+    hRoot, hok, hcov, hadm, hLeaves, ⟨w, ap, dig, hUse, hChild⟩, hStmt,
+    fun hGood => hBad hGood.2.2.2.1⟩
+
+/-- **Constructive Forged-Root Refutability Control (Shape 16 `Catalog`, ZERO `ctxNL` Hypothesis):**
+ANY forged Shape-16 catalog root with `Blake3BindingOn tbl`, a forged kind-0 leaf in `tW`, and an
+unsound member element genuinely triggers `PcdCatalogRootFails`! -/
+theorem pcdCatalogRootFails_of_forged_root
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    {members : (_root_.Address × (_root_.Address → Prop) × (_root_.Address → Prop)) → Prop}
+    {b₀ x₀ : _root_.Address} {S₀ Ax₀ : _root_.Address → Prop}
+    {allowedDig outDig : StarkWire.Digest32Words}
+    {tbl : List ByteArray} {tW : AggregatePure.AggrTreeWitness}
+    (hB : AggregateSpec.Blake3BindingOn tbl)
+    (hMon : sem.residualMonoid = Ix.Cert.Aggr.kResidualMonoid)
+    (hRoot : PcdRootAggrClaims n₀ allowedDig outDig)
+    (hok : AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1)
+    (hcov : AggregateSpec.AggrTreeCovered tbl tW)
+    (hadm : AggregateSpec.AllTreeChildrenPinnedAdmissible tW)
+    (hLeaves : PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW)
+    (hForgedLeaf : ∃ (w : AggregatePure.ChildProofWitness) (ap : AggregatePure.AllowedParams)
+        (dig : StarkWire.Digest32Words),
+        AggregateSpec.TreeUsesChild tW w ∧
+        AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig ∧
+        ∀ dd : Digest8, digest32OfDigest8 dd = dig → ¬ IxVMVSetFullLeafConclusion hΩ dd)
+    (hStmt : (AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest outDig = .catalogStmt members)
+    (hMem : members (b₀, S₀, Ax₀)) (hSx : S₀ x₀) (hBad : ¬ ValidElem b₀ Ax₀ x₀) :
+    PcdCatalogRootFails hΩ sem batchClaim ValidElem kA kV idxV ch n₀ d l := by
+  obtain ⟨w, ap, dig, hUse, hChild, hNoConc⟩ := hForgedLeaf
+  have hNotHold : ¬ TreeLeafConclusionsHold hΩ allowedDig (AggregateSpec.TreeUsesChild tW) := by
+    intro hHold
+    obtain ⟨dd, hDig, hConc⟩ := hHold hUse hChild
+    exact hNoConc dd hDig hConc
+  exact ⟨members, allowedDig, outDig, tbl, tW,
+    PcdAggrNonLeafCtx.ofCanonicalForged hB hMon hNotHold,
+    hRoot, hok, hcov, hadm, hLeaves, hStmt,
+    fun hGood => hBad (hGood.2.2.2.1 b₀ S₀ Ax₀ hMem x₀ hSx)⟩
+
+/-- **Constructive Forged-Root Refutability Control (Shape 18 Linked `CheckEnv`, ZERO `ctxNL` Hypothesis):**
+ANY forged Shape-18 linked `CheckEnv` root with `Blake3BindingOn tbl`, a forged kind-0 leaf in `tW`,
+and an unsound subject element genuinely triggers `PcdLinkedCheckEnvRootFails`! -/
+theorem pcdLinkedCheckEnvRootFails_of_forged_root
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {ValidLinked : _root_.Address → (_root_.Address → Prop) →
+      (Ix.DynamicLink.LinkedCircuitEntry → Prop) → _root_.Address → Prop}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    {b₀ x₀ : _root_.Address} {S₀ Ax₀ : _root_.Address → Prop}
+    {Linked₀ : Ix.DynamicLink.LinkedCircuitEntry → Prop}
+    {allowedDig outDig : StarkWire.Digest32Words}
+    {tbl : List ByteArray} {tW : AggregatePure.AggrTreeWitness}
+    (hB : AggregateSpec.Blake3BindingOn tbl)
+    (hMon : sem.residualMonoid = Ix.Cert.Aggr.kResidualMonoid)
+    (hRoot : PcdRootAggrClaims n₀ allowedDig outDig)
+    (hok : AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1)
+    (hcov : AggregateSpec.AggrTreeCovered tbl tW)
+    (hadm : AggregateSpec.AllTreeChildrenPinnedAdmissible tW)
+    (hLeaves : PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW)
+    (hForgedLeaf : ∃ (w : AggregatePure.ChildProofWitness) (ap : AggregatePure.AllowedParams)
+        (dig : StarkWire.Digest32Words),
+        AggregateSpec.TreeUsesChild tW w ∧
+        AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig ∧
+        ∀ dd : Digest8, digest32OfDigest8 dd = dig → ¬ IxVMVSetFullLeafConclusion hΩ dd)
+    (hStmt : (AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest outDig =
+      .checkEnv (.linked b₀) S₀ (fun _ => False) Ax₀ (fun _ => False) Linked₀)
+    (hSx : S₀ x₀) (hBad : ¬ ValidLinked b₀ Ax₀ Linked₀ x₀) :
+    PcdLinkedCheckEnvRootFails hΩ sem batchClaim ValidLinked kA kV idxV ch n₀ d l := by
+  obtain ⟨w, ap, dig, hUse, hChild, hNoConc⟩ := hForgedLeaf
+  have hNotHold : ¬ TreeLeafConclusionsHold hΩ allowedDig (AggregateSpec.TreeUsesChild tW) := by
+    intro hHold
+    obtain ⟨dd, hDig, hConc⟩ := hHold hUse hChild
+    exact hNoConc dd hDig hConc
+  exact ⟨b₀, S₀, Ax₀, Linked₀, allowedDig, outDig, tbl, tW,
+    PcdAggrNonLeafCtx.ofCanonicalForged hB hMon hNotHold,
+    hRoot, hok, hcov, hadm, hLeaves, hStmt,
+    fun hGood => hBad (hGood.2.2.2 x₀ hSx)⟩
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.pcdCompiledPartitionCoherence_move1_of_verifiedPartition' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pcdCompiledPartitionCoherence_move1_of_verifiedPartition
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.pcdCompiledPartitionCoherence_move1_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pcdCompiledPartitionCoherence_move1_canonical
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.shardedPartitionMove1CanonicalOutcome_of_not_fullFails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shardedPartitionMove1CanonicalOutcome_of_not_fullFails
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.treeLeafConclusionsHold_of_not_fullFails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms treeLeafConclusionsHold_of_not_fullFails
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.extractPinnedAggrTree_of_not_fullFails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms extractPinnedAggrTree_of_not_fullFails
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.not_pcdCompiledLeafShardedCoherentRootFails_of_not_fullFails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms not_pcdCompiledLeafShardedCoherentRootFails_of_not_fullFails
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.not_pcdRootAggrClaims_empty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms not_pcdRootAggrClaims_empty
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.pcdDynamicLinkVSetFails_not_equiv_fullFails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pcdDynamicLinkVSetFails_not_equiv_fullFails
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.pcdCatalogVSetFails_not_equiv_fullFails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pcdCatalogVSetFails_not_equiv_fullFails
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.pcdLinkedCheckEnvVSetFails_not_equiv_fullFails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pcdLinkedCheckEnvVSetFails_not_equiv_fullFails
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.pcdDynamicLinkRootFails_of_forged_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pcdDynamicLinkRootFails_of_forged_root
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.pcdCatalogRootFails_of_forged_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pcdCatalogRootFails_of_forged_root
+
+/-- info: 'Refine.H3.CompiledIxVMAggrE2E.pcdLinkedCheckEnvRootFails_of_forged_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pcdLinkedCheckEnvRootFails_of_forged_root
+
+end Finding48AntiVacuityControls
 
 end Refine.H3.CompiledIxVMAggrE2E

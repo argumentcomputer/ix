@@ -176,11 +176,17 @@ private theorem batchRowsOk_bit' (w : NatList) : ∀ (hs : ShardHeaderList) (acc
 private theorem circuitCallPullsOk_bit' : ∀ cs : SysCircuitList,
     circuitCallPullsOk cs = 0 ∨ circuitCallPullsOk cs = 1
   | .nil => Or.inr rfl
-  | .cons _ rest => by
-    unfold circuitCallPullsOk; dsimp only
-    split
-    · exact Or.inl rfl
-    · exact circuitCallPullsOk_bit' rest
+  | .cons c rest => by
+    unfold circuitCallPullsOk
+    cases c.lookups with
+    | nil => exact circuitCallPullsOk_bit' rest
+    | cons _ _ =>
+      dsimp only
+      split
+      · exact circuitCallPullsOk_bit' rest
+      · split
+        · exact Or.inl rfl
+        · exact circuitCallPullsOk_bit' rest
 
 private theorem assertUnsegmentedRomShardsOk_bit' (cs : SysCircuitList) (H : ShardHeaderList) :
     assertUnsegmentedRomShardsOk cs H = 0 ∨ assertUnsegmentedRomShardsOk cs H = 1 := by
@@ -846,6 +852,7 @@ theorem rootOk_of_verifyShapeRangeRoot {ap : AllowedParams} {ad od : Digest32Wor
   generalize hrw : systemRomWidths pSys.val.circuits = romWidths at h
   generalize hcw : assertClosureWidthsLoop pPre.messages romWidths 0 = cw at h
   obtain ⟨c13, h⟩ := ite_zero_one' h
+  obtain ⟨c13m, h⟩ := ite_zero_one' h
   obtain ⟨c13b, h⟩ := ite_zero_one' h
   generalize hbfs : batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned = bfs at h
   obtain ⟨c14, h⟩ := ite_zero_one' h
@@ -894,6 +901,7 @@ theorem rootOk_of_verifyShapeRangeRoot {ap : AllowedParams} {ad od : Digest32Wor
       pairs := (assertClosurePairs_bit' _ _ _ _).resolve_left (by rw [hmpreEq]; simpa using c12)
       widths := (assertClosureWidthsLoop_bit' _ _ _).resolve_left (by rw [hmpreEq]; dsimp only [rootNodeOf]; rw [hpSys, hrw]; exact c13.1)
       widthsLe := by rw [hmpreEq]; dsimp only [rootNodeOf]; rw [hpSys, hrw, hk]; exact c13.2
+      no_forbidden_memseg := (CompressWrapSpec.assertNoForbiddenMemseg_zero_or_one _).resolve_left (by dsimp only [rootNodeOf]; rw [hpSys]; simpa using c13m)
       unsegRom := (assertUnsegmentedRomShardsOk_bit' _ _).resolve_left (by rw [hmpreEq]; dsimp only [rootNodeOf]; rw [hpSys]; simpa using c13b)
       bch := (batchChallenges_ok_bit' _ _ _ _).resolve_left (by change (bchOf (readSystem w.rangeVkBytes).val (rootNodeOf w).preamble).ok ≠ 0; rw [hbchEq]; simpa using c14)
       balanceOk := (messagesAcc_ok_bit' _ _ _ _).resolve_left (by

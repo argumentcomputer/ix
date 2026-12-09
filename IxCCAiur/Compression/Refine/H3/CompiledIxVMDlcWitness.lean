@@ -894,34 +894,105 @@ open Refine.H3.CompiledIxVMAggrE2E Refine.H3.CompiledIxVMDlcOuterE2E
 
 universe u
 
+/-- **Root- & Leaf-Linked Concrete `Sq8FibCert` (`K1.fib`) Shape-17 Failure Disjunct
+(`PcdFibDlcRootFails`):**
+binds an adversary-supplied bridged/leaf-bearing Shape-17 aggregation tree `tW` directly to `n₀.2.1`
+(`PcdRootAggrClaims`) and depth-`≤ d` kind-0 compiled-IxVM leaves (`PcdAggrTreeLeavesInPcd`), and
+folds the concrete `Sq8FibCert` specialization (`s.circuit.vkDigest = vkDigest`,
+`s.circuit.entryIdx = fibDlcEntryIdx`, exact `fibDlcEncodeEval x y` decoding, and
+`y.val = K1.fib x.val`) directly inside the root-linked predicate — eliminating BOTH disconnected
+`∨ False` disjuncts! -/
+def PcdFibDlcRootFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (vkDigest : _root_.Address)
+    (kA kV : Key) (idxV : ℕ)
+    (ch : Log ByteAns → ByteNode → List ByteNode)
+    (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
+  let sem := fibDlcAggrSemantics vkDigest
+  ∃ (s : Ix.DynamicLink.DynamicLinkStatement)
+    (allowedDig outDig : StarkWire.Digest32Words)
+    (tbl : List ByteArray) (tW : AggregatePure.AggrTreeWitness)
+    (ctxNL : PcdAggrNonLeafCtx hΩ sem fibDlcBatchClaim allowedDig tbl (AggregateSpec.TreeUsesChild tW)),
+    PcdRootAggrClaims n₀ allowedDig outDig ∧
+    AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1 ∧
+    AggregateSpec.AggrTreeCovered tbl tW ∧
+    AggregateSpec.AllTreeChildrenPinnedAdmissible tW ∧
+    PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW ∧
+    (∃ (w : AggregatePure.ChildProofWitness) (ap : AggregatePure.AllowedParams)
+       (dig : StarkWire.Digest32Words),
+       AggregateSpec.TreeUsesChild tW w ∧
+       AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig) ∧
+    ctxNL.dec.stmtOfDigest outDig = .dynamicLinkStmt s ∧
+    ¬ (Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem fibDlcBatchClaim (.dynamicLinkStmt s)) ∧
+       _root_.Aggr.AggrDerivation19 sem fibDlcBatchClaim (.dynamicLinkStmt s) ∧
+       _root_.Aggr.AggrNodeHolds sem (.dynamicLinkStmt s) ∧
+       sem.DynamicLinkValid s ∧
+       s.circuit.vkDigest = vkDigest ∧
+       s.circuit.entryIdx = fibDlcEntryIdx ∧
+       (∃ x y : FibG,
+         s.expectedMultiStarkClaim = fibDlcEncodeEval x y ∧
+         y.val = K1.fib x.val) ∧
+       (∀ x y : FibG,
+         s.expectedMultiStarkClaim = fibDlcEncodeEval x y →
+         y.val = K1.fib x.val) ∧
+       (∀ (α β : Type) (encode : α → β → Array UInt64) (R : α → β → Prop) (x : α) (y : β),
+         encode x y = s.expectedMultiStarkClaim →
+         Ix.DynamicLink.EvalSound (fibDlcTraceRelation vkDigest) s.circuit.vkDigest
+           s.circuit.entryIdx encode R →
+         R x y) ∧
+       (∀ (α : Type) (encode : α → Array UInt64) (P : α → Prop) (x : α),
+         encode x = s.expectedMultiStarkClaim →
+         Ix.DynamicLink.PropSound (fibDlcTraceRelation vkDigest) s.circuit.vkDigest
+           s.circuit.entryIdx encode P →
+         P x))
+
 /-- **Concrete `Sq8FibCert` Shape-17 DLC + `VSet.{u}` + `TopoShardOrdered` Depth-`d` Failure Event
 (`PcdFibDlcVSetFails`):**
-specializes `PcdDynamicLinkVSetFails` to our concrete non-vacuous `Sq8FibCert` witness
-`(fibDlcTraceRelation vkDigest, fibDlcAggrSemantics vkDigest, fibDlcBatchClaim)` AND explicitly
-rules out:
-1. any accepted `PinnedAcceptedAggrTree` rooted at `fibDlcStmt vkDigest x y` with `y.val ≠ K1.fib x.val`, and
-2. any accepted `PinnedAcceptedAggrTree` rooted at `.dynamicLinkStmt s` failing to decode to
-   `(vkDigest, 0, fibDlcEncodeEval x y)` with `y.val = K1.fib x.val`. -/
+combines `CompiledIxVMVSetFullConsumerFails` (as `Or.inl`), sharded `TopoShardOrdered` gluing, and
+root- and leaf-linked `PcdFibDlcRootFails` (with `Sq8FibCert` `K1.fib` specialization folded directly
+inside the root-linked predicate — ZERO disconnected `∨ False` disjuncts). -/
 def PcdFibDlcVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (vkDigest : _root_.Address)
     (kA kV : Key) (idxV : ℕ)
     (ch : Log ByteAns → ByteNode → List ByteNode)
     (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
-  PcdDynamicLinkVSetFails hΩ
-    (fibDlcTraceRelation vkDigest) (fibDlcAggrSemantics vkDigest) fibDlcBatchClaim
-    kA kV idxV ch n₀ d l ∨
-  (∃ (x y : FibG),
-    Nonempty (AggregateSpec.PinnedAcceptedAggrTree (fibDlcAggrSemantics vkDigest) fibDlcBatchClaim
-      (.dynamicLinkStmt (fibDlcStmt vkDigest x y))) ∧
-    y.val ≠ K1.fib x.val) ∨
-  (∃ (s : Ix.DynamicLink.DynamicLinkStatement),
-    Nonempty (AggregateSpec.PinnedAcceptedAggrTree (fibDlcAggrSemantics vkDigest) fibDlcBatchClaim
-      (.dynamicLinkStmt s)) ∧
-    ¬ (s.circuit.vkDigest = vkDigest ∧
-       s.circuit.entryIdx = fibDlcEntryIdx ∧
-       ∃ x y : FibG,
-         s.expectedMultiStarkClaim = fibDlcEncodeEval x y ∧
-         y.val = K1.fib x.val))
+  letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l ∨
+  (∃ (bindRef : ByteArray) (b : _root_.Address)
+      (shardSpecs : List (ByteArray × Ix.Claim)),
+      PcdShardedPartitionWitness kA kV idxV ch n₀ d l bindRef b shardSpecs ∧
+      (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
+          (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+        shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+        IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
+        IxCC.AiurBackend.Sq8PartitionCoherence.TopoShardOrdered Ix.Kernel.VSet.{u} pBind b shards) ∧
+      ¬ ShardedPartitionGluedOutcome.{u} hΩ bindRef b shardSpecs) ∨
+  PcdFibDlcRootFails hΩ vkDigest kA kV idxV ch n₀ d l
+
+/-- Pointwise equivalence between folded `PcdFibDlcRootFails` and `PcdDynamicLinkRootFails`
+instantiated at `(fibDlcTraceRelation vkDigest, fibDlcAggrSemantics vkDigest, fibDlcBatchClaim)`. -/
+theorem pcdFibDlcRootFails_iff_dynamicLinkRootFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (vkDigest : _root_.Address) (kA kV : Key) (idxV : ℕ)
+    (ch : Log ByteAns → ByteNode → List ByteNode)
+    (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) :
+    PcdFibDlcRootFails hΩ vkDigest kA kV idxV ch n₀ d l ↔
+    PcdDynamicLinkRootFails hΩ
+      (fibDlcTraceRelation vkDigest) (fibDlcAggrSemantics vkDigest) fibDlcBatchClaim
+      kA kV idxV ch n₀ d l := by
+  constructor
+  · rintro ⟨s, allowedDig, outDig, tbl, tW, ctxNL, hRoot, hok, hcov, hadm, hLeaves, hBridged,
+      hStmt, hNotFib⟩
+    refine ⟨s, allowedDig, outDig, tbl, tW, ctxNL, hRoot, hok, hcov, hadm, hLeaves, hBridged,
+      hStmt, fun ⟨⟨t⟩, hDeriv, hHolds, hValid, hEval, hProp⟩ => ?_⟩
+    obtain ⟨hVk, hIdx, x₀, y₀, hEnc₀, hFib₀⟩ := fibDlc_pinnedTree_extract_stmt vkDigest t
+    refine hNotFib ⟨⟨t⟩, hDeriv, hHolds, hValid, hVk, hIdx, ⟨x₀, y₀, hEnc₀, hFib₀⟩, ?_, hEval, hProp⟩
+    intro x y hEnc
+    obtain ⟨rfl, rfl⟩ := fibDlcEncodeEval_inj (hEnc₀.symm.trans hEnc)
+    exact hFib₀
+  · rintro ⟨s, allowedDig, outDig, tbl, tW, ctxNL, hRoot, hok, hcov, hadm, hLeaves, hBridged,
+      hStmt, hNotDL⟩
+    exact ⟨s, allowedDig, outDig, tbl, tW, ctxNL, hRoot, hok, hcov, hadm, hLeaves, hBridged,
+      hStmt, fun ⟨ht, hDeriv, hHolds, hValid, _, _, _, _, hEval, hProp⟩ =>
+        hNotDL ⟨ht, hDeriv, hHolds, hValid, hEval, hProp⟩⟩
 
 theorem pcdFibDlcVSetFails_iff (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (vkDigest : _root_.Address) (kA kV : Key) (idxV : ℕ)
@@ -931,12 +1002,9 @@ theorem pcdFibDlcVSetFails_iff (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     PcdDynamicLinkVSetFails hΩ
       (fibDlcTraceRelation vkDigest) (fibDlcAggrSemantics vkDigest) fibDlcBatchClaim
       kA kV idxV ch n₀ d l := by
-  constructor
-  · rintro (hBase | ⟨x, y, ⟨t⟩, hNe⟩ | ⟨s, ⟨t⟩, hNot⟩)
-    · exact hBase
-    · exact False.elim (hNe (fibDlc_pinnedTree_eq_K1_fib vkDigest t))
-    · exact False.elim (hNot (fibDlc_pinnedTree_extract_stmt vkDigest t))
-  · exact Or.inl
+  unfold PcdFibDlcVSetFails PcdDynamicLinkVSetFails
+  exact or_congr Iff.rfl (or_congr Iff.rfl
+    (pcdFibDlcRootFails_iff_dynamicLinkRootFails hΩ vkDigest kA kV idxV ch n₀ d l))
 
 theorem pcdFibDlcVSetFails_eq (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (vkDigest : _root_.Address) (kA kV : Key) (idxV : ℕ) :
@@ -947,10 +1015,19 @@ theorem pcdFibDlcVSetFails_eq (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   funext ch n₀ d l
   exact propext (pcdFibDlcVSetFails_iff hΩ vkDigest kA kV idxV ch n₀ d l)
 
+/-- Deterministic tree soundness directly for `PcdFibDlcVSetFails`. -/
+theorem not_pcdFibDlcVSetFails_of_not_fullFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (vkDigest : _root_.Address) {kA kV : Key} {idxV : ℕ}
+    {ch : Log ByteAns → ByteNode → List ByteNode} {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hNotFails : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l) :
+    ¬ PcdFibDlcVSetFails hΩ vkDigest kA kV idxV ch n₀ d l := by
+  rw [pcdFibDlcVSetFails_iff]
+  exact not_pcdDynamicLinkVSetFails_of_not_fullFails hΩ (fibDlc_hDLTrace vkDigest) hNotFails
+
 /-- **Concrete 4-Stage Frontend + `Sq8FibCert` Shape-17 DLC Failure Event
 (`FrontendPcdFibDlcVSetFails`):**
-combines `PcdFibDlcVSetFails` with tree-wide `FrontendIxVMComposedConclusion hΩ dF dV`
-across all verified compiled-IxVM leaves at depth `≤ d`. -/
+combines `PcdFibDlcVSetFails` (with ZERO `∨ False` disjuncts) with tree-wide
+`FrontendIxVMComposedConclusion hΩ dF dV` across all verified compiled-IxVM leaves at depth `≤ d`. -/
 def FrontendPcdFibDlcVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (vkDigest : _root_.Address)
     (entryIdxF : ℕ) (claimsF : ByteArray)
@@ -984,6 +1061,81 @@ theorem frontendPcdFibDlcVSetFails_eq (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       entryIdxF claimsF kA kV idxV) := by
   funext claimsF ch n₀ d l
   exact propext (frontendPcdFibDlcVSetFails_iff hΩ vkDigest entryIdxF claimsF kA kV idxV ch n₀ d l)
+
+/-! ### Finding 48 Anti-Vacuity & Forged-Root Refutability Controls for `PcdFibDlcVSetFails` -/
+
+/-- **Root-Linkage Control (`not_pcdFibDlcRootFails_empty_claims`):**
+a PCD root with empty claims bytes (`n₀.2.1 = ByteArray.empty`) CANNOT satisfy
+`PcdFibDlcRootFails`. -/
+theorem not_pcdFibDlcRootFails_empty_claims (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (vkDigest : _root_.Address) {kA kV : Key} {idxV : ℕ}
+    {ch : Log ByteAns → ByteNode → List ByteNode} {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (hEmpty : n₀.2.1 = ByteArray.empty) :
+    ¬ PcdFibDlcRootFails hΩ vkDigest kA kV idxV ch n₀ d l := by
+  rintro ⟨_, _, _, _, _, _, hRoot, _, _, _, _, _, _, _⟩
+  exact not_pcdRootAggrClaims_empty hEmpty hRoot
+
+/-- **Constructive Forged-Root Refutability Control (`pcdFibDlcRootFails_of_forged_fib_5_6`,
+ZERO `ctxNL` Hypothesis):**
+on concrete `Sq8FibCert` (`fibDlcAggrSemantics vkDigest`), ANY forged bridged Shape-17 root
+claiming false `fib 5 = 6` (`fibDlcBridgedStmt vkDigest 5 6 bridge`) over a finite witness table
+satisfying `Blake3BindingOn tbl` with a forged kind-0 leaf in `tW` constructively triggers BOTH
+`PcdFibDlcRootFails` AND `PcdFibDlcVSetFails` (refuting `∨ False` directly on `fib 5 = 6`)! -/
+theorem pcdFibDlcRootFails_of_forged_fib_5_6 (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (vkDigest : _root_.Address) (bridge : Ix.DynamicLink.BridgeBinding)
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    {allowedDig outDig : StarkWire.Digest32Words}
+    {tbl : List ByteArray} {tW : AggregatePure.AggrTreeWitness}
+    (hB : AggregateSpec.Blake3BindingOn tbl)
+    (hRoot : PcdRootAggrClaims n₀ allowedDig outDig)
+    (hok : AggregatePure.verifyAggregateRoot allowedDig outDig tW = 1)
+    (hcov : AggregateSpec.AggrTreeCovered tbl tW)
+    (hadm : AggregateSpec.AllTreeChildrenPinnedAdmissible tW)
+    (hLeaves : PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l allowedDig tW)
+    (hForgedLeaf : ∃ (w : AggregatePure.ChildProofWitness) (ap : AggregatePure.AllowedParams)
+        (dig : StarkWire.Digest32Words),
+        AggregateSpec.TreeUsesChild tW w ∧
+        AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig ∧
+        ∀ dd : Digest8, IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 dd = dig →
+          ¬ IxVMVSetFullLeafConclusion hΩ dd)
+    (hStmt : (AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest outDig =
+      .dynamicLinkStmt (fibDlcBridgedStmt vkDigest 5 6 bridge)) :
+    PcdFibDlcRootFails hΩ vkDigest kA kV idxV ch n₀ d l ∧
+    PcdFibDlcVSetFails hΩ vkDigest kA kV idxV ch n₀ d l := by
+  obtain ⟨w, ap, dig, hUse, hChild, hNoConc⟩ := hForgedLeaf
+  have hNotHold : ¬ TreeLeafConclusionsHold hΩ allowedDig (AggregateSpec.TreeUsesChild tW) := by
+    intro hHold
+    obtain ⟨dd, hDig, hConc⟩ := hHold hUse hChild
+    exact hNoConc dd hDig hConc
+  have hRootFail : PcdFibDlcRootFails hΩ vkDigest kA kV idxV ch n₀ d l :=
+    ⟨fibDlcBridgedStmt vkDigest 5 6 bridge, allowedDig, outDig, tbl, tW,
+      PcdAggrNonLeafCtx.ofCanonicalForged hB rfl hNotHold,
+      hRoot, hok, hcov, hadm, hLeaves, ⟨w, ap, dig, hUse, hChild⟩, hStmt,
+      fun hGood =>
+        (by decide : (6 : FibG).val ≠ K1.fib (5 : FibG).val)
+          (hGood.2.2.2.2.2.2.2.1 (5 : FibG) (6 : FibG)
+            (fibDlcBridgedStmt_expectedMultiStarkClaim vkDigest 5 6 bridge))⟩
+  exact ⟨hRootFail, Or.inr (Or.inr hRootFail)⟩
+
+/-- **Anti-`∨ False` Non-Equivalence Control (`frontendPcdFibDlcVSetFails_not_equiv_fullFails`):**
+proves `FrontendPcdFibDlcVSetFails` is strictly stronger than `CompiledIxVMVSetFullConsumerFails`
+alone whenever a frontend claim `dF` breaks `FrontendIxVMComposedConclusion hΩ dF dV` against a
+valid compiled-IxVM leaf while `¬ CompiledIxVMVSetFullConsumerFails` holds. -/
+theorem frontendPcdFibDlcVSetFails_not_equiv_fullFails
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (vkDigest : _root_.Address) {entryIdxF : ℕ} {claimsF : ByteArray}
+    {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    {dF dV : Digest8} {p : List ℕ} {n : ByteNode}
+    (hNotFull : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l)
+    (hclF : ClaimsFor entryIdxF dF claimsF)
+    (hp : p.length ≤ d) (hn : nodeAt ch l n₀ p = some n)
+    (hVm : IsVmNode kA kV n) (hclV : ClaimsFor idxV dV n.2.1)
+    (hNotComp : ¬ FrontendIxVMComposedConclusion hΩ dF dV) :
+    ¬ (FrontendPcdFibDlcVSetFails hΩ vkDigest entryIdxF claimsF kA kV idxV ch n₀ d l ↔
+       CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l) :=
+  fun hIff => hNotFull (hIff.mp (Or.inr ⟨dF, p, n, dV, hclF, hp, hn, hVm, hclV, hNotComp⟩))
 
 end ConcreteFibDlcEvents
 
@@ -1048,11 +1200,12 @@ variable {frontOpts : FrontOptions} {fr : Front}
 variable (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
 variable {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
 variable {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-variable {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+variable {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
 variable (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
   false false false compression fuelErase fuelEraseMin deadFieldErase
-  false partialEvalTargeted true true = .ok l)
-variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+  constFold partialEvalTargeted true true = .ok l)
+variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+  none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
 variable {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
 variable (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
 variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1063,7 +1216,7 @@ variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6
 variable {bindSlope bindSlack maxDepth : Nat}
 variable (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
   l.prepared.environment.source bindSlope bindSlack maxDepth)
-variable (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+variable (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
 variable {groupsV : List (String × List String)}
 variable {idV : String → Except String Nat}
 variable {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1092,7 +1245,7 @@ variable (hHfuel :
     (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
       (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
       rowCap)
-    0 = true)
+    0 constFold = true)
 
 include hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
 
@@ -1741,11 +1894,12 @@ variable {frontOpts : FrontOptions} {fr : Front}
 variable (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
 variable {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
 variable {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-variable {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+variable {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
 variable (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
   false false false compression fuelErase fuelEraseMin deadFieldErase
-  false partialEvalTargeted true true = .ok l)
-variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
+  constFold partialEvalTargeted true true = .ok l)
+variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
+  none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
 variable {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
 variable (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
 variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
@@ -1756,7 +1910,7 @@ variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6
 variable {bindSlope bindSlack maxDepth : Nat}
 variable (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
   l.prepared.environment.source bindSlope bindSlack maxDepth)
-variable (hBindFids : c23.bindings23.map Prod.fst = l.boundFunIds)
+variable (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
 variable {groupsV : List (String × List String)}
 variable {idV : String → Except String Nat}
 variable {certV : CompiledCertOf l.prepared.environment.source l.entry idV}
@@ -1786,7 +1940,7 @@ variable (hHfuel :
     (effectiveRomDepthBound certV.compiled.system certV.specialized.program.enums
       (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
       rowCap)
-    0 = true)
+    0 constFold = true)
 
 include hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids hprog hbV hexV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
 
@@ -2569,9 +2723,29 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms pcdFibDlcVSetFails_eq
 
+/-- info: 'Refine.H3.CompiledIxVMDlcWitness.pcdFibDlcRootFails_iff_dynamicLinkRootFails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pcdFibDlcRootFails_iff_dynamicLinkRootFails
+
+/-- info: 'Refine.H3.CompiledIxVMDlcWitness.not_pcdFibDlcVSetFails_of_not_fullFails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms not_pcdFibDlcVSetFails_of_not_fullFails
+
 /-- info: 'Refine.H3.CompiledIxVMDlcWitness.frontendPcdFibDlcVSetFails_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms frontendPcdFibDlcVSetFails_eq
+
+/-- info: 'Refine.H3.CompiledIxVMDlcWitness.not_pcdFibDlcRootFails_empty_claims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms not_pcdFibDlcRootFails_empty_claims
+
+/-- info: 'Refine.H3.CompiledIxVMDlcWitness.pcdFibDlcRootFails_of_forged_fib_5_6' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pcdFibDlcRootFails_of_forged_fib_5_6
+
+/-- info: 'Refine.H3.CompiledIxVMDlcWitness.frontendPcdFibDlcVSetFails_not_equiv_fullFails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms frontendPcdFibDlcVSetFails_not_equiv_fullFails
 
 /-- info: 'Refine.H3.CompiledIxVMDlcWitness.compiled_ixvm_driver_handwritten_aggr_fibDlc_bits_123_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -72,8 +72,9 @@ open IxCC.AiurBackend.BigNatLower (BigNatPlan)
 open IxCC.AiurBackend.BigNatWholeProof (BigLoweredWorld bigCoreProgram BigPtrEqClockBudgetRelative)
 open IxCC.AiurBackend.BigNatChainBridge (BigBoundSoundRelative)
 open IxCC.AiurBackend.IxVMCertChain
-  (G toPureVerifyParams IxVMKernelConclusion IxVMLeafRunOk paramsBigRepClean CD3RootAgreement
-   CompiledLeafCircuitWitness ixvmC_partition_glued_of_runOk ixvmC_compiled_partition_glued_sound)
+  (G toPureVerifyParams paramsByteListOk_toPureVerifyParams IxVMKernelConclusion IxVMLeafRunOk
+   paramsBigRepClean CD3RootAgreement CompiledLeafCircuitWitness compiledLeafSound_of_ixvmC
+   ixvmC_partition_glued_of_runOk ixvmC_compiled_partition_glued_sound)
 open IxCCAiur.IxVM IxCCAiur.IxVM.Wire IxCCAiur.IxVM.IxonWire
 open IxCCAiur.IxVM.ClaimVerify IxCCAiur.IxVM.WireLift IxCCAiur.IxVM.ConditionalSound
 open IxCCAiur.IxVM.PartitionGlue
@@ -150,7 +151,7 @@ theorem coherentAssumed_weaken {envLeaf X Y : Env .anon} {cis : List (ConstantIn
     obtain ⟨cX, hFind, hCoh⟩ := h.coherent ci hci
     have hcX : cX = .indInfo cv caps := by
       rw [hEq] at hCoh
-      exact ConstantInfo.eraseThmVal_eq_nonThm_mp hCoh.symm rfl
+      exact ConstantInfo.canonCoherent_eq_nonThmProj_mp hCoh.symm rfl
     subst hcX
     rw [hEq] at hFind
     have hTab : Y.find? (projTableName cv.name) = X.find? (projTableName cv.name) :=
@@ -193,7 +194,7 @@ theorem coherentAdded_weaken {envLeaf X Y : Env .anon} {added : List (ConstantIn
     obtain ⟨cX, hFind, hCoh⟩ := h.coherent ci hci
     have hcX : cX = .indInfo cv caps := by
       rw [hEq] at hCoh
-      exact ConstantInfo.eraseThmVal_eq_nonThm_mp hCoh.symm rfl
+      exact ConstantInfo.canonCoherent_eq_nonThmProj_mp hCoh.symm rfl
     subst hcX
     rw [hEq] at hFind
     have hTab : Y.find? (projTableName cv.name) = X.find? (projTableName cv.name) :=
@@ -290,7 +291,7 @@ def DeclsTopoCovered (fuel : Nat) (pre : Bool) (ev : Evidences .anon) :
 /-- **Constructive `DeclsGlueFrom` builder (universe-free):**
 for ANY accepted `checkDeclsTrieFinalLoop` run under syntactic leaf invariants and `StoreInv X`,
 `DeclsTopoCovered` constructively builds `DeclsGlueFrom` while preserving all syntactic leaf
-invariants, `EnvExt X X'`, `StoreInv X'`, and `EnvExtThmBlind envLeaf' X'`. -/
+invariants, `EnvExt X X'`, `StoreInv X'`, and `EnvExtCoherent envLeaf' X'`. -/
 theorem declsGlueFrom_of_topoCovered
     {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
     {ds : List (Declaration .anon)}
@@ -300,7 +301,7 @@ theorem declsGlueFrom_of_topoCovered
     (hcaps : FinalCapsMatch ctx envLeaf) (hS : StoreInv envLeaf)
     (hrc : RecCtorsResolved envLeaf) (hnop : NatOpGuardInv envLeaf)
     (hprim : PrimEnableValidND ctx.prim envLeaf)
-    (hSX : StoreInv X) (hx : EnvExtThmBlind envLeaf X)
+    (hSX : StoreInv X) (hx : EnvExtCoherent envLeaf X)
     (hloop : checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, envLeaf) ds = .ok (ctx', limit', envLeaf'))
     (htopo : DeclsTopoCovered fuel pre ev ctx limit envLeaf X ds X') :
     DeclsGlueFrom fuel pre ev ctx limit envLeaf X ds X' ∧
@@ -315,7 +316,7 @@ theorem declsGlueFrom_of_topoCovered
     PrimEnableValidND ctx'.prim envLeaf' ∧
     EnvExt X X' ∧
     StoreInv X' ∧
-    EnvExtThmBlind envLeaf' X' := by
+    EnvExtCoherent envLeaf' X' := by
   induction ds generalizing ctx limit envLeaf X with
   | nil =>
     dsimp only [DeclsTopoCovered] at htopo
@@ -373,7 +374,7 @@ theorem declsGlueFrom_of_topoCovered
           intro added hEq c hc cv caps hcInd
           have hSl : addedSlice envLeaf env1 = added := by rw [hEq, addedSlice_append]
           exact hptF c (hSl.symm ▸ hc) cv caps hcInd
-        have hStepX1 : EnvExt X X1 ∧ StoreInv X1 ∧ EnvExtThmBlind env1 X1 := by
+        have hStepX1 : EnvExt X X1 ∧ StoreInv X1 ∧ EnvExtCoherent env1 X1 := by
           rcases hstep1 with hEq | hrun
           · have hSl : addedSlice envLeaf env1 = [] := by rw [hEq, addedSlice_self]
             have hX1Eq : X1 = X := by dsimp only [X1]; rw [hSl]; rfl
@@ -381,7 +382,7 @@ theorem declsGlueFrom_of_topoCovered
             exact ⟨EnvExt.refl X, hSX, hx⟩
           · have hcompat : TwinEnvCompat envLeaf X :=
               twinEnvCompat_of_leaf_invariants hS.wf hrc hnlm
-            rcases hrun.weaken_thmBlind_indRoutes hx hcompat hdf hindF with
+            rcases hrun.weaken_coherent_indRoutes hx hcompat hdf hindF with
               hEq | ⟨added, hEq, hXrun⟩
             · have hSl : addedSlice envLeaf env1 = [] := by rw [hEq, addedSlice_self]
               have hX1Eq : X1 = X := by dsimp only [X1]; rw [hSl]; rfl
@@ -403,7 +404,7 @@ theorem declsGlueFrom_of_topoCovered
             (Or.inr ⟨addedSlice envLeaf env1, hAddEq, rfl⟩) hGlueRest,
           ht2.trans ht1, hp2.trans hp1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2,
           hS2, hrc2, hnop2, hprim2, hXX1.trans hX1X', hSX', hx'⟩
-      · have hx1 : EnvExtThmBlind env1 X := hAddEq ▸ hx.append_coherent hCohAdd
+      · have hx1 : EnvExtCoherent env1 X := hAddEq ▸ hx.append_coherent hCohAdd
         obtain ⟨hGlueRest, ht2, hp2, hle2, hag2, hcaps2, hS2, hrc2, hnop2, hprim2,
           hXX', hSX', hx'⟩ :=
           ih hinv1 hwfT1 hag1' hnlaEnd1 hcaps1 hS1 hrc1 hnop1 hprim1 hSX hx1 hloop hTopoRest
@@ -437,7 +438,7 @@ def StepsTopoCovered (ev : Evidences .anon) :
 /-- **Constructive `InterleavedStepsGlue` builder (universe-free):**
 for ANY accepted `execInterleavedFinalLoop` run under syntactic leaf invariants and `StoreInv X`,
 `StepsTopoCovered` constructively builds `InterleavedStepsGlue` while preserving `EnvExt X X'`,
-`StoreInv X'`, and `EnvExtThmBlind envLeaf' X'`. -/
+`StoreInv X'`, and `EnvExtCoherent envLeaf' X'`. -/
 theorem interleavedStepsGlue_of_topoCovered
     {ev : Evidences .anon} {steps : List InterleavedStep}
     {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {envLeaf envLeaf' X X' : Env .anon}
@@ -446,13 +447,13 @@ theorem interleavedStepsGlue_of_topoCovered
     (hcaps : FinalCapsMatch ctx envLeaf) (hS : StoreInv envLeaf)
     (hrc : RecCtorsResolved envLeaf) (hnop : NatOpGuardInv envLeaf)
     (hprim : PrimEnableValidND ctx.prim envLeaf)
-    (hSX : StoreInv X) (hx : EnvExtThmBlind envLeaf X)
+    (hSX : StoreInv X) (hx : EnvExtCoherent envLeaf X)
     (hexec : execInterleavedFinalLoop ev (ctx, limit, envLeaf) steps = some (ctx', limit', envLeaf'))
     (htopo : StepsTopoCovered ev ctx limit envLeaf X steps X') :
     InterleavedStepsGlue ev ctx limit envLeaf X steps X' ∧
     EnvExt X X' ∧
     StoreInv X' ∧
-    EnvExtThmBlind envLeaf' X' := by
+    EnvExtCoherent envLeaf' X' := by
   induction steps generalizing ctx limit envLeaf X with
   | nil =>
     dsimp only [StepsTopoCovered] at htopo
@@ -478,8 +479,8 @@ theorem interleavedStepsGlue_of_topoCovered
         obtain ⟨ht1, _, hag1, hcaps1, hrc1, henv1, _⟩ :=
           advanceAssumedListFinal_spec hinv hag hcaps hrc hadv
         have hp1 : ctx1.prim = ctx.prim := advanceAssumedListFinal_prim hadv
-        have hx1 : EnvExtThmBlind env1 X :=
-          henv1 ▸ installIdempSpec_preserves_envExtThmBlind hx hbatch.coh
+        have hx1 : EnvExtCoherent env1 X :=
+          henv1 ▸ installIdempSpec_preserves_envExtCoherent hx hbatch.coh
         have hS1 : StoreInv env1 :=
           henv1 ▸ storeInv_installIdempSpec_of_coherent hS hSX hx hbatch.coh
             (henv1 ▸ hrc1) hbatch.resolves hbatch.projHeads
@@ -554,7 +555,8 @@ inductive ShardTopoStep (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestW
       (htopo : ∀ planned steps,
         planInterleavedLoop rt blake3PureWords st
           (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
-          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order =
+          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+            natOps := true, natAssumed := allowNativePrims } [] st.order =
           some (planned, steps) →
         StepsTopoCovered (resolveEvEntries rt blake3PureWords st rt.evidence).1
           (mkFinalEnvWithPrim (shardPrimEnable allowNativePrims planned steps)
@@ -565,7 +567,7 @@ inductive ShardTopoStep (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestW
 /-- **Constructive Single-Shard Gluing Theorem (`shardGluesFrom_of_topoStep`, universe-free):**
 transforms any `ShardTopoStep rt st seeds res X X'` on a store-invariant accumulated environment
 `StoreInv X` into a concrete `ShardGluesFrom rt st seeds res X X'`, together with `EnvExt X X'`,
-`StoreInv X'`, and `EnvExtThmBlind res.2 X'`. -/
+`StoreInv X'`, and `EnvExtCoherent res.2 X'`. -/
 theorem shardGluesFrom_of_topoStep
     {rt : WRoleTable} {st : LoadedEnv} {seeds : List DigestWords}
     {res : FinalEnv .anon × Env .anon} {X X' : Env .anon}
@@ -574,7 +576,7 @@ theorem shardGluesFrom_of_topoStep
     ShardGluesFrom rt st seeds res X X' ∧
     EnvExt X X' ∧
     StoreInv X' ∧
-    EnvExtThmBlind res.2 X' := by
+    EnvExtCoherent res.2 X' := by
   cases hStep with
   | selfContained ds ev preOk hbuild hrun hseeds htopo =>
     have hrun0 := hrun
@@ -594,7 +596,9 @@ theorem shardGluesFrom_of_topoStep
         simp only [Bool.false_eq_true, ↓reduceIte] at hchk
         have hmkEq : mkFinalTrieFrom (Env.empty (md := .anon)) planned = mkFinalTrie planned := rfl
         have hlen0 : (Env.empty (md := .anon)).consts.length = 0 := rfl
-        rw [hmkEq, hlen0, Nat.zero_add] at hchk
+        have hnat0 : (!listHasNatOpRoleFO (Env.empty (md := .anon)).consts) = true := rfl
+        have hctx0 : mkFinalEnvWith true (mkFinalTrie planned) 0 = mkFinalEnv (mkFinalTrie planned) 0 := rfl
+        rw [hmkEq, hlen0, Nat.zero_add, hnat0, hctx0] at hchk
         cases hl : checkDeclsTrieFinalLoop claimKernelFuel preOk ev
             (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
         | error _ => simp only [hl] at hchk; exact nomatch hchk
@@ -615,7 +619,7 @@ theorem shardGluesFrom_of_topoStep
               declsGlueFrom_of_topoCovered hinv hwfT hag0 hnlaEnd hcaps0
                 StoreInv.empty RecCtorsResolved.empty NatOpGuardInv.empty
                 (PrimEnableValidND.empty PrimEnable.none) hSX
-                (EnvExtThmBlind.of_envExt (envExt_empty X)) hl (htopo planned hplan)
+                (EnvExtCoherent.of_envExt (envExt_empty X)) hl (htopo planned hplan)
             exact ⟨.selfContained ds ev preOk planned hbuild hplan hrun hseeds hGlue,
               hXX', hSX', hx'⟩
           · simp only [hlim] at hchk; exact nomatch hchk
@@ -632,7 +636,7 @@ theorem shardGluesFrom_of_topoStep
           (mkFinalEnvWithPrim p (mkFinalTrie planned) 0) 0 Env.empty X steps X' →
         InterleavedStepsGlue (resolveEvEntries rt blake3PureWords st rt.evidence).1
           (mkFinalEnvWithPrim p (mkFinalTrie planned) 0) 0 Env.empty X steps X' ∧
-        EnvExt X X' ∧ StoreInv X' ∧ EnvExtThmBlind res.2 X' := by
+        EnvExt X X' ∧ StoreInv X' ∧ EnvExtCoherent res.2 X' := by
       intro p planned steps hrun' htp
       cases hexec : execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
           (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
@@ -654,13 +658,14 @@ theorem shardGluesFrom_of_topoStep
             (FinalCapsMatch.mkFinalEnvWithPrim (prim := p) hag0)
             StoreInv.empty RecCtorsResolved.empty NatOpGuardInv.empty
             (PrimEnableValidND.empty p) hSX
-            (EnvExtThmBlind.of_envExt (envExt_empty X)) hexec htp
+            (EnvExtCoherent.of_envExt (envExt_empty X)) hexec htp
     cases allowNativePrims with
     | false =>
       have hrun0 := hrun; unfold runInterleavedWith at hrun0; dsimp only at hrun0
       cases hplan : planInterleavedLoop rt blake3PureWords st
           (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
-          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order with
+          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+            natOps := true, natAssumed := false } [] st.order with
       | none => rw [hplan] at hrun0; exact nomatch hrun0
       | some ps =>
         obtain ⟨planned, steps⟩ := ps; rw [hplan] at hrun0; dsimp only at hrun0
@@ -670,7 +675,8 @@ theorem shardGluesFrom_of_topoStep
       have hrun0 := hrun; unfold runInterleavedWith at hrun0; dsimp only at hrun0
       cases hplan : planInterleavedLoop rt blake3PureWords st
           (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
-          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order with
+          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+            natOps := true, natAssumed := true } [] st.order with
       | none => rw [hplan] at hrun0; exact nomatch hrun0
       | some ps =>
         obtain ⟨planned, steps⟩ := ps; rw [hplan] at hrun0; dsimp only at hrun0
@@ -757,7 +763,7 @@ witness `TopoExecDAG rtB X₀ execs Xfin` constructively yields:
 - a full `ShardExecChain rtB X₀ execs Xfin`,
 - `EnvExt X₀ Xfin` (every base constant preserved in `Xfin`),
 - `StoreInv Xfin`, and
-- `∀ j : Fin execs.length, EnvExtThmBlind (execs[j.1]'j.2).2.2.2 Xfin`!
+- `∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin`!
 
 Generalizes `PartitionGlue.partitionGluesChain_inhabited_two_shard` from hardcoded `n = 2` to
 arbitrary finite `n : Nat` (completely universe-free). -/
@@ -768,7 +774,7 @@ theorem shardExecChain_of_topoOrdered {rtB : WRoleTable} {X₀ Xfin : Env .anon}
     ShardExecChain rtB X₀ execs Xfin ∧
     EnvExt X₀ Xfin ∧
     StoreInv Xfin ∧
-    (∀ j : Fin execs.length, EnvExtThmBlind (execs[j.1]'j.2).2.2.2 Xfin) := by
+    (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) := by
   induction hTopo with
   | nil X =>
     exact ⟨.nil X, EnvExt.refl X, hSX0, fun j => Fin.elim0 j⟩
@@ -779,14 +785,14 @@ theorem shardExecChain_of_topoOrdered {rtB : WRoleTable} {X₀ Xfin : Env .anon}
     cases j with
     | mk idx hidx =>
       cases idx with
-      | zero => exact hx1.trans (EnvExtThmBlind.of_envExt hX1Fin)
+      | zero => exact hx1.trans (EnvExtCoherent.of_envExt hX1Fin)
       | succ k => exact hExtRest ⟨k, Nat.lt_of_succ_lt_succ hidx⟩
 
 /-- **Full Soundness of Any Finite `n`-Shard Topological DAG (`shardExecChain_sound_of_topoOrdered`):**
 composes `shardExecChain_of_topoOrdered` with `PartitionGlue.shardExecChain_sound`, lifting any
 `EnvModelT V .verified X₀` and `TopoExecDAG rtB X₀ execs Xfin` directly to `ShardExecChain`,
 `EnvExt X₀ Xfin`, `EnvModelT V .verified Xfin`, `PartitionScheduleFrom`, per-shard
-`EnvExtThmBlind`, per-shard `SeedStoredInEnv`, and per-shard `ShardDeclKeptIn`. -/
+`EnvExtCoherent`, per-shard `SeedStoredInEnv`, and per-shard `ShardDeclKeptIn`. -/
 theorem shardExecChain_sound_of_topoOrdered (V : Type w) [SetTheory V]
     {rtB : WRoleTable} {X₀ Xfin : Env .anon}
     {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
@@ -796,7 +802,7 @@ theorem shardExecChain_sound_of_topoOrdered (V : Type w) [SetTheory V]
     EnvExt X₀ Xfin ∧
     EnvModelT V .verified Xfin ∧
     PartitionScheduleFrom execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
-    (∀ j : Fin execs.length, EnvExtThmBlind (execs[j.1]'j.2).2.2.2 Xfin) ∧
+    (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
     (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
       SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
     (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) := by
@@ -1176,7 +1182,9 @@ theorem topoExecDAG_one_shard_selfContained_witness (W : Type u) [SetTheory W] :
     simp only [Bool.false_eq_true, ↓reduceIte] at hr
     have hmkEq : mkFinalTrieFrom (Env.empty (md := .anon)) [witnessCi1] = mkFinalTrie [witnessCi1] := rfl
     have hlen0 : (Env.empty (md := .anon)).consts.length = 0 := rfl
-    rw [hmkEq, hlen0, Nat.zero_add] at hr
+    have hnat0 : (!listHasNatOpRoleFO (Env.empty (md := .anon)).consts) = true := rfl
+    have hctx0 : mkFinalEnvWith true (mkFinalTrie [witnessCi1]) 0 = mkFinalEnv (mkFinalTrie [witnessCi1]) 0 := rfl
+    rw [hmkEq, hlen0, Nat.zero_add, hnat0, hctx0] at hr
     unfold checkDeclsTrieFinalLoop at hr
     cases hc : checkDeclTrieFinal claimKernelFuel true []
         (mkFinalEnv (mkFinalTrie [witnessCi1]) 0, 0, Env.empty) witnessDecl1 with
@@ -1209,7 +1217,7 @@ theorem topoExecDAG_one_shard_selfContained_witness (W : Type u) [SetTheory W] :
       exact absurd hW (by decide)
     · obtain ⟨type', value', _, _, rfl, _, _⟩ := hrun
       have hW := hag1 witnessKey1
-      dsimp only [mkFinalEnv] at hW
+      dsimp only [mkFinalEnv, mkFinalEnvWith] at hW
       have hL : indexedFind? (mkFinalTrie [witnessCi1]) 1 witnessKey1 = some witnessCi1 := by decide
       have hR : (⟨ConstantInfo.defnInfo
           { name := witnessKey1, levelParams := [], type := type' }
@@ -1396,7 +1404,7 @@ theorem gluePartition_actually_hashed_byte_tied_of_topoOrdered (V : Type w) [Set
       Ix.Kernel.Consistent X_final ∧
       (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
       PartitionScheduleFrom shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
-      (∀ j : Fin shards.length, EnvExtThmBlind (leafRess j).2 X_final) ∧
+      (∀ j : Fin shards.length, EnvExtCoherent (leafRess j).2 X_final) ∧
       (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
       (∀ j : Fin shards.length,
         ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
@@ -1806,6 +1814,493 @@ theorem ixvmC_compiled_partition_glued_sound_coherent_VSet
     hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders hFront hP0 hsrc hexpFront hCD3
     hbud hBound hEmpty hExt hBindDe hBindAcc hShardsAcc hTopo
 
+/-! ## Section 2b: Wave 18 Move 1 Canonical Discharge Bridges (ZERO `TopoShardOrdered`, ZERO `PartitionOrderedCoherent`, ZERO `CrossEnvKernelEvalAgree`) -/
+
+/-- **Move 1 Canonical Discharge of `PartitionMove1Closed` (`partitionMove1Closed_of_canonical`):**
+re-exports Stage 2 Packet 2A's constructive `PartitionGlue.partitionMove1Closed_of_verifiedPartition_canonical`,
+discharging `PartitionMove1Closed` directly from `VerifiedPartition` + `¬ PartitionLoadedCollision` +
+`PartitionChannelConsistent` + `PartitionDagClosed` + `PartitionCanonicalPreAnnot`. -/
+theorem partitionMove1Closed_of_canonical
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hPart : VerifiedPartition pBind bindRef b shards)
+    (hNoCol : ¬ PartitionLoadedCollision pBind bindRef b shards)
+    (hChan : PartitionChannelConsistent pBind b shards)
+    (hDag : PartitionDagClosed pBind b shards)
+    (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
+    PartitionMove1Closed pBind b shards :=
+  partitionMove1Closed_of_verifiedPartition_canonical hPart hNoCol hChan hDag hCanon
+
+/-- **Universe-Polymorphic Move 1 Canonical Gluing Headline (`gluePartition_move1_of_canonical`):**
+discharges `PartitionMove1Closed` constructively from `VerifiedPartition` + `PartitionChannelConsistent` +
+`PartitionDagClosed` + `PartitionCanonicalPreAnnot` (ZERO `TopoShardOrdered`, ZERO
+`PartitionOrderedCoherent`, ZERO `CrossEnvKernelEvalAgree`), yielding either a `PartitionLoadedCollision`
+or the full `EnvExtCoherent` glued `EnvModelT V .verified X_final`, universal `Model W X_final`,
+`Consistent X_final`, `PrimEnableValidND`, and per-seed byte-tied provenance. -/
+theorem gluePartition_move1_of_canonical (V : Type w) [SetTheory V]
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hPart : VerifiedPartition pBind bindRef b shards)
+    (hChan : PartitionChannelConsistent pBind b shards)
+    (hDag : PartitionDagClosed pBind b shards)
+    (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
+    PartitionLoadedCollision pBind bindRef b shards ∨
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+      (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+      (X_final : Env .anon)
+      (leafSts : Fin shards.length → LoadedEnv)
+      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
+      BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
+      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
+        blake3PureWords bsB = digestWordsOfAddress b ∧
+        parseWRoleTableExact bsB = some rtB ∧
+        checkWRoleTable rtB = true) ∧
+      Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
+      (∀ p : PrimEnable, PrimEnableValidND p X_final ∧ PrimEnableValid p X_final) ∧
+      EnvExt resB.2 X_final ∧
+      EnvModelT V .verified X_final ∧
+      (∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final)) ∧
+      Ix.Kernel.Consistent X_final ∧
+      (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
+      (shards ≠ [] → X_final.consts ≠ []) ∧
+      PartitionScheduleFromMove1 shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
+      (∀ j : Fin shards.length, EnvExtCoherent (leafRess j).2 X_final) ∧
+      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
+      (∀ j : Fin shards.length,
+        ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
+        ∀ a ∈ leafSeeds j,
+          SeedStoredInEnv rtB blake3PureWords (leafSts j) X_final a ∧
+          SeedSingletonByteTied rtB (leafSts j) (shards[j.1]'j.2).params X_final a) := by
+  by_cases hCol : PartitionLoadedCollision pBind bindRef b shards
+  · exact Or.inl hCol
+  · have hClosed := partitionMove1Closed_of_verifiedPartition_canonical hPart hCol hChan hDag hCanon
+    rcases gluePartition_move1_sound.{w, u} V hPart hClosed with hActCol | hRest
+    · exact Or.inl (actuallyHashedCollision_imp_partitionLoadedCollision hActCol)
+    · exact Or.inr hRest
+
+/-- **`VSet.{u}` Move 1 Canonical `no-False` Headline (`gluePartition_move1_VSet_canonical_headline`):**
+re-exports `PartitionGlue.gluePartition_move1_VSet_canonical` directly inside `Sq8PartitionCoherence`. -/
+theorem gluePartition_move1_VSet_canonical_headline
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hPart : VerifiedPartition pBind bindRef b shards)
+    (hChan : PartitionChannelConsistent pBind b shards)
+    (hDag : PartitionDagClosed pBind b shards)
+    (hCanon : PartitionCanonicalPreAnnot pBind b shards) :
+    PartitionLoadedCollision pBind bindRef b shards ∨
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+      (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+      (X_final : Env .anon)
+      (leafSts : Fin shards.length → LoadedEnv)
+      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
+      BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
+      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
+        blake3PureWords bsB = digestWordsOfAddress b ∧
+        parseWRoleTableExact bsB = some rtB ∧
+        checkWRoleTable rtB = true) ∧
+      @Nonempty (@Ix.Kernel.Model .anon Ix.Kernel.VSet.{u}
+        (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) X_final) ∧
+      Ix.Kernel.Consistent X_final ∧
+      (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
+      (shards ≠ [] → X_final.consts ≠ []) ∧
+      ∀ (j : Fin shards.length),
+        ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
+        ∀ a ∈ leafSeeds j,
+          ∃ lc raw pc,
+            constTrieLookup (leafSts j).consts a = some lc ∧
+            (shards[j.1]'j.2).params.index.readConst a = some raw ∧
+            lc.c = pc.c ∧
+            parseWConstantWithRefs raw = some pc ∧
+            (((∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) →
+              ∀ d0 p1,
+                wSingletonToDeclPreWith rtB (leafSts j).modelKeys a lc.c
+                  (hintOfTag lc.hintTag) (leafSts j).blobs = some (d0, p1) →
+                (∀ cv val hint, d0 = .defnDecl cv val hint → cv.type ≠ .const falseName []) ∧
+                (∀ cv val, d0 = .thmDecl cv val → cv.type ≠ .const falseName []) ∧
+                (∀ cv val, d0 = .opaqueDecl cv val → keyIsCompilerTrustOpaqueFO cv.name = false →
+                  cv.type ≠ .const falseName []) ∧
+                (∀ cv, d0 = .axiomDecl cv →
+                  keyIsCompilerTrustAxiomFO cv.name = false →
+                  cv.name ≠ quotSoundName →
+                  cv.name ≠ sorryAxName →
+                  cv.type ≠ .const falseName [])) :=
+  gluePartition_move1_VSet_canonical hΩ hPart hChan hDag hCanon
+
+private theorem shardLeafInputs_of_runOk_sq8 (V : Type w) [Ix.Kernel.SetTheory V] {b : Address}
+    {shardSpecs : List (ByteArray × Ix.Claim)}
+    (hShards : ∀ pr ∈ shardSpecs,
+      Ix.Claim.de pr.1 = .ok pr.2 ∧
+      ShardClaimInScope b pr.2 ∧
+      ∃ blobs, IxVMLeafRunOk V (Address.blake3Pure pr.1) blobs) :
+    ∃ shards : List ShardLeafInput,
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
+      (∀ s ∈ shards,
+        ParamsByteListOk s.params ∧
+        Ix.Claim.de s.claimBytes = .ok s.claim ∧
+        ShardClaimInScope b s.claim ∧
+        (let d := digestWordsOfAddress (Address.blake3Pure s.claimBytes)
+         IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
+        ∃ ps : ParamsEntry.VerifyParams,
+          s.params = toPureVerifyParams ps ∧
+          IxVMKernelConclusion V ps
+            (digestWordsOfAddress (Address.blake3Pure s.claimBytes))) := by
+  induction shardSpecs with
+  | nil => exact ⟨[], rfl, fun _ h => nomatch h⟩
+  | cons hd tl ih =>
+    rcases hd with ⟨cb, cl⟩
+    obtain ⟨hDe, hScope, _, pHd, _, hConcHd⟩ := hShards (cb, cl) List.mem_cons_self
+    obtain ⟨shardsTl, hMapTl, hAllTl⟩ :=
+      ih (fun pr hmem => hShards pr (List.mem_cons_of_mem (cb, cl) hmem))
+    let sHd : ShardLeafInput := { params := toPureVerifyParams pHd, claimBytes := cb, claim := cl }
+    refine ⟨sHd :: shardsTl, by simp only [List.map_cons, sHd, hMapTl], ?_⟩
+    intro s hs
+    rcases List.mem_cons.mp hs with rfl | hmem
+    · exact ⟨paramsByteListOk_toPureVerifyParams pHd, hDe, hScope,
+        hConcHd.2.2.2.2.1, pHd, rfl, hConcHd⟩
+    · exact hAllTl s hmem
+
+/-- **Wave 18 Move 1 Canonical Sharded Partition Gluing from `IxVMLeafRunOk`
+(`ixvmC_partition_glued_of_runOk_move1_canonical`):**
+replaces `TopoShardOrdered` / `PartitionOrderedCoherent` with constructive Move 1 canonical discharge
+(`PartitionChannelConsistent` + `PartitionDagClosed` + `PartitionCanonicalPreAnnot`) via
+`partitionMove1Closed_of_verifiedPartition_canonical` and `gluePartition_move1_sound`! -/
+theorem ixvmC_partition_glued_of_runOk_move1_canonical (V : Type w) [Ix.Kernel.SetTheory V]
+    {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
+    (hBindDe : Ix.Claim.de bindRef =
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+    (hBindRun : ∃ bindBlobs, IxVMLeafRunOk V (Address.blake3Pure bindRef) bindBlobs)
+    (hShards : ∀ pr ∈ shardSpecs,
+      Ix.Claim.de pr.1 = .ok pr.2 ∧
+      ShardClaimInScope b pr.2 ∧
+      ∃ blobs, IxVMLeafRunOk V (Address.blake3Pure pr.1) blobs)
+    (hChan : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      VerifiedPartition pBind bindRef b shards →
+      PartitionChannelConsistent pBind b shards)
+    (hDag : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      VerifiedPartition pBind bindRef b shards →
+      PartitionDagClosed pBind b shards)
+    (hCanon : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      VerifiedPartition pBind bindRef b shards →
+      PartitionCanonicalPreAnnot pBind b shards) :
+    ∃ (pBind : ParamsEntry.VerifyParams)
+      (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
+      IxVMKernelConclusion V pBind (digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+      (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
+        s.params = toPureVerifyParams ps ∧
+        IxVMKernelConclusion V ps (digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+      (HashedCollision
+          (partitionHashedBytes (toPureVerifyParams pBind) bindRef
+            (shards.map fun s => (s.params, s.claimBytes))) ∨
+        ∃ (rtB : WRoleTable) (sts : List LoadedEnv) (X_final : Env .anon),
+          allRolesBoundB rtB = true ∧
+          (∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W X_final)) ∧
+          Ix.Kernel.Consistent X_final ∧
+          (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
+          (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
+          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+            shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
+            ∀ a : Address, digestWordsOfAddress a ∈ seeds →
+              PartitionSeedCovered rtB sts X_final a)) := by
+  obtain ⟨_, pBind, _, hConcBind⟩ := hBindRun
+  obtain ⟨shards, hMapEq, hShardFacts⟩ := shardLeafInputs_of_runOk_sq8 V hShards
+  have hVerPart : VerifiedPartition (toPureVerifyParams pBind) bindRef b shards :=
+    { bindOk := paramsByteListOk_toPureVerifyParams pBind
+      bindDe := hBindDe
+      bindVer := hConcBind.2.2.2.2.1
+      shardsValid := fun s hs =>
+        let ⟨hok, hde, hsc, hver, _⟩ := hShardFacts s hs
+        ⟨hok, hde, hsc, hver⟩ }
+  refine ⟨pBind, shards, hMapEq, hConcBind, fun s hs => (hShardFacts s hs).2.2.2.2, ?_⟩
+  rcases gluePartition_move1_of_canonical.{w, u} V hVerPart
+      (hChan (toPureVerifyParams pBind) shards hMapEq hVerPart)
+      (hDag (toPureVerifyParams pBind) shards hMapEq hVerPart)
+      (hCanon (toPureVerifyParams pBind) shards hMapEq hVerPart) with
+    hCol | ⟨rtB, _, _, _, _, _, X_final, leafSts, leafSeeds, _,
+      hBindW, _, _, _, _, _, hUniv, hCons, hNoEmpty, hNe, _, _, _, hJ⟩
+  · exact Or.inl (partitionLoadedCollision_imp_hashedCollision hCol)
+  · let sts : List LoadedEnv := (List.finRange shards.length).map leafSts
+    refine Or.inr ⟨rtB, sts, X_final, hBindW.2.1, hUniv, hCons, hNoEmpty, ?_, ?_⟩
+    · intro hneSpecs
+      apply hNe
+      intro hNil
+      rw [hNil, List.map_nil] at hMapEq
+      exact hneSpecs hMapEq.symm
+    · intro j seeds hSm a ha
+      obtain ⟨hPrepJ, hCovJ⟩ := hJ j
+      have hSeedsEq : seeds = leafSeeds j := Option.some.inj (hSm.symm.trans hPrepJ.2.2.2.1)
+      subst hSeedsEq
+      exact ⟨leafSts j, List.mem_map.mpr ⟨j, List.mem_finRange j, rfl⟩, (hCovJ _ ha).1⟩
+
+/-- **Concrete `VSet.{u}` Specialization of `ixvmC_partition_glued_of_runOk_move1_canonical`:**
+eliminates abstract `[SetTheory V]` via `Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ`. -/
+theorem ixvmC_partition_glued_of_runOk_move1_canonical_VSet
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
+    (hBindDe : Ix.Claim.de bindRef =
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+    (hBindRun : ∃ bindBlobs,
+      @IxVMLeafRunOk.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+        (Address.blake3Pure bindRef) bindBlobs)
+    (hShards : ∀ pr ∈ shardSpecs,
+      Ix.Claim.de pr.1 = .ok pr.2 ∧
+      ShardClaimInScope b pr.2 ∧
+      ∃ blobs,
+        @IxVMLeafRunOk.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+          (Address.blake3Pure pr.1) blobs)
+    (hChan : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      VerifiedPartition pBind bindRef b shards →
+      PartitionChannelConsistent pBind b shards)
+    (hDag : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      VerifiedPartition pBind bindRef b shards →
+      PartitionDagClosed pBind b shards)
+    (hCanon : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      VerifiedPartition pBind bindRef b shards →
+      PartitionCanonicalPreAnnot pBind b shards) :
+    ∃ (pBind : ParamsEntry.VerifyParams)
+      (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
+      @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+        pBind (digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+      (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
+        s.params = toPureVerifyParams ps ∧
+        @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+          ps (digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+      (HashedCollision
+          (partitionHashedBytes (toPureVerifyParams pBind) bindRef
+            (shards.map fun s => (s.params, s.claimBytes))) ∨
+        ∃ (rtB : WRoleTable) (sts : List LoadedEnv) (X_final : Env .anon),
+          allRolesBoundB rtB = true ∧
+          (∀ (W : Type v) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W X_final)) ∧
+          Ix.Kernel.Consistent X_final ∧
+          (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
+          (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
+          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+            shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
+            ∀ a : Address, digestWordsOfAddress a ∈ seeds →
+              PartitionSeedCovered rtB sts X_final a)) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  exact ixvmC_partition_glued_of_runOk_move1_canonical.{u + 1, v} Ix.Kernel.VSet.{u}
+    hBindDe hBindRun hShards hChan hDag hCanon
+
+/-- **Wave 18 Move 1 Canonical End-to-End Compiled-Circuit Partition Gluing
+(`ixvmC_compiled_partition_glued_sound_move1_canonical`):**
+composes `compiledLeafSound_of_ixvmC` with `ixvmC_partition_glued_of_runOk_move1_canonical` —
+ZERO `TopoShardOrdered`, ZERO `PartitionOrderedCoherent`, ZERO `CrossEnvKernelEvalAgree`! -/
+theorem ixvmC_compiled_partition_glued_sound_move1_canonical (V : Type w) [Ix.Kernel.SetTheory V]
+    {cfg : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig}
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel : Nat}
+    {isDead : CtorKey → Nat → Bool} {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan prepared.environment.source.world
+      (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hix : IxCC.AiurBackend.WitnessIO.IxVMIOWorld prepared.environment.source.world)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hname : entry.resolved.name = qualified entryName)
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hentry : WorldHasFn prepared.environment.source.world (qualified entryName)
+      paramsEntryParamNames (Lower.qualifyExprF G (paramsEntryBody desc (funName root))))
+    (hreaders : ParamsReadersWorld prepared.environment.source.world desc)
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip
+        bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hExt : CompiledLeafCircuitWitness cfg minFuel prepared compiled physical groupPlan entry
+      bindSlope bindSlack ptrSlope ptrSlack)
+    {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
+    (hBindDe : Ix.Claim.de bindRef =
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+    (hBindAcc : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure bindRef))
+    (hShardsAcc : ∀ pr ∈ shardSpecs,
+      Ix.Claim.de pr.1 = .ok pr.2 ∧
+      ShardClaimInScope b pr.2 ∧
+      Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure pr.1))
+    (hChan : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      VerifiedPartition pBind bindRef b shards →
+      PartitionChannelConsistent pBind b shards)
+    (hDag : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      VerifiedPartition pBind bindRef b shards →
+      PartitionDagClosed pBind b shards)
+    (hCanon : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      VerifiedPartition pBind bindRef b shards →
+      PartitionCanonicalPreAnnot pBind b shards) :
+    ∃ (pBind : ParamsEntry.VerifyParams)
+      (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
+      IxVMKernelConclusion V pBind (digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+      (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
+        s.params = toPureVerifyParams ps ∧
+        IxVMKernelConclusion V ps (digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+      (HashedCollision
+          (partitionHashedBytes (toPureVerifyParams pBind) bindRef
+            (shards.map fun s => (s.params, s.claimBytes))) ∨
+        ∃ (rtB : WRoleTable) (sts : List LoadedEnv) (X_final : Env .anon),
+          allRolesBoundB rtB = true ∧
+          (∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W X_final)) ∧
+          Ix.Kernel.Consistent X_final ∧
+          (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
+          (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
+          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+            shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
+            ∀ a : Address, digestWordsOfAddress a ∈ seeds →
+              PartitionSeedCovered rtB sts X_final a)) := by
+  have hLeafSound := compiledLeafSound_of_ixvmC V hc prepared lw hbc hix compiled physical
+    certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc hdesc hclean
+    hentry hreaders hFront hP0 hsrc hexpFront hCD3 hbud hBound hEmpty hExt
+  have hBindRun : ∃ bindBlobs, IxVMLeafRunOk V (Address.blake3Pure bindRef) bindBlobs := by
+    obtain ⟨blobs, hRun, _⟩ := hLeafSound.sound (Address.blake3Pure bindRef) bindRef _
+      hBindAcc rfl hBindDe
+    exact ⟨blobs, hRun⟩
+  have hShardsRun : ∀ pr ∈ shardSpecs,
+      Ix.Claim.de pr.1 = .ok pr.2 ∧
+      ShardClaimInScope b pr.2 ∧
+      ∃ blobs, IxVMLeafRunOk V (Address.blake3Pure pr.1) blobs := by
+    intro pr hpr
+    obtain ⟨hDe, hSc, hAcc⟩ := hShardsAcc pr hpr
+    obtain ⟨blobs, hRun, _⟩ := hLeafSound.sound (Address.blake3Pure pr.1) pr.1 pr.2 hAcc rfl hDe
+    exact ⟨hDe, hSc, blobs, hRun⟩
+  exact ixvmC_partition_glued_of_runOk_move1_canonical.{w, u} V
+    hBindDe hBindRun hShardsRun hChan hDag hCanon
+
+/-- **Concrete `VSet.{u}` Specialization of `ixvmC_compiled_partition_glued_sound_move1_canonical`.** -/
+theorem ixvmC_compiled_partition_glued_sound_move1_canonical_VSet
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {cfg : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig}
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel : Nat}
+    {isDead : CtorKey → Nat → Bool} {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan prepared.environment.source.world
+      (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hix : IxCC.AiurBackend.WitnessIO.IxVMIOWorld prepared.environment.source.world)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hname : entry.resolved.name = qualified entryName)
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hentry : WorldHasFn prepared.environment.source.world (qualified entryName)
+      paramsEntryParamNames (Lower.qualifyExprF G (paramsEntryBody desc (funName root))))
+    (hreaders : ParamsReadersWorld prepared.environment.source.world desc)
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip
+        bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hExt : CompiledLeafCircuitWitness cfg minFuel prepared compiled physical groupPlan entry
+      bindSlope bindSlack ptrSlope ptrSlack)
+    {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
+    (hBindDe : Ix.Claim.de bindRef =
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+    (hBindAcc : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure bindRef))
+    (hShardsAcc : ∀ pr ∈ shardSpecs,
+      Ix.Claim.de pr.1 = .ok pr.2 ∧
+      ShardClaimInScope b pr.2 ∧
+      Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure pr.1))
+    (hChan : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      VerifiedPartition pBind bindRef b shards →
+      PartitionChannelConsistent pBind b shards)
+    (hDag : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      VerifiedPartition pBind bindRef b shards →
+      PartitionDagClosed pBind b shards)
+    (hCanon : ∀ (pBind : VerifyParams) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      VerifiedPartition pBind bindRef b shards →
+      PartitionCanonicalPreAnnot pBind b shards) :
+    ∃ (pBind : ParamsEntry.VerifyParams)
+      (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
+      @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+        pBind (digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+      (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
+        s.params = toPureVerifyParams ps ∧
+        @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+          ps (digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+      (HashedCollision
+          (partitionHashedBytes (toPureVerifyParams pBind) bindRef
+            (shards.map fun s => (s.params, s.claimBytes))) ∨
+        ∃ (rtB : WRoleTable) (sts : List LoadedEnv) (X_final : Env .anon),
+          allRolesBoundB rtB = true ∧
+          (∀ (W : Type v) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W X_final)) ∧
+          Ix.Kernel.Consistent X_final ∧
+          (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
+          (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
+          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+            shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
+            ∀ a : Address, digestWordsOfAddress a ∈ seeds →
+              PartitionSeedCovered rtB sts X_final a)) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  exact ixvmC_compiled_partition_glued_sound_move1_canonical.{u + 1, v} Ix.Kernel.VSet.{u}
+    hc prepared lw hbc hix compiled physical certified bits groupPlan activated selected hname
+    hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders hFront hP0 hsrc hexpFront hCD3
+    hbud hBound hEmpty hExt hBindDe hBindAcc hShardsAcc hChan hDag hCanon
+
 /-! ## Section 3: Mechanical Axiom Hygiene Fences -/
 
 /-- info: 'IxCC.AiurBackend.Sq8PartitionCoherence.declsGlueFrom_of_topoCovered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1867,5 +2362,26 @@ theorem ixvmC_compiled_partition_glued_sound_coherent_VSet
 
 /-- info: 'IxCC.AiurBackend.Sq8PartitionCoherence.ixvmC_compiled_partition_glued_sound_coherent_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms ixvmC_compiled_partition_glued_sound_coherent_VSet
+
+/-- info: 'IxCC.AiurBackend.Sq8PartitionCoherence.partitionMove1Closed_of_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms partitionMove1Closed_of_canonical
+
+/-- info: 'IxCC.AiurBackend.Sq8PartitionCoherence.gluePartition_move1_of_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms gluePartition_move1_of_canonical
+
+/-- info: 'IxCC.AiurBackend.Sq8PartitionCoherence.gluePartition_move1_VSet_canonical_headline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms gluePartition_move1_VSet_canonical_headline
+
+/-- info: 'IxCC.AiurBackend.Sq8PartitionCoherence.ixvmC_partition_glued_of_runOk_move1_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms ixvmC_partition_glued_of_runOk_move1_canonical
+
+/-- info: 'IxCC.AiurBackend.Sq8PartitionCoherence.ixvmC_partition_glued_of_runOk_move1_canonical_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms ixvmC_partition_glued_of_runOk_move1_canonical_VSet
+
+/-- info: 'IxCC.AiurBackend.Sq8PartitionCoherence.ixvmC_compiled_partition_glued_sound_move1_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms ixvmC_compiled_partition_glued_sound_move1_canonical
+
+/-- info: 'IxCC.AiurBackend.Sq8PartitionCoherence.ixvmC_compiled_partition_glued_sound_move1_canonical_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms ixvmC_compiled_partition_glued_sound_move1_canonical_VSet
 
 end IxCC.AiurBackend.Sq8PartitionCoherence
