@@ -6,6 +6,7 @@ import IxCC.Lir.Proof.Opt.Unroll
 import IxCC.Lir.Proof.Opt.IfConv
 import IxCC.Lir.Proof.Opt.Sim
 import IxCC.Lir.Proof.Opt.Backend
+import IxCC.Lir.Proof.Opt.Trace
 
 /-! Required axiom fences for the validated Lir SSA optimizer (`Lir.Opt`):
 arithmetic/magic-multiplier soundness (`Arith`), byte-disjoint memory and
@@ -309,3 +310,45 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 
 /-- info: 'IxCC.Backend.compileWithOptCert_tsim_main' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Backend.compileWithOptCert_tsim_main
+
+/-- info: 'IxCC.Lir.Opt.ifConvDiamondSiteWith_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.ifConvDiamondSiteWith_sim
+
+/-- info: 'IxCC.Lir.Opt.ifConvDiamondSiteWith_sameIfaceAt' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.ifConvDiamondSiteWith_sameIfaceAt
+
+/-- info: 'IxCC.Lir.Opt.ifConvDiamondSiteWith_withMain' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.ifConvDiamondSiteWith_withMain
+
+/-- info: 'IxCC.Lir.Opt.checkStep_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.checkStep_spec
+
+/-- info: 'IxCC.Lir.Opt.applyStep_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.applyStep_sim
+
+/-- info: 'IxCC.Lir.Opt.applyStep_sameIface' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.applyStep_sameIface
+
+/-- info: 'IxCC.Lir.Opt.replaySteps_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.replaySteps_sim
+
+/-- info: 'IxCC.Lir.Opt.replayTrace_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.replayTrace_spec
+
+/-- info: 'IxCC.Lir.Opt.replayTrace_wellFormed' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.replayTrace_wellFormed
+
+/-- info: 'IxCC.Lir.Opt.replayTrace_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.replayTrace_sim
+
+/-- info: 'IxCC.Lir.Opt.replayTrace_sim_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.replayTrace_sim_at
+
+/-- info: 'IxCC.Lir.Opt.replayTrace_sameIface' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.replayTrace_sameIface
+
+/-- info: 'IxCC.Lir.Opt.replayTrace_func_iface' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.replayTrace_func_iface
+
+/-- info: 'IxCC.Lir.Opt.traceClock_ge' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.traceClock_ge
