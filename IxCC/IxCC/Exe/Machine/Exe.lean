@@ -92,6 +92,7 @@ theorem machine_spec {a : Recheck.Artifact} {r : Recheck.Root} (hm : IxCC.Exe.ma
           subst hm
           exact ⟨rfl, hp, sig, hty⟩
         | ind i => simp [hty] at hm <;> cases hm
+        | bytes => simp [hty] at hm <;> cases hm
     · simp [hc] at hm <;> cases hm
 
 /-- The first root of `rootsOf` over the standard rows is the linked object's root 0. -/

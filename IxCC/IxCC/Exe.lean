@@ -63,6 +63,8 @@ def fragment (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) := do
       pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
     else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
       renders a Nat or a constructor without fields")
+  | some (_, .bytes) => throw (err "exe.result" s!"root {root.name} returns a ByteArray; an executable \
+      renders a Nat or a constructor without fields")
   | none => throw (err "exe.result" s!"root {root.name} has no readback type")
 
 /-- The writer's input for `a`'s first root with `layout`. -/
@@ -283,6 +285,8 @@ def fragmentBytes (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) := do
       pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
     else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
       renders a Nat or a constructor without fields")
+  | some (_, .bytes) => throw (err "exe.result" s!"root {root.name} returns a ByteArray; an executable \
+      renders a Nat or a constructor without fields")
   | none => throw (err "exe.result" s!"root {root.name} has no readback type")
 
 /-- Build and check the standard-input executable of `a`'s first root with
@@ -324,6 +328,8 @@ def fragmentBytesArr (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) :=
     if CompileClaim.isImmortalViewType sig (.ind i) then
       pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
     else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
+      renders a Nat or a constructor without fields")
+  | some (_, .bytes) => throw (err "exe.result" s!"root {root.name} returns a ByteArray; an executable \
       renders a Nat or a constructor without fields")
   | none => throw (err "exe.result" s!"root {root.name} has no readback type")
 

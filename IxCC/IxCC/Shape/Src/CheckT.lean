@@ -568,10 +568,11 @@ theorem reads_ltT {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
       | nat =>
         obtain ⟨k, rfl⟩ := hv.nat_inv
         exact ⟨.lit (.nat k), .nat k, by simp [eraseVal], by simp [obsV], by simp [treeView]⟩
-      | ind i => simp [readsOk] at hr
+      | ind _ | bytes => simp [readsOk] at hr
     | data d =>
       cases ty with
       | nat => simp [readsOk] at hr
+      | bytes => simp [readsOk] at hr
       | ind i =>
         simp only [readsOk, decide_eq_true_eq] at hr
         obtain ⟨c, ls, ps, fs, D, j, fl, rfl, hD, hc, -, hls, hfs⟩ := hv.data_inv_all

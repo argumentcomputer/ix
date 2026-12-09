@@ -19,7 +19,7 @@ theorem treeView_of_vr {A : Anf.Program} {sig : Sig} :
     subst source
     cases ty with
     | nat => simp only [treeView, Option.some.injEq] at ht; subst target; exact .nat n
-    | ind _ => simp [treeView] at ht
+    | ind _ | bytes => simp [treeView] at ht
   | _, _, .lit (.str s), ty, source, target, hs, ht => by
     simp only [Fir.obsV, Option.some.injEq] at hs
     subst source
@@ -38,7 +38,7 @@ theorem treeView_of_vr {A : Anf.Program} {sig : Sig} :
       obtain ⟨sourceFields, sourceRead, sourceEq⟩ := Option.map_eq_some_iff.mp hs
       subst source
       cases ty with
-      | nat => simp [treeView] at ht
+      | nat | bytes => simp [treeView] at ht
       | ind i =>
         simp only [treeView, row, bind, Option.bind_some] at ht
         cases signature : sig.ctor? i c.tag with
@@ -129,7 +129,7 @@ theorem treeView_arrFree {table : List Lam.CtorInfo} {sig : Sig} :
   | _, .word _, _, _ => rfl
   | _, .bytes _, _, _ => rfl
   | ty, .arr _, _, h => by cases ty <;> simp [treeView] at h
-  | .nat, .ctor _ _, _, h => by simp [treeView] at h
+  | .nat, .ctor _ _, _, h | .bytes, .ctor _ _, _, h => by simp [treeView] at h
   | .ind _, .ctor _ fields, _, h => by
     simp only [treeView, bind, Option.bind_eq_some_iff, pure] at h
     obtain ⟨_, _, _, _, _, hf, _⟩ := h

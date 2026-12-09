@@ -181,6 +181,7 @@ theorem treeTagify_nat (T : List Lam.CtorInfo) (sig : Sig) (o : Obs) :
 theorem treeTagify_ctor0 (T : List Lam.CtorInfo) (sig : Sig) (ty : FoTy) (cid : Nat) :
     treeTagify T sig ty (.ctor cid []) = tagify T sig ty (.ctor cid []) := by
   cases ty with
+  | bytes => rfl
   | nat => rfl
   | ind i =>
     simp only [treeTagify, tagify]
@@ -197,6 +198,7 @@ theorem treeTagify_ctor0 (T : List Lam.CtorInfo) (sig : Sig) (ty : FoTy) (cid : 
 theorem treeTagify_of_tagify {T : List Lam.CtorInfo} {sig : Sig} {ty : FoTy} {o o' : Obs}
     (h : tagify T sig ty o = some o') : treeTagify T sig ty o = some o' := by
   cases ty with
+  | bytes => simp [tagify] at h
   | nat => rw [treeTagify_nat]; exact h
   | ind i =>
     cases o with
@@ -344,6 +346,7 @@ theorem tagify_value {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Word} {
       simp only [Fir.obsV, Option.some.injEq] at ho
       subst ho
       cases ty with
+      | bytes => simp [tagify] at ht
       | nat =>
         simp only [tagify, Option.some.injEq] at ht
         subst ht
@@ -359,6 +362,7 @@ theorem tagify_value {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Word} {
       simp only [Fir.obsList, Option.map_some, Option.some.injEq] at ho
       subst ho
       cases ty with
+      | bytes => simp [tagify] at ht
       | nat => simp [tagify] at ht
       | ind i =>
         simp only [tagify] at ht
@@ -398,6 +402,7 @@ theorem tagify_value {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Word} {
       split at ho
       · obtain ⟨os, hos, rfl⟩ := Option.map_eq_some_iff.1 ho
         cases ty with
+        | bytes => simp [tagify] at ht
         | nat => simp [tagify] at ht
         | ind i =>
           cases os with
@@ -431,6 +436,7 @@ theorem tagify_fir {T : List Lam.CtorInfo} {sig : Sig} {ty : FoTy} {fv : Fir.Val
       simp only [Fir.obsV, Option.some.injEq] at ho
       subst ho
       cases ty with
+      | bytes => simp [tagify] at ht
       | nat => simp only [tagify, Option.some.injEq] at ht; subst ht; rfl
       | ind i => simp [tagify] at ht
     | str s =>
@@ -444,6 +450,7 @@ theorem tagify_fir {T : List Lam.CtorInfo} {sig : Sig} {ty : FoTy} {fv : Fir.Val
     · rename_i cid hcid
       obtain ⟨os, hos, rfl⟩ := Option.map_eq_some_iff.1 ho
       cases ty with
+      | bytes => simp [tagify] at ht
       | nat => simp [tagify] at ht
       | ind i =>
         cases os with
@@ -603,6 +610,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
           simp only [Fir.obsV, Option.some.injEq] at ho
           subst ho
           cases ty with
+          | bytes => simp [treeTagify] at ht
           | nat =>
             simp only [treeTagify, Option.some.injEq] at ht
             subst ht
@@ -619,6 +627,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
           subst ho
           rw [treeTagify_ctor0] at ht
           cases ty with
+          | bytes => simp [tagify] at ht
           | nat => simp [tagify] at ht
           | ind i =>
             simp only [tagify] at ht
@@ -661,6 +670,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
           simp only [Fir.obsV, Option.some.injEq] at ho
           subst ho
           cases ty with
+          | bytes => simp [treeTagify] at ht
           | nat =>
             simp only [treeTagify, Option.some.injEq] at ht
             subst ht
@@ -677,6 +687,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
           subst ho
           rw [treeTagify_ctor0] at ht
           cases ty with
+          | bytes => simp [tagify] at ht
           | nat => simp [tagify] at ht
           | ind i =>
             simp only [tagify] at ht
@@ -714,6 +725,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
           · rename_i cid hkey
             obtain ⟨os, hos, rfl⟩ := Option.map_eq_some_iff.1 ho
             cases ty with
+            | bytes => simp [treeTagify] at ht
             | nat => simp [treeTagify] at ht
             | ind i =>
               simp only [treeTagify] at ht

@@ -159,6 +159,7 @@ def lower (p : Src.Program) (ctors : List Lam.CtorInfo) : Nat → Shape → M Rt
 def inBounds (n : Nat) : Rt.FoTy → Bool
   | .nat => true
   | .ind i => i < n
+  | .bytes => true
 
 def closed (sig : Rt.Sig) (ty : Rt.FoTy) : Bool :=
   inBounds sig.inds.length ty && sig.inds.all (fun row => row.all (fun fields => fields.all (inBounds sig.inds.length)))

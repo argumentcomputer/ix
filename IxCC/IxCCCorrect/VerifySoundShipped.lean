@@ -2063,6 +2063,7 @@ theorem groundShapeCheckStdinA_sound {k : Src.KernelFront.Kernel} {src : Program
 private theorem treeView_ctor0_eq_tagify (T : List Lam.CtorInfo) (sig : Rt.Sig) (ty : Rt.FoTy) (cid : Nat) :
     Rt.Rc.Procs.Readback.treeView T sig ty (.ctor cid []) = Rt.tagify T sig ty (.ctor cid []) := by
   cases ty with
+  | bytes => simp [Rt.Rc.Procs.Readback.treeView, Rt.tagify]
   | nat =>
     unfold Rt.Rc.Procs.Readback.treeView Rt.tagify
     rfl

@@ -1,4 +1,5 @@
 import IxCC.Rt.Layout
+import IxCC.Rt.Rc.Array.Kind
 import IxCC.X86.State
 
 /-! # Readback (the Phase 1 fragment)
@@ -15,6 +16,13 @@ constructor trees in the region.
   is `none`) gives the tag and the field count, which must match the
   constructor's field types in `sig`; the fields are the words at `8 + 8j`,
   read back at their types. `fuel` bounds the depth (`(limit − base)/8`).
+* `bytes`: a `ByteArray` (erased to an array of `Nat`s), read as Fir reads an
+  array value, `#0(b₀,…)`. The word `1` is the empty array. An even word is
+  either an array cell whose header tag names its element kind
+  (`Rc.Array.ElemKind`), with the size at `+8` and the elements from `+24`, or
+  a constructor-layout cell with tag `0` whose `scan` fields at `8 + 8j` are
+  the elements as `Nat` words. Any element kind reads back, since an erased
+  `ByteArray` and an `Array UInt8` share one value.
 
 The header's `rc` and `cls` are not observed: immortal cells and
 the plain-RC route's counted cells read back the same way.
@@ -34,6 +42,8 @@ inductive FoTy where
   | nat
   /-- An inductive of the signature (`Bool` and other enumerations too). -/
   | ind (i : Nat)
+  /-- A `ByteArray`, observed as its byte list. -/
+  | bytes
   deriving DecidableEq, Repr, Inhabited
 
 /-- The inductives a result may contain: for each, its constructors by tag,
@@ -43,6 +53,26 @@ structure Sig where
   deriving DecidableEq, Repr, Inhabited
 
 def Sig.ctor? (sig : Sig) (i tag : Nat) : Option (List FoTy) := (sig.inds[i]?).bind (·[tag]?)
+
+/-- The element kind an array cell header tag names. -/
+def arrayKindOfTag (tag : Nat) : Option Rc.Array.ElemKind :=
+  [Rc.Array.ElemKind.boxed, .packed .w8, .packed .w16, .packed .w32, .packed .w64].find?
+    (·.tag == tag)
+
+/-- The observation of one array element word of kind `k`: a boxed element is a
+tagged `Nat` word, a packed one its raw value. -/
+def arrayElemObs : Rc.Array.ElemKind → Word → Option Obs
+  | .boxed, x => if x &&& 1 == 1 then some (.nat (x >>> 1).toNat) else none
+  | .packed _, x => some (.nat x.toNat)
+
+/-- Elements `j, …, j + n - 1` of kind `k` stored from byte `off` of the cell at `a`. -/
+def arrayElems (m : X86.Memory) (a : Word) (off : Nat) (k : Rc.Array.ElemKind) :
+    Nat → Nat → Option (List Obs)
+  | _, 0 => some []
+  | j, n + 1 =>
+    match m.read? k.width (a + UInt64.ofNat (off + k.bytes * j)) with
+    | .ok x => (arrayElemObs k x).bind fun o => (arrayElems m a off k (j + 1) n).map (o :: ·)
+    | .error _ => none
 
 /-- The observation of a result word (see the module note). -/
 def readback (sig : Sig) : Nat → X86.Memory → FoTy → Word → Option Obs
@@ -71,6 +101,22 @@ def readback (sig : Sig) : Nat → X86.Memory → FoTy → Word → Option Obs
                 | .error _ => none).map (.ctor tag)
             else none
           | none => none
+  | _, m, .bytes, w =>
+    if w == 1 then some (.ctor 0 [])
+    else if w &&& 1 == 1 then none
+    else
+      match m.read64? w with
+      | .error _ => none
+      | .ok h =>
+        match arrayKindOfTag ((h >>> 16) &&& 0xFFFF).toNat with
+        | some k =>
+          match m.read64? (w + 8) with
+          | .ok size => (arrayElems m w Rc.Array.arrayPayloadOffset k 0 size.toNat).map (.ctor 0)
+          | .error _ => none
+        | none =>
+          if ((h >>> 16) &&& 0xFFFF).toNat == 0 then
+            (arrayElems m w 8 .boxed 0 (h &&& 0xFF).toNat).map (.ctor 0)
+          else none
 
 /-- A `cx_result` as an outcome: status 0 reads the value back; 1–3 are the
 resource failures and 4 a trap; anything else is `none`. -/
@@ -86,10 +132,11 @@ def observe (sig : Sig) (fuel : Nat) (m : X86.Memory) (ty : FoTy) (status value 
 
 /-! ## Text forms (the driver's contract) -/
 
-/-- `n` for `Nat`, `i<k>` for inductive `k`. -/
+/-- `n` for `Nat`, `i<k>` for inductive `k`, `b` for `ByteArray`. -/
 def FoTy.encode : FoTy → String
   | .nat => "n"
   | .ind i => s!"i{i}"
+  | .bytes => "b"
 
 /-- Inductives separated by `/`, each a run of constructors (by tag) in
 parentheses with their field types separated by `,`: `Bool`, `Nat × Nat`
@@ -316,7 +363,8 @@ def readbackNatWord (m : X86.Memory) (w : Word) : Option Nat :=
       else none
     | _, _, _ => none
 
-/-- Phase 4 arbitrary-precision first-order observation readback. -/
+/-- Phase 4 arbitrary-precision first-order observation readback. Arrays are not read on this
+route: `bytes` is `none`. -/
 def readbackBig (sig : Sig) : Nat → X86.Memory → FoTy → Word → Option Obs
   | _, m, .nat, w => (readbackNatWord m w).map .nat
   | fuel, m, .ind i, w =>
@@ -343,6 +391,7 @@ def readbackBig (sig : Sig) : Nat → X86.Memory → FoTy → Word → Option Ob
                 | .error _ => none).map (.ctor tag)
             else none
           | none => none
+  | _, _, .bytes, _ => none
 
 /-- Observe a `cx_result` using Phase 4 arbitrary-precision `readbackBig`. -/
 def observeBig (sig : Sig) (fuel : Nat) (m : X86.Memory) (ty : FoTy) (status value : Word) :
@@ -441,5 +490,6 @@ theorem readbackBig_congr_read64 {m₁ m₂ : X86.Memory} (hr : ∀ a, m₁.read
             | error _ => rfl
             | ok v => exact readbackBig_congr_read64 hr sig fuel p.1 v
           · rfl
+  | _, .bytes, _ => by unfold readbackBig; rfl
 
 end IxCC.Rt

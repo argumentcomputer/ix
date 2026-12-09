@@ -32,6 +32,11 @@ theorem SameReadable.read? {m₁ m₂ : Memory} (h : SameReadable m₁ m₂) (w 
     exact Memory.readLittle_congr _ _ _ _ fun i hi => h.bytes _ (hall i hi)
   · rfl
 
+theorem arrayElems_congr {m₁ m₂ : Memory} (h : SameReadable m₁ m₂) (a : X86.Word) (off : Nat)
+    (k : Rc.Array.ElemKind) : ∀ (j n : Nat), arrayElems m₁ a off k j n = arrayElems m₂ a off k j n
+  | _, 0 => rfl
+  | j, n + 1 => by simp only [arrayElems, h.read?, arrayElems_congr h a off k (j + 1) n]
+
 /-- **Readback reads only readable bytes.** -/
 theorem readback_congr {m₁ m₂ : Memory} (h : SameReadable m₁ m₂) (sig : Sig) :
     ∀ (fuel : Nat) (ty : FoTy) (w : X86.Word), readback sig fuel m₁ ty w = readback sig fuel m₂ ty w
@@ -59,5 +64,7 @@ theorem readback_congr {m₁ m₂ : Memory} (h : SameReadable m₁ m₂) (sig : 
             | error e => rfl
           · rfl
         · rfl
+  | _, .bytes, w => by
+    simp only [readback, Memory.read64?, h.read?, arrayElems_congr h]
 
 end IxCC.Rt
