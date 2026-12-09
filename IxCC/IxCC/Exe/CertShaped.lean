@@ -1319,13 +1319,11 @@ theorem verifyExeBytesShapedWith_refines {exeBytes : ByteArray}
     rfl
   unfold verifyExeBytesTyped
   obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
-  rw [except_bind_eq hextM]
-  dsimp only at h ⊢
+  dsimp only at h
   obtain ⟨mode, hmodeM, h⟩ := except_bind_ok h
-  rw [except_bind_eq hmodeM]
   cases hm1 : (mode == modeRecheck) with
   | true =>
-    simp only [hm1, ↓reduceIte] at h ⊢
+    simp only [hm1, ↓reduceIte] at h
     obtain ⟨payload, h1, h⟩ := except_bind_ok h
     obtain ⟨claim, h2, h⟩ := except_bind_ok h
     obtain ⟨envBytes, h3, h⟩ := except_bind_ok h
@@ -1339,14 +1337,20 @@ theorem verifyExeBytesShapedWith_refines {exeBytes : ByteArray}
     obtain ⟨_, h11, h⟩ := except_bind_ok h
     obtain ⟨sc, -, h⟩ := except_bind_ok h
     cases h
+    unfold verifyCertSinglePassTyped at h9
+    obtain ⟨rc, hdec, hrep⟩ := except_bind_ok h9
+    have hroute := (Recheck.RouteCert.decodeText_ok hdec).1
+    have hrt : ∀ e, requireBool (decide (rc.route = payload.route)) e = .ok () := fun _ => by
+      rw [hroute]; simp [requireBool]
     refine ⟨rep, ?_⟩
-    simp only [bind, Except.bind, pure, Except.pure,
-      h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11]
+    unfold Check.envelope Check.textInputs Check.core
+    simp only [bind, Except.bind, pure, Except.pure, hextM, hmodeM, hm1, ↓reduceIte,
+      h1, h2, h3, h4, h5, h6, hdec, hrt, h7, h8, hrep, h10, h11]
   | false =>
-    simp only [hm1, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    simp only [hm1, Bool.false_eq_true, ↓reduceIte] at h
     cases hm2 : (mode == modeSuccinct) with
     | true =>
-      simp only [hm2, ↓reduceIte] at h ⊢
+      simp only [hm2, ↓reduceIte] at h
       obtain ⟨m02, h1, h⟩ := except_bind_ok h
       obtain ⟨_, h2, h⟩ := except_bind_ok h
       obtain ⟨_, h3, h⟩ := except_bind_ok h
@@ -1366,9 +1370,16 @@ theorem verifyExeBytesShapedWith_refines {exeBytes : ByteArray}
       obtain ⟨_, h16, h⟩ := except_bind_ok h
       obtain ⟨sc, -, h⟩ := except_bind_ok h
       cases h
+      unfold verifyCertSinglePassTyped at h13
+      obtain ⟨rc, hdec, hrep⟩ := except_bind_ok h13
+      have hroute := (Recheck.RouteCert.decodeText_ok hdec).1
+      have hrt : ∀ e, requireBool (decide (rc.route = payload.route)) e = .ok () := fun _ => by
+        rw [hroute]; simp [requireBool]
       refine ⟨rep, ?_⟩
-      simp only [bind, Except.bind, pure, Except.pure,
-        h1, h2, h3, h4, h4b, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16]
+      unfold Check.envelope Check.textInputs Check.core
+      simp only [bind, Except.bind, pure, Except.pure, hextM, hmodeM, hm1, hm2,
+        Bool.false_eq_true, ↓reduceIte, h1, h2, h3, h4, h4b, h5, h6, h7, h8, h9, h10, hdec, hrt,
+        h11, h12, hrep, h14, h15, h16]
     | false =>
       simp only [hm2, Bool.false_eq_true, ↓reduceIte] at h
       cases h

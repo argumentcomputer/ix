@@ -1521,6 +1521,175 @@ theorem replayRouteCert_sound {cfg : Recheck.Config} {inp : Recheck.Input}
     | plain _ => cases h
     | opt _ => cases h
 
+/-- What stage S0 (`Check.envelope`) established: the trailer split, the claim decoded from the
+payload, and either a Mode `0x01` payload or a Mode `0x02` header of the `soundness` kind with
+empty proof bytes, the payload as its inner bundle and the claim's role-table address. -/
+theorem _root_.IxCC.Check.envelope_spec {exeBytes : ByteArray} {ev : Check.Envelope}
+    (h : Check.envelope exeBytes = .ok ev) :
+    extractTrailer exeBytes = .ok (ev.coreSize, ev.payloadBytes) ∧
+    CompileClaim.ofClaimBytes ev.payload.claimBytes = some ev.claim ∧
+    ((ev.mode02? = none ∧ Payload.decode ev.payloadBytes = .ok ev.payload) ∨
+     (∃ m02 rt, ev.mode02? = some (m02, rt) ∧ decodeMode02Payload ev.payloadBytes = .ok m02 ∧
+        m02.certKind = .soundness ∧ m02.proofBytes.isEmpty = true ∧
+        Payload.decode m02.bundleBytes = .ok ev.payload ∧ ev.claim.roleTable = some rt)) := by
+  unfold Check.envelope at h
+  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
+  have hext := except_mapError_ok hextM
+  obtain ⟨mode, -, h⟩ := except_bind_ok h
+  split at h
+  · obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
+    obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+    cases h
+    exact ⟨hext, optionToExcept_ok hclmE, .inl ⟨rfl, except_mapError_ok hdecM⟩⟩
+  · split at h
+    · obtain ⟨m02, hm02M, h⟩ := except_bind_ok h
+      obtain ⟨_, hkindU, h⟩ := except_bind_ok h
+      have hkindEq : m02.certKind = .soundness := by
+        have hk := requireBool_ok hkindU
+        cases hm : m02.certKind with
+        | soundness => rfl
+        | production => rw [hm] at hk; cases hk
+      obtain ⟨_, hproofU, h⟩ := except_bind_ok h
+      obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+      obtain ⟨rt, hroleE, h⟩ := except_bind_ok h
+      cases h
+      exact ⟨hext, optionToExcept_ok hclmE, .inr ⟨m02, rt, rfl, except_mapError_ok hm02M, hkindEq,
+        requireBool_ok hproofU, except_mapError_ok hdecM, optionToExcept_ok hroleE⟩⟩
+    · cases h
+
+/-- `trailerCertLevel` reads the level of the payload `Check.envelope` decoded. -/
+theorem _root_.IxCC.Check.envelope_certLevel {exeBytes : ByteArray} {ev : Check.Envelope}
+    (h : Check.envelope exeBytes = .ok ev) :
+    trailerCertLevel exeBytes = .ok ev.payload.certLevel := by
+  unfold Check.envelope at h
+  unfold trailerCertLevel
+  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
+  obtain ⟨mode, hmodeM, h⟩ := except_bind_ok h
+  rw [except_bind_eq hextM]; dsimp only; rw [except_bind_eq hmodeM]
+  split at h
+  · rename_i hm1
+    simp only [hm1, ↓reduceIte]
+    obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
+    obtain ⟨_, _, h⟩ := except_bind_ok h
+    cases h
+    rw [except_bind_eq hdecM]; rfl
+  · rename_i hm1
+    simp only [hm1]
+    split at h
+    · rename_i hm2
+      simp only [hm2, ↓reduceIte]
+      obtain ⟨m02, hm02M, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
+      obtain ⟨_, hlvU, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      obtain ⟨_, _, h⟩ := except_bind_ok h
+      cases h
+      rw [except_bind_eq hm02M, except_bind_eq hdecM, except_bind_eq hlvU]; rfl
+    · cases h
+
+/-- What the text readers of `Check.textInputs` produced: the certificate text is the payload's
+UTF-8 bytes, and the typed certificate is what that text reads as under the payload's route. -/
+theorem _root_.IxCC.Check.textInputs_spec {ev : Check.Envelope} {extEnv? extEq? : Option ByteArray}
+    {envBytes : ByteArray} {equations : Lean.Json} {rc : RouteCert}
+    (h : Check.textInputs ev extEnv? extEq? = .ok (envBytes, equations, rc)) :
+    ∃ certText, String.fromUTF8? ev.payload.certBytes = some certText ∧
+      RouteCert.decodeText ev.payload.route certText = .ok rc := by
+  unfold Check.textInputs at h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  obtain ⟨certText, hutf, h⟩ := except_bind_ok h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  obtain ⟨rc', hdec, h⟩ := except_bind_ok h
+  cases h
+  exact ⟨certText, optionToExcept_ok hutf, hdec⟩
+
+/-- The `VerifiedExe` a Mode `0x01` envelope's checks return. -/
+def _root_.IxCC.Check.Envelope.verified01 (ev : Check.Envelope) (a : Recheck.Artifact)
+    (expectedCore : ByteArray) : VerifiedExe :=
+  { claim := ev.claim
+    exeKind := ev.payload.exeKind
+    layout := { stack := ev.payload.stack, region := ev.payload.region }
+    rootNames := ev.payload.rootNames
+    coreSize := expectedCore.size
+    payloadSize := ev.payloadBytes.size
+    objectSize := a.object.size
+    requiredIsa := requiredIsaOf a.backend.program
+    certMode := modeRecheck
+    certLevel := ev.payload.certLevel }
+
+/-- **Soundness of stages S1–S6** (`Check.core`), over typed inputs: the certificate's route is
+the trailer's, the closure was admitted and binds the claim's environment and role table, the
+typed replay certificate was replayed (`replayRouteCert`, with its seed closure, canonical
+relevance and `RouteReplayValid`), root 0 has the claim's arity, the core was rebuilt from the
+replayed artifact and the whole image is that core followed by the payload; the summary is the
+one of the envelope's mode, and a Mode `0x02` header binds the rebuilt core. -/
+theorem _root_.IxCC.Check.core_sound {exeBytes : ByteArray} {ev : Check.Envelope}
+    {envBytes : ByteArray} {equations : Lean.Json} {rc : RouteCert}
+    {limits : Ix.Kernel.Admission.Limits} {o : Check.CoreOut}
+    (h : Check.core exeBytes ev envBytes equations rc limits = .ok o) :
+    let selCfg : Recheck.Config := { names := ev.payload.rootNames }
+    let cfg : Recheck.Config := Recheck.Config.forInput selCfg o.inp
+    let a := o.replay.toRecheckArtifact
+    let layout : X86.Exe.Layout := { stack := ev.payload.stack, region := ev.payload.region }
+    rc.route = ev.payload.route ∧
+    Recheck.ingress envBytes equations
+      (CompileClaim.selectTargetRoots selCfg equations ev.claim.target) limits = .ok o.inp ∧
+    o.inp.env.root = ev.claim.env ∧
+    o.inp.env.bindingAddress = ev.claim.roleTable ∧
+    replayRouteCert cfg o.inp ev.claim rc limits = .ok o.replay ∧
+    (∃ cl, CompileClaim.checkSeedClosure o.inp ev.claim.target rc.table limits = .ok cl) ∧
+    Recheck.checkCanonicalRelevance cfg o.inp rc.table rc.relevance = true ∧
+    RouteReplayValid cfg o.inp ev.claim rc o.replay ∧
+    (∃ r, a.roots.head? = some r ∧ r.params = ev.claim.abiArity) ∧
+    rebuildExpectedCore a ev.payload.exeKind layout = .ok o.expectedCore ∧
+    ev.coreSize = o.expectedCore.size ∧
+    checkTrailer o.expectedCore ev.payloadBytes exeBytes = true ∧
+    (ev.mode02? = none → o.verified = ev.verified01 a o.expectedCore) ∧
+    (∀ m02 rt, ev.mode02? = some (m02, rt) →
+      let metrics := IxCC.computeQualityMetrics a o.expectedCore (policyTierOf ev.claim.policy)
+      o.verified = { ev.verified01 a o.expectedCore with
+        certMode := modeSuccinct, coreHash? := some m02.coreHash, metrics? := some metrics,
+        mode02? := some m02 } ∧
+      IxCC.checkMode02Header m02 o.expectedCore ev.claim.env rt ev.claim.target layout
+        metrics = true) := by
+  unfold Check.core at h
+  obtain ⟨_, hrtU, h⟩ := except_bind_ok h
+  have hrt : rc.route = ev.payload.route := of_decide_eq_true (requireBool_ok hrtU)
+  obtain ⟨inp, hing, h⟩ := except_bind_ok h
+  obtain ⟨_, hIdU, h⟩ := except_bind_ok h
+  have hIdCheck := requireBool_ok hIdU
+  simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
+  obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
+  obtain ⟨rep, hrep, h⟩ := except_bind_ok h
+  obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
+  obtain ⟨_, htrU, h⟩ := except_bind_ok h
+  have htr := requireBool_ok htrU
+  simp only [Bool.and_eq_true, beq_iff_eq] at htr
+  obtain ⟨hcoreEq, hchk⟩ := htr
+  obtain ⟨hseed, hrel, hvalid, hparams⟩ := replayRouteCert_sound hrep
+  cases hm : ev.mode02? with
+  | none =>
+    rw [hm] at h
+    cases h
+    exact ⟨hrt, hing, henvRoot, hroleAddr, hrep, hseed, hrel, hvalid, hparams, hcore, hcoreEq,
+      hchk, fun _ => rfl, fun _ _ hs => by cases hs⟩
+  | some p =>
+    obtain ⟨m02, rt⟩ := p
+    rw [hm] at h
+    obtain ⟨_, hhdrU, h⟩ := except_bind_ok h
+    cases h
+    refine ⟨hrt, hing, henvRoot, hroleAddr, hrep, hseed, hrel, hvalid, hparams, hcore, hcoreEq,
+      hchk, ?_, ?_⟩
+    · intro hn
+      cases hn
+    intro m02' rt' hs
+    cases hs
+    exact ⟨rfl, requireBool_ok hhdrU⟩
+
 /-- Exact decomposition of `verifyExeBytesTyped`: establishes every guarantee of
 `verifyExeBytes_sound` for the EXACT returned typed replay `rep` — including
 `TypedReplayValid` (preserving `Recheck.RcReplay.Front`, `OptArtifact`, and
@@ -1599,97 +1768,51 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
         ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
           Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) := by
   unfold verifyExeBytesTyped at h
-  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
-  have hext := except_mapError_ok hextM
-  obtain ⟨mode, hmodeM, h⟩ := except_bind_ok h
-  split at h
-  · -- Mode 0x01 (`modeRecheck`)
-    obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
-    have hdec := except_mapError_ok hdecM
-    obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
-    have hclm := optionToExcept_ok hclmE
-    obtain ⟨envBytes, -, h⟩ := except_bind_ok h
-    obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
-    obtain ⟨certText, -, h⟩ := except_bind_ok h
-    obtain ⟨equations, -, h⟩ := except_bind_ok h
-    obtain ⟨inp, hing, h⟩ := except_bind_ok h
-    obtain ⟨_, hIdU, h⟩ := except_bind_ok h
-    have hIdCheck := requireBool_ok hIdU
-    simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
-    obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
-    obtain ⟨rep', hsingleT, h⟩ := except_bind_ok h
-    obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
-    obtain ⟨_, htrU, h⟩ := except_bind_ok h
-    have htr := requireBool_ok htrU
-    simp only [Bool.and_eq_true, beq_iff_eq] at htr
-    obtain ⟨hcoreEq, hchk⟩ := htr
-    cases h
-    obtain ⟨hsingle, htyped, hparams⟩ := verifyCertSinglePassTyped_sound hsingleT
-    obtain ⟨tc, cl, hkf4, hacc, hrest, hmod, hrel, hass, hvp, hImmRun, hRcRun, hPlain, hMachine⟩ :=
-      verifyExePayload_body_sound_at hsingle hcore
-    rw [hcoreEq] at hext
-    exact ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, expectedCore,
-      htyped, hparams, hext, .inl ⟨rfl, hdec⟩, hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
+  obtain ⟨ev, hev, h⟩ := except_bind_ok h
+  obtain ⟨⟨envBytes, equations, rc⟩, hin, h⟩ := except_bind_ok h
+  obtain ⟨⟨verified, rep', inp, expectedCore⟩, ho, h⟩ := except_bind_ok h
+  cases h
+  obtain ⟨hext, hclm, hmodes⟩ := Check.envelope_spec hev
+  obtain ⟨certText, -, hdec⟩ := Check.textInputs_spec hin
+  obtain ⟨-, hing, henvRoot, hroleAddr, hrep, -, -, -, -, hcore, hcoreEq, hchk, hv01, hv02⟩ :=
+    Check.core_sound ho
+  have hsingleT : verifyCertSinglePassTyped
+      (Recheck.Config.forInput { names := ev.payload.rootNames } inp)
+      inp ev.claim ev.payload.route certText limits = .ok rep' := by
+    unfold verifyCertSinglePassTyped; rw [hdec]; exact hrep
+  obtain ⟨hsingle, htyped, hparams⟩ := verifyCertSinglePassTyped_sound hsingleT
+  obtain ⟨tc, cl, hkf4, hacc, hrest, hmod, hrel, hass, hvp, hImmRun, hRcRun, hPlain, hMachine⟩ :=
+    verifyExePayload_body_sound_at hsingle hcore
+  rw [hcoreEq] at hext
+  rcases hmodes with ⟨hm, hdecP⟩ | ⟨m02, rt, hm, hm02, hkindEq, hproofEmpty, hdecP, hroleSome⟩
+  · have hv := hv01 hm
+    simp only at hv
+    subst hv
+    exact ⟨ev.payloadBytes, ev.payload, envBytes, equations, certText, inp, tc, cl, expectedCore,
+      htyped, hparams, hext, .inl ⟨rfl, hdecP⟩, hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest,
+      hmod, hrel, hass, hvp, hchk,
+      checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
+      (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
+      fun _ => hImmRun, rfl, hRcRun, hPlain, hMachine⟩
+  · obtain ⟨hv, hm02Hdr⟩ := hv02 m02 rt hm
+    simp only at hv hm02Hdr
+    subst hv
+    have hm02Parts := IxCC.checkMode02Header_ok hm02Hdr
+    have hmetEq : m02.metrics =
+        IxCC.computeQualityMetrics rep'.toRecheckArtifact expectedCore
+          (policyTierOf ev.claim.policy) :=
+      hm02Parts.2.2.2.2.2
+    have hroleEq : rt = m02.roleTableAddr := hm02Parts.2.2.1.symm
+    rw [hroleEq] at hroleSome hm02Hdr
+    exact ⟨ev.payloadBytes, ev.payload, envBytes, equations, certText, inp, tc, cl, expectedCore,
+      htyped, hparams, hext,
+      .inr ⟨rfl, m02, hm02, hkindEq, hproofEmpty, hdecP, rfl, rfl, congrArg some hmetEq.symm,
+        hroleSome, hm02Hdr⟩,
+      hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
       hrel, hass, hvp, hchk,
       checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
       (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
       fun _ => hImmRun, rfl, hRcRun, hPlain, hMachine⟩
-  · split at h
-    · -- Mode 0x02 (`modeSuccinct`)
-      obtain ⟨m02, hm02M, h⟩ := except_bind_ok h
-      have hm02 := except_mapError_ok hm02M
-      obtain ⟨_, hkindU, h⟩ := except_bind_ok h
-      have hkindEq : m02.certKind = .soundness := by
-        have hk := requireBool_ok hkindU
-        cases hm : m02.certKind with
-        | soundness => rfl
-        | production => rw [hm] at hk; cases hk
-      obtain ⟨_, hproofU, h⟩ := except_bind_ok h
-      have hproofEmpty : m02.proofBytes.isEmpty = true := requireBool_ok hproofU
-      obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
-      have hdec := except_mapError_ok hdecM
-      obtain ⟨_, hlvU, h⟩ := except_bind_ok h
-      obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
-      have hclm := optionToExcept_ok hclmE
-      obtain ⟨roleTableAddr, hroleE, h⟩ := except_bind_ok h
-      have hroleSome := optionToExcept_ok hroleE
-      obtain ⟨envBytes, -, h⟩ := except_bind_ok h
-      obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
-      obtain ⟨certText, -, h⟩ := except_bind_ok h
-      obtain ⟨equations, -, h⟩ := except_bind_ok h
-      obtain ⟨inp, hing, h⟩ := except_bind_ok h
-      obtain ⟨_, hIdU, h⟩ := except_bind_ok h
-      have hIdCheck := requireBool_ok hIdU
-      simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
-      obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
-      obtain ⟨rep', hsingleT, h⟩ := except_bind_ok h
-      obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
-      obtain ⟨_, htrU, h⟩ := except_bind_ok h
-      have htr := requireBool_ok htrU
-      simp only [Bool.and_eq_true, beq_iff_eq] at htr
-      obtain ⟨hcoreEq, hchk⟩ := htr
-      obtain ⟨_, hm02HdrU, h⟩ := except_bind_ok h
-      have hm02Hdr := requireBool_ok hm02HdrU
-      have hm02Parts := IxCC.checkMode02Header_ok hm02Hdr
-      cases h
-      obtain ⟨hsingle, htyped, hparams⟩ := verifyCertSinglePassTyped_sound hsingleT
-      obtain ⟨tc, cl, hkf4, hacc, hrest, hmod, hrel, hass, hvp, hImmRun, hRcRun, hPlain, hMachine⟩ :=
-        verifyExePayload_body_sound_at hsingle hcore
-      rw [hcoreEq] at hext
-      have hmetEq : m02.metrics =
-          IxCC.computeQualityMetrics rep.toRecheckArtifact expectedCore (policyTierOf claim.policy) :=
-        hm02Parts.2.2.2.2.2
-      have hroleEq : roleTableAddr = m02.roleTableAddr := hm02Parts.2.2.1.symm
-      rw [hroleEq] at hroleSome hm02Hdr
-      exact ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, expectedCore,
-        htyped, hparams, hext,
-        .inr ⟨rfl, m02, hm02, hkindEq, hproofEmpty, hdec, rfl, rfl, congrArg some hmetEq.symm, hroleSome, hm02Hdr⟩,
-        hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
-        hrel, hass, hvp, hchk,
-        checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
-        (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
-        fun _ => hImmRun, rfl, hRcRun, hPlain, hMachine⟩
-    · cases h
 
 /-- Exact decomposition of `verifyExeBytesTyped`: establishes every guarantee of
 `verifyExeBytes_sound` for the EXACT returned typed replay `rep` — including
@@ -2159,51 +2282,15 @@ theorem verifyExeBytesTyped_certLevel {exeBytes : ByteArray} {extEnv? extEq? : O
     (h : verifyExeBytesTyped exeBytes extEnv? extEq? limits = .ok (v, rep)) :
     trailerCertLevel exeBytes = .ok v.certLevel := by
   unfold verifyExeBytesTyped at h
-  unfold trailerCertLevel
-  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
-  obtain ⟨mode, hmodeM, h⟩ := except_bind_ok h
-  rw [except_bind_eq hextM]; dsimp only; rw [except_bind_eq hmodeM]
-  split at h
-  · rename_i hm1
-    simp only [hm1, ↓reduceIte]
-    obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
-    obtain ⟨_, _, h⟩ := except_bind_ok h
-    obtain ⟨_, _, h⟩ := except_bind_ok h
-    obtain ⟨_, _, h⟩ := except_bind_ok h
-    obtain ⟨_, _, h⟩ := except_bind_ok h
-    obtain ⟨_, _, h⟩ := except_bind_ok h
-    obtain ⟨_, _, h⟩ := except_bind_ok h
-    obtain ⟨_, _, h⟩ := except_bind_ok h
-    obtain ⟨_, _, h⟩ := except_bind_ok h
-    obtain ⟨_, _, h⟩ := except_bind_ok h
-    obtain ⟨_, _, h⟩ := except_bind_ok h
-    cases h
-    rw [except_bind_eq hdecM]; rfl
-  · rename_i hm1
-    simp only [hm1]
-    split at h
-    · rename_i hm2
-      simp only [hm2, ↓reduceIte]
-      obtain ⟨m02, hm02M, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
-      obtain ⟨_, hlvU, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      obtain ⟨_, _, h⟩ := except_bind_ok h
-      cases h
-      rw [except_bind_eq hm02M, except_bind_eq hdecM, except_bind_eq hlvU]; rfl
-    · cases h
+  obtain ⟨ev, hev, h⟩ := except_bind_ok h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  obtain ⟨o, ho, h⟩ := except_bind_ok h
+  cases h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hv01, hv02⟩ := Check.core_sound ho
+  rw [Check.envelope_certLevel hev]
+  rcases (Check.envelope_spec hev).2.2 with ⟨hm, -⟩ | ⟨m02, rt, hm, -⟩
+  · rw [hv01 hm]; rfl
+  · rw [(hv02 m02 rt hm).1]; rfl
 
 /-- `trailerCertLevel` agrees with `VerifiedExe.certLevel` returned by `verifyExeBytes`. -/
 theorem verifyExeBytes_certLevel {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
