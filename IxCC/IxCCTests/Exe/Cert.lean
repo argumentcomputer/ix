@@ -646,6 +646,42 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       runChecked a "array_qsort_grounded 1000" aqgExe ["1000"] 0 "1000413603308\n" ""
   out := out.push "array_qsort_grounded (plain, grounded, trap-allowing): compiled and verified"
 
+  -- 1d. Array-valued roots at `--rc on --shape-only` (readback type `.arr .nat`): an array of
+  --     words (`ArrayQsortBench.mkArray : Nat → Array UInt32`) and a `ByteArray`
+  --     (`Blake3Bench.mkInput : Nat → ByteArray`). The object's certificate is re-checked by
+  --     `check-cert`; the executable shell renders no array, so `--exe` declines the root.
+  let arrRoots : List (String × String × String) :=
+    [("array-qsort", "ArrayQsortBench.mkArray", "mk_array_shaped"),
+     ("blake3", "Blake3Bench.mkInput", "blake3_mk_input_shaped")]
+  for (closure, root, name) in arrRoots do
+    let closureArgs := [s!"{arrFx}/{closure}.ixe", "--equations", s!"{arrFx}/{closure}.equations.json",
+      "--root", root]
+    let certFile := work / s!"{name}.cert.json"
+    let (cOut, cCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile"] ++ closureArgs ++ ["--rc", "on", "--shape-only", "-o", (work / s!"{name}.o").toString,
+        "--emit-cert", certFile.toString]))
+    expect a (cCode == 0 && (cOut.splitOn "certification: shaped, trap-allowing (").length > 1)
+      s!"{root}: compile --rc on --shape-only accepted at shaped, trap-allowing (exit {cCode}): {cOut}"
+    if cCode == 0 then
+      let (vOut, vCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+        (["check-cert"] ++ closureArgs ++ ["--cert", certFile.toString]))
+      expectEq a vCode 0 s!"ixcc check-cert ({root}): {vOut}"
+    let exe := work / name
+    let (eOut, eCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile"] ++ closureArgs ++ ["--rc", "on", "--shape-only", "--exe", exe.toString, "--embed-cert"]))
+    expect a (eCode != 0 && (eOut.splitOn "exe.result").length > 1 && !(← exe.pathExists))
+      s!"{root}: compile --exe declines an array root with exe.result (exit {eCode}): {eOut}"
+    out := out.push s!"{name} (plain RC, array root, shaped, trap-allowing): compiled, certificate re-checked"
+
+  -- An `Array Nat` root whose closure has no array primitive (`Blake3Bench.sched0`) is refused at
+  -- the root shape check.
+  let (sOut, sCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", s!"{arrFx}/blake3.ixe", "--equations", s!"{arrFx}/blake3.equations.json",
+     "--root", "Blake3Bench.sched0", "--rc", "on", "--shape-only",
+     "-o", (work / "blake3_sched0.o").toString])
+  expect a (sCode != 0 && (sOut.splitOn "shape.root").length > 1)
+    s!"Blake3Bench.sched0: refused at shape.root (exit {sCode}): {sOut}"
+
   -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy; optimized and grounded by default)
   let fibRcExe := work / "fib_rc_cert"
   let c2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
