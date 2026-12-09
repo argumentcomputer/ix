@@ -92,6 +92,27 @@ theorem firHasArrPrim_eq (F : Fir.Program) : Own.Plain.firHasArrPrim F = F.hasAr
   | none => rfl
   | some fd => exact codeHasArrPrim_eq fd.body
 
+theorem useDeepStaticFree_arrayFree {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (h : useDeepStaticFree F bodies borrows uniqs = true) : F.hasArrPrim = false := by
+  unfold useDeepStaticFree at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact (firHasArrPrim_eq F).symm.trans h.1.1
+
+theorem Public.usesArrLowering_of_hasArrPrim {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {borrows : Own.Plain.BorrowSigs}
+    {uniqs : Own.Plain.UniqSigs} (harr : F.hasArrPrim = true) :
+    Public.usesArrLowering F bodies borrows uniqs = true := by
+  cases h : useDeepStaticFree F bodies borrows uniqs with
+  | false => simp [Public.usesArrLowering, h]
+  | true => rw [useDeepStaticFree_arrayFree h] at harr; cases harr
+
+theorem Public.useDeepStaticFree_of_not_usesArrLowering {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {borrows : Own.Plain.BorrowSigs}
+    {uniqs : Own.Plain.UniqSigs} (h : Public.usesArrLowering F bodies borrows uniqs = false) :
+    useDeepStaticFree F bodies borrows uniqs = true := by
+  simpa [Public.usesArrLowering] using h
+
 theorem checkProgramAuto_arr_iff {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {candidate : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     (harr : F.hasArrPrim = true) :

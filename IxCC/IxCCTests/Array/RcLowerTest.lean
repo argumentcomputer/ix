@@ -987,7 +987,7 @@ def run (logs : System.FilePath) : IO Nat := do
     | throw (IO.userError "FAIL RcLowerTest: Cfg.Rc.generate failed on progArrayFree")
   let cand := Cfg.Rc.Raw.withLayout progArrayFree cand0
   let lowDirect ← IO.ofExcept <|
-    Cfg.Rc.Public.lower { names := ["sum_pairs"] } progArrayFree bodies cand borrows uniqs
+    Cfg.Rc.Public.lowerUnifiedAuto { names := ["sum_pairs"] } progArrayFree bodies cand borrows uniqs
   -- Also compare full compiled ELF64 object bytes!
   let cfgFree : Recheck.Config := { names := ["sum_pairs"] }
   let (certFree, artUnified) ← match Recheck.RcReplay.produceArrFir cfgFree progArrayFree with
@@ -995,7 +995,9 @@ def run (logs : System.FilePath) : IO Nat := do
     | .error e => throw (IO.userError s!"FAIL produceArrFir(arrayFree): {e.render}")
   let layoutFree : Cfg.Rc.Native.Layout :=
     ⟨cand.base.size, cand.base.ctors.filter (fun c => c.arity > 0)⟩
-  let envFree := layoutFree.env cfgFree.env
+  let envFree :=
+    if Cfg.Rc.Public.usesArrLowering progArrayFree bodies borrows uniqs then layoutFree.arrEnv cfgFree.env
+    else layoutFree.env cfgFree.env
   let xvDirect ← IO.ofExcept <| (Xv.Select.select lowDirect.runtime.program).mapError (fun e => (Recheck.Err.ofSelect e).render)
   let xlDirect ← IO.ofExcept <| Xv.Alloc.applyProgram xvDirect certFree.alloc
   let provenance := cfgFree.provenance.getD (.ixir1Policy default 3 1)

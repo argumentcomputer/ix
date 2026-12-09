@@ -36,8 +36,8 @@ def fail {α : Type} (msg : String) : IO α := throw (IO.userError msg)
 /-- The plain-RC certificate for any ownership map: `finishPlainRcWith` with `bodies` in place of
 the canonical map and without its admission (test-only and untrusted: the verifier decides). It
 lowers as the replay (`RcReplay.runFrontUnified`) does, through `Raw.withLayout` and
-`Cfg.Rc.Public.lowerAuto`: the certificate's allocation outcomes are checked against that lowering's
-program, so any other lowering is refused at `alloc.shape`. -/
+`Cfg.Rc.Public.lowerUnifiedAuto`: the certificate's allocation outcomes are checked against that
+lowering's program, so any other lowering is refused at `alloc.shape`. -/
 def finishWith (cfg : Recheck.Config) (front : Recheck.RcReplay.ProducedFir)
     (bodies : Src.NatMap Code) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf) (useFull : Bool := false) :
@@ -45,13 +45,15 @@ def finishWith (cfg : Recheck.Config) (front : Recheck.RcReplay.ProducedFir)
   let some candidate₀ := Cfg.Rc.generate front.fir bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
   let candidate := Cfg.Rc.Raw.withLayout front.fir candidate₀
-  let lowered ← (Cfg.Rc.Public.lowerAuto { names := cfg.names } front.fir bodies candidate borrows uniqs).mapError
+  let lowered ← (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } front.fir bodies candidate borrows uniqs).mapError
     fun message => { stage := .rt, code := "rc.lower", message }
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout :=
     ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let rcEnv := layout.env cfg.env
+  let rcEnv :=
+    if Cfg.Rc.Public.usesArrLowering front.fir bodies borrows uniqs then layout.arrEnv cfg.env
+    else layout.env cfg.env
   let (xv, _) ← (Xv.Select.run lowered.runtime.program).mapError Recheck.Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }

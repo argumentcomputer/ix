@@ -321,10 +321,13 @@ def ArrFirFront.reps (f : ArrFirFront) : Lir.FunId → Option (List Xv.Stacking.
 def ArrFirFront.layout (f : ArrFirFront) : Cfg.Rc.Native.Layout :=
   ⟨f.cfg.base.size, f.cfg.base.ctors.filter (fun c => c.arity > 0)⟩
 
-/-- On the array route, `Gen.decArr` and the boxed array runtime procedures use the tight
-per-procedure clobber environment `layout.arrEnv base`; array-free programs retain `layout.env base`. -/
+/-- On the array lowering (`Cfg.Rc.Public.usesArrLowering`), `Gen.decArr` and the boxed array
+runtime procedures use the tight per-procedure clobber environment `layout.arrEnv base`; the deep
+static-free lowering uses `layout.env base`. -/
 def ArrFirFront.env (f : ArrFirFront) (base : Xv.Xl.Env) : Xv.Xl.Env :=
-  if f.fir.hasArrPrim then f.layout.arrEnv base else f.layout.env base
+  if Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs then
+    f.layout.arrEnv base
+  else f.layout.env base
 
 /-- Checked end-to-end artifact for FIR-level certified RC compilation. -/
 structure ArrFirArtifact where
@@ -373,10 +376,12 @@ def runArrFir (cfg : Config) (fir : Fir.Program) (c : ArrFirCert)
   let backend ← (Backend.finish xl.main stacked program exports provenance).mapError Err.ofBackend
   return { front := f, xv, xl, stacked, program, exports, backend }
 
-/-- Unified clobber environment for `Front`: uses tight per-proc `layout.arrEnv base` on
-array-using programs and preserves `layout.env base` identically on array-free programs. -/
+/-- Clobber environment for `Front`: the tight per-procedure `layout.arrEnv base` on the array
+lowering (`Cfg.Rc.Public.usesArrLowering`), `layout.env base` on the deep static-free one. -/
 def Front.envUnified (f : Front) (base : Xv.Xl.Env) : Xv.Xl.Env :=
-  if f.fir.hasArrPrim then f.layout.arrEnv base else f.layout.env base
+  if Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs then
+    f.layout.arrEnv base
+  else f.layout.env base
 
 /-- Source-level plain-RC front replay (`Fir.lowerArr` + `Cfg.Rc.Public.lowerUnifiedAuto`). -/
 def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert)

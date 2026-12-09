@@ -6,15 +6,18 @@ import IxCC.Rt.Rc.Proof.Readback.View
 
 /-! # End-to-End Soundness of Unified Certified Plain-RC Replay (`RcReplay.soundUnified`)
 
-Certifies `RcReplay.runUnified` and `RcReplay.runFrontUnified` across BOTH:
-* array-free programs (`F.hasArrPrim = false`, lowering via `Cfg.Rc.Public.lower` + `layout.env`),
-* array-using programs (`F.hasArrPrim = true`, lowering via `Cfg.Rc.ArrayPublic.lower` +
-  `layout.arrEnv` with verified static `ElemKind` and width-parametric raw scalar registers for
-  all 12/12 `Src.ArrOp`s including `ofList` and `toList`).
+Certifies `RcReplay.runUnified` and `RcReplay.runFrontUnified` across both lowerings of
+`Cfg.Rc.Public.lowerUnifiedAuto`:
+* the array lowering (`Cfg.Rc.Public.usesArrLowering`: `Cfg.Rc.ArrayPublic.lower` +
+  `layout.arrEnv`, verified static `ElemKind` and width-parametric raw scalar registers, all
+  12/12 `Src.ArrOp`s including `ofList` and `toList`), for array-using programs and array-free
+  programs without deep uniqueness;
+* the deep static-free lowering (`Cfg.Rc.Public.lowerAuto` + `layout.env`) for array-free
+  programs admitted with deep uniqueness.
 
 Exports `RcReplay.object_refinesUnified`, `RcReplay.object_refinesUnified_at`,
 `RcReplay.soundUnified`, `RcReplay.soundUnified_at`, `RcReplay.driver_exists_unified`,
-and the linked soundness/safety/divergence corollaries, matching `ObjectSound.lean` verbatim. -/
+and the linked soundness/safety/divergence corollaries. -/
 
 set_option autoImplicit false
 
@@ -749,9 +752,9 @@ private theorem arrHeapState_numeric_roots {P : Cfg.Rc.Program} {pairs : List (N
   exact ⟨heap.ready.congr_external hext, heap.ordered, heap.compatible, heap.extent⟩
 
 /-- Clock scaling function for unified loaded calls: `Cfg.Rc.ArrayInline.arrInlineEntryClock` on
-array-using programs and `Cfg.Rc.Inline.inlineEntryClock` on array-free programs. -/
+the array lowering and `Cfg.Rc.Inline.inlineEntryClock` on the deep static-free lowering. -/
 def unifiedEntryClock (f : Front) : Nat → Nat :=
-  if f.fir.hasArrPrim then Cfg.Rc.ArrayInline.arrInlineEntryClock f.lowered.program
+  if Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs then Cfg.Rc.ArrayInline.arrInlineEntryClock f.lowered.program
   else Cfg.Rc.Inline.inlineEntryClock f.lowered.program
 
 theorem unifiedEntryClock_pos (f : Front) (k : Nat) : 0 < unifiedEntryClock f k := by
@@ -782,37 +785,15 @@ theorem loaded_call_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {
     have exported' : fn ∈ f.cfg.base.exports := by
       rw [Cfg.Rc.generate_exports generated]; exact exported
     unfold unifiedEntryClock
-    cases harr : f.fir.hasArrPrim with
+    cases huse : Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs with
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte]
       have hpubAuto : Cfg.Rc.Public.lowerAuto { names := cfg.names } f.fir f.own.bodies f.cfg
           f.own.borrows f.own.uniqs = .ok ⟨f.lowered, f.drop⟩ := by
-        simpa [Cfg.Rc.Public.lowerUnifiedAuto, harr] using hlow
-      rcases Cfg.Rc.checkScopedProgramAuto_cases_deepFirst checked with ⟨hno, hsh⟩ | ⟨_, _, hdeep⟩
-      · have hpub : Cfg.Rc.Public.lower { names := cfg.names } f.fir f.own.bodies f.cfg
-            f.own.borrows f.own.uniqs = .ok ⟨f.lowered, f.drop⟩ := by
-          rw [← Cfg.Rc.Public.Spec.lowerAuto_eq_lower_of_not_deep hno (Cfg.Rc.checkScopedProgram_parts hsh).1]
-          exact hpubAuto
-        obtain ⟨pairs, functions, left, initialized, base, limit, admission, init, post, heap, _⟩ :=
-          numeric_entry hsh hpub sourceLookup encoded arity exported' region readable
-        obtain ⟨den, balance, represented, compatible⟩ :=
-          numeric_inputs (P := f.cfg) pairs encoded
-        have simulation := public_entry_eval_sim admission hpub sourceLookup den
-          (numeric_selectOwned_balance _ numbers balance)
-          (fun v hv => numeric_selectBorrowed_reachable {} _ _ numbers v hv)
-          (fun v hv => numeric_selectUnique_uniq f.fir.ctors {} _ _ _ _ numbers v hv)
-          represented (entry_of_export admission.rawOk exported') compatible
-          (by simpa only [Own.litArgs, List.length_map] using arity)
-          (heap.numeric_selectOwned _ numbers)
-        have observed := simulation.map_right fun output =>
-          entry.observe model.fuel output.1 output.2
-        refine Sim.ofEq (observed.mono ?_) (fun _ => rfl) ?_
-        · rintro logical observation ⟨output, retained, rfl⟩
-          obtain ⟨returned, rfl⟩ := retained
-          exact returned_view_arr returned entry rfl
-        · intro clock
-          simp only [Front.loaded, Rt.Loaded.ofLowered, Rt.Loaded.call, encoded]
-          rw [init clock, Result.bind_ok]
+        simpa [Cfg.Rc.Public.lowerUnifiedAuto, huse] using hlow
+      have huseDeep := Cfg.Rc.Public.useDeepStaticFree_of_not_usesArrLowering huse
+      rcases Cfg.Rc.checkScopedProgramAuto_cases_deepFirst checked with ⟨hno, _⟩ | ⟨_, _, hdeep⟩
+      · rw [huseDeep] at hno; cases hno
       · obtain ⟨pairs, functions, left, initialized, base, limit, admission, init, post, heap⟩ :=
           deep_numeric_entry hdeep hpubAuto sourceLookup encoded arity exported' region readable
         obtain ⟨den, balance, represented, compatible⟩ :=
@@ -838,7 +819,7 @@ theorem loaded_call_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {
       simp only [↓reduceIte]
       have harrPub : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
           f.own.borrows f.own.uniqs ll = .ok ⟨f.lowered, f.drop⟩ := by
-        simpa [Cfg.Rc.Public.lowerUnifiedAuto, harr] using hlow
+        simpa [Cfg.Rc.Public.lowerUnifiedAuto, huse] using hlow
       obtain ⟨_, pairs, functions, admission, _⟩ := ArrCodeAdmission.of_public harrPub
       obtain ⟨left, initialized, base, limit, init, _, emptyHeap⟩ :=
         arr_public_init_heap harrPub pairs (budget := model.budget) region readable

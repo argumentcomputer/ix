@@ -346,13 +346,16 @@ def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Prog
   if !(Rt.lowerStrs candidate.base).isEmpty then
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the Phase 1 RC path requires DR3/DR4 Rt.lowerRep" }
-  let lowered ← (Cfg.Rc.Public.lowerAuto { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs).mapError
+  let lowered ← (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs).mapError
     fun message => { stage := .rt, code := "rc.lower", message }
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout :=
     ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let rcEnv := layout.env cfg.env
+  let rcEnv :=
+    if Cfg.Rc.Public.usesArrLowering front.fir admittedOwn.bodies admittedOwn.borrows
+        admittedOwn.uniqs then layout.arrEnv cfg.env
+    else layout.env cfg.env
   let (xv, _) ← (Xv.Select.run lowered.runtime.program).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }

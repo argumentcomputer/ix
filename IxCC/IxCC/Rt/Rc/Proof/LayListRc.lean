@@ -7,7 +7,7 @@ import IxCC.Rt.Rc.Array.Proof.OpsListBoxed
 
 Bridges the standard-input shell's cell builder (`X86.Exe.Bytes.layList`) into the certified
 plain-RC runtime semantics (`Cfg.Rc.Proof.Array.arr_public_entry_eval_sim` and
-`Cfg.Rc.Native.Spec.public_entry_eval_sim`) through the entry wrappers of
+`Cfg.Rc.Native.Spec.deep_public_entry_eval_sim`) through the entry wrappers of
 `Recheck.RcReplay.wrapBytesProgram`, without touching `X86.Exe.Bytes.Proof` or any
 counted-heap runtime proof:
 
@@ -25,9 +25,11 @@ counted-heap runtime proof:
    + `ReachableFrom`, and tail-calls `rootFn`, simulating `Fir.run` on `firByteArr bs`.
 4. **Array-free (`hasArrPrim = false`) bridge (`bytesListEntry_sim_fir`)**: executing
    `bytesListEntry` re-stamps each `List.cons` cell's header in-place to
-   `Rt.Rc.dynamicHeader 2 3 1 1`, constructs `HeapState` (`Gen.AllocatorReady`) + `Balance` +
-   `UniqVal` + `ReachableFrom`, and tail-calls `rootFn`, simulating `Fir.run` on
-   `firByteList nilInfo consInfo bs`. -/
+   `Rt.Rc.dynamicHeader 2 3 1 1`, constructs `Gen.AllocatorReady` + `Balance` + `UniqVal` +
+   `ReachableFrom`, and tail-calls `rootFn`, simulating `Fir.run` on
+   `firByteList nilInfo consInfo bs`. On the deep static-free lowering the heap is a `HeapState`;
+   on the array lowering it is lifted to `ArrHeapState` (`AllocatorReady.toUnified`, no cell keyed
+   `.arr`), every cons cell and `nil` boxed. -/
 
 set_option autoImplicit false
 
@@ -1396,7 +1398,7 @@ theorem bytesArrEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : C
   obtain ⟨_, _, _, _, _, generated, checked, _, hlow⟩ := runFrontUnified_spec accepted
   have harrPub : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
       f.own.borrows f.own.uniqs ll = .ok ⟨f.lowered, f.drop⟩ := by
-    simpa [Cfg.Rc.Public.lowerUnifiedAuto, harr] using hlow
+    simpa [Cfg.Rc.Public.lowerUnifiedAuto, Cfg.Rc.Public.usesArrLowering_of_hasArrPrim harr] using hlow
   obtain ⟨_, pairs, funcs, admission, _⟩ := ArrCodeAdmission.of_public harrPub
   have hlen : funcs.length = (layoutOf f.cfg).sourceCount := by
     simpa [layoutOf] using (functionsRaw_spec admission.lowering).1
@@ -2126,6 +2128,7 @@ theorem bytesListEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : 
     (hConsTag : consInfo.tag = 1) (hConsArity : consInfo.arity = 2) (hConsFl : consInfo.fieldless = false)
     (hConsNobj : consInfo.nobj = 2) (hConsNsc : consInfo.nscalar = 0)
     (hConsShared : consInfo.fieldKinds = List.replicate 2 .shared)
+    (hNilNotArr : nilInfo.key ≠ .arr) (hConsNotArr : consInfo.key ≠ .arr)
     {D : Driver} (hreg : D.ctx = D.region + 64) (hctxLo : 64 ≤ D.ctx.toNat)
     {mem0 : Memory} {base limit : Word} {regionBytes : Nat}
     (hready0 : Gen.AllocatorReady maxClass ({} : Own.Heap) (fun _ => none) mem0 (fun _ => 0)
@@ -2142,12 +2145,6 @@ theorem bytesListEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : 
         (fun clock => Lir.eval { prog' with main := entryFn } clock [w] mem1 D.ctx) := by
   intro mem1 entry
   obtain ⟨_, _, _, _, _, generated, checked, _, hlow⟩ := runFrontUnified_spec accepted
-  have hpubAuto : Cfg.Rc.Public.lowerAuto { names := cfg.names } f.fir f.own.bodies f.cfg
-      f.own.borrows f.own.uniqs = .ok ⟨f.lowered, f.drop⟩ := by
-    simpa [Cfg.Rc.Public.lowerUnifiedAuto, hnoArr] using hlow
-  obtain ⟨_, native, _, _⟩ := Cfg.Rc.Public.Spec.lowerAuto_parts hpubAuto
-  obtain ⟨_, pairs, _, _, _, _, _, consuming, rawChecked, _⟩ :=
-    Cfg.Rc.Native.Spec.lowerAuto_parts native
   obtain ⟨rootFn', sym', rf, hr0', _, _, hrf, hrfParams, _, _, _, hEntryFunc, _, hRoot', _⟩ :=
     wrapBytesProgram_spec hwrap
   rw [hr0] at hr0'; simp only [Option.some.injEq, Prod.mk.injEq] at hr0'
@@ -2469,30 +2466,6 @@ theorem bytesListEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : 
         arena_access := fun a ha1 ha2 => by
           rw [hFrameArena.readable, hFrameArena.writable]
           exact hready0.arena_access a ha1 ha2 }
-  have hTablesEq : (tablesOf f.cfg pairs).ctors = f.cfg.base.ctors ∧
-      (tablesOf f.cfg pairs).known = f.cfg.base.known := ⟨rfl, rfl⟩
-  have hNilCtorOk : Rt.Proof.CtorOk (tablesOf f.cfg pairs) nilInfo :=
-    ⟨hNilKey, hNilNotNat, by rw [hNilTag]; decide⟩
-  have hConsCtorOk : Rt.Proof.CtorOk (tablesOf f.cfg pairs) consInfo :=
-    ⟨hConsKey, hConsNotNat, by rw [hConsTag]; decide⟩
-  have hHeapCtorOk : HeapCtorOk (tablesOf f.cfg pairs) H := by
-    intro l refs mode body hc
-    rw [hHcell l] at hc
-    split at hc
-    · simp only [Option.some.injEq, Own.Cell.live.injEq] at hc
-      obtain ⟨rfl, rfl, rfl⟩ := hc
-      refine ⟨hConsCtorOk, hConsFl, fun u hu => ?_⟩
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
-      rcases hu with rfl | rfl
-      · trivial
-      · split
-        · exact ⟨hNilCtorOk, hNilFl⟩
-        · trivial
-    · cases hc
-  have hHeapState : HeapState f.cfg pairs H addresses mem2 ext
-      (Own.Plain.selectOwnedVals (f.own.borrows.getD rootFn []) [v])
-      D.ctx base bump' limit regionBytes slots (fun _ => []) :=
-    ⟨hReady2, hHeapOk, hHeapCtorOk, hextent⟩
   have hBrw : ∀ u ∈ Own.Plain.selectBorrowedVals (f.own.borrows.getD rootFn []) [v],
       Own.Plain.ReachableFrom H ext u := by
     intro u hu
@@ -2608,38 +2581,156 @@ theorem bytesListEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : 
     · rename_i hne0
       have hlt : bs.length - 1 < bs.length := by omega
       simp only [valueWord, addresses, hlt, ↓reduceIte]
-  have hValCtorOk : ∀ u ∈ [v], ValueCtorOk (tablesOf f.cfg pairs) u := by
-    intro u hu; simp only [List.mem_singleton] at hu; subst hu
-    rw [hvForm']; split
-    · exact ⟨hNilCtorOk, hNilFl⟩
-    · trivial
-  have hEntryRaw := entry_of_export rawChecked hExported
-  rcases Cfg.Rc.checkScopedProgramAuto_cases_deepFirst checked with ⟨hno, hsh⟩ | ⟨_, _, hdeep⟩
-  · have hpub : Cfg.Rc.Public.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+  have hExportedFir : rootFn ∈ f.fir.exports := Cfg.Rc.generate_exports generated ▸ hExported
+  have hNilNe : nilInfo ≠ Fir.arrInfo 0 := fun h => hNilNotArr (by rw [h]; rfl)
+  have hConsNe : consInfo ≠ Fir.arrInfo 2 := fun h => hConsNotArr (by rw [h]; rfl)
+  cases huse : Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs with
+  | false =>
+    have hpubAuto : Cfg.Rc.Public.lowerAuto { names := cfg.names } f.fir f.own.bodies f.cfg
         f.own.borrows f.own.uniqs = .ok ⟨f.lowered, f.drop⟩ := by
-      rw [← Cfg.Rc.Public.Spec.lowerAuto_eq_lower_of_not_deep hno (Cfg.Rc.checkScopedProgram_parts hsh).1]
-      exact hpubAuto
-    obtain ⟨_, pairs', _, admission, _⟩ := CodeAdmission.of_public hsh hpub
-    have hsame : pairs' = pairs := Except.ok.inj (admission.consuming.symm.trans consuming)
-    subst hsame
-    have hEntrySim := public_entry_eval_sim admission hpub sourceLookup
-      (.cons hDenV .nil) hBal hBrw hUniq (.cons hRepV .nil) hEntryRaw hValCtorOk
-      (by simp [hparam1]) hHeapState
+      simpa [Cfg.Rc.Public.lowerUnifiedAuto, huse] using hlow
+    obtain ⟨_, native, _, _⟩ := Cfg.Rc.Public.Spec.lowerAuto_parts hpubAuto
+    obtain ⟨_, pairs, _, _, _, _, _, consuming, rawChecked, _⟩ :=
+      Cfg.Rc.Native.Spec.lowerAuto_parts native
+    have hTablesEq : (tablesOf f.cfg pairs).ctors = f.cfg.base.ctors ∧
+        (tablesOf f.cfg pairs).known = f.cfg.base.known := ⟨rfl, rfl⟩
+    have hNilCtorOk : Rt.Proof.CtorOk (tablesOf f.cfg pairs) nilInfo :=
+      ⟨hNilKey, hNilNotNat, by rw [hNilTag]; decide⟩
+    have hConsCtorOk : Rt.Proof.CtorOk (tablesOf f.cfg pairs) consInfo :=
+      ⟨hConsKey, hConsNotNat, by rw [hConsTag]; decide⟩
+    have hHeapCtorOk : HeapCtorOk (tablesOf f.cfg pairs) H := by
+      intro l refs mode body hc
+      rw [hHcell l] at hc
+      split at hc
+      · simp only [Option.some.injEq, Own.Cell.live.injEq] at hc
+        obtain ⟨rfl, rfl, rfl⟩ := hc
+        refine ⟨hConsCtorOk, hConsFl, fun u hu => ?_⟩
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
+        rcases hu with rfl | rfl
+        · trivial
+        · split
+          · exact ⟨hNilCtorOk, hNilFl⟩
+          · trivial
+      · cases hc
+    have hHeapState : HeapState f.cfg pairs H addresses mem2 ext
+        (Own.Plain.selectOwnedVals (f.own.borrows.getD rootFn []) [v])
+        D.ctx base bump' limit regionBytes slots (fun _ => []) :=
+      ⟨hReady2, hHeapOk, hHeapCtorOk, hextent⟩
+    have hValCtorOk : ∀ u ∈ [v], ValueCtorOk (tablesOf f.cfg pairs) u := by
+      intro u hu; simp only [List.mem_singleton] at hu; subst hu
+      rw [hvForm']; split
+      · exact ⟨hNilCtorOk, hNilFl⟩
+      · trivial
+    have hEntryRaw := entry_of_export rawChecked hExported
+    have huseDeep := Cfg.Rc.Public.useDeepStaticFree_of_not_usesArrLowering huse
+    rcases Cfg.Rc.checkScopedProgramAuto_cases_deepFirst checked with ⟨hno, _⟩ | ⟨_, _, hdeep⟩
+    · rw [huseDeep] at hno; cases hno
+    · obtain ⟨_, pairs', _, admission, _⟩ := DeepCodeAdmission.of_publicAuto hdeep hpubAuto
+      have hsame : pairs' = pairs := Except.ok.inj (admission.consuming.symm.trans consuming)
+      subst hsame
+      have hEntrySim := deep_public_entry_eval_sim admission hpubAuto sourceLookup
+        (.cons hDenV .nil) hBal hBrw hUniq (hDun _) (.cons hRepV .nil) hEntryRaw hValCtorOk
+        (by simp [hparam1]) hHeapState
+      have hProgSim := eval_transfer_sim (wrapBytesProgram_eval_transfer hwrap rootFn · [w] mem2 D.ctx) hEntrySim
+      have hComp := Sem.Sim.comp (Lir.eval_mono _ [w] mem1 D.ctx) hProgSim hEntryToRootSim
+      exact ⟨_, hComp.mono fun logical out ⟨_, hret, rfl⟩ => by
+        obtain ⟨ret, rfl⟩ := hret
+        exact returned_view_arr ret entry rfl⟩
+  | true =>
+    have harrPub : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+        f.own.borrows f.own.uniqs ll = .ok ⟨f.lowered, f.drop⟩ := by
+      simpa [Cfg.Rc.Public.lowerUnifiedAuto, huse] using hlow
+    obtain ⟨_, pairs, _, admission, _⟩ := ArrCodeAdmission.of_public harrPub
+    have hNilCtorOk : Rt.Proof.CtorOk (arrTablesOf f.cfg pairs) nilInfo :=
+      ⟨hNilKey, hNilNotNat, by rw [hNilTag]; decide⟩
+    have hConsCtorOk : Rt.Proof.CtorOk (arrTablesOf f.cfg pairs) consInfo :=
+      ⟨hConsKey, hConsNotNat, by rw [hConsTag]; decide⟩
+    have hArrCtorOk : ArrHeapCtorOk (arrTablesOf f.cfg pairs) H := by
+      intro l refs mode body hc
+      rw [hHcell l] at hc
+      split at hc
+      · simp only [Option.some.injEq, Own.Cell.live.injEq] at hc
+        obtain ⟨rfl, rfl, rfl⟩ := hc
+        refine ⟨.inl ⟨hConsCtorOk, hConsFl⟩, fun u hu => ?_⟩
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
+        rcases hu with rfl | rfl
+        · trivial
+        · split
+          · exact .inl ⟨hNilCtorOk, hNilFl⟩
+          · trivial
+      · cases hc
+    have hNoArr : ∀ l rc m b, H.cell? l = some (.live rc m b) → b.ctor.key ≠ .arr := by
+      intro l rc m b hc
+      rw [hHcell l] at hc
+      split at hc
+      · simp only [Option.some.injEq, Own.Cell.live.injEq] at hc
+        obtain ⟨rfl, rfl, rfl⟩ := hc
+        exact hConsNotArr
+      · cases hc
+    have hArrHeap : ArrHeapState f.cfg pairs H addresses mem2 ext
+        (Own.Plain.selectOwnedVals (f.own.borrows.getD rootFn []) [v])
+        D.ctx base bump' limit regionBytes slots (fun _ => []) :=
+      ⟨hReady2.toUnified hNoArr, hHeapOk, hArrCtorOk, hextent⟩
+    have hNilBox : RawW.AllBoxed (arrRepModel H addresses mem2) (.ctor0 nilInfo) :=
+      .ctor (c := nilInfo.key) (fs := []) (by simp [arrRepModel, hNilNe])
+        (by simp [arrRepModel, hNilNe]) (by simp)
+    have hcellAt : ∀ l (hl : l < bs.length), H.cell? l = some (.live 1 .dyn ⟨consInfo,
+        [.lit (.nat (bs[bs.length - 1 - l]'(by omega)).toNat),
+         if l = 0 then .ctor0 nilInfo else .loc (l - 1)]⟩) := by
+      intro l hl; rw [hHcell l]; simp only [hl, ↓reduceDIte]
+    have hLocBox : ∀ l, l < bs.length → RawW.AllBoxed (arrRepModel H addresses mem2) (.loc l) := by
+      intro l
+      induction l with
+      | zero =>
+        intro hl
+        refine .ctor (c := consInfo.key)
+          (fs := [.lit (.nat (bs[bs.length - 1 - 0]'(by omega)).toNat),
+            if 0 = 0 then .ctor0 nilInfo else .loc (0 - 1)]) ?_ ?_ ?_
+        · simp only [arrRepModel]; rw [hcellAt 0 hl]
+          simp only [List.length_cons, List.length_nil, Nat.zero_add, Nat.reduceAdd, beq_iff_eq,
+            hConsNe, ↓reduceIte]
+        · simp only [arrRepModel]; rw [hcellAt 0 hl]
+          simp only [List.length_cons, List.length_nil, Nat.zero_add, Nat.reduceAdd, beq_iff_eq,
+            hConsNe, ↓reduceIte]
+        · intro x hx
+          simp only [↓reduceIte, List.mem_cons, List.not_mem_nil, or_false] at hx
+          rcases hx with rfl | rfl
+          · exact .atom rfl rfl
+          · exact hNilBox
+      | succ k ih =>
+        intro hl
+        refine .ctor (c := consInfo.key)
+          (fs := [.lit (.nat (bs[bs.length - 1 - (k + 1)]'(by omega)).toNat),
+            if k + 1 = 0 then .ctor0 nilInfo else .loc (k + 1 - 1)]) ?_ ?_ ?_
+        · simp only [arrRepModel]; rw [hcellAt (k + 1) hl]
+          simp only [List.length_cons, List.length_nil, Nat.zero_add, Nat.reduceAdd, beq_iff_eq,
+            hConsNe, ↓reduceIte]
+        · simp only [arrRepModel]; rw [hcellAt (k + 1) hl]
+          simp only [List.length_cons, List.length_nil, Nat.zero_add, Nat.reduceAdd, beq_iff_eq,
+            hConsNe, ↓reduceIte]
+        · intro x hx
+          simp only [Nat.add_one_ne_zero, ↓reduceIte, Nat.add_sub_cancel, List.mem_cons,
+            List.not_mem_nil, or_false] at hx
+          rcases hx with rfl | rfl
+          · exact .atom rfl rfl
+          · exact ih (by omega)
+    have hAllBox : ∀ u ∈ [v], RawW.AllBoxed (arrRepModel H addresses mem2) u := by
+      intro u hu; simp only [List.mem_singleton] at hu; subst hu
+      rw [hvForm']; split
+      · exact hNilBox
+      · exact hLocBox _ (by omega)
+    have hArrValOk : ∀ u ∈ [v], ArrValueCtorOk (arrTablesOf f.cfg pairs) u := by
+      intro u hu; simp only [List.mem_singleton] at hu; subst hu
+      rw [hvForm']; split
+      · exact .inl ⟨hNilCtorOk, hNilFl⟩
+      · trivial
+    have hEntrySim := arr_public_entry_eval_sim admission harrPub hExportedFir sourceLookup
+      (.cons hDenV .nil) hBal hBrw hUniq (.cons hRepV .nil) hArrValOk hAllBox
+      (by simp [hparam1]) hArrHeap
     have hProgSim := eval_transfer_sim (wrapBytesProgram_eval_transfer hwrap rootFn · [w] mem2 D.ctx) hEntrySim
     have hComp := Sem.Sim.comp (Lir.eval_mono _ [w] mem1 D.ctx) hProgSim hEntryToRootSim
     exact ⟨_, hComp.mono fun logical out ⟨_, hret, rfl⟩ => by
       obtain ⟨ret, rfl⟩ := hret
-      exact returned_view_arr ret entry rfl⟩
-  · obtain ⟨_, pairs', _, admission, _⟩ := DeepCodeAdmission.of_publicAuto hdeep hpubAuto
-    have hsame : pairs' = pairs := Except.ok.inj (admission.consuming.symm.trans consuming)
-    subst hsame
-    have hEntrySim := deep_public_entry_eval_sim admission hpubAuto sourceLookup
-      (.cons hDenV .nil) hBal hBrw hUniq (hDun _) (.cons hRepV .nil) hEntryRaw hValCtorOk
-      (by simp [hparam1]) hHeapState
-    have hProgSim := eval_transfer_sim (wrapBytesProgram_eval_transfer hwrap rootFn · [w] mem2 D.ctx) hEntrySim
-    have hComp := Sem.Sim.comp (Lir.eval_mono _ [w] mem1 D.ctx) hProgSim hEntryToRootSim
-    exact ⟨_, hComp.mono fun logical out ⟨_, hret, rfl⟩ => by
-      obtain ⟨ret, rfl⟩ := hret
-      exact returned_view_arr ret entry rfl⟩
+      exact arrReturned_view ret entry rfl⟩
 
 end IxCC.Rt.Rc.Proof

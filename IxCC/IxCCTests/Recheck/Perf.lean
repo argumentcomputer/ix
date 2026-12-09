@@ -227,7 +227,7 @@ def zeroCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.Cert 
 
 /-- The plain-RC certificate from a front half (`RcReplay.finishPlainRcWith` on the canonical
 map). It lowers as the replay (`RcReplay.runFrontUnified`) does, through `Raw.withLayout` and
-`Cfg.Rc.Public.lowerAuto`: the certificate's allocation outcomes are checked against that
+`Cfg.Rc.Public.lowerUnifiedAuto`: the certificate's allocation outcomes are checked against that
 lowering's program, so any other lowering is refused at `alloc.shape`. -/
 def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcReplay.Cert := do
   let own ← stage rows "own.canonical" fun _ => .ok (Own.Plain.Program.canonicalForSrc f.src f.fir)
@@ -246,12 +246,16 @@ def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcRe
   stage rows "checkParams" fun _ =>
     Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (g, i) => (i, g))
   let lowered ← stage rows "rc.lower" fun _ =>
-    (Cfg.Rc.Public.lowerAuto { names := cfg.names } f.fir admitted.bodies candidate admitted.borrows
+    (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } f.fir admitted.bodies candidate admitted.borrows
       admitted.uniqs).mapError (errOf .rt "rc.lower")
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout := ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let (alloc, frames, order) ← back rows (layout.env cfg.env) lowered.runtime.program reps
+  let rcEnv :=
+    if Cfg.Rc.Public.usesArrLowering f.fir admitted.bodies admitted.borrows admitted.uniqs then
+      layout.arrEnv cfg.env
+    else layout.env cfg.env
+  let (alloc, frames, order) ← back rows rcEnv lowered.runtime.program reps
   let base : Recheck.Cert :=
     { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order,
       allowRbp := cfg.env.allowRbp }

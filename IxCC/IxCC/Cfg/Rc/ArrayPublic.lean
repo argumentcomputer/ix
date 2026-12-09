@@ -4,8 +4,8 @@ import IxCC.Cfg.Rc.ArrayInline
 
 Wraps `Cfg.Rc.ArrayInline.lowerPublic` (inline RC + array fast paths for `inc`, `dec`,
 `Array.empty`, `Array.size`, bounds-checked `Array.get`, and unique in-place `Array.set`,
-with the public `cx_drop` export calling unified `Gen.decArr`). The dispatch between this and
-the array-free lowering is `Cfg.Rc.Public.lowerUnifiedAuto`. -/
+with the public `cx_drop` export calling unified `Gen.decArr`). `Cfg.Rc.Public.lowerUnifiedAuto`
+lowers every program through it except array-free ones admitted with deep uniqueness. -/
 
 set_option autoImplicit false
 

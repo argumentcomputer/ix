@@ -232,27 +232,24 @@ def lowerAuto (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Pl
   program.check
   return { runtime := { original with program }, drop }
 
-/-- Unified certified plain-RC public lowering with O2 deep-uniqueness support:
-* array-using programs (`F.hasArrPrim = true`) run the exact unchanged `ArrayPublic.lower`;
-* array-free programs run `Public.lowerAuto` (using count-free static-free lowering whenever
-  `useDeepStaticFree` holds, and otherwise falling back identically to `Public.lower`). -/
+/-- Whether `lowerUnifiedAuto` takes the array lowering `ArrayPublic.lower`: every program except
+an array-free one admitted with deep uniqueness (`useDeepStaticFree`), whose count-free static
+frees only `Public.lowerAuto` emits. -/
+def usesArrLowering (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
+  !useDeepStaticFree F bodies borrows uniqs
+
+/-- Certified plain-RC public lowering: `ArrayPublic.lower` (width-parametric raw registers,
+`Gen.decArr`) for every program `usesArrLowering` admits, and `Public.lowerAuto`'s count-free
+static-free lowering for array-free programs admitted with deep uniqueness. -/
 def lowerUnifiedAuto (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except String Lowered :=
-  if F.hasArrPrim then
+  if usesArrLowering F bodies borrows uniqs then
     ArrayPublic.lower config F bodies P borrows uniqs ll
   else
     Public.lowerAuto config F bodies P borrows uniqs
-
-theorem lowerUnifiedAuto_arrayFree_eq (config : Rt.Config) (F : Fir.Program)
-    (bodies : Src.NatMap Own.Plain.Code) (P : Program)
-    (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf)
-    (ll : Rt.Rc.Array.ListLayout := {})
-    (hfree : F.hasArrPrim = false) :
-    lowerUnifiedAuto config F bodies P borrows uniqs ll =
-      Public.lowerAuto config F bodies P borrows uniqs := by
-  simp [lowerUnifiedAuto, hfree]
 
 /-- Public boxed-array deep-uniqueness lowering installing `cx_drop` (`Gen.decArr`). -/
 def lowerDeepArr (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
