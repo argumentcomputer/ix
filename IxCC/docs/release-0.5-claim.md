@@ -146,8 +146,10 @@ resultType: …`.
     canonicalization keys.
 
   If the gate accepts, the build is `grounded` with no note, at the default level and under
-  `--grounded`. The status line is the same `certification: grounded (…)` line a `Nat` root
-  gets. For a data root it means the statement below, not the Tier1/Tier2 claim of §1.
+  `--grounded`. The status line is `certification: grounded, data result (… object-level …;
+  not Tier1/Tier2; IxCC.Correct.checkGroundReplayExt_object_sound)`, not the `Nat` root's
+  Tier1/Tier2 line. It names the statement below. A data root has no executable (`exe.result`),
+  so there is no trailer for it and `verify-exe` never reports this level.
 - **Data root, shape check accepts, both grounding checks refuse.** At the default level the
   build falls back to shaped. The decision is grounding's own `resultType` refusal
   (`Cli.groundResultTypeRefusal`, `Cli.groundedFallback`). It prints the note `grounding
@@ -199,6 +201,19 @@ On the `--opt` route, `Exe.Cert.checkArtifactShape_plainRc_notWrong` gives the s
 never-goes-wrong premise for `rcOpt_sound_of_neverWrong` (`IxCCCorrect/VerifySound.lean`).
 There is no file-level theorem for `-o` (§9): what the harness reads from the heap object is
 its own decoding of the view.
+
+The trap-allowing shape check on the plain-RC route (`checkShapeRcT`, `--no-opt`;
+`checkArtifactShapeT`, `--opt`) accepts the same roots: `rcDataRootOk`, a `Nat` or a
+first-order data root. Its object statement is `Compile.checkShapeRcT_object_sound`. On every
+covered input:
+- a value `w` the linked object returns is the root's view of a value SrcEval returns, **or**
+  SrcEval traps on that input;
+- the object is stuck at no clock.
+
+`Exe.Cert.checkArtifactShapeT_plainRc_notStuck` gives the `NeverStuck` premise on the `--opt`
+route. A data root still has no executable. The trap-allowing executable theorems keep their
+form, and `IxCCCorrect/ShapedT.lean` now takes its premise from
+`checkArtifactShapeT_plainRc_notStuck`.
 
 The benchmark fixtures with a non-`Nat` `entry`, and the level each gets at the default level
 (`--rc on --opt`):
