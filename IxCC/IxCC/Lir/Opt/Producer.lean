@@ -115,6 +115,12 @@ def setChecked (p : Program) (fi : FunId) (F G : Func) (pl : FuncPlan) : Option 
       if lit.expand bound == some pl then some lit else none
   pc?.map fun pc => ({ p with funcs := p.funcs.set! fi G' }, .check fi pt pc)
 
+/-- Replace `fi` (currently `F`) by `G`, validated under `pl`, kept if `fi` stays well formed. -/
+def keepChecked (p : Program) (fi : FunId) (F G : Func) (pl : FuncPlan) : Option (Program × Step) :=
+  match setChecked p fi F G pl with
+  | some (cand, s) => if checkFuncWf cand fi then some (cand, s) else none
+  | none => none
+
 /-- `runLocalAt` with its step. -/
 def localAtT (p : Program) (fi : FunId) : Program × Steps :=
   match p.funcs[fi]? with
@@ -124,8 +130,8 @@ def localAtT (p : Program) (fi : FunId) : Program × Steps :=
       else match optimizeFuncWithPlan F with
       | (_, none) => (p, #[])
       | (G, some pl) =>
-          match setChecked p fi F G pl with
-          | some (cand, s) => if checkFuncWf cand fi then (cand, #[s]) else (p, #[])
+          match keepChecked p fi F G pl with
+          | some (cand, s) => (cand, #[s])
           | none => (p, #[])
 
 /-- A validated replacement of `fi` by `G` whose plan is inferred, kept if it checks and leaves
@@ -190,6 +196,53 @@ def mergeJumpOnlyAtT (p : Program) (fi : FunId) : Program × Steps :=
     let (q1, s1) := repairEdgesT q0 fi
     let (q2, s2) := pruneAtT q1 fi
     if checkFuncWf q2 fi then (q2, s0 ++ s1 ++ s2) else (p, #[])
+
+/-- A plan for `F → G` from a plan `pl` for `pruneUnreachable F → G`. Pruning keeps the reachable
+blocks of `F` in order, so pruned label `k` is the `k`-th reachable label of `F`; unreachable
+blocks of `F` get no plan, which the validator accepts. -/
+def unprunePlan (F : Func) (pl : FuncPlan) : FuncPlan :=
+  let reach := F.rpoIndex.map Option.isSome
+  let (blocks, olds) := (List.range F.blocks.size).foldl
+    (init := ((#[] : Array (Option BlockPlan)), (#[] : Array Label))) fun (out, olds) b =>
+      if reach[b]?.getD false then (out.push (pl.blocks[olds.size]?.join), olds.push b)
+      else (out.push none, olds)
+  { blocks, extra := pl.extra.map fun (k, bp) => (olds[k]?.getD k, bp) }
+
+/-- `pruneAtT`, `mergeJumpOnlyAtT`, `localAtT` in sequence. When pruning changes `fi` and the
+merge-jump pass finds nothing on the pruned body, local optimisation runs on the pruned body
+without validating the pruning, and the result is shipped as one validated replacement of the
+unpruned body under local's plan mapped back through the pruning (`unprunePlan`). If that plan is
+refused, the pruning is validated by itself as in `pruneAtT`. -/
+def pruneLocalAtT (p : Program) (fi : FunId) : Program × Steps :=
+  let seq : Unit → Program × Steps := fun _ =>
+    let (q1, s2) := pruneAtT p fi
+    let (b1, s3) := mergeJumpOnlyAtT q1 fi
+    let (b2, s4) := localAtT b1 fi
+    (b2, s2 ++ s3 ++ s4)
+  match p.funcs[fi]? with
+  | none => seq ()
+  | some F =>
+      if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then seq ()
+      else
+        let Fp := pruneUnreachable F
+        let q1 : Program := { p with funcs := p.funcs.set! fi Fp }
+        if Fp == F || !checkFuncWf q1 fi || !(mergeJumpOnlyAtT q1 fi).2.isEmpty then seq ()
+        else if isTrivialStub Fp then seq ()
+        else match optimizeFuncWithPlan Fp with
+        | (_, none) => pruneAtT p fi
+        | (G, some pl) =>
+            let pl' := unprunePlan F pl
+            match (if checkFuncWithPlan F G pl' then keepChecked p fi F G pl' else none) with
+            | some (cand, s) => (cand, #[s])
+            | none =>
+                let (q1', s2) := pruneAtT p fi
+                if s2.isEmpty then
+                  let (b1, s3) := mergeJumpOnlyAtT q1' fi
+                  let (b2, s4) := localAtT b1 fi
+                  (b2, s3 ++ s4)
+                else match keepChecked q1' fi Fp G pl with
+                  | some (cand, s) => (cand, s2.push s)
+                  | none => (q1', s2)
 
 /-- `mergeJumpAt` with its steps. -/
 def mergeJumpAtT (p : Program) (fi : FunId) : Program × Steps :=
@@ -325,12 +378,10 @@ def ifConvDiamondStepT (p : Program) (fi : FunId) (b : Label) : Option (Program 
   | none => none
   | some q0 =>
       let (a1, s1) := ifConvFuncLoopT ifConvFuel q0 fi #[]
-      let (q1, s2) := pruneAtT a1 fi
-      let (b1, s3) := mergeJumpOnlyAtT q1 fi
-      let (b2, s4) := localAtT b1 fi
+      let (b2, s4) := pruneLocalAtT a1 fi
       let (b3, s5) := mergeJumpOnlyAtT b2 fi
       let (q2, s6) := compactAtT b3 fi
-      if checkFuncWf q2 fi then some (q2, #[s] ++ s1 ++ s2 ++ s3 ++ s4 ++ s5 ++ s6)
+      if checkFuncWf q2 fi then some (q2, #[s] ++ s1 ++ s4 ++ s5 ++ s6)
       else none
 
 /-- `ifConvLoop` with its steps. -/
@@ -423,30 +474,88 @@ def postLoopStagesT (unchanged : Src.NatSet) (p : Program) : Program × Steps :=
 
 /-! ## Merging validated replacements -/
 
-/-- Within a run of consecutive `.check` steps applied to `p`, replace the steps on each function
-that the run changes more than once by one step from its body before the run to its body after,
-when the inferred plan validates that pair; otherwise keep that function's steps. Returns the
-program after the run and the run's steps. -/
+/-- The registers `F` defines, in the order `compactVRegs` visits them. -/
+def defOrder (F : Func) : Array VReg :=
+  F.blocks.foldl (init := F.params.foldl (·.push ·) #[]) fun acc blk =>
+    let acc := blk.params.foldl (·.push ·) acc
+    let acc := blk.body.foldl (fun a st => st.defs.foldl (·.push ·) a) acc
+    blk.term.defs.foldl (·.push ·) acc
+
+/-- The register renaming taking `G` to `H` when both define registers in the same pattern. -/
+def renameMap (G H : Func) : Option (Src.NatMap VReg) :=
+  let a := defOrder G
+  let b := defOrder H
+  if a.size == b.size then
+    some ((a.zip b).foldl (init := .leaf) fun m (x, y) => m.insert x y)
+  else none
+
+/-- Rename the target registers of a plan (the keys of `tgtOf`); every other plan field is
+stated over source registers. -/
+def renameTgtPlan (σ : Src.NatMap VReg) (pl : FuncPlan) : FuncPlan :=
+  let ri (inv : BlockInv) : BlockInv :=
+    { inv with tgtOf := inv.tgtOf.map fun (y, e) => (σ.getD y y, e) }
+  let rb (bp : BlockPlan) : BlockPlan :=
+    { bp with entryInv := ri bp.entryInv, afterCalls := bp.afterCalls.map ri }
+  { blocks := pl.blocks.map (·.map rb), extra := pl.extra.map fun (l, bp) => (l, rb bp) }
+
+/-- A candidate plan for `F → H` from validated plans `pl1 : F → G` and `pl2 : G → H`, without
+plan inference: when `G` prunes `F` (`unprunePlan`) or `H` compacts the registers of `G`
+(`renameTgtPlan`). The validator decides whether it holds. -/
+def composePlans (F G H : Func) (pl1 pl2 : FuncPlan) : Option FuncPlan :=
+  if G == pruneUnreachable F then some (unprunePlan F pl2)
+  else if H == compactVRegs G then (renameMap G H).map (renameTgtPlan · pl1)
+  else none
+
+/-- One function's validated replacements within a run of `.check` steps, `(before, after,
+step)` in order, folded left: each step is merged into the current one when `composePlans`
+gives a plan the validator accepts from the current step's start, else the current step is
+emitted and the next one starts. -/
+def mergeChain (p : Program) (fi : FunId) (chain : List (Func × Func × Step)) : Array Step :=
+  let planOf (F G : Func) : Step → Option FuncPlan
+    | .check _ _ pc => pc.expand (planListBound F G)
+    | _ => none
+  let (cur, out) := chain.foldl
+    (init := ((none : Option (Func × Func × Option FuncPlan × Step)), (#[] : Array Step)))
+    fun (cur, out) (F, G, s) =>
+      let fresh := (some (F, G, planOf F G s, s))
+      match cur with
+      | none => (fresh, out)
+      | some (F0, G0, pl1?, s0) =>
+          let merged : Option (Func × Func × Option FuncPlan × Step) := do
+            let pl1 ← pl1?
+            let pl2 ← planOf F G s
+            let pl ← composePlans F0 G0 G pl1 pl2
+            if checkFuncWithPlan F0 G pl then
+              let (_, s') ← setChecked p fi F0 G pl
+              pure (F0, G, some pl, s')
+            else none
+          match merged with
+          | some c => (some c, out)
+          | none => (fresh, out.push s0)
+  match cur with
+  | some (_, _, _, s) => out.push s
+  | none => out
+
+/-- Within a run of consecutive `.check` steps applied to `p`, merge the steps on each function
+by `mergeChain`. Returns the program after the run and the run's steps; steps on different
+functions commute, so each function's steps are emitted together in their order. -/
 def mergeCheckRun (p : Program) (run : List Step) : Program × List Step :=
-  let q := run.foldl (init := p) fun q s =>
-    match s with
-    | .check fi pt _ =>
-        match q.funcs[fi]? with
-        | some F => { q with funcs := q.funcs.set! fi (pt.apply F) }
-        | none => q
-    | _ => q
-  let fis := run.filterMap fun | .check fi .. => some fi | _ => none
-  let multi := fis.foldl (init := ([] : List FunId)) fun acc fi =>
-    if !acc.contains fi && fis.count fi ≥ 2 then acc ++ [fi] else acc
-  let merged : List (FunId × Step) := multi.filterMap fun fi =>
-    match p.funcs[fi]?, q.funcs[fi]? with
-    | some F, some G =>
-        let pl := inferFuncPlan F G
-        if checkFuncWithPlan F G pl then (setChecked p fi F G pl).map fun (_, s) => (fi, s) else none
-    | _, _ => none
-  let mergedFis := merged.map (·.1)
-  let kept := run.filter fun | .check fi .. => !mergedFis.contains fi | _ => true
-  (q, kept ++ merged.map (·.2))
+  let (q, items, other) := run.foldl
+    (init := (p, (#[] : Array (FunId × Func × Func × Step)), (#[] : Array Step)))
+    fun (q, items, other) s =>
+      match s with
+      | .check fi pt _ =>
+          match q.funcs[fi]? with
+          | some F =>
+              let G := pt.apply F
+              ({ q with funcs := q.funcs.set! fi G }, items.push (fi, F, G, s), other)
+          | none => (q, items, other.push s)
+      | _ => (q, items, other.push s)
+  let fis := items.foldl (init := (#[] : Array FunId)) fun acc (fi, _) =>
+    if acc.contains fi then acc else acc.push fi
+  let steps := fis.foldl (init := other) fun acc fi =>
+    acc ++ mergeChain p fi ((items.filter (·.1 == fi)).toList.map (·.2))
+  (q, steps.toList)
 
 /-- Merge the validated replacements of each run of consecutive `.check` steps of trace `t`
 applied to `p` (`mergeCheckRun`). Steps on other functions between them commute with them. -/
