@@ -993,6 +993,17 @@ def run (logs : System.FilePath) : IO Nat := do
   unless lowDirect.runtime.program == lowUnified.runtime.program &&
       lowDirect.drop == lowUnified.drop do
     throw (IO.userError "FAIL RcLowerTest: array-free lowerUnified differs from Public.lower!")
+  -- The certified route (`runArrFirFront`) lowers with `lowerUnifiedAuto`, which on an
+  -- array-free program is `Public.lowerAuto`: count-free static frees when the deep-uniqueness
+  -- check holds, else exactly `Public.lower`. The object-byte control compares against that.
+  let lowAuto ← IO.ofExcept <|
+    Cfg.Rc.Public.lowerAuto { names := ["sum_pairs"] } progArrayFree bodies cand borrows uniqs
+  let lowUnifiedAuto ← IO.ofExcept <|
+    Cfg.Rc.Public.lowerUnifiedAuto { names := ["sum_pairs"] } progArrayFree bodies cand borrows uniqs
+  unless lowAuto.runtime.program == lowUnifiedAuto.runtime.program &&
+      lowAuto.drop == lowUnifiedAuto.drop do
+    throw (IO.userError "FAIL RcLowerTest: array-free lowerUnifiedAuto differs from Public.lowerAuto!")
+  let lowDirect := lowAuto
   -- Also compare full compiled ELF64 object bytes!
   let cfgFree : Recheck.Config := { names := ["sum_pairs"] }
   let (certFree, artUnified) ← match Recheck.RcReplay.produceArrFir cfgFree progArrayFree with
