@@ -795,6 +795,9 @@ fn run() -> Result<(), String> {
     "top_chips": by_work.iter().take(15).map(|(n, r, w, c)| json!({
       "chip": n, "rows": r, "width": w, "cells": c
     })).collect::<Vec<_>>(),
+    "all_chips": chip_stats.iter().zip(&active_indices).map(|((n, r, w), i)| json!({
+      "chip": n, "index": i, "rows": r, "width": w
+    })).collect::<Vec<_>>(),
   });
   let report_path = cli.out_dir.join("sizing-report.json");
   fs::write(
@@ -816,6 +819,7 @@ fn run() -> Result<(), String> {
       ),
       None => None,
     };
+    let read_s = t_prove.elapsed().as_secs_f64();
     let layout = Tiling2Layout::parse(&layout_bytes)?;
     drop(layout_bytes);
     if let Some(pin) = layout.artifact_blake3()
@@ -832,6 +836,7 @@ fn run() -> Result<(), String> {
     )?;
     drop(fixed_bytes);
     drop(tables_bytes);
+    let load_s = t_prove.elapsed().as_secs_f64();
     let backend_cfg = Tiling2OuterConfig {
       mode: ShrinkMode::Stark128,
       params: t2.params,
@@ -844,6 +849,7 @@ fn run() -> Result<(), String> {
       stage_1_pinning: !cli.unpinned_outer,
     };
     let mut backend = Tiling2OuterBackend::new(layout, fixed, backend_cfg)?;
+    let backend_s = t_prove.elapsed().as_secs_f64();
     let claim_shape = backend.layout().claim_shape()?;
     let vk_bytes = backend.verifying_key_bytes()?;
     let public_args = plan.public_args(&record, entrypoint.name(), &args)?;
@@ -853,6 +859,13 @@ fn run() -> Result<(), String> {
       backend.pack_witness(&plan, &record, &trace, &wide_claim)?;
     drop(trace);
     drop(record);
+    let pack_s = t_prove.elapsed().as_secs_f64();
+    eprintln!(
+      "[tiling2_size] setup: read {read_s:.1}s, parse+load {:.1}s, backend {:.1}s, pack witness {:.1}s",
+      load_s - read_s,
+      backend_s - load_s,
+      pack_s - backend_s,
+    );
     let expected_narrow_claims = claim_shape.encode_claims(&args)?;
     if packed_claims != expected_narrow_claims {
       return Err(
@@ -865,6 +878,13 @@ fn run() -> Result<(), String> {
         backend.prove_packed(packed_traces, packed_claims, true)?;
       let (compact_bytes, breakdown) = backend.encode_proof(&proof)?;
       eprintln!("[tiling2_size] compact-v1 breakdown: {breakdown:?}");
+      let t_verify = Instant::now();
+      let (decoded, _active) = backend.decode_proof(&compact_bytes)?;
+      backend.verify_claims(&nc, &decoded)?;
+      eprintln!(
+        "[tiling2_size] compact-v1 proof decoded and verified in {:.2}s",
+        t_verify.elapsed().as_secs_f64()
+      );
       (nc, compact_bytes)
     } else {
       let (nc, batch, _) =

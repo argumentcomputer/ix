@@ -58,8 +58,8 @@ use multi_stark::{
   p3_matrix::{Matrix, dense::RowMajorMatrix},
   pinning::BatchPins,
   system::{
-    Circuit, CircuitInputs, ProverKey, System, compute_vk_digest,
-    compute_vk_digest_with_domain,
+    Circuit, CircuitInputs, ProverKey, SharedCircuitInputs, System,
+    compute_vk_digest, compute_vk_digest_with_domain,
   },
   types::{
     Commitment, CommitmentParameters, ExtVal3, FriParameters,
@@ -3502,6 +3502,17 @@ fn build_wide_unit_fixed(
   RowMajorMatrix::new(values, 1)
 }
 
+/// Gives a circuit its own copy of a shared preprocessed table, for
+/// constructors that take owned inputs.
+fn owned_circuit_input(shared: SharedCircuitInputs<Val>) -> CircuitInputs<Val> {
+  let mut input = shared.inputs;
+  if let Some(table) = shared.preprocessed {
+    input.preprocessed =
+      Some(Arc::try_unwrap(table).unwrap_or_else(|m| (*m).clone()));
+  }
+  input
+}
+
 enum Tiling2OuterSystem {
   Transparent {
     system: System<GoldilocksBlake3V6Config>,
@@ -3588,6 +3599,11 @@ impl Tiling2OuterBackend {
     let mut inputs: Vec<CircuitInputs<Val>> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut target_heights: Vec<usize> = Vec::new();
+    // The narrow shards all carry the same padded fixed table. It is held once
+    // here and attached to each shard's input only as the prover pulls that
+    // input, so `S` shards never coexist as `S` host copies.
+    let mut shard_prep_shared: Option<Arc<RowMajorMatrix<Val>>> = None;
+    let mut shard_inputs = 0..0;
 
     match (&layout.kind, &fixed) {
       (
@@ -3660,11 +3676,12 @@ impl Tiling2OuterBackend {
         };
         let shard_log = align_log(shard_raw_log);
         let shard_h = 1usize << shard_log;
-        let shard_prep = pad_zero_rows(shard_fixed, shard_h);
+        shard_prep_shared = Some(Arc::new(pad_zero_rows(shard_fixed, shard_h)));
+        shard_inputs = inputs.len()..inputs.len() + mc.narrow_circuits.len();
         for (k, nc) in mc.narrow_circuits.iter().enumerate() {
           let mut ci = CircuitInputs {
             main_width: nc.main_width,
-            preprocessed: Some(shard_prep.clone()),
+            preprocessed: None,
             constraints: nc.constraints.clone(),
             ext_constraints: Vec::new(),
             lookups: nc.lookups.clone(),
@@ -3761,7 +3778,13 @@ impl Tiling2OuterBackend {
         inputs
           .iter()
           .enumerate()
-          .filter_map(|(ci, input)| input.preprocessed.clone().map(|m| (ci, m)))
+          .filter_map(|(ci, input)| {
+            let shared = shard_prep_shared
+              .as_ref()
+              .filter(|_| shard_inputs.contains(&ci))
+              .map(|m| RowMajorMatrix::clone(m));
+            shared.or_else(|| input.preprocessed.clone()).map(|m| (ci, m))
+          })
           .collect()
       };
     // Witness packing for `MixedCompact` only consults `compact_fixed` (never
@@ -3773,6 +3796,11 @@ impl Tiling2OuterBackend {
     }
     let device = if config.keep_prover_key { config.device } else { None };
     let cache = config.prover_cache_dir.as_ref().map(ProverKeyCache::new);
+    let inputs = inputs.into_iter().enumerate().map(move |(i, input)| {
+      let preprocessed =
+        shard_prep_shared.clone().filter(|_| shard_inputs.contains(&i));
+      SharedCircuitInputs { inputs: input, preprocessed }
+    });
 
     let system = if is_zk {
       if config.stage_1_pinning {
@@ -3791,8 +3819,8 @@ impl Tiling2OuterBackend {
         sc = sc.with_disk_spill(dir.clone());
       }
       let (mut sys, pk) = match &cache {
-        Some(c) => c.new_system(sc, inputs),
-        None => System::new(sc, inputs),
+        Some(c) => c.new_system(sc, inputs.map(owned_circuit_input)),
+        None => System::new_shared(sc, inputs),
       };
       sys.vk_digest = compute_vk_digest_with_domain::<Val, ExtVal3>(
         &sys.circuits,
@@ -3818,8 +3846,8 @@ impl Tiling2OuterBackend {
         sc = sc.with_disk_spill(dir.clone());
       }
       let (mut sys, pk) = match &cache {
-        Some(c) => c.new_system(sc, inputs),
-        None => System::new(sc, inputs),
+        Some(c) => c.new_system(sc, inputs.map(owned_circuit_input)),
+        None => System::new_shared(sc, inputs),
       };
       sys.vk_digest = compute_vk_digest::<Val, ExtVal3>(&sys.circuits);
       let key = config.keep_prover_key.then_some(pk);
