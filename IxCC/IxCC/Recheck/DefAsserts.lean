@@ -55,6 +55,22 @@ def funAsserts (asserts : NatMap _root_.Ixon.DefAsserts) (fd : Cfg.Fun) :
     _root_.Ixon.DefAsserts :=
   keyAsserts asserts fd.key
 
+/-- The copy gate `Lir.Opt.run` takes, for a Lir program of `n` functions whose first ones are
+those of `cfg` under the same ids (the functions after them, runtime procedures, carry no
+assertions): each function of an asserted constant may not be copied into a function whose
+assertions do not subsume its own (`assertsLe`). Empty when no function is asserted. -/
+def lirCopyDeny (asserts : NatMap _root_.Ixon.DefAsserts) (cfg : Cfg.Program) (n : Nat) :
+    Lir.Opt.CopyDeny :=
+  let assertsOf (h : Nat) : _root_.Ixon.DefAsserts :=
+    match cfg.fun? h with
+    | some hd => funAsserts asserts hd
+    | none => {}
+  cfg.funList.foldl (fun D (g, gd) =>
+    let a := funAsserts asserts gd
+    if a == ({} : _root_.Ixon.DefAsserts) then D
+    else D.insert g ((List.range n).foldl
+      (fun s h => if assertsLe a (assertsOf h) then s else s.insert h) .leaf)) .leaf
+
 /-! ## Pre-ANF reachability & inline-preservation checks (`H-7`) -/
 
 mutual

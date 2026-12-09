@@ -618,6 +618,12 @@ def optCompactBackendConfig (cfg : Config) (f : Recheck.Front) (c : Recheck.Cert
     reps := Lir.Gc.remapReps gcMap base.reps
     env := remapXlEnv gcMap base.env }
 
+/-- `Lir.Opt.run` on a Lir program lowered from Cfg program `C`, gated by the assertions of
+`cfg.copyGate` (`DefAsserts.lirCopyDeny`): no cross-function inlining puts an asserted function's
+code into a function whose assertions do not subsume its own. -/
+abbrev gatedOpt (cfg : Config) (C : Cfg.Program) (p : Lir.Program) : Lir.Program :=
+  Lir.Opt.run p (DefAsserts.lirCopyDeny cfg.copyGate C p.funcs.size)
+
 /-- **Certified `--opt` replay (zero-RC / immortal)**: replays `Recheck.runLir`,
 applies the formally verified `Lir.Opt.run` pipeline (validated local SSA opt +
 all 6 structural passes: `inlineTailLoop`, `inlineHelpersLoop`, `versionOddLoop`,
@@ -628,7 +634,7 @@ selects Xv, validates and applies the post-opt allocation certificate, and emits
 the checked ELF64 object. -/
 def runOpt (cfg : Config) (P : Src.Program) (cert : OptReplayCert) : Except Err OptArtifact := do
   let f ← Recheck.runLir cfg P cert.base
-  let structLir := Lir.Opt.run f.lowered.program
+  let structLir := gatedOpt cfg f.cfg f.lowered.program
   let optLir ← checkOptCert structLir cert.optLir cert.optPlan
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := optCompactBackendConfig cfg f cert.base gcMap
@@ -714,7 +720,7 @@ def runOptWithBackend (cfg : Config) (P : Src.Program) (cert : OptReplayCert) :
     Except Err (Recheck.Front × Backend.Artifact) := do
   let f ← Recheck.runLir cfg P cert.base
   let bcfg := { optBackendConfig cfg f cert.base with layouts := none, order := none }
-  let art ← (Backend.compileWithOptCert cert.optLir (Lir.Opt.run f.lowered.program) bcfg).mapError Err.ofBackend
+  let art ← (Backend.compileWithOptCert cert.optLir (gatedOpt cfg f.cfg f.lowered.program) bcfg).mapError Err.ofBackend
   pure (f, art)
 
 /-! ## Plain-RC Certified `--opt` Replay -/
@@ -778,7 +784,7 @@ checked ELF64 object. -/
 def runOptRc (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
     Except Err RcOptArtifact := do
   let f ← RcReplay.runFrontUnified cfg P cert.rc
-  let structLir := Lir.Opt.run f.lowered.program
+  let structLir := gatedOpt cfg f.cfg.base f.lowered.program
   let optLir ← checkOptCert structLir cert.optLir cert.optPlan
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := rcOptCompactBackendConfig cfg f cert.rc.base gcMap
@@ -818,7 +824,7 @@ def runOptRcWithBackend (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert
     Except Err (RcReplay.Front × Backend.Artifact) := do
   let f ← RcReplay.runFrontUnified cfg P cert.rc
   let bcfg := { rcOptBackendConfig cfg f cert.rc.base with layouts := none, order := none }
-  let art ← (Backend.compileWithOptCert cert.optLir (Lir.Opt.run f.lowered.program) bcfg).mapError Err.ofBackend
+  let art ← (Backend.compileWithOptCert cert.optLir (gatedOpt cfg f.cfg.base f.lowered.program) bcfg).mapError Err.ofBackend
   pure (f, art)
 
 /-! ## Untrusted Producers (`produceOpt`, `produceOptWith`, `produceOptRc`, `produceOptRcWith`) -/
@@ -872,7 +878,7 @@ def finishZeroRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan 
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let structLir := Lir.Opt.run lowered.program
+  let structLir := gatedOpt cfg C lowered.program
   let optLir := structLir
   let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
   let _ ← checkOptCert structLir optLir optPlan
@@ -908,7 +914,7 @@ def produceOptWith (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let structLir := Lir.Opt.run lowered.program
+  let structLir := gatedOpt cfg C lowered.program
   let optLir := structLir
   let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
   let _ ← checkOptCert structLir optLir optPlan
@@ -965,7 +971,7 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
   let lowered ← (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } front.fir admittedOwn.bodies
       candidate admittedOwn.borrows admittedOwn.uniqs).mapError fun message =>
     { stage := .rt, code := "rc.lower", message }
-  let structLir := Lir.Opt.run lowered.runtime.program
+  let structLir := gatedOpt cfg candidate.base lowered.runtime.program
   let optLir := structLir
   let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
   let _ ← checkOptCert structLir optLir optPlan

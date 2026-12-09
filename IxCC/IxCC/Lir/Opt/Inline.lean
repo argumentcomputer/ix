@@ -342,8 +342,19 @@ private def funcHasHotNonRcStore (F : Func) : Bool :=
       | .store .. => !isRcHeaderStore s
       | _ => false
 
-/-- Find the next eligible non-recursive helper call site `(fi, blk, pos)` in `p`. -/
-def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
+/-- Per callee, the functions its code may not be copied into: a function whose source
+definition carries assertions (`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`) is checked where it
+is compiled, so its code goes only into callers whose assertions subsume its own. Empty (`.leaf`):
+every copy is allowed. -/
+abbrev CopyDeny := Src.NatMap Src.NatSet
+
+/-- Whether `deny` forbids copying code of `callee` into `caller`. -/
+def copyDenied (deny : CopyDeny) (callee caller : FunId) : Bool :=
+  ((deny.get? callee).map (·.contains caller)).getD false
+
+/-- Find the next eligible non-recursive helper call site `(fi, blk, pos)` in `p` whose callee
+`deny` lets into `fi`. -/
+def findHelperCallSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : Option (Nat × Nat) :=
   match p.funcs[fi]? with
   | none => none
   | some caller =>
@@ -357,7 +368,7 @@ def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
               blk.body.toList.zipIdx.findSome? fun (s, pos) =>
                 match s with
                 | .call rs gi as =>
-                    if gi == fi then none
+                    if gi == fi || copyDenied deny gi fi then none
                     else match p.funcs[gi]? with
                     | none => none
                     | some callee =>
@@ -388,8 +399,9 @@ def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
                 | _ => none
 
 /-- Find a non-recursive `.tail gi as` call site in `fi` (e.g. entry wrapper `f0(v0): tail f1(v0, 1, 1)`)
-to expose constant initial arguments and small helper bodies directly to the caller. -/
-def findTailHelperSite (p : Program) (fi : FunId) : Option Label :=
+to expose constant initial arguments and small helper bodies directly to the caller, whose callee
+`deny` lets into `fi`. -/
+def findTailHelperSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : Option Label :=
   match p.funcs[fi]? with
   | none => none
   | some caller =>
@@ -401,7 +413,7 @@ def findTailHelperSite (p : Program) (fi : FunId) : Option Label :=
             if blk.cold then none
             else match blk.term with
             | .tail gi as =>
-                if gi == fi then none
+                if gi == fi || copyDenied deny gi fi then none
                 else match p.funcs[gi]? with
                 | none => none
                 | some callee =>

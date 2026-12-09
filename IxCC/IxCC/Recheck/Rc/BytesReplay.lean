@@ -294,7 +294,7 @@ def optBackendConfigBytes (cfg : Config) (f : Recheck.Front) (c : Recheck.Cert) 
 (`f.lowered.repsBytes`). -/
 def runOptBytes (cfg : Config) (P : Src.Program) (cert : OptReplayCert) : Except Err OptArtifact := do
   let f ← Recheck.runLir cfg P cert.base
-  let structLir := Lir.Opt.run f.lowered.program
+  let structLir := OptReplay.gatedOpt cfg f.cfg f.lowered.program
   let optLir ← checkOptCert structLir cert.optLir cert.optPlan
   let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
   (Xv.Validate.program (Recheck.replayEnv cfg cert.base) xv cert.base.alloc).mapError Err.ofValidate
@@ -334,7 +334,7 @@ def runOptRcBytesFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert)
   let some (prog', entryFn) := wrapBytesProgram f |
     throw { stage := .rt, code := "rc.stdin",
             message := "plain-RC stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
-  let structLir := Lir.Opt.run prog'
+  let structLir := OptReplay.gatedOpt cfg f.cfg.base prog'
   let optLir ← checkOptCert structLir lir plan
   let rcEnv := rcOptEnv cfg f base
   let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
@@ -386,7 +386,7 @@ def finishZeroRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let structLir := Lir.Opt.run lowered.program
+  let structLir := OptReplay.gatedOpt cfg C lowered.program
   let optLir := structLir
   let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
   let _ ← checkOptCert structLir optLir optPlan
@@ -435,7 +435,7 @@ private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedF
   let some (prog', entryFn) := wrapBytesProgram f |
     throw { stage := .rt, code := "rc.stdin",
             message := "plain-RC stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
-  let structLir := Lir.Opt.run prog'
+  let structLir := OptReplay.gatedOpt cfg candidate.base prog'
   let optLir := structLir
   let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
   let _ ← checkOptCert structLir optLir optPlan

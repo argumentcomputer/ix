@@ -197,7 +197,7 @@ private def sampleMem4 : X86.Memory :=
         let pGvn := Lir.Opt.runLocal pRaw
         countLoads pRaw.funcs[0]! == 5 && countLoads pGvn.funcs[0]! < countLoads pRaw.funcs[0]!
     | none => false
-  let pInl := Lir.Opt.inlineHelpersLoop 4 p0
+  let pInl := Lir.Opt.inlineHelpersLoop .leaf 4 p0
   let pRun := Lir.Opt.run p0
   let origEval := Lir.eval p0 500 [Region.heap, 6] sampleMem4 Region.ctx
   let inlEval := Lir.eval pInl 500 [Region.heap, 6] sampleMem4 Region.ctx
@@ -260,7 +260,7 @@ private def tailStoreWrapperProg : Lir.Program :=
 -- Test 2: Entry wrapper `.tail` into small store-bearing helper IS inlined and preserves `Lir.eval`.
 #guard
   let p0 := tailStoreWrapperProg
-  let pTail := Lir.Opt.inlineTailLoop 4 p0
+  let pTail := Lir.Opt.inlineTailLoop .leaf 4 p0
   let origEval := Lir.eval p0 500 [Region.heap, 5] sampleMem4 Region.ctx
   let tailEval := Lir.eval pTail 500 [Region.heap, 5] sampleMem4 Region.ctx
   p0.wellFormed &&
@@ -268,6 +268,39 @@ private def tailStoreWrapperProg : Lir.Program :=
   pTail.wellFormed &&
   countTails pTail.funcs[0]! == 0 &&
   sameDoneMem Region.heap 4 tailEval origEval
+
+/-! ### Copy gate (`Lir.Opt.CopyDeny`)
+
+Function 1 of both programs plays an asserted definition's function and function 0 a caller
+whose assertions do not subsume it (`Recheck.DefAsserts.lirCopyDeny`): its code may not be
+copied there, so neither site is taken and `Lir.Opt.run` keeps the call. A deny entry for
+another caller leaves the site alone. -/
+
+private def denyInto (callee caller : Nat) : Lir.Opt.CopyDeny :=
+  (.leaf : Src.NatMap Src.NatSet).insert callee (Src.NatSet.insert .leaf caller)
+
+#guard
+  let p0 := storeHelperLoopProg
+  let D := denyInto 1 0
+  let pRun := Lir.Opt.run p0 D
+  let origEval := Lir.eval p0 500 [Region.heap, 6] sampleMem4 Region.ctx
+  let runEval := Lir.eval pRun 500 [Region.heap, 6] sampleMem4 Region.ctx
+  (Lir.Opt.findHelperCallSite p0 0 D).isNone &&
+  (Lir.Opt.findHelperCallSite p0 0 (denyInto 1 2)).isSome &&
+  Lir.Opt.inlineHelpersLoop D 4 p0 == p0 &&
+  pRun.wellFormed &&
+  countCalls pRun.funcs[0]! == 1 &&
+  sameDoneMem Region.heap 4 runEval origEval
+
+#guard
+  let p0 := tailStoreWrapperProg
+  let D := denyInto 1 0
+  let pRun := Lir.Opt.run p0 D
+  (Lir.Opt.findTailHelperSite p0 0 D).isNone &&
+  Lir.Opt.findTailHelperSite p0 0 (denyInto 1 2) == some 0 &&
+  Lir.Opt.inlineTailLoop D 4 p0 == p0 &&
+  pRun.wellFormed &&
+  countTails pRun.funcs[0]! == 1
 
 /-! ## 4. Size-Budget & Non-Loop Negative Controls -/
 
@@ -288,7 +321,7 @@ private def mkSizedStoreHelper (name : String) (nExtra : Nat) : Lir.Func :=
   let pBig : Lir.Program := { funcs := #[storeHelperLoopProg.funcs[0]!, bigHelper], main := 0 }
   pBig.wellFormed &&
   (Lir.Opt.findHelperCallSite pBig 0).isNone &&
-  Lir.Opt.inlineHelpersLoop 4 pBig == pBig
+  Lir.Opt.inlineHelpersLoop .leaf 4 pBig == pBig
 
 -- Test 3b: Small non-RC-store helper called OUTSIDE any loop MUST NOT be inlined.
 #guard
@@ -300,7 +333,7 @@ private def mkSizedStoreHelper (name : String) (nExtra : Nat) : Lir.Func :=
   let pNoLoop : Lir.Program := { funcs := #[callerNoLoop, smallArrayMixHelper], main := 0 }
   pNoLoop.wellFormed &&
   (Lir.Opt.findHelperCallSite pNoLoop 0).isNone &&
-  Lir.Opt.inlineHelpersLoop 4 pNoLoop == pNoLoop
+  Lir.Opt.inlineHelpersLoop .leaf 4 pNoLoop == pNoLoop
 
 -- Test 3c: Oversized store tail-helper (72 stmts > 64 wrapper cap) MUST NOT be tail-inlined.
 #guard
@@ -313,7 +346,7 @@ private def mkSizedStoreHelper (name : String) (nExtra : Nat) : Lir.Func :=
   let pBigTail : Lir.Program := { funcs := #[wrap, bigTailHelper], main := 0 }
   pBigTail.wellFormed &&
   (Lir.Opt.findTailHelperSite pBigTail 0).isNone &&
-  Lir.Opt.inlineTailLoop 4 pBigTail == pBigTail
+  Lir.Opt.inlineTailLoop .leaf 4 pBigTail == pBigTail
 
 /-! ### Read-only leaf loops at hot sites of large callers -/
 
@@ -375,7 +408,7 @@ private def sampleMem8 : X86.Memory :=
 -- 200-block budget, and `Lir.Opt.run` keeps `Lir.eval`.
 #guard
   let p0 := bigLoopCaller 210 searchLeaf
-  let pInl := Lir.Opt.inlineHelpersLoop 4 p0
+  let pInl := Lir.Opt.inlineHelpersLoop .leaf 4 p0
   let pRun := Lir.Opt.run p0
   let orig := Lir.eval p0 4000 [Region.heap, 8, 10] sampleMem8 Region.ctx
   p0.wellFormed &&

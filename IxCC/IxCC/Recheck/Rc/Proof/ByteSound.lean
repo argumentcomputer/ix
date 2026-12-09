@@ -1129,7 +1129,7 @@ private def optBytesEntryOf (a : OptArtifact) (r fn : Nat) : Rt.Entry :=
 theorem runOptBytes_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a : OptArtifact}
     (h : runOptBytes cfg P cert = .ok a) :
     Recheck.runLir cfg P cert.base = .ok a.front ∧
-    checkOptCert (Lir.Opt.run a.front.lowered.program) cert.optLir cert.optPlan = .ok a.optLir ∧
+    checkOptCert (OptReplay.gatedOpt cfg a.front.cfg a.front.lowered.program) cert.optLir cert.optPlan = .ok a.optLir ∧
     Xv.Select.select a.optLir = .ok a.xv ∧
     Xv.Validate.run (Recheck.replayEnv cfg cert.base) a.xv cert.base.alloc = .ok a.xl ∧
     Backend.emit a.xl (optBackendConfigBytes cfg a.front cert.base) = .ok a.backend ∧
@@ -1143,7 +1143,7 @@ theorem runOptBytes_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert
   | error e => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : checkOptCert (Lir.Opt.run f.lowered.program) cert.optLir cert.optPlan with
+    cases ho : checkOptCert (OptReplay.gatedOpt cfg f.cfg f.lowered.program) cert.optLir cert.optPlan with
     | error e => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
@@ -1657,7 +1657,7 @@ theorem runOptRcBytes_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplay
     RcReplay.runFrontUnified cfg P cert.rc = .ok a.front ∧
     ∃ prog' entryFn,
       wrapBytesProgram a.front = some (prog', entryFn) ∧
-      checkOptCert (Lir.Opt.run prog') cert.optLir cert.optPlan = .ok a.optLir ∧
+      checkOptCert (OptReplay.gatedOpt cfg a.front.cfg.base prog') cert.optLir cert.optPlan = .ok a.optLir ∧
       Xv.Select.select a.optLir = .ok a.xv ∧
       Xv.Validate.run (rcOptEnv cfg a.front cert.rc.base) a.xv cert.rc.base.alloc = .ok a.xl ∧
       Backend.emit a.xl (rcOptBackendConfigBytes cfg a.front entryFn cert.rc.base) = .ok a.backend ∧
@@ -1676,7 +1676,7 @@ theorem runOptRcBytes_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplay
     | some pair =>
       obtain ⟨prog', entryFn⟩ := pair
       simp only [hw] at h
-      cases ho : checkOptCert (Lir.Opt.run prog') cert.optLir cert.optPlan with
+      cases ho : checkOptCert (OptReplay.gatedOpt cfg f.cfg.base prog') cert.optLir cert.optPlan with
       | error e => simp [ho] at h
       | ok optLir =>
         simp only [ho] at h

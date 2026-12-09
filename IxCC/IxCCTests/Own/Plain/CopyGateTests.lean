@@ -1,5 +1,7 @@
 import IxCC.Own.Plain.FirOpt
 import IxCC.Recheck.DefAsserts
+import IxCC.Lir.Opt.Driver
+import IxCC.Rt.Lower
 
 /-! # The FIR copy gate and `DefAsserts.checkFirInline` (`IxCCTests.Own.Plain.CopyGateTests`)
 
@@ -91,5 +93,43 @@ private def refusedInline (r : Except Recheck.Err Unit) : Bool :=
 
 -- A subsuming root may hold the copies: accepted.
 #guard (Recheck.DefAsserts.checkFirInline (ctxOf (FirOpt.run noRcBoth twice)) noRcBoth).isOk
+
+/-! ## The Lir copy gate (`Lir.Opt.run`'s `deny`, `DefAsserts.lirCopyDeny`)
+
+The same program on the immortal route, lowered to Lir without `FirOpt`: functions 0 (root) and
+1 (helper) are the Cfg functions, those after them the runtime procedures. -/
+
+private def twiceCfg : Cfg.Program := Cfg.lower (Own.immortal twice)
+
+private def twiceLir : Lir.Program :=
+  match Rt.lower {} twiceCfg with
+  | .ok l => l.program
+  | .error _ => default
+
+private def lirDeny (A : CopyGate.Gate) : Lir.Opt.CopyDeny :=
+  Recheck.DefAsserts.lirCopyDeny A twiceCfg twiceLir.funcs.size
+
+private def lirCallsIntoHelper (p : Lir.Program) : Nat :=
+  match p.funcs[0]? with
+  | some F => F.blocks.foldl (init := 0) fun acc b =>
+      acc + b.body.foldl (init := 0) fun n s =>
+        match s with | .call _ 1 _ => n + 1 | _ => n
+  | none => 0
+
+-- No assertions: nothing is denied.
+#guard (lirDeny .leaf).toList.isEmpty
+
+-- `@[no_rc]` helper: denied into the unasserted root and into the runtime procedures, but not
+-- into a root whose assertions subsume it; the root's code may go anywhere.
+#guard Lir.Opt.copyDenied (lirDeny noRcHelper) 1 0
+#guard twiceLir.funcs.size > 2 && Lir.Opt.copyDenied (lirDeny noRcHelper) 1 2
+#guard !Lir.Opt.copyDenied (lirDeny noRcBoth) 1 0
+#guard !Lir.Opt.copyDenied (lirDeny noRcHelper) 0 1
+
+-- Ungated, `Lir.Opt.run` inlines the helper into the root; gated, both calls stay.
+#guard lirCallsIntoHelper twiceLir == 2
+#guard lirCallsIntoHelper (Lir.Opt.run twiceLir) == 0
+#guard lirCallsIntoHelper (Lir.Opt.run twiceLir (lirDeny noRcHelper)) == 2
+#guard lirCallsIntoHelper (Lir.Opt.run twiceLir (lirDeny noRcBoth)) == 0
 
 end IxCCTests.Own.Plain.CopyGateTests

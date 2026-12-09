@@ -303,13 +303,13 @@ def findNextSinkLoadFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
     | some F =>
         if F.blocks.size ≤ 1000 && (findSinkLoadSite F).isSome then some fi else none
 
-def findNextTailHelperSite (p : Program) : Option (FunId × Label) :=
+def findNextTailHelperSite (p : Program) (deny : CopyDeny := .leaf) : Option (FunId × Label) :=
   (List.range p.funcs.size).findSome? fun fi =>
-    (findTailHelperSite p fi).map fun b => (fi, b)
+    (findTailHelperSite p fi deny).map fun b => (fi, b)
 
-def findNextHelperSite (p : Program) : Option (FunId × Nat × Nat) :=
+def findNextHelperSite (p : Program) (deny : CopyDeny := .leaf) : Option (FunId × Nat × Nat) :=
   (List.range p.funcs.size).findSome? fun fi =>
-    (findHelperCallSite p fi).map fun (b, pos) => (fi, b, pos)
+    (findHelperCallSite p fi deny).map fun (b, pos) => (fi, b, pos)
 
 def findNextSelfSite (counts : Src.NatMap Nat) (p : Program) : Option (FunId × Nat × Nat) :=
   (List.range p.funcs.size).findSome? fun fi =>
@@ -440,25 +440,27 @@ def versionOddFuncLoop : Nat → Src.NatSet → Program → Program
           if ch then versionOddFuncLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi) else p
 
 /-- Iterated bounded tail-helper inlining (e.g. entry wrapper `f0(v0): tail f1(v0, 1, 1)`),
-cleaning up the modified function with `runLocalAt` + `mergeJumpAt` after each step. -/
-def inlineTailLoop : Nat → Program → Program
+cleaning up the modified function with `runLocalAt` + `mergeJumpAt` after each step; only sites
+`deny` allows. -/
+def inlineTailLoop (deny : CopyDeny) : Nat → Program → Program
   | 0, p => p
   | fuel + 1, p =>
-      match findNextTailHelperSite p with
+      match findNextTailHelperSite p deny with
       | none => p
       | some (fi, blk) =>
           let (p1, ch) := acceptFuncStep p fi (inlineTailSite p fi blk)
-          if ch then inlineTailLoop fuel (mergeJumpAt (runLocalAt p1 fi) fi) else p
+          if ch then inlineTailLoop deny fuel (mergeJumpAt (runLocalAt p1 fi) fi) else p
 
-/-- Iterated bounded helper-call inlining, cleaning up with `runLocalAt` + `mergeJumpAt` after each step. -/
-def inlineHelpersLoop : Nat → Program → Program
+/-- Iterated bounded helper-call inlining, cleaning up with `runLocalAt` + `mergeJumpAt` after each
+step; only sites `deny` allows. -/
+def inlineHelpersLoop (deny : CopyDeny) : Nat → Program → Program
   | 0, p => p
   | fuel + 1, p =>
-      match findNextHelperSite p with
+      match findNextHelperSite p deny with
       | none => p
       | some (fi, blk, pos) =>
           let (p1, ch) := acceptFuncStep p fi (inlineCallSite p fi blk pos)
-          if ch then inlineHelpersLoop fuel (mergeJumpAt (runLocalAt p1 fi) fi) else p
+          if ch then inlineHelpersLoop deny fuel (mergeJumpAt (runLocalAt p1 fi) fi) else p
 
 /-- Iterated odd-fixnum loop versioning (at most one loop per function),
 cleaning up with `runLocalAt` + `mergeJumpAt` after each step. -/
@@ -579,13 +581,16 @@ def postLoopStages (unchanged : Src.NatSet) (p : Program) : Program :=
 10. Validated loop versioning: pointer-tag unswitching and set-guard peeling (`runLoopVersion`), then
     forward jump-block coalescing on the functions it changed (`loopStages`)
 11. Post-versioning 4× loop unrolling, guarded 4× strip-mining (`runStripMine`), and straight-line
-    block coalescing (`postLoopStages`) -/
-def run (p : Program) : Program :=
+    block coalescing (`postLoopStages`)
+
+The cross-function inlining steps (4, 5) copy a callee's code into a caller only where `deny`
+allows (`CopyDeny`); self-recursive peeling (8) copies a function into itself. -/
+def run (p : Program) (deny : CopyDeny := .leaf) : Program :=
   let p1 := runLocal p
   let p1m := mergeJumpPassLoop mergeJumpPassFuel .leaf p1
   let p1v := versionOddFuncLoop versionOddFuncFuel .leaf p1m
-  let p2 := inlineTailLoop tailInlineFuel p1v
-  let p3 := inlineHelpersLoop helperInlineFuel p2
+  let p2 := inlineTailLoop deny tailInlineFuel p1v
+  let p3 := inlineHelpersLoop deny helperInlineFuel p2
   let p4 := versionOddLoop versionOddFuel .leaf p3
   let p5 := ifConvLoop ifConvFuel .leaf p4
   let p6 := inlineSelfLoop selfInlineFuel .leaf p5

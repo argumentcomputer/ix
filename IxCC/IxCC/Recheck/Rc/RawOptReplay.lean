@@ -40,7 +40,7 @@ on the certificate's optimised program, selection, allocation and emission, with
 backend decisions `base`, optimised program `lir` and plan `plan`. -/
 def runOptRcFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert) (lir : Lir.Program)
     (plan : Option Lir.Opt.ProgPlan) : Except Err RcOptArtifact := do
-  let structLir := Lir.Opt.run f.lowered.program
+  let structLir := OptReplay.gatedOpt cfg f.cfg.base f.lowered.program
   let optLir ← checkOptCert structLir lir plan
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := rcOptCompactBackendConfig cfg f base gcMap
