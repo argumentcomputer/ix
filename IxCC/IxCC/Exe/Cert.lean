@@ -4,6 +4,7 @@ import IxCC.CompileClaim
 import IxCC.Recheck.Bytes
 import IxCC.Recheck.Rc.BytesReplay
 import IxCC.Recheck.OptReplayCore
+import IxCC.Recheck.Route
 import IxCC.Recheck.BigNatReplayCore
 
 /-! # End-to-End Certified Executable Builder & Verifier (`ixcc verify-exe`)
@@ -743,21 +744,19 @@ def VerifiedReplay.toRecheckArtifact : VerifiedReplay → Recheck.Artifact
   | .plainRc _ _ a => a
   | .rcOpt _ a => a.toRecheckArtifact
 
-/-- Single-parse, single-replay certificate verification returning the exact typed
+/-- Single-replay verification of a typed replay certificate, returning the exact typed
 `VerifiedReplay` witness (preserving `Recheck.RcReplay.Front`, `OptArtifact`, and
-`RcOptArtifact` for grounded shape verification without duplicate replay). The certificate is
-parsed as the format `route` names; a route the claim's policy does not admit is refused
+`RcOptArtifact` for grounded shape verification without duplicate replay). The certificate's
+constructor is its route; a route the claim's policy does not admit is refused
 (`routeMismatch`). -/
-def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
-    (claim : CompileClaim) (route : Route) (certText : String)
+def replayRouteCert (cfg : Recheck.Config) (inp : Recheck.Input)
+    (claim : CompileClaim) (rc : Recheck.RouteCert)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedReplay :=
   match claim.policy with
   | .immortal =>
-    match route with
-    | .opt => do
-      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
+    match rc with
+    | .opt cert => do
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
@@ -769,9 +768,7 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
       let () ← requireBool (checkOptImmortalClaimFields inp.program claim optArt)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
       pure (.opt cert optArt)
-    | .plain => do
-      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e.render
+    | .plain cert => do
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
@@ -783,12 +780,10 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
       let () ← requireBool (checkImmortalClaimFields inp.program claim a)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
       pure (.zero cert a)
-    | .rc | .rcOpt => throw (routeMismatch route claim.policy)
+    | .rc _ | .rcOpt _ => throw (routeMismatch rc.route claim.policy)
   | .zeroRc =>
-    match route with
-    | .opt => do
-      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
+    match rc with
+    | .opt cert => do
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
@@ -802,9 +797,7 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
       let () ← requireBool (checkOptImmortalClaimFields inp.program claim optArt)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
       pure (.opt cert optArt)
-    | .plain => do
-      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e.render
+    | .plain cert => do
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
@@ -818,12 +811,10 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
       let () ← requireBool (checkImmortalClaimFields inp.program claim a)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
       pure (.zero cert a)
-    | .rc | .rcOpt => throw (routeMismatch route claim.policy)
+    | .rc _ | .rcOpt _ => throw (routeMismatch rc.route claim.policy)
   | .plainRc =>
-    match route with
-    | .rcOpt => do
-      let cert ← (OptReplay.RcOptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
+    match rc with
+    | .rcOpt cert => do
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.rc.base.table limits).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance)
@@ -835,9 +826,7 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
       let () ← requireBool (checkRcOptClaimFields inp.program claim rcOptArt)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
       pure (.rcOpt cert rcOptArt)
-    | .rc => do
-      let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
+    | .rc cert => do
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
@@ -850,7 +839,16 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
       let () ← requireBool (checkPlainRcClaimFields inp.program claim rcArt)
         (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
       pure (.plainRc cert rcArt a)
-    | .plain | .opt => throw (routeMismatch route claim.policy)
+    | .plain _ | .opt _ => throw (routeMismatch rc.route claim.policy)
+
+/-- `replayRouteCert` over the replay certificate read from text as the format `route` names
+(`Recheck.RouteCert.decodeText`). Text entry point, scheduled for deletion with trailer format 4. -/
+def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
+    (claim : CompileClaim) (route : Route) (certText : String)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err VerifiedReplay := do
+  let rc ← Recheck.RouteCert.decodeText route certText
+  replayRouteCert cfg inp claim rc limits
 
 /-- Single-parse, single-replay certificate verification for `verifyExeBytes`.
 Parses `certText` once as the format `route` names and replays `Recheck.run` /
@@ -1246,21 +1244,19 @@ def policyOfArtifactBytes (cfg : Recheck.Config) (inp : Recheck.Input) (a : Rech
             refused the certificate ({e.render})")
     else pure .immortal
 
-/-- `verifyCertSinglePass` for a standard-input executable's claim
+/-- `replayRouteCert` for a standard-input executable's claim
 (`checkBytesClaimFields`), replaying under `Recheck.runBytes` /
 `Recheck.runWithContractsBytes`, `RcReplay.runUnifiedBytes`,
 `OptReplay.runOptBytes` / `OptReplay.runOptWithContractsBytes`, or
 `OptReplay.runOptRcBytes`. -/
-def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
-    (claim : CompileClaim) (route : Route) (certText : String)
+def replayRouteCertBytes (cfg : Recheck.Config) (inp : Recheck.Input)
+    (claim : CompileClaim) (rc : Recheck.RouteCert)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err Recheck.Artifact :=
   match claim.policy with
   | .immortal =>
-    match route with
-    | .opt => do
-      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
+    match rc with
+    | .opt cert => do
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
@@ -1273,9 +1269,7 @@ def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
         (checkBytesClaimFields inp.program claim optArt.front.src optArt.roots optArt.backend.object)
         (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
       pure optArt.toRecheckArtifact
-    | .plain => do
-      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e.render
+    | .plain cert => do
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
@@ -1287,12 +1281,10 @@ def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
       let () ← requireBool (checkBytesClaimFields inp.program claim a.src a.roots a.object)
         (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
       pure a
-    | .rc | .rcOpt => throw (routeMismatch route claim.policy)
+    | .rc _ | .rcOpt _ => throw (routeMismatch rc.route claim.policy)
   | .zeroRc =>
-    match route with
-    | .opt => do
-      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
+    match rc with
+    | .opt cert => do
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
@@ -1307,9 +1299,7 @@ def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
         (checkBytesClaimFields inp.program claim optArt.front.src optArt.roots optArt.backend.object)
         (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
       pure optArt.toRecheckArtifact
-    | .plain => do
-      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e.render
+    | .plain cert => do
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
@@ -1323,12 +1313,10 @@ def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
       let () ← requireBool (checkBytesClaimFields inp.program claim a.src a.roots a.object)
         (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
       pure a
-    | .rc | .rcOpt => throw (routeMismatch route claim.policy)
+    | .rc _ | .rcOpt _ => throw (routeMismatch rc.route claim.policy)
   | .plainRc =>
-    match route with
-    | .rcOpt => do
-      let cert ← (OptReplay.RcOptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
+    match rc with
+    | .rcOpt cert => do
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.rc.base.table limits).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance)
@@ -1341,9 +1329,7 @@ def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
         (checkBytesClaimFields inp.program claim rcOptArt.front.src rcOptArt.roots rcOptArt.backend.object)
         (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
       pure rcOptArt.toRecheckArtifact
-    | .rc => do
-      let cert ← (RcReplay.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
+    | .rc cert => do
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
@@ -1357,7 +1343,16 @@ def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
         (checkBytesClaimFields inp.program claim rcArt.front.src rcArt.roots rcArt.backend.object)
         (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
       pure a
-    | .plain | .opt => throw (routeMismatch route claim.policy)
+    | .plain _ | .opt _ => throw (routeMismatch rc.route claim.policy)
+
+/-- `replayRouteCertBytes` over the replay certificate read from text as the format `route` names
+(`Recheck.RouteCert.decodeText`). Text entry point, scheduled for deletion with trailer format 4. -/
+def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
+    (claim : CompileClaim) (route : Route) (certText : String)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err Recheck.Artifact := do
+  let rc ← Recheck.RouteCert.decodeText route certText
+  replayRouteCertBytes cfg inp claim rc limits
 
 /-- **`verifyExeBytes` for a standard-input executable** (Mode `0x01` replay OR Mode `0x02`
 replay-backed envelope): requires `payload.exeKind == .bytes`, checks the claim by

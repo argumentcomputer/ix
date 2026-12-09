@@ -51,6 +51,10 @@ private theorem requireBool_ok {c : Bool} {e : Err}
   | false => cases h
   | true => rfl
 
+private theorem except_bind_mapError_eq {ε₁ ε₂ α β : Type} {f : ε₁ → ε₂} {x : Except ε₁ α}
+    {g : α → Except ε₂ β} {a : α} (hx : x = .ok a) : (x.mapError f >>= g) = g a := by
+  subst hx; rfl
+
 private theorem except_bind_eq {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {a : α}
     (hx : x = .ok a) : (x >>= f) = f a := by
   rw [hx]; rfl
@@ -1274,45 +1278,53 @@ theorem verifyCertSinglePassTyped_sound {cfg : Recheck.Config} {inp : Recheck.In
     TypedReplayValid cfg inp.program claim.policy route certText rep ∧
     (∃ r, rep.toRecheckArtifact.roots.head? = some r ∧ r.params = claim.abiArity) := by
   unfold verifyCertSinglePassTyped at h
+  obtain ⟨rc, hdec, hrep⟩ := except_bind_ok h
+  clear h
+  obtain ⟨hroute, hread⟩ := Recheck.RouteCert.decodeText_ok hdec
+  subst hroute
+  clear hdec
+  have h := hrep
+  clear hrep
+  unfold replayRouteCert at h
   unfold verifyCertSinglePass
   cases hpol : claim.policy with
   | immortal =>
     rw [hpol] at h
-    cases route with
-    | opt =>
-      simp only [] at h ⊢
-      obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
+    cases rc with
+    | opt cert =>
+      simp only [Recheck.RouteCert.route] at h ⊢
+      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, h⟩ := except_bind_ok h
       obtain ⟨_, hrelU, h⟩ := except_bind_ok h
       obtain ⟨optArt, hrun, h⟩ := except_bind_ok h
       obtain ⟨_, hassU, h⟩ := except_bind_ok h
       obtain ⟨_, hfldU, h⟩ := except_bind_ok h
       cases h
-      refine ⟨?_, ⟨.inl rfl, rfl, except_mapError_ok hcertM, hrun⟩,
+      refine ⟨?_, ⟨.inl rfl, rfl, hread, hrun⟩,
         roots_head_params_of_checkOptImmortal (requireBool_ok hfldU)⟩
-      rw [except_bind_eq hcertM, except_bind_eq hclM, except_bind_eq hrelU,
+      rw [except_bind_mapError_eq hread, except_bind_eq hclM, except_bind_eq hrelU,
         except_bind_eq hrun, except_bind_eq hassU, except_bind_eq hfldU]; rfl
-    | plain =>
-      simp only [] at h ⊢
-      obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
+    | plain cert =>
+      simp only [Recheck.RouteCert.route] at h ⊢
+      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, h⟩ := except_bind_ok h
       obtain ⟨_, hrelU, h⟩ := except_bind_ok h
       obtain ⟨a, hrun, h⟩ := except_bind_ok h
       obtain ⟨_, hassU, h⟩ := except_bind_ok h
       obtain ⟨_, hfldU, h⟩ := except_bind_ok h
       cases h
-      refine ⟨?_, ⟨.inl rfl, rfl, except_mapError_ok hcertM, hrun⟩,
+      refine ⟨?_, ⟨.inl rfl, rfl, hread, hrun⟩,
         roots_head_params_of_checkImmortal (requireBool_ok hfldU)⟩
-      rw [except_bind_eq hcertM, except_bind_eq hclM, except_bind_eq hrelU,
+      rw [except_bind_mapError_eq hread, except_bind_eq hclM, except_bind_eq hrelU,
         except_bind_eq hrun, except_bind_eq hassU, except_bind_eq hfldU]; rfl
-    | rc => cases h
-    | rcOpt => cases h
+    | rc _ => cases h
+    | rcOpt _ => cases h
   | zeroRc =>
     rw [hpol] at h
-    cases route with
-    | opt =>
-      simp only [] at h ⊢
-      obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
+    cases rc with
+    | opt cert =>
+      simp only [Recheck.RouteCert.route] at h ⊢
+      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, h⟩ := except_bind_ok h
       obtain ⟨_, hrelU, h⟩ := except_bind_ok h
       obtain ⟨optArt, hrunW, h⟩ := except_bind_ok h
@@ -1320,15 +1332,15 @@ theorem verifyCertSinglePassTyped_sound {cfg : Recheck.Config} {inp : Recheck.In
       obtain ⟨_, hselU, h⟩ := except_bind_ok h
       obtain ⟨_, hfldU, h⟩ := except_bind_ok h
       cases h
-      refine ⟨?_, ⟨.inr rfl, rfl, except_mapError_ok hcertM,
+      refine ⟨?_, ⟨.inr rfl, rfl, hread,
         (OptReplay.runOptWithContracts_parts hrunW).1⟩,
         roots_head_params_of_checkOptImmortal (requireBool_ok hfldU)⟩
-      rw [except_bind_eq hcertM, except_bind_eq hclM, except_bind_eq hrelU,
+      rw [except_bind_mapError_eq hread, except_bind_eq hclM, except_bind_eq hrelU,
         except_bind_eq hrunW, except_bind_eq hassU, except_bind_eq hselU,
         except_bind_eq hfldU]; rfl
-    | plain =>
-      simp only [] at h ⊢
-      obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
+    | plain cert =>
+      simp only [Recheck.RouteCert.route] at h ⊢
+      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, h⟩ := except_bind_ok h
       obtain ⟨_, hrelU, h⟩ := except_bind_ok h
       obtain ⟨a, hrunW, h⟩ := except_bind_ok h
@@ -1336,33 +1348,33 @@ theorem verifyCertSinglePassTyped_sound {cfg : Recheck.Config} {inp : Recheck.In
       obtain ⟨_, hselU, h⟩ := except_bind_ok h
       obtain ⟨_, hfldU, h⟩ := except_bind_ok h
       cases h
-      refine ⟨?_, ⟨.inr rfl, rfl, except_mapError_ok hcertM,
+      refine ⟨?_, ⟨.inr rfl, rfl, hread,
         (Recheck.runWithContracts_parts hrunW).1⟩,
         roots_head_params_of_checkImmortal (requireBool_ok hfldU)⟩
-      rw [except_bind_eq hcertM, except_bind_eq hclM, except_bind_eq hrelU,
+      rw [except_bind_mapError_eq hread, except_bind_eq hclM, except_bind_eq hrelU,
         except_bind_eq hrunW, except_bind_eq hassU, except_bind_eq hselU,
         except_bind_eq hfldU]; rfl
-    | rc => cases h
-    | rcOpt => cases h
+    | rc _ => cases h
+    | rcOpt _ => cases h
   | plainRc =>
     rw [hpol] at h
-    cases route with
-    | rcOpt =>
-      simp only [] at h ⊢
-      obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
+    cases rc with
+    | rcOpt cert =>
+      simp only [Recheck.RouteCert.route] at h ⊢
+      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, h⟩ := except_bind_ok h
       obtain ⟨_, hrelU, h⟩ := except_bind_ok h
       obtain ⟨rcOptArt, hrun, h⟩ := except_bind_ok h
       obtain ⟨_, hassU, h⟩ := except_bind_ok h
       obtain ⟨_, hfldU, h⟩ := except_bind_ok h
       cases h
-      refine ⟨?_, ⟨rfl, rfl, except_mapError_ok hcertM, hrun⟩,
+      refine ⟨?_, ⟨rfl, rfl, hread, hrun⟩,
         roots_head_params_of_checkRcOpt (requireBool_ok hfldU)⟩
-      rw [except_bind_eq hcertM, except_bind_eq hclM, except_bind_eq hrelU,
+      rw [except_bind_mapError_eq hread, except_bind_eq hclM, except_bind_eq hrelU,
         except_bind_eq hrun, except_bind_eq hassU, except_bind_eq hfldU]; rfl
-    | rc =>
-      simp only [] at h ⊢
-      obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
+    | rc cert =>
+      simp only [Recheck.RouteCert.route] at h ⊢
+      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, h⟩ := except_bind_ok h
       obtain ⟨_, hrelU, h⟩ := except_bind_ok h
       obtain ⟨rcArt, hrun, h⟩ := except_bind_ok h
@@ -1370,13 +1382,144 @@ theorem verifyCertSinglePassTyped_sound {cfg : Recheck.Config} {inp : Recheck.In
       obtain ⟨a, hto, h⟩ := except_bind_ok h
       obtain ⟨_, hfldU, h⟩ := except_bind_ok h
       cases h
-      refine ⟨?_, ⟨rfl, rfl, except_mapError_ok hcertM, hrun, hto⟩,
+      refine ⟨?_, ⟨rfl, rfl, hread, hrun, hto⟩,
         roots_head_params_of_checkPlainRc (requireBool_ok hfldU) hto⟩
-      rw [except_bind_eq hcertM, except_bind_eq hclM, except_bind_eq hrelU,
+      rw [except_bind_mapError_eq hread, except_bind_eq hclM, except_bind_eq hrelU,
         except_bind_eq hrun, except_bind_eq hassU, except_bind_eq hto,
         except_bind_eq hfldU]; rfl
-    | plain => cases h
-    | opt => cases h
+    | plain _ => cases h
+    | opt _ => cases h
+
+/-- What `replayRouteCert` checked of a typed replay certificate, per returned constructor: the
+certificate's route, the certified replayer's run (under contracts and the zero-RC selection for
+`zeroRc`), the `Definition.asserts` / ownership-contract check and the claim fields. -/
+def RouteReplayValid (cfg : Recheck.Config) (inp : Recheck.Input) (claim : CompileClaim)
+    (rc : Recheck.RouteCert) : VerifiedReplay → Prop
+  | .zero cert a =>
+      rc = .plain cert ∧
+      (claim.policy = .immortal ∧ Recheck.run cfg inp.program cert = .ok a ∨
+       claim.policy = .zeroRc ∧ Recheck.runWithContracts cfg inp.program cert = .ok a ∧
+         (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) = true) ∧
+      (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk = true ∧
+      checkImmortalClaimFields inp.program claim a = true
+  | .opt cert optArt =>
+      rc = .opt cert ∧
+      (claim.policy = .immortal ∧ OptReplay.runOpt cfg inp.program cert = .ok optArt ∨
+       claim.policy = .zeroRc ∧ OptReplay.runOptWithContracts cfg inp.program cert = .ok optArt ∧
+         (Own.Plain.selectRcPolicyForSrc optArt.front.src optArt.front.fir == .zeroRc) = true) ∧
+      (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk = true ∧
+      checkOptImmortalClaimFields inp.program claim optArt = true
+  | .plainRc cert rcArt a =>
+      rc = .rc cert ∧ claim.policy = .plainRc ∧
+      Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+      (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk = true ∧
+      rcArt.toRecheckArtifact cert = .ok a ∧
+      checkPlainRcClaimFields inp.program claim rcArt = true
+  | .rcOpt cert rcOptArt =>
+      rc = .rcOpt cert ∧ claim.policy = .plainRc ∧
+      OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
+      (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk = true ∧
+      checkRcOptClaimFields inp.program claim rcOptArt = true
+
+/-- Soundness of `replayRouteCert` over a typed replay certificate: the seed closure of the
+certificate's table was accepted, its relevance annotation is canonical, `RouteReplayValid`
+holds for the returned replay, and root 0's arity is the claim's. -/
+theorem replayRouteCert_sound {cfg : Recheck.Config} {inp : Recheck.Input}
+    {claim : CompileClaim} {rc : Recheck.RouteCert}
+    {limits : Ix.Kernel.Admission.Limits} {rep : VerifiedReplay}
+    (h : replayRouteCert cfg inp claim rc limits = .ok rep) :
+    (∃ cl, CompileClaim.checkSeedClosure inp claim.target rc.table limits = .ok cl) ∧
+    Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
+    RouteReplayValid cfg inp claim rc rep ∧
+    (∃ r, rep.toRecheckArtifact.roots.head? = some r ∧ r.params = claim.abiArity) := by
+  unfold replayRouteCert at h
+  cases hpol : claim.policy with
+  | immortal =>
+    rw [hpol] at h
+    cases rc with
+    | opt cert =>
+      simp only [] at h
+      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
+      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
+      obtain ⟨optArt, hrun, h⟩ := except_bind_ok h
+      obtain ⟨_, hassU, h⟩ := except_bind_ok h
+      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
+      cases h
+      exact ⟨⟨cl, except_mapError_ok hclM⟩, requireBool_ok hrelU,
+        ⟨rfl, .inl ⟨hpol, hrun⟩, requireBool_ok hassU, requireBool_ok hfldU⟩,
+        roots_head_params_of_checkOptImmortal (requireBool_ok hfldU)⟩
+    | plain cert =>
+      simp only [] at h
+      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
+      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
+      obtain ⟨a, hrun, h⟩ := except_bind_ok h
+      obtain ⟨_, hassU, h⟩ := except_bind_ok h
+      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
+      cases h
+      exact ⟨⟨cl, except_mapError_ok hclM⟩, requireBool_ok hrelU,
+        ⟨rfl, .inl ⟨hpol, hrun⟩, requireBool_ok hassU, requireBool_ok hfldU⟩,
+        roots_head_params_of_checkImmortal (requireBool_ok hfldU)⟩
+    | rc _ => cases h
+    | rcOpt _ => cases h
+  | zeroRc =>
+    rw [hpol] at h
+    cases rc with
+    | opt cert =>
+      simp only [] at h
+      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
+      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
+      obtain ⟨optArt, hrunW, h⟩ := except_bind_ok h
+      obtain ⟨_, hassU, h⟩ := except_bind_ok h
+      obtain ⟨_, hselU, h⟩ := except_bind_ok h
+      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
+      cases h
+      exact ⟨⟨cl, except_mapError_ok hclM⟩, requireBool_ok hrelU,
+        ⟨rfl, .inr ⟨hpol, hrunW, requireBool_ok hselU⟩, requireBool_ok hassU,
+          requireBool_ok hfldU⟩,
+        roots_head_params_of_checkOptImmortal (requireBool_ok hfldU)⟩
+    | plain cert =>
+      simp only [] at h
+      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
+      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
+      obtain ⟨a, hrunW, h⟩ := except_bind_ok h
+      obtain ⟨_, hassU, h⟩ := except_bind_ok h
+      obtain ⟨_, hselU, h⟩ := except_bind_ok h
+      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
+      cases h
+      exact ⟨⟨cl, except_mapError_ok hclM⟩, requireBool_ok hrelU,
+        ⟨rfl, .inr ⟨hpol, hrunW, requireBool_ok hselU⟩, requireBool_ok hassU,
+          requireBool_ok hfldU⟩,
+        roots_head_params_of_checkImmortal (requireBool_ok hfldU)⟩
+    | rc _ => cases h
+    | rcOpt _ => cases h
+  | plainRc =>
+    rw [hpol] at h
+    cases rc with
+    | rcOpt cert =>
+      simp only [] at h
+      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
+      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
+      obtain ⟨rcOptArt, hrun, h⟩ := except_bind_ok h
+      obtain ⟨_, hassU, h⟩ := except_bind_ok h
+      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
+      cases h
+      exact ⟨⟨cl, except_mapError_ok hclM⟩, requireBool_ok hrelU,
+        ⟨rfl, hpol, hrun, requireBool_ok hassU, requireBool_ok hfldU⟩,
+        roots_head_params_of_checkRcOpt (requireBool_ok hfldU)⟩
+    | rc cert =>
+      simp only [] at h
+      obtain ⟨cl, hclM, h⟩ := except_bind_ok h
+      obtain ⟨_, hrelU, h⟩ := except_bind_ok h
+      obtain ⟨rcArt, hrun, h⟩ := except_bind_ok h
+      obtain ⟨_, hassU, h⟩ := except_bind_ok h
+      obtain ⟨a, hto, h⟩ := except_bind_ok h
+      obtain ⟨_, hfldU, h⟩ := except_bind_ok h
+      cases h
+      exact ⟨⟨cl, except_mapError_ok hclM⟩, requireBool_ok hrelU,
+        ⟨rfl, hpol, hrun, requireBool_ok hassU, hto, requireBool_ok hfldU⟩,
+        roots_head_params_of_checkPlainRc (requireBool_ok hfldU) hto⟩
+    | plain _ => cases h
+    | opt _ => cases h
 
 /-- Exact decomposition of `verifyExeBytesTyped`: establishes every guarantee of
 `verifyExeBytes_sound` for the EXACT returned typed replay `rep` — including
@@ -2166,42 +2309,50 @@ theorem verifyCertSinglePassBytes_sound {cfg : Recheck.Config} {inp : Recheck.In
     (hsingle : verifyCertSinglePassBytes cfg inp claim route certText limits = .ok a) :
     StdinReplayAccepted cfg inp claim certText a limits := by
   unfold verifyCertSinglePassBytes at hsingle
+  obtain ⟨rc, hdec, hrep⟩ := except_bind_ok hsingle
+  clear hsingle
+  obtain ⟨hroute, hread⟩ := Recheck.RouteCert.decodeText_ok hdec
+  subst hroute
+  clear hdec
+  have hsingle := hrep
+  clear hrep
+  unfold replayRouteCertBytes at hsingle
   cases hpol : claim.policy with
   | immortal =>
     simp only [hpol] at hsingle
-    cases route with
-    | opt =>
+    cases rc with
+    | opt cert =>
       simp only [] at hsingle
-      obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨optArt, hrun, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, _, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
       cases hsingle
-      exact .zeroOpt cert cl optArt (.inl hpol) (except_mapError_ok hcertM)
+      exact .zeroOpt cert cl optArt (.inl hpol) (hread)
         cl.accepted cl.tableRestricted cl.modesOk (requireBool_ok hrelU) hrun rfl
         (requireBool_ok hfldU)
-    | plain =>
+    | plain cert =>
       simp only [] at hsingle
-      obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨a', hrun, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, _, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
       cases hsingle
-      exact .immortalZero cert cl (.inl hpol) (except_mapError_ok hcertM)
+      exact .immortalZero cert cl (.inl hpol) (hread)
         cl.accepted cl.tableRestricted cl.modesOk (requireBool_ok hrelU) hrun
         (requireBool_ok hfldU)
-    | rc => cases hsingle
-    | rcOpt => cases hsingle
+    | rc _ => cases hsingle
+    | rcOpt _ => cases hsingle
   | zeroRc =>
     simp only [hpol] at hsingle
-    cases route with
-    | opt =>
+    cases rc with
+    | opt cert =>
       simp only [] at hsingle
-      obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨optArt, hrunW, hsingle⟩ := except_bind_ok hsingle
@@ -2209,12 +2360,12 @@ theorem verifyCertSinglePassBytes_sound {cfg : Recheck.Config} {inp : Recheck.In
       obtain ⟨_, _, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
       cases hsingle
-      exact .zeroOpt cert cl optArt (.inr hpol) (except_mapError_ok hcertM)
+      exact .zeroOpt cert cl optArt (.inr hpol) (hread)
         cl.accepted cl.tableRestricted cl.modesOk (requireBool_ok hrelU)
         (runOptWithContractsBytes_runOptBytes hrunW) rfl (requireBool_ok hfldU)
-    | plain =>
+    | plain cert =>
       simp only [] at hsingle
-      obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨a', hrunW, hsingle⟩ := except_bind_ok hsingle
@@ -2222,29 +2373,29 @@ theorem verifyCertSinglePassBytes_sound {cfg : Recheck.Config} {inp : Recheck.In
       obtain ⟨_, _, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
       cases hsingle
-      exact .immortalZero cert cl (.inr hpol) (except_mapError_ok hcertM)
+      exact .immortalZero cert cl (.inr hpol) (hread)
         cl.accepted cl.tableRestricted cl.modesOk (requireBool_ok hrelU)
         (runWithContractsBytes_run hrunW) (requireBool_ok hfldU)
-    | rc => cases hsingle
-    | rcOpt => cases hsingle
+    | rc _ => cases hsingle
+    | rcOpt _ => cases hsingle
   | plainRc =>
     simp only [hpol] at hsingle
-    cases route with
-    | rcOpt =>
+    cases rc with
+    | rcOpt cert =>
       simp only [] at hsingle
-      obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨rcOptArt, hrun, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, _, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
       cases hsingle
-      exact .plainRcOpt cert cl rcOptArt hpol (except_mapError_ok hcertM)
+      exact .plainRcOpt cert cl rcOptArt hpol (hread)
         cl.accepted cl.tableRestricted cl.modesOk (requireBool_ok hrelU) hrun rfl
         (requireBool_ok hfldU)
-    | rc =>
+    | rc cert =>
       simp only [] at hsingle
-      obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+      simp only [Recheck.RouteCert.ReadsText] at hread
       obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨rcArt, hrun, hsingle⟩ := except_bind_ok hsingle
@@ -2252,11 +2403,11 @@ theorem verifyCertSinglePassBytes_sound {cfg : Recheck.Config} {inp : Recheck.In
       obtain ⟨a', hto, hsingle⟩ := except_bind_ok hsingle
       obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
       cases hsingle
-      exact .plainRc cert cl rcArt hpol (except_mapError_ok hcertM)
+      exact .plainRc cert cl rcArt hpol (hread)
         cl.accepted cl.tableRestricted cl.modesOk (requireBool_ok hrelU) hrun hto
         (requireBool_ok hfldU)
-    | plain => cases hsingle
-    | opt => cases hsingle
+    | plain _ => cases hsingle
+    | opt _ => cases hsingle
 
 /-- **End-to-end soundness of `verifyExeBytesStdin`** (Mode `0x01` replay OR Mode `0x02`
 envelope, across ALL four certified `--stdin` replay paths: zero-RC/immortal, plain-RC,
