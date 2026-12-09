@@ -5,7 +5,8 @@ import IxCC.Exe.CertShaped
 `Check.run p exeBytes` decides whether the `.ix.cert` executable `exeBytes` is certified at the
 parameters `p`: certification level, trap-allowing route, executable kind and ISA tier. The
 parameters are inputs, never discovered: the trailer records them, `run` refuses a trailer whose
-record differs from `p`, and then runs the level's verifier once. A caller with a required minimum
+record differs from `p`, and then runs the stages once (S0 envelope, S1–S6 by executable kind,
+S7–S8 by level). A caller with a required minimum
 (`verifyExeBytesCertified`) reads the recorded parameters with `trailerParams`, compares them with
 its requirement, and calls `run` at the recorded ones, so a file is never checked below the level
 it records.
@@ -36,9 +37,70 @@ def trailerParams (exeBytes : ByteArray) : Except Err Params := do
   pure { level, trapAllowed := payload.trapAllowed, exeKind := payload.exeKind,
          isa := if payload.isaV3 then .v3 else .base }
 
-/-- **The executable checker**: accepts `exeBytes` at exactly the parameters `p`, by the level
-verifier `p` names (`verifyExeBytesGrounded`, `…GroundedT`, `…GroundedBytes`,
-`verifyExeBytesShaped`, `…ShapedT`, or `verifyExeBytesAny` at the replay-only level). -/
+/-- The shape decision (stage S7) of a non-standard-input executable on route `trap`. -/
+def shapeFor (trap : Bool) :
+    CompilePolicy → ExeKind → Nat → ByteArray → Recheck.Artifact → Except Err SrcShape.Cert :=
+  match trap with
+  | true => checkArtifactShapeT
+  | false => checkArtifactShape
+
+/-- The grounding decision (stage S8) of a non-standard-input executable on route `trap`. -/
+def groundedFor (trap : Bool) (cfg : Recheck.Config) (inp : Recheck.Input)
+    (policy : CompilePolicy) (target : Ixon.Address) (kind : ExeKind) (rc : RouteCert)
+    (a : Recheck.Artifact) (sc : SrcShape.Cert) : Except Err IxCC.Correct.Abi :=
+  match trap with
+  | true =>
+    checkArtifactGroundedRc IxCC.Correct.groundShapeCheckA
+      (fun inp c rc => IxCC.Correct.groundShapeCheckRcFrontA inp c rc.front)
+      IxCC.Correct.groundShapeCheckRcFrontA cfg inp policy target kind rc a sc
+  | false =>
+    checkArtifactGroundedRc IxCC.Correct.groundShapeCheck IxCC.Correct.groundShapeCheckRc
+      IxCC.Correct.groundShapeCheckRcFront cfg inp policy target kind rc a sc
+
+/-- Stages S7–S8 after `core`, by the level `p` records: nothing more at the replay-only level,
+the shape decision at the shaped level, the shape and grounding decisions at the grounded
+level. -/
+def stage (p : Params) (ev : Envelope) (rc : RouteCert) (o : CoreOut) :
+    Except Err VerifiedExeCertified :=
+  match p.level with
+  | .replayOnly =>
+    pure { verified := o.verified, enforcedLevel := .replayOnly,
+           shapeCert? := none, abi? := none, trapAllowed := p.trapAllowed }
+  | .shaped => do
+    let sc ← shapeFor p.trapAllowed ev.claim.policy ev.payload.exeKind ev.claim.abiArity
+      ev.payload.shapeBytes o.replay.toRecheckArtifact
+    pure { verified := o.verified, enforcedLevel := .shaped,
+           shapeCert? := some sc, abi? := none, trapAllowed := p.trapAllowed }
+  | .grounded => do
+    let sc ← shapeFor p.trapAllowed ev.claim.policy ev.payload.exeKind ev.claim.abiArity
+      ev.payload.shapeBytes o.replay.toRecheckArtifact
+    let cfg := Recheck.Config.forInput { names := ev.payload.rootNames } o.inp
+    let abi ← groundedFor p.trapAllowed cfg o.inp ev.claim.policy ev.claim.target
+      ev.payload.exeKind rc o.replay.toRecheckArtifact sc
+    pure { verified := o.verified, enforcedLevel := .grounded,
+           shapeCert? := some sc, abi? := some abi, trapAllowed := p.trapAllowed }
+
+/-- Stages S7–S8 after `coreBytes`, by the level `p` records. `run` refuses the shaped level
+for a standard-input executable before this stage (no shipped-file theorem). -/
+def stageBytes (p : Params) (ev : Envelope) (rc : RouteCert) (o : CoreBytesOut) :
+    Except Err VerifiedExeCertified :=
+  match p.level with
+  | .replayOnly =>
+    pure { verified := o.verified, enforcedLevel := .replayOnly,
+           shapeCert? := none, abi? := none, trapAllowed := p.trapAllowed }
+  | .shaped =>
+    throw (Exe.err "exe.cert.unproved"
+      "a standard-input executable at the shaped level has no shipped-file theorem")
+  | .grounded => do
+    let sc ← checkArtifactShapeBytes ev.payload.shapeBytes o.art
+    let abi ← checkArtifactGroundedBytesRc o.inp ev.claim.policy ev.claim.target rc o.art sc
+    pure { verified := o.verified, enforcedLevel := .grounded,
+           shapeCert? := some sc, abi? := some abi, trapAllowed := p.trapAllowed }
+
+/-- **The executable checker**: accepts `exeBytes` at exactly the parameters `p`, in one pass:
+the trailer records `p`; S0 `envelope`; the payload's inputs (`textInputs`); S1–S6 by
+executable kind (`coreBytes` for a standard-input executable, `core` otherwise); S7–S8 by level
+(`stageBytes`, `stage`). -/
 def run (p : Params) (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
@@ -56,37 +118,18 @@ def run (p : Params) (exeBytes : ByteArray)
   let () ← requireBool (!isBytes || p.trapAllowed)
     (Exe.err "exe.cert.trap"
       "a standard-input executable's trailer must record the trap-allowing route")
-  match p.level with
-  | .grounded =>
-    if isBytes then
-      let vg ← verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits
-      pure { verified := vg.verified, enforcedLevel := .grounded,
-             shapeCert? := some vg.shapeCert, abi? := some vg.abi, trapAllowed := true }
-    else if p.trapAllowed then
-      let vg ← verifyExeBytesGroundedT exeBytes extEnv? extEq? limits
-      pure { verified := vg.verified, enforcedLevel := .grounded,
-             shapeCert? := some vg.shapeCert, abi? := some vg.abi, trapAllowed := true }
-    else
-      let vg ← verifyExeBytesGrounded exeBytes extEnv? extEq? limits
-      pure { verified := vg.verified, enforcedLevel := .grounded,
-             shapeCert? := some vg.shapeCert, abi? := some vg.abi }
-  | .shaped =>
-    if isBytes then
-      throw (Exe.err "exe.cert.unproved"
-        "a standard-input executable at the shaped level has no shipped-file theorem \
-          (compile it at the grounded level)")
-    else if p.trapAllowed then
-      let vs ← verifyExeBytesShapedT exeBytes extEnv? extEq? limits
-      pure { verified := vs.verified, enforcedLevel := .shaped,
-             shapeCert? := some vs.shapeCert, abi? := none, trapAllowed := true }
-    else
-      let vs ← verifyExeBytesShaped exeBytes extEnv? extEq? limits
-      pure { verified := vs.verified, enforcedLevel := .shaped,
-             shapeCert? := some vs.shapeCert, abi? := none }
-  | .replayOnly =>
-    let v ← verifyExeBytesAny exeBytes extEnv? extEq? limits
-    pure { verified := v, enforcedLevel := .replayOnly,
-           shapeCert? := none, abi? := none, trapAllowed := p.trapAllowed }
+  let () ← requireBool (!isBytes || p.level != .shaped)
+    (Exe.err "exe.cert.unproved"
+      "a standard-input executable at the shaped level has no shipped-file theorem \
+        (compile it at the grounded level)")
+  let ev ← envelope exeBytes
+  let (envBytes, equations, rc) ← textInputs ev extEnv? extEq?
+  if isBytes then
+    let o ← coreBytes exeBytes ev envBytes equations rc limits
+    stageBytes p ev rc o
+  else
+    let o ← core exeBytes ev envBytes equations rc limits
+    stage p ev rc o
 
 end IxCC.Check
 
@@ -182,23 +225,37 @@ theorem requireBool_ok {c : Bool} {e : Err} {u : Unit} (h : requireBool c e = .o
   · cases h
   · rfl
 
-/-- `Check.run` accepts only at the parameters the trailer records, at the base ISA tier, and
-on the trap-allowing route for a standard-input executable. -/
-theorem _root_.IxCC.Check.run_params {p : Check.Params} {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {limits : Ix.Kernel.Admission.Limits} {vc : VerifiedExeCertified}
+/-- **`Check.run`'s stages**: an accepted run had the trailer record `p` (base ISA tier; a
+standard-input executable on the trap-allowing route and not at the shaped level), decoded the
+envelope and inputs, and passed `coreBytes` then `stageBytes` for a standard-input executable,
+`core` then `stage` otherwise. -/
+theorem _root_.IxCC.Check.run_ok {p : Check.Params} {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {vc : VerifiedExeCertified}
     (h : Check.run p exeBytes extEnv? extEq? limits = .ok vc) :
     Check.trailerParams exeBytes = .ok p ∧ p.isa = .base ∧
-      (p.exeKind = .bytes → p.trapAllowed = true) := by
+      (p.exeKind = .bytes → p.trapAllowed = true) ∧ (p.exeKind = .bytes → p.level ≠ .shaped) ∧
+      ∃ (ev : Check.Envelope) (envBytes : ByteArray) (equations : Lean.Json) (rc : RouteCert),
+        Check.envelope exeBytes = .ok ev ∧
+        Check.textInputs ev extEnv? extEq? = .ok (envBytes, equations, rc) ∧
+        (p.exeKind = .bytes → ∃ o, Check.coreBytes exeBytes ev envBytes equations rc limits = .ok o ∧
+          Check.stageBytes p ev rc o = .ok vc) ∧
+        (p.exeKind ≠ .bytes → ∃ o, Check.core exeBytes ev envBytes equations rc limits = .ok o ∧
+          Check.stage p ev rc o = .ok vc) := by
   unfold Check.run at h
   obtain ⟨q, hq, h⟩ := except_bind_ok h
   obtain ⟨_, hu, h⟩ := except_bind_ok h
   obtain ⟨_, hu2, h⟩ := except_bind_ok h
-  obtain ⟨_, hu3, -⟩ := except_bind_ok h
+  obtain ⟨_, hu3, h⟩ := except_bind_ok h
+  obtain ⟨_, hu4, h⟩ := except_bind_ok h
+  obtain ⟨ev, hev, h⟩ := except_bind_ok h
+  obtain ⟨⟨envBytes, equations, rc⟩, hti, h⟩ := except_bind_ok h
   have hqp := of_decide_eq_true (requireBool_ok hu)
   subst hqp
   have hisa := requireBool_ok hu2
   have hbt := requireBool_ok hu3
-  refine ⟨hq, ?_, ?_⟩
+  have hbs := requireBool_ok hu4
+  refine ⟨hq, ?_, ?_, ?_, ev, envBytes, equations, rc, hev, hti, ?_, ?_⟩
   · cases hi : q.isa
     · rfl
     · rw [hi] at hisa
@@ -208,6 +265,30 @@ theorem _root_.IxCC.Check.run_params {p : Check.Params} {exeBytes : ByteArray} {
     · rw [hk, ht] at hbt
       exact absurd hbt (by decide)
     · rfl
+  · intro hk hl
+    rw [hk, hl] at hbs
+    exact absurd hbs (by decide)
+  · intro hk
+    simp only [hk] at h
+    exact except_bind_ok h
+  · intro hk
+    have hf : (q.exeKind == .bytes) = false := by
+      cases hq' : q.exeKind
+      · rfl
+      · rfl
+      · exact absurd hq' hk
+    simp only [hf] at h
+    exact except_bind_ok h
+
+/-- `Check.run` accepts only at the parameters the trailer records, at the base ISA tier, and
+on the trap-allowing route for a standard-input executable. -/
+theorem _root_.IxCC.Check.run_params {p : Check.Params} {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {vc : VerifiedExeCertified}
+    (h : Check.run p exeBytes extEnv? extEq? limits = .ok vc) :
+    Check.trailerParams exeBytes = .ok p ∧ p.isa = .base ∧
+      (p.exeKind = .bytes → p.trapAllowed = true) := by
+  obtain ⟨hq, hisa, hbt, -⟩ := Check.run_ok h
+  exact ⟨hq, hisa, hbt⟩
 
 /-- `Check.run`'s acceptance at the grounded level is the acceptance of the grounded verifier for
 the recorded executable kind and route. -/
@@ -222,15 +303,44 @@ theorem _root_.IxCC.Check.run_grounded {trap : Bool} {kind : ExeKind} {isa : Xv.
       (kind ≠ .bytes → trap = true →
         verifyExeBytesGroundedT exeBytes extEnv? extEq? limits = .ok vg) ∧
       (trap = false → verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg) := by
-  have hbt := (Check.run_params h).2.2
-  unfold Check.run at h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  cases kind <;> cases trap <;> simp at hbt <;> simp at h <;>
-    obtain ⟨vg, hv, h⟩ := except_bind_ok h <;> cases h <;>
-    exact ⟨vg, rfl, rfl, rfl, by simp [hv], by simp [hv], by simp [hv]⟩
+  obtain ⟨-, -, hbt, -, ev, envBytes, equations, rc, hev, hti, hB, hN⟩ := Check.run_ok h
+  by_cases hk : kind = .bytes
+  · subst hk
+    have ht : trap = true := hbt rfl
+    subst ht
+    obtain ⟨o, ho, hs⟩ := hB rfl
+    unfold Check.stageBytes at hs
+    obtain ⟨sc, hsc, hs⟩ := except_bind_ok hs
+    obtain ⟨abi, habi, hs⟩ := except_bind_ok hs
+    cases hs
+    refine ⟨{ verified := o.verified, shapeCert := sc, abi }, rfl, rfl, rfl, fun _ => ?_,
+      fun hk => absurd rfl hk, fun hf => by cases hf⟩
+    unfold verifyExeBytesGroundedBytes
+    simp only [bind, Except.bind, pure, Except.pure, hev, hti, ho, hsc, habi]
+  · obtain ⟨o, ho, hs⟩ := hN hk
+    unfold Check.stage at hs
+    obtain ⟨sc, hsc, hs⟩ := except_bind_ok hs
+    obtain ⟨abi, habi, hs⟩ := except_bind_ok hs
+    cases hs
+    cases trap
+    · simp only [Check.shapeFor, Check.groundedFor] at hsc habi
+      refine ⟨{ verified := o.verified, shapeCert := sc, abi }, rfl, rfl, rfl, ?_, ?_, ?_⟩
+      · intro hk'
+        exact absurd hk' hk
+      · intro _ hf
+        cases hf
+      · intro _
+        unfold verifyExeBytesGrounded verifyExeBytesGroundedWith
+        simp only [bind, Except.bind, pure, Except.pure, hev, hti, ho, hsc, habi]
+    · simp only [Check.shapeFor, Check.groundedFor] at hsc habi
+      refine ⟨{ verified := o.verified, shapeCert := sc, abi }, rfl, rfl, rfl, ?_, ?_, ?_⟩
+      · intro hk'
+        exact absurd hk' hk
+      · intro _ _
+        unfold verifyExeBytesGroundedT verifyExeBytesGroundedWith
+        simp only [bind, Except.bind, pure, Except.pure, hev, hti, ho, hsc, habi]
+      · intro hf
+        cases hf
 
 /-- `Check.run`'s acceptance at the shaped level is the acceptance of the shaped verifier for the
 recorded route; a standard-input executable is refused at this level. -/
@@ -243,17 +353,27 @@ theorem _root_.IxCC.Check.run_shaped {trap : Bool} {kind : ExeKind} {isa : Xv.Se
       vc.trapAllowed = trap ∧ kind ≠ .bytes ∧
       (trap = true → verifyExeBytesShapedT exeBytes extEnv? extEq? limits = .ok vs) ∧
       (trap = false → verifyExeBytesShaped exeBytes extEnv? extEq? limits = .ok vs) := by
-  unfold Check.run at h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  cases kind <;> cases trap <;> simp at h <;>
-    first
-    | (cases h; done)
-    | (obtain ⟨vs, hv, h⟩ := except_bind_ok h
-       cases h
-       exact ⟨vs, rfl, rfl, rfl, by simp, by simp [hv], by simp [hv]⟩)
+  obtain ⟨-, -, -, hbs, ev, envBytes, equations, rc, hev, hti, -, hN⟩ := Check.run_ok h
+  have hk : kind ≠ .bytes := fun hk => hbs hk rfl
+  obtain ⟨o, ho, hs⟩ := hN hk
+  unfold Check.stage at hs
+  obtain ⟨sc, hsc, hs⟩ := except_bind_ok hs
+  cases hs
+  cases trap
+  · simp only [Check.shapeFor] at hsc
+    refine ⟨{ verified := o.verified, shapeCert := sc }, rfl, rfl, rfl, hk, ?_, ?_⟩
+    · intro hf
+      cases hf
+    · intro _
+      unfold verifyExeBytesShaped verifyExeBytesShapedWith
+      simp only [bind, Except.bind, pure, Except.pure, hev, hti, ho, hsc]
+  · simp only [Check.shapeFor] at hsc
+    refine ⟨{ verified := o.verified, shapeCert := sc }, rfl, rfl, rfl, hk, ?_, ?_⟩
+    · intro _
+      unfold verifyExeBytesShapedT verifyExeBytesShapedWith
+      simp only [bind, Except.bind, pure, Except.pure, hev, hti, ho, hsc]
+    · intro hf
+      cases hf
 
 /-- `Check.run`'s acceptance at the replay-only level is `verifyExeBytesAny`'s, with the
 recorded trap-allowing flag. -/
@@ -264,15 +384,33 @@ theorem _root_.IxCC.Check.run_replayOnly {trap : Bool} {kind : ExeKind}
       .ok vc) :
     vc.trapAllowed = trap ∧
       verifyExeBytesAny exeBytes extEnv? extEq? limits = .ok vc.verified := by
-  unfold Check.run at h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  simp only at h
-  obtain ⟨v, hv, h⟩ := except_bind_ok h
-  cases h
-  exact ⟨rfl, hv⟩
+  obtain ⟨hq, -, -, -, ev, envBytes, equations, rc, hev, hti, hB, hN⟩ := Check.run_ok h
+  have hkind := (trailerParams_spec hq).2.2
+  unfold verifyExeBytesAny
+  rw [hkind]
+  by_cases hk : kind = .bytes
+  · subst hk
+    obtain ⟨o, ho, hs⟩ := hB rfl
+    unfold Check.stageBytes at hs
+    cases hs
+    refine ⟨rfl, ?_⟩
+    split
+    · unfold verifyExeBytesStdin
+      simp only [bind, Except.bind, pure, Except.pure, hev, hti, ho]
+    · rename_i hne
+      exact absurd rfl hne
+  · obtain ⟨o, ho, hs⟩ := hN hk
+    unfold Check.stage at hs
+    cases hs
+    refine ⟨rfl, ?_⟩
+    have hf : (kind == .bytes) = false := by
+      cases kind
+      · rfl
+      · rfl
+      · exact absurd rfl hk
+    unfold verifyExeBytes verifyExeBytesCore verifyExeBytesTyped
+    simp only [hf, bind, Except.bind, pure, Except.pure, Functor.map, Except.map, hev, hti, ho,
+      Bool.false_eq_true, reduceIte]
 
 /-- `Check.run` reports the level and trap-allowing route it checked at. -/
 theorem _root_.IxCC.Check.run_enforced {p : Check.Params} {exeBytes : ByteArray}
@@ -280,48 +418,31 @@ theorem _root_.IxCC.Check.run_enforced {p : Check.Params} {exeBytes : ByteArray}
     {vc : VerifiedExeCertified}
     (h : Check.run p exeBytes extEnv? extEq? limits = .ok vc) :
     vc.enforcedLevel = p.level ∧ vc.trapAllowed = p.trapAllowed := by
+  obtain ⟨-, -, -, -, ev, envBytes, equations, rc, -, -, hB, hN⟩ := Check.run_ok h
   obtain ⟨level, trap, kind, isa⟩ := p
-  cases level with
-  | replayOnly =>
-    obtain ⟨ht, -⟩ := Check.run_replayOnly h
-    refine ⟨?_, ht⟩
-    unfold Check.run at h
-    obtain ⟨_, -, h⟩ := except_bind_ok h
-    obtain ⟨_, -, h⟩ := except_bind_ok h
-    obtain ⟨_, -, h⟩ := except_bind_ok h
-    obtain ⟨_, -, h⟩ := except_bind_ok h
-    simp only at h
-    obtain ⟨v, -, h⟩ := except_bind_ok h
-    cases h
-    rfl
-  | shaped =>
-    obtain ⟨_, -, -, ht, -⟩ := Check.run_shaped h
-    refine ⟨?_, ht⟩
-    unfold Check.run at h
-    obtain ⟨_, -, h⟩ := except_bind_ok h
-    obtain ⟨_, -, h⟩ := except_bind_ok h
-    obtain ⟨_, -, h⟩ := except_bind_ok h
-    obtain ⟨_, -, h⟩ := except_bind_ok h
-    cases kind <;> cases trap <;> simp at h <;>
-      first
-      | (cases h; done)
-      | (obtain ⟨_, -, h⟩ := except_bind_ok h
-         cases h
-         rfl)
-  | grounded =>
-    obtain ⟨_, -, -, ht, -⟩ := Check.run_grounded h
-    refine ⟨?_, ht⟩
-    unfold Check.run at h
-    obtain ⟨_, -, h⟩ := except_bind_ok h
-    obtain ⟨_, -, h⟩ := except_bind_ok h
-    obtain ⟨_, -, h⟩ := except_bind_ok h
-    obtain ⟨_, -, h⟩ := except_bind_ok h
-    cases kind <;> cases trap <;> simp at h <;>
-      first
-      | (cases h; done)
-      | (obtain ⟨_, -, h⟩ := except_bind_ok h
-         cases h
-         rfl)
+  by_cases hk : kind = .bytes
+  · obtain ⟨o, -, hs⟩ := hB hk
+    unfold Check.stageBytes at hs
+    cases level
+    · cases hs
+      exact ⟨rfl, rfl⟩
+    · cases hs
+    · obtain ⟨_, -, hs⟩ := except_bind_ok hs
+      obtain ⟨_, -, hs⟩ := except_bind_ok hs
+      cases hs
+      exact ⟨rfl, rfl⟩
+  · obtain ⟨o, -, hs⟩ := hN hk
+    unfold Check.stage at hs
+    cases level
+    · cases hs
+      exact ⟨rfl, rfl⟩
+    · obtain ⟨_, -, hs⟩ := except_bind_ok hs
+      cases hs
+      exact ⟨rfl, rfl⟩
+    · obtain ⟨_, -, hs⟩ := except_bind_ok hs
+      obtain ⟨_, -, hs⟩ := except_bind_ok hs
+      cases hs
+      exact ⟨rfl, rfl⟩
 
 /-- What `verifyExeBytesCertified` accepts is `Check.run`'s acceptance at the parameters the
 trailer records, which are at least `minLevel` and not trap-allowing under `noTrap`. -/
