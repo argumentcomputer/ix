@@ -92,6 +92,19 @@ theorem unique (h : NatLeafCell mem addr refs cls cap limbs n) {m : Nat} (hm : N
     m = n :=
   NatVal.unique_val hm h.natVal
 
+/-- A cell none of whose bytes is touched. -/
+theorem frame {m' : Memory} {t : Nat → Prop} (h : NatLeafCell mem addr refs cls cap limbs n)
+    (hf : MemFrame mem m' t)
+    (hout : ∀ x, addr.toNat ≤ x → x < addr.toNat + Rc.classBytes cls → ¬ t x) :
+    NatLeafCell m' addr refs cls cap limbs n :=
+  ⟨hf.arrCell h.cell hout, h.wf, h.val, h.ge⟩
+
+/-- The count word stored. -/
+theorem withCount (h : NatLeafCell mem addr refs cls cap limbs n) {refs' : Nat} (hpos' : 0 < refs')
+    (hmax' : refs' ≤ Rc.maxCount) :
+    NatLeafCell (Rc.Procs.storeCount mem addr (UInt64.ofNat (refs' - 1))) addr refs' cls cap limbs n :=
+  ⟨h.cell.withCount hpos' hmax', h.wf, h.val, h.ge⟩
+
 end NatLeafCell
 
 end IxCC.Rt.BigNat

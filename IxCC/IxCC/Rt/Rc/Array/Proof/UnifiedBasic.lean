@@ -295,7 +295,7 @@ theorem UnifiedAllocatorReady.val_word_ptr_fit
     (hptr : Cond.holds .tnz .w64 w 1 = false) :
     ∃ l refs body slot, v = .loc l ∧ heap.cell? l = some (.live refs .dyn body) ∧
       slot ∈ slots ∧ slot.kind = .live l ∧ slot.address = w ∧
-      UnifiedLiveCell addresses mem w refs slot.cls body := by
+      UnifiedLiveCell (nc := nc) addresses mem w refs slot.cls body := by
   cases v with
   | loc l =>
     have hdy : 0 < dynCount heap l := hdup
@@ -859,7 +859,7 @@ theorem UnifiedAllocatorReady.install_fresh_cell
     (hstep : AllocStep bump lists cls' b bump' lists')
     (hcls1 : 1 ≤ cls') (hclsMax : cls' ≤ maxClass)
     (halloc' : ArrayAllocator mem' context base bump' limit lists')
-    (hcell' : UnifiedLiveCell (placeAddr addresses heap.size b) mem' b 1 cls' body)
+    (hcell' : UnifiedLiveCell (nc := nc) (placeAddr addresses heap.size b) mem' b 1 cls' body)
     (hfr : MemFrame mem mem' (fun y => AllocBytes context lists y ∨ CellBytes b cls' y))
     (hfieldsLive : ∀ child, .loc child ∈ body.fields →
       ∃ cr cb, heap.cell? child = some (.live cr .dyn cb))
@@ -897,7 +897,7 @@ theorem UnifiedAllocatorReady.install_fresh_cell
       (s.address.toNat + classBytes s.cls ≤ b.toNat ∨ b.toNat + classBytes cls' ≤ s.address.toNat) →
       ∃ r bd, heap'.cell? loc = some (.live r .dyn bd) ∧
         addrs' loc = some s.address ∧
-        UnifiedLiveCell addrs' mem' s.address r s.cls bd := by
+        UnifiedLiveCell (nc := nc) addrs' mem' s.address r s.cls bd := by
     intro s loc hs hlk hdisjB
     obtain ⟨r, bd, hcl0, hal0, hlc0⟩ := h.idle.slot_live s hs loc hlk
     have hlocLt : loc < heap.size := Own.Proof.cell?_some hcl0
@@ -1168,7 +1168,7 @@ theorem UnifiedAllocatorReady.install_fresh_arr
         (placeAddr addresses heap.size b) mem' external' context base bump' limit slots' lists' := by
   have hlo := hac.shell.cls_lo
   unfold minArrayClass at hlo
-  have hcell' : UnifiedLiveCell (placeAddr addresses heap.size b) mem' b 1 cls' (Own.Plain.arrBody vs) :=
+  have hcell' : UnifiedLiveCell (nc := nc) (placeAddr addresses heap.size b) mem' b 1 cls' (Own.Plain.arrBody vs) :=
     .arr rfl hne k hk cap' ws hac (listRel_arrElemRel_placeAddr hrel hvb)
   exact h.install_fresh_cell hHok hstep (by omega) hac.shell.cls_hi halloc' hcell' hfr
     hfieldsLive hbal'
@@ -1236,6 +1236,9 @@ theorem UnifiedAllocatorReady.install_fresh_arr_dec
       ∀ k0 cap0 xs0, ArrCell mem slotA.address refsA slotA.cls cap0 k0 xs0 → SupportedKind k0 → k0 = kA := by
     cases hcellA with
     | ctor hne' _ _ => rw [hbodyA_arr.1] at hne'; exact absurd rfl hne'
+    | nat _ hb _ _ _ _ =>
+      have ht := congrArg Fir.CtorInfo.tag (hbodyA_arr.1.symm.trans (congrArg Body.ctor hb))
+      simp [Own.natBody, Own.natInfo, Fir.arrInfo] at ht
     | arr _ _ k0 hk0 _ _ hac0 _ =>
       have h1 := hac0.shell.class_load
       have h2 := haca'.shell.class_load
@@ -1332,6 +1335,9 @@ theorem UnifiedAllocatorReady.install_fresh_arr_dec
         have hbdA := hcellA.bounded
         cases hcellA with
         | ctor hne' _ _ => rw [hbodyA_arr.1] at hne'; exact absurd rfl hne'
+        | nat _ hb _ _ _ _ =>
+          have ht := congrArg Fir.CtorInfo.tag (hbodyA_arr.1.symm.trans (congrArg Body.ctor hb))
+          simp [Own.natBody, Own.natInfo, Fir.arrInfo] at ht
         | arr _ _ k0 hk0 cap0 xs0 hac0 _ =>
           have hk0eq : k0 = kA := hkA_eq k0 cap0 xs0 hac0 hk0
           subst hk0eq
@@ -1798,7 +1804,7 @@ theorem UnifiedAllocatorReady.grow_unique_arr
       s.address ≠ slotA.address →
       (s.address.toNat + classBytes s.cls ≤ b.toNat ∨ b.toNat + classBytes cls' ≤ s.address.toNat) →
       ∃ r bd, (Own.Rc.reusedHeap heap l (Own.Plain.arrBody vs')).cell? loc = some (.live r .dyn bd) ∧
-        addrs' loc = some s.address ∧ UnifiedLiveCell addrs' mem' s.address r s.cls bd := by
+        addrs' loc = some s.address ∧ UnifiedLiveCell (nc := nc) addrs' mem' s.address r s.cls bd := by
     intro s loc hs hlk hneA hdisjB
     obtain ⟨r, bd, hcl0, hal0, hlc0⟩ := h.idle.slot_live s hs loc hlk
     have hlocNe : loc ≠ l := fun e => by
@@ -1820,7 +1826,7 @@ theorem UnifiedAllocatorReady.grow_unique_arr
       · exact halloc_s.not_allocBytes h.toArrayAllocator y hy1 hy2 hal
       · unfold CellBytes at hcbB; rcases hdisjB with hd | hd <;> omega
       · unfold CellBytes at hcbA; rcases hdisjA with hd | hd <;> omega)
-  have hcellB : UnifiedLiveCell addrs' mem' b 1 cls' (Own.Plain.arrBody vs') :=
+  have hcellB : UnifiedLiveCell (nc := nc) addrs' mem' b 1 cls' (Own.Plain.arrBody vs') :=
     .arr rfl hne k hk cap' ws' hac' (listRel_arrElemRel_placeAddr hrel' hvb')
   rcases hstep with ⟨hhead, hother, rfl⟩ | ⟨hempty, rfl, rfl, rfl⟩
   · -- Free-list pop for `b`, then recycle `slotA`!

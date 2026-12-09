@@ -1725,7 +1725,7 @@ theorem bytesArrEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : C
             split at hc
             · simp only [Option.some.injEq, Own.Cell.live.injEq] at hc
               obtain ⟨rfl, rfl, rfl⟩ := hc
-              exact ⟨.inr ⟨by simp, by simpa using hne⟩, fun v hv => by
+              exact ⟨.inr (.inl ⟨by simp, by simpa using hne⟩), fun v hv => by
                 obtain ⟨x, _, rfl⟩ := List.mem_map.mp hv; trivial⟩
             · cases hc
           have hbnArr : bump'.toNat = base.toNat + 24 * bs.length := hbumpNat

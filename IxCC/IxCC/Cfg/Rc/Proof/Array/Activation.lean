@@ -42,11 +42,13 @@ def ArrValueCtorOk (tables : RTables) : RVal → Prop
   | .ctor0 c => (CtorOk tables c ∧ c.fieldless = true) ∨ c = Fir.arrInfo 0
   | _ => True
 
-/-- Cell body compatibility for the certified RC array route: either a table-bound
-non-fieldless user constructor or a non-empty boxed array (`Fir.arrInfo n`, `n > 0`). -/
+/-- Cell body compatibility for the certified RC array route: a table-bound non-fieldless user
+constructor, a non-empty array (`Fir.arrInfo n`, `n > 0`), or a natural's leaf cell
+(`Own.natBody n` with `n` canonical, `Own.natCellMin ≤ n`). -/
 def ArrBodyCtorOk (tables : RTables) (body : Body) : Prop :=
   ((CtorOk tables body.ctor ∧ body.ctor.fieldless = false) ∨
-    (body.ctor = Fir.arrInfo body.fields.length ∧ 0 < body.fields.length)) ∧
+    (body.ctor = Fir.arrInfo body.fields.length ∧ 0 < body.fields.length) ∨
+    (∃ n, body = Own.natBody n ∧ Own.natCellMin ≤ n)) ∧
   ∀ value ∈ body.fields, ArrValueCtorOk tables value
 
 /-- Heap compatibility for the certified RC array route. -/
@@ -77,9 +79,10 @@ theorem ArrValueCtorOk.nonArr_valueCtorOk {tables : RTables} {c : Fir.CtorInfo}
 theorem ArrBodyCtorOk.nonArr_ctorOk {tables : RTables} {body : Body}
     (hb : ArrBodyCtorOk tables body) (hne : body.ctor.key ≠ .arr) :
     CtorOk tables body.ctor ∧ body.ctor.fieldless = false := by
-  rcases hb.1 with h | ⟨hctor, _⟩
+  rcases hb.1 with h | ⟨hctor, _⟩ | ⟨n, hbody, _⟩
   · exact h
   · exfalso; rw [hctor] at hne; exact hne rfl
+  · exfalso; rw [hbody] at hne; exact hne rfl
 
 theorem ArrFusedCtorOk.empty (tables : RTables) (F : Nat → Prop) : ArrFusedCtorOk tables F .leaf :=
   fun _ _ h => by simp [Src.NatMap.get?] at h
@@ -458,7 +461,7 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap nc}
           exact ⟨before.dropAll H _ hd, ArrValueCtorOk.emptyArr tables⟩
       | cons u us' =>
         have hbodyOk : ArrBodyCtorOk tables (Own.Plain.arrBody (u :: us')) :=
-          ⟨Or.inr ⟨rfl, Nat.zero_lt_succ _⟩, fun z hz => horigOk z (husOrig z hz)⟩
+          ⟨Or.inr (Or.inl ⟨rfl, Nat.zero_lt_succ _⟩), fun z hz => horigOk z (husOrig z hz)⟩
         cases hin : Own.Plain.inPlace H op vs with
         | some p =>
           simp only [hin, Own.Plain.placeInPlace] at he

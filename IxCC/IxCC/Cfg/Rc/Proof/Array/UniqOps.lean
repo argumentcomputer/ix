@@ -1101,11 +1101,12 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
           -- `UnifiedAllocatorReady` has no `.static` live cells!
           exact absurd (h.idle.placed l refs .static bodyA hcA).1 (by decide)
         | dyn =>
-          have hkeyA : bodyA.ctor.key = .arr := by
+          have hkeyNat : bodyA.ctor.key = .arr ∧ Own.natCellAt nc .dyn bodyA = none := by
             simp only [hcA] at has
             split at has
-            · next h => exact h.1
+            · next h => exact h
             · cases has
+          have hkeyA : bodyA.ctor.key = .arr := hkeyNat.1
           have hposR : 0 < refs := (hHok l refs .dyn bodyA hcA).2.1
           obtain ⟨_, slotA, hsmA, hskA⟩ := h.idle.placed l refs .dyn bodyA hcA
           obtain ⟨refs', bodyA', hcA', haA, hcellU⟩ := h.idle.slot_live slotA hsmA l hskA
@@ -1113,6 +1114,10 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
           simp only [valueWord, haA, Option.some.injEq] at hwA; subst hwA
           cases hcellU with
             | ctor hne _ _ => exact absurd hkeyA hne
+            | nat n hb _ _ hlc hnc =>
+              subst hb hnc
+              have hge := hlc.ge
+              simp [Own.natCellAt, Own.natCell?, Own.natBody, hge] at hkeyNat
             | arr hctorA hneA kCell _ cap xs hacA hrelA =>
               have hkEq : kCell = k := LiveArrKind.eq_of_arrCell haA hacA hliveK
               subst kCell

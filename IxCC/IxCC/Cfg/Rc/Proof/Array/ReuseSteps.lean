@@ -1443,7 +1443,8 @@ theorem arr_physical_reset
                   Prod.mk.injEq] at hac
                 exact hac.1
               have hbctor : b.ctor = ctor := by
-                rcases heap.compatible l rcCell .dyn b hcl with ⟨⟨hcok, _⟩ | ⟨hbc, _⟩, _⟩
+                rcases heap.compatible l rcCell .dyn b hcl with
+                  ⟨⟨hcok, _⟩ | ⟨hbc, _⟩ | ⟨nb, hnatB, _⟩, _⟩
                 · have htable := hcok.table
                   have hctors : P.base.ctors = F.ctors :=
                     generate_ctors (checkScopedProgramN_generate admission.scopedProgram)
@@ -1451,6 +1452,9 @@ theorem arr_physical_reset
                   exact Option.some.inj (htable.symm.trans hct)
                 · exfalso
                   have hkeyArr : ctor.key = .arr := by rw [← hbkey, hbc]; rfl
+                  exact hneArrC hkeyArr
+                · exfalso
+                  have hkeyArr : ctor.key = .arr := by rw [← hbkey, hnatB]; rfl
                   exact hneArrC hkeyArr
               by_cases hrc1 : rcCell = 1
               · -- Unique in-place shell reset (`rc = 1, mode = .dyn`).

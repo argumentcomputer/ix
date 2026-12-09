@@ -199,6 +199,7 @@ theorem _root_.IxCC.Rt.Rc.Array.UnifiedAllocatorReady.inPlace_unified {nc : Bool
             cases hcell0 with
             | ctor _ hcls _ => exact hcls
             | arr hctor _ _ _ _ _ _ _ => rw [hctor] at hneArr; exact absurd rfl hneArr
+            | nat _ hb _ _ _ _ => rw [hb] at hneArr; exact absurd rfl hneArr
           refine ⟨1, b', Own.Rc.reusedHeap_new heap l b', ?_, ?_⟩
           · show placeAddr addresses heap.size a heap.size = some (Gen.relabelSlot l heap.size s).address
             rw [Gen.relabelSlot_address, hsaddr']; simp [placeAddr]
@@ -210,7 +211,7 @@ theorem _root_.IxCC.Rt.Rc.Array.UnifiedAllocatorReady.inPlace_unified {nc : Bool
           have hloc : loc < heap.size := Own.Proof.cell?_some hc0
           have hdis := idle.live_disjoint hsa hs hsak hk (Ne.symm hkl)
           rw [hsaa, hscls] at hdis
-          have hcell' : UnifiedLiveCell addresses' mem' s.address r0 s.cls b0 := by
+          have hcell' : UnifiedLiveCell (nc := nc) addresses' mem' s.address r0 s.cls b0 := by
             refine (hcell0.frame hfr ?_).map_congr ?_
             · intro x hx1 hx2 hcb
               unfold CellBytes at hcb
