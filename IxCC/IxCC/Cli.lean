@@ -1624,10 +1624,11 @@ def certStatusLineBacked (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool :=
 /-- The status line of a certification level. `objectTheorem` says whether a proved theorem
 about the emitted object or executable backs the grounded level on the route that ran; without
 one, the line names what was checked (the source against the kernel) and does not claim the
-grounded level for the output. -/
+grounded level for the output. `scalarObject` marks an object (no executable) whose root returns
+a `Nat` or an enumeration on the scalar shape route, whose theorems are the object ones. -/
 def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
-    (trapAllowed : Bool := false) (dataResult : Bool := false) (objectTheorem : Bool := true) :
-    String :=
+    (trapAllowed : Bool := false) (dataResult : Bool := false) (objectTheorem : Bool := true)
+    (scalarObject : Bool := false) : String :=
   match lvl, objectTheorem with
   | .grounded, false =>
     let trap := if trapAllowed then ", trap-allowing" else ""
@@ -1635,6 +1636,13 @@ def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false
     s!"certification: kernel-checked source, output unproved{trap} (HOOK (a) shape + HOOK (b) \
       source-against-kernel check verified; no proved theorem on this route relates the emitted \
       output to the kernel's meaning of the call{trapNote})"
+  | .grounded, true =>
+    if scalarObject && !trapAllowed && !dataResult then
+      "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; \
+        object-level: a returned value is an answer that agrees with the kernel's meaning of the \
+        call, and the object goes wrong at no clock; IxCC.Correct.checkGroundReplay_zero_object_sound, \
+        checkGroundReplay_rc_object_sound, checkArtifactGrounded_{zero,opt,rc,rcOpt}_object_sound)"
+    else certStatusLineBacked lvl viaDefaultExe trapAllowed dataResult
   | _, _ => certStatusLineBacked lvl viaDefaultExe trapAllowed dataResult
 
 /-- **The default path** (`Options.defaultPath`): read the closure, resolve `--root` to one
@@ -1723,7 +1731,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     | .accept t d =>
       trapAllowed := t
       stdout := stdout.push (certStatusLine level (trapAllowed := trapAllowed) (dataResult := d)
-        (objectTheorem := d))
+        (objectTheorem := d || !trapAllowed) (scalarObject := true))
     | .shaped why t =>
       IO.eprintln (groundFallbackNote (resultTypeFallbackWhy why))
       trapAllowed := t
@@ -2040,7 +2048,8 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
       if rootFallback.isNone then
         status := some (certStatusLine (if shapedFallback.isSome then .shaped else .grounded)
           (trapAllowed := trapAllowed) (dataResult := dataResult)
-          (objectTheorem := if o.exe.isSome then o.embedCert else dataResult))
+          (objectTheorem := if o.exe.isSome then o.embedCert else dataResult || !trapAllowed)
+          (scalarObject := o.exe.isNone))
     | .shaped =>
       if cliCert matches .bigNat _ then
         failE .rejected (Exe.err "exe.cert.bignat"

@@ -1868,7 +1868,7 @@ theorem verifyExeBytesShapedT_sound_at {exeBytes : ByteArray}
           Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) :=
   verifyExeBytesShapedWith_sound_at h
 
-private theorem checkArtifactGroundedWith_spec
+theorem checkArtifactGroundedWith_spec
     {gZ : Recheck.Input → Recheck.Cert → Recheck.Artifact → SrcShape.Cert → Ixon.Address →
       Except String IxCC.Correct.Abi}
     {gRc : Recheck.Input → Recheck.RcReplay.Cert → Recheck.RcReplay.Artifact → SrcShape.Cert →
