@@ -208,8 +208,24 @@ pub struct Program<F = u64> {
 pub(crate) enum Layout {
   Field,
   Pointer,
-  Tuple { items: Vec<Layout>, width: usize, shape_checks: bool },
-  Enum { constructors: Vec<Layout>, payload: usize, shape_checks: bool },
+  Tuple {
+    items: Vec<Layout>,
+    width: usize,
+    shape_checks: bool,
+    /// When `shape_checks` is true and exactly one tuple item requires shape
+    /// checks, stores `(item_index, word_offset)` so validation jumps straight
+    /// to that item without scanning every sibling.
+    single_check: Option<(usize, usize)>,
+  },
+  Enum {
+    constructors: Vec<Layout>,
+    payload: usize,
+    shape_checks: bool,
+    /// When this is a multi-constructor enum whose constructors all have
+    /// `shape_checks == false`, stores each constructor's flat payload width
+    /// so validation runs non-recursively without walking `constructors`.
+    flat_widths: Option<Box<[usize]>>,
+  },
 }
 impl Layout {
   pub(crate) fn width(&self) -> usize {
@@ -283,6 +299,32 @@ impl Layout {
 
   // Width and canonicality were checked once over the whole value. Recursion
   // only checks constructor tags and padding; it must not rescan every word.
+  #[inline(always)]
+  fn validate_flat_enum<B: FieldBackend>(
+    widths: &[usize],
+    words: &[B::Element],
+    field: B,
+  ) -> Result<(), String> {
+    let tag = field
+      .try_to_u64(words[0])
+      .ok()
+      .and_then(|word| usize::try_from(word).ok())
+      .ok_or("enum tag too large")?;
+    let Some(&ctor_width) = widths.get(tag) else {
+      return Err("invalid enum tag".into());
+    };
+    let pad_start = 1 + ctor_width;
+    if pad_start < words.len() {
+      let zero = field.zero();
+      for &v in &words[pad_start..] {
+        if v != zero {
+          return Err("nonzero enum padding".into());
+        }
+      }
+    }
+    Ok(())
+  }
+
   fn validate_shape<B: FieldBackend>(
     &self,
     words: &[B::Element],
@@ -293,6 +335,13 @@ impl Layout {
       | Self::Pointer
       | Self::Tuple { shape_checks: false, .. }
       | Self::Enum { shape_checks: false, .. } => Ok(()),
+      Self::Enum { flat_widths: Some(widths), .. } => {
+        Self::validate_flat_enum(widths, words, field)
+      },
+      Self::Tuple { items, single_check: Some((idx, offset)), .. } => {
+        let item = &items[*idx];
+        item.validate_shape(&words[*offset..*offset + item.width()], field)
+      },
       Self::Tuple { items, .. } => {
         let mut offset = 0;
         for item in items {
@@ -329,7 +378,7 @@ impl Layout {
   /// invariant. Native elements need not have a canonical in-memory encoding.
   /// The bytecode checker establishes operand widths.
   /// Stores/returns still need dynamic constructor and zero-padding checks.
-  #[inline]
+  #[inline(always)]
   pub(crate) fn validate_registers<B: FieldBackend>(
     &self,
     words: &[B::Element],
@@ -337,6 +386,9 @@ impl Layout {
   ) -> Result<(), String> {
     debug_assert_eq!(words.len(), self.width());
     debug_assert!(words.iter().all(|v| field.valid(*v)));
+    if let Self::Enum { flat_widths: Some(widths), .. } = self {
+      return Self::validate_flat_enum(widths, words, field);
+    }
     self.validate_shape(words, field)
   }
 }
@@ -355,9 +407,21 @@ impl Type {
           .iter()
           .map(|t| t.layout(enums, path))
           .collect::<Result<Vec<_>, _>>()?;
-        let width = items.iter().map(Layout::width).sum();
-        let shape_checks = items.iter().any(Layout::has_shape_checks);
-        Ok(Layout::Tuple { items, width, shape_checks })
+        let mut width = 0usize;
+        let mut checked_count = 0usize;
+        let mut single_check = None;
+        for (idx, item) in items.iter().enumerate() {
+          if item.has_shape_checks() {
+            checked_count += 1;
+            single_check = Some((idx, width));
+          }
+          width += item.width();
+        }
+        let shape_checks = checked_count > 0;
+        if checked_count != 1 {
+          single_check = None;
+        }
+        Ok(Layout::Tuple { items, width, shape_checks, single_check })
       },
       Self::Enum { name } => {
         if path.contains(name) {
@@ -381,7 +445,16 @@ impl Type {
         // for multi-constructor enums nested inside a wrapper.
         let shape_checks =
           constructors.len() != 1 || constructors[0].has_shape_checks();
-        Ok(Layout::Enum { constructors, payload, shape_checks })
+        let flat_widths = (constructors.len() > 1
+          && constructors.iter().all(|c| !c.has_shape_checks()))
+        .then(|| {
+          constructors
+            .iter()
+            .map(Layout::width)
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+        });
+        Ok(Layout::Enum { constructors, payload, shape_checks, flat_widths })
       },
     }
   }
@@ -473,6 +546,41 @@ mod layout_tests {
       }),
       [true, false, true, false, true, true]
     );
+  }
+
+  #[test]
+  fn flat_enum_and_single_check_tuple_validate_identically() {
+    let named = |name: &str| Type::Enum { name: name.into() };
+    let enums = vec![Enum {
+      name: "Opt2".into(),
+      constructors: vec![
+        Constructor { name: "None".into(), fields: vec![] },
+        Constructor { name: "One".into(), fields: vec![Type::Field] },
+        Constructor {
+          name: "Two".into(),
+          fields: vec![Type::Field, Type::Field],
+        },
+      ],
+    }];
+    let field = PrimeField::new(97).unwrap();
+    let flat_enum = named("Opt2").layout(&enums, &mut vec![]).unwrap();
+    assert!(matches!(flat_enum, Layout::Enum { flat_widths: Some(_), .. }));
+    let tuple =
+      Type::Tuple { items: vec![Type::Field, named("Opt2"), Type::Field] }
+        .layout(&enums, &mut vec![])
+        .unwrap();
+    assert!(matches!(tuple, Layout::Tuple { single_check: Some((1, 1)), .. }));
+
+    // Valid values across all constructors.
+    assert!(tuple.validate(&[5, 0, 0, 0, 9], field).is_ok());
+    assert!(tuple.validate(&[5, 1, 42, 0, 9], field).is_ok());
+    assert!(tuple.validate(&[5, 2, 42, 43, 9], field).is_ok());
+    // Out-of-range enum tag.
+    assert!(tuple.validate(&[5, 3, 0, 0, 9], field).is_err());
+    // Non-zero enum padding in constructor 0 and constructor 1.
+    assert!(tuple.validate(&[5, 0, 1, 0, 9], field).is_err());
+    assert!(tuple.validate(&[5, 0, 0, 1, 9], field).is_err());
+    assert!(tuple.validate(&[5, 1, 42, 1, 9], field).is_err());
   }
 }
 

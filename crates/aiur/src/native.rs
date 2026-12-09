@@ -25,7 +25,7 @@ use crate::field::FieldBackend;
 use crate::hints::{ArenaData, DirectReadArenas, HintSite, PreparedHints};
 use crate::host::DirectHintKind;
 use crate::ixon::Writer;
-use crate::query::HitError;
+use crate::query::{FixedStep, HitError};
 use serde::{Deserialize, Serialize};
 
 /// Version of the interface between generated code and this runtime. A
@@ -1134,37 +1134,17 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     if self.demand.is_some() {
       return self.begin_demand::<N, M>(caller, pc, function, args);
     }
-    enum Step {
-      Cached(usize, u64),
-      Started(usize),
-      HitErr(HitError),
-      StorageErr(crate::budget::StorageError),
-    }
-    let step = {
-      let table = &mut self.record.queries.tables[function];
-      debug_assert_eq!(table.widths(), (N, M));
-      let (hash, found) = table.lookup_fixed(args);
-      if let Some(row) = found {
-        match table.bump_completed_and_depth(row) {
-          Ok(height) => Step::Cached(row, height),
-          Err(e) => Step::HitErr(e),
-        }
-      } else {
-        match table.start(args, M, hash) {
-          Ok(row) => Step::Started(row),
-          Err(e) => Step::StorageErr(e),
-        }
-      }
-    };
+    let step = self.record.queries.tables[function]
+      .lookup_or_start_fixed::<N, M>(args, None);
     match step {
-      Step::Cached(row, height) => {
+      FixedStep::Cached(row, height) => {
         if let Some(sccs) = self.sccs {
           self.raise_cached(sccs, caller, function, height);
         }
         self.note(caller, pc, row)?;
         Ok(Begin::Cached(row))
       },
-      Step::Started(row) => {
+      FixedStep::Started(row) => {
         if let Some(sccs) = self.sccs {
           self.heights.push((sccs[function], 0));
         }
@@ -1175,19 +1155,21 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
         }
         Ok(Begin::Started(row))
       },
-      Step::HitErr(HitError::Pending) => {
+      FixedStep::HitErr(HitError::Pending) => {
         Err(self.fail(caller, pc, "recursive query is already being evaluated"))
       },
-      Step::HitErr(HitError::Overflow) => Err(self.raise(ExecutionError {
-        function: "<query>".into(),
-        instruction: 0,
-        resource: None,
-        message: "query multiplicity overflow".into(),
-      })),
-      Step::StorageErr(crate::budget::StorageError::Resource(e)) => {
+      FixedStep::HitErr(HitError::Overflow) => {
+        Err(self.raise(ExecutionError {
+          function: "<query>".into(),
+          instruction: 0,
+          resource: None,
+          message: "query multiplicity overflow".into(),
+        }))
+      },
+      FixedStep::StorageErr(crate::budget::StorageError::Resource(e)) => {
         Err(self.raise(e.into()))
       },
-      Step::StorageErr(crate::budget::StorageError::Invalid(e)) => {
+      FixedStep::StorageErr(crate::budget::StorageError::Invalid(e)) => {
         Err(self.fail(caller, pc, e))
       },
     }
@@ -1209,40 +1191,17 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
       return self
         .begin_or_read_demand::<N, M>(caller, pc, function, args, output);
     }
-    enum Step {
-      Cached(usize, u64),
-      Started(usize),
-      HitErr(HitError),
-      StorageErr(crate::budget::StorageError),
-    }
-    let step = {
-      let table = &mut self.record.queries.tables[function];
-      debug_assert_eq!(table.widths(), (N, M));
-      let (hash, found) = table.lookup_fixed(args);
-      if let Some(row) = found {
-        match table.bump_completed_and_depth(row) {
-          Ok(height) => {
-            table.read_output_fixed(row, output);
-            Step::Cached(row, height)
-          },
-          Err(e) => Step::HitErr(e),
-        }
-      } else {
-        match table.start(args, M, hash) {
-          Ok(row) => Step::Started(row),
-          Err(e) => Step::StorageErr(e),
-        }
-      }
-    };
+    let step = self.record.queries.tables[function]
+      .lookup_or_start_fixed::<N, M>(args, Some(output));
     match step {
-      Step::Cached(row, height) => {
+      FixedStep::Cached(row, height) => {
         if let Some(sccs) = self.sccs {
           self.raise_cached(sccs, caller, function, height);
         }
         self.note(caller, pc, row)?;
         Ok(None)
       },
-      Step::Started(row) => {
+      FixedStep::Started(row) => {
         if let Some(sccs) = self.sccs {
           self.heights.push((sccs[function], 0));
         }
@@ -1253,19 +1212,21 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
         }
         Ok(Some(row))
       },
-      Step::HitErr(HitError::Pending) => {
+      FixedStep::HitErr(HitError::Pending) => {
         Err(self.fail(caller, pc, "recursive query is already being evaluated"))
       },
-      Step::HitErr(HitError::Overflow) => Err(self.raise(ExecutionError {
-        function: "<query>".into(),
-        instruction: 0,
-        resource: None,
-        message: "query multiplicity overflow".into(),
-      })),
-      Step::StorageErr(crate::budget::StorageError::Resource(e)) => {
+      FixedStep::HitErr(HitError::Overflow) => {
+        Err(self.raise(ExecutionError {
+          function: "<query>".into(),
+          instruction: 0,
+          resource: None,
+          message: "query multiplicity overflow".into(),
+        }))
+      },
+      FixedStep::StorageErr(crate::budget::StorageError::Resource(e)) => {
         Err(self.raise(e.into()))
       },
-      Step::StorageErr(crate::budget::StorageError::Invalid(e)) => {
+      FixedStep::StorageErr(crate::budget::StorageError::Invalid(e)) => {
         Err(self.fail(caller, pc, e))
       },
     }
@@ -1401,6 +1362,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     self.record.queries.tables[function].read_output(row, output);
   }
 
+  #[cold]
+  #[inline(never)]
   fn begin_demand<const N: usize, const M: usize>(
     &mut self,
     caller: usize,
@@ -1575,6 +1538,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
+  #[cold]
+  #[inline(never)]
   fn begin_or_read_demand<const N: usize, const M: usize>(
     &mut self,
     caller: usize,
@@ -1754,6 +1719,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
+  #[cold]
+  #[inline(never)]
   fn begin_demand_root(
     &mut self,
     root: usize,
@@ -1858,6 +1825,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
+  #[cold]
+  #[inline(never)]
   fn finish_demand(
     &mut self,
     function: usize,
@@ -2422,7 +2391,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     {
       return Err(self.fail(function, pc, &e));
     }
-    let address = match self.record.memory.intern_and_bump(
+    let address = match self.record.memory.intern_and_bump_fixed::<N, _>(
       memory_type,
       values,
       program.field.modulus(),
@@ -2454,6 +2423,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     Ok(program.field.from_u64(address))
   }
 
+  #[cold]
+  #[inline(never)]
   fn store_demand<const N: usize>(
     &mut self,
     function: usize,
@@ -2526,6 +2497,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     Ok(())
   }
 
+  #[cold]
+  #[inline(never)]
   fn load_demand<const N: usize>(
     &mut self,
     function: usize,

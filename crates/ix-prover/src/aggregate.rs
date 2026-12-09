@@ -1593,9 +1593,11 @@ impl Formal {
   }
 
   /// Prepares `record` on `lane` and proves it there, for records executed
-  /// on the lane's own thread.
+  /// on the lane's own thread, allowing callers that verify the proof
+  /// separately (or off-thread before publishing) to omit inline
+  /// self-verification.
   #[allow(clippy::too_many_arguments)]
-  fn prove_record(
+  fn prove_record_mode(
     &self,
     lane: &Lane,
     kind: ChildKind,
@@ -1604,12 +1606,82 @@ impl Formal {
     args: &[Element],
     single_shard: bool,
     workspace: usize,
+    verify: bool,
   ) -> Result<FormalProof, String> {
     let options = self.lane_options(lane, single_shard, workspace);
     let prepared = lane.pool.install(|| {
       self.prepare_host(lane, kind, record, entry, args, &options, None)
     })?;
-    self.prove_within(lane, kind, &prepared, single_shard, workspace)
+    self.prove_within_mode(
+      lane,
+      kind,
+      &prepared,
+      single_shard,
+      workspace,
+      verify,
+    )
+  }
+
+  fn prove_extra_mode(
+    &self,
+    lane: &Lane,
+    node: &ExtraNode<'_, FormalProof>,
+    reservation: &RecordReservation,
+    verify: bool,
+  ) -> Result<FormalProof, String> {
+    let keys = self.keys();
+    let output = node.output();
+    let streams = match *node {
+      ExtraNode::Discharge { child, binding, output } => {
+        streams::discharge_with_mode(
+          keys,
+          self.ixvm_vk_mode,
+          transport(child),
+          child.claim_bytes,
+          transport(binding),
+          binding.claim_bytes,
+          output,
+        )?
+      },
+      ExtraNode::Catalog { shape, children, output, preimages, trees } => {
+        if children.iter().any(|c| c.kind != ChildKind::Aggr) {
+          return Err("a catalog join folds aggregate proofs".into());
+        }
+        streams::catalog(
+          keys,
+          shape,
+          children.map(transport),
+          output,
+          preimages,
+          trees,
+        )
+      },
+    };
+    let args = self.public_input(output);
+    let (args, record) = self
+      .execute_streams(&streams, &args, reservation)
+      .map_err(String::from)?;
+    drop(streams);
+    let proof = self.prove_record_mode(
+      lane,
+      ChildKind::Aggr,
+      record,
+      AGGR_ENTRY,
+      &args,
+      false,
+      self.workspace,
+      verify,
+    )?;
+    let outer: Vec<u64> = lane
+      .prover(ChildKind::Aggr)?
+      .claim(AGGR_ENTRY, &args, &[])?
+      .iter()
+      .map(PrimeField64::as_canonical_u64)
+      .collect();
+    if outer != self.identity.outer_claim(ChildKind::Aggr, output) {
+      return Err("aggregate prover returned an unexpected outer claim".into());
+    }
+    Ok(proof)
   }
 
   /// Plans `prepared` within the lane workspace and proves it on `lane`.
@@ -1634,18 +1706,9 @@ impl Formal {
   }
 
   /// [`Self::prove`] within a `workspace`-byte host budget, as one trace
-  /// shard when `single_shard` (see `planning::Options::single_shard`).
-  fn prove_within(
-    &self,
-    lane: &Lane,
-    kind: ChildKind,
-    prepared: &HostPrepared<Field>,
-    single_shard: bool,
-    workspace: usize,
-  ) -> Result<FormalProof, String> {
-    self.prove_within_mode(lane, kind, prepared, single_shard, workspace, true)
-  }
-
+  /// shard when `single_shard` (see `planning::Options::single_shard`),
+  /// optionally skipping trailing inline verification when the caller verifies
+  /// the proof separately.
   fn prove_within_mode(
     &self,
     lane: &Lane,
@@ -2900,7 +2963,10 @@ impl Backend for Formal {
     let (args, record) = self
       .execute_streams(&streams, &args, reservation)
       .map_err(String::from)?;
-    self.prove_record(
+    // Intermediate wraps are never persisted and are verified by the next wrap
+    // hop; the final wrapped root proof is always natively verified by the
+    // controller before persisting or returning it.
+    self.prove_record_mode(
       lane,
       ChildKind::Aggr,
       record,
@@ -2908,6 +2974,7 @@ impl Backend for Formal {
       &args,
       false,
       self.workspace,
+      false,
     )
   }
 
@@ -2934,9 +3001,11 @@ impl Backend for Formal {
       .execute_streams(&streams, &args, reservation)
       .map_err(String::from)?;
     // The last wrap runs alone, after every other record is released, so it
-    // may use twice the lane workspace for its one shard.
+    // may use twice the lane workspace for its one shard. The controller
+    // natively verifies the final root proof immediately after the wrap loop,
+    // so skip duplicate inline verification here.
     self
-      .prove_record(
+      .prove_record_mode(
         lane,
         ChildKind::Aggr,
         record,
@@ -2944,6 +3013,7 @@ impl Backend for Formal {
         &args,
         true,
         self.workspace.saturating_mul(2),
+        false,
       )
       .map(Some)
   }
@@ -2954,58 +3024,16 @@ impl Backend for Formal {
     node: ExtraNode<'_, FormalProof>,
     reservation: &RecordReservation,
   ) -> Result<FormalProof, String> {
-    let keys = self.keys();
-    let output = node.output();
-    let streams = match node {
-      ExtraNode::Discharge { child, binding, output } => {
-        streams::discharge_with_mode(
-          keys,
-          self.ixvm_vk_mode,
-          transport(child),
-          child.claim_bytes,
-          transport(binding),
-          binding.claim_bytes,
-          output,
-        )?
-      },
-      ExtraNode::Catalog { shape, children, output, preimages, trees } => {
-        if children.iter().any(|c| c.kind != ChildKind::Aggr) {
-          return Err("a catalog join folds aggregate proofs".into());
-        }
-        streams::catalog(
-          keys,
-          shape,
-          children.map(transport),
-          output,
-          preimages,
-          trees,
-        )
-      },
-    };
-    let args = self.public_input(output);
-    let (args, record) = self
-      .execute_streams(&streams, &args, reservation)
-      .map_err(String::from)?;
-    drop(streams);
-    let proof = self.prove_record(
-      lane,
-      ChildKind::Aggr,
-      record,
-      AGGR_ENTRY,
-      &args,
-      false,
-      self.workspace,
-    )?;
-    let outer: Vec<u64> = lane
-      .prover(ChildKind::Aggr)?
-      .claim(AGGR_ENTRY, &args, &[])?
-      .iter()
-      .map(PrimeField64::as_canonical_u64)
-      .collect();
-    if outer != self.identity.outer_claim(ChildKind::Aggr, output) {
-      return Err("aggregate prover returned an unexpected outer claim".into());
-    }
-    Ok(proof)
+    self.prove_extra_mode(lane, &node, reservation, true)
+  }
+
+  fn prove_extra_unverified(
+    &self,
+    lane: &Lane,
+    node: ExtraNode<'_, FormalProof>,
+    reservation: &RecordReservation,
+  ) -> Result<FormalProof, String> {
+    self.prove_extra_mode(lane, &node, reservation, false)
   }
 
   fn verify(

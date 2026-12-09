@@ -57,15 +57,18 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::backend::{
   Backend, BackendSlot, PrepareFailure, ProvenAggregate, ProvenClaim, Run,
 };
-use crate::discharge::{BindingProof, BindingSource, discharge, load_binding};
+use crate::discharge::{
+  BindingProof, BindingSource, DischargeOutcome, discharge_unverified,
+  load_binding, verify_and_persist_discharge,
+};
 use crate::plan::{
   FoldPolicy, PlanOp, SlotSpec, build_specs, reshape_top_levels_by_cost,
 };
 use crate::prepare::{PreparedRun, prepare_run, validate_root_statement};
 use crate::protocol::ChildKind;
 use crate::store::{
-  decode_wrapper, index_claim, load_cached, persist_cached, persist_wrapper,
-  read_store, write_store,
+  decode_wrapper, index_claim, load_cached, persist_cached,
+  persist_cached_claim, persist_wrapper, read_store, write_store,
 };
 use crate::{format_gib, panic_text};
 
@@ -639,9 +642,97 @@ fn post_prove_loop<B: Backend>(
   }
 }
 
+/// Proving-lane priority metadata derived from the aggregation tree.
+///
+/// When multiple prepared claims are waiting in `item_queue` for a GPU lane,
+/// preferring a claim whose direct sibling leaf is already proven or proving
+/// unlocks its parent join immediately so that join's CPU execution overlaps
+/// with proving unrelated tail leaves (e.g., on a 3-shard tree, proving the
+/// sibling pair `(claim 0, claim 1)` before `claim 2` overlaps `join 2` CPU
+/// execution with `claim 2` GPU proving even when `claim 2` finishes CPU
+/// execution slightly earlier than `claim 0`).
+struct ProvePriority {
+  leaf_slot: Vec<usize>,
+  sibling_slot: Vec<Option<usize>>,
+  parent_level: Vec<usize>,
+  slot_level: Vec<usize>,
+  started_or_done: Vec<AtomicBool>,
+}
+
+impl ProvePriority {
+  fn new(
+    ops: &[PlanOp],
+    leaf_slot: &[usize],
+    slot_level: &[usize],
+    initially_done: &[bool],
+  ) -> Self {
+    let count = ops.len();
+    let mut sibling_slot = vec![None; count];
+    let mut parent_level = vec![usize::MAX; count];
+    for (slot, op) in ops.iter().enumerate() {
+      if let PlanOp::Join(left, right) = *op {
+        sibling_slot[left] = Some(right);
+        sibling_slot[right] = Some(left);
+        parent_level[left] = slot_level[slot];
+        parent_level[right] = slot_level[slot];
+      }
+    }
+    let started_or_done =
+      initially_done.iter().map(|&done| AtomicBool::new(done)).collect();
+    Self {
+      leaf_slot: leaf_slot.to_vec(),
+      sibling_slot,
+      parent_level,
+      slot_level: slot_level.to_vec(),
+      started_or_done,
+    }
+  }
+
+  fn plan_slot(&self, work: Work) -> Option<usize> {
+    match work {
+      Work::Claim(shard) => self.leaf_slot.get(shard).copied(),
+      Work::Join(slot) => Some(slot),
+      Work::Root => None,
+    }
+  }
+
+  fn mark_started(&self, work: Work) {
+    if let Some(slot) = self.plan_slot(work)
+      && let Some(flag) = self.started_or_done.get(slot)
+    {
+      flag.store(true, Ordering::Release);
+    }
+  }
+
+  /// Lower key means higher proving priority within the item's queue tier
+  /// (`priority` for claims, `ordinary` for joins/root); ties keep FIFO order.
+  fn key_for(&self, work: Work) -> (u8, usize) {
+    match work {
+      Work::Claim(shard) => {
+        let Some(&slot) = self.leaf_slot.get(shard) else {
+          return (1, usize::MAX);
+        };
+        let sibling_ready = self.sibling_slot[slot]
+          .is_some_and(|sib| self.started_or_done[sib].load(Ordering::Acquire));
+        (u8::from(!sibling_ready), self.parent_level[slot])
+      },
+      Work::Join(slot) => {
+        let sibling_ready =
+          self.sibling_slot.get(slot).copied().flatten().is_some_and(|sib| {
+            self.started_or_done[sib].load(Ordering::Acquire)
+          });
+        let level = self.slot_level.get(slot).copied().unwrap_or(0);
+        (u8::from(!sibling_ready), usize::MAX - level)
+      },
+      Work::Root => (0, 0),
+    }
+  }
+}
+
 /// Each job's proving rounds stay on this device; completed proofs
 /// release records and hand off verification/persistence so dependent joins
 /// only unlock after native verification passes.
+#[allow(clippy::too_many_arguments)]
 fn prove_loop<B: Backend>(
   backend: &B,
   lane: &B::Lane,
@@ -650,13 +741,17 @@ fn prove_loop<B: Backend>(
   prepared_run: &PreparedRun,
   binding: Option<&BindingProof<B>>,
   items: &WorkQueue<Item<B>>,
+  priority: &ProvePriority,
   pool: &RecordPool,
   post_prove: &mpsc::Sender<PostProveJob<B>>,
   trimmer: &BackgroundTrimmer,
   events: &mpsc::Sender<BackendEvent<B>>,
 ) {
   let mut last_kind: Option<ChildKind> = None;
-  while let Some(item) = items.pop() {
+  while let Some(item) =
+    items.pop_best_by_key(|item| priority.key_for(item.work()))
+  {
+    priority.mark_started(item.work());
     let kind = match item {
       Item::Claim { .. } => ChildKind::Ixvm,
       Item::Join { .. } | Item::Root { .. } => ChildKind::Aggr,
@@ -714,15 +809,67 @@ fn prove_loop<B: Backend>(
         }
       },
       Item::Root { slot, staged } => {
-        let result = (|| -> Result<String, String> {
-          let root = backend.prove_aggregate(lane, run, slot, *staged)?;
-          let t_trim = Instant::now();
-          ix_common::release_host_memory();
-          let trim_s = t_trim.elapsed().as_secs_f64();
-          if trim_s >= 0.05 {
-            say(&format!("root post-prove trim: trim_s {trim_s:.3}s"));
+        let result = thread::scope(|root_scope| -> Result<String, String> {
+          let spec = run.specs.get(slot).ok_or("missing root slot spec")?;
+          let proven_root =
+            backend.prove_aggregate_unverified(lane, run, slot, *staged)?;
+          trimmer.request();
+          let (root_proof, root_cached_addr, root_needs_verify) =
+            match proven_root {
+              ProvenAggregate::Cached { proof, address } => {
+                (proof, Some(address), false)
+              },
+              ProvenAggregate::Unverified(proof) => (proof, None, true),
+            };
+          let raw_root = Arc::new(BackendSlot::<B> {
+            kind: ChildKind::Aggr,
+            statement: spec.statement.clone(),
+            outer_claim: spec.outer_claim.clone(),
+            proof: root_proof,
+            proof_address: root_cached_addr,
+            claims_bytes: backend.claims_bytes(&spec.outer_claim),
+          });
+          validate_root_statement(prepared_run, &raw_root.statement)?;
+
+          // Overlap raw-root native verification + cache persistence with
+          // binding discharge / root wraps whenever another root stage follows.
+          let root_has_followup =
+            binding.is_some() || backend.trace_shards(&raw_root.proof) > 1;
+          let mut root_bg: Option<
+            thread::ScopedJoinHandle<'_, Result<Option<Address>, String>>,
+          > = None;
+          let mut root_inline_persist = false;
+          if root_needs_verify {
+            if root_has_followup {
+              let raw_root_bg = Arc::clone(&raw_root);
+              root_bg = Some(root_scope.spawn(move || {
+                backend
+                  .verify(
+                    ChildKind::Aggr,
+                    &spec.outer_claim,
+                    &raw_root_bg.proof,
+                  )
+                  .map_err(|error| {
+                    format!("root proof failed verification: {error}")
+                  })?;
+                persist_cached(
+                  run.store_dir,
+                  run.cache_dir,
+                  run.write_outputs,
+                  slot,
+                  spec,
+                  || backend.encode_proof(&raw_root_bg.proof),
+                )
+              }));
+            } else {
+              root_inline_persist = true;
+            }
           }
-          validate_root_statement(prepared_run, &root.statement)?;
+
+          let mut discharge_bg: Option<
+            thread::ScopedJoinHandle<'_, Result<Option<Address>, String>>,
+          > = None;
+          let mut discharge_inline_pending = None;
           let root = match binding {
             Some(binding) => {
               let reservation = pool
@@ -732,14 +879,36 @@ fn prove_loop<B: Backend>(
                 })?
                 .ok_or("binding discharge cannot acquire record capacity")?;
               let bound = backend.bind(&reservation);
-              let discharged =
-                discharge(backend, lane, run, &root, binding, &reservation)?;
+              let DischargeOutcome { slot: discharged, pending } =
+                discharge_unverified(
+                  backend,
+                  lane,
+                  run,
+                  &raw_root,
+                  binding,
+                  &reservation,
+                )?;
               drop(bound);
               drop(reservation);
-              ix_common::release_host_memory();
+              trimmer.request();
+              if let Some(pending) = pending {
+                if backend.trace_shards(&discharged.proof) > 1 {
+                  let discharged_bg = Arc::clone(&discharged);
+                  discharge_bg = Some(root_scope.spawn(move || {
+                    verify_and_persist_discharge(
+                      backend,
+                      run,
+                      &discharged_bg,
+                      &pending,
+                    )
+                  }));
+                } else {
+                  discharge_inline_pending = Some(pending);
+                }
+              }
               discharged
             },
-            None => root,
+            None => raw_root,
           };
           // Wrap until the final proof is a single trace shard: ordinary
           // wraps while the root has more than two shards and keeps
@@ -766,7 +935,7 @@ fn prove_loop<B: Backend>(
               if backend.trace_shards(&next) < shards {
                 drop(binding);
                 drop(reservation);
-                ix_common::release_host_memory();
+                trimmer.request();
                 wrapped = Some(next);
                 continue;
               }
@@ -794,7 +963,7 @@ fn prove_loop<B: Backend>(
             };
             drop(binding);
             drop(reservation);
-            ix_common::release_host_memory();
+            trimmer.request();
             match next {
               Some(proof) if backend.trace_shards(&proof) < shards => {
                 wrapped = Some(proof);
@@ -817,7 +986,52 @@ fn prove_loop<B: Backend>(
             "root verify: batch_verify_s {:.3}s",
             t_verify.elapsed().as_secs_f64()
           ));
-          let address = match (&wrapped, &root.proof_address) {
+          // Fail closed: join any background root / discharge verification and
+          // cache persistence before publishing the final root address.
+          let mut root_persisted_addr = root.proof_address.clone();
+          if let Some(handle) = root_bg {
+            let addr = handle.join().map_err(|payload| {
+              format!(
+                "root background verify thread panicked: {}",
+                panic_text(&payload)
+              )
+            })??;
+            if binding.is_none() && root_persisted_addr.is_none() {
+              root_persisted_addr = addr;
+            }
+          } else if root_inline_persist {
+            root_persisted_addr = persist_cached(
+              run.store_dir,
+              run.cache_dir,
+              run.write_outputs,
+              slot,
+              spec,
+              || backend.encode_proof(&root.proof),
+            )?;
+          }
+          if let Some(handle) = discharge_bg {
+            let addr = handle.join().map_err(|payload| {
+              format!(
+                "binding discharge background verify thread panicked: {}",
+                panic_text(&payload)
+              )
+            })??;
+            if root_persisted_addr.is_none() {
+              root_persisted_addr = addr;
+            }
+          } else if let Some(pending) = discharge_inline_pending {
+            root_persisted_addr = persist_cached_claim(
+              run.store_dir,
+              run.cache_dir,
+              run.write_outputs,
+              "binding discharge",
+              &pending.key,
+              &root.statement.claim,
+              &root.statement.claim_bytes,
+              || backend.encode_proof(&root.proof),
+            )?;
+          }
+          let address = match (&wrapped, &root_persisted_addr) {
             (None, Some(address)) => address.clone(),
             _ => persist_wrapper(
               run.store_dir,
@@ -826,7 +1040,7 @@ fn prove_loop<B: Backend>(
             )?,
           };
           Ok(address.hex())
-        })();
+        });
         let _ = events.send(Event::RootProven { worker, result });
       },
     }
@@ -2367,6 +2581,15 @@ fn run_manifest<B: Backend>(
   let prep_queue = WorkQueue::<Prep<B>>::new(pass.executions);
   let item_queue =
     WorkQueue::<Item<B>>::new(prepared_queue_capacity(cfg.lanes));
+  let plan_ops: Vec<PlanOp> = pass.specs.iter().map(|spec| spec.op).collect();
+  let initially_done: Vec<bool> =
+    resumed.slots.iter().map(Option::is_some).collect();
+  let prove_priority = ProvePriority::new(
+    &plan_ops,
+    &pass.leaf_slot,
+    &pass.slot_level,
+    &initially_done,
+  );
   let outcome = thread::scope(|scope| -> Result<PassOutcome, String> {
     let _shutdown = ShutdownRun {
       pool: &pass.pool,
@@ -2419,7 +2642,8 @@ fn run_manifest<B: Backend>(
         });
       }
       let events = events_tx.clone();
-      let (pass, items, trimmer) = (&pass, &item_queue, &trimmer);
+      let (pass, items, priority, trimmer) =
+        (&pass, &item_queue, &prove_priority, &trimmer);
       scope.spawn(move || {
         prove_loop(
           backend,
@@ -2429,6 +2653,7 @@ fn run_manifest<B: Backend>(
           &pass.prepared,
           binding,
           items,
+          priority,
           &pass.pool,
           &post_prove_tx,
           trimmer,
@@ -2625,7 +2850,7 @@ fn run_manifest<B: Backend>(
 #[cfg(test)]
 mod tests {
   use super::{
-    Basis, PlanOp, Prediction, ScheduleState, Work, WorkQueue,
+    Basis, PlanOp, Prediction, ProvePriority, ScheduleState, Work, WorkQueue,
     default_exec_jobs_per_lane, idle_workspace_bytes, order_claim_queue,
     parse_reshape_top_tree_levels, parse_startup_exec_jobs,
     prepared_queue_capacity, rss_admits, select_next_work, slot_levels,
@@ -3022,5 +3247,79 @@ mod tests {
     let ordered: Vec<usize> =
       order_claim_queue(&ops, &varied, &done).into_iter().collect();
     assert_eq!(ordered, vec![5, 4, 3, 2, 1, 0]);
+  }
+
+  #[test]
+  fn prove_priority_unlocks_sibling_join_ahead_of_earlier_odd_leaf() {
+    // 3-shard tree matching InitStd:
+    //   slot 0 = Leaf(0), slot 1 = Leaf(1), slot 2 = Join(0, 1),
+    //   slot 3 = Leaf(2), slot 4 = Join(2, 3) (root)
+    let ops = vec![
+      PlanOp::Leaf(0),
+      PlanOp::Leaf(1),
+      PlanOp::Join(0, 1),
+      PlanOp::Leaf(2),
+      PlanOp::Join(2, 3),
+    ];
+    let leaf_slot = vec![0, 1, 3];
+    let levels = slot_levels(&ops);
+    let priority = ProvePriority::new(&ops, &leaf_slot, &levels, &[false; 5]);
+
+    // Reproduce the #503 arrival race: claim 1 starts proving first; while it
+    // proves, claim 2 finishes 2s before claim 0 so the queue holds [claim 2,
+    // claim 0]. Sibling-unlocking priority MUST pop claim 0 before claim 2 so
+    // join 2 CPU execution overlaps claim 2 GPU proving.
+    priority.mark_started(Work::Claim(1));
+    let queue = WorkQueue::new(2);
+    queue.push(Work::Claim(2), true).unwrap();
+    queue.push(Work::Claim(0), true).unwrap();
+
+    let first = queue.pop_best_by_key(|&w| priority.key_for(w)).unwrap();
+    assert_eq!(first, Work::Claim(0));
+    priority.mark_started(first);
+    let second = queue.pop_best_by_key(|&w| priority.key_for(w)).unwrap();
+    assert_eq!(second, Work::Claim(2));
+  }
+
+  #[test]
+  fn prove_priority_prefers_level1_pair_and_ready_joins_on_5_shard_tree() {
+    // 5-shard unbalanced tree:
+    //   0: Leaf(0), 1: Leaf(1), 2: Join(0,1) [lvl 1]
+    //   3: Leaf(2), 4: Leaf(3), 5: Join(3,4) [lvl 1]
+    //   6: Join(2,5) [lvl 2]
+    //   7: Leaf(4), 8: Join(6,7) [lvl 3, root]
+    let ops = vec![
+      PlanOp::Leaf(0),
+      PlanOp::Leaf(1),
+      PlanOp::Join(0, 1),
+      PlanOp::Leaf(2),
+      PlanOp::Leaf(3),
+      PlanOp::Join(3, 4),
+      PlanOp::Join(2, 5),
+      PlanOp::Leaf(4),
+      PlanOp::Join(6, 7),
+    ];
+    let leaf_slot = vec![0, 1, 3, 4, 7];
+    let levels = slot_levels(&ops);
+    let priority = ProvePriority::new(&ops, &leaf_slot, &levels, &[false; 9]);
+
+    // Before any leaf starts proving, level-1 leaf (claim 2) beats level-3 odd
+    // leaf (claim 4) even if claim 4 arrived first.
+    let queue = WorkQueue::new(4);
+    queue.push(Work::Claim(4), true).unwrap();
+    queue.push(Work::Claim(2), true).unwrap();
+    queue.push(Work::Claim(0), true).unwrap();
+    assert_eq!(
+      queue.pop_best_by_key(|&w| priority.key_for(w)),
+      Some(Work::Claim(2))
+    );
+    priority.mark_started(Work::Claim(2));
+    // Now claim 3 arrives — its sibling claim 2 is already proving, so claim 3
+    // jumps ahead of claim 0 (whose sibling claim 1 has not started) and claim 4!
+    queue.push(Work::Claim(3), true).unwrap();
+    assert_eq!(
+      queue.pop_best_by_key(|&w| priority.key_for(w)),
+      Some(Work::Claim(3))
+    );
   }
 }

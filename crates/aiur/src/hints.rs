@@ -337,8 +337,10 @@ pub struct PreparedHints<'a, B: FieldBackend = PrimeField> {
   pub(crate) program: &'a CheckedProgram<B>,
   pub(crate) bindings: Arc<BoundHints<B::Element, B::Word>>,
   pub(crate) maps: Vec<Arc<crate::maps::PreparedMap<B>>>,
-  pub(crate) dispatch:
+  map_overrides: Option<crate::maps::MapOverrides<B::Element>>,
+  dispatch: std::sync::OnceLock<
     Arc<crate::execute::dispatch::DispatchProgram<B::Element>>,
+  >,
 }
 
 /// Owned counterpart of [`PreparedHints`] holding an [`Arc<CheckedProgram>`],
@@ -363,7 +365,8 @@ impl<B: FieldBackend> OwnedPreparedHints<B> {
     if let Some(overrides) = overrides {
       prepared = prepared.with_map_overrides(overrides)?;
     }
-    let PreparedHints { bindings, maps, dispatch, .. } = prepared;
+    let dispatch = Arc::clone(prepared.dispatch());
+    let PreparedHints { bindings, maps, .. } = prepared;
     Ok(Self { program, bindings, maps, dispatch })
   }
 
@@ -372,11 +375,14 @@ impl<B: FieldBackend> OwnedPreparedHints<B> {
     entry: &str,
     args: Vec<B::Element>,
   ) -> Result<Vec<B::Element>, crate::execute::ExecutionError> {
+    let dispatch = std::sync::OnceLock::new();
+    let _ = dispatch.set(Arc::clone(&self.dispatch));
     let prepared = PreparedHints {
       program: &self.program,
       bindings: Arc::clone(&self.bindings),
       maps: self.maps.clone(),
-      dispatch: Arc::clone(&self.dispatch),
+      map_overrides: None,
+      dispatch,
     };
     prepared.execute_advice_only(entry, args)
   }
@@ -387,6 +393,25 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     self.program
   }
 
+  /// Lazily build and cache the interpreter dispatch program on first
+  /// interpreter invocation. Native executors never call this and avoid paying
+  /// the dispatch compilation cost entirely.
+  pub(crate) fn dispatch(
+    &self,
+  ) -> &Arc<crate::execute::dispatch::DispatchProgram<B::Element>> {
+    self.dispatch.get_or_init(|| {
+      let regs = self
+        .map_overrides
+        .as_ref()
+        .map(|overrides| overrides.bind_registers(self.program));
+      Arc::new(crate::execute::dispatch::prepare(
+        self.program,
+        &self.bindings.sites,
+        regs.as_deref(),
+      ))
+    })
+  }
+
   /// Bind optional static-map implementations once. The resulting execution
   /// records retain these same closures for witness population. No source
   /// syntax, function implementation, or certifying table is replaced.
@@ -395,12 +420,8 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     overrides: &crate::maps::MapOverrides<B::Element>,
   ) -> Result<Self, String> {
     self.maps = overrides.bind(self.program)?;
-    let maps = overrides.bind_registers(self.program);
-    self.dispatch = Arc::new(crate::execute::dispatch::prepare(
-      self.program,
-      &self.bindings.sites,
-      Some(&maps),
-    ));
+    self.map_overrides = Some(overrides.clone());
+    self.dispatch = std::sync::OnceLock::new();
     Ok(self)
   }
 }
@@ -525,13 +546,12 @@ impl<B: FieldBackend> CheckedProgram<B> {
           .collect::<Result<Vec<_>, String>>()
       })
       .collect::<Result<Vec<_>, String>>()?;
-    let dispatch =
-      Arc::new(crate::execute::dispatch::prepare(self, &sites, None));
     Ok(PreparedHints {
       program: self,
       bindings: Arc::new(BoundHints { program: self.program.clone(), sites }),
       maps: crate::maps::MapOverrides::new().bind(self)?,
-      dispatch,
+      map_overrides: None,
+      dispatch: std::sync::OnceLock::new(),
     })
   }
 }

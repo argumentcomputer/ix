@@ -317,6 +317,18 @@ pub trait Backend: Identity + Sync {
     reservation: &RecordReservation,
   ) -> Result<Self::Proof, String>;
 
+  /// [`Self::prove_extra`] without running inline self-verification. Callers
+  /// MUST verify the returned proof via [`Self::verify`] before persisting it
+  /// to cache/store or publishing it.
+  fn prove_extra_unverified(
+    &self,
+    lane: &Self::Lane,
+    node: ExtraNode<'_, Self::Proof>,
+    reservation: &RecordReservation,
+  ) -> Result<Self::Proof, String> {
+    self.prove_extra(lane, node, reservation)
+  }
+
   /// Native verification with the backend's own verifier.
   fn verify(
     &self,

@@ -4865,7 +4865,7 @@ pub(super) fn execute_demand_inner<B: FieldBackend>(
   let mut machine = DemandMachine {
     program: hints.program,
     hints: &hints.bindings.sites,
-    dispatch: &hints.dispatch,
+    dispatch: hints.dispatch(),
     arenas: arena_views.as_deref(),
     frames: Vec::new(),
     reg_stack: Vec::new(),

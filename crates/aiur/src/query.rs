@@ -5,39 +5,63 @@ use crate::budget::StorageError;
 use crate::chunks::Chunks;
 use crate::execute::QueryInput;
 use crate::field::{FieldBackend, PrimeField};
-use crate::index::{RowIndex, tag};
+#[cfg(feature = "native")]
+use crate::index::Probe;
+use crate::index::{
+  RowIndex, advise_hugepages_slice, advise_nohugepages_slice, tag,
+};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-// Arity belongs to the table. Hash field elements rather than their raw memory
-// so equal field values always share a key, even with redundant representations.
+/// Maximum entry count of the unary `dense_index` front table (8M entries =
+/// 32 MiB ceiling, still strictly bounded by `2 * rows` so small tables stay
+/// tiny).
+const DENSE_INDEX_MAX: usize = 1 << 23;
+
+#[cfg(feature = "native")]
 #[inline(always)]
-pub(crate) fn hash_words<F: Hash>(words: &[F]) -> u64 {
+fn hash_u64s<const N: usize>(words: &[u64; N]) -> u64 {
+  let mut hash = rustc_hash::FxHasher::default();
+  for &word in words {
+    hash.write_u64(word);
+  }
+  hash.finish()
+}
+
+// Arity belongs to the table. Hash canonical `B::Word` values so equal field
+// values always share a key and `lookup`/`prefetch` always produce the exact
+// same hash as `lookup_fixed`/`lookup_or_start_fixed` (even when `B::Element`
+// hashes differently from `B::Word`, e.g., a `u32` element with `Word = u64`).
+#[inline(always)]
+pub(crate) fn hash_words<B: FieldBackend>(
+  field: B,
+  words: &[B::Element],
+) -> u64 {
   let mut hash = rustc_hash::FxHasher::default();
   match words {
     [w0] => {
-      w0.hash(&mut hash);
+      field.to_word(*w0).hash(&mut hash);
     },
     [w0, w1] => {
-      w0.hash(&mut hash);
-      w1.hash(&mut hash);
+      field.to_word(*w0).hash(&mut hash);
+      field.to_word(*w1).hash(&mut hash);
     },
     [w0, w1, w2] => {
-      w0.hash(&mut hash);
-      w1.hash(&mut hash);
-      w2.hash(&mut hash);
+      field.to_word(*w0).hash(&mut hash);
+      field.to_word(*w1).hash(&mut hash);
+      field.to_word(*w2).hash(&mut hash);
     },
     [w0, w1, w2, w3] => {
-      w0.hash(&mut hash);
-      w1.hash(&mut hash);
-      w2.hash(&mut hash);
-      w3.hash(&mut hash);
+      field.to_word(*w0).hash(&mut hash);
+      field.to_word(*w1).hash(&mut hash);
+      field.to_word(*w2).hash(&mut hash);
+      field.to_word(*w3).hash(&mut hash);
     },
     _ => {
       for word in words {
-        word.hash(&mut hash);
+        field.to_word(*word).hash(&mut hash);
       }
     },
   }
@@ -176,6 +200,15 @@ pub(crate) enum HitError {
   Overflow,
 }
 
+/// Outcome of [`QueryTable::lookup_or_start_fixed`].
+#[cfg(feature = "native")]
+pub(crate) enum FixedStep {
+  Cached(usize, u64),
+  Started(usize),
+  HitErr(HitError),
+  StorageErr(StorageError),
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
   field: B,
@@ -195,10 +228,14 @@ pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
   meta: Chunks<u32>,
   index: RowIndex,
   index_bytes: usize,
-  // A bounded front index for dense unary keys (especially ROM addresses).
-  // Sparse or large keys still use the exact hash index. Entries are row IDs,
-  // including pending rows, so this cannot bypass cycle detection.
+  // Exact-prefix front table for dense unary keys (especially ROM addresses).
+  // Invariant: `dense_index.len() <= min_skipped_key`, every inserted unary
+  // key `k < dense_index.len()` lives exclusively in `dense_index[k]`, and
+  // every inserted unary key `k >= dense_index.len()` lives exclusively in
+  // `index`. Entries are row IDs (or `u32::MAX` when absent), including
+  // pending rows, so this never bypasses cycle detection.
   dense_index: Vec<u32>,
+  min_skipped_key: usize,
   // Each row's references, when this function's rows record them.
   pub(crate) refs: Option<crate::refs::TableRefs>,
   // Storage drops before its reservation can admit another allocation.
@@ -232,6 +269,7 @@ impl<B: FieldBackend> QueryTable<B> {
       index: RowIndex::default(),
       index_bytes: 0,
       dense_index: vec![],
+      min_skipped_key: usize::MAX,
       refs: None,
     }
   }
@@ -394,6 +432,48 @@ impl<B: FieldBackend> QueryTable<B> {
           );
         }
       },
+    }
+  }
+
+  /// Pack pre-canonicalized `u64` values into packed columns from `start` on.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)] // Overflow is reported.
+  fn pack_u64s<const N: usize>(
+    columns: &Columns,
+    words: &mut [u32],
+    start: usize,
+    values: &[u64; N],
+  ) -> Result<(), StorageError> {
+    let mut overflow = 0u64;
+    if columns.kind == StorageKind::AllNarrow {
+      let dst = &mut words[start..start + N];
+      for i in 0..N {
+        let value = values[i];
+        dst[i] = value as u32;
+        overflow |= value >> 32;
+      }
+      return if overflow == 0 {
+        Ok(())
+      } else {
+        Err(StorageError::Invalid(NARROW_OVERFLOW))
+      };
+    }
+    let high = &columns.high[start..start + N];
+    for i in 0..N {
+      let value = values[i];
+      let (slot, mask) = high[i];
+      words[start + i] = value as u32;
+      if mask == 0 {
+        overflow |= value >> 32;
+      } else {
+        words[slot as usize] = (value >> 32) as u32;
+      }
+    }
+    if overflow == 0 {
+      Ok(())
+    } else {
+      Err(StorageError::Invalid(NARROW_OVERFLOW))
     }
   }
 
@@ -601,6 +681,50 @@ impl<B: FieldBackend> QueryTable<B> {
     QueryOutputRef { output, multiplicity }
   }
 
+  /// Whether stored `row`'s inputs equal canonical `canon` words.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)] // Both halves are compared.
+  fn matches_u64<const N: usize>(&self, row: usize, canon: &[u64; N]) -> bool
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    match self.columns.kind {
+      StorageKind::Wide => {
+        let stored = self.wide.row(row);
+        for i in 0..N {
+          if self.field.to_u64(stored[i]) != canon[i] {
+            return false;
+          }
+        }
+        true
+      },
+      StorageKind::AllNarrow => {
+        let words = self.packed.row(row);
+        for i in 0..N {
+          if canon[i] != u64::from(words[i]) {
+            return false;
+          }
+        }
+        true
+      },
+      StorageKind::Mixed => {
+        let words = self.packed.row(row);
+        let high = &self.columns.high[..N];
+        for i in 0..N {
+          let value = canon[i];
+          let (slot, mask) = high[i];
+          if words[i] != value as u32
+            || (words[slot as usize] & mask) != (value >> 32) as u32
+          {
+            return false;
+          }
+        }
+        true
+      },
+    }
+  }
+
   /// Whether stored `row`'s inputs equal `args`, which has the input width.
   /// An argument of 2^32 or more in a `u32` column matches no row, since
   /// its high word is compared with zero.
@@ -651,11 +775,12 @@ impl<B: FieldBackend> QueryTable<B> {
       && let Ok(key) = self.field.try_to_u64(*key)
       && let Ok(key) = usize::try_from(key)
       && let Some(&row) = self.dense_index.get(key)
-      && row != u32::MAX
     {
-      return (0, Some(row as usize));
+      // `dense_index` is an exact prefix (`len <= min_skipped_key`), so
+      // `u32::MAX` proves absence without probing `self.index`.
+      return if row != u32::MAX { (0, Some(row as usize)) } else { (0, None) };
     }
-    let hash = hash_words(args);
+    let hash = hash_words(self.field, args);
     if args.len() != self.input_width {
       return (hash, None);
     }
@@ -664,46 +789,242 @@ impl<B: FieldBackend> QueryTable<B> {
     (hash, found.map(|row| row as usize))
   }
 
-  /// Fixed-arity lookup for native execution: eliminates the `dense_index`
-  /// branch at compile time when `N != 1`, and backfills already-allocated
-  /// `dense_index` slots on hash hits for keys inserted before the front
-  /// table grew to cover them.
+  /// Fixed-arity lookup for native demand execution: eliminates the
+  /// `dense_index` branch at compile time when `N != 1` and uses the exact
+  /// prefix invariant when `N == 1`.
   #[cfg(feature = "native")]
   #[inline(always)]
   pub(crate) fn lookup_fixed<const N: usize>(
     &mut self,
     args: &[B::Element; N],
-  ) -> (u64, Option<usize>) {
+  ) -> (u64, Option<usize>)
+  where
+    B: FieldBackend<Word = u64>,
+  {
     debug_assert!(
       self.static_map.is_none(),
       "static maps use their prepared row index"
     );
     debug_assert_eq!(N, self.input_width);
+    let canon: [u64; N] = std::array::from_fn(|i| self.field.to_u64(args[i]));
     if N == 1
-      && let Some(&arg0) = args.first()
-      && let Ok(key) = self.field.try_to_u64(arg0)
-      && let Ok(key) = usize::try_from(key)
+      && let Ok(key) = usize::try_from(canon[0])
+      && let Some(&row) = self.dense_index.get(key)
     {
-      if let Some(&row) = self.dense_index.get(key)
-        && row != u32::MAX
-      {
-        return (0, Some(row as usize));
-      }
-      let hash = hash_words(args);
-      let found =
-        self.index.find(tag(hash), |row| self.matches(row as usize, args));
-      if let Some(row) = found {
-        if let Some(slot) = self.dense_index.get_mut(key) {
-          *slot = row;
-        }
-        return (hash, Some(row as usize));
-      }
-      return (hash, None);
+      return if row != u32::MAX { (0, Some(row as usize)) } else { (0, None) };
     }
-    let hash = hash_words(args);
+    let hash = hash_u64s(&canon);
     let found =
-      self.index.find(tag(hash), |row| self.matches(row as usize, args));
+      self.index.find(tag(hash), |row| self.matches_u64(row as usize, &canon));
     (hash, found.map(|row| row as usize))
+  }
+
+  /// Fused lookup + hit-bump (+ optional output read) / miss-insert for native
+  /// `begin` and `begin_or_read`: canonicalizes `args` once, inlines
+  /// `matches_u64`, uses the exact-prefix `dense_index` for `N == 1`, and
+  /// inserts misses directly at the empty `(bucket, slot)` found during the
+  /// probe without re-probing `RowIndex`.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn lookup_or_start_fixed<const N: usize, const M: usize>(
+    &mut self,
+    args: &[B::Element; N],
+    output: Option<&mut [B::Element; M]>,
+  ) -> FixedStep
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    debug_assert!(self.static_map.is_none());
+    debug_assert_eq!(N, self.input_width);
+    debug_assert_eq!(M, self.output_width);
+    let canon: [u64; N] = std::array::from_fn(|i| self.field.to_u64(args[i]));
+    if N == 1
+      && let Ok(key) = usize::try_from(canon[0])
+      && let Some(&row) = self.dense_index.get(key)
+    {
+      if row != u32::MAX {
+        let row = row as usize;
+        return match self.bump_completed_and_depth(row) {
+          Ok(height) => {
+            if let Some(out) = output {
+              self.read_output_fixed(row, out);
+            }
+            FixedStep::Cached(row, height)
+          },
+          Err(e) => FixedStep::HitErr(e),
+        };
+      }
+      return match self.start_dense_u64(key, &canon, args) {
+        Ok(row) => FixedStep::Started(row),
+        Err(e) => FixedStep::StorageErr(e),
+      };
+    }
+    let hash = hash_u64s(&canon);
+    let probe = self
+      .index
+      .find_or_slot(tag(hash), |row| self.matches_u64(row as usize, &canon));
+    match probe {
+      Probe::Found(row) => {
+        let row = row as usize;
+        match self.bump_completed_and_depth(row) {
+          Ok(height) => {
+            if let Some(out) = output {
+              self.read_output_fixed(row, out);
+            }
+            FixedStep::Cached(row, height)
+          },
+          Err(e) => FixedStep::HitErr(e),
+        }
+      },
+      Probe::Empty { bucket, slot } => {
+        match self.start_fixed_miss(&canon, args, hash, bucket, slot) {
+          Ok(row) => FixedStep::Started(row),
+          Err(e) => FixedStep::StorageErr(e),
+        }
+      },
+    }
+  }
+
+  /// Fast-path unary insert for a key already within `self.dense_index.len()`.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn start_dense_u64<const N: usize>(
+    &mut self,
+    key: usize,
+    canon: &[u64; N],
+    args: &[B::Element; N],
+  ) -> Result<usize, StorageError> {
+    let field = self.field;
+    let row = self.rows_len();
+    let row_bytes = if self.columns.is_packed() {
+      self.columns.words * size_of::<u32>()
+    } else {
+      self.stride * size_of::<B::Element>()
+    };
+    let entry = self.budget.row(row, row_bytes)?;
+    if self.columns.is_packed() {
+      self.packed.reserve(&self.budget)?;
+    } else {
+      self.wide.reserve(&self.budget)?;
+    }
+    self.meta.reserve(&self.budget)?;
+    if self.columns.is_packed() {
+      let words = self.packed.push_row(0);
+      if let Err(e) = Self::pack_u64s(&self.columns, words, 0, canon) {
+        self.packed.pop();
+        return Err(e);
+      }
+    } else {
+      self.wide.push_padded(args, field.zero());
+    }
+    self.meta.push_padded(&[], 0);
+    self.dense_index[key] = entry;
+    Ok(row)
+  }
+
+  /// Fixed-arity miss insert using pre-canonicalized `canon` and the empty
+  /// `(bucket, slot)` reported by [`RowIndex::find_or_slot`].
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn start_fixed_miss<const N: usize>(
+    &mut self,
+    canon: &[u64; N],
+    args: &[B::Element; N],
+    hash: u64,
+    bucket: usize,
+    slot: usize,
+  ) -> Result<usize, StorageError> {
+    let field = self.field;
+    let row = self.rows_len();
+    let row_bytes = if self.columns.is_packed() {
+      self.columns.words * size_of::<u32>()
+    } else {
+      self.stride * size_of::<B::Element>()
+    };
+    let entry = self.budget.row(row, row_bytes)?;
+    if self.columns.is_packed() {
+      self.packed.reserve(&self.budget)?;
+    } else {
+      self.wide.reserve(&self.budget)?;
+    }
+    self.meta.reserve(&self.budget)?;
+
+    // Check whether a unary miss belongs in the exact-prefix `dense_index`
+    // (growing `dense_index` without inserting into `self.index`) or must go
+    // into `self.index`.
+    let unary_dense = if N == 1
+      && let Ok(key) = usize::try_from(canon[0])
+    {
+      let limit = row
+        .saturating_mul(2)
+        .clamp(64, DENSE_INDEX_MAX)
+        .min(self.min_skipped_key);
+      if key < limit {
+        Some((key, (key + 1).next_power_of_two().min(limit)))
+      } else {
+        None
+      }
+    } else {
+      None
+    };
+
+    if let Some((key, new_len)) = unary_dense {
+      if key >= self.dense_index.len() {
+        let extra = new_len - self.dense_index.len();
+        if new_len > self.dense_index.capacity() {
+          advise_nohugepages_slice(&self.dense_index);
+        }
+        self.budget.vector(&mut self.dense_index, extra)?;
+      }
+      if self.columns.is_packed() {
+        let words = self.packed.push_row(0);
+        if let Err(e) = Self::pack_u64s(&self.columns, words, 0, canon) {
+          self.packed.pop();
+          return Err(e);
+        }
+      } else {
+        self.wide.push_padded(args, field.zero());
+      }
+      self.meta.push_padded(&[], 0);
+      if key >= self.dense_index.len() {
+        self.dense_index.resize(new_len, u32::MAX);
+        advise_hugepages_slice(&self.dense_index);
+      }
+      self.dense_index[key] = entry;
+      return Ok(row);
+    }
+
+    debug_assert!(self.dense_index.len() <= self.min_skipped_key);
+    if self.columns.is_packed() {
+      let words = self.packed.push_row(0);
+      if let Err(e) = Self::pack_u64s(&self.columns, words, 0, canon) {
+        self.packed.pop();
+        return Err(e);
+      }
+    } else {
+      self.wide.push_padded(args, field.zero());
+    }
+    let replaced =
+      match self.budget.index(self.index.growth(), &mut self.index_bytes) {
+        Ok(replaced) => replaced,
+        Err(e) => {
+          if self.columns.is_packed() {
+            self.packed.pop();
+          } else {
+            self.wide.pop();
+          }
+          return Err(e.into());
+        },
+      };
+    self.meta.push_padded(&[], 0);
+    if N == 1
+      && let Ok(key) = usize::try_from(canon[0])
+    {
+      self.min_skipped_key = self.min_skipped_key.min(key);
+    }
+    self.index.insert_at(tag(hash), entry, bucket, slot);
+    drop(replaced);
+    Ok(row)
   }
 
   /// Check that `row` is completed (non-zero count), increment its
@@ -768,7 +1089,7 @@ impl<B: FieldBackend> QueryTable<B> {
       crate::index::prefetch(&raw const self.dense_index[key]);
       return;
     }
-    self.index.prefetch(tag(hash_words(args)));
+    self.index.prefetch(tag(hash_words(self.field, args)));
   }
 
   /// A zero count marks a pending query, which must never supply an output.
@@ -806,8 +1127,69 @@ impl<B: FieldBackend> QueryTable<B> {
       self.wide.reserve(&self.budget)?;
     }
     self.meta.reserve(&self.budget)?;
-    let replaced =
-      self.budget.index(self.index.growth(), &mut self.index_bytes)?;
+    if let [key] = args
+      && let Ok(key) = field.try_to_u64(*key)
+      && let Ok(key) = usize::try_from(key)
+    {
+      // Bound space by observed table size, with a small startup allowance,
+      // an absolute ceiling, and the exact-prefix bound `min_skipped_key`.
+      let limit = row
+        .saturating_mul(2)
+        .clamp(64, DENSE_INDEX_MAX)
+        .min(self.min_skipped_key);
+      if key < limit {
+        let new_len = (key + 1).next_power_of_two().min(limit);
+        if key >= self.dense_index.len() {
+          let extra = new_len - self.dense_index.len();
+          if new_len > self.dense_index.capacity() {
+            advise_nohugepages_slice(&self.dense_index);
+          }
+          self.budget.vector(&mut self.dense_index, extra)?;
+        }
+        if self.columns.is_packed() {
+          let words = self.packed.push_row(0);
+          if let Err(e) = Self::pack(&self.columns, field, words, 0, args) {
+            self.packed.pop();
+            return Err(e);
+          }
+        } else {
+          self.wide.push_padded(args, field.zero());
+        }
+        self.meta.push_padded(&[], 0);
+        if key >= self.dense_index.len() {
+          self.dense_index.resize(new_len, u32::MAX);
+          advise_hugepages_slice(&self.dense_index);
+        }
+        self.dense_index[key] = entry;
+        return Ok(row);
+      }
+      if self.columns.is_packed() {
+        let words = self.packed.push_row(0);
+        if let Err(e) = Self::pack(&self.columns, field, words, 0, args) {
+          self.packed.pop();
+          return Err(e);
+        }
+      } else {
+        self.wide.push_padded(args, field.zero());
+      }
+      let replaced =
+        match self.budget.index(self.index.growth(), &mut self.index_bytes) {
+          Ok(replaced) => replaced,
+          Err(e) => {
+            if self.columns.is_packed() {
+              self.packed.pop();
+            } else {
+              self.wide.pop();
+            }
+            return Err(e.into());
+          },
+        };
+      self.meta.push_padded(&[], 0);
+      self.min_skipped_key = self.min_skipped_key.min(key);
+      self.index.insert(tag(hash), entry);
+      drop(replaced);
+      return Ok(row);
+    }
     if self.columns.is_packed() {
       let words = self.packed.push_row(0);
       if let Err(e) = Self::pack(&self.columns, field, words, 0, args) {
@@ -817,29 +1199,21 @@ impl<B: FieldBackend> QueryTable<B> {
     } else {
       self.wide.push_padded(args, field.zero());
     }
+    let replaced =
+      match self.budget.index(self.index.growth(), &mut self.index_bytes) {
+        Ok(replaced) => replaced,
+        Err(e) => {
+          if self.columns.is_packed() {
+            self.packed.pop();
+          } else {
+            self.wide.pop();
+          }
+          return Err(e.into());
+        },
+      };
     self.meta.push_padded(&[], 0);
     self.index.insert(tag(hash), entry);
     drop(replaced);
-    if let [key] = args
-      && let Ok(key) = field.try_to_u64(*key)
-      && let Ok(key) = usize::try_from(key)
-    {
-      // Bound space by observed table size, with a small startup allowance
-      // and an absolute 4 MiB ceiling. Never allocate in
-      // proportion to an arbitrary field element supplied as a key.
-      let limit = row.saturating_mul(2).clamp(64, 1 << 20);
-      if key < limit {
-        if key >= self.dense_index.len() {
-          let extra =
-            (key + 1).next_power_of_two().min(limit) - self.dense_index.len();
-          self.budget.vector(&mut self.dense_index, extra)?;
-          self
-            .dense_index
-            .resize((key + 1).next_power_of_two().min(limit), u32::MAX);
-        }
-        self.dense_index[key] = entry;
-      }
-    }
     Ok(row)
   }
   /// Size the index for `rows` rows, so growing to them does not rehash.
@@ -915,7 +1289,9 @@ impl<B: FieldBackend> QueryTable<B> {
     self.meta.clear_and_release(&self.budget);
     let dense_bytes =
       self.dense_index.capacity().saturating_mul(size_of::<u32>());
+    advise_nohugepages_slice(&self.dense_index);
     self.dense_index = Vec::new();
+    self.min_skipped_key = usize::MAX;
     self.budget.release(dense_bytes);
     let index_bytes = std::mem::take(&mut self.index_bytes);
     self.index = RowIndex::default();
@@ -945,6 +1321,12 @@ impl<B: FieldBackend> QueryTable<B> {
     let count = &mut self.meta.row_mut(row)[0];
     *count = count.checked_add(1)?;
     Some(())
+  }
+}
+
+impl<B: FieldBackend> Drop for QueryTable<B> {
+  fn drop(&mut self) {
+    advise_nohugepages_slice(&self.dense_index);
   }
 }
 
@@ -1387,5 +1769,134 @@ mod tests {
     assert_eq!(*table.output(0).output, [7]);
     table.clear_storage();
     assert_eq!(reservation.bytes(), 0);
+  }
+
+  #[test]
+  fn dense_index_exact_prefix_handles_sparse_out_of_order_and_clear() {
+    let field = PrimeField::new(0xffff_ffff_0000_0001).unwrap();
+    let mut table = QueryTable::new(1, &[true, true], field);
+    // Insert a key above the initial 64-entry prefix; it must land in `index`
+    // and cap `min_skipped_key` at 100 so dense_index never shadows it.
+    let (h100, found) = table.lookup(&[100]);
+    assert_eq!(found, None);
+    let r100 = table.start(&[100], 1, h100).unwrap();
+    table.finish(r100, &[1000]).unwrap();
+    assert_eq!(table.min_skipped_key, 100);
+    assert!(table.dense_index.is_empty());
+
+    // Insert keys 0..100 out of order: all must go into `dense_index` (which
+    // grows up to len 100 = min_skipped_key), never duplicating into `index`.
+    for key in (0..100u64).rev() {
+      let (h, found) = table.lookup(&[key]);
+      assert_eq!(found, None);
+      let r = table.start(&[key], 1, h).unwrap();
+      table.finish(r, &[key * 3]).unwrap();
+    }
+    assert!(table.dense_index.len() <= table.min_skipped_key);
+    assert_eq!(table.lookup(&[100]).1, Some(r100));
+    for key in 0..100u64 {
+      let row = table.lookup(&[key]).1.unwrap();
+      assert_eq!(*table.output(row).output, [key * 3]);
+    }
+    // Keys above 100 land in `index`, and `dense_index` stays capped at <= 100.
+    for key in 101..250u64 {
+      let (h, found) = table.lookup(&[key]);
+      assert_eq!(found, None);
+      let r = table.start(&[key], 1, h).unwrap();
+      table.finish(r, &[key * 5]).unwrap();
+    }
+    assert!(table.dense_index.len() <= 100);
+    assert_eq!(table.lookup(&[100]).1, Some(r100));
+    for key in 101..250u64 {
+      let row = table.lookup(&[key]).1.unwrap();
+      assert_eq!(*table.output(row).output, [key * 5]);
+    }
+
+    // `clear_storage` resets `min_skipped_key` so subsequent dense runs can
+    // grow past 100 again.
+    table.clear_storage();
+    assert_eq!(table.min_skipped_key, usize::MAX);
+    for key in 0..300u64 {
+      let (h, found) = table.lookup(&[key]);
+      assert_eq!(found, None);
+      let r = table.start(&[key], 1, h).unwrap();
+      table.finish(r, &[key]).unwrap();
+    }
+    assert!(table.dense_index.len() >= 300);
+    assert_eq!(table.index.allocated_bytes(), 0);
+  }
+
+  #[cfg(feature = "native")]
+  #[test]
+  fn lookup_and_fixed_paths_share_hashes_for_u32_element_backend() {
+    // A `FieldBackend<Word = u64>` whose `Element` is a `u32` (whose `Hash`
+    // writes a `u32`, NOT a `u64`), exercising hash agreement between
+    // `lookup_or_start_fixed` / `lookup_fixed` and `lookup` / `start`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+    struct Small(u32);
+    impl std::fmt::Display for Small {
+      fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+      }
+    }
+    #[derive(Clone, Copy, Debug)]
+    struct SmallField;
+    impl FieldBackend for SmallField {
+      type Word = u64;
+      type Element = Small;
+      fn modulus(self) -> u64 {
+        97
+      }
+      fn from_word(self, x: u64) -> Small {
+        Small(u32::try_from(x % 97).unwrap())
+      }
+      fn to_word(self, x: Small) -> u64 {
+        u64::from(x.0)
+      }
+      fn add(self, a: Small, b: Small) -> Small {
+        Small((a.0 + b.0) % 97)
+      }
+      fn sub(self, a: Small, b: Small) -> Small {
+        Small((a.0 + 97 - b.0) % 97)
+      }
+      fn neg(self, a: Small) -> Small {
+        Small((97 - a.0) % 97)
+      }
+      fn mul(self, a: Small, b: Small) -> Small {
+        Small((a.0 * b.0) % 97)
+      }
+      fn inverse(self, a: Small) -> Option<Small> {
+        (1..97).map(Small).find(|&b| self.mul(a, b) == Small(1))
+      }
+    }
+
+    let mut table = QueryTable::wide(2, 1, SmallField);
+    // Populate via `lookup_or_start_fixed`, verify `lookup` & `lookup_fixed` hit.
+    for a in 0..10u32 {
+      for b in 0..10u32 {
+        let args = [Small(a), Small(b)];
+        let FixedStep::Started(row) =
+          table.lookup_or_start_fixed::<2, 1>(&args, None)
+        else {
+          panic!("expected miss for ({a}, {b})");
+        };
+        table.finish_with_depth(row, &[Small((a + b) % 97)], None).unwrap();
+        let (h_lookup, found_lookup) = table.lookup(&args);
+        let (h_fixed, found_fixed) = table.lookup_fixed(&args);
+        assert_eq!(h_lookup, h_fixed);
+        assert_eq!(found_lookup, Some(row));
+        assert_eq!(found_fixed, Some(row));
+      }
+    }
+    // Populate via `lookup` + `start`, verify `lookup_or_start_fixed` hits and reads output.
+    let extra_args = [Small(42), Small(55)];
+    let (h, found) = table.lookup(&extra_args);
+    assert_eq!(found, None);
+    let row = table.start(&extra_args, 1, h).unwrap();
+    table.finish(row, &[Small(0)]).unwrap();
+    let mut out = [Small(96)];
+    let step = table.lookup_or_start_fixed::<2, 1>(&extra_args, Some(&mut out));
+    assert!(matches!(step, FixedStep::Cached(r, 0) if r == row));
+    assert_eq!(out, [Small(0)]);
   }
 }

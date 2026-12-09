@@ -4,7 +4,7 @@
 use crate::bytecode::Type;
 use crate::chunks::Chunks;
 use crate::field::Word;
-use crate::index::{RowIndex, tag};
+use crate::index::{Probe, RowIndex, tag};
 use serde::{Serialize, Serializer};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -528,13 +528,79 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     debug_assert!(self.track_meta);
     debug_assert_eq!(words.len(), self.layout.types[type_id].1);
     let bucket_id = self.layout.type_buckets[type_id];
-    let (hash, found) = self.lookup(bucket_id, words);
-    if let Some(address) = found {
-      let count = &mut self.buckets[bucket_id].cells.row_mut(address)[COUNT];
-      *count =
-        count.checked_add(1).ok_or(InternBumpError::MultiplicityOverflow)?;
-      return Ok(address as u64);
+    let hash = Self::hash(words);
+    let probe = {
+      let bucket = &self.buckets[bucket_id];
+      bucket.index.find_or_slot(tag(hash), |address| {
+        bucket.words.row(address as usize) == words
+      })
+    };
+    match probe {
+      Probe::Found(address) => {
+        let address = address as usize;
+        let count = &mut self.buckets[bucket_id].cells.row_mut(address)[COUNT];
+        *count =
+          count.checked_add(1).ok_or(InternBumpError::MultiplicityOverflow)?;
+        Ok(address as u64)
+      },
+      Probe::Empty { bucket: idx_bucket, slot } => self.intern_and_bump_miss(
+        type_id, bucket_id, words, hash, idx_bucket, slot, modulus,
+      ),
     }
+  }
+
+  /// Fixed-width variant of [`Self::intern_and_bump`] for native execution:
+  /// unrolls hashing and row equality over constant `N` and inserts misses
+  /// directly at the open `(bucket, slot)` returned by [`RowIndex::find_or_slot`].
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn intern_and_bump_fixed<const N: usize, W: Word>(
+    &mut self,
+    type_id: usize,
+    words: &[F; N],
+    modulus: W,
+  ) -> Result<u64, InternBumpError> {
+    debug_assert!(self.track_meta);
+    debug_assert_eq!(N, self.layout.types[type_id].1);
+    let bucket_id = self.layout.type_buckets[type_id];
+    let mut hasher = rustc_hash::FxHasher::default();
+    for word in words {
+      word.hash(&mut hasher);
+    }
+    let hash = hasher.finish();
+    let probe = {
+      let bucket = &self.buckets[bucket_id];
+      bucket.index.find_or_slot(tag(hash), |address| {
+        let stored = bucket.words.row(address as usize);
+        (0..N).all(|i| stored[i] == words[i])
+      })
+    };
+    match probe {
+      Probe::Found(address) => {
+        let address = address as usize;
+        let count = &mut self.buckets[bucket_id].cells.row_mut(address)[COUNT];
+        *count =
+          count.checked_add(1).ok_or(InternBumpError::MultiplicityOverflow)?;
+        Ok(address as u64)
+      },
+      Probe::Empty { bucket: idx_bucket, slot } => self.intern_and_bump_miss(
+        type_id, bucket_id, words, hash, idx_bucket, slot, modulus,
+      ),
+    }
+  }
+
+  #[inline(always)]
+  #[allow(clippy::too_many_arguments)]
+  fn intern_and_bump_miss<W: Word>(
+    &mut self,
+    type_id: usize,
+    bucket_id: usize,
+    words: &[F],
+    hash: u64,
+    idx_bucket: usize,
+    slot: usize,
+    modulus: W,
+  ) -> Result<u64, InternBumpError> {
     let index = self.slots.len();
     let entry = self
       .budget
@@ -567,7 +633,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let address_u32 = address as u32;
     #[allow(clippy::cast_possible_truncation)]
     let type_id_u32 = type_id as u32;
-    bucket.index.insert(tag(hash), address_u32);
+    bucket.index.insert_at(tag(hash), address_u32, idx_bucket, slot);
     drop(replaced);
     bucket.words.push(words);
     bucket.cells.push(&[entry, 1]);
