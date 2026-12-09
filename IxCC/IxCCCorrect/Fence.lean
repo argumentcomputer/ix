@@ -91,8 +91,8 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.LoadedFile.toLoaded' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.LoadedFile.toLoaded
 
-/-- info: 'IxCC.Correct.verifyProgram_target' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Correct.verifyProgram_target
+/-- info: 'IxCC.Correct.verifyProgramRc_target' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyProgramRc_target
 
 /-- info: 'IxCC.Correct.correctToday_of_verifyExeBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.correctToday_of_verifyExeBytes

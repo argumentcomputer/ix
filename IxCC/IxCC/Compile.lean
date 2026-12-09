@@ -59,12 +59,12 @@ routes single-root sidecar-free compiles directly through `compile`.
 environment at `opts.kernelLimits` and the N5 mode check (ingress); that the
 program's first root is `target`; the function-parameter refusal; Stage A (the
 certificate's relevance annotation is the annotator's); the replay; the decoded
-definition assertions; the seed-closure check of `CompileClaim.verifyBytes` and
+definition assertions; the seed-closure check of `CompileClaim.verifyBytesRc` and
 `verify-exe` (`seedClosure`: the kernel a second time, through its logical entry,
 on the records the target and the table's theorems reach, under the committed
 default role table, which the environment's must restrict); the executable's own
 fragment (`Exe.fragment` or `Exe.machine`: all-`Nat` parameters, a result the
-shell renders), which implies the root checks of `CompileClaim.verifyProgram`; and
+shell renders), which implies the root checks of `CompileClaim.verifyProgramRc`; and
 the written file's structural and shell checks. So a file `compile` returns,
 packaged with its certificate, is one `verify-exe` accepts: `compile` refuses
 exactly where the verifier would. -/
@@ -240,8 +240,8 @@ def Replay.artifact : Replay → Recheck.Artifact
   | .zero _ a => a
   | .plain _ _ a => a
 
-/-- The accepted certificate's unfolding table (what `CompileClaim.tableCertOfText`
-reads from its text under the policy). -/
+/-- The accepted certificate's unfolding table (`Recheck.RouteCert.table` of the certificate
+the replay read). -/
 def Replay.table : Replay → Src.Table.TableCert
   | .zero cert _ => cert.table
   | .plain cert _ _ => cert.base.table
@@ -281,7 +281,7 @@ def zeroRcContractsOk (a : Recheck.Artifact) : Bool :=
 
 /-- Whether an artifact of the immortal replay is one the zero-RC policy claims:
 the checked program selects zero RC and passes the contract recheck. This is the
-selection that `CompileClaim.verifyProgram` requires of a `.zeroRc` claim. -/
+selection that `CompileClaim.verifyProgramRc` requires of a `.zeroRc` claim. -/
 def zeroRcOk (a : Recheck.Artifact) : Bool :=
   selectsZeroRc a && zeroRcContractsOk a
 

@@ -91,14 +91,14 @@ default-argument proofs of its root module, which the trust ledger admits as
 /-- info: 'IxCC.CompileClaim.checkClaim_ok_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.checkClaim_ok_iff
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_immortal_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_immortal_sound
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_immortal_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_immortal_sound
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_zeroRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_zeroRc_sound
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_zeroRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_zeroRc_sound
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_plainRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_plainRc_sound
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_plainRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_plainRc_sound
 
 /-- info: 'IxCC.CompileClaim.verifyBytes_immortal_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.verifyBytes_immortal_sound
@@ -393,11 +393,11 @@ readback-discovery facts they rest on (`IxCC.Recheck.Readback`). -/
 /-- info: 'IxCC.Recheck.Artifact.goesWrong_immortalRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Artifact.goesWrong_immortalRoot
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_immortal_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_immortal_rootShape
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_immortal_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_immortal_rootShape
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_zeroRc_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_zeroRc_rootShape
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_zeroRc_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_zeroRc_rootShape
 
 /-- info: 'IxCC.CompileClaim.verifyBytes_immortal_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.verifyBytes_immortal_rootShape
@@ -499,11 +499,11 @@ plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 /-- info: 'IxCC.Recheck.RcReplay.Artifact.goesWrong_plainRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.Artifact.goesWrong_plainRoot
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_immortal_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_immortal_shape
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_immortal_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_immortal_shape
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_zeroRc_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_zeroRc_shape
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_zeroRc_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_zeroRc_shape
 
 /-- info: 'IxCC.CompileClaim.verifyBytes_immortal_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.verifyBytes_immortal_shape
@@ -511,8 +511,8 @@ plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 /-- info: 'IxCC.CompileClaim.verifyBytes_zeroRc_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.verifyBytes_zeroRc_shape
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_plainRc_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_plainRc_rootShape
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_plainRc_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_plainRc_rootShape
 
 /-- info: 'IxCC.CompileClaim.verifyBytes_plainRc_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.verifyBytes_plainRc_rootShape

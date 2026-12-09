@@ -61,6 +61,22 @@ open IxCCTests.Support.Bound (loadBase addEnum addSimple Field)
 abbrev Addr := IxCC.Ixon.Address
 abbrev X := IxCC.Ixon.V3.Expr
 
+/-- `CompileClaim.checkClaimProgram` on the certificate text `route` names, read once;
+unreadable text is refused. -/
+def checkClaimProgramText (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
+    (route : X86.Exe.Cert.Route) (text : String) : Except String Unit :=
+  match Recheck.RouteCert.decodeText route text with
+  | .ok rc => CompileClaim.checkClaimProgram cfg P c rc
+  | .error _ => .error "certificate text unreadable"
+
+/-- `CompileClaim.checkClaim` on the sidecar's JSON text and the certificate text `route`
+names, each read once; unreadable text is refused. -/
+def checkClaimText (cfg : Recheck.Config) (bs : ByteArray) (json : Lean.Json)
+    (c : CompileClaim) (route : X86.Exe.Cert.Route) (text : String) : Except String Unit :=
+  match Recheck.hintsOfJson json, Recheck.RouteCert.decodeText route text with
+  | .ok hints, .ok rc => CompileClaim.checkClaim cfg bs hints c rc
+  | _, _ => .error "sidecar or certificate text unreadable"
+
 def defn (ty val : X) : ConstantInfo := .defn ⟨.defn, .safe, {}, 0, ty, val⟩
 
 /-! ## Programs as bytes -/
@@ -266,9 +282,9 @@ def pinFree (a : Assert) (n : Nat) : IO String := do
   let text := c.honest.toText
   let sip : Ring0.Ring0Sip := { cfg, claim, certText := text, driver }
   expect a (CompileClaim.verifyProgram cfg P claim claim.policy.stdRoute text) s!"enum-{n}: verifyProgram refused the honest claim"
-  expect a (CompileClaim.checkClaimProgram cfg P claim claim.policy.stdRoute text).isOk
+  expect a (checkClaimProgramText cfg P claim claim.policy.stdRoute text).isOk
     s!"enum-{n}: checkClaimProgram refused the honest claim"
-  expect a (CompileClaim.verifyBytes cfg c.bytes c.json claim claim.policy.stdRoute text) s!"enum-{n}: verifyBytes refused the honest claim"
+  expect a (CompileClaim.verifyBytesText cfg c.bytes c.json claim claim.policy.stdRoute text) s!"enum-{n}: verifyBytes refused the honest claim"
   expect a (sip.verifyProgram P) s!"enum-{n}: Ring0Sip.verifyProgram refused the honest SIP"
   expect a (sip.verifyBytes c.bytes c.json) s!"enum-{n}: Ring0Sip.verifyBytes refused the honest SIP"
   expect a ((art.linked driver).run (0, []) 1000000 matches .ok (some (.ctor 1 [])))
@@ -286,9 +302,9 @@ def pinFree (a : Assert) (n : Nat) : IO String := do
   let htext := c.hostile.toText
   let hsip := { sip with claim := hclaim, certText := htext }
   expect a (!CompileClaim.verifyProgram cfg P hclaim hclaim.policy.stdRoute htext) s!"enum-{n}: verifyProgram accepted the hostile claim"
-  expect a (!(CompileClaim.checkClaimProgram cfg P hclaim hclaim.policy.stdRoute htext).isOk)
+  expect a (!(checkClaimProgramText cfg P hclaim hclaim.policy.stdRoute htext).isOk)
     s!"enum-{n}: checkClaimProgram accepted the hostile claim"
-  expect a (!CompileClaim.verifyBytes cfg c.bytes c.json hclaim hclaim.policy.stdRoute htext)
+  expect a (!CompileClaim.verifyBytesText cfg c.bytes c.json hclaim hclaim.policy.stdRoute htext)
     s!"enum-{n}: verifyBytes accepted the hostile claim"
   expect a (!hsip.verifyProgram P) s!"enum-{n}: Ring0Sip.verifyProgram accepted the hostile SIP"
   expect a (!hsip.verifyBytes c.bytes c.json) s!"enum-{n}: Ring0Sip.verifyBytes accepted the hostile SIP"
@@ -358,8 +374,8 @@ def kernelWhole (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
       policy := .immortal, abiArity := 0, elfHash := Address.blake3Pure art.object }
   let text := c.honest.toText
   expect a (CompileClaim.makeClaim c.cfg bs c.json matches .error _) "ill-typed: makeClaim accepted"
-  expect a (!CompileClaim.verifyBytes c.cfg bs c.json claim claim.policy.stdRoute text) "ill-typed: verifyBytes accepted"
-  expect a (!(CompileClaim.checkClaim c.cfg bs c.json claim claim.policy.stdRoute text).isOk) "ill-typed: checkClaim accepted"
+  expect a (!CompileClaim.verifyBytesText c.cfg bs c.json claim claim.policy.stdRoute text) "ill-typed: verifyBytes accepted"
+  expect a (!(checkClaimText c.cfg bs c.json claim claim.policy.stdRoute text).isOk) "ill-typed: checkClaim accepted"
   let sip : Ring0.Ring0Sip := { cfg := c.cfg, claim, certText := text, driver }
   expect a (!sip.verifyBytes bs c.json) "ill-typed: Ring0Sip.verifyBytes accepted"
   IO.FS.writeBinFile (dir / "c.ixe") bs
@@ -502,8 +518,8 @@ def autoWritten (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   let (claim, text, elf) ← IO.ofExcept (CompileClaim.makeClaim cfg bs json)
   expect a (claim.policy == .plainRc) "auto: makeClaim's claim does not bind the plain-RC policy"
   expect a (claim.elfHash == Address.blake3Pure elf) "auto: the claim's hash is not the object's"
-  expect a (CompileClaim.verifyBytes cfg bs json claim claim.policy.stdRoute text) "auto: verifyBytes refused makeClaim's claim"
-  expect a (!CompileClaim.verifyBytes cfg bs json { claim with policy := .immortal } claim.policy.stdRoute text)
+  expect a (CompileClaim.verifyBytesText cfg bs json claim claim.policy.stdRoute text) "auto: verifyBytes refused makeClaim's claim"
+  expect a (!CompileClaim.verifyBytesText cfg bs json { claim with policy := .immortal } claim.policy.stdRoute text)
     "auto: verifyBytes accepted the claim under the immortal policy"
   -- the command line: `--rc auto` and `--rc on` both compile under plain RC
   IO.FS.writeBinFile (dir / "c.ixe") bs
@@ -580,10 +596,10 @@ def amplifier (a : Assert) (dF dG : Nat) (budget : String) : IO String := IO.FS.
       elfHash := Address.blake3Pure (ByteArray.mk #[0]) }
   let text := hostile.toText
   let sip : Ring0.Ring0Sip := { cfg, claim, certText := text, driver }
-  expect a (!CompileClaim.verifyBytes cfg bs json claim claim.policy.stdRoute text) "amp: verifyBytes accepted"
-  expect a (!(CompileClaim.checkClaim cfg bs json claim claim.policy.stdRoute text).isOk) "amp: checkClaim accepted"
+  expect a (!CompileClaim.verifyBytesText cfg bs json claim claim.policy.stdRoute text) "amp: verifyBytes accepted"
+  expect a (!(checkClaimText cfg bs json claim claim.policy.stdRoute text).isOk) "amp: checkClaim accepted"
   expect a (!CompileClaim.verifyProgram cfg P claim claim.policy.stdRoute text) "amp: verifyProgram accepted"
-  expect a (!(CompileClaim.checkClaimProgram cfg P claim claim.policy.stdRoute text).isOk) "amp: checkClaimProgram accepted"
+  expect a (!(checkClaimProgramText cfg P claim claim.policy.stdRoute text).isOk) "amp: checkClaimProgram accepted"
   expect a (!sip.verifyBytes bs json) "amp: Ring0Sip.verifyBytes accepted"
   expect a (!sip.verifyProgram P) "amp: Ring0Sip.verifyProgram accepted"
   IO.FS.writeBinFile (dir / "c.ixe") bs

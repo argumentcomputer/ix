@@ -92,19 +92,6 @@ theorem verifyProgramRc_target {cfg : Recheck.Config} {P : Src.Program} {c : Com
     · exact ⟨rootId, by rw [eq_of_beq ht]⟩
     · simp [ht] at h
 
-/-- `CompileClaim.verifyProgram` accepts only a program whose first root is the
-claim's target. -/
-theorem verifyProgram_target {cfg : Recheck.Config} {P : Src.Program} {c : CompileClaim}
-    {route : X86.Exe.Cert.Route} {certText : String}
-    (h : CompileClaim.verifyProgram cfg P c route certText = true) :
-    ∃ rootId, P.roots.head? = some (c.target, rootId) := by
-  unfold CompileClaim.verifyProgram at h
-  cases hd : Recheck.RouteCert.decodeText route certText with
-  | error _ => simp [hd] at h
-  | ok rc =>
-    simp only [hd] at h
-    exact verifyProgramRc_target h
-
 /-! ## `CorrectToday` -/
 
 /-- **W1: today's source side.** The source semantics the existing theorems speak

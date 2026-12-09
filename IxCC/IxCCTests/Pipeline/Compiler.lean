@@ -461,7 +461,7 @@ def compileClaims (a : Assert) : IO String := do
     "gcd CompileClaim: expected zeroRc policy, abiArity 2, and matching PureHash"
   expect a (CompileClaim.verifyProgram gcdCfg gcdInp.program gcdClaim gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyProgram must accept valid zeroRc claim"
-  expect a (CompileClaim.verifyBytes gcdCfg gcdBytes gcdJson gcdClaim gcdClaim.policy.stdRoute gcdCert)
+  expect a (CompileClaim.verifyBytesText gcdCfg gcdBytes gcdJson gcdClaim gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyBytes must accept valid zeroRc claim"
   expect a (!CompileClaim.verifyProgram gcdCfg gcdInp.program { gcdClaim with elfHash := badAddr } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyProgram must reject tampered elfHash"
@@ -469,17 +469,17 @@ def compileClaims (a : Assert) : IO String := do
     "gcd CompileClaim: verifyProgram must reject tampered target"
   expect a (!CompileClaim.verifyProgram gcdCfg gcdInp.program { gcdClaim with abiArity := gcdClaim.abiArity + 1 } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyProgram must reject tampered abiArity"
-  expect a (!CompileClaim.verifyBytes gcdCfg gcdBytes gcdJson { gcdClaim with elfHash := badAddr } gcdClaim.policy.stdRoute gcdCert)
+  expect a (!CompileClaim.verifyBytesText gcdCfg gcdBytes gcdJson { gcdClaim with elfHash := badAddr } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyBytes must reject tampered elfHash"
-  expect a (!CompileClaim.verifyBytes gcdCfg gcdBytes gcdJson { gcdClaim with target := badAddr } gcdClaim.policy.stdRoute gcdCert)
+  expect a (!CompileClaim.verifyBytesText gcdCfg gcdBytes gcdJson { gcdClaim with target := badAddr } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyBytes must reject tampered target"
-  expect a (!CompileClaim.verifyBytes gcdCfg gcdBytes gcdJson { gcdClaim with abiArity := gcdClaim.abiArity + 1 } gcdClaim.policy.stdRoute gcdCert)
+  expect a (!CompileClaim.verifyBytesText gcdCfg gcdBytes gcdJson { gcdClaim with abiArity := gcdClaim.abiArity + 1 } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyBytes must reject tampered abiArity"
   let (immClaim, immCert, immElf) ← ofErr "gcd CompileClaim.produce immortal" fun _ =>
     CompileClaim.produce gcdCfg gcdInp .immortal
   expect a (immClaim.policy == .immortal && immElf == gcdElf &&
       CompileClaim.verifyProgram gcdCfg gcdInp.program immClaim immClaim.policy.stdRoute immCert &&
-      CompileClaim.verifyBytes gcdCfg gcdBytes gcdJson immClaim immClaim.policy.stdRoute immCert)
+      CompileClaim.verifyBytesText gcdCfg gcdBytes gcdJson immClaim immClaim.policy.stdRoute immCert)
     "gcd CompileClaim: immortal policy produce + verifyProgram + verifyBytes"
   -- Heap RC fixture (`reverseList` -> `.plainRc`)
   let rcIxe : FilePath := "fixtures/rc/real-source/anonymous.ixe"
@@ -496,7 +496,7 @@ def compileClaims (a : Assert) : IO String := do
     "reverseList CompileClaim: expected plainRc policy, abiArity 2, and matching PureHash"
   expect a (CompileClaim.verifyProgram rcCfg rcInp.program rcClaim rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyProgram must accept valid plainRc claim"
-  expect a (CompileClaim.verifyBytes rcCfg rcBytes rcJson rcClaim rcClaim.policy.stdRoute rcCert)
+  expect a (CompileClaim.verifyBytesText rcCfg rcBytes rcJson rcClaim rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyBytes must accept valid plainRc claim"
   expect a (!CompileClaim.verifyProgram rcCfg rcInp.program { rcClaim with elfHash := badAddr } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyProgram must reject tampered elfHash"
@@ -504,11 +504,11 @@ def compileClaims (a : Assert) : IO String := do
     "reverseList CompileClaim: verifyProgram must reject tampered target"
   expect a (!CompileClaim.verifyProgram rcCfg rcInp.program { rcClaim with abiArity := rcClaim.abiArity + 1 } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyProgram must reject tampered abiArity"
-  expect a (!CompileClaim.verifyBytes rcCfg rcBytes rcJson { rcClaim with elfHash := badAddr } rcClaim.policy.stdRoute rcCert)
+  expect a (!CompileClaim.verifyBytesText rcCfg rcBytes rcJson { rcClaim with elfHash := badAddr } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyBytes must reject tampered elfHash"
-  expect a (!CompileClaim.verifyBytes rcCfg rcBytes rcJson { rcClaim with target := badAddr } rcClaim.policy.stdRoute rcCert)
+  expect a (!CompileClaim.verifyBytesText rcCfg rcBytes rcJson { rcClaim with target := badAddr } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyBytes must reject tampered target"
-  expect a (!CompileClaim.verifyBytes rcCfg rcBytes rcJson { rcClaim with abiArity := rcClaim.abiArity + 1 } rcClaim.policy.stdRoute rcCert)
+  expect a (!CompileClaim.verifyBytesText rcCfg rcBytes rcJson { rcClaim with abiArity := rcClaim.abiArity + 1 } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyBytes must reject tampered abiArity"
   -- Wire serialization (`toPayloadBytes`, `toClaimBytes`), roundtrip (`ofPayloadBytes`, `ofClaimBytes`),
   -- commitment (`commit`), deterministic byte vector, and `makeClaim`/`checkClaim`
@@ -608,13 +608,13 @@ def compileClaims (a : Assert) : IO String := do
     "reverseList CompileClaim: wire envelope layout (#[0xE8, 0x05, 0x04, 0x07, ...], the role table), roundtrip, and deterministic BLAKE3 commit"
   let (madeGcdClaim, madeGcdCert, madeGcdElf) ← IO.ofExcept (CompileClaim.makeClaim gcdCfg gcdBytes gcdJson)
   expect a (madeGcdClaim == gcdClaim && madeGcdCert == gcdCert && madeGcdElf == gcdElf &&
-      (CompileClaim.checkClaim gcdCfg gcdBytes gcdJson madeGcdClaim madeGcdClaim.policy.stdRoute madeGcdCert).isOk &&
-      !(CompileClaim.checkClaim gcdCfg gcdBytes gcdJson { madeGcdClaim with elfHash := badAddr } madeGcdClaim.policy.stdRoute madeGcdCert).isOk)
+      (IxCCTests.Recheck.Hostile.checkClaimText gcdCfg gcdBytes gcdJson madeGcdClaim madeGcdClaim.policy.stdRoute madeGcdCert).isOk &&
+      !(IxCCTests.Recheck.Hostile.checkClaimText gcdCfg gcdBytes gcdJson { madeGcdClaim with elfHash := badAddr } madeGcdClaim.policy.stdRoute madeGcdCert).isOk)
     "gcd CompileClaim: makeClaim and checkClaim agree with produce/verifyBytes"
   let (madeRcClaim, madeRcCert, madeRcElf) ← IO.ofExcept (CompileClaim.makeClaim rcCfg rcBytes rcJson)
   expect a (madeRcClaim == rcClaim && madeRcCert == rcCert && madeRcElf == rcElf &&
-      (CompileClaim.checkClaim rcCfg rcBytes rcJson madeRcClaim madeRcClaim.policy.stdRoute madeRcCert).isOk &&
-      !(CompileClaim.checkClaim rcCfg rcBytes rcJson { madeRcClaim with elfHash := badAddr } madeRcClaim.policy.stdRoute madeRcCert).isOk)
+      (IxCCTests.Recheck.Hostile.checkClaimText rcCfg rcBytes rcJson madeRcClaim madeRcClaim.policy.stdRoute madeRcCert).isOk &&
+      !(IxCCTests.Recheck.Hostile.checkClaimText rcCfg rcBytes rcJson { madeRcClaim with elfHash := badAddr } madeRcClaim.policy.stdRoute madeRcCert).isOk)
     "reverseList CompileClaim: makeClaim and checkClaim agree with produce/verifyBytes"
   pure s!"CompileClaim: zeroRc (gcd {gcdElf.size}B) and plainRc (reverseList {rcElf.size}B) verified end-to-end with wire commit and makeClaim/checkClaim; tampered claims rejected"
 
