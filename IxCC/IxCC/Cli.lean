@@ -1314,6 +1314,34 @@ def compileOutcome (e : Err) : Outcome :=
   if e.code == "exe.cert.policy" || e.code == "kf4" || e.code == "relevance-canonical" then .rejected
   else classify .declined e
 
+/-- How a refusal names source constant `c` of `inp`: `Name (#address)` when the closure's name
+table names its record, else `#address`; `none` when `c` has no input record. -/
+def originLabel (inp : Input) (names : Std.HashMap _root_.Address String) (c : Nat) :
+    Option String :=
+  match inp.kernel.rd.key? c with
+  | some (.id a) =>
+    match names[a]? with
+    | some n => some s!"{n} (#{a})"
+    | none => some s!"#{a}"
+  | _ => none
+
+/-- Name the source constants an `assert.*` refusal mentions: the checkers write a source
+constant as `constant <c>` (its ingress index), which only the CLI, holding the closure's
+reading and name table, can turn into `originLabel`. Other errors are unchanged. -/
+def nameOrigins (inp : Input) (e : Err) : Err :=
+  if !e.code.startsWith "assert." then e else
+  let names : Std.HashMap _root_.Address String :=
+    match Src.AutoHints.extractNamedMap inp.env with
+    | .ok m => m.fold (fun acc n a => acc.insert (Src.KernelFront.kaddr a) n) {}
+    | .error _ => {}
+  let parts := e.message.splitOn "constant "
+  let rest := parts.tail.map fun p =>
+    let digits := (p.takeWhile Char.isDigit).toString
+    match digits.toNat?.bind (originLabel inp names) with
+    | some l => l ++ (p.drop digits.length).toString
+    | none => "constant " ++ p
+  { e with message := String.join (parts.headD "" :: rest) }
+
 /-- A pure step of the compiler, its refusal classified by `compileOutcome`. -/
 def compileStep {α : Type} (x : Unit → Except Err α) : ExceptT Failure IO α :=
   ExceptT.adapt (fun e => { outcome := compileOutcome e, err := e }) (lift x)
@@ -1587,7 +1615,14 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     { rc := o.rc.toCompile, kind := if o.machine then .machine else .plain, layout := o.layout
       kernelLimits := limits, name }
   let t0 ← IO.monoMsNow
-  let c ← compileStep fun _ => Compile.check bytes target opts
+  -- `Compile.check` keeps its ingested input to itself, so naming an `assert.*` refusal's
+  -- source constants ingests the closure again (refusals only).
+  let c ← compileStep fun _ => (Compile.check bytes target opts).mapError fun e =>
+    if e.code.startsWith "assert." then
+      match Compile.ingressAs bytes target opts.name opts.kernelLimits with
+      | .ok inp => nameOrigins inp e
+      | .error _ => e
+    else e
   let tCheck := (← IO.monoMsNow) - t0
   if let some l := Src.Table.wordHintLine c.wordHints then IO.eprintln l
   let a := c.replay.artifact
@@ -2004,7 +2039,8 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     | some f => some <$> phase .usage (readText f)
     | none => pure none
   let (r, tCompile) ← timed (ExceptT.mk (IO.lazyPure fun _ =>
-    compileCore o limits hooks cfg inp bytes eqBytes certRoots bigNatLib? certText?))
+    (compileCore o limits hooks cfg inp bytes eqBytes certRoots bigNatLib? certText?).mapError
+      fun f => { f with err := nameOrigins inp f.err }))
   for n in r.notes do IO.eprintln n
   let a := r.artifact
   let text := r.text

@@ -57,6 +57,13 @@ def gkeyOrigin? : Key.GKey → Option CId
   | .dispatch _ => none
   | .entry g _ => gkeyOrigin? g
 
+
+/-- How a refusal names a global with key `k`: `constant <c>` for its source constant `c` (the
+CLI replaces this with the constant's name and address), else `fallback`. -/
+def keyLabel (k : Key.GKey) (fallback : String) : String :=
+  match gkeyOrigin? k with
+  | some c => s!"constant {c}"
+  | none => fallback
 /-- Look up the Ixon v5 `DefAsserts` governing a compiled global key `k`. -/
 def keyAsserts (asserts : NatMap _root_.Ixon.DefAsserts) (k : Key.GKey) :
     _root_.Ixon.DefAsserts :=
@@ -226,12 +233,16 @@ def checkInlineRoundCallees (asserts : NatMap _root_.Ixon.DefAsserts)
     match P.global? calleeId with
     | some gd =>
       let calleeA := keyAsserts asserts gd.key
+      let callee := keyLabel gd.key s!"global {calleeId}"
+      let caller := keyLabel callerKey s!"global {callerId}"
       if calleeA != ({} : _root_.Ixon.DefAsserts) && !assertsLe calleeA callerA then
         throw { stage := .rt, code := "assert.inline",
-                message := s!"inline global {calleeId} into {callerId}: callee assertions are not subsumed by caller" }
+                message := s!"{callee}: inlined into {caller}, whose assertions do not subsume \
+                  the callee's" }
       if writtenInlineForbidden writtenOrigins callerKey gd then
         throw { stage := .cert, code := "assert.contract.written",
-                message := s!"inline global {calleeId} into {callerId}: cannot inline global carrying written @borrowed/@unique contract" }
+                message := s!"{callee}: a written @[borrowed]/@[unique] contract cannot be \
+                  inlined into {caller}" }
     | none => pure ()
     checkInlineRoundCallees asserts writtenOrigins P callerId callerKey callerA rest
 
@@ -647,9 +658,30 @@ structure CheckCtx where
 /-- The Cfg program the `@[no_rc]`/`@[no_alloc]` checks read. -/
 def CheckCtx.rcCfg (ctx : CheckCtx) : Cfg.Program := ctx.countCfg.getD ctx.cfg
 
+/-- The source constant compiled function `f` originates from, if any. -/
+def CheckCtx.origin? (ctx : CheckCtx) (f : Lir.FunId) : Option CId :=
+  (ctx.cfg.fun? f).bind fun fd => gkeyOrigin? fd.key
+
+/-- How a refusal names the function `f` carrying an assertion: `constant <c>` when it is source
+constant `c`'s own body, `function <f> (constant <c>)` when it is derived from `c`, else
+`function <f>`. The CLI replaces `constant <c>` with the constant's name and address. -/
+def CheckCtx.funLabel (ctx : CheckCtx) (f : Lir.FunId) : String :=
+  match ((ctx.cfg.fun? f).map (·.key) : Option Key.GKey), ctx.origin? f with
+  | some (.const c _), _ => s!"constant {c}"
+  | _, some c => s!"function {f} (constant {c})"
+  | _, none => s!"function {f}"
+
+/-- How a refusal names a function `g` reached from an asserted one: its id, and its source
+constant when it has one. -/
+def CheckCtx.reachLabel (ctx : CheckCtx) (g : Lir.FunId) : String :=
+  match ctx.origin? g with
+  | some c => s!"function {g} (constant {c})"
+  | none => s!"function {g}"
+
 /-- Diagnostic only (messages): why `g` fails `funcHasRc` (and, with `alloc`, `funcHasAlloc`),
 named by the first predicate that holds. Never consulted by the checks. -/
 def violationReason (ctx : CheckCtx) (alloc : Bool) (g : Lir.FunId) : String :=
+  let who := ctx.reachLabel g
   let actions := ctx.rcActions.bind (·.get? g)
   let cfgFn := ctx.rcCfg.fun? g
   let rcCallees := match ctx.lir.funcs[g]? with
@@ -658,29 +690,29 @@ def violationReason (ctx : CheckCtx) (alloc : Bool) (g : Lir.FunId) : String :=
   let allocCallees := match ctx.lir.funcs[g]? with
     | some fn => (callees fn).filter ctx.allocProcs.contains
     | none => []
-  if ctx.lir.funcs[g]?.isNone then s!"function {g} is missing from the program"
-  else if ctx.rcProcs.contains g then s!"function {g} is a reference-counting procedure"
+  if ctx.lir.funcs[g]?.isNone then s!"{who} is missing from the program"
+  else if ctx.rcProcs.contains g then s!"{who} is a reference-counting procedure"
   else if (actions.map (fun t => !t.toList.isEmpty)).getD false then
-    s!"function {g} has {(actions.map (·.toList.length)).getD 0} count action(s) (inc/dec) in Cfg"
+    s!"{who} has {(actions.map (·.toList.length)).getD 0} count action(s) (inc/dec) in Cfg"
   else if (cfgFn.map fun fd => cfgHasRc ctx.rcCfg.size fd none).getD false then
-    s!"function {g} has a reserved count or ensureUnique marker in Cfg"
-  else if !rcCallees.isEmpty then s!"function {g} calls reference-counting procedure(s) {rcCallees}"
+    s!"{who} has a reserved count or ensureUnique marker in Cfg"
+  else if !rcCallees.isEmpty then s!"{who} calls reference-counting procedure(s) {rcCallees}"
   else if (ctx.lir.funcs[g]?.map lirHasInlineRcStore).getD false then
-    s!"function {g} writes a reference-count header inline"
+    s!"{who} writes a reference-count header inline"
   else if (ctx.rcActions.isSome || !ctx.rcProcs.isEmpty) &&
       (ctx.lir.funcs[g]?.map lirHasRcHeaderStore).getD false then
-    s!"function {g} writes an object reference-count header slot"
-  else if !alloc then s!"function {g}"
-  else if ctx.allocProcs.contains g then s!"function {g} is an allocation procedure"
-  else if (cfgFn.map cfgHasAlloc).getD false then s!"function {g} allocates a constructor in Cfg"
-  else if !allocCallees.isEmpty then s!"function {g} calls allocation procedure(s) {allocCallees}"
+    s!"{who} writes an object reference-count header slot"
+  else if !alloc then s!"{who}"
+  else if ctx.allocProcs.contains g then s!"{who} is an allocation procedure"
+  else if (cfgFn.map cfgHasAlloc).getD false then s!"{who} allocates a constructor in Cfg"
+  else if !allocCallees.isEmpty then s!"{who} calls allocation procedure(s) {allocCallees}"
   else match ctx.lir.funcs[g]? with
     | some fn =>
-      if fn.blocks.any (·.term == .fail .heap) then s!"function {g} has a heap-failure exit"
+      if fn.blocks.any (·.term == .fail .heap) then s!"{who} has a heap-failure exit"
       else if fn.blocks.any (fun b => b.body.toList.any stmtWritesBump) then
-        s!"function {g} writes the bump pointer"
-      else s!"function {g}"
-    | none => s!"function {g}"
+        s!"{who} writes the bump pointer"
+      else s!"{who}"
+    | none => s!"{who}"
 
 /-- Diagnostic only: the first function of `reach` that fails the check, and why. -/
 def firstViolation (ctx : CheckCtx) (alloc : Bool) (reach : List Lir.FunId) : String :=
@@ -699,7 +731,7 @@ def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
     return ()
   let some reach := computeReach ctx.lir f
     | throw { stage := .rt, code := "assert.reach",
-              message := s!"function {f}: call-graph reachability failed" }
+              message := s!"{ctx.funLabel f}: call-graph reachability failed" }
   match a.alloc with
   | .unrestricted => pure ()
   | .noRc =>
@@ -712,29 +744,29 @@ def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
         | .ok () => pure ()
         | .error semMsg =>
           throw { stage := .rt, code := "assert.no_rc",
-                  message := s!"function {f}: @[no_rc] violated (RC operation reachable in call graph: \
+                  message := s!"{ctx.funLabel f} @[no_rc]: RC operation reachable in call graph (\
                     {firstViolation ctx false reach}; semantic check: {semMsg})" }
       | none =>
         throw { stage := .rt, code := "assert.no_rc",
-                message := s!"function {f}: @[no_rc] violated (RC operation reachable in call graph: \
+                message := s!"{ctx.funLabel f} @[no_rc]: RC operation reachable in call graph (\
                   {firstViolation ctx false reach})" }
   | .noAlloc =>
     unless checkNoAlloc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach do
       throw { stage := .rt, code := "assert.no_alloc",
-              message := s!"function {f}: @[no_alloc] violated (allocation or RC reachable in call graph: \
+              message := s!"{ctx.funLabel f} @[no_alloc]: allocation or RC reachable in call graph (\
                 {firstViolation ctx true reach})" }
   if a.boundedStack then
     match witness? with
     | some B =>
       unless checkStackWitness ctx.lir ctx.frames f reach B do
         throw { stage := .rt, code := "assert.bounded_stack",
-                message := s!"function {f}: @[bounded_stack] witness rejected" }
+                message := s!"{ctx.funLabel f} @[bounded_stack]: stack witness rejected" }
     | none =>
       match produceStackWitness ctx.lir ctx.frames f reach with
       | some _ => pure ()
       | none =>
         throw { stage := .rt, code := "assert.bounded_stack",
-                message := s!"function {f}: @[bounded_stack] violated (non-tail call cycle or missing frame layout)" }
+                message := s!"{ctx.funLabel f} @[bounded_stack]: non-tail call cycle or missing frame layout" }
 
 /-- Enforce all `DefAsserts` across every function of `ctx.cfg` (structural on
 the function list, `D17`). -/
@@ -795,7 +827,7 @@ def checkPreAnfLoop (L : Lam.Program) (asserts : NatMap _root_.Ixon.DefAsserts)
             (!surviving.contains c || stubbed.contains c) then
           if hasWritten && !hasAssert then
             throw { stage := .cert, code := "assert.contract.written",
-                    message := s!"constant {c}: definition carrying written @borrowed/@unique contract was erased or stubbed before Cfg" }
+                    message := s!"constant {c}: definition carrying a written @[borrowed]/@[unique] contract was erased or stubbed before Cfg" }
           else
             throw { stage := .rt, code := "assert.erased",
                     message := s!"constant {c}: definition carrying assertions was erased or stubbed before Cfg" }
