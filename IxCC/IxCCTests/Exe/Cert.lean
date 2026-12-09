@@ -676,6 +676,26 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       s!"{root}: compile --exe declines an array root with exe.result (exit {eCode}): {eOut}"
     out := out.push s!"{name} (plain RC, array root, shaped, trap-allowing): compiled, certificate re-checked"
 
+  -- 1e. Nested wrappers and arrays (`fixtures/ixon-v4/bench-nested`) at `--rc on --shape-only`:
+  --     accepted roots, then the refused nestings (a wrapper of a wrapper, a wrapper as an
+  --     array element, a wrapper of an array of pairs), refused at the root shape check.
+  let nestFx := "fixtures/ixon-v4/bench-nested"
+  let nestRoots : List (String × Bool) :=
+    [("bytes", true), ("nats", true), ("nested", true), ("withArr", true),
+     ("wrapped", false), ("arrBytes", false), ("pairs", false)]
+  for (r, accepted) in nestRoots do
+    let (nOut, nCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      ["compile", s!"{nestFx}/nested-roots.ixe", "--equations", s!"{nestFx}/nested-roots.equations.json",
+       "--root", s!"NestedRoots.{r}", "--rc", "on", "--shape-only",
+       "-o", (work / s!"nested_{r}.o").toString])
+    if accepted then
+      expect a (nCode == 0 && (nOut.splitOn "certification: shaped, trap-allowing (").length > 1)
+        s!"NestedRoots.{r}: accepted at shaped, trap-allowing (exit {nCode}): {nOut}"
+    else
+      expect a (nCode != 0 && (nOut.splitOn "shape.root").length > 1)
+        s!"NestedRoots.{r}: refused at shape.root (exit {nCode}): {nOut}"
+  out := out.push "nested-roots: 4 array roots shaped, 3 nestings refused at shape.root"
+
   -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy; optimized and grounded by default)
   let fibRcExe := work / "fib_rc_cert"
   let c2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
