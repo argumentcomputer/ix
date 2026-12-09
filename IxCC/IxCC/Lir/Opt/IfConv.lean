@@ -261,8 +261,9 @@ def verifyArmMatches (F : Func) (b start join : Label) (commonRes? : Option Sem.
         | _, _ => false
   arm.join == join && go start arm.steps
 
-/-- Decidable soundness check for diamond if-conversion at block `b` with arms `armT, armF`. -/
-def ifConvDiamondOk (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg) : Bool :=
+/-- `ifConvDiamondOk` given the registers available at each block entry (`computeAvail F`). -/
+def ifConvDiamondOkWith (avail : Array (List VReg)) (F : Func) (b : Label) (armT armF : DiamondArm)
+    (off : VReg) : Bool :=
   match F.blocks[b]? with
   | none => false
   | some blk =>
@@ -270,7 +271,6 @@ def ifConvDiamondOk (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg)
       | .br _ _ a bArg eT eF =>
           let join := armT.join
           let n := F.blocks.size
-          let avail := computeAvail F
           let commonRes? := armT.failRes?.orElse fun _ => armF.failRes?
           let armTDefs := armT.defs
           let armFDefs := armF.defs
@@ -342,6 +342,10 @@ def ifConvDiamondOk (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg)
                 (tLbls.contains u || uUses.all fun x => !armTDefs.contains x) &&
                 (fLbls.contains u || uUses.all fun x => !armFDefs.contains x)
       | _ => false
+
+/-- Decidable soundness check for diamond if-conversion at block `b` with arms `armT, armF`. -/
+def ifConvDiamondOk (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg) : Bool :=
+  ifConvDiamondOkWith (computeAvail F) F b armT armF off
 
 /-! ## Emitting speculative arm statements + branchless `select` + predicated guard -/
 
@@ -530,7 +534,8 @@ def findIfConvDiamondSite (F : Func) : Option Label :=
       if loopCands.isEmpty then none
       else
         let off := nextFreshVReg F
+        let avail := computeAvail F
         loopCands.findSome? fun (b, armT, armF) =>
-          if ifConvDiamondOk F b armT armF off then some b else none
+          if ifConvDiamondOkWith avail F b armT armF off then some b else none
 
 end IxCC.Lir.Opt

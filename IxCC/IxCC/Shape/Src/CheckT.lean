@@ -193,6 +193,12 @@ def entryExtOk (p : Program) (cert : Cert) (c : CId) (ls : Levels) (σ : Shape) 
 def entryOkT (p : Program) (cert : Cert) (c : CId) (ls : Levels) (σ : Shape) : Bool :=
   entryOk p cert c ls σ || entryExtOk p cert c ls σ
 
+/-- `entryOkT` through the index of `cert`'s instances. -/
+theorem entryOkTIdx_eq (p : Program) (cert : Cert) (c : CId) (ls : Levels) (σ : Shape) :
+    (entryOkL (instsAt (instIndex cert.insts)) p cert c ls σ || entryExtOk p cert c ls σ) =
+      entryOkT p cert c ls σ := by
+  rw [entryOkIdx_eq]; rfl
+
 theorem entryOkT_sound {p : Program} {cert : Cert} {c : CId} {ls : Levels} {σ : Shape}
     (h : entryOkT p cert c ls σ = true) : ConstOkT p cert.sig c ls σ := by
   simp only [entryOkT, Bool.or_eq_true] at h
@@ -275,9 +281,19 @@ theorem entryOkT_sound {p : Program} {cert : Cert} {c : CId} {ls : Levels} {σ :
 
 /-! ## The certificate -/
 
+/-- `entryOkT` on every instance, through the index of the instances (`entryOkTIdx_eq`). -/
+def instsOkT (p : Program) (cert : Cert) : Bool :=
+  let idx := instIndex cert.insts
+  cert.insts.all fun e =>
+    entryOkL (instsAt idx) p cert e.1 e.2.1 e.2.2 || entryExtOk p cert e.1 e.2.1 e.2.2
+
+theorem instsOkT_eq (p : Program) (cert : Cert) :
+    instsOkT p cert = cert.insts.all fun e => entryOkT p cert e.1 e.2.1 e.2.2 := by
+  simp only [instsOkT, entryOkTIdx_eq]
+
 /-- **The check**: `certOk` with every instance checked by `entryOkT`. -/
 def certOkT (p : Program) (cert : Cert) : Bool :=
-  (cert.insts.all fun e => entryOkT p cert e.1 e.2.1 e.2.2) &&
+  instsOkT p cert &&
     (cert.enums.all fun e => enumOk p e.1 0 e.2) &&
     (cert.datas.all fun D => ctorsOk p D 0 D.ctors && structOk p D) &&
     cert.words.all (wordEntryOk p cert)
@@ -287,6 +303,7 @@ theorem certOkT_of_certOk {p : Program} {cert : Cert} (h : certOk p cert = true)
     certOkT p cert = true := by
   unfold certOk at h
   unfold certOkT
+  rw [instsOkT_eq]
   simp only [Bool.and_eq_true] at h ⊢
   obtain ⟨⟨⟨hi, he⟩, hdt⟩, hwd⟩ := h
   refine ⟨⟨⟨?_, he⟩, hdt⟩, hwd⟩
@@ -363,6 +380,7 @@ program agrees with (`SigOkT`). -/
 theorem sigOkT_of_certT {p : Program} {cert : Cert} (h : certOkT p cert = true) :
     SigOkT p cert.sig := by
   unfold certOkT at h
+  rw [instsOkT_eq] at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨⟨hi, he⟩, hdt⟩, hwd⟩ := h
   have hW : ∀ w d, cert.sig.words w = some d → ∀ n, n < w.size →

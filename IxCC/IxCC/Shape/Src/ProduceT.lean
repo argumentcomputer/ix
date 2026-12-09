@@ -118,11 +118,14 @@ def mergeEntries : Nat → Cert → Cert
     | some c' => mergeEntries n c'
     | none => c
 
-/-- Keep the instances `entryOkT` accepts, until none is dropped (at most `n` rounds). -/
+/-- Keep the instances `entryOkT` accepts (read through the index, `entryOkTIdx_eq`), until none
+is dropped (at most `n` rounds). -/
 def pruneT (p : Program) : Nat → Cert → Cert
   | 0, c => c
   | n + 1, c =>
-    let keep := c.insts.filter fun e => entryOkT p c e.1 e.2.1 e.2.2
+    let idx := instIndex c.insts
+    let keep := c.insts.filter fun e =>
+      entryOkL (instsAt idx) p c e.1 e.2.1 e.2.2 || entryExtOk p c e.1 e.2.1 e.2.2
     if keep.length == c.insts.length then c else pruneT p n { c with insts := keep }
 
 /-- **The proposed certificate for `certOkT`** for the root constants `roots` of `p`. -/
