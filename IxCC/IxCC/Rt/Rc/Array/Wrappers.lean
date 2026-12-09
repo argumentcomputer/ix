@@ -311,7 +311,10 @@ def wrapExtract (t : ArrWrapperFns) : Func where
 
 /-- `arrCopySlice(src, sOff, dst, dOff, len) -> copySliceList src sOff dst dOff len`:
 reads `src`, consumes `dst`. Handles empty `dst` / empty `src` cleanly and delegates the
-both-non-empty case to `Ops.copySlice .boxed`. -/
+both-non-empty case to `Ops.copySlice .boxed`. The natural operands are decoded by `ror (w - 1), 1`
+(a natural held in a leaf cell decodes to a word `≥ 2^63`). With `dst` empty the result is
+`extractList src sOff (sOff + len)`; `sOff` and `len` are first clamped to `|src|`, which gives the
+same slice and keeps `sOff + len` below `2^64`. -/
 def wrapCopySlice (t : ArrWrapperFns) : Func where
   name := "rt_rc_arr_copy_slice"
   params := [0, 1, 2, 3, 4]
@@ -326,8 +329,12 @@ def wrapCopySlice (t : ArrWrapperFns) : Func where
     -- 3: dst empty, src non-empty -> extract src sOff (sOff + len)
     { body := #[
         .call [5] t.size [v 0],
-        .assign 6 (.bin .shr .w64 (v 1) (i 1)),
-        .assign 7 (.bin .shr .w64 (v 4) (i 1)),
+        .assign 17 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 13 (.bin .ror .w64 (v 17) (i 1)),
+        .assign 18 (.bin .sub .w64 (v 4) (i 1)),
+        .assign 15 (.bin .ror .w64 (v 18) (i 1)),
+        .assign 6 (.select .ult .w64 (v 13) (v 5) (v 13) (v 5)),
+        .assign 7 (.select .ult .w64 (v 15) (v 5) (v 15) (v 5)),
         .assign 8 (.bin .add .w64 (v 6) (v 7)),
         .assign 9 (.select .ult .w64 (v 8) (v 5) (v 8) (v 5))]
       term := .br .ult .w64 (v 6) (v 9) (to 4) (to 8) },
@@ -344,9 +351,12 @@ def wrapCopySlice (t : ArrWrapperFns) : Func where
       term := .ret [v 12] },
     -- 7: both non-empty -> Ops.copySlice .boxed
     { body := #[
-        .assign 13 (.bin .shr .w64 (v 1) (i 1)),
-        .assign 14 (.bin .shr .w64 (v 3) (i 1)),
-        .assign 15 (.bin .shr .w64 (v 4) (i 1)),
+        .assign 17 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 13 (.bin .ror .w64 (v 17) (i 1)),
+        .assign 18 (.bin .sub .w64 (v 3) (i 1)),
+        .assign 14 (.bin .ror .w64 (v 18) (i 1)),
+        .assign 19 (.bin .sub .w64 (v 4) (i 1)),
+        .assign 15 (.bin .ror .w64 (v 19) (i 1)),
         .call [16] t.copySlice [v 0, v 13, v 2, v 14, v 15]]
       term := .ret [v 16] },
     -- 8: empty extract from src into empty dst
