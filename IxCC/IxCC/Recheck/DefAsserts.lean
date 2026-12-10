@@ -1,6 +1,7 @@
 import IxCC.Recheck.Run
 import IxCC.Recheck.Rc.Replay
 import IxCC.Src.KernelFront.Reading
+import IxCC.Recheck.Proof.UnboxedCheck
 
 /-! # `EM-0`: Certified enforcement of Ixon v5 `DefAsserts` in `Recheck`
 
@@ -445,10 +446,7 @@ def cfgHasAlloc (fd : Cfg.Fun) : Bool :=
       | .bind _ (.alloc c _ _) => c.arity > 0
       | _ => false
 
-/-- Whether a LIR statement writes to the runtime bump pointer (`ctx + Rt.bumpOff`). -/
-def stmtWritesBump : Lir.Stmt → Bool
-  | .store _ { base := some .ctx, index := none, disp } _ => disp == Rt.bumpOff
-  | _ => false
+export Own.Plain.InPlace (stmtWritesBump)
 
 /-- Whether a LIR function `fn` has any heap allocation indicator:
 * `.fail .heap` terminator,
@@ -573,6 +571,11 @@ structure RcOwnCtx where
   `reset`/`reuse`, `ensureUnique`, counted array ops) — forbidden even under semantic `@[no_rc]`. -/
   dynRcProcs : List Lir.FunId := []
 
+/-- All `Cfg` function IDs whose source constant carries `@[in_place]`. -/
+def inPlaceSet (cfg : Cfg.Program) (asserts : NatMap _root_.Ixon.DefAsserts) : Src.NatSet :=
+  cfg.funList.foldl (fun s (f, fd) =>
+    if (funAsserts asserts fd).inPlace then Src.NatSet.insert s f else s) .leaf
+
 /-- All `Cfg` function IDs whose source constant carries `@[no_rc]` or `@[no_alloc]`. -/
 def semanticNoRcSet (cfg : Cfg.Program) (asserts : NatMap _root_.Ixon.DefAsserts) : Src.NatSet :=
   cfg.funList.foldl (fun s (f, fd) =>
@@ -645,6 +648,15 @@ structure CheckCtx where
   /-- On routes that run `FirOpt`: the FIR program it started from (`none` when the ANF program
   does not lower again) and the one it produced (`checkFirInline`). -/
   firOpt : Option (Option Fir.Program × Fir.Program) := none
+  /-- Plain-RC ownership witness and forbidden fallback procedures for `@[in_place]` and
+  `@[unboxed]` (`ctxOfRcFront` populates it; zero-RC/immortal routes leave it `none`, which
+  refuses both assertions). -/
+  inPlaceOwn : Option Own.Plain.InPlace.InPlaceOwnCtx := none
+  /-- The boxed constructor/array/reuse runtime procedures `@[unboxed]` forbids. -/
+  boxedProcs : List Lir.FunId := []
+  /-- The verified array layout `@[unboxed]` is validated against: `some` on the array route
+  only. -/
+  arrLayout : Option Cfg.Rc.Raw.ArrLayout := none
 
 /-- `CheckCtx.preOptReach` of an ANF program: the size of its FIR lowering and the functions
 reachable from the exports there. -/
@@ -719,17 +731,35 @@ def firstViolation (ctx : CheckCtx) (alloc : Bool) (reach : List Lir.FunId) : St
   | some g => violationReason ctx alloc g
   | none => "the call graph is not closed"
 
+/-- Enforce `@[in_place]` (`Own.Plain.InPlace.checkInPlaceLir` over `reach`, every reachable
+user function in `inPlaceFuns`) and `@[unboxed]` of function `f`'s `DefAsserts` `a`. -/
+def checkExtAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts)
+    (reach : List Lir.FunId) (inPlaceFuns : Src.NatSet) : Except Err Unit := do
+  if a.inPlace then
+    match Own.Plain.InPlace.checkInPlaceLir ctx.cfg.size ctx.inPlaceOwn inPlaceFuns ctx.lir f
+        reach with
+    | .ok () => pure ()
+    | .error msg =>
+      throw { stage := .rt, code := "assert.in_place",
+              message := s!"{ctx.funLabel f} @[in_place]: {msg}" }
+  if a.unboxed then
+    throw { stage := .rt, code := "assert.unboxed",
+            message := s!"{ctx.funLabel f} @[unboxed]: no checker is wired for this assertion" }
+
 /-- Enforce a single function `f`'s decoded `DefAsserts` (`a`). For `@[no_rc]` (and NOT
 `@[no_alloc]`, which strictly forbids both allocations and frees per D-P1c), accepts either
 syntactic RC-freedom (`checkNoRc`) or certified semantic `@[no_rc]` (`checkSemanticNoRcGate`)
-when a plain-RC ownership witness `ctx.rcOwn` is present. -/
+when a plain-RC ownership witness `ctx.rcOwn` is present. `@[in_place]` and `@[unboxed]` are
+checked first (`checkExtAsserts`). -/
 def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts)
-    (witness? : Option StackWitness := none) (noRcFuns : Src.NatSet := .leaf) : Except Err Unit := do
+    (witness? : Option StackWitness := none) (noRcFuns : Src.NatSet := .leaf)
+    (inPlaceFuns : Src.NatSet := .leaf) : Except Err Unit := do
   if a == ({} : _root_.Ixon.DefAsserts) then
     return ()
   let some reach := computeReach ctx.lir f
     | throw { stage := .rt, code := "assert.reach",
               message := s!"{ctx.funLabel f}: call-graph reachability failed" }
+  checkExtAsserts ctx f a reach inPlaceFuns
   match a.alloc with
   | .unrestricted => pure ()
   | .noRc =>
@@ -753,12 +783,6 @@ def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
       throw { stage := .rt, code := "assert.no_alloc",
               message := s!"{ctx.funLabel f} @[no_alloc]: allocation or RC reachable in call graph (\
                 {firstViolation ctx true reach})" }
-  if a.inPlace then
-    throw { stage := .rt, code := "assert.in_place",
-            message := s!"{ctx.funLabel f} @[in_place]: no checker is wired for this assertion" }
-  if a.unboxed then
-    throw { stage := .rt, code := "assert.unboxed",
-            message := s!"{ctx.funLabel f} @[unboxed]: no checker is wired for this assertion" }
   if a.boundedStack then
     match witness? with
     | some B =>
@@ -775,12 +799,13 @@ def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
 /-- Enforce all `DefAsserts` across every function of `ctx.cfg` (structural on
 the function list, `D17`). -/
 def checkAllLoop (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts)
-    (witness? : Option StackWitness) (noRcFuns : Src.NatSet := semanticNoRcSet ctx.cfg asserts) :
+    (witness? : Option StackWitness) (noRcFuns : Src.NatSet := semanticNoRcSet ctx.cfg asserts)
+    (inPlaceFuns : Src.NatSet := inPlaceSet ctx.cfg asserts) :
     List (Lir.FunId × Cfg.Fun) → Except Err Unit
   | [] => pure ()
   | (f, fd) :: rest => do
-    checkFunAsserts ctx f (funAsserts asserts fd) witness? noRcFuns
-    checkAllLoop ctx asserts witness? noRcFuns rest
+    checkFunAsserts ctx f (funAsserts asserts fd) witness? noRcFuns inPlaceFuns
+    checkAllLoop ctx asserts witness? noRcFuns inPlaceFuns rest
 
 /-- Strip `boundedStack`, `inPlace` and `unboxed` from a `DefAsserts` map, retaining only
 `@[no_rc]` / `@[no_alloc]` assertions (used to check pre-opt LIR call graphs before post-opt `frames` exist). -/
@@ -791,7 +816,7 @@ def onlyAllocAsserts (asserts : NatMap _root_.Ixon.DefAsserts) : NatMap _root_.I
 (without checking `@[bounded_stack]` or duplicating `checkPreAnfAsserts`). -/
 def checkAllocOnly (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts) : Except Err Unit :=
   checkAllLoop ctx (onlyAllocAsserts asserts) none
-    (semanticNoRcSet ctx.cfg (onlyAllocAsserts asserts)) ctx.cfg.funList
+    (semanticNoRcSet ctx.cfg (onlyAllocAsserts asserts)) .leaf ctx.cfg.funList
 
 /-- Whether a pre-ANF `Lam.Term` body is inherently `.trap` (under any leading lambdas/ticks). -/
 def lamBodyIsTrap : Lam.Term → Bool
@@ -1013,7 +1038,7 @@ def check (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts)
   checkPreAnfAsserts ctx asserts
   checkFirInline ctx asserts
   let noRcFuns := semanticNoRcSet ctx.cfg asserts
-  checkAllLoop ctx asserts witness? noRcFuns ctx.cfg.funList
+  checkAllLoop ctx asserts witness? noRcFuns (inPlaceSet ctx.cfg asserts) ctx.cfg.funList
 
 /-- Build a `CheckCtx` for a Phase 1 `Recheck.Artifact` and its frame layouts
 (defaulting to `Xv.Stacking.produce art.xl` when `frames?` is `none`). -/
@@ -1292,6 +1317,14 @@ def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
       fir := Own.Plain.enrichWrittenContractsFrom front.src front.anf front.fir
       own := front.own
       dynRcProcs := dynRcProcIds front }
+    inPlaceOwn := some {
+      fir := Own.Plain.enrichWrittenContractsFrom front.src front.anf front.fir
+      own := front.own
+      forbiddenProcs :=
+        Own.Plain.InPlace.inPlaceForbiddenProcs front.layout front.fir.hasArrPrim
+      growthProcs := Own.Plain.InPlace.inPlaceGrowthProcs front.layout front.fir.hasArrPrim }
+    boxedProcs := UnboxedCheck.boxedOrTaggedProcs front.layout front.fir.hasArrPrim
+    arrLayout := if front.fir.hasArrPrim then some L else none
     writtenOrigins := writtenContractOrigins front.src
     preOptReach := preOptReachOf front.anf
     firOpt := some ((Fir.lowerArr front.anf).toOption <|> (Fir.lower front.anf).toOption, front.fir) }
@@ -1753,7 +1786,8 @@ syntactic RC-freedom (`∀ g, Reach → funcHasRc = false`) OR certified semanti
 function in `noRcFuns`, and `Own.Plain.checkSemanticNoRc = true`). -/
 theorem checkFunAsserts_noRc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.Ixon.DefAsserts}
     {witness? : Option StackWitness} {noRcFuns : Src.NatSet}
-    (h : checkFunAsserts ctx f a witness? noRcFuns = .ok ()) (ha : a.alloc = .noRc) :
+    {inPlaceFuns : Src.NatSet}
+    (h : checkFunAsserts ctx f a witness? noRcFuns inPlaceFuns = .ok ()) (ha : a.alloc = .noRc) :
     (∀ g, Reach ctx.lir f g → funcHasRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir g = false) ∨
     (∃ rcOwn, ctx.rcOwn = some rcOwn ∧
       (∀ g, Reach ctx.lir f g → funcHasDynRc rcOwn.dynRcProcs ctx.lir g = false) ∧
@@ -1775,6 +1809,11 @@ theorem checkFunAsserts_noRc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.
   | none => simp [hreach] at h
   | some reach =>
     simp only [hreach, ha] at h
+    obtain ⟨u, hext⟩ : ∃ u, checkExtAsserts ctx f a reach inPlaceFuns = .ok u := by
+      cases hx : checkExtAsserts ctx f a reach inPlaceFuns with
+      | error e => simp [hx] at h
+      | ok u => exact ⟨u, rfl⟩
+    simp only [hext] at h
     cases hsyn : checkNoRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir f reach with
     | true => exact Or.inl fun g hg => (checkNoRc_sound hsyn g hg).1
     | false =>
@@ -1794,7 +1833,8 @@ the semantic `@[no_rc]` path — acceptance strictly guarantees zero RC operatio
 allocations/frees across the entire transitive call graph `Reach(f)`. -/
 theorem checkFunAsserts_noAlloc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.Ixon.DefAsserts}
     {witness? : Option StackWitness} {noRcFuns : Src.NatSet}
-    (h : checkFunAsserts ctx f a witness? noRcFuns = .ok ()) (ha : a.alloc = .noAlloc) :
+    {inPlaceFuns : Src.NatSet}
+    (h : checkFunAsserts ctx f a witness? noRcFuns inPlaceFuns = .ok ()) (ha : a.alloc = .noAlloc) :
     ∀ g, Reach ctx.lir f g →
       funcHasRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir g = false ∧
       funcHasAlloc ctx.rcCfg ctx.allocProcs ctx.lir g = false := by
@@ -1811,9 +1851,79 @@ theorem checkFunAsserts_noAlloc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _roo
   | none => simp [hreach] at h
   | some reach =>
     simp only [hreach, ha] at h
+    obtain ⟨u, hext⟩ : ∃ u, checkExtAsserts ctx f a reach inPlaceFuns = .ok u := by
+      cases hx : checkExtAsserts ctx f a reach inPlaceFuns with
+      | error e => simp [hx] at h
+      | ok u => exact ⟨u, rfl⟩
+    simp only [hext] at h
     cases hna : checkNoAlloc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach with
     | false => simp [hna] at h
     | true => exact fun g hg => ⟨(checkNoAlloc_sound hna g hg).1, (checkNoAlloc_sound hna g hg).2.1⟩
+
+/-- An accepted `checkExtAsserts` with `inPlace` set has an accepted `checkInPlaceLir`. -/
+theorem checkExtAsserts_inPlace {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.Ixon.DefAsserts}
+    {reach : List Lir.FunId} {inPlaceFuns : Src.NatSet}
+    (h : checkExtAsserts ctx f a reach inPlaceFuns = .ok ()) (ha : a.inPlace = true) :
+    Own.Plain.InPlace.checkInPlaceLir ctx.cfg.size ctx.inPlaceOwn inPlaceFuns ctx.lir f reach =
+      .ok () := by
+  unfold checkExtAsserts at h
+  simp only [ha, ↓reduceIte, bind, Except.bind, pure, Except.pure, throw, throwThe,
+    MonadExceptOf.throw] at h
+  cases hc : Own.Plain.InPlace.checkInPlaceLir ctx.cfg.size ctx.inPlaceOwn inPlaceFuns ctx.lir f
+      reach with
+  | error e => simp [hc] at h
+  | ok u => rfl
+
+/-- **Soundness of `checkFunAsserts` on `@[in_place]`**: acceptance yields the conclusion of
+`Own.Plain.InPlace.checkInPlace_sound` over the asserted function's reach, on the context's
+plain-RC ownership witness (`ctx.inPlaceOwn`, so zero-RC/immortal routes never accept). A
+structural statement about the checker's conjuncts, not an execution-level one. -/
+theorem checkFunAsserts_inPlace_sound {ctx : CheckCtx} {f : Lir.FunId}
+    {a : _root_.Ixon.DefAsserts} {witness? : Option StackWitness} {noRcFuns : Src.NatSet}
+    {inPlaceFuns : Src.NatSet}
+    (h : checkFunAsserts ctx f a witness? noRcFuns inPlaceFuns = .ok ()) (ha : a.inPlace = true) :
+    ∃ rcOwn : Own.Plain.InPlace.InPlaceOwnCtx,
+      ctx.inPlaceOwn = some rcOwn ∧
+      (∀ g, Own.Plain.InPlace.LirReach ctx.lir f g →
+        Own.Plain.InPlace.funcHasInPlaceFallback rcOwn.forbiddenProcs ctx.lir g = false) ∧
+      (∀ g, Own.Plain.InPlace.LirReach ctx.lir f g → g < ctx.cfg.size →
+        inPlaceFuns.contains g = true) ∧
+      (let (duns, jUniqsMap, jDunsMap) :=
+        Own.Plain.inferDeepAuto rcOwn.fir rcOwn.own.bodies rcOwn.own.borrows rcOwn.own.uniqs
+       Own.Plain.checkDeepOwnedHonoured rcOwn.fir rcOwn.own.bodies
+         rcOwn.own.borrows rcOwn.own.uniqs duns jUniqsMap jDunsMap false = true ∧
+       ∀ g, g < rcOwn.fir.size → inPlaceFuns.contains g = true →
+         ∃ fd body,
+           rcOwn.fir.fun? g = some fd ∧
+           rcOwn.own.bodies.get? g = some body ∧
+           Own.Plain.erases body fd.body = true ∧
+           Own.Plain.InPlace.checkInPlaceCode inPlaceFuns .leaf
+             (Own.Plain.DeepCtx.entryWith (fd.params.map (·.1)) (rcOwn.own.borrows.getD g [])
+               (rcOwn.own.uniqs.getD g ([], false)).1 (duns.getD g ([], false)).1)
+             body rcOwn.own.borrows rcOwn.own.uniqs duns
+             (rcOwn.own.uniqs.getD g ([], false)).2 (duns.getD g ([], false)).2
+             rcOwn.fir.ctors rcOwn.fir.known (jUniqsMap.getD g .leaf) (jDunsMap.getD g .leaf)
+             false = .ok () ∧
+           Own.Plain.InPlace.InPlaceCodeSafe inPlaceFuns body) := by
+  unfold checkFunAsserts at h
+  have hne : (a == ({} : _root_.Ixon.DefAsserts)) = false := by
+    cases hb : a == ({} : _root_.Ixon.DefAsserts) with
+    | false => rfl
+    | true =>
+      have hab := eq_of_beq hb
+      subst hab
+      exact absurd ha (by decide)
+  simp only [hne, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure,
+    throw, throwThe, MonadExceptOf.throw] at h
+  cases hreach : computeReach ctx.lir f with
+  | none => simp [hreach] at h
+  | some reach =>
+    simp only [hreach] at h
+    obtain ⟨u, hext⟩ : ∃ u, checkExtAsserts ctx f a reach inPlaceFuns = .ok u := by
+      cases hx : checkExtAsserts ctx f a reach inPlaceFuns with
+      | error e => simp [hx] at h
+      | ok u => exact ⟨u, rfl⟩
+    exact Own.Plain.InPlace.checkInPlace_sound (checkExtAsserts_inPlace hext ha)
 
 /-- **Soundness of `checkInlineRoundCallees` for written contracts**: acceptance guarantees
 that no callee in `callees` triggers `writtenInlineForbidden` (neither cross-origin inlining

@@ -16,8 +16,9 @@ mutations strictly in place with zero dynamic `isUnique`/COW fallbacks:
      uniqueness certified by `DeepCtx`, no runtime `isUnique` check);
    - `.ensureUnique` is unconditionally forbidden;
    - fresh non-0-arity `.ctor` allocations (`c.arity > 0`) are forbidden;
-   - array mutations (`.set`, `.push`, `.pop`, `.copySlice`) require
+   - array mutations (`.set`, `.pop`, `.copySlice`) require
      `Γ.ctx.isUniq` on the mutated array operand;
+   - `.push` is forbidden (growth: it may reallocate);
    - allocating array constructors (`.replicate`, `.extract`, `.ofList`,
      `.toList`, `.append`, `.toLimbs`, `.ofLimbs`) are forbidden;
    - direct and tail calls must stay closed inside `inPlaceFuns`.
@@ -44,7 +45,8 @@ open IxCC.Own.Plain (Code Alt JCtx DeepCtx BorrowSigs UniqSigs DunSigs JUniq JDu
 
 /-- Whether an array primitive `aop` applied to `args` in ownership context `Γ`
 is read-only or a statically unique in-place mutation (zero COW, zero fresh
-allocating constructors). -/
+allocating constructors). `push` is refused even on a unique array: it grows the array, which
+reallocates once the capacity is exhausted. -/
 def arrOpInPlaceOk (Γ : DeepCtx) (aop : Src.ArrOp) (args : List Arg) : Bool :=
   match aop with
   | .empty | .size | .get => true
@@ -52,10 +54,7 @@ def arrOpInPlaceOk (Γ : DeepCtx) (aop : Src.ArrOp) (args : List Arg) : Bool :=
     match args with
     | [.var a, _, _] => Γ.ctx.isUniq a
     | _ => false
-  | .push =>
-    match args with
-    | [.var a, _] => Γ.ctx.isUniq a
-    | _ => false
+  | .push => false
   | .pop =>
     match args with
     | [.var a] => Γ.ctx.isUniq a
@@ -92,7 +91,9 @@ def checkInPlaceCode (inPlaceFuns : Src.NatSet) (Δ : JCtx) (Γ : DeepCtx) (c : 
         throw s!"in_place: call to non-in_place function f{g}"
     | .prim (.arr aop) args =>
       unless arrOpInPlaceOk Γ aop args do
-        throw s!"in_place: array op '{aop.name}' is not statically in-place"
+        throw (match aop with
+          | .push => "in_place: growth: array push may reallocate"
+          | _ => s!"in_place: array op '{aop.name}' is not statically in-place")
     | _ => pure ()
     checkInPlaceCode inPlaceFuns Δ (← Γ.bindStepDeep x r borrows uniqs duns ctors natCells) k
       borrows uniqs duns retUniq retDun ctors known jUniqs jDuns natCells
@@ -329,12 +330,33 @@ def inPlaceForbiddenProcs (layout : Cfg.Rc.Native.Layout) (hasArrPrim : Bool) :
       boxedMutWrappers ++ packedMutOps ++ packedMutWrappers ++ ensureUniqWrappers ++
       arrDynReuseProcs
 
-/-- Whether LIR function `g` is missing, is a forbidden dynamic fallback proc,
-or calls any forbidden dynamic fallback proc. -/
+/-- Whether a LIR statement writes to the runtime bump pointer (`ctx + Rt.bumpOff`). -/
+def stmtWritesBump : Lir.Stmt → Bool
+  | .store _ { base := some .ctx, index := none, disp } _ => disp == Rt.bumpOff
+  | _ => false
+
+/-- The array push procedures, the count-free unique push included (it still reallocates once the
+capacity is exhausted): a refusal that reaches one names it as growth. -/
+def inPlaceGrowthProcs (layout : Cfg.Rc.Native.Layout) (hasArrPrim : Bool) : List Lir.FunId :=
+  if !hasArrPrim then [] else
+    [(Cfg.Rc.ArrayNative.wrapperFns layout).push] ++
+      ((Rt.Rc.Array.arrOpIndex .push).map (Cfg.Rc.ArrayNative.arrOpWrapperId layout)).toList ++
+      allPackedWidths.flatMap fun pw =>
+        [(Cfg.Rc.ArrayNative.packedKindFns layout pw).push,
+         Cfg.Rc.ArrayNative.opsPushUniqId layout pw,
+         Cfg.Rc.ArrayNative.pushUniqWrapId layout pw] ++
+          ((Rt.Rc.Array.packedOpIndex .push).map
+            (Cfg.Rc.ArrayNative.arrPackedWrapperId layout pw)).toList
+
+/-- Whether LIR function `g` is missing, is a forbidden dynamic fallback proc, calls any
+forbidden dynamic fallback proc, or writes the bump pointer inline (an allocation the LIR
+optimizer inlined out of a runtime procedure). -/
 def funcHasInPlaceFallback (forbiddenProcs : List Lir.FunId) (P : Lir.Program)
     (g : Lir.FunId) : Bool :=
   match P.funcs[g]? with
-  | some fn => forbiddenProcs.contains g || (lirCallees fn).any forbiddenProcs.contains
+  | some fn =>
+    forbiddenProcs.contains g || (lirCallees fn).any forbiddenProcs.contains ||
+      fn.blocks.any (fun blk => blk.body.toList.any stmtWritesBump)
   | none => true
 
 /-- Plain-RC ownership witness bundled for `@[in_place]` verification. -/
@@ -342,6 +364,8 @@ structure InPlaceOwnCtx where
   fir : Fir.Program
   own : Own.Plain.Program
   forbiddenProcs : List Lir.FunId := []
+  /-- The array push procedures among `forbiddenProcs`, named by refusals (diagnostic only). -/
+  growthProcs : List Lir.FunId := []
 
 /-- Top-level fail-closed `@[in_place]` gate over `Reach(f)` in LIR program `P`:
 1. Fails closed when `rcOwn? = none` (immortal / zero-RC routes);
@@ -358,7 +382,23 @@ def checkInPlaceLir (cfgSize : Nat) (rcOwn? : Option InPlaceOwnCtx)
   unless checkLirReachClosed P f reach do
     throw "in_place: LIR call graph is not closed"
   match reach.find? (funcHasInPlaceFallback rcOwn.forbiddenProcs P) with
-  | some g => throw s!"in_place: function {g} calls a dynamic isUnique/COW fallback procedure"
+  | some g =>
+    let bad := (if rcOwn.forbiddenProcs.contains g then [g] else []) ++
+      match P.funcs[g]? with
+      | some fn => (lirCallees fn).filter rcOwn.forbiddenProcs.contains
+      | none => []
+    let named := bad.map fun p => s!"{p} ({(P.funcs[p]?.map (·.name)).getD "?"})"
+    let gName := s!"{g} ({(P.funcs[g]?.map (·.name)).getD "?"})"
+    throw (if rcOwn.growthProcs.contains g then
+        s!"in_place: growth: array push procedure {gName} reallocates through {named}"
+      else if bad.any rcOwn.growthProcs.contains then
+        s!"in_place: growth: function {gName} calls array push procedure(s) {named}, which may reallocate"
+      else if P.funcs[g]?.isNone then
+        s!"in_place: function {g} is missing from the program"
+      else if bad.isEmpty then
+        s!"in_place: function {gName} writes the bump pointer inline (an allocation)"
+      else
+        s!"in_place: function {gName} is or calls dynamic isUnique/COW fallback procedure(s) {named}")
   | none => pure ()
   match reach.find? (fun g => g < cfgSize && !inPlaceFuns.contains g) with
   | some g => throw s!"in_place: function {g} reachable from f{f} is not marked @[in_place]"

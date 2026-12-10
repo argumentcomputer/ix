@@ -140,6 +140,41 @@
       "id": "A-IN3P", "annotation": "none (twin of A-IN3)", "source": "IN3P/Source.lean", "consts": ["entry"],
       "fixture": "IN3P",
       "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-IP1", "annotation": "@[in_place]", "source": "IP1/Source.lean", "consts": ["entry"],
+      "fixture": "IP1",
+      "note": "a loop of set! on an Array UInt64 the caller passes fresh (uniqueness inferred by IxCC's ownership pass): a check only, so the bare executable is byte-identical to the unannotated twin's",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "objects": [ { "twin": "A-IP1P", "object": "same" } ]
+    },
+    {
+      "id": "A-IP1P", "annotation": "none (twin of A-IP1)", "source": "IP1P/Source.lean", "consts": ["entry"],
+      "fixture": "IP1P",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-IP1U", "annotation": "@[in_place] with @[unique] parameter and result", "source": "IP1U/Source.lean", "consts": ["entry"],
+      "fixture": "IP1U",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "ix refuses the valid source in its mode check: `revokedUse: a value that may be shared, at a unique position: a call` (the result of `Array.set!` on the unique array, passed to fill's @[unique] parameter, reads as shared). The caller passes a `let`-bound index: a numeral there carries a copy of fill's binder marker into entry's body, which ix's source contract refuses as `misplacedAnnotation`."
+    },
+    {
+      "id": "A-IP2a", "annotation": "@[in_place]", "source": "IP2A/Source.lean", "consts": ["entry"],
+      "fixture": "IP2A",
+      "note": "the caller reads the array after passing it to fill: @[in_place] is a contract on fill's reach, which updates only a cell its ownership signature makes unique (accepting it asserts no copy or uniqueness test in fill's reach); the plain-RC certificate makes the caller pass a unique array, so the caller copies the shared one outside fill's reach (A-IP2b)",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-IP2b", "annotation": "@[in_place]", "source": "IP2B/Source.lean", "consts": ["entry"],
+      "fixture": "IP2B",
+      "note": "A-IP2a's aliasing caller, itself @[in_place]: the copy it makes is in its reach",
+      "expect": { "outcome": "refused", "code": "assert.in_place", "message_contains": ["both (#", "@[in_place]: "] }
+    },
+    {
+      "id": "A-IP3", "annotation": "@[in_place]", "source": "IP3/Source.lean", "consts": ["entry"],
+      "fixture": "IP3",
+      "expect": { "outcome": "refused", "code": "assert.in_place", "message_contains": ["grow (#", "growth"] }
     }
   ]
 }

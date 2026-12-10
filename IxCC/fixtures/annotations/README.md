@@ -44,6 +44,12 @@ build `Fir` programs by hand.
 | A-NR4 | `@[no_rc] gcdFuel` on `UInt64` | accepted |
 | A-GCD0 | A-NA1, A-BS1 and A-NR4's source with no annotation | accepted |
 | A-IN3P | A-IN3's source with no annotation | accepted |
+| A-IP1 | `@[in_place] fill`: a loop of `set!` on an `Array UInt64` its caller passes fresh | accepted |
+| A-IP1P | A-IP1's source with no annotation | accepted |
+| A-IP1U | A-IP1 with `@[unique]` on `fill`'s array parameter and result | accepted; known failure: ix's mode check reads `Array.set!`'s result as shared |
+| A-IP2a | A-IP1's `fill`, the caller reading the array after the call | accepted: the contract covers `fill`'s reach; the caller passes a unique array (it copies the shared one) |
+| A-IP2b | A-IP2a with the aliasing caller `both` also `@[in_place]` | `assert.in_place` naming `both`: the copy is in its reach |
+| A-IP3 | `@[in_place] grow`: a loop of `push` | `assert.in_place` naming `grow`: growth |
 
 ## Object comparisons
 
@@ -51,7 +57,8 @@ An entry's `objects` lists twins whose executables, written by `ixcc` with `--no
 (the bare executable, without the certificate trailer) and the listed `flags`, must be
 byte-identical outside the provenance note's root address (`same`) or differ there (`differs`). The
 root is the address of the closure's root record, into which annotations are hashed. `@[no_rc]`, `@[no_alloc]` and `@[bounded_stack]`
-are checks: A-NR4, A-NA1 and A-BS1 must each give the same executable as the unannotated A-GCD0.
+are checks: A-NR4, A-NA1 and A-BS1 must each give the same executable as the unannotated A-GCD0,
+and so is `@[in_place]`: A-IP1 must give the same executable as A-IP1P.
 An assertion also changes what the inliner may copy (the copy gate keeps an asserted callee out of
 an unasserted caller), so A-IN3 must differ from A-IN3P, with and without `--opt`.
 

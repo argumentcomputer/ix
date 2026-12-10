@@ -123,7 +123,7 @@ private def codeStaticResetReuse : Own.Plain.Code :=
 #guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqPair codeStaticResetReuse
   .leaf .leaf .leaf false false testCtors {}).isOk == true
 
--- (IP-2) Positive: statically unique `isUniq` array `.set`, `.push`, `.pop`, `.copySlice`
+-- (IP-2) Statically unique `isUniq` array `.set`, `.pop`, `.copySlice` accepted; `.push` refused
 private def codeArrSetUniq : Own.Plain.Code :=
   .bind 3 (.prim (.arr .set) [.var 0, .var 1, .var 2]) <|
   .ret (.var 3)
@@ -142,8 +142,12 @@ private def codeArrCopySliceUniq : Own.Plain.Code :=
 
 #guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeArrSetUniq
   .leaf .leaf .leaf false false testCtors {}).isOk == true
-#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeArrPushUniq
-  .leaf .leaf .leaf false false testCtors {}).isOk == true
+-- `.push` is refused even on a statically unique array (growth may reallocate).
+#guard
+  match checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeArrPushUniq
+    .leaf .leaf .leaf false false testCtors {} with
+  | .error e => e == "in_place: growth: array push may reallocate"
+  | .ok _ => false
 #guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeArrPopUniq
   .leaf .leaf .leaf false false testCtors {}).isOk == true
 #guard

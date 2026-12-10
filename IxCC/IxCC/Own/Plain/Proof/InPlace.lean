@@ -58,10 +58,10 @@ theorem lirReach_mem_of_closed {P : Lir.Program} {f : Lir.FunId} {reach : List L
 
 /-! ## Structural safety predicate on `Own.Plain.Code` -/
 
-/-- Whether `aop` is an allowed read-only or in-place array primitive. -/
+/-- Whether `aop` is an allowed read-only or in-place array primitive (`push` is not: growth). -/
 def ArrOpInPlaceAllowed : Src.ArrOp → Prop
-  | .empty | .size | .get | .set | .push | .pop | .copySlice => True
-  | .replicate | .extract | .ofList | .toList | .append | .toLimbs | .ofLimbs => False
+  | .empty | .size | .get | .set | .pop | .copySlice => True
+  | .push | .replicate | .extract | .ofList | .toList | .append | .toLimbs | .ofLimbs => False
 
 theorem arrOpInPlaceOk_allowed {Γ : DeepCtx} {aop : Src.ArrOp} {args : List Arg}
     (h : arrOpInPlaceOk Γ aop args = true) : ArrOpInPlaceAllowed aop := by
@@ -466,6 +466,20 @@ theorem checkInPlace_sound {cfgSize : Nat} {rcOwn? : Option InPlaceOwnCtx}
                 exact checkInPlaceFun_spec (checkInPlaceFuns_mem h g hmem hcont)
             · simp [hdeep, throw, throwThe, MonadExceptOf.throw] at h
     · simp [hcl, throw, throwThe, MonadExceptOf.throw] at h
+
+/-- What `funcHasInPlaceFallback … g = false` states about `g`: it is present, is no forbidden
+procedure, calls none, and writes no bump pointer inline. -/
+theorem funcHasInPlaceFallback_eq_false {forbiddenProcs : List Lir.FunId} {P : Lir.Program}
+    {g : Lir.FunId} (h : funcHasInPlaceFallback forbiddenProcs P g = false) :
+    ∃ fn, P.funcs[g]? = some fn ∧ forbiddenProcs.contains g = false ∧
+      (lirCallees fn).any forbiddenProcs.contains = false ∧
+      fn.blocks.any (fun blk => blk.body.toList.any stmtWritesBump) = false := by
+  unfold funcHasInPlaceFallback at h
+  cases hf : P.funcs[g]? with
+  | none => simp [hf] at h
+  | some fn =>
+    simp only [hf, Bool.or_eq_false_iff] at h
+    exact ⟨fn, rfl, h.1.1, h.1.2, h.2⟩
 
 /-- On the array-RC route, `inPlaceForbiddenProcs layout true` includes the array-route
 dynamic reuse runtime procedures (`arrIsUniqueProc`, `arrResetWrapper`, `arrReuseWrapper`)
