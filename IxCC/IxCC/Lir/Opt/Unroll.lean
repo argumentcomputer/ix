@@ -787,12 +787,81 @@ private def flowHasNonRcDeref (F : Func) (lbls : List Label) (flowSet : Src.NatS
               | _ => false
           | _ => false
 
+/-- Registers holding `p` plus an even offset inside blocks `lbls`: `p`, copies, `add`/`sub`/`xor`
+with an even immediate, and block parameters receiving one of them. Unlike `parityFlowSet`, an odd
+shift (the untagging `sub _, 1`) leaves the set. -/
+private def sameParitySet (F : Func) (lbls : List Label) (p : VReg) : Src.NatSet :=
+  let evenImm (w : Word) : Bool := w % 2 == 0
+  let stepOnce (s0 : Src.NatSet) : Src.NatSet :=
+    lbls.foldl (init := s0) fun acc b =>
+      match F.blocks[b]? with
+      | none => acc
+      | some blk =>
+          let acc1 := blk.body.foldl (init := acc) fun s st =>
+            match st with
+            | .assign x (.arg (.v a)) =>
+                if s.contains a then s.insert x else s
+            | .assign x (.bin .add .w64 (.v a) (.imm w))
+            | .assign x (.bin .add .w64 (.imm w) (.v a))
+            | .assign x (.bin .sub .w64 (.v a) (.imm w))
+            | .assign x (.bin .xor .w64 (.v a) (.imm w))
+            | .assign x (.bin .xor .w64 (.imm w) (.v a)) =>
+                if s.contains a && evenImm w then s.insert x else s
+            | _ => s
+          blk.term.edges.foldl (init := acc1) fun s e =>
+            match F.blocks[e.target]? with
+            | none => s
+            | some tBlk =>
+                (tBlk.params.zip e.args).foldl (init := s) fun s' (tp, arg) =>
+                  match arg with
+                  | .v a => if s'.contains a then s'.insert tp else s'
+                  | .imm _ => s'
+  let rec loop : Nat → Src.NatSet → Src.NatSet
+    | 0, s => s
+    | fuel + 1, s =>
+        let s' := stepOnce s
+        if s'.toList == s.toList then s else loop fuel s'
+  loop 4 (Src.NatSet.ofList [p])
+
+/-- Whether a register of `same` is used as an untagged machine integer in a hot block: compared
+(other than by a `tz`/`tnz` bit test) against an even immediate, or masked by `and _, 1`. A tagged
+scalar is odd, so tagged code compares it only against odd (tagged) constants and reads its tag
+with `tz`/`tnz`; a raw counter is compared against `0` and a raw parity test masks bit 0. -/
+private def flowHasRawUse (F : Func) (lbls : List Label) (same : Src.NatSet) : Bool :=
+  let inSame : Arg → Bool
+    | .v r => same.contains r
+    | .imm _ => false
+  let evenImm : Arg → Bool
+    | .imm w => w % 2 == 0
+    | .v _ => false
+  let cmpRaw (c : Cond) (a b : Arg) : Bool :=
+    c != .tz && c != .tnz && ((inSame a && evenImm b) || (evenImm a && inSame b))
+  lbls.any fun b =>
+    match F.blocks[b]? with
+    | none => false
+    | some blk =>
+        !blk.cold &&
+        (blk.body.any (fun st =>
+          match st with
+          | .assign _ (.bin .and _ a b') =>
+              (inSame a && b' == .imm 1) || (a == .imm 1 && inSame b')
+          | .assign _ (.select c _ a b' _ _) | .assign _ (.test c _ a b') => cmpRaw c a b'
+          | _ => false) ||
+        match blk.term with
+        | .br c _ a b' _ _ => cmpRaw c a b'
+        | _ => false)
+
 /-- Whether a function parameter `p` is a tagged scalar (`Nat`) tested by RC/tag checks
-(`br .tz/.tnz _ 1`), used in scalar arithmetic/ordering, and never dereferenced as a heap cell. -/
+(`br .tz/.tnz _ 1`) or untagged as an index (`shr _, 1` / `sub _, 1`), used in scalar
+arithmetic/ordering, never dereferenced as a heap cell, and never used as a raw machine integer
+(`flowHasRawUse`). Without the last condition a raw counter's decrement `sub _, 1` and halving
+`shr _, 1` read as tagged-index uses, and the version's dispatch sends every odd raw value to a copy
+specialised for tagged ones. -/
 private def funcParamNeedsOddVersion (F : Func) (p : VReg) : Bool :=
   let allLbls := List.range F.blocks.size
   let flowSet := parityFlowSet F allLbls p
   if flowHasNonRcDeref F allLbls flowSet then false
+  else if flowHasRawUse F allLbls (sameParitySet F allLbls p) then false
   else
     let andOfFlow : Src.NatSet := allLbls.foldl (init := flowSet) fun acc b =>
       match F.blocks[b]? with
@@ -860,6 +929,37 @@ def findVersionOddFuncSite (F : Func) : Option (List VReg) :=
     else
       let off := nextFreshVReg F
       if versionOddFuncOk F oddParams off then some oddParams else none
+
+/-- Whether some call or tail call in `p` passes an even immediate as argument `idx` of `fi`. -/
+def callPassesEvenImm (p : Program) (fi : FunId) (idx : Nat) : Bool :=
+  let evenAt (as : List Arg) : Bool :=
+    match as[idx]? with
+    | some (.imm w) => w % 2 == 0
+    | _ => false
+  p.funcs.any fun G => G.blocks.any fun blk =>
+    blk.body.any (fun st =>
+      match st with
+      | .call _ f as => f == fi && evenAt as
+      | _ => false) ||
+    match blk.term with
+    | .tail f as => f == fi && evenAt as
+    | _ => false
+
+/-- `findVersionOddFuncSite` for function `fi = F` of `p`, without the parameters some call site
+passes as an even immediate: there the version's parity dispatch folds to the cold original copy,
+so versioning on that parameter would only move the executed body into the cold section. -/
+def findVersionOddFuncSiteIn (p : Program) (fi : FunId) (F : Func) : Option (List VReg) :=
+  match findVersionOddFuncSite F with
+  | none => none
+  | some ps =>
+      let ps' := ps.filter fun r =>
+        match (F.params.zipIdx.find? (·.1 == r)).map (·.2) with
+        | some i => !callPassesEvenImm p fi i
+        | none => true
+      if ps'.length == ps.length then some ps
+      else if ps'.isEmpty then none
+      else if versionOddFuncOk F ps' (nextFreshVReg F) then some ps'
+      else none
 
 /-- Whether a loop body contains a tag test (`br .tz/.tnz _ 1`) on parameter `p` (or a parity-derived
 or `&&&`-combined register), and `p` is not dereferenced as a heap cell (`disp ≠ 4`). -/

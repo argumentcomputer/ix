@@ -262,7 +262,7 @@ def findNextVersionOddFuncSite (doneFns : Src.NatSet) (p : Program) :
     if doneFns.contains fi then none
     else match p.funcs[fi]? with
     | none => none
-    | some F => (findVersionOddFuncSite F).map fun ps => (fi, ps)
+    | some F => (findVersionOddFuncSiteIn p fi F).map fun ps => (fi, ps)
 
 /-- Extended forward jump-block merge site finder: runs `findMergeJumpSite` first, and also
 allows merging larger sole-predecessor straight-line blocks (up to 256 stmts, zero code
