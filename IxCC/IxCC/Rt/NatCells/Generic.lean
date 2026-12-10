@@ -183,16 +183,20 @@ its fast copy keeps tagged instead: the greatest family `K` of candidate sets (`
 such that, with the registers of `K` tagged in every fast copy,
 * every definition of a member is tagged at its source (`taggedDef`: a call of a function whose
   return is tagged, a field or `natSucc` peel of a tagged value, a copy of a tagged operand or
-  literal, or a `Nat` arithmetic primitive other than a comparison on tagged operands); a member
+  literal, or a tag-cheap primitive on tagged operands, `tagCheap`); a member
   that is a block parameter receives a tagged operand on every edge into its block, and one that
   is an entry parameter also at every call and tail call of its function (`paramTagged`);
 * every read of a member is at a tagged position (`untaggedUses` lists the others): a return when
   the function's return is tagged, a constructor field, a call, tail-call or edge argument whose
-  parameter is tagged, a copy into a tagged register, or an operand of a `Nat` arithmetic
-  primitive (not a comparison) whose result is tagged.
+  parameter is tagged, a copy into a tagged register, or an operand of a tag-cheap primitive
+  whose result is tagged.
 Both conditions are monotone in `K`, so iterating `keptStep` down from the candidates reaches
 the greatest such family. Invariant: in the fast copies lowered with `K` tagged no member is ever
 untagged or retagged, and its arithmetic is the tagged checked form the generic copy also uses.
+Tag-cheap are addition, subtraction, predecessor and product: on tagged words each is one checked
+operation and at most one shift, about the raw form plus its untags and retags; a quotient,
+remainder, shift or bitwise operation untags both operands and retags its result, so a chain
+through one stays raw.
 The entry parameters of the `fixed` functions (the exported roots, whose parameters the export
 wrapper fixes) are never candidates. -/
 
@@ -217,13 +221,18 @@ def rawAt (ws : List (Option Src.Width)) (as : List Fir.Arg) : List VReg :=
     | .var y => if taggedAt ws i then none else some y
     | _ => none
 
+/-- The primitives whose tagged form costs no more than the raw one (see the section above). -/
+def tagCheap : Lam.Prim → Bool
+  | .natAdd | .natSub | .natPred | .natMul => true
+  | _ => false
+
 /-- Whether `rhs` gives its register a tagged natural with no untag, the registers in `C` being
 tagged. -/
 def taggedDef (R : CellTables) (f : FunId) (C : Src.NatSet) : Own.Rhs → Bool
   | .fir (.call g _) => (R.retWidth g).isNone
   | .proj y _ _ => taggedIn R f C (.var y)
   | .fir (.arg a) => taggedIn R f C a
-  | .fir (.prim op as) => isNatPrim op && (compareOf op).isNone && as.all (taggedIn R f C)
+  | .fir (.prim op as) => tagCheap op && as.all (taggedIn R f C)
   | _ => false
 
 /-- The widths of block `b`'s parameters of `g` in the fast copies with `K` tagged. -/
@@ -268,7 +277,7 @@ def untaggedUses (R : CellTables) (P : Cfg.Program) (K : Src.NatMap Src.NatSet) 
     (b.body.flatMap fun
       | .bind z (.fir (.arg a)) => if taggedIn R f C (.var z) then [] else Cfg.Check.argVars [a]
       | .bind z (.fir (.prim op as)) =>
-        if taggedIn R f C (.var z) && isNatPrim op && (compareOf op).isNone then []
+        if taggedIn R f C (.var z) && tagCheap op then []
         else Cfg.Check.argVars as
       | .bind _ (.fir (.call g as)) => rawAt (keptWidths R P K g 0) as
       | .bind _ (.alloc _ _ _) => []
