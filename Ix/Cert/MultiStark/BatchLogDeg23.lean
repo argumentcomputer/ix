@@ -1,6 +1,6 @@
 import Ix.Cert.MultiStark.PinnedVerifier
 import Ix.Cert.MultiStark.OuterCompact
-import Ix.Cert.Release05.SecurityAudit
+import Ix.Cert.Security.SecurityAudit
 import CertiFriProofs.Qrom.StarkPinnedQrom
 import CertiFriProofs.P3.CompactOracle
 import CertiFriProofs.P3.CompactZkTransfer
@@ -8,7 +8,7 @@ import CertiFriProofs.P3.CompactZkTransfer
 /-! # Runtime `BatchLogDegLE 23` Verifier Gate for 64.0-Bit Post-Quantum QROM (`Ix.Cert.MultiStark.BatchLogDeg23`)
 
 CertiFRI's tightened `64.0`-bit post-quantum standard-QRO soundness theorems
-(`Ix.Cert.Release05.ixVm2p23_*_stdQro64_uncond`, `ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond`,
+(`Ix.Cert.Security.ixVm2p23_*_stdQro64_uncond`, `ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond`,
 `aggr2p22_16sh_stdQro64_uncond`, `rec2p22_1sh_stdQro64_uncond`, `ep1V6Hop4_stdQro64_uncond`)
 require `CertiFri.Qrom.BatchLogDegLE 23` on the verified batch, whereas the unguarded runtime
 verifiers (`Pinned.verifyBatchBytesPinned`, `OuterCompact.outerAcceptsStrict`) accept traces up to
@@ -55,7 +55,7 @@ namespace Ix.Cert.MultiStark.BatchLogDeg23
 
 open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark CertiFri.Stark.Model
   CertiFri.Qrom CertiFri.Exec.Stark CertiFri.P3.GoldilocksExt3
-  Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.OuterCompact Ix.Cert.Release05
+  Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.OuterCompact Ix.Cert.Security
 
 /-! ## 1. Canonical Cap and Structural Log-Degree Predicates -/
 
@@ -208,7 +208,7 @@ theorem Key.toPinnedSystem_circuits {k : Key} {sys : System Goldilocks Digest}
 
 /-- `keyPreprocessedHeightLeB cap key = true` on a key with `key.toPinnedSystem = some sys`
 directly discharges the exact `hpreH` hypothesis shape required by
-`Ix.Cert.Release05.SecurityAudit` (`InnerV6ShapeBounds.hpreH` / `Ep1V6ShapeBounds.hpreH`):
+`Ix.Cert.Security.SecurityAudit` (`InnerV6ShapeBounds.hpreH` / `Ep1V6ShapeBounds.hpreH`):
 `∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ cap`. -/
 theorem keyPreprocessedHeightLeB_implies_hpreH {cap : Nat} {key : Key}
     {sys : System Goldilocks Digest}
@@ -596,7 +596,7 @@ theorem verifyBatchBytesPinnedLogDeg23_sound
 
 /-- **Preprocessed-height (`hpreH`) bridge for `verifyBatchBytesPinnedWithLogDeg23`**: acceptance
 directly implies BOTH `∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ 23` AND the exact `hpreH`
-hypothesis shape consumed by `Ix.Cert.Release05.SecurityAudit` (`InnerV6ShapeBounds.hpreH` /
+hypothesis shape consumed by `Ix.Cert.Security.SecurityAudit` (`InnerV6ShapeBounds.hpreH` /
 `Ep1V6ShapeBounds.hpreH`):
 `∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23`. -/
 theorem verifyBatchBytesPinnedWithLogDeg23_hpreH
@@ -618,7 +618,7 @@ theorem verifyBatchBytesPinnedWithLogDeg23_hpreH
 
 /-- **Preprocessed-height (`hpreH`) bridge for `verifyBatchBytesPinnedLogDeg23`**: acceptance
 directly implies BOTH `∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ 23` AND the exact `hpreH`
-hypothesis shape consumed by `Ix.Cert.Release05.SecurityAudit`:
+hypothesis shape consumed by `Ix.Cert.Security.SecurityAudit`:
 `∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23`. -/
 theorem verifyBatchBytesPinnedLogDeg23_hpreH
     {vkBytes claimsBytes proofBytes : ByteArray}

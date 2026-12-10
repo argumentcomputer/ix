@@ -272,7 +272,7 @@ shrinker writes its outer proof as one unpinned shard (verified by CertiFRI's co
 verifiers); the pinned form this flag describes is read only by
 `Ix.Cert.MultiStark.Ep1PureVerifier`.
 Verified against Rust by `crates/stark-shrinker/tests/param_mirror.rs` and bridged to
-`CertiFri.FriParams` by `rfl` in `Ix/Cert/Release05/ParamBridge.lean`.
+`CertiFri.FriParams` by `rfl` in `Ix/Cert/Security/ParamBridge.lean`.
 Anonymous constructor syntax `⟨...⟩` is used intentionally so `aiur`'s `lean_mirror_matches`
 continues to see unique `field := value` assignments for `defaultCommitmentParameters` and
 `defaultFriParameters`. -/
@@ -351,12 +351,12 @@ theorems are stated for, and every runtime key floor requires one of them as wel
   `max_log_arity = 1`: CertiFRI `friOk .binary` (`KeyChecks.lean`), the preset of
   `verifyBytesPinned_soundness_v6_569_keyed_checked` (Samuel's 124-bit statements,
   `Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_*`, hypotheses `hbl`, `hqn`,
-  `hqpow`) and of `verifyBytesPinned_soundness_v6_553_keyed_133` (`Ix.Cert.Release05`,
+  `hqpow`) and of `verifyBytesPinned_soundness_v6_553_keyed_133` (`Ix.Cert.Security`,
   `InnerV6ShapeBounds.{hlogBlowup, hnumQueries, hqueryPow}`).
 * Endpoint 1 8-ary keys:
   - **Terminal unpinned one-shard hops (`meetsEp1UnpinnedProvedPreset` / `meetsEp1ProvedPreset`):**
     all three shipped profiles (`compact400KBBalanced` `L = 8`, `compact400KBFast` `L = 8`,
-    `ultraCompact400KBZk` `L = 10`; `Ix.Cert.Release05.ParamBridge.ep1*_toCertiFriParams_eq`).
+    `ultraCompact400KBZk` `L = 10`; `Ix.Cert.Security.ParamBridge.ep1*_toCertiFriParams_eq`).
   - **Stage-1 pinned keys (`meetsEp1PinnedProvedPreset`, `CertiFri.Stark.Preset.pinned = true`):**
     ONLY `compact400KBBalanced` `(4, 8, 3, 58, 0, 28)` (`L = 8`, `C(8,2) = 28`) and
     `ultraCompact400KBZk` `(4, 8, 3, 55, 0, 30)` (`L = 10`, `C(10,2) = 45`). Explicitly

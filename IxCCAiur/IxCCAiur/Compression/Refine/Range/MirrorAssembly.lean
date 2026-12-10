@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.Refine.Range.Assembly
 import IxCCAiur.Compression.Refine.Range.StrictWf
-import IxCCAiur.Compression.Refine.H3.AggrChildren
+import IxCCAiur.Compression.Refine.EndToEnd.AggrChildren
 
 /-! # A range-accepted batch is accepted whole (`Refine.Range.MirrorAssembly`)
 

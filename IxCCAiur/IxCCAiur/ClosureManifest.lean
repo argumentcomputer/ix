@@ -38,7 +38,7 @@ build gates, driver-certified probabilistic theorems, and `CD3RootAgreement` fro
   `CD3RootAgreement` bridges),
 * `IxCCAiur.IxVM.CompiledDriverBridge` (driver-certified single-run/two-run soundness,
   probabilistic `no-False` capstones, and shipped `rowCap`/`hfuel` checks),
-* `IxCC.AiurBackend.Sq5BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below`
+* `IxCC.AiurBackend.BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below`
   and `IxCC.AiurBackend.GeneralDriverSound.generalCertified_big_accepted_grounded_nat_firChain_VSet`.
 
 A change to any definition, inductive, constructor, recursor, or statement type reachable
@@ -107,7 +107,7 @@ def roots : Array Lean.Name := #[
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_strict_withCap,
   ``IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p30_hfuel_2p55_ok,
   ``IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p39_hfuel_2p61_ok,
-  ``IxCC.AiurBackend.Sq5BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below,
+  ``IxCC.AiurBackend.BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below,
   ``IxCC.AiurBackend.GeneralDriverSound.generalCertified_big_accepted_grounded_nat_firChain_VSet]
 
 /-- The committed text of the manifest, relative to the repository root. -/
@@ -115,7 +115,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/ixvm-c-closure-manifest.tx
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IXVM_C_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/ixvm-c-closure-manifest.txt`. -/
-def pinnedDigest : String := "24077b30027d6cc6c84d71a75c3120ba2fb4cf6a5244952757331d2c3070a82e"
+def pinnedDigest : String := "e0d0949039b5a827808170492858d38e3c67965812d138dc458ec0aef8a8bb45"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

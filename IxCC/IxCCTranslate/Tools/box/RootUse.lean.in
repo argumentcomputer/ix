@@ -1,15 +1,15 @@
 import IxCCAiur.Translate.All
 import IxCCAiur.Translate.PureVerifyBridge
 import IxCCAiur.IxVM.CompiledDriverBridge
-import IxCCAiur.Compression.Refine.H3.CompiledIxVM128
-import IxCCAiur.Compression.Refine.H3.CompiledIxVMQrom
-import IxCCAiur.Compression.Refine.H3.CompiledIxVMAggrE2E
-import IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterE2E
-import IxCCAiur.Compression.Refine.H3.FrontendOuterE2E
-import IxCCAiur.Compression.Refine.H3.ConstructiveMultiHopE2E
-import IxCCAiur.Compression.Refine.H3.FrontendTiling2E2E
-import IxCCAiur.Compression.Refine.H3.CompiledIxVMDlcOuterE2E
-import IxCCAiur.Compression.Refine.H3.CompiledIxVMClosureManifest
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVM128
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMQrom
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterE2E
+import IxCCAiur.Compression.Refine.EndToEnd.FrontendOuterE2E
+import IxCCAiur.Compression.Refine.EndToEnd.ConstructiveMultiHopE2E
+import IxCCAiur.Compression.Refine.EndToEnd.FrontendTiling2E2E
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMDlcOuterE2E
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
 
 /-! # The root theorem, canonical encodings, and `CD3RootAgreement` instantiation
 
@@ -26,7 +26,7 @@ compiled-IxVM definitional closure manifest (`CompiledIxVMClosureManifest`), and
   `IxccAll.cd3RootAgreement` and direct end-to-end `Fir.run = .ok (.lit (.nat 1))` corollary
   `IxccAll.verify_eq_one_of_fir_run_one`;
 * concrete `IxccAll.*_instantiated` discharge theorems and `#guard_msgs` axiom fences covering
-  every root in `Refine.H3.CompiledIxVMClosureManifest.roots` (verified by a compile-time
+  every root in `Refine.EndToEnd.CompiledIxVMClosureManifest.roots` (verified by a compile-time
   completeness, binder-discharge, and standard-axiom guard). -/
 
 open IxCC.Translate IxCC.Src IxCCAiur.IxVM
@@ -437,14 +437,14 @@ open IxCC.AiurBackend.StructuredEntry (functionsOnly)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
   (evaluateCertifiedCutoverChecks activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
-open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCCAiur.IxVM.Wire (DigestWords)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain
 open IxCCAiur.IxVM.CompiledEndToEnd
 open IxCCAiur.IxVM.CompiledDriverBridge
-open Refine.H3.CompiledIxVM128
+open Refine.EndToEnd.CompiledIxVM128
 
 /-- **Whole-Closure CD3-Instantiated Driver-Certified `--params-entry` Two-Run Compiled IxVM
 Soundness (`IxccAll.compiled_ixvm_driver_certified_two_run_soundness_instantiated`):**
@@ -547,7 +547,7 @@ theorem compiled_ixvm_driver_certified_two_run_soundness_instantiated.{w}
 
 /-- **Whole-Closure CD3-Instantiated 123-Bit Two-Run Compiled IxVM Soundness
 (`IxccAll.compiled_ixvm_driver_certified_two_run_bits_123_instantiated`):**
-discharges `hRunTrans` on `Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_bits_123`
+discharges `hRunTrans` on `Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_bits_123`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_certified_two_run_bits_123_instantiated.{w}
     (V : Type w) [Ix.Kernel.SetTheory V]
@@ -646,7 +646,7 @@ theorem compiled_ixvm_driver_certified_two_run_bits_123_instantiated.{w}
 /-- **Whole-Closure CD3-Instantiated 124-Bit `VSet.{u}` `no-False` Headline
 (`IxccAll.compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_instantiated`):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_check_no_False_VSet_bits_124`
+`Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_check_no_False_VSet_bits_124`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -743,7 +743,7 @@ theorem compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_instantiated
 
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` 124-Bit `VSet.{u}` `CheckEnv` `no-False` Headline:**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_checkEnv_no_False_VSet_bits_124_withCap`
+`Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_checkEnv_no_False_VSet_bits_124_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_certified_checkEnv_no_False_VSet_bits_124_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -841,7 +841,7 @@ theorem compiled_ixvm_driver_certified_checkEnv_no_False_VSet_bits_124_withCap_i
 
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` 123-Bit `VSet.{u}` True Two-Run `Binding + CheckEnv` `no-False` Headline:**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bits_123_withCap`
+`Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bits_123_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bits_123_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -957,13 +957,13 @@ open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge
-open Ix.Cert.Release05
+open Ix.Cert.Security
 open IxCC.AiurBackend.StructuredEntry (functionsOnly)
 open IxCC.AiurBackend.BigNatWholeProof (BigPtrEqClockBudgetRelative)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
   (evaluateCertifiedCutoverChecks activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
-open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCCAiur.IxVM.Wire (DigestWords)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
@@ -973,11 +973,11 @@ open IxCCAiur.IxVM.CompiledDriverBridge
 open IxCCAiur.Frontend (verifyElabIxonLitePure)
 open IxCCAiur.Frontend.CompiledEndToEnd
   (CertifiedFrontendLinkedBelow FrontendIxVMComposedConclusion)
-open Refine.H3.CompiledIxVMQrom
+open Refine.EndToEnd.CompiledIxVMQrom
 
 /-- **Whole-Closure CD3-Instantiated Full-Cap `61.5`-Bit Standard-QRO `CheckEnv` `no-False`
 Headline (`VSet.{u}`, parametric `rowCap ≤ 2^39`):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -1093,7 +1093,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict_withCap_inst
 /-- **Whole-Closure CD3-Instantiated Full-Cap Two-Run `Binding + CheckEnv` `no-False`
 Standard-QRO Headline (`VSet.{u}` + `ModulesArtifact`, `~61.0b`, parametric `rowCap ≤ 2^39`):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -1223,7 +1223,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_str
 
 /-- **Whole-Closure CD3-Instantiated Tightened `64.0`-Bit `ixvm-2p23` Standard-QRO `CheckEnv`
 `no-False` Headline (`VSet.{u}`, parametric `rowCap ≤ 2^39`):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -1341,7 +1341,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withC
 /-- **Whole-Closure CD3-Instantiated Tightened `64.0`-Bit `ixvm-2p23` Two-Run `Binding + CheckEnv`
 `no-False` Standard-QRO Headline (`VSet.{u}` + `ModulesArtifact`, `~63.5b`, parametric
 `rowCap ≤ 2^39`):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -1476,7 +1476,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
 /-- **Whole-Closure CD3-Instantiated Single-Shared-QRO Full-Cap (`~61.0b`) Frontend
 (`verifyElabIxonLitePure`) → `IxonLite` → Compiled `IxVM` → `VSet.{u}` & `no-False` Headline
 (Parametric `rowCapF, rowCapV ≤ 2^39`):** discharges `hRunTransV` on
-`Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_qrom61_5_strict_withCap` via
+`Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_qrom61_5_strict_withCap` via
 `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_ixon_lite_ixvm_qrom61_5_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -1659,7 +1659,7 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom61_5_strict_withCap_instantiated.{u
 /-- **Whole-Closure CD3-Instantiated Single-Shared-QRO Tightened `ixvm-2p23` (`~63.5b`) Frontend
 (`verifyElabIxonLitePure`) → `IxonLite` → Compiled `IxVM` → `VSet.{u}` & `no-False` Headline
 (Parametric `rowCapF, rowCapV ≤ 2^39`):** discharges `hRunTransV` on
-`Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_qrom64_ixvm2p23_strict_withCap` via
+`Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_qrom64_ixvm2p23_strict_withCap` via
 `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_ixon_lite_ixvm_qrom64_ixvm2p23_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -1847,7 +1847,7 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom64_ixvm2p23_strict_withCap_instanti
 → `IxonLite` → Compiled `IxVM` Two-Run `Binding + check` `no-False` Headline (`~61.10b` full-cap,
 clearing `2^{-61}`, parametric `rowCapF, rowCapV ≤ 2^39`, `strictOk = true`):** discharges
 `hRunTransV` on
-`Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -2051,7 +2051,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_stri
 → `IxonLite` → Compiled `IxVM` Two-Run `Binding + checkEnv` `no-False` Headline (`~61.10b` full-cap,
 clearing `2^{-61}`, parametric `rowCapF, rowCapV ≤ 2^39`, `strictOk = true`):** discharges
 `hRunTransV` on
-`Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -2255,7 +2255,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_s
 → `IxonLite` → Compiled `IxVM` Two-Run `Binding + check` `no-False` Headline (`~63.60b` tightened
 `ixvm-2p23`, clearing `2^{-63.5}`, parametric `rowCapF, rowCapV ≤ 2^39`, `strictOk = true`):**
 discharges `hRunTransV` on
-`Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -2465,7 +2465,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ix
 → `IxonLite` → Compiled `IxVM` Two-Run `Binding + checkEnv` `no-False` Headline (`~63.60b` tightened
 `ixvm-2p23`, clearing `2^{-63.5}`, parametric `rowCapF, rowCapV ≤ 2^39`, `strictOk = true`):**
 discharges `hRunTransV` on
-`Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -2694,20 +2694,20 @@ open IxCC.AiurBackend.StructuredEntry (functionsOnly)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
   (evaluateCertifiedCutoverChecks activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
-open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain
 open IxCCAiur.IxVM.CompiledEndToEnd
 open IxCCAiur.IxVM.Wire (DigestWords)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.PartitionGlue (ParamsByteListOk)
-open Refine.H3.CompiledPcd
+open Refine.EndToEnd.CompiledPcd
   (CompiledAggrEntrySound CompiledAggrStepWitness CompiledAggrWitnessedRel)
-open Refine.H3.CompiledIxVMAggrE2E
+open Refine.EndToEnd.CompiledIxVMAggrE2E
 
 /-- **Whole-Closure CD3-Instantiated Driver-Certified Compiled-IxVM-in-Compiled-Aggregation
 123-Bit Depth-`d` PCD Headline (`IxccAll.compiled_ixvm_driver_aggr_e2e_bits_123_strict_withCap_instantiated`):**
-discharges `hRunTrans` on `Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict_withCap`
+discharges `hRunTrans` on `Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`, pinning the manifest root and constructor CIds to
 `(IxccAll.manifest.root, IxccAll.pureVerifyCIds)`. -/
 theorem compiled_ixvm_driver_aggr_e2e_bits_123_strict_withCap_instantiated.{w}
@@ -2870,7 +2870,7 @@ theorem compiled_ixvm_driver_aggr_e2e_bits_123_strict_withCap_instantiated.{w}
 
 /-- **Whole-Closure CD3-Instantiated Default `2^39` Driver-Certified Compiled-IxVM-in-Compiled-Aggregation
 123-Bit Depth-`d` PCD Headline (`IxccAll.compiled_ixvm_driver_aggr_e2e_bits_123_strict_instantiated`):**
-discharges `hRunTrans` on `Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict`
+discharges `hRunTrans` on `Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_aggr_e2e_bits_123_strict_instantiated.{w}
     (V : Type w) [Ix.Kernel.SetTheory V]
@@ -3031,7 +3031,7 @@ theorem compiled_ixvm_driver_aggr_e2e_bits_123_strict_instantiated.{w}
 
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` `VSet.{u}` Consistency & `no-False`
 123-Bit Depth-`d` PCD Headline:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -3193,7 +3193,7 @@ theorem compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict_
 
 /-- **Whole-Closure CD3-Instantiated Default `2^39` `VSet.{u}` Consistency & `no-False`
 123-Bit Depth-`d` PCD Headline:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -3354,7 +3354,7 @@ theorem compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict_
 
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` Canonical-Decoder `VSet.{u}`
 123-Bit Depth-`d` PCD Headline:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_canonical_VSet_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_canonical_VSet_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_aggr_canonical_VSet_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -3519,7 +3519,7 @@ theorem compiled_ixvm_driver_aggr_canonical_VSet_bits_123_strict_withCap_instant
 
 /-- **Whole-Closure CD3-Instantiated Default `2^39` Canonical-Decoder `VSet.{u}`
 123-Bit Depth-`d` PCD Headline:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_canonical_VSet_bits_123_strict`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_canonical_VSet_bits_123_strict`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_aggr_canonical_VSet_bits_123_strict_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -3683,7 +3683,7 @@ theorem compiled_ixvm_driver_aggr_canonical_VSet_bits_123_strict_instantiated.{u
 
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` Full `VSet.{u}` & `no-False`
 123-Bit Depth-`d` PCD Headline:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -3846,7 +3846,7 @@ theorem compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict_withCap
 
 /-- **Whole-Closure CD3-Instantiated Default `2^39` Full `VSet.{u}` & `no-False`
 123-Bit Depth-`d` PCD Headline:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -4008,7 +4008,7 @@ theorem compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict_instant
 
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` `CompiledLeaf` Sharded `VSet.{u}`
 123-Bit Depth-`d` PCD Headline:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_compiledLeaf_sharded_VSet_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_compiledLeaf_sharded_VSet_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_aggr_compiledLeaf_sharded_VSet_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -4237,7 +4237,7 @@ theorem compiled_ixvm_driver_aggr_compiledLeaf_sharded_VSet_bits_123_strict_with
 
 /-- **Whole-Closure CD3-Instantiated Default `2^39` `CompiledLeaf` Sharded `VSet.{u}`
 123-Bit Depth-`d` PCD Headline:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_compiledLeaf_sharded_VSet_bits_123_strict`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_compiledLeaf_sharded_VSet_bits_123_strict`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_aggr_compiledLeaf_sharded_VSet_bits_123_strict_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -4465,7 +4465,7 @@ theorem compiled_ixvm_driver_aggr_compiledLeaf_sharded_VSet_bits_123_strict_inst
 
 /-- **Whole-Closure CD3-Instantiated `hCoh`-Free `TopoShardOrdered` `CompiledLeaf` Sharded
 `VSet.{u}` 123-Bit Depth-`d` PCD Headline (Parametric `rowCap ≤ 2^39`):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_compiledLeaf_sharded_topoOrdered_VSet_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_compiledLeaf_sharded_topoOrdered_VSet_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_aggr_compiledLeaf_sharded_topoOrdered_VSet_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -4625,7 +4625,7 @@ theorem compiled_ixvm_driver_aggr_compiledLeaf_sharded_topoOrdered_VSet_bits_123
 /-- **Whole-Closure CD3-Instantiated Production Handwritten Aggregator (`MultiStark.aggregateProgram`)
 × Driver-Certified Compiled IxVM + `hCoh`-Free `TopoShardOrdered` `VSet.{u}` 123-Bit Depth-`d` PCD
 Headline (Parametric `rowCap ≤ 2^39`):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -4754,7 +4754,7 @@ theorem compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_
 (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) × Driver-Certified Compiled IxVM
 + `hCoh`-Free `TopoShardOrdered` `VSet.{u}` 123-Bit Depth-`d` PCD Headline (Parametric
 `rowCap ≤ 2^39`):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -4884,7 +4884,7 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_s
 /-- **Whole-Closure CD3-Instantiated Compiled Aggregator × Driver-Certified Compiled IxVM
 Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered` 123-Bit Depth-`d` PCD
 Headline (Parametric `rowCap ≤ 2^39`):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_catalog_VSet_bits_123_strict_withCap` via
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_catalog_VSet_bits_123_strict_withCap` via
 `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_aggr_catalog_VSet_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -5042,7 +5042,7 @@ theorem compiled_ixvm_driver_aggr_catalog_VSet_bits_123_strict_withCap_instantia
 × Driver-Certified Compiled IxVM Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` +
 `TopoShardOrdered` 123-Bit Depth-`d` PCD Headline (Parametric `rowCap ≤ 2^39`):** discharges
 `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -5173,7 +5173,7 @@ theorem compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withC
 (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) × Driver-Certified Compiled IxVM
 Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered` 123-Bit Depth-`d` PCD
 Headline (Parametric `rowCap ≤ 2^39`):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -5306,7 +5306,7 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCa
 × Driver-Certified Compiled IxVM Shape-17 `DynamicLink` (`EvalSound → R x y` & `PropSound → P x`) +
 `VSet.{u}` + `TopoShardOrdered` 123-Bit Depth-`d` PCD Headline (Parametric `rowCap ≤ 2^39`):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -5437,7 +5437,7 @@ theorem compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCa
 (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) × Driver-Certified Compiled IxVM
 Shape-17 `DynamicLink` (`EvalSound → R x y` & `PropSound → P x`) + `VSet.{u}` + `TopoShardOrdered`
 123-Bit Depth-`d` PCD Headline (Parametric `rowCap ≤ 2^39`):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -5570,7 +5570,7 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap
 × Driver-Certified Compiled IxVM Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` + `VSet.{u}` +
 `TopoShardOrdered` 123-Bit Depth-`d` PCD Headline (Parametric `rowCap ≤ 2^39`):** discharges
 `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -5702,7 +5702,7 @@ theorem compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_strict_wit
 (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) × Driver-Certified Compiled IxVM
 Shape-18 Mode 1 / Mode 3a Linked `CheckEnv` + `VSet.{u}` + `TopoShardOrdered` 123-Bit Depth-`d` PCD
 Headline (Parametric `rowCap ≤ 2^39`):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -5862,22 +5862,22 @@ open IxCC.AiurBackend.StructuredEntry (functionsOnly)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
   (evaluateCertifiedCutoverChecks activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
-open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain
 open IxCCAiur.IxVM.CompiledEndToEnd
 open Refine.Outer (OuterMirrorLenientHolds)
-open Refine.H3.CompiledPcd
+open Refine.EndToEnd.CompiledPcd
   (CompiledAggrEntrySound CompiledAggrStepWitness CompiledAggrWitnessedRel)
-open Refine.H3.CompiledIxVMAggrE2E
-open Refine.H3.CompiledIxVMOuterE2E
+open Refine.EndToEnd.CompiledIxVMAggrE2E
+open Refine.EndToEnd.CompiledIxVMOuterE2E
 open Ix.Cert.Aggr
 open Ix.DynamicLink
 open _root_.Aggr
 
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` 3-Stage Transparent `OuterCompact`
 → Compiled-IxVM-in-Aggr (`VSet.{u}`) 122–123-Bit E2E:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_compact_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -6075,7 +6075,7 @@ theorem compiled_ixvm_outer_compact_vset_e2e_bits_123_strict_withCap_instantiate
 
 /-- **Whole-Closure CD3-Instantiated Default `2^39` 3-Stage Transparent `OuterCompact`
 → Compiled-IxVM-in-Aggr (`VSet.{u}`) 122–123-Bit E2E:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_vset_e2e_bits_123_strict`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_vset_e2e_bits_123_strict`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_compact_vset_e2e_bits_123_strict_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -6272,7 +6272,7 @@ theorem compiled_ixvm_outer_compact_vset_e2e_bits_123_strict_instantiated.{u}
 
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` 3-Stage Hiding/ZK `OuterCompact`
 → Compiled-IxVM-in-Aggr (`VSet.{u}`) 122–123-Bit E2E:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -6469,7 +6469,7 @@ theorem compiled_ixvm_outer_zk_vset_e2e_bits_123_strict_withCap_instantiated.{u}
 
 /-- **Whole-Closure CD3-Instantiated Default `2^39` 3-Stage Hiding/ZK `OuterCompact`
 → Compiled-IxVM-in-Aggr (`VSet.{u}`) 122–123-Bit E2E:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_vset_e2e_bits_123_strict`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_vset_e2e_bits_123_strict`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_vset_e2e_bits_123_strict_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -6665,7 +6665,7 @@ theorem compiled_ixvm_outer_zk_vset_e2e_bits_123_strict_instantiated.{u}
 
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` Route D EP1 Balanced Compiled Outer
 → Compiled-IxVM-in-Aggr (`VSet.{u}`) 122–123-Bit E2E:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_ep1_balanced_outer_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_ep1_balanced_outer_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_ep1_balanced_outer_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -6910,7 +6910,7 @@ theorem compiled_ixvm_ep1_balanced_outer_e2e_bits_123_strict_withCap_instantiate
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` Option C (`SingleCircuit`) Live-`OuterVerify`
 4-Hop `LeanTiling2V1` Outer → Compiled-IxVM-in-Aggr (`VSet.{u}`) 122–123-Bit E2E:**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_tiling2_single_of_outerVerify_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_tiling2_single_of_outerVerify_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_tiling2_single_of_outerVerify_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -7085,7 +7085,7 @@ theorem compiled_ixvm_tiling2_single_of_outerVerify_vset_e2e_bits_123_strict_wit
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` Option B (`MixedCompact`, STRICT UNGUARDED)
 4-Hop `LeanTiling2V1` Outer → Compiled-IxVM-in-Aggr (`VSet.{u}`) 122–123-Bit E2E:**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_tiling2_mixed_strict_outer_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_tiling2_mixed_strict_outer_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_tiling2_mixed_strict_outer_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -7260,7 +7260,7 @@ theorem compiled_ixvm_tiling2_mixed_strict_outer_vset_e2e_bits_123_strict_withCa
 
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` Grand Unified 3-Stage Outer
 + `CompiledLeaf.compiledLeafShardedAggrSemantics` + `VSet.{u}` E2E:** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_compiledLeaf_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_compiledLeaf_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_compact_compiledLeaf_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -7482,7 +7482,7 @@ theorem compiled_ixvm_outer_compact_compiledLeaf_vset_e2e_bits_123_strict_withCa
 /-- **Whole-Closure CD3-Instantiated Route D Compiled EP1 `"balanced"` → Option C
 (`SingleCircuit`, 4-Hop `LeanTiling2V1`) 3-Stage Compiled-IxVM-in-Aggr `VSet.{u}` E2E (122–123
 bits, UNGUARDED):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_ep1_balanced_tiling2_single_outer_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_ep1_balanced_tiling2_single_outer_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_ep1_balanced_tiling2_single_outer_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -7660,7 +7660,7 @@ theorem compiled_ixvm_ep1_balanced_tiling2_single_outer_vset_e2e_bits_123_strict
 /-- **Whole-Closure CD3-Instantiated Route D Strict Compiled EP1 `"balanced"` → Option B
 (`MixedCompact`, 4-Hop `LeanTiling2V1`) 3-Stage Compiled-IxVM-in-Aggr `VSet.{u}` E2E (122–123 bits,
 UNGUARDED):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_ep1_balanced_strict_tiling2_mixed_outer_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_ep1_balanced_strict_tiling2_mixed_outer_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_ep1_balanced_strict_tiling2_mixed_outer_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -7838,7 +7838,7 @@ theorem compiled_ixvm_ep1_balanced_strict_tiling2_mixed_outer_vset_e2e_bits_123_
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` 3-Stage Transparent `OuterCompact`
 + `hCoh`-Free `TopoShardOrdered` `CompiledLeaf` Sharded `VSet.{u}` E2E (122–123 bits):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -8032,7 +8032,7 @@ theorem compiled_ixvm_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2e_bi
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` 3-Stage Transparent `OuterCompact`
 → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Certified Compiled IxVM
 + `hCoh`-Free `TopoShardOrdered` `VSet.{u}` E2E (122–123 bits):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -8187,7 +8187,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2
 `OuterCompact` → Production Fixed-Leaf-VK Handwritten Aggregator
 (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Driver-Certified Compiled IxVM
 + `hCoh`-Free `TopoShardOrdered` `VSet.{u}` E2E (122–123 bits):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -8343,7 +8343,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
 /-- **Whole-Closure CD3-Instantiated Parametric `rowCap` 3-Stage Hiding / ZK `OuterZkCompact`
 (`--stark-zk`) + `hCoh`-Free `TopoShardOrdered` `CompiledLeaf` Sharded `VSet.{u}` E2E
 (122–123 bits):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -8537,7 +8537,7 @@ theorem compiled_ixvm_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_12
 (`--stark-zk`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) →
 Certified Compiled IxVM + `hCoh`-Free `TopoShardOrdered` `VSet.{u}` E2E (122–123 bits):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -8691,7 +8691,7 @@ theorem compiled_ixvm_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bit
 `OuterZkCompact` (`--stark-zk`) → Production Fixed-Leaf-VK Handwritten Aggregator
 (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Driver-Certified Compiled IxVM
 + `hCoh`-Free `TopoShardOrdered` `VSet.{u}` E2E (122–123 bits):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -8847,7 +8847,7 @@ theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits
 Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Driver-Certified Compiled IxVM
 Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered` (122–123 bits):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -9003,7 +9003,7 @@ Production Fixed-Leaf-VK Handwritten Aggregator
 (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Driver-Certified Compiled IxVM
 Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered` (122–123 bits):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -9160,7 +9160,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_st
 → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Driver-Certified Compiled IxVM
 Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered` (122–123 bits):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -9315,7 +9315,7 @@ theorem compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict
 (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Driver-Certified Compiled IxVM
 Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered` (122–123 bits):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -9470,7 +9470,7 @@ theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_
 /-- **Whole-Closure CD3-Instantiated Pinned-VK Hiding / ZK (`--stark-zk`) Option C
 (`SingleCircuit`, UNGUARDED) 4-Hop `LeanTiling2V1` 3-Stage E2E (`122–123` bits):** discharges
 `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_zk_tiling2_single_pinnedVk_outer_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_zk_tiling2_single_pinnedVk_outer_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_zk_tiling2_single_pinnedVk_outer_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -9640,7 +9640,7 @@ theorem compiled_ixvm_zk_tiling2_single_pinnedVk_outer_vset_e2e_bits_123_strict_
 /-- **Whole-Closure CD3-Instantiated Pinned-VK Hiding / ZK (`--stark-zk`) Option B
 (`MixedCompact`, STRICT UNGUARDED `outerProfileStrict true`) 4-Hop `LeanTiling2V1` 3-Stage E2E
 (`122–123` bits):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_outer_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_outer_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_outer_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -9811,7 +9811,7 @@ theorem compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_outer_vset_e2e_bits_123_st
 (`--stark-zk`, `IXSTARK6` v3 with `fixed.isEmpty`) → Production Handwritten Aggregator
 (`MultiStark.aggregateProgram`) → Driver-Certified Compiled IxVM (`hCoh`-Free `TopoShardOrdered`
 Sharded `PartitionGlue` & `CompiledLeaf` in `VSet.{u}`, 122–123 bits):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -9967,7 +9967,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vse
 (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Driver-Certified Compiled IxVM
 (`hCoh`-Free `TopoShardOrdered` Sharded `PartitionGlue` & `CompiledLeaf` in `VSet.{u}`,
 122–123 bits):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -10124,7 +10124,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset
 (`--stark-zk`, `IXSTARK6` v3 with `fixed.isEmpty`) → Production Handwritten Aggregator
 (`MultiStark.aggregateProgram`) → Driver-Certified Compiled IxVM (Multi-Member Shape-16 `Catalog`
 (`.ixc`) + `VSet.{u}` + `TopoShardOrdered`, 122–123 bits):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -10283,7 +10283,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_1
 (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Driver-Certified Compiled IxVM
 (Multi-Member Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` + `TopoShardOrdered`, 122–123 bits):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -10442,7 +10442,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_12
 /-- **Whole-Closure CD3-Instantiated Constructive, Bridge-Free Transparent Option C
 (`SingleCircuit`, UNGUARDED) 4-Hop `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`)
 3-Stage E2E (`122–123` bits):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_tiling2_single_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_tiling2_single_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees` with ZERO `OuterTiling2SingleMirrorBridge` hypothesis. -/
 theorem compiled_ixvm_tiling2_single_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -10622,7 +10622,7 @@ theorem compiled_ixvm_tiling2_single_narrow_constructive_outer_vset_e2e_bits_123
 (`MixedCompact`, STRICT UNGUARDED `outerProfileStrict false`) 4-Hop `LeanTiling2V1`
 (`MultiStark.StarkShrinkNarrow.recursionProgram`) 3-Stage E2E (`122–123` bits):** discharges
 `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_tiling2_mixed_strict_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_tiling2_mixed_strict_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees` with ZERO `OuterTiling2MixedMirrorBridge` hypothesis. -/
 theorem compiled_ixvm_tiling2_mixed_strict_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -10802,7 +10802,7 @@ theorem compiled_ixvm_tiling2_mixed_strict_narrow_constructive_outer_vset_e2e_bi
 (`--stark-zk`) Option C (`SingleCircuit`, UNGUARDED) 4-Hop `LeanTiling2V1`
 (`MultiStark.StarkShrinkNarrow.recursionProgram`) 3-Stage E2E (`122–123` bits):** discharges
 `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_zk_tiling2_single_pinnedVk_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_zk_tiling2_single_pinnedVk_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees` with ZERO `OuterTiling2SingleMirrorBridge` hypothesis. -/
 theorem compiled_ixvm_zk_tiling2_single_pinnedVk_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -10980,7 +10980,7 @@ theorem compiled_ixvm_zk_tiling2_single_pinnedVk_narrow_constructive_outer_vset_
 (`--stark-zk`) Option B (`MixedCompact`, STRICT UNGUARDED `outerProfileStrict true`) 4-Hop
 `LeanTiling2V1` (`MultiStark.StarkShrinkNarrow.recursionProgram`) 3-Stage E2E (`122–123` bits):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMOuterE2E.compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees` with ZERO `OuterTiling2MixedMirrorBridge` hypothesis. -/
 theorem compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -11184,7 +11184,7 @@ open IxCC.AiurBackend.BigNatWholeProof (BigPtrEqClockBudgetRelative)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
   (evaluateCertifiedCutoverChecks activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
-open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain (AcceptedBatchInWithCap rootChecksFields8B)
 open IxCCAiur.IxVM.CompiledEndToEnd
@@ -11192,17 +11192,17 @@ open IxCCAiur.Frontend (verifyElabIxonLitePure)
 open IxCCAiur.Frontend.CompiledEndToEnd
   (CertifiedFrontendLinkedBelow CompiledElabIxonLiteConclusion)
 open Refine.Outer (OuterMirrorLenientHolds)
-open Refine.H3.CompiledPcd
+open Refine.EndToEnd.CompiledPcd
   (CompiledAggrEntrySound CompiledAggrStepWitness CompiledAggrWitnessedRel)
-open Refine.H3.CompiledIxVMAggrE2E
-open Refine.H3.CompiledIxVMOuterE2E
-open Refine.H3.FrontendOuterE2E
+open Refine.EndToEnd.CompiledIxVMAggrE2E
+open Refine.EndToEnd.CompiledIxVMOuterE2E
+open Refine.EndToEnd.FrontendOuterE2E
 
 /-- **Whole-Closure CD3-Instantiated 4-Stage Shared-Oracle Transparent `OuterCompact`
 → Compiled Aggregator → Driver-Certified Compiled `IxVM` + Compiled Frontend
 (`verifyElabIxonLitePure`) + `hCoh`-Free `TopoShardOrdered` Sharded Gluing in `VSet.{u}`
 (122–123 bits):** discharges `hRunTrans` on
-`Refine.H3.FrontendOuterE2E.compiled_frontend_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap`
+`Refine.EndToEnd.FrontendOuterE2E.compiled_frontend_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -11419,7 +11419,7 @@ theorem compiled_frontend_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2
 → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Driver-Certified Compiled
 `IxVM` + Compiled Frontend (`verifyElabIxonLitePure`) + `hCoh`-Free `TopoShardOrdered` Sharded
 Gluing in `VSet.{u}` (122–123 bits):** discharges `hRunTrans` on
-`Refine.H3.FrontendOuterE2E.compiled_frontend_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap`
+`Refine.EndToEnd.FrontendOuterE2E.compiled_frontend_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -11634,7 +11634,7 @@ theorem compiled_frontend_outer_compact_handwritten_aggr_sharded_topoOrdered_vse
 `OuterCompact` → Production Fixed-Leaf-VK Handwritten Aggregator (`FixedIxvmKey`) →
 Driver-Certified Compiled `IxVM` + Compiled Frontend (`verifyElabIxonLitePure`) + `hCoh`-Free
 `TopoShardOrdered` Sharded Gluing in `VSet.{u}` (122–123 bits):** discharges `hRunTrans` on
-`Refine.H3.FrontendOuterE2E.compiled_frontend_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap`
+`Refine.EndToEnd.FrontendOuterE2E.compiled_frontend_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -11851,7 +11851,7 @@ theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset
 (`--stark-zk`) → Compiled Aggregator → Driver-Certified Compiled `IxVM` + Compiled Frontend
 (`verifyElabIxonLitePure`) + `hCoh`-Free `TopoShardOrdered` Sharded Gluing in `VSet.{u}`:**
 discharges `hRunTrans` on
-`Refine.H3.FrontendOuterE2E.compiled_frontend_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.FrontendOuterE2E.compiled_frontend_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -12065,7 +12065,7 @@ theorem compiled_frontend_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bit
 (`--stark-zk`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) →
 Driver-Certified Compiled `IxVM` + Compiled Frontend (`verifyElabIxonLitePure`) + `hCoh`-Free
 `TopoShardOrdered` Sharded Gluing in `VSet.{u}`:** discharges `hRunTrans` on
-`Refine.H3.FrontendOuterE2E.compiled_frontend_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.FrontendOuterE2E.compiled_frontend_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -12278,7 +12278,7 @@ theorem compiled_frontend_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e
 (`FixedIxvmKey`) → Driver-Certified Compiled `IxVM` + Compiled Frontend
 (`verifyElabIxonLitePure`) + `hCoh`-Free `TopoShardOrdered` Sharded Gluing in `VSet.{u}`:**
 discharges `hRunTrans` on
-`Refine.H3.FrontendOuterE2E.compiled_frontend_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.FrontendOuterE2E.compiled_frontend_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -12492,7 +12492,7 @@ theorem compiled_frontend_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_
 → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Driver-Certified Compiled
 `IxVM` + Compiled Frontend (`verifyElabIxonLitePure`) → Multi-Member Shape-16 `Catalog` (`.ixc`) +
 `VSet.{u}` Capstone:** discharges `hRunTrans` on
-`Refine.H3.FrontendOuterE2E.compiled_frontend_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_122_strict_withCap`
+`Refine.EndToEnd.FrontendOuterE2E.compiled_frontend_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_122_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_122_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -12714,7 +12714,7 @@ theorem compiled_frontend_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_1
 (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Driver-Certified Compiled `IxVM`
 + Compiled Frontend (`verifyElabIxonLitePure`) → Multi-Member Shape-16 `Catalog` (`.ixc`) +
 `VSet.{u}` Capstone:** discharges `hRunTrans` on
-`Refine.H3.FrontendOuterE2E.compiled_frontend_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_122_strict_withCap`
+`Refine.EndToEnd.FrontendOuterE2E.compiled_frontend_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_122_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_122_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -12937,7 +12937,7 @@ theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_12
 (`--stark-zk`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) →
 Driver-Certified Compiled `IxVM` + Compiled Frontend (`verifyElabIxonLitePure`) → Multi-Member
 Shape-16 `Catalog` (`.ixc`) + `VSet.{u}` Capstone:** discharges `hRunTrans` on
-`Refine.H3.FrontendOuterE2E.compiled_frontend_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.FrontendOuterE2E.compiled_frontend_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -13156,7 +13156,7 @@ theorem compiled_frontend_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_st
 (`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) → Driver-Certified Compiled `IxVM`
 + Compiled Frontend (`verifyElabIxonLitePure`) → Multi-Member Shape-16 `Catalog` (`.ixc`) +
 `VSet.{u}` Capstone:** discharges `hRunTrans` on
-`Refine.H3.FrontendOuterE2E.compiled_frontend_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.FrontendOuterE2E.compiled_frontend_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap_instantiated.{u}
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -13394,14 +13394,14 @@ open IxCC.AiurBackend.StructuredEntry (functionsOnly)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
   (evaluateCertifiedCutoverChecks activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
-open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain
 open IxCCAiur.IxVM.CompiledEndToEnd
-open Refine.H3.CompiledPcd (CompiledAggrEntrySound)
-open Refine.H3.CompiledIxVMAggrE2E
-open Refine.H3.CompiledIxVMOuterE2E
-open Refine.H3.ConstructiveMultiHopE2E
+open Refine.EndToEnd.CompiledPcd (CompiledAggrEntrySound)
+open Refine.EndToEnd.CompiledIxVMAggrE2E
+open Refine.EndToEnd.CompiledIxVMOuterE2E
+open Refine.EndToEnd.ConstructiveMultiHopE2E
 open Ix.DynamicLink
 open _root_.Aggr
 
@@ -13474,7 +13474,7 @@ include hdecA hchkA hsA linkA unitA hEntryA hFrontDrv hLinkDrv hStrict hag hBind
 
 /-- **Whole-Closure CD3-Instantiated Arbitrary `(m + 1)`-Hop Heterogeneous Constructive
 Bridge-Free `LeanTiling2V1` 3-Stage E2E (`122–123` bits):** discharges `hRunTrans` on
-`Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.ConstructiveMultiHopE2E.compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap_instantiated
     {m : ℕ} (hops : Fin (m + 1) → ConstructiveNarrowHop) :
@@ -13487,7 +13487,7 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_1
 
 /-- **Whole-Closure CD3-Instantiated 4-Hop (`compactFourHops = 4`) Heterogeneous Constructive
 Bridge-Free `LeanTiling2V1` 3-Stage E2E (`122–123` bits):** discharges `hRunTrans` on
-`Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_4hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.ConstructiveMultiHopE2E.compiled_ixvm_4hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap_instantiated
     (hops : Fin compactFourHops → ConstructiveNarrowHop) :
@@ -13502,7 +13502,7 @@ theorem compiled_ixvm_4hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_s
 /-- **Whole-Closure CD3-Instantiated RC2 8-Hop (`maxAiurHops = 8`) Transparent Option C
 (`SingleCircuit`, UNGUARDED) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E (`122–123` bits):**
 discharges `hRunTrans` on
-`Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_8hop_tiling2_single_narrow_constructive_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.ConstructiveMultiHopE2E.compiled_ixvm_8hop_tiling2_single_narrow_constructive_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_vset_e2e_bits_123_strict_withCap_instantiated
     (hops : Fin maxAiurHops → NarrowSingleTransparentHop) :
@@ -13517,7 +13517,7 @@ theorem compiled_ixvm_8hop_tiling2_single_narrow_constructive_vset_e2e_bits_123_
 /-- **Whole-Closure CD3-Instantiated RC2 8-Hop (`maxAiurHops = 8`) Transparent Option B
 (`MixedCompact`, STRICT UNGUARDED) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E
 (`122–123` bits):** discharges `hRunTrans` on
-`Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.ConstructiveMultiHopE2E.compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_vset_e2e_bits_123_strict_withCap_instantiated
     (hops : Fin maxAiurHops → NarrowMixedStrictTransparentHop) :
@@ -13532,7 +13532,7 @@ theorem compiled_ixvm_8hop_tiling2_mixed_strict_narrow_constructive_vset_e2e_bit
 /-- **Whole-Closure CD3-Instantiated RC2 8-Hop (`maxAiurHops = 8`) Pinned-VK Hiding `--stark-zk`
 Option C (`SingleCircuit`, UNGUARDED) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E
 (`122–123` bits):** discharges `hRunTrans` on
-`Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.ConstructiveMultiHopE2E.compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_vset_e2e_bits_123_strict_withCap_instantiated
     (hops : Fin maxAiurHops → NarrowSingleZkPinnedVkHop) :
@@ -13549,7 +13549,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_single_pinnedVk_narrow_constructive_vset_e
 /-- **Whole-Closure CD3-Instantiated RC2 8-Hop (`maxAiurHops = 8`) Pinned-VK Hiding `--stark-zk`
 Option B (`MixedCompact`, STRICT UNGUARDED) Constructive Bridge-Free `LeanTiling2V1` 3-Stage E2E
 (`122–123` bits):** discharges `hRunTrans` on
-`Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.ConstructiveMultiHopE2E.compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_vset_e2e_bits_123_strict_withCap_instantiated
     (hops : Fin maxAiurHops → NarrowMixedStrictZkPinnedVkHop) :
@@ -13565,7 +13565,7 @@ theorem compiled_ixvm_8hop_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_v
 
 /-- **Whole-Closure CD3-Instantiated RC2 8-Hop (`maxAiurHops = 8`) Heterogeneous Constructive
 Bridge-Free `LeanTiling2V1` 3-Stage E2E (`122–123` bits):** discharges `hRunTrans` on
-`Refine.H3.ConstructiveMultiHopE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.ConstructiveMultiHopE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_8hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap_instantiated
     (hops : Fin maxAiurHops → ConstructiveNarrowHop) :
@@ -13607,17 +13607,17 @@ open IxCC.AiurBackend.BigNatWholeProof (BigPtrEqClockBudgetRelative)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
   (evaluateCertifiedCutoverChecks activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
-open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain (AcceptedBatchInWithCap rootChecksFields8B)
 open IxCCAiur.IxVM.CompiledEndToEnd
 open IxCCAiur.Frontend (verifyElabIxonLitePure)
 open IxCCAiur.Frontend.CompiledEndToEnd
   (CertifiedFrontendLinkedBelow CompiledElabIxonLiteConclusion)
-open Refine.H3.CompiledIxVMAggrE2E
-open Refine.H3.CompiledIxVMOuterE2E
-open Refine.H3.FrontendOuterE2E
-open Refine.H3.FrontendTiling2E2E
+open Refine.EndToEnd.CompiledIxVMAggrE2E
+open Refine.EndToEnd.CompiledIxVMOuterE2E
+open Refine.EndToEnd.FrontendOuterE2E
+open Refine.EndToEnd.FrontendTiling2E2E
 
 section FrontendTiling2ShardedInstantiations
 
@@ -14806,16 +14806,16 @@ open IxCC.AiurBackend.BigNatWholeProof (BigPtrEqClockBudgetRelative)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
   (evaluateCertifiedCutoverChecks activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
-open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain (rootChecksFields8B)
 open IxCCAiur.IxVM.CompiledEndToEnd
 open IxCCAiur.Frontend (verifyElabIxonLitePure)
 open IxCCAiur.Frontend.CompiledEndToEnd (CertifiedFrontendLinkedBelow)
 open Refine.Outer (OuterMirrorLenientHolds)
-open Refine.H3.CompiledIxVMAggrE2E
-open Refine.H3.CompiledIxVMOuterE2E
-open Refine.H3.CompiledIxVMDlcOuterE2E
+open Refine.EndToEnd.CompiledIxVMAggrE2E
+open Refine.EndToEnd.CompiledIxVMOuterE2E
+open Refine.EndToEnd.CompiledIxVMDlcOuterE2E
 
 section DynamicLinkHandwrittenInstantiations
 
@@ -14890,7 +14890,7 @@ include hDLTrace hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hag hBind c23 hBindF
 /-- **Whole-Closure CD3-Instantiated 3-Stage Pinned-VK `--stark-zk` `OuterZkCompact` → Production
 Handwritten Aggregator → Driver-Certified Compiled `IxVM` (Shape-17 `DynamicLink`, 122–123 bits):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMDlcOuterE2E.compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMDlcOuterE2E.compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap_instantiated
     {profile : String} {vkBytesO claims proof : ByteArray}
@@ -14972,7 +14972,7 @@ include cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hp
 /-- **Whole-Closure CD3-Instantiated 4-Stage Transparent `OuterCompact` → Production Handwritten
 Aggregator → Compiled `IxVM` + Compiled Frontend (Shape-17 `DynamicLink`, 122–123 bits):**
 discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMDlcOuterE2E.compiled_frontend_outer_compact_handwritten_aggr_dynamicLink_vset_e2e_bits_122_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMDlcOuterE2E.compiled_frontend_outer_compact_handwritten_aggr_dynamicLink_vset_e2e_bits_122_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_outer_compact_handwritten_aggr_dynamicLink_vset_e2e_bits_122_strict_withCap_instantiated
     {profile : String} {Pf : CertiFri.Stark.Profile} {pre : Preset}
@@ -15131,7 +15131,7 @@ include hWf hStep hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hag hBind c23 hBind
 /-- **Whole-Closure CD3-Instantiated 3-Stage Pinned-VK `--stark-zk` `OuterZkCompact` → Production
 Fixed-Leaf-VK Handwritten Aggregator → Driver-Certified Compiled `IxVM` (Shape-18 Mode 1 / Mode 3a
 Linked `CheckEnv`, 122–123 bits):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMDlcOuterE2E.compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMDlcOuterE2E.compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap_instantiated
     {profile : String} {vkBytesO claims proof : ByteArray}
@@ -15213,7 +15213,7 @@ include cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hp
 /-- **Whole-Closure CD3-Instantiated 4-Stage Transparent `OuterCompact` → Production Fixed-Leaf-VK
 Handwritten Aggregator → Compiled `IxVM` + Compiled Frontend (Shape-18 Mode 1 / Mode 3a Linked
 `CheckEnv`, 122–123 bits):** discharges `hRunTrans` on
-`Refine.H3.CompiledIxVMDlcOuterE2E.compiled_frontend_outer_compact_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_122_strict_withCap`
+`Refine.EndToEnd.CompiledIxVMDlcOuterE2E.compiled_frontend_outer_compact_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_122_strict_withCap`
 via `IxccAll.verify_run_of_agrees`. -/
 theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_122_strict_withCap_instantiated
     {profile : String} {Pf : CertiFri.Stark.Profile} {pre : Preset}
@@ -15699,7 +15699,7 @@ end IxccAll
 
 /-! ## Remaining `CompiledIxVMClosureManifest` roots (full 202/202 closure coverage)
 
-Every root in `Refine.H3.CompiledIxVMClosureManifest.roots` that quantifies over an abstract
+Every root in `Refine.EndToEnd.CompiledIxVMClosureManifest.roots` that quantifies over an abstract
 `IxCC.Src.run` translator witness (`hRunTrans`) or `CD3RootAgreement` witness is discharged
 against `IxccAll.manifest` and `IxccAll.pureVerifyCIds` via Lean's kernel (`Lean.addDecl`) into
 `IxccAll.<short>_instantiated`, locked by an explicit `#guard_msgs` `#print axioms` fence below,
@@ -15877,104 +15877,104 @@ local elab "ixcc_instantiate_cd3 " id:ident : command =>
     instantiateCd3Root name
 
 -- 96 remaining `hRunTrans` manifest roots
-ixcc_instantiate_root Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124
-ixcc_instantiate_root Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_bits_123_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_checkEnv_no_False_VSet_bits_124
-ixcc_instantiate_root Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_binding_check_no_False_VSet_bits_123
-ixcc_instantiate_root Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bits_123
-ixcc_instantiate_root Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_sharded_glue_VSet_bits_123_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_sharded_glue_VSet_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_compiledLeaf_sharded_topoOrdered_VSet_bits_123_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_catalog_VSet_bits_123_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict
-ixcc_instantiate_root Refine.H3.FrontendMultiHopE2E.compiled_frontend_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
-ixcc_instantiate_root Refine.H3.FrontendMultiHopE2E.compiled_frontend_8hop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.FrontendMultiHopE2E.compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.FrontendMultiHopE2E.compiled_frontend_8hop_heterogeneous_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.FrontendMultiHopE2E.compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.ConstructiveMultiHopAllShapesE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.ConstructiveMultiHopAllShapesE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.ConstructiveMultiHopAllShapesE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.ConstructiveMultiHopAllShapesE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterQrom.compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterQrom.compiled_ixvm_ep1_tiling2_mixed_strict_narrow_qrom63_5_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterQrom.compiled_ixvm_two_run_ep1_tiling2_single_narrow_qrom63_5_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterQrom.compiled_frontend_ixvm_ep1_outerRec_outer_mirror_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterQrom.compiled_frontend_ixvm_ep1_tiling2_single_narrow_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterQrom.compiled_frontend_ixvm_aggr_catalog_vset_qrom61_5_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterQrom.compiled_frontend_ixvm_aggr_dynamicLink_vset_qrom61_5_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterQrom.compiled_frontend_ixvm_aggr_linkedCheckEnv_vset_qrom61_5_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_qrom63_5_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_8hop_ep1_tiling2_single_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMDlcWitness.compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMDlcWitness.compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMDlcWitness.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMDlcWitness.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
-ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_ixvm_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
-ixcc_instantiate_root Refine.H3.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
-ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e
-ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e
-ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
-ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
-ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e
-ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e
-ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
-ixcc_instantiate_root Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
-ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_shippedOuterCompact_single_qrom61_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_two_run_shippedOuterCompact_single_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_frontend_ixon_lite_ixvm_shippedOuterCompact_single_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_shippedOuterZkCompact_single_qrom61_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom61_5_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMShippedOuterQrom.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom64_ixvm2p23_strict_withCap
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_extract_handwritten_aggr_vset_no_False_e2e
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_shipped_8hop_extract_fixed_ixvm_aggr_vset_no_False_e2e
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
-ixcc_instantiate_root Refine.H3.CompiledIxVMOuterExtract.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
-ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_qrom61_5_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_qrom64_ixvm2p23_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ixvm2p23_strict
-ixcc_instantiate_root Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict
-ixcc_instantiate_root IxCC.AiurBackend.Sq8ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
-ixcc_instantiate_root IxCC.AiurBackend.Sq8ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_bits_123_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_checkEnv_no_False_VSet_bits_124
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_binding_check_no_False_VSet_bits_123
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bits_123
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_sharded_glue_VSet_bits_123_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_sharded_glue_VSet_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_compiledLeaf_sharded_topoOrdered_VSet_bits_123_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_catalog_VSet_bits_123_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict
+ixcc_instantiate_root Refine.EndToEnd.FrontendMultiHopE2E.compiled_frontend_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.FrontendMultiHopE2E.compiled_frontend_8hop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.FrontendMultiHopE2E.compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.FrontendMultiHopE2E.compiled_frontend_8hop_heterogeneous_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.FrontendMultiHopE2E.compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_ep1_tiling2_mixed_strict_narrow_qrom63_5_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_two_run_ep1_tiling2_single_narrow_qrom63_5_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_frontend_ixvm_ep1_outerRec_outer_mirror_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_frontend_ixvm_ep1_tiling2_single_narrow_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_frontend_ixvm_aggr_catalog_vset_qrom61_5_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_frontend_ixvm_aggr_dynamicLink_vset_qrom61_5_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_frontend_ixvm_aggr_linkedCheckEnv_vset_qrom61_5_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMFullQrom.compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMFullQrom.compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMFullQrom.compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_qrom63_5_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMFullQrom.compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMFullQrom.compiled_ixvm_8hop_ep1_tiling2_single_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_tiling2_single_catalog_vset_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_tiling2_single_dynamicLink_vset_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMFullQrom.compiled_ixvm_aggr_8hop_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMDlcWitness.compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMDlcWitness.compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMDlcWitness.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_handwritten_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMDlcWitness.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompressWrapMultiHopE2E.compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompressWrapMultiHopE2E.compiled_ixvm_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e
+ixcc_instantiate_root Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e
+ixcc_instantiate_root Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
+ixcc_instantiate_root Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
+ixcc_instantiate_root Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e
+ixcc_instantiate_root Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e
+ixcc_instantiate_root Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
+ixcc_instantiate_root Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMShippedOuterQrom.compiled_ixvm_shippedOuterCompact_single_qrom61_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMShippedOuterQrom.compiled_ixvm_two_run_shippedOuterCompact_single_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMShippedOuterQrom.compiled_frontend_ixon_lite_ixvm_shippedOuterCompact_single_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMShippedOuterQrom.compiled_ixvm_shippedOuterZkCompact_single_qrom61_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMShippedOuterQrom.compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMShippedOuterQrom.compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMShippedOuterQrom.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom61_5_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMShippedOuterQrom.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom64_ixvm2p23_strict_withCap
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_extract_handwritten_aggr_vset_no_False_e2e
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_8hop_extract_fixed_ixvm_aggr_vset_no_False_e2e
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_qrom61_5_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_qrom64_ixvm2p23_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ixvm2p23_strict
+ixcc_instantiate_root Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict
+ixcc_instantiate_root IxCC.AiurBackend.ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
+ixcc_instantiate_root IxCC.AiurBackend.ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
 
 -- Remaining `CD3RootAgreement` manifest root
-ixcc_instantiate_cd3 IxCC.AiurBackend.Sq8IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet
+ixcc_instantiate_cd3 IxCC.AiurBackend.IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet
 
 end ManifestRootInstantiations
 
@@ -16406,36 +16406,36 @@ end ManifestRootInstantiations
 #guard_msgs (whitespace := lax) in
 #print axioms Refine.Outer.outerTiling2MixedSourceObsHolds_to_fixedHop_root_lenient
 
-/-- info: 'Refine.H3.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_of_hopPins' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_of_hopPins' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Refine.H3.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_of_hopPins
+#print axioms Refine.EndToEnd.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_of_hopPins
 
-/-- info: 'Refine.H3.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Refine.H3.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64
-/-- info: 'Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowCW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#print axioms Refine.EndToEnd.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64
+/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowCW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowCW
+#print axioms Refine.EndToEnd.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowCW
 
-/-- info: 'Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowFixedHop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowFixedHop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Refine.H3.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowFixedHop
+#print axioms Refine.EndToEnd.CompressWrapMultiHopE2E.StatementRootMirrorProvider.ofNarrowFixedHop
 
-/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_outerClaimOkTiling2Checked_multihop_chain_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_outerClaimOkTiling2Checked_multihop_chain_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_outerClaimOkTiling2Checked_multihop_chain_sound
+#print axioms Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_outerClaimOkTiling2Checked_multihop_chain_sound
 
-/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion
+#print axioms Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion
 
-/-- info: 'Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Refine.H3.ShippedCompressWrapMultiHopE2E.shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion
+#print axioms Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion
 
-/-- info: 'IxCC.AiurBackend.Sq8PartitionCoherence.partitionOrderedCoherent_of_topoOrdered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.PartitionCoherence.partitionOrderedCoherent_of_topoOrdered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms IxCC.AiurBackend.Sq8PartitionCoherence.partitionOrderedCoherent_of_topoOrdered
+#print axioms IxCC.AiurBackend.PartitionCoherence.partitionOrderedCoherent_of_topoOrdered
 
 /-- info: 'IxCC.AiurBackend.BidirectionalClaim.ix_to_aiur_bidirectional_typedCert_package_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -16499,7 +16499,7 @@ end ManifestRootInstantiations
 
 /-! ## Compile-time completeness, binder-discharge, and standard-axiom guard
 
-Verifies every root in `Refine.H3.CompiledIxVMClosureManifest.roots` has:
+Verifies every root in `Refine.EndToEnd.CompiledIxVMClosureManifest.roots` has:
 1. a kernel-checked `IxccAll.<short>_instantiated` theorem whose binders reference
    `IxCC.Translate.Manifest.agrees` and contain no residual `IxCCAiur.IxVM.verify` or
    `CD3RootAgreement` hypothesis (whenever the root takes one), or exists directly as a
@@ -16508,7 +16508,7 @@ Verifies every root in `Refine.H3.CompiledIxVMClosureManifest.roots` has:
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   let allowed : Array Lean.Name := #[``propext, ``Classical.choice, ``Quot.sound]
-  let roots := Refine.H3.CompiledIxVMClosureManifest.roots
+  let roots := Refine.EndToEnd.CompiledIxVMClosureManifest.roots
   if roots.isEmpty then
     throwError "CompiledIxVMClosureManifest.roots must be non-empty"
   let checkAxioms (n : Lean.Name) : Lean.Meta.MetaM Unit := do

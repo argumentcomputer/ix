@@ -17,7 +17,7 @@ the children related to the calls by a relation `execChildren`, and no `ChildArg
   children by `execChildren cs`. `execOf childrenOf` is the relation of a decoder
   (`aggregateExecutionRel_of_aggregateExecution`); for `decodedChildren dec`, `ChildArgsDecode`
   holds by definition (`childArgsDecode_decodedChildren`). The deployed instance is
-  `Refine.H3.execChildrenDec`: the children by kind, among them the range-assembled IxVM batch of
+  `Refine.EndToEnd.execChildrenDec`: the children by kind, among them the range-assembled IxVM batch of
   a range root (`WireBridge.AggrChildren.rangeAssembledNode`).
 * `ix_aggregation_consumer_sound_pcd_by_kind`, `_formal_by_kind`, `_tight_by_kind`,
   `_formal_tight_by_kind`, `_of_tight_by_kind`: the soundness-form headlines.
@@ -71,7 +71,7 @@ aggregation key:
 `execChildren` is a parameter here; it is pinned by its instance. `execOf childrenOf` is the
 relation of a decoder of the calls (for `decodedChildren dec`, `ChildArgsDecode` holds by
 definition, `childArgsDecode_decodedChildren`); the instance for the deployed aggregator
-(`Refine.H3.execChildrenDec`) relates the calls to the children by kind: the byte nodes of the
+(`Refine.EndToEnd.execChildrenDec`) relates the calls to the children by kind: the byte nodes of the
 whole IxVM, recursive and external child checks, and the range-assembled IxVM batch of a range
 root (shape `12`), whose shard proofs are verified in the range leaves below it. Nothing here
 says that the circuit's child verification agrees with any other verifier. -/

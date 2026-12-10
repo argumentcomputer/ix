@@ -21,7 +21,7 @@ single-proof byte-ROM), retired 48B `BLAKE3-XOF48` digests (256-bit internal `cv
 Note: as in `Ix.Cert.MultiStark.Security128Audit`, no prover or verifier ships the 64-byte
 `BLAKE2b-512` profile and no theorem here models a quantum adversary (under Grover on
 Fiat–Shamir grinding and queries, the query-phase bound halves; see
-`Ix.Cert.Release05.SecurityAudit` for the proved Release `0.5` concrete standard-QRO bounds).
+`Ix.Cert.Security.SecurityAudit` for the proved Release `0.5` concrete standard-QRO bounds).
 
 Every theorem pinned here depends strictly on standard Lean axioms
 (`propext`, `Classical.choice`, `Quot.sound`) — zero `sorry`, zero custom

@@ -33,7 +33,7 @@ the recursion model and `ChildKnowledgeAfter` boundary documented here, Release 
 - Constructive, bridge-free (zero `OuterTiling2*MirrorBridge`) 3-stage and 4-stage shared-oracle
   classical byte-ROM multi-hop (`k`-hop, `4`-hop, `8`-hop `MAX_AIUR_HOPS = 8`) E2E matrices across
   all four production root shapes (`sharded_topoOrdered`, Shape-16 `Catalog`, Shape-17
-  `DynamicLink` including the concrete non-vacuous `Sq8FibCert` / `K1.fib` witness in
+  `DynamicLink` including the concrete non-vacuous `FibCert` / `K1.fib` witness in
   `CompiledIxVMDlcWitness`, and Shape-18 Mode 1/3a `LinkedCheckEnv`) in `CompiledIxVMAggrE2E`,
   `CompiledIxVMOuterE2E`, `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`,
   `FrontendTiling2E2E`, `FrontendMultiHopE2E`, `CompiledIxVMDlcOuterE2E`, and
@@ -481,11 +481,11 @@ no single child check consumes, and one child check whose key is pinned by no di
   address of its key bytes equal to the `vkDigest` of the node's output statement, and the core
   (`ExternalAccepted`).
 
-`WireBridge.AggrChildren` (in `IxCCAiur/IxCCAiur/Compression/Refine/H3/AggrChildren.lean`) defines the kinds
+`WireBridge.AggrChildren` (in `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/AggrChildren.lean`) defines the kinds
 (`AggrChild`), what the circuit checks of each (`AggrChildAccepted`), the one notion of an accepted
 IxVM batch, whole or range-assembled (`VmBatchAccepted`, `VmBatchNodeAccepted`), and `vmBatches`.
-`Refine.H3.aggrChildrenDec` (`Refine/H3/Children.lean`) reads the children by kind off the
-recorded calls (built on `Refine.Aggr.childDec`), and `Refine.H3.execChildrenDec` is the relation
+`Refine.EndToEnd.aggrChildrenDec` (`Refine/EndToEnd/Children.lean`) reads the children by kind off the
+recorded calls (built on `Refine.Aggr.childDec`), and `Refine.EndToEnd.execChildrenDec` is the relation
 of the calls to the nodes of the children. The restated headlines take that relation as a
 parameter and no `ChildArgsDecode`:
 
@@ -502,7 +502,7 @@ parameter and no `ChildArgsDecode`:
   soundness form the assembled batch's acceptance includes shard proofs verified below the root's
   recursive child, so for range trees the depth form is the faithful one.
 * `WireBridge.NativeRootConsumer.ix_aggregation_consumer_sound_pcd_tight_by_kind`
-  (`Refine/H3/NativeRootConsumerV2.lean`): the native-root headline at the deployed keys, with
+  (`Refine/EndToEnd/NativeRootConsumerV2.lean`): the native-root headline at the deployed keys, with
   the content of the heuristic on runnable children of both kinds
   (`vmChildStatement_of_runnable_batch`, under `RangeAssembly`).
 
@@ -527,7 +527,7 @@ nodes. A child check is `aggr_load_sys(kind)` (key hash `dV` for kind `0`, `dA` 
 | 18 | `aggr_discharge_eval` | two, `vm`/`aggr` by the auxiliary kinds | two child checks; eval removal, axiom merge | as 0, 1 |
 
 That the circuit's checks are what `AggrChildAccepted` states is the refinement fact
-`Refine.H3.AggrExecH2` (a named hypothesis; `aggrExecH2_uniform` derives from it the conclusion of
+`Refine.EndToEnd.AggrExecH2` (a named hypothesis; `aggrExecH2_uniform` derives from it the conclusion of
 `Refine.Aggr.ix_aggr_children_accepted`, so it adds to `Refine.Aggr.IxAggrGood` the kind-faithful
 key digest and the envelope and address binding of shape `17`). The whole acceptance of a range
 batch is `WireBridge.AggrChildren.RangeAssembly` (a named hypothesis used only for
@@ -537,7 +537,7 @@ statement over its own node records up to a BLAKE3 collision and well-formedness
 event over `vmBatches`, not in the event over the byte-node children),
 `RunChain.not_forall_childAcceptedInCircuit_external` (shape `17` refutes the uniform child
 statement), `AggrChildren.ksLeafV_honest`, `not_ksLeafV_all_range` (refuted by one accepted
-false range batch), `leafV_hypotheses_honest`. Locks: `Refine/H3/Audit.lean`.
+false range batch), `leafV_hypotheses_honest`. Locks: `Refine/EndToEnd/Audit.lean`.
 
 ### The tight root error (the headline)
 
@@ -1229,9 +1229,9 @@ witness is an accepting `ix_aggr` execution on the node's public inputs whose ch
 
 The by-kind headlines (§6c, "Children by kind") take one open Prop,
 `RecursionPcdKinds.AggregateExecutionRel` (the calls of the execution relate to the children by
-`execChildren`, pinned by its instance `Refine.H3.execChildrenDec`), and no `ChildArgsDecode`. The
+`execChildren`, pinned by its instance `Refine.EndToEnd.execChildrenDec`), and no `ChildArgsDecode`. The
 refinement facts the children by kind need are named hypotheses with exact statements until
-their owners prove them: `Refine.H3.AggrExecH2` (every classified child check of an accepting
+their owners prove them: `Refine.EndToEnd.AggrExecH2` (every classified child check of an accepting
 execution within the execution bound is accepted as its kind requires, for the digests of the
 allowed blob) and `WireBridge.AggrChildren.RangeAssembly` (a batch accepted piecewise by a range
 tree is accepted whole).
@@ -1364,13 +1364,13 @@ The pipeline's instance (`IxCCAiur/IxCCAiur/Compression/RunChainChildren.lean`, 
   `hrel` is the relation's last conjunct, and both the chain's conclusion and `ksRootC` use
   `AcceptRoot`, so the root error is counted once.
 
-**Children by kind.** `RunChain.ksRootByKind S P dV dA chDec` (`Refine/H3/RunChainChildrenV2.lean`)
+**Children by kind.** `RunChain.ksRootByKind S P dV dA chDec` (`Refine/EndToEnd/RunChainChildrenV2.lean`)
 restates the root argument with `Wit := List AggrChild` and the relation
 `∃ rootStmt (t : AcceptedAggrTree …), P.claimsBindStmt x.1 rootStmt ∧ AggrExecChildren dV dA chDec x.1 cs`:
 an accepting `MultiStark::ix_aggr` execution on the public inputs of the root claims
 (`aggrArgsOf`: the allowed digest and the output claim digest of the one claim), whose recorded
 calls give the children with their range leaves forgotten (`chDec`, defined as
-`Refine.H3.aggrChildrenDec`), each accepted as its kind requires. The relation of `ksRootC`
+`Refine.EndToEnd.aggrChildrenDec`), each accepted as its kind requires. The relation of `ksRootC`
 (`childKeyClaims t` with `ChildAcceptedInCircuit`) is wrong in two directions: it has no node for
 a range-assembled batch, and the uniform check is false for the external child of shape `17`
 (`not_forall_childAcceptedInCircuit_external`). The leaf crossing is

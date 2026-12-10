@@ -1730,7 +1730,7 @@ open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
   (CertifiedCutoverReport evaluateCertifiedCutoverChecks certifiedCutoverChecks_opt_implies_hyps
    activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
-open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCC.AiurBackend.Driver
   (Front FrontOptions TypedLinked CompressionOptions frontCertified linkTypedWithEnv)
 open IxCC.AiurBackend.Schedule (CircuitSchedule)

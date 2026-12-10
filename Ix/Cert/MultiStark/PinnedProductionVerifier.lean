@@ -13,7 +13,7 @@ different verifier (namespace `Ix.Cert.MultiStark.Pinned`, the `ix verify` defau
 the key-derived `runtimeProfile key` (matching `Pinned.aiurProfile` for inner binary `v6` at
 `L = 5` and exact CertiFRI preset `L ∈ {8, 10}` for pinned Endpoint 1). `statementChecks` is
 `false` (matching `Pinned.aiurProfile` for field-balance / plain-constraint theorems; integer-balance
-theorems in `VerifyBytesPinnedMultiKeyed` / `SecurityAudit` additionally require
+theorems in `VerifyBytesPinnedMultiKeyed` / `Ix.Cert.Security.SecurityAudit` additionally require
 `Model.balanceKeyOk` and `statementChecks = true`).
 
 Mathlib-free, zero-FFI byte-level verifier for **Release 0.5 pinned Protocol `v6`**

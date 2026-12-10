@@ -1,6 +1,6 @@
 import IxCCAiur.IxVM.CompiledEndToEnd
 import IxCCAiur.Translate.PureVerifyBridge
-import IxCCAiur.Sq5BoundHookBelow
+import IxCCAiur.BoundHookBelow
 import IxCCAiur.CertifiedBindings23
 import IxCCAiur.CertifiedBuild
 
@@ -19,7 +19,7 @@ Closes the compiler-driver-to-cryptographic-soundness seam end-to-end with **ZER
      `(CertifiedBuild.evaluateCertifiedCutoverChecks ...).mandatoryOk = true` +
      `Translate.checkTranslatorBinding` + translator execution `hRunTrans` +
      `CertifiedBindings23.CertifiedBindings23Cert` (across all 23 certified bindings via
-     `Sq5BoundHookBelow`).
+     `BoundHookBelow`).
 2. **Driver-Certified End-to-End Classical Byte-ROM Soundness (8-Scalar-Field `--params-entry` ABI):**
    - `compiled_ixvm_driver_single_run_soundness` (and `_strict`, `_hfuel55` variants):
      composes the certified driver directly with `.ixa`/VK pinning (`ixvmClaimLength = 10`) and
@@ -75,7 +75,7 @@ open IxCC.AiurBackend.CertifiedBuild
    checkActivePtrEqCtorBounded activePtrEqSlope activePtrEqSlack
    bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded
    checkStaticHfuelParametric checkStaticHfuel55)
-open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCC.AiurBackend.ParamsEntry (ParamsDesc paramsEntryParamNames)
 open IxCC.AiurBackend.Driver
 open IxCC.AiurBackend.Translate
@@ -779,7 +779,7 @@ def certifiedIxVMLinkedBelow_of_certifiedCutoverFused
           (funName ((l.firInput.exports[rootIdx]?).get (rootId_isSome_of_cutFused hCut)))).params.length := by
       simp [IxCC.AiurBackend.ParamsEntry.paramsEntryFn, paramsEntryParamNames]
     have evBig :=
-      IxCC.AiurBackend.Sq5InlineFuseNonVac.inlineFuse_driver_except_dynamic_entry_backward_N
+      IxCC.AiurBackend.InlineFuseNonVac.inlineFuse_driver_except_dynamic_entry_backward_N
         hDynDrv hU32Spec hEntryMem htriv hlen evEntry
     exact ⟨IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth dAlias,
@@ -4196,7 +4196,7 @@ theorem paramsEntryStream_backward_big_bound_constFold_firChain_below {F : Type}
         IxCC.AiurBackend.IxVMCertChain.paramsAndDigest_to_btvrs_valsOk
           hfun hdesc hclean hKeys hHints hPRel hdLt
       obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
-        IxCC.AiurBackend.Sq5BoundHookBelow.typed_backward_sound_big_bound_nonempty_relative_below
+        IxCC.AiurBackend.BoundHookBelow.typed_backward_sound_big_bound_nonempty_relative_below
           fc lw hemp hbc hbud (hcap hOrig' hsh') (hBound hemp) (Nat.le_trans hlt hDepthCap)
           hfun hsz (Heap.Extends.refl hOrig') hbtvrs hvalsOk evRootOrig
       rw [hRetEq] at hbtvr
@@ -4795,7 +4795,7 @@ def certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream
           (funName ((l.firInput.exports[rootIdx]?).get (rootId_isSome_of_cutFusedStream hCut)))).params.length := by
       simp [IxCC.AiurBackend.ParamsEntry.paramsEntryStreamFn, paramsEntryParamNames]
     have evBig :=
-      IxCC.AiurBackend.Sq5InlineFuseNonVac.inlineFuse_driver_except_dynamic_entry_backward_N
+      IxCC.AiurBackend.InlineFuseNonVac.inlineFuse_driver_except_dynamic_entry_backward_N
         hDynDrv hU32Spec hEntryMem htriv hlen evEntry
     exact ⟨IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth dAlias,

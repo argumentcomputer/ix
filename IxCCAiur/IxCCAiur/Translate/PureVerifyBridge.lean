@@ -1147,7 +1147,7 @@ def s6PureVerifyCertManifest : PinnedArtifactManifest := {
 }
 
 /-- The live reference manifest's pinned `fuelEraseMin = 2^62 - 1` and `bindSlope = 63` satisfy the
-`Sq8IxVMCert` Goldilocks depth-cap headroom inequality `2^62 - 1 < (63 + 1) * 2^56 = 2^62`. -/
+`IxVMCert` Goldilocks depth-cap headroom inequality `2^62 - 1 < (63 + 1) * 2^56 = 2^62`. -/
 theorem s6PureVerifyCertManifest_fuelCap_ok :
     s6PureVerifyCertManifest.fuelEraseMin < (63 + 1) * (2 ^ 56) := by
   decide

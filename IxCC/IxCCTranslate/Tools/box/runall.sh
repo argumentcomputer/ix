@@ -18,7 +18,7 @@ tag="$1"
 mkdir -p "$W/logs"
 cd "$R" || exit 1
 T0=$(date +%s)
-run_capped lake -d IxCCAiur build "$ROOT_MOD" IxCCAiur.Translate.PureVerifyBridge IxCCAiur.IxVM.CompiledDriverBridge IxCCAiur.Compression.Refine.H3.CompiledIxVM128 > "$W/logs/$tag.pre.out" 2>&1 || {
+run_capped lake -d IxCCAiur build "$ROOT_MOD" IxCCAiur.Translate.PureVerifyBridge IxCCAiur.IxVM.CompiledDriverBridge IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVM128 > "$W/logs/$tag.pre.out" 2>&1 || {
   echo "rc=pre-failed pass=0" > "$W/logs/$tag.done"
   exit 1
 }

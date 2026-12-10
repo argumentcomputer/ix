@@ -46,7 +46,7 @@ open IxCC.AiurBackend.BigNatWholeProof
 open IxCC.AiurBackend.CodecBytesBoundSound
 open IxCC.AiurBackend.CompressionIntrinsicsProof
   (rewriteCoreTy coreTyNoByteStream rewriteCoreTy_inj StreamValRel ConstantSafeForByteList)
-open IxCC.AiurBackend.Sq5Forward (HeapValRel EnvRel)
+open IxCC.AiurBackend.SourceForward (HeapValRel EnvRel)
 open IxCC.AiurBackend.Lower
 open IxCC.AiurBackend.Gadgets
 open IxCC.AiurBackend.Backward

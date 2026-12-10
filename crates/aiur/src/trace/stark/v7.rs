@@ -41,7 +41,7 @@ use stark_key::{
 /// `⌊3 p⁵ / (4 · 2^261)⌋` for the Goldilocks prime `p`: a round of `x` points
 /// out of `p⁵` stays within the Protocol `v7` / `v7-zk` 128-bit QROM-Q1 RBR
 /// budget `(3/4) / 2^261` iff `x <= V7_ROUND_BUDGET`
-/// (`Ix.Cert.Pq.Security128PqAudit`).
+/// (`Ix.Cert.Security.Security128PqAudit`).
 const V7_ROUND_BUDGET: u128 = 432_345_563_724_251_136;
 
 /// Maximum number of shards permitted in a Protocol `v7` batch (`2^16`),
@@ -185,7 +185,7 @@ fn v7_row_budget(circuits: &[Circuit<Val>]) -> BatchRowBudget {
 
 /// Validate Protocol `v7` / `v7-zk` system-level admission invariants
 /// (mirroring `stark_key::admission::admitted_budget` and
-/// `Ix.Cert.Pq.Security128PqAudit`) and return its [`BatchRowBudget`].
+/// `Ix.Cert.Security.Security128PqAudit`) and return its [`BatchRowBudget`].
 fn check_v7_admission(
   circuits: &[Circuit<Val>],
   preprocessed_indices: &[Option<usize>],

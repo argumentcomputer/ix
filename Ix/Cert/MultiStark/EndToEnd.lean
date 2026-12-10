@@ -41,7 +41,7 @@ shipped tensor-batched (`FriBatching::Tensor`), cubic-extension (`Fp^3`), 32-byt
 `BLAKE3 derive_key` Protocol `v6` verifiers (`Pinned.verifyBatchBytesPinned` and compact outer
 `OuterCompact.outerAccepts{,Strict}`) are proved separately in `Ix.Cert.MultiStark.PinnedSoundness`,
 `Ix.Cert.MultiStark.{OuterSound, OuterZkSound, OuterCompiledSound}`,
-`Ix.Cert.ProgramBridge.OuterTiling2Sound`, and `Ix.Cert.Release05.SecurityAudit`.
+`Ix.Cert.ProgramBridge.OuterTiling2Sound`, and `Ix.Cert.Security.SecurityAudit`.
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 -/

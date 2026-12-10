@@ -2312,7 +2312,7 @@ private theorem narrow_u32_zero_inv {locals : Environment F Nat} {h h' : Heap F}
     h' = h ∧ cs = [] := by
   have h1 : elaborateConst NarrowRec.program "UInt32::ZERO" (.array .field 4) =
       .ok (.repeat (.global "UInt8::BYTE_0" (some .field)) 4) :=
-    narrow_u32_zero_const NarrowRec.functions IxVM.genericTables MultiStarkSource.Recursion.maps
+    narrow_u32_zero_const NarrowRec.functions IxVM_A.genericTables MultiStarkSource.Recursion.maps
   have hlu : NarrowRec.W.constant "UInt32::ZERO" (.array .field 4) =
       .ok (.repeat (.global "UInt8::BYTE_0" (some .field)) 4) := by
     simp only [NarrowRec.W, NarrowRec.source, Source.world, sourceWorld, h1, Except.mapError]

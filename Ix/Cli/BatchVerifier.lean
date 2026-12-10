@@ -473,9 +473,9 @@ def outerLeanNotice : String :=
   proof (`OuterCompact.outerVerify_sound`; \
   `CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1{Balanced,UltraZk,Fast}\
   _checked_plain_field_base_bits_124`), composed constructively with compiled-IxVM aggregation at \
-  123 bits classical byte-ROM (`Refine.H3.CompiledIxVMOuterE2E`, \
-  `Refine.H3.ConstructiveMultiHopE2E`, `Refine.H3.CompressWrapMultiHopE2E`, \
-  `Refine.H3.ShippedCompressWrapMultiHopE2E`, `Refine.H3.CompiledIxVMDlcOuterE2E`, and \
+  123 bits classical byte-ROM (`Refine.EndToEnd.CompiledIxVMOuterE2E`, \
+  `Refine.EndToEnd.ConstructiveMultiHopE2E`, `Refine.EndToEnd.CompressWrapMultiHopE2E`, \
+  `Refine.EndToEnd.ShippedCompressWrapMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMDlcOuterE2E`, and \
   `Refine.Outer.verify_multi_stark_proof_narrow_*` for 1..8-hop `LeanTiling2V1` Options B/C with \
   pinned multi-arity intermediate hops) under dependency acyclicity `WellFounded Dep` and \
   `ChildKnowledgeAfter` in the claim-chained parallel shared-oracle model (verifying all \
@@ -495,9 +495,9 @@ def outerZkNotice : String :=
   model for BLAKE3 (`OuterCompact.outerVerify_zk_sound_bits_123_7` / \
   `outerVerify_zk_sound_pinnedVk_bits_123_7` / `outerVerify_zk_sound_bits_123`), composed \
   constructively with compiled-IxVM aggregation at 123 bits classical byte-ROM \
-  (`Refine.H3.CompiledIxVMOuterE2E`, `Refine.H3.ConstructiveMultiHopE2E`, \
-  `Refine.H3.CompressWrapMultiHopE2E`, `Refine.H3.ShippedCompressWrapMultiHopE2E`, \
-  `Refine.H3.CompiledIxVMDlcOuterE2E`; in multi-hop chains, intermediate hops are transparent \
+  (`Refine.EndToEnd.CompiledIxVMOuterE2E`, `Refine.EndToEnd.ConstructiveMultiHopE2E`, \
+  `Refine.EndToEnd.CompressWrapMultiHopE2E`, `Refine.EndToEnd.ShippedCompressWrapMultiHopE2E`, \
+  `Refine.EndToEnd.CompiledIxVMDlcOuterE2E`; in multi-hop chains, intermediate hops are transparent \
   pinned multi-arity and `--stark-zk` applies only to the terminal hop) under `WellFounded Dep` \
   and `ChildKnowledgeAfter` in the claim-chained parallel shared-oracle model (single-outermost-\
   proof recursive extraction is Tier-3 `ChildKnowledgeAfter` / `CompiledIxVMOuterExtract`); no \

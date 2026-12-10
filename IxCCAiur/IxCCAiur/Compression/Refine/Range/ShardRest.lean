@@ -1,7 +1,7 @@
 import IxCCAiur.Compression.WireBridge.StrictDerived
 import IxCCAiur.Compression.Refine.Range.Shards
 import IxCCAiur.Compression.Refine.Range.Preamble
-import IxCCAiur.Compression.Refine.H3.AggrChildren
+import IxCCAiur.Compression.Refine.EndToEnd.AggrChildren
 
 /-! # The weak verifier's per-shard checks of a range batch (`Refine.Range.ShardRest`)
 

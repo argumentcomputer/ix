@@ -1,7 +1,7 @@
 import IxCCAiur.CompressionIntrinsicsProof
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.CodecBytesBoundSound
-import IxCCAiur.Sq5Forward
+import IxCCAiur.SourceForward
 import IxCCAiur.BigNatChainBridge
 import IxCCAiur.LinkPasses
 import IxCCAiur.InlineFuseDriverBridge
@@ -73,7 +73,7 @@ open IxCC.AiurBackend.CompressionIntrinsics
 open IxCC.AiurBackend.CompressionIntrinsicsProof
   (rewriteCoreTy coreTyNoByteStream rewriteCoreTy_inj StreamValRel ConstantSafeForByteList
    consArmBinds)
-open IxCC.AiurBackend.Sq5Forward (HeapValRel EnvRel)
+open IxCC.AiurBackend.SourceForward (HeapValRel EnvRel)
 open IxCC.AiurBackend.ParamsEntry
 open IxCC.AiurBackend.BoundLink (DigestWordsLayout firDigestWords)
 open IxCC.AiurBackend.CodecBytesBoundSound

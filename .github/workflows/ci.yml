@@ -288,7 +288,7 @@ jobs:
               - 'IxCCAiur/IxCCAiur/ClosureManifest.lean'
               - 'IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean'
               - 'IxCCAiur/IxCCAiur/Compression/PipelineAudit.lean'
-              - 'IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean'
+              - 'IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean'
               - 'Tests/IxVMMain.lean'
               - 'Tests/Ix/IxVM/**'
               - 'Tests/Ix/MultiStarkVerifier.lean'
@@ -1446,7 +1446,8 @@ jobs:
             Ix.Cert.MultiStark.Security128Audit Ix.Cert.Aggr.Security128Audit \
             Ix.Cert.Compression.Security128Audit Ix.Cert.Security128ClosureManifest \
             Ix.Cert.StatementClosureManifest Ix.Cert.AiurCompressionClosureManifest \
-            Ix.Cert.Release05.SecurityAudit Ix.Cert.Release05.ParamBridge Ix.Cert.Release05.ClosureManifest \
+            Ix.Cert.Security.SecurityAudit Ix.Cert.Security.ParamBridge Ix.Cert.Security.ClosureManifest \
+            Ix.Cert.Security.Security128PqAudit \
             Ix.Cert.Crypto.AxiomAudit Ix.Cert.IxVMBridge.Audit Ix.Cert.IxVMBridge.EndToEnd \
             Ix.Cert.MultiStark.FormalKeyAudit Ix.Cert.MultiStarkSource.Audit Ix.Cert.ProgramBridge.Audit \
             Ix.Cert.RecordSectionsBridge"
@@ -1474,7 +1475,7 @@ jobs:
             pinnedac=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/AiurCompressionClosureManifest.lean)
             test -n "$pinnedac"
             printf '%s  Tests/Fixtures/aiur-compression-closure-manifest.txt\n' "$pinnedac" | sha256sum -c -
-            pinnedr05=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Release05/ClosureManifest.lean)
+            pinnedr05=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Security/ClosureManifest.lean)
             test -n "$pinnedr05"
             printf '%s  Tests/Fixtures/release-05-closure-manifest.txt\n' "$pinnedr05" | sha256sum -c -
             lake env leanchecker \
@@ -1506,7 +1507,10 @@ jobs:
               Ix.Cert.Security128ClosureManifest \
               Ix.Cert.StatementClosureManifest \
               Ix.Cert.AiurCompressionClosureManifest \
-              Ix.Cert.Release05 \
+              Ix.Cert.Security.SecurityAudit \
+              Ix.Cert.Security.ParamBridge \
+              Ix.Cert.Security.ClosureManifest \
+              Ix.Cert.Security.Security128PqAudit \
               Ix.Cert.Crypto.AxiomAudit \
               Ix.Cert.IxVMBridge.Audit \
               Ix.Cert.IxVMBridge.EndToEnd \
@@ -1792,7 +1796,7 @@ jobs:
           pinned_pipeline=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean)
           test -n "$pinned_pipeline"
           printf '%s  Tests/Fixtures/pipeline-closure-manifest.txt\n' "$pinned_pipeline" | sha256sum -c -
-          pinned_e2e=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean)
+          pinned_e2e=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean)
           test -n "$pinned_e2e"
           printf '%s  Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt\n' "$pinned_e2e" | sha256sum -c -
           lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --jobs 8 \

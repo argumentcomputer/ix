@@ -11,8 +11,8 @@ public import Ix.Cert.MultiStark.StarkKey
 A verified proof establishes its claim only as far as a theorem states it, and a
 claim can be conditional or state something other than typing. For the default
 certified compiled IxVM (`IxVM-C`), `IxCCAiur.IxVM.CompiledEndToEnd`,
-`Refine.H3.CompiledIxVMAggrE2E`, `Refine.H3.CompiledIxVMOuterE2E`,
-`Refine.H3.ConstructiveMultiHopE2E`, and `Refine.H3.CompiledIxVMDlcOuterE2E` cover
+`Refine.EndToEnd.CompiledIxVMAggrE2E`, `Refine.EndToEnd.CompiledIxVMOuterE2E`,
+`Refine.EndToEnd.ConstructiveMultiHopE2E`, and `Refine.EndToEnd.CompiledIxVMDlcOuterE2E` cover
 direct, aggregated, and shrunk outer proofs; for the isolated independent-TCB
 Aiur-authored IxVM-A (`--ixvm-a`), `IxVM.Refinement.Endpoint.circuitComposed`
 states `check` and `checkEnv` claims with no user axioms, no assumed leaves, and no
@@ -400,8 +400,8 @@ certified or uncertified compiled IxVM, handwritten/compiled aggregation, or
 compressed/shrunk outer proof, including `--dev-keys` outer attribution).
 Handwritten direct runs cite `IxVM.Refinement.Endpoint.circuitComposed`;
 certified compiled IxVM runs cite `IxCCAiur.IxVM.CompiledEndToEnd` (direct),
-`Refine.H3.CompiledIxVMAggrE2E` (aggregated), and
-`Refine.H3.CompiledIxVMOuterE2E` + `OuterCompact.outerVerify{_zk,}_sound*`
+`Refine.EndToEnd.CompiledIxVMAggrE2E` (aggregated), and
+`Refine.EndToEnd.CompiledIxVMOuterE2E` + `OuterCompact.outerVerify{_zk,}_sound*`
 (shrunk outer proofs). All theorem statements concern models in set theory, not
 typing by Lean's kernel; no theorem covers `eval` claims, user axioms,
 undischarged assumed leaves or bindings, literal classes, uncertified compiled
@@ -455,11 +455,11 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
     let theoremName :=
       if compressed then
         if zk then
-          "Refine.H3.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_vset_e2e_bits_123_strict: Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
+          "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_vset_e2e_bits_123_strict: Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
         else
-          "Refine.H3.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_vset_e2e_bits_123_strict: Refine.H3.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
+          "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_vset_e2e_bits_123_strict: Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
       else
-        "Refine.H3.CompiledIxVMAggrE2E"
+        "Refine.EndToEnd.CompiledIxVMAggrE2E"
     if compressed && devKeysOuter then
       if uncertified then
         s!"theorem: none; WARNING: unpinned --dev-keys outer shrinker key (and UNCERTIFIED \
@@ -508,7 +508,7 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
           a valid role table and a non-empty environment with a model in every set theory under Ix's \
           kernel rules, and states no typing by Lean's kernel"
     else
-      s!"theorem: Refine.H3.CompiledIxVMAggrE2E (123-bit classical byte-ROM depth-d \
+      s!"theorem: Refine.EndToEnd.CompiledIxVMAggrE2E (123-bit classical byte-ROM depth-d \
         compiled-IxVM-in-aggregation PCD theorem over {aggrBridge}, Ix.Cert.Aggr.CompiledLeaf, and \
         IxCCAiur.IxVM.CompiledEndToEnd, under dependency acyclicity WellFounded Dep and the \
         ChildKnowledgeAfter recursive-composition assumption) covers this certified compiled-IxVM \
@@ -966,14 +966,14 @@ def statementDynamicBytes (bytes : ByteArray)
           else if lc.ctx.axioms.isSome || lc.ctx.literalClass || lc.ctx.bindingAssumed ||
               lc.assumptions.isSome then
             "theorem: none; Ix.Cert.Aggr.EndToEnd.aggregated_root_linked_checkEnv_sound \
-              (and Refine.H3.CompiledIxVMAggrE2E / Refine.H3.CompiledIxVMDlcOuterE2E) cover only \
+              (and Refine.EndToEnd.CompiledIxVMAggrE2E / Refine.EndToEnd.CompiledIxVMDlcOuterE2E) cover only \
               closed Mode-3a linked check-env roots with no user axioms, no literal class, no open \
               assumed binding, and no undischarged typing assumptions"
           else
             s!"theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_linked_checkEnv_sound \
-              (and Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_strict_withCap \
+              (and Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_strict_withCap \
               / compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_withCap / \
-              Refine.H3.CompiledIxVMDlcOuterE2E for compiled IxVM / outer STARK) proves Shape-18 \
+              Refine.EndToEnd.CompiledIxVMDlcOuterE2E for compiled IxVM / outer STARK) proves Shape-18 \
               Mode-3a linked-circuit soundness (validator {lc.validator}, linkedCircuits \
               {lc.linkedCircuits}) under WellFounded Dep, ChildKnowledgeAfter, and out-of-band \
               TraceRelation/EvalSound premises for each allowlisted --allow-linked-circuit \
@@ -993,9 +993,9 @@ def statementDynamicBytes (bytes : ByteArray)
                 artifact or --dev-keys outer keys (not production-secure)"
             else
               "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_dynamicLink_sound \
-                (and Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCap \
+                (and Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCap \
                 / compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap / \
-                Refine.H3.CompiledIxVMDlcOuterE2E for compiled IxVM / outer STARK) proves Shape-17 \
+                Refine.EndToEnd.CompiledIxVMDlcOuterE2E for compiled IxVM / outer STARK) proves Shape-17 \
                 DynamicLink aggregation soundness (EvalSound -> R x y / PropSound -> P x) under \
                 WellFounded Dep, ChildKnowledgeAfter, and out-of-band TraceRelation + \
                 EvalSound/PropSound specification for the allowlisted --allow-dynamic-circuit \

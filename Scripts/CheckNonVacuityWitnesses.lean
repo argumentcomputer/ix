@@ -17,15 +17,15 @@ capstones:
      `rom_depth = row_cap * rom_depth_per_row`, grouped call-depth cap, and
      `checkStaticHfuelParametric`.
    - Cross-checks these constants against `IxCCAiur/IxCCAiur/Translate/PureVerifyBridge.lean`,
-     `IxCCAiur/IxCCAiur/Sq8ConcreteArtifactWitness.lean`, and
-     `IxCCAiur/IxCCAiur/Compression/Refine/H3/NonVacuityWitnesses.lean`.
+     `IxCCAiur/IxCCAiur/ConcreteArtifactWitness.lean`, and
+     `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/NonVacuityWitnesses.lean`.
 2. **Live `tools/ixvm-c.certified-bindings.json` allowlist integrity:**
    - Pure-Lean BLAKE3 of the raw file bytes matches `certified_bindings_allowlist_blake3`.
    - Exactly 31 unique bindings (matching `certified_bindings_allowlist_count`) and zero
      `blake3.hash` intrinsic entry.
 3. **Live `tools/formal-aiur.keys` key separation & pin-JSON digest:**
    - `ixvm-c` artifact digest matches `package_blake3` and `entry_index == 0`.
-   - `ixvm-c` VK matches `s6ReferenceVkDigest` in `Sq8ConcreteArtifactWitness.lean` /
+   - `ixvm-c` VK matches `s6ReferenceVkDigest` in `ConcreteArtifactWitness.lean` /
      `NonVacuityWitnesses.lean` (and `PureVerifyBridge.lean` if declared there) and is
      strictly distinct (`≠`) from the handwritten `ixvm` VK.
    - `ixvm-c-pin` matches both pure-Lean `blake3(tools/ixvm-c.pin.json)` and
@@ -1052,7 +1052,7 @@ private def checkFirstPresentBool (ctx : String) (fields : Std.HashMap String St
       | .error e => (true, [s!"{ctx}: '{k}': {e}"])
 
 /-- Validate `s6PureVerifyCertManifest` in `PureVerifyBridge.lean` and `s6ReferenceVkDigest` /
-`s6ReferencePinJsonDigest` / live `ixvm-c` pin in `Sq8ConcreteArtifactWitness.lean` against
+`s6ReferencePinJsonDigest` / live `ixvm-c` pin in `ConcreteArtifactWitness.lean` against
 `tools/ixvm-c.pin.json` and `tools/formal-aiur.keys`. -/
 def checkBridgeAndWitnessPins (pin : LivePinJson) (keys : FormalKeysSummary)
     (pureVerifyBridgeText sq8ConcreteWitnessText : String) : List String := Id.run do
@@ -1149,11 +1149,11 @@ def checkBridgeAndWitnessPins (pin : LivePinJson) (keys : FormalKeysSummary)
     | .error e =>
       errs := errs ++ [s!"PureVerifyBridge.s6ReferencePinJsonDigest: {e}"]
 
-  -- 2. Sq8ConcreteArtifactWitness.lean: `s6ReferenceVkDigest`, `s6ReferencePinJsonDigest`, live pin
+  -- 2. ConcreteArtifactWitness.lean: `s6ReferenceVkDigest`, `s6ReferencePinJsonDigest`, live pin
   match extractDefRhs sq8NoComments "s6ReferenceVkDigest" with
   | none =>
     unless resolvedVkInBridge do
-      errs := errs ++ ["Sq8ConcreteArtifactWitness.lean: missing `def s6ReferenceVkDigest`"]
+      errs := errs ++ ["ConcreteArtifactWitness.lean: missing `def s6ReferenceVkDigest`"]
   | some vkRhs =>
     let trimmed := stripOuterParens vkRhs
     if resolvedVkInBridge && (trimmed == "Translate.s6ReferenceVkDigest" ||
@@ -1164,17 +1164,17 @@ def checkBridgeAndWitnessPins (pin : LivePinJson) (keys : FormalKeysSummary)
       | .ok actual =>
         if actual != keys.ixvmCVk then
           errs := errs ++ [
-            s!"Sq8ConcreteArtifactWitness.s6ReferenceVkDigest = \"{actual}\" != formal-aiur.keys ixvm-c VK \"{keys.ixvmCVk}\""]
+            s!"ConcreteArtifactWitness.s6ReferenceVkDigest = \"{actual}\" != formal-aiur.keys ixvm-c VK \"{keys.ixvmCVk}\""]
         if actual == keys.ixvmVk then
           errs := errs ++ [
-            s!"Sq8ConcreteArtifactWitness.s6ReferenceVkDigest uses handwritten ixvm VK \"{keys.ixvmVk}\" instead of ixvm-c VK"]
+            s!"ConcreteArtifactWitness.s6ReferenceVkDigest uses handwritten ixvm VK \"{keys.ixvmVk}\" instead of ixvm-c VK"]
       | .error e =>
-        errs := errs ++ [s!"Sq8ConcreteArtifactWitness.s6ReferenceVkDigest: {e}"]
+        errs := errs ++ [s!"ConcreteArtifactWitness.s6ReferenceVkDigest: {e}"]
 
   match extractDefRhs sq8NoComments "s6ReferencePinJsonDigest" with
   | none =>
     unless resolvedPinInBridge do
-      errs := errs ++ ["Sq8ConcreteArtifactWitness.lean: missing `def s6ReferencePinJsonDigest`"]
+      errs := errs ++ ["ConcreteArtifactWitness.lean: missing `def s6ReferencePinJsonDigest`"]
   | some pinRhs =>
     let trimmed := stripOuterParens pinRhs
     if resolvedPinInBridge && (trimmed == "Translate.s6ReferencePinJsonDigest" ||
@@ -1185,19 +1185,19 @@ def checkBridgeAndWitnessPins (pin : LivePinJson) (keys : FormalKeysSummary)
       | .ok actual =>
         if actual != keys.ixvmCPinDigest then
           errs := errs ++ [
-            s!"Sq8ConcreteArtifactWitness.s6ReferencePinJsonDigest = \"{actual}\" != formal-aiur.keys ixvm-c-pin \"{keys.ixvmCPinDigest}\""]
+            s!"ConcreteArtifactWitness.s6ReferencePinJsonDigest = \"{actual}\" != formal-aiur.keys ixvm-c-pin \"{keys.ixvmCPinDigest}\""]
       | .error e =>
-        errs := errs ++ [s!"Sq8ConcreteArtifactWitness.s6ReferencePinJsonDigest must be exact 64-hex string literal ({e})"]
+        errs := errs ++ [s!"ConcreteArtifactWitness.s6ReferencePinJsonDigest must be exact 64-hex string literal ({e})"]
 
-  -- Inspect live concrete pin definition in Sq8ConcreteArtifactWitness.lean
+  -- Inspect live concrete pin definition in ConcreteArtifactWitness.lean
   let livePinDecl? :=
     extractTopLevelDecl sq8NoComments "def" "s6ConcretePin_blake3Slope63" |>.orElse fun _ =>
       extractTopLevelDecl sq8NoComments "def" "s6ConcretePin_live"
   match livePinDecl? with
   | none =>
-    errs := errs ++ ["Sq8ConcreteArtifactWitness.lean: missing `def s6ConcretePin_blake3Slope63`"]
+    errs := errs ++ ["ConcreteArtifactWitness.lean: missing `def s6ConcretePin_blake3Slope63`"]
   | some blk =>
-    let ctx := "Sq8ConcreteArtifactWitness.s6ConcretePin_blake3Slope63"
+    let ctx := "ConcreteArtifactWitness.s6ConcretePin_blake3Slope63"
     let named := extractNamedArgs blk
     let recFields := (parseRecordFields blk).toOption.getD {}
     let merged : Std.HashMap String String :=
@@ -1221,15 +1221,15 @@ def checkBridgeAndWitnessPins (pin : LivePinJson) (keys : FormalKeysSummary)
     errs := errs ++ eRc ++ eBs ++ eBsl ++ e1 ++ e2 ++ e3 ++ e4 ++ eU32 ++ eFuse ++ eCf ++ e5
 
   unless sawPtrSlope do
-    errs := errs ++ [s!"PureVerifyBridge/Sq8ConcreteArtifactWitness: missing pinned ptrSlope={pin.ptrSlope}"]
+    errs := errs ++ [s!"PureVerifyBridge/ConcreteArtifactWitness: missing pinned ptrSlope={pin.ptrSlope}"]
   unless sawPtrSlack do
-    errs := errs ++ [s!"PureVerifyBridge/Sq8ConcreteArtifactWitness: missing pinned ptrSlack={pin.ptrSlack}"]
+    errs := errs ++ [s!"PureVerifyBridge/ConcreteArtifactWitness: missing pinned ptrSlack={pin.ptrSlack}"]
   unless sawRomDepthPerRow do
-    errs := errs ++ [s!"PureVerifyBridge/Sq8ConcreteArtifactWitness: missing pinned romDepthPerRow={pin.romDepthPerRow}"]
+    errs := errs ++ [s!"PureVerifyBridge/ConcreteArtifactWitness: missing pinned romDepthPerRow={pin.romDepthPerRow}"]
   unless sawRomDepth do
-    errs := errs ++ [s!"PureVerifyBridge/Sq8ConcreteArtifactWitness: missing pinned romDepth={pin.romDepth}"]
+    errs := errs ++ [s!"PureVerifyBridge/ConcreteArtifactWitness: missing pinned romDepth={pin.romDepth}"]
   unless sawU32D do
-    errs := errs ++ [s!"PureVerifyBridge/Sq8ConcreteArtifactWitness: missing pinned u32D={pin.u32D}"]
+    errs := errs ++ [s!"PureVerifyBridge/ConcreteArtifactWitness: missing pinned u32D={pin.u32D}"]
 
   -- Check `hFnCount` and `hExpand` in `h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63`
   if let some thmBlk :=
@@ -1241,19 +1241,19 @@ def checkBridgeAndWitnessPins (pin : LivePinJson) (keys : FormalKeysSummary)
       hasSubstr norm "functions.length = Translate.s6PureVerifyCertManifest.inlinedFnCount"
     if !fnOk then
       errs := errs ++ [
-        s!"Sq8ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63: expected `functions.length = {pin.inlinedFnCount}`"]
+        s!"ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63: expected `functions.length = {pin.inlinedFnCount}`"]
     let expOk :=
       hasSubstr norm s!"maxExpandDepth = {pin.maxExpandDepth}" ||
       hasSubstr norm "maxExpandDepth = s6ConcretePin_blake3Slope63.maxExpandDepth" ||
       hasSubstr norm "maxExpandDepth = Translate.s6PureVerifyCertManifest.maxExpandDepth"
     if !expOk then
       errs := errs ++ [
-        s!"Sq8ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63: expected `maxExpandDepth = {pin.maxExpandDepth}`"]
+        s!"ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63: expected `maxExpandDepth = {pin.maxExpandDepth}`"]
 
   return errs
 
 /-- Validate all 23 `tools/ixvm-c.pin.json` fields plus `s6ReferenceVkDigest` and
-`s6ReferencePinJsonDigest` pinned in `IxCCAiur/IxCCAiur/Compression/Refine/H3/NonVacuityWitnesses.lean`. -/
+`s6ReferencePinJsonDigest` pinned in `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/NonVacuityWitnesses.lean`. -/
 def checkNonVacuityPinnedConstants (pin : LivePinJson) (keys : FormalKeysSummary)
     (nonVacuityText : String) : List String := Id.run do
   let mut errs : List String := []
@@ -1535,7 +1535,7 @@ def checkNonVacuityCoverageAndHygiene (nonVacuityText closureManifestText : Stri
     fencedSet := fencedSet.insert fn
   for thm in nonemptyTheorems do
     let shortFenced := fencedSet.contains thm.name
-    let fullFenced := fencedSet.contains s!"Refine.H3.NonVacuityWitnesses.{thm.name}"
+    let fullFenced := fencedSet.contains s!"Refine.EndToEnd.NonVacuityWitnesses.{thm.name}"
     if !shortFenced && !fullFenced then
       errs := errs ++ [
         s!"NonVacuityWitnesses.lean: witness theorem '{thm.name}' lacks a `#guard_msgs in #print axioms` fence"]
@@ -1545,13 +1545,13 @@ def checkNonVacuityCoverageAndHygiene (nonVacuityText closureManifestText : Stri
   if manifestRoots.isEmpty then
     return errs ++ ["CompiledIxVMClosureManifest.lean: no roots found in `def roots`"]
 
-  let witnessPfx := "Refine.H3.NonVacuityWitnesses."
+  let witnessPfx := "Refine.EndToEnd.NonVacuityWitnesses."
   let witnessRoots := manifestRoots.filter (·.startsWith witnessPfx)
   let capstoneRoots := manifestRoots.filter (!·.startsWith witnessPfx)
 
   if witnessRoots.isEmpty then
     errs := errs ++ [
-      "CompiledIxVMClosureManifest.lean: no `Refine.H3.NonVacuityWitnesses.*` witness roots registered in `def roots`"]
+      "CompiledIxVMClosureManifest.lean: no `Refine.EndToEnd.NonVacuityWitnesses.*` witness roots registered in `def roots`"]
 
   let mut witnessRootSet : Std.HashSet String := {}
   for wr in witnessRoots do
@@ -1567,7 +1567,7 @@ def checkNonVacuityCoverageAndHygiene (nonVacuityText closureManifestText : Stri
       errs := errs ++ [
         s!"CompiledIxVMClosureManifest.lean: Nonempty witness theorem `{fullName}` is not registered in `def roots`"]
 
-  -- Every `Refine.H3.NonVacuityWitnesses.*` root in manifest must exist in `NonVacuityWitnesses.lean`
+  -- Every `Refine.EndToEnd.NonVacuityWitnesses.*` root in manifest must exist in `NonVacuityWitnesses.lean`
   for wr in witnessRoots do
     let short := (wr.drop witnessPfx.length).toString
     if !declaredThmSet.contains short then
@@ -1662,7 +1662,7 @@ def checkAntiF54F56 (sq8ConcreteWitnessText nonVacuityText aggrE2EText dlcWitnes
     outerExtractText : String) (extraH3Files : Array (String × String) := #[]) : List String := Id.run do
   let mut errs : List String := []
 
-  -- Anti-F54 on live `ixvm-c` witness in Sq8ConcreteArtifactWitness.lean
+  -- Anti-F54 on live `ixvm-c` witness in ConcreteArtifactWitness.lean
   let sq8Stripped := stripLeanCommentsAndStrings sq8ConcreteWitnessText
   let liveThmNames := #[
     "h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63",
@@ -1677,10 +1677,10 @@ def checkAntiF54F56 (sq8ConcreteWitnessText nonVacuityText aggrE2EText dlcWitnes
       let toks := extractIdentTokens sig
       if toks.contains "hPtrZero" then
         errs := errs ++ [
-          s!"anti-F54 (Sq8ConcreteArtifactWitness.{thmName}): forbidden `hPtrZero` requirement on live ixvm-c witness"]
+          s!"anti-F54 (ConcreteArtifactWitness.{thmName}): forbidden `hPtrZero` requirement on live ixvm-c witness"]
       if hasSubstr normSig "activePtrEqSlope" && hasSubstr normSig "= 0" then
         errs := errs ++ [
-          s!"anti-F54 (Sq8ConcreteArtifactWitness.{thmName}): forbidden `activePtrEqSlope ... = 0` requirement on live ixvm-c witness"]
+          s!"anti-F54 (ConcreteArtifactWitness.{thmName}): forbidden `activePtrEqSlope ... = 0` requirement on live ixvm-c witness"]
 
   -- Anti-F54 on NonVacuityWitnesses.lean (zero `hPtrZero` requirement anywhere)
   let nvStripped := stripLeanCommentsAndStrings nonVacuityText
@@ -1689,9 +1689,9 @@ def checkAntiF54F56 (sq8ConcreteWitnessText nonVacuityText aggrE2EText dlcWitnes
     errs := errs ++ [
       "anti-F54 (NonVacuityWitnesses.lean): forbidden `hPtrZero` requirement on live ixvm-c witness"]
 
-  -- Anti-F56 across Sq8ConcreteArtifactWitness, NonVacuityWitnesses, AggrE2E, DlcWitness, OuterExtract, & extra H3 files
+  -- Anti-F56 across ConcreteArtifactWitness, NonVacuityWitnesses, AggrE2E, DlcWitness, OuterExtract, & extra H3 files
   let f56Targets : Array (String × String) := #[
-    ("Sq8ConcreteArtifactWitness.lean", sq8ConcreteWitnessText),
+    ("ConcreteArtifactWitness.lean", sq8ConcreteWitnessText),
     ("NonVacuityWitnesses.lean", nonVacuityText),
     ("CompiledIxVMAggrE2E.lean", aggrE2EText),
     ("CompiledIxVMDlcWitness.lean", dlcWitnessText),
@@ -1893,23 +1893,23 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     "  vkBlake3? := none\n" ++
     "}\n\n" ++
     "theorem witness_compiledIxVM128_nonempty : Nonempty (Unit) :=\n" ++
-    "  let _ := @Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124\n" ++
+    "  let _ := @Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124\n" ++
     "  ⟨()⟩\n\n" ++
     "theorem witness_aggrE2E_nonempty : Nonempty (Unit) :=\n" ++
-    "  let _ := @Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict\n" ++
+    "  let _ := @Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict\n" ++
     "  ⟨()⟩\n\n" ++
-    "/-- info: 'Refine.H3.NonVacuityWitnesses.witness_compiledIxVM128_nonempty' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n" ++
+    "/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.witness_compiledIxVM128_nonempty' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n" ++
     "#guard_msgs (whitespace := lax) in\n" ++
     "#print axioms witness_compiledIxVM128_nonempty\n\n" ++
-    "/-- info: 'Refine.H3.NonVacuityWitnesses.witness_aggrE2E_nonempty' does not depend on any axioms -/\n" ++
+    "/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.witness_aggrE2E_nonempty' does not depend on any axioms -/\n" ++
     "#guard_msgs (whitespace := lax) in\n" ++
     "#print axioms witness_aggrE2E_nonempty\n"
   let manifestText :=
     "def roots : Array Lean.Name := #[\n" ++
-    "  ``Refine.H3.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124,\n" ++
-    "  ``Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict,\n" ++
-    "  ``Refine.H3.NonVacuityWitnesses.witness_compiledIxVM128_nonempty,\n" ++
-    "  ``Refine.H3.NonVacuityWitnesses.witness_aggrE2E_nonempty\n" ++
+    "  ``Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124,\n" ++
+    "  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict,\n" ++
+    "  ``Refine.EndToEnd.NonVacuityWitnesses.witness_compiledIxVM128_nonempty,\n" ++
+    "  ``Refine.EndToEnd.NonVacuityWitnesses.witness_aggrE2E_nonempty\n" ++
     "]\n"
   let aggrText :=
     "def PcdDynamicLinkVSetFails (n0 : Nat) : Prop :=\n" ++
@@ -2002,9 +2002,9 @@ def selfCheck : IO Unit := do
 
   -- Negative control 4: missing `Nonempty` witness for a manifest root/family
   let mutManifest := clean.closureManifestText.replace
-    "  ``Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict,\n"
-    ("  ``Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict,\n" ++
-     "  ``Refine.H3.UnwitnessedFamily.unwitnessed_capstone_theorem,\n")
+    "  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict,\n"
+    ("  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict,\n" ++
+     "  ``Refine.EndToEnd.UnwitnessedFamily.unwitnessed_capstone_theorem,\n")
   expectFailure "missing Nonempty witness for manifest root"
     (validateSnapshot { clean with closureManifestText := mutManifest })
     "missing `Nonempty` inhabitation witness for manifest family"
@@ -2134,20 +2134,20 @@ partial def findRepoRoot (dir : FilePath) : IO FilePath := do
     throw <| IO.userError "could not locate repository root (lakefile.lean)"
 
 def h3ExtraCapstoneFiles : Array FilePath := #[
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVM128.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMQrom.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMOuterE2E.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMOuterQrom.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMFullQrom.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMShippedOuterQrom.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/ConstructiveMultiHopE2E.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/ConstructiveMultiHopAllShapesE2E.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompressWrapMultiHopE2E.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/ShippedCompressWrapMultiHopE2E.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/FrontendOuterE2E.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/FrontendTiling2E2E.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/FrontendMultiHopE2E.lean",
-  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMDlcOuterE2E.lean"
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVM128.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMQrom.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMOuterE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMOuterQrom.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMFullQrom.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMShippedOuterQrom.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/ConstructiveMultiHopE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/ConstructiveMultiHopAllShapesE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompressWrapMultiHopE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/ShippedCompressWrapMultiHopE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/FrontendOuterE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/FrontendTiling2E2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/FrontendMultiHopE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMDlcOuterE2E.lean"
 ]
 
 private def readTextOrEmpty (p : FilePath) : IO (Except String String) := do
@@ -2163,12 +2163,12 @@ def checkLiveRepo (repo : FilePath) : IO (List String) := do
   let alPath := repo / "tools" / "ixvm-c.certified-bindings.json"
   let keysPath := repo / "tools" / "formal-aiur.keys"
   let bridgePath := repo / "IxCCAiur" / "IxCCAiur" / "Translate" / "PureVerifyBridge.lean"
-  let sq8Path := repo / "IxCCAiur" / "IxCCAiur" / "Sq8ConcreteArtifactWitness.lean"
-  let nvPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "H3" / "NonVacuityWitnesses.lean"
-  let manifestPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "H3" / "CompiledIxVMClosureManifest.lean"
-  let aggrPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "H3" / "CompiledIxVMAggrE2E.lean"
-  let dlcPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "H3" / "CompiledIxVMDlcWitness.lean"
-  let extractPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "H3" / "CompiledIxVMOuterExtract.lean"
+  let sq8Path := repo / "IxCCAiur" / "IxCCAiur" / "ConcreteArtifactWitness.lean"
+  let nvPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "EndToEnd" / "NonVacuityWitnesses.lean"
+  let manifestPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "EndToEnd" / "CompiledIxVMClosureManifest.lean"
+  let aggrPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "EndToEnd" / "CompiledIxVMAggrE2E.lean"
+  let dlcPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "EndToEnd" / "CompiledIxVMDlcWitness.lean"
+  let extractPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "EndToEnd" / "CompiledIxVMOuterExtract.lean"
 
   let readBin (p : FilePath) : IO (Except String ByteArray) := do
     if ← p.pathExists then

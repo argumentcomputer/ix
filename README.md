@@ -131,7 +131,7 @@ the Margin!"* (preprint).
   `outerVerify_zk_sound_pinnedVk_bits_123_7` / `outerVerify_zk_sound_bits_123`
   prove **123.7-bit / 123-bit** classical byte-ROM soundness on the outer
   circuit (composed constructively across 1–8-hop chains under
-  `ChildKnowledgeAfter`), and `Ix.Cert.Release05.SecurityAudit` proves
+  `ChildKnowledgeAfter`), and `Ix.Cert.Security.SecurityAudit` proves
   **~61.7-bit / 61.5-bit** full-cap and **64.0-bit** (`≤ 2^21/23/18`)
   ideal-sponge standard-QRO soundness for the 1-shard hiding outer compact
   verifier (`outerCompactZk_outerZkKeyCheck{,PinnedVk}_stdQro*`,

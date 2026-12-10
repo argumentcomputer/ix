@@ -387,7 +387,7 @@ def extractAuditAxiomNames (text : String) : Array String := Id.run do
   return out
 
 /-- Verify that an axiom-audited closure manifest's `roots` (such as
-`Ix.Cert.Release05.ClosureManifest`) covers every `#print axioms <Name>` constant across its
+`Ix.Cert.Security.ClosureManifest`) covers every `#print axioms <Name>` constant across its
 imported audit modules with zero duplicates and no untracked imports. -/
 def checkAxiomManifestCompleteness (label : String) (manifestText : String)
     (audits : Array (String × String)) : Except String (Nat × Nat) := do
@@ -470,9 +470,9 @@ def checkFixtureManifestRoots (label : String) (manifestText fixtureText : Strin
   return roots.size
 
 /-- Verify root completeness of `Ix/Cert/StatementClosureManifest.lean`,
-`Ix/Cert/AiurCompressionClosureManifest.lean`, `Ix/Cert/Release05/ClosureManifest.lean`,
+`Ix/Cert/AiurCompressionClosureManifest.lean`, `Ix/Cert/Security/ClosureManifest.lean`,
 `IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean`, `IxCCAiur/IxCCAiur/ClosureManifest.lean`,
-and `IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean` against their audit
+and `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` against their audit
 modules and committed fixture manifests (IX-51). -/
 def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
   let specs : Array (String × FilePath × Array (String × FilePath)) := #[
@@ -508,9 +508,9 @@ def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
       return .error e
   let axiomSpecs : Array (String × FilePath × Array (String × FilePath)) := #[
     ("Release05ClosureManifest",
-      "Ix/Cert/Release05/ClosureManifest.lean",
+      "Ix/Cert/Security/ClosureManifest.lean",
       #[
-        ("Ix.Cert.Release05.SecurityAudit", "Ix/Cert/Release05/SecurityAudit.lean")
+        ("Ix.Cert.Security.SecurityAudit", "Ix/Cert/Security/SecurityAudit.lean")
       ]),
     ("PipelineClosureManifest",
       "IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean",
@@ -539,7 +539,7 @@ def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
       "IxCCAiur/IxCCAiur/ClosureManifest.lean",
       "Tests/Fixtures/ixvm-c-closure-manifest.txt"),
     ("CompiledIxVMClosureManifest",
-      "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean",
+      "IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean",
       "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt")
   ]
   for (label, manifestRel, fixtureRel) in fixtureSpecs do
@@ -555,7 +555,7 @@ def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
   return .ok ()
 
 /-- Concrete shape ceilings extracted from `abbrev <shapeName> := InnerV6ShapeBounds sys B ...`
-in `Ix/Cert/Release05/SecurityAudit.lean`. -/
+in `Ix/Cert/Security/SecurityAudit.lean`. -/
 structure ShapeCeiling where
   maxDeg : Nat
   maxCircs : Nat
@@ -570,10 +570,10 @@ structure ShapeCeiling where
 
 /-- Repository-relative path to the Release `0.5` security audit module whose concrete shape
 ceilings (`IxVm2p23_64ShShape`, `IxVm2p23_4096ShShape`) are verified against `ixvmGateInstance`. -/
-def release05AuditPath : String := "Ix/Cert/Release05/SecurityAudit.lean"
+def release05AuditPath : String := "Ix/Cert/Security/SecurityAudit.lean"
 
 /-- Parse the 9 concrete numeric ceilings of `abbrev <shapeName> ... := InnerV6ShapeBounds sys B ...`
-directly from `Ix/Cert/Release05/SecurityAudit.lean`. -/
+directly from `Ix/Cert/Security/SecurityAudit.lean`. -/
 def parseInnerV6ShapeCeiling (auditText : String) (shapeName : String) :
     Except String ShapeCeiling := do
   let toks := splitWhitespace (stripLeanCommentsAndStrings auditText)
@@ -700,7 +700,7 @@ def checkFixtureAgainstCeiling (label : String) (jsonText : String) (ceiling : S
 
 /-- Verify `Tests/Fixtures/fri-security/ixvm-c-2p23.json` against `IxVmC2p23_{64,4096}ShShape`
 AND `Tests/Fixtures/fri-security/ixvm-2p23.json` against `IxVm2p23_{64,4096}ShShape`, parsed
-directly from `Ix/Cert/Release05/SecurityAudit.lean`. -/
+directly from `Ix/Cert/Security/SecurityAudit.lean`. -/
 def checkIxvmShapeCeilings (cwd : FilePath) : IO (Except String Unit) := do
   let auditFile := cwd / release05AuditPath
   let auditText ← try IO.FS.readFile auditFile catch e =>

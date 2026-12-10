@@ -756,7 +756,7 @@ def moduleExclusions : Array ModuleExclusion := #[
     reason := "the toolchain fixtures' regeneration recipe, run with `lean --run`"
     kind := .script },
   { module := `Tests.Ix.TogetherCompat
-    reason := "cross-TCB environment compatibility check importing `IxCCAiur.Compression.Refine.H3.Together`; built from `IxCCAiur` (`lake -d IxCCAiur build TogetherCompat`)"
+    reason := "cross-TCB environment compatibility check importing `IxCCAiur.Compression.Refine.EndToEnd.Together`; built from `IxCCAiur` (`lake -d IxCCAiur build TogetherCompat`)"
     kind := .nestedPackage "IxCCAiur" }]
 
 /-- The directories whose modules `check-modules` builds, with the root files.
@@ -813,8 +813,7 @@ def isFormalOnlyModule (m : Lean.Name) : Bool :=
   s.startsWith "Ix.Cert.Aggr." ||
   s.startsWith "Ix.Cert.Compression." ||
   s.startsWith "Ix.Cert.AiurCompression." ||
-  s.startsWith "Ix.Cert.Release05." ||
-  s.startsWith "Ix.Cert.Pq." ||
+  s.startsWith "Ix.Cert.Security." ||
   m == `Ix.Cert.Security128ClosureManifest ||
   m == `Ix.Cert.StatementClosureManifest ||
   m == `Ix.Cert.AiurCompressionClosureManifest ||

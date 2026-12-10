@@ -10,7 +10,7 @@ probabilistic random-oracle two-run, and `VSet.{u}` `no-False` stack (`CompiledC
 1. **Backward-Compatible Legacy Wrappers:**
    - `verifiedIxVMProgram_of_certified`, `compiled_ixvm_certified_single_run_soundness`, and
      `compiled_ixvm_certified_two_run_soundness` preserve exact signatures for downstream
-     consumers (`Compression/Refine/H3/CompiledIxVM128.lean`).
+     consumers (`Compression/Refine/EndToEnd/CompiledIxVM128.lean`).
 2. **Zero-`hDepth` Bounded Certified Bridges (`CertifiedIxVMLinkedBelow`):**
    - `verifiedIxVMProgramBoundedArgs_of_certifiedBelow` (parametric `checkStaticHfuelParametric`),
    - `verifiedIxVMProgramBoundedArgs_of_certifiedBelow_hfuel55` (static `checkStaticHfuel55`), and
@@ -55,7 +55,7 @@ open IxCC.AiurBackend.BigNatBoundChain
 open IxCC.AiurBackend.CertifiedBuild
   (checkStaticHfuelParametric checkStaticHfuel55 checkActivePtrEqCtorBounded
    activePtrEqSlope activePtrEqSlack bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded)
-open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCCAiur.IxVM.Wire (DigestWords)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.CompiledVerifyBridge

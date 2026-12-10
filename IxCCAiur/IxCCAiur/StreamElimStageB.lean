@@ -59,7 +59,7 @@ open IxCC.AiurBackend.WitnessIO (ByteStreamRel DataByteListDesc DataByteListRel)
 open IxCC.AiurBackend.CompressionIntrinsics
   (canElimByteList rewriteByteListFn ByteListAbsTy absTyOfLower absTyOfLowerList isProgQualified)
 open IxCC.AiurBackend.CompressionIntrinsicsProof (StreamValRel)
-open IxCC.AiurBackend.Sq5Forward (HeapValRel EnvRel)
+open IxCC.AiurBackend.SourceForward (HeapValRel EnvRel)
 open IxCC.AiurBackend.StreamElimBridge
   (ValNoStreamOrD ValHasAbsTy2 ShadowValRel ShadowHeap
    WorldRelAgreeOn evalFnN_rel_shadow U8FromFieldSpec u8FromFieldSpec_of_check

@@ -1,6 +1,6 @@
 import IxCCAiur.CertifiedBuild
 import IxCCAiur.BigNatClaim
-import IxCCAiur.Sq5Forward
+import IxCCAiur.SourceForward
 import IxCCAiur.Compose
 
 /-! # Driver-Level Soundness & Completeness from `GeneralCertifiedHyps` (`IxCCAiur.GeneralDriverSound`)
@@ -30,7 +30,7 @@ Closes finding `B-4`: connects the decidable general certified-build gate
    `_unbounded`, `_unbounded_VSet`, `_checkRunSub`):
    connects `(evaluateGeneralCertifiedChecks ...).mandatoryOk = true` and
    `CertifiedBuild.groundCheckFront fr = .ok (target, abi)` to
-   `Sq5Forward.ix_to_aiur_forward_sq1_to_sq5` (discharging Goldilocks `FieldCompatible64`,
+   `SourceForward.ix_to_aiur_forward_sq1_to_sq5` (discharging Goldilocks `FieldCompatible64`,
    `groundCheck`, `exportParamsOk`, `fuelPlan.get? g = none`, and `l.firWork = l.firBase`).
 
 Every headline theorem is axiom-pinned via `#guard_msgs (whitespace := lax) in #print axioms` to
@@ -73,7 +73,7 @@ open IxCC.AiurBackend.CertifiedBuild
   (GeneralCertifiedHyps evaluateGeneralCertifiedChecks generalCertifiedChecks_implies_hyps
    groundCheckFront groundCheckFront_spec
    activePtrEqSlope activePtrEqSlack bigLoweredWorld_of_checkUnfused)
-open IxCC.AiurBackend.Sq5Forward
+open IxCC.AiurBackend.SourceForward
   (LinkedSourceCompat BoundFnFwdSpec boundQualifiedNames
    ix_to_aiur_forward_sq1_to_sq5 ix_to_aiur_forward_sq1_to_sq5_VSet
    ix_to_aiur_forward_sq1_to_sq5_unbounded ix_to_aiur_forward_sq1_to_sq5_unbounded_VSet
@@ -1063,12 +1063,12 @@ theorem generalCertified_frontAutoGrounded_big_accepted_nat_firChain_VSet
       hlow hbig hBindIds hgc hnat hlen compiled physical certified bits groupPlan activated
       selected hname valid signed rooted outside hrows checked arguments decoded hBound hfuel hrom⟩
 
-/-! ## 5. Forward Completeness Bridges to `Sq5Forward.ix_to_aiur_forward_sq1_to_sq5` (`B-4`) -/
+/-! ## 5. Forward Completeness Bridges to `SourceForward.ix_to_aiur_forward_sq1_to_sq5` (`B-4`) -/
 
 /-- **Driver-level Sq1 → Sq5 forward completeness (`B-4`):**
 connects `(evaluateGeneralCertifiedChecks l fr ns.length fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
 and `CertifiedBuild.groundCheckFront fr = .ok (target, abi)` (`abi.result = .nat`) directly to
-`Sq5Forward.ix_to_aiur_forward_sq1_to_sq5` over Goldilocks (`l.prepared.environment.source`),
+`SourceForward.ix_to_aiur_forward_sq1_to_sq5` over Goldilocks (`l.prepared.environment.source`),
 automatically discharging `fieldCompatible64_goldilocks`, `groundCheck`, `exportParamsOk`, and
 `l.fuelErase.plan.get? g = none` from the gate! -/
 theorem generalCertified_forward_sq1_to_sq5 (V : Type w) [Ix.Kernel.SetTheory V]
@@ -1204,7 +1204,7 @@ theorem generalCertified_forward_sq1_to_sq5_VSet (hΩ : Ix.Kernel.VSet.OmegaUniv
 
 /-- **Unbounded-clock driver-level Sq1 → Sq5 forward completeness (`B-4`, zero `hclock`):**
 connects `evaluateGeneralCertifiedChecks` + `groundCheckFront` to
-`Sq5Forward.ix_to_aiur_forward_sq1_to_sq5_unbounded_VSet` under trap-only fuel erasure. -/
+`SourceForward.ix_to_aiur_forward_sq1_to_sq5_unbounded_VSet` under trap-only fuel erasure. -/
 theorem generalCertified_forward_sq1_to_sq5_unbounded_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {l : Driver.TypedLinked} {fr : Driver.Front}
@@ -1275,7 +1275,7 @@ theorem generalCertified_forward_sq1_to_sq5_unbounded_VSet
 
 /-- **Decidable `LinkPasses.checkRunSub` driver-level Sq1 → Sq5 forward completeness (`B-4`):**
 connects `evaluateGeneralCertifiedChecks` + `groundCheckFront` + `checkRunSub lpOrig l.lowered l.boundFunIds = true`
-to `Sq5Forward.ix_to_aiur_forward_sq1_to_sq5_checkRunSub`. -/
+to `SourceForward.ix_to_aiur_forward_sq1_to_sq5_checkRunSub`. -/
 theorem generalCertified_forward_sq1_to_sq5_checkRunSub (V : Type w) [Ix.Kernel.SetTheory V]
     {l : Driver.TypedLinked} {fr : Driver.Front}
     {fuelEraseMin : Nat} {inlineFuseEnabled : Bool}

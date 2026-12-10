@@ -1,6 +1,6 @@
-import IxCCAiur.Sq7Bridge
+import IxCCAiur.MultiStarkForwardBridge
 import IxCCAiur.GroundedClaim
-import IxCCAiur.Sq8FibCert
+import IxCCAiur.FibCert
 import IxCCAiur.GroundCompose
 import IxCCAiur.CompiledCert
 import Aiur.MultiStarkBridgeExt
@@ -52,11 +52,11 @@ open IxCC.AiurBackend.BigNatWholeProof (BTVR bigFast retBigRep bigCoreProgram Bi
 open IxCC.AiurBackend.BigNatForward (BigNatForwardWorld BigNatForwardDom typed_entry_forward_sound_big)
 open IxCC.AiurBackend.FirPassCompose (FirChain FirChainExact evalCall_firChain_fwd_lit)
 open IxCC.AiurBackend.LinkPasses (certifiedLinkFns)
-open IxCC.AiurBackend.Sq5Forward (HeapValRel LinkedSourceCompat boundQualifiedNames)
-open IxCC.AiurBackend.Sq6Bridge (checkSourcePtrEqFree BoundFnFwdSpecExact evalFn_certifiedLinkFns_forward_exact exactEvalFn_of_evalFn_checkSourcePtrEqFree)
+open IxCC.AiurBackend.SourceForward (HeapValRel LinkedSourceCompat boundQualifiedNames)
+open IxCC.AiurBackend.OptimizedForwardBridge (checkSourcePtrEqFree BoundFnFwdSpecExact evalFn_certifiedLinkFns_forward_exact exactEvalFn_of_evalFn_checkSourcePtrEqFree)
 open IxCC.AiurBackend.BigNatChainBridge (BigBoundSoundBounded decodedTraceROM groupedCircuitDepth romValDepthBound)
 open IxCC.AiurBackend.CodecBytesBoundSound (BigBoundHookBelow)
-open IxCC.AiurBackend.Sq5BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCC.AiurBackend.Progress (checkShapeCanonNat)
 open IxCC.AiurBackend.GroundCompose (GroundedFrontWitness StrongModelDenotesEqVSet acceptedEnv_strongModel groundedFrontWitness_of_checks groundCheck_spec natBasis_of_grounded exactDeclaredFO_of_arity closedExpr_mkAppN_const_lits)
 open IxCC.AiurBackend.GroundedClaim (stage2Circuits stage2Ledger grounded_typedCert_accepted_nat_sameDenotation grounded_bigNat_firChain_entry_bounded_sameDenotation grounded_bigNat_firChain_accepted_nat_sameDenotation grounded_bigNat_firChain_stage2_goldilocks_VSet)
@@ -700,10 +700,10 @@ private theorem sq1_to_sq6_forward_exact_bigNat (V : Type w) [Ix.Kernel.SetTheor
       comH.hBytes comH.hCodec comH.hCont comH.hCompat comH.hBoundFwd
       (heapValRel_fieldList [] [] ns) ev1
   have hw2Eq : w2 = .field (n : GF) :=
-    btvr_fieldNat_eq comH.hretFieldNat (Sq5Forward.BTVR.of_heapValRel hbtvr1 hRel)
+    btvr_fieldNat_eq comH.hretFieldNat (SourceForward.BTVR.of_heapValRel hbtvr1 hRel)
   subst hw2Eq; exact ⟨h2', ev2Exact⟩
 
-/-- Row-count-bounded variant of `Sq7Bridge.modulesArtifact_depth_grouped_checkMemo_complete_exact`
+/-- Row-count-bounded variant of `MultiStarkForwardBridge.modulesArtifact_depth_grouped_checkMemo_complete_exact`
 at an explicit injective heap address embedding `encode`, additionally returning `rows.length ≤ rowCap`
 and empty-ROM `checkContext = .ok ()`. -/
 private theorem modulesArtifact_depth_grouped_checkMemo_complete_exact_with_encode
@@ -1041,7 +1041,7 @@ theorem ix_to_aiur_bidirectional_checkMemo_VSet (hΩ : Ix.Kernel.VSet.OmegaUnive
   exact ix_to_aiur_bidirectional_checkMemo_strongModel Ix.Kernel.VSet.{u} frontH compiled physical
     plan entry hlen hns hn hterm backH
 
-/-- **Relative-Budget Bidirectional `checkMemo` Equivalence (`Sq5BoundHookBelow` + `GroundedClaim`)**. -/
+/-- **Relative-Budget Bidirectional `checkMemo` Equivalence (`BoundHookBelow` + `GroundedClaim`)**. -/
 theorem ix_to_aiur_bidirectional_checkMemo_relative (V : Type w) [Ix.Kernel.SetTheory V]
     (frontH : Sq1ToSq2FrontHyps k cfg P c f g view target rootC abi shapes)
     (compiled : ModulesArtifact prepared) (physical : Physical.Prepared compiled.circuit.artifact)
@@ -1577,38 +1577,38 @@ end BidirectionalTypedCert
 
 section ConcreteFibWitnesses
 
-/-- Concrete Goldilocks `checkMemo` acceptance predicate on `Sq8FibCert.fibPlanMod` for
+/-- Concrete Goldilocks `checkMemo` acceptance predicate on `FibCert.fibPlanMod` for
 `Prog::main0(x) = y` within the Goldilocks row cap `2 ^ 39`. -/
 def CheckMemoAcceptsFibSource (x y : Nat) : Prop :=
   ∃ (rom : WidthROM GF) (wires : List (WireValue GF)) (output : WireValue GF)
     (root : Circuit.Message GF) (rows : List (Circuit.WeightedRow GF)),
     rom.Valid ∧
-    DecodesValues Sq8FibCert.fibSpecialized.program.enums wires (entryValues [.field (x : GF)]) ∧
-    output.decode Sq8FibCert.fibSpecialized.program.enums = some (.field (y : GF)) ∧
-    Circuit.Erasure.Signed Sq8FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ ∧
-    Depth.erase Sq8FibCert.fibDcfg root =
-      Circuit.Erasure.message Sq8FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ ∧
-    root.channel ∉ Sq8FibCert.fibDcfg.names ∧
+    DecodesValues FibCert.fibSpecialized.program.enums wires (entryValues [.field (x : GF)]) ∧
+    output.decode FibCert.fibSpecialized.program.enums = some (.field (y : GF)) ∧
+    Circuit.Erasure.Signed FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ ∧
+    Depth.erase FibCert.fibDcfg root =
+      Circuit.Erasure.message FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ ∧
+    root.channel ∉ FibCert.fibDcfg.names ∧
     rows.length ≤ 2 ^ 39 ∧
-    Sq8FibCert.fibPlanMod.checkMemo (Circuit.Erasure.rawROM rom) root rows = .ok ()
+    FibCert.fibPlanMod.checkMemo (Circuit.Erasure.rawROM rom) root rows = .ok ()
 
 private theorem fibPlanMod_names_nodup :
-    (Aiur.Tiling.Grouped.circuitNames Sq8FibCert.fibPlanMod).Nodup := by decide +kernel
+    (Aiur.Tiling.Grouped.circuitNames FibCert.fibPlanMod).Nodup := by decide +kernel
 
-private theorem fibDcfg_recursive_false (s : String) : Sq8FibCert.fibDcfg.recursive s = false := by
-  unfold Depth.Config.recursive Depth.Config.plan Sq8FibCert.fibDcfg
+private theorem fibDcfg_recursive_false (s : String) : FibCert.fibDcfg.recursive s = false := by
+  unfold Depth.Config.recursive Depth.Config.plan FibCert.fibDcfg
   simp only [List.lookup]
   split <;> first | rfl | (split <;> first | rfl | (split <;> first | rfl | (split <;> rfl)))
 
 private theorem fibDcfg_exactExclusive (rom : WireROM GF) :
-    Depth.ExactExclusive Sq8FibCert.fibDcfg Sq8FibCert.fibPhysicalMod.system rom := by
+    Depth.ExactExclusive FibCert.fibDcfg FibCert.fibPhysicalMod.system rom := by
   intro chip _ row _ i j hi hj _ _ _ hrec; rw [fibDcfg_recursive_false] at hrec; cases hrec
 
 private theorem fibDcfg_maxSccHeight_zero {rom : WireROM GF} {m : Circuit.Message GF}
-    (t : Circuit.Derivation Sq8FibCert.fibPhysicalMod.system rom m) :
-    Depth.maxSccHeight Sq8FibCert.fibDcfg t = 0 := by
+    (t : Circuit.Derivation FibCert.fibPhysicalMod.system rom m) :
+    Depth.maxSccHeight FibCert.fibDcfg t = 0 := by
   induction t using Circuit.Derivation.rec
-    (motive_2 := fun _ ts => Depth.forestMaxSccHeight Sq8FibCert.fibDcfg ts = 0) with
+    (motive_2 := fun _ ts => Depth.forestMaxSccHeight FibCert.fibDcfg ts = 0) with
   | table _ => rfl
   | node _ _ _ _ _ ih => simp [Depth.maxSccHeight, Depth.sccHeight, fibDcfg_recursive_false, ih]
   | nil => rfl
@@ -1622,61 +1622,61 @@ and finite derivation node-count bound on `fibPhysicalMod`,
 theorem fib_bidirectional_source_goldilocks
     {x y : Nat} (hx : x < natLimit) (hy : y < natLimit) (hfib : K1.fib x < natLimit)
     (htrace : ∀ (encode : Nat → GF) {wires : List (WireValue GF)} {output : WireValue GF},
-      DecodesValues Sq8FibCert.fibGenericArtifact.system.enums wires (entryValues [.field (x : GF)]) →
-      output.decode Sq8FibCert.fibGenericArtifact.system.enums = some (.field (K1.fib x : GF)) →
-      Circuit.Erasure.Signed Sq8FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ →
-      let wrom := WidthROM.ofHeapEncode [] encode Sq8FibCert.fibSpecialized.program.enums
-      Circuit.Derives Sq8FibCert.fibPhysicalMod.system (Circuit.Erasure.rawROM wrom)
-        (Circuit.Erasure.message Sq8FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩) →
-      ∃ t : Circuit.Derivation Sq8FibCert.fibPhysicalMod.system (Circuit.Erasure.rawROM wrom)
-        (Circuit.Erasure.message Sq8FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩),
+      DecodesValues FibCert.fibGenericArtifact.system.enums wires (entryValues [.field (x : GF)]) →
+      output.decode FibCert.fibGenericArtifact.system.enums = some (.field (K1.fib x : GF)) →
+      Circuit.Erasure.Signed FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ →
+      let wrom := WidthROM.ofHeapEncode [] encode FibCert.fibSpecialized.program.enums
+      Circuit.Derives FibCert.fibPhysicalMod.system (Circuit.Erasure.rawROM wrom)
+        (Circuit.Erasure.message FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩) →
+      ∃ t : Circuit.Derivation FibCert.fibPhysicalMod.system (Circuit.Erasure.rawROM wrom)
+        (Circuit.Erasure.message FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩),
         t.nodeCount ≤ 2 ^ 39) :
     y = K1.fib x ↔ CheckMemoAcceptsFibSource x y := by
   constructor
   · intro hyeq; subst hyeq
     obtain ⟨encode, hdistinct⟩ := Aiur.heap_address_embedding ([] : Heap GF) (Nat.zero_le _)
     obtain ⟨wires, output, hdec, hout, hwromValid, hsigned, hderPhys, _, _⟩ :=
-      Sq8FibCert.fibGenericArtifact.physical_heap_complete_exact Sq8FibCert.fibPhysicalMod (by simp)
-        (Sq8FibCert.fib_source_forward_exact_of_K1_fib x hfib) encode hdistinct
+      FibCert.fibGenericArtifact.physical_heap_complete_exact FibCert.fibPhysicalMod (by simp)
+        (FibCert.fib_source_forward_exact_of_K1_fib x hfib) encode hdistinct
     obtain ⟨certified, _, activated⟩ :=
-      Physical.Prepared.checkDepthPlan_sound Sq8FibCert.fibDepthPlanMod_ok
+      Physical.Prepared.checkDepthPlan_sound FibCert.fibDepthPlanMod_ok
     have hfacts := Depth.Structural.certify_liftFacts certified.1
     obtain ⟨origChip, hfound⟩ :=
       Option.isSome_iff_exists.mp
-        (Sq8FibCert.fibGenericArtifact.valid.entry_chip (name := "Prog::main0") (by simp))
-    have hnotCfg : "Prog::main0" ∉ Sq8FibCert.fibDcfg.names := by decide
-    set wrom := WidthROM.ofHeapEncode [] encode Sq8FibCert.fibSpecialized.program.enums
+        (FibCert.fibGenericArtifact.valid.entry_chip (name := "Prog::main0") (by simp))
+    have hnotCfg : "Prog::main0" ∉ FibCert.fibDcfg.names := by decide
+    set wrom := WidthROM.ofHeapEncode [] encode FibCert.fibSpecialized.program.enums
     obtain ⟨tree, hnodes⟩ :=
       htrace encode hdec (by simpa [Value.mapAddress] using hout) hsigned hderPhys
-    have hbudget : Depth.maxSccHeight Sq8FibCert.fibDcfg tree ≤ 2 ^ Sq8FibCert.fibDcfg.bits := by
+    have hbudget : Depth.maxSccHeight FibCert.fibDcfg tree ≤ 2 ^ FibCert.fibDcfg.bits := by
       rw [fibDcfg_maxSccHeight_zero tree]; exact Nat.zero_le _
     have hexact := Depth.exactSlotsBalanced_of_exactExclusive hfacts
       (fibDcfg_exactExclusive (Circuit.Erasure.rawROM wrom)) tree
     have hgap := Depth.gapBudget_of_maxSccHeight hfacts tree hbudget
-    set d := Depth.sccHeight Sq8FibCert.fibDcfg tree
+    set d := Depth.sccHeight FibCert.fibDcfg tree
     set liftedRoot :=
-      Depth.liftMessage Sq8FibCert.fibDcfg d
-        (Circuit.Erasure.message Sq8FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩)
+      Depth.liftMessage FibCert.fibDcfg d
+        (Circuit.Erasure.message FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩)
     let liftedTree := Depth.liftDerivation hfacts tree hgap hexact
     have hliftedCount : liftedTree.nodeCount = tree.nodeCount := by
       rw [Circuit.Derivation.nodeCount_eq_rows_length,
         Depth.liftDerivation_rows_length hfacts tree hgap hexact,
         ← Circuit.Derivation.nodeCount_eq_rows_length]
-    have hctx := Sq8FibCert.fibPhysicalMod.depth_checkContext hfacts
+    have hctx := FibCert.fibPhysicalMod.depth_checkContext hfacts
       (root := ⟨"Prog::main0", wires, output⟩) hwromValid hfound d
     obtain ⟨rows, hlenLe, _, hcheck⟩ :=
-      Sq8FibCert.fibPlanMod.checkMemo_complete_unit activated fibPlanMod_names_nodup hctx liftedTree
+      FibCert.fibPlanMod.checkMemo_complete_unit activated fibPlanMod_names_nodup hctx liftedTree
     have hrowsLe : rows.length ≤ 2 ^ 39 := hlenLe.trans (hliftedCount.le.trans hnodes)
-    have hEnums : Sq8FibCert.fibGenericArtifact.system.enums =
-        Sq8FibCert.fibSpecialized.program.enums := Sq8FibCert.fibGenericArtifact.enums_eq
+    have hEnums : FibCert.fibGenericArtifact.system.enums =
+        FibCert.fibSpecialized.program.enums := FibCert.fibGenericArtifact.enums_eq
     rw [hEnums] at hdec hout
     refine ⟨wrom, wires, output, liftedRoot, rows, hwromValid, hdec,
       by simpa [Value.mapAddress] using hout, hsigned,
-      Depth.erase_liftMessage Sq8FibCert.fibDcfg d _, ?_, hrowsLe, hcheck⟩
+      Depth.erase_liftMessage FibCert.fibDcfg d _, ?_, hrowsLe, hcheck⟩
     simpa [liftedRoot, Depth.liftMessage_channel, Circuit.Erasure.message_channel] using hnotCfg
   · intro ⟨rom, wires, output, root, rows, hValid, hDec, hOut, hSigned, hErase, hNotCfg, hBound, hCheck⟩
     have hEq :=
-      Sq8FibCert.fib_concrete_source_backward_eq_K1_fib hValid hSigned hErase hNotCfg hBound hCheck
+      FibCert.fib_concrete_source_backward_eq_K1_fib hValid hSigned hErase hNotCfg hBound hCheck
         hDec hOut
     rw [Claim.val_natCast_lt hy, Claim.val_natCast_lt hx] at hEq
     exact hEq
@@ -1684,14 +1684,14 @@ theorem fib_bidirectional_source_goldilocks
 /-- **Concrete Numeric Bidirectional Witness at `x = 5, y = 5` (`K1.fib 5 = 5`)**. -/
 theorem fib_5_bidirectional_goldilocks
     (htrace : ∀ (encode : Nat → GF) {wires : List (WireValue GF)} {output : WireValue GF},
-      DecodesValues Sq8FibCert.fibGenericArtifact.system.enums wires (entryValues [.field (5 : GF)]) →
-      output.decode Sq8FibCert.fibGenericArtifact.system.enums = some (.field (5 : GF)) →
-      Circuit.Erasure.Signed Sq8FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ →
-      let wrom := WidthROM.ofHeapEncode [] encode Sq8FibCert.fibSpecialized.program.enums
-      Circuit.Derives Sq8FibCert.fibPhysicalMod.system (Circuit.Erasure.rawROM wrom)
-        (Circuit.Erasure.message Sq8FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩) →
-      ∃ t : Circuit.Derivation Sq8FibCert.fibPhysicalMod.system (Circuit.Erasure.rawROM wrom)
-        (Circuit.Erasure.message Sq8FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩),
+      DecodesValues FibCert.fibGenericArtifact.system.enums wires (entryValues [.field (5 : GF)]) →
+      output.decode FibCert.fibGenericArtifact.system.enums = some (.field (5 : GF)) →
+      Circuit.Erasure.Signed FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ →
+      let wrom := WidthROM.ofHeapEncode [] encode FibCert.fibSpecialized.program.enums
+      Circuit.Derives FibCert.fibPhysicalMod.system (Circuit.Erasure.rawROM wrom)
+        (Circuit.Erasure.message FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩) →
+      ∃ t : Circuit.Derivation FibCert.fibPhysicalMod.system (Circuit.Erasure.rawROM wrom)
+        (Circuit.Erasure.message FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩),
         t.nodeCount ≤ 2 ^ 39) :
     (∀ y < natLimit, y = 5 ↔ CheckMemoAcceptsFibSource 5 y) ∧
       CheckMemoAcceptsFibSource 5 5 := by
@@ -1705,19 +1705,19 @@ theorem fib_5_bidirectional_goldilocks
 /-- **Zero-Hypothesis Concrete `K1.fib 5 = 5` Forward + Backward Non-Vacuity Package**. -/
 theorem fib_5_unconditional_forward_and_backward :
     (∃ encode : Nat → GF,
-      let wrom := WidthROM.ofHeapEncode [] encode Sq8FibCert.fibSpecialized.program.enums
+      let wrom := WidthROM.ofHeapEncode [] encode FibCert.fibSpecialized.program.enums
       ∃ wires output liftedRoot rows,
-        DecodesValues Sq8FibCert.fibGenericArtifact.system.enums wires (entryValues [.field (5 : GF)]) ∧
-        output.decode Sq8FibCert.fibGenericArtifact.system.enums = some (.field (5 : GF)) ∧
+        DecodesValues FibCert.fibGenericArtifact.system.enums wires (entryValues [.field (5 : GF)]) ∧
+        output.decode FibCert.fibGenericArtifact.system.enums = some (.field (5 : GF)) ∧
         wrom.Valid ∧
-        Circuit.Erasure.Signed Sq8FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ ∧
-        Depth.erase Sq8FibCert.fibDcfg liftedRoot =
-          Circuit.Erasure.message Sq8FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ ∧
-        liftedRoot.channel ∉ Sq8FibCert.fibDcfg.names ∧
-        Sq8FibCert.fibPlanMod.checkMemo (Circuit.Erasure.rawROM wrom) liftedRoot rows = .ok ()) ∧
+        Circuit.Erasure.Signed FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ ∧
+        Depth.erase FibCert.fibDcfg liftedRoot =
+          Circuit.Erasure.message FibCert.fibGenericArtifact.system ⟨"Prog::main0", wires, output⟩ ∧
+        liftedRoot.channel ∉ FibCert.fibDcfg.names ∧
+        FibCert.fibPlanMod.checkMemo (Circuit.Erasure.rawROM wrom) liftedRoot rows = .ok ()) ∧
     (∀ y < natLimit, CheckMemoAcceptsFibSource 5 y → y = 5) := by
-  refine ⟨Sq8FibCert.fib_5_source_checkMemo, fun y hy ⟨_, _, _, _, _, hV, hD, hO, hS, hE, hN, hB, hC⟩ => ?_⟩
-  have hEq := Sq8FibCert.fib_concrete_source_backward_eq_K1_fib hV hS hE hN hB hC hD hO
+  refine ⟨FibCert.fib_5_source_checkMemo, fun y hy ⟨_, _, _, _, _, hV, hD, hO, hS, hE, hN, hB, hC⟩ => ?_⟩
+  have hEq := FibCert.fib_concrete_source_backward_eq_K1_fib hV hS hE hN hB hC hD hO
   rw [Claim.val_natCast_lt hy, Claim.val_natCast_lt (by decide : 5 < natLimit)] at hEq; exact hEq
 
 private theorem fib_typedCert_iff_of_fwd_bwd
@@ -1771,64 +1771,64 @@ private theorem fib_typedCert_iff_of_fwd_bwd
     rw [Claim.val_natCast_lt hy, Claim.val_natCast_lt hx] at hEq; exact hEq
 
 /-- **Concrete Goldilocks `CompiledCert.TypedCert` Bidirectional Witness for `K1.fib`**:
-instantiates `CheckMemoAcceptsNat` on `Sq8FibCert.fibTypedCert` (with `S8-05` canonical package
+instantiates `CheckMemoAcceptsNat` on `FibCert.fibTypedCert` (with `S8-05` canonical package
 bytes `bytes` and `encodeCheckedPlan` proof `hBytes`). -/
 theorem fib_bidirectional_typedCert_goldilocks
     (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
     (bytes : ByteArray)
-    (hBytes : CompiledCert.encodeCheckedPlan (Sq8FibCert.fibCompiled hRefRefl)
-      (Sq8FibCert.fibPhysical hRefRefl) Sq8FibCert.fibDcfg Sq8FibCert.fibMeasures
-      (Sq8FibCert.fibPlan hRefRefl) = .ok bytes)
+    (hBytes : CompiledCert.encodeCheckedPlan (FibCert.fibCompiled hRefRefl)
+      (FibCert.fibPhysical hRefRefl) FibCert.fibDcfg FibCert.fibMeasures
+      (FibCert.fibPlan hRefRefl) = .ok bytes)
     {x y : Nat} (hx : x < natLimit) (hy : y < natLimit) (hfib : K1.fib x < natLimit)
     (hrows : ∀ rom root,
-      (∃ rows, (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).plan.checkMemo rom root rows = .ok ()) →
+      (∃ rows, (FibCert.fibTypedCert hRefRefl bytes hBytes).plan.checkMemo rom root rows = .ok ()) →
       ∃ rows, rows.length ≤ 2 ^ 39 ∧
-        (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).plan.checkMemo rom root rows = .ok ()) :
+        (FibCert.fibTypedCert hRefRefl bytes hBytes).plan.checkMemo rom root rows = .ok ()) :
     y = K1.fib x ↔
-      CheckMemoAcceptsNat (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
-        (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).physical
-        (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).plan
-        (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).entry (2 ^ 39) [x] y :=
+      CheckMemoAcceptsNat (FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
+        (FibCert.fibTypedCert hRefRefl bytes hBytes).physical
+        (FibCert.fibTypedCert hRefRefl bytes hBytes).plan
+        (FibCert.fibTypedCert hRefRefl bytes hBytes).entry (2 ^ 39) [x] y :=
   fib_typedCert_iff_of_fwd_bwd
-    (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
-    (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).physical
-    (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).plan
-    (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).entry hx hy
+    (FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
+    (FibCert.fibTypedCert hRefRefl bytes hBytes).physical
+    (FibCert.fibTypedCert hRefRefl bytes hBytes).plan
+    (FibCert.fibTypedCert hRefRefl bytes hBytes).entry hx hy
     (Eq.mp (congrArg (fun s =>
-        (Sq8FibCert.fibPrepared hRefRefl).find? s =
-          some (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).entry)
+        (FibCert.fibPrepared hRefRefl).find? s =
+          some (FibCert.fibTypedCert hRefRefl bytes hBytes).entry)
       (by decide +kernel : qualified (entryName 0) = "Prog::main0").symm)
-      (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).selected)
-    hrows (Sq8FibCert.fib_typed_forward_checkMemo_of_K1_fib hRefRefl x hfib)
-    (Sq8FibCert.fib_concrete_typedCert_backward_eq_K1_fib hRefRefl)
+      (FibCert.fibTypedCert hRefRefl bytes hBytes).selected)
+    hrows (FibCert.fib_typed_forward_checkMemo_of_K1_fib hRefRefl x hfib)
+    (FibCert.fib_concrete_typedCert_backward_eq_K1_fib hRefRefl)
 
-/-- Concrete `K1.fib 5 = 5` witness for `Sq8FibCert.fibTypedCert`. -/
+/-- Concrete `K1.fib 5 = 5` witness for `FibCert.fibTypedCert`. -/
 theorem fib_5_bidirectional_typedCert_goldilocks
     (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
     (bytes : ByteArray)
-    (hBytes : CompiledCert.encodeCheckedPlan (Sq8FibCert.fibCompiled hRefRefl)
-      (Sq8FibCert.fibPhysical hRefRefl) Sq8FibCert.fibDcfg Sq8FibCert.fibMeasures
-      (Sq8FibCert.fibPlan hRefRefl) = .ok bytes)
+    (hBytes : CompiledCert.encodeCheckedPlan (FibCert.fibCompiled hRefRefl)
+      (FibCert.fibPhysical hRefRefl) FibCert.fibDcfg FibCert.fibMeasures
+      (FibCert.fibPlan hRefRefl) = .ok bytes)
     (hrows : ∀ rom root,
-      (∃ rows, (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).plan.checkMemo rom root rows = .ok ()) →
+      (∃ rows, (FibCert.fibTypedCert hRefRefl bytes hBytes).plan.checkMemo rom root rows = .ok ()) →
       ∃ rows, rows.length ≤ 2 ^ 39 ∧
-        (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).plan.checkMemo rom root rows = .ok ()) :
+        (FibCert.fibTypedCert hRefRefl bytes hBytes).plan.checkMemo rom root rows = .ok ()) :
     (∀ y < natLimit, y = 5 ↔
-        CheckMemoAcceptsNat (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
-          (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).physical
-          (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).plan
-          (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).entry (2 ^ 39) [5] y) ∧
-      CheckMemoAcceptsNat (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
-        (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).physical
-        (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).plan
-        (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).entry (2 ^ 39) [5] 5 :=
+        CheckMemoAcceptsNat (FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
+          (FibCert.fibTypedCert hRefRefl bytes hBytes).physical
+          (FibCert.fibTypedCert hRefRefl bytes hBytes).plan
+          (FibCert.fibTypedCert hRefRefl bytes hBytes).entry (2 ^ 39) [5] y) ∧
+      CheckMemoAcceptsNat (FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
+        (FibCert.fibTypedCert hRefRefl bytes hBytes).physical
+        (FibCert.fibTypedCert hRefRefl bytes hBytes).plan
+        (FibCert.fibTypedCert hRefRefl bytes hBytes).entry (2 ^ 39) [5] 5 :=
   have hx5 : 5 < natLimit := by decide
   have hfib5 : K1.fib 5 = 5 := rfl
   have hiff : ∀ y < natLimit, y = 5 ↔
-      CheckMemoAcceptsNat (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
-        (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).physical
-        (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).plan
-        (Sq8FibCert.fibTypedCert hRefRefl bytes hBytes).entry (2 ^ 39) [5] y := fun y hy =>
+      CheckMemoAcceptsNat (FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
+        (FibCert.fibTypedCert hRefRefl bytes hBytes).physical
+        (FibCert.fibTypedCert hRefRefl bytes hBytes).plan
+        (FibCert.fibTypedCert hRefRefl bytes hBytes).entry (2 ^ 39) [5] y := fun y hy =>
     Iff.trans (by simp only [hfib5])
       (fib_bidirectional_typedCert_goldilocks hRefRefl bytes hBytes (x := 5) (y := y)
         hx5 hy (by rw [hfib5]; exact hx5) hrows)

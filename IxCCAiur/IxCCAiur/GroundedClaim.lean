@@ -2,15 +2,15 @@ import IxCCAiur.GroundCompose
 import IxCCAiur.CompiledCert
 import IxCCAiur.BigNatChainBridge
 import IxCCAiur.BigNatClaim
-import IxCCAiur.Sq5BoundHookBelow
-import IxCCAiur.Sq7Bridge
+import IxCCAiur.BoundHookBelow
+import IxCCAiur.MultiStarkForwardBridge
 import IxCCAiur.CertifiedBuild
 
 /-! # End-to-End Grounded General Claims (`IxCCAiur.GroundedClaim`)
 
 Lifts every certified artifact (`CompiledCert.Cert`,
-`CompiledCert.TypedCert`), Stage-2 Multi-STARK verifier (`Sq7Bridge` / `Aiur.MultiStarkBridge`),
-`FirPassCompose.FirChain` + `BigNatLower` + `BigNatChainBridge` + `Sq5BoundHookBelow` theorem
+`CompiledCert.TypedCert`), Stage-2 Multi-STARK verifier (`MultiStarkForwardBridge` / `Aiur.MultiStarkBridge`),
+`FirPassCompose.FirChain` + `BigNatLower` + `BigNatChainBridge` + `BoundHookBelow` theorem
 (beyond `natCoreProgram`!), and general `CertifiedBuild.GeneralCertifiedHyps` gate directly into
 kernel denotation agreement (`IxCC.Correct.SameDenotation`, `Ix.Kernel.Cached.StrongModel` +
 `Ix.Kernel.Denotes`, and concrete `Ix.Kernel.VSet.{u}` under `Ix.Kernel.VSet.OmegaUniverses.{u}`):
@@ -26,7 +26,7 @@ kernel denotation agreement (`IxCC.Correct.SameDenotation`, `Ix.Kernel.Cached.St
    - `grounded_typedCert_accepted_word_VSet`, `grounded_typedCert_accepted_natTuple_VSet`,
      `grounded_typedCert_accepted_optionNat_VSet`, `grounded_typedCert_accepted_byteList_VSet`,
      `grounded_typedCert_accepted_byteArray_VSet`
-3. **Section 3 — Grounded Stage-2 Multi-STARK General Ix Theorems (`Sq7Bridge` → `Ix.Kernel.Denotes`)**:
+3. **Section 3 — Grounded Stage-2 Multi-STARK General Ix Theorems (`MultiStarkForwardBridge` → `Ix.Kernel.Denotes`)**:
    - `accepted_of_stage2_segmented_goldilocks`
    - `grounded_cert_accepted_stage2_goldilocks`, `grounded_cert_accepted_stage2_goldilocks_VSet`
    - `grounded_typed_accepted_stage2_goldilocks`, `grounded_typed_accepted_stage2_goldilocks_VSet`
@@ -70,9 +70,9 @@ open IxCC.AiurBackend.BigNatChainBridge
    typed_entry_backward_sound_big_bound_firChain_bounded)
 open IxCC.AiurBackend.CodecBytesBoundSound (BigBoundHookBelow)
 open IxCC.AiurBackend.FirPassCompose (FirChain firChain_exports_getElem?)
-open IxCC.AiurBackend.Sq5BoundHookBelow
+open IxCC.AiurBackend.BoundHookBelow
   (groupedCallDepth typed_circuit_sound_big_firChain_bound_relative_below_goldilocks)
-open IxCC.AiurBackend.Sq7Bridge
+open IxCC.AiurBackend.MultiStarkForwardBridge
   (compiledCert_accepted_of_stage2_segmented_goldilocks
    typed_circuit_sound_big_of_stage2_segmented_bounded_goldilocks)
 open IxCC.AiurBackend.GroundCompose
@@ -1002,7 +1002,7 @@ end TypedCertHeadlines
 
 end GroundedTypedCert
 
-/-! ## 3. Grounded Stage-2 Multi-STARK General Ix Theorems (`Sq7Bridge` → `Ix.Kernel.Denotes`) -/
+/-! ## 3. Grounded Stage-2 Multi-STARK General Ix Theorems (`MultiStarkForwardBridge` → `Ix.Kernel.Denotes`) -/
 
 section GroundedStage2
 
@@ -1088,7 +1088,7 @@ include embed β γ hacc hrd hcanonRel hf cert hexp hg hroot hlen signed rooted 
 
 /-- **Grounded `CompiledCert.Cert` + Stage-2 Segmented Multi-STARK → `Ix.Kernel.Denotes`**
 (arbitrary `(V : Type w) [Ix.Kernel.SetTheory V]`):
-composes `Sq7Bridge.compiledCert_accepted_of_stage2_segmented_goldilocks` directly with
+composes `MultiStarkForwardBridge.compiledCert_accepted_of_stage2_segmented_goldilocks` directly with
 `GroundCompose.grounded_accepted_nat` and `acceptedEnv_strongModel`. -/
 theorem grounded_cert_accepted_stage2_goldilocks :
     GroundedFrontWitness.{w} env limits cfg inp c f ∧
@@ -1330,9 +1330,9 @@ theorem grounded_bigNat_firChain_entry_bounded_sameDenotation
   exact grounded_fir_sameDenotation_of_bigNat_eval hf hexp0 hg hroot hlen hns hargs hbtvr h0 hrel
     hshape
 
-/-- **Grounded `FirChain` + `BigNatLower` + `Sq5BoundHookBelow` → `IxCC.Correct.SameDenotation`**
+/-- **Grounded `FirChain` + `BigNatLower` + `BoundHookBelow` → `IxCC.Correct.SameDenotation`**
 (BEYOND `natCoreProgram`!):
-composes `Recheck.runFir` + `FirChain` + `Sq5BoundHookBelow.typed_circuit_sound_big_firChain_bound_relative_below_goldilocks`
+composes `Recheck.runFir` + `FirChain` + `BoundHookBelow.typed_circuit_sound_big_firChain_bound_relative_below_goldilocks`
 + `IxCC.Correct.groundCheck` (`IxCCGrounding.rootSound`) for ANY general Ix `Nat`-returning
 function (empty OR non-empty `BigNatPlan`, arbitrary `BigBoundHookBelow ... maxDepth`, arbitrary
 `BigPtrEqClockBudgetRelative`, and zero `natCoreProgram` requirement!). -/
@@ -1486,7 +1486,7 @@ include hacc hrd hcanonRel hf hc prepared lw hbc hexpOk compiled physical groupP
   hname hexp0 hplan hg hroot valid hlen signed rooted outside hrows hRowCapLe39 hDepthCap checked
   arguments decoded hbud hBound hEmpty hfuel hshape
 
-/-- **Grounded `FirChain` + `BigNatLower` + `Sq5BoundHookBelow` → `Ix.Kernel.Denotes`**
+/-- **Grounded `FirChain` + `BigNatLower` + `BoundHookBelow` → `Ix.Kernel.Denotes`**
 (arbitrary `(V : Type w) [Ix.Kernel.SetTheory V]`, BEYOND `natCoreProgram`!). -/
 theorem grounded_bigNat_firChain_accepted_nat :
     GroundedFrontWitness.{w} env limits rcfg inp rc front ∧
@@ -1508,7 +1508,7 @@ theorem grounded_bigNat_firChain_accepted_nat :
   exact ⟨groundedFrontWitness_of_checks hacc hrd hcanonRel hf, hkey,
     strongModel_denotes_of_sameDenotation V hsame⟩
 
-/-- **Concrete `VSet.{u}` Grounded `FirChain` + `BigNatLower` + `Sq5BoundHookBelow` Headline**
+/-- **Concrete `VSet.{u}` Grounded `FirChain` + `BigNatLower` + `BoundHookBelow` Headline**
 (BEYOND `natCoreProgram`!): zero abstract `SetTheory` parameter. -/
 theorem grounded_bigNat_firChain_accepted_nat_VSet :
     GroundedFrontWitness.{u + 1} env limits rcfg inp rc front ∧
@@ -1531,7 +1531,7 @@ include hΩ embed β γ hacc hrd hcanonRel hf hc
 
 /-- **Concrete `VSet.{u}` Grounded `FirChain` + `BigNatLower` + Stage-2 Multi-STARK Headline**
 (BEYOND `natCoreProgram`!):
-composes `Sq7Bridge.typed_circuit_sound_big_of_stage2_segmented_bounded_goldilocks` directly to
+composes `MultiStarkForwardBridge.typed_circuit_sound_big_of_stage2_segmented_bounded_goldilocks` directly to
 `Ix.Kernel.Denotes` in `VSet.{u}`! -/
 theorem grounded_bigNat_firChain_stage2_goldilocks_VSet
     {bindings : List (Fir.FunId × String)}
@@ -1739,7 +1739,7 @@ include hyps
 /-- **General Certified Build → `Ix.Kernel.Denotes` in `VSet.{u}` (`grounded_generalCertified_nat_VSet`, `S8-05`)**:
 composes `CertifiedBuild.GeneralCertifiedHyps` (matching `--certified-general` /
 `--certified-build --no-params-entry`) directly with `CertifiedBuild.bigLoweredWorld_of_checkUnfused`,
-`FirPassCompose.FirChain`, `Sq5BoundHookBelow.typed_circuit_sound_big_firChain_bound_relative_below_goldilocks`,
+`FirPassCompose.FirChain`, `BoundHookBelow.typed_circuit_sound_big_firChain_bound_relative_below_goldilocks`,
 and `IxCC.Correct.groundCheck` (`IxCCGrounding.rootSound`) to reach `Ix.Kernel.Denotes` in
 `VSet.{u}` for ANY general Ix `Nat`-returning function — without hardcoding `"IxCCAiur.IxVM.verify"`
 or `Fib`, without requiring `natCoreProgram`, and discharging `FirChain`, `BigLoweredWorld`,

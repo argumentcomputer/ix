@@ -23,7 +23,7 @@
 #   - `.lake/build/bin/ix`
 #   - `IxCCAiur/.lake/build/lib/lean/IxCCAiur/IxVM/PureVerify.olean`
 #   - `IxCCAiur/.lake/build/lib/lean/IxCCAiur/Translate/PureVerifyBridge.olean`
-#   - `IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.olean`
+#   - `IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.olean`
 #   - `IxCC/.lake/build/lib/lean/IxCCTranslate/{Core,Gen}.olean`
 #
 # Usage:
@@ -101,7 +101,7 @@ for req in \
   "${REPO_ROOT}/IxCC/.lake/build/lib/lean/IxCCTranslate/Gen.olean" \
   "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/IxVM/PureVerify.olean" \
   "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Translate/PureVerifyBridge.olean" \
-  "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.olean" \
+  "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.olean" \
   "${BOX_DIR}/Root.lean.in" \
   "${BOX_DIR}/RootUse.lean.in" \
   "${BOX_DIR}/CheckAll.lean.in"

@@ -28,7 +28,7 @@ headlines (`ixvmC_sound_inlineFuse` / `ixvmC_sound_inlineFuse_except`):
 3. **Legacy 5-Linker Backward Simulation (`LinkPassesBundle`, DEPRECATED — `S5-15`)**:
    Retained only for historical axiom-fence compatibility; has zero external callers and
    depends on the legacy `cfg.enums = []` `*LowerBridge` interfaces superseded by
-   `Sq5PrimLinkBridges`'s non-vacuous enum-preserving bridges (`S5-12`, `S5-13`, `S5-06`).
+   `PrimLinkBridges`'s non-vacuous enum-preserving bridges (`S5-12`, `S5-13`, `S5-06`).
    The certified driver path in `Driver.applyTypedOptsCheckedWithTrace` executes
    `certifiedLinkFns` directly (Section 1) and discharges `hRunSub` via
    `certifiedLinkFns_preserves_unbound` / `certifiedLinkFns_hRunSub` / `checkRunSub` (Sections 1–2).
@@ -751,7 +751,7 @@ end CheckRunSub
 **DEPRECATED (`S5-15`):** `LinkPassesBundle` and the `linkPasses_backward*` wrappers in this
 section have zero external callers across `IxCCAiur` and wrap the legacy `cfg.enums = []`
 `*LowerBridge` interfaces. For non-vacuous enum-preserving 5-linker backward simulation, use
-`IxCCAiur.Sq5PrimLinkBridges` (`S5-12`, `S5-13`, `S5-06`); for the certified driver path,
+`IxCCAiur.PrimLinkBridges` (`S5-12`, `S5-13`, `S5-06`); for the certified driver path,
 `Driver.applyTypedOptsCheckedWithTrace` invokes `certifiedLinkFns` directly and discharges
 unbound-function preservation via `certifiedLinkFns_preserves_unbound` / `certifiedLinkFns_hRunSub`
 and `checkRunSub` (Sections 1–2). Retained solely to preserve existing `#guard_msgs` axiom fences. -/
@@ -762,7 +762,7 @@ variable {F : Type} [Field F] [DecidableEq F]
 
 /-- **DEPRECATED (`S5-15`)** legacy stage-wise backward bridge bundle (zero external callers).
 Wraps the legacy `cfg.enums = []` `*LowerBridge` interfaces; superseded by
-`Sq5PrimLinkBridges` for backward simulation and by `certifiedLinkFns` (executed directly by
+`PrimLinkBridges` for backward simulation and by `certifiedLinkFns` (executed directly by
 `Driver.applyTypedOptsCheckedWithTrace`) for the certified build path. -/
 structure LinkPassesBundle (wFinal wOrig : World F) where
   wComp : World F
@@ -797,7 +797,7 @@ structure LinkPassesBundle (wFinal wOrig : World F) where
 
 /-- **DEPRECATED (`S5-15`)** legacy helper lifting `EvalFn` backward across the 4 legacy
 `cfg.enums = []` downstream primitive linkers (`ContainerPrim` → `CodecPrim` → `BytesPrim` →
-`KernelPrim`); superseded by `Sq5PrimLinkBridges.downstreamPrimLinks_gen_backward`. -/
+`KernelPrim`); superseded by `PrimLinkBridges.downstreamPrimLinks_gen_backward`. -/
 theorem downstreamLinkPasses_backward
     {wFinal wCodec wBytes wKern wComp : World F}
     (hKern :
@@ -836,7 +836,7 @@ theorem downstreamLinkPasses_backward
   · exact b.backward evKern
 
 /-- **DEPRECATED (`S5-15`)** legacy composed 5-linker backward simulation over `LinkPassesBundle`
-(zero external callers; superseded by `Sq5PrimLinkBridges` and `certifiedLinkFns`). -/
+(zero external callers; superseded by `PrimLinkBridges` and `certifiedLinkFns`). -/
 theorem linkPasses_backward_gen {wFinal wOrig : World F}
     (bundle : LinkPassesBundle wFinal wOrig)
     {nm : String}
@@ -851,7 +851,7 @@ theorem linkPasses_backward_gen {wFinal wOrig : World F}
   exact bundle.compBridge.backward hNotAdap evComp
 
 /-- **DEPRECATED (`S5-15`)** legacy arbitrary-entry 5-linker backward simulation over
-`LinkPassesBundle` (zero external callers; superseded by `Sq5PrimLinkBridges` and `certifiedLinkFns`). -/
+`LinkPassesBundle` (zero external callers; superseded by `PrimLinkBridges` and `certifiedLinkFns`). -/
 theorem linkPasses_backward_any_entry {wFinal wOrig : World F}
     (bundle : LinkPassesBundle wFinal wOrig)
     (i : Nat) {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
@@ -863,7 +863,7 @@ theorem linkPasses_backward_any_entry {wFinal wOrig : World F}
   exact bundle.compBridge.backward_entry i evComp
 
 /-- **DEPRECATED (`S5-15`)** legacy `paramsEntryFn`-specialized 5-linker backward simulation
-over `LinkPassesBundle` (zero external callers; superseded by `Sq5PrimLinkBridges` and `certifiedLinkFns`). -/
+over `LinkPassesBundle` (zero external callers; superseded by `PrimLinkBridges` and `certifiedLinkFns`). -/
 theorem linkPasses_backward_paramsEntry {wFinal wOrig : World F}
     (bundle : LinkPassesBundle wFinal wOrig)
     (i : Nat) {d0 d1 d2 d3 d4 d5 d6 d7 : F} {h h' : Heap F}
@@ -874,7 +874,7 @@ theorem linkPasses_backward_paramsEntry {wFinal wOrig : World F}
   linkPasses_backward_any_entry bundle i ev
 
 /-- **DEPRECATED (`S5-15`)** legacy two-branch 5-linker backward simulation for field-returning
-entries (zero external callers; superseded by `Sq5PrimLinkBridges`). -/
+entries (zero external callers; superseded by `PrimLinkBridges`). -/
 theorem linkPasses_backward
     {cfg : CompressionIntrinsics.CompressionConfig} {lp : TypedLower.LoweredProgram}
     {wFinal wCodec wBytes wKern wComp wStream wOrig : World F}

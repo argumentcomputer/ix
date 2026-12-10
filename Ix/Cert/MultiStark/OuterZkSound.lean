@@ -17,7 +17,7 @@ together with `123.7`-bit and `123`-bit classical byte-ROM corollaries.
 The statements in this module are about the outer system alone (the recursive verifier's circuit):
 `OneShardStatementHoldsFieldPlainFixedBaseZk`. Downstream single-shared-oracle byte-ROM 3-stage
 composition linking the outer circuit's execution to inner aggregation and IxVM lives in
-`Ix.Cert.ProgramBridge.OuterTiling2Sound` and `IxCCAiur.Compression.Refine.H3.*` (see also
+`Ix.Cert.ProgramBridge.OuterTiling2Sound` and `IxCCAiur.Compression.Refine.EndToEnd.*` (see also
 `docs/recursion-soundness.md`). The key bytes and fixed traces' content come from the Rust
 shrinker (or offline-certified pinned outer VK), as `OuterChecks` describes. -/
 
@@ -71,7 +71,7 @@ fails.
 
 The statement here is about the outer system alone; end-to-end 3-stage composition with inner
 aggregation and IxVM lives in `Ix.Cert.ProgramBridge.OuterTiling2Sound` and
-`IxCCAiur.Compression.Refine.H3.*`. -/
+`IxCCAiur.Compression.Refine.EndToEnd.*`. -/
 theorem outerVerify_zk_sound {profile : String} {key claims proof fixed : ByteArray}
     (h : outerAccepts true profile key claims proof = true)
     (hk : outerKeyChecks true profile key fixed = true) :

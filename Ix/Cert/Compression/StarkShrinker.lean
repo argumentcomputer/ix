@@ -19,7 +19,7 @@ outer shrinker and the inner aggregation tree live in the **same pure Random Ora
      incremental sponge `c = 3/2`, classical-ROM profile; no shipped prover uses `BLAKE2b-512` and
      no quantum adversary is modeled here), while shipped production deployments retain 32-byte
      `BLAKE3-256` (`127.71b` ideal-sponge classical ceiling / `124b` byte-ROM single-proof; see
-     `Ix.Cert.Release05.SecurityAudit` for concrete standard-QRO bounds),
+     `Ix.Cert.Security.SecurityAudit` for concrete standard-QRO bounds),
    - `FriBatching::Tensor`, 1-circuit fixed layout (`numCircuits = 1`), `queryPowBits ≥ 20`,
    - Query floors: `lb = 2, q ≥ 160` (UD) or `lb ∈ {2, 3, 4}` with `q ≥ {118, 78, 58}` (Johnson),
    - Exact kernel-verified real-number query soundness bounds (`starkShrinker_query_soundness_128`).

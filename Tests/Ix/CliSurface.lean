@@ -126,7 +126,7 @@ public def run : IO UInt32 := do
     s!"aggregate claim statement still carries stale wording:\n{aggrStmt}"
 
   let compAggrStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .compiledAggregated))
-  for needle in ["Refine.H3.CompiledIxVMAggrE2E", "Ix.Cert.Aggr.MultiStarkAggrPcd",
+  for needle in ["Refine.EndToEnd.CompiledIxVMAggrE2E", "Ix.Cert.Aggr.MultiStarkAggrPcd",
       "WellFounded Dep", "ChildKnowledgeAfter"] do
     ensure (has compAggrStmt needle)
       s!"compiled aggregate claim statement missing '{needle}':\n{compAggrStmt}"
