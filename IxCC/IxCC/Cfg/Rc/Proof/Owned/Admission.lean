@@ -22,14 +22,6 @@ theorem checkScopedProgram_checkOwnedJ {F : Fir.Program} {bodies : Src.NatMap Ow
       true :=
   (checkProgram_parts (checkScopedProgram_parts h).1).1
 
-/-- The program gate admits only maps the inferring ownership checker accepts: `ownSigs` holds
-exactly the join masks that checker selects (`checkOwnedJ_ownSigs`). -/
-theorem checkScopedProgram_checkOwned {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
-    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (h : checkScopedProgram F bodies P borrows uniqs = true) :
-    Own.Plain.checkOwned F bodies borrows uniqs = true :=
-  Own.Plain.checkOwnedJ_ownSigs.symm.trans (checkScopedProgram_checkOwnedJ h)
-
 /-- The checker's parts, read from the program gate, at the signature triple it validated. -/
 theorem checkScopedProgram_ownedParts {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
@@ -55,8 +47,8 @@ theorem checkScopedProgram_owned {F : Fir.Program} {bodies : Src.NatMap Own.Plai
     checkScopedProgram F bodies P = true := by
   simp only [checkScopedProgram, checkProgram, Bool.and_eq_true] at h ⊢
   obtain ⟨⟨⟨plain, gen⟩, names⟩, dense⟩ := h
-  refine ⟨⟨⟨Own.Plain.checkOwnedJ_ownSigs.trans (Own.Plain.checkPlainMap_checkOwned plain), ?_⟩,
-    names⟩, dense⟩
+  refine ⟨⟨⟨Own.Plain.checkOwnedJ_ownSigs_of_checkOwned
+    (Own.Plain.checkPlainMap_checkOwned plain), ?_⟩, names⟩, dense⟩
   revert gen
   cases hg : generate F bodies with
   | none => intro h; simp at h

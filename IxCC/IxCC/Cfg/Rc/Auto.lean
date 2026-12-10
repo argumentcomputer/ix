@@ -9,8 +9,9 @@ import IxCC.Cfg.Rc.StaticFree
 
 /-! # Auto-Dispatched RC Program Gate & Plain-RC Lowering
 
-Extends RC program checking so array-free programs may pass either the shallow ownership checker
-(`Own.Plain.checkOwned`) or the deep-uniqueness ownership checker (`Own.Plain.checkDeepOwned`) via
+Extends RC program checking so array-free programs may pass either the ownership checker at the
+producer's triple (`Own.Plain.checkOwnedJ` at `Own.Plain.ownSigs`) or the deep-uniqueness ownership
+checker (`Own.Plain.checkDeepOwned`) via
 `Own.Plain.checkOwnedAuto`, without altering the `ixcc/own-plain/3` JSON certificate format or
 `RcRawCert`. `Public.lowerUnifiedAuto` is the one plain-RC lowering entry: `ArrayPublic.lower`
 for every program except an array-free one whose certificate only the deep checker accepts
@@ -26,7 +27,7 @@ set_option autoImplicit false
 
 namespace IxCC.Cfg.Rc
 
-/-- Program gate using `Own.Plain.checkOwnedAuto` (accepts shallow `checkOwned` OR array-free
+/-- Program gate using `Own.Plain.checkOwnedAuto` (accepts `checkOwnedJ` at `ownSigs` OR array-free
 `checkDeepOwned` under `inferDeepAuto`). -/
 def checkProgramAuto (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (candidate : Program)
     (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=

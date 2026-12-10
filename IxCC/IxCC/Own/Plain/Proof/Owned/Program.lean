@@ -774,11 +774,12 @@ theorem dunsValid_leaf (F : Fir.Program) (borrows : BorrowSigs) (uniqs : UniqSig
   · intro f _
     cases F.fun? f <;> simp [Src.NatMap.get?]
 
-/-- At the producer's triple the checker decides exactly what the inferring checker decides. -/
-theorem checkOwnedJ_ownSigs {F : Fir.Program} {candidate : Src.NatMap Code}
+/-- At the producer's C triple the checker's body check decides exactly what the inferring
+checker's does. -/
+theorem checkMapEJ_ownSigs_isOk {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} :
-    checkOwnedJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc) =
-      checkOwned F candidate borrows uniqs nc := by
+    (checkMapEJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc)).isOk =
+      (checkMapE F candidate borrows uniqs nc).isOk := by
   have hmap : checkMapEJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc) = .ok () ↔
       checkMapE F candidate borrows uniqs nc = .ok () := by
     unfold checkMapEJ checkMapE
@@ -786,15 +787,44 @@ theorem checkOwnedJ_ownSigs {F : Fir.Program} {candidate : Src.NatMap Code}
     · constructor <;> intro h <;> cases h
     · simp only [↓reduceIte]
       exact checkFunsJ_ownSigs_iff _ (fun f hf => List.mem_range.mp hf)
-  have hok : (checkMapEJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc)).isOk =
-      (checkMapE F candidate borrows uniqs nc).isOk := by
-    cases h1 : checkMapE F candidate borrows uniqs nc with
-    | ok u => cases u; rw [hmap.mpr h1]
-    | error e =>
-      cases h2 : checkMapEJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc) with
-      | ok u => cases u; rw [hmap.mp h2] at h1; cases h1
-      | error e' => rfl
-  simp only [checkOwnedJ, checkOwned, ownSigs_duns, dunsValid_leaf, Bool.and_true, hok]
+  cases h1 : checkMapE F candidate borrows uniqs nc with
+  | ok u => cases u; rw [hmap.mpr h1]
+  | error e =>
+    cases h2 : checkMapEJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc) with
+    | ok u => cases u; rw [hmap.mp h2] at h1; cases h1
+    | error e' => rfl
+
+/-- Whenever the inferring checker accepts the bodies, the producer's triple passes the two
+signature-dependent conjuncts of `checkOwnedJ`. -/
+theorem ownSigs_accepts {F : Fir.Program} {candidate : Src.NatMap Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (h : (checkMapE F candidate borrows uniqs nc).isOk = true) :
+    dunsValid F borrows uniqs (ownSigs F candidate borrows uniqs nc).duns = true ∧
+      (checkMapEJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc)).isOk =
+        true :=
+  ⟨by rw [ownSigs_duns]; exact dunsValid_leaf F borrows uniqs, checkMapEJ_ownSigs_isOk.trans h⟩
+
+/-- Every map the inferring checker accepts is accepted at the producer's triple. -/
+theorem checkOwnedJ_ownSigs_of_checkOwned {F : Fir.Program} {candidate : Src.NatMap Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (h : checkOwned F candidate borrows uniqs nc = true) :
+    checkOwnedJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc) = true := by
+  simp only [checkOwned, Bool.and_eq_true] at h
+  obtain ⟨hd, hm⟩ := ownSigs_accepts h.2
+  simp only [checkOwnedJ, Bool.and_eq_true]
+  exact ⟨⟨h.1, hd⟩, hm⟩
+
+/-- Every map the contract-aware inferring checker accepts is accepted at the producer's
+triple. -/
+theorem checkContractOwnedJ_ownSigs_of_checkContractOwned {F : Fir.Program}
+    {candidate : Src.NatMap Code} {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (h : checkContractOwned F candidate borrows uniqs nc = true) :
+    checkContractOwnedJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc) =
+      true := by
+  simp only [checkContractOwned, Bool.and_eq_true] at h
+  obtain ⟨hd, hm⟩ := ownSigs_accepts h.2
+  simp only [checkContractOwnedJ, Bool.and_eq_true]
+  exact ⟨⟨h.1, hd⟩, hm⟩
 
 theorem checkOwnedJ_contract {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {sigs : OwnSigs}
