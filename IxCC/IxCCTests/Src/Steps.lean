@@ -411,6 +411,7 @@ def obsJson : Sem.Obs → Json
   | .word w => Json.mkObj [("word", (w.toNat : Json))]
   | .ctor tag fs => Json.mkObj [("ctor", (tag : Json)), ("fields", Json.arr (fs.map obsJson).toArray)]
   | .bytes bs => Json.mkObj [("bytes", Json.arr (bs.map fun (b : UInt8) => (b.toNat : Json)).toArray)]
+  | .arr es => Json.mkObj [("arr", Json.arr (es.map obsJson).toArray)]
 
 /-- An outcome: `{"outcome": "ok", "value": …}` with the value read back as
 `Src.readback` reads it (a constructor by its index), or the failure. -/
