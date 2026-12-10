@@ -33,6 +33,8 @@ import IxCCCorrect.VerifySoundStdin
 import IxCCCorrect.VerifySoundStdinA
 import IxCCCorrect.Ep1Bridge
 import IxCCCorrect.GroundArrayLT
+import IxCCCorrect.ScalarNoTrap
+import IxCCCorrect.TrapFreeB
 
 /-! # The target statements' axiom fence: every theorem `IxCCCorrect` proves uses at most the
 three standard axioms. Building the library checks it (`#guard_msgs`), in the required check
@@ -1183,3 +1185,12 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.groundShapeCheckSrcAT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.groundShapeCheckSrcAT_noTrap
+
+/-- info: 'IxCC.Correct.checkShapeZero_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkShapeZero_noTrap
+
+/-- info: 'IxCC.Correct.checkShapeRc_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkShapeRc_noTrap
+
+/-- info: 'IxCC.Correct.groundShapeCheckSrcATB_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckSrcATB_sound

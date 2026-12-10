@@ -18,6 +18,8 @@ import IxCC.VerifySound
 import IxCC.Exe.CertShaped
 import IxCC.Exe.Isa
 import IxCC.Exe.CertGrounded
+import IxCC.Exe.CertTrapFree
+import IxCC.Ground.ArrayLtRecord
 import IxCC.Rt.BigNat.Link
 import IxCC.Rt.BigNat.LowerBig
 import IxCC.Cli.Thread
@@ -28,7 +30,7 @@ import IxCK.Host.Limits
 
 ```text
 ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o
-    [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]]
+    [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]] [--trap-free]
     [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]
     [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]
     [--exe FILE [--no-embed-cert | --cert-mode 01|02] [--machine|--stdin] [--stack BYTES] [--region BYTES]]
@@ -63,6 +65,14 @@ Everything else grounding cannot establish stays refused (`--bignat`, which need
 `--uncertified`, and programs the grounding check rejects). An explicit level flag never falls
 back. `verify-exe` defaults to `--shape-only`, reports the level an executable records, and never
 verifies below it; `verify-exe --grounded` refuses a shaped executable.
+
+`compile --trap-free` (opt-in) grounds at the explicit `--grounded` level and accepts only a root
+that never traps: on the scalar route the shape check already gives it
+(`IxCC.Correct.checkShapeZero_noTrap`, `checkShapeRc_noTrap`); on the array route the grounding is
+`Compile.checkGroundReplayAT` / `Exe.Cert.checkArtifactGroundedAT`, which also runs the trap-free
+decisions on the kernel's acceptance of the closure with the in-range record
+`IxCC.Correct.arrayLtRecord` added (`IxCC.Correct.groundShapeCheckSrcATB_sound`). The status line
+names the theorem. `verify-exe` does not re-run the trap-free decisions.
 
 **The pure-compiler path (`defaultPlan?`).** `ixcc compile CLOSURE.ixe --no-opt [--root R]` with no
 `--equations` sidecar, no `--cert`, and no `--bignat`, naming one root, is an IO wrapper around
@@ -290,6 +300,10 @@ structure Options where
   /-- `--bignat`: compile via DR3/DR4 + Phase 4 arbitrary-precision `Nat`
   (`BigNatReplay`, `"ixcc/bignat-cert/1"`, lib-pinned partial replay, default OFF). -/
   bignat : Bool := false
+  /-- `--trap-free`: ground at the explicit `--grounded` level and, on the array route, with the
+  trap-free decisions (`IxCC.Correct.groundShapeCheckSrcAT`), so that an accepted root never
+  traps. -/
+  trapFree : Bool := false
   /-- `--bignat-lib FILE`: pre-frozen `ixcc/bignat-bootstrap/1` or pre-compiled
   `ixcc/bignat-compiled/1` library JSON for `--bignat`, `check-cert`, or `verify-exe`. -/
   bignatLib : Option FilePath := none
@@ -345,7 +359,7 @@ def usage : String :=
   "\n".intercalate [
     "usage:",
     "  ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
-    "      [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]]",
+    "      [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]] [--trap-free]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only] [--isa base|v3]",
     "      [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
     "      [--exe FILE [--no-embed-cert | --cert-mode 01|02] [--machine|--stdin] [--stack BYTES] [--region BYTES]]",
@@ -517,6 +531,7 @@ def parseRest (o : Options) : List String → Except String Options
   | "--uncertified" :: rest => do parseRest (← setCertLevel o .replayOnly) rest
   | "--replay-only" :: rest => do parseRest (← setCertLevel o .replayOnly) rest
   | "--bignat" :: rest => parseRest { o with bignat := true } rest
+  | "--trap-free" :: rest => do parseRest { (← setCertLevel o .grounded) with trapFree := true } rest
   | "--bignat-lib" :: f :: rest => parseRest { o with bignatLib := some f } rest
   | "--bignat-validated-lib" :: rest => parseRest { o with bignatValidatedLib := true } rest
   | "--expect-bignat-digest" :: a :: rest =>
@@ -1462,10 +1477,12 @@ on its shape, the trap-allowing shape discipline and the array grounding (`Compi
 stays refused, except, when `dataResults` is set (object output; the executable route has no
 data-result reader), a plain build whose result type grounding refuses (`groundResultTypeRefusal`):
 that one is grounded by the data-result gate `Compile.checkGroundReplayExt` when it accepts.
-Returns whether the trap-allowing route is the one that accepted, and whether the data-result gate
-is. -/
+With `trapFree`, the array route's grounding is `Compile.checkGroundReplayAT` (the trap-free
+decisions). Returns whether the array route is the one that accepted, and whether the data-result
+gate is. -/
 def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
-    (kind : X86.Exe.Cert.ExeKind) (target : Ixon.Address) (dataResults : Bool) :
+    (kind : X86.Exe.Cert.ExeKind) (target : Ixon.Address) (dataResults : Bool)
+    (trapFree : Bool := false) :
     Except Err (Bool × Bool) :=
   match Compile.checkShape rep n with
   | .ok sc =>
@@ -1480,7 +1497,11 @@ def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
   | .error e =>
     if kind == .plain && e.code.startsWith "shape." then
       match Compile.checkShapeT rep n with
-      | .ok sc => (Compile.checkGroundReplayT inp rep kind target sc).map fun _ => (true, false)
+      | .ok sc =>
+        (if trapFree then do
+           let k' ← Compile.trapFreeKernelOf inp IxCC.Correct.arrayLtRecord
+           Compile.checkGroundReplayAT k' IxCC.Correct.arrayLtThm inp rep kind target sc
+         else Compile.checkGroundReplayT inp rep kind target sc).map fun _ => (true, false)
       | .error eT => .error { e with message := s!"{e.message}; trap-allowing shape check: {eT.message}" }
     else .error e
 
@@ -1488,11 +1509,12 @@ def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
 `Exe.Cert.checkArtifactGrounded`, else, for a plain executable refused on its shape,
 `Exe.Cert.checkArtifactShapeT` and `Exe.Cert.checkArtifactGroundedT`. When `dataResults` is set
 (object output only), a plain-RC root whose result type grounding refuses is grounded by
-`Exe.Cert.checkArtifactGroundedExt` when it accepts. Returns whether the trap-allowing route is the
-one that accepted, and whether the data-result gate is. -/
+`Exe.Cert.checkArtifactGroundedExt` when it accepts. With `trapFree`, the array route's grounding is
+`Exe.Cert.checkArtifactGroundedAT` (the trap-free decisions). Returns whether the array route is
+the one that accepted, and whether the data-result gate is. -/
 def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (target : Ixon.Address) (kind : X86.Exe.Cert.ExeKind) (arity : Nat)
-    (certText : String) (a : Artifact) (dataResults : Bool) :
+    (certText : String) (a : Artifact) (dataResults : Bool) (trapFree : Bool := false) :
     Except Err (Bool × Bool) :=
   match Exe.Cert.checkArtifactShape policy kind arity a with
   | .ok sc =>
@@ -1508,7 +1530,12 @@ def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
     if kind == .plain && e.code.startsWith "shape." then
       match Exe.Cert.checkArtifactShapeT policy kind arity a with
       | .ok sc =>
-        (Exe.Cert.checkArtifactGroundedT cfg inp policy target kind certText a sc).map fun _ => (true, false)
+        (if trapFree then do
+           let k' ← Compile.trapFreeKernelOf inp IxCC.Correct.arrayLtRecord
+           Exe.Cert.checkArtifactGroundedAT k' IxCC.Correct.arrayLtThm cfg inp policy target kind
+             certText a sc
+         else Exe.Cert.checkArtifactGroundedT cfg inp policy target kind certText a sc).map
+          fun _ => (true, false)
       | .error eT => .error { e with message := s!"{e.message}; trap-allowing shape check: {eT.message}" }
     else .error e
 
@@ -1553,6 +1580,19 @@ def qualifyNoEmbed (noEmbedCert : Bool) (line : String) : String :=
     s!"{line}; checked on the compiled artifact only: the --no-embed-cert executable carries no \
       certificate and no end-to-end claim"
   else line
+
+/-- The status line of a `--trap-free` build, naming the theorem that its route's acceptance
+gives: on the scalar route the shape check alone (`checkShapeZero_noTrap`,
+`checkShapeRc_noTrap`), on the array route the trap-free grounding
+(`groundShapeCheckSrcATB_sound`). -/
+def trapFreeStatusLine (arrayRoute : Bool) : String :=
+  if arrayRoute then
+    "certification: grounded, trap-free (HOOK (a) array shape + HOOK (b) array grounding with the \
+      trap-free decisions verified; root 0 never traps: IxCC.Correct.groundShapeCheckSrcATB_sound)"
+  else
+    "certification: grounded, trap-free (HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2 \
+      grounding verified; root 0 never traps: IxCC.Correct.checkShapeZero_noTrap, \
+      IxCC.Correct.checkShapeRc_noTrap)"
 
 def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false)
     (trapAllowed : Bool := false) (dataResult : Bool := false) : String :=
@@ -1611,6 +1651,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   let mut outputs : Array Output := #[]
   let mut stdout : Array String := #[]
   let mut trapAllowed := false
+  let mut arrayRoute := false
   if let some f := o.out then outputs := outputs.push { path := f, bytes := a.object }
   let levelDefaulted := !o.certLevelExplicit
   let mut level := o.effectiveCertLevel
@@ -1621,13 +1662,15 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     let decided : LevelDecision ← compileStep fun _ => match level with
       | .grounded => groundedFallback levelDefaulted
           (checkShapeGroundOrT c.inp c.replay params out.claim.options.kind out.claim.target
-            (dataResults := false))
+            (dataResults := false) (trapFree := o.trapFree))
           (fun _ => checkShapeOrT c.replay params opts.kind)
       | .shaped => (shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)).map
           fun | .ok t => .accept t false | .error why => .replay why
       | .replayOnly => .ok (.accept false false)
     match decided with
-    | .accept t _ => trapAllowed := t
+    | .accept t _ =>
+      trapAllowed := t && !o.trapFree
+      arrayRoute := t
     | .shaped why t =>
       IO.eprintln (groundFallbackNote (resultTypeFallbackWhy why))
       level := .shaped
@@ -1647,6 +1690,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     if let some (_, claim) := certInfo? then stdout := stdout.push (claimLine claim)
     stdout := stdout.push <| qualifyNoEmbed o.noEmbedCert
       (if rootFallback.isSome then rootFallbackStatus
+       else if o.trapFree && level == .grounded then trapFreeStatusLine arrayRoute
        else certStatusLine level (viaDefaultExe := true) trapAllowed)
     if o.stats then
       let sizes := match certInfo? with
@@ -1659,15 +1703,16 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     let params := Compile.paramsOf opts.kind arity
     let decided : LevelDecision ← compileStep fun _ => match level with
       | .grounded => groundedFallback levelDefaulted
-          (checkShapeGroundOrT c.inp c.replay params opts.kind target true)
+          (checkShapeGroundOrT c.inp c.replay params opts.kind target true (trapFree := o.trapFree))
           (fun _ => checkShapeOrT c.replay params opts.kind)
       | .shaped => (shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)).map
           fun | .ok t => .accept t false | .error why => .replay why
       | .replayOnly => .ok (.accept false false)
     match decided with
     | .accept t d =>
-      trapAllowed := t
-      stdout := stdout.push (certStatusLine level (trapAllowed := trapAllowed) (dataResult := d))
+      trapAllowed := t && !o.trapFree
+      stdout := stdout.push <| if o.trapFree && level == .grounded then trapFreeStatusLine t
+        else certStatusLine level (trapAllowed := trapAllowed) (dataResult := d)
     | .shaped why t =>
       IO.eprintln (groundFallbackNote (resultTypeFallbackWhy why))
       trapAllowed := t
@@ -1940,6 +1985,7 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
   let mut notes : Array String := #[]
   if let some l := Src.Table.wordHintLine hints then notes := notes.push l
   let mut trapAllowed := false
+  let mut arrayRoute := false
   let mut status : Option String := none
   let mut rootFallback : Option String := none
   let mut shapedFallback : Option String := none
@@ -1963,6 +2009,9 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
       let some (target, _) := inp.program.roots.head?
         | failE .declined (Exe.err "exe.cert.root" "ingested program has no root")
       if o.stdin then
+        if o.trapFree then
+          failE .declined (Exe.err "ground.trapFree"
+            "--trap-free does not cover standard-input executables (their shape check allows traps)")
         -- the standard-input shape check is `certOkT`: the source may trap
         let sc ← stepE .declined (Exe.Cert.checkArtifactShapeBytes a)
         let _ ← stepE .declined (Exe.Cert.checkArtifactGroundedBytes inp shapePolicy target text a sc)
@@ -1972,18 +2021,20 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
         let arity := (a.roots.head?.map (·.params)).getD 0
         match ← stepE .declined (groundedFallback levelDefaulted
             (checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a
-              (dataResults := o.exe.isNone))
+              (dataResults := o.exe.isNone) (trapFree := o.trapFree))
             (fun _ => checkArtifactShapeOrT shapePolicy exeKind arity a)) with
         | .accept t d =>
-          trapAllowed := t
+          trapAllowed := t && !o.trapFree
+          arrayRoute := t
           dataResult := d
         | .shaped why t =>
           trapAllowed := t
           shapedFallback := some why
         | .replay why => rootFallback := some why
       if rootFallback.isNone then
-        status := some (certStatusLine (if shapedFallback.isSome then .shaped else .grounded)
-          (trapAllowed := trapAllowed) (dataResult := dataResult))
+        status := some <| if o.trapFree && shapedFallback.isNone then trapFreeStatusLine arrayRoute
+          else certStatusLine (if shapedFallback.isSome then .shaped else .grounded)
+            (trapAllowed := trapAllowed) (dataResult := dataResult)
     | .shaped =>
       if cliCert matches .bigNat _ then
         failE .rejected (Exe.err "exe.cert.bignat"

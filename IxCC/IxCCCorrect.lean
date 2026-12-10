@@ -43,6 +43,8 @@ import IxCCCorrect.TrapTiers
 import IxCCCorrect.GroundArray
 import IxCCCorrect.GroundArrayL
 import IxCCCorrect.GroundArrayLT
+import IxCCCorrect.ScalarNoTrap
+import IxCCCorrect.TrapFreeB
 import IxCCCorrect.OptTiers
 import IxCCCorrect.GroundShapeT
 import IxCCCorrect.VerifySoundStdin

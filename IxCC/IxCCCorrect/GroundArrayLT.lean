@@ -192,19 +192,11 @@ theorem groundShapeCheckSrcAT_sound {k : Src.KernelFront.Kernel} {src : Program}
     obtain ⟨root, res, hr, hres, hG⟩ := groundCheckA_soundW hg
     rw [hr] at h; dsimp only at h
     split at h
-    · rename_i hl
-      split at h
-      · rename_i hlt
-        split at h
-        · rename_i hrec
-          split at h
-          · rename_i hcase
-            cases h
-            exact ⟨rfl, _, _, _, _, _, root, res, hr, hres, hG,
-              ⟨hl, arrayLt_of_check hlt, emptyRecs_of_check hrec, emptyCases_of_check hcase⟩⟩
-          · cases h
-        · cases h
-      · cases h
+    · rename_i hgate
+      cases h
+      obtain ⟨hl, hlt, hrec, hcase⟩ := trapFreeGate_ok hgate
+      exact ⟨rfl, _, _, _, _, _, root, res, hr, hres, hG,
+        ⟨hl, arrayLt_of_check hlt, emptyRecs_of_check hrec, emptyCases_of_check hcase⟩⟩
     · cases h
 
 /-- **The accepted root never traps**: when `groundShapeCheckSrcAT` accepts, root 0 on `Nat`
