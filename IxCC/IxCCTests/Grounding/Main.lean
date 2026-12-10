@@ -11,6 +11,7 @@ import IxCCTests.Grounding.BigNat
 import IxCCTests.Grounding.Pipeline
 import IxCCTests.Grounding.StatementWords
 import IxCCTests.Grounding.LetTyped
+import IxCCTests.Grounding.WordParams
 
 /-- `tests-grounding` runs the grounding check on the committed closures, with its negative
 controls (`IxCCTests.Grounding.Run`), the canonicity-free family's decided fact on the
@@ -38,6 +39,9 @@ def main (args : List String) : IO UInt32 := do
   if args == ["bignat"] then
     let ok ← IxCCTests.Grounding.BigNat.run
     return if ok then 0 else 1
+  if args == ["word-params"] then
+    let ok ← IxCCTests.Grounding.WordParams.run
+    return if ok then 0 else 1
   if args == ["statement-words"] then
     let ok ← IxCCTests.Grounding.StatementWords.run
     return if ok then 0 else 1
@@ -53,4 +57,5 @@ def main (args : List String) : IO UInt32 := do
   let ok10 ← IxCCTests.Grounding.BigNat.run
   let ok11 ← IxCCTests.Grounding.StatementWords.run
   let ok12 ← IxCCTests.Grounding.LetTyped.run
-  return if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && ok11 && ok12 then 0 else 1
+  let ok13 ← IxCCTests.Grounding.WordParams.run
+  return if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && ok11 && ok12 && ok13 then 0 else 1
