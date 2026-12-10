@@ -317,14 +317,6 @@ def sinkLoadFuel : Nat := 64
 def sinkLoadPassFuel : Nat := 96
 def selfInlineMaxBlocks : Nat := 96
 
-def findNextVersionOddFuncSite (doneFns : Src.NatSet) (p : Program) :
-    Option (FunId × List Lir.VReg) :=
-  (List.range p.funcs.size).findSome? fun fi =>
-    if doneFns.contains fi then none
-    else match p.funcs[fi]? with
-    | none => none
-    | some F => (findVersionOddFuncSiteIn p fi F).map fun ps => (fi, ps)
-
 /-- Extended forward jump-block merge site finder: runs `findMergeJumpSite` first, and also
 allows merging larger sole-predecessor straight-line blocks (up to 256 stmts, zero code
 duplication since the target block is cleared to a dead stub) to expose cross-block forwarding
@@ -481,6 +473,32 @@ def sinkLoadPassLoop : Nat → Src.NatSet → Program → Program
       match findNextSinkLoadFunc doneFns p with
       | none => p
       | some fi => sinkLoadPassLoop fuel (doneFns.insert fi) (sinkLoadAt p fi)
+
+/-- Whether versioning `fi` on `oddParams` removes anything from its fast copy: after the cleanup
+`versionOddFuncLoop` applies (`runLocalAt`, `mergeJumpAt`), the versioned function is smaller than
+the dispatch plus two copies of the unversioned function after the same cleanup. A version whose
+fast copy simplifies nothing only adds the dispatch to every call. -/
+def versionOddFuncSimplifies (funcs : Array Func) (fi : FunId) (oddParams : List VReg) : Bool :=
+  let p : Program := { funcs, main := 0 }
+  match versionOddFuncSite p fi oddParams with
+  | none => false
+  | some q =>
+      let size (r : Program) : Nat := ((r.funcs[fi]?).map Func.size).getD 0
+      size (mergeJumpAt (runLocalAt q fi) fi) <
+        2 * size (mergeJumpAt (runLocalAt p fi) fi) + oddParams.length
+
+/-- The first function outside `doneFns` with an odd-entry versioning site
+(`findVersionOddFuncSiteIn`) whose version simplifies its fast copy (`versionOddFuncSimplifies`). -/
+def findNextVersionOddFuncSite (doneFns : Src.NatSet) (p : Program) :
+    Option (FunId × List Lir.VReg) :=
+  (List.range p.funcs.size).findSome? fun fi =>
+    if doneFns.contains fi then none
+    else match p.funcs[fi]? with
+    | none => none
+    | some F =>
+        match findVersionOddFuncSiteIn p fi F with
+        | none => none
+        | some ps => if versionOddFuncSimplifies p.funcs fi ps then some (fi, ps) else none
 
 /-- Iterated odd-fixnum entry function versioning (at most once per function),
 cleaning up the modified function with `runLocalAt` + `mergeJumpAt` after each step so scalar RC
