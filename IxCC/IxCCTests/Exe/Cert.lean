@@ -675,11 +675,16 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   -- 1d'. `ByteArray` roots at the default level (`--rc on`, no level flag): the array grounding
   --      refuses the result type and the array data-result gate (`groundCheckAExtRes`) grounds
   --      it; `check-cert` re-accepts the certificate.
-  let baRoots : List (String × String) :=
-    [("Blake3Bench.mkInput", "blake3_mk_input_grounded"), ("entry", "blake3_entry_grounded")]
-  for (root, name) in baRoots do
-    let closureArgs := [s!"{arrFx}/blake3.ixe", "--equations", s!"{arrFx}/blake3.equations.json",
-      "--root", root]
+  --      `Array T` roots (`ArrayQsortBench.mkArray : Nat → Array UInt32`,
+  --      `Blake3Bench.sched0 : Array Nat`) go through the same gate at result type `.array t`.
+  let baRoots : List (String × String × String) :=
+    [("blake3", "Blake3Bench.mkInput", "blake3_mk_input_grounded"),
+     ("blake3", "entry", "blake3_entry_grounded"),
+     ("array-qsort", "ArrayQsortBench.mkArray", "mk_array_grounded"),
+     ("blake3", "Blake3Bench.sched0", "blake3_sched0_grounded")]
+  for (closure, root, name) in baRoots do
+    let closureArgs := [s!"{arrFx}/{closure}.ixe", "--equations",
+      s!"{arrFx}/{closure}.equations.json", "--root", root]
     let certFile := work / s!"{name}.cert.json"
     let (gOut, gCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
       (["compile"] ++ closureArgs ++ ["--rc", "on", "-o", (work / s!"{name}.o").toString,
@@ -691,18 +696,25 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       let (vOut, vCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
         (["check-cert"] ++ closureArgs ++ ["--cert", certFile.toString]))
       expectEq a vCode 0 s!"ixcc check-cert ({root}, grounded): {vOut}"
-    out := out.push s!"{name} (plain RC, ByteArray root, grounded, trap-allowing): compiled, certificate re-checked"
+    out := out.push s!"{name} (plain RC, array data root, grounded, trap-allowing): compiled, certificate re-checked"
 
-  -- 1d''. The same `ByteArray` root with no `--equations` sidecar: the array entries come from
-  --       the closure's own theorems (`Src.AutoHints.discover`'s array rule, each checked by
-  --       `Table.checkArrayOp` against the stored statement), so it grounds at the default level.
-  let (nsOut, nsCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["compile", s!"{arrFx}/blake3.ixe", "--root", "Blake3Bench.mkInput", "--rc", "on",
-      "-o", (work / "blake3_mk_input_nosidecar.o").toString])
-  expect a (nsCode == 0 &&
-      (nsOut.splitOn "certification: grounded, trap-allowing, data result (").length > 1)
-    s!"Blake3Bench.mkInput without --equations: grounded, trap-allowing, data result (exit {nsCode}): {nsOut}"
-  out := out.push "blake3_mk_input_nosidecar (plain RC, ByteArray root, no sidecar): grounded"
+  -- 1d''. The same array data roots with no `--equations` sidecar, with and without `--opt`: the
+  --       array entries come from the closure's own theorems (`Src.AutoHints.discover`'s array
+  --       rule, each checked by `Table.checkArrayOp` against the stored statement), so they ground
+  --       at the default level.
+  let nsRoots : List (String × String × String) :=
+    [("blake3", "Blake3Bench.mkInput", "blake3_mk_input"),
+     ("array-qsort", "ArrayQsortBench.mkArray", "mk_array"),
+     ("blake3", "Blake3Bench.sched0", "blake3_sched0")]
+  for (closure, root, name) in nsRoots do
+    for optFlag in ["--opt", "--no-opt"] do
+      let (nsOut, nsCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+        ["compile", s!"{arrFx}/{closure}.ixe", "--root", root, "--rc", "on", optFlag,
+          "-o", (work / s!"{name}_nosidecar.o").toString])
+      expect a (nsCode == 0 &&
+          (nsOut.splitOn "certification: grounded, trap-allowing, data result (").length > 1)
+        s!"{root} {optFlag} without --equations: grounded, trap-allowing, data result (exit {nsCode}): {nsOut}"
+    out := out.push s!"{name}_nosidecar (plain RC, array data root, no sidecar, --opt/--no-opt): grounded"
 
   -- 1d'''. A `Nat` root of an array program (array-qsort `entry`), object output, no level flag
   --        and no sidecar: the trap-allowing route, whose object theorems

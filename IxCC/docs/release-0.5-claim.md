@@ -155,13 +155,17 @@ shape check's decision above.
   If the gate accepts, the recorded level is `grounded` with no note, at the default level and
   under `--grounded`. Which status line is printed depends on `dataResShapeB`, decided on the
   shape certificate the shape check returned (`IxCC/Ground/ExtShape.lean`):
-  - It holds for `Nat`, enumerations, words, `ByteArray`, and pairs and lists of them. The
+  - It holds for `Nat`, enumerations, words, `ByteArray`, `Array T`, and pairs and lists of them. The
     line is then `certification: grounded, data result (…; IxCC.Correct.checkGroundReplayExt_direct,
     …)`, or `grounded, trap-allowing, data result (…_direct)` on the array route. A word is read
     through `Program.asWord?` (the result-side reading `foValExtRPB` / `FoValExtR`), so a
-    returned word may carry any proof field and parameter slots; arguments keep the exact tower. Measured
-    only with words as `ByteArray` bytes (`blake3` `Blake3Bench.mkInput` and `entry`).
-  - It fails for `Option`, `Array T` other than `ByteArray`, and shapes outside its local
+    returned word may carry any proof field and parameter slots; arguments keep the exact tower. An
+    `Array T` result (`FoValExtR.array`, read back element by element by `kreadExt`) is grounded
+    when `T` is. Measured with words as `ByteArray` bytes (`blake3` `Blake3Bench.mkInput`; `entry` with
+    `--equations` only), `Array UInt32` (`ArrayQsortBench.mkArray`) and `Array Nat` (`Blake3Bench.sched0`),
+    each on `--opt`, `--no-opt` and `--equations`. No fixture in the tree has a root that returns
+    a word directly from `Nat` arguments, so a bare word result is not measured.
+  - It fails for `Option` and shapes outside its local
     check. The line then stays
     `certification: kernel-checked source, output conditional[, trap-allowing], data result (…)`,
     and the theorems it names conclude only for a kernel reading of SrcEval's value
@@ -269,7 +273,8 @@ Nat-or-enumeration root check.
 The checks cover `Array Nat`, `Array` of a pinned word (elements read as numbers), `ByteArray`, and
 arrays of arrays or of constructor trees, at the root or as a constructor field. Measured at `--shape-only`:
 `ByteArray` (`blake3` `entry`, `Blake3Bench.mkInput`), `Array UInt32`
-(`ArrayQsortBench.mkArray`) and `Array Nat` with no array primitive (`Blake3Bench.sched0`). Refused:
+(`ArrayQsortBench.mkArray`) and `Array Nat` with no array primitive (`Blake3Bench.sched0`). At the
+default level all four are grounded, trap-allowing, data result (`…_direct`). Refused:
 - a one-field wrapper of an array whose elements are not numbers or words;
 - a wrapper read through a wrapper (a structure whose one field is a `ByteArray`);
 - a wrapper as an array element (`Array ByteArray`);

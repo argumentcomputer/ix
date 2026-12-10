@@ -103,6 +103,12 @@ def extReadFactsB (I : Lam.Erase.Input) (T : List Lam.CtorInfo) (p : Program) (s
       I.ctorKey sch.list.nilCtor == .src sch.list.nilCtor &&
       I.ctorKey sch.list.consCtor == .src sch.list.consCtor &&
       wordReadB I p .w8
+  | .array t =>
+    arrayCtorB I sch.byteArray.arrayMkCtor sch.list.nilCtor sch.list.consCtor &&
+      plainCtorB I sch.list.nilCtor [0] 0 && plainCtorB I sch.list.consCtor [0] 2 &&
+      I.ctorKey sch.list.nilCtor == .src sch.list.nilCtor &&
+      I.ctorKey sch.list.consCtor == .src sch.list.consCtor &&
+      extReadFactsB I T p sch t
   | _ => false
 
 /-- The kernel term of a list of byte observations: the `List UInt8` of their `UInt8.ofNat`s. -/
@@ -113,6 +119,7 @@ def kreadBytes (sch : ExtSchemaP) (κ : CId → KKey) : List Obs → Option KExp
       (.app (.const (κ (sch.word .w8).ofNat) []) (.lit (.natVal n)))) et
   | _ :: _ => none
 
+mutual
 /-- **The kernel reading of an object's observation** at an extended first-order result type,
 under erasure input `I` and constructor table `T` (for the tags) and the program `p` (for the
 enumerations' constructors). -/
@@ -148,7 +155,24 @@ def kreadExt (I : Lam.Erase.Input) (T : List Lam.CtorInfo) (p : Program) (sch : 
       .app (.const (κ sch.byteArray.mkCtor) [])
         (.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero])
           (.const (κ (sch.word .w8).ind) [])) eList)
+  | .array t, .arr ws =>
+    (kreadElems I T p sch κ t ws).map fun eList =>
+      .app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero]) (t.kexpr sch κ)) eList
   | _, _ => none
+termination_by structural _ o => o
+
+/-- The kernel term of a list of element observations at element type `t`: the `List t` of
+their `kreadExt` readings. -/
+def kreadElems (I : Lam.Erase.Input) (T : List Lam.CtorInfo) (p : Program) (sch : ExtSchemaP)
+    (κ : CId → KKey) (t : FoTyExtP) : List Obs → Option KExpr
+  | [] => some (.app (.const (κ sch.list.nilCtor) [.zero]) (t.kexpr sch κ))
+  | w :: ws =>
+    match kreadExt I T p sch κ t w, kreadElems I T p sch κ t ws with
+    | some eh, some et =>
+      some (.app (.app (.app (.const (κ sch.list.consCtor) [.zero]) (t.kexpr sch κ)) eh) et)
+    | _, _ => none
+termination_by structural ws => ws
+end
 
 /-- `extReadFactsB` at root 0's schema (`extSchemaOf?` at its declared result), with root 0's
 readback type present (`ty0`). -/

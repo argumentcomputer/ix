@@ -118,20 +118,37 @@ theorem byteArrayResFacts_of_check {p : Program} {env : KEnv} {sch : ExtSchemaP}
     ⟨aux.ak, aux.lc, arrayBasis_of_check hB, listCanon_of_check hC, arrayPinsOk_of_check hP,
       hAi, hAm⟩, hpA⟩
 
+theorem arrayResFacts_of_check {p : Program} {env : KEnv} {sch : ExtSchemaP}
+    {κ : CId → KKey} {lpsOf : CId → List Nat} {Sl : List CId} {aux : ArrayAuxKeys}
+    (h : arrayResFactsB p env sch κ lpsOf Sl aux = true) :
+    ArrayResFacts p env sch.toGrounding κ lpsOf (· ∈ Sl) := by
+  unfold arrayResFactsB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨hL, hB⟩, hC⟩, hP⟩, hAi⟩, hAm⟩, hpA⟩ := h
+  exact ⟨listResFacts_of_check hL,
+    ⟨aux.ak, aux.lc, arrayBasis_of_check hB, listCanon_of_check hC, arrayPinsOk_of_check hP,
+      hAi, hAm⟩, hpA⟩
+
 theorem extResCanon_of_check {p : Program} {env : KEnv} {sch : ExtSchemaP} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {Sl : List CId} {aux? : Option ArrayAuxKeys} :
     ∀ {t : FoTyExtP}, extResCanonB p env sch κ lpsOf Sl aux? t = true →
       ExtResCanon p env sch.toGrounding κ lpsOf (· ∈ Sl) t.toGrounding
   | .nat, _ => trivial
   | .enum _, _ => trivial
-  | .word _, h => by simp [extResCanonB] at h
+  | .word _, h => wordCanonFacts_of_check h
   | .option _, h => by simp [extResCanonB] at h
-  | .array _, h => by simp [extResCanonB] at h
   | .byteArray, h => by
     simp only [extResCanonB] at h
     split at h
     next aux => exact byteArrayResFacts_of_check h
     next => cases h
+  | .array t, h => by
+    simp only [extResCanonB, Bool.and_eq_true] at h
+    obtain ⟨ha, ht⟩ := h
+    refine ⟨?_, extResCanon_of_check ht⟩
+    split at ha
+    next aux => exact arrayResFacts_of_check ha
+    next => cases ha
   | .pair a b, h => by
     simp only [extResCanonB, Bool.and_eq_true] at h
     obtain ⟨⟨hp, ha⟩, hb⟩ := h

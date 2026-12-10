@@ -246,6 +246,26 @@ theorem foValExtRPB_exists_lt (hS : S.all (resLocalB src sc sch S) = true) :
             (.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero])
               (.const (κ (sch.word .w8).ind) [])) el), by simp [foValExtRPB, hel]⟩
         all_goals simp at hfl
+      · -- an `Array t` through a data entry
+        rename_i t
+        rw [hE] at hl
+        simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hl
+        obtain ⟨⟨hl0, hp1⟩, hall⟩ := hl
+        have hce := hall _ hcm
+        dsimp only at hce
+        obtain ⟨hcE, hfl⟩ := hce
+        subst hcE
+        subst hls
+        rw [hl0]
+        rw [hp1] at hps
+        obtain ⟨p1, rfl⟩ := List.length_eq_one_iff.1 hps
+        rcases fl with _ | ⟨y, _ | ⟨z, fl⟩⟩ <;> try (simp at hfl; done)
+        simp only [decide_eq_true_eq] at hfl
+        obtain ⟨vl, rfl, hvl⟩ := valsOk_one hfs
+        obtain ⟨el, hel⟩ := foValExtRPB_exists_lt hS n vl y (.list t)
+          (by simp only [Value.con.sizeOf_spec, List.cons.sizeOf_spec] at hn; omega) hfl hvl
+        exact ⟨.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero]) (t.kexpr sch κ)) el,
+          by simp [foValExtRPB, hel]⟩
     | word w' =>
       have hl := List.all_eq_true.1 hS _ hm
       cases res <;> simp only [resLocalB, Bool.false_eq_true] at hl
@@ -254,7 +274,8 @@ theorem foValExtRPB_exists_lt (hS : S.all (resLocalB src sc sch S) = true) :
       rw [hl] at hv
       obtain ⟨k, hk⟩ := valOk_word hv
       exact ⟨.app (.const (κ (sch.word w).ofNat) []) (.lit (.natVal k)), by simp [foValExtRPB, hk]⟩
-    | irr | any | fn _ _ _ _ | arr _ _ _ =>
+    | arr _ _ _ => exact (valOk_arr hv).elim
+    | irr | any | fn _ _ _ _ =>
       have hl := List.all_eq_true.1 hS _ hm
       cases res <;> simp [resLocalB] at hl
 
@@ -481,6 +502,26 @@ theorem foValExtRPB_existsT_lt (hS : S.all (resLocalB src sc sch S) = true) :
             (.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero])
               (.const (κ (sch.word .w8).ind) [])) el), by simp [foValExtRPB, hel]⟩
         all_goals simp at hfl
+      · -- an `Array t` through a data entry
+        rename_i t
+        rw [hE] at hl
+        simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hl
+        obtain ⟨⟨hl0, hp1⟩, hall⟩ := hl
+        have hce := hall _ hcm
+        dsimp only at hce
+        obtain ⟨hcE, hfl⟩ := hce
+        subst hcE
+        subst hls
+        rw [hl0]
+        rw [hp1] at hps
+        obtain ⟨p1, rfl⟩ := List.length_eq_one_iff.1 hps
+        rcases fl with _ | ⟨y, _ | ⟨z, fl⟩⟩ <;> try (simp at hfl; done)
+        simp only [decide_eq_true_eq] at hfl
+        obtain ⟨vl, rfl, hvl⟩ := valsOkT_one hfs
+        obtain ⟨el, hel⟩ := foValExtRPB_existsT_lt hS n vl y (.list t)
+          (by simp only [Value.con.sizeOf_spec, List.cons.sizeOf_spec] at hn; omega) hfl hvl
+        exact ⟨.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero]) (t.kexpr sch κ)) el,
+          by simp [foValExtRPB, hel]⟩
     | word w' =>
       have hl := List.all_eq_true.1 hS _ hm
       cases res <;> simp only [resLocalB, Bool.false_eq_true] at hl
@@ -489,7 +530,25 @@ theorem foValExtRPB_existsT_lt (hS : S.all (resLocalB src sc sch S) = true) :
       rw [hl] at hv
       obtain ⟨k, -, hk, -, -⟩ := hv.word_inv
       exact ⟨.app (.const (κ (sch.word w).ofNat) []) (.lit (.natVal k)), by simp [foValExtRPB, hk]⟩
-    | irr | any | fn _ _ _ _ | arr _ _ _ =>
+    | arr e len _ =>
+      have hl := List.all_eq_true.1 hS _ hm
+      cases res <;> simp only [resLocalB, Bool.false_eq_true] at hl
+      rename_i t
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hl
+      obtain ⟨⟨⟨he, hAm⟩, hLn⟩, hLc⟩ := hl
+      obtain ⟨-, xs, hxs, hxe⟩ := hv.arr_inv
+      obtain ⟨c2, s, l, rfl, hc2, hl⟩ := SrcShape.asArray?_inv hxs
+      rw [hAm] at hc2
+      obtain rfl := Option.some.inj hc2
+      obtain ⟨el, hel⟩ := rpb_list_of_elems hLn hLc xs hl fun x hx =>
+        foValExtRPB_existsT_lt hS n x e t
+          (by
+            have := SrcShape.asList?_sizeOf hl x hx
+            simp only [Value.con.sizeOf_spec, List.cons.sizeOf_spec] at hn
+            omega) he (hxe x hx)
+      exact ⟨.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero]) (t.kexpr sch κ)) el,
+        by simp [foValExtRPB, hel]⟩
+    | irr | any | fn _ _ _ _ =>
       have hl := List.all_eq_true.1 hS _ hm
       cases res <;> simp [resLocalB] at hl
 

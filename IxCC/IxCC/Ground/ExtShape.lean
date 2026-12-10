@@ -86,6 +86,20 @@ def resLocalB (src : Program) (sc : SrcShape.Cert) (sch : ExtSchemaP)
           | none => false
         | _ => false
     | none => false
+  | (.arr x _, .array t) =>
+    decide ((x, t) ∈ S) &&
+      src.known.arrayMk == some sch.byteArray.arrayMkCtor &&
+      src.known.listNil == some sch.list.nilCtor &&
+      src.known.listCons == some sch.list.consCtor
+  | (.data d, .array t) =>
+    match sc.datas[d]? with
+    | some E =>
+      E.ls == [0] && E.params.length == 1 && E.ctors.all fun e =>
+        e.1 == sch.byteArray.arrayMkCtor &&
+        match e.2 with
+        | [y] => decide ((y, .list t) ∈ S)
+        | _ => false
+    | none => false
   | _ => false
 
 /-- The pairs one local check of `(σ, res)` may ask about. -/
@@ -117,6 +131,14 @@ def resKids (sc : SrcShape.Cert) : Shape × FoTyExtP → List (Shape × FoTyExtP
           | [y] => [(y, .list (.word .w8))]
           | _ => []
         | none => []
+      | _ => []
+    | none => []
+  | (.arr x _, .array t) => [(x, t)]
+  | (.data d, .array t) =>
+    match sc.datas[d]? with
+    | some E => E.ctors.flatMap fun e =>
+      match e.2 with
+      | [y] => [(y, .list t)]
       | _ => []
     | none => []
   | _ => []

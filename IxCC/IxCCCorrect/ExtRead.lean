@@ -353,6 +353,72 @@ theorem kreadBytes_of_view
           hxt hxs hos' hws'
         simp [kreadBytes, ih]
 
+/-- The elements of an `Array t` result read back, given that every value below the size bound
+`N` reads back at `t`. -/
+theorem kreadElems_of_view {t : FoTyExtP} {N : Nat}
+    (hnil : plainCtorB I sch.list.nilCtor [0] 0 = true)
+    (hcons : plainCtorB I sch.list.consCtor [0] 2 = true)
+    (hkn : I.ctorKey sch.list.nilCtor = .src sch.list.nilCtor)
+    (hkc : I.ctorKey sch.list.consCtor = .src sch.list.consCtor)
+    (ih : ∀ (sv : Value) (eo : KExpr) (o w : Obs) (ty : Rt.FoTy), sizeOf sv < N →
+      foValExtRPB p sch κ t sv eo = true →
+      (Lam.Erase.eraseVal I sv).bind Lam.Erase.Proof.obsV = some o →
+      treeView T G ty o = some w → kreadExt I T p sch κ t w = some eo) :
+    ∀ (n : Nat) (v : Value) (e : KExpr) (l' : Lam.Val) (xs : List Lam.Val) (os ws : List Obs)
+      (ty : Rt.FoTy), sizeOf v < n → sizeOf v < N → foValExtRPB p sch κ (.list t) v e = true →
+      Lam.Erase.eraseVal I v = some l' →
+      Lam.Val.asList (.src sch.list.nilCtor) (.src sch.list.consCtor) l' = some xs →
+      Lam.Erase.Proof.obsList xs = some os →
+      fieldsView T G (List.replicate os.length ty) os = some ws →
+      kreadElems I T p sch κ t ws = some e
+  | 0, _, _, _, _, _, _, _, hn, _, _, _, _, _, _ => absurd hn (Nat.not_lt_zero _)
+  | n + 1, v, e, l', xs, os, ws, ty, hn, hN, hO, hE, hL, hX, hW => by
+    generalize hr : FoTyExtP.list t = r at hO
+    unfold foValExtRPB at hO
+    split at hO
+    all_goals first | (cases hr; done) | (simp at hO; done) | skip
+    · cases hr
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hO
+      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hO
+      rw [(plainCtorB_spec hnil).1] at hE
+      obtain ⟨ws0, hk, hv⟩ := map_some_inv hE
+      simp only [Lam.Erase.eraseKept, Option.some.injEq] at hk
+      subst hk hv
+      rw [hkn] at hL
+      simp [Lam.Val.asList] at hL
+      subst hL
+      have := obsList_nil hX
+      subst this
+      have := fieldsView_nil hW
+      subst this
+      rfl
+    · cases hr
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hO
+      obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hOh⟩, hOt⟩ := hO
+      obtain ⟨hEr, hK⟩ := plainCtorB_spec hcons
+      rw [hEr] at hE
+      obtain ⟨ws0, hk, hv⟩ := map_some_inv hE
+      obtain ⟨xh, xt, hxh, hxt, rfl⟩ := eraseKept_two (hK 0 (by decide)) (hK 1 (by decide)) hk
+      subst hv
+      rw [hkc] at hL
+      cases hxs : Lam.Val.asList (.src sch.list.nilCtor) (.src sch.list.consCtor) xt with
+      | none => simp [Lam.Val.asList, hxs] at hL
+      | some xs' =>
+        simp [Lam.Val.asList, hxs] at hL
+        subst hL
+        obtain ⟨oh, os', hoh, hos', rfl⟩ := obsList_cons hX
+        rw [List.length_cons, List.replicate_succ] at hW
+        obtain ⟨_, _, wh, ws', he, hwh, hws', rfl⟩ := fieldsView_cons hW
+        cases he
+        have hh := ih _ _ oh wh ty
+          (by simp only [Value.con.sizeOf_spec, List.cons.sizeOf_spec] at hN; omega) hOh
+          (by rw [hxh]; exact hoh) hwh
+        have it := kreadElems_of_view hnil hcons hkn hkc ih n _ _ xt xs' os' ws' ty
+          (by simp only [Value.con.sizeOf_spec, List.cons.sizeOf_spec] at hn; omega)
+          (by simp only [Value.con.sizeOf_spec, List.cons.sizeOf_spec] at hN; omega) hOt
+          hxt hxs hos' hws'
+        simp [kreadElems, hh, it]
+
 /-- **Lemma (ii), below a size bound.** -/
 theorem kreadExt_lt :
     ∀ (n : Nat) (res : FoTyExtP) (sv : Value) (eo : KExpr) (o w : Obs) (ty : Rt.FoTy),
@@ -492,6 +558,24 @@ theorem kreadExt_lt :
         obtain ⟨t, ws, hfv, rfl⟩ := treeView_arr hW
         have hb := kreadBytes_of_view (G := G) hN hC hkn hkc hW8
           (sizeOf _ + 1) _ _ l' xs os ws t (Nat.lt_succ_self _) hOl hl' hxs hos hfv
+        simp [kreadExt, hb]
+    · -- `Array t`
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hO
+      obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, hOl⟩ := hO
+      simp only [extReadFactsB, Bool.and_eq_true, beq_iff_eq] at hF
+      obtain ⟨⟨⟨⟨⟨hArr, hN⟩, hC⟩, hkn⟩, hkc⟩, hFt⟩ := hF
+      obtain ⟨v, hv, hov⟩ := bind_obs hE
+      obtain ⟨l', xs, hl', hxs, rfl⟩ := arrayCtorB_spec hArr _ _ hv
+      cases hos : Lam.Erase.Proof.obsList xs with
+      | none => simp [Lam.Erase.Proof.obsV, hos] at hov
+      | some os =>
+        simp [Lam.Erase.Proof.obsV, hos] at hov
+        subst hov
+        obtain ⟨t', ws, hfv, rfl⟩ := treeView_arr hW
+        have hb := kreadElems_of_view (G := G) (N := n) hN hC hkn hkc
+          (fun sv' eo' o' w' ty' hs hO' hE' hW' => kreadExt_lt n _ sv' eo' o' w' ty' hs hFt hO' hE' hW')
+          (sizeOf _ + 1) _ _ l' xs os ws t' (Nat.lt_succ_self _)
+          (by simp only [Value.con.sizeOf_spec, List.cons.sizeOf_spec] at hn; omega) hOl hl' hxs hos hfv
         simp [kreadExt, hb]
 
 /-- **Lemma (ii)**: under the reading facts, the kernel term `foValExtRPB` assigns to a source
