@@ -41,7 +41,7 @@ documents (see [Planned extensions](#planned-extensions)).
   it can be tested differentially before and alongside its proofs.
 - **No new axioms.** Public theorems use only `propext`, `Classical.choice`
   and `Quot.sound`, each with an exact fence; theorems that mention ingress or
-  the producer (`verifyBytes_*_sound`, `Compiler.compile_sound`, …) also show
+  the producer (`verifyBytes_*_sound`, `Compiler.compileHints_sound`, …) also show
   the existing native Blake3 evaluation axiom, recorded in the trust ledger
   ([compile boundary](compile-boundary.md)). Runtime services, the ISA model
   and build inputs are recorded in the trust ledger.
@@ -249,10 +249,10 @@ on three specification assumptions in the
   (`x86-v0-elf-writer`);
 - SrcEval is the source's meaning (stage 2 is not proved).
 
-The separate `Recheck.compiled_sound` theorem now derives those same stage-1
+The separate `Recheck.compileHints_sound` theorem now derives those same stage-1
 guarantees from success of the actual byte-input `Recheck.compile`.
 `compile_parts` retains the exact ingress/producer/replay chain, and
-`compile_bytes` identifies the emitted bytes with its checked object. These
+`compileHints_bytes` identifies the emitted bytes with its checked object. These
 statements expose the existing native BLAKE3 dependency through ingress and the
 relevance producer; their exact fences are separate from the standard-axiom
 replay fences. The source remains the artifact's checked Src program. Pure

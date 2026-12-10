@@ -846,10 +846,15 @@ def produceAuto (cfg : Config) (input : Recheck.Input) : Except Err AutoCompiled
       let (p, artifact) ← produceImmortal cfg input front
       return .immortal p.cert artifact p.alloc reason
 
-/-- Policy-aware compiler from raw closure bytes and sidecar JSON. -/
+/-- Policy-aware compiler from raw closure bytes and a typed sidecar. -/
+def compileAutoHints (cfg : Config) (bytes : ByteArray) (hints : Src.Hints)
+    (roots : List String := []) : Except Err AutoCompiled := do
+  produceAuto cfg (← Recheck.ingressHints bytes hints roots)
+
+/-- `compileAutoHints` over the sidecar's JSON text (`Recheck.hintsOfJson`). -/
 def compileAuto (cfg : Config) (bytes : ByteArray) (equations : Lean.Json)
     (roots : List String := []) : Except Err AutoCompiled := do
-  produceAuto cfg (← Recheck.ingress bytes equations roots)
+  compileAutoHints cfg bytes (← Recheck.hintsOfJson equations) roots
 
 /-- Project an `RcReplay.Artifact` to `Recheck.Artifact` for CLI reporting (`--dump-ir`,
 `--signatures`, `--stats`). -/

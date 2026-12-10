@@ -140,7 +140,7 @@ before for those programs ([closures design](closures-design.md#proof-obligation
 
 | Component | Scope |
 | --- | --- |
-| Scalar & top-level compiler | Src-to-ELF recheck path (`Recheck.sound`, `sound_live_closed`), top-level `Compiler.compile` (`--rc auto\|on\|off`, `Compiler.compile_sound`), `CompileClaim` (`verifyProgram_*_sound`, `verifyBytes_*_sound`, `*_rootShape`), `Ring0` (`verifyRing0Sip_sound`), P8 defunctionalisation, certificate/artifact checks and native pipeline suites |
+| Scalar & top-level compiler | Src-to-ELF recheck path (`Recheck.sound`, `sound_live_closed`), top-level `Compiler.compile` (`--rc auto\|on\|off`, `Compiler.compileHints_sound`), `CompileClaim` (`verifyProgram_*_sound`, `verifyBytes_*_sound`, `*_rootShape`), `Ring0` (`verifyRing0Sip_sound`), P8 defunctionalisation, certificate/artifact checks and native pipeline suites |
 | General plain RC | `Recheck.RcReplay` API (`RcReplay.run`, `RcReplay.sound`, `recycled_session`); general cell layouts (`Rt.Rc.Gen`, up to 254 scanned fields), ownership certificates admitted by the proved checker (`checkOwned` / `checkContractOwned`, within `Anf.maxCapturedWork`) and replayed exactly, SrcEval-relative object theorem, complete per-stage/native values, executed RC event counts and heap-failure/corruption controls |
 | [Ixon v5 ingress](ixon-v4.md) | ix's v5 codec with canonicity evidence, pure-BLAKE3 authentication, binder-data section reader (R5/N2), unified mode accessors, role-bound ingress (`0xE5`, `specVersion = 4`) with certified-kernel acceptance (`Src.KernelFront`, [byte contract](byte-contract.md)) and N5 `IxCK.Resource.check` mode gate; private v4 resource port retired (R9-ixcc) |
 | Grounding library (`IxCCGrounding`) | SP-1 in progress: `rootSound_678AGpWP_of_check` directly over `IxCK.Kernel.Model`, 447 fences, 45 of 50 committed corpus closures through step Pc (`ixcc-grounding`) |
@@ -174,7 +174,7 @@ of kernel reduction.
 
 The actual scalar compiler entry point now has a composition theorem:
 `compile_parts` exposes successful ingress, production and certificate replay;
-`compiled_sound` derives the same SrcEval-relative object guarantees from
+`compileHints_sound` derives the same SrcEval-relative object guarantees from
 successful `compile`. Its seven separate fences retain the existing native
 BLAKE3 dependency. This closes the entry-point composition gap, while source
 adequacy, source safety and the Phase 1.5 acceptance gates remain open.

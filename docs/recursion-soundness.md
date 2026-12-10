@@ -794,7 +794,7 @@ statement about the evaluator, not about the Lean function itself.
 | `bridge : CompressionLowerBridge` | assumed; never constructed |
 | trace facts (`valid`, `signed`, `rooted`, `checked`, …) | supplied by STARK extraction |
 
-The x86 side (`Compiler.compile_sound`, IxCC/IxCCCorrect/Today.lean) is safety-only, with the
+The x86 side (`Compiler.compileHints_sound`, IxCC/IxCCCorrect/Today.lean) is safety-only, with the
 weaknesses Today.lean lists.
 
 ### Chain a compiled verifier or aggregator certificate needs

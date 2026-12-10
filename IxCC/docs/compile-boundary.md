@@ -8,11 +8,11 @@ bytes denote that Src program in the certified kernel's model. The existing
 their names do not supply a theorem about the `Recheck.compile` definition.
 
 The separate [compiler bridge](../IxCC/Recheck/Proof/Compile.lean) now
-proves that a successful actual `compile` returns an artifact accepted by
-`run`. `compile_parts` records the exact successful ingress, producer and replay,
-including `cfg.forInput` and the returned certificate. `compiled_sound` derives
+proves that a successful actual `compileHints` (the typed sidecar; `compile` is it after `hintsOfJson`) returns an artifact accepted by
+`run`. `compileHints_parts` records the exact successful ingress, producer and replay,
+including `cfg.forInput` and the returned certificate. `compileHints_sound` derives
 the existing return, safe-source and divergence guarantees for that emitted
-object. `compile_bytes` identifies the returned bytes with the replayed object.
+object. `compileHints_bytes` identifies the returned bytes with the replayed object.
 These statements remain relative to the checked source stored in the artifact;
 they do not identify its denotation with a certified kernel environment. Nor do
 they relate that checked source semantically to the ingested program: the front

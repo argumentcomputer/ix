@@ -351,9 +351,14 @@ def compileInputRetry (cfg : Config) (inp : Input) : Except Err (Cert × Artifac
   Anf.Pipeline.withRetryFallback cfg.budgets.retryInline fun retry =>
     compileInput (if retry then cfg else cfg.noRetry) inp
 
-/-- The compiler: ingress, `produce`, `run`. -/
+/-- The compiler on a typed sidecar: `ingressHints`, `produce`, `run`. -/
+def compileHints (cfg : Config) (bytes : ByteArray) (hints : Src.Hints) (roots : List String := []) :
+    Except Err (Cert × Artifact) := do
+  compileInput cfg (← ingressHints bytes hints roots)
+
+/-- `compileHints` over the sidecar's JSON text (`hintsOfJson`). -/
 def compile (cfg : Config) (bytes : ByteArray) (equations : Lean.Json) (roots : List String := []) :
     Except Err (Cert × Artifact) := do
-  compileInput cfg (← ingress bytes equations roots)
+  compileHints cfg bytes (← hintsOfJson equations) roots
 
 end IxCC.Recheck

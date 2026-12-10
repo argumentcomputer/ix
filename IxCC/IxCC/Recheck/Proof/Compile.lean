@@ -3,8 +3,10 @@ import IxCC.Recheck.Proof.Soundness
 
 /-! The actual compiler returns only artifacts accepted by certificate replay.
 
-These results connect `compileInput` and byte-input `compile` to the existing
-SrcEval-relative object theorem. The source is the checked program recorded in
+These results connect `compileInput` and byte-input `compileHints` (closure bytes and the typed
+sidecar `Src.Hints`) to the existing SrcEval-relative object theorem. `compile` is
+`compileHints` after `hintsOfJson`, so a successful `compile` is a successful `compileHints` on
+the hints that reader returned. The source is the checked program recorded in
 the artifact. Authentic input/model adequacy and source safety remain separate
 obligations; the driver contract is retained. Because their statements mention
 the actual producer and ingress, these theorems expose the existing native
@@ -51,14 +53,14 @@ theorem compileInput_text {cfg : Config} {inp : Input} {cert : Cert} {artifact :
     subst produced
     exact ⟨p, rfl, rfl, p.read, replayed⟩
 
-theorem compile_parts {cfg : Config} {bytes : ByteArray} {equations : Lean.Json}
+theorem compileHints_parts {cfg : Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {cert : Cert} {artifact : Artifact}
-    (accepted : compile cfg bytes equations roots = .ok (cert, artifact)) :
-    ∃ inp, ingress bytes equations roots = .ok inp ∧
+    (accepted : compileHints cfg bytes hints roots = .ok (cert, artifact)) :
+    ∃ inp, ingressHints bytes hints roots = .ok inp ∧
       produce (cfg.forInput inp) inp = .ok cert ∧ run (cfg.forInput inp) inp.program cert = .ok artifact := by
-  unfold compile at accepted
+  unfold compileHints at accepted
   simp only [bind, Except.bind] at accepted
-  cases ingested : ingress bytes equations roots with
+  cases ingested : ingressHints bytes hints roots with
   | error error => simp [ingested] at accepted
   | ok inp =>
     simp only [ingested] at accepted
@@ -70,28 +72,28 @@ theorem compileInput_object_refines {cfg : Config} {inp : Input} {cert : Cert} {
     Sem.RefinesOn (artifact.front.Covered cert) artifact.front.source (artifact.linked driver) :=
   object_refines (compileInput_parts accepted).2 driver valid
 
-theorem compile_object_refines {cfg : Config} {bytes : ByteArray} {equations : Lean.Json}
+theorem compileHints_object_refines {cfg : Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {cert : Cert} {artifact : Artifact}
-    (accepted : compile cfg bytes equations roots = .ok (cert, artifact))
+    (accepted : compileHints cfg bytes hints roots = .ok (cert, artifact))
     (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size) :
     Sem.RefinesOn (artifact.front.Covered cert) artifact.front.source (artifact.linked driver) := by
-  obtain ⟨inp, _, _, replayed⟩ := compile_parts accepted
+  obtain ⟨inp, _, _, replayed⟩ := compileHints_parts accepted
   exact object_refines replayed driver valid
 
-theorem compile_driver_exists {cfg : Config} {bytes : ByteArray} {equations : Lean.Json}
+theorem compileHints_driver_exists {cfg : Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {cert : Cert} {artifact : Artifact}
-    (accepted : compile cfg bytes equations roots = .ok (cert, artifact)) :
+    (accepted : compileHints cfg bytes hints roots = .ok (cert, artifact)) :
     ∃ driver : X86.Driver, driver.Ok artifact.backend.encoded.text.size := by
-  obtain ⟨inp, _, _, replayed⟩ := compile_parts accepted
+  obtain ⟨inp, _, _, replayed⟩ := compileHints_parts accepted
   exact driver_exists replayed
 
 /-- The three existing object guarantees, on every covered input, now follow from
 success of the actual byte-input compiler, whose ingress runs the certified kernel's acceptance.
 That acceptance does not discharge the end-to-end statements' first premise (the closure of the
 seeds under the default table). -/
-theorem compiled_sound {cfg : Config} {bytes : ByteArray} {equations : Lean.Json}
+theorem compileHints_sound {cfg : Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {cert : Cert} {artifact : Artifact}
-    (accepted : compile cfg bytes equations roots = .ok (cert, artifact))
+    (accepted : compileHints cfg bytes hints roots = .ok (cert, artifact))
     (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size) (input : Nat × List Nat)
     (hi : artifact.front.Covered cert input) :
     (∀ clock output, Lang.run (artifact.linked driver) input clock = .ok output →
@@ -101,23 +103,23 @@ theorem compiled_sound {cfg : Config} {bytes : ByteArray} {equations : Lean.Json
     ((∀ clock, Lang.run (⟨artifact.src, artifact.checked⟩ : CheckedProgram) input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock failure, Lang.run (artifact.linked driver) input clock = .resource failure) := by
-  obtain ⟨inp, _, _, replayed⟩ := compile_parts accepted
+  obtain ⟨inp, _, _, replayed⟩ := compileHints_parts accepted
   exact sound replayed driver valid input hi
 
 /-- Emitted bytes are those of the actual rechecked object, including the
 certificate and successful ingress/producer/replay that supplied that object. -/
-theorem compile_bytes {cfg : Config} {bytes : ByteArray} {equations : Lean.Json}
+theorem compileHints_bytes {cfg : Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {output : List UInt8}
-    (accepted : (compile cfg bytes equations roots).map (fun result => result.2.bytes) = .ok output) :
-    ∃ inp cert artifact, ingress bytes equations roots = .ok inp ∧
+    (accepted : (compileHints cfg bytes hints roots).map (fun result => result.2.bytes) = .ok output) :
+    ∃ inp cert artifact, ingressHints bytes hints roots = .ok inp ∧
       produce (cfg.forInput inp) inp = .ok cert ∧ run (cfg.forInput inp) inp.program cert = .ok artifact ∧
       artifact.bytes = output ∧ ∀ driver : X86.Driver, (artifact.linked driver).object.data.toList = output := by
-  cases compiled : compile cfg bytes equations roots with
+  cases compiled : compileHints cfg bytes hints roots with
   | error error => simp [compiled, Except.map] at accepted
   | ok result =>
     obtain ⟨cert, artifact⟩ := result
     simp only [compiled, Except.map, Except.ok.injEq] at accepted
-    obtain ⟨inp, ingested, produced, replayed⟩ := compile_parts compiled
+    obtain ⟨inp, ingested, produced, replayed⟩ := compileHints_parts compiled
     exact ⟨inp, cert, artifact, ingested, produced, replayed, accepted, fun _ => accepted⟩
 
 end IxCC.Recheck

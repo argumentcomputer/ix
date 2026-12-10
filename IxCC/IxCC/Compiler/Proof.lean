@@ -14,15 +14,15 @@ Connects contract-aware `Own.Plain` verification (`checkContractPlainMap`,
    `checked_contract_refines_lang`, `checked_contract_lower_refines`,
    `checkedContractPass`, and `Recheck.Rc.contract_source_refines`);
 2. Contract-aware `Recheck.run` / `Recheck.runWithContracts` and
-   `Recheck.compile` / `Recheck.compileWithContracts` (`recheck_sound`,
-   `recheck_contract_own_refines`, `compile_sound`,
-   `compileWithContracts_sound`);
-3. Automatic RC policy selection (`RcReplay.produceAuto` / `RcReplay.compileAuto`)
+   `Recheck.compileHints` / `Recheck.compileWithContractsHints` (`recheck_sound`,
+   `recheck_contract_own_refines`, `compileHints_sound`,
+   `compileWithContractsHints_sound`);
+3. Automatic RC policy selection (`RcReplay.produceAuto` / `RcReplay.compileAutoHints`)
    across the `.zeroRc` and `.plainRc` paths and the immortal fallback taken when
    plain RC is selected but refused (`produceAuto_zeroRc_sound`,
    `produceAuto_plainRc_sound`, `produceAuto_immortal_sound`,
-   `compileAuto_zeroRc_sound`, `compileAuto_plainRc_sound`,
-   `compileAuto_immortal_sound`). -/
+   `compileAutoHints_zeroRc_sound`, `compileAutoHints_plainRc_sound`,
+   `compileAutoHints_immortal_sound`). -/
 
 set_option autoImplicit false
 
@@ -267,15 +267,15 @@ theorem compileInputWithContracts_parts {cfg : Config} {inp : Input} {cert : Cer
         obtain ⟨rfl, rfl⟩ := accepted
         exact ⟨rfl, replayed⟩
 
-theorem compileWithContracts_parts {cfg : Config} {bytes : ByteArray} {equations : Lean.Json}
+theorem compileWithContractsHints_parts {cfg : Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {cert : Cert} {artifact : Artifact}
-    (accepted : compileWithContracts cfg bytes equations roots = .ok (cert, artifact)) :
-    ∃ inp, ingress bytes equations roots = .ok inp ∧
+    (accepted : compileWithContractsHints cfg bytes hints roots = .ok (cert, artifact)) :
+    ∃ inp, ingressHints bytes hints roots = .ok inp ∧
       produce (cfg.forInput inp) inp = .ok cert ∧
       runWithContracts (cfg.forInput inp) inp.program cert = .ok artifact := by
-  unfold compileWithContracts at accepted
+  unfold compileWithContractsHints at accepted
   simp only [bind, Except.bind] at accepted
-  cases ingested : ingress bytes equations roots with
+  cases ingested : ingressHints bytes hints roots with
   | error e => simp [ingested] at accepted
   | ok inp =>
     simp only [ingested] at accepted
@@ -333,10 +333,10 @@ theorem recheckWithContracts_sound {cfg : Config} {P : Src.Program} {cert : Cert
     object_refines hrun driver valid,
     sound hrun driver valid input hi⟩
 
-/-- End-to-end soundness of `Recheck.compileWithContracts`. -/
-theorem compileWithContracts_sound {cfg : Config} {bytes : ByteArray} {equations : Lean.Json}
+/-- End-to-end soundness of `Recheck.compileWithContractsHints`. -/
+theorem compileWithContractsHints_sound {cfg : Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {cert : Cert} {artifact : Artifact}
-    (accepted : compileWithContracts cfg bytes equations roots = .ok (cert, artifact))
+    (accepted : compileWithContractsHints cfg bytes hints roots = .ok (cert, artifact))
     (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size)
     (input : Nat × List Nat) (hi : artifact.front.Covered cert input) :
     Sem.RefinesOn (artifact.front.Covered cert) (⟨artifact.src, artifact.checked⟩ : CheckedProgram)
@@ -349,7 +349,7 @@ theorem compileWithContracts_sound {cfg : Config} {bytes : ByteArray} {equations
     ((∀ clock, Lang.run (⟨artifact.src, artifact.checked⟩ : CheckedProgram) input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock failure, Lang.run (artifact.linked driver) input clock = .resource failure)) := by
-  obtain ⟨inp, _, _, replayed⟩ := compileWithContracts_parts accepted
+  obtain ⟨inp, _, _, replayed⟩ := compileWithContractsHints_parts accepted
   exact recheckWithContracts_sound replayed driver valid input hi
 
 end IxCC.Recheck
@@ -389,10 +389,10 @@ theorem compileInput_sound {cfg : Recheck.Config} {inp : Recheck.Input}
         ∃ clock failure, Lang.run (artifact.linked driver) input clock = .resource failure) :=
   Recheck.sound (Recheck.compileInput_parts accepted).2 driver valid input hi
 
-/-- End-to-end soundness of byte-input `Recheck.compile` (`Compiler.compile_sound`). -/
-theorem compile_sound {cfg : Recheck.Config} {bytes : ByteArray} {equations : Lean.Json}
+/-- End-to-end soundness of byte-input `Recheck.compileHints` (`Compiler.compileHints_sound`). -/
+theorem compileHints_sound {cfg : Recheck.Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {cert : Recheck.Cert} {artifact : Recheck.Artifact}
-    (accepted : Recheck.compile cfg bytes equations roots = .ok (cert, artifact))
+    (accepted : Recheck.compileHints cfg bytes hints roots = .ok (cert, artifact))
     (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size)
     (input : Nat × List Nat) (hi : artifact.front.Covered cert input) :
     (∀ clock output, Lang.run (artifact.linked driver) input clock = .ok output →
@@ -402,7 +402,7 @@ theorem compile_sound {cfg : Recheck.Config} {bytes : ByteArray} {equations : Le
     ((∀ clock, Lang.run (⟨artifact.src, artifact.checked⟩ : CheckedProgram) input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock failure, Lang.run (artifact.linked driver) input clock = .resource failure) :=
-  Recheck.compiled_sound accepted driver valid input hi
+  Recheck.compileHints_sound accepted driver valid input hi
 
 /-- What `RcReplay.produceImmortal` computed: the zero-RC certificate and its
 `Recheck.run`. -/
@@ -682,11 +682,11 @@ theorem produceAuto_immortal_sound {cfg : Recheck.Config} {inp : Recheck.Input}
   obtain ⟨_, _, _, _, _, _, _, _, hrun⟩ := produceAuto_immortal_parts accepted
   exact Recheck.sound hrun driver valid input hi
 
-/-- End-to-end soundness of `RcReplay.compileAuto` on the `.zeroRc` path. -/
-theorem compileAuto_zeroRc_sound {cfg : Recheck.Config} {bytes : ByteArray} {equations : Lean.Json}
+/-- End-to-end soundness of `RcReplay.compileAutoHints` on the `.zeroRc` path. -/
+theorem compileAutoHints_zeroRc_sound {cfg : Recheck.Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String}
     {cert : Recheck.Cert} {artifact : Recheck.Artifact} {alloc : List Xv.Alloc.Outcome}
-    (accepted : Recheck.RcReplay.compileAuto cfg bytes equations roots = .ok (.zeroRc cert artifact alloc))
+    (accepted : Recheck.RcReplay.compileAutoHints cfg bytes hints roots = .ok (.zeroRc cert artifact alloc))
     (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size)
     (input : Nat × List Nat) (hi : artifact.front.Covered cert input) :
     (∀ clock output, Lang.run (artifact.linked driver) input clock = .ok output →
@@ -696,20 +696,20 @@ theorem compileAuto_zeroRc_sound {cfg : Recheck.Config} {bytes : ByteArray} {equ
     ((∀ clock, Lang.run (⟨artifact.src, artifact.checked⟩ : CheckedProgram) input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock failure, Lang.run (artifact.linked driver) input clock = .resource failure) := by
-  unfold Recheck.RcReplay.compileAuto at accepted
+  unfold Recheck.RcReplay.compileAutoHints at accepted
   simp only [bind, Except.bind] at accepted
-  cases hing : Recheck.ingress bytes equations roots with
+  cases hing : Recheck.ingressHints bytes hints roots with
   | error e => simp [hing] at accepted
   | ok inp =>
     simp only [hing] at accepted
     exact produceAuto_zeroRc_sound accepted driver valid input hi
 
-/-- End-to-end soundness of `RcReplay.compileAuto` on the `.plainRc` path. -/
-theorem compileAuto_plainRc_sound {cfg : Recheck.Config} {bytes : ByteArray} {equations : Lean.Json}
+/-- End-to-end soundness of `RcReplay.compileAutoHints` on the `.plainRc` path. -/
+theorem compileAutoHints_plainRc_sound {cfg : Recheck.Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String}
     {cert : Recheck.RcReplay.Cert} {artifact : Recheck.RcReplay.Artifact}
     {alloc : List Xv.Alloc.Outcome}
-    (accepted : Recheck.RcReplay.compileAuto cfg bytes equations roots = .ok (.plainRc cert artifact alloc))
+    (accepted : Recheck.RcReplay.compileAutoHints cfg bytes hints roots = .ok (.plainRc cert artifact alloc))
     (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size)
     (input : Nat × List Nat) (hi : artifact.front.Covered cert input) :
     (∀ clock output, Lang.run (artifact.linked driver) input clock = .ok output →
@@ -723,20 +723,20 @@ theorem compileAuto_plainRc_sound {cfg : Recheck.Config} {bytes : ByteArray} {eq
         input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock resource, Lang.run (artifact.linked driver) input clock = .resource resource) := by
-  unfold Recheck.RcReplay.compileAuto at accepted
+  unfold Recheck.RcReplay.compileAutoHints at accepted
   simp only [bind, Except.bind] at accepted
-  cases hing : Recheck.ingress bytes equations roots with
+  cases hing : Recheck.ingressHints bytes hints roots with
   | error e => simp [hing] at accepted
   | ok inp =>
     simp only [hing] at accepted
     exact produceAuto_plainRc_sound accepted driver valid input hi
 
-/-- End-to-end soundness of `RcReplay.compileAuto` on its immortal fallback. -/
-theorem compileAuto_immortal_sound {cfg : Recheck.Config} {bytes : ByteArray} {equations : Lean.Json}
+/-- End-to-end soundness of `RcReplay.compileAutoHints` on its immortal fallback. -/
+theorem compileAutoHints_immortal_sound {cfg : Recheck.Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String}
     {cert : Recheck.Cert} {artifact : Recheck.Artifact} {alloc : List Xv.Alloc.Outcome}
     {reason : Recheck.Err}
-    (accepted : Recheck.RcReplay.compileAuto cfg bytes equations roots =
+    (accepted : Recheck.RcReplay.compileAutoHints cfg bytes hints roots =
       .ok (.immortal cert artifact alloc reason))
     (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size)
     (input : Nat × List Nat) (hi : artifact.front.Covered cert input) :
@@ -747,9 +747,9 @@ theorem compileAuto_immortal_sound {cfg : Recheck.Config} {bytes : ByteArray} {e
     ((∀ clock, Lang.run (⟨artifact.src, artifact.checked⟩ : CheckedProgram) input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock failure, Lang.run (artifact.linked driver) input clock = .resource failure) := by
-  unfold Recheck.RcReplay.compileAuto at accepted
+  unfold Recheck.RcReplay.compileAutoHints at accepted
   simp only [bind, Except.bind] at accepted
-  cases hing : Recheck.ingress bytes equations roots with
+  cases hing : Recheck.ingressHints bytes hints roots with
   | error e => simp [hing] at accepted
   | ok inp =>
     simp only [hing] at accepted

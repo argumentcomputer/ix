@@ -39,7 +39,7 @@ verifier ELF (`34.76 ms` median verification via `OuterCompiled.verifyEp1Balance
 and the certified-kernel front end (`Src.KernelFront`) are implemented, from Src
 through register allocation and the Lir RC runtime to ELF (`--rc auto|on|off`).
 `Recheck.sound`, `Recheck.RcReplay.soundUnified`, `Recheck.OptReplay.runOpt_sound`,
-`Recheck.BigNatReplay.run_sound`, `Compiler.compile_sound`, `CompileClaim`,
+`Recheck.BigNatReplay.run_sound`, `Compiler.compileHints_sound`, `CompileClaim`,
 `Ring0` (`verifyRing0Sip_sound`), and `IxCCCorrect.Ep1Bridge.endToEnd_bytes_of*`
 prove the accepted recheck, replay, and claim-verification paths correct
 relative to the source evaluator (and grounded in `IxCK.Kernel.Model` via

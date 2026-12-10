@@ -124,10 +124,15 @@ def compileInputWithContracts (cfg : Config) (inp : Input) : Except Err (Cert ×
   DefAsserts.checkWithReading inp.kernel.rd a c
   pure (c, a)
 
-/-- Ingress, `produce`, and contract-aware `runWithContracts`. -/
+/-- `ingressHints` on a typed sidecar, `produce`, and contract-aware `runWithContracts`. -/
+def compileWithContractsHints (cfg : Config) (bytes : ByteArray) (hints : Src.Hints)
+    (roots : List String := []) : Except Err (Cert × Artifact) := do
+  compileInputWithContracts cfg (← ingressHints bytes hints roots)
+
+/-- `compileWithContractsHints` over the sidecar's JSON text (`hintsOfJson`). -/
 def compileWithContracts (cfg : Config) (bytes : ByteArray) (equations : Lean.Json)
     (roots : List String := []) : Except Err (Cert × Artifact) := do
-  compileInputWithContracts cfg (← ingress bytes equations roots)
+  compileWithContractsHints cfg bytes (← hintsOfJson equations) roots
 
 end IxCC.Recheck
 
