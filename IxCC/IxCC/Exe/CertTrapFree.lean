@@ -1,6 +1,8 @@
 import IxCC.Compile
 import IxCC.Exe.CertShaped
 import IxCC.Ground.PipelineT
+import IxCC.Exe.CertGrounded
+import IxCC.Ground.ArrayLtRecord
 
 /-!
 # The trap-free array grounding hooks (`IxCC.Exe.CertTrapFree`)
@@ -136,3 +138,142 @@ def trapFreeKernelOf (inp : Recheck.Input) (extraBytes : ByteArray) :
     fun m => { stage := .cert, code := "ground.trapFree", message := m }
 
 end IxCC.Compile
+
+namespace IxCC.Correct
+
+/-- The zero-RC / immortal grounding hook with the trap-free decisions, on the kernel's acceptance
+of the replayed input's environment with the records of `record` added (`trapFreeKernel`). -/
+def trapFreeZ (record : ByteArray) (thm : Ixon.Address) (inp : Recheck.Input)
+    (c : Recheck.Cert) (a : Recheck.Artifact) (sc : SrcShape.Cert) (target : Ixon.Address) :
+    Except String Abi := do
+  let k' ← trapFreeKernel inp.env inp.program record
+  groundShapeCheckAT k' thm inp c a sc target
+
+/-- The plain-RC front grounding hook with the trap-free decisions (`trapFreeZ`'s kernel). -/
+def trapFreeRcF (record : ByteArray) (thm : Ixon.Address) (inp : Recheck.Input)
+    (c : Recheck.RcReplay.Cert) (f : Recheck.RcReplay.Front) (sc : SrcShape.Cert)
+    (target : Ixon.Address) : Except String Abi := do
+  let k' ← trapFreeKernel inp.env inp.program record
+  groundShapeCheckRcFrontAT k' thm inp c f sc target
+
+end IxCC.Correct
+
+namespace IxCC.Exe.Cert
+
+open IxCC.Recheck
+open IxCC.X86.Exe.Cert
+
+/-- **The array route's grounded verifier with the trap-free decisions**:
+`verifyExeBytesGroundedWith` at the trap-allowing shape check and the trap-free hooks
+(`trapFreeZ`, `trapFreeRcF`), reading the in-range theorem at `thm` in `record`. -/
+def verifyExeBytesGroundedAT (record : ByteArray) (thm : Ixon.Address) (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err VerifiedExeGrounded :=
+  verifyExeBytesGroundedWith checkArtifactShapeT (IxCC.Correct.trapFreeZ record thm)
+    (fun inp c rc => IxCC.Correct.trapFreeRcF record thm inp c rc.front)
+    (IxCC.Correct.trapFreeRcF record thm) exeBytes extEnv? extEq? limits
+
+/-- **The executable verifier with the trailer's trap-free claim re-checked** (what `verify-exe`
+and `compile --embed-cert` run): `verifyExeBytesCertified`, then, when the payload records a
+trap-free claim (`trailerTrapFree`), the decisions of the route it names: a grounded plain
+executable accepted on the scalar shape route (whose shape check already excludes a trap), or on
+the array route with the trap-free decisions re-run on the kernel's acceptance of the closure with
+the in-range record `IxCC.Correct.arrayLtRecord` added, reading the theorem at the claim's address
+(`verifyExeBytesGroundedAT`). A claim that does not re-check is refused by name (`trapFree.*`). -/
+def verifyExeBytesTrapFree (minLevel : CertLevel) (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (bigNatTrust : BigNatTrust := {}) : Except Err VerifiedExeCertified := do
+  let vc ← verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits bigNatTrust
+  match ← trailerTrapFree exeBytes with
+  | none => pure { vc with trapFree := none }
+  | some claim =>
+    if vc.enforcedLevel = .grounded ∧ vc.verified.exeKind = .plain then
+      match claim with
+      | .scalar =>
+        if vc.trapAllowed = true then
+          .error (Exe.err "trapFree.route"
+            "the trailer claims trap-free on the scalar shape route, which refuses the program \
+            (only the trap-allowing array route accepts it)")
+        else pure { vc with trapFree := some .scalar }
+      | .array thm =>
+        if vc.trapAllowed = true then do
+          let _ ← verifyExeBytesGroundedAT IxCC.Correct.arrayLtRecord thm exeBytes extEnv? extEq?
+            limits
+          pure { vc with trapAllowed := false, trapFree := some (.array thm) }
+        else
+          .error (Exe.err "trapFree.route"
+            "the trailer claims trap-free on the array route, but the scalar shape route accepts \
+            the program")
+    else
+      .error (Exe.err "trapFree.level"
+        s!"the trailer claims trap-free on a {vc.enforcedLevel.render} executable; the claim \
+          covers grounded plain executables only")
+
+/-- `verifyExeBytesTrapFree` accepts only what `verifyExeBytesCertified` accepts. -/
+theorem verifyExeBytesTrapFree_certified {minLevel : CertLevel} {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
+    (h : verifyExeBytesTrapFree minLevel exeBytes extEnv? extEq? limits bigNatTrust = .ok vc) :
+    ∃ vc', verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits bigNatTrust = .ok vc' := by
+  unfold verifyExeBytesTrapFree at h
+  cases hv : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits bigNatTrust with
+  | error e => rw [hv] at h; cases h
+  | ok vc' => exact ⟨vc', rfl⟩
+
+/-- **A re-checked array-route claim**: `verifyExeBytesTrapFree` reports `.array thm` only when
+`verifyExeBytesGroundedAT` accepted the same bytes with the in-range record at `thm`. -/
+theorem verifyExeBytesTrapFree_array {minLevel : CertLevel} {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified} {thm : Ixon.Address}
+    (h : verifyExeBytesTrapFree minLevel exeBytes extEnv? extEq? limits bigNatTrust = .ok vc)
+    (hc : vc.trapFree = some (.array thm)) :
+    ∃ vg, verifyExeBytesGroundedAT IxCC.Correct.arrayLtRecord thm exeBytes extEnv? extEq?
+      limits = .ok vg := by
+  unfold verifyExeBytesTrapFree at h
+  cases hv : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits bigNatTrust with
+  | error e => simp [hv, bind, Except.bind] at h
+  | ok v =>
+    cases ht : trailerTrapFree exeBytes with
+    | error e => simp [hv, ht, bind, Except.bind] at h
+    | ok claim? =>
+      simp only [hv, ht, bind, Except.bind, pure, Except.pure] at h
+      repeat' split at h
+      all_goals first
+        | (cases h; done)
+        | (cases h; cases hc; done)
+        | (cases h; cases hc; exact ⟨_, by assumption⟩)
+
+/-- **A re-checked scalar-route claim**: `verifyExeBytesTrapFree` reports `.scalar` only when the
+scalar grounded verifier (`verifyExeBytesGrounded`) accepted the same bytes with the same verified
+record. Its shape check is `checkArtifactShape`, whose acceptance empties `GoesWrong` (a trap
+included) at root 0 (`checkArtifactShape_immortal_notWrong`, `checkArtifactShape_plainRc_notWrong`). -/
+theorem verifyExeBytesTrapFree_scalar {minLevel : CertLevel} {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
+    (h : verifyExeBytesTrapFree minLevel exeBytes extEnv? extEq? limits bigNatTrust = .ok vc)
+    (hc : vc.trapFree = some .scalar) :
+    ∃ vg : VerifiedExeGrounded, vg.verified = vc.verified ∧
+      verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg := by
+  unfold verifyExeBytesTrapFree at h
+  cases hv : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits bigNatTrust with
+  | error e => simp [hv, bind, Except.bind] at h
+  | ok v =>
+    cases ht : trailerTrapFree exeBytes with
+    | error e => simp [hv, ht, bind, Except.bind] at h
+    | ok claim? =>
+      simp only [hv, ht, bind, Except.bind, pure, Except.pure] at h
+      repeat' split at h
+      all_goals first
+        | (cases h; done)
+        | (cases h; cases hc; done)
+        | (cases h
+           obtain ⟨vg, hvg, hg⟩ := verifyExeBytesCertified_grounded_scalar (vc := v) hv
+             (‹v.enforcedLevel = .grounded ∧ v.verified.exeKind = .plain›).1
+             (by simpa using ‹¬v.trapAllowed = true›)
+           exact ⟨vg, hvg, hg⟩)
+
+end IxCC.Exe.Cert

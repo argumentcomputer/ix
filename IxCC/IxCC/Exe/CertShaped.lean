@@ -237,6 +237,9 @@ structure VerifiedExeCertified where
   /-- The shape check accepted under the trap-allowing discipline (`checkArtifactShapeT`):
   the source may trap, and the executable reports it. -/
   trapAllowed : Bool := false
+  /-- The trailer's trap-free claim, set only once its decisions were re-run and accepted
+  (`Exe.Cert.verifyExeBytesTrapFree`). -/
+  trapFree : Option TrapFreeClaim := none
 
 /-- **Single-pass `.ix.cert` verifier with a HOOK (a) shape decision `shape`**: runs the exact
 same Mode `0x01` / `0x02` checks as `verifyExeBytes` (with empty `BigNatTrust := {}` so unproved

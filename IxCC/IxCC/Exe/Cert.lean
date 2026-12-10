@@ -172,7 +172,8 @@ def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
     (policy : CompilePolicy) (certText : String) (a : Recheck.Artifact)
     (exeKind : ExeKind) (layout : X86.Exe.Layout)
     (envBytes eqBytes : ByteArray)
-    (certLevel : CertLevel := .replayOnly) : Except Err BuiltCertifiedExe := do
+    (certLevel : CertLevel := .replayOnly)
+    (trapFree : Option TrapFreeClaim := none) : Except Err BuiltCertifiedExe := do
   let some (target, _) := inp.program.roots.head?
     | throw (Exe.err "exe.cert.root" "ingested program has no root")
   let some root := a.roots.head?
@@ -206,6 +207,7 @@ def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
     envBytes
     eqBytes
     certLevel
+    trapFree
   }
   let payloadBytes := payload.encode
   let bytes ← (attachTrailer core payloadBytes).mapError fun e =>
@@ -259,7 +261,8 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     (certKind : CertKind := .soundness)
     (proofProtocol : ProofProtocol := .goldilocksIxAggr2)
     (proofBytes : ByteArray := ByteArray.empty)
-    (certLevel : CertLevel := .replayOnly) : Except Err BuiltCertifiedExe := do
+    (certLevel : CertLevel := .replayOnly)
+    (trapFree : Option TrapFreeClaim := none) : Except Err BuiltCertifiedExe := do
   let some (target, _) := inp.program.roots.head?
     | throw (Exe.err "exe.cert.root" "ingested program has no root")
   let some root := a.roots.head?
@@ -293,6 +296,7 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     envBytes
     eqBytes
     certLevel
+    trapFree
   }
   let (bytes, payloadSize, coreHash, metrics) ←
     buildMode02FromCore core claim a layout innerPayload certKind proofProtocol proofBytes
@@ -1101,6 +1105,27 @@ def trailerCertLevel (exeBytes : ByteArray) : Except Err CertLevel := do
       (Exe.err "exe.cert.level"
         "mode 0x02 header certLevel disagrees with inner bundle certLevel")
     pure payload.certLevel
+  else
+    throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
+/-- Peek the trap-free claim recorded in a hardened `.ix.cert` executable's payload (Mode `0x01`
+byte `[9]` bits 2-3 and the in-range theorem address after the equations field; for Mode `0x02`,
+those of the inner bundle). -/
+def trailerTrapFree (exeBytes : ByteArray) : Except Err (Option TrapFreeClaim) := do
+  let (_, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
+    Exe.err "exe.cert.trailer" e.render
+  let mode ← (payloadModeOf payloadBytes).mapError fun e =>
+    Exe.err "exe.cert.payload" e.render
+  if mode == modeRecheck then do
+    let payload ← (Payload.decode payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    pure payload.trapFree
+  else if mode == modeSuccinct then do
+    let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
+    pure payload.trapFree
   else
     throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
 

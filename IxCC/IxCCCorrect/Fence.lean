@@ -1194,3 +1194,12 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.groundShapeCheckSrcATB_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.groundShapeCheckSrcATB_sound
+
+/-- info: 'IxCC.Correct.verifyExeBytesGroundedAT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyExeBytesGroundedAT_noTrap
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesTrapFree_array' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesTrapFree_array
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesTrapFree_scalar' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesTrapFree_scalar
