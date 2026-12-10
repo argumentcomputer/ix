@@ -1,5 +1,6 @@
 import IxCCTests.Src.StatementWords
 import IxCC.Ground.ExtResW
+import IxCC.Cli
 
 /-! # `tests-grounding`: refusals of the word-parameter gate
 
@@ -86,6 +87,10 @@ def run : IO Bool := do
         "argumentType: parameter 1 is not Nat or a word")
       s!"paramKindsOf? refuses a Bool parameter, naming it, got \
         {showKinds (IxCC.Correct.paramKindsOf? pBool c)}"
+    expect a (IxCC.Cli.wordKindsOf { pBool with roots := [(p.addr c, c)] }).isNone
+      "the CLI's word route leaves a root with a Bool parameter to the Nat routes' verdict"
+    expect a (IxCC.Cli.wordKindsOf { p with roots := [(p.addr c, c)] }).isSome
+      "the CLI's word route takes mulHi32"
     let some nat := p.known.nat | throw (IO.userError "the fixture has no Nat")
     let natToNat : Term := .pi {} (.const nat []) (.const nat [])
     let pFun := withType p c (setDom 0 d.type natToNat)

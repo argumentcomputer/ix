@@ -1544,14 +1544,14 @@ def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
     else .error e
 
 /-- Root 0's declared parameter kinds (`IxCC.Correct.paramKindsOf?`): `none` when every
-parameter is `Nat` (the `Nat` routes decide the root), the kinds when one is a word, and the
-named refusal when a parameter is neither. -/
+parameter is `Nat` or one is neither `Nat` nor a word (the `Nat` routes decide the root, and
+refuse it in the second case), and the kinds when every parameter is one and one is a word. -/
 def wordKindsOf (src : Src.Program) : Option (Except Err (List (Option Src.Width))) :=
   match src.roots.head? with
   | some (_, root) =>
     match IxCC.Correct.paramKindsOf? src root with
     | .ok ts => if ts.any Option.isSome then some (.ok ts) else none
-    | .error msg => some (.error { stage := .cert, code := "ground.args", message := msg })
+    | .error _ => none
   | none => none
 
 /-- The word-parameter route on a replay (`--no-opt`): `none` when root 0's parameters are all
@@ -1605,16 +1605,22 @@ def checkArtifactWordRoute (inp : Recheck.Input) (policy : CompilePolicy) (targe
               message := "word parameters: the shape certificate does not read the result at \
                 the grounded result type" }
 
-/-- A grounding decision, overridden at a root that is not all `Nat` parameters: an accepted
-decision stands; otherwise the word route's verdict replaces it (`.ok (true, _)`: the word route
-grounded root 0), a refusal falling back to replay-only with its reason when the level was
-defaulted. -/
-def wordRouteDecision (levelDefaulted : Bool) (word : Option (Except Err Unit))
+/-- A grounding decision `d` of the `Nat` routes, upgraded at a root with word parameters: an
+accepted decision stands; a word route that grounded root 0 replaces any other (`.ok (true, _)`);
+otherwise `d` stands as it is, the word route's refusal only appended to its reason. The word
+route therefore never weakens a verdict: a refusal of the `Nat` routes is not turned into a
+replay-only fallback. -/
+def wordRouteDecision (_levelDefaulted : Bool) (word : Option (Except Err Unit))
     (d : Except Err LevelDecision) : Except Err (Bool × LevelDecision) :=
   match d, word with
   | .ok (.accept t dr r), _ => .ok (false, .accept t dr r)
   | _, some (.ok ()) => .ok (true, .accept false true true)
-  | _, some (.error e) => if levelDefaulted then .ok (false, .replay e.message) else .error e
+  | .ok (.shaped why t), some (.error e) =>
+    .ok (false, .shaped s!"{why}; word parameters: {e.message}" t)
+  | .ok (.replay why), some (.error e) =>
+    .ok (false, .replay s!"{why}; word parameters: {e.message}")
+  | .error e0, some (.error e) =>
+    .error { e0 with message := s!"{e0.message}; word parameters: {e.message}" }
   | d, none => d.map fun x => (false, x)
 
 /-- The status line of a root grounded by the word-parameter route. -/
