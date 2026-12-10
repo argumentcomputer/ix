@@ -330,6 +330,25 @@ theorem runFrontUnified_paramTotal {cfg : Config} {P : Src.Program} {c : Cert} {
     Own.Plain.Certificate.paramTotal f.fir ≤ Anf.maxParamTotal :=
   Own.Plain.Certificate.admit_paramTotal (runFrontUnified_spec accepted).2.2.2.2.1
 
+/-- `source_fir_retained_unified` for any source program `s` that the front's erased program
+refines: the front from Lam on does not depend on how the source reads its inputs. -/
+theorem source_fir_retained_unified_of {cfg : Config} {P : Src.Program} {c : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P c ll = .ok f)
+    {S : Type} [Lang (Nat × List Nat) S] (s : S) (hS : Sem.Refines s f.lam)
+    (i : Nat × List Nat) (hi : f.Covered c i) :
+    Sem.Behaviour.Refines
+      (fun value logical => SourceArrFirWitness f.anf (Lang.obs (S := S) value) logical)
+      (Lang.behaviour s i) (Lang.behaviour f.fir i) := by
+  obtain ⟨_, _, anf, ⟨rawFir, fir, hsink⟩, _⟩ := runFrontUnified_spec accepted
+  have front := Sem.RefinesOn.refines_trans hS (Recheck.anfOf_refines anf)
+  have hraw := (lowerArr_retained fir i).refines (Lang.mono f.anf i) (Lang.mono rawFir i)
+  have tail : Sem.Behaviour.Refines (ArrFirWitness f.anf)
+      (Lang.behaviour f.anf i) (Lang.behaviour f.fir i) :=
+    hsink ▸ (hraw.trans (Own.Plain.FirOpt.run_retained rawFir i)).mono
+      fun _ _ ⟨_, hw, heq⟩ => heq ▸ hw
+  exact ((front i hi).trans tail).mono fun _ _ ⟨value, observed, retained⟩ =>
+    ⟨value, observed.symm, retained⟩
+
 theorem source_fir_retained_unified {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P c ll = .ok f) (i : Nat × List Nat)
     (hi : f.Covered c i) :
@@ -338,16 +357,8 @@ theorem source_fir_retained_unified {cfg : Config} {P : Src.Program} {c : Cert} 
         (Lang.obs (S := CheckedProgram) value) logical)
       (Lang.behaviour (⟨f.src, f.checked⟩ : CheckedProgram) i)
       (Lang.behaviour f.fir i) := by
-  obtain ⟨_, ⟨st, erased⟩, anf, ⟨rawFir, fir, hsink⟩, _⟩ := runFrontUnified_spec accepted
-  have front := Sem.RefinesOn.refines_trans (Lam.Erase.Proof.erase_refines erased)
-    (Recheck.anfOf_refines anf)
-  have hraw := (lowerArr_retained fir i).refines (Lang.mono f.anf i) (Lang.mono rawFir i)
-  have tail : Sem.Behaviour.Refines (ArrFirWitness f.anf)
-      (Lang.behaviour f.anf i) (Lang.behaviour f.fir i) :=
-    hsink ▸ (hraw.trans (Own.Plain.FirOpt.run_retained rawFir i)).mono
-      fun _ _ ⟨_, hw, heq⟩ => heq ▸ hw
-  exact ((front i hi).trans tail).mono fun _ _ ⟨value, observed, retained⟩ =>
-    ⟨value, observed.symm, retained⟩
+  obtain ⟨_, ⟨st, erased⟩, _⟩ := runFrontUnified_spec accepted
+  exact source_fir_retained_unified_of accepted _ (Lam.Erase.Proof.erase_refines erased) i hi
 
 /-- Conditional viewed relation over `SourceArrFirWitness`. -/
 def ViewedArrFirRel (f : Front) (root : Nat) (logical : Fir.Val) (observed : Option Obs) : Prop :=
@@ -364,22 +375,25 @@ theorem erased_view_arr (f : Front) (root : Nat) : ViewedArrFirRel f root .erase
   | none => exact .ok rfl
   | some _ => exact .stuck
 
-theorem source_view_refines_of_fir_unified {cfg : Config} {P : Src.Program} {cert : Cert}
+/-- `source_view_refines_of_fir_unified` for any source program `s` that the front's erased
+program refines, viewed through the front's view. -/
+theorem source_view_refines_of_fir_unified_of {cfg : Config} {P : Src.Program} {cert : Cert}
     {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
-    (model : Rt.Model)
+    (model : Rt.Model) {S : Type} [Lang (Nat × List Nat) S] (s : S)
+    (hS : Sem.Refines s f.lam)
     (physical : ∀ input : Nat × List Nat,
       Sem.Behaviour.Refines (ViewedArrFirRel f input.1)
         (Lang.behaviour f.fir input) (Lang.behaviour (f.loaded model) input)) :
-    Sem.RefinesOn (f.Covered cert) f.source (f.loaded model) := by
+    Sem.RefinesOn (f.Covered cert) (⟨s, f.view⟩ : Sem.Viewed S) (f.loaded model) := by
   intro input hi
   rw [Sem.Viewed.behaviour_eq]
-  have composed := (source_fir_retained_unified accepted input hi).trans (physical input)
+  have composed :=
+    (source_fir_retained_unified_of accepted s hS input hi).trans (physical input)
   change Sem.Behaviour.Refines Eq
-    ((Lang.behaviour (⟨f.src, f.checked⟩ : CheckedProgram) input).then
+    ((Lang.behaviour s input).then
       fun value => Sem.viewResult f.view input.1 (Lang.obs value))
     (Lang.behaviour (f.loaded model) input)
-  generalize Lang.behaviour (⟨f.src, f.checked⟩ : CheckedProgram) input = sourceBehavior
-    at composed ⊢
+  generalize Lang.behaviour s input = sourceBehavior at composed ⊢
   generalize Lang.behaviour (f.loaded model) input = targetBehavior at composed ⊢
   cases composed with
   | terminates related =>
@@ -389,6 +403,17 @@ theorem source_view_refines_of_fir_unified {cfg : Config} {P : Src.Program} {cer
   | trap => exact .trap
   | stuck => exact .stuck
   | resource failure => exact .resource failure
+
+theorem source_view_refines_of_fir_unified {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    (model : Rt.Model)
+    (physical : ∀ input : Nat × List Nat,
+      Sem.Behaviour.Refines (ViewedArrFirRel f input.1)
+        (Lang.behaviour f.fir input) (Lang.behaviour (f.loaded model) input)) :
+    Sem.RefinesOn (f.Covered cert) f.source (f.loaded model) := by
+  obtain ⟨_, ⟨st, erased⟩, _⟩ := runFrontUnified_spec accepted
+  exact source_view_refines_of_fir_unified_of accepted model _
+    (Lam.Erase.Proof.erase_refines erased) physical
 
 end FrontUnified
 
@@ -1135,6 +1160,17 @@ theorem front_refines_lir_unified {cfg : Config} {P : Src.Program} {cert : Cert}
   source_view_refines_of_fir_unified accepted model
     (loaded_run_refines_unified accepted region readable)
 
+/-- `front_refines_lir_unified` for any source program `s` that the front's erased program
+refines, viewed through the front's view. -/
+theorem front_refines_lir_unified_of {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    {model : Rt.Model} (region : Rt.Proof.RegionOk model.ctx model.size)
+    (readable : Rt.Proof.LirRegion model.mem model.ctx model.size)
+    {S : Type} [Lang (Nat × List Nat) S] (s : S) (hS : Sem.Refines s f.lam) :
+    Sem.RefinesOn (f.Covered cert) (⟨s, f.view⟩ : Sem.Viewed S) (f.loaded model) :=
+  source_view_refines_of_fir_unified_of accepted model s hS
+    (loaded_run_refines_unified accepted region readable)
+
 end UnifiedLoaded
 
 /-! ## Section 6: Unified Backend Simulation (`back_refinesUnified_at`) -/
@@ -1553,6 +1589,17 @@ theorem object_refinesUnified (accepted : runUnified cfg P cert ll = .ok artifac
     Sem.RefinesOn (artifact.front.Covered cert) artifact.front.source (artifact.linked driver) :=
   (front_refines_lir_unified (runUnified_parts accepted).1 (model := Recheck.model driver)
     (X86.Driver.regionOk valid) (X86.Driver.lirRegion valid)).trans_refines
+    (back_refinesUnified accepted valid)
+
+/-- `object_refinesUnified` for any source program `s` that the front's erased program refines,
+viewed through the front's view. -/
+theorem object_refinesUnified_of (accepted : runUnified cfg P cert ll = .ok artifact)
+    (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size)
+    {S : Type} [Lang (Nat × List Nat) S] (s : S) (hS : Sem.Refines s artifact.front.lam) :
+    Sem.RefinesOn (artifact.front.Covered cert) (⟨s, artifact.front.view⟩ : Sem.Viewed S)
+      (artifact.linked driver) :=
+  (front_refines_lir_unified_of (runUnified_parts accepted).1 (model := Recheck.model driver)
+    (X86.Driver.regionOk valid) (X86.Driver.lirRegion valid) s hS).trans_refines
     (back_refinesUnified accepted valid)
 
 theorem object_refinesUnified_traced (accepted : runUnified cfg P cert ll = .ok artifact)

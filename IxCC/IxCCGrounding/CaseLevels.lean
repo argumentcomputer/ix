@@ -368,6 +368,16 @@ theorem levelEval_eq (φ : LevelParam → Nat) : ∀ l : Level, levelEval φ l =
   | .imax l r => by simp [levelEval, Level.eval, levelEval_eq φ l, levelEval_eq φ r]
   | .param _ => rfl
 
+theorem levelEval_fn : @levelEval = @Level.eval := funext fun φ => funext (levelEval_eq φ)
+
+theorem levelSubstFn_eq (φ : LevelParam → Nat) :
+    ∀ (ks : List LevelParam) (vs : List Level),
+      levelSubstFn φ ks vs = Level.substFn φ ks vs
+  | k :: ks, v :: vs => funext fun n => by
+    simp only [levelSubstFn, Level.substFn, levelEval_eq, levelSubstFn_eq φ ks vs]
+  | [], _ => funext fun _ => rfl
+  | _ :: _, [] => funext fun _ => rfl
+
 /-- **`instCheckB` is sound.** -/
 theorem instFacts_of_check {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {seeds : List CId} {Inst : List (CId × Levels)}

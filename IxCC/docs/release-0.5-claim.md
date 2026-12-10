@@ -113,6 +113,52 @@ Tier2 claim exe`. The difference is in the runs they allow:
 `Compile.compileCertifiedGrounded_sound` does not cover the array route; on it, only the
 `--embed-cert` / `verify-exe` file theorem applies.
 
+### Roots with word parameters (object interface)
+
+For a root whose parameters are `Nat`s or fixed-width words (`UInt8`/`UInt16`/`UInt32`/`UInt64`),
+the theorems `IxCC.Correct.checkGroundReplayExtW_direct` (`IxCCCorrect/GroundExtDirectW.lean`,
+`--no-opt`) and `IxCC.Correct.checkArtifactGroundedExtW_rc_direct` /
+`checkArtifactGroundedExtW_rcOpt_direct` (`IxCCCorrect/GroundExtDirectArtW.lean`, `--opt` and
+`--equations`) cover object output with a plain-RC data result. When their checks accept,
+`compile` prints `certification: grounded, data result, word arguments zero-extended to 64 bits
+(…)`. The word-parameter route only upgrades: it is tried after the `Nat` routes refused at the
+grounded level, and when it refuses too the `Nat` routes' refusal stands, the word route's reason
+appended (`Cli.wordRouteDecision`).
+
+The theorems' conclusion is the one of
+`checkGroundReplayExt_direct`, with the kernel application built per parameter: the literal `m`
+for a `Nat`, `UIntN.ofNat m` for a word.
+
+The certified deliverable is the executable (`--exe`, IxCC's own verified link). Objects are an
+internal and benchmark format; the only foreign linker of IxCC objects is the benchmark runner,
+whose entry (`benchmarks/runner/entry/row_ixcc.c`) declares every argument `uint64_t`.
+`--exe` refuses a root with word parameters today (`exe.params`: the entry passes decimal
+natural numbers to `Nat` parameters only), so no executable-level claim covers word parameters
+yet. The object interface this claim is about:
+
+- IxCC's exported root takes every argument as a full 64-bit value, one per parameter, in the
+  SysV argument registers.
+- A word parameter of width `w` must hold a value below `2^w` as that whole 64-bit value
+  (hypothesis `ArgsFitW`). On any other input nothing is claimed: at the source a word primitive
+  on a number at or above `2^w` is stuck, and a stuck source constrains nothing.
+- Callers in C or Rust must declare such parameters as 64-bit (`uint64_t` / `u64`), not as the
+  narrow C type. Under the SysV x86-64 convention the bits above a narrow argument are
+  unspecified: above 32 bits for `uint32_t`, above the width for `uint8_t`/`uint16_t`. So a
+  caller declaring the narrow type can pass an out-of-range value without knowing it, and that
+  input is outside the claim.
+- Neither `compile --signatures` nor any other output gives the per-parameter widths or a C
+  header. `--signatures` lists each root's name, symbol, parameter count and readback type, so
+  the 64-bit declaration is the caller's responsibility.
+
+Not covered, and refused as such at the default level:
+
+- The trap-allowing (array) data-result route grounds `Nat` parameters only.
+- A root with a parameter that is neither `Nat` nor a word (an enumeration such as `Bool`, data,
+  a type) is refused with `argumentType: parameter i is not Nat or a word`.
+
+Masking a word argument to its width at the entry would remove the caller obligation. It is
+optional hardening, relevant only if certified objects become a third-party linking product.
+
 ## 2. The default never downgrades, and what shaped means
 
 **No default-level `compile` exits 0 below the grounded level:** it writes a grounded artifact

@@ -328,6 +328,8 @@ def defaultLevel (roots : Array Case) (r : IO.Ref Nat) (work : FilePath) : IO (A
         s!"{c.label} {name}: exit 0 at the default level without a grounded first certification \
           line: {firstCertLine out}"
       if code == 0 then accepted := accepted + 1 else refused := refused + 1
+      let why := (firstCertLine out).getD (((out.splitOn "\n").filter (· != "")).getLastD "")
+      IO.println s!"  run {c.label} {name}: exit {code}: {why.take 240}"
   let (sCode, sOut) ← ixccOut ["compile", "fixtures/stdin/xor.ixe", "--root",
     "entry=40e444b54ffbecd5276f1cd5e62aa67be785e5869f8dec193fbc25e71109754f", "--stdin", "-o",
     (work / "xor.o").toString]

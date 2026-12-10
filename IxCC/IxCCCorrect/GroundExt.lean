@@ -126,7 +126,8 @@ theorem extTypeStoredPB_eq (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : C
     simp only [extTypeStoredPB, extTypeStoredB, FoTyExtP.toGrounding, ih]
     rfl
   | pair _ _ iha ihb =>
-    simp only [extTypeStoredPB, extTypeStoredB, FoTyExtP.toGrounding, iha, ihb]
+    simp only [extTypeStoredPB, extTypeStoredB, FoTyExtP.toGrounding, iha, ihb, pairTypeStoredPB]
+    rw [levelEval_fn]
     rfl
   | list _ ih =>
     simp only [extTypeStoredPB, extTypeStoredB, FoTyExtP.toGrounding, ih]

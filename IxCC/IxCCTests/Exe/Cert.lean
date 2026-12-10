@@ -582,6 +582,31 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
   let cTrapUncert ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
     "--root", "Resource.trapEmpty", "--uncertified", "-o", trapUncertObj.toString]
   expectEq a cTrapUncert 0 "S7-5 shape refusal control: --uncertified accepts Resource.trapEmpty (exit 0)"
+  -- the word-parameter route never weakens a verdict: a parameter that is neither `Nat` nor a
+  -- word (`Empty`) is declined at the default level on the replay route too, as before the route
+  let trapNoOptObj := work / "trap_noopt.o"
+  let cTrapNoOpt ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
+    "--root", "Resource.trapEmpty", "--rc", "on", "--no-opt", "-o", trapNoOptObj.toString]
+  expectEq a cTrapNoOpt 1 "word route: default --no-opt compile declines Resource.trapEmpty (exit 1)"
+  expect a (!(← trapNoOptObj.pathExists)) "word route: default --no-opt compile wrote nothing on Resource.trapEmpty"
+  -- `wordRouteDecision`: a word-route refusal leaves the `Nat` routes' refusal as it is; only a
+  -- word-route acceptance at `.grounded` upgrades a refusal, and an accepted result stands
+  let wErr : IxCC.Recheck.Err := { stage := .cert, code := "ground.args", message := "w" }
+  let nErr : IxCC.Recheck.Err := { stage := .cert, code := "shape.root", message := "n" }
+  expect a (match IxCC.Cli.wordRouteDecision .grounded (fun _ => some (.error wErr)) (.error nErr) with
+      | .error e => e.code == "shape.root" | .ok _ => false)
+    "word route: a refusal stays a refusal under a word-route refusal"
+  expect a (match IxCC.Cli.wordRouteDecision .grounded (fun _ => some (.ok ())) (.error nErr) with
+      | .ok (true, false, true, true, none) => true | _ => false)
+    "word route: an acceptance upgrades a refusal at the grounded level"
+  for lvl in ([.shaped, .replayOnly] : List CertLevel) do
+    expect a (match IxCC.Cli.wordRouteDecision lvl (fun _ => some (.ok ())) (.error nErr) with
+        | .error e => e.code == "shape.root" | .ok _ => false)
+      "word route: no upgrade below the grounded level"
+  expect a (match IxCC.Cli.wordRouteDecision .grounded (fun _ => some (.error wErr))
+        (.ok (true, false, false, none)) with
+      | .ok (false, true, false, false, none) => true | _ => false)
+    "word route: an accepted result stands"
   -- R4H1-8 Grounding-refusal negative control (`SrcDiag.rootOpaqueId`: calls `Lean.opaqueId`, passes HOOK (a) shape, fails HOOK (b) `notOpaque`)
   let diagDir := "fixtures/ixon-v4/src-diag"
   let opqDefExe := work / "opaque_id_default"
