@@ -398,7 +398,7 @@ opening check) (`Ix/Cert/MultiStark/VerifierRefinement`).
 
 ### Release `0.5.0` Resolution of the Gaps Above
 
-Release `0.5.0` (`CertiFRI` `927cad7`, **78-root** `Ix/Cert/Release05/{SecurityAudit,ClosureManifest}.lean` [`5,938` constants, `3c6571ba...`], **202-root** `IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean` [`54,515` constants, `aa927aaf...`], `Ix/Cert/MultiStark/OuterCompact.lean`, and `Ix/Cert/MultiStark/PinnedProductionVerifier.lean`) resolves gaps 1–6 below for shipped Protocol `v6` + Stage-1 pinning and Endpoint 1 (`--stark` / `--stark-zk`):
+Release `0.5.0` (`CertiFRI` `927cad7`, **78-root** `Ix/Cert/Release05/{SecurityAudit,ClosureManifest}.lean` [`5,938` constants, `3c6571ba...`], **202-root** `IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean` [`54,515` constants, `aa927aaf...`], `Ix/Cert/MultiStark/OuterCompact.lean`, and `Ix/Cert/MultiStark/PinnedProductionVerifier.lean`) resolves gaps 1–6 below for shipped Protocol `v6` + Stage-1 pinning and Endpoint 1 (`--stark` / `--stark-zk`):
 
 1. **Multi-shard Johnson-regime integer LogUp balance is proved** via mandatory Stage-1 pinning (`stage_1_pinning = 1`) at tightened `ε_rbr ≤ (3/4)/2^133` for both inner binary `v6` (`(2, 128, 0, 20)`, `L = 7`) and transparent EP1 `compact400KBBalanced` (`(4, 58, 0, 28)`, 8-ary, `L = 13`).
 2. **Concrete system-size, degree, tensor-challenge-cap, and `< p` balance ceilings are kernel-discharged** across `ixvm-2p23` (64 & 4,096 shards), `aggr-2p22` (16 shards), `rec-2p22` (1 shard), and `ep1-v6-hop4` (1 shard, 8-ary) in `Ix/Cert/Release05/SecurityAudit.lean` (zero `native_decide`, strictly `[propext, Classical.choice, Quot.sound]`).
@@ -465,7 +465,7 @@ Each such assumption has a non-vacuity and a refutability lemma: it holds with
 error `1` for every class and with error `0` for its honest provers, and with
 the class of all adversaries and an error below `1` it fails as soon as one
 accepted proof without a witness exists (`not_knowledgeSoundAgainst_alwaysAccept`
-for the never-reject verifier; `IxCCAiur/Compression/ChainModels.lean` for each
+for the never-reject verifier; `IxCCAiur/IxCCAiur/Compression/ChainModels.lean` for each
 chain assumption). `Blake3CollisionResistant` with the class of all adversaries
 is false outright, because a collision exists
 (`ChainAudit.not_blake3CollisionResistant_all`).
@@ -495,8 +495,8 @@ modules still use it. It does not describe the shipped code.
 |---|---|---|---|
 | `PlonkBsb22KnowledgeSound` | `TerminalRelation.lean` | a wire assignment satisfying the pinned SCS on `terminalPublics S` | heuristic assumption about the native verifier with its concrete SHA-256, against an adversary class `𝒜` with error `ε`; AGM over the BN254 setup of the terminal's degree; setup with at least one honest contributor |
 | `QDlogHard` | `Ix/Cert/Crypto/KzgAgm.lean` | nothing; this is the hardness of finding `τ` from the published setup | `q`-DLOG for the setup degree |
-| `OptimalAteBilinearBN254`, `OptimalAteBilinearBLS12381` | `IxCCAiur/Compression/PairingBilinear.lean` | nothing; see below | bilinearity of the executable reduced optimal Ate map in the `G1` argument, and the nonvanishing of its Miller value |
-| `HonestAnchors` | `IxCCAiur/Compression/ShplonkAgm.lean` | nothing; see below | `e(P, [τ]₂) = e(P, [1]₂)^τ` and `e(G, [1]₂) ≠ 1` for the pinned anchors |
+| `OptimalAteBilinearBN254`, `OptimalAteBilinearBLS12381` | `IxCCAiur/IxCCAiur/Compression/PairingBilinear.lean` | nothing; see below | bilinearity of the executable reduced optimal Ate map in the `G1` argument, and the nonvanishing of its Miller value |
+| `HonestAnchors` | `IxCCAiur/IxCCAiur/Compression/ShplonkAgm.lean` | nothing; see below | `e(P, [τ]₂) = e(P, [1]₂)^τ` and `e(G, [1]₂) ≠ 1` for the pinned anchors |
 
 The two pairing residuals need the divisor of the Miller function and Weil
 reciprocity, which are not in Mathlib.
@@ -533,7 +533,7 @@ circuit witness is not proved.
   accepted pairing check gives `e(P₀, Q₀) · e(P₁, Q₁) = 1` for the executable
   pairing. They do not use the bilinearity residual.
 
-**Transcript** (`IxCCAiur/Compression/PlonkTranscript.lean`):
+**Transcript** (`IxCCAiur/IxCCAiur/Compression/PlonkTranscript.lean`):
 
 - The Fiat–Shamir transcript is defined byte for byte.
 - Each challenge input is proved injective in what it hashes, with chained
@@ -570,7 +570,7 @@ challenge.
 
 ### End-to-end run-indexed chain
 
-`IxCCAiur/Compression/RunChain.lean` and `RunChainBls.lean` compose the shipped
+`IxCCAiur/IxCCAiur/Compression/RunChain.lean` and `RunChainBls.lean` compose the shipped
 `verify_v1` terminal with the stage chain down to the root aggregation
 statement.
 
@@ -664,7 +664,7 @@ What this means:
   the two-layer policy also from `Stage21KnowledgeSound`.
 
 **Down to the IxVM leaves.**
-`IxCCAiur/Compression/PipelineConsumer.lean` composes the chain up to the root
+`IxCCAiur/IxCCAiur/Compression/PipelineConsumer.lean` composes the chain up to the root
 (`l3_run_chain_to_root_sound_*`) with the root step that exposes the
 aggregation children (`RootChildrenKnowledgeSound`) and the recursive-composition
 assumption for the IxVM children (`KnowledgeSoundAgainst (ksLeaf … (ChildAcceptedInCircuit dV dA))`,
@@ -708,7 +708,7 @@ headline theorems, audit roots or manifest roots.
 ### Finding: vacuous escape clauses
 
 `L3IxccCompiledEscapeBN254` and `L3IxccCompiledEscapeBLS12381`
-(`IxCCAiur/Compression/EndToEndChain.lean`) contain the disjunct "some BLAKE3
+(`IxCCAiur/IxCCAiur/Compression/EndToEndChain.lean`) contain the disjunct "some BLAKE3
 collision exists". A BLAKE3 collision exists by pigeonhole
 (`exists_blake3Collision`). So the escape holds unconditionally, and the chain
 theorems `l3_ixcc_compiled_chain_sound_*` that conclude "escape or soundness"
@@ -733,7 +733,7 @@ events of the experiment. The binding lemmas below are stated that way:
   run `Bn254AiurRun acc gaps` (the stage executions extracted from the outer
   witness); `Bn254AiurRun.nonempty` shows runs exist. The theorem using it,
   `aiur_compression_l3_bn254_sound`, is superseded (see above).
-- `IxCCAiur/Compression/EndToEndChain.lean`: `L3LoweredStarkEscapeBN254` is
+- `IxCCAiur/IxCCAiur/Compression/EndToEndChain.lean`: `L3LoweredStarkEscapeBN254` is
   indexed by a run `L3LoweredStarkRunBN254 acc ch` in the same way;
   `L3LoweredStarkRunBN254.nonempty` shows runs exist. The theorem using it,
   `l3_loweredStark_chain_sound_bn254`, is superseded (see above).

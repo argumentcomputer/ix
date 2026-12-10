@@ -12,7 +12,7 @@ import IxCCAiur.EvalAbi
 /-! # Formal Aggregation Soundness, Concrete `Ix.Kernel.Model` Semantics, & End-to-End Composition (`AggregateSpec`)
 
 Establishes the complete formal specification and soundness chain for
-`IxCCAiur/Compression/AggregatePure.lean`, connecting the pure-Lean 19-shape
+`IxCCAiur/IxCCAiur/Compression/AggregatePure.lean`, connecting the pure-Lean 19-shape
 aggregation circuit directly to `Ix.Cert.Aggr.AcceptedAggrTree`, `Aggr.AggrDerivation19`,
 concrete set-theoretic `Ix.Kernel.Model W` via `Ix.Cert.Aggr.CompiledLeaf`,
 `Aiur.MultiStarkBridge`, and

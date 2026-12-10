@@ -6,7 +6,7 @@
 //! Errors become Lean `IO` errors. The workspace profiles abort on panic,
 //! so a panic never unwinds into Lean.
 //!
-//! Lean declarations: `Ix/FormalProver.lean`.
+//! Lean declarations: `Ix/Prover/FormalProver.lean`.
 use std::{
   path::Path,
   sync::{Arc, LazyLock},

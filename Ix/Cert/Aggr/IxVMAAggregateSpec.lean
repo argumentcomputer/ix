@@ -7,8 +7,8 @@ import Aiur.MultiStarkBridge
 
 /-! # IxVM-A Aggregation Kernel-Model Semantics (`Ix.Cert.Aggr.IxVMAAggregateSpec`)
 
-Separated from `IxCCAiur/Compression/AggregateSpec.lean` so the compiled-leaf (`IxVM-C`)
-aggregation specification and `IxCCAiur/Compression/` stay completely free of
+Separated from `IxCCAiur/IxCCAiur/Compression/AggregateSpec.lean` so the compiled-leaf (`IxVM-C`)
+aggregation specification and `IxCCAiur/IxCCAiur/Compression/` stay completely free of
 `IxVMRefinement.Endpoint.*` and Aiur-authored `IxVM-A` TCB imports.
 
 Provides the `IxVM-A` aggregation headlines (`ConditionalShards` +

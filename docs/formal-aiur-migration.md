@@ -20,7 +20,7 @@ or `sorry`.
 | Recursive verifier and aggregation program | `MultiStark/` / `MultiStark` | `crates/stark-verifier` |
 | Shared verifying-key and range-advice codecs | — | `crates/stark-key` |
 | Generated native executors | — | `crates/aiur-codegen`, `crates/formal-generated` (diagnostics: `crates/ixvm-native`, `crates/stark-verifier-native`) |
-| Prover library linked into `ix` | `Ix/FormalProver.lean` | `crates/ix-prover` |
+| Prover library linked into `ix` | `Ix/Prover/FormalProver.lean` | `crates/ix-prover` |
 | Proving scheduler | — | `crates/aggregate-controller`, `crates/record-pool` |
 
 The previous unverified `LegacyAiur`, `LegacyIxVM`, `LegacyMultiStark` packages

@@ -167,8 +167,8 @@ def isProjectModule (modName : String) : Bool :=
 /-- Convert a project Lean module name (`A.B.C`) to its repository-relative `.lean` path,
 accounting for nested packages (`Aiur.X` → `Aiur/Aiur/X.lean`,
 `IxCC.X` → `IxCC/IxCC/X.lean`, `IxCCTests.X` → `IxCC/IxCCTests/X.lean`,
-`IxCCAiur.Compression.X` → `IxCCAiur/Compression/X.lean`,
-`IxCCAiur.Examples.X` → `IxCCAiur/Examples/X.lean`,
+`IxCCAiur.Compression.X` → `IxCCAiur/IxCCAiur/Compression/X.lean`,
+`IxCCAiur.Examples.X` → `IxCCAiur/IxCCAiur/Examples/X.lean`,
 `IxCCAiur.X` → `IxCCAiur/IxCCAiur/X.lean`,
 `IxSetTheoryModel.X` → `Models/SetTheory/IxSetTheoryModel/X.lean`,
 `IxKernelBridge.X` → `Models/KernelBridge/IxKernelBridge/X.lean`, etc.). -/
@@ -179,8 +179,6 @@ def moduleToSourcePath (modName : String) : String :=
   | "IxSetTheoryModel" :: _ => "Models/SetTheory/" ++ rel
   | "IxKernelBridge" :: _ => "Models/KernelBridge/" ++ rel
   | "IxCCTests" :: _ | "IxCCGrounding" :: _ | "IxCCCorrect" :: _ | "IxCCTranslate" :: _ => "IxCC/" ++ rel
-  | "IxCCAiur" :: "Compression" :: _ => rel
-  | "IxCCAiur" :: "Examples" :: _ => rel
   | "IxCCAiur" :: _ => "IxCCAiur/" ++ rel
   | root :: _ =>
     if nestedPackageRoots.contains root then root ++ "/" ++ rel else rel
@@ -335,8 +333,8 @@ def selfCheck : IO Unit := do
     ("IxCCAiur.Audit", "IxCCAiur/IxCCAiur/Audit.lean"),
     ("IxCCAiur.IxVM.Soundness", "IxCCAiur/IxCCAiur/IxVM/Soundness.lean"),
     ("IxCCAiur.IxVM.Fixtures", "IxCCAiur/IxCCAiur/IxVM/Fixtures.lean"),
-    ("IxCCAiur.Compression.CompressWrapSpec", "IxCCAiur/Compression/CompressWrapSpec.lean"),
-    ("IxCCAiur.Examples.MultiStarkV6Pure", "IxCCAiur/Examples/MultiStarkV6Pure.lean")]
+    ("IxCCAiur.Compression.CompressWrapSpec", "IxCCAiur/IxCCAiur/Compression/CompressWrapSpec.lean"),
+    ("IxCCAiur.Examples.MultiStarkV6Pure", "IxCCAiur/IxCCAiur/Examples/MultiStarkV6Pure.lean")]
   for (modName, want) in expectedPaths do
     let got := moduleToSourcePath modName
     unless got == want do
@@ -422,9 +420,9 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("IxCC/IxCCTests/Recheck/Artifacts/Sfib.lean", "ixcc-aiur"),
   ("IxCC/IxCCTests/Recheck/Artifacts/Tak.lean", "ixcc-aiur"),
   ("IxCC/IxCCTests/Fixtures/K1.lean", "ixcc-aiur"),
-  ("IxCCAiur/Compression/CompressWrapSpec.lean", "ixcc-aiur"),
-  ("IxCCAiur/Compression/KzgPairingSpec.lean", "ixcc-aiur"),
-  ("IxCCAiur/Examples/MultiStarkV6Pure.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/Compression/CompressWrapSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/Compression/KzgPairingSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/Examples/MultiStarkV6Pure.lean", "ixcc-aiur"),
   (".github/workflows/ci.yml", "ixcc"),
   (".github/workflows/ci.yml", "ixcc-aiur"),
   (".github/workflows/ci.yml", "kernel-bridge"),

@@ -20,8 +20,8 @@
      `IxVM*`, `IxVMRefinement*`, or `IxCC*`.
    - **Fence 1 (Forward TCB Disjointness):** Every module in `IxVM/` and `IxVMRefinement/`
      has **0** direct and **0** transitive imports of `IxCC*` or `IxCCAiur*`.
-   - **Fence 2 (Reverse TCB Disjointness):** `IxCC/`, `IxCCAiur/Examples/`,
-     `IxCCAiur/Compression/AggregateSpec.lean`, and core `IxCCAiur/IxCCAiur/` modules are
+   - **Fence 2 (Reverse TCB Disjointness):** `IxCC/`, `IxCCAiur/IxCCAiur/Examples/`,
+     `IxCCAiur/IxCCAiur/Compression/AggregateSpec.lean`, and core `IxCCAiur/IxCCAiur/` modules are
      isolated from `IxVM-A` (`IxVM/` and `IxVMRefinement/`), with an exact tight CI ratchet
      preventing any new cross-TCB edges.
    - **Fence 3 (CLI / Verify Isolation):** `Ix/Cli/` has **0** direct and **0** transitive

@@ -58,7 +58,7 @@ pub fn wrap_bn254_plonk_proof(
 /// - `proof.bin`: exact 256-byte uncompressed EIP-196/197 proof
 /// - `proof.compressed.bin`: exact 128-byte canonical compressed proof
 /// - `vk.bin`: canonical 640-byte EVM verifying key (compatible with
-///   `IxCCAiur/Compression/Groth16X86.lean`)
+///   `IxCCAiur/IxCCAiur/Compression/Groth16X86.lean`)
 /// - `claim.bin`: exact 32-byte `expectedClaimDigest`
 /// - `Groth16Verifier.sol` or `Groth16Verifier.DEV_INSECURE.sol` (per `provenance`)
 /// - `IxGroth16Verifier.sol`: facade contract enforcing `_reverse128` claim binding.

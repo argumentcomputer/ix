@@ -3,7 +3,7 @@ module
 public import Ix.Cli.FormalAiur
 public import Ix.IxVM.ClaimHarness
 public import Ix.Aiur.Statistics
-public import Ix.AiurInvocation
+public import Ix.Aiur.Invocation
 public import Ix.IxVM.RecordSections
 
 /-!

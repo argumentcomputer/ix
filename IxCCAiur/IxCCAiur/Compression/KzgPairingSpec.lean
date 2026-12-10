@@ -10,7 +10,7 @@ import Batteries.Tactic.OpenPrivate
 /-! # Pure-Lean Mathematical Soundness of `KzgWire`, `PairingPure`, and `KzgPackedPure`
 
 Pure functional Lean 4 soundness proofs connecting the executable single-source multi-curve
-compression modules (`IxCCAiur/Compression/{KzgWire,PairingPure,KzgPackedPure}.lean`) directly
+compression modules (`IxCCAiur/IxCCAiur/Compression/{KzgWire,PairingPure,KzgPackedPure}.lean`) directly
 to the certification layer (`Ix.Cert.AiurCompression.{StatementBinding,DeferredFold,OuterRelation}`)
 and certified multi-field compilation (`IxCC.AiurBackend.CompressionIntrinsicsProof.CompressionCert`):
 

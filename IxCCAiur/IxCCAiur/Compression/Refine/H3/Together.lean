@@ -43,5 +43,5 @@ together without environment conflicts:
 
 The cross-compatibility check with the Aiur-authored `IxVM-A` two-run theorem
 (`Ix.Cert.IxVMBridge.EndToEnd`) lives in `Tests/Ix/TogetherCompat.lean` so that
-`IxCCAiur/Compression/Refine/H3/Together.lean` stays independent of the `IxVM-A`
+`IxCCAiur/IxCCAiur/Compression/Refine/H3/Together.lean` stays independent of the `IxVM-A`
 endpoint tree. -/

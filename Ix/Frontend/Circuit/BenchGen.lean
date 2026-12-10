@@ -6,7 +6,7 @@
 import Ix.Frontend.Circuit.Wire
 import Ix.Frontend.Elab.CorePure
 import Ix.Ixon.ElabClaim
-import Ix.AiurInvocation
+import Ix.Aiur.Invocation
 
 set_option autoImplicit false
 

@@ -18,7 +18,7 @@ capstones:
      `checkStaticHfuelParametric`.
    - Cross-checks these constants against `IxCCAiur/IxCCAiur/Translate/PureVerifyBridge.lean`,
      `IxCCAiur/IxCCAiur/Sq8ConcreteArtifactWitness.lean`, and
-     `IxCCAiur/Compression/Refine/H3/NonVacuityWitnesses.lean`.
+     `IxCCAiur/IxCCAiur/Compression/Refine/H3/NonVacuityWitnesses.lean`.
 2. **Live `tools/ixvm-c.certified-bindings.json` allowlist integrity:**
    - Pure-Lean BLAKE3 of the raw file bytes matches `certified_bindings_allowlist_blake3`.
    - Exactly 31 unique bindings (matching `certified_bindings_allowlist_count`) and zero
@@ -1253,7 +1253,7 @@ def checkBridgeAndWitnessPins (pin : LivePinJson) (keys : FormalKeysSummary)
   return errs
 
 /-- Validate all 23 `tools/ixvm-c.pin.json` fields plus `s6ReferenceVkDigest` and
-`s6ReferencePinJsonDigest` pinned in `IxCCAiur/Compression/Refine/H3/NonVacuityWitnesses.lean`. -/
+`s6ReferencePinJsonDigest` pinned in `IxCCAiur/IxCCAiur/Compression/Refine/H3/NonVacuityWitnesses.lean`. -/
 def checkNonVacuityPinnedConstants (pin : LivePinJson) (keys : FormalKeysSummary)
     (nonVacuityText : String) : List String := Id.run do
   let mut errs : List String := []
@@ -2134,20 +2134,20 @@ partial def findRepoRoot (dir : FilePath) : IO FilePath := do
     throw <| IO.userError "could not locate repository root (lakefile.lean)"
 
 def h3ExtraCapstoneFiles : Array FilePath := #[
-  "IxCCAiur/Compression/Refine/H3/CompiledIxVM128.lean",
-  "IxCCAiur/Compression/Refine/H3/CompiledIxVMQrom.lean",
-  "IxCCAiur/Compression/Refine/H3/CompiledIxVMOuterE2E.lean",
-  "IxCCAiur/Compression/Refine/H3/CompiledIxVMOuterQrom.lean",
-  "IxCCAiur/Compression/Refine/H3/CompiledIxVMFullQrom.lean",
-  "IxCCAiur/Compression/Refine/H3/CompiledIxVMShippedOuterQrom.lean",
-  "IxCCAiur/Compression/Refine/H3/ConstructiveMultiHopE2E.lean",
-  "IxCCAiur/Compression/Refine/H3/ConstructiveMultiHopAllShapesE2E.lean",
-  "IxCCAiur/Compression/Refine/H3/CompressWrapMultiHopE2E.lean",
-  "IxCCAiur/Compression/Refine/H3/ShippedCompressWrapMultiHopE2E.lean",
-  "IxCCAiur/Compression/Refine/H3/FrontendOuterE2E.lean",
-  "IxCCAiur/Compression/Refine/H3/FrontendTiling2E2E.lean",
-  "IxCCAiur/Compression/Refine/H3/FrontendMultiHopE2E.lean",
-  "IxCCAiur/Compression/Refine/H3/CompiledIxVMDlcOuterE2E.lean"
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVM128.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMQrom.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMOuterE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMOuterQrom.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMFullQrom.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMShippedOuterQrom.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/ConstructiveMultiHopE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/ConstructiveMultiHopAllShapesE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompressWrapMultiHopE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/ShippedCompressWrapMultiHopE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/FrontendOuterE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/FrontendTiling2E2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/FrontendMultiHopE2E.lean",
+  "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMDlcOuterE2E.lean"
 ]
 
 private def readTextOrEmpty (p : FilePath) : IO (Except String String) := do
@@ -2164,11 +2164,11 @@ def checkLiveRepo (repo : FilePath) : IO (List String) := do
   let keysPath := repo / "tools" / "formal-aiur.keys"
   let bridgePath := repo / "IxCCAiur" / "IxCCAiur" / "Translate" / "PureVerifyBridge.lean"
   let sq8Path := repo / "IxCCAiur" / "IxCCAiur" / "Sq8ConcreteArtifactWitness.lean"
-  let nvPath := repo / "IxCCAiur" / "Compression" / "Refine" / "H3" / "NonVacuityWitnesses.lean"
-  let manifestPath := repo / "IxCCAiur" / "Compression" / "Refine" / "H3" / "CompiledIxVMClosureManifest.lean"
-  let aggrPath := repo / "IxCCAiur" / "Compression" / "Refine" / "H3" / "CompiledIxVMAggrE2E.lean"
-  let dlcPath := repo / "IxCCAiur" / "Compression" / "Refine" / "H3" / "CompiledIxVMDlcWitness.lean"
-  let extractPath := repo / "IxCCAiur" / "Compression" / "Refine" / "H3" / "CompiledIxVMOuterExtract.lean"
+  let nvPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "H3" / "NonVacuityWitnesses.lean"
+  let manifestPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "H3" / "CompiledIxVMClosureManifest.lean"
+  let aggrPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "H3" / "CompiledIxVMAggrE2E.lean"
+  let dlcPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "H3" / "CompiledIxVMDlcWitness.lean"
+  let extractPath := repo / "IxCCAiur" / "IxCCAiur" / "Compression" / "Refine" / "H3" / "CompiledIxVMOuterExtract.lean"
 
   let readBin (p : FilePath) : IO (Except String ByteArray) := do
     if ← p.pathExists then

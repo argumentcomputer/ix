@@ -1,5 +1,5 @@
-import Ix.FormalProver
-import Ix.FormalCompiler.Identity
+import Ix.Prover.FormalProver
+import Ix.Prover.Compiler.Identity
 import IxVM.Package
 import MultiStark.Package
 import MultiStark.FixedIxvmKey

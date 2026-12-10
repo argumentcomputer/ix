@@ -50,7 +50,7 @@
 #
 # Usage:
 #   REPO=/path/to/repo OUT=/tmp/bls12381-measure [CARGO_TARGET_DIR=...] \
-#     [FORGE=/path/to/forge] ./scripts/bls12_381_terminal_measure.sh
+#     [FORGE=/path/to/forge] ./Scripts/bls12_381_terminal_measure.sh
 set -euo pipefail
 
 REPO=${REPO:-"$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"}

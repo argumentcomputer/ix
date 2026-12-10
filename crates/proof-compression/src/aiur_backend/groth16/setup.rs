@@ -155,7 +155,7 @@ impl VerifyingKey {
   /// `alpha_g1(64) || beta_g2(128) || gamma_g2(128) || delta_g2(128) || ic[0..=L](64*(L+1))`.
   ///
   /// For `L = 2` public inputs this is exact `640` bytes, decoded byte-for-byte
-  /// by `IxCCAiur/Compression/Groth16X86.lean`.
+  /// by `IxCCAiur/IxCCAiur/Compression/Groth16X86.lean`.
   pub fn to_evm_bytes(&self) -> Result<Vec<u8>, String> {
     self.validate()?;
     let total = 64 + 3 * 128 + self.ic.len() * 64;

@@ -14,8 +14,8 @@
    - **Fence 1 (Forward):** **0** direct and **0** transitive imports from `IxVM/` or
      `IxVMRefinement/` into `IxCC*` or `IxCCAiur*`.
    - **Fence 2 (Reverse):** `IxVM-A` endpoint theorems (`IxVMRefinement.Endpoint.*`,
-     `Ix.Cert.Aggr.IxVMAAggregateSpec`) are separated from `IxCCAiur/Compression/AggregateSpec.lean`
-     and `IxCCAiur/Compression/Refine/H3/Together.lean` (cross-TCB environment compatibility
+     `Ix.Cert.Aggr.IxVMAAggregateSpec`) are separated from `IxCCAiur/IxCCAiur/Compression/AggregateSpec.lean`
+     and `IxCCAiur/IxCCAiur/Compression/Refine/H3/Together.lean` (cross-TCB environment compatibility
      is checked separately in `Tests/Ix/TogetherCompat.lean`).
    - **Fence 3 (CLI):** `Ix/Cli/` has **0** direct and **0** transitive imports of
      `IxVM*` or `IxVMRefinement*`.

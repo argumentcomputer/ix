@@ -96,7 +96,7 @@ Compiles all **4/4** pure `VerifyParams` frontend verifiers (`verifyParsePure`, 
 `verifyElabStxPure`, and `verifyElabIxonLitePure`) under the exact 9-argument certified
 `--params-entry` ABI, with end-to-end 124-bit single-run and 123-bit `Frontend → IxonLite → Compiled IxVM → VSet.{u}` soundness in `IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean` (zero `sorry`, standard axioms only).
 
-### End-to-end compression & multi-hop refinement (`IxCCAiur/Compression/Refine/`)
+### End-to-end compression & multi-hop refinement (`IxCCAiur/IxCCAiur/Compression/Refine/`)
 
 The 202-root SHA-256 definitional closure manifest `Refine.H3.CompiledIxVMClosureManifest`
 (`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`, `54,518` lines / `54,515` constants, pinned digest
@@ -113,7 +113,7 @@ across:
 
 ### Pure annotated Lean 4 examples and compression verifiers
 
-All files in `IxCCAiur/Examples/` and `IxCCAiur/Compression/` import **only**
+All files in `IxCCAiur/IxCCAiur/Examples/` and `IxCCAiur/IxCCAiur/Compression/` import **only**
 `Ix.Compile.CircuitContract` (plus their sibling wire module) — zero `MultiStark`,
 `Aiur`, `IxCC`, or `Mathlib` imports — and preserve 100% identical Ixon content
 addresses with or without `Ix.Circuit` attributes.
@@ -259,7 +259,7 @@ Compile and prove a standalone compression verifier example end-to-end:
 
 ```sh
 # 1. Compile pure Lean to Ixon closure + sidecar schedule
-lake exe ix compile --no-build IxCCAiur/Examples/MultiStarkV6Pure.lean \
+lake exe ix compile --no-build IxCCAiur/IxCCAiur/Examples/MultiStarkV6Pure.lean \
   --out /tmp/v6.ixe \
   --circuit-schedule-out /tmp/v6.schedule.json
 
@@ -280,5 +280,5 @@ cargo run --release -p aiur --features parallel --example ixcc_prove -- \
 > `CompressWrapPure.lean` imports `IxCCAiur.Compression.StarkWire` and
 > `KzgPackedPure.lean` imports `IxCCAiur.Compression.KzgWire`. When invoking
 > `ix compile --no-build`, first compile the wire module `.olean` into
-> `IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/` (`lake env lean -o ...`)
+> `IxCCAiur/.lake/build/lib/lean/IxCCAiur/IxCCAiur/Compression/` (`lake env lean -o ...`)
 > and prepend `IxCCAiur/.lake/build/lib/lean` to `LEAN_PATH`.

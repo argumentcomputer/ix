@@ -1,4 +1,4 @@
-import Ix.FormalKeyLean
+import Ix.Prover.KeyLean
 import Ix.Address.Pure
 import Ix.Cert.MultiStark.ConsumerKeyCheck
 import Ix.Cert.ProgramBridge.MultiStarkKeys

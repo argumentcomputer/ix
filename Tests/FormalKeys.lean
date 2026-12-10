@@ -1,4 +1,4 @@
-import Ix.FormalCompiler
+import Ix.Prover.Compiler
 import Ix.Cli.FormalAiur
 import Ix.Cli.FormalKeys
 import Ix.Cli.FormalAggregate

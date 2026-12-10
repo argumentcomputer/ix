@@ -161,19 +161,19 @@ structure Fixture where
   proof : ByteArray
 
 def groupedPrep : Fixture where
-  key := include_bytes "../../../Tests/Fixtures/MultiStark/system.bin"
-  claims := include_bytes "../../../Tests/Fixtures/MultiStark/claims.bin"
-  proof := include_bytes "../../../Tests/Fixtures/MultiStark/proof.bin"
+  key := include_bytes "../../../../Tests/Fixtures/MultiStark/system.bin"
+  claims := include_bytes "../../../../Tests/Fixtures/MultiStark/claims.bin"
+  proof := include_bytes "../../../../Tests/Fixtures/MultiStark/proof.bin"
 
 def memsegTwoShard : Fixture where
-  key := include_bytes "../../../Tests/Fixtures/MultiStark/memseg_two_shard/system.bin"
-  claims := include_bytes "../../../Tests/Fixtures/MultiStark/memseg_two_shard/claims.bin"
-  proof := include_bytes "../../../Tests/Fixtures/MultiStark/memseg_two_shard/proof.bin"
+  key := include_bytes "../../../../Tests/Fixtures/MultiStark/memseg_two_shard/system.bin"
+  claims := include_bytes "../../../../Tests/Fixtures/MultiStark/memseg_two_shard/claims.bin"
+  proof := include_bytes "../../../../Tests/Fixtures/MultiStark/memseg_two_shard/proof.bin"
 
 def prepFirst : Fixture where
-  key := include_bytes "../../../Tests/Fixtures/MultiStark/prep_first/system.bin"
-  claims := include_bytes "../../../Tests/Fixtures/MultiStark/prep_first/claims.bin"
-  proof := include_bytes "../../../Tests/Fixtures/MultiStark/prep_first/proof.bin"
+  key := include_bytes "../../../../Tests/Fixtures/MultiStark/prep_first/system.bin"
+  claims := include_bytes "../../../../Tests/Fixtures/MultiStark/prep_first/claims.bin"
+  proof := include_bytes "../../../../Tests/Fixtures/MultiStark/prep_first/proof.bin"
 
 def fixtures : List Fixture := [groupedPrep, memsegTwoShard, prepFirst]
 

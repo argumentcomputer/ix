@@ -1,4 +1,4 @@
-import Ix.FormalCompiler
+import Ix.Prover.Compiler
 import Ix.Cli.FormalAiur
 
 /-! `formal-codegen DIR [--cuda] [--ixvm-a]`: the step of `lake build ix`

@@ -2,7 +2,7 @@ import LSpec
 import Tests.Ix.RecursiveKeyBinding
 import Blake3.Rust
 import MultiStark.Package
-import Ix.FormalProver
+import Ix.Prover.FormalProver
 import Ix.Cert.MultiStark.LookupsPlain
 import Ix.Cert.MultiStark.Wire
 import Ix.Cert.MultiStark.Transcript

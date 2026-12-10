@@ -317,7 +317,7 @@ fn toom4_inv_matrix() -> &'static [[Fr; 7]; 7] {
 }
 
 /// Compile-time fixed `d = 3` BN254 residue table `w_k = ζ_27^k ∈ Fp6*`
-/// (`k ∈ {0, 1, 2}`), matching `IxCCAiur/Compression/PairingPure.lean:1330-1344`.
+/// (`k ∈ {0, 1, 2}`), matching `IxCCAiur/IxCCAiur/Compression/PairingPure.lean:1330-1344`.
 pub fn bn254_residue_table() -> [Fq6; 3] {
   use std::str::FromStr;
   let fq = |s: &str| Fq::from_str(s).expect("valid BN254 Fq decimal");

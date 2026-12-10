@@ -53,7 +53,7 @@ certifying the compiler pipeline itself:
      `plonk::native` + EIP-196/197 `PlonkVerifier.sol`, plus optional `"entry"`,
      `"advice"`, and `"field"` manifest overrides),
    - **256-Byte Groth16 Fermat Demo** (`aiur_backend::groth16` Rust/CUDA/Solidity
-     + `IxCCAiur/Compression/Groth16X86.lean` compiled via certified `IxCC` to a
+     + `IxCCAiur/IxCCAiur/Compression/Groth16X86.lean` compiled via certified `IxCC` to a
      ~215 KiB standalone static Linux x86-64 ELF).
 
 `IxCC` and `IxCK` remain 100% Mathlib-free; `IxCCAiur` sits in its own package
@@ -567,21 +567,21 @@ completely removed (**0 `.go` files** in the repository):
 
 ### Pure annotated Lean 4 production compression & pairing verifiers
 
-- **`IxCCAiur/Compression/{StarkWire,CompressWrapPure}.lean`**: Complete
+- **`IxCCAiur/IxCCAiur/Compression/{StarkWire,CompressWrapPure}.lean`**: Complete
   full-modulus 64-bit Goldilocks ($p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$)
   Protocol `v6` `CompressWrap` / `CompressGL` verifier (exact keyed BLAKE3
   transcript, batched MMCS frontier sort/merge/fold, AIR + LogUp OOD, multi-arity
   FRI over $\mathbb{F}_{p^3}$, `"ix/compress-wrap/v1\0"` 84-byte statement
   digest, trailing-byte rejection). 61 `#guard`s, 380/380 identical Ixon
   addresses.
-- **`IxCCAiur/Compression/{KzgWire,KzgPackedPure}.lean`**: Single-source
+- **`IxCCAiur/IxCCAiur/Compression/{KzgWire,KzgPackedPure}.lean`**: Single-source
   multi-curve (parameterized by `CurveParams` for both **BN254** and
   **BLS12-381**) packed-SHPLONK KZG verifier (`KzgAlgebra`, `KzgPackedShape`,
   `KzgPcsPacked`, `KzgPackedVerifier`, `CompressBNPacked`,
   `CompressNarrowFixed.stepV1`, `CompressFinalNarrow.verifyAccumulatorV1`
   emitting 18 or 22 affine-u80 words). 104 `#guard`s, 270/270 identical Ixon
   addresses.
-- **`IxCCAiur/Compression/PairingPure.lean`**: Single-source BN254 and
+- **`IxCCAiur/IxCCAiur/Compression/PairingPure.lean`**: Single-source BN254 and
   BLS12-381 optimal Ate 2-pairing `PairingCheck` (`Fp2`/`Fp6`/`Fp12` tower,
   zero-inversion residue-witnessed final exp $f^{q^6 - 1} = c^\lambda$,
   inversion-free Jacobian BLS12 prime-order subgroup check $[x^2]P = -\psi(P)$).
@@ -593,7 +593,7 @@ completely removed (**0 `.go` files** in the repository):
   through witness channels. A release test must verify a fresh aggregate under an
   independently pinned Filecoin verifier bundle.
   [Release regression](../Tests/Fixtures/Compression/PROVENANCE.md#bls12-381-release-regression) ·
-  [Terminal measurement script](../scripts/bls12_381_terminal_measure.sh)
+  [Terminal measurement script](../Scripts/bls12_381_terminal_measure.sh)
 
 #### Reproducing the Filecoin terminal compiler result
 
@@ -607,7 +607,7 @@ mkdir -p "$work"
 lake build ix
 lake -d IxCCAiur build IxCCAiur.Compression.KzgPackedPure ixcc-aiur
 lake -d IxCCAiur env "$PWD/.lake/build/bin/ix" compile --no-build \
-  IxCCAiur/Compression/PairingPure.lean --consts PairingPure.verifyTerminalBLS12381Filecoin \
+  IxCCAiur/IxCCAiur/Compression/PairingPure.lean --consts PairingPure.verifyTerminalBLS12381Filecoin \
   --out "$work/terminal.ixe" --equations-out "$work/equations.json" \
   --circuit-schedule-out "$work/schedule.json" --circuit-guesses-out "$work/guesses.json"
 IxCCAiur/.lake/build/bin/ixcc-aiur "$work/terminal.ixe" \
@@ -635,7 +635,7 @@ inputs rather than a `< 2^56` witness-IO circuit entry; a deployable entry
 also needs to fix the reviewed key and configuration and obtain its private
 inputs from the stage witness channels, leaving only the two statement limbs
 public (for the measured `2^21`-domain direct native-`Fr` BLS12-381 terminal
-pairing PLONK circuit, see `scripts/bls12_381_terminal_measure.sh`).
+pairing PLONK circuit, see `Scripts/bls12_381_terminal_measure.sh`).
 
 ### Fermat's Margin Note 256-Byte Groth16 Demo (Pure Rust + Certified `IxCC` x86-64 ELF)
 
@@ -645,7 +645,7 @@ pairing PLONK circuit, see `scripts/bls12_381_terminal_measure.sh`).
   128-byte compressed proof, plus deterministic `Groth16Verifier.sol` matching
   `contracts/groth16/src/IxGroth16Verifier.sol` (live Foundry EVM verified in
   `195,418` raw / `199,785` facade gas, 9/9 negative controls rejected).
-- **Pure-Lean Certified `IxCC` Standalone x86-64 ELF (`IxCCAiur/Compression/Groth16X86.lean`):**
+- **Pure-Lean Certified `IxCC` Standalone x86-64 ELF (`IxCCAiur/IxCCAiur/Compression/Groth16X86.lean`):**
   0-import pure Lean 4 BN254 Groth16 prover + verifier using certified
   `9 × 29-bit` (`< 2^63`) CIOS Montgomery limbs, full optimal Ate pairing,
   exact final exponentiation, and `G2` subgroup check (34/34 `#guard`s).

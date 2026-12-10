@@ -471,8 +471,8 @@ def checkFixtureManifestRoots (label : String) (manifestText fixtureText : Strin
 
 /-- Verify root completeness of `Ix/Cert/StatementClosureManifest.lean`,
 `Ix/Cert/AiurCompressionClosureManifest.lean`, `Ix/Cert/Release05/ClosureManifest.lean`,
-`IxCCAiur/Compression/PipelineClosureManifest.lean`, `IxCCAiur/IxCCAiur/ClosureManifest.lean`,
-and `IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean` against their audit
+`IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean`, `IxCCAiur/IxCCAiur/ClosureManifest.lean`,
+and `IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean` against their audit
 modules and committed fixture manifests (IX-51). -/
 def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
   let specs : Array (String × FilePath × Array (String × FilePath)) := #[
@@ -513,9 +513,9 @@ def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
         ("Ix.Cert.Release05.SecurityAudit", "Ix/Cert/Release05/SecurityAudit.lean")
       ]),
     ("PipelineClosureManifest",
-      "IxCCAiur/Compression/PipelineClosureManifest.lean",
+      "IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean",
       #[
-        ("IxCCAiur.Compression.PipelineAudit", "IxCCAiur/Compression/PipelineAudit.lean")
+        ("IxCCAiur.Compression.PipelineAudit", "IxCCAiur/IxCCAiur/Compression/PipelineAudit.lean")
       ])
   ]
   for (label, manifestRel, auditRels) in axiomSpecs do
@@ -533,13 +533,13 @@ def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
       return .error e
   let fixtureSpecs : Array (String × FilePath × FilePath) := #[
     ("PipelineClosureManifest",
-      "IxCCAiur/Compression/PipelineClosureManifest.lean",
+      "IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean",
       "Tests/Fixtures/pipeline-closure-manifest.txt"),
     ("IxCCAiur.ClosureManifest",
       "IxCCAiur/IxCCAiur/ClosureManifest.lean",
       "Tests/Fixtures/ixvm-c-closure-manifest.txt"),
     ("CompiledIxVMClosureManifest",
-      "IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean",
+      "IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean",
       "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt")
   ]
   for (label, manifestRel, fixtureRel) in fixtureSpecs do

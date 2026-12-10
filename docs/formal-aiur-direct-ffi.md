@@ -52,7 +52,7 @@ CPU verifying backend and needs no CUDA context.
 
 ## Runtime interface
 
-Lean declarations are in `Ix/FormalProver.lean`; the adapter is
+Lean declarations are in `Ix/Prover/FormalProver.lean`; the adapter is
 `crates/ffi/src/formal.rs` with its record codecs in
 `crates/ffi/src/formal/records.rs`.
 
@@ -107,7 +107,7 @@ a program from its Lean constant (`IxVM.source`, `MultiStark.recursionProgram`,
 `MultiStark.aggregateProgram`) with its entry and function groups:
 `exportExecution`, `Trace.exportPlanParallel` and `Artifact.package`. The
 standalone exporters (`ixvm export-claim(-trace)`, `stark-export
-export(-trace)`) call them, and so does `Ix/FormalCompiler.lean`, which links
+export(-trace)`) call them, and so does `Ix/Prover/Compiler.lean`, which links
 them into `ix`. The bytes therefore equal the exporter's for the same
 program and compiler.
 
@@ -139,7 +139,7 @@ Every selected package is admitted against a pinned digest when one is given
 loads it by path (`Registry.load`), and `aiur::artifact::read` fails closed
 when a content-addressed file name does not match the file's digest.
 
-The compiler identity (`compiler_identity%`, `Ix/FormalCompiler/Identity.lean`)
+The compiler identity (`compiler_identity%`, `Ix/Prover/Compiler/Identity.lean`)
 is computed when `Ix.FormalCompiler` is elaborated: a BLAKE3 digest of the
 structural hashes of every constant reachable from `Ix.FormalCompiler.compile`
 (the compiler, the package encoder, the programs and their function groups),

@@ -1,5 +1,5 @@
 //! Witness generator for the real 381-bit BLS12-381 terminal pairing circuit
-//! `PairingPure.entryTerminalPairingBLS12381` (`IxCCAiur/Compression/PairingPure.lean`).
+//! `PairingPure.entryTerminalPairingBLS12381` (`IxCCAiur/IxCCAiur/Compression/PairingPure.lean`).
 //!
 //! It prints the 147 flattened `u64` entry arguments, comma-separated, in the
 //! order the Lean signature declares them:

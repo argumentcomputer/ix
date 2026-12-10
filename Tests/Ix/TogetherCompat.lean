@@ -8,5 +8,5 @@ A build check with no declarations verifying that the compiled `IxVM-C` headline
 theorem (`Ix.Cert.IxVMBridge.EndToEnd`) import together into one Lean environment without
 declaration name conflicts ("environment already contains").
 
-Separated from `IxCCAiur/Compression/Refine/H3/Together.lean` so that `IxCCAiur/Compression/`
+Separated from `IxCCAiur/IxCCAiur/Compression/Refine/H3/Together.lean` so that `IxCCAiur/IxCCAiur/Compression/`
 has zero imports of `Ix.Cert.IxVMBridge.EndToEnd` or `IxVMRefinement.Endpoint.*`. -/

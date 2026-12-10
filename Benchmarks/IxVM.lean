@@ -2,7 +2,7 @@ import Cli
 import Ix.Cli.BenchCmd
 import Ix.Cli.FormalAggregate
 import Ix.KernelCheck
-import Ix.FormalCompiler
+import Ix.Prover.Compiler
 
 /-!
 # `bench-ixvm`: one constant's IxVM benchmark row, measured in process

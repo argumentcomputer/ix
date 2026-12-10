@@ -8,12 +8,12 @@ public import Ix.Cli.ShardProofIndex
 public import Ix.Cli.Compression
 public import Ix.Cli.StarkShrinker
 public import Ix.Cli.ClaimPolicy
-public import Ix.AiurArtifact
+public import Ix.Aiur.Artifact
 public import Ix.Aiur.Statistics
-public import Ix.AiurInvocation
+public import Ix.Aiur.Invocation
 public import Ix.Benchmark.Results
 public import Ix.TracingTexray
-public import Ix.FormalProver
+public import Ix.Prover.FormalProver
 public import Ix.Cli.FormalKeys
 public import Ix.Cli.BatchVerifier
 public import Ix.MultiStark.Wire

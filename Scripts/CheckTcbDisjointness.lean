@@ -9,7 +9,7 @@ IxVM trusted computing bases:
 * **IxVM-A** (Aiur-authored program & its standalone refinement proof: `IxVM/` and
   `IxVMRefinement/`, kept in-place as an independent non-circular compiler bootstrapper);
 * **IxVM-C** (compiled Lean→IxCC→Aiur program, Release 0.5.0 default: `IxCC/`,
-  `IxCCAiur/IxCCAiur/`, `IxCCAiur/Compression/`, `IxCCAiur/Examples/`); and
+  `IxCCAiur/IxCCAiur/`, `IxCCAiur/IxCCAiur/Compression/`, `IxCCAiur/IxCCAiur/Examples/`); and
 * **CLI / Verify** (`Ix/Cli/`) and neutral **`Aiur/`** library primitives.
 
 Enforced fences:
@@ -18,13 +18,14 @@ Enforced fences:
 * **Fence 1 (Forward TCB Disjointness):** Every `.lean` under `IxVM/` and `IxVMRefinement/`
   has **0 direct and 0 transitive** imports of `IxCC*` or `IxCCAiur*`.
 * **Fence 2 (Reverse TCB Disjointness):**
-  - Every `.lean` under `IxCC/` and `IxCCAiur/Examples/` has **0 direct and 0 transitive**
+  - Every `.lean` under `IxCC/` and `IxCCAiur/IxCCAiur/Examples/` has **0 direct and 0 transitive**
     imports of `IxVM*` or `IxVMRefinement*`.
-  - Every `.lean` under `IxCCAiur/IxCCAiur/` (and `IxCCAiur/IxCCAiur.lean`) has **0 direct**
+  - Every `.lean` under `IxCCAiur/IxCCAiur/` (excluding `Compression/` and `Examples/`, plus
+    `IxCCAiur/IxCCAiur.lean`) has **0 direct**
     imports of `IxVM*`, `IxVMRefinement*`, or `IxVM-A` endpoints, and **0 transitive** imports
     outside the exact ratcheted external boundary list (with core compiled-IxVM & compression
     modules explicitly pinned to **0/0**).
-  - Every `.lean` under `IxCCAiur/Compression/` has **0 direct** imports of `IxVM*`,
+  - Every `.lean` under `IxCCAiur/IxCCAiur/Compression/` has **0 direct** imports of `IxVM*`,
     `IxVMRefinement.Endpoint.*`, `Ix.Cert.IxVMBridge.EndToEnd`, `Ix.Cert.Aggr.IxVMAAggregateSpec`,
     or `Ix.Cert.Aggr.HandwrittenConditionalShardBridge`; **0 transitive** imports of
     `IxVMRefinement.Endpoint.ConditionalShards`, `Ix.Cert.Aggr.IxVMAAggregateSpec`, or
@@ -73,8 +74,6 @@ def moduleToSourcePath (modName : String) : String :=
   | "IxKernelBridge" :: _ => "Models/KernelBridge/" ++ rel
   | "IxCCTests" :: _ | "IxCCGrounding" :: _ | "IxCCCorrect" :: _ | "IxCCTranslate" :: _ | "IxMP" :: _ =>
     "IxCC/" ++ rel
-  | "IxCCAiur" :: "Compression" :: _ => rel
-  | "IxCCAiur" :: "Examples" :: _ => rel
   | "IxCCAiur" :: _ => "IxCCAiur/" ++ rel
   | root :: _ =>
     if nestedPackageRoots.contains root then root ++ "/" ++ rel else rel
@@ -251,7 +250,7 @@ def formatPath (p : Array String) : String :=
   " -> ".intercalate p.toList
 
 /-- Exact ratchet allowlist for the 9 remaining direct `IxVMRefinement.{Lib,Nat}.*` stdlib
-world-transfer edges in `IxCCAiur/Compression/Refine/`. Zero new direct `IxVM*` or
+world-transfer edges in `IxCCAiur/IxCCAiur/Compression/Refine/`. Zero new direct `IxVM*` or
 `IxVMRefinement*` imports may ever be added anywhere in `IxCCAiur/`. -/
 def allowedCompressionDirectStdlibEdges : Array (String × String) := #[
   ("IxCCAiur.Compression.Refine.Aggr.ShapesRead", "IxVMRefinement.Lib.Words"),
@@ -281,7 +280,7 @@ def allowedCoreExternalBoundaryEdges : Array (String × String) := #[
 ]
 
 /-- Exact audited first-entry boundary edges `(u, v)` (`!isIxVMA u ∧ isIxVMA v`) reachable
-transitively from `IxCCAiur/Compression/**`: the 9 direct stdlib edges, the 10 external
+transitively from `IxCCAiur/IxCCAiur/Compression/**`: the 9 direct stdlib edges, the 10 external
 `Ix.Cert.*`/`Ix.IxVM.Refinement.*` boundary edges, and the single audited legacy bridge edge
 `Ix.Cert.IxVMBridge.EndToEnd -> IxVMRefinement.Endpoint.ComposedResidual`. Contains zero
 `IxVM.Source*` targets. -/
@@ -366,7 +365,7 @@ def checkFences (graph : ImportGraph) (sets : FencedSets)
     if let some p := findWitnessPath graph m isIxVMA then
       errs := errs.push s!"[Fence 2a: IxCC isolation] {m} reaches IxVM-A: {formatPath p}"
 
-  -- Fence 2b: IxCCAiur/Examples/** -> 0 direct/transitive IxVM* / IxVMRefinement*
+  -- Fence 2b: IxCCAiur/IxCCAiur/Examples/** -> 0 direct/transitive IxVM* / IxVMRefinement*
   for m in sets.examplesMods do
     if let some p := findWitnessPath graph m isIxVMA then
       errs := errs.push s!"[Fence 2b: IxCCAiur/Examples isolation] {m} reaches IxVM-A: {formatPath p}"
@@ -390,7 +389,7 @@ def checkFences (graph : ImportGraph) (sets : FencedSets)
       if let some p := findWitnessPath graph m isIxVMA then
         errs := errs.push s!"[Fence 2c: Reverse transitive leak] {m} reaches IxVM-A: {formatPath p}"
 
-  -- Fence 2d: IxCCAiur/Compression/** -> 0 direct IxVM.* or IxVM-A endpoints,
+  -- Fence 2d: IxCCAiur/IxCCAiur/Compression/** -> 0 direct IxVM.* or IxVM-A endpoints,
   --           0 transitive banned conditional/split endpoints,
   --           direct IxVMRefinement* strictly contained in `allowedCompressionDirectStdlibEdges`,
   --           and all transitive IxVM-A boundary crossings strictly contained in
@@ -489,7 +488,7 @@ def selfCheck : IO Unit := do
     throw <| IO.userError "self-test failed: IxCCAiur/IxCCAiur.lean"
   unless sourcePathToModule "IxCCAiur/IxCCAiur/IxVM/PureVerify.lean" == some "IxCCAiur.IxVM.PureVerify" do
     throw <| IO.userError "self-test failed: IxCCAiur/IxCCAiur/IxVM/PureVerify.lean"
-  unless sourcePathToModule "IxCCAiur/Compression/AggregateSpec.lean" == some "IxCCAiur.Compression.AggregateSpec" do
+  unless sourcePathToModule "IxCCAiur/IxCCAiur/Compression/AggregateSpec.lean" == some "IxCCAiur.Compression.AggregateSpec" do
     throw <| IO.userError "self-test failed: AggregateSpec.lean"
   unless sourcePathToModule "Ix/Cli/VerifyCmd.lean" == some "Ix.Cli.VerifyCmd" do
     throw <| IO.userError "self-test failed: Ix/Cli/VerifyCmd.lean"
@@ -607,12 +606,15 @@ def run : IO UInt32 := do
 
   let ixccMods ← collectModulesUnder "IxCC"
 
-  let ixccAiurCoreDir ← collectModulesUnder "IxCCAiur/IxCCAiur"
+  let ixccAiurAllDir ← collectModulesUnder "IxCCAiur/IxCCAiur"
+  let ixccAiurCoreDir := ixccAiurAllDir.filter fun m =>
+    !m.startsWith "IxCCAiur.Compression." && m != "IxCCAiur.Compression" &&
+    !m.startsWith "IxCCAiur.Examples." && m != "IxCCAiur.Examples"
   let ixccAiurRoot := if ← (System.FilePath.mk "IxCCAiur/IxCCAiur.lean").pathExists then #["IxCCAiur"] else #[]
   let ixccAiurCoreMods := ixccAiurRoot ++ ixccAiurCoreDir
 
-  let compressionMods ← collectModulesUnder "IxCCAiur/Compression"
-  let examplesMods ← collectModulesUnder "IxCCAiur/Examples"
+  let compressionMods ← collectModulesUnder "IxCCAiur/IxCCAiur/Compression"
+  let examplesMods ← collectModulesUnder "IxCCAiur/IxCCAiur/Examples"
   let cliMods ← collectModulesUnder "Ix/Cli"
 
   let sets : FencedSets := {

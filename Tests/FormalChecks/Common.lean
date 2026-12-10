@@ -1,6 +1,6 @@
 import Lean.Data.Json
 import Ix.Address
-import Ix.AiurInvocation
+import Ix.Aiur.Invocation
 
 /-!
 # Shared pieces of the formal-backend check drivers

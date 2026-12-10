@@ -1,6 +1,6 @@
 module
 public import FormalAiurKeys
-public import Ix.FormalProver
+public import Ix.Prover.FormalProver
 public import Ix.Aggr.Protocol
 
 /-! The pinned identities and verifying keys of the certified formal Aiur

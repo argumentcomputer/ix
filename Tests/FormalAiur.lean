@@ -1,6 +1,6 @@
 import Ix.Cli.FormalAiur
 import Ix.IxVM.ClaimHarness
-import Ix.AiurInvocation
+import Ix.Aiur.Invocation
 import Tests.FormalPins
 import Tests.Ix.IxVMFixtures
 import Batteries.Data.Char.Basic

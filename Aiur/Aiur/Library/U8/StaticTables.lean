@@ -12,7 +12,7 @@ Neutral definition of the `UInt8` byte tables (`genericTables`), their elaborate
 (`tablesChecked`), and map-call inversion (`rawSub_mapCall_inv`) over the Goldilocks field
 `Aiur.Library.U32.Goldilocks.F`.
 
-Shared by `IxVM` (`IxVM-A`), `MultiStarkSource`, and `IxCCAiur/Compression/Refine/` so
+Shared by `IxVM` (`IxVM-A`), `MultiStarkSource`, and `IxCCAiur/IxCCAiur/Compression/Refine/` so
 neutral programs and refinement modules do not need to depend on the `IxVM` package. -/
 
 open private literal pair byteTy from Aiur.Library.U8

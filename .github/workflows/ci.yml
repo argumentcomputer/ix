@@ -219,8 +219,6 @@ jobs:
               - 'Tests/Fixtures/release-05-closure-manifest.txt'
               - 'Tests/Ix/Kernel/TrustSurface.lean'
               - 'Tests/Ix/Kernel/KernelLayout.lean'
-              - 'Ix/AiurArtifact.lean'
-              - 'Ix/AiurInvocation.lean'
               - 'Ix/Benchmark/Results.lean'
               - 'Ix/Check.lean'
               - 'Ix/Cli/BatchVerifier.lean'
@@ -237,7 +235,7 @@ jobs:
               - 'Ix/Cli/TableAdmission.lean'
               - 'Ix/CompileCertified.lean'
               - 'Ix/EnvScope.lean'
-              - 'Ix/FormalProver.lean'
+              - 'Ix/Prover/FormalProver.lean'
               - 'Ix/KernelDisplay/Render.lean'
               - 'Ix/LeanExport.lean'
               - 'Ix/Meta.lean'
@@ -287,9 +285,9 @@ jobs:
               - 'Tests/Fixtures/pipeline-closure-manifest.txt'
               - 'Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt'
               - 'IxCCAiur/IxCCAiur/ClosureManifest.lean'
-              - 'IxCCAiur/Compression/PipelineClosureManifest.lean'
-              - 'IxCCAiur/Compression/PipelineAudit.lean'
-              - 'IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean'
+              - 'IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean'
+              - 'IxCCAiur/IxCCAiur/Compression/PipelineAudit.lean'
+              - 'IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean'
               - 'Tests/IxVMMain.lean'
               - 'Tests/Ix/IxVM/**'
               - 'Tests/Ix/MultiStarkVerifier.lean'
@@ -388,8 +386,6 @@ jobs:
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
-              - 'Ix/AiurArtifact.lean'
-              - 'Ix/AiurInvocation.lean'
               - 'Ix/Benchmark/Results.lean'
               - 'Ix/Check.lean'
               - 'Ix/Cli/BatchVerifier.lean'
@@ -406,7 +402,7 @@ jobs:
               - 'Ix/Cli/TableAdmission.lean'
               - 'Ix/CompileCertified.lean'
               - 'Ix/EnvScope.lean'
-              - 'Ix/FormalProver.lean'
+              - 'Ix/Prover/FormalProver.lean'
               - 'Ix/HostAdmission.lean'
               - 'Ix/KernelCheck/Step.lean'
               - 'Ix/KernelDisplay/Render.lean'
@@ -1791,16 +1787,14 @@ jobs:
           pinned_ixvmc=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/IxCCAiur/ClosureManifest.lean)
           test -n "$pinned_ixvmc"
           printf '%s  Tests/Fixtures/ixvm-c-closure-manifest.txt\n' "$pinned_ixvmc" | sha256sum -c -
-          pinned_pipeline=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/Compression/PipelineClosureManifest.lean)
+          pinned_pipeline=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean)
           test -n "$pinned_pipeline"
           printf '%s  Tests/Fixtures/pipeline-closure-manifest.txt\n' "$pinned_pipeline" | sha256sum -c -
-          pinned_e2e=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean)
+          pinned_e2e=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean)
           test -n "$pinned_e2e"
           printf '%s  Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt\n' "$pinned_e2e" | sha256sum -c -
           lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --jobs 8 \
-            --tree IxCCAiur/IxCCAiur:IxCCAiur \
-            --tree IxCCAiur/Compression:IxCCAiur.Compression \
-            --tree IxCCAiur/Examples:IxCCAiur.Examples
+            --tree IxCCAiur/IxCCAiur:IxCCAiur
 
   # The kernel-bridge model's gate (`lake run check-kernel-bridge`: its build,
   # whose modules treat warnings as errors, its axiom-fence inventory, and

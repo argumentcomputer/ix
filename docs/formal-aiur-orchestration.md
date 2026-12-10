@@ -72,7 +72,7 @@ Configuration and results cross the FFI as typed records
 
 ## In-process prover
 
-`ix` reaches the prover through Lean FFI (`Ix/FormalProver.lean`, adapter
+`ix` reaches the prover through Lean FFI (`Ix/Prover/FormalProver.lean`, adapter
 `crates/ffi/src/formal.rs`):
 
 | Call | Rust | Used by |
