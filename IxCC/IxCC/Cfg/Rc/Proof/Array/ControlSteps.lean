@@ -805,7 +805,7 @@ end Terminals
 
 /-! ## Section 2: Function Entry Activation (`arr_entry_activation`) -/
 
-/-- `checked_owned_body` at the signature triple the gate validated: the body checks from the
+/-- The checked body at the signature triple the gate validated: the body checks from the
 entry context that marks the deep-unique parameters, under the triple's `duns`, the function's
 `retDun` and its join masks. -/
 theorem arr_checked_owned_body {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
@@ -824,7 +824,8 @@ theorem arr_checked_owned_body {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
       Own.Plain.fresh [] (source.params.map Prod.fst) = true ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (source.params.map Prod.fst)
         (Own.Plain.stackArities []) (Own.Plain.eraseCode body) = true := by
-  obtain ⟨body, range, bodyLookup, erased, _, fresh, scope⟩ := checked_owned_body checked sourceLookup
+  obtain ⟨body, range, bodyLookup, erased, fresh, scope⟩ :=
+    checked_body_shape (nc := false) checked sourceLookup
   obtain ⟨_, _, checkedBodies, _⟩ := checkScopedProgram_ownedParts checked
   obtain ⟨body', bodyLookup', _, typed⟩ := checkedBodies f source range sourceLookup
   have hsame : body' = body := Option.some.inj (bodyLookup'.symm.trans bodyLookup)
@@ -2810,8 +2811,8 @@ theorem arr_call_result
       ((arrLayoutOf F).cert.fn f).params fields :=
     arrShape_args_valRepOk hparts before.shape href hargsOk hflows.1.1 ownArgs havArgs
   obtain ⟨hpsCallee, _⟩ := hparts.checked.funs f calleeSource calleeLookup
-  obtain ⟨bodyCallee, _, bodyCalleeLkp, _, _, _, _⟩ :=
-    checked_owned_body admission.scopedProgram calleeLookup
+  obtain ⟨bodyCallee, _, bodyCalleeLkp, _, _, _⟩ :=
+    checked_body_shape (nc := false) admission.scopedProgram calleeLookup
   obtain ⟨fdCallee, blkCallee, lkpCallee, blkCalleeLkp, calleeParamsEq, _, _, _⟩ :=
     checked_entry_block admission.scopedProgram sourceRange calleeLookup bodyCalleeLkp
   obtain ⟨origCallee, actCallee, origCalleeLkp, rcptCallee, actCalleeLkp⟩ :=
@@ -3369,8 +3370,8 @@ theorem arr_tail_result
     have hsup := arrChecked_consumed_sup admission.scopedProgram sourceRange sourceLookup lookup receipt
     have rangeF : f < P.base.size := by simpa only [programSize] using calleeRange
     obtain ⟨hpsCallee, _⟩ := hparts.checked.funs f calleeSource calleeLookup
-    obtain ⟨bodyCallee, _, bodyCalleeLkp, _, _, _, _⟩ :=
-      checked_owned_body admission.scopedProgram calleeLookup
+    obtain ⟨bodyCallee, _, bodyCalleeLkp, _, _, _⟩ :=
+      checked_body_shape (nc := false) admission.scopedProgram calleeLookup
     obtain ⟨fdCallee, blkCallee, lkpCallee, blkCalleeLkp, calleeParamsEq, _, _, _⟩ :=
       checked_entry_block admission.scopedProgram calleeRange calleeLookup bodyCalleeLkp
     obtain ⟨origCallee, actCallee, origCalleeLkp, rcptCallee, actCalleeLkp⟩ :=

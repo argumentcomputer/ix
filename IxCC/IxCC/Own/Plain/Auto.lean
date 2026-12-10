@@ -38,56 +38,18 @@ def firHasArrPrim (F : Fir.Program) : Bool :=
     | some fd => codeHasArrPrim fd.body
     | none => false
 
-mutual
-private def seedJUniqAuto : Code → JUniq → JUniq
-  | .act _ k, acc | .bind _ _ k, acc | .reset _ _ _ _ _ k, acc
-  | .reuse _ _ _ _ _ k, acc | .dropSlot _ k, acc | .ensureUnique _ _ k, acc =>
-    seedJUniqAuto k acc
-  | .jp j ps _ _ body k, acc =>
-    let acc1 := acc.insert j (ps.map fun _ => true)
-    let acc2 := seedJUniqAuto body acc1
-    seedJUniqAuto k acc2
-  | .case _ alts dflt, acc =>
-    let acc1 := seedJUniqAutoAlts alts acc
-    seedJUniqAutoOpt dflt acc1
-  | .jmp .., acc | .ret .., acc | .tcall .., acc | .trap, acc => acc
-
-private def seedJUniqAutoAlts : List Alt → JUniq → JUniq
-  | [], acc => acc
-  | .mk _ body :: rest, acc => seedJUniqAutoAlts rest (seedJUniqAuto body acc)
-
-private def seedJUniqAutoOpt : Option Code → JUniq → JUniq
-  | none, acc => acc
-  | some c, acc => seedJUniqAuto c acc
-end
-
 /-- Deterministic deep-uniqueness + join-point mask inference from `(F, candidate, borrows, uniqs)`
-alone (zero certificate format change; always validated fail-closed by `checkDeepOwned`). -/
+alone (zero certificate format change; always validated fail-closed by `checkDeepOwned`):
+`ownSigsA`'s triple when the deep checker accepts it, `ownSigsB`'s otherwise. -/
 def inferDeepAuto (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
     DunSigs × Src.NatMap JUniq × Src.NatMap JDun :=
-  let jUniqsMap : Src.NatMap JUniq := (List.range F.size).foldl (init := .leaf) fun acc f =>
-    match F.fun? f, candidate.get? f with
-    | some fd, some body =>
-      let Γ0 := Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1
-      let ju := inferJUniq Γ0 body borrows uniqs F.ctors F.known
-      match ju with
-      | .leaf => acc
-      | _ => acc.insert f ju
-    | _, _ => acc
+  let jUniqsMap := inferJUniqMap F candidate borrows uniqs
   let (duns, jDunsMap) := inferDun F candidate borrows uniqs jUniqsMap
   if checkDeepOwned F candidate borrows uniqs duns jUniqsMap jDunsMap natCells then
     (duns, jUniqsMap, jDunsMap)
   else
-    let seedMap : Src.NatMap JUniq := (List.range F.size).foldl (init := .leaf) fun acc f =>
-      match candidate.get? f with
-      | some body =>
-        let ju := seedJUniqAuto body .leaf
-        match ju with
-        | .leaf => acc
-        | _ => acc.insert f ju
-      | none => acc
-    let (duns2, jDuns2) := inferDun F candidate borrows uniqs seedMap
+    let (duns2, jDuns2) := inferDun F candidate borrows uniqs (seedJUniqMap F candidate)
     (duns2, jDuns2, jDuns2)
 
 /-- Unified ownership checker (O2 live wiring): accepts any map accepted by `checkOwnedJ` at the

@@ -18,6 +18,10 @@ structure CodeAdmission (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
   /-- The program gate with the ownership checker in the mode (`checkScopedProgramN`; today's
   gate at the default, `CodeAdmission.scopedProgram`). -/
   gate : checkScopedProgramN natCells F bodies P borrows uniqs = true
+  /-- The ownership checker at this route's own signature triple `ownSigsC` (no deep-uniqueness
+  signatures), the triple the scalar activations are typed at. -/
+  ownedC : Own.Plain.checkOwnedJ F bodies borrows uniqs natCells
+    (Own.Plain.ownSigsC F bodies borrows uniqs natCells) = true
   consuming : consumeAll P = .ok pairs
   lowering : Rt.Lower.functions (tablesOf P pairs) (consumed P pairs) (rootsOf config P)
     (List.range P.base.size) = .ok functions

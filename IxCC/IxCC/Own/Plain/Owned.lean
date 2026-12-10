@@ -1180,18 +1180,6 @@ def checkContractOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
   contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
     dunsValid F borrows uniqs sigs.duns && (checkMapEJ F candidate borrows uniqs natCells sigs).isOk
 
-/-- The signature triple the producer offers the checker: no deep-uniqueness signatures and, for
-every numbered function with a body, the join `@[unique]` masks `effectiveJUniq` selects. The
-checker, `ArrayUniq`/`DropUniq` codegen and the Cfg proofs all read this one value. -/
-def ownSigs (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : OwnSigs :=
-  { jUniqs := (List.range F.size).foldl (init := .leaf) fun acc f =>
-      match F.fun? f, candidate.get? f with
-      | some fd, some body =>
-        acc.insert f (effectiveJUniq fd body borrows (borrows.getD f []) uniqs
-          (uniqs.getD f ([], false)) F.ctors F.known (!mapHasEnsureUnique candidate) natCells)
-      | _, _ => acc }
-
 /-- Ownership context extended with deep uniqueness `dun ⊆ uniq`. -/
 structure DeepCtx where
   ctx : Ctx := {}
@@ -2002,5 +1990,104 @@ def inferDun (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSi
   let (dFinal, jmFinal) := go 64 initDuns initJDuns
   let jmPruned := jmFinal.map pruneJUniq
   (dFinal, jmPruned)
+
+
+/-! ## The producer's signature triple
+
+`OwnSigs` is untrusted producer output: `checkOwnedJ` validates the one triple it is given. The
+producer offers three candidates and hands over the first that passes the checker's
+signature-dependent conjuncts (`sigsAccepted`). -/
+
+mutual
+/-- Join `@[unique]` masks assuming every join parameter of every join point unique. -/
+def seedJUniqAuto : Code → JUniq → JUniq
+  | .act _ k, acc | .bind _ _ k, acc | .reset _ _ _ _ _ k, acc
+  | .reuse _ _ _ _ _ k, acc | .dropSlot _ k, acc | .ensureUnique _ _ k, acc =>
+    seedJUniqAuto k acc
+  | .jp j ps _ _ body k, acc =>
+    let acc1 := acc.insert j (ps.map fun _ => true)
+    let acc2 := seedJUniqAuto body acc1
+    seedJUniqAuto k acc2
+  | .case _ alts dflt, acc =>
+    let acc1 := seedJUniqAutoAlts alts acc
+    seedJUniqAutoOpt dflt acc1
+  | .jmp .., acc | .ret .., acc | .tcall .., acc | .trap, acc => acc
+
+def seedJUniqAutoAlts : List Alt → JUniq → JUniq
+  | [], acc => acc
+  | .mk _ body :: rest, acc => seedJUniqAutoAlts rest (seedJUniqAuto body acc)
+
+def seedJUniqAutoOpt : Option Code → JUniq → JUniq
+  | none, acc => acc
+  | some c, acc => seedJUniqAuto c acc
+end
+
+/-- The join `@[unique]` masks `inferJUniq` proposes for every numbered function with a body,
+omitting empty ones. -/
+def inferJUniqMap (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) : Src.NatMap JUniq :=
+  (List.range F.size).foldl (init := .leaf) fun acc f =>
+    match F.fun? f, candidate.get? f with
+    | some fd, some body =>
+      let Γ0 := Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1
+      let ju := inferJUniq Γ0 body borrows uniqs F.ctors F.known
+      match ju with
+      | .leaf => acc
+      | _ => acc.insert f ju
+    | _, _ => acc
+
+/-- The seeded join masks (`seedJUniqAuto`) for every numbered function with a body, omitting
+empty ones. -/
+def seedJUniqMap (F : Fir.Program) (candidate : Src.NatMap Code) : Src.NatMap JUniq :=
+  (List.range F.size).foldl (init := .leaf) fun acc f =>
+    match candidate.get? f with
+    | some body =>
+      let ju := seedJUniqAuto body .leaf
+      match ju with
+      | .leaf => acc
+      | _ => acc.insert f ju
+    | none => acc
+
+/-- Candidate A: the deep-uniqueness signatures and join deep masks `inferDun` derives over the
+`inferJUniq` join masks. -/
+def ownSigsA (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) : OwnSigs :=
+  let jUniqs := inferJUniqMap F candidate borrows uniqs
+  let (duns, jDuns) := inferDun F candidate borrows uniqs jUniqs
+  { duns, jUniqs, jDuns }
+
+/-- Candidate B: `inferDun` over the seeded join masks; its join deep masks, bounded above by the
+seeds and pruned, serve as the join `@[unique]` masks too. -/
+def ownSigsB (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) : OwnSigs :=
+  let (duns, jDuns) := inferDun F candidate borrows uniqs (seedJUniqMap F candidate)
+  { duns, jUniqs := jDuns, jDuns }
+
+/-- Candidate C: no deep-uniqueness signatures and, for every numbered function with a body, the
+join `@[unique]` masks `effectiveJUniq` selects. -/
+def ownSigsC (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : OwnSigs :=
+  { jUniqs := (List.range F.size).foldl (init := .leaf) fun acc f =>
+      match F.fun? f, candidate.get? f with
+      | some fd, some body =>
+        acc.insert f (effectiveJUniq fd body borrows (borrows.getD f []) uniqs
+          (uniqs.getD f ([], false)) F.ctors F.known (!mapHasEnsureUnique candidate) natCells)
+      | _, _ => acc }
+
+/-- The two conjuncts of `checkOwnedJ` that read the signature triple. -/
+def sigsAccepted (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) (sigs : OwnSigs := {}) : Bool :=
+  dunsValid F borrows uniqs sigs.duns && (checkMapEJ F candidate borrows uniqs natCells sigs).isOk
+
+/-- The signature triple the producer offers the checker: the first of A, B, C that passes
+`sigsAccepted`, and C when none does. The checker, `ArrayUniq`/`DropUniq` codegen and the Cfg
+proofs all read this one value. -/
+def ownSigs (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : OwnSigs :=
+  let sa := ownSigsA F candidate borrows uniqs
+  if sigsAccepted F candidate borrows uniqs natCells sa then sa else
+  let sb := ownSigsB F candidate borrows uniqs
+  if sigsAccepted F candidate borrows uniqs natCells sb then sb else
+  ownSigsC F candidate borrows uniqs natCells
 
 end IxCC.Own.Plain

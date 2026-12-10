@@ -628,13 +628,16 @@ theorem checkOwnedJ_parts {F : Fir.Program} {candidate : Src.NatMap Code}
   simp only [checkOwnedJ, Bool.and_eq_true] at h
   exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, checkMapEJ_okS (except_isOk h.2), h.1.1.1.2, h.1.1.2, h.1.2⟩
 
-/-! ### The producer's triple `ownSigs` -/
+/-! ### The producer's triple `ownSigs`
 
-@[simp] theorem ownSigs_duns {F : Fir.Program} {candidate : Src.NatMap Code} {borrows : BorrowSigs}
-    {uniqs : UniqSigs} : (ownSigs F candidate borrows uniqs nc).duns = .leaf := rfl
+Candidate C (`ownSigsC`) passes whenever the inferring checker accepts; `ownSigs` returns the first
+candidate that passes, so it passes too. -/
 
-@[simp] theorem ownSigs_jDuns {F : Fir.Program} {candidate : Src.NatMap Code} {borrows : BorrowSigs}
-    {uniqs : UniqSigs} : (ownSigs F candidate borrows uniqs nc).jDuns = .leaf := rfl
+@[simp] theorem ownSigsC_duns {F : Fir.Program} {candidate : Src.NatMap Code} {borrows : BorrowSigs}
+    {uniqs : UniqSigs} : (ownSigsC F candidate borrows uniqs nc).duns = .leaf := rfl
+
+@[simp] theorem ownSigsC_jDuns {F : Fir.Program} {candidate : Src.NatMap Code} {borrows : BorrowSigs}
+    {uniqs : UniqSigs} : (ownSigsC F candidate borrows uniqs nc).jDuns = .leaf := rfl
 
 private theorem foldl_ownSigs_get?_not_mem (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs) (uniqs : UniqSigs) (fs : List Nat) (acc : Src.NatMap JUniq) {f : Nat}
@@ -677,17 +680,17 @@ private theorem foldl_ownSigs_get? (F : Fir.Program) (candidate : Src.NatMap Cod
       simp only [hfd, hbody, Src.NatMap.get?_insert_self]
     · exact ih hrestNd _ hmem'
 
-/-- `ownSigs` holds, for each numbered function, the join masks `effectiveJUniq` selects. -/
-theorem ownSigs_jUniqs_getD {F : Fir.Program} {candidate : Src.NatMap Code} {borrows : BorrowSigs}
+/-- `ownSigsC` holds, for each numbered function, the join masks `effectiveJUniq` selects. -/
+theorem ownSigsC_jUniqs_getD {F : Fir.Program} {candidate : Src.NatMap Code} {borrows : BorrowSigs}
     {uniqs : UniqSigs} {f : Nat} {fd : Fir.Fun} {body : Code}
     (hf : f < F.size) (hfd : F.fun? f = some fd) (hbody : candidate.get? f = some body) :
-    (ownSigs F candidate borrows uniqs nc).jUniqs.getD f .leaf =
+    (ownSigsC F candidate borrows uniqs nc).jUniqs.getD f .leaf =
       effectiveJUniq fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
         F.ctors F.known (!mapHasEnsureUnique candidate) nc := by
-  have h : (ownSigs F candidate borrows uniqs nc).jUniqs.get? f = _ :=
+  have h : (ownSigsC F candidate borrows uniqs nc).jUniqs.get? f = _ :=
     foldl_ownSigs_get? (nc := nc) F candidate borrows uniqs (List.range F.size)
       List.nodup_range .leaf (List.mem_range.mpr hf) hfd hbody
-  change ((ownSigs F candidate borrows uniqs nc).jUniqs.get? f).getD .leaf = _
+  change ((ownSigsC F candidate borrows uniqs nc).jUniqs.get? f).getD .leaf = _
   rw [h]
   rfl
 
@@ -716,15 +719,15 @@ theorem checkBodyEJ_effective_iff {fd : Fir.Fun} {body : Code} {borrows : Borrow
       | ok u => cases u; simp [hleaf, Except.isOk, Except.toBool]
       | error e' => simp [hleaf, Except.isOk, Except.toBool]
 
-private theorem checkFunsJ_ownSigs_iff {F : Fir.Program} {candidate : Src.NatMap Code}
+private theorem checkFunsJ_ownSigsC_iff {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} :
     ∀ (fs : List Fir.FunId), (∀ f, f ∈ fs → f < F.size) →
       (checkFunsJ F candidate fs borrows uniqs (!mapHasEnsureUnique candidate) nc
-          (ownSigs F candidate borrows uniqs nc) = .ok () ↔
+          (ownSigsC F candidate borrows uniqs nc) = .ok () ↔
         checkFuns F candidate fs borrows uniqs (!mapHasEnsureUnique candidate) nc = .ok ())
   | [], _ => by simp [checkFunsJ, checkFuns]
   | g :: gs, hrange => by
-    have ih := checkFunsJ_ownSigs_iff (F := F) (candidate := candidate) (borrows := borrows)
+    have ih := checkFunsJ_ownSigsC_iff (F := F) (candidate := candidate) (borrows := borrows)
       (uniqs := uniqs) gs (fun f hf => hrange f (List.mem_cons_of_mem g hf))
     unfold checkFunsJ checkFuns
     cases hg : F.fun? g with
@@ -735,15 +738,15 @@ private theorem checkFunsJ_ownSigs_iff {F : Fir.Program} {candidate : Src.NatMap
       | some body =>
         have key : checkBodyEJ gd body borrows (borrows.getD g []) uniqs (uniqs.getD g ([], false))
             F.ctors F.known (!mapHasEnsureUnique candidate) nc
-            (ownSigs F candidate borrows uniqs nc).duns
-            ((ownSigs F candidate borrows uniqs nc).duns.getD g ([], false))
-            ((ownSigs F candidate borrows uniqs nc).jUniqs.getD g .leaf)
-            ((ownSigs F candidate borrows uniqs nc).jDuns.getD g .leaf) =
+            (ownSigsC F candidate borrows uniqs nc).duns
+            ((ownSigsC F candidate borrows uniqs nc).duns.getD g ([], false))
+            ((ownSigsC F candidate borrows uniqs nc).jUniqs.getD g .leaf)
+            ((ownSigsC F candidate borrows uniqs nc).jDuns.getD g .leaf) =
           checkBodyEJ gd body borrows (borrows.getD g []) uniqs (uniqs.getD g ([], false))
             F.ctors F.known (!mapHasEnsureUnique candidate) nc .leaf ([], false)
             (effectiveJUniq gd body borrows (borrows.getD g []) uniqs (uniqs.getD g ([], false))
               F.ctors F.known (!mapHasEnsureUnique candidate) nc) .leaf := by
-          rw [ownSigs_jUniqs_getD (hrange g List.mem_cons_self) hg hb]
+          rw [ownSigsC_jUniqs_getD (hrange g List.mem_cons_self) hg hb]
           rfl
         simp only [key]
         cases hc : checkBodyE gd body borrows (borrows.getD g []) uniqs (uniqs.getD g ([], false))
@@ -774,25 +777,33 @@ theorem dunsValid_leaf (F : Fir.Program) (borrows : BorrowSigs) (uniqs : UniqSig
   · intro f _
     cases F.fun? f <;> simp [Src.NatMap.get?]
 
-/-- At the producer's C triple the checker's body check decides exactly what the inferring
+/-- At candidate C the checker's body check decides exactly what the inferring
 checker's does. -/
-theorem checkMapEJ_ownSigs_isOk {F : Fir.Program} {candidate : Src.NatMap Code}
+theorem checkMapEJ_ownSigsC_isOk {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} :
-    (checkMapEJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc)).isOk =
+    (checkMapEJ F candidate borrows uniqs nc (ownSigsC F candidate borrows uniqs nc)).isOk =
       (checkMapE F candidate borrows uniqs nc).isOk := by
-  have hmap : checkMapEJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc) = .ok () ↔
+  have hmap : checkMapEJ F candidate borrows uniqs nc (ownSigsC F candidate borrows uniqs nc) = .ok () ↔
       checkMapE F candidate borrows uniqs nc = .ok () := by
     unfold checkMapEJ checkMapE
     cases hs : sameShape F.funs candidate
     · constructor <;> intro h <;> cases h
     · simp only [↓reduceIte]
-      exact checkFunsJ_ownSigs_iff _ (fun f hf => List.mem_range.mp hf)
+      exact checkFunsJ_ownSigsC_iff _ (fun f hf => List.mem_range.mp hf)
   cases h1 : checkMapE F candidate borrows uniqs nc with
   | ok u => cases u; rw [hmap.mpr h1]
   | error e =>
-    cases h2 : checkMapEJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc) with
+    cases h2 : checkMapEJ F candidate borrows uniqs nc (ownSigsC F candidate borrows uniqs nc) with
     | ok u => cases u; rw [hmap.mp h2] at h1; cases h1
     | error e' => rfl
+
+theorem ownSigsC_accepts {F : Fir.Program} {candidate : Src.NatMap Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (h : (checkMapE F candidate borrows uniqs nc).isOk = true) :
+    sigsAccepted F candidate borrows uniqs nc (ownSigsC F candidate borrows uniqs nc) = true := by
+  simp only [sigsAccepted, Bool.and_eq_true]
+  exact ⟨by rw [ownSigsC_duns]; exact dunsValid_leaf F borrows uniqs,
+    checkMapEJ_ownSigsC_isOk.trans h⟩
 
 /-- Whenever the inferring checker accepts the bodies, the producer's triple passes the two
 signature-dependent conjuncts of `checkOwnedJ`. -/
@@ -801,8 +812,17 @@ theorem ownSigs_accepts {F : Fir.Program} {candidate : Src.NatMap Code}
     (h : (checkMapE F candidate borrows uniqs nc).isOk = true) :
     dunsValid F borrows uniqs (ownSigs F candidate borrows uniqs nc).duns = true ∧
       (checkMapEJ F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc)).isOk =
-        true :=
-  ⟨by rw [ownSigs_duns]; exact dunsValid_leaf F borrows uniqs, checkMapEJ_ownSigs_isOk.trans h⟩
+        true := by
+  have hs : sigsAccepted F candidate borrows uniqs nc (ownSigs F candidate borrows uniqs nc) =
+      true := by
+    unfold ownSigs
+    dsimp only
+    split
+    · assumption
+    · split
+      · assumption
+      · exact ownSigsC_accepts h
+  simpa only [sigsAccepted, Bool.and_eq_true] using hs
 
 /-- Every map the inferring checker accepts is accepted at the producer's triple. -/
 theorem checkOwnedJ_ownSigs_of_checkOwned {F : Fir.Program} {candidate : Src.NatMap Code}

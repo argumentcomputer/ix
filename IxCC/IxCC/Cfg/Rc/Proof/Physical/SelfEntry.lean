@@ -16,6 +16,8 @@ context. The Cfg map is the frame's; the callee starts with exactly its paramete
 theorem self_entry_activationN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
+    (ownedC : Own.Plain.checkOwnedJ F bodies borrows uniqs nc
+      (Own.Plain.ownSigsC F bodies borrows uniqs nc) = true)
     {pairs : List (Nat × Cfg.Fun)} (consuming : consumeAll P = .ok pairs)
     (rawChecked : Raw.rawOk P.raw (consumed P pairs) = true) {lp : Lir.Program}
     {H : Heap nc} {addresses : AddressMap} {external : Nat → Nat} {priv : Nat → Prop}
@@ -53,7 +55,7 @@ theorem self_entry_activationN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
         (Own.Plain.selectOwnedVals bs fields) [] [] []
         body (funcFirst bodies source.fn sourceFunction) function after final
         borrows uniqs retU priv .leaf []
-        ((Own.Plain.ownSigs F bodies borrows uniqs nc).jUniqs.getD source.fn .leaf)
+        ((Own.Plain.ownSigsC F bodies borrows uniqs nc).jUniqs.getD source.fn .leaf)
         (!Own.Plain.mapHasEnsureUnique bodies) ∧
       after.fn = source.fn ∧
       Sem.Star (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} cost
@@ -72,7 +74,7 @@ theorem self_entry_activationN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
     generate_size (checkScopedProgramN_generate checked)
   have nativeRange : source.fn < P.base.size := by simpa only [programSize] using range
   obtain ⟨body, _, bodyLookup, erased, typed, fresh, sourceScope⟩ :=
-    checked_owned_bodyN checked sourceLookup
+    checked_owned_bodyN checked ownedC sourceLookup
   obtain ⟨entryFd, entryBlock, entryLookup, entryBlockLookup, entryParams, entryLength, _, bounds⟩ :=
     checked_entry_blockN checked range sourceLookup bodyLookup
   have sameEntry : entryFd = fd := Option.some.inj (entryLookup.symm.trans lookup)
@@ -128,7 +130,7 @@ theorem self_entry_activationN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
           (uniqs.getD source.fn ([], false)).2 F.ctors F.known priv
           (strictCtor0 := !Own.Plain.mapHasEnsureUnique bodies)
           huniq hprivC hprivArgs
-          (jUniqs := (Own.Plain.ownSigs F bodies borrows uniqs nc).jUniqs.getD source.fn .leaf),
+          (jUniqs := (Own.Plain.ownSigsC F bodies borrows uniqs nc).jUniqs.getD source.fn .leaf),
         typed, entryAt', ⟨frame.lookup, entered, registers, raws,
           frame.bounded.bindAll _ (Own.Plain.dens_bounded den),
           frame.compatible.bindAll _ _ compatible⟩, sourceScope, rfl, ?_⟩
@@ -148,6 +150,8 @@ theorem self_entry_activationN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
 theorem self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    (ownedC : Own.Plain.checkOwnedJ F bodies borrows uniqs false
+      (Own.Plain.ownSigsC F bodies borrows uniqs false) = true)
     {pairs : List (Nat × Cfg.Fun)} (consuming : consumeAll P = .ok pairs)
     (rawChecked : Raw.rawOk P.raw (consumed P pairs) = true) {lp : Lir.Program}
     {H : Heap} {addresses : AddressMap} {external : Nat → Nat} {priv : Nat → Prop}
@@ -185,13 +189,13 @@ theorem self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
         (Own.Plain.selectOwnedVals bs fields) [] [] []
         body (funcFirst bodies source.fn sourceFunction) function after final
         borrows uniqs retU priv .leaf []
-        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD source.fn .leaf)
+        ((Own.Plain.ownSigsC F bodies borrows uniqs).jUniqs.getD source.fn .leaf)
         (!Own.Plain.mapHasEnsureUnique bodies) ∧
       after.fn = source.fn ∧
       Sem.Star (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} cost
         {mem, ctx := context, stack := final :: callers} ∧ 1 ≤ cost) ∨
     Sem.Fails (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} :=
-  self_entry_activationN checked consuming rawChecked sourceLookup sourceState frame arguments den
+  self_entry_activationN checked ownedC consuming rawChecked sourceLookup sourceState frame arguments den
     balance hbrw huniq hprivC hprivArgs arity running mem context sourceCallers callers
 
 end IxCC.Cfg.Rc.Native.Spec

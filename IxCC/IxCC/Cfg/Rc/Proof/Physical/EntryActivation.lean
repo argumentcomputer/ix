@@ -13,23 +13,44 @@ open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Rc.Procs IxCC.Rt.Proof
 open IxCC.Own.Plain (Ctx JCtx checkCode)
 
-/-- The body the map holds for a numbered function, checked from its parameters with its
-borrow and uniqueness masks. -/
-theorem checked_owned_bodyN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+/-- The body the map holds for a numbered function, its erasure, and its scope, from the program
+gate alone (no signature triple). -/
+theorem checked_body_shape {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true) {f : Nat} {source : Fir.Fun}
-    (sourceLookup : F.fun? f = some source) :
+    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
+    {f : Nat} {source : Fir.Fun} (sourceLookup : F.fun? f = some source) :
     ∃ body, f < F.size ∧ bodies.get? f = some body ∧ Own.Plain.eraseCode body = source.body ∧
-      checkCode .leaf
-        (Ctx.entryWith (source.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1)
-        body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known
-        ((Own.Plain.ownSigs F bodies borrows uniqs nc).jUniqs.getD f .leaf)
-        (!Own.Plain.mapHasEnsureUnique bodies) nc = .ok () ∧
       Own.Plain.fresh [] (source.params.map Prod.fst) = true ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (source.params.map Prod.fst)
         (Own.Plain.stackArities []) (Own.Plain.eraseCode body) = true := by
   have range := checkScopedProgramN_dense checked sourceLookup
   obtain ⟨domain, _, checkedBodies, _⟩ := checkScopedProgramN_ownedParts checked
+  obtain ⟨body, bodyLookup, erased, _⟩ := checkedBodies f source range sourceLookup
+  obtain ⟨_, fresh, scope⟩ := Own.Plain.programDomain_function domain range sourceLookup
+  refine ⟨body, range, bodyLookup, erased, fresh, ?_⟩
+  rw [erased]
+  exact scope
+
+/-- The body the map holds for a numbered function, checked from its parameters with its
+borrow and uniqueness masks at the scalar route's own signature triple `ownSigsC` (no
+deep-uniqueness signatures). -/
+theorem checked_owned_bodyN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
+    (ownedC : Own.Plain.checkOwnedJ F bodies borrows uniqs nc
+      (Own.Plain.ownSigsC F bodies borrows uniqs nc) = true) {f : Nat} {source : Fir.Fun}
+    (sourceLookup : F.fun? f = some source) :
+    ∃ body, f < F.size ∧ bodies.get? f = some body ∧ Own.Plain.eraseCode body = source.body ∧
+      checkCode .leaf
+        (Ctx.entryWith (source.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1)
+        body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known
+        ((Own.Plain.ownSigsC F bodies borrows uniqs nc).jUniqs.getD f .leaf)
+        (!Own.Plain.mapHasEnsureUnique bodies) nc = .ok () ∧
+      Own.Plain.fresh [] (source.params.map Prod.fst) = true ∧
+      Own.Plain.scopeOk (Own.Plain.signatures F) (source.params.map Prod.fst)
+        (Own.Plain.stackArities []) (Own.Plain.eraseCode body) = true := by
+  have range := checkScopedProgramN_dense checked sourceLookup
+  obtain ⟨domain, _, checkedBodies, _⟩ := Own.Plain.checkOwnedJ_parts ownedC
   obtain ⟨body, bodyLookup, erased, typed⟩ := checkedBodies f source range sourceLookup
   obtain ⟨_, fresh, scope⟩ := Own.Plain.programDomain_function domain range sourceLookup
   refine ⟨body, range, bodyLookup, erased, typed, fresh, ?_⟩
@@ -38,18 +59,20 @@ theorem checked_owned_bodyN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Cod
 
 theorem checked_owned_body {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true) {f : Nat} {source : Fir.Fun}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    (ownedC : Own.Plain.checkOwnedJ F bodies borrows uniqs false
+      (Own.Plain.ownSigsC F bodies borrows uniqs false) = true) {f : Nat} {source : Fir.Fun}
     (sourceLookup : F.fun? f = some source) :
     ∃ body, f < F.size ∧ bodies.get? f = some body ∧ Own.Plain.eraseCode body = source.body ∧
       checkCode .leaf
         (Ctx.entryWith (source.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1)
         body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known
-        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+        ((Own.Plain.ownSigsC F bodies borrows uniqs).jUniqs.getD f .leaf)
         (!Own.Plain.mapHasEnsureUnique bodies) = .ok () ∧
       Own.Plain.fresh [] (source.params.map Prod.fst) = true ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (source.params.map Prod.fst)
         (Own.Plain.stackArities []) (Own.Plain.eraseCode body) = true :=
-  checked_owned_bodyN checked sourceLookup
+  checked_owned_bodyN checked ownedC sourceLookup
 
 /-- Actual checked entry constructs the complete source/native activation over the typing
 context, including `@[borrowed]`, `@[unique]`, and `priv` isolation invariants. All register-name
@@ -59,6 +82,8 @@ theorem entry_activationN {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
+    (ownedC : Own.Plain.checkOwnedJ F bodies borrows uniqs nc
+      (Own.Plain.ownSigsC F bodies borrows uniqs nc) = true)
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
     (consuming : consumeAll P = .ok pairs)
     (lowered : Rt.Lower.functions (tablesOf P pairs) (consumed P pairs) (rootsOf config P)
@@ -105,11 +130,11 @@ theorem entry_activationN {config : Rt.Config} {F : Fir.Program}
         {fn := f, blk := 0, rest := block.body, env := Own.bindAll .leaf params values}
         {fn := f, label := offset, pos := 0, env := targetEnv}
         borrows uniqs retU priv .leaf []
-        ((Own.Plain.ownSigs F bodies borrows uniqs nc).jUniqs.getD f .leaf)
+        ((Own.Plain.ownSigsC F bodies borrows uniqs nc).jUniqs.getD f .leaf)
         (!Own.Plain.mapHasEnsureUnique bodies) := by
   dsimp only
   obtain ⟨body, range, bodyLookup, erased, typed, fresh, scope⟩ :=
-    checked_owned_bodyN checked sourceLookup
+    checked_owned_bodyN checked ownedC sourceLookup
   have generation := (checkScopedProgramN_generate checked)
   have rangeP : f < P.base.size := by rw [generate_size generation]; exact range
   obtain ⟨fd, block, lookup, blockLookup, params, length, _, bounds⟩ :=
@@ -130,7 +155,7 @@ theorem entry_activationN {config : Rt.Config} {F : Fir.Program}
       fresh balance hbrw borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known priv
       (strictCtor0 := !Own.Plain.mapHasEnsureUnique bodies)
       huniq hprivC hprivArgs
-      (jUniqs := (Own.Plain.ownSigs F bodies borrows uniqs nc).jUniqs.getD f .leaf),
+      (jUniqs := (Own.Plain.ownSigsC F bodies borrows uniqs nc).jUniqs.getD f .leaf),
     typed, atEntry, ⟨consumedLookup, cursor, registers, raws,
       (Own.Plain.envBounded_empty H.size).bindAll _ (Own.Plain.dens_bounded den),
       FusedCtorOk.empty.bindAll _ _ compatible⟩,
@@ -159,6 +184,8 @@ theorem entry_activation {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    (ownedC : Own.Plain.checkOwnedJ F bodies borrows uniqs false
+      (Own.Plain.ownSigsC F bodies borrows uniqs false) = true)
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
     (consuming : consumeAll P = .ok pairs)
     (lowered : Rt.Lower.functions (tablesOf P pairs) (consumed P pairs) (rootsOf config P)
@@ -205,9 +232,9 @@ theorem entry_activation {config : Rt.Config} {F : Fir.Program}
         {fn := f, blk := 0, rest := block.body, env := Own.bindAll .leaf params values}
         {fn := f, label := offset, pos := 0, env := targetEnv}
         borrows uniqs retU priv .leaf []
-        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+        ((Own.Plain.ownSigsC F bodies borrows uniqs).jUniqs.getD f .leaf)
         (!Own.Plain.mapHasEnsureUnique bodies) :=
-  entry_activationN checked consuming lowered main sourceLookup den balance hbrw huniq hprivC
+  entry_activationN checked ownedC consuming lowered main sourceLookup den balance hbrw huniq hprivC
     hprivArgs represented compatible arity sourceCallers mem context callers
 
 

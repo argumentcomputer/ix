@@ -50,13 +50,13 @@ theorem entry_resultN {natCells : Bool}
     | loc _ | lit _ | erased => exact hu
     | ctor0 _ => exact fun _ => hu rfl
   obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, lookup, blockLookup, erased,
-    entered, trace, sourceStep, activation⟩ := entry_activationN admission.gate
+    entered, trace, sourceStep, activation⟩ := entry_activationN admission.gate admission.ownedC
       admission.consuming admission.lowering main sourceLookup den balance hbrw huniqW
       (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
       (SlotsRel.of_tagged entry represented) compatible arity [] memory context callers
   have body := complete [] code H addresses external (uniqs.getD f ([], false)).2 (fun _ => False)
     .leaf []
-    ((Own.Plain.ownSigs F bodies borrows uniqs natCells).jUniqs.getD f .leaf)
+    ((Own.Plain.ownSigsC F bodies borrows uniqs natCells).jUniqs.getD f .leaf)
     (sourceFunction.params.map Prod.fst)
     (Ctx.entryWith (sourceFunction.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1) .leaf
     (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)

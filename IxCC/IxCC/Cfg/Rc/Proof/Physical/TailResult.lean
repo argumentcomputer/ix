@@ -128,7 +128,8 @@ theorem tail_resultN {natCells : Bool}
     have sameCallee : calleeSource = sourceFunction :=
       Option.some.inj (calleeLookup.symm.trans sourceLookup)
     subst calleeSource
-    rcases self_entry_activationN admission.gate admission.consuming admission.rawOk sourceLookup
+    rcases self_entry_activationN admission.gate admission.ownedC admission.consuming admission.rawOk
+      sourceLookup
         entryLayout before.frame ownArgs den balance hbrw huniq
         before.owned.privClosed hprivArgs fieldsArity before.running
         memory context [] callers with entered | failure
@@ -136,7 +137,7 @@ theorem tail_resultN {natCells : Bool}
       apply ResultAt.charge trace charged hreach hpriv history
       intro next' clockEq
       have execution := smaller next' (by omega) [] body H addresses external retU priv .leaf []
-        ((Own.Plain.ownSigs F bodies borrows uniqs natCells).jUniqs.getD source.fn .leaf)
+        ((Own.Plain.ownSigsC F bodies borrows uniqs natCells).jUniqs.getD source.fn .leaf)
         (sourceFunction.params.map Prod.fst)
         (Ctx.entryWith (sourceFunction.params.map Prod.fst) bs us) .leaf
         (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)
@@ -176,7 +177,7 @@ theorem tail_resultN {natCells : Bool}
         outputLookup, pos, term, evaluated⟩ := success
       obtain ⟨originalFd, block, consumedFd, callee, targetEnv, offset, body, calleeCfgLookup,
         calleeBlockLookup, erased, entered, traceEntry, _, activation⟩ :=
-        entry_activationN admission.gate admission.consuming admission.lowering main
+        entry_activationN admission.gate admission.ownedC admission.consuming admission.lowering main
           calleeLookup (priv := priv) den balance hbrw huniq
           before.owned.privClosed hprivArgs represented compatible
           fieldsArity [] memory context callers
@@ -187,7 +188,7 @@ theorem tail_resultN {natCells : Bool}
       apply ResultAt.charge trace (Nat.le_refl 1) hreach hpriv history
       intro next' clockEq
       have execution := smaller next' (by omega) [] body H addresses external retU priv .leaf []
-        ((Own.Plain.ownSigs F bodies borrows uniqs natCells).jUniqs.getD f .leaf)
+        ((Own.Plain.ownSigsC F bodies borrows uniqs natCells).jUniqs.getD f .leaf)
         (calleeSource.params.map Prod.fst)
         (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
         (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)

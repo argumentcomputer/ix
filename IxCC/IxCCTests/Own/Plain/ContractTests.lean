@@ -677,7 +677,8 @@ private def arrPlainProg : Fir.Program :=
 
 #guard arrPlainProg.hasArrPrim == true
 #guard checkOwnedAuto arrPlainProg forgedPlainBodies .leaf .leaf ==
-  checkOwned arrPlainProg forgedPlainBodies .leaf .leaf
+  checkOwnedJ arrPlainProg forgedPlainBodies .leaf .leaf false
+    (ownSigs arrPlainProg forgedPlainBodies .leaf .leaf false)
 
 -- Negative control M17: Semantic `@[no_rc]` rejects `.reset` on a shallow-unique (`uniq = true`,
 -- `dun = false`) constructor holding a shared field (preventing dynamic shared-RC decrements on
