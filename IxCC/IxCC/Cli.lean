@@ -29,7 +29,7 @@ import IxCK.Host.Limits
 
 ```text
 ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o
-    [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]] [--nat-cells | --nat-cells-two]
+    [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]] [--nat-cells]
     [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]
     [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]
     [--exe FILE [--no-embed-cert | --cert-mode 01|02] [--machine|--stdin] [--stack BYTES] [--region BYTES]]
@@ -294,9 +294,6 @@ structure Options where
   /-- `--nat-cells`: the uncertified big-`Nat` staging route (`Recheck.NatCells.produceObject`):
   naturals from `2^63` on as leaf cells, an object and no certificate. Only with `--replay-only`. -/
   natCells : Bool := false
-  /-- `--nat-cells-two`: `--nat-cells` with the two-copy layout (`Cfg.Rc.NatCells.lowerNative`'s
-  `twoCopy`); `--nat-cells` alone lowers every function once. -/
-  natCellsTwo : Bool := false
   /-- `--bignat-lib FILE`: pre-frozen `ixcc/bignat-bootstrap/1` or pre-compiled
   `ixcc/bignat-compiled/1` library JSON for `--bignat`, `check-cert`, or `verify-exe`. -/
   bignatLib : Option FilePath := none
@@ -383,7 +380,6 @@ def usage : String :=
     "  --nat-cells (with --replay-only; -o, or --exe with --no-embed-cert): uncertified big-Nat",
     "      staging route; naturals from 2^63 on as leaf cells; emits an object or executable and no",
     "      certificate (no replay); refused at every other level; each function lowered once;",
-    "  --nat-cells-two: --nat-cells with a fast copy (deopt stubs) and a generic copy per function;",
     "--split-recheck and --check-ct are experimental and need --experimental; their results are",
     "      advisory and not covered by the certificate, the claim or the .ix.cert trailer:",
     "  --split-recheck replays the back half per function (Recheck.Split) instead of monolithically;",
@@ -529,7 +525,6 @@ def parseRest (o : Options) : List String → Except String Options
   | "--replay-only" :: rest => do parseRest (← setCertLevel o .replayOnly) rest
   | "--bignat" :: rest => parseRest { o with bignat := true } rest
   | "--nat-cells" :: rest => parseRest { o with natCells := true } rest
-  | "--nat-cells-two" :: rest => parseRest { o with natCells := true, natCellsTwo := true } rest
   | "--bignat-lib" :: f :: rest => parseRest { o with bignatLib := some f } rest
   | "--bignat-validated-lib" :: rest => parseRest { o with bignatValidatedLib := true } rest
   | "--expect-bignat-digest" :: a :: rest =>
@@ -2087,7 +2082,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   let cfg := { Config.forInput {} inp with isa := some (o.isa.getD .base), requireIsa := o.isa }
   if o.natCells then
     let p ← phase .declined (lift fun _ => withRetry cfg fun cfg =>
-      Recheck.NatCells.produceObject cfg inp {} o.natCellsTwo)
+      Recheck.NatCells.produceObject cfg inp)
     let mut outputs : Array Output := #[]
     if let some f := o.out then outputs := outputs.push { path := f, bytes := p.backend.object }
     if let some f := o.exe then

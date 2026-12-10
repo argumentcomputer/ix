@@ -5,8 +5,7 @@ import IxCC.CompileClaim
 
 /-! # The uncertified big-`Nat` route (`IxCC.Recheck.NatCells`)
 
-`ixcc compile --nat-cells` (only with `--replay-only`; `--nat-cells-two` for the two-copy layout,
-`twoCopy`): the plain-RC `--opt` producer
+`ixcc compile --nat-cells` (only with `--replay-only`): the plain-RC `--opt` producer
 (`OptReplay.finishPlainRcOptWith`'s steps) with the lowering `Cfg.Rc.NatCells.lowerPublic`
 (design `plans/onerc/design.md` §10.2.4). It emits an object (`-o`) and, with
 `--exe FILE --no-embed-cert`, the executable of the first root (`buildExe`), and no certificate:
@@ -56,8 +55,8 @@ def buildExe (p : Produced) (layout : X86.Exe.Layout) : Except Err ByteArray := 
   | .error e => throw { stage := .exe, code := "exe.write", message := e.render }
 
 /-- Produce the object of `inp` with naturals' leaf cells (no certificate, no replay). -/
-def produceObject (cfg : Config) (inp : Recheck.Input) (slow : Rt.NatCells.NatSlow := {})
-    (twoCopy : Bool := false) : Except Err Produced := do
+def produceObject (cfg : Config) (inp : Recheck.Input) (slow : Rt.NatCells.NatSlow := {}) :
+    Except Err Produced := do
   let cfg := cfg.forInput inp
   let front ← RcReplay.produceFir cfg inp
   RcReplay.withPlainRcProposal front fun _ ownJson => do
@@ -74,7 +73,7 @@ def produceObject (cfg : Config) (inp : Recheck.Input) (slow : Rt.NatCells.NatSl
       throw { stage := .rt, code := "rt.string",
               message := "surviving string literal on the plain-RC path" }
     let lowered ← (Cfg.Rc.NatCells.lowerPublic { names := cfg.names } front.fir admittedOwn.bodies
-        candidate admittedOwn.borrows admittedOwn.uniqs {} slow twoCopy).mapError fun message =>
+        candidate admittedOwn.borrows admittedOwn.uniqs {} slow).mapError fun message =>
       { stage := .rt, code := "rc.lower", message }
     let (compactLir, gcMap) := Lir.Gc.compactExports (Lir.Opt.run lowered.runtime.program)
     let layout : Cfg.Rc.Native.Layout :=
