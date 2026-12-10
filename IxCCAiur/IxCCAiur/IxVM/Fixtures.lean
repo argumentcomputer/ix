@@ -1592,6 +1592,25 @@ private def mkF42Const (b1 : WBinderNode) : WConstant :=
   let rejCtxPropext := !checkBindingAnchorsFinalFO ctxBadPropext
   let ctxBadTrue := Ix.Kernel.mkFinalEnv (Ix.Kernel.mkFinalTrie [.indInfo ⟨.role .true, [], .sort (.succ .zero)⟩ {}]) 1
   let rejCtxTrue := !checkBindingAnchorsFinalFO ctxBadTrue
+  -- Positive control on 1-based `mkFinalTrie` counters (`#639` regression guard):
+  let goodAnchorCis : List (Ix.Kernel.ConstantInfo .anon) := [
+    Ix.Kernel.eqA,
+    Ix.Kernel.iffA, Ix.Kernel.iffIntroA, Ix.Kernel.iffRecA,
+    Ix.Kernel.nonemptyA, Ix.Kernel.nonemptyIntroA, Ix.Kernel.nonemptyRecA,
+    .axiomInfo Ix.Kernel.propextA,
+    .axiomInfo Ix.Kernel.choiceA,
+    .indInfo Ix.Kernel.trueCvA {},
+    .ctorInfo Ix.Kernel.trueIntroCvA 0 0,
+    .indInfo { name := .role .and, levelParams := [], type := Ix.Kernel.andSpecTy } {},
+    .ctorInfo { name := .role .andIntro, levelParams := [], type := Ix.Kernel.andIntroSpecTy } 2 2,
+    .recInfo { name := .role .andRec, levelParams := [0], type := Ix.Kernel.andRecSpecTy } 4 4 [],
+    .recInfo { name := .role .boolRec, levelParams := [0], type := Ix.Kernel.boolRecSpecTy } 3 3 []
+  ]
+  let ctxGoodAnchors := Ix.Kernel.mkFinalEnv (Ix.Kernel.mkFinalTrie goodAnchorCis) 15
+  let okGoodAnchors := checkBindingAnchorsFinalFO ctxGoodAnchors
+  let ctxGoodPlusSorry := Ix.Kernel.mkFinalEnv
+    (Ix.Kernel.mkFinalTrie (.axiomInfo ⟨Ix.Kernel.sorryAxName, [0], .sort .zero⟩ :: goodAnchorCis)) 16
+  let rejGoodPlusSorry := !checkBindingAnchorsFinalFO ctxGoodPlusSorry
   let dummyDef : WConstant :=
     { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0, typ := .sort 0, value := .sort 0 }
       sharing := [], refs := [], univs := [.zero], binders := [] }
@@ -1610,6 +1629,7 @@ private def mkF42Const (b1 : WBinderNode) : WConstant :=
   let rejRoleNatRec := !roleBindingKindOk default realBlake3Words stBind { roleIdx := 3, addr := badRecAddr }
   rejCT && rejSorryDef && rejForgedTrue &&
   rejEmpty && rejCtxSorry && rejCtxCT && rejCtxPropext && rejCtxTrue &&
+  okGoodAnchors && rejGoodPlusSorry &&
   rejRoleSorry && rejRoleCT && rejRoleTrue && rejRolePropext && rejRoleNatRec
 
 -- 34e (F51 — Negative controls): Modeled 2-inductive `.muts` block carrying an inline `.recr` is

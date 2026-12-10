@@ -58,7 +58,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/pipeline-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "af9136845dae22ace2726fe6abae441a7b8dec556237ae04c03812a4a27f8510"
+def pinnedDigest : String := "76a25dc063847ac4b63ede72799301dda2318a75db7d2e9e182a6d01c7bb79d5"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

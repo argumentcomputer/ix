@@ -11543,13 +11543,17 @@ def checkBindingAnchorsFinalFO (ctx : FinalEnv .anon) : Bool :=
   let okPropext := match finalFind? ctx.trie propextName with
     | some ci =>
       match ci with
-      | .axiomInfo cv => stdAxiomOkIdx ctx.trie 0 cv && (anchorMismatch?FO cv).isNone
+      | .axiomInfo cv =>
+        optIsEqAFO (finalFind? ctx.trie eqName) && checkIffPinnedFinalFO ctx &&
+          constantValMatchesPinFO cv propextA && (anchorMismatch?FO cv).isNone
       | .defnInfo .. | .thmInfo .. | .indInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ => false
     | none => false
   let okChoice := match finalFind? ctx.trie choiceName with
     | some ci =>
       match ci with
-      | .axiomInfo cv => stdAxiomOkIdx ctx.trie 0 cv && (anchorMismatch?FO cv).isNone
+      | .axiomInfo cv =>
+        checkNonemptyPinnedFinalFO ctx && constantValMatchesPinFO cv choiceA &&
+          (anchorMismatch?FO cv).isNone
       | .defnInfo .. | .thmInfo .. | .indInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ => false
     | none => false
   let okInert :=

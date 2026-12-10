@@ -115,6 +115,17 @@ list fails just as loudly as one in a bare file.
       NAME ONLY: case-splits on `cv.name = roleKey .trustCompiler` in the
       simulation proof of `checkDeclC`'s inert compiler-trust branch.
 
+  IxCK/Kernel/Verify/FinalCheck.lean sorryAx, trustCompiler
+      NAMES ONLY: `Finding43Controls` kernel-checked `rfl` negative/positive
+      controls referencing `Role.sorryAx` and `Role.trustCompiler` constructors
+      to prove `checkDeclTrieFinal` and `checkDeclIndexed` reject forged role
+      anchor declarations.
+
+  IxCK/Kernel/Verify/TrieCheck.lean sorryAx, trustCompiler
+      NAMES ONLY: `Finding43Controls` kernel-checked `rfl` negative controls
+      referencing `Role.sorryAx` and `Role.trustCompiler` constructors to prove
+      `checkDeclTrie` rejects forged role anchor declarations.
+
   IxCK/Kernel/Admission.lean    sorryAx
       NAME ONLY: lists `Role.sorryAx` in `userAxiomRoles`.
 
@@ -331,6 +342,8 @@ def allow : List (String × List String) := [
   ("IxCK/Kernel/Semantics/Bridge/DeclRun.lean", ["trustCompiler"]),
   ("IxCK/Kernel/Verify/BridgeDecl.lean", ["trustCompiler"]),
   ("IxCK/Kernel/Verify/Cached/BridgeC.lean", ["trustCompiler"]),
+  ("IxCK/Kernel/Verify/FinalCheck.lean", ["sorryAx", "trustCompiler"]),
+  ("IxCK/Kernel/Verify/TrieCheck.lean", ["sorryAx", "trustCompiler"]),
   ("IxCK/Kernel/Admission.lean", ["sorryAx"]),
   ("IxCK/Kernel/BasisGen.lean", ["unsafe", "implemented_by", "addDecl"]),
   ("IxCK/Kernel/Exclusive.lean", ["unsafe", "implemented_by"]),

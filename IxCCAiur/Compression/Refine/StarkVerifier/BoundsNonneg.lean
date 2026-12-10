@@ -2,7 +2,8 @@ import IxCCAiur.Compression.Refine.StarkVerifier.BoundsBoolFacts
 
 /-! # Non-negative DAG upper-bound prover (`Refine.StarkVerifier.BoundsNonneg`)
 
-Refinement proofs for `StarkVerifier::aff_nonneg_ub`, `node_nonneg_ub`, and all of their
+Refinement proofs for `StarkVerifier::aff_nonneg_ub_core`, `score_mbool_peel`,
+`pick_best_mbool`, `peel_mbools_loop`, `aff_nonneg_ub`, `node_nonneg_ub`, and all of their
 callees (`collect_ancestors`, `anc_disj_one`, `anc_disj_lists`, `vars_disjoint`,
 `all_disj_with`, `all_pairs_disjoint`, `aff_drop_zeros`, `push_copies`,
 `partition_aff_terms`, `insert_clique`, `build_cliques`, `sum_cliques_ub`,
@@ -144,6 +145,45 @@ private theorem tuple4 {a b c d x y z w : SourceValue F}
     (h : Value.tuple [a, b, c, d] = Value.tuple [x, y, z, w]) :
     a = x ∧ b = y ∧ c = z ∧ d = w := by
   simpa only [Value.tuple.injEq, List.cons.injEq, and_true] using h
+
+private theorem affNodeL_not_nil {h : Heap F} {l : AffNodeList} {v w : SourceValue F}
+    (hl : RepAffNodeList h l v) (ld : loadValue h v = .ok w)
+    (hne : ∀ vs : List (SourceValue F), vs.length = 0 →
+      w ≠ .construct «Lists::Node<StarkVerifier::AffNode>» "Nil" vs) :
+    ∃ nd l', l = .cons nd l' := by
+  unfold RepAffNodeList at hl
+  rcases repList_load hl ld with ⟨-, hEq⟩ | ⟨a, as, _, _, hEq, -, -, -⟩
+  · exact absurd hEq (hne [] rfl)
+  · cases l with
+    | nil => simp [affNodesL] at hEq
+    | cons nd l' => exact ⟨nd, l', rfl⟩
+
+private theorem affTermsAddFuel_ok_le_one : ∀ (fuel : Nat) (a b : AffTermList) (rem : Nat),
+    (affTermsAddFuel fuel a b rem).ok ≤ 1
+  | _, .nil, .nil, _ => by simp [affTermsAddFuel]
+  | 0, .nil, .cons _ _, _ => by simp [affTermsAddFuel]
+  | _ + 1, .nil, .cons _ _, 0 => by simp [affTermsAddFuel]
+  | f + 1, .nil, .cons _ br, rem + 1 => by
+    simpa [affTermsAddFuel] using affTermsAddFuel_ok_le_one f .nil br rem
+  | 0, .cons _ _, .nil, _ => by simp [affTermsAddFuel]
+  | _ + 1, .cons _ _, .nil, 0 => by simp [affTermsAddFuel]
+  | f + 1, .cons _ ar, .nil, rem + 1 => by
+    simpa [affTermsAddFuel] using affTermsAddFuel_ok_le_one f ar .nil rem
+  | 0, .cons _ _, .cons _ _, _ => by simp [affTermsAddFuel]
+  | _ + 1, .cons _ _, .cons _ _, 0 => by simp [affTermsAddFuel]
+  | f + 1, .cons ta ar, .cons tb br, rem + 1 => by
+    simp only [affTermsAddFuel]
+    split
+    · split
+      · exact affTermsAddFuel_ok_le_one f ar br (rem + 1)
+      · exact affTermsAddFuel_ok_le_one f ar br rem
+    · split
+      · exact affTermsAddFuel_ok_le_one f ar (.cons tb br) rem
+      · exact affTermsAddFuel_ok_le_one f (.cons ta ar) br rem
+
+private theorem affTermsAdd_ok_le_one' (a b : AffTermList) (rem : Nat) :
+    (affTermsAdd a b rem).ok ≤ 1 :=
+  affTermsAddFuel_ok_le_one _ a b rem
 
 /-! ## Disjointness queries (`collect_ancestors` .. `all_pairs_disjoint`) -/
 
@@ -320,10 +360,10 @@ theorem vars_disjoint_refines {facts : BoolFacts} {u v : Nat} {fv r : SourceValu
     rw [natV_glSub] at hsub; cases hsub
     obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez; rw [glIsZero_sub_eq_glEq] at hne
     have huv : u ≠ v := fun e => hne (by rw [(glEq_canon_iff hu hv).mpr e]; rfl)
-    obtain ⟨zv, vb, zw, dj, za, hfv, -, hvb, hzw, hdj, -⟩ := hf
+    obtain ⟨zv, vb, zw, dj, za, mb, hfv, -, hvb, hzw, hdj, -, -⟩ := hf
     rw [hfv] at hmk
     simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hmk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
     subst hmU1 hmU2
     obtain ⟨extU, hau⟩ := collect_ancestors_refines facts.zwo hu
       (repFieldPairList_mono (heap_extends_snoc2 _ _ _) hzw)
@@ -1058,11 +1098,11 @@ theorem has_zwo_aff_refines (zaffs : ZwoAffList) : ∀ {s c : Nat} {ts : AffTerm
       obtain ⟨ext2, hr⟩ := ih hs hc (repZwoAffList_mono ext1 hrest) (repAffTermList_mono ext1 hts) rec
       exact ⟨ext1.trans ext2, by simpa [hasZwoAff, hnot] using hr⟩
 
-/-! ## Top-level `aff_nonneg_ub` and `node_nonneg_ub` -/
+/-! ## Top-level `aff_nonneg_ub_core`, `mbools` peeling, `aff_nonneg_ub`, and `node_nonneg_ub` -/
 
-theorem affNonnegUb_inv (facts : BoolFacts) (c : Nat) (ts : AffTermList) :
-    (affNonnegUb facts c ts).fst ≤ 1 ∧ (affNonnegUb facts c ts).snd ≤ 2 ^ 24 := by
-  unfold affNonnegUb; dsimp only
+theorem affNonnegUbCore_inv (facts : BoolFacts) (c : Nat) (ts : AffTermList) :
+    (affNonnegUbCore facts c ts).fst ≤ 1 ∧ (affNonnegUbCore facts c ts).snd ≤ 2 ^ 24 := by
+  unfold affNonnegUbCore; dsimp only
   split
   · dsimp only
     refine ⟨fieldLeU24_le_one c, ?_⟩
@@ -1095,9 +1135,9 @@ theorem affNonnegUb_inv (facts : BoolFacts) (c : Nat) (ts : AffTermList) :
                 · exact hcu.2
                 · simp
 
-private theorem affNonnegUb_cons {facts : BoolFacts} {c : Nat} {ts : AffTermList}
+private theorem affNonnegUbCore_cons {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     {t0 : AffTerm} {r0 : AffTermList} (hts1 : affDropZeros ts facts.zvars = .cons t0 r0) :
-    affNonnegUb facts c ts =
+    affNonnegUbCore facts c ts =
       let ts1 := affDropZeros ts facts.zvars
       let p := partitionAffTerms ts1 facts.vbool
       if p.ok == 0 || fieldLeU24 c == 0 then { fst := 0, snd := 0 }
@@ -1131,18 +1171,18 @@ private theorem affNonnegUb_cons {facts : BoolFacts} {c : Nat} {ts : AffTermList
                   let buckets := expandPosBuckets p.posTerms
                   let okM := matchAllNegs facts facts.zwo buckets p.negCols
                   { fst := okM, snd := if okM == 1 then cu.snd else 0 } := by
-  unfold affNonnegUb; dsimp only; split
+  unfold affNonnegUbCore; dsimp only; split
   · rename_i h; rw [hts1] at h; cases h
   · rfl
 
-private theorem affNonnegUb_cons_negCons {facts : BoolFacts} {c : Nat} {ts : AffTermList}
+private theorem affNonnegUbCore_cons_negCons {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     {t0 : AffTerm} {r0 : AffTermList} {n0 : Nat} {nr0 : NatList}
     (hts1 : affDropZeros ts facts.zvars = .cons t0 r0)
     (hok1 : (partitionAffTerms (affDropZeros ts facts.zvars) facts.vbool).ok = 1)
     (hc1 : fieldLeU24 c = 1)
     (hcuNe0 : (sumCliquesUb (buildCliques facts (partitionAffTerms (affDropZeros ts facts.zvars) facts.vbool).posTerms .nil) c).fst ≠ 0)
     (hneg : (partitionAffTerms (affDropZeros ts facts.zvars) facts.vbool).negCols = .cons n0 nr0) :
-    affNonnegUb facts c ts =
+    affNonnegUbCore facts c ts =
       let ts1 := affDropZeros ts facts.zvars
       let p := partitionAffTerms ts1 facts.vbool
       let cu := sumCliquesUb (buildCliques facts p.posTerms .nil) c
@@ -1168,21 +1208,21 @@ private theorem affNonnegUb_cons_negCons {facts : BoolFacts} {c : Nat} {ts : Aff
             let buckets := expandPosBuckets p.posTerms
             let okM := matchAllNegs facts facts.zwo buckets p.negCols
             { fst := okM, snd := if okM == 1 then cu.snd else 0 } := by
-  rw [affNonnegUb_cons hts1]; dsimp only
+  rw [affNonnegUbCore_cons hts1]; dsimp only
   simp only [hok1, hc1, hcuNe0, beq_iff_eq, Nat.one_ne_zero, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
   split
   · rename_i h; rw [hneg] at h; cases h
   · rfl
 
-/-- **`StarkVerifier::aff_nonneg_ub(facts, c, ts)`** refines `CompressWrapPure.affNonnegUb`. -/
-theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
+/-- **`StarkVerifier::aff_nonneg_ub_core(facts, c, ts)`** refines `CompressWrapPure.affNonnegUbCore`. -/
+theorem aff_nonneg_ub_core_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     {fv tv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hc : Canon c) (hlen : (affTermsL ts).length ≤ 128)
     (hf : RepBoolFacts h facts fv) (hts : RepAffTermList h ts tv)
-    (ob : ObsFn W "StarkVerifier::aff_nonneg_ub" [fv, natV c, tv] h r h' cs) :
+    (ob : ObsFn W "StarkVerifier::aff_nonneg_ub_core" [fv, natV c, tv] h r h' cs) :
     Heap.Extends h h' ∧
-      r = .tuple [natV (affNonnegUb facts c ts).fst, natV (affNonnegUb facts c ts).snd] := by
-  obtain ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩ := hf
+      r = .tuple [natV (affNonnegUbCore facts c ts).fst, natV (affNonnegUbCore facts c ts).snd] := by
+  obtain ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩ := hf
   have hts1Len : (affTermsL (affDropZeros ts facts.zvars)).length ≤ 128 :=
     Nat.le_trans (affDropZeros_len_le ts facts.zvars) hlen
   have hpInv := partitionAffTerms_inv (affDropZeros ts facts.zvars) facts.vbool
@@ -1213,8 +1253,8 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
       · omega
     · omega
   have hSeg1 : ∀ {a0 a1 a2 a3 a4 a5 a6 a7 m0 vres m1 cs1},
-      MultiStarkSource.Aggregate.Obs.«StarkVerifier::aff_nonneg_ub».Seg_nzyjznon
-        a0 a1 a2 a3 a4 a5 a6 a7 zv vb zw dj za fv (natV c) tv m0 vres m1 cs1 →
+      MultiStarkSource.Aggregate.Obs.«StarkVerifier::aff_nonneg_ub_core».Seg_nzyjznon
+        a0 a1 a2 a3 a4 a5 a6 a7 zv vb zw dj za mb fv (natV c) tv m0 vres m1 cs1 →
       c ≤ 64 → RepBoolFacts m0 facts fv →
       RepNatList m0 (partitionAffTerms (affDropZeros ts facts.zvars) facts.vbool).negCols a5 →
       Heap.Extends m0 m1 ∧ vres = natV r1Val := by
@@ -1268,8 +1308,8 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
       obtain ⟨ext, hr⟩ := all_pairs_disjoint_refines _ hf0 hneg0 eapd
       exact ⟨ext, by simpa [r1Val, hzNe, hgt] using hr⟩
   have hSeg2 : ∀ {vr1 a0 a1 a2 a3 a4 a5 a6 a7 m0 vres m1 cs1},
-      MultiStarkSource.Aggregate.Obs.«StarkVerifier::aff_nonneg_ub».Seg_ugeejrwm
-        vr1 a0 a1 a2 a3 a4 a5 a6 a7 zv vb zw dj za fv (natV c) tv m0 vres m1 cs1 →
+      MultiStarkSource.Aggregate.Obs.«StarkVerifier::aff_nonneg_ub_core».Seg_ugeejrwm
+        vr1 a0 a1 a2 a3 a4 a5 a6 a7 zv vb zw dj za mb fv (natV c) tv m0 vres m1 cs1 →
       RepBoolFacts m0 facts fv → RepZwoAffList m0 facts.zaffs za →
       RepAffTermList m0 (affDropZeros ts facts.zvars) a7 →
       RepAffTermList m0 (partitionAffTerms (affDropZeros ts facts.zvars) facts.vbool).posTerms a4 →
@@ -1320,25 +1360,25 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
       have hzNe : glIsZero c ≠ 1 := (bit_ne1 (glIsZero_le_one c)).mp hne
       subst hr hh
       exact ⟨Heap.Extends.refl _, by dsimp only [r2Val]; simp [hzNe, natV]⟩
-  cases MultiStarkSource.Aggregate.Obs.«StarkVerifier::aff_nonneg_ub».obs ob with
+  cases MultiStarkSource.Aggregate.Obs.«StarkVerifier::aff_nonneg_ub_core».obs ob with
   | Nil =>
     rename_i hmk edz ld eu24 hr hmul hh _
     rw [hfv] at hmk
     simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hmk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
     obtain ⟨ext1, hts1⟩ := aff_drop_zeros_refines ts hts hzv edz
     have hnil := affTermL_nil hts1 ld
     obtain ⟨rfl, rfl⟩ := field_le_u24_refines hc eu24
     obtain rfl := byte_mul_natV hmul
     subst hr hh
     refine ⟨ext1, ?_⟩
-    unfold affNonnegUb; dsimp only; rw [hnil]
+    unfold affNonnegUbCore; dsimp only; rw [hnil]
     rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (fieldLeU24_le_one c) with e | e <;> simp [e, natV]
   | other_n0 =>
     rename_i hmk edz ld hneNil epart eu24 hmul0 hr hh _
     rw [hfv] at hmk
     simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hmk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
     obtain ⟨ext1, hts1⟩ := aff_drop_zeros_refines ts hts hzv edz
     obtain ⟨t0, r0, hts1Eq⟩ := affTermL_not_nil hts1 ld (fun e => hneNil [] rfl e)
     obtain ⟨ext2, pv, nv, etP, -, -⟩ := partition_aff_terms_refines _ hts1 (repNatList_mono ext1 hvb) epart
@@ -1354,13 +1394,13 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
         simp [e1, e2] at hm0 ⊢
     subst hr hh
     refine ⟨ext1.trans ext2, ?_⟩
-    rw [affNonnegUb_cons hts1Eq]; dsimp only
+    rw [affNonnegUbCore_cons hts1Eq]; dsimp only
     simp [hor0, natV]
   | other_other_n0 =>
     rename_i hmk edz ld hneNil epart eu24 hmul hne0 hmNil ebc esc hr hh _
     rw [hfv] at hmk
     simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hmk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
     obtain ⟨ext1, hts1⟩ := aff_drop_zeros_refines ts hts hzv edz
     obtain ⟨t0, r0, hts1Eq⟩ := affTermL_not_nil hts1 ld (fun e => hneNil [] rfl e)
     obtain ⟨ext2, pv, nv, etP, hpv, -⟩ := partition_aff_terms_refines _ hts1 (repNatList_mono ext1 hvb) epart
@@ -1375,7 +1415,7 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     subst hmNil
     have extPre := (ext1.trans ext2).trans (Heap.Extends.snoc _ (.construct «Lists::Node<StarkVerifier::Clique>» "Nil" []))
     obtain ⟨ext3, hcl⟩ := build_cliques_refines _ (cliques := .nil) hpInv.2.2.1
-      (repBoolFacts_mono extPre ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩)
+      (repBoolFacts_mono extPre ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩)
       (repAffTermList_mono (Heap.Extends.snoc _ _) hpv) (repList_store_nil _) ebc
     obtain ⟨rfl, etS⟩ := sum_cliques_ub_refines _ hcU24 hcl esc
     obtain ⟨es0, rfl⟩ := tuple2 etS
@@ -1384,13 +1424,13 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
       (bit_eq0 hcuInv.1).mp es0.symm
     subst hr hh
     refine ⟨extPre.trans ext3, ?_⟩
-    rw [affNonnegUb_cons hts1Eq]; dsimp only
+    rw [affNonnegUbCore_cons hts1Eq]; dsimp only
     simp [hok1, hc1, hcu0, natV]
   | other_other_other_Nil =>
     rename_i hmk edz ld hneNil epart eu24 hmul hne0 hmNil ebc esc hcuNe ldN hr hh _
     rw [hfv] at hmk
     simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hmk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
     obtain ⟨ext1, hts1⟩ := aff_drop_zeros_refines ts hts hzv edz
     obtain ⟨t0, r0, hts1Eq⟩ := affTermL_not_nil hts1 ld (fun e => hneNil [] rfl e)
     obtain ⟨ext2, pv, nv, etP, hpv, hnv⟩ := partition_aff_terms_refines _ hts1 (repNatList_mono ext1 hvb) epart
@@ -1405,7 +1445,7 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     subst hmNil
     have extPre := (ext1.trans ext2).trans (Heap.Extends.snoc _ (.construct «Lists::Node<StarkVerifier::Clique>» "Nil" []))
     obtain ⟨ext3, hcl⟩ := build_cliques_refines _ (cliques := .nil) hpInv.2.2.1
-      (repBoolFacts_mono extPre ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩)
+      (repBoolFacts_mono extPre ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩)
       (repAffTermList_mono (Heap.Extends.snoc _ _) hpv) (repList_store_nil _) ebc
     obtain ⟨rfl, etS⟩ := sum_cliques_ub_refines _ hcU24 hcl esc
     obtain ⟨rfl, rfl⟩ := tuple2 etS
@@ -1415,13 +1455,13 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     have hnegNil := natL_nil (repNatList_mono ((Heap.Extends.snoc _ _).trans ext3) hnv) ldN
     subst hr hh
     refine ⟨extPre.trans ext3, ?_⟩
-    rw [affNonnegUb_cons hts1Eq]; dsimp only
+    rw [affNonnegUbCore_cons hts1Eq]; dsimp only
     simp [hok1, hc1, hcuNe0, hnegNil, natV]
   | other_other_other_other_n0 =>
     rename_i hmk edz ld hneNil epart eu24 hmul hne0 hmNil ebc esc hcuNe ldN hneN e64 hmulSm hr hh _
     rw [hfv] at hmk
     simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hmk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
     obtain ⟨ext1, hts1⟩ := aff_drop_zeros_refines ts hts hzv edz
     obtain ⟨t0, r0, hts1Eq⟩ := affTermL_not_nil hts1 ld (fun e => hneNil [] rfl e)
     obtain ⟨ext2, pv, nv, etP, hpv, hnv⟩ := partition_aff_terms_refines _ hts1 (repNatList_mono ext1 hvb) epart
@@ -1436,7 +1476,7 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     subst hmNil
     have extPre := (ext1.trans ext2).trans (Heap.Extends.snoc _ (.construct «Lists::Node<StarkVerifier::Clique>» "Nil" []))
     obtain ⟨ext3, hcl⟩ := build_cliques_refines _ (cliques := .nil) hpInv.2.2.1
-      (repBoolFacts_mono extPre ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩)
+      (repBoolFacts_mono extPre ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩)
       (repAffTermList_mono (Heap.Extends.snoc _ _) hpv) (repList_store_nil _) ebc
     obtain ⟨rfl, etS⟩ := sum_cliques_ub_refines _ hcU24 hcl esc
     obtain ⟨rfl, rfl⟩ := tuple2 etS
@@ -1455,13 +1495,13 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
         simp [e1, e2] at hm0 ⊢
     subst hr hh
     refine ⟨extPre.trans ext3, ?_⟩
-    rw [affNonnegUb_cons_negCons hts1Eq hok1 hc1 hcuNe0 hnegEq]; dsimp only
+    rw [affNonnegUbCore_cons_negCons hts1Eq hok1 hc1 hcuNe0 hnegEq]; dsimp only
     simp [hor0, natV]
   | other_other_other_other_other_n1 =>
     rename_i hmk edz ld hneNil epart eu24 hmul hne0 hmNil ebc esc hcuNe ldN hneN e64 hmulSm hsmNe seg1 hr hh _
     rw [hfv] at hmk
     simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hmk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
     obtain ⟨ext1, hts1⟩ := aff_drop_zeros_refines ts hts hzv edz
     obtain ⟨t0, r0, hts1Eq⟩ := affTermL_not_nil hts1 ld (fun e => hneNil [] rfl e)
     obtain ⟨ext2, pv, nv, etP, hpv, hnv⟩ := partition_aff_terms_refines _ hts1 (repNatList_mono ext1 hvb) epart
@@ -1476,7 +1516,7 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     subst hmNil
     have extPre := (ext1.trans ext2).trans (Heap.Extends.snoc _ (.construct «Lists::Node<StarkVerifier::Clique>» "Nil" []))
     obtain ⟨ext3, hcl⟩ := build_cliques_refines _ (cliques := .nil) hpInv.2.2.1
-      (repBoolFacts_mono extPre ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩)
+      (repBoolFacts_mono extPre ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩)
       (repAffTermList_mono (Heap.Extends.snoc _ _) hpv) (repList_store_nil _) ebc
     obtain ⟨rfl, etS⟩ := sum_cliques_ub_refines _ hcU24 hcl esc
     obtain ⟨rfl, rfl⟩ := tuple2 etS
@@ -1493,12 +1533,12 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     have hc64 : c ≤ 64 := fieldLe64_eq_one_iff.mp hc64_1
     have extPre3 := extPre.trans ext3
     obtain ⟨ext4, hr1Eq⟩ := hSeg1 seg1 hc64
-      (repBoolFacts_mono extPre3 ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩)
+      (repBoolFacts_mono extPre3 ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩)
       (repNatList_mono ((Heap.Extends.snoc _ _).trans ext3) hnv)
     have hr1_1 : r1Val = 1 := (bit_eq1 hr1Le).mp hr1Eq.symm
     subst hr hh
     refine ⟨extPre3.trans ext4, ?_⟩
-    rw [affNonnegUb_cons_negCons hts1Eq hok1 hc1 hcuNe0 hnegEq]; dsimp only
+    rw [affNonnegUbCore_cons_negCons hts1Eq hok1 hc1 hcuNe0 hnegEq]; dsimp only
     have hSmF : (fieldLe64 c == 0 || (partitionAffTerms (affDropZeros ts facts.zvars) facts.vbool).posSmall == 0) = false := by
       simp [hc64_1, hps1]
     simp only [hSmF, Bool.false_eq_true, ↓reduceIte]
@@ -1510,7 +1550,7 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
       seg1 hneR1 seg2 hr hh _
     rw [hfv] at hmk
     simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hmk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
     obtain ⟨ext1, hts1⟩ := aff_drop_zeros_refines ts hts hzv edz
     obtain ⟨t0, r0, hts1Eq⟩ := affTermL_not_nil hts1 ld (fun e => hneNil [] rfl e)
     obtain ⟨ext2, pv, nv, etP, hpv, hnv⟩ := partition_aff_terms_refines _ hts1 (repNatList_mono ext1 hvb) epart
@@ -1525,7 +1565,7 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     subst hmNil
     have extPre := (ext1.trans ext2).trans (Heap.Extends.snoc _ (.construct «Lists::Node<StarkVerifier::Clique>» "Nil" []))
     obtain ⟨ext3, hcl⟩ := build_cliques_refines _ (cliques := .nil) hpInv.2.2.1
-      (repBoolFacts_mono extPre ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩)
+      (repBoolFacts_mono extPre ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩)
       (repAffTermList_mono (Heap.Extends.snoc _ _) hpv) (repList_store_nil _) ebc
     obtain ⟨rfl, etS⟩ := sum_cliques_ub_refines _ hcU24 hcl esc
     obtain ⟨rfl, rfl⟩ := tuple2 etS
@@ -1542,13 +1582,13 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     have hc64 : c ≤ 64 := fieldLe64_eq_one_iff.mp hc64_1
     have extPre3 := extPre.trans ext3
     obtain ⟨ext4, rfl⟩ := hSeg1 seg1 hc64
-      (repBoolFacts_mono extPre3 ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩)
+      (repBoolFacts_mono extPre3 ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩)
       (repNatList_mono ((Heap.Extends.snoc _ _).trans ext3) hnv)
     have hr1Ne : r1Val ≠ 1 := (bit_ne1 hr1Le).mp hneR1
     have extPre4 := extPre3.trans ext4
     have extP4 := ((Heap.Extends.snoc _ _).trans ext3).trans ext4
     obtain ⟨ext5, hr2Eq⟩ := hSeg2 seg2
-      (repBoolFacts_mono extPre4 ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩)
+      (repBoolFacts_mono extPre4 ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩)
       (repZwoAffList_mono extPre4 hza)
       (repAffTermList_mono (ext2.trans extP4) hts1)
       (repAffTermList_mono extP4 hpv)
@@ -1556,7 +1596,7 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     have hr2_1 : r2Val = 1 := (bit_eq1 hr2Le).mp hr2Eq.symm
     subst hr hh
     refine ⟨extPre4.trans ext5, ?_⟩
-    rw [affNonnegUb_cons_negCons hts1Eq hok1 hc1 hcuNe0 hnegEq]; dsimp only
+    rw [affNonnegUbCore_cons_negCons hts1Eq hok1 hc1 hcuNe0 hnegEq]; dsimp only
     have hSmF : (fieldLe64 c == 0 || (partitionAffTerms (affDropZeros ts facts.zvars) facts.vbool).posSmall == 0) = false := by
       simp [hc64_1, hps1]
     simp only [hSmF, Bool.false_eq_true, ↓reduceIte]
@@ -1570,7 +1610,7 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
       seg1 hneR1 seg2 hneR2 eepb eman hr hmulOk hh _
     rw [hfv] at hmk
     simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hmk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
     obtain ⟨ext1, hts1⟩ := aff_drop_zeros_refines ts hts hzv edz
     obtain ⟨t0, r0, hts1Eq⟩ := affTermL_not_nil hts1 ld (fun e => hneNil [] rfl e)
     obtain ⟨ext2, pv, nv, etP, hpv, hnv⟩ := partition_aff_terms_refines _ hts1 (repNatList_mono ext1 hvb) epart
@@ -1585,7 +1625,7 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     subst hmNil
     have extPre := (ext1.trans ext2).trans (Heap.Extends.snoc _ (.construct «Lists::Node<StarkVerifier::Clique>» "Nil" []))
     obtain ⟨ext3, hcl⟩ := build_cliques_refines _ (cliques := .nil) hpInv.2.2.1
-      (repBoolFacts_mono extPre ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩)
+      (repBoolFacts_mono extPre ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩)
       (repAffTermList_mono (Heap.Extends.snoc _ _) hpv) (repList_store_nil _) ebc
     obtain ⟨rfl, etS⟩ := sum_cliques_ub_refines _ hcU24 hcl esc
     obtain ⟨rfl, rfl⟩ := tuple2 etS
@@ -1602,13 +1642,13 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     have hc64 : c ≤ 64 := fieldLe64_eq_one_iff.mp hc64_1
     have extPre3 := extPre.trans ext3
     obtain ⟨ext4, rfl⟩ := hSeg1 seg1 hc64
-      (repBoolFacts_mono extPre3 ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩)
+      (repBoolFacts_mono extPre3 ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩)
       (repNatList_mono ((Heap.Extends.snoc _ _).trans ext3) hnv)
     have hr1Ne : r1Val ≠ 1 := (bit_ne1 hr1Le).mp hneR1
     have extPre4 := extPre3.trans ext4
     have extP4 := ((Heap.Extends.snoc _ _).trans ext3).trans ext4
     obtain ⟨ext5, rfl⟩ := hSeg2 seg2
-      (repBoolFacts_mono extPre4 ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩)
+      (repBoolFacts_mono extPre4 ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩)
       (repZwoAffList_mono extPre4 hza)
       (repAffTermList_mono (ext2.trans extP4) hts1)
       (repAffTermList_mono extP4 hpv)
@@ -1617,7 +1657,7 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     obtain ⟨ext6, hbk⟩ := expand_pos_buckets_refines _ (repAffTermList_mono (extP4.trans ext5) hpv) eepb
     have extPre6 := (extPre4.trans ext5).trans ext6
     obtain ⟨ext7, rfl⟩ := match_all_negs_refines _
-      (repBoolFacts_mono extPre6 ⟨zv, vb, zw, dj, za, hfv, hzv, hvb, hzw, hdj, hza⟩)
+      (repBoolFacts_mono extPre6 ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩)
       (repFieldPairList_mono extPre6 hzw) hbk
       (repNatList_mono ((extP4.trans ext5).trans ext6) hnv) eman
     obtain rfl := byte_mul_natV hmulOk
@@ -1630,7 +1670,7 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     have hmulEq : okM * (sumCliquesUb (buildCliques facts (partitionAffTerms (affDropZeros ts facts.zvars) facts.vbool).posTerms .nil) c).snd =
         if okM == 1 then (sumCliquesUb (buildCliques facts (partitionAffTerms (affDropZeros ts facts.zvars) facts.vbool).posTerms .nil) c).snd else 0 := by
       rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hokMLe with e | e <;> simp [e]
-    rw [affNonnegUb_cons_negCons hts1Eq hok1 hc1 hcuNe0 hnegEq]; dsimp only
+    rw [affNonnegUbCore_cons_negCons hts1Eq hok1 hc1 hcuNe0 hnegEq]; dsimp only
     have hSmF : (fieldLe64 c == 0 || (partitionAffTerms (affDropZeros ts facts.zvars) facts.vbool).posSmall == 0) = false := by
       simp [hc64_1, hps1]
     simp only [hSmF, Bool.false_eq_true, ↓reduceIte]
@@ -1639,6 +1679,953 @@ theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
     have hr2f : ((if glIsZero c == 1 then match (partitionAffTerms (affDropZeros ts facts.zvars) facts.vbool).posTerms with | .cons pt0 .nil => if glEq pt0.coeff 1 == 1 && hasZwoAff facts.zaffs pt0.col c (affDropZeros ts facts.zvars) == 1 && allPairsDisjoint facts (partitionAffTerms (affDropZeros ts facts.zvars) facts.vbool).negCols == 1 then 1 else 0 | _ => 0 else 0) == 1) = false :=
       beq_eq_false_iff_ne.mpr hr2Ne
     rw [hr1f, hr2f]; simp [okM, hmulEq]
+
+theorem scoreMboolPeel_inv : ∀ (n : Nat) (cur mb : AffTermList) (vbool : NatList)
+    (negH unexpH exactH : Nat),
+    affTermListLen cur + affTermListLen mb ≤ n →
+    negH + affTermListLen mb ≤ 128 →
+    unexpH + affTermListLen mb ≤ 128 →
+    exactH + affTermListLen mb ≤ 128 →
+    (scoreMboolPeel cur mb vbool negH unexpH exactH).fst ≤ 1 ∧
+      (scoreMboolPeel cur mb vbool negH unexpH exactH).snd < 2 ^ 24
+  | n, cur, mb, vbool, negH, unexpH, exactH, hn, hneg, hunexp, hexact => by
+    unfold scoreMboolPeel
+    cases mb with
+    | nil =>
+      dsimp only [affTermListLen] at hneg hunexp hexact ⊢
+      split
+      · simp
+      · simp; omega
+    | cons tm mbr =>
+      cases n with
+      | zero => simp [affTermListLen] at hn
+      | succ n' =>
+        simp only [affTermListLen] at hn hneg hunexp hexact
+        cases cur with
+        | nil =>
+          dsimp only
+          split
+          · exact scoreMboolPeel_inv n' .nil mbr vbool negH unexpH exactH
+              (by simp [affTermListLen]; omega) (by omega) (by omega) (by omega)
+          · simp
+        | cons tc curr =>
+          dsimp only
+          split
+          · split
+            · have hzLe := glIsZero_le_one (glAdd tc.coeff 1)
+              have huLe : (if glIsZero tc.coeff == 0 && fieldLe64 tc.coeff == 1 && natInList vbool tm.col == 1 then 0 else 1) ≤ 1 := by
+                split <;> omega
+              exact scoreMboolPeel_inv n' curr mbr vbool
+                (negH + glIsZero (glAdd tc.coeff 1))
+                (unexpH + if glIsZero tc.coeff == 0 && fieldLe64 tc.coeff == 1 && natInList vbool tm.col == 1 then 0 else 1)
+                (exactH + 1)
+                (by simp [affTermListLen] at hn ⊢; omega) (by omega) (by omega) (by omega)
+            · split
+              · have huLe : (if glIsZero tc.coeff == 0 && fieldLe64 tc.coeff == 1 && natInList vbool tm.col == 1 then 0 else 1) ≤ 1 := by
+                  split <;> omega
+                exact scoreMboolPeel_inv n' curr mbr vbool negH
+                  (unexpH + if glIsZero tc.coeff == 0 && fieldLe64 tc.coeff == 1 && natInList vbool tm.col == 1 then 0 else 1)
+                  exactH
+                  (by simp [affTermListLen] at hn ⊢; omega) (by omega) (by omega) (by omega)
+              · split
+                · exact scoreMboolPeel_inv n' curr mbr vbool negH unexpH exactH
+                    (by simp [affTermListLen] at hn ⊢; omega) (by omega) (by omega) (by omega)
+                · simp
+          · split
+            · exact scoreMboolPeel_inv n' curr (.cons tm mbr) vbool negH unexpH exactH
+                (by simp [affTermListLen] at hn ⊢; omega)
+                (by simp [affTermListLen]; omega) (by simp [affTermListLen]; omega) (by simp [affTermListLen]; omega)
+            · split
+              · exact scoreMboolPeel_inv n' (.cons tc curr) mbr vbool negH unexpH exactH
+                  (by simp [affTermListLen] at hn ⊢; omega) (by omega) (by omega) (by omega)
+              · simp
+
+private theorem scoreMboolPeel_nil (cur : AffTermList) (vbool : NatList) (negH unexpH exactH : Nat) :
+    scoreMboolPeel cur .nil vbool negH unexpH exactH =
+      if unexpH == 0 then { fst := 0, snd := 0 }
+      else { fst := 1, snd := negH * 65536 + unexpH * 256 + exactH } := by
+  rw [scoreMboolPeel]
+
+private theorem scoreMboolPeel_cons_nil (tm : AffTerm) (mbr : AffTermList) (vbool : NatList)
+    (negH unexpH exactH : Nat) :
+    scoreMboolPeel .nil (.cons tm mbr) vbool negH unexpH exactH =
+      if glIsZero (glAdd tm.coeff 1) == 1 && natInList vbool tm.col == 1 then
+        scoreMboolPeel .nil mbr vbool negH unexpH exactH
+      else { fst := 0, snd := 0 } := by
+  rw [scoreMboolPeel]
+
+private theorem scoreMboolPeel_cons_cons (tc : AffTerm) (curr : AffTermList) (tm : AffTerm)
+    (mbr : AffTermList) (vbool : NatList) (negH unexpH exactH : Nat) :
+    scoreMboolPeel (.cons tc curr) (.cons tm mbr) vbool negH unexpH exactH =
+      if tc.col == tm.col then
+        let isVb := natInList vbool tm.col
+        let isUnexp := if glIsZero tc.coeff == 0 && fieldLe64 tc.coeff == 1 && isVb == 1 then 0 else 1
+        if glEq tc.coeff tm.coeff == 1 then
+          let nh1 := negH + glIsZero (glAdd tc.coeff 1)
+          scoreMboolPeel curr mbr vbool nh1 (unexpH + isUnexp) (exactH + 1)
+        else if glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 && fieldLe128 tc.coeff == 1 &&
+            tm.coeff < tc.coeff then
+          scoreMboolPeel curr mbr vbool negH (unexpH + isUnexp) exactH
+        else if glIsZero (glAdd tm.coeff 1) == 1 && fieldLe64 (glAdd tc.coeff 1) == 1 &&
+            isVb == 1 then
+          scoreMboolPeel curr mbr vbool negH unexpH exactH
+        else { fst := 0, snd := 0 }
+      else if tc.col < tm.col then
+        scoreMboolPeel curr (.cons tm mbr) vbool negH unexpH exactH
+      else if glIsZero (glAdd tm.coeff 1) == 1 && natInList vbool tm.col == 1 then
+        scoreMboolPeel (.cons tc curr) mbr vbool negH unexpH exactH
+      else { fst := 0, snd := 0 } := by
+  rw [scoreMboolPeel]
+
+private theorem score_isUnexp_eq {a b c : Nat} (ha : a ≤ 1) (hb : b ≤ 1) (hc : c ≤ 1) :
+    1 - (1 - a) * b * c = if a == 0 && b == 1 && c == 1 then 0 else 1 := by
+  rcases Nat.le_one_iff_eq_zero_or_eq_one.mp ha with rfl | rfl <;>
+    rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hb with rfl | rfl <;>
+    rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hc with rfl | rfl <;> rfl
+
+private theorem score_mbool_peel_seg_refines {tc tm : AffTerm}
+    {a0 a1 a4 a5 a8 a9 curv mbv vbv vneg vunexp vexact vres : SourceValue F}
+    {m0 m1 : Heap F} {cs1 : List (Call F)}
+    (sg : MultiStarkSource.Aggregate.Obs.«StarkVerifier::score_mbool_peel».Seg_wgzimpjg
+      a0 a1 (natV tc.col) (natV tc.coeff) a4 a5 (natV tm.col) (natV tm.coeff) a8 a9
+      curv mbv vbv vneg vunexp vexact m0 vres m1 cs1)
+    (hcc : Canon tc.coeff) (hcm : Canon tm.coeff) :
+    m1 = m0 ∧ vres = natV (if glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 &&
+        fieldLe128 tc.coeff == 1 && tm.coeff < tc.coeff then 1 else 0) := by
+  cases sg with
+  | n1 =>
+    rename_i ez hsub e64 hmul1 e128 hmul2 elt _
+    obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez
+    obtain rfl := bit_sub1_natV (glIsZero_le_one tm.coeff) hsub
+    obtain ⟨rfl, rfl⟩ := field_le_64_refines hcm e64
+    obtain rfl := byte_mul_natV hmul1
+    obtain ⟨rfl, rfl⟩ := field_le_128_refines hcc e128
+    have hm := byte_mul_natV hmul2
+    have hle1 : (1 - glIsZero tm.coeff) * fieldLe64 tm.coeff ≤ 1 :=
+      bit_mul_le_one (by have := glIsZero_le_one tm.coeff; omega) (fieldLe64_le_one tm.coeff)
+    have hm1 : (1 - glIsZero tm.coeff) * fieldLe64 tm.coeff * fieldLe128 tc.coeff = 1 :=
+      (bit_eq1 (bit_mul_le_one hle1 (fieldLe128_le_one tc.coeff))).mp hm.symm
+    obtain ⟨h12, hcc128⟩ := bit_mul_eq_one hle1 hm1
+    obtain ⟨hcmNz', hcm64⟩ := bit_mul_eq_one (by have := glIsZero_le_one tm.coeff; omega) h12
+    have hcmNz : glIsZero tm.coeff = 0 := by have := glIsZero_le_one tm.coeff; omega
+    obtain ⟨-, -, rfl, rfl⟩ := less_than_fields elt.erase
+    refine ⟨rfl, ?_⟩
+    rw [val_natCast hcm, val_natCast hcc]
+    simp only [hcmNz, hcm64, hcc128, beq_self_eq_true, Bool.true_and]
+    by_cases hlt : tm.coeff < tc.coeff <;> simp [hlt, natV]
+  | other =>
+    rename_i ez hsub e64 hmul1 e128 hmul2 hne hr hh _
+    obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez
+    obtain rfl := bit_sub1_natV (glIsZero_le_one tm.coeff) hsub
+    obtain ⟨rfl, rfl⟩ := field_le_64_refines hcm e64
+    obtain rfl := byte_mul_natV hmul1
+    obtain ⟨rfl, rfl⟩ := field_le_128_refines hcc e128
+    obtain rfl := byte_mul_natV hmul2
+    have hle1 : (1 - glIsZero tm.coeff) * fieldLe64 tm.coeff ≤ 1 :=
+      bit_mul_le_one (by have := glIsZero_le_one tm.coeff; omega) (fieldLe64_le_one tm.coeff)
+    have hne1 : (1 - glIsZero tm.coeff) * fieldLe64 tm.coeff * fieldLe128 tc.coeff ≠ 1 :=
+      (bit_ne1 (bit_mul_le_one hle1 (fieldLe128_le_one tc.coeff))).mp hne
+    have hfalse : (glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 &&
+        fieldLe128 tc.coeff == 1 && decide (tm.coeff < tc.coeff)) = false := by
+      rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (glIsZero_le_one tm.coeff) with e1 | e1 <;>
+        rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (fieldLe64_le_one tm.coeff) with e2 | e2 <;>
+        rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (fieldLe128_le_one tc.coeff) with e3 | e3 <;>
+        simp [e1, e2, e3] at hne1 ⊢
+    subst hr hh
+    exact ⟨rfl, by simp [hfalse, natV]⟩
+
+set_option maxHeartbeats 800000 in
+/-- **`StarkVerifier::score_mbool_peel(cur, mb, vbool, neg_h, unexp_h, exact_h)`** refines
+`CompressWrapPure.scoreMboolPeel`. -/
+theorem score_mbool_peel_refines : ∀ (n : Nat) (cur mb : AffTermList) {vbool : NatList}
+    {negH unexpH exactH : Nat} {curv mbv vbv r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)},
+    affTermListLen cur + affTermListLen mb ≤ n →
+    negH + affTermListLen mb ≤ 128 →
+    unexpH + affTermListLen mb ≤ 128 →
+    exactH + affTermListLen mb ≤ 128 →
+    RepAffTermList h cur curv → RepAffTermList h mb mbv → RepNatList h vbool vbv →
+    ObsFn W "StarkVerifier::score_mbool_peel"
+      [curv, mbv, vbv, natV negH, natV unexpH, natV exactH] h r h' cs →
+    h' = h ∧
+      r = .tuple [natV (scoreMboolPeel cur mb vbool negH unexpH exactH).fst,
+        natV (scoreMboolPeel cur mb vbool negH unexpH exactH).snd]
+  | n, cur, mb, vbool, negH, unexpH, exactH, curv, mbv, vbv, r, h, h', cs,
+    hn, hneg, hunexp, hexact, hcur, hmb, hvb, ob => by
+    cases MultiStarkSource.Aggregate.Obs.«StarkVerifier::score_mbool_peel».obs ob with
+    | Nil =>
+      rename_i ld ez hsub1 hr hmul1 hmul2 hadd1 hadd2 hmulOk hh _
+      cases affTermL_nil hmb ld
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez
+      obtain rfl := bit_sub1_natV (glIsZero_le_one unexpH) hsub1
+      rw [show (Value.field 65536 : SourceValue F) = natV 65536 by rfl] at hmul1
+      rw [show (Value.field 256 : SourceValue F) = natV 256 by rfl] at hmul2
+      obtain rfl := byte_mul_natV hmul1
+      obtain rfl := byte_mul_natV hmul2
+      obtain rfl := byte_add_natV hadd1
+      obtain rfl := byte_add_natV hadd2
+      obtain rfl := byte_mul_natV hmulOk
+      subst hr hh
+      refine ⟨rfl, ?_⟩
+      rw [scoreMboolPeel_nil]
+      have huLt : unexpH < p := by rw [p_eq]; simp [affTermListLen] at hunexp; omega
+      by_cases hu0 : unexpH = 0
+      · have hz : glIsZero unexpH = 1 := by simp [glIsZero, hu0]
+        rw [hz]; simp [hu0, natV]
+      · have hz : glIsZero unexpH = 0 := by
+          unfold glIsZero; rw [glPrime_eq_p, Nat.mod_eq_of_lt huLt]; simp [hu0]
+        rw [hz]; simp [hu0, natV]
+    | Cons_Nil_n1 =>
+      rename_i ldm ldc hadd1 ez ein hmul rec _
+      obtain ⟨tm, mbr, rfl, ⟨htmv, htmcol, htmc⟩, hmbr⟩ := affTermL_cons hmb ldm
+      cases affTermL_nil hcur ldc
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at htmv
+      obtain ⟨rfl, rfl⟩ := htmv
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glAdd] at hadd1; cases hadd1
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez
+      obtain ⟨rfl, rfl⟩ := field_in_list_refines vbool (canon16 htmcol) hvb ein
+      have hm := byte_mul_natV hmul
+      have hm1 : glIsZero (glAdd tm.coeff 1) * natInList vbool tm.col = 1 :=
+        (bit_eq1 (bit_mul_le_one (glIsZero_le_one _) (natInList_le_one _ _))).mp hm.symm
+      obtain ⟨h1, h2⟩ := bit_mul_eq_one (glIsZero_le_one _) hm1
+      cases n with
+      | zero => simp [affTermListLen] at hn
+      | succ n' =>
+        obtain ⟨rfl, hr⟩ := score_mbool_peel_refines n' .nil mbr
+          (by simp [affTermListLen] at hn ⊢; omega)
+          (by simp [affTermListLen] at hneg ⊢; omega)
+          (by simp [affTermListLen] at hunexp ⊢; omega)
+          (by simp [affTermListLen] at hexact ⊢; omega)
+          hcur hmbr hvb rec
+        refine ⟨rfl, ?_⟩
+        rw [scoreMboolPeel_cons_nil]
+        simpa [h1, h2] using hr
+    | Cons_Nil_other =>
+      rename_i ldm ldc hadd1 ez ein hmul hne hr hh _
+      obtain ⟨tm, mbr, rfl, ⟨htmv, htmcol, htmc⟩, hmbr⟩ := affTermL_cons hmb ldm
+      cases affTermL_nil hcur ldc
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at htmv
+      obtain ⟨rfl, rfl⟩ := htmv
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glAdd] at hadd1; cases hadd1
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez
+      obtain ⟨rfl, rfl⟩ := field_in_list_refines vbool (canon16 htmcol) hvb ein
+      obtain rfl := byte_mul_natV hmul
+      have hne1 : glIsZero (glAdd tm.coeff 1) * natInList vbool tm.col ≠ 1 :=
+        (bit_ne1 (bit_mul_le_one (glIsZero_le_one _) (natInList_le_one _ _))).mp hne
+      have hfalse : (glIsZero (glAdd tm.coeff 1) == 1 && natInList vbool tm.col == 1) = false := by
+        rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (glIsZero_le_one (glAdd tm.coeff 1)) with e1 | e1 <;>
+          rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (natInList_le_one vbool tm.col) with e2 | e2 <;>
+          simp [e1, e2] at hne1 ⊢
+      subst hr hh
+      refine ⟨rfl, ?_⟩
+      rw [scoreMboolPeel_cons_nil]
+      simp [hfalse, natV]
+    | Cons_Cons_n1_n1 =>
+      rename_i ldm ldc hsubK ezK ein ezC hsubZ e64 hmul1 hmul2 hsubU hsubC ezCeq haddC1 ezC1
+        haddN haddU haddE rec _
+      obtain ⟨tm, mbr, rfl, ⟨htmv, htmcol, htmc⟩, hmbr⟩ := affTermL_cons hmb ldm
+      obtain ⟨tc, curr, rfl, ⟨htcv, htccol, htcc⟩, hcurr⟩ := affTermL_cons hcur ldc
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at htmv htcv
+      obtain ⟨rfl, rfl⟩ := htmv; obtain ⟨rfl, rfl⟩ := htcv
+      rw [natV_glSub] at hsubK; cases hsubK
+      obtain ⟨rfl, heK⟩ := fields_is_zero_natV ezK
+      rw [glIsZero_sub_eq_glEq] at heK
+      have hcolEq : tc.col = tm.col :=
+        (glEq_canon_iff (canon16 htccol) (canon16 htmcol)).mp ((bit_eq1 (glEq_le_one _ _)).mp heK.symm)
+      obtain ⟨rfl, rfl⟩ := field_in_list_refines vbool (canon16 htmcol) hvb ein
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezC
+      obtain rfl := bit_sub1_natV (glIsZero_le_one tc.coeff) hsubZ
+      obtain ⟨rfl, rfl⟩ := field_le_64_refines htcc e64
+      obtain rfl := byte_mul_natV hmul1
+      obtain rfl := byte_mul_natV hmul2
+      have hmulLe : (1 - glIsZero tc.coeff) * fieldLe64 tc.coeff * natInList vbool tm.col ≤ 1 :=
+        bit_mul_le_one (bit_mul_le_one (by have := glIsZero_le_one tc.coeff; omega) (fieldLe64_le_one tc.coeff))
+          (natInList_le_one _ _)
+      obtain rfl := bit_sub1_natV hmulLe hsubU
+      have hUnexpEq := score_isUnexp_eq (glIsZero_le_one tc.coeff) (fieldLe64_le_one tc.coeff)
+        (natInList_le_one vbool tm.col)
+      rw [natV_glSub] at hsubC; cases hsubC
+      obtain ⟨rfl, heC⟩ := fields_is_zero_natV ezCeq
+      rw [glIsZero_sub_eq_glEq] at heC
+      have hcoeffEq : glEq tc.coeff tm.coeff = 1 := (bit_eq1 (glEq_le_one _ _)).mp heC.symm
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glAdd] at haddC1; cases haddC1
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezC1
+      obtain rfl := byte_add_natV haddN
+      obtain rfl := byte_add_natV haddU
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl] at haddE
+      obtain rfl := byte_add_natV haddE
+      cases n with
+      | zero => simp [affTermListLen] at hn
+      | succ n' =>
+        have hz1Le := glIsZero_le_one (glAdd tc.coeff 1)
+        obtain ⟨rfl, hr⟩ := score_mbool_peel_refines n' curr mbr
+          (by simp [affTermListLen] at hn ⊢; omega)
+          (by simp [affTermListLen] at hneg ⊢; omega)
+          (by simp [affTermListLen] at hunexp ⊢; omega)
+          (by simp [affTermListLen] at hexact ⊢; omega)
+          hcurr hmbr hvb rec
+        refine ⟨rfl, ?_⟩
+        rw [scoreMboolPeel_cons_cons]; dsimp only
+        rw [hUnexpEq] at hr
+        simpa [hcolEq, hcoeffEq] using hr
+    | Cons_Cons_n1_other_n1 =>
+      rename_i ldm ldc hsubK ezK ein ezC hsubZ e64 hmul1 hmul2 hsubU hsubC ezCeq hneCeq seg haddU rec _
+      obtain ⟨tm, mbr, rfl, ⟨htmv, htmcol, htmc⟩, hmbr⟩ := affTermL_cons hmb ldm
+      obtain ⟨tc, curr, rfl, ⟨htcv, htccol, htcc⟩, hcurr⟩ := affTermL_cons hcur ldc
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at htmv htcv
+      obtain ⟨rfl, rfl⟩ := htmv; obtain ⟨rfl, rfl⟩ := htcv
+      rw [natV_glSub] at hsubK; cases hsubK
+      obtain ⟨rfl, heK⟩ := fields_is_zero_natV ezK
+      rw [glIsZero_sub_eq_glEq] at heK
+      have hcolEq : tc.col = tm.col :=
+        (glEq_canon_iff (canon16 htccol) (canon16 htmcol)).mp ((bit_eq1 (glEq_le_one _ _)).mp heK.symm)
+      obtain ⟨rfl, rfl⟩ := field_in_list_refines vbool (canon16 htmcol) hvb ein
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezC
+      obtain rfl := bit_sub1_natV (glIsZero_le_one tc.coeff) hsubZ
+      obtain ⟨rfl, rfl⟩ := field_le_64_refines htcc e64
+      obtain rfl := byte_mul_natV hmul1
+      obtain rfl := byte_mul_natV hmul2
+      have hmulLe : (1 - glIsZero tc.coeff) * fieldLe64 tc.coeff * natInList vbool tm.col ≤ 1 :=
+        bit_mul_le_one (bit_mul_le_one (by have := glIsZero_le_one tc.coeff; omega) (fieldLe64_le_one tc.coeff))
+          (natInList_le_one _ _)
+      obtain rfl := bit_sub1_natV hmulLe hsubU
+      have hUnexpEq := score_isUnexp_eq (glIsZero_le_one tc.coeff) (fieldLe64_le_one tc.coeff)
+        (natInList_le_one vbool tm.col)
+      rw [natV_glSub] at hsubC; cases hsubC
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezCeq
+      rw [glIsZero_sub_eq_glEq] at hneCeq
+      have hcoeffNe : glEq tc.coeff tm.coeff ≠ 1 := (bit_ne1 (glEq_le_one _ _)).mp hneCeq
+      obtain ⟨rfl, hseg1⟩ := score_mbool_peel_seg_refines seg htcc htmc
+      have hPos1 : (if glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 &&
+          fieldLe128 tc.coeff == 1 && tm.coeff < tc.coeff then 1 else 0) = 1 :=
+        (bit_eq1 (by split <;> omega)).mp hseg1.symm
+      have hPosCond : (glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 &&
+          fieldLe128 tc.coeff == 1 && decide (tm.coeff < tc.coeff)) = true := by
+        cases h : (glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 &&
+            fieldLe128 tc.coeff == 1 && decide (tm.coeff < tc.coeff))
+        · simp [h] at hPos1
+        · rfl
+      obtain rfl := byte_add_natV haddU
+      cases n with
+      | zero => simp [affTermListLen] at hn
+      | succ n' =>
+        obtain ⟨rfl, hr⟩ := score_mbool_peel_refines n' curr mbr
+          (by simp [affTermListLen] at hn ⊢; omega)
+          (by simp [affTermListLen] at hneg ⊢; omega)
+          (by simp [affTermListLen] at hunexp ⊢; omega)
+          (by simp [affTermListLen] at hexact ⊢; omega)
+          hcurr hmbr hvb rec
+        refine ⟨rfl, ?_⟩
+        rw [scoreMboolPeel_cons_cons]; dsimp only
+        rw [hUnexpEq] at hr
+        simp only [hcolEq, beq_self_eq_true, ↓reduceIte, hcoeffNe, beq_iff_eq]
+        simpa [hPosCond] using hr
+    | Cons_Cons_n1_other_other_n1 =>
+      rename_i ldm ldc hsubK ezK ein ezC hsubZ e64 hmul1 hmul2 hsubU hsubC ezCeq hneCeq seg hnePos
+        haddM1 ezM1 haddC1 e64C1 hmulB1 hmulB2 rec _
+      obtain ⟨tm, mbr, rfl, ⟨htmv, htmcol, htmc⟩, hmbr⟩ := affTermL_cons hmb ldm
+      obtain ⟨tc, curr, rfl, ⟨htcv, htccol, htcc⟩, hcurr⟩ := affTermL_cons hcur ldc
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at htmv htcv
+      obtain ⟨rfl, rfl⟩ := htmv; obtain ⟨rfl, rfl⟩ := htcv
+      rw [natV_glSub] at hsubK; cases hsubK
+      obtain ⟨rfl, heK⟩ := fields_is_zero_natV ezK
+      rw [glIsZero_sub_eq_glEq] at heK
+      have hcolEq : tc.col = tm.col :=
+        (glEq_canon_iff (canon16 htccol) (canon16 htmcol)).mp ((bit_eq1 (glEq_le_one _ _)).mp heK.symm)
+      obtain ⟨rfl, rfl⟩ := field_in_list_refines vbool (canon16 htmcol) hvb ein
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezC
+      obtain rfl := bit_sub1_natV (glIsZero_le_one tc.coeff) hsubZ
+      obtain ⟨rfl, rfl⟩ := field_le_64_refines htcc e64
+      obtain rfl := byte_mul_natV hmul1
+      obtain rfl := byte_mul_natV hmul2
+      have hmulLe : (1 - glIsZero tc.coeff) * fieldLe64 tc.coeff * natInList vbool tm.col ≤ 1 :=
+        bit_mul_le_one (bit_mul_le_one (by have := glIsZero_le_one tc.coeff; omega) (fieldLe64_le_one tc.coeff))
+          (natInList_le_one _ _)
+      obtain rfl := bit_sub1_natV hmulLe hsubU
+      rw [natV_glSub] at hsubC; cases hsubC
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezCeq
+      rw [glIsZero_sub_eq_glEq] at hneCeq
+      have hcoeffNe : glEq tc.coeff tm.coeff ≠ 1 := (bit_ne1 (glEq_le_one _ _)).mp hneCeq
+      obtain ⟨rfl, rfl⟩ := score_mbool_peel_seg_refines seg htcc htmc
+      have hPosNe : (if glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 &&
+          fieldLe128 tc.coeff == 1 && tm.coeff < tc.coeff then 1 else 0) ≠ 1 :=
+        (bit_ne1 (by split <;> omega)).mp hnePos
+      have hPosFalse : (glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 &&
+          fieldLe128 tc.coeff == 1 && decide (tm.coeff < tc.coeff)) = false := by
+        cases h : (glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 &&
+            fieldLe128 tc.coeff == 1 && decide (tm.coeff < tc.coeff))
+        · rfl
+        · exfalso; apply hPosNe; simp [h]
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glAdd] at haddM1; cases haddM1
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezM1
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glAdd] at haddC1; cases haddC1
+      obtain ⟨rfl, rfl⟩ := field_le_64_refines (glAdd_canon tc.coeff 1) e64C1
+      obtain rfl := byte_mul_natV hmulB1
+      have hbm := byte_mul_natV hmulB2
+      have hble1 := bit_mul_le_one (glIsZero_le_one (glAdd tm.coeff 1)) (fieldLe64_le_one (glAdd tc.coeff 1))
+      have hbm1 : glIsZero (glAdd tm.coeff 1) * fieldLe64 (glAdd tc.coeff 1) * natInList vbool tm.col = 1 :=
+        (bit_eq1 (bit_mul_le_one hble1 (natInList_le_one _ _))).mp hbm.symm
+      obtain ⟨hb12, hvb1⟩ := bit_mul_eq_one hble1 hbm1
+      obtain ⟨hm1, hc1⟩ := bit_mul_eq_one (glIsZero_le_one _) hb12
+      cases n with
+      | zero => simp [affTermListLen] at hn
+      | succ n' =>
+        obtain ⟨rfl, hr⟩ := score_mbool_peel_refines n' curr mbr
+          (by simp [affTermListLen] at hn ⊢; omega)
+          (by simp [affTermListLen] at hneg ⊢; omega)
+          (by simp [affTermListLen] at hunexp ⊢; omega)
+          (by simp [affTermListLen] at hexact ⊢; omega)
+          hcurr hmbr hvb rec
+        refine ⟨rfl, ?_⟩
+        rw [scoreMboolPeel_cons_cons]; dsimp only
+        simp only [hcolEq, beq_self_eq_true, ↓reduceIte, hcoeffNe, beq_iff_eq]
+        simp only [hPosFalse, Bool.false_eq_true, ↓reduceIte, hm1, hc1, hvb1, Bool.and_self]
+        exact hr
+    | Cons_Cons_n1_other_other_other =>
+      rename_i ldm ldc hsubK ezK ein ezC hsubZ e64 hmul1 hmul2 hsubU hsubC ezCeq hneCeq seg hnePos
+        haddM1 ezM1 haddC1 e64C1 hmulB1 hmulB2 hneBump hr hh _
+      obtain ⟨tm, mbr, rfl, ⟨htmv, htmcol, htmc⟩, hmbr⟩ := affTermL_cons hmb ldm
+      obtain ⟨tc, curr, rfl, ⟨htcv, htccol, htcc⟩, hcurr⟩ := affTermL_cons hcur ldc
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at htmv htcv
+      obtain ⟨rfl, rfl⟩ := htmv; obtain ⟨rfl, rfl⟩ := htcv
+      rw [natV_glSub] at hsubK; cases hsubK
+      obtain ⟨rfl, heK⟩ := fields_is_zero_natV ezK
+      rw [glIsZero_sub_eq_glEq] at heK
+      have hcolEq : tc.col = tm.col :=
+        (glEq_canon_iff (canon16 htccol) (canon16 htmcol)).mp ((bit_eq1 (glEq_le_one _ _)).mp heK.symm)
+      obtain ⟨rfl, rfl⟩ := field_in_list_refines vbool (canon16 htmcol) hvb ein
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezC
+      obtain rfl := bit_sub1_natV (glIsZero_le_one tc.coeff) hsubZ
+      obtain ⟨rfl, rfl⟩ := field_le_64_refines htcc e64
+      obtain rfl := byte_mul_natV hmul1
+      obtain rfl := byte_mul_natV hmul2
+      have hmulLe : (1 - glIsZero tc.coeff) * fieldLe64 tc.coeff * natInList vbool tm.col ≤ 1 :=
+        bit_mul_le_one (bit_mul_le_one (by have := glIsZero_le_one tc.coeff; omega) (fieldLe64_le_one tc.coeff))
+          (natInList_le_one _ _)
+      obtain rfl := bit_sub1_natV hmulLe hsubU
+      rw [natV_glSub] at hsubC; cases hsubC
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezCeq
+      rw [glIsZero_sub_eq_glEq] at hneCeq
+      have hcoeffNe : glEq tc.coeff tm.coeff ≠ 1 := (bit_ne1 (glEq_le_one _ _)).mp hneCeq
+      obtain ⟨rfl, rfl⟩ := score_mbool_peel_seg_refines seg htcc htmc
+      have hPosNe : (if glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 &&
+          fieldLe128 tc.coeff == 1 && tm.coeff < tc.coeff then 1 else 0) ≠ 1 :=
+        (bit_ne1 (by split <;> omega)).mp hnePos
+      have hPosFalse : (glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 &&
+          fieldLe128 tc.coeff == 1 && decide (tm.coeff < tc.coeff)) = false := by
+        cases h : (glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 &&
+            fieldLe128 tc.coeff == 1 && decide (tm.coeff < tc.coeff))
+        · rfl
+        · exfalso; apply hPosNe; simp [h]
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glAdd] at haddM1; cases haddM1
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezM1
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glAdd] at haddC1; cases haddC1
+      obtain ⟨rfl, rfl⟩ := field_le_64_refines (glAdd_canon tc.coeff 1) e64C1
+      obtain rfl := byte_mul_natV hmulB1
+      obtain rfl := byte_mul_natV hmulB2
+      have hble1 := bit_mul_le_one (glIsZero_le_one (glAdd tm.coeff 1)) (fieldLe64_le_one (glAdd tc.coeff 1))
+      have hneB1 : glIsZero (glAdd tm.coeff 1) * fieldLe64 (glAdd tc.coeff 1) * natInList vbool tm.col ≠ 1 :=
+        (bit_ne1 (bit_mul_le_one hble1 (natInList_le_one _ _))).mp hneBump
+      have hBumpF : (glIsZero (glAdd tm.coeff 1) == 1 && fieldLe64 (glAdd tc.coeff 1) == 1 &&
+          natInList vbool tm.col == 1) = false := by
+        rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (glIsZero_le_one (glAdd tm.coeff 1)) with e1 | e1 <;>
+          rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (fieldLe64_le_one (glAdd tc.coeff 1)) with e2 | e2 <;>
+          rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (natInList_le_one vbool tm.col) with e3 | e3 <;>
+          simp [e1, e2, e3] at hneB1 ⊢
+      subst hr hh
+      refine ⟨rfl, ?_⟩
+      rw [scoreMboolPeel_cons_cons]; dsimp only
+      simp only [hcolEq, beq_self_eq_true, ↓reduceIte, hcoeffNe, beq_iff_eq, hPosFalse,
+        Bool.false_eq_true, hBumpF, natV]; rfl
+    | Cons_Cons_other_n1 =>
+      rename_i ldm ldc hsubK ezK hneK elt rec _
+      obtain ⟨tm, mbr, rfl, ⟨htmv, htmcol, htmc⟩, hmbr⟩ := affTermL_cons hmb ldm
+      obtain ⟨tc, curr, rfl, ⟨htcv, htccol, htcc⟩, hcurr⟩ := affTermL_cons hcur ldc
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at htmv htcv
+      obtain ⟨rfl, rfl⟩ := htmv; obtain ⟨rfl, rfl⟩ := htcv
+      rw [natV_glSub] at hsubK; cases hsubK
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezK
+      rw [glIsZero_sub_eq_glEq] at hneK
+      have hcolNe : tc.col ≠ tm.col := fun e =>
+        hneK (by rw [(glEq_canon_iff (canon16 htccol) (canon16 htmcol)).mpr e]; rfl)
+      obtain ⟨-, -, hltV, rfl⟩ := less_than_fields elt.erase
+      have hlt : tc.col < tm.col := by
+        have hv := flag_one hltV.symm
+        rw [val_natCast (canon16 htccol), val_natCast (canon16 htmcol)] at hv; exact hv
+      cases n with
+      | zero => simp [affTermListLen] at hn
+      | succ n' =>
+        obtain ⟨rfl, hr⟩ := score_mbool_peel_refines n' curr (.cons tm mbr)
+          (by simp [affTermListLen] at hn ⊢; omega)
+          (by simp [affTermListLen] at hneg ⊢; omega)
+          (by simp [affTermListLen] at hunexp ⊢; omega)
+          (by simp [affTermListLen] at hexact ⊢; omega)
+          hcurr hmb hvb rec
+        refine ⟨rfl, ?_⟩
+        rw [scoreMboolPeel_cons_cons]
+        simpa [hcolNe, hlt] using hr
+    | Cons_Cons_other_other_n1 =>
+      rename_i ldm ldc hsubK ezK hneK elt hneLt hadd1 ezM1 ein hmul rec _
+      obtain ⟨tm, mbr, rfl, ⟨htmv, htmcol, htmc⟩, hmbr⟩ := affTermL_cons hmb ldm
+      obtain ⟨tc, curr, rfl, ⟨htcv, htccol, htcc⟩, hcurr⟩ := affTermL_cons hcur ldc
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at htmv htcv
+      obtain ⟨rfl, rfl⟩ := htmv; obtain ⟨rfl, rfl⟩ := htcv
+      rw [natV_glSub] at hsubK; cases hsubK
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezK
+      rw [glIsZero_sub_eq_glEq] at hneK
+      have hcolNe : tc.col ≠ tm.col := fun e =>
+        hneK (by rw [(glEq_canon_iff (canon16 htccol) (canon16 htmcol)).mpr e]; rfl)
+      obtain ⟨-, -, rfl, rfl⟩ := less_than_fields elt.erase
+      have hnotLt : ¬ tc.col < tm.col := by
+        intro hlt; apply hneLt
+        rw [val_natCast (canon16 htccol), val_natCast (canon16 htmcol)]; simp [hlt]
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glAdd] at hadd1; cases hadd1
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezM1
+      obtain ⟨rfl, rfl⟩ := field_in_list_refines vbool (canon16 htmcol) hvb ein
+      have hm := byte_mul_natV hmul
+      have hm1 : glIsZero (glAdd tm.coeff 1) * natInList vbool tm.col = 1 :=
+        (bit_eq1 (bit_mul_le_one (glIsZero_le_one _) (natInList_le_one _ _))).mp hm.symm
+      obtain ⟨h1, h2⟩ := bit_mul_eq_one (glIsZero_le_one _) hm1
+      cases n with
+      | zero => simp [affTermListLen] at hn
+      | succ n' =>
+        obtain ⟨rfl, hr⟩ := score_mbool_peel_refines n' (.cons tc curr) mbr
+          (by simp [affTermListLen] at hn ⊢; omega)
+          (by simp [affTermListLen] at hneg ⊢; omega)
+          (by simp [affTermListLen] at hunexp ⊢; omega)
+          (by simp [affTermListLen] at hexact ⊢; omega)
+          hcur hmbr hvb rec
+        refine ⟨rfl, ?_⟩
+        rw [scoreMboolPeel_cons_cons]
+        simpa [hcolNe, hnotLt, h1, h2] using hr
+    | Cons_Cons_other_other_other =>
+      rename_i ldm ldc hsubK ezK hneK elt hneLt hadd1 ezM1 ein hmul hne hr hh _
+      obtain ⟨tm, mbr, rfl, ⟨htmv, htmcol, htmc⟩, hmbr⟩ := affTermL_cons hmb ldm
+      obtain ⟨tc, curr, rfl, ⟨htcv, htccol, htcc⟩, hcurr⟩ := affTermL_cons hcur ldc
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at htmv htcv
+      obtain ⟨rfl, rfl⟩ := htmv; obtain ⟨rfl, rfl⟩ := htcv
+      rw [natV_glSub] at hsubK; cases hsubK
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezK
+      rw [glIsZero_sub_eq_glEq] at hneK
+      have hcolNe : tc.col ≠ tm.col := fun e =>
+        hneK (by rw [(glEq_canon_iff (canon16 htccol) (canon16 htmcol)).mpr e]; rfl)
+      obtain ⟨-, -, rfl, rfl⟩ := less_than_fields elt.erase
+      have hnotLt : ¬ tc.col < tm.col := by
+        intro hlt; apply hneLt
+        rw [val_natCast (canon16 htccol), val_natCast (canon16 htmcol)]; simp [hlt]
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glAdd] at hadd1; cases hadd1
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezM1
+      obtain ⟨rfl, rfl⟩ := field_in_list_refines vbool (canon16 htmcol) hvb ein
+      obtain rfl := byte_mul_natV hmul
+      have hne1 : glIsZero (glAdd tm.coeff 1) * natInList vbool tm.col ≠ 1 :=
+        (bit_ne1 (bit_mul_le_one (glIsZero_le_one _) (natInList_le_one _ _))).mp hne
+      have hfalse : (glIsZero (glAdd tm.coeff 1) == 1 && natInList vbool tm.col == 1) = false := by
+        rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (glIsZero_le_one (glAdd tm.coeff 1)) with e1 | e1 <;>
+          rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (natInList_le_one vbool tm.col) with e2 | e2 <;>
+          simp [e1, e2] at hne1 ⊢
+      subst hr hh
+      refine ⟨rfl, ?_⟩
+      rw [scoreMboolPeel_cons_cons]
+      simp [hcolNe, hnotLt, hfalse, natV]
+
+theorem pickBestMbool_ok_le_one (cur : AffTermList) (mbools : AffNodeList) (vbool : NatList) :
+    ∀ (bestOk bestScore : Nat) (bestMb : AffTermList),
+    bestOk ≤ 1 →
+    (pickBestMbool cur mbools vbool bestOk bestScore bestMb).ok ≤ 1 := by
+  induction mbools with
+  | nil => intro bestOk bestScore bestMb hok; simpa [pickBestMbool] using hok
+  | cons nd rest ih =>
+    intro bestOk bestScore bestMb hok
+    unfold pickBestMbool; dsimp only
+    generalize (if (scoreMboolPeel cur nd.ts vbool 0 0 0).fst == 1 then
+        if bestOk == 0 then 1
+        else if bestScore < (scoreMboolPeel cur nd.ts vbool 0 0 0).snd then 1 else 0
+      else 0) = take
+    split
+    · exact ih 1 _ nd.ts (le_refl 1)
+    · exact ih bestOk bestScore bestMb hok
+
+/-- **`StarkVerifier::pick_best_mbool(cur, mbools, vbool, best_ok, best_score, best_mb)`** refines
+`CompressWrapPure.pickBestMbool`. -/
+theorem pick_best_mbool_refines (mbools : AffNodeList) :
+    ∀ {cur bestMb : AffTermList} {vbool : NatList} {bestOk bestScore : Nat}
+      {curv mbv vbv bmbv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    bestOk ≤ 1 → bestScore < 2 ^ 24 →
+    RepAffTermList h cur curv → RepAffNodeList h mbools mbv → RepNatList h vbool vbv →
+    RepAffTermList h bestMb bmbv →
+    ObsFn W "StarkVerifier::pick_best_mbool"
+      [curv, mbv, vbv, natV bestOk, natV bestScore, bmbv] h r h' cs →
+    h' = h ∧
+      let out := pickBestMbool cur mbools vbool bestOk bestScore bestMb
+      ∃ ov, r = .tuple [natV out.ok, ov] ∧ RepAffTermList h out.mb ov := by
+  induction mbools with
+  | nil =>
+    intro cur bestMb vbool bestOk bestScore curv mbv vbv bmbv r h h' cs
+      _ _ _ hmb _ hbmb ob
+    cases MultiStarkSource.Aggregate.Obs.«StarkVerifier::pick_best_mbool».obs ob with
+    | Nil =>
+      rename_i _ hr hh _; subst hr hh
+      exact ⟨rfl, bmbv, rfl, hbmb⟩
+    | Cons_n1 => rename_i ld _ _ _ _; obtain ⟨_, _, he, -⟩ := affNodeL_cons hmb ld; cases he
+    | Cons_other => rename_i ld _ _ _ _ _; obtain ⟨_, _, he, -⟩ := affNodeL_cons hmb ld; cases he
+  | cons nd rest ih =>
+    intro cur bestMb vbool bestOk bestScore curv mbv vbv bmbv r h h' cs
+      hbok hbsc hcur hmb hvb hbmb ob
+    let sc := scoreMboolPeel cur nd.ts vbool 0 0 0
+    let takeVal : Nat :=
+      if sc.fst == 1 then
+        if bestOk == 0 then 1
+        else if bestScore < sc.snd then 1 else 0
+      else 0
+    have hTakeLe : takeVal ≤ 1 := by
+      dsimp only [takeVal]; split
+      · split
+        · omega
+        · split <;> omega
+      · omega
+    have hSegTake : ∀ {a2 a3 a4 a5 m0 vres m1 cs1},
+        MultiStarkSource.Aggregate.Obs.«StarkVerifier::pick_best_mbool».Seg_ojrmicmz
+          (natV sc.fst) (natV sc.snd) a2 a3 a4 a5 curv mbv vbv (natV bestOk) (natV bestScore) bmbv
+          m0 vres m1 cs1 →
+        sc.fst ≤ 1 → sc.snd < 2 ^ 24 →
+        m1 = m0 ∧ vres = natV takeVal := by
+      intro a2 a3 a4 a5 m0 vres m1 cs1 sg hsc1 hscLt
+      cases sg with
+      | n1_n0 =>
+        rename_i eok eb0 hr hh _
+        have hok1 : sc.fst = 1 := (bit_eq1 hsc1).mp eok
+        have hbo0 : bestOk = 0 := (bit_eq0 hbok).mp eb0
+        subst hr hh
+        exact ⟨rfl, by simp [takeVal, hok1, hbo0, natV]⟩
+      | n1_other =>
+        rename_i eok hne0 elt _
+        have hok1 : sc.fst = 1 := (bit_eq1 hsc1).mp eok
+        have hboNe0 : bestOk ≠ 0 := (bit_ne0 hbok).mp hne0
+        obtain ⟨-, -, rfl, rfl⟩ := less_than_fields elt.erase
+        refine ⟨rfl, ?_⟩
+        rw [val_natCast (canon_of_lt (by omega)), val_natCast (canon_of_lt (by omega))]
+        dsimp only [takeVal]
+        simp only [hok1, beq_self_eq_true, ↓reduceIte, hboNe0, beq_iff_eq]
+        by_cases hlt : bestScore < sc.snd <;> simp [hlt, natV]
+      | other =>
+        rename_i hne1 hr hh _
+        have hokNe1 : sc.fst ≠ 1 := (bit_ne1 hsc1).mp hne1
+        subst hr hh
+        exact ⟨rfl, by simp [takeVal, hokNe1, natV]⟩
+    cases MultiStarkSource.Aggregate.Obs.«StarkVerifier::pick_best_mbool».obs ob with
+    | Nil => rename_i ld _ _ _; cases affNodeL_nil hmb ld
+    | Cons_n1 =>
+      rename_i ld escore seg rec _
+      obtain ⟨nd', rest', he, ⟨tv, hndv, _, hnts, hntsLen⟩, hrest⟩ := affNodeL_cons hmb ld; cases he
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hndv
+      obtain ⟨rfl, rfl⟩ := hndv
+      have hlenN : affTermListLen nd.ts ≤ 128 := by rw [affTermListLen_eq]; exact hntsLen
+      have hscInv := scoreMboolPeel_inv (affTermListLen cur + affTermListLen nd.ts) cur nd.ts vbool 0 0 0
+        (le_refl _) (by omega) (by omega) (by omega)
+      rw [show (Value.field 0 : SourceValue F) = natV 0 by rfl] at escore
+      obtain ⟨rfl, etSc⟩ := score_mbool_peel_refines (affTermListLen cur + affTermListLen nd.ts) cur nd.ts
+        (le_refl _) (by omega) (by omega) (by omega) hcur hnts hvb escore
+      obtain ⟨rfl, rfl⟩ := tuple2 etSc
+      obtain ⟨rfl, htakeEq⟩ := hSegTake seg hscInv.1 hscInv.2
+      have htake1 : takeVal = 1 := (bit_eq1 hTakeLe).mp htakeEq.symm
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl] at rec
+      obtain ⟨rfl, ov, hr, hov⟩ := ih (le_refl 1) hscInv.2 hcur hrest hvb hnts rec
+      have hpk : pickBestMbool cur (.cons nd rest) vbool bestOk bestScore bestMb =
+          pickBestMbool cur rest vbool 1 sc.snd nd.ts := by
+        rw [pickBestMbool]
+        change (if takeVal == 1 then _ else _) = _
+        simp [htake1]; rfl
+      rw [hpk]
+      exact ⟨rfl, ov, hr, hov⟩
+    | Cons_other =>
+      rename_i ld escore seg hneT rec _
+      obtain ⟨nd', rest', he, ⟨tv, hndv, _, hnts, hntsLen⟩, hrest⟩ := affNodeL_cons hmb ld; cases he
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hndv
+      obtain ⟨rfl, rfl⟩ := hndv
+      have hlenN : affTermListLen nd.ts ≤ 128 := by rw [affTermListLen_eq]; exact hntsLen
+      have hscInv := scoreMboolPeel_inv (affTermListLen cur + affTermListLen nd.ts) cur nd.ts vbool 0 0 0
+        (le_refl _) (by omega) (by omega) (by omega)
+      rw [show (Value.field 0 : SourceValue F) = natV 0 by rfl] at escore
+      obtain ⟨rfl, etSc⟩ := score_mbool_peel_refines (affTermListLen cur + affTermListLen nd.ts) cur nd.ts
+        (le_refl _) (by omega) (by omega) (by omega) hcur hnts hvb escore
+      obtain ⟨rfl, rfl⟩ := tuple2 etSc
+      obtain ⟨rfl, rfl⟩ := hSegTake seg hscInv.1 hscInv.2
+      have htakeNe1 : takeVal ≠ 1 := (bit_ne1 hTakeLe).mp hneT
+      obtain ⟨rfl, ov, hr, hov⟩ := ih hbok hbsc hcur hrest hvb hbmb rec
+      have hpk : pickBestMbool cur (.cons nd rest) vbool bestOk bestScore bestMb =
+          pickBestMbool cur rest vbool bestOk bestScore bestMb := by
+        rw [pickBestMbool]
+        change (if takeVal == 1 then _ else _) = _
+        simp [htakeNe1]
+      rw [hpk]
+      exact ⟨rfl, ov, hr, hov⟩
+
+theorem peelMboolsLoop_inv (facts : BoolFacts) (c : Nat) :
+    ∀ (fuel : Nat) (cur : AffTermList) (mbools : AffNodeList) (vbool : NatList) (peeled : Nat),
+    (peelMboolsLoop facts c cur mbools vbool peeled fuel).fst ≤ 1 ∧
+      (peelMboolsLoop facts c cur mbools vbool peeled fuel).snd ≤ 2 ^ 24
+  | 0, _, _, _, _ => by simp [peelMboolsLoop]
+  | fuel' + 1, cur, mbools, vbool, peeled => by
+    unfold peelMboolsLoop; dsimp only
+    split
+    · simp
+    · split
+      · simp
+      · split
+        · split
+          · rename_i h; exact ⟨by simp, fieldLeU24_eq_one_iff.mp (by simpa using h)⟩
+          · simp
+        · exact peelMboolsLoop_inv facts c fuel' _ mbools vbool (peeled + 1)
+
+/-- **`StarkVerifier::peel_mbools_loop(facts, c, cur, mbools, vbool, peeled, fuel)`** refines
+`CompressWrapPure.peelMboolsLoop`. -/
+theorem peel_mbools_loop_refines : ∀ (fuel : Nat) {facts : BoolFacts} {c peeled : Nat}
+    {cur : AffTermList} {mbools : AffNodeList} {vbool : NatList}
+    {fv curv mbv vbv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    Canon c → peeled + fuel ≤ 16 → (affTermsL cur).length ≤ 128 →
+    RepBoolFacts h facts fv → RepAffTermList h cur curv →
+    RepAffNodeList h mbools mbv → RepNatList h vbool vbv →
+    ObsFn W "StarkVerifier::peel_mbools_loop"
+      [fv, natV c, curv, mbv, vbv, natV peeled, natV fuel] h r h' cs →
+    Heap.Extends h h' ∧
+      r = .tuple [natV (peelMboolsLoop facts c cur mbools vbool peeled fuel).fst,
+        natV (peelMboolsLoop facts c cur mbools vbool peeled fuel).snd]
+  | 0, facts, c, peeled, cur, mbools, vbool, fv, curv, mbv, vbv, r, h, h', cs,
+    _, _, _, _, _, _, _, ob => by
+    cases MultiStarkSource.Aggregate.Obs.«StarkVerifier::peel_mbools_loop».obs ob with
+    | n0 => rename_i _ hr hh _; subst hr hh; exact ⟨Heap.Extends.refl _, by simp [peelMboolsLoop, natV]⟩
+    | other_n0 => rename_i hne _ _ _ _ _; exact (hne rfl).elim
+    | other_other_n0 => rename_i hne _ _ _ _ _ _ _ _ _; exact (hne rfl).elim
+    | other_other_other_n1 => rename_i hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _; exact (hne rfl).elim
+    | other_other_other_other => rename_i hne _ _ _ _ _ _ _ _ _ _ _ _ _; exact (hne rfl).elim
+  | fuel' + 1, facts, c, peeled, cur, mbools, vbool, fv, curv, mbv, vbv, r, h, h', cs,
+    hc, hpf, hcurLen, hf, hcur, hmb, hvb, ob => by
+    cases MultiStarkSource.Aggregate.Obs.«StarkVerifier::peel_mbools_loop».obs ob with
+    | n0 =>
+      rename_i h0 _ _ _
+      have := (natV_eq_iff (canon_of_lt (by omega)) (canon_of_lt (n := 0) (by omega))).mp h0; omega
+    | other_n0 =>
+      rename_i _ hmNil epick hr hh _
+      subst hmNil
+      have ext1 := Heap.Extends.snoc h (.construct «Lists::Node<StarkVerifier::AffTerm>» "Nil" [])
+      rw [show (Value.field 0 : SourceValue F) = natV 0 by rfl] at epick
+      obtain ⟨rfl, ov, etP, _⟩ := pick_best_mbool_refines mbools (cur := cur) (bestMb := .nil)
+        (vbool := vbool) (bestOk := 0) (bestScore := 0) (by omega) (by omega)
+        (repAffTermList_mono ext1 hcur) (repAffNodeList_mono ext1 hmb)
+        (repNatList_mono ext1 hvb) (repList_store_nil h) epick
+      obtain ⟨eb0, rfl⟩ := tuple2 etP
+      have hbest0 : (pickBestMbool cur mbools vbool 0 0 .nil).ok = 0 :=
+        (bit_eq0 (pickBestMbool_ok_le_one cur mbools vbool 0 0 .nil (by omega))).mp eb0.symm
+      subst hr hh
+      refine ⟨ext1, ?_⟩
+      simp [peelMboolsLoop, hbest0, natV]
+    | other_other_n0 =>
+      rename_i _ hmNil epick hfoundNe hneg escale eadd hr hh _
+      subst hmNil
+      have ext1 := Heap.Extends.snoc h (.construct «Lists::Node<StarkVerifier::AffTerm>» "Nil" [])
+      rw [show (Value.field 0 : SourceValue F) = natV 0 by rfl] at epick
+      obtain ⟨rfl, ov, etP, hbestMb⟩ := pick_best_mbool_refines mbools (cur := cur) (bestMb := .nil)
+        (vbool := vbool) (bestOk := 0) (bestScore := 0) (by omega) (by omega)
+        (repAffTermList_mono ext1 hcur) (repAffNodeList_mono ext1 hmb)
+        (repNatList_mono ext1 hvb) (repList_store_nil h) epick
+      obtain ⟨rfl, rfl⟩ := tuple2 etP
+      have hbestNe0 : (pickBestMbool cur mbools vbool 0 0 .nil).ok ≠ 0 :=
+        (bit_ne0 (pickBestMbool_ok_le_one cur mbools vbool 0 0 .nil (by omega))).mp hfoundNe
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glNeg] at hneg; cases hneg
+      obtain ⟨ext2, hscaled⟩ := aff_terms_scale_refines _ (glNeg_canon 1) hbestMb escale
+      rw [show (Value.field 128 : SourceValue F) = natV 128 by rfl] at eadd
+      obtain ⟨ext3, tv1, etAdd, _⟩ := aff_terms_add_refines
+        (affTermListLen cur + affTermListLen (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)))
+        cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1))
+        (le_refl _) (by omega) (repAffTermList_mono (ext1.trans ext2) hcur) hscaled eadd
+      obtain ⟨esub0, rfl⟩ := tuple2 etAdd
+      have hsub0 : (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).ok = 0 :=
+        (bit_eq0 (affTermsAdd_ok_le_one' _ _ _)).mp esub0.symm
+      subst hr hh
+      refine ⟨(ext1.trans ext2).trans ext3, ?_⟩
+      simp [peelMboolsLoop, hbestNe0, hsub0, natV]
+    | other_other_other_n1 =>
+      rename_i _ hmNil epick hfoundNe hneg escale eadd hsubNe haddP ecore haddTot eu24 hr hmul hh _
+      subst hmNil
+      have ext1 := Heap.Extends.snoc h (.construct «Lists::Node<StarkVerifier::AffTerm>» "Nil" [])
+      rw [show (Value.field 0 : SourceValue F) = natV 0 by rfl] at epick
+      obtain ⟨rfl, ov, etP, hbestMb⟩ := pick_best_mbool_refines mbools (cur := cur) (bestMb := .nil)
+        (vbool := vbool) (bestOk := 0) (bestScore := 0) (by omega) (by omega)
+        (repAffTermList_mono ext1 hcur) (repAffNodeList_mono ext1 hmb)
+        (repNatList_mono ext1 hvb) (repList_store_nil h) epick
+      obtain ⟨rfl, rfl⟩ := tuple2 etP
+      have hbestNe0 : (pickBestMbool cur mbools vbool 0 0 .nil).ok ≠ 0 :=
+        (bit_ne0 (pickBestMbool_ok_le_one cur mbools vbool 0 0 .nil (by omega))).mp hfoundNe
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glNeg] at hneg; cases hneg
+      obtain ⟨ext2, hscaled⟩ := aff_terms_scale_refines _ (glNeg_canon 1) hbestMb escale
+      rw [show (Value.field 128 : SourceValue F) = natV 128 by rfl] at eadd
+      obtain ⟨ext3, tv1, etAdd, hcur1⟩ := aff_terms_add_refines
+        (affTermListLen cur + affTermListLen (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)))
+        cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1))
+        (le_refl _) (by omega) (repAffTermList_mono (ext1.trans ext2) hcur) hscaled eadd
+      obtain ⟨rfl, rfl⟩ := tuple2 etAdd
+      have hsubOkLe := affTermsAdd_ok_le_one' cur
+        (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128
+      have hsubNe0 : (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).ok ≠ 0 :=
+        (bit_ne0 hsubOkLe).mp hsubNe
+      have hsub1 : (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).ok = 1 := by
+        omega
+      have hcur1Len : (affTermsL (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).terms).length ≤ 128 :=
+        affTermsAdd_len_le _ _ 128 hsub1
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl] at haddP
+      obtain rfl := byte_add_natV haddP
+      have ext13 := (ext1.trans ext2).trans ext3
+      obtain ⟨ext4, etCore⟩ := aff_nonneg_ub_core_refines hc hcur1Len
+        (repBoolFacts_mono ext13 hf) hcur1 ecore
+      obtain ⟨er1, rfl⟩ := tuple2 etCore
+      have hrInv := affNonnegUbCore_inv facts c
+        (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).terms
+      have hr1 : (affNonnegUbCore facts c
+          (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).terms).fst = 1 :=
+        (bit_eq1 hrInv.1).mp er1.symm
+      obtain rfl := byte_add_natV haddTot
+      have htotC : Canon (peeled + 1 + (affNonnegUbCore facts c
+          (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).terms).snd) :=
+        canon_of_lt (by have := hrInv.2; omega)
+      obtain ⟨rfl, rfl⟩ := field_le_u24_refines htotC eu24
+      obtain rfl := byte_mul_natV hmul
+      subst hr hh
+      refine ⟨ext13.trans ext4, ?_⟩
+      simp only [peelMboolsLoop, hbestNe0, hsubNe0, hr1, beq_iff_eq, ↓reduceIte]
+      set tot := peeled + 1 + (affNonnegUbCore facts c
+        (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).terms).snd
+      rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (fieldLeU24_le_one tot) with e | e <;> simp [e, natV]
+    | other_other_other_other =>
+      rename_i _ hmNil epick hfoundNe hneg escale eadd hsubNe haddP ecore hokrNe hsubF rec _
+      subst hmNil
+      have ext1 := Heap.Extends.snoc h (.construct «Lists::Node<StarkVerifier::AffTerm>» "Nil" [])
+      rw [show (Value.field 0 : SourceValue F) = natV 0 by rfl] at epick
+      obtain ⟨rfl, ov, etP, hbestMb⟩ := pick_best_mbool_refines mbools (cur := cur) (bestMb := .nil)
+        (vbool := vbool) (bestOk := 0) (bestScore := 0) (by omega) (by omega)
+        (repAffTermList_mono ext1 hcur) (repAffNodeList_mono ext1 hmb)
+        (repNatList_mono ext1 hvb) (repList_store_nil h) epick
+      obtain ⟨rfl, rfl⟩ := tuple2 etP
+      have hbestNe0 : (pickBestMbool cur mbools vbool 0 0 .nil).ok ≠ 0 :=
+        (bit_ne0 (pickBestMbool_ok_le_one cur mbools vbool 0 0 .nil (by omega))).mp hfoundNe
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glNeg] at hneg; cases hneg
+      obtain ⟨ext2, hscaled⟩ := aff_terms_scale_refines _ (glNeg_canon 1) hbestMb escale
+      rw [show (Value.field 128 : SourceValue F) = natV 128 by rfl] at eadd
+      obtain ⟨ext3, tv1, etAdd, hcur1⟩ := aff_terms_add_refines
+        (affTermListLen cur + affTermListLen (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)))
+        cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1))
+        (le_refl _) (by omega) (repAffTermList_mono (ext1.trans ext2) hcur) hscaled eadd
+      obtain ⟨rfl, rfl⟩ := tuple2 etAdd
+      have hsubOkLe := affTermsAdd_ok_le_one' cur
+        (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128
+      have hsubNe0 : (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).ok ≠ 0 :=
+        (bit_ne0 hsubOkLe).mp hsubNe
+      have hsub1 : (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).ok = 1 := by
+        omega
+      have hcur1Len : (affTermsL (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).terms).length ≤ 128 :=
+        affTermsAdd_len_le _ _ 128 hsub1
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl] at haddP
+      obtain rfl := byte_add_natV haddP
+      have ext13 := (ext1.trans ext2).trans ext3
+      obtain ⟨ext4, etCore⟩ := aff_nonneg_ub_core_refines hc hcur1Len
+        (repBoolFacts_mono ext13 hf) hcur1 ecore
+      obtain ⟨rfl, rfl⟩ := tuple2 etCore
+      have hrInv := affNonnegUbCore_inv facts c
+        (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).terms
+      have hrNe1 : (affNonnegUbCore facts c
+          (affTermsAdd cur (affTermsScale (pickBestMbool cur mbools vbool 0 0 .nil).mb (glNeg 1)) 128).terms).fst ≠ 1 :=
+        (bit_ne1 hrInv.1).mp hokrNe
+      have hsubFr : evalBinOp .sub (natV (fuel' + 1) : SourceValue F) (.field 1) = .ok (natV fuel') := by
+        simp [natV, sub_field]
+      rw [hsubFr] at hsubF; cases hsubF
+      have ext14 := ext13.trans ext4
+      obtain ⟨ext5, hr⟩ := peel_mbools_loop_refines fuel' hc (by omega) hcur1Len
+        (repBoolFacts_mono ext14 hf) (repAffTermList_mono ext4 hcur1)
+        (repAffNodeList_mono ext14 hmb) (repNatList_mono ext14 hvb) rec
+      refine ⟨ext14.trans ext5, ?_⟩
+      simpa [peelMboolsLoop, hbestNe0, hsubNe0, hrNe1] using hr
+
+theorem affNonnegUb_inv (facts : BoolFacts) (c : Nat) (ts : AffTermList) :
+    (affNonnegUb facts c ts).fst ≤ 1 ∧ (affNonnegUb facts c ts).snd ≤ 2 ^ 24 := by
+  unfold affNonnegUb; dsimp only
+  split
+  · exact ⟨by simp, (affNonnegUbCore_inv facts c ts).2⟩
+  · split
+    · simp
+    · split
+      · exact peelMboolsLoop_inv facts c 16 _ _ _ 0
+      · simp
+
+/-- **`StarkVerifier::aff_nonneg_ub(facts, c, ts)`** refines `CompressWrapPure.affNonnegUb`. -/
+theorem aff_nonneg_ub_refines {facts : BoolFacts} {c : Nat} {ts : AffTermList}
+    {fv tv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hc : Canon c) (hlen : (affTermsL ts).length ≤ 128)
+    (hf : RepBoolFacts h facts fv) (hts : RepAffTermList h ts tv)
+    (ob : ObsFn W "StarkVerifier::aff_nonneg_ub" [fv, natV c, tv] h r h' cs) :
+    Heap.Extends h h' ∧
+      r = .tuple [natV (affNonnegUb facts c ts).fst, natV (affNonnegUb facts c ts).snd] := by
+  cases MultiStarkSource.Aggregate.Obs.«StarkVerifier::aff_nonneg_ub».obs ob with
+  | n1 =>
+    rename_i ecore hr hh _
+    obtain ⟨ext1, etCore⟩ := aff_nonneg_ub_core_refines hc hlen hf hts ecore
+    obtain ⟨eo1, rfl⟩ := tuple2 etCore
+    have h1 : (affNonnegUbCore facts c ts).fst = 1 :=
+      (bit_eq1 (affNonnegUbCore_inv facts c ts).1).mp eo1.symm
+    subst hr hh
+    exact ⟨ext1, by simp [affNonnegUb, h1, natV]⟩
+  | other_Nil =>
+    rename_i ecore hne1 hmk ld hr hh _
+    obtain ⟨ext1, etCore⟩ := aff_nonneg_ub_core_refines hc hlen hf hts ecore
+    obtain ⟨rfl, rfl⟩ := tuple2 etCore
+    have hne : (affNonnegUbCore facts c ts).fst ≠ 1 :=
+      (bit_ne1 (affNonnegUbCore_inv facts c ts).1).mp hne1
+    obtain ⟨zv, vb, zw, dj, za, mb, hfv, -, -, -, -, -, hmb⟩ := hf
+    rw [hfv] at hmk
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
+    have hmbNil := affNodeL_nil (repAffNodeList_mono ext1 hmb) ld
+    subst hr hh
+    exact ⟨ext1, by simp [affNonnegUb, hne, hmbNil, natV]⟩
+  | other_other_n1 =>
+    rename_i ecore hne1 hmk ld hneNil e64 edz epeel _
+    obtain ⟨ext1, etCore⟩ := aff_nonneg_ub_core_refines hc hlen hf hts ecore
+    obtain ⟨rfl, rfl⟩ := tuple2 etCore
+    have hne : (affNonnegUbCore facts c ts).fst ≠ 1 :=
+      (bit_ne1 (affNonnegUbCore_inv facts c ts).1).mp hne1
+    obtain ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩ := hf
+    rw [hfv] at hmk
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
+    obtain ⟨nd, rest, hmbCons⟩ := affNodeL_not_nil (repAffNodeList_mono ext1 hmb) ld hneNil
+    obtain ⟨rfl, he64⟩ := field_le_64_refines hc e64
+    have hc64 : fieldLe64 c = 1 := (bit_eq1 (fieldLe64_le_one c)).mp he64.symm
+    obtain ⟨ext2, hts1⟩ := aff_drop_zeros_refines ts
+      (repAffTermList_mono ext1 hts) (repNatList_mono ext1 hzv) edz
+    have hts1Len : (affTermsL (affDropZeros ts facts.zvars)).length ≤ 128 :=
+      Nat.le_trans (affDropZeros_len_le ts facts.zvars) hlen
+    have ext12 := ext1.trans ext2
+    have hf12 : RepBoolFacts _ facts fv :=
+      repBoolFacts_mono ext12 ⟨zv, vb, zw, dj, za, mb, hfv, hzv, hvb, hzw, hdj, hza, hmb⟩
+    rw [show (Value.field 0 : SourceValue F) = natV 0 by rfl,
+      show (Value.field 16 : SourceValue F) = natV 16 by rfl] at epeel
+    obtain ⟨ext3, hr⟩ := peel_mbools_loop_refines 16 hc (by omega) hts1Len hf12 hts1
+      (repAffNodeList_mono ext12 hmb) (repNatList_mono ext12 hvb) epeel
+    refine ⟨ext12.trans ext3, ?_⟩
+    simpa [affNonnegUb, hne, hmbCons, hc64] using hr
+  | other_other_other =>
+    rename_i ecore hne1 hmk ld hneNil e64 hne64 hr hh _
+    obtain ⟨ext1, etCore⟩ := aff_nonneg_ub_core_refines hc hlen hf hts ecore
+    obtain ⟨rfl, rfl⟩ := tuple2 etCore
+    have hne : (affNonnegUbCore facts c ts).fst ≠ 1 :=
+      (bit_ne1 (affNonnegUbCore_inv facts c ts).1).mp hne1
+    obtain ⟨zv, vb, zw, dj, za, mb, hfv, -, -, -, -, -, hmb⟩ := hf
+    rw [hfv] at hmk
+    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hmk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmk
+    obtain ⟨nd, rest, hmbCons⟩ := affNodeL_not_nil (repAffNodeList_mono ext1 hmb) ld hneNil
+    obtain ⟨rfl, rfl⟩ := field_le_64_refines hc e64
+    have hc64Ne : fieldLe64 c ≠ 1 := (bit_ne1 (fieldLe64_le_one c)).mp hne64
+    subst hr hh
+    exact ⟨ext1, by simp [affNonnegUb, hne, hmbCons, hc64Ne, natV]⟩
 
 private theorem nodeNonnegUb_aff_eq1 (nodes : SysNodeList) (nc : Nat) (affsRev : OptAffList)
     (facts : BoolFacts) (id fuel : Nat)

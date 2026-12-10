@@ -206,7 +206,7 @@ def compiledIxvmCanonicalAllowlistBlake3Hex : String :=
 /-- Fallback canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
 (Wave 18 Finding 47). -/
 def compiledIxvmFallbackRootAddressHex : String :=
-  "a23acd6dd73b6a45e6ecbb71727d86af309655ba8df38c6f3aa78e288fd8ca51"
+  "805654a43f86799f48b5fd1332b8fbee618869960442f9a5361a38dd88735ecb"
 
 private def embeddedCompiledPinDigestHex (key fallback : String) : String :=
   match Json.parse FormalKeys.compiledIxvmPinText with

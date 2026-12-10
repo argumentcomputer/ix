@@ -34,9 +34,11 @@ module StarkVerifier {
   enum ExclEdge { Mk(Field, Lists::List<Field>) }
   enum ZwoAff { Mk(Field, Field, Lists::List<AffTerm>) }
   enum TripleZero { Mk(AffNode, AffNode, AffNode) }
+  enum ColList { Mk(Lists::List<Field>) }
+  enum ColListPair { Mk(Lists::List<Field>, Lists::List<Field>) }
   enum BoolFacts {
     Mk(Lists::List<Field>, Lists::List<Field>, Lists::List<FieldPair>,
-       Lists::List<FieldPair>, Lists::List<ZwoAff>)
+       Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<AffNode>)
   }
   enum Clique { Mk(Lists::List<Field>, Field) }
   enum Bucket { Mk(Field, Lists::List<Field>) }
@@ -1007,6 +1009,14 @@ module StarkVerifier {
       hi_zero * UInt8::less_than(b[0], UInt8::BYTE_65)
     }
 
+  inline fn field_le_128(x: Field) -> Field {
+      let b = Goldilocks::gl_to_bytes(x);
+      let hi_zero = Fields::is_zero(
+        UInt8::to_field(b[1]) + UInt8::to_field(b[2]) + UInt8::to_field(b[3]) +
+        UInt8::to_field(b[4]) + UInt8::to_field(b[5]) + UInt8::to_field(b[6]) + UInt8::to_field(b[7]));
+      hi_zero * UInt8::less_than(b[0], UInt8::BYTE_129)
+    }
+
   inline fn field_is_neg_le_64(x: Field) -> (Field, Field) {
       let d = 0 - x;
       let ok = (1 - Fields::is_zero(d)) * field_le_64(d);
@@ -1561,7 +1571,7 @@ module StarkVerifier {
     }
 
   -- Match `±((MainNext(addr_col) - MainCur(addr_col)) - step)` for canonical ROM stride checks.
-  inline fn node_is_addr_step(nodes: Lists::List<SystemDeserialize::SysNode>,
+  fn node_is_addr_step(nodes: Lists::List<SystemDeserialize::SysNode>,
         affs_rev: Lists::List<OptAff>, nc: Field, id: Field, addr_col: Field, step: Field) -> Field {
       let id2 = match Lists::lookup(nodes, id) {
         SystemDeserialize::SysNode::Neg(inner) => {  inner } ,
@@ -1595,7 +1605,7 @@ module StarkVerifier {
       }
     }
 
-  inline fn node_is_trans_and_next(nodes: Lists::List<SystemDeserialize::SysNode>, id: Field, act_col: Field) -> Field {
+  fn node_is_trans_and_next(nodes: Lists::List<SystemDeserialize::SysNode>, id: Field, act_col: Field) -> Field {
       let id2 = match Lists::lookup(nodes, id) {
         SystemDeserialize::SysNode::Neg(inner) => {  inner } ,
         _ => {  id } ,
@@ -1882,11 +1892,149 @@ module StarkVerifier {
       }
     }
 
-  inline fn process_pair_dir(ca: Field, ta: Lists::List<AffTerm>, cb: Field, tb: Lists::List<AffTerm>,
+  inline fn aff_terms_has_two(ts: Lists::List<AffTerm>) -> Field {
+      match (*(ts)) {
+        Lists::Node::Cons(_t0, r1) => {
+          match (*(r1)) {
+            Lists::Node::Cons(_t1, _r2) => {  1 } ,
+            _ => {  0 } ,
+          } } ,
+        _ => {  0 } ,
+      }
+    }
+
+  fn aff_node_in_list(xs: Lists::List<AffNode>, target: Lists::List<AffTerm>) -> Field {
+      match (*(xs)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(nd, rest) => {
+          let AffNode::Mk(_c, ts) = nd;
+          match aff_terms_eq(ts, target) {
+            1 => {  1 } ,
+            _ => {  aff_node_in_list(rest, target) } ,
+          } } ,
+      }
+    }
+
+  inline fn add_mbool_uniq(xs: Lists::List<AffNode>, ts: Lists::List<AffTerm>) -> Lists::List<AffNode> {
+      match aff_node_in_list(xs, ts) {
+        1 => {  xs } ,
+        _ => {  (&(Lists::Node::Cons(AffNode::Mk(0, ts), xs))) } ,
+      }
+    }
+
+  fn aff_drop_all_cols(ts: Lists::List<AffTerm>, cols: Lists::List<Field>, exp_v: Field) -> (Field, Lists::List<AffTerm>) {
+      match (*(cols)) {
+        Lists::Node::Nil => {  (1, ts) } ,
+        Lists::Node::Cons(col, rest) => {
+          let (found, ts1) = aff_drop_term(ts, col, exp_v);
+          match found {
+            1 => {  aff_drop_all_cols(ts1, rest, exp_v) } ,
+            _ => {  (0, (&(Lists::Node::Nil))) } ,
+          } } ,
+      }
+    }
+
+  -- Extract multi-var boolean facts `a * (a ± 1) = 0` and uniform multi-var exclusion edges
+  -- `A * (±(1 - A) + R) = 0` / `A * B = 0`.
+  fn check_mbool_pair(ca: Field, ta: Lists::List<AffTerm>, cb: Field, tb: Lists::List<AffTerm>,
+        mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>)
+        -> (Lists::List<AffNode>, Lists::List<ColListPair>) {
+      match Fields::is_zero(ca) * aff_terms_has_two(ta) {
+        0 => {  (mbools, m_excls) } ,
+        _ => {
+          let is_cb_m1 = Fields::is_zero(cb + 1);
+          let is_cb_p1 = Fields::is_zero(cb - 1);
+          let mb1 = match is_cb_m1 + is_cb_p1 {
+            1 => {
+              let eq_same = aff_terms_eq(ta, tb);
+              match is_cb_m1 * eq_same {
+                1 => {  add_mbool_uniq(mbools, ta) } ,
+                _ => {
+                  match is_cb_p1 * eq_same {
+                    1 => {  add_mbool_uniq(mbools, aff_terms_scale(ta, 0 - 1)) } ,
+                    _ => {
+                      let neg_tb = aff_terms_scale(tb, 0 - 1);
+                      let eq_opp = aff_terms_eq(ta, neg_tb);
+                      match is_cb_p1 * eq_opp {
+                        1 => {  add_mbool_uniq(mbools, ta) } ,
+                        _ => {
+                          match is_cb_m1 * eq_opp {
+                            1 => {  add_mbool_uniq(mbools, aff_terms_scale(ta, 0 - 1)) } ,
+                            _ => {  mbools } ,
+                          } } ,
+                      } } ,
+                  } } ,
+              } } ,
+            _ => {  mbools } ,
+          };
+          let (is_ua, acols) = aff_uniform_cols(0, ta);
+          let me1 = match is_ua {
+            0 => {  m_excls } ,
+            _ => {
+              match is_cb_p1 + is_cb_m1 {
+                1 => {
+                  let (dropped, rem) = aff_drop_all_cols(tb, acols, 0 - cb);
+                  match dropped {
+                    1 => {
+                      let (is_ur, rcols) = aff_uniform_cols(0, rem);
+                      match is_ur {
+                        1 => {  (&(Lists::Node::Cons(ColListPair::Mk(acols, rcols), m_excls))) } ,
+                        _ => {  m_excls } ,
+                      } } ,
+                    _ => {  m_excls } ,
+                  } } ,
+                _ => {
+                  match Fields::is_zero(cb) {
+                    1 => {
+                      let (is_ub, bcols) = aff_uniform_cols(0, tb);
+                      match is_ub {
+                        1 => {  (&(Lists::Node::Cons(ColListPair::Mk(acols, bcols), m_excls))) } ,
+                        _ => {  m_excls } ,
+                      } } ,
+                    _ => {  m_excls } ,
+                  } } ,
+              } } ,
+          };
+          (mb1, me1) } ,
+      }
+    }
+
+  -- Extract `u * (±(Σ b_i - u)) = 0` (`u = 1 => Σ b_i = 1`) for sum-dominance disjointness.
+  fn check_le_sum_pair(u: Field, cb: Field, tb: Lists::List<AffTerm>, le_sums: Lists::List<ExclEdge>) -> Lists::List<ExclEdge> {
+      match Fields::is_zero(cb) * aff_terms_has_two(tb) {
+        0 => {  le_sums } ,
+        _ => {
+          let (d1, r1) = aff_drop_term(tb, u, 1);
+          match d1 {
+            1 => {
+              let (ok1, cols1) = aff_uniform_vars(r1, 0 - 1);
+              match ok1 {
+                1 => {  (&(Lists::Node::Cons(ExclEdge::Mk(u, cols1), le_sums))) } ,
+                _ => {  le_sums } ,
+              } } ,
+            _ => {
+              let (d2, r2) = aff_drop_term(tb, u, 0 - 1);
+              match d2 {
+                1 => {
+                  let (ok2, cols2) = aff_uniform_vars(r2, 1);
+                  match ok2 {
+                    1 => {  (&(Lists::Node::Cons(ExclEdge::Mk(u, cols2), le_sums))) } ,
+                    _ => {  le_sums } ,
+                  } } ,
+                _ => {  le_sums } ,
+              } } ,
+          } } ,
+      }
+    }
+
+  fn process_pair_dir(ca: Field, ta: Lists::List<AffTerm>, cb: Field, tb: Lists::List<AffTerm>,
         vbool: Lists::List<Field>, zwo: Lists::List<FieldPair>, disj: Lists::List<FieldPair>,
-        zaffs: Lists::List<ZwoAff>, excls: Lists::List<ExclEdge>, tags: Lists::List<TagEq>)
+        zaffs: Lists::List<ZwoAff>, excls: Lists::List<ExclEdge>, tags: Lists::List<TagEq>,
+        mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>, le_sums: Lists::List<ExclEdge>)
         -> (Lists::List<Field>, Lists::List<FieldPair>, Lists::List<FieldPair>,
-            Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>) {
+            Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>,
+            Lists::List<AffNode>, Lists::List<ColListPair>, Lists::List<ExclEdge>) {
+      let (mb1, me1) = check_mbool_pair(ca, ta, cb, tb, mbools, m_excls);
       let (is_om, s_om) = aff_one_minus_var(ca, ta);
       let (is_sv_b, col_b) = aff_single_var(cb, tb);
       let zwo1 = match is_om * is_sv_b {
@@ -1935,6 +2083,10 @@ module StarkVerifier {
           } } ,
         _ => {  excls } ,
       };
+      let ls1 = match is_sv_a {
+        1 => {  check_le_sum_pair(u, cb, tb, le_sums) } ,
+        _ => {  le_sums } ,
+      };
       let tags1 = match is_sv_a {
         1 => {
           let (is_t, x_col, val) = aff_var_minus_const(cb, tb);
@@ -1944,15 +2096,17 @@ module StarkVerifier {
           } } ,
         _ => {  tags } ,
       };
-      (vbool1, zwo1, disj1, zaffs1, excls1, tags1)
+      (vbool1, zwo1, disj1, zaffs1, excls1, tags1, mb1, me1, ls1)
     }
 
-  inline fn process_pair(a: AffNode, b: AffNode,
+  fn process_pair(a: AffNode, b: AffNode,
         zvars: Lists::List<Field>, vbool: Lists::List<Field>, zwo: Lists::List<FieldPair>,
         disj: Lists::List<FieldPair>, zaffs: Lists::List<ZwoAff>, excls: Lists::List<ExclEdge>,
-        tags: Lists::List<TagEq>)
+        tags: Lists::List<TagEq>, mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>,
+        le_sums: Lists::List<ExclEdge>)
         -> (Lists::List<Field>, Lists::List<Field>, Lists::List<FieldPair>,
-            Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>) {
+            Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>,
+            Lists::List<AffNode>, Lists::List<ColListPair>, Lists::List<ExclEdge>) {
       let AffNode::Mk(ca, ta) = a;
       let AffNode::Mk(cb, tb) = b;
       let (is_sv_a, u) = aff_single_var(ca, ta);
@@ -1960,25 +2114,29 @@ module StarkVerifier {
         1 => {  add_field_uniq(zvars, u) } ,
         _ => {  zvars } ,
       };
-      let (vb1, zw1, dj1, za1, ex1, tg1) = process_pair_dir(ca, ta, cb, tb, vbool, zwo, disj, zaffs, excls, tags);
-      let (vb2, zw2, dj2, za2, ex2, tg2) = process_pair_dir(cb, tb, ca, ta, vb1, zw1, dj1, za1, ex1, tg1);
-      (zvars1, vb2, zw2, dj2, za2, ex2, tg2)
+      let (vb1, zw1, dj1, za1, ex1, tg1, mb1, me1, ls1) =
+        process_pair_dir(ca, ta, cb, tb, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums);
+      let (vb2, zw2, dj2, za2, ex2, tg2, mb2, me2, ls2) =
+        process_pair_dir(cb, tb, ca, ta, vb1, zw1, dj1, za1, ex1, tg1, mb1, me1, ls1);
+      (zvars1, vb2, zw2, dj2, za2, ex2, tg2, mb2, me2, ls2)
     }
 
   fn scan_zeros_facts(nodes: Lists::List<SystemDeserialize::SysNode>, nc: Field,
         affs_rev: Lists::List<OptAff>, zeros: Lists::List<Field>,
         zvars: Lists::List<Field>, vbool: Lists::List<Field>, zwo: Lists::List<FieldPair>,
         disj: Lists::List<FieldPair>, zaffs: Lists::List<ZwoAff>, excls: Lists::List<ExclEdge>,
-        tags: Lists::List<TagEq>, lins: Lists::List<AffNode>, triples: Lists::List<TripleZero>)
+        tags: Lists::List<TagEq>, mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>,
+        le_sums: Lists::List<ExclEdge>, lins: Lists::List<AffNode>, triples: Lists::List<TripleZero>)
         -> (Lists::List<Field>, Lists::List<Field>, Lists::List<FieldPair>,
             Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>,
-            Lists::List<TagEq>, Lists::List<AffNode>, Lists::List<TripleZero>) {
+            Lists::List<TagEq>, Lists::List<AffNode>, Lists::List<ColListPair>,
+            Lists::List<ExclEdge>, Lists::List<AffNode>, Lists::List<TripleZero>) {
       match (*(zeros)) {
-        Lists::Node::Nil => {  (zvars, vbool, zwo, disj, zaffs, excls, tags, lins, triples) } ,
+        Lists::Node::Nil => {  (zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums, lins, triples) } ,
         Lists::Node::Cons(z, rest) => {
           let (ok, cnt, fs) = collect_mul_factors(nodes, nc, affs_rev, z, 8);
           match ok {
-            0 => {  scan_zeros_facts(nodes, nc, affs_rev, rest, zvars, vbool, zwo, disj, zaffs, excls, tags, lins, triples) } ,
+            0 => {  scan_zeros_facts(nodes, nc, affs_rev, rest, zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums, lins, triples) } ,
             _ => {
               match cnt {
                 1 => {
@@ -1993,20 +2151,20 @@ module StarkVerifier {
                     0 => {  (&(Lists::Node::Cons(f0, lins))) } ,
                     _ => {  lins } ,
                   };
-                  scan_zeros_facts(nodes, nc, affs_rev, rest, zv1, vbool, zwo, disj, zaffs, excls, tags, ln1, triples) } ,
+                  scan_zeros_facts(nodes, nc, affs_rev, rest, zv1, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums, ln1, triples) } ,
                 2 => {
                   let Lists::Node::Cons(f0, r1) = (*(fs));
                   let Lists::Node::Cons(f1, _r2) = (*(r1));
-                  let (zv1, vb1, zw1, dj1, za1, ex1, tg1) =
-                    process_pair(f0, f1, zvars, vbool, zwo, disj, zaffs, excls, tags);
-                  scan_zeros_facts(nodes, nc, affs_rev, rest, zv1, vb1, zw1, dj1, za1, ex1, tg1, lins, triples) } ,
+                  let (zv1, vb1, zw1, dj1, za1, ex1, tg1, mb1, me1, ls1) =
+                    process_pair(f0, f1, zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums);
+                  scan_zeros_facts(nodes, nc, affs_rev, rest, zv1, vb1, zw1, dj1, za1, ex1, tg1, mb1, me1, ls1, lins, triples) } ,
                 3 => {
                   let Lists::Node::Cons(f0, r1) = (*(fs));
                   let Lists::Node::Cons(f1, r2) = (*(r1));
                   let Lists::Node::Cons(f2, _r3) = (*(r2));
                   let tr1 = (&(Lists::Node::Cons(TripleZero::Mk(f0, f1, f2), triples)));
-                  scan_zeros_facts(nodes, nc, affs_rev, rest, zvars, vbool, zwo, disj, zaffs, excls, tags, lins, tr1) } ,
-                _ => {  scan_zeros_facts(nodes, nc, affs_rev, rest, zvars, vbool, zwo, disj, zaffs, excls, tags, lins, triples) } ,
+                  scan_zeros_facts(nodes, nc, affs_rev, rest, zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums, lins, tr1) } ,
+                _ => {  scan_zeros_facts(nodes, nc, affs_rev, rest, zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums, lins, triples) } ,
               } } ,
           } } ,
       }
@@ -2060,36 +2218,43 @@ module StarkVerifier {
       Fields::is_zero(c) * aff_terms_zwo(ts, s, zwo)
     }
 
-  inline fn try_lift_triple_perm(sf: AffNode, af: AffNode, bf: AffNode,
+  fn try_lift_triple_perm(sf: AffNode, af: AffNode, bf: AffNode,
         zvars: Lists::List<Field>, vbool: Lists::List<Field>, zwo: Lists::List<FieldPair>,
         disj: Lists::List<FieldPair>, zaffs: Lists::List<ZwoAff>, excls: Lists::List<ExclEdge>,
-        tags: Lists::List<TagEq>)
+        tags: Lists::List<TagEq>, mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>,
+        le_sums: Lists::List<ExclEdge>)
         -> (Lists::List<Field>, Lists::List<Field>, Lists::List<FieldPair>,
-            Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>) {
+            Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>,
+            Lists::List<AffNode>, Lists::List<ColListPair>, Lists::List<ExclEdge>) {
       let AffNode::Mk(cs, ts) = sf;
       let (is_sv, s) = aff_single_var(cs, ts);
       let ok = is_sv * field_in_list(vbool, s)
              * (1 - (1 - aff_vanishes_at(af, s, zwo)) * (1 - aff_vanishes_at(bf, s, zwo)));
       match ok {
-        1 => {  process_pair(af, bf, zvars, vbool, zwo, disj, zaffs, excls, tags) } ,
-        _ => {  (zvars, vbool, zwo, disj, zaffs, excls, tags) } ,
+        1 => {  process_pair(af, bf, zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums) } ,
+        _ => {  (zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums) } ,
       }
     }
 
   fn lift_triples(triples: Lists::List<TripleZero>,
         zvars: Lists::List<Field>, vbool: Lists::List<Field>, zwo: Lists::List<FieldPair>,
         disj: Lists::List<FieldPair>, zaffs: Lists::List<ZwoAff>, excls: Lists::List<ExclEdge>,
-        tags: Lists::List<TagEq>)
+        tags: Lists::List<TagEq>, mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>,
+        le_sums: Lists::List<ExclEdge>)
         -> (Lists::List<Field>, Lists::List<Field>, Lists::List<FieldPair>,
-            Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>) {
+            Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>,
+            Lists::List<AffNode>, Lists::List<ColListPair>, Lists::List<ExclEdge>) {
       match (*(triples)) {
-        Lists::Node::Nil => {  (zvars, vbool, zwo, disj, zaffs, excls, tags) } ,
+        Lists::Node::Nil => {  (zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums) } ,
         Lists::Node::Cons(tr, rest) => {
           let TripleZero::Mk(f0, f1, f2) = tr;
-          let (zv1, vb1, zw1, dj1, za1, ex1, tg1) = try_lift_triple_perm(f0, f1, f2, zvars, vbool, zwo, disj, zaffs, excls, tags);
-          let (zv2, vb2, zw2, dj2, za2, ex2, tg2) = try_lift_triple_perm(f1, f0, f2, zv1, vb1, zw1, dj1, za1, ex1, tg1);
-          let (zv3, vb3, zw3, dj3, za3, ex3, tg3) = try_lift_triple_perm(f2, f0, f1, zv2, vb2, zw2, dj2, za2, ex2, tg2);
-          lift_triples(rest, zv3, vb3, zw3, dj3, za3, ex3, tg3) } ,
+          let (zv1, vb1, zw1, dj1, za1, ex1, tg1, mb1, me1, ls1) =
+            try_lift_triple_perm(f0, f1, f2, zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums);
+          let (zv2, vb2, zw2, dj2, za2, ex2, tg2, mb2, me2, ls2) =
+            try_lift_triple_perm(f1, f0, f2, zv1, vb1, zw1, dj1, za1, ex1, tg1, mb1, me1, ls1);
+          let (zv3, vb3, zw3, dj3, za3, ex3, tg3, mb3, me3, ls3) =
+            try_lift_triple_perm(f2, f0, f1, zv2, vb2, zw2, dj2, za2, ex2, tg2, mb2, me2, ls2);
+          lift_triples(rest, zv3, vb3, zw3, dj3, za3, ex3, tg3, mb3, me3, ls3) } ,
       }
     }
 
@@ -2235,22 +2400,93 @@ module StarkVerifier {
       }
     }
 
-  fn build_bool_facts(nodes: Lists::List<SystemDeserialize::SysNode>, nc: Field,
-        zeros: Lists::List<Field>, affs_rev: Lists::List<OptAff>) -> BoolFacts {
-      let nil_f = (&(Lists::Node::Nil));
-      let nil_p = (&(Lists::Node::Nil));
-      let (zv0, vb0, zw0, dj0, za0, ex0, tg0, lins, triples) =
-        scan_zeros_facts(nodes, nc, affs_rev, zeros, nil_f, nil_f, nil_p, nil_p,
-          (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)),
-          (&(Lists::Node::Nil)), (&(Lists::Node::Nil)));
-      let zw1 = zwo_close(zw0, 4);
-      let (zv2, vb2, zw2, dj2, za2, ex2, tg2) =
-        lift_triples(triples, zv0, vb0, zw1, dj0, za0, ex0, tg0);
-      let (zw3, dj3) = lift_lins(lins, vb2, zw2, dj2);
-      let zw4 = zwo_close(zw3, 2);
-      let dj4 = lift_excls(ex2, vb2, dj3);
-      let dj5 = lift_tags(tg2, vb2, dj4);
-      BoolFacts::Mk(zv2, vb2, zw4, dj5, za2)
+  fn lift_zaffs_zwo(zaffs: Lists::List<ZwoAff>, vbool: Lists::List<Field>,
+        zwo: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
+      match (*(zaffs)) {
+        Lists::Node::Nil => {  zwo } ,
+        Lists::Node::Cons(za, rest) => {
+          let ZwoAff::Mk(s, c, ts) = za;
+          let (is_u, cols) = aff_uniform_cols(c, ts);
+          let ok = is_u * all_in_list(cols, vbool) * field_le_128(Lists::length(cols));
+          let zw1 = match ok {
+            1 => {  add_zwo_list(s, cols, zwo) } ,
+            _ => {  zwo } ,
+          };
+          lift_zaffs_zwo(rest, vbool, zw1) } ,
+      }
+    }
+
+  fn lift_mbools_cliques(mbools: Lists::List<AffNode>, vbool: Lists::List<Field>,
+        disj: Lists::List<FieldPair>, unif_mbools: Lists::List<ColList>)
+        -> (Lists::List<FieldPair>, Lists::List<ColList>) {
+      match (*(mbools)) {
+        Lists::Node::Nil => {  (disj, unif_mbools) } ,
+        Lists::Node::Cons(mb, rest) => {
+          let AffNode::Mk(_c, ts) = mb;
+          let (ok_u, cols) = aff_uniform_vars(ts, 1);
+          let ok = ok_u * all_in_list(cols, vbool) * field_le_128(Lists::length(cols));
+          let (dj1, um1) = match ok {
+            1 => {  (add_clique_pairs(cols, disj), (&(Lists::Node::Cons(ColList::Mk(cols), unif_mbools)))) } ,
+            _ => {  (disj, unif_mbools) } ,
+          };
+          lift_mbools_cliques(rest, vbool, dj1, um1) } ,
+      }
+    }
+
+  fn cols_eq(a: Lists::List<Field>, b: Lists::List<Field>) -> Field {
+      match (*(a)) {
+        Lists::Node::Nil => {
+          match (*(b)) {
+            Lists::Node::Nil => {  1 } ,
+            _ => {  0 } ,
+          } } ,
+        Lists::Node::Cons(x, ra) => {
+          match (*(b)) {
+            Lists::Node::Cons(y, rb) => {
+              match Fields::is_zero(x - y) {
+                1 => {  cols_eq(ra, rb) } ,
+                _ => {  0 } ,
+              } } ,
+            _ => {  0 } ,
+          } } ,
+      }
+    }
+
+  fn cols_in_list(xs: Lists::List<ColList>, target: Lists::List<Field>) -> Field {
+      match (*(xs)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(cl, rest) => {
+          let ColList::Mk(cs) = cl;
+          match cols_eq(cs, target) {
+            1 => {  1 } ,
+            _ => {  cols_in_list(rest, target) } ,
+          } } ,
+      }
+    }
+
+  fn add_cross_pairs(as_: Lists::List<Field>, bs: Lists::List<Field>,
+        disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
+      match (*(as_)) {
+        Lists::Node::Nil => {  disj } ,
+        Lists::Node::Cons(a, rest) => {
+          add_cross_pairs(rest, bs, add_pairs_with(a, bs, disj)) } ,
+      }
+    }
+
+  fn lift_m_excls(m_excls: Lists::List<ColListPair>, unif_mbools: Lists::List<ColList>,
+        vbool: Lists::List<Field>, disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
+      match (*(m_excls)) {
+        Lists::Node::Nil => {  disj } ,
+        Lists::Node::Cons(me, rest) => {
+          let ColListPair::Mk(acols, rcols) = me;
+          let ok = cols_in_list(unif_mbools, acols) * all_in_list(rcols, vbool)
+                 * field_le_128(Lists::length(rcols));
+          let dj1 = match ok {
+            1 => {  add_cross_pairs(acols, rcols, disj) } ,
+            _ => {  disj } ,
+          };
+          lift_m_excls(rest, unif_mbools, vbool, dj1) } ,
+      }
     }
 
   fn collect_ancestors(zwo: Lists::List<FieldPair>, vbool: Lists::List<Field>, col: Field, acc: Lists::List<Field>) -> Lists::List<Field> {
@@ -2293,7 +2529,7 @@ module StarkVerifier {
       match Fields::is_zero(u - v) {
         1 => {  0 } ,
         _ => {
-          let BoolFacts::Mk(_zv, vbool, zwo, disj, _za) = facts;
+          let BoolFacts::Mk(_zv, vbool, zwo, disj, _za, _mb) = facts;
           let au = collect_ancestors(zwo, vbool, u, (&(Lists::Node::Cons(u, (&(Lists::Node::Nil))))));
           let av = collect_ancestors(zwo, vbool, v, (&(Lists::Node::Cons(v, (&(Lists::Node::Nil))))));
           anc_disj_lists(au, av, disj) } ,
@@ -2309,6 +2545,61 @@ module StarkVerifier {
             _ => {  0 } ,
           } } ,
       }
+    }
+
+  fn lift_le_sums_inner(u: Field, cols: Lists::List<Field>, vs: Lists::List<Field>,
+        facts: BoolFacts, disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
+      match (*(vs)) {
+        Lists::Node::Nil => {  disj } ,
+        Lists::Node::Cons(v, rest) => {
+          let hit = (1 - Fields::is_zero(u - v)) * all_disj_with(facts, v, cols);
+          let d1 = match hit {
+            1 => {  add_pair_uniq(disj, u, v) } ,
+            _ => {  disj } ,
+          };
+          lift_le_sums_inner(u, cols, rest, facts, d1) } ,
+      }
+    }
+
+  fn lift_le_sums(le_sums: Lists::List<ExclEdge>, vbool: Lists::List<Field>,
+        facts: BoolFacts, disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
+      match (*(le_sums)) {
+        Lists::Node::Nil => {  disj } ,
+        Lists::Node::Cons(ls, rest) => {
+          let ExclEdge::Mk(u, cols) = ls;
+          let ok = field_in_list(vbool, u) * all_in_list(cols, vbool)
+                 * field_le_128(Lists::length(cols));
+          let d1 = match ok {
+            1 => {  lift_le_sums_inner(u, cols, vbool, facts, disj) } ,
+            _ => {  disj } ,
+          };
+          lift_le_sums(rest, vbool, facts, d1) } ,
+      }
+    }
+
+  fn build_bool_facts(nodes: Lists::List<SystemDeserialize::SysNode>, nc: Field,
+        zeros: Lists::List<Field>, affs_rev: Lists::List<OptAff>) -> BoolFacts {
+      let nil_f = (&(Lists::Node::Nil));
+      let nil_p = (&(Lists::Node::Nil));
+      let (zv0, vb0, zw0, dj0, za0, ex0, tg0, mb0, me0, ls0, lins, triples) =
+        scan_zeros_facts(nodes, nc, affs_rev, zeros, nil_f, nil_f, nil_p, nil_p,
+          (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)),
+          (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)),
+          (&(Lists::Node::Nil)), (&(Lists::Node::Nil)));
+      let zw0b = lift_zaffs_zwo(za0, vb0, zw0);
+      let zw1 = zwo_close(zw0b, 4);
+      let (zv2, vb2, zw2, dj2, za2, ex2, tg2, mb2, me2, ls2) =
+        lift_triples(triples, zv0, vb0, zw1, dj0, za0, ex0, tg0, mb0, me0, ls0);
+      let zw2b = lift_zaffs_zwo(za2, vb2, zw2);
+      let (zw3, dj3) = lift_lins(lins, vb2, zw2b, dj2);
+      let (dj3b, um2) = lift_mbools_cliques(mb2, vb2, dj3, (&(Lists::Node::Nil)));
+      let zw4 = zwo_close(zw3, 2);
+      let dj4 = lift_excls(ex2, vb2, dj3b);
+      let dj5 = lift_m_excls(me2, um2, vb2, dj4);
+      let dj6 = lift_tags(tg2, vb2, dj5);
+      let facts_pre = BoolFacts::Mk(zv2, vb2, zw4, dj6, za2, mb2);
+      let dj7 = lift_le_sums(ls2, vb2, facts_pre, dj6);
+      BoolFacts::Mk(zv2, vb2, zw4, dj7, za2, mb2)
     }
 
   fn all_pairs_disjoint(facts: BoolFacts, xs: Lists::List<Field>) -> Field {
@@ -2463,9 +2754,9 @@ module StarkVerifier {
       }
     }
 
-  -- Sound tight upper bound `M <= 2^24` iff affine expression `(c, ts)` is proven in `[0, M]`.
-  fn aff_nonneg_ub(facts: BoolFacts, c: Field, ts: Lists::List<AffTerm>) -> (Field, Field) {
-      let BoolFacts::Mk(zvars, vbool, zwo, _disj, zaffs) = facts;
+  -- Core sound tight upper bound `M <= 2^24` without multi-var boolean peeling.
+  fn aff_nonneg_ub_core(facts: BoolFacts, c: Field, ts: Lists::List<AffTerm>) -> (Field, Field) {
+      let BoolFacts::Mk(zvars, vbool, zwo, _disj, zaffs, _mbools) = facts;
       let ts1 = aff_drop_zeros(ts, zvars);
       match (*(ts1)) {
         Lists::Node::Nil => {
@@ -2534,6 +2825,130 @@ module StarkVerifier {
       }
     }
 
+  -- Score peeling `mb ∈ {0, 1}` from `cur` (`cur - mb`) via sorted merge.
+  -- Returns `(ok, score)` where `score = neg_h * 65536 + unexp_h * 256 + exact_h` (`|mb| <= 128 => score < 2^24`).
+  fn score_mbool_peel(cur: Lists::List<AffTerm>, mb: Lists::List<AffTerm>, vbool: Lists::List<Field>,
+        neg_h: Field, unexp_h: Field, exact_h: Field) -> (Field, Field) {
+      match (*(mb)) {
+        Lists::Node::Nil => {
+          let ok = 1 - Fields::is_zero(unexp_h);
+          (ok, ok * (neg_h * 65536 + unexp_h * 256 + exact_h)) } ,
+        Lists::Node::Cons(tm, mbr) => {
+          let AffTerm::Mk(km, cm) = tm;
+          match (*(cur)) {
+            Lists::Node::Nil => {
+              match Fields::is_zero(cm + 1) * field_in_list(vbool, km) {
+                1 => {  score_mbool_peel(cur, mbr, vbool, neg_h, unexp_h, exact_h) } ,
+                _ => {  (0, 0) } ,
+              } } ,
+            Lists::Node::Cons(tc, curr) => {
+              let AffTerm::Mk(kc, cc) = tc;
+              match Fields::is_zero(kc - km) {
+                1 => {
+                  let is_vb = field_in_list(vbool, km);
+                  let is_unexp = 1 - (1 - Fields::is_zero(cc)) * field_le_64(cc) * is_vb;
+                  match Fields::is_zero(cc - cm) {
+                    1 => {
+                      let nh1 = neg_h + Fields::is_zero(cc + 1);
+                      score_mbool_peel(curr, mbr, vbool, nh1, unexp_h + is_unexp, exact_h + 1) } ,
+                    _ => {
+                      let can_pos = match (1 - Fields::is_zero(cm)) * field_le_64(cm) * field_le_128(cc) {
+                        1 => {  UInt32::less_than_fields(cm, cc) } ,
+                        _ => {  0 } ,
+                      };
+                      match can_pos {
+                        1 => {  score_mbool_peel(curr, mbr, vbool, neg_h, unexp_h + is_unexp, exact_h) } ,
+                        _ => {
+                          let can_bump = Fields::is_zero(cm + 1) * field_le_64(cc + 1) * is_vb;
+                          match can_bump {
+                            1 => {  score_mbool_peel(curr, mbr, vbool, neg_h, unexp_h, exact_h) } ,
+                            _ => {  (0, 0) } ,
+                          } } ,
+                      } } ,
+                  } } ,
+                _ => {
+                  match UInt32::less_than_fields(kc, km) {
+                    1 => {  score_mbool_peel(curr, mb, vbool, neg_h, unexp_h, exact_h) } ,
+                    _ => {
+                      match Fields::is_zero(cm + 1) * field_in_list(vbool, km) {
+                        1 => {  score_mbool_peel(cur, mbr, vbool, neg_h, unexp_h, exact_h) } ,
+                        _ => {  (0, 0) } ,
+                      } } ,
+                  } } ,
+              } } ,
+          } } ,
+      }
+    }
+
+  fn pick_best_mbool(cur: Lists::List<AffTerm>, mbools: Lists::List<AffNode>, vbool: Lists::List<Field>,
+        best_ok: Field, best_score: Field, best_mb: Lists::List<AffTerm>) -> (Field, Lists::List<AffTerm>) {
+      match (*(mbools)) {
+        Lists::Node::Nil => {  (best_ok, best_mb) } ,
+        Lists::Node::Cons(nd, rest) => {
+          let AffNode::Mk(_c, mb) = nd;
+          let (ok, sc) = score_mbool_peel(cur, mb, vbool, 0, 0, 0);
+          let take = match ok {
+            1 => {
+              match best_ok {
+                0 => {  1 } ,
+                _ => {  UInt32::less_than_fields(best_score, sc) } ,
+              } } ,
+            _ => {  0 } ,
+          };
+          match take {
+            1 => {  pick_best_mbool(cur, rest, vbool, 1, sc, mb) } ,
+            _ => {  pick_best_mbool(cur, rest, vbool, best_ok, best_score, best_mb) } ,
+          } } ,
+      }
+    }
+
+  fn peel_mbools_loop(facts: BoolFacts, c: Field, cur: Lists::List<AffTerm>,
+        mbools: Lists::List<AffNode>, vbool: Lists::List<Field>, peeled: Field, fuel: Field) -> (Field, Field) {
+      match fuel {
+        0 => {  (0, 0) } ,
+        _ => {
+          let (found, best_mb) = pick_best_mbool(cur, mbools, vbool, 0, 0, (&(Lists::Node::Nil)));
+          match found {
+            0 => {  (0, 0) } ,
+            _ => {
+              let (ok_sub, cur1) = aff_terms_add(cur, aff_terms_scale(best_mb, 0 - 1), 128);
+              match ok_sub {
+                0 => {  (0, 0) } ,
+                _ => {
+                  let p1 = peeled + 1;
+                  let (ok_r, ub_r) = aff_nonneg_ub_core(facts, c, cur1);
+                  match ok_r {
+                    1 => {
+                      let tot = p1 + ub_r;
+                      let ok_ub = field_le_u24(tot);
+                      (ok_ub, ok_ub * tot) } ,
+                    _ => {  peel_mbools_loop(facts, c, cur1, mbools, vbool, p1, fuel - 1) } ,
+                  } } ,
+              } } ,
+          } } ,
+      }
+    }
+
+  -- Sound tight upper bound `M <= 2^24` iff affine expression `(c, ts)` is proven in `[0, M]`.
+  fn aff_nonneg_ub(facts: BoolFacts, c: Field, ts: Lists::List<AffTerm>) -> (Field, Field) {
+      let (ok0, ub0) = aff_nonneg_ub_core(facts, c, ts);
+      match ok0 {
+        1 => {  (1, ub0) } ,
+        _ => {
+          let BoolFacts::Mk(zvars, vbool, _zwo, _disj, _zaffs, mbools) = facts;
+          match (*(mbools)) {
+            Lists::Node::Nil => {  (0, 0) } ,
+            _ => {
+              match field_le_64(c) {
+                1 => {
+                  let ts1 = aff_drop_zeros(ts, zvars);
+                  peel_mbools_loop(facts, c, ts1, mbools, vbool, 0, 16) } ,
+                _ => {  (0, 0) } ,
+              } } ,
+          } } ,
+      }
+    }
+
   -- Sound bounded-fuel non-negative DAG evaluator returning `(1, ub)` with `ub <= 2^24`
   -- iff `nodes[id]` is mathematically proven to evaluate in `[0, ub]` on every valid row.
   fn node_nonneg_ub(nodes: Lists::List<SystemDeserialize::SysNode>, nc: Field,
@@ -2576,7 +2991,7 @@ module StarkVerifier {
 
   inline fn empty_bool_facts() -> BoolFacts {
       BoolFacts::Mk((&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)),
-        (&(Lists::Node::Nil)), (&(Lists::Node::Nil)))
+        (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)))
     }
 
   fn node_is_main_cur(nodes: Lists::List<SystemDeserialize::SysNode>, id: Field) -> Field {
