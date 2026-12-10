@@ -1,14 +1,16 @@
 import IxSpec.IxCK
+import IxSpec.Aiur
 import IxSpec.IxCC
 import IxSpec.IxVM
 
 /-!
 # IxSpec
 
-Three results, each building on the one before:
+Four results, each building on the ones before:
 
 * `IxSpec.IxCK`: the proof checker IxCK is sound.
-* `IxSpec.IxCC`: the compiler IxCC does not change what a program means.
+* `IxSpec.Aiur`: the circuit compiler Aiur is sound.
+* `IxSpec.IxCC`: the compiler IxCC → Aiur does not change what a program means.
 * `IxSpec.IxVM`: the IxVM, which is IxCK as a program IxCC compiles, is sound
   and consistent.
 

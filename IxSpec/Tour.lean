@@ -1,27 +1,31 @@
 import IxSpec
 import IxCK.Kernel.TypeChecker
 import IxCK.Kernel.Checker
+import Aiur.Modules.Link
+import Aiur.Generic.Runtime
+import Aiur.Circuit.Compile
+import IxCC.Fir.Semantics
 
 /-!
 # A tour of IxSpec
 
-Three results, each resting on the one before.
+Four results, each resting on the ones before.
 
 ```
-   IxCK ─────────────── IxCC ───────────────► IxVM
-   a proof checker      a compiler            IxCK, as a circuit
-   §1–5                 §6                    §7
-
-   accepts only         keeps the meaning     accepts only what
-   consistent input     of what it compiles   IxCK accepts
+   IxCK (§1–5) ─────────┐
+   a proof checker      ├──► IxCC → Aiur (§7) ────────► IxVM (§8)
+   Aiur (§6) ───────────┘    Lean → Aiur circuits       IxCK, as a circuit
+   a circuit compiler
 ```
 
 1. **IxCK is sound.** It checks Lean declarations, and whatever it accepts is
    consistent: it never accepts a proof of `False`.
-2. **IxCC does not change what a program means.** What its compiled output
-   computes is what the logic says the program denotes.
-3. **So the IxVM is sound and consistent.** The IxVM is IxCK itself, compiled by
-   IxCC into a circuit.
+2. **Aiur is sound.** Any execution trace accepted by its grouped circuit
+   checker comes from a genuine evaluation of the Aiur source program.
+3. **IxCC → Aiur does not change what a program means.** Compiling a checked
+   Lean constant down to an Aiur circuit preserves its set-theoretic meaning.
+4. **So the IxVM is sound and consistent.** The IxVM is IxCK itself, compiled
+   by IxCC into an Aiur circuit.
 
 **How to read.** Top to bottom. Each `#check` is a theorem: ctrl+click its name
 to open its statement, then ctrl+click any name in the statement to reach that
@@ -216,21 +220,71 @@ def admit (records : Records) : Option Nat := do
 #check checkBytes_has_model           -- §4's theorem at the entry point: accepted bytes have a model
 #check checkBytes_no_proof_of_False   -- so no accepted constant is a proof of `False`
 
-/-! ## 6. IxCC: compiling without changing meaning
+/-! ## 6. Aiur: circuits and their compiler
+
+Aiur is the circuit language and compiler. A modular Aiur program
+(`Aiur.Modules.Program F`) over a finite field `F` — in practice the 64-bit
+Goldilocks field (`Aiur.Library.U32.Goldilocks.F`, modulus `2^64 - 2^32 + 1`) —
+is linked and prepared (`Modules.Prepared`), specialized, inlined, compiled to
+polynomial constraints (`Circuit.System`), laid out as physical chips
+(`Physical.Prepared`), extended with a certified call-depth pass
+(`DepthCertified`), and packed into a grouped, activated plan (`Grouping.Plan`).
+
+At the bottom sits `plan.checkMemo`: a plain, executable check on execution
+rows and lookup multiplicities over a valid ROM. The headline theorems say that
+any trace of at most `2^39` rows accepted by `plan.checkMemo` yields a genuine
+source evaluation (`Prepared.EvalFn`, or its call-depth-bounded version
+`Prepared.EvalFnBounded`) whose result represents the decoded circuit output. -/
+
+open Aiur.Library.U32.Goldilocks in
+#guard modulus == 2 ^ 64 - 2 ^ 32 + 1
+
+/-- A one-function Aiur module written in Aiur's embedded syntax: `square(x) = x * x`. -/
+def demoAiur : Aiur.Modules.Program Nat :=
+  aiur⟦
+    module Demo {
+      fn square(x: Field) -> Field {
+        x * x
+      }
+    }
+  ⟧
+
+-- Prepare and run `Demo::square(7)` over the Goldilocks field
+#guard (do
+  let p ← Aiur.Modules.prepare (demoAiur.toField Aiur.Library.U32.Goldilocks.F) ["Demo::square"]
+  let (v, _) ← p.environment.source.run "Demo::square" [.field 7]
+  pure v) == .ok (.field 49)
+
+/-- The same function in core Aiur, ready to compile into polynomial constraints. -/
+def squareCore : Aiur.Program Aiur.Library.U32.Goldilocks.F where
+  functions := [{ name := "square", params := [("x", .field)], result := .field,
+                  body := .binary .mul (.var "x") (.var "x") }]
+
+-- Core Aiur compiles `squareCore` to a `Circuit.System` of polynomial constraints
+#guard (Aiur.Circuit.compile squareCore).isOk
+
+open Aiur.Modules in
+#check Prepared.depth_grouped_activated_heap_sound                  -- arbitrary field `F`
+open Aiur.Modules in
+#check Prepared.depth_grouped_activated_heap_sound_goldilocks       -- Goldilocks (`cfg.bits ≤ 24`)
+open Aiur.Modules in
+#check Prepared.depth_grouped_activated_heap_sound_bounded_goldilocks -- with explicit call-depth bound
+
+/-! ## 7. IxCC → Aiur: compiling Lean without changing meaning
 
 IxCC is a compiler for Lean programs. It takes a constant from an environment
-IxCK has checked and produces something that runs: machine code, or a circuit.
+IxCK has checked and compiles it down to an Aiur circuit (or native code).
 
 A compiler is correct when its output computes what its input *means*. For a
-Lean constant, §4 says what that is: the set its term denotes. IxCC gets there
-in two steps.
+Lean constant, §4 says what that is: the set its term denotes. IxCC → Aiur gets
+there in two verified steps, then composes them end to end.
 
-**Step 1.** IxCC reads the program into a small language of its own
-(`IxCC.Src`) and gives it a plain evaluator, `Src.run`. The theorem below says
-the evaluator is faithful: if the program is `Grounded` (a list of checks IxCC
-runs, tying its reading to the kernel's environment) and `Src.run` returns a
-result, then in every model the constant applied to its arguments and the
-result denote the same set. -/
+**Step 1 (Kernel ↔ `IxCC.Src`).** IxCC reads the program into a small language
+of its own (`IxCC.Src`) and gives it a plain evaluator, `Src.run`. The theorem
+below says the evaluator is faithful: if the program is `Grounded` (tying its
+reading to the kernel's environment) and `Src.run` returns a result, then in
+every model the constant applied to its arguments and the result denote the
+same set. -/
 
 open IxCC.Correct in
 #check Grounded.same   -- what `Src.run` returns is what the kernel means
@@ -244,20 +298,52 @@ def first : IxCC.Src.Program :=
 -- constant 0 on the arguments 3 and 5, with a budget of 100 steps
 #guard (match IxCC.Src.run first 100 0 [.lit 3, .lit 5] with | .ok (.lit n) => n | _ => 0) == 3
 
-/-! **Step 2.** Every later stage, down to the circuit, is checked against
-`Src.run`: if the circuit accepts "this function on these inputs gives `y`",
-then `Src.run` gives `y`. That theorem is proved in the full development. It is
-not restated here, because its statement needs the circuit layer, which this
-project leaves out.
+/-! **Step 2 (`IxCC.Src` ↔ Aiur circuit).** IxCC rechecks its front-end passes
+down to first-order IR (`Recheck.runFir`), lowers Fir to a Formal Aiur module
+(`Lower.lowerProgram`), and checks that the prepared Aiur source matches
+(`World.checkWorld`). Whenever the Aiur circuit checker (§6) accepts a claim
+(`Claim.Accepted`) for `Prog::main<i>`, `IxCC.Src` evaluates to that exact
+`Nat` or enumeration constructor. -/
 
-Together: what the circuit accepts is what the logic says. -/
+/-- The same `fun (a b : Nat) => a` at Fir, the handoff IR into Aiur lowering. -/
+def firstFir : IxCC.Fir.Program where
+  funs := IxCC.Src.NatMap.empty.insert 0
+    { key := default, params := [(0, .tobj), (1, .tobj)], body := .ret (.var 0), vars := 2 }
+  size := 1
+  exports := [0]
+  ctors := []
+  known := default
 
-/-! ## 7. The IxVM: IxCK as a circuit
+-- Fir evaluates `firstFir` on 3 and 5 to 3
+#guard (match IxCC.Fir.run firstFir 100 0 [.lit (.nat 3), .lit (.nat 5)] with | .ok (.lit (.nat n)) => n | _ => 0) == 3
+
+-- `Lower.lowerProgram` lowers `firstFir` to Aiur functions `main0` (2 field params) and `f0`
+#guard (match IxCC.AiurBackend.Lower.lowerProgram firstFir with
+  | .ok prog =>
+      prog.functions.any (fun f => f.name == "main0" && f.params.length == 2) &&
+      prog.functions.any (fun f => f.name == "f0" && f.body == .var "l0")
+  | .error _ => false)
+
+open IxCC.AiurBackend.Claim in
+#check accepted_nat_sound    -- accepted Aiur `Nat` claim → `IxCC.Src` returns `y.val`
+open IxCC.AiurBackend.Claim in
+#check accepted_enum_sound   -- accepted Aiur enum claim → `IxCC.Src` returns constructor `cid`
+
+/-! **End-to-end (Kernel ↔ Aiur circuit).** Combining Steps 1 and 2 via
+`Correct.groundCheck` and `Progress.checkShapeCanonNat`: if the compiled Aiur
+circuit accepts `Prog::main0(as) = y`, then in every set-theoretic model of the
+kernel environment the Lean constant applied to `as` and the literal `y.val`
+denote the same set (`SameDenotation`). -/
+
+open IxCC.AiurBackend.GroundCompose in
+#check grounded_accepted_nat_sameDenotation
+
+/-! ## 8. The IxVM: IxCK as a circuit
 
 A circuit lets someone show, with a short proof, that a computation accepted,
 to a reader who does not redo it. The IxVM is the circuit for "IxCK accepts
 this claim". Nobody writes it by hand: it is IxCK, as the Lean program `verify`,
-compiled by IxCC.
+compiled by IxCC into an Aiur circuit.
 
 `verify p d₀ … d₇` takes the eight words of the BLAKE3 digest of a claim (public)
 and `p`, the data backing it: the records and the role table, supplied by the
@@ -299,16 +385,19 @@ def ixvm (record : ByteArray) : Nat :=
 -- `ixvm bad == 0` run in the full repository).
 #check ixvm
 
-/-! **From `verify` to the circuit.** By §6, if the compiled circuit accepts,
-then `Src.run` on IxCC's reading of `verify` returned `1`. The circuit-level
-theorem of the full development then concludes what the theorem above does, with
-two links taken as hypotheses instead of proved for the shipped circuit:
+/-! **From `verify` to the proved STARK.** By §6–7, if the compiled Aiur circuit
+accepts, then `Src.run` on IxCC's reading of `verify` returned `1`. The full
+development additionally connects `plan.checkMemo` to a MultiSTARK / FRI
+cryptographic proof (`CertiFri`, `Ix.Cert`, left out here to keep IxSpec
+dependency-free) and states the compiled IxVM circuit theorem with two links
+taken as hypotheses for the shipped circuit:
 
 * IxCC's reading of `verify` computes `verify` (for every input, `Src.run` on
   the reading returns what `verify` returns);
 * size bounds on the big-number arithmetic of 31 compiled functions.
 
-So today: `verify` is sound and consistent, by the theorem above; the circuit is
-sound and consistent given those two links. -/
+So today: `verify` is sound and consistent, by the theorem above; `Aiur` and
+`IxCC → Aiur` are sound, by §6–7; and the compiled IxVM circuit is sound and
+consistent given those two links. -/
 
 end Tour

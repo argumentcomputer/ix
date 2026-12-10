@@ -1,0 +1,209 @@
+import IxCC.Recheck.Cert
+import IxCC.Recheck.Err
+import IxCC.Src.Recheck
+import IxCC.Lam.Erase
+import IxCC.Rt.Readback
+import IxCC.Recheck.Declared
+import IxCC.Anf.Pipeline.Closures
+
+/-! # `Recheck.run`: the compiler's checked path
+
+`run cfg P c` (D17) takes a
+`Src.Program` as ingress left it (constants, roots and pinned identities,
+no table) and a certificate, and re-runs every pass on the certificate's
+decisions, validating what the producer searched for:
+
+```text
+P ─Table.ofCert (V)→ ─install + Relevance.check + checkCanonical (V)→ ─Lazify (P)→ ─Lam.erase (P)→ Lam
+  ─Anf.Pipeline.run c.mid (P: P1, then P2/P3/P4/prune on the certificate's decisions)→
+  ─Anf.Pipeline.closures (P: unchanged, or the roots' entries and P8)→ Anf
+  ─Fir.lower (P)→ ─Own.immortal (P)→ ─Cfg.lower (P)→ Cfg ─roots (≤ 5 parameters)→
+  ─switches (check)→ ─Rt.lower (P, with edge splitting)→ Lir ─Select.select (P)→ Xv
+  ─Validate.program c.alloc (V)→ ─Alloc.applyProgram→ Xl
+  ─Backend.emit: FrameLayout.check c.frames (V), stacking emission, tunnelling (P),
+    Order.check c.order (V), linearisation (P), Program.check, E1, E2, ELF→ object
+```
+
+No search runs here: the annotator, `Table.build`, `Admit`, the middle end's
+oracles, linear scan and the layout oracles are `produce`'s. A certificate
+that a validator refuses is a rejection naming its stage and code. For one it
+accepts, the passes' theorems (which quantify over the certificate) relate
+the object to SrcEval on the checked source `a.src` that the certificate's
+table and annotation produce, up to that source going wrong; no theorem
+relates `a.src` semantically to `P` (open item S6 in `IxCC/docs/certification-design.md`), so
+nothing proves that two accepted certificates give code that agrees. `Recheck.sound` is stated
+of this function.
+
+**Kernel style.** `runLir` is the front half, up to the lowered Lir program
+(what the front theorem, `Recheck.front_refines`, is stated of);
+`runTyped` is `run` up to the laid-out typed x86 program (`runLir`, then
+everything before `Backend.finish`); `run` adds `Backend.finish`: the typed
+program's check, E1 encoding, E2's stream check and the ELF writer with its
+validator, each by its kernel-evaluable twin proved equal to the original
+(`Program.checkK`, `Stream.encodeK`, `ELF.writeCheckedK`). The whole path is
+written in kernel-evaluable style (persistent `NatMap`s, lists, structural recursion or fuel), and `decide +kernel`
+evaluates both functions on the K1 artifacts (`IxCCTests.Recheck.Kernel`): `run`'s
+object bytes equal the native run's. Decoded Ixon v5 `Definition.asserts`
+(`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`) are enforced over the checked
+artifacts and frame layouts via `Recheck.DefAsserts.{checkWithReading,
+checkRcWithReading, runWithReading, runRcWithReading}` across `Cli.checkText`,
+`Recheck.compileInput`, `Recheck.compileInputWithContracts`,
+`RcReplay.{produce, produceImmortal, producePlain}`, and `CompileClaim`. -/
+
+namespace IxCC.Recheck
+
+open IxCC.Src (CId)
+
+/-! ## Roots -/
+
+/-- The original scalar root classification, preserved for Nat/Bool callers. -/
+def resultTy (p : Src.Program) (c : CId) : Option Rt.FoTy :=
+  match p.decl? c with
+  | some d =>
+    match (Src.Term.pis d.type).2 with
+    | .const r [] =>
+      if some r == p.known.nat then some .nat
+      else if some r == p.known.bool then some (.ind 0) else none
+    | _ => none
+  | none => none
+
+/-! ## The passes -/
+
+/-- Validate middle-end certificate bounds (shrink rounds/params, inline sites, step count). -/
+def checkMidStep : Anf.Pipeline.Step → Bool
+  | .shrink c => Anf.Shrink.checkCert c
+  | .inline r => Anf.Inline.checkCert r
+  | .specialize c => c.decisions.length ≤ 64 && c.decisions.all (fun d => d.mask.length ≤ 64)
+  | .prune => true
+
+def checkMidCert (m : Anf.Pipeline.Cert) : Except Err Unit :=
+  let postOk := match m.post with
+    | none => true
+    | some pc => Anf.Pipeline.checkPostCert pc
+  if !m.shrink.checkCert || m.steps.length > 64 || !m.steps.all checkMidStep || !postOk then
+    .error { stage := .anf, code := "anf.replay", message := "middle-end certificate exceeds resource bounds" }
+  else
+    .ok ()
+
+/-- Runtime terms named at most once, of constants of the program (`seen`
+maps a constant to the terms of it passed: 0 its value, 1 its `eqn` body,
+`j + 2` its rule `j`). A loop. -/
+def termKeysDistinct (size : Nat) : List (Src.TermKey × List Src.Relevance.Tag) →
+    Src.NatMap Src.NatSet → Bool
+  | [], _ => true
+  | (k, _) :: rest, seen =>
+    let (c, s) := match k with
+      | .value c => (c, 0)
+      | .eqn c => (c, 1)
+      | .rule c j => (c, j + 2)
+    let terms := (seen.get? c).getD .leaf
+    decide (c < size) && !terms.contains s &&
+      termKeysDistinct size rest (seen.insert c (terms.insert s))
+
+/-- The annotation's records name constants of the program, and its node
+tags name each runtime term at most once: so installing the tags walks each
+term of the program at most once. -/
+def relevanceKeysOk (size : Nat) (a : Src.Relevance.Ann) : Bool :=
+  a.consts.toList.all (·.1 < size) && a.ctors.toList.all (·.1 < size) &&
+    termKeysDistinct size a.nodes .leaf
+
+/-- No node of the annotation is the value of a theorem ingress read by its
+statement (`Program.byStatement`): that value is `Src.Term.unreadProof`, not
+the theorem's proof, and is never a runtime term. -/
+def byStatementUntouched (P : Src.Program) (a : Src.Relevance.Ann) : Bool :=
+  a.nodes.all fun (k, _) => match k with
+    | .value c => !P.byStatement.contains c
+    | _ => true
+
+/-- The annotation in proportion to the program (`relevanceKeysOk`), before
+installation reads it, and naming no value of a theorem read by its statement
+(`byStatementUntouched`). (The table's columns are checked first thing in
+`Table.ofCert`, `TableCert.keysOk`, and the middle end's steps by
+`checkMidCert`.) -/
+def checkRelevanceKeys (P : Src.Program) (a : Src.Relevance.Ann) : Except Err Unit :=
+  if !relevanceKeysOk P.size a then
+    .error { stage := .relevance, code := "relevance-S1",
+             message := "the annotation names a constant outside the program, or a runtime term twice" }
+  else if !byStatementUntouched P a then
+    .error { stage := .relevance, code := "relevance-S1",
+             message := "the annotation names the value of a theorem read by its statement" }
+  else .ok ()
+
+/-- Whether the source terms in `todo` (each paired with its level) nest at
+most `depth` levels, visiting at most `fuel` nodes. Counted as trees: a term
+shared in memory is visited, and its depth counted, at each use. A tail call
+over the worklist, so it is safe on any depth. -/
+def srcWithin (depth : Nat) : Nat → List (Src.Term × Nat) → Bool
+  | 0, _ => false
+  | _, [] => true
+  | fuel + 1, (t, d) :: todo =>
+    if d > depth then false
+    else
+      match t with
+      | .app f a _ _ => srcWithin depth fuel ((f, d + 1) :: (a, d + 1) :: todo)
+      | .lam _ dom b | .pi _ dom b => srcWithin depth fuel ((dom, d + 1) :: (b, d + 1) :: todo)
+      | .letE _ _ _ ty v b => srcWithin depth fuel ((ty, d + 1) :: (v, d + 1) :: (b, d + 1) :: todo)
+      | .proj _ _ e => srcWithin depth fuel ((e, d + 1) :: todo)
+      | .var _ | .sort _ | .const .. | .natLit _ | .strLit _ => srcWithin depth fuel todo
+
+/-- Nodes `checkSrc` visits at most, counting shared terms at each use: eight
+times the most a committed program has (32,360,755, measured by
+`tests-corpus`). It also bounds the front end's and erasure's walks over the
+program's terms, which count them the same way: on a share-DAG program of
+about 10⁸ such nodes the recheck path's front end takes about 6 s and 4.3 GB
+before it refuses an empty certificate, and `checkSrc` refuses one of about
+5·10⁸ in 4.3 s. -/
+def maxSrcVisits : Nat := 1 <<< 28
+
+/-- Refuse a program whose terms nest deeper than `Src.maxTermDepth` or hold
+more than `maxSrcVisits` nodes counted as trees. Ingress bounds every term's
+depth (reused shares included, `Src.Ingress.convH`); the recheck path
+(`run` and the program-level verifiers built on it) assumes its program came
+from ingress, and a host that builds a `Src.Program` some other way runs this
+first. It is not run on the recheck path itself: evaluated in the kernel
+(`IxCCTests.Recheck.Kernel*`) it costs about 0.2 ms per tree node. -/
+def checkSrc (P : Src.Program) : Except Err Unit :=
+  let terms := (List.range P.size).flatMap fun c => match P.decl? c with
+    | some d => (Src.Table.declTerms d).map (·, 1)
+    | none => []
+  if srcWithin Src.maxTermDepth maxSrcVisits terms then .ok ()
+  else .error { stage := .ingress, code := "ingress.size",
+                message := "a term nests too deep or the program's terms are too large" }
+
+/-- The front end on the certificate: the table, the annotation, `Lazify`. -/
+def front (cfg : Config) (P : Src.Program) (c : Cert) :
+    Except Err (Src.Program × Src.Relevance.Checked) := do
+  checkMidCert c.mid
+  let table ← (Src.Table.ofCert cfg.table P c.table).mapError fun msg =>
+    { stage := .table, code := "table.entry", message := msg }
+  checkRelevanceKeys P c.relevance
+  match Src.Recheck.annotation { P with table } c.relevance with
+  | .ok r => pure r
+  | .error (.install msg) => throw { stage := .relevance, code := "relevance-S1", message := msg }
+  | .error (.relevance errs) =>
+    let p := { P with table }
+    let first := errs[0]?.map (·.rule) |>.getD "S1"
+    throw { stage := .relevance, code := s!"relevance-{first}"
+            message := "; ".intercalate (errs.toList.take 8 |>.map (·.render p)) }
+  | .error (.table msg) => throw { stage := .table, code := "table.entry", message := msg }
+
+/-- The closures step (`Anf.Pipeline.closures`) on the middle end's program
+`pre`, at the source roots' declared counts (`declaredCounts`; a root with no
+declaration is refused, `anf.entry`). The producer calls it too. -/
+def closuresOf (src : Src.Program) (pre : Anf.Program)
+    (post : Option Anf.Pipeline.PostCert := none) (cap : Nat := Anf.maxBackWork) :
+    Except Err Anf.Program :=
+  match declaredCounts src with
+  | none => throw { stage := .anf, code := "anf.entry", message := "a root has no declaration" }
+  | some decl => (Anf.Pipeline.closures decl pre post cap).mapError Err.ofClosures
+
+/-- Lam to the Anf program Fir lowers: the certificate's middle end
+(`Anf.Pipeline.run`), then the closures step at the source roots' declared
+counts (`closuresOf`). Every definition that replays the middle end calls it. -/
+def anfOf (c : Cert) (src : Src.Program) (lam : Lam.Program) (cap : Nat := Anf.maxBackWork) :
+    Except Err Anf.Program := do
+  let pre ← (Anf.Pipeline.run c.mid lam cap).mapError fun msg =>
+    { stage := .anf, code := "anf.replay", message := msg }
+  closuresOf src pre c.mid.post cap
+
+end IxCC.Recheck
