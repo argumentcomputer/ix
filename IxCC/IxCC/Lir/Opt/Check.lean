@@ -1840,6 +1840,16 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
   -- Map normalized symbolic expression (including loaded values!) back to a canonical source register `x ∈ srcDef1`
   let exprToSrc : List (SymExpr × VReg) :=
     defList.map fun x => ((srcLookup srcEnv1 x).norm, x)
+  -- A target register renamed by a loop clone may hold a source register's value only up to
+  -- `normFacts` (a mask the facts make redundant on one side); match it through the fact-normal form.
+  let needNf := tgtEnv1.toList.any fun (y, _) => liveG.contains y && !srcDef1.contains y
+  let exprToSrcNf : List (SymExpr × VReg) :=
+    if needNf then defList.map fun x => (((srcLookup srcEnv1 x).norm).normFacts facts, x) else []
+  let nfSrcReg (ty : SymExpr) : Option VReg :=
+    if exprToSrcNf.isEmpty then none
+    else
+      let tn := ty.norm.normFacts facts
+      (exprToSrcNf.find? fun (se, _) => se == tn).map (·.2)
   -- A register that still holds its own entry value (`srcEnv1[z] = .reg z`) is the canonical name
   -- of `.reg z`: prefer it to any alias `x` with `srcEnv1[x] = .reg z` (an invariant loop-header
   -- parameter, say). Otherwise the name chosen inside a loop body (the alias, by ascending order)
@@ -1945,7 +1955,7 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
       | none =>
           let matchedReg? : Option VReg :=
             if (domDefs[L]?.join).isNone then findSrcReg ty.norm else none
-          match matchedReg? with
+          match matchedReg?.orElse (fun _ => if srcDef1.contains y then none else nfSrcReg ty) with
           | some x => some (y, SymExpr.reg x)
           | none =>
               if ty.isTotal && ty.isMemFree && ty.vars.all isFixed then
@@ -2307,7 +2317,11 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
                 { cond := .ule, width := .w64, lhs := .reg pi, rhs := .imm sW, result := true },
                 { cond := .ule, width := .w64, lhs := .reg pj, rhs := .imm sW, result := true } ]
             else []
-  let newFacts := (dedupList (parityFacts ++ sumFacts ++ keptDefFacts ++ carriedFacts ++ rangeFacts)).take 64
+  -- The newest carried facts (the branch conditions just taken, `addFact` prepends) go first: the
+  -- list is cut at 64 and a block's own guard is the fact its body is most likely to need.
+  let newFacts :=
+    (dedupList (carriedFacts.take 4 ++ parityFacts ++ sumFacts ++ keptDefFacts ++ carriedFacts.drop 4 ++
+      rangeFacts)).take 64
   let newMemEq : List MemFact :=
     let carriedMem := memEq0.filterMap fun m0 =>
       match rewriteExpr 4 m0.addr, rewriteExpr 4 m0.val with
