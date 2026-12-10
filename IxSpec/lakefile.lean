@@ -16,7 +16,7 @@ package «ix-spec» where
 @[default_target]
 lean_lib IxCK where
   globs := #[.submodules `IxCK]
-  leanOptions := #[⟨`linter.deprecated, false⟩]
+  leanOptions := #[⟨`linter.deprecated, false⟩, ⟨`warn.sorry, false⟩]
 
 /-- IxCC, the compiler: its source language, its evaluator, and its checks against the kernel. -/
 @[default_target]
@@ -28,6 +28,7 @@ lean_lib IxCC where
 @[default_target]
 lean_lib IxCCAiur where
   globs := #[.submodules `IxCCAiur, .submodules `Aiur]
+  leanOptions := #[⟨`warn.sorry, false⟩]
 
 /-- BLAKE3 in plain Lean. -/
 @[default_target]

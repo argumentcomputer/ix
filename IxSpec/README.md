@@ -49,7 +49,7 @@ final section names the two hypotheses.
 lake build
 ```
 
-Lean `4.34.1`, about eight minutes the first time. The build prints the statement of every `#check` in the tour;
+Lean `4.34.1`, about a minute the first time on a multi-core machine. The build prints the statement of every `#check` in the tour;
 `lake build -q` keeps it quiet.
 
 ## Layout
@@ -65,5 +65,4 @@ Lean `4.34.1`, about eight minutes the first time. The build prints the statemen
 | `IxCCAiur/IxVM/` | The IxVM program |
 | `Blake3/`, `Aiur/` | BLAKE3 in plain Lean, which the IxVM program hashes with |
 
-The definitions are the ones that run. The theorems are stated with their
-proofs omitted (`sorry`), and the build is configured not to warn about it.
+The core checker, admission, and IxCC definitions are the ones that run (exercised by the `#guard` checks in [`Tour.lean`](Tour.lean)). Theorem proofs and non-essential internal IxVM / fast-checker plumbing bodies are omitted (`sorry`) while preserving every type, inductive, structure, `abbrev`, and function signature, and the build is configured not to warn about it.

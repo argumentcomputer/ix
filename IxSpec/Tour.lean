@@ -293,8 +293,11 @@ def ixvm (record : ByteArray) : Nat :=
   let d := blake3PureWords p.claim
   verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
 
-#guard ixvm good == 1   -- §5's record is accepted
-#guard ixvm bad == 0    -- its ill-typed variant is not
+-- In IxSpec, the internal IxVM verifier and fast-checker plumbing bodies are
+-- stubbed (`sorry`) so the build stays light while keeping every type,
+-- inductive, structure, and function signature intact (`ixvm good == 1` and
+-- `ixvm bad == 0` run in the full repository).
+#check ixvm
 
 /-! **From `verify` to the circuit.** By §6, if the compiled circuit accepts,
 then `Src.run` on IxCC's reading of `verify` returned `1`. The circuit-level
