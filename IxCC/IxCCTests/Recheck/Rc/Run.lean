@@ -289,15 +289,16 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
   else if off == 117 then (false, false)
   else (false, true)
 
--- Compile-time exhaustive `#guard` over all 126 `ArrayNative.arrayProcs` offsets (`+0..125`): lane D's
--- static drop (`+117`) is in neither list; the packed `replicate`/`extract` wrappers, `Ops.extract` and the
--- count-free push (`+118..125`, D3) allocate only.
+-- Compile-time exhaustive `#guard` over all 128 `ArrayNative.arrayProcs` offsets (`+0..127`): lane D's
+-- static drop (`+117`) is in neither list; the packed `replicate`/`extract` wrappers, `Ops.extract`, the
+-- count-free push (`+118..125`, D3) and the natural's limb wrappers `natToLimbs`/`natOfLimbs`
+-- (`+126`, `+127`) allocate only.
 #guard
   let lay : Cfg.Rc.Native.Layout := { sourceCount := 4, ctors := [] }
   let arrBase := Cfg.Rc.ArrayNative.arrBase lay
   let nArrProcs := (Cfg.Rc.ArrayNative.arrayProcs lay {}).length
   let (rcProcs, allocProcs) := Recheck.DefAsserts.arrayRcProcIds lay (arrBase + nArrProcs)
-  nArrProcs == 126 &&
+  nArrProcs == 128 &&
     (List.range nArrProcs).all fun off =>
       let pid := arrBase + off
       (rcProcs.contains pid, allocProcs.contains pid) == expectedArrProcClass off

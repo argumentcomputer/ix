@@ -5,13 +5,15 @@ import IxCC.Rt.NatCells.Generic
 
 Staging twins of `ArrayInline.lowerNative` and `lowerPublic` for the big-`Nat` switch `natCells`
 (design `plans/onerc/design.md` §10.2.4): the array consumption runs with `natCells := true` and
-the functions lower through `Rt.NatCells` (tag tests, slow edges) in two copies
-(`Rt.NatCells.Generic.functionsTwo`): a fast copy over the verified raw layout with unbounded
-returns tagged and the registers that only carry a tagged natural between tagged places kept
-tagged (`Rt.NatCells.Generic.keptTagged`), whose overflow edges deopt, and for the functions where the layouts differ a
-generic copy over `cellsLayout` (only registers and returns its certificate bounds below their
-width stay raw). Only the uncertified `--nat-cells` route calls these; nothing is proved about
-them. -/
+the functions lower through `Rt.NatCells` (tag tests, slow edges). Two layouts:
+* one copy (the default): every function once over `cellsLayout` (only registers and returns its
+  certificate bounds below their width stay raw);
+* two copies (`twoCopy := true`, `Rt.NatCells.Generic.functionsTwo`): a fast copy over the
+  verified raw layout with unbounded returns tagged and the registers that only carry a tagged
+  natural between tagged places kept tagged (`Rt.NatCells.Generic.keptTagged`), whose overflow
+  edges deopt, and for the functions where the layouts differ a generic copy over `cellsLayout`,
+  which is the one-copy lowering of that function.
+Only the uncertified `--nat-cells` route calls these; nothing is proved about them. -/
 
 set_option autoImplicit false
 
@@ -56,7 +58,7 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)
     (ll : Rt.Rc.Array.ListLayout := {})
-    (slow : Rt.NatCells.NatSlow := {}) : Except String Rt.Lowered := do
+    (slow : Rt.NatCells.NatSlow := {}) (twoCopy : Bool := false) : Except String Rt.Lowered := do
   unless checkScopedProgram F bodies P borrows uniqs do
     throw "unchecked RC Cfg candidate"
   unless !P.base.ctors.any (·.key == .arr) do
@@ -82,14 +84,19 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
   let named := P.base.exports.zipIdx.map fun (f, i) =>
     (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
   let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
-  let rawL : Raw.ArrLayout := { arrL with rets := (cellsLayout arrL).rets }
   let RG := cellTables l (cellsLayout arrL) consumed slow
-  let fastL := withoutVars rawL
-    (Rt.NatCells.Generic.keptTagged (cellTables l rawL consumed slow) RG consumed
-      (List.range P.base.size) fun f => P.base.exports.contains f)
-  let genBase := (rawProgram l [] main ll).funcs.size + P.base.size
-  let (funcs, gens) ← (Rt.NatCells.Generic.functionsTwo (cellTables l fastL consumed slow)
-    RG consumed roots (List.range P.base.size) genBase).mapError Rt.Error.render
+  let lowered : Except Rt.Error (List Lir.Func × List Lir.Func) :=
+    if twoCopy then
+      let rawL : Raw.ArrLayout := { arrL with rets := (cellsLayout arrL).rets }
+      let fastL := withoutVars rawL
+        (Rt.NatCells.Generic.keptTagged (cellTables l rawL consumed slow) RG consumed
+          (List.range P.base.size) fun f => P.base.exports.contains f)
+      let genBase := (rawProgram l [] main ll).funcs.size + P.base.size
+      Rt.NatCells.Generic.functionsTwo (cellTables l fastL consumed slow) RG consumed roots
+        (List.range P.base.size) genBase
+    else
+      (·, []) <$> Rt.NatCells.functions RG consumed roots (List.range P.base.size)
+  let (funcs, gens) ← lowered.mapError Rt.Error.render
   let fastP := inlineProgram l (rawProgram l funcs main ll)
   let program : Lir.Program :=
     { fastP with funcs := fastP.funcs ++ (gens.map (inlineFunc l)).toArray }.splitCriticalEdges
@@ -106,8 +113,9 @@ def lowerPublic (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)
     (ll : Rt.Rc.Array.ListLayout := {})
-    (slow : Rt.NatCells.NatSlow := {}) : Except String Public.Lowered := do
-  let original ← lowerNative config F bodies P borrows uniqs ll slow
+    (slow : Rt.NatCells.NatSlow := {}) (twoCopy : Bool := false) :
+    Except String Public.Lowered := do
+  let original ← lowerNative config F bodies P borrows uniqs ll slow twoCopy
   let layout : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
   let drop := original.program.funcs.size
   let program : Lir.Program :=
