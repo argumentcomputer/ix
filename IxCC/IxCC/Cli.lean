@@ -5,6 +5,7 @@ import IxCC.Recheck.OptReplayCore
 import IxCC.Recheck.BigNatReplayCore
 import IxCC.Recheck.Split.BackHalf
 import IxCC.Compile
+import IxCC.Compile.WordArgs
 import IxCC.Recheck.Rc.Produce
 import IxCC.Src.AutoHints
 import IxCC.Anf.Print
@@ -1541,6 +1542,68 @@ def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
       | .error eT => .error { e with message := s!"{e.message}; trap-allowing shape check: {eT.message}" }
     else .error e
 
+/-- Root 0's declared parameter kinds (`IxCC.Correct.paramKindsOf?`): `none` when every
+parameter is `Nat` (the `Nat` routes decide the root), the kinds when one is a word, and the
+named refusal when a parameter is neither. -/
+def wordKindsOf (src : Src.Program) : Option (Except Err (List (Option Src.Width))) :=
+  match src.roots.head? with
+  | some (_, root) =>
+    match IxCC.Correct.paramKindsOf? src root with
+    | .ok ts => if ts.any Option.isSome then some (.ok ts) else none
+    | .error msg => some (.error { stage := .cert, code := "ground.args", message := msg })
+  | none => none
+
+/-- The word-parameter route on a replay (`--no-opt`): `none` when root 0's parameters are all
+`Nat`; otherwise `.ok ()` when `Compile.checkShapeRcW`, `Compile.checkGroundReplayExtW` and
+`dataResShapeBW` accepted it (the hypotheses of `IxCC.Correct.checkGroundReplayExtW_direct`),
+or the refusal. -/
+def checkWordRoute (inp : Recheck.Input) (rep : Compile.Replay) (target : Ixon.Address) :
+    Option (Except Err Unit) :=
+  match rep with
+  | .plain _ rc _ =>
+    (wordKindsOf rc.front.src).map fun kinds => do
+      let ts ← kinds
+      let sc ← Compile.checkShapeRcW rc ts
+      let sig ← Compile.checkGroundReplayExtW inp rep ts target
+      unless IxCC.Correct.dataResShapeBW rc.front.src sc sig.2 ts do
+        throw { stage := .cert, code := "ground.ext",
+                message := "word parameters: the shape certificate does not read the result at \
+                  the grounded result type" }
+  | .zero _ a =>
+    (wordKindsOf a.src).map fun kinds => do
+      let _ ← kinds
+      throw { stage := .cert, code := "ground.args",
+              message := "word parameters are grounded on the plain-RC route only" }
+
+/-- The word-parameter refusal on a route with no proved theorem at word parameters (`--opt`,
+`--equations`): `none` when root 0's parameters are all `Nat`. -/
+def wordRouteUnproved (src : Src.Program) : Option (Except Err Unit) :=
+  (wordKindsOf src).map fun kinds => do
+    let _ ← kinds
+    throw { stage := .cert, code := "ground.args",
+            message := "word parameters: no proved theorem grounds a root with word parameters on \
+              this route (pass --no-opt)" }
+
+/-- A grounding decision, overridden at a root that is not all `Nat` parameters: an accepted
+decision stands; otherwise the word route's verdict replaces it (`.ok (true, _)`: the word route
+grounded root 0), a refusal falling back to replay-only with its reason when the level was
+defaulted. -/
+def wordRouteDecision (levelDefaulted : Bool) (word : Option (Except Err Unit))
+    (d : Except Err LevelDecision) : Except Err (Bool × LevelDecision) :=
+  match d, word with
+  | .ok (.accept t dr r), _ => .ok (false, .accept t dr r)
+  | _, some (.ok ()) => .ok (true, .accept false true true)
+  | _, some (.error e) => if levelDefaulted then .ok (false, .replay e.message) else .error e
+  | d, none => d.map fun x => (false, x)
+
+/-- The status line of a root grounded by the word-parameter route. -/
+def wordArgsStatusLine : String :=
+  "certification: grounded, data result, word arguments zero-extended to 64 bits (HOOK (a) shape \
+    + HOOK (b) data-result grounding at word parameters verified; object-level: on arguments each \
+    below 2^w as a full 64-bit value, every value the object returns reads back as a kernel term \
+    that denotes the kernel's meaning of the call, and the object goes wrong at no clock; not \
+    Tier1/Tier2; IxCC.Correct.checkGroundReplayExtW_direct)"
+
 /-- Honest user-facing status line for each enforced certification level. -/
 def isaName : Xv.Select.IsaTarget → String
   | .base => "base"
@@ -1746,18 +1809,20 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   else
     let arity := (a.roots.head?.map (·.params)).getD 0
     let params := Compile.paramsOf opts.kind arity
-    let decided : LevelDecision ← compileStep fun _ => match level with
-      | .grounded => groundedFallback levelDefaulted
-          (checkShapeGroundOrT c.inp c.replay params opts.kind target true)
-          (fun _ => checkShapeOrT c.replay params opts.kind)
+    let (wordGrounded, decided) : Bool × LevelDecision ← compileStep fun _ => match level with
+      | .grounded => wordRouteDecision levelDefaulted (checkWordRoute c.inp c.replay target)
+          (groundedFallback levelDefaulted
+            (checkShapeGroundOrT c.inp c.replay params opts.kind target true)
+            (fun _ => checkShapeOrT c.replay params opts.kind))
       | .shaped => (shapeRootFallback levelDefaulted (checkShapeOrT c.replay params opts.kind)).map
-          fun | .ok t => .accept t false false | .error why => .replay why
-      | .replayOnly => .ok (.accept false false false)
+          fun | .ok t => (false, .accept t false false) | .error why => (false, .replay why)
+      | .replayOnly => .ok (false, .accept false false false)
     match decided with
     | .accept t d r =>
       trapAllowed := t
-      stdout := stdout.push (certStatusLine level (trapAllowed := trapAllowed) (dataResult := d)
-        (dataReads := r) (scalarObject := true))
+      stdout := stdout.push (if wordGrounded then wordArgsStatusLine else
+        certStatusLine level (trapAllowed := trapAllowed) (dataResult := d)
+          (dataReads := r) (scalarObject := true))
     | .shaped why t =>
       IO.eprintln (groundFallbackNote (resultTypeFallbackWhy why))
       trapAllowed := t
@@ -2061,10 +2126,12 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
       else
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         let arity := (a.roots.head?.map (·.params)).getD 0
-        match ← stepE .declined (groundedFallback levelDefaulted
-            (checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a
-              (dataResults := o.exe.isNone))
-            (fun _ => checkArtifactShapeOrT shapePolicy exeKind arity a)) with
+        match (← stepE .declined (wordRouteDecision levelDefaulted
+            (if o.exe.isNone then wordRouteUnproved a.src else none)
+            (groundedFallback levelDefaulted
+              (checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity text a
+                (dataResults := o.exe.isNone))
+              (fun _ => checkArtifactShapeOrT shapePolicy exeKind arity a)))).2 with
         | .accept t d r =>
           trapAllowed := t
           dataResult := d

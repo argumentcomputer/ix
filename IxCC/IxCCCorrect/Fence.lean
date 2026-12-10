@@ -38,6 +38,7 @@ import IxCCCorrect.ShapedT
 import IxCCCorrect.VerifySoundStdin
 import IxCCCorrect.VerifySoundStdinA
 import IxCCCorrect.Ep1Bridge
+import IxCCCorrect.GroundExtDirectW
 
 /-! # The target statements' axiom fence: every theorem `IxCCCorrect` proves uses at most the
 three standard axioms. Building the library checks it (`#guard_msgs`), in the required check
@@ -1276,3 +1277,11 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.checkArtifactGroundedAExt_rcOpt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_rcOpt_direct
+
+/-! ## `IxCCCorrect.GroundExtResW`, `IxCCCorrect.GroundExtDirectW` (word parameters) -/
+
+/-- info: 'IxCC.Correct.groundCheckExtResW_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckExtResW_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplayExtW_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayExtW_direct
