@@ -769,10 +769,10 @@ def parseFormalKeys (keysText : String) : Except String FormalKeysSummary := do
     if line.isEmpty || line.startsWith "#" then continue
     let cols := (line.splitOn " ").filter (!·.isEmpty)
     match cols with
-    | ["ixvm", id, vk, entryStr] =>
-      if ixvm?.isSome then throw "tools/formal-aiur.keys: duplicate 'ixvm' line"
+    | ["ixvm-a", id, vk, entryStr] =>
+      if ixvm?.isSome then throw "tools/formal-aiur.keys: duplicate 'ixvm-a' line"
       unless isLowerHex64 id && isLowerHex64 vk do
-        throw s!"tools/formal-aiur.keys: malformed 'ixvm' digests in '{line}'"
+        throw s!"tools/formal-aiur.keys: malformed 'ixvm-a' digests in '{line}'"
       let some e := entryStr.toNat?
         | throw s!"tools/formal-aiur.keys: invalid entry index in '{line}'"
       ixvm? := some (id, vk, e)
@@ -790,7 +790,7 @@ def parseFormalKeys (keysText : String) : Except String FormalKeysSummary := do
       ixvmCPin? := some digest
     | _ => pure ()
   let some (ixvmIdentity, ixvmVk, ixvmEntry) := ixvm?
-    | throw "tools/formal-aiur.keys: missing 'ixvm' line"
+    | throw "tools/formal-aiur.keys: missing 'ixvm-a' line"
   let some (ixvmCIdentity, ixvmCVk, ixvmCEntry) := ixvmC?
     | throw "tools/formal-aiur.keys: missing 'ixvm-c' line"
   let some ixvmCPinDigest := ixvmCPin?
@@ -1810,7 +1810,7 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
   let vkA := "81c00ddc4120f8fd6ae4fd3a5f46d23f64d6fefcb448e83493cb35f5d7478ef5"
   let keysText :=
     "parameters log_blowup 2 num_queries 128\n" ++
-    s!"ixvm 9820ebe1ae23fa531f920cf4b97e0df2589687c86e64e554fe37bd6e77cb39df {vkA} 0\n" ++
+    s!"ixvm-a 9820ebe1ae23fa531f920cf4b97e0df2589687c86e64e554fe37bd6e77cb39df {vkA} 0\n" ++
     s!"ixvm-c {pkgHex} {vkC} 0\n" ++
     s!"ixvm-c-pin {pinDigest}\n"
   let bridgeText :=

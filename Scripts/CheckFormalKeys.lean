@@ -7,7 +7,7 @@ in `tools/formal-aiur.keys`. Replaces `tools/check-formal-keys.sh`.
 
 ## What it protects
 
-`tools/formal-aiur.keys` pins, for the IxVM (`ixvm-c` compiled default and `ixvm` Aiur-authored IxVM-A),
+`tools/formal-aiur.keys` pins, for the IxVM (`ixvm-c` compiled default and `ixvm-a` Aiur-authored IxVM-A),
 recursive verifier (`verifier`), and aggregation (`aggregation`) programs, the program
 identity (the content digest of the compiled artifact) and the BLAKE3 digest of the
 verifying key under the default STARK parameters (plus an optional `ixvm-c-pin` line pinning
@@ -323,7 +323,7 @@ def splitOptionalCompiledPinDigest (text : String) :
       kept := kept.push raw
   return ("\n".intercalate kept.toList, found)
 
-/-- Insert a validated `ixvm-c` pin line directly after the `ixvm ...` line (or at the end if
+/-- Insert a validated `ixvm-c` pin line directly after the `ixvm-a ...` line (or at the end if
 none is found), preserving trailing newline. -/
 def withCompiledPin (base : String) (line : String) : String :=
   let parts := base.splitOn "\n"
@@ -331,7 +331,7 @@ def withCompiledPin (base : String) (line : String) : String :=
     | [] => [line, ""]
     | [last] => if last.isEmpty then [line, ""] else [last, line]
     | h :: t =>
-      if h.trimAscii.toString.startsWith "ixvm " then
+      if h.trimAscii.toString.startsWith "ixvm-a " then
         h :: line :: t
       else
         h :: insertAfterIxvm t
@@ -387,7 +387,7 @@ def withOptionalCompiledAggrPin (base : String) (pin? : Option CompiledIxvmKeyPi
     "\n".intercalate (insertAfterAggr parts)
 
 /-- Re-insert an optional validated `ixvm-c-pin <64-hex>` line directly after `ixvm-c ...`
-(or after `ixvm ...` / at the end if absent), preserving trailing newline. -/
+(or after `ixvm-a ...` / at the end if absent), preserving trailing newline. -/
 def withOptionalCompiledPinDigest (base : String) (digest? : Option String) : String :=
   match digest? with
   | none => base
@@ -818,7 +818,7 @@ def selfTest : IO Unit := do
   ensure (!isValidCompiledIxvmPinLine s!"ixvm-c {hexA} {hexBad} 0") "non-hex ixvm-c vk digest rejected"
   ensure (!isValidCompiledIxvmPinLine s!"ixvm-c {hexA} {hexB} -1") "negative ixvm-c entry rejected"
   ensure (!isValidCompiledIxvmPinLine s!"ixvm-c {hexA} {hexB} 0 extra") "extra ixvm-c field rejected"
-  let sampleBase := s!"parameters log_blowup 2 num_queries 128\nixvm {hexA} {hexB} 0\nverifier {hexA} {hexB}\n"
+  let sampleBase := s!"parameters log_blowup 2 num_queries 128\nixvm-a {hexA} {hexB} 0\nverifier {hexA} {hexB}\n"
   -- Required `ixvm-c` pin must reject inputs without `ixvm-c`.
   match splitRequiredCompiledPin sampleBase with
   | .error _ => pure ()

@@ -5,7 +5,7 @@ import Ix.Cli.FormalAggregate
 import Ix.Cli.StarkShrinker
 
 /-! `formal-keys`: the pin file (`tools/formal-aiur.keys`) of the checkout's
-certified IxVM-A (`ixvm`), recursive verifier (`verifier`), and aggregation
+certified IxVM-A (`ixvm-a`), recursive verifier (`verifier`), and aggregation
 (`aggregation`) programs on stdout, plus optionally the compiled IxVM-C
 (`ixvm-c`) pin when `--ixvm-c <artifact.ixa>` or `--with-ixvm-c` is supplied.
 Each program comes from the artifact cache, misses compiling in process; its key
@@ -110,7 +110,7 @@ def main (args : List String) : IO UInt32 := do
   let opts ← IO.ofExcept (parseKeysArgs args)
   let registry ← Ix.FormalProver.Registry.new
   let targets : Array Ix.FormalProver.Target := #[.ixvm, .verifier, .aggregation]
-  -- Explicitly derive IxVM-A (`forceIxvmA := true`) for the `"ixvm"` pin line even
+  -- Explicitly derive IxVM-A (`forceIxvmA := true`) for the `"ixvm-a"` pin line even
   -- though CLI defaults now select compiled IxVM-C (`ixvm-c`).
   let resolved ← targetPathsWithPin default targets (forceIxvmA := true)
   let selected ← (targets.zip resolved).mapM fun (target, path, _) => do
@@ -165,8 +165,11 @@ def main (args : List String) : IO UInt32 := do
   for (target, s) in targets.zip selected do
     let system ← s.system
     let entry ← entryIndex target system
+    let pinProgram := match target with
+      | .ixvm => FormalKeys.ixvmAProgram
+      | _ => generatedName target
     pins := pins.push {
-      program := generatedName target
+      program := pinProgram
       identity := hexOfBytes (← s.program.identity)
       key := FormalKeys.keyDigest (← system.key)
       entry

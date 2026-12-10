@@ -707,7 +707,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     },
     None => (None, None),
   };
-  let pin_program = if compiled_pin_target { "ixvm-c" } else { "ixvm" };
+  let pin_program = if compiled_pin_target { "ixvm-c" } else { "ixvm-a" };
   let verify_pin = if mode == "verify" {
     let pin = resolve_verify_pin(&verify_pin_mode, pin_program)?;
     check_artifact_digest(&artifact.to_string(), pin.as_ref(), pin_program)?;
@@ -1549,7 +1549,7 @@ fn parse_program_pin(
 
 #[cfg(test)]
 fn parse_ixvm_pin(contents: &str, source: &str) -> Result<IxvmPin, String> {
-  parse_program_pin(contents, source, "ixvm")
+  parse_program_pin(contents, source, "ixvm-a")
 }
 
 fn locate_default_keys_file() -> Option<std::path::PathBuf> {
@@ -1636,18 +1636,19 @@ mod tests {
 
   #[test]
   fn parse_default_formal_aiur_keys_and_validate_digest() {
-    let pin = resolve_verify_pin(&VerifyPinMode::DefaultKeys, "ixvm")
+    let pin = resolve_verify_pin(&VerifyPinMode::DefaultKeys, "ixvm-a")
       .unwrap()
-      .expect("default keys file yields an ixvm pin");
+      .expect("default keys file yields an ixvm-a pin");
     assert!(is_hex_digest(&pin.artifact_digest));
-    let key = pin.key_digest.as_deref().expect("ixvm pin includes key digest");
+    let key =
+      pin.key_digest.as_deref().expect("ixvm-a pin includes key digest");
     assert!(is_hex_digest(key));
-    check_artifact_digest(&pin.artifact_digest, Some(&pin), "ixvm").unwrap();
+    check_artifact_digest(&pin.artifact_digest, Some(&pin), "ixvm-a").unwrap();
     check_key_digest(key, key).unwrap();
 
     let wrong = "0".repeat(64);
-    let err = check_artifact_digest(&wrong, Some(&pin), "ixvm").unwrap_err();
-    assert!(err.contains("does not match pinned ixvm digest"), "{err}");
+    let err = check_artifact_digest(&wrong, Some(&pin), "ixvm-a").unwrap_err();
+    assert!(err.contains("does not match pinned ixvm-a digest"), "{err}");
     let err = check_key_digest(&wrong, key).unwrap_err();
     assert!(err.contains("does not match pinned ixvm key digest"), "{err}");
   }
@@ -1730,9 +1731,9 @@ mod tests {
       parse_ixvm_pin("# comment only\nparameters log_blowup 2\n", "test")
         .is_err()
     );
-    assert!(parse_ixvm_pin("ixvm short digest\n", "test").is_err());
+    assert!(parse_ixvm_pin("ixvm-a short digest\n", "test").is_err());
     let dup = format!(
-      "parameters log_blowup 2 num_queries 128\nixvm {} {} 0\nixvm {} {} 0\n",
+      "parameters log_blowup 2 num_queries 128\nixvm-a {} {} 0\nixvm-a {} {} 0\n",
       "1".repeat(64),
       "2".repeat(64),
       "3".repeat(64),
@@ -1741,20 +1742,20 @@ mod tests {
     assert!(parse_ixvm_pin(&dup, "test").is_err());
 
     // Missing `parameters` line fails closed (parity with FormalKeys.lean).
-    let no_params = format!("ixvm {} {} 0\n", "1".repeat(64), "2".repeat(64));
+    let no_params = format!("ixvm-a {} {} 0\n", "1".repeat(64), "2".repeat(64));
     let err = parse_ixvm_pin(&no_params, "no-params").unwrap_err();
     assert!(err.contains("missing required `parameters"), "{err}");
 
     // Wrong `parameters` line fails closed.
     let bad_params = format!(
-      "parameters log_blowup 3 num_queries 128\nixvm {} {} 0\n",
+      "parameters log_blowup 3 num_queries 128\nixvm-a {} {} 0\n",
       "1".repeat(64),
       "2".repeat(64)
     );
     let err = parse_ixvm_pin(&bad_params, "bad-params").unwrap_err();
     assert!(err.contains("unsupported parameters line"), "{err}");
 
-    // Wave 16 Finding 8C: 3-field `ixvm-c` line (missing entry_index) MUST be rejected.
+    // A 3-field `ixvm-c` line (missing entry_index) MUST be rejected.
     let ixvm_c_3field = format!(
       "parameters log_blowup 2 num_queries 128\nixvm-c {} {}\n",
       "a".repeat(64),
@@ -1764,7 +1765,7 @@ mod tests {
       parse_program_pin(&ixvm_c_3field, "3field", "ixvm-c").unwrap_err();
     assert!(err.contains("missing required entry index"), "{err}");
 
-    // Extra trailing fields on `ixvm` or `ixvm-c` line MUST be rejected.
+    // Extra trailing fields on `ixvm-a` or `ixvm-c` line MUST be rejected.
     let extra_fields = format!(
       "parameters log_blowup 2 num_queries 128\nixvm-c {} {} 0 trailing\n",
       "a".repeat(64),
@@ -1774,7 +1775,7 @@ mod tests {
     assert!(err.contains("expected 3 or 4 fields"), "{err}");
 
     let combined = format!(
-      "parameters log_blowup 2 num_queries 128\nixvm {} {} 0\nixvm-c {} {} 7\n",
+      "parameters log_blowup 2 num_queries 128\nixvm-a {} {} 0\nixvm-c {} {} 7\n",
       "1".repeat(64),
       "2".repeat(64),
       "a".repeat(64),

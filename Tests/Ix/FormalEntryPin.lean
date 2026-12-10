@@ -8,7 +8,7 @@ import IxCK.Kernel.Ixon.Prelude
 /-! # IX-54: Entry-index pinning on direct `IXAIUR2` & `--binding-proof` paths
 
 Unit and negative-control checks ensuring `Ix.Cli.FormalAiur.verify` enforces
-`FormalKeys.checkEntry "ixvm"` (alongside `FormalKeys.check` and the call
+`FormalKeys.checkEntry FormalKeys.ixvmAProgram` (alongside `FormalKeys.check` and the call
 namespace check) on BOTH:
 1. the direct IxVM proof path (`ix verify <proof>`), and
 2. the binding-proof path (`ix verify --binding-proof <binding> <proof>`),
@@ -37,16 +37,16 @@ private def parseVerify (args : List String) : IO Cli.Parsed := do
 
 def run : IO UInt32 := do
   try
-    let pin ← FormalKeys.pinned "ixvm"
+    let pin ← FormalKeys.pinned FormalKeys.ixvmAProgram
     let some pinnedEntry := pin.entry
-      | throw (IO.userError "formal-entry-pin: tools/formal-aiur.keys pins no ixvm entry index")
+      | throw (IO.userError "formal-entry-pin: tools/formal-aiur.keys pins no ixvm-a entry index")
 
     -- 1. Direct `FormalKeys.checkEntry` checks.
-    FormalKeys.checkEntry "ixvm" pinnedEntry
+    FormalKeys.checkEntry FormalKeys.ixvmAProgram pinnedEntry
     expectFail "checkEntry mismatched +1" "entry function index is not the pinned one"
-      (FormalKeys.checkEntry "ixvm" (pinnedEntry + 1))
+      (FormalKeys.checkEntry FormalKeys.ixvmAProgram (pinnedEntry + 1))
     expectFail "checkEntry mismatched +7" "entry function index is not the pinned one"
-      (FormalKeys.checkEntry "ixvm" (pinnedEntry + 7))
+      (FormalKeys.checkEntry FormalKeys.ixvmAProgram (pinnedEntry + 7))
 
     -- 2. Direct `checkPinnedIxvmIdentity` negative controls (entry index, channel, key).
     let dummyKey := "not-the-pinned-ixvm-key".toUTF8

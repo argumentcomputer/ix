@@ -815,7 +815,7 @@ fn certified_params_entry_program_passes_pin_and_executes_and_rejects_tamper() {
 /// 1. An attacker's self-signed `.ixa` (no-op `IxVM::verify_claim` carrying
 ///    dead `ixvm.params.*` hints) + matching self-asserted `certified_build: true`
 ///    `.pin.json` MUST be rejected by `ixvm-proof verify --pin <file>` without
-///    `--allow-unpinned` (both default `ixvm` and `--ixvm-compiled` `ixvm-c`).
+///    `--allow-unpinned` (both default `ixvm-a` and `--ixvm-compiled` `ixvm-c`).
 /// 2. With explicit `--allow-unpinned`, `ixvm-proof verify` accepts the proof
 ///    when shard trace row sum <= `row_cap`, and REJECTS it when shard trace
 ///    row sum exceeds `row_cap` (`S8-04`).
@@ -1050,8 +1050,8 @@ fn ixvm_proof_verify_rejects_self_signed_attacker_pin_and_enforces_row_cap() {
   );
   let bypass_err = String::from_utf8_lossy(&verify_bypass.stderr);
   assert!(
-    bypass_err.contains("does not match pinned ixvm digest"),
-    "expected pinned ixvm digest mismatch error, got: {bypass_err}"
+    bypass_err.contains("does not match pinned ixvm-a digest"),
+    "expected pinned ixvm-a digest mismatch error, got: {bypass_err}"
   );
 
   // Step 3 (P0 #1 `--ixvm-compiled`): without `--allow-unpinned`, also fails closed.

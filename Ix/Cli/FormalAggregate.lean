@@ -427,8 +427,8 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
     let ixvmSelected ← FormalAiur.artifact p registry
     let ixvmSystem ← ixvmSelected.system
     let ixvm ← identity ixvmSystem false
-    FormalKeys.check "ixvm" ixvm.key
-    FormalKeys.checkEntry "ixvm" ixvm.index
+    FormalKeys.check FormalKeys.ixvmAProgram ixvm.key
+    FormalKeys.checkEntry FormalKeys.ixvmAProgram ixvm.index
     let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key
     let aggrSystem ← aggrSelected.system
     let aggr ← identity aggrSystem true
@@ -485,8 +485,8 @@ def context (p : Cli.Parsed) : IO Context := do
     let ixvmSelected ← FormalAiur.artifact p registry
     let ixvmSystem ← ixvmSelected.system
     let ixvm ← identity ixvmSystem false
-    FormalKeys.check "ixvm" ixvm.key
-    FormalKeys.checkEntry "ixvm" ixvm.index
+    FormalKeys.check FormalKeys.ixvmAProgram ixvm.key
+    FormalKeys.checkEntry FormalKeys.ixvmAProgram ixvm.index
     let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key
     let aggrSystem ← aggrSelected.system
     let aggr ← identity aggrSystem true

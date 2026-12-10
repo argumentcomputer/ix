@@ -195,7 +195,7 @@ mod tests {
 
   /// Drift guard: the build-time generated `RELEASE_KEYS_ROOT`,
   /// `RELEASE_ROOT_VK_BLAKE3`, `RELEASE_STATEMENT_PREFIX` (`ixvm-c`), and
-  /// `IXVM_A_STATEMENT_PREFIX` (`ixvm`) match `tools/formal-aiur.keys`.
+  /// `IXVM_A_STATEMENT_PREFIX` (`ixvm-a`) match `tools/formal-aiur.keys`.
   #[test]
   fn release_pins_match_formal_aiur_keys_file() {
     let keys_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -226,12 +226,12 @@ mod tests {
           let idx: u64 = entry.parse().expect("valid ixvm-c entry");
           assert!(ixvm_c.replace((digest, idx)).is_none(), "duplicate ixvm-c");
         },
-        ["ixvm", _id, key, entry] => {
+        ["ixvm-a", _id, key, entry] => {
           let digest = *blake3::Hash::from_hex(key)
-            .expect("valid ixvm key hex")
+            .expect("valid ixvm-a key hex")
             .as_bytes();
-          let idx: u64 = entry.parse().expect("valid ixvm entry");
-          assert!(ixvm.replace((digest, idx)).is_none(), "duplicate ixvm");
+          let idx: u64 = entry.parse().expect("valid ixvm-a entry");
+          assert!(ixvm.replace((digest, idx)).is_none(), "duplicate ixvm-a");
         },
         ["aggregation", _id, key, entry] => {
           let digest = *blake3::Hash::from_hex(key)
@@ -258,7 +258,7 @@ mod tests {
     }
 
     let (c_key, c_idx) = ixvm_c.expect("missing ixvm-c line");
-    let (ixvm_key, ixvm_idx) = ixvm.expect("missing ixvm line");
+    let (ixvm_key, ixvm_idx) = ixvm.expect("missing ixvm-a line");
     let (aggr_hex, aggr_key, aggr_idx) =
       aggr.expect("missing aggregation line");
     let (rel_hex, rel_key, rel_idx) =

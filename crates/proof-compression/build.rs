@@ -410,26 +410,26 @@ fn generate_release_pins() {
           line_no + 1
         );
       },
-      ["ixvm", identity_hex, key_hex, entry_str] => {
+      ["ixvm-a", identity_hex, key_hex, entry_str] => {
         assert!(
           ixvm.is_none(),
-          "{}:{}: duplicate `ixvm` line",
+          "{}:{}: duplicate `ixvm-a` line",
           keys_path.display(),
           line_no + 1
         );
-        let _ = parse_lowercase_hex32(identity_hex, "ixvm identity", line_no);
-        let key = parse_lowercase_hex32(key_hex, "ixvm key", line_no);
+        let _ = parse_lowercase_hex32(identity_hex, "ixvm-a identity", line_no);
+        let key = parse_lowercase_hex32(key_hex, "ixvm-a key", line_no);
         let entry: u64 = entry_str.parse().unwrap_or_else(|error| {
           panic!(
-            "tools/formal-aiur.keys:{}: invalid ixvm entry index {entry_str:?}: {error}",
+            "tools/formal-aiur.keys:{}: invalid ixvm-a entry index {entry_str:?}: {error}",
             line_no + 1
           )
         });
         ixvm = Some((key, entry));
       },
-      ["ixvm", ..] => {
+      ["ixvm-a", ..] => {
         panic!(
-          "{}:{}: malformed `ixvm` pin line",
+          "{}:{}: malformed `ixvm-a` pin line",
           keys_path.display(),
           line_no + 1
         );
@@ -495,7 +495,7 @@ fn generate_release_pins() {
     panic!("{} is missing an `ixvm-c` pin line", keys_path.display())
   });
   let (ixvm_key, ixvm_entry) = ixvm.unwrap_or_else(|| {
-    panic!("{} is missing an `ixvm` pin line", keys_path.display())
+    panic!("{} is missing an `ixvm-a` pin line", keys_path.display())
   });
   let (aggr_key_hex, aggr_key, aggr_entry) = aggregation.unwrap_or_else(|| {
     panic!("{} is missing an `aggregation` pin line", keys_path.display())
@@ -536,7 +536,7 @@ fn generate_release_pins() {
      ];\n\n\
      /// Backend and entrypoint words of the aggregation program for the\n\
      /// Aiur-authored IxVM-A (`ixvm`), derived at build time from\n\
-     /// `tools/formal-aiur.keys` (`ixvm` and `aggregation` lines).\n\
+     /// `tools/formal-aiur.keys` (`ixvm-a` and `aggregation` lines).\n\
      pub const IXVM_A_STATEMENT_PREFIX: [u64; 10] = [\n\
      \x20 {ixvm_a_words},\n\
      ];\n"

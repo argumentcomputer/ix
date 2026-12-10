@@ -1880,13 +1880,13 @@ and call namespace match `tools/formal-aiur.keys` (IX-54). -/
 def checkPinnedIxvmIdentity (key : ByteArray) (index : Nat) (channel : Nat) : IO Unit := do
   unless channel == Aiur.functionChannel.n do
     throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
-  FormalKeys.checkEntry "ixvm" index
-  FormalKeys.check "ixvm" key
+  FormalKeys.checkEntry FormalKeys.ixvmAProgram index
+  FormalKeys.check FormalKeys.ixvmAProgram key
 
-/-- Check that `system` derives both the pinned IxVM verifying key and the pinned
+/-- Check that `system` derives both the pinned IxVM-A verifying key and the pinned
 entry function index (`IxVM::verify_claim`) from `tools/formal-aiur.keys` (IX-54). -/
 def checkPinnedIxvmSystem (system : FormalProver.System) : IO Unit := do
-  FormalKeys.checkSystem "ixvm" system
+  FormalKeys.checkSystem FormalKeys.ixvmAProgram system
   let (key, index, channel) ← system.identity false
   checkPinnedIxvmIdentity key index channel
 
@@ -1961,7 +1961,9 @@ pinned in `tools/formal-aiur.keys` and pass `Ix.Cert.MultiStark.StarkKey.validat
 index is the pinned one. Loads no `.ixa` and calls no Rust code. -/
 def loadPinnedVk (p : Cli.Parsed) (target : FormalProver.Target) :
     IO (ByteArray × Nat × Nat) := do
-  let name := generatedName target
+  let name := match target with
+    | .ixvm => FormalKeys.ixvmAProgram
+    | _ => generatedName target
   let pin ← FormalKeys.pinned name
   let some pinnedEntry := pin.entry
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {name}")
@@ -2923,7 +2925,7 @@ def verify (p : Cli.Parsed)
         checkDevKeysIxvmGuard p
         let registry ← FormalProver.Registry.new
         let system ← (← artifact p registry).system
-        FormalKeys.checkSystem "ixvm" system
+        FormalKeys.checkSystem FormalKeys.ixvmAProgram system
         let (key, index, channel) ← system.identity false
         pure (system, key, index, channel))
       verifyWrapper

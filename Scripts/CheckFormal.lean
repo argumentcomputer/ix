@@ -184,13 +184,13 @@ def parseFixtureArtifactDigest (jsonText : String) : Except String String := do
     throw s!"malformed artifact_blake3 in fixture JSON: {digest}"
   return digest
 
-/-- Verify that BOTH `ixvmCGateInstance` (`ixvm-c`) and `ixvmGateInstance` (`ixvm`) were
+/-- Verify that BOTH `ixvmCGateInstance` (`ixvm-c`) and `ixvmGateInstance` (`ixvm-a`) were
 generated from the exact artifacts pinned in `tools/formal-aiur.keys` (IX-20 drift gate). -/
 def checkIxvmGateFixturePin (cwd : FilePath) : IO (Except String Unit) := do
   let keysFile := cwd / formalKeysPath
   let keysText ← try IO.FS.readFile keysFile catch e =>
     return .error s!"cannot read {keysFile}: {e}"
-  for (program, fixtureRel) in #[("ixvm-c", ixvmCGateInstance), ("ixvm", ixvmGateInstance)] do
+  for (program, fixtureRel) in #[("ixvm-c", ixvmCGateInstance), ("ixvm-a", ixvmGateInstance)] do
     let fixtureFile := cwd / fixtureRel
     let fixtureText ← try IO.FS.readFile fixtureFile catch e =>
       return .error s!"cannot read {fixtureFile}: {e}"
@@ -1265,8 +1265,8 @@ def selfTest : IO Unit := do
     some "/usr/local/lib") "stripSysrootFromPath removes lean sysroot entries"
   ensure (stripSysrootFromPath "/opt/lean" "/opt/lean/lib/lean:/opt/lean/lib" == none)
     "stripSysrootFromPath unsets empty LD_LIBRARY_PATH"
-  -- IX-20 unit & negative controls for artifact_blake3 pin checking (`ixvm` and `ixvm-c`).
-  let sampleKeys := "# comment\nparameters log_blowup 2 num_queries 128\nixvm " ++
+  -- IX-20 unit & negative controls for artifact_blake3 pin checking (`ixvm-a` and `ixvm-c`).
+  let sampleKeys := "# comment\nparameters log_blowup 2 num_queries 128\nixvm-a " ++
     "5d099cadc8e74f2d687e99ef97d28eaa2a69ec2de2600c34a2c121e6d787c43e " ++
     "49069013194a6f0ef0a14ca0840a2ca356dd43adb9a4abd822d1911716ee590b 0\nixvm-c " ++
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa " ++
@@ -1275,18 +1275,18 @@ def selfTest : IO Unit := do
     "{\"artifact_blake3\":\"5d099cadc8e74f2d687e99ef97d28eaa2a69ec2de2600c34a2c121e6d787c43e\"}"
   let sampleStaleJson :=
     "{\"artifact_blake3\":\"e9021411a98be959540bcb027c08cc1ca5e74ca42654a79de2191615f5e4f026\"}"
-  ensure ((parsePinnedProgramDigest sampleKeys "ixvm").toOption ==
+  ensure ((parsePinnedProgramDigest sampleKeys "ixvm-a").toOption ==
     some "5d099cadc8e74f2d687e99ef97d28eaa2a69ec2de2600c34a2c121e6d787c43e")
-    "parsePinnedProgramDigest extracts ixvm artifact_blake3"
+    "parsePinnedProgramDigest extracts ixvm-a artifact_blake3"
   ensure ((parsePinnedProgramDigest sampleKeys "ixvm-c").toOption ==
     some "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     "parsePinnedProgramDigest extracts ixvm-c artifact_blake3"
   ensure ((parseFixtureArtifactDigest sampleGoodJson).toOption ==
-    (parsePinnedProgramDigest sampleKeys "ixvm").toOption)
-    "matching fixture digest equals pinned ixvm digest"
+    (parsePinnedProgramDigest sampleKeys "ixvm-a").toOption)
+    "matching fixture digest equals pinned ixvm-a digest"
   ensure ((parseFixtureArtifactDigest sampleStaleJson).toOption !=
-    (parsePinnedProgramDigest sampleKeys "ixvm").toOption)
-    "stale fixture digest mismatches pinned ixvm digest"
+    (parsePinnedProgramDigest sampleKeys "ixvm-a").toOption)
+    "stale fixture digest mismatches pinned ixvm-a digest"
   -- IX-51 unit & negative controls for closure-manifest root completeness.
   let sampleManifest :=
     "import IxCK.Kernel.Audit.ClosureManifest\nimport Foo.Audit\ndef roots : Array Lean.Name := #[\n  ``Foo.bar,\n  ``Foo.baz\n]\n"

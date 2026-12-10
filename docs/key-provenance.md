@@ -78,12 +78,12 @@ under exactly these facts, none of them proved in the kernel:
 The first two rows hold whenever `tools/formal-aiur.keys` matches the current key layout and
 programs (`lake env lean --run Scripts/CheckFormalKeys.lean` passes). In Release `0.5.0`,
 `tools/formal-aiur.keys` is pinned for Protocol `v6` key layout v7 and the K-lane-weighted
-MultiStark circuits (`ixvm`, `verifier`, `aggregation`, plus the six `1 compiled-trace-v1`
+MultiStark circuits (`ixvm-a`, `ixvm-c`, `verifier`, `aggregation`, plus the six `1 compiled-trace-v1`
 Endpoint 1 shrinker pins).
 
 The Lean side of the gate is
 `lake env lean --run Tests/Ix/KeyParity.lean pins tools/formal-aiur.keys`. For one program,
-use `… source <ixvm|verifier|aggregation> [rust.key]`, or compare a package against a Rust key
+use `… source <ixvm-a|verifier|aggregation> [rust.key]`, or compare a package against a Rust key
 with `… ixa <pkg.ixa> <rust.key>`.
 
 The Rust key builder is outside the boundary: its output is used only after its digest equals

@@ -17,12 +17,12 @@ proof is refused), the identity blob.
 namespace FormalPins
 open Ix.Cli Ix.Cli.FormalAiur
 
-/-- Run acceptance checks for both isolated IxVM-A (`ixvm`) and, when committed
+/-- Run acceptance checks for both isolated IxVM-A (`ixvm-a`) and, when committed
 in `tools/formal-aiur.keys`, the default compiled IxVM-C (`ixvm-c`) backend.
 Returns `(aggrSystem, allowedA, allowedC?)`. -/
 def checkAcceptanceBoth : IO (Ix.FormalProver.System × ByteArray × Option ByteArray) := do
   let registry ← Ix.FormalProver.Registry.new
-  -- Check isolated IxVM-A (`ixvm`) + aggregation pins explicitly (`forceIxvmA := true`).
+  -- Check isolated IxVM-A (`ixvm-a`) + aggregation pins explicitly (`forceIxvmA := true`).
   let targets : Array Ix.FormalProver.Target := #[.ixvm, .aggregation]
   let resolvedA ← targetPathsWithPin default targets (forceIxvmA := true)
   let #[ixvmASelected, aggrSelected] ← (targets.zip resolvedA).mapM fun (target, path, _) => do
@@ -36,7 +36,7 @@ def checkAcceptanceBoth : IO (Ix.FormalProver.System × ByteArray × Option Byte
   let aggr ← FormalAggregate.identity aggrSystem true
   let allowedA ← FormalKeys.pinnedAllowedIxvmA ixvmA.key ixvmA.index aggr.key aggr.index
   FormalAiur.checkPinnedIxvmSystem ixvmASystem
-  IO.println s!"pinned IxVM-A keys accepted: ixvm {FormalKeys.keyDigest ixvmA.key} entry {ixvmA.index}, \
+  IO.println s!"pinned IxVM-A keys accepted: ixvm-a {FormalKeys.keyDigest ixvmA.key} entry {ixvmA.index}, \
     aggregation {FormalKeys.keyDigest aggr.key} entry {aggr.index}"
   for (label, ixvmKey, aggrKey) in
       [("the aggregation key as IxVM-A's", aggr.key, aggr.key),
@@ -94,7 +94,7 @@ def checkAcceptanceBoth : IO (Ix.FormalProver.System × ByteArray × Option Byte
     return (aggrSystem, allowedA, some allowedC)
   return (aggrSystem, allowedA, none)
 
-/-- The pinned keys and entry indices of both isolated IxVM-A (`ixvm`) and, when
+/-- The pinned keys and entry indices of both isolated IxVM-A (`ixvm-a`) and, when
 committed in `tools/formal-aiur.keys`, the default compiled IxVM-C (`ixvm-c`)
 backend are accepted; other keys, digests, and entry indices are rejected.
 Returns the aggregation system and the default pinned identity blob (compiled

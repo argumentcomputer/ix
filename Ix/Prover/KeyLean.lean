@@ -165,7 +165,7 @@ inductive Program where
 
 /-- The name of a program in the pin file. -/
 def Program.name : Program → String
-  | .ixvm => "ixvm"
+  | .ixvm => "ixvm-a"
   | .verifier => "verifier"
   | .aggregation => "aggregation"
 
