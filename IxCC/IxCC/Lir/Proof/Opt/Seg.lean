@@ -5200,6 +5200,46 @@ theorem stepTotalTgtList_sound {ρ₁₀ : Env} {mem : X86.Memory} {ctx : Word} 
       · exact hnc1
       · exact hnc2 s' hs'
 
+/-- Replacing the registers `facts` pin to one value by that value keeps a defined value. -/
+theorem SymExpr.pinRegs_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
+    (hfacts : FactsHold ρ ctx snaps facts) :
+    ∀ {e : SymExpr} {v : Word}, e.eval ρ ctx snaps = some v →
+      (e.pinRegs facts).eval ρ ctx snaps = some v
+  | .reg x, v, h => by
+      have hr := rangeOf_sound hfacts h
+      simp only [SymExpr.pinRegs]
+      split
+      · rename_i heq
+        simp only [beq_iff_eq] at heq
+        obtain ⟨hlo, hhi⟩ := hr
+        have hv : v.toNat = (rangeOf facts (.reg x)).lo := by omega
+        simp only [SymExpr.eval, Option.some.injEq]
+        rw [← hv, UInt64.ofNat_toNat]
+      · exact h
+  | .bin o w a b, v, h => by
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨va, ha, vb, hb, ho⟩ := h
+      simp only [SymExpr.pinRegs, SymExpr.eval, Option.bind_eq_bind,
+        pinRegs_eval hfacts ha, pinRegs_eval hfacts hb, Option.bind_some, ho]
+  | .imm _, _, h | .ctx, _, h | .select .., _, h | .test .., _, h | .bsr64 _, _, h
+  | .mulHi .., _, h | .divQ .., _, h | .divR .., _, h | .addCLo .., _, h | .addCHi .., _, h
+  | .subBLo .., _, h | .subBHi .., _, h | .load .., _, h => h
+
+/-- `exprEquivPinned` soundness: two values it relates under facts that hold are equal. -/
+theorem exprEquivPinned_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
+    {e1 e2 : SymExpr} {v1 v2 : Word}
+    (hfacts : FactsHold ρ ctx snaps facts)
+    (heq : exprEquivPinned facts e1 e2 = true)
+    (h1 : e1.eval ρ ctx snaps = some v1) (h2 : e2.eval ρ ctx snaps = some v2) :
+    v1 = v2 := by
+  unfold exprEquivPinned at heq
+  simp only [Bool.or_eq_true, Bool.and_eq_true] at heq
+  rcases heq with heq | ⟨_, heq⟩
+  · exact exprEquivFactsEx_sound hfacts heq h1 h2
+  · exact exprEquiv_sound heq
+      (SymExpr.normFacts_sound hfacts (SymExpr.pinRegs_eval hfacts h1))
+      (SymExpr.normFacts_sound hfacts (SymExpr.pinRegs_eval hfacts h2))
+
 /-- `writesEquivFacts` soundness: under facts that hold, two write logs it relates produce the same
 memory (same widths, equal addresses and equal stored words, entry by entry). -/
 theorem writesEquivFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {mem₀ : X86.Memory}
@@ -5222,7 +5262,7 @@ theorem writesEquivFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {mem�
         obtain ⟨m2', hm2', a2, ha2, v2, hv2, rfl⟩ := h2
         have hm := writesEquivFacts_sound hfacts heq hm1' hm2'
         have ha_eq := exprEquivFacts_sound hfacts ha ha1 ha2
-        have hv_eq := exprEquivFactsEx_sound hfacts hv hv1 hv2
+        have hv_eq := exprEquivPinned_sound hfacts hv hv1 hv2
         rw [hm, hw, ha_eq, hv_eq]
       · cases hmw : matchWideStoreBytes w2.width w2.addr w2.val (w1 :: r1) with
         | none => rw [hmw] at heq; cases heq

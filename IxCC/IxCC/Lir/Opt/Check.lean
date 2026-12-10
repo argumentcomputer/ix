@@ -564,16 +564,33 @@ def memFactFromWrites (facts : List PFact) (w : Width) (a v : SymExpr) : List Me
         memFactFromWrites facts w a v rest
       else false
 
+/-- `e` with every register whose range under `facts` is a single value replaced by that value
+(through `.bin` nodes). -/
+def SymExpr.pinRegs (facts : List PFact) : SymExpr → SymExpr
+  | .reg x =>
+      let r := rangeOf facts (.reg x)
+      if r.lo == r.hi then .imm (UInt64.ofNat r.lo) else .reg x
+  | .bin o w a b => .bin o w (a.pinRegs facts) (b.pinRegs facts)
+  | e => e
+
+/-- `exprEquivFactsEx`, or equal once the registers `facts` pin to one value are replaced by it.
+`normFacts` folds `x &&& m` to a constant when the facts pin `x`, but leaves a bare `x` alone, so
+`((x &&& m) <<< 1) + 1` and `(x <<< 1) + 1` stay apart under facts that make them equal. -/
+def exprEquivPinned (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
+  exprEquivFactsEx facts e1 e2 ||
+    (!facts.isEmpty &&
+      exprEquiv ((e1.pinRegs facts).normFacts facts) ((e2.pinRegs facts).normFacts facts))
+
 /-- Final-memory equivalence of two normalized write logs under dominating `facts`: entry by entry,
 the same width, fact-equivalent addresses (`exprEquivFacts`) and fact-equivalent stored values
-(`exprEquivFactsEx`), or coalescing `w.bytes` consecutive LE byte stores in `ws1` against a single
+(`exprEquivPinned`), or coalescing `w.bytes` consecutive LE byte stores in `ws1` against a single
 wide store in `ws2` (`matchWideStoreBytes`). -/
 def writesEquivFacts (facts : List PFact) : List MemWrite → List MemWrite → Bool
   | [], [] => true
   | w1 :: r1, w2 :: r2 =>
       if w1.width == w2.width &&
          exprEquivFacts facts w1.addr w2.addr &&
-         exprEquivFactsEx facts w1.val w2.val then
+         exprEquivPinned facts w1.val w2.val then
         writesEquivFacts facts r1 r2
       else
         match matchWideStoreBytes w2.width w2.addr w2.val (w1 :: r1) with

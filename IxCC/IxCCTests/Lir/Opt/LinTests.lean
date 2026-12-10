@@ -60,4 +60,19 @@ private def plain : SymExpr := .bin .and .w64 (.test .ne .w64 (.reg 1) (.imm 2))
 #guard exprEquivFacts [notUle 65 0] orTest.norm plain.norm
 #guard !exprEquivFacts [notUle 200 0] orTest.norm plain.norm
 
+-- `exprEquivPinned`: with `1 ≤u x` false the facts pin `x` to `0`; `normFacts` folds the masked
+-- side to `1` but keeps `(x <<< 1) + 1`, so only the pinned comparison relates the two tagged
+-- values. Without the fact, or against a different value, they stay apart.
+
+private def tagged (e : SymExpr) : SymExpr :=
+  (SymExpr.bin .add .w64 (.bin .shl .w64 e (.imm 1)) (.imm 1)).norm
+
+private def maskedTag : SymExpr := tagged (.bin .and .w64 (.reg 0) (.imm 0xffffffff))
+
+#guard !exprEquivFactsEx [notUle 1 0] maskedTag (tagged (.reg 0))
+#guard exprEquivPinned [notUle 1 0] maskedTag (tagged (.reg 0))
+#guard !exprEquivPinned [] maskedTag (tagged (.reg 0))
+#guard !exprEquivPinned [notUle 2 0] maskedTag (tagged (.bin .add .w64 (.reg 0) (.imm 1)))
+#guard !exprEquivPinned [notUle 1 0] maskedTag (tagged (.reg 1))
+
 end IxCCTests.Lir.Opt.LinTests
