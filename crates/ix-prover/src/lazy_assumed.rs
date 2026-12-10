@@ -2750,22 +2750,20 @@ impl FinalTrieLocator {
           if let Some(raw) = resolved {
             overlay_queried.insert(raw);
           }
-          if has_owned_indc {
-            // Exclude single-hit `CPrj` probes from `buildAssumedRecRules` on
-            // `acc.trie` during planning.
-            let is_planning_ctor_probe = out.multiplicity == 1
-              && resolved.is_some_and(|raw| {
-                Address::from_slice(&raw).ok().is_some_and(|a| {
-                  env
-                    .consts
-                    .get(&a)
-                    .and_then(|l| l.value().get().ok())
-                    .is_some_and(|c| matches!(c.info, ConstantInfo::CPrj(_)))
-                })
-              });
-            if !is_planning_ctor_probe {
-              overlay_demanded.insert(root);
-            }
+          // Exclude single-hit `CPrj` probes from `buildAssumedRecRules` on
+          // `acc.trie` during planning.
+          let is_planning_ctor_probe = out.multiplicity == 1
+            && resolved.is_some_and(|raw| {
+              Address::from_slice(&raw).ok().is_some_and(|a| {
+                env
+                  .consts
+                  .get(&a)
+                  .and_then(|l| l.value().get().ok())
+                  .is_some_and(|c| matches!(c.info, ConstantInfo::CPrj(_)))
+              })
+            });
+          if !is_planning_ctor_probe {
+            overlay_demanded.insert(root);
           }
         }
       }
@@ -2792,6 +2790,16 @@ impl FinalTrieLocator {
       }
     }
     let installed_count = installed_addrs.len();
+    // An assumed projection definition targeting an assumed modeled structure
+    // block also promotes that block to owned (`findAssumedModeledMajors*`),
+    // triggering `checkModeledFO` overlay tries even when `owned` itself has
+    // no inductives, recursors, or projection definitions.
+    let has_owned_indc = has_owned_indc
+      || installed_addrs.keys().chain(collector_consts.iter()).any(|raw| {
+        Address::from_slice(raw)
+          .ok()
+          .is_some_and(|a| !proj_defn_target_blocks(env, &a).is_empty())
+      });
 
     // Compute exact lower-bound `addedRecCtorsOkIdx` bumps for constructors of
     // single-inductive blocks whose recursor was installed in `FinalTrie`.
@@ -2838,7 +2846,7 @@ impl FinalTrieLocator {
 
       if *mult > baseline || aux_demanded.contains(root) {
         demanded.insert(raw);
-      } else if overlay_demanded.contains(root) {
+      } else if has_owned_indc && overlay_demanded.contains(root) {
         demanded.insert(raw);
         overlay_hits += 1;
       }
@@ -3248,14 +3256,14 @@ fn is_iprj_const(env: &ixon::Env, addr: &Address) -> bool {
 }
 
 /// If `d` is a safe projection definition `fun p⃗ self => .proj T i self`
-/// targeting a modeled 1-ctor zero-index structure block, return that target
-/// structure's mutual block address (mirroring `ClaimVerify.wProjDefnTarget?`
-/// and `checkProjTargetAssumedModeledCircuit`).
+/// targeting a modeled 1-ctor zero-index structure block, return
+/// `(iprj_addr, target_blk)` (mirroring `ClaimVerify.wProjDefnTarget?` and
+/// `checkProjTargetAssumedModeledCircuit`).
 fn proj_defn_target_of_def(
   env: &ixon::Env,
   constant: &Constant,
   d: &Definition,
-) -> Option<Address> {
+) -> Option<(Address, Address)> {
   if d.kind != DefKind::Definition || d.safety != DefinitionSafety::Safe {
     return None;
   }
@@ -3300,13 +3308,17 @@ fn proj_defn_target_of_def(
   if ct.params != ind.params || *fidx >= ct.fields {
     return None;
   }
-  Some(blk.clone())
+  Some((iprj_addr.clone(), blk.clone()))
 }
 
-/// Return all assumed/modeled structure block addresses targeted by projection
-/// definitions in `addr` (singleton `Defn`, `DPrj`, or `Muts` definition
-/// block), mirroring `ClaimVerify.findAssumedModeledMajorsCircuit`.
-fn proj_defn_target_blocks(env: &ixon::Env, addr: &Address) -> Vec<Address> {
+/// Return all `(iprj_addr, blk)` pairs for assumed/modeled structure blocks
+/// targeted by projection definitions in `addr` (singleton `Defn`, `DPrj`, or
+/// `Muts` definition block), mirroring
+/// `ClaimVerify.findAssumedModeledMajorsCircuit`.
+fn proj_defn_target_blocks(
+  env: &ixon::Env,
+  addr: &Address,
+) -> Vec<(Address, Address)> {
   let Some(constant) =
     env.consts.get(addr).and_then(|lazy| lazy.value().get().ok())
   else {
@@ -3336,10 +3348,10 @@ fn proj_defn_target_blocks(env: &ixon::Env, addr: &Address) -> Vec<Address> {
       let mut out = Vec::new();
       for m in ms {
         if let MutConst::Defn(d) = m
-          && let Some(blk) = proj_defn_target_of_def(env, &constant, d)
-          && !out.contains(&blk)
+          && let Some(pair) = proj_defn_target_of_def(env, &constant, d)
+          && !out.contains(&pair)
         {
-          out.push(blk);
+          out.push(pair);
         }
       }
       out
@@ -3414,7 +3426,10 @@ fn overlay_edges_of(
   } else {
     collect_const_edges(addr, &constant, &mut out);
   }
-  for blk in proj_defn_target_blocks(env, addr) {
+  for (iprj, blk) in proj_defn_target_blocks(env, addr) {
+    if const_exists(env, &iprj) {
+      out.push(*iprj.as_bytes());
+    }
     if const_exists(env, &blk) {
       out.push(*blk.as_bytes());
     }
@@ -3837,6 +3852,20 @@ fn close_compiled_demanded_with_overlay(
           push_needed(block_raw, &mut needed, &mut queue);
         }
       }
+      for (iprj_addr, target_blk) in &proj_targets {
+        if const_exists(env, iprj_addr) {
+          push_needed(*iprj_addr.as_bytes(), &mut needed, &mut queue);
+        }
+        if const_exists(env, target_blk) {
+          promote(
+            *target_blk.as_bytes(),
+            &mut model_roots,
+            &mut expanded,
+            &mut needed,
+            &mut queue,
+          );
+        }
+      }
       if is_owned_class || is_native_major {
         if (is_full_root || is_model)
           && meta.is_recr_or_has_recr
@@ -3856,19 +3885,6 @@ fn close_compiled_demanded_with_overlay(
             &mut native_major_roots
           };
           promote(blk_raw, target_set, &mut expanded, &mut needed, &mut queue);
-        }
-        if is_full_root || is_model {
-          for target_blk in &proj_targets {
-            if const_exists(env, target_blk) {
-              promote(
-                *target_blk.as_bytes(),
-                &mut model_roots,
-                &mut expanded,
-                &mut needed,
-                &mut queue,
-              );
-            }
-          }
         }
         for &imp in lit_implicit_roles(meta.has_nat_lit, meta.has_str_lit) {
           if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
@@ -4574,6 +4590,20 @@ pub fn expand_params_filter(
         }
       },
       _ => {},
+    }
+    for (iprj, blk) in proj_defn_target_blocks(env, &addr) {
+      if const_exists(env, &iprj) {
+        let iprj_raw = *iprj.as_bytes();
+        if needed.insert(iprj_raw) {
+          queue.push(iprj_raw);
+        }
+      }
+      if const_exists(env, &blk) {
+        let blk_raw = *blk.as_bytes();
+        if needed.insert(blk_raw) {
+          queue.push(blk_raw);
+        }
+      }
     }
     let (has_nat, has_str) = const_has_lits(&c);
     for &imp in lit_implicit_roles(has_nat, has_str) {
@@ -6808,6 +6838,183 @@ mod tests {
     assert!(
       needed.contains(dep_addr.as_bytes()),
       "assumed modeled structure block and its deps must be promoted when an owned projection defn targets it"
+    );
+  }
+
+  #[test]
+  fn assumed_proj_defn_promotes_assumed_modeled_structure_block() {
+    use ixon::{
+      Axiom, Constant, ConstantInfo, Constructor, DefAsserts, DefKind,
+      Definition, DefinitionProj, Expr, FieldModes, Inductive, InductiveProj,
+      MutConst, Univ,
+    };
+    use std::sync::Arc;
+
+    let mut env = ixon::Env::default();
+    let dep_addr = Address::from_slice(&[0x71u8; 32]).unwrap();
+    let blk_addr = Address::from_slice(&[0x72u8; 32]).unwrap();
+    let iprj_addr = Address::from_slice(&[0x73u8; 32]).unwrap();
+    let proj_addr = Address::from_slice(&[0x74u8; 32]).unwrap();
+    let root_defn_addr = Address::from_slice(&[0x75u8; 32]).unwrap();
+    let muts_proj_addr = Address::from_slice(&[0x76u8; 32]).unwrap();
+    let dprj_addr = Address::from_slice(&[0x77u8; 32]).unwrap();
+    let root_dprj_addr = Address::from_slice(&[0x78u8; 32]).unwrap();
+
+    env.store_const(
+      dep_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      blk_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          typ: Arc::new(Expr::Sort(1)),
+          ctors: vec![Constructor {
+            is_unsafe: false,
+            lvls: 0,
+            cidx: 0,
+            params: 0,
+            fields: 1,
+            field_modes: FieldModes::Inherited,
+            typ: Arc::new(Expr::All(
+              Arc::new(Expr::Ref(0, vec![])),
+              Arc::new(Expr::Rec(0, vec![])),
+            )),
+          }],
+        })]),
+        vec![],
+        vec![dep_addr.clone()],
+        vec![Arc::new(Univ::Zero), Arc::new(Univ::Succ(Arc::new(Univ::Zero)))],
+      ),
+    );
+    env.store_const(
+      iprj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: blk_addr.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    let proj_def = Definition {
+      kind: DefKind::Definition,
+      safety: DefinitionSafety::Safe,
+      asserts: DefAsserts::default(),
+      lvls: 0,
+      typ: Arc::new(Expr::All(
+        Arc::new(Expr::Ref(0, vec![])),
+        Arc::new(Expr::Sort(0)),
+      )),
+      value: Arc::new(Expr::Lam(
+        Arc::new(Expr::Ref(0, vec![])),
+        Arc::new(Expr::Prj(0, 0, Arc::new(Expr::Var(0)))),
+      )),
+    };
+    env.store_const(
+      proj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(proj_def.clone()),
+        vec![],
+        vec![iprj_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      root_defn_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Theorem,
+          safety: DefinitionSafety::Safe,
+          asserts: DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          value: Arc::new(Expr::Ref(0, vec![])),
+        }),
+        vec![],
+        vec![proj_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      muts_proj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Defn(proj_def)]),
+        vec![],
+        vec![iprj_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      dprj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::DPrj(DefinitionProj {
+          idx: 0,
+          block: muts_proj_addr.clone(),
+        }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      root_dprj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Theorem,
+          safety: DefinitionSafety::Safe,
+          asserts: DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          value: Arc::new(Expr::Ref(0, vec![])),
+        }),
+        vec![],
+        vec![dprj_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    let mut models = ixon::model_advice::ModelAdvice::default();
+    models.payloads.insert(blk_addr.clone(), vec![1u8]);
+    env.models = Arc::new(models);
+
+    let needed_defn = close_compiled_demanded(
+      &env,
+      &RoleMaps::default(),
+      &[root_defn_addr],
+      &HashSet::new(),
+    );
+    assert!(needed_defn.contains(proj_addr.as_bytes()));
+    assert!(needed_defn.contains(iprj_addr.as_bytes()));
+    assert!(needed_defn.contains(blk_addr.as_bytes()));
+    assert!(
+      needed_defn.contains(dep_addr.as_bytes()),
+      "assumed modeled structure block and its deps must be promoted when an assumed projection defn targets it"
+    );
+
+    let needed_dprj = close_compiled_demanded(
+      &env,
+      &RoleMaps::default(),
+      &[root_dprj_addr],
+      &HashSet::new(),
+    );
+    assert!(needed_dprj.contains(dprj_addr.as_bytes()));
+    assert!(needed_dprj.contains(iprj_addr.as_bytes()));
+    assert!(needed_dprj.contains(blk_addr.as_bytes()));
+    assert!(
+      needed_dprj.contains(dep_addr.as_bytes()),
+      "assumed modeled structure block and its deps must be promoted when an assumed DPrj projection targets it"
     );
   }
 

@@ -9605,7 +9605,10 @@ def recMatchesBlockCircuit (consts : ConstTrie) (rc : WConstant) (r : WRec)
       | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => none
 
 /-- Cryptographically verify one Channel-7 `W[nW]` witness for a modeled block `blk`.
-Enforces F51: `.containerRec` rejects any modeled or multi-inductive `iblock`.
+Enforces F51: inline `.rPrj` (`rBlk == iblock`) rejects any modeled or multi-inductive `iblock`,
+while separate pure-recursor `.rPrj` (`rBlk ≠ iblock`) and standalone `.recr` allow a modeled
+`iblock` provided `!mutsHasRecr ms` (supporting nested-in-nested containers such as `InfoTree`
+over `PersistentArrayNode`).
 When `includeContainerRec = false` (promotion), standalone container recursors stay outside `asmAcc`
 so `D2'` kernel-checks them; when `includeContainerRec = true` (owned advice ref closure), verified
 `.containerRec` targets are recorded in `asmAcc` as allowed refs. -/
@@ -9658,69 +9661,83 @@ def verifyOneModelWitnessCircuit (rt : WRoleTable) (blk : DigestWords)
         let ibLC := pIB.1
         match ibLC.c.info with
         | .muts ms =>
-          match mutsHasIndc ms && wMutConstsNoDefn ms && Nat.beq (mutsIndcCount ms) 1 with
+          match mutsHasIndc ms && wMutConstsNoDefn ms with
           | false => none
           | true =>
-            match collectNestedContainerRefsCircuit iblock ibLC.c ms with
+            match loadConstForWitCircuit pIB.2 x with
             | none => none
-            | some candRefs =>
-              match preloadConstsForWitCircuit pIB.2 candRefs with
-              | none => none
-              | some constsPre =>
-                match blockIsModeledCircuit { (default : LoadedEnv) with consts := constsPre } iblock ibLC.c ms with
+            | some pX =>
+              let xLC := pX.1
+              match wConstIsUnsafe xLC.c with
+              | true => none
+              | false =>
+                let ibRefsTree := buildIdxDigestTree ibLC.c.refs
+                match resolveRefAddrsTree ibRefsTree (constUsedRefsOf ibLC) with
                 | none => none
-                | some true => none
-                | some false =>
-                  match loadConstForWitCircuit constsPre x with
-                  | none => none
-                  | some pX =>
-                    let xLC := pX.1
-                    match wConstIsUnsafe xLC.c with
+                | some ibDeps =>
+                  let asmBase := addrSetInsertList (addrSetInsert asmAcc iblock) ibDeps
+                  let asmWithProjs := insertBlockIndCtorProjsCircuit iblock 0 asmBase ms
+                  match xLC.c.info with
+                  | .rPrj idx rBlk =>
+                    match digestWordsEq rBlk iblock with
+                    | true =>
+                      -- Inline `.recr` in `iblock`: enforce F51 (1-inductive non-modeled only).
+                      match Nat.beq (mutsIndcCount ms) 1 with
+                      | false => none
+                      | true =>
+                        match collectNestedContainerRefsCircuit iblock ibLC.c ms with
+                        | none => none
+                        | some candRefs =>
+                          match preloadConstsForWitCircuit pX.2 candRefs with
+                          | none => none
+                          | some constsPre =>
+                            match blockIsModeledCircuit { (default : LoadedEnv) with consts := constsPre } iblock ibLC.c ms with
+                            | none => none
+                            | some true => none
+                            | some false =>
+                              match nthMutConst? idx ms with
+                              | some (.recr _) => some (addrSetInsert asmWithProjs x, constsPre)
+                              | some (.indc _) | some (.defn _) | none => none
+                    | false =>
+                      -- Separate pure-recursor block: `iblock` may be modeled (provided `!mutsHasRecr ms`).
+                      match mutsHasRecr ms with
+                      | true => none
+                      | false =>
+                        match loadConstForWitCircuit pX.2 rBlk with
+                        | none => none
+                        | some pRB =>
+                          match wConstIsUnsafe pRB.1.c with
+                          | true => none
+                          | false =>
+                            match pRB.1.c.info with
+                            | .muts rms =>
+                              match !mutsHasIndc rms && wMutConstsNoDefn rms with
+                              | false => none
+                              | true =>
+                                match nthMutConst? idx rms with
+                                | some (.recr r) =>
+                                  match recMatchesBlockCircuit pRB.2 pRB.1.c r iblock with
+                                  | some consts' =>
+                                    let asmOut := match includeContainerRec with
+                                      | true => addrSetInsert (addrSetInsert asmWithProjs x) rBlk
+                                      | false => asmWithProjs
+                                    some (asmOut, consts')
+                                  | none => none
+                                | some (.indc _) | some (.defn _) | none => none
+                            | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
+                              none
+                  | .recr r =>
+                    match mutsHasRecr ms with
                     | true => none
                     | false =>
-                      let ibRefsTree := buildIdxDigestTree ibLC.c.refs
-                      match resolveRefAddrsTree ibRefsTree (constUsedRefsOf ibLC) with
+                      match recMatchesBlockCircuit pX.2 xLC.c r iblock with
+                      | some consts' =>
+                        let asmOut := match includeContainerRec with
+                          | true => addrSetInsert asmWithProjs x
+                          | false => asmWithProjs
+                        some (asmOut, consts')
                       | none => none
-                      | some ibDeps =>
-                        let asmBase := addrSetInsertList (addrSetInsert asmAcc iblock) ibDeps
-                        let asmWithProjs := insertBlockIndCtorProjsCircuit iblock 0 asmBase ms
-                        match xLC.c.info with
-                        | .rPrj idx rBlk =>
-                          match digestWordsEq rBlk iblock with
-                          | true =>
-                            match nthMutConst? idx ms with
-                            | some (.recr _) => some (addrSetInsert asmWithProjs x, pX.2)
-                            | some (.indc _) | some (.defn _) | none => none
-                          | false =>
-                            match loadConstForWitCircuit pX.2 rBlk with
-                            | none => none
-                            | some pRB =>
-                              match wConstIsUnsafe pRB.1.c with
-                              | true => none
-                              | false =>
-                                match pRB.1.c.info with
-                                | .muts rms =>
-                                  match nthMutConst? idx rms with
-                                  | some (.recr r) =>
-                                    match recMatchesBlockCircuit pRB.2 pRB.1.c r iblock with
-                                    | some consts' =>
-                                      let asmOut := match includeContainerRec with
-                                        | true => addrSetInsert (addrSetInsert asmWithProjs x) rBlk
-                                        | false => asmWithProjs
-                                      some (asmOut, consts')
-                                    | none => none
-                                  | some (.indc _) | some (.defn _) | none => none
-                                | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
-                                  none
-                        | .recr r =>
-                          match recMatchesBlockCircuit pX.2 xLC.c r iblock with
-                          | some consts' =>
-                            let asmOut := match includeContainerRec with
-                              | true => addrSetInsert asmWithProjs x
-                              | false => asmWithProjs
-                            some (asmOut, consts')
-                          | none => none
-                        | .defn _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ => none
+                  | .defn _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ => none
         | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => none
   | .memberProj x steps idx c1 =>
     match walkModelDepPathCircuit consts blk steps with
@@ -10658,24 +10675,26 @@ def scanMutsDefnProjMajorsCircuit (c : WConstant) :
             scanMutsDefnProjMajorsCircuit c rest r.2 acc accList found
     | .indc _ | .recr _ => scanMutsDefnProjMajorsCircuit c rest st acc accList found
 
-/-- Scan `addrs` (owned nodes of `st.order`) for:
+/-- Scan `addrs` (nodes of `st.order`) for:
 1. owned standalone `.recr` or pure-recursor `.muts` blocks whose major inductive block is assumed
    and modeled; and
-2. owned `.defn` or `.muts`-defn projection definitions targeting an assumed modeled eligible
-   1-ctor structure block (so `ProjRec` can rewrite them using the kernel-checked recursor). -/
+2. owned or assumed `.defn`, `.dPrj`, or `.muts`-defn projection definitions targeting an assumed
+   modeled eligible 1-ctor structure block (so `ProjRec` can rewrite them using the kernel-checked
+   recursor). -/
 def findAssumedModeledMajorsCircuit (_rt : WRoleTable) :
     LoadedEnv → List DigestWords → AddrNatTrie → List DigestWords → Bool →
     Option (AddrNatTrie × List DigestWords × Bool)
   | _, [], acc, accList, found => some (acc, accList, found)
   | st, addr :: rest, acc, accList, found =>
-    match addrSetContains st.assumedSet addr with
-    | true => findAssumedModeledMajorsCircuit _rt st rest acc accList found
-    | false =>
-      match constTrieLookup st.consts addr with
-      | none => findAssumedModeledMajorsCircuit _rt st rest acc accList found
-      | some lc =>
-        match lc.c.info with
-        | .recr r =>
+    match constTrieLookup st.consts addr with
+    | none => findAssumedModeledMajorsCircuit _rt st rest acc accList found
+    | some lc =>
+      let isAsm := addrSetContains st.assumedSet addr
+      match lc.c.info with
+      | .recr r =>
+        match isAsm with
+        | true => findAssumedModeledMajorsCircuit _rt st rest acc accList found
+        | false =>
           match wRecMajorIndBlockAddr? st lc.c r with
           | none => findAssumedModeledMajorsCircuit _rt st rest acc accList found
           | some blk =>
@@ -10690,21 +10709,50 @@ def findAssumedModeledMajorsCircuit (_rt : WRoleTable) :
                   findAssumedModeledMajorsCircuit _rt bm.2 rest (addrSetInsert acc blk) (blk :: accList) true
                 | false =>
                   findAssumedModeledMajorsCircuit _rt bm.2 rest acc accList found
-        | .defn d =>
-          match wProjDefnTarget? lc.c d with
+      | .defn d =>
+        match wProjDefnTarget? lc.c d with
+        | none => findAssumedModeledMajorsCircuit _rt st rest acc accList found
+        | some pTgt =>
+          match checkProjTargetAssumedModeledCircuit st pTgt.1 pTgt.2 d.lvls acc with
+          | none => none
+          | some r =>
+            match r.1 with
+            | some blk =>
+              findAssumedModeledMajorsCircuit _rt r.2 rest (addrSetInsert acc blk) (blk :: accList) true
+            | none =>
+              findAssumedModeledMajorsCircuit _rt r.2 rest acc accList found
+      | .dPrj idx blkAddr =>
+        match isAsm with
+        | false => findAssumedModeledMajorsCircuit _rt st rest acc accList found
+        | true =>
+          match loadBlockCachedCircuit st blkAddr with
           | none => findAssumedModeledMajorsCircuit _rt st rest acc accList found
-          | some pTgt =>
-            match checkProjTargetAssumedModeledCircuit st pTgt.1 pTgt.2 d.lvls acc with
-            | none => none
-            | some r =>
-              match r.1 with
-              | some blk =>
-                findAssumedModeledMajorsCircuit _rt r.2 rest (addrSetInsert acc blk) (blk :: accList) true
-              | none =>
-                findAssumedModeledMajorsCircuit _rt r.2 rest acc accList found
-        | .muts ms =>
-          match mutsAllRecr ms with
-          | true =>
+          | some pBlk =>
+            match pBlk.1.info with
+            | .muts ms =>
+              match nthMutConst? idx ms with
+              | some (.defn d) =>
+                match wProjDefnTarget? pBlk.1 d with
+                | none => findAssumedModeledMajorsCircuit _rt pBlk.2 rest acc accList found
+                | some pTgt =>
+                  match checkProjTargetAssumedModeledCircuit pBlk.2 pTgt.1 pTgt.2 d.lvls acc with
+                  | none => none
+                  | some r =>
+                    match r.1 with
+                    | some blk =>
+                      findAssumedModeledMajorsCircuit _rt r.2 rest (addrSetInsert acc blk) (blk :: accList) true
+                    | none =>
+                      findAssumedModeledMajorsCircuit _rt r.2 rest acc accList found
+              | some (.indc _) | some (.recr _) | none =>
+                findAssumedModeledMajorsCircuit _rt pBlk.2 rest acc accList found
+            | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
+              findAssumedModeledMajorsCircuit _rt pBlk.2 rest acc accList found
+      | .muts ms =>
+        match mutsAllRecr ms with
+        | true =>
+          match isAsm with
+          | true => findAssumedModeledMajorsCircuit _rt st rest acc accList found
+          | false =>
             match findFirstMutsRecBlockAddr? st lc.c ms with
             | none => findAssumedModeledMajorsCircuit _rt st rest acc accList found
             | some blk =>
@@ -10719,16 +10767,16 @@ def findAssumedModeledMajorsCircuit (_rt : WRoleTable) :
                     findAssumedModeledMajorsCircuit _rt bm.2 rest (addrSetInsert acc blk) (blk :: accList) true
                   | false =>
                     findAssumedModeledMajorsCircuit _rt bm.2 rest acc accList found
+        | false =>
+          match mutsHasIndc ms with
+          | true => findAssumedModeledMajorsCircuit _rt st rest acc accList found
           | false =>
-            match mutsHasIndc ms with
-            | true => findAssumedModeledMajorsCircuit _rt st rest acc accList found
-            | false =>
-              match scanMutsDefnProjMajorsCircuit lc.c ms st acc accList found with
-              | none => none
-              | some sr =>
-                findAssumedModeledMajorsCircuit _rt sr.1 rest sr.2.1 sr.2.2.1 sr.2.2.2
-        | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
-          findAssumedModeledMajorsCircuit _rt st rest acc accList found
+            match scanMutsDefnProjMajorsCircuit lc.c ms st acc accList found with
+            | none => none
+            | some sr =>
+              findAssumedModeledMajorsCircuit _rt sr.1 rest sr.2.1 sr.2.2.1 sr.2.2.2
+      | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. =>
+        findAssumedModeledMajorsCircuit _rt st rest acc accList found
 
 /-- Verify one promoted assumed modeled block `blk`: add its authenticated `cDeps` and all
 cryptographically verified Channel-7 `W[nW]` witnesses to `asmAcc`. -/
@@ -12814,57 +12862,60 @@ def verifyOneModelWitnessPure (store : PureStore) (hashWordsFn : ByteList → Di
       | some (ibLC, consts2) =>
         match ibLC.c.info with
         | .muts ms =>
-          if !(mutsHasIndc ms && wMutConstsNoDefn ms && Nat.beq (mutsIndcCount ms) 1) then none
-          else match collectNestedContainerRefs hashWordsFn iblock ibLC.c ms with
+          if !(mutsHasIndc ms && wMutConstsNoDefn ms) then none
+          else match loadConstForWitPure store hashWordsFn consts2 x with
           | none => none
-          | some candRefs =>
-            match preloadConstsForWitPure store hashWordsFn consts2 candRefs with
-            | none => none
-            | some constsPre =>
-              match blockIsModeled hashWordsFn { (default : LoadedEnv) with consts := constsPre } iblock ibLC.c ms with
+          | some (xLC, consts3) =>
+            if wConstIsUnsafe xLC.c then none
+            else
+              let ibRefsTree := buildIdxDigestTree ibLC.c.refs
+              match resolveRefAddrsTree ibRefsTree (constUsedRefsOf ibLC) with
               | none => none
-              | some true => none
-              | some false =>
-                match loadConstForWitPure store hashWordsFn constsPre x with
-                | none => none
-                | some (xLC, consts3) =>
-                  if wConstIsUnsafe xLC.c then none
-                  else
-                    let ibRefsTree := buildIdxDigestTree ibLC.c.refs
-                    match resolveRefAddrsTree ibRefsTree (constUsedRefsOf ibLC) with
+              | some ibDeps =>
+                let asmBase := addrSetInsertList (addrSetInsert asmAcc iblock) ibDeps
+                let asmWithProjs := insertBlockIndCtorProjs hashWordsFn iblock 0 asmBase ms
+                match xLC.c.info with
+                | .rPrj idx rBlk =>
+                  if digestWordsEq rBlk iblock then
+                    if !Nat.beq (mutsIndcCount ms) 1 then none
+                    else match collectNestedContainerRefs hashWordsFn iblock ibLC.c ms with
                     | none => none
-                    | some ibDeps =>
-                      let asmBase := addrSetInsertList (addrSetInsert asmAcc iblock) ibDeps
-                      let asmWithProjs := insertBlockIndCtorProjs hashWordsFn iblock 0 asmBase ms
-                      match xLC.c.info with
-                      | .rPrj idx rBlk =>
-                        if digestWordsEq rBlk iblock then
+                    | some candRefs =>
+                      match preloadConstsForWitPure store hashWordsFn consts3 candRefs with
+                      | none => none
+                      | some constsPre =>
+                        match blockIsModeled hashWordsFn { (default : LoadedEnv) with consts := constsPre } iblock ibLC.c ms with
+                        | some false =>
                           match nthMutConst? idx ms with
-                          | some (.recr _) => some (addrSetInsert asmWithProjs x, consts3)
+                          | some (.recr _) => some (addrSetInsert asmWithProjs x, constsPre)
                           | _ => none
-                        else match loadConstForWitPure store hashWordsFn consts3 rBlk with
-                        | none => none
-                        | some (rbLC, consts4) =>
-                          if wConstIsUnsafe rbLC.c then none
-                          else match rbLC.c.info with
-                          | .muts rms =>
-                            match nthMutConst? idx rms with
-                            | some (.recr r) =>
-                              match recMatchesBlockPure store hashWordsFn consts4 rbLC.c r iblock with
-                              | some consts' =>
-                                let asmOut := if includeContainerRec then
-                                  addrSetInsert (addrSetInsert asmWithProjs x) rBlk else asmWithProjs
-                                some (asmOut, consts')
-                              | none => none
-                            | _ => none
-                          | _ => none
-                      | .recr r =>
-                        match recMatchesBlockPure store hashWordsFn consts3 xLC.c r iblock with
+                        | _ => none
+                  else if mutsHasRecr ms then none
+                  else match loadConstForWitPure store hashWordsFn consts3 rBlk with
+                  | none => none
+                  | some (rbLC, consts4) =>
+                    if wConstIsUnsafe rbLC.c then none
+                    else match rbLC.c.info with
+                    | .muts rms =>
+                      if !(!mutsHasIndc rms && wMutConstsNoDefn rms) then none
+                      else match nthMutConst? idx rms with
+                      | some (.recr r) =>
+                        match recMatchesBlockPure store hashWordsFn consts4 rbLC.c r iblock with
                         | some consts' =>
-                          let asmOut := if includeContainerRec then addrSetInsert asmWithProjs x else asmWithProjs
+                          let asmOut := if includeContainerRec then
+                            addrSetInsert (addrSetInsert asmWithProjs x) rBlk else asmWithProjs
                           some (asmOut, consts')
                         | none => none
                       | _ => none
+                    | _ => none
+                | .recr r =>
+                  if mutsHasRecr ms then none
+                  else match recMatchesBlockPure store hashWordsFn consts3 xLC.c r iblock with
+                  | some consts' =>
+                    let asmOut := if includeContainerRec then addrSetInsert asmWithProjs x else asmWithProjs
+                    some (asmOut, consts')
+                  | none => none
+                | _ => none
         | _ => none
   | .memberProj x steps idx c1 =>
     match walkModelDepPathPure store hashWordsFn consts blk steps with
@@ -13652,14 +13703,15 @@ def findAssumedModeledMajorsPure (store : PureStore) (hashWordsFn : ByteList →
     Option (AddrNatTrie × List DigestWords × Bool)
   | _, [], acc, accList, found => some (acc, accList, found)
   | st, addr :: rest, acc, accList, found =>
-    if addrSetContains st.assumedSet addr then
-      findAssumedModeledMajorsPure store hashWordsFn _rt st rest acc accList found
-    else match constTrieLookup st.consts addr with
+    match constTrieLookup st.consts addr with
     | none => findAssumedModeledMajorsPure store hashWordsFn _rt st rest acc accList found
     | some lc =>
+      let isAsm := addrSetContains st.assumedSet addr
       match lc.c.info with
       | .recr r =>
-        match wRecMajorIndBlockAddr? st lc.c r with
+        if isAsm then
+          findAssumedModeledMajorsPure store hashWordsFn _rt st rest acc accList found
+        else match wRecMajorIndBlockAddr? st lc.c r with
         | none => findAssumedModeledMajorsPure store hashWordsFn _rt st rest acc accList found
         | some blk =>
           if addrSetContains st.assumedSet blk && !addrSetContains acc blk then
@@ -13684,9 +13736,34 @@ def findAssumedModeledMajorsPure (store : PureStore) (hashWordsFn : ByteList →
               findAssumedModeledMajorsPure store hashWordsFn _rt r.2 rest (addrSetInsert acc blk) (blk :: accList) true
             | none =>
               findAssumedModeledMajorsPure store hashWordsFn _rt r.2 rest acc accList found
+      | .dPrj idx blkAddr =>
+        if !isAsm then
+          findAssumedModeledMajorsPure store hashWordsFn _rt st rest acc accList found
+        else match loadBlockCachedPure store hashWordsFn st blkAddr with
+        | none => findAssumedModeledMajorsPure store hashWordsFn _rt st rest acc accList found
+        | some (blkC, st1) =>
+          match blkC.info with
+          | .muts ms =>
+            match nthMutConst? idx ms with
+            | some (.defn d) =>
+              match wProjDefnTarget? blkC d with
+              | none => findAssumedModeledMajorsPure store hashWordsFn _rt st1 rest acc accList found
+              | some pTgt =>
+                match checkProjTargetAssumedModeledPure store hashWordsFn st1 pTgt.1 pTgt.2 d.lvls acc with
+                | none => none
+                | some r =>
+                  match r.1 with
+                  | some blk =>
+                    findAssumedModeledMajorsPure store hashWordsFn _rt r.2 rest (addrSetInsert acc blk) (blk :: accList) true
+                  | none =>
+                    findAssumedModeledMajorsPure store hashWordsFn _rt r.2 rest acc accList found
+            | _ => findAssumedModeledMajorsPure store hashWordsFn _rt st1 rest acc accList found
+          | _ => findAssumedModeledMajorsPure store hashWordsFn _rt st1 rest acc accList found
       | .muts ms =>
         if mutsAllRecr ms then
-          match findFirstMutsRecBlockAddr? st lc.c ms with
+          if isAsm then
+            findAssumedModeledMajorsPure store hashWordsFn _rt st rest acc accList found
+          else match findFirstMutsRecBlockAddr? st lc.c ms with
           | none => findAssumedModeledMajorsPure store hashWordsFn _rt st rest acc accList found
           | some blk =>
             if addrSetContains st.assumedSet blk && !addrSetContains acc blk then

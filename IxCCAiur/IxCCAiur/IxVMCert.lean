@@ -302,7 +302,7 @@ theorem checkStaticHfuelParametric_implies_ixvmGroupedClockBound_le
 
 /-- **Parametric `hfuel` + `constFold` + Depth-Cap Discharge (Live Stage 2 Parametric `ptrSlope/ptrSlack/romDepth`):**
 Supports arbitrary `ptrSlope, ptrSlack, romDepth` (both `ptrSlope = 0` AND live `ptrSlope = 1,
-ptrSlack = 54, romDepth = 50627012900945920`) and arbitrary `constFold : Bool` (accounting for
+ptrSlack = 54, romDepth = 50418105691668480`) and arbitrary `constFold : Bool` (accounting for
 `ConstFoldProof.constFoldFuelSlack constFold = +1024` when `constFold = true`). -/
 theorem checkStaticHfuelParametric_constFold_implies_bounds
     {moduleProg : Aiur.Modules.Program GF} {prepared : Aiur.Modules.Prepared moduleProg}
@@ -410,9 +410,9 @@ theorem ixvm_parametric_hfuel_nonvacuous_500 :
   decide
 
 /-- Live rotated Stage 2 `CertifiedBuild.RowCapPin` for `IxVM::verify_claim`
-(`inlinedFnCount = 2519`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
+(`inlinedFnCount = 2548`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
 `inlineFuse = true`, `u32D = 16`, `bindSlope = 63`, `bindSlack = 256`, `ptrSlope = 1`,
-`ptrSlack = 54`, `romDepth = 50627012900945920`, `romDepthPerRow? = some 92090`,
+`ptrSlack = 54`, `romDepth = 50418105691668480`, `romDepthPerRow? = some 91710`,
 `constFold = true`). -/
 def ixvmParametricHfuelPin_blake3 : CertifiedBuild.RowCapPin :=
   { rowCap := 2 ^ 39
@@ -424,14 +424,14 @@ def ixvmParametricHfuelPin_blake3 : CertifiedBuild.RowCapPin :=
     bindSlack := 256
     ptrSlope := 1
     ptrSlack := 54
-    romDepth := 50627012900945920
+    romDepth := 50418105691668480
     u32D := 16
     constFold := Translate.s6PureVerifyCertManifest.constFold
-    romDepthPerRow? := some 92090 }
+    romDepthPerRow? := some 91710 }
 
 /-- Live rotated Stage 2 `CertifiedBuild.RowCapPin` for `IxVM::verify_claim` with large precompile
 headroom (`bindSlope = 500`, `bindSlack = 4096`, `rowCap = 2^30`, `inlineFuse = true`,
-`u32D = 16`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 2^30 * 92090`, `constFold = true`). -/
+`u32D = 16`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 2^30 * 91710`, `constFold = true`). -/
 def ixvmParametricHfuelPin_headroom500 : CertifiedBuild.RowCapPin :=
   { rowCap := 2 ^ 30
     fuelEraseMin := Translate.s6PureVerifyCertManifest.fuelEraseMin
@@ -442,15 +442,15 @@ def ixvmParametricHfuelPin_headroom500 : CertifiedBuild.RowCapPin :=
     bindSlack := 4096
     ptrSlope := 1
     ptrSlack := 54
-    romDepth := (2 ^ 30) * 92090
+    romDepth := (2 ^ 30) * 91710
     u32D := 16
     constFold := Translate.s6PureVerifyCertManifest.constFold
-    romDepthPerRow? := some 92090 }
+    romDepthPerRow? := some 91710 }
 
 /-- Combined concrete non-vacuity certificate on live rotated `Translate.s6PureVerifyCertManifest`
-(`inlinedFnCount = 2519`, `maxExpandDepth = 5`, `fuelEraseMin = 2^62 - 1`, `inlineFuse = true`,
-`u32D = 16`, `constFold = true`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepthPerRow = 92090`,
-`romDepth = 50627012900945920`) at BOTH `(rowCap = 2^39, bindSlope = 63, bindSlack = 256)` AND
+(`inlinedFnCount = 2548`, `maxExpandDepth = 5`, `fuelEraseMin = 2^62 - 1`, `inlineFuse = true`,
+`u32D = 16`, `constFold = true`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepthPerRow = 91710`,
+`romDepth = 50418105691668480`) at BOTH `(rowCap = 2^39, bindSlope = 63, bindSlack = 256)` AND
 `(rowCap = 2^30, bindSlope = 500, bindSlack = 4096)`, verifying `RowCapPin.isValid`,
 `checkGroupedCallDepthCap`, `checkStaticHfuelParametric` (both fused and unfused),
 `groupedCallDepth + 1 ≤ natLimit`, and `2^62 - 1 < (bindSlope + 1) * natLimit` headroom witnesses. -/
@@ -507,8 +507,10 @@ theorem ixvm_parametric_hfuel_nonvacuous :
       ixvmParametricHfuelPin_headroom500.ptrSlack
       ixvmParametricHfuelPin_headroom500.romDepth
       0 Translate.s6PureVerifyCertManifest.constFold = true ∧
-    CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2519 5 true 16 = true ∧
-    groupedCallDepth (2 ^ 39) 2519 5 + 1 ≤ natLimit ∧
+    CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39)
+      Translate.s6PureVerifyCertManifest.inlinedFnCount 5 true 16 = true ∧
+    groupedCallDepth (2 ^ 39)
+      Translate.s6PureVerifyCertManifest.inlinedFnCount 5 + 1 ≤ natLimit ∧
     2 ^ 62 - 1 < (63 + 1) * natLimit ∧
     2 ^ 62 - 1 < (500 + 1) * natLimit := by
   decide
