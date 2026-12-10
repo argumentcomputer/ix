@@ -46,10 +46,10 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
 /-- A binding, dispatched across all 5 `Fir.Rhs` forms (splitting `prim` on `op.isArr`). -/
 theorem arr_bind_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
-    (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs ll)
+    (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns))
     {x : Fir.Var} {rhs : Fir.Rhs} {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
-    ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x rhs k) borrows bodies uniqs ll := by
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns)) :
+    ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x rhs k) borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns) := by
   cases rhs with
   | arg arg => exact arr_argument_result admission arg next
   | ctor ctor args =>
@@ -72,9 +72,9 @@ theorem eval_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {ll : ListLayout}
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll) (main clock : Nat)
-    (smaller : ∀ next, next < clock → ArrPhysicalAtClock F P config pairs main next borrows bodies uniqs ll)
+    (smaller : ∀ next, next < clock → ArrPhysicalAtClock F P config pairs main next borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns))
     (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code) :
-    ArrPhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs ll := by
+    ArrPhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns) := by
   match code with
   | .act (.inc x n) k =>
     exact arr_physical_inc admission (eval_physical_arr admission main clock smaller sourceJoins k)
@@ -128,7 +128,7 @@ theorem checked_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
     {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {ll : ListLayout}
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll) (main : Nat) :
-    ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs ll := by
+    ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns) := by
   intro clock
   induction clock using Nat.strongRecOn with
   | ind clock smaller => exact eval_physical_arr admission main clock smaller
@@ -142,7 +142,7 @@ theorem public_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Cod
     ∃ main pairs functions,
       ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll ∧
       P.base.exports.head? = some main ∧
-      ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs ll := by
+      ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns) := by
   obtain ⟨main, pairs, functions, adm, entry⟩ := ArrCodeAdmission.of_public accepted
   exact ⟨main, pairs, functions, adm, entry, checked_physical_arr adm main⟩
 
@@ -523,19 +523,35 @@ theorem arr_entry_eval_sim
       cases v with
       | loc _ | lit _ | erased => exact hu0
       | ctor0 _ => intro _; exact hu0 rfl
+    have hdunRoot : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD root [])
+        (Own.Plain.zipAnd (uniqs.getD root ([], false)).1
+          ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).1) values →
+        Own.Plain.DunVal F.ctors H external
+          (Own.Plain.selectOwnedVals (borrows.getD root []) values) v
+          (!Own.Plain.mapHasEnsureUnique bodies) := by
+      intro v hv
+      obtain ⟨_, _, _, _, uv⟩ := checkScopedProgram_ownedParts admission.scopedProgram
+      have hall := Own.Plain.zipAnd_all_false_left _
+        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).1
+        (Own.Plain.uniqsValid_export uv exported)
+      rw [Own.Plain.selectUniqueVals_all_false _ _ _ hall] at hv
+      cases hv
     obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, lookup, blockLookup, erased,
       entered, trace, _, activation⟩ := arr_entry_activation admission.scopedProgram hparts
-      admission.consuming admission.lowering root sourceLookup den balance hbrw huniq'
+      admission.consuming admission.lowering root sourceLookup den balance hbrw huniq' hdunRoot
       (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
       hrepW compatible hvalsOk hrepsOk arity [] context [] ll
     have body := checked_physical_arr admission root clock [] code H addresses external
       (uniqs.getD root ([], false)).2 (fun _ => False) .leaf []
-      ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD root .leaf) false .leaf
+      ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD root .leaf)
+      ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).2
+      ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD root .leaf)
       (ArrayUniq.funEntryUniq (sourceFunction.params.map Prod.fst) (borrows.getD root [])
         (uniqs.getD root ([], false)).1)
       (sourceFunction.params.map Prod.fst)
       (Ctx.entryWith (sourceFunction.params.map Prod.fst) (borrows.getD root [])
-        (uniqs.getD root ([], false)).1) .leaf
+        (uniqs.getD root ([], false)).1
+        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).1) .leaf
       (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)
       (Own.bindAll .leaf (sourceFunction.params.map Prod.fst) values)
       (Own.Plain.selectOwnedVals (borrows.getD root []) values) [] [] sourceFunction

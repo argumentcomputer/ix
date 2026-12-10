@@ -196,7 +196,7 @@ private theorem arrShape_bindAll_immRepOk {cert : Fir.Shape.ShapeCert} {rep : Ra
 
 private theorem arrShape_entry {F : Fir.Program} {H : Own.Heap} {addresses : AddressMap}
     {mem : X86.Memory} {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
-    {bs us : List Bool} {values : List Own.RVal} {logical : List Fir.Val}
+    {bs us ds : List Bool} {values : List Own.RVal} {logical : List Fir.Val}
     (hparts : ArrLayoutOkParts F (arrLayoutOf F))
     (hfd : F.fun? f = some fd) (herased : Own.Plain.eraseCode body = fd.body)
     (hvalsOk : Fir.Shape.ValsOk (arrLayoutOf F).cert Fir.Shape.arrEnc
@@ -204,7 +204,7 @@ private theorem arrShape_entry {F : Fir.Program} {H : Own.Heap} {addresses : Add
     (hrepsOk : Sem.Forall2 (RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses mem))
       ((arrLayoutOf F).cert.fn f).params values) :
     ArrShapeState F H addresses mem f
-      (Ctx.entryWith (fd.params.map Prod.fst) bs us)
+      (Ctx.entryWith (fd.params.map Prod.fst) bs us ds)
       (Fir.bindAll .leaf (fd.params.map Prod.fst) logical)
       (Own.bindAll .leaf (fd.params.map Prod.fst) values) [] [] body := by
   obtain ⟨hpsOk, hbodyOk⟩ := hparts.checked.funs f fd hfd
@@ -852,6 +852,11 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
     (huniq : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD f []) (uniqs.getD f ([], false)).1 values →
       Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD f []) values) v
         (!Own.Plain.mapHasEnsureUnique bodies))
+    (hdun : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD f [])
+        (Own.Plain.zipAnd (uniqs.getD f ([], false)).1
+          ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1) values →
+      Own.Plain.DunVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD f []) values) v
+        (!Own.Plain.mapHasEnsureUnique bodies))
     (hprivC : Own.Plain.IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ values → v ≠ .loc l)
     (represented : RawW.SlotsRelW addresses ((source.params.map Prod.fst).map ((arrLayoutOf F).varWidth f))
@@ -869,6 +874,8 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
     let bs := borrows.getD f []
     let us := (uniqs.getD f ([], false)).1
     let retU := (uniqs.getD f ([], false)).2
+    let S := Own.Plain.ownSigs F bodies borrows uniqs
+    let ds := (S.duns.getD f ([], false)).1
     ∃ fd block consumedFd callee targetEnv offset body,
       P.base.fun? f = some fd ∧ fd.blocks[0]? = some block ∧
       Own.Plain.eraseCode body = source.body ∧
@@ -881,7 +888,7 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
           blk := 0
           rest := block.body
           env := Own.bindAll .leaf params values } sourceCallers H) true ∧
-      ArrActivation F P pairs lp H addresses mem external params (Ctx.entryWith params bs us) .leaf
+      ArrActivation F P pairs lp H addresses mem external params (Ctx.entryWith params bs us ds) .leaf
         (Fir.bindAll .leaf params logical) (Own.bindAll .leaf params values)
         (Own.Plain.selectOwnedVals bs values) [] [] []
         body (funcFirst bodies f source) consumedFd
@@ -891,10 +898,11 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
         ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
         (arrUniqSetsOf F bodies borrows uniqs)
         (ArrayUniq.funEntryUniq params bs us)
-        (!Own.Plain.mapHasEnsureUnique bodies) := by
+        (!Own.Plain.mapHasEnsureUnique bodies) S.duns (S.duns.getD f ([], false)).2
+        (S.jDuns.getD f .leaf) := by
   dsimp only
   obtain ⟨body, range, bodyLookup, erased, typed, fresh, scope⟩ :=
-    checked_owned_body checked sourceLookup
+    arr_checked_owned_body checked sourceLookup
   have generation := (checkProgram_parts (checkScopedProgram_parts checked).1).2
   have rangeP : f < P.base.size := by rw [generate_size generation]; exact range
   obtain ⟨fd, block, lookup, blockLookup, params, length, _, bounds⟩ :=
@@ -929,21 +937,27 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
   obtain ⟨sourceStep, atEntry⟩ := checked_entry_at checked range sourceLookup bodyLookup
     lookup blockLookup values arity sourceCallers H
   have hshape := arrShape_entry (bs := borrows.getD f []) (us := (uniqs.getD f ([], false)).1)
+    (ds := ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1)
     hparts sourceLookup erased hvalsOk hrepsOk
   refine ⟨fd, block, consumedFd, callee, targetEnv, offset, body, lookup, blockLookup, erased,
     entered, trace, sourceStep, ?_⟩
-  refine ⟨Own.Plain.ownedState_entryFull_exact (Own.Plain.signatures F) H external _
-      (borrows.getD f []) (uniqs.getD f ([], false)).1 values logical den (by simpa using arity)
+  refine ⟨Own.Plain.ownedState_entryDun_exact (Own.Plain.signatures F) H external _
+      (borrows.getD f []) (uniqs.getD f ([], false)).1
+      ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1 values logical den
+      (by simpa using arity)
       fresh balance hbrw borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known priv
-      (!Own.Plain.mapHasEnsureUnique bodies) huniq hprivC hprivArgs
-      ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf),
+      (!Own.Plain.mapHasEnsureUnique bodies) huniq hdun hprivC hprivArgs
+      ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+      (Own.Plain.ownSigs F bodies borrows uniqs).duns
+      ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2
+      ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD f .leaf),
     typed, atEntry,
     ⟨consumedLookup, cursor, registers, raws,
       (Own.Plain.envBounded_empty H.size).bindAll _ (Own.Plain.dens_bounded den),
       (ArrFusedCtorOk.empty (arrTablesOf P pairs) _).bindAll _ _ compatible⟩,
     hshape, scope, rfl, ?_, (fun hno => by rw [erased]; exact program_hasToList_fun hno range sourceLookup),
     (fun _ _ h => nomatch h),
-    ArrayUniq.UOk.funEntry (source.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1,
+    (fun _ hx => Or.inr hx),
     ArrayUniq.collectProgram_sound F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs)
       range sourceLookup bodyLookup,
     (fun _ h => nomatch h),
@@ -2349,6 +2363,10 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
         (uniqs.getD source.fn ([], false)).1 fields →
       Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD source.fn []) fields) v
         (!Own.Plain.mapHasEnsureUnique bodies))
+    (hdun : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD source.fn [])
+        (Own.Plain.zipAnd (uniqs.getD source.fn ([], false)).1 ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD source.fn ([], false)).1) fields →
+      Own.Plain.DunVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD source.fn []) fields) v
+        (!Own.Plain.mapHasEnsureUnique bodies))
     (hprivC : Own.Plain.IsoClosed H priv)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ fields → v ≠ .loc l)
     (hvalsOk : Fir.Shape.ValsOk (arrLayoutOf F).cert Fir.Shape.arrEnc
@@ -2364,7 +2382,7 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
     (∃ after final cost body,
       Own.Plain.eraseCode body = sourceFunction.body ∧
       ArrActivation F P pairs lp H addresses mem external (sourceFunction.params.map Prod.fst)
-        (Ctx.entryWith (sourceFunction.params.map Prod.fst) bs us) .leaf
+        (Ctx.entryWith (sourceFunction.params.map Prod.fst) bs us ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD source.fn ([], false)).1) .leaf
         (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)
         (Own.bindAll .leaf (sourceFunction.params.map Prod.fst) fields)
         (Own.Plain.selectOwnedVals bs fields) [] [] []
@@ -2373,7 +2391,8 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
         ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD source.fn .leaf)
         (arrUniqSetsOf F bodies borrows uniqs)
         (ArrayUniq.funEntryUniq (sourceFunction.params.map Prod.fst) bs us)
-        (!Own.Plain.mapHasEnsureUnique bodies) ∧
+        (!Own.Plain.mapHasEnsureUnique bodies) (Own.Plain.ownSigs F bodies borrows uniqs).duns ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD source.fn ([], false)).2
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD source.fn .leaf) ∧
       after.fn = source.fn ∧
       Sem.Star (Lir.semStep lp) { mem, ctx := context, stack := target :: callers } cost
         { mem, ctx := context, stack := final :: callers } ∧ 1 ≤ cost) ∨
@@ -2391,7 +2410,7 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
     generate_size (checkProgram_parts (checkScopedProgram_parts checked).1).2
   have nativeRange : source.fn < P.base.size := by simpa only [programSize] using range
   obtain ⟨body, _, bodyLookup, erased, typed, fresh, sourceScope⟩ :=
-    checked_owned_body checked sourceLookup
+    arr_checked_owned_body checked sourceLookup
   obtain ⟨entryFd, entryBlock, entryLookup, entryBlockLookup, entryParams, entryLength, _, bounds⟩ :=
     checked_entry_block checked range sourceLookup bodyLookup
   have sameEntry : entryFd = fd := Option.some.inj (entryLookup.symm.trans lookup)
@@ -2447,21 +2466,25 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
     let final : Lir.Frame := { fn := source.fn, label := offset, pos := 0, env := targetEnv }
     have hshape := arrShape_entry (bs := borrows.getD source.fn [])
       (us := (uniqs.getD source.fn ([], false)).1)
+      (ds := ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD source.fn ([], false)).1)
       hparts sourceLookup erased hvalsOk hrepsOk
     refine .inl ⟨after, final, cost, body, erased, ?_, rfl, trace, costBound⟩
-    refine ⟨Own.Plain.ownedState_entryFull_exact (Own.Plain.signatures F) H external _
-        (borrows.getD source.fn []) (uniqs.getD source.fn ([], false)).1 fields logical den
+    refine ⟨Own.Plain.ownedState_entryDun_exact (Own.Plain.signatures F) H external _
+        (borrows.getD source.fn []) (uniqs.getD source.fn ([], false)).1
+        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD source.fn ([], false)).1 fields logical den
         (by simpa using arity) fresh balance hbrw borrows uniqs
         (uniqs.getD source.fn ([], false)).2 F.ctors F.known priv
-        (!Own.Plain.mapHasEnsureUnique bodies) huniq hprivC hprivArgs
-        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD source.fn .leaf),
+        (!Own.Plain.mapHasEnsureUnique bodies) huniq hdun hprivC hprivArgs
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD source.fn .leaf)
+        (Own.Plain.ownSigs F bodies borrows uniqs).duns
+        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD source.fn ([], false)).2
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD source.fn .leaf),
       typed, entryAt', ⟨frame.lookup, ⟨entryBody, entryMapping, nextCursor⟩, nextWords, nextRaws,
         frame.bounded.bindAll _ (Own.Plain.dens_bounded den),
         frame.compatible.bindAll _ _ compatible⟩, hshape, sourceScope, rfl, ?_,
       (fun hno => by rw [erased]; exact program_hasToList_fun hno range sourceLookup),
       (fun _ _ h => nomatch h),
-      ArrayUniq.UOk.funEntry (sourceFunction.params.map Prod.fst) (borrows.getD source.fn [])
-        (uniqs.getD source.fn ([], false)).1,
+      (fun _ hx => Or.inr hx),
       ArrayUniq.collectProgram_sound F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs)
       range sourceLookup bodyLookup,
       (fun _ h => nomatch h),
@@ -2585,11 +2608,13 @@ set_option maxHeartbeats 800000 in
 /-- **`.bind x (.call f args) k`** on the certified RC array route (via `CursorRaw.step_call`). -/
 theorem arr_call_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
-    (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs ll)
+    (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs ll
+      (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns))
     {x f : Nat} {args : List Fir.Arg} {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll
+      (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x (.call f args) k)
-      borrows bodies uniqs ll := by
+      borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns) := by
   intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
@@ -2609,13 +2634,21 @@ theorem arr_call_result
     generate_size (checkProgram_parts (checkScopedProgram_parts admission.scopedProgram).1).2
   have range : f < P.base.size := by simpa only [programSize] using sourceRange
   obtain ⟨Γ', hbind0, typed⟩ := Own.Plain.checkCode_bindStep before.typed
-  have hbind : Own.Plain.bindCtx Γ x (.call f args) borrows uniqs F.ctors = .ok Γ' := hbind0
-  have hbindOrig : Own.Plain.bindStep Γ x (.call f args) borrows uniqs F.ctors = .ok Γ' := hbind
+  have hdA : Γ.dunArgs ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1
+      (borrows.getD f []) args = true := Own.Plain.checkCode_bind_dunArgs before.typed
+  have hbind : Own.Plain.bindCtx Γ x (.call f args) borrows uniqs F.ctors
+      (Own.Plain.ownSigs F bodies borrows uniqs).duns = .ok Γ' := hbind0
   simp only [Own.Plain.bindCtx] at hbind
   obtain ⟨Γ₁, taken, hrest⟩ := Own.Plain.except_bind_ok hbind
   obtain ⟨_, hcb, hΓ⟩ := Own.Plain.except_bind_ok hrest
   have hΓ := Own.Plain.except_pure_ok hΓ
   subst hΓ
+  have hbindOrig : Own.Plain.bindStep Γ x (.call f args) borrows uniqs F.ctors =
+      .ok (if (uniqs.getD f ([], false)).2 then
+            (Γ₁.clearBorrowedUniq (borrows.getD f []) args).release.addUniqOwn x
+          else (Γ₁.clearBorrowedUniq (borrows.getD f []) args).release.addOwn x 1) := by
+    show Own.Plain.bindCtx Γ x (.call f args) borrows uniqs F.ctors = _
+    (simp only [Own.Plain.bindCtx, taken, hcb, bind, Except.bind, pure, Except.pure]) <;> rfl
   let bs := borrows.getD f []
   let us := (uniqs.getD f ([], false)).1
   let retU := (uniqs.getD f ([], false)).2
@@ -2623,6 +2656,15 @@ theorem arr_call_result
     Own.Plain.takeOwnedUniqueArgs_call_sem before.owned taken hcb
   have hle₁ : ∀ l, refsIn l owned₁ ≤ refsIn l roots := fun l => by
     have := refs l; rw [refsIn_append] at this; omega
+  have hdunCall : ∀ v, v ∈ Own.Plain.selectUniqueVals bs
+      (Own.Plain.zipAnd us ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1)
+      fields →
+      Own.Plain.DunVal F.ctors H (holdRoots external (owned₁ ++ slotVals))
+        (Own.Plain.selectOwnedVals bs fields) v (!Own.Plain.mapHasEnsureUnique bodies) := by
+    intro v hv
+    obtain ⟨hvU, hvD⟩ := Own.Plain.selectUniqueVals_zipAnd _ _ _ fields v hv
+    obtain ⟨a, ha, hev⟩ := Own.Plain.Ctx.dunArgs_vals hdA ownArgs v hvD
+    exact (before.owned.argDun_val ha hev).hold before.owned.counts hle₁ (huniq v hvU)
   have hwkClr := Own.Plain.Ctx.clearBorrowedUniq_weaker Γ₁ bs args
   have hownClr := Own.Plain.Ctx.clearBorrowedUniq_own Γ₁ bs args
   obtain ⟨toks₁, htok₁, hroots₁⟩ := inv₁.roots
@@ -2807,7 +2849,7 @@ theorem arr_call_result
     obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, body, lookup, blockLookup, erased,
       entered, traceEntry, _, activation⟩ :=
       arr_entry_activation admission.scopedProgram hparts admission.consuming admission.lowering main
-        calleeLookup (priv := pre₂.localPriv) den balance hbrw huniq
+        calleeLookup (priv := pre₂.localPriv) den balance hbrw huniq hdunCall
         pre₂.localPriv_closed
         hprivArgs represented compatible hvalsOk hrepsOk fieldsArity
         (({ source with rest := sourceTail }, x) :: []) context (saved :: callers) ll
@@ -2854,10 +2896,13 @@ theorem arr_call_result
       let calleeNative : Lir.Frame := { fn := f, label := offset, pos := 0, env := targetEnv }
       have execution := smaller smallerClock (Nat.lt_succ_self _) [] body H addresses
         (holdRoots external (owned₁ ++ slotVals)) retU pre₂.localPriv .leaf []
-        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf) false .leaf
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD f .leaf)
         (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
         (calleeSource.params.map Prod.fst)
-        (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
+        (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us
+          ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1) .leaf
         (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)
         (Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields)
         (Own.Plain.selectOwnedVals bs fields) [] []
@@ -2967,7 +3012,7 @@ theorem arr_call_result
               before.uok.bindStep hbindOrig (fun y hu hi => (before.owned.uniqOk y hu).1 hi)
             cases hru : (uniqs.getD f ([], false)).2 with
             | true =>
-              simp only [hru, ↓reduceIte] at typed huokAll
+              simp only [hru, ↓reduceIte, Bool.and_true] at typed huokAll
               have hvU : Own.Plain.UniqVal F.ctors returned.heap external
                   ((returned.value :: owned₁) ++ slotVals) returned.value
                   (!Own.Plain.mapHasEnsureUnique bodies) := by
@@ -2981,18 +3026,24 @@ theorem arr_call_result
                   simp only [holdRoots, refsIn_append] at hextH
                   exact ⟨b, hc, by omega, hedge,
                     by simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega⟩
-              have state := pre₃.bindUniqOwned fresh returned.den hbalAfter hvU
+              have state := (pre₃.bindUniqOwned fresh returned.den hbalAfter hvU
                 (fun l hl => returned.retNoPriv l
-                  (pre₂.localPrivK_of_privPreserved pre₃ returned.privPreserved hl))
+                  (pre₂.localPrivK_of_privPreserved pre₃ returned.privPreserved hl))).markDun
+                (d := ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2) (fun hd =>
+                  ⟨by simp [Own.Plain.Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
+                    Own.Plain.DunVal.of_balance hbalAfter ⟨hvU, fun q hq => by
+                      obtain ⟨b, hc, he, hl⟩ := (returned.dunRet hd).2 q hq
+                      exact ⟨b, hc, by simp only [holdRoots] at he; omega, hl⟩⟩⟩)
               have hshape' := arrShape_bind_update
-                (Γ' := (Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x)
+                (Γ' := ((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).markDun x
+                  ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2)
                 before.shape heap.ready heap.ordered
                 returned.arrKinds returned.liveBack before.lexical.2.2.2.1
                 ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkXFs⟩
                 hvalOkX hrepOkX
                 (fun z hne hz => by
                   have hz' : ((Γ₁.clearBorrowedUniq bs args).release).avail z = true := by
-                    simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.addUniqOwn,
+                    simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.markDun, Own.Plain.Ctx.addUniqOwn,
                       Own.Plain.Ctx.addOwn, Own.Plain.Ctx.tokens_eq, Own.Plain.Ctx.borrowed_eq,
                       Src.NatMap.get?_insert, hne, ↓reduceIte] at hz ⊢
                     exact hz
@@ -3005,14 +3056,16 @@ theorem arr_call_result
               have resumed : ArrActivation F P pairs
                   (arrSourceStage P (arrRawSource config F P pairs) main ll) returned.heap
                   returned.addresses returned.memory external (live ++ [x])
-                  ((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x) Δ
+                  (((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).markDun x
+                    ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2) Δ
                   (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
                   (returned.value :: owned₁) lex sourceJoins ownedJoins k
                   (funcFirst bodies source.fn sourceFunction) function
                   finalSource finalTarget borrows uniqs retUniq priv rslots slotVals
                   jUniqs (arrUniqSetsOf F bodies borrows uniqs)
                   (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
-                  (!Own.Plain.mapHasEnsureUnique bodies) .leaf retDun jDuns :=
+                  (!Own.Plain.mapHasEnsureUnique bodies) (Own.Plain.ownSigs F bodies borrows uniqs).duns
+                  retDun jDuns :=
                 ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
                   fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
                   before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
@@ -3034,21 +3087,23 @@ theorem arr_call_result
                             cases a with
                             | var _ => simp only [Own.Plain.Ctx.clearBorrowedUniq]; split <;> exact ih _ _
                             | lit _ | erased => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
-                    have hr : ((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).rset = Γ.rset := by
-                      simpa [Ctx.addUniqOwn, Ctx.addOwn, Ctx.release, hcb Γ₁ bs args] using
+                    have hr : (((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).markDun x
+                        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2).rset = Γ.rset := by
+                      simpa [Own.Plain.Ctx.markDun, Ctx.addUniqOwn, Ctx.addOwn, Ctx.release, hcb Γ₁ bs args] using
                         (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).rset
                     rw [hr] at hs; exact hs)⟩
               exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
                 ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
                 (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
                   (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
-                  (live ++ [x]) ((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x) Δ
+                  (live ++ [x]) (((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).markDun x
+                    ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2) Δ
                   (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
                   (returned.value :: owned₁) lex ownedJoins sourceFunction function finalSource
                   finalTarget returned.memory context base returned.bump limit regionBytes
                   returned.slots returned.lists callers sourceLookup resumed resumedHeap)
             | false =>
-              simp only [hru, Bool.false_eq_true, ↓reduceIte] at typed huokAll
+              simp only [hru, Bool.false_eq_true, ↓reduceIte, Bool.and_false, Own.Plain.Ctx.markDun_false] at typed huokAll
               have state := pre₃.bindOwned fresh returned.den hbalAfter
                 (fun l hl => returned.retNoPriv l
                   (pre₂.localPrivK_of_privPreserved pre₃ returned.privPreserved hl))
@@ -3080,7 +3135,8 @@ theorem arr_call_result
                   finalSource finalTarget borrows uniqs retUniq priv rslots slotVals
                   jUniqs (arrUniqSetsOf F bodies borrows uniqs)
                   (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
-                  (!Own.Plain.mapHasEnsureUnique bodies) .leaf retDun jDuns :=
+                  (!Own.Plain.mapHasEnsureUnique bodies) (Own.Plain.ownSigs F bodies borrows uniqs).duns
+                  retDun jDuns :=
                 ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
                   fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
                   before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
@@ -3159,9 +3215,11 @@ set_option maxHeartbeats 800000 in
 cross-function tail via `CursorRaw.tail_step`). -/
 theorem arr_tail_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
-    (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs ll)
+    (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs ll
+      (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns))
     {f : Fir.FunId} {args : List Fir.Arg} :
-    ArrPhysicalCode F P config pairs main clock sourceJoins (.tcall f args) borrows bodies uniqs ll := by
+    ArrPhysicalCode F P config pairs main clock sourceJoins (.tcall f args) borrows bodies uniqs ll
+      (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns) := by
   intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
@@ -3173,17 +3231,21 @@ theorem arr_tail_result
   obtain ⟨calleeSource, calleeRange, calleeLookup, calleeArity⟩ :=
     Own.Plain.signatures_lookup scope.1
   obtain ⟨hretU, Γ', taken, htb, closed⟩ := Own.Plain.checkCode_tcall before.typed
-  have hretDF : retDun = false := by
-    cases hrd : retDun with
-    | false => rfl
-    | true =>
-      have h := (Own.Plain.checkCode_tcall_dun before.typed).1 hrd
-      simp [Src.NatMap.getD, Src.NatMap.get?] at h
+  obtain ⟨hretD, hdA⟩ := Own.Plain.checkCode_tcall_dun before.typed
   let bs := borrows.getD f []
   let us := (uniqs.getD f ([], false)).1
   let retU := (uniqs.getD f ([], false)).2
   obtain ⟨fields, logical, owned₁, ownArgs, sourceArgs, den, inv₁, refs, hw₁, hbrw, huniq, havArgs⟩ :=
     Own.Plain.takeOwnedUniqueArgs_tail_sem before.owned taken htb closed
+  have hdunCall : ∀ v, v ∈ Own.Plain.selectUniqueVals bs
+      (Own.Plain.zipAnd us ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1)
+      fields →
+      Own.Plain.DunVal F.ctors H external (Own.Plain.selectOwnedVals bs fields) v
+        (!Own.Plain.mapHasEnsureUnique bodies) := by
+    intro v hv
+    obtain ⟨hvU, hvD⟩ := Own.Plain.selectUniqueVals_zipAnd _ _ _ fields v hv
+    obtain ⟨a, ha, hev⟩ := Own.Plain.Ctx.dunArgs_vals hdA ownArgs v hvD
+    exact (before.owned.argDun_val ha hev).of_uniqVal (huniq v hvU)
   obtain ⟨toks₁, tokens₁, roots₁⟩ := inv₁.roots
   have none := Own.Plain.closed_nil tokens₁ closed
   subst none
@@ -3252,7 +3314,7 @@ theorem arr_tail_result
       Option.some.inj (calleeLookup.symm.trans sourceLookup)
     subst calleeSource
     rcases arr_self_entry_activation admission.scopedProgram hparts admission.consuming sourceLookup
-        entryLayout before.frame ownArgs den balance hbrw huniq
+        entryLayout before.frame ownArgs den balance hbrw huniq hdunCall
         before.owned.privClosed hprivArgs hvalsOk hrepsOk fieldsArity
         before.running context [] callers with entered | failure
     · obtain ⟨after, final, cost, body, erased, activation, sameFn, trace, charged⟩ := entered
@@ -3263,10 +3325,13 @@ theorem arr_tail_result
       | succ next' =>
         simp only [Sem.later_succ]
         have execution := smaller next' (Nat.lt_succ_self _) [] body H addresses external retU priv .leaf []
-          ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD source.fn .leaf) false .leaf
+          ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD source.fn .leaf)
+          ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD source.fn ([], false)).2
+          ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD source.fn .leaf)
           (ArrayUniq.funEntryUniq (sourceFunction.params.map Prod.fst) bs us)
           (sourceFunction.params.map Prod.fst)
-          (Ctx.entryWith (sourceFunction.params.map Prod.fst) bs us) .leaf
+          (Ctx.entryWith (sourceFunction.params.map Prod.fst) bs us
+            ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD source.fn ([], false)).1) .leaf
           (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)
           (Own.bindAll .leaf (sourceFunction.params.map Prod.fst) fields)
           (Own.Plain.selectOwnedVals bs fields) [] [] sourceFunction
@@ -3276,7 +3341,7 @@ theorem arr_tail_result
         exact ArrResultAt.prefix trace hreach hpriv history (LiveBack.refl H)
           ⟨memory, rfl, arrKindsPreserved_refl H addresses memory⟩ (by omega)
           (ArrResultAt.weaken (fun hr => ⟨hretU hr, rfl, rfl⟩)
-            (fun hr => by rw [hretDF] at hr; cases hr) (fun _ h => h) execution (.inr rfl) (.inr rfl))
+            (fun hr => ⟨hretD hr, rfl, rfl⟩) (fun _ h => h) execution (.inr rfl) (.inr rfl))
     · exact ArrResultAt.of_fails failure
   · have terminal : sourceBlock.term = .tcall f args := by
       simp [sourceBlock, Cfg.Proof.tcallTerm, self]
@@ -3332,7 +3397,7 @@ theorem arr_tail_result
       obtain ⟨originalFd, block, consumedFd, callee, targetEnv, offset, body, calleeCfgLookup,
         calleeBlockLookup, erased, entered, traceEntryDirect, _, activationDirect⟩ :=
         arr_entry_activation admission.scopedProgram hparts admission.consuming admission.lowering main
-          calleeLookup (priv := priv) den balance hbrw huniq
+          calleeLookup (priv := priv) den balance hbrw huniq hdunCall
           before.owned.privClosed hprivArgs represented compatible
           hvalsOk hrepsOk fieldsArity [] context callers ll
       rcases hdispatch entered with ⟨hsameRaw, traceDirect⟩ | ⟨callerFrame, traceWrap, hwrapPost⟩
@@ -3346,10 +3411,13 @@ theorem arr_tail_result
         | succ next' =>
           simp only [Sem.later_succ]
           have execution := smaller next' (Nat.lt_succ_self _) [] body H addresses external retU priv .leaf []
-            ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf) false .leaf
+            ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+            ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2
+            ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD f .leaf)
             (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
             (calleeSource.params.map Prod.fst)
-            (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
+            (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us
+              ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1) .leaf
             (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)
             (Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields)
             (Own.Plain.selectOwnedVals bs fields) [] [] calleeSource
@@ -3394,7 +3462,7 @@ theorem arr_tail_result
                 history := retd.history, privPreserved := retd.privPreserved
                 retNoPriv := retd.retNoPriv
                 uniqRet := fun hr => retd.uniqRet (hretU hr)
-                dunRet := fun hr => by rw [hretDF] at hr; cases hr
+                dunRet := fun hr => retd.dunRet (hretD hr)
                 liveBack := retd.liveBack, arrKinds := retd.arrKinds
                 retValOk := hretValOk', retRepOk := hretRepOk' }
               exact .inl ⟨retd', _, trace.trans traceC⟩
@@ -3415,7 +3483,7 @@ theorem arr_tail_result
         obtain ⟨_, block', consumedFd', callee', targetEnv', offset', body', _, _, erased',
           entered', traceEntry, _, activation⟩ :=
           arr_entry_activation admission.scopedProgram hparts admission.consuming admission.lowering main
-            calleeLookup (priv := priv) den balance hbrw huniq
+            calleeLookup (priv := priv) den balance hbrw huniq hdunCall
             before.owned.privClosed hprivArgs represented compatible
             hvalsOk hrepsOk fieldsArity [] context (callerFrame :: callers) ll
         have hce : callee' = callee := Option.some.inj (entered'.symm.trans entered)
@@ -3429,10 +3497,13 @@ theorem arr_tail_result
         | succ next' =>
           simp only [Sem.later_succ]
           have execution := smaller next' (Nat.lt_succ_self _) [] body' H addresses external retU priv .leaf []
-            ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf) false .leaf
+            ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+            ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2
+            ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD f .leaf)
             (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
             (calleeSource.params.map Prod.fst)
-            (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
+            (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us
+              ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1) .leaf
             (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)
             (Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields)
             (Own.Plain.selectOwnedVals bs fields) [] [] calleeSource
@@ -3482,7 +3553,7 @@ theorem arr_tail_result
                   history := retd.history, privPreserved := retd.privPreserved
                   retNoPriv := retd.retNoPriv
                   uniqRet := fun hr => retd.uniqRet (hretU hr)
-                  dunRet := fun hr => by rw [hretDF] at hr; cases hr
+                  dunRet := fun hr => retd.dunRet (hretD hr)
                   liveBack := retd.liveBack, arrKinds := retd.arrKinds
                   retValOk := hretValOk', retRepOk := hretRepOk' }
                 exact .inl ⟨retd', _, (trace.trans traceC).trans tracePost⟩
