@@ -2108,6 +2108,51 @@ module StarkVerifier {
       }
     }
 
+  fn scan_vbool_lite(nodes: Lists::List<SystemDeserialize::SysNode>, nc: Field,
+        affs_rev: Lists::List<OptAff>, zeros: Lists::List<Field>,
+        zvars: Lists::List<Field>, vbool: Lists::List<Field>)
+        -> (Lists::List<Field>, Lists::List<Field>) {
+      match (*(zeros)) {
+        Lists::Node::Nil => {  (zvars, vbool) } ,
+        Lists::Node::Cons(z, rest) => {
+          let (ok, cnt, fs) = collect_mul_factors(nodes, nc, affs_rev, z, 8);
+          match ok {
+            0 => {  scan_vbool_lite(nodes, nc, affs_rev, rest, zvars, vbool) } ,
+            _ => {
+              match cnt {
+                1 => {
+                  let Lists::Node::Cons(f0, _r0) = (*(fs));
+                  let AffNode::Mk(c0, t0) = f0;
+                  let (is_sv, col) = aff_single_var(c0, t0);
+                  let zv1 = match is_sv {
+                    1 => {  add_field_uniq(zvars, col) } ,
+                    _ => {  zvars } ,
+                  };
+                  scan_vbool_lite(nodes, nc, affs_rev, rest, zv1, vbool) } ,
+                2 => {
+                  let Lists::Node::Cons(f0, r1) = (*(fs));
+                  let Lists::Node::Cons(f1, _r2) = (*(r1));
+                  let AffNode::Mk(ca, ta) = f0;
+                  let AffNode::Mk(cb, tb) = f1;
+                  let (is_sv_a, ua) = aff_single_var(ca, ta);
+                  let (is_om_b, sb) = aff_one_minus_var(cb, tb);
+                  let vb1 = match is_sv_a * is_om_b * Fields::is_zero(ua - sb) {
+                    1 => {  add_field_uniq(vbool, ua) } ,
+                    _ => {  vbool } ,
+                  };
+                  let (is_sv_b, ub) = aff_single_var(cb, tb);
+                  let (is_om_a, sa) = aff_one_minus_var(ca, ta);
+                  let vb2 = match is_sv_b * is_om_a * Fields::is_zero(ub - sa) {
+                    1 => {  add_field_uniq(vb1, ub) } ,
+                    _ => {  vb1 } ,
+                  };
+                  scan_vbool_lite(nodes, nc, affs_rev, rest, zvars, vb2) } ,
+                _ => {  scan_vbool_lite(nodes, nc, affs_rev, rest, zvars, vbool) } ,
+              } } ,
+          } } ,
+      }
+    }
+
   fn zwo_step_inner(zwo_scan: Lists::List<FieldPair>, s: Field, p: Field, acc: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
       match (*(zwo_scan)) {
         Lists::Node::Nil => {  acc } ,
@@ -2538,6 +2583,14 @@ module StarkVerifier {
       let facts_pre = BoolFacts::Mk(zv2, vb2, zw4, dj6, za2, mb2);
       let dj7 = lift_le_sums(ls2, vb2, facts_pre, dj6);
       BoolFacts::Mk(zv2, vb2, zw4, dj7, za2, mb2)
+    }
+
+  fn build_bool_facts_lite(nodes: Lists::List<SystemDeserialize::SysNode>, nc: Field,
+        zeros: Lists::List<Field>, affs_rev: Lists::List<OptAff>) -> BoolFacts {
+      let nil_f = (&(Lists::Node::Nil));
+      let nil_p = (&(Lists::Node::Nil));
+      let (zv, vb) = scan_vbool_lite(nodes, nc, affs_rev, zeros, nil_f, nil_f);
+      BoolFacts::Mk(zv, vb, nil_p, nil_p, (&(Lists::Node::Nil)), (&(Lists::Node::Nil)))
     }
 
   fn all_pairs_disjoint(facts: BoolFacts, xs: Lists::List<Field>) -> Field {
@@ -2985,14 +3038,25 @@ module StarkVerifier {
                       match node_is_neg_main_cur(nodes, mid) {
                         1 => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, has_f, facts, pulls + 1, send_sum) } ,
                         _ => {
-                          let f2 = match has_f {
-                            1 => {  facts } ,
-                            _ => {  build_bool_facts(nodes, nc, zeros, affs_rev) } ,
+                          let (lite_ok, lite_ub) = match has_f {
+                            1 => {  (0, 0) } ,
+                            _ => {
+                              let fl = build_bool_facts_lite(nodes, nc, zeros, affs_rev);
+                              let (ok_l, ub_l) = node_nonneg_ub(nodes, nc, affs_rev, fl, mid, 32);
+                              (ok_l * field_le_u24(send_sum + ub_l), ub_l) } ,
                           };
-                          let (ok_nn, ub) = node_nonneg_ub(nodes, nc, affs_rev, f2, mid, 32);
-                          match ok_nn {
-                            1 => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, 1, f2, pulls, send_sum + ub) } ,
-                            _ => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, 1, f2, pulls + 1, send_sum) } ,
+                          match lite_ok {
+                            1 => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, 0, facts, pulls, send_sum + lite_ub) } ,
+                            _ => {
+                              let f2 = match has_f {
+                                1 => {  facts } ,
+                                _ => {  build_bool_facts(nodes, nc, zeros, affs_rev) } ,
+                              };
+                              let (ok_nn, ub) = node_nonneg_ub(nodes, nc, affs_rev, f2, mid, 32);
+                              match ok_nn {
+                                1 => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, 1, f2, pulls, send_sum + ub) } ,
+                                _ => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, 1, f2, pulls + 1, send_sum) } ,
+                              } } ,
                           } } ,
                       } } ,
                   } } ,
@@ -3038,14 +3102,25 @@ module StarkVerifier {
                   match node_is_neg_main_cur(nodes, mid) {
                     1 => {  circuit_unseg_rom_loop(nodes, nc, zeros, affs_rev, rest, 1, w, has_f, facts) } ,
                     _ => {
-                      let f2 = match has_f {
-                        1 => {  facts } ,
-                        _ => {  build_bool_facts(nodes, nc, zeros, affs_rev) } ,
+                      let lite_ok = match has_f {
+                        1 => {  0 } ,
+                        _ => {
+                          let fl = build_bool_facts_lite(nodes, nc, zeros, affs_rev);
+                          let (ok_l, _ub_l) = node_nonneg_ub(nodes, nc, affs_rev, fl, mid, 32);
+                          ok_l } ,
                       };
-                      let (ok_nn, _ub) = node_nonneg_ub(nodes, nc, affs_rev, f2, mid, 32);
-                      match ok_nn {
+                      match lite_ok {
                         1 => {  (0, 0) } ,
-                        _ => {  circuit_unseg_rom_loop(nodes, nc, zeros, affs_rev, rest, 1, w, 1, f2) } ,
+                        _ => {
+                          let f2 = match has_f {
+                            1 => {  facts } ,
+                            _ => {  build_bool_facts(nodes, nc, zeros, affs_rev) } ,
+                          };
+                          let (ok_nn, _ub) = node_nonneg_ub(nodes, nc, affs_rev, f2, mid, 32);
+                          match ok_nn {
+                            1 => {  (0, 0) } ,
+                            _ => {  circuit_unseg_rom_loop(nodes, nc, zeros, affs_rev, rest, 1, w, 1, f2) } ,
+                          } } ,
                       } } ,
                   } } ,
               } } ,
@@ -3430,29 +3505,41 @@ module StarkVerifier {
                             _ => {  1 } ,
                           } } ,
                         _ => {
-                          let f2 = match has_f {
-                            1 => {  facts } ,
-                            _ => {  build_bool_facts(nodes, nc, zeros, affs_rev) } ,
+                          let (lite_ok, lite_s1) = match (1 - has_f) * is_c0 {
+                            1 => {
+                              let fl = build_bool_facts_lite(nodes, nc, zeros, affs_rev);
+                              let (ok_l, ub_l) = node_nonneg_ub(nodes, nc, affs_rev, fl, mid, 32);
+                              let s1_l = rom_send_sum + ub_l;
+                              (ok_l * field_le_u24(s1_l), s1_l) } ,
+                            _ => {  (0, 0) } ,
                           };
-                          -- Honest function-group receive has dynamic `args[0] = Σ sel_i ∈ {0, 1} != 2`.
-                          let ch_is_bool = match is_c0 {
-                            1 => {  0 } ,
+                          match lite_ok {
+                            1 => {  circuit_unseg_rom_lks_loop(nodes, nc, zeros, affs_rev, rest, 0, facts, lite_s1) } ,
                             _ => {
-                              match ch_aff {
-                                OptAff::Some(cc, ct) => {
-                                  let (ok_b, ub_b) = aff_nonneg_ub(f2, cc, ct);
-                                  ok_b * (Fields::is_zero(ub_b) + Fields::is_zero(ub_b - 1)) } ,
-                                _ => {  0 } ,
-                              } } ,
-                          };
-                          match ch_is_bool {
-                            1 => {  circuit_unseg_rom_lks_loop(nodes, nc, zeros, affs_rev, rest, 1, f2, rom_send_sum) } ,
-                            _ => {
-                              let (ok_nn, ub) = node_nonneg_ub(nodes, nc, affs_rev, f2, mid, 32);
-                              let s1 = rom_send_sum + ub;
-                              match ok_nn * field_le_u24(s1) {
-                                1 => {  circuit_unseg_rom_lks_loop(nodes, nc, zeros, affs_rev, rest, 1, f2, s1) } ,
-                                _ => {  1 } ,
+                              let f2 = match has_f {
+                                1 => {  facts } ,
+                                _ => {  build_bool_facts(nodes, nc, zeros, affs_rev) } ,
+                              };
+                              -- Honest function-group receive has dynamic `args[0] = Σ sel_i ∈ {0, 1} != 2`.
+                              let ch_is_bool = match is_c0 {
+                                1 => {  0 } ,
+                                _ => {
+                                  match ch_aff {
+                                    OptAff::Some(cc, ct) => {
+                                      let (ok_b, ub_b) = aff_nonneg_ub(f2, cc, ct);
+                                      ok_b * (Fields::is_zero(ub_b) + Fields::is_zero(ub_b - 1)) } ,
+                                    _ => {  0 } ,
+                                  } } ,
+                              };
+                              match ch_is_bool {
+                                1 => {  circuit_unseg_rom_lks_loop(nodes, nc, zeros, affs_rev, rest, 1, f2, rom_send_sum) } ,
+                                _ => {
+                                  let (ok_nn, ub) = node_nonneg_ub(nodes, nc, affs_rev, f2, mid, 32);
+                                  let s1 = rom_send_sum + ub;
+                                  match ok_nn * field_le_u24(s1) {
+                                    1 => {  circuit_unseg_rom_lks_loop(nodes, nc, zeros, affs_rev, rest, 1, f2, s1) } ,
+                                    _ => {  1 } ,
+                                  } } ,
                               } } ,
                           } } ,
                       } } ,

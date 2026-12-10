@@ -1270,15 +1270,25 @@ private theorem circuitUnsegRomLksLoop_cons (nodes : SysNodeList) (nc : Nat) (ze
               circuitUnsegRomLksLoop nodes nc zeros affsRev rest hasF facts s1
             else 1
           else
-            let f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
-            if chIsBoolOf chAff f2 then
-              circuitUnsegRomLksLoop nodes nc zeros affsRev rest 1 f2 romSendSum
+            let lite : NatPair :=
+              if hasF == 0 && c0.fst == 1 then
+                let fl := buildBoolFactsLite nodes nc zeros affsRev
+                let nnL := nodeNonnegUb nodes nc affsRev fl lk0.multNode 32
+                let s1L := romSendSum + nnL.snd
+                { fst := nnL.fst * fieldLeU24 s1L, snd := s1L }
+              else { fst := 0, snd := 0 }
+            if lite.fst == 1 then
+              circuitUnsegRomLksLoop nodes nc zeros affsRev rest 0 facts lite.snd
             else
-              let nn := nodeNonnegUb nodes nc affsRev f2 lk0.multNode 32
-              let s1 := romSendSum + nn.snd
-              if nn.fst == 1 && fieldLeU24 s1 == 1 then
-                circuitUnsegRomLksLoop nodes nc zeros affsRev rest 1 f2 s1
-              else 1 := by
+              let f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
+              if chIsBoolOf chAff f2 then
+                circuitUnsegRomLksLoop nodes nc zeros affsRev rest 1 f2 romSendSum
+              else
+                let nn := nodeNonnegUb nodes nc affsRev f2 lk0.multNode 32
+                let s1 := romSendSum + nn.snd
+                if nn.fst == 1 && fieldLeU24 s1 == 1 then
+                  circuitUnsegRomLksLoop nodes nc zeros affsRev rest 1 f2 s1
+                else 1 := by
   rw [circuitUnsegRomLksLoop]; dsimp only
   cases lk0.args with
   | nil => rfl
@@ -1314,24 +1324,82 @@ theorem circuit_unseg_rom_lks_loop_refines (lks : SysLookupList) :
     | Cons_Cons_other_n1 => rename_i ld _ _ _ _ _ _ _ _ _ _ _ _ _ _; obtain ⟨_, _, he, -⟩ := lkL_cons hlks ld; cases he
     | Cons_Cons_other_other_n1_n1 => rename_i ld _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _; obtain ⟨_, _, he, -⟩ := lkL_cons hlks ld; cases he
     | Cons_Cons_other_other_n1_other => rename_i ld _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _; obtain ⟨_, _, he, -⟩ := lkL_cons hlks ld; cases he
-    | Cons_Cons_other_other_other_n1 => rename_i ld _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _; obtain ⟨_, _, he, -⟩ := lkL_cons hlks ld; cases he
-    | Cons_Cons_other_other_other_other_n1 => rename_i ld _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _; obtain ⟨_, _, he, -⟩ := lkL_cons hlks ld; cases he
-    | Cons_Cons_other_other_other_other_other => rename_i ld _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _; obtain ⟨_, _, he, -⟩ := lkL_cons hlks ld; cases he
+    | Cons_Cons_other_other_other_n1 => obtain ⟨_, _, he, -⟩ := lkL_cons hlks ‹_›; cases he
+    | Cons_Cons_other_other_other_other_n1 => obtain ⟨_, _, he, -⟩ := lkL_cons hlks ‹_›; cases he
+    | Cons_Cons_other_other_other_other_other_n1 => obtain ⟨_, _, he, -⟩ := lkL_cons hlks ‹_›; cases he
+    | Cons_Cons_other_other_other_other_other_other => obtain ⟨_, _, he, -⟩ := lkL_cons hlks ‹_›; cases he
   | cons lk0 rest ih =>
     intro nodes nc zeros affsRev hasF facts romSendSum nv zv av lkv fv r h h' cs
       hnc hlen hhasF hsum hns hdag hzs hz16 hav hlks hlk16 hfacts ob
     have hlk0 := hlk16 lk0 (by simp [lookupsL])
     have hrest16 : ∀ lk ∈ lookupsL rest, lk.multNode < 2 ^ 16 ∧ ∀ a ∈ lk.args.toL, a < 2 ^ 16 :=
       fun lk hm => hlk16 lk (by simp [lookupsL, hm])
-    have hSegF : ∀ {a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 m0 vres m1 cs1},
-        MultiStarkSource.Aggregate.Obs.«StarkVerifier::circuit_unseg_rom_lks_loop».Seg_impgbbon
-          a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 nv (natV nc) zv av lkv (natV hasF) fv (natV romSendSum)
+    have hSegLite : ∀ {a1 a2 a3 a4 a5 a6 a8 a9 a10 m0 vres m1 cs1} {chAff : OptAff},
+        MultiStarkSource.Aggregate.Obs.«StarkVerifier::circuit_unseg_rom_lks_loop».Seg_niiykrzg
+          (natV (affAsConst chAff).fst) a1 a2 a3 a4 a5 a6 (natV lk0.multNode) a8 a9 a10
+          nv (natV nc) zv av lkv (natV hasF) fv (natV romSendSum) m0 vres m1 cs1 →
+        RepSysNodes m0 nodes nv → RepNatList m0 zeros zv → RepOptAffList m0 affsRev av →
+        let lite : NatPair :=
+          if hasF == 0 && (affAsConst chAff).fst == 1 then
+            let fl := buildBoolFactsLite nodes nc zeros affsRev
+            let nnL := nodeNonnegUb nodes nc affsRev fl lk0.multNode 32
+            let s1L := romSendSum + nnL.snd
+            { fst := nnL.fst * fieldLeU24 s1L, snd := s1L }
+          else { fst := 0, snd := 0 }
+        Heap.Extends m0 m1 ∧ vres = .tuple [natV lite.fst, natV lite.snd] ∧
+          lite.fst ≤ 1 ∧ (lite.fst = 1 → lite.snd ≤ 2 ^ 24) := by
+      intro a1 a2 a3 a4 a5 a6 a8 a9 a10 m0 vres m1 cs1 chAff sg hns0 hzs0 hav0
+      have hc0F := affAsConst_fst_le_bb chAff
+      cases sg with
+      | n1 =>
+        rename_i hsub hmul1 ebfl enn hadd hr eu24 hmul2 hh _
+        obtain rfl := bit_sub1_natV_bb hhasF hsub
+        have hm1 := byte_mul_natV hmul1
+        have hm1' : (1 - hasF) * (affAsConst chAff).fst = 1 :=
+          (bit_eq1_bb (bit_mul_le_one (by omega) hc0F)).mp hm1.symm
+        obtain ⟨h1, h2⟩ := bit_mul_eq_one (by omega) hm1'
+        have hf0 : hasF = 0 := by omega
+        obtain ⟨ext1, hfl⟩ := build_bool_facts_lite_refines hnc hlen hns0 hdag hav0 hzs0 hz16 ebfl
+        rw [show (Value.field 32 : SourceValue F) = natV 32 by rfl] at enn
+        obtain ⟨ext2, etN⟩ := node_nonneg_ub_refines 32 (canon_of_lt (by omega)) hnc hlk0.1 hlen
+          (repSysNodes_mono ext1 hns0) hdag (repOptAffList_mono ext1 hav0) hfl enn
+        obtain ⟨rfl, rfl⟩ := tuple2 etN
+        set fl := buildBoolFactsLite nodes nc zeros affsRev
+        set nnL := nodeNonnegUb nodes nc affsRev fl lk0.multNode 32
+        have hnnInv := nodeNonnegUb_inv nodes nc affsRev fl 32 lk0.multNode
+        obtain rfl := byte_add_natV hadd
+        have hnnUb : nnL.snd ≤ 2 ^ 24 := hnnInv.2
+        obtain ⟨rfl, rfl⟩ := field_le_u24_refines (canon_of_lt (by omega)) eu24
+        obtain rfl := byte_mul_natV hmul2
+        subst hr hh
+        refine ⟨ext1.trans ext2, ?_, ?_, ?_⟩
+        · simp [hf0, h2, fl, nnL]
+        · simp only [hf0, h2, beq_self_eq_true, Bool.and_self, ↓reduceIte]
+          exact bit_mul_le_one hnnInv.1 (fieldLeU24_le_one_bb _)
+        · intro hok1
+          simp only [hf0, h2, beq_self_eq_true, Bool.and_self, ↓reduceIte] at hok1 ⊢
+          obtain ⟨_, hu1⟩ := bit_mul_eq_one hnnInv.1 hok1
+          exact fieldLeU24_eq_one_iff_bb.mp hu1
+      | other =>
+        rename_i hsub hmul1 hne hr hh _
+        obtain rfl := bit_sub1_natV_bb hhasF hsub
+        obtain rfl := byte_mul_natV hmul1
+        have hnot : (hasF == 0 && (affAsConst chAff).fst == 1) = false := by
+          have hne' := (bit_ne1_bb (bit_mul_le_one (by omega) hc0F)).mp hne
+          rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hhasF with e1 | e1 <;>
+            rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hc0F with e2 | e2 <;>
+            simp [e1, e2] at hne' ⊢
+        subst hr hh
+        exact ⟨Heap.Extends.refl _, by simp [hnot, natV], by simp [hnot], by simp [hnot]⟩
+    have hSegF : ∀ {a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 m0 vres m1 cs1},
+        MultiStarkSource.Aggregate.Obs.«StarkVerifier::circuit_unseg_rom_lks_loop».Seg_yzpfxnfg
+          a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 nv (natV nc) zv av lkv (natV hasF) fv (natV romSendSum)
           m0 vres m1 cs1 →
         RepSysNodes m0 nodes nv → RepNatList m0 zeros zv → RepOptAffList m0 affsRev av →
         (hasF = 1 → RepBoolFacts m0 facts fv) →
         Heap.Extends m0 m1 ∧
           RepBoolFacts m1 (if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev) vres := by
-      intro a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 m0 vres m1 cs1 sg hns0 hzs0 hav0 hfacts0
+      intro a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 m0 vres m1 cs1 sg hns0 hzs0 hav0 hfacts0
       cases sg with
       | n1 =>
         rename_i hf1 hr hh _
@@ -1343,14 +1411,14 @@ theorem circuit_unseg_rom_lks_loop_refines (lks : SysLookupList) :
         have hne : hasF ≠ 1 := (bit_ne1_bb hhasF).mp hfNe
         obtain ⟨ext, hbf⟩ := build_bool_facts_refines hnc hlen hns0 hdag hav0 hzs0 hz16 ebbf
         exact ⟨ext, by simp only [hne, beq_iff_eq, ↓reduceIte]; exact hbf⟩
-    have hSegBool : ∀ {a0 c0v chAffV a4 a5 a6 a7 a8 a9 a10 a11 m0 vres m1 cs1}
+    have hSegBool : ∀ {a0 aL1 aL2 c0v chAffV a4 a5 a6 a7 a8 a9 a10 a11 m0 vres m1 cs1}
         {chAff : OptAff} {f2 : BoolFacts},
-        MultiStarkSource.Aggregate.Obs.«StarkVerifier::circuit_unseg_rom_lks_loop».Seg_zgtsqgef
-          a0 (natV (affAsConst chAff).fst) c0v chAffV a4 a5 a6 a7 a8 a9 a10 a11
+        MultiStarkSource.Aggregate.Obs.«StarkVerifier::circuit_unseg_rom_lks_loop».Seg_cggxorel
+          a0 aL1 aL2 (natV (affAsConst chAff).fst) c0v chAffV a4 a5 a6 a7 a8 a9 a10 a11
           nv (natV nc) zv av lkv (natV hasF) fv (natV romSendSum) m0 vres m1 cs1 →
         RepBoolFacts m0 f2 a0 → RepOptAff m0 chAff chAffV →
         Heap.Extends m0 m1 ∧ vres = natV (if chIsBoolOf chAff f2 then 1 else 0) := by
-      intro a0 c0v chAffV a4 a5 a6 a7 a8 a9 a10 a11 m0 vres m1 cs1 chAff f2 sg hf2 hch
+      intro a0 aL1 aL2 c0v chAffV a4 a5 a6 a7 a8 a9 a10 a11 m0 vres m1 cs1 chAff f2 sg hf2 hch
       cases sg with
       | n1 =>
         rename_i hc1 hr hh _
@@ -1559,7 +1627,7 @@ theorem circuit_unseg_rom_lks_loop_refines (lks : SysLookupList) :
       rw [circuitUnsegRomLksLoop_cons, hargsEq]; dsimp only
       rw [hnot0, hnotC0]; simp [h1, h2, huNe, natV]; exact Heap.Extends.refl _
     | Cons_Cons_other_other_other_n1 =>
-      rename_i ld ldA epa eac ez0 hm0 hne0 epa0 eac0 hsub2 ez2 h1sub2 hmC0 hneC0 hsub1 ez1 hm1 hne1 segF segB rec _
+      rename_i ld ldA epa eac ez0 hm0 hne0 epa0 eac0 hsub2 ez2 h1sub2 hmC0 hneC0 hsub1 ez1 hm1 hne1 segLite rec _
       obtain ⟨lk', rest', he, ⟨av0, hlv, -, ha0⟩, hrest⟩ := lkL_cons hlks ld; cases he
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hlv
       obtain ⟨rfl, rfl⟩ := hlv
@@ -1603,15 +1671,95 @@ theorem circuit_unseg_rom_lks_loop_refines (lks : SysLookupList) :
         rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hmcF with e1 | e1 <;>
           rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (glEq_le_one mcs 1) with e2 | e2 <;>
           simp [e1, e2] at hne ⊢
-      obtain ⟨ext1, hbf1⟩ := hSegF segF hns hzs hav hfacts
+      obtain ⟨extL, etL, hlLe, hlUb⟩ := hSegLite (chAff := priorAff affsRev nc a0) segLite hns hzs hav
+      obtain ⟨eoL, rfl⟩ := tuple2 etL
+      set liteV : NatPair :=
+        if hasF == 0 && (affAsConst (priorAff affsRev nc a0)).fst == 1 then
+          let fl := buildBoolFactsLite nodes nc zeros affsRev
+          let nnL := nodeNonnegUb nodes nc affsRev fl lk0.multNode 32
+          let s1L := romSendSum + nnL.snd
+          { fst := nnL.fst * fieldLeU24 s1L, snd := s1L }
+        else { fst := 0, snd := 0 }
+      have hl1 : liteV.fst = 1 := (bit_eq1_bb hlLe).mp eoL.symm
+      rw [show (Value.field 0 : SourceValue F) = natV 0 by rfl] at rec
+      obtain ⟨ext3, hr, hle⟩ := ih hnc hlen (by omega) (hlUb hl1)
+        (repSysNodes_mono extL hns) hdag (repNatList_mono extL hzs) hz16
+        (repOptAffList_mono extL hav) (repSysLookups_mono extL hrest) hrest16
+        (fun h => absurd h (by omega)) rec
+      rw [circuitUnsegRomLksLoop_cons, hargsEq]; dsimp only
+      rw [hnot0, hnotC0, hnot1]; simp only [Bool.false_eq_true, ↓reduceIte]
+      change _ ∧ (r = natV (if liteV.fst == 1 then
+          circuitUnsegRomLksLoop nodes nc zeros affsRev rest 0 facts liteV.snd else _) ∧
+        (if liteV.fst == 1 then
+          circuitUnsegRomLksLoop nodes nc zeros affsRev rest 0 facts liteV.snd else _) ≤ 1)
+      rw [beq_iff_eq.mpr hl1]; simp only [↓reduceIte]
+      exact ⟨extL.trans ext3, hr, hle⟩
+    | Cons_Cons_other_other_other_other_n1 =>
+      rename_i ld ldA epa eac ez0 hm0 hne0 epa0 eac0 hsub2 ez2 h1sub2 hmC0 hneC0 hsub1 ez1 hm1 hne1 segLite hneLite segF segB rec _
+      obtain ⟨lk', rest', he, ⟨av0, hlv, -, ha0⟩, hrest⟩ := lkL_cons hlks ld; cases he
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hlv
+      obtain ⟨rfl, rfl⟩ := hlv
+      obtain ⟨a0, ar, hargsEq, rfl, -, -⟩ := natL_cons ha0 ldA
+      have ha0Lt : a0 < 2 ^ 16 := hlk0.2 a0 (by rw [hargsEq]; simp [NatList.toL])
+      obtain ⟨rfl, -, hoa⟩ := prior_aff_refines hnc hlk0.1 hlen hav epa
+      obtain ⟨rfl, etC, -⟩ := aff_as_const_refines hoa eac
+      obtain ⟨rfl, rfl⟩ := tuple2 etC
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez0
+      obtain rfl := byte_mul_natV hm0
+      have hmcF := affAsConst_fst_le_bb (priorAff affsRev nc lk0.multNode)
+      have hnot0 : ((affAsConst (priorAff affsRev nc lk0.multNode)).fst == 1 &&
+          glIsZero (affAsConst (priorAff affsRev nc lk0.multNode)).snd == 1) = false := by
+        set mcs := (affAsConst (priorAff affsRev nc lk0.multNode)).snd
+        have hne := (bit_ne1_bb (bit_mul_le_one hmcF (glIsZero_le_one mcs))).mp hne0
+        rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hmcF with e1 | e1 <;>
+          rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (glIsZero_le_one mcs) with e2 | e2 <;>
+          simp [e1, e2] at hne ⊢
+      obtain ⟨rfl, -, hoa0⟩ := prior_aff_refines hnc ha0Lt hlen hav epa0
+      obtain ⟨rfl, et0, -⟩ := aff_as_const_refines hoa0 eac0
+      obtain ⟨rfl, rfl⟩ := tuple2 et0
+      rw [show (Value.field 2 : SourceValue F) = natV 2 by rfl, natV_glSub] at hsub2; cases hsub2
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez2; rw [glIsZero_sub_eq_glEq] at h1sub2
+      obtain rfl := bit_sub1_natV_bb (glEq_le_one _ _) h1sub2
+      obtain rfl := byte_mul_natV hmC0
+      have hnotC0 : ((affAsConst (priorAff affsRev nc a0)).fst == 1 &&
+          glEq (affAsConst (priorAff affsRev nc a0)).snd 2 == 0) = false := by
+        set c0s := (affAsConst (priorAff affsRev nc a0)).snd
+        have hc0F := affAsConst_fst_le_bb (priorAff affsRev nc a0)
+        have hne := (bit_ne1_bb (bit_mul_le_one hc0F (by have := glEq_le_one c0s 2; omega))).mp hneC0
+        rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hc0F with e1 | e1 <;>
+          rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (glEq_le_one c0s 2) with e2 | e2 <;>
+          simp [e1, e2] at hne ⊢
+      rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl, natV_glSub] at hsub1; cases hsub1
+      obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez1; rw [glIsZero_sub_eq_glEq] at hm1
+      obtain rfl := byte_mul_natV hm1
+      have hnot1 : ((affAsConst (priorAff affsRev nc lk0.multNode)).fst == 1 &&
+          glEq (affAsConst (priorAff affsRev nc lk0.multNode)).snd 1 == 1) = false := by
+        set mcs := (affAsConst (priorAff affsRev nc lk0.multNode)).snd
+        have hne := (bit_ne1_bb (bit_mul_le_one hmcF (glEq_le_one mcs 1))).mp hne1
+        rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hmcF with e1 | e1 <;>
+          rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (glEq_le_one mcs 1) with e2 | e2 <;>
+          simp [e1, e2] at hne ⊢
+      obtain ⟨extL, etL, hlLe, -⟩ := hSegLite (chAff := priorAff affsRev nc a0) segLite hns hzs hav
+      obtain ⟨rfl, rfl⟩ := tuple2 etL
+      set liteV : NatPair :=
+        if hasF == 0 && (affAsConst (priorAff affsRev nc a0)).fst == 1 then
+          let fl := buildBoolFactsLite nodes nc zeros affsRev
+          let nnL := nodeNonnegUb nodes nc affsRev fl lk0.multNode 32
+          let s1L := romSendSum + nnL.snd
+          { fst := nnL.fst * fieldLeU24 s1L, snd := s1L }
+        else { fst := 0, snd := 0 }
+      have hlNe : liteV.fst ≠ 1 := (bit_ne1_bb hlLe).mp hneLite
+      obtain ⟨ext1, hbf1⟩ := hSegF segF (repSysNodes_mono extL hns) (repNatList_mono extL hzs)
+        (repOptAffList_mono extL hav) (fun h1 => repBoolFacts_mono extL (hfacts h1))
+      have ext01 := extL.trans ext1
       set f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
       obtain ⟨ext2, hb1⟩ := hSegBool (chAff := priorAff affsRev nc a0) (f2 := f2) segB hbf1
-        (repOptAff_mono ext1 hoa0)
+        (repOptAff_mono ext01 hoa0)
       have hcbT : chIsBoolOf (priorAff affsRev nc a0) f2 = true := by
         cases hb : chIsBoolOf (priorAff affsRev nc a0) f2
         · rw [hb] at hb1; simp [natV] at hb1
         · rfl
-      have ext12 := ext1.trans ext2
+      have ext12 := ext01.trans ext2
       rw [show (Value.field 1 : SourceValue F) = natV 1 by rfl] at rec
       obtain ⟨ext3, hr, hle⟩ := ih hnc hlen (le_refl 1) hsum
         (repSysNodes_mono ext12 hns) hdag (repNatList_mono ext12 hzs) hz16
@@ -1619,10 +1767,13 @@ theorem circuit_unseg_rom_lks_loop_refines (lks : SysLookupList) :
         (fun _ => repBoolFacts_mono ext2 hbf1) rec
       rw [circuitUnsegRomLksLoop_cons, hargsEq]; dsimp only
       rw [hnot0, hnotC0, hnot1]; simp only [Bool.false_eq_true, ↓reduceIte]
+      have hlF : (liteV.fst == 1) = false := beq_eq_false_iff_ne.mpr hlNe
+      change _ ∧ (r = natV (if liteV.fst == 1 then _ else _) ∧ (if liteV.fst == 1 then _ else _) ≤ 1)
+      rw [hlF]; simp only [Bool.false_eq_true, ↓reduceIte]
       rw [show (if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev) = f2 from rfl, hcbT]
       exact ⟨ext12.trans ext3, hr, hle⟩
-    | Cons_Cons_other_other_other_other_n1 =>
-      rename_i ld ldA epa eac ez0 hm0 hne0 epa0 eac0 hsub2 ez2 h1sub2 hmC0 hneC0 hsub1 ez1 hm1 hne1 segF segB hneB enn hadd eu24 hmOk rec _
+    | Cons_Cons_other_other_other_other_other_n1 =>
+      rename_i ld ldA epa eac ez0 hm0 hne0 epa0 eac0 hsub2 ez2 h1sub2 hmC0 hneC0 hsub1 ez1 hm1 hne1 segLite hneLite segF segB hneB enn hadd eu24 hmOk rec _
       obtain ⟨lk', rest', he, ⟨av0, hlv, -, ha0⟩, hrest⟩ := lkL_cons hlks ld; cases he
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hlv
       obtain ⟨rfl, rfl⟩ := hlv
@@ -1666,15 +1817,27 @@ theorem circuit_unseg_rom_lks_loop_refines (lks : SysLookupList) :
         rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hmcF with e1 | e1 <;>
           rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (glEq_le_one mcs 1) with e2 | e2 <;>
           simp [e1, e2] at hne ⊢
-      obtain ⟨ext1, hbf1⟩ := hSegF segF hns hzs hav hfacts
+      obtain ⟨extL, etL, hlLe, -⟩ := hSegLite (chAff := priorAff affsRev nc a0) segLite hns hzs hav
+      obtain ⟨rfl, rfl⟩ := tuple2 etL
+      set liteV : NatPair :=
+        if hasF == 0 && (affAsConst (priorAff affsRev nc a0)).fst == 1 then
+          let fl := buildBoolFactsLite nodes nc zeros affsRev
+          let nnL := nodeNonnegUb nodes nc affsRev fl lk0.multNode 32
+          let s1L := romSendSum + nnL.snd
+          { fst := nnL.fst * fieldLeU24 s1L, snd := s1L }
+        else { fst := 0, snd := 0 }
+      have hlNe : liteV.fst ≠ 1 := (bit_ne1_bb hlLe).mp hneLite
+      obtain ⟨ext1, hbf1⟩ := hSegF segF (repSysNodes_mono extL hns) (repNatList_mono extL hzs)
+        (repOptAffList_mono extL hav) (fun h1 => repBoolFacts_mono extL (hfacts h1))
+      have ext01 := extL.trans ext1
       set f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
       obtain ⟨ext2, rfl⟩ := hSegBool (chAff := priorAff affsRev nc a0) (f2 := f2) segB hbf1
-        (repOptAff_mono ext1 hoa0)
+        (repOptAff_mono ext01 hoa0)
       have hcbF : chIsBoolOf (priorAff affsRev nc a0) f2 = false := by
         cases hb : chIsBoolOf (priorAff affsRev nc a0) f2
         · rfl
         · rw [hb] at hneB; exact (hneB rfl).elim
-      have ext12 := ext1.trans ext2
+      have ext12 := ext01.trans ext2
       rw [show (Value.field 32 : SourceValue F) = natV 32 by rfl] at enn
       obtain ⟨ext3, etN⟩ := node_nonneg_ub_refines 32 (canon_of_lt (by omega)) hnc hlk0.1 hlen
         (repSysNodes_mono ext12 hns) hdag (repOptAffList_mono ext12 hav)
@@ -1698,10 +1861,13 @@ theorem circuit_unseg_rom_lks_loop_refines (lks : SysLookupList) :
         (fun _ => repBoolFacts_mono (ext2.trans ext3) hbf1) rec
       rw [circuitUnsegRomLksLoop_cons, hargsEq]; dsimp only
       rw [hnot0, hnotC0, hnot1]; simp only [Bool.false_eq_true, ↓reduceIte]
+      have hlF : (liteV.fst == 1) = false := beq_eq_false_iff_ne.mpr hlNe
+      change _ ∧ (r = natV (if liteV.fst == 1 then _ else _) ∧ (if liteV.fst == 1 then _ else _) ≤ 1)
+      rw [hlF]; simp only [Bool.false_eq_true, ↓reduceIte]
       rw [show (if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev) = f2 from rfl, hcbF]
       simp [h1, h2]; exact ⟨ext13.trans ext4, hr, hle⟩
-    | Cons_Cons_other_other_other_other_other =>
-      rename_i ld ldA epa eac ez0 hm0 hne0 epa0 eac0 hsub2 ez2 h1sub2 hmC0 hneC0 hsub1 ez1 hm1 hne1 segF segB hneB enn hadd eu24 hmOk hneOk hr hh _
+    | Cons_Cons_other_other_other_other_other_other =>
+      rename_i ld ldA epa eac ez0 hm0 hne0 epa0 eac0 hsub2 ez2 h1sub2 hmC0 hneC0 hsub1 ez1 hm1 hne1 segLite hneLite segF segB hneB enn hadd eu24 hmOk hneOk hr hh _
       obtain ⟨lk', rest', he, ⟨av0, hlv, -, ha0⟩, -⟩ := lkL_cons hlks ld; cases he
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hlv
       obtain ⟨rfl, rfl⟩ := hlv
@@ -1745,15 +1911,27 @@ theorem circuit_unseg_rom_lks_loop_refines (lks : SysLookupList) :
         rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hmcF with e1 | e1 <;>
           rcases Nat.le_one_iff_eq_zero_or_eq_one.mp (glEq_le_one mcs 1) with e2 | e2 <;>
           simp [e1, e2] at hne ⊢
-      obtain ⟨ext1, hbf1⟩ := hSegF segF hns hzs hav hfacts
+      obtain ⟨extL, etL, hlLe, -⟩ := hSegLite (chAff := priorAff affsRev nc a0) segLite hns hzs hav
+      obtain ⟨rfl, rfl⟩ := tuple2 etL
+      set liteV : NatPair :=
+        if hasF == 0 && (affAsConst (priorAff affsRev nc a0)).fst == 1 then
+          let fl := buildBoolFactsLite nodes nc zeros affsRev
+          let nnL := nodeNonnegUb nodes nc affsRev fl lk0.multNode 32
+          let s1L := romSendSum + nnL.snd
+          { fst := nnL.fst * fieldLeU24 s1L, snd := s1L }
+        else { fst := 0, snd := 0 }
+      have hlNe : liteV.fst ≠ 1 := (bit_ne1_bb hlLe).mp hneLite
+      obtain ⟨ext1, hbf1⟩ := hSegF segF (repSysNodes_mono extL hns) (repNatList_mono extL hzs)
+        (repOptAffList_mono extL hav) (fun h1 => repBoolFacts_mono extL (hfacts h1))
+      have ext01 := extL.trans ext1
       set f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
       obtain ⟨ext2, rfl⟩ := hSegBool (chAff := priorAff affsRev nc a0) (f2 := f2) segB hbf1
-        (repOptAff_mono ext1 hoa0)
+        (repOptAff_mono ext01 hoa0)
       have hcbF : chIsBoolOf (priorAff affsRev nc a0) f2 = false := by
         cases hb : chIsBoolOf (priorAff affsRev nc a0) f2
         · rfl
         · rw [hb] at hneB; exact (hneB rfl).elim
-      have ext12 := ext1.trans ext2
+      have ext12 := ext01.trans ext2
       rw [show (Value.field 32 : SourceValue F) = natV 32 by rfl] at enn
       obtain ⟨ext3, etN⟩ := node_nonneg_ub_refines 32 (canon_of_lt (by omega)) hnc hlk0.1 hlen
         (repSysNodes_mono ext12 hns) hdag (repOptAffList_mono ext12 hav)
@@ -1773,6 +1951,9 @@ theorem circuit_unseg_rom_lks_loop_refines (lks : SysLookupList) :
       subst hr hh
       rw [circuitUnsegRomLksLoop_cons, hargsEq]; dsimp only
       rw [hnot0, hnotC0, hnot1]; simp only [Bool.false_eq_true, ↓reduceIte]
+      have hlF : (liteV.fst == 1) = false := beq_eq_false_iff_ne.mpr hlNe
+      change _ ∧ (natV 1 = natV (if liteV.fst == 1 then _ else _) ∧ (if liteV.fst == 1 then _ else _) ≤ 1)
+      rw [hlF]; simp only [Bool.false_eq_true, ↓reduceIte]
       rw [show (if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev) = f2 from rfl,
         hcbF, hnotOk]
       exact ⟨ext12.trans ext3, rfl, le_refl 1⟩

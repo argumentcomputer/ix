@@ -4261,4 +4261,269 @@ theorem empty_bool_facts_refines {r : SourceValue F} {h h' : Heap F} {cs : List 
     repZwoAffList_mono e6 (repList_store_nil h4),
     repList_store_nil h5⟩
 
+/-! ## Lightweight boolean extractor (`scan_vbool_lite`, `build_bool_facts_lite`) -/
+
+theorem scan_vbool_lite_refines (zeros : NatList) : ∀ {nodes : SysNodeList} {nc : Nat}
+    {affsRev : OptAffList} {zvars vbool : NatList}
+    {nv av zv zvv vbv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    nc < 2 ^ 16 → (optAffsL affsRev).length = nc →
+    RepSysNodes h nodes nv → (∀ nd ∈ sysNodesL nodes, NodeDagOk nd) →
+    RepOptAffList h affsRev av → RepNatList h zeros zv → (∀ z ∈ zeros.toL, z < 2 ^ 16) →
+    RepNatList h zvars zvv → RepNatList h vbool vbv →
+    ObsFn W "StarkVerifier::scan_vbool_lite" [nv, natV nc, av, zv, zvv, vbv] h r h' cs →
+    Heap.Extends h h' ∧
+      let out := scanVboolLite nodes nc affsRev zeros zvars vbool
+      ∃ zv1 vb1, r = .tuple [zv1, vb1] ∧
+        RepNatList h' out.zvars zv1 ∧ RepNatList h' out.vbool vb1 := by
+  induction zeros with
+  | nil =>
+    intro nodes nc affsRev zvars vbool nv av zv zvv vbv r h h' cs
+      _ _ _ _ _ hzs _ hzv hvb ob
+    cases MultiStarkSource.Aggregate.Obs.«StarkVerifier::scan_vbool_lite».obs ob with
+    | Nil =>
+      rename_i _ hr hh _
+      subst hr hh
+      exact ⟨Heap.Extends.refl _, _, _, rfl, hzv, hvb⟩
+    | Cons_n0 => rename_i ld _ _ _; obtain ⟨_, _, he, -⟩ := natL_cons hzs ld; cases he
+    | Cons_other_n1 => rename_i ld _ _ _ _ _ _ _; obtain ⟨_, _, he, -⟩ := natL_cons hzs ld; cases he
+    | Cons_other_n2 =>
+      rename_i ld _ _ _ _ _ _ _ _ _ _ _ _; obtain ⟨_, _, he, -⟩ := natL_cons hzs ld; cases he
+    | Cons_other_other => rename_i ld _ _ _ _ _ _; obtain ⟨_, _, he, -⟩ := natL_cons hzs ld; cases he
+  | cons z0 rest0 ih =>
+    intro nodes nc affsRev zvars vbool nv av zv zvv vbv r h h' cs
+      hnc hlen hns hdag hav hzs hz16 hzv hvb ob
+    have hz0 : z0 < 2 ^ 16 := hz16 z0 (by simp [NatList.toL])
+    have hzR : ∀ z ∈ rest0.toL, z < 2 ^ 16 := fun z hm => hz16 z (by simp [NatList.toL, hm])
+    have inv := collectMulFactors_inv nodes nc affsRev 8 z0
+    cases MultiStarkSource.Aggregate.Obs.«StarkVerifier::scan_vbool_lite».obs ob with
+    | Nil => rename_i ld _ _ _; cases natL_nil hzs ld
+    | Cons_n0 =>
+      rename_i ld ecmf rec _
+      obtain ⟨z', rest', he, rfl, -, hrest⟩ := natL_cons hzs ld; cases he
+      rw [show (Value.field 8 : SourceValue F) = natV 8 by rfl] at ecmf
+      obtain ⟨ext1, fv, et, _⟩ :=
+        collect_mul_factors_refines 8 (canon_of_lt (by omega)) hnc hz0 hlen hns hdag hav ecmf
+      obtain ⟨eo, rfl, rfl⟩ := tuple3 et
+      have hok0 : (collectMulFactors nodes nc affsRev z0 8).ok = 0 := (bit_eq0 inv.1).mp eo.symm
+      obtain ⟨ext2, res⟩ := ih hnc hlen (repSysNodes_mono ext1 hns) hdag
+        (repOptAffList_mono ext1 hav) (repNatList_mono ext1 hrest) hzR
+        (repNatList_mono ext1 hzv) (repNatList_mono ext1 hvb) rec
+      exact ⟨ext1.trans ext2, by simpa [scanVboolLite, hok0] using res⟩
+    | Cons_other_n1 =>
+      rename_i ld ecmf hokNe ldF esv segZ rec _
+      obtain ⟨z', rest', he, rfl, -, hrest⟩ := natL_cons hzs ld; cases he
+      rw [show (Value.field 8 : SourceValue F) = natV 8 by rfl] at ecmf
+      obtain ⟨ext1, fv, et, hfv⟩ :=
+        collect_mul_factors_refines 8 (canon_of_lt (by omega)) hnc hz0 hlen hns hdag hav ecmf
+      obtain ⟨rfl, ec, rfl⟩ := tuple3 et
+      have hokNe0 : (collectMulFactors nodes nc affsRev z0 8).ok ≠ 0 := (bit_ne0 inv.1).mp hokNe
+      have hcnt1 : (collectMulFactors nodes nc affsRev z0 8).count = 1 :=
+        (natV_eq_iff (canon_of_lt (by omega)) (canon_of_lt (by omega))).mp ec.symm
+      obtain ⟨f0, r0, hfEq, ⟨tv0, hf0v, -, hft0, -⟩, -⟩ := affNodeL_cons hfv ldF
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hf0v
+      obtain ⟨rfl, rfl⟩ := hf0v
+      obtain ⟨rfl, etSv, hsvC⟩ := aff_single_var_refines hft0 esv
+      obtain ⟨rfl, rfl⟩ := tuple2 etSv
+      set sv := affSingleVar f0.c f0.ts
+      have hS1 : ∀ {tv0 xr0 xok xfs xrest m0 v1 m1 cs1},
+          MultiStarkSource.Aggregate.Obs.«StarkVerifier::scan_vbool_lite».Seg_zxjdasbz
+            (natV sv.fst) (natV sv.snd) (natV f0.c) tv0
+            (.construct "StarkVerifier::AffNode" "Mk" [natV f0.c, tv0])
+            xr0 xok (.field 1) xfs (natV z0) xrest nv (natV nc) av zv zvv vbv
+            m0 v1 m1 cs1 →
+          RepNatList m0 zvars zvv →
+          Heap.Extends m0 m1 ∧ RepNatList m1
+            (if sv.fst == 1 then addFieldUniq zvars sv.snd else zvars) v1 := by
+        intro tv0 xr0 xok xfs xrest m0 v1 m1 cs1 s hzv0
+        cases s with
+        | n1 =>
+          rename_i h1 eadd _
+          have hs1 : sv.fst = 1 := (bit_eq1 (affSingleVar_le_one _ _)).mp h1
+          obtain ⟨ext, hz⟩ := add_field_uniq_refines hsvC hzv0 eadd
+          exact ⟨ext, by simpa [hs1] using hz⟩
+        | other =>
+          rename_i hne hr' hh' _
+          have hs0 : sv.fst ≠ 1 := (bit_ne1 (affSingleVar_le_one _ _)).mp hne
+          subst hr' hh'
+          exact ⟨Heap.Extends.refl _, by simp only [hs0, beq_iff_eq, ↓reduceIte]; exact hzv0⟩
+      obtain ⟨ext2, hzv1⟩ := hS1 segZ (repNatList_mono ext1 hzv)
+      have ext12 := ext1.trans ext2
+      obtain ⟨ext3, res⟩ := ih hnc hlen (repSysNodes_mono ext12 hns) hdag
+        (repOptAffList_mono ext12 hav) (repNatList_mono ext12 hrest) hzR
+        hzv1 (repNatList_mono ext12 hvb) rec
+      exact ⟨ext12.trans ext3, by simpa [scanVboolLite, hokNe0, hcnt1, hfEq, sv] using res⟩
+    | Cons_other_n2 =>
+      rename_i ld ecmf hokNe ld1 ld2 esvA eomB seg1 esvB eomA seg2 rec _
+      obtain ⟨z', rest', he, rfl, -, hrest⟩ := natL_cons hzs ld; cases he
+      rw [show (Value.field 8 : SourceValue F) = natV 8 by rfl] at ecmf
+      obtain ⟨ext1, fv, et, hfv⟩ :=
+        collect_mul_factors_refines 8 (canon_of_lt (by omega)) hnc hz0 hlen hns hdag hav ecmf
+      obtain ⟨rfl, ec, rfl⟩ := tuple3 et
+      have hokNe0 : (collectMulFactors nodes nc affsRev z0 8).ok ≠ 0 := (bit_ne0 inv.1).mp hokNe
+      have hcnt2 : (collectMulFactors nodes nc affsRev z0 8).count = 2 :=
+        (natV_eq_iff (canon_of_lt (by omega)) (canon_of_lt (by omega))).mp ec.symm
+      obtain ⟨f0, r1, hfEq1, ⟨ta0, hf0v, -, hft0, -⟩, hr1⟩ := affNodeL_cons hfv ld1
+      obtain ⟨f1, r2, hfEq2, ⟨tb0, hf1v, -, hft1, -⟩, -⟩ := affNodeL_cons hr1 ld2
+      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hf0v hf1v
+      obtain ⟨rfl, rfl⟩ := hf0v
+      obtain ⟨rfl, rfl⟩ := hf1v
+      obtain ⟨rfl, etSvA, hsvAC⟩ := aff_single_var_refines hft0 esvA
+      obtain ⟨rfl, rfl⟩ := tuple2 etSvA
+      obtain ⟨rfl, etOmB, homBC⟩ := aff_one_minus_var_refines hft1 eomB
+      obtain ⟨rfl, rfl⟩ := tuple2 etOmB
+      set svA := affSingleVar f0.c f0.ts
+      set omB := affOneMinusVar f1.c f1.ts
+      let vb1 :=
+        if svA.fst == 1 && omB.fst == 1 && svA.snd == omB.snd then addFieldUniq vbool svA.snd
+        else vbool
+      have hS1 : ∀ {xtb xta xr2 xr1 xok xfs xrest m0 v1 m1 cs1},
+          MultiStarkSource.Aggregate.Obs.«StarkVerifier::scan_vbool_lite».Seg_gvbbjqjx
+            (natV omB.fst) (natV omB.snd) (natV svA.fst) (natV svA.snd)
+            (natV f1.c) xtb (natV f0.c) xta
+            (.construct "StarkVerifier::AffNode" "Mk" [natV f1.c, xtb]) xr2
+            (.construct "StarkVerifier::AffNode" "Mk" [natV f0.c, xta]) xr1
+            xok (.field 2) xfs (natV z0) xrest nv (natV nc) av zv zvv vbv
+            m0 v1 m1 cs1 →
+          RepNatList m0 vbool vbv →
+          Heap.Extends m0 m1 ∧ RepNatList m1 vb1 v1 := by
+        intro xtb xta xr2 xr1 xok xfs xrest m0 v1 m1 cs1 s hvb0
+        cases s with
+        | n1 =>
+          rename_i hm1 hsub ez hm2 eadd _
+          obtain rfl := byte_mul_natV hm1
+          rw [natV_glSub] at hsub; cases hsub
+          obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez; rw [glIsZero_sub_eq_glEq] at hm2
+          have hm := byte_mul_natV hm2
+          have hle1 := bit_mul_le_one (affSingleVar_le_one f0.c f0.ts) (affOneMinusVar_le_one f1.c f1.ts)
+          have hm1' : svA.fst * omB.fst * glEq svA.snd omB.snd = 1 :=
+            (bit_eq1 (bit_mul_le_one hle1 (glEq_le_one _ _))).mp hm.symm
+          obtain ⟨h12, h3⟩ := bit_mul_eq_one hle1 hm1'
+          obtain ⟨h1, h2⟩ := bit_mul_eq_one (affSingleVar_le_one _ _) h12
+          have h3' : svA.snd = omB.snd := (glEq_canon_iff hsvAC homBC).mp h3
+          obtain ⟨ext, hr⟩ := add_field_uniq_refines hsvAC hvb0 eadd
+          exact ⟨ext, by simpa [vb1, svA, omB, h1, h2, h3'] using hr⟩
+        | other =>
+          rename_i hm1 hsub ez hm2 hne hr' hh' _
+          obtain rfl := byte_mul_natV hm1
+          rw [natV_glSub] at hsub; cases hsub
+          obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez; rw [glIsZero_sub_eq_glEq] at hm2
+          obtain rfl := byte_mul_natV hm2
+          have hnot : (svA.fst == 1 && omB.fst == 1 && svA.snd == omB.snd) = false := by
+            cases hc : (svA.fst == 1 && omB.fst == 1 && svA.snd == omB.snd)
+            · rfl
+            · exfalso; simp only [Bool.and_eq_true, beq_iff_eq] at hc
+              apply hne; rw [hc.1.1, hc.1.2, (glEq_canon_iff hsvAC homBC).mpr hc.2]; rfl
+          subst hr' hh'
+          exact ⟨Heap.Extends.refl _, by simp only [vb1, hnot, Bool.false_eq_true, ↓reduceIte]; exact hvb0⟩
+      obtain ⟨ext2, hvb1⟩ := hS1 seg1 (repNatList_mono ext1 hvb)
+      have ext12 := ext1.trans ext2
+      obtain ⟨rfl, etSvB, hsvBC⟩ := aff_single_var_refines (repAffTermList_mono ext2 hft1) esvB
+      obtain ⟨rfl, rfl⟩ := tuple2 etSvB
+      obtain ⟨rfl, etOmA, homAC⟩ := aff_one_minus_var_refines (repAffTermList_mono ext2 hft0) eomA
+      obtain ⟨rfl, rfl⟩ := tuple2 etOmA
+      set svB := affSingleVar f1.c f1.ts
+      set omA := affOneMinusVar f0.c f0.ts
+      let vb2 :=
+        if svB.fst == 1 && omA.fst == 1 && svB.snd == omA.snd then addFieldUniq vb1 svB.snd
+        else vb1
+      have hS2 : ∀ {xvb1 xtb xta xr2 xr1 xok xfs xrest m0 v1 m1 cs1},
+          MultiStarkSource.Aggregate.Obs.«StarkVerifier::scan_vbool_lite».Seg_ugmpdpoi
+            (natV omA.fst) (natV omA.snd) (natV svB.fst) (natV svB.snd) xvb1
+            (natV omB.fst) (natV omB.snd) (natV svA.fst) (natV svA.snd)
+            (natV f1.c) xtb (natV f0.c) xta
+            (.construct "StarkVerifier::AffNode" "Mk" [natV f1.c, xtb]) xr2
+            (.construct "StarkVerifier::AffNode" "Mk" [natV f0.c, xta]) xr1
+            xok (.field 2) xfs (natV z0) xrest nv (natV nc) av zv zvv vbv
+            m0 v1 m1 cs1 →
+          RepNatList m0 vb1 xvb1 →
+          Heap.Extends m0 m1 ∧ RepNatList m1 vb2 v1 := by
+        intro xvb1 xtb xta xr2 xr1 xok xfs xrest m0 v1 m1 cs1 s hvb0
+        cases s with
+        | n1 =>
+          rename_i hm1 hsub ez hm2 eadd _
+          obtain rfl := byte_mul_natV hm1
+          rw [natV_glSub] at hsub; cases hsub
+          obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez; rw [glIsZero_sub_eq_glEq] at hm2
+          have hm := byte_mul_natV hm2
+          have hle1 := bit_mul_le_one (affSingleVar_le_one f1.c f1.ts) (affOneMinusVar_le_one f0.c f0.ts)
+          have hm1' : svB.fst * omA.fst * glEq svB.snd omA.snd = 1 :=
+            (bit_eq1 (bit_mul_le_one hle1 (glEq_le_one _ _))).mp hm.symm
+          obtain ⟨h12, h3⟩ := bit_mul_eq_one hle1 hm1'
+          obtain ⟨h1, h2⟩ := bit_mul_eq_one (affSingleVar_le_one _ _) h12
+          have h3' : svB.snd = omA.snd := (glEq_canon_iff hsvBC homAC).mp h3
+          obtain ⟨ext, hr⟩ := add_field_uniq_refines hsvBC hvb0 eadd
+          exact ⟨ext, by simpa [vb2, svB, omA, h1, h2, h3'] using hr⟩
+        | other =>
+          rename_i hm1 hsub ez hm2 hne hr' hh' _
+          obtain rfl := byte_mul_natV hm1
+          rw [natV_glSub] at hsub; cases hsub
+          obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ez; rw [glIsZero_sub_eq_glEq] at hm2
+          obtain rfl := byte_mul_natV hm2
+          have hnot : (svB.fst == 1 && omA.fst == 1 && svB.snd == omA.snd) = false := by
+            cases hc : (svB.fst == 1 && omA.fst == 1 && svB.snd == omA.snd)
+            · rfl
+            · exfalso; simp only [Bool.and_eq_true, beq_iff_eq] at hc
+              apply hne; rw [hc.1.1, hc.1.2, (glEq_canon_iff hsvBC homAC).mpr hc.2]; rfl
+          subst hr' hh'
+          exact ⟨Heap.Extends.refl _, by simp only [vb2, hnot, Bool.false_eq_true, ↓reduceIte]; exact hvb0⟩
+      obtain ⟨ext3, hvb2⟩ := hS2 seg2 hvb1
+      have ext13 := ext12.trans ext3
+      obtain ⟨ext4, res⟩ := ih hnc hlen (repSysNodes_mono ext13 hns) hdag
+        (repOptAffList_mono ext13 hav) (repNatList_mono ext13 hrest) hzR
+        (repNatList_mono ext13 hzv) hvb2 rec
+      exact ⟨ext13.trans ext4,
+        by simpa [scanVboolLite, hokNe0, hcnt2, hfEq1, hfEq2, vb2, vb1, svA, omB, svB, omA] using res⟩
+    | Cons_other_other =>
+      rename_i ld ecmf hokNe hcnt1 hcnt2 rec _
+      obtain ⟨z', rest', he, rfl, -, hrest⟩ := natL_cons hzs ld; cases he
+      rw [show (Value.field 8 : SourceValue F) = natV 8 by rfl] at ecmf
+      obtain ⟨ext1, fv, et, _⟩ :=
+        collect_mul_factors_refines 8 (canon_of_lt (by omega)) hnc hz0 hlen hns hdag hav ecmf
+      obtain ⟨rfl, rfl, rfl⟩ := tuple3 et
+      have hokNe0 : (collectMulFactors nodes nc affsRev z0 8).ok ≠ 0 := (bit_ne0 inv.1).mp hokNe
+      have hcntNe1 : (collectMulFactors nodes nc affsRev z0 8).count ≠ 1 := fun e =>
+        hcnt1 (by rw [e]; rfl)
+      have hcntNe2 : (collectMulFactors nodes nc affsRev z0 8).count ≠ 2 := fun e =>
+        hcnt2 (by rw [e]; rfl)
+      obtain ⟨ext2, res⟩ := ih hnc hlen (repSysNodes_mono ext1 hns) hdag
+        (repOptAffList_mono ext1 hav) (repNatList_mono ext1 hrest) hzR
+        (repNatList_mono ext1 hzv) (repNatList_mono ext1 hvb) rec
+      exact ⟨ext1.trans ext2, by simpa [scanVboolLite, hokNe0, hcntNe1, hcntNe2] using res⟩
+
+/-- **`StarkVerifier::build_bool_facts_lite(nodes, nc, zeros, affs_rev)`** refines
+`CompressWrapPure.buildBoolFactsLite`. -/
+theorem build_bool_facts_lite_refines {nodes : SysNodeList} {nc : Nat} {zeros : NatList}
+    {affsRev : OptAffList} {nv av zv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hnc : nc < 2 ^ 16) (hlen : (optAffsL affsRev).length = nc)
+    (hns : RepSysNodes h nodes nv) (hdag : ∀ nd ∈ sysNodesL nodes, NodeDagOk nd)
+    (hav : RepOptAffList h affsRev av) (hzs : RepNatList h zeros zv)
+    (hz16 : ∀ z ∈ zeros.toL, z < 2 ^ 16)
+    (ob : ObsFn W "StarkVerifier::build_bool_facts_lite" [nv, natV nc, zv, av] h r h' cs) :
+    Heap.Extends h h' ∧ RepBoolFacts h' (buildBoolFactsLite nodes nc zeros affsRev) r := by
+  cases MultiStarkSource.Aggregate.Obs.«StarkVerifier::build_bool_facts_lite».obs ob
+  rename_i hm1 hm2 escan hr hm3 hm4 hh _
+  subst hm1 hm2 hr hm3 hm4 hh
+  let h1 : Heap F := h ++ [.construct «Lists::Node<Field>» "Nil" []]
+  let h2 : Heap F := h1 ++ [.construct «Lists::Node<StarkVerifier::FieldPair>» "Nil" []]
+  have e1 : Heap.Extends h h1 := Heap.Extends.snoc h _
+  have e2 : Heap.Extends h1 h2 := Heap.Extends.snoc h1 _
+  have extInit : Heap.Extends h h2 := e1.trans e2
+  have hnF : RepNatList h2 .nil (.ptr (.enum «Lists::Node<Field>») h.length) :=
+    repNatList_mono e2 (natL_store_nil h)
+  have hnFP : RepFieldPairList h2 .nil (.ptr (.enum «Lists::Node<StarkVerifier::FieldPair>») h1.length) :=
+    repList_store_nil h1
+  obtain ⟨extS, zv1, vb1, etS, hzv1, hvb1⟩ :=
+    scan_vbool_lite_refines zeros hnc hlen
+      (repSysNodes_mono extInit hns) hdag (repOptAffList_mono extInit hav)
+      (repNatList_mono extInit hzs) hz16 hnF hnF escan
+  obtain ⟨rfl, rfl⟩ := tuple2 etS
+  refine ⟨(extInit.trans extS).trans ((Heap.Extends.snoc _ _).trans (Heap.Extends.snoc _ _)),
+    _, _, _, _, _, _, rfl,
+    repNatList_mono ((Heap.Extends.snoc _ _).trans (Heap.Extends.snoc _ _)) hzv1,
+    repNatList_mono ((Heap.Extends.snoc _ _).trans (Heap.Extends.snoc _ _)) hvb1,
+    repFieldPairList_mono (extS.trans ((Heap.Extends.snoc _ _).trans (Heap.Extends.snoc _ _))) hnFP,
+    repFieldPairList_mono (extS.trans ((Heap.Extends.snoc _ _).trans (Heap.Extends.snoc _ _))) hnFP,
+    repZwoAffList_mono (Heap.Extends.snoc _ _) (repList_store_nil _),
+    repList_store_nil _⟩
+
 end Refine.StarkVerifier

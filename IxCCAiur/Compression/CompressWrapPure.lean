@@ -3195,6 +3195,44 @@ def scanZerosFacts (nodes : SysNodeList) (nc : Nat) (affsRev : OptAffList)
     else scanZerosFacts nodes nc affsRev rest st
 termination_by structural zeros
 
+structure ScanVboolLiteOut where
+  zvars : NatList
+  vbool : NatList
+deriving Repr, BEq
+
+@[circuit_noinline]
+def scanVboolLite (nodes : SysNodeList) (nc : Nat) (affsRev : OptAffList)
+    (zeros : NatList) (zvars vbool : NatList) : ScanVboolLiteOut :=
+  match zeros with
+  | .nil => { zvars := zvars, vbool := vbool }
+  | .cons z rest =>
+    let r := collectMulFactors nodes nc affsRev z 8
+    if r.ok == 0 then scanVboolLite nodes nc affsRev rest zvars vbool
+    else if r.count == 1 then
+      match r.factors with
+      | .cons f0 _ =>
+        let sv := affSingleVar f0.c f0.ts
+        let zv1 := if sv.fst == 1 then addFieldUniq zvars sv.snd else zvars
+        scanVboolLite nodes nc affsRev rest zv1 vbool
+      | .nil => scanVboolLite nodes nc affsRev rest zvars vbool
+    else if r.count == 2 then
+      match r.factors with
+      | .cons f0 (.cons f1 _) =>
+        let svA := affSingleVar f0.c f0.ts
+        let omB := affOneMinusVar f1.c f1.ts
+        let vb1 :=
+          if svA.fst == 1 && omB.fst == 1 && svA.snd == omB.snd then addFieldUniq vbool svA.snd
+          else vbool
+        let svB := affSingleVar f1.c f1.ts
+        let omA := affOneMinusVar f0.c f0.ts
+        let vb2 :=
+          if svB.fst == 1 && omA.fst == 1 && svB.snd == omA.snd then addFieldUniq vb1 svB.snd
+          else vb1
+        scanVboolLite nodes nc affsRev rest zvars vb2
+      | _ => scanVboolLite nodes nc affsRev rest zvars vbool
+    else scanVboolLite nodes nc affsRev rest zvars vbool
+termination_by structural zeros
+
 @[circuit_noinline]
 def zwoStepInner (zwoScan : FieldPairList) (s p : Nat) (acc : FieldPairList) : FieldPairList :=
   match zwoScan with
@@ -3507,6 +3545,14 @@ def buildBoolFacts (nodes : SysNodeList) (nc : Nat) (zeros : NatList)
   let dj7 := liftLeSums p2.leSums p2.vbool factsPre dj6
   { zvars := p2.zvars, vbool := p2.vbool, zwo := zw4, disj := dj7
     zaffs := p2.zaffs, mbools := p2.mbools }
+
+/-- Lightweight sound boolean fact extractor (`StarkVerifier::build_bool_facts_lite`):
+extracts only 1-factor `zvars` and 2-factor `u * (1 - u) = 0` `vbool` without `pair_in_list`. -/
+@[circuit_noinline]
+def buildBoolFactsLite (nodes : SysNodeList) (nc : Nat) (zeros : NatList)
+    (affsRev : OptAffList) : BoolFacts :=
+  let r := scanVboolLite nodes nc affsRev zeros .nil .nil
+  { zvars := r.zvars, vbool := r.vbool, zwo := .nil, disj := .nil, zaffs := .nil, mbools := .nil }
 
 @[circuit_noinline]
 def allPairsDisjoint (facts : BoolFacts) (xs : NatList) : Nat :=
@@ -3829,12 +3875,21 @@ def circuitLanePullsLoop (nodes : SysNodeList) (nc : Nat) (zeros : NatList) (aff
       else if nodeIsNegMainCur nodes lk.multNode == 1 then
         circuitLanePullsLoop nodes nc zeros affsRev rest hasF facts (pulls + 1) sendSum
       else
-        let f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
-        let nn := nodeNonnegUb nodes nc affsRev f2 lk.multNode 32
-        if nn.fst == 1 then
-          circuitLanePullsLoop nodes nc zeros affsRev rest 1 f2 pulls (sendSum + nn.snd)
+        let lite : NatPair :=
+          if hasF == 1 then { fst := 0, snd := 0 }
+          else
+            let fl := buildBoolFactsLite nodes nc zeros affsRev
+            let nnL := nodeNonnegUb nodes nc affsRev fl lk.multNode 32
+            { fst := nnL.fst * fieldLeU24 (sendSum + nnL.snd), snd := nnL.snd }
+        if lite.fst == 1 then
+          circuitLanePullsLoop nodes nc zeros affsRev rest 0 facts pulls (sendSum + lite.snd)
         else
-          circuitLanePullsLoop nodes nc zeros affsRev rest 1 f2 (pulls + 1) sendSum
+          let f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
+          let nn := nodeNonnegUb nodes nc affsRev f2 lk.multNode 32
+          if nn.fst == 1 then
+            circuitLanePullsLoop nodes nc zeros affsRev rest 1 f2 pulls (sendSum + nn.snd)
+          else
+            circuitLanePullsLoop nodes nc zeros affsRev rest 1 f2 (pulls + 1) sendSum
 termination_by structural lks
 
 @[circuit_noinline]
@@ -3859,10 +3914,17 @@ def circuitUnsegRomLoop (nodes : SysNodeList) (nc : Nat) (zeros : NatList) (affs
       else if nodeIsNegMainCur nodes lk.multNode == 1 then
         circuitUnsegRomLoop nodes nc zeros affsRev rest 1 hdr.snd hasF facts
       else
-        let f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
-        let nn := nodeNonnegUb nodes nc affsRev f2 lk.multNode 32
-        if nn.fst == 1 then { fst := 0, snd := 0 }
-        else circuitUnsegRomLoop nodes nc zeros affsRev rest 1 hdr.snd 1 f2
+        let liteOk : Nat :=
+          if hasF == 1 then 0
+          else
+            let fl := buildBoolFactsLite nodes nc zeros affsRev
+            (nodeNonnegUb nodes nc affsRev fl lk.multNode 32).fst
+        if liteOk == 1 then { fst := 0, snd := 0 }
+        else
+          let f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
+          let nn := nodeNonnegUb nodes nc affsRev f2 lk.multNode 32
+          if nn.fst == 1 then { fst := 0, snd := 0 }
+          else circuitUnsegRomLoop nodes nc zeros affsRev rest 1 hdr.snd 1 f2
 termination_by structural lks
 
 /-- Exact per-circuit logical row weights (`StarkVerifier::circuit_row_weights`,
@@ -4029,22 +4091,32 @@ def circuitUnsegRomLksLoop (nodes : SysNodeList) (nc : Nat) (zeros : NatList)
             circuitUnsegRomLksLoop nodes nc zeros affsRev rest hasF facts s1
           else 1
         else
-          let f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
-          let chIsBool :=
-            if c0.fst == 1 then false
-            else match chAff with
-              | .some cc ct =>
-                let b := affNonnegUb f2 cc ct
-                b.fst == 1 && (glIsZero b.snd == 1 || glEq b.snd 1 == 1)
-              | .none => false
-          if chIsBool then
-            circuitUnsegRomLksLoop nodes nc zeros affsRev rest 1 f2 romSendSum
+          let lite : NatPair :=
+            if hasF == 0 && c0.fst == 1 then
+              let fl := buildBoolFactsLite nodes nc zeros affsRev
+              let nnL := nodeNonnegUb nodes nc affsRev fl lk.multNode 32
+              let s1L := romSendSum + nnL.snd
+              { fst := nnL.fst * fieldLeU24 s1L, snd := s1L }
+            else { fst := 0, snd := 0 }
+          if lite.fst == 1 then
+            circuitUnsegRomLksLoop nodes nc zeros affsRev rest 0 facts lite.snd
           else
-            let nn := nodeNonnegUb nodes nc affsRev f2 lk.multNode 32
-            let s1 := romSendSum + nn.snd
-            if nn.fst == 1 && fieldLeU24 s1 == 1 then
-              circuitUnsegRomLksLoop nodes nc zeros affsRev rest 1 f2 s1
-            else 1
+            let f2 := if hasF == 1 then facts else buildBoolFacts nodes nc zeros affsRev
+            let chIsBool :=
+              if c0.fst == 1 then false
+              else match chAff with
+                | .some cc ct =>
+                  let b := affNonnegUb f2 cc ct
+                  b.fst == 1 && (glIsZero b.snd == 1 || glEq b.snd 1 == 1)
+                | .none => false
+            if chIsBool then
+              circuitUnsegRomLksLoop nodes nc zeros affsRev rest 1 f2 romSendSum
+            else
+              let nn := nodeNonnegUb nodes nc affsRev f2 lk.multNode 32
+              let s1 := romSendSum + nn.snd
+              if nn.fst == 1 && fieldLeU24 s1 == 1 then
+                circuitUnsegRomLksLoop nodes nc zeros affsRev rest 1 f2 s1
+              else 1
 termination_by structural lks
 
 /-- True iff `c` is an unsegmented ROM or witness-valued fixed-address circuit
