@@ -1254,13 +1254,13 @@ theorem edge_zero {H H' : Heap nc} {priv : Nat → Prop} (hp : PrivPreserved H H
 
 end PrivPreserved
 
-private theorem total_le_of_agree (k : Nat) :
-    ∀ (q : Nat → Prop) (cs cs' : List Cell),
+private theorem total_le_of_agree (k : Nat) (q : Nat → Prop) [DecidablePred q] :
+    ∀ (cs cs' : List Cell),
       (∀ j, q j → cs'[j]? = cs[j]?) →
       (∀ j c, ¬ q j → cs[j]? = some c → fieldRefs k c = 0) →
       total (fieldRefs k) cs ≤ total (fieldRefs k) cs'
-  | _, [], _, _, _ => Nat.zero_le _
-  | q, c :: cs, cs', hagree, hzero => by
+  | [], _, _, _ => Nat.zero_le _
+  | c :: cs, cs', hagree, hzero => by
     have ih := total_le_of_agree k (fun j => q (j + 1)) cs cs'.tail
       (fun j hj => by
         have := hagree (j + 1) hj
@@ -1290,14 +1290,14 @@ private theorem total_le_of_agree (k : Nat) :
       show fieldRefs k c + total (fieldRefs k) cs ≤ fieldRefs k c' + total (fieldRefs k) cs''
       omega
 
-private theorem total_add_le_of_agree (k : Nat) :
-    ∀ (q : Nat → Prop) (cs cs' : List Cell) (j : Nat) (c' : Cell),
+private theorem total_add_le_of_agree (k : Nat) (q : Nat → Prop) [DecidablePred q] :
+    ∀ (cs cs' : List Cell) (j : Nat) (c' : Cell),
       (∀ j, q j → cs'[j]? = cs[j]?) →
       (∀ j c, ¬ q j → cs[j]? = some c → fieldRefs k c = 0) →
       ¬ q j → cs'[j]? = some c' →
       total (fieldRefs k) cs + fieldRefs k c' ≤ total (fieldRefs k) cs'
-  | _, _, [], _, _, _, _, _, h => by simp at h
-  | q, cs, d :: cs', j, c', hagree, hzero, hj, hc' => by
+  | _, [], _, _, _, _, _, h => by simp at h
+  | cs, d :: cs', j, c', hagree, hzero, hj, hc' => by
     have hshift : ∀ j, q (j + 1) → cs'[j]? = cs.tail[j]? := fun j hq => by
       have := hagree (j + 1) hq
       cases cs with
@@ -1364,8 +1364,11 @@ theorem IsoClosed.of_privPreserved {H H' : Heap nc} {p : Nat → Prop} (hc : Iso
     have hget : H.cell? k = some (H.cells[k]'hlt) := Array.getElem?_eq_getElem hlt
     rw [hget] at hk'
     exact Proof.cell?_some hk'
-  · have hle := total_add_le_of_agree k p H.cells.toList H'.cells.toList l (.live rc m b) hagree
-      (fun j c hj hcj => hzero j c hj hcj k hk) hnl (by simpa [Heap.cell?] using hcl)
+  · have hle := total_add_le_of_agree k
+      (fun j => j ≠ l ∧ H'.cells.toList[j]? = H.cells.toList[j]?) H.cells.toList H'.cells.toList l
+      (.live rc m b) (fun _ hj => hj.2)
+      (fun j c hj hcj => hzero j c (fun hpj => hj ⟨fun he => hnl (he ▸ hpj), hagree j hpj⟩) hcj k hk)
+      (fun hl => hl.1 rfl) (by simpa [Heap.cell?] using hcl)
     have heq := (hp k hk).2
     simp only [edgeCount] at heq
     simp only [fieldRefs] at hle

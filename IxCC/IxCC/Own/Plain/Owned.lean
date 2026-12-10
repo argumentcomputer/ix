@@ -1146,7 +1146,7 @@ def checkBodyEJ (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
 
 def checkFunsJ (F : Fir.Program) (candidate : Src.NatMap Code) (fs : List FunId)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
-    (allowUniqReset : Bool := true) (natCells : Bool := false) (sigs : OwnSigs := {}) :
+    (allowUniqReset : Bool := true) (natCells : Bool := false) (sigs : OwnSigs) :
     Except String Unit :=
   match fs with
   | [] => .ok ()
@@ -1162,7 +1162,7 @@ def checkFunsJ (F : Fir.Program) (candidate : Src.NatMap Code) (fs : List FunId)
 
 def checkMapEJ (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false)
-    (sigs : OwnSigs := {}) : Except String Unit := do
+    (sigs : OwnSigs) : Except String Unit := do
   unless sameShape F.funs candidate do throw "candidate and source function maps differ in shape"
   checkFunsJ F candidate (List.range F.size) borrows uniqs (!mapHasEnsureUnique candidate) natCells
     sigs
@@ -1170,13 +1170,13 @@ def checkMapEJ (F : Fir.Program) (candidate : Src.NatMap Code)
 /-- The ownership checker at one producer-supplied signature triple `sigs`. -/
 def checkOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false)
-    (sigs : OwnSigs := {}) : Bool :=
+    (sigs : OwnSigs) : Bool :=
   programDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
     dunsValid F borrows uniqs sigs.duns && (checkMapEJ F candidate borrows uniqs natCells sigs).isOk
 
 def checkContractOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false)
-    (sigs : OwnSigs := {}) : Bool :=
+    (sigs : OwnSigs) : Bool :=
   contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
     dunsValid F borrows uniqs sigs.duns && (checkMapEJ F candidate borrows uniqs natCells sigs).isOk
 
@@ -2076,7 +2076,7 @@ def ownSigsC (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSi
 
 /-- The two conjuncts of `checkOwnedJ` that read the signature triple. -/
 def sigsAccepted (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) (sigs : OwnSigs := {}) : Bool :=
+    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) (sigs : OwnSigs) : Bool :=
   dunsValid F borrows uniqs sigs.duns && (checkMapEJ F candidate borrows uniqs natCells sigs).isOk
 
 /-- The signature triple the producer offers the checker: the first of A, B, C that passes

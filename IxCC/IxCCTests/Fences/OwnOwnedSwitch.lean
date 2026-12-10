@@ -36,8 +36,8 @@ lemmas strengthened for it, and that nothing admitted before the switch is refus
 /-- info: 'IxCC.Cfg.Rc.Native.allocation_step_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.allocation_step_of
 
-/-- info: 'IxCC.Cfg.Rc.checkScopedProgram_checkOwned' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.checkScopedProgram_checkOwned
+/-- info: 'IxCC.Cfg.Rc.checkScopedProgram_checkOwnedJ' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.checkScopedProgram_checkOwnedJ
 
 /-- info: 'IxCC.Cfg.Rc.checkScopedProgram_owned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.checkScopedProgram_owned

@@ -46,17 +46,17 @@ theorem checkCode_bindStep {Δ : JCtx} {Γ : Ctx} {x : Var} {r : Fir.Rhs} {k : C
     (h : checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns = .ok ()) :
     ∃ Γ', bindStep Γ x r borrows uniqs ctors natCells duns = .ok Γ' ∧
       checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns = .ok () := by
-  simp only [checkCode] at h
+  rw [checkCode] at h
   cases hk : Γ.known x
-  · simp only [hk, Bool.false_eq_true, ↓reduceIte] at h
+  · rw [hk] at h
     cases hd : Γ.callDunOk r borrows duns
-    · simp only [hd, Bool.false_eq_true, ↓reduceIte] at h
+    · rw [hd] at h
       cases h
-    simp only [hd, ↓reduceIte] at h
+    rw [hd] at h
     cases hb : bindStep Γ x r borrows uniqs ctors natCells duns with
     | error e => rw [hb] at h; cases h
     | ok Γ' => rw [hb] at h; exact ⟨Γ', rfl, h⟩
-  · simp only [hk, ↓reduceIte] at h
+  · rw [hk] at h
     cases h
 
 /-- The deep-uniqueness signatures change only a call's step. -/

@@ -93,7 +93,9 @@ def preInline (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Pl
   let some main := P.base.exports.head? | throw "no exports"
   let l : Cfg.Rc.Native.Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
   let arrL := Cfg.Rc.ArrayNative.verifiedArrLayout F
-  let pairs ← Cfg.Rc.ArrayNative.consumeAll P arrL (Cfg.Rc.DropUniq.collectAll F bodies borrows uniqs)
+  let uniqSets :=
+    Cfg.Rc.DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs)
+  let pairs ← Cfg.Rc.ArrayNative.consumeAll P arrL uniqSets
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
   let named := P.base.exports.zipIdx.map fun (f, i) =>
     (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
