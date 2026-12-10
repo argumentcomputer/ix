@@ -52,8 +52,8 @@ constFold = true, deadJpEraseEnabled = true`):
    with live parametric `(ptrSlope, ptrSlack, romDepth, constFold)` and subset `hBindFids`.
 
 4. **Section 4 — Live Rotated Stage 2 `by decide` Instantiations (`tools/ixvm-c.pin.json` + `tools/formal-aiur.keys`):**
-   - `s6ReferenceVkDigest` = live `ixvm-c` VK `"10785b9fbc36240136bedac83fb35a1018c5490d34cf7fbd04a0804351afbbfb"`.
-   - `s6ReferencePinJsonDigest` = live `ixvm-c-pin` `"1557e9a626dd225b50db13317c7feb4074bb5ac75023153cf7a8e185685fa941"`.
+   - `s6ReferenceVkDigest` = live `ixvm-c` VK `"9a85cda4de7c8ce668e45bb9257b15b19b78c00dfd56e844eb726a6e1a5fe434"`.
+   - `s6ReferencePinJsonDigest` = live `ixvm-c-pin` `"00f8ce579fb86b2469d2d9f8077714e5ea76fc89f78bfeb3d128a4364fc33591"`.
    - `s6ConcretePin_blake3Slope63`, `s6ConcretePin_blake3Linear`, `s6ConcretePin_fusedPreset`,
      raw-pin JSON (`"vk_blake3": null`) + `formal-aiur.keys` binding checks, fail-closed negative
      controls, and concrete specializations `h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63`
@@ -946,12 +946,12 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin_exportCore
 /-- Live rotated Stage 2 `ixvm-c` verifying-key BLAKE3 digest recorded in `tools/formal-aiur.keys`
 (strictly the compiled `ixvm-c` VK, NOT handwritten `ixvm`). -/
 def s6ReferenceVkDigest : String :=
-  "10785b9fbc36240136bedac83fb35a1018c5490d34cf7fbd04a0804351afbbfb"
+  "9a85cda4de7c8ce668e45bb9257b15b19b78c00dfd56e844eb726a6e1a5fe434"
 
 /-- Live rotated Stage 2 `ixvm-c-pin` (`blake3(tools/ixvm-c.pin.json)`) digest recorded in
 `tools/formal-aiur.keys`. -/
 def s6ReferencePinJsonDigest : String :=
-  "1557e9a626dd225b50db13317c7feb4074bb5ac75023153cf7a8e185685fa941"
+  "00f8ce579fb86b2469d2d9f8077714e5ea76fc89f78bfeb3d128a4364fc33591"
 
 /-- Live rotated Stage 2 concrete artifact witness on `Translate.s6PureVerifyCertManifest`
 (`inlinedFnCount = 2519`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
@@ -1022,13 +1022,13 @@ theorem s6ConcretePin_nonvacuous_and_failClosed :
     s6ConcretePin_blake3Linear.toRowCapPin.isValid = true ∧
     -- External formal-aiur.keys binding (accepts live ixvm-c VK, rejects handwritten ixvm VK)
     s6ConcretePin_blake3Slope63.matchesKeysPin
-      "adc07f5b435ed87a8f2e913314037ad3b63cb669a4e49e7a0219a3fcee1d23ff"
-      "10785b9fbc36240136bedac83fb35a1018c5490d34cf7fbd04a0804351afbbfb"
-      "1557e9a626dd225b50db13317c7feb4074bb5ac75023153cf7a8e185685fa941" = true ∧
+      "0b68ad55ddcd8621719b6bd40b5f157f4040951d8a5611c10b53824066f24793"
+      "9a85cda4de7c8ce668e45bb9257b15b19b78c00dfd56e844eb726a6e1a5fe434"
+      "00f8ce579fb86b2469d2d9f8077714e5ea76fc89f78bfeb3d128a4364fc33591" = true ∧
     s6ConcretePin_blake3Slope63.matchesKeysPin
-      "adc07f5b435ed87a8f2e913314037ad3b63cb669a4e49e7a0219a3fcee1d23ff"
+      "0b68ad55ddcd8621719b6bd40b5f157f4040951d8a5611c10b53824066f24793"
       "81c00ddc4120f8fd6ae4fd3a5f46d23f64d6fefcb448e83493cb35f5d7478ef5"
-      "1557e9a626dd225b50db13317c7feb4074bb5ac75023153cf7a8e185685fa941" = false ∧
+      "00f8ce579fb86b2469d2d9f8077714e5ea76fc89f78bfeb3d128a4364fc33591" = false ∧
     -- Fail-closed negative controls
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with rowCap := 0 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with rowCap := 2 ^ 39 + 1 } = false ∧

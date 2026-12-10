@@ -18,9 +18,9 @@
  "8aeb3b48d8827d5df0a899d52b9e26d56edcece145d1520434f9291258616003",
  "params_stream_entry": true,
  "params_entry": true,
- "package_bytes": 23038430,
+ "package_bytes": 22802011,
  "package_blake3":
- "adc07f5b435ed87a8f2e913314037ad3b63cb669a4e49e7a0219a3fcee1d23ff",
+ "0b68ad55ddcd8621719b6bd40b5f157f4040951d8a5611c10b53824066f24793",
  "max_expand_depth": 5,
  "inlined_fn_count": 2519,
  "inline_fuse": true,

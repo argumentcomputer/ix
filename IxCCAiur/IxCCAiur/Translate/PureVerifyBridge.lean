@@ -1118,7 +1118,7 @@ def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   closureDigestHex := "95f203d8a73d599f1b393dcd67ad04e775f825d67f5b98580b096ea9ca01551a"
   equationsDigestHex := some "e505afaa5aa15e0645c252c2b39d9378f7a718a065bb3de1cb47bd2d8ac87504"
   programDigestHex := "8aeb3b48d8827d5df0a899d52b9e26d56edcece145d1520434f9291258616003"
-  packageDigestHex := "adc07f5b435ed87a8f2e913314037ad3b63cb669a4e49e7a0219a3fcee1d23ff"
+  packageDigestHex := "0b68ad55ddcd8621719b6bd40b5f157f4040951d8a5611c10b53824066f24793"
   chosenMaxDegree := 5
   inlinedFnCount := 2519
   maxExpandDepth := 5
@@ -1141,7 +1141,7 @@ def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   certifiedBindingsAllowlistDigestHex? :=
     some "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
   programBytes? := some 9641925
-  packageBytes? := some 23038430
+  packageBytes? := some 22802011
   vectorized? := some false
   vkDigestHex? := none
 }
@@ -1193,8 +1193,8 @@ private def s6LiveRawPinJsonSample : Lean.Json :=
     ("program_blake3", .str "8aeb3b48d8827d5df0a899d52b9e26d56edcece145d1520434f9291258616003"),
     ("params_stream_entry", .bool true),
     ("params_entry", .bool true),
-    ("package_bytes", .num 23038430),
-    ("package_blake3", .str "adc07f5b435ed87a8f2e913314037ad3b63cb669a4e49e7a0219a3fcee1d23ff"),
+    ("package_bytes", .num 22802011),
+    ("package_blake3", .str "0b68ad55ddcd8621719b6bd40b5f157f4040951d8a5611c10b53824066f24793"),
     ("max_expand_depth", .num 5),
     ("inlined_fn_count", .num 2519),
     ("inline_fuse", .bool true),

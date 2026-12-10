@@ -39,7 +39,7 @@ together with live rotated Stage 2 artifact pin parity against `tools/ixvm-c.pin
 1. **Section 1 — Live Rotated Stage 2 Pin Constants & Parity (`liveIxvmCPinConstants`):**
    Pins all 23 live `tools/ixvm-c.pin.json` fields (including `inline_fuse = true`, `u32_d = 16`,
    `byte_list_elim = true`, `params_stream_entry = true`, `program_bytes = 9641925`,
-   `package_bytes = 23038430`, `certified_bindings_allowlist_count = 31`) plus
+   `package_bytes = 22802011`, `certified_bindings_allowlist_count = 31`) plus
    `s6ReferenceVkDigest` (`ixvm-c` VK, strictly distinct from handwritten `ixvm` VK) and
    `s6ReferencePinJsonDigest` (`ixvm-c-pin`), with kernel-checked `decide` parity against
    `Translate.s6PureVerifyCertManifest`, `Sq8ConcreteArtifactWitness.s6ConcretePin_blake3Slope63`,
@@ -87,12 +87,12 @@ open IxCC.AiurBackend.CertifiedBindings23
 /-- Live rotated `ixvm-c` verifying-key digest from `tools/formal-aiur.keys`
 (strictly distinct from the handwritten `ixvm` VK). -/
 def s6ReferenceVkDigest : String :=
-  "10785b9fbc36240136bedac83fb35a1018c5490d34cf7fbd04a0804351afbbfb"
+  "9a85cda4de7c8ce668e45bb9257b15b19b78c00dfd56e844eb726a6e1a5fe434"
 
 /-- Live rotated raw BLAKE3 digest of `tools/ixvm-c.pin.json` from `tools/formal-aiur.keys`
 (`ixvm-c-pin`). -/
 def s6ReferencePinJsonDigest : String :=
-  "1557e9a626dd225b50db13317c7feb4074bb5ac75023153cf7a8e185685fa941"
+  "00f8ce579fb86b2469d2d9f8077714e5ea76fc89f78bfeb3d128a4364fc33591"
 
 /-- Handwritten `ixvm` verifying-key digest from `tools/formal-aiur.keys`, recorded solely for
 strict inequality separation against `s6ReferenceVkDigest`. -/
@@ -135,7 +135,7 @@ def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
   closureBlake3 := "95f203d8a73d599f1b393dcd67ad04e775f825d67f5b98580b096ea9ca01551a"
   equationsBlake3 := "e505afaa5aa15e0645c252c2b39d9378f7a718a065bb3de1cb47bd2d8ac87504"
   programBlake3 := "8aeb3b48d8827d5df0a899d52b9e26d56edcece145d1520434f9291258616003"
-  packageBlake3 := "adc07f5b435ed87a8f2e913314037ad3b63cb669a4e49e7a0219a3fcee1d23ff"
+  packageBlake3 := "0b68ad55ddcd8621719b6bd40b5f157f4040951d8a5611c10b53824066f24793"
   inlineFuse := true
   constFold := true
   byteListElim := true
@@ -152,7 +152,7 @@ def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
   romDepthPerRow := 92090
   romDepth := 50627012900945920
   programBytes := 9641925
-  packageBytes := 23038430
+  packageBytes := 22802011
   certifiedBindingsAllowlistCount := 31
   certifiedBindingsAllowlistBlake3 :=
     "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
