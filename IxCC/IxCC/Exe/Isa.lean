@@ -5,8 +5,8 @@ import IxCC.Exe.Cert
 The tier is read off the program a verifier replays, not off the trailer: the trailer
 records no target, and a replayed program is the shipped one byte for byte. Every route
 replays to a `Recheck.Artifact` whose `backend.program` is the typed x86 program the object
-encodes, so the check covers the routes that never select for a target (plain RC, the
-standard-input routes, BigNat with its limb library) as well as those that do.
+encodes, so the check covers the routes that never select for a target (plain RC and the
+standard-input routes) as well as those that do.
 
 No callee escapes the check: `IsaTarget.instrAllows` passes `call`, `callRuntime` and
 `unwind` without a row check because a `call` targets a block of the same checked program,
@@ -95,8 +95,8 @@ otherwise). -/
 def replayedArtifact (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (bigNatTrust : BigNatTrust := {}) : Except Err Recheck.Artifact := do
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err Recheck.Artifact := do
   if isBytesExePayload exeBytes then
     let (_, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
       Exe.err "exe.cert.trailer" e.render
@@ -122,7 +122,7 @@ def replayedArtifact (exeBytes : ByteArray)
     let inp ← Recheck.ingress envBytes equations roots limits
     verifyCertSinglePassBytes (Recheck.Config.forInput selCfg inp) inp claim certText limits
   else
-    let (_, rep) ← verifyExeBytesTyped exeBytes extEnv? extEq? limits bigNatTrust
+    let (_, rep) ← verifyExeBytesTyped exeBytes extEnv? extEq? limits
     pure rep.toRecheckArtifact
 
 end IxCC.Exe.Cert

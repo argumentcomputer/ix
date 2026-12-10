@@ -26,8 +26,6 @@ certified `ixcc` executables are built with `--embed-cert` (Mode `0x01` or
 | `ixcc-off-opt` | no | immortal bump (zero free) | certified: `ixcc compile --rc off --opt` (`OptReplay` on immortal bump arena) |
 | `ixcc-rc` | no | plain RC + cell reuse | certified: `ixcc compile --rc on` (`ixcc/rc-cert/2`; single-threaded RC with Perceus-style cell reuse) |
 | `ixcc-rc-opt` | no | plain RC + cell reuse | certified: `ixcc compile --rc on --opt` (`ixcc/rc-opt-cert/1`; plain RC + `OptReplay`) |
-| `ixcc-bignat` | **yes** (K4–K5) | immortal bump (zero free) | `ixcc compile --rc off --bignat` (`Cli.lean` requires `--rc off` with `--bignat`; kept diagnostic until end-to-end `lowerRepBig` refinement and C-1 library digest pinning land) |
-| `ixcc-bignat-opt` | **yes** (K4–K5) | immortal bump (zero free) | `ixcc compile --rc off --bignat --opt` (diagnostic for the same reason) |
 | `lean-clang` | no | RC + cell reuse (`libleanrt`) | `lean -c`; `leanc -O3 -DNDEBUG -fomit-frame-pointer -momit-leaf-frame-pointer`, unhardened |
 | `clang-O2`, `gcc-O2` (`-O3` on request) | no | manual / twin-specific | the C/C++ twin at that level, unhardened, frame pointers omitted; `--rc-twins` substitutes intrusive-RC recycling C++ twins for `nqueens` and `const_fold` |
 | `compcert` | no | manual / intrusive-RC C99 (K2–K3) | `ccomp -O -fstruct-passing`; uses pure-C99 intrusive-RC twins on K2–K3 (`nqueens.c`, `rbmap.c`, `const_fold.c`) in addition to all C K1/K4/K5 twins |
@@ -88,9 +86,8 @@ both rows have, with a hierarchical-bootstrap interval and the fixture count.
 
 1. **Memory-management transparency (immortal vs RC vs GC):**
    `ixcc` explicitly passes `--rc auto` (never silently defaulting to
-   `--rc off`). Immortal bump rows (`ixcc-off`, `ixcc-off-opt`, `ixcc-bignat`,
-   `ixcc-bignat-opt`) perform zero deallocation in a 32 GiB `MAP_NORESERVE`
-   arena and must always be read alongside certified `ixcc-rc` / `ixcc-rc-opt`
+   `--rc off`). Immortal bump rows (`ixcc-off`, `ixcc-off-opt`) perform zero
+   deallocation in a 32 GiB `MAP_NORESERVE` arena and must always be read alongside certified `ixcc-rc` / `ixcc-rc-opt`
    and the **Peak RSS** table in `report.md`.
 2. **Non-leaking C++ controls (`--rc-twins`):**
    Upstream `nqueens/upstream/nqueens.cpp` and `const_fold/cfold.cpp` never
@@ -113,7 +110,7 @@ both rows have, with a hierarchical-bootstrap interval and the fixture count.
 5. **K5 bignum stratification & `big-div` operation count:**
    `report.md` stratifies K5 into **GMP-assembly peers** (`lean-clang`, C,
    `compcert`, `ocaml`, `oxcaml` — hand-tuned x86-64 assembly FFT/Toom/ADX) vs
-   **verified pure bignums** (`ixcc-bignat`, `ixcc-bignat-opt`, `cakeml`).
+   **verified pure bignums** (`cakeml`).
    Upstream `fixtures/big-div/big_div.c` performs one fused `mpz_tdiv_qr` call
    per iteration whereas Lean, IxCC, OCaml, and CakeML compute `div` and `mod`
    separately (2× work); pass `--fair-big-div` to build the 2-call
@@ -121,7 +118,7 @@ both rows have, with a hierarchical-bootstrap interval and the fixture count.
    (`mpz_tdiv_q` + `mpz_tdiv_r`).
 6. **Code-size (`textBytes`) runtime inclusion:**
    `ixcc` `.text` measures `f.o`, which embeds IxCC's entire LIR runtime
-   (`rt_rc_*`, `rt_bignat_*`), whereas `lean-clang` `.text` measures `f.o`
+   (`rt_rc_*`), whereas `lean-clang` `.text` measures `f.o`
    alone (excluding shared `libleanrt`).
 7. **Peer runtime & harness asymmetries:**
    - **OCaml:** K1 `bench_entry.ml` calls the benchmarked function through an
@@ -157,14 +154,11 @@ nix-shell IxCC/benchmarks/comparisons/shell.nix --run true
 nix-shell IxCC/benchmarks/comparisons/shell.nix --run 'IxCC/benchmarks/comparisons/oxcaml.sh TOOLS'
 nix develop --command bash -c 'lake -d IxCC build ixcc && lake build ix'
 
-# optional: pre-freeze and pre-compile BigNat library once (emits bignat-bootstrap.json + bignat-compiled.json)
-nix develop --command lake -d IxCC env lean --run IxCC/benchmarks/comparisons/FreezeBigNat.lean .lake/build/bin/ix OUT/bignat
-
 # setup: closures (with --equations --word-equations), programs, verify-exe + oracle checks
 peers() { nix develop --command nix-shell IxCC/benchmarks/comparisons/shell.nix --run "cd IxCC/benchmarks/runner && $*"; }
 peers lake build bench-peers
 peers ./.lake/build/bin/bench-peers freeze OUT
-peers ./.lake/build/bin/bench-peers build OUT --rc-twins --fair-big-div --oxcaml TOOLS --bignat-lib OUT/bignat/bignat-compiled.json
+peers ./.lake/build/bin/bench-peers build OUT --rc-twins --fair-big-div --oxcaml TOOLS
 peers ./.lake/build/bin/bench-peers check OUT --bench
 
 # the measured session, on an otherwise idle host

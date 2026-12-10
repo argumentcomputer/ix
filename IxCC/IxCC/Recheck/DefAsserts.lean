@@ -387,7 +387,7 @@ def cfgHasRc (cfgSize : Nat) (fd : Cfg.Fun) (actions? : Option Cfg.Rc.ActionTabl
 reference-count header word (`[v + 4]` at `.w32`, emitted by inline `inc`/`dec`
 in `Cfg.Rc.{Inline,ArrayInline,InlineWrappers,FastDec}`).
 Matches ONLY a register RHS (`.v _`), NOT an immediate RHS (`.imm _`), because
-zero-RC and BigNat constructor allocation initializes headers with
+zero-RC constructor allocation initializes headers with
 `.store .w32 [v + 4] (.imm immortalRc)`. Checked on every route. -/
 def stmtWritesRcHeader : Lir.Stmt → Bool
   | .store .w32 { base := some (.v _), index := none, disp } (.v _) => disp == 4
@@ -427,7 +427,7 @@ def lirHasRc (rcProcs : List Lir.FunId) (fn : Lir.Func) : Bool :=
 calling an RC runtime procedure in LIR, via an inline register store to an RC header in
 LIR, or — on RC-enabled routes where `rcActions.isSome || !rcProcs.isEmpty` — via any
 non-immortal store to an RC header slot). Gating the broader header-slot heuristic on
-RC-enabled routes avoids false positives on zero-RC/immortal/`--bignat` routes (which emit
+RC-enabled routes avoids false positives on zero-RC/immortal routes (which emit
 no RC operations, only immortal/limb header writes). -/
 def funcHasRc (cfg : Cfg.Program) (rcActions : Option (NatMap Cfg.Rc.ActionTable))
     (rcProcs : List Lir.FunId) (P : Lir.Program) (g : Lir.FunId) : Bool :=
@@ -634,7 +634,7 @@ structure CheckCtx where
   /-- Optional plain-RC ownership context for O1 written-contract verification and O2 semantic
   `@[no_rc]` checking (`ctxOfRcFront` populates this; zero-RC/immortal routes leave it `none`). -/
   rcOwn : Option RcOwnCtx := none
-  /-- Optional contract-enriched `Fir.Program` on zero-RC / immortal / BigNat routes
+  /-- Optional contract-enriched `Fir.Program` on zero-RC / immortal routes
   (where `rcOwn = none`), used by `DefAsserts.check` to enforce written `@borrowed`/`@unique`
   contracts fail-closed against empty verified signatures `(.leaf, .leaf)` — refusing
   uncertified zero-RC / immortal certificates whenever written contracts are present. -/
@@ -1235,7 +1235,7 @@ theorem reach_mem_of_closed {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.
       rw [List.all_eq_true] at hg
       exact List.contains_iff_mem.1 (hg _ (List.mem_append_right _ hmem))
 
-/-- Zero-RC / BigNat constructor header initialization (`[v + 4] := imm`) is NOT
+/-- Zero-RC constructor header initialization (`[v + 4] := imm`) is NOT
 flagged as an inline RC header mutation. -/
 theorem stmtWritesRcHeader_imm_false (v : Lir.VReg) (w : Lir.Word) :
     stmtWritesRcHeader (.store .w32 { base := some (.v v), index := none, disp := 4 } (.imm w)) =
@@ -1543,7 +1543,7 @@ theorem check_writtenHonoured {ctx : CheckCtx} {asserts : NatMap _root_.Ixon.Def
   | error e => simp [hw] at h
   | ok u => simp [Own.Plain.writtenHonoured, hw, Except.isOk, Except.toBool]
 
-/-- **O1 Written-contract fail-closed soundness on zero-RC / immortal / BigNat routes**:
+/-- **O1 Written-contract fail-closed soundness on zero-RC / immortal routes**:
 whenever `DefAsserts.check` accepts a context with `ctx.rcOwn = none` and
 `ctx.writtenFir = some fir`, `fir` carries no enforced written `@borrowed` or `@unique`
 contract (`Own.Plain.writtenHonoured fir .leaf .leaf = true`). -/

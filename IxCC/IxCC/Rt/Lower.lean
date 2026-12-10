@@ -2277,9 +2277,8 @@ suffices, because every round only adds elements of a finite universe the progra
 
 Sets are compared by their elements (`setElems`), not as tries (`erase` leaves empty nodes). If a
 bound were ever reached without convergence, `checkArrayAnalyses` refuses the program
-(`rt.internal`); `ixcc compile --bignat` and `Rt.BigNat.compileLibrary` run it before lowering, so
-no lowering runs on a partial result. The totals the lowerings call (`computeLiveIn`,
-`computeTainted`, `computeParamMutates`) return the same fixpoints, and on that unreachable
+(`rt.internal`). The totals the lowerings call (`computeLiveIn`, `computeTainted`,
+`computeParamMutates`) return the same fixpoints, and on that unreachable
 non-convergence the most conservative answer instead (every variable read live everywhere, every
 variable read tainted, every parameter mutated), never a partial one. -/
 
@@ -2498,10 +2497,10 @@ def computeParamMutates (P : Cfg.Program) (cert : Fir.Rep.Cert) : Src.NatMap (Li
         else m.insert f (List.replicate fd.params.length true)
       | none => m
 
-/-- Refuse (`rt.internal`) an array program (`cert.hasArrays`) on which an analysis `lowerRep` or
-`Rt.BigNat.lowerRepBig` runs would not reach its fixpoint within its bound: the parameter flags,
+/-- Refuse (`rt.internal`) an array program (`cert.hasArrays`) on which an analysis `lowerRep`
+runs would not reach its fixpoint within its bound: the parameter flags,
 then each function's taint and liveness (every function but the native array primitives, which
-the lowerings generate instead). Run before lowering, so that no lowering uses a partial result.
+the lowering generates instead). Run before lowering, so that no lowering uses a partial result.
 A program without arrays runs none of the analyses. -/
 def checkArrayAnalyses (cert : Fir.Rep.Cert) (P : Cfg.Program) : Except Error Unit := do
   if !cert.hasArrays then return

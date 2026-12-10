@@ -22,8 +22,7 @@ executable's root takes at most five parameters), printing one natural:
 
 * the subject (`<Subject>.lean`), the limb code under test, compiled on the certified route;
 * the `Nat` twin (`<Subject>Nat.lean`), the same computation over Lean's `Nat`, compiled by Lean
-  as the oracle and the `lean` timing row, and by `ixcc --bignat` as the side-path baseline
-  (diagnostic: that route has no source-to-object theorem);
+  as the oracle and the `lean` timing row;
 * the GMP twin (`<subject>_gmp.c`), the same computation with GMP's `mpz` layer, plus `mpn`
   kernel codes for timing.
 
@@ -38,8 +37,7 @@ accumulator over `reps` operations. A fixture is registered in `fixtures` below 
   `ixcc compile --rc on --opt --embed-cert --cert-mode 01`, run `ixcc verify-exe` on it and read
   the object's provenance note, count the dispatchers and closure cells in the subject's Fir (rule R11:
   recorded in `build.json` as `fir_closures`; a dispatcher fails the build; the Fir is kept in `subject.fir.txt`),
-  build the `Nat` twin with Lean (`lean -c`, `leanc -O3`) and, with
-  `--bignat-lib`, with `ixcc --rc off --bignat --opt`, and build the GMP twins and `launch.c`.
+  build the `Nat` twin with Lean (`lean -c`, `leanc -O3`), and build the GMP twins and `launch.c`.
 * `check`: the differential test (subject against the `Nat` twin, and the GMP twin against it).
 * `time`: ns per operation by differencing `REPS = N` and `REPS = 1` runs under `launch` (one
   pinned CPU), median of `--blocks` blocks; with `--perf`, cycles and instructions per limb from
@@ -560,7 +558,6 @@ structure Opts where
   ixcc : String := ".lake/build/bin/ixcc"
   /-- Run `ix compile` under `lake -d DIR env` (a subject that imports a package's modules). -/
   lakeDir : Option String := none
-  bignatLib : Option String := none
   cc : Option String := none
   gmpInclude : Option String := none
   gmpLib : Option String := none
@@ -582,7 +579,7 @@ structure Opts where
 
 def usage : String := "\n".intercalate [
   "usage: tests-ixmp (build|check|time|dump|gate|all) [--fixture NAME] [--out DIR] [--ix PATH]",
-  "  [--ixcc PATH] [--lake-dir DIR] [--bignat-lib FILE] [--cc PATH] [--gmp-include DIR]",
+  "  [--ixcc PATH] [--lake-dir DIR] [--cc PATH] [--gmp-include DIR]",
   "  [--gmp-lib DIR] [--gmp-bwl PREFIX] [--cpu N] [--jobs N] [--blocks N] [--target-ms N]",
   "  [--timeout S] [--sizes N,N,...] [--ops NAME,...] [--rows NAME,...] [--perf] [--quick]",
   "Run from IxCC/ inside `nix develop`; `time` and the GMP twins need the comparisons shell",
@@ -605,7 +602,6 @@ def parseArgs : Opts → List String → Except String Opts
   | o, "--ix" :: v :: rest => parseArgs { o with ix := v } rest
   | o, "--ixcc" :: v :: rest => parseArgs { o with ixcc := v } rest
   | o, "--lake-dir" :: v :: rest => parseArgs { o with lakeDir := some v } rest
-  | o, "--bignat-lib" :: v :: rest => parseArgs { o with bignatLib := some v } rest
   | o, "--cc" :: v :: rest => parseArgs { o with cc := some v } rest
   | o, "--gmp-include" :: v :: rest => parseArgs { o with gmpInclude := some v } rest
   | o, "--gmp-lib" :: v :: rest => parseArgs { o with gmpLib := some v } rest
@@ -697,7 +693,6 @@ structure Paths where
 
 def Paths.subject (p : Paths) : FilePath := p.out / "subject"
 def Paths.natLean (p : Paths) : FilePath := p.out / "nat-lean"
-def Paths.natBignat (p : Paths) : FilePath := p.out / "nat-bignat"
 def Paths.gmp (p : Paths) : FilePath := p.out / "gmp"
 def Paths.gmpBwl (p : Paths) : FilePath := p.out / "gmp-bwl"
 def Paths.launch (p : Paths) : FilePath := p.out / "launch"
@@ -761,10 +756,9 @@ structure Verified where
   firstLine : String
   policy : String
   plain : Bool
-  bigNat : Bool
   deriving ToJson
 
-/-- `ixcc verify-exe --uncertified`; accepted only as a plain executable without a BigNat line. -/
+/-- `ixcc verify-exe --uncertified`; accepted only as a plain executable. -/
 def verifyExe (o : Opts) (exe : FilePath) (log : FilePath) : IO Verified := do
   let ixcc ← toolPath o.ixcc
   let r ← exec ixcc ["verify-exe", exe.toString, "--uncertified", "--stats"]
@@ -772,12 +766,11 @@ def verifyExe (o : Opts) (exe : FilePath) (log : FilePath) : IO Verified := do
   let lines := r.stdout.splitOn "\n"
   let first := lines.headD ""
   let plain := hasSubstr first "kind plain"
-  let bigNat := lines.any (·.startsWith "bignat:")
   let policy := match first.splitOn "policy " with
     | _ :: rest :: _ => (rest.splitOn ",").headD ""
     | _ => ""
-  return { ok := r.exitCode == 0 && plain && !bigNat, exitCode := r.exitCode.toNat,
-           firstLine := first, policy, plain, bigNat }
+  return { ok := r.exitCode == 0 && plain, exitCode := r.exitCode.toNat,
+           firstLine := first, policy, plain }
 
 structure ProvenanceNote where
   found : Bool
@@ -900,15 +893,6 @@ def build (o : Opts) (f : FixtureSpec) : IO Bool := do
   let l ← exec "leanc" ["-O3", "-DNDEBUG", "-o", p.natLean.toString, (p.out / s!"{f.natTwin}.c").toString]
   unless l.exitCode == 0 do
     throw (IO.userError s!"leanc {f.natTwin} exited {l.exitCode}:\n{firstLines l.stderr 30}")
-  -- the Nat twin on the side path (baseline only)
-  let mut bignat := "not built (no --bignat-lib)"
-  if let some lib := o.bignatLib then
-    let lib ← toolPath lib
-    let b ← ixccCompile o p f.natTwin p.natBignat ["--uncertified", "--rc", "off", "--bignat", "--opt", "--bignat-lib", lib]
-    IO.FS.writeFile (p.out / "nat-bignat.compile.log") (b.stdout ++ b.stderr)
-    bignat := if b.exitCode == 0 then "built (diagnostic: --rc off --bignat --opt, no source-to-object theorem)"
-      else s!"failed (exit {b.exitCode}): {firstLines b.stderr 3}"
-    say s!"nat-bignat: {bignat}"
   -- the GMP twins and the launcher
   let hard : Array (String × Option String) := #[("NIX_HARDENING_ENABLE", some "")]
   let cc ← envOr o.cc "BENCH_GCC"
@@ -942,7 +926,7 @@ def build (o : Opts) (f : FixtureSpec) : IO Bool := do
     ("subject_mode", toJson certifiedMode), ("verify", toJson v), ("provenance", toJson prov),
     ("fir_closures", toJson cl), ("closure", toJson cs),
     ("subject_sha256", toJson (← sha256 p.subject)),
-    ("nat_bignat", toJson bignat), ("gmp", toJson gmp), ("gmp_bwl", toJson gmpBwl),
+    ("gmp", toJson gmp), ("gmp_bwl", toJson gmpBwl),
     ("launch", toJson launch)]
   IO.FS.writeFile (p.out / "build.json") (j.pretty ++ "\n")
   -- R11: a function value that survives to a closure fails the build (every fixture and rule probe showed 0
@@ -1105,8 +1089,6 @@ def rowsOf (p : Paths) : IO (List Row) := do
   let all : List Row := [
     { name := "ixmp", exe := p.subject, code := fun op => some op.code,
       note := "the subject, ixcc --rc on --opt --embed-cert (certified route)" },
-    { name := "bignat", exe := p.natBignat, code := fun op => some op.code,
-      note := "the Nat twin, ixcc --rc off --bignat --opt (side path: diagnostic baseline)" },
     { name := "lean", exe := p.natLean, code := fun op => some op.code,
       note := "the Nat twin, lean -c + leanc -O3 (Lean's runtime GMP)" },
     { name := "gmp-mpz", exe := p.gmp, code := fun op => some op.code,
@@ -1177,8 +1159,7 @@ def timeArgs (op : OpSpec) (code n reps : Nat) : List String :=
   let (na, nb, kind) := op.timeShape n
   [toString code, toString na, toString nb, toString (64 + kind), toString reps]
 
-/-- Choose `N` so that `N` operations take about `--target-ms`; the side-path row is capped so its
-immortal arena stays below 16 GiB. -/
+/-- Choose `N` so that `N` operations take about `--target-ms`. -/
 def calibrate (o : Opts) (p : Paths) (row : Row) (op : OpSpec) (code n : Nat) :
     IO (Except String Nat) := do
   let base ← launchRun o p row.exe (timeArgs op code n 1)
@@ -1186,24 +1167,20 @@ def calibrate (o : Opts) (p : Paths) (row : Row) (op : OpSpec) (code n : Nat) :
   | .error e => return .error e
   | .ok b =>
     let mut r := 10
-    let mut est : Option (Float × Float) := none
+    let mut est : Option Float := none
     for _ in [0:10] do
       match ← launchRun o p row.exe (timeArgs op code n r) with
       | .error e => return .error e
       | .ok t =>
         let dt := t.wallNs.toFloat - b.wallNs.toFloat
         if dt > 30e6 || t.wallNs > 20000000000 then
-          let rss := (t.maxrssKib.toFloat - b.maxrssKib.toFloat) * 1024 / (r - 1).toFloat
-          est := some (max dt 1 / (r - 1).toFloat, rss)
+          est := some (max dt 1 / (r - 1).toFloat)
           break
         r := r * 10
     match est with
     | none => return .ok r
-    | some (perOp, rssPerOp) =>
-      let n0 := (o.targetMs.toFloat * 1e6 / perOp).toUInt64.toNat
-      let cap := if row.name == "bignat" && rssPerOp > 0 then
-          (16 * 1073741824 / rssPerOp).toUInt64.toNat else n0
-      return .ok (max 2 (min n0 cap))
+    | some perOp =>
+      return .ok (max 2 (o.targetMs.toFloat * 1e6 / perOp).toUInt64.toNat)
 
 def time (o : Opts) (f : FixtureSpec) : IO Unit := do
   let p ← paths o f

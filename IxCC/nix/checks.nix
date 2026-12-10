@@ -77,8 +77,6 @@
     "tests-kernel-front"
     "tests-soundness"
     "tests-bignat"
-    "tests-bignat-slowpath"
-    "tests-bignat-nativediff"
     "tests-ixmp"
     "ixmp-ground"
     "ixmp-shape"

@@ -17,9 +17,6 @@ An entry applies no `Nat` operation to an operand except through `toLimbs`; the 
 are, so those algorithms' arithmetic on the count is ordinary `Nat` arithmetic and is exact for
 every count.
 
-These replace the entries over `SlowNat` (`IxCC.BigNat.Entry`), which stay only for the frozen
-`--bignat` side path and are to be removed with it.
-
 ## Internal quantities (a statement, not proved)
 
 Compiled through the pipeline, every `Nat` operation inside the library has a fast path and a

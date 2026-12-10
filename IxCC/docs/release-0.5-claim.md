@@ -301,7 +301,7 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 
 | Request | Result |
 |---|---|
-| `--bignat` at `grounded` or `shaped` | Refused. `--bignat` requires `--uncertified` / `--replay-only`. |
+| `--bignat`, `--bignat-lib` | Refused, exit 2: unknown options (the route is retired). |
 | At the default level, a program that grounding or the shape check rejects for any reason other than root 0's result type | Refused, exit 1. The only fallback is from the scalar shape check to the array route (§1), at the same level. |
 | A root the shape check types whose result type the scalar grounding check refuses (`resultType`: a first-order data result of `Nat`s on the plain-RC route), `-o` | Grounded if the data-result gate accepts (§2). Otherwise it falls back to shaped at the default level, with a note, and `--grounded` refuses it (`ground.tier1: resultType: …; data-result grounding: …`). |
 | At the default level, a root whose result the shape check does not type (anything but `Nat`, on the plain-RC route a first-order data tree of `Nat`s, and on the zero-RC route an enumeration) | Falls back to replay-only, with a note (§2). |
@@ -309,15 +309,10 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 | `--exe` on a root whose result is data (anything but a `Nat` or a constructor without fields) | Refused (`exe.result`) at every level; compile it with `-o` (§2). |
 | `--grounded` with `--machine` or several roots | Refused. |
 | `verify-exe` on a file whose trailer records a level below the requested one | Refused. |
-| `verify-exe` on a BigNat file without `--bignat-lib` / `--expect-bignat-digest` | Refused. |
 | `thread-exe` / `threads` / `--threads` | Refused, exit 2. Thread executables link a worker object that no certificate replay checks, and `thread-exe verify` checks headers only. |
 | `--check-ct` or `--split-recheck` without `--experimental` | Refused, exit 2. |
 | `--isa v3` with `--exe`, without `--no-embed-cert` | Refused, exit 2. The trailer does not record the target. |
 | `--no-embed-cert` together with `--embed-cert` or `--cert-mode` | Refused, exit 2. |
-
-When `verify-exe` accepts a BigNat file, it prints `executable replayed, NOT verified` and
-names the trust flag the acceptance relied on. BigNat's `lowerRepBig` refinement is unproved,
-and every end-to-end theorem assumes `isBigNat = false`.
 
 ## 5. Experimental and advisory
 
@@ -348,8 +343,8 @@ secret data.
   rotates by whole bytes stay `psrld`/`pslld`/`por`; `pshufb` is emitted only for v3).
   `--isa v3` opts into BMI2 (`mulx`, `shlx`/`shrx`/`sarx`, `rorx`) and ADX carry chains.
 - **Other routes may still need x86-64-v3.** Plain RC without `--opt`, the standard-input
-  routes (`--stdin`) and `--bignat` select with `Xv.Select.select`. That emits BMI2 `mulx` for
-  every `mulWide64` limb operation, which the BigNat runtime and the limb primitives produce.
+  routes (`--stdin`) select with `Xv.Select.select`. That emits BMI2 `mulx` for every
+  `mulWide64` limb operation, which the limb primitives produce.
   `compile` refuses such a build when `--isa base` is given. Without a tier flag it keeps the
   build and prints a note on standard error that it requires x86-64-v3. A file that contains
   `mulx` gets `SIGILL` on a processor without BMI2.
@@ -412,7 +407,7 @@ The theorems hold under the following assumptions.
   in `docs/trusted-externs.json` are trusted to implement the functions the theorems are about.
 - **The CLI shell.** Everything `compile` and `check-cert` decide after reading their inputs is
   one pure function, `Cli.compileCore`. The exception is `compile --no-opt` without a sidecar,
-  a given certificate or `--bignat`. That run goes through `Cli.defaultPlan?`: an IO wrapper
+  or a given certificate. That run goes through `Cli.defaultPlan?`: an IO wrapper
   around `Compile.check` and `Compile.build`, with its own trailer embedding (`embedOutput`),
   which also verifies its output. `compileCore` covers:
   - the `--rc` policy choice and the inline-budget retry;
@@ -426,7 +421,7 @@ The theorems hold under the following assumptions.
   - the executable build;
   - the tier check.
 
-  `Cli.compilePlan` reads the closure, sidecars, certificate and BigNat library, calls
+  `Cli.compilePlan` reads the closure, sidecars and certificate, calls
   `compileCore` once, then prints and writes what it returned. The following theorems are
   stated about that function (`IxCCCorrect/CliCompile.lean`, fenced in
   `IxCCCorrect/Fence.lean`):

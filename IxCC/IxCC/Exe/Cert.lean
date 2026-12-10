@@ -4,7 +4,7 @@ import IxCC.CompileClaim
 import IxCC.Recheck.Bytes
 import IxCC.Recheck.Rc.BytesReplay
 import IxCC.Recheck.OptReplayCore
-import IxCC.Recheck.BigNatReplayCore
+
 
 /-! # End-to-End Certified Executable Builder & Verifier (`ixcc verify-exe`)
 
@@ -120,12 +120,6 @@ is a certificate that does not parse (its reader's error). -/
 def policyOfArtifact (cfg : Recheck.Config) (inp : Recheck.Input) (a : Recheck.Artifact)
     (isPlainRc : Bool) (certText : String) : Except Err CompilePolicy :=
   if isPlainRc then .ok .plainRc
-  else if BigNatReplay.isBigNatCertText certText then do
-    let cert ← BigNatReplay.BigNatReplayCert.parse certText
-    unless cert.lib.isSome do
-      throw (Exe.err "exe.cert.bignat"
-        "embedded BigNat certificate must carry its compiled BigNat library")
-    pure .immortal
   else if OptReplay.isOptCertText certText then do
     let cert ← OptReplay.OptReplayCert.parse certText
     if Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc then
@@ -301,67 +295,6 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     certMode := modeSuccinct, certLevel, coreHash? := some coreHash, metrics? := some metrics
   }
 
-/-- Verifier-supplied trust anchor for `--bignat` (`ixcc/bignat-cert/1`) certificates.
-Both fields default to `none`, which fails closed on every BigNat certificate so
-an untrusted certificate can never authenticate its own embedded `CompiledBigNatLib`. -/
-structure BigNatTrust where
-  expectedDigest? : Option Ixon.Address := none
-  trustedLib? : Option Rt.BigNat.CompiledBigNatLib := none
-  deriving Inhabited
-
-/-- Resolve the `CompiledBigNatLib` to replay for a BigNat certificate `cert` under
-verifier-supplied `trust`:
-* Fails closed when both `trust.trustedLib?` and `trust.expectedDigest?` are `none`.
-* When `trust.expectedDigest? = some expectedDig` (and `trustedLib? = none`), requires
-  `cert.bigNatLibDigest == expectedDig` and `cert.lib = some embLib` (`BigNatReplay.run`
-  then verifies `bigNatLibDigest embLib == cert.bigNatLibDigest == expectedDig`).
-* When `trust.trustedLib? = some extLib`, replays strictly with `extLib` after verifying
-  `cert.bigNatLibDigest == bigNatLibDigest extLib`, matching `expectedDigest?` if also
-  given, and checking that any embedded `cert.lib` agrees with the trusted digest. -/
-def resolveBigNatLib (trust : BigNatTrust) (cert : BigNatReplay.BigNatReplayCert) :
-    Except Err Rt.BigNat.CompiledBigNatLib :=
-  match trust.trustedLib?, trust.expectedDigest? with
-  | none, none =>
-    .error (Exe.err "exe.cert.bignat"
-      "BigNat certificate refused without verifier-supplied --bignat-lib or --expect-bignat-digest")
-  | none, some expectedDig =>
-    if cert.bigNatLibDigest != expectedDig then
-      .error (Exe.err "exe.cert.bignat"
-        s!"BigNat library digest {cert.bigNatLibDigest.toHex} does not match expected {expectedDig.toHex}")
-    else
-      match cert.lib with
-      | some embLib => .ok embLib
-      | none =>
-        .error (Exe.err "exe.cert.bignat"
-          "embedded BigNat certificate omits compiled BigNat library")
-  | some extLib, none =>
-    let extDig := BigNatReplay.bigNatLibDigest extLib
-    if cert.bigNatLibDigest != extDig then
-      .error (Exe.err "exe.cert.bignat"
-        s!"BigNat library digest {cert.bigNatLibDigest.toHex} does not match trusted library digest {extDig.toHex}")
-    else
-      match cert.lib with
-      | some embLib =>
-        if BigNatReplay.bigNatLibDigest embLib == extDig then .ok extLib
-        else .error (Exe.err "exe.cert.bignat"
-          "embedded BigNat library digest disagrees with trusted --bignat-lib")
-      | none => .ok extLib
-  | some extLib, some expectedDig =>
-    let extDig := BigNatReplay.bigNatLibDigest extLib
-    if extDig != expectedDig then
-      .error (Exe.err "exe.cert.bignat"
-        s!"trusted --bignat-lib digest {extDig.toHex} does not match --expect-bignat-digest {expectedDig.toHex}")
-    else if cert.bigNatLibDigest != expectedDig then
-      .error (Exe.err "exe.cert.bignat"
-        s!"BigNat library digest {cert.bigNatLibDigest.toHex} does not match expected {expectedDig.toHex}")
-    else
-      match cert.lib with
-      | some embLib =>
-        if BigNatReplay.bigNatLibDigest embLib == expectedDig then .ok extLib
-        else .error (Exe.err "exe.cert.bignat"
-          "embedded BigNat library digest disagrees with expected digest")
-      | none => .ok extLib
-
 /-- Summary of a successfully verified certified executable. -/
 structure VerifiedExe where
   claim : CompileClaim
@@ -376,8 +309,6 @@ structure VerifiedExe where
   coreHash? : Option Ixon.Address := none
   metrics? : Option IxCC.QualityMetrics := none
   mode02? : Option CertMode02Payload := none
-  isBigNat : Bool := false
-  bigNatLibDigest? : Option Ixon.Address := none
   deriving Repr, Inhabited
 
 /-- Resolve `.ixe` closure bytes from `.ix.cert` and optional external `--closure`. -/
@@ -412,14 +343,12 @@ def parseEquationsJson (eqRaw : ByteArray) : Except Err Lean.Json :=
     | .error e => .error (Exe.err "exe.cert.eq" s!"invalid equations JSON: {e}")
 
 /-- Extract the `TableCert` from any certified certificate format (`ixcc/cert/1`,
-`ixcc/rc-cert/2`, `ixcc/opt-cert/1`, `ixcc/rc-opt-cert/1`, `ixcc/bignat-cert/1`). -/
+`ixcc/rc-cert/2`, `ixcc/opt-cert/1`, `ixcc/rc-opt-cert/1`). -/
 def tableCertOfText (policy : CompilePolicy) (certText : String) :
     Except String Src.Table.TableCert :=
   match policy with
   | .immortal =>
-    if BigNatReplay.isBigNatCertText certText then
-      (·.base.table) <$> BigNatReplay.BigNatReplayCert.ofText certText
-    else if OptReplay.isOptCertText certText then
+    if OptReplay.isOptCertText certText then
       (·.base.table) <$> OptReplay.OptReplayCert.ofText certText
     else
       CompileClaim.tableCertOfText policy certText
@@ -435,8 +364,7 @@ def tableCertOfText (policy : CompilePolicy) (certText : String) :
       CompileClaim.tableCertOfText policy certText
 
 /-- Verify the seed closure `S = {target} ∪ theorems(table)` for any certified
-certificate format (including `"ixcc/opt-cert/1"`, `"ixcc/rc-opt-cert/1"`,
-and `"ixcc/bignat-cert/1"`). -/
+certificate format (including `"ixcc/opt-cert/1"` and `"ixcc/rc-opt-cert/1"`). -/
 def checkCertSeedClosure (inp : Recheck.Input) (target : Ixon.Address)
     (policy : CompilePolicy) (certText : String)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
@@ -450,11 +378,7 @@ def checkCertCanonicalRelevance (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (certText : String) : Bool :=
   match policy with
   | .immortal =>
-    if BigNatReplay.isBigNatCertText certText then
-      match BigNatReplay.BigNatReplayCert.ofText certText with
-      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance
-      | .error _ => false
-    else if OptReplay.isOptCertText certText then
+    if OptReplay.isOptCertText certText then
       match OptReplay.OptReplayCert.ofText certText with
       | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance
       | .error _ => false
@@ -478,21 +402,10 @@ def checkCertCanonicalRelevance (cfg : Recheck.Config) (inp : Recheck.Input)
 /-- Verify decoded Ixon v5 `Definition.asserts` (`EM-0`) and written `@borrowed`/`@unique`
 ownership contracts (`Own.Plain.writtenHonouredE`, O1) for any certified certificate format. -/
 def checkCertDefAsserts (cfg : Recheck.Config) (inp : Recheck.Input)
-    (policy : CompilePolicy) (certText : String)
-    (bigNatTrust : BigNatTrust := {}) : Bool :=
+    (policy : CompilePolicy) (certText : String) : Bool :=
   match policy with
   | .immortal =>
-    if BigNatReplay.isBigNatCertText certText then
-      match BigNatReplay.BigNatReplayCert.ofText certText with
-      | .ok cert =>
-        match resolveBigNatLib bigNatTrust cert with
-        | .ok lib =>
-          match BigNatReplay.run cfg lib inp.program cert with
-          | .ok a => (BigNatReplay.checkBigNatWithReading inp.kernel.rd a cert).isOk
-          | .error _ => false
-        | .error _ => false
-      | .error _ => false
-    else if OptReplay.isOptCertText certText then
+    if OptReplay.isOptCertText certText then
       match OptReplay.OptReplayCert.ofText certText with
       | .ok cert =>
         match OptReplay.runOpt cfg inp.program cert with
@@ -523,33 +436,16 @@ def checkCertDefAsserts (cfg : Recheck.Config) (inp : Recheck.Input)
       CompileClaim.checkCertDefAsserts cfg inp policy certText
 
 /-- Verify a `CompileClaim` against `P` for any certified certificate format
-(`"ixcc/cert/1"`, `"ixcc/rc-cert/2"`, `"ixcc/opt-cert/1"`, `"ixcc/rc-opt-cert/1"`,
-and verifier-pinned `"ixcc/bignat-cert/1"`). -/
+(`"ixcc/cert/1"`, `"ixcc/rc-cert/2"`, `"ixcc/opt-cert/1"`, and `"ixcc/rc-opt-cert/1"`). -/
 def verifyProgramAny (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
-    (certText : String) (bigNatTrust : BigNatTrust := {}) : Bool :=
+    (certText : String) : Bool :=
   c.checkWellFormed &&
     match P.roots.head? with
     | some (rootAddr, _) =>
       if rootAddr == c.target then
         match c.policy with
         | .immortal =>
-          if BigNatReplay.isBigNatCertText certText then
-            match BigNatReplay.BigNatReplayCert.ofText certText with
-            | .ok cert =>
-              match resolveBigNatLib bigNatTrust cert with
-              | .ok lib =>
-                match BigNatReplay.run cfg lib P cert with
-                | .ok a =>
-                  match a.roots.head? with
-                  | some root =>
-                    CompileClaim.checkImmortalRoot a.front.src root &&
-                      (root.params == c.abiArity) &&
-                      (Ixon.Address.blake3Pure a.object == c.elfHash)
-                  | none => false
-                | .error _ => false
-              | .error _ => false
-            | .error _ => false
-          else if OptReplay.isOptCertText certText then
+          if OptReplay.isOptCertText certText then
             match OptReplay.OptReplayCert.ofText certText with
             | .ok cert =>
               match OptReplay.runOpt cfg P cert with
@@ -646,17 +542,10 @@ def requireBool (cond : Bool) (e : Err) : Except Err Unit :=
 /-- Replay the certificate according to `policy` (and certificate format tag) to
 obtain the checked `Recheck.Artifact`. -/
 def replayArtifact (cfg : Recheck.Config) (prog : Src.Program)
-    (policy : CompilePolicy) (certText : String)
-    (bigNatTrust : BigNatTrust := {}) : Except Err Recheck.Artifact :=
+    (policy : CompilePolicy) (certText : String) : Except Err Recheck.Artifact :=
   match policy with
   | .immortal =>
-    if BigNatReplay.isBigNatCertText certText then do
-      let cert ← (BigNatReplay.BigNatReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.parse" e
-      let lib ← resolveBigNatLib bigNatTrust cert
-      let bnArt ← BigNatReplay.run cfg lib prog cert
-      pure bnArt.toRecheckArtifact
-    else if OptReplay.isOptCertText certText then do
+    if OptReplay.isOptCertText certText then do
       let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
         Exe.err "exe.cert.parse" e
       let optArt ← OptReplay.runOpt cfg prog cert
@@ -777,24 +666,6 @@ def checkRcOptClaimFields (prog : Src.Program) (claim : CompileClaim)
       else false
     | none => false
 
-/-- Check the `CompileClaim` fields (`WellFormed`, target match, root shape,
-arity, and ELF object BLAKE3 hash) against an already-replayed certified `--bignat`
-`BigNatReplay.BigNatArtifact`. -/
-def checkBigNatClaimFields (prog : Src.Program) (claim : CompileClaim)
-    (a : BigNatReplay.BigNatArtifact) : Bool :=
-  claim.checkWellFormed &&
-    match prog.roots.head? with
-    | some (rootAddr, _) =>
-      if rootAddr == claim.target then
-        match a.roots.head? with
-        | some root =>
-          CompileClaim.checkImmortalRoot a.front.src root &&
-            (root.params == claim.abiArity) &&
-            (Ixon.Address.blake3Pure a.object == claim.elfHash)
-        | none => false
-      else false
-    | none => false
-
 /-- Typed replay outcome of `verifyCertSinglePassTyped`, preserving the exact
 route-specific artifact (including `Recheck.RcReplay.Front` on plain-RC routes
 rather than erasing it to an immortal `Recheck.Front`). -/
@@ -804,8 +675,6 @@ inductive VerifiedReplay where
   | plainRc (cert : Recheck.RcReplay.Cert) (art : Recheck.RcReplay.Artifact)
       (recheck : Recheck.Artifact)
   | rcOpt (cert : OptReplay.RcOptReplayCert) (art : OptReplay.RcOptArtifact)
-  | bigNat (cert : BigNatReplay.BigNatReplayCert) (lib : Rt.BigNat.CompiledBigNatLib)
-      (art : BigNatReplay.BigNatArtifact)
 
 /-- Project a `VerifiedReplay` to its unified `Recheck.Artifact` view. -/
 def VerifiedReplay.toRecheckArtifact : VerifiedReplay → Recheck.Artifact
@@ -813,34 +682,17 @@ def VerifiedReplay.toRecheckArtifact : VerifiedReplay → Recheck.Artifact
   | .opt _ a => a.toRecheckArtifact
   | .plainRc _ _ a => a
   | .rcOpt _ a => a.toRecheckArtifact
-  | .bigNat _ _ a => a.toRecheckArtifact
 
 /-- Single-parse, single-replay certificate verification returning the exact typed
 `VerifiedReplay` witness (preserving `Recheck.RcReplay.Front`, `OptArtifact`, and
 `RcOptArtifact` for grounded shape verification without duplicate replay). -/
 def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
     (claim : CompileClaim) (certText : String)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (bigNatTrust : BigNatTrust := {}) :
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedReplay :=
   match claim.policy with
   | .immortal =>
-    if BigNatReplay.isBigNatCertText certText then do
-      let cert ← (BigNatReplay.BigNatReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let lib ← resolveBigNatLib bigNatTrust cert
-      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
-        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-      let bnArt ← BigNatReplay.run cfg lib inp.program cert
-      let () ← requireBool
-        (BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert).isOk
-        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-      let () ← requireBool (checkBigNatClaimFields inp.program claim bnArt)
-        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
-      pure (.bigNat cert lib bnArt)
-    else if OptReplay.isOptCertText certText then do
+    if OptReplay.isOptCertText certText then do
       let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
@@ -935,33 +787,17 @@ def verifyCertSinglePassTyped (cfg : Recheck.Config) (inp : Recheck.Input)
 /-- Single-parse, single-replay certificate verification for `verifyExeBytes`.
 Parses `certText` once and replays `Recheck.run` / `Recheck.runWithContracts` /
 `Recheck.RcReplay.runUnified` / `OptReplay.runOpt` / `OptReplay.runOptWithContracts` /
-`OptReplay.runOptRc` / `BigNatReplay.run` once, while checking the exact same
+`OptReplay.runOptRc` once, while checking the exact same
 logical invariants as `checkCertSeedClosure`, `checkCertCanonicalRelevance`,
 `checkCertDefAsserts`, `replayArtifact`, and `verifyProgramAny`
 (`verifyCertSinglePass_ok_iff`). -/
 def verifyCertSinglePass (cfg : Recheck.Config) (inp : Recheck.Input)
     (claim : CompileClaim) (certText : String)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (bigNatTrust : BigNatTrust := {}) :
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err Recheck.Artifact :=
   match claim.policy with
   | .immortal =>
-    if BigNatReplay.isBigNatCertText certText then do
-      let cert ← (BigNatReplay.BigNatReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let lib ← resolveBigNatLib bigNatTrust cert
-      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
-        Exe.err "exe.cert.kf4" e
-      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
-        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-      let bnArt ← BigNatReplay.run cfg lib inp.program cert
-      let () ← requireBool
-        (BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert).isOk
-        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-      let () ← requireBool (checkBigNatClaimFields inp.program claim bnArt)
-        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
-      pure bnArt.toRecheckArtifact
-    else if OptReplay.isOptCertText certText then do
+    if OptReplay.isOptCertText certText then do
       let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
         Exe.err "exe.cert.kf4" e
       let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
@@ -1057,17 +893,16 @@ def verifyCertSinglePass (cfg : Recheck.Config) (inp : Recheck.Input)
 `verifyCertSinglePass`). -/
 def verifyCertMultiPass (cfg : Recheck.Config) (inp : Recheck.Input)
     (claim : CompileClaim) (certText : String)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (bigNatTrust : BigNatTrust := {}) :
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err Recheck.Artifact := do
   let _ ← (checkCertSeedClosure inp claim.target claim.policy certText limits).mapError fun e =>
     Exe.err "exe.cert.kf4" e
   let () ← requireBool (checkCertCanonicalRelevance cfg inp claim.policy certText)
     (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-  let () ← requireBool (checkCertDefAsserts cfg inp claim.policy certText bigNatTrust)
+  let () ← requireBool (checkCertDefAsserts cfg inp claim.policy certText)
     (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-  let a ← replayArtifact cfg inp.program claim.policy certText bigNatTrust
-  let () ← requireBool (verifyProgramAny cfg inp.program claim certText bigNatTrust)
+  let a ← replayArtifact cfg inp.program claim.policy certText
+  let () ← requireBool (verifyProgramAny cfg inp.program claim certText)
     (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
   pure a
 
@@ -1111,8 +946,7 @@ plain-RC routes — in a single pass with zero duplicate replay). -/
 def verifyExeBytesTyped (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (bigNatTrust : BigNatTrust := {}) :
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err (VerifiedExe × VerifiedReplay) := do
   let (coreSz, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
     Exe.err "exe.cert.trailer" e.render
@@ -1136,19 +970,12 @@ def verifyExeBytesTyped (exeBytes : ByteArray)
     let cfg := Recheck.Config.forInput selCfg inp
     let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
       (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
-    let rep ← verifyCertSinglePassTyped cfg inp claim certText limits bigNatTrust
+    let rep ← verifyCertSinglePassTyped cfg inp claim certText limits
     let a := rep.toRecheckArtifact
     let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
     let expectedCore ← rebuildExpectedCore a payload.exeKind layout
     let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
       (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
-    let isBn := (claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText
-    let bnDig? :=
-      if isBn then
-        match BigNatReplay.BigNatReplayCert.ofText certText with
-        | .ok c => some c.bigNatLibDigest
-        | .error _ => none
-      else none
     pure ({
       claim
       exeKind := payload.exeKind
@@ -1159,8 +986,6 @@ def verifyExeBytesTyped (exeBytes : ByteArray)
       objectSize := a.object.size
       certMode := modeRecheck
       certLevel := payload.certLevel
-      isBigNat := isBn
-      bigNatLibDigest? := bnDig?
     }, rep)
   else if mode == modeSuccinct then do
     let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
@@ -1194,7 +1019,7 @@ def verifyExeBytesTyped (exeBytes : ByteArray)
     let cfg := Recheck.Config.forInput selCfg inp
     let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
       (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
-    let rep ← verifyCertSinglePassTyped cfg inp claim certText limits bigNatTrust
+    let rep ← verifyCertSinglePassTyped cfg inp claim certText limits
     let a := rep.toRecheckArtifact
     let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
     let expectedCore ← rebuildExpectedCore a payload.exeKind layout
@@ -1205,13 +1030,6 @@ def verifyExeBytesTyped (exeBytes : ByteArray)
       (IxCC.checkMode02Header m02 expectedCore claim.env roleTableAddr claim.target layout metrics)
       (Exe.err "exe.cert.mode02"
         "mode 0x02 header (coreHash/claim/layout/metrics) does not match verified executable")
-    let isBn := (claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText
-    let bnDig? :=
-      if isBn then
-        match BigNatReplay.BigNatReplayCert.ofText certText with
-        | .ok c => some c.bigNatLibDigest
-        | .error _ => none
-      else none
     pure ({
       claim
       exeKind := payload.exeKind
@@ -1225,8 +1043,6 @@ def verifyExeBytesTyped (exeBytes : ByteArray)
       coreHash? := some m02.coreHash
       metrics? := some metrics
       mode02? := some m02
-      isBigNat := isBn
-      bigNatLibDigest? := bnDig?
     }, rep)
   else
     throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
@@ -1236,24 +1052,21 @@ exact replayed `Recheck.Artifact`. -/
 def verifyExeBytesCore (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (bigNatTrust : BigNatTrust := {}) :
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err (VerifiedExe × Recheck.Artifact) :=
   (fun p => (p.1, p.2.toRecheckArtifact)) <$>
-    verifyExeBytesTyped exeBytes extEnv? extEq? limits bigNatTrust
+    verifyExeBytesTyped exeBytes extEnv? extEq? limits
 
 /-- Deterministically verify a hardened `.ix.cert` (Mode `0x01` replay OR Mode
 `0x02` replay-backed envelope) certified executable from its raw file bytes (plus
 optional external `.ixe` closure and equations JSON bytes when omitted from or
-cross-checked against `.ix.cert`, and optional verifier-supplied `bigNatTrust`
-required to accept `"ixcc/bignat-cert/1"` certificates). -/
+cross-checked against `.ix.cert`). -/
 def verifyExeBytes (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (bigNatTrust : BigNatTrust := {}) :
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExe :=
-  (·.1) <$> verifyExeBytesCore exeBytes extEnv? extEq? limits bigNatTrust
+  (·.1) <$> verifyExeBytesCore exeBytes extEnv? extEq? limits
 
 /-! ## Standard-input executables (`--stdin`)
 
@@ -1577,10 +1390,9 @@ standard-input executable, `verifyExeBytes` for the others. -/
 def verifyExeBytesAny (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (bigNatTrust : BigNatTrust := {}) :
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExe :=
   if isBytesExePayload exeBytes then verifyExeBytesStdin exeBytes extEnv? extEq? limits
-  else verifyExeBytes exeBytes extEnv? extEq? limits bigNatTrust
+  else verifyExeBytes exeBytes extEnv? extEq? limits
 
 end IxCC.Exe.Cert

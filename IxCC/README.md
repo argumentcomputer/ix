@@ -39,7 +39,7 @@ verifier ELF (`34.76 ms` median verification via `OuterCompiled.verifyEp1Balance
 and the certified-kernel front end (`Src.KernelFront`) are implemented, from Src
 through register allocation and the Lir RC runtime to ELF (`--rc auto|on|off`).
 `Recheck.sound`, `Recheck.RcReplay.soundUnified`, `Recheck.OptReplay.runOpt_sound`,
-`Recheck.BigNatReplay.run_sound`, `Compiler.compile_sound`, `CompileClaim`,
+`Compiler.compile_sound`, `CompileClaim`,
 `Ring0` (`verifyRing0Sip_sound`), and `IxCCCorrect.Ep1Bridge.endToEnd_bytes_of*`
 prove the accepted recheck, replay, and claim-verification paths correct
 relative to the source evaluator (and grounded in `IxCK.Kernel.Model` via
@@ -48,11 +48,10 @@ relative to the source evaluator (and grounded in `IxCK.Kernel.Model` via
 
 **What compiles today.** First-order and closed-world higher-order (via P8
 defunctionalisation, inlining and specialisation) Lean programs over `Nat`
-(63-bit tagged scalars or arbitrary-precision via `--bignat` and Phase B `IxMP`
-`mulFast`), fixed-width words (`UInt8`–`UInt64`, `USize`), inductive types,
-monomorphic unboxed arrays and `ByteArray` (`--exe --stdin`), with recursion
-through equation theorems. Memory is immortal or general plain reference counting
-(constructors of up to 254 scanned fields). Roots take up to five `Nat`
+(63-bit tagged scalars; arbitrary precision through Phase B `IxMP` `mulFast`), fixed-width
+words (`UInt8`–`UInt64`, `USize`), inductive types, monomorphic unboxed arrays and
+`ByteArray` (`--exe --stdin`), with recursion through equation theorems. Memory is immortal or
+general plain reference counting (constructors of up to 254 scanned fields). Roots take up to five `Nat`
 arguments (or a single `ByteArray` from standard input under `--exe --stdin`, or
 a numeric state machine under `--exe --machine`) and return a `Nat`, an
 enumeration, or a first-order constructor tree. General strings and arbitrary
@@ -100,9 +99,7 @@ All compilation modes are now covered by certificate replay (`--uncertified`
 has been retired): `--rc on|auto` replays unified 12/12 RC array semantics
 (`Recheck.RcReplay.runUnified`), `--opt` replays validated `Lir` SSA
 optimization (`Recheck.OptReplay`, `"ixcc/opt-cert/1"` and `"ixcc/rc-opt-cert/1"`),
-and `--bignat` (with or without `--opt`) replays certified arbitrary-precision
-`Nat` compilation (`Recheck.BigNatReplay`, `"ixcc/bignat-cert/1"`), all with
-certified provenance notes, `--emit-cert`/`check-cert`, `--exe --embed-cert`
+all with certified provenance notes, `--emit-cert`/`check-cert`, `--exe --embed-cert`
 (Mode `0x01` and `0x02`), and `verify-exe`
 ([the command line](docs/compiler-design.md#the-command-line-fails-closed)).
 

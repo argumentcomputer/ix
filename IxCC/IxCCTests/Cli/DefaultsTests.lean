@@ -4,8 +4,8 @@ import IxCC.Compile
 /-! # Production Defaults & CLI Option Parsing Tests (`IxCCTests.Cli.DefaultsTests`)
 
 Unit guards for `IxCC.Compile.Options` and `IxCC.Cli` production defaults, `--no-opt` /
-`--opt` handling, `--rc auto|on|off` modes, `--bignat` implicit RC normalization and
-conflict refusal, removal of retired/legacy flags, and modular subcommand/hook dispatch. -/
+`--opt` handling, `--rc auto|on|off` modes, removal of retired/legacy flags (`--bignat`),
+and modular subcommand/hook dispatch. -/
 
 set_option autoImplicit false
 
@@ -36,7 +36,7 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 
 #guard expectOk base fun o =>
   o.command == "compile" && o.rc == .auto && !o.rcExplicit &&
-  o.opt && !o.optExplicit && !o.bignat && !o.defaultPath
+  o.opt && !o.optExplicit && !o.defaultPath
 
 #guard expectOk (base ++ ["--opt"]) fun o =>
   o.opt && o.optExplicit && o.rc == .auto && !o.defaultPath
@@ -74,23 +74,10 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
   "certification: grounded; checked on the compiled artifact only"
 #guard qualifyNoEmbed false "certification: grounded" == "certification: grounded"
 
-/-! ## `--bignat` implicit RC resolution & explicit conflict rejection -/
+/-! ## `--bignat` is not an option -/
 
--- `--bignat` needs `--uncertified` (the certified levels refuse it)
 #guard expectErr (base ++ ["--bignat"])
-
-#guard expectOk (base ++ ["--uncertified", "--bignat"]) fun o =>
-  o.bignat && o.rc == .off && !o.rcExplicit && o.opt
-
-#guard expectOk (base ++ ["--uncertified", "--bignat", "--no-opt"]) fun o =>
-  o.bignat && o.rc == .off && !o.opt && o.optExplicit
-
-#guard expectOk (base ++ ["--uncertified", "--bignat", "--rc", "off"]) fun o =>
-  o.bignat && o.rc == .off && o.rcExplicit
-
-#guard expectErr (base ++ ["--bignat", "--rc", "on"])
-#guard expectErr (base ++ ["--bignat", "--rc", "auto"])
-#guard expectErr (base ++ ["--exe", "a.out", "--bignat", "--machine"])
+#guard expectErr (base ++ ["--uncertified", "--bignat"])
 
 /-! ## `check-cert`, `compile --cert`, and `verify-exe` with default `opt = true` -/
 

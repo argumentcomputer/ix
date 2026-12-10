@@ -339,7 +339,6 @@ def _root_.IxCC.Exe.Cert.VerifiedReplay.srcPlainEval :
   | .opt _ a => IxCC.Exe.Plain.srcPlainEval a.front.src a.front.checked a.front.view
   | .plainRc _ rcArt _ => IxCC.Exe.Plain.srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view
   | .rcOpt _ rcOptArt => IxCC.Exe.Plain.srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view
-  | .bigNat _ _ _ => fun _ _ => False
 
 /-- Exact source trap relation of a `VerifiedReplay` (`SourceTraps` against its
 route-specific viewed source). -/
@@ -349,7 +348,6 @@ def _root_.IxCC.Exe.Cert.VerifiedReplay.srcTraps :
   | .opt _ a => SourceTraps a.front.source
   | .plainRc _ rcArt _ => SourceTraps rcArt.front.source
   | .rcOpt _ rcOptArt => SourceTraps rcOptArt.front.source
-  | .bigNat _ _ _ => fun _ => False
 
 /-- **End-to-end zero-escape shipped-file soundness for the shape-level verifier (`IxCC.verifyExeBytesShapeChecked`)**:
 when `IxCC.verifyExeBytesShapeChecked` accepts a trailered `.ix.cert` plain executable
@@ -375,9 +373,9 @@ theorem verifyExeBytesShapeChecked_plain_trailer_sound_at {exeBytes : ByteArray}
       (cl : CompileClaim.ClosureAccepted inp g.verified.claim.target tc limits)
       (rep : Exe.Cert.VerifiedReplay) (inpExe : X86.Exe.Input) (ce : X86.Exe.Certified inpExe),
       let cfg : Recheck.Config := Recheck.Config.forInput { names := g.verified.rootNames } inp
-      Exe.Cert.TypedReplayValid cfg inp.program g.verified.claim.policy certText {} rep ∧
+      Exe.Cert.TypedReplayValid cfg inp.program g.verified.claim.policy certText rep ∧
       ReplayShapeOk g.verified.claim.abiArity g.shapeMode g.shapeCert rep ∧
-      Exe.Cert.checkCertDefAsserts cfg inp g.verified.claim.policy certText {} = true ∧
+      Exe.Cert.checkCertDefAsserts cfg inp g.verified.claim.policy certText = true ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
@@ -407,10 +405,10 @@ theorem verifyExeBytesShapeChecked_plain_trailer_sound_at {exeBytes : ByteArray}
               ¬ Unspecified shippedImg t_img ∧
               ∀ addr, OutsideSegments inpExe.layout.segments addr →
                 t_img.core.memory.bytes addr = s_img.core.memory.bytes addr))) := by
-  obtain ⟨-, -, inp0, certText0, rep, htyped, hshOk, -, -⟩ := verifyExeBytesShapeChecked_sound_at h
+  obtain ⟨-, inp0, certText0, rep, htyped, hshOk, -, -⟩ := verifyExeBytesShapeChecked_sound_at h
   obtain ⟨payloadBytes, _, _, _, certText, inp, tc, cl, expectedCore,
     htvalid, hrootParams, -, -, -, -, -, -, -, hacc, hrest, hmod, -, hass, -, hchk, -, -, -, -,
-    -, -, -, hPlain, -⟩ := Exe.Cert.verifyExeBytesTyped_sound_at htyped
+    -, -, hPlain, -⟩ := Exe.Cert.verifyExeBytesTyped_sound_at htyped
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
   subst hceEq
   have harity : inpExe.arity = g.verified.claim.abiArity := arity_eq_of_build_head hb hrootParams
@@ -600,8 +598,6 @@ theorem verifyExeBytesShapeChecked_plain_trailer_sound_at {exeBytes : ByteArray}
             hk | ⟨hlen, ns, hp, hst, -⟩
         · exact hk
         · exact absurd hst (hns ns ((parseArgsList_ok_length hp).trans hlen))
-  | bigNat _ _ _ =>
-    exact hshOk.elim
 
 /-- **End-to-end zero-escape shipped-file soundness for the shape-level verifier (`IxCC.verifyExeBytesShapeChecked`)**:
 when `IxCC.verifyExeBytesShapeChecked` accepts a trailered `.ix.cert` plain executable
@@ -626,9 +622,9 @@ theorem verifyExeBytesShapeChecked_plain_trailer_sound {exeBytes : ByteArray}
       (cl : CompileClaim.ClosureAccepted inp g.verified.claim.target tc Src.KernelFront.defaultLimits)
       (rep : Exe.Cert.VerifiedReplay) (inpExe : X86.Exe.Input) (ce : X86.Exe.Certified inpExe),
       let cfg : Recheck.Config := Recheck.Config.forInput { names := g.verified.rootNames } inp
-      Exe.Cert.TypedReplayValid cfg inp.program g.verified.claim.policy certText {} rep ∧
+      Exe.Cert.TypedReplayValid cfg inp.program g.verified.claim.policy certText rep ∧
       ReplayShapeOk g.verified.claim.abiArity g.shapeMode g.shapeCert rep ∧
-      Exe.Cert.checkCertDefAsserts cfg inp g.verified.claim.policy certText {} = true ∧
+      Exe.Cert.checkCertDefAsserts cfg inp g.verified.claim.policy certText = true ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
@@ -663,18 +659,18 @@ theorem verifyExeBytesShapeChecked_plain_trailer_sound {exeBytes : ByteArray}
 /-- **Anti-downgrade zero-escape shipped-file soundness (`verifyExeBytesCertified`)**:
 whenever `IxCC.verifyExeBytesCertified` accepts a plain `.ix.cert` executable and EITHER
 `minLevel ≠ .replayOnly` OR the embedded `CertLevel` is non-`replayOnly` (anti-downgrade:
-even when called with `minLevel = .replayOnly` and an arbitrary `bigNatTrust`), establishes
+even when called with `minLevel = .replayOnly`), establishes
 the full zero-escape shipped-file theorem (`verifyExeBytesShapeChecked_plain_trailer_sound`)
 across all 4 certified routes (`.zero`, `.opt`, `.plainRc`, `.rcOpt`) and both shape modes
 (`.scalar` `PlainExeOutcome`, `.array` `PlainExeOutcomeT`).
 Stated at any kernel `limits`. -/
 theorem verifyExeBytesCertified_plain_trailer_sound_at
     {minLevel : X86.Exe.Cert.CertLevel} {exeBytes : ByteArray}
-    {extEnv? extEq? : Option ByteArray} {bigNatTrust : Exe.Cert.BigNatTrust}
+    {extEnv? extEq? : Option ByteArray}
     {c : CertifiedVerifiedExe}
     {limits : Ix.Kernel.Admission.Limits}
     (h : IxCC.verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
-      limits bigNatTrust = .ok c)
+      limits = .ok c)
     (hlevel : minLevel ≠ .replayOnly ∨ c.verified.certLevel ≠ .replayOnly)
     (hkind : c.verified.exeKind = .plain) :
     ∃ (g : ShapeCheckedVerifiedExe) (payloadBytes : ByteArray) (certText : String)
@@ -684,9 +680,9 @@ theorem verifyExeBytesCertified_plain_trailer_sound_at
       g.verified = c.verified ∧
       c.shape? = some (g.shapeMode, g.shapeCert) ∧
       let cfg : Recheck.Config := Recheck.Config.forInput { names := c.verified.rootNames } inp
-      Exe.Cert.TypedReplayValid cfg inp.program c.verified.claim.policy certText {} rep ∧
+      Exe.Cert.TypedReplayValid cfg inp.program c.verified.claim.policy certText rep ∧
       ReplayShapeOk c.verified.claim.abiArity g.shapeMode g.shapeCert rep ∧
-      Exe.Cert.checkCertDefAsserts cfg inp c.verified.claim.policy certText {} = true ∧
+      Exe.Cert.checkCertDefAsserts cfg inp c.verified.claim.policy certText = true ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
@@ -729,17 +725,17 @@ theorem verifyExeBytesCertified_plain_trailer_sound_at
 /-- **Anti-downgrade zero-escape shipped-file soundness (`verifyExeBytesCertified`)**:
 whenever `IxCC.verifyExeBytesCertified` accepts a plain `.ix.cert` executable and EITHER
 `minLevel ≠ .replayOnly` OR the embedded `CertLevel` is non-`replayOnly` (anti-downgrade:
-even when called with `minLevel = .replayOnly` and an arbitrary `bigNatTrust`), establishes
+even when called with `minLevel = .replayOnly`), establishes
 the full zero-escape shipped-file theorem (`verifyExeBytesShapeChecked_plain_trailer_sound`)
 across all 4 certified routes (`.zero`, `.opt`, `.plainRc`, `.rcOpt`) and both shape modes
 (`.scalar` `PlainExeOutcome`, `.array` `PlainExeOutcomeT`).
 The `defaultLimits` instance of `verifyExeBytesCertified_plain_trailer_sound_at`. -/
 theorem verifyExeBytesCertified_plain_trailer_sound
     {minLevel : X86.Exe.Cert.CertLevel} {exeBytes : ByteArray}
-    {extEnv? extEq? : Option ByteArray} {bigNatTrust : Exe.Cert.BigNatTrust}
+    {extEnv? extEq? : Option ByteArray}
     {c : CertifiedVerifiedExe}
     (h : IxCC.verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
-      Src.KernelFront.defaultLimits bigNatTrust = .ok c)
+      Src.KernelFront.defaultLimits = .ok c)
     (hlevel : minLevel ≠ .replayOnly ∨ c.verified.certLevel ≠ .replayOnly)
     (hkind : c.verified.exeKind = .plain) :
     ∃ (g : ShapeCheckedVerifiedExe) (payloadBytes : ByteArray) (certText : String)
@@ -749,9 +745,9 @@ theorem verifyExeBytesCertified_plain_trailer_sound
       g.verified = c.verified ∧
       c.shape? = some (g.shapeMode, g.shapeCert) ∧
       let cfg : Recheck.Config := Recheck.Config.forInput { names := c.verified.rootNames } inp
-      Exe.Cert.TypedReplayValid cfg inp.program c.verified.claim.policy certText {} rep ∧
+      Exe.Cert.TypedReplayValid cfg inp.program c.verified.claim.policy certText rep ∧
       ReplayShapeOk c.verified.claim.abiArity g.shapeMode g.shapeCert rep ∧
-      Exe.Cert.checkCertDefAsserts cfg inp c.verified.claim.policy certText {} = true ∧
+      Exe.Cert.checkCertDefAsserts cfg inp c.verified.claim.policy certText = true ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧

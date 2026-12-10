@@ -15,8 +15,8 @@ open IxCC.X86.Exe.Cert
 
 theorem verifyExeBytesCertified_grounded {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
-    (h : verifyExeBytesCertified .grounded exeBytes extEnv? extEq? limits bigNatTrust = .ok vc) :
+    {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified .grounded exeBytes extEnv? extEq? limits = .ok vc) :
     ∃ vg : VerifiedExeGrounded, vg.verified = vc.verified ∧
       (verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg ∨
        verifyExeBytesGroundedT exeBytes extEnv? extEq? limits = .ok vg ∨
@@ -62,8 +62,8 @@ is one of the three shaped verifiers': `verifyExeBytesShaped` (scalar shape),
 input), with the same verified record. -/
 theorem verifyExeBytesCertified_shaped {minLevel : CertLevel} {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {bigNatTrust : BigNatTrust} {vc : VerifiedExeCertified}
-    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits bigNatTrust = .ok vc)
+    {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits = .ok vc)
     (hl : trailerCertLevel exeBytes = .ok .shaped) :
     ∃ vs : VerifiedExeShaped, vs.verified = vc.verified ∧
       (verifyExeBytesShaped exeBytes extEnv? extEq? limits = .ok vs ∨

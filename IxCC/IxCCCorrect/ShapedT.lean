@@ -79,7 +79,7 @@ theorem correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT {exe : ByteArray}
     (h : IxCC.Exe.Cert.verifyExeBytesShapedT exe extEnv? extEq? limits = .ok vs)
     (hkind : vs.verified.exeKind = .plain) :
     CorrectTodayShippedNoStuckAt limits vs.verified.claim exe := by
-  obtain ⟨-, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+  obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
     -, -, -, hing, henv, hrole, -, -, -, -, -, -, hvp, hchk, hshape, ⟨r0, hr0, har0⟩,
     hImmRun, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytesShapedT_sound_at h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
@@ -176,8 +176,8 @@ executable whose trailer records the shaped level**: the acceptance of the verif
 `CorrectTodayShippedNoStuckAt`, or the standard-input route's (`verifyExeBytesShapedBytes`). -/
 theorem shipped_of_verifyExeBytesCertified_shaped {minLevel : X86.Exe.Cert.CertLevel}
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} {vc : IxCC.Exe.Cert.VerifiedExeCertified}
-    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits trust = .ok vc)
+    {vc : IxCC.Exe.Cert.VerifiedExeCertified}
+    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits = .ok vc)
     (hl : IxCC.Exe.Cert.trailerCertLevel exe = .ok .shaped)
     (hkind : vc.verified.exeKind = .plain) :
     CorrectTodayShippedNoWrongAt limits vc.verified.claim exe ∨

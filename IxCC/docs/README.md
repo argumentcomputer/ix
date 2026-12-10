@@ -3,7 +3,7 @@
 This guide indexes current contracts, plans and evidence. At Release 0.5.0
 (Lean `4.34.1`, `0` native externs, `4` required Nix checks, `9,437` proof +
 `641` grounding + `339` target-statement axiom fences, `94/94` `RootUse`
-capstones), the scalar, general plain-RC, `--opt`, `--bignat`, and `--stdin`
+capstones), the scalar, general plain-RC, `--opt`, and `--stdin`
 recheck pipelines (`ixcc check-cert --stdin`, `ixcc verify-exe`), closed-world
 defunctionalisation (P8), Phase B `IxMP` (`mulFast`), standalone certified EP1
 STARK verifier ELF (`34.76 ms` median) with Route D `IxCCCorrect.Ep1Bridge`,

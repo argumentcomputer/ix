@@ -60,7 +60,7 @@ theorem v3_rejected_as_base {cfg : Recheck.Config} {P : Src.Program} {cert : Zer
 
 #guard (Cli.parse ["compile", "c.ixe", "-o", "c.o", "--isa", "v4"]).toBool == false
 #guard (Cli.parse ["compile", "c.ixe", "-o", "c.o", "--isa", "v3", "--no-opt"]).toBool
-#guard (Cli.parse ["compile", "c.ixe", "-o", "c.o", "--uncertified", "--isa", "base", "--bignat"]).toBool
+#guard (Cli.parse ["compile", "c.ixe", "-o", "c.o", "--uncertified", "--isa", "base"]).toBool
 #guard (Cli.parse ["verify-exe", "a.out", "--isa", "base"]).toBool
 #guard (Cli.parse ["verify-exe", "a.out", "--isa", "v4"]).toBool == false
 #guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--embed-cert", "--isa", "base"]).toBool

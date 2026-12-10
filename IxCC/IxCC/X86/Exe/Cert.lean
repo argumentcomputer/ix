@@ -278,8 +278,7 @@ end ExeKind
 
 /-- Certification level recorded in a `.ix.cert` trailer (Mode `0x01` byte `[9]` high nibble
 and Mode `0x02` header byte `[11]`):
-- `replayOnly` (`0`): certificate replay only (stuck-source escape present, e.g. `--bignat`
-  or explicit `--uncertified` opt-out).
+- `replayOnly` (`0`): certificate replay only (stuck-source escape present).
 - `shaped` (`1`): replay + HOOK (a) shape verified (`CompiledSound` /
   `CorrectTodayShippedNoWrong`; no stuck-source escape, source-evaluator relative).
 - `grounded` (`2`): replay + HOOK (a) shape + HOOK (b) kernel-meaning grounding verified

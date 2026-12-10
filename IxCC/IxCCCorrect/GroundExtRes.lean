@@ -276,16 +276,13 @@ theorem checkArtifactGroundedExt_ground {inp : Recheck.Input} {policy : CompileP
   · have hp' := hp
     simp only [Bool.and_eq_true] at hp'
     refine ⟨hp'.1, hp'.2, ?_⟩
-    by_cases hb : Recheck.BigNatReplay.isBigNatCertText certText = true
-    · simp [hp, hb, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind,
-        Except.bind] at h
-    · cases hr : Exe.Cert.relevanceOfCertText policy certText with
-      | error e =>
-        simp [hp, hb, hr, bind, Except.bind] at h
-      | ok ann =>
-        refine ⟨ann, ?_⟩
-        simp only [hp, hb, hr, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
-        exact mapError_eq_ok h
+    cases hr : Exe.Cert.relevanceOfCertText policy certText with
+    | error e =>
+      simp [hp, hr, bind, Except.bind] at h
+    | ok ann =>
+      refine ⟨ann, ?_⟩
+      simp only [hp, hr, ↓reduceIte, bind, Except.bind] at h
+      exact mapError_eq_ok h
   · simp [hp, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind, Except.bind] at h
 
 end IxCC.Correct

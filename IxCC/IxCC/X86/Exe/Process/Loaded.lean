@@ -127,8 +127,8 @@ private theorem slice_rodata_eq {bytes ro : ByteArray} {off n : Nat}
 /-- **Proved `.rodata` bridge to `X86.ELFRodata.RodataMapped`**:
 for any checked standalone executable `c` whose object carries a non-empty `.rodata` section
 `ro`, `LoadedRodata c m` establishes `X86.ELFRodata.RodataMapped (UInt64.ofNat rodataBase) ro m`,
-discharging the exact read-only memory invariant required by `Rt/Rc/Array/Invariant.lean`,
-`Rt/Proof/ArrayWire.lean`, and `Rt/BigNat/LowerBigProof.lean`. -/
+discharging the exact read-only memory invariant required by `Rt/Rc/Array/Invariant.lean`
+and `Rt/Proof/ArrayWire.lean`. -/
 theorem LoadedRodata.rodataMapped {f : Frame} {object : ByteArray}
     (c : Checked f object) {m : Memory} (hro : LoadedRodata c m)
     {ro : ByteArray} (hobj : ELFRead.rodata? object = some ro) (hpos : 0 < ro.size) :

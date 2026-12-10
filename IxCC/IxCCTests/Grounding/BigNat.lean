@@ -1,5 +1,4 @@
 import IxCC.BigNat.Bootstrap
-import IxCC.BigNat.Entry
 import IxCC.Recheck.Produce
 import IxCCGrounding.BigNatRoot
 import IxCCGrounding.Direct.Check
@@ -9,7 +8,7 @@ import IxCCTests.Grounding.Words
 /-! # `tests-grounding`: BigNat F6a (`Array`) + F6l (`LimbOps`) grounding suite
 
 Exercises the complete Layer-1 × Layer-3 grounding stack (`ArrayFire`, `LimbFire`, `BigNatBridge`,
-`LimbWord`, `BigNatRoot`) on the frozen pure-Lean `IxCC.BigNat` + `IxCC.BigNat.Entry` closure
+`LimbWord`, `BigNatRoot`) on the frozen pure-Lean `IxCC.BigNat` closure
 (`fixtures/bignat/bignat-ground.ixe` + `fixtures/bignat/bignat-ground.equations.json`), retiring
 the `bignat-layer3-src-array-fire` assumption:
 
@@ -21,7 +20,7 @@ the `bignat-layer3-src-array-fire` assumption:
 2. **Ground check (`groundCheckBigNat`)**: checks every conjunct of `checkPartsBigNat` (including
    `wordOnly`, `array`, `limb`, `listCtors`) plus `punitSortB`, `noCanonAB`, `litDefsB`,
    `strBasisB`, `headRegimeSB`, `instCheckB`, and `bigNatOkB` on `selEnv` across frozen
-   `IxCC.BigNat` and `IxCC.BigNat.Entry` roots.
+   `IxCC.BigNat` roots.
 3. **`BigNatBridge` & `LimbWord` decidable checks**: checks `falseBasisB`, `boolBasisB`,
    `boolTrueNeFalseB`, `natBeqStoredB`, `boolToNatB`, `condNatB`, `log2StoredB`, `prodBasisB`,
    `limbStmtB` × 5, `listBasisB`, `arrayBasisB`, `listCanonB`, `listOpsStoredB`,
@@ -54,19 +53,7 @@ def bigNatRoots : List String :=
   , "IxCC.BigNat.lor"
   , "IxCC.BigNat.xor"
   , "IxCC.BigNat.Bootstrap.bignatBeqNorm"
-  , "IxCC.BigNat.Bootstrap.bignatBleNorm"
-  , "IxCC.BigNat.Entry.add"
-  , "IxCC.BigNat.Entry.sub"
-  , "IxCC.BigNat.Entry.pred"
-  , "IxCC.BigNat.Entry.mul"
-  , "IxCC.BigNat.Entry.div"
-  , "IxCC.BigNat.Entry.mod"
-  , "IxCC.BigNat.Entry.beq"
-  , "IxCC.BigNat.Entry.ble"
-  , "IxCC.BigNat.Entry.blt"
-  , "IxCC.BigNat.Entry.land"
-  , "IxCC.BigNat.Entry.lor"
-  , "IxCC.BigNat.Entry.xor" ]
+  , "IxCC.BigNat.Bootstrap.bignatBleNorm" ]
 
 def opSeeds : List String :=
   [ "Array.emptyWithCapacity"
@@ -336,14 +323,7 @@ def run : IO Bool := do
       , "IxCC.BigNat.lor"
       , "IxCC.BigNat.xor"
       , "IxCC.BigNat.Bootstrap.bignatBeqNorm"
-      , "IxCC.BigNat.Bootstrap.bignatBleNorm"
-      , "IxCC.BigNat.Entry.add"
-      , "IxCC.BigNat.Entry.sub"
-      , "IxCC.BigNat.Entry.mul"
-      , "IxCC.BigNat.Entry.div"
-      , "IxCC.BigNat.Entry.mod"
-      , "IxCC.BigNat.Entry.beq"
-      , "IxCC.BigNat.Entry.ble" ]
+      , "IxCC.BigNat.Bootstrap.bignatBleNorm" ]
     for rnm in testedRoots do
       let rt ← findC rnm
       let sl := reachClosure src (rt :: basePins)

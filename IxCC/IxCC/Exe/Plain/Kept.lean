@@ -3069,8 +3069,7 @@ outcomes of `PlainExeOutcome` allowed on every input. -/
 theorem verifyExeBytes_plain_trailer_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {v : Exe.Cert.VerifiedExe}
     (h : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
-    (hkind : v.exeKind = .plain)
-    (hnoBigNat : v.isBigNat = false) :
+    (hkind : v.exeKind = .plain) :
     ∃ (payloadBytes : ByteArray) (inp : Recheck.Input) (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
       (a : Recheck.Artifact) (inpExe : X86.Exe.Input) (ce : X86.Exe.Certified inpExe)
@@ -3101,13 +3100,13 @@ theorem verifyExeBytes_plain_trailer_sound {exeBytes : ByteArray} {extEnv? extEq
                 started (fileBase + ce.plan.placement.dataOffset) <+: σ))) := by
   obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, hacc, hrest, hmod, -, -, -, hchk, -, -, -, -,
-    hImmRun, -, hRcRun, hPlain, -⟩ := Exe.Cert.verifyExeBytes_sound h
+    hImmRun, hRcRun, hPlain, -⟩ := Exe.Cert.verifyExeBytes_sound h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
   subst hceEq
   have hag := execAgree_trailer hchk
   cases hpol : v.claim.policy with
   | immortal =>
-    rcases hImmRun hnoBigNat (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
+    rcases hImmRun (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce,
         _, _, hacc, hrest, hmod, hb, .replay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
@@ -3119,7 +3118,7 @@ theorem verifyExeBytes_plain_trailer_sound {exeBytes : ByteArray} {extEnv? extEq
           ⟨fun {_} hσ => Opt.plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
            fun {_ _} hr => Opt.plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
   | zeroRc =>
-    rcases hImmRun hnoBigNat (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
+    rcases hImmRun (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce,
         _, _, hacc, hrest, hmod, hb, .replay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
@@ -3151,8 +3150,7 @@ produced `a` (`MachineReplaySource`). -/
 theorem verifyExeBytes_machine_trailer_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {v : Exe.Cert.VerifiedExe}
     (h : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
-    (hkind : v.exeKind = .machine)
-    (hnoBigNat : v.isBigNat = false) :
+    (hkind : v.exeKind = .machine) :
     let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
     ∃ (payloadBytes : ByteArray) (inp : Recheck.Input) (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
@@ -3186,7 +3184,7 @@ theorem verifyExeBytes_machine_trailer_sound {exeBytes : ByteArray} {extEnv? ext
   intro L
   obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, hacc, hrest, hmod, -, -, -, hchk, -, -, -, -,
-    hImmRun, -, hRcRun, -, hMach⟩ := Exe.Cert.verifyExeBytes_sound h
+    hImmRun, hRcRun, -, hMach⟩ := Exe.Cert.verifyExeBytes_sound h
   obtain ⟨root, ce, hb, hceEq⟩ := hMach hkind
   subst hceEq
   have hm : Exe.machine a = .ok root := by
@@ -3206,7 +3204,7 @@ theorem verifyExeBytes_machine_trailer_sound {exeBytes : ByteArray} {extEnv? ext
   have hag := execAgree_trailer hchk
   cases hpol : v.claim.policy with
   | immortal =>
-    rcases hImmRun hnoBigNat (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
+    rcases hImmRun (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, root, ce,
         _, _, hacc, hrest, hmod, hb, .replay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>
@@ -3218,7 +3216,7 @@ theorem verifyExeBytes_machine_trailer_sound {exeBytes : ByteArray} {extEnv? ext
           ⟨fun {_} hσ => X86.Exe.Cert.Opt.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
            fun {_ _} hr => X86.Exe.Cert.Opt.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩
   | zeroRc =>
-    rcases hImmRun hnoBigNat (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
+    rcases hImmRun (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, root, ce,
         _, _, hacc, hrest, hmod, hb, .replay hrun, hchk,
         fun {_} hargs {_ _} hload habNH heq =>

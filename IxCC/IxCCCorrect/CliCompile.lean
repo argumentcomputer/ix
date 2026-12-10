@@ -48,10 +48,10 @@ the executable verifier accepted its bytes, and whenever the verified claim name
 there are committed environment bytes for which `LayoutIs`, `Tier1` (or, for a standard-input
 executable, `Tier1Stdin`) and `Tier2` hold on those bytes, over `shippedClaim`. -/
 theorem Embedded.shipped_of_grounded.{u} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} (e : IxCC.Cli.Embedded limits trust)
+    (e : IxCC.Cli.Embedded limits)
     (hl : e.level = .grounded) :
     ∃ vc : IxCC.Exe.Cert.VerifiedExeCertified,
-      IxCC.Exe.Cert.verifyExeBytesCertified .grounded e.bytes none none limits trust = .ok vc ∧
+      IxCC.Exe.Cert.verifyExeBytesCertified .grounded e.bytes none none limits = .ok vc ∧
       ∀ roleTable, vc.verified.claim.roleTable = some roleTable →
         ∃ (vg : IxCC.Exe.Cert.VerifiedExeGrounded) (envBytes : ByteArray),
           vg.verified = vc.verified ∧
@@ -84,11 +84,11 @@ shipped-file theorem (`Embedded.shipped_of_grounded`). No fact about how `compil
 `r` is needed: the acceptance is a field of `Cli.Embedded`, which `Cli.embedCertified` fills
 with the verifier run it performed. -/
 theorem compileCore_embedded_grounded.{u} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} (r : IxCC.Cli.Compiled limits trust)
-    {e : IxCC.Cli.Embedded limits trust}
+    (r : IxCC.Cli.Compiled limits)
+    {e : IxCC.Cli.Embedded limits}
     (_hexe : r.exe = some (.embedded e)) (hl : e.level = .grounded) :
     ∃ vc : IxCC.Exe.Cert.VerifiedExeCertified,
-      IxCC.Exe.Cert.verifyExeBytesCertified .grounded e.bytes none none limits trust = .ok vc ∧
+      IxCC.Exe.Cert.verifyExeBytesCertified .grounded e.bytes none none limits = .ok vc ∧
       ∀ roleTable, vc.verified.claim.roleTable = some roleTable →
         ∃ (vg : IxCC.Exe.Cert.VerifiedExeGrounded) (envBytes : ByteArray),
           vg.verified = vc.verified ∧
@@ -111,9 +111,9 @@ trailer-less bytes for the optimised routes. -/
 theorem buildExecutable_plain {o : IxCC.Cli.Options} {cfg : Recheck.Config} {inp : Recheck.Input}
     {certRoots : List String} {cc : IxCC.Cli.CliCert} {text : String} {a : Recheck.Artifact}
     {bytes eqBytes : ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {trust : IxCC.Exe.Cert.BigNatTrust} {x : IxCC.Cli.ExeOut limits trust}
+    {x : IxCC.Cli.ExeOut limits}
     (hemb : o.embedCert = false) (hm : o.machine = false) (hs : o.stdin = false)
-    (h : IxCC.Cli.buildExecutable o cfg inp certRoots cc text a bytes eqBytes limits trust = .ok x) :
+    (h : IxCC.Cli.buildExecutable o cfg inp certRoots cc text a bytes eqBytes limits = .ok x) :
     ∃ (inp' : X86.Exe.Input) (ce : X86.Exe.Certified inp'),
       IxCC.Exe.build a o.layout = .ok ⟨inp', ce⟩ ∧ x = .core ce.bytes ce.plan.placement := by
   unfold IxCC.Cli.buildExecutable at h

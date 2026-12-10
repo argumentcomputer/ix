@@ -1,7 +1,7 @@
 /-! # IxMP fixture `ixmp-ndivmod`: the `Nat` twin
 
 The same computation as `IxmpNdivmod.lean` with Lean's `Nat` (`/`, `%`, `Nat.gcd`, `^`): the harness's
-independent oracle (`lean -c`, GMP) and, under `--bignat`, the side-path baseline row. Generator and
+independent oracle (`lean -c`, GMP). Generator and
 checksum copied from `IxmpNbitsNat.lean`. -/
 namespace IxmpNdivmodNat
 

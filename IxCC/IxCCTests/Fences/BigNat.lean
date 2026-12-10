@@ -2,7 +2,9 @@ import IxCC.BigNat.Proof
 import IxCC.Nat.Rep
 import IxCC.BigNat.Proof.NatEntry
 import IxCC.BigNat.Proof.NatPrim
-import IxCC.BigNat.Proof.Legacy
+import IxCC.BigNat.Bootstrap
+import IxCC.Rt.BigNat.Cell
+import IxCC.Rt.Readback
 
 /-! Exact Layer-1 axiom fences for the pure-Lean formally verified `IxCC.BigNat`
 library (168 theorems across `LimbOps`, `Basic`, `Linear`, `Toom3`, `Mul`, `InvDiv`,
@@ -11,8 +13,9 @@ arbitrary-precision `Nat` (`IxCC.Nat.Rep`, 54 theorems: the specification over l
 `limbsBijection`, `toLimbs`, `ofLimbs` and their canonical equations), for the library's
 entries over `Nat` (`IxCC.BigNat.Proof.NatEntry`, 38 theorems: the adapter layer, one
 equation per entry, `spec`), for the contract indexed by the evaluators' primitives
-(`IxCC.BigNat.Proof.NatPrim`, 7 theorems) and for the `SlowNat` entries as wrappers of the
-entries over `Nat` (`IxCC.BigNat.Proof.Legacy`, 29 theorems, to be removed with them).
+(`IxCC.BigNat.Proof.NatPrim`, 7 theorems), for the five `LimbOps` word equations
+(`IxCC.BigNat.Bootstrap`), and for the runtime `NatVal` representation, its `.rodata` encoders
+and arbitrary-precision readback (`IxCC.Rt.BigNat.Cell`, `IxCC.Rt.Readback`).
 Every theorem depends strictly on subsets of
 `[propext, Classical.choice, Quot.sound]` — zero `sorryAx`, zero
 `Lean.ofReduceBool` / `Lean.trustCompiler`, zero custom axioms.
@@ -845,91 +848,104 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.BigNat.NatEntry.primEntryName_isSome' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.primEntryName_isSome
 
-/-! ### `SlowNat` entries as wrappers of the entries over `Nat` (`IxCC.BigNat.Proof.Legacy`, 29 fences; to be removed with `IxCC.BigNat.Entry`) -/
+/-! ### `IxCC.BigNat.Bootstrap` `LimbOps` Word Equation Fences -/
 
-/-- info: 'IxCC.BigNat.Entry.ofNat_val' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.ofNat_val
+/-- info: 'IxCC.BigNat.Bootstrap.clz64_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.Bootstrap.clz64_eqn
 
-/-- info: 'IxCC.BigNat.Entry.eq_ofNat_of_val' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.eq_ofNat_of_val
+/-- info: 'IxCC.BigNat.Bootstrap.mulWide64_eqn' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.BigNat.Bootstrap.mulWide64_eqn
 
-/-- info: 'IxCC.BigNat.Entry.toLimbs_eq_natToLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.toLimbs_eq_natToLimbs
+/-- info: 'IxCC.BigNat.Bootstrap.divWide64_eqn' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.BigNat.Bootstrap.divWide64_eqn
 
-/-- info: 'IxCC.BigNat.Entry.fromLimbs_eq_ofNat_ofLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.fromLimbs_eq_ofNat_ofLimbs
+/-- info: 'IxCC.BigNat.Bootstrap.addCarry64_eqn' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.BigNat.Bootstrap.addCarry64_eqn
 
-/-- info: 'IxCC.BigNat.Entry.add_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.add_eq_natEntry
+/-- info: 'IxCC.BigNat.Bootstrap.subBorrow64_eqn' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.BigNat.Bootstrap.subBorrow64_eqn
 
-/-- info: 'IxCC.BigNat.Entry.sub_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.sub_eq_natEntry
+/-! ### `IxCC.Rt.BigNat.Cell` Representation & `.rodata` Literal Fences -/
 
-/-- info: 'IxCC.BigNat.Entry.pred_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.pred_eq_natEntry
+/-- info: 'IxCC.Rt.BigNat.NatVal.low_bit_small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.NatVal.low_bit_small
 
-/-- info: 'IxCC.BigNat.Entry.mul_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.mul_eq_natEntry
+/-- info: 'IxCC.Rt.BigNat.NatVal.low_bit_big' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.NatVal.low_bit_big
 
-/-- info: 'IxCC.BigNat.Entry.div_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.div_eq_natEntry
+/-- info: 'IxCC.Rt.BigNat.NatVal.both_small_iff_and_odd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.NatVal.both_small_iff_and_odd
 
-/-- info: 'IxCC.BigNat.Entry.mod_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.mod_eq_natEntry
+/-- info: 'IxCC.Rt.BigNat.NatVal.and_tz_one_false_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.NatVal.and_tz_one_false_iff
 
-/-- info: 'IxCC.BigNat.Entry.divMod_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.divMod_eq_natEntry
+/-- info: 'IxCC.Rt.BigNat.NatVal.and_tz_one_true_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.NatVal.and_tz_one_true_iff
 
-/-- info: 'IxCC.BigNat.Entry.gcd_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.gcd_eq_natEntry
+/-- info: 'IxCC.Rt.BigNat.NatVal.readback' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.NatVal.readback
 
-/-- info: 'IxCC.BigNat.Entry.pow_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.pow_eq_natEntry
+/-- info: 'IxCC.Rt.BigNat.NatVal.unique_val' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.NatVal.unique_val
 
-/-- info: 'IxCC.BigNat.Entry.pow?_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.pow?_eq_natEntry
+/-- info: 'IxCC.Rt.BigNat.NatVal.eq_one_iff_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.NatVal.eq_one_iff_zero
 
-/-- info: 'IxCC.BigNat.Entry.cmp_eq_natEntry' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.cmp_eq_natEntry
+/-- info: 'IxCC.Rt.BigNat.NatVal.ofRodataLiteral' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.NatVal.ofRodataLiteral
 
-/-- info: 'IxCC.BigNat.Entry.beq_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.beq_eq_natEntry
 
-/-- info: 'IxCC.BigNat.Entry.ble_eq_natEntry' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.ble_eq_natEntry
+/-! ### `IxCC.Rt.Readback` Arbitrary-Precision `readbackBig` Fences -/
 
-/-- info: 'IxCC.BigNat.Entry.blt_eq_natEntry' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.blt_eq_natEntry
+/-- info: 'IxCC.Rt.readbackNatWord_small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.readbackNatWord_small
 
-/-- info: 'IxCC.BigNat.Entry.land_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.land_eq_natEntry
+/-- info: 'IxCC.Rt.readbackBig_nat_small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.readbackBig_nat_small
 
-/-- info: 'IxCC.BigNat.Entry.lor_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.lor_eq_natEntry
+/-- info: 'IxCC.Rt.readbackBig_ctor0' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.readbackBig_ctor0
 
-/-- info: 'IxCC.BigNat.Entry.xor_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.xor_eq_natEntry
+/-- info: 'IxCC.Rt.readbackBig_cell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.readbackBig_cell
 
-/-- info: 'IxCC.BigNat.Entry.shiftLeft_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.shiftLeft_eq_natEntry
+/-- info: 'IxCC.Rt.readbackBig_nat_eq_readback_of_odd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.readbackBig_nat_eq_readback_of_odd
 
-/-- info: 'IxCC.BigNat.Entry.shiftLeft?_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.shiftLeft?_eq_natEntry
+/-- info: 'IxCC.Rt.readWordsList_congr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.readWordsList_congr
 
-/-- info: 'IxCC.BigNat.Entry.shiftRight_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.shiftRight_eq_natEntry
+/-- info: 'IxCC.Rt.readbackNatWord_congr_read64' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.readbackNatWord_congr_read64
 
-/-- info: 'IxCC.BigNat.Entry.shiftRightSlow_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.shiftRightSlow_eq_natEntry
+/-- info: 'IxCC.Rt.readbackBig_congr_read64' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.readbackBig_congr_read64
 
-/-- info: 'IxCC.BigNat.Entry.log2_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.log2_eq_natEntry
+/-! ### `IxCC.Rt.BigNat.Cell` Kernel-Evaluable `.rodata` `*K` & Readback Equivalence Fences -/
 
-/-- info: 'IxCC.BigNat.Entry.log2Slow_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.log2Slow_eq_natEntry
+/-- info: 'IxCC.Rt.BigNat.encodeStaticLimbArrayK_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.encodeStaticLimbArrayK_eq
 
-/-- info: 'IxCC.BigNat.Entry.toDecimal_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.toDecimal_eq_natEntry
+/-- info: 'IxCC.Rt.BigNat.encodeBigNatLiteralK_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.encodeBigNatLiteralK_eq
 
-/-- info: 'IxCC.BigNat.Entry.ofDecimal_eq_natEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.Entry.ofDecimal_eq_natEntry
+/-- info: 'IxCC.Rt.BigNat.addBigNatLiteralK_toRodataTable' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.addBigNatLiteralK_toRodataTable
+
+/-- info: 'IxCC.Rt.BigNat.readWordsList_eq_readWordsRange' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.readWordsList_eq_readWordsRange
+
+/-- info: 'IxCC.Rt.BigNat.limbsToNatList_eq_toNat' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.limbsToNatList_eq_toNat
+
+/-- info: 'IxCC.Rt.BigNat.isCanonicalLimbsList_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.isCanonicalLimbsList_iff
+
+/-- info: 'IxCC.Rt.BigNat.isCanonicalLimbsList_eq_isCanonicalBigNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.isCanonicalLimbsList_eq_isCanonicalBigNat
+
+/-- info: 'IxCC.Rt.BigNat.readbackNatWord_eq_readbackBigNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.readbackNatWord_eq_readbackBigNat
+
+/-- info: 'IxCC.Rt.BigNat.NatVal.readbackBig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.NatVal.readbackBig

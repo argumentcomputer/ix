@@ -1,7 +1,5 @@
 import IxCC.Recheck.DefAsserts
 import IxCC.Recheck.OptReplayCore
-import IxCC.Recheck.BigNatReplayCore
-import IxCC.Rt.BigNat.Link
 import IxCC.VerifySound
 import IxCCTests.Recheck.Rc.CodecIO
 import IxCCTests.Recheck.Rc.ReplayIO
@@ -391,73 +389,7 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
   edgeErased && preRejected && postRejected && limbNoFalsePos
 
 -- Compile-time `#guard` negative & positive controls for Round 2:
--- 1. P1 #4a: shape+SSA-valid bogus BigNat lib rewrite (`add → sub`) is REJECTED by
---    `Rt.BigNat.validateLibFuncRewrite`, `applyLibPassValidated`, and `BigNatReplay.validateBigNatLibOpt`.
-#guard
-  let fnOk : Lir.Func :=
-    { name := "lib_add", params := [0, 1], results := 1,
-      blocks := #[{ body := #[.assign 2 (.bin .add .w64 (.v 0) (.v 1))],
-                    term := .ret [.v 2] }] }
-  let fnBogus : Lir.Func :=
-    { name := "lib_add", params := [0, 1], results := 1,
-      blocks := #[{ body := #[.assign 2 (.bin .sub .w64 (.v 0) (.v 1))],
-                    term := .ret [.v 2] }] }
-  let pOk : Lir.Program := { funcs := #[fnOk], main := 0 }
-  let pBogus : Lir.Program := { funcs := #[fnBogus], main := 0 }
-  pBogus.wellFormed &&
-  !Rt.BigNat.validateLibFuncRewrite fnOk fnBogus &&
-  Rt.BigNat.applyLibPassValidated 1 pOk (fun _ => fnBogus) == pOk &&
-  !(Recheck.BigNatReplay.validateBigNatLibOpt pOk pBogus).isOk
-
--- 2. P1 #4b: injecting a hoisted `.fail .natOverflow` guard (accepted by `checkOptCert` alone via
---    `isFailEdge` / `Refines.resource`) is REJECTED by `BigNatReplay.validateBigNatLibOpt` with `bignat.no_ovf`.
-#guard
-  let fnOk : Lir.Func :=
-    { name := "lib_add", params := [0, 1], results := 1,
-      blocks := #[
-        { term := .jump { target := 1 } },
-        { body := #[.assign 2 (.bin .add .w64 (.v 0) (.v 1))],
-          term := .ret [.v 2] }
-      ] }
-  let fnOvf : Lir.Func :=
-    { name := "lib_add", params := [0, 1], results := 1,
-      blocks := #[
-        { term := .br .eq .w64 (.v 0) (.imm 0) { target := 2 } { target := 1 } },
-        { body := #[.assign 2 (.bin .add .w64 (.v 0) (.v 1))],
-          term := .ret [.v 2] },
-        { term := .fail .natOverflow, cold := true }
-      ] }
-  let pOk : Lir.Program := { funcs := #[fnOk], main := 0 }
-  let pOvf : Lir.Program := { funcs := #[fnOvf], main := 0 }
-  (Recheck.OptReplay.checkOptCert pOk pOvf none).isOk &&
-  match Recheck.BigNatReplay.validateBigNatLibOpt pOk pOvf with
-  | .error e => e.code == "bignat.no_ovf"
-  | .ok _ => false
-
--- 3. P1 #4c: valid simplification + cold marking is ACCEPTED by `validateLibFuncRewrite`,
---    `applyLibPassValidated`, and `BigNatReplay.validateBigNatLibOpt`.
-#guard
-  let fnColdSrc : Lir.Func :=
-    { name := "lib_cold", params := [0, 1], results := 1,
-      blocks := #[
-        { term := .br .ult .w64 (.v 0) (.v 1) { target := 1 } { target := 2 } },
-        { body := #[.assign 2 (.bin .add .w64 (.v 0) (.imm 0))], term := .ret [.v 2] },
-        { term := .ret [.v 1], cold := false }
-      ] }
-  let fnColdValid : Lir.Func :=
-    { name := "lib_cold", params := [0, 1], results := 1,
-      blocks := #[
-        { term := .br .ult .w64 (.v 0) (.v 1) { target := 1 } { target := 2 } },
-        { term := .ret [.v 0] },
-        { term := .ret [.v 1], cold := true }
-      ] }
-  let pColdSrc : Lir.Program := { funcs := #[fnColdSrc], main := 0 }
-  let pColdValid : Lir.Program := { funcs := #[fnColdValid], main := 0 }
-  Rt.BigNat.validateLibFuncRewrite fnColdSrc fnColdValid &&
-  Rt.BigNat.applyLibPassValidated 1 pColdSrc (fun _ => fnColdValid) == pColdValid &&
-  (Recheck.BigNatReplay.validateBigNatLibOpt pColdSrc pColdValid).isOk
-
--- 4. P0 #2 (`BigNatReplayCore.checkBigNatWithReading` pre/post `DefAsserts` check):
+-- 1. P0 #2 (pre/post `DefAsserts` check):
 --    pre-opt `DefAsserts.check` catches an allocating helper even if post-opt drops the call edge.
 #guard
   let bnCaller : Lir.Func :=
@@ -490,7 +422,7 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
     (Recheck.DefAsserts.check { cfg := bnCfg, lir := bnPost, frames := bnFrames } bnAsserts none).isOk
   bnPreRejected && bnPostWouldPassAlone
 
--- 5. G21 / D-X2 (`rcPlainRootOk` on `Recheck.RcReplay.Front`):
+-- 2. G21 / D-X2 (`rcPlainRootOk` on `Recheck.RcReplay.Front`):
 --    verifies that `rcPlainRootOk` checks `Nat` roots at exact arity AND checks enum roots
 --    against the RC front's actual `treeViewOf` (accepting when `anf.ctors` exposes the ctors
 --    and rejecting when `treeViewOf` cannot read back an enum constructor).

@@ -1338,22 +1338,9 @@ modes apart and writes nothing it has not checked:
   - `ixcc compile --opt` validates `Lir` SSA optimization via `OptReplay`
     (`"ixcc/opt-cert/1"` for zero-RC/immortal, `"ixcc/rc-opt-cert/1"` for
     plain-RC).
-  - `ixcc compile --bignat [--bignat-lib FILE] [--opt]` compiles Phase 4
-    arbitrary-precision `Nat` via `BigNatReplay` (`"ixcc/bignat-cert/1"`),
-    pinning the compiled `IxCC.BigNat.Entry` library by BLAKE3 digest
-    (`bigNatLibDigest`), embedding it in self-contained certificates for
-    offline `check-cert` and `verify-exe`, and enforcing Ixon v5
-    `Definition.asserts` (`@[no_alloc]`, `@[no_rc]`, `@[bounded_stack]`) on
-    the verified object. Because end-to-end `Fir/Cfg → Lir` semantic refinement
-    through `Rt.BigNat.lowerRepBig` is not yet proved, `--bignat` is a
-    **lib-pinned partial replay**: its provenance sets `uncertifiedPolicyBit`
-    (`0x80000000`, `provenanceCovered = false`), and `check-cert` /
-    `verify-exe` refuse `"ixcc/bignat-cert/1"` by default unless the verifier
-    explicitly supplies a trusted `--bignat-lib` or `--bignat-lib-digest`.
 
   The four zero-RC and plain-RC modes carry a covered provenance note
-  (`provenanceCovered = true`, zero `uncertifiedPolicyBit`); `--bignat` modes
-  carry `uncertifiedPolicyBit` (`provenanceCovered = false`). All five
+  (`provenanceCovered = true`, zero `uncertifiedPolicyBit`). All four
   certificate formats combine with `--emit-cert`, `check-cert`,
   `--exe --embed-cert [--cert-mode 01|02]`, and `verify-exe`:
 
@@ -1363,8 +1350,6 @@ modes apart and writes nothing it has not checked:
   | plain RC (`--rc on`, `auto`) | `ixcc/rc-cert/2` | 3 | 1 | `true` | `03 00 00 00 01 00 00 00` |
   | zero RC `--opt` | `ixcc/opt-cert/1` | 1 | 2 | `true` | `01 00 00 00 02 00 00 00` |
   | plain RC `--opt` | `ixcc/rc-opt-cert/1` | 3 | 2 | `true` | `03 00 00 00 02 00 00 00` |
-  | `--bignat` (partial replay) | `ixcc/bignat-cert/1` | 4 | `1 \| 0x80000000` | `false` | `04 00 00 00 01 00 00 80` |
-  | `--bignat --opt` (partial replay) | `ixcc/bignat-cert/1` | 4 | `2 \| 0x80000000` | `false` | `04 00 00 00 02 00 00 80` |
 - **All or nothing.** A run computes the object, the executable, the
   certificate text and the signatures first, then writes them to temporary
   files and renames them into place; a run that fails writes none and removes
@@ -1388,7 +1373,7 @@ modes apart and writes nothing it has not checked:
   claim's target, policy and arity, then its environment root and role table;
   each `--expect-*` rejects an executable whose claim names another, so a
   "verified" can be one for this target in this environment.
-- **The array analyses** of the `--bignat` lowering (`Rt.LowerRep`:
+- **The array analyses** of the `Rt.lowerRep` lowering (`Rt.LowerRep`:
   liveness, taint, parameter flags), which decide where an array is
   protected before an in-place update, run to their fixpoints within bounds
   that suffice (every round only adds elements of a finite universe the

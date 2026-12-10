@@ -51,8 +51,7 @@ signature and refines it.
 **Scope.** The pure certified core: the zero-RC-format certificate on the
 immortal backend, the plain-RC certificate (unified 12/12 array semantics), and
 the automatic choice between them (default: `Rc.auto`). Certified LIR
-optimization (`OptReplay`) and lib-pinned arbitrary-precision `Nat`
-(`BigNatReplay`) live on the CLI path (`IxCC.Cli`); `ixcc compile --no-opt`
+optimization (`OptReplay`) lives on the CLI path (`IxCC.Cli`); `ixcc compile --no-opt`
 routes single-root sidecar-free compiles directly through `compile`.
 
 **Checks.** Inside `compile`: the certified kernel's acceptance of the whole

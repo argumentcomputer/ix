@@ -956,7 +956,7 @@ def andContains (e0 : SymExpr) : SymExpr → Bool
   | .bin .and .w64 x y => x == e0 || y == e0 || andContains e0 x || andContains e0 y
   | _ => false
 
-/-- Parity of `e0` implied by a single dominating `PFact` (including `--bignat`
+/-- Parity of `e0` implied by a single dominating `PFact` (including
 combined fixnum checks `tnz (a &&& b &&& ...) 1 = true` and `(x &&& m) == k` with odd `m`). -/
 def parityFromFact (e0 : SymExpr) (f : PFact) : Parity :=
   let fromSide (side : SymExpr) (c : Cond) (k : Word) : Parity :=
