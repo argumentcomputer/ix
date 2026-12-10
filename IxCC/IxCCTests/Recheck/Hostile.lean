@@ -333,6 +333,8 @@ def pinFree (a : Assert) (n : Nat) : IO String := do
   let hclaim := { claim with elfHash := Address.blake3Pure hostileObj }
   let htext := c.hostile.toText
   let hsip := { sip with claim := hclaim, text := htext }
+  expect a hsip.sip?.isSome
+    s!"enum-{n}: the hostile certificate does not decode, so no typed checker below sees it"
   expect a (!verifyProgramText cfg P hclaim hclaim.policy.stdRoute htext) s!"enum-{n}: verifyProgram accepted the hostile claim"
   expect a (!(checkClaimProgramText cfg P hclaim hclaim.policy.stdRoute htext).isOk)
     s!"enum-{n}: checkClaimProgram accepted the hostile claim"
