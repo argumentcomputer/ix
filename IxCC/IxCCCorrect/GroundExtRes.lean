@@ -43,7 +43,7 @@ theorem pairResFacts_of_check {env : KEnv} {ps : PairSchemaP} {κ : CId → KKey
   · split at hP
     next e0 hf0 =>
       simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, projSortPos, bne_iff_ne,
-        ne_eq] at hP
+        levelEval_eq, levelSubstFn_eq, ne_eq] at hP
       obtain ⟨⟨⟨⟨⟨⟨hc, hnp⟩, hnf⟩, hoff⟩, hs⟩, hb⟩, -⟩ := hP
       exact ⟨e0, hf0, hc, hnp, hnf, hoff, hs, hb⟩
     next => cases hP
@@ -54,7 +54,7 @@ theorem pairResFacts_of_check {env : KEnv} {ps : PairSchemaP} {κ : CId → KKey
       split at h1
       next e1 hf1 =>
         simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, projSortPos, bne_iff_ne,
-          ne_eq] at h1
+          levelEval_eq, levelSubstFn_eq, ne_eq] at h1
         obtain ⟨⟨⟨⟨⟨hc, hnp⟩, hnf⟩, hoff⟩, hs⟩, hb⟩ := h1
         exact ⟨e1, hf1, hc, hnp, hnf, ⟨e0, hf0, hoff⟩, hs, hb⟩
       next => cases h1

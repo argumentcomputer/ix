@@ -95,6 +95,12 @@ def levelEval (φ : LevelParam → Nat) : Level → Nat
   | .imax l r => if levelEval φ r = 0 then 0 else Max.max (levelEval φ l) (levelEval φ r)
   | .param n => φ n
 
+/-- The assignment of a parameter substitution under `levelEval` (identical to
+`Ix.Kernel.Level.substFn`, without importing `IxCK.Kernel.Verify`). -/
+def levelSubstFn (φ : LevelParam → Nat) : List LevelParam → List Level → LevelParam → Nat
+  | k :: ks, v :: vs, n => if k = n then levelEval φ v else levelSubstFn φ ks vs n
+  | _, _, n => φ n
+
 /-- **The restriction, decided on a given `Inst`** (computed by the instance walk; the check
 verifies, so the walk is not trusted). -/
 def instCheckB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)

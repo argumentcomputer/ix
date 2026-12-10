@@ -1,6 +1,5 @@
 import IxCC.Ground.Pipeline
 import IxCC.Ground.ArrayCheck
-import IxCK.Kernel.Verify.Level
 
 /-!
 # Grounding of first-order data results (`IxCC.Ground.ExtRes`)
@@ -114,7 +113,7 @@ def extSchemaOf? (p : Program) (resTy : Term) : Option ExtSchemaP := do
 
 /-- A level of a `Prod` projection's structure sort is nonzero at universe `0`. -/
 def projSortPos (e : ProjEntry .anon) : Bool :=
-  Level.eval (Level.substFn (fun _ => 0) e.levelParams [.zero, .zero]) e.structSort != 0
+  levelEval (levelSubstFn (fun _ => 0) e.levelParams [.zero, .zero]) e.structSort != 0
 
 /-- `PairResFacts`, decided. -/
 def pairResFactsB (env : KEnv) (ps : PairSchemaP) (κ : CId → KKey) (lpsOf : CId → List Nat) :
