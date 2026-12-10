@@ -660,7 +660,9 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     (work / "array_qsort_trap_free").toString]
   expectEq a cTfAq 0 "ixcc compile --trap-free (array-qsort, array route with the in-range record)"
   let aqBytes ← IO.FS.readBinFile s!"{arrFx}/array-qsort.ixe"
-  let aqJs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{arrFx}/array-qsort.equations.json"))
+  let aqJs0 ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{arrFx}/array-qsort.equations.json"))
+  let aqEnv ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv aqBytes)
+  let (aqJs, _) ← IO.ofExcept (IxCC.Src.AutoHints.normalizeEquationsJson aqEnv aqJs0 [])
   match Recheck.ingress aqBytes aqJs with
   | .error e => expect a false s!"array-qsort ingress: {e.message}"
   | .ok inp =>
@@ -681,6 +683,11 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
         | .error e =>
           expect a (e.message.startsWith "trapFree.blob")
             s!"trap-free: a truncated record is refused as trapFree.blob (got {e.message})"
+        match Compile.trapFreeKernelOf inp (rec' ++ ByteArray.mk #[0]) with
+        | .ok _ => expect a false "trap-free: an in-range record with a trailing byte was accepted"
+        | .error e =>
+          expect a (e.message.startsWith "trapFree.blob")
+            s!"trap-free: a record with a trailing byte is refused as trapFree.blob (got {e.message})"
         match Compile.trapFreeKernelOf inp rec' with
         | .error e => expect a false s!"trap-free: the in-range record is refused: {e.message}"
         | .ok k' =>

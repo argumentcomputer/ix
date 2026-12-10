@@ -16,7 +16,8 @@ at root 0 (`IxCC.Correct.groundShapeCheckSrcATB_sound`). Reached only under
 of the closure's environment with the records of an extra Ixon environment added
 (`trapFreeKernel`): every record, the extra ones included, is checked by the kernel again. The
 soundness theorem holds for every kernel `k'`, so nothing about the extra bytes is assumed: a
-corrupted or ill-typed record makes `accept` refuse (`trapFree.blob`), and a record whose
+truncated or extended record (any byte outside its decoded anonymous sections), or a corrupted
+or ill-typed one, is refused (`trapFree.blob`), and a record whose
 statement is not the in-range statement makes `arrayLtStmtOkB` refuse (`trapFree.arrayLt`). The
 address of the in-range theorem is likewise only a hint: `ltKeysOf` maps every `getInternal`
 entry to it, and the gate checks the record found there.
@@ -40,6 +41,9 @@ def trapFreeKernel (env : Ixon.V3.Env) (p : Src.Program) (extraBytes : ByteArray
     Except String Src.KernelFront.Kernel := do
   let extra ← (Ixon.V3.decodeAnonymousEnv extraBytes).mapError
     fun m => s!"trapFree.blob: the in-range record does not decode: {m}"
+  unless extra.metadata.size == 0 do
+    throw s!"trapFree.blob: the in-range record has {extra.metadata.size} bytes after its anonymous \
+      sections (a truncated or extended record)"
   let acc ← (Src.KernelFront.accept (mergeEnv env extra) limits).mapError
     fun r => s!"trapFree.blob: the kernel refuses the closure with the in-range record: {r.report}"
   let rd ← (Src.KernelFront.Reading.build acc p).mapError

@@ -1,4 +1,5 @@
 import IxCC.Ixon.Address
+import IxCC.Ixon.V3.Env
 
 /-!
 # The in-range theorem record (`IxCC.Ground.ArrayLtRecord`)
@@ -7341,8 +7342,15 @@ def arrayLtRecordHex : String :=
     1285ca4a1285804b12805849254d000000000085cd809d06750085cd000185cd0185cd23381b49010101010111829101\
     128291013884571083d704041280d7050b000b000b388208090c000b3884b009020b49010181d101011247130b388355"
 
-/-- The Ixon environment of the in-range theorem and its closure. -/
-def arrayLtRecord : ByteArray := (hexBytes? arrayLtRecordHex.toList .empty).getD .empty
+/-- The Ixon environment of the in-range theorem and its closure: the anonymous sections of
+`arrayLtRecordHex`, without its trailing presentation metadata (names), which the decoder keeps as
+opaque bytes and admission never reads. `trapFreeKernel` refuses a record with any such bytes,
+so every byte of the record is decoded and admitted. -/
+def arrayLtRecord : ByteArray :=
+  let full := (hexBytes? arrayLtRecordHex.toList .empty).getD .empty
+  match Ixon.V3.decodeAnonymousEnv full with
+  | .ok e => full.extract 0 (full.size - e.metadata.size)
+  | .error _ => .empty
 
 /-- The address of the in-range theorem's record in `arrayLtRecord`. -/
 def arrayLtThm : Ixon.Address :=
