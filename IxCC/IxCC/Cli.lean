@@ -1580,13 +1580,32 @@ def tierCheck (o : Options) (p : X86.Program) : Except Failure (Option String) :
       the default x86-64 base target (pass --isa v3 to accept this explicitly)")
 
 /-- A certification line as printed for an `--exe` build: under `--no-embed-cert` the
-executable carries no certificate, so the line is qualified as a statement about the compiled
-artifact only. -/
+executable carries no certificate, so the line leads with that fact and states the level's
+checks only as what ran on the compiled artifact at compile time; it never begins with a level. -/
 def qualifyNoEmbed (noEmbedCert : Bool) (line : String) : String :=
   if noEmbedCert then
-    s!"{line}; checked on the compiled artifact only: the --no-embed-cert executable carries no \
-      certificate and no end-to-end claim"
+    let lead := "certification: "
+    let checked := if line.startsWith lead then String.ofList (line.toList.drop lead.length) else line
+    s!"certification: none carried (--no-embed-cert): the executable carries no certificate and \
+      no end-to-end claim; checked at compile time on the compiled artifact only: {checked}"
   else line
+
+/-- The refusal, at the grounded level, of a run whose checks accepted without a proved grounded
+output: a data result the data-result gate grounded on the source while leaving undecided whether
+the returned value reads back as a kernel term (`level.data-unread`). The weaker levels never set
+`dataResult`, so an explicit `--shape-only` or `--replay-only` run is unaffected. -/
+def groundedOutputRefusal (lvl : X86.Exe.Cert.CertLevel) (dataResult dataReads : Bool) :
+    Option Err :=
+  if lvl == .grounded && dataResult && !dataReads then
+    some (Exe.err "level.data-unread" s!"the grounded level (the default) needs a proved reading \
+      of the data result, and the data-result gate did not decide that the returned value reads \
+      back as a kernel term; {shapeOnlyHint}, or pass --replay-only")
+  else none
+
+/-- The certification line of `check-cert`: it re-ran the replay only. -/
+def checkCertStatusLine : String :=
+  "certification: replay-only (check-cert re-ran the replay; shape and grounding were not \
+    re-checked)"
 
 /-- The status line of a level on a route where a proved theorem about the emitted object or
 executable backs it (`certStatusLine`). -/
@@ -1741,6 +1760,9 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
       (fun _ => checkShapeGroundOrT c.inp c.replay params opts.kind target true)
       (fun _ => checkShapeOrT c.replay params opts.kind)
     trapAllowed := t
+    compileStep fun _ => match groundedOutputRefusal level d r with
+      | some e => .error e
+      | none => .ok ()
     stdout := stdout.push (certStatusLine level (trapAllowed := trapAllowed) (dataResult := d)
       (dataReads := r) (scalarObject := true))
   if let some n ← ExceptT.mk (pure (tierCheck o a.backend.program)) then IO.eprintln n
@@ -2039,6 +2061,7 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
         dataResult := d
         dataReads := r
         shapeBytes := (sc?.map Shape.Codec.encode).getD ByteArray.empty
+        if let some e := groundedOutputRefusal lvl d r then failE .declined e
       status := some (certStatusLine .grounded (trapAllowed := trapAllowed)
         (dataResult := dataResult) (dataReads := dataReads)
         (objectTheorem := if o.exe.isSome then o.embedCert else !o.stdin)
@@ -2137,6 +2160,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   let mut stdout : Array String := r.postLines
   if let some l := r.status then
     stdout := stdout.push (qualifyNoEmbed o.noEmbedCert l)
+  if o.command == "check-cert" then stdout := stdout.push checkCertStatusLine
   if let some f := o.out then outputs := outputs.push { path := f, bytes := a.object }
   if let (some f, some exe) := (o.exe, r.exe) then
     outputs := outputs.push { path := f, bytes := exe.bytes, executable := true }

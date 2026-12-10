@@ -69,9 +69,12 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 #guard expectOk (base ++ ["--exe", "a.out", "--cert-mode", "02"]) fun o => o.embedCert
 
 -- Both `--exe` routes (`defaultPlan?` and `compilePlan`) print the certification line through
--- `qualifyNoEmbed`: qualified under `--no-embed-cert`, unchanged otherwise.
-#guard (qualifyNoEmbed true "certification: grounded").startsWith
-  "certification: grounded; checked on the compiled artifact only"
+-- `qualifyNoEmbed`: under `--no-embed-cert` the line leads with the certificate the executable does
+-- not carry and never begins with a level; unchanged otherwise.
+#guard (qualifyNoEmbed true "certification: grounded (x)") ==
+  "certification: none carried (--no-embed-cert): the executable carries no certificate and no \
+    end-to-end claim; checked at compile time on the compiled artifact only: grounded (x)"
+#guard !(qualifyNoEmbed true "certification: grounded").startsWith "certification: grounded"
 #guard qualifyNoEmbed false "certification: grounded" == "certification: grounded"
 
 /-! ## `--bignat` implicit RC resolution & explicit conflict rejection -/

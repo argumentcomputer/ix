@@ -21,7 +21,14 @@ the replay) on that text before it writes anything. Two parts:
 * **data roots at the shaped level** (`dataRoots`, also run alone by `--data-roots`): a pair root
   and a pair-of-lists root compile under `--rc on --shape-only`, `--grounded` refuses a data root
   on its result type (the default level likewise, naming `--shape-only`), and the plain-RC shape check refuses the pair root at another parameter
-  count and under an entry map that does not read it. -/
+  count and under an entry map that does not read it.
+* **the default level** (`defaultLevel`): under each default option variant (`defaultVariants`), a
+  run that exits 0 states the grounded level on its first certification line (`defaultVerdictOk`);
+  `--stdin -o` is a usage refusal; `--exe --no-embed-cert` leads with the certificate it does not
+  carry; `check-cert` states that it re-ran the replay only. The plain run checks a
+  sample (`defaultSample`: a corpus root, a plain-RC root, the pair data root, an array root and
+  two word roots); `--default-level` runs the full sweep over every root above, the bench array
+  and pair roots and the word roots (`defaultRoots`): the pre-merge and pre-release check. -/
 
 set_option autoImplicit false
 
@@ -239,16 +246,132 @@ def dataRoots (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
       refused at 2 parameters (shape.root) and under the empty entry map"
   return out
 
+/-- The first `certification:` line of a run's output. -/
+def firstCertLine (out : String) : Option String :=
+  (out.splitOn "\n").find? (·.startsWith "certification:")
+
+/-- **The default-level rule**: a run at the default level that exits 0 states the grounded level
+first (`certification: grounded…`); `noEmbed` runs instead lead with `certification: none carried
+(--no-embed-cert)`. A nonzero exit is a refusal and passes. -/
+def defaultVerdictOk (noEmbed : Bool) (code : UInt32) (out : String) : Bool :=
+  code != 0 ||
+    match firstCertLine out with
+    | some l =>
+      if noEmbed then l.startsWith "certification: none carried (--no-embed-cert): "
+      else l.startsWith "certification: grounded"
+    | none => false
+
+#guard defaultVerdictOk false 1 "certification: replay-only (…)"
+#guard defaultVerdictOk false 0 "x\ncertification: grounded, trap-allowing (…)\nrequires: x86-64 base"
+#guard !defaultVerdictOk false 0 "certification: replay-only (shape and grounding NOT enforced)"
+#guard !defaultVerdictOk false 0 "certification: shaped (HOOK (a) shape verified)"
+#guard !defaultVerdictOk false 0 "certification: kernel-checked source, output conditional, data result"
+#guard !defaultVerdictOk false 0 "requires: x86-64 base"
+#guard !defaultVerdictOk true 0 "certification: grounded (…)"
+#guard defaultVerdictOk true 0
+  (Cli.qualifyNoEmbed true "certification: kernel-checked source, output unproved (…)")
+#guard (Cli.groundedOutputRefusal .grounded true false).map (·.code) == some "level.data-unread"
+#guard (Cli.groundedOutputRefusal .grounded true true).isNone
+#guard (Cli.groundedOutputRefusal .grounded false false).isNone
+#guard (Cli.groundedOutputRefusal .shaped true false).isNone
+#guard (Cli.groundedOutputRefusal .replayOnly true false).isNone
+
+/-- The roots the default-level rule is enforced over: every case of `cases`, the bench array and
+pair roots, and the fixed-width word roots, whose parameters are words. -/
+def defaultRoots : IO (Array Case) := do
+  let arrays : FilePath := "fixtures/ixon-v4/bench-arrays"
+  let pairs : FilePath := "fixtures/ixon-v4/bench-pairs"
+  let words : FilePath := "fixtures/ixon-v4/src-words"
+  let extra : List (FilePath × FilePath × String) :=
+    (["Blake3Bench.mkInput", "entry", "Blake3Bench.sched0", "Blake3Bench.iv"].map fun r =>
+      (arrays / "blake3.ixe", arrays / "blake3.equations.json", r)) ++
+    (["ArrayQsortBench.mkArray", "entry"].map fun r =>
+      (arrays / "array-qsort.ixe", arrays / "array-qsort.equations.json", r)) ++
+    [(pairs / "const_fold.ixe", pairs / "const_fold.equations.json", "entry")] ++
+    (["Words.u8", "Words.u16", "Words.u32", "Words.u64"].map fun r =>
+      (words / "words.ixe", words / "words.equations.json", r))
+  return (← cases) ++ extra.toArray.map fun (c, e, r) =>
+    { label := s!"{c}/{r}", closure := c, equations := e, roots := [r] }
+
+/-- A representative sample of `defaultRoots`: the first corpus root, the last (plain-RC) input
+root, the pair data root, an array root and the narrowest and widest word roots. -/
+def defaultSample : IO (Array Case) := do
+  let all ← defaultRoots
+  let cs ← cases
+  let pick := fun (l : String) => all.filter (·.label == l)
+  return cs.extract 0 1 ++ cs.extract (cs.size - 1) cs.size ++
+    pick "fixtures/ixon-v4/bench-pairs/const_fold.ixe/entry" ++
+    pick "fixtures/ixon-v4/bench-arrays/blake3.ixe/Blake3Bench.mkInput" ++
+    pick "fixtures/ixon-v4/src-words/words.ixe/Words.u8" ++
+    pick "fixtures/ixon-v4/src-words/words.ixe/Words.u64"
+
+/-- The option variants a default-level compile takes: the object under each `--rc`, and the
+executable under the default `--rc`. -/
+def defaultVariants (work : FilePath) : List (String × List String) :=
+  [("-o", ["-o", (work / "d.o").toString]),
+   ("--rc on -o", ["--rc", "on", "-o", (work / "d.o").toString]),
+   ("--rc off -o", ["--rc", "off", "-o", (work / "d.o").toString]),
+   ("--exe", ["--exe", (work / "d.exe").toString])]
+
+/-- **No default-level compile exits 0 below the grounded level**, over `roots` and
+`defaultVariants`, plus a `--stdin` object (a usage refusal) and an `--exe --no-embed-cert` build
+(which leads with the certificate it does not carry). -/
+def defaultLevel (roots : Array Case) (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
+  let mut accepted := 0
+  let mut refused := 0
+  for c in roots do
+    let rootArgs := c.roots.flatMap fun x => ["--root", x]
+    for (name, args) in defaultVariants work do
+      let (code, out) ← ixccOut (["compile", c.closure.toString, "--equations", c.equations.toString]
+        ++ rootArgs ++ args)
+      expect r (defaultVerdictOk false code out)
+        s!"{c.label} {name}: exit 0 at the default level without a grounded first certification \
+          line: {firstCertLine out}"
+      if code == 0 then accepted := accepted + 1 else refused := refused + 1
+  let (sCode, sOut) ← ixccOut ["compile", "fixtures/stdin/xor.ixe", "--root",
+    "entry=40e444b54ffbecd5276f1cd5e62aa67be785e5869f8dec193fbc25e71109754f", "--stdin", "-o",
+    (work / "xor.o").toString]
+  expect r (sCode == 2 && (firstCertLine sOut).isNone)
+    s!"--stdin -o: exit {sCode}, expected the usage refusal (2) and no certification line: {sOut}"
+  let words : FilePath := "fixtures/ixon-v4/src-words"
+  let (nCode, nOut) ← ixccOut ["compile", (words / "words.ixe").toString, "--equations",
+    (words / "words.equations.json").toString, "--root", "Words.u8", "--exe",
+    (work / "n.exe").toString, "--no-embed-cert"]
+  expect r (nCode == 0 && defaultVerdictOk true nCode nOut &&
+      ((firstCertLine nOut).getD "").startsWith
+        "certification: none carried (--no-embed-cert): the executable carries no certificate")
+    s!"Words.u8 --exe --no-embed-cert: exit {nCode}, first certification line {firstCertLine nOut}"
+  let wArgs := [(words / "words.ixe").toString, "--equations", (words / "words.equations.json").toString,
+    "--root", "Words.u8"]
+  let cert := work / "w.cert"
+  let (wCode, _) ← ixccOut (["compile"] ++ wArgs ++ ["-o", (work / "w.o").toString, "--emit-cert", cert.toString])
+  let (cCode, cOut) ← ixccOut (["check-cert"] ++ wArgs ++ ["--cert", cert.toString])
+  expect r (wCode == 0 && cCode == 0 && firstCertLine cOut == some Cli.checkCertStatusLine)
+    s!"check-cert Words.u8: exit {wCode}/{cCode}, first certification line {firstCertLine cOut}"
+  return #[s!"default level ({roots.size} roots): {accepted} runs exit 0, each first stating the \
+    grounded level; \
+    {refused} refused; --stdin -o refused as usage; --no-embed-cert leads with 'none carried'"]
+
 def run (args : List String) : IO UInt32 := do
   let r ← IO.mkRef 0
   IO.println "tests-cert-text"
+  if args == ["--default-level"] then
+    let roots ← defaultRoots
+    let lines ← IO.FS.withTempDir fun work => defaultLevel roots r work
+    for l in lines do IO.println s!"  {l}"
+    let failures ← r.get
+    IO.println s!"tests-cert-text --default-level: {if failures == 0 then "ok" else s!"{failures} failures"}"
+    return if failures == 0 then 0 else 1
   if args == ["--data-roots"] then
     let lines ← IO.FS.withTempDir fun work => dataRoots r work
     for l in lines do IO.println s!"  {l}"
     let failures ← r.get
     IO.println s!"tests-cert-text --data-roots: {if failures == 0 then "ok" else s!"{failures} failures"}"
     return if failures == 0 then 0 else 1
-  let lines ← IO.FS.withTempDir fun work => return (← depthLimit r work) ++ (← dataRoots r work)
+  let lines ← IO.FS.withTempDir fun work =>
+    return (← depthLimit r work) ++ (← dataRoots r work) ++ (← defaultLevel (← defaultSample) r work)
+  let sample ← defaultSample
+  expect r (sample.size == 6) s!"the default-level sample names 6 roots, found {sample.size}"
   for l in lines do IO.println s!"  {l}"
   let t0 ← IO.monoMsNow
   let n ← everyRoot r

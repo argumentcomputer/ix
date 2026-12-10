@@ -115,6 +115,21 @@ Tier2 claim exe`. The difference is in the runs they allow:
 
 ## 2. The default never downgrades, and what shaped means
 
+**No default-level `compile` exits 0 below the grounded level:** it writes a grounded artifact
+or refuses by name; shaped and replay-only are reached only through `--shape-only` and
+`--replay-only`, and the status line always states the level. The refusals that enforce this
+at the default level (and under `--grounded`) are `ground.*` and `ground.multiroot` (naming
+`--shape-only`), `shape.*` (naming `--replay-only`), `level.data-unread` (a data result the
+data-result gate grounded without deciding its kernel reading; naming `--shape-only` and
+`--replay-only`), `exe.cert.bignat`, and the parse-time refusals of `--machine` and of
+`--stdin` without `--exe` (exit 2). `compile --exe --no-embed-cert` exits 0 with the line
+`certification: none carried (--no-embed-cert): …`, which states what was checked at compile
+time on an executable that carries no certificate; `check-cert` prints
+`certification: replay-only (check-cert re-ran the replay; shape and grounding were not
+re-checked)`. `tests-cert-text --default-level` is the full check of the rule, over every corpus
+root, the bench array and pair roots and the word roots, run before a merge or a release; the
+plain `tests-cert-text` checks a six-root sample of it.
+
 When the certification level is not given on the command line, `compile` and `verify-exe`
 enforce `--grounded`. Neither lowers the level on its own. A build the grounded check does not
 cover is refused: nothing is written, and the refusal names the reason and the explicit flag
@@ -176,10 +191,10 @@ shape check's decision above.
     each on `--opt`, `--no-opt` and `--equations`. No fixture in the tree has a root that returns
     a word directly from `Nat` arguments, so a bare word result is not measured.
   - It fails for `Option` and shapes outside its local
-    check. The line then stays
-    `certification: kernel-checked source, output conditional[, trap-allowing], data result (…)`,
-    and the theorems it names conclude only for a kernel reading of SrcEval's value
-    (`foValExtRPB … sv eo = true`).
+    check. The grounded level then refuses the root (`level.data-unread`, exit 1, nothing
+    written, naming `--shape-only` and `--replay-only`): the theorems the gate has conclude only
+    for a kernel reading of SrcEval's value (`foValExtRPB … sv eo = true`), which is not a
+    grounded output.
 
   A data root has no executable (`exe.result`), so there is no trailer for it and `verify-exe`
   never reports this level.
@@ -394,7 +409,7 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 |---|---|
 | `--bignat` at `grounded` or `shaped` | Refused. `--bignat` requires `--uncertified` / `--replay-only`. |
 | At the default level (or `--grounded`), a program that grounding or the shape check rejects | Refused, exit 1, nothing written; the message names `--shape-only` after a grounding refusal and `--replay-only` after a shape refusal (§2). The default never lowers the level; the only route change is from the scalar shape check to the array route (§1), at the same level. |
-| A root the shape check types whose result type the scalar grounding check refuses (`resultType`: a first-order data result of `Nat`s on the plain-RC route), `-o` | Grounded if the data-result gate accepts (§2); unless `dataResShapeB` holds, the status line says the output claim is conditional. Otherwise refused at the default level and under `--grounded` (`ground.tier1: resultType: …; data-result grounding: …; pass --shape-only …`). |
+| A root the shape check types whose result type the scalar grounding check refuses (`resultType`: a first-order data result of `Nat`s on the plain-RC route), `-o` | Grounded if the data-result gate accepts and `dataResShapeB` holds (§2); if the gate accepts and `dataResShapeB` does not hold, refused at the default level and under `--grounded` (`level.data-unread`, naming `--shape-only` and `--replay-only`). Otherwise refused at the default level and under `--grounded` (`ground.tier1: resultType: …; data-result grounding: …; pass --shape-only …`). |
 | At the default level, `--grounded` or `--shape-only`, a root whose result the shape check does not type (anything but `Nat`, on the plain-RC route a first-order data tree of `Nat`s, and on the zero-RC route an enumeration) | Refused (`shape.root: …; pass --replay-only …`). |
 | `--exe` on a root whose result is data (anything but a `Nat` or a constructor without fields) | Refused (`exe.result`) at every level; compile it with `-o` (§2). |
 | `--machine` or several roots at the default level or under `--grounded` | Refused, naming `--shape-only`. |
