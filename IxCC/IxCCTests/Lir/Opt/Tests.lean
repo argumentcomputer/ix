@@ -646,6 +646,29 @@ def unitStructural : IO Unit := do
           match s with | .assign _ (.load .w32 _ _) => c + 1 | _ => c
       unless hotLoads == 0 do
         throw s!"expected 0 hot RC loads after versionOddFunc + GVN, got {hotLoads}"
+  unless findVersionOddFuncSite pOddFn.funcs[0]! == some [0] do
+    throw (IO.userError "[version-odd-func] the tagged recursion is no longer a versioning site")
+  -- A raw counter (`sub _, 1`, compared against `0`) and a raw value halved by `shr _, 1` with its
+  -- parity read by `and _, 1` are not tagged scalars: no odd-entry version.
+  let rawStep : Func := mkFunc [0, 1, 2] 1 #[
+    { params := [], body := #[], term := .br .eq .w64 (.v 0) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[], term := .ret [.v 2] },
+    { params := [], body := #[.assign 3 (.bin .sub .w64 (.v 0) (.imm 1)),
+        .assign 4 (.bin .and .w64 (.v 1) (.imm 1))],
+      term := .br .eq .w64 (.v 4) (.imm 0) ⟨3, []⟩ ⟨4, []⟩ },
+    { params := [], body := #[.assign 5 (.bin .shr .w64 (.v 1) (.imm 1)),
+        .assign 6 (.bin .add .w64 (.v 2) (.imm 1))], term := .tail 0 [.v 3, .v 5, .v 6] },
+    { params := [], body := #[.assign 7 (.bin .mul .w64 (.v 1) (.imm 3)),
+        .assign 8 (.bin .add .w64 (.v 7) (.imm 1)), .assign 9 (.bin .add .w64 (.v 2) (.imm 1))],
+      term := .tail 0 [.v 3, .v 8, .v 9] }
+  ]
+  unless findVersionOddFuncSite rawStep == none do
+    throw (IO.userError s!"[version-odd-func] raw counters versioned: {findVersionOddFuncSite rawStep}")
+  -- A call site passing an even immediate drops that parameter from the version.
+  let pEvenCall : Program := { funcs := #[pOddFn.funcs[0]!,
+    mkFunc [0] 1 #[{ params := [], body := #[.call [1] 0 [.imm 4]], term := .ret [.v 1] }]], main := 1 }
+  unless findVersionOddFuncSiteIn pEvenCall 0 pOddFn.funcs[0]! == none do
+    throw (IO.userError "[version-odd-func] versioned on a parameter passed an even constant")
 
   -- 5g. Forward parameterless jump-block coalescing (`mergeJumpSite` + `mergeJumpAt`)
   let pMergeJmp := mkProg <| mkFunc [0] 1 #[
