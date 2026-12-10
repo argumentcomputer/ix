@@ -1008,9 +1008,10 @@ def produceOptRcWith (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := tr
   finishPlainRcOptCert cfg front withPlan
 
 /-- Produce and replay a plain-RC certified `--opt` certificate from `front`, checking
-decoded `Definition.asserts` (used by `--rc auto --opt`). -/
+decoded `Definition.asserts` (used by `--rc auto --opt`), from `RcReplay.plainFront`. -/
 def produceOptPlain (cfg : Config) (inp : Recheck.Input) (front : RcReplay.ProducedFir)
     (withPlan : Bool := true) : Except Err (ProducedOptRc × RcOptArtifact) := do
+  let front ← RcReplay.plainFront cfg inp front
   let p ← finishPlainRcOptCert cfg front withPlan
   let a ← runOptRc cfg inp.program p.cert
   checkRcOptWithReading inp.kernel.rd a p.cert

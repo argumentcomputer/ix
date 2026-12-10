@@ -233,6 +233,9 @@ structure ProducedFir where
   /-- Whether any source constant carries `@[no_rc]` (used to engage deep-uniqueness
   ownership synthesis even when `preferDeepOverFull` ties with standard FBIP). -/
   hasNoRc : Bool := false
+  /-- Whether the table was built for a route that lowers `Array` natively
+  (`Table.Config.nativeArrays`). -/
+  nativeArrays : Bool := false
   tableCert : Src.Table.TableCert
   relevance : Src.Relevance.Ann
   mid : Anf.Pipeline.Cert
@@ -283,7 +286,7 @@ def produceFir (cfg : Config) (inp : Recheck.Input) (nativeArrays : Bool := fals
   let firRawOpt := Own.Plain.FirOpt.runRaw rawFir
   let fir := Own.Plain.plainLowerFir firRawOpt
   let hasNoRc := (inp.kernel.rd.assertsMap src).toList.any fun (_, a) => a.alloc == .noRc
-  pure { src, checked, lam, anf, fir, rawFir, firRawOpt, hasNoRc
+  pure { src, checked, lam, anf, fir, rawFir, firRawOpt, hasNoRc, nativeArrays
          tableCert := Src.Table.TableCert.ofTable table
          relevance := ann
          mid := trace.cert
@@ -799,10 +802,23 @@ def produceImmortal (cfg : Config) (input : Recheck.Input) (front : ProducedFir)
   let artifact ← DefAsserts.runWithReading cfg input.program input.kernel.rd p.cert
   return (p, artifact)
 
-/-- The plain-RC certificate for an already-produced front end, its replay
+/-- The front the plain-RC finishers start from, given a front shared with the zero-RC route
+(`--rc auto`): `front` itself when its table already lowers `Array` natively, or when the two
+tables agree (an accepted array primitive already adds `Array.mk`'s entry; a closure without the
+`Array.mk` pin has none to add); otherwise the front rebuilt with `nativeArrays`, as `--rc on`
+builds it (`produceWith`), so an array-free program's `Array` result is a native array that the
+plain-RC readback observes. -/
+def plainFront (cfg : Config) (input : Recheck.Input) (front : ProducedFir) :
+    Except Err ProducedFir :=
+  if front.nativeArrays || !front.tableStats.arrayAccepted.isEmpty ||
+      front.src.known.arrayMk.isNone then pure front
+  else produceFir cfg input (nativeArrays := true)
+
+/-- The plain-RC certificate for an already-produced front end (`plainFront`), its replay
 (`RcReplay.run`), and decoded Ixon v5 `DefAsserts` enforcement. -/
 def producePlain (cfg : Config) (input : Recheck.Input) (front : ProducedFir) :
     Except Err (Produced × Artifact) := do
+  let front ← plainFront cfg input front
   let p ← finishPlainRcCert cfg front
   let artifact ← DefAsserts.runRcWithReading cfg input.program input.kernel.rd p.cert
   return (p, artifact)

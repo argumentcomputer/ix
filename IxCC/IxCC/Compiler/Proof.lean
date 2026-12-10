@@ -429,20 +429,25 @@ theorem producePlain_parts {cfg : Recheck.Config} {inp : Recheck.Input}
     {front : Recheck.RcReplay.ProducedFir} {p : Recheck.RcReplay.Produced}
     {a : Recheck.RcReplay.Artifact}
     (h : Recheck.RcReplay.producePlain cfg inp front = .ok (p, a)) :
-    Recheck.RcReplay.finishPlainRcCert cfg front = .ok p ∧
+    ∃ front', Recheck.RcReplay.plainFront cfg inp front = .ok front' ∧
+      Recheck.RcReplay.finishPlainRcCert cfg front' = .ok p ∧
       Recheck.RcReplay.runUnified cfg inp.program p.cert = .ok a := by
   unfold Recheck.RcReplay.producePlain at h
   simp only [bind, Except.bind] at h
-  cases hf : Recheck.RcReplay.finishPlainRcCert cfg front with
-  | error e => simp [hf] at h
-  | ok p' =>
-    simp only [hf] at h
-    cases hr : Recheck.DefAsserts.runRcWithReading cfg inp.program inp.kernel.rd p'.cert with
-    | error e => simp [hr] at h
-    | ok a' =>
-      simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      exact ⟨rfl, (Recheck.DefAsserts.runRcWithReading_ok hr).1⟩
+  cases hpf : Recheck.RcReplay.plainFront cfg inp front with
+  | error e => simp [hpf] at h
+  | ok front' =>
+    simp only [hpf] at h
+    cases hf : Recheck.RcReplay.finishPlainRcCert cfg front' with
+    | error e => simp [hf] at h
+    | ok p' =>
+      simp only [hf] at h
+      cases hr : Recheck.DefAsserts.runRcWithReading cfg inp.program inp.kernel.rd p'.cert with
+      | error e => simp [hr] at h
+      | ok a' =>
+        simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨front', rfl, hf, (Recheck.DefAsserts.runRcWithReading_ok hr).1⟩
 
 /-- **The immortal finisher's text is what was verified.** The zero-RC certificate file text
 `RcReplay.produceImmortal` produced (`finishZeroRcCert`'s `text`) is read by the verifier's
@@ -462,7 +467,8 @@ theorem producePlain_text {cfg : Recheck.Config} {inp : Recheck.Input}
     (h : Recheck.RcReplay.producePlain cfg inp front = .ok (p, a)) :
     Recheck.RcReplay.Cert.parse p.text = .ok p.cert ∧
       Recheck.RcReplay.runUnified cfg inp.program p.cert = .ok a :=
-  ⟨p.read, (producePlain_parts h).2⟩
+  let ⟨_, _, _, hrun⟩ := producePlain_parts h
+  ⟨p.read, hrun⟩
 
 /-- Decomposition of `RcReplay.produceAuto` when it selects `.zeroRc` (including
 contract-annotated zero-RC programs). -/
@@ -521,10 +527,11 @@ theorem produceAuto_plainRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
     {cert : Recheck.RcReplay.Cert} {artifact : Recheck.RcReplay.Artifact}
     {alloc : List Xv.Alloc.Outcome}
     (accepted : Recheck.RcReplay.produceAuto cfg inp = .ok (.plainRc cert artifact alloc)) :
-    ∃ front p,
+    ∃ front front' p,
       Recheck.RcReplay.produceFir (cfg.forInput inp) inp = .ok front ∧
       Recheck.RcReplay.autoPolicy front = .plainRc ∧
-      Recheck.RcReplay.finishPlainRcCert (cfg.forInput inp) front = .ok p ∧
+      Recheck.RcReplay.plainFront (cfg.forInput inp) inp front = .ok front' ∧
+      Recheck.RcReplay.finishPlainRcCert (cfg.forInput inp) front' = .ok p ∧
       p.cert = cert ∧ p.alloc = alloc ∧
       Recheck.RcReplay.runUnified (cfg.forInput inp) inp.program cert = .ok artifact := by
   unfold Recheck.RcReplay.produceAuto at accepted
@@ -549,8 +556,8 @@ theorem produceAuto_plainRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
         simp only [hpl, pure, Except.pure, Except.ok.injEq,
           Recheck.RcReplay.AutoCompiled.plainRc.injEq] at accepted
         obtain ⟨rfl, rfl, rfl⟩ := accepted
-        obtain ⟨hfin, hrun⟩ := producePlain_parts hpl
-        exact ⟨front, p, rfl, hpol, hfin, rfl, rfl, hrun⟩
+        obtain ⟨front', hpf, hfin, hrun⟩ := producePlain_parts hpl
+        exact ⟨front, front', p, rfl, hpol, hpf, hfin, rfl, rfl, hrun⟩
       | error reason =>
         simp only [hpl] at accepted
         by_cases ha : (!Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
@@ -654,7 +661,7 @@ theorem produceAuto_plainRc_sound {cfg : Recheck.Config} {inp : Recheck.Input}
         input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock resource, Lang.run (artifact.linked driver) input clock = .resource resource) := by
-  obtain ⟨_, _, _, _, _, _, _, hrun⟩ := produceAuto_plainRc_parts accepted
+  obtain ⟨_, _, _, _, _, _, _, _, _, hrun⟩ := produceAuto_plainRc_parts accepted
   exact Recheck.RcReplay.soundUnified hrun driver valid input hi
 
 /-- End-to-end soundness of `RcReplay.produceAuto` on its immortal fallback

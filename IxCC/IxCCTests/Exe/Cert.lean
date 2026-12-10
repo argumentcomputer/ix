@@ -807,6 +807,27 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
         s!"{root} {optFlag} without --equations: grounded, trap-allowing, data result (exit {nsCode}): {nsOut}"
     out := out.push s!"{name}_nosidecar (plain RC, array data root, no sidecar, --opt/--no-opt): grounded"
 
+  -- 1d'''-rc. The array and pair data roots at the default `--rc` (`auto`) and the default level:
+  --        auto selects plain RC and finishes it from `RcReplay.plainFront`, the front `--rc on`
+  --        builds, so the verdict is the `--rc on` one, grounded with a data result.
+  let autoRoots : List (String × String × String × List String) :=
+    [(s!"{arrFx}/blake3.ixe", s!"{arrFx}/blake3.equations.json", "Blake3Bench.mkInput", []),
+     (s!"{arrFx}/blake3.ixe", s!"{arrFx}/blake3.equations.json", "entry", []),
+     (s!"{arrFx}/blake3.ixe", s!"{arrFx}/blake3.equations.json", "Blake3Bench.sched0", []),
+     (s!"{arrFx}/blake3.ixe", s!"{arrFx}/blake3.equations.json", "Blake3Bench.iv", []),
+     (s!"{arrFx}/array-qsort.ixe", s!"{arrFx}/array-qsort.equations.json", "ArrayQsortBench.mkArray", []),
+     ("fixtures/ixon-v4/bench-pairs/const_fold.ixe", "fixtures/ixon-v4/bench-pairs/const_fold.equations.json",
+       "entry", ["--opt"])]
+  for (closure, eqs, root, extra) in autoRoots do
+    for sidecar in [true, false] do
+      let args := [closure] ++ (if sidecar then ["--equations", eqs] else []) ++ ["--root", root] ++ extra
+      let (dOut, dCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+        (["compile"] ++ args ++ ["-o", (work / "auto_data_root.o").toString]))
+      expect a (dCode == 0 && (dOut.splitOn "certification: grounded, ").length > 1 &&
+          (dOut.splitOn "data result (").length > 1 && (dOut.splitOn "rc policy: plain-rc").length > 1)
+        s!"{root} (sidecar {sidecar}) at the default --rc: grounded, data result, plain-rc (exit {dCode}): {dOut}"
+  out := out.push "array and pair data roots at the default --rc: grounded, data result, plain-rc"
+
   -- 1d'''. A `Nat` root of an array program (array-qsort `entry`), object output, no level flag
   --        and no sidecar: the trap-allowing route, whose object theorems
   --        (`IxCCCorrect.GroundObjectT`) back the grounded line.
