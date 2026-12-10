@@ -1,12 +1,10 @@
 import IxCC.Own.Plain.Owned
 
-/-! # Auto-Dispatched Ownership Checking (O2 Deep Uniqueness Live Wiring)
+/-! # The plain-RC ownership gate
 
-Extends plain-RC ownership checking so array-free programs may pass either the ownership checker
-at the producer's triple (`checkOwnedJ` at `ownSigs`) OR the deep-uniqueness ownership checker
-(`checkDeepOwned`) with deterministically inferred `(duns, jUniqsMap, jDunsMap)`, without altering
-the `ixcc/own-plain/3` certificate wire format. Array-using programs (`firHasArrPrim F = true`)
-behave identically to `checkOwnedJ` at `ownSigs`. -/
+`checkOwnedAuto` and `checkContractOwnedAuto` are the ownership checker at the producer's
+signature triple (`checkOwnedJ` / `checkContractOwnedJ` at `ownSigs`). `inferDeepAuto` supplies
+the deep-uniqueness signatures the `@[no_rc]` and `@[in_place]` checkers run under. -/
 
 set_option autoImplicit false
 
@@ -52,33 +50,15 @@ def inferDeepAuto (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : Bor
     let (duns2, jDuns2) := inferDun F candidate borrows uniqs (seedJUniqMap F candidate)
     (duns2, jDuns2, jDuns2)
 
-/-- Unified ownership checker (O2 live wiring): accepts any map accepted by `checkOwnedJ` at the
-producer's triple `ownSigs`, OR (on array-free programs in `programDomain F`) by `checkDeepOwned`
-under deterministically inferred deep-uniqueness signatures (`inferDeepAuto`), with zero
-certificate format changes and identical behavior on array-using programs
-(`firHasArrPrim F = true`). -/
+/-- The ownership gate: `checkOwnedJ` at the producer's triple `ownSigs`. -/
 def checkOwnedAuto (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : Bool :=
-  if checkOwnedJ F candidate borrows uniqs natCells
-      (ownSigs F candidate borrows uniqs natCells) then
-    true
-  else if firHasArrPrim F then false
-  else
-    let (duns, jUniqsMap, jDunsMap) := inferDeepAuto F candidate borrows uniqs natCells
-    programDomain F &&
-      checkDeepOwned F candidate borrows uniqs duns jUniqsMap jDunsMap natCells
+  checkOwnedJ F candidate borrows uniqs natCells (ownSigs F candidate borrows uniqs natCells)
 
-/-- Contract-aware unified ownership checker: accepts any map accepted by `checkContractOwnedJ` at
-`ownSigs`, OR (on array-free programs in `contractProgramDomain F`) by `checkDeepOwned` under
-`inferDeepAuto`. -/
+/-- The contract-aware ownership gate: `checkContractOwnedJ` at `ownSigs`. -/
 def checkContractOwnedAuto (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : Bool :=
-  if checkContractOwnedJ F candidate borrows uniqs natCells
-      (ownSigs F candidate borrows uniqs natCells) then
-    true
-  else if firHasArrPrim F then false
-  else
-    let (duns, jUniqsMap, jDunsMap) := inferDeepAuto F candidate borrows uniqs natCells
-    checkDeepOwned F candidate borrows uniqs duns jUniqsMap jDunsMap natCells
+  checkContractOwnedJ F candidate borrows uniqs natCells
+    (ownSigs F candidate borrows uniqs natCells)
 
 end IxCC.Own.Plain
