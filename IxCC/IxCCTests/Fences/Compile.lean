@@ -4,6 +4,7 @@ import IxCC.CompileClaim.Proof
 import IxCC.Ring0.Proof
 import IxCC.Src.Proof.Lazify
 import IxCC.Ixon.PureHash
+import IxCC.Recheck.Codec.Own
 
 /-! The actual compiler statements, through ingress and production, and the replay
 fences alike rest on the standard axioms only: every address IxCC computes is pure BLAKE3
@@ -525,3 +526,8 @@ claims': every root it refuses, `rootParamsAllNat` refuses. -/
 
 /-- info: 'IxCC.CompileClaim.rootParamsAllNat_of_fnParam' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.rootParamsAllNat_of_fnParam
+
+/-! The ownership certificate's binary codec round-trips every proposal within `natBound`. -/
+
+/-- info: 'IxCC.Recheck.Codec.Own.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.Codec.Own.decode_encode

@@ -677,6 +677,7 @@ import IxCC.Recheck.Codec.Prim
 import IxCC.Recheck.Codec.Cert
 import IxCC.Recheck.Codec.Blob
 import IxCC.Recheck.Codec.Hints
+import IxCC.Recheck.Codec.Own
 import IxCC.Exe.Bytes.RcExe
 import IxCC.Shape.Src.ByteCheck
 import IxCC.Shape.Src.ByteCheckT
