@@ -2056,13 +2056,6 @@ def ownSigsA (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSi
   let (duns, jDuns) := inferDun F candidate borrows uniqs jUniqs
   { duns, jUniqs, jDuns }
 
-/-- Candidate B: `inferDun` over the seeded join masks; its join deep masks, bounded above by the
-seeds and pruned, serve as the join `@[unique]` masks too. -/
-def ownSigsB (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) : OwnSigs :=
-  let (duns, jDuns) := inferDun F candidate borrows uniqs (seedJUniqMap F candidate)
-  { duns, jUniqs := jDuns, jDuns }
-
 /-- Candidate C: no deep-uniqueness signatures and, for every numbered function with a body, the
 join `@[unique]` masks `effectiveJUniq` selects. -/
 def ownSigsC (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
@@ -2079,15 +2072,13 @@ def sigsAccepted (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : Borr
     (uniqs : UniqSigs := .leaf) (natCells : Bool := false) (sigs : OwnSigs) : Bool :=
   dunsValid F borrows uniqs sigs.duns && (checkMapEJ F candidate borrows uniqs natCells sigs).isOk
 
-/-- The signature triple the producer offers the checker: the first of A, B, C that passes
-`sigsAccepted`, and C when none does. The checker, `ArrayUniq`/`DropUniq` codegen and the Cfg
-proofs all read this one value. -/
+/-- The signature triple the producer offers the checker: A when it passes `sigsAccepted`, C
+otherwise. The checker, `ArrayUniq`/`DropUniq` codegen and the Cfg proofs all read this one
+value. -/
 def ownSigs (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : OwnSigs :=
   let sa := ownSigsA F candidate borrows uniqs
   if sigsAccepted F candidate borrows uniqs natCells sa then sa else
-  let sb := ownSigsB F candidate borrows uniqs
-  if sigsAccepted F candidate borrows uniqs natCells sb then sb else
   ownSigsC F candidate borrows uniqs natCells
 
 end IxCC.Own.Plain

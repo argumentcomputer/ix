@@ -819,9 +819,7 @@ theorem ownSigs_accepts {F : Fir.Program} {candidate : Src.NatMap Code}
     dsimp only
     split
     · assumption
-    · split
-      · assumption
-      · exact ownSigsC_accepts h
+    · exact ownSigsC_accepts h
   simpa only [sigsAccepted, Bool.and_eq_true] using hs
 
 /-- Every map the inferring checker accepts is accepted at the producer's triple. -/

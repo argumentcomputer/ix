@@ -38,7 +38,8 @@ def firHasArrPrim (F : Fir.Program) : Bool :=
 
 /-- Deterministic deep-uniqueness + join-point mask inference from `(F, candidate, borrows, uniqs)`
 alone (zero certificate format change; always validated fail-closed by `checkDeepOwned`):
-`ownSigsA`'s triple when the deep checker accepts it, `ownSigsB`'s otherwise. -/
+`ownSigsA`'s triple when the deep checker accepts it, otherwise `inferDun` over the seeded join
+masks (`seedJUniqMap`), whose join deep masks serve as the join `@[unique]` masks too. -/
 def inferDeepAuto (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
     DunSigs × Src.NatMap JUniq × Src.NatMap JDun :=
