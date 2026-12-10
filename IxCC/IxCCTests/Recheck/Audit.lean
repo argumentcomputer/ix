@@ -534,14 +534,14 @@ run_cmd checkRuntimeWith #[``IxCC.Recheck.RcReplay.run] #[`Init, `Std] recheckRu
 
 run_cmd checkRuntimeWith #[``IxCC.Recheck.RcReplay.runUnified] #[`Init, `Std] recheckRulings
 
-/- Full `CompileClaim.verifyBytes` & `Exe.Cert.verifyExeBytes` transitive
+/- Full `CompileClaim.verifyBytesRc` & `Exe.Cert.verifyExeBytes` transitive
 closures across `IxCC.*`, `IxCK.*`, and `Blake3.*`: only the audited `IxCK` +
 `IxCC` rulings above are permitted (strictly pure `Blake3.Pure`, zero `Blake3`
 `extern`/`implemented_by`/`unsafe`, zero `Blake3.Rust.*`). `Lean.Data.Json`
 and `Lean.Data.Parsec` enter only for parsing the untrusted equations JSON. -/
 run_cmd do
   checkRuntimeWith
-    #[``IxCC.CompileClaim.verifyBytes, ``IxCC.Exe.Cert.verifyExeBytes]
+    #[``IxCC.CompileClaim.verifyBytesRc, ``IxCC.Exe.Cert.verifyExeBytes]
     #[`Init, `Std, `Lean]
     kernelRulings
 
