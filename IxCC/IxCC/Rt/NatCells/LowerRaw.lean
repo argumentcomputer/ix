@@ -255,6 +255,12 @@ def failAfter (f : FunId) (R : CellTables) (x t : VReg) : M Nat :=
               else coldBlock (.fail .natOverflow)
   | none => coldBlock (.fail .natOverflow)
 
+/-- Whether `failAfter f R x t` is a deopt stub. -/
+def stubAfter (R : CellTables) (x : VReg) : Bool :=
+  match R.deopt with
+  | some D => (D.genWidth x).isNone
+  | none => false
+
 /-- `LowerRaw.deliverRaw` with `checked64Cells`. -/
 def deliverCells (alloc? : Option FunId) (x : VReg) (want : Option Src.Width) (srcW : Src.Width)
     (r : Lir.Arg) : M Unit :=
@@ -338,8 +344,10 @@ def projCells (f : FunId) (R : CellTables) (x y : VReg) (c : Key.CtorKey) (i : N
 /-- The raw word of the tagged natural in `t` for a raw position of width `w` (whose layout bounds
 it below `2^w`). Below width 64 it is an immediate: untag it. At width 64 it may be a cell: an
 immediate is untagged; a cell of one limb gives the limb; a longer cell (a natural from `2^64`
-on, which the layout excludes) fails with `natOverflow`. -/
-def untagW (w : Src.Width) (t : VReg) (fail : M Nat) : M Lir.Arg :=
+on, which the layout excludes) fails with `natOverflow`. With `cellExits` (the failing edge is a
+deopt stub, which re-enters the generic copy with the tagged value) every cell takes that edge, so
+the raw path is one tag test with a single cold exit. -/
+def untagW (w : Src.Width) (t : VReg) (fail : M Nat) (cellExits : Bool := false) : M Lir.Arg :=
   if w != .w64 then bin .shr (.v t) (.imm 1)
   else do
     let r ← freshReg
@@ -351,7 +359,7 @@ def untagW (w : Src.Width) (t : VReg) (fail : M Nat) : M Lir.Arg :=
     let one ← newLabel
     let join ← newLabel
     let bad ← fail
-    close (.br .tz (.v t) (.imm 1) (loc cell) (loc imm))
+    close (.br .tz (.v t) (.imm 1) (loc (if cellExits then bad else cell)) (loc imm))
     put imm { body := [.assign u (.bin .shr .w64 (.v t) (.imm 1))]
               term := .jump ⟨.loc join, [.v u]⟩ }
     put cell { body := [.assign n (.load .w64 .zero
@@ -369,7 +377,7 @@ def toRaw (f : FunId) (R : CellTables) : Fir.Arg → M (Option Lir.Arg)
   | .var y =>
     if (R.varWidth f y).isSome then pure (some (.v y))
     else if R.immVar f y then do pure (some (← bin .shr (.v y) (.imm 1)))
-    else do pure (some (← untagW .w64 y (failHere f R)))
+    else do pure (some (← untagW .w64 y (failHere f R) R.deopt.isSome))
   | .lit (.nat n) => pure (if n < 2 ^ 64 then some (.imm (UInt64.ofNat n)) else none)
   | .lit (.str _) => throw (.string f)
   | .erased => pure none
@@ -501,7 +509,7 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
           | some w => do
             let t ← freshReg
             primCells f R.base R.slow (failHere f R) t op las (as.map (R.known f))
-            assign x (.arg (← untagW w t (failAfter f R x t)))
+            assign x (.arg (← untagW w t (failAfter f R x t) (stubAfter R x)))
           | none => primCells f R.base R.slow (failHere f R) x op las (as.map (R.known f))
   | .bind x (.fir (.call g as)) =>
     withCoercedArgs f R (R.paramWidths g 0) as fun las => do
@@ -511,7 +519,7 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
       | some w, none => do
         let t ← freshReg
         emit (.call [t] g' las')
-        assign x (.arg (← untagW w t (failAfter f R x t)))
+        assign x (.arg (← untagW w t (failAfter f R x t) (stubAfter R x)))
       | none, some w => do
         let t ← freshReg
         emit (.call [t] g' las')
@@ -534,7 +542,7 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
     | some w => do
       let t ← freshReg
       projCells f R t y c i
-      assign x (.arg (← untagW w t (failAfter f R x t)))
+      assign x (.arg (← untagW w t (failAfter f R x t) (stubAfter R x)))
     | none => projCells f R x y c i
     pure true
 

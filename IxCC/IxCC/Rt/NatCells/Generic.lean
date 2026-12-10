@@ -208,6 +208,30 @@ def padStubs (gen width : Nat) (F : Lir.Func) : Lir.Func :=
         else b
       | _ => b }
 
+/-- The blocks of a fast copy's stubs: cold blocks other than the entry from which every path ends
+in a tail call to `gen` (a stub's retag blocks and its final tail call). -/
+def stubBlocks (gen : FunId) (F : Lir.Func) : Src.NatSet :=
+  let step (s : Src.NatSet) : Src.NatSet :=
+    F.blocks.toList.zipIdx.foldl (init := s) fun s (b, l) =>
+      let isStub := l != 0 && b.cold &&
+        match b.term with
+        | .tail g _ => g == gen
+        | t => !t.edges.isEmpty && t.edges.all (s.contains ·.target)
+      if isStub then s.insert l else s
+  (List.range (F.blocks.size + 1)).foldl (fun s _ => step s) .leaf
+
+/-- `F` with its stub blocks (`stubBlocks`) moved after all other blocks, each group in its
+original order. Block order is the order the x86 layout gives blocks of the same temperature,
+so the hot successor of a failing edge then directly follows its branch. -/
+def stubsLast (gen : FunId) (F : Lir.Func) : Lir.Func :=
+  let stubs := stubBlocks gen F
+  let ls := List.range F.blocks.size
+  let order := ls.filter (!stubs.contains ·) ++ ls.filter stubs.contains
+  let pos : Src.NatMap Nat := Src.NatMap.ofList (order.zipIdx.map fun (l, i) => (l, i))
+  let move (b : Lir.Block) : Lir.Block :=
+    { b with term := b.term.setEdges (b.term.edges.map fun e => { e with target := pos.getD e.target e.target }) }
+  { F with blocks := (order.filterMap fun l => (F.blocks[l]?).map move).toArray }
+
 /-- The two-copy lowering of the functions `fs` of `P`: a fast copy of every function, under `RF`
 (at its own index), and for each two-copy function (`twoCopy`) a generic copy under `RG` (at
 `genBase + j`, in order). A fast copy's failing edges enter its generic copy (`Deopt`); fast copies
@@ -233,7 +257,7 @@ def functionsTwo (RF RG : CellTables) (P : Cfg.Program) (roots : List (FunId × 
       let F ← function R f fd conv
       let arity := ((fd.blocks.head?.map (·.params.length)).getD 0)
       let width := (stubSels gen F).foldl (fun m s => max m (live.getD s []).length) arity
-      pure (f, padStubs gen width F, width)
+      pure (f, stubsLast gen (padStubs gen width F), width)
   let widthOf : Src.NatMap Nat := Src.NatMap.ofList (fast.map fun (f, _, w) => (f, w))
   let RG' := { RG with genCall := fun g => (genOf.get? g).map fun g' => (g', widthOf.getD g 0) }
   let gens ← two.mapM fun (f, fd) => do
