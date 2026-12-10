@@ -796,7 +796,10 @@ def checkAdviceAddrsClosureStore (s : Store) (allowedRefs refBlocks newAdvSet : 
     | none => none
     | some pA =>
       let aLC := pA.1
-      match wConstIsUnsafe aLC.c with
+      let isAxOrQuot : Bool := match aLC.c.info with
+        | .axio _ | .quot _ => true
+        | .defn _ | .recr _ | .iPrj .. | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => false
+      match wConstIsUnsafe aLC.c || isAxOrQuot with
       | true => none
       | false =>
         let refsTree := buildIdxDigestTree aLC.c.refs
@@ -885,7 +888,7 @@ def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords)
                 let advDisjoint : Bool :=
                   match addrNatTrieIsEmpty asmSet with
                   | true => true
-                  | false => addrListDisjointFrom asmSet (recBlock :: pHead.advice)
+                  | false => !addrSetContains asmSet recBlock
                 match advDisjoint with
                 | false => fail
                 | true =>

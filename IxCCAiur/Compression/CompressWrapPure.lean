@@ -2332,12 +2332,32 @@ inductive TripleZeroList where
   | cons (hd : TripleZero) (tl : TripleZeroList)
   deriving BEq, DecidableEq, Repr
 
+structure ColList where
+  cols : NatList
+  deriving BEq, DecidableEq, Repr
+
+inductive ColListList where
+  | nil
+  | cons (hd : ColList) (tl : ColListList)
+  deriving BEq, DecidableEq, Repr
+
+structure ColListPair where
+  acols : NatList
+  rcols : NatList
+  deriving BEq, DecidableEq, Repr
+
+inductive ColListPairList where
+  | nil
+  | cons (hd : ColListPair) (tl : ColListPairList)
+  deriving BEq, DecidableEq, Repr
+
 structure BoolFacts where
   zvars : NatList
   vbool : NatList
   zwo : FieldPairList
   disj : FieldPairList
   zaffs : ZwoAffList
+  mbools : AffNodeList
   deriving BEq, DecidableEq, Repr
 
 structure Clique where
@@ -2382,6 +2402,21 @@ structure CollectMulOut where
   factors : AffNodeList
   deriving BEq, DecidableEq, Repr
 
+structure CheckMboolOut where
+  mbools : AffNodeList
+  mExcls : ColListPairList
+  deriving BEq, DecidableEq, Repr
+
+structure LiftMboolsOut where
+  disj : FieldPairList
+  unifMbools : ColListList
+  deriving BEq, DecidableEq, Repr
+
+structure PickMboolOut where
+  ok : Nat
+  mb : AffTermList
+  deriving BEq, DecidableEq, Repr
+
 structure PairDirState where
   vbool : NatList
   zwo : FieldPairList
@@ -2389,6 +2424,9 @@ structure PairDirState where
   zaffs : ZwoAffList
   excls : ExclEdgeList
   tags : TagEqList
+  mbools : AffNodeList
+  mExcls : ColListPairList
+  leSums : ExclEdgeList
   deriving BEq, DecidableEq, Repr
 
 structure PairState where
@@ -2399,6 +2437,9 @@ structure PairState where
   zaffs : ZwoAffList
   excls : ExclEdgeList
   tags : TagEqList
+  mbools : AffNodeList
+  mExcls : ColListPairList
+  leSums : ExclEdgeList
   deriving BEq, DecidableEq, Repr
 
 structure ScanZerosState where
@@ -2409,6 +2450,9 @@ structure ScanZerosState where
   zaffs : ZwoAffList
   excls : ExclEdgeList
   tags : TagEqList
+  mbools : AffNodeList
+  mExcls : ColListPairList
+  leSums : ExclEdgeList
   lins : AffNodeList
   triples : TripleZeroList
   deriving BEq, DecidableEq, Repr
@@ -2447,6 +2491,10 @@ def fieldLt16 (x : Nat) : Nat :=
 @[circuit_inline]
 def fieldLe64 (x : Nat) : Nat :=
   if x ≤ 64 then 1 else 0
+
+@[circuit_inline]
+def fieldLe128 (x : Nat) : Nat :=
+  if x ≤ 128 then 1 else 0
 
 @[circuit_inline]
 def fieldIsNegLe64 (x : Nat) : NatPair :=
@@ -2969,8 +3017,89 @@ def collectMulFactors (nodes : SysNodeList) (nc : Nat) (affsRev : OptAffList) (i
 termination_by structural fuel => fuel
 
 @[circuit_inline]
+def affTermsHasTwo (ts : AffTermList) : Nat :=
+  match ts with
+  | .cons _ (.cons _ _) => 1
+  | _ => 0
+
+@[circuit_noinline]
+def affNodeInList (xs : AffNodeList) (target : AffTermList) : Nat :=
+  match xs with
+  | .nil => 0
+  | .cons nd rest =>
+    if affTermsEq nd.ts target == 1 then 1 else affNodeInList rest target
+termination_by structural xs
+
+@[circuit_inline]
+def addMboolUniq (xs : AffNodeList) (ts : AffTermList) : AffNodeList :=
+  if affNodeInList xs ts == 1 then xs else .cons { c := 0, ts := ts } xs
+
+@[circuit_noinline]
+def affDropAllCols (ts : AffTermList) (cols : NatList) (expV : Nat) : AffTermsAddOut :=
+  match cols with
+  | .nil => { ok := 1, terms := ts }
+  | .cons col rest =>
+    let r := affDropTerm ts col expV
+    if r.ok == 1 then affDropAllCols r.terms rest expV
+    else { ok := 0, terms := .nil }
+termination_by structural cols
+
+@[circuit_noinline]
+def checkMboolPair (ca : Nat) (ta : AffTermList) (cb : Nat) (tb : AffTermList)
+    (mbools : AffNodeList) (mExcls : ColListPairList) : CheckMboolOut :=
+  if glIsZero ca == 0 || affTermsHasTwo ta == 0 then
+    { mbools := mbools, mExcls := mExcls }
+  else
+    let isCbM1 := glIsZero (glAdd cb 1)
+    let isCbP1 := glEq cb 1
+    let mb1 :=
+      if isCbM1 == 1 || isCbP1 == 1 then
+        let eqSame := affTermsEq ta tb
+        if isCbM1 == 1 && eqSame == 1 then addMboolUniq mbools ta
+        else if isCbP1 == 1 && eqSame == 1 then addMboolUniq mbools (affTermsScale ta (glNeg 1))
+        else
+          let negTb := affTermsScale tb (glNeg 1)
+          let eqOpp := affTermsEq ta negTb
+          if isCbP1 == 1 && eqOpp == 1 then addMboolUniq mbools ta
+          else if isCbM1 == 1 && eqOpp == 1 then addMboolUniq mbools (affTermsScale ta (glNeg 1))
+          else mbools
+      else mbools
+    let ua := affUniformCols 0 ta
+    let me1 :=
+      if ua.ok == 0 then mExcls
+      else if isCbP1 == 1 || isCbM1 == 1 then
+        let dr := affDropAllCols tb ua.cols (glNeg cb)
+        if dr.ok == 1 then
+          let ur := affUniformCols 0 dr.terms
+          if ur.ok == 1 then .cons { acols := ua.cols, rcols := ur.cols } mExcls
+          else mExcls
+        else mExcls
+      else if glIsZero cb == 1 then
+        let ub := affUniformCols 0 tb
+        if ub.ok == 1 then .cons { acols := ua.cols, rcols := ub.cols } mExcls
+        else mExcls
+      else mExcls
+    { mbools := mb1, mExcls := me1 }
+
+@[circuit_noinline]
+def checkLeSumPair (u cb : Nat) (tb : AffTermList) (leSums : ExclEdgeList) : ExclEdgeList :=
+  if glIsZero cb == 0 || affTermsHasTwo tb == 0 then leSums
+  else
+    let d1 := affDropTerm tb u 1
+    if d1.ok == 1 then
+      let u1 := affUniformVars d1.terms (glNeg 1)
+      if u1.ok == 1 then .cons { uCol := u, cols := u1.cols } leSums else leSums
+    else
+      let d2 := affDropTerm tb u (glNeg 1)
+      if d2.ok == 1 then
+        let u2 := affUniformVars d2.terms 1
+        if u2.ok == 1 then .cons { uCol := u, cols := u2.cols } leSums else leSums
+      else leSums
+
+@[circuit_noinline]
 def processPairDir (ca : Nat) (ta : AffTermList) (cb : Nat) (tb : AffTermList)
     (st : PairDirState) : PairDirState :=
+  let cm := checkMboolPair ca ta cb tb st.mbools st.mExcls
   let om := affOneMinusVar ca ta
   let svB := affSingleVar cb tb
   let zwo1 := if om.fst == 1 && svB.fst == 1 then addPairUniq st.zwo om.snd svB.snd else st.zwo
@@ -3001,15 +3130,18 @@ def processPairDir (ca : Nat) (ta : AffTermList) (cb : Nat) (tb : AffTermList)
         else e1
       else e1
     else st.excls
+  let ls1 :=
+    if svA.fst == 1 then checkLeSumPair svA.snd cb tb st.leSums else st.leSums
   let tags1 :=
     if svA.fst == 1 then
       let tv := affVarMinusConst cb tb
       if tv.ok == 1 then .cons { xCol := tv.col, uCol := svA.snd, val := tv.val } st.tags
       else st.tags
     else st.tags
-  { vbool := vbool1, zwo := zwo1, disj := disj1, zaffs := zaffs1, excls := excls1, tags := tags1 }
+  { vbool := vbool1, zwo := zwo1, disj := disj1, zaffs := zaffs1, excls := excls1, tags := tags1
+    mbools := cm.mbools, mExcls := cm.mExcls, leSums := ls1 }
 
-@[circuit_inline]
+@[circuit_noinline]
 def processPair (a b : AffNode) (st : PairState) : PairState :=
   let svA := affSingleVar a.c a.ts
   let zvars1 :=
@@ -3017,11 +3149,13 @@ def processPair (a b : AffNode) (st : PairState) : PairState :=
     else st.zvars
   let d0 : PairDirState :=
     { vbool := st.vbool, zwo := st.zwo, disj := st.disj
-      zaffs := st.zaffs, excls := st.excls, tags := st.tags }
+      zaffs := st.zaffs, excls := st.excls, tags := st.tags
+      mbools := st.mbools, mExcls := st.mExcls, leSums := st.leSums }
   let d1 := processPairDir a.c a.ts b.c b.ts d0
   let d2 := processPairDir b.c b.ts a.c a.ts d1
   { zvars := zvars1, vbool := d2.vbool, zwo := d2.zwo, disj := d2.disj
-    zaffs := d2.zaffs, excls := d2.excls, tags := d2.tags }
+    zaffs := d2.zaffs, excls := d2.excls, tags := d2.tags
+    mbools := d2.mbools, mExcls := d2.mExcls, leSums := d2.leSums }
 
 @[circuit_noinline]
 def scanZerosFacts (nodes : SysNodeList) (nc : Nat) (affsRev : OptAffList)
@@ -3044,10 +3178,12 @@ def scanZerosFacts (nodes : SysNodeList) (nc : Nat) (affsRev : OptAffList)
       | .cons f0 (.cons f1 _) =>
         let p := processPair f0 f1
           { zvars := st.zvars, vbool := st.vbool, zwo := st.zwo, disj := st.disj
-            zaffs := st.zaffs, excls := st.excls, tags := st.tags }
+            zaffs := st.zaffs, excls := st.excls, tags := st.tags
+            mbools := st.mbools, mExcls := st.mExcls, leSums := st.leSums }
         scanZerosFacts nodes nc affsRev rest
           { zvars := p.zvars, vbool := p.vbool, zwo := p.zwo, disj := p.disj
             zaffs := p.zaffs, excls := p.excls, tags := p.tags
+            mbools := p.mbools, mExcls := p.mExcls, leSums := p.leSums
             lins := st.lins, triples := st.triples }
       | _ => scanZerosFacts nodes nc affsRev rest st
     else if r.count == 3 then
@@ -3093,7 +3229,7 @@ termination_by structural ts
 def affVanishesAt (a : AffNode) (s : Nat) (zwo : FieldPairList) : Nat :=
   if glIsZero a.c == 1 && affTermsZwo a.ts s zwo == 1 then 1 else 0
 
-@[circuit_inline]
+@[circuit_noinline]
 def tryLiftTriplePerm (sf af bf : AffNode) (st : PairState) : PairState :=
   let sv := affSingleVar sf.c sf.ts
   if sv.fst == 1 && natInList st.vbool sv.snd == 1 &&
@@ -3217,22 +3353,67 @@ def liftTags (tags : TagEqList) (vbool : NatList) (disj : FieldPairList) : Field
     liftTags rest vbool d1
 termination_by structural tags
 
-/-- Sound boolean/disjointness fact extractor (`StarkVerifier::build_bool_facts`). -/
 @[circuit_noinline]
-def buildBoolFacts (nodes : SysNodeList) (nc : Nat) (zeros : NatList)
-    (affsRev : OptAffList) : BoolFacts :=
-  let s0 := scanZerosFacts nodes nc affsRev zeros
-    { zvars := .nil, vbool := .nil, zwo := .nil, disj := .nil
-      zaffs := .nil, excls := .nil, tags := .nil, lins := .nil, triples := .nil }
-  let zw1 := zwoClose s0.zwo 4
-  let p2 := liftTriples s0.triples
-    { zvars := s0.zvars, vbool := s0.vbool, zwo := zw1, disj := s0.disj
-      zaffs := s0.zaffs, excls := s0.excls, tags := s0.tags }
-  let l3 := liftLins s0.lins p2.vbool p2.zwo p2.disj
-  let zw4 := zwoClose l3.zwo 2
-  let dj4 := liftExcls p2.excls p2.vbool l3.disj
-  let dj5 := liftTags p2.tags p2.vbool dj4
-  { zvars := p2.zvars, vbool := p2.vbool, zwo := zw4, disj := dj5, zaffs := p2.zaffs }
+def liftZaffsZwo (zaffs : ZwoAffList) (vbool : NatList) (zwo : FieldPairList) : FieldPairList :=
+  match zaffs with
+  | .nil => zwo
+  | .cons za rest =>
+    let uc := affUniformCols za.c za.ts
+    let zw1 :=
+      if uc.ok == 1 && allInList uc.cols vbool == 1 && fieldLe128 (natListLen uc.cols) == 1 then
+        addZwoList za.sCol uc.cols zwo
+      else zwo
+    liftZaffsZwo rest vbool zw1
+termination_by structural zaffs
+
+@[circuit_noinline]
+def liftMboolsCliques (mbools : AffNodeList) (vbool : NatList)
+    (disj : FieldPairList) (unifMbools : ColListList) : LiftMboolsOut :=
+  match mbools with
+  | .nil => { disj := disj, unifMbools := unifMbools }
+  | .cons mb rest =>
+    let u := affUniformVars mb.ts 1
+    if u.ok == 1 && allInList u.cols vbool == 1 && fieldLe128 (natListLen u.cols) == 1 then
+      liftMboolsCliques rest vbool (addCliquePairs u.cols disj) (.cons { cols := u.cols } unifMbools)
+    else
+      liftMboolsCliques rest vbool disj unifMbools
+termination_by structural mbools
+
+@[circuit_noinline]
+def colsEq (a b : NatList) : Nat :=
+  match a, b with
+  | .nil, .nil => 1
+  | .cons x ra, .cons y rb => if x == y then colsEq ra rb else 0
+  | _, _ => 0
+termination_by structural a
+
+@[circuit_noinline]
+def colsInList (xs : ColListList) (target : NatList) : Nat :=
+  match xs with
+  | .nil => 0
+  | .cons cl rest => if colsEq cl.cols target == 1 then 1 else colsInList rest target
+termination_by structural xs
+
+@[circuit_noinline]
+def addCrossPairs (as_ bs : NatList) (disj : FieldPairList) : FieldPairList :=
+  match as_ with
+  | .nil => disj
+  | .cons a rest => addCrossPairs rest bs (addPairsWith a bs disj)
+termination_by structural as_
+
+@[circuit_noinline]
+def liftMExcls (mExcls : ColListPairList) (unifMbools : ColListList)
+    (vbool : NatList) (disj : FieldPairList) : FieldPairList :=
+  match mExcls with
+  | .nil => disj
+  | .cons me rest =>
+    let dj1 :=
+      if colsInList unifMbools me.acols == 1 && allInList me.rcols vbool == 1 &&
+         fieldLe128 (natListLen me.rcols) == 1 then
+        addCrossPairs me.acols me.rcols disj
+      else disj
+    liftMExcls rest unifMbools vbool dj1
+termination_by structural mExcls
 
 @[circuit_noinline]
 def collectAncestors (zwo : FieldPairList) (vbool : NatList) (col : Nat) (acc : NatList) : NatList :=
@@ -3273,6 +3454,59 @@ def allDisjWith (facts : BoolFacts) (col : Nat) (cols : NatList) : Nat :=
   | .nil => 1
   | .cons c rest => if varsDisjoint facts col c == 1 then allDisjWith facts col rest else 0
 termination_by structural cols
+
+@[circuit_noinline]
+def liftLeSumsInner (u : Nat) (cols vs : NatList) (facts : BoolFacts)
+    (disj : FieldPairList) : FieldPairList :=
+  match vs with
+  | .nil => disj
+  | .cons v rest =>
+    let d1 := if u != v && allDisjWith facts v cols == 1 then addPairUniq disj u v else disj
+    liftLeSumsInner u cols rest facts d1
+termination_by structural vs
+
+@[circuit_noinline]
+def liftLeSums (leSums : ExclEdgeList) (vbool : NatList) (facts : BoolFacts)
+    (disj : FieldPairList) : FieldPairList :=
+  match leSums with
+  | .nil => disj
+  | .cons ls rest =>
+    let d1 :=
+      if natInList vbool ls.uCol == 1 && allInList ls.cols vbool == 1 &&
+         fieldLe128 (natListLen ls.cols) == 1 then
+        liftLeSumsInner ls.uCol ls.cols vbool facts disj
+      else disj
+    liftLeSums rest vbool facts d1
+termination_by structural leSums
+
+/-- Sound boolean/disjointness fact extractor (`StarkVerifier::build_bool_facts`). -/
+@[circuit_noinline]
+def buildBoolFacts (nodes : SysNodeList) (nc : Nat) (zeros : NatList)
+    (affsRev : OptAffList) : BoolFacts :=
+  let s0 := scanZerosFacts nodes nc affsRev zeros
+    { zvars := .nil, vbool := .nil, zwo := .nil, disj := .nil
+      zaffs := .nil, excls := .nil, tags := .nil
+      mbools := .nil, mExcls := .nil, leSums := .nil
+      lins := .nil, triples := .nil }
+  let zw0b := liftZaffsZwo s0.zaffs s0.vbool s0.zwo
+  let zw1 := zwoClose zw0b 4
+  let p2 := liftTriples s0.triples
+    { zvars := s0.zvars, vbool := s0.vbool, zwo := zw1, disj := s0.disj
+      zaffs := s0.zaffs, excls := s0.excls, tags := s0.tags
+      mbools := s0.mbools, mExcls := s0.mExcls, leSums := s0.leSums }
+  let zw2b := liftZaffsZwo p2.zaffs p2.vbool p2.zwo
+  let l3 := liftLins s0.lins p2.vbool zw2b p2.disj
+  let mc := liftMboolsCliques p2.mbools p2.vbool l3.disj .nil
+  let zw4 := zwoClose l3.zwo 2
+  let dj4 := liftExcls p2.excls p2.vbool mc.disj
+  let dj5 := liftMExcls p2.mExcls mc.unifMbools p2.vbool dj4
+  let dj6 := liftTags p2.tags p2.vbool dj5
+  let factsPre : BoolFacts :=
+    { zvars := p2.zvars, vbool := p2.vbool, zwo := zw4, disj := dj6
+      zaffs := p2.zaffs, mbools := p2.mbools }
+  let dj7 := liftLeSums p2.leSums p2.vbool factsPre dj6
+  { zvars := p2.zvars, vbool := p2.vbool, zwo := zw4, disj := dj7
+    zaffs := p2.zaffs, mbools := p2.mbools }
 
 @[circuit_noinline]
 def allPairsDisjoint (facts : BoolFacts) (xs : NatList) : Nat :=
@@ -3390,7 +3624,7 @@ def hasZwoAff (zaffs : ZwoAffList) (s c : Nat) (ts : AffTermList) : Nat :=
 termination_by structural zaffs
 
 @[circuit_noinline]
-def affNonnegUb (facts : BoolFacts) (c : Nat) (ts : AffTermList) : NatPair :=
+def affNonnegUbCore (facts : BoolFacts) (c : Nat) (ts : AffTermList) : NatPair :=
   let ts1 := affDropZeros ts facts.zvars
   match ts1 with
   | .nil =>
@@ -3430,6 +3664,91 @@ def affNonnegUb (facts : BoolFacts) (c : Nat) (ts : AffTermList) : NatPair :=
                 let okM := matchAllNegs facts facts.zwo buckets p.negCols
                 { fst := okM, snd := if okM == 1 then cu.snd else 0 }
 
+@[circuit_noinline]
+def scoreMboolPeel (cur mb : AffTermList) (vbool : NatList)
+    (negH unexpH exactH : Nat) : NatPair :=
+  match mb with
+  | .nil =>
+    if unexpH == 0 then { fst := 0, snd := 0 }
+    else { fst := 1, snd := negH * 65536 + unexpH * 256 + exactH }
+  | .cons tm mbr =>
+    match cur with
+    | .nil =>
+      if glIsZero (glAdd tm.coeff 1) == 1 && natInList vbool tm.col == 1 then
+        scoreMboolPeel .nil mbr vbool negH unexpH exactH
+      else { fst := 0, snd := 0 }
+    | .cons tc curr =>
+      if tc.col == tm.col then
+        let isVb := natInList vbool tm.col
+        let isUnexp := if glIsZero tc.coeff == 0 && fieldLe64 tc.coeff == 1 && isVb == 1 then 0 else 1
+        if glEq tc.coeff tm.coeff == 1 then
+          let nh1 := negH + glIsZero (glAdd tc.coeff 1)
+          scoreMboolPeel curr mbr vbool nh1 (unexpH + isUnexp) (exactH + 1)
+        else if glIsZero tm.coeff == 0 && fieldLe64 tm.coeff == 1 && fieldLe128 tc.coeff == 1 &&
+            tm.coeff < tc.coeff then
+          scoreMboolPeel curr mbr vbool negH (unexpH + isUnexp) exactH
+        else if glIsZero (glAdd tm.coeff 1) == 1 && fieldLe64 (glAdd tc.coeff 1) == 1 &&
+            isVb == 1 then
+          scoreMboolPeel curr mbr vbool negH unexpH exactH
+        else { fst := 0, snd := 0 }
+      else if tc.col < tm.col then
+        scoreMboolPeel curr (.cons tm mbr) vbool negH unexpH exactH
+      else if glIsZero (glAdd tm.coeff 1) == 1 && natInList vbool tm.col == 1 then
+        scoreMboolPeel (.cons tc curr) mbr vbool negH unexpH exactH
+      else { fst := 0, snd := 0 }
+termination_by affTermListLen cur + affTermListLen mb
+decreasing_by
+  all_goals simp only [affTermListLen]; omega
+
+@[circuit_noinline]
+def pickBestMbool (cur : AffTermList) (mbools : AffNodeList) (vbool : NatList)
+    (bestOk bestScore : Nat) (bestMb : AffTermList) : PickMboolOut :=
+  match mbools with
+  | .nil => { ok := bestOk, mb := bestMb }
+  | .cons nd rest =>
+    let sc := scoreMboolPeel cur nd.ts vbool 0 0 0
+    let take :=
+      if sc.fst == 1 then
+        if bestOk == 0 then 1
+        else if bestScore < sc.snd then 1 else 0
+      else 0
+    if take == 1 then pickBestMbool cur rest vbool 1 sc.snd nd.ts
+    else pickBestMbool cur rest vbool bestOk bestScore bestMb
+termination_by structural mbools
+
+@[circuit_noinline]
+def peelMboolsLoop (facts : BoolFacts) (c : Nat) (cur : AffTermList)
+    (mbools : AffNodeList) (vbool : NatList) (peeled : Nat) : Nat → NatPair
+  | 0 => { fst := 0, snd := 0 }
+  | fuel' + 1 =>
+    let best := pickBestMbool cur mbools vbool 0 0 .nil
+    if best.ok == 0 then { fst := 0, snd := 0 }
+    else
+      let sub := affTermsAdd cur (affTermsScale best.mb (glNeg 1)) 128
+      if sub.ok == 0 then { fst := 0, snd := 0 }
+      else
+        let p1 := peeled + 1
+        let r := affNonnegUbCore facts c sub.terms
+        if r.fst == 1 then
+          let tot := p1 + r.snd
+          if fieldLeU24 tot == 1 then { fst := 1, snd := tot }
+          else { fst := 0, snd := 0 }
+        else peelMboolsLoop facts c sub.terms mbools vbool p1 fuel'
+termination_by structural fuel => fuel
+
+@[circuit_noinline]
+def affNonnegUb (facts : BoolFacts) (c : Nat) (ts : AffTermList) : NatPair :=
+  let r0 := affNonnegUbCore facts c ts
+  if r0.fst == 1 then { fst := 1, snd := r0.snd }
+  else
+    match facts.mbools with
+    | .nil => { fst := 0, snd := 0 }
+    | .cons _ _ =>
+      if fieldLe64 c == 1 then
+        let ts1 := affDropZeros ts facts.zvars
+        peelMboolsLoop facts c ts1 facts.mbools facts.vbool 0 16
+      else { fst := 0, snd := 0 }
+
 /-- Sound bounded-fuel non-negative DAG evaluator (`StarkVerifier::node_nonneg_ub`). -/
 @[circuit_noinline]
 def nodeNonnegUb (nodes : SysNodeList) (nc : Nat) (affsRev : OptAffList)
@@ -3468,7 +3787,7 @@ termination_by structural fuel => fuel
 
 @[circuit_inline]
 def emptyBoolFacts : BoolFacts :=
-  { zvars := .nil, vbool := .nil, zwo := .nil, disj := .nil, zaffs := .nil }
+  { zvars := .nil, vbool := .nil, zwo := .nil, disj := .nil, zaffs := .nil, mbools := .nil }
 
 @[circuit_noinline]
 def nodeIsMainCur (nodes : SysNodeList) (id : Nat) : Nat :=

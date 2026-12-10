@@ -810,6 +810,11 @@ jobs:
         run: |
           lake env lean --run Scripts/CheckVerifierLinkage.lean --self-test
           lake env lean --run Scripts/CheckVerifierLinkage.lean --require-binaries
+      - name: Verify pinned IxVM-C artifact store handles
+        env:
+          IX_REQUIRE_PINNED_IXVM_C: "1"
+        run: |
+          cargo test --locked -p ix-prover --lib pinned_ixvm_c_artifact_locates_all_pure_verify_store_handles
       - name: Record built revision
         env:
           BUILT_SHA: ${{ github.sha }}

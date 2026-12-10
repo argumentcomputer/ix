@@ -3388,6 +3388,13 @@ fn overlay_edges_of(
       {
         out.push(eq_raw);
       }
+      if let Some(&role) = roles.role_by_addr.get(owner_addr.as_bytes()) {
+        for &imp in assumed_role_implicit_roles(role) {
+          if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
+            out.push(imp_raw);
+          }
+        }
+      }
     };
   let proj_block = match &constant.info {
     ConstantInfo::DPrj(p) => Some((&p.block, false)),
@@ -3755,6 +3762,29 @@ fn close_compiled_demanded_with_overlay(
           }
         }
       }
+      if let Some(&role) = roles.role_by_addr.get(&raw) {
+        let is_owned_node = is_full_root || is_ev_root || is_model_root;
+        let imp_roles = if is_owned_node {
+          role_implicit_roles(role)
+        } else {
+          assumed_role_implicit_roles(role)
+        };
+        for &imp in imp_roles {
+          if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
+            if is_owned_node && !asm_set.contains(&imp_raw) {
+              promote(
+                imp_raw,
+                &mut full_ref_roots,
+                &mut expanded,
+                &mut needed,
+                &mut queue,
+              );
+            } else {
+              push_needed(imp_raw, &mut needed, &mut queue);
+            }
+          }
+        }
+      }
       let Some(meta) = lookup_meta(
         env,
         &addr,
@@ -4088,6 +4118,93 @@ fn role_implicit_roles(role: Role) -> &'static [Role] {
   }
 }
 
+/// Prerequisite roles required by `Ix.Kernel.natOpGuard` when a `Nat` op role
+/// (`41..=55`) is assumed behind the frontier, mirroring
+/// `IxCCAiur.IxVM.ClaimVerify.natOpAssumedRoles` (`P0 F60`).
+fn nat_op_assumed_roles(role: Role) -> &'static [Role] {
+  match role {
+    Role::NatPred | Role::NatAdd => &[Role::Nat],
+    Role::NatSub => &[Role::Nat, Role::NatPred],
+    Role::NatMul => &[Role::Nat, Role::NatAdd],
+    Role::NatPow => &[Role::Nat, Role::NatAdd, Role::NatMul],
+    Role::NatBeq | Role::NatBle => {
+      &[Role::Nat, Role::Bool, Role::BoolTrue, Role::BoolFalse]
+    },
+    Role::NatDiv | Role::NatMod => &[
+      Role::Nat,
+      Role::NatPred,
+      Role::NatSub,
+      Role::NatBle,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+    ],
+    Role::NatGcd => &[
+      Role::Nat,
+      Role::NatBle,
+      Role::NatMod,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+    ],
+    Role::NatLor => &[
+      Role::Nat,
+      Role::NatAdd,
+      Role::NatSub,
+      Role::NatMul,
+      Role::NatBle,
+      Role::NatDiv,
+      Role::NatMod,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+    ],
+    Role::NatLand | Role::NatXor => &[
+      Role::Nat,
+      Role::NatAdd,
+      Role::NatMul,
+      Role::NatBle,
+      Role::NatDiv,
+      Role::NatMod,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+    ],
+    Role::NatShiftLeft => &[
+      Role::Nat,
+      Role::NatSub,
+      Role::NatMul,
+      Role::NatBle,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+    ],
+    Role::NatShiftRight => &[
+      Role::Nat,
+      Role::NatSub,
+      Role::NatBle,
+      Role::NatDiv,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+    ],
+    _ => &[],
+  }
+}
+
+/// Implicit prerequisite roles for an assumed constant bound to `role`,
+/// mirroring `IxCCAiur.IxVM.ClaimVerify.implicitDepsForAssumedConst`.
+fn assumed_role_implicit_roles(role: Role) -> &'static [Role] {
+  match role {
+    Role::Quot
+    | Role::QuotMk
+    | Role::QuotLift
+    | Role::QuotInd
+    | Role::QuotSound => &[Role::Eq],
+    _ => nat_op_assumed_roles(role),
+  }
+}
+
 fn read_addr32(buf: &mut &[u8]) -> Option<[u8; 32]> {
   if buf.len() < 32 {
     return None;
@@ -4377,7 +4494,9 @@ pub fn expand_params_filter(
       }
     }
     if let Some(&role) = roles.role_by_addr.get(&raw) {
-      for &imp in role_implicit_roles(role) {
+      for &imp in
+        role_implicit_roles(role).iter().chain(nat_op_assumed_roles(role))
+      {
         if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
           && needed.insert(imp_raw)
         {
@@ -4519,7 +4638,9 @@ pub fn pure_verify_static_scope(
       }
     }
     if let Some(&role) = roles.role_by_addr.get(&raw) {
-      for &imp in role_implicit_roles(role) {
+      for &imp in
+        role_implicit_roles(role).iter().chain(nat_op_assumed_roles(role))
+      {
         if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
           && consts.insert(imp_raw)
           && let Ok(imp_addr) = Address::from_slice(&imp_raw)
@@ -7929,5 +8050,97 @@ mod tests {
       "pinned compiled IxVM artifact {} must match all 3 PureVerify Store collector handles",
       artifact_path.display()
     );
+  }
+
+  #[test]
+  fn nat_op_assumed_roles_closes_demanded_and_store_filters() {
+    use ixon::constant::Axiom;
+    use ixon::expr::Expr;
+
+    // Build minimal dummy constants bound to every Nat op role 41..=55 plus
+    // Nat/Bool/BoolTrue/BoolFalse.
+    let mut env = ixon::Env::default();
+    let roles_to_bind = [
+      Role::Nat,
+      Role::Bool,
+      Role::BoolFalse,
+      Role::BoolTrue,
+      Role::NatPred,
+      Role::NatAdd,
+      Role::NatSub,
+      Role::NatMul,
+      Role::NatPow,
+      Role::NatBeq,
+      Role::NatBle,
+      Role::NatDiv,
+      Role::NatMod,
+      Role::NatGcd,
+      Role::NatLand,
+      Role::NatLor,
+      Role::NatXor,
+      Role::NatShiftLeft,
+      Role::NatShiftRight,
+    ];
+    let mut bound: Vec<(Role, Address)> = Vec::new();
+    let mut addr_by_role: HashMap<Role, Address> = HashMap::new();
+    for (i, &role) in roles_to_bind.iter().enumerate() {
+      let c = Constant {
+        info: ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: i as u64,
+          typ: Expr::sort(0),
+        }),
+        sharing: Vec::new(),
+        refs: Vec::new(),
+        univs: Vec::new(),
+        binders: Vec::new(),
+      };
+      let addr = Address::hash(&[0xB0, role.index()]);
+      env.consts.insert(addr.clone(), LazyConstant::from_constant(c));
+      bound.push((role, addr.clone()));
+      addr_by_role.insert(role, addr);
+    }
+    let role_table = RoleTable { version: 0, bound, evidence: Vec::new() };
+    let role_bytes = role_table.to_bytes().unwrap();
+    env.role_binding = Some(ixon::env::RoleBinding {
+      address: Address::hash(&role_bytes),
+      bytes: std::sync::Arc::from(role_bytes),
+    });
+    let roles = RoleMaps::extract(&env);
+
+    // Every role 41..=55 must have non-empty nat_op_assumed_roles including Nat.
+    for idx in 41u8..=55u8 {
+      let r = Role::from_index(idx).unwrap();
+      let deps = nat_op_assumed_roles(r);
+      assert!(deps.contains(&Role::Nat), "role {r:?} must depend on Role::Nat");
+    }
+
+    // Demanding assumed Role::NatSub must transitively pull Role::NatPred and Role::Nat
+    // into `close_compiled_demanded`, `expand_params_filter`, and `pure_verify_static_scope`.
+    let nat_sub = addr_by_role[&Role::NatSub].clone();
+    let nat_pred = addr_by_role[&Role::NatPred].clone();
+    let nat_ty = addr_by_role[&Role::Nat].clone();
+    let demanded: HashSet<[u8; 32]> =
+      [*nat_sub.as_bytes()].into_iter().collect();
+    let closed = close_compiled_demanded(&env, &roles, &[], &demanded);
+    assert!(closed.contains(nat_pred.as_bytes()));
+    assert!(closed.contains(nat_ty.as_bytes()));
+
+    let (ec, _) = expand_params_filter(&env, demanded.clone());
+    assert!(ec.contains(nat_pred.as_bytes()));
+    assert!(ec.contains(nat_ty.as_bytes()));
+
+    let (sc, _) = pure_verify_static_scope(&env, &roles, &[nat_sub]);
+    assert!(sc.contains(nat_pred.as_bytes()));
+    assert!(sc.contains(nat_ty.as_bytes()));
+
+    // Demanding assumed Role::NatBle must pull Bool, BoolTrue, BoolFalse, Nat.
+    let nat_ble = addr_by_role[&Role::NatBle].clone();
+    let ble_dem: HashSet<[u8; 32]> =
+      [*nat_ble.as_bytes()].into_iter().collect();
+    let ble_closed = close_compiled_demanded(&env, &roles, &[], &ble_dem);
+    for req in [Role::Nat, Role::Bool, Role::BoolTrue, Role::BoolFalse] {
+      assert!(ble_closed.contains(addr_by_role[&req].as_bytes()));
+    }
   }
 }

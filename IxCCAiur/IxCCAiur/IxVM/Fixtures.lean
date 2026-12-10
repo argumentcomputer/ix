@@ -1810,6 +1810,11 @@ private def mkF52Payload (recB : DigestWords) (advList : List DigestWords)
   -- Exploit 2b: direct `asmSet` smuggling via `recBlock ∈ asmSet`
   let rejSmugRecPure := !(loadModelAdvicePure (mkPureStore payGood) realBlake3Words default wF52BlkAddr stF52 asmRec).ok
   let rejSmugRecStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmRec).ok
+  -- Positive control 4: pure closed advice record colliding by content hash with `asmSet`
+  -- (e.g. a modeled inductive's 2-ctor tag enum hashing identically to `Bool ∈ asmSet`) is ACCEPTED
+  let asmGood : AddrNatTrie := addrSetInsert .empty wF52AdvGoodAddr
+  let okPureCollisionPure := (loadModelAdvicePure (mkPureStore payGood) realBlake3Words default wF52BlkAddr stF52 asmGood).ok
+  let okPureCollisionStore := (IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmGood).ok
   -- Direct disjointness helper check
   let okDisj := addrListDisjointFrom asmEvil [wF52RecAddr, wF52AdvGoodAddr] &&
     !addrListDisjointFrom asmEvil [wF52RecAddr, wF52EvilAddr] &&
@@ -1818,6 +1823,7 @@ private def mkF52Payload (recB : DigestWords) (advList : List DigestWords)
   rejTrampPure && rejTrampStore &&
   rejSmugAdvPure && rejSmugAdvStore &&
   rejSmugRecPure && rejSmugRecStore &&
+  okPureCollisionPure && okPureCollisionStore &&
   okDisj
 
 -- 34h (P1-1 & P1-2 / F44 Gap 4 — Negative & positive controls):
@@ -1900,9 +1906,11 @@ private def wAliasedMutsRecConst : WConstant :=
     let rKeyL := keyOfAddr default wMyOrLargeRecAddr
     let rKeyS := keyOfAddr default wMyOrSmallRecAddr
     -- P1-2: large elimination on 2-ctor Prop inductive MUST be rejected everywhere
+    -- (including forged 2-element `.muts [.recr rLarge, .recr rLarge]` with `motives = 1`)
     let rejNativeLarge := (buildAssumedNativeRecCi trieOr tKey rKeyL 0 0 0 cKeys rLarge).isNone
     let rejStandLarge := (buildAssumedStandaloneRecCis default realBlake3Words stOr wMyOrLargeRecAddr wMyOrLargeRecConst rLarge trieOr).isNone
     let rejMutsLarge := (buildAssumedMutsRecsCis default realBlake3Words stOr wMyOrLargeMutsRecAddr wMyOrLargeMutsRecConst [.recr rLarge] trieOr).isNone
+    let rejMuts2Large := (buildAssumedMutsRecsCis default realBlake3Words stOr wMyOrLargeMutsRecAddr wMyOrLargeMutsRecConst [.recr rLarge, .recr rLarge] trieOr).isNone
     -- Small elimination into Prop MUST succeed on all three routes
     let okSmall :=
       match buildAssumedNativeRecCi trieOr tKey rKeyS 0 0 0 cKeys rSmall,
@@ -1943,6 +1951,6 @@ private def wAliasedMutsRecConst : WConstant :=
                     buildAssumedNativeRecCi t1 tAlKey mutsRKey 0 0 0 [cAlKey] rAl with
               | some [ciM], some [ciN] => Ix.Kernel.constantInfoEqFO ciM ciN
               | _, _ => false
-    rejNativeLarge && rejStandLarge && rejMutsLarge && okSmall && okAliasedMutsRec
+    rejNativeLarge && rejStandLarge && rejMutsLarge && rejMuts2Large && okSmall && okAliasedMutsRec
 
 end IxCCAiur.IxVM.Fixtures

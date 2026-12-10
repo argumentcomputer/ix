@@ -229,6 +229,24 @@ theorem mem_shipped22CertifiedBindings_iff (k : CertifiedBindingKind) :
     k ∈ shipped22CertifiedBindings ↔ k ∈ all23CertifiedBindings ∧ k ≠ .blake3Hash := by
   cases k <;> simp [shipped22CertifiedBindings, all23CertifiedBindings] <;> decide
 
+/-- Ordered canonical list of the 31 certified bindings shipped under Stage B
+(`tools/ixvm-c.certified-bindings.json`: all 32 certified bindings except `blake3.hash`,
+which is absent from the `IxCCAiur.IxVM.verify` closure). -/
+def shipped31CertifiedBindings : List CertifiedBindingKind :=
+  all32CertifiedBindings.filter (· != .blake3Hash)
+
+#guard shipped31CertifiedBindings.length == 31
+
+theorem shipped31CertifiedBindings_nodup : shipped31CertifiedBindings.Nodup := by decide
+
+theorem shipped31CertifiedBindings_symbols_nodup :
+    (shipped31CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
+
+theorem mem_shipped31CertifiedBindings_iff (k : CertifiedBindingKind) :
+    k ∈ shipped31CertifiedBindings ↔ k ≠ .blake3Hash := by
+  cases k <;> simp [shipped31CertifiedBindings, all32CertifiedBindings,
+    all23CertifiedBindings, allStageBCertifiedBindings] <;> decide
+
 /-- Reverse lookup from `@[circuit_intrinsic "..."]` symbol string to its
 `CertifiedBindingKind` (returns `none` for every uncertified symbol). -/
 def CertifiedBindingKind.ofSymbol? : String → Option CertifiedBindingKind

@@ -5674,7 +5674,10 @@ def buildAssumedMutsRecsCisCircuit (rt : WRoleTable) (st : LoadedEnv)
           match majorIndInfoCircuit rt st recC r with
           | none => none
           | some mInfo =>
-            match mInfo.singleFormer with
+            let useNative := match rms with
+              | [_] => mInfo.singleFormer
+              | _ => mInfo.singleFormer && Nat.beq r.motives 1
+            match useNative with
             | true =>
               match buildAssumedNativeRecCi trie mInfo.tKey rKey mInfo.indLvls mInfo.nParams
                       mInfo.nIndices mInfo.ctorKeys r with
@@ -8313,7 +8316,10 @@ def buildAssumedMutsRecsCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
           match majorIndInfo rt hashWordsFn st recC r with
           | none => none
           | some mInfo =>
-            match mInfo.singleFormer with
+            let useNative := match rms with
+              | [_] => mInfo.singleFormer
+              | _ => mInfo.singleFormer && Nat.beq r.motives 1
+            match useNative with
             | true =>
               match buildAssumedNativeRecCi trie mInfo.tKey rKey mInfo.indLvls mInfo.nParams
                       mInfo.nIndices mInfo.ctorKeys r with
@@ -9833,7 +9839,10 @@ def checkAdviceAddrsClosureCircuit (allowedRefs refBlocks newAdvSet : AddrNatTri
     | none => none
     | some pA =>
       let aLC := pA.1
-      match wConstIsUnsafe aLC.c with
+      let isAxOrQuot : Bool := match aLC.c.info with
+        | .axio _ | .quot _ => true
+        | .defn _ | .recr _ | .iPrj .. | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => false
+      match wConstIsUnsafe aLC.c || isAxOrQuot with
       | true => none
       | false =>
         let refsTree := buildIdxDigestTree aLC.c.refs
@@ -9926,7 +9935,7 @@ def loadModelAdviceCircuit (rt : WRoleTable) (blockAddr : DigestWords) (st : Loa
                   let advDisjoint : Bool :=
                     match addrNatTrieIsEmpty asmSet with
                     | true => true
-                    | false => addrListDisjointFrom asmSet (recBlock :: pHead.advice)
+                    | false => !addrSetContains asmSet recBlock
                   match advDisjoint with
                   | false => fail
                   | true =>
@@ -12957,7 +12966,10 @@ def checkAdviceAddrsClosurePure (store : PureStore) (hashWordsFn : ByteList → 
     | none => none
     | some pA =>
       let aLC := pA.1
-      if wConstIsUnsafe aLC.c then none
+      let isAxOrQuot : Bool := match aLC.c.info with
+        | .axio _ | .quot _ => true
+        | .defn _ | .recr _ | .iPrj .. | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => false
+      if wConstIsUnsafe aLC.c || isAxOrQuot then none
       else
         let refsTree := buildIdxDigestTree aLC.c.refs
         match resolveRefAddrsTree refsTree (constUsedRefsOf aLC) with
@@ -13037,7 +13049,7 @@ def loadModelAdvicePure (store : PureStore) (hashWordsFn : ByteList → DigestWo
               | some blkDeps =>
                 let advDisjoint : Bool :=
                   if addrNatTrieIsEmpty asmSet then true
-                  else addrListDisjointFrom asmSet (recBlock :: pHead.advice)
+                  else !addrSetContains asmSet recBlock
                 if !advDisjoint then fail
                 else
                 let allowed0 :=

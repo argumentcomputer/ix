@@ -249,9 +249,14 @@ pub fn executors() -> &'static [&'static str] {
 pub(crate) fn register_compiled_traces() {
   ixvm::register_compiled_trace();
   #[cfg(feature = "compiled-trace")]
-  aiur::trace::stark::compiled::register(
-    &formal_generated::cuda::aggregation::BUNDLE,
-  );
+  {
+    aiur::trace::stark::compiled::register(
+      &formal_generated::cuda::aggregation::BUNDLE,
+    );
+    aiur::trace::stark::compiled::register(
+      &formal_generated::cuda::aggregation_fixed::BUNDLE,
+    );
+  }
 }
 
 /// Install the texray subscriber. A process has one global subscriber; if

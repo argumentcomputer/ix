@@ -34,7 +34,7 @@ fn main() {
   }
   #[cfg(feature = "cuda")]
   {
-    for tag in ["ixvm", "aggregation"] {
+    for tag in ["ixvm", "aggregation", "aggregation_fixed"] {
       let cuda = directory.join("cuda").join(tag);
       assert!(
         cuda.is_dir(),

@@ -206,7 +206,7 @@ def compiledIxvmCanonicalAllowlistBlake3Hex : String :=
 /-- Fallback canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
 (Wave 18 Finding 47). -/
 def compiledIxvmFallbackRootAddressHex : String :=
-  "6a21ed45da1812209f81549f3b4e37d6a107535245093bed170c70517fd07761"
+  "a23acd6dd73b6a45e6ecbb71727d86af309655ba8df38c6f3aa78e288fd8ca51"
 
 private def embeddedCompiledPinDigestHex (key fallback : String) : String :=
   match Json.parse FormalKeys.compiledIxvmPinText with
@@ -1224,18 +1224,31 @@ def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath
       throw (IO.userError s!"cannot locate ix-compile binary at {ixCompileBin} after `lake build ix-compile`")
     let ixccAiurBin := ixccAiurDir / ".lake" / "build" / "bin" / "ixcc-aiur"
     if let some parent := outIxa.parent then IO.FS.createDirAll parent
-    command "lake" #[
+    let pgoPath := root / "tools" / "ixvm-c-pgo.json"
+    let pgoArgs : Array String ←
+      if ← pgoPath.pathExists then
+        pure #[
+          "--profile-rows", pgoPath.toString,
+          "--hot-row-threshold", "160000",
+          "--cold-row-threshold", "20000",
+          "--auto-group-max-members", "64"
+        ]
+      else
+        pure #[]
+    command "lake" (#[
       "-d", ixccAiurDir.toString, "env", ixccAiurBin.toString,
       ixePath.toString,
       "--equations", eqPath.toString,
       "--preset", "ixvm",
       "--certified-build",
+      "--stream-elim",
       "--certified-bindings-allowlist", allowlistPath.toString,
       "--certified-bindings-allowlist-digest", compiledIxvmPinnedAllowlistBlake3Hex,
-      "--expected-root-address", compiledIxvmPinnedRootAddressHex,
+      "--expected-root-address", compiledIxvmPinnedRootAddressHex
+    ] ++ pgoArgs ++ #[
       "--root", "IxCCAiur.IxVM.verify",
       "-o", outIxa.toString
-    ] root
+    ]) root
   return (outIxa, System.FilePath.mk s!"{outIxa}.pin.json")
 
 /-- 3-tier resolution of the compiled IxVM (`IxVM-C`) artifact:
@@ -1663,7 +1676,7 @@ def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool)
     ("ixvm", ixvmPath, ixvmPin?, cuda),
     ("verifier", verifierPath, none, cuda),
     ("aggregation", dynAggrPath, none, cuda),
-    ("aggregation_fixed", fixedAggrPath, none, false)
+    ("aggregation_fixed", fixedAggrPath, none, cuda)
   ]
   let mut expected : Array System.FilePath := #[]
   for (name, path, compiledPin?, genCuda) in items do

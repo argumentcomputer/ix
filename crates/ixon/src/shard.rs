@@ -1125,6 +1125,12 @@ pub struct Hypergraph {
   /// equalizes predicted per-shard *cycles* (the prover-RAM driver) rather than
   /// heartbeats alone — which underweighted ingress-heavy shards.
   vweight: Vec<u64>,
+  /// Per-block serialized byte size (exact Channel-8 frontier cut weight).
+  serialized_size: Vec<u32>,
+  /// Reverse directed consumer CSR: `cons_col[cons_row[p]..cons_row[p + 1]]`
+  /// are the consumer block ids referencing producer `p`.
+  cons_row: Vec<usize>,
+  cons_col: Vec<u32>,
   /// Net weights = serialized_size of the unfolded block.
   net_weight: Vec<u64>,
   /// Net pins (global block ids). `pins[i]` are the pins of net `i`.
@@ -1139,11 +1145,13 @@ impl Hypergraph {
     let n = profile.num_blocks();
     let vweight: Vec<u64> =
       (0..n as u32).map(|i| block_step_cost(profile.block(i))).collect();
-    let (row, col) = profile.consumers_csr();
+    let serialized_size: Vec<u32> =
+      (0..n as u32).map(|i| profile.block(i).serialized_size).collect();
+    let (cons_row, cons_col) = profile.consumers_csr();
     let mut net_weight = Vec::new();
     let mut net_pins = Vec::new();
     for p in 0..n {
-      let consumers = &col[row[p]..row[p + 1]];
+      let consumers = &cons_col[cons_row[p]..cons_row[p + 1]];
       if consumers.is_empty() {
         continue;
       }
@@ -1153,7 +1161,14 @@ impl Hypergraph {
       net_weight.push(u64::from(profile.block(p as u32).serialized_size));
       net_pins.push(pins);
     }
-    Hypergraph { vweight, net_weight, net_pins }
+    Hypergraph {
+      vweight,
+      serialized_size,
+      cons_row,
+      cons_col,
+      net_weight,
+      net_pins,
+    }
   }
 
   pub fn num_vertices(&self) -> usize {
@@ -1191,50 +1206,64 @@ impl Hypergraph {
     self.partition_with_tree(num_shards, epsilon).0
   }
 
-  /// Like [`Self::partition`], but also returns the **bisection tree** — the
-  /// binary tree of min-cut splits whose leaves are the shard ids. Reusing this
-  /// as the proof-aggregation tree (rather than an arbitrary flat fold)
-  /// discharges each cross-shard assumption at the lowest common ancestor of the
-  /// shards that share it; the per-bisection min-cut means sibling subtrees have
-  /// the thinnest possible interface, so most discharge happens low in the tree.
+  /// Like [`Self::partition`], but also returns the **DAG-ordered bisection
+  /// tree** — the binary tree of downward-closed min-cut splits whose leaves
+  /// are the shard ids in left-to-right topological order (`0..num_shards`).
+  ///
+  /// Every internal node `Internal(l, r)` places producers in `l` and
+  /// dependents in `r` (`0` backward edges `l -> r` on any acyclic block graph),
+  /// satisfying the F52 unidirectional DAG assumption-discharge invariant
+  /// (`AL ⊆ Aout`, `AR \ Aout ⊆ SL`) enforced by `MultiStark::ix_aggr`.
   pub fn partition_with_tree(
     &self,
     num_shards: usize,
     epsilon: f64,
   ) -> (Vec<u32>, AggNode) {
     let n = self.num_vertices();
-    if num_shards <= 1 {
+    if num_shards <= 1 || n == 0 {
       return (vec![0u32; n], AggNode::Leaf(0)); // everything in shard 0
     }
-    // Cap each block's balance weight at the ideal per-shard heartbeats
-    // (total / num_shards). This keeps balancing heartbeat-aware while a balanced
-    // split is achievable (few shards), but stops a single oversized *atomic*
-    // block from skewing every split toward it once there are many shards. The
-    // resulting heartbeat imbalance is accepted; the goal is `num_shards`
-    // **non-empty** parallel shards with minimal cross-shard ingress.
     let total_hb: u128 = self.vweight.iter().map(|&w| u128::from(w)).sum();
     let cap =
       (total_hb / num_shards as u128).max(1).min(u128::from(u64::MAX)) as u64;
-    let sub = SubHyper::full(self, cap);
-    // Atomic assignment buffer: independent subtrees own disjoint block sets, so
-    // they can be partitioned on separate threads without their writes aliasing.
+    let vertices: Vec<u32> = (0..n as u32).collect();
     let shard_of: Vec<AtomicU32> = (0..n).map(|_| AtomicU32::new(0)).collect();
     let prog = PartitionProgress::new(num_shards);
-    let tree = rec_bisect(&sub, num_shards, 0, epsilon, &shard_of, &prog);
+    let tree = rec_dag_bisect(
+      self, &vertices, num_shards, 0, cap, epsilon, &shard_of, &prog,
+    );
     prog.done();
     let assignment = shard_of.into_iter().map(AtomicU32::into_inner).collect();
     (assignment, tree)
   }
 
+  /// DAG-ordered bisection of an arbitrary block subset `vertices`: part `0`
+  /// (left child) is a downward-closed prefix and part `1` (right child) is the
+  /// complement suffix, both emitted in topological order so `bisect_leaves`
+  /// preserves the F52 unidirectional discharge invariant.
   fn bisect_subset(&self, vertices: &[u32], epsilon: f64) -> [Vec<u32>; 2] {
+    let total_w: u128 =
+      vertices.iter().map(|&v| u128::from(self.vweight[v as usize])).sum();
+    let cap = (total_w / 2).clamp(1, u128::from(u64::MAX)) as u64;
+    dag_bisect_vertices(self, vertices, 1, 1, cap, epsilon)
+  }
+
+  /// Undirected multilevel FM bisection fallback used ONLY when a synthetic
+  /// cyclic graph condenses to a single SCC (`num_sccs == 1`) that still must
+  /// be divided into two non-empty parts. Never reached on acyclic Lean `.ixe`
+  /// block graphs.
+  fn bisect_cyclic_scc(
+    &self,
+    vertices: &[u32],
+    cap: u64,
+    epsilon: f64,
+  ) -> [Vec<u32>; 2] {
     let mut local = vec![u32::MAX; self.num_vertices()];
     let mut weights = Vec::with_capacity(vertices.len());
     for (index, &vertex) in vertices.iter().enumerate() {
       local[vertex as usize] = index as u32;
       weights.push(self.vweight[vertex as usize]);
     }
-    let cap = (weights.iter().map(|&w| u128::from(w)).sum::<u128>() / 2)
-      .clamp(1, u128::from(u64::MAX)) as u64;
     let nets = self
       .net_pins
       .iter()
@@ -1446,14 +1475,12 @@ fn build_plan(node: &AggNode, arity: usize, ops: &mut Vec<FoldOp>) -> usize {
           .max_by_key(|(_, nd)| nd.num_leaves())
           .map(|(i, _)| i);
         let Some(i) = largest else { break }; // all leaves: cannot expand
-        let AggNode::Internal(l, r) = frontier.swap_remove(i) else {
-          unreachable!()
-        };
-        frontier.push(l);
-        frontier.push(r);
+        let AggNode::Internal(l, r) = frontier[i] else { unreachable!() };
+        // Splice in place to preserve the exact left-to-right leaf order of the
+        // aggregation tree (F52 unidirectional DAG discharge), even after
+        // `bisect_leaves` assigns higher shard IDs to split earlier leaves.
+        frontier.splice(i..=i, [l.as_ref(), r.as_ref()]);
       }
-      // Shard order keeps the merkle subject-fold left-associative.
-      frontier.sort_by_key(|nd| nd.min_leaf());
       let child_idxs: Vec<usize> =
         frontier.iter().map(|c| build_plan(c, arity, ops)).collect();
       ops.push(FoldOp::Agg(child_idxs));
@@ -1485,11 +1512,10 @@ impl<'a> Level<'a> {
   }
 }
 
-/// A sub-hypergraph used during recursion, with vertices re-indexed locally and
-/// nets restricted (cut-net split) to the vertices it contains.
+/// A sub-hypergraph used by the single-SCC cyclic fallback and multilevel unit
+/// tests, with vertices re-indexed locally and nets restricted to the vertices
+/// it contains.
 struct SubHyper {
-  /// local vertex -> global block id
-  global: Vec<u32>,
   /// local vertex weights (heartbeats)
   vw: Vec<u64>,
   /// balance weights: each block's heartbeats capped at `cap` (or all 1 if every
@@ -1499,27 +1525,11 @@ struct SubHyper {
   nets: Vec<(u64, Vec<u32>)>,
   /// local vertex -> incident net indices
   vnets: Vec<Vec<u32>>,
-  /// global per-shard heartbeat target used to cap `bw` (propagated unchanged
-  /// through recursion)
-  cap: u64,
 }
 
 impl SubHyper {
-  fn full(h: &Hypergraph, cap: u64) -> SubHyper {
-    let n = h.num_vertices();
-    let global: Vec<u32> = (0..n as u32).collect();
-    let vw = h.vweight.clone();
-    let nets: Vec<(u64, Vec<u32>)> = h
-      .net_pins
-      .iter()
-      .enumerate()
-      .map(|(i, pins)| (h.net_weight[i], pins.clone()))
-      .collect();
-    SubHyper::assemble(global, vw, nets, cap)
-  }
-
   fn assemble(
-    global: Vec<u32>,
+    _global: Vec<u32>,
     vw: Vec<u64>,
     nets: Vec<(u64, Vec<u32>)>,
     cap: u64,
@@ -1536,7 +1546,7 @@ impl SubHyper {
         vnets[v as usize].push(i as u32);
       }
     }
-    SubHyper { global, vw, bw, nets, vnets, cap }
+    SubHyper { vw, bw, nets, vnets }
   }
 
   fn num_vertices(&self) -> usize {
@@ -1547,104 +1557,710 @@ impl SubHyper {
   fn level(&self) -> Level<'_> {
     Level { vw: &self.vw, bw: &self.bw, nets: &self.nets, vnets: &self.vnets }
   }
+}
 
-  /// Induce the sub-hypergraph on the local vertices selected by `keep`,
-  /// applying cut-net splitting: each net is restricted to its kept pins and
-  /// dropped if fewer than two remain.
-  fn induce(&self, keep: &[bool]) -> SubHyper {
-    let mut remap = vec![u32::MAX; self.num_vertices()];
-    let mut global = Vec::new();
-    let mut vw = Vec::new();
-    for v in 0..self.num_vertices() {
-      if keep[v] {
-        remap[v] = global.len() as u32;
-        global.push(self.global[v]);
-        vw.push(self.vw[v]);
+/// Iterative Tarjan SCC condensation returning `(scc_of, num_sccs)` in
+/// topological order: for every directed edge `u -> v` (`u` must precede `v`)
+/// crossing SCCs, `scc_of[u] < scc_of[v]`.
+fn tarjan_sccs_topo(
+  n: usize,
+  out_row: &[usize],
+  out_col: &[u32],
+) -> (Vec<u32>, usize) {
+  if n == 0 {
+    return (Vec::new(), 0);
+  }
+  const UNVISITED: u32 = u32::MAX;
+  let mut index_of = vec![UNVISITED; n];
+  let mut lowlink = vec![0u32; n];
+  let mut on_stack = vec![false; n];
+  let mut tarjan_stack: Vec<u32> = Vec::with_capacity(n);
+  let mut raw_scc = vec![0u32; n];
+  let mut next_index = 0u32;
+  let mut num_sccs = 0u32;
+  let mut call_stack: Vec<(u32, usize)> = Vec::new();
+
+  for start in 0..n as u32 {
+    if index_of[start as usize] != UNVISITED {
+      continue;
+    }
+    index_of[start as usize] = next_index;
+    lowlink[start as usize] = next_index;
+    next_index += 1;
+    tarjan_stack.push(start);
+    on_stack[start as usize] = true;
+    call_stack.push((start, out_row[start as usize]));
+
+    while let Some((v, ei)) = call_stack.last_mut() {
+      let v_u = *v as usize;
+      let end = out_row[v_u + 1];
+      if *ei < end {
+        let w = out_col[*ei];
+        *ei += 1;
+        let w_u = w as usize;
+        if index_of[w_u] == UNVISITED {
+          index_of[w_u] = next_index;
+          lowlink[w_u] = next_index;
+          next_index += 1;
+          tarjan_stack.push(w);
+          on_stack[w_u] = true;
+          call_stack.push((w, out_row[w_u]));
+        } else if on_stack[w_u] && index_of[w_u] < lowlink[v_u] {
+          lowlink[v_u] = index_of[w_u];
+        }
+      } else {
+        let v_done = *v;
+        let v_low = lowlink[v_u];
+        call_stack.pop();
+        if let Some((parent, _)) = call_stack.last() {
+          let p_u = *parent as usize;
+          if v_low < lowlink[p_u] {
+            lowlink[p_u] = v_low;
+          }
+        }
+        if v_low == index_of[v_u] {
+          let cid = num_sccs;
+          num_sccs += 1;
+          while let Some(w) = tarjan_stack.pop() {
+            on_stack[w as usize] = false;
+            raw_scc[w as usize] = cid;
+            if w == v_done {
+              break;
+            }
+          }
+        }
       }
     }
-    let mut nets = Vec::new();
-    for (w, pins) in &self.nets {
-      let kept: Vec<u32> = pins
-        .iter()
-        .filter(|&&p| keep[p as usize])
-        .map(|&p| remap[p as usize])
-        .collect();
-      if kept.len() >= 2 {
-        nets.push((*w, kept));
+  }
+
+  let count = num_sccs as usize;
+  for cid in &mut raw_scc {
+    *cid = (num_sccs - 1) - *cid;
+  }
+  (raw_scc, count)
+}
+
+/// Global topological rank of every block in `profile`: for every acyclic
+/// dependency `p ∈ profile.producers(c)`, `rank[p] < rank[c]`.
+fn topo_ranks_of_profile(profile: &BlockProfile) -> Vec<u32> {
+  let n = profile.num_blocks();
+  if n == 0 {
+    return Vec::new();
+  }
+  let (cons_row, cons_col) = profile.consumers_csr();
+  let (scc_of, _) = tarjan_sccs_topo(n, &cons_row, &cons_col);
+  scc_of
+}
+
+/// Condensed induced DAG on a subset of blocks (`vertices`), with edges
+/// directed `producer_scc -> consumer_scc`.
+struct InducedDag {
+  num_sccs: usize,
+  /// Original global block ids belonging to each SCC.
+  members: Vec<Vec<u32>>,
+  /// Capped balance weight per SCC.
+  bw: Vec<u64>,
+  /// Summed serialized bytes per SCC (exact Channel-8 frontier cut weight).
+  bytes: Vec<u64>,
+  /// Deduplicated consumer SCCs for each producer SCC (`t > s`).
+  dag_out: Vec<Vec<u32>>,
+  /// Deduplicated producer SCCs for each consumer SCC (`p < s`).
+  dag_in: Vec<Vec<u32>>,
+}
+
+impl InducedDag {
+  fn build(h: &Hypergraph, vertices: &[u32], cap: u64) -> InducedDag {
+    let m = vertices.len();
+    let n_global = h.num_vertices();
+
+    // Map global block id -> local index in 0..m. Use a flat array only when
+    // the subset is a large fraction of the full graph so deep recursion stays
+    // O(|vertices|) memory.
+    let use_dense = m * 8 >= n_global;
+    let mut dense_local =
+      if use_dense { vec![u32::MAX; n_global] } else { Vec::new() };
+    let mut sparse_local = if use_dense {
+      FxHashMap::default()
+    } else {
+      FxHashMap::with_capacity_and_hasher(m, Default::default())
+    };
+    for (i, &g) in vertices.iter().enumerate() {
+      if use_dense {
+        dense_local[g as usize] = i as u32;
+      } else {
+        sparse_local.insert(g, i as u32);
       }
     }
-    SubHyper::assemble(global, vw, nets, self.cap)
+    let lookup_local = |g: u32| -> Option<u32> {
+      if use_dense {
+        let idx = dense_local[g as usize];
+        (idx != u32::MAX).then_some(idx)
+      } else {
+        sparse_local.get(&g).copied()
+      }
+    };
+
+    // Build local directed adjacency `producer -> consumer`.
+    let mut out_row = Vec::with_capacity(m + 1);
+    let mut out_col = Vec::new();
+    out_row.push(0);
+    for &g in vertices {
+      let lo = h.cons_row[g as usize];
+      let hi = h.cons_row[g as usize + 1];
+      for &cons_g in &h.cons_col[lo..hi] {
+        if let Some(c_local) = lookup_local(cons_g)
+          && cons_g != g
+        {
+          out_col.push(c_local);
+        }
+      }
+      out_row.push(out_col.len());
+    }
+
+    let (scc_of, num_sccs) = tarjan_sccs_topo(m, &out_row, &out_col);
+    let mut members = vec![Vec::new(); num_sccs];
+    let mut raw_bw = vec![0u64; num_sccs];
+    let mut bytes = vec![0u64; num_sccs];
+    for (local_i, &g) in vertices.iter().enumerate() {
+      let sid = scc_of[local_i] as usize;
+      members[sid].push(g);
+      raw_bw[sid] = raw_bw[sid].saturating_add(h.vweight[g as usize].min(cap));
+      bytes[sid] =
+        bytes[sid].saturating_add(u64::from(h.serialized_size[g as usize]));
+    }
+    let total_raw_bw: u128 = raw_bw.iter().map(|&w| u128::from(w)).sum();
+    let bw = if total_raw_bw == 0 {
+      members.iter().map(|ms| ms.len().max(1) as u64).collect()
+    } else {
+      raw_bw
+    };
+
+    let mut dag_out = vec![Vec::new(); num_sccs];
+    for u in 0..m {
+      let su = scc_of[u] as usize;
+      for &v in &out_col[out_row[u]..out_row[u + 1]] {
+        let sv = scc_of[v as usize];
+        if sv as usize != su {
+          dag_out[su].push(sv);
+        }
+      }
+    }
+    let mut dag_in = vec![Vec::new(); num_sccs];
+    for su in 0..num_sccs {
+      dag_out[su].sort_unstable();
+      dag_out[su].dedup();
+      for &sv in &dag_out[su] {
+        dag_in[sv as usize].push(su as u32);
+      }
+    }
+    for sv in 0..num_sccs {
+      dag_in[sv].sort_unstable();
+    }
+
+    InducedDag { num_sccs, members, bw, bytes, dag_out, dag_in }
   }
 }
 
-/// Recursively split `sub` into `k` shards (contiguous ids `base..base+k`),
-/// writing shard ids into `shard_of` (indexed by global block id).
-///
-/// The `k` leaf budget is allocated between the two sides ~proportional to
-/// heartbeat mass, but clamped so each side receives at least 1 leaf and at most
-/// its own vertex count. That guarantees **every shard is non-empty** whenever
-/// the subtree holds at least `k` vertices (at the top, `#blocks ≥ 2ⁿ`), so the
-/// full parallelism is realized; the heartbeat-proportional split also keeps
-/// per-shard work as even as the atomic blocks allow. The resulting bisection
-/// tree is a (possibly unbalanced) binary tree — still a valid aggregation tree.
-fn rec_bisect(
-  sub: &SubHyper,
+/// Evaluate every downward-closed prefix `order[0..split]` of a topological
+/// ordering of `dag` and return `(split, live_cut, in_window, dist)`.
+fn best_prefix_split(
+  dag: &InducedDag,
+  order: &[u32],
+  target: u64,
+  lo_w: u64,
+  hi_w: u64,
+  min_lv: usize,
+  max_lv: usize,
+) -> (usize, u64, bool, u64) {
+  let s_n = dag.num_sccs;
+  let mut rem_out: Vec<usize> = dag.dag_out.iter().map(Vec::len).collect();
+  let mut left_bw: u64 = 0;
+  let mut left_verts: usize = 0;
+  let mut live_cut: u64 = 0;
+  let mut best_feasible: Option<(bool, u64, u64, usize)> = None;
+  let mut best_any: Option<(u64, u64, usize)> = None;
+
+  for (idx, &sid_u32) in order.iter().enumerate() {
+    let s = sid_u32 as usize;
+    left_bw = left_bw.saturating_add(dag.bw[s]);
+    left_verts += dag.members[s].len();
+    if !dag.dag_out[s].is_empty() {
+      live_cut = live_cut.saturating_add(dag.bytes[s]);
+    }
+    for &p in &dag.dag_in[s] {
+      let pu = p as usize;
+      rem_out[pu] -= 1;
+      if rem_out[pu] == 0 {
+        live_cut = live_cut.saturating_sub(dag.bytes[pu]);
+      }
+    }
+    let split = idx + 1;
+    if split >= s_n {
+      break;
+    }
+    let dist = left_bw.abs_diff(target);
+    let in_win = left_bw >= lo_w && left_bw <= hi_w;
+    if best_any
+      .is_none_or(|(bd, bc, _)| dist < bd || (dist == bd && live_cut < bc))
+    {
+      best_any = Some((dist, live_cut, split));
+    }
+    if left_verts >= min_lv && left_verts <= max_lv {
+      let better = match best_feasible {
+        None => true,
+        Some((bw_ok, bc, bd, _)) => match (in_win, bw_ok) {
+          (true, false) => true,
+          (false, true) => false,
+          (true, true) => live_cut < bc || (live_cut == bc && dist < bd),
+          (false, false) => dist < bd || (dist == bd && live_cut < bc),
+        },
+      };
+      if better {
+        best_feasible = Some((in_win, live_cut, dist, split));
+      }
+    }
+  }
+
+  if let Some((in_win, cut, dist, split)) = best_feasible {
+    (split, cut, in_win, dist)
+  } else {
+    let (dist, cut, split) = best_any.expect("dag has >= 2 SCCs");
+    (split, cut, false, dist)
+  }
+}
+
+/// Sweep 1: closure-first LIFO-DFS Kahn ordering (absorbs ready sinks
+/// immediately to close frontier producers, then stays inside the most
+/// recently unlocked module/cone).
+fn topo_sweep_closure_lifo(dag: &InducedDag) -> Vec<u32> {
+  let n = dag.num_sccs;
+  let mut rem_in: Vec<usize> = dag.dag_in.iter().map(Vec::len).collect();
+  // Key: (is_sink, activation_seq, Reverse(bytes), Reverse(scc_id))
+  let mut heap: BinaryHeap<(bool, u32, Reverse<u64>, Reverse<u32>)> =
+    BinaryHeap::with_capacity(n);
+  for s in 0..n {
+    if rem_in[s] == 0 {
+      heap.push((
+        dag.dag_out[s].is_empty(),
+        0,
+        Reverse(dag.bytes[s]),
+        Reverse(s as u32),
+      ));
+    }
+  }
+  let mut order = Vec::with_capacity(n);
+  let mut step = 0u32;
+  while let Some((_, _, _, Reverse(s))) = heap.pop() {
+    step += 1;
+    order.push(s);
+    for &c in &dag.dag_out[s as usize] {
+      let cu = c as usize;
+      rem_in[cu] -= 1;
+      if rem_in[cu] == 0 {
+        heap.push((
+          dag.dag_out[cu].is_empty(),
+          step,
+          Reverse(dag.bytes[cu]),
+          Reverse(c),
+        ));
+      }
+    }
+  }
+  order
+}
+
+/// Sweep 2: low-fanout closure-first Kahn ordering (sinks first, then 1-consumer
+/// chains, then narrow helpers, breaking ties by LIFO locality).
+fn topo_sweep_low_fanout(dag: &InducedDag) -> Vec<u32> {
+  let n = dag.num_sccs;
+  let mut rem_in: Vec<usize> = dag.dag_in.iter().map(Vec::len).collect();
+  // Key: (Reverse(out_deg), activation_seq, Reverse(bytes), Reverse(scc_id))
+  let mut heap: BinaryHeap<(Reverse<usize>, u32, Reverse<u64>, Reverse<u32>)> =
+    BinaryHeap::with_capacity(n);
+  for s in 0..n {
+    if rem_in[s] == 0 {
+      heap.push((
+        Reverse(dag.dag_out[s].len()),
+        0,
+        Reverse(dag.bytes[s]),
+        Reverse(s as u32),
+      ));
+    }
+  }
+  let mut order = Vec::with_capacity(n);
+  let mut step = 0u32;
+  while let Some((_, _, _, Reverse(s))) = heap.pop() {
+    step += 1;
+    order.push(s);
+    for &c in &dag.dag_out[s as usize] {
+      let cu = c as usize;
+      rem_in[cu] -= 1;
+      if rem_in[cu] == 0 {
+        heap.push((
+          Reverse(dag.dag_out[cu].len()),
+          step,
+          Reverse(dag.bytes[cu]),
+          Reverse(c),
+        ));
+      }
+    }
+  }
+  order
+}
+
+/// Sweep 3: cone-grouped iterative postorder DFS from sinks, emitting each
+/// sink's full unvisited dependency cone contiguously before moving to the
+/// next sink.
+fn topo_sweep_sink_cones(dag: &InducedDag) -> Vec<u32> {
+  let n = dag.num_sccs;
+  let mut visited = vec![false; n];
+  let mut order = Vec::with_capacity(n);
+  let mut stack: Vec<(u32, usize)> = Vec::new();
+  for start in 0..n as u32 {
+    if !dag.dag_out[start as usize].is_empty() || visited[start as usize] {
+      continue;
+    }
+    visited[start as usize] = true;
+    stack.push((start, 0));
+    while let Some((v, ei)) = stack.last_mut() {
+      let vu = *v as usize;
+      if *ei < dag.dag_in[vu].len() {
+        let p = dag.dag_in[vu][*ei];
+        *ei += 1;
+        if !visited[p as usize] {
+          visited[p as usize] = true;
+          stack.push((p, 0));
+        }
+      } else {
+        order.push(*v);
+        stack.pop();
+      }
+    }
+  }
+  // Defensive catch-all (in a finite DAG every node reaches a sink).
+  for s in 0..n as u32 {
+    if !visited[s as usize] {
+      order.push(s);
+    }
+  }
+  order
+}
+
+/// DAG-preserving greedy boundary refinement: moves frontier SCCs `L -> R`
+/// (with `0` consumers in `L`) or `R -> L` (with `0` producers in `R`) whenever
+/// a move stays inside the balance/vertex window and strictly lowers Channel-8
+/// cut bytes. Preserves `0` backward (`L -> R`) edges by invariant.
+fn refine_dag_bisection(
+  dag: &InducedDag,
+  in_left: &mut [bool],
+  lo_w: u64,
+  hi_w: u64,
+  min_lv: usize,
+  max_lv: usize,
+) {
+  let n = dag.num_sccs;
+  let mut in_l_cons = vec![0usize; n];
+  let mut in_r_cons = vec![0usize; n];
+  let mut in_r_prod = vec![0usize; n];
+  let mut left_bw: u64 = 0;
+  let mut left_verts: usize = 0;
+
+  for s in 0..n {
+    if in_left[s] {
+      left_bw = left_bw.saturating_add(dag.bw[s]);
+      left_verts += dag.members[s].len();
+    }
+    for &c in &dag.dag_out[s] {
+      let cu = c as usize;
+      if in_left[cu] {
+        in_l_cons[s] += 1;
+      } else {
+        in_r_cons[s] += 1;
+      }
+      if !in_left[s] {
+        in_r_prod[cu] += 1;
+      }
+    }
+  }
+
+  let mut border_l: Vec<u32> = Vec::new();
+  let mut border_r: Vec<u32> = Vec::new();
+  let mut in_bl = vec![false; n];
+  let mut in_br = vec![false; n];
+  for s in 0..n {
+    if in_left[s] && in_l_cons[s] == 0 {
+      border_l.push(s as u32);
+      in_bl[s] = true;
+    } else if !in_left[s] && in_r_prod[s] == 0 {
+      border_r.push(s as u32);
+      in_br[s] = true;
+    }
+  }
+
+  const MAX_REFINE_MOVES: usize = 256;
+  for _ in 0..MAX_REFINE_MOVES {
+    let mut best: Option<(i128, bool, usize)> = None; // (delta_cut, move_l_to_r, scc)
+
+    for &su32 in &border_l {
+      let s = su32 as usize;
+      if !in_left[s] || in_l_cons[s] != 0 {
+        continue;
+      }
+      let new_lv = left_verts - dag.members[s].len();
+      let new_bw = left_bw.saturating_sub(dag.bw[s]);
+      if new_lv < min_lv || new_bw < lo_w {
+        continue;
+      }
+      let mut delta: i128 = 0;
+      if in_r_cons[s] > 0 {
+        delta -= i128::from(dag.bytes[s]);
+      }
+      for &p in &dag.dag_in[s] {
+        if in_r_cons[p as usize] == 0 {
+          delta += i128::from(dag.bytes[p as usize]);
+        }
+      }
+      if delta < 0
+        && best.is_none_or(|(bd, _, bs)| delta < bd || (delta == bd && s < bs))
+      {
+        best = Some((delta, true, s));
+      }
+    }
+
+    for &su32 in &border_r {
+      let s = su32 as usize;
+      if in_left[s] || in_r_prod[s] != 0 {
+        continue;
+      }
+      let new_lv = left_verts + dag.members[s].len();
+      let new_bw = left_bw.saturating_add(dag.bw[s]);
+      if new_lv > max_lv || new_bw > hi_w {
+        continue;
+      }
+      let mut delta: i128 = 0;
+      if in_r_cons[s] > 0 {
+        delta += i128::from(dag.bytes[s]);
+      }
+      for &p in &dag.dag_in[s] {
+        if in_r_cons[p as usize] == 1 {
+          delta -= i128::from(dag.bytes[p as usize]);
+        }
+      }
+      if delta < 0
+        && best.is_none_or(|(bd, _, bs)| delta < bd || (delta == bd && s < bs))
+      {
+        best = Some((delta, false, s));
+      }
+    }
+
+    let Some((_, l_to_r, s)) = best else { break };
+    if l_to_r {
+      in_left[s] = false;
+      left_bw = left_bw.saturating_sub(dag.bw[s]);
+      left_verts -= dag.members[s].len();
+      for &p in &dag.dag_in[s] {
+        let pu = p as usize;
+        in_l_cons[pu] -= 1;
+        in_r_cons[pu] += 1;
+        if in_left[pu] && in_l_cons[pu] == 0 && !in_bl[pu] {
+          border_l.push(p);
+          in_bl[pu] = true;
+        }
+      }
+      for &c in &dag.dag_out[s] {
+        in_r_prod[c as usize] += 1;
+      }
+      if !in_br[s] {
+        border_r.push(s as u32);
+        in_br[s] = true;
+      }
+    } else {
+      in_left[s] = true;
+      left_bw = left_bw.saturating_add(dag.bw[s]);
+      left_verts += dag.members[s].len();
+      for &p in &dag.dag_in[s] {
+        let pu = p as usize;
+        in_r_cons[pu] -= 1;
+        in_l_cons[pu] += 1;
+      }
+      for &c in &dag.dag_out[s] {
+        let cu = c as usize;
+        in_r_prod[cu] -= 1;
+        if !in_left[cu] && in_r_prod[cu] == 0 && !in_br[cu] {
+          border_r.push(c);
+          in_br[cu] = true;
+        }
+      }
+      if in_l_cons[s] == 0 && !in_bl[s] {
+        border_l.push(s as u32);
+        in_bl[s] = true;
+      }
+    }
+  }
+}
+
+/// DAG-ordered bisection of `vertices` into `[left, right]` with target shard
+/// ratio `k_left : k_right`. Both output vectors are emitted in topological
+/// order, and when the induced graph has >= 2 SCCs (always true for acyclic
+/// Lean `.ixe` graphs of >= 2 blocks) there are ZERO edges from `left` to
+/// `right`.
+fn dag_bisect_vertices(
+  h: &Hypergraph,
+  vertices: &[u32],
+  k_left: usize,
+  k_right: usize,
+  cap: u64,
+  epsilon: f64,
+) -> [Vec<u32>; 2] {
+  let m = vertices.len();
+  if m <= 1 {
+    return [vertices.to_vec(), Vec::new()];
+  }
+  let dag = InducedDag::build(h, vertices, cap);
+  if dag.num_sccs <= 1 {
+    // Synthetic cyclic graph condensed to one SCC: fall back to undirected FM
+    // bisection so every split of >= 2 vertices still progresses.
+    return h.bisect_cyclic_scc(vertices, cap, epsilon);
+  }
+
+  let k = (k_left + k_right).max(2);
+  let total_bw: u64 = dag.bw.iter().copied().fold(0u64, u64::saturating_add);
+  let target = ((total_bw as f64) * (k_left as f64 / k as f64)).round() as u64;
+  let lo_w = ((target as f64) * (1.0 - epsilon).max(0.0)).floor() as u64;
+  let hi_w = ((target as f64) * (1.0 + epsilon)).ceil() as u64;
+  let (min_lv, max_lv) =
+    if m >= k { (k_left, m - k_right) } else { (1, m - 1) };
+
+  let sweeps = [
+    topo_sweep_closure_lifo(&dag),
+    topo_sweep_low_fanout(&dag),
+    topo_sweep_sink_cones(&dag),
+  ];
+  let mut best_idx = 0usize;
+  let mut best_eval =
+    best_prefix_split(&dag, &sweeps[0], target, lo_w, hi_w, min_lv, max_lv);
+  for i in 1..sweeps.len() {
+    let eval =
+      best_prefix_split(&dag, &sweeps[i], target, lo_w, hi_w, min_lv, max_lv);
+    let better = match (eval.2, best_eval.2) {
+      (true, false) => true,
+      (false, true) => false,
+      (true, true) => {
+        eval.1 < best_eval.1 || (eval.1 == best_eval.1 && eval.3 < best_eval.3)
+      },
+      (false, false) => {
+        eval.3 < best_eval.3 || (eval.3 == best_eval.3 && eval.1 < best_eval.1)
+      },
+    };
+    if better {
+      best_idx = i;
+      best_eval = eval;
+    }
+  }
+
+  let best_order = &sweeps[best_idx];
+  let split = best_eval.0;
+  let mut in_left = vec![false; dag.num_sccs];
+  for &s in &best_order[..split] {
+    in_left[s as usize] = true;
+  }
+  if best_eval.2 {
+    refine_dag_bisection(&dag, &mut in_left, lo_w, hi_w, min_lv, max_lv);
+  }
+
+  // Emit vertices in SCC topological order (`0..num_sccs` is already topo-sorted).
+  let mut left = Vec::new();
+  let mut right = Vec::new();
+  for s in 0..dag.num_sccs {
+    if in_left[s] {
+      left.extend_from_slice(&dag.members[s]);
+    } else {
+      right.extend_from_slice(&dag.members[s]);
+    }
+  }
+  [left, right]
+}
+
+/// Recursively partition `vertices` into `k` F52 DAG-ordered shards with
+/// contiguous ids `base..base+k` (left-to-right tree order = topological
+/// order). Every `Internal(l, r)` puts producers in `l` and consumers in `r`.
+#[allow(clippy::too_many_arguments)]
+fn rec_dag_bisect(
+  h: &Hypergraph,
+  vertices: &[u32],
   k: usize,
   base: u32,
+  cap: u64,
   epsilon: f64,
   shard_of: &[AtomicU32],
   prog: &PartitionProgress,
 ) -> AggNode {
-  if k <= 1 || sub.num_vertices() <= 1 {
-    // A leaf (or a subtree with ≤1 vertex): everything here is one shard.
-    for &g in &sub.global {
+  if k <= 1 || vertices.len() <= 1 {
+    for &g in vertices {
       shard_of[g as usize].store(base, Ordering::Relaxed);
     }
     prog.leaf();
     return AggNode::Leaf(base);
   }
-  prog.bisecting(sub.num_vertices(), k);
-  let side = bisect(sub, epsilon);
-  let keep0: Vec<bool> = side.iter().map(|&s| s == 0).collect();
-  let keep1: Vec<bool> = side.iter().map(|&s| s == 1).collect();
-  let left = sub.induce(&keep0);
-  let right = sub.induce(&keep1);
-  let nl = left.num_vertices();
-  let nr = right.num_vertices();
+  prog.bisecting(vertices.len(), k);
+  let target_k_left = k / 2;
+  let target_k_right = k - target_k_left;
+  let [left, right] = dag_bisect_vertices(
+    h,
+    vertices,
+    target_k_left,
+    target_k_right,
+    cap,
+    epsilon,
+  );
+  let nl = left.len();
+  let nr = right.len();
   if nl == 0 || nr == 0 {
-    // Degenerate split: `bisect` guarantees both sides non-empty for |sub| ≥ 2
-    // (its initial partition rejects empty-sided candidates), so this is a
-    // defensive backstop only — keep the subtree together as one shard.
-    for &g in &sub.global {
+    for &g in vertices {
       shard_of[g as usize].store(base, Ordering::Relaxed);
     }
     prog.leaf();
     return AggNode::Leaf(base);
   }
-  // Allocate leaves ~proportional to heartbeat mass, clamped to [1, side size].
-  // `lo`/`hi` are feasible (lo ≤ hi) because nl + nr ≥ k with nl, nr ≥ 1.
-  let wl: u128 = left.vw.iter().map(|&w| u128::from(w)).sum();
-  let wr: u128 = right.vw.iter().map(|&w| u128::from(w)).sum();
+
+  let wl: u128 = left.iter().map(|&g| u128::from(h.vweight[g as usize])).sum();
+  let wr: u128 = right.iter().map(|&g| u128::from(h.vweight[g as usize])).sum();
   let wsum = (wl + wr).max(1);
   let ideal = ((k as u128 * wl + wsum / 2) / wsum) as usize;
   let lo = 1.max(k.saturating_sub(nr));
   let hi = (k - 1).min(nl);
   let k_left = ideal.clamp(lo, hi);
   let rbase = base + k_left as u32;
-  // The two halves are independent (disjoint blocks) — recurse them in parallel
-  // when the work is large enough to amortize the join. The result is identical
-  // to serial execution (each subtree is deterministic). Each call returns its
-  // subtree's `AggNode`; the two combine into this node's binary split — the
-  // bisection tree mirrors the recursion exactly.
+
   let (ln, rn) = if nl + nr >= PARALLEL_THRESHOLD {
     rayon::join(
-      || rec_bisect(&left, k_left, base, epsilon, shard_of, prog),
-      || rec_bisect(&right, k - k_left, rbase, epsilon, shard_of, prog),
+      || rec_dag_bisect(h, &left, k_left, base, cap, epsilon, shard_of, prog),
+      || {
+        rec_dag_bisect(
+          h,
+          &right,
+          k - k_left,
+          rbase,
+          cap,
+          epsilon,
+          shard_of,
+          prog,
+        )
+      },
     )
   } else {
     (
-      rec_bisect(&left, k_left, base, epsilon, shard_of, prog),
-      rec_bisect(&right, k - k_left, rbase, epsilon, shard_of, prog),
+      rec_dag_bisect(h, &left, k_left, base, cap, epsilon, shard_of, prog),
+      rec_dag_bisect(
+        h,
+        &right,
+        k - k_left,
+        rbase,
+        cap,
+        epsilon,
+        shard_of,
+        prog,
+      ),
     )
   };
   AggNode::Internal(Box::new(ln), Box::new(rn))
@@ -2365,9 +2981,16 @@ impl ShardManifest {
     shard_of: &[u32],
     num_shards: usize,
   ) -> ShardManifest {
+    let topo_rank = topo_ranks_of_profile(profile);
     let mut members: Vec<Vec<u32>> = vec![Vec::new(); num_shards];
     for (b, &s) in shard_of.iter().enumerate() {
       members[s as usize].push(b as u32);
+    }
+    // Keep each shard's blocks in topological order (producers before
+    // consumers) so contiguous prefix/suffix cuts (`cutBlocks`) stay F52
+    // DAG-ordered too.
+    for ms in &mut members {
+      ms.sort_unstable_by_key(|&b| (topo_rank[b as usize], b));
     }
     // Distinct foreign blocks per shard.
     let mut foreign: Vec<FxHashSet<u32>> =
@@ -2491,7 +3114,14 @@ impl ShardManifest {
         && leaf_ids.iter().all(|id| by_id.contains_key(id))
       {
         let key_of = |id: u32| key_for_shard(&self.shards[by_id[&id]]);
-        let _ = orient_smallest_first(tree, &key_of);
+        let owned_of = |id: u32| -> FxHashSet<Address> {
+          self.shards[by_id[&id]].blocks.iter().cloned().collect()
+        };
+        let foreign_of = |id: u32| -> FxHashSet<Address> {
+          self.shards[by_id[&id]].foreign_blocks.iter().cloned().collect()
+        };
+        let _ =
+          orient_smallest_first_dag(tree, &key_of, &owned_of, &foreign_of);
         let mut old_ids = Vec::with_capacity(self.shards.len());
         tree.collect_leaves(&mut old_ids);
         let remap: FxHashMap<u32, u32> = old_ids
@@ -2514,11 +3144,59 @@ impl ShardManifest {
       }
     }
 
-    self.shards.sort_by_key(|s| key_for_shard(s));
-    let mut old_ids = Vec::with_capacity(self.shards.len());
-    for (new_id, sh) in self.shards.iter_mut().enumerate() {
+    // Tree-less fallback: priority-Kahn topological sort by `key_for_shard`
+    // over shard-level dependencies so independent shards sort lightest-first
+    // while DAG-dependent shards NEVER violate F52 left-to-right order.
+    let n = self.shards.len();
+    let mut owner_of: FxHashMap<Address, usize> = FxHashMap::default();
+    for (idx, sh) in self.shards.iter().enumerate() {
+      for b in &sh.blocks {
+        owner_of.insert(b.clone(), idx);
+      }
+    }
+    let mut dep_out = vec![Vec::<usize>::new(); n];
+    let mut in_deg = vec![0usize; n];
+    for (idx, sh) in self.shards.iter().enumerate() {
+      let mut deps = FxHashSet::default();
+      for f in &sh.foreign_blocks {
+        if let Some(&owner) = owner_of.get(f)
+          && owner != idx
+          && deps.insert(owner)
+        {
+          dep_out[owner].push(idx);
+          in_deg[idx] += 1;
+        }
+      }
+    }
+    let mut ready: BinaryHeap<Reverse<((u8, u64, u64, u64, u32), usize)>> =
+      BinaryHeap::new();
+    for idx in 0..n {
+      if in_deg[idx] == 0 {
+        ready.push(Reverse((key_for_shard(&self.shards[idx]), idx)));
+      }
+    }
+    let mut order = Vec::with_capacity(n);
+    while let Some(Reverse((_, idx))) = ready.pop() {
+      order.push(idx);
+      for &next in &dep_out[idx] {
+        in_deg[next] -= 1;
+        if in_deg[next] == 0 {
+          ready.push(Reverse((key_for_shard(&self.shards[next]), next)));
+        }
+      }
+    }
+    // If the shard-level graph had a cycle, preserve existing shard order.
+    if order.len() != n {
+      order = (0..n).collect();
+    }
+    let mut slots: Vec<Option<ShardInfo>> =
+      self.shards.drain(..).map(Some).collect();
+    let mut old_ids = Vec::with_capacity(n);
+    for (new_id, idx) in order.into_iter().enumerate() {
+      let mut sh = slots[idx].take().expect("every shard index appears once");
       old_ids.push(sh.id);
       sh.id = new_id as u32;
+      self.shards.push(sh);
     }
     old_ids
   }
@@ -3191,64 +3869,128 @@ pub fn rebalance_static(
       .collect();
     let hot =
       (0..num_shards).max_by(|&a, &b| costs[a].total_cmp(&costs[b])).unwrap();
-    let cold =
-      (0..num_shards).min_by(|&a, &b| costs[a].total_cmp(&costs[b])).unwrap();
+    // Break exact ties on `cold` toward the shard furthest from `hot` so
+    // initial cascades from shard 0 into empty shards fill from the far end
+    // without blocking F52 DAG order.
+    let cold = (0..num_shards)
+      .min_by(|&a, &b| {
+        costs[a]
+          .total_cmp(&costs[b])
+          .then_with(|| b.abs_diff(hot).cmp(&a.abs_diff(hot)))
+      })
+      .unwrap();
     let gap = costs[hot] - costs[cold];
     let mean = costs.iter().sum::<f64>() / num_shards as f64;
     if gap <= 0.01 * mean {
       break;
     }
-    // Best move: lexicographically minimize (new max(hot', cold'), total
-    // cost increase, block id). Deterministic regardless of `members[hot]`
-    // order after swap-remove.
-    let mut best: Option<(u32, f64, f64)> = None;
-    for &b in &members[hot] {
-      let w = static_owned_weight(size(b));
-      if w > gap {
-        continue; // moving it would overshoot the gap
+
+    // Evaluate best F52 DAG-legal move `src -> dst`:
+    //   - every producer `p` of `b` has `shard_of[p] <= dst`
+    //   - every consumer `c` of `b` has `shard_of[c] >= dst`
+    //   - `src` keeps at least 1 block (never empties a shard)
+    // Lexicographically minimizes (new max(src', dst'), total cost increase, b).
+    let best_legal_move = |src: usize, dst: usize| -> Option<(u32, f64, f64)> {
+      if src == dst || members[src].len() <= 1 {
+        return None;
       }
-      // Δcost(src): lose w(b); b's producers leave the frontier when b was
-      // their only src consumer; b enters it if src still consumes it.
-      let mut df_src = 0.0f64;
-      for &p in profile.producers(b) {
-        if shard_of[p as usize] != hot as u32 && fcnt[hot].get(&p) == Some(&1) {
-          df_src -= f64::from(size(p));
+      let pair_gap = costs[src] - costs[dst];
+      if pair_gap <= 0.0 {
+        return None;
+      }
+      let dst_u32 = dst as u32;
+      let src_u32 = src as u32;
+      let mut best: Option<(u32, f64, f64)> = None;
+      for &b in &members[src] {
+        let w = static_owned_weight(size(b));
+        if w > pair_gap {
+          continue; // moving it would overshoot the pair gap
+        }
+        // Strict F52 DAG preservation: moving `b` to `dst` must not place any
+        // producer to the right of `dst` or any consumer to the left of `dst`.
+        if !profile
+          .producers(b)
+          .iter()
+          .all(|&p| p == b || shard_of[p as usize] <= dst_u32)
+        {
+          continue;
+        }
+        if !consumers(b)
+          .iter()
+          .all(|&c| c == b || shard_of[c as usize] >= dst_u32)
+        {
+          continue;
+        }
+        // Δcost(src): lose w(b); b's producers leave the frontier when b was
+        // their only src consumer; b enters it if src still consumes it.
+        let mut df_src = 0.0f64;
+        for &p in profile.producers(b) {
+          if shard_of[p as usize] != src_u32 && fcnt[src].get(&p) == Some(&1) {
+            df_src -= f64::from(size(p));
+          }
+        }
+        if consumers(b)
+          .iter()
+          .any(|&c| c != b && shard_of[c as usize] == src_u32)
+        {
+          df_src += f64::from(size(b));
+        }
+        // Δcost(dst): gain w(b); b leaves dst's frontier if present; b's
+        // foreign producers enter it if not already there.
+        let mut df_dst = 0.0f64;
+        if fcnt[dst].contains_key(&b) {
+          df_dst -= f64::from(size(b));
+        }
+        for &p in profile.producers(b) {
+          if shard_of[p as usize] != dst_u32 && !fcnt[dst].contains_key(&p) {
+            df_dst += f64::from(size(p));
+          }
+        }
+        let ds = -w + STATIC_FRONTIER_PER_BYTE * df_src;
+        let dd = w + STATIC_FRONTIER_PER_BYTE * df_dst;
+        let new_max = (costs[src] + ds).max(costs[dst] + dd);
+        if new_max >= costs[src] {
+          continue;
+        }
+        let key = (new_max, ds + dd);
+        if best.is_none_or(|(best_b, k0, k1)| {
+          key.0 < k0
+            || (key.0 == k0 && (key.1 < k1 || (key.1 == k1 && b < best_b)))
+        }) {
+          best = Some((b, key.0, key.1));
         }
       }
-      if consumers(b)
-        .iter()
-        .any(|&c| c != b && shard_of[c as usize] == hot as u32)
-      {
-        df_src += f64::from(size(b));
+      best
+    };
+
+    // First try direct `(hot, cold)`; if DAG dependencies block a long jump
+    // between non-adjacent shards, allow an adjacent step away from `hot` or
+    // toward `cold` that strictly lowers the hotter endpoint without raising
+    // `costs[hot]`.
+    let mut chosen: Option<(usize, usize, u32)> =
+      best_legal_move(hot, cold).map(|(b, _, _)| (hot, cold, b));
+    if chosen.is_none() && hot.abs_diff(cold) > 1 {
+      let mut adj_candidates: Vec<(usize, usize)> = Vec::with_capacity(2);
+      let hot_step = if hot > cold { hot - 1 } else { hot + 1 };
+      let cold_step = if cold < hot { cold + 1 } else { cold - 1 };
+      if costs[hot] - costs[hot_step] > 0.01 * mean {
+        adj_candidates.push((hot, hot_step));
       }
-      // Δcost(dst): gain w(b); b leaves dst's frontier if present; b's
-      // foreign producers enter it if not already there.
-      let mut df_dst = 0.0f64;
-      if fcnt[cold].contains_key(&b) {
-        df_dst -= f64::from(size(b));
+      if cold_step != hot && costs[cold_step] - costs[cold] > 0.01 * mean {
+        adj_candidates.push((cold_step, cold));
       }
-      for &p in profile.producers(b) {
-        if shard_of[p as usize] != cold as u32 && !fcnt[cold].contains_key(&p) {
-          df_dst += f64::from(size(p));
+      for (src, dst) in adj_candidates {
+        if let Some((b, new_max, _)) = best_legal_move(src, dst)
+          && new_max <= costs[hot]
+        {
+          chosen = Some((src, dst, b));
+          break;
         }
       }
-      let ds = -w + STATIC_FRONTIER_PER_BYTE * df_src;
-      let dd = w + STATIC_FRONTIER_PER_BYTE * df_dst;
-      let key = ((costs[hot] + ds).max(costs[cold] + dd), ds + dd);
-      if best.is_none_or(|(best_b, k0, k1)| {
-        key.0 < k0
-          || (key.0 == k0 && (key.1 < k1 || (key.1 == k1 && b < best_b)))
-      }) {
-        best = Some((b, key.0, key.1));
-      }
     }
-    let Some((b, new_max, _)) = best else { break };
-    if new_max >= costs[hot] {
-      break; // no move improves the pair
-    }
+    let Some((src, dst, b)) = chosen else { break };
     // Apply: owned weights, shard membership, then frontier bookkeeping for
     // src and dst.
-    let (src, dst) = (hot, cold);
     shard_of[b as usize] = dst as u32;
     let idx = pos_in_shard[b as usize];
     members[src].swap_remove(idx);
@@ -3601,24 +4343,46 @@ impl ShardPlanConfig {
 }
 
 /// Recursive helper for [`ShardManifest::order_smallest_first`]: orients every
-/// internal node so the subtree containing the lighter minimum leaf is placed
-/// on the left, returning `(min_leaf_key, subtree_work_sum)`.
-fn orient_smallest_first(
+/// internal node bottom-up while strictly preserving the F52 unidirectional
+/// DAG discharge invariant (`r` may depend on `l`, NEVER `l` on `r`).
+///
+/// Swaps `(l, r)` ONLY when:
+/// - `l` depends on `r` and `r` does not depend on `l` (repairing F52), OR
+/// - neither subtree depends on the other (independent subtrees) and `r` has
+///   the lighter `(min_leaf_key, subtree_work_sum)`.
+#[allow(clippy::type_complexity)]
+fn orient_smallest_first_dag(
   node: &mut AggNode,
   key_of: &impl Fn(u32) -> (u8, u64, u64, u64, u32),
-) -> ((u8, u64, u64, u64, u32), u128) {
+  owned_of: &impl Fn(u32) -> FxHashSet<Address>,
+  foreign_of: &impl Fn(u32) -> FxHashSet<Address>,
+) -> (FxHashSet<Address>, FxHashSet<Address>, (u8, u64, u64, u64, u32), u128) {
   match node {
     AggNode::Leaf(id) => {
       let key = key_of(*id);
-      (key, u128::from(key.1))
+      (owned_of(*id), foreign_of(*id), key, u128::from(key.1))
     },
     AggNode::Internal(l, r) => {
-      let (l_min, l_sum) = orient_smallest_first(l, key_of);
-      let (r_min, r_sum) = orient_smallest_first(r, key_of);
-      if (r_min, r_sum) < (l_min, l_sum) {
+      let (mut l_owned, mut l_foreign, l_min, l_sum) =
+        orient_smallest_first_dag(l, key_of, owned_of, foreign_of);
+      let (r_owned, r_foreign, r_min, r_sum) =
+        orient_smallest_first_dag(r, key_of, owned_of, foreign_of);
+      let r_dep_l = r_foreign.iter().any(|b| l_owned.contains(b));
+      let l_dep_r = l_foreign.iter().any(|b| r_owned.contains(b));
+      let should_swap = if l_dep_r && !r_dep_l {
+        true
+      } else if !r_dep_l && !l_dep_r {
+        (r_min, r_sum) < (l_min, l_sum)
+      } else {
+        false
+      };
+      if should_swap {
         core::mem::swap(l, r);
       }
-      (l_min.min(r_min), l_sum.saturating_add(r_sum))
+      l_owned.extend(r_owned);
+      l_foreign.extend(r_foreign);
+      l_foreign.retain(|b| !l_owned.contains(b));
+      (l_owned, l_foreign, l_min.min(r_min), l_sum.saturating_add(r_sum))
     },
   }
 }
@@ -3805,22 +4569,98 @@ fn simulate_agg_joins(
         .sum();
       stats.assumed_byte_inputs =
         stats.assumed_byte_inputs.saturating_add(l_bytes + r_bytes);
-      let discharged_l =
-        l_assumed.iter().filter(|b| r_proven.contains(b)).count() as u64;
-      let discharged_r =
-        r_assumed.iter().filter(|b| l_proven.contains(b)).count() as u64;
+      // F52 unidirectional DAG discharge: left assumptions are preserved
+      // (`AL ⊆ Aout`); only right-only assumptions owned by left are discharged.
+      let discharged_r = r_assumed
+        .iter()
+        .filter(|b| !l_assumed.contains(b) && l_proven.contains(b))
+        .count() as u64;
       stats.discharged_blocks =
-        stats.discharged_blocks.saturating_add(discharged_l + discharged_r);
-      l_proven.extend(r_proven);
-      let mut parent_assumed = FxHashSet::default();
-      for b in l_assumed.into_iter().chain(r_assumed) {
+        stats.discharged_blocks.saturating_add(discharged_r);
+      let mut parent_assumed = l_assumed;
+      for b in r_assumed {
         if !l_proven.contains(&b) {
           parent_assumed.insert(b);
         }
       }
+      l_proven.extend(r_proven);
       (l_proven, parent_assumed)
     },
   }
+}
+
+/// Count cross-shard dependency edges (`p ∈ profile.producers(c)`) that violate
+/// F52 unidirectional DAG-ordered discharge (`leaf_pos(shard(p)) > leaf_pos(shard(c))`
+/// in the aggregation tree's left-to-right leaf order). Returns `0` iff every
+/// `AggNode::Internal(l, r)` has zero edges from `l` to `r` (`AL ∩ SR = ∅`).
+#[must_use]
+pub fn count_f52_backward_edges(
+  profile: &BlockProfile,
+  manifest: &ShardManifest,
+) -> usize {
+  let mut leaf_order = Vec::with_capacity(manifest.shards.len());
+  if let Some(tree) = &manifest.tree {
+    tree.collect_leaves(&mut leaf_order);
+  } else {
+    leaf_order.extend(manifest.shards.iter().map(|s| s.id));
+  }
+  let pos_of_shard: FxHashMap<u32, usize> =
+    leaf_order.iter().enumerate().map(|(pos, &id)| (id, pos)).collect();
+  let mut block_pos: FxHashMap<&Address, usize> = FxHashMap::default();
+  for sh in &manifest.shards {
+    if let Some(&pos) = pos_of_shard.get(&sh.id) {
+      for addr in &sh.blocks {
+        block_pos.insert(addr, pos);
+      }
+    }
+  }
+  let mut back = 0usize;
+  for c in 0..profile.num_blocks() as u32 {
+    let Some(&c_pos) = block_pos.get(&profile.block(c).addr) else {
+      continue;
+    };
+    for &p in profile.producers(c) {
+      let Some(&p_pos) = block_pos.get(&profile.block(p).addr) else {
+        continue;
+      };
+      if p_pos > c_pos {
+        back += 1;
+      }
+    }
+  }
+  back
+}
+
+/// Count intra-shard dependency edges (`p ∈ profile.producers(c)` within the
+/// same shard) where `p` appears AFTER `c` in `shard.blocks`. Returns `0` iff
+/// every shard's `blocks` vector is in topological order (so contiguous prefix/
+/// suffix splits such as `Ix.Shard.Check.cutBlocks` preserve F52 DAG order).
+#[must_use]
+pub fn count_intra_shard_backward_edges(
+  profile: &BlockProfile,
+  manifest: &ShardManifest,
+) -> usize {
+  let mut block_slot: FxHashMap<&Address, (u32, usize)> = FxHashMap::default();
+  for sh in &manifest.shards {
+    for (idx, addr) in sh.blocks.iter().enumerate() {
+      block_slot.insert(addr, (sh.id, idx));
+    }
+  }
+  let mut back = 0usize;
+  for c in 0..profile.num_blocks() as u32 {
+    let Some(&(c_sh, c_idx)) = block_slot.get(&profile.block(c).addr) else {
+      continue;
+    };
+    for &p in profile.producers(c) {
+      let Some(&(p_sh, p_idx)) = block_slot.get(&profile.block(p).addr) else {
+        continue;
+      };
+      if p_sh == c_sh && p_idx > c_idx {
+        back += 1;
+      }
+    }
+  }
+  back
 }
 
 /// Quantify per-claim cold-start size, record spread, Channel-8 cross-claim
@@ -5542,25 +6382,25 @@ mod tests {
 
   #[test]
   fn order_smallest_first_places_lightest_claim_zero_and_preserves_tree() {
+    // 1. On a layered dependency DAG, `order_smallest_first` MUST preserve F52
+    // unidirectional DAG order (0 backward edges, exact cut/join volumes,
+    // idempotent round-trip) rather than swapping dependent subtrees before
+    // their dependencies.
     let profile = layered_modules_profile(48, 4);
     let bisection_cfg =
       ShardPlanConfig::with_target_shards(4).with_rebalance(false);
     let (base, _) = build_static_manifest(&profile, &bisection_cfg);
+    assert_eq!(count_f52_backward_edges(&profile, &base), 0);
     let base_metrics = measure_partition_overhead(&profile, &base);
 
     let mut ordered = base.clone();
     let perm = ordered.order_smallest_first();
     assert_eq!(perm.len(), base.shards.len());
-
-    // Claim 0 must be the globally lightest non-empty shard.
-    let c0_work = ShardManifest::shard_work_estimate(&ordered.shards[0]);
-    for sh in &ordered.shards {
-      assert!(
-        c0_work <= ShardManifest::shard_work_estimate(sh),
-        "claim 0 ({c0_work}) must be <= every shard ({})",
-        ShardManifest::shard_work_estimate(sh)
-      );
-    }
+    assert_eq!(
+      count_f52_backward_edges(&profile, &ordered),
+      0,
+      "order_smallest_first must preserve F52 DAG order"
+    );
 
     // Exact bijection of shard payloads & preserved cross-ingress / join cost.
     assert_eq!(ordered.total_cross_ingress, base.total_cross_ingress);
@@ -5577,10 +6417,6 @@ mod tests {
 
     // Tree orientation preserves exact boundary cut and join merge volumes.
     let ord_metrics = measure_partition_overhead(&profile, &ordered);
-    assert_eq!(
-      ord_metrics.claim0_predicted_record_bytes,
-      ord_metrics.min_predicted_record_bytes
-    );
     assert_eq!(
       ord_metrics.total_assumed_block_copies,
       base_metrics.total_assumed_block_copies
@@ -5616,16 +6452,57 @@ mod tests {
       (0..ordered.shards.len() as u32).collect::<Vec<_>>()
     );
 
-    // Tree-less fallback sorts strictly ascending and respects measured record.
-    let mut no_tree = base.clone();
-    no_tree.tree = None;
-    no_tree.shards[2].measured_record_bytes = 10;
-    no_tree.shards[0].measured_record_bytes = 500;
-    no_tree.shards[1].measured_record_bytes = 200;
-    no_tree.shards[3].measured_record_bytes = 50;
-    let no_tree = no_tree.into_smallest_first();
+    // Tree-less fallback on a dependent DAG preserves F52 DAG order.
+    let mut no_tree_dag = base.clone();
+    no_tree_dag.tree = None;
+    no_tree_dag.shards[2].measured_record_bytes = 10;
+    no_tree_dag.shards[0].measured_record_bytes = 500;
+    no_tree_dag.shards[1].measured_record_bytes = 200;
+    no_tree_dag.shards[3].measured_record_bytes = 50;
+    let no_tree_dag = no_tree_dag.into_smallest_first();
     assert_eq!(
-      no_tree
+      count_f52_backward_edges(&profile, &no_tree_dag),
+      0,
+      "tree-less order_smallest_first must preserve F52 DAG order"
+    );
+
+    // 2. On independent (disconnected) skewed clusters, `order_smallest_first`
+    // places the globally lightest shard at Claim 0 (both with tree and in the
+    // tree-less fallback).
+    let mut indep_b = ProfileBuilder::new();
+    for c in 0..4u32 {
+      let sz = [4_000u32, 2_000, 500, 1_000][c as usize];
+      for k in 0..4u32 {
+        let idx = c * 4 + k;
+        indep_b.block(
+          addr_u32(idx),
+          u64::from(sz) * 10,
+          sz,
+          1,
+          ops(u64::from(sz) * 5),
+        );
+        if k > 0 {
+          indep_b.delta_edge(addr_u32(idx), addr_u32(idx - 1));
+        }
+      }
+    }
+    let indep_profile = indep_b.finish();
+    let (mut indep, _) = build_static_manifest(&indep_profile, &bisection_cfg);
+    indep.order_smallest_first();
+    assert_eq!(count_f52_backward_edges(&indep_profile, &indep), 0);
+    let indep_c0 = ShardManifest::shard_work_estimate(&indep.shards[0]);
+    for sh in &indep.shards {
+      assert!(indep_c0 <= ShardManifest::shard_work_estimate(sh));
+    }
+    let mut indep_no_tree = indep.clone();
+    indep_no_tree.tree = None;
+    indep_no_tree.shards[2].measured_record_bytes = 10;
+    indep_no_tree.shards[0].measured_record_bytes = 500;
+    indep_no_tree.shards[1].measured_record_bytes = 200;
+    indep_no_tree.shards[3].measured_record_bytes = 50;
+    let indep_no_tree = indep_no_tree.into_smallest_first();
+    assert_eq!(
+      indep_no_tree
         .shards
         .iter()
         .map(ShardManifest::shard_work_estimate)
@@ -5647,6 +6524,102 @@ mod tests {
       ShardManifest::shard_work_estimate(&unmeasured),
       expected_scaled
     );
+  }
+
+  #[test]
+  fn f52_dag_order_holds_across_partition_rebalance_smallest_first_and_bisect_leaves()
+   {
+    let profile = layered_modules_profile(120, 6);
+    for num_shards in [2usize, 3, 4, 8, 13] {
+      for order in [ShardOrder::Bisection, ShardOrder::SmallestFirst] {
+        let cfg = ShardPlanConfig::with_target_shards(num_shards)
+          .with_balance(0.05)
+          .with_rebalance(true)
+          .with_order(order);
+        let (manifest, _) = build_static_manifest(&profile, &cfg);
+        assert_eq!(
+          count_f52_backward_edges(&profile, &manifest),
+          0,
+          "num_shards={num_shards} order={order:?}: backward cross-shard edges"
+        );
+        assert_eq!(
+          count_intra_shard_backward_edges(&profile, &manifest),
+          0,
+          "num_shards={num_shards} order={order:?}: intra-shard blocks not topo-ordered"
+        );
+        // Simulate F52 unidirectional join discharge to the root: root MUST have
+        // ZERO remaining assumptions!
+        let metrics = measure_partition_overhead(&profile, &manifest);
+        assert_eq!(metrics.agg_join_count, num_shards - 1);
+        let tree =
+          manifest.tree.as_ref().expect("static manifest carries tree");
+        let block_id_of: FxHashMap<&Address, u32> = profile
+          .blocks()
+          .iter()
+          .enumerate()
+          .map(|(i, b)| (&b.addr, i as u32))
+          .collect();
+        let leaf_sets: FxHashMap<u32, (FxHashSet<u32>, FxHashSet<u32>)> =
+          manifest
+            .shards
+            .iter()
+            .map(|sh| {
+              let owned: FxHashSet<u32> =
+                sh.blocks.iter().map(|a| block_id_of[a]).collect();
+              let assumed: FxHashSet<u32> =
+                sh.foreign_blocks.iter().map(|a| block_id_of[a]).collect();
+              (sh.id, (owned, assumed))
+            })
+            .collect();
+        let mut stats = JoinSimStats::default();
+        let (_, root_assumed) =
+          simulate_agg_joins(tree, &leaf_sets, &profile, &mut stats);
+        assert!(
+          root_assumed.is_empty(),
+          "num_shards={num_shards} order={order:?}: root retained {} undischarged assumptions",
+          root_assumed.len()
+        );
+      }
+    }
+
+    // Dynamic mid-run leaf bisection (`lanes.rs:1310`) + multi-arity `agg_plan`
+    // MUST also preserve exact F52 DAG order (including splitting leaf 0, which
+    // assigns a higher shard id to the right half of leaf 0 before leaf 1!).
+    let cfg = ShardPlanConfig::with_target_shards(4)
+      .with_rebalance(true)
+      .with_order(ShardOrder::SmallestFirst);
+    let (m0, _) = build_static_manifest(&profile, &cfg);
+    let (m1, _) = m0.bisect_leaves(&profile, &[0, 2]).unwrap();
+    assert_eq!(count_f52_backward_edges(&profile, &m1), 0);
+    assert_eq!(count_intra_shard_backward_edges(&profile, &m1), 0);
+    let (m2, _) = m1.bisect_leaves(&profile, &[0]).unwrap();
+    assert_eq!(count_f52_backward_edges(&profile, &m2), 0);
+    assert_eq!(count_intra_shard_backward_edges(&profile, &m2), 0);
+
+    // Verify `agg_plan` preserves the tree's exact left-to-right leaf order
+    // (even when leaf 0's new right sibling has shard ID > leaf 1).
+    let tree = m2.tree.as_ref().unwrap();
+    let mut expected_leaves = Vec::new();
+    tree.collect_leaves(&mut expected_leaves);
+    for arity in [2usize, 3, 4] {
+      let plan = agg_plan(tree, arity);
+      fn collect_plan_leaves(plan: &[FoldOp], idx: usize, out: &mut Vec<u32>) {
+        match &plan[idx] {
+          FoldOp::Leaf(id) => out.push(*id),
+          FoldOp::Agg(ch) => {
+            for &c in ch {
+              collect_plan_leaves(plan, c, out);
+            }
+          },
+        }
+      }
+      let mut got_leaves = Vec::new();
+      collect_plan_leaves(&plan, plan.len() - 1, &mut got_leaves);
+      assert_eq!(
+        got_leaves, expected_leaves,
+        "agg_plan(arity={arity}) scrambled F52 left-to-right leaf order"
+      );
+    }
   }
 
   #[test]
@@ -5686,7 +6659,13 @@ mod tests {
     assert!(report.contains("order=SmallestFirst"));
     assert!(report.contains("channel8:"));
     let m = measure_partition_overhead(&profile, &manifest);
-    assert_eq!(m.claim0_predicted_record_bytes, m.min_predicted_record_bytes);
+    assert_eq!(count_f52_backward_edges(&profile, &manifest), 0);
+    assert_eq!(count_intra_shard_backward_edges(&profile, &manifest), 0);
+    assert!(manifest.shards[0].foreign_blocks.is_empty());
+    assert!(
+      m.claim0_predicted_record_bytes >= m.min_predicted_record_bytes
+        && m.claim0_predicted_record_bytes <= m.max_predicted_record_bytes
+    );
   }
 
   #[test]
@@ -5711,7 +6690,13 @@ mod tests {
       assert_eq!(m.total_blocks, profile.num_blocks());
       assert_eq!(m.total_consts, total_consts);
       assert_eq!(m.total_own_bytes, total_bytes);
-      assert_eq!(m.claim0_predicted_record_bytes, m.min_predicted_record_bytes);
+      assert_eq!(count_f52_backward_edges(&profile, &manifest), 0);
+      assert_eq!(count_intra_shard_backward_edges(&profile, &manifest), 0);
+      assert!(manifest.shards[0].foreign_blocks.is_empty());
+      assert!(
+        m.claim0_predicted_record_bytes >= m.min_predicted_record_bytes
+          && m.claim0_predicted_record_bytes <= m.max_predicted_record_bytes
+      );
       assert_eq!(m.agg_join_count, k - 1);
       assert!(m.distinct_boundary_blocks <= m.total_blocks);
       assert!(

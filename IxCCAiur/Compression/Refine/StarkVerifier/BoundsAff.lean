@@ -369,6 +369,55 @@ theorem field_le_64_refines {x : Nat} (hx : Canon x) {r : SourceValue F} {h h' :
       simp [hle, hhi, hlo]
     · simp [hle, hhi]; omega
 
+/-- **`StarkVerifier::field_le_128(x)`** is `fieldLe128 x` for every canonical `x < p`. -/
+theorem field_le_128_refines {x : Nat} (hx : Canon x) {r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)} (ob : ObsFn W "StarkVerifier::field_le_128" [natV x] h r h' cs) :
+    h' = h ∧ r = natV (fieldLe128 x) := by
+  have hp : p = 18446744069414584321 := rfl
+  have hxlt : x < 2 ^ 64 := by unfold Canon at hx; omega
+  cases MultiStarkSource.Aggregate.Obs.«StarkVerifier::field_le_128».obs ob
+  rename_i egb p1 t1 p2 t2 a12 p3 t3 a123 p4 t4 a1234 p5 t5 a12345 p6 t6 a123456 p7 t7 a1234567
+    ezHi p0 elt mulFin _
+  obtain ⟨rfl, rfl⟩ := gl_to_bytes_natV hx egb
+  rw [proj_u64V_1] at p1; cases p1; obtain ⟨rfl, rfl⟩ := u8_to_field t1.erase
+  rw [proj_u64V_2] at p2; cases p2; obtain ⟨rfl, rfl⟩ := u8_to_field t2.erase
+  obtain rfl := byte_add_natV a12
+  rw [proj_u64V_3] at p3; cases p3; obtain ⟨rfl, rfl⟩ := u8_to_field t3.erase
+  obtain rfl := byte_add_natV a123
+  rw [proj_u64V_4] at p4; cases p4; obtain ⟨rfl, rfl⟩ := u8_to_field t4.erase
+  obtain rfl := byte_add_natV a1234
+  rw [proj_u64V_5] at p5; cases p5; obtain ⟨rfl, rfl⟩ := u8_to_field t5.erase
+  obtain rfl := byte_add_natV a12345
+  rw [proj_u64V_6] at p6; cases p6; obtain ⟨rfl, rfl⟩ := u8_to_field t6.erase
+  obtain rfl := byte_add_natV a123456
+  rw [proj_u64V_7] at p7; cases p7; obtain ⟨rfl, rfl⟩ := u8_to_field t7.erase
+  obtain rfl := byte_add_natV a1234567
+  obtain ⟨rfl, rfl⟩ := fields_is_zero_natV ezHi
+  rw [proj_u64V_0] at p0; cases p0
+  rw [show (Value.field 129 : SourceValue F) = natV 129 by rfl] at elt
+  obtain ⟨rfl, rfl⟩ := u8_less_than (by simp [u64BytesOfNat]; omega) (by omega) elt.erase
+  obtain rfl := byte_mul_natV mulFin
+  refine ⟨rfl, ?_⟩
+  obtain ⟨hb0, hb1, hb2, hb3, hb4, hb5, hb6, hb7, hxeq⟩ := u64Bytes_spec hxlt
+  set u := u64BytesOfNat x
+  have hsum : u.b1 + u.b2 + u.b3 + u.b4 + u.b5 + u.b6 + u.b7 < p := by rw [hp]; omega
+  simp only [glIsZero, glPrime_eq_p, Nat.mod_eq_of_lt hsum, fieldLe128]
+  apply congrArg natV
+  by_cases hle : x ≤ 128
+  · have hhi : u.b1 + u.b2 + u.b3 + u.b4 + u.b5 + u.b6 + u.b7 = 0 := by omega
+    have hlo : u.b0 < 129 := by omega
+    simp [hle, hhi, hlo]
+  · by_cases hhi : u.b1 + u.b2 + u.b3 + u.b4 + u.b5 + u.b6 + u.b7 = 0
+    · have hlo : ¬ u.b0 < 129 := by omega
+      simp [hle, hhi, hlo]
+    · simp [hle, hhi]; omega
+
+theorem fieldLe128_le_one (x : Nat) : fieldLe128 x ≤ 1 := by
+  unfold fieldLe128; split <;> omega
+
+theorem fieldLe128_eq_one_iff {x : Nat} : fieldLe128 x = 1 ↔ x ≤ 128 := by
+  unfold fieldLe128; split <;> simp_all
+
 /-- **`StarkVerifier::field_is_neg_le_64(x)`** is `fieldIsNegLe64 x` for canonical `x < p`. -/
 theorem field_is_neg_le_64_refines {x : Nat} (_hx : Canon x) {r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} (ob : ObsFn W "StarkVerifier::field_is_neg_le_64" [natV x] h r h' cs) :
@@ -519,6 +568,14 @@ def tripleZerosL : TripleZeroList → List TripleZero
   | .nil => []
   | .cons x xs => x :: tripleZerosL xs
 
+def colListsL : ColListList → List ColList
+  | .nil => []
+  | .cons x xs => x :: colListsL xs
+
+def colListPairsL : ColListPairList → List ColListPair
+  | .nil => []
+  | .cons x xs => x :: colListPairsL xs
+
 def cliquesL : CliqueList → List Clique
   | .nil => []
   | .cons x xs => x :: cliquesL xs
@@ -588,10 +645,23 @@ def RepTripleZero (h : Heap F) (t : TripleZero) (v : SourceValue F) : Prop :=
 def RepTripleZeroList (h : Heap F) (xs : TripleZeroList) (v : SourceValue F) : Prop :=
   RepList «Lists::Node<StarkVerifier::TripleZero>» RepTripleZero h (tripleZerosL xs) v
 
+def RepColList (h : Heap F) (cl : ColList) (v : SourceValue F) : Prop :=
+  ∃ cv, v = .construct "StarkVerifier::ColList" "Mk" [cv] ∧ RepNatList h cl.cols cv
+
+def RepColListList (h : Heap F) (xs : ColListList) (v : SourceValue F) : Prop :=
+  RepList «Lists::Node<StarkVerifier::ColList>» RepColList h (colListsL xs) v
+
+def RepColListPair (h : Heap F) (cp : ColListPair) (v : SourceValue F) : Prop :=
+  ∃ av rv, v = .construct "StarkVerifier::ColListPair" "Mk" [av, rv] ∧
+    RepNatList h cp.acols av ∧ RepNatList h cp.rcols rv
+
+def RepColListPairList (h : Heap F) (xs : ColListPairList) (v : SourceValue F) : Prop :=
+  RepList «Lists::Node<StarkVerifier::ColListPair>» RepColListPair h (colListPairsL xs) v
+
 def RepBoolFacts (h : Heap F) (f : BoolFacts) (v : SourceValue F) : Prop :=
-  ∃ zv vb zw dj za, v = .construct "StarkVerifier::BoolFacts" "Mk" [zv, vb, zw, dj, za] ∧
+  ∃ zv vb zw dj za mb, v = .construct "StarkVerifier::BoolFacts" "Mk" [zv, vb, zw, dj, za, mb] ∧
     RepNatList h f.zvars zv ∧ RepNatList h f.vbool vb ∧ RepFieldPairList h f.zwo zw ∧
-    RepFieldPairList h f.disj dj ∧ RepZwoAffList h f.zaffs za
+    RepFieldPairList h f.disj dj ∧ RepZwoAffList h f.zaffs za ∧ RepAffNodeList h f.mbools mb
 
 def RepClique (h : Heap F) (cl : Clique) (v : SourceValue F) : Prop :=
   ∃ cv, v = .construct "StarkVerifier::Clique" "Mk" [cv, natV cl.maxCoeff] ∧
@@ -647,10 +717,21 @@ theorem repTripleZero_mono : HeapMono₂ RepTripleZero := by
   exact ⟨v0, v1, v2, hv, repAffNode_mono ext h0, repAffNode_mono ext h1, repAffNode_mono ext h2⟩
 theorem repTripleZeroList_mono : HeapMono₂ RepTripleZeroList :=
   fun _ _ _ _ ext r => Aiur.Library.List.repList_heapMono₂ _ repTripleZero_mono ext r
+theorem repColList_mono : HeapMono₂ RepColList := by
+  intro _ _ _ _ ext ⟨cv, hv, hcs⟩
+  exact ⟨cv, hv, repNatList_mono ext hcs⟩
+theorem repColListList_mono : HeapMono₂ RepColListList :=
+  fun _ _ _ _ ext r => Aiur.Library.List.repList_heapMono₂ _ repColList_mono ext r
+theorem repColListPair_mono : HeapMono₂ RepColListPair := by
+  intro _ _ _ _ ext ⟨av, rv, hv, ha, hr⟩
+  exact ⟨av, rv, hv, repNatList_mono ext ha, repNatList_mono ext hr⟩
+theorem repColListPairList_mono : HeapMono₂ RepColListPairList :=
+  fun _ _ _ _ ext r => Aiur.Library.List.repList_heapMono₂ _ repColListPair_mono ext r
 theorem repBoolFacts_mono : HeapMono₂ RepBoolFacts := by
-  intro _ _ _ _ ext ⟨zv, vb, zw, dj, za, hv, h1, h2, h3, h4, h5⟩
-  exact ⟨zv, vb, zw, dj, za, hv, repNatList_mono ext h1, repNatList_mono ext h2,
-    repFieldPairList_mono ext h3, repFieldPairList_mono ext h4, repZwoAffList_mono ext h5⟩
+  intro _ _ _ _ ext ⟨zv, vb, zw, dj, za, mb, hv, h1, h2, h3, h4, h5, h6⟩
+  exact ⟨zv, vb, zw, dj, za, mb, hv, repNatList_mono ext h1, repNatList_mono ext h2,
+    repFieldPairList_mono ext h3, repFieldPairList_mono ext h4, repZwoAffList_mono ext h5,
+    repAffNodeList_mono ext h6⟩
 theorem repClique_mono : HeapMono₂ RepClique := by
   intro _ _ _ _ ext ⟨cv, hv, hcs, hm⟩
   exact ⟨cv, hv, repNatList_mono ext hcs, hm⟩
@@ -835,6 +916,44 @@ theorem tripleZeroL_cons {h : Heap F} {l : TripleZeroList} {v x y : SourceValue 
   | nil => simp [tripleZerosL] at he
   | cons a l' =>
     simp only [tripleZerosL, List.cons.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨a, l', rfl, hx, ht⟩
+
+theorem colListL_nil {h : Heap F} {l : ColListList} {v : SourceValue F}
+    (hl : RepColListList h l v)
+    (ld : loadValue h v = .ok (.construct «Lists::Node<StarkVerifier::ColList>» "Nil" [])) :
+    l = .nil := by
+  have e := repList_nil hl ld
+  cases l with | nil => rfl | cons _ _ => simp [colListsL] at e
+
+theorem colListL_cons {h : Heap F} {l : ColListList} {v x y : SourceValue F}
+    (hl : RepColListList h l v)
+    (ld : loadValue h v = .ok (.construct «Lists::Node<StarkVerifier::ColList>» "Cons" [x, y])) :
+    ∃ a l', l = .cons a l' ∧ RepColList h a x ∧ RepColListList h l' y := by
+  obtain ⟨z, zs, he, hx, ht⟩ := repList_cons hl ld
+  cases l with
+  | nil => simp [colListsL] at he
+  | cons a l' =>
+    simp only [colListsL, List.cons.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨a, l', rfl, hx, ht⟩
+
+theorem colListPairL_nil {h : Heap F} {l : ColListPairList} {v : SourceValue F}
+    (hl : RepColListPairList h l v)
+    (ld : loadValue h v = .ok (.construct «Lists::Node<StarkVerifier::ColListPair>» "Nil" [])) :
+    l = .nil := by
+  have e := repList_nil hl ld
+  cases l with | nil => rfl | cons _ _ => simp [colListPairsL] at e
+
+theorem colListPairL_cons {h : Heap F} {l : ColListPairList} {v x y : SourceValue F}
+    (hl : RepColListPairList h l v)
+    (ld : loadValue h v = .ok (.construct «Lists::Node<StarkVerifier::ColListPair>» "Cons" [x, y])) :
+    ∃ a l', l = .cons a l' ∧ RepColListPair h a x ∧ RepColListPairList h l' y := by
+  obtain ⟨z, zs, he, hx, ht⟩ := repList_cons hl ld
+  cases l with
+  | nil => simp [colListPairsL] at he
+  | cons a l' =>
+    simp only [colListPairsL, List.cons.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨a, l', rfl, hx, ht⟩
 

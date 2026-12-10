@@ -210,22 +210,20 @@ impl Kernel {
     entry: &str,
     args: Vec<Element>,
   ) -> Option<Result<Execution<Field>, ExecutionError>> {
-    fn run<K: aiur::native::Kernel<Field>>(
-      hints: &PreparedHints<'_, Field>,
-      entry: &str,
-      args: Vec<Element>,
-    ) -> Option<Result<Execution<Field>, ExecutionError>> {
-      let native = hints.bind_native::<K>().ok()?;
-      Some(native.execute(entry, args))
-    }
     match self {
-      Self::Ixvm => run::<formal_generated::Ixvm>(hints, entry, args),
-      Self::Verifier => run::<formal_generated::Verifier>(hints, entry, args),
+      Self::Ixvm => {
+        formal_generated::execute_unreserved_ixvm(hints, entry, args)
+      },
+      Self::Verifier => {
+        formal_generated::execute_unreserved_verifier(hints, entry, args)
+      },
       Self::Aggregation => {
-        run::<formal_generated::Aggregation>(hints, entry, args)
+        formal_generated::execute_unreserved_aggregation(hints, entry, args)
       },
       Self::AggregationFixed => {
-        run::<formal_generated::AggregationFixed>(hints, entry, args)
+        formal_generated::execute_unreserved_aggregation_fixed(
+          hints, entry, args,
+        )
       },
     }
   }
