@@ -56,8 +56,8 @@ and physical simulation through `Cfg.Rc` and `Recheck.RcReplay`. -/
 /-- info: 'IxCC.Own.Plain.ReachablePreserved.den' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.ReachablePreserved.den
 
-/-- info: 'IxCC.Own.Plain.Certificate.decode_implies_decodeWith' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.decode_implies_decodeWith' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.decode_implies_decodeWith
 
-/-- info: 'IxCC.Own.Plain.Certificate.admit_of_with' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admit_of_with' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admit_of_with

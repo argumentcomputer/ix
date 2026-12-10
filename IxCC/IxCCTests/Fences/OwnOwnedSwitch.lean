@@ -57,25 +57,25 @@ lemmas strengthened for it, and that nothing admitted before the switch is refus
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.ownCase_erase' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.ownCase_erase
 
-/-- info: 'IxCC.Own.Plain.Certificate.admit_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admit_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admit_ok
 
-/-- info: 'IxCC.Own.Plain.Certificate.admit_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admit_of' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admit_of
 
 /-- info: 'IxCC.Own.Plain.Certificate.admit_of_checkPlainMap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admit_of_checkPlainMap
 
-/-- info: 'IxCC.Own.Plain.Certificate.admit_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admit_mono' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admit_mono
 
-/-- info: 'IxCC.Own.Plain.Certificate.admit_budget' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admit_budget' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admit_budget
 
-/-- info: 'IxCC.Own.Plain.Certificate.admitContract_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admitContract_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContract_ok
 
-/-- info: 'IxCC.Own.Plain.Certificate.admitContract_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admitContract_of' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContract_of
 
 /-- info: 'IxCC.Own.Plain.Certificate.admitContract_of_checkContractPlainMap' depends on axioms: [propext,
@@ -83,7 +83,7 @@ lemmas strengthened for it, and that nothing admitted before the switch is refus
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContract_of_checkContractPlainMap
 
-/-- info: 'IxCC.Own.Plain.Certificate.admitContract_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admitContract_mono' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContract_mono
 
 /-- info: 'IxCC.Own.Plain.Certificate.checkBudget_ok' depends on axioms: [propext] -/

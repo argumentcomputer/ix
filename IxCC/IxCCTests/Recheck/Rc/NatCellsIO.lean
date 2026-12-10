@@ -14,18 +14,10 @@ set_option autoImplicit false
 namespace IxCCTests.Recheck.Rc.NatCellsIO
 open IxCC Lean
 open IxCCTests.Recheck.Rc.Fixtures
-open IxCC.Own.Plain.Certificate (formatNatCells isNatCells borrowMap uniqMap)
+open IxCC.Own.Plain.Certificate (Proposal isNatCells)
 
-/-- The ownership part under the big-`Nat` mode's tag, in v3's layout, its contents kept. -/
-def retag (own : Json) : Json :=
-  match own with
-  | .arr xs =>
-    match xs.toList with
-    | [_, bodies] => Json.arr #[.str formatNatCells, bodies, borrowMap .leaf, uniqMap .leaf]
-    | [_, bodies, borrows] => Json.arr #[.str formatNatCells, bodies, borrows, uniqMap .leaf]
-    | [_, bodies, borrows, uniqs] => Json.arr #[.str formatNatCells, bodies, borrows, uniqs]
-    | _ => own
-  | _ => own
+/-- The ownership certificate under the big-`Nat` mode's tag, its contents kept. -/
+def retag (own : Proposal) : Proposal := { own with format := .natCells }
 
 def expectRefused {α : Type} (label : String) : Except IxCC.Recheck.Err α → IO Unit
   | .ok _ => throw (IO.userError s!"{label}: a certificate in the big-Nat mode was accepted")

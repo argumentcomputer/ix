@@ -68,7 +68,7 @@ def read (bundle logs : FilePath) : IO Unit := do
       "extra-allocation" .alloc
     refused cfg input.program { cert with base := { cert.base with frames := [] } } "missing-frames" .stacking
     refused cfg input.program { cert with base := { cert.base with order := [] } } "missing-order" .layout
-    refused cfg input.program { cert with own := .null } "missing-ownership" .cert
+    refused cfg input.program { cert with own := { format := .v1, bodies := .leaf } } "missing-ownership" .cert
     let some entry := artifact.roots.head? | throw (IO.userError "missing actual RC root")
     let some (sig, ty) := entry.ty | throw (IO.userError "missing complete result signature")
     let exe ← IxCCTests.Rt.Native.link { work := logs }

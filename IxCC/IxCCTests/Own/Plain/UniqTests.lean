@@ -178,7 +178,7 @@ private def sharedArrPreRes := Live.liveMapArr sharedArrPre
 -- Certificate JSON round-trip (`encodeFull` -> `admit`) succeeds!
 private def sharedArrCertJson :=
   Certificate.encodeFull sharedArrPre sharedArrPreRes.1 sharedArrPreRes.2.1 sharedArrPreRes.2.2
-#guard (Certificate.admit sharedArrPre sharedArrCertJson).isOk == true
+#guard (Certificate.Proposal.ofJson sharedArrCertJson >>= (Certificate.admit sharedArrPre ·)).isOk == true
 
 -- 10. Negative control: mixing `.ensureUnique` with `.reset ... uniq := true` is REJECTED by `checkOwned`!
 private def boxKey : Key.CtorKey := .src 812
@@ -230,8 +230,8 @@ private def capJpRes := Live.liveMapArr capJpPre
 #guard capJpRes.2.2.getD 1 ([], false) == ([true], true)
 #guard mapHasEnsureUnique capJpRes.1 == false
 #guard checkOwned capJpPre capJpRes.1 capJpRes.2.1 capJpRes.2.2 == true
-#guard (Certificate.admit capJpPre
-  (Certificate.encodeFull capJpPre capJpRes.1 capJpRes.2.1 capJpRes.2.2)).isOk == true
+#guard (Certificate.Proposal.ofJson
+  (Certificate.encodeFull capJpPre capJpRes.1 capJpRes.2.1 capJpRes.2.2) >>= (Certificate.admit capJpPre ·)).isOk == true
 
 -- 12. Self-recursive mutator with `.proj`-derived self-call argument (e.g. divide-and-conquer
 --     recursion unpacking `(arr, pivot)` from a pair): `PreLoopAlias` wraps the `.proj` self-call
@@ -270,8 +270,8 @@ private def projSelfRes := Live.liveMapArr projSelfPre
 #guard ((projSelfRes.2.2.getD 1 ([], false)).1).getD 0 false == true
 #guard ((projSelfRes.2.2.getD 1 ([], false)).2) == true
 #guard checkOwned projSelfPre projSelfRes.1 projSelfRes.2.1 projSelfRes.2.2 == true
-#guard (Certificate.admit projSelfPre
-  (Certificate.encodeFull projSelfPre projSelfRes.1 projSelfRes.2.1 projSelfRes.2.2)).isOk == true
+#guard (Certificate.Proposal.ofJson
+  (Certificate.encodeFull projSelfPre projSelfRes.1 projSelfRes.2.1 projSelfRes.2.2) >>= (Certificate.admit projSelfPre ·)).isOk == true
 
 -- 13. Axiom hygiene fences: zero `sorryAx`, zero custom axioms!
 /-- info: 'IxCC.Own.Plain.PreLoopAlias.promoteJoinCaps_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/

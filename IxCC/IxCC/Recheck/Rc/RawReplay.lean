@@ -13,7 +13,7 @@ Replays a plain-RC ownership certificate directly from algebraic structures
 on the execution path.
 
 Soundness (`runRaw_to_run`, `runRaw_sound`, `runRaw_sound_at`,
-`runRaw_plain_exe_sound`) is established by constructing a proof-only JSON
+`runRaw_plain_exe_sound`) is established by constructing a proof-only typed
 certificate `c.toCert` and proving that any `RcRawCert` accepted by `runRaw`
 produces the exact same `Artifact` as `RcReplay.run` on `c.toCert`, reusing all
 existing `RcReplay` refinement and standalone-executable theorems unchanged. -/
@@ -350,151 +350,75 @@ def runRawHonoured (cfg : Config) (P : Src.Program) (c : RcRawCert) :
     Except RawReplayError Artifact :=
   (runRawFullHonoured cfg P c).map RawFull.artifact
 
-/-! ## Proof-only JSON witness and exact bridge to `RcReplay.run`
+/-! ## Proof-only typed witness and exact bridge to `RcReplay.run`
 
 None of the definitions below are called by `runRaw` or `runRawFull`; they exist
 solely to discharge `RcReplay.run cfg P c.toCert = .ok a` so every existing
 `RcReplay` and `Exe.Plain.Rc` theorem applies immediately. -/
 
-open Lean (Json)
-open IxCC.Recheck.CertJson (arr nat str)
-open IxCC.Own.Plain.Certificate (formatV3 optVar)
+open IxCC.Own.Plain.Certificate (Skel SkelMap Proposal)
 
 mutual
-/-- Proof-only JSON rendering of `RawCode` matching `Own.Plain.Certificate.code?`. -/
-def RawCode.toJson : RawCode → Json
-  | .act a k => arr [str "act", Own.Plain.Certificate.action a, k.toJson]
-  | .bind k => arr [str "bind", k.toJson]
-  | .reset s x ci fs u k =>
-    arr [str "reset", nat s, nat x, nat ci, arr (fs.map optVar), nat (if u then 1 else 0), k.toJson]
-  | .reuse s u k => arr [str "reuse", nat s, nat (if u then 1 else 0), k.toJson]
-  | .dropSlot s k => arr [str "dropSlot", nat s, k.toJson]
-  | .ensureUnique k => arr [str "ensureUnique", k.toJson]
-  | .join captured b k => arr [str "join", arr (captured.map nat), b.toJson, k.toJson]
-  | .jump => arr [str "jump"]
-  | .case alts dflt => arr [str "case", arr (RawCode.altsToJson alts), RawCode.optToJson dflt]
-  | .ret => arr [str "return"]
-  | .tail => arr [str "tail"]
-  | .trap => arr [str "trap"]
+/-- `RawCode` as the typed certificate's annotation tree. -/
+def RawCode.toSkel : RawCode → Skel
+  | .act a k => .act a k.toSkel
+  | .bind k => .bind k.toSkel
+  | .reset s x ci fs u k => .reset s x ci fs u k.toSkel
+  | .reuse s u k => .reuse s u k.toSkel
+  | .dropSlot s k => .dropSlot s k.toSkel
+  | .ensureUnique k => .ensureUnique k.toSkel
+  | .join captured b k => .join captured b.toSkel k.toSkel
+  | .jump => .jump
+  | .case alts dflt => .case (RawCode.altsToSkel alts) (RawCode.optToSkel dflt)
+  | .ret => .ret
+  | .tail => .tail
+  | .trap => .trap
 
-def RawCode.altsToJson : List RawCode → List Json
+def RawCode.altsToSkel : List RawCode → List Skel
   | [] => []
-  | r :: rs => r.toJson :: RawCode.altsToJson rs
+  | r :: rs => r.toSkel :: RawCode.altsToSkel rs
 
-def RawCode.optToJson : Option RawCode → Json
-  | none => .null
-  | some r => r.toJson
+def RawCode.optToSkel : Option RawCode → Option Skel
+  | none => none
+  | some r => some r.toSkel
 end
 
-/-- Proof-only JSON rendering of `RawBodyMap`. -/
-def RawBodyMap.toJson : RawBodyMap → Json
-  | .leaf => arr [str "leaf"]
-  | .node val zero one =>
-    arr [str "node", RawCode.optToJson val, zero.toJson, one.toJson]
+def RawBodyMap.toSkelMap : RawBodyMap → SkelMap
+  | .leaf => .leaf
+  | .node val zero one => .node (RawCode.optToSkel val) zero.toSkelMap one.toSkelMap
 
-/-- Proof-only JSON rendering of a borrow/uniqueness list. -/
-def borrowsToJson (bs : List (Fir.FunId × List Bool)) : Json :=
-  arr (bs.map fun (f, mask) => arr [nat f, Own.Plain.Certificate.borrowMask mask])
-
-/-- Proof-only JSON rendering of a uniqueness signature list. -/
-def uniqsToJson (us : List (Fir.FunId × List Bool × Bool)) : Json :=
-  arr (us.map fun (f, mask, retU) =>
-    arr [nat f, Own.Plain.Certificate.borrowMask mask, nat (if retU then 1 else 0)])
-
-/-- Proof-only `ixcc/own-plain/3` JSON payload for `c`. -/
-def RcRawCert.toOwnJson (c : RcRawCert) : Json :=
-  arr [str formatV3, c.bodies.toJson, borrowsToJson c.borrows, uniqsToJson c.uniqs]
+/-- Proof-only typed ownership certificate for `c`. Its signatures are the maps `admitRaw` builds
+from `c`'s lists; a list `admitRaw` refuses contributes the empty map, which no accepted run
+reads. -/
+def RcRawCert.toProposal (c : RcRawCert) : Proposal :=
+  { format := .v3, bodies := c.bodies.toSkelMap
+    borrows := match decodeRawBorrows c.borrows with | .ok m => m | .error _ => .leaf
+    uniqs := match decodeRawUniqs c.uniqs with | .ok m => m | .error _ => .leaf }
 
 /-- Proof-only `RcReplay.Cert` corresponding to `c`. -/
 def RcRawCert.toCert (c : RcRawCert) : Cert :=
-  { base := c.base, own := c.toOwnJson }
-
-private theorem getArr_arr (xs : List Json) : CertJson.getArr (arr xs) = .ok xs := by
-  rfl
-
-private theorem getNat_nat (n : Nat) : (nat n).getNat? = .ok n := by
-  rfl
-
-private theorem mapM_nat_getNat : ∀ (ns : List Nat),
-    (ns.map nat).mapM CertJson.getNat = .ok ns
-  | [] => rfl
-  | n :: ns => by
-    simp only [List.map_cons, List.mapM_cons, CertJson.getNat, getNat_nat, bind, Except.bind,
-      mapM_nat_getNat ns, pure, Except.pure]
-
-private theorem nats_of_map_nat (ns : List Nat) :
-    CertJson.nats (arr (ns.map nat)) = .ok ns := by
-  simp only [CertJson.nats, CertJson.listOf, getArr_arr, mapM_nat_getNat, bind, Except.bind]
-
-private theorem optVar?_optVar : ∀ (v : Option Fir.Var),
-    Own.Plain.Certificate.optVar? (optVar v) = .ok v
-  | none => rfl
-  | some _ => rfl
-
-private theorem mapM_optVar : ∀ (fs : List (Option Fir.Var)),
-    (fs.map optVar).mapM Own.Plain.Certificate.optVar? = .ok fs
-  | [] => rfl
-  | v :: fs => by
-    simp only [List.map_cons, List.mapM_cons, optVar?_optVar, bind, Except.bind,
-      mapM_optVar fs, pure, Except.pure]
-
-private theorem action?_action : ∀ (a : Own.Plain.Action),
-    Own.Plain.Certificate.action? (Own.Plain.Certificate.action a) = .ok a
-  | .inc x n => by
-    simp [Own.Plain.Certificate.action, Own.Plain.Certificate.action?, getArr_arr, getNat_nat,
-      str, bind, Except.bind, pure, Except.pure]
-  | .dec x => by
-    simp [Own.Plain.Certificate.action, Own.Plain.Certificate.action?, getArr_arr, getNat_nat,
-      str, bind, Except.bind, pure, Except.pure]
-
-private theorem mapM_borrowMask : ∀ (bs : List Bool),
-    (bs.map fun b => nat (if b then 1 else 0)).mapM
-      (fun x => do
-        match ← x.getNat? with
-        | 0 => pure false
-        | 1 => pure true
-        | _ => throw "own.cert.borrows: expected 0 or 1 borrow flag") = .ok bs
-  | [] => rfl
-  | false :: bs => by
-    rw [List.map_cons, List.mapM_cons, mapM_borrowMask bs]
-    rfl
-  | true :: bs => by
-    rw [List.map_cons, List.mapM_cons, mapM_borrowMask bs]
-    rfl
-
-private theorem borrowMask?_borrowMask (bs : List Bool) :
-    Own.Plain.Certificate.borrowMask? (Own.Plain.Certificate.borrowMask bs) = .ok bs := by
-  unfold Own.Plain.Certificate.borrowMask Own.Plain.Certificate.borrowMask?
-  simp only [getArr_arr, bind, Except.bind]
-  exact mapM_borrowMask bs
-
-private theorem optional?_some (ctors : List Lam.CtorInfo) (fuel : Nat) (j : Json) (body : Fir.Code) :
-    Own.Plain.Certificate.optional? ctors (fuel + 1) j (some body) =
-      (do
-        let b ← Own.Plain.Certificate.code? ctors fuel j body
-        pure (some b)) := by
-  cases j <;> rfl
+  { base := c.base, own := c.toProposal }
 
 private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
     ∀ (fuel : Nat),
       (∀ (r : RawCode) (src : Fir.Code) (c : Own.Plain.Code),
         decodeRawCode ctors fuel r src = .ok c →
-        Own.Plain.Certificate.code? ctors fuel r.toJson src = .ok c) ∧
+        Own.Plain.Certificate.code? ctors fuel r.toSkel src = .ok c) ∧
       (∀ (rs : List RawCode) (alts : List Fir.Alt) (out : List Own.Plain.Alt),
         decodeRawAlts ctors fuel rs alts = .ok out →
-        Own.Plain.Certificate.alternatives? ctors fuel (RawCode.altsToJson rs) alts = .ok out) ∧
+        Own.Plain.Certificate.alternatives? ctors fuel (RawCode.altsToSkel rs) alts = .ok out) ∧
       (∀ (or : Option RawCode) (os : Option Fir.Code) (out : Option Own.Plain.Code),
         decodeRawOpt ctors fuel or os = .ok out →
-        Own.Plain.Certificate.optional? ctors fuel (RawCode.optToJson or) os = .ok out)
+        Own.Plain.Certificate.optional? ctors fuel (RawCode.optToSkel or) os = .ok out)
   | 0 => by
     refine ⟨?_, ?_, ?_⟩
     · intro r src c h; cases h
     · intro rs alts out h
-      cases rs <;> cases alts <;> simp [decodeRawAlts, RawCode.altsToJson,
+      cases rs <;> cases alts <;> simp [decodeRawAlts, RawCode.altsToSkel,
         Own.Plain.Certificate.alternatives?, pure, Except.pure] at h ⊢
       exact h
     · intro or os out h
-      cases or <;> cases os <;> simp [decodeRawOpt, RawCode.optToJson,
+      cases or <;> cases os <;> simp [decodeRawOpt, RawCode.optToSkel,
         Own.Plain.Certificate.optional?, pure, Except.pure] at h ⊢
       exact h
   | fuel + 1 => by
@@ -508,8 +432,8 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
         | error e => rw [hk] at h; cases h
         | ok k' =>
           rw [hk] at h; cases h
-          simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
-            action?_action, ihCode k src k' hk, bind, Except.bind, pure, Except.pure]
+          simp only [RawCode.toSkel, Own.Plain.Certificate.code?,
+            ihCode k src k' hk, bind, Except.bind, pure, Except.pure]
       | bind k =>
         cases src with
         | bind x r next =>
@@ -518,7 +442,7 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
           | error e => rw [hk] at h; cases h
           | ok k' =>
             rw [hk] at h; cases h
-            simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
+            simp only [RawCode.toSkel, Own.Plain.Certificate.code?,
               ihCode k next k' hk, bind, Except.bind, pure, Except.pure]
         | _ => cases h
       | reset s x ci fs u k =>
@@ -535,10 +459,8 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
             | error e => simp only [hk] at h; cases h
             | ok k' =>
               simp only [hk] at h; cases h
-              cases u <;>
-                simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
-                  getNat_nat, hci, hinfo, mapM_optVar, ihCode k src k' hk,
-                  Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure]
+              simp only [RawCode.toSkel, Own.Plain.Certificate.code?, Own.Plain.Certificate.ctorAt,
+                hci, hinfo, ihCode k src k' hk, bind, Except.bind, pure, Except.pure]
       | reuse s u k =>
         cases src with
         | bind x rhs next =>
@@ -549,10 +471,8 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
             | error e => rw [hk] at h; cases h
             | ok k' =>
               rw [hk] at h; cases h
-              cases u <;>
-                simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
-                  getNat_nat, ihCode k next k' hk, Bool.false_eq_true, ↓reduceIte,
-                  bind, Except.bind, pure, Except.pure]
+              simp only [RawCode.toSkel, Own.Plain.Certificate.code?, ihCode k next k' hk,
+                bind, Except.bind, pure, Except.pure]
           | _ => cases h
         | _ => cases h
       | dropSlot s k =>
@@ -561,8 +481,8 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
         | error e => rw [hk] at h; cases h
         | ok k' =>
           rw [hk] at h; cases h
-          simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
-            getNat_nat, ihCode k src k' hk, bind, Except.bind, pure, Except.pure]
+          simp only [RawCode.toSkel, Own.Plain.Certificate.code?,
+            ihCode k src k' hk, bind, Except.bind, pure, Except.pure]
       | ensureUnique k =>
         cases src with
         | bind dst rhs next =>
@@ -575,7 +495,7 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
               | error e => rw [hk] at h; cases h
               | ok k' =>
                 rw [hk] at h; cases h
-                simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
+                simp only [RawCode.toSkel, Own.Plain.Certificate.code?,
                   ihCode k next k' hk, bind, Except.bind, pure, Except.pure]
             | _ => cases h
           | _ => cases h
@@ -592,16 +512,16 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
             | error e => rw [hk] at h; cases h
             | ok k' =>
               rw [hk] at h; cases h
-              simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
-                nats_of_map_nat, ihCode b body b' hb, ihCode k next k' hk,
+              simp only [RawCode.toSkel, Own.Plain.Certificate.code?,
+                ihCode b body b' hb, ihCode k next k' hk,
                 bind, Except.bind, pure, Except.pure]
         | _ => cases h
       | jump =>
         cases src with
         | jmp j as =>
           cases h
-          simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
-            bind, Except.bind, pure, Except.pure]
+          simp only [RawCode.toSkel, Own.Plain.Certificate.code?,
+            pure, Except.pure]
         | _ => cases h
       | case branches fallback =>
         cases src with
@@ -615,7 +535,7 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
             | error e => rw [hd] at h; cases h
             | ok dflt' =>
               rw [hd] at h; cases h
-              simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
+              simp only [RawCode.toSkel, Own.Plain.Certificate.code?,
                 ihAlts branches alts alts' ha, ihOpt fallback dflt dflt' hd,
                 bind, Except.bind, pure, Except.pure]
         | _ => cases h
@@ -623,22 +543,22 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
         cases src with
         | ret a =>
           cases h
-          simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
-            bind, Except.bind, pure, Except.pure]
+          simp only [RawCode.toSkel, Own.Plain.Certificate.code?,
+            pure, Except.pure]
         | _ => cases h
       | tail =>
         cases src with
         | tcall f as =>
           cases h
-          simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
-            bind, Except.bind, pure, Except.pure]
+          simp only [RawCode.toSkel, Own.Plain.Certificate.code?,
+            pure, Except.pure]
         | _ => cases h
       | trap =>
         cases src with
         | trap =>
           cases h
-          simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
-            bind, Except.bind, pure, Except.pure]
+          simp only [RawCode.toSkel, Own.Plain.Certificate.code?,
+            pure, Except.pure]
         | _ => cases h
     · intro rs alts out h
       cases rs with
@@ -663,7 +583,7 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
               | error e => rw [hbs] at h; cases h
               | ok bs' =>
                 rw [hbs] at h; cases h
-                simp only [RawCode.altsToJson, Own.Plain.Certificate.alternatives?,
+                simp only [RawCode.altsToSkel, Own.Plain.Certificate.alternatives?,
                   ihCode r body b' hb, ihAlts rs bs bs' hbs, bind, Except.bind, pure, Except.pure]
     · intro or os out h
       cases or with
@@ -680,19 +600,19 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
           | error e => rw [hb] at h; cases h
           | ok b' =>
             rw [hb] at h; cases h
-            rw [RawCode.optToJson, optional?_some]
-            simp only [ihCode r body b' hb, bind, Except.bind, pure, Except.pure]
+            simp only [RawCode.optToSkel, Own.Plain.Certificate.optional?, ihCode r body b' hb,
+              bind, Except.bind, pure, Except.pure]
 
 theorem decodeRawBodyMap_to_bodyMap? (ctors : List Lam.CtorInfo) :
     ∀ (fuel : Nat) (raw : RawBodyMap) (funs : Src.NatMap Fir.Fun)
       (bodies : Src.NatMap Own.Plain.Code),
       decodeRawBodyMap ctors fuel raw funs = .ok bodies →
-      Own.Plain.Certificate.bodyMap? ctors fuel raw.toJson funs = .ok bodies
+      Own.Plain.Certificate.bodyMap? ctors fuel raw.toSkelMap funs = .ok bodies
   | 0, _, _, _, h => by cases h
   | fuel + 1, .leaf, .leaf, bodies, h => by
     cases h
-    simp [RawBodyMap.toJson, Own.Plain.Certificate.bodyMap?, getArr_arr, str,
-      bind, Except.bind, pure, Except.pure]
+    simp [RawBodyMap.toSkelMap, Own.Plain.Certificate.bodyMap?,
+      pure, Except.pure]
   | fuel + 1, .leaf, .node _ _ _, _, h => by cases h
   | fuel + 1, .node _ _ _, .leaf, _, h => by cases h
   | fuel + 1, .node val zero one, .node fd zs os, bodies, h => by
@@ -712,81 +632,14 @@ theorem decodeRawBodyMap_to_bodyMap? (ctors : List Lam.CtorInfo) :
           have hoptJ := (decodeRawCode_to_code?_aux ctors fuel).2.2 val (fd.map (·.body)) body hopt
           have hzJ := decodeRawBodyMap_to_bodyMap? ctors fuel zero zs z' hz
           have hoJ := decodeRawBodyMap_to_bodyMap? ctors fuel one os o' ho
-          simp only [RawBodyMap.toJson, Own.Plain.Certificate.bodyMap?, getArr_arr, str,
+          simp only [RawBodyMap.toSkelMap, Own.Plain.Certificate.bodyMap?,
             hoptJ, hzJ, hoJ, bind, Except.bind, pure, Except.pure]
 
-private theorem decodeRawBorrowsAux_to_foldlM :
-    ∀ (items : List (Fir.FunId × List Bool)) (m res : Own.Plain.BorrowSigs),
-      decodeRawBorrowsAux items m = .ok res →
-      (items.map fun (f, mask) => arr [nat f, Own.Plain.Certificate.borrowMask mask]).foldlM
-        (fun m item => do
-          match ← CertJson.getArr item with
-          | [fJ, bsJ] =>
-            let f ← fJ.getNat?
-            if m.contains f then throw s!"own.cert.borrows: duplicate entry for f{f}"
-            let bs ← Own.Plain.Certificate.borrowMask? bsJ
-            pure (m.insert f bs)
-          | _ => throw "own.cert.borrows: expected [funId, [0|1, ...]]") m = .ok res
-  | [], m, res, h => by cases h; rfl
-  | (f, bs) :: rest, m, res, h => by
-    simp only [decodeRawBorrowsAux] at h
-    split at h
-    · cases h
-    · rename_i hnc
-      simp only [List.map_cons, List.foldlM_cons, getArr_arr, getNat_nat, hnc,
-        Bool.false_eq_true, ↓reduceIte, borrowMask?_borrowMask,
-        bind, Except.bind, pure, Except.pure]
-      exact decodeRawBorrowsAux_to_foldlM rest (m.insert f bs) res h
-
-theorem decodeRawBorrows_to_borrowMap? {items : List (Fir.FunId × List Bool)}
-    {res : Own.Plain.BorrowSigs} (h : decodeRawBorrows items = .ok res) :
-    Own.Plain.Certificate.borrowMap? (borrowsToJson items) = .ok res := by
-  unfold Own.Plain.Certificate.borrowMap? borrowsToJson
-  simp only [getArr_arr, bind, Except.bind]
-  exact decodeRawBorrowsAux_to_foldlM items .leaf res h
-
-private theorem decodeRawUniqsAux_to_foldlM :
-    ∀ (items : List (Fir.FunId × List Bool × Bool)) (m res : Own.Plain.UniqSigs),
-      decodeRawUniqsAux items m = .ok res →
-      (items.map fun (f, mask, retU) =>
-        arr [nat f, Own.Plain.Certificate.borrowMask mask, nat (if retU then 1 else 0)]).foldlM
-        (fun m item => do
-          match ← CertJson.getArr item with
-          | [fJ, usJ, rJ] =>
-            let f ← fJ.getNat?
-            if m.contains f then throw s!"own.cert.uniqs: duplicate entry for f{f}"
-            let us ← Own.Plain.Certificate.borrowMask? usJ
-            let retU ← match ← rJ.getNat? with
-              | 0 => pure false
-              | 1 => pure true
-              | _ => throw "own.cert.uniqs: expected 0 or 1 return uniqueness flag"
-            pure (m.insert f (us, retU))
-          | _ => throw "own.cert.uniqs: expected [funId, [0|1, ...], 0|1]") m = .ok res
-  | [], m, res, h => by cases h; rfl
-  | (f, us, retU) :: rest, m, res, h => by
-    simp only [decodeRawUniqsAux] at h
-    split at h
-    · cases h
-    · rename_i hnc
-      cases retU <;>
-        simp only [List.map_cons, List.foldlM_cons, getArr_arr, getNat_nat, hnc,
-          Bool.false_eq_true, ↓reduceIte, borrowMask?_borrowMask,
-          bind, Except.bind, pure, Except.pure]
-      · exact decodeRawUniqsAux_to_foldlM rest (m.insert f (us, false)) res h
-      · exact decodeRawUniqsAux_to_foldlM rest (m.insert f (us, true)) res h
-
-theorem decodeRawUniqs_to_uniqMap? {items : List (Fir.FunId × List Bool × Bool)}
-    {res : Own.Plain.UniqSigs} (h : decodeRawUniqs items = .ok res) :
-    Own.Plain.Certificate.uniqMap? (uniqsToJson items) = .ok res := by
-  unfold Own.Plain.Certificate.uniqMap? uniqsToJson
-  simp only [getArr_arr, bind, Except.bind]
-  exact decodeRawUniqsAux_to_foldlM items .leaf res h
-
-/-- **Raw admission equals JSON admission on `c.toOwnJson`.** -/
+/-- **Raw admission equals typed admission on `c.toProposal`.** -/
 theorem admitRaw_to_admit {F : Fir.Program} {c : RcRawCert} {budget params : Nat}
     {own : Own.Plain.Program}
     (h : admitRaw F c budget params = .ok own) :
-    Own.Plain.Certificate.admit F c.toOwnJson budget params = .ok own := by
+    Own.Plain.Certificate.admit F c.toProposal budget params = .ok own := by
   unfold admitRaw at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   split at h
@@ -808,13 +661,10 @@ theorem admitRaw_to_admit {F : Fir.Program} {c : RcRawCert} {budget params : Nat
             split at h
             · rename_i hchk
               cases h
-              have hdec : Own.Plain.Certificate.decodeFull F c.toOwnJson =
+              have hdec : Own.Plain.Certificate.decodeFull F c.toProposal =
                   .ok (bodies, borrows, uniqs) := by
-                unfold Own.Plain.Certificate.decodeFull RcRawCert.toOwnJson
-                simp only [getArr_arr, str, beq_self_eq_true, ↓reduceIte,
+                simp only [Own.Plain.Certificate.decodeFull, RcRawCert.toProposal, hbrw, huni,
                   decodeRawBodyMap_to_bodyMap? F.ctors _ _ _ _ hbod,
-                  decodeRawBorrows_to_borrowMap? hbrw,
-                  decodeRawUniqs_to_uniqMap? huni,
                   bind, Except.bind, pure, Except.pure]
               exact Own.Plain.Certificate.admit_of_full_auto hpar hdec hbud hchk
             · cases h

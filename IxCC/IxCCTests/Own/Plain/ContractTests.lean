@@ -52,10 +52,10 @@ open IxCC IxCC.Own.Plain
 /-- info: 'IxCC.Own.Plain.checkContractOwnedHonoured_export_reclaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkContractOwnedHonoured_export_reclaims
 
-/-- info: 'IxCC.Own.Plain.Certificate.admitContractHonoured_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admitContractHonoured_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContractHonoured_ok
 
-/-- info: 'IxCC.Own.Plain.Certificate.admitContractHonoured_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admitContractHonoured_parts' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContractHonoured_parts
 
 /-- info: 'IxCC.Own.Plain.DeepUniqVal.alloc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -306,8 +306,8 @@ private def a2Full := Live.liveMapFull a2Prog
 private def a2Json := Certificate.encodeFull a2Prog a2Full.1 a2Full.2.1 a2Full.2.2
 
 -- Plain `admit` refuses annotated program, while `admitContractHonoured` ADMITS it!
-#guard (Certificate.admit a2Prog a2Json).isOk == false
-#guard (Certificate.admitContractHonoured a2Prog a2Json).isOk == true
+#guard (Certificate.Proposal.ofJson a2Json >>= (Certificate.admit a2Prog ·)).isOk == false
+#guard (Certificate.Proposal.ofJson a2Json >>= (Certificate.admitContractHonoured a2Prog ·)).isOk == true
 #guard writtenHonoured a2Prog a2Full.2.1 a2Full.2.2 == true
 #guard a2Full.2.1.getD 1 [] == [true]
 #guard a2Full.2.1.getD 2 [] == [false]
@@ -623,7 +623,7 @@ private def deepPipelineOk (F : Fir.Program) : Bool :=
   let (bodies, borrows, uniqs, _, _, _) := Live.liveMapDeep F
   let stats := mapResetStats bodies
   let json := Certificate.encodeFull F bodies borrows uniqs
-  match Certificate.admit F json with
+  match Certificate.Proposal.ofJson json >>= (Certificate.admit F ·) with
   | .error _ => false
   | .ok P =>
     match Cfg.Rc.generate F P.bodies with
@@ -660,8 +660,8 @@ private def forgedPlainBodies : Src.NatMap Code :=
   Src.NatMap.insert .leaf 0 forgedResetBody
 
 #guard checkOwnedAuto forgedPlainProg forgedPlainBodies .leaf .leaf == false
-#guard (Certificate.admit forgedPlainProg
-  (Certificate.encodeFull forgedPlainProg forgedPlainBodies .leaf .leaf)).isOk == false
+#guard (Certificate.Proposal.ofJson
+  (Certificate.encodeFull forgedPlainProg forgedPlainBodies .leaf .leaf) >>= (Certificate.admit forgedPlainProg ·)).isOk == false
 
 -- Negative control M16: On array-using programs (`hasArrPrim = true`), `checkOwnedAuto` never
 -- falls back to `checkDeepOwned` (`checkOwnedAuto_arr_iff`).
@@ -812,7 +812,7 @@ private def buildLiveRcCtxs (F : Fir.Program) (useDeep : Bool := true) :
     else
       Live.liveMapFull Fraw
   let ownJson := Certificate.encodeFull Fnorm bodies borrows uniqs
-  match Certificate.admit Fnorm ownJson with
+  match Certificate.Proposal.ofJson ownJson >>= (Certificate.admit Fnorm ·) with
   | .error _ => none
   | .ok P =>
     match Cfg.Rc.generate Fnorm P.bodies with

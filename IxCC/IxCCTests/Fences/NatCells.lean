@@ -13,13 +13,13 @@ Every text verifier entry refuses an ownership certificate under the big-`Nat` m
 (`Own.Plain.Certificate.formatNatCells`) until the machine-level theorem at `true` exists
 (`IxCC/Exe/Cert/NatCells.lean`). Each statement within the three standard axioms. -/
 
-/-- info: 'IxCC.Own.Plain.Certificate.decodeFull_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.decodeFull_natCells' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.decodeFull_natCells
 
-/-- info: 'IxCC.Own.Plain.Certificate.admit_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admit_natCells' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admit_natCells
 
-/-- info: 'IxCC.Own.Plain.Certificate.admitContract_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admitContract_natCells' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContract_natCells
 
 /-- info: 'IxCC.Recheck.RcReplay.runFront_natCells' depends on axioms: [propext, Classical.choice, Quot.sound] -/

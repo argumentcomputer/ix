@@ -63,7 +63,7 @@ def finishWith (cfg : Recheck.Config) (front : Recheck.RcReplay.ProducedFir)
     else Own.Plain.Certificate.encodeWith bodies borrows
   pure { base := { table := front.tableCert, relevance := front.relevance, mid := front.mid
                    alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-         own }
+         own := ← Recheck.RcReplay.ownProposal own }
 
 /-! ## Edits at the first site the checker's context allows (threaded as `Mutate` threads it) -/
 
@@ -250,7 +250,7 @@ def wrongPlacements : IO Unit := do
             unless kind.expected reason do continue
             let canonicalCert ← IO.ofExcept ((Recheck.RcReplay.produce (ReplayIO.config root) fr.input).mapError
               (·.render))
-            let cert := { canonicalCert.1 with own := Own.Plain.Certificate.encode m' }
+            let cert := { canonicalCert.1 with own := ← IO.ofExcept (Own.Plain.Certificate.Proposal.ofJson (Own.Plain.Certificate.encode m')) }
             match Recheck.RcReplay.run fr.cfg fr.input.program cert with
             | .ok _ => fail s!"{kind.name} ({root}, {mname}, f{f}, site {target}): the verifier accepted a wrong placement"
             | .error e =>
@@ -360,7 +360,8 @@ def budget (logs : FilePath) : IO Unit := do
     let liveV1 := Own.Plain.Live.liveMap fr.fir
     let v1Work := Own.Plain.Certificate.capturedWork liveV1
     unless v1Work > 0 do fail "fanOver (v1 liveness): expected positive captured work"
-    match Own.Plain.Certificate.admit fr.fir (Own.Plain.Certificate.encode liveV1) (v1Work - 1) with
+    match Own.Plain.Certificate.Proposal.ofJson (Own.Plain.Certificate.encode liveV1) >>=
+        (Own.Plain.Certificate.admit fr.fir · (v1Work - 1)) with
     | .ok _ => fail "fanOver (v1 liveness): admitted under a budget below its work"
     | .error e => unless e.startsWith "own.cert.budget: " do fail s!"fanOver (v1 liveness): budget {v1Work - 1}: {e}"
   -- Synthetic budget-exceeding program even under liveness + borrows: duplicate one fan function
@@ -378,7 +379,8 @@ def budget (logs : FilePath) : IO Unit := do
   let overLiveWork := Own.Plain.Certificate.capturedWork overLiveBodies
   unless overLiveWork > limit do
     fail s!"fanOver+1: liveness captured work {overLiveWork} is still within limit {limit}"
-  match Own.Plain.Certificate.admit overLiveFir (Own.Plain.Certificate.encodeWith overLiveBodies overLiveBorrows) with
+  match Own.Plain.Certificate.Proposal.ofJson (Own.Plain.Certificate.encodeWith overLiveBodies overLiveBorrows) >>=
+      (Own.Plain.Certificate.admit overLiveFir ·) with
   | .ok _ => fail "fanOver+1: liveness certificate admitted past the budget"
   | .error e => unless e.startsWith "own.cert.budget: " do fail s!"fanOver+1 admit: {e}"
   match Recheck.RcReplay.finishPlainRcCert cfg { fr with fir := overLiveFir } with
@@ -452,7 +454,7 @@ def capturedOrder (logs : FilePath) : IO Unit := do
     let cfg0 : Recheck.Config := { names := fr.cfg.names }
     let (prodCert, prodArt) ← IO.ofExcept ((Recheck.RcReplay.produce cfg0 fr.input).mapError
       (·.render))
-    let swapped := { prodCert with own := Own.Plain.Certificate.encode m' }
+    let swapped := { prodCert with own := ← IO.ofExcept (Own.Plain.Certificate.Proposal.ofJson (Own.Plain.Certificate.encode m')) }
     let withProdDecisions ← match Recheck.RcReplay.run fr.cfg fr.input.program swapped with
       | .ok art => do
         let _ ← runNative logs s!"order-prod-decisions-{root}" art cases want

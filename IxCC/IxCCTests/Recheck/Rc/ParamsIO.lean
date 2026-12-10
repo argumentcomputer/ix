@@ -13,11 +13,11 @@ argument at a call, which costs Anf nodes; an argument from the code, not a proo
 over it are made by hand:
 
 * **at the boundary, hand-made Fir** with a certificate of no action, through the verifier's text
-  admission (`Certificate.ofText`): function parameters (512 functions of 2,048, `trap` bodies) and
+  admission (`Certificate.Proposal.ofText`, then `admit`): function parameters (512 functions of 2,048, `trap` bodies) and
   join parameters (64 functions each declaring 8 joins of 2,048), exactly at the limit admitted and
   then lowered (`Cfg.Rc.generate`, `checkScopedProgram`, `Public.lower`); one parameter more
   refused with `own.cert.params`, the total and the limit; the over-limit function form admitted at
-  a limit equal to its total (monotonicity, `admit_params_mono`); `ofTextContract` refuses too;
+  a limit equal to its total (monotonicity, `admit_params_mono`); `admitContract` refuses too;
 * **a registered root** (`Closures.stateLoop`, 129 parameters after P5 dead-parameter stripping
   and the post-P5 inline rounds): its plain-RC certificate refused by `admit` at a limit of 128 and admitted as the same program
   at 129 and at the default; its zero-RC certificate refused by `runWithContracts` at 128 and
@@ -71,7 +71,7 @@ def atLimit (label : String) (F : Fir.Program) : IO Unit := do
   let total := Own.Plain.Certificate.paramTotal F
   unless total == limit do fail s!"{label}: parameter total {total}, expected the limit {limit}"
   let t0 ← IO.monoMsNow
-  let own ← match Own.Plain.Certificate.ofText F (certText F) with
+  let own ← match (Own.Plain.Certificate.Proposal.ofText (certText F) >>= (Own.Plain.Certificate.admit F ·)) with
     | .ok own => pure own
     | .error e => fail s!"{label}: refused at the limit: {e}"
   let some cand := Cfg.Rc.generate F own.bodies | fail s!"{label}: generate declined"
@@ -88,14 +88,14 @@ def pastLimit (label : String) (F : Fir.Program) (admitAtTotal : Bool) : IO Unit
   unless total == limit + 1 do fail s!"{label}: parameter total {total}, expected {limit + 1}"
   let want := s!"own.cert.params: the program has {total} parameters (of its functions and join points together), past the limit {limit} (Anf.maxParamTotal)"
   let text := certText F
-  match Own.Plain.Certificate.ofText F text with
+  match (Own.Plain.Certificate.Proposal.ofText text >>= (Own.Plain.Certificate.admit F ·)) with
   | .ok _ => fail s!"{label}: admitted past the limit"
   | .error e => unless e == want do fail s!"{label}: expected «{want}», got «{e}»"
-  match Own.Plain.Certificate.ofTextContract F text with
+  match (Own.Plain.Certificate.Proposal.ofText text >>= (Own.Plain.Certificate.admitContract F ·)) with
   | .ok _ => fail s!"{label}: contract-aware admission accepted past the limit"
   | .error e => unless e == want do fail s!"{label} (contract-aware): expected «{want}», got «{e}»"
   if admitAtTotal then
-    match Own.Plain.Certificate.ofText F text (params := total) with
+    match (Own.Plain.Certificate.Proposal.ofText text >>= (Own.Plain.Certificate.admit F · (params := total))) with
     | .ok _ => pure ()
     | .error e => fail s!"{label}: refused at a limit equal to its total: {e}"
   IO.println s!"PASS parameter total past the limit ({label}, {total} > {limit}): refused by both admissions with the total and the limit{if admitAtTotal then s!", admitted at a limit of {total}" else ""}"

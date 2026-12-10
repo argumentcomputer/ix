@@ -157,7 +157,8 @@ def Artifact.toRecheckArtifactBytes (c : Cert) (a : Artifact) : Except Err Reche
 private def finishPlainRcBytesWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Program)
     (encoded? : Option Lean.Json := none) (ll : ListLayout := {}) : Except Err Produced := do
   let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
-  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
+  let ownP ← RcReplay.ownProposal ownJson
+  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
@@ -189,7 +190,7 @@ private def finishPlainRcBytesWith (cfg : Config) (front : ProducedFir) (own : O
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownJson }
+  let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownP }
   pure { cert, text, read, front, own, alloc := allocated.outcomes }
 
 /-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate for `--stdin` from `front` (unified
@@ -414,7 +415,8 @@ private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedF
     (own : Own.Plain.Program) (encoded? : Option Lean.Json) (withPlan : Bool) :
     Except Err ProducedOptRc := do
   let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
-  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
+  let ownP ← RcReplay.ownProposal ownJson
+  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
@@ -450,7 +452,7 @@ private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedF
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← readBackRcOptCertBytes { base, own := ownJson } optLir optPlan
+  let ⟨text, cert, read⟩ ← readBackRcOptCertBytes { base, own := ownP } optLir optPlan
   pure { cert, text, read, front, alloc := allocated.outcomes }
 
 /-- Finish a plain-RC certified `--opt --stdin` certificate from `front`. -/

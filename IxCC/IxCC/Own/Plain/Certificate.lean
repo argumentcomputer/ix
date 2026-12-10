@@ -19,16 +19,10 @@ def maxDepth : Nat := 4096
 own tag, written only for a program compiled in the mode, whose map the checker judges with
 `checkOwned … (natCells := true)`. A default-mode certificate keeps the three tags above, byte for byte.
 The tag is the only place a verifier learns the mode, and only admission reads it. Until the
-machine-level theorem at `true` exists no verifier admits it: `decodeFull` knows only the three tags
-above, so `admit` and `admitContract` refuse it (`admit_natCells`, `admitContract_natCells`), and with
-them every replay of a text certificate (`Recheck.RcReplay.runUnified_natCells` and its siblings). -/
+machine-level theorem at `true` exists no verifier admits it: `decodeFull` refuses the `natCells`
+format, so `admit` and `admitContract` refuse it (`admit_natCells`, `admitContract_natCells`), and with
+them every replay of a plain-RC certificate (`Recheck.RcReplay.runUnified_natCells` and its siblings). -/
 def formatNatCells : String := "ixcc/own-plain/nat-cells/1"
-
-/-- Whether an ownership certificate's envelope names the big-`Nat` mode. -/
-def isNatCells (j : Json) : Bool :=
-  match getArr j with
-  | .ok (.str version :: _) => version == formatNatCells
-  | _ => false
 
 def action : Action → Json
   | .inc x n => arr [str "inc", nat x, nat n]
@@ -121,6 +115,71 @@ def optFlatWith (ctors : List Lam.CtorInfo) : Option Code → Json
   | some c => codeFlatAcc ctors [] c
 end
 
+/-! ## The typed certificate
+
+`Proposal` is the ownership certificate as data, read without the program it annotates: one
+annotation tree per function body (`Skel`), the borrow and uniqueness signatures, and the
+envelope's format. The Fir parts of a body (bound right-hand sides, constructor infos, branch keys,
+join parameters) are not carried: `bodyMap?` takes them from the program while it checks that the
+annotation tree and the program's control tree have the same shape. -/
+
+/-- The envelope tags a certificate can carry. -/
+inductive Format where
+  | v1
+  | v2
+  | v3
+  | natCells
+  deriving DecidableEq, Inhabited, Repr
+
+def Format.tag : Format → String
+  | .v1 => format
+  | .v2 => formatV2
+  | .v3 => formatV3
+  | .natCells => formatNatCells
+
+/-- One step of a flat straight-line `"seq"` block. `ci` indexes the program's constructor list. -/
+inductive Step where
+  | act (a : Action)
+  | bind
+  | reset (s : Nat) (x : Fir.Var) (ci : Nat) (fields : List (Option Fir.Var)) (uniq : Bool)
+  | reuse (s : Nat) (uniq : Bool)
+  | dropSlot (s : Nat)
+  | ensureUnique
+  deriving Inhabited
+
+/-- The ownership annotation of one function body, node for node over the body's control tree. -/
+inductive Skel where
+  | seq (steps : List Step) (tail : Skel)
+  | act (a : Action) (k : Skel)
+  | bind (k : Skel)
+  | reset (s : Nat) (x : Fir.Var) (ci : Nat) (fields : List (Option Fir.Var)) (uniq : Bool) (k : Skel)
+  | reuse (s : Nat) (uniq : Bool) (k : Skel)
+  | dropSlot (s : Nat) (k : Skel)
+  | ensureUnique (k : Skel)
+  | join (captured : List Nat) (body k : Skel)
+  | jump
+  | case (alts : List Skel) (dflt : Option Skel)
+  | ret
+  | tail
+  | trap
+
+instance : Inhabited Skel := ⟨.trap⟩
+
+/-- The annotation of every function, on the program's function-map trie. -/
+inductive SkelMap where
+  | leaf
+  | node (value : Option Skel) (zero one : SkelMap)
+  deriving Inhabited
+
+/-- **The typed ownership certificate.** For `v1` the signatures are ignored (empty), for `v2` the
+uniqueness signatures are; `natCells` is the big-`Nat` mode's tag, which no admission accepts. -/
+structure Proposal where
+  format : Format
+  bodies : SkelMap
+  borrows : BorrowSigs := .leaf
+  uniqs : UniqSigs := .leaf
+  deriving Inhabited
+
 /-- Decoded prefix step inside a flat `"seq"` block. -/
 inductive SeqStep where
   | act (a : Action)
@@ -141,99 +200,72 @@ def applySeqSteps (revSteps : List SeqStep) (tail : Code) : Code :=
     | .dropSlot s => .dropSlot s acc
     | .ensureUnique dst src => .ensureUnique dst src acc) tail
 
-/-- Decode the flat step list of a `"seq"` node against `source` (tail-recursive, O(1) stack). -/
+/-- The constructor info of the program's constructor `ci`. -/
+def ctorAt (ctors : List Lam.CtorInfo) (ci : Nat) : Except String Fir.CtorInfo := do
+  let some lamCtor := ctors[ci]? | throw s!"own.cert.reset: unknown ctor index {ci}"
+  let some info := Fir.CtorInfo.ofKey ctors lamCtor.key |
+    throw s!"own.cert.reset: missing ctor info for index {ci}"
+  return info
+
+/-- Check the flat step list of a `"seq"` node against `source` (tail-recursive, O(1) stack). -/
 def decodeSeqStepsAux (ctors : List Lam.CtorInfo) :
-    List Json → Fir.Code → List SeqStep → Except String (List SeqStep × Fir.Code)
+    List Step → Fir.Code → List SeqStep → Except String (List SeqStep × Fir.Code)
   | [], source, acc => pure (acc, source)
   | step :: rest, source, acc =>
     match step, source with
-    | .str "bind", .bind x r next =>
+    | .bind, .bind x r next =>
       decodeSeqStepsAux ctors rest next (.bind x r :: acc)
-    | .str "ensureUnique", .bind dst (.arg (.var src)) next =>
+    | .ensureUnique, .bind dst (.arg (.var src)) next =>
       decodeSeqStepsAux ctors rest next (.ensureUnique dst src :: acc)
-    | j, source => do
-      match ← getArr j, source with
-      | [.str "act", a], source =>
-        decodeSeqStepsAux ctors rest source (.act (← action? a) :: acc)
-      | [.str "reset", sJ, xJ, ciJ, fsJ, uJ], source => do
-        let s ← sJ.getNat?
-        let x ← xJ.getNat?
-        let ci ← ciJ.getNat?
-        let some lamCtor := ctors[ci]? | throw s!"own.cert.reset: unknown ctor index {ci}"
-        let some info := Fir.CtorInfo.ofKey ctors lamCtor.key |
-          throw s!"own.cert.reset: missing ctor info for index {ci}"
-        let fs ← (← getArr fsJ).mapM optVar?
-        let u ← match ← uJ.getNat? with
-          | 0 => pure false
-          | 1 => pure true
-          | _ => throw "own.cert.reset: expected 0 or 1 unique flag"
-        decodeSeqStepsAux ctors rest source (.reset s x info fs u :: acc)
-      | [.str "reuse", sJ, uJ], .bind x (.ctor c args) next => do
-        let s ← sJ.getNat?
-        let u ← match ← uJ.getNat? with
-          | 0 => pure false
-          | 1 => pure true
-          | _ => throw "own.cert.reuse: expected 0 or 1 unique flag"
-        decodeSeqStepsAux ctors rest next (.reuse x s c args u :: acc)
-      | [.str "dropSlot", sJ], source => do
-        let s ← sJ.getNat?
-        decodeSeqStepsAux ctors rest source (.dropSlot s :: acc)
-      | _, _ => throw "own.cert.shape: source and ownership control trees differ"
+    | .act a, source =>
+      decodeSeqStepsAux ctors rest source (.act a :: acc)
+    | .reset s x ci fs u, source => do
+      let info ← ctorAt ctors ci
+      decodeSeqStepsAux ctors rest source (.reset s x info fs u :: acc)
+    | .reuse s u, .bind x (.ctor c args) next =>
+      decodeSeqStepsAux ctors rest next (.reuse x s c args u :: acc)
+    | .dropSlot s, source =>
+      decodeSeqStepsAux ctors rest source (.dropSlot s :: acc)
+    | _, _ => throw "own.cert.shape: source and ownership control trees differ"
 
 mutual
-def code? (ctors : List Lam.CtorInfo := []) : Nat → Json → Fir.Code → Except String Code
+/-- The ownership code a certificate body proposes for `source`: the annotation tree filled with
+the source's Fir parts, refused unless the two control trees have the same shape. -/
+def code? (ctors : List Lam.CtorInfo := []) : Nat → Skel → Fir.Code → Except String Code
   | 0, _, _ => throw "own.cert.depth: decoding depth exhausted"
-  | fuel + 1, j, source => do
-    match (← getArr j), source with
-    | [.str "seq", stepsJ, tailJ], source => do
-      let (revSteps, srcTail) ← decodeSeqStepsAux ctors (← getArr stepsJ) source []
-      return applySeqSteps revSteps (← code? ctors fuel tailJ srcTail)
-    | [.str "act", a, k], source => return .act (← action? a) (← code? ctors fuel k source)
-    | [.str "bind", k], .bind x r next => return .bind x r (← code? ctors fuel k next)
-    | [.str "reset", sJ, xJ, ciJ, fsJ, uJ, kJ], source => do
-      let s ← sJ.getNat?
-      let x ← xJ.getNat?
-      let ci ← ciJ.getNat?
-      let some lamCtor := ctors[ci]? | throw s!"own.cert.reset: unknown ctor index {ci}"
-      let some info := Fir.CtorInfo.ofKey ctors lamCtor.key |
-        throw s!"own.cert.reset: missing ctor info for index {ci}"
-      let fs ← (← getArr fsJ).mapM optVar?
-      let u ← match ← uJ.getNat? with
-        | 0 => pure false
-        | 1 => pure true
-        | _ => throw "own.cert.reset: expected 0 or 1 unique flag"
-      return .reset s x info fs u (← code? ctors fuel kJ source)
-    | [.str "reuse", sJ, uJ, kJ], .bind x (.ctor c args) next => do
-      let s ← sJ.getNat?
-      let u ← match ← uJ.getNat? with
-        | 0 => pure false
-        | 1 => pure true
-        | _ => throw "own.cert.reuse: expected 0 or 1 unique flag"
-      return .reuse x s c args u (← code? ctors fuel kJ next)
-    | [.str "dropSlot", sJ, kJ], source => do
-      let s ← sJ.getNat?
-      return .dropSlot s (← code? ctors fuel kJ source)
-    | [.str "ensureUnique", kJ], .bind dst (.arg (.var src)) next =>
-      return .ensureUnique dst src (← code? ctors fuel kJ next)
-    | [.str "join", captured, b, k], .jp label params rec body next =>
-      return .jp label params (← nats captured) rec (← code? ctors fuel b body) (← code? ctors fuel k next)
-    | [.str "jump"], .jmp j as => return .jmp j as
-    | [.str "case", branches, fallback], .case x alts dflt =>
-      return .case x (← alternatives? ctors fuel (← getArr branches) alts)
-        (← optional? ctors fuel fallback dflt)
-    | [.str "return"], .ret a => return .ret a
-    | [.str "tail"], .tcall f as => return .tcall f as
-    | [.str "trap"], .trap => return .trap
+  | fuel + 1, sk, source =>
+    match sk, source with
+    | .seq steps tl, source => do
+      let (revSteps, srcTail) ← decodeSeqStepsAux ctors steps source []
+      return applySeqSteps revSteps (← code? ctors fuel tl srcTail)
+    | .act a k, source => return .act a (← code? ctors fuel k source)
+    | .bind k, .bind x r next => return .bind x r (← code? ctors fuel k next)
+    | .reset s x ci fs u k, source => do
+      let info ← ctorAt ctors ci
+      return .reset s x info fs u (← code? ctors fuel k source)
+    | .reuse s u k, .bind x (.ctor c args) next =>
+      return .reuse x s c args u (← code? ctors fuel k next)
+    | .dropSlot s k, source => return .dropSlot s (← code? ctors fuel k source)
+    | .ensureUnique k, .bind dst (.arg (.var src)) next =>
+      return .ensureUnique dst src (← code? ctors fuel k next)
+    | .join captured b k, .jp label params rec body next =>
+      return .jp label params captured rec (← code? ctors fuel b body) (← code? ctors fuel k next)
+    | .jump, .jmp j as => return .jmp j as
+    | .case branches fallback, .case x alts dflt =>
+      return .case x (← alternatives? ctors fuel branches alts) (← optional? ctors fuel fallback dflt)
+    | .ret, .ret a => return .ret a
+    | .tail, .tcall f as => return .tcall f as
+    | .trap, .trap => return .trap
     | _, _ => throw "own.cert.shape: source and ownership control trees differ"
-def alternatives? (ctors : List Lam.CtorInfo := []) : Nat → List Json → List Fir.Alt → Except String (List Alt)
+def alternatives? (ctors : List Lam.CtorInfo := []) : Nat → List Skel → List Fir.Alt → Except String (List Alt)
   | _, [], [] => pure []
-  | fuel + 1, j :: js, .mk key body :: bs => do
-    return .mk key (← code? ctors fuel j body) :: (← alternatives? ctors fuel js bs)
+  | fuel + 1, sk :: sks, .mk key body :: bs => do
+    return .mk key (← code? ctors fuel sk body) :: (← alternatives? ctors fuel sks bs)
   | 0, _, _ => throw "own.cert.depth: alternative decoding depth exhausted"
   | _, _, _ => throw "own.cert.alternatives: missing or extra branch"
-def optional? (ctors : List Lam.CtorInfo := []) : Nat → Json → Option Fir.Code → Except String (Option Code)
-  | _, .null, none => pure none
-  | fuel + 1, j, some body => do return some (← code? ctors fuel j body)
+def optional? (ctors : List Lam.CtorInfo := []) : Nat → Option Skel → Option Fir.Code → Except String (Option Code)
+  | _, none, none => pure none
+  | fuel + 1, some sk, some body => do return some (← code? ctors fuel sk body)
   | 0, _, _ => throw "own.cert.depth: optional decoding depth exhausted"
   | _, _, _ => throw "own.cert.default: mismatched default branch"
 end
@@ -297,12 +329,12 @@ def bodyMapAutoWith (ctors : List Lam.CtorInfo) (m : Src.NatMap Code) : Json :=
 
 def bodyMap : Src.NatMap Code → Json := bodyMapWith []
 
-def bodyMap? (ctors : List Lam.CtorInfo := []) : Nat → Json → Src.NatMap Fir.Fun → Except String (Src.NatMap Code)
+def bodyMap? (ctors : List Lam.CtorInfo := []) : Nat → SkelMap → Src.NatMap Fir.Fun → Except String (Src.NatMap Code)
   | 0, _, _ => throw "own.cert.depth: function-map decoding depth exhausted"
-  | fuel + 1, j, source => do
-    match (← getArr j), source with
-    | [.str "leaf"], .leaf => return .leaf
-    | [.str "node", value, zero, one], .node fd zs os =>
+  | fuel + 1, m, source =>
+    match m, source with
+    | .leaf, .leaf => return .leaf
+    | .node value zero one, .node fd zs os => do
       let body ← optional? ctors fuel value (fd.map (·.body))
       return .node body (← bodyMap? ctors fuel zero zs) (← bodyMap? ctors fuel one os)
     | _, _ => throw "own.cert.functions: complete source and candidate map shapes differ"
@@ -373,38 +405,163 @@ def encodeFull (F : Fir.Program) (bodies : Src.NatMap Code) (borrows : BorrowSig
 
 def toText (bodies : Src.NatMap Code) : String := (encode bodies).compress
 
-def decode (F : Fir.Program) (j : Json) : Except String (Src.NatMap Code) := do
-  match ← getArr j with
-  | [.str version, bodies] =>
-    if version == format then bodyMap? F.ctors maxDepth bodies F.funs
-    else throw "own.cert.version: unsupported wire format"
-  | _ => throw "own.cert.envelope: expected version and complete body map"
+/-! ## The certificate's text form
 
-def decodeWith (F : Fir.Program) (j : Json) : Except String (Src.NatMap Code × BorrowSigs) := do
-  match ← getArr j with
-  | [.str version, bodies] =>
-    if version == format then return (← bodyMap? F.ctors maxDepth bodies F.funs, .leaf)
-    else throw "own.cert.version: unsupported wire format"
-  | [.str version, bodies, borrows] =>
-    if version == formatV2 then return (← bodyMap? F.ctors maxDepth bodies F.funs, ← borrowMap? borrows)
-    else throw "own.cert.version: unsupported wire format"
-  | _ => throw "own.cert.envelope: expected version and complete body map"
+`Proposal.ofJson` reads the text form once, at the certificate boundary; nothing is proved about it.
+It spends depth fuel exactly as `code?` does, so it refuses no certificate on depth that the check
+would admit. `Proposal.toJson` writes the form back node for node (flat `"seq"` blocks included). -/
 
-def decodeFull (F : Fir.Program) (j : Json) :
-    Except String (Src.NatMap Code × BorrowSigs × UniqSigs) := do
+def flag? (what : String) (j : Json) : Except String Bool := do
+  match ← j.getNat? with
+  | 0 => pure false
+  | 1 => pure true
+  | _ => throw s!"{what}: expected 0 or 1 unique flag"
+
+def flag (b : Bool) : Json := nat (if b then 1 else 0)
+
+def step? (j : Json) : Except String Step :=
+  match j with
+  | .str "bind" => pure .bind
+  | .str "ensureUnique" => pure .ensureUnique
+  | j => do
+    match ← getArr j with
+    | [.str "act", a] => return .act (← action? a)
+    | [.str "reset", sJ, xJ, ciJ, fsJ, uJ] =>
+      return .reset (← sJ.getNat?) (← xJ.getNat?) (← ciJ.getNat?) (← (← getArr fsJ).mapM optVar?)
+        (← flag? "own.cert.reset" uJ)
+    | [.str "reuse", sJ, uJ] => return .reuse (← sJ.getNat?) (← flag? "own.cert.reuse" uJ)
+    | [.str "dropSlot", sJ] => return .dropSlot (← sJ.getNat?)
+    | _ => throw "own.cert.shape: unknown ownership step"
+
+def step : Step → Json
+  | .act a => arr [str "act", action a]
+  | .bind => str "bind"
+  | .reset s x ci fs u => arr [str "reset", nat s, nat x, nat ci, arr (fs.map optVar), flag u]
+  | .reuse s u => arr [str "reuse", nat s, flag u]
+  | .dropSlot s => arr [str "dropSlot", nat s]
+  | .ensureUnique => str "ensureUnique"
+
+mutual
+def skel? : Nat → Json → Except String Skel
+  | 0, _ => throw "own.cert.depth: decoding depth exhausted"
+  | fuel + 1, j => do
+    match ← getArr j with
+    | [.str "seq", stepsJ, tailJ] => return .seq (← (← getArr stepsJ).mapM step?) (← skel? fuel tailJ)
+    | [.str "act", a, k] => return .act (← action? a) (← skel? fuel k)
+    | [.str "bind", k] => return .bind (← skel? fuel k)
+    | [.str "reset", sJ, xJ, ciJ, fsJ, uJ, kJ] =>
+      return .reset (← sJ.getNat?) (← xJ.getNat?) (← ciJ.getNat?) (← (← getArr fsJ).mapM optVar?)
+        (← flag? "own.cert.reset" uJ) (← skel? fuel kJ)
+    | [.str "reuse", sJ, uJ, kJ] =>
+      return .reuse (← sJ.getNat?) (← flag? "own.cert.reuse" uJ) (← skel? fuel kJ)
+    | [.str "dropSlot", sJ, kJ] => return .dropSlot (← sJ.getNat?) (← skel? fuel kJ)
+    | [.str "ensureUnique", kJ] => return .ensureUnique (← skel? fuel kJ)
+    | [.str "join", captured, b, k] => return .join (← nats captured) (← skel? fuel b) (← skel? fuel k)
+    | [.str "jump"] => return .jump
+    | [.str "case", branches, fallback] =>
+      return .case (← skels? fuel (← getArr branches)) (← optSkel? fuel fallback)
+    | [.str "return"] => return .ret
+    | [.str "tail"] => return .tail
+    | [.str "trap"] => return .trap
+    | _ => throw "own.cert.shape: unknown ownership node"
+def skels? : Nat → List Json → Except String (List Skel)
+  | _, [] => pure []
+  | 0, _ :: _ => throw "own.cert.depth: alternative decoding depth exhausted"
+  | fuel + 1, j :: js => return (← skel? fuel j) :: (← skels? fuel js)
+def optSkel? : Nat → Json → Except String (Option Skel)
+  | _, .null => pure none
+  | 0, _ => throw "own.cert.depth: optional decoding depth exhausted"
+  | fuel + 1, j => return some (← skel? fuel j)
+end
+
+mutual
+def skel : Skel → Json
+  | .seq steps tl => arr [str "seq", arr (steps.map step), skel tl]
+  | .act a k => arr [str "act", action a, skel k]
+  | .bind k => arr [str "bind", skel k]
+  | .reset s x ci fs u k => arr [str "reset", nat s, nat x, nat ci, arr (fs.map optVar), flag u, skel k]
+  | .reuse s u k => arr [str "reuse", nat s, flag u, skel k]
+  | .dropSlot s k => arr [str "dropSlot", nat s, skel k]
+  | .ensureUnique k => arr [str "ensureUnique", skel k]
+  | .join captured b k => arr [str "join", toJson captured, skel b, skel k]
+  | .jump => arr [str "jump"]
+  | .case alts dflt => arr [str "case", arr (skels alts), optSkel dflt]
+  | .ret => arr [str "return"]
+  | .tail => arr [str "tail"]
+  | .trap => arr [str "trap"]
+def skels : List Skel → List Json
+  | [] => []
+  | sk :: sks => skel sk :: skels sks
+def optSkel : Option Skel → Json
+  | none => .null
+  | some sk => skel sk
+end
+
+def skelMap? : Nat → Json → Except String SkelMap
+  | 0, _ => throw "own.cert.depth: function-map decoding depth exhausted"
+  | fuel + 1, j => do
+    match ← getArr j with
+    | [.str "leaf"] => return .leaf
+    | [.str "node", value, zero, one] =>
+      return .node (← optSkel? fuel value) (← skelMap? fuel zero) (← skelMap? fuel one)
+    | _ => throw "own.cert.functions: expected a leaf or node of the function map"
+
+def skelMap : SkelMap → Json
+  | .leaf => arr [str "leaf"]
+  | .node value zero one => arr [str "node", optSkel value, skelMap zero, skelMap one]
+
+def Proposal.ofJson (j : Json) : Except String Proposal := do
   match ← getArr j with
   | [.str version, bodies] =>
-    if version == format then return (← bodyMap? F.ctors maxDepth bodies F.funs, .leaf, .leaf)
+    if version == Format.v1.tag then return { format := .v1, bodies := ← skelMap? maxDepth bodies }
     else throw "own.cert.version: unsupported wire format"
   | [.str version, bodies, borrows] =>
     if version == formatV2 then
-      return (← bodyMap? F.ctors maxDepth bodies F.funs, ← borrowMap? borrows, .leaf)
+      return { format := .v2, bodies := ← skelMap? maxDepth bodies, borrows := ← borrowMap? borrows }
     else throw "own.cert.version: unsupported wire format"
   | [.str version, bodies, borrows, uniqs] =>
-    if version == formatV3 then
-      return (← bodyMap? F.ctors maxDepth bodies F.funs, ← borrowMap? borrows, ← uniqMap? uniqs)
-    else throw "own.cert.version: unsupported wire format"
+    let fmt ← if version == formatV3 then pure Format.v3
+      else if version == formatNatCells then pure Format.natCells
+      else throw "own.cert.version: unsupported wire format"
+    return { format := fmt, bodies := ← skelMap? maxDepth bodies, borrows := ← borrowMap? borrows,
+             uniqs := ← uniqMap? uniqs }
   | _ => throw "own.cert.envelope: expected version and complete body map"
+
+def Proposal.toJson (p : Proposal) : Json :=
+  match p.format with
+  | .v1 => arr [str Format.v1.tag, skelMap p.bodies]
+  | .v2 => arr [str formatV2, skelMap p.bodies, borrowMap p.borrows]
+  | fmt => arr [str fmt.tag, skelMap p.bodies, borrowMap p.borrows, uniqMap p.uniqs]
+
+/-- `Proposal.ofJson` of a certificate's text, with the text limits every certificate reader
+applies. -/
+def Proposal.ofText (text : String) : Except String Proposal := do
+  Src.Hints.checkJsonText text
+  Proposal.ofJson (← Json.parse text)
+
+/-- Whether a certificate carries the big-`Nat` mode's tag. -/
+def isNatCells (p : Proposal) : Bool := p.format == .natCells
+
+/-! ## The check against the program -/
+
+def decode (F : Fir.Program) (p : Proposal) : Except String (Src.NatMap Code) :=
+  match p.format with
+  | .v1 => bodyMap? F.ctors maxDepth p.bodies F.funs
+  | _ => throw "own.cert.version: unsupported wire format"
+
+def decodeWith (F : Fir.Program) (p : Proposal) : Except String (Src.NatMap Code × BorrowSigs) :=
+  match p.format with
+  | .v1 => return (← bodyMap? F.ctors maxDepth p.bodies F.funs, .leaf)
+  | .v2 => return (← bodyMap? F.ctors maxDepth p.bodies F.funs, p.borrows)
+  | _ => throw "own.cert.version: unsupported wire format"
+
+def decodeFull (F : Fir.Program) (p : Proposal) :
+    Except String (Src.NatMap Code × BorrowSigs × UniqSigs) :=
+  match p.format with
+  | .v1 => return (← bodyMap? F.ctors maxDepth p.bodies F.funs, .leaf, .leaf)
+  | .v2 => return (← bodyMap? F.ctors maxDepth p.bodies F.funs, p.borrows, .leaf)
+  | .v3 => return (← bodyMap? F.ctors maxDepth p.bodies F.funs, p.borrows, p.uniqs)
+  | .natCells => throw "own.cert.version: unsupported wire format"
 
 /-! ## The captured-work budget
 
@@ -518,34 +675,24 @@ def checkRefusal (domain : Bool) (F : Fir.Program) (bodies : Src.NatMap Code)
 the program alone), the decoded map within the captured-work budget (linear), and the map accepted
 by the ownership checker, which judges any placement of `inc`/`dec`, `@[borrowed]`, `reset`/`reuse`,
 and `@[unique]` signatures (`Own.Plain.checkOwned`). -/
-def admit (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxCapturedWork)
+def admit (F : Fir.Program) (p : Proposal) (budget : Nat := Anf.maxCapturedWork)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   checkParamTotal params F
-  let (bodies, borrows, uniqs) ← decodeFull F j
+  let (bodies, borrows, uniqs) ← decodeFull F p
   checkBudget budget bodies
   if checkOwnedAuto F bodies borrows uniqs then return { source := F, bodies, borrows, uniqs }
   else throw (checkRefusal (programDomain F) F bodies borrows uniqs)
 
-def ofText (F : Fir.Program) (text : String) (budget : Nat := Anf.maxCapturedWork)
-    (params : Nat := Anf.maxParamTotal) : Except String Program := do
-  Src.Hints.checkJsonText text
-  admit F (← Json.parse text) budget params
-
 /-- Contract-aware certificate admission: the same, with the checker's contract-aware domain
 (`checkContractOwnedAuto`), admitting all frontend binder and let contract annotations (`0`, `1`,
 `&`, `*`, `!`, `~`, `let borrow`) and array-free deep uniqueness. -/
-def admitContract (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxCapturedWork)
+def admitContract (F : Fir.Program) (p : Proposal) (budget : Nat := Anf.maxCapturedWork)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   checkParamTotal params F
-  let (bodies, borrows, uniqs) ← decodeFull F j
+  let (bodies, borrows, uniqs) ← decodeFull F p
   checkBudget budget bodies
   if checkContractOwnedAuto F bodies borrows uniqs then return { source := F, bodies, borrows, uniqs }
   else throw (checkRefusal (contractProgramDomain F) F bodies borrows uniqs)
-
-def ofTextContract (F : Fir.Program) (text : String) (budget : Nat := Anf.maxCapturedWork)
-    (params : Nat := Anf.maxParamTotal) : Except String Program := do
-  Src.Hints.checkJsonText text
-  admitContract F (← Json.parse text) budget params
 
 /-- Diagnostic refusal for contract-honouring admission (DO-25): reports the exact written
 `@borrowed`/`@unique` contract failure when the ownership map itself is valid, otherwise falls back
@@ -562,19 +709,14 @@ def checkContractHonouredRefusal (F : Fir.Program) (bodies : Src.NatMap Code)
 /-- Contract-aware certificate admission enforcing written `@borrowed`/`@unique` lower bounds
 (`checkContractOwnedHonoured`, O1 / DO-25): refuses with a named contract diagnostic whenever a
 written annotation is not satisfied by the verified `(borrows, uniqs)` signatures. -/
-def admitContractHonoured (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxCapturedWork)
+def admitContractHonoured (F : Fir.Program) (p : Proposal) (budget : Nat := Anf.maxCapturedWork)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   checkParamTotal params F
-  let (bodies, borrows, uniqs) ← decodeFull F j
+  let (bodies, borrows, uniqs) ← decodeFull F p
   checkBudget budget bodies
   if checkContractOwnedHonoured F bodies borrows uniqs then
     return { source := F, bodies, borrows, uniqs }
   else
     throw (checkContractHonouredRefusal F bodies borrows uniqs)
-
-def ofTextContractHonoured (F : Fir.Program) (text : String) (budget : Nat := Anf.maxCapturedWork)
-    (params : Nat := Anf.maxParamTotal) : Except String Program := do
-  Src.Hints.checkJsonText text
-  admitContractHonoured F (← Json.parse text) budget params
 
 end IxCC.Own.Plain.Certificate

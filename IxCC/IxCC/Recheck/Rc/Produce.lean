@@ -333,7 +333,8 @@ allocation/layout, and `Cert.readBack`. -/
 def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Program)
     (encoded? : Option Lean.Json := none) : Except Err Produced := do
   let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
-  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
+  let ownP ← RcReplay.ownProposal ownJson
+  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   (Own.Plain.writtenHonouredE front.enrichedFir admittedOwn.borrows admittedOwn.uniqs).mapError
     fun message => { stage := .cert, code := "assert.contract.written", message }
@@ -365,7 +366,7 @@ def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Prog
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
   -- the certificate as the verifier reads it: its file text, read back through `Cert.parse`
   -- (the ownership code was admitted above as a value; the read-back applies the text limits)
-  let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownJson }
+  let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownP }
   pure { cert, text, read, front, own, alloc := allocated.outcomes }
 
 /-! ## Array-Aware Ownership Placement (`ArrLive`) -/
@@ -520,11 +521,11 @@ def proposeArrOwn (F : Fir.Program) :
     Src.NatMap Code × BorrowSigs × UniqSigs × Lean.Json :=
   let (bodies, borrows, uniqs) := Own.Plain.Live.liveMapArr F
   let j := Own.Plain.Certificate.encodeFull F bodies borrows uniqs
-  if (Own.Plain.Certificate.admit F j).isOk then (bodies, borrows, uniqs, j)
+  if (Own.Plain.Certificate.Proposal.ofJson j >>= (Own.Plain.Certificate.admit F ·)).isOk then (bodies, borrows, uniqs, j)
   else
     let (bBodies, bBorrows) := Own.Plain.Live.liveMapWithArr F
     let jb := Own.Plain.Certificate.encodeWith bBodies bBorrows
-    if (Own.Plain.Certificate.admit F jb).isOk then (bBodies, bBorrows, .leaf, jb)
+    if (Own.Plain.Certificate.Proposal.ofJson jb >>= (Own.Plain.Certificate.admit F ·)).isOk then (bBodies, bBorrows, .leaf, jb)
     else
       let pBodies := placeArrMap F
       (pBodies, .leaf, .leaf, Own.Plain.Certificate.encode pBodies)
@@ -537,7 +538,8 @@ private def finishPlainRcArrayWith (cfg : Config) (front : ProducedFir)
   (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork own.bodies).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   checkOwnJsonLimits ownJson
-  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
+  let ownP ← RcReplay.ownProposal ownJson
+  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   (Own.Plain.writtenHonouredE front.enrichedFir admittedOwn.borrows admittedOwn.uniqs).mapError
     fun message => { stage := .cert, code := "assert.contract.written", message }
@@ -563,7 +565,7 @@ private def finishPlainRcArrayWith (cfg : Config) (front : ProducedFir)
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownJson }
+  let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownP }
   pure { cert, text, read, front, own, alloc := allocated.outcomes }
 
 /-- Static RC operation counts across an ownership-annotated program, used by
@@ -865,7 +867,8 @@ def produceArrFir (cfg : Config) (fir : Fir.Program)
     else
       let (bodies, borrows, uniqs) := Own.Plain.Live.liveMapFull fir
       Own.Plain.Certificate.encodeFull fir bodies borrows uniqs
-  let front ← runArrFirFront cfg fir ownJson ll
+  let ownP ← ownProposal ownJson
+  let front ← runArrFirFront cfg fir ownP ll
   let rcEnv := front.env cfg.env
   let (xv, _) ← (Xv.Select.run front.lowered.program).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
@@ -874,7 +877,7 @@ def produceArrFir (cfg : Config) (fir : Fir.Program)
   let stacked ← (Xv.Stacking.run allocated.program frames front.reps rcEnv).mapError
     (Err.ofBackend ∘ .stacking)
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
-  let cert : ArrFirCert := { own := ownJson, alloc := allocated.outs, frames, order }
+  let cert : ArrFirCert := { own := ownP, alloc := allocated.outs, frames, order }
   let artifact ← runArrFir cfg fir cert ll
   return (cert, artifact)
 
@@ -922,14 +925,14 @@ def produceContractOwn (front : ProducedFir) : Except Err (Own.Plain.Program × 
     if enriched.hasArrPrim then Own.Plain.Live.liveMapArr enriched
     else Own.Plain.Live.liveMapFull enriched
   let ownJson := Own.Plain.Certificate.encodeFull enriched bodies borrows uniqs
-  match Own.Plain.Certificate.admitContractHonoured enriched ownJson with
+  match Own.Plain.Certificate.admitContractHonoured enriched (← ownProposal ownJson) with
   | .ok admitted => pure (admitted, ownJson)
   | .error e =>
     let (bBodies, bBorrows) :=
       if enriched.hasArrPrim then Own.Plain.Live.liveMapWithArr enriched
       else Own.Plain.Live.liveMapWith enriched
     let bJson := Own.Plain.Certificate.encodeWith bBodies bBorrows
-    match Own.Plain.Certificate.admitContractHonoured enriched bJson with
+    match Own.Plain.Certificate.admitContractHonoured enriched (← ownProposal bJson) with
     | .ok admitted => pure (admitted, bJson)
     | .error _ => throw { stage := .cert, code := "own.plain", message := e }
 

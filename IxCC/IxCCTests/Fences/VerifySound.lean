@@ -9,16 +9,10 @@ The `IxCCCorrect.VerifySound` theorems (`verifySound_sound`, `verifySound_tier1C
 `IxCCCorrect/VerifySound.lean` so that `IxCCTests.Proofs` preserves the production
 import boundary (`IxCC.Tools.BuildGraph`). -/
 
-/-- info: 'IxCC.Recheck.RcReplay.decodeRawBodyMap_to_bodyMap?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Recheck.RcReplay.decodeRawBodyMap_to_bodyMap?' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.decodeRawBodyMap_to_bodyMap?
 
-/-- info: 'IxCC.Recheck.RcReplay.decodeRawBorrows_to_borrowMap?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.decodeRawBorrows_to_borrowMap?
-
-/-- info: 'IxCC.Recheck.RcReplay.decodeRawUniqs_to_uniqMap?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.decodeRawUniqs_to_uniqMap?
-
-/-- info: 'IxCC.Recheck.RcReplay.admitRaw_to_admit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Recheck.RcReplay.admitRaw_to_admit' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.admitRaw_to_admit
 
 /-- info: 'IxCC.Recheck.RcReplay.runFrontRaw_to_runFront' depends on axioms: [propext, Classical.choice, Quot.sound] -/

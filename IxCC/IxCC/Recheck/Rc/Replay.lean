@@ -229,16 +229,21 @@ open Lean (Json)
 
 structure Cert where
   base : Recheck.Cert
-  own : Json
+  own : Own.Plain.Certificate.Proposal
+
+/-- The typed ownership certificate of a producer's JSON proposal, refused as admission refuses. -/
+def ownProposal (ownJson : Json) : Except Err Own.Plain.Certificate.Proposal :=
+  (Own.Plain.Certificate.Proposal.ofJson ownJson).mapError fun message =>
+    { stage := .cert, code := "own.plain", message }
 
 def Cert.toText (c : Cert) : String :=
-  (Json.arr #[.str "ixcc/rc-cert/2", CertJson.cert c.base, c.own]).compress
+  (Json.arr #[.str "ixcc/rc-cert/2", CertJson.cert c.base, c.own.toJson]).compress
 
 def Cert.ofText (text : String) : Except String Cert := do
   CertJson.checkJsonText text
   let json ← Json.parse text
   match (← json.getArr?).toList with
-  | [.str "ixcc/rc-cert/2", base, own] => return { base := ← CertJson.cert? base, own }
+  | [.str "ixcc/rc-cert/2", base, own] => return { base := ← CertJson.cert? base, own := ← Own.Plain.Certificate.Proposal.ofJson own }
   | _ => throw "rc.cert: unsupported certificate envelope"
 
 /-- `Cert.ofText` with its refusal as the verifier reports it (`cert: cert.parse: …`): the reader
@@ -354,7 +359,7 @@ Extends the plain-RC replay with array-aware dispatch (`Cfg.Rc.Public.lowerUnifi
 
 /-- Certificate for direct FIR-level certified RC compilation (including array primitives). -/
 structure ArrFirCert where
-  own : Json
+  own : Own.Plain.Certificate.Proposal
   alloc : List Xv.Alloc.Output
   frames : List Xv.Stacking.FrameLayout
   order : X86.Layout.Order
@@ -389,9 +394,9 @@ structure ArrFirArtifact where
   backend : Backend.Artifact
 
 /-- Front-half replay starting from `Fir.Program` with unified array/array-free dispatch. -/
-def runArrFirFront (cfg : Config) (fir : Fir.Program) (ownJson : Json)
+def runArrFirFront (cfg : Config) (fir : Fir.Program) (own : Own.Plain.Certificate.Proposal)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err ArrFirFront := do
-  let own ← (Own.Plain.Certificate.admit fir ownJson).mapError fun message =>
+  let own ← (Own.Plain.Certificate.admit fir own).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate₀ := Cfg.Rc.generate fir own.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }

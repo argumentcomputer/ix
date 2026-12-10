@@ -1235,7 +1235,7 @@ def run (logs : System.FilePath) : IO Nat := do
       ((arrUniqs.getD 2 ([], false)).1.getD 0 false && (arrUniqs.getD 2 ([], false)).2) do
     throw (IO.userError s!"FAIL RcLowerTest 9d: expected f2 mutating array helper to infer @unique on arr param + return, got {reprStr (arrUniqs.getD 2 ([], false))}")
   let ownJ9d := Own.Plain.Certificate.encodeFull progArrBorrowUniq arrB arrBorrows arrUniqs
-  match Own.Plain.Certificate.admit progArrBorrowUniq ownJ9d with
+  match Own.Plain.Certificate.Proposal.ofJson ownJ9d >>= (Own.Plain.Certificate.admit progArrBorrowUniq ·) with
   | .ok _ => pure ()
   | .error e => throw (IO.userError s!"FAIL RcLowerTest 9d: Certificate.admit refused liveMapArr: {e}")
   let (_, _, buArt) ← compileInlined progArrBorrowUniq ["inl_arr_bu"]

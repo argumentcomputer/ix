@@ -29,34 +29,17 @@ test is `IxCCTests.Recheck.Rc.NatCellsIO`. -/
 set_option autoImplicit false
 
 namespace IxCC.Own.Plain.Certificate
-open Lean (Json)
-open IxCC.Recheck.CertJson (getArr)
 
-/-- **The decoder refuses the big-`Nat` mode's envelope**: `decodeFull` knows only the default tags. -/
-theorem decodeFull_natCells {F : Fir.Program} {j : Json} (h : isNatCells j = true) :
-    ∃ e, decodeFull F j = .error e := by
-  unfold isNatCells at h
-  unfold decodeFull
-  cases hg : getArr j with
-  | error e => exact ⟨e, by simp [bind, Except.bind]⟩
-  | ok xs =>
-    rw [hg] at h
-    simp only [bind, Except.bind]
-    cases xs with
-    | nil => simp at h
-    | cons a rest =>
-      cases a with
-      | str v =>
-        have hv : v = formatNatCells := by simpa using h
-        subst hv
-        rcases rest with _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, rest⟩⟩⟩⟩ <;>
-          simp [formatNatCells, format, formatV2, formatV3, throw, throwThe, MonadExceptOf.throw]
-      | _ => simp at h
+/-- **The check refuses the big-`Nat` mode's envelope**: `decodeFull` admits only the default formats. -/
+theorem decodeFull_natCells {F : Fir.Program} {p : Proposal} (h : isNatCells p = true) :
+    ∃ e, decodeFull F p = .error e := by
+  have hf : p.format = .natCells := by simpa [isNatCells] using h
+  exact ⟨_, by simp only [decodeFull, hf]; rfl⟩
 
 /-- **Admission refuses the big-`Nat` mode** (until the machine-level theorem at `true` exists). -/
-theorem admit_natCells {F : Fir.Program} {j : Json} {budget params : Nat} (h : isNatCells j = true) :
-    ∃ e, admit F j budget params = .error e := by
-  cases ha : admit F j budget params with
+theorem admit_natCells {F : Fir.Program} {p : Proposal} {budget params : Nat} (h : isNatCells p = true) :
+    ∃ e, admit F p budget params = .error e := by
+  cases ha : admit F p budget params with
   | error e => exact ⟨e, rfl⟩
   | ok P =>
     obtain ⟨_, _, _, _, hd, _⟩ := admit_ok ha
@@ -65,9 +48,9 @@ theorem admit_natCells {F : Fir.Program} {j : Json} {budget params : Nat} (h : i
     cases he
 
 /-- **Contract-aware admission refuses the big-`Nat` mode** too. -/
-theorem admitContract_natCells {F : Fir.Program} {j : Json} {budget params : Nat}
-    (h : isNatCells j = true) : ∃ e, admitContract F j budget params = .error e := by
-  cases ha : admitContract F j budget params with
+theorem admitContract_natCells {F : Fir.Program} {p : Proposal} {budget params : Nat}
+    (h : isNatCells p = true) : ∃ e, admitContract F p budget params = .error e := by
+  cases ha : admitContract F p budget params with
   | error e => exact ⟨e, rfl⟩
   | ok P =>
     obtain ⟨_, _, _, _, hd, _⟩ := admitContract_ok ha
@@ -128,7 +111,7 @@ theorem runUnified_natCells {cfg : Config} {P : Src.Program} {c : Cert}
     cases he
 
 /-- The `Fir`-level replay refuses an ownership certificate in the big-`Nat` mode. -/
-theorem runArrFirFront_natCells {cfg : Config} {fir : Fir.Program} {own : Lean.Json}
+theorem runArrFirFront_natCells {cfg : Config} {fir : Fir.Program} {own : Own.Plain.Certificate.Proposal}
     {ll : Rt.Rc.Array.ListLayout} (h : isNatCells own = true) :
     ∃ e, runArrFirFront cfg fir own ll = .error e := by
   obtain ⟨e, he⟩ := admit_natCells (F := fir) (budget := Anf.maxCapturedWork)

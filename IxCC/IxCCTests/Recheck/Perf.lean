@@ -233,7 +233,8 @@ def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcRe
   let own ← stage rows "own.canonical" fun _ => .ok (Own.Plain.Program.canonicalForSrc f.src f.fir)
   let ownJson ← stage rows "own.encode" fun _ => .ok (Own.Plain.Certificate.encode own.bodies)
   let admitted ← stage rows "own.admit" fun _ =>
-    (Own.Plain.Certificate.admit f.fir ownJson).mapError (errOf .cert "own.plain")
+    (Own.Plain.Certificate.Proposal.ofJson ownJson >>= (Own.Plain.Certificate.admit f.fir ·)).mapError
+      (errOf .cert "own.plain")
   let candidate₀ ← stage rows "rc.generate" fun _ =>
     match Cfg.Rc.generate f.fir admitted.bodies with
     | some c => .ok c
@@ -255,7 +256,7 @@ def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcRe
   let base : Recheck.Cert :=
     { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order,
       allowRbp := cfg.env.allowRbp }
-  return { base, own := ownJson }
+  return { base, own := ← IO.ofExcept (Own.Plain.Certificate.Proposal.ofJson ownJson) }
 
 /-- `Recheck.run` from Cfg on, step by step. -/
 def checkBack (rows : Rows) (cfg : Recheck.Config) (C : Cfg.Program) (root : Addr)

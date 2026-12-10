@@ -49,7 +49,7 @@ def read (bundle logs : FilePath) : IO Unit := do
       (bundle / s!"{root}.cert.json"))).mapError (·.message))
     let prior ← IO.ofExcept ((Recheck.runLir cfg inp.program cert).mapError (·.message))
     let ownText ← IO.FS.readFile (bundle / s!"{root}.own.json")
-    let own ← IO.ofExcept (Own.Plain.Certificate.ofText prior.fir ownText)
+    let own ← IO.ofExcept (Own.Plain.Certificate.Proposal.ofText ownText >>= (Own.Plain.Certificate.admit prior.fir ·))
     unless Own.Plain.bodyMapEq own.bodies (Own.Plain.Program.canonical prior.fir).bodies do
       throw (IO.userError "decoded body map differs from exact complete source-bound map")
     negatives prior.fir (← IO.ofExcept (Json.parse ownText))

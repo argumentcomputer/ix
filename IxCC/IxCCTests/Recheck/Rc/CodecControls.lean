@@ -56,7 +56,7 @@ def rewrite (kind : String) (j : Json) : Option Json := do
   | _, _ => none
 
 def refused (F : Fir.Program) (label : String) (j : Json) : IO Unit := do
-  match Own.Plain.Certificate.admit F j with
+  match Own.Plain.Certificate.Proposal.ofJson j >>= (Own.Plain.Certificate.admit F ·) with
   | .error _ => IO.println s!"PASS refusal {label}"
   | .ok _ => throw (IO.userError s!"damaged ownership certificate accepted: {label}")
 
@@ -83,7 +83,7 @@ def syntheticControls : IO Unit := do
     size := 1, exports := [0], ctors := [], known := {} }
   let candidate := Own.Plain.Program.canonical F
   let j := Own.Plain.Certificate.encode candidate.bodies
-  let _ ← IO.ofExcept (Own.Plain.Certificate.admit F j)
+  let _ ← IO.ofExcept (Own.Plain.Certificate.Proposal.ofJson j >>= (Own.Plain.Certificate.admit F ·))
   for kind in ["capture-remove", "capture-duplicate", "branch-remove",
       "branch-extra", "default-remove", "occupied-entry-null", "empty-entry-code"] do
     let some corrupted := mutateFirst (rewrite kind) 4096 j |
@@ -97,21 +97,22 @@ def syntheticControls : IO Unit := do
   let some reordered := mutateFirst (rewrite "capture-order") 4096 j |
     throw (IO.userError "synthetic control capture-order did not mutate")
   unless reordered != j do throw (IO.userError "synthetic control capture-order was a no-op")
-  match Own.Plain.Certificate.admit F reordered with
+  match Own.Plain.Certificate.Proposal.ofJson reordered >>= (Own.Plain.Certificate.admit F ·) with
   | .ok _ => IO.println "PASS acceptance capture-order (another placement the checker types)"
   | .error e => throw (IO.userError s!"reordered captured list refused: {e}")
   let encoded := Own.Plain.Certificate.code (Own.Plain.lowerCode [0, 1] [] body)
-  match Own.Plain.Certificate.code? F.ctors 0 encoded body with
+  match Own.Plain.Certificate.skel? 4096 encoded >>= (Own.Plain.Certificate.code? F.ctors 0 · body) with
   | .error _ => IO.println "PASS refusal action-depth"
   | .ok _ => throw (IO.userError "zero code depth accepted")
-  match Own.Plain.Certificate.bodyMap? F.ctors 1 (Own.Plain.Certificate.bodyMap candidate.bodies) F.funs with
+  match Own.Plain.Certificate.skelMap? 4096 (Own.Plain.Certificate.bodyMap candidate.bodies) >>=
+      (Own.Plain.Certificate.bodyMap? F.ctors 1 · F.funs) with
   | .error _ => IO.println "PASS refusal map-depth"
   | .ok _ => throw (IO.userError "insufficient map depth accepted")
-  match Own.Plain.Certificate.ofText F "{" with
+  match Own.Plain.Certificate.Proposal.ofText "{" with
   | .error _ => IO.println "PASS refusal malformed-json"
   | .ok _ => throw (IO.userError "malformed JSON accepted")
   -- Deep straight-line chain (> maxJsonDepth = 512) must encode via flat `"seq"` and pass
-  -- `Src.Hints.checkJsonText` + `Own.Plain.Certificate.ofText` cleanly (prevents blake3 hang).
+  -- `Src.Hints.checkJsonText` + `Own.Plain.Certificate.Proposal.ofText` cleanly (prevents blake3 hang).
   let mut deepBody : Fir.Code := .ret (.var 700)
   for k in List.range 700 do
     let v := 700 - k
@@ -125,8 +126,8 @@ def syntheticControls : IO Unit := do
   match Src.Hints.checkJsonText deepText with
   | .ok () => pure ()
   | .error e => throw (IO.userError s!"deep flat seq certificate failed checkJsonText: {e}")
-  match Own.Plain.Certificate.ofText deepF deepText with
+  match Own.Plain.Certificate.Proposal.ofText deepText >>= (Own.Plain.Certificate.admit deepF ·) with
   | .ok _ => IO.println "PASS acceptance deep-flat-seq (700 straight-line bindings under maxJsonDepth)"
-  | .error e => throw (IO.userError s!"deep flat seq certificate refused by ofText: {e}")
+  | .error e => throw (IO.userError s!"deep flat seq certificate refused: {e}")
 
 end IxCCTests.Recheck.Rc.CodecControls

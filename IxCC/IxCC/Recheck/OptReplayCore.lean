@@ -492,14 +492,14 @@ def optCert? (j : Json) : Dec OptReplayCert := do
   | _ => throw "opt.cert: unsupported certificate envelope"
 
 def rcOptCertJson (c : RcOptReplayCert) : Json :=
-  Json.arr #[str rcOptCertFormat, CertJson.cert c.rc.base, c.rc.own, programJson c.optLir,
+  Json.arr #[str rcOptCertFormat, CertJson.cert c.rc.base, c.rc.own.toJson, programJson c.optLir,
     optJson progPlanJson c.optPlan]
 
 def rcOptCert? (j : Json) : Dec RcOptReplayCert := do
   match ← getArr j with
   | [.str f, base, own, optLir, optPlan] =>
     unless f == rcOptCertFormat do throw s!"rc.opt.cert: unsupported format {f}"
-    return { rc := { base := ← CertJson.cert? base, own }
+    return { rc := { base := ← CertJson.cert? base, own := ← Own.Plain.Certificate.Proposal.ofJson own }
              optLir := ← program? optLir
              optPlan := ← opt? progPlan? optPlan }
   | _ => throw "rc.opt.cert: unsupported certificate envelope"
@@ -949,7 +949,8 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
     (own : Own.Plain.Program) (encoded? : Option Lean.Json) (withPlan : Bool) :
     Except Err ProducedOptRc := do
   let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
-  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
+  let ownP ← RcReplay.ownProposal ownJson
+  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   (Own.Plain.writtenHonouredE front.enrichedFir admittedOwn.borrows admittedOwn.uniqs).mapError
     fun message => { stage := .cert, code := "assert.contract.written", message }
@@ -988,7 +989,7 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← readBackRcOptCert { base, own := ownJson } optLir optPlan
+  let ⟨text, cert, read⟩ ← readBackRcOptCert { base, own := ownP } optLir optPlan
   pure { cert, text, read, front, alloc := allocated.outcomes }
 
 /-- Finish a plain-RC certified `--opt` certificate from an already-produced `ProducedFir`

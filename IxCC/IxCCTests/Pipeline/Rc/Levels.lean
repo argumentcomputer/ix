@@ -360,10 +360,8 @@ def run (logs : System.FilePath) : IO Unit := do
   check "400-let affine alias chain selects .zeroRc" (polZero == .zeroRc)
   check "400-let duplicating alias chain selects .plainRc" (polPlain == .plainRc)
   check s!"400-let alias chain selectRcPolicy took {t1 - t0} ms (expected < 50 ms)" (t1 - t0 < 50)
-  check "Certificate.ofText rejects scientific notation before Json.parse"
-    (!(Own.Plain.Certificate.ofText default "[1e100000000000]").isOk)
-  check "Certificate.ofTextContract rejects scientific notation before Json.parse"
-    (!(Own.Plain.Certificate.ofTextContract default "[1e100000000000]").isOk)
+  check "Certificate.Proposal.ofText rejects scientific notation before Json.parse"
+    (!(Own.Plain.Certificate.Proposal.ofText "[1e100000000000]").isOk)
   verifyMixedScalarRealSource
   let mut report : List String := []
   for name in IxCCTests.Recheck.Rc.Fixtures.roots do

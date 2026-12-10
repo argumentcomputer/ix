@@ -11,16 +11,16 @@ zero-RC route's check of the canonical map, which is the domain and the pins alo
 /-- info: 'IxCC.Own.Plain.Certificate.checkParamTotal_ok' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.checkParamTotal_ok
 
-/-- info: 'IxCC.Own.Plain.Certificate.admit_params_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admit_params_mono' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admit_params_mono
 
-/-- info: 'IxCC.Own.Plain.Certificate.admit_paramTotal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admit_paramTotal' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admit_paramTotal
 
-/-- info: 'IxCC.Own.Plain.Certificate.admitContract_params_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admitContract_params_mono' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContract_params_mono
 
-/-- info: 'IxCC.Own.Plain.Certificate.admitContract_paramTotal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admitContract_paramTotal' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContract_paramTotal
 
 /-- info: 'IxCC.Recheck.RcReplay.runFront_paramTotal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
