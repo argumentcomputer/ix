@@ -3,6 +3,8 @@ import IxCC.Exe.Cert
 import IxCC.Exe.CertShaped
 import IxCC.CompileClaim
 import IxCC.VerifySound
+import IxCC.Exe.CertTrapFree
+import IxCC.Ground.ArrayLtRecord
 
 /-! # Hardened `.ix.cert` v1, `ixcc verify-exe`, and `KF-4`/`FE-4` Controls
 
@@ -645,6 +647,56 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     if o.run then
       runChecked a "array_qsort_grounded 1000" aqgExe ["1000"] 0 "1000413603308\n" ""
   out := out.push "array_qsort_grounded (plain, grounded, trap-allowing): compiled and verified"
+
+  -- 1d. `--trap-free`: the scalar route (fib) and the array route (array-qsort, with the in-range
+  --     record admitted on the second kernel) are accepted; the gate's untrusted inputs are
+  --     refused by name when corrupted (`trapFree.blob`) or pointed at a record whose statement
+  --     is not the in-range one (`trapFree.arrayLt`).
+  let cTfFib ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations",
+    s!"{fx}/fib.equations.json", "--trap-free", "--exe", (work / "fib_trap_free").toString]
+  expectEq a cTfFib 0 "ixcc compile --trap-free (fib, scalar route)"
+  let cTfAq ← IxCC.Cli.main ["compile", s!"{arrFx}/array-qsort.ixe", "--equations",
+    s!"{arrFx}/array-qsort.equations.json", "--trap-free", "--exe",
+    (work / "array_qsort_trap_free").toString]
+  expectEq a cTfAq 0 "ixcc compile --trap-free (array-qsort, array route with the in-range record)"
+  let aqBytes ← IO.FS.readBinFile s!"{arrFx}/array-qsort.ixe"
+  let aqJs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{arrFx}/array-qsort.equations.json"))
+  match Recheck.ingress aqBytes aqJs with
+  | .error e => expect a false s!"array-qsort ingress: {e.message}"
+  | .ok inp =>
+    let cfg := Recheck.Config.forInput ({} : Recheck.Config) inp
+    match Compile.withRetry cfg fun cfg => Compile.certify .auto cfg inp,
+        inp.program.roots.head? with
+    | .ok c, some (target, _) =>
+      let src := c.replay.artifact.src
+      let n := match src.roots.head? with
+        | some (_, r) => IxCC.Correct.arityOf src r
+        | none => 0
+      match Compile.checkShapeT c.replay n with
+      | .error e => expect a false s!"array-qsort checkShapeT: {e.message}"
+      | .ok sc =>
+        let rec' := IxCC.Correct.arrayLtRecord
+        match Compile.trapFreeKernelOf inp (rec'.extract 0 (rec'.size / 2)) with
+        | .ok _ => expect a false "trap-free: a truncated in-range record was accepted"
+        | .error e =>
+          expect a (e.message.startsWith "trapFree.blob")
+            s!"trap-free: a truncated record is refused as trapFree.blob (got {e.message})"
+        match Compile.trapFreeKernelOf inp rec' with
+        | .error e => expect a false s!"trap-free: the in-range record is refused: {e.message}"
+        | .ok k' =>
+          match Compile.checkGroundReplayAT k' IxCC.Correct.arrayLtThm inp c.replay .plain
+              target sc with
+          | .ok _ => pure ()
+          | .error e => expect a false s!"trap-free: array-qsort refused: {e.message}"
+          match Compile.checkGroundReplayAT k' target inp c.replay .plain target sc with
+          | .ok _ => expect a false "trap-free: the root's own record was taken as in-range theorem"
+          | .error e =>
+            expect a ((e.message.splitOn "trapFree.arrayLt").length == 2)
+              s!"trap-free: a record of another statement is refused as trapFree.arrayLt (got {e.message})"
+    | .error e, _ => expect a false s!"array-qsort certify: {e.message}"
+    | _, none => expect a false "array-qsort: no root"
+  out := out.push "trap-free: fib (scalar) and array-qsort (array route) accepted; corrupted and \
+    wrong-statement records refused by name"
 
   -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy; optimized and grounded by default)
   let fibRcExe := work / "fib_rc_cert"
