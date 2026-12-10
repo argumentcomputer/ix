@@ -1101,6 +1101,17 @@ theorem runOpt_rc_refines {cfg : Config} {P : Src.Program} {cert : RcOptReplayCe
     (X86.Driver.regionOk hD) (X86.Driver.lirRegion hD)).trans_refines
     (runOptRc_back_refines h hD)
 
+/-- `runOpt_rc_refines` for any source program `s` that the front's erased program refines,
+viewed through the front's view. -/
+theorem runOpt_rc_refines_of {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
+    {a : RcOptArtifact} (h : runOptRc cfg P cert = .ok a) (D : Driver)
+    (hD : D.Ok a.backend.encoded.text.size)
+    {S : Type} [Sem.Lang (Nat × List Nat) S] (s : S) (hS : Sem.Refines s a.front.lam) :
+    Sem.RefinesOn (a.front.Covered cert.rc) (⟨s, a.front.view⟩ : Sem.Viewed S) (a.linked D) :=
+  (RcReplay.front_refines_lir_unified_of (runOptRc_parts h).1 (model := Recheck.model D)
+    (X86.Driver.regionOk hD) (X86.Driver.lirRegion hD) s hS).trans_refines
+    (runOptRc_back_refines h hD)
+
 /-- Explicit per-input `Sem.Behaviour.Refines` form of `runOpt_rc_refines`. -/
 theorem runOpt_rc_behaviour_refines {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
     {a : RcOptArtifact} (h : runOptRc cfg P cert = .ok a) (D : Driver)
