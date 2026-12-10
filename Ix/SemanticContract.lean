@@ -70,7 +70,7 @@ def Contract.code : Contract → Nat
   | .all m => m.toCode.toNat
   | .letE m => m.toCode.toNat
   | .field m => m.toCode.toNat
-  | .defAsserts a => a.toCode.toNat
+  | .defAsserts a => a.toCode.toNat + 16 * a.extCode.toNat
 
 def Contract.orderKey (contract : Contract) : Nat := contract.kindCode * 64 + contract.code
 
@@ -110,8 +110,10 @@ def decode (kind code : Nat) : Except String Contract := do
     | some m => pure (.field m)
     | none => throw "reserved semantic contract bits"
   | 4 =>
-    match Ixon.DefAsserts.ofCode? b with
-    | some a => pure (.defAsserts a)
+    match Ixon.DefAsserts.ofCodes? (b &&& 15) (b >>> 4) with
+    | some a =>
+      if a.toCode.toNat + 16 * a.extCode.toNat == code then pure (.defAsserts a)
+      else throw "reserved semantic contract bits"
     | none => throw "reserved semantic contract bits"
   | _ => throw "invalid semantic contract kind"
 

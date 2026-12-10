@@ -219,9 +219,11 @@ def univs (limit count : Nat) : ScanM Nat := run limit (8 * count + 6) count
 def skip (n : Nat) : ScanM Unit := fun s =>
   if s.idx + n ≤ s.bytes.size then .ok () { s with idx := s.idx + n } else .error .unreadable s
 
-/-- `Ixon.getDefinition` (v5: flags byte carries kind, safety, and `DefAsserts`). -/
+/-- `Ixon.getDefinition` (v5: flags byte carries kind, safety, and `DefAsserts`; an
+assertion extension byte follows when the code's bit 3 is set). -/
 def definition (limit : Nat) : ScanM Nat := do
-  let _ ← lift getU8
+  let flags ← lift getU8
+  let _ ← lift (getDefAssertsExt (flags >>> 4))
   let _ ← lift (getTagN 0)
   let typ ← expr limit
   let value ← expr limit

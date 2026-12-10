@@ -28,8 +28,8 @@ lean_ffi::lean_inductive! {
 
   // input, result (BinderMode, ResultMode)
   LeanIxonAllMode         [ { num_8: 2 } ];
-  // alloc, boundedStack (AllocAssert, Bool)
-  LeanIxonDefAsserts      [ { num_8: 2 } ];
+  // alloc, boundedStack, inPlace, unboxed (AllocAssert, Bool, Bool, Bool)
+  LeanIxonDefAsserts      [ { num_8: 4 } ];
   // kind, safety, asserts, lvls, typ, value
   LeanIxonDefinition      [ { num_obj: 3, num_64: 1, num_8: 2 } ];
   LeanIxonRecursorRule    [ { num_obj: 1, num_64: 1 } ];

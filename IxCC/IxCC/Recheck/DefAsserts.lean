@@ -753,6 +753,12 @@ def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
       throw { stage := .rt, code := "assert.no_alloc",
               message := s!"{ctx.funLabel f} @[no_alloc]: allocation or RC reachable in call graph (\
                 {firstViolation ctx true reach})" }
+  if a.inPlace then
+    throw { stage := .rt, code := "assert.in_place",
+            message := s!"{ctx.funLabel f} @[in_place]: no checker is wired for this assertion" }
+  if a.unboxed then
+    throw { stage := .rt, code := "assert.unboxed",
+            message := s!"{ctx.funLabel f} @[unboxed]: no checker is wired for this assertion" }
   if a.boundedStack then
     match witness? with
     | some B =>
@@ -776,10 +782,10 @@ def checkAllLoop (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts)
     checkFunAsserts ctx f (funAsserts asserts fd) witness? noRcFuns
     checkAllLoop ctx asserts witness? noRcFuns rest
 
-/-- Strip `boundedStack` from a `DefAsserts` map, retaining only `@[no_rc]` / `@[no_alloc]`
-assertions (used to check pre-opt LIR call graphs before post-opt `frames` exist). -/
+/-- Strip `boundedStack`, `inPlace` and `unboxed` from a `DefAsserts` map, retaining only
+`@[no_rc]` / `@[no_alloc]` assertions (used to check pre-opt LIR call graphs before post-opt `frames` exist). -/
 def onlyAllocAsserts (asserts : NatMap _root_.Ixon.DefAsserts) : NatMap _root_.Ixon.DefAsserts :=
-  asserts.map fun a => { a with boundedStack := false }
+  asserts.map fun a => { a with boundedStack := false, inPlace := false, unboxed := false }
 
 /-- Enforce only `@[no_rc]` / `@[no_alloc]` assertions across every function of `ctx.cfg`
 (without checking `@[bounded_stack]` or duplicating `checkPreAnfAsserts`). -/

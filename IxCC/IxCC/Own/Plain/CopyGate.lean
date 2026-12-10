@@ -48,7 +48,9 @@ def allocRank : _root_.Ixon.AllocAssert → Nat
 /-- Whether `caller`'s assertions are at least as strong as `callee`'s. -/
 def assertsLe (callee caller : _root_.Ixon.DefAsserts) : Bool :=
   decide (allocRank callee.alloc ≤ allocRank caller.alloc) &&
-  (!callee.boundedStack || caller.boundedStack)
+  (!callee.boundedStack || caller.boundedStack) &&
+  (!callee.inPlace || caller.inPlace) &&
+  (!callee.unboxed || caller.unboxed)
 
 /-- The assertions of the source constants, by `Src.CId` (absent: none). -/
 abbrev Gate := Src.NatMap _root_.Ixon.DefAsserts
