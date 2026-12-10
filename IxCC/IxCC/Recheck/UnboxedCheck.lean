@@ -17,7 +17,13 @@ zero `tagged ↔ raw` boundary coercions, and zero `.fail .natOverflow` paths:
    - Verifies `Cfg.Rc.Raw.arrLayoutOk F L = true`;
    - Verifies every parameter, bound local variable, join-point parameter, and
      return shape satisfies `shapeUnboxed` with exact `L.varWidth` / `L.retWidth`
-     agreement (`varUnboxed`, `retUnboxed`);
+     agreement (`varUnboxed`, `retUnboxed`). A variable (not a result) of shape `.nat`
+     the layout holds in a raw 64-bit register is also admitted (`varUnboxed_iff`): an
+     array's length and an index into it are such variables. It is a machine word, never
+     tagged or boxed; checked arithmetic on it leaves 64 bits only through a
+     `.fail .natOverflow` exit, which item 3 bans, and a tagged value reaches it only
+     through a coercion, which `unboxedNoCoercions` bans. In user terms: lengths and
+     indices held in machine registers are allowed; a `Nat` that can leave 64 bits is not.
    - Verifies `unboxedNoCoercions` across the entire body (zero `tagged ↔ raw`
      boundary coercions on copies, calls, tail calls, jumps, returns, or
      primitives; explicit whitelist of raw-lowered scalar primitives excluding
@@ -53,14 +59,19 @@ def shapeUnboxed : Shape.Shape → Bool
   | .arr e _ => e.elemKind != .boxed
   | .nat | .data _ | .fn _ _ | .inter _ _ | .any => false
 
-/-- Check that a variable `x` of function `f` has an unboxed shape AND exact
-raw-register width agreement with `L.varWidth f x`. -/
-def varUnboxed (L : ArrLayout) (fs : Fir.Shape.FunShapes) (f : FunId) (x : Var) : Bool :=
-  let σ := fs.var x
-  shapeUnboxed σ &&
+/-- Whether the layout's raw width for variable `x` of `f` agrees with its shape's slot `σ`. -/
+def varSlotOk (L : ArrLayout) (f : FunId) (x : Var) (σ : Shape.Shape) : Bool :=
   match σ.slot with
   | .raw w => L.varWidth f x == some w
   | .none | .tagged => (L.varWidth f x).isNone
+
+/-- Check that a variable `x` of function `f` has an unboxed shape, or is a `.nat` the layout
+holds in a raw 64-bit register (a `.nat` shape's own slot is tagged; the array route's layout
+still places it raw, overflow-checked). An unboxed shape needs exact raw-register width agreement
+with `L.varWidth f x`. -/
+def varUnboxed (L : ArrLayout) (fs : Fir.Shape.FunShapes) (f : FunId) (x : Var) : Bool :=
+  let σ := fs.var x
+  (shapeUnboxed σ && varSlotOk L f x σ) || (σ == .nat && L.varWidth f x == some .w64)
 
 /-- Check that function `f`'s return shape is unboxed AND matches `L.retWidth f`. -/
 def retUnboxed (L : ArrLayout) (fs : Fir.Shape.FunShapes) (f : FunId) : Bool :=
@@ -267,6 +278,26 @@ def funUnboxedFir (F : Fir.Program) (L : ArrLayout) (f : FunId) : Bool :=
     retUnboxed L fs f &&
     unboxedNoCoercions F L f .leaf fd.body
 
+/-- Diagnostic only: why `funUnboxedFir F L g` fails, naming the first offending variable or the
+result. Never consulted by the checks. -/
+def funUnboxedWhy (F : Fir.Program) (L : ArrLayout) (g : FunId) : String :=
+  if !arrLayoutOk F L then "the array layout fails arrLayoutOk" else
+  match F.fun? g with
+  | none => "missing from the program"
+  | some fd =>
+    let fs := L.cert.fn g
+    let desc (x : Var) : String :=
+      s!"v{x}: shape {repr (fs.var x)}, raw width {repr (L.varWidth g x)}"
+    match fd.params.find? (fun p => !varUnboxed L fs g p.1) with
+    | some p => s!"parameter {desc p.1}"
+    | none =>
+      match (codeLocalVars fd.body).find? (fun x => !varUnboxed L fs g x) with
+      | some x => s!"local {desc x}"
+      | none =>
+        if !retUnboxed L fs g then
+          s!"result: shape {repr fs.ret}, raw width {repr (L.retWidth g)}"
+        else "a tagged/raw boundary coercion"
+
 /-! ## LIR defense-in-depth gate & top-level `checkUnboxed` -/
 
 /-- Whether LIR function `fn` contains any `.fail .natOverflow` terminator (`D17` structural). -/
@@ -343,7 +374,8 @@ def checkUnboxed (cfgSize : Nat) (arrLayout? : Option ArrLayout)
   | none => pure ()
   match reach.find? (fun g => g < cfgSize && !funUnboxedFir rcOwn.fir L g) with
   | some g =>
-    throw s!"unboxed: reachable user function {g} failed funUnboxedFir check"
+    throw s!"unboxed: reachable user function {g} failed funUnboxedFir check \
+      ({funUnboxedWhy rcOwn.fir L g})"
   | none => pure ()
 
 end IxCC.Recheck.UnboxedCheck

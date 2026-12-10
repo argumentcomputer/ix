@@ -50,6 +50,10 @@ build `Fir` programs by hand.
 | A-IP2a | A-IP1's `fill`, the caller reading the array after the call | accepted: the contract covers `fill`'s reach; the caller passes a unique array (it copies the shared one) |
 | A-IP2b | A-IP2a with the aliasing caller `both` also `@[in_place]` | `assert.in_place` naming `both`: the copy is in its reach |
 | A-IP3 | `@[in_place] grow`: a loop of `push` | `assert.in_place` naming `grow`: growth |
+| A-UB1 | `@[unboxed] mix` on `UInt64` over a packed `Array UInt64` | accepted |
+| A-UB1P | A-UB1's source with no annotation | accepted |
+| A-UB2 | A-UB1 over `Nat` and `Array Nat` | `assert.unboxed` naming `mix` |
+| A-UB3 | `@[unboxed] mixW` on `UInt64`, no array (the scalar route) | `assert.unboxed` naming `mixW`: requires array-route layout |
 
 ## Object comparisons
 
@@ -58,7 +62,8 @@ An entry's `objects` lists twins whose executables, written by `ixcc` with `--no
 byte-identical outside the provenance note's root address (`same`) or differ there (`differs`). The
 root is the address of the closure's root record, into which annotations are hashed. `@[no_rc]`, `@[no_alloc]` and `@[bounded_stack]`
 are checks: A-NR4, A-NA1 and A-BS1 must each give the same executable as the unannotated A-GCD0,
-and so is `@[in_place]`: A-IP1 must give the same executable as A-IP1P.
+and so is `@[in_place]`: A-IP1 must give the same executable as A-IP1P. A-UB1 must differ from
+A-UB1P: the copy gate keeps the asserted, non-recursive `mix` out of `entry`, which A-UB1P inlines.
 An assertion also changes what the inliner may copy (the copy gate keeps an asserted callee out of
 an unasserted caller), so A-IN3 must differ from A-IN3P, with and without `--opt`.
 

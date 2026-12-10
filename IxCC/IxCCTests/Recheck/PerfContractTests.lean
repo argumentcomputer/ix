@@ -411,6 +411,35 @@ private def ubOvfLir : Lir.Program :=
 #guard funcHasBoxedOrTaggedFallback [1] ubOvfLir 0 == true
 #guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn) [1] ubOvfLir 0 [0]).isOk == false
 
+-- (UB-N) A `.nat` variable (an array length or index) held in a raw 64-bit register is admitted;
+-- every way such a `Nat` could leave 64 bits or be boxed/tagged stays refused.
+private def ubNatShapes : Fir.Shape.FunShapes :=
+  { ubFunShapes with vars := ubFunShapes.vars.insert 1 .nat }
+
+private def ubNatLayout : Cfg.Rc.Raw.ArrLayout :=
+  { ubArrLayout with cert := { funs := Src.NatMap.insert .leaf 0 ubNatShapes } }
+
+-- admitted: raw 64-bit `.nat` local
+#guard varUnboxed ubNatLayout ubNatShapes 0 1 == true
+-- refused: the same `.nat` left tagged by the layout
+private def ubNatTaggedLayout : Cfg.Rc.Raw.ArrLayout :=
+  { ubNatLayout with
+    vars := Src.NatMap.insert .leaf 0 (Src.NatMap.ofList [(2, .w64), (3, .w64), (4, .w64), (6, .w64)]) }
+#guard varUnboxed ubNatTaggedLayout ubNatShapes 0 1 == false
+-- refused: a raw `.nat` with a reachable checked-arithmetic overflow exit
+#guard (checkUnboxed 1 (some ubNatLayout) (some ubRcOwn) [1] ubOvfLir 0 [0]).isOk == false
+-- refused: a function returning a `.nat`, even with a raw 64-bit result width
+private def ubNatRetLayout : Cfg.Rc.Raw.ArrLayout :=
+  { ubArrLayout with
+    cert := { funs := Src.NatMap.insert .leaf 0 { ubNatShapes with ret := .nat } } }
+#guard funUnboxedFir ubFirProg ubNatRetLayout 0 == false
+-- refused: a raw `.nat` stored into a constructor
+#guard unboxedNoCoercions ubFirProg ubNatLayout 0 .leaf
+  (.bind 3 (.ctor pairFirInfo [.var 1, .var 2]) (.ret (.var 3))) == false
+-- refused: a raw `.nat` passed to a callee that takes it tagged (callee 1's parameter 0 has no
+-- raw width)
+#guard argsMatchParams ubNatLayout 0 1 [.var 1] [0] == false
+
 -- (UB-7) Negative: call to boxed ctor/array allocator (id 1) in LIR rejected
 private def ubBoxedCallLir : Lir.Program :=
   { funcs := #[

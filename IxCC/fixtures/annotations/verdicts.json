@@ -175,6 +175,30 @@
       "id": "A-IP3", "annotation": "@[in_place]", "source": "IP3/Source.lean", "consts": ["entry"],
       "fixture": "IP3",
       "expect": { "outcome": "refused", "code": "assert.in_place", "message_contains": ["grow (#", "growth"] }
+    },
+    {
+      "id": "A-UB1", "annotation": "@[unboxed]", "source": "UB1/Source.lean", "consts": ["entry"],
+      "fixture": "UB1",
+      "note": "UInt64 words over a packed Array UInt64 on the array route. The assertion is a check, but the copy gate keeps the asserted, non-recursive mix out of the unasserted entry (the unannotated twin inlines it), so the executables differ, as A-IN3 and A-IN3P do",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "objects": [ { "twin": "A-UB1P", "object": "differs" } ]
+    },
+    {
+      "id": "A-UB1P", "annotation": "none (twin of A-UB1)", "source": "UB1P/Source.lean", "consts": ["entry"],
+      "fixture": "UB1P",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-UB2", "annotation": "@[unboxed]", "source": "UB2/Source.lean", "consts": ["entry"],
+      "fixture": "UB2",
+      "note": "A-UB1 over Nat: an unbounded Nat and a boxed Array Nat",
+      "expect": { "outcome": "refused", "code": "assert.unboxed", "message_contains": ["mix (#", "@[unboxed]: "] }
+    },
+    {
+      "id": "A-UB3", "annotation": "@[unboxed]", "source": "UB3/Source.lean", "consts": ["entry"],
+      "fixture": "UB3",
+      "note": "UInt64 words with no array: the scalar route, which has no verified array-route layout",
+      "expect": { "outcome": "refused", "code": "assert.unboxed", "message_contains": ["mixW (#", "requires array-route layout"] }
     }
   ]
 }

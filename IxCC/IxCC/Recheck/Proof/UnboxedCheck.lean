@@ -165,6 +165,14 @@ theorem funcHasBoxedOrTaggedFallback_false_spec {boxedProcs : List Lir.FunId}
       rw [hany] at hcal
       cases hcal
 
+/-- What `varUnboxed` admits: an unboxed shape whose layout width agrees with its slot, or a
+`.nat` the layout holds in a raw 64-bit register. -/
+theorem varUnboxed_iff {L : ArrLayout} {fs : Fir.Shape.FunShapes} {f : FunId} {x : Var} :
+    varUnboxed L fs f x = true ↔
+      (shapeUnboxed (fs.var x) = true ∧ varSlotOk L f x (fs.var x) = true) ∨
+        (fs.var x = .nat ∧ L.varWidth f x = some .w64) := by
+  simp [varUnboxed, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq]
+
 /-! ## Top-level `@[unboxed]` soundness theorem -/
 
 /-- **`@[unboxed]` Soundness (`checkUnboxed_sound`)**: whenever `checkUnboxed`
