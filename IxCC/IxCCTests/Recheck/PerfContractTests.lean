@@ -457,6 +457,28 @@ private def ubBoxedCallLir : Lir.Program :=
 #guard (checkUnboxed 1 none (some ubRcOwn) [1] ubCleanLir 0 [0]).isOk == false
 #guard (checkUnboxed 1 (some ubArrLayout) none [1] ubCleanLir 0 [0]).isOk == false
 
+-- (UB-S) The scalar route: the checked layout must place exactly the raw layout's registers and
+-- result (`rawAgrees`); `scalarArrLayout` presents a raw layout at width 64.
+private def ubAgreeRaw : Cfg.Rc.RawLayout :=
+  { vars := Src.NatMap.insert .leaf 0 [1, 2, 3, 4, 6], rets := [0] }
+#guard (scalarArrLayout ubFirProg ubAgreeRaw).varWidth 0 3 == some .w64
+#guard (scalarArrLayout ubFirProg ubAgreeRaw).varWidth 0 0 == none
+#guard (scalarArrLayout ubFirProg ubAgreeRaw).retWidth 0 == some .w64
+#guard rawAgrees ubFirProg ubArrLayout ubAgreeRaw 0 == true
+#guard (checkUnboxedRoute 1 (some ubArrLayout) (some ubAgreeRaw) (some ubRcOwn) [1] ubCleanLir 0
+  [0]).isOk == true
+-- refused: the lowering keeps register 3 tagged, the checked layout has it raw
+private def ubTaggedRaw : Cfg.Rc.RawLayout :=
+  { ubAgreeRaw with vars := Src.NatMap.insert .leaf 0 [1, 2, 4, 6] }
+#guard rawAgrees ubFirProg ubArrLayout ubTaggedRaw 0 == false
+#guard (checkUnboxedRoute 1 (some ubArrLayout) (some ubTaggedRaw) (some ubRcOwn) [1] ubCleanLir 0
+  [0]).isOk == false
+-- refused: the lowering returns tagged, the checked layout returns raw
+#guard (checkUnboxedRoute 1 (some ubArrLayout) (some { ubAgreeRaw with rets := [] }) (some ubRcOwn)
+  [1] ubCleanLir 0 [0]).isOk == false
+-- refused: a raw layout with no checked layout
+#guard (checkUnboxedRoute 1 none (some ubAgreeRaw) (some ubRcOwn) [1] ubCleanLir 0 [0]).isOk == false
+
 -- (UB-9) Regression: `scalarPrimUnboxed` rejects tagged-only Nat prims (`natGcd`, `natPow`, `natShl`),
 -- unsupported `.word` comparison ops, and tagged destinations for raw Nat/word prims
 #guard scalarPrimUnboxed ubArrLayout 0 4 .natGcd [.var 1, .var 2] == false

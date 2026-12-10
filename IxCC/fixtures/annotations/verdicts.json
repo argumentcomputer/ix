@@ -197,8 +197,8 @@
     {
       "id": "A-UB3", "annotation": "@[unboxed]", "source": "UB3/Source.lean", "consts": ["entry"],
       "fixture": "UB3",
-      "note": "UInt64 words with no array: the scalar route, which has no verified array-route layout",
-      "expect": { "outcome": "refused", "code": "assert.unboxed", "message_contains": ["mixW (#", "requires array-route layout"] }
+      "note": "UInt64 words with no array: the scalar route, checked against the raw layout it lowers with (the layout as an ArrLayout, required to agree with it register for register). The lowered mixW has a natOverflow exit, so the assertion is refused on that function",
+      "expect": { "outcome": "refused", "code": "assert.unboxed", "message_contains": ["mixW (#", "natOverflow exit"] }
     }
   ]
 }

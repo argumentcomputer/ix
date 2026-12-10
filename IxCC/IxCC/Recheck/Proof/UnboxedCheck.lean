@@ -234,4 +234,46 @@ theorem checkUnboxed_sound {cfgSize : Nat} {arrLayout? : Option ArrLayout}
         · simp [hlok, throw, throwThe, MonadExceptOf.throw] at h
       · simp [hcl, throw, throwThe, MonadExceptOf.throw] at h
 
+/-- **`rawAgrees` is exact agreement**: every parameter, local and join parameter of `g` is raw at
+width 64 in `L` iff the raw layout `R` makes it raw, and tagged otherwise; likewise its result. -/
+theorem rawAgrees_sound {F : Fir.Program} {L : ArrLayout} {R : Cfg.Rc.RawLayout} {g : FunId}
+    {fd : Fir.Fun} (h : rawAgrees F L R g = true) (hfd : F.fun? g = some fd) :
+    (∀ x ∈ fd.params.map (·.1) ++ codeLocalVars fd.body,
+      L.varWidth g x = if R.isRaw g x then some .w64 else none) ∧
+    L.retWidth g = if R.retRaw g then some .w64 else none := by
+  simp only [rawAgrees, hfd, Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at h
+  exact h
+
+/-- **Soundness of `checkUnboxedRoute`**: `checkUnboxed` accepts, and on the scalar route the
+checked layout agrees with the raw layout `R` (`rawAgrees`) on every reachable user function. -/
+theorem checkUnboxedRoute_sound {cfgSize : Nat} {arrLayout? : Option ArrLayout}
+    {raw? : Option Cfg.Rc.RawLayout} {rcOwn? : Option InPlaceOwnCtx}
+    {boxedProcs : List Lir.FunId} {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId}
+    (h : checkUnboxedRoute cfgSize arrLayout? raw? rcOwn? boxedProcs P f reach = .ok ()) :
+    checkUnboxed cfgSize arrLayout? rcOwn? boxedProcs P f reach = .ok () ∧
+      ∀ R L rcOwn, raw? = some R → arrLayout? = some L → rcOwn? = some rcOwn →
+        ∀ g, LirReach P f g → g < cfgSize → rawAgrees rcOwn.fir L R g = true := by
+  unfold checkUnboxedRoute at h
+  cases hcu : checkUnboxed cfgSize arrLayout? rcOwn? boxedProcs P f reach with
+  | error e => simp [hcu, bind, Except.bind] at h
+  | ok u =>
+    cases u
+    refine ⟨rfl, ?_⟩
+    intro R L rcOwn hR hL hO g hrg hlt
+    subst hR hL hO
+    simp only [hcu, bind, Except.bind] at h
+    have hcl : checkLirReachClosed P f reach = true := by
+      unfold checkUnboxed at hcu
+      by_cases hc : checkLirReachClosed P f reach
+      · exact hc
+      · simp [hc, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hcu
+    have hmem := lirReach_mem_of_closed hcl hrg
+    cases hf : reach.find? (fun g => g < cfgSize && !rawAgrees rcOwn.fir L R g) with
+    | some bad => simp [hf, throw, throwThe, MonadExceptOf.throw] at h
+    | none =>
+      have hne := List.find?_eq_none.mp hf g hmem
+      cases hval : rawAgrees rcOwn.fir L R g with
+      | true => rfl
+      | false => exact False.elim (hne (by simp [hlt, hval]))
+
 end IxCC.Recheck.UnboxedCheck

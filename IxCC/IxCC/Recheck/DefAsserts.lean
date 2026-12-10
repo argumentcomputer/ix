@@ -654,9 +654,13 @@ structure CheckCtx where
   inPlaceOwn : Option Own.Plain.InPlace.InPlaceOwnCtx := none
   /-- The boxed constructor/array/reuse runtime procedures `@[unboxed]` forbids. -/
   boxedProcs : List Lir.FunId := []
-  /-- The verified array layout `@[unboxed]` is validated against: `some` on the array route
-  only. -/
+  /-- The layout `@[unboxed]` is validated against (`arrLayoutOk` re-checks it): the array
+  route's verified array layout, or the scalar route's raw layout as an `ArrLayout`
+  (`UnboxedCheck.scalarArrLayout`). -/
   arrLayout : Option Cfg.Rc.Raw.ArrLayout := none
+  /-- On the scalar route, the raw layout the lowering uses; `@[unboxed]` requires `arrLayout` to
+  agree with it (`UnboxedCheck.rawAgrees`). -/
+  scalarRaw : Option Cfg.Rc.RawLayout := none
 
 /-- `CheckCtx.preOptReach` of an ANF program: the size of its FIR lowering and the functions
 reachable from the exports there. -/
@@ -732,8 +736,9 @@ def firstViolation (ctx : CheckCtx) (alloc : Bool) (reach : List Lir.FunId) : St
   | none => "the call graph is not closed"
 
 /-- Enforce `@[in_place]` (`Own.Plain.InPlace.checkInPlaceLir` over `reach`, every reachable
-user function in `inPlaceFuns`) and `@[unboxed]` (`UnboxedCheck.checkUnboxed` against the array
-route's verified layout; refused where there is none) of function `f`'s `DefAsserts` `a`. -/
+user function in `inPlaceFuns`) and `@[unboxed]` (`UnboxedCheck.checkUnboxedRoute` against
+`ctx.arrLayout`, and on the scalar route its agreement with `ctx.scalarRaw`; refused where there is
+no layout) of function `f`'s `DefAsserts` `a`. -/
 def checkExtAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts)
     (reach : List Lir.FunId) (inPlaceFuns : Src.NatSet) : Except Err Unit := do
   if a.inPlace then
@@ -746,9 +751,9 @@ def checkExtAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
   if a.unboxed then
     if ctx.arrLayout.isNone then
       throw { stage := .rt, code := "assert.unboxed",
-              message := s!"{ctx.funLabel f} @[unboxed]: requires array-route layout" }
-    match UnboxedCheck.checkUnboxed ctx.cfg.size ctx.arrLayout ctx.inPlaceOwn ctx.boxedProcs
-        ctx.lir f reach with
+              message := s!"{ctx.funLabel f} @[unboxed]: requires a verified layout" }
+    match UnboxedCheck.checkUnboxedRoute ctx.cfg.size ctx.arrLayout ctx.scalarRaw ctx.inPlaceOwn
+        ctx.boxedProcs ctx.lir f reach with
     | .ok () => pure ()
     | .error msg =>
       throw { stage := .rt, code := "assert.unboxed",
@@ -1332,7 +1337,9 @@ def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
         Own.Plain.InPlace.inPlaceForbiddenProcs front.layout front.fir.hasArrPrim
       growthProcs := Own.Plain.InPlace.inPlaceGrowthProcs front.layout front.fir.hasArrPrim }
     boxedProcs := UnboxedCheck.boxedOrTaggedProcs front.layout front.fir.hasArrPrim
-    arrLayout := if front.fir.hasArrPrim then some L else none
+    arrLayout := if front.fir.hasArrPrim then some L
+      else some (UnboxedCheck.scalarArrLayout front.fir front.cfg.raw)
+    scalarRaw := if front.fir.hasArrPrim then none else some front.cfg.raw
     writtenOrigins := writtenContractOrigins front.src
     preOptReach := preOptReachOf front.anf
     firOpt := some ((Fir.lowerArr front.anf).toOption <|> (Fir.lower front.anf).toOption, front.fir) }
@@ -1933,14 +1940,14 @@ theorem checkFunAsserts_inPlace_sound {ctx : CheckCtx} {f : Lir.FunId}
       | ok u => exact ⟨u, rfl⟩
     exact Own.Plain.InPlace.checkInPlace_sound (checkExtAsserts_inPlace hext ha)
 
-/-- An accepted `checkExtAsserts` with `unboxed` set has an accepted `checkUnboxed`. -/
+/-- An accepted `checkExtAsserts` with `unboxed` set has an accepted `checkUnboxedRoute`. -/
 theorem checkExtAsserts_unboxed {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.Ixon.DefAsserts}
     {reach : List Lir.FunId} {inPlaceFuns : Src.NatSet}
     (h : checkExtAsserts ctx f a reach inPlaceFuns = .ok ()) (hu : a.unboxed = true) :
-    UnboxedCheck.checkUnboxed ctx.cfg.size ctx.arrLayout ctx.inPlaceOwn ctx.boxedProcs ctx.lir f
-      reach = .ok () := by
-  cases hcu : UnboxedCheck.checkUnboxed ctx.cfg.size ctx.arrLayout ctx.inPlaceOwn ctx.boxedProcs
-      ctx.lir f reach with
+    UnboxedCheck.checkUnboxedRoute ctx.cfg.size ctx.arrLayout ctx.scalarRaw ctx.inPlaceOwn
+      ctx.boxedProcs ctx.lir f reach = .ok () := by
+  cases hcu : UnboxedCheck.checkUnboxedRoute ctx.cfg.size ctx.arrLayout ctx.scalarRaw
+      ctx.inPlaceOwn ctx.boxedProcs ctx.lir f reach with
   | ok u => cases u; rfl
   | error e =>
     exfalso
@@ -1953,8 +1960,11 @@ theorem checkExtAsserts_unboxed {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.Ixo
 
 /-- **Soundness of `checkFunAsserts` on `@[unboxed]`**: acceptance yields the conclusion of
 `UnboxedCheck.checkUnboxed_sound` over the asserted function's reach, against the context's
-verified array layout (`ctx.arrLayout`, present on the array route only) and plain-RC ownership
-witness. A structural statement about the checker's conjuncts, not an execution-level one. -/
+layout (`ctx.arrLayout`: the array route's verified array layout, or the scalar route's raw
+layout as an `ArrLayout`) and plain-RC ownership witness; and on the scalar route that layout
+places every register and result of each reachable user function exactly as the raw layout the
+lowering uses (`ctx.scalarRaw`, `UnboxedCheck.rawAgrees_sound`). A structural statement about the
+checker's conjuncts, not an execution-level one. -/
 theorem checkFunAsserts_unboxed_sound {ctx : CheckCtx} {f : Lir.FunId}
     {a : _root_.Ixon.DefAsserts} {witness? : Option StackWitness} {noRcFuns : Src.NatSet}
     {inPlaceFuns : Src.NatSet}
@@ -1966,7 +1976,9 @@ theorem checkFunAsserts_unboxed_sound {ctx : CheckCtx} {f : Lir.FunId}
       (∀ g, Own.Plain.InPlace.LirReach ctx.lir f g →
         UnboxedCheck.funcHasBoxedOrTaggedFallback ctx.boxedProcs ctx.lir g = false) ∧
       (∀ g, Own.Plain.InPlace.LirReach ctx.lir f g → g < ctx.cfg.size →
-        UnboxedCheck.funUnboxedFir rcOwn.fir L g = true) := by
+        UnboxedCheck.funUnboxedFir rcOwn.fir L g = true) ∧
+      (∀ R, ctx.scalarRaw = some R → ∀ g, Own.Plain.InPlace.LirReach ctx.lir f g →
+        g < ctx.cfg.size → UnboxedCheck.rawAgrees rcOwn.fir L R g = true) := by
   unfold checkFunAsserts at h
   have hne : (a == ({} : _root_.Ixon.DefAsserts)) = false := by
     cases hb : a == ({} : _root_.Ixon.DefAsserts) with
@@ -1986,7 +1998,9 @@ theorem checkFunAsserts_unboxed_sound {ctx : CheckCtx} {f : Lir.FunId}
       | error e => simp [hx] at h
       | ok u => exact ⟨u, rfl⟩
     cases u
-    exact UnboxedCheck.checkUnboxed_sound (checkExtAsserts_unboxed hext hu)
+    obtain ⟨hcu, hagree⟩ := UnboxedCheck.checkUnboxedRoute_sound (checkExtAsserts_unboxed hext hu)
+    obtain ⟨L, rcOwn, hL, hO, hok, hfb, hfir⟩ := UnboxedCheck.checkUnboxed_sound hcu
+    exact ⟨L, rcOwn, hL, hO, hok, hfb, hfir, fun R hR => hagree R L rcOwn hR hL hO⟩
 
 /-- **Soundness of `checkInlineRoundCallees` for written contracts**: acceptance guarantees
 that no callee in `callees` triggers `writtenInlineForbidden` (neither cross-origin inlining

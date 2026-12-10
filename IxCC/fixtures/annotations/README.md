@@ -53,7 +53,7 @@ build `Fir` programs by hand.
 | A-UB1 | `@[unboxed] mix` on `UInt64` over a packed `Array UInt64` | accepted |
 | A-UB1P | A-UB1's source with no annotation | accepted |
 | A-UB2 | A-UB1 over `Nat` and `Array Nat` | `assert.unboxed` naming `mix` |
-| A-UB3 | `@[unboxed] mixW` on `UInt64`, no array (the scalar route) | `assert.unboxed` naming `mixW`: requires array-route layout |
+| A-UB3 | `@[unboxed] mixW` on `UInt64`, no array (the scalar route, checked against its raw layout) | `assert.unboxed` naming `mixW`: its lowering keeps a `natOverflow` exit |
 
 ## Object comparisons
 

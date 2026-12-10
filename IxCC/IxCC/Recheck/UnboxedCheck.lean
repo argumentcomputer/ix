@@ -350,6 +350,17 @@ def funcHasBoxedOrTaggedFallback (boxedProcs : List Lir.FunId) (P : Lir.Program)
     (lirCallees fn).any boxedProcs.contains
   | none => true
 
+/-- Diagnostic only: why `funcHasBoxedOrTaggedFallback boxedProcs P g` holds. Never consulted by
+the checks. -/
+def fallbackWhy (boxedProcs : List Lir.FunId) (P : Lir.Program) (g : Lir.FunId) : String :=
+  match P.funcs[g]? with
+  | none => "missing from the program"
+  | some fn =>
+    if boxedProcs.contains g then s!"{fn.name} is a boxed procedure"
+    else if lirHasNatOverflow fn then s!"{fn.name} has a natOverflow exit"
+    else s!"{fn.name} calls {((lirCallees fn).filter boxedProcs.contains).map fun h =>
+      ((P.funcs[h]?).map (·.name)).getD s!"{h}"}"
+
 /-- Top-level fail-closed `@[unboxed]` gate over `Reach(f)` in LIR program `P`:
 1. Fails closed when `arrLayout? = none` or `rcOwn? = none`;
 2. Verifies `reach` is closed in `P` and contains `f`;
@@ -370,12 +381,58 @@ def checkUnboxed (cfgSize : Nat) (arrLayout? : Option ArrLayout)
     throw "unboxed: ArrLayout failed arrLayoutOk validation"
   match reach.find? (funcHasBoxedOrTaggedFallback boxedProcs P) with
   | some g =>
-    throw s!"unboxed: function {g} has .fail .natOverflow or boxed ctor/array fallback"
+    throw s!"unboxed: function {g} has .fail .natOverflow or boxed ctor/array fallback \
+      ({fallbackWhy boxedProcs P g})"
   | none => pure ()
   match reach.find? (fun g => g < cfgSize && !funUnboxedFir rcOwn.fir L g) with
   | some g =>
     throw s!"unboxed: reachable user function {g} failed funUnboxedFir check \
       ({funUnboxedWhy rcOwn.fir L g})"
   | none => pure ()
+
+/-! ## The scalar route
+
+A program without array primitives lowers with the candidate's raw layout (`Cfg.Rc.Raw.withLayout`,
+a `Cfg.Rc.RawLayout`: 64-bit raw registers and raw results), not with an `ArrLayout`. The check
+runs `checkUnboxed` against that layout presented as an `ArrLayout` (`scalarArrLayout`, untrusted:
+`arrLayoutOk` re-validates it) and then requires, on every reachable user function, that the
+`ArrLayout` checked places exactly the registers and the result the raw layout places
+(`rawAgrees`). -/
+
+/-- The raw layout `R` as an `ArrLayout`: each raw register and raw result at width 64, under the
+shape certificate the producer infers. -/
+def scalarArrLayout (F : Fir.Program) (R : Cfg.Rc.RawLayout) : ArrLayout :=
+  { cert := (Fir.ShapeInfer.run F).1
+    vars := Src.NatMap.ofList (R.vars.toList.map fun (f, xs) =>
+      (f, Src.NatMap.ofList (xs.map (·, Src.Width.w64))))
+    rets := Src.NatMap.ofList (R.rets.map (·, Src.Width.w64)) }
+
+/-- Whether `L` places the parameters, locals, join parameters and result of `g` exactly as the
+raw layout `R` does: raw at width 64 iff `R` makes them raw. -/
+def rawAgrees (F : Fir.Program) (L : ArrLayout) (R : Cfg.Rc.RawLayout) (g : FunId) : Bool :=
+  match F.fun? g with
+  | none => false
+  | some fd =>
+    (fd.params.map (·.1) ++ codeLocalVars fd.body).all (fun x =>
+      L.varWidth g x == if R.isRaw g x then some .w64 else none) &&
+    L.retWidth g == if R.retRaw g then some .w64 else none
+
+/-- `checkUnboxed`, and on the scalar route (`raw? = some R`, the layout the lowering uses) the
+agreement of the checked layout with `R` on every reachable user function. -/
+def checkUnboxedRoute (cfgSize : Nat) (arrLayout? : Option ArrLayout)
+    (raw? : Option Cfg.Rc.RawLayout) (rcOwn? : Option InPlaceOwnCtx)
+    (boxedProcs : List Lir.FunId) (P : Lir.Program) (f : Lir.FunId) (reach : List Lir.FunId) :
+    Except String Unit := do
+  checkUnboxed cfgSize arrLayout? rcOwn? boxedProcs P f reach
+  match raw? with
+  | none => pure ()
+  | some R =>
+    let some L := arrLayout?
+      | throw "unboxed: requires verified ArrLayout (missing arrLayout rejected)"
+    let some rcOwn := rcOwn?
+      | throw "unboxed: requires plain-RC ownership context (missing rcOwn rejected)"
+    match reach.find? (fun g => g < cfgSize && !rawAgrees rcOwn.fir L R g) with
+    | some g => throw s!"unboxed: function {g}: the checked layout is not the scalar route's"
+    | none => pure ()
 
 end IxCC.Recheck.UnboxedCheck
