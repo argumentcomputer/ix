@@ -1,6 +1,8 @@
 import IxCCTests.Src.WordRules
 import IxCC.Src.AutoHints
 import IxCC.Recheck.Json
+import IxCC.Recheck.Readback
+import IxCC.Rt.Rc.View
 
 /-! Limb components a `word` entry names by statement (stages W-a and W-b,
 `Src.Table.statementWordOps`), on `fixtures/ixon-v4/src-statement-words`: a named closure and
@@ -266,6 +268,29 @@ def run (a : Assert) : IO (List String) := do
           let e := expected op x y c
           expectEq a (natOf rOn) (some e) s!"entry {op} {x} {y} {c}, with the entries"
           expectEq a (natOf rOff) (some e) s!"entry {op} {x} {y} {c}, without"
+  -- a word result reads back at `nat` (`Readback.discover`), and only as a number
+  match IxCC.Recheck.Readback.discover p default h32Id with
+  | .ok (sig, ty) =>
+    expect a (sig.inds.isEmpty && ty == .nat)
+      "discover reads mulHi32's UInt32 result at nat with no inductive rows"
+    let view := IxCC.Rt.Rc.Procs.Readback.treeView [] sig ty
+    expect a ((view (.nat 7)).isSome) "a word result observed as a number is accepted"
+    expect a ((view (.ctor 0 [.nat 7])).isNone)
+      "a word result presented as a constructor cell is refused"
+  | .error e => expect a false s!"discover refuses mulHi32's word result: {e}"
+  -- a word field reads at `nat`: a constructor cell in its place is refused
+  let wsig : IxCC.Rt.Sig := { inds := [[[.nat]]] }
+  expect a ((IxCC.Rt.Rc.Procs.Readback.fieldsView [] wsig [.nat] [.nat 3]).isSome)
+    "a word field observed as a number is accepted"
+  expect a ((IxCC.Rt.Rc.Procs.Readback.fieldsView [] wsig [.nat] [.ctor 0 [.nat 3]]).isNone)
+    "a word field presented as a constructor cell is refused"
+  -- the grounding reads a word only at its pinned width
+  match p.mkWord? .w32 5 with
+  | some v =>
+    expectEq a (p.asWord? .w32 v) (some 5) "a UInt32 tower reads as a word of width 32"
+    expectEq a (p.asWord? .w64 v) none "a UInt32 tower is not a word of width 64"
+    expectEq a (p.asWord? .w8 v) none "a UInt32 tower is not a word of width 8"
+  | none => expect a false "the fixture pins the width-32 word tower"
   -- erasure emits the Lam word primitives
   match IxCC.Lam.erase p l.checked with
   | .ok (L, _) =>

@@ -198,6 +198,7 @@ def lower (p : Src.Program) (ctors : List Lam.CtorInfo) : Nat → Shape → M Rt
     match shape with
     | .nat => return .nat
     | .ind ind _ args =>
+      if isWord p shape then return .nat
       if (arrElem? p shape).isSome && !hasArray p then
         fail "array result on a route without array lowering (no array entry in the table)"
       if isArrayHead p ind then
@@ -258,13 +259,14 @@ def discoverRaw (p : Src.Program) (C : Cfg.Program) (c : Src.CId) : Except Strin
 def findRef (shapes : List Shape) (shape : Shape) : Option Rt.FoTy :=
   (shapes.zipIdx.find? fun (s, _) => s == shape).map fun (_, i) => .ind i
 
-/-- The readback type of a shape: `nat`; an array (or leaf wrapper) as `arr`
-of its observed element shape's type; any other inductive instance by its
-index in `shapes`. -/
+/-- The readback type of a shape: `nat`, and a pinned word as `nat` (erasure unboxes it to its
+number); an array (or leaf wrapper) as `arr` of its observed element shape's type; any other
+inductive instance by its index in `shapes`. -/
 def shapeRef (p : Src.Program) (shapes : List Shape) : Shape → Option Rt.FoTy
   | .nat => some .nat
   | .ind A ls args =>
-    if isArrayHead p A then
+    if isWord p (.ind A ls args) then some .nat
+    else if isArrayHead p A then
       match args with
       | [e] => if isWord p e then some (.arr .nat) else (shapeRef p shapes e).map .arr
       | _ => none
@@ -622,19 +624,27 @@ theorem discoverRaw_root {p : Src.Program} {C : Cfg.Program} {c : Src.CId} {q : 
             subst h
             rfl
 
-/-- A non-array inductive instance's readback type is its index in `shapes`;
-an array's is an array type. -/
+/-- A pinned word's readback type is `nat`; another array instance's is an array type; any other
+inductive instance's is its index in `shapes`. -/
 theorem shapeRef_ind_cases {p : Src.Program} {shapes : List Shape} {A : Src.CId} {ls : List Nat}
     {args : List Shape} {t : Rt.FoTy} (h : shapeRef p shapes (.ind A ls args) = some t) :
-    (arrElem? p (.ind A ls args) ≠ none ∧ ∃ t', t = .arr t') ∨
-      (arrElem? p (.ind A ls args) = none ∧ findRef shapes (.ind A ls args) = some t) := by
+    (isWord p (.ind A ls args) = true ∧ t = .nat) ∨
+      (isWord p (.ind A ls args) = false ∧ arrElem? p (.ind A ls args) ≠ none ∧ ∃ t', t = .arr t') ∨
+      (isWord p (.ind A ls args) = false ∧ arrElem? p (.ind A ls args) = none ∧
+        findRef shapes (.ind A ls args) = some t) := by
   unfold shapeRef at h
+  by_cases hwd : isWord p (.ind A ls args) = true
+  · simp only [hwd, ↓reduceIte, Option.some.injEq] at h
+    exact .inl ⟨hwd, h.symm⟩
+  have hwd' : isWord p (.ind A ls args) = false := by simpa using hwd
+  simp only [hwd', Bool.false_eq_true, ↓reduceIte] at h
+  refine .inr ?_
   unfold arrElem?
   by_cases ha : isArrayHead p A = true
   · simp only [ha, ↓reduceIte] at h ⊢
     rcases args with _ | ⟨e, _ | ⟨_, _⟩⟩
     · cases h
-    · refine .inl ⟨by simp, ?_⟩
+    · refine .inl ⟨hwd', by simp, ?_⟩
       simp only at h
       split at h
       · exact ⟨.nat, (Option.some.inj h).symm⟩
@@ -644,19 +654,20 @@ theorem shapeRef_ind_cases {p : Src.Program} {shapes : List Shape} {A : Src.CId}
   · simp only [ha, Bool.false_eq_true, ↓reduceIte] at h ⊢
     by_cases hw : isLeafWrapper p (.ind A ls args) = true
     · simp only [hw, ↓reduceIte, Option.some.injEq] at h
-      exact .inl ⟨by simp [hw], .nat, h.symm⟩
+      exact .inl ⟨hwd', by simp [hw], .nat, h.symm⟩
     · simp only [hw, Bool.false_eq_true, ↓reduceIte] at h ⊢
-      exact .inr ⟨by simp, h⟩
+      exact .inr ⟨hwd', by simp, h⟩
 
-/-- At an array shape, the readback type is an array of the element shape's
-readback type. -/
+/-- At an array shape that is not a pinned word, the readback type is an array of the element
+shape's readback type. -/
 theorem shapeRef_of_arrElem {p : Src.Program} {shapes : List Shape} {s e : Shape} {t : Rt.FoTy}
-    (he : arrElem? p s = some e) (h : shapeRef p shapes s = some t) :
+    (hnw : isWord p s = false) (he : arrElem? p s = some e) (h : shapeRef p shapes s = some t) :
     ∃ t', t = .arr t' ∧ shapeRef p shapes e = some t' := by
   cases s with
   | nat => cases he
   | ind A ls args =>
     unfold shapeRef at h
+    simp only [hnw, Bool.false_eq_true, ↓reduceIte] at h
     unfold arrElem? at he
     by_cases ha : isArrayHead p A = true
     · simp only [ha, ↓reduceIte] at h he

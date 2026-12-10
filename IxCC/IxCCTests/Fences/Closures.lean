@@ -231,3 +231,15 @@ position becomes a tail call only within the convention's argument registers
 
 /-- info: 'IxCC.Recheck.maxTailArgs_eq' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Recheck.maxTailArgs_eq
+
+/-! The word positions of `Recheck.TreeShape`/`ResultShape`/`PlainShape` change nothing at a
+shape or root that reaches no pinned word. -/
+
+/-- info: 'IxCC.Recheck.treeShape_iff_tree₀' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Recheck.treeShape_iff_tree₀
+
+/-- info: 'IxCC.Recheck.resultShape_iff_result₀' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Recheck.resultShape_iff_result₀
+
+/-- info: 'IxCC.Recheck.plainShape_iff_plain₀' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.plainShape_iff_plain₀

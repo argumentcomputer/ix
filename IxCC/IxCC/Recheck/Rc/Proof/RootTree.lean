@@ -52,18 +52,22 @@ open IxCC.Lam.Erase.Proof (CheckedProgram)
 mutual
 
 /-- **An observation of a ground first-order shape**: a natural number at
-`Nat`; at an array shape (`Readback.arrElem?`: an `Array` instance, or a one-field wrapper of an
+`Nat`; a natural number at a pinned word (erasure unboxes a word to its number);
+at an array shape (`Readback.arrElem?`: an `Array` instance, or a one-field wrapper of an
 array of numbers or words), an array whose elements are observations of the element
 shape (a word element as a number); at an instance of any other inductive
 `ind` with constructors `keys`, its constructor `k` (at index `tag`) whose
 fields are observations of the shapes of `k`'s field types at the instance. -/
 inductive TreeShape (p : Src.Program) : Readback.Shape → Obs → Prop
   | nat (n : Nat) : TreeShape p .nat (.nat n)
-  | arr {s e : Readback.Shape} {os : List Obs} (he : Readback.arrElem? p s = some e)
+  | word {s : Readback.Shape} (n : Nat) (hw : Readback.isWord p s = true) : TreeShape p s (.nat n)
+  | arr {s e : Readback.Shape} {os : List Obs} (hnw : Readback.isWord p s = false)
+      (he : Readback.arrElem? p s = some e)
       (hos : TreeShapes p (List.replicate os.length e) os) : TreeShape p s (.arr os)
   | ctor {ind : Src.CId} {ls : List Nat} {args : List Readback.Shape} {nl np : Nat}
       {tyI : Src.Term} {keys : List Src.CId} {tag : Nat} {k : Src.CId}
       {fields : List Readback.Shape} {fs : List Obs}
+      (hnw : Readback.isWord p (.ind ind ls args) = false)
       (hna : Readback.arrElem? p (.ind ind ls args) = none)
       (hind : p.decl? ind = some (.induct true nl np 0 tyI keys)) (hk : keys[tag]? = some k)
       (hf : Readback.fieldShapes p (.ind ind ls args) k = .ok (tag, fields))
@@ -76,6 +80,87 @@ inductive TreeShapes (p : Src.Program) : List Readback.Shape → List Obs → Pr
       TreeShape p s o → TreeShapes p ss os → TreeShapes p (s :: ss) (o :: os)
 
 end
+
+mutual
+
+/-- `TreeShape` without word positions: a pinned word is an inductive instance like any other.
+It agrees with `TreeShape` on shapes that reach no word (`treeShape_iff_tree₀`). -/
+inductive TreeShape₀ (p : Src.Program) : Readback.Shape → Obs → Prop
+  | nat (n : Nat) : TreeShape₀ p .nat (.nat n)
+  | arr {s e : Readback.Shape} {os : List Obs} (he : Readback.arrElem? p s = some e)
+      (hos : TreeShapes₀ p (List.replicate os.length e) os) : TreeShape₀ p s (.arr os)
+  | ctor {ind : Src.CId} {ls : List Nat} {args : List Readback.Shape} {nl np : Nat}
+      {tyI : Src.Term} {keys : List Src.CId} {tag : Nat} {k : Src.CId}
+      {fields : List Readback.Shape} {fs : List Obs}
+      (hna : Readback.arrElem? p (.ind ind ls args) = none)
+      (hind : p.decl? ind = some (.induct true nl np 0 tyI keys)) (hk : keys[tag]? = some k)
+      (hf : Readback.fieldShapes p (.ind ind ls args) k = .ok (tag, fields))
+      (hfs : TreeShapes₀ p fields fs) : TreeShape₀ p (.ind ind ls args) (.ctor k fs)
+
+/-- `TreeShapes` over `TreeShape₀`. -/
+inductive TreeShapes₀ (p : Src.Program) : List Readback.Shape → List Obs → Prop
+  | nil : TreeShapes₀ p [] []
+  | cons {s : Readback.Shape} {o : Obs} {ss : List Readback.Shape} {os : List Obs} :
+      TreeShape₀ p s o → TreeShapes₀ p ss os → TreeShapes₀ p (s :: ss) (o :: os)
+
+end
+
+/-- A set of shapes closed under array elements and constructor fields, none of them a pinned
+word: every shape reachable from a member is in the set and is not a word. -/
+def WordFree (p : Src.Program) (S : List Readback.Shape) : Prop :=
+  ∀ s ∈ S, Readback.isWord p s = false ∧
+    (∀ e, Readback.arrElem? p s = some e → e ∈ S) ∧
+    (∀ k tag fs, Readback.fieldShapes p s k = .ok (tag, fs) → ∀ f ∈ fs, f ∈ S)
+
+mutual
+
+private theorem tree_of_tree₀ {p : Src.Program} {S : List Readback.Shape} (hS : WordFree p S) :
+    ∀ {s : Readback.Shape} {o : Obs}, s ∈ S → TreeShape₀ p s o → TreeShape p s o
+  | _, _, _, .nat n => .nat n
+  | _, _, hs, .arr he hos =>
+    .arr (hS _ hs).1 he (trees_of_trees₀ hS (fun f hf => by
+      rw [List.eq_of_mem_replicate hf]; exact (hS _ hs).2.1 _ he) hos)
+  | _, _, hs, .ctor hna hind hk hf hfs =>
+    .ctor (hS _ hs).1 hna hind hk hf (trees_of_trees₀ hS (fun f hf' => (hS _ hs).2.2 _ _ _ hf f hf') hfs)
+
+private theorem trees_of_trees₀ {p : Src.Program} {S : List Readback.Shape} (hS : WordFree p S) :
+    ∀ {ss : List Readback.Shape} {os : List Obs}, (∀ f ∈ ss, f ∈ S) → TreeShapes₀ p ss os →
+      TreeShapes p ss os
+  | _, _, _, .nil => .nil
+  | _, _, hss, .cons h hs =>
+    .cons (tree_of_tree₀ hS (hss _ List.mem_cons_self) h)
+      (trees_of_trees₀ hS (fun f hf => hss f (List.mem_cons_of_mem _ hf)) hs)
+
+end
+
+mutual
+
+private theorem tree₀_of_tree {p : Src.Program} {S : List Readback.Shape} (hS : WordFree p S) :
+    ∀ {s : Readback.Shape} {o : Obs}, s ∈ S → TreeShape p s o → TreeShape₀ p s o
+  | _, _, _, .nat n => .nat n
+  | _, _, hs, .word _ hw => by simp [(hS _ hs).1] at hw
+  | _, _, hs, .arr _ he hos =>
+    .arr he (trees₀_of_trees hS (fun f hf => by
+      rw [List.eq_of_mem_replicate hf]; exact (hS _ hs).2.1 _ he) hos)
+  | _, _, hs, .ctor _ hna hind hk hf hfs =>
+    .ctor hna hind hk hf (trees₀_of_trees hS (fun f hf' => (hS _ hs).2.2 _ _ _ hf f hf') hfs)
+
+private theorem trees₀_of_trees {p : Src.Program} {S : List Readback.Shape} (hS : WordFree p S) :
+    ∀ {ss : List Readback.Shape} {os : List Obs}, (∀ f ∈ ss, f ∈ S) → TreeShapes p ss os →
+      TreeShapes₀ p ss os
+  | _, _, _, .nil => .nil
+  | _, _, hss, .cons h hs =>
+    .cons (tree₀_of_tree hS (hss _ List.mem_cons_self) h)
+      (trees₀_of_trees hS (fun f hf => hss f (List.mem_cons_of_mem _ hf)) hs)
+
+end
+
+/-- **On shapes that reach no word, `TreeShape` is `TreeShape₀`**: the word position the
+observation of a pinned word adds changes nothing on a shape all of whose reachable positions
+(array elements, constructor fields) are not words. -/
+theorem treeShape_iff_tree₀ {p : Src.Program} {S : List Readback.Shape} (hS : WordFree p S)
+    {s : Readback.Shape} (hs : s ∈ S) (o : Obs) : TreeShape p s o ↔ TreeShape₀ p s o :=
+  ⟨tree₀_of_tree hS hs, tree_of_tree₀ hS hs⟩
 
 /-- **The constructor trees root `c`'s declared type describes**: `c` is
 monomorphic, its result type has a ground first-order shape, and `o` is an
@@ -95,6 +180,46 @@ def PlainShape (p : Src.Program) (c : Src.CId) (o : Obs) : Prop :=
 /-- An optional observation of the root's `PlainShape`. -/
 def PlainShapeOpt (p : Src.Program) (c : Src.CId) (ov : Option Obs) : Prop :=
   ∃ o, ov = some o ∧ PlainShape p c o
+
+/-- `RootTreeShape` over `TreeShape₀`. -/
+def RootTreeShape₀ (p : Src.Program) (c : Src.CId) (o : Obs) : Prop :=
+  ∃ d s, p.decl? c = some d ∧ d.lvls = 0 ∧ Readback.shape? p 128 [] [] d.type.pis.2 = some s ∧
+    TreeShape₀ p s o
+
+/-- `PlainShape` over `ResultShape₀` and `RootTreeShape₀`: the definition without word
+positions. -/
+def PlainShape₀ (p : Src.Program) (c : Src.CId) (o : Obs) : Prop :=
+  match resultTy p c with
+  | none => RootTreeShape₀ p c o
+  | some _ => ResultShape₀ p c o
+
+/-- Root `c`'s declared result shape lies in a word-free set (`WordFree`): no position reachable
+from it is a pinned word. -/
+def RootWordFree (p : Src.Program) (c : Src.CId) : Prop :=
+  ∀ d s, p.decl? c = some d → Readback.shape? p 128 [] [] d.type.pis.2 = some s →
+    ∃ S, s ∈ S ∧ WordFree p S
+
+/-- **At a root whose result reaches no word, `PlainShape` is `PlainShape₀`**: the word
+positions change the described results of no other root. -/
+theorem plainShape_iff_plain₀ {p : Src.Program} {c : Src.CId} (hc : RootWordFree p c) (o : Obs) :
+    PlainShape p c o ↔ PlainShape₀ p c o := by
+  unfold PlainShape PlainShape₀
+  cases resultTy p c with
+  | none =>
+    simp only
+    constructor
+    · rintro ⟨d, s, hd, hl, hs, ht⟩
+      obtain ⟨S, hsS, hS⟩ := hc d s hd hs
+      exact ⟨d, s, hd, hl, hs, (treeShape_iff_tree₀ hS hsS o).1 ht⟩
+    · rintro ⟨d, s, hd, hl, hs, ht⟩
+      obtain ⟨S, hsS, hS⟩ := hc d s hd hs
+      exact ⟨d, s, hd, hl, hs, (treeShape_iff_tree₀ hS hsS o).2 ht⟩
+  | some _ =>
+    simp only
+    refine resultShape_iff_result₀ (fun t s hres hs => ?_) o
+    obtain ⟨d, hd, rfl⟩ := resultType?_some hres
+    obtain ⟨S, hsS, hS⟩ := hc d s hd hs
+    exact (hS s hsS).1
 
 /-! ## Totality on constructor trees -/
 
@@ -122,13 +247,22 @@ theorem treeShape_view {p : Src.Program} {C : Cfg.Program} {shapes : List Readba
     simp only [Readback.shapeRef, Option.some.injEq] at ht
     subst ht
     exact ⟨.nat n, by rw [Rt.Rc.Procs.Readback.treeView]⟩
-  | _, _, @TreeShape.arr _ _ _ os he hos, t, ht => by
-    obtain ⟨t', rfl, ht'⟩ := Readback.shapeRef_of_arrElem he ht
+  | _, _, @TreeShape.word _ s n hw, t, ht => by
+    cases s with
+    | nat => simp [Readback.isWord] at hw
+    | ind A ls args =>
+      rcases Readback.shapeRef_ind_cases ht with ⟨-, rfl⟩ | ⟨hnw, -⟩ | ⟨hnw, -⟩
+      · exact ⟨.nat n, by rw [Rt.Rc.Procs.Readback.treeView]⟩
+      · rw [hnw] at hw; cases hw
+      · rw [hnw] at hw; cases hw
+  | _, _, @TreeShape.arr _ _ _ os hnw he hos, t, ht => by
+    obtain ⟨t', rfl, ht'⟩ := Readback.shapeRef_of_arrElem hnw he ht
     obtain ⟨ws, hws⟩ := treeShapes_view hm hos (mapM_replicate_some ht' os.length)
     exact ⟨.arr ws, by rw [Rt.Rc.Procs.Readback.treeView]; simp [hws]⟩
-  | _, _, @TreeShape.ctor _ ind ls args _ _ _ keys tag k fields fs hna hind hk hf hfs, t, ht => by
+  | _, _, @TreeShape.ctor _ ind ls args _ _ _ keys tag k fields fs hnw hna hind hk hf hfs, t, ht => by
     obtain ⟨hlen, hrows⟩ := hm
-    rcases Readback.shapeRef_ind_cases ht with ⟨hne, -⟩ | ⟨-, ht⟩
+    rcases Readback.shapeRef_ind_cases ht with ⟨hw, -⟩ | ⟨-, hne, -⟩ | ⟨-, -, ht⟩
+    · rw [hnw] at hw; cases hw
     · exact absurd hna hne
     simp only [Readback.findRef, Option.map_eq_some_iff] at ht
     obtain ⟨⟨s', idx⟩, hfind, rfl⟩ := ht
@@ -353,7 +487,14 @@ theorem Front.view_plainShape {cfg : Config} {P : Src.Program} {cert : Cert} {f 
         rw [hres] at hres'
         cases hres'
         exact absurd hN hBN
-      | enum hres hhead hIN hIB _ _ =>
+      | word _ hres hhead hIB _ _ =>
+        obtain ⟨B, hB, _, hres'⟩ := hB
+        rw [hres] at hres'
+        cases hres'
+        simp only [Src.Term.spine, Src.Term.spine.go, Src.Term.const.injEq] at hhead
+        obtain ⟨rfl, -⟩ := hhead
+        exact absurd hB hIB
+      | enum hres hhead hIN hIB _ _ _ =>
         obtain ⟨B, hB, _, hres'⟩ := hB
         rw [hres] at hres'
         cases hres'
@@ -366,6 +507,7 @@ theorem Front.view_plainShape {cfg : Config} {P : Src.Program} {cert : Cert} {f 
       treeView_flat _ _ _ (by
         cases hs with
         | nat n _ _ => exact .inl ⟨n, rfl⟩
+        | word n _ _ _ _ _ => exact .inl ⟨n, rfl⟩
         | bool _ _ _ _ => exact .inr ⟨_, rfl⟩
         | enum _ _ _ _ _ _ => exact .inr ⟨_, rfl⟩)
     refine ⟨w, ?_⟩
@@ -533,7 +675,14 @@ theorem Front.view_plainShape_unified {cfg : Config} {P : Src.Program} {cert : C
         rw [hres] at hres'
         cases hres'
         exact absurd hN hBN
-      | enum hres hhead hIN hIB _ _ =>
+      | word _ hres hhead hIB _ _ =>
+        obtain ⟨B, hB, _, hres'⟩ := hB
+        rw [hres] at hres'
+        cases hres'
+        simp only [Src.Term.spine, Src.Term.spine.go, Src.Term.const.injEq] at hhead
+        obtain ⟨rfl, -⟩ := hhead
+        exact absurd hB hIB
+      | enum hres hhead hIN hIB _ _ _ =>
         obtain ⟨B, hB, _, hres'⟩ := hB
         rw [hres] at hres'
         cases hres'
@@ -546,6 +695,7 @@ theorem Front.view_plainShape_unified {cfg : Config} {P : Src.Program} {cert : C
       treeView_flat _ _ _ (by
         cases hs with
         | nat n _ _ => exact .inl ⟨n, rfl⟩
+        | word n _ _ _ _ _ => exact .inl ⟨n, rfl⟩
         | bool _ _ _ _ => exact .inr ⟨_, rfl⟩
         | enum _ _ _ _ _ _ => exact .inr ⟨_, rfl⟩)
     refine ⟨w, ?_⟩
