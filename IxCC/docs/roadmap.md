@@ -1087,7 +1087,7 @@ ownership checker's own, which the captured-work budget bounds
 - `RcReplay.runFrontUnified` runs the ownership check three times on the same map:
   at admission (`Own.Plain.Certificate.admit`), in the program gate
   (`checkScopedProgramAuto`) and in the lowering
-  (`ArrayPublic.lower`'s or `Native.lowerAuto`'s gate); the budget bounds each run, and the
+  (`ArrayPublic.lower`'s gate); the budget bounds each run, and the
   proofs use each, but two of the runs could be read from the first.
 
 ### Resource soundness

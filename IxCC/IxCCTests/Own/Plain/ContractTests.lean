@@ -4,7 +4,6 @@ import IxCC.Own.Plain.Proof.Owned.DeepSimulation
 import IxCC.Own.Plain.Proof.Certificate
 import IxCC.Own.Plain.Proof.Auto
 import IxCC.Own.Plain.Proof.NoRcEval
-import IxCC.Cfg.Rc.Proof.Deep.ControlSteps
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Recheck.Rc.RawReplay
 import IxCC.Recheck.OptReplayCore
@@ -593,9 +592,6 @@ private def arrExtractDunBody : Code :=
 
 /-- info: 'IxCC.Own.Plain.checkOwnedAuto_export_reclaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkOwnedAuto_export_reclaims
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.deep_public_entry_eval_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.deep_public_entry_eval_sim
 
 /-- info: 'IxCC.Recheck.RcReplay.loaded_run_refines_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.loaded_run_refines_unified

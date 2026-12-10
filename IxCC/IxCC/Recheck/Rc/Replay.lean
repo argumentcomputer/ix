@@ -293,13 +293,10 @@ structure Artifact where
 
 /-! ## Certified RC Array & Unified Replay
 
-The plain-RC replay with array-aware dispatch (`Cfg.Rc.Public.lowerUnifiedAuto`):
-* Array-free programs admitted with deep uniqueness execute `Cfg.Rc.Public.lowerAuto` +
-  `Layout.env`
-* Every other program lowers through `Cfg.Rc.ArrayPublic.lower` (verified static `ElemKind` +
-  width-parametric raw scalar registers via `Cfg.Rc.ArrayNative.verifiedArrLayout` and
-  `Rt.LowerRaw`, unified `Gen.decArr`, static boxed/packed array runtime procedures, and tight
-  per-procedure clobbers `layout.arrEnv`). -/
+The plain-RC replay (`Cfg.Rc.Public.lowerUnifiedAuto`): every program lowers through
+`Cfg.Rc.ArrayPublic.lower` (verified static `ElemKind` + width-parametric raw scalar registers
+via `Cfg.Rc.ArrayNative.verifiedArrLayout` and `Rt.LowerRaw`, unified `Gen.decArr`, static
+boxed/packed array runtime procedures, and tight per-procedure clobbers `layout.arrEnv`). -/
 
 /-- Certificate for direct FIR-level certified RC compilation (including array primitives). -/
 structure ArrFirCert where
@@ -322,9 +319,9 @@ def ArrFirFront.reps (f : ArrFirFront) : Lir.FunId → Option (List Xv.Stacking.
 def ArrFirFront.layout (f : ArrFirFront) : Cfg.Rc.Native.Layout :=
   ⟨f.cfg.base.size, f.cfg.base.ctors.filter (fun c => c.arity > 0)⟩
 
-/-- On the array lowering (`Cfg.Rc.Public.usesArrLowering`), `Gen.decArr` and the boxed array
-runtime procedures use the tight per-procedure clobber environment `layout.arrEnv base`; the deep
-static-free lowering uses `layout.env base`. -/
+/-- `Gen.decArr` and the boxed array runtime procedures of the array lowering use the tight
+per-procedure clobber environment `layout.arrEnv base` (`Cfg.Rc.Public.usesArrLowering` is
+always `true`). -/
 def ArrFirFront.env (f : ArrFirFront) (base : Xv.Xl.Env) : Xv.Xl.Env :=
   if Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs then
     f.layout.arrEnv base
@@ -377,8 +374,8 @@ def runArrFir (cfg : Config) (fir : Fir.Program) (c : ArrFirCert)
   let backend ← (Backend.finish xl.main stacked program exports provenance).mapError Err.ofBackend
   return { front := f, xv, xl, stacked, program, exports, backend }
 
-/-- Clobber environment for `Front`: the tight per-procedure `layout.arrEnv base` on the array
-lowering (`Cfg.Rc.Public.usesArrLowering`), `layout.env base` on the deep static-free one. -/
+/-- Clobber environment for `Front`: the tight per-procedure `layout.arrEnv base` of the array
+lowering (`Cfg.Rc.Public.usesArrLowering` is always `true`). -/
 def Front.envUnified (f : Front) (base : Xv.Xl.Env) : Xv.Xl.Env :=
   if Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs then
     f.layout.arrEnv base

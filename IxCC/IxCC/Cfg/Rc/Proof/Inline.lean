@@ -2685,7 +2685,7 @@ def inlineStepClock (p : Lir.Program) (k : Nat) : Nat := k + 15360 * Lir.fuelFor
 theorem le_inlineStepClock (p : Lir.Program) (k : Nat) : k ≤ inlineStepClock p k :=
   Nat.le_add_right k _
 
-/-- Target-indexed clock map for `inlineProgram`, `InlineWrappers`, `FastDec`, `StaticFree`,
+/-- Target-indexed clock map for `inlineProgram`, `InlineWrappers`, `FastDec`,
 dead-runtime pruning, and `splitCriticalEdges`. -/
 def inlineClock (p : Lir.Program) (k : Nat) : Nat :=
   inlineStepClock p (inlineStepClock p (inlineStepClock p (inlineStepClock p k)))

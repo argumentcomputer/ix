@@ -1973,7 +1973,7 @@ theorem arenaSync_concrete_reuse {slots : List Slot} {lists : Nat → List Word}
   intro c hc
   rw [liveClassCount_relabel, hsync.live_eq c hc]
 
-/-- Single unique-leaf recycle (`Gen.freeLeaf_caller_complete_frame` via `Gen.recycleSlots` +
+/-- Single unique-leaf recycle (`Array.freeLeaf_release_unified` via `Gen.recycleSlots` +
 `Gen.pushFree`) simulates `.free parent.cls` with zero bump advance and preserves `ArenaSync`,
 `WithinNeed`, and `BoundaryIdle`. -/
 theorem arenaSync_freeLeaf_step {nc : Bool} {cmax : Nat}
@@ -2029,10 +2029,9 @@ theorem arenaSync_freeLeaf_step {nc : Bool} {cmax : Nat}
       simp [profileInc, Gen.pushFree, hsync.free_eq parent.cls hc]
     · simp [profileInc, Gen.pushFree, hcc, hsync.free_eq c hc]
 
-/-- Arbitrary concrete release (`Gen.AllocatorReady.release_caller_ready` /
-`Gen.freeDeep_caller_complete_frame`) conserving per-class slot totals and never creating live
-cells simulates into a batch of `.free c` operations on `RcArena` with zero bump advance,
-preserving `ArenaSync` and `WithinNeed need`. -/
+/-- Arbitrary concrete release (`Gen.AllocatorReady.release_caller_ready`) conserving per-class
+slot totals and never creating live cells simulates into a batch of `.free c` operations on
+`RcArena` with zero bump advance, preserving `ArenaSync` and `WithinNeed need`. -/
 theorem arenaSync_concrete_release_step {nc : Bool} {cmax : Nat}
     {heap heap' : Heap nc} {addresses addresses' : AddressMap}
     {mem mem' : X86.Memory} {external external' : Nat → Nat}

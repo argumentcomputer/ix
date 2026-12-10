@@ -4,8 +4,8 @@ import IxCC.Recheck.Rc.Proof.Parts
 import IxCC.Recheck.Rc.Proof.SourceSound
 import IxCC.Recheck.Proof.Back
 import IxCC.Rt.Proof.Roots
-import IxCC.Cfg.Rc.Proof.Deep.Auto
-import IxCC.Cfg.Rc.Proof.Deep.ControlSteps
+import IxCC.Cfg.Rc.Proof.Auto
+import IxCC.Cfg.Rc.Proof.Physical.NumericInputs
 import IxCC.Cfg.Rc.Proof.Native.Public
 import IxCC.Cfg.Rc.Proof.Native.Consume
 import IxCC.Cfg.Rc.Proof.Prune

@@ -486,8 +486,8 @@ structure PhysState (nc : Bool) (cmax : Nat) (context base limit : Word) where
 /-- Single concrete allocator step on `PhysState` corresponding to IxCC's verified LIR operations:
 - `alloc`: concrete `Gen.allocProgram L` reservation (`reserve_free` or `reserve_bump`) + slot publication;
 - `reuse`: concrete in-place reuse (`Gen.inPlace_ready` via `Gen.relabelSlot`);
-- `freeLeaf`: concrete single unique-leaf recycle (`Gen.freeLeaf_caller_complete_frame`);
-- `release`: concrete multi-cell release (`Gen.AllocatorReady.release_caller_ready` / `Gen.freeDeep_caller_complete_frame`);
+- `freeLeaf`: concrete single unique-leaf recycle (`Array.freeLeaf_release_unified`);
+- `release`: concrete multi-cell release (`Gen.AllocatorReady.release_caller_ready`);
 - `inc`: concrete reference-count increment (`Gen.AllocatorReady.increment_ready`) or immediate no-op. -/
 inductive ConcreteStep {nc : Bool} {cmax : Nat} {context base limit : Word}
     (need : ClassProfile) :
