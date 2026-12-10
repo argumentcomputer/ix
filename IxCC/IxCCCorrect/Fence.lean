@@ -1,4 +1,10 @@
 import IxCCCorrect.GroundExtRes
+import IxCCCorrect.GroundArrayExt
+import IxCCCorrect.ExtRead
+import IxCCCorrect.ExtShape
+import IxCCCorrect.GroundExtDirect
+import IxCCCorrect.GroundObject
+import IxCCCorrect.GroundObjectT
 import IxCCCorrect.Claim
 import IxCCCorrect.Tiers
 import IxCCCorrect.AdmitsKernel
@@ -773,7 +779,6 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.agrees_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.agrees_unique
 
-
 /-! ### The install pass's closure (`IxCCCorrect.ReadClosure`) -/
 
 /-- info: 'IxCC.Correct.Closure.heldIn_of_find' depends on axioms: [propext, Quot.sound] -/
@@ -1171,6 +1176,9 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Shape.Codec.decode_encode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Shape.Codec.decode_encode
 
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_enforced_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_enforced_grounded
+
 /-- info: 'IxCC.Correct.Embedded.shipped_of_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Embedded.shipped_of_grounded
 
@@ -1232,10 +1240,101 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.checkArtifactGroundedExt_object_sound_rc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_object_sound_rc
 
--- the theorem each data-result status line names exists under that name
-#guard IxCC.Cli.groundedDataTheorem .noOpt == (``IxCC.Correct.checkGroundReplayExt_object_sound).toString
-#guard IxCC.Cli.groundedDataTheorem .rc == (``IxCC.Correct.checkArtifactGroundedExt_object_sound_rc).toString
-#guard IxCC.Cli.groundedDataTheorem .opt == (``IxCC.Correct.checkArtifactGroundedExt_object_sound).toString
-
 /-- info: 'IxCC.Correct.checkArtifactGroundedExt_ground' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_ground
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_rc_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_rcOpt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_rcOpt_object_sound
+
+/-! ## `IxCCCorrect.GroundArrayExt` -/
+
+/-- info: 'IxCC.Correct.checkGroundReplayAExt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayAExt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_rcOpt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_rcOpt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_rc_object_sound
+
+/-! ## `IxCCCorrect.GroundObject` -/
+
+/-- info: 'IxCC.Correct.checkArtifactGrounded_rcOpt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGrounded_rcOpt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGrounded_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGrounded_rc_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGrounded_opt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGrounded_opt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGrounded_zero_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGrounded_zero_object_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplay_zero_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplay_zero_object_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplay_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplay_rc_object_sound
+
+/-! ## `IxCCCorrect.GroundObjectT` -/
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedT_rcOpt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedT_rcOpt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedT_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedT_rc_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedT_opt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedT_opt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedT_zero_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedT_zero_object_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplayT_zero_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayT_zero_object_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplayT_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayT_rc_object_sound
+
+/-! ## `IxCCCorrect.ExtRead` -/
+
+/-- info: 'IxCC.Correct.groundCheckExtResR_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckExtResR_ok
+
+/-- info: 'IxCC.Correct.groundCheckAExtResR_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAExtResR_ok
+
+/-- info: 'IxCC.Correct.ExtRead.kreadExt_of_view' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.ExtRead.kreadExt_of_view
+
+/-! ## `IxCCCorrect.ExtShape` -/
+
+/-- info: 'IxCC.Correct.ExtShape.foValExtRPB_exists' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.ExtShape.foValExtRPB_exists
+
+/-- info: 'IxCC.Correct.ExtShape.dataRes_reads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.ExtShape.dataRes_reads
+
+/-! ## `IxCCCorrect.GroundExtDirect` -/
+
+/-- info: 'IxCC.Correct.checkGroundReplayExt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayExt_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_rc_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_rc_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_rcOpt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_rcOpt_direct
+
+/-- info: 'IxCC.Correct.checkGroundReplayAExt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayAExt_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_rc_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_rc_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_rcOpt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_rcOpt_direct

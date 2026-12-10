@@ -263,7 +263,12 @@ def illTyped (a : Assert) : IO String := do
 def treeShape? (p : Src.Program) : Nat → Readback.Shape → Obs → Bool
   | 0, _, _ => false
   | _ + 1, .nat, .nat _ => true
+  | fuel + 1, s, .arr os =>
+    match Readback.arrElem? p s with
+    | some e => os.all fun o => treeShape? p fuel e o
+    | none => false
   | fuel + 1, s@(.ind ind _ _), .ctor k fs =>
+    (Readback.arrElem? p s).isNone &&
     match p.decl? ind with
     | some (.induct true _ _ 0 _ keys) =>
       match Readback.fieldShapes p s k with

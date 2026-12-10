@@ -1,4 +1,5 @@
 import IxCC.Rt.Layout
+import IxCC.Rt.Rc.Array.Kind
 import IxCC.X86.State
 
 /-! # Readback (the Phase 1 fragment)
@@ -15,6 +16,19 @@ constructor trees in the region.
   is `none`) gives the tag and the field count, which must match the
   constructor's field types in `sig`; the fields are the words at `8 + 8j`,
   read back at their types. `fuel` bounds the depth (`(limit − base)/8`).
+* `arr t`: an array of `t`s (a `ByteArray` is `arr nat`), read as Fir reads an
+  array value: the list of its elements, `Obs.arr`. An odd word is a field-less
+  array, `[]` (the empty array is the immediate `1`; Fir's array observation
+  ignores the constructor tag, and so does this one). An even word is either an
+  array cell whose header tag names its element kind (`Rc.Array.ElemKind`), with
+  the size at `+8` and the elements from `+24`, or a constructor-layout cell
+  (any other tag) whose `scan` fields at `8 + 8j` are the elements. Boxed
+  elements, and constructor-layout fields, are read back at `t`; packed elements
+  are raw values, read only at `t = nat`. Any element kind reads back, since an
+  erased `ByteArray` and an `Array UInt8` share one value. As at `ind`, this is a
+  reading of the word at the given type: whether the value has that type is
+  decided by the typing and view judgments (`Rt.Proof.Typed`, the tree view), not
+  by the readback.
 
 The header's `rc` and `cls` are not observed: immortal cells and
 the plain-RC route's counted cells read back the same way.
@@ -34,6 +48,8 @@ inductive FoTy where
   | nat
   /-- An inductive of the signature (`Bool` and other enumerations too). -/
   | ind (i : Nat)
+  /-- An array of `elem`s, observed as its element list; a `ByteArray` is `arr nat`. -/
+  | arr (elem : FoTy)
   deriving DecidableEq, Repr, Inhabited
 
 /-- The inductives a result may contain: for each, its constructors by tag,
@@ -43,6 +59,47 @@ structure Sig where
   deriving DecidableEq, Repr, Inhabited
 
 def Sig.ctor? (sig : Sig) (i tag : Nat) : Option (List FoTy) := (sig.inds[i]?).bind (·[tag]?)
+
+/-- The element kind an array cell header tag names. -/
+def arrayKindOfTag (tag : Nat) : Option Rc.Array.ElemKind :=
+  [Rc.Array.ElemKind.boxed, .packed .w8, .packed .w16, .packed .w32, .packed .w64].find?
+    (·.tag == tag)
+
+/-- Packed elements `j, …, j + n - 1` of width `width` of the array cell at `a`, as their raw
+values. -/
+def packedElems (m : X86.Memory) (a : Word) (width : X86.Width) : Nat → Nat → Option (List Obs)
+  | _, 0 => some []
+  | j, n + 1 =>
+    match m.read? width (a + UInt64.ofNat (Rc.Array.arrayPayloadOffset + width.bytes * j)) with
+    | .ok x => (packedElems m a width (j + 1) n).map (.nat x.toNat :: ·)
+    | .error _ => none
+
+/-- The elements `tys` of the cell at `a`, one word each from `a + off`, each read back by `rd`
+at its type. -/
+def wordElems (m : X86.Memory) (a : Word) (off : Nat) (rd : FoTy → Word → Option Obs)
+    (tys : List FoTy) : Option (List Obs) :=
+  tys.zipIdx.mapM fun (t, j) =>
+    match m.read64? (a + UInt64.ofNat (off + 8 * j)) with
+    | .ok v => rd t v
+    | .error _ => none
+
+/-- The array of `t`s in the cell at `a` with header `h`: boxed elements and constructor-layout
+fields are read back by `rd` (see the module note). -/
+def arrCell (m : X86.Memory) (a h : Word) (t : FoTy) (rd : FoTy → Word → Option Obs) :
+    Option Obs :=
+  match arrayKindOfTag ((h >>> 16) &&& 0xFFFF).toNat with
+  | some k =>
+    match m.read64? (a + 8) with
+    | .error _ => none
+    | .ok size =>
+      match k with
+      | .boxed =>
+        (wordElems m a Rc.Array.arrayPayloadOffset rd (List.replicate size.toNat t)).map .arr
+      | .packed width =>
+        match t with
+        | .nat => (packedElems m a width 0 size.toNat).map .arr
+        | _ => none
+  | none => (wordElems m a 8 rd (List.replicate (h &&& 0xFF).toNat t)).map .arr
 
 /-- The observation of a result word (see the module note). -/
 def readback (sig : Sig) : Nat → X86.Memory → FoTy → Word → Option Obs
@@ -71,6 +128,15 @@ def readback (sig : Sig) : Nat → X86.Memory → FoTy → Word → Option Obs
                 | .error _ => none).map (.ctor tag)
             else none
           | none => none
+  | fuel, m, .arr t, w =>
+    if w &&& 1 == 1 then some (.arr [])
+    else
+      match fuel with
+      | 0 => none
+      | fuel + 1 =>
+        match m.read64? w with
+        | .error _ => none
+        | .ok h => arrCell m w h t (fun t' v => readback sig fuel m t' v)
 
 /-- A `cx_result` as an outcome: status 0 reads the value back; 1–3 are the
 resource failures and 4 a trap; anything else is `none`. -/
@@ -86,10 +152,11 @@ def observe (sig : Sig) (fuel : Nat) (m : X86.Memory) (ty : FoTy) (status value 
 
 /-! ## Text forms (the driver's contract) -/
 
-/-- `n` for `Nat`, `i<k>` for inductive `k`. -/
+/-- `n` for `Nat`, `i<k>` for inductive `k`, `a<t>` for an array of `t`s. -/
 def FoTy.encode : FoTy → String
   | .nat => "n"
   | .ind i => s!"i{i}"
+  | .arr t => "a" ++ t.encode
 
 /-- Inductives separated by `/`, each a run of constructors (by tag) in
 parentheses with their field types separated by `,`: `Bool`, `Nat × Nat`
@@ -101,13 +168,16 @@ def Sig.encode (sig : Sig) : String :=
 mutual
 
 /-- `n` for a `Nat`, `#t` for a field-less constructor, `#t(f,…)` for a
-cell; other observations are not first-order results here. -/
+cell, `[e,…]` for an array; other observations are not first-order results
+here. -/
 def renderObs : Obs → String
   | .nat n => toString n
   | .ctor t [] => s!"#{t}"
   | .ctor t (f :: fs) => s!"#{t}(" ++ renderObs f ++ renderFields fs ++ ")"
   | .word w => s!"w{w.toNat}"
   | .bytes _ => "bytes"
+  | .arr [] => "[]"
+  | .arr (e :: es) => "[" ++ renderObs e ++ renderFields es ++ "]"
 
 def renderFields : List Obs → String
   | [] => ""
@@ -147,6 +217,108 @@ theorem readback_cell {sig : Sig} {fuel : Nat} {m : X86.Memory} {i n tag : Nat} 
         | .error _ => none).map (.ctor tag) := by
   conv => lhs; unfold readback
   simp [hw, hh, immortalHeader_scan hn ht, immortalHeader_tag hn ht, hc, hl, hpos]
+
+/-- A constructor tag is never an array-cell tag. -/
+theorem arrayKindOfTag_ctor {tag : Nat} (ht : tag ≤ maxTag) : arrayKindOfTag tag = none := by
+  unfold maxTag at ht
+  simp only [arrayKindOfTag, List.find?, Rc.Array.ElemKind.tag, X86.ELFRodata.tagBoxedArray,
+    X86.ELFRodata.tagByteArray, Rc.Array.tagU16Array, Rc.Array.tagU32Array,
+    X86.ELFRodata.tagLimbArray]
+  have h1 : (0x7F01 == tag) = false := by simp; omega
+  have h2 : (0x7F02 == tag) = false := by simp; omega
+  have h3 : (0x7F05 == tag) = false := by simp; omega
+  have h4 : (0x7F04 == tag) = false := by simp; omega
+  have h5 : (0x7F03 == tag) = false := by simp; omega
+  simp [h1, h2, h3, h4, h5]
+
+/-- A cell whose header tag names no element kind reads as a constructor-layout array. -/
+theorem arrCell_ctor {m : X86.Memory} {a h : Word} {t : FoTy} {rd : FoTy → Word → Option Obs}
+    (hk : arrayKindOfTag ((h >>> 16) &&& 0xFFFF).toNat = none) :
+    arrCell m a h t rd = (wordElems m a 8 rd (List.replicate (h &&& 0xFF).toNat t)).map .arr := by
+  unfold arrCell
+  rw [hk]
+
+/-- Every element kind's header tag names that kind. -/
+theorem arrayKindOfTag_tag (k : Rc.Array.ElemKind) : arrayKindOfTag k.tag = some k := by
+  cases k with
+  | boxed => rfl
+  | packed w => cases w <;> rfl
+
+/-- A boxed array cell: its `size` elements, one tagged word each from the payload. -/
+theorem arrCell_boxed {m : X86.Memory} {a h size : Word} {t : FoTy}
+    {rd : FoTy → Word → Option Obs}
+    (hk : arrayKindOfTag ((h >>> 16) &&& 0xFFFF).toNat = some .boxed)
+    (hs : m.read64? (a + 8) = .ok size) :
+    arrCell m a h t rd =
+      (wordElems m a Rc.Array.arrayPayloadOffset rd (List.replicate size.toNat t)).map .arr := by
+  unfold arrCell
+  rw [hk]
+  simp only [hs]
+
+/-- A packed array cell read at `Nat` elements: its `size` raw values. -/
+theorem arrCell_packed {m : X86.Memory} {a h size : Word} {width : X86.Width}
+    {rd : FoTy → Word → Option Obs}
+    (hk : arrayKindOfTag ((h >>> 16) &&& 0xFFFF).toNat = some (.packed width))
+    (hs : m.read64? (a + 8) = .ok size) :
+    arrCell m a h .nat rd = (packedElems m a width 0 size.toNat).map .arr := by
+  unfold arrCell
+  rw [hk]
+  simp only [hs]
+
+/-- Packed elements from `j` on are the raw values the reads return. -/
+theorem packedElems_of_reads {m : X86.Memory} {a : Word} {width : X86.Width} :
+    ∀ (xs : List Word) (j : Nat),
+      (∀ (i : Nat) (hi : i < xs.length),
+        m.read? width (a + UInt64.ofNat (Rc.Array.arrayPayloadOffset + width.bytes * (j + i))) =
+          .ok xs[i]) →
+      packedElems m a width j xs.length = some (xs.map fun x => .nat x.toNat)
+  | [], _, _ => rfl
+  | x :: xs, j, h => by
+    have h0 := h 0 (by simp)
+    simp only [Nat.add_zero, List.getElem_cons_zero] at h0
+    have rest := packedElems_of_reads xs (j + 1) fun i hi => by
+      rw [show j + 1 + i = j + (i + 1) by omega]
+      have hh := h (i + 1) (by simp; omega)
+      rwa [List.getElem_cons_succ] at hh
+    simp only [List.length_cons, packedElems, h0, rest, Option.map_some, List.map_cons]
+
+/-- A field-less array (an odd word) reads back as the empty array. -/
+theorem readback_arr_odd {sig : Sig} {fuel : Nat} {m : X86.Memory} {t : FoTy} {w : Word}
+    (hw : w &&& 1 = 1) : readback sig fuel m (.arr t) w = some (.arr []) := by
+  unfold readback
+  simp [hw]
+
+/-- An array cell (an even word) reads back as nothing without fuel. -/
+theorem readback_arr_zero {sig : Sig} {m : X86.Memory} {t : FoTy} {w : Word}
+    (hw : w &&& 1 ≠ 1) : readback sig 0 m (.arr t) w = none := by
+  unfold readback
+  simp [hw]
+
+/-- An array cell (an even word with fuel) reads back through `arrCell` at its header. -/
+theorem readback_arr_even {sig : Sig} {fuel : Nat} {m : X86.Memory} {t : FoTy} {w h : Word}
+    (hw : w &&& 1 ≠ 1) (hh : m.read64? w = .ok h) :
+    readback sig (fuel + 1) m (.arr t) w = arrCell m w h t (fun t' v => readback sig fuel m t' v) := by
+  have hodd : (w &&& 1 == 1) = false := by simpa using hw
+  rw [readback.eq_def]
+  simp only [hodd, Bool.false_eq_true, ↓reduceIte, hh]
+
+/-- A constructor-layout cell read at an array type: its `n` fields are the elements, read back
+at the element type. -/
+theorem readback_arr_cell {sig : Sig} {fuel : Nat} {m : X86.Memory} {n tag : Nat} {w : Word}
+    {t : FoTy} (hw : w &&& 1 ≠ 1) (hh : m.read64? w = .ok (immortalHeader n tag))
+    (hn : n ≤ maxFields) (ht : tag ≤ maxTag) :
+    readback sig (fuel + 1) m (.arr t) w =
+      ((List.replicate n t).zipIdx.mapM fun (t', j) =>
+        match m.read64? (w + UInt64.ofNat (8 + 8 * j)) with
+        | .ok v => readback sig fuel m t' v
+        | .error _ => none).map .arr := by
+  have hodd : (w &&& 1 == 1) = false := by simpa using hw
+  have hk : arrayKindOfTag ((immortalHeader n tag >>> 16) &&& 0xFFFF).toNat = none := by
+    rw [immortalHeader_tag hn ht]; exact arrayKindOfTag_ctor ht
+  rw [readback.eq_def]
+  simp only [hodd, Bool.false_eq_true, ↓reduceIte, hh]
+  rw [arrCell_ctor hk, immortalHeader_scan hn ht]
+  rfl
 
 /-! ## DR2 Stage W2: Raw 64-bit Word & Scalar-Tail Readback
 
@@ -313,7 +485,8 @@ def readbackNatWord (m : X86.Memory) (w : Word) : Option Nat :=
       else none
     | _, _, _ => none
 
-/-- Phase 4 arbitrary-precision first-order observation readback. -/
+/-- Phase 4 arbitrary-precision first-order observation readback. Arrays are not read on this
+route: `arr` is `none`. -/
 def readbackBig (sig : Sig) : Nat → X86.Memory → FoTy → Word → Option Obs
   | _, m, .nat, w => (readbackNatWord m w).map .nat
   | fuel, m, .ind i, w =>
@@ -340,6 +513,7 @@ def readbackBig (sig : Sig) : Nat → X86.Memory → FoTy → Word → Option Ob
                 | .error _ => none).map (.ctor tag)
             else none
           | none => none
+  | _, _, .arr _, _ => none
 
 /-- Observe a `cx_result` using Phase 4 arbitrary-precision `readbackBig`. -/
 def observeBig (sig : Sig) (fuel : Nat) (m : X86.Memory) (ty : FoTy) (status value : Word) :
@@ -438,5 +612,6 @@ theorem readbackBig_congr_read64 {m₁ m₂ : X86.Memory} (hr : ∀ a, m₁.read
             | error _ => rfl
             | ok v => exact readbackBig_congr_read64 hr sig fuel p.1 v
           · rfl
+  | _, .arr _, _ => by unfold readbackBig; rfl
 
 end IxCC.Rt

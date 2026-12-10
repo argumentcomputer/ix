@@ -166,6 +166,7 @@ def fragmentRaw (a : Recheck.Artifact) : Option (Recheck.Root × X86.Exe.ResultK
         if CompileClaim.isImmortalViewType sig (.ind i) then
           some (root, .enum ((sig.inds[i]?.map List.length).getD 0))
         else none
+      | some (_, .arr _) => none
       | none => none
     else none
 
@@ -212,6 +213,7 @@ theorem fragmentRaw_to_fragment {a : Recheck.Artifact} {p : Recheck.Root × X86.
         | some st =>
           rcases st with ⟨sig, ty⟩
           cases ty with
+          | arr _ => simp [hty] at h
           | nat =>
             simp only [hty, Option.some.injEq] at h
             subst h
@@ -568,6 +570,7 @@ theorem fragmentRawExt_of_fragmentRaw {a : Recheck.Artifact} {root : Recheck.Roo
           | some st =>
             rcases st with ⟨sig, ty⟩
             cases ty with
+            | arr _ => simp [hty] at h
             | nat => simp [hty] at h; exact h.1
             | ind i =>
               simp only [hty] at h
@@ -937,14 +940,6 @@ theorem verifySoundObjExtCoreWithAsserts_ok
       simp only [hda] at h
       exact ⟨by unfold verifySoundObjExtCore; simp only [hrep]; exact h, rep, rfl, hda⟩
 
-/-! ## Root checks on the reference-counted front -/
-
-/-- Check a root at index `r` and `arity` on the reference-counted front for plain
-executable result types (`Nat` or enumeration, checked against the RC front's
-actual `treeViewOf` rather than the immortal `viewOf`). -/
-def rcPlainRootOk (f : Recheck.RcReplay.Front) (sc : SrcShape.Cert) (r arity : Nat) : Bool :=
-  SrcShape.natRootOk f.src sc r arity || SrcShape.rcEnumRootOk f sc r arity
-
 /-! ## Route-uniform progress & W3 discharge helpers (`NeverWrong` and `NeverStuck`) -/
 
 /-- `NeverWrong` at root 0 on an immortal/zero-RC front from `certOk` + `frontRootsOk`. -/
@@ -973,27 +968,19 @@ theorem front_neverStuck_of_rootsOk {f : Recheck.Front} {sc : SrcShape.Cert}
   · exact SrcShape.neverStuck_of_checkT_nat hc ns hn
   · exact SrcShape.neverStuck_of_checkT_enum hc ns hn
 
-/-- `NeverWrong` at root 0 on a plain-RC front from `certOk` + `rcPlainRootOk`. -/
+/-- `NeverWrong` at root 0 on a plain-RC front from `certOk` + `SrcShape.rcDataRootOk`. -/
 theorem rcFront_neverWrong_of_plainRootOk {f : Recheck.RcReplay.Front} {sc : SrcShape.Cert}
     (hc : SrcShape.certOk f.src sc = true) {ns : List Nat}
-    (hr : rcPlainRootOk f sc 0 ns.length = true) :
-    Progress.NeverWrong f.source (0, ns) := by
-  unfold rcPlainRootOk at hr
-  simp only [Bool.or_eq_true] at hr
-  rcases hr with hn | hn
-  · exact SrcShape.rc_neverWrong_of_check hc ns hn
-  · exact SrcShape.rc_neverWrong_of_enumRoot hc ns hn
+    (hr : SrcShape.rcDataRootOk f sc 0 ns.length = true) :
+    Progress.NeverWrong f.source (0, ns) :=
+  SrcShape.rc_neverWrong_of_dataRoot hc ns hr
 
-/-- `NeverStuck` at root 0 on a plain-RC front from `certOkT` + `rcPlainRootOk`. -/
+/-- `NeverStuck` at root 0 on a plain-RC front from `certOkT` + `SrcShape.rcDataRootOk`. -/
 theorem rcFront_neverStuck_of_plainRootOk {f : Recheck.RcReplay.Front} {sc : SrcShape.Cert}
     (hc : SrcShape.certOkT f.src sc = true) {ns : List Nat}
-    (hr : rcPlainRootOk f sc 0 ns.length = true) :
-    Progress.NeverStuck f.source (0, ns) := by
-  unfold rcPlainRootOk at hr
-  simp only [Bool.or_eq_true] at hr
-  rcases hr with hn | hn
-  · exact SrcShape.rc_neverStuck_of_checkT_nat hc ns hn
-  · exact SrcShape.rc_neverStuck_of_checkT_enum hc ns hn
+    (hr : SrcShape.rcDataRootOk f sc 0 ns.length = true) :
+    Progress.NeverStuck f.source (0, ns) :=
+  SrcShape.rc_neverStuck_of_dataRootT hc ns hr
 
 /-- Generic value soundness + zero-stuck discharge from `Sem.RefinesOn` and `NeverStuck`. -/
 theorem refines_sound_of_neverStuck {Dm : Nat × List Nat → Prop}

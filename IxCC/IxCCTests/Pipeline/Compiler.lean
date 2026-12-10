@@ -832,7 +832,8 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let certObj := w / "fib.noopt.o"
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--no-opt", "-o", certObj.toString])
   expectEq a code 0 s!"fib --no-opt (default grounded): exit code ({msg})"
-  expect a (has msg "certification: grounded") s!"fib --no-opt: default compile missing grounded status: {msg}"
+  expect a (has msg "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level")
+    s!"fib --no-opt: a scalar object states its object-level grounding: {msg}"
   expect a (!has msg "uncertified") s!"fib --no-opt: a certified compile printed an uncertified line: {msg}"
   let optObj := w / "fib.opt.o"
   let optExe := w / "fib.opt.exe"
@@ -916,6 +917,15 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expectEq a chkBnBad 3 s!"fib --bignat check-cert (mismatched --bignat-lib): exit code ({chkBnBadMsg})"
   expect a (has chkBnBadMsg "exe.cert.bignat" && has chkBnBadMsg "does not match trusted library digest")
     s!"fib --bignat check-cert mismatch code: {chkBnBadMsg}"
+  -- a big-Nat certificate given to `compile` at the grounded level (default and explicit) never
+  -- reaches the grounding gates: it is refused by name and nothing is written
+  let bnGroundObj := w / "fib.bn.grounded.o"
+  for (tag, extra) in [("default level", ([] : List String)), ("--grounded", ["--grounded"])] do
+    let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--cert", bnCert.toString,
+      "-o", bnGroundObj.toString] ++ extra)
+    expect a (code != 0 && has msg "exe.cert.bignat" && !(← bnGroundObj.pathExists))
+      s!"fib --cert <big-Nat certificate> ({tag}) refused by name, nothing written \
+        (exit {code}): {msg}"
   let bnOptObj := w / "fib.bnopt.o"
   let bnOptCert := w / "fib.bnopt.cert.json"
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--bignat", "--opt", "--uncertified",

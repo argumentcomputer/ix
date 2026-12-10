@@ -63,6 +63,7 @@ def FoTyExtP.toGrounding : FoTyExtP → FoTyExt
   | .pair a b => .pair a.toGrounding b.toGrounding
   | .list t => .list t.toGrounding
   | .byteArray => .byteArray
+  | .array t => .array t.toGrounding
 
 /-- Convert `IxCC.Grounding.FoTyExt` back to production `FoTyExtP`. -/
 def foTyExtToProd : FoTyExt → FoTyExtP
@@ -73,6 +74,7 @@ def foTyExtToProd : FoTyExt → FoTyExtP
   | .pair a b => .pair (foTyExtToProd a) (foTyExtToProd b)
   | .list t => .list (foTyExtToProd t)
   | .byteArray => .byteArray
+  | .array t => .array (foTyExtToProd t)
 
 theorem foTyExtToProd_toGrounding (t : FoTyExt) : (foTyExtToProd t).toGrounding = t := by
   induction t with
@@ -83,6 +85,7 @@ theorem foTyExtToProd_toGrounding (t : FoTyExt) : (foTyExtToProd t).toGrounding 
   | pair _ _ iha ihb => simp [foTyExtToProd, FoTyExtP.toGrounding, iha, ihb]
   | list _ ih => simp [foTyExtToProd, FoTyExtP.toGrounding, ih]
   | byteArray => rfl
+  | array _ ih => simp [foTyExtToProd, FoTyExtP.toGrounding, ih]
 
 /-- Convert production `ExtSchemaP` to `IxCC.Grounding.ExtSchema`. -/
 def ExtSchemaP.toGrounding (sch : ExtSchemaP) : ExtSchema where
@@ -110,6 +113,7 @@ theorem foTyExtP_kexpr_eq (sch : ExtSchemaP) (κ : CId → KKey) (t : FoTyExtP) 
   | pair _ _ iha ihb => simp [FoTyExtP.kexpr, FoTyExt.kexpr, FoTyExtP.toGrounding, ExtSchemaP.toGrounding, iha, ihb]
   | list _ ih => simp [FoTyExtP.kexpr, FoTyExt.kexpr, FoTyExtP.toGrounding, ExtSchemaP.toGrounding, ih]
   | byteArray => rfl
+  | array _ ih => simp [FoTyExtP.kexpr, FoTyExt.kexpr, FoTyExtP.toGrounding, ExtSchemaP.toGrounding, ih]
 
 theorem extTypeStoredPB_eq (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
     (Sl : List CId) (t : FoTyExtP) :
@@ -128,6 +132,9 @@ theorem extTypeStoredPB_eq (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : C
     simp only [extTypeStoredPB, extTypeStoredB, FoTyExtP.toGrounding, ih]
     rfl
   | byteArray => rfl
+  | array _ ih =>
+    simp only [extTypeStoredPB, extTypeStoredB, FoTyExtP.toGrounding, ih]
+    rfl
 
 theorem rootCheckExtPB_eq (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
     (Sl : List CId) (ann : Src.Relevance.Ann) (root : CId)
@@ -150,7 +157,7 @@ theorem foValExtPB_eq (p : Program) (sch : ExtSchemaP) (κ : CId → KKey)
     foValExtPB p sch κ t v e = foValExtB p sch.toGrounding κ t.toGrounding v e := by
   fun_induction foValExtPB p sch κ t v e with
   | case1 n e => rfl
-  | case2 D c e => rfl
+  | case2 D c ls e => rfl
   | case3 w c bv b fin s n k n' => rfl
   | case4 t c pα k te =>
     simp only [foValExtB, FoTyExtP.toGrounding, ExtSchemaP.toGrounding, foTyExtP_kexpr_eq]
@@ -186,6 +193,68 @@ theorem foArgsExtPB_eq (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
   | _ :: _, _ :: _, [] => rfl
   | t :: ts, x :: xs, e :: es => by
     simp only [foArgsExtPB, foArgsExtB, List.map_cons, foValExtPB_eq, foArgsExtPB_eq p sch κ ts xs es]
+
+/-- The production result reading `foValExtRPB` decides `FoValExtR` at the grounding schema. -/
+theorem foValExtR_of_RPB {p : Program} {sch : ExtSchemaP} {κ : CId → KKey}
+    {t : FoTyExtP} {v : Value} {e : KExpr} (h : foValExtRPB p sch κ t v e = true) :
+    FoValExtR p sch.toGrounding κ t.toGrounding v e := by
+  unfold foValExtRPB at h
+  split at h
+  · simp only [decide_eq_true_eq] at h
+    subst h; exact .nat _
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨rfl, hcs⟩ := h
+    unfold enumCtors at hcs
+    split at hcs
+    · rename_i cs hmatch
+      split at hmatch
+      · rename_i safe ty cs' hd
+        simp only [Option.some.injEq] at hmatch
+        subst hmatch
+        obtain ⟨i, hi, hget⟩ := List.getElem_of_mem (of_decide_eq_true hcs)
+        exact .enum hd (by rw [List.getElem?_eq_getElem hi, hget])
+      · cases hmatch
+    · cases hcs
+  · rename_i w v' k n
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨rfl, hw⟩ := h
+    exact .word (asWord?_lt hw) hw
+  · rename_i t' c pα k te
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
+    rw [foTyExtP_kexpr_eq]
+    exact .optionNone pα
+  · rename_i t' c pα v' k te e'
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, hv⟩ := h
+    rw [foTyExtP_kexpr_eq]
+    exact .optionSome pα (foValExtR_of_RPB hv)
+  · rename_i a b c pα pβ va vb k ta tb ea eb
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hva⟩, hvb⟩ := h
+    rw [foTyExtP_kexpr_eq, foTyExtP_kexpr_eq]
+    exact .pair pα pβ (foValExtR_of_RPB hva) (foValExtR_of_RPB hvb)
+  · rename_i t' c pα k te
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
+    rw [foTyExtP_kexpr_eq]
+    exact .listNil pα
+  · rename_i t' c pα vh vt k te eh et
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hvh⟩, hvt⟩ := h
+    rw [foTyExtP_kexpr_eq]
+    exact .listCons pα (foValExtR_of_RPB hvh) (foValExtR_of_RPB (t := .list t') hvt)
+  · rename_i c1 c2 pα vList k1 k2 kU8 eList
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, hL⟩ := h
+    exact .byteArray pα (foValExtR_of_RPB (t := .list (.word .w8)) hL)
+  · rename_i t' c pα vList k te eList
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, hL⟩ := h
+    rw [foTyExtP_kexpr_eq]
+    exact .array pα (foValExtR_of_RPB (t := .list t') hL)
+  · cases h
+termination_by sizeOf v
 
 /-- Convert production `FoTyStrP` to `IxCC.Grounding.FoTyStr`. -/
 def FoTyStrP.toGrounding : FoTyStrP → FoTyStr

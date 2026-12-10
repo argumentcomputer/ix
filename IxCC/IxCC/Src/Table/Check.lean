@@ -22,15 +22,23 @@ structure Config where
   words : Bool := true
   /-- Whether `Table.build` automatically accepts pinned `Array` primitive operations
   (`emptyWithCapacity`, `size`, `getInternal`, `getD`, `set`, `setIfInBounds`, `push`, `pop`, and
-  `Array.mk`) without requiring sidecar array equation theorems (`Table.Array.checkArrayPrim`:
-  trusted, not proved). Off by default; the RC front end (`RcReplay.produceFir`) turns it on, so
-  `--rc on` and both outcomes of `--rc auto` (its zero-RC certificate included) may carry
-  theorem-free array entries, and only the immortal producer (`--rc off`) writes none. It gates the
-  producer only: the certificate reader (`Table.ofCert`) and the validator (`Table.validate`)
-  accept a theorem-free array entry whatever it says. The certified levels refuse a root that
+  `Array.mk`, whose entry is added as `nativeArrays` says) without requiring sidecar array
+  equation theorems (`Table.Array.checkArrayPrim`: trusted, not proved). Off by default;
+  the RC front end (`RcReplay.produceFir`) turns it on, so `--rc on` and both outcomes
+  of `--rc auto` (its zero-RC certificate included) may carry theorem-free array entries, and
+  only the immortal producer (`--rc off`) writes none. It gates the producer only: the
+  certificate reader (`Table.ofCert`) and the validator (`Table.validate`) accept a theorem-free array entry whatever it says. The certified levels refuse a root that
   reaches one (shape and grounding checks). It also gates the sidecar's `array` proposals
   (see `arrayHints`). -/
   autoArrays : Bool := false
+  /-- Whether the route lowers `Array` natively (the plain-RC producers other than `--stdin`,
+  whose `ByteArray` input is laid out as an unboxed `List` tower). Under `autoArrays`,
+  `Array.mk`'s entry is then added whenever its pin checks, so every `Array` value is a native
+  array and an `Array` result is observed as `.arr`; otherwise it is added only when another
+  array primitive was accepted, so an array-free program keeps `Array` as an unboxed structure on
+  the routes whose lowering has no array operations (zero-RC and immortal, `--rc auto`'s shared
+  front). It gates the producer only. -/
+  nativeArrays : Bool := false
   /-- Whether `Table.build` accepts the sidecar's `array` proposals (pinned `Array` operations with
   their stored equations) when `autoArrays` is off. Off by default: an `array` entry makes erasure
   lower `Array` natively, which needs `Array.mk`'s entry (added only under `autoArrays`) and the

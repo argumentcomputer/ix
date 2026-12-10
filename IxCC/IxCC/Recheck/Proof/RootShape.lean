@@ -183,6 +183,7 @@ theorem resultShape?_iff (p : Src.Program) (c : Src.CId) (o : Obs) :
     | .ctor _ (_ :: _), h => simp [resultShape?] at h
     | .word _, h => simp [resultShape?] at h
     | .bytes _, h => simp [resultShape?] at h
+    | .arr _, h => simp [resultShape?] at h
   · intro h
     cases h with
     | nat n hN hres => simp [resultShape?, hN, hres]
@@ -241,6 +242,7 @@ theorem readback_iff_viewShape {sig : Rt.Sig} {ty : Rt.FoTy}
   constructor
   · rintro ⟨w, hw⟩
     cases ty with
+    | arr _ => simp [CompileClaim.isImmortalViewType] at hv
     | nat =>
       simp only [Rt.readback] at hw
       split at hw
@@ -281,6 +283,7 @@ theorem readback_iff_viewShape {sig : Rt.Sig} {ty : Rt.FoTy}
             · cases hw
   · rintro ⟨hs, hf⟩
     cases ty with
+    | arr _ => simp [CompileClaim.isImmortalViewType] at hv
     | nat =>
       match o, hs, hf with
       | .nat n, _, hf =>
@@ -369,7 +372,10 @@ theorem discover_enum_tagify {p : Src.Program} {C : Cfg.Program} {c : Src.CId}
   rcases hcase with ⟨_, hn⟩ | ⟨lv, ac, nl', np', ty', keys', hrq, _, _⟩
   · exact absurd hn hnat
   · rw [hrq] at hsr
-    simp only [Readback.shapeRef, Option.map_eq_some_iff] at hsr
+    rcases Readback.shapeRef_ind_cases hsr with ⟨-, t', harr⟩ | ⟨-, hsr⟩
+    · rw [harr] at hview
+      simp [CompileClaim.isImmortalViewType] at hview
+    simp only [Readback.findRef, Option.map_eq_some_iff] at hsr
     obtain ⟨⟨s, idx⟩, hfind, hty⟩ := hsr
     have hs : s = .ind I lv ac := by
       have := List.find?_some hfind
@@ -812,6 +818,7 @@ theorem Front.view_none_iff_nat {cfg : Config} {P : Src.Program} {cert : Cert} {
       | word _ => simp [Front.view, Rt.viewOf, hty, Rt.tagify]
       | ctor _ _ => simp [Front.view, Rt.viewOf, hty, Rt.tagify]
       | bytes _ => simp [Front.view, Rt.viewOf, hty, Rt.tagify]
+      | arr _ => simp [Front.view, Rt.viewOf, hty, Rt.tagify]
 
 /-! ## The shape view
 

@@ -633,7 +633,7 @@ end RootByte
 
 /-! ## Axiom Pins (`IxCCGrounding.ByteRoot`) -/
 
-/-- info: 'IxCC.Grounding.byteArrayCtors_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Grounding.byteArrayCtors_of_check' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.byteArrayCtors_of_check
 
 /-- info: 'IxCC.Grounding.relV_byteArrayVal' depends on axioms: [propext, Classical.choice, Quot.sound] -/

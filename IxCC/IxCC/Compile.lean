@@ -8,7 +8,8 @@ import IxCC.Shape.Src.Tree
 import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.ProduceT
 import IxCC.Ground.Pipeline
-import IxCC.Ground.ExtRes
+import IxCC.Ground.ExtRead
+import IxCC.Ground.ExtShape
 
 /-! # `compile`: the compiler as one pure function (`IxCC.Compile`)
 
@@ -551,7 +552,7 @@ def checkShapeZero (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert :
 
 /-- **HOOK (a) on a plain-RC replay artifact** at `n` parameters: checks `sc` against
 `a.front.src` via `SrcShape.certOk` and checks root 0 via `SrcShape.rcDataRootOk` (a `Nat`
-root, or a first-order constructor tree of `Nat`s that the root's tree view reads). -/
+root, an enumeration root, or a first-order constructor tree of `Nat`s that the root's tree view reads). -/
 def checkShapeRc (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
   let sc := shapeCertOf a.front.src
   if maxShapeInsts < sc.insts.length then
@@ -592,8 +593,8 @@ def checkShapeZeroT (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert 
     .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
 
 /-- **HOOK (a), trap-allowing discipline, on a plain-RC replay artifact** at `n` parameters:
-`SrcShape.certOkT` on the RC front's source and `SrcShape.rcDataRootOk` (a `Nat` root or a
-first-order data root). -/
+`SrcShape.certOkT` on the RC front's source and `SrcShape.rcDataRootOk` (a `Nat` root, an
+enumeration root or a first-order data root). -/
 def checkShapeRcT (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
   let sc := shapeCertTOf a.front.src
   if maxShapeInsts < sc.insts.length then
@@ -639,14 +640,40 @@ def checkGroundReplay (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.
              message := "stdin executables are grounded through the byte-root verifier" }
 
 /-- **HOOK (b) for a data result on a plain-RC replay** (objects): the data-result grounding gate
-`IxCC.Correct.groundCheckExtRes` on the replayed front's source at `n` `Nat` parameters,
+`IxCC.Correct.groundCheckExtResR` on the replayed front's source at `n` `Nat` parameters,
 returning the validated `(args, res)`. Only the plain-RC route, whose shape check types data
 roots (`checkShapeRc`), is covered. -/
 def checkGroundReplayExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target : Ixon.Address) :
     Except Err (List IxCC.Correct.FoTyExtP × IxCC.Correct.FoTyExtP) :=
   match rep with
   | .plain cert rc _ =>
-    (IxCC.Correct.groundCheckExtRes inp.kernel rc.front.src cert.base.relevance n target).mapError
+    (IxCC.Correct.groundCheckExtResR inp.kernel rc.front.src cert.base.relevance n target
+      (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) rc.front.anf.ctors
+      (rc.front.tys 0)).mapError
+      fun msg => { stage := .cert, code := "ground.ext", message := msg }
+  | _ =>
+    .error { stage := .cert, code := "ground.ext",
+             message := "data-result grounding covers the plain-RC route only" }
+
+/-- `IxCC.Correct.dataResShapeB` on a plain-RC replay's front: the shape certificate `sc` types
+root 0's result at a shape whose values all read back as kernel terms at `res`. Other replays:
+`false`. -/
+def dataResShapeOk (rep : Replay) (sc : SrcShape.Cert) (res : IxCC.Correct.FoTyExtP) (n : Nat) :
+    Bool :=
+  match rep with
+  | .plain _ rc _ => IxCC.Correct.dataResShapeB rc.front.src sc res n
+  | _ => false
+
+/-- **HOOK (b) for a data result on the array route** (plain-RC objects, under the trap-allowing
+shape check `checkShapeRcT`): the array grounding gate `IxCC.Correct.groundCheckAExtResR` on the
+replayed front's source at `n` `Nat` parameters, returning the validated result type. -/
+def checkGroundReplayAExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target : Ixon.Address) :
+    Except Err IxCC.Correct.FoTyExtP :=
+  match rep with
+  | .plain cert rc _ =>
+    (IxCC.Correct.groundCheckAExtResR inp.kernel rc.front.src cert.base.relevance n target
+      (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) rc.front.anf.ctors
+      (rc.front.tys 0)).mapError
       fun msg => { stage := .cert, code := "ground.ext", message := msg }
   | _ =>
     .error { stage := .cert, code := "ground.ext",

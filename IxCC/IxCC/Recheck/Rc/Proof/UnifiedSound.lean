@@ -34,35 +34,98 @@ open IxCC.Xv.Stacking.Proof (EntryInv mainReps)
 section ArrWitness
 
 mutual
-/-- Any observable `ArrVR` value contains no `.arr` node and lifts directly to `Fir.Proof.VR`. -/
-theorem arrVR_to_vr_of_obs {A : Anf.Program} :
-    ∀ {v : Anf.Val} {w : Fir.Val} {o : Obs},
-      Fir.Proof.ArrVR A v w → Fir.obsV w = some o → Fir.Proof.VR A v w
-  | _, _, _, .lit l, _ => .lit l
-  | _, _, _, .box, h => by simp [Fir.obsV] at h
-  | _, _, _, .arr _, h => by simp [Fir.obsV, Fir.arrInfo] at h
-  | .con key vs, .ctor c ws, _, .con _ row hvs harity, h => by
-    have hk := Fir.Proof.ofKey_key row
+/-- Constructor and array provenance of an accepted tree view, from the retained
+`Fir.lowerArr` value relation: arrays are `Fir.arrInfo` cells, every other constructor uses
+its table row. -/
+theorem treeView_of_arrVR {A : Anf.Program} {sig : Rt.Sig} :
+    ∀ {v : Anf.Val} {value : Fir.Val}, Fir.Proof.ArrVR A v value →
+      ∀ {ty : Rt.FoTy} {source target : Obs}, Fir.obsV value = some source →
+        Readback.treeView A.ctors sig ty source = some target →
+        Readback.SourceTree A.ctors sig ty value source target
+  | _, _, .lit (.nat n), ty, source, target, hs, ht => by
+    simp only [Fir.obsV, Option.some.injEq] at hs
+    subst source
+    cases ty with
+    | nat => simp only [Readback.treeView, Option.some.injEq] at ht; subst target; exact .nat n
+    | ind _ | arr _ => simp [Readback.treeView] at ht
+  | _, _, .lit (.str _), ty, source, target, hs, ht => by
+    simp only [Fir.obsV, Option.some.injEq] at hs
+    subst source
+    cases ty <;> simp [Readback.treeView] at ht
+  | _, _, .box, _, _, _, hs, _ => by simp [Fir.obsV] at hs
+  | _, _, .arr related, ty, source, target, hs, ht => by
+    simp only [Fir.obsV, Fir.arrInfo] at hs
+    obtain ⟨sourceFields, sourceRead, sourceEq⟩ := Option.map_eq_some_iff.mp hs
+    subst source
+    cases ty with
+    | nat | ind _ => simp [Readback.treeView] at ht
+    | arr t =>
+      simp only [Readback.treeView, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at ht
+      obtain ⟨targetFields, fields, rfl⟩ := ht
+      have forest := fieldsView_of_arrVRs related sourceRead fields
+      have len := forest.length
+      simp only [List.length_replicate] at len
+      rw [len] at forest
+      exact .arr rfl forest
+  | .con key _, .ctor c _, .con hne row related arity, ty, source, target, hs, ht => by
+    have keyEq := Fir.Proof.ofKey_key row
     cases key with
-    | clo _ _ => simp [Fir.obsV, hk] at h
-    | arr => simp [Fir.obsV, hk] at h
+    | clo _ _ => simp [Fir.obsV, keyEq] at hs
+    | arr => exact absurd rfl hne
     | src cid =>
-      simp only [Fir.obsV, hk, Option.map_eq_some_iff] at h
-      obtain ⟨os, hos, _⟩ := h
-      exact .con row (arrVRs_to_vrs_of_obs hvs hos) harity
+      simp only [Fir.obsV, keyEq] at hs
+      obtain ⟨sourceFields, sourceRead, sourceEq⟩ := Option.map_eq_some_iff.mp hs
+      subst source
+      cases ty with
+      | nat | arr _ => simp [Readback.treeView] at ht
+      | ind i =>
+        simp only [Readback.treeView, row, bind, Option.bind_some] at ht
+        cases signature : sig.ctor? i c.tag with
+        | none => simp [signature] at ht
+        | some types =>
+          simp only [signature, Option.bind_some] at ht
+          cases fields : Readback.fieldsView A.ctors sig types sourceFields with
+          | none => simp [fields] at ht
+          | some targetFields =>
+            simp only [fields, Option.bind_some, pure, Option.some.injEq] at ht
+            subst target
+            exact .ctor keyEq (by rw [keyEq]; exact row) signature arity.symm
+              (fieldsView_of_arrVRs related sourceRead fields)
 
-theorem arrVRs_to_vrs_of_obs {A : Anf.Program} :
-    ∀ {vs : List Anf.Val} {ws : List Fir.Val} {os : List Obs},
-      Fir.Proof.ArrVRs A vs ws → Fir.obsList ws = some os → Fir.Proof.VRs A vs ws
-  | _, _, _, .nil, _ => .nil
-  | v :: vs, w :: ws, _, .cons hhd htl, h => by
-    cases ho1 : Fir.obsV w with
-    | none => simp [Fir.obsList, ho1] at h
-    | some o1 =>
-      cases ho2 : Fir.obsList ws with
-      | none => simp [Fir.obsList, ho1, ho2] at h
-      | some o2 =>
-        exact .cons (arrVR_to_vr_of_obs hhd ho1) (arrVRs_to_vrs_of_obs htl ho2)
+theorem fieldsView_of_arrVRs {A : Anf.Program} {sig : Rt.Sig} :
+    ∀ {vs : List Anf.Val} {values : List Fir.Val}, Fir.Proof.ArrVRs A vs values →
+      ∀ {types : List Rt.FoTy} {source target : List Obs}, Fir.obsList values = some source →
+        Readback.fieldsView A.ctors sig types source = some target →
+        Readback.SourceForest A.ctors sig types values source target
+  | _, _, .nil, types, source, target, hs, ht => by
+    simp only [Fir.obsList, Option.some.injEq] at hs
+    subst source
+    cases types with
+    | nil => simp only [Readback.fieldsView, Option.some.injEq] at ht; subst target; exact .nil
+    | cons _ _ => simp [Readback.fieldsView] at ht
+  | _ :: _, value :: values, .cons related rest, types, source, target, hs, ht => by
+    cases headObs : Fir.obsV value with
+    | none => simp [Fir.obsList, headObs] at hs
+    | some head =>
+      cases tailObs : Fir.obsList values with
+      | none => simp [Fir.obsList, headObs, tailObs] at hs
+      | some tail =>
+        simp only [Fir.obsList, headObs, tailObs, Option.some.injEq] at hs
+        subst source
+        cases types with
+        | nil => simp [Readback.fieldsView] at ht
+        | cons ty types =>
+          cases headView : Readback.treeView A.ctors sig ty head with
+          | none => simp [Readback.fieldsView, headView] at ht
+          | some first =>
+            cases tailView : Readback.fieldsView A.ctors sig types tail with
+            | none => simp [Readback.fieldsView, headView, tailView] at ht
+            | some remaining =>
+              simp only [Readback.fieldsView, headView, tailView, bind, Option.bind_some, pure,
+                Option.some.injEq] at ht
+              subst target
+              exact .cons (treeView_of_arrVR related headObs headView)
+                (fieldsView_of_arrVRs rest tailObs tailView)
 end
 
 /-- Retained value relation for `Fir.lowerArr` (including arrays and partial-application `.erased`). -/
@@ -160,12 +223,10 @@ theorem SourceArrFirWitness.observations {A : Anf.Program} {observation : Option
 
 theorem SourceArrFirWitness.value {A : Anf.Program} {observation : Obs}
     {logical : Fir.Val} (witness : SourceArrFirWitness A (some observation) logical) :
-    ∃ value, Fir.Proof.VR A value logical ∧ Fir.obsV logical = some observation := by
+    ∃ value, Fir.Proof.ArrVR A value logical ∧ Fir.obsV logical = some observation := by
   obtain ⟨value, observed, related⟩ := witness
   rcases related with hvr | ⟨unobserved, _⟩
-  · have hobs : Fir.obsV logical = some observation :=
-      (Fir.Proof.arrVR_obs hvr).symm.trans observed
-    exact ⟨value, arrVR_to_vr_of_obs hvr hobs, hobs⟩
+  · exact ⟨value, hvr, (Fir.Proof.arrVR_obs hvr).symm.trans observed⟩
   · rw [observed] at unobserved; cases unobserved
 
 end ArrWitness
@@ -394,6 +455,31 @@ private theorem liveBefore_capacity_unified {H : Own.Heap} {addresses : AddressM
     exact List.mem_range.mpr (hbound location live)
   simpa [Readback.liveBefore] using distinct.length_le_of_subset subset
 
+/-- The logical values of a packed array cell's fields read back as the cell's raw values. -/
+private theorem packed_readbackList {addresses : AddressMap} {H : Own.Heap} {fuel : Nat}
+    {width : X86.Width} {fields : List Own.RVal} {xs : List Lir.Word}
+    (related : Rt.Proof.ListRel (arrElemRel addresses (.packed width)) fields xs) :
+    ∀ {logical : List Fir.Val}, Own.toFirList H fuel fields = some logical →
+      Fir.readbackList logical = some (xs.map fun x => .nat x.toNat) := by
+  induction related with
+  | nil =>
+    intro logical h
+    simp only [Own.toFirList, Option.some.injEq] at h
+    subst h
+    rfl
+  | @cons field x fields xs hfield _ ih =>
+    intro logical h
+    obtain ⟨n, rfl, hlt, rfl⟩ := hfield
+    cases tail : Own.toFirList H fuel fields with
+    | none => simp [Own.toFirList, Own.toFir, tail] at h
+    | some rest =>
+      simp only [Own.toFirList, Own.toFir, tail, Option.some.injEq] at h
+      subst h
+      have hle : 2 ^ width.bits ≤ 2 ^ 64 := by cases width <;> decide
+      have hn : (UInt64.ofNat n).toNat = n := by
+        rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hle)]
+      simp [Fir.readbackList, Fir.readback, ih tail, hn]
+
 private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat × Cfg.Fun)}
     {table : List Lam.CtorInfo} {sig : Rt.Sig}
     {H : Own.Heap} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
@@ -421,11 +507,17 @@ private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat �
     | ctor0 c =>
       simp only [Own.toFir, Option.some.injEq] at hto; subst logical
       cases tree with
-      | ctor _ _ hsig _ hforest =>
+      | ctor hkey _ hsig _ hforest =>
         cases hforest
         obtain ⟨harity, htag, rfl⟩ := Readback.ctor0_rep hrep
         have ht : c.tag < Rt.natLimit := Nat.lt_of_le_of_lt htag (by decide)
-        simp [Rt.readback_ctor0 ht hsig, Own.toFir, Fir.readback, harity, Fir.readbackList]
+        simp [Rt.readback_ctor0 ht hsig, Own.toFir, Fir.readback, hkey, harity, Fir.readbackList]
+      | arr hkey hforest =>
+        cases hforest
+        obtain ⟨_, htag, rfl⟩ := Readback.ctor0_rep hrep
+        have ht : c.tag < Rt.natLimit := Nat.lt_of_le_of_lt htag (by decide)
+        rw [Rt.readback_arr_odd (Rt.odd_word (Rt.ctor0Word_toNat ht)).1]
+        simp [Own.toFir, Fir.readback, hkey, Fir.readbackList]
   | succ fuel ih =>
     intro ty v logical source target w hto tree hrep
     cases v with
@@ -439,11 +531,17 @@ private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat �
     | ctor0 c =>
       simp only [Own.toFir, Option.some.injEq] at hto; subst logical
       cases tree with
-      | ctor _ _ hsig _ hforest =>
+      | ctor hkey _ hsig _ hforest =>
         cases hforest
         obtain ⟨harity, htag, rfl⟩ := Readback.ctor0_rep hrep
         have ht : c.tag < Rt.natLimit := Nat.lt_of_le_of_lt htag (by decide)
-        simp [Rt.readback_ctor0 ht hsig, Own.toFir, Fir.readback, harity, Fir.readbackList]
+        simp [Rt.readback_ctor0 ht hsig, Own.toFir, Fir.readback, hkey, harity, Fir.readbackList]
+      | arr hkey hforest =>
+        cases hforest
+        obtain ⟨_, htag, rfl⟩ := Readback.ctor0_rep hrep
+        have ht : c.tag < Rt.natLimit := Nat.lt_of_le_of_lt htag (by decide)
+        rw [Rt.readback_arr_odd (Rt.odd_word (Rt.ctor0Word_toNat ht)).1]
+        simp [Own.toFir, Fir.readback, hkey, Fir.readbackList]
     | loc location =>
       simp only [Own.toFir] at hto
       cases hcell : H.cell? location with
@@ -477,7 +575,7 @@ private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat �
             · have len := Rt.Proof.toFirList_length hfs
               have arity : body.ctor.arity = body.fields.length := by
                 simp only [Fir.CtorInfo.arity]; omega
-              simp [Own.toFir, hcell, hfs, Fir.readback, len, arity]
+              simp [Own.toFir, hcell, hfs, Fir.readback, hkey, len, arity]
             · obtain ⟨word, hvalW, hmemW⟩ := physical.scanned hu
                 (by have := (List.getElem?_eq_some_iff.mp hu).1; omega)
               simp only [Nat.zero_add]
@@ -487,6 +585,81 @@ private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat �
               obtain ⟨lf, hlf, htoF⟩ := hrel.get hu
               obtain ⟨sf, tf, subtree⟩ := forest.get j t lf ht hlf
               exact ih htoF subtree hvalW
+          | @arr t _ _ _ _ hkey forest =>
+            obtain ⟨_, slot, _, _, ha, _, hne, k, cap, xs, _, hac, hwords⟩ :=
+              ready.idle.live_arr hcell hkey
+            have hweq : slot.address = w := Option.some.inj (ha.symm.trans hrep)
+            subst hweq
+            have hrel := Readback.toFirList_rel hfs
+            have hfsLen : fs.length = body.fields.length := Rt.Proof.toFirList_length hfs
+            have hxlen : xs.length = body.fields.length := hwords.length_eq.symm
+            have hsize : (UInt64.ofNat xs.length).toNat = xs.length := by
+              have := hac.shell.payload_le
+              have := hac.shell.fit
+              have := hac.shell.size_le
+              have : cap ≤ k.bytes * cap := Nat.le_mul_of_pos_left cap k.bytes_pos
+              rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+            have htag := (k.header_fields hac.shell.cls_hi hac.shell.refs_pos hac.shell.refs_le).2.2.1
+            have hk : Rt.arrayKindOfTag ((k.header slot.cls refs >>> 16) &&& 0xFFFF).toNat = some k := by
+              rw [htag]; exact Rt.arrayKindOfTag_tag k
+            have hs : mem.read64? (slot.address + 8) = .ok (UInt64.ofNat xs.length) :=
+              hac.shell.size_word.read64
+            rw [Rt.readback_arr_even (Rt.Proof.cell_even hac.shell.aligned) hac.shell.header_word.read64]
+            cases k with
+            | boxed =>
+              rw [Rt.arrCell_boxed hk hs, hsize, hxlen]
+              unfold Rt.wordElems
+              rw [Rt.Proof.fields_readback (H := H) (k := fuel) _ body.fields 0 (by simp)
+                fun j t' u ht hu => ?_]
+              · simp [Own.toFir, hcell, hfs, Fir.readback, hkey]
+              · have htt : t' = t := (List.mem_replicate.mp (List.mem_of_getElem? ht)).2
+                subst htt
+                obtain ⟨x, hx, hux⟩ := hwords.get hu
+                obtain ⟨hjx, hxj⟩ := List.getElem?_eq_some_iff.mp hx
+                have loaded : mem.read64? (slot.address +
+                    UInt64.ofNat (Rt.Rc.Array.arrayPayloadOffset + 8 * j)) = .ok x := by
+                  have hread := (hac.elems j hjx).toWordAt.read64
+                  rw [hxj] at hread
+                  change mem.read? .w64 _ = _
+                  simpa [elemAddr, ElemKind.bytes, ElemKind.width, X86.Width.bytes] using hread
+                simp only [Nat.zero_add]
+                rw [loaded]
+                obtain ⟨lf, hlf, htoF⟩ := hrel.get hu
+                have hj : j < fs.length := (List.getElem?_eq_some_iff.mp hlf).1
+                obtain ⟨_, _, subtree⟩ := forest.get j t' lf (by simp [hj]) hlf
+                exact ih htoF subtree hux
+            | packed width =>
+              obtain ⟨x0, hx0, hr0⟩ := hwords.get (List.getElem?_eq_getElem hne)
+              obtain ⟨n0, hn0, _, _⟩ := hr0
+              obtain ⟨lf, hlf, htoF⟩ := hrel.get (List.getElem?_eq_getElem hne)
+              rw [hn0] at htoF
+              simp only [Own.toFir, Option.some.injEq] at htoF
+              subst htoF
+              have h0 : 0 < fs.length := (List.getElem?_eq_some_iff.mp hlf).1
+              obtain ⟨_, _, subtree⟩ := forest.get 0 t _ (by simp [h0]) hlf
+              cases subtree
+              rw [Rt.arrCell_packed hk hs, hsize,
+                Rt.packedElems_of_reads xs 0 fun i hi => ?_]
+              · simp [Own.toFir, hcell, hfs, Fir.readback, hkey, packed_readbackList hwords hfs]
+              · have hread := (hac.elems i hi).read
+                rw [truncate_of_lt (hac.fits _ (List.getElem_mem hi))] at hread
+                simpa [elemAddr, ElemKind.bytes, ElemKind.width] using hread
+
+/-- Readback of a `Returned` value whose retained relation is the array-aware `ArrVR`. -/
+theorem returned_observe_arr {P : Cfg.Rc.Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
+    {origin : Own.Heap} {originAddresses : AddressMap} {external : Nat → Nat}
+    {context base limit : Lir.Word} {regionBytes : Nat} {logical : Fir.Val}
+    (returned : Returned P pairs lp origin originAddresses external context base limit
+      regionBytes logical)
+    {A : Anf.Program} {sig : Rt.Sig} {ty : Rt.FoTy} {anfValue : Anf.Val}
+    {source target : Obs} (related : Fir.Proof.ArrVR A anfValue logical)
+    (observed : Fir.obsV logical = some source)
+    (viewed : Readback.treeView A.ctors sig ty source = some target) :
+    Rt.readback sig (regionBytes / 8) returned.memory ty returned.word = some target :=
+  (Readback.source_readback_region (treeView_of_arrVR related observed viewed)
+    returned.state.ready.idle.live (fun l r m b h => (returned.state.compatible l r m b h).1.scanned)
+    returned.state.ready.idle.partition returned.state.ordered returned.state.extent
+    returned.den returned.represented).2
 
 /-- Unified-heap readback of an `ArrReturned` value matching `Returned.observe`. -/
 theorem arrReturned_observe {P : Cfg.Rc.Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
@@ -495,11 +668,11 @@ theorem arrReturned_observe {P : Cfg.Rc.Program} {pairs : List (Nat × Cfg.Fun)}
     (returned : ArrReturned P pairs lp origin originAddresses external context base limit
       regionBytes logical)
     {A : Anf.Program} {sig : Rt.Sig} {ty : Rt.FoTy} {anfValue : Anf.Val}
-    {source target : Obs} (related : Fir.Proof.VR A anfValue logical)
+    {source target : Obs} (related : Fir.Proof.ArrVR A anfValue logical)
     (observed : Fir.obsV logical = some source)
     (viewed : Readback.treeView A.ctors sig ty source = some target) :
     Rt.readback sig (regionBytes / 8) returned.memory ty returned.word = some target := by
-  have tree := Readback.treeView_of_vr related observed viewed
+  have tree := treeView_of_arrVR related observed viewed
   have small := liveBefore_capacity_unified returned.state.ready returned.state.extent
   have exactValue : Own.toFir returned.heap (regionBytes / 8) returned.value = some logical :=
     Own.Proof.toFir_ext (Own.Proof.Ext.refl returned.heap) small
@@ -532,7 +705,7 @@ theorem returned_view_arr {f : Front} {root : Nat} {logical : Fir.Val}
       | some observed =>
         simp only [Option.bind_some, viewed, Option.map_some]
         obtain ⟨_, related, obsEq⟩ := witness.value
-        exact .ok (returned.observe related obsEq viewed).symm
+        exact .ok (returned_observe_arr returned related obsEq viewed).symm
 
 theorem arrReturned_view {f : Front} {root : Nat} {logical : Fir.Val}
     {P : Cfg.Rc.Program} {pairs : List (Nat × Cfg.Fun)} {program : Lir.Program}

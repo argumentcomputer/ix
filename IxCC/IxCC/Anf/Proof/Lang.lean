@@ -18,11 +18,13 @@ open IxCC.Sem (Result ClockMono Obs Lang)
 
 mutual
 
-/-- A program-independent observation of an Anf value. -/
+/-- A program-independent observation of an Anf value: literals, constructor
+trees tagged by the source constructor, and arrays as their element lists. -/
 def obsV : Val → Option Obs
   | .lit (.nat n) => some (.nat n)
   | .lit (.str s) => some (.bytes s.toUTF8.toList)
   | .con (.src c) fs => (obsList fs).map (.ctor c)
+  | .con .arr fs => (obsList fs).map .arr
   | _ => none
 
 def obsList : List Val → Option (List Obs)

@@ -1096,6 +1096,9 @@ private theorem plain_callInit_nil {roots : List Linked.Root} {r : Linked.Root}
         | bytes bs =>
           exact .inr (.inl ⟨hmk .notValue (.inr ⟨.bytes bs, hres, fun _ h => by cases h⟩),
             writeSeq_nil 2 _ _⟩)
+        | arr es =>
+          exact .inr (.inl ⟨hmk .notValue (.inr ⟨.arr es, hres, fun _ h => by cases h⟩),
+            writeSeq_nil 2 _ _⟩)
       | enum k =>
         rw [hkind] at hmk
         cases obs with
@@ -1113,6 +1116,9 @@ private theorem plain_callInit_nil {roots : List Linked.Root} {r : Linked.Root}
             writeSeq_nil 2 _ _⟩)
         | bytes bs =>
           exact .inr (.inl ⟨hmk .notValue (.inr ⟨.bytes bs, hres, fun _ _ h => by cases h⟩),
+            writeSeq_nil 2 _ _⟩)
+        | arr es =>
+          exact .inr (.inl ⟨hmk .notValue (.inr ⟨.arr es, hres, fun _ _ h => by cases h⟩),
             writeSeq_nil 2 _ _⟩)
 
 /-- Second half of `plain_from_callInit`, taking `s₀` (at `paddr ce 8 9`, ready to

@@ -478,7 +478,7 @@ private theorem shipped_rc_recheck_arityS {cfg : Recheck.Config} {P : Src.Progra
 
 /-- `NeverStuck` at root 0 from the shape decision with arrays and the root's shape (immortal and
 zero-RC front). -/
-private theorem shipped_neverStuck_of_groundShapeS {r : EnvReading} {a : Recheck.Artifact}
+theorem shipped_neverStuck_of_groundShapeS {r : EnvReading} {a : Recheck.Artifact}
     {target : Ixon.Address} {abi : Abi}
     (hok : GroundOkS.{u} r a.src (Lam.Erase.Input.ofProgram a.src a.checked) (a.front.view 0)
       target abi)
@@ -518,7 +518,7 @@ private theorem shipped_neverStuck_of_groundShapeS {r : EnvReading} {a : Recheck
     exact Option.some_ne_none _
 
 /-- `NeverStuck` at root 0 from the shape decision with arrays (reference-counted front). -/
-private theorem shipped_rc_neverStuck_of_groundShapeS {r : EnvReading}
+theorem shipped_rc_neverStuck_of_groundShapeS {r : EnvReading}
     {rc : Recheck.RcReplay.Artifact} {target : Ixon.Address} {abi : Abi}
     (hok : GroundOkS.{u} r rc.front.src (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
       (rc.front.view 0) target abi)
@@ -2063,6 +2063,7 @@ theorem groundShapeCheckStdinA_sound {k : Src.KernelFront.Kernel} {src : Program
 private theorem treeView_ctor0_eq_tagify (T : List Lam.CtorInfo) (sig : Rt.Sig) (ty : Rt.FoTy) (cid : Nat) :
     Rt.Rc.Procs.Readback.treeView T sig ty (.ctor cid []) = Rt.tagify T sig ty (.ctor cid []) := by
   cases ty with
+  | arr _ => simp [Rt.Rc.Procs.Readback.treeView, Rt.tagify]
   | nat =>
     unfold Rt.Rc.Procs.Readback.treeView Rt.tagify
     rfl
@@ -2105,6 +2106,7 @@ private theorem resultOk_viewOf_to_treeViewOf {p : Program} {I : Lam.Erase.Input
         | nat _ => cases foTy <;> simp [ho, Rt.tagify] at hvt
         | word _ => cases foTy <;> simp [ho, Rt.tagify] at hvt
         | bytes _ => cases foTy <;> simp [ho, Rt.tagify] at hvt
+        | arr _ => cases foTy <;> simp [ho, Rt.tagify] at hvt
         | ctor cid fs =>
           cases fs with
           | nil => simpa only [ho, Option.bind_some, treeView_ctor0_eq_tagify] using hvt

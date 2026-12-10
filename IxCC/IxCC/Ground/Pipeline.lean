@@ -438,6 +438,7 @@ inductive FoTyExtP where
   | pair (a b : FoTyExtP)
   | list (t : FoTyExtP)
   | byteArray
+  | array (t : FoTyExtP)
   deriving DecidableEq, Repr
 
 /-- Conservative embedding of `FoTy` into `FoTyExtP`. -/
@@ -496,6 +497,7 @@ def FoTyExtP.kexpr (sch : ExtSchemaP) (κ : CId → KKey) : FoTyExtP → KExpr
   | .pair a b => .app (.app (.const (κ sch.pair.ind) [.zero, .zero]) (a.kexpr sch κ)) (b.kexpr sch κ)
   | .list t => .app (.const (κ sch.list.ind) [.zero]) (t.kexpr sch κ)
   | .byteArray => .const (κ sch.byteArray.ind) []
+  | .array t => .app (.const (κ sch.byteArray.arrayInd) [.zero]) (t.kexpr sch κ)
 
 def natTypeStoredPB (env : KEnv) : Bool :=
   (match env.find? Ix.Kernel.natName with
@@ -643,6 +645,27 @@ def byteArrayTypeStoredPB (env : KEnv) (κ : CId → KKey) (ls : ListSchemaP)
      | _ => false
    | none => false)
 
+/-- The `Array` half of `byteArrayTypeStoredPB` (mirror of `IxCC.Grounding.arrayTypeStoredB`). -/
+def arrayTypeStoredPB (env : KEnv) (κ : CId → KKey) (ls : ListSchemaP)
+    (bs : ByteArraySchemaP) : Bool :=
+  listTypeStoredPB env κ ls &&
+  (match env.find? (κ bs.arrayInd) with
+   | some ci =>
+     match ci.toConstantVal.levelParams, ci.toConstantVal.type with
+     | [u], .forallE d b _ =>
+       decide (d = .sort (.succ (.param u))) && decide (b = .sort (.succ (.param u)))
+     | _, _ => false
+   | none => false) &&
+  (match env.find? (κ bs.arrayMkCtor) with
+   | some ci =>
+     match ci.toConstantVal.levelParams, ci.toConstantVal.type with
+     | [u], .forallE d1 (.forallE d2 b _) _ =>
+       decide (d1 = .sort (.succ (.param u))) &&
+       decide (d2 = .app (.const (κ ls.ind) [.param u]) (.bvar 0)) &&
+       decide (b = .app (.const (κ bs.arrayInd) [.param u]) (.bvar 1))
+     | _, _ => false
+   | none => false)
+
 def extTypeStoredPB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
     (Sl : List CId) : FoTyExtP → Bool
   | .nat => natTypeStoredPB env
@@ -654,6 +677,7 @@ def extTypeStoredPB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → 
   | .list t => listTypeStoredPB env κ sch.list && extTypeStoredPB p env sch κ Sl t
   | .byteArray => natTypeStoredPB env &&
       byteArrayTypeStoredPB env κ sch.list (sch.word .w8) sch.byteArray
+  | .array t => arrayTypeStoredPB env κ sch.list sch.byteArray && extTypeStoredPB p env sch κ Sl t
 
 /-- Production extended root check (mirror of `IxCC.Grounding.rootCheckExt`). -/
 def rootCheckExtPB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
@@ -677,7 +701,7 @@ def rootCheckExtPB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → K
 def foValExtPB (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
     FoTyExtP → Value → KExpr → Bool
   | .nat, .lit n, e => decide (e = litE n)
-  | .enum D, .con c [] [] [], e =>
+  | .enum D, .con c _ [] [], e =>
     decide (e = .const (κ c) []) &&
     match enumCtors p D with
     | some cs => decide (c ∈ cs)
@@ -730,6 +754,64 @@ def foValExtPB (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
     decide (k2 = κ sch.byteArray.arrayMkCtor) &&
     decide (kU8 = κ (sch.word .w8).ind) &&
     foValExtPB p sch κ (.list (.word .w8)) vList eList
+  | _, _, _ => false
+
+/-- Production result-side reading (mirror of `IxCC.Grounding.FoValExtR`): `foValExtPB` with a
+word read through `Program.asWord?`, so a returned word may carry any level lists, parameter slots
+and proof field. Arguments keep the exact tower (`foValExtPB`). -/
+def foValExtRPB (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
+    FoTyExtP → Value → KExpr → Bool
+  | .nat, .lit n, e => decide (e = litE n)
+  | .enum D, .con c _ [] [], e =>
+    decide (e = .const (κ c) []) &&
+    match enumCtors p D with
+    | some cs => decide (c ∈ cs)
+    | none => false
+  | .word w, v, .app (.const k []) (.lit (.natVal n)) =>
+    decide (k = κ (sch.word w).ofNat) &&
+    decide (p.asWord? w v = some n)
+  | .option t, .con c [0] [_] [], .app (.const k [.zero]) te =>
+    decide (c = sch.opt.noneCtor) &&
+    decide (k = κ sch.opt.noneCtor) &&
+    decide (te = t.kexpr sch κ)
+  | .option t, .con c [0] [_] [v], .app (.app (.const k [.zero]) te) e =>
+    decide (c = sch.opt.someCtor) &&
+    decide (k = κ sch.opt.someCtor) &&
+    decide (te = t.kexpr sch κ) &&
+    foValExtRPB p sch κ t v e
+  | .pair a b, .con c [0, 0] [_, _] [va, vb],
+      .app (.app (.app (.app (.const k [.zero, .zero]) ta) tb) ea) eb =>
+    decide (c = sch.pair.mkCtor) &&
+    decide (k = κ sch.pair.mkCtor) &&
+    decide (ta = a.kexpr sch κ) &&
+    decide (tb = b.kexpr sch κ) &&
+    foValExtRPB p sch κ a va ea &&
+    foValExtRPB p sch κ b vb eb
+  | .list t, .con c [0] [_] [], .app (.const k [.zero]) te =>
+    decide (c = sch.list.nilCtor) &&
+    decide (k = κ sch.list.nilCtor) &&
+    decide (te = t.kexpr sch κ)
+  | .list t, .con c [0] [_] [vh, vt],
+      .app (.app (.app (.const k [.zero]) te) eh) et =>
+    decide (c = sch.list.consCtor) &&
+    decide (k = κ sch.list.consCtor) &&
+    decide (te = t.kexpr sch κ) &&
+    foValExtRPB p sch κ t vh eh &&
+    foValExtRPB p sch κ (.list t) vt et
+  | .byteArray,
+      .con c1 [] [] [.con c2 [0] [_] [vList]],
+      .app (.const k1 []) (.app (.app (.const k2 [.zero]) (.const kU8 [])) eList) =>
+    decide (c1 = sch.byteArray.mkCtor) &&
+    decide (c2 = sch.byteArray.arrayMkCtor) &&
+    decide (k1 = κ sch.byteArray.mkCtor) &&
+    decide (k2 = κ sch.byteArray.arrayMkCtor) &&
+    decide (kU8 = κ (sch.word .w8).ind) &&
+    foValExtRPB p sch κ (.list (.word .w8)) vList eList
+  | .array t, .con c [0] [_] [vList], .app (.app (.const k [.zero]) te) eList =>
+    decide (c = sch.byteArray.arrayMkCtor) &&
+    decide (k = κ sch.byteArray.arrayMkCtor) &&
+    decide (te = t.kexpr sch κ) &&
+    foValExtRPB p sch κ (.list t) vList eList
   | _, _, _ => false
 
 /-- Production extended first-order arguments check (mirror of `IxCC.Grounding.foArgsExtB`). -/

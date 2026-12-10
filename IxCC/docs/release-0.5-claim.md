@@ -145,6 +145,13 @@ check (HOOK (b), `Ground.Pipeline.resTy`) types `Nat` and enumeration results on
 declared type ending in a constant, and refuses a pair or a list with `ground.tier1:
 resultType: …`.
 
+**Array results are observable.** The observation every IR's semantics is compared at
+(`Sem.Obs`, `IxCC/Sem/Result.lean`) has an array case, `Obs.arr`: an `Array` value, and a
+`ByteArray` (whose bytes are `Nat` literals below erasure), is observed as the list of its
+elements' observations (`Lam.Erase.Proof.obsV`, `Anf.obsV`, `Fir.obsV`). A value observable
+without this case observes as before. Whether a root with such a result is accepted is still the
+shape check's decision above.
+
 - **Data root, grounded by the data-result gate.** For `-o` builds on the plain-RC route, when
   the scalar check refuses the result type, `compile` runs the data-result gate
   (`Compile.checkGroundReplayExt` on `--no-opt`, `Exe.Cert.checkArtifactGroundedExt` on `--opt`;
@@ -155,15 +162,27 @@ resultType: …`.
     inductive, constructor and projections. For a list: the list basis and the stored
     canonicalization keys.
 
-  If the gate accepts, the build is `grounded` with no note, at the default level and under
-  `--grounded`. The status line is `certification: grounded, data result (… object-level …;
-  not Tier1/Tier2; THEOREM)`, not the `Nat` root's Tier1/Tier2 line. THEOREM is the statement
-  below for the route that grounded the root (`Cli.groundedDataTheorem`):
-  `IxCC.Correct.checkGroundReplayExt_object_sound` for `--no-opt` without a sidecar,
-  `IxCC.Correct.checkArtifactGroundedExt_object_sound` for `--opt`, and
-  `IxCC.Correct.checkArtifactGroundedExt_object_sound_rc` for `--no-opt` with a sidecar or a
-  given certificate. A data root has no executable (`exe.result`),
-  so there is no trailer for it and `verify-exe` never reports this level.
+  If the gate accepts, the recorded level is `grounded` with no note, at the default level and
+  under `--grounded`. Which status line is printed depends on `dataResShapeB`, decided on the
+  shape certificate the shape check returned (`IxCC/Ground/ExtShape.lean`):
+  - It holds for `Nat`, enumerations, words, `ByteArray`, `Array T`, and pairs and lists of them. The
+    line is then `certification: grounded, data result (…; IxCC.Correct.checkGroundReplayExt_direct,
+    …)`, or `grounded, trap-allowing, data result (…_direct)` on the array route. A word is read
+    through `Program.asWord?` (the result-side reading `foValExtRPB` / `FoValExtR`), so a
+    returned word may carry any proof field and parameter slots; arguments keep the exact tower. An
+    `Array T` result (`FoValExtR.array`, read back element by element by `kreadExt`) is grounded
+    when `T` is. Measured with words as `ByteArray` bytes (`blake3` `Blake3Bench.mkInput`; `entry` with
+    `--equations` only), `Array UInt32` (`ArrayQsortBench.mkArray`) and `Array Nat` (`Blake3Bench.sched0`),
+    each on `--opt`, `--no-opt` and `--equations`. No fixture in the tree has a root that returns
+    a word directly from `Nat` arguments, so a bare word result is not measured.
+  - It fails for `Option` and shapes outside its local
+    check. The line then stays
+    `certification: kernel-checked source, output conditional[, trap-allowing], data result (…)`,
+    and the theorems it names conclude only for a kernel reading of SrcEval's value
+    (`foValExtRPB … sv eo = true`).
+
+  A data root has no executable (`exe.result`), so there is no trailer for it and `verify-exe`
+  never reports this level.
 - **Data root, shape check accepts, both grounding checks refuse.** The default level and
   `--grounded` refuse it with grounding's own `resultType` refusal, which also carries the
   data-result gate's (`ground.tier1: resultType: …; data-result grounding: …; pass --shape-only
@@ -200,12 +219,27 @@ Conclusions:
   `eo` denotes what the kernel application `κ root` to the numerals of `ns` denotes.
 
 The kernel half is stated **per `eo`**, the way `groundCheckExt_sound` states it. The theorem
-does not prove that every returned `v` has a reading `eo`. That would follow from the shape
-judgment's value typing at the root's data type, but it is not proved here. The claim is
-therefore: when SrcEval's value reads back as a kernel term, that term is the kernel's meaning
-of the call.
+does not prove that every returned `v` has a reading `eo`; by itself its claim is: when
+SrcEval's value reads back as a kernel term, that term is the kernel's meaning of the call. It
+also concludes that the kernel application `κ root` to the numerals of `ns` denotes, in every
+model.
 
-On the `--opt` route the statement is `IxCC.Correct.checkArtifactGroundedExt_object_sound`
+**The direct statement** (`IxCC.Correct.checkGroundReplayExt_direct`,
+`IxCCCorrect/GroundExtDirect.lean`; `checkArtifactGroundedExt_rc_direct` and `…_rcOpt_direct` on
+the artifact paths; `checkGroundReplayAExt_direct` and the two artifact twins on the array route,
+with "or SrcEval traps"). It takes one more hypothesis: `dataResShapeB` on the shape certificate,
+at the grounded result type. On every covered input `ns`:
+- every value the object returns is `some o`;
+- `kreadExt` reads a kernel term `eo` off `o` alone;
+- for every model `M`, `φ` and `ρ`, there is an `X` that `κ root` applied to the numerals of
+  `ns` denotes and that `eo` denotes.
+
+This is the form of `SameDenotation`, which the scalar `Agrees` uses. SrcEval's value does not
+appear in it. The proof composes the object theorem, lemma (i) (`ExtShape.dataRes_reads`: the
+shape judgment's value typing at the root's instance gives a reading) and lemma (ii)
+(`ExtRead.kreadExt_of_view`: that reading is the one `kreadExt` takes off the tree view).
+
+On the `--opt` route the statement is `IxCC.Correct.checkArtifactGroundedExt_rcOpt_object_sound`
 (`IxCCCorrect/GroundExtRes.lean`), with the same conclusions. Hypotheses:
 - the plain-RC optimised replay (`runOptRc`) produced the artifact;
 - `Exe.Cert.checkArtifactShape` accepted its projection at the root's arity;
@@ -213,8 +247,8 @@ On the `--opt` route the statement is `IxCC.Correct.checkArtifactGroundedExt_obj
 
 It composes `checkArtifactGroundedExt_ground` and `groundCheckExtRes_sound` (the kernel half),
 `Exe.Cert.checkArtifactShape_plainRc_notWrong` (never goes wrong) and
-`rcOpt_sound_of_neverWrong` (`IxCC/VerifySound.lean`, the object refines SrcEval).
-`IxCC.Correct.checkArtifactGroundedExt_object_sound_rc` is the same statement for the
+`runOpt_rc_sound` (the object refines SrcEval).
+`IxCC.Correct.checkArtifactGroundedExt_rc_object_sound` is the same statement for the
 unoptimised plain-RC replay that `compile` checks through `Cli.compileCore` (a sidecar or a
 given certificate), from `rc_sound_of_neverWrong`. All three are object-level: there is no
 file-level theorem for `-o` (§9), and what the harness reads from the heap object is its own
@@ -240,12 +274,26 @@ reason, and every build record (`build.json`) records the level the binary got:
 
 | fixture | `entry` result | level | why |
 |---|---|---|---|
-| `list-qsort` | `Nat × Nat` | grounded (data result), default | data root the shape check types; the data-result gate grounds it. Object statement: `checkArtifactGroundedExt_object_sound` on the `--opt` rows, on the `--no-opt` rows `checkArtifactGroundedExt_object_sound_rc` with the frozen `--equations` sidecar and `checkGroundReplayExt_object_sound` without it |
-| `reverse` | `Nat × Nat` | grounded (data result), default | as `list-qsort` |
-| `const_fold` | `Nat × Nat` | grounded (data result), default | as `list-qsort` |
+| `list-qsort` | `Nat × Nat` | grounded, data result (not re-measured: its `.ixe` is not in the tree; same result type and route as `const_fold`) | data root the shape check types; the data-result gate grounds it; `dataResShapeB` holds of `Nat × Nat` |
+| `reverse` | `Nat × Nat` | grounded, data result (not re-measured, as `list-qsort`) | as `list-qsort` |
+| `const_fold` | `Nat × Nat` | grounded, data result (measured on `--opt`, `--no-opt`, `--equations`) | as `list-qsort` |
 | `rbmap_checkpoint` | `Nat × Nat` | replay-only, `--replay-only` | the shape check refuses `entry`'s own body in its first pruning round (`shape.root`). This is a checker refusal, not a producer gap; the missing rule is not yet identified |
 | `binarytrees` | `UInt32 × List (Nat × Nat × UInt32) × UInt32` | replay-only, `--replay-only` | `UInt32` fields: the readback has no word leaf |
-| `blake3` | `ByteArray` | replay-only, `--replay-only` | the readback has no bytes leaf |
+| `blake3` | `ByteArray` | grounded, trap-allowing, data result (`…_direct`), measured for `Blake3Bench.mkInput` on `--opt`, `--no-opt`, `--equations`, and for `entry` with `--equations` | `ByteArray` is a one-field wrapper of `Array UInt8`; the readback type is `.arr .nat` (bytes as numbers) |
+
+Array results on plain RC are read as arrays (`.arr`) whether or not the closure calls an array
+primitive: the table admits `Array.mk` whenever its pin checks, so erasure lowers every `Array`
+value to an array (`Recheck.Readback.hasArray`). `discover` refuses an array position on a route
+without array lowering by name; the immortal route (`--rc off`) refuses such roots earlier, at its
+Nat-or-enumeration root check.
+The checks cover `Array Nat`, `Array` of a pinned word (elements read as numbers), `ByteArray`, and
+arrays of arrays or of constructor trees, at the root or as a constructor field. Measured at `--shape-only`:
+`ByteArray` (`blake3` `entry`, `Blake3Bench.mkInput`), `Array UInt32`
+(`ArrayQsortBench.mkArray`) and `Array Nat` with no array primitive (`Blake3Bench.sched0`). At the
+default level all four are grounded, trap-allowing, data result (`…_direct`). Refused:
+- a one-field wrapper of an array whose elements are not numbers or words;
+- a wrapper read through a wrapper (a structure whose one field is a `ByteArray`);
+- a wrapper as an array element (`Array ByteArray`);
 
 The theorems of §1 say nothing about these fixtures. For the grounded and shaped ones, the
 statements are the object-level ones above. A `List Nat` result is grounded only when the
@@ -346,7 +394,7 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 |---|---|
 | `--bignat` at `grounded` or `shaped` | Refused. `--bignat` requires `--uncertified` / `--replay-only`. |
 | At the default level (or `--grounded`), a program that grounding or the shape check rejects | Refused, exit 1, nothing written; the message names `--shape-only` after a grounding refusal and `--replay-only` after a shape refusal (§2). The default never lowers the level; the only route change is from the scalar shape check to the array route (§1), at the same level. |
-| A root the shape check types whose result type the scalar grounding check refuses (`resultType`: a first-order data result of `Nat`s on the plain-RC route), `-o` | Grounded if the data-result gate accepts (§2). Otherwise refused at the default level and under `--grounded` (`ground.tier1: resultType: …; data-result grounding: …; pass --shape-only …`). |
+| A root the shape check types whose result type the scalar grounding check refuses (`resultType`: a first-order data result of `Nat`s on the plain-RC route), `-o` | Grounded if the data-result gate accepts (§2); unless `dataResShapeB` holds, the status line says the output claim is conditional. Otherwise refused at the default level and under `--grounded` (`ground.tier1: resultType: …; data-result grounding: …; pass --shape-only …`). |
 | At the default level, `--grounded` or `--shape-only`, a root whose result the shape check does not type (anything but `Nat`, on the plain-RC route a first-order data tree of `Nat`s, and on the zero-RC route an enumeration) | Refused (`shape.root: …; pass --replay-only …`). |
 | `--exe` on a root whose result is data (anything but a `Nat` or a constructor without fields) | Refused (`exe.result`) at every level; compile it with `-o` (§2). |
 | `--machine` or several roots at the default level or under `--grounded` | Refused, naming `--shape-only`. |

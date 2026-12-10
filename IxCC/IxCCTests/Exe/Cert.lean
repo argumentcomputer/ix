@@ -3,6 +3,7 @@ import IxCC.Exe.Cert
 import IxCC.Check
 import IxCC.CompileClaim
 import IxCC.VerifySound
+import IxCC.Compile
 
 /-! # Hardened `.ix.cert` v1, `ixcc verify-exe`, and `KF-4`/`FE-4` Controls
 
@@ -509,43 +510,28 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
      "--grounded", "-o", (work / "const_fold_noopt_grounded.o").toString])
   expect a (pnGCode == 0 && (pnGOut.splitOn "certification: grounded, data result (").length > 1)
     s!"S7-5: --no-opt --grounded compile of a pair root accepted (exit {pnGCode}): {pnGOut}"
-  -- An executable renders a Nat or a constructor without fields, so the trailer check uses a
-  -- `Bool` root on plain RC, which HOOK (a) types only as a `Nat` root
+  -- An executable renders a Nat or a constructor without fields; a `Bool` root on plain RC is an
+  -- enumeration root, which HOOK (a) types and Tier1 grounds, so the default level records
+  -- grounded in the trailer, without a fallback note, and every verify-exe level accepts it
   let bdir := "fixtures/corpus/phase1-boundary"
   let beqArgs := ["compile", s!"{bdir}/boundary.ixe", "--equations", s!"{bdir}/boundary.equations.json",
     "--root", "Boundary.beq", "--rc", "on", "--opt"]
-  for (label, flags) in [("default level", ([] : List String)), ("--grounded", ["--grounded"]),
-      ("--shape-only", ["--shape-only"])] do
-    let refusedExe := work / "beq_rc_refused"
-    let (brOut, brCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-      (beqArgs ++ flags ++ ["--exe", refusedExe.toString, "--embed-cert"]))
-    expect a (brCode == 1 && (brOut.splitOn "shape.root").length > 1 &&
-        (brOut.splitOn IxCC.Cli.replayOnlyHint).length > 1 &&
-        (brOut.splitOn "certification:").length == 1 && !(← refusedExe.pathExists))
-      s!"S7-5: compile --exe ({label}) of a Bool plain-RC root refused naming --replay-only, \
-        nothing written (exit {brCode}): {brOut}"
-  let beqExe := work / "beq_rc_replay_only"
+  let beqExe := work / "beq_rc_default"
   let (beOut, beCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    (beqArgs ++ ["--replay-only", "--exe", beqExe.toString, "--embed-cert"]))
-  expect a (beCode == 0 && (beOut.splitOn "certification: replay-only").length > 1 &&
+    (beqArgs ++ ["--exe", beqExe.toString, "--embed-cert"]))
+  expect a (beCode == 0 && (beOut.splitOn "certification: grounded").length > 1 &&
       (beOut.splitOn "ixcc: note").length == 1)
-    s!"S7-5: compile --replay-only --exe of a Bool plain-RC root accepted at replay-only (exit {beCode}): {beOut}"
+    s!"S7-5: default compile --exe of a Bool plain-RC root is grounded without a note (exit {beCode}): {beOut}"
   let beqBytes ← IO.FS.readBinFile beqExe
-  let beqLevelOk : Bool := match Exe.Cert.verifyExeBytesCertified .replayOnly beqBytes with
-    | .ok c => c.enforcedLevel == .replayOnly
+  let beqLevelOk : Bool := match Exe.Cert.verifyExeBytesCertified .grounded beqBytes with
+    | .ok c => c.enforcedLevel == .grounded
     | .error _ => false
-  expect a beqLevelOk "S7-5: the Bool plain-RC root's trailer records replay-only"
-  for (flags, code) in [([], (3 : UInt32)), (["--grounded"], 3), (["--shape-only"], 3),
-      (["--replay-only"], 0)] do
+  expect a beqLevelOk "S7-5: the Bool plain-RC root's trailer records grounded"
+  for flags in [[], ["--grounded"], ["--shape-only"], ["--replay-only"]] do
     let (bvOut, bvCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
       (["verify-exe", beqExe.toString] ++ flags))
-    expectEq a bvCode code s!"S7-5: verify-exe {flags} on a replay-only executable: {bvOut}"
-    if code == 0 then
-      expect a ((bvOut.splitOn "certification: replay-only").length > 1)
-        s!"S7-5: verify-exe --replay-only reports the replay-only level: {bvOut}"
-    else
-      expect a ((bvOut.splitOn "carries certification level replay-only").length > 1)
-        s!"S7-5: verify-exe {flags} names the recorded replay-only level: {bvOut}"
+    expect a (bvCode == 0 && (bvOut.splitOn "certification: grounded").length > 1)
+      s!"S7-5: verify-exe {flags} on a grounded Bool plain-RC executable reports grounded (exit {bvCode}): {bvOut}"
   -- Mode 0x02 default grounded roundtrip
   let fibCertM2Exe := work / "fib_certified_m02"
   let cCertM2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--root", fibTargetHex, "--no-opt",
@@ -746,6 +732,142 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     if o.run then
       runChecked a "array_qsort_grounded 1000" aqgExe ["1000"] 0 "1000413603308\n" ""
   out := out.push "array_qsort_grounded (plain, grounded, trap-allowing): compiled and verified"
+
+  -- 1d. Array-valued roots at `--rc on --shape-only` (readback type `.arr .nat`): an array of
+  --     words (`ArrayQsortBench.mkArray : Nat → Array UInt32`), a `ByteArray`
+  --     (`Blake3Bench.mkInput : Nat → ByteArray`), and an `Array Nat` that calls no array
+  --     primitive (`Blake3Bench.sched0 : Array Nat`), read as an array all the same. The
+  --     object's certificate is re-checked by `check-cert`; the executable shell renders no
+  --     array, so `--exe` declines the root.
+  let arrRoots : List (String × String × String) :=
+    [("array-qsort", "ArrayQsortBench.mkArray", "mk_array_shaped"),
+     ("blake3", "Blake3Bench.mkInput", "blake3_mk_input_shaped"),
+     ("blake3", "Blake3Bench.sched0", "blake3_sched0_shaped")]
+  for (closure, root, name) in arrRoots do
+    let closureArgs := [s!"{arrFx}/{closure}.ixe", "--equations", s!"{arrFx}/{closure}.equations.json",
+      "--root", root]
+    let certFile := work / s!"{name}.cert.json"
+    let (cOut, cCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile"] ++ closureArgs ++ ["--rc", "on", "--shape-only", "-o", (work / s!"{name}.o").toString,
+        "--emit-cert", certFile.toString]))
+    expect a (cCode == 0 && (cOut.splitOn "certification: shaped, trap-allowing (").length > 1)
+      s!"{root}: compile --rc on --shape-only accepted at shaped, trap-allowing (exit {cCode}): {cOut}"
+    if cCode == 0 then
+      let (vOut, vCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+        (["check-cert"] ++ closureArgs ++ ["--cert", certFile.toString]))
+      expectEq a vCode 0 s!"ixcc check-cert ({root}): {vOut}"
+    let exe := work / name
+    let (eOut, eCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile"] ++ closureArgs ++ ["--rc", "on", "--shape-only", "--exe", exe.toString, "--embed-cert"]))
+    expect a (eCode != 0 && (eOut.splitOn "exe.result").length > 1 && !(← exe.pathExists))
+      s!"{root}: compile --exe declines an array root with exe.result (exit {eCode}): {eOut}"
+    out := out.push s!"{name} (plain RC, array root, shaped, trap-allowing): compiled, certificate re-checked"
+
+  -- 1d'. `ByteArray` roots at the default level (`--rc on`, no level flag): the array grounding
+  --      refuses the result type and the array data-result gate (`groundCheckAExtRes`) grounds
+  --      it; `check-cert` re-accepts the certificate.
+  --      `Array T` roots (`ArrayQsortBench.mkArray : Nat → Array UInt32`,
+  --      `Blake3Bench.sched0 : Array Nat`) go through the same gate at result type `.array t`.
+  let baRoots : List (String × String × String) :=
+    [("blake3", "Blake3Bench.mkInput", "blake3_mk_input_grounded"),
+     ("blake3", "entry", "blake3_entry_grounded"),
+     ("array-qsort", "ArrayQsortBench.mkArray", "mk_array_grounded"),
+     ("blake3", "Blake3Bench.sched0", "blake3_sched0_grounded")]
+  for (closure, root, name) in baRoots do
+    let closureArgs := [s!"{arrFx}/{closure}.ixe", "--equations",
+      s!"{arrFx}/{closure}.equations.json", "--root", root]
+    let certFile := work / s!"{name}.cert.json"
+    let (gOut, gCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile"] ++ closureArgs ++ ["--rc", "on", "-o", (work / s!"{name}.o").toString,
+        "--emit-cert", certFile.toString]))
+    expect a (gCode == 0 &&
+        (gOut.splitOn "certification: grounded, trap-allowing, data result (").length > 1)
+      s!"{root}: default-level compile --rc on grounded, trap-allowing, data result (exit {gCode}): {gOut}"
+    if gCode == 0 then
+      let (vOut, vCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+        (["check-cert"] ++ closureArgs ++ ["--cert", certFile.toString]))
+      expectEq a vCode 0 s!"ixcc check-cert ({root}, grounded): {vOut}"
+    out := out.push s!"{name} (plain RC, array data root, grounded, trap-allowing): compiled, certificate re-checked"
+
+  -- 1d''. The same array data roots with no `--equations` sidecar, with and without `--opt`: the
+  --       array entries come from the closure's own theorems (`Src.AutoHints.discover`'s array
+  --       rule, each checked by `Table.checkArrayOp` against the stored statement), so they ground
+  --       at the default level.
+  let nsRoots : List (String × String × String) :=
+    [("blake3", "Blake3Bench.mkInput", "blake3_mk_input"),
+     ("array-qsort", "ArrayQsortBench.mkArray", "mk_array"),
+     ("blake3", "Blake3Bench.sched0", "blake3_sched0")]
+  for (closure, root, name) in nsRoots do
+    for optFlag in ["--opt", "--no-opt"] do
+      let (nsOut, nsCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+        ["compile", s!"{arrFx}/{closure}.ixe", "--root", root, "--rc", "on", optFlag,
+          "-o", (work / s!"{name}_nosidecar.o").toString])
+      expect a (nsCode == 0 &&
+          (nsOut.splitOn "certification: grounded, trap-allowing, data result (").length > 1)
+        s!"{root} {optFlag} without --equations: grounded, trap-allowing, data result (exit {nsCode}): {nsOut}"
+    out := out.push s!"{name}_nosidecar (plain RC, array data root, no sidecar, --opt/--no-opt): grounded"
+
+  -- 1d'''. A `Nat` root of an array program (array-qsort `entry`), object output, no level flag
+  --        and no sidecar: the trap-allowing route, whose object theorems
+  --        (`IxCCCorrect.GroundObjectT`) back the grounded line.
+  let (aqOut, aqCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", s!"{arrFx}/array-qsort.ixe", "--root", "entry",
+      "-o", (work / "array_qsort_entry_object.o").toString])
+  expect a (aqCode == 0 && (aqOut.splitOn "certification: grounded, trap-allowing (HOOK (a) array \
+      shape + HOOK (b) kernel-meaning grounding verified; object-level").length > 1)
+    s!"array-qsort entry object: grounded, trap-allowing, object-level (exit {aqCode}): {aqOut}"
+  out := out.push "array_qsort_entry_object (Nat root, trap-allowing, no flag): grounded"
+
+  -- Negative control, on `Compile.check`'s replay: the result's canonical facts hold on the
+  -- program as compiled; with its pinned `Array.mk` withdrawn they fail (`byteArrayResFactsB`),
+  -- and the gate refuses at `resultCanon`.
+  let bBytes ← IO.FS.readBinFile s!"{arrFx}/blake3.ixe"
+  let chosen := do
+    let env ← Ixon.V3.decodeAnonymousEnv bBytes
+    Src.AutoHints.resolveRoots env ["Blake3Bench.mkInput"]
+  match chosen with
+  | .ok #[(target, name)] =>
+    match Compile.check bBytes target { rc := .on, name } with
+    | .ok c =>
+      match Compile.checkGroundReplayAExt c.inp c.replay 1 target with
+      | .ok r => expect a (r == .byteArray) "blake3 mkInput: array data-result gate accepts at .byteArray"
+      | .error e =>
+        expect a (!e.message.startsWith "resultCanon:")
+          s!"blake3 mkInput: the result's canonical facts hold on the untampered program: {e.message}"
+      match c.replay with
+      | .plain cert rc art =>
+        let src := rc.front.src
+        let src' := { src with known := { src.known with arrayMk := none } }
+        let rc' := { rc with front := { rc.front with src := src' } }
+        match Compile.checkGroundReplayAExt c.inp (.plain cert rc' art) 1 target with
+        | .ok _ => expect a false "blake3 mkInput: the gate accepted a result whose canonical facts fail"
+        | .error e =>
+          expect a (e.code == "ground.ext" && e.message.startsWith "resultCanon:")
+            s!"blake3 mkInput (Array.mk pin withdrawn): refused at resultCanon: {e.message}"
+      | _ => expect a false "blake3 mkInput: --rc on did not take the plain-RC route"
+    | .error e => expect a false s!"blake3 mkInput: Compile.check refused: {e.code}: {e.message}"
+  | _ => expect a false "blake3 mkInput: root not resolved to one address"
+  out := out.push "blake3 mkInput: array data-result gate refuses a result whose canonical facts fail"
+
+  -- 1e. Nested wrappers and arrays (`fixtures/ixon-v4/bench-nested`) at `--rc on --shape-only`:
+  --     accepted roots, then the refused nestings (a wrapper of a wrapper, a wrapper as an
+  --     array element, a wrapper of an array of pairs), refused at the root shape check.
+  let nestFx := "fixtures/ixon-v4/bench-nested"
+  let nestRoots : List (String × Bool) :=
+    [("bytes", true), ("nats", true), ("nested", true), ("withArr", true),
+     ("wrapped", false), ("arrBytes", false), ("pairs", false)]
+  for (r, accepted) in nestRoots do
+    let (nOut, nCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      ["compile", s!"{nestFx}/nested-roots.ixe", "--equations", s!"{nestFx}/nested-roots.equations.json",
+       "--root", s!"NestedRoots.{r}", "--rc", "on", "--shape-only",
+       "-o", (work / s!"nested_{r}.o").toString])
+    if accepted then
+      expect a (nCode == 0 && (nOut.splitOn "certification: shaped, trap-allowing (").length > 1)
+        s!"NestedRoots.{r}: accepted at shaped, trap-allowing (exit {nCode}): {nOut}"
+    else
+      expect a (nCode != 0 && (nOut.splitOn "shape.root").length > 1)
+        s!"NestedRoots.{r}: refused at shape.root (exit {nCode}): {nOut}"
+  out := out.push "nested-roots: 4 array roots shaped, 3 nestings refused at shape.root"
 
   -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy; optimized and grounded by default)
   let fibRcExe := work / "fib_rc_cert"

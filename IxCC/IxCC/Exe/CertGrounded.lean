@@ -91,6 +91,31 @@ theorem verifyExeBytesCertified_shaped_route {minLevel : CertLevel} {exeBytes : 
   subst htr
   refine ⟨vs, hvs, ht, hnt, ?_, ?_, ?_⟩ <;> cases kind <;> simp_all [exeKind_beq_eq_decide]
 
+/-- An acceptance by `verifyExeBytesCertified` at any minimum level that reports the grounded
+level (`enforcedLevel`, which `verify-exe` prints) is one of the three grounded verifiers', with
+the same verified record. -/
+theorem verifyExeBytesCertified_enforced_grounded {minLevel : CertLevel} {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {noTrap : Bool} {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits noTrap = .ok vc)
+    (he : vc.enforcedLevel = .grounded) :
+    ∃ vg : VerifiedExeGrounded, vg.verified = vc.verified ∧
+      (verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg ∨
+       verifyExeBytesGroundedT exeBytes extEnv? extEq? limits = .ok vg ∨
+       verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits = .ok vg) := by
+  obtain ⟨p, -, -, -, hrun⟩ := verifyExeBytesCertified_run h
+  have hlev : p.level = .grounded := (Check.run_enforced hrun).1.symm.trans he
+  obtain ⟨level, trap, kind, isa⟩ := p
+  dsimp only at hlev
+  subst hlev
+  obtain ⟨vg, hvg, -, -, hB, hT, hS⟩ := Check.run_grounded hrun
+  refine ⟨vg, hvg, ?_⟩
+  by_cases hk : kind = .bytes
+  · exact .inr (.inr (hB hk))
+  · cases trap
+    · exact .inl (hS rfl)
+    · exact .inr (.inl (hT hk rfl))
+
 /-- An acceptance by `verifyExeBytesCertified` of a file whose trailer records the shaped level
 is one of the three shaped verifiers': `verifyExeBytesShaped` (scalar shape),
 `verifyExeBytesShapedT` (trap-allowing array shape) or `verifyExeBytesShapedBytes` (standard

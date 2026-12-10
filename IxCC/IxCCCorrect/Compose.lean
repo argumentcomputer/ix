@@ -114,7 +114,7 @@ theorem viewNat_viewOf (T : List Lam.CtorInfo) (tys : Nat → Option (Rt.Sig × 
     | nat =>
       simp only [Option.bind_some, Rt.tagify, Option.map_some, Option.some.injEq] at h
       exact h.symm
-    | ind i => simp [Rt.tagify] at h
+    | ind _ | arr _ => simp [Rt.tagify] at h
 
 /-- The plain-RC path's view (`RcReplay.treeViewOf`). -/
 theorem viewNat_treeViewOf (T : List Lam.CtorInfo) (tys : Nat → Option (Rt.Sig × Rt.FoTy))
@@ -131,7 +131,7 @@ theorem viewNat_treeViewOf (T : List Lam.CtorInfo) (tys : Nat → Option (Rt.Sig
       simp only [Option.bind_some, IxCC.Rt.Rc.Procs.Readback.treeView, Option.map_some,
         Option.some.injEq] at h
       exact h.symm
-    | ind i => simp [IxCC.Rt.Rc.Procs.Readback.treeView] at h
+    | ind _ | arr _ => simp [IxCC.Rt.Rc.Procs.Readback.treeView] at h
 
 /-! ## The source run, read off the checked program -/
 

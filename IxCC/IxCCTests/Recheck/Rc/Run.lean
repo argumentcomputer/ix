@@ -492,8 +492,8 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
     (Recheck.DefAsserts.check { cfg := bnCfg, lir := bnPost, frames := bnFrames } bnAsserts none).isOk
   bnPreRejected && bnPostWouldPassAlone
 
--- 5. G21 / D-X2 (`rcPlainRootOk` on `Recheck.RcReplay.Front`):
---    verifies that `rcPlainRootOk` checks `Nat` roots at exact arity AND checks enum roots
+-- 5. G21 / D-X2 (`SrcShape.rcDataRootOk` on `Recheck.RcReplay.Front`):
+--    verifies that `SrcShape.rcDataRootOk` checks `Nat` roots at exact arity AND checks enum roots
 --    against the RC front's actual `treeViewOf` (accepting when `anf.ctors` exposes the ctors
 --    and rejecting when `treeViewOf` cannot read back an enum constructor).
 #guard
@@ -537,9 +537,9 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
     { insts := [(10, [], .fn .nat .nat)], enums := [], datas := [], lets := [], words := [] }
   let scEnum : SrcShape.Cert :=
     { insts := [(11, [], .enum 2)], enums := [(2, [3, 4])], datas := [], lets := [], words := [] }
-  IxCC.rcPlainRootOk rcFrontOk scNat 0 1 &&
-  !IxCC.rcPlainRootOk rcFrontOk scNat 0 2 &&
-  IxCC.rcPlainRootOk rcFrontOk scEnum 1 0 &&
-  !IxCC.rcPlainRootOk rcFrontBadView scEnum 1 0
+  IxCC.SrcShape.rcDataRootOk rcFrontOk scNat 0 1 &&
+  !IxCC.SrcShape.rcDataRootOk rcFrontOk scNat 0 2 &&
+  IxCC.SrcShape.rcDataRootOk rcFrontOk scEnum 1 0 &&
+  !IxCC.SrcShape.rcDataRootOk rcFrontBadView scEnum 1 0
 
 end IxCCTests.Recheck.Rc

@@ -61,6 +61,7 @@ inductive FoTyExt where
   | pair (a b : FoTyExt)
   | list (t : FoTyExt)
   | byteArray
+  | array (t : FoTyExt)
   deriving DecidableEq, Repr
 
 /-- Conservative embedding of `RootCheck.FoTy` into `FoTyExt`. -/
@@ -121,6 +122,7 @@ def FoTyExt.kexpr (sch : ExtSchema) (κ : CId → KKey) : FoTyExt → KExpr
   | .pair a b => .app (.app (.const (κ sch.pair.ind) [.zero, .zero]) (a.kexpr sch κ)) (b.kexpr sch κ)
   | .list t => .app (.const (κ sch.list.ind) [.zero]) (t.kexpr sch κ)
   | .byteArray => .const (κ sch.byteArray.ind) []
+  | .array t => .app (.const (κ sch.byteArray.arrayInd) [.zero]) (t.kexpr sch κ)
 
 /-- Conservative agreement of `FoTyExt.kexpr` with `FoTy.kexpr`. -/
 theorem foTyExt_kexpr_of_foTy (sch : ExtSchema) (κ : CId → KKey) (t : FoTy) :
@@ -162,9 +164,9 @@ def byteArrayVal? (p : Program) (sch : ExtSchema) (pArr pList : Slot) (bs : List
 inductive FoValExt (p : Program) (sch : ExtSchema) (κ : CId → KKey) :
     FoTyExt → Value → KExpr → Prop where
   | nat (n : Nat) : FoValExt p sch κ .nat (.lit n) (litE n)
-  | enum {D c : CId} {i : Nat} {safe : Bool} {cs : List CId} {ty : Term} :
+  | enum {D c : CId} {i : Nat} {safe : Bool} {cs : List CId} {ty : Term} {ls : Levels} :
       p.decl? D = some (.induct safe 0 0 0 ty cs) → cs[i]? = some c →
-      FoValExt p sch κ (.enum D) (.con c [] [] []) (.const (κ c) [])
+      FoValExt p sch κ (.enum D) (.con c ls [] []) (.const (κ c) [])
   | word {w : WordWidth} {n : Nat} {v : Value} :
       n < w.size → p.mkWord? w n = some v →
       FoValExt p sch κ (.word w) v (.app (.const (κ (sch.word w).ofNat) []) (litE n))
@@ -210,6 +212,59 @@ inductive FoArgsExt (p : Program) (sch : ExtSchema) (κ : CId → KKey) :
       {e : KExpr} {es : List KExpr} :
       FoValExt p sch κ t x e → FoArgsExt p sch κ ts xs es →
       FoArgsExt p sch κ (t :: ts) (x :: xs) (e :: es)
+
+/-- **Result-side first-order value relation**: `FoValExt` with the word case read through
+`Program.asWord?` instead of the exact `Program.mkWord?` tower, so a returned word may carry any
+level lists, parameter slots and proof field. Only the output direction uses it: the argument
+direction (`foValExt_relV`) builds a related value from the canonical tower and keeps
+`FoValExt`. -/
+inductive FoValExtR (p : Program) (sch : ExtSchema) (κ : CId → KKey) :
+    FoTyExt → Value → KExpr → Prop where
+  | nat (n : Nat) : FoValExtR p sch κ .nat (.lit n) (litE n)
+  | enum {D c : CId} {i : Nat} {safe : Bool} {cs : List CId} {ty : Term} {ls : Levels} :
+      p.decl? D = some (.induct safe 0 0 0 ty cs) → cs[i]? = some c →
+      FoValExtR p sch κ (.enum D) (.con c ls [] []) (.const (κ c) [])
+  | word {w : WordWidth} {n : Nat} {v : Value} :
+      n < w.size → p.asWord? w v = some n →
+      FoValExtR p sch κ (.word w) v (.app (.const (κ (sch.word w).ofNat) []) (litE n))
+  | optionNone {t : FoTyExt} (pα : Slot) :
+      FoValExtR p sch κ (.option t)
+        (.con sch.opt.noneCtor [0] [pα] [])
+        (.app (.const (κ sch.opt.noneCtor) [.zero]) (t.kexpr sch κ))
+  | optionSome {t : FoTyExt} (pα : Slot) {v : Value} {e : KExpr} :
+      FoValExtR p sch κ t v e →
+      FoValExtR p sch κ (.option t)
+        (.con sch.opt.someCtor [0] [pα] [v])
+        (.app (.app (.const (κ sch.opt.someCtor) [.zero]) (t.kexpr sch κ)) e)
+  | pair {a b : FoTyExt} (pα pβ : Slot) {va vb : Value} {ea eb : KExpr} :
+      FoValExtR p sch κ a va ea →
+      FoValExtR p sch κ b vb eb →
+      FoValExtR p sch κ (.pair a b)
+        (.con sch.pair.mkCtor [0, 0] [pα, pβ] [va, vb])
+        (.app (.app (.app (.app (.const (κ sch.pair.mkCtor) [.zero, .zero])
+          (a.kexpr sch κ)) (b.kexpr sch κ)) ea) eb)
+  | listNil {t : FoTyExt} (pα : Slot) :
+      FoValExtR p sch κ (.list t)
+        (.con sch.list.nilCtor [0] [pα] [])
+        (.app (.const (κ sch.list.nilCtor) [.zero]) (t.kexpr sch κ))
+  | listCons {t : FoTyExt} (pα : Slot) {vh vt : Value} {eh et : KExpr} :
+      FoValExtR p sch κ t vh eh →
+      FoValExtR p sch κ (.list t) vt et →
+      FoValExtR p sch κ (.list t)
+        (.con sch.list.consCtor [0] [pα] [vh, vt])
+        (.app (.app (.app (.const (κ sch.list.consCtor) [.zero]) (t.kexpr sch κ)) eh) et)
+  | byteArray (pα : Slot) {vList : Value} {eList : KExpr} :
+      FoValExtR p sch κ (.list (.word .w8)) vList eList →
+      FoValExtR p sch κ .byteArray
+        (.con sch.byteArray.mkCtor [] [] [.con sch.byteArray.arrayMkCtor [0] [pα] [vList]])
+        (.app (.const (κ sch.byteArray.mkCtor) [])
+          (.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero])
+            (.const (κ (sch.word .w8).ind) [])) eList))
+  | array {t : FoTyExt} (pα : Slot) {vList : Value} {eList : KExpr} :
+      FoValExtR p sch κ (.list t) vList eList →
+      FoValExtR p sch κ (.array t)
+        (.con sch.byteArray.arrayMkCtor [0] [pα] [vList])
+        (.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero]) (t.kexpr sch κ)) eList)
 
 /-- **Conservative extension of `RootCheck.FoVal`**: every `FoVal` is a `FoValExt` at `t.toExt`. -/
 theorem foValExt_of_foVal {p : Program} {sch : ExtSchema} {κ : CId → KKey}
@@ -342,6 +397,22 @@ structure ByteArrayTypeStored (env : KEnv) (κ : CId → KKey) (ls : ListSchema)
       .forallE (.app (.const (κ bs.arrayInd) [.zero]) (.const (κ w8.ind) []))
         (.const (κ bs.ind) []) mb
 
+/-- `Array.{u}` and `Array.mk.{u}` stored in `env` (the `Array` half of `ByteArrayTypeStored`). -/
+structure ArrayTypeStored (env : KEnv) (κ : CId → KKey) (ls : ListSchema)
+    (bs : ByteArraySchema) : Prop where
+  list : ListTypeStored env κ ls
+  arrayInd : ∃ (ci : ConstantInfo .anon) (u : LevelParam) (mb : BinderMeta),
+    env.find? (κ bs.arrayInd) = some ci ∧
+    ci.toConstantVal.levelParams = [u] ∧
+    ci.toConstantVal.type = .forallE (.sort (.succ (.param u))) (.sort (.succ (.param u))) mb
+  arrayMk : ∃ (ci : ConstantInfo .anon) (u : LevelParam) (m1 m2 : BinderMeta),
+    env.find? (κ bs.arrayMkCtor) = some ci ∧
+    ci.toConstantVal.levelParams = [u] ∧
+    ci.toConstantVal.type =
+      .forallE (.sort (.succ (.param u)))
+        (.forallE (.app (.const (κ ls.ind) [.param u]) (.bvar 0))
+          (.app (.const (κ bs.arrayInd) [.param u]) (.bvar 1)) m2) m1
+
 /-- Recursive stored-environment predicate for every extended first-order ABI type. -/
 def ExtTypeStored (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
     (S : CId → Prop) : FoTyExt → Prop
@@ -354,6 +425,7 @@ def ExtTypeStored (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKe
   | .list t => ListTypeStored env κ sch.list ∧ ExtTypeStored p env sch κ S t
   | .byteArray => NatTypeStored env ∧
       ByteArrayTypeStored env κ sch.list (sch.word .w8) sch.byteArray
+  | .array t => ArrayTypeStored env κ sch.list sch.byteArray ∧ ExtTypeStored p env sch κ S t
 
 /-- Extended root facts generalizing `RootCheck.RootFacts` to `FoTyExt` argument/result ABIs. -/
 structure RootFactsExt (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
@@ -550,6 +622,21 @@ theorem foTyExt_denotes (M : Model V env) (hcv : CvalParams M)
     obtain ⟨ci, hf, hl, hty⟩ := hBA.baInd
     refine ⟨M.cval (κ sch.byteArray.ind) φ, fun ρ => (const0_mem_univ1 M hf hl hty φ ρ).1,
       (const0_mem_univ1 M hf hl hty φ (fun _ => empty)).2⟩
+  | .array t, h => by
+    obtain ⟨hA, ht⟩ := h
+    obtain ⟨T, hTD, hTU⟩ := foTyExt_denotes M hcv φ ht
+    obtain ⟨ci, u, mb, hf, hl, hty⟩ := hA.arrayInd
+    refine ⟨app (M.cval (κ sch.byteArray.arrayInd) (fun _ => 0)) T, ?_, ?_⟩
+    · intro ρ
+      exact .app ((den_const_zero1 hcv hf hl).mpr rfl) (hTD ρ)
+    · obtain ⟨Tpi, hTpi, hm⟩ := mem_key M hf (fun _ => 0) (fun _ => empty)
+      rw [hty] at hTpi
+      have hU : Denotes M.cval env (fun _ => 0) (fun _ => empty)
+          (.sort (.succ (.param u))) (univ 1) := by
+        rw [den_sort]; simp [Level.eval]
+      obtain ⟨B, hB, hmem⟩ := app_mem_den_pi hTpi hU hm hTU
+      have hBe : B = univ 1 := by simpa [Level.eval] using den_sort.mp hB
+      rwa [hBe] at hmem
 
 /-- Helper: `Denotes` of a type expression does not depend on `φ` when `t` is stored,
 Wait — we only need `foTyExt_denotes` at the caller's `φ`! Here we prove **`foValExt_denotes`**:
@@ -780,6 +867,7 @@ theorem foValExt_denotes (M : Model V env) (hcv : CvalParams M)
       .app ((den_const_zero1 hcv hfAI hlAI).mpr rfl) ((den_const0 hfU8 hlU8).mpr rfl)
     obtain ⟨B, hB, hmem⟩ := app_mem_den_pi hTpi hDomA hm hXArrMem
     rwa [(den_const0 hfBI hlBI).mp hB] at hmem
+  | .array _, _, _, _, h => nomatch h
 
 /-- List-lifted argument denotation and membership soundness. -/
 theorem foArgsExt_denotes (M : Model V env) (hcv : CvalParams M)
@@ -805,16 +893,16 @@ theorem foArgsExt_denotes (M : Model V env) (hcv : CvalParams M)
     | zero => exact ⟨e, t, X, T, rfl, rfl, rfl, rfl, hXD, hTD, hXmem⟩
     | succ i => exact hRest i (Nat.lt_of_succ_lt_succ hi)
 
-/-- **Word tower grounding bridge (`foValExt_word_tow`)**: under `BridgeStored`, a `.word w`
-`FoValExt` with `n < w.size` denotes the canonical `WordBridge.towV` tower of `n` in every model. -/
-theorem foValExt_word_tow (M : Model V env) (hacc : NatAccel M) (hE : EqBasis env)
+/-- The kernel word literal `ofNat n` below the width's size denotes the canonical
+`WordBridge.towV` tower of `n` in every model. -/
+theorem word_tow_den (M : Model V env) (hacc : NatAccel M) (hE : EqBasis env)
     {p : Program} {sch : ExtSchema} {κ : CId → KKey} {S : CId → Prop}
-    {w : WordWidth} {n : Nat} {v : Value}
+    {w : WordWidth} {n : Nat}
     {tk : TowKeys} {kThm kR kS : KKey}
     (hSt : ExtTypeStored p env sch κ S (.word w))
     (hB : BridgeStored env tk w.bits w.size kThm kR kS)
     (hofNat : tk.ofNat = κ (sch.word w).ofNat)
-    (hn : n < w.size) (_hmk : p.mkWord? w n = some v)
+    (hn : n < w.size)
     (φ : LevelParam → Nat) (ρ : BVarIdx → V) :
     Denotes M.cval env φ ρ
       (.app (.const (κ (sch.word w).ofNat) []) (litE n))
@@ -829,6 +917,22 @@ theorem foValExt_word_tow (M : Model V env) (hacc : NatAccel M) (hE : EqBasis en
   have htow := ofNat_tow M hacc hNat.1 hE hB φ n
   rw [Nat.mod_eq_of_lt hn, hofNat] at htow
   rwa [htow] at hden
+
+/-- **Word tower grounding bridge (`foValExt_word_tow`)**: under `BridgeStored`, a `.word w`
+`FoValExt` with `n < w.size` denotes the canonical `WordBridge.towV` tower of `n` in every model. -/
+theorem foValExt_word_tow (M : Model V env) (hacc : NatAccel M) (hE : EqBasis env)
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {S : CId → Prop}
+    {w : WordWidth} {n : Nat} {v : Value}
+    {tk : TowKeys} {kThm kR kS : KKey}
+    (hSt : ExtTypeStored p env sch κ S (.word w))
+    (hB : BridgeStored env tk w.bits w.size kThm kR kS)
+    (hofNat : tk.ofNat = κ (sch.word w).ofNat)
+    (hn : n < w.size) (_hmk : p.mkWord? w n = some v)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) :
+    Denotes M.cval env φ ρ
+      (.app (.const (κ (sch.word w).ofNat) []) (litE n))
+      (towV M tk w.bits w.size φ n) :=
+  word_tow_den M hacc hE hSt hB hofNat hn φ ρ
 
 /-! ## Canonical `ByteArray` ↔ `List UInt8` / `Array UInt8` Representation -/
 
@@ -1129,6 +1233,26 @@ def byteArrayTypeStoredB (ls : ListSchema) (w8 : WordSchema) (bs : ByteArraySche
      | _ => false
    | none => false)
 
+/-- Boolean check for `ArrayTypeStored env κ ls bs`. -/
+def arrayTypeStoredB (ls : ListSchema) (bs : ByteArraySchema) : Bool :=
+  listTypeStoredB env κ ls &&
+  (match env.find? (κ bs.arrayInd) with
+   | some ci =>
+     match ci.toConstantVal.levelParams, ci.toConstantVal.type with
+     | [u], .forallE d b _ =>
+       decide (d = .sort (.succ (.param u))) && decide (b = .sort (.succ (.param u)))
+     | _, _ => false
+   | none => false) &&
+  (match env.find? (κ bs.arrayMkCtor) with
+   | some ci =>
+     match ci.toConstantVal.levelParams, ci.toConstantVal.type with
+     | [u], .forallE d1 (.forallE d2 b _) _ =>
+       decide (d1 = .sort (.succ (.param u))) &&
+       decide (d2 = .app (.const (κ ls.ind) [.param u]) (.bvar 0)) &&
+       decide (b = .app (.const (κ bs.arrayInd) [.param u]) (.bvar 1))
+     | _, _ => false
+   | none => false)
+
 /-- Recursive Boolean check for `ExtTypeStored p env sch κ (· ∈ Sl) t`. -/
 def extTypeStoredB : FoTyExt → Bool
   | .nat => natTypeStoredB env
@@ -1139,6 +1263,7 @@ def extTypeStoredB : FoTyExt → Bool
   | .list t => listTypeStoredB env κ sch.list && extTypeStoredB t
   | .byteArray => natTypeStoredB env &&
       byteArrayTypeStoredB env κ sch.list (sch.word .w8) sch.byteArray
+  | .array t => arrayTypeStoredB env κ sch.list sch.byteArray && extTypeStoredB t
 
 /-- Boolean check for `RootFactsExt`. -/
 def rootCheckExt (ann : IxCC.Src.Relevance.Ann) (root : CId)
@@ -1159,7 +1284,7 @@ def rootCheckExt (ann : IxCC.Src.Relevance.Ann) (root : CId)
 /-- Recursive Boolean check for `FoValExt p sch κ t v e`. -/
 def foValExtB : FoTyExt → Value → KExpr → Bool
   | .nat, .lit n, e => decide (e = litE n)
-  | .enum D, .con c [] [] [], e =>
+  | .enum D, .con c _ [] [], e =>
     decide (e = .const (κ c) []) &&
     match enumCtors p D with
     | some cs => decide (c ∈ cs)
@@ -1428,6 +1553,32 @@ theorem byteArrayTypeStored_of_check {ls : ListSchema} {w8 : WordSchema} {bs : B
       · cases hBM
     · cases hBM
 
+theorem arrayTypeStored_of_check {ls : ListSchema} {bs : ByteArraySchema}
+    (h : arrayTypeStoredB env κ ls bs = true) :
+    ArrayTypeStored env κ ls bs := by
+  unfold arrayTypeStoredB at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨hL, hAI⟩, hAM⟩ := h
+  refine ⟨listTypeStored_of_check hL, ?_, ?_⟩
+  · split at hAI
+    · rename_i ci hf
+      split at hAI
+      · rename_i u d b mb hl hty
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hAI
+        obtain ⟨rfl, rfl⟩ := hAI
+        exact ⟨ci, u, mb, hf, hl, hty⟩
+      · cases hAI
+    · cases hAI
+  · split at hAM
+    · rename_i ci hf
+      split at hAM
+      · rename_i u d1 d2 b m2 m1 hl hty
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hAM
+        obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hAM
+        exact ⟨ci, u, m1, m2, hf, hl, hty⟩
+      · cases hAM
+    · cases hAM
+
 theorem extTypeStored_of_check : ∀ {t : FoTyExt},
     extTypeStoredB p env sch κ Sl t = true → ExtTypeStored p env sch κ (· ∈ Sl) t
   | .nat, h => natTypeStored_of_check h
@@ -1447,6 +1598,9 @@ theorem extTypeStored_of_check : ∀ {t : FoTyExt},
   | .byteArray, h => by
     simp only [extTypeStoredB, Bool.and_eq_true] at h
     exact ⟨natTypeStored_of_check h.1, byteArrayTypeStored_of_check h.2⟩
+  | .array t, h => by
+    simp only [extTypeStoredB, Bool.and_eq_true] at h
+    exact ⟨arrayTypeStored_of_check h.1, extTypeStored_of_check h.2⟩
 
 theorem rootFactsExt_of_check {ann : IxCC.Src.Relevance.Ann} {root : CId}
     {args : List FoTyExt} {res : FoTyExt}
@@ -1577,6 +1731,32 @@ theorem asWord?_of_mkWord? {p : Program} {w : WordWidth} {n : Nat} {v : Value}
           Option.some.injEq] at hmk
         subst hmk
         simp [Program.asWord?, hwc, hbv, hfin, hn]
+
+theorem asWord?_lt {p : Program} {w : WordWidth} {v : Value} {n : Nat}
+    (h : p.asWord? w v = some n) : n < w.size := by
+  unfold Program.asWord? at h
+  split at h
+  · split at h
+    · rename_i hc
+      simp only [Option.some.injEq] at h
+      subst h
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      exact hc.2
+    · cases h
+  · cases h
+
+/-- Every argument-side reading is a result-side reading. -/
+theorem FoValExt.toR {p : Program} {sch : ExtSchema} {κ : CId → KKey} :
+    ∀ {t : FoTyExt} {v : Value} {e : KExpr}, FoValExt p sch κ t v e → FoValExtR p sch κ t v e
+  | _, _, _, .nat n => .nat n
+  | _, _, _, .enum hd hc => .enum hd hc
+  | _, _, _, .word hn hmk => .word hn (asWord?_of_mkWord? hn hmk)
+  | _, _, _, .optionNone pα => .optionNone pα
+  | _, _, _, .optionSome pα h => .optionSome pα h.toR
+  | _, _, _, .pair pα pβ ha hb => .pair pα pβ ha.toR hb.toR
+  | _, _, _, .listNil pα => .listNil pα
+  | _, _, _, .listCons pα hh ht => .listCons pα hh.toR ht.toR
+  | _, _, _, .byteArray pα h => .byteArray pα h.toR
 
 /-! ### Stored canonicalization facts for extended shapes (ZERO `CtorCanon`) -/
 
@@ -1716,7 +1896,16 @@ structure ByteArrayResFacts (p : Program) (env : KEnv) (sch : ExtSchema) (κ : C
     κ sch.byteArray.arrayInd = ak.array ∧ κ sch.byteArray.arrayMkCtor = ak.arrayMk
   pArrMk : p.known.arrayMk = some sch.byteArray.arrayMkCtor
 
-/-- Recursive result-canonicalization predicate across all 7 `FoTyExt` shapes.
+/-- Result canonicalization bundle for `.array t`: the `Array` half of `ByteArrayResFacts`. -/
+structure ArrayResFacts (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (S : CId → Prop) : Prop where
+  list : ListResFacts p env sch κ lpsOf
+  arr : ∃ (ak : ArrayKeys) (lc : ListCanonKeys),
+    ArrayBasis env ak ∧ ListCanonStored env lc ∧ ArrayPinsOk p env κ lpsOf S ak ∧
+    κ sch.byteArray.arrayInd = ak.array ∧ κ sch.byteArray.arrayMkCtor = ak.arrayMk
+  pArrMk : p.known.arrayMk = some sch.byteArray.arrayMkCtor
+
+/-- Recursive result-canonicalization predicate across all `FoTyExt` shapes.
 Collapses to `True` on `.nat` and `.enum`. -/
 def ExtResCanon (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
     (lpsOf : CId → List Nat) (S : CId → Prop) : FoTyExt → Prop
@@ -1728,6 +1917,7 @@ def ExtResCanon (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
       ExtResCanon p env sch κ lpsOf S a ∧ ExtResCanon p env sch κ lpsOf S b
   | .list t => ListResFacts p env sch κ lpsOf ∧ ExtResCanon p env sch κ lpsOf S t
   | .byteArray => ByteArrayResFacts p env sch κ lpsOf S
+  | .array t => ArrayResFacts p env sch κ lpsOf S ∧ ExtResCanon p env sch κ lpsOf S t
 
 /-- Constructor pins for building `RelV.con` on extended input arguments.
 Collapses to `True` on `.nat` and `.enum`. -/
@@ -1780,6 +1970,7 @@ def ExtArgCtorOk (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey
         env.find? (κ sch.list.consCtor) = some (.ctorInfo cv 1 2) ∧
         cv.levelParams = [u] ∧ lpsOf sch.list.consCtor = [u]) ∧
       WordCanonFacts p env sch κ lpsOf S .w8
+  | .array _ => False
 
 /-- Purely syntactic (model- and environment-independent) correspondence on type-parameter slots of
 polymorphic container input values. Collapses to `True` on `.nat`, `.enum`, and `.word`. -/
@@ -1859,8 +2050,8 @@ theorem foValExt_relV {M : Model V env} (hL : LawsCore M)
     have hF0 := natFacts M hN φ
     rw [(lit_den M hF0 ρ n Y).mp hY]
     exact relV_lit_intro hN φ n
-  | .enum D, _, _, Y, hSt, _, .enum hd hc, _, hY => by
-    obtain ⟨hrel, hden, _⟩ := enum_argWK (M := M) (Ok' := Ok') hF hSt.1 hd hc φ
+  | .enum D, _, _, Y, hSt, _, .enum (ls := ls) hd hc, _, hY => by
+    obtain ⟨hrel, hden, _⟩ := enum_argWK_ls (M := M) (Ok' := Ok') hF hSt.1 hd hc ls φ
     rw [(hden ρ Y).mp hY]
     exact hrel
   | .word w, _, _, Y, hSt, hC, .word (n := n) hn hmk, _, hY => by
@@ -2113,6 +2304,7 @@ theorem foValExt_relV {M : Model V env} (hL : LawsCore M)
       hSbm (by rw [hlpBM]; intro i q h; simp at h) hfBM rfl rfl
       .nil (.cons hRelArr .nil) hFitBM (.inl hlpBM)
     simpa using hCon
+  | .array _, _, _, _, _, _, h, _, _ => nomatch h
 
 /-! ### Output canonicalization lemmas (`pair_canon`, `option_canon`, `list` / `byteArray`) -/
 
@@ -2625,16 +2817,16 @@ theorem option_canon {M : Model V env} (hL : LawsCore M)
                             rw [← hidEq hX]
                             simpa [idOpt, hYe, hSomeApp] using hEqY
 
-/-- Read a `FoValExt` list value via `Program.asList?`. -/
-private theorem foValExt_asList? {p : Program} {sch : ExtSchema} {κ : CId → KKey}
+/-- Read a `FoValExtR` list value via `Program.asList?`. -/
+private theorem foValExtR_asList? {p : Program} {sch : ExtSchema} {κ : CId → KKey}
     (hNil : p.known.listNil = some sch.list.nilCtor)
     (hCons : p.known.listCons = some sch.list.consCtor) {t : FoTyExt} :
     ∀ {v : Value} {e : KExpr},
-      FoValExt p sch κ (.list t) v e →
+      FoValExtR p sch κ (.list t) v e →
       ∃ vs : List Value, p.asList? v = some vs ∧
         ∀ {M : Model V env} {lpsOf : CId → List Nat} {S : CId → Prop} {Ok' : CId → Levels → Prop}
           {φ : LevelParam → Nat} {ρ : BVarIdx → V} {T : V} {Xs : List V},
-          (∀ {vh eh Xh}, FoValExt p sch κ t vh eh → RelV M p κ lpsOf S Ok' vh Xh →
+          (∀ {vh eh Xh}, FoValExtR p sch κ t vh eh → RelV M p κ lpsOf S Ok' vh Xh →
             Xh ∈ˢ T → Denotes M.cval env φ ρ eh Xh) →
           RelVs M p κ lpsOf S Ok' vs Xs → (∀ x ∈ Xs, x ∈ˢ T) →
           Denotes M.cval env φ ρ (t.kexpr sch κ) T →
@@ -2662,7 +2854,8 @@ private theorem foValExt_asList? {p : Program} {sch : ExtSchema} {κ : CId → K
       have hHd : Denotes M.cval env _ ρ _ _ := hElem hvh hRelH (hXsMem _ (List.mem_cons_self ..))
       have hTl := hden hElem hRelT (fun x hx => hXsMem x (List.mem_cons_of_mem _ hx)) hTD hNilD hConsD
       exact .app (.app (.app (hConsD ρ) hTD) hHd) hTl
-  | nat _ | enum _ _ | word _ _ | optionNone _ | optionSome _ _ | pair _ _ _ _ | byteArray _ _ =>
+  | nat _ | enum _ _ | word _ _ | optionNone _ | optionSome _ _ | pair _ _ _ _ | byteArray _ _
+  | array _ _ =>
     cases ht
 
 private theorem relV_word_denotes {M : Model V env} (hL : LawsCore M)
@@ -2672,27 +2865,28 @@ private theorem relV_word_denotes {M : Model V env} (hL : LawsCore M)
     {w : Width} {v : Value} {eo : KExpr} {X : V}
     (hSt : ExtTypeStored p env sch κ S (.word w))
     (hC : ExtResCanon p env sch κ lpsOf S (.word w))
-    (hO : FoValExt p sch κ (.word w) v eo)
+    (hO : FoValExtR p sch κ (.word w) v eo)
     (hRel : RelV M p κ lpsOf S Ok' v X) :
     Denotes M.cval env φ ρ eo X := by
   cases hO with
-  | word hn hmk =>
+  | word hn hasW =>
     obtain ⟨tk, ta, kThm, kR, kS, hB, hT, hP, hof⟩ := hC.stored
-    have hasW := asWord?_of_mkWord? hn hmk
     have hXeq := tower_canon hL M.proj_law M.graded hN hB hT hP rfl hRel hasW φ
     rw [hXeq]
-    exact foValExt_word_tow M hL.nat_accel hC.eqBasis hSt hB hof hn hmk φ ρ
+    exact word_tow_den M hL.nat_accel hC.eqBasis hSt hB hof hn φ ρ
 
-/-- **Output result denotation extraction (`relV_foValExt_denotes`)**: whenever `v` is related to
-`X ∈ˢ Tres` and matches `FoValExt p sch κ res v eo`, `eo` denotes `X` in `M`. -/
-theorem relV_foValExt_denotes {M : Model V env} (hL : LawsCore M)
+/-- **Output result denotation extraction (`relV_foValExtR_denotes`)**: whenever `v` is related to
+`X ∈ˢ Tres` and matches the result-side reading `FoValExtR p sch κ res v eo`, `eo` denotes `X` in
+`M`. A word anywhere in the result is read through `Program.asWord?`, whatever its level lists,
+parameter slots and proof field. -/
+theorem relV_foValExtR_denotes {M : Model V env} (hL : LawsCore M)
     {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {S : CId → Prop} {Ok' : CId → Levels → Prop}
     (hN : NatBasis env) (φ : LevelParam → Nat) (ρ : BVarIdx → V) :
     ∀ {t : FoTyExt} {v : Value} {eo : KExpr} {X Tres : V},
       ExtTypeStored p env sch κ S t →
       ExtResCanon p env sch κ lpsOf S t →
-      FoValExt p sch κ t v eo →
+      FoValExtR p sch κ t v eo →
       RelV M p κ lpsOf S Ok' v X →
       Denotes M.cval env φ ρ (t.kexpr sch κ) Tres →
       X ∈ˢ Tres →
@@ -2736,7 +2930,7 @@ theorem relV_foValExt_denotes {M : Model V env} (hL : LawsCore M)
     | optionSome pα hv =>
       obtain ⟨ciS, _, _, _, hfS, hlS, _⟩ := hOT.someCtor
       obtain ⟨Xh, rfl, hRelH, hXhMem⟩ := hSomeC hRel hXmem
-      have hDh := relV_foValExt_denotes hL hN φ ρ htSt hCt hv hRelH (hTD ρ) hXhMem
+      have hDh := relV_foValExtR_denotes hL hN φ ρ htSt hCt hv hRelH (hTD ρ) hXhMem
       exact .app (.app ((den_const_zero1 hL.cval_params hfS hlS).mpr rfl) (hTD ρ)) hDh
   | .pair a b, _, _, X, Tres, hSt, hC, .pair pα pβ hva hvb, hRel, hTres, hXmem => by
     obtain ⟨hPT, haSt, hbSt⟩ := hSt
@@ -2753,8 +2947,8 @@ theorem relV_foValExt_denotes {M : Model V env} (hL : LawsCore M)
       Denotes_functional hTres hTres'
     obtain ⟨Xa, Xb, rfl, hRelA, hRelB, hXaTa, hXbTb⟩ :=
       pair_canon hL hPT hPF hTaU hTbU hRel hXmem
-    have hDa := relV_foValExt_denotes hL hN φ ρ haSt hCa hva hRelA (hTaD ρ) hXaTa
-    have hDb := relV_foValExt_denotes hL hN φ ρ hbSt hCb hvb hRelB (hTbD ρ) hXbTb
+    have hDa := relV_foValExtR_denotes hL hN φ ρ haSt hCa hva hRelA (hTaD ρ) hXaTa
+    have hDb := relV_foValExtR_denotes hL hN φ ρ hbSt hCb hvb hRelB (hTbD ρ) hXbTb
     exact .app (.app (.app (.app ((den_const_zero2 hL.cval_params hfM hlM).mpr rfl)
       (hTaD ρ)) (hTbD ρ)) hDa) hDb
   | .list t, _, _, X, Tres, hSt, hC, hO, hRel, hTres, hXmem => by
@@ -2770,11 +2964,11 @@ theorem relV_foValExt_denotes {M : Model V env} (hL : LawsCore M)
       rw [← hLF.kInd]
       exact .app ((den_const_zero1 hL.cval_params hfI hlI).mpr rfl) (hTD ρ)
     obtain rfl : Tres = app (M.cval listName (fun _ => 0)) T := Denotes_functional hTres hTres'
-    obtain ⟨vs, hasL, hDenList⟩ := foValExt_asList? (V := V) (env := env) hLF.pNil hLF.pCons hO
+    obtain ⟨vs, hasL, hDenList⟩ := foValExtR_asList? (V := V) (env := env) hLF.pNil hLF.pCons hO
     obtain ⟨Xs, rfl, hRelVs, hXsMem⟩ :=
       list_canon hL hLF.eqBasis hLF.listBasis hLC hLF.nilPin hLF.consPin hTU hRel hasL hXmem
     exact hDenList
-      (fun hvh hRelH hXhMem => relV_foValExt_denotes hL hN φ ρ htSt hCt hvh hRelH (hTD ρ) hXhMem)
+      (fun hvh hRelH hXhMem => relV_foValExtR_denotes hL hN φ ρ htSt hCt hvh hRelH (hTD ρ) hXhMem)
       hRelVs hXsMem (hTD ρ)
       (fun ρ' => by
         have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfN hlN).mpr rfl
@@ -2782,7 +2976,7 @@ theorem relV_foValExt_denotes {M : Model V env} (hL : LawsCore M)
       (fun ρ' => by
         have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfK hlK).mpr rfl
         rwa [hLF.kCons] at h ⊢)
-  | .byteArray, _, _, X, _, hSt, hC, @FoValExt.byteArray _ _ _ pα vList eList hList, hRel, _, _ => by
+  | .byteArray, _, _, X, _, hSt, hC, @FoValExtR.byteArray _ _ _ pα vList eList hList, hRel, _, _ => by
     obtain ⟨hNat, hBA⟩ := hSt
     obtain ⟨ak, lc, hAB, hLC, hPins, hkArrInd, hkArrMk⟩ := hC.arr
     obtain ⟨ciU8, hfU8, hlU8, htyU8⟩ := hBA.u8.ty
@@ -2821,7 +3015,7 @@ theorem relV_foValExt_denotes {M : Model V env} (hL : LawsCore M)
                   (by rw [hkArrInd])
               exact .app h1 (by rw [← hU8eq]; exact (den_const0 hfU8 hlU8).mpr rfl)
             rw [Denotes_functional hDomArr hDomArr'] at hXArrMem
-            obtain ⟨vs, hasL, hDenList⟩ := foValExt_asList? (V := V) (env := env) hC.list.pNil hC.list.pCons hList
+            obtain ⟨vs, hasL, hDenList⟩ := foValExtR_asList? (V := V) (env := env) hC.list.pNil hC.list.pCons hList
             have hasArr : p.asArray? (.con sch.byteArray.arrayMkCtor [0] [pα] [vList]) = some vs := by
               simp [Program.asArray?, hC.pArrMk, hasL]
             obtain ⟨Xs, hXArrEq, hRelVs, hXsMem⟩ :=
@@ -2844,17 +3038,72 @@ theorem relV_foValExt_denotes {M : Model V env} (hL : LawsCore M)
               (den_const_zero1 (M := M) (φ := φ) (ρ := ρ) hL.cval_params hfAM hlAM).mpr
                 (by rw [hkArrMk])
             exact .app ((den_const0 hfBM hlBM).mpr rfl) (.app (.app hArrMkD hU8D) hListDen)
+  | .array t, _, _, X, Tres, hSt, hC, @FoValExtR.array _ _ _ _ pα vList eList hList, hRel, hTres,
+      hXmem => by
+    obtain ⟨hAT, htSt⟩ := hSt
+    obtain ⟨hAF, hCt⟩ := hC
+    obtain ⟨ak, lc, hAB, hLC, hPins, hkArrInd, hkArrMk⟩ := hAF.arr
+    obtain ⟨T, hTD, hTU⟩ := foTyExt_denotes M hL.cval_params φ htSt
+    obtain ⟨ciAI, _, _, hfAI, hlAI, _⟩ := hAT.arrayInd
+    obtain ⟨ciAM, _, _, _, hfAM, hlAM, _⟩ := hAT.arrayMk
+    obtain ⟨ciN, _, _, hfN, hlN, _⟩ := hAT.list.nilCtor
+    obtain ⟨ciK, _, _, _, _, hfK, hlK, _⟩ := hAT.list.consCtor
+    have hTres' : Denotes M.cval env φ ρ
+        (.app (.const (κ sch.byteArray.arrayInd) [.zero]) (t.kexpr sch κ))
+        (app (M.cval ak.array (fun _ => 0)) T) := by
+      rw [← hkArrInd]
+      exact .app ((den_const_zero1 hL.cval_params hfAI hlAI).mpr rfl) (hTD ρ)
+    obtain rfl : Tres = app (M.cval ak.array (fun _ => 0)) T := Denotes_functional hTres hTres'
+    obtain ⟨vs, hasL, hDenList⟩ :=
+      foValExtR_asList? (V := V) (env := env) hAF.list.pNil hAF.list.pCons hList
+    have hasArr : p.asArray? (.con sch.byteArray.arrayMkCtor [0] [pα] [vList]) = some vs := by
+      simp [Program.asArray?, hAF.pArrMk, hasL]
+    obtain ⟨Xs, hXEq, hRelVs, hXsMem⟩ :=
+      array_canon hL hAF.list.eqBasis hAF.list.listBasis hAB hLC hPins hTU hRel hasArr hXmem
+    have hListDen : Denotes M.cval env φ ρ eList (listSet M T Xs) :=
+      hDenList
+        (fun hvh hRelH hXhMem => relV_foValExtR_denotes hL hN φ ρ htSt hCt hvh hRelH (hTD ρ) hXhMem)
+        hRelVs hXsMem (hTD ρ)
+        (fun ρ' => by
+          have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfN hlN).mpr rfl
+          rwa [hAF.list.kNil] at h ⊢)
+        (fun ρ' => by
+          have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfK hlK).mpr rfl
+          rwa [hAF.list.kCons] at h ⊢)
+    rw [hXEq, arraySet]
+    have hArrMkD : Denotes M.cval env φ ρ
+        (.const (κ sch.byteArray.arrayMkCtor) [.zero]) (M.cval ak.arrayMk (fun _ => 0)) :=
+      (den_const_zero1 (M := M) (φ := φ) (ρ := ρ) hL.cval_params hfAM hlAM).mpr
+        (by rw [hkArrMk])
+    exact .app (.app hArrMkD (hTD ρ)) hListDen
+
+/-- **Output result denotation extraction (`relV_foValExt_denotes`)**: whenever `v` is related to
+`X ∈ˢ Tres` and matches `FoValExt p sch κ res v eo`, `eo` denotes `X` in `M`. -/
+theorem relV_foValExt_denotes {M : Model V env} (hL : LawsCore M)
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {S : CId → Prop} {Ok' : CId → Levels → Prop}
+    (hN : NatBasis env) (φ : LevelParam → Nat) (ρ : BVarIdx → V)
+    {t : FoTyExt} {v : Value} {eo : KExpr} {X Tres : V}
+    (hSt : ExtTypeStored p env sch κ S t)
+    (hC : ExtResCanon p env sch κ lpsOf S t)
+    (hO : FoValExt p sch κ t v eo)
+    (hRel : RelV M p κ lpsOf S Ok' v X)
+    (hTres : Denotes M.cval env φ ρ (t.kexpr sch κ) Tres)
+    (hX : X ∈ˢ Tres) :
+    Denotes M.cval env φ ρ eo X :=
+  relV_foValExtR_denotes hL hN φ ρ hSt hC hO.toR hRel hTres hX
 
 /-! ### Core and checked extended root soundness theorems (`rootSoundExt_of_check`) -/
 
-/-- **Core extended root soundness (`rootSoundExt_coreWK`)**: generalizes `Root.rootSound_coreWK`
-from `FoTy` (`{Nat, Enum}`) to all 7 `FoTyExt` shapes (`nat`, `enum`, `word`, `option`, `pair`,
-`list`, `byteArray`). -/
-theorem rootSoundExt_coreWK {M : Model V env} (hL : LawsCore M)
+/-- **Core extended root soundness from the faithfulness facts and the `Nat` basis alone**
+(`rootSoundExt_coreFaith`): the two parts of `GroundFactsWithK` the proof reads, so that a check
+that establishes `FaithWithK` and `NatBasis` without a whole `GroundFactsWithK` (the Route M
+array check) reaches the extended result types. -/
+theorem rootSoundExt_coreFaith {M : Model V env} (hL : LawsCore M)
     {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTyExt} {res : FoTyExt} {R Wd : Prop} {Kd : CId → Prop}
-    (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
+    (hfaith : FaithWithK R Wd Kd p env κ lpsOf (· ∈ Sl)) (hN : NatBasis env)
     (hR : RootFactsExt p env sch κ ann (· ∈ Sl) root args res)
     {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
     (hOkR : Ok' root [])
@@ -2864,17 +3113,16 @@ theorem rootSoundExt_coreWK {M : Model V env} (hL : LawsCore M)
     (hA : FoArgsExt p sch κ args xs es)
     (hPS : ExtArgsSlotsOk sch κ args xs)
     (hrun : IxCC.Src.run p k root xs = .ok v)
-    (hO : FoValExt p sch κ res v eo)
+    (hO : FoValExtR p sch κ res v eo)
     (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X := by
-  have hN := hG.natBasis
   have hAll := hAllK k
   obtain ⟨ci, hfr, hlr, htr⟩ := hR.stored
   -- δ on the root
   rw [IxCC.Src.run_eq] at hrun
   obtain ⟨f, hf, happ⟩ := IxCC.Sem.Result.bind_eq_ok_iff.mp hrun
-  obtain ⟨ci2, hf2, hlps⟩ := hG.faith.stored root hR.mem
+  obtain ⟨ci2, hf2, hlps⟩ := hfaith.stored root hR.mem
   rw [hfr] at hf2
   cases hf2
   have hlv : LvAt φ (lpsOf root) [] := by rw [← hlps, hlr]; intro i q h; simp at h
@@ -2905,7 +3153,7 @@ theorem rootSoundExt_coreWK {M : Model V env} (hL : LawsCore M)
           (fun t' ht' => hCs t' (List.mem_cons_of_mem _ ht'))
           hPS'.2 hYs
         have hRelY : RelV M p κ lpsOf (· ∈ Sl) Ok' x Y :=
-          foValExt_relV hL hG.faith hN φ ρ htSt htC hv hPS'.1 hY
+          foValExt_relV hL hfaith hN φ ρ htSt htC hv hPS'.1 hY
         obtain ⟨T, hTD, _⟩ := foTyExt_denotes M hL.cval_params φ htSt
         obtain ⟨Y', T', hY'D, hT'D, hY'Mem⟩ := foValExt_denotes M hL.cval_params φ ρ htSt hv
         have hYeq : Y' = Y := Denotes_functional hY'D hY
@@ -2931,7 +3179,109 @@ theorem rootSoundExt_coreWK {M : Model V env} (hL : LawsCore M)
   obtain ⟨Tres, hTresD, hXmem⟩ := fits_app_mem (hfitEs ρ) hTT hmem
   obtain ⟨Tres0, hTres0D, _⟩ := foTyExt_denotes M hL.cval_params φ hR.resType
   obtain rfl : Tres = Tres0 := Denotes_functional hTresD (hTres0D (pushAll Es ρ))
-  exact relV_foValExt_denotes hL hN φ ρ hR.resType hResC hO hrelv (hTres0D ρ) hXmem
+  exact relV_foValExtR_denotes hL hN φ ρ hR.resType hResC hO hrelv (hTres0D ρ) hXmem
+
+/-- **Core extended root soundness (`rootSoundExt_coreWK`)**: generalizes `Root.rootSound_coreWK`
+from `FoTy` (`{Nat, Enum}`) to all 7 `FoTyExt` shapes (`nat`, `enum`, `word`, `option`, `pair`,
+`list`, `byteArray`). -/
+theorem rootSoundExt_coreWK {M : Model V env} (hL : LawsCore M)
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
+    {args : List FoTyExt} {res : FoTyExt} {R Wd : Prop} {Kd : CId → Prop}
+    (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
+    (hR : RootFactsExt p env sch κ ann (· ∈ Sl) root args res)
+    {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
+    (hOkR : Ok' root [])
+    (hArgC : ∀ t ∈ args, ExtArgCtorOk p env sch κ lpsOf (· ∈ Sl) Ok' t)
+    (hResC : ExtResCanon p env sch κ lpsOf (· ∈ Sl) res)
+    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {eo : KExpr}
+    (hA : FoArgsExt p sch κ args xs es)
+    (hPS : ExtArgsSlotsOk sch κ args xs)
+    (hrun : IxCC.Src.run p k root xs = .ok v)
+    (hO : FoValExtR p sch κ res v eo)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
+    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
+    Denotes M.cval env φ ρ eo X :=
+  rootSoundExt_coreFaith hL hG.faith hG.natBasis hR hAllK hOkR hArgC hResC hA hPS hrun hO φ ρ X hX
+
+/-- **Checked extended root soundness directly over `env` (`rootSoundExtR_678AGWPP_of_check`)**,
+combining `groundCheckWPP`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSB`, `rootCheckExt`,
+`foArgsExtB`, read at the result through `FoValExtR`. -/
+theorem rootSoundExtR_678AGWPP_of_check {M : Model V env}
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
+    {args : List FoTyExt} {res : FoTyExt} {Inst : List (CId × Levels)}
+    (hchk : groundCheckWPP p env κ lpsOf ann Sl = true)
+    (hnc : noCanonAB p env κ Sl = true)
+    (hld : litDefsB env = true)
+    (hinst : instCheckB p env κ lpsOf [root] Inst = true)
+    (hhr : headRegimeSB p env κ lpsOf ann Sl = true)
+    (hrc : rootCheckExt p env sch κ Sl ann root args res = true)
+    (hArgC : ∀ t ∈ args, ExtArgCtorOk p env sch κ lpsOf (· ∈ Sl)
+      (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t)
+    (hResC : ExtResCanon p env sch κ lpsOf (· ∈ Sl) res)
+    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {eo : KExpr}
+    (hA : foArgsExtB p sch κ args xs es = true)
+    (hPS : ExtArgsSlotsOk sch κ args xs)
+    (hrun : IxCC.Src.run p k root xs = .ok v)
+    (hO : FoValExtR p sch κ res v eo)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
+    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
+    Denotes M.cval env φ ρ eo X := by
+  obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check hinst
+  have hwp := groundCheckWP_of_WPP hchk
+  have hG := groundFactsWP_of_check hwp
+  have hC := caseFactsReadP_of_checkWP hwp
+  have hPU := punitPropFacts_of_checkWPP hchk
+  have hNC := noCanonA_of_check hnc
+  have hLD := litDefs_of_check hld
+  have hH := headRegimeS_of_sansK (sansK_of_checkWP hwp) hhr
+  have hR := rootFactsExt_of_check hrc
+  have hLN := lawsNoCanon_of_model M hLD
+  exact rootSoundExt_coreWK hLN.core hG hR
+    (allPK (fundHypsK_of_instWPP hLN.core (.inr hNC.recs) hG
+      (sitesOk_of_headRegime M.defn_value M.graded hH) hI hU
+      (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
+        hNC hU)
+      (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
+      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)))
+    ⟨hR.ok, hseeds root (List.mem_singleton_self _)⟩
+    hArgC hResC (foArgsExt_of_check hA) hPS hrun hO φ ρ X hX
+
+/-- **Extended root soundness theorem (`rootSoundExtR_of_check`, S1-07)** on `selEnv`:
+combining `groundCheckWPP`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSB`, `rootCheckExt`,
+`foArgsExtB` on `selEnv p env κ Sl`, proves that whenever `Src.run p k root xs = .ok v`
+and `v` matches a `FoValExtR` `eo` at the root's `FoTyExt` return type `res`,
+`Denotes M.cval env φ ρ (mkAppN (.const (κ root) []) es) X → Denotes M.cval env φ ρ eo X`
+directly in every `Ix.Kernel.Model V env`. -/
+theorem rootSoundExtR_of_check {M : Model V env}
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
+    {args : List FoTyExt} {res : FoTyExt} {Inst : List (CId × Levels)}
+    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
+    (hld : litDefsB (selEnv p env κ Sl) = true)
+    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
+    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hrc : rootCheckExt p (selEnv p env κ Sl) sch κ Sl ann root args res = true)
+    (hArgC : ∀ t ∈ args, ExtArgCtorOk p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl)
+      (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t)
+    (hResC : ExtResCanon p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl) res)
+    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {eo : KExpr}
+    (hA : foArgsExtB p sch κ args xs es = true)
+    (hPS : ExtArgsSlotsOk sch κ args xs)
+    (hrun : IxCC.Src.run p k root xs = .ok v)
+    (hO : FoValExtR p sch κ res v eo)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
+    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
+    Denotes M.cval env φ ρ eo X := by
+  have hS := selRetype_selEnv p env κ Sl
+  obtain ⟨M', hc⟩ := model_selRetype M hS
+  have hden := denotes_selRetype hS M.cval φ
+  have h := rootSoundExtR_678AGWPP_of_check (M := M') hchk hnc hld hinst hhr hrc hArgC hResC
+    hA hPS hrun hO φ ρ X (by rw [hc, hden]; exact hX)
+  rw [hc, hden] at h
+  exact h
 
 /-- **Checked extended root soundness directly over `env` (`rootSoundExt_678AGWPP_of_check`)**,
 combining `groundCheckWPP`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSB`, `rootCheckExt`,
@@ -2956,26 +3306,9 @@ theorem rootSoundExt_678AGWPP_of_check {M : Model V env}
     (hO : foValExtB p sch κ res v eo = true)
     (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
-    Denotes M.cval env φ ρ eo X := by
-  obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check hinst
-  have hwp := groundCheckWP_of_WPP hchk
-  have hG := groundFactsWP_of_check hwp
-  have hC := caseFactsReadP_of_checkWP hwp
-  have hPU := punitPropFacts_of_checkWPP hchk
-  have hNC := noCanonA_of_check hnc
-  have hLD := litDefs_of_check hld
-  have hH := headRegimeS_of_sansK (sansK_of_checkWP hwp) hhr
-  have hR := rootFactsExt_of_check hrc
-  have hLN := lawsNoCanon_of_model M hLD
-  exact rootSoundExt_coreWK hLN.core hG hR
-    (allPK (fundHypsK_of_instWPP hLN.core (.inr hNC.recs) hG
-      (sitesOk_of_headRegime M.defn_value M.graded hH) hI hU
-      (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
-        hNC hU)
-      (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
-      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)))
-    ⟨hR.ok, hseeds root (List.mem_singleton_self _)⟩
-    hArgC hResC (foArgsExt_of_check hA) hPS hrun (foValExt_of_check hO) φ ρ X hX
+    Denotes M.cval env φ ρ eo X :=
+  rootSoundExtR_678AGWPP_of_check hchk hnc hld hinst hhr hrc hArgC hResC hA hPS hrun
+    (foValExt_of_check hO).toR φ ρ X hX
 
 /-- **Extended root soundness theorem (`rootSoundExt_of_check`, S1-07)** on `selEnv`:
 combining `groundCheckWPP`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSB`, `rootCheckExt`,
@@ -3003,14 +3336,9 @@ theorem rootSoundExt_of_check {M : Model V env}
     (hO : foValExtB p sch κ res v eo = true)
     (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
-    Denotes M.cval env φ ρ eo X := by
-  have hS := selRetype_selEnv p env κ Sl
-  obtain ⟨M', hc⟩ := model_selRetype M hS
-  have hden := denotes_selRetype hS M.cval φ
-  have h := rootSoundExt_678AGWPP_of_check (M := M') hchk hnc hld hinst hhr hrc hArgC hResC
-    hA hPS hrun hO φ ρ X (by rw [hc, hden]; exact hX)
-  rw [hc, hden] at h
-  exact h
+    Denotes M.cval env φ ρ eo X :=
+  rootSoundExtR_of_check hchk hnc hld hinst hhr hrc hArgC hResC hA hPS hrun
+    (foValExt_of_check hO).toR φ ρ X hX
 
 /-- Zero-extra-hypothesis specialization of `rootSoundExt_of_check` when all argument and return
 types are `Nat` or field-less enumerations (`FoTy.toExt`), matching `PcProp.rootSound_678AGpWPP_of_check`
@@ -3100,6 +3428,9 @@ end RootSoundExt
 /-- info: 'IxCC.Grounding.rootFactsExt_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.rootFactsExt_of_check
 
+/-- info: 'IxCC.Grounding.rootSoundExt_coreFaith' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_coreFaith
+
 /-- info: 'IxCC.Grounding.rootSoundExt_coreWK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_coreWK
 
@@ -3111,5 +3442,11 @@ end RootSoundExt
 
 /-- info: 'IxCC.Grounding.rootSoundExt_natEnum_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_natEnum_of_check
+
+/-- info: 'IxCC.Grounding.relV_foValExtR_denotes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.relV_foValExtR_denotes
+
+/-- info: 'IxCC.Grounding.rootSoundExtR_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSoundExtR_of_check
 
 end IxCC.Grounding

@@ -6,7 +6,7 @@ import IxCC.Shape.Src.ProduceT
 import IxCC.Shape.Src.ByteCheckT
 import IxCC.Shape.Codec
 import IxCC.Ground.Pipeline
-import IxCC.Ground.ExtRes
+import IxCC.Ground.ExtRead
 
 /-! # HOOK (a) Shape & HOOK (b) Grounding Enforcement for `.ix.cert` Executables (`IxCC.Exe.CertShaped`)
 
@@ -18,8 +18,8 @@ introducing an import cycle with `IxCC.Shape.Progress`:
 
 - `checkArtifactShape` / `checkAllRootsShape`: verifies the untrusted shape producer's
   certificate on the replayed `Recheck.Artifact` via `SrcShape.certOk` and `SrcShape.rootOk`
-  (zero-RC / immortal) or `SrcShape.artDataRootOk` (plain-RC: a `Nat` root or a first-order
-  data root read by the reference-counted tree view).
+  (zero-RC / immortal) or `SrcShape.artDataRootOk` (plain-RC: a `Nat` root, an enumeration
+  root or a first-order data root read by the reference-counted tree view).
 - `checkArtifactGroundedRc`: runs production `IxCC.Correct.groundShapeCheck` (zero-RC /
   immortal) or `IxCC.Correct.groundShapeCheckRc` (plain-RC) on the exact replayed artifact
   and shape certificate, failing closed on `--machine` and on a route the policy does not admit.
@@ -362,7 +362,7 @@ def relevanceOfRouteCert (policy : CompilePolicy) (rc : Recheck.RouteCert) :
     | .plain _ | .opt _ => throw (routeMismatch rc.route policy)
 
 /-- **HOOK (b) for a data result** (plain-RC objects, with or without `--opt`): the data-result
-grounding gate `IxCC.Correct.groundCheckExtRes` on the replayed artifact's source at `n` `Nat`
+grounding gate `IxCC.Correct.groundCheckExtResR` on the replayed artifact's source at `n` `Nat`
 parameters, under the relevance annotation of the typed certificate `rc`. Executables are
 refused: they render a `Nat` or a field-less constructor only. -/
 def checkArtifactGroundedExt (inp : Recheck.Input) (policy : CompilePolicy)
@@ -372,7 +372,24 @@ def checkArtifactGroundedExt (inp : Recheck.Input) (policy : CompilePolicy)
     throw { stage := .cert, code := "ground.ext",
             message := "data-result grounding covers plain-RC objects only" }
   let ann ← relevanceOfRouteCert policy rc
-  (IxCC.Correct.groundCheckExtRes inp.kernel a.src ann n target).mapError
+  (IxCC.Correct.groundCheckExtResR inp.kernel a.src ann n target
+      (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (SrcShape.artTys a 0)).mapError
+    fun msg => { stage := .cert, code := "ground.ext", message := msg }
+
+/-- **HOOK (b) for a data result on the array route** (plain-RC objects under the trap-allowing
+shape check, with or without `--opt`): the array grounding gate
+`IxCC.Correct.groundCheckAExtResR` on the replayed artifact's source at `n` `Nat` parameters,
+under the relevance annotation of the typed certificate `rc`. Executables are refused, as for
+`checkArtifactGroundedExt`. -/
+def checkArtifactGroundedAExt (inp : Recheck.Input) (policy : CompilePolicy)
+    (target : Ixon.Address) (kind : ExeKind) (n : Nat) (rc : Recheck.RouteCert)
+    (a : Recheck.Artifact) : Except Err IxCC.Correct.FoTyExtP := do
+  unless policy == .plainRc && kind == .plain do
+    throw { stage := .cert, code := "ground.ext",
+            message := "data-result grounding covers plain-RC objects only" }
+  let ann ← relevanceOfRouteCert policy rc
+  (IxCC.Correct.groundCheckAExtResR inp.kernel a.src ann n target
+      (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (SrcShape.artTys a 0)).mapError
     fun msg => { stage := .cert, code := "ground.ext", message := msg }
 
 /-- **HOOK (b) for standard-input `ByteArray` executables (`checkArtifactGroundedBytesRc`)**:
@@ -1134,7 +1151,7 @@ theorem verifyExeBytesShapedT_sound_at {exeBytes : ByteArray}
           Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) :=
   verifyExeBytesShapedWith_sound_at h
 
-private theorem checkArtifactGroundedRc_spec
+theorem checkArtifactGroundedRc_spec
     {gZ : Recheck.Input → Recheck.Cert → Recheck.Artifact → SrcShape.Cert → Ixon.Address →
       Except String IxCC.Correct.Abi}
     {gRc : Recheck.Input → Recheck.RcReplay.Cert → Recheck.RcReplay.Artifact → SrcShape.Cert →

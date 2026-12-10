@@ -839,7 +839,7 @@ theorem groundCheck_pins_invariant (p : Program) (pins' : IxCC.Src.Pins)
 /-- info: 'IxCC.Grounding.pins_verified_by_groundCheck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.pins_verified_by_groundCheck
 
-/-- info: 'IxCC.Grounding.pins_verified_by_wordCheck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Grounding.pins_verified_by_wordCheck' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.pins_verified_by_wordCheck
 
 /-- info: 'IxCC.Grounding.pins_verified_by_groundCheckWPP' depends on axioms: [propext, Classical.choice, Quot.sound] -/

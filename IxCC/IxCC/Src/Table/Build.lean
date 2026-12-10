@@ -189,7 +189,11 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
           resolve := resolve.insert c (.array op c)
           stats := { stats with arrayAccepted := stats.arrayAccepted.push c }
         | .error _ => pure ()
-    if !stats.arrayAccepted.isEmpty then
+    -- `Array.mk`'s entry: on a route that lowers `Array` natively, whenever its pin checks, so
+    -- erasure lowers every `Array` value to a native array and an `Array` result has one
+    -- observation (`.arr`); elsewhere only alongside another accepted array primitive, so an
+    -- array-free program keeps `Array` as an unboxed structure.
+    if cfg.nativeArrays || !stats.arrayAccepted.isEmpty then
       if let some cMk := p.known.arrayMk then
         if (resolve.get? cMk).isNone then
           match checkArrayPrim ArrayPins.fixed p cMk .mk with

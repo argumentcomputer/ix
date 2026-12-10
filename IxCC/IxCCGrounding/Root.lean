@@ -90,14 +90,15 @@ section Args
 variable {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
   {Sl : List CId}
 
-/-- `enum_arg` over any recursor and word clauses and any `case` kinds (steps W, Pc). -/
-theorem enum_argWK {Ok' : CId → Levels → Prop} {R Wd : Prop} {Kd : CId → Prop}
+/-- `enum_arg` over any recursor and word clauses and any `case` kinds (steps W, Pc), at any level
+list: the enumeration has no universe parameters, so its constructors read none. -/
+theorem enum_argWK_ls {Ok' : CId → Levels → Prop} {R Wd : Prop} {Kd : CId → Prop}
     (hF : FaithWithK R Wd Kd p env κ lpsOf (· ∈ Sl))
     {D c : CId} {i : Nat}
     (hE : EnumStored p env κ (· ∈ Sl) D) {safe : Bool} {cs : List CId} {ty : Term}
     (hd : p.decl? D = some (.induct safe 0 0 0 ty cs)) (hc : cs[i]? = some c)
-    (φ : LevelParam → Nat) :
-    RelV M p κ lpsOf (· ∈ Sl) Ok' (.con c [] [] []) (M.cval (κ c) φ) ∧
+    (ls : Levels) (φ : LevelParam → Nat) :
+    RelV M p κ lpsOf (· ∈ Sl) Ok' (.con c ls [] []) (M.cval (κ c) φ) ∧
       (∀ ρ X, Denotes M.cval env φ ρ (.const (κ c) []) X ↔ X = M.cval (κ c) φ) ∧
       (∀ ρ X, Denotes M.cval env φ ρ (.const (κ D) []) X → M.cval (κ c) φ ∈ˢ X) := by
   obtain ⟨safe', ty', cs', hd', ⟨ciD, hfD, hlD⟩, hcs, _⟩ := hE
@@ -109,17 +110,29 @@ theorem enum_argWK {Ok' : CId → Levels → Prop} {R Wd : Prop} {Kd : CId → P
   obtain ⟨ci, hci, hlps⟩ := hF.stored c hS
   rw [hfc] at hci
   cases hci
-  have hlv : LvAt φ (lpsOf c) [] := by
+  have hlv : LvAt φ (lpsOf c) ls := by
     rw [← hlps]; simp only [ConstantInfo.toConstantVal, hlc]; intro i q h; simp at h
   refine ⟨?_, fun ρ X => den_const0 hfc hlc, fun ρ X hX => ?_⟩
   · have := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := (· ∈ Sl)) (Ok := Ok')
-      (c := c) (ls := []) (ps := []) (fs := []) (φ := φ) (Ps := []) (Fs := []) (ρ := fun _ => empty)
+      (c := c) (ls := ls) (ps := []) (fs := []) (φ := φ) (Ps := []) (Fs := []) (ρ := fun _ => empty)
       hS hlv hfc rfl rfl .nil .nil .nil
       (.inl (by rw [← hlps]; simpa [ConstantInfo.toConstantVal] using hlc))
     simpa using this
   · obtain ⟨T, hT, hm⟩ := mem_key M hfc φ ρ
     simp only [ConstantInfo.toConstantVal, htc] at hT
     rwa [Denotes_functional hT hX] at hm
+
+/-- `enum_arg` over any recursor and word clauses and any `case` kinds (steps W, Pc). -/
+theorem enum_argWK {Ok' : CId → Levels → Prop} {R Wd : Prop} {Kd : CId → Prop}
+    (hF : FaithWithK R Wd Kd p env κ lpsOf (· ∈ Sl))
+    {D c : CId} {i : Nat}
+    (hE : EnumStored p env κ (· ∈ Sl) D) {safe : Bool} {cs : List CId} {ty : Term}
+    (hd : p.decl? D = some (.induct safe 0 0 0 ty cs)) (hc : cs[i]? = some c)
+    (φ : LevelParam → Nat) :
+    RelV M p κ lpsOf (· ∈ Sl) Ok' (.con c [] [] []) (M.cval (κ c) φ) ∧
+      (∀ ρ X, Denotes M.cval env φ ρ (.const (κ c) []) X ↔ X = M.cval (κ c) φ) ∧
+      (∀ ρ X, Denotes M.cval env φ ρ (.const (κ D) []) X → M.cval (κ c) φ ∈ˢ X) :=
+  enum_argWK_ls hF hE hd hc [] φ
 
 /-- `enum_arg` over any word clause (step W). -/
 theorem enum_argW {Ok' : CId → Levels → Prop} {Wd : Prop} (hF : FaithW Wd p env κ lpsOf (· ∈ Sl))

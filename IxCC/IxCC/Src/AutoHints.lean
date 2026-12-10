@@ -3,6 +3,7 @@ import IxCC.Src.Pinned
 import IxCC.Ixon.V3.Env
 import IxCC.Ixon.V3.Keys
 import IxCC.Src.Sort
+import IxCC.Src.Table.Array
 import Std.Data.HashMap
 
 /-! # Fast `.ixe` equation & word auto-discovery (`IxCC.Src.AutoHints`)
@@ -353,6 +354,10 @@ private structure PinIndex where
   /-- The `ofNat` operation of each width (the last pin of a width wins, as the hash map it
   replaces did). -/
   wordOfNat : List (Width × Ixon.Address)
+  /-- The pinned `Array` operations with a stored-equation table entry (`Table.ArrayPins.fixed`,
+  the pins `Table.checkArrayOp` checks against; `Array.mk` has none). -/
+  arrayOps : List Ixon.Address
+  arrayToList? : Option Ixon.Address
 
 private def PinIndex.of (pins : Pins) : PinIndex :=
   let eqAddr? := pins.eq.map Pinned.addrOfNat
@@ -360,7 +365,38 @@ private def PinIndex.of (pins : Pins) : PinIndex :=
     fun m ((w, op), n) => m.insert (Pinned.addrOfNat n) (w, op)
   let wordOfNat := pins.wordOps.foldl (init := ([] : List (Width × Ixon.Address)))
     fun m ((w, op), n) => if op == .ofNat then (w, Pinned.addrOfNat n) :: m else m
-  { eqAddr?, wordOps, wordOfNat }
+  let arrayOps := Table.ArrayPins.fixed.arrayOps.filterMap fun (op, n) =>
+    if op == .mk then none else some (Pinned.addrOfNat n)
+  let arrayToList? := Table.ArrayPins.fixed.arrayToList.map Pinned.addrOfNat
+  { eqAddr?, wordOps, wordOfNat, arrayOps, arrayToList? }
+
+/-- Classify one safe theorem as an `.array` proposal: a 1-level statement `@Eq _ lhs _` whose
+left side is a pinned `Array` operation applied (`Array.size a = …`, `Array.getD a i d = …`) or
+`Array.toList` of one (`Array.toList (Array.push a v) = …`). The proposal names the operation
+and the theorem; the table accepts it only when the theorem's stored statement is the
+operation's equation (`Table.checkArrayOp`), so a theorem merely mentioning an operation is
+proposed and then refused. -/
+private def classifyArrayTheorem (pidx : PinIndex)
+    (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address)
+    (thmAddr : Ixon.Address) (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option Proposal := do
+  guard (lvls == 1 && !pidx.arrayOps.isEmpty)
+  let eqAddr ← pidx.eqAddr?
+  let (_, body) := stripAlls resolve 2048 0 typ
+  let (eqHead, eqArgs) := spineUnshared resolve 2048 body []
+  let .ref eqIdx eqUs := eqHead | none
+  guard (eqUs.size == 1 && eqArgs.size == 3 && refAt eqIdx == some eqAddr)
+  let (lhsHead, lhsArgs) := spineUnshared resolve 2048 (eqArgs[1]!) []
+  let .ref fIdx _ := lhsHead | none
+  let fAddr ← refAt fIdx
+  if pidx.arrayOps.contains fAddr then
+    return { kind := .array, subject := fAddr, theorem? := some thmAddr }
+  guard (pidx.arrayToList? == some fAddr && lhsArgs.size == 2)
+  let (inner, _) := spineUnshared resolve 2048 (lhsArgs[1]!) []
+  let .ref gIdx _ := inner | none
+  let gAddr ← refAt gIdx
+  guard (pidx.arrayOps.contains gAddr)
+  return { kind := .array, subject := gAddr, theorem? := some thmAddr }
 
 /-- Classify one safe theorem `(thmAddr, lvls, typ)` into an optional `.word` or `.eqn`
 `Proposal` without touching its proof term. -/
@@ -449,23 +485,24 @@ private def refSliceAt (bytes : ByteArray) (refsOffset numRefs : Nat) (i : UInt6
 /-- Inspect one standalone safe theorem record (`bytes[0] == 0xD0`, low nibble of
 `bytes[1]` == `0x09`), without decoding its proof term. -/
 private def inspectStandaloneThm (env : V3.Env) (pidx : PinIndex)
-    (thmAddr : Ixon.Address) (bytes : ByteArray) : Option Proposal :=
-  let m : _root_.Ixon.GetM (Option Proposal) := do
+    (thmAddr : Ixon.Address) (bytes : ByteArray) : Array Proposal :=
+  let m : _root_.Ixon.GetM (Array Proposal) := do
     -- Byte 0 is 0xD0, byte 1 is flags; start at byte 2 (`lvls`).
     let lvls := (← _root_.Ixon.getTagN 0).value
     let typ ← _root_.Ixon.getExpr
     if quickRejectStandaloneTyp typ then
-      return none
+      return #[]
     -- Skip `d.value` (the proof term) without allocating any AST nodes.
     skipExpr
     let needShare := exprHasShare typ
     let (offsets, refsOffset, numRefs) ← scanSharingAndRefs needShare
     let resolve := if needShare then shareAt bytes offsets else fun _ => none
     let refAt := refSliceAt bytes refsOffset numRefs
-    return classifyTheorem env pidx resolve refAt none thmAddr lvls typ
+    return (classifyArrayTheorem pidx resolve refAt thmAddr lvls typ).toArray ++
+      (classifyTheorem env pidx resolve refAt none thmAddr lvls typ).toArray
   match m.run { bytes, idx := 2 } with
   | .ok p _ => p
-  | .error _ _ => none
+  | .error _ _ => #[]
 
 /-- Inspect a `.muts` block for any safe theorem members, skipping all non-theorem
 expressions and all proof terms. -/
@@ -500,6 +537,7 @@ private def inspectMutsBlock (env : V3.Env) (pidx : PinIndex)
     let mut out : Array Proposal := #[]
     for (mIdx, lvls, typ) in thms do
       let thmAddr := V3.defnProjAddr blockAddr mIdx
+      out := out ++ (classifyArrayTheorem pidx resolve refAt thmAddr lvls typ).toArray
       if let some prop := classifyTheorem env pidx resolve refAt (some blockAddr) thmAddr lvls typ then
         out := out.push prop
     return out
@@ -533,7 +571,7 @@ private def cmpProposal (a b : Proposal) : Ordering :=
 
 /-- **Fast `O(#theorems)` auto-discovery** over a decoded `Ixon.V3.Env`: scans theorem
 records inspecting ONLY their statement types (`d.typ`, never loading proof terms),
-emitting `.word` and `.eqn` proposals in canonical deterministic order. The records are
+emitting `.array`, `.word` and `.eqn` proposals in canonical deterministic order. The records are
 scanned in address order (`env.consts` lists them so: `Src.AddrMap`, "Order"), and the
 proposals are then sorted by kind, subject and theorem (`Src.msort`, structural: `Array.qsort`
 recursed well-foundedly, which no kernel evaluates; on proposals no two of which tie, the
@@ -546,8 +584,7 @@ def discover (env : V3.Env) (pins : Pins) : Array Proposal := Id.run do
     if bytes.size ≥ 2 && bytes.get! 0 == 0xD0 then
       -- Standalone definition: only inspect safe theorems (`low nibble == 0x09`).
       if (bytes.get! 1 &&& 0x0F) == 0x09 then
-        if let some prop := inspectStandaloneThm env pidx addr bytes then
-          found := found.push prop
+        found := found ++ inspectStandaloneThm env pidx addr bytes
     else if bytes.size ≥ 1 && (bytes.get! 0 >>> 4) == V3.Constant.FLAG_MUTS then
       let ps := inspectMutsBlock env pidx addr bytes
       if !ps.isEmpty then

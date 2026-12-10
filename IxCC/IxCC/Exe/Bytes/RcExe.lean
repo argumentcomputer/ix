@@ -55,6 +55,7 @@ theorem fragmentBytesArr_spec {a : Recheck.Artifact} {r : Recheck.Root} {result 
         | some st =>
           rcases st with ⟨sig, ty⟩
           cases ty with
+          | arr _ => simp [hty] at hf
           | nat =>
             simp only [hty, Except.ok.injEq, Prod.mk.injEq] at hf
             rcases hf with ⟨rfl, rfl⟩
