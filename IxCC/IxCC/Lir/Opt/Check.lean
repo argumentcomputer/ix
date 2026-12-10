@@ -2219,14 +2219,22 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
     match cand? with
     | some f => if condFromFacts facts f.cond f.width sx (.imm 1) == some true then some f else none
     | none => none
+  -- Past the carried-fact budget only the width bound of a narrow value (a zero-extended narrow
+  -- load or a narrow operation) is still stated: a later block's checker needs it to see
+  -- `x & w.mask` as `x`, and nothing downstream can re-derive it once `x` is an opaque register.
+  let narrowOnly := carriedFacts.length ≥ 48
+  let isNarrowVal (sx : SymExpr) : Bool :=
+    match sx with
+    | .load _ w .zero _ => w != .w64
+    | .bin _ bw _ _ => bw != .w64
+    | _ => false
   let rangeFacts :=
-    if carriedFacts.length ≥ 48 then []
-    else
       (defList.flatMap fun x =>
         let sx := (srcLookup srcEnv1 x).norm
         match sx with
         | .reg _ | .load _ .w16 .sign .. | .load _ .w8 .sign .. | .load _ .w32 .sign .. => []
         | _ =>
+          if narrowOnly && !isNarrowVal sx then [] else
           let r := rangeOf facts sx
           let hiNat := match sx with
             | .bin _ bw _ _ => if bw != .w64 then min r.hi bw.mask.toNat else r.hi
@@ -2241,7 +2249,8 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
                 else []
               else []
             let loCands : List Nat :=
-              if hasBackPred F L && fParamSet.contains x then
+              if narrowOnly then []
+              else if hasBackPred F L && fParamSet.contains x then
                 ([min r.lo 3, min r.lo 2, min r.lo 1].filter (· > 0)).eraseDups
               else if r.lo > 0 then [r.lo]
               else []
