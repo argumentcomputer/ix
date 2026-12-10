@@ -1,7 +1,7 @@
 import Ix.Cert.MultiStarkSource.Goldilocks
 import Ix.Cert.MultiStarkSource.Obs.Gadgets
 import Ix.Cert.MultiStarkSource.ByteStream
-import IxVMRefinement.Ingress.Stream
+import IxVM_A_Refinement.Ingress.Stream
 import CertiFriProofs.Theory.Compiled.Verifier
 import CertiFriProofs.P3.Goldilocks
 

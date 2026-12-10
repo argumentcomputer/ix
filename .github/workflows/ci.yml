@@ -120,7 +120,7 @@ jobs:
               # `Main.lean` imports the Aiur, IxVM and MultiStark packages, so the
               # `ix` binary the host tests run is built from all three.
               - 'Aiur/**'
-              - 'IxVM/**'
+              - 'IxVM_A/**'
               - 'MultiStark/**'
               - 'IxCCAiur/**'
               - 'Scripts/SourceHygiene.lean'
@@ -142,7 +142,7 @@ jobs:
               - 'Ix/**'
               - 'IxCK/**'
               - 'Aiur/**'
-              - 'IxVM/**'
+              - 'IxVM_A/**'
               - 'MultiStark/**'
               - 'FormalAiurKeys.lean'
               - 'FormalCodegen.lean'
@@ -163,14 +163,15 @@ jobs:
               - 'Scripts/KernelReplay.lean'
             refinement:
               - 'Aiur/**'
-              - 'IxVM/**'
+              - 'IxVM_A/**'
               - 'MultiStark/**'
-              - 'IxVMRefinement/**'
+              - 'IxVM_A_Refinement/**'
               - 'IxCK/**'
               - 'Ix/Aggr/**'
               - 'Ix/Aiur/**'
               - 'Ix/MultiStark/**'
               - 'Ix/IxVM/**'
+              - 'Ix/IxVM_A/**'
               - 'Ix/KernelCheck/**'
               - 'Ix/SpecDigest/**'
               - 'Ix/SpecDigest.lean'
@@ -255,9 +256,9 @@ jobs:
               - 'Ix/**'
               - 'IxCK/**'
               - 'Aiur/**'
-              - 'IxVM/**'
+              - 'IxVM_A/**'
               - 'MultiStark/**'
-              - 'IxVMRefinement/**'
+              - 'IxVM_A_Refinement/**'
               - 'FormalAiurKeys.lean'
               - 'FormalCodegen.lean'
               - 'tools/formal-aiur.keys'
@@ -339,7 +340,7 @@ jobs:
               - 'IxCC/lean-toolchain'
               - 'Aiur/**'
               - 'IxCK/**'
-              - 'IxVM/**'
+              - 'IxVM_A/**'
               - 'MultiStark/**'
               - 'Ix/Address.lean'
               - 'Ix/Address/**'
@@ -363,6 +364,7 @@ jobs:
               - 'Ix/HostAdmission/**'
               - 'Ix/IndFlags.lean'
               - 'Ix/IxVM/**'
+              - 'Ix/IxVM_A/**'
               - 'Ix/Ixon.lean'
               - 'Ix/Ixon/**'
               - 'Ix/IxonContract.lean'
@@ -425,7 +427,7 @@ jobs:
               - 'Ix/Unsigned.lean'
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
-              - 'IxVMRefinement/**'
+              - 'IxVM_A_Refinement/**'
               - 'crates/ixvm/**'
               - 'Scripts/KernelReplay.lean'
               - 'Scripts/CheckCiFilters.lean'
@@ -561,7 +563,7 @@ jobs:
           # trees alone (immune to sticky-disk `.lake/` or `target/` files).
           ixa_hash=$(git rev-parse \
             HEAD:lean-toolchain HEAD:lake-manifest.json \
-            HEAD:Aiur HEAD:IxVM HEAD:MultiStark | sha256sum | cut -d' ' -f1)
+            HEAD:Aiur HEAD:IxVM_A HEAD:MultiStark | sha256sum | cut -d' ' -f1)
           ixvmc_trees=(
             HEAD:lean-toolchain HEAD:lake-manifest.json
             HEAD:Ix HEAD:IxCK HEAD:IxCC HEAD:IxCCAiur HEAD:Aiur
@@ -781,7 +783,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -831,7 +833,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -876,7 +878,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -925,7 +927,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -962,7 +964,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -998,7 +1000,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -1034,7 +1036,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -1072,13 +1074,13 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target,path=Models/SetTheory/.lake,path=ModeRepairTests/.lake
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target,path=Models/SetTheory/.lake,path=ModeRepairTests/.lake
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
           codegen: portable
           use-github-cache: "false"
-      # Tests.Ix.Kernel.ModelLaws imports Ix.IxVM.Consistency.Restrict (which
+      # Tests.Ix.Kernel.ModelLaws imports Ix.IxVM_A.Consistency.Restrict (which
       # reaches Mathlib), so keep Mathlib oleans on this dedicated lineage.
       - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
         with:
@@ -1229,7 +1231,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -1248,11 +1250,11 @@ jobs:
         run: |
           lake build --wfail \
             ix fri-security verify-multistark formal-aiur-tests formal-aggregate-tests formal-checks formal-package-tests \
-            aiur/Aiur ixvm/IxVM multiStark/MultiStark \
+            aiur/Aiur ixvm_a/IxVM_A multiStark/MultiStark \
             aiur/aiur_tests aiur/execution_tests aiur/trace_tests \
             aiur/u32_tests aiur/library_tests aiur/grouping_example aiur/depth_example \
             aiur/Aiur.Library.U8Facts aiur/axiom_sweep \
-            ixvm/ixvm multiStark/stark-export
+            ixvm_a/ixvm-a multiStark/stark-export
       - name: Restore Rust formal hosts from S3 cache if already saved
         id: hosts-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1284,7 +1286,7 @@ jobs:
         if: steps.ixa-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p "${{ runner.temp }}/ci-artifacts"
-          lake env IxVM/.lake/build/bin/ixvm export-claim-trace "${{ runner.temp }}/ci-artifacts/ixvm.ixa" &
+          lake env IxVM_A/.lake/build/bin/ixvm-a export-claim-trace "${{ runner.temp }}/ci-artifacts/ixvm.ixa" &
           p1=$!
           lake env MultiStark/.lake/build/bin/stark-export export-trace "${{ runner.temp }}/ci-artifacts/recursion.ixa" &
           p2=$!
@@ -1327,7 +1329,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -1356,7 +1358,7 @@ jobs:
           if [ "$(cat .lake/formal-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
             lake build --wfail \
               fri-security verify-multistark aiur/Aiur aiur/axiom_sweep aiur/aiur_tests aiur/execution_tests \
-              aiur/trace_tests aiur/u32_tests ixvm/ixvm
+              aiur/trace_tests aiur/u32_tests ixvm_a/ixvm-a
             cargo build --release --locked -p ixvm --features parallel --bin ixvm --bin ixvm-proof
           fi
       - name: Check formal-only root modules, 128-bit/PQ fri-security gate, pinned verifier and param mirrors
@@ -1388,9 +1390,9 @@ jobs:
       - name: Check IxVM execution fixture
         run: |
           tmp=$(mktemp -d)
-          lake env IxVM/.lake/build/bin/ixvm export "$tmp/ixvm-execution.ixa"
+          lake env IxVM_A/.lake/build/bin/ixvm-a export "$tmp/ixvm-execution.ixa"
           target/release/ixvm "$tmp/ixvm-execution.ixa" negative
-          target/release/ixvm "$tmp/ixvm-execution.ixa" validate IxVM/IxVM/fixtures/nat-add-comm.ixf
+          target/release/ixvm "$tmp/ixvm-execution.ixa" validate IxVM_A/IxVM_A/fixtures/nat-add-comm.ixf
           rm -rf "$tmp"
       - name: Check the formal verifying keys match their pins
         env:
@@ -1399,8 +1401,8 @@ jobs:
           IX_REQUIRE_IXVM_C_PARITY: "1"
         run: lake env lean --run Scripts/CheckFormalKeys.lean
 
-  # Dedicated lineage for the IxVMRefinement library and the derived IxVM
-  # semantic helpers it is written against (`IxVM.Obs.*`), so it runs in
+  # Dedicated lineage for the IxVM_A_Refinement library and the derived IxVM
+  # semantic helpers it is written against (`IxVM_A.Obs.*`), so it runs in
   # parallel from t=0 without competing for sticky-disk space with host/formal.
   ixvm-refinement:
     name: IxVM refinement proofs & axioms
@@ -1418,7 +1420,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -1429,13 +1431,13 @@ jobs:
           auto-config: false
           use-github-cache: false
           use-mathlib-cache: true
-      - name: Build IxVMRefinement and the derived IxVM semantic helpers
+      - name: Build IxVM_A_Refinement and the derived IxVM semantic helpers
         env:
           IS_PUSH: ${{ needs.changes.outputs.is_push }}
         run: |
-          roots="IxVM.CompiledCert \
-            IxVMRefinement.Endpoint.Companions \
-            Ix.IxVM.ConsistencyAudit Ix.IxVM.ConsistencyModelAudit Ix.IxVM.Refinement.Audit Ix.Cert.Compile \
+          roots="IxVM_A.CompiledCert \
+            IxVM_A_Refinement.Endpoint.Companions \
+            Ix.IxVM_A.ConsistencyAudit Ix.IxVM.ConsistencyModelAudit Ix.IxVM_A.Refinement.Audit Ix.Cert.Compile \
             Ix.Cert.MultiStark.Audit Ix.Cert.MultiStarkRefinement.Audit \
             Ix.Cert.Aggr.Audit Ix.Cert.Aggr.MonolithicRom Ix.Cert.Aggr.RecursionAudit Ix.Cert.Aggr.RecursionChainAudit \
             Ix.Cert.Aggr.FixedIxvmKey Ix.Cert.Aggr.CompiledLeaf Ix.Cert.Compression.Audit \
@@ -1449,18 +1451,18 @@ jobs:
             Ix.Cert.MultiStark.FormalKeyAudit Ix.Cert.MultiStarkSource.Audit Ix.Cert.ProgramBridge.Audit \
             Ix.Cert.RecordSectionsBridge"
           # shellcheck disable=SC2086
-          lake build --wfail IxVMRefinement $roots
+          lake build --wfail IxVM_A_Refinement $roots
           # Every project module in the closure of these roots and of the
-          # IxVMRefinement library, re-checked by Lean's kernel (on `main`
+          # IxVM_A_Refinement library, re-checked by Lean's kernel (on `main`
           # too): `leanchecker` below replays only the modules it names.
           # shellcheck disable=SC2086
           lake env lean --run Scripts/KernelReplay.lean --jobs 8 \
-            --tree IxVMRefinement:IxVMRefinement $roots
+            --tree IxVM_A_Refinement:IxVM_A_Refinement $roots
           lake build --wfail kernel-trust-surface
           lake env .lake/build/bin/kernel-trust-surface
           if [ "$IS_PUSH" != "true" ]; then
             lake env lean --run Scripts/CheckCiFilters.lean
-            pinned=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxVMRefinement/Endpoint/ClosureManifest.lean)
+            pinned=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxVM_A_Refinement/Endpoint/ClosureManifest.lean)
             test -n "$pinned"
             printf '%s  Tests/Fixtures/circuit-composed-closure-manifest.txt\n' "$pinned" | sha256sum -c -
             pinned128=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Security128ClosureManifest.lean)
@@ -1476,15 +1478,15 @@ jobs:
             test -n "$pinnedr05"
             printf '%s  Tests/Fixtures/release-05-closure-manifest.txt\n' "$pinnedr05" | sha256sum -c -
             lake env leanchecker \
-              IxVM.CompiledCert \
-              IxVMRefinement.Endpoint.ComposedResidual \
-              IxVMRefinement.Endpoint.ClosureAudit \
-              IxVMRefinement.Endpoint.Companions \
-              IxVMRefinement.Endpoint.ConsistencyCorollary \
-              IxVMRefinement.Endpoint.ComposedResidualAudit \
-              Ix.IxVM.ConsistencyAudit \
+              IxVM_A.CompiledCert \
+              IxVM_A_Refinement.Endpoint.ComposedResidual \
+              IxVM_A_Refinement.Endpoint.ClosureAudit \
+              IxVM_A_Refinement.Endpoint.Companions \
+              IxVM_A_Refinement.Endpoint.ConsistencyCorollary \
+              IxVM_A_Refinement.Endpoint.ComposedResidualAudit \
+              Ix.IxVM_A.ConsistencyAudit \
               Ix.IxVM.ConsistencyModelAudit \
-              Ix.IxVM.Refinement.Audit \
+              Ix.IxVM_A.Refinement.Audit \
               Ix.Cert.Compile \
               Ix.Cert.MultiStark.Audit \
               Ix.Cert.MultiStarkRefinement.Audit \
@@ -1515,9 +1517,9 @@ jobs:
             tmp=$(mktemp -d)
             {
               echo "import IxCK.Kernel.Audit.Axioms"
-              find IxVMRefinement -name '*.lean' | sort |
+              find IxVM_A_Refinement -name '*.lean' | sort |
                 sed -e 's/\.lean$//' -e 's#/#.#g' -e 's/^/import /'
-              echo "#guard_module_axioms_under IxVMRefinement Ix.IxVM.Consistency IxCK.Kernel.Model IxCK.Kernel.Semantics"
+              echo "#guard_module_axioms_under IxVM_A_Refinement Ix.IxVM_A.Consistency Ix.IxVM.Consistency IxCK.Kernel.Model IxCK.Kernel.Semantics"
             } > "$tmp/RefinementAxioms.lean"
             lake env lean -DwarningAsError=true "$tmp/RefinementAxioms.lean"
             rm -rf "$tmp"
@@ -1538,7 +1540,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -1591,7 +1593,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -1644,7 +1646,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -1744,7 +1746,7 @@ jobs:
     permissions:
       contents: read
     runs-on: runs-on=${{ github.run_id }}-ixcc-aiur-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-aiur-x86-64-v4-100gb:100gb/extras=s3-cache
-    # Raised from 60: IxCCAiurRefine pulls IxVMRefinement into this build.
+    # Raised from 60: IxCCAiurRefine pulls IxVM_A_Refinement into this build.
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1755,7 +1757,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -1816,7 +1818,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=target,path=IxCC/.lake,path=Models/KernelBridge/.lake
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target,path=IxCC/.lake,path=Models/KernelBridge/.lake
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:

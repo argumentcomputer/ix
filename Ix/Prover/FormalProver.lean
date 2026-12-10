@@ -115,7 +115,7 @@ inductive Target where
   deriving BEq, Repr, Inhabited
 
 /-- The compiler linked into an executable: its identity, the digest of each
-target's program (`IxVM.programDigest`, `MultiStark.recursionDigest`,
+target's program (`IxVM_A.programDigest`, `MultiStark.recursionDigest`,
 `MultiStark.aggregateDigest`), and a function that compiles a target into its
 package bytes (`Aiur.Artifact.package`), as the exporters do. An executable
 that does not import `Ix.FormalCompiler` has none. -/

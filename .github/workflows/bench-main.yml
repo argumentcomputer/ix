@@ -49,7 +49,7 @@ env:
 
 jobs:
   # Skip spawning 15+ 32-CPU r8i.8xlarge benchmark runners on docs-only,
-  # workflow-only, or pure-proof (`IxVMRefinement/`) pushes to main.
+  # workflow-only, or pure-proof (`IxVM_A_Refinement/`) pushes to main.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -75,7 +75,7 @@ jobs:
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
               - 'Aiur/**'
-              - 'IxVM/**'
+              - 'IxVM_A/**'
               - 'MultiStark/**'
               - 'IxCCAiur/**'
               - 'crates/**'
@@ -125,7 +125,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - name: Log build CPU
         uses: $/.github/actions/log-cpu

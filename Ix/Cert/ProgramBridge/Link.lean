@@ -6,7 +6,7 @@ set_option autoImplicit false
 /-! # The link between a pinned key and one entry of a Goldilocks Aiur program
 
 `ProgramLink source entry key sys T idx argsOf wordsOf` is `Ix.Cert.IxVMBridge.IxVMLink` over an
-arbitrary checked source `source` and entry `entry` in place of `IxVM.source` and
+arbitrary checked source `source` and entry `entry` in place of `IxVM_A.source` and
 `verify_claim`, with the public input of the entry ranging over a type `Pub`:
 
 * `argsOf p` are the entry's source arguments on the public input `p`;

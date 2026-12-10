@@ -1,8 +1,8 @@
 import Ix.Cert.Aggr.Shapes
 import Ix.Cert.Aggr.ConditionalShard
 import Ix.Cert.Aggr.EndToEnd
-import Ix.Cert.Aggr.HandwrittenConditionalShardBridge
-import IxVMRefinement.Endpoint.ConditionalShards
+import Ix.Cert.Aggr.IxVMAConditionalShardBridge
+import IxVM_A_Refinement.Endpoint.ConditionalShards
 import Aiur.MultiStarkBridge
 
 /-! # IxVM-A Aggregation Kernel-Model Semantics (`Ix.Cert.Aggr.IxVMAAggregateSpec`)
@@ -42,7 +42,7 @@ open Ix.Cert.Aggr
 
 /-- **Discharging `Ix.Cert.Aggr.AcceptedCircuitRun` from `Aiur.MultiStarkBridge.LoweredSystemSatisfied`
 (Unsegmented Goldilocks):**
-Given an unsegmented lowered Multi-STARK trace family for `IxVM.source` at entry `verifyClaim`
+Given an unsegmented lowered Multi-STARK trace family for `IxVM_A.source` at entry `verifyClaim`
 satisfying `LoweredSystemSatisfied`, `physical.checkDepthPlan = true`, lookup budget `< 2 ^ 63`,
 and ROM size `≤ 2 ^ 39`, constructs a full `Ix.Cert.Aggr.AcceptedCircuitRun d` (discharging
 `DepthCertified`, `cfg.bits ≤ 24`, `WellFormedActivation`, `rom.Valid`, `wrows.length ≤ 2 ^ 39`,
@@ -53,7 +53,7 @@ proof-byte extraction from `verifyBatchBytes = true`). -/
 noncomputable def acceptedCircuitRun_of_loweredSystem_unsegmented
     {d : IxVM.Refinement.Digest}
     {id : String → Except String Nat}
-    (specialized : Aiur.Generic.Specialized IxVM.source [IxVM.Refinement.verifyClaim])
+    (specialized : Aiur.Generic.Specialized IxVM_A.source [IxVM.Refinement.verifyClaim])
     (compiled : Aiur.Optimized.GenericArtifact specialized)
     (physical : Aiur.Optimized.Physical.Prepared compiled.artifact)
     {cfg : Aiur.Optimized.Depth.Config}
@@ -64,11 +64,11 @@ noncomputable def acceptedCircuitRun_of_loweredSystem_unsegmented
     (names : (Aiur.Tiling.Grouped.circuitNames plan).Nodup)
     (fixedMaps : List FixedMapMeta) (romWidths : List Nat) (hndRom : romWidths.Nodup)
     (logBlowup extDegree : Nat) (romLayout : RomLayout)
-    (wires : List (Aiur.WireValue IxVM.F)) (output : Aiur.WireValue IxVM.F)
-    (result : Aiur.Value IxVM.F)
+    (wires : List (Aiur.WireValue IxVM_A.F)) (output : Aiur.WireValue IxVM_A.F)
+    (result : Aiur.Value IxVM_A.F)
     (signed : Erasure.Signed compiled.system
       { channel := IxVM.Refinement.verifyClaim, args := wires, result := output })
-    (root : Circuit.Message IxVM.F)
+    (root : Circuit.Message IxVM_A.F)
     (rooted : Aiur.Optimized.Depth.erase cfg root =
       Erasure.message compiled.system
         { channel := IxVM.Refinement.verifyClaim, args := wires, result := output })
@@ -76,7 +76,7 @@ noncomputable def acceptedCircuitRun_of_loweredSystem_unsegmented
     (arguments : DecodesValues specialized.program.enums wires
       (entryValues [IxVM.Refinement.digestValue d]))
     (decoded : WireValue.decode specialized.program.enums output = some result)
-    (traces : List (CircuitTrace IxVM.F))
+    (traces : List (CircuitTrace IxVM_A.F))
     (hsat : LoweredSystemSatisfied callableId plan fixedMaps romWidths logBlowup false
       extDegree romLayout root 0 traces)
     (hrowsBound : totalRows (fnTracesOf callableId plan traces) ≤ Aiur.MultiStarkSpec.maxBatchRows)
@@ -135,7 +135,7 @@ proof-byte extraction from `verifyBatchBytes = true`). -/
 noncomputable def acceptedCircuitRun_of_loweredSystem_segmented
     {d : IxVM.Refinement.Digest}
     {id : String → Except String Nat}
-    (specialized : Aiur.Generic.Specialized IxVM.source [IxVM.Refinement.verifyClaim])
+    (specialized : Aiur.Generic.Specialized IxVM_A.source [IxVM.Refinement.verifyClaim])
     (compiled : Aiur.Optimized.GenericArtifact specialized)
     (physical : Aiur.Optimized.Physical.Prepared compiled.artifact)
     {cfg : Aiur.Optimized.Depth.Config}
@@ -148,11 +148,11 @@ noncomputable def acceptedCircuitRun_of_loweredSystem_segmented
     (logBlowup extDegree : Nat) (romLayout : RomLayout)
     (ivlsOf : Nat → List (Nat × Nat))
     (hdisj : ∀ w ∈ romWidths, DisjointIntervalsP Aiur.Library.U32.Goldilocks.modulus (ivlsOf w))
-    (wires : List (Aiur.WireValue IxVM.F)) (output : Aiur.WireValue IxVM.F)
-    (result : Aiur.Value IxVM.F)
+    (wires : List (Aiur.WireValue IxVM_A.F)) (output : Aiur.WireValue IxVM_A.F)
+    (result : Aiur.Value IxVM_A.F)
     (signed : Erasure.Signed compiled.system
       { channel := IxVM.Refinement.verifyClaim, args := wires, result := output })
-    (root : Circuit.Message IxVM.F)
+    (root : Circuit.Message IxVM_A.F)
     (rooted : Aiur.Optimized.Depth.erase cfg root =
       Erasure.message compiled.system
         { channel := IxVM.Refinement.verifyClaim, args := wires, result := output })
@@ -160,7 +160,7 @@ noncomputable def acceptedCircuitRun_of_loweredSystem_segmented
     (arguments : DecodesValues specialized.program.enums wires
       (entryValues [IxVM.Refinement.digestValue d]))
     (decoded : WireValue.decode specialized.program.enums output = some result)
-    (traces : List (CircuitTrace IxVM.F))
+    (traces : List (CircuitTrace IxVM_A.F))
     (hsat : LoweredSystemSatisfied callableId plan fixedMaps romWidths logBlowup true
       extDegree romLayout root (memsegPreambleLedger romWidths ivlsOf) traces)
     (hrowsBound : totalRows (fnTracesOf callableId plan traces) ≤ Aiur.MultiStarkSpec.maxBatchRows)
@@ -230,7 +230,7 @@ environment `env` extending `envT` covering EVERY constant in `seeds` such that:
 2. **`SeedsNotFalse`** (no constant in `seeds` has type `False`), and
 3. **`SeedsInhabited`** (every constant's stored type in `seeds` is inhabited in every model). -/
 def ShardedKernelModel
-    (allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F))
+    (allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F))
     (shardBytes : List ByteArray) (bytesB : ByteArray)
     (V : IxVM.Refinement.View) (b : _root_.Address) (seeds : List _root_.Address) : Prop :=
   V.HashedCollision (shardBytes ++ bytesB :: committedFootprint) (allCalls ++ callsB) ∨
@@ -249,7 +249,7 @@ def ShardedKernelModel
       callsB b
 
 theorem shardedKernelModel_of_shardedModelConclusion
-    {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)}
+    {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)}
     {shardBytes : List ByteArray} {bytesB : ByteArray}
     {V : IxVM.Refinement.View} {b : _root_.Address} {seeds : List _root_.Address}
     (h : ShardedModelConclusion.{u} allCalls callsB shardBytes bytesB V b seeds) :
@@ -267,7 +267,7 @@ theorem shardedKernelModel_of_shardedModelConclusion
 Concretely instantiates ALL fields and ALL 6 semantic laws of `Aggr.AggrSemantics` over
 `IxVMRefinement.Endpoint.ConditionalShards`. -/
 def ixvmShardedAggrSemantics
-    (allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F))
+    (allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F))
     (shardBytes : List ByteArray) (bytesB : ByteArray)
     (V : IxVM.Refinement.View) (b₀ : _root_.Address) (seeds : List _root_.Address)
     (Dep : _root_.Address → _root_.Address → Prop)
@@ -361,13 +361,13 @@ theorem acceptedAggrTree_sharded_yields_kernel_model (W : Type u) [Ix.Kernel.Set
     (hS : ∀ x, S x ↔ x ∈ ShardClaimEntry.allSeeds entries)
     (t : AcceptedAggrTree sem batchClaim
       (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))) :
-    ∃ (callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F))
-      (shardCalls : List (List (Aiur.Generic.SourceSemantics.Call IxVM.F))),
-      (∃ vB hB, Aiur.Generic.SourceSemantics.ObsFn IxVM.source.world IxVM.Refinement.verifyClaim
+    ∃ (callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F))
+      (shardCalls : List (List (Aiur.Generic.SourceSemantics.Call IxVM_A.F))),
+      (∃ vB hB, Aiur.Generic.SourceSemantics.ObsFn IxVM_A.source.world IxVM.Refinement.verifyClaim
           [IxVM.Refinement.digestValue dB] [] vB hB callsB ∧
         Aiur.Generic.SourceSemantics.CallsInROM (runB.compiled.traceROM runB.rom) callsB) ∧
       List.Forall₂ (fun (run : Sigma AcceptedCircuitRun) calls =>
-        ∃ v h, Aiur.Generic.SourceSemantics.ObsFn IxVM.source.world IxVM.Refinement.verifyClaim
+        ∃ v h, Aiur.Generic.SourceSemantics.ObsFn IxVM_A.source.world IxVM.Refinement.verifyClaim
             [IxVM.Refinement.digestValue run.1] [] v h calls ∧
           Aiur.Generic.SourceSemantics.CallsInROM (run.2.compiled.traceROM run.2.rom) calls)
         shardRuns shardCalls ∧
@@ -434,7 +434,7 @@ theorem acceptedAggrTree_singleRun_yields_kernel_model (W : Type u) [Ix.Kernel.S
     (hS : ∀ x, S x ↔ x ∈ seeds)
     (t : AcceptedAggrTree sem batchClaim
       (.checkEnv (.validated b) S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))) :
-    ∃ (callsB callsA : List (Aiur.Generic.SourceSemantics.Call IxVM.F)),
+    ∃ (callsB callsA : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)),
       t.dynamicLinkDischarges = 0 ∧
       (V.HashedCollision (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
         ComposedWith.{u}

@@ -1,8 +1,8 @@
 import Ix.IxVM.RecordSections
 import Ix.Compile.BinderData
-import Ix.IxVM.Consistency.StatementRel
-import Ix.IxVM.Consistency.ReadsKeys
-import Ix.IxVM.Consistency.TableValid
+import Ix.IxVM_A.Consistency.StatementRel
+import Ix.IxVM_A.Consistency.ReadsKeys
+import Ix.IxVM_A.Consistency.TableValid
 import Ix.Cert.CompileCorrectProof
 import IxCK.Kernel.Ixon.Reader
 import IxCK.Kernel.Ixon.RoleTableInj
@@ -1458,7 +1458,7 @@ theorem mapKeys_type_eq_false_iff (rename : Address → Address) (ci : Ix.Kernel
   | _ => simp [Ix.Kernel.Expr.mapKeys]
 
 private theorem noCollision_sectioned_agrees {V : View} {extra : List ByteArray}
-    {callsA callsB : List (Call IxVM.F)} {E₀ R : Ixon.Env}
+    {callsA callsB : List (Call IxVM_A.F)} {E₀ R : Ixon.Env}
     {tb : ByteArray} {a : Address} {binding : Ix.Kernel.Admission.Binding}
     {t t' : RoleTable}
     (hV : SelfHashed V)

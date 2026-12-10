@@ -2059,7 +2059,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_12
     ThreeStageTransparentOuterPcdConclusion Pf keyO sysO TO OuterMirrorLenientHolds
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) := by
   have hOuter :=
     outerMirror_transparent_bits_124 hP hpre LO hret hsysO hckO hwO hrootO hkcO
@@ -2096,7 +2096,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_dynamicLink_vset_e2e_bit
       ThreeStageZkOuterPcdConclusion Pf keyO sysO TO OuterMirrorLenientHolds
         kA TA sysA kV TV sysV idxV rowCap
         (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-          Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+          Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) := by
   obtain ⟨Pf, hP, hv, hbits, hOuter⟩ :=
     outerMirror_zk_pinnedVk_bits_123_7 LO hret hacc hkO hdecO hsysO hTO hRootO
@@ -2138,7 +2138,7 @@ theorem compiled_ixvm_tiling2_single_narrow_constructive_fixed_ixvm_aggr_dynamic
     ThreeStageTransparentOuterPcdConclusion Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) := by
   have hOuter :=
     outerTiling2Single_narrow_bits_124 hP hpre LO prepO hmO hsrcO hfindO hresO hretO hdecO hsysO hkO hTO hRootO
@@ -2180,7 +2180,7 @@ theorem compiled_ixvm_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_d
     ThreeStageTransparentOuterPcdConclusion Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) := by
   have hOuter :=
     outerTiling2MixedStrict_narrow_bits_124 hP hpre LO prepO hmO hsrcO hfindO hresO hretO hdecO hsysO hkO hTO hRootO
@@ -2222,7 +2222,7 @@ theorem compiled_ixvm_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_
       ThreeStageZkOuterPcdConclusion Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
         kA TA sysA kV TV sysV idxV rowCap
         (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-          Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+          Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) := by
   obtain ⟨Pf, hP, hv, hOuter⟩ :=
     outerZkTiling2Single_pinnedVk_narrow_bits_123_7 LO prepO hmO hsrcO hfindO hresO hretO hacc hkO hdecO hsysO hTO hRootO
@@ -2264,7 +2264,7 @@ theorem compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_
       ThreeStageZkOuterPcdConclusion Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
         kA TA sysA kV TV sysV idxV rowCap
         (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-          Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+          Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) := by
   obtain ⟨Pf, hP, hv, hOuter⟩ :=
     outerZkTiling2Mixed_pinnedVkStrict_narrow_bits_123_7 LO prepO hmO hsrcO hfindO hresO hretO hacc hkO hdecO hsysO hTO hRootO
@@ -2345,7 +2345,7 @@ theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_dynamicLink_vset_e2e_bit
       Pf keyO sysO TO OuterMirrorLenientHolds
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -2388,7 +2388,7 @@ theorem compiled_frontend_outer_zk_pinnedVk_fixed_ixvm_aggr_dynamicLink_vset_e2e
         Pf keyO sysO TO OuterMirrorLenientHolds
         kA TA sysA kV TV sysV idxV rowCap
         (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-          Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+          Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -2436,7 +2436,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_dyn
       Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -2484,7 +2484,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
       Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -2532,7 +2532,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
         Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
         kA TA sysA kV TV sysV idxV rowCap
         (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-          Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+          Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -2580,7 +2580,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
         Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
         kA TA sysA kV TV sysV idxV rowCap
         (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-          Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+          Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -3339,7 +3339,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits
     ThreeStageTransparentOuterPcdConclusion Pf keyO sysO TO OuterMirrorLenientHolds
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) := by
   have hOuter :=
     outerMirror_transparent_bits_124 hP hpre LO hret hsysO hckO hwO hrootO hkcO
@@ -3376,7 +3376,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_
       ThreeStageZkOuterPcdConclusion Pf keyO sysO TO OuterMirrorLenientHolds
         kA TA sysA kV TV sysV idxV rowCap
         (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-          Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+          Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) := by
   obtain ⟨Pf, hP, hv, hbits, hOuter⟩ :=
     outerMirror_zk_pinnedVk_bits_123_7 LO hret hacc hkO hdecO hsysO hTO hRootO
@@ -3418,7 +3418,7 @@ theorem compiled_ixvm_tiling2_single_narrow_constructive_fixed_ixvm_aggr_linkedC
     ThreeStageTransparentOuterPcdConclusion Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) := by
   have hOuter :=
     outerTiling2Single_narrow_bits_124 hP hpre LO prepO hmO hsrcO hfindO hresO hretO hdecO hsysO hkO hTO hRootO
@@ -3460,7 +3460,7 @@ theorem compiled_ixvm_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_aggr_l
     ThreeStageTransparentOuterPcdConclusion Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) := by
   have hOuter :=
     outerTiling2MixedStrict_narrow_bits_124 hP hpre LO prepO hmO hsrcO hfindO hresO hretO hdecO hsysO hkO hTO hRootO
@@ -3502,7 +3502,7 @@ theorem compiled_ixvm_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_ixvm_
       ThreeStageZkOuterPcdConclusion Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
         kA TA sysA kV TV sysV idxV rowCap
         (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-          Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+          Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) := by
   obtain ⟨Pf, hP, hv, hOuter⟩ :=
     outerZkTiling2Single_pinnedVk_narrow_bits_123_7 LO prepO hmO hsrcO hfindO hresO hretO hacc hkO hdecO hsysO hTO hRootO
@@ -3544,7 +3544,7 @@ theorem compiled_ixvm_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_
       ThreeStageZkOuterPcdConclusion Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
         kA TA sysA kV TV sysV idxV rowCap
         (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-          Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+          Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) := by
   obtain ⟨Pf, hP, hv, hOuter⟩ :=
     outerZkTiling2Mixed_pinnedVkStrict_narrow_bits_123_7 LO prepO hmO hsrcO hfindO hresO hretO hacc hkO hdecO hsysO hTO hRootO
@@ -3625,7 +3625,7 @@ theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_
       Pf keyO sysO TO OuterMirrorLenientHolds
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -3668,7 +3668,7 @@ theorem compiled_frontend_outer_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vset_
         Pf keyO sysO TO OuterMirrorLenientHolds
         kA TA sysA kV TV sysV idxV rowCap
         (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-          Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+          Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -3716,7 +3716,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_lin
       Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -3764,7 +3764,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
       Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -3812,7 +3812,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
         Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
         kA TA sysA kV TV sysV idxV rowCap
         (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-          Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+          Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -3860,7 +3860,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
         Pf keyO sysO TO (OuterTiling2NarrowMirrorLenientHolds LO.base)
         kA TA sysA kV TV sysV idxV rowCap
         (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-          Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+          Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF

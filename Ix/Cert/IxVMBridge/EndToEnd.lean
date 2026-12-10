@@ -1,5 +1,5 @@
 import Ix.Cert.IxVMBridge.Final
-import IxVMRefinement.Endpoint.ComposedResidual
+import IxVM_A_Refinement.Endpoint.ComposedResidual
 
 set_option autoImplicit false
 

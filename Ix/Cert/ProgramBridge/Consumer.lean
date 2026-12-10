@@ -161,11 +161,11 @@ theorem consumerOf_fieldPlainBase_obs {source : Aiur.Generic.Source Fp} {entry :
     htwo hlk hclaims _ (circuitSoundOf_true source entry argsOf)
   exact ⟨value, heap, calls, hobs, hrom⟩
 
-/-- `IxVM.Refinement.CircuitSound` is the generic circuit statement of `IxVM.source` at
+/-- `IxVM.Refinement.CircuitSound` is the generic circuit statement of `IxVM_A.source` at
 `verify_claim` on a digest argument. -/
 theorem circuitSound_iff (P : List (Aiur.Generic.SourceSemantics.Call Fp) → Digest8 → Prop) :
     IxVM.Refinement.CircuitSound P ↔
-      CircuitSoundOf IxVM.source IxVM.entry (fun d => [IxVM.Refinement.digestValue d]) P :=
+      CircuitSoundOf IxVM_A.source IxVM_A.entry (fun d => [IxVM.Refinement.digestValue d]) P :=
   Iff.rfl
 
 end Ix.Cert.ProgramBridge

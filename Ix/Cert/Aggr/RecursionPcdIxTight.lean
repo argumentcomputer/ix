@@ -141,13 +141,13 @@ link from runnable checks (`ixvmLink_formalKey_of_checks`), as in
 theorem ix_aggregation_consumer_sound_pcd_formal_tight {vkA vkV : ByteArray} {kA kV : Key}
     {TA : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
     {groups : List (String × List String)} {id : String → Except String Nat}
-    {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F}
+    {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F}
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
     (hdecV : decodeKey vkV = some kV)
     (hb : Ix.Cert.MultiStark.FormalKey.buildExported groups = .ok ⟨id, cert⟩)
-    (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
+    (hex : IxVM_A.source.exportExecution [IxVM_A.entry] = .ok ex)
     (hk : Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
     (hroots : Ix.Cert.IxVMBridge.rootChecksB cert
@@ -247,13 +247,13 @@ theorem ix_aggregation_consumer_sound_pcd_of_tight {vkA vkV : ByteArray} {kA kV 
 theorem ix_aggregation_consumer_sound_pcd_formal_of_tight {vkA vkV : ByteArray} {kA kV : Key}
     {TA : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
     {groups : List (String × List String)} {id : String → Except String Nat}
-    {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F}
+    {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F}
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
     (hdecV : decodeKey vkV = some kV)
     (hb : Ix.Cert.MultiStark.FormalKey.buildExported groups = .ok ⟨id, cert⟩)
-    (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
+    (hex : IxVM_A.source.exportExecution [IxVM_A.entry] = .ok ex)
     (hk : Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
     (hroots : Ix.Cert.IxVMBridge.rootChecksB cert

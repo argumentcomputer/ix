@@ -281,7 +281,7 @@ def bypassTokens : List String := ["skipKernelTC", "addDeclWithoutChecking", "ad
 
 /-- The certified libraries the kernel-bypass scan covers. -/
 def bypassDirs : Array System.FilePath :=
-  #["IxCK", "Ix", "IxVMRefinement", "IxSharingVerify", "Aiur/Aiur", "IxVM/IxVM",
+  #["IxCK", "Ix", "IxVM_A_Refinement", "IxSharingVerify", "Aiur/Aiur", "IxVM_A/IxVM_A",
     "MultiStark/MultiStark", "Models/SetTheory/IxSetTheoryModel",
     "IxCC/IxCC", "IxCC/IxCCGrounding", "IxCC/IxCCCorrect",
     "IxCCAiur", "Models/KernelBridge"]
@@ -289,7 +289,7 @@ def bypassDirs : Array System.FilePath :=
 /-- Library root files the kernel-bypass scan covers besides `bypassDirs`. -/
 def bypassRootFiles : Array String :=
   #["Ix.lean", "IxSharingVerify.lean", "FormalAiurKeys.lean", "FormalCodegen.lean",
-    "Aiur/Aiur.lean", "IxVM/IxVM.lean", "MultiStark/MultiStark.lean",
+    "Aiur/Aiur.lean", "IxVM_A/IxVM_A.lean", "MultiStark/MultiStark.lean",
     "Models/SetTheory/IxSetTheoryModel.lean",
     "IxCC/IxCC.lean", "IxCC/IxCCGrounding.lean", "IxCC/IxCCCorrect.lean",
     "IxCCAiur/IxCCAiur.lean", "Models/KernelBridge/IxKernelBridge.lean"]
@@ -297,7 +297,7 @@ def bypassRootFiles : Array String :=
 /-- Every workspace's lakefile: an option set there applies to a whole package.
 These are searched as plain text (a TOML file is not Lean). -/
 def bypassLakefiles : Array String :=
-  #["lakefile.lean", "IxCK/lakefile.lean", "Aiur/lakefile.lean", "IxVM/lakefile.lean",
+  #["lakefile.lean", "IxCK/lakefile.lean", "Aiur/lakefile.lean", "IxVM_A/lakefile.lean",
     "MultiStark/lakefile.lean", "Models/SetTheory/lakefile.toml",
     "IxCC/lakefile.lean", "IxCCAiur/lakefile.toml", "Models/KernelBridge/lakefile.toml"]
 

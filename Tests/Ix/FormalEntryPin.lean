@@ -1310,7 +1310,7 @@ def run : IO UInt32 := do
           mentions uncertStmt "UNCERTIFIED" && mentions uncertStmt "outside the proved theorem envelope" do
         throw (IO.userError s!"formal-entry-pin: shrunkRoute? uncertified statement missing warning:\n{uncertStmt}")
 
-      -- (c) Certified ZK `--fixed-ixvm-vk` route on `.checkEnv` propagates `HandwrittenAggrPcd` +
+      -- (c) Certified ZK `--fixed-ixvm-vk` route on `.checkEnv` propagates `MultiStarkAggrPcd` +
       --     `FixedIxvmKey` + `outerVerify_zk_sound_bits_123_7` (and not `outerVerify_sound` or `theorem: none`).
       let capturedZkFixedStmt ← IO.mkRef ""
       let rcZkFixed ← verifyWith (Sys := Unit) shrunkParsed
@@ -1323,7 +1323,7 @@ def run : IO UInt32 := do
       unless rcZkFixed == 0 do
         throw (IO.userError s!"formal-entry-pin: shrunkRoute? zk-fixed expected exit 0, got {rcZkFixed}")
       let zkFixedStmt ← capturedZkFixedStmt.get
-      unless mentions zkFixedStmt "Ix.Cert.Aggr.HandwrittenAggrPcd" &&
+      unless mentions zkFixedStmt "Ix.Cert.Aggr.MultiStarkAggrPcd" &&
           mentions zkFixedStmt "Ix.Cert.Aggr.FixedIxvmKey" &&
           mentions zkFixedStmt "outerVerify_zk_sound_bits_123_7" &&
           !mentions zkFixedStmt "theorem: none" &&
@@ -1332,7 +1332,7 @@ def run : IO UInt32 := do
 
       -- (d) Finding 36 negative control: certified ZK `--fixed-ixvm-vk` route on a single-constant
       --     `.check` claim emits `theorem: none` explaining `CheckEnv` coverage (never citing
-      --     `HandwrittenAggrPcd`, `FixedIxvmKey`, or `CompiledIxVMOuterE2E`).
+      --     `MultiStarkAggrPcd`, `FixedIxvmKey`, or `CompiledIxVMOuterE2E`).
       let shrunkCheckParsed ← parseVerify [toString shrunkCheckAddr]
       let capturedCheckStmt ← IO.mkRef ""
       let rcCheck ← verifyWith (Sys := Unit) shrunkCheckParsed
@@ -1347,7 +1347,7 @@ def run : IO UInt32 := do
       let checkStmt ← capturedCheckStmt.get
       unless mentions checkStmt "theorem: none" &&
           mentions checkStmt "CheckEnv" &&
-          !mentions checkStmt "HandwrittenAggrPcd" &&
+          !mentions checkStmt "MultiStarkAggrPcd" &&
           !mentions checkStmt "FixedIxvmKey" &&
           !mentions checkStmt "CompiledIxVMOuterE2E" do
         throw (IO.userError s!"formal-entry-pin: shrunkRoute? check negative control mismatch:\n{checkStmt}")

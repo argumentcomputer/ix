@@ -27,7 +27,7 @@ import IxCCAiur.BidirectionalClaim
 import Ix.Cert.MultiStark.OuterCompiledSound
 import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
-import Ix.Cert.Aggr.HandwrittenAggrPcd
+import Ix.Cert.Aggr.MultiStarkAggrPcd
 
 /-! # Kernel-Checked Non-Vacuity & Live-Pin Inhabitation Witnesses (`Refine.H3.NonVacuityWitnesses`)
 
@@ -52,7 +52,7 @@ together with live rotated Stage 2 artifact pin parity against `tools/ixvm-c.pin
      subset interface, concrete inner binary key (`Pinned.keyOk`, `keyHasUnsegmentedRom = false`,
      `WireBridge.keyRowWeightsMirrorOk`), and `CompiledIxVM128`;
    - Finding 48 root-linked extraction controls (`not_pcd*RootFails_empty_claims`),
-     `CompiledIxVMAggrE2E`, and `HandwrittenAggrPcd`;
+     `CompiledIxVMAggrE2E`, and `MultiStarkAggrPcd`;
    - `CompiledIxVMOuterE2E`, `Refine.Outer` (`NarrowFixedHop.tablesChecked`), `OuterCompiled`, and
      `ProgramBridge`;
    - 4-stage Frontend (`CompiledEndToEnd`, `FrontendOuterE2E`, `FrontendTiling2E2E`,
@@ -330,11 +330,11 @@ theorem nonempty_certifiedBindings22_subset_and_compiledIxVM128 :
     Refine.H3.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_keyRowWeightsMirrorOk,
     Refine.H3.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_programKeyBoundsOk⟩⟩
 
-/-- **Witness 3 (`Refine.H3.CompiledIxVMAggrE2E`, `Ix.Cert.Aggr.HandwrittenAggrPcd`):**
+/-- **Witness 3 (`Refine.H3.CompiledIxVMAggrE2E`, `Ix.Cert.Aggr.MultiStarkAggrPcd`):**
 Inhabits Finding 48's root-linked extraction empty-claim controls across the PCD root failure
 predicates (`PcdRootAggrClaims`, `PcdDynamicLinkRootFails`, `PcdLinkedCheckEnvRootFails`),
 proving root-linked extraction is genuinely tied to `n₀.2.1` and free of vacuous disjuncts,
-alongside `CompiledIxVMAggrE2E` and `HandwrittenAggrPcd` capstones. -/
+alongside `CompiledIxVMAggrE2E` and `MultiStarkAggrPcd` capstones. -/
 theorem nonempty_compiledIxVMAggrE2E_rootLinked_and_handwrittenAggrPcd :
     Nonempty
       ((∀ (n₀ : Ix.Cert.Aggr.Recursion.ByteNode) (a o : StarkWire.Digest32Words),
@@ -378,9 +378,9 @@ theorem nonempty_compiledIxVMAggrE2E_rootLinked_and_handwrittenAggrPcd :
   let _ := @Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict.{0}
   let _ := @Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCap.{0}
   let _ := @Refine.H3.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_withCap.{0}
-  let _ := @Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123
-  let _ := @Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_weak_bits_123
-  let _ := @Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_weak_bits_123
+  let _ := @Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123
+  let _ := @Ix.Cert.Aggr.MultiStarkAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_weak_bits_123
+  let _ := @Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_weak_bits_123
   exact ⟨⟨fun _ _ _ h => Refine.H3.CompiledIxVMAggrE2E.not_pcdRootAggrClaims_empty h,
     fun hΩ _ _ _ _ _ _ _ _ _ _ h =>
       Refine.H3.CompiledIxVMAggrE2E.not_pcdDynamicLinkRootFails_empty_claims hΩ h,

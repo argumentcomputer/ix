@@ -16,7 +16,7 @@ handwritten `IxVM` circuit):
 
 (The handwritten-`IxVM` single-run and sharded composition bridges — `ComposedModelConclusion`,
 `ShardedComposedSpec`, `AcceptedCircuitRun`, `CircuitShardedComposed`, etc. — live in
-`Ix.Cert.Aggr.HandwrittenConditionalShardBridge`.)
+`Ix.Cert.Aggr.IxVMAConditionalShardBridge`.)
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 -/

@@ -74,7 +74,7 @@ order: the body of the `aiur⟦ … ⟧` block of each `.lean` file in `dir`, by
 default the IxVM program's modules, without `--` comment lines. Named DSL
 modules retain all function quotations; legacy module quotations (used by
 MultiStark) retain their whole block. Missing declarations fail the guard. -/
-def programSources (dir : System.FilePath := "IxVM/IxVM/Source") :
+def programSources (dir : System.FilePath := "IxVM_A/IxVM_A/Source") :
     IO (Array (System.FilePath × String)) := do
   let dir := (← Ix.Cli.FormalAiur.repoRoot) / dir
   let files := ((← dir.readDir).map (·.path)).filter (·.extension == some "lean")

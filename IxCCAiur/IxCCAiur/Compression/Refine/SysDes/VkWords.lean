@@ -21,7 +21,7 @@ open Refine.SysDes (lessThanFields_one)
 private def wordNames : List String :=
   multistark_closure% "UInt32::from_field" ++ multistark_closure% "UInt8::from_field"
 
-private theorem wordAgree : Agree W IxVM.source.world (· ∈ wordNames) :=
+private theorem wordAgree : Agree W IxVM_A.source.world (· ∈ wordNames) :=
   agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
 
 theorem checkedWord {n : Nat} {v : SourceValue F} {h h' : Heap F} {cs : List (Call F)}

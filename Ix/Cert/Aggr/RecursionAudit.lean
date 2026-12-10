@@ -179,10 +179,10 @@ fun kA kV idx children n₀ d l =>
 #guard_msgs (whitespace := lax) in #print Ix.Cert.Aggr.RecursionConsumer.ConsumerFails
 /-- info: def Ix.Cert.Aggr.RecursionConsumer.ConsumerHolds : Ix.Cert.IxVMBridge.Digest8 → Prop :=
 fun d =>
-  ∀ (P : List (Aiur.Generic.SourceSemantics.Call IxVM.F) → Ix.Cert.IxVMBridge.Digest8 → Prop),
+  ∀ (P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Ix.Cert.IxVMBridge.Digest8 → Prop),
     IxVM.Refinement.CircuitSound P →
       ∃ value heap calls,
-        Aiur.Generic.SourceSemantics.ObsFn IxVM.source.world IxVM.Refinement.verifyClaim [IxVM.Refinement.digestValue d]
+        Aiur.Generic.SourceSemantics.ObsFn IxVM_A.source.world IxVM.Refinement.verifyClaim [IxVM.Refinement.digestValue d]
             [] value heap calls ∧
           P calls d -/
 #guard_msgs (whitespace := lax) in #print Ix.Cert.Aggr.RecursionConsumer.ConsumerHolds
@@ -257,10 +257,10 @@ fun d =>
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.IxVMBridge.ixvm_two_run_soundness_end_to_end
 /--
 info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey : ∀ {groups : List (String × List String)} {id : String → Except String ℕ}
-  {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F} {key : CertiFri.P3.Wire.Key}
+  {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F} {key : CertiFri.P3.Wire.Key}
   {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
   Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
-    IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
+    IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
       Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok key →
         key.toPinnedSystem = some sys →
           ∀
@@ -278,10 +278,10 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey : ∀ {groups : List (String × Lis
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.IxVMBridge.ixvmLink_formalKey
 /--
 info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks : ∀ {groups : List (String × List String)}
-  {id : String → Except String ℕ} {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F}
+  {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F}
   {key : CertiFri.P3.Wire.Key} {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
   Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
-    IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
+    IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
       Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok key →
         key.toPinnedSystem = some sys →
           Ix.Cert.IxVMBridge.rootChecksB cert
@@ -312,10 +312,10 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks : ∀ {groups : List (Str
               q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity CertiFri.P3.Goldilocks) →
             CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 →
               Ix.Cert.IxVMBridge.batchClaimsFp pre = [Ix.Cert.IxVMBridge.claimFp idx d] →
-                ∀ (P : List (Aiur.Generic.SourceSemantics.Call IxVM.F) → Ix.Cert.IxVMBridge.Digest8 → Prop),
+                ∀ (P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Ix.Cert.IxVMBridge.Digest8 → Prop),
                   IxVM.Refinement.CircuitSound P →
                     ∃ value heap calls,
-                      Aiur.Generic.SourceSemantics.ObsFn IxVM.source.world IxVM.Refinement.verifyClaim
+                      Aiur.Generic.SourceSemantics.ObsFn IxVM_A.source.world IxVM.Refinement.verifyClaim
                           [IxVM.Refinement.digestValue d] [] value heap calls ∧
                         P calls d -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.IxVMBridge.consumer_of_fieldPlainBase
@@ -633,14 +633,14 @@ fun kA kV sysV TV idx c =>
 /-- info: @Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd_formal : ∀ {vkA vkV : ByteArray}
   {kA kV : CertiFri.P3.Wire.Key} {TA : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
   {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {groups : List (String × List String)}
-  {id : String → Except String ℕ} {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F},
+  {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F},
   CertiFri.P3.Wire.decodeKey vkA = some kA →
     (Ix.Cert.MultiStark.Pinned.aiurProfile kA).keyChecksPinnedImported CertiFri.Stark.Preset.binary vkA TA false true =
         true →
       kA.toPinnedSystem = some sysA →
         CertiFri.P3.Wire.decodeKey vkV = some kV →
           Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
-            IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
+            IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
               Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok kV →
                 kV.toPinnedSystem = some sysV →
                   Ix.Cert.IxVMBridge.rootChecksB cert
@@ -1506,14 +1506,14 @@ fun PA PV b =>
 /-- info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_tight : ∀ {vkA vkV : ByteArray}
   {kA kV : CertiFri.P3.Wire.Key} {TA : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
   {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {groups : List (String × List String)}
-  {id : String → Except String ℕ} {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F},
+  {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F},
   CertiFri.P3.Wire.decodeKey vkA = some kA →
     (Ix.Cert.MultiStark.Pinned.aiurProfile kA).keyChecksPinnedImported CertiFri.Stark.Preset.binary vkA TA false true =
         true →
       kA.toPinnedSystem = some sysA →
         CertiFri.P3.Wire.decodeKey vkV = some kV →
           Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
-            IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
+            IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
               Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok kV →
                 kV.toPinnedSystem = some sysV →
                   Ix.Cert.IxVMBridge.rootChecksB cert
@@ -1749,14 +1749,14 @@ fun PA PV b =>
 /-- info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_of_tight : ∀ {vkA vkV : ByteArray}
   {kA kV : CertiFri.P3.Wire.Key} {TA : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
   {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {groups : List (String × List String)}
-  {id : String → Except String ℕ} {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F},
+  {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F},
   CertiFri.P3.Wire.decodeKey vkA = some kA →
     (Ix.Cert.MultiStark.Pinned.aiurProfile kA).keyChecksPinnedImported CertiFri.Stark.Preset.binary vkA TA false true =
         true →
       kA.toPinnedSystem = some sysA →
         CertiFri.P3.Wire.decodeKey vkV = some kV →
           Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
-            IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
+            IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
               Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok kV →
                 kV.toPinnedSystem = some sysV →
                   Ix.Cert.IxVMBridge.rootChecksB cert

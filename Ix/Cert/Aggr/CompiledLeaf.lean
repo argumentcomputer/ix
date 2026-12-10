@@ -309,7 +309,7 @@ def CompiledLeafVkPinned (cfg : CompiledLeafConfig)
   ∀ vp ∈ leafChildProofs t, cfg.matchesChildVk vp.vkBytes
 
 /-- Out-of-circuit Multi-STARK batch acceptance of a compiled leaf proof matching `cfg` on
-public claim digest `claimDigest`. Completely independent of hand-written `IxVM.F` call traces. -/
+public claim digest `claimDigest`. Completely independent of hand-written `IxVM_A.F` call traces. -/
 def CompiledLeafAccepted (cfg : CompiledLeafConfig) (claimDigest : Address) : Prop :=
   ∃ (vkBytes claimsBytes proofBytes : ByteArray),
     cfg.matchesChildVk vkBytes ∧

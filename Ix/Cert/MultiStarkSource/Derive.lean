@@ -8,7 +8,7 @@ set_option autoImplicit false
 
 The commands that declare the helpers the refinement proofs are written against, derived
 from `MultiStarkSource.Aggregate.source` where the command is elaborated
-(`Aiur.Generic.Derive.Elab`), as `IxVM.Derive`'s commands derive IxVM's:
+(`Aiur.Generic.Derive.Elab`), as `IxVM_A.Derive`'s commands derive IxVM's:
 
 * `#multistark_lookup (i/n)`: the lookup facts (`MultiStarkSource.Aggregate`);
 * `#multistark_mirrors roots [prior]`: defined in `Ix.Cert.MultiStarkSource.Roots`,

@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.Refine.Mmcs.Rep
 import Ix.Cert.MultiStarkSource.Blake3
-import IxVMRefinement.Lib.Words
+import IxVM_A_Refinement.Lib.Words
 
 /-! # Library contracts the MMCS verifier uses, in the aggregator's world (`Refine.Mmcs.Lib`)
 
@@ -25,12 +25,12 @@ def libNames : List String :=
   multistark_closure% "Fields::is_zero"
 
 /-- **The aggregator's world and IxVM's agree on the comparisons.** -/
-theorem lib_agree : Agree W IxVM.source.world (· ∈ libNames) :=
+theorem lib_agree : Agree W IxVM_A.source.world (· ∈ libNames) :=
   agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
 
 theorem toIxVM {name : String} {args : List (SourceValue F)} {h h' : Heap F}
     {r : SourceValue F} (hn : name ∈ libNames) (ev : EvalFn W name args h r h') :
-    ∃ cs, ObsFn IxVM.source.world name args h r h' cs :=
+    ∃ cs, ObsFn IxVM_A.source.world name args h r h' cs :=
   (EvalFn.transfer lib_agree ev hn).observe
 
 /-- **`UInt32::less_than_fields(a, b)`**: both arguments are below `2^32`, the result is `1`

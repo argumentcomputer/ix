@@ -1,7 +1,7 @@
 import Ix.Cert.Compression.OuterRelation
 import Ix.Cert.Compression.RecursiveKzg
 import Ix.Cert.Compression.FriVerifier
-import Ix.Cert.MultiStark.HandwrittenIxvmBridge
+import Ix.Cert.MultiStark.IxVMABridge
 
 /-! # Proof-Compression Certification Composition Scaffold
 
@@ -79,10 +79,10 @@ theorem compression_pipeline_sound
     (friPub : List GoldilocksF) (wFriFr : Wire → BN254Fr)
     (hFri : (foreignCompile (buildFriVerifierCircuit friBase friLayout)).Satisfies
       (liftPublicInputs friPub) wFriFr)
-    {P : List (Aiur.Generic.SourceSemantics.Call IxVM.F) → IxVM.Refinement.Digest → Prop}
+    {P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → IxVM.Refinement.Digest → Prop}
     (hcirc : IxVM.Refinement.CircuitSound P)
     {id : String → Except String ℕ}
-    {specialized : Aiur.Generic.Specialized IxVM.source [IxVM.Refinement.verifyClaim]}
+    {specialized : Aiur.Generic.Specialized IxVM_A.source [IxVM.Refinement.verifyClaim]}
     (compiled : Aiur.Optimized.GenericArtifact specialized)
     (physical : Aiur.Optimized.Physical.Prepared compiled.artifact)
     {cfg : Aiur.Optimized.Depth.Config}
@@ -90,7 +90,7 @@ theorem compression_pipeline_sound
     (bits : cfg.bits ≤ 24)
     (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
     (activated : plan.WellFormedActivation)
-    {rom : Aiur.WidthROM IxVM.F}
+    {rom : Aiur.WidthROM IxVM_A.F}
     (hrom_len : rom.entries.length ≤ 2 ^ 39)
     (ivlsOf : ℕ → List (ℕ × ℕ))
     (hdisj : ∀ w, Ix.Cert.MultiStark.DisjointIntervals (ivlsOf w))
@@ -103,17 +103,17 @@ theorem compression_pipeline_sound
         ((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x - 1)).length : Ix.Cert.MultiStark.Fp)) +
         Ix.Cert.MultiStark.memsegBoundary (ivlsOf w) x = 0)
     (d : IxVM.Refinement.Digest)
-    {wires : List (Aiur.WireValue IxVM.F)} {output : Aiur.WireValue IxVM.F}
-    {result : Aiur.Value IxVM.F}
+    {wires : List (Aiur.WireValue IxVM_A.F)} {output : Aiur.WireValue IxVM_A.F}
+    {result : Aiur.Value IxVM_A.F}
     (signed : Aiur.Circuit.Erasure.Signed compiled.system
       { channel := IxVM.Refinement.verifyClaim, args := wires, result := output })
-    {root : Aiur.Circuit.Message IxVM.F}
+    {root : Aiur.Circuit.Message IxVM_A.F}
     (rooted : Aiur.Optimized.Depth.erase cfg root =
       Aiur.Circuit.Erasure.message compiled.system
         { channel := IxVM.Refinement.verifyClaim, args := wires, result := output })
     (outside : root.channel ∉ cfg.names)
-    (rows : List (Aiur.Circuit.Row IxVM.F)) (hrows_len : rows.length ≤ 2 ^ 39)
-    (inspected : List (Option (Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM.F))))
+    (rows : List (Aiur.Circuit.Row IxVM_A.F)) (hrows_len : rows.length ≤ 2 ^ 39)
+    (inspected : List (Option (Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM_A.F))))
     (hctx : (Aiur.Optimized.Depth.system cfg physical.system).checkContext
       (Aiur.Circuit.Erasure.rawROM rom) root = .ok ())
     (hinsp : rows.mapM (plan.inspectRow (Aiur.Circuit.Erasure.rawROM rom)) = .ok inspected)
@@ -121,7 +121,7 @@ theorem compression_pipeline_sound
         (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
         root (Aiur.Optimized.Grouping.activeRules inspected)).length <
         CertiFri.P3.Goldilocks.order)
-    (provWeight : Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM.F) → Ix.Cert.MultiStark.Fp)
+    (provWeight : Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM_A.F) → Ix.Cert.MultiStark.Fp)
     (hbal : ∀ claim ∈ Aiur.Circuit.Balance.required
           (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
           root (Aiur.Optimized.Grouping.activeRules inspected),
@@ -140,7 +140,7 @@ theorem compression_pipeline_sound
      FiveChannelSatisfied kzgBase kzgLayout kzgPub wKzg ∧
      FriVerifierSatisfied friBase friLayout friPub (projectGoldilocksWire wFriFr) ∧
      ∃ value heap calls,
-       Aiur.Generic.SourceSemantics.ObsFn IxVM.source.world IxVM.Refinement.verifyClaim
+       Aiur.Generic.SourceSemantics.ObsFn IxVM_A.source.world IxVM.Refinement.verifyClaim
          [IxVM.Refinement.digestValue d] [] value heap calls ∧
        Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls ∧
        P calls d) := by
@@ -175,10 +175,10 @@ theorem compression_pipeline_folded_pairing_sound
     (friPub : List GoldilocksF) (wFriFr : Wire → BN254Fr)
     (hFri : (foreignCompile (buildFriVerifierCircuit friBase friLayout)).Satisfies
       (liftPublicInputs friPub) wFriFr)
-    {P : List (Aiur.Generic.SourceSemantics.Call IxVM.F) → IxVM.Refinement.Digest → Prop}
+    {P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → IxVM.Refinement.Digest → Prop}
     (hcirc : IxVM.Refinement.CircuitSound P)
     {id : String → Except String ℕ}
-    {specialized : Aiur.Generic.Specialized IxVM.source [IxVM.Refinement.verifyClaim]}
+    {specialized : Aiur.Generic.Specialized IxVM_A.source [IxVM.Refinement.verifyClaim]}
     (compiled : Aiur.Optimized.GenericArtifact specialized)
     (physical : Aiur.Optimized.Physical.Prepared compiled.artifact)
     {cfg : Aiur.Optimized.Depth.Config}
@@ -186,7 +186,7 @@ theorem compression_pipeline_folded_pairing_sound
     (bits : cfg.bits ≤ 24)
     (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
     (activated : plan.WellFormedActivation)
-    {rom : Aiur.WidthROM IxVM.F}
+    {rom : Aiur.WidthROM IxVM_A.F}
     (hrom_len : rom.entries.length ≤ 2 ^ 39)
     (ivlsOf : ℕ → List (ℕ × ℕ))
     (hdisj : ∀ w, Ix.Cert.MultiStark.DisjointIntervals (ivlsOf w))
@@ -199,17 +199,17 @@ theorem compression_pipeline_folded_pairing_sound
         ((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x - 1)).length : Ix.Cert.MultiStark.Fp)) +
         Ix.Cert.MultiStark.memsegBoundary (ivlsOf w) x = 0)
     (d : IxVM.Refinement.Digest)
-    {wires : List (Aiur.WireValue IxVM.F)} {output : Aiur.WireValue IxVM.F}
-    {result : Aiur.Value IxVM.F}
+    {wires : List (Aiur.WireValue IxVM_A.F)} {output : Aiur.WireValue IxVM_A.F}
+    {result : Aiur.Value IxVM_A.F}
     (signed : Aiur.Circuit.Erasure.Signed compiled.system
       { channel := IxVM.Refinement.verifyClaim, args := wires, result := output })
-    {root : Aiur.Circuit.Message IxVM.F}
+    {root : Aiur.Circuit.Message IxVM_A.F}
     (rooted : Aiur.Optimized.Depth.erase cfg root =
       Aiur.Circuit.Erasure.message compiled.system
         { channel := IxVM.Refinement.verifyClaim, args := wires, result := output })
     (outside : root.channel ∉ cfg.names)
-    (rows : List (Aiur.Circuit.Row IxVM.F)) (hrows_len : rows.length ≤ 2 ^ 39)
-    (inspected : List (Option (Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM.F))))
+    (rows : List (Aiur.Circuit.Row IxVM_A.F)) (hrows_len : rows.length ≤ 2 ^ 39)
+    (inspected : List (Option (Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM_A.F))))
     (hctx : (Aiur.Optimized.Depth.system cfg physical.system).checkContext
       (Aiur.Circuit.Erasure.rawROM rom) root = .ok ())
     (hinsp : rows.mapM (plan.inspectRow (Aiur.Circuit.Erasure.rawROM rom)) = .ok inspected)
@@ -217,7 +217,7 @@ theorem compression_pipeline_folded_pairing_sound
         (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
         root (Aiur.Optimized.Grouping.activeRules inspected)).length <
         CertiFri.P3.Goldilocks.order)
-    (provWeight : Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM.F) → Ix.Cert.MultiStark.Fp)
+    (provWeight : Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM_A.F) → Ix.Cert.MultiStark.Fp)
     (hbal : ∀ claim ∈ Aiur.Circuit.Balance.required
           (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
           root (Aiur.Optimized.Grouping.activeRules inspected),
@@ -241,7 +241,7 @@ theorem compression_pipeline_folded_pairing_sound
      FiveChannelSatisfied kzgBase kzgLayout kzgPub wKzg ∧
      FriVerifierSatisfied friBase friLayout friPub (projectGoldilocksWire wFriFr) ∧
      ∃ value heap calls,
-       Aiur.Generic.SourceSemantics.ObsFn IxVM.source.world IxVM.Refinement.verifyClaim
+       Aiur.Generic.SourceSemantics.ObsFn IxVM_A.source.world IxVM.Refinement.verifyClaim
          [IxVM.Refinement.digestValue d] [] value heap calls ∧
        Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls ∧
        P calls d) := by

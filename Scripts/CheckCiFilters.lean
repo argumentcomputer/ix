@@ -150,14 +150,14 @@ def parseCiFilters (yaml : String) : Except String (Std.HashMap String (Array St
 /-- Top-level module prefixes belonging to this repository (external dependencies such as
 `Init`, `Std`, `Lean`, `Mathlib`, `Batteries`, `Blake3` are excluded). -/
 def projectRoots : List String :=
-  ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM", "MultiStark", "IxVMRefinement",
+  ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM_A", "MultiStark", "IxVM_A_Refinement",
    "Models", "IxSetTheoryModel", "IxKernelBridge",
    "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCTranslate", "IxCCAiur",
    "Tests"]
 
 /-- Nested workspace packages whose `M.X` modules live under `M/M/X.lean`. -/
 def nestedPackageRoots : List String :=
-  ["Aiur", "IxVM", "MultiStark", "IxCC"]
+  ["Aiur", "IxVM_A", "MultiStark", "IxCC"]
 
 /-- Whether a Lean module name belongs to this repository. -/
 def isProjectModule (modName : String) : Bool :=
@@ -315,9 +315,9 @@ def selfCheck : IO Unit := do
     ("Ix.Address.Admission", "Ix/Address/Admission.lean"),
     ("IxCK.Kernel.Admission", "IxCK/Kernel/Admission.lean"),
     ("Aiur.Generic.AST", "Aiur/Aiur/Generic/AST.lean"),
-    ("IxVM.Source", "IxVM/IxVM/Source.lean"),
+    ("IxVM_A.Source", "IxVM_A/IxVM_A/Source.lean"),
     ("MultiStark.Basic", "MultiStark/MultiStark/Basic.lean"),
-    ("IxVMRefinement.Endpoint.ComposedResidual", "IxVMRefinement/Endpoint/ComposedResidual.lean"),
+    ("IxVM_A_Refinement.Endpoint.ComposedResidual", "IxVM_A_Refinement/Endpoint/ComposedResidual.lean"),
     ("IxSharingVerify.CanonicalMeaning", "IxSharingVerify/CanonicalMeaning.lean"),
     ("Models.SetTheory.IxSetTheoryModel.Carneiro", "Models/SetTheory/IxSetTheoryModel/Carneiro.lean"),
     ("IxSetTheoryModel.Audit", "Models/SetTheory/IxSetTheoryModel/Audit.lean"),
@@ -616,7 +616,7 @@ def requiredFilterCoverage : Array (String × String) := #[
   -- `Main.lean` imports the nested packages and the whole CLI, so every job
   -- that builds or runs `ix` must be triggered by them.
   ("Aiur/Aiur.lean", "host"),
-  ("IxVM/IxVM.lean", "host"),
+  ("IxVM_A/IxVM_A.lean", "host"),
   ("MultiStark/MultiStark.lean", "host"),
   ("Main.lean", "kernel"),
   ("Ix/Cli/CompileCmd.lean", "kernel"),
@@ -652,13 +652,13 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxSharingVerify.Audit.SorryFrontier",
     "IxSetTheoryModel.Audit"]),
   ("ixvm-refinement leanchecker roots", "refinement", #[
-    "IxVMRefinement.Endpoint.ComposedResidual",
-    "IxVMRefinement.Endpoint.ClosureAudit",
-    "IxVMRefinement.Endpoint.ConsistencyCorollary",
-    "IxVMRefinement.Endpoint.ComposedResidualAudit",
-    "Ix.IxVM.ConsistencyAudit",
+    "IxVM_A_Refinement.Endpoint.ComposedResidual",
+    "IxVM_A_Refinement.Endpoint.ClosureAudit",
+    "IxVM_A_Refinement.Endpoint.ConsistencyCorollary",
+    "IxVM_A_Refinement.Endpoint.ComposedResidualAudit",
+    "Ix.IxVM_A.ConsistencyAudit",
     "Ix.IxVM.ConsistencyModelAudit",
-    "Ix.IxVM.Refinement.Audit",
+    "Ix.IxVM_A.Refinement.Audit",
     "Ix.Cert.MultiStark.Security128Audit",
     "Ix.Cert.Aggr.MonolithicRom",
     "Ix.Cert.Aggr.RecursionAudit",
@@ -684,9 +684,9 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Ix.Cert.ProgramBridge.Audit"]),
   ("formal leanchecker roots and formal-only modules", "formal", #[
     "Aiur.Audit",
-    "Ix.IxVM.ConsistencyAudit",
+    "Ix.IxVM_A.ConsistencyAudit",
     "Ix.IxVM.ConsistencyModelAudit",
-    "Ix.IxVM.Refinement.Audit",
+    "Ix.IxVM_A.Refinement.Audit",
     "Ix.Cert.MultiStark.Security128Audit",
     "Ix.Cert.Aggr.MonolithicRom",
     "Ix.Cert.Aggr.RecursionAudit",

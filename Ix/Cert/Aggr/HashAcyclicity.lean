@@ -1,5 +1,5 @@
 import Ix.Aggr.Verification
-import Ix.Cert.Aggr.HandwrittenConditionalShardBridge
+import Ix.Cert.Aggr.IxVMAConditionalShardBridge
 import CertiFriProofs.Theory.Oracle.BadEvent
 import CertiFriProofs.P3.DigestCard
 

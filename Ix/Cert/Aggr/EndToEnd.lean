@@ -25,7 +25,7 @@ explicit `AcceptedAggrTree` witness tree down to:
   (never erasing into validators `3`/`4`),
 - Conditional shards `CheckEnv(S, A)` with `A7` axiom merging and Shape 18 eval discharge.
   (The handwritten-`IxVM` set-theoretic model corollaries live in
-  `Ix.Cert.Aggr.HandwrittenIxvmBridge`, and the compiled-leaf set-theoretic model theorems live in
+  `Ix.Cert.Aggr.IxVMABridge`, and the compiled-leaf set-theoretic model theorems live in
   `Ix.Cert.Aggr.CompiledLeaf`.)
 
 **Scope Honesty Note:** `aggregated_root_sound` is a **stage-isolated** composition theorem:

@@ -298,7 +298,7 @@
               if [ -d .lake/build/bin ]; then
                 cp -R .lake/build/bin $out
               fi
-              for pkg in Aiur IxVM MultiStark; do
+              for pkg in Aiur IxVM_A MultiStark; do
                 if [ -d "$pkg/.lake" ]; then
                   mkdir -p "$out/$pkg"
                   cp -rP "$pkg/.lake" "$out/$pkg/.lake"
@@ -324,7 +324,7 @@
           );
           localPkgLeanPaths = drv: [
             "${drv}/Aiur/.lake/build/lib/lean"
-            "${drv}/IxVM/.lake/build/lib/lean"
+            "${drv}/IxVM_A/.lake/build/lib/lean"
             "${drv}/MultiStark/.lake/build/lib/lean"
           ];
           leanPath = pkgs.lib.concatStringsSep ":" (

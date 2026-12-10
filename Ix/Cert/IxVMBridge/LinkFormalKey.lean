@@ -8,7 +8,7 @@ set_option autoImplicit false
 /-! # The link for the Lean-computed IxVM key
 
 `IxVMLink key sys T idx` is the hypothesis of the end-to-end statement that relates the pinned key
-to the IxVM program. For the key that Lean computes from a certified compilation of `IxVM.source`
+to the IxVM program. For the key that Lean computes from a certified compilation of `IxVM_A.source`
 (`FormalKey.buildExported`, `FormalKey.formalKeyOfCert`), every field except the facts about the
 root message of `verify_claim(d)` follows from the key-graph theorems:
 
@@ -39,15 +39,15 @@ depth system with wires `wiresOf d` and output `output`, signed by the compiled 
 to the source message of `verify_claim`, outside the depth names, whose wires decode to
 `[digestValue d]` and whose output decodes, whose trimmed encoding is the trimmed claim of
 `verify_claim(d)` at entry index `idx`, and which passes the shape and context checks. -/
-structure RootFacts {id : String → Except String Nat} (cert : IxVM.CompiledCert id)
+structure RootFacts {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id)
     (callableId : String → Nat) (idx : ℕ) where
   rootOf : Digest8 → Message Fp
   wiresOf : Digest8 → List (WireValue Fp)
   output : WireValue Fp
   result : Value Fp
-  signed : ∀ d, Erasure.Signed cert.compiled.system ⟨IxVM.entry, wiresOf d, output⟩
+  signed : ∀ d, Erasure.Signed cert.compiled.system ⟨IxVM_A.entry, wiresOf d, output⟩
   rooted : ∀ d, Depth.erase cert.cfg (rootOf d) =
-    Erasure.message cert.compiled.system ⟨IxVM.entry, wiresOf d, output⟩
+    Erasure.message cert.compiled.system ⟨IxVM_A.entry, wiresOf d, output⟩
   outside : ∀ d, (rootOf d).channel ∉ cert.cfg.names
   arguments : ∀ d, DecodesValues cert.specialized.program.enums (wiresOf d)
     (entryValues [digestValue d])
@@ -63,10 +63,10 @@ from the certificate `buildExported` builds, with pinned system `sys`, and let `
 traces of its bytecode. Then `key` commits to the root of `T`, and, given the root-message facts
 at the entry index, `IxVMLink key sys T entryIndex` holds. -/
 theorem ixvmLink_formalKey {groups : List (String × List String)}
-    {id : String → Except String Nat} {cert : IxVM.CompiledCert id}
-    {ex : Aiur.Execution.Export IxVM.F} {key : Key} {sys : System Goldilocks Digest}
+    {id : String → Except String Nat} {cert : IxVM_A.CompiledCert id}
+    {ex : Aiur.Execution.Export IxVM_A.F} {key : Key} {sys : System Goldilocks Digest}
     (hb : buildExported groups = .ok ⟨id, cert⟩)
-    (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
+    (hex : IxVM_A.source.exportExecution [IxVM_A.entry] = .ok ex)
     (hk : formalKeyOfCert cert ex = .ok key) (hsys : key.toPinnedSystem = some sys)
     (R : RootFacts cert (callableIndexOf (certBytecode cert ex)) entryIndex) :
     let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecode cert ex)).fixedTables

@@ -1,13 +1,13 @@
 import Ix.Prover.FormalProver
 import Ix.Prover.Compiler.Identity
-import IxVM.Package
+import IxVM_A.Package
 import MultiStark.Package
 import MultiStark.FixedIxvmKey
 
 /-!
 The certified Aiur compiler linked into `ix`. On a cache miss a command
 compiles the selected program here, in process, with the functions the
-standalone exporters run (`IxVM.compilePackage`,
+standalone exporters run (`IxVM_A.compilePackage`,
 `MultiStark.compilePackage`): the same entries, function groups, parallel
 export and package encoding, so the bytes equal the exporter's for the same
 program and compiler. The caller caches them like an exported artifact
@@ -23,13 +23,13 @@ open Lean
 
 /-- The identity of a target's program. -/
 def digest : FormalProver.Target → String
-  | .ixvm => IxVM.programDigest
+  | .ixvm => IxVM_A.programDigest
   | .verifier => MultiStark.recursionDigest
   | .aggregation => MultiStark.aggregateDigest
 
 /-- Compile `target` into its package bytes, with its circuits. -/
 def compile : FormalProver.Target → IO ByteArray
-  | .ixvm => IxVM.compilePackage
+  | .ixvm => IxVM_A.compilePackage
   | .verifier => MultiStark.compilePackage false
   | .aggregation => MultiStark.compilePackage true
 

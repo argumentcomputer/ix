@@ -30,7 +30,7 @@ certification stack alongside the Mathlib-free executable verifier
    interval uniqueness → `Aiur.WidthROM.Valid` (including vectorized ROM
    `vectorized_rom_widthROM_valid`), and field-level LogUp balance → integer
    `Aiur.Optimized.Grouping.Plan.checkMemo`. (The handwritten-`IxVM` composition bridge
-   `ixvm_circuit_sound_of_extracted_trace` lives in `Ix.Cert.MultiStark.HandwrittenIxvmBridge`.)
+   `ixvm_circuit_sound_of_extracted_trace` lives in `Ix.Cert.MultiStark.IxVMABridge`.)
 
 ## Scope of This Component-Assembly Module
 The standalone `goldilocks_pruned_fri_soundness` theorem below instantiates CertiFRI's earlier

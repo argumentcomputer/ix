@@ -3806,7 +3806,7 @@ theorem compiled_ixvm_compressWrap_multihop_transparent_narrow_constructive_fixe
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopTransparentPcdConclusion hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) := by
   obtain ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV, -, -, hInner⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCap hΩ
@@ -3829,7 +3829,7 @@ theorem compiled_ixvm_compressWrap_4hop_transparent_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopTransparentPcdConclusion (m := 3) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3849,7 +3849,7 @@ theorem compiled_ixvm_compressWrap_8hop_transparent_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopTransparentPcdConclusion (m := 7) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3869,7 +3869,7 @@ theorem compiled_ixvm_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixe
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopZkPcdConclusion hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) := by
   obtain ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV, -, -, hInner⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCap hΩ
@@ -3892,7 +3892,7 @@ theorem compiled_ixvm_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopZkPcdConclusion (m := 3) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3912,7 +3912,7 @@ theorem compiled_ixvm_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopZkPcdConclusion (m := 7) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3931,7 +3931,7 @@ theorem compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fi
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) := by
   obtain ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV, -, -, hInner⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCap hΩ
@@ -3953,7 +3953,7 @@ theorem compiled_ixvm_compressWrap_4hop_heterogeneous_narrow_constructive_fixed_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion (m := 3) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3972,7 +3972,7 @@ theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -4209,7 +4209,7 @@ theorem compiled_ixvm_compressWrap_multihop_transparent_narrow_constructive_fixe
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopTransparentPcdConclusion hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) := by
   obtain ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV, -, -, hInner⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap hΩ
@@ -4232,7 +4232,7 @@ theorem compiled_ixvm_compressWrap_4hop_transparent_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopTransparentPcdConclusion (m := 3) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -4252,7 +4252,7 @@ theorem compiled_ixvm_compressWrap_8hop_transparent_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopTransparentPcdConclusion (m := 7) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -4272,7 +4272,7 @@ theorem compiled_ixvm_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixe
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopZkPcdConclusion hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) := by
   obtain ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV, -, -, hInner⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap hΩ
@@ -4295,7 +4295,7 @@ theorem compiled_ixvm_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopZkPcdConclusion (m := 3) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -4315,7 +4315,7 @@ theorem compiled_ixvm_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopZkPcdConclusion (m := 7) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -4334,7 +4334,7 @@ theorem compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fi
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) := by
   obtain ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV, -, -, hInner⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap hΩ
@@ -4356,7 +4356,7 @@ theorem compiled_ixvm_compressWrap_4hop_heterogeneous_narrow_constructive_fixed_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion (m := 3) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -4375,7 +4375,7 @@ theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -4613,7 +4613,7 @@ theorem compiled_ixvm_compressWrap_multihop_transparent_narrow_constructive_fixe
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopTransparentPcdConclusion hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) := by
   obtain ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV, -, -, hInner⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_withCap hΩ
@@ -4636,7 +4636,7 @@ theorem compiled_ixvm_compressWrap_4hop_transparent_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopTransparentPcdConclusion (m := 3) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -4656,7 +4656,7 @@ theorem compiled_ixvm_compressWrap_8hop_transparent_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopTransparentPcdConclusion (m := 7) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -4676,7 +4676,7 @@ theorem compiled_ixvm_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixe
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopZkPcdConclusion hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) := by
   obtain ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV, -, -, hInner⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_withCap hΩ
@@ -4699,7 +4699,7 @@ theorem compiled_ixvm_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopZkPcdConclusion (m := 3) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -4719,7 +4719,7 @@ theorem compiled_ixvm_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopZkPcdConclusion (m := 7) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -4738,7 +4738,7 @@ theorem compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fi
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) := by
   obtain ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV, -, -, hInner⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_withCap hΩ
@@ -4760,7 +4760,7 @@ theorem compiled_ixvm_compressWrap_4hop_heterogeneous_narrow_constructive_fixed_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion (m := 3) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -4779,7 +4779,7 @@ theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5008,7 +5008,7 @@ theorem compiled_ixvm_compressWrap_multihop_transparent_narrow_constructive_fixe
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopTransparentPcdConclusion hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) := by
   obtain ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV, -, -, hInner⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_strict_withCap hΩ
@@ -5031,7 +5031,7 @@ theorem compiled_ixvm_compressWrap_4hop_transparent_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopTransparentPcdConclusion (m := 3) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5051,7 +5051,7 @@ theorem compiled_ixvm_compressWrap_8hop_transparent_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopTransparentPcdConclusion (m := 7) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5071,7 +5071,7 @@ theorem compiled_ixvm_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixe
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopZkPcdConclusion hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) := by
   obtain ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV, -, -, hInner⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_strict_withCap hΩ
@@ -5094,7 +5094,7 @@ theorem compiled_ixvm_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopZkPcdConclusion (m := 3) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5114,7 +5114,7 @@ theorem compiled_ixvm_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixed_ix
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopZkPcdConclusion (m := 7) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5133,7 +5133,7 @@ theorem compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fi
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) := by
   obtain ⟨hMod, hAstA, hAstRec, hpinF, hclV, hchkV, -, -, hInner⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_strict_withCap hΩ
@@ -5155,7 +5155,7 @@ theorem compiled_ixvm_compressWrap_4hop_heterogeneous_narrow_constructive_fixed_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion (m := 3) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5174,7 +5174,7 @@ theorem compiled_ixvm_compressWrap_8hop_heterogeneous_narrow_constructive_fixed_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) hops kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5197,7 +5197,7 @@ theorem compiled_ixvm_shipped_compressWrap_multihop_heterogeneous_fixed_ixvm_agg
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion (fun i => (hops i).toNarrowHop) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5221,7 +5221,7 @@ theorem compiled_ixvm_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sh
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     CompressWrapMultiHopHeterogeneousPcdConclusion (m := 7) (fun i => (hops i).toNarrowHop) kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5600,7 +5600,7 @@ theorem compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_
     CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -5627,7 +5627,7 @@ theorem compiled_frontend_compressWrap_4hop_transparent_narrow_constructive_fixe
     CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_122_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5650,7 +5650,7 @@ theorem compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixe
     CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_122_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5673,7 +5673,7 @@ theorem compiled_frontend_compressWrap_multihop_zk_pinnedVk_narrow_constructive_
     CompressWrapFourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -5700,7 +5700,7 @@ theorem compiled_frontend_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixe
     CompressWrapFourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5723,7 +5723,7 @@ theorem compiled_frontend_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixe
     CompressWrapFourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5745,7 +5745,7 @@ theorem compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructiv
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -5771,7 +5771,7 @@ theorem compiled_frontend_compressWrap_4hop_heterogeneous_narrow_constructive_fi
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -5793,7 +5793,7 @@ theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fi
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6063,7 +6063,7 @@ theorem compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_
     CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -6090,7 +6090,7 @@ theorem compiled_frontend_compressWrap_4hop_transparent_narrow_constructive_fixe
     CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_122_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6113,7 +6113,7 @@ theorem compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixe
     CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_122_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6136,7 +6136,7 @@ theorem compiled_frontend_compressWrap_multihop_zk_pinnedVk_narrow_constructive_
     CompressWrapFourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -6163,7 +6163,7 @@ theorem compiled_frontend_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixe
     CompressWrapFourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6186,7 +6186,7 @@ theorem compiled_frontend_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixe
     CompressWrapFourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6208,7 +6208,7 @@ theorem compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructiv
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -6234,7 +6234,7 @@ theorem compiled_frontend_compressWrap_4hop_heterogeneous_narrow_constructive_fi
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6256,7 +6256,7 @@ theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fi
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6556,7 +6556,7 @@ theorem compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_
     CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -6583,7 +6583,7 @@ theorem compiled_frontend_compressWrap_4hop_transparent_narrow_constructive_fixe
     CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_122_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6606,7 +6606,7 @@ theorem compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixe
     CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_122_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6629,7 +6629,7 @@ theorem compiled_frontend_compressWrap_multihop_zk_pinnedVk_narrow_constructive_
     CompressWrapFourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -6656,7 +6656,7 @@ theorem compiled_frontend_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixe
     CompressWrapFourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6679,7 +6679,7 @@ theorem compiled_frontend_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixe
     CompressWrapFourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6701,7 +6701,7 @@ theorem compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructiv
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -6727,7 +6727,7 @@ theorem compiled_frontend_compressWrap_4hop_heterogeneous_narrow_constructive_fi
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6749,7 +6749,7 @@ theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fi
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -6777,7 +6777,7 @@ theorem compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_agg
       (fun i => (hops i).toNarrowHop)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -7096,7 +7096,7 @@ theorem compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_
     CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -7123,7 +7123,7 @@ theorem compiled_frontend_compressWrap_4hop_transparent_narrow_constructive_fixe
     CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -7146,7 +7146,7 @@ theorem compiled_frontend_compressWrap_8hop_transparent_narrow_constructive_fixe
     CompressWrapFourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -7169,7 +7169,7 @@ theorem compiled_frontend_compressWrap_multihop_zk_pinnedVk_narrow_constructive_
     CompressWrapFourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -7196,7 +7196,7 @@ theorem compiled_frontend_compressWrap_4hop_zk_pinnedVk_narrow_constructive_fixe
     CompressWrapFourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -7219,7 +7219,7 @@ theorem compiled_frontend_compressWrap_8hop_zk_pinnedVk_narrow_constructive_fixe
     CompressWrapFourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_zk_pinnedVk_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -7241,7 +7241,7 @@ theorem compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructiv
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -7267,7 +7267,7 @@ theorem compiled_frontend_compressWrap_4hop_heterogeneous_narrow_constructive_fi
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -7289,7 +7289,7 @@ theorem compiled_frontend_compressWrap_8hop_heterogeneous_narrow_constructive_fi
     CompressWrapFourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -7317,7 +7317,7 @@ theorem compiled_frontend_shipped_compressWrap_multihop_heterogeneous_fixed_ixvm
       (fun i => (hops i).toNarrowHop)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -7345,7 +7345,7 @@ theorem compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_agg
       (fun i => (hops i).toNarrowHop)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -7374,7 +7374,7 @@ theorem compiled_frontend_shipped_compressWrap_8hop_transparent_fixed_ixvm_aggr_
       (fun i => (hops i).toNarrowHop)
       kA TA sysA kV TV sysV idxV rowCap
       (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren =>
-        Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) :=
   compiled_frontend_compressWrap_multihop_transparent_narrow_constructive_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap
     hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids

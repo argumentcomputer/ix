@@ -29,7 +29,7 @@ import IxCCAiur.BidirectionalClaim
 import Ix.Cert.MultiStark.OuterCompiledSound
 import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
-import Ix.Cert.Aggr.HandwrittenAggrPcd
+import Ix.Cert.Aggr.MultiStarkAggrPcd
 
 /-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (214 roots)
 
@@ -73,7 +73,7 @@ statement type — excluding theorem proofs) of the 214 compiled-IxVM end-to-end
   `s6Blake3Linear`),
 * `WireBridge.Row11` (all 4 Row-11 BLAKE3 challenger-buffer bounds & `ChildWeak` `MAX_BATCH_ROWS`
   bridge),
-* `Ix.Cert.Aggr.HandwrittenAggrPcd` (strict and `PinnedWeak` 123-bit PCD capstones for both
+* `Ix.Cert.Aggr.MultiStarkAggrPcd` (strict and `PinnedWeak` 123-bit PCD capstones for both
   handwritten and fixed-leaf-VK aggregators),
 * `IxCCAiur.Frontend.CompiledEndToEnd`,
 * `Ix.Cert.MultiStark.{OuterCompiled,BatchLogDeg23}` (including unconditional 64.0b
@@ -300,15 +300,15 @@ def roots : Array Lean.Name := #[
   ``Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_strict,
   ``Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ixvm2p23_strict,
   ``Refine.H3.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict,
-  -- Square 8 (TopoShardOrdered, BidirectionalClaim, Sq8IxVMCert, Concrete Pin Witnesses) & HandwrittenAggrPcd
+  -- Square 8 (TopoShardOrdered, BidirectionalClaim, Sq8IxVMCert, Concrete Pin Witnesses) & MultiStarkAggrPcd
   ``IxCC.AiurBackend.Sq8PartitionCoherence.partitionOrderedCoherent_of_topoOrdered,
   ``IxCC.AiurBackend.BidirectionalClaim.ix_to_aiur_bidirectional_typedCert_package_VSet,
   ``IxCC.AiurBackend.Sq8IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet,
   ``IxCC.AiurBackend.Sq8ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63,
   ``IxCC.AiurBackend.Sq8ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear,
-  ``Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123,
-  ``Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_weak_bits_123,
-  ``Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_weak_bits_123,
+  ``Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123,
+  ``Ix.Cert.Aggr.MultiStarkAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_weak_bits_123,
+  ``Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_weak_bits_123,
   -- Row-11 Challenger-Buffer Bounds & ChildWeak Row-Bound Bridge (Wave 15)
   ``WireBridge.Row11.row11_and_restDerivedBQ_weak_of_root_wireSizes,
   ``WireBridge.Row11.verifyBatchBytesPinnedWeak_of_childAccepted_rowBound,

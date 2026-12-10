@@ -93,7 +93,7 @@ open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp callableIndexFa
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.Aggr.RecursionPinnedTight Ix.Cert.Aggr.RecursionPcdDepth
-open Ix.Cert.Aggr.HandwrittenAggrPcd (AggrWitnessedRelFor)
+open Ix.Cert.Aggr.MultiStarkAggrPcd (AggrWitnessedRelFor)
 open IxCC.AiurBackend.StructuredEntry (functionsOnly)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild

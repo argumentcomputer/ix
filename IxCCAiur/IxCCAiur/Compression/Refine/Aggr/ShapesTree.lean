@@ -33,7 +33,7 @@ theorem concat_name : Names.«Lists::concat<&[Field; 32]>» =
 /-- The functions `Lists::is_empty` reaches at address lists. -/
 def isEmptyNames : List String := [Names.«Lists::is_empty<&[Field; 32]>»]
 
-theorem isEmpty_agree : Agree W IxVM.source.world (· ∈ isEmptyNames) :=
+theorem isEmpty_agree : Agree W IxVM_A.source.world (· ∈ isEmptyNames) :=
   agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
 
 theorem isEmpty_name : Names.«Lists::is_empty<&[Field; 32]>» =

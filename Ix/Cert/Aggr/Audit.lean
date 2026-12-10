@@ -1,8 +1,8 @@
 import Ix.Cert.Aggr.EndToEnd
-import Ix.Cert.Aggr.HandwrittenIxvmBridge
+import Ix.Cert.Aggr.IxVMABridge
 import Ix.Cert.Aggr.CompiledLeaf
 import Ix.Cert.Aggr.FixedIxvmKey
-import Ix.Cert.Aggr.HandwrittenAggrPcd
+import Ix.Cert.Aggr.MultiStarkAggrPcd
 
 /-! # Aggregation & Dynamic-Linking Model Audit Surface (`Ix.Cert.Aggr.Audit`)
 
@@ -220,7 +220,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
     TargetValid b x -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.conditionalCheckedWithLinks_unconditional
 /-- info: @Ix.Cert.Aggr.composedModelConclusion_of_composedSpec : ∀
-  {callsA callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)} {dA dB : IxVM.Refinement.Digest},
+  {callsA callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {dA dB : IxVM.Refinement.Digest},
   IxVM.Consistency.ComposedSpec callsA callsB dA dB →
     ∀ {bytesB : ByteArray} {spec a : Address},
       Ix.Claim.de bytesB = Except.ok (Ix.Claim.binding spec a) →
@@ -237,7 +237,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
                             Ix.Cert.Aggr.ComposedModelConclusion callsA callsB bytesA bytesB V a seeds -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.composedModelConclusion_of_composedSpec
 /-- info: Ix.Cert.Aggr.composedModelConclusion_no_false : ∀ (W : Type u_1) [Ix.Kernel.SetTheory W]
-  {callsA callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)} {bytesA bytesB : ByteArray}
+  {callsA callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {bytesA bytesB : ByteArray}
   {V : IxVM.Refinement.View} {a : Address} {seeds : List Address},
   Ix.Cert.Aggr.ComposedModelConclusion callsA callsB bytesA bytesB V a seeds →
     V.HashedCollision (bytesA :: bytesB :: IxVM.Consistency.committedFootprint) (callsA ++ callsB) ∨
@@ -423,7 +423,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
     ℕ →
       Aggr.ValidatorMode Address →
         (Address → Prop) → (Address → Prop) → (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
-  {b : Address} {S : Address → Prop} {callsA callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)}
+  {b : Address} {S : Address → Prop} {callsA callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)}
   {dA dB : IxVM.Refinement.Digest},
   IxVM.Consistency.ComposedSpec callsA callsB dA dB →
     ∀ {bytesB : ByteArray} {spec : Address},
@@ -597,8 +597,8 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
   (Ix.Cert.Aggr.AcceptedAggrTree.rangeLeaf shardProofs hle hlen).verificationCount = hi - lo -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.rangeLeaf_verificationCount
 /-- info: @Ix.Cert.Aggr.shardedModelConclusion_of_shardedComposedSpec : ∀
-  {shardCalls : List (List (Aiur.Generic.SourceSemantics.Call IxVM.F))}
-  {callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)} {ds : List IxVM.Refinement.Digest}
+  {shardCalls : List (List (Aiur.Generic.SourceSemantics.Call IxVM_A.F))}
+  {callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {ds : List IxVM.Refinement.Digest}
   {dB : IxVM.Refinement.Digest},
   Ix.Cert.Aggr.ShardedComposedSpec shardCalls callsB ds dB →
     ∀ {bytesB : ByteArray} {spec a : Address},
@@ -611,7 +611,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
                   (Ix.Cert.Aggr.ShardClaimEntry.allBytes entries) bytesB V a
                   (Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.shardedModelConclusion_of_shardedComposedSpec
-/-- info: @Ix.Cert.Aggr.shardedModelConclusion_has_model : ∀ {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)}
+/-- info: @Ix.Cert.Aggr.shardedModelConclusion_has_model : ∀ {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)}
   {shardBytes : List ByteArray} {bytesB : ByteArray} {V : IxVM.Refinement.View} {a : Address} {seeds : List Address},
   Ix.Cert.Aggr.ShardedModelConclusion allCalls callsB shardBytes bytesB V a seeds →
     V.HashedCollision (shardBytes ++ bytesB :: IxVM.Consistency.committedFootprint) (allCalls ++ callsB) ∨
@@ -633,20 +633,20 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
         callsB a -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.shardedModelConclusion_has_model
 /-- info: Ix.Cert.Aggr.shardedModelConclusion_no_false : ∀ (W : Type u_1) [Ix.Kernel.SetTheory W]
-  {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)} {shardBytes : List ByteArray} {bytesB : ByteArray}
+  {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {shardBytes : List ByteArray} {bytesB : ByteArray}
   {V : IxVM.Refinement.View} {a : Address} {seeds : List Address},
   Ix.Cert.Aggr.ShardedModelConclusion allCalls callsB shardBytes bytesB V a seeds →
     V.HashedCollision (shardBytes ++ bytesB :: IxVM.Consistency.committedFootprint) (allCalls ++ callsB) ∨
       IxVM.Consistency.ComposedWith (fun t R x => IxVM.Consistency.SeedsNotFalse allCalls t R seeds) callsB a -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.shardedModelConclusion_no_false
 /-- info: @Ix.Cert.Aggr.shardedModelConclusion_seeds_inhabited : ∀
-  {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)} {shardBytes : List ByteArray} {bytesB : ByteArray}
+  {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {shardBytes : List ByteArray} {bytesB : ByteArray}
   {V : IxVM.Refinement.View} {a : Address} {seeds : List Address},
   Ix.Cert.Aggr.ShardedModelConclusion allCalls callsB shardBytes bytesB V a seeds →
     V.HashedCollision (shardBytes ++ bytesB :: IxVM.Consistency.committedFootprint) (allCalls ++ callsB) ∨
       IxVM.Consistency.ComposedWith (fun t R x => IxVM.Consistency.SeedsInhabited allCalls t R seeds) callsB a -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.shardedModelConclusion_seeds_inhabited
-/-- info: @Ix.Cert.Aggr.shardedModelConclusion_selfHashed : ∀ {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)}
+/-- info: @Ix.Cert.Aggr.shardedModelConclusion_selfHashed : ∀ {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)}
   {shardBytes : List ByteArray} {bytesB : ByteArray} {V : IxVM.Refinement.View} {a : Address} {seeds : List Address},
   IxVM.Consistency.SelfHashed V →
     Ix.Cert.Aggr.ShardedModelConclusion allCalls callsB shardBytes bytesB V a seeds →
@@ -663,8 +663,8 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
     ℕ →
       Aggr.ValidatorMode Address →
         (Address → Prop) → (Address → Prop) → (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
-  {b : Address} {S : Address → Prop} {shardCalls : List (List (Aiur.Generic.SourceSemantics.Call IxVM.F))}
-  {callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)} {ds : List IxVM.Refinement.Digest}
+  {b : Address} {S : Address → Prop} {shardCalls : List (List (Aiur.Generic.SourceSemantics.Call IxVM_A.F))}
+  {callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {ds : List IxVM.Refinement.Digest}
   {dB : IxVM.Refinement.Digest},
   Ix.Cert.Aggr.ShardedComposedSpec shardCalls callsB ds dB →
     ∀ {bytesB : ByteArray} {spec : Address},
@@ -703,8 +703,8 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
     ℕ →
       Aggr.ValidatorMode Address →
         (Address → Prop) → (Address → Prop) → (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
-  {b : Address} {S : Address → Prop} {shardCalls : List (List (Aiur.Generic.SourceSemantics.Call IxVM.F))}
-  {callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)} {ds : List IxVM.Refinement.Digest}
+  {b : Address} {S : Address → Prop} {shardCalls : List (List (Aiur.Generic.SourceSemantics.Call IxVM_A.F))}
+  {callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {ds : List IxVM.Refinement.Digest}
   {dB : IxVM.Refinement.Digest},
   Ix.Cert.Aggr.ShardedComposedSpec shardCalls callsB ds dB →
     ∀ {bytesB : ByteArray} {spec : Address},
@@ -750,7 +750,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
 /-- info: 'Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_seeds_inhabited' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_seeds_inhabited
 
--- 7. CompiledLeaf, FixedIxvmKey, and HandwrittenAggrPcd axiom fences
+-- 7. CompiledLeaf, FixedIxvmKey, and MultiStarkAggrPcd axiom fences
 -- (NOTE: `#print axioms` only — no new `#check` commands so `StatementClosureManifest` remains intact)
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig.matchesChildClaim_implies_wire' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig.matchesChildClaim_implies_wire
@@ -766,23 +766,23 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin
 /-- info: 'Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm
-/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.twoKeyTightErr_sum_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.twoKeyTightErr_sum_bits_123
-/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.parametric_aggr_pcd_depth_tight_core_capped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.parametric_aggr_pcd_depth_tight_core_capped
-/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_parametric_pcd_depth_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_parametric_pcd_depth_tight
-/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_parametric_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_parametric_pcd_depth_bits_123
-/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_tight
-/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123
-/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_bits_123
-/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123
-/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_ix_aggr_ixvm_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.handwritten_ix_aggr_ixvm_pcd_depth_bits_123
-/-- info: 'Ix.Cert.Aggr.HandwrittenAggrPcd.parametric_childKnowledge_of_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.HandwrittenAggrPcd.parametric_childKnowledge_of_closed
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.twoKeyTightErr_sum_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.MultiStarkAggrPcd.twoKeyTightErr_sum_bits_123
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.parametric_aggr_pcd_depth_tight_core_capped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.MultiStarkAggrPcd.parametric_aggr_pcd_depth_tight_core_capped
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.handwritten_aggr_parametric_pcd_depth_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.MultiStarkAggrPcd.handwritten_aggr_parametric_pcd_depth_tight
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.handwritten_aggr_parametric_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.MultiStarkAggrPcd.handwritten_aggr_parametric_pcd_depth_bits_123
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_tight
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.MultiStarkAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_bits_123
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.handwritten_ix_aggr_ixvm_pcd_depth_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.MultiStarkAggrPcd.handwritten_ix_aggr_ixvm_pcd_depth_bits_123
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.parametric_childKnowledge_of_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.MultiStarkAggrPcd.parametric_childKnowledge_of_closed

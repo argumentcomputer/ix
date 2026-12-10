@@ -449,9 +449,9 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
       (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
     let aggrBridge :=
       if fixedIxvmVk then
-        "Ix.Cert.Aggr.HandwrittenAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk)"
+        "Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk)"
       else
-        "Ix.Cert.Aggr.HandwrittenAggrPcd"
+        "Ix.Cert.Aggr.MultiStarkAggrPcd"
     let theoremName :=
       if compressed then
         if zk then

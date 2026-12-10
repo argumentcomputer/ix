@@ -1,7 +1,7 @@
 import IxCCAiur.Compression.Refine.Pcs.OpenRep
 import Ix.Cert.MultiStarkSource.Obs.MLib
 import Aiur.Library.List.SourceSpec
-import IxVMRefinement.Lib.Words
+import IxVM_A_Refinement.Lib.Words
 import Ix.Cert.MultiStarkSource.Blake3
 import Ix.Cert.MultiStarkSource.WorldTransfer
 
@@ -131,12 +131,12 @@ def libNames : List String :=
   multistark_closure% "UInt8::to_field"
 
 /-- **The aggregator's world and IxVM's agree on these library functions.** -/
-theorem lib_agree : MultiStarkSource.Transfer.Agree W IxVM.source.world (· ∈ libNames) :=
+theorem lib_agree : MultiStarkSource.Transfer.Agree W IxVM_A.source.world (· ∈ libNames) :=
   MultiStarkSource.Transfer.agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
 
 theorem toIxVM {name : String} {args : List (SourceValue F)} {h h' : Heap F}
     {r : SourceValue F} (hn : name ∈ libNames) (ev : EvalFn W name args h r h') :
-    ∃ cs, ObsFn IxVM.source.world name args h r h' cs :=
+    ∃ cs, ObsFn IxVM_A.source.world name args h r h' cs :=
   (MultiStarkSource.Transfer.EvalFn.transfer lib_agree ev hn).observe
 
 /-- **`UInt32::less_than_fields`**: both arguments are below `2^32`, and the result is their

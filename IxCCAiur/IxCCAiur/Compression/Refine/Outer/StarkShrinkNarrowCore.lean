@@ -173,15 +173,15 @@ open Aiur Aiur.Generic
 open MultiStark (F)
 
 /-- Prepared source of `MultiStark.StarkShrinkNarrow.recursionProgram`. -/
-def source : Generic.Source F := ⟨program, IxVM.coreTables, IxVM.tablesChecked⟩
+def source : Generic.Source F := ⟨program, IxVM_A.coreTables, IxVM_A.tablesChecked⟩
 
 /-- Source semantics world of `MultiStark.StarkShrinkNarrow.recursionProgram`. -/
 abbrev W : SourceSemantics.World F := source.world
 
-/-- Deployed preparation matching `Refine.Outer.NarrowRec.program` and `IxVM.coreTables`. -/
+/-- Deployed preparation matching `Refine.Outer.NarrowRec.program` and `IxVM_A.coreTables`. -/
 def Matches (prepared : Modules.Prepared MultiStark.StarkShrinkNarrow.recursionProgram) : Prop :=
   prepared.environment.source.program = program ∧
-    prepared.environment.source.tables = IxVM.coreTables
+    prepared.environment.source.tables = IxVM_A.coreTables
 
 theorem Matches.source_eq
     {prepared : Modules.Prepared MultiStark.StarkShrinkNarrow.recursionProgram}

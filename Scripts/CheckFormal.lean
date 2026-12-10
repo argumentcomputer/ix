@@ -798,7 +798,7 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
 
   unless cfg.skipBuild do
     steps := push "lake" #[
-      "build", "ix", "fri-security", "ixvm/ixvm", "multiStark/stark-export",
+      "build", "ix", "fri-security", "ixvm_a/ixvm-a", "multiStark/stark-export",
       "formal-aiur-tests", "formal-aggregate-tests", "formal-checks",
       "aiur/grouping_example", "aiur/depth_example", "aiur/Aiur.Library.U8Facts",
       "aiur/u32_tests", "aiur/library_tests"
@@ -825,7 +825,7 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
 
   -- Wave 1: independent codegen/Aiur unit/fixture checks and any missing `.ixa` exports.
   -- The IxVM and MultiStark modules are Lean source (`aiur⟦ … ⟧`). Only
-  -- IxVM/IxVM/Source/KernelRoleSpec.lean is rendered, from IxCK's role specifications.
+  -- IxVM_A/IxVM_A/Source/KernelRoleSpec.lean is rendered, from IxCK's role specifications.
   let mut wave1 : Array (String × Array String × Array (String × Option String)) := #[
     (".lake/build/bin/ix", #["codegen", "--check"], env)
   ]
@@ -841,7 +841,7 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
   ]
   if cfg.aiurArtifact.isNone then
     wave1 := wave1.push
-      ("lake", #["env", "IxVM/.lake/build/bin/ixvm", "export-claim-trace", aiurArt], env)
+      ("lake", #["env", "IxVM_A/.lake/build/bin/ixvm-a", "export-claim-trace", aiurArt], env)
   if cfg.recursionArtifact.isNone then
     wave1 := wave1.push
       ("lake", #["env", "MultiStark/.lake/build/bin/stark-export", "export-trace", recArt], env)

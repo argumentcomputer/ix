@@ -10,7 +10,7 @@ For a checked source `source : Generic.Source Fp` and an entry function `entry`:
   (`Generic.Specialized`, `GenericArtifact`, `Physical.Prepared`, a depth configuration) with a
   grouping plan over the depth system, certified by the two runnable checkers
   `checkPlanCertificate` and `Physical.Prepared.checkDepthPlan`. Its fields are those of
-  `IxVM.CompiledCert`, which fixes `source := IxVM.source` and `entry := IxVM.entry` and also
+  `IxVM_A.CompiledCert`, which fixes `source := IxVM_A.source` and `entry := IxVM_A.entry` and also
   carries artifact pins.
 * `buildExportedOf source entry groups` builds one with the exporter's grouping plan
   (`exportSelection`, `singletonC2Profitable`, `Grouping.preparePlan`), as

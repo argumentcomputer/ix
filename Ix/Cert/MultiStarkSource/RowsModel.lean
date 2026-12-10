@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStarkSource.Blake3KeyedHashModel
-import IxVMRefinement.Ingress.Compress
+import IxVM_A_Refinement.Ingress.Compress
 
 set_option autoImplicit false
 

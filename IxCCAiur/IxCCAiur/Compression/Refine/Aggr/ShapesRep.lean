@@ -3,7 +3,7 @@ import IxCCAiur.Compression.Refine.Rep.Lists
 import IxCCAiur.Compression.AggregatePure
 import IxCCAiur.Compression.WireBridge.DeployedReadU64
 import IxCCAiur.Compression.CompressWrapCoreSpec
-import IxVMRefinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes
 
 /-! # Addresses, address lists and claim contexts of `Aggregation` (`Refine.Aggregation`)
 

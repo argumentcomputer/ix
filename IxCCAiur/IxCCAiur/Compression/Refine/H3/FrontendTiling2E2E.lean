@@ -1257,7 +1257,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sha
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
           Class (IsVmNode kA kV) (VmChildStatementWithCap rowCapV kA kV sysV TV idxV)
-          (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+          (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
         ∀ (A : Type) (adv : ((Digest × Digest) × ByteArray) × ByteArray → OracleComp ByteAns A)
           (Q WF WO : ℕ),
           (∀ p, (adv p).QueryBound Q) →
@@ -1289,7 +1289,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sha
           ∃ (Valid : Log ByteAns → ByteNode → Prop)
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-              Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+              Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
             (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             let p := prob (fun out l =>
@@ -1323,7 +1323,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sha
     fun preparedA argsOf execChildren children calls =>
       fourStage_transparent_combine hvF (fun A adv Q W hQ hW out => (hFront124 A adv Q W hQ hW out).1)
         (OuterTiling2NarrowMirrorLenientHolds LO.base) hvO hOuter124 hvA hvV children calls
-        (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV)
         (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
           entryIdxF claimsF kA kV idxV)
@@ -1637,7 +1637,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
           Class (IsVmNode kA kV) (VmChildStatementWithCap rowCapV kA kV sysV TV idxV)
-          (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+          (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
         ∀ (A : Type) (adv : ((Digest × Digest) × ByteArray) × ByteArray → OracleComp ByteAns A)
           (Q WF WO : ℕ),
           (∀ p, (adv p).QueryBound Q) →
@@ -1669,7 +1669,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
           ∃ (Valid : Log ByteAns → ByteNode → Prop)
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-              Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+              Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
             (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             let p := prob (fun out l =>
@@ -1703,7 +1703,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
     fun preparedA argsOf execChildren children calls =>
       fourStage_transparent_combine hvF (fun A adv Q W hQ hW out => (hFront124 A adv Q W hQ hW out).1)
         (OuterTiling2NarrowMirrorLenientHolds LO.base) hvO hOuter124 hvA hvV children calls
-        (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV)
         (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
           entryIdxF claimsF kA kV idxV)
@@ -2016,7 +2016,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
           ChildKnowledgeAfter
             (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
             Class (IsVmNode kA kV) (VmChildStatementWithCap rowCapV kA kV sysV TV idxV)
-            (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+            (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
           ∀ (A : Type) (adv : ((Digest × Digest) × ByteArray) × ByteArray → OracleComp ByteAns A)
             (Q WF : ℕ),
             (∀ p, (adv p).QueryBound Q) →
@@ -2045,7 +2045,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
             ∃ (Valid : Log ByteAns → ByteNode → Prop)
               (ch : Log ByteAns → ByteNode → List ByteNode),
               (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-                Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+                Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
               (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
               (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
               let p := prob (fun out l =>
@@ -2079,7 +2079,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
     vA, hvA, vV, hvV, fun preparedA argsOf execChildren children calls =>
       fourStage_zk_combine hvF (fun A adv Q W hQ hW out => (hFront124 A adv Q W hQ hW out).1)
         (OuterTiling2NarrowMirrorLenientHolds LO.base) hvO hOuter1237 hvA hvV children calls
-        (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV)
         (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
           entryIdxF claimsF kA kV idxV)
@@ -2390,7 +2390,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
           ChildKnowledgeAfter
             (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
             Class (IsVmNode kA kV) (VmChildStatementWithCap rowCapV kA kV sysV TV idxV)
-            (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+            (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
           ∀ (A : Type) (adv : ((Digest × Digest) × ByteArray) × ByteArray → OracleComp ByteAns A)
             (Q WF : ℕ),
             (∀ p, (adv p).QueryBound Q) →
@@ -2419,7 +2419,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
             ∃ (Valid : Log ByteAns → ByteNode → Prop)
               (ch : Log ByteAns → ByteNode → List ByteNode),
               (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-                Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+                Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
               (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
               (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
               let p := prob (fun out l =>
@@ -2453,7 +2453,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
     vA, hvA, vV, hvV, fun preparedA argsOf execChildren children calls =>
       fourStage_zk_combine hvF (fun A adv Q W hQ hW out => (hFront124 A adv Q W hQ hW out).1)
         (OuterTiling2NarrowMirrorLenientHolds LO.base) hvO hOuter1237 hvA hvV children calls
-        (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV)
         (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
           entryIdxF claimsF kA kV idxV)
@@ -2829,7 +2829,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_cat
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
           Class (IsVmNode kA kV) (VmChildStatementWithCap rowCapV kA kV sysV TV idxV)
-          (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+          (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
         ∀ (A : Type) (adv : ((Digest × Digest) × ByteArray) × ByteArray → OracleComp ByteAns A)
           (Q WF WO : ℕ),
           (∀ p, (adv p).QueryBound Q) →
@@ -2861,7 +2861,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_cat
           ∃ (Valid : Log ByteAns → ByteNode → Prop)
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-              Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+              Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
             (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             let p := prob (fun out l =>
@@ -2895,7 +2895,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_cat
     fun preparedA argsOf execChildren children calls =>
       fourStage_transparent_combine hvF (fun A adv Q W hQ hW out => (hFront124 A adv Q W hQ hW out).1)
         (OuterTiling2NarrowMirrorLenientHolds LO.base) hvO hOuter124 hvA hvV children calls
-        (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV)
         (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem
           entryIdxF claimsF kA kV idxV)
@@ -3209,7 +3209,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
           Class (IsVmNode kA kV) (VmChildStatementWithCap rowCapV kA kV sysV TV idxV)
-          (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+          (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
         ∀ (A : Type) (adv : ((Digest × Digest) × ByteArray) × ByteArray → OracleComp ByteAns A)
           (Q WF WO : ℕ),
           (∀ p, (adv p).QueryBound Q) →
@@ -3241,7 +3241,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
           ∃ (Valid : Log ByteAns → ByteNode → Prop)
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-              Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+              Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
             (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             let p := prob (fun out l =>
@@ -3275,7 +3275,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
     fun preparedA argsOf execChildren children calls =>
       fourStage_transparent_combine hvF (fun A adv Q W hQ hW out => (hFront124 A adv Q W hQ hW out).1)
         (OuterTiling2NarrowMirrorLenientHolds LO.base) hvO hOuter124 hvA hvV children calls
-        (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV)
         (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem
           entryIdxF claimsF kA kV idxV)
@@ -3586,7 +3586,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
           ChildKnowledgeAfter
             (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
             Class (IsVmNode kA kV) (VmChildStatementWithCap rowCapV kA kV sysV TV idxV)
-            (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+            (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
           ∀ (A : Type) (adv : ((Digest × Digest) × ByteArray) × ByteArray → OracleComp ByteAns A)
             (Q WF : ℕ),
             (∀ p, (adv p).QueryBound Q) →
@@ -3615,7 +3615,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
             ∃ (Valid : Log ByteAns → ByteNode → Prop)
               (ch : Log ByteAns → ByteNode → List ByteNode),
               (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-                Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+                Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
               (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
               (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
               let p := prob (fun out l =>
@@ -3649,7 +3649,7 @@ theorem compiled_frontend_zk_tiling2_single_pinnedVk_narrow_constructive_fixed_i
     vA, hvA, vV, hvV, fun preparedA argsOf execChildren children calls =>
       fourStage_zk_combine hvF (fun A adv Q W hQ hW out => (hFront124 A adv Q W hQ hW out).1)
         (OuterTiling2NarrowMirrorLenientHolds LO.base) hvO hOuter1237 hvA hvV children calls
-        (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV)
         (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem
           entryIdxF claimsF kA kV idxV)
@@ -3960,7 +3960,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
           ChildKnowledgeAfter
             (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
             Class (IsVmNode kA kV) (VmChildStatementWithCap rowCapV kA kV sysV TV idxV)
-            (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+            (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
           ∀ (A : Type) (adv : ((Digest × Digest) × ByteArray) × ByteArray → OracleComp ByteAns A)
             (Q WF : ℕ),
             (∀ p, (adv p).QueryBound Q) →
@@ -3989,7 +3989,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
             ∃ (Valid : Log ByteAns → ByteNode → Prop)
               (ch : Log ByteAns → ByteNode → List ByteNode),
               (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-                Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+                Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
               (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
               (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
               let p := prob (fun out l =>
@@ -4023,7 +4023,7 @@ theorem compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fi
     vA, hvA, vV, hvV, fun preparedA argsOf execChildren children calls =>
       fourStage_zk_combine hvF (fun A adv Q W hQ hW out => (hFront124 A adv Q W hQ hW out).1)
         (OuterTiling2NarrowMirrorLenientHolds LO.base) hvO hOuter1237 hvA hvV children calls
-        (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+        (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
         (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV)
         (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem
           entryIdxF claimsF kA kV idxV)

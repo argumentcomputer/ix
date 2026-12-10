@@ -7,7 +7,7 @@ import IxCK.Kernel.Inductives.NativeParts
 import IxCK.Kernel.BasisA
 import IxCK.Kernel.Verify.Cached.GuardsC
 import IxCK.Ixon.WireCheck
-import Ix.IxVM.Consistency.ReadsKeys
+import Ix.IxVM_A.Consistency.ReadsKeys
 
 /-!
 # Aligned reading and exactness bridge (`IxCCArgument.AlignedRead`)

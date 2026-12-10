@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStarkSource.RecursionProgram
-import IxVM.Static
+import IxVM_A.Static
 import Aiur.Modules.Correctness
 import Aiur.Generic.Observe
 
@@ -10,7 +10,7 @@ set_option autoImplicit false
 `Aggregate.source` and `Recursion.source` are the checked sources (`Aiur.Generic.Source`)
 of the prepared aggregator and recursive verifier: their emitted programs
 (`Ix.Cert.MultiStarkSource.Program`) with the static table program of the byte tables,
-`IxVM.coreTables`, which `IxVM.tablesChecked` proves typechecks from the tables'
+`IxVM_A.coreTables`, which `IxVM_A.tablesChecked` proves typechecks from the tables'
 generator. Both programs' maps are IxVM's (`Aggregate.maps_eq`, `Recursion.maps_eq`), so
 the static table program, which reads only the tables and the maps, is the same.
 
@@ -33,10 +33,10 @@ open MultiStark (F)
 namespace Aggregate
 
 /-- The aggregator's maps are IxVM's: the `UInt8` maps of the byte tables. -/
-theorem maps_eq : maps = IxVM.maps := rfl
+theorem maps_eq : maps = IxVM_A.maps := rfl
 
 /-- **The prepared aggregator's source.** -/
-def source : Generic.Source F := ⟨program, IxVM.coreTables, IxVM.tablesChecked⟩
+def source : Generic.Source F := ⟨program, IxVM_A.coreTables, IxVM_A.tablesChecked⟩
 
 /-- The world of the aggregator's source semantics. -/
 abbrev W : SourceSemantics.World F := source.world
@@ -45,7 +45,7 @@ abbrev W : SourceSemantics.World F := source.world
 and its static tables are the byte tables. -/
 def Matches (prepared : Modules.Prepared MultiStark.aggregateProgram) : Prop :=
   prepared.environment.source.program = program ∧
-    prepared.environment.source.tables = IxVM.coreTables
+    prepared.environment.source.tables = IxVM_A.coreTables
 
 /-- **A matching preparation's source is `source`.** -/
 theorem Matches.source_eq {prepared : Modules.Prepared MultiStark.aggregateProgram}
@@ -86,10 +86,10 @@ end Aggregate
 namespace Recursion
 
 /-- The recursive verifier's maps are IxVM's. -/
-theorem maps_eq : maps = IxVM.maps := rfl
+theorem maps_eq : maps = IxVM_A.maps := rfl
 
 /-- **The prepared recursive verifier's source.** -/
-def source : Generic.Source F := ⟨program, IxVM.coreTables, IxVM.tablesChecked⟩
+def source : Generic.Source F := ⟨program, IxVM_A.coreTables, IxVM_A.tablesChecked⟩
 
 /-- The world of the recursive verifier's source semantics. -/
 abbrev W : SourceSemantics.World F := source.world
@@ -97,7 +97,7 @@ abbrev W : SourceSemantics.World F := source.world
 /-- **The deployed preparation** of the recursive verifier. -/
 def Matches (prepared : Modules.Prepared MultiStark.recursionProgram) : Prop :=
   prepared.environment.source.program = program ∧
-    prepared.environment.source.tables = IxVM.coreTables
+    prepared.environment.source.tables = IxVM_A.coreTables
 
 /-- **A matching preparation's source is `source`.** -/
 theorem Matches.source_eq {prepared : Modules.Prepared MultiStark.recursionProgram}

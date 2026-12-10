@@ -29,7 +29,7 @@ key `predKey : ByteArray` (`predKey.size < 2 ^ 64`) at BOTH entry points:
    Constructs `NarrowFixedHop.program key`, `NarrowFixedHop.coreTables key`, kernel-checked
    `NarrowFixedHop.tablesChecked` / `NarrowFixedHop.source` (for arbitrary `key.size < 2 ^ 64`,
    zero `native_decide`), `NarrowFixedHop.W key`, and `NarrowFixedHop.Matches key prepared`
-   extending `Refine.Outer.NarrowRec.program` and `IxVM.coreTables` by the exact 7 added functions
+   extending `Refine.Outer.NarrowRec.program` and `IxVM_A.coreTables` by the exact 7 added functions
    (`CompressWrap::{statement_bytes,verify_root}`,
    `FixedHop::{key_stream,skip_bytes,key_digest,verify_root,verify_pinned}`), 2 fixed maps
    (`FixedHop::{key_word,key_digest_bytes}`), 4 fixed tables, and 2 constants
@@ -403,7 +403,7 @@ def program (key : ByteArray) : Generic.Program F := {
   functions := functions
   enums := MultiStarkSource.Recursion.enums
   structs := MultiStarkSource.Recursion.structs
-  tables := IxVM.genericTables ++ fixedHopGenericTables key
+  tables := IxVM_A.genericTables ++ fixedHopGenericTables key
   maps := MultiStarkSource.Recursion.maps ++ fixedHopGenericMaps
   aliases := MultiStarkSource.Recursion.aliases
   consts := MultiStarkSource.Recursion.consts ++ fixedHopConsts key
@@ -454,9 +454,9 @@ def keyDigestBytesCoreMap : Aiur.MapDecl := {
 def fixedHopCoreMaps : List Aiur.MapDecl := [keyWordCoreMap, keyDigestBytesCoreMap]
 
 def coreTables (key : ByteArray) : Aiur.Program F := {
-  IxVM.coreTables with
-  tables := IxVM.coreTables.tables ++ fixedHopCoreTables key
-  maps := IxVM.coreTables.maps ++ fixedHopCoreMaps
+  IxVM_A.coreTables with
+  tables := IxVM_A.coreTables.tables ++ fixedHopCoreTables key
+  maps := IxVM_A.coreTables.maps ++ fixedHopCoreMaps
 }
 
 /-- Source semantics world of `FixedHopKey.program key` (definitionally equal to
@@ -526,18 +526,18 @@ private theorem checkMap_eq_of_find {p q : Aiur.Program F} {m : Aiur.MapDecl}
   rw [he, hi, ho]
 
 private theorem findTable_eq_ixvm (key : ByteArray) {name : String} {t : Aiur.Table F}
-    (h : IxVM.coreTables.findTable? name = some t) :
-    (coreTables key).findTable? name = IxVM.coreTables.findTable? name := by
+    (h : IxVM_A.coreTables.findTable? name = some t) :
+    (coreTables key).findTable? name = IxVM_A.coreTables.findTable? name := by
   unfold coreTables Aiur.Program.findTable?
   dsimp only
   rw [List.find?_append]
-  have h' : IxVM.coreTables.tables.find? (·.name == name) = some t := h
+  have h' : IxVM_A.coreTables.tables.find? (·.name == name) = some t := h
   rw [h']
   rfl
 
 private theorem find?_coreTableList_none {s : String}
-    (h : (IxVM.coreTableList.map (·.name)).all (· != s) = true) :
-    IxVM.coreTableList.find? (·.name == s) = none := by
+    (h : (IxVM_A.coreTableList.map (·.name)).all (· != s) = true) :
+    IxVM_A.coreTableList.find? (·.name == s) = none := by
   rw [List.find?_eq_none]
   intro t ht
   have hall := List.all_eq_true.mp h t.name (List.mem_map_of_mem ht)
@@ -549,7 +549,7 @@ private theorem find_keyInputs (key : ByteArray) :
   unfold coreTables Aiur.Program.findTable?
   dsimp only
   rw [List.find?_append]
-  have hnone : IxVM.coreTables.tables.find? (·.name == "FixedHop::key_inputs") = none :=
+  have hnone : IxVM_A.coreTables.tables.find? (·.name == "FixedHop::key_inputs") = none :=
     find?_coreTableList_none (by decide +kernel)
   rw [hnone, Option.none_or]
   simp [fixedHopCoreTables]
@@ -561,7 +561,7 @@ private theorem find_keyValues (key : ByteArray) :
   unfold coreTables Aiur.Program.findTable?
   dsimp only
   rw [List.find?_append]
-  have hnone : IxVM.coreTables.tables.find? (·.name == "FixedHop::key_values") = none :=
+  have hnone : IxVM_A.coreTables.tables.find? (·.name == "FixedHop::key_values") = none :=
     find?_coreTableList_none (by decide +kernel)
   rw [hnone, Option.none_or]
   simp [fixedHopCoreTables]
@@ -572,7 +572,7 @@ private theorem find_keyDigestInputs (key : ByteArray) :
   unfold coreTables Aiur.Program.findTable?
   dsimp only
   rw [List.find?_append]
-  have hnone : IxVM.coreTables.tables.find? (·.name == "FixedHop::key_digest_inputs") = none :=
+  have hnone : IxVM_A.coreTables.tables.find? (·.name == "FixedHop::key_digest_inputs") = none :=
     find?_coreTableList_none (by decide +kernel)
   rw [hnone, Option.none_or]
   simp [fixedHopCoreTables]
@@ -584,7 +584,7 @@ private theorem find_keyDigestOutputs (key : ByteArray) :
   unfold coreTables Aiur.Program.findTable?
   dsimp only
   rw [List.find?_append]
-  have hnone : IxVM.coreTables.tables.find? (·.name == "FixedHop::key_digest_outputs") = none :=
+  have hnone : IxVM_A.coreTables.tables.find? (·.name == "FixedHop::key_digest_outputs") = none :=
     find?_coreTableList_none (by decide +kernel)
   rw [hnone, Option.none_or]
   simp [fixedHopCoreTables]
@@ -594,20 +594,20 @@ private theorem coreTables_tables_ok (key : ByteArray) :
   intro table hmem
   simp only [coreTables, List.mem_append] at hmem
   rcases hmem with hIx | hFh
-  · exact (checkTable_eq_of_enums (p := coreTables key) (q := IxVM.coreTables) rfl table).trans
-      (IxVM.tables_ok table hIx)
+  · exact (checkTable_eq_of_enums (p := coreTables key) (q := IxVM_A.coreTables) rfl table).trans
+      (IxVM_A.tables_ok table hIx)
   · simp only [fixedHopCoreTables, List.mem_cons, List.not_mem_nil, or_false] at hFh
     rcases hFh with rfl | rfl | rfl | rfl
     · refine Aiur.checkTable_ok_of
-        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel)
-        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel) ?_
+        (by dsimp only [coreTables, IxVM_A.coreTables]; decide +kernel)
+        (by dsimp only [coreTables, IxVM_A.coreTables]; decide +kernel) ?_
       intro row hrow
       simp only [keyInputsRows, List.mem_map] at hrow
       obtain ⟨i, -, rfl⟩ := hrow
       simp [Aiur.Value.type, Aiur.Value.wellFormed]
     · refine Aiur.checkTable_ok_of
-        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel)
-        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel) ?_
+        (by dsimp only [coreTables, IxVM_A.coreTables]; decide +kernel)
+        (by dsimp only [coreTables, IxVM_A.coreTables]; decide +kernel) ?_
       intro row hrow
       simp only [keyValuesRows, List.mem_map] at hrow
       obtain ⟨i, -, rfl⟩ := hrow
@@ -617,15 +617,15 @@ private theorem coreTables_tables_ok (key : ByteArray) :
       · simp only [Aiur.Value.wellFormed, List.map_map, Function.comp_def]
         simp
     · refine Aiur.checkTable_ok_of
-        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel)
-        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel) ?_
+        (by dsimp only [coreTables, IxVM_A.coreTables]; decide +kernel)
+        (by dsimp only [coreTables, IxVM_A.coreTables]; decide +kernel) ?_
       intro row hrow
       simp only [List.mem_singleton] at hrow
       subst hrow
       exact ⟨by simp [Aiur.Value.type], by simp [Aiur.Value.wellFormed]⟩
     · refine Aiur.checkTable_ok_of
-        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel)
-        (by dsimp only [coreTables, IxVM.coreTables]; decide +kernel) ?_
+        (by dsimp only [coreTables, IxVM_A.coreTables]; decide +kernel)
+        (by dsimp only [coreTables, IxVM_A.coreTables]; decide +kernel) ?_
       intro row hrow
       simp only [List.mem_singleton] at hrow
       subst hrow
@@ -645,52 +645,52 @@ private theorem coreTables_maps_ok (key : ByteArray) (hsz : key.size < 2 ^ 64) :
   simp only [coreTables, List.mem_append] at hmem
   rcases hmem with hIx | hFh
   · have hIx' := hIx
-    simp only [IxVM.coreTables, IxVM.maps, List.map_cons, List.map_nil, List.mem_cons,
+    simp only [IxVM_A.coreTables, IxVM_A.maps, List.map_cons, List.map_nil, List.mem_cons,
       List.not_mem_nil, or_false] at hIx
     rcases hIx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
-        (findTable_eq_ixvm key IxVM.find_byteInputs)
-        (findTable_eq_ixvm key IxVM.find_byteValues)).trans (IxVM.maps_ok _ hIx')
-    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
-        (findTable_eq_ixvm key IxVM.find_byteInputs)
-        (findTable_eq_ixvm key IxVM.find_byteBits)).trans (IxVM.maps_ok _ hIx')
-    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
-        (findTable_eq_ixvm key IxVM.find_pairInputsT)
-        (findTable_eq_ixvm key IxVM.find_pairUnits)).trans (IxVM.maps_ok _ hIx')
-    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
-        (findTable_eq_ixvm key IxVM.find_pairInputsT)
-        (findTable_eq_ixvm key IxVM.find_pairXors)).trans (IxVM.maps_ok _ hIx')
-    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
-        (findTable_eq_ixvm key IxVM.find_pairInputsT)
-        (findTable_eq_ixvm key IxVM.find_pairAdds)).trans (IxVM.maps_ok _ hIx')
-    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
-        (findTable_eq_ixvm key IxVM.find_pairInputsT)
-        (findTable_eq_ixvm key IxVM.find_pairSubs)).trans (IxVM.maps_ok _ hIx')
-    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
-        (findTable_eq_ixvm key IxVM.find_pairInputsT)
-        (findTable_eq_ixvm key IxVM.find_pairMuls)).trans (IxVM.maps_ok _ hIx')
-    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
-        (findTable_eq_ixvm key IxVM.find_pairInputsT)
-        (findTable_eq_ixvm key IxVM.find_pairXorParts4)).trans (IxVM.maps_ok _ hIx')
-    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
-        (findTable_eq_ixvm key IxVM.find_pairInputsT)
-        (findTable_eq_ixvm key IxVM.find_pairXorParts7)).trans (IxVM.maps_ok _ hIx')
-    · exact (checkMap_eq_of_find (p := IxVM.coreTables) (q := coreTables key) rfl
-        (findTable_eq_ixvm key IxVM.find_sumInputs)
-        (findTable_eq_ixvm key IxVM.find_sumBytes)).trans (IxVM.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM_A.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM_A.find_byteInputs)
+        (findTable_eq_ixvm key IxVM_A.find_byteValues)).trans (IxVM_A.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM_A.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM_A.find_byteInputs)
+        (findTable_eq_ixvm key IxVM_A.find_byteBits)).trans (IxVM_A.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM_A.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM_A.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM_A.find_pairUnits)).trans (IxVM_A.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM_A.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM_A.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM_A.find_pairXors)).trans (IxVM_A.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM_A.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM_A.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM_A.find_pairAdds)).trans (IxVM_A.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM_A.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM_A.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM_A.find_pairSubs)).trans (IxVM_A.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM_A.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM_A.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM_A.find_pairMuls)).trans (IxVM_A.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM_A.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM_A.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM_A.find_pairXorParts4)).trans (IxVM_A.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM_A.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM_A.find_pairInputsT)
+        (findTable_eq_ixvm key IxVM_A.find_pairXorParts7)).trans (IxVM_A.maps_ok _ hIx')
+    · exact (checkMap_eq_of_find (p := IxVM_A.coreTables) (q := coreTables key) rfl
+        (findTable_eq_ixvm key IxVM_A.find_sumInputs)
+        (findTable_eq_ixvm key IxVM_A.find_sumBytes)).trans (IxVM_A.maps_ok _ hIx')
   · simp only [fixedHopCoreMaps, List.mem_cons, List.not_mem_nil, or_false] at hFh
     rcases hFh with rfl | rfl
     · refine Aiur.checkMap_ok_of ?_
-        (by dsimp only [coreTables, IxVM.coreTables, keyWordCoreMap]; decide +kernel)
-        (by dsimp only [coreTables, IxVM.coreTables, keyWordCoreMap]; decide +kernel)
-        (by dsimp only [coreTables, IxVM.coreTables, keyWordCoreMap]; decide +kernel)
+        (by dsimp only [coreTables, IxVM_A.coreTables, keyWordCoreMap]; decide +kernel)
+        (by dsimp only [coreTables, IxVM_A.coreTables, keyWordCoreMap]; decide +kernel)
+        (by dsimp only [coreTables, IxVM_A.coreTables, keyWordCoreMap]; decide +kernel)
         (by dsimp only [keyWordCoreMap]; decide +kernel)
         (find_keyInputs key) (find_keyValues key) rfl rfl
         (by simp [keyInputsRows, keyValuesRows]) ?_
       · rintro ⟨n, t⟩ hp
         simp only [keyWordCoreMap, List.mem_singleton, Prod.mk.injEq] at hp
         rcases hp with ⟨rfl, rfl⟩
-        dsimp only [coreTables, IxVM.coreTables]
+        dsimp only [coreTables, IxVM_A.coreTables]
         decide +kernel
       · unfold keyInputsRows
         apply List.Nodup.map_on _ List.nodup_range
@@ -700,9 +700,9 @@ private theorem coreTables_maps_ok (key : ByteArray) (hsz : key.size < 2 ^ 64) :
         have hw := words_lt_modulus hsz
         exact Refine.natCast_inj (lt_trans hx hw) (lt_trans hy hw) h
     · refine Aiur.checkMap_ok_of ?_
-        (by dsimp only [coreTables, IxVM.coreTables, keyDigestBytesCoreMap]; decide +kernel)
-        (by dsimp only [coreTables, IxVM.coreTables, keyDigestBytesCoreMap]; decide +kernel)
-        (by dsimp only [coreTables, IxVM.coreTables, keyDigestBytesCoreMap]; decide +kernel)
+        (by dsimp only [coreTables, IxVM_A.coreTables, keyDigestBytesCoreMap]; decide +kernel)
+        (by dsimp only [coreTables, IxVM_A.coreTables, keyDigestBytesCoreMap]; decide +kernel)
+        (by dsimp only [coreTables, IxVM_A.coreTables, keyDigestBytesCoreMap]; decide +kernel)
         (by dsimp only [keyDigestBytesCoreMap]; decide +kernel)
         (find_keyDigestInputs key) (find_keyDigestOutputs key) rfl rfl
         (by simp only [List.length_singleton])
@@ -716,14 +716,14 @@ theorem tablesChecked (key : ByteArray) (hsz : key.size < 2 ^ 64) :
     Aiur.typecheck (coreTables key) = .ok () := by
   refine Aiur.typecheck_ok_of rfl
     (by change Aiur.checkDeclarations [] = .ok (); decide +kernel)
-    (by change Aiur.findDuplicate ((IxVM.coreTables.maps ++ fixedHopCoreMaps).map (·.name)) [] = none
+    (by change Aiur.findDuplicate ((IxVM_A.coreTables.maps ++ fixedHopCoreMaps).map (·.name)) [] = none
         decide +kernel)
     ?_ (coreTables_tables_ok key) (coreTables_maps_ok key hsz)
   have htabNames : (coreTables key).tables.map (·.name) =
-      IxVM.coreTableList.map (·.name) ++
+      IxVM_A.coreTableList.map (·.name) ++
       ["FixedHop::key_inputs", "FixedHop::key_values",
        "FixedHop::key_digest_inputs", "FixedHop::key_digest_outputs"] := by
-    simp only [coreTables, IxVM.coreTables, List.map_append, fixedHopCoreTables,
+    simp only [coreTables, IxVM_A.coreTables, List.map_append, fixedHopCoreTables,
       List.map_cons, List.map_nil]
   rw [htabNames]
   decide +kernel
@@ -1088,12 +1088,12 @@ private theorem fhGlobalOk_nonLit_of_tiny (trie : FhByteTrie (Generic.Ty × Bool
     FhGlobalOk trie name (ty, false) := by
   refine ⟨hconc, pat, ?_, ?_, hpat⟩
   · intro key
-    have h := hElab functions (IxVM.genericTables ++ fixedHopGenericTables key)
+    have h := hElab functions (IxVM_A.genericTables ++ fixedHopGenericTables key)
       (MultiStarkSource.Recursion.maps ++ fixedHopGenericMaps) (fixedHopConsts key)
     have h1 : elaborateConst (program key) name ty = .ok pat := h
     simp only [W, h1, Except.mapError]
-  · have h := hElab NarrowRec.functions IxVM.genericTables MultiStarkSource.Recursion.maps []
-    have hprog : NarrowRec.program = tinyConstProg NarrowRec.functions IxVM.genericTables
+  · have h := hElab NarrowRec.functions IxVM_A.genericTables MultiStarkSource.Recursion.maps []
+    have hprog : NarrowRec.program = tinyConstProg NarrowRec.functions IxVM_A.genericTables
         MultiStarkSource.Recursion.maps (MultiStarkSource.Recursion.consts ++ []) := by
       simp [NarrowRec.program, tinyConstProg]
     have h2 : elaborateConst NarrowRec.program name ty = .ok pat := by rw [hprog]; exact h
@@ -1416,18 +1416,18 @@ theorem constant_narrowGlobals (key : ByteArray) {name : String} {ty : Generic.T
 /-! ### Map lookups in `coreTables key` -/
 
 private theorem ixvm_maps_no_fixedHop :
-    IxVM.coreTables.maps.all
+    IxVM_A.coreTables.maps.all
       (fun m => m.name != "FixedHop::key_word" && m.name != "FixedHop::key_digest_bytes") = true := by
   decide +kernel
 
 private theorem ixvm_tables_no_fixedHop :
-    IxVM.coreTables.tables.all
+    IxVM_A.coreTables.tables.all
       (fun t => t.name != "FixedHop::key_inputs" && t.name != "FixedHop::key_values" &&
         t.name != "FixedHop::key_digest_inputs" && t.name != "FixedHop::key_digest_outputs") = true := by
   decide +kernel
 
 theorem findMap?_ixvm (key : ByteArray) {name : String} {m : Aiur.MapDecl}
-    (h : IxVM.coreTables.findMap? name = some m) :
+    (h : IxVM_A.coreTables.findMap? name = some m) :
     (coreTables key).findMap? name = some m := by
   unfold Aiur.Program.findMap? at h ⊢
   dsimp only [coreTables]
@@ -1435,7 +1435,7 @@ theorem findMap?_ixvm (key : ByteArray) {name : String} {m : Aiur.MapDecl}
   rfl
 
 theorem findTable?_ixvm (key : ByteArray) {name : String} {t : Aiur.Table F}
-    (h : IxVM.coreTables.findTable? name = some t) :
+    (h : IxVM_A.coreTables.findTable? name = some t) :
     (coreTables key).findTable? name = some t := by
   unfold Aiur.Program.findTable? at h ⊢
   dsimp only [coreTables]
@@ -1444,23 +1444,23 @@ theorem findTable?_ixvm (key : ByteArray) {name : String} {t : Aiur.Table F}
 
 theorem findMap?_fixedHop_of_ne (key : ByteArray) {name : String}
     (h1 : name ≠ "FixedHop::key_word") (h2 : name ≠ "FixedHop::key_digest_bytes") :
-    (coreTables key).findMap? name = IxVM.coreTables.findMap? name := by
+    (coreTables key).findMap? name = IxVM_A.coreTables.findMap? name := by
   unfold Aiur.Program.findMap?
   dsimp only [coreTables, fixedHopCoreMaps, keyWordCoreMap, keyDigestBytesCoreMap]
   rw [List.find?_append]
-  cases h : IxVM.coreTables.maps.find? (·.name == name) with
+  cases h : IxVM_A.coreTables.maps.find? (·.name == name) with
   | some m => rfl
   | none =>
     simp [List.find?, beq_false_of_ne h1.symm, beq_false_of_ne h2.symm]
 
 private theorem ixvm_maps_tables_exist :
-    IxVM.coreTables.maps.all (fun m =>
-      (IxVM.coreTables.findTable? m.input).isSome &&
-      (IxVM.coreTables.findTable? m.output).isSome) = true := by
+    IxVM_A.coreTables.maps.all (fun m =>
+      (IxVM_A.coreTables.findTable? m.input).isSome &&
+      (IxVM_A.coreTables.findTable? m.output).isSome) = true := by
   decide +kernel
 
-theorem mapRows_ixvm (key : ByteArray) {m : Aiur.MapDecl} (hm : m ∈ IxVM.coreTables.maps) :
-    (coreTables key).mapRows m = IxVM.coreTables.mapRows m := by
+theorem mapRows_ixvm (key : ByteArray) {m : Aiur.MapDecl} (hm : m ∈ IxVM_A.coreTables.maps) :
+    (coreTables key).mapRows m = IxVM_A.coreTables.mapRows m := by
   have h := List.all_eq_true.mp ixvm_maps_tables_exist m hm
   simp only [Bool.and_eq_true, Option.isSome_iff_exists] at h
   obtain ⟨⟨tIn, hIn⟩, ⟨tOut, hOut⟩⟩ := h
@@ -1470,15 +1470,15 @@ theorem mapRows_ixvm (key : ByteArray) {m : Aiur.MapDecl} (hm : m ∈ IxVM.coreT
 theorem lookupMap_of_ne_fixedHop (key : ByteArray) {name : String}
     (h1 : name ≠ "FixedHop::key_word") (h2 : name ≠ "FixedHop::key_digest_bytes")
     (args : List (SourceValue F)) :
-    lookupMap (coreTables key) name args = lookupMap IxVM.coreTables name args := by
+    lookupMap (coreTables key) name args = lookupMap IxVM_A.coreTables name args := by
   unfold lookupMap
   rw [findMap?_fixedHop_of_ne key h1 h2]
-  cases hfm : IxVM.coreTables.findMap? name with
+  cases hfm : IxVM_A.coreTables.findMap? name with
   | none => rfl
   | some m =>
-    have hm : m ∈ IxVM.coreTables.maps := List.mem_of_find?_eq_some hfm
+    have hm : m ∈ IxVM_A.coreTables.maps := List.mem_of_find?_eq_some hfm
     have hmr := mapRows_ixvm key hm
-    have henums : (coreTables key).enums = IxVM.coreTables.enums := rfl
+    have henums : (coreTables key).enums = IxVM_A.coreTables.enums := rfl
     simp only [hmr, henums]
 
 theorem findMap?_key_word (key : ByteArray) :
@@ -1486,7 +1486,7 @@ theorem findMap?_key_word (key : ByteArray) :
   unfold Aiur.Program.findMap?
   dsimp only [coreTables, fixedHopCoreMaps, keyWordCoreMap]
   rw [List.find?_append]
-  have hnone : IxVM.coreTables.maps.find? (·.name == "FixedHop::key_word") = none := by
+  have hnone : IxVM_A.coreTables.maps.find? (·.name == "FixedHop::key_word") = none := by
     rw [List.find?_eq_none]
     intro m hm
     have h := (Bool.and_eq_true ..).mp (List.all_eq_true.mp ixvm_maps_no_fixedHop m hm)
@@ -1499,7 +1499,7 @@ theorem findMap?_key_digest_bytes (key : ByteArray) :
   unfold Aiur.Program.findMap?
   dsimp only [coreTables, fixedHopCoreMaps, keyWordCoreMap, keyDigestBytesCoreMap]
   rw [List.find?_append]
-  have hnone : IxVM.coreTables.maps.find? (·.name == "FixedHop::key_digest_bytes") = none := by
+  have hnone : IxVM_A.coreTables.maps.find? (·.name == "FixedHop::key_digest_bytes") = none := by
     rw [List.find?_eq_none]
     intro m hm
     have h := (Bool.and_eq_true ..).mp (List.all_eq_true.mp ixvm_maps_no_fixedHop m hm)
@@ -1510,7 +1510,7 @@ theorem findMap?_key_digest_bytes (key : ByteArray) :
 private theorem ixvm_findTable?_none_fixedHop (name : String)
     (h : name = "FixedHop::key_inputs" ∨ name = "FixedHop::key_values" ∨
       name = "FixedHop::key_digest_inputs" ∨ name = "FixedHop::key_digest_outputs") :
-    IxVM.coreTables.tables.find? (·.name == name) = none := by
+    IxVM_A.coreTables.tables.find? (·.name == name) = none := by
   rw [List.find?_eq_none]
   intro t ht
   have hall := List.all_eq_true.mp ixvm_tables_no_fixedHop t ht
@@ -2291,7 +2291,7 @@ private def checkFixedHopKey (label : String) (key : ByteArray) : CommandElabM U
       source.program.aliases == expectedProg.aliases &&
       source.program.consts == expectedProg.consts do
     throwError "NarrowFixedHop ({label}): metadata differs from prepared FixedHopKey.program"
-  let genLen := IxVM.genericTables.length
+  let genLen := IxVM_A.genericTables.length
   ofExcept (MultiStarkSource.Elab.checkTables
     (source.program.tables.take genLen) (assembledTables.take genLen))
   let expectedFixedGen := Refine.Outer.NarrowFixedHop.fixedHopGenericTables key
@@ -2727,22 +2727,22 @@ theorem fixedHop_key_digest_bytes_spec (key : ByteArray) {h h' : Heap F} {r : So
   simp [NarrowFixedHop.keyDigestOutputRow, constant_toValue_tuple, constant_toValue_field,
     List.map_map, Function.comp, byteV]
 
-/-! ### 3.3 `UInt32::from_fields` identity spec via `IxVM.source.world` -/
+/-! ### 3.3 `UInt32::from_fields` identity spec via `IxVM_A.source.world` -/
 
 private def u32FromFieldsNames : List String :=
   multistark_closure% "UInt32::from_fields"
 
 private theorem u32FromFields_agree :
-    MultiStarkSource.Transfer.Agree MultiStarkSource.Aggregate.W IxVM.source.world
+    MultiStarkSource.Transfer.Agree MultiStarkSource.Aggregate.W IxVM_A.source.world
       (· ∈ u32FromFieldsNames) :=
   MultiStarkSource.Transfer.agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
 
 private theorem u32_from_fields_id_ixvm {v0 v1 v2 v3 r : SourceValue F} {h h' : Heap F}
-    (ev : EvalFn IxVM.source.world "UInt32::from_fields" [.tuple [v0, v1, v2, v3]] h r h') :
+    (ev : EvalFn IxVM_A.source.world "UInt32::from_fields" [.tuple [v0, v1, v2, v3]] h r h') :
     h' = h ∧ r = .tuple [v0, v1, v2, v3] := by
-  have body := ev.function_inv IxVM.UInt32.from_fields.lookup
-    (by simp [IxVM.UInt32.from_fields, ControlLower.hasControl])
-  simp only [IxVM.UInt32.from_fields, List.map, List.zip] at body
+  have body := ev.function_inv IxVM_A.UInt32.from_fields.lookup
+    (by simp [IxVM_A.UInt32.from_fields, ControlLower.hasControl])
+  simp only [IxVM_A.UInt32.from_fields, List.map, List.zip] at body
   obtain ⟨_, _, _, d3, mt4, d5⟩ := body.letValue_inv
   obtain ⟨_, _, args8, callee9⟩ := d3.call_inv
   obtain ⟨_, _, _, rfl, d13, args14⟩ := args8.cons_inv

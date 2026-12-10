@@ -262,25 +262,25 @@ def statementTests : LSpec.Spec := do
      !(Route.compiledCompressed false false).isDirect && !(Route.compiledCompressed true false).isDirect &&
      !(Route.compiledCompressed false true).isDirect && !(Route.compiledCompressed true true).isDirect &&
      !(Route.compiledCompressed false false false true).isDirect)
-  itBool "a certified compiled-IxVM aggregate root cites Refine.H3.CompiledIxVMAggrE2E and HandwrittenAggrPcd"
+  itBool "a certified compiled-IxVM aggregate root cites Refine.H3.CompiledIxVMAggrE2E and MultiStarkAggrPcd"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated)
-      ["Refine.H3.CompiledIxVMAggrE2E", "Ix.Cert.Aggr.HandwrittenAggrPcd", "123-bit", "depth-d",
+      ["Refine.H3.CompiledIxVMAggrE2E", "Ix.Cert.Aggr.MultiStarkAggrPcd", "123-bit", "depth-d",
        "role binding: not assumed by the root claim"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated)
       ["theorem: none", "FixedIxvmKey"])
-  itBool "a certified compiled-IxVM --fixed-ixvm-vk aggregate and compressed root cites HandwrittenAggrPcd + FixedIxvmKey"
+  itBool "a certified compiled-IxVM --fixed-ixvm-vk aggregate and compressed root cites MultiStarkAggrPcd + FixedIxvmKey"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated false true)
-      ["Refine.H3.CompiledIxVMAggrE2E", "Ix.Cert.Aggr.HandwrittenAggrPcd",
+      ["Refine.H3.CompiledIxVMAggrE2E", "Ix.Cert.Aggr.MultiStarkAggrPcd",
        "Ix.Cert.Aggr.FixedIxvmKey", "--fixed-ixvm-vk"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated false true)
       ["theorem: none"] &&
      statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false false true)
-      ["Refine.H3.CompiledIxVMOuterE2E", "Ix.Cert.Aggr.HandwrittenAggrPcd",
+      ["Refine.H3.CompiledIxVMOuterE2E", "Ix.Cert.Aggr.MultiStarkAggrPcd",
        "Ix.Cert.Aggr.FixedIxvmKey", "--fixed-ixvm-vk", "OuterCompact.outerVerify_sound"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false false true)
       ["theorem: none", "outerVerify_zk_sound"] &&
      statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true true)
-      ["Refine.H3.CompiledIxVMOuterE2E", "Ix.Cert.Aggr.HandwrittenAggrPcd",
+      ["Refine.H3.CompiledIxVMOuterE2E", "Ix.Cert.Aggr.MultiStarkAggrPcd",
        "Ix.Cert.Aggr.FixedIxvmKey", "--fixed-ixvm-vk", "outerVerify_zk_sound_bits_123_7",
        "Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true true)
@@ -967,13 +967,13 @@ def compiledAggrTests : IO Spec := do
     !contains lineHandZk "outerVerify_sound" &&
     contains lineCert "Refine.H3.CompiledIxVMAggrE2E" &&
     contains lineCert "compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withCap" &&
-    contains lineCert "HandwrittenAggrPcd" &&
+    contains lineCert "MultiStarkAggrPcd" &&
     !contains lineCert "FixedIxvmKey" &&
     !contains lineCert "theorem: none" &&
     !contains lineCert "aggregated_root_catalog_sound" &&
     contains lineFixed "Refine.H3.CompiledIxVMAggrE2E" &&
     contains lineFixed "compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCap" &&
-    contains lineFixed "HandwrittenAggrPcd" &&
+    contains lineFixed "MultiStarkAggrPcd" &&
     contains lineFixed "FixedIxvmKey" &&
     !contains lineFixed "theorem: none" &&
     contains lineCertCompact "Refine.H3.CompiledIxVMOuterE2E" &&

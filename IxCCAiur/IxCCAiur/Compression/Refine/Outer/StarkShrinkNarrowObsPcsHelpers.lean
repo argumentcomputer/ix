@@ -527,7 +527,7 @@ private theorem narrowGlobalOk_nonLit_of_tiny (trie : NarrowByteTrie (Generic.Ty
     NarrowGlobalOk trie name (ty, false) := by
   refine ⟨hconc, pat, ?_, ?_, hpat⟩
   · have h1 : elaborateConst NarrowRec.program name ty = .ok pat :=
-      hElab NarrowRec.functions IxVM.genericTables MultiStarkSource.Recursion.maps
+      hElab NarrowRec.functions IxVM_A.genericTables MultiStarkSource.Recursion.maps
     simp only [NarrowRec.W, NarrowRec.source, Source.world, sourceWorld, h1, Except.mapError]
   · have h2 : elaborateConst MultiStarkSource.Recursion.program name ty = .ok pat :=
       hElab MultiStarkSource.Recursion.functions MultiStarkSource.Recursion.program.tables
@@ -1878,12 +1878,12 @@ private theorem narrow_to_rec_prepare (name : String)
     simpa only [h1, h2, NarrowRec.enum_eq_rec] using hprep
   | none =>
     rw [h1] at hprep
-    cases hl : lookupMap IxVM.coreTables name args with
+    cases hl : lookupMap IxVM_A.coreTables name args with
     | error _ => simp [hl, bind, Except.bind] at hprep
     | ok c =>
       have hfm : ∃ m ∈ NarrowRec.source.tables.maps, m.name = name := by
         unfold lookupMap at hl
-        cases hm : IxVM.coreTables.findMap? name with
+        cases hm : IxVM_A.coreTables.findMap? name with
         | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at hl
         | some m =>
           exact ⟨m, List.mem_of_find?_eq_some hm, by simpa using List.find?_some hm⟩
@@ -1933,7 +1933,7 @@ private theorem narrow_to_aggr_closed (name : String)
     exact subClosed_narrow_of_rec_fast hRecClosed hno
   | none =>
     simp only [NarrowRec.W, NarrowRec.source, Source.world, sourceWorld, h1] at hprep
-    cases hl : lookupMap IxVM.coreTables name args with
+    cases hl : lookupMap IxVM_A.coreTables name args with
     | error _ => simp [hl, bind, Except.bind] at hprep
     | ok c =>
       simp [hl, bind, Except.bind, pure, Except.pure] at hprep
@@ -3192,12 +3192,12 @@ private theorem override_types_nil {name target : String} {args : List (SourceVa
     | some _ => exact arguments_nil_eq_ok ha
   | none =>
     rw [hsf] at hp
-    cases hl : lookupMap IxVM.coreTables name args with
+    cases hl : lookupMap IxVM_A.coreTables name args with
     | error _ => simp [hl, bind, Except.bind] at hp
     | ok c =>
       have hfm : ∃ m ∈ NarrowRec.source.tables.maps, m.name = name := by
         unfold lookupMap at hl
-        cases hm : IxVM.coreTables.findMap? name with
+        cases hm : IxVM_A.coreTables.findMap? name with
         | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at hl
         | some m => exact ⟨m, List.mem_of_find?_eq_some hm, by simpa using List.find?_some hm⟩
       obtain ⟨m, hmMem, rfl⟩ := hfm

@@ -17,7 +17,7 @@ open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec
 open CertiFri.P3.Wire (Key)
 
 theorem formalKeyOfCert_fixedTableSem {id : String → Except String Nat}
-    {cert : IxVM.CompiledCert id} {ex : Execution.Export IxVM.F} {key : Key}
+    {cert : IxVM_A.CompiledCert id} {ex : Execution.Export IxVM_A.F} {key : Key}
     {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
     (hk : formalKeyOfCert cert ex = .ok key) (hsys : key.toPinnedSystem = some sys) :
     ∃ fixedMaps, fixedMapsOf (certBytecode cert ex) = .ok fixedMaps ∧
@@ -37,7 +37,7 @@ theorem formalKeyOfCert_fixedTableSem {id : String → Except String Nat}
 /-- `formalKeyOfCert_fixedTableSem` for a key that commits to fixed traces: the commitment is the
 root of `T`. -/
 theorem formalKeyOfCert_fixedTableSem_of_isSome {id : String → Except String Nat}
-    {cert : IxVM.CompiledCert id} {ex : Execution.Export IxVM.F} {key : Key}
+    {cert : IxVM_A.CompiledCert id} {ex : Execution.Export IxVM_A.F} {key : Key}
     {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
     (hk : formalKeyOfCert cert ex = .ok key) (hsys : key.toPinnedSystem = some sys)
     (hc : key.preprocessedCommit.isSome = true) :

@@ -530,9 +530,9 @@ Rendered from IxCK's role specifications (`Ix.Kernel.Role.spec`) by
 `IxVM.RoleSpecGen.renderFormalAiur`; do not edit. `lake exe ix codegen` writes
 this file, and `lake exe ix codegen --check` fails when it is stale.
 
-Named Aiur declarations, elaborated together by `IxVM.Program`. -/
+Named Aiur declarations, elaborated together by `IxVM_A.Program`. -/
 
-namespace IxVM
+namespace IxVM_A
 
 -- Compiling the long role matches recurses past the default depth.
 set_option maxRecDepth 32768
@@ -652,7 +652,7 @@ def renderSource (src : Source) : Except String String := do
       let (fam, op) := primFamilyOp src r
       pure s!"({fam}, {op})") "(0, 0)"))
   pure (leanHeader ++ "\n\n".intercalate fns.toList ++
-    "\n\nend\n\nend IxVM\n")
+    "\n\nend\n\nend IxVM_A\n")
 
 /-- **`KernelRoleSpec.lean`, rebuilt from the specification bytes alone.** -/
 def renderFromBytes (bytes : ByteArray) : Except String String := do

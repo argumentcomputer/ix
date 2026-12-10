@@ -2163,12 +2163,12 @@ theorem rec_to_aggr_subWorld :
       · cases hprep
     | none =>
       simp only [h1] at hprep
-      cases hl : lookupMap IxVM.coreTables name args with
+      cases hl : lookupMap IxVM_A.coreTables name args with
       | error _ => simp [hl, bind, Except.bind] at hprep
       | ok c =>
         have hfm : ∃ m ∈ MultiStarkSource.Recursion.source.tables.maps, m.name = name := by
           unfold lookupMap at hl
-          cases hm : IxVM.coreTables.findMap? name with
+          cases hm : IxVM_A.coreTables.findMap? name with
           | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at hl
           | some m =>
             exact ⟨m, List.mem_of_find?_eq_some hm, by simpa using List.find?_some hm⟩
@@ -2198,7 +2198,7 @@ theorem rec_to_aggr_subWorld :
     | none =>
       simp only [MultiStarkSource.Recursion.W, MultiStarkSource.Recursion.source,
         Source.world, sourceWorld, h1] at hprep
-      cases hl : lookupMap IxVM.coreTables name args with
+      cases hl : lookupMap IxVM_A.coreTables name args with
       | error _ => simp [hl, bind, Except.bind] at hprep
       | ok c =>
         simp [hl, bind, Except.bind, pure, Except.pure] at hprep

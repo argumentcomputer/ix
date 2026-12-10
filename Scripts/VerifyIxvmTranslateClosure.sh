@@ -401,7 +401,7 @@ roots = [
     os.path.join(repo, "Aiur", ".lake", "build", "ir"),
     os.path.join(repo, ".lake", "build", "ir"),
     os.path.join(repo, ".lake", "kernel", "ir"),
-    os.path.join(repo, "IxVM", ".lake", "build", "ir"),
+    os.path.join(repo, "IxVM_A", ".lake", "build", "ir"),
     os.path.join(repo, "MultiStark", ".lake", "build", "ir"),
     os.path.join(repo, ".lake", "packages"),
     os.path.join(workdir, "ir"),

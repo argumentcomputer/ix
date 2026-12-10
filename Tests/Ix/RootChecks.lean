@@ -5,7 +5,7 @@ import Ix.Address.Pure
 
 /-! # The root-message checks of the certified programs (`root-checks`)
 
-`root-checks` (or `root-checks ixvm`) builds the certified compilation of `IxVM.source` the IxVM
+`root-checks` (or `root-checks ixvm`) builds the certified compilation of `IxVM_A.source` the IxVM
 key is computed from (`FormalKey.buildExported`), exports its execution, and evaluates the
 root-message checks `Ix.Cert.IxVMBridge.rootChecksB` at the entry index, the runnable hypothesis
 of `Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks`.
@@ -49,13 +49,13 @@ def hexBytes (b : ByteArray) : String :=
 
 def ixvmMain : IO UInt32 := do
   let t0 ← IO.monoMsNow
-  match buildExported IxVM.functionGroups with
+  match buildExported IxVM_A.functionGroups with
   | .error e => IO.eprintln s!"buildExported failed: {e}"; return 1
   | .ok ⟨_, cert⟩ =>
     let t1 ← IO.monoMsNow
     IO.println s!"buildExported: {t1 - t0} ms"
     (← IO.getStdout).flush
-    match IxVM.source.exportExecution [IxVM.entry] with
+    match IxVM_A.source.exportExecution [IxVM_A.entry] with
     | .error e => IO.eprintln s!"exportExecution failed: {e}"; return 1
     | .ok ex =>
       let t2 ← IO.monoMsNow
@@ -75,10 +75,10 @@ def ixvmMain : IO UInt32 := do
       let _ ← stage "channels" fun _ => (Aiur.Tiling.Bridge.channels sys chips root).length
       let _ ← stage "channel id groups" fun _ =>
         (groupBy (K := Nat) idOf id (Aiur.Tiling.Bridge.channels sys chips root)).size
-      let _ ← stage "not recursive" fun _ => !cert.cfg.recursive IxVM.entry
-      let _ ← stage "not a range name" fun _ => !cert.cfg.names.contains IxVM.entry
+      let _ ← stage "not recursive" fun _ => !cert.cfg.recursive IxVM_A.entry
+      let _ ← stage "not a range name" fun _ => !cert.cfg.names.contains IxVM_A.entry
       let _ ← stage "entry signature" fun _ =>
-        match cert.compiled.system.findChip? IxVM.entry with
+        match cert.compiled.system.findChip? IxVM_A.entry with
         | some target => decide (Aiur.Circuit.Erasure.messageShape (entryMessage zeroDigest) =
             Aiur.Circuit.Erasure.signature target)
         | none => true
@@ -87,7 +87,7 @@ def ixvmMain : IO UInt32 := do
         match sys.checkContext (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root with
         | .ok () => true
         | .error _ => false
-      let _ ← stage "entry index" fun _ => idOf IxVM.entry == entryIndex
+      let _ ← stage "entry index" fun _ => idOf IxVM_A.entry == entryIndex
       let ok ← stage "rootChecksB" fun _ =>
         rootChecksB cert (callableIndexFast (certBytecode cert ex)) entryIndex
       return if ok then 0 else 1

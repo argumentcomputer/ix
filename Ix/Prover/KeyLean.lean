@@ -1,4 +1,4 @@
-import IxVM.Package
+import IxVM_A.Package
 import MultiStark.Package
 import Aiur.Tiling.Ixa
 import Ix.Cert.MultiStark.IxVMKey
@@ -141,11 +141,11 @@ def KeyInputs.key (k : KeyInputs) : Except String Key :=
 
 /-! ## The certified programs -/
 
-/-- The IxVM claim program's plan, as `IxVM.compilePackage` exports it. -/
+/-- The IxVM claim program's plan, as `IxVM_A.compilePackage` exports it. -/
 def ixvmPlan : Except String (ExportPlan Fp) := do
-  let entries := [IxVM.entry]
-  let exported ← IxVM.source.exportExecution entries
-  exportPlanOfSource IxVM.modulus IxVM.source entries exported IxVM.functionGroups
+  let entries := [IxVM_A.entry]
+  let exported ← IxVM_A.source.exportExecution entries
+  exportPlanOfSource IxVM_A.modulus IxVM_A.source entries exported IxVM_A.functionGroups
 
 /-- The recursive verifier's (`aggregate = false`) or the aggregation program's plan, as
 `MultiStark.compilePackage aggregate` exports it. -/
@@ -187,7 +187,7 @@ at the pinned entry index (`Ix.Cert.ProgramBridge.ProgramSpec.build`, `formalKey
 `formalKeyOfCertOf_spec`), the keys the link theorems of `Ix.Cert.ProgramBridge` are about. -/
 def Program.sourceKey : Program → Except String (Array String × Key)
   | .ixvm => do
-    let ex ← IxVM.source.exportExecution [IxVM.entry]
+    let ex ← IxVM_A.source.exportExecution [IxVM_A.entry]
     let ⟨_, cert⟩ ← buildExported
     let inputs ← certInputs cert ex
     let key ← formalKeyOfCert cert ex

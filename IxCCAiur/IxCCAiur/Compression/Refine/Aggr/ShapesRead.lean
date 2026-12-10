@@ -3,7 +3,7 @@ import Ix.Cert.MultiStarkSource.Obs.MAggregation1
 import Ix.Cert.MultiStarkSource.Obs.MAggregation2
 import Ix.Cert.MultiStarkSource.Obs.MLib
 import Ix.Cert.MultiStarkSource.Sample
-import IxVMRefinement.Lib.Words
+import IxVM_A_Refinement.Lib.Words
 
 /-! # Bytes, addresses and digests in `Aggregation` (`Refine.Aggregation`)
 
@@ -35,22 +35,22 @@ open WireBridge (ofBytes)
 
 /-- A derivation of a function both worlds agree on is an observed one in IxVM's world. -/
 theorem obs_toIxVM {S : List String}
-    (ag : Agree W IxVM.source.world (· ∈ S)) {name : String} {args : List (SourceValue F)}
+    (ag : Agree W IxVM_A.source.world (· ∈ S)) {name : String} {args : List (SourceValue F)}
     {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)} (hn : name ∈ S)
     (ob : ObsFn W name args h r h' cs) :
-    ∃ cs', ObsFn IxVM.source.world name args h r h' cs' :=
+    ∃ cs', ObsFn IxVM_A.source.world name args h r h' cs' :=
   (EvalFn.transfer ag ob.erase hn).observe
 
 /-- The functions `Bytes::address_eq` reaches. -/
 def addressEqNames : List String := multistark_closure% "Bytes::address_eq"
 
-theorem addressEq_agree : Agree W IxVM.source.world (· ∈ addressEqNames) :=
+theorem addressEq_agree : Agree W IxVM_A.source.world (· ∈ addressEqNames) :=
   agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
 
 /-- The functions `UInt32::less_than_fields` reaches. -/
 def lessThanNames : List String := multistark_closure% "UInt32::less_than_fields"
 
-theorem lessThan_agree : Agree W IxVM.source.world (· ∈ lessThanNames) :=
+theorem lessThan_agree : Agree W IxVM_A.source.world (· ∈ lessThanNames) :=
   agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
 
 /-! ## Equality and order of field elements -/

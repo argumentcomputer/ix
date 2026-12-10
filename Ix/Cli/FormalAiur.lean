@@ -61,9 +61,9 @@ def phase {α : Type} (label : String) (act : Unit → IO α) : IO α := do
   IO.eprintln s!"[phase] {label}: {(finish - start) / 1000000} ms (ended at {finish / 1000000} ms)"
   return result
 
-/-- Whether `dir` is an Ix checkout: it holds the IxVM package. -/
+/-- Whether `dir` is an Ix checkout: it holds the `IxVM_A` package. -/
 private def isCheckout (dir : System.FilePath) : IO Bool :=
-  (dir / "IxVM" / "lakefile.lean").pathExists
+  (dir / "IxVM_A" / "lakefile.lean").pathExists
 
 /-- The checkout this `ix` belongs to. The backend's exporters, Rust hosts and
 artifact cache live there, so commands work from any directory. In order:
@@ -74,7 +74,7 @@ here, before any `lake` or `cargo` runs. -/
 def repoRoot : IO System.FilePath := do
   if let some root ← IO.getEnv "IX_ROOT" then
     unless ← isCheckout root do
-      throw (IO.userError s!"IX_ROOT={root} is not an Ix checkout (it has no IxVM/lakefile.lean)")
+      throw (IO.userError s!"IX_ROOT={root} is not an Ix checkout (it has no IxVM_A/lakefile.lean)")
     return root
   let app ← IO.appPath
   let root := do
@@ -105,7 +105,7 @@ def artifactCacheDir (root? : Option System.FilePath := none) : IO System.FilePa
     | none => repoRoot
   return root / ".lake" / "aiur"
 
-/-- The digest of the program an exporter embeds (`IxVM.programDigest`,
+/-- The digest of the program an exporter embeds (`IxVM_A.programDigest`,
 `MultiStark.recursionDigest`, `MultiStark.aggregateDigest`), which it prints in
 its `digest` mode. It identifies the deployed program. -/
 def programDigest (root exporter : System.FilePath) (extra : Array String := #[]) : IO String := do
@@ -125,7 +125,7 @@ def cacheName : FormalProver.Target → String
 /-- The standalone exporter of a target: its binary, its Lake target, the mode
 that exports the package with circuits, and extra arguments. -/
 private def exporter : FormalProver.Target → String × String × String × Array String
-  | .ixvm => ("IxVM/.lake/build/bin/ixvm", "ixvm/ixvm", "export-claim-trace", #[])
+  | .ixvm => ("IxVM_A/.lake/build/bin/ixvm-a", "ixvm_a/ixvm-a", "export-claim-trace", #[])
   | .verifier =>
     ("MultiStark/.lake/build/bin/stark-export", "multiStark/stark-export", "export-trace", #[])
   | .aggregation => ("MultiStark/.lake/build/bin/stark-export", "multiStark/stark-export",

@@ -163,21 +163,21 @@ def program : Generic.Program F :=
   ⟨functions,
     MultiStarkSource.Recursion.enums,
     MultiStarkSource.Recursion.structs,
-    IxVM.genericTables,
+    IxVM_A.genericTables,
     MultiStarkSource.Recursion.maps,
     MultiStarkSource.Recursion.aliases,
     MultiStarkSource.Recursion.consts⟩
 
 /-- Prepared source of `MultiStark.StarkShrinkNarrow.compressWrapProgram`. -/
-def source : Generic.Source F := ⟨program, IxVM.coreTables, IxVM.tablesChecked⟩
+def source : Generic.Source F := ⟨program, IxVM_A.coreTables, IxVM_A.tablesChecked⟩
 
 /-- Source semantics world of `MultiStark.StarkShrinkNarrow.compressWrapProgram`. -/
 abbrev W : SourceSemantics.World F := source.world
 
-/-- Deployed preparation matching `Refine.Outer.NarrowCW.program` and `IxVM.coreTables`. -/
+/-- Deployed preparation matching `Refine.Outer.NarrowCW.program` and `IxVM_A.coreTables`. -/
 def Matches (prepared : Modules.Prepared MultiStark.StarkShrinkNarrow.compressWrapProgram) : Prop :=
   prepared.environment.source.program = program ∧
-    prepared.environment.source.tables = IxVM.coreTables
+    prepared.environment.source.tables = IxVM_A.coreTables
 
 theorem Matches.source_eq
     {prepared : Modules.Prepared MultiStark.StarkShrinkNarrow.compressWrapProgram}
@@ -1312,7 +1312,7 @@ theorem cw_to_narrow_agree :
               (List.all_eq_true.mp narrowRec_cwExprOk_all f (List.mem_of_find?_eq_some hff))
     | none =>
       simp only [NarrowCW.W, NarrowCW.source, Source.world, sourceWorld, h1] at hprep
-      cases hl : lookupMap IxVM.coreTables name args with
+      cases hl : lookupMap IxVM_A.coreTables name args with
       | error _ => simp [hl, bind, Except.bind] at hprep
       | ok c =>
         simp only [hl, bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hprep

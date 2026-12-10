@@ -12,7 +12,7 @@ package ix where
     #["-Wl,--allow-shlib-undefined", "-Wl,-rpath,$ORIGIN/../lib"] else #[]
 
 require aiur from "Aiur"
-require ixvm from "IxVM"
+require ixvm_a from "IxVM_A"
 require multiStark from "MultiStark"
 
 require certifri from git
@@ -807,11 +807,7 @@ host CI builds require no Mathlib cache, while `check-formal-modules` builds
 this exact complement in the formal CI job. -/
 def isFormalOnlyModule (m : Lean.Name) : Bool :=
   let s := m.toString
-  (s.startsWith "Ix.IxVM.Refinement." && m != `Ix.IxVM.Refinement.Claim) ||
-  (s.startsWith "Ix.IxVM.Consistency." &&
-    m != `Ix.IxVM.Consistency.ReaderAdmission &&
-    m != `Ix.IxVM.Consistency.ReaderFootprint) ||
-  m == `Ix.IxVM.ConsistencyAudit ||
+  s.startsWith "Ix.IxVM_A." ||
   s.startsWith "Ix.Cert.MultiStark." ||
   s.startsWith "Ix.Cert.MultiStarkRefinement." ||
   s.startsWith "Ix.Cert.Aggr." ||
@@ -925,7 +921,7 @@ script "get-exe-targets" := do
   return 0
 
 /-- Libraries `build-all` leaves to their own step (see each library's comment). -/
-def separateLibs : List String := ["IxVMRefinement"]
+def separateLibs : List String := ["IxVM_A_Refinement"]
 
 @[lint_driver]
 script "build-all" (args) := do
@@ -1041,19 +1037,19 @@ lean_lib IxSharingVerify where
 
 end IxSharingVerify
 
-section IxVMRefinement
+section IxVM_A_Refinement
 
-/-- **The IxVM refinement proofs**: every module under `IxVMRefinement/`. They are
-written against the path lemmas of the IxVM functions, which the modules `IxVM.Obs.*` of
-the IxVM package derive from `IxVM.source` when they are elaborated
+/-- **The IxVM-A refinement proofs**: every module under `IxVM_A_Refinement/`. They are
+written against the path lemmas of the IxVM-A functions, which the modules `IxVM_A.Obs.*` of
+the IxVM_A package derive from `IxVM_A.source` when they are elaborated
 (`Aiur.Generic.Derive`): building this library builds those too, at the cost of checking
 every derived proof. Built only by the refinement step,
-`lake build --wfail IxVMRefinement`: it is not a default target, its directory is not
+`lake build --wfail IxVM_A_Refinement`: it is not a default target, its directory is not
 one of `coveredDirs`, and `build-all` (the lint driver) skips it (`separateLibs`). -/
-lean_lib IxVMRefinement where
-  globs := #[.submodules `IxVMRefinement]
+lean_lib IxVM_A_Refinement where
+  globs := #[.submodules `IxVM_A_Refinement]
 
-end IxVMRefinement
+end IxVM_A_Refinement
 
 section IxCK
 

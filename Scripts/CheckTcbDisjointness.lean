@@ -51,14 +51,14 @@ abbrev ImportGraph := Std.HashMap String (Array String)
 
 /-- Top-level module prefixes belonging to this repository. -/
 def projectRoots : List String :=
-  ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM", "MultiStark", "IxVMRefinement",
+  ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM_A", "MultiStark", "IxVM_A_Refinement",
    "Models", "IxSetTheoryModel", "IxKernelBridge",
    "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCTranslate", "IxMP", "IxCCAiur",
    "Tests"]
 
 /-- Nested workspace packages whose `M.X` modules live under `M/M/X.lean`. -/
 def nestedPackageRoots : List String :=
-  ["Aiur", "IxVM", "MultiStark", "IxCC"]
+  ["Aiur", "IxVM_A", "MultiStark", "IxCC"]
 
 /-- Whether a Lean module name belongs to this repository. -/
 def isProjectModule (modName : String) : Bool :=
@@ -98,7 +98,7 @@ def sourcePathToModule (rawPath : String) : Option String :=
       | "Models" :: "KernelBridge" :: rest => rest
       | "IxCC" :: rest => rest
       | "Aiur" :: "Aiur" :: rest => "Aiur" :: rest
-      | "IxVM" :: "IxVM" :: rest => "IxVM" :: rest
+      | "IxVM_A" :: "IxVM_A" :: rest => "IxVM_A" :: rest
       | "MultiStark" :: "MultiStark" :: rest => "MultiStark" :: rest
       | "IxCCAiur" :: "IxCCAiur" :: rest => "IxCCAiur" :: rest
       | _ => parts
@@ -155,14 +155,14 @@ def parseLeanImports (src : String) : Array String := Id.run do
         break
   return imports
 
-/-- Whether `modName` belongs to the `IxVM-A` (`IxVM` / `IxVMRefinement`) package trees. -/
+/-- Whether `modName` belongs to the `IxVM-A` (`IxVM_A` / `IxVM_A_Refinement`) package trees. -/
 def isIxVMA (modName : String) : Bool :=
-  modName == "IxVM" || modName.startsWith "IxVM." ||
-  modName == "IxVMRefinement" || modName.startsWith "IxVMRefinement."
+  modName == "IxVM_A" || modName.startsWith "IxVM_A." ||
+  modName == "IxVM_A_Refinement" || modName.startsWith "IxVM_A_Refinement."
 
-/-- Whether `modName` belongs to `IxVM` (the program/tables/derive tree). -/
+/-- Whether `modName` belongs to `IxVM_A` (the program/tables/derive tree). -/
 def isIxVMProgram (modName : String) : Bool :=
-  modName == "IxVM" || modName.startsWith "IxVM."
+  modName == "IxVM_A" || modName.startsWith "IxVM_A."
 
 /-- Whether `modName` belongs to the `IxCC*` / `IxCCAiur*` / `IxMP*` compiler trees. -/
 def isIxCC (modName : String) : Bool :=
@@ -177,16 +177,16 @@ def isIxCC (modName : String) : Bool :=
 /-- Whether `modName` is an `IxVM-A` endpoint/bridge module forbidden as a direct import
 from `IxCCAiur/`. -/
 def isIxVMAEndpoint (modName : String) : Bool :=
-  modName.startsWith "IxVMRefinement.Endpoint." ||
+  modName.startsWith "IxVM_A_Refinement.Endpoint." ||
   modName == "Ix.Cert.IxVMBridge.EndToEnd" ||
   modName == "Ix.Cert.Aggr.IxVMAAggregateSpec" ||
-  modName == "Ix.Cert.Aggr.HandwrittenConditionalShardBridge"
+  modName == "Ix.Cert.Aggr.IxVMAConditionalShardBridge"
 
 /-- `IxVM-A` endpoint modules forbidden even transitively anywhere under `IxCCAiur/`. -/
 def isBannedConditionalOrSplitEndpoint (modName : String) : Bool :=
-  modName == "IxVMRefinement.Endpoint.ConditionalShards" ||
+  modName == "IxVM_A_Refinement.Endpoint.ConditionalShards" ||
   modName == "Ix.Cert.Aggr.IxVMAAggregateSpec" ||
-  modName == "Ix.Cert.Aggr.HandwrittenConditionalShardBridge"
+  modName == "Ix.Cert.Aggr.IxVMAConditionalShardBridge"
 
 /-- BFS from `start` over `graph`, returning the shortest witness path `#[start, ..., target]`
 with `pred target = true` (requiring at least one import step). -/
@@ -253,41 +253,41 @@ def formatPath (p : Array String) : String :=
 world-transfer edges in `IxCCAiur/IxCCAiur/Compression/Refine/`. Zero new direct `IxVM*` or
 `IxVMRefinement*` imports may ever be added anywhere in `IxCCAiur/`. -/
 def allowedCompressionDirectStdlibEdges : Array (String × String) := #[
-  ("IxCCAiur.Compression.Refine.Aggr.ShapesRead", "IxVMRefinement.Lib.Words"),
-  ("IxCCAiur.Compression.Refine.Aggr.ShapesRep", "IxVMRefinement.Lib.Bytes"),
-  ("IxCCAiur.Compression.Refine.Mmcs.Lib", "IxVMRefinement.Lib.Words"),
-  ("IxCCAiur.Compression.Refine.Pcs.OpenLib", "IxVMRefinement.Lib.Words"),
-  ("IxCCAiur.Compression.Refine.StarkVerifier.BoundsLib", "IxVMRefinement.Lib.Words"),
-  ("IxCCAiur.Compression.Refine.StarkVerifier.BoundsLib", "IxVMRefinement.Lib.WordSub"),
-  ("IxCCAiur.Compression.Refine.StarkVerifier.BoundsLib", "IxVMRefinement.Lib.WordHints"),
-  ("IxCCAiur.Compression.Refine.StarkVerifier.BoundsLib", "IxVMRefinement.Nat.WordMul"),
-  ("IxCCAiur.Compression.Refine.Transcript.Bits", "IxVMRefinement.Lib.Words")
+  ("IxCCAiur.Compression.Refine.Aggr.ShapesRead", "IxVM_A_Refinement.Lib.Words"),
+  ("IxCCAiur.Compression.Refine.Aggr.ShapesRep", "IxVM_A_Refinement.Lib.Bytes"),
+  ("IxCCAiur.Compression.Refine.Mmcs.Lib", "IxVM_A_Refinement.Lib.Words"),
+  ("IxCCAiur.Compression.Refine.Pcs.OpenLib", "IxVM_A_Refinement.Lib.Words"),
+  ("IxCCAiur.Compression.Refine.StarkVerifier.BoundsLib", "IxVM_A_Refinement.Lib.Words"),
+  ("IxCCAiur.Compression.Refine.StarkVerifier.BoundsLib", "IxVM_A_Refinement.Lib.WordSub"),
+  ("IxCCAiur.Compression.Refine.StarkVerifier.BoundsLib", "IxVM_A_Refinement.Lib.WordHints"),
+  ("IxCCAiur.Compression.Refine.StarkVerifier.BoundsLib", "IxVM_A_Refinement.Nat.WordMul"),
+  ("IxCCAiur.Compression.Refine.Transcript.Bits", "IxVM_A_Refinement.Lib.Words")
 ]
 
 /-- Exact audited first-entry boundary edges `(u, v)` (`!isIxVMA u ∧ isIxVMA v`) reachable
 transitively from `allowedIxCCAiurTransitiveBoundary` in `IxCCAiur/IxCCAiur/**`.
-Contains zero `IxVM.Source*` and zero `IxVMRefinement.Endpoint.*` targets. -/
+Contains zero `IxVM_A.Source*` and zero `IxVM_A_Refinement.Endpoint.*` targets. -/
 def allowedCoreExternalBoundaryEdges : Array (String × String) := #[
-  ("Ix.Cert.IxVMBridge.Final", "IxVM.CompiledCert"),
-  ("Ix.Cert.MultiStark.IxVMKey", "IxVM.CompiledCert"),
-  ("Ix.Cert.MultiStarkSource.Blake3", "IxVMRefinement.Ingress.Blake3"),
-  ("Ix.Cert.MultiStarkSource.RowsModel", "IxVMRefinement.Ingress.Compress"),
-  ("Ix.Cert.MultiStarkSource.Source", "IxVM.Static"),
-  ("Ix.IxVM.Refinement.Deserialize", "IxVM.Mirrors.Deserialize"),
-  ("Ix.IxVM.Refinement.KernelLevels", "IxVM.Mirrors.KernelLevels"),
-  ("Ix.IxVM.Refinement.Statement", "IxVM"),
-  ("Ix.IxVM.Refinement.TagN", "IxVM.Mirrors.TagN")
+  ("Ix.Cert.IxVMBridge.Final", "IxVM_A.CompiledCert"),
+  ("Ix.Cert.MultiStark.IxVMKey", "IxVM_A.CompiledCert"),
+  ("Ix.Cert.MultiStarkSource.Blake3", "IxVM_A_Refinement.Ingress.Blake3"),
+  ("Ix.Cert.MultiStarkSource.RowsModel", "IxVM_A_Refinement.Ingress.Compress"),
+  ("Ix.Cert.MultiStarkSource.Source", "IxVM_A.Static"),
+  ("Ix.IxVM_A.Refinement.Deserialize", "IxVM_A.Mirrors.Deserialize"),
+  ("Ix.IxVM_A.Refinement.KernelLevels", "IxVM_A.Mirrors.KernelLevels"),
+  ("Ix.IxVM_A.Refinement.Statement", "IxVM_A"),
+  ("Ix.IxVM_A.Refinement.TagN", "IxVM_A.Mirrors.TagN")
 ]
 
 /-- Exact audited first-entry boundary edges `(u, v)` (`!isIxVMA u ∧ isIxVMA v`) reachable
 transitively from `IxCCAiur/IxCCAiur/Compression/**`: the 9 direct stdlib edges, the 10 external
-`Ix.Cert.*`/`Ix.IxVM.Refinement.*` boundary edges, and the single audited legacy bridge edge
-`Ix.Cert.IxVMBridge.EndToEnd -> IxVMRefinement.Endpoint.ComposedResidual`. Contains zero
-`IxVM.Source*` targets. -/
+`Ix.Cert.*`/`Ix.IxVM_A.Refinement.*` boundary edges, and the single audited legacy bridge edge
+`Ix.Cert.IxVMBridge.EndToEnd -> IxVM_A_Refinement.Endpoint.ComposedResidual`. Contains zero
+`IxVM_A.Source*` targets. -/
 def allowedCompressionBoundaryEdges : Array (String × String) :=
   allowedCompressionDirectStdlibEdges ++ allowedCoreExternalBoundaryEdges ++ #[
-    ("Ix.Cert.MultiStarkSource.FriFold", "IxVMRefinement.Ingress.Stream"),
-    ("Ix.Cert.IxVMBridge.EndToEnd", "IxVMRefinement.Endpoint.ComposedResidual")
+    ("Ix.Cert.MultiStarkSource.FriFold", "IxVM_A_Refinement.Ingress.Stream"),
+    ("Ix.Cert.IxVMBridge.EndToEnd", "IxVM_A_Refinement.Endpoint.ComposedResidual")
   ]
 
 /-- Exact ratchet allowlist for `IxCCAiur/IxCCAiur/**` modules that currently reach `IxVM*`
@@ -478,11 +478,11 @@ def selfCheck : IO Unit := do
     throw <| IO.userError s!"self-test failed: parseLeanImports got {parsed.toList}"
 
   -- 2. Path mapping self-test
-  unless sourcePathToModule "IxVM/IxVM.lean" == some "IxVM" do
-    throw <| IO.userError "self-test failed: IxVM/IxVM.lean"
-  unless sourcePathToModule "IxVM/IxVM/Source.lean" == some "IxVM.Source" do
-    throw <| IO.userError "self-test failed: IxVM/IxVM/Source.lean"
-  unless sourcePathToModule "IxVM/lakefile.lean" == none do
+  unless sourcePathToModule "IxVM_A/IxVM_A.lean" == some "IxVM_A" do
+    throw <| IO.userError "self-test failed: IxVM_A/IxVM_A.lean"
+  unless sourcePathToModule "IxVM_A/IxVM_A/Source.lean" == some "IxVM_A.Source" do
+    throw <| IO.userError "self-test failed: IxVM_A/IxVM_A/Source.lean"
+  unless sourcePathToModule "IxVM_A/lakefile.lean" == none do
     throw <| IO.userError "self-test failed: lakefile.lean must be skipped"
   unless sourcePathToModule "IxCCAiur/IxCCAiur.lean" == some "IxCCAiur" do
     throw <| IO.userError "self-test failed: IxCCAiur/IxCCAiur.lean"
@@ -496,7 +496,7 @@ def selfCheck : IO Unit := do
   -- 3. Synthetic clean graph must pass all fences
   let baseSets : FencedSets := {
     aiurMods := #["Aiur.Library.U8.StaticTables"],
-    ixvmAMods := #["IxVM.Planted", "IxVMRefinement.Planted"],
+    ixvmAMods := #["IxVM_A.Planted", "IxVM_A_Refinement.Planted"],
     ixccMods := #["IxCC.Planted"],
     ixccAiurCoreMods := #["IxCCAiur.Planted"],
     compressionMods := #["IxCCAiur.Compression.Planted"],
@@ -505,8 +505,8 @@ def selfCheck : IO Unit := do
   }
   let mut cleanGraph : ImportGraph := {}
   cleanGraph := cleanGraph.insert "Aiur.Library.U8.StaticTables" #[]
-  cleanGraph := cleanGraph.insert "IxVM.Planted" #["Aiur.Library.U8.StaticTables"]
-  cleanGraph := cleanGraph.insert "IxVMRefinement.Planted" #["IxVM.Planted"]
+  cleanGraph := cleanGraph.insert "IxVM_A.Planted" #["Aiur.Library.U8.StaticTables"]
+  cleanGraph := cleanGraph.insert "IxVM_A_Refinement.Planted" #["IxVM_A.Planted"]
   cleanGraph := cleanGraph.insert "IxCC.Planted" #[]
   cleanGraph := cleanGraph.insert "IxCCAiur.Planted" #["IxCC.Planted", "Aiur.Library.U8.StaticTables"]
   cleanGraph := cleanGraph.insert "IxCCAiur.Compression.Planted" #["IxCCAiur.Planted"]
@@ -517,81 +517,81 @@ def selfCheck : IO Unit := do
   unless cleanErrs.isEmpty do
     throw <| IO.userError s!"self-test failed: clean synthetic graph reported errors: {cleanErrs.toList}"
 
-  -- 4. Planted forward edge (direct): IxVM.Planted -> IxCCAiur.IxVM.PureVerify
-  let fwdDirect := cleanGraph.insert "IxVM.Planted" #["IxCCAiur.IxVM.PureVerify"]
+  -- 4. Planted forward edge (direct): IxVM_A.Planted -> IxCCAiur.IxVM.PureVerify
+  let fwdDirect := cleanGraph.insert "IxVM_A.Planted" #["IxCCAiur.IxVM.PureVerify"]
   if (checkFences fwdDirect baseSets (checkPinned := false)).isEmpty then
-    throw <| IO.userError "self-test failed: planted direct forward edge (IxVM -> IxCCAiur) was not rejected"
+    throw <| IO.userError "self-test failed: planted direct forward edge (IxVM_A -> IxCCAiur) was not rejected"
 
-  -- 5. Planted forward edge (transitive): IxVMRefinement.Planted -> Ix.Helper -> IxCC.Fir
-  let fwdTrans := (cleanGraph.insert "IxVMRefinement.Planted" #["Ix.Helper"]).insert "Ix.Helper" #["IxCC.Fir"]
+  -- 5. Planted forward edge (transitive): IxVM_A_Refinement.Planted -> Ix.Helper -> IxCC.Fir
+  let fwdTrans := (cleanGraph.insert "IxVM_A_Refinement.Planted" #["Ix.Helper"]).insert "Ix.Helper" #["IxCC.Fir"]
   if (checkFences fwdTrans baseSets (checkPinned := false)).isEmpty then
-    throw <| IO.userError "self-test failed: planted transitive forward edge (IxVMRefinement -> IxCC) was not rejected"
+    throw <| IO.userError "self-test failed: planted transitive forward edge (IxVM_A_Refinement -> IxCC) was not rejected"
 
-  -- 6. Planted reverse edge (direct): IxCCAiur.Planted -> IxVM.Source
-  let revDirect := cleanGraph.insert "IxCCAiur.Planted" #["IxVM.Source"]
+  -- 6. Planted reverse edge (direct): IxCCAiur.Planted -> IxVM_A.Source
+  let revDirect := cleanGraph.insert "IxCCAiur.Planted" #["IxVM_A.Source"]
   if (checkFences revDirect baseSets (checkPinned := false)).isEmpty then
-    throw <| IO.userError "self-test failed: planted direct reverse edge (IxCCAiur -> IxVM.Source) was not rejected"
+    throw <| IO.userError "self-test failed: planted direct reverse edge (IxCCAiur -> IxVM_A.Source) was not rejected"
 
-  -- 7. Planted reverse edge (transitive): IxCCAiur.Planted -> Ix.Neutral -> IxVM.Source
-  let revTrans := (cleanGraph.insert "IxCCAiur.Planted" #["Ix.Neutral"]).insert "Ix.Neutral" #["IxVM.Source"]
+  -- 7. Planted reverse edge (transitive): IxCCAiur.Planted -> Ix.Neutral -> IxVM_A.Source
+  let revTrans := (cleanGraph.insert "IxCCAiur.Planted" #["Ix.Neutral"]).insert "Ix.Neutral" #["IxVM_A.Source"]
   if (checkFences revTrans baseSets (checkPinned := false)).isEmpty then
-    throw <| IO.userError "self-test failed: planted transitive reverse edge (IxCCAiur -> IxVM.Source) was not rejected"
+    throw <| IO.userError "self-test failed: planted transitive reverse edge (IxCCAiur -> IxVM_A.Source) was not rejected"
 
-  -- 8. Planted Compression endpoint edge: IxCCAiur.Compression.Planted -> IxVMRefinement.Endpoint.ConditionalShards
-  let compEndpt := cleanGraph.insert "IxCCAiur.Compression.Planted" #["IxVMRefinement.Endpoint.ConditionalShards"]
+  -- 8. Planted Compression endpoint edge: IxCCAiur.Compression.Planted -> IxVM_A_Refinement.Endpoint.ConditionalShards
+  let compEndpt := cleanGraph.insert "IxCCAiur.Compression.Planted" #["IxVM_A_Refinement.Endpoint.ConditionalShards"]
   if (checkFences compEndpt baseSets (checkPinned := false)).isEmpty then
     throw <| IO.userError "self-test failed: planted Compression endpoint edge was not rejected"
 
-  -- 9. Planted CLI edge: Ix.Cli.Planted -> Ix.Helper -> IxVM.Source
-  let cliLeak := (cleanGraph.insert "Ix.Cli.Planted" #["Ix.Helper"]).insert "Ix.Helper" #["IxVM.Source"]
+  -- 9. Planted CLI edge: Ix.Cli.Planted -> Ix.Helper -> IxVM_A.Source
+  let cliLeak := (cleanGraph.insert "Ix.Cli.Planted" #["Ix.Helper"]).insert "Ix.Helper" #["IxVM_A.Source"]
   if (checkFences cliLeak baseSets (checkPinned := false)).isEmpty then
-    throw <| IO.userError "self-test failed: planted CLI -> IxVM edge was not rejected"
+    throw <| IO.userError "self-test failed: planted CLI -> IxVM_A edge was not rejected"
 
-  -- 10. Planted Aiur neutrality edge: Aiur.Library.U8.StaticTables -> IxVM.Field
-  let aiurLeak := cleanGraph.insert "Aiur.Library.U8.StaticTables" #["IxVM.Field"]
+  -- 10. Planted Aiur neutrality edge: Aiur.Library.U8.StaticTables -> IxVM_A.Field
+  let aiurLeak := cleanGraph.insert "Aiur.Library.U8.StaticTables" #["IxVM_A.Field"]
   if (checkFences aiurLeak baseSets (checkPinned := false)).isEmpty then
-    throw <| IO.userError "self-test failed: planted Aiur -> IxVM edge was not rejected"
+    throw <| IO.userError "self-test failed: planted Aiur -> IxVM_A edge was not rejected"
 
-  -- 11. Planted IxMP forward leak: IxVM.Planted -> IxMP.Planted
-  let ixmpLeak := cleanGraph.insert "IxVM.Planted" #["IxMP.Planted"]
+  -- 11. Planted IxMP forward leak: IxVM_A.Planted -> IxMP.Planted
+  let ixmpLeak := cleanGraph.insert "IxVM_A.Planted" #["IxMP.Planted"]
   if (checkFences ixmpLeak baseSets (checkPinned := false)).isEmpty then
-    throw <| IO.userError "self-test failed: planted IxVM -> IxMP edge was not rejected"
+    throw <| IO.userError "self-test failed: planted IxVM_A -> IxMP edge was not rejected"
 
   -- 12. Planted transitive leaks from ratcheted Core module (`IxCCAiur.Audit`) and Compression:
   let ratchetedSets : FencedSets := {
     baseSets with
     ixccAiurCoreMods := #["IxCCAiur.Planted", "IxCCAiur.Audit"]
   }
-  -- Positive control: `IxCCAiur.Audit` reaching `IxVM.CompiledCert` ONLY via the audited
-  -- `Ix.Cert.IxVMBridge.Final -> IxVM.CompiledCert` edge must pass!
+  -- Positive control: `IxCCAiur.Audit` reaching `IxVM_A.CompiledCert` ONLY via the audited
+  -- `Ix.Cert.IxVMBridge.Final -> IxVM_A.CompiledCert` edge must pass!
   let ratchetedClean :=
     ((cleanGraph.insert "IxCCAiur.Audit" #["Ix.Cert.IxVMBridge.Final"]).insert
-      "Ix.Cert.IxVMBridge.Final" #["IxVM.CompiledCert"]).insert
-      "IxVM.CompiledCert" #["IxVM.Source"]
+      "Ix.Cert.IxVMBridge.Final" #["IxVM_A.CompiledCert"]).insert
+      "IxVM_A.CompiledCert" #["IxVM_A.Source"]
   let ratchetedCleanErrs := checkFences ratchetedClean ratchetedSets (checkPinned := false)
   unless ratchetedCleanErrs.isEmpty do
     throw <| IO.userError s!"self-test failed: audited core boundary graph reported errors: {ratchetedCleanErrs.toList}"
-  -- Negative control A: `IxCCAiur.Audit` reaching `IxVM.Source` through an unratcheted helper -> REJECTED!
+  -- Negative control A: `IxCCAiur.Audit` reaching `IxVM_A.Source` through an unratcheted helper -> REJECTED!
   let coreSrcLeak :=
-    (cleanGraph.insert "IxCCAiur.Audit" #["Ix.NewHelper"]).insert "Ix.NewHelper" #["IxVM.Source"]
+    (cleanGraph.insert "IxCCAiur.Audit" #["Ix.NewHelper"]).insert "Ix.NewHelper" #["IxVM_A.Source"]
   if (checkFences coreSrcLeak ratchetedSets (checkPinned := false)).isEmpty then
-    throw <| IO.userError "self-test failed: planted Core ratcheted -> IxVM.Source leak was not rejected"
-  -- Negative control B: `IxCCAiur.Audit` reaching `IxVMRefinement.Endpoint.ComposedResidual` -> REJECTED!
+    throw <| IO.userError "self-test failed: planted Core ratcheted -> IxVM_A.Source leak was not rejected"
+  -- Negative control B: `IxCCAiur.Audit` reaching `IxVM_A_Refinement.Endpoint.ComposedResidual` -> REJECTED!
   let coreEpLeak :=
     (cleanGraph.insert "IxCCAiur.Audit" #["Ix.NewHelper"]).insert
-      "Ix.NewHelper" #["IxVMRefinement.Endpoint.ComposedResidual"]
+      "Ix.NewHelper" #["IxVM_A_Refinement.Endpoint.ComposedResidual"]
   if (checkFences coreEpLeak ratchetedSets (checkPinned := false)).isEmpty then
-    throw <| IO.userError "self-test failed: planted Core ratcheted -> IxVMRefinement.Endpoint leak was not rejected"
-  -- Negative control C: Compression reaching `IxVM.Source` transitively -> REJECTED!
+    throw <| IO.userError "self-test failed: planted Core ratcheted -> IxVM_A_Refinement.Endpoint leak was not rejected"
+  -- Negative control C: Compression reaching `IxVM_A.Source` transitively -> REJECTED!
   let compSrcLeak :=
     (cleanGraph.insert "IxCCAiur.Compression.Planted" #["Ix.NewHelper"]).insert
-      "Ix.NewHelper" #["IxVM.Source"]
+      "Ix.NewHelper" #["IxVM_A.Source"]
   if (checkFences compSrcLeak baseSets (checkPinned := false)).isEmpty then
-    throw <| IO.userError "self-test failed: planted Compression -> IxVM.Source leak was not rejected"
-  -- Negative control D: Compression reaching an unratcheted `IxVMRefinement.Endpoint.*` -> REJECTED!
+    throw <| IO.userError "self-test failed: planted Compression -> IxVM_A.Source leak was not rejected"
+  -- Negative control D: Compression reaching an unratcheted `IxVM_A_Refinement.Endpoint.*` -> REJECTED!
   let compEpLeak :=
     (cleanGraph.insert "IxCCAiur.Compression.Planted" #["Ix.NewHelper"]).insert
-      "Ix.NewHelper" #["IxVMRefinement.Endpoint.EvalSound"]
+      "Ix.NewHelper" #["IxVM_A_Refinement.Endpoint.EvalSound"]
   if (checkFences compEpLeak baseSets (checkPinned := false)).isEmpty then
     throw <| IO.userError "self-test failed: planted Compression -> unratcheted Endpoint leak was not rejected"
 
@@ -600,8 +600,8 @@ def run : IO UInt32 := do
   let aiurRoot := if ← (System.FilePath.mk "Aiur/Aiur.lean").pathExists then #["Aiur"] else #[]
   let aiurAll := aiurRoot ++ aiurMods
 
-  let ixvmMods ← collectModulesUnder "IxVM"
-  let ixvmRefMods ← collectModulesUnder "IxVMRefinement"
+  let ixvmMods ← collectModulesUnder "IxVM_A"
+  let ixvmRefMods ← collectModulesUnder "IxVM_A_Refinement"
   let ixvmAMods := ixvmMods ++ ixvmRefMods
 
   let ixccMods ← collectModulesUnder "IxCC"

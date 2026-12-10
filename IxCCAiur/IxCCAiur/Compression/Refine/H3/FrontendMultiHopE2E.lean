@@ -2038,7 +2038,7 @@ theorem compiled_frontend_multihop_transparent_fixed_ixvm_aggr_sharded_topoOrder
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -2066,7 +2066,7 @@ theorem compiled_frontend_4hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_v
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -2089,7 +2089,7 @@ theorem compiled_frontend_8hop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_v
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_transparent_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -2112,7 +2112,7 @@ theorem compiled_frontend_multihop_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrder
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -2140,7 +2140,7 @@ theorem compiled_frontend_4hop_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_v
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -2163,7 +2163,7 @@ theorem compiled_frontend_8hop_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_v
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -2185,7 +2185,7 @@ theorem compiled_frontend_multihop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrd
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -2212,7 +2212,7 @@ theorem compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -2234,7 +2234,7 @@ theorem compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -2498,7 +2498,7 @@ theorem compiled_frontend_multihop_transparent_fixed_ixvm_aggr_catalog_vset_e2e_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -2526,7 +2526,7 @@ theorem compiled_frontend_4hop_transparent_fixed_ixvm_aggr_catalog_vset_e2e_bits
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_transparent_fixed_ixvm_aggr_catalog_vset_e2e_bits_122_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -2549,7 +2549,7 @@ theorem compiled_frontend_8hop_transparent_fixed_ixvm_aggr_catalog_vset_e2e_bits
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_transparent_fixed_ixvm_aggr_catalog_vset_e2e_bits_122_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -2572,7 +2572,7 @@ theorem compiled_frontend_multihop_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -2600,7 +2600,7 @@ theorem compiled_frontend_4hop_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -2623,7 +2623,7 @@ theorem compiled_frontend_8hop_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -2645,7 +2645,7 @@ theorem compiled_frontend_multihop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -2672,7 +2672,7 @@ theorem compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e_bi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -2694,7 +2694,7 @@ theorem compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e_bi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_heterogeneous_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -2958,7 +2958,7 @@ theorem compiled_frontend_multihop_transparent_fixed_ixvm_aggr_dynamicLink_vset_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -2986,7 +2986,7 @@ theorem compiled_frontend_4hop_transparent_fixed_ixvm_aggr_dynamicLink_vset_e2e_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_transparent_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_122_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3009,7 +3009,7 @@ theorem compiled_frontend_8hop_transparent_fixed_ixvm_aggr_dynamicLink_vset_e2e_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_transparent_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_122_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3032,7 +3032,7 @@ theorem compiled_frontend_multihop_zk_pinnedVk_fixed_ixvm_aggr_dynamicLink_vset_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -3060,7 +3060,7 @@ theorem compiled_frontend_4hop_zk_pinnedVk_fixed_ixvm_aggr_dynamicLink_vset_e2e_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_zk_pinnedVk_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3083,7 +3083,7 @@ theorem compiled_frontend_8hop_zk_pinnedVk_fixed_ixvm_aggr_dynamicLink_vset_e2e_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_zk_pinnedVk_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3105,7 +3105,7 @@ theorem compiled_frontend_multihop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vse
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -3132,7 +3132,7 @@ theorem compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3154,7 +3154,7 @@ theorem compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdDynamicLinkVSetFails hΩ accepts sem batchClaim entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_heterogeneous_fixed_ixvm_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3419,7 +3419,7 @@ theorem compiled_frontend_multihop_transparent_fixed_ixvm_aggr_linkedCheckEnv_vs
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -3447,7 +3447,7 @@ theorem compiled_frontend_4hop_transparent_fixed_ixvm_aggr_linkedCheckEnv_vset_e
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_transparent_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_122_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3470,7 +3470,7 @@ theorem compiled_frontend_8hop_transparent_fixed_ixvm_aggr_linkedCheckEnv_vset_e
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopTransparentPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_transparent_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_122_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3493,7 +3493,7 @@ theorem compiled_frontend_multihop_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vs
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -3521,7 +3521,7 @@ theorem compiled_frontend_4hop_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vset_e
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3544,7 +3544,7 @@ theorem compiled_frontend_8hop_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vset_e
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopZkPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3566,7 +3566,7 @@ theorem compiled_frontend_multihop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   obtain ⟨hpinF_facts, -, -, hFront⟩ :=
     compiled_frontend_elab_ixon_lite_certified_bits_124_withCap cF hbudF hbF hexF hkF hsysF hdecF
@@ -3593,7 +3593,7 @@ theorem compiled_frontend_4hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 3) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
@@ -3615,7 +3615,7 @@ theorem compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     FourStageMultiHopHeterogeneousPcdConclusion rowCapF entryIdxF keyF sysF TF (m := 7) hops
       kA TA sysA kV TV sysV idxV rowCap
-      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
+      (fun (preparedA : Aiur.Modules.Prepared progA) argsOf execChildren => Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV)
       (fun claimsF => FrontendPcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked entryIdxF claimsF kA kV idxV) := by
   exact compiled_frontend_multihop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap hΩ
     hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids

@@ -9,7 +9,7 @@ import Ix.Cert.ProgramBridge.OuterSourceSound
 import Ix.Cert.ProgramBridge.OuterZkSourceSound
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.CompiledLeaf
-import Ix.Cert.Aggr.HandwrittenAggrPcd
+import Ix.Cert.Aggr.MultiStarkAggrPcd
 import IxCCAiur.Sq8PartitionCoherence
 import CertiFriProofs.P3.VerifyBytesPinnedMultiBaseTight
 
@@ -5839,7 +5839,7 @@ Sharded `PartitionGlue` & `CompiledLeaf` in `VSet.{u}` (122–123 bits):**
 Pins `AggregateProgramAstPinned MultiStark.aggregateProgram = true`,
 `RecursionVerifierAstPinned MultiStark.recursionProgram = true`, `Nonempty (ModulesArtifact l.prepared)`,
 and `IxVMKeyPinFacts`, and composes 124-bit `outerVerify_source_sound_closed` with 123-bit
-`HandwrittenAggrPcd.handwritten_aggr_parametric_pcd_depth_bits_123` + certified compiled IxVM over
+`MultiStarkAggrPcd.handwritten_aggr_parametric_pcd_depth_bits_123` + certified compiled IxVM over
 ONE shared `ByteAns` random oracle via `threeStageJointExp`. -/
 theorem compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap
     {vkA : ByteArray} {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
@@ -6087,7 +6087,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
           Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
-          (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+          (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
         ∀ (A : Type) (adv : (Digest × Digest) × ByteArray → OracleComp ByteAns A) (Q WO : ℕ),
           (∀ p, (adv p).QueryBound Q) →
           (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
@@ -6111,7 +6111,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
           ∃ (Valid : Log ByteAns → ByteNode → Prop)
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-              Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+              Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
             (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             let p := prob (fun out l =>
@@ -6590,7 +6590,7 @@ theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
           Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
-          (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+          (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
         ∀ (A : Type) (adv : (Digest × Digest) × ByteArray → OracleComp ByteAns A) (Q : ℕ),
           (∀ p, (adv p).QueryBound Q) →
           ∀ (outerOut : (Digest × Digest) × A → ByteArray × ByteArray)
@@ -6613,7 +6613,7 @@ theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits
           ∃ (Valid : Log ByteAns → ByteNode → Prop)
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-              Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+              Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
             (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             let p := prob (fun out l =>
@@ -7121,7 +7121,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_st
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
           Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
-          (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+          (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
         ∀ (A : Type) (adv : (Digest × Digest) × ByteArray → OracleComp ByteAns A) (Q WO : ℕ),
           (∀ p, (adv p).QueryBound Q) →
           (∀ p, (adv p).QueryCost (transcriptLoad .v6Single 2) WO) →
@@ -7145,7 +7145,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_st
           ∃ (Valid : Log ByteAns → ByteNode → Prop)
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-              Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+              Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
             (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             let p := prob (fun out l =>
@@ -7602,7 +7602,7 @@ theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
           Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
-          (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+          (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
         ∀ (A : Type) (adv : (Digest × Digest) × ByteArray → OracleComp ByteAns A) (Q : ℕ),
           (∀ p, (adv p).QueryBound Q) →
           ∀ (outerOut : (Digest × Digest) × A → ByteArray × ByteArray)
@@ -7625,7 +7625,7 @@ theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_
           ∃ (Valid : Log ByteAns → ByteNode → Prop)
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-              Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+              Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
             (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             let p := prob (fun out l =>
@@ -8339,7 +8339,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset
           ChildKnowledgeAfter
             (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
             Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
-            (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+            (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
           ∀ (A : Type) (adv : (Digest × Digest) × ByteArray → OracleComp ByteAns A) (Q : ℕ),
             (∀ p, (adv p).QueryBound Q) →
             ∀ (outerOut : (Digest × Digest) × A → ByteArray × ByteArray)
@@ -8362,7 +8362,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset
             ∃ (Valid : Log ByteAns → ByteNode → Prop)
               (ch : Log ByteAns → ByteNode → List ByteNode),
               (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-                Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+                Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
               (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
               (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
               let p := prob (fun out l =>
@@ -8658,7 +8658,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_12
           ChildKnowledgeAfter
             (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
             Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
-            (Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+            (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
           ∀ (A : Type) (adv : (Digest × Digest) × ByteArray → OracleComp ByteAns A) (Q : ℕ),
             (∀ p, (adv p).QueryBound Q) →
             ∀ (outerOut : (Digest × Digest) × A → ByteArray × ByteArray)
@@ -8681,7 +8681,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_12
             ∃ (Valid : Log ByteAns → ByteNode → Prop)
               (ch : Log ByteAns → ByteNode → List ByteNode),
               (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
-                Ix.Cert.Aggr.HandwrittenAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+                Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
               (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
               (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
               let p := prob (fun out l =>

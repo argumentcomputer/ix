@@ -124,30 +124,30 @@ def packDigestNames : List String :=
   multistark_closure% "Blake3::pack_digest"
 
 private theorem packDigest_fn_agree (name : String) (hn : name ∈ packDigestNames) :
-    (∀ args, MultiStarkSource.Aggregate.W.prepare name args = IxVM.source.world.prepare name args) ∧
+    (∀ args, MultiStarkSource.Aggregate.W.prepare name args = IxVM_A.source.world.prepare name args) ∧
     (∀ args types locals expr, MultiStarkSource.Aggregate.W.prepare name args = .ok (types, locals, expr) →
-      Closed MultiStarkSource.Aggregate.W IxVM.source.world (· ∈ packDigestNames) types expr) := by
+      Closed MultiStarkSource.Aggregate.W IxVM_A.source.world (· ∈ packDigestNames) types expr) := by
   simp only [packDigestNames, List.mem_cons, List.not_mem_nil, or_false] at hn
   rcases hn with rfl | rfl | rfl | rfl | rfl
-  · exact agree_fn MultiStarkSource.Aggregate.UInt8.to_field.lookup IxVM.UInt8.to_field.lookup
+  · exact agree_fn MultiStarkSource.Aggregate.UInt8.to_field.lookup IxVM_A.UInt8.to_field.lookup
       rfl (by simp [MultiStarkSource.Aggregate.UInt8.to_field, Ty.toCore, coreFree])
       (by decide)
-  · exact agree_fn MultiStarkSource.Aggregate.UInt32.compact.lookup IxVM.UInt32.compact.lookup
+  · exact agree_fn MultiStarkSource.Aggregate.UInt32.compact.lookup IxVM_A.UInt32.compact.lookup
       rfl (by simp [MultiStarkSource.Aggregate.UInt32.compact, Ty.toCore, coreFree, coreFreeList])
       (by decide)
-  · exact agree_fn MultiStarkSource.Aggregate.UInt32.compact_field.lookup IxVM.UInt32.compact_field.lookup
+  · exact agree_fn MultiStarkSource.Aggregate.UInt32.compact_field.lookup IxVM_A.UInt32.compact_field.lookup
       rfl (by simp [MultiStarkSource.Aggregate.UInt32.compact_field, Ty.toCore, coreFree])
       (by decide)
-  · exact agree_fn MultiStarkSource.Aggregate.Blake3.pack_word.lookup IxVM.Blake3.pack_word.lookup
+  · exact agree_fn MultiStarkSource.Aggregate.Blake3.pack_word.lookup IxVM_A.Blake3.pack_word.lookup
       rfl (by simp [MultiStarkSource.Aggregate.Blake3.pack_word, Ty.toCore, coreFree, coreFreeList])
       (by decide)
-  · exact agree_fn MultiStarkSource.Aggregate.Blake3.pack_digest.lookup IxVM.Blake3.pack_digest.lookup
+  · exact agree_fn MultiStarkSource.Aggregate.Blake3.pack_digest.lookup IxVM_A.Blake3.pack_digest.lookup
       rfl (by simp [MultiStarkSource.Aggregate.Blake3.pack_digest, Ty.toCore, coreFree, coreFreeList])
       (by decide)
 
 /-- The aggregator's world and IxVM's agree on `Blake3::pack_digest`. -/
 theorem packDigest_agree :
-    Agree MultiStarkSource.Aggregate.W IxVM.source.world (· ∈ packDigestNames) where
+    Agree MultiStarkSource.Aggregate.W IxVM_A.source.world (· ∈ packDigestNames) where
   prepare name hn := (packDigest_fn_agree name hn).1
   closed name hn := (packDigest_fn_agree name hn).2
 
@@ -168,7 +168,7 @@ theorem packDigest_cvBytes (cv : _root_.Blake3.Pure.CV) (k : Fin 8) :
 
 private theorem pack_word_spec_ix {w : UInt32} {r : SourceValue F} {h h' : Heap F}
     {calls : List (Call F)}
-    (ev : ObsFn IxVM.source.world "Blake3::pack_word" [IxVM.Refinement.Ingress.wv w] h r h' calls) :
+    (ev : ObsFn IxVM_A.source.world "Blake3::pack_word" [IxVM.Refinement.Ingress.wv w] h r h' calls) :
     r = .field (((_root_.Blake3.Pure.wordBytes w)[0].toNat +
       256 * (_root_.Blake3.Pure.wordBytes w)[1].toNat +
       65536 * (_root_.Blake3.Pure.wordBytes w)[2].toNat +
@@ -192,7 +192,7 @@ private theorem wordBytes_packed (w : UInt32) :
 
 theorem pack_digest_spec_ix {cv : _root_.Blake3.Pure.CV} {r : SourceValue F}
     {h h' : Heap F} {calls : List (Call F)}
-    (ev : ObsFn IxVM.source.world "Blake3::pack_digest" [IxVM.Refinement.Ingress.vecV cv] h r h' calls) :
+    (ev : ObsFn IxVM_A.source.world "Blake3::pack_digest" [IxVM.Refinement.Ingress.vecV cv] h r h' calls) :
     r = .tuple [natV (cv[0]).toNat, natV (cv[1]).toNat, natV (cv[2]).toNat, natV (cv[3]).toNat,
                 natV (cv[4]).toNat, natV (cv[5]).toNat, natV (cv[6]).toNat, natV (cv[7]).toNat] ∧
       h' = h := by
@@ -272,9 +272,9 @@ private theorem blake3Names_subset_bytesToAddrNames :
     simp
 
 private theorem bytesToAddr_fn_agree (name : String) (hn : name ∈ bytesToAddrNames) :
-    (∀ args, MultiStarkSource.Aggregate.W.prepare name args = IxVM.source.world.prepare name args) ∧
+    (∀ args, MultiStarkSource.Aggregate.W.prepare name args = IxVM_A.source.world.prepare name args) ∧
     (∀ args types locals expr, MultiStarkSource.Aggregate.W.prepare name args = .ok (types, locals, expr) →
-      Closed MultiStarkSource.Aggregate.W IxVM.source.world (· ∈ bytesToAddrNames) types expr) := by
+      Closed MultiStarkSource.Aggregate.W IxVM_A.source.world (· ∈ bytesToAddrNames) types expr) := by
   by_cases hmem : name ∈ MultiStarkSource.Aggregate.Hash.blake3Names
   · exact ⟨MultiStarkSource.Aggregate.Hash.blake3_agree.prepare name hmem,
       fun args types locals expr hp =>
@@ -295,19 +295,19 @@ private theorem bytesToAddr_fn_agree (name : String) (hn : name ∈ bytesToAddrN
         | exact .inr (.inr rfl)
         | exact absurd (by simp [MultiStarkSource.Aggregate.Hash.blake3Names]) hmem
     rcases hextra with rfl | rfl | rfl
-    · exact agree_fn MultiStarkSource.Aggregate.UInt32.to_bytes.lookup IxVM.UInt32.to_bytes.lookup
+    · exact agree_fn MultiStarkSource.Aggregate.UInt32.to_bytes.lookup IxVM_A.UInt32.to_bytes.lookup
         rfl (by simp [MultiStarkSource.Aggregate.UInt32.to_bytes, Ty.toCore, coreFree, coreFreeList])
         (by decide)
-    · exact agree_fn MultiStarkSource.Aggregate.Blake3.digest_bytes.lookup IxVM.Blake3.digest_bytes.lookup
+    · exact agree_fn MultiStarkSource.Aggregate.Blake3.digest_bytes.lookup IxVM_A.Blake3.digest_bytes.lookup
         rfl (by simp [MultiStarkSource.Aggregate.Blake3.digest_bytes, Ty.toCore, coreFree, coreFreeList])
         (by decide)
-    · exact agree_fn MultiStarkSource.Aggregate.Blake3.bytes_to_addr.lookup IxVM.Blake3.bytes_to_addr.lookup
+    · exact agree_fn MultiStarkSource.Aggregate.Blake3.bytes_to_addr.lookup IxVM_A.Blake3.bytes_to_addr.lookup
         rfl (by simp [MultiStarkSource.Aggregate.Blake3.bytes_to_addr, Ty.toCore, coreFree])
         (by decide)
 
 /-- The aggregator's world and IxVM's agree on `Blake3::bytes_to_addr`. -/
 theorem bytesToAddr_agree :
-    Agree MultiStarkSource.Aggregate.W IxVM.source.world (· ∈ bytesToAddrNames) where
+    Agree MultiStarkSource.Aggregate.W IxVM_A.source.world (· ∈ bytesToAddrNames) where
   prepare name hn := (bytesToAddr_fn_agree name hn).1
   closed name hn := (bytesToAddr_fn_agree name hn).2
 

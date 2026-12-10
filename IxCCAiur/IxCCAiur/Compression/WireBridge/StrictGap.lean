@@ -1,7 +1,7 @@
 import IxCCAiur.Compression.WireBridge.Row11BufferBound
 import IxCCAiur.Compression.WireBridge.ChildWeak
 import IxCCAiur.Compression.WireBridge.NativeRootConsumer
-import Ix.Cert.Aggr.HandwrittenAggrPcd
+import Ix.Cert.Aggr.MultiStarkAggrPcd
 import IxCCAiur.IxVM.CompiledEndToEnd
 import IxCCAiur.IxVM.CompiledDriverBridge
 import CertiFriProofs.P3.ChallengerUniform
@@ -17,7 +17,7 @@ Row 12 of `docs/deployed-verifier-gaps.md`) and composes:
 1. `WireBridge.Row11BufferBound` (all 4 Row-11 BLAKE3 challenger-buffer bounds from wire sizes
    `≤ 2^64`, `MAX_BATCH_ROWS = 2^39`, and single-trace `logDegree ≤ 30`),
 2. `WireBridge.ChildWeak` (Rows 5 & 13 unconditional, `restDerivedBQ (fun _ => 0)` discharged),
-3. `Ix.Cert.Aggr.HandwrittenAggrPcd` §§7–8 (`Pinned.verifyBatchBytesPinnedWeak` 123-bit PCD), and
+3. `Ix.Cert.Aggr.MultiStarkAggrPcd` §§7–8 (`Pinned.verifyBatchBytesPinnedWeak` 123-bit PCD), and
 4. `IxCCAiur.IxVM.{CompiledEndToEnd,CompiledDriverBridge}` (certified compiled-IxVM leaves)
 
 into concrete end-to-end **weak-mirror-free**, **explicitly-ROM-quantified** compiled-IxVM
@@ -1140,7 +1140,7 @@ section TwoKeyWeakHeadroom
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.Aggr.RecursionPinnedTight Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.RecursionPcdKinds
-open Ix.Cert.Aggr.HandwrittenAggrPcd
+open Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned
 open CertiFri.Exec.Stark
 open CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned CertiFri.P3.ByteLinkPinnedFixed
@@ -1464,7 +1464,7 @@ section WeakChildBridge
 open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
-open Ix.Cert.Aggr.HandwrittenAggrPcd
+open Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
 open CertiFri.Exec.Stark
@@ -1720,7 +1720,7 @@ open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
 open Ix.Cert.Aggr Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.Aggr.RecursionPinnedTight Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.RecursionPcdKinds
-open Ix.Cert.Aggr.HandwrittenAggrPcd
+open Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
@@ -2034,7 +2034,7 @@ Composes:
 1. `Row11BufferBound` (all 4 Row-11 BLAKE3 challenger-buffer bounds from `≤ 2^64` wire sizes,
    `MAX_BATCH_ROWS = 2^39`, and single-trace `logDegree ≤ 30`),
 2. `ChildWeak` (Rows 5 & 13 unconditional, `restDerivedBQ` discharged — ZERO `MirrorRunnableFull`),
-3. `HandwrittenAggrPcd` §§7–8 (`Pinned.verifyBatchBytesPinnedWeak` 123-bit PCD),
+3. `MultiStarkAggrPcd` §§7–8 (`Pinned.verifyBatchBytesPinnedWeak` 123-bit PCD),
 4. Certified compiled-IxVM leaf soundness (`IxVMCompiledConclusion V`), and
 5. Explicit `SampleRomBad` (`SampleBound 64` & `SampleBound 256` rejection-sampling failure +
    transcript collision) quantified directly inside the `ByteAns` ROM experiment and strictly

@@ -29,7 +29,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -45,7 +45,7 @@ jobs:
         run: |
           ixa_hash=$(git rev-parse \
             HEAD:lean-toolchain HEAD:lake-manifest.json \
-            HEAD:Aiur HEAD:IxVM HEAD:MultiStark | sha256sum | cut -d' ' -f1)
+            HEAD:Aiur HEAD:IxVM_A HEAD:MultiStark | sha256sum | cut -d' ' -f1)
           ixvmc_trees=(
             HEAD:lean-toolchain HEAD:lake-manifest.json
             HEAD:Ix HEAD:IxCK HEAD:IxCC HEAD:IxCCAiur HEAD:Aiur
@@ -71,7 +71,7 @@ jobs:
           key: ${{ steps.ixa-key.outputs.ixvmc_key }}
       - name: Build IxTests, IxVMTests, ix and IxVM exporter
         run: |
-          lake build --wfail IxTests IxVMTests ix ixvm/ixvm
+          lake build --wfail IxTests IxVMTests ix ixvm_a/ixvm-a
           cargo build --release --locked -p ixvm -p stark-verifier -p ix-prover \
             --features aiur/parallel,ixvm/parallel,stark-verifier/parallel,ix-prover/parallel \
             --bin ixvm-proof --bin stark-verifier --bin ix-prover
@@ -87,7 +87,7 @@ jobs:
           OUT_DIR: ${{ runner.temp }}/ci-artifacts
         run: |
           mkdir -p "$OUT_DIR"
-          lake env IxVM/.lake/build/bin/ixvm export-claim-trace "$OUT_DIR/ixvm.ixa"
+          lake env IxVM_A/.lake/build/bin/ixvm-a export-claim-trace "$OUT_DIR/ixvm.ixa"
       - name: Compile Init+Std reference artifact for admission-hash-diff-initstd
         run: lake env .lake/build/bin/IxTests initstd-reference
       - name: Run ci:nightly host sweeps
@@ -167,7 +167,7 @@ jobs:
           path: |
             .lake
             Aiur/.lake
-            IxVM/.lake
+            IxVM_A/.lake
             MultiStark/.lake
             IxCC/.lake
             IxCCAiur/.lake
@@ -198,7 +198,7 @@ jobs:
           path: |
             .lake
             Aiur/.lake
-            IxVM/.lake
+            IxVM_A/.lake
             MultiStark/.lake
             IxCC/.lake
             IxCCAiur/.lake

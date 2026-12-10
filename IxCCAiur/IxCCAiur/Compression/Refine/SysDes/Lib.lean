@@ -2,7 +2,7 @@ import IxCCAiur.Compression.Refine.Rep.Names
 import IxCCAiur.Compression.Refine.SysDes.Mirror
 import Ix.Cert.MultiStarkSource.Rows
 import Ix.Cert.MultiStarkSource.Blake3
-import Ix.IxVM.Refinement.Deserialize
+import Ix.IxVM_A.Refinement.Deserialize
 import Ix.Cert.MultiStarkSource.Obs.MLib
 
 /-! # Library contracts of the key and claims readers (`Refine.SysDes.Lib`)
@@ -124,7 +124,7 @@ def libNames : List String :=
     multistark_closure% "UInt8::bit_decomposition"
 
 /-- **The aggregator's world and IxVM's agree on these library functions.** -/
-theorem lib_agree : Agree W IxVM.source.world (· ∈ libNames) :=
+theorem lib_agree : Agree W IxVM_A.source.world (· ∈ libNames) :=
   agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
 
 /-- The little-endian value of eight bytes. -/

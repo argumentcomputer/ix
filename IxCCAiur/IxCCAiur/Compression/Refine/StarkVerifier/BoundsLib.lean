@@ -2,10 +2,10 @@ import IxCCAiur.Compression.Refine.StarkVerifier.BatchLeaves
 import IxCCAiur.Compression.RowBudgetSpec
 import Ix.Cert.MultiStarkSource.Blake3
 import Ix.Cert.MultiStarkSource.Rows
-import IxVMRefinement.Lib.Words
-import IxVMRefinement.Lib.WordSub
-import IxVMRefinement.Lib.WordHints
-import IxVMRefinement.Nat.WordMul
+import IxVM_A_Refinement.Lib.Words
+import IxVM_A_Refinement.Lib.WordSub
+import IxVM_A_Refinement.Lib.WordHints
+import IxVM_A_Refinement.Nat.WordMul
 
 /-! # Word and field library functions in the aggregator's world (`Refine.StarkVerifier.BoundsLib`)
 
@@ -91,12 +91,12 @@ def libNames : List String :=
   multistark_closure% "Fields::is_zero" ++ multistark_closure% "UInt8::to_field"
 
 /-- **The aggregator's world and IxVM's agree on the word library.** -/
-theorem lib_agree : Agree W IxVM.source.world (· ∈ libNames) :=
+theorem lib_agree : Agree W IxVM_A.source.world (· ∈ libNames) :=
   agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
 
 theorem toIxVM {name : String} {args : List (SourceValue F)} {h h' : Heap F}
     {r : SourceValue F} (hn : name ∈ libNames) (ev : EvalFn W name args h r h') :
-    ∃ cs, ObsFn IxVM.source.world name args h r h' cs :=
+    ∃ cs, ObsFn IxVM_A.source.world name args h r h' cs :=
   (EvalFn.transfer lib_agree ev hn).observe
 
 /-! ## Specifications in the aggregator's world -/

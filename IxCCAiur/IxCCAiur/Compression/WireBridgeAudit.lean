@@ -1062,14 +1062,14 @@ fun dV dA n =>
 /-- info: @WireBridge.NativeRootConsumer.ix_aggregation_consumer_sound_pcd_tight : ∀ {vkA vkV : ByteArray}
   {kA kV : CertiFri.P3.Wire.Key} {TA : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
   {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {groups : List (String × List String)}
-  {id : String → Except String ℕ} {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F},
+  {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F},
   CertiFri.P3.Wire.decodeKey vkA = some kA →
     (Ix.Cert.MultiStark.Pinned.aiurProfile kA).keyChecksPinnedImported CertiFri.Stark.Preset.binary vkA TA false true =
         true →
       kA.toPinnedSystem = some sysA →
         CertiFri.P3.Wire.decodeKey vkV = some kV →
           Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
-            IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
+            IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
               Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok kV →
                 kV.toPinnedSystem = some sysV →
                   Ix.Cert.IxVMBridge.rootChecksB cert

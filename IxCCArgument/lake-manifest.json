@@ -113,10 +113,10 @@
     {
       "type": "path",
       "scope": "",
-      "name": "ixvm",
+      "name": "ixvm_a",
       "manifestFile": "lake-manifest.json",
       "inherited": true,
-      "dir": "../IxVM",
+      "dir": "../IxVM_A",
       "configFile": "lakefile.lean"
     },
     {

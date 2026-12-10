@@ -124,10 +124,10 @@ info: @Ix.Cert.IxVMBridge.ixvm_two_run_soundness_end_to_end : ∀ {vkBytes : Byt
 
 /--
 info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey : ∀ {groups : List (String × List String)} {id : String → Except String ℕ}
-  {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F} {key : CertiFri.P3.Wire.Key}
+  {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F} {key : CertiFri.P3.Wire.Key}
   {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
   Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
-    IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
+    IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
       Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok key →
         key.toPinnedSystem = some sys →
           ∀
@@ -147,10 +147,10 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey : ∀ {groups : List (String × Lis
 
 /--
 info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks : ∀ {groups : List (String × List String)}
-  {id : String → Except String ℕ} {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F}
+  {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F}
   {key : CertiFri.P3.Wire.Key} {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
   Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
-    IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
+    IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
       Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok key →
         key.toPinnedSystem = some sys →
           Ix.Cert.IxVMBridge.rootChecksB cert
@@ -169,10 +169,10 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks : ∀ {groups : List (Str
 
 /--
 info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks : ∀ {groups : List (String × List String)}
-  {id : String → Except String ℕ} {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F}
+  {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F}
   {key : CertiFri.P3.Wire.Key} {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
   Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
-    IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
+    IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
       Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok key →
         key.toPinnedSystem = some sys →
           Ix.Cert.IxVMBridge.rootChecksB cert

@@ -2,7 +2,7 @@ import IxCCAiur.Compression.Refine.Transcript.Absorb
 import Ix.Cert.MultiStarkSource.Obs.MTranscript
 import Ix.Cert.MultiStarkSource.Blake3
 import Ix.Cert.MultiStarkSource.LeafHash
-import IxVMRefinement.Lib.Words
+import IxVM_A_Refinement.Lib.Words
 
 /-! # Challenge bits against the mirror (`Refine.Transcript`)
 
@@ -138,7 +138,7 @@ theorem take_bits_refines : ∀ (n : Nat) {bs : BitList} {bp r : SourceValue F} 
 
 def bitNames : List String := multistark_closure% "UInt8::bit_decomposition"
 
-theorem bit_agree : MultiStarkSource.Transfer.Agree W IxVM.source.world (· ∈ bitNames) :=
+theorem bit_agree : MultiStarkSource.Transfer.Agree W IxVM_A.source.world (· ∈ bitNames) :=
   MultiStarkSource.Transfer.agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
 
 /-- **`UInt8::bit_decomposition(x)`** of a mirror byte is its eight bits. -/

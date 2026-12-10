@@ -5,7 +5,7 @@ set_option autoImplicit false
 /-! # The runnable root-message checks of `verify_claim`
 
 The root message of `verify_claim(d)` and the checks `rootChecksB` on a certified compilation of
-`IxVM.source`, evaluated at the zero digest. This module holds definitions only, so a runner can
+`IxVM_A.source`, evaluated at the zero digest. This module holds definitions only, so a runner can
 evaluate the checks on the real compilation; `Ix.Cert.IxVMBridge.RootFacts` proves that they give
 the root-message facts for every digest (`rootChecksB_spec`, `rootFacts_of_checks`).
 -/
@@ -20,21 +20,21 @@ open Aiur.Tiling.Grouped (allChips)
 abbrev fieldTupleTy (n : ℕ) : Ty := .tuple (List.replicate n .field)
 
 /-- The argument of `verify_claim(d)`: the tuple of the eight words of `d`. -/
-def digestWire (d : (Fin 8 → IxVM.F)) : WireValue IxVM.F := ⟨fieldTupleTy 8, List.ofFn d⟩
+def digestWire (d : (Fin 8 → IxVM_A.F)) : WireValue IxVM_A.F := ⟨fieldTupleTy 8, List.ofFn d⟩
 
 /-- The output of `verify_claim`: the unit tuple. -/
-def unitWireFp : WireValue IxVM.F := ⟨fieldTupleTy 0, []⟩
+def unitWireFp : WireValue IxVM_A.F := ⟨fieldTupleTy 0, []⟩
 
 /-- The source message of `verify_claim(d)`. -/
-def entryMessage (d : (Fin 8 → IxVM.F)) : Message IxVM.F := ⟨IxVM.entry, [digestWire d], unitWireFp⟩
+def entryMessage (d : (Fin 8 → IxVM_A.F)) : Message IxVM_A.F := ⟨IxVM_A.entry, [digestWire d], unitWireFp⟩
 
 /-- The root message of `verify_claim(d)`: its message in the compiled system. -/
-def rootMessage {id : String → Except String Nat} (cert : IxVM.CompiledCert id) (d : (Fin 8 → IxVM.F)) :
-    Message IxVM.F :=
+def rootMessage {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id) (d : (Fin 8 → IxVM_A.F)) :
+    Message IxVM_A.F :=
   Erasure.message cert.compiled.system (entryMessage d)
 
 /-- The zero digest. -/
-def zeroDigest : Fin 8 → IxVM.F := fun _ => 0
+def zeroDigest : Fin 8 → IxVM_A.F := fun _ => 0
 
 
 /-! ## A callable numbering computed once
@@ -143,8 +143,8 @@ end Fast
 
 /-- **The shape check, with the map claims computed once and the comparisons grouped by
 key.** -/
-def shapedCheckFast (source : Circuit.System IxVM.F) (chips : List (Chip IxVM.F))
-    (idOf : String → Nat) (root : Message IxVM.F) (bound : Nat) : Bool :=
+def shapedCheckFast (source : Circuit.System IxVM_A.F) (chips : List (Chip IxVM_A.F))
+    (idOf : String → Nat) (root : Message IxVM_A.F) (bound : Nat) : Bool :=
   let claims := source.mapClaims
   let claimShapes := groupBy (K := String) Message.channel Erasure.messageShape claims
   let chipSigs := groupBy (K := String) Chip.name Erasure.signature chips
@@ -162,8 +162,8 @@ def shapedCheckFast (source : Circuit.System IxVM.F) (chips : List (Chip IxVM.F)
   (ch.all fun x => (byId.getD (idOf x) []).length ≤ 1) &&
   (ch.all fun x => decide (idOf x < bound))
 
-theorem shapedCheckFast_spec {source : Circuit.System IxVM.F} {chips : List (Chip IxVM.F)}
-    {idOf : String → Nat} {root : Message IxVM.F} {bound : Nat}
+theorem shapedCheckFast_spec {source : Circuit.System IxVM_A.F} {chips : List (Chip IxVM_A.F)}
+    {idOf : String → Nat} {root : Message IxVM_A.F} {bound : Nat}
     (h : shapedCheckFast source chips idOf root bound = true) :
     Shaped source chips idOf root bound := by
   simp only [shapedCheckFast, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq,
@@ -204,8 +204,8 @@ theorem shapedCheckFast_spec {source : Circuit.System IxVM.F} {chips : List (Chi
     exact hbound x hx
 
 /-- `Shaped` gives `Shaped.check`. -/
-theorem shapedCheck_of_shaped {source : Circuit.System IxVM.F} {chips : List (Chip IxVM.F)}
-    {idOf : String → Nat} {root : Message IxVM.F} {bound : Nat}
+theorem shapedCheck_of_shaped {source : Circuit.System IxVM_A.F} {chips : List (Chip IxVM_A.F)}
+    {idOf : String → Nat} {root : Message IxVM_A.F} {bound : Nat}
     (h : Shaped source chips idOf root bound) :
     Shaped.check source chips idOf root bound = true := by
   obtain ⟨calls, maps, rootChip, rootMaps, memory, ids, idBound⟩ := h
@@ -234,11 +234,11 @@ theorem shapedCheck_of_shaped {source : Circuit.System IxVM.F} {chips : List (Ch
     · exact Or.inl hn
 
 /-- **The checks of the root message, as one runnable test.** -/
-def rootChecksB {id : String → Except String Nat} (cert : IxVM.CompiledCert id)
+def rootChecksB {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id)
     (callableId : String → Nat) (idx : ℕ) : Bool :=
-  !cert.cfg.recursive IxVM.entry &&
-    !cert.cfg.names.contains IxVM.entry &&
-    (match cert.compiled.system.findChip? IxVM.entry with
+  !cert.cfg.recursive IxVM_A.entry &&
+    !cert.cfg.names.contains IxVM_A.entry &&
+    (match cert.compiled.system.findChip? IxVM_A.entry with
       | some target =>
         decide (Erasure.messageShape (entryMessage zeroDigest) = Erasure.signature target)
       | none => true) &&
@@ -248,6 +248,6 @@ def rootChecksB {id : String → Except String Nat} (cert : IxVM.CompiledCert id
         (Erasure.rawROM ⟨[]⟩) (rootMessage cert zeroDigest) with
       | .ok () => true
       | .error _ => false) &&
-    callableId IxVM.entry == idx
+    callableId IxVM_A.entry == idx
 
 end Ix.Cert.IxVMBridge

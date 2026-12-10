@@ -6,8 +6,8 @@ import Ix.Cert.IxVMBridge.Budget
 import Ix.Cert.IxVMBridge.ShardedRom
 import Ix.Cert.IxVMBridge.ShardedCheckMemo
 import Ix.Cert.IxVMBridge.ClaimsBytes
-import IxVM.CompiledCert
-import Ix.IxVM.Consistency.TableValid
+import IxVM_A.CompiledCert
+import Ix.IxVM_A.Consistency.TableValid
 
 set_option autoImplicit false
 
@@ -23,7 +23,7 @@ The key bytes are produced by the Rust compiler from the IxVM package; nothing i
 them. `IxVMLink key sys T idx` collects, as one named hypothesis, what the composition needs to
 know about them:
 
-* a certified compilation `cert : IxVM.CompiledCert id` of `IxVM.source` at `verify_claim`, its
+* a certified compilation `cert : IxVM_A.CompiledCert id` of `IxVM_A.source` at `verify_claim`, its
   grouping plan and the lowering parameters (`fixedMaps`, `romWidths`, `logBlowup = 2`,
   `segmented`, `extDegree = 3`, vectorized ROM);
 * `KeyGraphSem`: evaluating the graph of every circuit of the key's system `sys` on any row gives
@@ -74,7 +74,7 @@ open Aiur.Generic.SourceSemantics (Call ObsFn)
 open IxVM.Refinement (CircuitSound digestValue verifyClaim)
 
 /-- The lowered system of the IxVM compilation at the production lowering parameters. -/
-abbrev loweredOf {id : String → Except String Nat} (cert : IxVM.CompiledCert id)
+abbrev loweredOf {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id)
     (callableId : String → Nat) (fixedMaps : List FixedMapMeta) (romWidths : List Nat) :
     List (CompiledCircuit Fp) :=
   lowerFullSystem callableId cert.plan fixedMaps romWidths 2 true 3 .vectorized
@@ -83,7 +83,7 @@ abbrev loweredOf {id : String → Except String Nat} (cert : IxVM.CompiledCert i
 structure IxVMLink (key : Key) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
     (idx : ℕ) where
   id : String → Except String Nat
-  cert : IxVM.CompiledCert id
+  cert : IxVM_A.CompiledCert id
   callableId : String → Nat
   idOk : ∀ x n, id x = .ok n → n = callableId x
   fixedMaps : List FixedMapMeta
@@ -107,9 +107,9 @@ structure IxVMLink (key : Key) (sys : System Goldilocks Digest) (T : FixedTrace 
   wiresOf : Digest8 → List (WireValue Fp)
   output : WireValue Fp
   result : Value Fp
-  signed : ∀ d, Erasure.Signed cert.compiled.system ⟨IxVM.entry, wiresOf d, output⟩
+  signed : ∀ d, Erasure.Signed cert.compiled.system ⟨IxVM_A.entry, wiresOf d, output⟩
   rooted : ∀ d, Depth.erase cert.cfg (rootOf d) =
-    Erasure.message cert.compiled.system ⟨IxVM.entry, wiresOf d, output⟩
+    Erasure.message cert.compiled.system ⟨IxVM_A.entry, wiresOf d, output⟩
   outside : ∀ d, (rootOf d).channel ∉ cert.cfg.names
   arguments : ∀ d, DecodesValues cert.specialized.program.enums (wiresOf d)
     (entryValues [digestValue d])
@@ -162,9 +162,9 @@ theorem consumer_of_fieldPlainBase {key : Key} {sys : System Goldilocks Digest}
       q.2.1.logDegrees.getD q.2.2.2 0 ≤ TwoAdicOps.twoAdicity (F := Goldilocks))
     (hlk : Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hclaims : batchClaimsFp pre = [claimFp idx d]) :
-    ∀ P : List (Aiur.Generic.SourceSemantics.Call IxVM.F) → Digest8 → Prop, CircuitSound P →
-      ∃ (value : Aiur.SourceValue IxVM.F) (heap : Aiur.Heap IxVM.F) (calls : List (Aiur.Generic.SourceSemantics.Call IxVM.F)),
-        ObsFn IxVM.source.world verifyClaim [digestValue d] [] value heap calls ∧ P calls d := by
+    ∀ P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Digest8 → Prop, CircuitSound P →
+      ∃ (value : Aiur.SourceValue IxVM_A.F) (heap : Aiur.Heap IxVM_A.F) (calls : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)),
+        ObsFn IxVM_A.source.world verifyClaim [digestValue d] [] value heap calls ∧ P calls d := by
   intro P hP
   set lowered := loweredOf L.cert L.callableId L.fixedMaps L.romWidths with hlowered
   obtain ⟨t, hsat⟩ := loweredSystemSatisfiedSharded_of_fieldPlainBase L.callableId L.cert.plan
@@ -287,10 +287,10 @@ theorem facts_of_accepted {key : Key} {sys : System Goldilocks Digest}
 `binding` claim) with calls `callsB` and some observed derivation of `verify_claim(dA)` (the
 typing claim) with calls `callsA` satisfy `IxVM.Consistency.ComposedSpec callsA callsB dA dB`. -/
 def Consumer2 (dA dB : Digest8) : Prop :=
-  ∃ (valueB : Aiur.SourceValue IxVM.F) (heapB : Aiur.Heap IxVM.F) (callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)),
-    ObsFn IxVM.source.world verifyClaim [digestValue dB] [] valueB heapB callsB ∧
-    ∃ (valueA : Aiur.SourceValue IxVM.F) (heapA : Aiur.Heap IxVM.F) (callsA : List (Aiur.Generic.SourceSemantics.Call IxVM.F)),
-      ObsFn IxVM.source.world verifyClaim [digestValue dA] [] valueA heapA callsA ∧
+  ∃ (valueB : Aiur.SourceValue IxVM_A.F) (heapB : Aiur.Heap IxVM_A.F) (callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)),
+    ObsFn IxVM_A.source.world verifyClaim [digestValue dB] [] valueB heapB callsB ∧
+    ∃ (valueA : Aiur.SourceValue IxVM_A.F) (heapA : Aiur.Heap IxVM_A.F) (callsA : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)),
+      ObsFn IxVM_A.source.world verifyClaim [digestValue dA] [] valueA heapA callsA ∧
       IxVM.Consistency.ComposedSpec.{0} callsA callsB dA dB
 
 /-- **Two statements of the circuit give the consumer statement.** -/
