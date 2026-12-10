@@ -63,6 +63,7 @@ def FoTyExtP.toGrounding : FoTyExtP → FoTyExt
   | .pair a b => .pair a.toGrounding b.toGrounding
   | .list t => .list t.toGrounding
   | .byteArray => .byteArray
+  | .array t => .array t.toGrounding
 
 /-- Convert `IxCC.Grounding.FoTyExt` back to production `FoTyExtP`. -/
 def foTyExtToProd : FoTyExt → FoTyExtP
@@ -73,6 +74,7 @@ def foTyExtToProd : FoTyExt → FoTyExtP
   | .pair a b => .pair (foTyExtToProd a) (foTyExtToProd b)
   | .list t => .list (foTyExtToProd t)
   | .byteArray => .byteArray
+  | .array t => .array (foTyExtToProd t)
 
 theorem foTyExtToProd_toGrounding (t : FoTyExt) : (foTyExtToProd t).toGrounding = t := by
   induction t with
@@ -83,6 +85,7 @@ theorem foTyExtToProd_toGrounding (t : FoTyExt) : (foTyExtToProd t).toGrounding 
   | pair _ _ iha ihb => simp [foTyExtToProd, FoTyExtP.toGrounding, iha, ihb]
   | list _ ih => simp [foTyExtToProd, FoTyExtP.toGrounding, ih]
   | byteArray => rfl
+  | array _ ih => simp [foTyExtToProd, FoTyExtP.toGrounding, ih]
 
 /-- Convert production `ExtSchemaP` to `IxCC.Grounding.ExtSchema`. -/
 def ExtSchemaP.toGrounding (sch : ExtSchemaP) : ExtSchema where
@@ -110,6 +113,7 @@ theorem foTyExtP_kexpr_eq (sch : ExtSchemaP) (κ : CId → KKey) (t : FoTyExtP) 
   | pair _ _ iha ihb => simp [FoTyExtP.kexpr, FoTyExt.kexpr, FoTyExtP.toGrounding, ExtSchemaP.toGrounding, iha, ihb]
   | list _ ih => simp [FoTyExtP.kexpr, FoTyExt.kexpr, FoTyExtP.toGrounding, ExtSchemaP.toGrounding, ih]
   | byteArray => rfl
+  | array _ ih => simp [FoTyExtP.kexpr, FoTyExt.kexpr, FoTyExtP.toGrounding, ExtSchemaP.toGrounding, ih]
 
 theorem extTypeStoredPB_eq (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
     (Sl : List CId) (t : FoTyExtP) :
@@ -128,6 +132,9 @@ theorem extTypeStoredPB_eq (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : C
     simp only [extTypeStoredPB, extTypeStoredB, FoTyExtP.toGrounding, ih]
     rfl
   | byteArray => rfl
+  | array _ ih =>
+    simp only [extTypeStoredPB, extTypeStoredB, FoTyExtP.toGrounding, ih]
+    rfl
 
 theorem rootCheckExtPB_eq (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
     (Sl : List CId) (ann : Src.Relevance.Ann) (root : CId)
@@ -241,6 +248,11 @@ theorem foValExtR_of_RPB {p : Program} {sch : ExtSchemaP} {κ : CId → KKey}
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, hL⟩ := h
     exact .byteArray pα (foValExtR_of_RPB (t := .list (.word .w8)) hL)
+  · rename_i t' c pα vList k te eList
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, hL⟩ := h
+    rw [foTyExtP_kexpr_eq]
+    exact .array pα (foValExtR_of_RPB (t := .list t') hL)
   · cases h
 termination_by sizeOf v
 

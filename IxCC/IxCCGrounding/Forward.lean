@@ -1319,6 +1319,10 @@ theorem foTyExt_closed (sch : ExtSchema) (κ : CId → KKey) :
     have ht := foTyExt_closed sch κ t
     exact ⟨by simp [FoTyExt.kexpr, Expr.hasFvar, ht.1],
       by simp [FoTyExt.kexpr, Expr.looseBVarsBounded, ht.2]⟩
+  | .array t => by
+    have ht := foTyExt_closed sch κ t
+    exact ⟨by simp [FoTyExt.kexpr, Expr.hasFvar, ht.1],
+      by simp [FoTyExt.kexpr, Expr.looseBVarsBounded, ht.2]⟩
 
 theorem foValExt_closed {p : Program} {sch : ExtSchema} {κ : CId → KKey} :
     ∀ {t : FoTyExt} {v : Value} {e : KExpr},
@@ -2115,6 +2119,7 @@ def ExtInjStored (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey
       ListInjStored env ∧
       κ sch.list.ind = listName ∧ κ sch.list.nilCtor = listNilName ∧ κ sch.list.consCtor = listConsName ∧
       WordInjStored env sch κ .w8
+  | .array _ => False
 
 /-- **Extended first-order denotation injectivity (`foValExt_denotes_inj`, S1-02 + S1-07)**:
 in any `Model V env` (with `NatAccel M`), two `FoValExt` values of the same `FoTyExt` that denote
@@ -2368,6 +2373,7 @@ theorem foValExt_denotes_inj {V : Type w} [SetTheory V] {env : KEnv}
     obtain ⟨heL, hrbL⟩ := foValExt_denotes_inj M hacc hListSt hListInj hL₁ hL₂ hXL₁D hXL₂D
     subst heL
     exact ⟨rfl, fun keep => by simp [IxCC.Src.readback, IxCC.Src.readbackFields, hrbL keep]⟩
+  | .array _, _, _, _, _, _, _, _, h, _, _, _ => nomatch h
 termination_by _ v₁ => sizeOf v₁
 
 /-! ### Forward Simulation `Ix → IxCC.Src` for `FoValExt` (`src_forward_of_denotes_ext`, `src_forward_of_defEq_ext`) -/

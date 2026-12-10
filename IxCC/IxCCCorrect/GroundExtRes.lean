@@ -126,6 +126,7 @@ theorem extResCanon_of_check {p : Program} {env : KEnv} {sch : ExtSchemaP} {κ :
   | .enum _, _ => trivial
   | .word _, h => by simp [extResCanonB] at h
   | .option _, h => by simp [extResCanonB] at h
+  | .array _, h => by simp [extResCanonB] at h
   | .byteArray, h => by
     simp only [extResCanonB] at h
     split at h

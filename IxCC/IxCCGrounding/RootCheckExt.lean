@@ -61,6 +61,7 @@ inductive FoTyExt where
   | pair (a b : FoTyExt)
   | list (t : FoTyExt)
   | byteArray
+  | array (t : FoTyExt)
   deriving DecidableEq, Repr
 
 /-- Conservative embedding of `RootCheck.FoTy` into `FoTyExt`. -/
@@ -121,6 +122,7 @@ def FoTyExt.kexpr (sch : ExtSchema) (κ : CId → KKey) : FoTyExt → KExpr
   | .pair a b => .app (.app (.const (κ sch.pair.ind) [.zero, .zero]) (a.kexpr sch κ)) (b.kexpr sch κ)
   | .list t => .app (.const (κ sch.list.ind) [.zero]) (t.kexpr sch κ)
   | .byteArray => .const (κ sch.byteArray.ind) []
+  | .array t => .app (.const (κ sch.byteArray.arrayInd) [.zero]) (t.kexpr sch κ)
 
 /-- Conservative agreement of `FoTyExt.kexpr` with `FoTy.kexpr`. -/
 theorem foTyExt_kexpr_of_foTy (sch : ExtSchema) (κ : CId → KKey) (t : FoTy) :
@@ -258,6 +260,11 @@ inductive FoValExtR (p : Program) (sch : ExtSchema) (κ : CId → KKey) :
         (.app (.const (κ sch.byteArray.mkCtor) [])
           (.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero])
             (.const (κ (sch.word .w8).ind) [])) eList))
+  | array {t : FoTyExt} (pα : Slot) {vList : Value} {eList : KExpr} :
+      FoValExtR p sch κ (.list t) vList eList →
+      FoValExtR p sch κ (.array t)
+        (.con sch.byteArray.arrayMkCtor [0] [pα] [vList])
+        (.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero]) (t.kexpr sch κ)) eList)
 
 /-- **Conservative extension of `RootCheck.FoVal`**: every `FoVal` is a `FoValExt` at `t.toExt`. -/
 theorem foValExt_of_foVal {p : Program} {sch : ExtSchema} {κ : CId → KKey}
@@ -390,6 +397,22 @@ structure ByteArrayTypeStored (env : KEnv) (κ : CId → KKey) (ls : ListSchema)
       .forallE (.app (.const (κ bs.arrayInd) [.zero]) (.const (κ w8.ind) []))
         (.const (κ bs.ind) []) mb
 
+/-- `Array.{u}` and `Array.mk.{u}` stored in `env` (the `Array` half of `ByteArrayTypeStored`). -/
+structure ArrayTypeStored (env : KEnv) (κ : CId → KKey) (ls : ListSchema)
+    (bs : ByteArraySchema) : Prop where
+  list : ListTypeStored env κ ls
+  arrayInd : ∃ (ci : ConstantInfo .anon) (u : LevelParam) (mb : BinderMeta),
+    env.find? (κ bs.arrayInd) = some ci ∧
+    ci.toConstantVal.levelParams = [u] ∧
+    ci.toConstantVal.type = .forallE (.sort (.succ (.param u))) (.sort (.succ (.param u))) mb
+  arrayMk : ∃ (ci : ConstantInfo .anon) (u : LevelParam) (m1 m2 : BinderMeta),
+    env.find? (κ bs.arrayMkCtor) = some ci ∧
+    ci.toConstantVal.levelParams = [u] ∧
+    ci.toConstantVal.type =
+      .forallE (.sort (.succ (.param u)))
+        (.forallE (.app (.const (κ ls.ind) [.param u]) (.bvar 0))
+          (.app (.const (κ bs.arrayInd) [.param u]) (.bvar 1)) m2) m1
+
 /-- Recursive stored-environment predicate for every extended first-order ABI type. -/
 def ExtTypeStored (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
     (S : CId → Prop) : FoTyExt → Prop
@@ -402,6 +425,7 @@ def ExtTypeStored (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKe
   | .list t => ListTypeStored env κ sch.list ∧ ExtTypeStored p env sch κ S t
   | .byteArray => NatTypeStored env ∧
       ByteArrayTypeStored env κ sch.list (sch.word .w8) sch.byteArray
+  | .array t => ArrayTypeStored env κ sch.list sch.byteArray ∧ ExtTypeStored p env sch κ S t
 
 /-- Extended root facts generalizing `RootCheck.RootFacts` to `FoTyExt` argument/result ABIs. -/
 structure RootFactsExt (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
@@ -598,6 +622,21 @@ theorem foTyExt_denotes (M : Model V env) (hcv : CvalParams M)
     obtain ⟨ci, hf, hl, hty⟩ := hBA.baInd
     refine ⟨M.cval (κ sch.byteArray.ind) φ, fun ρ => (const0_mem_univ1 M hf hl hty φ ρ).1,
       (const0_mem_univ1 M hf hl hty φ (fun _ => empty)).2⟩
+  | .array t, h => by
+    obtain ⟨hA, ht⟩ := h
+    obtain ⟨T, hTD, hTU⟩ := foTyExt_denotes M hcv φ ht
+    obtain ⟨ci, u, mb, hf, hl, hty⟩ := hA.arrayInd
+    refine ⟨app (M.cval (κ sch.byteArray.arrayInd) (fun _ => 0)) T, ?_, ?_⟩
+    · intro ρ
+      exact .app ((den_const_zero1 hcv hf hl).mpr rfl) (hTD ρ)
+    · obtain ⟨Tpi, hTpi, hm⟩ := mem_key M hf (fun _ => 0) (fun _ => empty)
+      rw [hty] at hTpi
+      have hU : Denotes M.cval env (fun _ => 0) (fun _ => empty)
+          (.sort (.succ (.param u))) (univ 1) := by
+        rw [den_sort]; simp [Level.eval]
+      obtain ⟨B, hB, hmem⟩ := app_mem_den_pi hTpi hU hm hTU
+      have hBe : B = univ 1 := by simpa [Level.eval] using den_sort.mp hB
+      rwa [hBe] at hmem
 
 /-- Helper: `Denotes` of a type expression does not depend on `φ` when `t` is stored,
 Wait — we only need `foTyExt_denotes` at the caller's `φ`! Here we prove **`foValExt_denotes`**:
@@ -828,6 +867,7 @@ theorem foValExt_denotes (M : Model V env) (hcv : CvalParams M)
       .app ((den_const_zero1 hcv hfAI hlAI).mpr rfl) ((den_const0 hfU8 hlU8).mpr rfl)
     obtain ⟨B, hB, hmem⟩ := app_mem_den_pi hTpi hDomA hm hXArrMem
     rwa [(den_const0 hfBI hlBI).mp hB] at hmem
+  | .array _, _, _, _, h => nomatch h
 
 /-- List-lifted argument denotation and membership soundness. -/
 theorem foArgsExt_denotes (M : Model V env) (hcv : CvalParams M)
@@ -1193,6 +1233,26 @@ def byteArrayTypeStoredB (ls : ListSchema) (w8 : WordSchema) (bs : ByteArraySche
      | _ => false
    | none => false)
 
+/-- Boolean check for `ArrayTypeStored env κ ls bs`. -/
+def arrayTypeStoredB (ls : ListSchema) (bs : ByteArraySchema) : Bool :=
+  listTypeStoredB env κ ls &&
+  (match env.find? (κ bs.arrayInd) with
+   | some ci =>
+     match ci.toConstantVal.levelParams, ci.toConstantVal.type with
+     | [u], .forallE d b _ =>
+       decide (d = .sort (.succ (.param u))) && decide (b = .sort (.succ (.param u)))
+     | _, _ => false
+   | none => false) &&
+  (match env.find? (κ bs.arrayMkCtor) with
+   | some ci =>
+     match ci.toConstantVal.levelParams, ci.toConstantVal.type with
+     | [u], .forallE d1 (.forallE d2 b _) _ =>
+       decide (d1 = .sort (.succ (.param u))) &&
+       decide (d2 = .app (.const (κ ls.ind) [.param u]) (.bvar 0)) &&
+       decide (b = .app (.const (κ bs.arrayInd) [.param u]) (.bvar 1))
+     | _, _ => false
+   | none => false)
+
 /-- Recursive Boolean check for `ExtTypeStored p env sch κ (· ∈ Sl) t`. -/
 def extTypeStoredB : FoTyExt → Bool
   | .nat => natTypeStoredB env
@@ -1203,6 +1263,7 @@ def extTypeStoredB : FoTyExt → Bool
   | .list t => listTypeStoredB env κ sch.list && extTypeStoredB t
   | .byteArray => natTypeStoredB env &&
       byteArrayTypeStoredB env κ sch.list (sch.word .w8) sch.byteArray
+  | .array t => arrayTypeStoredB env κ sch.list sch.byteArray && extTypeStoredB t
 
 /-- Boolean check for `RootFactsExt`. -/
 def rootCheckExt (ann : IxCC.Src.Relevance.Ann) (root : CId)
@@ -1492,6 +1553,32 @@ theorem byteArrayTypeStored_of_check {ls : ListSchema} {w8 : WordSchema} {bs : B
       · cases hBM
     · cases hBM
 
+theorem arrayTypeStored_of_check {ls : ListSchema} {bs : ByteArraySchema}
+    (h : arrayTypeStoredB env κ ls bs = true) :
+    ArrayTypeStored env κ ls bs := by
+  unfold arrayTypeStoredB at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨hL, hAI⟩, hAM⟩ := h
+  refine ⟨listTypeStored_of_check hL, ?_, ?_⟩
+  · split at hAI
+    · rename_i ci hf
+      split at hAI
+      · rename_i u d b mb hl hty
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hAI
+        obtain ⟨rfl, rfl⟩ := hAI
+        exact ⟨ci, u, mb, hf, hl, hty⟩
+      · cases hAI
+    · cases hAI
+  · split at hAM
+    · rename_i ci hf
+      split at hAM
+      · rename_i u d1 d2 b m2 m1 hl hty
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hAM
+        obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hAM
+        exact ⟨ci, u, m1, m2, hf, hl, hty⟩
+      · cases hAM
+    · cases hAM
+
 theorem extTypeStored_of_check : ∀ {t : FoTyExt},
     extTypeStoredB p env sch κ Sl t = true → ExtTypeStored p env sch κ (· ∈ Sl) t
   | .nat, h => natTypeStored_of_check h
@@ -1511,6 +1598,9 @@ theorem extTypeStored_of_check : ∀ {t : FoTyExt},
   | .byteArray, h => by
     simp only [extTypeStoredB, Bool.and_eq_true] at h
     exact ⟨natTypeStored_of_check h.1, byteArrayTypeStored_of_check h.2⟩
+  | .array t, h => by
+    simp only [extTypeStoredB, Bool.and_eq_true] at h
+    exact ⟨arrayTypeStored_of_check h.1, extTypeStored_of_check h.2⟩
 
 theorem rootFactsExt_of_check {ann : IxCC.Src.Relevance.Ann} {root : CId}
     {args : List FoTyExt} {res : FoTyExt}
@@ -1806,7 +1896,16 @@ structure ByteArrayResFacts (p : Program) (env : KEnv) (sch : ExtSchema) (κ : C
     κ sch.byteArray.arrayInd = ak.array ∧ κ sch.byteArray.arrayMkCtor = ak.arrayMk
   pArrMk : p.known.arrayMk = some sch.byteArray.arrayMkCtor
 
-/-- Recursive result-canonicalization predicate across all 7 `FoTyExt` shapes.
+/-- Result canonicalization bundle for `.array t`: the `Array` half of `ByteArrayResFacts`. -/
+structure ArrayResFacts (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (S : CId → Prop) : Prop where
+  list : ListResFacts p env sch κ lpsOf
+  arr : ∃ (ak : ArrayKeys) (lc : ListCanonKeys),
+    ArrayBasis env ak ∧ ListCanonStored env lc ∧ ArrayPinsOk p env κ lpsOf S ak ∧
+    κ sch.byteArray.arrayInd = ak.array ∧ κ sch.byteArray.arrayMkCtor = ak.arrayMk
+  pArrMk : p.known.arrayMk = some sch.byteArray.arrayMkCtor
+
+/-- Recursive result-canonicalization predicate across all `FoTyExt` shapes.
 Collapses to `True` on `.nat` and `.enum`. -/
 def ExtResCanon (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
     (lpsOf : CId → List Nat) (S : CId → Prop) : FoTyExt → Prop
@@ -1818,6 +1917,7 @@ def ExtResCanon (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
       ExtResCanon p env sch κ lpsOf S a ∧ ExtResCanon p env sch κ lpsOf S b
   | .list t => ListResFacts p env sch κ lpsOf ∧ ExtResCanon p env sch κ lpsOf S t
   | .byteArray => ByteArrayResFacts p env sch κ lpsOf S
+  | .array t => ArrayResFacts p env sch κ lpsOf S ∧ ExtResCanon p env sch κ lpsOf S t
 
 /-- Constructor pins for building `RelV.con` on extended input arguments.
 Collapses to `True` on `.nat` and `.enum`. -/
@@ -1870,6 +1970,7 @@ def ExtArgCtorOk (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey
         env.find? (κ sch.list.consCtor) = some (.ctorInfo cv 1 2) ∧
         cv.levelParams = [u] ∧ lpsOf sch.list.consCtor = [u]) ∧
       WordCanonFacts p env sch κ lpsOf S .w8
+  | .array _ => False
 
 /-- Purely syntactic (model- and environment-independent) correspondence on type-parameter slots of
 polymorphic container input values. Collapses to `True` on `.nat`, `.enum`, and `.word`. -/
@@ -2203,6 +2304,7 @@ theorem foValExt_relV {M : Model V env} (hL : LawsCore M)
       hSbm (by rw [hlpBM]; intro i q h; simp at h) hfBM rfl rfl
       .nil (.cons hRelArr .nil) hFitBM (.inl hlpBM)
     simpa using hCon
+  | .array _, _, _, _, _, _, h, _, _ => nomatch h
 
 /-! ### Output canonicalization lemmas (`pair_canon`, `option_canon`, `list` / `byteArray`) -/
 
@@ -2752,7 +2854,8 @@ private theorem foValExtR_asList? {p : Program} {sch : ExtSchema} {κ : CId → 
       have hHd : Denotes M.cval env _ ρ _ _ := hElem hvh hRelH (hXsMem _ (List.mem_cons_self ..))
       have hTl := hden hElem hRelT (fun x hx => hXsMem x (List.mem_cons_of_mem _ hx)) hTD hNilD hConsD
       exact .app (.app (.app (hConsD ρ) hTD) hHd) hTl
-  | nat _ | enum _ _ | word _ _ | optionNone _ | optionSome _ _ | pair _ _ _ _ | byteArray _ _ =>
+  | nat _ | enum _ _ | word _ _ | optionNone _ | optionSome _ _ | pair _ _ _ _ | byteArray _ _
+  | array _ _ =>
     cases ht
 
 private theorem relV_word_denotes {M : Model V env} (hL : LawsCore M)
@@ -2935,6 +3038,44 @@ theorem relV_foValExtR_denotes {M : Model V env} (hL : LawsCore M)
               (den_const_zero1 (M := M) (φ := φ) (ρ := ρ) hL.cval_params hfAM hlAM).mpr
                 (by rw [hkArrMk])
             exact .app ((den_const0 hfBM hlBM).mpr rfl) (.app (.app hArrMkD hU8D) hListDen)
+  | .array t, _, _, X, Tres, hSt, hC, @FoValExtR.array _ _ _ _ pα vList eList hList, hRel, hTres,
+      hXmem => by
+    obtain ⟨hAT, htSt⟩ := hSt
+    obtain ⟨hAF, hCt⟩ := hC
+    obtain ⟨ak, lc, hAB, hLC, hPins, hkArrInd, hkArrMk⟩ := hAF.arr
+    obtain ⟨T, hTD, hTU⟩ := foTyExt_denotes M hL.cval_params φ htSt
+    obtain ⟨ciAI, _, _, hfAI, hlAI, _⟩ := hAT.arrayInd
+    obtain ⟨ciAM, _, _, _, hfAM, hlAM, _⟩ := hAT.arrayMk
+    obtain ⟨ciN, _, _, hfN, hlN, _⟩ := hAT.list.nilCtor
+    obtain ⟨ciK, _, _, _, _, hfK, hlK, _⟩ := hAT.list.consCtor
+    have hTres' : Denotes M.cval env φ ρ
+        (.app (.const (κ sch.byteArray.arrayInd) [.zero]) (t.kexpr sch κ))
+        (app (M.cval ak.array (fun _ => 0)) T) := by
+      rw [← hkArrInd]
+      exact .app ((den_const_zero1 hL.cval_params hfAI hlAI).mpr rfl) (hTD ρ)
+    obtain rfl : Tres = app (M.cval ak.array (fun _ => 0)) T := Denotes_functional hTres hTres'
+    obtain ⟨vs, hasL, hDenList⟩ :=
+      foValExtR_asList? (V := V) (env := env) hAF.list.pNil hAF.list.pCons hList
+    have hasArr : p.asArray? (.con sch.byteArray.arrayMkCtor [0] [pα] [vList]) = some vs := by
+      simp [Program.asArray?, hAF.pArrMk, hasL]
+    obtain ⟨Xs, hXEq, hRelVs, hXsMem⟩ :=
+      array_canon hL hAF.list.eqBasis hAF.list.listBasis hAB hLC hPins hTU hRel hasArr hXmem
+    have hListDen : Denotes M.cval env φ ρ eList (listSet M T Xs) :=
+      hDenList
+        (fun hvh hRelH hXhMem => relV_foValExtR_denotes hL hN φ ρ htSt hCt hvh hRelH (hTD ρ) hXhMem)
+        hRelVs hXsMem (hTD ρ)
+        (fun ρ' => by
+          have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfN hlN).mpr rfl
+          rwa [hAF.list.kNil] at h ⊢)
+        (fun ρ' => by
+          have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfK hlK).mpr rfl
+          rwa [hAF.list.kCons] at h ⊢)
+    rw [hXEq, arraySet]
+    have hArrMkD : Denotes M.cval env φ ρ
+        (.const (κ sch.byteArray.arrayMkCtor) [.zero]) (M.cval ak.arrayMk (fun _ => 0)) :=
+      (den_const_zero1 (M := M) (φ := φ) (ρ := ρ) hL.cval_params hfAM hlAM).mpr
+        (by rw [hkArrMk])
+    exact .app (.app hArrMkD (hTD ρ)) hListDen
 
 /-- **Output result denotation extraction (`relV_foValExt_denotes`)**: whenever `v` is related to
 `X ∈ˢ Tres` and matches `FoValExt p sch κ res v eo`, `eo` denotes `X` in `M`. -/
