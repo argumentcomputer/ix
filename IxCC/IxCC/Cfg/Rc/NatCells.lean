@@ -7,7 +7,8 @@ Staging twins of `ArrayInline.lowerNative` and `lowerPublic` for the big-`Nat` s
 (design `plans/onerc/design.md` §10.2.4): the array consumption runs with `natCells := true` and
 the functions lower through `Rt.NatCells` (tag tests, slow edges) in two copies
 (`Rt.NatCells.Generic.functionsTwo`): a fast copy over the verified raw layout with unbounded
-returns tagged, whose overflow edges deopt, and for the functions where the layouts differ a
+returns tagged and the registers that only carry a tagged natural between tagged places kept
+tagged (`Rt.NatCells.Generic.keptTagged`), whose overflow edges deopt, and for the functions where the layouts differ a
 generic copy over `cellsLayout` (only registers and returns its certificate bounds below their
 width stay raw). Only the uncertified `--nat-cells` route calls these; nothing is proved about
 them. -/
@@ -30,6 +31,12 @@ def cellsLayout (L : Raw.ArrLayout) : Raw.ArrLayout :=
         ((L.cert.fn f).var x).le (.natLt w.size))))
     rets := Src.NatMap.ofList (L.rets.toList.filter fun (f, w) =>
       (L.cert.fn f).ret.le (.natLt w.size)) }
+
+/-- `L` with the registers `drop f` of each function `f` tagged. -/
+def withoutVars (L : Raw.ArrLayout) (drop : Src.NatMap Src.NatSet) : Raw.ArrLayout :=
+  { L with
+    vars := Src.NatMap.ofList (L.vars.toList.map fun (f, m) =>
+      (f, Src.NatMap.ofList (m.toList.filter fun (x, _) => !(drop.getD f .leaf).contains x))) }
 
 /-- The cell tables of a consumed program: `ArrayNative.rawTables` over `cellsLayout`, the slow
 entries `slow`, the tagged registers each function knows to be immediates, and the `.packed .w64`
@@ -75,11 +82,14 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
   let named := P.base.exports.zipIdx.map fun (f, i) =>
     (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
   let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
-  let fastL : Raw.ArrLayout := { arrL with rets := (cellsLayout arrL).rets }
+  let rawL : Raw.ArrLayout := { arrL with rets := (cellsLayout arrL).rets }
+  let RG := cellTables l (cellsLayout arrL) consumed slow
+  let fastL := withoutVars rawL
+    (Rt.NatCells.Generic.keptTagged (cellTables l rawL consumed slow) RG consumed
+      (List.range P.base.size) fun f => P.base.exports.contains f)
   let genBase := (rawProgram l [] main ll).funcs.size + P.base.size
   let (funcs, gens) ← (Rt.NatCells.Generic.functionsTwo (cellTables l fastL consumed slow)
-    (cellTables l (cellsLayout arrL) consumed slow) consumed roots (List.range P.base.size)
-    genBase).mapError Rt.Error.render
+    RG consumed roots (List.range P.base.size) genBase).mapError Rt.Error.render
   let fastP := inlineProgram l (rawProgram l funcs main ll)
   let program : Lir.Program :=
     { fastP with funcs := fastP.funcs ++ (gens.map (inlineFunc l)).toArray }.splitCriticalEdges

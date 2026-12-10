@@ -173,6 +173,154 @@ def genericFunction (R : CellTables) (f : FunId) (fd : Cfg.Fun) (sels : List Nat
     { name := s!"f{f}g", params := sel :: args, results := 1, blocks := (pruneWith seen raw).toArray
       conv := .internal })
 
+/-! ## Registers the fast copy keeps tagged
+
+Under the fast tables `RF` a `Nat` register the certificate does not bound is raw (overflow
+checked, deopting); under the generic tables it is tagged. When such a register only carries a
+tagged natural from one tagged place to another, the raw form costs an untag on the way in and a
+retag on the way out and gains nothing. `keptTagged` selects, for every function, the registers
+its fast copy keeps tagged instead: the greatest family `K` of candidate sets (`keptCandidates`)
+such that, with the registers of `K` tagged in every fast copy,
+* every definition of a member is tagged at its source (`taggedDef`: a call of a function whose
+  return is tagged, a field or `natSucc` peel of a tagged value, a copy of a tagged operand or
+  literal, or a `Nat` arithmetic primitive other than a comparison on tagged operands); a member
+  that is a block parameter receives a tagged operand on every edge into its block, and one that
+  is an entry parameter also at every call and tail call of its function (`paramTagged`);
+* every read of a member is at a tagged position (`untaggedUses` lists the others): a return when
+  the function's return is tagged, a constructor field, a call, tail-call or edge argument whose
+  parameter is tagged, a copy into a tagged register, or an operand of a `Nat` arithmetic
+  primitive (not a comparison) whose result is tagged.
+Both conditions are monotone in `K`, so iterating `keptStep` down from the candidates reaches
+the greatest such family. Invariant: in the fast copies lowered with `K` tagged no member is ever
+untagged or retagged, and its arithmetic is the tagged checked form the generic copy also uses.
+The entry parameters of the `fixed` functions (the exported roots, whose parameters the export
+wrapper fixes) are never candidates. -/
+
+/-- Whether operand `a` of `f` is tagged in the fast copy when the registers in `C` are kept
+tagged (a natural literal lowers to an immediate or a static cell). -/
+def taggedIn (R : CellTables) (f : FunId) (C : Src.NatSet) : Fir.Arg → Bool
+  | .var y => (R.varWidth f y).isNone || C.contains y
+  | .lit (.nat _) => true
+  | _ => false
+
+/-- Whether parameter position `i` of the widths `ws` is tagged; a position past `ws` is, as in
+the lowering's argument coercion (`coerceArgs`). -/
+def taggedAt (ws : List (Option Src.Width)) (i : Nat) : Bool :=
+  match ws[i]? with
+  | some (some _) => false
+  | _ => true
+
+/-- The registers among `as` at a position of `ws` that is not tagged. -/
+def rawAt (ws : List (Option Src.Width)) (as : List Fir.Arg) : List VReg :=
+  as.zipIdx.filterMap fun (a, i) =>
+    match a with
+    | .var y => if taggedAt ws i then none else some y
+    | _ => none
+
+/-- Whether `rhs` gives its register a tagged natural with no untag, the registers in `C` being
+tagged. -/
+def taggedDef (R : CellTables) (f : FunId) (C : Src.NatSet) : Own.Rhs → Bool
+  | .fir (.call g _) => (R.retWidth g).isNone
+  | .proj y _ _ => taggedIn R f C (.var y)
+  | .fir (.arg a) => taggedIn R f C a
+  | .fir (.prim op as) => isNatPrim op && (compareOf op).isNone && as.all (taggedIn R f C)
+  | _ => false
+
+/-- The widths of block `b`'s parameters of `g` in the fast copies with `K` tagged. -/
+def keptWidths (R : CellTables) (P : Cfg.Program) (K : Src.NatMap Src.NatSet) (g b : Nat) :
+    List (Option Src.Width) :=
+  match P.fun? g with
+  | some fd =>
+    ((fd.blocks[b]?).map fun blk =>
+      blk.params.map fun p => if (K.getD g .leaf).contains p.1 then none else R.varWidth g p.1).getD []
+  | none => R.paramWidths g b
+
+/-- The calls and tail calls of `fd` as `(callee, arguments)`. -/
+def callSites (fd : Cfg.Fun) : List (FunId × List Fir.Arg) :=
+  fd.blocks.flatMap fun b =>
+    (b.body.filterMap fun
+      | .bind _ (.fir (.call g as)) => some (g, as)
+      | _ => none) ++
+    (match b.term with
+     | .tcall g as => [(g, as)]
+     | _ => [])
+
+/-- Whether parameter `i` of block `b` of `f` receives a tagged operand everywhere it is passed:
+on every edge into `b`, and for the entry block at every call and tail call of `f` in `fs`
+(never for a `fixed` function). -/
+def paramTagged (R : CellTables) (P : Cfg.Program) (fs : List FunId) (fixed : FunId → Bool)
+    (K : Src.NatMap Src.NatSet) (f : FunId) (fd : Cfg.Fun) (b i : Nat) : Bool :=
+  let argOk (h : FunId) (as : List Fir.Arg) : Bool :=
+    match as[i]? with
+    | some a => taggedIn R h (K.getD h .leaf) a
+    | none => false
+  (fd.blocks.all fun blk => blk.term.edges.all fun e => e.target != b || argOk f e.args) &&
+    (b != 0 || (!fixed f && fs.all fun h =>
+      match P.fun? h with
+      | some hd => (callSites hd).all fun (g, as) => g != f || argOk h as
+      | none => true))
+
+/-- The registers of `fd` read somewhere other than a tagged position, with `K` tagged. -/
+def untaggedUses (R : CellTables) (P : Cfg.Program) (K : Src.NatMap Src.NatSet) (f : FunId)
+    (fd : Cfg.Fun) : List VReg :=
+  let C := K.getD f .leaf
+  fd.blocks.flatMap fun b =>
+    (b.body.flatMap fun
+      | .bind z (.fir (.arg a)) => if taggedIn R f C (.var z) then [] else Cfg.Check.argVars [a]
+      | .bind z (.fir (.prim op as)) =>
+        if taggedIn R f C (.var z) && isNatPrim op && (compareOf op).isNone then []
+        else Cfg.Check.argVars as
+      | .bind _ (.fir (.call g as)) => rawAt (keptWidths R P K g 0) as
+      | .bind _ (.alloc _ _ _) => []
+      | .bind _ rhs => Cfg.Check.rhsVars rhs) ++
+    (match b.term with
+     | .ret a => if (R.retWidth f).isNone then [] else Cfg.Check.argVars [a]
+     | .tcall g as => rawAt (keptWidths R P K g 0) as
+     | .switch y _ _ => [y]
+     | .jump _ | .trap => []) ++
+    b.term.edges.flatMap fun e => rawAt (keptWidths R P K f e.target) e.args
+
+/-- The members of `K`'s set for `f` that still satisfy both conditions with `K` tagged. -/
+def keptStep (R : CellTables) (P : Cfg.Program) (fs : List FunId) (fixed : FunId → Bool)
+    (K : Src.NatMap Src.NatSet) (f : FunId) (fd : Cfg.Fun) : Src.NatSet :=
+  let C := K.getD f .leaf
+  let bad := Live.addAll .leaf (untaggedUses R P K f fd)
+  let ok := fd.blocks.zipIdx.flatMap fun (blk, bi) =>
+    (blk.params.zipIdx.filterMap fun (p, i) =>
+      if C.contains p.1 && paramTagged R P fs fixed K f fd bi i then some p.1 else none) ++
+    blk.body.filterMap fun
+      | .bind x rhs => if C.contains x && taggedDef R f C rhs then some x else none
+  Live.addAll .leaf (ok.filter (!bad.contains ·))
+
+/-- The number of registers `K` keeps. -/
+def keptSize (K : Src.NatMap Src.NatSet) : Nat :=
+  (K.toList.map fun (_, s) => (Live.members s).length).sum
+
+/-- Iterate `keptStep` over every function until nothing is removed (each other round removes a
+register). -/
+def keptIter (R : CellTables) (P : Cfg.Program) (fs : List FunId) (fixed : FunId → Bool) :
+    Nat → Src.NatMap Src.NatSet → Src.NatMap Src.NatSet
+  | 0, K => K
+  | n + 1, K =>
+    let K' := Src.NatMap.ofList (fs.filterMap fun f => (P.fun? f).map fun fd =>
+      (f, keptStep R P fs fixed K f fd))
+    if keptSize K' == keptSize K then K else keptIter R P fs fixed n K'
+
+/-- The candidates of `f`: registers raw under `RF` and tagged under `RG`, entry parameters only
+when `f` is not `fixed`. -/
+def keptCandidates (RF RG : CellTables) (fixed : FunId → Bool) (f : FunId) (fd : Cfg.Fun) :
+    Src.NatSet :=
+  Live.addAll .leaf ((fd.blocks.zipIdx.flatMap fun (blk, bi) =>
+    if bi == 0 && fixed f then Cfg.Check.instrDefs blk else Cfg.Check.blockDefs blk).filter fun x =>
+      (RF.varWidth f x).isSome && (RG.varWidth f x).isNone)
+
+/-- The registers each function of `fs` keeps tagged in its fast copy (see the section above). -/
+def keptTagged (RF RG : CellTables) (P : Cfg.Program) (fs : List FunId) (fixed : FunId → Bool) :
+    Src.NatMap Src.NatSet :=
+  let K := Src.NatMap.ofList (fs.filterMap fun f => (P.fun? f).map fun fd =>
+    (f, keptCandidates RF RG fixed f fd))
+  keptIter RF P fs fixed (keptSize K + 1) K
+
 /-! ## Two copies -/
 
 /-- The functions `fd` calls or tail-calls. -/
