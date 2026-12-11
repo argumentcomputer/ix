@@ -1299,6 +1299,8 @@ impl WideOuterSystem {
       );
       if let Some(dir) = spill_dir {
         sc = sc.with_disk_spill(dir);
+      } else if config.keep_prover_key {
+        sc = apply_default_cuda_lde_storage(sc, device);
       }
       let (mut system, key) = match &cache {
         Some(c) => c.new_system(sc, inputs),

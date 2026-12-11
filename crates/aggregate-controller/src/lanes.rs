@@ -1611,16 +1611,22 @@ fn startup_exec_jobs_from_env(
   }
 }
 
-/// Default per-lane CPU executor thread cap when `--exec-jobs` is omitted (`0`).
+/// Maximum default CPU executor threads per GPU lane when `--exec-jobs` is
+/// omitted (`0`).
 ///
-/// Caps concurrent executors per GPU to [`ixon::shard::EXECUTIONS_PER_GPU`]
-/// (matching the fixed record-share sizing) rather than spawning one executor
-/// per logical CPU core, preventing 24+-core / 235 GiB hosts from launching
-/// 5+ simultaneous claim/join executions whose combined transient/allocator
-/// overhead exceeds host RAM. Explicit `--exec-jobs N` overrides this cap.
+/// Actual concurrent executions remain strictly bounded by `RecordPool`
+/// predicted-record admission, the live OS `VmRSS` guard (`rss_admits`), and
+/// the startup cap (`3 * lanes` until the first prepared item reaches a lane).
+/// Allowing up to `6` executor threads per GPU lets smaller joins (~6 GiB) and
+/// pruned leaves overlap cleanly on 24+ core hosts to eliminate GPU idle gaps
+/// while never oversubscribing host RAM. Explicit `--exec-jobs N` overrides
+/// this cap.
+const DEFAULT_MAX_EXEC_JOBS_PER_LANE: usize = 6;
+
+/// Default per-lane CPU executor thread cap when `--exec-jobs` is omitted (`0`).
 fn default_exec_jobs_per_lane(cores: usize, lanes: usize) -> usize {
   let per_lane = (cores / lanes.max(1)).max(1);
-  per_lane.min(ixon::shard::EXECUTIONS_PER_GPU)
+  per_lane.min(DEFAULT_MAX_EXEC_JOBS_PER_LANE)
 }
 
 /// Minimum host budget (1 GiB) above which the live OS `VmRSS` admission guard
@@ -1828,7 +1834,7 @@ fn plan_pass<B: Backend>(
       .ok()
       .filter(|&n| n > 0)
       .ok_or("AIUR_TRACE_SHARD_MAX_CELLS must be a positive integer")?,
-    Err(std::env::VarError::NotPresent) => 1_500_000_000,
+    Err(std::env::VarError::NotPresent) => backend.default_trace_cells()?,
     Err(error) => return Err(format!("AIUR_TRACE_SHARD_MAX_CELLS: {error}")),
   };
   // The verifying keys must not depend on the device: every cache key and
@@ -2876,9 +2882,9 @@ mod tests {
   };
 
   #[test]
-  fn default_exec_jobs_caps_at_executions_per_gpu() {
-    assert_eq!(default_exec_jobs_per_lane(24, 1), 3);
-    assert_eq!(default_exec_jobs_per_lane(64, 2), 3);
+  fn default_exec_jobs_caps_at_six_per_lane() {
+    assert_eq!(default_exec_jobs_per_lane(24, 1), 6);
+    assert_eq!(default_exec_jobs_per_lane(64, 2), 6);
     assert_eq!(default_exec_jobs_per_lane(4, 2), 2);
     assert_eq!(default_exec_jobs_per_lane(1, 4), 1);
   }

@@ -16,11 +16,19 @@ pub enum RetentionPolicy {
 }
 
 /// Committed cells (stage-one, stage-two and quotient columns over padded
-/// rows) per trace shard that a CUDA prover plans to unless told otherwise
-/// (override with `AIUR_TRACE_SHARD_MAX_CELLS`; 1.5e9 leaves headroom on
-/// 32–128 GiB GPUs, including 96 GiB Blackwell cards where `ix_aggr` joins
-/// approach the VRAM budget at 1.5e9).
+/// rows) per trace shard that a CUDA prover plans to on 90–140 GiB GPUs
+/// (such as 96 GiB Blackwell cards, where `ix_aggr` joins approach the VRAM
+/// budget at 1.5e9) unless told otherwise via `AIUR_TRACE_SHARD_MAX_CELLS`.
 pub const DEFAULT_DEVICE_CELLS: u64 = 1_500_000_000;
+
+/// Committed-cell cap per trace shard used on GPUs with less than
+/// [`MEDIUM_VRAM_THRESHOLD_BYTES`] total VRAM (e.g. 80 GiB H100 / A100 or
+/// 48 GiB cards), keeping every shard resident without exhausting VRAM.
+pub const COMPACT_VRAM_DEVICE_CELLS: u64 = 1_000_000_000;
+
+/// Minimum total device VRAM (90 GiB) required to use [`DEFAULT_DEVICE_CELLS`]
+/// instead of [`COMPACT_VRAM_DEVICE_CELLS`].
+pub const MEDIUM_VRAM_THRESHOLD_BYTES: u64 = 90 << 30;
 
 /// Committed-cell cap per trace shard used on GPUs with at least
 /// [`LARGE_VRAM_THRESHOLD_BYTES`] total VRAM (e.g. H200 / B200).
@@ -30,9 +38,19 @@ pub const LARGE_VRAM_DEVICE_CELLS: u64 = 2_000_000_000;
 /// cell budget from [`DEFAULT_DEVICE_CELLS`] to [`LARGE_VRAM_DEVICE_CELLS`].
 pub const LARGE_VRAM_THRESHOLD_BYTES: u64 = 140 << 30;
 
+/// Minimum total device VRAM (64 GiB) required to default `multi-stark` CUDA
+/// LDE storage to `Stored` when `MULTI_STARK_LDE_STORAGE` is unset.
+pub const STORED_LDE_MIN_VRAM_BYTES: u64 = 64 << 30;
+
+/// Minimum total host RAM (128 GiB) required to default `multi-stark` CUDA
+/// LDE storage to `Stored` when `MULTI_STARK_LDE_STORAGE` is unset.
+pub const STORED_LDE_MIN_HOST_RAM_BYTES: u64 = 128 << 30;
+
 /// Default committed-cell cap for a CUDA device with `total_vram_bytes` of
-/// memory. GPUs at or below 128 GiB keep [`DEFAULT_DEVICE_CELLS`] so device
-/// peaks stay inside VRAM and preserve `ShardedMode::Prefetch` headroom.
+/// memory:
+/// - `>= 140 GiB`: [`LARGE_VRAM_DEVICE_CELLS`] (2.0e9)
+/// - `90..140 GiB` (or unknown): [`DEFAULT_DEVICE_CELLS`] (1.5e9)
+/// - `< 90 GiB`: [`COMPACT_VRAM_DEVICE_CELLS`] (1.0e9)
 pub const fn default_device_cells_for_vram(
   total_vram_bytes: Option<u64>,
 ) -> u64 {
@@ -40,8 +58,35 @@ pub const fn default_device_cells_for_vram(
     Some(bytes) if bytes >= LARGE_VRAM_THRESHOLD_BYTES => {
       LARGE_VRAM_DEVICE_CELLS
     },
+    Some(bytes) if bytes < MEDIUM_VRAM_THRESHOLD_BYTES => {
+      COMPACT_VRAM_DEVICE_CELLS
+    },
     _ => DEFAULT_DEVICE_CELLS,
   }
+}
+
+/// Whether a cell-bounded CUDA prover with `total_vram_bytes` on a host with
+/// `total_host_ram_bytes` should default to `LdeStorage::Stored` when
+/// `MULTI_STARK_LDE_STORAGE` is unset and disk spilling is disabled.
+///
+/// Under `LdeStorage::Auto`, `multi-stark` falls back to CPU trace
+/// materialization and LDE recomputation whenever `!keep_traces` coincides
+/// with `lde_bytes > available_host_ram / 4`. When concurrent execution lanes
+/// hold 60–80% of host RAM, that check fires falsely even though
+/// `construct_bounded` keeps every LDE resident in GPU VRAM with zero host
+/// spills; defaulting to `Stored` on large-VRAM, large-RAM hosts avoids that
+/// recompute cliff while preserving explicit `MULTI_STARK_LDE_STORAGE`
+/// overrides.
+pub const fn should_default_stored_lde_storage(
+  total_vram_bytes: Option<u64>,
+  total_host_ram_bytes: Option<u64>,
+) -> bool {
+  matches!(
+    (total_vram_bytes, total_host_ram_bytes),
+    (Some(vram), Some(ram))
+      if vram >= STORED_LDE_MIN_VRAM_BYTES
+        && ram >= STORED_LDE_MIN_HOST_RAM_BYTES
+  )
 }
 
 /// Rows per circuit per trace shard that a cell-bounded plan stays within
@@ -1617,15 +1662,29 @@ impl<B: WitnessField> Backend<'_, '_, B> {
 #[cfg(test)]
 mod tests {
   use super::{
-    DEFAULT_DEVICE_CELLS, LARGE_VRAM_DEVICE_CELLS, LARGE_VRAM_THRESHOLD_BYTES,
-    default_device_cells_for_vram,
+    COMPACT_VRAM_DEVICE_CELLS, DEFAULT_DEVICE_CELLS, LARGE_VRAM_DEVICE_CELLS,
+    LARGE_VRAM_THRESHOLD_BYTES, MEDIUM_VRAM_THRESHOLD_BYTES,
+    STORED_LDE_MIN_HOST_RAM_BYTES, STORED_LDE_MIN_VRAM_BYTES,
+    default_device_cells_for_vram, should_default_stored_lde_storage,
   };
 
   #[test]
-  fn default_device_cells_scales_above_140_gib() {
+  fn default_device_cells_scales_by_vram_tier() {
     assert_eq!(default_device_cells_for_vram(None), DEFAULT_DEVICE_CELLS);
     assert_eq!(
+      default_device_cells_for_vram(Some(48 << 30)),
+      COMPACT_VRAM_DEVICE_CELLS
+    );
+    assert_eq!(
       default_device_cells_for_vram(Some(80 << 30)),
+      COMPACT_VRAM_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(MEDIUM_VRAM_THRESHOLD_BYTES - 1)),
+      COMPACT_VRAM_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(MEDIUM_VRAM_THRESHOLD_BYTES)),
       DEFAULT_DEVICE_CELLS
     );
     assert_eq!(
@@ -1648,5 +1707,25 @@ mod tests {
       default_device_cells_for_vram(Some(192 << 30)),
       LARGE_VRAM_DEVICE_CELLS
     );
+  }
+
+  #[test]
+  fn stored_lde_storage_default_requires_large_vram_and_host_ram() {
+    assert!(!should_default_stored_lde_storage(None, Some(256 << 30)));
+    assert!(!should_default_stored_lde_storage(Some(96 << 30), None));
+    assert!(!should_default_stored_lde_storage(
+      Some(STORED_LDE_MIN_VRAM_BYTES - 1),
+      Some(256 << 30),
+    ));
+    assert!(!should_default_stored_lde_storage(
+      Some(96 << 30),
+      Some(STORED_LDE_MIN_HOST_RAM_BYTES - 1),
+    ));
+    assert!(should_default_stored_lde_storage(
+      Some(STORED_LDE_MIN_VRAM_BYTES),
+      Some(STORED_LDE_MIN_HOST_RAM_BYTES)
+    ));
+    assert!(should_default_stored_lde_storage(Some(80 << 30), Some(235 << 30)));
+    assert!(should_default_stored_lde_storage(Some(96 << 30), Some(249 << 30)));
   }
 }

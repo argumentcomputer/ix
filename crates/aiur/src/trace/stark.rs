@@ -190,14 +190,43 @@ impl Parameters {
     device: Option<i32>,
     pinned: bool,
   ) -> GoldilocksBlake3V6Config {
-    GoldilocksBlake3V6Config::with_device(
+    let config = GoldilocksBlake3V6Config::with_device(
       self.commitment(),
       self.fri(),
       FriBatching::Tensor,
       device,
     )
-    .with_stage_1_pinning(pinned)
+    .with_stage_1_pinning(pinned);
+    apply_default_cuda_lde_storage(config, device)
   }
+}
+
+/// Applies `LdeStorage::Stored` on large-VRAM, large-RAM CUDA hosts when
+/// `MULTI_STARK_LDE_STORAGE` is unset and disk spilling is disabled, so
+/// `construct_bounded` keeps planned trace shards GPU-resident instead of
+/// falling back to CPU recomputation under concurrent host execution load.
+pub(super) fn apply_default_cuda_lde_storage(
+  config: GoldilocksBlake3V6Config,
+  device: Option<i32>,
+) -> GoldilocksBlake3V6Config {
+  #[cfg(feature = "cuda")]
+  if config.spill_dir().is_none()
+    && std::env::var_os("MULTI_STARK_LDE_STORAGE").is_none()
+  {
+    let total_vram = if planning::gpu_count() > 0 {
+      gpu::device_total_bytes(device.unwrap_or(0))
+    } else {
+      None
+    };
+    let total_ram =
+      record_pool::host::total_memory().and_then(|n| u64::try_from(n).ok());
+    if planning::should_default_stored_lde_storage(total_vram, total_ram) {
+      return config.with_lde_storage(multi_stark::cuda::LdeStorage::Stored);
+    }
+  }
+  #[cfg(not(feature = "cuda"))]
+  let _ = device;
+  config
 }
 
 /// `system` with its row budgets ([`stark_key::admission::row_budget_for_params`])
@@ -489,6 +518,7 @@ fn build_system_with_fri(
     device,
   )
   .with_stage_1_pinning(stage_1_pinning);
+  let config = apply_default_cuda_lde_storage(config, device);
   let (mut system, key) = System::new(config, inputs);
   // Tune lookup group sizes against the configured cost policy within the
   // blowup budget before exposing the system, compiling lookup plans, or
@@ -894,6 +924,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )
     .with_stage_1_pinning(pinned)
     .with_batch_row_budget(budget);
+    let config = apply_default_cuda_lde_storage(config, device);
     let mut circuits = Vec::with_capacity(self.system.circuits.len());
     for (i, circuit) in self.system.circuits.iter().enumerate() {
       if circuit.preprocessed_height > 0 && circuit.preprocessed.is_none() {
@@ -1375,6 +1406,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         device,
       )
       .with_stage_1_pinning(stage_1_pinning);
+      let config = apply_default_cuda_lde_storage(config, device);
       let (mut system, key) = Self::compile_system_without_commit(
         config,
         inputs,

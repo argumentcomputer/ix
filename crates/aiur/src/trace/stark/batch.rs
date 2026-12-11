@@ -3804,7 +3804,27 @@ pub(super) enum Retain1xMode {
   Off,
 }
 
-pub(super) fn configured_retain_1x_mode() -> Result<Retain1xMode, String> {
+/// Default Stage-1 1× device-trace retention mode for a GPU with
+/// `total_vram_bytes` of memory. GPUs with at least
+/// [`planning::LARGE_VRAM_THRESHOLD_BYTES`] (`140 GiB`, e.g. H200 / B200)
+/// default to [`Retain1xMode::Auto`] so unretained shards keep host-1× and
+/// earliest full-1× traces in HBM across Round 1→2; smaller GPUs (`<= 128 GiB`,
+/// e.g. 96 GiB Blackwell) default to [`Retain1xMode::Off`] to preserve peak
+/// VRAM headroom alongside `HostTraceCache`.
+pub(super) const fn default_retain_1x_mode_for_vram(
+  total_vram_bytes: Option<u64>,
+) -> Retain1xMode {
+  match total_vram_bytes {
+    Some(bytes) if bytes >= planning::LARGE_VRAM_THRESHOLD_BYTES => {
+      Retain1xMode::Auto
+    },
+    _ => Retain1xMode::Off,
+  }
+}
+
+pub(super) fn configured_retain_1x_mode_for_vram(
+  total_vram_bytes: Option<u64>,
+) -> Result<Retain1xMode, String> {
   match std::env::var("MULTI_STARK_STAGE1_RETAIN_1X_MODE") {
     Ok(raw) => match raw.trim().to_ascii_lowercase().as_str() {
       "" | "off" | "0" | "false" | "none" => Ok(Retain1xMode::Off),
@@ -3815,11 +3835,9 @@ pub(super) fn configured_retain_1x_mode() -> Result<Retain1xMode, String> {
         "MULTI_STARK_STAGE1_RETAIN_1X_MODE must be auto|full|host|off, got {other:?}"
       )),
     },
-    // Default `Off` on 96 GiB GPUs at 2.0B cells: `HostTraceCache` already
-    // delivers ~21 GB/s R2 host uploads with 0 VRAM overhead, preserving full
-    // headroom (84.4 GiB Init+Std / 87.3 GiB Mathlib). Opt in with
-    // `MULTI_STARK_STAGE1_RETAIN_1X_MODE=auto|host|full` on larger-VRAM GPUs.
-    Err(std::env::VarError::NotPresent) => Ok(Retain1xMode::Off),
+    Err(std::env::VarError::NotPresent) => {
+      Ok(default_retain_1x_mode_for_vram(total_vram_bytes))
+    },
     Err(e) => Err(format!("MULTI_STARK_STAGE1_RETAIN_1X_MODE: {e}")),
   }
 }
@@ -4560,7 +4578,11 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
     let retain_1x_mode =
       if schedule.allow_1x_retention && shards_regenerated > 0 {
-        configured_retain_1x_mode()?
+        #[cfg(feature = "cuda")]
+        let total_vram = gpu::device_total_bytes(self.device);
+        #[cfg(not(feature = "cuda"))]
+        let total_vram = None;
+        configured_retain_1x_mode_for_vram(total_vram)?
       } else {
         Retain1xMode::Off
       };
@@ -7870,6 +7892,36 @@ mod tests {
         clone_circuit(&all_vectors[14]),
         clone_circuit(&all_vectors[19]),
       ],
+    );
+  }
+
+  #[test]
+  fn default_retain_1x_mode_scales_with_vram_threshold() {
+    use super::{Retain1xMode, default_retain_1x_mode_for_vram};
+    assert_eq!(default_retain_1x_mode_for_vram(None), Retain1xMode::Off);
+    assert_eq!(
+      default_retain_1x_mode_for_vram(Some(96 << 30)),
+      Retain1xMode::Off
+    );
+    assert_eq!(
+      default_retain_1x_mode_for_vram(Some(128 << 30)),
+      Retain1xMode::Off
+    );
+    assert_eq!(
+      default_retain_1x_mode_for_vram(Some(
+        planning::LARGE_VRAM_THRESHOLD_BYTES - 1
+      )),
+      Retain1xMode::Off
+    );
+    assert_eq!(
+      default_retain_1x_mode_for_vram(Some(
+        planning::LARGE_VRAM_THRESHOLD_BYTES
+      )),
+      Retain1xMode::Auto
+    );
+    assert_eq!(
+      default_retain_1x_mode_for_vram(Some(141 << 30)),
+      Retain1xMode::Auto
     );
   }
 }

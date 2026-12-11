@@ -2275,6 +2275,12 @@ impl Backend for Formal {
     usize::try_from(planning::resident_memory()).unwrap_or(usize::MAX)
   }
 
+  fn default_trace_cells(&self) -> Result<usize, String> {
+    let cells = planning::configured_cells()?;
+    usize::try_from(cells)
+      .map_err(|e| format!("trace cell limit overflow: {e}"))
+  }
+
   fn lane_workspace_bytes(&self, _cells: usize) -> Option<usize> {
     Some(self.workspace)
   }

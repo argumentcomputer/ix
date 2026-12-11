@@ -195,6 +195,13 @@ pub trait Backend: Identity + Sync {
     0
   }
 
+  /// Default committed-cell cap per trace shard when
+  /// `AIUR_TRACE_SHARD_MAX_CELLS` is unset (e.g. `1.5e9` on <=128 GiB GPUs,
+  /// `2.0e9` on >=140 GiB H200/B200 GPUs).
+  fn default_trace_cells(&self) -> Result<usize, String> {
+    Ok(1_500_000_000)
+  }
+
   /// The host workspace one lane proves within, for shards of at most
   /// `cells` committed cells; `None` when it overflows.
   fn lane_workspace_bytes(&self, cells: usize) -> Option<usize> {
