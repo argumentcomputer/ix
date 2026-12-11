@@ -50,7 +50,8 @@ theorem allP_of_check (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : C
     (hT : SitesOkRes M p κ lpsOf ann (· ∈ Sl)) :
     ∀ k, AllP M p κ lpsOf (· ∈ Sl) (Ok p ann) k :=
   allP (fundHyps_of hL (groundFacts_of_check hchk)
-    (sitesOk_of_res (lawsCore_of_laws hL) (groundFacts_of_check hchk) hT) (caseFires_of_check hL hchk))
+    (sitesOk_of_res (lawsCore_of_laws hL) (groundFacts_of_check hchk) hT) (caseFires_of_check hL hchk)
+    (strFacts_of_noE9B (noE9_of_check hchk)))
 
 /-- The landed form, under `SitesOk`. -/
 theorem allP_of_check_of_sitesOk (hL : Laws M) {p : Program} {κ : CId → KKey}
@@ -91,9 +92,11 @@ F5 at every `case` entry from `caseFires_of_noCanon`. -/
 theorem fundHyps_of_noCanon (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {S : CId → Prop}
     (hG : GroundFacts p env κ lpsOf ann S) (hC : CaseFacts p env κ S) (hNC : NoCanon p env κ S)
-    (hT : SitesOk M p κ lpsOf ann S) : FundHyps M p κ lpsOf S (Ok p ann) :=
+    (hT : SitesOk M p κ lpsOf ann S)
+    (hStr : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S (Ok p ann) s) :
+    FundHyps M p κ lpsOf S (Ok p ann) :=
   fundHyps_of_core hL.core (.inr hNC.recs) hG hT
-    (caseFires_of_noCanon hL.defn_value hL.iota_rule hL.cval_params hG.faith hG.natBasis hC hNC)
+    (caseFires_of_noCanon hL.defn_value hL.iota_rule hL.cval_params hG.faith hG.natBasis hC hNC) hStr
 
 /-- **The fundamental lemma, from the check, without canonicity** (`allP_of_check` over
 `LawsNoCanon`, for a program that also passes `noCanonB`). -/
@@ -103,7 +106,8 @@ theorem allP_of_check_noCanon (hL : LawsNoCanon M) {p : Program} {κ : CId → K
     (hT : SitesOkRes M p κ lpsOf ann (· ∈ Sl)) :
     ∀ k, AllP M p κ lpsOf (· ∈ Sl) (Ok p ann) k :=
   allP (fundHyps_of_noCanon hL (groundFacts_of_check hchk) (caseFacts_of_check hchk)
-    (noCanon_of_check hnc) (sitesOk_of_res hL.core (groundFacts_of_check hchk) hT))
+    (noCanon_of_check hnc) (sitesOk_of_res hL.core (groundFacts_of_check hchk) hT)
+    (strFacts_of_noE9B (noE9_of_check hchk)))
 
 /-- `const_of_check` without canonicity. -/
 theorem const_of_check_noCanon (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey}

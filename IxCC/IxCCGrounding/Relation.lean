@@ -242,8 +242,10 @@ inductive RelV (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId 
     (S : CId → Prop) (Ok : CId → Levels → Prop) : Value → V → Prop
   | lit {n : Nat} {X : V} {φ : LevelParam → Nat} {ρ : BVarIdx → V} :
       Denotes M.cval env φ ρ (litE n) X → RelV M p κ lpsOf S Ok (.lit n) X
+  /-- a string literal: its constructor form (E9), where it has one, is related to the same element -/
   | str {s : String} {X : V} {φ : LevelParam → Nat} {ρ : BVarIdx → V} :
-      Denotes M.cval env φ ρ (.lit (.strVal s)) X → RelV M p κ lpsOf S Ok (.str s) X
+      Denotes M.cval env φ ρ (.lit (.strVal s)) X →
+      (∀ e, p.strExpand? s = some e → RelV M p κ lpsOf S Ok e X) → RelV M p κ lpsOf S Ok (.str s) X
   | con {c : CId} {ls : Levels} {ps : List Slot} {fs : List Value} {φ : LevelParam → Nat}
       {cvC : ConstantVal .anon} {np nf : Nat} {Ps Fs : List V} {ρ σ : BVarIdx → V} {R : KExpr} :
       S c → LvAt φ (lpsOf c) ls → env.find? (κ c) = some (.ctorInfo cvC np nf) →
@@ -258,7 +260,7 @@ inductive RelV (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId 
       LvAt φ lps ls →
       (∀ (XA x : V), Denotes M.cval env φ ρk A XA → x ∈ˢ XA → RelEnv M p κ lpsOf S Ok φ ρ σ ρk) →
       CtxSat M φ Γ ρk →
-      Runs M κ Ok lps ls φ σ Γ (.lam b dom body) (.lam A B m) → ConstsIn S (.lam b dom body) →
+      Runs M κ Ok lps ls φ σ Γ (.lam b dom body) (.lam A B m) → TermIn p S (.lam b dom body) →
       Denotes M.cval env φ ρk (.lam A B m) X → RelV M p κ lpsOf S Ok (.clo b dom body ρ ls) X
   | pap {h : IxCC.Src.Head} {ls : Levels} {args : List Slot} {φ : LevelParam → Nat} {k : KKey}
       {T : KExpr} {As : List V} {ρ σ : BVarIdx → V} {R : KExpr} :
@@ -280,7 +282,7 @@ inductive RelSlot (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : C
   | name {t : Term} {ρ : IxCC.Src.Env} {ls : Levels} {φ : LevelParam → Nat} {lps : List Nat}
       {Γ : List KExpr} {σ : Sig} {ρk : BVarIdx → V} {e : KExpr} {X : V} :
       LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
-      Runs M κ Ok lps ls φ σ Γ t e → ConstsIn S t → Denotes M.cval env φ ρk e X →
+      Runs M κ Ok lps ls φ σ Γ t e → TermIn p S t → Denotes M.cval env φ ρk e X →
       RelSlot M p κ lpsOf S Ok (.name t ρ ls) X
 
 /-- **The environment relation under a substitution**: a slot whose variable stands for a kernel
@@ -311,6 +313,28 @@ inductive RelVs (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId
       RelVs M p κ lpsOf S Ok (v :: vs) (X :: Xs)
 
 end
+
+/-- **E9's meaning at a literal**: its constructor form, where it has one, is related to what the
+literal denotes. -/
+def StrFact (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (S : CId → Prop) (Ok : CId → Levels → Prop) (s : String) : Prop :=
+  ∀ φ ρ X, Denotes M.cval env φ ρ (.lit (.strVal s)) X → ∀ e, p.strExpand? s = some e →
+    RelV M p κ lpsOf S Ok e X
+
+/-- A related value's constructor form (E9), as projections and recursors read it, is related to the
+same element. -/
+theorem relV_ctorForm {M : Model V env} {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {S : CId → Prop} {Ok : CId → Levels → Prop} {v : Value} {X : V}
+    (h : RelV M p κ lpsOf S Ok v X) : RelV M p κ lpsOf S Ok (p.ctorForm v) X := by
+  cases v with
+  | str s =>
+    cases h with
+    | str hd he =>
+      simp only [Program.ctorForm]
+      cases hs : p.strExpand? s with
+      | none => exact .str hd he
+      | some e => exact he e hs
+  | _ => exact h
 
 end Sem
 

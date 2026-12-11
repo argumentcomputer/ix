@@ -745,6 +745,7 @@ example (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey} {lpsOf : CId → 
 example (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId} {args : List FoTy} {res : FoTy}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hNC : NoCanon p env κ (· ∈ Sl))
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
     (hT : SitesOkRes M p κ lpsOf ann (· ∈ Sl))
@@ -754,11 +755,12 @@ example (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey} {lpsOf : CId → 
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_noCanon hL hG hC hNC hR hT hA hrun hrb hRT hO φ ρ X hX
+  rootSound_noCanon hL hG hC hStr hNC hR hT hA hrun hrb hRT hO φ ρ X hX
 
 example (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hNC : NoCanon p env κ (· ∈ Sl))
     (hR : RootFacts p env κ ann (· ∈ Sl) root [.nat] .nat)
     (hD : DirectFacts p env κ lpsOf ann (· ∈ Sl))
@@ -766,12 +768,13 @@ example (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey} {lpsOf : CId → 
     (hrb : IxCC.Src.readbackAll p v = some (.nat w)) (φ : LevelParam → Nat) (ρ : BVarIdx → V)
     (X : V) (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (litE n)) X) :
     Denotes M.cval env φ ρ (litE w) X :=
-  fibRoot_noCanon hL hG hC hNC hR hD hrun hrb φ ρ X hX
+  fibRoot_noCanon hL hG hC hStr hNC hR hD hrun hrb φ ρ X hX
 
 example (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root boolD : CId}
     (hb : p.known.bool = some boolD) (hBL : BoolListed p boolD)
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hNC : NoCanon p env κ (· ∈ Sl))
     (hR : RootFacts p env κ ann (· ∈ Sl) root [] (.enum boolD))
     (hD : DirectFacts p env κ lpsOf ann (· ∈ Sl))
@@ -780,7 +783,7 @@ example (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey} {lpsOf : CId → 
     (hrb : IxCC.Src.readbackAll p v = some (.ctor 1 [])) (φ : LevelParam → Nat)
     (ρ : BVarIdx → V) (X : V) (hX : Denotes M.cval env φ ρ (.const (κ root) []) X) :
     Denotes M.cval env φ ρ (.const boolTrueName []) X :=
-  decideRoot_noCanon hL hb hBL hG hC hNC hR hD hRT hrun hrb φ ρ X hX
+  decideRoot_noCanon hL hb hBL hG hC hStr hNC hR hD hRT hrun hrb φ ρ X hX
 
 end NoCanonConclusions
 
@@ -818,6 +821,7 @@ example {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
 example {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId} {args : List FoTy} {res : FoTy}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hNC : NoCanon p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
     (hT : SitesOkRes M p κ lpsOf ann (· ∈ Sl))
@@ -827,11 +831,12 @@ example {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_678 hG hC hNC hLD hR hT hA hrun hrb hRT hO φ ρ X hX
+  rootSound_678 hG hC hStr hNC hLD hR hT hA hrun hrb hRT hO φ ρ X hX
 
 example {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hNC : NoCanon p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hR : RootFacts p env κ ann (· ∈ Sl) root [.nat] .nat)
     (hD : DirectFacts p env κ lpsOf ann (· ∈ Sl))
@@ -839,12 +844,13 @@ example {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     (hrb : IxCC.Src.readbackAll p v = some (.nat w)) (φ : LevelParam → Nat) (ρ : BVarIdx → V)
     (X : V) (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (litE n)) X) :
     Denotes M.cval env φ ρ (litE w) X :=
-  fibRoot_678 hG hC hNC hLD hR hD hrun hrb φ ρ X hX
+  fibRoot_678 hG hC hStr hNC hLD hR hD hrun hrb φ ρ X hX
 
 example {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root boolD : CId}
     (hb : p.known.bool = some boolD) (hBL : BoolListed p boolD)
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hNC : NoCanon p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hR : RootFacts p env κ ann (· ∈ Sl) root [] (.enum boolD))
     (hD : DirectFacts p env κ lpsOf ann (· ∈ Sl))
@@ -853,7 +859,7 @@ example {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     (hrb : IxCC.Src.readbackAll p v = some (.ctor 1 [])) (φ : LevelParam → Nat)
     (ρ : BVarIdx → V) (X : V) (hX : Denotes M.cval env φ ρ (.const (κ root) []) X) :
     Denotes M.cval env φ ρ (.const boolTrueName []) X :=
-  decideRoot_678 hb hBL hG hC hNC hLD hR hD hRT hrun hrb φ ρ X hX
+  decideRoot_678 hb hBL hG hC hStr hNC hLD hR hD hRT hrun hrb φ ρ X hX
 
 end Conclusions678
 
@@ -927,6 +933,7 @@ example {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId} {args : List FoTy} {res : FoTy}
     {Inst : List (CId × Levels)}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFactsRead p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
@@ -937,7 +944,7 @@ example {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_678A hG hC hNC hLD hI hU hroot hR hT hA hrun hrb hRT hO φ ρ X hX
+  rootSound_678A hG hC hStr hNC hLD hI hU hroot hR hT hA hrun hrb hRT hO φ ρ X hX
 
 example {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId} {args : List FoTy} {res : FoTy}
@@ -1012,6 +1019,7 @@ example {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFactsRead p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
     (hH : HeadRegimeRes p env κ lpsOf ann (· ∈ Sl))
@@ -1022,7 +1030,7 @@ example {p : Program} {κ : CId → KKey}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_678G hG hC hNC hLD hI hU hroot hH hR hA hrun hrb hRT hO φ ρ X hX
+  rootSound_678G hG hC hStr hNC hLD hI hU hroot hH hR hA hrun hrb hRT hO φ ρ X hX
 
 example {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
@@ -1231,6 +1239,7 @@ example {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFactsRead p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
     (hH : HeadRegime p env κ lpsOf ann (· ∈ Sl))
@@ -1241,7 +1250,7 @@ example {p : Program} {κ : CId → KKey}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_678AG hG hC hNC hLD hI hU hroot hH hR hA hrun hrb hRT hO φ ρ X hX
+  rootSound_678AG hG hC hStr hNC hLD hI hU hroot hH hR hA hrun hrb hRT hO φ ρ X hX
 
 example {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}

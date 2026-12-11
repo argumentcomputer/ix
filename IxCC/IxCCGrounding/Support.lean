@@ -322,4 +322,103 @@ theorem mentions_const {c : CId} {us : List IxCC.Ixon.Univ} {S : CId → Prop}
     (h : ConstsIn S (.const c us)) : S c :=
   h c (by simp [Term.mentions])
 
+
+theorem termIn_app_left {p : Program} {f a : Term} {m : IxCC.Src.Mode} {r : IxCC.Src.Rel}
+    {S : CId → Prop} (h : TermIn p S (.app f a m r)) : TermIn p S f :=
+  ⟨mentions_app_left h.1, fun s hs => h.2 s (by simp [strLitsOf, hs])⟩
+
+theorem termIn_app_right {p : Program} {f a : Term} {m : IxCC.Src.Mode} {r : IxCC.Src.Rel}
+    {S : CId → Prop} (h : TermIn p S (.app f a m r)) : TermIn p S a :=
+  ⟨mentions_app_right h.1, fun s hs => h.2 s (by simp [strLitsOf, hs])⟩
+
+theorem termIn_proj {p : Program} {s i : Nat} {e : Term} {S : CId → Prop}
+    (h : TermIn p S (.proj s i e)) : S s ∧ TermIn p S e :=
+  ⟨(mentions_proj h.1).1, (mentions_proj h.1).2, fun x hx => h.2 x (by simp [strLitsOf, hx])⟩
+
+theorem termIn_let_val {p : Program} {nonDep : Bool} {m : IxCC.Ixon.V3.LetMode}
+    {r : IxCC.Src.Rel} {ty v b : Term} {S : CId → Prop} (h : TermIn p S (.letE nonDep m r ty v b)) :
+    TermIn p S v :=
+  ⟨mentions_let_val h.1, fun s hs => h.2 s (by simp [strLitsOf, hs])⟩
+
+theorem termIn_let_body {p : Program} {nonDep : Bool} {m : IxCC.Ixon.V3.LetMode}
+    {r : IxCC.Src.Rel} {ty v b : Term} {S : CId → Prop} (h : TermIn p S (.letE nonDep m r ty v b)) :
+    TermIn p S b :=
+  ⟨mentions_let_body h.1, fun s hs => h.2 s (by simp [strLitsOf, hs])⟩
+
+theorem termIn_const {p : Program} {c : CId} {us : List IxCC.Ixon.Univ} {S : CId → Prop}
+    (h : TermIn p S (.const c us)) : S c :=
+  mentions_const h.1
+
+/-- A term of no constant and no string literal is in every closure. -/
+theorem termIn_of_none {p : Program} {S : CId → Prop} {t : Term}
+    (hc : ∀ c, t.mentions c = false) (hs : strLitsOf t = []) : TermIn p S t :=
+  ⟨fun c h => (by rw [hc c] at h; cases h), fun s h => (by rw [hs] at h; cases h)⟩
+
+/-- A run term of a constant of `S` is in `S`'s closure, given its constants are. -/
+theorem termIn_of_run {p : Program} {S : CId → Prop} {c : CId} (hS : S c) {t : Term}
+    (ht : t ∈ runTerms p c) (hcs : ConstsIn S t) : TermIn p S t :=
+  ⟨hcs, fun _ hs => ⟨c, hS, t, List.mem_append_left _ ht, hs⟩⟩
+
+theorem strLitsOf_peelLams : ∀ (n : Nat) (t t' : Term), IxCC.Src.peelLams n t = some t' →
+    ∀ s ∈ strLitsOf t', s ∈ strLitsOf t := by
+  intro n
+  induction n with
+  | zero =>
+    intro t t' h s hs
+    simp only [IxCC.Src.peelLams, Option.some.injEq] at h
+    subst h
+    exact hs
+  | succ n ih =>
+    intro t t' h s hs
+    cases t with
+    | lam _ d b =>
+      simp only [IxCC.Src.peelLams] at h
+      simp only [strLitsOf, List.mem_append]
+      exact .inr (ih b t' h s hs)
+    | _ => simp [IxCC.Src.peelLams] at h
+
+/-- A recursor rule's body, past its binders, is in the closure of a recursor of `S`, given its
+constants are. -/
+theorem termIn_rule {p : Program} {S : CId → Prop} {r : CId} (hS : S r) {sf kk : Bool}
+    {lvls np nmot nmin ni : Nat} {ind : CId} {rules : List IxCC.Src.Rule} {ty : Term}
+    (hd : p.decl? r = some (.recr sf kk lvls np nmot nmin ni ind rules ty)) {rl : IxCC.Src.Rule}
+    (hrl : rl ∈ rules) {n : Nat} {t' : Term} (hp : IxCC.Src.peelLams n rl.rhs = some t')
+    (hcs : ConstsIn S t') : TermIn p S t' :=
+  ⟨hcs, fun s hs => ⟨r, hS, rl.rhs,
+    List.mem_append_right _ (by simp only [hd, List.mem_map]; exact ⟨rl, hrl, rfl⟩),
+    strLitsOf_peelLams n _ _ hp s hs⟩⟩
+
+theorem mem_closureStrs {p : Program} {Sl : List CId} {s : String}
+    (h : ClosureLit p (· ∈ Sl) s) : s ∈ closureStrs p Sl := by
+  obtain ⟨c, hc, t, ht, hst⟩ := h
+  simp only [closureStrs, List.mem_eraseDups, List.mem_flatMap]
+  exact ⟨c, hc, t, ht, hst⟩
+
+/-- No literal of a term SrcEval evaluates at a constant of `S` has a constructor form (E9). -/
+def NoE9 (p : Program) (S : CId → Prop) : Prop :=
+  ∀ s, ClosureLit p S s → p.strExpand? s = none
+
+theorem noE9_of_noE9StrsB {p : Program} {Sl : List CId} (h : noE9StrsB p Sl = true) :
+    NoE9 p (· ∈ Sl) := fun s hs => by
+  simp only [noE9StrsB, Bool.or_eq_true, List.isEmpty_iff, Option.isNone_iff_eq_none] at h
+  rcases h with h | h
+  · have := mem_closureStrs hs
+    rw [h] at this
+    cases this
+  · exact Program.strExpand?_none h s
+
+/-- Where no closure literal has a constructor form, E9's meaning holds at each, vacuously. -/
+theorem strFacts_of_noE9 {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {M : Model V env}
+    {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {Ok : CId → Levels → Prop}
+    {S : CId → Prop} (h : NoE9 p S) :
+    ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S Ok s := fun s hs _ _ _ _ e he => by
+  rw [h s hs] at he
+  cases he
+
+theorem strFacts_of_noE9B {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {M : Model V env}
+    {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {Ok : CId → Levels → Prop}
+    {Sl : List CId} (h : noE9StrsB p Sl = true) :
+    ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) Ok s :=
+  strFacts_of_noE9 (noE9_of_noE9StrsB h)
+
 end IxCC.Grounding

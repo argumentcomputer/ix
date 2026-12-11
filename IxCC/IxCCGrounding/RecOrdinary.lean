@@ -207,7 +207,7 @@ theorem fire_ordinaryGK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
     (heval : ∀ (lps : List Nat) (ls : Levels) (φ : LevelParam → Nat) (σ : Sig) (Γ : List KExpr)
       (t : Term) (e : KExpr), Runs M κ Ok lps ls φ σ Γ t e →
       ∀ (ρ : IxCC.Src.Env) (ρk : BVarIdx → V) (v : Value),
-      ConstsIn S t → LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
+      TermIn p S t → LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
       IxCC.Src.eval p k' ls ρ t = .ok v →
       ∃ X, Denotes M.cval env φ ρk e X ∧ RelV M p κ lpsOf S Ok v X)
     {r : CId} {sf kk' : Bool} {lvls np nmot nmin : Nat} {ind : CId} {rules : List IxCC.Src.Rule}
@@ -307,6 +307,9 @@ theorem fire_ordinaryGK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
   rw [List.getD_eq_getElem?_getD, hmI, hsM, Option.getD_some] at hmaj
   have hmajR := hforce _ _ _ hmaj hrelM
   have hsel2 := ofOption_eq_ok.mp hsel'
+  rw [← Program.selectRule_ctorForm] at hsel2
+  replace hmajR := relV_ctorForm hmajR
+  generalize hw : p.ctorForm major = major at hsel2 hmajR
   unfold Program.selectRule at hsel2
   -- the arguments before the major, and the major's domain
   have hxl : (As.take (np + nmot + nmin)).length = np + nmot + nmin := by simp; omega
@@ -380,7 +383,8 @@ theorem fire_ordinaryGK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
         (idσ (0 + bs.length)) (pushAll (As.take (np + nmot + nmin) ++ ys.drop np) ρ) := by
       rw [Nat.zero_add, ← hslen]
       exact relEnv_pushAll (relSlots_append (relSlots_take (np + nmot + nmin) hargs) hrelF)
-    have hcs : ConstsIn S t' := fun c hc => by rw [selfCalls_mentions hself hc]; exact hSr
+    have hcs : TermIn p S t' := termIn_rule hSr hd hrm ht'
+      fun c hc => by rw [selfCalls_mentions hself hc]; exact hSr
     obtain ⟨X', hX', hrelX⟩ := heval (lpsOf r) ls φ _ _ t' b hrunsB _ _ v hcs hlv henv
       (by simpa using hctx) hev'
     rw [heqY]
@@ -499,6 +503,7 @@ theorem fire_ordinaryGK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
             (by rw [hyd]; exact relSlots_of_relVs hfs') (fun t' ht => by rw [ht] at hrest; exact hrest)
         · simp at hsel2
       | _ => simp [hdc] at hsel2
+  | str t => simp [Program.ctorForm_str hw] at hsel2
   | _ => simp at hsel2
 
 /-- **F2 at a recursor of class `ordinary`** (W-c): the major forced, a constructor value of the
@@ -517,7 +522,7 @@ theorem fire_ordinaryK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
     (heval : ∀ (lps : List Nat) (ls : Levels) (φ : LevelParam → Nat) (σ : Sig) (Γ : List KExpr)
       (t : Term) (e : KExpr), Runs M κ Ok lps ls φ σ Γ t e →
       ∀ (ρ : IxCC.Src.Env) (ρk : BVarIdx → V) (v : Value),
-      ConstsIn S t → LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
+      TermIn p S t → LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
       IxCC.Src.eval p k' ls ρ t = .ok v →
       ∃ X, Denotes M.cval env φ ρk e X ∧ RelV M p κ lpsOf S Ok v X)
     {r : CId} (hcl : recClassB p env κ r = some .ordinary)
@@ -550,7 +555,7 @@ theorem fire_noParamsRecK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
     (heval : ∀ (lps : List Nat) (ls : Levels) (φ : LevelParam → Nat) (σ : Sig) (Γ : List KExpr)
       (t : Term) (e : KExpr), Runs M κ Ok lps ls φ σ Γ t e →
       ∀ (ρ : IxCC.Src.Env) (ρk : BVarIdx → V) (v : Value),
-      ConstsIn S t → LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
+      TermIn p S t → LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
       IxCC.Src.eval p k' ls ρ t = .ok v →
       ∃ X, Denotes M.cval env φ ρk e X ∧ RelV M p κ lpsOf S Ok v X)
     {r : CId} (hcl : recClassB p env κ r = some .noParamsRec)

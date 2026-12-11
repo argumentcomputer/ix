@@ -590,7 +590,8 @@ theorem GroundedByte.same {p : Program} {sch : ExtSchema} {κ : CId → KKey}
       (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
         hNC hU)
       (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
-      (wordFires_of_facts hLN.core M'.proj_law M'.graded hG.natBasis hG.faith.words)))
+      (wordFires_of_facts hLN.core M'.proj_law M'.graded hG.natBasis hG.faith.words)
+      (strFacts_of_noE9B (noE9_of_sansK (sansK_of_checkWP hwp)))))
     ⟨h.root.ok, hroot⟩ h.ctors hBa hrun hcan φ ρ _ hApp'
   rw [hc, hden] at hApp' hRes'
   exact ⟨_, hApp', hRes'⟩

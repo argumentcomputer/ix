@@ -217,7 +217,14 @@ theorem sound_term (I : Input) : ∀ n : Nat, RecSound I (term I n)
     | sort u => exact Sound.pure fun _ => .sort
     | pi b d c => exact Sound.pure fun _ => .pi
     | natLit k => exact Sound.pure fun _ => .natLit
-    | strLit s => exact Sound.pure fun _ => .strLit
+    | strLit s =>
+      dsimp only
+      unfold strForm
+      split
+      · next h => exact Sound.pure fun _ => .strLit h
+      · next v h =>
+        refine Sound.ite (fun hc => ?_) fun _ => Sound.decline_bind
+        exact Sound.bind (sound_registerArrayPins I) fun _ => Sound.pure fun _ _ => .strE9 h hc
     | lam b d body =>
       exact Sound.bind (ih cx.bind body) fun t => Sound.pure fun _ h => .lam .strict h
     | letE nd m r ty v b =>

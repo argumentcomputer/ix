@@ -362,6 +362,27 @@ def arrayPrimTerm (bt bf : CId) (op : ArrayOp) (v1 v2 v3 : Term) : Option Term :
        .mk (.src bf) 0 v1] none)
   | .extract | .copySlice | .swap => none
 
+/-- The pinned `List` spine of byte literals. -/
+def byteList (cNil cCons : CId) : List Nat → Term
+  | [] => .con (.src cNil) []
+  | b :: bs => .con (.src cCons) [.lit (.nat b), byteList cNil cCons bs]
+
+/-- The native array of a string literal's UTF-8 bytes (`Input.strImage`), built by `ofList`. -/
+def strTerm (s : String) : Term :=
+  .prim (.arr .ofList)
+    [byteList (I.known.listNil.getD 0) (I.known.listCons.getD 0) (s.toUTF8.toList.map (·.toNat))]
+
+/-- A string literal: where E9 reads it as its constructor form, the native array of its bytes
+(`strTerm`), checked to be that form's erasure (`Input.strArrB`); elsewhere the literal. -/
+def strForm (s : String) : M Term :=
+  match I.pinProg.strExpand? s with
+  | none => pure (.lit (.str s))
+  | some _ => do
+    unless I.strArrB do
+      decline "erase-string" "a string literal's constructor form does not erase to a native byte array"
+    registerArrayPins I
+    pure (strTerm I s)
+
 end
 
 /-! ## Saturated special heads -/
@@ -703,7 +724,7 @@ def term (I : Input) : Nat → Rec
       | none => decline "erase-scope" s!"variable #{i} out of scope"
     | .sort _ | .pi .. => pure .box
     | .natLit n => pure (.lit (.nat n))
-    | .strLit s => pure (.lit (.str s))
+    | .strLit s => strForm I s
     | .lam b _ body => return .lam .strict b.mode.input (← rec_ cx.bind body)
     | .letE _ m r _ v b => do
       let v' ← if r.irrP cx.prof then pure .box else rec_ cx v

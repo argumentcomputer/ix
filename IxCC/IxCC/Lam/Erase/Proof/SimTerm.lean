@@ -20,7 +20,32 @@ namespace IxCC.Lam.Erase.Proof
 open IxCC.Src (CId Head Profile Levels)
 open IxCC.Sem (Result ClockMono SimUpTo later later_succ)
 
+/-- A byte list spine evaluates to the pinned `List` value of its byte literals. -/
+theorem eval_byteList (P : Program) (k : Nat) (ρ : Env) (cNil cCons : CId) :
+    ∀ bs : List Nat, Lam.eval P k ρ (byteList cNil cCons bs) =
+      .ok (Val.ofList (.src cNil) (.src cCons) (bs.map fun b => .lit (.nat b)))
+  | [] => by simp [byteList, Lam.eval_con, Lam.evalList_nil, Val.ofList]
+  | b :: bs => by
+    rw [byteList, Lam.eval_con, Lam.evalList_cons, Lam.eval_lit, Lam.evalList_cons,
+      eval_byteList P k ρ cNil cCons bs, Lam.evalList_nil]
+    simp [Val.ofList]
+
 namespace Setting
+
+/-- A string literal's term (E9) evaluates to the native array of its UTF-8 bytes. -/
+theorem eval_strTerm (S : Setting) (hs : S.I.strArrB = true) (k : Nat) (ρ : Env) (s : String) :
+    Lam.eval S.L k ρ (strTerm S.I s) =
+      .ok (.con .arr (s.toUTF8.toList.map fun b => .lit (.nat b.toNat))) := by
+  simp only [Input.strArrB, Bool.and_eq_true] at hs
+  have ha := hs.1.1.1.1
+  have hp := arrayPinsOk_of_B hs.1.1.1.2
+  unfold strTerm
+  rw [Lam.eval_prim, Lam.evalList_cons, eval_byteList, Lam.evalList_nil]
+  simp only [Sem.Result.bind_ok]
+  rw [Lam.primResult_arr, S.known]
+  obtain ⟨cn, hN⟩ : ∃ c, S.p.known.listNil = some c := ⟨_, hp.hNil⟩
+  obtain ⟨cc, hC⟩ : ∃ c, S.p.known.listCons = some c := ⟨_, hp.hCons⟩
+  simp [Lam.modelOf, Input.lamKnown, ha, hN, hC, Src.ArrOp.eval, Val.asList_ofList]
 
 section
 
@@ -51,9 +76,12 @@ theorem tr_sim : ∀ {cx : Cx} {t : Src.Term} {t' : Term}, TR S.I S.G cx t t' �
   | _, _, _, .natLit, ρ, ρ', ls, _, _ =>
     (SimUpTo.ok VR.lit).congr (fun k => Src.eval_natLit S.p k ls ρ _)
       (fun k => Lam.eval_lit S.L k ρ' _)
-  | _, _, _, .strLit, ρ, ρ', ls, _, _ =>
-    (SimUpTo.ok VR.str).congr (fun k => Src.eval_strLit S.p k ls ρ _)
+  | _, _, _, .strLit h, ρ, ρ', ls, _, _ =>
+    (SimUpTo.ok (VR.str h)).congr (fun k => Src.eval_strLit S.p k ls ρ _)
       (fun k => Lam.eval_lit S.L k ρ' _)
+  | _, _, _, .strE9 h hs, ρ, ρ', ls, _, _ =>
+    (SimUpTo.ok (VR.strE9 h hs)).congr (fun k => Src.eval_strLit S.p k ls ρ _)
+      (fun k => S.eval_strTerm hs k ρ' _)
   | _, _, _, .lam _ hb, ρ, ρ', ls, he, hag =>
     (SimUpTo.ok (VR.clo he.er he.depth he.minors he.minorsLt hag hb)).congr
       (fun k => Src.eval_lam S.p k ls ρ _ _ _) (fun k => Lam.eval_lam S.L k ρ' _ _ _)

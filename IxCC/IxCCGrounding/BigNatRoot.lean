@@ -1,4 +1,5 @@
 import IxCCGrounding.StrLit
+import IxCCGrounding.StrForm
 import IxCCGrounding.ArrayFire
 import IxCCGrounding.LimbFire
 
@@ -131,6 +132,7 @@ def checkPartsBigNat (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId
     if nb.1 = "word" then ("wordOnly", wordBOnly p env κ lpsOf Sl)
     else if nb.1 = "caseShapeP" then ("caseShapeOkP", Sl.all (caseShapeOkPB p env κ ann))
     else if nb.1 = "caseProg" then ("caseProgOkP", Sl.all (caseProgOkPB p env κ ann Sl))
+    else if nb.1 = "strs" then ("strLits", strLitsB p env κ lpsOf Sl)
     else nb) ++
   [ ("array", arrayB p env κ lpsOf Sl arrAux),
     ("limb", limbB p env κ lpsOf Sl limbAux),
@@ -153,7 +155,7 @@ variable {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Na
 theorem mem_checkPartsBigNat {name : String} {b : Bool}
     (hm : (name, b) ∈ checkParts p env κ lpsOf ann Sl)
     (hn : name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧ name ≠ "caseProg" ∧
-      name ≠ "eqnCorr" ∧ name ≠ "valueCorr") :
+      name ≠ "eqnCorr" ∧ name ≠ "valueCorr" ∧ name ≠ "strs") :
     (name, b) ∈ checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux := by
   have hneW : name ≠ "word" := by
     intro heq; subst heq; simp [checkParts, checkPartsWith] at hm
@@ -161,13 +163,25 @@ theorem mem_checkPartsBigNat {name : String} {b : Bool}
     intro heq; subst heq; simp [checkParts, checkPartsWith] at hm
   have hneCP : name ≠ "caseProg" := hn.2.2.2.1
   exact List.mem_append_left _ (List.mem_map.mpr
-    ⟨(name, b), mem_checkPartsStrWP hm ⟨hn.1, hn.2.1, hn.2.2.1, hn.2.2.2.2.1, hn.2.2.2.2.2⟩,
-      by simp [hneW, hneCS, hneCP]⟩)
+    ⟨(name, b), mem_checkPartsStrWP hm
+      ⟨hn.1, hn.2.1, hn.2.2.1, hn.2.2.2.2.1, hn.2.2.2.2.2.1, hn.2.2.2.2.2.2⟩,
+      by simp [hneW, hneCS, hneCP, hn.2.2.2.2.2.2]⟩)
 
 theorem sansKS_of_checkBigNat (h : groundCheckBigNat p env κ lpsOf ann Sl arrAux limbAux = true) :
     CheckSansKS p env κ lpsOf ann Sl := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   exact fun _ _ hm hn => List.all_eq_true.mp h1 _ (mem_checkPartsBigNat hm hn)
+
+theorem strLits_of_checkBigNat (h : groundCheckBigNat p env κ lpsOf ann Sl arrAux limbAux = true) :
+    strLitsB p env κ lpsOf Sl = true := by
+  have h1 := (Bool.and_eq_true _ _ ▸ h).1
+  have hmStr : ("strs", p.known.stringOfByteArray.isNone) ∈ checkPartsStrWP p env κ lpsOf ann Sl :=
+    List.mem_map.mpr ⟨("strs", noE9StrsB p Sl),
+      mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide), by simp⟩
+  have hm : ("strLits", strLitsB p env κ lpsOf Sl) ∈
+      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
+    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmStr, by simp⟩)
+  exact List.all_eq_true.mp h1 _ hm
 
 theorem wordOnly_of_checkBigNat (h : groundCheckBigNat p env κ lpsOf ann Sl arrAux limbAux = true) :
     wordBOnly p env κ lpsOf Sl = true := by
@@ -443,7 +457,8 @@ theorem allPK_of_checkBigNat {p : Program} {κ : CId → KKey} {lpsOf : CId → 
     (wordFires_of_factsOnly hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)
     (arrayFires_of_facts hLN.core hG.natBasis hAF
       (listCtors_of_check (listCtors_of_checkBigNat hchk)) hOkArr)
-    (limbFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hLF hOkPM))
+    (limbFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hLF hOkPM)
+    (strLitsB_sound (strLits_of_checkBigNat hchk) fun _ => hOkArr))
 
 /-- **First-order `Nat`/`String`/`Enum` root soundness with F6a (`Array`) + F6l (`LimbOps`)**,
 directly over `Ix.Kernel.Model`. -/
@@ -457,6 +472,7 @@ theorem rootSound_678AGBigNat_of_check {p : Program}
     (hhr : headRegimeSB p env κ lpsOf ann Sl = true)
     (hbok : bigNatOkB p ann Inst = true)
     (hR : RootFactsStr p env κ ann (· ∈ Sl) root args res)
+    (hSA : FoTyStr.str ∈ args → p.known.stringOfByteArray = none)
     {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
     (hA : FoArgsStr p κ args xs es) (hrun : IxCC.Src.run p k root xs = .ok v)
     (hrb : IxCC.Src.readbackAll p v = some o) (hRT : ResultTagStr p env κ (· ∈ Sl) res o)
@@ -466,7 +482,7 @@ theorem rootSound_678AGBigNat_of_check {p : Program}
   obtain ⟨hseeds, _, _⟩ := instFacts_of_check hinst
   have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
   have hG := groundFactsBigNat_of_check hchk
-  exact rootSound_str_coreWK hLN.core (strBasis_of_check hsb) hG hR
+  exact rootSound_str_coreWK hLN.core (strBasis_of_check hsb) hG hR hSA
     (allPK_of_checkBigNat hchk hnc hld hinst hhr hbok)
     ⟨hR.ok, hseeds root (List.mem_singleton_self _)⟩ hA hrun hrb hRT hO φ ρ X hX
 
@@ -483,6 +499,7 @@ theorem rootSound_678AGpBigNat_of_check {p : Program}
     (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hbok : bigNatOkB p ann Inst = true)
     (hR : RootFactsStr p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args res)
+    (hSA : FoTyStr.str ∈ args → p.known.stringOfByteArray = none)
     {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
     (hA : FoArgsStr p κ args xs es) (hrun : IxCC.Src.run p k root xs = .ok v)
     (hrb : IxCC.Src.readbackAll p v = some o)
@@ -493,7 +510,7 @@ theorem rootSound_678AGpBigNat_of_check {p : Program}
   have hS := selRetype_selEnv p env κ Sl
   obtain ⟨M', hc⟩ := model_selRetype M hS
   have hden := denotes_selRetype hS M.cval φ
-  have h := rootSound_678AGBigNat_of_check (M := M') hchk hnc hld hsb hinst hhr hbok hR hA hrun
+  have h := rootSound_678AGBigNat_of_check (M := M') hchk hnc hld hsb hinst hhr hbok hR hSA hA hrun
     hrb hRT hO φ ρ X (by rw [hc, hden]; exact hX)
   rw [hc, hden] at h
   exact h

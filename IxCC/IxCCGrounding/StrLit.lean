@@ -525,16 +525,19 @@ theorem relV_str_eq {M : Model V env} {p : Program} {κ : CId → KKey} {lpsOf :
     (φ : LevelParam → Nat) {s : String} {X : V} (h : RelV M p κ lpsOf S Ok (.str s) X) :
     X = strSet M φ s := by
   cases h with
-  | @str _ _ ψ ρ hden =>
+  | @str _ _ ψ ρ hden _ =>
     rw [(str_den M hcv hS ψ ρ s X).mp hden]
     exact strSet_indep M hcv hS ψ φ s
 
-/-- Introducing `RelV` for `Value.str s`. -/
+/-- Introducing `RelV` for `Value.str s`, in a program without `String.ofByteArray` (no E9). -/
 theorem relV_str_intro {M : Model V env} {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {S : CId → Prop} {Ok : CId → Levels → Prop} (hcv : CvalParams M) (hS : StrBasis env)
-    (φ : LevelParam → Nat) (s : String) :
+    (φ : LevelParam → Nat) (s : String)
+    (hn : p.known.stringOfByteArray = none) :
     RelV M p κ lpsOf S Ok (.str s) (strSet M φ s) :=
-  .str ((str_den M hcv hS φ (fun _ => empty) s _).mpr rfl)
+  .str ((str_den M hcv hS φ (fun _ => empty) s _).mpr rfl) fun e he => by
+    rw [Program.strExpand?_none hn] at he
+    cases he
 
 end Sem
 
@@ -715,12 +718,14 @@ def valueCorrStrB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId �
   | _, _, _ => true
 
 /-- **The string-widened Pc-Prop conjuncts**: `checkPartsWP` with `"eqnCorr"` and `"valueCorr"`
-checked by `corrStrSB`. -/
+checked by `corrStrSB`, and `"strs"` narrowed to a program without `String.ofByteArray` (no literal or
+`String` argument has a constructor form). -/
 def checkPartsStrWP (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
   (checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
     if nb.1 = "eqnCorr" then ("eqnCorrStr", Sl.all (eqnCorrStrB p env κ lpsOf))
     else if nb.1 = "valueCorr" then ("valueCorrStr", Sl.all (valueCorrStrB p env κ lpsOf))
+    else if nb.1 = "strs" then ("strs", p.known.stringOfByteArray.isNone)
     else nb
 
 /-- **The string-widened Pc-Prop check**: `checkPartsStrWP` plus `punitSortB` on `Sl`. -/
@@ -736,16 +741,25 @@ variable {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Na
 theorem mem_checkPartsStrWP {name : String} {b : Bool}
     (hm : (name, b) ∈ checkParts p env κ lpsOf ann Sl)
     (hn : name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧
-      name ≠ "eqnCorr" ∧ name ≠ "valueCorr") :
+      name ≠ "eqnCorr" ∧ name ≠ "valueCorr" ∧ name ≠ "strs") :
     (name, b) ∈ checkPartsStrWP p env κ lpsOf ann Sl := by
-  obtain ⟨h1, h2, h3, h4, h5⟩ := hn
-  exact List.mem_map.mpr ⟨(name, b), mem_checkPartsWP hm ⟨h1, h2, h3⟩, by simp [h4, h5]⟩
+  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hn
+  exact List.mem_map.mpr ⟨(name, b), mem_checkPartsWP hm ⟨h1, h2, h3⟩, by simp [h4, h5, h6]⟩
 
 theorem sansKS_of_checkStrWPP (h : groundCheckStrWPP p env κ lpsOf ann Sl = true) :
     CheckSansKS p env κ lpsOf ann Sl := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   exact fun _ _ hm hn => List.all_eq_true.mp h1 _
-    (mem_checkPartsStrWP hm ⟨hn.1, hn.2.1, hn.2.2.1, hn.2.2.2.2.1, hn.2.2.2.2.2⟩)
+    (mem_checkPartsStrWP hm ⟨hn.1, hn.2.1, hn.2.2.1, hn.2.2.2.2.1, hn.2.2.2.2.2.1, hn.2.2.2.2.2.2⟩)
+
+/-- The string-widened check admits only a program without `String.ofByteArray`. -/
+theorem pinNone_of_checkStrWPP (h : groundCheckStrWPP p env κ lpsOf ann Sl = true) :
+    p.known.stringOfByteArray = none := by
+  have h1 := (Bool.and_eq_true _ _ ▸ h).1
+  have hm : ("strs", p.known.stringOfByteArray.isNone) ∈ checkPartsStrWP p env κ lpsOf ann Sl :=
+    List.mem_map.mpr ⟨("strs", noE9StrsB p Sl),
+      mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide), by simp⟩
+  simpa using List.all_eq_true.mp h1 _ hm
 
 theorem word_of_checkStrWPP (h : groundCheckStrWPP p env κ lpsOf ann Sl = true) :
     wordB p env κ lpsOf Sl = true := by
@@ -989,6 +1003,7 @@ theorem rootSound_str_coreWK (hL : LawsCore M) (hSB : StrBasis env) {p : Program
     {args : List FoTyStr} {res : FoTyStr} {R Wd : Prop} {Kd : CId → Prop}
     (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
     (hR : RootFactsStr p env κ ann (· ∈ Sl) root args res)
+    (hSA : FoTyStr.str ∈ args → p.known.stringOfByteArray = none)
     {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
     (hOkR : Ok' root [])
     {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
@@ -1012,19 +1027,21 @@ theorem rootSound_str_coreWK (hL : LawsCore M) (hSB : StrBasis env) {p : Program
   obtain rfl : F = M.cval (κ root) φ := (den_const0 hfr hlr).mp hFd
   obtain ⟨ciStr, hfStr, hlpStr, _⟩ := hSB.string
   have hargs : ∀ {ts : List FoTyStr} {xs : List Value} {es : List KExpr} {Es : List V},
-      (∀ D, FoTyStr.enum D ∈ ts → FoTyStr.enum D ∈ args) → FoArgsStr p κ ts xs es →
+      (∀ D, FoTyStr.enum D ∈ ts → FoTyStr.enum D ∈ args) →
+      (FoTyStr.str ∈ ts → p.known.stringOfByteArray = none) → FoArgsStr p κ ts xs es →
       DenotesList M.cval env φ ρ es Es →
       RelSlots M p κ lpsOf (· ∈ Sl) Ok' (xs.map .val) Es ∧
         ∀ (E : BVarIdx → V), Fits M.cval env φ E
           (piTele (ts.map fun t => (t.kexpr κ, { pw := PropWhen.never })) (res.kexpr κ)) Es
           (pushAll Es E) (res.kexpr κ) := by
-    intro ts xs es Es hsub hA hEs
+    intro ts xs es Es hsub hstr hA hEs
     induction hA generalizing Es with
     | nil => cases hEs; exact ⟨.nil, fun E => by rw [pushAll_nil]; exact .nil⟩
     | @cons t ts x xs e es hv _ ih =>
       cases hEs with
       | @cons _ _ Y Ys hY hYs =>
-      obtain ⟨ih1, ih2⟩ := ih (fun D h => hsub D (List.mem_cons_of_mem _ h)) hYs
+      obtain ⟨ih1, ih2⟩ := ih (fun D h => hsub D (List.mem_cons_of_mem _ h))
+        (fun h => hstr (List.mem_cons_of_mem _ h)) hYs
       have hYrel : RelV M p κ lpsOf (· ∈ Sl) Ok' x Y ∧
           ∀ ρ' Z, Denotes M.cval env φ ρ' (t.kexpr κ) Z → Y ∈ˢ Z := by
         cases hv with
@@ -1034,7 +1051,7 @@ theorem rootSound_str_coreWK (hL : LawsCore M) (hSB : StrBasis env) {p : Program
             rw [(hF0.natD ρ' Z).mp hZ]; exact lit_mem M hF0 n⟩
         | str s =>
           rw [(str_den M hL.cval_params hSB φ ρ s Y).mp hY]
-          exact ⟨relV_str_intro hL.cval_params hSB φ s, fun ρ' Z hZ => by
+          exact ⟨relV_str_intro hL.cval_params hSB φ s (hstr (List.mem_cons_self ..)), fun ρ' Z hZ => by
             rw [(den_const0 hfStr hlpStr).mp hZ]; exact str_mem M hL.cval_params hSB φ s⟩
         | @enum D c i safe cs ty hd hc =>
           have hE := hR.enums D (Or.inl (hsub D (List.mem_cons_self ..)))
@@ -1053,7 +1070,7 @@ theorem rootSound_str_coreWK (hL : LawsCore M) (hSB : StrBasis env) {p : Program
       have h2 := ih2 (push Y E)
       rw [← pushAll_cons] at h2
       exact .cons hZ (hYrel.2 E Z hZ) (by simpa using h2)
-  obtain ⟨hrelEs, hfitEs⟩ := hargs (fun D h => h) hA hEs
+  obtain ⟨hrelEs, hfitEs⟩ := hargs (fun D h => h) hSA hA hEs
   obtain ⟨TT, hTT, hmem⟩ := mem_key M hfr φ ρ
   rw [htr] at hTT
   have hchain : AppChain (M.cval (κ root) φ) Es :=
@@ -1128,12 +1145,14 @@ theorem rootSound_678AGStrWPP_of_check {p : Program}
   have hNC := noCanonA_of_check hnc
   have hT := sitesOk_of_headRegime M.defn_value M.graded
     (headRegimeS_of_sansKS (sansKS_of_checkStrWPP hchk) hhr)
-  exact rootSound_str_coreWK hLN.core (strBasis_of_check hsb) hG hR
+  have hpin := pinNone_of_checkStrWPP hchk
+  exact rootSound_str_coreWK hLN.core (strBasis_of_check hsb) hG hR (fun _ => hpin)
     (allPK (fundHypsK_of_instWPP hLN.core (.inr hNC.recs) hG hT hI hU
       (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
         hNC hU)
       (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
-      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)))
+      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)
+      (strFacts_of_noE9 fun s _ => Program.strExpand?_none hpin s)))
     ⟨hR.ok, hseeds root (List.mem_singleton_self _)⟩ hA hrun hrb hRT hO φ ρ X hX
 
 /-- **`rootSound_678AGpStrWPP_of_check`**: every check on `selEnv`, the conclusion for the reading,

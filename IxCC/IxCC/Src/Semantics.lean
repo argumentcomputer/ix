@@ -36,8 +36,9 @@ meaning of a program. Rules:
   `Nat` literal), and returns `WordOp.eval`'s result as a tower (`mkWord?`) or a
   literal; anything else, an out-of-range tower included, is stuck. Not
   charged, as F6 is not.
-* E9 string expansion is not in the Phase 1 fragment: a string used as a
-  projection subject or major is stuck (`Admit` declines strings).
+* E9: a string literal used as a projection subject or major is read as its constructor form
+  `String.ofByteArray (ByteArray.mk (Array.mk [b₀, …]))` (`strExpand?`), its UTF-8 bytes as
+  `UInt8` towers; anywhere else it stays the value `str s`.
 
 Relevance is level-exact (D18): every `irr` decision (E5, E7, and the kind
 of F2/F3/F5) is taken at the concrete levels SrcEval carries, so
@@ -77,24 +78,6 @@ def headArity (p : Program) : Head → Nat
   | .word _ op => op.arity
   | .array op => op.srcArity
   | .limb op => op.srcArity
-
-/-- The rule and field slots for a forced major (F2): `Nat` literals peel
-when the recursor's inductive is the pinned `Nat`; otherwise the value must
-be a constructor of that inductive with exactly `np` parameters. -/
-def selectRule (p : Program) (ind np : CId) (major : Value) : Option (Nat × List Slot) :=
-  match major with
-  | .lit n =>
-    if some ind == p.known.nat then
-      match n with
-      | 0 => some (0, [])
-      | n + 1 => some (1, [.val (.lit n)])
-    else none
-  | .con c _ ps fs =>
-    match p.decl? c with
-    | some (.ctor _ _ ind' cidx _ _ _) =>
-      if ind' == ind && ps.length == np then some (cidx, fs.map .val) else none
-    | _ => none
-  | _ => none
 
 def isQuotCtor (p : Program) (c : CId) : Bool :=
   match p.decl? c with
@@ -209,6 +192,54 @@ def mkArray? (p : Program) (sα : Slot) (xs : List Value) : Option Value := do
   let cMk ← p.known.arrayMk
   let l ← p.mkList? sα xs
   pure (.con cMk [0] [sα] [l])
+
+/-- The `ByteArray` field of a string literal's constructor form (E9): `ByteArray.mk (Array.mk
+[b₀, …])`, the bytes of its UTF-8 encoding as `UInt8` towers (`mkWord?`). -/
+def strBytes? (p : Program) (s : String) : Option Value :=
+  match p.known.byteArrayMk, p.known.uint8, s.toUTF8.toList.mapM fun b => p.mkWord? .w8 b.toNat with
+  | some cb, some u8, some bytes =>
+    (p.mkArray? (.val (.irr (some (.const u8 [])) [] [])) bytes).map fun arr => .con cb [] [] [arr]
+  | _, _, _ => none
+
+/-- E9: a string literal read as its constructor form `String.ofByteArray (ByteArray.mk (Array.mk
+[b₀, …]))` (`strBytes?`), the validity proof `irr`. `none` where a pin is missing: E9 is then
+stuck. -/
+def strExpand? (p : Program) (s : String) : Option Value :=
+  match p.known.stringOfByteArray, p.strBytes? s with
+  | some cs, some b => some (.con cs [] [] [b, .irr none [] []])
+  | _, _ => none
+
+theorem strExpand?_none {p : Program} (h : p.known.stringOfByteArray = none) (s : String) :
+    p.strExpand? s = none := by
+  simp [strExpand?, h]
+
+
+/-- The rule and field slots for a forced major (F2): `Nat` literals peel
+when the recursor's inductive is the pinned `Nat`; a string literal is read as its constructor
+form (E9, `strExpand?`); otherwise the value must be a constructor of that inductive with exactly
+`np` parameters. -/
+def selectRule (p : Program) (ind np : CId) (major : Value) : Option (Nat × List Slot) :=
+  match major with
+  | .lit n =>
+    if some ind == p.known.nat then
+      match n with
+      | 0 => some (0, [])
+      | n + 1 => some (1, [.val (.lit n)])
+    else none
+  | .con c _ ps fs =>
+    match p.decl? c with
+    | some (.ctor _ _ ind' cidx _ _ _) =>
+      if ind' == ind && ps.length == np then some (cidx, fs.map .val) else none
+    | _ => none
+  | .str s =>
+    match p.strExpand? s with
+    | some (.con c _ ps fs) =>
+      match p.decl? c with
+      | some (.ctor _ _ ind' cidx _ _ _) =>
+        if ind' == ind && ps.length == np then some (cidx, fs.map .val) else none
+      | _ => none
+    | _ => none
+  | _ => none
 
 /-- Build a universe-(0, 0) `Prod.mk` pair value with monomorphic type constants `cA`, `cB` (F6l). -/
 def mkProd? (p : Program) (cA cB : CId) (va vb : Value) : Option Value := do
@@ -339,14 +370,115 @@ def limbValue (p : Program) (op : LimbOp) : List Value → Result Value
     | _ => .stuck
   | _ => .stuck
 
-/-- E6: the field of the structure's only constructor. -/
+/-- E6: the field of the structure's only constructor; of a string literal, of its constructor form (E9,
+`strExpand?`). -/
 def projectField (p : Program) (s : CId) (i : Nat) : Value → Result Value
   | .con c _ _ fs =>
     match p.decl? s with
     | some (.induct _ _ _ _ _ ctors) =>
       if ctors.length == 1 && ctors.head? == some c then Result.ofOption fs[i]? else .stuck
     | _ => .stuck
+  | .str t =>
+    match p.strExpand? t with
+    | some (.con c _ _ fs) =>
+      match p.decl? s with
+      | some (.induct _ _ _ _ _ ctors) =>
+        if ctors.length == 1 && ctors.head? == some c then Result.ofOption fs[i]? else .stuck
+      | _ => .stuck
+    | _ => .stuck
   | _ => .stuck
+
+/-- A value as a projection or a recursor's major reads it: a string literal as its constructor
+form (E9, `strExpand?`) where it has one, anything else as itself. -/
+def ctorForm (p : Program) : Value → Value
+  | .str t => (p.strExpand? t).getD (.str t)
+  | v => v
+
+theorem strExpand?_con {p : Program} {s : String} {e : Value} (h : p.strExpand? s = some e) :
+    ∃ c fs, e = .con c [] [] fs := by
+  unfold strExpand? at h
+  split at h
+  · cases h; exact ⟨_, _, rfl⟩
+  · cases h
+
+theorem ctorForm_str {p : Program} {v : Value} {t : String} (h : p.ctorForm v = .str t) :
+    p.strExpand? t = none := by
+  cases v with
+  | str t' =>
+    simp only [ctorForm] at h
+    cases he : p.strExpand? t' with
+    | none => rw [he] at h; cases h; exact he
+    | some e =>
+      rw [he] at h
+      obtain ⟨c, fs, rfl⟩ := strExpand?_con he
+      cases h
+  | _ => cases h
+
+theorem projectField_ctorForm (p : Program) (s : CId) (i : Nat) (v : Value) :
+    p.projectField s i (p.ctorForm v) = p.projectField s i v := by
+  cases v with
+  | str t =>
+    simp only [ctorForm]
+    cases he : p.strExpand? t with
+    | none => rfl
+    | some e =>
+      obtain ⟨c, fs, rfl⟩ := strExpand?_con he
+      simp only [Option.getD_some, projectField, he]
+  | _ => rfl
+
+theorem selectRule_ctorForm (p : Program) (ind np : CId) (v : Value) :
+    p.selectRule ind np (p.ctorForm v) = p.selectRule ind np v := by
+  cases v with
+  | str t =>
+    simp only [ctorForm]
+    cases he : p.strExpand? t with
+    | none => rfl
+    | some e =>
+      obtain ⟨c, fs, rfl⟩ := strExpand?_con he
+      simp only [Option.getD_some, selectRule, he]
+  | _ => rfl
+
+/-! ### The builders read only their pins -/
+
+theorem mkWord?_congr {p q : Program} (hw : p.known.wordCtors = q.known.wordCtors)
+    (hb : p.known.bitVecOfFin = q.known.bitVecOfFin) (hf : p.known.finMk = q.known.finMk) :
+    p.mkWord? = q.mkWord? := by
+  funext w n
+  simp only [mkWord?, wordCtor?, hw, hb, hf]
+
+theorem mkList?_congr {p q : Program} (hn : p.known.listNil = q.known.listNil)
+    (hc : p.known.listCons = q.known.listCons) : p.mkList? = q.mkList? := by
+  funext sα xs
+  induction xs with
+  | nil => simp only [mkList?, hn]
+  | cons x xs ih => simp only [mkList?, hc, ih]
+
+theorem mkArray?_congr {p q : Program} (hm : p.known.arrayMk = q.known.arrayMk)
+    (hn : p.known.listNil = q.known.listNil) (hc : p.known.listCons = q.known.listCons) :
+    p.mkArray? = q.mkArray? := by
+  funext sα xs
+  simp only [mkArray?, hm, mkList?_congr hn hc]
+
+theorem asList?_congr {p q : Program} (hn : p.known.listNil = q.known.listNil)
+    (hc : p.known.listCons = q.known.listCons) : ∀ v, p.asList? v = q.asList? v
+  | .con c ls [s] [] => by simp only [asList?, hn]
+  | .con c ls [s] [x, tl] => by simp only [asList?, hc, asList?_congr hn hc tl]
+  | .con _ _ [] _ | .con _ _ (_ :: _ :: _) _ | .con _ _ [_] [_]
+  | .con _ _ [_] (_ :: _ :: _ :: _) | .lit _ | .str _ | .irr .. | .clo .. | .pap .. => by
+    simp [asList?]
+
+theorem asArray?_congr {p q : Program} (hm : p.known.arrayMk = q.known.arrayMk)
+    (hn : p.known.listNil = q.known.listNil) (hc : p.known.listCons = q.known.listCons)
+    (v : Value) : p.asArray? v = q.asArray? v := by
+  unfold asArray?
+  split <;> simp only [hm, asList?_congr hn hc]
+
+theorem strExpand?_congr {p q : Program} (h : p.known = q.known) : p.strExpand? = q.strExpand? := by
+  funext s
+  unfold strExpand?
+  unfold strBytes?
+  rw [mkWord?_congr (p := p) (q := q) (by rw [h]) (by rw [h]) (by rw [h]),
+    mkArray?_congr (p := p) (q := q) (by rw [h]) (by rw [h]) (by rw [h]), h]
 
 end Program
 

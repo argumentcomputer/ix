@@ -1426,6 +1426,21 @@ theorem wordOnly_of_checkBigNatL
     List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
   exact List.all_eq_true.mp h1 _ hm
 
+theorem strLits_of_checkBigNatL
+    (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
+    strLitsB p env κ lpsOf Sl = true := by
+  have h1 := (Bool.and_eq_true _ _ ▸ h).1
+  have hmStr : ("strs", p.known.stringOfByteArray.isNone) ∈ checkPartsStrWP p env κ lpsOf ann Sl :=
+    List.mem_map.mpr ⟨("strs", noE9StrsB p Sl),
+      mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide), by simp⟩
+  have hmBN : ("strLits", strLitsB p env κ lpsOf Sl) ∈
+      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
+    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmStr, by simp⟩)
+  have hm : ("strLits", strLitsB p env κ lpsOf Sl) ∈
+      checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
+    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
+  exact List.all_eq_true.mp h1 _ hm
+
 theorem array_of_checkBigNatL
     (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
     arrayB p env κ lpsOf Sl arrAux = true := by
@@ -1732,6 +1747,7 @@ theorem allPK_of_checkBigNatL {p : Program} {κ : CId → KKey} {lpsOf : CId →
     arrays := arrayFires_of_facts hLN.core hN hAF
       (listCtors_of_check (listCtors_of_checkBigNatL hchk)) hOkArr
     limbs := limbFires_of_facts hLN.core M.proj_law M.graded hN hLF hOkPM
+    strs := strLitsB_sound (strLits_of_checkBigNatL hchk) fun _ => hOkArr
     kindAt := fun c r ls hS hr _ => by
       rcases (hfaith.caseRec c r hS hr).1 with hk | hk | ⟨w, hk⟩
       · exact .inl (by rw [hk]; rfl)
@@ -1814,6 +1830,7 @@ theorem allPK_of_checkArrL {p : Program} {κ : CId → KKey} {lpsOf : CId → Li
     arrays := arrayFires_of_facts hLN.core hN hAF
       (listCtors_of_check (listCtors_of_checkBigNatL hchk)) hOkArr
     limbs := limbFires_of_noLimb hnl
+    strs := strLitsB_sound (strLits_of_checkBigNatL hchk) fun _ => hOkArr
     kindAt := fun c r ls hS hr _ => by
       rcases (hfaith.caseRec c r hS hr).1 with hk | hk | ⟨w, hk⟩
       · exact .inl (by rw [hk]; rfl)
@@ -1890,10 +1907,12 @@ theorem groundCheckArrL_implies_bigNatL {p : Program} {κ : CId → KKey} {lpsOf
     · rcases hz with ⟨w, hw, rfl⟩
       have hmemArr : (let nb1 := if w.1 = "eqnCorr" then ("eqnCorrStr", Sl.all (eqnCorrStrPB p env κ lpsOf))
           else if w.1 = "valueCorr" then ("valueCorrStr", Sl.all (valueCorrStrPB p env κ lpsOf))
+          else if w.1 = "strs" then ("strs", p.known.stringOfByteArray.isNone)
           else w
         let nb2 := if nb1.1 = "word" then ("wordOnly", wordBOnly p env κ lpsOf Sl)
           else if nb1.1 = "caseShapeP" then ("caseShapeOkP", Sl.all (caseShapeOkPPB p env κ ann))
           else if nb1.1 = "caseProg" then ("caseProgOkP", Sl.all (caseProgOkPPB p env κ ann Sl))
+          else if nb1.1 = "strs" then ("strLits", strLitsB p env κ lpsOf Sl)
           else nb1
         if nb2.1 = "eqnCorrStr" then ("eqnCorrLet", Sl.all (eqnCorrLetB p env κ lpsOf))
         else if nb2.1 = "valueCorrStr" then ("valueCorrLet", Sl.all (valueCorrLetB p env κ lpsOf))
@@ -1919,7 +1938,9 @@ theorem groundCheckArrL_implies_bigNatL {p : Program} {κ : CId → KKey} {lpsOf
                   · simpa [h1, h2, h3, h4, h5, h6, h7] using hval
                   · by_cases h8 : w.1 = "letWit"
                     · simpa [h1, h2, h3, h4, h5, h6, h7, h8] using hval
-                    · simpa [h1, h2, h3, h4, h5, h6, h7, h8] using hval
+                    · by_cases h9 : w.1 = "strs"
+                      · simpa [h9] using hval
+                      · simpa [h1, h2, h3, h4, h5, h6, h7, h8, h9] using hval
     · simpa using hparts ("array", arrayB p env κ lpsOf Sl arrAux) (by simp [checkPartsArrL])
     · simpa using hLimbTrue
     · have hlc := hparts ("listCtors", listCtorsPB env) (by simp [checkPartsArrL, checkPartsBigNatCoreB])
@@ -2120,6 +2141,7 @@ theorem allPK_of_groundCheckArrL_ctor {p : Program} {κ : CId → KKey} {lpsOf :
     arrays := arrayFires_of_facts hLN.core hN hAF
       (listCtors_of_check (listCtors_of_checkBigNatL hbn)) hOkArr
     limbs := limbFires_of_noLimb hnl
+    strs := strLitsB_sound (strLits_of_checkBigNatL hbn) fun _ => hOkArr
     kindAt := fun c r ls hS hr _ => by
       rcases (hfaith.caseRec c r hS hr).1 with hk | hk | ⟨w, hk⟩
       · exact .inl (by rw [hk]; rfl)

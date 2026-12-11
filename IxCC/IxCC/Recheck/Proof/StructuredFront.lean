@@ -603,7 +603,7 @@ theorem lamEraseVR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalId �
     ∀ {v : Src.Value} {v' : Lam.Val}, Lam.Erase.Proof.VR I G v v' →
       (Lam.Erase.eraseVal I v).bind lamBoxObs = lamBoxObs v'
   | _, _, .lit => by rw [Lam.Erase.eraseVal]; rfl
-  | _, _, .str => by rw [Lam.Erase.eraseVal]; rfl
+  | _, _, hv@(.str _) | _, _, hv@(.strE9 _ _) => by rw [Lam.Erase.Proof.eraseVal_str_of_vr hv]; rfl
   | _, _, .irr => by rw [Lam.Erase.eraseVal]; rfl
   | _, _, .quot hd ha => by
     rw [Lam.Erase.Proof.eraseVal_con, hd]

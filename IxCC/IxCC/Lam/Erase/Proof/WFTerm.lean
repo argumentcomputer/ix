@@ -42,6 +42,33 @@ theorem WFEnv.ctor_arity {c : CId} {sf : Bool} {lv : Nat} {ind : CId} {cidx np n
     exact hk.symm
   rw [E.arity _ _ hT, hn, keptCount_alias_eq E.wf hd₀ hd ha, Input.keptCount_prof I c q nf]
 
+/-- A registered byte list spine over the pinned `List` constructors is well formed. -/
+theorem WFEnv.wf_byteList (hp : ArrayPinsOk I) (d : Nat) :
+    ∀ bs, RegT T (byteList hp.cNil hp.cCons bs) → Term.WF S d (byteList hp.cNil hp.cCons bs)
+  | [], h => by
+    simp only [byteList] at h ⊢
+    cases h with
+    | con hk _ =>
+      obtain ⟨n, hT⟩ := hk
+      obtain ⟨sf, lv, ty, hd⟩ := hp.dNil
+      have hT' : T (I.ctorKey hp.cNil) n := by unfold Input.ctorKey; rw [hp.aliasNil]; exact hT
+      have ha := E.ctor_arity hd hT' []
+      unfold Input.ctorKey at ha
+      rw [hp.aliasNil] at ha
+      exact ⟨by simpa [Input.keptCount, Input.rank] using ha, trivial⟩
+  | b :: bs, h => by
+    simp only [byteList] at h ⊢
+    cases h with
+    | con hk hf =>
+      obtain ⟨n, hT⟩ := hk
+      obtain ⟨sf, lv, ty, hd⟩ := hp.dCons
+      have hT' : T (I.ctorKey hp.cCons) n := by unfold Input.ctorKey; rw [hp.aliasCons]; exact hT
+      have ha := E.ctor_arity hd hT' []
+      unfold Input.ctorKey at ha
+      rw [hp.aliasCons] at ha
+      exact ⟨by simpa [Input.keptCount, Input.rank, List.range_succ, hp.keptCons0, hp.keptCons1] using ha,
+        trivial, WFEnv.wf_byteList hp d bs (hf _ (by simp)), trivial⟩
+
 end
 
 theorem prim_arity (op : Src.PrimOp) : (Prim.ofSrc op).arity = op.arity := by
@@ -178,7 +205,14 @@ theorem tr_wf : ∀ {cx : Cx} {t : Src.Term} {t' : Term}, TR I G cx t t' → CxO
   | _, _, _, .sort, _, _ => trivial
   | _, _, _, .pi, _, _ => trivial
   | _, _, _, .natLit, _, _ => trivial
-  | _, _, _, .strLit, _, _ => trivial
+  | _, _, _, .strLit _, _, _ => trivial
+  | _, _, _, .strE9 _ hs, _, hr => by
+    simp only [Input.strArrB, Bool.and_eq_true] at hs
+    have hp := arrayPinsOk_of_B hs.1.1.1.2
+    unfold strTerm at hr ⊢
+    cases hr with
+    | prim ha =>
+      exact ⟨by simp [Prim.arity, Src.ArrOp.arity], E.wf_byteList hp _ _ (ha _ (by simp)), trivial⟩
   | _, _, _, .lam _ hb, hcx, hr => by
     cases hr with
     | lam hr => exact (tr_wf hb hcx.bind hr :)

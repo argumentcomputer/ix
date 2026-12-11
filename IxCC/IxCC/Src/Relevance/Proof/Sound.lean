@@ -1502,11 +1502,34 @@ private theorem ite_pos_rel {α : Sort _} {P : Prop} [Decidable P] (h : P) (x y 
 private theorem ite_neg_rel {α : Sort _} {P : Prop} [Decidable P] (h : ¬ P) (x y : α) :
     (if P then x else y) = y := by simp [h]
 
+/-- Related values have related constructor forms (E9): a string literal's is the same on both
+sides, as the pins are. -/
+private theorem valIrrSim_ctorForm (hPQ : Program.RelRefines p q) {v v' : Value}
+    (hv : ValIrrSim p q v v') : ValIrrSim p q (p.ctorForm v) (q.ctorForm v') := by
+  by_cases hs : ∃ t, v = .str t
+  · obtain ⟨t, rfl⟩ := hs
+    cases hv with
+    | irr_right => exact .irr_right _ _ _ _
+    | str t =>
+      simp only [Program.ctorForm, Program.strExpand?_congr hPQ.known]
+      exact ValIrrSim.refl p q _
+  · have h1 : p.ctorForm v = v := by
+      cases v <;> first | rfl | exact absurd ⟨_, rfl⟩ hs
+    have h2 : q.ctorForm v' = v' := by
+      cases hv <;> first | rfl | exact absurd ⟨_, rfl⟩ hs
+    rw [h1, h2]
+    exact hv
+
 private theorem projectField_relRefines (hPQ : Program.RelRefines p q) {s i : Nat}
     {v v' w : Value} (hv : ValIrrSim p q v v') (hp : p.projectField s i v = .ok w) :
     (∃ w', q.projectField s i v' = .ok w' ∧ ValIrrSim p q w w') ∨
     q.projectField s i v' = .stuck := by
-  cases hv with
+  rw [← Program.projectField_ctorForm] at hp
+  rw [← Program.projectField_ctorForm]
+  have hv2 := valIrrSim_ctorForm hPQ hv
+  generalize hw : p.ctorForm v = u at hp hv2
+  generalize q.ctorForm v' = u' at hv2 ⊢
+  cases hv2 with
   | irr_right _ _ _ _ => exact .inr rfl
   | @con c ls _ _ fs fs' _ hfs =>
     have hd := hPQ.decl? s
@@ -1536,6 +1559,7 @@ private theorem projectField_relRefines (hPQ : Program.RelRefines p q) {s i : Na
           | _ => cases hp
         | defn _ _ _ _ _ => cases hp
         | recr _ _ _ _ _ _ _ _ _ _ => cases hp
+  | str t => simp [Program.projectField, Program.ctorForm_str hw] at hp
   | _ => simp [Program.projectField] at hp
 
 private theorem selectRule_relRefines (hPQ : Program.RelRefines p q) {ind np : CId}
@@ -1543,7 +1567,12 @@ private theorem selectRule_relRefines (hPQ : Program.RelRefines p q) {ind np : C
     (hv : ValIrrSim p q v v') (hs : p.selectRule ind np v = some (j, fs)) :
     (∃ fs', q.selectRule ind np v' = some (j, fs') ∧ SlotsIrrSim p q fs fs') ∨
     q.selectRule ind np v' = none := by
-  cases hv with
+  rw [← Program.selectRule_ctorForm] at hs
+  rw [← Program.selectRule_ctorForm]
+  have hv2 := valIrrSim_ctorForm hPQ hv
+  generalize hw : p.ctorForm v = u at hs hv2
+  generalize q.ctorForm v' = u' at hv2 ⊢
+  cases hv2 with
   | irr_right _ _ _ _ => exact .inr rfl
   | lit n =>
     simp only [Program.selectRule, hPQ.known] at hs ⊢
@@ -1571,6 +1600,7 @@ private theorem selectRule_relRefines (hPQ : Program.RelRefines p q) {ind np : C
           | _ => cases hs
         | defn _ _ _ _ _ => cases hs
         | recr _ _ _ _ _ _ _ _ _ _ => cases hs
+  | str t => simp [Program.selectRule, Program.ctorForm_str hw] at hs
   | _ => simp [Program.selectRule] at hs
 
 private theorem litArgs_relRefines : ∀ {vs vs' : List Value} {ns : List Nat},

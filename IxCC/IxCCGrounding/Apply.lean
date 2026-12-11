@@ -167,7 +167,7 @@ theorem apply_clo {b : IxCC.Src.Binder} {dom body : Term} {ρ : IxCC.Src.Env} {l
       (Ak Bk : KExpr) (Z : V),
       LvAt φ lps ls ∧ RelEnv M p κ lpsOf S Ok φ (s :: ρ) (liftσ σ) (push Y ρk) ∧
       CtxSat M φ (Ak :: Γ) (push Y ρk) ∧ Runs M κ Ok lps ls φ (liftσ σ) (Ak :: Γ) body Bk ∧
-      ConstsIn S body ∧ Denotes M.cval env φ (push Y ρk) Bk Z ∧ app X Y = Z := by
+      TermIn p S body ∧ Denotes M.cval env φ (push Y ρk) Bk Z ∧ app X Y = Z := by
   cases hv with
   | @clo _ _ _ _ _ φ lps Γ σ ρk Ak Bk m _ hlv henv hctx hruns hcs hden =>
     cases hruns with
@@ -183,8 +183,8 @@ theorem apply_clo {b : IxCC.Src.Binder} {dom body : Term} {ρ : IxCC.Src.Env} {l
       refine ⟨φ, lps, Γ, σ, ρk, Ak, Bk, G Y, hlv, relEnv_lift hs (henv Ad Y hAd hYd), ?_, hbody, ?_,
         hG Y hYd, app_lamR_pos hr hYd⟩
       · exact .cons (by rw [push_tail]; exact hctx) (by rw [push_tail]; exact hAd) hYd
-      · intro c hc
-        exact hcs c (by simp [Term.mentions, hc])
+      · exact ⟨fun c hc => hcs.1 c (by simp [Term.mentions, hc]),
+          fun s hs => hcs.2 s (by simp [strLitsOf, hs])⟩
 
 /-- **A2: extending a partial application** at a graph-regime site, when the head's telescope is
 long enough (`htele`, a fact about the stored type: a special head's stored type is a `∀`

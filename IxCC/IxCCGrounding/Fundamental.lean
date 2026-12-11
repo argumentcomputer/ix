@@ -97,7 +97,7 @@ def EvalP (k : Nat) : Prop :=
   ∀ (lps : List Nat) (ls : Levels) (φ : LevelParam → Nat) (σ : Sig) (Γ : List KExpr) (t : Term)
     (e : KExpr), Runs M κ Ok lps ls φ σ Γ t e →
     ∀ (ρ : IxCC.Src.Env) (ρk : BVarIdx → V) (v : Value),
-    ConstsIn S t → LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
+    TermIn p S t → LvAt φ lps ls → RelEnv M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
     IxCC.Src.eval p k ls ρ t = .ok v →
     ∃ X, Denotes M.cval env φ ρk e X ∧ RelV M p κ lpsOf S Ok v X
 
@@ -325,6 +325,9 @@ theorem fire_noParamsK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
   rw [List.getD_eq_getElem?_getD, hmI, hsM, Option.getD_some] at hmaj
   have hmajR := ih.force _ _ _ hmaj hrelM
   have hsel2 := ofOption_eq_ok.mp hsel'
+  rw [← Program.selectRule_ctorForm] at hsel2
+  replace hmajR := relV_ctorForm hmajR
+  generalize hw : p.ctorForm major = major at hsel2 hmajR
   unfold Program.selectRule at hsel2
   -- the arguments before the major, and the major's domain
   have hxl : (As.take (nmot + nmin)).length = nmot + nmin := by simp; omega
@@ -409,7 +412,8 @@ theorem fire_noParamsK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
         (idσ (0 + bs.length)) (pushAll (As.take (nmot + nmin) ++ Fs) ρ) := by
       rw [Nat.zero_add, ← hslen]
       exact relEnv_pushAll (relSlots_append (relSlots_take (nmot + nmin) hargs) hrelF)
-    have hcs : ConstsIn S t' := fun c hc => by rw [hnoc c] at hc; cases hc
+    have hcs : TermIn p S t' := termIn_rule hSr hd hrm ht'
+      fun c hc => by rw [hnoc c] at hc; cases hc
     obtain ⟨X', hX', hrelX⟩ := ih.eval (lpsOf r) ls φ _ _ t' b hrunsB _ _ v hcs hlv henv
       (by simpa using hctx) hev'
     rw [heqY]
@@ -564,6 +568,7 @@ theorem fire_noParamsK (H : FundHypsK M p κ lpsOf S Ok) {k' : Nat}
               (fun t' ht => by rw [ht] at hrest; exact hrest)
         · simp at hsel2
       | _ => simp [hdc] at hsel2
+  | str t => simp [Program.ctorForm_str hw] at hsel2
   | _ => simp at hsel2
 
 /-- F1, F3 at `Eq.rec`, F4, F5 and F6. -/
@@ -814,6 +819,9 @@ theorem fire_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
             rw [List.getD_eq_getElem?_getD, hmI, hsM, Option.getD_some] at hmaj
             have hmajR := (ih k' (Nat.lt_succ_self k')).force _ _ _ hmaj hrelM
             have hsel2 := ofOption_eq_ok.mp hsel'
+            rw [← Program.selectRule_ctorForm] at hsel2
+            replace hmajR := relV_ctorForm hmajR
+            generalize hw : p.ctorForm major = major at hsel2 hmajR
             unfold Program.selectRule at hsel2
             cases major with
             | lit n =>
@@ -938,6 +946,7 @@ theorem fire_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
                       exact hv
                   · simp at hsel2
                 | _ => simp [hdc] at hsel2
+            | str t => simp [Program.ctorForm_str hw] at hsel2
             | _ => simp at hsel2
           · -- `noParams` (part E): F2, the rule body evaluated; `fire_noParams`
             exact fire_noParamsK H (ih k' (Nat.lt_succ_self k')) hcl hrun0 hargs
@@ -1233,7 +1242,9 @@ theorem evalConst_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       | succ k' =>
         simp only [later_succ] at hrun
         obtain ⟨X, hX, hrel⟩ := (ih k' (Nat.lt_succ_self k')).eval _ _ _ _ _ _ _
-          (hrunsE ls φ hOk hlv) [] (fun _ => empty) v (H.faith.eqnClosed c thm body hSc hres) hlv
+          (hrunsE ls φ hOk hlv) [] (fun _ => empty) v
+          (termIn_of_run hSc (by simp [runTerms, hres])
+            (H.faith.eqnClosed c thm body hSc hres)) hlv
           .nil .nil hrun
         rw [hcomp φ _ X hX]
         exact hrel
@@ -1261,7 +1272,8 @@ theorem evalConst_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
               simp only [later_succ] at hrun
               have hruns := H.value c ls lvls ty v' cv val hint hSc hOk hres hd hfv φ hlv
               obtain ⟨X, hX, hrel⟩ := (ih k' (Nat.lt_succ_self k')).eval _ _ _ _ _ _ _ hruns []
-                (fun _ => empty) v hcs hlv .nil .nil hrun
+                (fun _ => empty) v (termIn_of_run hSc (by simp [runTerms, hres, hd]) hcs) hlv .nil .nil
+                hrun
               have hδ := H.laws.defn_value cv val hint (find_mem hfv) φ (fun _ => empty)
               have hn : cv.name = κ c := find_name hfv
               rw [hn] at hδ
@@ -1292,23 +1304,23 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     rw [IxCC.Src.eval_letE] at hrun
     simp only [hr, Bool.false_eq_true, ↓reduceIte] at hrun
     obtain ⟨x, hx, hb⟩ := Result.bind_eq_ok_iff.mp hrun
-    obtain ⟨Y, hY, hrelY⟩ := ihv ρ ρk x (mentions_let_val hcs) hlv henv hctx hx
-    exact ihb (.val x :: ρ) ρk w (mentions_let_body hcs) hlv (.some (.val hrelY) hY henv) hctx hb
+    obtain ⟨Y, hY, hrelY⟩ := ihv ρ ρk x (termIn_let_val hcs) hlv henv hctx hx
+    exact ihb (.val x :: ρ) ρk w (termIn_let_body hcs) hlv (.some (.val hrelY) hY henv) hctx hb
   | @letIrr σ Γ nonDep m r ty v b e v' hr _ htc hdv _ ihb =>
     intro ρ ρk w hcs hlv henv hctx hrun
     rw [IxCC.Src.eval_letE] at hrun
     simp only [hr, ↓reduceIte] at hrun
     obtain ⟨Y, hY⟩ := hdv ρk hctx
-    exact ihb _ ρk w (mentions_let_body hcs) hlv (.some (.val (.irr hlv henv htc hY)) hY henv)
+    exact ihb _ ρk w (termIn_let_body hcs) hlv (.some (.val (.irr hlv henv htc hY)) hY henv)
       hctx hrun
   | @letDead σ Γ nonDep m r ty v b e _ _ ihb =>
     -- the value's evaluation, if any, is discarded: the slot is related to nothing
     intro ρ ρk w hcs hlv henv hctx hrun
     rw [IxCC.Src.eval_letE] at hrun
     split at hrun
-    · exact ihb _ ρk w (mentions_let_body hcs) hlv (.none henv) hctx hrun
+    · exact ihb _ ρk w (termIn_let_body hcs) hlv (.none henv) hctx hrun
     · obtain ⟨x, _, hb⟩ := Result.bind_eq_ok_iff.mp hrun
-      exact ihb _ ρk w (mentions_let_body hcs) hlv (.none henv) hctx hb
+      exact ihb _ ρk w (termIn_let_body hcs) hlv (.none henv) hctx hb
   | @letClo σ Γ nonDep m r ty v bz d body A b' v' mb hsub _ hiv hlam ihv _ =>
     -- step C, the closure-capture shape: SrcEval evaluates the value, then returns the closure;
     -- its environment is related at every member of the λ's domain, where the value's run is
@@ -1326,7 +1338,7 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
         Denotes M.cval env φ ρk v' Y := fun x Y h => by
       rw [den_lift 1 v' 0 (push x ρk) Y, skipEnv_push_one] at h
       exact h
-    have hcs' : ConstsIn S (.lam bz d body) := mentions_let_body hcs
+    have hcs' : TermIn p S (.lam bz d body) := termIn_let_body hcs
     cases hr : r.irrAt ls with
     | false =>
       simp only [hr, Bool.false_eq_true, ↓reduceIte] at hrun
@@ -1334,7 +1346,7 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       rw [IxCC.Src.eval_lam] at hb
       rw [← ok_inj hb]
       refine ⟨X, hX, .clo hlv (fun XA x hA hx => ?_) hctx hlam hcs' hX⟩
-      obtain ⟨Y, hY, hrelY⟩ := ihv hr ρ (push x ρk) y (mentions_let_val hcs) hlv
+      obtain ⟨Y, hY, hrelY⟩ := ihv hr ρ (push x ρk) y (termIn_let_val hcs) hlv
         (relEnv_liftAll x henv) (hctx' XA x hA hx) hy
       exact .some (.val hrelY) (hdown x Y hY) henv
     | true =>
@@ -1360,20 +1372,20 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     | false =>
       simp only [hr, Bool.false_eq_true, ↓reduceIte] at hrun
       obtain ⟨x, hx, hb⟩ := Result.bind_eq_ok_iff.mp hrun
-      obtain ⟨Y, hY, hrelY⟩ := ihv hr ρ ρ' x (mentions_let_val hcs) hlv henv' hctx' hx
-      exact ihb (.val x :: ρ) ρk w (mentions_let_body hcs) hlv
+      obtain ⟨Y, hY, hrelY⟩ := ihv hr ρ ρ' x (termIn_let_val hcs) hlv henv' hctx' hx
+      exact ihb (.val x :: ρ) ρk w (termIn_let_body hcs) hlv
         (.some (.val hrelY) (hdown Y hY) henv) hctx hb
     | true =>
       simp only [hr, ↓reduceIte] at hrun
       obtain ⟨htc, hdv⟩ := hiv hr
       obtain ⟨Y, hY⟩ := hdv ρ' hctx'
-      exact ihb _ ρk w (mentions_let_body hcs) hlv
+      exact ihb _ ρk w (termIn_let_body hcs) hlv
         (.some (.val (.irr hlv henv' htc hY)) (hdown Y hY) henv) hctx hrun
   | @appDen σ Γ f a m r f' a' _ ha _ hsite ihf iha =>
     intro ρ ρk v hcs hlv henv hctx hrun
     rw [IxCC.Src.eval_app] at hrun
     obtain ⟨fv, hfv, hrest⟩ := Result.bind_eq_ok_iff.mp hrun
-    obtain ⟨F, hF, hrelF⟩ := ihf ρ ρk fv (mentions_app_left hcs) hlv henv hctx hfv
+    obtain ⟨F, hF, hrelF⟩ := ihf ρ ρk fv (termIn_app_left hcs) hlv henv hctx hfv
     obtain ⟨F', Xa, vv, A, B, hF', hXa, hvv, hFm, hXaA⟩ := hsite ρk hctx
     rw [Denotes_functional hF' hF] at hFm
     refine ⟨app F Xa, .app hF hXa, ?_⟩
@@ -1384,12 +1396,12 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       cases m with
       | strict =>
         obtain ⟨x, hx, hap⟩ := Result.bind_eq_ok_iff.mp hrest
-        obtain ⟨Xa', hXa', hrelx⟩ := iha hi' ρ ρk x (mentions_app_right hcs) hlv henv hctx hx
+        obtain ⟨Xa', hXa', hrelx⟩ := iha hi' ρ ρk x (termIn_app_right hcs) hlv henv hctx hx
         obtain rfl := Denotes_functional hXa hXa'
         exact happly fv _ v F Xa vv A B hap hrelF (.val hrelx) hvv hFm hXaA
       | byName =>
         exact happly fv _ v F Xa vv A B hrest hrelF
-          (.name hlv henv hctx (ha hi') (mentions_app_right hcs) hXa) hvv hFm hXaA
+          (.name hlv henv hctx (ha hi') (termIn_app_right hcs) hXa) hvv hFm hXaA
   | @lamDen σ Γ b d body d' body' mb hbody hden _ =>
     intro ρ ρk v hcs hlv henv hctx hrun
     rw [IxCC.Src.eval_lam] at hrun
@@ -1407,7 +1419,7 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     rw [IxCC.Src.eval_letE] at hrun
     simp only [hr, ↓reduceIte] at hrun
     obtain ⟨Y, hY⟩ := hdv ρk hctx
-    exact ihb _ ρk w (mentions_let_body hcs) hlv (.some (.val (.irrDen hY)) hY henv) hctx hrun
+    exact ihb _ ρk w (termIn_let_body hcs) hlv (.some (.val (.irrDen hY)) hY henv) hctx hrun
   | @letCloDen σ Γ nonDep m r ty v bz d body A b' v' mb hsub _ hlam ihv _ =>
     intro ρ ρk w hcs hlv henv hctx hrun
     rw [IxCC.Src.eval_letE] at hrun
@@ -1422,7 +1434,7 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
         Denotes M.cval env φ ρk v' Y := fun x Y h => by
       rw [den_lift 1 v' 0 (push x ρk) Y, skipEnv_push_one] at h
       exact h
-    have hcs' : ConstsIn S (.lam bz d body) := mentions_let_body hcs
+    have hcs' : TermIn p S (.lam bz d body) := termIn_let_body hcs
     cases hr : r.irrAt ls with
     | false =>
       simp only [hr, Bool.false_eq_true, ↓reduceIte] at hrun
@@ -1430,7 +1442,7 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       rw [IxCC.Src.eval_lam] at hb
       rw [← ok_inj hb]
       refine ⟨X, hX, .clo hlv (fun XA x hA hx => ?_) hctx hlam hcs' hX⟩
-      obtain ⟨Y, hY, hrelY⟩ := ihv hr ρ (push x ρk) y (mentions_let_val hcs) hlv
+      obtain ⟨Y, hY, hrelY⟩ := ihv hr ρ (push x ρk) y (termIn_let_val hcs) hlv
         (relEnv_liftAll x henv) (hctx' XA x hA hx) hy
       exact .some (.val hrelY) (hdown x Y hY) henv
     | true =>
@@ -1454,13 +1466,13 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     | false =>
       simp only [hr, Bool.false_eq_true, ↓reduceIte] at hrun
       obtain ⟨x, hx, hb⟩ := Result.bind_eq_ok_iff.mp hrun
-      obtain ⟨Y, hY, hrelY⟩ := ihv hr ρ ρ' x (mentions_let_val hcs) hlv henv' hctx' hx
-      exact ihb (.val x :: ρ) ρk w (mentions_let_body hcs) hlv
+      obtain ⟨Y, hY, hrelY⟩ := ihv hr ρ ρ' x (termIn_let_val hcs) hlv henv' hctx' hx
+      exact ihb (.val x :: ρ) ρk w (termIn_let_body hcs) hlv
         (.some (.val hrelY) (hdown Y hY) henv) hctx hb
     | true =>
       simp only [hr, ↓reduceIte] at hrun
       obtain ⟨Y, hY⟩ := hiv hr ρ' hctx'
-      exact ihb _ ρk w (mentions_let_body hcs) hlv
+      exact ihb _ ρk w (termIn_let_body hcs) hlv
         (.some (.val (.irrDen hY)) (hdown Y hY) henv) hctx hrun
   | @sort σ Γ u l hu =>
     intro ρ ρk v _ hlv henv _ hrun
@@ -1470,7 +1482,7 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
   | @const σ Γ c us ls' htc hok hden =>
     intro ρ ρk v hcs hlv _ hctx hrun
     rw [IxCC.Src.eval_const] at hrun
-    have hSc := mentions_const hcs
+    have hSc := termIn_const hcs
     obtain ⟨ci, hfind, hlps⟩ := H.faith.stored c hSc
     obtain ⟨X, hX⟩ := hden ρk hctx
     cases hX with
@@ -1491,16 +1503,16 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     obtain ⟨X, hX⟩ := hden ρk hctx
     exact ⟨X, hX, .lit hX⟩
   | @strLit σ Γ s hden =>
-    intro ρ ρk v _ _ _ hctx hrun
+    intro ρ ρk v hcs _ _ hctx hrun
     rw [IxCC.Src.eval_strLit] at hrun
     rw [← ok_inj hrun]
     obtain ⟨X, hX⟩ := hden ρk hctx
-    exact ⟨X, hX, .str hX⟩
+    exact ⟨X, hX, .str hX (H.strs s (hcs.2 s (by simp [strLitsOf])) _ _ X hX)⟩
   | @app σ Γ f a m r f' a' _ ha hirr hsite ihf iha =>
     intro ρ ρk v hcs hlv henv hctx hrun
     rw [IxCC.Src.eval_app] at hrun
     obtain ⟨fv, hfv, hrest⟩ := Result.bind_eq_ok_iff.mp hrun
-    obtain ⟨F, hF, hrelF⟩ := ihf ρ ρk fv (mentions_app_left hcs) hlv henv hctx hfv
+    obtain ⟨F, hF, hrelF⟩ := ihf ρ ρk fv (termIn_app_left hcs) hlv henv hctx hfv
     obtain ⟨F', Xa, vv, A, B, hF', hXa, hvv, hFm, hXaA⟩ := hsite ρk hctx
     rw [Denotes_functional hF' hF] at hFm
     refine ⟨app F Xa, .app hF hXa, ?_⟩
@@ -1513,12 +1525,12 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       cases m with
       | strict =>
         obtain ⟨x, hx, hap⟩ := Result.bind_eq_ok_iff.mp hrest
-        obtain ⟨Xa', hXa', hrelx⟩ := iha hi' ρ ρk x (mentions_app_right hcs) hlv henv hctx hx
+        obtain ⟨Xa', hXa', hrelx⟩ := iha hi' ρ ρk x (termIn_app_right hcs) hlv henv hctx hx
         obtain rfl := Denotes_functional hXa hXa'
         exact happly fv _ v F Xa vv A B hap hrelF (.val hrelx) hvv hFm hXaA
       | byName =>
         exact happly fv _ v F Xa vv A B hrest hrelF
-          (.name hlv henv hctx (ha hi') (mentions_app_right hcs) hXa) hvv hFm hXaA
+          (.name hlv henv hctx (ha hi') (termIn_app_right hcs) hXa) hvv hFm hXaA
   | @lam σ Γ b d body d' body' mb htc hbody hden _ =>
     intro ρ ρk v hcs hlv henv hctx hrun
     rw [IxCC.Src.eval_lam] at hrun
@@ -1535,8 +1547,11 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     intro ρ ρk v hcs hlv henv hctx hrun
     rw [IxCC.Src.eval_proj] at hrun
     obtain ⟨v', hv', hpf⟩ := Result.bind_eq_ok_iff.mp hrun
-    obtain ⟨hSs, hcse⟩ := mentions_proj hcs
+    obtain ⟨hSs, hcse⟩ := termIn_proj hcs
     obtain ⟨P, hP, hrel⟩ := ihe ρ ρk v' hcse hlv henv hctx hv'
+    rw [← Program.projectField_ctorForm] at hpf
+    replace hrel := relV_ctorForm hrel
+    generalize hw : p.ctorForm v' = v' at hpf hrel
     cases v' with
     | con c ls' ps fs =>
       simp only [Program.projectField] at hpf
@@ -1570,6 +1585,7 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
                 (by rw [hctor]; exact hP)
           · exact absurd hpf (by simp)
         | _ => exact absurd hpf (by simp)
+    | str t => simp [Program.projectField, Program.ctorForm_str hw] at hpf
     | _ => simp [Program.projectField] at hpf
 
 /-- **The fundamental lemma**: all eight statements, at every clock. -/
@@ -1597,7 +1613,7 @@ theorem fundamental_constK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat} {ls : Lev
 /-- The fundamental lemma's clause for terms. -/
 theorem fundamental_termK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat} {lps : List Nat} {ls : Levels}
     {φ : LevelParam → Nat} {σ : Sig} {Γ : List KExpr} {t : Term} {e : KExpr} {ρ : IxCC.Src.Env}
-    {ρk : BVarIdx → V} {v : Value} (hruns : Runs M κ Ok lps ls φ σ Γ t e) (hcs : ConstsIn S t)
+    {ρk : BVarIdx → V} {v : Value} (hruns : Runs M κ Ok lps ls φ σ Γ t e) (hcs : TermIn p S t)
     (hlv : LvAt φ lps ls) (henv : RelEnv M p κ lpsOf S Ok φ ρ σ ρk) (hctx : CtxSat M φ Γ ρk)
     (hrun : IxCC.Src.eval p k ls ρ t = .ok v) :
     ∃ X, Denotes M.cval env φ ρk e X ∧ RelV M p κ lpsOf S Ok v X :=
@@ -1652,7 +1668,7 @@ theorem fundamental_const (H : FundHyps M p κ lpsOf S Ok) {k : Nat} {ls : Level
 
 theorem fundamental_term (H : FundHyps M p κ lpsOf S Ok) {k : Nat} {lps : List Nat} {ls : Levels}
     {φ : LevelParam → Nat} {σ : Sig} {Γ : List KExpr} {t : Term} {e : KExpr} {ρ : IxCC.Src.Env}
-    {ρk : BVarIdx → V} {v : Value} (hruns : Runs M κ Ok lps ls φ σ Γ t e) (hcs : ConstsIn S t)
+    {ρk : BVarIdx → V} {v : Value} (hruns : Runs M κ Ok lps ls φ σ Γ t e) (hcs : TermIn p S t)
     (hlv : LvAt φ lps ls) (henv : RelEnv M p κ lpsOf S Ok φ ρ σ ρk) (hctx : CtxSat M φ Γ ρk)
     (hrun : IxCC.Src.eval p k ls ρ t = .ok v) :
     ∃ X, Denotes M.cval env φ ρk e X ∧ RelV M p κ lpsOf S Ok v X :=

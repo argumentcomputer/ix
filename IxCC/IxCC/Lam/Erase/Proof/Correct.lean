@@ -82,13 +82,22 @@ theorem eraseVal_con (c : CId) (ls : Levels) (ps : List Src.Slot) (fs : List Src
     | nil => rw [eraseVal]; rfl
     | cons b rest' => rw [eraseVal]; rfl
 
+/-- A string literal's related Lam value is its erasure. -/
+theorem eraseVal_str_of_vr {s : String} {v' : Val} (h : VR I G (.str s) v') :
+    eraseVal I (.str s) = some v' := by
+  rw [eraseVal]
+  cases h with
+  | str h => simp only [Input.strImage, h]
+  | strE9 h hs => simp only [Input.strImage, h, hs, ite_true]
+
 mutual
 
 /-- On first-order values the related Lam value is the erasure. -/
 theorem vr_eraseVal : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → ∀ {w : Val},
     eraseVal I v = some w → w = v'
   | _, _, .lit, _, h => by rw [eraseVal] at h; cases h; rfl
-  | _, _, .str, _, h => by rw [eraseVal] at h; cases h; rfl
+  | _, _, hv@(.str _), _, he | _, _, hv@(.strE9 _ _), _, he => by
+    rw [eraseVal_str_of_vr hv, Option.some.injEq] at he; exact he.symm
   | _, _, .irr, _, h => by rw [eraseVal] at h; cases h; rfl
   | _, _, .quot hd ha, w, h => by
     rw [eraseVal_con, hd] at h
@@ -339,7 +348,7 @@ mutual
 /-- Related values observe the same, the Src one through erasure. -/
 theorem vr_obs : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → (eraseVal I v).bind obsV = obsV v'
   | _, _, .lit => by rw [eraseVal]; rfl
-  | _, _, .str => by rw [eraseVal]; rfl
+  | _, _, hv@(.str _) | _, _, hv@(.strE9 _ _) => by rw [eraseVal_str_of_vr hv]; rfl
   | _, _, .irr => by rw [eraseVal]; rfl
   | _, _, .quot hd ha => by
     rw [eraseVal_con, hd]

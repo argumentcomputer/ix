@@ -60,10 +60,18 @@ def resultCtors (p : Program) (root : CId) : List CId :=
     | _ => []
   | none => []
 
-/-- **The closure the check runs on**, for one root. -/
+/-- The constants of a string literal's constructor form (`strPinsB` checks them in the closure). -/
+def strLitPins (p : Program) : List CId :=
+  [p.known.stringOfByteArray, p.known.byteArrayMk, p.wordCtor? .w8, p.known.bitVecOfFin,
+    p.known.finMk, p.known.arrayMk, p.known.listNil, p.known.listCons].filterMap id
+
+/-- **The closure the check runs on**, for one root: what the root and the enumeration pins reach,
+and, where that holds a string literal, what the literal's constructor form reaches. -/
 def closureOf (p : Program) (root : CId) : List CId :=
   let pins := [p.known.boolTrue, p.known.boolFalse].filterMap id ++ resultCtors p root
-  let sl := reach p (root :: pins.filter (· != root))
+  let sl0 := reach p (root :: pins.filter (· != root))
+  let sl := if (closureStrs p sl0).isEmpty then sl0
+    else reach p (sl0 ++ (strLitPins p).filter (!sl0.contains ·))
   let refs := (sl.flatMap fun c => match p.table.resolveOf c with
     | some (.word ..) => (p.runtimeRefs c).map (·.1)
     | _ => []).eraseDups
@@ -986,12 +994,27 @@ def groundCheckStrWPP (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Re
         fun a => (cx.keyAt (Src.KernelFront.kaddr a)).toOption
       if groundOkStrProdB src ann key target addr root args res κ lpsOf Sl env' Inst then
         .ok (args, res)
+      else if src.known.stringOfByteArray.isSome then
+        .error "groundCheckStrWPP: String.ofByteArray pinned (strings and literals have a constructor form)"
       else
         .error "groundCheckStrWPP: string-widened grounding check refused"
     else
       .error "budget: the kernel's stored terms of the root's closure exceed 2^24 tree nodes"
 
 /-! ### BigNat pipeline dispatcher (`groundCheckBigNat`) -/
+
+/-- No binder domain of the pi telescope is `String`. -/
+def piDomsNoStrB : KExpr → Bool
+  | .forallE A b _ => !decide (A = .const Ix.Kernel.stringName []) && piDomsNoStrB b
+  | _ => true
+
+/-- A root's `String` arguments have no constructor form: either `String.ofByteArray` is not
+pinned (so `Program.strExpand?` is `none`), or the root's stored type takes no `String`. -/
+def rootStrArgsB (src : Program) (env : KEnv) (κ : CId → KKey) (root : CId) : Bool :=
+  src.known.stringOfByteArray.isNone ||
+    match env.find? (κ root) with
+    | some ci => piDomsNoStrB ci.toConstantVal.type
+    | none => true
 
 /-- Production BigNat grounding decision (parameterized by an array/limb check callback so
 production stays `Denotes`-free). -/
@@ -1032,7 +1055,10 @@ def groundCheckBigNat (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Re
       let cx := k.acc.ctx
       let key : Ixon.Address → Option KKey :=
         fun a => (cx.keyAt (Src.KernelFront.kaddr a)).toOption
-      if groundOkBigNatProdB src ann key target addr root κ lpsOf Sl k.acc.env Inst arrLimbCheck then
+      if !rootStrArgsB src k.acc.env κ root then
+        .error "groundCheckBigNat: String argument with String.ofByteArray pinned"
+      else if groundOkBigNatProdB src ann key target addr root κ lpsOf Sl k.acc.env Inst
+          arrLimbCheck then
         .ok root
       else
         .error "groundCheckBigNat: BigNat grounding check refused"

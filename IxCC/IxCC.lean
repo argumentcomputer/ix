@@ -132,6 +132,7 @@ import IxCC.Src.Readback
 import IxCC.Src.Load
 import IxCC.Src.Proof.Unfold
 import IxCC.Src.Proof.Mono
+import IxCC.Src.Proof.E9
 import IxCC.Src.Proof.Spine
 import IxCC.Key
 import IxCC.Lam.Syntax

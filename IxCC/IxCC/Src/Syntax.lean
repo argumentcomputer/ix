@@ -342,6 +342,9 @@ structure Pins where
   listNil : Option Nat := none
   listCons : Option Nat := none
   prodMk : Option Nat := none
+  /-- The constructors a string literal reads as (E9): `String.ofByteArray` and `ByteArray.mk`. -/
+  stringOfByteArray : Option Nat := none
+  byteArrayMk : Option Nat := none
   deriving Repr, Inhabited
 
 namespace Pins
@@ -467,7 +470,9 @@ def fixed : Pins :=
     arrayMk := some 0xc356c7e900e3853cb89a8dd81e459d31d17eb9e2d75ad23a0c77892ce3df02c2
     listNil := some 0xacc4102c8c32f222b755f3f15b5046484ca98618da9a4932143a9711786818fa
     listCons := some 0x63cc7dc0943c85e1d79b41c5ca23cbb5e080b67aec17e5c6bfca4fd0073e01ab
-    prodMk := some 0xefd7b9e8886802b68f43ed65519c1fbbfac7c28c2190b94b97ebf499d04d2b4f }
+    prodMk := some 0xefd7b9e8886802b68f43ed65519c1fbbfac7c28c2190b94b97ebf499d04d2b4f
+    stringOfByteArray := some 0x7b66454521da4be88795d96d021b712db573aa0bc848a02b3e9dd0b044bdbc1f
+    byteArrayMk := some 0x7b9e02fc85465ac6a3f62c910e4f4d21a95543e0b552dc3c4614e1b2a1363ec9 }
 
 
 /-- The pin of a primitive operation, if it has one. -/
@@ -504,6 +509,11 @@ structure Known where
   listCons : Option CId := none
   prodMk : Option CId := none
   uint64 : Option CId := none
+  /-- The constructors and element type a string literal reads as (E9): `String.ofByteArray`,
+  `ByteArray.mk`, and `UInt8`. -/
+  stringOfByteArray : Option CId := none
+  byteArrayMk : Option CId := none
+  uint8 : Option CId := none
   /-- The pins: ingress's choice for the environment the program was read
   from; every check of a pinned identity compares with these. -/
   pins : Pins := Pins.fixed

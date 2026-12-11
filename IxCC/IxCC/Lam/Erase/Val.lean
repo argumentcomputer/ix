@@ -5,8 +5,8 @@ import IxCC.Src.Value
 /-! # Erasing values
 
 `eraseVal` on first-order SrcEval values: `irr` is □,
-a literal is a literal, a constructor keeps its fields kept at the profile
-of its own levels (D18) under its checked key (`Decidable` retagged as
+a number is a literal, a string literal is `Input.strImage`, a constructor keeps
+its fields kept at the profile of its own levels (D18) under its checked key (`Decidable` retagged as
 `Bool`), an unboxed structure is its kept field, and a quotient is its
 unboxed element. Closures and partial applications have no image here:
 their erasure depends on the context map of the term that built them
@@ -18,11 +18,21 @@ namespace IxCC.Lam.Erase
 
 open IxCC.Src
 
+/-- The erasure of a string literal. Where E9 reads it as its constructor form
+(`Src.Program.strExpand?`), the native array of its UTF-8 bytes, which that form erases to when
+`Input.strArrB` holds (`none` otherwise: erasure declines such a literal); elsewhere the literal
+itself. -/
+def Input.strImage (I : Input) (s : String) : Option Val :=
+  match I.pinProg.strExpand? s with
+  | some _ =>
+    if I.strArrB then some (.con .arr (s.toUTF8.toList.map fun b => .lit (.nat b.toNat))) else none
+  | none => some (.lit (.str s))
+
 mutual
 
 def eraseVal (I : Input) : Value → Option Val
   | .lit n => some (.lit (.nat n))
-  | .str s => some (.lit (.str s))
+  | .str s => I.strImage s
   | .irr .. => some .box
   | .con c ls _ fs =>
     let q := Profile.normalize (Src.profileOf ls) (I.lvls c)

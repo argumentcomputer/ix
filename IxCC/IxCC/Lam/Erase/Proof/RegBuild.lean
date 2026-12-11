@@ -496,6 +496,31 @@ theorem reg_projForm (wf : ProgWF I) (cx : Cx) (s i : Nat) (e : Src.Term) :
 
 end Spines
 
+/-- A byte list spine registers its keys where both `List` constructors have rows. -/
+theorem regT_byteList {T : CTab} {cNil cCons : CId} (hn : T (.src cNil) 0) (hc : T (.src cCons) 2) :
+    ∀ bs : List Nat, RegT T (byteList cNil cCons bs)
+  | [] => .con ⟨0, hn⟩ (by simp)
+  | b :: bs => .con ⟨2, hc⟩ (by
+      intro f hf
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
+      rcases hf with rfl | rfl
+      · exact .lit _
+      · exact regT_byteList hn hc bs)
+
+theorem reg_strForm (I : Input) (wf : ProgWF I) (s : String) :
+    CSound I (strForm I s) fun t T => RegT T t := by
+  unfold strForm
+  split
+  · exact CSound.pure fun _ => .lit _
+  · refine CSound.ite (fun hc => ?_) fun _ => CSound.decline_bind
+    simp only [Input.strArrB, Bool.and_eq_true] at hc
+    have hp := arrayPinsOk_of_B hc.1.1.1.2
+    exact CSound.bind (csound_registerArrayPins_rows I wf hp) fun _ =>
+      CSound.pure fun _ h => .prim fun a ha => by
+        simp only [List.mem_singleton] at ha
+        subst ha
+        exact regT_byteList h.2.2.1 h.2.2.2 _
+
 /-- Erasure of terms registers its keys at every fuel. -/
 theorem reg_term (I : Input) (wf : ProgWF I) : ∀ n : Nat, RecReg I (term I n)
   | 0 => fun cx t => by
@@ -515,7 +540,7 @@ theorem reg_term (I : Input) (wf : ProgWF I) : ∀ n : Nat, RecReg I (term I n)
     | sort u => exact CSound.pure fun _ => .box
     | pi b d c => exact CSound.pure fun _ => .box
     | natLit k => exact CSound.pure fun _ => .lit _
-    | strLit s => exact CSound.pure fun _ => .lit _
+    | strLit s => exact reg_strForm I wf s
     | lam b d body =>
       exact CSound.bind (ih cx.bind body) fun t => CSound.pure fun _ h => .lam h
     | letE nd m r ty v b =>

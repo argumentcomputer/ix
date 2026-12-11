@@ -1376,6 +1376,7 @@ theorem rootSound_678AS {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFactsRead p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
@@ -1390,7 +1391,7 @@ theorem rootSound_678AS {p : Program} {κ : CId → KKey}
   rootSound_core hLN.core hG hR
     (allP (fundHyps_of_inst hLN.core (.inr hNC.recs) hG hT hI hU
       (caseFires_of_inst hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC hNC
-        hU)))
+        hU) hStr))
     ⟨hR.ok, hroot⟩ hA hrun hrb hRT hO φ ρ X hX
 
 /-- **The root theorem directly over `Ix.Kernel.Model` with every site typed from `M.graded`**:
@@ -1400,6 +1401,7 @@ theorem rootSound_678AG {p : Program}
     {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
     {root : CId} {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFactsRead p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
     (hH : HeadRegime p env κ lpsOf ann (· ∈ Sl))
@@ -1410,7 +1412,7 @@ theorem rootSound_678AG {p : Program}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_678AS hG hC hNC hLD hI hU hroot hR
+  rootSound_678AS hG hC hStr hNC hLD hI hU hroot hR
     (sitesOk_of_headRegime M.defn_value M.graded hH) hA hrun hrb hRT hO φ ρ X hX
 
 /-- **The same from the Boolean checks**: `groundCheck`, `noCanonAB`, `litDefsB`, `instCheckB` with
@@ -1431,6 +1433,7 @@ theorem rootSound_678AG_of_check {p : Program}
     Denotes M.cval env φ ρ eo X := by
   obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check hinst
   exact rootSound_678AG (groundFacts_of_check hchk) (caseFactsRead_of_check hchk)
+    (strFacts_of_noE9B (noE9_of_check hchk))
     (noCanonA_of_check hnc) (litDefs_of_check hld) hI hU (hseeds root (List.mem_singleton_self _))
     (headRegimeS_of_check hchk hhr) hR hA hrun hrb hRT hO φ ρ X hX
 

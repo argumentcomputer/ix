@@ -623,7 +623,7 @@ theorem groundCheckStr_sound {V : Type w} [Ix.Kernel.SetTheory V]
         intro M fuel xs es v o eo hA hrun hrb hRT hO φ ρ X hX
         exact rootSound_678AGpStrWPP_of_check (M := M) hchk hnc hld hsb hinst hhr hR
           hA hrun hrb hRT hO φ ρ X hX
-      · cases h
+      · split at h <;> cases h
     · cases h
 
 /-! ## Section 4: BigNat Soundness (`groundCheckBigNat_sound`, `S1-07`) -/
@@ -659,23 +659,76 @@ theorem groundCheckBigNat_ok {k : Src.KernelFront.Kernel} {src : Program}
     dsimp only at h
     split at h
     · split at h
-      · rename_i _ hok
-        simp only [Except.ok.injEq] at h
-        subst h
-        unfold groundOkBigNatProdB at hok
-        simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
-        obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hchk, hnc⟩, hld⟩, hinst⟩, hhr⟩, hbok⟩, hmem⟩, ⟨hlvl, hcls⟩⟩, haddr⟩, hkey⟩ := hok
-        subst haddr
-        rw [groundCheckBigNatCoreB_eq] at hchk
-        rw [bigNatOkPB_eq] at hbok
-        have hOkR : Ok src ann root' [] := by
-          refine ⟨hlvl.symm, ?_⟩
-          cases hc : constClass ann root' with
-          | none => rw [hc] at hcls; cases hcls
-          | some r => simp only [hc, beq_iff_eq] at hcls; exact ⟨r, rfl, hcls⟩
-        exact ⟨rfl, by rw [keyOf_eq]; exact hkey, hchk, hnc, hld, hinst, hhr, hbok, hmem, hOkR⟩
       · cases h
+      · split at h
+        · rename_i _ _ hok
+          simp only [Except.ok.injEq] at h
+          subst h
+          unfold groundOkBigNatProdB at hok
+          simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
+          obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hchk, hnc⟩, hld⟩, hinst⟩, hhr⟩, hbok⟩, hmem⟩, ⟨hlvl, hcls⟩⟩, haddr⟩, hkey⟩ :=
+            hok
+          subst haddr
+          rw [groundCheckBigNatCoreB_eq] at hchk
+          rw [bigNatOkPB_eq] at hbok
+          have hOkR : Ok src ann root' [] := by
+            refine ⟨hlvl.symm, ?_⟩
+            cases hc : constClass ann root' with
+            | none => rw [hc] at hcls; cases hcls
+            | some r => simp only [hc, beq_iff_eq] at hcls; exact ⟨r, rfl, hcls⟩
+          exact ⟨rfl, by rw [keyOf_eq]; exact hkey, hchk, hnc, hld, hinst, hhr, hbok, hmem, hOkR⟩
+        · cases h
     · cases h
+
+/-- An accepting `groundCheckBigNat` passed `rootStrArgsB` on the root. -/
+theorem groundCheckBigNat_strArgs {k : Src.KernelFront.Kernel} {src : Program}
+    {ann : Src.Relevance.Ann} {target : Ixon.Address} {extraSeeds : List CId}
+    {arrLimb : Program → KEnv → (CId → KKey) → (CId → List Nat) → List CId → Bool} {root : CId}
+    (h : IxCC.Correct.groundCheckBigNat k src ann target extraSeeds arrLimb = .ok root) :
+    rootStrArgsB src k.acc.env (keyMap k.rd) root = true := by
+  unfold IxCC.Correct.groundCheckBigNat at h
+  cases hr : src.roots.head? with
+  | none => rw [hr] at h; cases h
+  | some ar =>
+    obtain ⟨addr, root'⟩ := ar
+    rw [hr] at h
+    dsimp only at h
+    split at h
+    · split at h
+      · cases h
+      · rename_i hs
+        split at h
+        · simp only [Except.ok.injEq] at h
+          subst h
+          simpa using hs
+        · cases h
+    · cases h
+
+theorem piDomsNoStrB_piTele {κ : CId → KKey} : ∀ {ts : List FoTyStr} {r : KExpr},
+    piDomsNoStrB (piTele (ts.map fun t => (t.kexpr κ, { pw := PropWhen.never })) r) = true →
+      FoTyStr.str ∉ ts
+  | [], _, _ => by simp
+  | t :: ts, r, h => by
+    simp only [List.map_cons, piTele, piDomsNoStrB, Bool.and_eq_true, Bool.not_eq_true',
+      decide_eq_false_iff_not] at h
+    intro hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · exact h.1 rfl
+    · exact piDomsNoStrB_piTele h.2 hm
+
+/-- `rootStrArgsB` on a root whose stored type is its `FoTyStr` signature: a `String` argument
+means `String.ofByteArray` is not pinned. -/
+theorem strArgsNone_of_rootStrArgsB {src : Program} {env : KEnv} {κ : CId → KKey}
+    {ann : Src.Relevance.Ann} {S : CId → Prop} {root : CId} {args : List FoTyStr} {res : FoTyStr}
+    (h : rootStrArgsB src env κ root = true) (hR : RootFactsStr src env κ ann S root args res) :
+    FoTyStr.str ∈ args → src.known.stringOfByteArray = none := by
+  intro hm
+  obtain ⟨ci, hf, _, hty⟩ := hR.stored
+  cases hp : src.known.stringOfByteArray with
+  | none => rfl
+  | some _ =>
+    simp only [rootStrArgsB, hp, hf, Option.isNone_some, Bool.false_or, hty] at h
+    exact absurd hm (piDomsNoStrB_piTele h)
 
 /-- **Unified BigNat binary arithmetic soundness (`groundCheckBigNat_binop_sound`, `S1-07`)**:
 composes `Pipeline.groundCheckBigNat` with `BigNatRoot.bigNat_binop_src_sound` over every
@@ -820,7 +873,7 @@ theorem groundCheckBigNat_sound {V : Type w} [Ix.Kernel.SetTheory V]
   refine ⟨hroot, hkey, fun M fuel => allPK_of_checkBigNat (M := M) hchk hnc hld hinst hhr hbok fuel, ?_⟩
   intro M _ _ hsb hR _ _ _ _ _ _ hA hrun hrb hRT hO φ ρ X hX
   exact rootSound_678AGBigNat_of_check (M := M) hchk hnc hld hsb hinst hhr hbok hR
-    hA hrun hrb hRT hO φ ρ X hX
+    (strArgsNone_of_rootStrArgsB (groundCheckBigNat_strArgs h) hR) hA hrun hrb hRT hO φ ρ X hX
 
 /-! ## Section 5: `.csimp` + `Quot` Pipeline Soundness (`groundCheckCsimp_sound`, `S1-06`, `S1-07`) -/
 

@@ -88,7 +88,8 @@ theorem fundHyps_of_instW (hL : LawsCore M) {p : Program} {κ : CId → KKey}
       p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (OkIn p ann Inst) c)
     (hW : WordFires M p κ lpsOf S (OkIn p ann Inst))
     (hA : ArrayFires M p κ lpsOf S (OkIn p ann Inst))
-    (hLm : LimbFires M p κ lpsOf S (OkIn p ann Inst)) :
+    (hLm : LimbFires M p κ lpsOf S (OkIn p ann Inst))
+    (hStr : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S (OkIn p ann Inst) s) :
     FundHyps M p κ lpsOf S (OkIn p ann Inst) where
   laws := hL
   canon := hcanon
@@ -100,6 +101,7 @@ theorem fundHyps_of_instW (hL : LawsCore M) {p : Program} {κ : CId → KKey}
   words := hW
   arrays := hA
   limbs := hLm
+  strs := hStr
   cases := hcases
   eqn := fun c thm body hS hr => by
     obtain ⟨⟨d, hsh⟩, _⟩ := hG.eqns c thm body hS hr
@@ -118,10 +120,11 @@ theorem fundHyps_of_inst (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     (hG : GroundFacts p env κ lpsOf ann S) (hT : SitesOk M p κ lpsOf ann S) (hI : InstClosed p Inst)
     (hU : InstUniform p env κ lpsOf Inst)
     (hcases : ∀ c r, S c → p.table.resolveOf c = some (.case r) →
-      p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (OkIn p ann Inst) c) :
+      p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (OkIn p ann Inst) c)
+    (hStr : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S (OkIn p ann Inst) s) :
     FundHyps M p κ lpsOf S (OkIn p ann Inst) :=
   fundHyps_of_instW hL hcanon hG hT hI hU hcases (wordFires_of_noWord hG.faith.words)
-    (arrayFires_of_noArray hG.faith.words.2.1) (limbFires_of_noLimb hG.faith.words.2.2)
+    (arrayFires_of_noArray hG.faith.words.2.1) (limbFires_of_noLimb hG.faith.words.2.2) hStr
 
 /-- **The root theorem directly over `Ix.Kernel.Model`, at `case` entries over level-polymorphic
 families**: `rootSound_678` with `NoCanonA` for `NoCanon`, the `case` shapes the check reads
@@ -132,6 +135,7 @@ theorem rootSound_678A {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFactsRead p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
@@ -146,7 +150,7 @@ theorem rootSound_678A {p : Program} {κ : CId → KKey}
   rootSound_core hLN.core hG hR
     (allP (fundHyps_of_inst hLN.core (.inr hNC.recs) hG (sitesOk_of_res hLN.core hG hT) hI
       hU (caseFires_of_inst hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC hNC
-        hU)))
+        hU) hStr))
     ⟨hR.ok, hroot⟩ hA hrun hrb hRT hO φ ρ X hX
 
 /-- **The same from the Boolean checks**: `groundCheck`, `noCanonAB`, `litDefsB`, `instCheckB` with
@@ -166,6 +170,7 @@ theorem rootSound_678A_of_check {p : Program} {κ : CId → KKey}
     Denotes M.cval env φ ρ eo X := by
   obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check hinst
   exact rootSound_678A (groundFacts_of_check hchk) (caseFactsRead_of_check hchk)
+    (strFacts_of_noE9B (noE9_of_check hchk))
     (noCanonA_of_check hnc) (litDefs_of_check hld) hI hU (hseeds root (List.mem_singleton_self _))
     hR hT hA hrun hrb hRT hO φ ρ X hX
 

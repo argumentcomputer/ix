@@ -1,5 +1,6 @@
 import IxCC.Ground.WordCheck
 import IxCC.Ground.RootCheck
+import IxCC.Ground.StrLitB
 
 /-!
 # Production `Denotes`-free grounding decisions (`IxCC.Ground.ExtraCheck`)
@@ -587,12 +588,13 @@ def valueCorrStrPB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId �
     corrStrSPB κ (lpsOf c) [] v val
   | _, _, _ => true
 
-/-- Production string-widened Pc-Prop conjuncts. -/
+/-- Production string-widened Pc-Prop conjuncts (`"strs"` narrowed to a program without `String.ofByteArray`). -/
 def checkPartsStrWPPB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
   (checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
     if nb.1 = "eqnCorr" then ("eqnCorrStr", Sl.all (eqnCorrStrPB p env κ lpsOf))
     else if nb.1 = "valueCorr" then ("valueCorrStr", Sl.all (valueCorrStrPB p env κ lpsOf))
+    else if nb.1 = "strs" then ("strs", p.known.stringOfByteArray.isNone)
     else nb
 
 /-- Production string-widened Pc-Prop check. -/
@@ -642,13 +644,15 @@ def caseProgOkPPB (p : Program) (env : KEnv) (κ : CId → KKey) (ann : IxCC.Src
   (constClass ann c).isNone || caseProgOkB p env κ Sl c
 
 /-- Production BigNat core conjuncts (`checkPartsStrWPPB` with `"word"` narrowed to `wordBOnly`,
-`caseShapeP`/`caseProg` gated on reachable constants, plus `listCtorsPB`). -/
+`caseShapeP`/`caseProg` gated on reachable constants, `"strs"` widened to the closure's literals
+checked (`strLitsB`), plus `listCtorsPB`). -/
 def checkPartsBigNatCoreB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
   ((checkPartsStrWPPB p env κ lpsOf ann Sl).map fun nb =>
     if nb.1 = "word" then ("wordOnly", wordBOnly p env κ lpsOf Sl)
     else if nb.1 = "caseShapeP" then ("caseShapeOkP", Sl.all (caseShapeOkPPB p env κ ann))
     else if nb.1 = "caseProg" then ("caseProgOkP", Sl.all (caseProgOkPPB p env κ ann Sl))
+    else if nb.1 = "strs" then ("strLits", strLitsB p env κ lpsOf Sl)
     else nb) ++
   [("listCtors", listCtorsPB env)]
 

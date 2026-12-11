@@ -174,6 +174,8 @@ structure FundHyps (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : 
   arrays : ArrayFires M p κ lpsOf S Ok
   /-- F6l's meaning at every 64-bit hardware limb entry of `S` -/
   limbs : LimbFires M p κ lpsOf S Ok
+  /-- E9's meaning at every string literal of a term SrcEval evaluates at a constant of `S` -/
+  strs : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S Ok s
   /-- F5's meaning at every `case` constant of `S` whose recursor is of kind `ordinary` (at kind
   `empty` SrcEval traps, so F5 is never asked: step E0) -/
   cases : ∀ c r, S c → p.table.resolveOf c = some (.case r) → p.table.recKindOf r = some .ordinary →
@@ -233,6 +235,7 @@ structure FundHypsK (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf :
   words : WordFires M p κ lpsOf S Ok
   arrays : ArrayFires M p κ lpsOf S Ok
   limbs : LimbFires M p κ lpsOf S Ok
+  strs : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S Ok s
   /-- at every `Ok` instance of a `case` entry, its recursor's kind at the instance's levels is
   `ordinary` (SrcEval forces the major and fires F5), `empty` (SrcEval traps), or `subsingleton w []`
   (SrcEval takes minor 0 directly without forcing the major) -/
@@ -268,6 +271,7 @@ theorem FundHyps.toK {M : Model V env} {p : Program} {κ : CId → KKey} {lpsOf 
   words := H.words
   arrays := H.arrays
   limbs := H.limbs
+  strs := H.strs
   kindAt := fun c r _ hS hr _ => by
     rcases (H.faith.caseRec c r hS hr).1 with hk | hk
     · exact .inl (by rw [hk]; rfl)
