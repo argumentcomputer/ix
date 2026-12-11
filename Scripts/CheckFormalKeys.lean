@@ -495,10 +495,10 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) :
   reqBool "params_entry" true
   let constFold ← reqAnyBool "const_fold"
   let inlineFuse ← reqAnyBool "inline_fuse"
-  reqBool "vectorized" false
+  let vectorized ← reqAnyBool "vectorized"
   let vecCount ← reqNat "vectorized_count"
-  unless vecCount == 0 do
-    throw s!"{pinPath}: vectorized_count={vecCount} (required 0)"
+  unless vectorized == (vecCount != 0) do
+    throw s!"{pinPath}: vectorized={vectorized} inconsistent with vectorized_count={vecCount}"
   reqBool "static_hfuel_ok" true
   let fuelErase ← reqNat "fuel_erase_min"
   unless fuelErase ≥ minCompiledFuelErase do
@@ -988,7 +988,21 @@ def selfTest : IO Unit := do
     "validateCompiledIxvmPinJson rejects spoofed static_hfuel_ok=true when clock bound fails"
   ensure ((validateCompiledIxvmPinJson "test.pin.json"
       (validPinJson.replace "\"vectorized_count\":0" "\"vectorized_count\":1") expectedPin).toOption.isNone)
-    "validateCompiledIxvmPinJson rejects vectorized_count != 0"
+    "validateCompiledIxvmPinJson rejects vectorized=false with vectorized_count=1"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json"
+      (validPinJson.replace "\"vectorized\":false" "\"vectorized\":true") expectedPin).toOption.isNone)
+    "validateCompiledIxvmPinJson rejects vectorized=true with vectorized_count=0"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json"
+      (validPinJson.replace "\"vectorized\":false," "") expectedPin).toOption.isNone)
+    "validateCompiledIxvmPinJson rejects missing vectorized"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json"
+      (validPinJson.replace "\"vectorized_count\":0," "") expectedPin).toOption.isNone)
+    "validateCompiledIxvmPinJson rejects missing vectorized_count"
+  let validVectorizedPinJson :=
+    (validPinJson.replace "\"vectorized\":false" "\"vectorized\":true").replace
+      "\"vectorized_count\":0" "\"vectorized_count\":3"
+  ensure ((validateCompiledIxvmPinJson "test.pin.json" validVectorizedPinJson expectedPin).toOption.isSome)
+    "validateCompiledIxvmPinJson accepts consistent vectorized=true with vectorized_count=3"
   ensure ((validateCompiledIxvmPinJson "test.pin.json"
       (validPinJson.replace "36028797018963968" "100") expectedPin).toOption.isNone)
     "validateCompiledIxvmPinJson rejects fuel_erase_min < 2^55"

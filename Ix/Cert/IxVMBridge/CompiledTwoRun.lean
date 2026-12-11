@@ -211,6 +211,99 @@ theorem compiledExecBounded_of_leafFacts {source : Generic.Source Fp} {entry : S
   obtain ⟨hs, hm, hr, hh, ht, hl, hc⟩ := h
   exact compiledExecBounded_of_fieldPlainBase L hs hm hr hh ht hl hc
 
+/-! ## Vectorized Compiled IxVM Bounded Execution Bridges -/
+
+/-- Single-run call-depth-bounded execution witness for a linked vectorized compiled IxVM entry
+on claim digest `d` under explicit row cap `rowCap ≤ 2^39`. -/
+def CompiledIxVMVectorizedExecBounded {source : Generic.Source Fp} {entry : String}
+    {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
+    {argsOf : Digest8 → List (SourceValue Fp)}
+    (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
+    (rowCap : Nat) (d : Digest8) : Prop :=
+  ∃ (rom : WidthROM Fp) (rows : List (WeightedRow Fp))
+    (value : SourceValue Fp) (heap : Heap Fp),
+    rom.Valid ∧ rom.entries.length ≤ rowCap ∧ rows.length ≤ rowCap ∧
+    L.vcert.base.plan.checkMemo (Erasure.rawROM rom) (L.rootOf d) rows = .ok () ∧
+    Generic.OpenSource.EvalFnBounded source.world
+      (compiledCallDepthBound L.vcert.base rows.length) entry (argsOf d) [] value heap ∧
+    Represents
+      ((Erasure.typedROM L.vcert.base.compiled.system rom).decode
+        L.vcert.base.specialized.program.enums)
+      heap value L.result
+
+theorem compiledVectorizedConsumer1_of_fieldPlainBase {source : Generic.Source Fp} {entry : String}
+    {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
+    {argsOf : Digest8 → List (SourceValue Fp)}
+    (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
+    {P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop}
+    (hP : CircuitSoundOf source entry argsOf P)
+    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {d : Digest8}
+    (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
+    (hmsg : messagesOk key pre.headers.size pre.messages = true)
+    (hrows : batchRowsOk key pre = true)
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (htwo : ∀ q ∈ shardPairs pre,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ TwoAdicOps.twoAdicity (F := Goldilocks))
+    (hlk : Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+    (hclaims : batchClaimsFp pre = [claimFp idx d]) :
+    CompiledIxVMConsumer1 source entry argsOf P d := by
+  obtain ⟨value, heap, calls, hobs, -, hp⟩ :=
+    consumerOf_vectorized_fieldPlainBase L h hmsg hrows hheights htwo hlk hclaims P hP
+  exact ⟨value, heap, calls, hobs, hp⟩
+
+theorem compiledVectorizedExecBounded_of_fieldPlainBase_withCap {rowCap : Nat}
+    {source : Generic.Source Fp} {entry : String}
+    {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
+    {argsOf : Digest8 → List (SourceValue Fp)}
+    (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
+    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {d : Digest8}
+    (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
+    (hmsg : messagesOk key pre.headers.size pre.messages = true)
+    (hrows : batchRowsOkWithCap rowCap key pre = true)
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (htwo : ∀ q ∈ shardPairs pre,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ TwoAdicOps.twoAdicity (F := Goldilocks))
+    (hlk : Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+    (hclaims : batchClaimsFp pre = [claimFp idx d]) :
+    CompiledIxVMVectorizedExecBounded L rowCap d := by
+  obtain ⟨rom, rows, hvalid, hromLen, hrowsLen, hmemo⟩ :=
+    memoFacts_of_vectorized_fieldPlainBase_withCap L h hmsg hrows hheights htwo hlk hclaims
+  have hcap := (pairsRowsWeighted_le_of_batchRowsOkWithCap key pre hrows).1
+  obtain ⟨value, heap, heval, hrep⟩ :=
+    L.vcert.base.prepared.depth_grouped_activated_heap_sound_bounded L.vcert.base.compiled
+      L.vcert.base.depthCertified L.vcert.base.bitsLe24 L.vcert.base.plan
+      L.vcert.base.wellFormedActivation (List.mem_singleton.mpr rfl) hvalid (L.signed d)
+      (L.rooted d) (L.outside d) (hrowsLen.trans hcap) Depth.goldilocks_characteristic hmemo
+      (L.arguments d) L.decoded
+  exact ⟨rom, rows, value, heap, hvalid, hromLen, hrowsLen, hmemo, heval, hrep⟩
+
+theorem compiledVectorizedExecBounded_of_leafFacts {source : Generic.Source Fp} {entry : String}
+    {kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
+    {argsOf : Digest8 → List (SourceValue Fp)}
+    (L : VectorizedProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
+    {d : Digest8} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    (h : LeafFacts kV sysV TV idx d pre) :
+    CompiledIxVMVectorizedExecBounded L (2 ^ 39) d := by
+  obtain ⟨hs, hm, hr, hh, ht, hl, hc⟩ := h
+  have hmax : Ix.Cert.MultiStark.MAX_BATCH_ROWS = 2 ^ 39 := by decide
+  rw [← hmax]
+  exact compiledVectorizedExecBounded_of_fieldPlainBase_withCap L hs hm
+    ((batchRowsOkWithCap_max kV pre).trans hr) hh ht hl hc
+
+theorem compiledVectorizedExecBounded_of_vmChildStatement {source : Generic.Source Fp}
+    {entry : String}
+    {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
+    {argsOf : Digest8 → List (SourceValue Fp)}
+    (L : VectorizedProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
+    {c : ByteNode} (hvm : VmChildStatement kA kV sysV TV idx c)
+    (his : IsVmNode kA kV c) {d : Digest8} (hcl : ClaimsFor idx d c.2.1) :
+    CompiledIxVMVectorizedExecBounded L (2 ^ 39) d :=
+  compiledVectorizedExecBounded_of_leafFacts L (hvm his d hcl)
+
 theorem compiledConsumer2_of_leafFacts {source : Generic.Source Fp} {entry : String}
     {kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
     {argsOf : Digest8 → List (SourceValue Fp)}

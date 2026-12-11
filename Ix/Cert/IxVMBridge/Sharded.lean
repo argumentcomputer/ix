@@ -1,4 +1,5 @@
 import Aiur.MultiStarkBridge
+import Aiur.Optimized.Vectorize.Plan
 
 set_option autoImplicit false
 
@@ -115,6 +116,67 @@ structure LoweredSystemSatisfiedSharded {source : Circuit.System F}
       ((List.zipWith shardedLedger
           (lowerFullSystem callableId plan fixedMaps romWidths logBlowup segmented extDegree
             romLayout)
+          traces).sum +
+        Finsupp.single (encode callableId root) 1 +
+        boundaryLedger) = 0
+
+/-! ## Vectorized sharded systems (`Vectorize.lowerVectorizedFullSystem`) -/
+
+/-- The traces of the function circuits of `lowerVectorizedPlanFunctionsOrdered callableId vplan`. -/
+def vecFnShardsOf {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
+    (traces : List (List (CircuitTrace F))) : List (List (CircuitTrace F)) :=
+  traces.take (Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length
+
+/-- The traces of the fixed-table circuits of `lowerVectorizedFullSystem`. -/
+def vecTblShardsOf {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
+    (fixedMaps : List FixedMapMeta) (logBlowup : Nat)
+    (traces : List (List (CircuitTrace F))) : List (List (CircuitTrace F)) :=
+  (traces.drop (Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length).take
+    (lowerFixedTables (F := F) fixedMaps logBlowup).length
+
+/-- The traces of the ROM circuits of `lowerVectorizedFullSystem`. -/
+def vecRomShardsOf {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
+    (fixedMaps : List FixedMapMeta) (logBlowup : Nat)
+    (traces : List (List (CircuitTrace F))) : List (List (CircuitTrace F)) :=
+  traces.drop ((Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length +
+    (lowerFixedTables (F := F) fixedMaps logBlowup).length)
+
+/-- Weighted logical row count across sharded function traces of a `VectorizedPlan`:
+sums `tr.height * vplan.lanesOf inp.name` over every trace `tr` of every lowered function circuit
+`inp` across all shards. -/
+def shardedWeightedRows {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
+    (traces : List (List (CircuitTrace F))) : Nat :=
+  (List.zipWith (fun inp trs => (trs.map fun tr => tr.height * vplan.lanesOf inp.name).sum)
+    (Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan)
+    (vecFnShardsOf callableId vplan traces)).sum
+
+/-- **A lowered vectorized system satisfied over several shards**: the sharded form of
+`LoweredVectorizedSystemSatisfied` over `Vectorize.lowerVectorizedFullSystem`. -/
+structure LoweredVectorizedSystemSatisfiedSharded {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat) (romLayout : RomLayout)
+    (root : Circuit.Message F) (boundaryLedger : Ledger F)
+    (traces : List (List (CircuitTrace F))) : Prop where
+  airOk : List.Forall₂ (fun c trs => ∀ tr ∈ trs, CircuitAirSatisfied c tr)
+    (Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps romWidths logBlowup segmented
+      extDegree romLayout)
+    traces
+  fixedValid : FixedTablesValidSharded source callableId
+    (lowerFixedTables (F := F) fixedMaps logBlowup)
+    (vecTblShardsOf callableId vplan fixedMaps logBlowup traces)
+  enablesOk : ∀ c ∈ allChips vplan.base, checkChipEnables c = true
+  boundaryOk : ∀ t, boundaryLedger t ≠ 0 → t.head? = some (memsegTag : F)
+  logupBalanced :
+    Finsupp.mapDomain trimZeros
+      ((List.zipWith shardedLedger
+          (Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps romWidths logBlowup
+            segmented extDegree romLayout)
           traces).sum +
         Finsupp.single (encode callableId root) 1 +
         boundaryLedger) = 0

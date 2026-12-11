@@ -106,4 +106,49 @@ def keyOfPlan (bc : Bytecode Fp) (callableId : String → Nat) (plan : Grouping.
       fixedTablesCheck bc source callableId then pure key
   else throw "the key and the plan fail planKeyCheck or fixedTablesCheck"
 
+/-- Per-function-circuit lane weights of a vectorized plan in `lowerVectorizedPlanFunctionsOrdered`
+order (`vplan.lanesOf inp.name` for each lowered function circuit `inp`: `K` for vectorized single
+chips, `1` for scalar chips and function groups). -/
+def fnCircuitLanesOf (callableId : String → Nat)
+    (vplan : Optimized.Vectorize.VectorizedPlan source id) : List Nat :=
+  (Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).map
+    fun inp => vplan.lanesOf inp.name
+
+/-- The circuit inputs of a vectorized plan at the batch backend's parameters
+(`lowerVectorizedFullInputs`). -/
+def vectorizedPlanInputs (bc : Bytecode Fp) (callableId : String → Nat)
+    (vplan : Optimized.Vectorize.VectorizedPlan source id) :
+    Except String (List (CircuitInput Fp)) := do
+  let fixedMaps ← fixedMapsOf bc
+  pure (lowerVectorizedFullInputs callableId vplan fixedMaps (romWidthsOfPlan bc vplan.base)
+    batchKeyParams.logBlowup true .vectorized)
+
+/-- The decision procedure for the static facts of a key and a vectorized plan, with the ROM
+circuits of the key starting at circuit `romBase`: enforces `vplan.checkValidLanesCapped`,
+`planKeyCheck` on `vplan.base`, and `vplan.lanesOf fnIn[i].name ≤ keyCircuitRowWeight` for every
+function circuit `i` of `key`. -/
+def vectorizedPlanKeyCheck (key : Key) (callableId : String → Nat)
+    (vplan : Optimized.Vectorize.VectorizedPlan source id) (romWidths : List Nat)
+    (romBase : Nat) : Bool :=
+  let fnLanes := fnCircuitLanesOf callableId vplan
+  vplan.checkValidLanesCapped &&
+    planKeyCheck key vplan.base romWidths romBase &&
+    (List.range fnLanes.length).all fun i =>
+      decide (fnLanes.getD i 1 ≤ keyCircuitRowWeight (key.circuits.getD i default))
+
+/-- **The verifying key of a vectorized plan** at the batch backend's parameters, failing closed
+unless `vectorizedPlanKeyCheck` and `fixedTablesCheck` pass. -/
+def keyOfVectorizedPlan (bc : Bytecode Fp) (callableId : String → Nat)
+    (vplan : Optimized.Vectorize.VectorizedPlan source id) : Except String Key := do
+  let fixedMaps ← fixedMapsOf bc
+  let romWidths := romWidthsOfPlan bc vplan.base
+  let functions := Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan
+  let fixed := lowerFixedTables (F := Fp) fixedMaps batchKeyParams.logBlowup
+  let key ← formalKeyOf batchKeyParams
+    (functions ++ fixed ++ lowerRomCircuitsWithLayout (F := Fp) romWidths true .vectorized)
+    (fixedSourceOf ZMod.val bc).fixedTables
+  if vectorizedPlanKeyCheck key callableId vplan romWidths (functions.length + fixed.length) &&
+      fixedTablesCheck bc source callableId then pure key
+  else throw "the key and the vectorized plan fail vectorizedPlanKeyCheck or fixedTablesCheck"
+
 end Ix.Cert.MultiStark.FormalKey

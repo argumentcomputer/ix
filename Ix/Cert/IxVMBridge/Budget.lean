@@ -538,6 +538,153 @@ theorem romEntries_romShardsOf_forall₂ {source : Circuit.System Fp}
   romEntries_romShardsOf_forall₂_withCap sys pre t callableId plan fixedMaps logBlowup key n
     romWidths layout p hp hn hw ((batchRowsOkWithCap_max key pre).trans hrows)
 
+private theorem zipWith_take_right_self {α β γ : Type*} (f : α → β → γ) :
+    ∀ (as : List α) (bs : List β), List.zipWith f as (bs.take as.length) = List.zipWith f as bs
+  | [], _ => rfl
+  | _ :: _, [] => rfl
+  | a :: as, b :: bs => by
+    simp only [List.length_cons, List.take_succ_cons, List.zipWith_cons_cons,
+      zipWith_take_right_self f as bs]
+
+/-- **Weighted logical function rows of a sharded vectorized batch under `batchRowsOkWithCap rowCap`**:
+when every lowered function circuit `i` has lane count `vplan.lanesOf fnIn[i].name` at most the
+key circuit's `keyCircuitRowWeight`, `shardedWeightedRows` across all shards is at most `rowCap`. -/
+theorem shardedWeightedRows_shardTraces_le_of_batchRowsOkWithCap {rowCap : Nat}
+    {source : Circuit.System Fp} {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
+    (key : Key) (n : ℕ)
+    (hw : ∀ i (hi : i < (Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length),
+      i < n →
+      vplan.lanesOf
+        ((Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan)[i]'hi).name ≤
+        keyCircuitRowWeight (key.circuits.getD i default))
+    (hrows : batchRowsOkWithCap rowCap key pre = true) :
+    shardedWeightedRows callableId vplan (shardTraces sys pre t n) ≤ rowCap := by
+  unfold shardedWeightedRows vecFnShardsOf
+  rw [zipWith_take_right_self, shardTraces_eq]
+  refine (sum_zipWith_range'_le _ _ (fun ci => ((shardPairs pre).map fun q =>
+      if q.2.2.1 = ci then 2 ^ q.2.1.logDegrees.getD q.2.2.2 0 *
+        keyCircuitRowWeight (key.circuits.getD q.2.2.1 default) else 0).sum)
+    (Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan) 0 n ?_).trans ?_
+  · intro j hj hjn
+    have hwj := hw j hj hjn
+    simp only [Nat.zero_add] at hwj ⊢
+    rw [List.map_map, sum_map_filter_eq_sum_map_ite]
+    apply sum_map_mono
+    intro q _
+    by_cases hq : q.2.2.1 = j
+    · rw [ite_eq_left (by simpa using hq), ite_eq_left hq]
+      simp only [Function.comp_apply, tableTrace]
+      rw [hq]
+      exact Nat.mul_le_mul_left _ hwj
+    · simp [hq]
+  · rw [sum_range'_sum_ite (shardPairs pre) (fun q => q.2.2.1)
+      (fun q => 2 ^ q.2.1.logDegrees.getD q.2.2.2 0 *
+        keyCircuitRowWeight (key.circuits.getD q.2.2.1 default))]
+    refine (sum_map_mono fun q _ => ?_).trans
+      (pairsRowsWeighted_le_of_batchRowsOkWithCap key pre hrows).2
+    split <;> simp
+
+/-- **Weighted logical function rows of a sharded vectorized batch under `batchRowsOk`** (`≤ 2 ^ 39`). -/
+theorem shardedWeightedRows_shardTraces_le_of_batchRowsOk
+    {source : Circuit.System Fp} {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
+    (key : Key) (n : ℕ)
+    (hw : ∀ i (hi : i < (Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length),
+      i < n →
+      vplan.lanesOf
+        ((Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan)[i]'hi).name ≤
+        keyCircuitRowWeight (key.circuits.getD i default))
+    (hrows : batchRowsOk key pre = true) :
+    shardedWeightedRows callableId vplan (shardTraces sys pre t n) ≤ 2 ^ 39 := by
+  have hmax : Ix.Cert.MultiStark.MAX_BATCH_ROWS = 2 ^ 39 := by decide
+  rw [← hmax]
+  exact shardedWeightedRows_shardTraces_le_of_batchRowsOkWithCap sys pre t callableId vplan key n
+    hw ((batchRowsOkWithCap_max key pre).trans hrows)
+
+/-- **The ROM entries of the vectorized ROM slice under `batchRowsOkWithCap rowCap`**. -/
+theorem romEntries_vecRomShardsOf_le_withCap {rowCap : Nat} {source : Circuit.System Fp}
+    {id : String → Except String Nat} (callableId : String → Nat)
+    (vplan : Vectorize.VectorizedPlan source id) (fixedMaps : List FixedMapMeta) (logBlowup : ℕ)
+    (key : Key) (n : ℕ) (romWidths : List ℕ) (layout : RomLayout)
+    (hw : ∀ j (hj : j < romWidths.length),
+      romLayoutLanes layout romWidths[j] ≤
+        keyCircuitRowWeight (key.circuits.getD
+          ((Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length
+            + (lowerFixedTables (F := Fp) fixedMaps logBlowup).length + j) default))
+    (hrows : batchRowsOkWithCap rowCap key pre = true) :
+    (extractWidthROMSharded romWidths layout
+      (vecRomShardsOf callableId vplan fixedMaps logBlowup
+        (shardTraces sys pre t n))).entries.length ≤ rowCap := by
+  unfold vecRomShardsOf
+  exact romEntries_shardTraces_drop_le_withCap sys pre t key n _ romWidths layout
+    (fun j hj _ => hw j hj) hrows
+
+/-- **The ROM entries per width for a vectorized system under `batchRowsOkWithCap rowCap`**. -/
+theorem romEntries_vecRomShardsOf_forall₂_withCap {rowCap : Nat} {source : Circuit.System Fp}
+    {id : String → Except String Nat} (callableId : String → Nat)
+    (vplan : Vectorize.VectorizedPlan source id) (fixedMaps : List FixedMapMeta) (logBlowup : ℕ)
+    (key : Key) (n : ℕ) (romWidths : List ℕ) (layout : RomLayout) (p : ℕ)
+    (hp : 2 ^ 39 + 1 < p)
+    (hn : n = (Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length
+      + (lowerFixedTables (F := Fp) fixedMaps logBlowup).length + romWidths.length)
+    (hw : ∀ j (hj : j < romWidths.length),
+      romLayoutLanes layout romWidths[j] ≤
+        keyCircuitRowWeight (key.circuits.getD
+          ((Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length
+            + (lowerFixedTables (F := Fp) fixedMaps logBlowup).length + j) default))
+    (hrows : batchRowsOkWithCap rowCap key pre = true) :
+    List.Forall₂ (fun w trs => (trs.flatMap (extractRomEntries w layout)).length + 1 < p)
+      romWidths (vecRomShardsOf callableId vplan fixedMaps logBlowup (shardTraces sys pre t n)) := by
+  have hcap := (pairsRowsWeighted_le_of_batchRowsOkWithCap key pre hrows).1
+  have hall := (romEntries_vecRomShardsOf_le_withCap sys pre t callableId vplan fixedMaps logBlowup
+    key n romWidths layout hw hrows).trans hcap
+  rw [extractWidthROMSharded_length_eq] at hall
+  have hlen : romWidths.length =
+      (vecRomShardsOf callableId vplan fixedMaps logBlowup (shardTraces sys pre t n)).length := by
+    simp only [vecRomShardsOf, List.length_drop, length_shardTraces]
+    omega
+  exact (forall₂_of_sum_zipWith_le _ _ _ _ hlen hall).imp fun _ _ h =>
+    Nat.lt_of_le_of_lt (Nat.add_le_add_right h 1) hp
+
+/-- **The ROM entries of the vectorized ROM slice under `batchRowsOk`** (`≤ 2 ^ 39`). -/
+theorem romEntries_vecRomShardsOf_le {source : Circuit.System Fp}
+    {id : String → Except String Nat} (callableId : String → Nat)
+    (vplan : Vectorize.VectorizedPlan source id) (fixedMaps : List FixedMapMeta) (logBlowup : ℕ)
+    (key : Key) (n : ℕ) (romWidths : List ℕ) (layout : RomLayout)
+    (hw : ∀ j (hj : j < romWidths.length),
+      romLayoutLanes layout romWidths[j] ≤
+        keyCircuitRowWeight (key.circuits.getD
+          ((Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length
+            + (lowerFixedTables (F := Fp) fixedMaps logBlowup).length + j) default))
+    (hrows : batchRowsOk key pre = true) :
+    (extractWidthROMSharded romWidths layout
+      (vecRomShardsOf callableId vplan fixedMaps logBlowup
+        (shardTraces sys pre t n))).entries.length ≤ 2 ^ 39 := by
+  have hmax : Ix.Cert.MultiStark.MAX_BATCH_ROWS = 2 ^ 39 := by decide
+  rw [← hmax]
+  exact romEntries_vecRomShardsOf_le_withCap sys pre t callableId vplan fixedMaps logBlowup key n
+    romWidths layout hw ((batchRowsOkWithCap_max key pre).trans hrows)
+
+/-- **The ROM entries per width for a vectorized system under `batchRowsOk`**. -/
+theorem romEntries_vecRomShardsOf_forall₂ {source : Circuit.System Fp}
+    {id : String → Except String Nat} (callableId : String → Nat)
+    (vplan : Vectorize.VectorizedPlan source id) (fixedMaps : List FixedMapMeta) (logBlowup : ℕ)
+    (key : Key) (n : ℕ) (romWidths : List ℕ) (layout : RomLayout) (p : ℕ)
+    (hp : 2 ^ 39 + 1 < p)
+    (hn : n = (Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length
+      + (lowerFixedTables (F := Fp) fixedMaps logBlowup).length + romWidths.length)
+    (hw : ∀ j (hj : j < romWidths.length),
+      romLayoutLanes layout romWidths[j] ≤
+        keyCircuitRowWeight (key.circuits.getD
+          ((Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length
+            + (lowerFixedTables (F := Fp) fixedMaps logBlowup).length + j) default))
+    (hrows : batchRowsOk key pre = true) :
+    List.Forall₂ (fun w trs => (trs.flatMap (extractRomEntries w layout)).length + 1 < p)
+      romWidths (vecRomShardsOf callableId vplan fixedMaps logBlowup (shardTraces sys pre t n)) :=
+  romEntries_vecRomShardsOf_forall₂_withCap sys pre t callableId vplan fixedMaps logBlowup key n
+    romWidths layout p hp hn hw ((batchRowsOkWithCap_max key pre).trans hrows)
+
 end RomBudget
 
 /-! ## The lookup budget -/

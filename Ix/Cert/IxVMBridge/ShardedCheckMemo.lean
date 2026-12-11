@@ -1,4 +1,5 @@
 import Ix.Cert.IxVMBridge.Sharded
+import Aiur.MultiStarkBridgeExt
 
 set_option autoImplicit false
 
@@ -866,5 +867,427 @@ theorem lowerFullSystem_satisfied_implies_checkMemo_sharded
   refine ⟨wrows, ?_, hmemo⟩
   rw [← totalRows_flatten, ← hfnLen]
   exact hlen
+
+/-! ## Vectorized sharded headline bridge -/
+
+private theorem vecSatisfiedSharded_slices {source : Circuit.System F}
+    {id : String → Except String Nat}
+    {callableId : String → Nat} {vplan : Vectorize.VectorizedPlan source id}
+    {fixedMaps : List FixedMapMeta} {romWidths : List Nat}
+    {logBlowup : Nat} {segmented : Bool} {extDegree : Nat} {romLayout : RomLayout}
+    {root : Circuit.Message F} {boundaryLedger : Ledger F}
+    {traces : List (List (CircuitTrace F))}
+    (hsat : LoweredVectorizedSystemSatisfiedSharded callableId vplan fixedMaps romWidths logBlowup
+      segmented extDegree romLayout root boundaryLedger traces) :
+    let R := fun (c : CompiledCircuit F) (trs : List (CircuitTrace F)) =>
+      ∀ tr ∈ trs, CircuitAirSatisfied c tr
+    let fnCs := (Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).map
+      (compileRetune logBlowup extDegree)
+    let tblCs := (lowerFixedTables (F := F) fixedMaps logBlowup).map
+      (compileRetune logBlowup extDegree)
+    let romCs := (lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout).map
+      (compileRetune logBlowup extDegree)
+    let fnTrs := vecFnShardsOf callableId vplan traces
+    let tblTrs := vecTblShardsOf callableId vplan fixedMaps logBlowup traces
+    let romTrs := vecRomShardsOf callableId vplan fixedMaps logBlowup traces
+    List.Forall₂ R fnCs fnTrs ∧
+    List.Forall₂ R tblCs tblTrs ∧
+    List.Forall₂ R romCs romTrs ∧
+    (List.zipWith shardedLedger
+        (Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps romWidths logBlowup
+          segmented extDegree romLayout)
+        traces).sum =
+      (List.zipWith shardedLedger fnCs fnTrs).sum +
+      (List.zipWith shardedLedger tblCs tblTrs).sum +
+      (List.zipWith shardedLedger romCs romTrs).sum ∧
+    shardedBudget fnCs fnTrs ≤
+      shardedBudget
+        (Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps romWidths logBlowup
+          segmented extDegree romLayout)
+        traces := by
+  dsimp only
+  set fnIn := Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan
+  set tblIn := lowerFixedTables (F := F) fixedMaps logBlowup
+  set romIn := lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout
+  set cr := compileRetune (F := F) logBlowup extDegree
+  have hfull :
+      Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps romWidths logBlowup segmented
+          extDegree romLayout =
+        (fnIn.map cr ++ tblIn.map cr) ++ romIn.map cr := by
+    unfold Vectorize.lowerVectorizedFullSystem
+    dsimp only
+    rw [List.map_append, List.map_append]
+    rfl
+  have hair := hsat.airOk
+  rw [hfull] at hair
+  obtain ⟨hFT, hRom⟩ := forall₂_append_left_split hair
+  obtain ⟨hFn, hTbl⟩ := forall₂_append_left_split hFT
+  have hlenFn : (fnIn.map cr).length = fnIn.length := List.length_map _
+  have hlenTbl : (tblIn.map cr).length = tblIn.length := List.length_map _
+  have hlenFT : (fnIn.map cr ++ tblIn.map cr).length = fnIn.length + tblIn.length := by
+    simp [hlenFn, hlenTbl]
+  have hfnEq : (traces.take (fnIn.map cr ++ tblIn.map cr).length).take (fnIn.map cr).length =
+      vecFnShardsOf callableId vplan traces := by
+    unfold vecFnShardsOf
+    rw [List.take_take, hlenFT, hlenFn, Nat.min_eq_left (Nat.le_add_right _ _)]
+  have htblEq : (traces.take (fnIn.map cr ++ tblIn.map cr).length).drop (fnIn.map cr).length =
+      vecTblShardsOf callableId vplan fixedMaps logBlowup traces := by
+    unfold vecTblShardsOf
+    rw [List.drop_take, hlenFT, hlenFn, Nat.add_sub_cancel_left]
+  have hromEq : traces.drop (fnIn.map cr ++ tblIn.map cr).length =
+      vecRomShardsOf callableId vplan fixedMaps logBlowup traces := by
+    unfold vecRomShardsOf
+    rw [hlenFT]
+  rw [hfnEq] at hFn
+  rw [htblEq] at hTbl
+  rw [hromEq] at hRom
+  have hlenAll : traces.length = ((fnIn.map cr ++ tblIn.map cr) ++ romIn.map cr).length :=
+    hair.length_eq.symm
+  have hlenFT' : (traces.take (fnIn.map cr ++ tblIn.map cr).length).length =
+      (fnIn.map cr ++ tblIn.map cr).length := by
+    rw [List.length_take]
+    rw [List.length_append] at hlenAll
+    omega
+  refine ⟨hFn, hTbl, hRom, ?_, ?_⟩
+  · rw [hfull, zipWith_append_left_split shardedLedger hlenAll,
+      zipWith_append_left_split shardedLedger hlenFT', hfnEq, htblEq, hromEq,
+      List.sum_append, List.sum_append]
+  · unfold shardedBudget
+    rw [hfull, zipWith_append_left_split _ hlenAll, zipWith_append_left_split _ hlenFT',
+      hfnEq, htblEq, hromEq, List.sum_append, List.sum_append]
+    omega
+
+/-- Extract physical `VecPhysRow`s from a flattened list of `(inp, trace)` pairs belonging to
+`lowerVectorizedPlanFunctionsOrdered callableId vplan`, tracking exact weighted logical row count
+`∑ tr.height * vplan.lanesOf inp.name`, unpacked `FnRow` ledgers, and push-count budget. -/
+private theorem extract_vecPhysRows_sharded {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
+    (hvalid : vplan.checkValid = true) (activated : vplan.base.WellFormedActivation)
+    (names : (circuitNames vplan.base).Nodup) (logBlowup extDegree : Nat) :
+    ∀ (inps : List (CircuitInput F)) (trs : List (CircuitTrace F)),
+      (∀ inp ∈ inps, inp ∈ Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan) →
+      List.Forall₂ CircuitAirSatisfied (inps.map (compileRetune logBlowup extDegree)) trs →
+      ∃ physRows : List (VecPhysRow F vplan),
+        let fnRows := physRows.flatMap VecPhysRow.unpack
+        fnRows.length =
+          (List.zipWith (fun inp tr => tr.height * vplan.lanesOf inp.name) inps trs).sum ∧
+        (∀ r ∈ fnRows, r.Holds callableId) ∧
+        (fnRows.map (FnRow.ledger callableId)).sum =
+          (List.zipWith circuitLedger (inps.map (compileRetune logBlowup extDegree)) trs).sum ∧
+        (fnRows.map FnRow.pushCount).sum ≤
+          (List.zipWith (fun c tr => tr.height * c.lookups.length)
+            (inps.map (compileRetune logBlowup extDegree)) trs).sum
+  | [], [], _, _ => ⟨[], rfl, (fun _ h => by cases h), rfl, Nat.zero_le _⟩
+  | [], _ :: _, _, h => by cases h
+  | _ :: _, [], _, h => by cases h
+  | inp :: inps, tr :: trs, hinps, hsat => by
+      obtain ⟨hsatH, hsatT⟩ := List.forall₂_cons.mp hsat
+      obtain ⟨rest, hlenR, hholdsR, hledR, hpushR⟩ :=
+        extract_vecPhysRows_sharded callableId vplan hvalid activated names logBlowup extDegree
+          inps trs (fun x hx => hinps x (List.mem_cons_of_mem _ hx)) hsatT
+      have hlookLen : (compileRetune logBlowup extDegree inp).lookups.length = inp.lookups.length := by
+        unfold compileRetune
+        exact ((retune_lookups_perm (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree).1).length_eq
+      have hflatSingleton : ∀ {α β : Type} (xs : List α) (f : α → β),
+          xs.flatMap (fun a => [f a]) = xs.map f := by
+        intro α β xs f
+        induction xs with
+        | nil => rfl
+        | cons a as ih => simp [List.flatMap_cons, ih]
+      have hsumConst : ∀ {α : Type} (xs : List α) (k : Nat),
+          (xs.map fun _ => k).sum = xs.length * k := by
+        intro α xs k
+        induction xs with
+        | nil => simp
+        | cons _ as ih => simp [Nat.succ_mul, Nat.add_comm]
+      rcases mem_lowerVectorizedPlanFunctionsOrdered callableId vplan hvalid names
+          (hinps inp List.mem_cons_self) with
+        ⟨c, hc, hlanes1, rfl⟩ | ⟨p, hp, hlanes1, rfl⟩ | ⟨e, he, hc, hge2, hlanesE, rfl⟩
+      · let here : List (VecPhysRow F vplan) :=
+          (List.range tr.height).map fun r => VecPhysRow.scalar (FnRow.single c hc (tr.mainRow r))
+        have hflat : here.flatMap VecPhysRow.unpack =
+            (List.range tr.height).map fun r => FnRow.single c hc (tr.mainRow r) := by
+          simp only [here, List.flatMap_map, VecPhysRow.unpack]
+          exact hflatSingleton _ _
+        refine ⟨here ++ rest, ?_, ?_, ?_, ?_⟩
+        · simp only [List.flatMap_append, List.length_append, hflat, List.length_map,
+            List.length_range, hlenR, List.zipWith_cons_cons, List.sum_cons]
+          have hnm : (lowerSingleChip callableId (Activation.compile c) c.numVars).name = c.name := rfl
+          rw [hnm, hlanes1, Nat.mul_one]
+        · intro r hr
+          rw [List.flatMap_append, hflat] at hr
+          rcases List.mem_append.mp hr with h1 | h2
+          · obtain ⟨idx, hidx, rfl⟩ := List.mem_map.mp h1
+            exact (lowerSingleChip_rowSatisfied_iff callableId c logBlowup extDegree tr idx).mp
+              (hsatH idx (List.mem_range.mp hidx))
+          · exact hholdsR r h2
+        · rw [List.flatMap_append, List.map_append, List.sum_append, hflat, List.map_map,
+            List.map_cons, List.zipWith_cons_cons, List.sum_cons, hledR]
+          refine congrArg (· + _) ?_
+          unfold circuitLedger
+          refine congrArg List.sum ?_
+          apply List.map_congr_left
+          intro idx _
+          exact (lowerSingleChip_rowLedger_eq callableId c logBlowup extDegree tr idx).symm
+        · rw [List.flatMap_append, List.map_append, List.sum_append, hflat, List.map_map,
+            List.map_cons, List.zipWith_cons_cons, List.sum_cons, hlookLen]
+          have hherePush : ((List.range tr.height).map
+              (FnRow.pushCount ∘ fun idx => FnRow.single (plan := vplan.base) c hc (tr.mainRow idx))).sum =
+              tr.height * (c.sends.length + c.memory.length) := by
+            simpa only [Function.comp_def, FnRow.pushCount, List.length_range] using
+              hsumConst (List.range tr.height) (c.sends.length + c.memory.length)
+          have hle1 : c.sends.length + c.memory.length ≤
+              (lowerSingleChip callableId (Activation.compile c) c.numVars).lookups.length := by
+            simp [lowerSingleChip, Activation.compile]
+          have hmul := Nat.mul_le_mul_left tr.height hle1
+          rw [hherePush]
+          omega
+      · let here : List (VecPhysRow F vplan) :=
+          (List.range tr.height).map fun r => VecPhysRow.scalar (FnRow.group p hp (tr.mainRow r))
+        have hflat : here.flatMap VecPhysRow.unpack =
+            (List.range tr.height).map fun r => FnRow.group p hp (tr.mainRow r) := by
+          simp only [here, List.flatMap_map, VecPhysRow.unpack]
+          exact hflatSingleton _ _
+        refine ⟨here ++ rest, ?_, ?_, ?_, ?_⟩
+        · simp only [List.flatMap_append, List.length_append, hflat, List.length_map,
+            List.length_range, hlenR, List.zipWith_cons_cons, List.sum_cons]
+          have hnm : (lowerGroupLayout p.checked.layout).name = p.checked.layout.name := rfl
+          rw [hnm, hlanes1, Nat.mul_one]
+        · intro r hr
+          rw [List.flatMap_append, hflat] at hr
+          rcases List.mem_append.mp hr with h1 | h2
+          · obtain ⟨idx, hidx, rfl⟩ := List.mem_map.mp h1
+            exact (lowerGroupLayout_rowSatisfied_iff p.checked.layout logBlowup extDegree tr idx).mp
+              (hsatH idx (List.mem_range.mp hidx))
+          · exact hholdsR r h2
+        · rw [List.flatMap_append, List.map_append, List.sum_append, hflat, List.map_map,
+            List.map_cons, List.zipWith_cons_cons, List.sum_cons, hledR]
+          refine congrArg (· + _) ?_
+          unfold circuitLedger
+          refine congrArg List.sum ?_
+          apply List.map_congr_left
+          intro idx _
+          exact (lowerGroupLayout_rowLedger_eq p.checked.layout logBlowup extDegree tr idx).symm
+        · rw [List.flatMap_append, List.map_append, List.sum_append, hflat, List.map_map,
+            List.map_cons, List.zipWith_cons_cons, List.sum_cons, hlookLen]
+          have hherePush : ((List.range tr.height).map
+              (FnRow.pushCount ∘ fun idx => FnRow.group (plan := vplan.base) p hp (tr.mainRow idx))).sum =
+              tr.height * p.checked.layout.sends.length := by
+            simpa only [Function.comp_def, FnRow.pushCount, List.length_range] using
+              hsumConst (List.range tr.height) p.checked.layout.sends.length
+          have hle1 : p.checked.layout.sends.length ≤
+              (lowerGroupLayout p.checked.layout).lookups.length := by
+            simp [lowerGroupLayout]
+          have hmul := Nat.mul_le_mul_left tr.height hle1
+          rw [hherePush]
+          omega
+      · have hformedA : (Activation.compile e.orig).wellFormed = true := (activated e.orig hc).2
+        let here : List (VecPhysRow F vplan) :=
+          (List.range tr.height).map fun r => VecPhysRow.vec e he hc (tr.mainRow r)
+        have hflat : here.flatMap VecPhysRow.unpack =
+            (List.range tr.height).flatMap fun r =>
+              (List.range e.lanes).map fun j =>
+                FnRow.single e.orig hc (vecLaneAssign e.orig e.lanes (tr.mainRow r) j) := by
+          simp only [here, List.flatMap_map, VecPhysRow.unpack]
+        have hsumFlatLed : ∀ (xs : List Nat) (g : Nat → List (FnRow F vplan.base)),
+            ((xs.flatMap g).map (FnRow.ledger callableId)).sum =
+              (xs.map fun r => ((g r).map (FnRow.ledger callableId)).sum).sum := by
+          intro xs g
+          induction xs with
+          | nil => simp
+          | cons a as ihS => simp [List.flatMap_cons, List.map_append, List.sum_append, ihS]
+        have hsumFlatPush : ∀ (xs : List Nat) (g : Nat → List (FnRow F vplan.base)),
+            ((xs.flatMap g).map FnRow.pushCount).sum =
+              (xs.map fun r => ((g r).map FnRow.pushCount).sum).sum := by
+          intro xs g
+          induction xs with
+          | nil => simp
+          | cons a as ihS => simp [List.flatMap_cons, List.map_append, List.sum_append, ihS]
+        refine ⟨here ++ rest, ?_, ?_, ?_, ?_⟩
+        · rw [List.flatMap_append, List.length_append, hflat, List.length_flatMap, hlenR,
+            List.zipWith_cons_cons, List.sum_cons]
+          have hnm : (Vectorize.lowerVectorizedChip callableId (Activation.compile e.orig)
+              e.orig.numVars e.lanes).name = e.orig.name := by
+            unfold Vectorize.lowerVectorizedChip
+            split_ifs <;> rfl
+          rw [hnm, hlanesE]
+          have hlenMap : ((List.range tr.height).map fun r =>
+              ((List.range e.lanes).map fun j =>
+                FnRow.single (plan := vplan.base) e.orig hc
+                  (vecLaneAssign e.orig e.lanes (tr.mainRow r) j)).length).sum =
+              tr.height * e.lanes := by
+            simpa only [List.length_map, List.length_range] using
+              hsumConst (List.range tr.height) e.lanes
+          rw [hlenMap]
+        · intro r hr
+          rw [List.flatMap_append, hflat] at hr
+          rcases List.mem_append.mp hr with h1 | h2
+          · obtain ⟨idx, hidx, hlane⟩ := List.mem_flatMap.mp h1
+            obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hlane
+            exact lowerVectorizedChip_rowSatisfied_lanes callableId e.orig hformedA hge2
+              logBlowup extDegree tr idx (hsatH idx (List.mem_range.mp hidx)) j (List.mem_range.mp hj)
+          · exact hholdsR r h2
+        · rw [List.flatMap_append, List.map_append, List.sum_append, hflat, hsumFlatLed,
+            List.map_cons, List.zipWith_cons_cons, List.sum_cons, hledR]
+          refine congrArg (· + _) ?_
+          unfold circuitLedger
+          refine congrArg List.sum ?_
+          apply List.map_congr_left
+          intro idx _
+          rw [List.map_map]
+          exact (lowerVectorizedChip_rowLedger_eq_sum callableId e.orig hformedA hge2
+            logBlowup extDegree tr idx).symm
+        · rw [List.flatMap_append, List.map_append, List.sum_append, hflat, hsumFlatPush,
+            List.map_cons, List.zipWith_cons_cons, List.sum_cons, hlookLen]
+          have hherePush :
+              ((List.range tr.height).map fun idx =>
+                (((List.range e.lanes).map fun j =>
+                  FnRow.single (plan := vplan.base) e.orig hc
+                    (vecLaneAssign e.orig e.lanes (tr.mainRow idx) j)).map FnRow.pushCount).sum).sum =
+              tr.height * (e.lanes * (e.orig.sends.length + e.orig.memory.length)) := by
+            have hinner : ∀ idx : Nat,
+                (((List.range e.lanes).map fun j =>
+                  FnRow.single (plan := vplan.base) e.orig hc
+                    (vecLaneAssign e.orig e.lanes (tr.mainRow idx) j)).map FnRow.pushCount).sum =
+                e.lanes * (e.orig.sends.length + e.orig.memory.length) := fun _ => by
+              rw [List.map_map]
+              simpa only [Function.comp_def, FnRow.pushCount, List.length_range] using
+                hsumConst (List.range e.lanes) (e.orig.sends.length + e.orig.memory.length)
+            simp_rw [hinner]
+            simpa only [List.length_range] using
+              hsumConst (List.range tr.height) (e.lanes * (e.orig.sends.length + e.orig.memory.length))
+          have hle1 : e.lanes * (e.orig.sends.length + e.orig.memory.length) ≤
+              (Vectorize.lowerVectorizedChip callableId (Activation.compile e.orig)
+                e.orig.numVars e.lanes).lookups.length := by
+            rw [Vectorize.lowerVectorizedChip_lookups_length callableId (Activation.compile e.orig)
+              e.orig.numVars (by omega)]
+            have hs : (Activation.compile e.orig).sends.length = e.orig.sends.length := by
+              simp [Activation.compile]
+            have hm : (Activation.compile e.orig).memory.length = e.orig.memory.length := by
+              simp [Activation.compile]
+            rw [hs, hm]
+            exact Nat.mul_le_mul_left e.lanes (by omega)
+          have hmul := Nat.mul_le_mul_left tr.height hle1
+          rw [hherePush]
+          omega
+
+/-- **Sharded vectorized row-to-memo bridge.** From `LoweredVectorizedSystemSatisfiedSharded`
+over `Vectorize.lowerVectorizedFullSystem`, extracts weighted rows `wrows` passing
+`vplan.base.checkMemo` against the sharded ROM with `wrows.length ≤ shardedWeightedRows`. -/
+theorem lowerVectorizedFullSystem_satisfied_implies_checkMemo_sharded
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (idOk : ∀ x n, id x = .ok n → n = callableId x)
+    (vplan : Vectorize.VectorizedPlan source id) (hvalid : vplan.checkValid = true)
+    (activated : vplan.base.WellFormedActivation) (names : (circuitNames vplan.base).Nodup)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat) (romLayout : RomLayout)
+    (root : Circuit.Message F) (boundaryLedger : Ledger F)
+    (traces : List (List (CircuitTrace F)))
+    (hsat : LoweredVectorizedSystemSatisfiedSharded callableId vplan fixedMaps romWidths logBlowup
+      segmented extDegree romLayout root boundaryLedger traces)
+    {bound : Nat} (small : SmallCast F bound) (htags : 16 < bound)
+    (hbudget : shardedBudget
+      (Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps romWidths logBlowup
+        segmented extDegree romLayout)
+      traces < bound)
+    (hromWidths : ∀ w ∈ romWidths, w < bound)
+    (hmemWidth : ∀ c ∈ allChips vplan.base, ∀ m ∈ c.memory, m.value.words.length < bound)
+    (hshaped : Shaped.check source (allChips vplan.base) callableId root bound = true)
+    (hctx : source.checkContext
+      (Erasure.rawROM (extractWidthROMSharded romWidths romLayout
+        (vecRomShardsOf callableId vplan fixedMaps logBlowup traces))) root = .ok ()) :
+    ∃ wrows : List (WeightedRow F),
+      wrows.length ≤ shardedWeightedRows callableId vplan traces ∧
+      vplan.base.checkMemo
+        (Erasure.rawROM (extractWidthROMSharded romWidths romLayout
+          (vecRomShardsOf callableId vplan fixedMaps logBlowup traces)))
+        root wrows = .ok () := by
+  classical
+  obtain ⟨hFnAir, hTblAir, hRomAir, hledSplit, hbudFn⟩ := vecSatisfiedSharded_slices hsat
+  set fnIn := Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan
+  set tblIn := lowerFixedTables (F := F) fixedMaps logBlowup
+  set cr := compileRetune (F := F) logBlowup extDegree
+  set fnT := vecFnShardsOf callableId vplan traces
+  set tblT := vecTblShardsOf callableId vplan fixedMaps logBlowup traces
+  set romT := vecRomShardsOf callableId vplan fixedMaps logBlowup traces
+  set ws := ShardFlat.inputs romWidths romT
+  rw [extractWidthROMSharded_eq_flat] at hctx ⊢
+  set rom := extractWidthROM ws romLayout romT.flatten
+  have hFnFlat : List.Forall₂ CircuitAirSatisfied ((ShardFlat.inputs fnIn fnT).map cr)
+      fnT.flatten := by
+    rw [ShardFlat.inputs_map]
+    exact ShardFlat.forall₂_inputs hFnAir
+  obtain ⟨physRows, hfnLen, hfnHolds, hfnLed, hfnPush⟩ :=
+    extract_vecPhysRows_sharded callableId vplan hvalid activated names logBlowup extDegree
+      (ShardFlat.inputs fnIn fnT) fnT.flatten (fun _ h => ShardFlat.mem_of_mem_inputs h) hFnFlat
+  set fnRows := physRows.flatMap VecPhysRow.unpack
+  rw [ShardFlat.inputs_map, ShardFlat.sum_zipWith_inputs] at hfnLed hfnPush
+  rw [ShardFlat.sum_zipWith_inputs] at hfnLen
+  have hromCs : ShardFlat.inputs
+      ((lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout).map cr) romT =
+      (lowerRomCircuitsWithLayout (F := F) ws segmented romLayout).map cr := by
+    rw [lowerRomCircuitsWithLayout_eq, lowerRomCircuitsWithLayout_eq, List.map_map,
+      List.map_map, ← ShardFlat.inputs_map]
+  have hRomFlat : List.Forall₂ CircuitAirSatisfied
+      ((lowerRomCircuitsWithLayout (F := F) ws segmented romLayout).map cr) romT.flatten := by
+    rw [← hromCs]
+    exact ShardFlat.forall₂_inputs hRomAir
+  have hromLedEq : (List.zipWith shardedLedger
+      ((lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout).map cr) romT).sum =
+      (List.zipWith circuitLedger
+        ((lowerRomCircuitsWithLayout (F := F) ws segmented romLayout).map cr)
+        romT.flatten).sum := by
+    rw [← hromCs, ShardFlat.sum_zipWith_inputs]
+    rfl
+  have htblLedEq : (List.zipWith shardedLedger (tblIn.map cr) tblT).sum =
+      (List.zipWith circuitLedger ((ShardFlat.inputs tblIn tblT).map cr) tblT.flatten).sum := by
+    rw [ShardFlat.inputs_map, ShardFlat.sum_zipWith_inputs]
+    rfl
+  have htblSupp : ∀ t, (List.zipWith shardedLedger (tblIn.map cr) tblT).sum t ≠ 0 →
+      t ∈ source.mapClaims.map (encode callableId) := by
+    rw [htblLedEq]
+    refine fixedTables_ledger_support_of_mem callableId fixedMaps logBlowup extDegree _ _
+      (fun _ h => ShardFlat.mem_of_mem_inputs h) ?_ ?_
+    · rw [ShardFlat.inputs_map]
+      exact ShardFlat.forall₂_inputs hTblAir
+    · have hv : List.Forall₂ (fun (inp : CircuitInput F) (trs : List (CircuitTrace F)) =>
+          ∀ tr ∈ trs, 0 < inp.preprocessed.height →
+            ∀ r < tr.height, ∀ l ∈ inp.lookups,
+              l.args.map (tr.evalExpr r) ∈ source.mapClaims.map (encode callableId))
+          tblIn tblT := hsat.fixedValid
+      exact ShardFlat.forall₂_inputs hv
+  have hromSupp : ∀ t, (List.zipWith shardedLedger
+      ((lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout).map cr) romT).sum t ≠
+        0 →
+      (∃ e ∈ (Erasure.rawROM rom).entries, t = encodeRom e) ∨
+      t.head? = some (memsegTag : F) := by
+    rw [hromLedEq]
+    exact romCircuits_ledger_support segmented romLayout logBlowup extDegree ws _ hRomFlat
+  have hromEntryWidth : ∀ e ∈ (Erasure.rawROM rom).entries, e.2.words.length < bound :=
+    extractWidthROM_entry_width segmented romLayout logBlowup extDegree ws _ hRomFlat
+      (fun w hw => hromWidths w (ShardFlat.mem_of_mem_inputs hw))
+  have hpushLenBound : (fnRows.map FnRow.pushCount).sum + 1 < bound := by
+    have h1 : (fnRows.map FnRow.pushCount).sum + 1 ≤ shardedBudget (fnIn.map cr) fnT := by
+      unfold shardedBudget
+      rw [Nat.add_comm 1]
+      exact Nat.succ_le_succ hfnPush
+    omega
+  have hbal : Finsupp.mapDomain trimZeros
+      ((fnRows.map (FnRow.ledger callableId)).sum +
+        (List.zipWith shardedLedger (tblIn.map cr) tblT).sum +
+        (List.zipWith shardedLedger
+          ((lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout).map cr)
+          romT).sum +
+        Finsupp.single (encode callableId root) 1 + boundaryLedger) = 0 := by
+    have h := hsat.logupBalanced
+    rw [hledSplit] at h
+    rw [hfnLed]
+    exact h
+  obtain ⟨wrows, hlen, hmemo⟩ := checkMemo_of_fnRows_balanced callableId idOk vplan.base activated
+    names root boundaryLedger hsat.enablesOk hsat.boundaryOk small htags hmemWidth hshaped
+    rom hctx fnRows hfnHolds hpushLenBound _ _ htblSupp hromSupp hromEntryWidth hbal
+  refine ⟨wrows, ?_, hmemo⟩
+  exact hlen.trans (Nat.le_of_eq hfnLen)
 
 end Ix.Cert.IxVMBridge
