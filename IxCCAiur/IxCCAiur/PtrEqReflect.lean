@@ -1,6 +1,7 @@
 import IxCCAiur.TypedRep
 import IxCCAiur.FirFacts
 import IxCC.Fir.Proof.Shape
+import Std.Data.HashMap
 
 /-! # Certified Reflexive Equality Verification & `ptrEq` Wrapper Planning
 
@@ -5372,19 +5373,37 @@ theorem discoverPtrEqCands_sound (P : Program) (cert : ShapeCert) :
     checkReflEqProgram P cert (discoverPtrEqCands P cert) = true :=
   guardReflCands_sound P cert _
 
+/-- True iff PGO row counts show that `Prog::f<fid>` is hot (`≥ 100,000` total rows) and its
+`ptrEq` slow path `Prog::f<fid>_slow` misses strictly more than 70% of calls
+(`slow * 100 > total * 70`), so wrapping `f<fid>` with a pointer-equality fast path would add
+dead wrapper rows instead of saving work. -/
+def isHighMissPtrEq (profileRows : Std.HashMap String Nat) (fid : FunId) : Bool :=
+  if profileRows.isEmpty then false
+  else
+    let total := profileRows.getD ("Prog::f" ++ toString fid) 0
+    let slow := profileRows.getD ("Prog::f" ++ toString fid ++ "_slow") 0
+    decide (total ≥ 100000) && decide (slow * 100 > total * 70)
+
+theorem isHighMissPtrEq_empty (fid : FunId) : isHighMissPtrEq {} fid = false := by
+  unfold isHighMissPtrEq
+  simp only [Std.HashMap.isEmpty_empty, ↓reduceIte]
+
 /-- Generic wrapper-spec builder shared by `TypedLower` and `BigNatLower`: selects
 non-inlined, non-intrinsic, non-static certified reflexive equalities whose last two
-parameters share the same pointer-boxed `.data d` type and return an `.enum`. -/
+parameters share the same pointer-boxed `.data d` type and return an `.enum`, optionally
+pruning high-miss wrappers (`> 70%` miss rate with `≥ 100k` rows) when `profileRows` is supplied. -/
 def buildPtrEqWraps (P : Program) (cert : ShapeCert) (sched : Schedule.CircuitSchedule)
     (isPtrData : Nat → Bool)
     (repDataId : Shape → Option Nat)
     (repEnumId : Shape → Option IxCC.Src.CId)
-    (cands : List PtrEqCand) : List PtrEqWrapSpec :=
+    (cands : List PtrEqCand)
+    (profileRows : Std.HashMap String Nat := {}) : List PtrEqWrapSpec :=
   cands.filterMap fun c =>
     match P.fun? c.fid with
     | some fd =>
       let fsched := sched.forFun c.fid
-      if fsched.intrinsic.isSome || fsched.isStatic || shouldInlineFun P sched c.fid fd then none
+      if fsched.intrinsic.isSome || fsched.isStatic || shouldInlineFun P sched c.fid fd ||
+          isHighMissPtrEq profileRows c.fid then none
       else if fd.params.length != c.prefixLen + 2 then none
       else
         match (fd.params.map Prod.fst).drop c.prefixLen with
@@ -5412,6 +5431,52 @@ def buildPtrEqWraps (P : Program) (cert : ShapeCert) (sched : Schedule.CircuitSc
         | _ => none
     | none => none
 
+/-- PGO high-miss pruning only drops wrappers: every spec returned by
+`buildPtrEqWraps ... profileRows` is also present in the unpruned `buildPtrEqWraps ... {}`. -/
+theorem buildPtrEqWraps_mem_of_profileRows {P : Program} {cert : ShapeCert}
+    {sched : Schedule.CircuitSchedule}
+    {isPtrData : Nat → Bool} {repDataId : Shape → Option Nat}
+    {repEnumId : Shape → Option IxCC.Src.CId}
+    {cands : List PtrEqCand} {profileRows : Std.HashMap String Nat} {w : PtrEqWrapSpec}
+    (hw : w ∈ buildPtrEqWraps P cert sched isPtrData repDataId repEnumId cands profileRows) :
+    w ∈ buildPtrEqWraps P cert sched isPtrData repDataId repEnumId cands {} := by
+  unfold buildPtrEqWraps at hw ⊢
+  rw [List.mem_filterMap] at hw ⊢
+  obtain ⟨c, hcmem, hsome⟩ := hw
+  refine ⟨c, hcmem, ?_⟩
+  cases hfun : P.fun? c.fid with
+  | none => simp [hfun] at hsome
+  | some fd =>
+    simp only [hfun] at hsome ⊢
+    split at hsome
+    · cases hsome
+    · next hnot =>
+      simp only [Bool.or_eq_true, not_or] at hnot
+      have hcond : ((sched.forFun c.fid).intrinsic.isSome || (sched.forFun c.fid).isStatic ||
+          shouldInlineFun P sched c.fid fd || isHighMissPtrEq {} c.fid) = false := by
+        rw [isHighMissPtrEq_empty, Bool.or_false]
+        simp only [Bool.or_eq_false_iff]
+        exact ⟨⟨Bool.eq_false_iff.mpr hnot.1.1.1, Bool.eq_false_iff.mpr hnot.1.1.2⟩,
+          Bool.eq_false_iff.mpr hnot.1.2⟩
+      simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+      exact hsome
+
+#guard
+  let prof : Std.HashMap String Nat :=
+    (({} : Std.HashMap String Nat).insert "Prog::f93" 500000)
+      |>.insert "Prog::f93_slow" 498500
+      |>.insert "Prog::f38" 200000
+      |>.insert "Prog::f38_slow" 156200
+      |>.insert "Prog::f40" 200000
+      |>.insert "Prog::f40_slow" 140000
+      |>.insert "Prog::f41" 50000
+      |>.insert "Prog::f41_slow" 50000
+  isHighMissPtrEq prof 93 &&
+    isHighMissPtrEq prof 38 &&
+    !isHighMissPtrEq prof 40 &&
+    !isHighMissPtrEq prof 41 &&
+    !isHighMissPtrEq {} 93
+
 private def guardPtrEqPlan (P : Program) (cert : ShapeCert) (feat : Features)
     (plan : PtrEqPlan) : PtrEqPlan :=
   if checkPtrEqPlan P cert feat plan then plan else { cands := [], wraps := [] }
@@ -5426,18 +5491,19 @@ private theorem guardPtrEqPlan_checked (P : Program) (cert : ShapeCert) (feat : 
 
 /-- Automatic, fail-closed `ptrEq` wrapper plan for `TypedLower`. -/
 def discoverPtrEqPlan (P : Program) (cert : ShapeCert) (feat : Features)
-    (sched : Schedule.CircuitSchedule) : PtrEqPlan :=
+    (sched : Schedule.CircuitSchedule)
+    (profileRows : Std.HashMap String Nat := {}) : PtrEqPlan :=
   let cands := discoverPtrEqCands P cert
   let repDataId (s : Shape) : Option Nat :=
     match repOf P cert feat s with | .data d => some d | _ => none
   let repEnumId (s : Shape) : Option IxCC.Src.CId :=
     match repOf P cert feat s with | .enum ind => some ind | _ => none
-  let wraps := buildPtrEqWraps P cert sched (dataIsPtr P cert feat) repDataId repEnumId cands
+  let wraps := buildPtrEqWraps P cert sched (dataIsPtr P cert feat) repDataId repEnumId cands profileRows
   guardPtrEqPlan P cert feat { cands, wraps }
 
 theorem discoverPtrEqPlan_checked (P : Program) (cert : ShapeCert) (feat : Features)
-    (sched : Schedule.CircuitSchedule) :
-    checkPtrEqPlan P cert feat (discoverPtrEqPlan P cert feat sched) = true :=
+    (sched : Schedule.CircuitSchedule) (profileRows : Std.HashMap String Nat := {}) :
+    checkPtrEqPlan P cert feat (discoverPtrEqPlan P cert feat sched profileRows) = true :=
   guardPtrEqPlan_checked P cert feat _
 
 /-- Iteratively prune candidates failing `checkReflFunCtorBounded` until a fixpoint is reached. -/
@@ -5510,31 +5576,32 @@ private theorem guardPtrEqPlanCtorBounded_checked (P : Program) (cert : ShapeCer
 
 /-- Automatic, fail-closed ctor-depth-bounded `ptrEq` wrapper plan for `TypedLower`. -/
 def discoverPtrEqPlanCtorBounded (P : Program) (cert : ShapeCert) (feat : Features)
-    (sched : Schedule.CircuitSchedule) : PtrEqPlan :=
+    (sched : Schedule.CircuitSchedule)
+    (profileRows : Std.HashMap String Nat := {}) : PtrEqPlan :=
   let cands := discoverPtrEqCandsCtorBounded P cert
   let repDataId (s : Shape) : Option Nat :=
     match repOf P cert feat s with | .data d => some d | _ => none
   let repEnumId (s : Shape) : Option IxCC.Src.CId :=
     match repOf P cert feat s with | .enum ind => some ind | _ => none
-  let wraps := buildPtrEqWraps P cert sched (dataIsPtr P cert feat) repDataId repEnumId cands
+  let wraps := buildPtrEqWraps P cert sched (dataIsPtr P cert feat) repDataId repEnumId cands profileRows
   guardPtrEqPlanCtorBounded P cert feat { cands, wraps }
 
 theorem discoverPtrEqPlanCtorBounded_checked (P : Program) (cert : ShapeCert) (feat : Features)
-    (sched : Schedule.CircuitSchedule) :
-    checkPtrEqPlanCtorBounded P cert feat (discoverPtrEqPlanCtorBounded P cert feat sched) = true :=
+    (sched : Schedule.CircuitSchedule) (profileRows : Std.HashMap String Nat := {}) :
+    checkPtrEqPlanCtorBounded P cert feat (discoverPtrEqPlanCtorBounded P cert feat sched profileRows) = true :=
   guardPtrEqPlanCtorBounded_checked P cert feat _
 
-/-- Wrapper-level clocked reflexivity theorem directly from `w ∈ buildPtrEqWraps ... cands`:
+/-- Wrapper-level clocked reflexivity theorem directly from `w ∈ buildPtrEqWraps ... cands profileRows`:
 discharges `BigPtrEqClockBudgetRelative`-shaped linear `ctorDepth` obligations whenever
-`checkReflEqProgramCtorBounded P cert cands = true`. -/
+`checkReflEqProgramCtorBounded P cert cands = true` (for any PGO `profileRows` pruning subset). -/
 theorem evalCall_wrap_refl_of_buildPtrEqWraps_clocked {P : Program} {cert : ShapeCert}
     {sched : Schedule.CircuitSchedule}
     {isPtrData : Nat → Bool} {repDataId : Shape → Option Nat}
     {repEnumId : Shape → Option IxCC.Src.CId}
-    {cands : List PtrEqCand} {w : PtrEqWrapSpec}
+    {cands : List PtrEqCand} {profileRows : Std.HashMap String Nat} {w : PtrEqWrapSpec}
     (hchk : Checked P cert)
     (hrefl : checkReflEqProgramCtorBounded P cert cands = true)
-    (hw : w ∈ buildPtrEqWraps P cert sched isPtrData repDataId repEnumId cands)
+    (hw : w ∈ buildPtrEqWraps P cert sched isPtrData repDataId repEnumId cands profileRows)
     {pfxVals : List Fir.Val} {v₁ v₂ : Fir.Val}
     (hpfx : pfxVals.length = w.prefixLen)
     (hvs : ValsOk cert arrEnc (cert.fn w.fid).params (pfxVals ++ [v₁, v₂]))

@@ -1643,9 +1643,9 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
   let typedTierPreFuseOk := checkTypedTier s lpRun.tier
   let inlineFuseSideCondOk := match allowCertifiedInlineFuse with
     | false => checkInlineFuseSideCond lpRun.program.enums lpRun.program.functions
-    | true => InlineFuseNonVac.checkInlineFuseDriverExceptDynamic entryWrappers s roots lpRun
-  let prunedFnsOk := checkPrunedFunctions s roots lpRun.program.functions
-  let onlyPrunedOk := checkOnlyPruned s roots lpRun.program.functions
+    | true => InlineFuseNonVac.checkInlineFuseDriverExceptDynamic entryWrappers s roots lpRun l.profileRows
+  let prunedFnsOk := checkPrunedFunctions s roots lpRun.program.functions l.profileRows
+  let onlyPrunedOk := checkOnlyPruned s roots lpRun.program.functions l.profileRows
   let noDollarCallsOk := checkNoDollarCalls s
   let progNonGenericOk := checkProgNonGeneric s
   let noDollarMapsOk := checkNoDollarMaps s
@@ -1655,7 +1655,7 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
     | false => checkHelpersSelfContained lpRun.program.functions
     | true =>
       checkU32WorldSpecUnfusedExceptOk entryWrappers s
-        (InlineFuseNonVac.coreFnsAug lpRun.program.functions)
+        (InlineFuseNonVac.coreFnsAug lpRun.program.functions l.profileRows)
   let paramsEntryActive := l.paramsDesc?.isSome
   let paramsDescMatchesOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
     | some desc, some root => desc.matches l.firWork l.lowered.cert root
@@ -1831,18 +1831,19 @@ def diagnoseInlineFuseSideCond (enums : List Aiur.Generic.EnumDecl) (fns : List 
 /-- Pinpoint the exact failing conjunct(s) of `InlineFuseNonVac.checkInlineFuseDriverExceptDynamic`. -/
 def diagnoseInlineFuseDriverExceptDynamic
     (skip : List String) (sPruned : Aiur.Generic.Source Driver.F)
-    (roots : List String) (lpOrig : TypedLower.LoweredProgram) : List String :=
+    (roots : List String) (lpOrig : TypedLower.LoweredProgram)
+    (profileRows : Std.HashMap String Nat := {}) : List String :=
   Id.run do
     let enums := lpOrig.program.enums
     let fns := lpOrig.program.functions
     let extraSigs := InlineFuseProof.fnSigsOfSource sPruned
     let extraTrivial := extraSigs.filter fun e => !skip.contains e.1 && InlineFuseProof.isValOkTrivial enums e.2.2
-    let fnsCore := InlineFuseNonVac.coreFns fns
-    let fnsCoreAug := InlineFuseNonVac.coreFnsAug fns
+    let fnsCore := InlineFuseNonVac.coreFns fns profileRows
+    let fnsCoreAug := InlineFuseNonVac.coreFnsAug fns profileRows
     let coreNames := fnsCore.map (·.name)
-    let vcNames := (InlineFuseNonVac.verbatimClosedFns fns).map (·.name)
-    let inlNames := (InlineFuse.buildInlineMap fns).map Prod.fst
-    let optFull := InlineFuse.optimizeFns fns
+    let vcNames := (InlineFuseNonVac.verbatimClosedFns fns profileRows).map (·.name)
+    let inlNames := (InlineFuse.buildInlineMap fns (profileRows := profileRows)).map Prod.fst
+    let optFull := InlineFuse.optimizeFns fns profileRows
     let sigsWith := InlineFuseProof.fnSigsOfWith extraTrivial fns
     let mut out : List String := [s!"counts: fns={fns.length}, fnsCore={fnsCore.length}, fnsCoreAug={fnsCoreAug.length}, vc={vcNames.length}, extraSigs={extraSigs.length}, extraTrivial={extraTrivial.length}"]
     if !skip.all (fun nm => !InlineFuseProof.isProgQName nm) then out := out ++ ["skipNonProg=false"]
@@ -1851,8 +1852,8 @@ def diagnoseInlineFuseDriverExceptDynamic
       let badDyn := fns.filter fun f => !InlineFuseProof.fnSideCondOkDynamic extraFiltered (InlineFuseProof.fnSigsOf fns) enums f
       out := out ++ [s!"dynSideCond=false ({badDyn.length}): {(badDyn.map (·.name)).take 10}"]
     if !checkTypedTier sPruned lpOrig.tier then out := out ++ ["checkTypedTier=false"]
-    if !checkPrunedFunctions sPruned roots fns then out := out ++ ["checkPrunedFunctions=false"]
-    if !checkOnlyPruned sPruned roots fns then out := out ++ ["checkOnlyPruned=false"]
+    if !checkPrunedFunctions sPruned roots fns profileRows then out := out ++ ["checkPrunedFunctions=false"]
+    if !checkOnlyPruned sPruned roots fns profileRows then out := out ++ ["checkOnlyPruned=false"]
     if !checkNoDollarCalls sPruned then out := out ++ ["checkNoDollarCalls=false"]
     if !checkNoCallsTo skip sPruned then out := out ++ ["checkNoCallsTo=false"]
     if !checkProgNonGeneric sPruned then out := out ++ ["checkProgNonGeneric=false"]
@@ -1864,9 +1865,9 @@ def diagnoseInlineFuseDriverExceptDynamic
       let badCore := fnsCoreAug.filter fun f => !InlineFuseProof.fnSideCondOk sigsExt enums f
       out := out ++ [s!"coreSideCondExt=false ({badCore.length}): {(badCore.map (·.name)).take 10}"]
     if !checkHelpersSelfContained fnsCoreAug then out := out ++ ["coreHelpersSelfContained=false"]
-    if !InlineFuseNonVac.checkCoreClosed fns fnsCore then out := out ++ ["checkCoreClosed=false"]
-    if !InlineFuseNonVac.checkCoreOptAgrees fns fnsCore fnsCoreAug then out := out ++ ["checkCoreOptAgrees=false"]
-    if !InlineFuseNonVac.checkVerbatimClosedOk fns then out := out ++ ["checkVerbatimClosedOk=false"]
+    if !InlineFuseNonVac.checkCoreClosed fns fnsCore profileRows then out := out ++ ["checkCoreClosed=false"]
+    if !InlineFuseNonVac.checkCoreOptAgrees fns fnsCore fnsCoreAug profileRows then out := out ++ ["checkCoreOptAgrees=false"]
+    if !InlineFuseNonVac.checkVerbatimClosedOk fns profileRows then out := out ++ ["checkVerbatimClosedOk=false"]
     let badPass := fns.filter fun f =>
       !(coreNames.contains f.name ||
         (InlineFuseNonVac.isVerbatimUnderOptimizePre inlNames optFull f &&
@@ -1934,7 +1935,7 @@ structure CertifiedDecidableHyps (l : Driver.TypedLinked)
       lpRun.tier = lpOrig.tier ∧
       (∀ g ∈ lpOrig.program.functions,
         isUnboundFnName l.boundFunIds g.name → g ∈ lpRun.program.functions) ∧
-      checkInlineFuseDriverExcept skip l.prepared.environment.source roots lpRun = true
+      checkInlineFuseDriverExcept skip l.prepared.environment.source roots lpRun l.profileRows = true
   /-- Unfused-pipeline raw world check (`TypedWorld.checkTypedWorld s lpRaw`). -/
   unfusedHyps :
     inlineFuseEnabled = false →
@@ -3728,12 +3729,12 @@ structure CertifiedCutoverFusedHyps (l : Driver.TypedLinked)
         (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
         l.prepared.environment.source
         [l.paramsEntryName?.getD (entryName 0)]
-        lpRun = true ∧
+        lpRun l.profileRows = true ∧
       InlineFuseDriverBridge.U32WorldSpecBounded
         (InlineFuseDriverBridge.unfusedWorldExcept
           (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
           l.prepared.environment.source.world
-          (InlineFuseNonVac.coreFnsAug lpRun.program.functions))
+          (InlineFuseNonVac.coreFnsAug lpRun.program.functions l.profileRows))
         InlineFuseDriverBridge.u32SpecDepth
   paramsActive : ∃ desc, l.paramsDesc? = some desc
   paramsHyps :
@@ -3908,7 +3909,7 @@ private theorem certifiedCutoverChecks_fused_implies_hyps_aux
                 (InlineFuseDriverBridge.unfusedWorldExcept
                   (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
                   l.prepared.environment.source.world
-                  (InlineFuseNonVac.coreFnsAug lpRun.program.functions))
+                  (InlineFuseNonVac.coreFnsAug lpRun.program.functions l.profileRows))
                 InlineFuseDriverBridge.u32SpecDepth := by
               unfold checkU32WorldSpecUnfusedExceptOk at hU32Chk
               simp only [Bool.and_eq_true, decide_eq_true_eq] at hU32Chk
@@ -4075,12 +4076,12 @@ structure CertifiedCutoverFusedStreamHyps (l : Driver.TypedLinked)
         (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
         l.prepared.environment.source
         [l.paramsEntryName?.getD (entryName 0)]
-        lpRun = true ∧
+        lpRun l.profileRows = true ∧
       InlineFuseDriverBridge.U32WorldSpecBounded
         (InlineFuseDriverBridge.unfusedWorldExcept
           (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
           l.prepared.environment.source.world
-          (InlineFuseNonVac.coreFnsAug lpRun.program.functions))
+          (InlineFuseNonVac.coreFnsAug lpRun.program.functions l.profileRows))
         InlineFuseDriverBridge.u32SpecDepth
   paramsActive : ∃ desc, l.paramsDesc? = some desc
   paramsStreamHyps :
@@ -4258,7 +4259,7 @@ private theorem certifiedCutoverChecks_fusedStream_implies_hyps_aux
                 (InlineFuseDriverBridge.unfusedWorldExcept
                   (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
                   l.prepared.environment.source.world
-                  (InlineFuseNonVac.coreFnsAug lpRun.program.functions))
+                  (InlineFuseNonVac.coreFnsAug lpRun.program.functions l.profileRows))
                 InlineFuseDriverBridge.u32SpecDepth := by
               unfold checkU32WorldSpecUnfusedExceptOk at hU32Chk
               simp only [Bool.and_eq_true, decide_eq_true_eq] at hU32Chk

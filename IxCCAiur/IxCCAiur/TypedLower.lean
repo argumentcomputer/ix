@@ -2518,14 +2518,15 @@ structure LoweredProgram where
 
 /-- Lower `(P, cert, sched)` to a typed/unboxed `LoweredProgram` with demand-driven
 helper and table selection. -/
-def lowerProgram (P : Program) (cert : ShapeCert) (sched : CircuitSchedule := {}) :
+def lowerProgram (P : Program) (cert : ShapeCert) (sched : CircuitSchedule := {})
+    (profileRows : Std.HashMap String Nat := {}) :
     Except String LoweredProgram := do
   unless allDistinct (P.ctors.map (·.key)) do
     throw "duplicate constructor key in constructor table"
   unless allDistinct (objCtorNames P) do
     throw "duplicate constructor name in constructor table"
   let feat := scanFeatures P
-  let ptrEqPlan := PtrEqReflect.discoverPtrEqPlan P cert feat sched
+  let ptrEqPlan := PtrEqReflect.discoverPtrEqPlan P cert feat sched profileRows
   let cx : TCx := { P, cert, feat, sched }
   let ((fns, entriesWithReps), st) ← (do
     for entry in cx.cert.datas.zipIdx do
@@ -2583,7 +2584,8 @@ def linkedProgram (F : Type) [NatCast F] (lp : LoweredProgram) : Aiur.Modules.Pr
 
 /-- `TypedLower.lowerProgram` emits no `.bigNat` return exports (`exportIsBigNat = []`). -/
 theorem lowerProgram_exportIsBigNat {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} (h : lowerProgram P cert sched = .ok lp) :
+    {profileRows : Std.HashMap String Nat}
+    {lp : LoweredProgram} (h : lowerProgram P cert sched profileRows = .ok lp) :
     lp.exportIsBigNat = [] := by
   unfold lowerProgram at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h

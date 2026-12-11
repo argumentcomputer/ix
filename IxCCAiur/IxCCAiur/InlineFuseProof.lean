@@ -16042,12 +16042,14 @@ section RoundAndOptimize
 
 variable {F : Type} [Field F] [DecidableEq F]
 
-/-- `buildInlineMap fns` satisfies `InlineMapValid` under `ProgInlineFuseOk` + `WorldProvidesFns`. -/
+/-- `buildInlineMap fns (profileRows := profileRows)` satisfies `InlineMapValid` under
+`ProgInlineFuseOk` + `WorldProvidesFns` for any `profileRows`. -/
 theorem buildInlineMap_valid {world : World F} {enums : List Aiur.Generic.EnumDecl}
-    {fns : List Fn} {c : Nat}
+    {fns : List Fn} {c : Nat} {profileRows : Std.HashMap String Nat}
     (hok : ProgInlineFuseOk enums fns c extra)
     (hProv : WorldProvidesFns world fns) :
-    InlineMapValid world (fnSigsOfExt enums extra fns) enums (buildInlineMap fns) where
+    InlineMapValid world (fnSigsOfExt enums extra fns) enums
+      (buildInlineMap fns (profileRows := profileRows)) where
   mem nm callee hlook := by
     have hmem := mem_of_lookup_eq_some hlook
     unfold buildInlineMap at hmem
@@ -16113,8 +16115,9 @@ private theorem filterMap_name_nodup {p : Fn → Bool} {fns : List Fn}
         · cases hfm
       · cases hb
 
-private theorem buildInlineMap_nodup {fns : List Fn} (hnd : (fns.map (·.name)).Nodup) :
-    ((buildInlineMap fns).map Prod.fst).Nodup := by
+private theorem buildInlineMap_nodup {fns : List Fn} {profileRows : Std.HashMap String Nat}
+    (hnd : (fns.map (·.name)).Nodup) :
+    ((buildInlineMap fns (profileRows := profileRows)).map Prod.fst).Nodup := by
   unfold buildInlineMap
   dsimp only
   exact filterMap_name_nodup hnd
@@ -16215,11 +16218,11 @@ private theorem foldl_inlineFoldStep_spec {world : World F} {enums : List Aiur.G
 /-- One full round of `inlineAndFoldOnce` preserves `ProgInlineFuseOk`, leaves every
 `IsFixedHelper` verbatim unchanged, and simulates every function body backward in `world`. -/
 theorem inlineAndFoldOnce_props {world : World F} {enums : List Aiur.Generic.EnumDecl}
-    {fns : List Fn} {c : Nat}
+    {fns : List Fn} {c : Nat} {profileRows : Std.HashMap String Nat}
     (hok : ProgInlineFuseOk enums fns c extra)
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpec world) :
-    let (fns', c') := inlineAndFoldOnce fns c
+    let (fns', c') := inlineAndFoldOnce fns c profileRows
     c ≤ c' ∧
     List.Forall₂ (fun f f' => f'.name = f.name ∧ f'.params = f.params ∧ f'.result = f.result ∧
       (IsFixedHelper f → f' = f)) fns fns' ∧
@@ -16231,8 +16234,8 @@ theorem inlineAndFoldOnce_props {world : World F} {enums : List Aiur.Generic.Enu
         List.Forall₂ (ValOk enums h h.length) (f.params.map Prod.snd) args →
         EvalExpr world [] ((f.params.map Prod.fst).zip args) (qualifyExprF F f'.body) h r h' →
         EvalExpr world [] ((f.params.map Prod.fst).zip args) (qualifyExprF F f.body) h r h') := by
-  by_cases hemp : (buildInlineMap fns).isEmpty = true
-  · have heq : inlineAndFoldOnce fns c =
+  by_cases hemp : (buildInlineMap fns (profileRows := profileRows)).isEmpty = true
+  · have heq : inlineAndFoldOnce fns c profileRows =
         (fns.map fun f => { f with body := simpExpr 16 [] [] [] f.body }, c) := by
       unfold inlineAndFoldOnce; simp only [hemp, ↓reduceIte]
     rw [heq]; dsimp only
@@ -16278,11 +16281,12 @@ theorem inlineAndFoldOnce_props {world : World F} {enums : List Aiur.Generic.Enu
       subst hfg
       exact evalExpr_simpExpr_empty_backward hok.nodup hHas hProv hLib spec
         hok.wellTyped hok.u32Sigs 16 (hok.wellTyped g hg) (envOk_zip hargs) ev
-  · have heq : inlineAndFoldOnce fns c = fns.foldl (inlineFoldStep (buildInlineMap fns)) ([], c) := by
+  · have heq : inlineAndFoldOnce fns c profileRows =
+        fns.foldl (inlineFoldStep (buildInlineMap fns (profileRows := profileRows))) ([], c) := by
       unfold inlineAndFoldOnce; simp only [hemp]; rfl
     rw [heq]
-    have hvalid := buildInlineMap_valid hok hProv
-    have hndImap := buildInlineMap_nodup hok.nodup
+    have hvalid := buildInlineMap_valid (profileRows := profileRows) hok hProv
+    have hndImap := buildInlineMap_nodup (profileRows := profileRows) hok.nodup
     have hfold := foldl_inlineFoldStep_spec hok hHas hProv hLib spec hvalid hndImap
       fns [] c (Nat.le_refl c) (fun _ h => h)
     dsimp only at hfold ⊢
@@ -16297,7 +16301,7 @@ theorem inlineAndFoldOnce_props {world : World F} {enums : List Aiur.Generic.Enu
         f'.name = f.name ∧ f'.params = f.params ∧ f'.result = f.result ∧
         HasTy (fnSigsOfExt enums extra fns) enums f'.params f'.body f'.result ∧
         NoLetShadow (f'.params.map Prod.fst) f'.body ∧
-        ExprNoPrefixGe (fns.foldl (inlineFoldStep (buildInlineMap fns)) ([], c)).2 f'.body ∧
+        ExprNoPrefixGe (fns.foldl (inlineFoldStep (buildInlineMap fns (profileRows := profileRows))) ([], c)).2 f'.body ∧
         literalsBounded f'.body = true ∧
         noInlinableInBoundedCalls f'.body = true ∧
         (∀ args h r h',
@@ -16334,10 +16338,10 @@ theorem inlineAndFoldOnce_props {world : World F} {enums : List Aiur.Generic.Enu
 /-- **One-Round `inlineAndFoldOnce` Backward Simulation:**
 Any `EvalFn` derivation in a world for `(inlineAndFoldOnce fns c).1` lifts backward to `wOrig`! -/
 theorem inlineAndFoldOnce_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.EnumDecl}
-    {fns : List Fn} {c : Nat}
+    {fns : List Fn} {c : Nat} {profileRows : Std.HashMap String Nat}
     (hok : ProgInlineFuseOk enums fns c extra)
     (haux : SameAuxWorld wOpt wOrig)
-    (hOptHas : WorldHasFns wOpt (inlineAndFoldOnce fns c).1)
+    (hOptHas : WorldHasFns wOpt (inlineAndFoldOnce fns c profileRows).1)
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hNonProg : ∀ m a, isProgQName m = false → wOpt.prepare m a = wOrig.prepare m a)
     (hLib : LibSelfContained wOrig) (spec : U32WorldSpec wOrig)
@@ -16347,7 +16351,7 @@ theorem inlineAndFoldOnce_backward {wOpt wOrig : World F} {enums : List Aiur.Gen
     (hargs : List.Forall₂ (ValOk enums h h.length) ptys args)
     (ev : EvalFn wOpt qnm args h r h') :
     EvalFn wOrig qnm args h r h' ∧ ValOk enums h' h'.length rty r := by
-  have hprops := inlineAndFoldOnce_props hok hOrigHas hOrigProv hLib spec
+  have hprops := inlineAndFoldOnce_props (profileRows := profileRows) hok hOrigHas hOrigProv hLib spec
   dsimp only at hprops
   obtain ⟨_, hrel, hsigsEq, hok', hsim⟩ := hprops
   exact world_transformBodies_typed_backward haux hok.nodup
@@ -16364,10 +16368,10 @@ Composes all 3 rounds of `inlineAndFoldOnce` (`inlineCallsM` + `simpExpr`) plus 
 5-stage pipeline (`simpExpr 32` → `flattenLets 4096` → `simpExpr 32` → `Peephole.rewriteExpr`
 → `foldConstU32OfField`) into one end-to-end backward simulation theorem! -/
 theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.EnumDecl}
-    {fns : List Fn}
+    {fns : List Fn} {profileRows : Std.HashMap String Nat}
     (hok0 : ProgInlineFuseOk enums fns 0 extra)
     (haux : SameAuxWorld wOpt wOrig)
-    (hOptHas : WorldHasFns wOpt (optimizeFns fns))
+    (hOptHas : WorldHasFns wOpt (optimizeFns fns profileRows))
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hNonProg : ∀ m a, isProgQName m = false → wOpt.prepare m a = wOrig.prepare m a)
     (hLib : LibSelfContained wOrig) (hHelp : HelpersSelfContained wOrig fns)
@@ -16378,13 +16382,13 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
     (hargs : List.Forall₂ (ValOk enums h h.length) ptys args)
     (ev : EvalFn wOpt qnm args h r h') :
     EvalFn wOrig qnm args h r h' ∧ ValOk enums h' h'.length rty r := by
-  let p1 := inlineAndFoldOnce fns 0
-  let p2 := inlineAndFoldOnce p1.1 p1.2
-  let p3 := inlineAndFoldOnce p2.1 p2.2
-  have hoptEq : optimizeFns fns = p3.1.map (fun f => { f with body := postInlineBody f.body }) := rfl
+  let p1 := inlineAndFoldOnce fns 0 profileRows
+  let p2 := inlineAndFoldOnce p1.1 p1.2 profileRows
+  let p3 := inlineAndFoldOnce p2.1 p2.2 profileRows
+  have hoptEq : optimizeFns fns profileRows = p3.1.map (fun f => { f with body := postInlineBody f.body }) := rfl
   rw [hoptEq] at hOptHas
   -- Round 1 properties in wOrig
-  have hp1 := inlineAndFoldOnce_props hok0 hOrigHas hOrigProv hLib spec0
+  have hp1 := inlineAndFoldOnce_props (profileRows := profileRows) hok0 hOrigHas hOrigProv hLib spec0
   dsimp only at hp1
   obtain ⟨_, hrel1, hsigs1, hok1, _⟩ := hp1
   have hfix1 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p1.1 := fixedHelpers_mem_of_rel hrel1
@@ -16395,7 +16399,7 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
   have hLib1 : LibSelfContained w1 := overlayPreserving_libSelfContained hLib
   have spec1 : U32WorldSpec w1 := overlayPreserving_u32Spec hok1.nodup spec0 hLib hHelp hfix1
   -- Round 2 properties in w1
-  have hp2 := inlineAndFoldOnce_props hok1 hHas1 hProv1 hLib1 spec1
+  have hp2 := inlineAndFoldOnce_props (profileRows := profileRows) hok1 hHas1 hProv1 hLib1 spec1
   dsimp only at hp2
   obtain ⟨_, hrel2, hsigs2, hok2, _⟩ := hp2
   have hfix2 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p2.1 :=
@@ -16407,7 +16411,7 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
   have hLib2 : LibSelfContained w2 := overlayPreserving_libSelfContained hLib
   have spec2 : U32WorldSpec w2 := overlayPreserving_u32Spec hok2.nodup spec0 hLib hHelp hfix2
   -- Round 3 properties in w2
-  have hp3 := inlineAndFoldOnce_props hok2 hHas2 hProv2 hLib2 spec2
+  have hp3 := inlineAndFoldOnce_props (profileRows := profileRows) hok2 hHas2 hProv2 hLib2 spec2
   dsimp only at hp3
   obtain ⟨_, hrel3, hsigs3, hok3, _⟩ := hp3
   have hfix3 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p3.1 :=
@@ -16519,26 +16523,26 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
     hLib spec0 hsig hargs evW1
 
 private theorem optimizeFns_nodup {enums : List Aiur.Generic.EnumDecl}
-    {fns : List Fn} {wOrig : World F}
+    {fns : List Fn} {wOrig : World F} {profileRows : Std.HashMap String Nat}
     (hok0 : ProgInlineFuseOk enums fns 0 extra)
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hLib : LibSelfContained wOrig) (hHelp : HelpersSelfContained wOrig fns)
     (spec0 : U32WorldSpec wOrig) :
-    ((optimizeFns fns).map (·.name)).Nodup := by
-  let p1 := inlineAndFoldOnce fns 0
-  let p2 := inlineAndFoldOnce p1.1 p1.2
-  let p3 := inlineAndFoldOnce p2.1 p2.2
-  have hp1 := inlineAndFoldOnce_props hok0 hOrigHas hOrigProv hLib spec0
+    ((optimizeFns fns profileRows).map (·.name)).Nodup := by
+  let p1 := inlineAndFoldOnce fns 0 profileRows
+  let p2 := inlineAndFoldOnce p1.1 p1.2 profileRows
+  let p3 := inlineAndFoldOnce p2.1 p2.2 profileRows
+  have hp1 := inlineAndFoldOnce_props (profileRows := profileRows) hok0 hOrigHas hOrigProv hLib spec0
   dsimp only at hp1
   obtain ⟨_, hrel1, _, hok1, _⟩ := hp1
   let w1 := overlayPreserving wOrig fns p1.1
-  have hp2 := inlineAndFoldOnce_props hok1 (overlayPreserving_hasFns hok1.nodup hOrigHas)
+  have hp2 := inlineAndFoldOnce_props (profileRows := profileRows) hok1 (overlayPreserving_hasFns hok1.nodup hOrigHas)
     (overlayPreserving_providesFns hok1.nodup hOrigProv) (overlayPreserving_libSelfContained hLib)
     (overlayPreserving_u32Spec hok1.nodup spec0 hLib hHelp (fixedHelpers_mem_of_rel hrel1))
   dsimp only at hp2
   obtain ⟨_, hrel2, _, hok2, _⟩ := hp2
   let w2 := overlayPreserving wOrig fns p2.1
-  have hp3 := inlineAndFoldOnce_props hok2 (overlayPreserving_hasFns hok2.nodup hOrigHas)
+  have hp3 := inlineAndFoldOnce_props (profileRows := profileRows) hok2 (overlayPreserving_hasFns hok2.nodup hOrigHas)
     (overlayPreserving_providesFns hok2.nodup hOrigProv) (overlayPreserving_libSelfContained hLib)
     (overlayPreserving_u32Spec hok2.nodup spec0 hLib hHelp
       (fun f hf hfix => fixedHelpers_mem_of_rel hrel2 f (fixedHelpers_mem_of_rel hrel1 f hf hfix) hfix))
@@ -16549,16 +16553,16 @@ private theorem optimizeFns_nodup {enums : List Aiur.Generic.EnumDecl}
   rw [List.map_map]
   exact hok3.nodup
 
-/-- **Full `InlineFuse` (`pruneUnreachable roots (optimizeFns fns)`) Backward Simulation:**
+/-- **Full `InlineFuse` (`pruneUnreachable roots (optimizeFns fns profileRows)`) Backward Simulation:**
 Any `EvalFn` derivation in the final optimized & pruned world `wPruned` yields an `EvalFn`
 derivation in the original `TypedLower` world `wOrig` with identical arguments, return value,
 and heap — with zero intermediate world construction required by the caller! -/
 theorem inlineFuse_backward {wPruned wOrig : World F} {enums : List Aiur.Generic.EnumDecl}
-    {roots : List String} {fns : List Fn}
+    {roots : List String} {fns : List Fn} {profileRows : Std.HashMap String Nat}
     (hok0 : ProgInlineFuseOk enums fns 0 extra)
     (haux : SameAuxWorld wPruned wOrig)
-    (hPrunedHas : WorldHasFns wPruned (pruneUnreachable roots (optimizeFns fns)))
-    (hOnlyPruned : ∀ f ∈ optimizeFns fns, f ∉ pruneUnreachable roots (optimizeFns fns) →
+    (hPrunedHas : WorldHasFns wPruned (pruneUnreachable roots (optimizeFns fns profileRows)))
+    (hOnlyPruned : ∀ f ∈ optimizeFns fns profileRows, f ∉ pruneUnreachable roots (optimizeFns fns profileRows) →
       ∀ args res, wPruned.prepare (qualified f.name) args ≠ .ok res)
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hNonProg : ∀ m a, isProgQName m = false → wPruned.prepare m a = wOrig.prepare m a)
@@ -16570,14 +16574,14 @@ theorem inlineFuse_backward {wPruned wOrig : World F} {enums : List Aiur.Generic
     (hargs : List.Forall₂ (ValOk enums h h.length) ptys args)
     (ev : EvalFn wPruned qnm args h r h') :
     EvalFn wOrig qnm args h r h' ∧ ValOk enums h' h'.length rty r := by
-  have hndOpt := optimizeFns_nodup hok0 hOrigHas hOrigProv hLib hHelp spec0
-  have evOpt : EvalFn (overlayWorld wPruned (optimizeFns fns)) qnm args h r h' :=
+  have hndOpt := optimizeFns_nodup (profileRows := profileRows) hok0 hOrigHas hOrigProv hLib hHelp spec0
+  have evOpt : EvalFn (overlayWorld wPruned (optimizeFns fns profileRows)) qnm args h r h' :=
     pruneUnreachable_overlay_backward hndOpt hPrunedHas hOnlyPruned ev
   exact optimizeFns_backward hok0
-    ((sameAuxWorld_overlayWorld wPruned (optimizeFns fns)).trans haux)
+    ((sameAuxWorld_overlayWorld wPruned (optimizeFns fns profileRows)).trans haux)
     (overlayWorld_hasFns wPruned hndOpt)
     hOrigHas hOrigProv
-    (fun m a hm => (overlayWorld_prepare_nonProg wPruned (optimizeFns fns) hm a).trans (hNonProg m a hm))
+    (fun m a hm => (overlayWorld_prepare_nonProg wPruned (optimizeFns fns profileRows) hm a).trans (hNonProg m a hm))
     hLib hHelp spec0 hsig hargs evOpt
 
 /-- **Entrypoint Specialization (`inlineFuse_entry_backward`):**
@@ -16585,11 +16589,11 @@ For any `Field`-only entrypoint `f ∈ fns` (e.g. `main0` taking `Field` / `[Fie
 tuples of `Field`s), `ValOk` on arguments is discharged automatically — giving a clean,
 assumption-free `EvalFn wPruned (qualified f.name) args h r h' → EvalFn wOrig (qualified f.name) args h r h'`! -/
 theorem inlineFuse_entry_backward {wPruned wOrig : World F} {enums : List Aiur.Generic.EnumDecl}
-    {roots : List String} {fns : List Fn}
+    {roots : List String} {fns : List Fn} {profileRows : Std.HashMap String Nat}
     (hok0 : ProgInlineFuseOk enums fns 0 extra)
     (haux : SameAuxWorld wPruned wOrig)
-    (hPrunedHas : WorldHasFns wPruned (pruneUnreachable roots (optimizeFns fns)))
-    (hOnlyPruned : ∀ f ∈ optimizeFns fns, f ∉ pruneUnreachable roots (optimizeFns fns) →
+    (hPrunedHas : WorldHasFns wPruned (pruneUnreachable roots (optimizeFns fns profileRows)))
+    (hOnlyPruned : ∀ f ∈ optimizeFns fns profileRows, f ∉ pruneUnreachable roots (optimizeFns fns profileRows) →
       ∀ args res, wPruned.prepare (qualified f.name) args ≠ .ok res)
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hNonProg : ∀ m a, isProgQName m = false → wPruned.prepare m a = wOrig.prepare m a)

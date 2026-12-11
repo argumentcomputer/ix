@@ -1554,15 +1554,17 @@ section DriverChecks
 
 variable {F : Type} [Field F] [DecidableEq F]
 
-/-- Every function retained by `pruneUnreachable roots (optimizeFns fns)` matches
+/-- Every function retained by `pruneUnreachable roots (optimizeFns fns profileRows)` matches
 `World.checkFunction s`. -/
-def checkPrunedFunctions (s : Generic.Source F) (roots : List String) (fns : List Fn) : Bool :=
-  (pruneUnreachable roots (optimizeFns fns)).all (World.checkFunction s)
+def checkPrunedFunctions (s : Generic.Source F) (roots : List String) (fns : List Fn)
+    (profileRows : Std.HashMap String Nat := {}) : Bool :=
+  (pruneUnreachable roots (optimizeFns fns profileRows)).all (World.checkFunction s)
 
-/-- Every function dropped by `pruneUnreachable roots (optimizeFns fns)` is absent from both
-`s.program` and `s.tables.maps`, and `optimizeFns fns` has distinct names. -/
-def checkOnlyPruned (s : Generic.Source F) (roots : List String) (fns : List Fn) : Bool :=
-  let opt := optimizeFns fns
+/-- Every function dropped by `pruneUnreachable roots (optimizeFns fns profileRows)` is absent from both
+`s.program` and `s.tables.maps`, and `optimizeFns fns profileRows` has distinct names. -/
+def checkOnlyPruned (s : Generic.Source F) (roots : List String) (fns : List Fn)
+    (profileRows : Std.HashMap String Nat := {}) : Bool :=
+  let opt := optimizeFns fns profileRows
   let prunedNames := (pruneUnreachable roots opt).map (·.name)
   decide ((opt.map (·.name)).Nodup) &&
   opt.all fun f =>
@@ -1613,11 +1615,11 @@ def checkTypedTier (s : Generic.Source F) (tier : TableTier) : Bool :=
 /-- Combined computable driver check on a pruned fused source `sPruned` and unfused
 `LoweredProgram` `lpOrig`. -/
 def checkInlineFuseDriver (sPruned : Generic.Source F) (roots : List String)
-    (lpOrig : LoweredProgram) : Bool :=
+    (lpOrig : LoweredProgram) (profileRows : Std.HashMap String Nat := {}) : Bool :=
   checkInlineFuseSideCond lpOrig.program.enums lpOrig.program.functions &&
   checkTypedTier sPruned lpOrig.tier &&
-  checkPrunedFunctions sPruned roots lpOrig.program.functions &&
-  checkOnlyPruned sPruned roots lpOrig.program.functions &&
+  checkPrunedFunctions sPruned roots lpOrig.program.functions profileRows &&
+  checkOnlyPruned sPruned roots lpOrig.program.functions profileRows &&
   checkNoDollarCalls sPruned &&
   checkProgNonGeneric sPruned &&
   checkNoDollarMaps sPruned &&
@@ -1627,12 +1629,13 @@ def checkInlineFuseDriver (sPruned : Generic.Source F) (roots : List String)
 /-- Combined computable driver check exempting outer non-`"Prog::"` wrapper names in `skip`
 (e.g., `skip := ["IxVM::verify_claim"]`, closing `A1-7`). -/
 def checkInlineFuseDriverExcept (skip : List String) (sPruned : Generic.Source F)
-    (roots : List String) (lpOrig : LoweredProgram) : Bool :=
+    (roots : List String) (lpOrig : LoweredProgram)
+    (profileRows : Std.HashMap String Nat := {}) : Bool :=
   skip.all (fun nm => !isProgQName nm) &&
   checkInlineFuseSideCond lpOrig.program.enums lpOrig.program.functions &&
   checkTypedTier sPruned lpOrig.tier &&
-  checkPrunedFunctions sPruned roots lpOrig.program.functions &&
-  checkOnlyPruned sPruned roots lpOrig.program.functions &&
+  checkPrunedFunctions sPruned roots lpOrig.program.functions profileRows &&
+  checkOnlyPruned sPruned roots lpOrig.program.functions profileRows &&
   checkNoDollarCalls sPruned &&
   checkNoCallsTo skip sPruned &&
   checkProgNonGeneric sPruned &&
@@ -1641,8 +1644,9 @@ def checkInlineFuseDriverExcept (skip : List String) (sPruned : Generic.Source F
   checkHelpersSelfContained lpOrig.program.functions
 
 theorem worldHasFns_of_checkPrunedFunctions {s : Generic.Source F} {roots : List String}
-    {fns : List Fn} (h : checkPrunedFunctions s roots fns = true) :
-    WorldHasFns s.world (pruneUnreachable roots (optimizeFns fns)) := by
+    {fns : List Fn} {profileRows : Std.HashMap String Nat}
+    (h : checkPrunedFunctions s roots fns profileRows = true) :
+    WorldHasFns s.world (pruneUnreachable roots (optimizeFns fns profileRows)) := by
   intro f hf
   have hchk := List.all_eq_true.mp h f hf
   obtain ⟨sf, hfind, htp, hparams, hbody⟩ := World.checkFunction_sound hchk
@@ -1667,8 +1671,9 @@ private theorem eq_of_name_eq_of_nodup {xs : List Fn}
 
 omit [Field F] in
 theorem onlyPruned_of_checkOnlyPruned {s : Generic.Source F} {roots : List String}
-    {fns : List Fn} (h : checkOnlyPruned s roots fns = true) :
-    ∀ f ∈ optimizeFns fns, f ∉ pruneUnreachable roots (optimizeFns fns) →
+    {fns : List Fn} {profileRows : Std.HashMap String Nat}
+    (h : checkOnlyPruned s roots fns profileRows = true) :
+    ∀ f ∈ optimizeFns fns profileRows, f ∉ pruneUnreachable roots (optimizeFns fns profileRows) →
       ∀ args res, (stripBogusProgDollar s.world).prepare (qualified f.name) args ≠ .ok res := by
   unfold checkOnlyPruned at h
   dsimp only at h
@@ -1679,10 +1684,10 @@ theorem onlyPruned_of_checkOnlyPruned {s : Generic.Source F} {roots : List Strin
   have hfOk := List.all_eq_true.mp hall f hf
   simp only [Bool.or_eq_true] at hfOk
   rcases hfOk with hmemName | habsent
-  · have hmem : f.name ∈ (pruneUnreachable roots (optimizeFns fns)).map (·.name) := by
+  · have hmem : f.name ∈ (pruneUnreachable roots (optimizeFns fns profileRows)).map (·.name) := by
       simpa using hmemName
     obtain ⟨g, hgPruned, hgName⟩ := List.mem_map.mp hmem
-    have hgOpt : g ∈ optimizeFns fns := by
+    have hgOpt : g ∈ optimizeFns fns profileRows := by
       unfold pruneUnreachable at hgPruned
       exact (List.mem_filter.mp hgPruned).1
     have hfg : g = f := eq_of_name_eq_of_nodup hnd hgOpt hf hgName
@@ -1696,10 +1701,10 @@ theorem onlyPruned_of_checkOnlyPruned {s : Generic.Source F} {roots : List Strin
 
 omit [Field F] in
 theorem onlyPruned_of_checkOnlyPruned_skip {skip : List String} {s : Generic.Source F}
-    {roots : List String} {fns : List Fn}
+    {roots : List String} {fns : List Fn} {profileRows : Std.HashMap String Nat}
     (hskipNonProg : skip.all (fun nm => !isProgQName nm) = true)
-    (h : checkOnlyPruned s roots fns = true) :
-    ∀ f ∈ optimizeFns fns, f ∉ pruneUnreachable roots (optimizeFns fns) →
+    (h : checkOnlyPruned s roots fns profileRows = true) :
+    ∀ f ∈ optimizeFns fns profileRows, f ∉ pruneUnreachable roots (optimizeFns fns profileRows) →
       ∀ args res, (stripBogusProgDollarAndSkip skip s.world).prepare (qualified f.name) args ≠ .ok res := by
   intro f hf hnot args res hprep
   have hns : skip.contains (qualified f.name) = false := by
@@ -2389,11 +2394,12 @@ theorem typedLoweredWorld_unfusedWorldExcept (fc : FieldCompatible64 F)
     exact TypedWorld.u32Contracts_of_check fc.toU32Compatible htier.1.1 htier.1.2
 
 private theorem unpack_checkInlineFuseDriver {sPruned : Generic.Source F} {roots : List String}
-    {lpOrig : LoweredProgram} (h : checkInlineFuseDriver sPruned roots lpOrig = true) :
+    {lpOrig : LoweredProgram} {profileRows : Std.HashMap String Nat}
+    (h : checkInlineFuseDriver sPruned roots lpOrig profileRows = true) :
     checkInlineFuseSideCond lpOrig.program.enums lpOrig.program.functions = true ∧
     checkTypedTier sPruned lpOrig.tier = true ∧
-    checkPrunedFunctions sPruned roots lpOrig.program.functions = true ∧
-    checkOnlyPruned sPruned roots lpOrig.program.functions = true ∧
+    checkPrunedFunctions sPruned roots lpOrig.program.functions profileRows = true ∧
+    checkOnlyPruned sPruned roots lpOrig.program.functions profileRows = true ∧
     checkNoDollarCalls sPruned = true ∧
     checkProgNonGeneric sPruned = true ∧
     checkNoDollarMaps sPruned = true ∧
@@ -2405,12 +2411,12 @@ private theorem unpack_checkInlineFuseDriver {sPruned : Generic.Source F} {roots
     h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
 
 /-- **Driver-level `InlineFuse` backward bridge (single prepared pruned source):**
-connects `checkInlineFuseDriver sPruned roots lpOrig = true` directly to
+connects `checkInlineFuseDriver sPruned roots lpOrig profileRows = true` directly to
 `InlineFuseProof.inlineFuse_backward_checked`, lifting any `EvalFn sPruned.world` on a
 function in `lpOrig.program.functions` into `unfusedWorld sPruned.world lpOrig.program.functions`. -/
 theorem inlineFuse_driver_backward {sPruned : Generic.Source F} {roots : List String}
-    {lpOrig : LoweredProgram}
-    (hdrv : checkInlineFuseDriver sPruned roots lpOrig = true)
+    {lpOrig : LoweredProgram} {profileRows : Std.HashMap String Nat}
+    (hdrv : checkInlineFuseDriver sPruned roots lpOrig profileRows = true)
     (spec0 : U32WorldSpec (unfusedWorld sPruned.world lpOrig.program.functions))
     {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
     (hqnd : qnm.toList.head? ≠ some '$')
@@ -2445,8 +2451,8 @@ for any `Field`-only entrypoint `f ∈ lpOrig.program.functions`, lifts
 `EvalFn sPruned.world (qualified f.name)` straight into
 `EvalFn (unfusedWorld sPruned.world lpOrig.program.functions) (qualified f.name)`. -/
 theorem inlineFuse_driver_entry_backward {sPruned : Generic.Source F} {roots : List String}
-    {lpOrig : LoweredProgram}
-    (hdrv : checkInlineFuseDriver sPruned roots lpOrig = true)
+    {lpOrig : LoweredProgram} {profileRows : Std.HashMap String Nat}
+    (hdrv : checkInlineFuseDriver sPruned roots lpOrig profileRows = true)
     (spec0 : U32WorldSpec (unfusedWorld sPruned.world lpOrig.program.functions))
     {f : Fn} (hf : f ∈ lpOrig.program.functions)
     (hfo : ∀ p ∈ f.params, isFieldOnlyTy p.2 = true)
@@ -2481,9 +2487,10 @@ terminating `Fir.run P k fid vs = .ok v` with `TVR`-related output. -/
 theorem inlineFuse_driver_typed_backward (fc : FieldCompatible64 F)
     {P : Fir.Program} {cert : Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
     {lpOrig : LoweredProgram} {sPruned : Generic.Source F} {roots : List String}
+    {profileRows : Std.HashMap String Nat}
     (hlow : TypedLower.lowerProgram P cert sched = .ok lpOrig)
     (hnc : natCoreProgram P cert = true)
-    (hdrv : checkInlineFuseDriver sPruned roots lpOrig = true)
+    (hdrv : checkInlineFuseDriver sPruned roots lpOrig profileRows = true)
     (spec0 : U32WorldSpec (unfusedWorld sPruned.world lpOrig.program.functions))
     {fid : Fir.FunId} {fd : Fir.Fun} (hfun : P.fun? fid = some fd) (hsz : fid < P.size)
     {ptys : List Lower.Ty} {rty : Lower.Ty}
@@ -2516,11 +2523,12 @@ directly through `inlineFuse_backward_checked`, producing both the lifted `EvalF
 theorem inlineFuse_twoSource_driver_backward (fc : FieldCompatible64 F)
     {P : Fir.Program} {cert : Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
     {lpOrig : LoweredProgram} {sPruned sOrig : Generic.Source F} {roots : List String}
+    {profileRows : Std.HashMap String Nat}
     (hlow : TypedLower.lowerProgram P cert sched = .ok lpOrig)
     (hchk : checkInlineFuseSideCond lpOrig.program.enums lpOrig.program.functions = true)
     (hOrigChk : checkTypedWorld sOrig lpOrig = true)
-    (hPrunedChk : checkPrunedFunctions sPruned roots lpOrig.program.functions = true)
-    (hOnlyChk : checkOnlyPruned sPruned roots lpOrig.program.functions = true)
+    (hPrunedChk : checkPrunedFunctions sPruned roots lpOrig.program.functions profileRows = true)
+    (hOnlyChk : checkOnlyPruned sPruned roots lpOrig.program.functions profileRows = true)
     (hndCalls : checkNoDollarCalls sPruned = true)
     (hng : checkProgNonGeneric sPruned = true)
     (hmaps : checkNoDollarMaps sPruned = true)
@@ -7440,8 +7448,9 @@ private theorem filterMap_name_nodup {xs : List Fn} (g : Fn → Option (String �
       have hnm : f'.name = f.name := hqk.symm.trans hq1
       exact hnd.1 (hnm ▸ List.mem_map.mpr ⟨f', hf', rfl⟩)
 
-private theorem buildInlineMap_nodup' {fns : List Fn} (hnd : (fns.map (·.name)).Nodup) :
-    ((buildInlineMap fns).map Prod.fst).Nodup := by
+private theorem buildInlineMap_nodup' {fns : List Fn} {profileRows : Std.HashMap String Nat}
+    (hnd : (fns.map (·.name)).Nodup) :
+    ((buildInlineMap fns (profileRows := profileRows)).map Prod.fst).Nodup := by
   unfold buildInlineMap
   exact filterMap_name_nodup _ (fun f k v h => by
     split at h
@@ -7506,9 +7515,10 @@ private theorem foldl_inlineFoldStep_simN {world : World F} {enums : List Aiur.G
 
 private theorem inlineAndFoldOnce_backward_N {wOpt wOrig : World F}
     {enums : List Aiur.Generic.EnumDecl} {fns : List Fn} {c u32D d : Nat}
+    {profileRows : Std.HashMap String Nat}
     (hok : ProgInlineFuseOk enums fns c extra)
     (haux : SameAuxWorld wOpt wOrig)
-    (hOptHas : WorldHasFns wOpt (inlineAndFoldOnce fns c).1)
+    (hOptHas : WorldHasFns wOpt (inlineAndFoldOnce fns c profileRows).1)
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hNonProg : ∀ m a, isProgQName m = false → wOpt.prepare m a = wOrig.prepare m a)
     (hLibN : LibSelfContainedN wOrig) (spec : U32WorldSpecBounded wOrig u32D)
@@ -7519,17 +7529,17 @@ private theorem inlineAndFoldOnce_backward_N {wOpt wOrig : World F}
     (ev : EvalFnN wOpt d qnm args h r h') :
     EvalFnN wOrig (2 * d + u32D + 2) qnm args h r h' ∧ ValOk enums h' h'.length rty r := by
   have hLib := hLibN.toLibSelfContained
-  have hprops := inlineAndFoldOnce_props hok hOrigHas hOrigProv hLib spec.toU32WorldSpec
+  have hprops := inlineAndFoldOnce_props (profileRows := profileRows) hok hOrigHas hOrigProv hLib spec.toU32WorldSpec
   dsimp only at hprops
   obtain ⟨_, hrel, hsigsEq, hok', _⟩ := hprops
-  have hBodySim : ∀ f f', f ∈ fns → f' ∈ (inlineAndFoldOnce fns c).1 →
+  have hBodySim : ∀ f f', f ∈ fns → f' ∈ (inlineAndFoldOnce fns c profileRows).1 →
       f'.name = f.name → f'.params = f.params → f'.result = f.result →
       ∀ D args h r h', u32D + 1 ≤ D →
         List.Forall₂ (ValOk enums h h.length) (f.params.map Prod.snd) args →
         EvalExprN wOrig D [] ((f.params.map Prod.fst).zip args) (qualifyExprF F f'.body) h r h' →
         EvalExprN wOrig (D + 1) [] ((f.params.map Prod.fst).zip args) (qualifyExprF F f.body) h r h' := by
-    by_cases hemp : (buildInlineMap fns).isEmpty = true
-    · have heq : (inlineAndFoldOnce fns c).1 =
+    by_cases hemp : (buildInlineMap fns (profileRows := profileRows)).isEmpty = true
+    · have heq : (inlineAndFoldOnce fns c profileRows).1 =
           fns.map fun f => { f with body := simpExpr 16 [] [] [] f.body } := by
         unfold inlineAndFoldOnce; simp only [hemp, ↓reduceIte]
       rw [heq]
@@ -7543,11 +7553,12 @@ private theorem inlineAndFoldOnce_backward_N {wOpt wOrig : World F}
       exact (evalExprN_simpExpr_empty_backward hok.nodup hOrigHas hOrigProv hLib spec
         (by omega) hok.wellTyped hok.u32Sigs 16 (hok.wellTyped g hg) (envOk_zip hargs1) evF).mono
         (Nat.le_succ D)
-    · have heq : inlineAndFoldOnce fns c = fns.foldl (inlineFoldStep' (buildInlineMap fns)) ([], c) := by
+    · have heq : inlineAndFoldOnce fns c profileRows =
+          fns.foldl (inlineFoldStep' (buildInlineMap fns (profileRows := profileRows))) ([], c) := by
         unfold inlineAndFoldOnce; simp only [hemp]; rfl
       rw [heq]
-      have hvalid := buildInlineMap_valid hok hOrigProv
-      have hndImap := buildInlineMap_nodup' hok.nodup
+      have hvalid := buildInlineMap_valid (profileRows := profileRows) hok hOrigProv
+      have hndImap := buildInlineMap_nodup' (profileRows := profileRows) hok.nodup
       have hfold := foldl_inlineFoldStep_simN hok hOrigHas hOrigProv hLib spec hvalid hndImap
         fns [] c (Nat.le_refl c) (fun _ h => h)
       dsimp only at hfold
@@ -7582,10 +7593,10 @@ private def postInlineBody' (body : Lower.Expr) : Lower.Expr :=
 composes `postInlineBody` (`d ↦ d + u32D + 1`) and all 3 rounds of `inlineAndFoldOnce`
 (`d ↦ 2 * d + u32D + 2`) with exact depth bound `inlineFuseDepthBound u32D d = 8 * d + 15 * u32D + 22`. -/
 theorem optimizeFns_backward_N {wOpt wOrig : World F} {enums : List Aiur.Generic.EnumDecl}
-    {fns : List Fn} {u32D d : Nat}
+    {fns : List Fn} {u32D d : Nat} {profileRows : Std.HashMap String Nat}
     (hok0 : ProgInlineFuseOk enums fns 0 extra)
     (haux : SameAuxWorld wOpt wOrig)
-    (hOptHas : WorldHasFns wOpt (optimizeFns fns))
+    (hOptHas : WorldHasFns wOpt (optimizeFns fns profileRows))
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hNonProg : ∀ m a, isProgQName m = false → wOpt.prepare m a = wOrig.prepare m a)
     (hLibN : LibSelfContainedN wOrig) (hHelpN : HelpersSelfContainedN wOrig fns)
@@ -7597,14 +7608,14 @@ theorem optimizeFns_backward_N {wOpt wOrig : World F} {enums : List Aiur.Generic
     (ev : EvalFnN wOpt d qnm args h r h') :
     EvalFnN wOrig (inlineFuseDepthBound u32D d) qnm args h r h' ∧
       ValOk enums h' h'.length rty r := by
-  let p1 := inlineAndFoldOnce fns 0
-  let p2 := inlineAndFoldOnce p1.1 p1.2
-  let p3 := inlineAndFoldOnce p2.1 p2.2
-  have hoptEq : optimizeFns fns = p3.1.map (fun f => { f with body := postInlineBody' f.body }) := rfl
+  let p1 := inlineAndFoldOnce fns 0 profileRows
+  let p2 := inlineAndFoldOnce p1.1 p1.2 profileRows
+  let p3 := inlineAndFoldOnce p2.1 p2.2 profileRows
+  have hoptEq : optimizeFns fns profileRows = p3.1.map (fun f => { f with body := postInlineBody' f.body }) := rfl
   rw [hoptEq] at hOptHas
   have hLib := hLibN.toLibSelfContained
   -- Round 1 properties in wOrig
-  have hp1 := inlineAndFoldOnce_props hok0 hOrigHas hOrigProv hLib spec0.toU32WorldSpec
+  have hp1 := inlineAndFoldOnce_props (profileRows := profileRows) hok0 hOrigHas hOrigProv hLib spec0.toU32WorldSpec
   dsimp only at hp1
   obtain ⟨_, hrel1, hsigs1, hok1, _⟩ := hp1
   have hfix1 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p1.1 := fixedHelpers_mem_of_rel' hrel1
@@ -7615,7 +7626,7 @@ theorem optimizeFns_backward_N {wOpt wOrig : World F} {enums : List Aiur.Generic
   have hLibN1 : LibSelfContainedN w1 := overlayPreserving_libSelfContainedN hLibN
   have spec1 : U32WorldSpecBounded w1 u32D := overlayPreserving_u32SpecBounded hok1.nodup spec0 hLibN hHelpN hfix1
   -- Round 2 properties in w1
-  have hp2 := inlineAndFoldOnce_props hok1 hHas1 hProv1 hLibN1.toLibSelfContained spec1.toU32WorldSpec
+  have hp2 := inlineAndFoldOnce_props (profileRows := profileRows) hok1 hHas1 hProv1 hLibN1.toLibSelfContained spec1.toU32WorldSpec
   dsimp only at hp2
   obtain ⟨_, hrel2, hsigs2, hok2, _⟩ := hp2
   have hfix2 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p2.1 :=
@@ -7627,7 +7638,7 @@ theorem optimizeFns_backward_N {wOpt wOrig : World F} {enums : List Aiur.Generic
   have hLibN2 : LibSelfContainedN w2 := overlayPreserving_libSelfContainedN hLibN
   have spec2 : U32WorldSpecBounded w2 u32D := overlayPreserving_u32SpecBounded hok2.nodup spec0 hLibN hHelpN hfix2
   -- Round 3 properties in w2
-  have hp3 := inlineAndFoldOnce_props hok2 hHas2 hProv2 hLibN2.toLibSelfContained spec2.toU32WorldSpec
+  have hp3 := inlineAndFoldOnce_props (profileRows := profileRows) hok2 hHas2 hProv2 hLibN2.toLibSelfContained spec2.toU32WorldSpec
   dsimp only at hp3
   obtain ⟨_, hrel3, hsigs3, hok3, _⟩ := hp3
   have hfix3 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p3.1 :=
@@ -7736,24 +7747,24 @@ theorem optimizeFns_backward_N {wOpt wOrig : World F} {enums : List Aiur.Generic
   exact hfinal
 
 private theorem optimizeFns_nodup' {enums : List Aiur.Generic.EnumDecl}
-    {fns : List Fn} {wOrig : World F}
+    {fns : List Fn} {wOrig : World F} {profileRows : Std.HashMap String Nat}
     (hok0 : ProgInlineFuseOk enums fns 0 extra)
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hLib : LibSelfContained wOrig) (hHelp : HelpersSelfContained wOrig fns)
     (spec0 : U32WorldSpec wOrig) :
-    ((optimizeFns fns).map (·.name)).Nodup := by
-  let p1 := inlineAndFoldOnce fns 0
-  let p2 := inlineAndFoldOnce p1.1 p1.2
-  let p3 := inlineAndFoldOnce p2.1 p2.2
-  have hp1 := inlineAndFoldOnce_props hok0 hOrigHas hOrigProv hLib spec0
+    ((optimizeFns fns profileRows).map (·.name)).Nodup := by
+  let p1 := inlineAndFoldOnce fns 0 profileRows
+  let p2 := inlineAndFoldOnce p1.1 p1.2 profileRows
+  let p3 := inlineAndFoldOnce p2.1 p2.2 profileRows
+  have hp1 := inlineAndFoldOnce_props (profileRows := profileRows) hok0 hOrigHas hOrigProv hLib spec0
   dsimp only at hp1
   obtain ⟨_, hrel1, _, hok1, _⟩ := hp1
-  have hp2 := inlineAndFoldOnce_props hok1 (overlayPreserving_hasFns hok1.nodup hOrigHas)
+  have hp2 := inlineAndFoldOnce_props (profileRows := profileRows) hok1 (overlayPreserving_hasFns hok1.nodup hOrigHas)
     (overlayPreserving_providesFns hok1.nodup hOrigProv) (overlayPreserving_libSelfContained hLib)
     (overlayPreserving_u32Spec hok1.nodup spec0 hLib hHelp (fixedHelpers_mem_of_rel' hrel1))
   dsimp only at hp2
   obtain ⟨_, hrel2, _, hok2, _⟩ := hp2
-  have hp3 := inlineAndFoldOnce_props hok2 (overlayPreserving_hasFns hok2.nodup hOrigHas)
+  have hp3 := inlineAndFoldOnce_props (profileRows := profileRows) hok2 (overlayPreserving_hasFns hok2.nodup hOrigHas)
     (overlayPreserving_providesFns hok2.nodup hOrigProv) (overlayPreserving_libSelfContained hLib)
     (overlayPreserving_u32Spec hok2.nodup spec0 hLib hHelp
       (fun f hf hfix => fixedHelpers_mem_of_rel' hrel2 f (fixedHelpers_mem_of_rel' hrel1 f hf hfix) hfix))
@@ -7768,11 +7779,11 @@ private theorem optimizeFns_nodup' {enums : List Aiur.Generic.EnumDecl}
 any `EvalFnN wPruned d` in the fused & pruned world lifts to `EvalFnN wOrig (inlineFuseDepthBound u32D d)`
 with identical arguments, return value, and heap. -/
 theorem inlineFuse_backward_N {wPruned wOrig : World F} {enums : List Aiur.Generic.EnumDecl}
-    {roots : List String} {fns : List Fn} {u32D d : Nat}
+    {roots : List String} {fns : List Fn} {u32D d : Nat} {profileRows : Std.HashMap String Nat}
     (hok0 : ProgInlineFuseOk enums fns 0 extra)
     (haux : SameAuxWorld wPruned wOrig)
-    (hPrunedHas : WorldHasFns wPruned (pruneUnreachable roots (optimizeFns fns)))
-    (hOnlyPruned : ∀ f ∈ optimizeFns fns, f ∉ pruneUnreachable roots (optimizeFns fns) →
+    (hPrunedHas : WorldHasFns wPruned (pruneUnreachable roots (optimizeFns fns profileRows)))
+    (hOnlyPruned : ∀ f ∈ optimizeFns fns profileRows, f ∉ pruneUnreachable roots (optimizeFns fns profileRows) →
       ∀ args res, wPruned.prepare (qualified f.name) args ≠ .ok res)
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hNonProg : ∀ m a, isProgQName m = false → wPruned.prepare m a = wOrig.prepare m a)
@@ -7785,26 +7796,26 @@ theorem inlineFuse_backward_N {wPruned wOrig : World F} {enums : List Aiur.Gener
     (ev : EvalFnN wPruned d qnm args h r h') :
     EvalFnN wOrig (inlineFuseDepthBound u32D d) qnm args h r h' ∧
       ValOk enums h' h'.length rty r := by
-  have hndOpt := optimizeFns_nodup' hok0 hOrigHas hOrigProv
+  have hndOpt := optimizeFns_nodup' (profileRows := profileRows) hok0 hOrigHas hOrigProv
     hLibN.toLibSelfContained hHelpN.toHelpersSelfContained spec0.toU32WorldSpec
-  have evOpt : EvalFnN (overlayWorld wPruned (optimizeFns fns)) d qnm args h r h' :=
+  have evOpt : EvalFnN (overlayWorld wPruned (optimizeFns fns profileRows)) d qnm args h r h' :=
     pruneUnreachable_overlay_backward_N hndOpt hPrunedHas hOnlyPruned ev
   exact optimizeFns_backward_N hok0
-    ((sameAuxWorld_overlayWorld wPruned (optimizeFns fns)).trans haux)
+    ((sameAuxWorld_overlayWorld wPruned (optimizeFns fns profileRows)).trans haux)
     (overlayWorld_hasFns wPruned hndOpt)
     hOrigHas hOrigProv
-    (fun m a hm => (overlayWorld_prepare_nonProg wPruned (optimizeFns fns) hm a).trans (hNonProg m a hm))
+    (fun m a hm => (overlayWorld_prepare_nonProg wPruned (optimizeFns fns profileRows) hm a).trans (hNonProg m a hm))
     hLibN hHelpN spec0 hsig hargs evOpt
 
 /-- **Depth-Bounded Entrypoint Specialization (`inlineFuse_entry_backward_N`):**
 for any `Field`-only entrypoint `f ∈ fns`, lifts `EvalFnN wPruned d` straight to
 `EvalFnN wOrig (inlineFuseDepthBound u32D d)`. -/
 theorem inlineFuse_entry_backward_N {wPruned wOrig : World F} {enums : List Aiur.Generic.EnumDecl}
-    {roots : List String} {fns : List Fn} {u32D d : Nat}
+    {roots : List String} {fns : List Fn} {u32D d : Nat} {profileRows : Std.HashMap String Nat}
     (hok0 : ProgInlineFuseOk enums fns 0 extra)
     (haux : SameAuxWorld wPruned wOrig)
-    (hPrunedHas : WorldHasFns wPruned (pruneUnreachable roots (optimizeFns fns)))
-    (hOnlyPruned : ∀ f ∈ optimizeFns fns, f ∉ pruneUnreachable roots (optimizeFns fns) →
+    (hPrunedHas : WorldHasFns wPruned (pruneUnreachable roots (optimizeFns fns profileRows)))
+    (hOnlyPruned : ∀ f ∈ optimizeFns fns profileRows, f ∉ pruneUnreachable roots (optimizeFns fns profileRows) →
       ∀ args res, wPruned.prepare (qualified f.name) args ≠ .ok res)
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hNonProg : ∀ m a, isProgQName m = false → wPruned.prepare m a = wOrig.prepare m a)
@@ -7830,8 +7841,8 @@ end ExtraSigsBridge
 connects `checkInlineFuseDriver sPruned roots lpOrig = true` to `inlineFuse_backward_N`,
 preserving call depth (`d ↦ inlineFuseDepthBound u32D d`). -/
 theorem inlineFuse_driver_backward_bounded {sPruned : Generic.Source F} {roots : List String}
-    {lpOrig : LoweredProgram} {u32D d : Nat}
-    (hdrv : checkInlineFuseDriver sPruned roots lpOrig = true)
+    {lpOrig : LoweredProgram} {u32D d : Nat} {profileRows : Std.HashMap String Nat}
+    (hdrv : checkInlineFuseDriver sPruned roots lpOrig profileRows = true)
     (spec0 : U32WorldSpecBounded (unfusedWorld sPruned.world lpOrig.program.functions) u32D)
     {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
     (hqnd : qnm.toList.head? ≠ some '$')
@@ -7866,8 +7877,8 @@ theorem inlineFuse_driver_backward_bounded {sPruned : Generic.Source F} {roots :
 for any `Field`-only entrypoint `f ∈ lpOrig.program.functions`, lifts `EvalFnN sPruned.world d`
 straight into `EvalFnN (unfusedWorld sPruned.world lpOrig.program.functions) (inlineFuseDepthBound u32D d)`. -/
 theorem inlineFuse_driver_entry_backward_bounded {sPruned : Generic.Source F} {roots : List String}
-    {lpOrig : LoweredProgram} {u32D d : Nat}
-    (hdrv : checkInlineFuseDriver sPruned roots lpOrig = true)
+    {lpOrig : LoweredProgram} {u32D d : Nat} {profileRows : Std.HashMap String Nat}
+    (hdrv : checkInlineFuseDriver sPruned roots lpOrig profileRows = true)
     (spec0 : U32WorldSpecBounded (unfusedWorld sPruned.world lpOrig.program.functions) u32D)
     {f : Fn} (hf : f ∈ lpOrig.program.functions)
     (hfo : ∀ p ∈ f.params, isFieldOnlyTy p.2 = true)
@@ -7897,13 +7908,13 @@ theorem inlineFuse_driver_entry_backward_bounded {sPruned : Generic.Source F} {r
     spec0 hf hfo hlen evClean
 
 private theorem unpack_checkInlineFuseDriverExcept {skip : List String} {sPruned : Generic.Source F}
-    {roots : List String} {lpOrig : LoweredProgram}
-    (h : checkInlineFuseDriverExcept skip sPruned roots lpOrig = true) :
+    {roots : List String} {lpOrig : LoweredProgram} {profileRows : Std.HashMap String Nat}
+    (h : checkInlineFuseDriverExcept skip sPruned roots lpOrig profileRows = true) :
     skip.all (fun nm => !isProgQName nm) = true ∧
     checkInlineFuseSideCond lpOrig.program.enums lpOrig.program.functions = true ∧
     checkTypedTier sPruned lpOrig.tier = true ∧
-    checkPrunedFunctions sPruned roots lpOrig.program.functions = true ∧
-    checkOnlyPruned sPruned roots lpOrig.program.functions = true ∧
+    checkPrunedFunctions sPruned roots lpOrig.program.functions profileRows = true ∧
+    checkOnlyPruned sPruned roots lpOrig.program.functions profileRows = true ∧
     checkNoDollarCalls sPruned = true ∧
     checkNoCallsTo skip sPruned = true ∧
     checkProgNonGeneric sPruned = true ∧
@@ -7921,8 +7932,8 @@ same as `inlineFuse_driver_backward_bounded`, exempting outer non-`"Prog::"` wra
 in `skip` (e.g. `skip := ["IxVM::verify_claim"]`). -/
 theorem inlineFuse_driver_backward_except_bounded {skip : List String}
     {sPruned : Generic.Source F} {roots : List String}
-    {lpOrig : LoweredProgram} {u32D d : Nat}
-    (hdrv : checkInlineFuseDriverExcept skip sPruned roots lpOrig = true)
+    {lpOrig : LoweredProgram} {u32D d : Nat} {profileRows : Std.HashMap String Nat}
+    (hdrv : checkInlineFuseDriverExcept skip sPruned roots lpOrig profileRows = true)
     (spec0 : U32WorldSpecBounded (unfusedWorldExcept skip sPruned.world lpOrig.program.functions) u32D)
     {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
     (hqnd : qnm.toList.head? ≠ some '$')
@@ -7960,8 +7971,8 @@ for any `Field`-only entrypoint `f ∈ lpOrig.program.functions`, lifts `EvalFnN
 straight into `EvalFnN (unfusedWorldExcept skip sPruned.world lpOrig.program.functions) (inlineFuseDepthBound u32D d)`. -/
 theorem inlineFuse_driver_entry_backward_except_bounded {skip : List String}
     {sPruned : Generic.Source F} {roots : List String}
-    {lpOrig : LoweredProgram} {u32D d : Nat}
-    (hdrv : checkInlineFuseDriverExcept skip sPruned roots lpOrig = true)
+    {lpOrig : LoweredProgram} {u32D d : Nat} {profileRows : Std.HashMap String Nat}
+    (hdrv : checkInlineFuseDriverExcept skip sPruned roots lpOrig profileRows = true)
     (spec0 : U32WorldSpecBounded (unfusedWorldExcept skip sPruned.world lpOrig.program.functions) u32D)
     {f : Fn} (hf : f ∈ lpOrig.program.functions)
     (hfo : ∀ p ∈ f.params, isFieldOnlyTy p.2 = true)

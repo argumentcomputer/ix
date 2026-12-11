@@ -123,6 +123,8 @@ structure Options where
   vecMaxTotalWidth : Nat := 256
   vecMaxSlots : Nat := 194
   vecMinRows : Nat := 1024
+  vecAggrColOps : Nat := 0
+  vecAllowQ4 : Bool := false
   vecUngroupNarrow : Bool := false
   vecProfile : Option String := none
   vectorizePlan : Option String := none
@@ -144,7 +146,7 @@ def usage : String :=
 [--exec] [--typed] [--inline-fuse] [--no-inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] [--bignat-proof-fragment] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--require-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink] [--profile-rows PROFILE.json] [--hot-row-threshold N] [--cold-row-threshold N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
-[--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-ungroup-narrow] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
+[--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-aggr-col-ops N] [--vec-allow-q4] [--vec-ungroup-narrow] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
@@ -503,6 +505,12 @@ def parse : List String → Options → Except String Options
     match nStr.toNat? with
     | some n => parse rest { o with vecMinRows := n }
     | none => .error s!"invalid --vec-min-rows '{nStr}' (expected natural number)"
+  | "--vec-aggr-col-ops" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with vecAggrColOps := n }
+    | none => .error s!"invalid --vec-aggr-col-ops '{nStr}' (expected natural number)"
+  | "--vec-allow-q4" :: rest, o =>
+    parse rest { o with vecAllowQ4 := true }
   | "--vec-ungroup-narrow" :: rest, o =>
     parse rest { o with vecUngroupNarrow := true }
   | "--vec-profile" :: path :: rest, o =>
@@ -570,8 +578,9 @@ def certifiedPolicyError? (o : Options) : Option String :=
     some "ixcc-aiur: certified build forbids unproved --goldilocks-limb-fast / --goldilocks-limb-add (pass --uncertified to opt out); no package written"
   else if o.partialEval || o.fieldLower then
     some "ixcc-aiur: certified build forbids unproved --partial-eval / --field-lower (pass --uncertified to opt out); no package written"
-  else if o.autoVectorize || o.vectorizePlan.isSome then
-    some "ixcc-aiur: certified build forbids unproved vectorization (--auto-vectorize / --vectorize-plan; pass --uncertified to opt out); no package written"
+  else if (o.autoVectorize || o.vectorizePlan.isSome) &&
+      o.vecMaxLanes > Aiur.Optimized.Vectorize.maxVectorizedLanes then
+    some s!"ixcc-aiur: certified build requires --vec-max-lanes <= {Aiur.Optimized.Vectorize.maxVectorizedLanes} when --auto-vectorize / --vectorize-plan is enabled, got {o.vecMaxLanes} (pass --uncertified to opt out); no package written"
   else if !o.paramsEntry && o.constFold then
     some "ixcc-aiur: certified build without --params-entry forbids --const-fold (pass --params-entry or --uncertified); no package written"
   else if !o.paramsEntry && o.inlineFuse then
@@ -832,10 +841,20 @@ def loadAutoGroupProfile (o : Options) : IO Driver.AutoGroupProfile := do
   match o.profileRows with
   | some pPath =>
     let text ← IO.FS.readFile pPath
-    let rows ← IO.ofExcept (Driver.parseProfileRowsJson text)
-    IO.println s!"profile-rows: loaded {rows.size} chip row counts from {pPath} \
+    let (rows, shards?) ← IO.ofExcept (Driver.parseProfileShardsJson text)
+    let (shardRows?, numShards) := match shards? with
+      | some (n, m) => (some m, n)
+      | none => (none, 0)
+    let shardMsg := if numShards > 0 then s!", {numShards} shards" else ""
+    IO.println s!"profile-rows: loaded {rows.size} chip row counts{shardMsg} from {pPath} \
       (hot>={o.hotRowThreshold}, cold>={o.coldRowThreshold})"
-    pure { rows? := some rows, hotRowThreshold := o.hotRowThreshold, coldRowThreshold := o.coldRowThreshold }
+    pure {
+      rows? := some rows
+      shardRows?
+      numShards
+      hotRowThreshold := o.hotRowThreshold
+      coldRowThreshold := o.coldRowThreshold
+    }
   | none =>
     pure { rows? := none, hotRowThreshold := o.hotRowThreshold, coldRowThreshold := o.coldRowThreshold }
 
@@ -865,6 +884,8 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
     inlineMaxNodes := o.inlineMaxNodes.getD baseSched.inlineMaxNodes
     rangeCheck := if o.pairTable then .pairTable else baseSched.rangeCheck
   }
+  let autoGroupProfile ← loadAutoGroupProfile o
+  let profileRows := autoGroupProfile.rows?.getD {}
   let start ← IO.monoMsNow
   let comp := o.compression
   let (lowered, advice?, shapeAccepted, entry, exportRep, resolvedGroups, aliasSpec?, feRes, deadFields, splitArms, bigNatPlan, firWork, shapeDiag) ←
@@ -882,7 +903,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
         res.linked.bigNatPlan, res.foldedFir, res.linked.shapeDiag)
     else
       let res ← IO.ofExcept (Driver.lowerTypedWithEnv (some front.input.env) front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry)
+        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry (profileRows := profileRows))
       pure (res.lowered, none, res.shapeAccepted, res.entry, res.exportRep,
         res.resolvedGroups, res.aliasSpec?, res.fuelErase, res.deadFieldsErased, res.splitFastpathArms,
         res.bigNatPlan, res.firWork, res.shapeDiag)
@@ -975,7 +996,6 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
       IO.eprintln "ixcc-aiur: --auto-vectorize / --vectorize-plan is only supported for --field goldilocks"
       return 1
     let groupPlan? ← loadGroupPlan? o.groupPlan
-    let autoGroupProfile ← loadAutoGroupProfile o
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
     let compiled ← IO.ofExcept (Driver.compileTypedForField o.field lowered 0 sched resolvedGroups
@@ -1033,6 +1053,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     inlineMaxNodes := o.inlineMaxNodes.getD baseSched.inlineMaxNodes
     rangeCheck := if o.pairTable then .pairTable else baseSched.rangeCheck
   }
+  let autoGroupProfile ← loadAutoGroupProfile o
+  let profileRows := autoGroupProfile.rows?.getD {}
   let start ← IO.monoMsNow
   let comp := o.compression
   let (linked, advice?, firWork) ←
@@ -1058,9 +1080,10 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
             none
             (if o.recursiveEntry then some front.input.env else none)
             (if aggregation then some front.input.env else none) (o.aggrEntry?.getD .rangeLeaf)
+            profileRows
         else
           Driver.linkTypedWithEnv (some front.input.env) front.levels.src fir 0 sched
-            o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry o.streamElim
+            o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry o.streamElim profileRows
       pure (linked, none, linked.firWork)
   if o.bigNatProofFragment then
     IO.println "big-nat: checked whole-program proof fragment"
@@ -1105,6 +1128,21 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     entry {linked.entry} ({(← IO.monoMsNow) - start} ms)"
   IO.println s!"jp-inline: preFuse j*={preJp.length} (inline={preJpInl}, non-inline={preJp.length - preJpInl}), \
     postFuse non-inline j*={postJpNonInl}, inlineMaxNodes={sched.inlineMaxNodes}"
+  if let some dumpPath ← IO.getEnv "IXCC_DUMP_FIR_DIAG" then
+    let addrToName : Std.HashMap Ixon.Address String :=
+      match IxCC.Src.AutoHints.extractNamedMap front.input.env with
+      | .ok nmMap => nmMap.fold (init := {}) fun m nm a => m.insert a nm
+      | .error _ => {}
+    let mut lines : Array String := #["fid\taddr\tlean_name\tgroup\tparams\twork_size\tin_line\tgkey"]
+    for ((fid, fd) : Fir.FunId × Fir.Fun) in linked.firWork.funList do
+      let grp := (linked.resolvedSched.forFun fid (Driver.funGroupAddress? front.levels.src fd)).group.getD "-"
+      let (addrHex, leanNm) := match Driver.funGroupAddress? front.levels.src fd with
+        | some a => (toString a, addrToName.getD a "-")
+        | none => ("-", "-")
+      let isInl := TypedRep.shouldInlineFun linked.firWork linked.resolvedSched fid fd
+      lines := lines.push s!"f{fid}\t{addrHex}\t{leanNm}\t{grp}\t{fd.params.length}\t{fd.body.size}\t{isInl}\t{reprStr fd.key}"
+    IO.FS.writeFile dumpPath ("\n".intercalate lines.toList ++ "\n")
+    IO.println s!"fir-diag: wrote {lines.size - 1} fns to {dumpPath}"
   let world := Driver.typedWorldReport linked
   IO.println s!"world: tables {world.tables}, library {world.library}, functions {world.functions}, \
     refuses changed bodies and a changed table {world.refuses}"
@@ -1151,7 +1189,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       let lpRun := linked.loweredPreFuse?.getD linked.lowered
       let entryWrappers := match linked.aliasSpec? with | some spec => [spec.entry] | none => []
       let entryLocal := linked.paramsEntryName?.getD (Lower.entryName 0)
-      IO.println s!"inlineFuseSideCond-diag: {CertifiedBuild.diagnoseInlineFuseDriverExceptDynamic entryWrappers linked.prepared.environment.source [entryLocal] lpRun}"
+      IO.println s!"inlineFuseSideCond-diag: {CertifiedBuild.diagnoseInlineFuseDriverExceptDynamic entryWrappers linked.prepared.environment.source [entryLocal] lpRun linked.profileRows}"
     if o.inlineFuse && !cr.runSubOk then
       if let some lpOrig := linked.loweredRaw? then
         let lpRun := linked.loweredPreFuse?.getD linked.lowered
@@ -1268,6 +1306,11 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       return 1
     let groupPlan? ← loadGroupPlan? o.groupPlan
     let vecExplicit ← loadVectorizePlan? o.vectorizePlan
+    if o.certifiedBuild then
+      if let some (badChip, badLanes) := vecExplicit.find? fun (_, k) =>
+          decide (k > Aiur.Optimized.Vectorize.maxVectorizedLanes) then
+        IO.eprintln s!"ixcc-aiur: --certified-build forbids --vectorize-plan entry '{badChip}' with {badLanes} lanes (> {Aiur.Optimized.Vectorize.maxVectorizedLanes}); no package written"
+        return 1
     let vecProfileRows ← loadVectorizeProfile? o.vecProfile
     let vecOpts : Driver.VectorizeOptions := {
       auto := o.autoVectorize
@@ -1277,11 +1320,12 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       maxTotalMainWidth := o.vecMaxTotalWidth
       maxSlotCount := o.vecMaxSlots
       minLogicalRows := o.vecMinRows
+      aggrColOps := o.vecAggrColOps
+      allowQuotientBump := o.vecAllowQ4
       ungroupNarrow := o.vecUngroupNarrow
       profileRows := vecProfileRows
       explicit := vecExplicit
     }
-    let autoGroupProfile ← loadAutoGroupProfile o
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
     let compiled ←
@@ -1374,9 +1418,6 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
           fuelEraseMin={o.fuelEraseMin}, inlinedFns={compiled.inlinedFnCount}, \
           maxExpandDepth={compiled.maxExpandDepth}, staticHfuel55={static55}); no package written"
         return 1
-    else if (o.certifiedCompile || o.certifiedBuild) && compiled.vectorizedCount > 0 then
-      IO.println s!"certified-compile: ArtifactValid=false \
-        (vectorized chips={compiled.vectorizedCount}; no bounded vectorized soundness headline)"
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
     let rootAddr? := front.levels.src.roots[0]?.map Prod.fst
@@ -1801,6 +1842,33 @@ private def testAllowlistDigestHex : String :=
 #guard parseSummary ["a.ixe", "--uncertified", "--assert-ok", "--entry-name", "Foo::bar",
     "--bignat-proof-fragment", "--emulate-goldilocks"] ==
     some (false, false, false, false, true, false, false, false)
+
+-- Certified horizontal vectorization policy (`vecMaxLanes <= 16`) & `--vec-aggr-col-ops`.
+#guard match parse ["a.ixe", "--preset", "ixvm", "--auto-vectorize"] {} with
+  | .ok o => o.autoVectorize && o.vecMaxLanes == 4 && (certifiedPolicyError? o).isNone
+  | .error _ => false
+#guard match parse ["a.ixe", "--preset", "ixvm", "--auto-vectorize",
+    "--vec-max-lanes", "16", "--vec-aggr-col-ops", "12000000"] {} with
+  | .ok o => o.autoVectorize && o.vecMaxLanes == 16 && o.vecAggrColOps == 12000000 &&
+      (certifiedPolicyError? o).isNone
+  | .error _ => false
+#guard match parse ["a.ixe", "--preset", "ixvm", "--auto-vectorize",
+    "--vec-max-lanes", "32"] {} with
+  | .ok o => o.vecMaxLanes == 32 && (certifiedPolicyError? o).isSome
+  | .error _ => false
+#guard match parse ["a.ixe", "--preset", "ixvm", "--vectorize-plan", "plan.json",
+    "--vec-max-lanes", "8"] {} with
+  | .ok o => o.vectorizePlan == some "plan.json" && (certifiedPolicyError? o).isNone
+  | .error _ => false
+#guard match parse ["a.ixe", "--preset", "ixvm", "--vectorize-plan", "plan.json",
+    "--vec-max-lanes", "32"] {} with
+  | .ok o => (certifiedPolicyError? o).isSome
+  | .error _ => false
+#guard match parse ["a.ixe", "--uncertified", "--auto-vectorize",
+    "--vec-max-lanes", "32"] {} with
+  | .ok o => o.vecMaxLanes == 32 && (certifiedPolicyError? o).isNone
+  | .error _ => false
+#guard (parse ["--vec-aggr-col-ops", "abc"] {}).isOk == false
 
 end IxCC.AiurBackend.Main
 
