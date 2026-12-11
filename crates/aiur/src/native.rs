@@ -18,14 +18,15 @@ use crate::bytecode::{Binary, CheckedProgram, Instruction, Type};
 use crate::execute::demand::{
   CallPolicy, DemandExecution, DemandPlan, DemandScratch, DemandStats,
   InterceptOutcome, MAX_DEMAND_FRAME_DEPTH, NO_MEMO_QUERY, next_adaptive_epoch,
-  should_evict_active, should_evict_idle, try_intercept,
+  should_evict_active, should_evict_idle, should_evict_keep_active,
+  should_evict_keep_idle, try_intercept,
 };
 use crate::execute::{Execution, ExecutionError};
 use crate::field::FieldBackend;
 use crate::hints::{ArenaData, DirectReadArenas, HintSite, PreparedHints};
 use crate::host::DirectHintKind;
 use crate::ixon::Writer;
-use crate::query::{FixedStep, HitError};
+use crate::query::{DemandFixedStep, FixedStep, HitError};
 use serde::{Deserialize, Serialize};
 
 /// Version of the interface between generated code and this runtime. A
@@ -1362,7 +1363,6 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     self.record.queries.tables[function].read_output(row, output);
   }
 
-  #[cold]
   #[inline(never)]
   fn begin_demand<const N: usize, const M: usize>(
     &mut self,
@@ -1427,78 +1427,52 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
         },
         CallPolicy::MemoRetained => {
           let table = &mut self.record.queries.tables[function];
-          debug_assert_eq!(table.widths(), (N, M));
-          let (hash, found) = table.lookup_fixed(args);
-          if let Some(row) = found {
-            if table.count(row) == 0 {
-              Step::Pending
-            } else if table.bump(row).is_none() {
-              Step::Overflow
-            } else {
-              Step::Cached(row)
-            }
-          } else {
-            match table.start(args, M, hash) {
-              Ok(row) => {
-                demand.depth += 1;
-                if demand.profile {
-                  demand.stats.fn_calls[function] += 1;
-                }
-                Step::Started(row)
-              },
-              Err(e) => Step::StorageErr(e),
-            }
+          match table.lookup_or_start_demand_fixed::<N, M>(
+            args,
+            None,
+            true,
+            true,
+            |_| false,
+          ) {
+            DemandFixedStep::Cached(row) => Step::Cached(row),
+            DemandFixedStep::Started { row, .. } => {
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[function] += 1;
+              }
+              Step::Started(row)
+            },
+            DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
+            DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
+            DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
           }
         },
         CallPolicy::MemoKeep => {
-          let table = &mut self.record.queries.tables[function];
-          debug_assert_eq!(table.widths(), (N, M));
-          let (hash, found) = table.lookup_fixed(args);
-          if let Some(row) = found {
-            if demand.active[function] != 0 && table.count(row) == 0 {
-              Step::Pending
-            } else {
-              Step::Cached(row)
-            }
-          } else {
-            match table.start(args, M, hash) {
-              Ok(row) => {
-                demand.active[function] =
-                  demand.active[function].saturating_add(1);
-                demand.depth += 1;
-                if demand.profile {
-                  demand.stats.fn_calls[function] += 1;
-                }
-                Step::Started(row)
-              },
-              Err(e) => Step::StorageErr(e),
-            }
-          }
-        },
-        CallPolicy::MemoAdaptive => {
-          let table = &mut self.record.queries.tables[function];
-          debug_assert_eq!(table.widths(), (N, M));
-          let (hash, found) = table.lookup_fixed(args);
-          if let Some(row) = found {
-            if demand.active[function] != 0 && table.count(row) == 0 {
-              Step::Pending
-            } else {
-              demand.hits[function] = demand.hits[function].saturating_add(1);
-              Step::Cached(row)
-            }
-          } else if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+          if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
             Step::DepthExceeded
           } else {
-            if should_evict_active(table.len(), demand.hits[function]) {
-              table.clear_storage();
-              demand.hits[function] = 0;
-              demand.active[function] = 0;
-              demand.epochs[function] =
-                next_adaptive_epoch(demand.epochs[function]);
-              demand.stats.evicted_tables += 1;
-            }
-            match table.start(args, M, hash) {
-              Ok(row) => {
+            let table = &mut self.record.queries.tables[function];
+            let check_pending = demand.active[function] != 0;
+            let hits = demand.hits[function];
+            match table.lookup_or_start_demand_fixed::<N, M>(
+              args,
+              None,
+              false,
+              check_pending,
+              |len| should_evict_keep_active(len, hits),
+            ) {
+              DemandFixedStep::Cached(row) => {
+                demand.hits[function] = demand.hits[function].saturating_add(1);
+                Step::Cached(row)
+              },
+              DemandFixedStep::Started { row, evicted } => {
+                if evicted {
+                  demand.hits[function] = 0;
+                  demand.active[function] = 0;
+                  demand.epochs[function] =
+                    next_adaptive_epoch(demand.epochs[function]);
+                  demand.stats.evicted_tables += 1;
+                }
                 demand.active[function] =
                   demand.active[function].saturating_add(1);
                 demand.depth += 1;
@@ -1507,7 +1481,49 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
                 }
                 Step::Started(encode_adaptive_row(demand.epochs[function], row))
               },
-              Err(e) => Step::StorageErr(e),
+              DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
+              DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
+              DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
+            }
+          }
+        },
+        CallPolicy::MemoAdaptive => {
+          if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+            Step::DepthExceeded
+          } else {
+            let table = &mut self.record.queries.tables[function];
+            let check_pending = demand.active[function] != 0;
+            let hits = demand.hits[function];
+            match table.lookup_or_start_demand_fixed::<N, M>(
+              args,
+              None,
+              false,
+              check_pending,
+              |len| should_evict_active(len, hits),
+            ) {
+              DemandFixedStep::Cached(row) => {
+                demand.hits[function] = demand.hits[function].saturating_add(1);
+                Step::Cached(row)
+              },
+              DemandFixedStep::Started { row, evicted } => {
+                if evicted {
+                  demand.hits[function] = 0;
+                  demand.active[function] = 0;
+                  demand.epochs[function] =
+                    next_adaptive_epoch(demand.epochs[function]);
+                  demand.stats.evicted_tables += 1;
+                }
+                demand.active[function] =
+                  demand.active[function].saturating_add(1);
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(encode_adaptive_row(demand.epochs[function], row))
+              },
+              DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
+              DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
+              DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
             }
           }
         },
@@ -1538,7 +1554,6 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
-  #[cold]
   #[inline(never)]
   fn begin_or_read_demand<const N: usize, const M: usize>(
     &mut self,
@@ -1605,81 +1620,52 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
         },
         CallPolicy::MemoRetained => {
           let table = &mut self.record.queries.tables[function];
-          debug_assert_eq!(table.widths(), (N, M));
-          let (hash, found) = table.lookup_fixed(args);
-          if let Some(row) = found {
-            if table.count(row) == 0 {
-              Step::Pending
-            } else if table.bump(row).is_none() {
-              Step::Overflow
-            } else {
-              table.read_output_fixed(row, output);
-              Step::Cached
-            }
-          } else {
-            match table.start(args, M, hash) {
-              Ok(row) => {
-                demand.depth += 1;
-                if demand.profile {
-                  demand.stats.fn_calls[function] += 1;
-                }
-                Step::Started(row)
-              },
-              Err(e) => Step::StorageErr(e),
-            }
+          match table.lookup_or_start_demand_fixed::<N, M>(
+            args,
+            Some(output),
+            true,
+            true,
+            |_| false,
+          ) {
+            DemandFixedStep::Cached(_) => Step::Cached,
+            DemandFixedStep::Started { row, .. } => {
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[function] += 1;
+              }
+              Step::Started(row)
+            },
+            DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
+            DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
+            DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
           }
         },
         CallPolicy::MemoKeep => {
-          let table = &mut self.record.queries.tables[function];
-          debug_assert_eq!(table.widths(), (N, M));
-          let (hash, found) = table.lookup_fixed(args);
-          if let Some(row) = found {
-            if demand.active[function] != 0 && table.count(row) == 0 {
-              Step::Pending
-            } else {
-              table.read_output_fixed(row, output);
-              Step::Cached
-            }
-          } else {
-            match table.start(args, M, hash) {
-              Ok(row) => {
-                demand.active[function] =
-                  demand.active[function].saturating_add(1);
-                demand.depth += 1;
-                if demand.profile {
-                  demand.stats.fn_calls[function] += 1;
-                }
-                Step::Started(row)
-              },
-              Err(e) => Step::StorageErr(e),
-            }
-          }
-        },
-        CallPolicy::MemoAdaptive => {
-          let table = &mut self.record.queries.tables[function];
-          debug_assert_eq!(table.widths(), (N, M));
-          let (hash, found) = table.lookup_fixed(args);
-          if let Some(row) = found {
-            if demand.active[function] != 0 && table.count(row) == 0 {
-              Step::Pending
-            } else {
-              demand.hits[function] = demand.hits[function].saturating_add(1);
-              table.read_output_fixed(row, output);
-              Step::Cached
-            }
-          } else if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+          if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
             Step::DepthExceeded
           } else {
-            if should_evict_active(table.len(), demand.hits[function]) {
-              table.clear_storage();
-              demand.hits[function] = 0;
-              demand.active[function] = 0;
-              demand.epochs[function] =
-                next_adaptive_epoch(demand.epochs[function]);
-              demand.stats.evicted_tables += 1;
-            }
-            match table.start(args, M, hash) {
-              Ok(row) => {
+            let table = &mut self.record.queries.tables[function];
+            let check_pending = demand.active[function] != 0;
+            let hits = demand.hits[function];
+            match table.lookup_or_start_demand_fixed::<N, M>(
+              args,
+              Some(output),
+              false,
+              check_pending,
+              |len| should_evict_keep_active(len, hits),
+            ) {
+              DemandFixedStep::Cached(_) => {
+                demand.hits[function] = demand.hits[function].saturating_add(1);
+                Step::Cached
+              },
+              DemandFixedStep::Started { row, evicted } => {
+                if evicted {
+                  demand.hits[function] = 0;
+                  demand.active[function] = 0;
+                  demand.epochs[function] =
+                    next_adaptive_epoch(demand.epochs[function]);
+                  demand.stats.evicted_tables += 1;
+                }
                 demand.active[function] =
                   demand.active[function].saturating_add(1);
                 demand.depth += 1;
@@ -1688,7 +1674,49 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
                 }
                 Step::Started(encode_adaptive_row(demand.epochs[function], row))
               },
-              Err(e) => Step::StorageErr(e),
+              DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
+              DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
+              DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
+            }
+          }
+        },
+        CallPolicy::MemoAdaptive => {
+          if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+            Step::DepthExceeded
+          } else {
+            let table = &mut self.record.queries.tables[function];
+            let check_pending = demand.active[function] != 0;
+            let hits = demand.hits[function];
+            match table.lookup_or_start_demand_fixed::<N, M>(
+              args,
+              Some(output),
+              false,
+              check_pending,
+              |len| should_evict_active(len, hits),
+            ) {
+              DemandFixedStep::Cached(_) => {
+                demand.hits[function] = demand.hits[function].saturating_add(1);
+                Step::Cached
+              },
+              DemandFixedStep::Started { row, evicted } => {
+                if evicted {
+                  demand.hits[function] = 0;
+                  demand.active[function] = 0;
+                  demand.epochs[function] =
+                    next_adaptive_epoch(demand.epochs[function]);
+                  demand.stats.evicted_tables += 1;
+                }
+                demand.active[function] =
+                  demand.active[function].saturating_add(1);
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(encode_adaptive_row(demand.epochs[function], row))
+              },
+              DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
+              DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
+              DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
             }
           }
         },
@@ -1719,7 +1747,6 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
-  #[cold]
   #[inline(never)]
   fn begin_demand_root(
     &mut self,
@@ -1788,8 +1815,6 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
           }
         },
         CallPolicy::MemoKeep | CallPolicy::MemoAdaptive => {
-          let is_adaptive =
-            matches!(demand.policies[root], CallPolicy::MemoAdaptive);
           let table = &mut self.record.queries.tables[root];
           debug_assert_eq!(table.widths(), (args.len(), outputs));
           let (hash, _) = table.lookup(args);
@@ -1800,12 +1825,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
               if demand.profile {
                 demand.stats.fn_calls[root] += 1;
               }
-              let token = if is_adaptive {
-                encode_adaptive_row(demand.epochs[root], row)
-              } else {
-                row
-              };
-              Step::Started(token)
+              Step::Started(encode_adaptive_row(demand.epochs[root], row))
             },
             Err(e) => Step::StorageErr(e),
           }
@@ -1825,7 +1845,6 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
-  #[cold]
   #[inline(never)]
   fn finish_demand(
     &mut self,
@@ -1840,32 +1859,46 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
       if row == NO_MEMO_ROW {
         return Ok(());
       }
-      let (is_adaptive, table_row) = match demand.policies[function] {
-        CallPolicy::MemoAdaptive => {
+      let policy = demand.policies[function];
+      let table_row = match policy {
+        CallPolicy::MemoAdaptive | CallPolicy::MemoKeep => {
           let (epoch, table_row) = decode_adaptive_row(row);
           if epoch != demand.epochs[function] {
             return Ok(());
           }
-          (true, table_row)
+          table_row
         },
-        _ => (false, row),
+        _ => row,
       };
       let table = &mut self.record.queries.tables[function];
       match table.finish(table_row, output) {
         Ok(()) => {
-          if is_adaptive {
-            demand.active[function] -= 1;
-            if demand.active[function] == 0
-              && should_evict_idle(table.len(), demand.hits[function])
-            {
-              table.clear_storage();
-              demand.hits[function] = 0;
-              demand.epochs[function] =
-                next_adaptive_epoch(demand.epochs[function]);
-              demand.stats.evicted_tables += 1;
-            }
-          } else if matches!(demand.policies[function], CallPolicy::MemoKeep) {
-            demand.active[function] -= 1;
+          match policy {
+            CallPolicy::MemoAdaptive => {
+              demand.active[function] -= 1;
+              if demand.active[function] == 0
+                && should_evict_idle(table.len(), demand.hits[function])
+              {
+                table.clear_storage();
+                demand.hits[function] = 0;
+                demand.epochs[function] =
+                  next_adaptive_epoch(demand.epochs[function]);
+                demand.stats.evicted_tables += 1;
+              }
+            },
+            CallPolicy::MemoKeep => {
+              demand.active[function] -= 1;
+              if demand.active[function] == 0
+                && should_evict_keep_idle(table.len(), demand.hits[function])
+              {
+                table.clear_storage();
+                demand.hits[function] = 0;
+                demand.epochs[function] =
+                  next_adaptive_epoch(demand.epochs[function]);
+                demand.stats.evicted_tables += 1;
+              }
+            },
+            _ => {},
           }
           None
         },
@@ -2391,9 +2424,12 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     {
       return Err(self.fail(function, pc, &e));
     }
+    let canon: [u64; N] =
+      std::array::from_fn(|i| program.field.to_u64(values[i]));
     let address = match self.record.memory.intern_and_bump_fixed::<N, _>(
       memory_type,
       values,
+      &canon,
       program.field.modulus(),
     ) {
       Ok(address) => address,
@@ -2423,7 +2459,6 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     Ok(program.field.from_u64(address))
   }
 
-  #[cold]
   #[inline(never)]
   fn store_demand<const N: usize>(
     &mut self,
@@ -2433,9 +2468,12 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   ) -> Result<B::Element, Failed> {
     let program = self.program;
     let memory_type = program.steps[function][pc].memory_type;
-    let address = match self.record.memory.intern_demand(
+    let canon: [u64; N] =
+      std::array::from_fn(|i| program.field.to_u64(values[i]));
+    let address = match self.record.memory.intern_demand_fixed::<N, _>(
       memory_type,
       values,
+      &canon,
       program.field.modulus(),
     ) {
       Ok(address) => address,
@@ -2497,7 +2535,6 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     Ok(())
   }
 
-  #[cold]
   #[inline(never)]
   fn load_demand<const N: usize>(
     &mut self,
@@ -2527,6 +2564,146 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     };
     output.copy_from_slice(words);
     Ok(())
+  }
+
+  /// Native exact-tally fast path for compiled `Blake3::compress` (`106 -> 32`):
+  /// computes 7-round BLAKE3 compression in native `u32` registers while
+  /// bumping the exact same `u8_range`, `u8_xor`, `u8_xor_rot4`, and
+  /// `u8_xor_rot7` fixed-table tallies, counting `total_ic`, and finishing
+  /// `row`. Returns `Ok(None)` to fall back to the generated body whenever
+  /// direct `u32.add`/`u32.add3` hints are disabled (e.g. observer/override) or
+  /// any input element is `>= 256`.
+  #[inline(never)]
+  #[allow(clippy::too_many_arguments, clippy::cast_possible_truncation)]
+  pub fn blake3_compress_direct(
+    &mut self,
+    function: usize,
+    row: usize,
+    ret_pc: usize,
+    total_ic: u64,
+    range_map: usize,
+    xor_map: usize,
+    rot4_map: usize,
+    rot7_map: usize,
+    a: &[B::Element; 106],
+  ) -> Result<Option<[B::Element; 32]>, Failed> {
+    let needed_hints = DirectHint::U32Add.bit() | DirectHint::U32Add3.bit();
+    if self.demand.is_some()
+      || (self.direct_hints & needed_hints) != needed_hints
+    {
+      return Ok(None);
+    }
+    let fd = self.program.field;
+    let mut raw = [0u8; 106];
+    let mut overflow = 0u64;
+    for i in 0..106 {
+      let v = fd.to_u64(a[i]);
+      overflow |= v;
+      raw[i] = v as u8;
+    }
+    if overflow >= 256 {
+      return Ok(None);
+    }
+    // SAFETY: `self.tally` handles outlive this call and do not alias.
+    let t_range = unsafe { self.tally::<256>(range_map) };
+    let t_xor = unsafe { self.tally::<65536>(xor_map) };
+    let t_rot4 = unsafe { self.tally::<65536>(rot4_map) };
+    let t_rot7 = unsafe { self.tally::<65536>(rot7_map) };
+
+    t_range.bump(usize::from(raw[104]));
+    t_range.bump(usize::from(raw[105]));
+
+    const IV: [u32; 4] = [0x6A09_E667, 0xBB67_AE85, 0x3C6E_F372, 0xA54F_F53A];
+    const MSG_PERM: [usize; 16] =
+      [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
+
+    let mut v = [0u32; 16];
+    for i in 0..8 {
+      v[i] = u32::from_le_bytes([
+        raw[i * 4],
+        raw[i * 4 + 1],
+        raw[i * 4 + 2],
+        raw[i * 4 + 3],
+      ]);
+    }
+    v[8] = IV[0];
+    v[9] = IV[1];
+    v[10] = IV[2];
+    v[11] = IV[3];
+    v[12] = u32::from_le_bytes([raw[96], raw[97], raw[98], raw[99]]);
+    v[13] = u32::from_le_bytes([raw[100], raw[101], raw[102], raw[103]]);
+    v[14] = u32::from(raw[104]);
+    v[15] = u32::from(raw[105]);
+
+    let mut m: [u32; 16] = std::array::from_fn(|i| {
+      let off = 32 + i * 4;
+      u32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]])
+    });
+
+    #[inline(always)]
+    fn bump4(t: Tally<65536>, lhs: u32, rhs: u32) {
+      let lb = lhs.to_le_bytes();
+      let rb = rhs.to_le_bytes();
+      t.bump((usize::from(lb[0]) << 8) | usize::from(rb[0]));
+      t.bump((usize::from(lb[1]) << 8) | usize::from(rb[1]));
+      t.bump((usize::from(lb[2]) << 8) | usize::from(rb[2]));
+      t.bump((usize::from(lb[3]) << 8) | usize::from(rb[3]));
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn g(
+      v: &mut [u32; 16],
+      ai: usize,
+      bi: usize,
+      ci: usize,
+      di: usize,
+      mx: u32,
+      my: u32,
+      t_xor: Tally<65536>,
+      t_rot4: Tally<65536>,
+      t_rot7: Tally<65536>,
+    ) {
+      v[ai] = v[ai].wrapping_add(v[bi]).wrapping_add(mx);
+      bump4(t_xor, v[di], v[ai]);
+      v[di] = (v[di] ^ v[ai]).rotate_right(16);
+      v[ci] = v[ci].wrapping_add(v[di]);
+      bump4(t_rot4, v[bi], v[ci]);
+      v[bi] = (v[bi] ^ v[ci]).rotate_right(12);
+      v[ai] = v[ai].wrapping_add(v[bi]).wrapping_add(my);
+      bump4(t_xor, v[di], v[ai]);
+      v[di] = (v[di] ^ v[ai]).rotate_right(8);
+      v[ci] = v[ci].wrapping_add(v[di]);
+      bump4(t_rot7, v[bi], v[ci]);
+      v[bi] = (v[bi] ^ v[ci]).rotate_right(7);
+    }
+
+    for round in 0..7 {
+      g(&mut v, 0, 4, 8, 12, m[0], m[1], t_xor, t_rot4, t_rot7);
+      g(&mut v, 1, 5, 9, 13, m[2], m[3], t_xor, t_rot4, t_rot7);
+      g(&mut v, 2, 6, 10, 14, m[4], m[5], t_xor, t_rot4, t_rot7);
+      g(&mut v, 3, 7, 11, 15, m[6], m[7], t_xor, t_rot4, t_rot7);
+      g(&mut v, 0, 5, 10, 15, m[8], m[9], t_xor, t_rot4, t_rot7);
+      g(&mut v, 1, 6, 11, 12, m[10], m[11], t_xor, t_rot4, t_rot7);
+      g(&mut v, 2, 7, 8, 13, m[12], m[13], t_xor, t_rot4, t_rot7);
+      g(&mut v, 3, 4, 9, 14, m[14], m[15], t_xor, t_rot4, t_rot7);
+      if round < 6 {
+        m = std::array::from_fn(|i| m[MSG_PERM[i]]);
+      }
+    }
+
+    let mut out = [fd.zero(); 32];
+    for w in 0..8 {
+      bump4(t_xor, v[w], v[w + 8]);
+      let x = (v[w] ^ v[w + 8]).to_le_bytes();
+      out[w * 4] = fd.from_u64(u64::from(x[0]));
+      out[w * 4 + 1] = fd.from_u64(u64::from(x[1]));
+      out[w * 4 + 2] = fd.from_u64(u64::from(x[2]));
+      out[w * 4 + 3] = fd.from_u64(u64::from(x[3]));
+    }
+    self.count(total_ic)?;
+    self.finish::<32>(function, row, ret_pc, &out)?;
+    Ok(Some(out))
   }
 
   /// `a / b` for the division at `function`/`pc`.

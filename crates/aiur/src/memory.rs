@@ -29,6 +29,19 @@ struct Slot {
   type_id: u32,
 }
 
+/// Maximum tag value tracked by per-bucket monotonic word-bound fast paths
+/// (`tag_max[tag][col]`).
+const ROM_TAG_TRACK_LIMIT: usize = 16;
+/// Maximum ROM cell width tracked by `tag_max`.
+const ROM_MAX_TRACKED_WIDTH: usize = 8;
+/// Inline prefetch-batched deferred `RowIndex` insert buffer capacity.
+const ROM_PENDING_CAP: usize = 16;
+/// Direct-mapped L1 hit cache size (`1024 * 8 B = 8 KiB`) lazily allocated for
+/// large ROM width buckets once they exceed [`ROM_HOT_CACHE_MIN_CELLS`].
+const ROM_HOT_CACHE_LEN: usize = 1024;
+const ROM_HOT_CACHE_MASK: usize = ROM_HOT_CACHE_LEN - 1;
+const ROM_HOT_CACHE_MIN_CELLS: usize = 8192;
+
 /// The cells of one width, in address order: their words, and for each its
 /// record index and its load and store count ([`INDEX`], [`COUNT`]), plus its
 /// width-local hash index. A cell is reached by its address alone, so a load
@@ -43,6 +56,55 @@ struct Bucket<F> {
   // stores directly without cross-width hash collisions.
   index: RowIndex,
   index_bytes: usize,
+  // Per-tag monotonic upper bounds on canonical cell words (`words[1..N]` for
+  // `words[0] == t < ROM_TAG_TRACK_LIMIT`). When `tag_bounds_valid` is true,
+  // every cell in `index ∪ pending_inserts` with `words[0] == t` has
+  // `words[i] <= tag_max[t][i]`, so any store with `words[i] > tag_max[t][i]`
+  // is guaranteed absent without probing `index`.
+  tag_bounds_valid: bool,
+  tag_seen_mask: u16,
+  tag_max: [[u64; ROM_MAX_TRACKED_WIDTH]; ROM_TAG_TRACK_LIMIT],
+  // Inline prefetch-batched deferred `(tag, address)` inserts for
+  // guaranteed-new cells (`index.len() + pending_len <= index.grow_at()`).
+  pending_inserts: [(u32, u32); ROM_PENDING_CAP],
+  pending_len: u8,
+  // Optional 8 KiB direct-mapped `(tag, address + 1)` front cache for temporal
+  // repeat hits on large buckets.
+  hot_cache: Vec<(u32, u32)>,
+}
+
+impl<F: Copy> Bucket<F> {
+  #[inline(always)]
+  fn flush_pending(&mut self) {
+    let n = self.pending_len as usize;
+    if n == 0 {
+      return;
+    }
+    debug_assert!(self.index.len() + n <= self.index.grow_at());
+    for i in 0..n {
+      let (tg, addr) = self.pending_inserts[i];
+      self.index.insert(tg, addr);
+    }
+    self.pending_len = 0;
+  }
+
+  #[inline(always)]
+  fn record_hot(&mut self, tg: u32, address_u32: u32) {
+    if !self.hot_cache.is_empty() {
+      self.hot_cache[(tg as usize) & ROM_HOT_CACHE_MASK] =
+        (tg, address_u32 + 1);
+    }
+  }
+
+  #[inline]
+  fn maybe_init_hot_cache(&mut self, budget: &crate::budget::Budget) {
+    if self.hot_cache.is_empty()
+      && self.words.len() >= ROM_HOT_CACHE_MIN_CELLS
+      && budget.vector(&mut self.hot_cache, ROM_HOT_CACHE_LEN).is_ok()
+    {
+      self.hot_cache.resize(ROM_HOT_CACHE_LEN, (0, 0));
+    }
+  }
 }
 
 const INDEX: usize = 0;
@@ -179,6 +241,12 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
         cells: Chunks::new(2, CHUNK_BYTES),
         index: RowIndex::default(),
         index_bytes: 0,
+        tag_bounds_valid: true,
+        tag_seen_mask: 0,
+        tag_max: [[0u64; ROM_MAX_TRACKED_WIDTH]; ROM_TAG_TRACK_LIMIT],
+        pending_inserts: [(0u32, 0u32); ROM_PENDING_CAP],
+        pending_len: 0,
+        hot_cache: Vec::new(),
       })
       .collect();
     Self {
@@ -206,10 +274,12 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     self.buckets.len()
   }
 
-  /// Free the chunks prefetched for cells that never came.
+  /// Free the chunks prefetched for cells that never came and materialize any
+  /// deferred prefetch-batched `RowIndex` inserts.
   pub(crate) fn drop_prefetched(&mut self) {
     self.slots.drop_prefetched(&self.budget);
     for bucket in &mut self.buckets {
+      bucket.flush_pending();
       bucket.words.drop_prefetched(&self.budget);
       bucket.cells.drop_prefetched(&self.budget);
     }
@@ -234,7 +304,11 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       + self
         .buckets
         .iter()
-        .map(|b| b.words.capacity_bytes() + b.cells.capacity_bytes())
+        .map(|b| {
+          b.words.capacity_bytes()
+            + b.cells.capacity_bytes()
+            + b.hot_cache.capacity() * size_of::<(u32, u32)>()
+        })
         .sum::<usize>()
       + self.buckets.capacity() * size_of::<Bucket<F>>();
     let index =
@@ -436,11 +510,23 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   #[inline(always)]
   fn lookup(&self, bucket_id: usize, words: &[F]) -> (u64, Option<usize>) {
     let hash = Self::hash(words);
+    let tg = tag(hash);
     let bucket = &self.buckets[bucket_id];
     let address = bucket
       .index
-      .find(tag(hash), |address| bucket.words.row(address as usize) == words);
-    (hash, address.map(|address| address as usize))
+      .find(tg, |address| bucket.words.row(address as usize) == words);
+    if let Some(addr) = address {
+      return (hash, Some(addr as usize));
+    }
+    let pending = bucket.pending_len as usize;
+    if pending != 0 {
+      for &(ptg, paddr) in &bucket.pending_inserts[..pending] {
+        if ptg == tg && bucket.words.row(paddr as usize) == words {
+          return (hash, Some(paddr as usize));
+        }
+      }
+    }
+    (hash, None)
   }
 
   #[inline]
@@ -484,6 +570,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   ) -> Result<CellAt, crate::budget::StorageError> {
     debug_assert_eq!(words.len(), self.layout.types[type_id].1);
     let bucket_id = self.layout.type_buckets[type_id];
+    self.buckets[bucket_id].flush_pending();
     let (hash, found) = self.lookup(bucket_id, words);
     if let Some(address) = found {
       return Ok(CellAt { bucket: bucket_id, address });
@@ -509,7 +596,10 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let address_u32 = address as u32;
     #[allow(clippy::cast_possible_truncation)]
     let type_id_u32 = type_id as u32;
-    bucket.index.insert(tag(hash), address_u32);
+    let tg = tag(hash);
+    bucket.tag_bounds_valid = false;
+    bucket.index.insert(tg, address_u32);
+    bucket.record_hot(tg, address_u32);
     drop(replaced);
     bucket.words.push(words);
     bucket.cells.push(&[entry, 0]);
@@ -528,6 +618,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     debug_assert!(self.track_meta);
     debug_assert_eq!(words.len(), self.layout.types[type_id].1);
     let bucket_id = self.layout.type_buckets[type_id];
+    self.buckets[bucket_id].flush_pending();
     let hash = Self::hash(words);
     let probe = {
       let bucket = &self.buckets[bucket_id];
@@ -543,21 +634,27 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
           count.checked_add(1).ok_or(InternBumpError::MultiplicityOverflow)?;
         Ok(address as u64)
       },
-      Probe::Empty { bucket: idx_bucket, slot } => self.intern_and_bump_miss(
-        type_id, bucket_id, words, hash, idx_bucket, slot, modulus,
-      ),
+      Probe::Empty { bucket: idx_bucket, slot } => {
+        self.buckets[bucket_id].tag_bounds_valid = false;
+        self.intern_and_bump_miss(
+          type_id, bucket_id, words, hash, idx_bucket, slot, modulus,
+        )
+      },
     }
   }
 
   /// Fixed-width variant of [`Self::intern_and_bump`] for native execution:
-  /// unrolls hashing and row equality over constant `N` and inserts misses
-  /// directly at the open `(bucket, slot)` returned by [`RowIndex::find_or_slot`].
+  /// uses per-tag monotonic word bounds to prove fresh bottom-up DAG cells
+  /// absent without probing `RowIndex` (batching inserts with software
+  /// prefetching for 16× MLP), checks a small L1 hit cache on temporal repeats,
+  /// and inserts misses directly at `(bucket, slot)` via `find_or_slot`.
   #[cfg(feature = "native")]
   #[inline(always)]
   pub(crate) fn intern_and_bump_fixed<const N: usize, W: Word>(
     &mut self,
     type_id: usize,
     words: &[F; N],
+    canon: &[u64; N],
     modulus: W,
   ) -> Result<u64, InternBumpError> {
     debug_assert!(self.track_meta);
@@ -568,25 +665,169 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       word.hash(&mut hasher);
     }
     let hash = hasher.finish();
+    let tg = tag(hash);
+
+    // 1. Tag-bounded guaranteed-new fast path (proves absence in O(1) L1
+    //    without touching `RowIndex`, prefetch-batching up to 16 inserts).
+    let track_tag = if N >= 2 && N <= ROM_MAX_TRACKED_WIDTH {
+      usize::try_from(canon[0]).ok().filter(|&t| t < ROM_TAG_TRACK_LIMIT)
+    } else {
+      None
+    };
+    if let Some(t) = track_tag {
+      let bucket = &self.buckets[bucket_id];
+      if bucket.tag_bounds_valid {
+        let bit = 1u16 << t;
+        let guaranteed_new = if (bucket.tag_seen_mask & bit) == 0 {
+          true
+        } else {
+          let maxes = &bucket.tag_max[t];
+          (1..N).any(|i| canon[i] > maxes[i])
+        };
+        if guaranteed_new {
+          return self.intern_and_bump_guaranteed_new::<N, W>(
+            type_id, bucket_id, t, words, canon, tg, modulus,
+          );
+        }
+      }
+    }
+
+    // 2. Direct-mapped L1 temporal hit cache (avoids `RowIndex` DRAM miss on
+    //    repeated small/common cells without even flushing `pending_inserts`).
+    {
+      let bucket = &self.buckets[bucket_id];
+      if !bucket.hot_cache.is_empty() {
+        let (ctag, caddr) =
+          bucket.hot_cache[(tg as usize) & ROM_HOT_CACHE_MASK];
+        if caddr != 0 && ctag == tg {
+          let addr = (caddr - 1) as usize;
+          let stored = bucket.words.row(addr);
+          if (0..N).all(|i| stored[i] == words[i]) {
+            let count = &mut self.buckets[bucket_id].cells.row_mut(addr)[COUNT];
+            *count = count
+              .checked_add(1)
+              .ok_or(InternBumpError::MultiplicityOverflow)?;
+            return Ok(addr as u64);
+          }
+        }
+      }
+    }
+
+    // 3. Flush any pending guaranteed-new inserts, then single `find_or_slot`.
+    self.buckets[bucket_id].flush_pending();
     let probe = {
       let bucket = &self.buckets[bucket_id];
-      bucket.index.find_or_slot(tag(hash), |address| {
+      bucket.index.find_or_slot(tg, |address| {
         let stored = bucket.words.row(address as usize);
         (0..N).all(|i| stored[i] == words[i])
       })
     };
     match probe {
       Probe::Found(address) => {
+        let bucket = &mut self.buckets[bucket_id];
+        bucket.record_hot(tg, address);
         let address = address as usize;
-        let count = &mut self.buckets[bucket_id].cells.row_mut(address)[COUNT];
+        let count = &mut bucket.cells.row_mut(address)[COUNT];
         *count =
           count.checked_add(1).ok_or(InternBumpError::MultiplicityOverflow)?;
         Ok(address as u64)
       },
-      Probe::Empty { bucket: idx_bucket, slot } => self.intern_and_bump_miss(
-        type_id, bucket_id, words, hash, idx_bucket, slot, modulus,
-      ),
+      Probe::Empty { bucket: idx_bucket, slot } => {
+        let addr = self.intern_and_bump_miss(
+          type_id, bucket_id, words, hash, idx_bucket, slot, modulus,
+        )?;
+        let bucket = &mut self.buckets[bucket_id];
+        if let Some(t) = track_tag
+          && bucket.tag_bounds_valid
+        {
+          bucket.tag_seen_mask |= 1u16 << t;
+          let maxes = &mut bucket.tag_max[t];
+          for i in 1..N {
+            if canon[i] > maxes[i] {
+              maxes[i] = canon[i];
+            }
+          }
+        }
+        bucket.maybe_init_hot_cache(&self.budget);
+        #[allow(clippy::cast_possible_truncation)]
+        bucket.record_hot(tg, addr as u32);
+        Ok(addr)
+      },
     }
+  }
+
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  #[allow(clippy::too_many_arguments)]
+  fn intern_and_bump_guaranteed_new<const N: usize, W: Word>(
+    &mut self,
+    type_id: usize,
+    bucket_id: usize,
+    tag_idx: usize,
+    words: &[F; N],
+    canon: &[u64; N],
+    tg: u32,
+    modulus: W,
+  ) -> Result<u64, InternBumpError> {
+    let index = self.slots.len();
+    let entry = self
+      .budget
+      .row(index, size_of_val(words) + size_of::<Slot>() + 2 * size_of::<u32>())
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    let bucket = &mut self.buckets[bucket_id];
+    let address = bucket.cells.len();
+    if W::from(address as u64) >= modulus {
+      return Err(InternBumpError::Storage(
+        "ROM exceeds field capacity".into(),
+      ));
+    }
+    let pending = bucket.pending_len as usize;
+    if pending == ROM_PENDING_CAP
+      || bucket.index.len() + pending >= bucket.index.grow_at()
+    {
+      bucket.flush_pending();
+      if let Some(growth) = bucket.index.growth() {
+        let replaced = self
+          .budget
+          .index(Some(growth), &mut bucket.index_bytes)
+          .map_err(|e| InternBumpError::Storage(e.into()))?;
+        bucket.index.reserve(bucket.index.len() + 1);
+        drop(replaced);
+      }
+    }
+    bucket
+      .words
+      .reserve(&self.budget)
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    bucket
+      .cells
+      .reserve(&self.budget)
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    self
+      .slots
+      .reserve(&self.budget)
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    #[allow(clippy::cast_possible_truncation)]
+    let address_u32 = address as u32;
+    #[allow(clippy::cast_possible_truncation)]
+    let type_id_u32 = type_id as u32;
+    bucket.words.push(words);
+    bucket.cells.push(&[entry, 1]);
+    self.slots.push(&[Slot { address: address_u32, type_id: type_id_u32 }]);
+    bucket.tag_seen_mask |= 1u16 << tag_idx;
+    let maxes = &mut bucket.tag_max[tag_idx];
+    for i in 1..N {
+      if canon[i] > maxes[i] {
+        maxes[i] = canon[i];
+      }
+    }
+    bucket.index.prefetch(tg);
+    let slot_idx = bucket.pending_len as usize;
+    bucket.pending_inserts[slot_idx] = (tg, address_u32);
+    bucket.pending_len += 1;
+    bucket.maybe_init_hot_cache(&self.budget);
+    bucket.record_hot(tg, address_u32);
+    Ok(address as u64)
   }
 
   #[inline(always)]
@@ -642,7 +883,8 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   }
 
   /// Intern `words` into an already-resolved width bucket without allocating
-  /// `slots` or per-cell multiplicity counters (demand-only pass).
+  /// `slots` or per-cell multiplicity counters (demand-only pass), using a
+  /// single `find_or_slot` + `insert_at` probe.
   #[inline(always)]
   fn intern_demand_bucket<W: Word>(
     &mut self,
@@ -651,19 +893,188 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     modulus: W,
   ) -> Result<u64, InternBumpError> {
     debug_assert!(!self.track_meta);
-    let (hash, found) = self.lookup(bucket_id, words);
-    if let Some(address) = found {
-      return Ok(address as u64);
+    self.buckets[bucket_id].flush_pending();
+    let hash = Self::hash(words);
+    let tg = tag(hash);
+    let probe = {
+      let bucket = &self.buckets[bucket_id];
+      bucket
+        .index
+        .find_or_slot(tg, |address| bucket.words.row(address as usize) == words)
+    };
+    match probe {
+      Probe::Found(address) => Ok(u64::from(address)),
+      Probe::Empty { bucket: idx_bucket, slot } => {
+        self.buckets[bucket_id].tag_bounds_valid = false;
+        self.intern_demand_miss_at(
+          bucket_id, words, hash, idx_bucket, slot, modulus,
+        )
+      },
     }
-    self.intern_demand_miss(bucket_id, words, hash, modulus)
+  }
+
+  /// Fixed-width demand interning (`store_demand::<N>` and width-3 intercepts):
+  /// uses tag-bounded guaranteed-new prefetch batching, L1 hit cache, and
+  /// single `find_or_slot` while preserving `tag_bounds_valid`.
+  #[inline(always)]
+  pub(crate) fn intern_demand_fixed<const N: usize, W: Word>(
+    &mut self,
+    type_id: usize,
+    words: &[F; N],
+    canon: &[u64; N],
+    modulus: W,
+  ) -> Result<u64, InternBumpError> {
+    debug_assert!(!self.track_meta);
+    debug_assert_eq!(N, self.layout.types[type_id].1);
+    let bucket_id = self.layout.type_buckets[type_id];
+    let mut hasher = rustc_hash::FxHasher::default();
+    for word in words {
+      word.hash(&mut hasher);
+    }
+    let hash = hasher.finish();
+    let tg = tag(hash);
+
+    let track_tag = if N >= 2 && N <= ROM_MAX_TRACKED_WIDTH {
+      usize::try_from(canon[0]).ok().filter(|&t| t < ROM_TAG_TRACK_LIMIT)
+    } else {
+      None
+    };
+    if let Some(t) = track_tag {
+      let bucket = &self.buckets[bucket_id];
+      if bucket.tag_bounds_valid {
+        let bit = 1u16 << t;
+        let guaranteed_new = if (bucket.tag_seen_mask & bit) == 0 {
+          true
+        } else {
+          let maxes = &bucket.tag_max[t];
+          (1..N).any(|i| canon[i] > maxes[i])
+        };
+        if guaranteed_new {
+          return self.intern_demand_guaranteed_new::<N, W>(
+            bucket_id, t, words, canon, tg, modulus,
+          );
+        }
+      }
+    }
+
+    {
+      let bucket = &self.buckets[bucket_id];
+      if !bucket.hot_cache.is_empty() {
+        let (ctag, caddr) =
+          bucket.hot_cache[(tg as usize) & ROM_HOT_CACHE_MASK];
+        if caddr != 0 && ctag == tg {
+          let addr = (caddr - 1) as usize;
+          let stored = bucket.words.row(addr);
+          if (0..N).all(|i| stored[i] == words[i]) {
+            return Ok(addr as u64);
+          }
+        }
+      }
+    }
+
+    self.buckets[bucket_id].flush_pending();
+    let probe = {
+      let bucket = &self.buckets[bucket_id];
+      bucket.index.find_or_slot(tg, |address| {
+        let stored = bucket.words.row(address as usize);
+        (0..N).all(|i| stored[i] == words[i])
+      })
+    };
+    match probe {
+      Probe::Found(address) => {
+        self.buckets[bucket_id].record_hot(tg, address);
+        Ok(u64::from(address))
+      },
+      Probe::Empty { bucket: idx_bucket, slot } => {
+        let addr = self.intern_demand_miss_at(
+          bucket_id, words, hash, idx_bucket, slot, modulus,
+        )?;
+        let bucket = &mut self.buckets[bucket_id];
+        if let Some(t) = track_tag
+          && bucket.tag_bounds_valid
+        {
+          bucket.tag_seen_mask |= 1u16 << t;
+          let maxes = &mut bucket.tag_max[t];
+          for i in 1..N {
+            if canon[i] > maxes[i] {
+              maxes[i] = canon[i];
+            }
+          }
+        }
+        bucket.maybe_init_hot_cache(&self.budget);
+        #[allow(clippy::cast_possible_truncation)]
+        bucket.record_hot(tg, addr as u32);
+        Ok(addr)
+      },
+    }
+  }
+
+  #[inline(always)]
+  fn intern_demand_guaranteed_new<const N: usize, W: Word>(
+    &mut self,
+    bucket_id: usize,
+    tag_idx: usize,
+    words: &[F; N],
+    canon: &[u64; N],
+    tg: u32,
+    modulus: W,
+  ) -> Result<u64, InternBumpError> {
+    let bucket = &mut self.buckets[bucket_id];
+    let address = bucket.words.len();
+    let _entry = self
+      .budget
+      .row(address, size_of_val(words))
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    if W::from(address as u64) >= modulus {
+      return Err(InternBumpError::Storage(
+        "ROM exceeds field capacity".into(),
+      ));
+    }
+    let pending = bucket.pending_len as usize;
+    if pending == ROM_PENDING_CAP
+      || bucket.index.len() + pending >= bucket.index.grow_at()
+    {
+      bucket.flush_pending();
+      if let Some(growth) = bucket.index.growth() {
+        let replaced = self
+          .budget
+          .index(Some(growth), &mut bucket.index_bytes)
+          .map_err(|e| InternBumpError::Storage(e.into()))?;
+        bucket.index.reserve(bucket.index.len() + 1);
+        drop(replaced);
+      }
+    }
+    bucket
+      .words
+      .reserve(&self.budget)
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    #[allow(clippy::cast_possible_truncation)]
+    let address_u32 = address as u32;
+    bucket.words.push(words);
+    bucket.tag_seen_mask |= 1u16 << tag_idx;
+    let maxes = &mut bucket.tag_max[tag_idx];
+    for i in 1..N {
+      if canon[i] > maxes[i] {
+        maxes[i] = canon[i];
+      }
+    }
+    bucket.index.prefetch(tg);
+    let slot_idx = bucket.pending_len as usize;
+    bucket.pending_inserts[slot_idx] = (tg, address_u32);
+    bucket.pending_len += 1;
+    bucket.maybe_init_hot_cache(&self.budget);
+    bucket.record_hot(tg, address_u32);
+    Ok(address as u64)
   }
 
   #[inline]
-  fn intern_demand_miss<W: Word>(
+  fn intern_demand_miss_at<W: Word>(
     &mut self,
     bucket_id: usize,
     words: &[F],
     hash: u64,
+    idx_bucket: usize,
+    slot: usize,
     modulus: W,
   ) -> Result<u64, InternBumpError> {
     let bucket = &mut self.buckets[bucket_id];
@@ -687,7 +1098,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       .map_err(|e| InternBumpError::Storage(e.into()))?;
     #[allow(clippy::cast_possible_truncation)]
     let address_u32 = address as u32;
-    bucket.index.insert(tag(hash), address_u32);
+    bucket.index.insert_at(tag(hash), address_u32, idx_bucket, slot);
     drop(replaced);
     bucket.words.push(words);
     Ok(address as u64)
@@ -708,11 +1119,12 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     self.intern_demand_bucket(bucket_id, words, modulus)
   }
 
-  /// Prepend `bytes` onto `tail_ptr` as content-addressed 3-word
-  /// `Lists::Node::Cons(b, tail)` cells in one resolved-bucket loop.
+  /// Bump-allocate `bytes` onto `tail_ptr` as 3-word `Lists::Node::Cons(b, tail)`
+  /// cells in `bucket.words` without touching `bucket.index` (demand-only IO
+  /// streams, which are read by value and cached by `(channel, offset, len)`).
   #[inline]
   #[allow(clippy::too_many_arguments)]
-  pub(crate) fn intern_demand_byte_stream<W: Word>(
+  pub(crate) fn alloc_demand_byte_stream<W: Word>(
     &mut self,
     type_id: usize,
     cons_tag: F,
@@ -724,10 +1136,59 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   ) -> Result<u64, InternBumpError> {
     debug_assert!(!self.track_meta);
     debug_assert_eq!(3, self.layout.types[type_id].1);
+    if bytes.is_empty() {
+      return Ok(cur_ptr);
+    }
     let bucket_id = self.layout.type_buckets[type_id];
+    let bucket = &mut self.buckets[bucket_id];
+    let cell_bytes = 3 * size_of::<F>();
+    let end_addr =
+      bucket.words.len().checked_add(bytes.len()).ok_or_else(|| {
+        InternBumpError::Storage("ROM exceeds field capacity".into())
+      })?;
+    if W::from((end_addr - 1) as u64) >= modulus {
+      return Err(InternBumpError::Storage(
+        "ROM exceeds field capacity".into(),
+      ));
+    }
+    for &b in bytes.iter().rev() {
+      let address = bucket.words.len();
+      let _entry = self
+        .budget
+        .row(address, cell_bytes)
+        .map_err(|e| InternBumpError::Storage(e.into()))?;
+      bucket
+        .words
+        .reserve(&self.budget)
+        .map_err(|e| InternBumpError::Storage(e.into()))?;
+      let cell = [cons_tag, from_byte(b), from_u64(cur_ptr)];
+      bucket.words.push(&cell);
+      cur_ptr = address as u64;
+    }
+    Ok(cur_ptr)
+  }
+
+  /// Prepend `bytes` onto `tail_ptr` as content-addressed 3-word
+  /// `Lists::Node::Cons(b, tail)` cells in one resolved-bucket loop.
+  #[inline]
+  #[allow(clippy::too_many_arguments)]
+  pub(crate) fn intern_demand_byte_stream<W: Word>(
+    &mut self,
+    type_id: usize,
+    cons_tag_u64: u64,
+    cons_tag: F,
+    bytes: &[u8],
+    mut cur_ptr: u64,
+    from_byte: impl Fn(u8) -> F,
+    from_u64: impl Fn(u64) -> F,
+    modulus: W,
+  ) -> Result<u64, InternBumpError> {
+    debug_assert!(!self.track_meta);
+    debug_assert_eq!(3, self.layout.types[type_id].1);
     for &b in bytes.iter().rev() {
       let cell = [cons_tag, from_byte(b), from_u64(cur_ptr)];
-      cur_ptr = self.intern_demand_bucket(bucket_id, &cell, modulus)?;
+      let canon = [cons_tag_u64, u64::from(b), cur_ptr];
+      cur_ptr = self.intern_demand_fixed(type_id, &cell, &canon, modulus)?;
     }
     Ok(cur_ptr)
   }
@@ -735,12 +1196,15 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   /// Prepend field `elems` onto `tail_ptr` as content-addressed 3-word
   /// `Lists::Node::Cons(e, tail)` cells in one resolved-bucket loop.
   #[inline]
+  #[allow(clippy::too_many_arguments)]
   pub(crate) fn intern_demand_elem_stream<W: Word>(
     &mut self,
     type_id: usize,
+    cons_tag_u64: u64,
     cons_tag: F,
     elems: &[F],
     mut cur_ptr: u64,
+    to_u64: impl Fn(F) -> Option<u64>,
     from_u64: impl Fn(u64) -> F,
     modulus: W,
   ) -> Result<u64, InternBumpError> {
@@ -749,7 +1213,12 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let bucket_id = self.layout.type_buckets[type_id];
     for &e in elems.iter().rev() {
       let cell = [cons_tag, e, from_u64(cur_ptr)];
-      cur_ptr = self.intern_demand_bucket(bucket_id, &cell, modulus)?;
+      if let Some(e_u64) = to_u64(e) {
+        let canon = [cons_tag_u64, e_u64, cur_ptr];
+        cur_ptr = self.intern_demand_fixed(type_id, &cell, &canon, modulus)?;
+      } else {
+        cur_ptr = self.intern_demand_bucket(bucket_id, &cell, modulus)?;
+      }
     }
     Ok(cur_ptr)
   }
@@ -761,6 +1230,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     counts: &[usize],
   ) -> Result<(), crate::budget::BudgetError> {
     for (bucket, &cells) in self.buckets.iter_mut().zip(counts) {
+      bucket.flush_pending();
       if cells == 0 {
         continue;
       }
@@ -958,5 +1428,45 @@ mod tests {
     assert_eq!(mem.bucket_len(mem.bucket_for_width(0).unwrap()), 1);
     assert_eq!(mem.slots.capacity_bytes(), 0);
     assert!(mem.buckets.iter().all(|b| b.cells.capacity_bytes() == 0));
+  }
+
+  #[cfg(feature = "native")]
+  #[test]
+  fn guaranteed_new_pending_batch_and_hot_cache_preserve_exact_addresses() {
+    let layout = Arc::new(MemoryLayout::new(
+      [(Type::Tuple { items: vec![Type::Field; 3] }, 3)].into_iter(),
+    ));
+    let mut fixed = Memory::<u64>::from_layout(Arc::clone(&layout));
+    let mut ref_mem = Memory::<u64>::from_layout(Arc::clone(&layout));
+    let mut ptr = 0u64;
+    let mut ref_ptr = 0u64;
+    // Build a 10,000-node bottom-up Cons list (crossing ROM_HOT_CACHE_MIN_CELLS
+    // and multiple RowIndex growth boundaries via pending_inserts).
+    for i in 0..10_000u64 {
+      let cell = [1, i & 255, ptr];
+      ptr = fixed.intern_and_bump_fixed(0, &cell, &cell, 1u64 << 60).unwrap();
+      let ref_cell = [1, i & 255, ref_ptr];
+      ref_ptr = ref_mem.intern_and_bump(0, &ref_cell, 1u64 << 60).unwrap();
+      assert_eq!(ptr, ref_ptr);
+      // Verify `&self` lookup sees even un-flushed pending entries.
+      assert_eq!(fixed.address_of(&cell), Some(usize::try_from(ptr).unwrap()));
+    }
+    // Re-intern every 17th cell (mix of hot_cache hits and RowIndex hits) and
+    // verify exact addresses and multiplicities match.
+    for i in (0..10_000u64).step_by(17) {
+      let cell = [1, i & 255, if i == 0 { 0 } else { i - 1 }];
+      let a = fixed.intern_and_bump_fixed(0, &cell, &cell, 1u64 << 60).unwrap();
+      let b = ref_mem.intern_and_bump(0, &cell, 1u64 << 60).unwrap();
+      assert_eq!(a, b);
+    }
+    fixed.drop_prefetched();
+    assert_eq!(fixed.len(), ref_mem.len());
+    for i in 0..fixed.len() {
+      let e1 = fixed.get(i).unwrap();
+      let e2 = ref_mem.get(i).unwrap();
+      assert_eq!(e1.address, e2.address);
+      assert_eq!(e1.cell.value, e2.cell.value);
+      assert_eq!(e1.multiplicity, e2.multiplicity);
+    }
   }
 }

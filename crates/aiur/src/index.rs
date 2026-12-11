@@ -258,9 +258,14 @@ impl RowIndex {
     Self { words, base, buckets, class, len: 0, grow_at: limit(class) }
   }
 
-  #[cfg(test)]
-  fn len(&self) -> usize {
+  #[inline(always)]
+  pub(crate) fn len(&self) -> usize {
     self.len
+  }
+
+  #[inline(always)]
+  pub(crate) fn grow_at(&self) -> usize {
+    self.grow_at
   }
 
   /// Bytes of the index's allocation.

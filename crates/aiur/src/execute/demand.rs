@@ -87,6 +87,31 @@ pub(crate) fn should_evict_active(table_len: usize, hits: u32) -> bool {
       < table_len as u64
 }
 
+/// Minimum recorded rows before a zero-hit idle `MemoKeep` table is cleared.
+pub(crate) const KEEP_ZERO_HIT_IDLE_ROWS: usize = 2048;
+
+/// Minimum recorded rows before a zero-hit in-flight `MemoKeep` table is
+/// cleared mid-recursion. Evicting strictly zero-hit tables preserves exact
+/// call-multiplicity parity for every retained locator table while bounding
+/// state-passing/streaming `reaches_retained` tables inside L2 cache.
+pub(crate) const KEEP_ZERO_HIT_ACTIVE_ROWS: usize = 8192;
+
+/// Whether an idle (`active == 0`) `MemoKeep` table has accumulated
+/// [`KEEP_ZERO_HIT_IDLE_ROWS`] with zero cache hits and can safely clear its
+/// storage without changing retained multiplicities.
+#[inline(always)]
+pub(crate) fn should_evict_keep_idle(table_len: usize, hits: u32) -> bool {
+  hits == 0 && table_len >= KEEP_ZERO_HIT_IDLE_ROWS
+}
+
+/// Whether an active `MemoKeep` table has accumulated
+/// [`KEEP_ZERO_HIT_ACTIVE_ROWS`] with zero cache hits and can safely clear its
+/// storage.
+#[inline(always)]
+pub(crate) fn should_evict_keep_active(table_len: usize, hits: u32) -> bool {
+  hits == 0 && table_len >= KEEP_ZERO_HIT_ACTIVE_ROWS
+}
+
 /// Advances a `MemoAdaptive` table's cache epoch, skipping `u32::MAX` so
 /// packed native tokens can never collide with sentinel rows.
 #[inline(always)]
@@ -1250,6 +1275,7 @@ fn encode_digest_words<B: FieldBackend>(
 pub(crate) struct DemandScratch<E> {
   stream_digest_cache: FxHashMap<u64, [u8; 32]>,
   stream_arena_spans: FxHashMap<u64, (usize, usize, usize)>,
+  stream_ptr_cache: FxHashMap<(usize, usize, usize), u64>,
   stream_nil_ptr: Option<u64>,
   stream_bucket: Option<usize>,
   addr_bucket: Option<usize>,
@@ -1267,6 +1293,7 @@ impl<E: Copy> DemandScratch<E> {
     Self {
       stream_digest_cache: FxHashMap::default(),
       stream_arena_spans: FxHashMap::default(),
+      stream_ptr_cache: FxHashMap::default(),
       stream_nil_ptr: None,
       stream_bucket,
       addr_bucket,
@@ -1320,8 +1347,14 @@ fn get_or_intern_nil<B: FieldBackend>(
     return Ok(ptr);
   }
   let nil_cell = [field.from_u64(stream_nil_tag), field.zero(), field.zero()];
+  let nil_canon = [stream_nil_tag, 0, 0];
   let ptr = memory
-    .intern_demand(stream_memory_type, &nil_cell, field.modulus())
+    .intern_demand_fixed(
+      stream_memory_type,
+      &nil_cell,
+      &nil_canon,
+      field.modulus(),
+    )
     .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
   scratch.stream_nil_ptr = Some(ptr);
   Ok(ptr)
@@ -1696,22 +1729,29 @@ fn read_byte_stream_impl<B: FieldBackend>(
   let cons_tag_elem = field.from_u64(stream_cons_tag);
   let cur_ptr = match arena {
     ArenaData::Bytes(bytes) => {
-      let Some(slice) = bytes.get(idx..end) else {
-        return Ok(InterceptOutcome::Fallback);
-      };
-      let ptr = memory
-        .intern_demand_byte_stream(
-          stream_memory_type,
-          cons_tag_elem,
-          slice,
-          nil_ptr,
-          |b| field.from_u64(u64::from(b)),
-          |p| field.from_u64(p),
-          field.modulus(),
-        )
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
-      scratch.stream_arena_spans.insert(ptr, (channel, idx, len));
-      ptr
+      if let Some(&cached_ptr) =
+        scratch.stream_ptr_cache.get(&(channel, idx, len))
+      {
+        cached_ptr
+      } else {
+        let Some(slice) = bytes.get(idx..end) else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        let ptr = memory
+          .alloc_demand_byte_stream(
+            stream_memory_type,
+            cons_tag_elem,
+            slice,
+            nil_ptr,
+            |b| field.from_u64(u64::from(b)),
+            |p| field.from_u64(p),
+            field.modulus(),
+          )
+          .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
+        scratch.stream_ptr_cache.insert((channel, idx, len), ptr);
+        scratch.stream_arena_spans.insert(ptr, (channel, idx, len));
+        ptr
+      }
     },
     ArenaData::Words(words) => {
       let Some(slice) = words.get(idx..end) else {
@@ -1723,8 +1763,14 @@ fn read_byte_stream_impl<B: FieldBackend>(
       let mut ptr = nil_ptr;
       for &w in slice.iter().rev() {
         let cell = [cons_tag_elem, field.from_u64(w), field.from_u64(ptr)];
+        let canon = [stream_cons_tag, w, ptr];
         ptr = memory
-          .intern_demand(stream_memory_type, &cell, field.modulus())
+          .intern_demand_fixed(
+            stream_memory_type,
+            &cell,
+            &canon,
+            field.modulus(),
+          )
           .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       }
       ptr
@@ -2333,9 +2379,11 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       let ptr = memory
         .intern_demand_elem_stream(
           stream_memory_type,
+          stream_cons_tag,
           field.from_u64(stream_cons_tag),
           &args[..32],
           nil_ptr,
+          |e| field.try_to_u64(e).ok(),
           |p| field.from_u64(p),
           field.modulus(),
         )
@@ -2423,9 +2471,11 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       let ptr = memory
         .intern_demand_elem_stream(
           stream_memory_type,
+          stream_cons_tag,
           field.from_u64(stream_cons_tag),
           &args[..4],
           tail_ptr,
+          |e| field.try_to_u64(e).ok(),
           |p| field.from_u64(p),
           field.modulus(),
         )
@@ -2510,6 +2560,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       let ptr = memory
         .intern_demand_byte_stream(
           stream_memory_type,
+          stream_cons_tag,
           field.from_u64(stream_cons_tag),
           &bytes,
           tail_ptr,
@@ -2543,6 +2594,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       let ptr = memory
         .intern_demand_byte_stream(
           stream_memory_type,
+          stream_cons_tag,
           field.from_u64(stream_cons_tag),
           &bytes,
           nil_ptr,
@@ -2583,9 +2635,11 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       let ptr = memory
         .intern_demand_elem_stream(
           stream_memory_type,
+          stream_cons_tag,
           field.from_u64(stream_cons_tag),
           &elems,
           nil_ptr,
+          |e| field.try_to_u64(e).ok(),
           |p| field.from_u64(p),
           field.modulus(),
         )
@@ -2711,6 +2765,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       let ptr = memory
         .intern_demand_byte_stream(
           stream_memory_type,
+          stream_cons_tag,
           field.from_u64(stream_cons_tag),
           &bs,
           tail_ptr,
@@ -3187,6 +3242,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       let slice_ptr = memory
         .intern_demand_byte_stream(
           stream_memory_type,
+          stream_cons_tag,
           field.from_u64(stream_cons_tag),
           &scratch.scratch_bytes,
           nil_ptr,
@@ -3270,6 +3326,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       let ptr = memory
         .intern_demand_byte_stream(
           stream_memory_type,
+          stream_cons_tag,
           field.from_u64(stream_cons_tag),
           &bs,
           tail_ptr,
@@ -3298,6 +3355,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       let ptr = memory
         .intern_demand_byte_stream(
           stream_memory_type,
+          stream_cons_tag,
           field.from_u64(stream_cons_tag),
           &buf[..len],
           tail_ptr,
@@ -3328,6 +3386,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       let ptr = memory
         .intern_demand_byte_stream(
           stream_memory_type,
+          stream_cons_tag,
           field.from_u64(stream_cons_tag),
           &buf[..len],
           tail_ptr,

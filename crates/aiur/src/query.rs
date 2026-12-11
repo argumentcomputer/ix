@@ -7,18 +7,32 @@ use crate::execute::QueryInput;
 use crate::field::{FieldBackend, PrimeField};
 #[cfg(feature = "native")]
 use crate::index::Probe;
-use crate::index::{
-  RowIndex, advise_hugepages_slice, advise_nohugepages_slice, tag,
-};
+use crate::index::{RowIndex, tag};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Maximum entry count of the unary `dense_index` front table (8M entries =
-/// 32 MiB ceiling, still strictly bounded by `2 * rows` so small tables stay
-/// tiny).
-const DENSE_INDEX_MAX: usize = 1 << 23;
+/// Page shift (`2^10 = 1024` entries = 4 KiB/page) for the unary 2-level
+/// paged direct index (`direct_pages` -> `direct_data`).
+const DIRECT_PAGE_SHIFT: usize = 10;
+const DIRECT_PAGE_SIZE: usize = 1 << DIRECT_PAGE_SHIFT;
+const DIRECT_PAGE_MASK: usize = DIRECT_PAGE_SIZE - 1;
+/// Maximum unary key eligible for direct paging (`64M` keys -> at most 64K
+/// directory entries = 256 KiB). Covers all ROM addresses on Mathlib shards
+/// while leaving hash-like 64-bit keys in `RowIndex`.
+const DIRECT_MAX_KEY: usize = 1 << 26;
+const DIRECT_MAX_PAGES: usize = DIRECT_MAX_KEY >> DIRECT_PAGE_SHIFT;
+/// Unconditional startup allowance in direct pages (`16 * 4 KiB = 64 KiB`,
+/// fitting in the first `Chunks` allocation).
+const DIRECT_MIN_PAGES: usize = 16;
+/// Maximum average sparsity (`allocated_slots <= rows * 6`, i.e., `<= 24 B/row`
+/// ceiling, `4–10 B/row` on dense codec/ROM-pointer functions).
+const DIRECT_MAX_SPARSITY: usize = 6;
+/// Directory sentinel: no key in this 1024-key page has ever been inserted.
+const PAGE_UNALLOCATED: u32 = u32::MAX;
+/// Directory sentinel: keys in this 1024-key page live exclusively in `index`.
+const PAGE_HASH_OWNED: u32 = u32::MAX - 1;
 
 #[cfg(feature = "native")]
 #[inline(always)]
@@ -209,6 +223,15 @@ pub(crate) enum FixedStep {
   StorageErr(StorageError),
 }
 
+/// Outcome of [`QueryTable::lookup_or_start_demand_fixed`].
+#[cfg(feature = "native")]
+pub(crate) enum DemandFixedStep {
+  Cached(usize),
+  Started { row: usize, evicted: bool },
+  HitErr(HitError),
+  StorageErr(StorageError),
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
   field: B,
@@ -228,14 +251,18 @@ pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
   meta: Chunks<u32>,
   index: RowIndex,
   index_bytes: usize,
-  // Exact-prefix front table for dense unary keys (especially ROM addresses).
-  // Invariant: `dense_index.len() <= min_skipped_key`, every inserted unary
-  // key `k < dense_index.len()` lives exclusively in `dense_index[k]`, and
-  // every inserted unary key `k >= dense_index.len()` lives exclusively in
-  // `index`. Entries are row IDs (or `u32::MAX` when absent), including
-  // pending rows, so this never bypasses cycle detection.
-  dense_index: Vec<u32>,
-  min_skipped_key: usize,
+  // 3-state 2-level paged direct index for unary keys `k < DIRECT_MAX_KEY`
+  // (especially ROM addresses, which often begin at non-zero offsets and reach
+  // 13M–35M on Mathlib shards). Each 1024-key page `p = k >> 10` is in one of
+  // three permanent states (reset only by `clear_storage`):
+  // - `PAGE_UNALLOCATED` (or `p >= direct_pages.len()`): no key in page `p` has
+  //   ever been inserted (proves absence without probing `index`);
+  // - `slot < PAGE_HASH_OWNED`: every inserted key in page `p` lives
+  //   exclusively in `direct_data.row(slot)[k & 1023]` (`u32::MAX` = absent);
+  // - `PAGE_HASH_OWNED`: every inserted key in page `p` lives exclusively in
+  //   `index`.
+  direct_pages: Vec<u32>,
+  direct_data: Chunks<u32>,
   // Each row's references, when this function's rows record them.
   pub(crate) refs: Option<crate::refs::TableRefs>,
   // Storage drops before its reservation can admit another allocation.
@@ -268,8 +295,11 @@ impl<B: FieldBackend> QueryTable<B> {
       columns,
       index: RowIndex::default(),
       index_bytes: 0,
-      dense_index: vec![],
-      min_skipped_key: usize::MAX,
+      direct_pages: vec![],
+      direct_data: Chunks::new(
+        if template.input_width == 1 { DIRECT_PAGE_SIZE } else { 0 },
+        CHUNK_BYTES,
+      ),
       refs: None,
     }
   }
@@ -765,6 +795,23 @@ impl<B: FieldBackend> QueryTable<B> {
   }
 
   #[inline(always)]
+  fn direct_page_state(&self, key: usize) -> Option<u32> {
+    if key >= DIRECT_MAX_KEY {
+      return None;
+    }
+    let page = key >> DIRECT_PAGE_SHIFT;
+    Some(self.direct_pages.get(page).copied().unwrap_or(PAGE_UNALLOCATED))
+  }
+
+  #[inline(always)]
+  fn allow_new_direct_page(&self, row: usize) -> bool {
+    let allocated = self.direct_data.len();
+    allocated < DIRECT_MIN_PAGES
+      || allocated.saturating_mul(DIRECT_PAGE_SIZE)
+        <= row.saturating_mul(DIRECT_MAX_SPARSITY)
+  }
+
+  #[inline(always)]
   pub(crate) fn lookup(&self, args: &[B::Element]) -> (u64, Option<usize>) {
     debug_assert!(
       self.static_map.is_none(),
@@ -774,11 +821,19 @@ impl<B: FieldBackend> QueryTable<B> {
       && self.input_width == 1
       && let Ok(key) = self.field.try_to_u64(*key)
       && let Ok(key) = usize::try_from(key)
-      && let Some(&row) = self.dense_index.get(key)
+      && let Some(state) = self.direct_page_state(key)
     {
-      // `dense_index` is an exact prefix (`len <= min_skipped_key`), so
-      // `u32::MAX` proves absence without probing `self.index`.
-      return if row != u32::MAX { (0, Some(row as usize)) } else { (0, None) };
+      if state < PAGE_HASH_OWNED {
+        let row = self.direct_data.row(state as usize)[key & DIRECT_PAGE_MASK];
+        return if row != u32::MAX {
+          (0, Some(row as usize))
+        } else {
+          (0, None)
+        };
+      }
+      if state == PAGE_UNALLOCATED {
+        return (0, None);
+      }
     }
     let hash = hash_words(self.field, args);
     if args.len() != self.input_width {
@@ -789,10 +844,9 @@ impl<B: FieldBackend> QueryTable<B> {
     (hash, found.map(|row| row as usize))
   }
 
-  /// Fixed-arity lookup for native demand execution: eliminates the
-  /// `dense_index` branch at compile time when `N != 1` and uses the exact
-  /// prefix invariant when `N == 1`.
-  #[cfg(feature = "native")]
+  /// Fixed-arity lookup for native tests: eliminates the paged-direct branch
+  /// at compile time when `N != 1`.
+  #[cfg(all(test, feature = "native"))]
   #[inline(always)]
   pub(crate) fn lookup_fixed<const N: usize>(
     &mut self,
@@ -809,9 +863,19 @@ impl<B: FieldBackend> QueryTable<B> {
     let canon: [u64; N] = std::array::from_fn(|i| self.field.to_u64(args[i]));
     if N == 1
       && let Ok(key) = usize::try_from(canon[0])
-      && let Some(&row) = self.dense_index.get(key)
+      && let Some(state) = self.direct_page_state(key)
     {
-      return if row != u32::MAX { (0, Some(row as usize)) } else { (0, None) };
+      if state < PAGE_HASH_OWNED {
+        let row = self.direct_data.row(state as usize)[key & DIRECT_PAGE_MASK];
+        return if row != u32::MAX {
+          (0, Some(row as usize))
+        } else {
+          (0, None)
+        };
+      }
+      if state == PAGE_UNALLOCATED {
+        return (0, None);
+      }
     }
     let hash = hash_u64s(&canon);
     let found =
@@ -821,7 +885,7 @@ impl<B: FieldBackend> QueryTable<B> {
 
   /// Fused lookup + hit-bump (+ optional output read) / miss-insert for native
   /// `begin` and `begin_or_read`: canonicalizes `args` once, inlines
-  /// `matches_u64`, uses the exact-prefix `dense_index` for `N == 1`, and
+  /// `matches_u64`, uses the 3-state paged direct index for `N == 1`, and
   /// inserts misses directly at the empty `(bucket, slot)` found during the
   /// probe without re-probing `RowIndex`.
   #[cfg(feature = "native")]
@@ -840,24 +904,34 @@ impl<B: FieldBackend> QueryTable<B> {
     let canon: [u64; N] = std::array::from_fn(|i| self.field.to_u64(args[i]));
     if N == 1
       && let Ok(key) = usize::try_from(canon[0])
-      && let Some(&row) = self.dense_index.get(key)
+      && let Some(state) = self.direct_page_state(key)
     {
-      if row != u32::MAX {
-        let row = row as usize;
-        return match self.bump_completed_and_depth(row) {
-          Ok(height) => {
-            if let Some(out) = output {
-              self.read_output_fixed(row, out);
-            }
-            FixedStep::Cached(row, height)
-          },
-          Err(e) => FixedStep::HitErr(e),
+      if state < PAGE_HASH_OWNED {
+        let slot = state as usize;
+        let row = self.direct_data.row(slot)[key & DIRECT_PAGE_MASK];
+        if row != u32::MAX {
+          let row = row as usize;
+          return match self.bump_completed_and_depth(row) {
+            Ok(height) => {
+              if let Some(out) = output {
+                self.read_output_fixed(row, out);
+              }
+              FixedStep::Cached(row, height)
+            },
+            Err(e) => FixedStep::HitErr(e),
+          };
+        }
+        return match self.start_direct_slot_u64(slot, key, &canon, args) {
+          Ok(row) => FixedStep::Started(row),
+          Err(e) => FixedStep::StorageErr(e),
         };
       }
-      return match self.start_dense_u64(key, &canon, args) {
-        Ok(row) => FixedStep::Started(row),
-        Err(e) => FixedStep::StorageErr(e),
-      };
+      if state == PAGE_UNALLOCATED {
+        return match self.start_unallocated_direct_u64(key, &canon, args) {
+          Ok(row) => FixedStep::Started(row),
+          Err(e) => FixedStep::StorageErr(e),
+        };
+      }
     }
     let hash = hash_u64s(&canon);
     let probe = self
@@ -877,7 +951,7 @@ impl<B: FieldBackend> QueryTable<B> {
         }
       },
       Probe::Empty { bucket, slot } => {
-        match self.start_fixed_miss(&canon, args, hash, bucket, slot) {
+        match self.start_index_miss_u64(&canon, args, hash, bucket, slot) {
           Ok(row) => FixedStep::Started(row),
           Err(e) => FixedStep::StorageErr(e),
         }
@@ -885,11 +959,134 @@ impl<B: FieldBackend> QueryTable<B> {
     }
   }
 
-  /// Fast-path unary insert for a key already within `self.dense_index.len()`.
+  /// Fused lookup + hit/miss insert for untrusted native Pass-1 demand
+  /// execution (`MemoRetained`, `MemoKeep`, `MemoAdaptive`): single hash probe
+  /// via `find_or_slot` + `insert_at`, O(1) paged direct index for `N == 1`,
+  /// read-only cache hits when `bump_hit == false`, and optional window
+  /// eviction before inserting a miss.
   #[cfg(feature = "native")]
   #[inline(always)]
-  fn start_dense_u64<const N: usize>(
+  pub(crate) fn lookup_or_start_demand_fixed<const N: usize, const M: usize>(
     &mut self,
+    args: &[B::Element; N],
+    output: Option<&mut [B::Element; M]>,
+    bump_hit: bool,
+    check_pending: bool,
+    should_evict: impl FnOnce(usize) -> bool,
+  ) -> DemandFixedStep
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    debug_assert!(self.static_map.is_none());
+    debug_assert_eq!(N, self.input_width);
+    debug_assert_eq!(M, self.output_width);
+    let canon: [u64; N] = std::array::from_fn(|i| self.field.to_u64(args[i]));
+    if N == 1
+      && let Ok(key) = usize::try_from(canon[0])
+      && let Some(state) = self.direct_page_state(key)
+    {
+      if state < PAGE_HASH_OWNED {
+        let slot = state as usize;
+        let row = self.direct_data.row(slot)[key & DIRECT_PAGE_MASK];
+        if row != u32::MAX {
+          return self.finish_demand_hit(
+            row as usize,
+            output,
+            bump_hit,
+            check_pending,
+          );
+        }
+        if should_evict(self.rows_len()) {
+          self.clear_storage();
+          return match self.start_unallocated_direct_u64(key, &canon, args) {
+            Ok(row) => DemandFixedStep::Started { row, evicted: true },
+            Err(e) => DemandFixedStep::StorageErr(e),
+          };
+        }
+        return match self.start_direct_slot_u64(slot, key, &canon, args) {
+          Ok(row) => DemandFixedStep::Started { row, evicted: false },
+          Err(e) => DemandFixedStep::StorageErr(e),
+        };
+      }
+      if state == PAGE_UNALLOCATED {
+        let evicted = if should_evict(self.rows_len()) {
+          self.clear_storage();
+          true
+        } else {
+          false
+        };
+        return match self.start_unallocated_direct_u64(key, &canon, args) {
+          Ok(row) => DemandFixedStep::Started { row, evicted },
+          Err(e) => DemandFixedStep::StorageErr(e),
+        };
+      }
+    }
+    let hash = hash_u64s(&canon);
+    let probe = self
+      .index
+      .find_or_slot(tag(hash), |row| self.matches_u64(row as usize, &canon));
+    match probe {
+      Probe::Found(row) => {
+        self.finish_demand_hit(row as usize, output, bump_hit, check_pending)
+      },
+      Probe::Empty { bucket, slot } => {
+        if should_evict(self.rows_len()) {
+          self.clear_storage();
+          if N == 1
+            && let Ok(key) = usize::try_from(canon[0])
+            && key < DIRECT_MAX_KEY
+          {
+            return match self.start_unallocated_direct_u64(key, &canon, args) {
+              Ok(row) => DemandFixedStep::Started { row, evicted: true },
+              Err(e) => DemandFixedStep::StorageErr(e),
+            };
+          }
+          return match self.start_fresh_index_u64(&canon, args, hash) {
+            Ok(row) => DemandFixedStep::Started { row, evicted: true },
+            Err(e) => DemandFixedStep::StorageErr(e),
+          };
+        }
+        match self.start_index_miss_u64(&canon, args, hash, bucket, slot) {
+          Ok(row) => DemandFixedStep::Started { row, evicted: false },
+          Err(e) => DemandFixedStep::StorageErr(e),
+        }
+      },
+    }
+  }
+
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn finish_demand_hit<const M: usize>(
+    &mut self,
+    row: usize,
+    output: Option<&mut [B::Element; M]>,
+    bump_hit: bool,
+    check_pending: bool,
+  ) -> DemandFixedStep {
+    if bump_hit {
+      let count = &mut self.meta.row_mut(row)[0];
+      if *count == 0 {
+        return DemandFixedStep::HitErr(HitError::Pending);
+      }
+      let Some(next) = count.checked_add(1) else {
+        return DemandFixedStep::HitErr(HitError::Overflow);
+      };
+      *count = next;
+    } else if check_pending && self.meta.row(row)[0] == 0 {
+      return DemandFixedStep::HitErr(HitError::Pending);
+    }
+    if let Some(out) = output {
+      self.read_output_fixed(row, out);
+    }
+    DemandFixedStep::Cached(row)
+  }
+
+  /// Fast-path unary insert into an already-materialized direct page `slot`.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn start_direct_slot_u64<const N: usize>(
+    &mut self,
+    slot: usize,
     key: usize,
     canon: &[u64; N],
     args: &[B::Element; N],
@@ -918,24 +1115,24 @@ impl<B: FieldBackend> QueryTable<B> {
       self.wide.push_padded(args, field.zero());
     }
     self.meta.push_padded(&[], 0);
-    self.dense_index[key] = entry;
+    self.direct_data.row_mut(slot)[key & DIRECT_PAGE_MASK] = entry;
     Ok(row)
   }
 
-  /// Fixed-arity miss insert using pre-canonicalized `canon` and the empty
-  /// `(bucket, slot)` reported by [`RowIndex::find_or_slot`].
+  /// Unary miss on an `UNALLOCATED` page: materializes a direct page when
+  /// within the sparsity budget, otherwise marks the page `PAGE_HASH_OWNED`
+  /// and inserts into `self.index`.
   #[cfg(feature = "native")]
-  #[inline(always)]
-  fn start_fixed_miss<const N: usize>(
+  #[inline]
+  fn start_unallocated_direct_u64<const N: usize>(
     &mut self,
+    key: usize,
     canon: &[u64; N],
     args: &[B::Element; N],
-    hash: u64,
-    bucket: usize,
-    slot: usize,
   ) -> Result<usize, StorageError> {
     let field = self.field;
     let row = self.rows_len();
+    let page = key >> DIRECT_PAGE_SHIFT;
     let row_bytes = if self.columns.is_packed() {
       self.columns.words * size_of::<u32>()
     } else {
@@ -948,34 +1145,14 @@ impl<B: FieldBackend> QueryTable<B> {
       self.wide.reserve(&self.budget)?;
     }
     self.meta.reserve(&self.budget)?;
-
-    // Check whether a unary miss belongs in the exact-prefix `dense_index`
-    // (growing `dense_index` without inserting into `self.index`) or must go
-    // into `self.index`.
-    let unary_dense = if N == 1
-      && let Ok(key) = usize::try_from(canon[0])
-    {
-      let limit = row
-        .saturating_mul(2)
-        .clamp(64, DENSE_INDEX_MAX)
-        .min(self.min_skipped_key);
-      if key < limit {
-        Some((key, (key + 1).next_power_of_two().min(limit)))
-      } else {
-        None
-      }
-    } else {
-      None
-    };
-
-    if let Some((key, new_len)) = unary_dense {
-      if key >= self.dense_index.len() {
-        let extra = new_len - self.dense_index.len();
-        if new_len > self.dense_index.capacity() {
-          advise_nohugepages_slice(&self.dense_index);
-        }
-        self.budget.vector(&mut self.dense_index, extra)?;
-      }
+    if page >= self.direct_pages.len() {
+      let new_len = (page + 1).next_power_of_two().min(DIRECT_MAX_PAGES);
+      let extra = new_len - self.direct_pages.len();
+      self.budget.vector(&mut self.direct_pages, extra)?;
+      self.direct_pages.resize(new_len, PAGE_UNALLOCATED);
+    }
+    if self.allow_new_direct_page(row) {
+      self.direct_data.reserve(&self.budget)?;
       if self.columns.is_packed() {
         let words = self.packed.push_row(0);
         if let Err(e) = Self::pack_u64s(&self.columns, words, 0, canon) {
@@ -986,15 +1163,15 @@ impl<B: FieldBackend> QueryTable<B> {
         self.wide.push_padded(args, field.zero());
       }
       self.meta.push_padded(&[], 0);
-      if key >= self.dense_index.len() {
-        self.dense_index.resize(new_len, u32::MAX);
-        advise_hugepages_slice(&self.dense_index);
+      let slot = self.direct_data.len();
+      let page_slice = self.direct_data.push_row(u32::MAX);
+      page_slice[key & DIRECT_PAGE_MASK] = entry;
+      #[allow(clippy::cast_possible_truncation)]
+      {
+        self.direct_pages[page] = slot as u32;
       }
-      self.dense_index[key] = entry;
       return Ok(row);
     }
-
-    debug_assert!(self.dense_index.len() <= self.min_skipped_key);
     if self.columns.is_packed() {
       let words = self.packed.push_row(0);
       if let Err(e) = Self::pack_u64s(&self.columns, words, 0, canon) {
@@ -1017,11 +1194,111 @@ impl<B: FieldBackend> QueryTable<B> {
         },
       };
     self.meta.push_padded(&[], 0);
-    if N == 1
-      && let Ok(key) = usize::try_from(canon[0])
-    {
-      self.min_skipped_key = self.min_skipped_key.min(key);
+    self.direct_pages[page] = PAGE_HASH_OWNED;
+    let hash = hash_u64s(canon);
+    self.index.insert(tag(hash), entry);
+    drop(replaced);
+    Ok(row)
+  }
+
+  /// Fixed-arity miss insert into `self.index` after clearing storage.
+  #[cfg(feature = "native")]
+  #[inline]
+  fn start_fresh_index_u64<const N: usize>(
+    &mut self,
+    canon: &[u64; N],
+    args: &[B::Element; N],
+    hash: u64,
+  ) -> Result<usize, StorageError> {
+    let field = self.field;
+    let row = self.rows_len();
+    let row_bytes = if self.columns.is_packed() {
+      self.columns.words * size_of::<u32>()
+    } else {
+      self.stride * size_of::<B::Element>()
+    };
+    let entry = self.budget.row(row, row_bytes)?;
+    if self.columns.is_packed() {
+      self.packed.reserve(&self.budget)?;
+    } else {
+      self.wide.reserve(&self.budget)?;
     }
+    self.meta.reserve(&self.budget)?;
+    if self.columns.is_packed() {
+      let words = self.packed.push_row(0);
+      if let Err(e) = Self::pack_u64s(&self.columns, words, 0, canon) {
+        self.packed.pop();
+        return Err(e);
+      }
+    } else {
+      self.wide.push_padded(args, field.zero());
+    }
+    let replaced =
+      match self.budget.index(self.index.growth(), &mut self.index_bytes) {
+        Ok(replaced) => replaced,
+        Err(e) => {
+          if self.columns.is_packed() {
+            self.packed.pop();
+          } else {
+            self.wide.pop();
+          }
+          return Err(e.into());
+        },
+      };
+    self.meta.push_padded(&[], 0);
+    self.index.insert(tag(hash), entry);
+    drop(replaced);
+    Ok(row)
+  }
+
+  /// Fixed-arity miss insert using pre-canonicalized `canon` and the empty
+  /// `(bucket, slot)` reported by [`RowIndex::find_or_slot`].
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn start_index_miss_u64<const N: usize>(
+    &mut self,
+    canon: &[u64; N],
+    args: &[B::Element; N],
+    hash: u64,
+    bucket: usize,
+    slot: usize,
+  ) -> Result<usize, StorageError> {
+    let field = self.field;
+    let row = self.rows_len();
+    let row_bytes = if self.columns.is_packed() {
+      self.columns.words * size_of::<u32>()
+    } else {
+      self.stride * size_of::<B::Element>()
+    };
+    let entry = self.budget.row(row, row_bytes)?;
+    if self.columns.is_packed() {
+      self.packed.reserve(&self.budget)?;
+    } else {
+      self.wide.reserve(&self.budget)?;
+    }
+    self.meta.reserve(&self.budget)?;
+    if self.columns.is_packed() {
+      let words = self.packed.push_row(0);
+      if let Err(e) = Self::pack_u64s(&self.columns, words, 0, canon) {
+        self.packed.pop();
+        return Err(e);
+      }
+    } else {
+      self.wide.push_padded(args, field.zero());
+    }
+    let replaced =
+      match self.budget.index(self.index.growth(), &mut self.index_bytes) {
+        Ok(replaced) => replaced,
+        Err(e) => {
+          if self.columns.is_packed() {
+            self.packed.pop();
+          } else {
+            self.wide.pop();
+          }
+          return Err(e.into());
+        },
+      };
+    self.meta.push_padded(&[], 0);
     self.index.insert_at(tag(hash), entry, bucket, slot);
     drop(replaced);
     Ok(row)
@@ -1082,12 +1359,21 @@ impl<B: FieldBackend> QueryTable<B> {
   #[inline(always)]
   pub(crate) fn prefetch(&self, args: &[B::Element]) {
     if let [key] = args
+      && self.input_width == 1
       && let Ok(key) = self.field.try_to_u64(*key)
       && let Ok(key) = usize::try_from(key)
-      && key < self.dense_index.len()
+      && let Some(state) = self.direct_page_state(key)
     {
-      crate::index::prefetch(&raw const self.dense_index[key]);
-      return;
+      if state < PAGE_HASH_OWNED {
+        crate::index::prefetch(
+          &raw const self.direct_data.row(state as usize)
+            [key & DIRECT_PAGE_MASK],
+        );
+        return;
+      }
+      if state == PAGE_UNALLOCATED {
+        return;
+      }
     }
     self.index.prefetch(tag(hash_words(self.field, args)));
   }
@@ -1130,22 +1416,9 @@ impl<B: FieldBackend> QueryTable<B> {
     if let [key] = args
       && let Ok(key) = field.try_to_u64(*key)
       && let Ok(key) = usize::try_from(key)
+      && let Some(state) = self.direct_page_state(key)
     {
-      // Bound space by observed table size, with a small startup allowance,
-      // an absolute ceiling, and the exact-prefix bound `min_skipped_key`.
-      let limit = row
-        .saturating_mul(2)
-        .clamp(64, DENSE_INDEX_MAX)
-        .min(self.min_skipped_key);
-      if key < limit {
-        let new_len = (key + 1).next_power_of_two().min(limit);
-        if key >= self.dense_index.len() {
-          let extra = new_len - self.dense_index.len();
-          if new_len > self.dense_index.capacity() {
-            advise_nohugepages_slice(&self.dense_index);
-          }
-          self.budget.vector(&mut self.dense_index, extra)?;
-        }
+      if state < PAGE_HASH_OWNED {
         if self.columns.is_packed() {
           let words = self.packed.push_row(0);
           if let Err(e) = Self::pack(&self.columns, field, words, 0, args) {
@@ -1156,39 +1429,68 @@ impl<B: FieldBackend> QueryTable<B> {
           self.wide.push_padded(args, field.zero());
         }
         self.meta.push_padded(&[], 0);
-        if key >= self.dense_index.len() {
-          self.dense_index.resize(new_len, u32::MAX);
-          advise_hugepages_slice(&self.dense_index);
-        }
-        self.dense_index[key] = entry;
+        self.direct_data.row_mut(state as usize)[key & DIRECT_PAGE_MASK] =
+          entry;
         return Ok(row);
       }
-      if self.columns.is_packed() {
-        let words = self.packed.push_row(0);
-        if let Err(e) = Self::pack(&self.columns, field, words, 0, args) {
-          self.packed.pop();
-          return Err(e);
+      if state == PAGE_UNALLOCATED {
+        let page = key >> DIRECT_PAGE_SHIFT;
+        if page >= self.direct_pages.len() {
+          let new_len = (page + 1).next_power_of_two().min(DIRECT_MAX_PAGES);
+          let extra = new_len - self.direct_pages.len();
+          self.budget.vector(&mut self.direct_pages, extra)?;
+          self.direct_pages.resize(new_len, PAGE_UNALLOCATED);
         }
-      } else {
-        self.wide.push_padded(args, field.zero());
-      }
-      let replaced =
-        match self.budget.index(self.index.growth(), &mut self.index_bytes) {
-          Ok(replaced) => replaced,
-          Err(e) => {
-            if self.columns.is_packed() {
+        if self.allow_new_direct_page(row) {
+          self.direct_data.reserve(&self.budget)?;
+          if self.columns.is_packed() {
+            let words = self.packed.push_row(0);
+            if let Err(e) = Self::pack(&self.columns, field, words, 0, args) {
               self.packed.pop();
-            } else {
-              self.wide.pop();
+              return Err(e);
             }
-            return Err(e.into());
-          },
-        };
-      self.meta.push_padded(&[], 0);
-      self.min_skipped_key = self.min_skipped_key.min(key);
-      self.index.insert(tag(hash), entry);
-      drop(replaced);
-      return Ok(row);
+          } else {
+            self.wide.push_padded(args, field.zero());
+          }
+          self.meta.push_padded(&[], 0);
+          let slot = self.direct_data.len();
+          let page_slice = self.direct_data.push_row(u32::MAX);
+          page_slice[key & DIRECT_PAGE_MASK] = entry;
+          #[allow(clippy::cast_possible_truncation)]
+          {
+            self.direct_pages[page] = slot as u32;
+          }
+          return Ok(row);
+        }
+        if self.columns.is_packed() {
+          let words = self.packed.push_row(0);
+          if let Err(e) = Self::pack(&self.columns, field, words, 0, args) {
+            self.packed.pop();
+            return Err(e);
+          }
+        } else {
+          self.wide.push_padded(args, field.zero());
+        }
+        let replaced =
+          match self.budget.index(self.index.growth(), &mut self.index_bytes) {
+            Ok(replaced) => replaced,
+            Err(e) => {
+              if self.columns.is_packed() {
+                self.packed.pop();
+              } else {
+                self.wide.pop();
+              }
+              return Err(e.into());
+            },
+          };
+        self.meta.push_padded(&[], 0);
+        self.direct_pages[page] = PAGE_HASH_OWNED;
+        // `lookup` returned `(0, None)` on `PAGE_UNALLOCATED` without hashing.
+        let actual_hash = hash_words(field, args);
+        self.index.insert(tag(actual_hash), entry);
+        drop(replaced);
+        return Ok(row);
+      }
     }
     if self.columns.is_packed() {
       let words = self.packed.push_row(0);
@@ -1276,6 +1578,7 @@ impl<B: FieldBackend> QueryTable<B> {
     self.packed.drop_prefetched(&self.budget);
     self.wide.drop_prefetched(&self.budget);
     self.meta.drop_prefetched(&self.budget);
+    self.direct_data.drop_prefetched(&self.budget);
   }
 
   /// Drop all recorded rows and indexes for a non-static table, releasing its
@@ -1287,12 +1590,11 @@ impl<B: FieldBackend> QueryTable<B> {
     self.packed.clear_and_release(&self.budget);
     self.wide.clear_and_release(&self.budget);
     self.meta.clear_and_release(&self.budget);
-    let dense_bytes =
-      self.dense_index.capacity().saturating_mul(size_of::<u32>());
-    advise_nohugepages_slice(&self.dense_index);
-    self.dense_index = Vec::new();
-    self.min_skipped_key = usize::MAX;
-    self.budget.release(dense_bytes);
+    self.direct_data.clear_and_release(&self.budget);
+    let pages_bytes =
+      self.direct_pages.capacity().saturating_mul(size_of::<u32>());
+    self.direct_pages = Vec::new();
+    self.budget.release(pages_bytes);
     let index_bytes = std::mem::take(&mut self.index_bytes);
     self.index = RowIndex::default();
     self.budget.release(index_bytes);
@@ -1303,7 +1605,8 @@ impl<B: FieldBackend> QueryTable<B> {
     let vectors = self.packed.capacity_bytes()
       + self.wide.capacity_bytes()
       + self.meta.capacity_bytes()
-      + self.dense_index.capacity() * size_of::<u32>()
+      + self.direct_data.capacity_bytes()
+      + self.direct_pages.capacity() * size_of::<u32>()
       + self.static_map.as_ref().map_or(0, |map| map.counts.len() * 8);
     (payload, vectors, self.index.allocated_bytes())
   }
@@ -1321,12 +1624,6 @@ impl<B: FieldBackend> QueryTable<B> {
     let count = &mut self.meta.row_mut(row)[0];
     *count = count.checked_add(1)?;
     Some(())
-  }
-}
-
-impl<B: FieldBackend> Drop for QueryTable<B> {
-  fn drop(&mut self) {
-    advise_nohugepages_slice(&self.dense_index);
   }
 }
 
@@ -1616,7 +1913,7 @@ mod tests {
     assert_eq!(table.lookup(&[u64::MAX]).1, Some(large));
     assert!(table.lookup(&[0, 1]).1.is_none());
     assert!(table.lookup(&[]).1.is_none());
-    assert!(table.dense_index.len() <= 2 * table.len());
+    assert_eq!(table.direct_data.len(), 1);
   }
 
   #[test]
@@ -1772,57 +2069,56 @@ mod tests {
   }
 
   #[test]
-  fn dense_index_exact_prefix_handles_sparse_out_of_order_and_clear() {
+  fn paged_direct_index_handles_nonzero_offset_sparsity_and_clear() {
     let field = PrimeField::new(0xffff_ffff_0000_0001).unwrap();
     let mut table = QueryTable::new(1, &[true, true], field);
-    // Insert a key above the initial 64-entry prefix; it must land in `index`
-    // and cap `min_skipped_key` at 100 so dense_index never shadows it.
-    let (h100, found) = table.lookup(&[100]);
-    assert_eq!(found, None);
-    let r100 = table.start(&[100], 1, h100).unwrap();
-    table.finish(r100, &[1000]).unwrap();
-    assert_eq!(table.min_skipped_key, 100);
-    assert!(table.dense_index.is_empty());
-
-    // Insert keys 0..100 out of order: all must go into `dense_index` (which
-    // grows up to len 100 = min_skipped_key), never duplicating into `index`.
-    for key in (0..100u64).rev() {
+    // Keys starting at a large non-zero ROM offset (e.g. 10M) land in a direct
+    // page without `min_skipped_key` poisoning or touching `RowIndex`.
+    let base = 10_000_000u64;
+    for offset in [100u64, 0, 50, 1023, 2048] {
+      let key = base + offset;
       let (h, found) = table.lookup(&[key]);
       assert_eq!(found, None);
       let r = table.start(&[key], 1, h).unwrap();
       table.finish(r, &[key * 3]).unwrap();
     }
-    assert!(table.dense_index.len() <= table.min_skipped_key);
-    assert_eq!(table.lookup(&[100]).1, Some(r100));
-    for key in 0..100u64 {
+    assert_eq!(table.index.allocated_bytes(), 0);
+    for offset in [100u64, 0, 50, 1023, 2048] {
+      let key = base + offset;
       let row = table.lookup(&[key]).1.unwrap();
       assert_eq!(*table.output(row).output, [key * 3]);
     }
-    // Keys above 100 land in `index`, and `dense_index` stays capped at <= 100.
-    for key in 101..250u64 {
+
+    // Exceeding `DIRECT_MIN_PAGES` with strictly 1 key per page switches new
+    // pages to `PAGE_HASH_OWNED` (`index`) without shadowing earlier direct
+    // pages.
+    for p in 0..(DIRECT_MIN_PAGES + 8) {
+      let key = ((p + 50) * DIRECT_PAGE_SIZE + 7) as u64;
       let (h, found) = table.lookup(&[key]);
       assert_eq!(found, None);
       let r = table.start(&[key], 1, h).unwrap();
       table.finish(r, &[key * 5]).unwrap();
     }
-    assert!(table.dense_index.len() <= 100);
-    assert_eq!(table.lookup(&[100]).1, Some(r100));
-    for key in 101..250u64 {
+    assert!(table.index.allocated_bytes() > 0);
+    assert_eq!(table.direct_data.len(), DIRECT_MIN_PAGES);
+    for p in 0..(DIRECT_MIN_PAGES + 8) {
+      let key = ((p + 50) * DIRECT_PAGE_SIZE + 7) as u64;
       let row = table.lookup(&[key]).1.unwrap();
       assert_eq!(*table.output(row).output, [key * 5]);
     }
 
-    // `clear_storage` resets `min_skipped_key` so subsequent dense runs can
-    // grow past 100 again.
+    // `clear_storage` resets direct pages and index cleanly.
     table.clear_storage();
-    assert_eq!(table.min_skipped_key, usize::MAX);
+    assert!(table.direct_pages.is_empty());
+    assert_eq!(table.direct_data.len(), 0);
+    assert_eq!(table.index.allocated_bytes(), 0);
     for key in 0..300u64 {
       let (h, found) = table.lookup(&[key]);
       assert_eq!(found, None);
       let r = table.start(&[key], 1, h).unwrap();
       table.finish(r, &[key]).unwrap();
     }
-    assert!(table.dense_index.len() >= 300);
+    assert_eq!(table.direct_data.len(), 1);
     assert_eq!(table.index.allocated_bytes(), 0);
   }
 
