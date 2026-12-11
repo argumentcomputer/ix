@@ -75,6 +75,7 @@ def runNameOfCmd (p : Cli.Parsed) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"error: failed to deserialize {path}: {e}"; return 1
     | .ok env => pure env
+  IO.eprintln s!"note: name taken from {path}, not authenticated (proof claims bind the anonymous content address only)"
   nameLookup ixonEnv addr
 
 end Ix.Cli.NameOfCmd

@@ -20,6 +20,7 @@ public import Ix.Ixon
 public import Ix.Margin
 public import Ix.Store
 public import Ix.Cli.Compression
+public import Ix.Cli.VerifyCmd
 public import Lean.Data.Json
 
 public section
@@ -112,6 +113,44 @@ private def readCheckEnvRootFromProof (input : String) : IO (Address × Address)
   | .checkEnv _ root _ => return (proofAddr, root)
   | _ =>
     throw <| IO.userError s!"proof {proofAddr} does not bundle a CheckEnv claim"
+
+/-- Cryptographically verify the backing `CheckEnv` proof passed to `ix margin verify --proof`
+(`IX-35`), refusing unverified, non-`CheckEnv`, or policy-violating proofs fail-closed. -/
+private def verifyCheckEnvBackingProof (input : String) : IO (Address × Address) := do
+  let (proofAddr, wrapper) ← Compression.readProofInput input
+  let .checkEnv _ root _ := wrapper.claim
+    | throw <| IO.userError s!"proof {proofAddr} does not bundle a CheckEnv claim"
+  let isShrunk := StarkShrinker.isShrunk wrapper.proof
+  let isAggr := wrapper.proof.extract 0 8 == "IXAGGR2\x00".toUTF8
+  let isDirect := wrapper.proof.extract 0 8 == "IXAIUR2\x00".toUTF8
+  unless isShrunk || isAggr || isDirect do
+    throw <| IO.userError s!"proof {proofAddr} has an unsupported envelope for `ix margin verify --proof` \
+      (expected IXAIUR2, IXAGGR2, or IXSTARK6)"
+  -- Ensure the wrapper is persisted at its content address in the store only if already stored,
+  -- or verify directly in-process via `VerifyCmd` / `FormalAggregate` without mutating the store.
+  let cliArgs : List String :=
+    if isAggr then ["--aggregate", toString proofAddr]
+    else [toString proofAddr]
+  let parsed ← match verifyCmd.parse cliArgs with
+    | .ok (_, p) => pure p
+    | .error _ => throw <| IO.userError "internal verify parse error for backing CheckEnv proof"
+  BatchVerifier.select parsed
+  if isShrunk then
+    let vctx ← FormalAggregate.verifyContext parsed
+    let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
+    let stmt ← ClaimPolicy.admit parsed wrapper.claim (route := vctx.route true (zk := isZk))
+    let rc ← FormalAggregate.verifyShrunkProofWith parsed proofAddr wrapper stmt (some vctx)
+    unless rc == 0 do
+      throw <| IO.userError s!"backing shrunk STARK proof {proofAddr} failed verification"
+  else if isAggr then
+    let vctx ← FormalAggregate.verifyContext parsed
+    let _ ← ClaimPolicy.admit parsed wrapper.claim (route := vctx.route false)
+    FormalAggregate.verifyAggrWrapper vctx wrapper
+  else
+    let rc ← VerifyCmd.runVerifyCmd parsed
+    unless rc == 0 do
+      throw <| IO.userError s!"backing IxVM proof {proofAddr} failed verification (must be stored at {proofAddr})"
+  return (proofAddr, root)
 
 private def readInclusionBytes (input : String) : IO ByteArray := do
   let path : System.FilePath := input
@@ -250,29 +289,34 @@ def runMarginVerify (p : Cli.Parsed) : IO UInt32 := do
     let table? ← match p.flag? "table" with
       | some tf => some <$> loadTableFile (tf.as! String)
       | none => pure none
-    let root ← match p.flag? "root", p.flag? "proof", table? with
+    let (root, proofVerified) ← match p.flag? "root", p.flag? "proof", table? with
       | some rf, _, _ =>
         let r ← addrOfHex! "root" (rf.as! String)
+        let mut verified := false
         if let some pf := p.flag? "proof" then
-          let (proofAddr, claimRoot) ← readCheckEnvRootFromProof (pf.as! String)
+          let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof (pf.as! String)
           if claimRoot != r then
             throw <| IO.userError
               s!"proof {proofAddr} commits to root {claimRoot}, mismatching --root {r}"
+          verified := true
         if let some t := table? then
           if t.root != r then
             throw <| IO.userError
               s!"table root {t.root} mismatches --root {r}"
-        pure r
+        pure (r, verified)
       | none, some pf, _ =>
-        let (proofAddr, claimRoot) ← readCheckEnvRootFromProof (pf.as! String)
+        let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof (pf.as! String)
         if let some t := table? then
           if t.root != claimRoot then
             throw <| IO.userError
               s!"table root {t.root} mismatches proof {proofAddr} root {claimRoot}"
-        pure claimRoot
-      | none, none, some t => pure t.root
+        pure (claimRoot, true)
+      | none, none, some t => pure (t.root, false)
       | none, none, none =>
         throw <| IO.userError "must specify --root <64-hex>, --proof <agg-proof>, or --table <json>"
+    unless proofVerified do
+      IO.eprintln s!"note: checking Merkle inclusion against unverified root {root} \
+        (pass --proof <proof> to cryptographically verify the backing CheckEnv proof)"
     let explicitLeaf? ← match p.flag? "leaf", p.flag? "const" with
       | some _, some _ =>
         throw <| IO.userError "cannot combine --leaf and --const"
@@ -280,9 +324,14 @@ def runMarginVerify (p : Cli.Parsed) : IO UInt32 := do
       | none, some cf =>
         let cname := cf.as! String
         match table?, p.flag? "ixe" with
-        | some t, _ => some <$> IO.ofExcept (t.resolveTarget cname)
+        | some t, _ =>
+          let src := (p.flag? "table").map (·.as! String) |>.getD "<table JSON>"
+          IO.eprintln s!"note: name {cname} taken from {src}, not authenticated (inclusion proofs bind the anonymous leaf address only)"
+          some <$> IO.ofExcept (t.resolveTarget cname)
         | none, some ixeFlag =>
-          let env ← loadIxe (ixeFlag.as! String)
+          let ixePath := ixeFlag.as! String
+          IO.eprintln s!"note: name {cname} taken from {ixePath}, not authenticated (inclusion proofs bind the anonymous leaf address only)"
+          let env ← loadIxe ixePath
           let entry ← resolveNameInEnv env cname
           pure (some entry.address)
         | none, none =>

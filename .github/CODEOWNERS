@@ -1,0 +1,15 @@
+# Require explicit code-owner review on formal-proof manifests, cryptographic
+# key/artifact pins, and CI trust gates (IX-39).
+/tools/formal-aiur.keys @argumentcomputer/ix-reviewers
+/tools/ixvm-c*.json @argumentcomputer/ix-reviewers
+/Ix/Cert/Security/ClosureManifest.lean @argumentcomputer/ix-reviewers
+/Ix/Cert/ProgramBridge/Audit.lean @argumentcomputer/ix-reviewers
+/Ix/Cert/Aggr/RecursionAudit.lean @argumentcomputer/ix-reviewers
+/Ix/Cert/MultiStark/Audit.lean @argumentcomputer/ix-reviewers
+/IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean @argumentcomputer/ix-reviewers
+/IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CheckNonVacuityWitnesses.lean @argumentcomputer/ix-reviewers
+/IxCK/Kernel/Audit.lean @argumentcomputer/ix-reviewers
+/.github/workflows/ @argumentcomputer/ix-reviewers
+/.github/actions/ @argumentcomputer/ix-reviewers
+/Scripts/KernelReplay.lean @argumentcomputer/ix-reviewers
+/Scripts/CheckCiFilters.lean @argumentcomputer/ix-reviewers

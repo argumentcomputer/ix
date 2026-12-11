@@ -17,7 +17,7 @@ on:
   # entries fall back to `main`'s snapshot) and the S3 `.ixa` artifact cache
   # stays warm.
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   workflow_dispatch:
 
 permissions:
@@ -124,7 +124,9 @@ jobs:
               - 'MultiStark/**'
               - 'IxCCAiur/**'
               - 'Scripts/SourceHygiene.lean'
+              - 'Scripts/CheckDocs.lean'
               - 'Scripts/CheckCiFilters.lean'
+              - 'docs/**'
               - 'Scripts/CheckTcbDisjointness.lean'
               - 'Scripts/CheckVerifierLinkage.lean'
               - 'Scripts/FriSecurity.lean'
@@ -255,6 +257,8 @@ jobs:
               - 'Ix.lean'
               - 'Ix/**'
               - 'IxCK/**'
+              - 'IxCC/**'
+              - 'IxCCAiur/**'
               - 'Aiur/**'
               - 'IxVM_A/**'
               - 'MultiStark/**'
@@ -524,7 +528,9 @@ jobs:
           run_kernel_bridge=false
 
           if [ "$is_push" = "true" ]; then
-            # Push to main only warms build/artifact caches; tests already ran on the PR.
+            # Run verification gates on pushes as well as PRs (IX-41 / IX-45).
+            run_quick=true
+            run_lints=true
             [ "$rust" = "true" ] && run_rust=true
             [ "$cuda" = "true" ] && run_cuda=true
             if [ "$host" = "true" ] || { [ "$is_draft" = "false" ] && [ "$formal" = "true" ]; }; then
@@ -532,6 +538,7 @@ jobs:
             fi
             [ "$kernel" = "true" ] && run_kernel=true
             [ "$formal" = "true" ] && run_formal_build=true
+            [ "$formal" = "true" ] && run_formal_tests=true
             [ "$refinement" = "true" ] && run_refinement=true
             [ "$ixcc" = "true" ] && run_ixcc=true
             [ "$ixcc_aiur" = "true" ] && run_ixcc_aiur=true
@@ -567,6 +574,7 @@ jobs:
           ixvmc_trees=(
             HEAD:lean-toolchain HEAD:lake-manifest.json
             HEAD:Ix HEAD:IxCK HEAD:IxCC HEAD:IxCCAiur HEAD:Aiur
+            HEAD:crates/aiur HEAD:crates/ixvm
             HEAD:tools/formal-aiur.keys
           )
           if git cat-file -e HEAD:tools/ixvm-c.pin.json 2>/dev/null; then
@@ -851,10 +859,11 @@ jobs:
           if [ "$(cat .lake/host-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
             lake build --wfail IxTests ixon-primitives ixon-tests
           fi
-      - name: Check CI path-filter coverage of closure manifests and TCB disjointness
+      - name: Check CI path-filter coverage of closure manifests, docs, and TCB disjointness
         run: |
           lake env lean --run Scripts/CheckCiFilters.lean --self-test
           lake env lean --run Scripts/CheckCiFilters.lean
+          lake env lean --run Scripts/CheckDocs.lean --check-claim-policy
           lean --run Scripts/CheckTcbDisjointness.lean
       - name: Run primary IxTests
         run: lake env .lake/build/bin/IxTests -j 16
@@ -1293,13 +1302,16 @@ jobs:
           lake env MultiStark/.lake/build/bin/stark-export export-trace "${{ runner.temp }}/ci-artifacts/aggregate.ixa" --aggregate &
           p3=$!
           wait "$p1" "$p2" "$p3"
-      # The compiler theorems read a send or memory lookup as present exactly
-      # when its enable is 1, while the AIR uses the enable as the lookup's
-      # multiplicity: every enable must be boolean on satisfying rows. No
-      # theorem states it for the final chips, so it is decided here.
+      # The compiler theorems (`Aiur.Tiling.Enables.checkChipEnables` /
+      # `boolean_of_checkChipEnables`) read a send or memory lookup as present
+      # exactly when its enable is 1, while the AIR uses the enable as the
+      # lookup's multiplicity: every enable must be boolean on satisfying rows.
+      # Decided here across all exported `.ixa` artifacts, including pinned
+      # compiled `ixvm-c.ixa`.
       - name: Check every lookup enable of the exported artifacts is boolean
         run: |
           target/release/examples/check_enables --self-test \
+            "${{ runner.temp }}/ci-ixvmc/ixvm-c.ixa" \
             "${{ runner.temp }}/ci-artifacts/ixvm.ixa" \
             "${{ runner.temp }}/ci-artifacts/recursion.ixa" \
             "${{ runner.temp }}/ci-artifacts/aggregate.ixa"
@@ -1461,73 +1473,71 @@ jobs:
             --tree IxVM_A_Refinement:IxVM_A_Refinement $roots
           lake build --wfail kernel-trust-surface
           lake env .lake/build/bin/kernel-trust-surface
-          if [ "$IS_PUSH" != "true" ]; then
-            lake env lean --run Scripts/CheckCiFilters.lean
-            pinned=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxVM_A_Refinement/Endpoint/ClosureManifest.lean)
-            test -n "$pinned"
-            printf '%s  Tests/Fixtures/circuit-composed-closure-manifest.txt\n' "$pinned" | sha256sum -c -
-            pinned128=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Security128ClosureManifest.lean)
-            test -n "$pinned128"
-            printf '%s  Tests/Fixtures/security-128-closure-manifest.txt\n' "$pinned128" | sha256sum -c -
-            pinnedst=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/StatementClosureManifest.lean)
-            test -n "$pinnedst"
-            printf '%s  Tests/Fixtures/statement-closure-manifest.txt\n' "$pinnedst" | sha256sum -c -
-            pinnedac=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/AiurCompressionClosureManifest.lean)
-            test -n "$pinnedac"
-            printf '%s  Tests/Fixtures/aiur-compression-closure-manifest.txt\n' "$pinnedac" | sha256sum -c -
-            pinnedr05=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Security/ClosureManifest.lean)
-            test -n "$pinnedr05"
-            printf '%s  Tests/Fixtures/release-05-closure-manifest.txt\n' "$pinnedr05" | sha256sum -c -
-            lake env leanchecker \
-              IxVM_A.CompiledCert \
-              IxVM_A_Refinement.Endpoint.ComposedResidual \
-              IxVM_A_Refinement.Endpoint.ClosureAudit \
-              IxVM_A_Refinement.Endpoint.Companions \
-              IxVM_A_Refinement.Endpoint.ConsistencyCorollary \
-              IxVM_A_Refinement.Endpoint.ComposedResidualAudit \
-              Ix.IxVM_A.ConsistencyAudit \
-              Ix.IxVM.ConsistencyModelAudit \
-              Ix.IxVM_A.Refinement.Audit \
-              Ix.Cert.Compile \
-              Ix.Cert.MultiStark.Audit \
-              Ix.Cert.MultiStarkRefinement.Audit \
-              Ix.Cert.Aggr.Audit \
-              Ix.Cert.Aggr.MonolithicRom \
-              Ix.Cert.Aggr.RecursionAudit \
-              Ix.Cert.Aggr.RecursionChainAudit \
-              Ix.Cert.Aggr.FixedIxvmKey \
-              Ix.Cert.Aggr.CompiledLeaf \
-              Ix.Cert.Compression.Audit \
-              Ix.Cert.Compression.Bls12381.Audit \
-              Ix.Cert.Compression.StarkShrinkerAudit \
-              Ix.Cert.AiurCompression.Audit \
-              Ix.Cert.MultiStark.Security128Audit \
-              Ix.Cert.Aggr.Security128Audit \
-              Ix.Cert.Compression.Security128Audit \
-              Ix.Cert.Security128ClosureManifest \
-              Ix.Cert.StatementClosureManifest \
-              Ix.Cert.AiurCompressionClosureManifest \
-              Ix.Cert.Security.SecurityAudit \
-              Ix.Cert.Security.ParamBridge \
-              Ix.Cert.Security.ClosureManifest \
-              Ix.Cert.Security.Security128PqAudit \
-              Ix.Cert.Crypto.AxiomAudit \
-              Ix.Cert.IxVMBridge.Audit \
-              Ix.Cert.IxVMBridge.EndToEnd \
-              Ix.Cert.MultiStark.FormalKeyAudit \
-              Ix.Cert.MultiStarkSource.Audit \
-              Ix.Cert.ProgramBridge.Audit \
-              Ix.Cert.RecordSectionsBridge
-            tmp=$(mktemp -d)
-            {
-              echo "import IxCK.Kernel.Audit.Axioms"
-              find IxVM_A_Refinement -name '*.lean' | sort |
-                sed -e 's/\.lean$//' -e 's#/#.#g' -e 's/^/import /'
-              echo "#guard_module_axioms_under IxVM_A_Refinement Ix.IxVM_A.Consistency Ix.IxVM.Consistency IxCK.Kernel.Model IxCK.Kernel.Semantics"
-            } > "$tmp/RefinementAxioms.lean"
-            lake env lean -DwarningAsError=true "$tmp/RefinementAxioms.lean"
-            rm -rf "$tmp"
-          fi
+          lake env lean --run Scripts/CheckCiFilters.lean
+          pinned=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxVM_A_Refinement/Endpoint/ClosureManifest.lean)
+          test -n "$pinned"
+          printf '%s  Tests/Fixtures/circuit-composed-closure-manifest.txt\n' "$pinned" | sha256sum -c -
+          pinned128=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Security128ClosureManifest.lean)
+          test -n "$pinned128"
+          printf '%s  Tests/Fixtures/security-128-closure-manifest.txt\n' "$pinned128" | sha256sum -c -
+          pinnedst=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/StatementClosureManifest.lean)
+          test -n "$pinnedst"
+          printf '%s  Tests/Fixtures/statement-closure-manifest.txt\n' "$pinnedst" | sha256sum -c -
+          pinnedac=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/AiurCompressionClosureManifest.lean)
+          test -n "$pinnedac"
+          printf '%s  Tests/Fixtures/aiur-compression-closure-manifest.txt\n' "$pinnedac" | sha256sum -c -
+          pinnedr05=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Security/ClosureManifest.lean)
+          test -n "$pinnedr05"
+          printf '%s  Tests/Fixtures/release-05-closure-manifest.txt\n' "$pinnedr05" | sha256sum -c -
+          lake env leanchecker \
+            IxVM_A.CompiledCert \
+            IxVM_A_Refinement.Endpoint.ComposedResidual \
+            IxVM_A_Refinement.Endpoint.ClosureAudit \
+            IxVM_A_Refinement.Endpoint.Companions \
+            IxVM_A_Refinement.Endpoint.ConsistencyCorollary \
+            IxVM_A_Refinement.Endpoint.ComposedResidualAudit \
+            Ix.IxVM_A.ConsistencyAudit \
+            Ix.IxVM.ConsistencyModelAudit \
+            Ix.IxVM_A.Refinement.Audit \
+            Ix.Cert.Compile \
+            Ix.Cert.MultiStark.Audit \
+            Ix.Cert.MultiStarkRefinement.Audit \
+            Ix.Cert.Aggr.Audit \
+            Ix.Cert.Aggr.MonolithicRom \
+            Ix.Cert.Aggr.RecursionAudit \
+            Ix.Cert.Aggr.RecursionChainAudit \
+            Ix.Cert.Aggr.FixedIxvmKey \
+            Ix.Cert.Aggr.CompiledLeaf \
+            Ix.Cert.Compression.Audit \
+            Ix.Cert.Compression.Bls12381.Audit \
+            Ix.Cert.Compression.StarkShrinkerAudit \
+            Ix.Cert.AiurCompression.Audit \
+            Ix.Cert.MultiStark.Security128Audit \
+            Ix.Cert.Aggr.Security128Audit \
+            Ix.Cert.Compression.Security128Audit \
+            Ix.Cert.Security128ClosureManifest \
+            Ix.Cert.StatementClosureManifest \
+            Ix.Cert.AiurCompressionClosureManifest \
+            Ix.Cert.Security.SecurityAudit \
+            Ix.Cert.Security.ParamBridge \
+            Ix.Cert.Security.ClosureManifest \
+            Ix.Cert.Security.Security128PqAudit \
+            Ix.Cert.Crypto.AxiomAudit \
+            Ix.Cert.IxVMBridge.Audit \
+            Ix.Cert.IxVMBridge.EndToEnd \
+            Ix.Cert.MultiStark.FormalKeyAudit \
+            Ix.Cert.MultiStarkSource.Audit \
+            Ix.Cert.ProgramBridge.Audit \
+            Ix.Cert.RecordSectionsBridge
+          tmp=$(mktemp -d)
+          {
+            echo "import IxCK.Kernel.Audit.Axioms"
+            find IxVM_A_Refinement -name '*.lean' | sort |
+              sed -e 's/\.lean$//' -e 's#/#.#g' -e 's/^/import /'
+            echo "#guard_module_axioms_under IxVM_A_Refinement Ix.IxVM_A.Consistency Ix.IxVM.Consistency IxCK.Kernel.Model IxCK.Kernel.Semantics"
+          } > "$tmp/RefinementAxioms.lean"
+          lake env lean -DwarningAsError=true "$tmp/RefinementAxioms.lean"
+          rm -rf "$tmp"
 
   formal-check:
     name: Formal claims, recursion & aggregation
@@ -1689,6 +1699,7 @@ jobs:
           IX_IXVM_COMPILED_ARTIFACT: ${{ runner.temp }}/ci-ixvmc/ixvm-c.ixa
           IX_AIUR_ARTIFACT: ${{ runner.temp }}/ci-artifacts/ixvm.ixa
           IX_AGGR_ARTIFACT: ${{ runner.temp }}/ci-artifacts/aggregate.ixa
+          IX_AGGR_FIXED_IXVM_VK: "0"
           IX_AIUR_HOST: ${{ runner.temp }}/ci-hosts/ixvm-proof
           IX_PROVER_HOST: ${{ runner.temp }}/ci-hosts/ix-prover
           IX_STARK_HOST: ${{ runner.temp }}/ci-hosts/stark-verifier

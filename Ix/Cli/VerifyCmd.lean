@@ -123,12 +123,14 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
           let entry ← IO.ofExcept (Ix.DynamicLink.deLinkedCircuitEntry ebytes)
           entries := entries.push entry
         pure (some entries)
+    let pol ← IO.ofExcept (ClaimPolicy.ofParsedChecked p)
     let rawVkInputs := (p.flag? "dynamic-vk").map (·.as! (Array String)) |>.getD #[]
     let mut validatedVks : Array Address := #[]
     let pureAggr := FormalAiur.productionSelected p .aggregation
     for vkInput in rawVkInputs do
       let vkBytes ← readBytesInput vkInput
       let vkAddr ← ClaimPolicy.validateExternalVkBytesForMode vkBytes pureAggr
+      IO.ofExcept (ClaimPolicy.checkExternalVkDynamicArities vkBytes vkAddr pol.allowedDynamicCircuits)
       validatedVks := validatedVks.push vkAddr
     let inputs := p.variableArgsAs! String
     if inputs.isEmpty then
@@ -335,6 +337,8 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "linked-entry" : Array String; "Path or 64-hex store address of a canonical LinkedCircuitEntry (0xE8 0x0F) preimage required to audit a validator 12/13 LinkedClaim passed via --dynamic-claim."
     "dynamic-vk" : Array String; "Path or 64-hex store address of the raw Protocol v6 Multi-STARK verifying key (.vk) backing an --allow-dynamic-circuit or --allow-linked-circuit entry; structurally and security-floor validated on the host before admission."
     "allow-custom-binding"; "Accept a claim relative to a role binding other than the default role table (when no verified --binding-proof discharges it), or to a literal class (which no theorem covers)."
+    "allow-custom-literal-support"; "With --binding-proof on a custom role table: accept custom literal-support role bindings (checked by type only, while keeping True and True.intro pinned, matching ixck check --allow-custom-literal-support)."
+    "require-theorem"; "Refuse any proof whose verification route reports `theorem: none` (e.g. --rust-verifier, --dev-keys, --allow-uncertified-ixvm, --allow-custom-binding without --binding-proof, or non-typing claims)."
     "allow-eval-claim"; "Accept an eval claim (an output is its input's normal form), which no theorem states."
     "allow-axioms"; "Accept a claim that depends on axioms beyond the standard three."
     "allow-assumed-binding"; "Accept a claim that assumes its role binding meets the specifications, with no binding proof."

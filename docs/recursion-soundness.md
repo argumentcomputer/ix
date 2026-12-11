@@ -21,7 +21,7 @@ pairing-wrapped pipeline, §12).
 at `927cad7` (`927cad76872db0ee2c67ec04f678a1ea327e5920`, tree-identical to Release 0.5
 `0afd393`; earlier sections below were originally tested against local checkpoint `23b90ca`).
 
-**Release `0.5.0` status note (202-root `CompiledIxVMClosureManifest`):** Building directly on
+**Release `0.5.0` status note (214-root `CompiledIxVMClosureManifest`):** Building directly on
 the recursion model and `ChildKnowledgeAfter` boundary documented here, Release `0.5.0` closes:
 - Direct source refinements of all three shipped narrow outer shrinker circuits
   (`MultiStark.StarkShrinkNarrow.recursionProgram`, `compressWrapProgram`, and
@@ -38,13 +38,14 @@ the recursion model and `ChildKnowledgeAfter` boundary documented here, Release 
   `CompiledIxVMOuterE2E`, `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`,
   `FrontendTiling2E2E`, `FrontendMultiHopE2E`, `CompiledIxVMDlcOuterE2E`, and
   `CompressWrapMultiHopE2E`, `ShippedCompressWrapMultiHopE2E`, and `CompiledIxVMOuterExtract`
-  (all pinned in the 202-root, `54,515`-constant `CompiledIxVMClosureManifest`, `aa927aaf...`,
+  (all pinned in the 214-root, `57,121`-constant `CompiledIxVMClosureManifest`, `b9baa4df...`,
   standard Lean axioms only);
 - Single-shared-QRO multi-circuit and full-stack post-quantum theorems (`CompiledIxVMOuterQrom`,
-  `CompiledIxVMFullQrom`, plus 1-shard transparent & hiding outer compact QRO in the 78-root
-  `Release05.ClosureManifest`).
+  `CompiledIxVMFullQrom`, plus 1-shard transparent & hiding outer compact QRO in the 86-root
+  `Ix.Cert.Security.ClosureManifest`).
 - **Preserved honest boundaries:** Classical ROM recursive hops remain conditional on
-  `ChildKnowledgeAfter` (§3a); multi-circuit and multi-hop standard-QRO theorems verify explicit
+  `ChildKnowledgeAfter` (§3a); **single-outermost-proof QROM recursive extraction is NOT proved in 0.5**
+  (deferred to Wave 4) — multi-circuit and multi-hop standard-QRO theorems verify explicit
   witnesses / explicit per-hop proofs against one shared QRO (no quantum rewinding or hidden-inner
   `ChildKnowledgeAfter`); and discharging the lenient mirror into CertiFRI's
   `Pinned.verifyBatchBytesPinned` retains `SampleBound 64` / `SampleBound 256`,
@@ -742,7 +743,7 @@ completes direct end-to-end source refinement of all three `MultiStark.StarkShri
 `Refine.Lenient.verifyMultiStarkProofPureF` / `CompressWrapPure.verifyRootBytes` (both lenient and
 strict fuel-64) in `IxCCAiur/IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
 and composes them with the production handwritten aggregators (`MultiStark.aggregateProgram` and
-`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 202-root
+`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 214-root
 `CompiledIxVMClosureManifest`.
 
 Further gaps:
@@ -1207,7 +1208,7 @@ Mathlib FFT measurements answer different performance questions.
   `hExtract`, which asserts that a forgery yields an oracle-supported transcript that is not
   doomed. That hypothesis carries the whole extraction argument and is free; the
   `starkTensor` instance also needs `shards ≤ 2`. Its bounds are conditional on `hExtract`.
-* `aggregated_root_sound*` (`Ix.Cert.Aggr.EndToEnd`) and `acceptedAggrTree_refines_derivation19`
+* `Ix.Cert.Aggr.aggregated_root_sound*` (`Ix/Cert/Aggr/EndToEnd.lean`) and `acceptedAggrTree_refines_derivation19`
   are deterministic statements about one accepted tree. They say nothing about whether the child
   proofs carry true statements; that composition is §6c, under the recursive-composition
   assumption.

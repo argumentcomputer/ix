@@ -1511,15 +1511,71 @@ def compiledAggrTests : IO Spec := do
     itBool "FormalAggregate.shouldAutoAmortizeBinding and prove --no-assume-binding guard behave and fail closed"
       (autoBindingDecisionOk && autoBindingCliOk)
 
+/-- Unit tests for `IX-7`: pinned literal-support role enforcement on non-default role tables
+paired with `--binding-proof`, fail-closed missing-bytes refusal, `--allow-custom-literal-support`
+opt-in, and non-default role-table statement notices. -/
+def pinnedLiteralSupportTests : IO Spec := do
+  let spec ← IO.ofExcept Ix.SpecDigest.specDigest
+  let defaultTable ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
+  let defaultTbl ← IO.ofExcept Ix.Kernel.Reader.defaultTable
+  -- Swap `String.ofList` to a synthetic address while keeping `True` and `True.intro` pinned.
+  let movedBound := defaultTbl.bound.map fun (r, a) =>
+    if r == .stringOfList then (r, addr "moved-string-of-list") else (r, a)
+  let movedTbl : Ix.Kernel.RoleTable := { defaultTbl with bound := movedBound }
+  let movedBytes := movedTbl.toBytes
+  let movedAddr := Address.admissionHash movedBytes
+  let movedEnv : Ixon.Env := { roleBinding := some { address := movedAddr, bytes := movedBytes } }
+  let movedCtx : Ix.ClaimContext := { spec, binding := movedAddr, axioms := none }
+  let movedClaim : Ix.Claim := .checkEnv movedCtx (addr "root") none
+  -- 1. Missing table bytes refuses fail-closed when customLiteralSupport = false
+  let missingRefused ← failsSaying
+    (checkPinnedLiteralRoles {} defaultTable movedCtx [])
+    "requires role-table bytes"
+  -- 2. Moved `String.ofList` refuses when customLiteralSupport = false
+  let movedRefused ← failsSaying
+    (checkPinnedLiteralRoles {} defaultTable movedCtx [movedEnv])
+    "moves a pinned literal-support role"
+  -- 3. Moved `String.ofList` accepted when customLiteralSupport = true (`True`/`True.intro` stay pinned)
+  let movedOptInOk ← match ← (checkPinnedLiteralRoles { customLiteralSupport := true } defaultTable movedCtx [movedEnv]).toBaseIO with
+    | .ok () => pure true
+    | .error _ => pure false
+  -- 4. Moved `True` trust anchor still refused even with customLiteralSupport = true
+  let movedTrueBound := defaultTbl.bound.map fun (r, a) =>
+    if r == .true then (r, addr "moved-true") else (r, a)
+  let movedTrueBytes := ({ defaultTbl with bound := movedTrueBound } : Ix.Kernel.RoleTable).toBytes
+  let movedTrueAddr := Address.admissionHash movedTrueBytes
+  let movedTrueEnv : Ixon.Env := { roleBinding := some { address := movedTrueAddr, bytes := movedTrueBytes } }
+  let movedTrueCtx : Ix.ClaimContext := { spec, binding := movedTrueAddr, axioms := none }
+  let trustAnchorRefused ← failsSaying
+    (checkPinnedLiteralRoles { customLiteralSupport := true } defaultTable movedTrueCtx [movedTrueEnv])
+    "moves a trust-anchor role"
+  -- 5. Non-default statement always prints "not the default role table" and any unestablished reason
+  let stmtUnest := match statement movedClaim (bindingDischarged := true) (tableAdmitted := false)
+      (unestablished? := some "no env supplied") with
+    | .ok s => (s.splitOn s!"not the default role table {defaultTable}").length > 1 &&
+               (s.splitOn "no env supplied").length > 1
+    | .error _ => false
+  let verifyFlagOk := parseOk verifyCmd ["--allow-custom-literal-support", toString (addr "p")]
+  let compressFlagOk := parseOk compressCmd ["--allow-custom-literal-support", toString (addr "p")]
+  return do
+    itBool "IX-7: custom role table without table bytes refuses fail-closed" missingRefused
+    itBool "IX-7: moved String.ofList role refuses without --allow-custom-literal-support" movedRefused
+    itBool "IX-7: moved String.ofList role accepted with --allow-custom-literal-support" movedOptInOk
+    itBool "IX-7: moved True trust-anchor role still refused even with --allow-custom-literal-support" trustAnchorRefused
+    itBool "IX-7: non-default accept statement names default table and unestablished reason" stmtUnest
+    itBool "IX-7: verify and compress accept --allow-custom-literal-support" (verifyFlagOk && compressFlagOk)
+
 def suite : IO Spec := do
   let standing ← standingTests
   let compiledAggr ← compiledAggrTests
+  let pinnedLiteral ← pinnedLiteralSupportTests
   return do
     unitTests
     kindTests
     statementTests
     standing
     compiledAggr
+    pinnedLiteral
 
 end Tests.ClaimPolicy
 

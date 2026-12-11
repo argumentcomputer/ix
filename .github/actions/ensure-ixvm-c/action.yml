@@ -57,6 +57,7 @@ runs:
           ixvmc_trees=(
             HEAD:lean-toolchain HEAD:lake-manifest.json
             HEAD:Ix HEAD:IxCK HEAD:IxCC HEAD:IxCCAiur HEAD:Aiur
+            HEAD:crates/aiur HEAD:crates/ixvm
             HEAD:tools/formal-aiur.keys
           )
           if git cat-file -e HEAD:tools/ixvm-c.pin.json 2>/dev/null; then

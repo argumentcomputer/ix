@@ -51,7 +51,9 @@ def run (c : Context) (name : String) (command : Array String)
     ("seconds", floatJson ((← seconds) - start))])
   c.report.save
   if (code == 0) != succeeds then
-    fail s!"{name}: unexpected status {code}; see {log}"
+    let body := (← IO.FS.readFile log).trimAscii.toString
+    let tail := if body.length > 1500 then s!"...\n{body.drop (body.length - 1500)}" else body
+    fail s!"{name}: unexpected status {code}; see {log}\n--- log output ---\n{tail}"
   IO.FS.readFile log
 
 def mentions (text needle : String) : Bool :=
@@ -124,9 +126,14 @@ def main (argv : List String) : IO UInt32 := do
       #[("IX_IXVM_COMPILED_ARTIFACT", some artifacts[0]!.toString), ("IX_AIUR_ARTIFACT", none)]
   let backendFlags : Array String := if ixvmA then #["--ixvm-a"] else #[]
   let oppositeBackendFlags : Array String := if ixvmA then #[] else #["--ixvm-a"]
+  let aggrPathStr := artifacts[2]!.toString
+  let isFixedAggr := mentions aggrPathStr "fixed-ixvm" || mentions aggrPathStr "aggregation-c"
+  let aggrFlags : Array String := if !ixvmA && !isFixedAggr then #["--dynamic-aggr"] else #[]
   let mut env : Array (String × Option String) := #[("IX_CUDA", some "0"),
     ("AIUR_TRACE_ONLY_LOOKUPS", some "0"),
-    ("IX_AGGR_ARTIFACT", some artifacts[2]!.toString)] ++ ixvmEnv
+    ("IX_AGGR_ARTIFACT", some aggrPathStr)] ++ ixvmEnv
+  if !ixvmA && !isFixedAggr then
+    env := env.push ("IX_AGGR_FIXED_IXVM_VK", some "0")
   if shared then env := env.push ("IX_PROVER_SHARED_DEVICES", some "1")
   let report ← Report.new out [("success", false), ("devices", toJson devices),
     ("ixvm_a", toJson ixvmA),
@@ -149,20 +156,21 @@ def main (argv : List String) : IO UInt32 := do
     -- Under a 1 KiB record ceiling every claim is bisected down to one
     -- atomic block that still does not fit, which must stop the run.
     let failedManifest := out / "failed.ixes"
-    let text ← run c "ceiling-failure" (#[ix, "prove"] ++ backendFlags ++ #["--aggregate", "--no-cache", "--no-index",
+    let text ← run c "ceiling-failure" (#[ix, "prove"] ++ backendFlags ++ aggrFlags ++ #["--aggregate", "--no-cache", "--no-index",
         "--ixe", tiny, "--ixes", manifest, "--trace-shards", "--jobs", "2", "--exec-jobs", "2",
         "--max-ram", "16", "--out-ixes", failedManifest.toString])
       #[("AIUR_RECORD_MAX_BYTES", some "1024"),
         ("AIUR_HOST_WORKSPACE_BYTES", some (toString (4 * 2 ^ 30))),
         ("AIUR_LANES_CACHE_DIR", some (out / "failed-cache").toString)] (succeeds := false)
     unless mentions text "cannot be split further" do
-      fail "an unsplittable claim over the record ceiling did not stop the run"
+      let tail := if text.length > 1500 then s!"...\n{text.drop (text.length - 1500)}" else text
+      fail s!"an unsplittable claim over the record ceiling did not stop the run\n--- log output ---\n{tail}"
     if ← failedManifest.pathExists then fail "the failed run published a completed manifest"
 
     -- Every join structural: proves, passes the composed verdict, verifies
     -- independently, and resumes from the aggregate cache.
     let structuralManifest := (out / "structural.ixes").toString
-    let structural := #[ix, "prove"] ++ backendFlags ++ #["--aggregate", "--structural-above", "0", "--ixe", tiny,
+    let structural := #[ix, "prove"] ++ backendFlags ++ aggrFlags ++ #["--aggregate", "--structural-above", "0", "--ixe", tiny,
       "--ixes", manifest, "--trace-shards", "--jobs", "2", "--exec-jobs", "2", "--max-ram", "64",
       "--out-ixes", structuralManifest]
     -- With hardened MultiStark::ix_aggr, two CPU lanes of 16 GiB
@@ -173,9 +181,9 @@ def main (argv : List String) : IO UInt32 := do
     let text ← run c "structural" structural cpuEnv
     let root ← rootOf "structural" text
     unless mentions text "composed verdict OK" do fail "the controller skipped the composed verdict"
-    let _ ← run c "structural-verify" (#[ix, "verify"] ++ backendFlags ++ #["--aggregate", "--structural-above", "0",
+    let _ ← run c "structural-verify" (#[ix, "verify"] ++ backendFlags ++ aggrFlags ++ #["--aggregate", "--structural-above", "0",
       "--ixe", tiny, "--ixes", structuralManifest, root])
-    let _ ← run c "structural-cross-backend-reject" (#[ix, "verify"] ++ oppositeBackendFlags ++
+    let _ ← run c "structural-cross-backend-reject" (#[ix, "verify"] ++ oppositeBackendFlags ++ aggrFlags ++
       #["--aggregate", "--structural-above", "0", "--ixe", tiny, "--ixes", structuralManifest, root])
       #[] (succeeds := false)
     -- Exercise the identity-blob half of `formal-aiur-tests pins ROOT` on the
@@ -207,7 +215,7 @@ def main (argv : List String) : IO UInt32 := do
 
     if pipeline then
       let finalManifest := (out / "final.ixes").toString
-      let mut command := #[ix, "prove"] ++ backendFlags ++ #["--aggregate", "--ixe", tiny, "--ixes", manifest,
+      let mut command := #[ix, "prove"] ++ backendFlags ++ aggrFlags ++ #["--aggregate", "--ixe", tiny, "--ixes", manifest,
         "--trace-shards", "--shard-rows", "4194304", "--max-ram", toString pipelineRam,
         "--exec-jobs", "2", "--out-ixes", finalManifest]
       if gpu then
@@ -216,7 +224,7 @@ def main (argv : List String) : IO UInt32 := do
         command := command ++ #["--jobs", "2"]
       let cache := #[("AIUR_LANES_CACHE_DIR", some (out / "pipeline-cache").toString)]
       let address ← rootOf "pipeline" (← run c "pipeline" command cache)
-      let _ ← run c "pipeline-verify" (#[ix, "verify"] ++ backendFlags ++ #["--aggregate", "--ixe", tiny,
+      let _ ← run c "pipeline-verify" (#[ix, "verify"] ++ backendFlags ++ aggrFlags ++ #["--aggregate", "--ixe", tiny,
         "--ixes", finalManifest, address])
       let text ← run c "pipeline-resume" command cache
       unless (← rootOf "pipeline-resume" text) == address do

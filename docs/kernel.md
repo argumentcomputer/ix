@@ -1160,8 +1160,8 @@ Init's addresses requires regeneration; the specifications, `specVersion`
 and the digest stay. Soundness does not depend on the table.
 
 **In IxVM.** The circuit reads a typing claim's roles through the binding its
-context names (`IxVM/IxVM/Source/KernelRoles.lean`) and validates each against the
-same specifications, rendered as circuit terms (`IxVM/IxVM/Source/KernelRoleSpec.lean`,
+context names (`IxVM_A/IxVM_A/Source/KernelRoles.lean`) and validates each against the
+same specifications, rendered as circuit terms (`IxVM_A/IxVM_A/Source/KernelRoleSpec.lean`,
 rendered by `Ix/IxVM/RoleSpecGen.lean`). Groups follow `Role.block`, in an
 order where every `Role.deps` precedes, and a group is validated the first
 time a claim uses one of its roles, under a context that admits only the
@@ -1481,10 +1481,10 @@ interleaved:
    `prim-addrs` and `primitive-address-parity` and
    `lake exe ixon-tests --primitives` must pass.
 3. **The rendered role specifications.** `lake exe ix codegen` rewrites
-   `IxVM/IxVM/Source/KernelRoleSpec.lean`, the role specifications rendered as
+   `IxVM_A/IxVM_A/Source/KernelRoleSpec.lean`, the role specifications rendered as
    circuit terms by `Ix/IxVM/RoleSpecGen.lean`, which change with `specVersion`
    or the specification digest; `lake exe ix codegen --check` must pass. The
-   other IxVM modules (`IxVM/IxVM/Source/*.lean`) are source, written by hand.
+   other IxVM modules (`IxVM_A/IxVM_A/Source/*.lean`) are source, written by hand.
 4. **Fixtures.** `lake exe ixon-tests --export-fixtures`
    writes `claims.tsv` to `$IX_IXON_TEST_DIR`; copy it into `Tests/Fixtures/ixon/` after
    `lake exe ixon-tests` validates them. If they moved, so did the

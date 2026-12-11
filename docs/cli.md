@@ -27,7 +27,7 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `ix
 | `ix prove-binding <file.ixe>` | Prove a `Binding` claim asserting that an environment's role table satisfies this build's `Ix.SpecDigest`. |
 | `ix aggregate ...` | Fold proved shards or subtrees into a single root proof (supports `--ixc <catalog-dir>`, `--plan-only`, `--subtree <slot>`, `--structural-above N`, `--wrap-root`). |
 | `ix catalog ...` | Inspect and manage multi-toolchain `.ixc` proof catalogs. |
-| `ix compress --stark\|--stark-zk <root-proof>` | Shrink an aggregate `CheckEnv` or `Catalog` root into a compact transparent (`v6`) or hiding (`v6-zk`) Endpoint 1 STARK (`IXSTARK6` v3, `1..=8` hops). Pass `--compact` for `ULTRA_COMPACT_400KB_ZK`, `--spill-dir <dir>` for disk-backed `lb=4` LDE spilling, `--gpu-device N` on CUDA builds, or `--dev-keys` for unpinned development keys (marked non-production; verified with `theorem: none`). |
+| `ix compress --stark\|--stark-zk <root-proof>` | Shrink an aggregate `CheckEnv` or `Catalog` root into a compact transparent (`v6`) or hiding (`v6-zk`) Endpoint 1 STARK (`IXSTARK6` v3). Defaults to `ULTRA_COMPACT_400KB_ZK` (`lb=4, q=55, qpow=30`) with 1-hop `compiled-trace-v1` (~5 MiB); pass `--balanced` for `COMPACT_400KB_BALANCED` (`lb=4, q=58, qpow=28`), `IX_AIUR_SHRINK_FAST_POW=1` for `COMPACT_400KB_FAST` (`lb=4, q=62, qpow=24`), `--multihop` / `--tiling2-bundle <dir>` for multi-hop `lean-tiling2-v1` (~400 KiB, `1..=8` hops), `--spill-dir <dir>` for disk-backed `lb=4` LDE spilling, `--gpu-device N` on CUDA builds, or `--dev-keys` for unpinned development keys (marked non-production; verified with `theorem: none`). |
 | `ix verify [flags] <proof...>` | Verify single, aggregate, catalog, dynamic-link, or shrunk `IXSTARK6` v3 STARK proofs under fail-closed claim policy (see §4). |
 | `ix addr-of` / `ix name-of` / `ix pack` / `ix merge` / `ix check` | Store inspection, name/address lookup, bundle packing, and environment utilities. |
 | `ix serve` / `ix connect` | Peer-to-peer object/proof transfer over `iroh` (Linux builds with `net`). |
@@ -45,7 +45,7 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `ix
 ## 4. `ix verify` Safety Gates and Verification Modes
 
 ### Verifier backend selection
-- **Default:** Dual agreement of the Lean verifier (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`), pure-Lean production verifier (`PinnedVerifier.verifyBytesPinnedProduction`), and Rust verifier against keys pinned in [`tools/formal-aiur.keys`](../tools/formal-aiur.keys). For shrunk `IXSTARK6` v3 outer proofs, `ix verify` runs CertiFRI's strict compact Lean verifier `OuterCompact.outerAcceptsStrict` (`rejectInactivePreprocessed := true`, discharging Option B `MixedCompact` fixed-activity checks live) alongside the Rust shrinker verifier.
+- **Default:** Dual agreement of the Lean verifier (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`), pure-Lean production verifier (`Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction`), and Rust verifier against keys pinned in [`tools/formal-aiur.keys`](../tools/formal-aiur.keys). For shrunk `IXSTARK6` v3 outer proofs, `ix verify` runs CertiFRI's strict compact Lean verifier `Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict` (`rejectInactivePreprocessed := true`, discharging Option B `MixedCompact` fixed-activity checks live) alongside the Rust shrinker verifier.
 - **`--ixvm-vk <vk>` / `--aggr-vk <vk>`:** Pure-Lean production path — loads no `.ixa` artifact and invokes **no Rust verifier** for batch verification (key must match `tools/formal-aiur.keys`). When `--aggr-vk` is paired with `--dynamic-claim --dynamic-vk`, external VK validation also runs strictly in pure Lean (`ClaimPolicy.validateExternalVkBytesPure`, zero Rust FFI).
 - **`--outer-vk <vk>` / `--outer-vk-digest <hex>` / `--outer-meta <meta.json>` / `--outer-meta-digest <hex>`:** Pinned-VK verification for `1..=8`-hop `lean-tiling2-v1` `IXSTARK6` v3 outer proofs (admitted alongside `1`-hop `compiled-trace-v1` in `tools/formal-aiur.keys`). `--outer-meta` supplies the JSON metadata (`entrypoint`, `shard_width`, `request_template`, and `hop_pins`) checked live by `OuterCompact.outerClaimOkTiling2Checked` across `1..=8` hops together with `OuterCompact.outerAcceptsStrict`, `OuterCompact.outerKeyChecksPinnedVk`, and `FormalAggregate.validateOuterInputs` (cross-checking Rust-returned `zk`, pinned `key`, and `fixed` emptiness); both `--outer-vk-digest` and `--outer-meta-digest` are required without `--dev-keys` whenever `--outer-vk` / `--outer-meta` is a file path (a 64-hex store address self-authenticates).
 - **`--ixvm-compiled <path.ixa>` / `--ixvm-compiled-pin <pin.json>` / `--ixvm-compiled-digest <hex>` / `--ixvm-compiled-vk-digest <hex>` / `--ixvm-compiled-entry <idx>` / `--fixed-ixvm-vk`:** Prove, aggregate, compress, and verify against a certified `IxCCAiur`-compiled IxVM artifact (`ixcc-aiur --certified-build --preset ixvm`). Wired end-to-end across standalone `ix prove` / `ix verify`, `ix prove --aggregate` / `--lanes` / `--compress`, `ix aggregate`, `ix compress --stark` / `--stark-zk`, and `ix verify --aggregate` (supporting both dynamic `MultiStark::ix_aggr` and `--fixed-ixvm-vk` `MultiStark.FixedIxvmKey`, as well as the pure-Lean zero-FFI `--ixvm-vk` + `--aggr-vk` path). Enforces `<path>.pin.json` (`ixcc-aiur-pin/1`) fail-closed (`row_cap ∈ [1, 2^39]`, `certified_build`, `certified_artifact`, `params_entry`, `fuel_erase_min`: `--preset ixvm` defaults to `fuel_erase_min = 2^61` at the full Goldilocks `row_cap = 2^39` ceiling, while retaining `row_cap = 2^30` / `fuel_erase_min = 2^55` for bounded standalone runs — see [security.md](security.md) §3), runs C6-weighted `row_cap` validation on leaf proofs (`batchProofShardRowSum` / `check_proof_row_cap_weighted`), enforces the fail-closed `2^39` aggregator guard (`FormalAggregate.checkAggregatorRowCapHfuel`) whenever aggregating compiled leaves, and refuses legacy/external flags (`--l3-verifier`, `--aiur-gl`, `--aiur-chain`, `--dynamic-claim`). Requires an authoritative pin (no `ixvm-c` pin is committed in `tools/formal-aiur.keys` yet, so production callers pass `--ixvm-compiled-digest` / `--ixvm-compiled-vk-digest`, plus `--ixvm-compiled-pin` and `--ixvm-compiled-entry` on pure-Lean `--aggregate` verification) unless `--dev-keys` is passed (not production-secure); pass `--allow-uncertified-ixvm` only to opt in to uncertified compiled artifacts.
@@ -53,8 +53,11 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `ix
 - **`--dev-keys`:** Accept unpinned development `IXSTARK6` v3 proofs (prints warning, always reports `theorem: none`; not production-secure).
 
 ### Policy gates (fail-closed by default)
-- **`--binding-proof <proof>`:** Verify a `Binding` proof alongside typing proofs to discharge a custom role table without weakening policy.
-- **`--binding-env <file.ixe>`:** Run diagnostic off-circuit kernel table admission (does **not** waive `--allow-custom-binding`).
+- **`--require-theorem`:** Refuse any proof whose verification route prints `theorem: none` (for example `--rust-verifier`, `--dev-keys`, `--allow-uncertified-ixvm`, `--allow-custom-binding` without `--binding-proof`, or non-typing claims).
+- **`--qrom64`:** Enforce the concrete `BatchLogDegLE` trace-degree caps required for the 64.0-bit (quantum oracle queries) ideal-sponge standard-QRO single-proof bounds (without `--qrom64`, full-cap ~61.5-bit single-proof QRO bounds apply; see [security.md](security.md)).
+- **`--binding-proof <proof>`:** Verify a `Binding` proof alongside typing proofs to discharge a custom role table without weakening policy. For non-default role tables, pinned literal-support roles (`Role.pinnedToReference`, e.g. `String.ofList`) are also enforced against the default role table (using `--binding-env`, `--ixe`, or the store) unless `--allow-custom-literal-support` is passed, matching `ixck check`.
+- **`--allow-custom-literal-support`:** With `--binding-proof` on a non-default role table, accept custom literal-support bindings (checked by type only, keeping `True` and `True.intro` pinned) and emit a warning.
+- **`--binding-env <file.ixe>`:** Run diagnostic off-circuit kernel table admission (does **not** waive `--allow-custom-binding`) and supply role-table bytes for pinned literal-support verification.
 - **`--allow-custom-binding`:** Accept a non-default role binding without `--binding-proof`, or a custom literal class.
 - **`--allow-axioms` / `--allow-assumptions` / `--allow-assumed-binding`:** Opt into extra axioms, undischarged assumption trees, or assumed bindings.
 - **`--allow-eval-claim` / `--allow-contains-claim` / `--allow-reveal-claim` / `--allow-binding-claim`:** Opt into non-typing claim kinds. Shape-18 Mode 2 equality-reflection roots (`EvalDischargedClaim`, validators `14`/`15`) require `--allow-eval-claim` and explicitly report `theorem: none` (distinct from direct typing validators `3`/`4`).
@@ -64,6 +67,16 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `ix
 ### Opt-in disk caches (off by default)
 - `IX_KEY_CHECK_CACHE=1`: Cache validated verifying-key checks on disk.
 - `IX_TABLE_ADMISSION_CACHE=1`: Cache diagnostic `--binding-env` kernel table admission results on disk.
+
+### Consumer trust boundary & 5-step self-compile / audit workflow
+
+Human-readable Lean constant names stored in `.ixe` metadata are **unauthenticated display names**: all kernel and STARK proofs bind content-addressed anonymous Ixon hashes, and user-axiom sets (when `--allow-axioms` is used) collapse to the single 32-byte `Ix.AssumptionTree` root digest. To audit a theorem end-to-end without trusting display metadata:
+
+1. `ix compile MyModule --out mymod.ixe` — self-compile the Lean source and resolve the anonymous address with `ix addr-of MyModule.myTheorem --ixe mymod.ixe`.
+2. `ixck check mymod.ixe` — independently verify the `.ixe` with the standalone certified kernel.
+3. `ix prove "$(ix claim check "$ADDR")" --ixe mymod.ixe` — prove the committed claim (or use `ix shard` + `ix prove --aggregate` for a whole `CheckEnv`).
+4. `ix verify --require-theorem <proof>` — verify fail-closed and refuse any `theorem: none` route (pass `--ixvm-vk` / `--aggr-vk` to remove Rust FFI from batch verification).
+5. `ix check --ixe mymod.ixe` / `ix claim check-env` — cross-check environment membership and confirm the verified `CheckEnv` root digest matches your self-compiled `.ixe`. See [claims.md](claims.md) §3 for details.
 
 ## 5. Legacy Pairing Group: `ix legacy`
 
@@ -87,7 +100,7 @@ Developer-facing commands are grouped under `ix dev` (top-level aliases remain f
 
 ## 7. Certified x86-64 Compiler: `ixcc`
 
-`ixcc` (`lake -d IxCC exe ixcc`, `0` native externs) compiles Ixon closures to certified static Linux x86-64 ELFs (including the standalone `983 KiB` Endpoint 1 STARK verifier ELF, `34.76 ms` median live Linux `stdin` verification):
+`ixcc` (`lake -d IxCC exe ixcc`, `0` native externs) compiles Ixon closures to certified static Linux x86-64 ELFs (including a standalone `983 KiB` Endpoint 1 STARK verifier ELF, `34.76 ms` median live Linux `stdin` verification; byte-ABI EP1 ELF grounding G8 is deferred to Wave 4):
 
 | Command | Summary |
 |---|---|

@@ -142,11 +142,8 @@ def install : IO Unit := do
     Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23
   Ix.Cli.BatchVerifier.installFixed Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyCheck
   Ix.Cli.BatchVerifier.installOuter Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict
-  Ix.Cli.BatchVerifier.installOuterQrom64
-    Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64
   Ix.Cli.BatchVerifier.installOuterKey Ix.Cert.MultiStark.OuterCompact.outerKeyChecks
   Ix.Cli.BatchVerifier.installOuterPinnedKey Ix.Cert.MultiStark.OuterCompact.outerKeyChecksPinnedVk
-  Ix.Cli.BatchVerifier.installOuterClaim outerClaimOkCompat
   Ix.Cli.BatchVerifier.installOuterClaimWide outerClaimOkWideCompatWithEntry
   Ix.Cli.BatchVerifier.installOuterClaimTiling2 outerClaimOkTiling2CheckedAdapter
 

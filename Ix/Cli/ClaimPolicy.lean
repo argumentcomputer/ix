@@ -1,8 +1,10 @@
 module
 public import Cli
+public import Ix.Address.Admission
 public import Ix.AssumptionTree
 public import Ix.ClaimContext
 public import Ix.Cli.TableAdmission
+public import Ix.Cli.BatchVerifier
 public import Ix.DynamicLink.Codec
 public import Ix.Cert.MultiStark.StarkKey
 
@@ -94,6 +96,10 @@ structure Policy where
   /-- `--allow-eval-claim`: accept an `eval` claim, which no theorem states. -/
   eval : Bool := false
   customBinding : Bool := false
+  /-- `--allow-custom-literal-support`: accept a custom role table whose pinned literal-support
+  roles (`Role.pinnedToReference`) differ from the default role table (keeping `True` and
+  `True.intro` pinned, matching `ixck check --allow-custom-literal-support`, IX-7). -/
+  customLiteralSupport : Bool := false
   axioms : Bool := false
   assumedBinding : Bool := false
   assumptions : Bool := false
@@ -224,6 +230,7 @@ def ofParsedChecked (p : Cli.Parsed) : Except String Policy := do
   pure {
     eval := p.hasFlag "allow-eval-claim"
     customBinding := p.hasFlag "allow-custom-binding"
+    customLiteralSupport := p.hasFlag "allow-custom-literal-support"
     axioms := p.hasFlag "allow-axioms"
     assumedBinding := p.hasFlag "allow-assumed-binding"
     assumptions := p.hasFlag "allow-assumptions"
@@ -349,7 +356,10 @@ specification digest, `default` the default role table's address; the rest as
 `refusal`'s arguments. -/
 def typingConditions (spec default : Address) (ctx : Ix.ClaimContext)
     (assumptions : Option Address) (bindingDischarged assumptionsDischarged tableAdmitted : Bool)
-    (route : Route := .direct) : List String :=
+    (route : Route := .direct) (unestablished? : Option String := none) : List String :=
+  let unestNote := match unestablished? with
+    | some why => s!"; kernel table admission not established: {why}"
+    | none => ""
   let table :=
     if ctx.literalClass then
       s!"role table: any with the literal class {ctx.binding} (open; accepted under \
@@ -358,14 +368,15 @@ def typingConditions (spec default : Address) (ctx : Ix.ClaimContext)
     else if bindingDischarged then
       if tableAdmitted then
         s!"role table: {ctx.binding}, admitted by the kernel's executable admission and discharged \
-          by the verified binding proof for this table"
+          by the verified binding proof for this table (not the default role table {default})"
       else
-        s!"role table: {ctx.binding}, discharged by the verified binding proof for this table"
+        s!"role table: {ctx.binding}, discharged by the verified binding proof for this table \
+          (not the default role table {default}{unestNote})"
     else if tableAdmitted then s!"role table: {ctx.binding}, admitted by the kernel's executable \
-      admission here (no theorem connects that admission to the table's validity under IxVM; \
-      accepted under --allow-custom-binding)"
+      admission here (not the default role table {default}; no theorem connects that admission to \
+      the table's validity under IxVM; accepted under --allow-custom-binding)"
     else s!"role table: {ctx.binding}, not admitted here (open; accepted under \
-      --allow-custom-binding)"
+      --allow-custom-binding) (not the default role table {default}{unestNote})"
   let axioms := match ctx.axioms with
     | none => "axioms: the standard three only (propext, Classical.choice, Quot.sound)"
     | some ax => s!"axioms: the standard three and the user axioms {ax} (open; accepted under \
@@ -407,8 +418,16 @@ typing by Lean's kernel; no theorem covers `eval` claims, user axioms,
 undischarged assumed leaves or bindings, literal classes, uncertified compiled
 artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
 `--dev-srs` development setups. -/
-def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (route : Route) :
-    Option String :=
+def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (route : Route)
+    (verifierMode : BatchVerifier.Mode := .lean)
+    (defaultTable? : Option Address := none) : Option String :=
+  if verifierMode == .rust then
+    some "theorem: none; a Rust verifier alone accepted this proof; no Lean soundness theorem covers it"
+  else
+  let isCustomUnbound (ctx : Ix.ClaimContext) : Bool :=
+    match defaultTable? with
+    | some defTbl => !ctx.literalClass && ctx.binding != defTbl && !bindingDischarged
+    | none => false
   let compiledTypingScope (certified : Bool) (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
     if !certified then
       "theorem: none; verified against an UNCERTIFIED compiled IxVM artifact \
@@ -482,6 +501,9 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
     else if ctx.axioms.isSome || ctx.literalClass then
       s!"theorem: none; {theoremName} states unconditional compiled-IxVM aggregation soundness \
         only for check-env claims with no user axioms and no literal class"
+    else if isCustomUnbound ctx then
+      s!"theorem: none; custom role table {ctx.binding} (not the default role table) was accepted \
+        under --allow-custom-binding without a verified binding proof"
     else if ctx.bindingAssumed then
       s!"theorem: none; {theoremName} covers only claims whose role binding was validated or \
         discharged (bindingAssumed=true is accepted only under --allow-assumed-binding)"
@@ -535,6 +557,9 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
       else if ctx.axioms.isSome || ctx.literalClass then
         "theorem: none; unconditional aggregation soundness covers only closed CheckEnv roots with \
           no user axioms and no literal class"
+      else if isCustomUnbound ctx then
+        s!"theorem: none; custom role table {ctx.binding} (not the default role table) was accepted \
+          under --allow-custom-binding without a verified binding proof"
       else if ctx.bindingAssumed then
         "theorem: none; aggregation soundness covers only CheckEnv roots whose role binding was \
           validated or discharged (bindingAssumed=true is accepted only under \
@@ -543,7 +568,7 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
         "theorem: none; aggregation soundness covers only closed CheckEnv roots with no \
           undischarged typing assumptions"
       else
-        "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound (Ix.Cert.Aggr.\
+        "theorem: Ix.Cert.Aggr.aggregated_root_checkEnv_sound (Ix.Cert.Aggr.\
           aggregated_root_checkEnv_sound) proves CheckEnv soundness over an accepted 19-shape \
           aggregation tree under the dependency acyclicity assumption (WellFounded Dep), paired \
           with Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth under the \
@@ -599,11 +624,12 @@ theorem that covers it (`theoremLine`) and its conditions, as indented lines.
 The arguments are `refusal`'s, and `route` how the proof reaches the claim. -/
 def statement (claim : Ix.Claim) (bindingDischarged : Bool := false)
     (assumptionsDischarged : Bool := false) (tableAdmitted : Bool := false)
-    (route : Route := .direct) : Except String String := do
+    (route : Route := .direct) (unestablished? : Option String := none)
+    (verifierMode : BatchVerifier.Mode := .lean) : Except String String := do
   let spec ← Ix.SpecDigest.specDigest
   let default ← Ix.Kernel.Reader.defaultTableAddress
   let typing (ctx : Ix.ClaimContext) (asm : Option Address) : List String :=
-    typingConditions spec default ctx asm bindingDischarged assumptionsDischarged tableAdmitted route
+    typingConditions spec default ctx asm bindingDischarged assumptionsDischarged tableAdmitted route unestablished?
   -- A typing claim states typing under Ix's kernel rules, not Lean's kernel.
   let ixRules := "under Ix's kernel rules, which include equality reflection (a proved \
     equation is a conversion), not Lean's kernel"
@@ -636,19 +662,75 @@ def statement (claim : Ix.Claim) (bindingDischarged : Bool := false)
           arity {cc.abiArity}) -> ELF {cc.elfHash}",
         ["none; the claim states no typing"])
   let (what, subject, conditions) := parts
-  let scope := (theoremLine claim bindingDischarged tableAdmitted route).toList
+  let scope := (theoremLine claim bindingDischarged tableAdmitted route verifierMode (some default)).toList
   let head := [s!"kind: {kind claim} ({what})", s!"subject: {subject}"] ++ scope ++ ["conditions:"]
   return "\n".intercalate (head.map ("  " ++ ·) ++ conditions.map ("    " ++ ·))
+
+/-- Resolve canonical role-table bytes for a non-default binding `ctx.binding` from the supplied
+environments (`--ixe`, `--binding-env`, catalog pieces) or, failing that, from the content-addressed
+store (verifying `Address.blake3 bytes == ctx.binding`). -/
+def resolveRoleTableBytes (ctx : Ix.ClaimContext) (envs : List Ixon.Env) : IO (Option ByteArray) := do
+  if let some bytes := envs.findSome? fun env =>
+      env.roleBinding.bind fun rb => if rb.address == ctx.binding then some rb.bytes else none then
+    return some bytes
+  try
+    let bytes ← StoreIO.toIO (Store.read ctx.binding)
+    if Address.blake3 bytes == ctx.binding then
+      return some bytes
+    return none
+  catch _ => return none
+
+/-- Check pinned literal-support roles (`Ix.Kernel.Admission.admitPinnedRoles`) on a non-default
+role table (`IX-7`). When `pol.customLiteralSupport` is false, requires role-table bytes and
+`.committed` pinning (failing closed if bytes are unavailable or any pinned role moved); when
+`pol.customLiteralSupport` is true, keeps `.trustAnchors` (`True` / `True.intro`) pinned whenever
+table bytes are available and emits `ixck`'s custom-literal-support warning. -/
+def checkPinnedLiteralRoles (pol : Policy) (default : Address) (ctx : Ix.ClaimContext)
+    (envs : List Ixon.Env) : IO Unit := do
+  if ctx.literalClass || ctx.binding == default || pol.customBinding then return ()
+  let bytes? ← resolveRoleTableBytes ctx envs
+  if !pol.customLiteralSupport then
+    let some bytes := bytes?
+      | throw <| IO.userError s!"refused: custom role table {ctx.binding} (not the default role \
+          table {default}) requires role-table bytes to verify pinned literal-support roles; \
+          supply --binding-env FILE.ixe (or --ixe FILE.ixe), or pass --allow-custom-literal-support \
+          to accept custom literal-support bindings"
+    let table ← match Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, bytes⟩ with
+      | .ok t => pure t
+      | .error e =>
+        let errMsg := toString (Ix.Kernel.Admission.Error.binding e)
+        throw <| IO.userError s!"refused: custom role table {ctx.binding} (not the default role \
+          table {default}) failed role-table decoding ({errMsg})"
+    match Ix.Kernel.Admission.admitPinnedRoles .committed table with
+    | .ok () => pure ()
+    | .error e =>
+      throw <| IO.userError s!"refused: custom role table {ctx.binding} (not the default role \
+        table {default}) moves a pinned literal-support role ({e}); pass \
+        --allow-custom-literal-support to accept custom literal-support bindings (matching ixck)"
+  else
+    if let some bytes := bytes? then
+      let table ← match Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, bytes⟩ with
+        | .ok t => pure t
+        | .error e =>
+          let errMsg := toString (Ix.Kernel.Admission.Error.binding e)
+          throw <| IO.userError s!"refused: custom role table {ctx.binding} (not the default role \
+            table {default}) failed role-table decoding ({errMsg})"
+      match Ix.Kernel.Admission.admitPinnedRoles .trustAnchors table with
+        | .ok () => pure ()
+        | .error e =>
+          throw <| IO.userError s!"refused: custom role table {ctx.binding} (not the default role \
+            table {default}) moves a trust-anchor role ({e})"
+    IO.eprintln s!"warning: --allow-custom-literal-support: accepting custom literal-support \
+      bindings in role table {ctx.binding} (not the default role table {default}); string and \
+      character literals are checked by type only, not pinned to Lean's standard library"
 
 /-- Refuse `claim` (an error) unless the command line's policy admits it, and
 return what it states (`statement`), to print once its proof verifies. A claim
 under a role table other than the default one requires either a verified
 `binding` proof for that table (`bindingProof`) or `--allow-custom-binding`;
-kernel executable admission (`Ix.Cli.TableAdmission.standing`) is reported for
-diagnostics only and does not relax `--allow-custom-binding`.
-`bindingProof`: the role table of a `binding` claim whose proof was verified with
-this one; it discharges the claim's binding only when it is the claim's own table.
-`route`: how the proof reaches the claim. -/
+when discharged by `--binding-proof`, pinned literal-support roles are also
+checked against the default role table (`checkPinnedLiteralRoles`, `IX-7`)
+unless `--allow-custom-literal-support` is passed. -/
 def admit (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Address := none)
     (assumptionsDischarged : Bool := false) (envs : IO (List Ixon.Env) := pure [])
     (route : Route := .direct) : IO String := do
@@ -656,25 +738,42 @@ def admit (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Address := 
     | some ctx, some table => !ctx.literalClass && ctx.binding == table
     | _, _ => false
   let pol ← IO.ofExcept (ofParsedChecked p)
+  let default ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
   let mut tableAdmitted := false
   let mut unestablished : Option String := none
+  let mut suppliedEnvs? : Option (List Ixon.Env) := none
+  let loadSupplied : IO (List Ixon.Env) := do
+    let es ← TableAdmission.withSupplied p envs
+    pure es
   if let some ctx := Ix.Claim.context? claim then
-    unless pol.customBinding do
-      match ← TableAdmission.standing ctx (TableAdmission.withSupplied p envs)
-          (← TableAdmission.checkerRef.get) with
-      | .default => pure ()
-      | .admitted recorded =>
-        tableAdmitted := true
-        IO.eprintln s!"role table {ctx.binding}: admitted by the kernel\
-          {if recorded then " (recorded by an earlier run)" else ""}"
-      | .unestablished why => unestablished := some why
+    if !ctx.literalClass && ctx.binding != default then
+      let es ← loadSupplied
+      suppliedEnvs? := some es
+      unless pol.customBinding do
+        match ← TableAdmission.standing ctx (pure es) (← TableAdmission.checkerRef.get) with
+        | .default => pure ()
+        | .admitted recorded =>
+          tableAdmitted := true
+          IO.eprintln s!"role table {ctx.binding}: admitted by the kernel\
+            {if recorded then " (recorded by an earlier run)" else ""}"
+        | .unestablished why => unestablished := some why
   if let some why ← IO.ofExcept
       (refusal pol claim bindingDischarged assumptionsDischarged tableAdmitted) then
     let detail := match unestablished with
       | some reason => s!" (the kernel's admission of the table is not established: {reason})"
       | none => ""
     throw (IO.userError s!"refused: {why}{detail}")
-  IO.ofExcept (statement claim bindingDischarged assumptionsDischarged tableAdmitted route)
+  if let some ctx := Ix.Claim.context? claim then
+    if bindingDischarged && !ctx.literalClass && ctx.binding != default && !pol.customBinding then
+      let es ← match suppliedEnvs? with
+        | some es => pure es
+        | none => loadSupplied
+      checkPinnedLiteralRoles pol default ctx es
+  let mode ← BatchVerifier.modeRef.get
+  let stmt ← IO.ofExcept (statement claim bindingDischarged assumptionsDischarged tableAdmitted route unestablished mode)
+  if p.hasFlag "require-theorem" && (stmt.splitOn "theorem: none").length > 1 then
+    throw (IO.userError "refused: --require-theorem requires a proved soundness theorem covering this verification route")
+  return stmt
 
 /-! ## Dynamic Circuit Linking (`EvalAssumedClaim` / `LinkedClaim` / `DynamicLinkStatement`) Policy -/
 
@@ -743,6 +842,23 @@ def validateExternalVkBytes (bytes : ByteArray) : IO Address := do
     throw (IO.userError s!"vk: the Lean and Rust key validators disagree on the digest \
       ({addr} vs {Address.mk digest})")
   pure addr
+
+/-- Check that every allowlisted Tier-1 `DynamicLinkStatement` entry whose `vkDigest` matches
+`vkAddr` has a total public I/O arity `2 + nin + nout` present in the decoded external key's
+circuit lookup widths (`IX-25`). -/
+def checkExternalVkDynamicArities (vkBytes : ByteArray) (vkAddr : Address)
+    (allowed : Array AllowedDynamicCircuit) : Except String Unit := do
+  let matching := allowed.filter (·.vkDigest == vkAddr)
+  if matching.isEmpty then return ()
+  let sys ← Ix.Cert.MultiStark.StarkKey.decodeRaw vkBytes
+  for entry in matching do
+    let expectedWidth := 2 + entry.numInputs.toNat + entry.numOutputs.toNat
+    let hasWidth := sys.circuits.any fun c =>
+      c.lookups.any fun lk => lk.args.size == expectedWidth
+    unless hasWidth do
+      throw s!"external VK {vkAddr}: allowlisted --allow-dynamic-circuit entry {entry.entryIdx} \
+        declares {entry.numInputs} inputs + {entry.numOutputs} outputs (claim width {expectedWidth}), \
+        but no circuit in the verifying key carries a lookup of width {expectedWidth}"
 
 /-- Validate raw Protocol `v6` Multi-STARK external verifying key bytes according to the active
 verification mode: when `pureOnly = true` (the `--aggr-vk` zero-FFI pure-Lean path), runs ONLY
@@ -965,12 +1081,12 @@ def statementDynamicBytes (bytes : ByteArray)
               only, not single-constant linked check claims (validator {lc.validator})"
           else if lc.ctx.axioms.isSome || lc.ctx.literalClass || lc.ctx.bindingAssumed ||
               lc.assumptions.isSome then
-            "theorem: none; Ix.Cert.Aggr.EndToEnd.aggregated_root_linked_checkEnv_sound \
+            "theorem: none; Ix.Cert.Aggr.aggregated_root_linked_checkEnv_sound \
               (and Refine.EndToEnd.CompiledIxVMAggrE2E / Refine.EndToEnd.CompiledIxVMDlcOuterE2E) cover only \
               closed Mode-3a linked check-env roots with no user axioms, no literal class, no open \
               assumed binding, and no undischarged typing assumptions"
           else
-            s!"theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_linked_checkEnv_sound \
+            s!"theorem: Ix.Cert.Aggr.aggregated_root_linked_checkEnv_sound \
               (and Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_strict_withCap \
               / compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_withCap / \
               Refine.EndToEnd.CompiledIxVMDlcOuterE2E for compiled IxVM / outer STARK) proves Shape-18 \
@@ -992,7 +1108,7 @@ def statementDynamicBytes (bytes : ByteArray)
               "theorem: none; verification ran with an uncertified or unpinned compiled IxVM \
                 artifact or --dev-keys outer keys (not production-secure)"
             else
-              "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_dynamicLink_sound \
+              "theorem: Ix.Cert.Aggr.aggregated_root_dynamicLink_sound \
                 (and Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCap \
                 / compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap / \
                 Refine.EndToEnd.CompiledIxVMDlcOuterE2E for compiled IxVM / outer STARK) proves Shape-17 \
@@ -1052,7 +1168,14 @@ def admitDynamicBytes (p : Cli.Parsed) (bytes : ByteArray)
       | some reason => s!" (the kernel's admission of the table is not established: {reason})"
       | none => ""
     throw (IO.userError s!"refused: {why}{detail}")
-  IO.ofExcept (statementDynamicBytes bytes bindingDischarged assumptionsDischarged tableAdmitted route)
+  let mode ← BatchVerifier.modeRef.get
+  let stmt ← IO.ofExcept (statementDynamicBytes bytes bindingDischarged assumptionsDischarged tableAdmitted route)
+  let stmt := if mode == .rust then
+      s!"  theorem: none; a Rust verifier alone accepted this proof; no Lean soundness theorem covers it\n{stmt}"
+    else stmt
+  if p.hasFlag "require-theorem" && (stmt.splitOn "theorem: none").length > 1 then
+    throw (IO.userError "refused: --require-theorem requires a proved soundness theorem covering this verification route")
+  return stmt
 
 end Ix.Cli.ClaimPolicy
 

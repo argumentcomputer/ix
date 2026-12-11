@@ -255,7 +255,7 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
         Ix.Cert.Aggr.MultiStarkAggrPcd, 123-bit classical byte-ROM, WellFounded Dep, \
         ChildKnowledgeAfter); see each member's statement above"
   else
-    "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_catalog_sound (under dependency acyclicity \
+    "theorem: Ix.Cert.Aggr.aggregated_root_catalog_sound (under dependency acyclicity \
       WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption)" ++
     (if compressed then
       "; shrunk outer STARK wraps the aggregation root through " ++

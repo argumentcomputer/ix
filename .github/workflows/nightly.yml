@@ -49,6 +49,7 @@ jobs:
           ixvmc_trees=(
             HEAD:lean-toolchain HEAD:lake-manifest.json
             HEAD:Ix HEAD:IxCK HEAD:IxCC HEAD:IxCCAiur HEAD:Aiur
+            HEAD:crates/aiur HEAD:crates/ixvm
             HEAD:tools/formal-aiur.keys
           )
           if git cat-file -e HEAD:tools/ixvm-c.pin.json 2>/dev/null; then
@@ -208,3 +209,49 @@ jobs:
       # `formal-codegen --cuda` generates.
       - name: Build ix with the compiled CUDA trace writers
         run: IX_FORMAL_COMPILED_TRACE=1 lake build ix
+
+  # IX-40: Full-dependency kernel replay including Mathlib & toolchain `.olean`s
+  # over headline proof closures so cached dependency `.olean` files cannot hide
+  # unchecked declarations.
+  nightly-kernel-replay:
+    name: Nightly full-deps KernelReplay
+    runs-on: runs-on=${{ github.run_id }}-nightly-replay-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: runs-on/action@dfae4d98c5537a0dc7bbb7e6b9211f30ba240f6d # v2.4.0
+        with:
+          sccache: s3
+          sticky_cache: |
+            rust
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
+      - uses: $/.github/actions/setup-rust-toolchain
+        with:
+          codegen: portable
+          use-github-cache: "false"
+      - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
+        with:
+          auto-config: false
+          use-github-cache: false
+          use-mathlib-cache: true
+      - name: Build headline closure modules
+        run: |
+          lake build --wfail \
+            Ix.Cert.Security.ClosureManifest \
+            Ix.Cert.ProgramBridge.Audit \
+            Ix.Cert.Aggr.RecursionAudit \
+            Ix.Cert.MultiStark.Audit
+          lake -d IxCCAiur build --wfail \
+            IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
+      - name: Replay headline closures with --include-deps
+        run: |
+          lake env lean --run Scripts/KernelReplay.lean --include-deps \
+            Ix.Cert.Security.ClosureManifest \
+            Ix.Cert.ProgramBridge.Audit \
+            Ix.Cert.Aggr.RecursionAudit \
+            Ix.Cert.MultiStark.Audit
+          lake -d IxCCAiur env lean --run ../Scripts/KernelReplay.lean \
+            --self ../Scripts/KernelReplay.lean --include-deps \
+            IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest

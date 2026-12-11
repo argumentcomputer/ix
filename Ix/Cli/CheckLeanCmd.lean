@@ -589,7 +589,8 @@ def runExit (report : CheckReport) (wholeRequested : Bool) (hostRequested : Bool
   let failed := if allowDeclined then report.hasReject else !report.failures.isEmpty
   if failed then Ix.Benchmark.Results.exitRejected
   else if hostRequested && report.hostStatement.isNone then Ix.Benchmark.Results.exitUsage
-  else if !allowDeclined && wholeRequested && report.artifactAdmission.isNone then exitPartial
+  else if wholeRequested && report.artifactAdmission.isNone then exitPartial
+  else if allowDeclined && !report.failures.isEmpty then exitPartial
   else if !report.conditionalOn.isEmpty then exitConditional
   else 0
 
@@ -610,7 +611,7 @@ record read and then blocked, declined or rejected admits nothing; this is how
 `kernel-check-ixe` lists them. -/
 def admittedUserAxioms (read : Std.HashSet Address) (rows : Array Row) : Array Address :=
   let accepted := rows.foldl (init := ({} : Std.HashSet Address)) fun s r =>
-    if r.outcome == "accept" then s.insert r.address else s
+    if r.outcome == "accept" || r.outcome == "typed" then s.insert r.address else s
   (read.toArray.filter accepted.contains).qsort (compare · · == .lt)
 
 /-- No persistent marking: each call owns fresh serial checker/reader state.
