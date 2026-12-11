@@ -599,16 +599,23 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   expectEq a vcEvilPinDig 3 "C-1 forgery: evilLib exe rejected by ixcc verify-exe --uncertified --expect-bignat-digest REAL"
   let vcEvilPinLib ← IxCC.Cli.main ["verify-exe", forgedExe.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
   expectEq a vcEvilPinLib 3 "C-1 forgery: evilLib exe rejected by ixcc verify-exe --uncertified --bignat-lib REAL"
-  -- 3. `check-cert` MUST REJECT forged cert both without flags AND with real `--bignat-lib` / `--expect-bignat-digest`!
+  -- 3. `check-cert` MUST REJECT forged cert without flags (exit 3), refuse `--bignat-lib`/`--expect-bignat-digest`
+  --    without explicit `--uncertified` (exit 2), and reject forged cert with `--uncertified` + real lib/digest (exit 3)!
   let ccEvilDefault ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
     "--cert", forgedCertPath.toString]
   expectEq a ccEvilDefault 3 "C-1 forgery: evilLib cert rejected by unpinned ixcc check-cert (exit 3)"
-  let ccEvilPinLib ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+  let ccPinLibNoUncert ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
     "--cert", forgedCertPath.toString, "--bignat-lib", bnLibPath.toString]
-  expectEq a ccEvilPinLib 3 "C-1 forgery: evilLib cert rejected by ixcc check-cert --bignat-lib REAL"
-  let ccEvilPinDig ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+  expectEq a ccPinLibNoUncert 2 "IX-29: ixcc check-cert --bignat-lib without --uncertified refused (exit 2)"
+  let ccPinDigNoUncert ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
     "--cert", forgedCertPath.toString, "--expect-bignat-digest", bnDig.toHex]
-  expectEq a ccEvilPinDig 3 "C-1 forgery: evilLib cert rejected by ixcc check-cert --expect-bignat-digest REAL"
+  expectEq a ccPinDigNoUncert 2 "IX-29: ixcc check-cert --expect-bignat-digest without --uncertified refused (exit 2)"
+  let ccEvilPinLib ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--cert", forgedCertPath.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
+  expectEq a ccEvilPinLib 3 "C-1 forgery: evilLib cert rejected by ixcc check-cert --uncertified --bignat-lib REAL"
+  let ccEvilPinDig ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--cert", forgedCertPath.toString, "--uncertified", "--expect-bignat-digest", bnDig.toHex]
+  expectEq a ccEvilPinDig 3 "C-1 forgery: evilLib cert rejected by ixcc check-cert --uncertified --expect-bignat-digest REAL"
   -- 8b. Mode `0x02` `--bignat --opt --uncertified`
   let fibBnOptM2Exe := work / "fib_bignat_opt_m02_cert"
   let cBn2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",

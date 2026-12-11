@@ -789,6 +789,9 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let stale := fun (fs : List FilePath) => fs.forM fun f => IO.FS.writeFile f "stale"
   let noneLeft := fun (label : String) (fs : List FilePath) => fs.forM fun f => do
     expect a (!(← f.pathExists)) s!"{label}: {f} is left behind"
+  let preserved := fun (label : String) (fs : List FilePath) => fs.forM fun f => do
+    let ok ← if ← f.pathExists then pure ((← IO.FS.readBinFile f) == "stale".toUTF8) else pure false
+    expect a ok s!"{label}: pre-existing {f} was deleted or modified on failure"
   let mut out := #[]
   -- A. S7-5 default grounded `--certified`, `--shape-only` (`--opt`), and `--uncertified` (`--bignat`) modes
   for (flags, needle) in [
@@ -853,12 +856,15 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let (chkBn, chkBnMsg) ← cliCapture t (["check-cert"] ++ fib ++ ["--cert", bnCert.toString])
   expectEq a chkBn 3 s!"fib --bignat check-cert (without --bignat-lib fails closed): exit code ({chkBnMsg})"
   expect a (has chkBnMsg "exe.cert.bignat") s!"fib --bignat check-cert unpinned code: {chkBnMsg}"
-  let (chkBnMatch, chkBnMatchMsg) ← cliCapture t (["check-cert"] ++ fib ++
+  let (chkBnNoUncert, chkBnNoUncertMsg) ← cliCapture t (["check-cert"] ++ fib ++
     ["--cert", bnCert.toString, "--bignat-lib", bnLibPath.toString])
-  expectEq a chkBnMatch 0 s!"fib --bignat check-cert (matching --bignat-lib): exit code ({chkBnMatchMsg})"
+  expectEq a chkBnNoUncert 2 s!"fib --bignat check-cert --bignat-lib without --uncertified refused: exit code ({chkBnNoUncertMsg})"
+  let (chkBnMatch, chkBnMatchMsg) ← cliCapture t (["check-cert"] ++ fib ++
+    ["--cert", bnCert.toString, "--uncertified", "--bignat-lib", bnLibPath.toString])
+  expectEq a chkBnMatch 0 s!"fib --bignat check-cert --uncertified (matching --bignat-lib): exit code ({chkBnMatchMsg})"
   let (chkBnBad, chkBnBadMsg) ← cliCapture t (["check-cert"] ++ fib ++
-    ["--cert", bnCert.toString, "--bignat-lib", bnLibAltPath.toString])
-  expectEq a chkBnBad 3 s!"fib --bignat check-cert (mismatched --bignat-lib): exit code ({chkBnBadMsg})"
+    ["--cert", bnCert.toString, "--uncertified", "--bignat-lib", bnLibAltPath.toString])
+  expectEq a chkBnBad 3 s!"fib --bignat check-cert --uncertified (mismatched --bignat-lib): exit code ({chkBnBadMsg})"
   expect a (has chkBnBadMsg "exe.cert.bignat" && has chkBnBadMsg "does not match trusted library digest")
     s!"fib --bignat check-cert mismatch code: {chkBnBadMsg}"
   let (verBnUnpin, verBnUnpinMsg) ← cliCapture t ["verify-exe", bnExe.toString, "--uncertified"]
@@ -879,8 +885,8 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expect a (bnOptNote.map (·.2) == some (4, bnOptPol))
     s!"fib --bignat --opt: certified note words are {bnOptNote.map (·.2)}, expected (4, {bnOptPol})"
   let (chkBnOpt, chkBnOptMsg) ← cliCapture t (["check-cert"] ++ fib ++
-    ["--cert", bnOptCert.toString, "--bignat-lib", bnLibPath.toString])
-  expectEq a chkBnOpt 0 s!"fib --bignat --opt check-cert: exit code ({chkBnOptMsg})"
+    ["--cert", bnOptCert.toString, "--uncertified", "--bignat-lib", bnLibPath.toString])
+  expectEq a chkBnOpt 0 s!"fib --bignat --opt check-cert --uncertified: exit code ({chkBnOptMsg})"
   let (verBnOpt, verBnOptMsg) ← cliCapture t ["verify-exe", bnOptExe.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
   expectEq a verBnOpt 0 s!"fib --bignat --opt verify-exe --uncertified (mode 0x02): exit code ({verBnOptMsg})"
   out := out.push "S7-5 certification levels: default grounded refuses --opt/--bignat; --shape-only --opt (1,2), \
@@ -904,24 +910,28 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expectEq a code 0 s!"@[no_alloc] main --bignat --opt --uncertified: compile ({msg})"
   out := out.push "definition assertions: @[no_alloc] main checked and accepted on --shape-only, --opt, \
     --bignat, and --bignat --opt"
-  -- B. all or nothing, and the exit statuses
+  -- B. all or nothing (preserving pre-existing files on failure), and the exit statuses
   let mOuts := [w / "m.o", w / "m.exe", w / "m.cert", w / "m.sig"]
   stale mOuts
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["-o", (w / "m.o").toString, "--exe", (w / "m.exe").toString,
     "--shape-only", "--machine", "--emit-cert", (w / "m.cert").toString, "--signatures", (w / "m.sig").toString])
   expectEq a code 1 s!"fib --exe --machine (one parameter): exit code ({msg})"
-  noneLeft "declined after the object was computed" mOuts
+  preserved "declined after the object was computed" mOuts
+  let mFresh := [w / "m-fresh.o", w / "m-fresh.exe", w / "m-fresh.cert", w / "m-fresh.sig"]
+  let (code, _) ← cliCapture t (["compile"] ++ fib ++ ["-o", (w / "m-fresh.o").toString, "--exe", (w / "m-fresh.exe").toString,
+    "--shape-only", "--machine", "--emit-cert", (w / "m-fresh.cert").toString, "--signatures", (w / "m-fresh.sig").toString])
+  expectEq a code 1 "fib --exe --machine (fresh outputs): exit code"
+  noneLeft "declined with fresh outputs" mFresh
   let uOuts := [w / "u.o", w / "u.cert"]
   stale uOuts
   let (code, _) ← cliCapture t ["compile", (w / "missing.ixe").toString, "--equations", fibEqs,
     "-o", (w / "u.o").toString, "--emit-cert", (w / "u.cert").toString]
   expectEq a code 2 "a missing closure: exit code"
-  noneLeft "a missing closure" uOuts
-  stale uOuts
+  preserved "a missing closure" uOuts
   let (code, _) ← cliCapture t (["compile", fibIxe, "--equations", fibEqs, "--root", "nosuch",
     "-o", (w / "u.o").toString, "--emit-cert", (w / "u.cert").toString])
   expectEq a code 2 "--root naming no root: exit code"
-  noneLeft "--root naming no root" uOuts
+  preserved "--root naming no root" uOuts
   let gcdCert := w / "gcd.cert"
   let (code, _) ← cliCapture t ["compile", (benchIxe "gcd").toString, "--equations", (benchEqs "gcd").toString,
     "-o", (w / "gcd.o").toString, "--emit-cert", gcdCert.toString]
@@ -934,7 +944,7 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let (code, _) ← cliCapture t (["compile"] ++ tak ++ ["--cert", gcdCert.toString, "-o", (w / "r.o").toString,
     "--signatures", (w / "r.sig").toString])
   expectEq a code 3 "compile --cert with gcd's certificate on tak: exit code"
-  noneLeft "a rejected certificate" rOuts
+  preserved "a rejected certificate" rOuts
   let copy := w / "in.ixe"
   IO.FS.writeBinFile copy (← IO.FS.readBinFile (benchIxe "fib"))
   for args in [["compile", copy.toString, "--equations", fibEqs, "-o", copy.toString],
@@ -1051,10 +1061,13 @@ def reports (a : Assert) : IO (Array String) := do
   match IxCC.Cli.parse (base ++ ["--exe", "a.out", "--bignat", "--replay-only", "--embed-cert", "--cert-mode", "02"]) with
   | .ok o => expect a (o.bignat && o.embedCert && o.certLevel == .replayOnly && o.certMode == IxCC.X86.Exe.Cert.modeSuccinct) "parse --bignat --replay-only --embed-cert"
   | .error e => expect a false s!"parse --bignat --replay-only --embed-cert: {e}"
-  match IxCC.Cli.parse ["check-cert", "c.ixe", "--cert", "c.json", "--bignat-lib", "b.json"] with
-  | .ok o => expect a (o.cert == some "c.json" && o.bignatLib == some "b.json") "parse check-cert --bignat-lib"
-  | .error e => expect a false s!"parse check-cert --bignat-lib: {e}"
+  match IxCC.Cli.parse ["check-cert", "c.ixe", "--cert", "c.json", "--uncertified", "--bignat-lib", "b.json"] with
+  | .ok o => expect a (o.cert == some "c.json" && o.certLevel == .replayOnly && o.bignatLib == some "b.json") "parse check-cert --uncertified --bignat-lib"
+  | .error e => expect a false s!"parse check-cert --uncertified --bignat-lib: {e}"
   let addr := toString (IxCC.Ixon.Address.replicate 9)
+  match IxCC.Cli.parse ["check-cert", "c.ixe", "--cert", "c.json", "--replay-only", "--expect-bignat-digest", addr] with
+  | .ok o => expect a (o.cert == some "c.json" && o.certLevel == .replayOnly && o.expectBigNatDigest == some (IxCC.Ixon.Address.replicate 9)) "parse check-cert --replay-only --expect-bignat-digest"
+  | .error e => expect a false s!"parse check-cert --replay-only --expect-bignat-digest: {e}"
   match IxCC.Cli.parse ["verify-exe", "a.out", "--expect-target", addr, "--expect-env", addr] with
   | .ok o => expect a (o.expectTarget == some (IxCC.Ixon.Address.replicate 9) &&
       o.expectEnv == some (IxCC.Ixon.Address.replicate 9)) "parse verify-exe --expect-target --expect-env"
@@ -1097,7 +1110,11 @@ def reports (a : Assert) : IO (Array String) := do
       ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--bignat"],
       ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--certified"],
       ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--shape-only"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--uncertified"],
+      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--bignat-lib", "b.json"],
+      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--expect-bignat-digest", addr],
+      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--certified", "--uncertified"],
+      base ++ ["--cert", "c.json", "--bignat-lib", "b.json"],
+      base ++ ["--cert", "c.json", "--expect-bignat-digest", addr],
       ["verify-exe", "a.out", "--opt"],
       ["verify-exe", "a.out", "--bignat"],
       ["verify-exe", "a.out", "--bignat-lib", "b.json"],

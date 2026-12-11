@@ -413,6 +413,75 @@ private def commandKeywords : List String :=
 private def modifier (name : String) : Bool :=
   ["public", "protected", "private", "unsafe", "partial", "noncomputable", "meta"].contains name
 
+/-- Modifiers that introduce unchecked execution (`unsafe`) or unproved
+termination (`partial`), forbidden in audited production and proof sources. -/
+def unsafePartialNames : List String := ["unsafe", "partial"]
+
+/-- Refuse any `unsafe` or `partial` identifier token (outside comments and
+non-interpolated literals, normalizing guillemet-quoted and `_root_.`-prefixed
+spellings). Used to enforce totality and safety on audited production,
+grounding, target-statement, and proof-only Lean sources. -/
+def noUnsafePartial (tokens : Array Token) : Except String Unit := do
+  let mut index := 0
+  while index < tokens.size do
+    let token := tokens[index]!
+    if let some (name, nextIdx, _) := identAt tokens index then
+      let stripped := stripRootPrefix name
+      if unsafePartialNames.contains stripped then
+        throw s!"line {token.line}: {name} is not allowed in checked sources"
+      index := nextIdx
+    else
+      index := index + 1
+
+/-- Whether `tokens[index]` is a constructor declaration `| «unsafe»` (or
+`| unsafe`) or a dotted projection `.unsafe` on the same line, rather than an
+`unsafe` declaration modifier. -/
+private def isUnsafeCtorPosition (tokens : Array Token) (index : Nat) : Bool :=
+  index > 0 &&
+    tokens[index - 1]!.line == tokens[index]!.line &&
+    ["|", "."].contains tokens[index - 1]!.text &&
+    !(index ≥ 2 && tokens[index - 1]!.text == "|" &&
+      tokens[index - 2]!.text == "|" && tokens[index - 2]!.line == tokens[index]!.line)
+
+/-- Every `unsafe` declaration or standalone `unsafe` modifier in `tokens`,
+returned as `(declName, line)`. Constructor names (`| «unsafe»`, `.unsafe`,
+`T.unsafe`) are not flagged; any other `unsafe` token (including `unsafe def`,
+`private unsafe opaque`, `unsafe axiom`, `unsafe mutual`, or unparsed forms) is
+reported (using `"<unsafe>"` when no named declaration follows) so no `unsafe`
+construct can escape the inventory. -/
+def unsafeDecls (tokens : Array Token) : List (String × Nat) := Id.run do
+  let mut result : List (String × Nat) := []
+  let mut index := 0
+  while index < tokens.size do
+    let token := tokens[index]!
+    if let some (name, nextIdx, _) := identAt tokens index then
+      let stripped := stripRootPrefix name
+      if stripped == "unsafe" && !isUnsafeCtorPosition tokens index then
+        let mut after := nextIdx
+        while after < tokens.size && tokens[after]!.kind == .name &&
+            (modifier tokens[after]!.text || ["scoped", "local"].contains tokens[after]!.text) do
+          after := after + 1
+        let kw := (tokens[after]?.map (·.text)).getD ""
+        let declName :=
+          if declarationKeywords.contains kw || kw == "coinductive" || kw == "class_inductive" then
+            match identAt tokens (after + 1) with
+            | some (dn, _, _) => if dn.startsWith "." then "<unsafe>" else stripRootPrefix dn
+            | none => "<unsafe>"
+          else "<unsafe>"
+        result := (declName, token.line) :: result
+      index := nextIdx
+    else
+      index := index + 1
+  return result.reverse
+
+/-- Refuse any `unsafe` declaration or standalone `unsafe` modifier in `tokens`
+(`unsafeDecls`). -/
+def noUnsafe (tokens : Array Token) : Except String Unit := do
+  match unsafeDecls tokens with
+  | [] => pure ()
+  | (declName, line) :: _ =>
+    throw s!"line {line}: unsafe declaration ({declName}) is not allowed in checked sources"
+
 /-- Lean top-level command/modifier starters that terminate a multi-line
 `attribute [...] target₁ target₂ ...` target list. -/
 private def commandStarters : List String :=
