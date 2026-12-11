@@ -6780,18 +6780,11 @@ private theorem simpArms_eq_map' (fuel : Nat) (a : AliasMap) (c : CtorMap) (m : 
   | nil => rw [simpArms]; rfl
   | cons hd tl ih => rcases hd with ⟨p, b⟩; simp [simpArms, ih]
 
-set_option maxHeartbeats 1600000 in
-mutual
-
-private theorem evalExprN_simpExpr_backward {world : World F} {enums : List Aiur.Generic.EnumDecl}
-    {fns : List Fn} {u32D D : Nat}
-    (hnd : (fns.map (·.name)).Nodup)
-    (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
-    (hLib : LibSelfContained world) (spec : U32WorldSpecBounded world u32D) (hu32D : u32D < D)
-    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns) :
-    ∀ (fuel : Nat) (a : AliasMap) (c : CtorMap) (m : AliasMap)
+private abbrev SimpExprBackward (world : World F) (D : Nat) (enums : List Aiur.Generic.EnumDecl)
+    (extra : ExtraSigs) (fns : List Fn) (e : Lower.Expr) : Prop :=
+  ∀ (fuel : Nat) (a : AliasMap) (c : CtorMap) (m : AliasMap)
       {ΓOrig ΓOpt : TyEnv} {locOrig locOpt : Environment F Nat}
-      {e : Lower.Expr} {t : Lower.Ty} {h h' : Heap F} {r : SourceValue F},
+      {t : Lower.Ty} {h h' : Heap F} {r : SourceValue F},
       AliasTyInv a ΓOrig ΓOpt e →
       AliasLocInv a locOrig locOpt e →
       CtorTyInv c enums ΓOpt →
@@ -6802,10 +6795,21 @@ private theorem evalExprN_simpExpr_backward {world : World F} {enums : List Aiur
       EnvOk enums h h.length ΓOpt locOpt →
       EvalExprN world D [] locOpt (qualifyExprF F (simpExpr fuel a c m e)) h r h' →
       EvalExprN world D [] locOrig (qualifyExprF F e) h r h'
+
+set_option maxHeartbeats 1600000 in
+mutual
+
+private theorem evalExprN_simpExpr_backward {world : World F} {enums : List Aiur.Generic.EnumDecl}
+    {fns : List Fn} {u32D D : Nat}
+    (hnd : (fns.map (·.name)).Nodup)
+    (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
+    (hLib : LibSelfContained world) (spec : U32WorldSpecBounded world u32D) (hu32D : u32D < D)
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns) :
+    ∀ {e : Lower.Expr}, SimpExprBackward world D enums extra fns e
   | _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, .literal, _, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     cases ev; exact .literal
-  | _, a, _, _, _, _, locOrig, locOpt, .var x, _, _, _, r, _, hal, _, _, _, _, .var _, _, ev => by
+  | .var x, _, a, _, _, _, _, locOrig, locOpt, _, _, _, r, _, hal, _, _, _, _, .var _, _, ev => by
     simp only [simpExpr, qualifyExprF_var] at ev
     rw [qualifyExprF_var]
     cases ev with | var hl =>
@@ -6818,71 +6822,71 @@ private theorem evalExprN_simpExpr_backward {world : World F} {enums : List Aiur
         rcases kv with ⟨k, v⟩; dsimp only at heq; subst heq
         have hk : k = x := by simpa [beq_iff_eq] using List.find?_some ho
         subst hk; exact .var ho
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .tuple items, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .tuple items, henv, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     rw [map_qualifyExprF] at ev ⊢
     cases ev with | tuple evs =>
       exact .tuple (evalArgsN_simpExprList_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m hat hal hct hcl hmt hml items henv evs)
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .array _ items, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .array _ items, henv, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     rw [map_qualifyExprF] at ev ⊢
     cases ev with | array evs =>
       exact .array (evalArgsN_simpExprList_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m hat hal hct hcl hmt hml items henv evs)
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .repeat hx, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .repeat hx, henv, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     cases ev with | «repeat» item =>
       exact .repeat (evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m hat hal hct hcl hmt hml hx henv item)
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .index hx, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .index hx, henv, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     cases ev with | index item hp =>
       exact .index (evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m hat hal hct hcl hmt hml hx henv item) hp
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .project hx _, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .project hx _, henv, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     cases ev with | project item hp =>
       exact .project (evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m hat hal hct hcl hmt hml hx henv item) hp
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .slice _ hx, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .slice _ hx, henv, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     cases ev with | slice item hs =>
       exact .slice (evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m hat hal hct hcl hmt hml hx henv item) hs
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .construct _ _ _ _ _ items, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .construct _ _ _ _ _ items, henv, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     rw [map_qualifyExprF] at ev ⊢
     cases ev with | construct evs =>
       exact .construct (evalArgsN_simpExprList_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m hat hal hct hcl hmt hml items henv evs)
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .builtin items, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .builtin items, henv, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     rw [map_qualifyExprF] at ev ⊢
     cases ev with | builtin evs ha =>
       exact .builtin (evalArgsN_simpExprList_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m hat hal hct hcl hmt hml items henv evs) ha
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .store hx, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .store hx, henv, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     cases ev with | store item =>
       exact .store (evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m hat hal hct hcl hmt hml hx henv item)
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .load hx, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .load hx, henv, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     cases ev with | load item hl =>
       exact .load (evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m hat hal hct hcl hmt hml hx henv item) hl
-  | fuel, a, c, m, _, _, _, _, .hint _ x _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .hint _ hx, henv, ev => by
+  | .hint _ x _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .hint _ hx, henv, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     cases ev with | hint item ht =>
       exact .hint (evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m (e := x) hat hal hct hcl hmt hml hx henv item) ht
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .neg hx, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .neg hx, henv, ev => by
     simp only [simpExpr, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
     cases ev with | neg item hop =>
       exact .neg (evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m hat hal hct hcl hmt hml hx henv item) hop
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .binary hl hr, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .binary hl hr, henv, ev => by
     have hatL : AliasTyInv a _ _ _ :=
       ⟨fun q hq => by have := hat.1 q hq; simp only [hasBoundVar, Bool.or_eq_false_iff] at this; exact this.1,
        fun x hx => hat.2 x (by simp [hasFreeVar, hx])⟩
@@ -6903,7 +6907,7 @@ private theorem evalExprN_simpExpr_backward {world : World F} {enums : List Aiur
       have evR' := evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
         fuel a c m hatR halR hct hcl hmt hml hr (henv.mono hext hext.length_le) evR
       exact .binary evL' evR' hop
-  | fuel, a, c, m, _, _, _, locOpt, .call nm (some []) xs, t, h, h', r, hat, hal, hct, hcl, hmt, hml,
+  | .call nm (some []) xs, fuel, a, c, m, _, _, _, locOpt, t, h, h', r, hat, hal, hct, hcl, hmt, hml,
       .call hsig items, henv, ev => by
     rcases simpExpr_call_cases fuel a c m nm (some []) xs with
       hres | ⟨hnm, _, ⟨x0, tvar, u, hxs, hx0, hlk, hres⟩ | ⟨x0, arg, inner, hxs, hx0, hmc, hres⟩⟩
@@ -6967,7 +6971,7 @@ private theorem evalExprN_simpExpr_backward {world : World F} {enums : List Aiur
       · refine .call hu32D evArgs ?_
         rw [show qualifyName "UInt32::from_field" = "UInt32::from_field" from rfl]
         simpa [instanceName, Instance.symbol] using spec.from_field_mk_N n r h' hrU32
-  | fuel, a, c, m, ΓOrig, ΓOpt, locOrig, locOpt, .letValue p x b, tb, h, h', r,
+  | .letValue p x b, fuel, a, c, m, ΓOrig, ΓOpt, locOrig, locOpt, tb, h, h', r,
       hat, hal, hct, hcl, hmt, hml, .letValue (tx := tx) (Δ := Δ) hx hp hb, henv, ev => by
     have hatX : AliasTyInv a ΓOrig ΓOpt x :=
       ⟨fun q hq => by have := hat.1 q hq; simp only [hasBoundVar, Bool.or_eq_false_iff] at this; exact this.1.2,
@@ -7126,7 +7130,7 @@ private theorem evalExprN_simpExpr_backward {world : World F} {enums : List Aiur
           (evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
             fuel _ _ _ hatB0 halB0 hct0 hcl0 hmt0 hml0 hb henvB evB')
     | global _ _ | load _ | orElse _ _ _ | «repeat» _ _ | record _ _ | constructAs _ _ _ _ => cases hp
-  | fuel, a, c, m, ΓOrig, ΓOpt, locOrig, locOpt, .matchValue s arms, tb, h, h', r,
+  | .matchValue s arms, fuel, a, c, m, ΓOrig, ΓOpt, locOrig, locOpt, tb, h, h', r,
       hat, hal, hct, hcl, hmt, hml, .matchValue (ts := ts) hs harms, henv, ev => by
     have hatS : AliasTyInv a ΓOrig ΓOpt s :=
       ⟨fun q hq => by have := hat.1 q hq; simp only [hasBoundVar, Bool.or_eq_false_iff] at this; exact this.1,
@@ -7197,7 +7201,7 @@ private theorem evalExprN_simpExpr_backward {world : World F} {enums : List Aiur
         have hml0 := compactLocInv_shadow' (a := a) (c := c) hml hdomBs
         rw [← map_qualifyArmsF] at hselOrig
         exact .matchValue evS hselOrig
-          (evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
+          (evalArmN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs arms hmem
             fuel _ _ _ hatB0 halB0 hct0 hcl0 hmt0 hml0 hb henvB evB')
     · rw [hres] at ev
       have hknown : ts = .named enumTy [] ∧
@@ -7295,17 +7299,12 @@ private theorem evalExprN_simpExpr_backward {world : World F} {enums : List Aiur
               rw [← hpPat.dom_eq, hdomΔ]; exact hnotBindsOfNone z hlb
             rw [find?_append_of_not_mem_poly' hzNotBs]
             exact halArms.2 z (harmFree z hzNotP hfz)
-      have evArm := evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
+      have evArm := evalArmN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs arms hmem
         fuel' _ c m hatB1 halB1 hct hcl hmt hml hb henv ev
       simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map]
       rw [← map_qualifyArmsF] at hselOrig
       exact .matchValue evScrut hselOrig evArm
-termination_by fuel _ _ _ _ _ _ _ e _ _ _ _ _ _ _ _ _ _ _ _ _ => (fuel, sizeOf e)
-decreasing_by
-  all_goals simp_wf
-  all_goals first
-    | omega
-    | (have hlt := List.sizeOf_lt_of_mem ‹(_, _) ∈ _›; simp only [Prod.mk.sizeOf_spec] at hlt; omega)
+termination_by structural e => e
 
 private theorem evalArgsN_simpExprList_backward {world : World F} {enums : List Aiur.Generic.EnumDecl}
     {fns : List Fn} {u32D D : Nat}
@@ -7313,9 +7312,9 @@ private theorem evalArgsN_simpExprList_backward {world : World F} {enums : List 
     (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
     (hLib : LibSelfContained world) (spec : U32WorldSpecBounded world u32D) (hu32D : u32D < D)
     (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns) :
-    ∀ (fuel : Nat) (a : AliasMap) (c : CtorMap) (m : AliasMap)
+    ∀ {xs : List Lower.Expr} (fuel : Nat) (a : AliasMap) (c : CtorMap) (m : AliasMap)
       {ΓOrig ΓOpt : TyEnv} {locOrig locOpt : Environment F Nat}
-      {xs : List Lower.Expr} {ts : List Lower.Ty} {h h' : Heap F} {vs : List (SourceValue F)},
+      {ts : List Lower.Ty} {h h' : Heap F} {vs : List (SourceValue F)},
       AliasTyInvList a ΓOrig ΓOpt xs →
       AliasLocInvList a locOrig locOpt xs →
       CtorTyInv c enums ΓOpt →
@@ -7328,7 +7327,7 @@ private theorem evalArgsN_simpExprList_backward {world : World F} {enums : List 
       EvalArgsN world D [] locOrig (xs.map (qualifyExprF F)) h vs h'
   | _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, .nil, _, ev => by
     rw [simpExprList] at ev; cases ev; exact .nil
-  | fuel, a, c, m, _, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .cons hd tl, henv, ev => by
+  | _, fuel, a, c, m, _, _, _, _, _, _, _, _, hat, hal, hct, hcl, hmt, hml, .cons hd tl, henv, ev => by
     have hatH : AliasTyInv a _ _ _ :=
       ⟨fun q hq => by have := hat.1 q hq; simp only [hasBoundVarList, Bool.or_eq_false_iff] at this; exact this.1,
        fun x hx => hat.2 x (by simp [hasFreeVarList, hx])⟩
@@ -7349,7 +7348,24 @@ private theorem evalArgsN_simpExprList_backward {world : World F} {enums : List 
       exact .cons evH'
         (evalArgsN_simpExprList_backward hnd hHas hProv hLib spec hu32D hWT hSigs
           fuel a c m hatT halT hct hcl hmt hml tl (henv.mono hext hext.length_le) evT)
-termination_by fuel _ _ _ _ _ _ _ xs _ _ _ _ _ _ _ _ _ _ _ _ _ => (fuel, sizeOf xs)
+termination_by structural xs => xs
+
+/-- A selected arm is a subexpression. Walk the arm list so Lean can see the structural decrease. -/
+private theorem evalArmN_simpExpr_backward {world : World F} {enums : List Aiur.Generic.EnumDecl}
+    {fns : List Fn} {u32D D : Nat}
+    (hnd : (fns.map (·.name)).Nodup)
+    (hHas : WorldHasFns world fns) (hProv : WorldProvidesFns world fns)
+    (hLib : LibSelfContained world) (spec : U32WorldSpecBounded world u32D) (hu32D : u32D < D)
+    (hWT : ProgWellTyped (fnSigsOfExt enums extra fns) enums fns) (hSigs : HasU32HelperSigs fns) :
+    ∀ (arms : List (Lower.Pat × Lower.Expr)) {p : Lower.Pat} {b : Lower.Expr},
+      (p, b) ∈ arms → SimpExprBackward world D enums extra fns b
+  | [], _, _, hm => by cases hm
+  | (_, _) :: rest, _, _, hm => by
+    rcases List.mem_cons.mp hm with heq | hrest
+    · cases heq
+      exact evalExprN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs
+    · exact evalArmN_simpExpr_backward hnd hHas hProv hLib spec hu32D hWT hSigs rest hrest
+termination_by structural arms => arms
 
 end
 
