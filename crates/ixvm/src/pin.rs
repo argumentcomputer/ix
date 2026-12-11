@@ -2351,6 +2351,33 @@ mod tests {
         "certified_bindings_allowlist_count",
       ),
       (
+        "tampered certified_bindings_allowlist_count=22",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!(22u64);
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "tampered certified_bindings_allowlist_count=30",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!(30u64);
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "tampered certified_bindings_allowlist_count=32",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!(32u64);
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
         "omitted certified_bindings_allowlist_blake3",
         {
           let mut v = base.clone();

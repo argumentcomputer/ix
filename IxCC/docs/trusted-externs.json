@@ -792,7 +792,7 @@
       "IxCC/X86/ExactNat.lean": "267d1e90b7e78e89a2671f7ad7a706df1fd26f530e1ad94c7536e9d5569844f5",
       "IxCCGrounding/Laws.lean": "168fbfb7b6a4da4f41199815d38f0b6a9c51872b7cc671f6a64ad82343d24f75",
       "fixtures/ixon-v4/bench-k1/prime-count.census.json": "bec1d355378eb8a698a0f6da6b22e9147bab36a89e47818601155f5659ce28d9",
-      "IxCCTranslate/Tools/box/runall.sh": "d94fd48db516f3a7190a3146f63cadd86b702cf2595713e3551a430c6ae8eb05",
+      "IxCCTranslate/Tools/box/runall.sh": "9b446b16e172c5bf2b9dab4c6e6b65ac0ae1bab13b26c2e77518f4b689dbd532",
       "IxCC/Src/AutoHints.lean": "e6c8b6196d86ddbb0e257bb0e4277d849f94d1462d9bc12e18ecd25456fba943",
       "IxCCTests/Grounding/EtaShort.lean": "a77347381b6369d6d3dc24fc980df225e7b3c578afa559ce041fe5c2dc18b9c7",
       "IxCCTests/Fences/RcPromotion/IxCC_Rt_Rc_Proof_PointRecycle.lean": "bac66fce448b2531c8b1d771c38ec932745b83fdfc3c6bba0ddf5ac517962df3",
@@ -2492,7 +2492,7 @@
       "IxCC/X86/Memory.lean": "abadae75a53406dc4cbae01128a37bea558903089fef4031d79987e950aaeec9",
       "IxCC/Xv/Stacking/Proof/CallStep.lean": "b8585461c67fc704b9ad19f463794b842ec08597aacc89fb1b47169e281edb33",
       "IxCC/Src/Sort.lean": "fa0595f308f6aa82e6dae4726c36ba3231e1d8b9ef560165f979e3f38122347c",
-      "IxCCTranslate/Tools/box/RootUse.lean.in": "d5a043ee325c25527a599b4198abd4693cddd0e8fa0fdba7b5f2fde02bc0ada5",
+      "IxCCTranslate/Tools/box/RootUse.lean.in": "d5f61eb53d3a1aa70e2e07b80630e3486c41a12f4c25fb1fdd69f28b474dfa47",
       "IxCC/X86/DriverSession.lean": "5fb98511be15fcc1236f848b22fb60a3ad1e44fe61c19aacda60de83c8bca7e1",
       "IxCC/X86/ByteFlags.lean": "1357108e5a43c9db7c144eace744f67effccccac1d5026ff8fd68ac694486d4a",
       "IxCC/Rt/Rc/Proof/Recycle.lean": "3fc2200a9363c743b0d405a85bbffc3274ae2d7c41339441e50199c2d51ca2cb",
@@ -4644,7 +4644,7 @@
       "id": "x86-linux-machine-shell"
     }
   ],
-  "last_reviewed": "2026-12-02",
+  "last_reviewed": "2026-12-11",
   "ci_actions": [
     {
       "commit": "3d3c42e5aac5ba805825da76410c181273ba90b1",

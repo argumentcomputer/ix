@@ -5703,6 +5703,24 @@ private def f47EvilNameAddrToNames : Std.HashMap IxCC.Ixon.Address (List String)
 #guard (validateAllowlistPinAgainstFront {} (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir
   f47CanonAddNamedMap f47CanonAddAddrToNames true f47CanonPrimIntAddPin).isOk == false
 
+-- (a''') Stage B canonical pin controls (`codecReadAddr32` / `IxCCAiur.IxVM.Wire.parseAddrWords`):
+private def f47CanonCodecAddr32Addr : IxCC.Ixon.Address :=
+  (certifiedBindingCanonicalAddress? .codecReadAddr32).getD default
+
+private def f47CanonCodecAddr32Pin : CertifiedBindings23.CertifiedBindingPin :=
+  { addr := f47CanonCodecAddr32Addr, kind := .codecReadAddr32 }
+
+private def f47CanonCodecAddr32EnvNamed : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47CanonCodecAddr32Addr (some "IxCCAiur.IxVM.Wire.parseAddrWords")
+
+private def f47EvilCodecAddr32EnvSpoofed : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47EvilAddAddr (some "IxCCAiur.IxVM.Wire.parseAddrWords")
+
+#guard (validateAllowlistAgainstFront [f47CanonCodecAddr32Pin] f47CanonCodecAddr32EnvNamed
+  (mkArity1Src f47CanonCodecAddr32Addr) mkArity1Fir).isOk == true
+#guard (validateAllowlistAgainstFront [{ addr := f47EvilAddAddr, kind := .codecReadAddr32 }]
+  f47EvilCodecAddr32EnvSpoofed (mkArity1Src f47EvilAddAddr) mkArity1Fir).isOk == false
+
 -- Wave 16 Finding 5A secondary defense-in-depth checks still hold on canonical pin:
 #guard (validateAllowlistPinAgainstFront f47CanonAddEnvAnon
   (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir {} {} false f47CanonPrimIntAddPin).isOk == false

@@ -3672,7 +3672,8 @@ structure CertifiedBindings32Cert (P : Program) (cert : ShapeCert) (plan : BigNa
   core23 : CertifiedBindings23Cert P cert plan s slope slack maxDepth
   stageB : CertifiedBindingsStageBCert P cert plan s slope slack maxDepth
 
-/-- Exact 32-element `(FunId × String)` binding table (`23 core ++ 9 Stage B`). -/
+/-- The core bindings followed by nine Stage B bindings. The shipped table has 31 entries,
+and adding the optional `blake3.hash` binding brings it to 32. -/
 def CertifiedBindings32Cert.bindings32 {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {s : Generic.Source F} {slope slack maxDepth : Nat}
     (c : CertifiedBindings32Cert P cert plan s slope slack maxDepth) : List (FunId × String) :=
@@ -3686,6 +3687,20 @@ theorem CertifiedBindings32Cert.bindings32_length {P : Program} {cert : ShapeCer
     c.core23.bindings23_length, CertifiedBindingsStageBCert.bindingsStageB, List.length_cons,
     List.length_nil]
   cases c.core23.bBlake3Hash?.isSome <;> rfl
+
+theorem CertifiedBindings32Cert.bindings32_length_of_some {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (c : CertifiedBindings32Cert P cert plan s slope slack maxDepth)
+    (h : c.core23.bBlake3Hash?.isSome = true) :
+    c.bindings32.length = 32 := by
+  rw [c.bindings32_length, h]; rfl
+
+theorem CertifiedBindings32Cert.bindings32_length_of_none {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (c : CertifiedBindings32Cert P cert plan s slope slack maxDepth)
+    (h : c.core23.bBlake3Hash? = none) :
+    c.bindings32.length = 31 := by
+  rw [c.bindings32_length, h]; rfl
 
 /-- **Master 32-Binding `hBound` Theorem (`certifiedBindings32_hBoundBelow`):**
 every `(g, chip)` in the 32-binding certified table satisfies `BigBoundSoundRelativeBelow`
@@ -3709,6 +3724,17 @@ theorem certifiedBindings32_bigBoundHookBelow {P : Program} {cert : ShapeCert} {
     BigBoundHookBelow P cert plan s.world (c.bindings32.map Prod.fst)
       (some (slope, slack)) maxDepth :=
   bigBoundHookBelow_of_list (certifiedBindings32_hBoundBelow c)
+
+/-- Subset-generalized `BigBoundHookBelow` across `CertifiedBindings32Cert` (supports both
+the shipped 31-binding Stage B closure without `blake3.hash` and full 32-binding closures
+in any `FunId` order). -/
+theorem certifiedBindings32_bigBoundHookBelow_of_subset {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (c : CertifiedBindings32Cert P cert plan s slope slack maxDepth)
+    {boundFids : List FunId}
+    (hSub : ∀ fid ∈ boundFids, fid ∈ c.bindings32.map Prod.fst) :
+    BigBoundHookBelow P cert plan s.world boundFids (some (slope, slack)) maxDepth :=
+  fun f hf => certifiedBindings32_bigBoundHookBelow c f (hSub f hf)
 
 /-- **General Certified `InlineFuse` World Transport for All 32 Bindings (`unfusedWorldExcept`):**
 lifts `CertifiedBindings32Cert` from `s.world` to
@@ -3764,6 +3790,23 @@ theorem certifiedBindings32_bigBoundHookBelow_unfusedWorldExcept_of_check
       (InlineFuseDriverBridge.unfusedWorldExcept skip s.world fnsRun)
       (c.bindings32.map Prod.fst) (some (slope, slack)) maxDepth :=
   bigBoundHookBelow_unfusedWorldExcept_of_check hlib (certifiedBindings32_hBoundBelow c) hStubs
+
+/-- Subset-generalized decidable forwarding-stub soundness for certified `InlineFuse`
+across `CertifiedBindings32Cert` (31 shipped or 32 full bindings). -/
+theorem certifiedBindings32_bigBoundHookBelow_unfusedWorldExcept_of_check_subset
+    {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {skip : List String} {s : Generic.Source F} {fnsRun : List Lower.Fn}
+    {slope slack maxDepth : Nat}
+    (hlib : InlineFuseDriverBridge.checkLibNoProgCallsExcept skip s = true)
+    (c : CertifiedBindings32Cert P cert plan s slope slack maxDepth)
+    {boundFids : List FunId}
+    (hSub : ∀ fid ∈ boundFids, fid ∈ c.bindings32.map Prod.fst)
+    (hStubs : checkCertifiedBindings23EntryStubs fnsRun c.bindings32 = true) :
+    BigBoundHookBelow P cert plan
+      (InlineFuseDriverBridge.unfusedWorldExcept skip s.world fnsRun)
+      boundFids (some (slope, slack)) maxDepth :=
+  fun f hf =>
+    certifiedBindings32_bigBoundHookBelow_unfusedWorldExcept_of_check hlib c hStubs f (hSub f hf)
 
 end Assembly32
 
