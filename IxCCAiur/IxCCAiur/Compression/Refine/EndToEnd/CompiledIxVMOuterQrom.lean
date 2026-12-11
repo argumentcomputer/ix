@@ -89,6 +89,15 @@ overclaiming**:
      aggregation subtrees remain explicit `AggrTreeWitness` witnesses (`SubtreesAccepted`,
      `AggrTreeCovered`, `AllTreeChildrenPinnedAdmissible`).
 
+   - **Section 4D — Shipped Per-Chip Fused + Stream-Eliminated (`IxVM-C`) Outer & Full-Stack
+     Standard-QRO Capstones (`_fused_stream_fromExport_perChip`):** lifts the shipped per-chip
+     driver pipeline (`buildFromExportPerChip`, `formalKeyOfCertPerChip`,
+     `checkCompiledIxVMKeyPinPerChip`, `CertifiedIxVMLinkedBelowStream`) to 2-circuit (`63.5b`
+     single-run & two-run `IxVM-C + EP1 Option C`) and 3-circuit full-stack (`64.0b`-per-term
+     `IxVM-C + Aggr2p22 + EP1 Option C` across `Catalog`, `DynamicLink`, and `LinkedCheckEnv`),
+     under the same explicit-witness standard-QRO boundary (ZERO `ChildKnowledgeAfter`, ZERO
+     `MirrorBridge`).
+
 5. **Section 5 — Mechanical `#guard_msgs (whitespace := lax) in #print axioms` Audit Fences**
    locking every public theorem strictly to `[propext, Classical.choice, Quot.sound]`.
 
@@ -117,6 +126,7 @@ open IxCC.AiurBackend.BigNatWholeProof (BigPtrEqClockBudgetRelative)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
   (CertifiedCutoverReport evaluateCertifiedCutoverChecks certifiedCutoverChecks_opt_implies_hyps
+   certifiedCutoverChecks_fusedStream_implies_hyps
    checkActivePtrEqCtorBounded activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
 open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCC.AiurBackend.Driver
@@ -2081,9 +2091,11 @@ private structure DriverIxVMSetup
     (cert : CompiledCertOf l.prepared.environment.source l.entry id)
     (ex : Aiur.Execution.Export Fp) (entryIdx : Nat)
     (key : Key) (sys : System Goldilocks Digest)
-    (packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray) where
+    (packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray)
+    (PinFacts : Prop := IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest) where
   hMod : Nonempty (Aiur.Optimized.ModulesArtifact l.prepared)
-  hPinFacts : IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest
+  hPinFacts : PinFacts
   hClaimLen : ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key)
   hImported : (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes
     (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables)
@@ -2191,6 +2203,125 @@ private theorem exists_driverIxVMSetup
     hPinFacts := hfacts.1
     hClaimLen := hfacts.2.1
     hImported := hfacts.2.2
+    L := L
+    hProgL := hProgL
+    hUnit := hLUnit
+    hfixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+    hplainC := hplainC
+    hbs := hbs
+    hcpow := hcpow }⟩
+
+private theorem exists_driverIxVMSetup_fused_stream_fromExport_perChip
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      true false false compression fuelErase fuelEraseMin deadFieldErase
+      constFold partialEvalTargeted true true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (hBound : ∀ lpOrig lpRun desc,
+      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
+      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
+      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
+        l.prepared.environment.source lpOrig lpRun.program.functions
+        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
+      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
+        l.lowered.cert l.bigNatPlan
+        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
+          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
+            l.prepared.environment.source.world lpRun.program.functions)
+          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
+          w.2.2.2.2.1 w.2.2.2.2.2)
+        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
+    {pCfg : PerChipConfig}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {entryIdx : Nat} {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildFromExportPerChip l.prepared.environment.source l.entry groups ex pCfg = .ok ⟨id, pc⟩)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B pc.cert
+      (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hDepthCap :
+      IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
+        IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
+        (groupedCallDepth rowCap
+          pc.cert.compiled.inlined.program.functions.length
+          pc.cert.compiled.inlined.maxExpandDepth) ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric true rowCap fuelEraseMin
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound pc.cert.compiled.system pc.cert.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true) :
+    Nonempty (DriverIxVMSetup rowCap l pc.cert ex entryIdx key sys
+      packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest
+      (IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+        pinnedPkgDigest pinnedVkDigest)) := by
+  have hElim : l.byteListElimFired = true :=
+    (IxCC.AiurBackend.Driver.linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
+  have hGate := (strictOk_parts_fusedStream_cdb hStrict).1
+  have hPtrEq := (strictOk_parts_fusedStream_cdb hStrict).2
+  have hCut := certifiedCutoverChecks_fusedStream_implies_hyps l fuelEraseMin rootIdx (some fr)
+    constFold hElim hGate
+  obtain ⟨_, _, _, sel, hfind, hname⟩ := hCut.aliasSelected
+  have hentries : l.prepared.entries = [l.entry] :=
+    linkTypedWithEnv_stream_prepared_entries_eq hLinkDrv ⟨sel, hfind, hname⟩
+  have hMod : Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) :=
+    ⟨pc.cert.toModulesArtifact l.prepared hentries⟩
+  have hroot' := hroot
+  rw [callableIndexFast_eq] at hroot'
+  obtain ⟨hfacts, hclaimLen, himported, hcommit, L, hLres, hLcert⟩ :=
+    compiled_package_sound_fromExport_per_chip hb hk hsys hdec hfixed
+      (rootFactsFields8_of_checks hroot') hpin
+  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields8_of_checks_result hroot')
+  let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream
+    hFrontDrv hLinkDrv hGate hBind hRunTrans hBound
+  have hProgC : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
+      l.entry pc.cert :=
+    verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused c pc.cert
+      (bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq hElim hGate hPtrEq)
+      hDepthCap hHfuel
+  have hProgL : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
+      l.entry L.cert :=
+    verifiedIxVMProgram_cast_outerQrom hLcert hProgC
+  have hplainC := constraintsPlainOk_of_keyedPlainOk_outerQrom hsys hcommit hplain hfixed
+  obtain ⟨_, _, sys', hsys', hbs, -, hadm, _, _⟩ := Pinned.keyOk_checks hkey
+  rw [hsys] at hsys'
+  cases hsys'
+  obtain ⟨_, _, _, hcpow, _, _, _⟩ := keyOk_to_innerV6_checked hkey hsys
+  exact ⟨{
+    hMod := hMod
+    hPinFacts := hfacts
+    hClaimLen := hclaimLen
+    hImported := himported
     L := L
     hProgL := hProgL
     hUnit := hLUnit
@@ -6827,6 +6958,942 @@ end MultiCircuitAggrQrom
 
 end Ep1OuterCompiledIxVMQrom
 
+/-! ### 4D. Shipped Per-Chip Fused + Stream-Eliminated (`IxVM-C`) Outer & Full-Stack Standard-QRO
+Capstones (`buildFromExportPerChip`, `formalKeyOfCertPerChip`, `checkCompiledIxVMKeyPinPerChip`,
+`CertifiedIxVMLinkedBelowStream`, ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`) -/
+
+section Ep1OuterCompiledIxVMQromPerChip
+
+variable
+  (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+  {rowCapV : Nat}
+  {bytesV : ByteArray} {equationsV : Lean.Json} {rootsV : List String}
+  {noInlineAddrsV : List IxCC.Ixon.Address} {limitsV : Ix.Kernel.Admission.Limits}
+  {frontOptsV : FrontOptions} {frV : Front}
+  (hFrontDrvV : frontCertified bytesV equationsV rootsV noInlineAddrsV limitsV frontOptsV = .ok frV)
+  {envV? : Option IxCC.Ixon.V3.Env} {rootIdxV : Nat} {schedV : CircuitSchedule}
+  {compressionV : CompressionOptions} {fuelEraseV : Bool} {fuelEraseMinV : Nat}
+  {deadFieldEraseV constFoldV partialEvalTargetedV : Bool} {lV : TypedLinked}
+  (hLinkDrvV : linkTypedWithEnv envV? frV.levels.src frV.levels.fir rootIdxV schedV
+    true false false compressionV fuelEraseV fuelEraseMinV deadFieldEraseV
+    constFoldV partialEvalTargetedV true true true = .ok lV)
+  (hStrictV : (evaluateCertifiedCutoverChecks lV fuelEraseMinV true rootIdxV (some frV)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFoldV true true true).strictOk = true)
+  {manifestRootV : IxCC.Src.CId} {transCIdsV : PureVerifyCIds}
+  (hBindV : checkTranslatorBinding frV.levels frV.input.env rootIdxV manifestRootV transCIdsV = true)
+  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    ∃ k, IxCC.Src.run frV.levels.src k manifestRootV
+      [encVerifyParams transCIdsV p,
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+  {bindSlopeV bindSlackV maxDepthV : Nat}
+  (hBoundV : ∀ lpOrig lpRun desc,
+    lV.loweredRaw? = some lpOrig → lV.loweredPreFuse? = some lpRun →
+    lV.paramsDesc? = some desc → lV.bigNatPlan.isEmpty = false →
+    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
+      lV.prepared.environment.source lpOrig lpRun.program.functions
+      desc.byteListDesc (lV.boundFunIds.map IxCC.AiurBackend.Lower.funName)
+    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly lV.firWork)
+      lV.lowered.cert lV.bigNatPlan
+      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
+        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [lV.entry]
+          lV.prepared.environment.source.world lpRun.program.functions)
+        lpOrig desc.byteListDesc (lV.boundFunIds.map IxCC.AiurBackend.Lower.funName)
+        w.2.2.2.2.1 w.2.2.2.2.2)
+      lV.boundFunIds (some (bindSlopeV, bindSlackV)) maxDepthV)
+  {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
+  {pCfgV : PerChipConfig}
+  {idV : String → Except String Nat}
+  {pcV : CompiledCertOfPerChip lV.prepared.environment.source lV.entry idV}
+  {entryIdxV : Nat} {keyV : Key} {sysV : System Goldilocks Digest}
+  {packageBytesV vkBytesV sourceBytesV pinnedPkgDigestV pinnedVkDigestV : ByteArray}
+  (hbV : buildFromExportPerChip lV.prepared.environment.source lV.entry groupsV exV pCfgV = .ok ⟨idV, pcV⟩)
+  (hkV : formalKeyOfCertPerChip pcV exV entryIdxV = .ok keyV)
+  (hsysV : keyV.toPinnedSystem = some sysV)
+  (hdecV : decodeKey vkBytesV = some keyV)
+  (hkeyV : Pinned.keyOk keyV = true)
+  (hplainV : Pinned.keyedPlainOk keyV = true)
+  (hfixedV : Pinned.noFixedOk keyV = false)
+  (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) entryIdxV = true)
+  (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV packageBytesV vkBytesV sourceBytesV
+    pinnedPkgDigestV pinnedVkDigestV = true)
+  (hDepthCapV :
+    IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
+      IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
+      (groupedCallDepth rowCapV
+        pcV.cert.compiled.inlined.program.functions.length
+        pcV.cert.compiled.inlined.maxExpandDepth) ≤ maxDepthV)
+  (hHfuelV :
+    checkStaticHfuelParametric true rowCapV fuelEraseMinV
+      pcV.cert.compiled.inlined.program.functions.length
+      pcV.cert.compiled.inlined.maxExpandDepth
+      bindSlopeV bindSlackV
+      (activePtrEqSlope (functionsOnly lV.firWork) lV.lowered.cert lV.resolvedSched lV.bigNatPlan)
+      (activePtrEqSlack (functionsOnly lV.firWork) lV.lowered.cert lV.resolvedSched lV.bigNatPlan)
+      (effectiveRomDepthBound pcV.cert.compiled.system pcV.cert.specialized.program.enums
+        (activePtrEqSlope (functionsOnly lV.firWork) lV.lowered.cert lV.resolvedSched lV.bigNatPlan)
+        rowCapV)
+      IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFoldV = true)
+  (hTV : fixedTraceOk sysV
+    (FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables) = true)
+
+include hΩ hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+  hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated 2-Circuit Single-Shared-QRO Concrete `~63.5b`
+(`Ep1V6Tiling2SingleShape + IxVm2p23_4096ShShape`, `BatchLogDegLE 23`) Constructive Bridge-Free
+`LeanTiling2V1` Option C (`SingleCircuit`) + Compiled `IxVM-C` (`VSet.{u}`):**
+ZERO `OuterTiling2SingleMirrorBridge`, ZERO `balanceKeyOk`, ZERO `statementOk`, ZERO static `hk`! -/
+theorem compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_withCap_fused_stream_fromExport_perChip
+    {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks} {BO : BatchBounds}
+    (LO : OuterTiling2SingleLink sysO TO)
+    (prepO : Aiur.Modules.Prepared _root_.MultiStark.StarkShrinkNarrow.recursionProgram)
+    (hmO : Refine.Outer.NarrowRec.Matches prepO)
+    (hsrcO : LO.base.source = prepO.environment.source)
+    {selO : Aiur.Modules.Selection _root_.MultiStark.StarkShrinkNarrow.recursionProgram
+      prepO.environment.assembly.instances}
+    (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
+    (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
+    (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
+    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hTO : fixedTraceOk sysO TO = true)
+    {BV : BatchBounds}
+    (hshapeV : IxVm2p23_4096ShShape sysV BV) :
+    letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+    Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
+    let TV := FixedTables.fixedTrace sysV
+      (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    let stepMax := twoCircuitStepMax BO BV
+    let chunkMax := twoCircuitChunkMax sysO BO sysV BV
+    let rowMax := twoCircuitRowMax sysO sysV
+    IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV
+      pinnedPkgDigestV pinnedVkDigestV ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots)
+      (_hslots : max 59 (sysV.fri.numQueries + 1) ≤ slots)
+      (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest × Digest → ℕ →
+        QState (TwoCircuitSpongeQuery sysO BO sysV BV ×
+          (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (TwoCircuitSpongeQuery sysO BO sysV BV ×
+          (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ ds k, IsUnitary (advU ds k))
+      {ψ0 : QState (TwoCircuitSpongeQuery sysO BO sysV BV ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q NvO NvV : ℕ}
+      (_hQO : Q + NvO + 2 * fixedRootQueries starkModel sysO TO +
+        fixedRootQueries starkModel sysV TV ≤ 2 ^ 64)
+      (_hQV : Q + NvV + 2 * fixedRootQueries starkModel sysV TV +
+        fixedRootQueries starkModel sysO TO ≤ 2 ^ 64)
+      (_hNvO : BO.toBounds.shards * shardQueriesPinnedSponge sysO BO.toBounds 32 ≤ NvO)
+      (_hNvV : BV.toBounds.shards * shardQueriesPinnedSponge sysV BV.toBounds 32 ≤ NvV)
+      (attemptO attemptV : Digest × Digest →
+        TwoCircuitSpongeQuery sysO BO sysV BV × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : TwoCircuitSpongeQuery sysO BO sysV BV → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let dO_H := sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H
+          let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
+          let ds := (dO_H, dV_H)
+          QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
+            (attemptO ds a) ∧
+          BatchLogDegLE 23 (attemptO ds a) ∧
+          QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+            (attemptV ds a) ∧
+          BatchLogDegLE 23 (attemptV ds a) ∧
+          ∃ dV : Digest8,
+            batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
+            ¬ (OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble ∧
+               IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV))],
+      let NTO := fixedRootQueries starkModel sysO TO
+      let NTV := fixedRootQueries starkModel sysV TV
+      (1 / (Fintype.card
+          (TwoCircuitSpongeQuery sysO BO sysV BV → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : TwoCircuitSpongeQuery sysO BO sysV BV → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let dO_H := sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H
+            let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
+            let ds := (dO_H, dV_H)
+            QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
+              (attemptO ds a) ∧
+            BatchLogDegLE 23 (attemptO ds a) ∧
+            QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+              (attemptV ds a) ∧
+            BatchLogDegLE 23 (attemptV ds a) ∧
+            ∃ dV : Digest8,
+              batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
+              ¬ (OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble ∧
+                 IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV))
+            (runWithOracle H
+              (advU (sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H,
+                     sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 8 : ℝ) *
+          ((max (Q + NvO + 2 * NTO + NTV : ℝ) (Q + NvV + 2 * NTV + NTO : ℝ)) ^ 2 /
+            (2 : ℝ) ^ 127) := by
+  classical
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨SV⟩ := exists_driverIxVMSetup_fused_stream_fromExport_perChip hFrontDrvV hLinkDrvV hStrictV
+    hBindV hRunTransV hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
+  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
+    fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
+      Q NvO NvV hQO hQV hNvO hNvV attemptO attemptV _ => ?_⟩
+  let TV := FixedTables.fixedTrace sysV
+    (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+  have hO := ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared s₀ sysO TO BO hshapeO hTO
+    (le_twoCircuitStepMax_1 BO BV)
+    (le_twoCircuitChunkMax_1 sysO BO sysV BV)
+    (le_twoCircuitRowMax_1 sysO sysV)
+    (twoKeygenComp sysO sysV TO TV BO BV) (default, default) Prod.fst _
+    (queryBound_twoKeygenComp_1 sysO sysV TO TV BO BV)
+    (fun H => congrArg Prod.fst (run_twoKeygenComp s₀ sysO sysV TO TV BO BV H))
+    hfslots ((le_max_left _ _).trans hslots) hwidth hAdvU hψ0 hQO hNvO attemptO
+  have hV := ixVm2p23_4096sh_fixedKeygenFieldBase_stdQro64_shared s₀ sysV TV BV hshapeV hTV
+    (le_twoCircuitStepMax_2 BO BV)
+    (le_twoCircuitChunkMax_2 sysO BO sysV BV)
+    (le_twoCircuitRowMax_2 sysO sysV)
+    (twoKeygenComp sysO sysV TO TV BO BV) (default, default) Prod.snd _
+    (queryBound_twoKeygenComp_2 sysO sysV TO TV BO BV)
+    (fun H => congrArg Prod.snd (run_twoKeygenComp s₀ sysO sysV TO TV BO BV H))
+    hfslots ((le_max_right _ _).trans hslots) (SV.hcpow.trans hwidth)
+    (by rw [hshapeV.hqueryPow]; omega) hwidth hAdvU hψ0 hQV hNvV attemptV
+  refine (two_circuit_combine_outer s₀ sysO sysV TO TV BO BV hO hV fun H a hBad => ?_).trans
+    (qrom63_5_two_term_le_max_outer (by positivity) (by positivity))
+  obtain ⟨hQO_acc, hDegO, hQV_acc, hDegV, dV, hclV, hNot⟩ := hBad
+  have hrun := run_twoKeygenComp s₀ sysO sysV TO TV BO BV H
+  by_contra hcon
+  rw [not_or] at hcon
+  dsimp only at hcon
+  rw [hrun] at hcon
+  dsimp only at hcon
+  have hFBO := Classical.byContradiction fun hno =>
+    hcon.1 ⟨hQO_acc.1, hQO_acc.2.1, hDegO, hno⟩
+  have hFBV := Classical.byContradiction fun hnv =>
+    hcon.2 ⟨hQV_acc.1, hQV_acc.2.1, hDegV, hnv⟩
+  exact hNot ⟨outerTiling2SingleNarrowMirrorLenientHolds_of_qrom_ep1_fieldBase LO prepO hmO hsrcO
+      hfindO hresO hretO hfixedO hplainCO hTO hQO_acc hFBO,
+    compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap Ix.Kernel.VSet.{u} SV.L SV.hProgL
+      SV.hUnit SV.hfixedOk SV.hplainC hTV hQV_acc
+      (lookupRows_lt_of_ixVm2p23_outerQrom hshapeV hQV_acc.2.1) hclV hFBV⟩
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated 2-Circuit Three-Attempt Single-Shared-QRO Concrete
+`~63.5b` (`Ep1V6Tiling2SingleShape + IxVm2p23_4096ShShape`, `BatchLogDegLE 23`) Constructive
+Bridge-Free `LeanTiling2V1` Option C + Compiled `IxVM-C` Two-Run (`IxVMTwoRunConclusion VSet.{u}`):**
+ZERO factor-of-2 loss on `sysV`! -/
+theorem compiled_ixvm_two_run_ep1_tiling2_single_narrow_qrom63_5_withCap_fused_stream_fromExport_perChip
+    {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks} {BO : BatchBounds}
+    (LO : OuterTiling2SingleLink sysO TO)
+    (prepO : Aiur.Modules.Prepared _root_.MultiStark.StarkShrinkNarrow.recursionProgram)
+    (hmO : Refine.Outer.NarrowRec.Matches prepO)
+    (hsrcO : LO.base.source = prepO.environment.source)
+    {selO : Aiur.Modules.Selection _root_.MultiStark.StarkShrinkNarrow.recursionProgram
+      prepO.environment.assembly.instances}
+    (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
+    (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
+    (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
+    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hTO : fixedTraceOk sysO TO = true)
+    {BV : BatchBounds}
+    (hshapeV : IxVm2p23_4096ShShape sysV BV) :
+    letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+    Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
+    let TV := FixedTables.fixedTrace sysV
+      (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    let stepMax := twoCircuitStepMax BO BV
+    let chunkMax := twoCircuitChunkMax sysO BO sysV BV
+    let rowMax := twoCircuitRowMax sysO sysV
+    IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV
+      pinnedPkgDigestV pinnedVkDigestV ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots)
+      (_hslots : max 59 (sysV.fri.numQueries + 1) ≤ slots)
+      (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest × Digest → ℕ →
+        QState (TwoCircuitSpongeQuery sysO BO sysV BV ×
+          (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (TwoCircuitSpongeQuery sysO BO sysV BV ×
+          (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ ds k, IsUnitary (advU ds k))
+      {ψ0 : QState (TwoCircuitSpongeQuery sysO BO sysV BV ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q NvO NvV : ℕ}
+      (_hQO : Q + NvO + 2 * fixedRootQueries starkModel sysO TO +
+        fixedRootQueries starkModel sysV TV ≤ 2 ^ 64)
+      (_hQV : Q + 2 * NvV + 2 * fixedRootQueries starkModel sysV TV +
+        fixedRootQueries starkModel sysO TO ≤ 2 ^ 64)
+      (_hNvO : BO.toBounds.shards * shardQueriesPinnedSponge sysO BO.toBounds 32 ≤ NvO)
+      (_hNvV : BV.toBounds.shards * shardQueriesPinnedSponge sysV BV.toBounds 32 ≤ NvV)
+      (attemptO attemptB attemptA : Digest × Digest →
+        TwoCircuitSpongeQuery sysO BO sysV BV × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : TwoCircuitSpongeQuery sysO BO sysV BV → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let dO_H := sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H
+          let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
+          let ds := (dO_H, dV_H)
+          QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
+            (attemptO ds a) ∧
+          BatchLogDegLE 23 (attemptO ds a) ∧
+          QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+            (attemptB ds a) ∧
+          BatchLogDegLE 23 (attemptB ds a) ∧
+          QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+            (attemptA ds a) ∧
+          BatchLogDegLE 23 (attemptA ds a) ∧
+          ∃ dB dA : Digest8,
+            batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
+            batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
+            ¬ (OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble ∧
+               IxVMTwoRunConclusion Ix.Kernel.VSet.{u} dA dB))],
+      let NTO := fixedRootQueries starkModel sysO TO
+      let NTV := fixedRootQueries starkModel sysV TV
+      (1 / (Fintype.card
+          (TwoCircuitSpongeQuery sysO BO sysV BV → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : TwoCircuitSpongeQuery sysO BO sysV BV → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let dO_H := sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H
+            let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
+            let ds := (dO_H, dV_H)
+            QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
+              (attemptO ds a) ∧
+            BatchLogDegLE 23 (attemptO ds a) ∧
+            QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+              (attemptB ds a) ∧
+            BatchLogDegLE 23 (attemptB ds a) ∧
+            QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+              (attemptA ds a) ∧
+            BatchLogDegLE 23 (attemptA ds a) ∧
+            ∃ dB dA : Digest8,
+              batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
+              batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
+              ¬ (OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble ∧
+                 IxVMTwoRunConclusion Ix.Kernel.VSet.{u} dA dB))
+            (runWithOracle H
+              (advU (sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H,
+                     sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 8 : ℝ) *
+          ((max (Q + NvO + 2 * NTO + NTV : ℝ) (Q + 2 * NvV + 2 * NTV + NTO : ℝ)) ^ 2 /
+            (2 : ℝ) ^ 127) := by
+  classical
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨SV⟩ := exists_driverIxVMSetup_fused_stream_fromExport_perChip hFrontDrvV hLinkDrvV hStrictV
+    hBindV hRunTransV hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
+  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
+    fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
+      Q NvO NvV hQO hQV hNvO hNvV attemptO attemptB attemptA _ => ?_⟩
+  let TV := FixedTables.fixedTrace sysV
+    (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+  have hO := ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared s₀ sysO TO BO hshapeO hTO
+    (le_twoCircuitStepMax_1 BO BV)
+    (le_twoCircuitChunkMax_1 sysO BO sysV BV)
+    (le_twoCircuitRowMax_1 sysO sysV)
+    (twoKeygenComp sysO sysV TO TV BO BV) (default, default) Prod.fst _
+    (queryBound_twoKeygenComp_1 sysO sysV TO TV BO BV)
+    (fun H => congrArg Prod.fst (run_twoKeygenComp s₀ sysO sysV TO TV BO BV H))
+    hfslots ((le_max_left _ _).trans hslots) hwidth hAdvU hψ0 hQO hNvO attemptO
+  have hV := ixVm2p23_4096sh_fixedKeygenFieldBase_stdQro64_shared_two s₀ sysV TV BV hshapeV hTV
+    (le_twoCircuitStepMax_2 BO BV)
+    (le_twoCircuitChunkMax_2 sysO BO sysV BV)
+    (le_twoCircuitRowMax_2 sysO sysV)
+    (twoKeygenComp sysO sysV TO TV BO BV) (default, default) Prod.snd _
+    (queryBound_twoKeygenComp_2 sysO sysV TO TV BO BV)
+    (fun H => congrArg Prod.snd (run_twoKeygenComp s₀ sysO sysV TO TV BO BV H))
+    hfslots ((le_max_right _ _).trans hslots) (SV.hcpow.trans hwidth)
+    (by rw [hshapeV.hqueryPow]; omega) hwidth hAdvU hψ0 hQV hNvV attemptB attemptA
+  refine (two_circuit_combine_outer s₀ sysO sysV TO TV BO BV hO hV fun H a hBad => ?_).trans
+    (qrom63_5_two_term_le_max_outer (by positivity) (by positivity))
+  obtain ⟨hQO_acc, hDegO, hQB_acc, hDegB, hQA_acc, hDegA, dB, dA, hclB, hclA, hNot⟩ := hBad
+  have hrun := run_twoKeygenComp s₀ sysO sysV TO TV BO BV H
+  by_contra hcon
+  rw [not_or] at hcon
+  dsimp only at hcon
+  rw [hrun] at hcon
+  dsimp only at hcon
+  have hFBO := Classical.byContradiction fun hno =>
+    hcon.1 ⟨hQO_acc.1, hQO_acc.2.1, hDegO, hno⟩
+  have hFBB := Classical.byContradiction fun hnb =>
+    hcon.2 ⟨hQB_acc.1, hQB_acc.2.1, hDegB, hQA_acc.1, hQA_acc.2.1, hDegA, Or.inl hnb⟩
+  have hFBA := Classical.byContradiction fun hna =>
+    hcon.2 ⟨hQB_acc.1, hQB_acc.2.1, hDegB, hQA_acc.1, hQA_acc.2.1, hDegA, Or.inr hna⟩
+  have cB := compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap Ix.Kernel.VSet.{u} SV.L SV.hProgL
+    SV.hUnit SV.hfixedOk SV.hplainC hTV hQB_acc
+    (lookupRows_lt_of_ixVm2p23_outerQrom hshapeV hQB_acc.2.1) hclB hFBB
+  have cA := compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap Ix.Kernel.VSet.{u} SV.L SV.hProgL
+    SV.hUnit SV.hfixedOk SV.hplainC hTV hQA_acc
+    (lookupRows_lt_of_ixVm2p23_outerQrom hshapeV hQA_acc.2.1) hclA hFBA
+  exact hNot ⟨outerTiling2SingleNarrowMirrorLenientHolds_of_qrom_ep1_fieldBase LO prepO hmO hsrcO
+      hfindO hresO hretO hfixedO hplainCO hTO hQO_acc hFBO,
+    ixvmTwoRunConclusion_of_conclusions Ix.Kernel.VSet.{u} cB cA⟩
+
+section FullStackIxVMAggrEp1QromPerChip
+
+variable
+  {sourceA : Generic.Source Fp} {entryA : String}
+  {kA : Key} {sysA : System Goldilocks Digest} {TA : FixedTrace Goldilocks} {idxA : Nat}
+  (linkA : DigestLink sourceA entryA kA sysA TA idxA)
+  (unitA : linkA.result = .tuple [])
+  (hEntryA : CompiledAggrEntrySound sourceA entryA)
+  (hsysA : kA.toPinnedSystem = some sysA)
+  (hkeyA : Pinned.keyOk kA = true)
+  (hplainCA : CertiFri.Stark.Admissible.constraintsPlainOk sysA = true)
+  (hTA : fixedTraceOk sysA TA = true)
+  {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks} {BO : BatchBounds}
+  (LO : OuterTiling2SingleLink sysO TO)
+  (prepO : Aiur.Modules.Prepared _root_.MultiStark.StarkShrinkNarrow.recursionProgram)
+  (hmO : Refine.Outer.NarrowRec.Matches prepO)
+  (hsrcO : LO.base.source = prepO.environment.source)
+  {selO : Aiur.Modules.Selection _root_.MultiStark.StarkShrinkNarrow.recursionProgram
+    prepO.environment.assembly.instances}
+  (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
+  (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
+  (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
+  (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+  (hTO : fixedTraceOk sysO TO = true)
+
+include linkA unitA hEntryA hsysA hkeyA hplainCA hTA
+  LO prepO hmO hsrcO hfindO hresO hretO hplainCO hTO
+
+private theorem threeKey_ixvm_aggr_ep1_tiling2_single_qrom64_core_perChip
+    {BA BV : BatchBounds}
+    (hshapeA : Aggr2p22_16ShShape sysA BA)
+    (hshapeV : IxVm2p23_4096ShShape sysV BV)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
+    {AggrConcl : Digest8 → Digest8 → Prop}
+    (hLiftA : ∀ {a b : Digest8} {w : AggregatePure.AggrStepWitness},
+      CompiledAggrStepWitness sourceA entryA a b w → AggrConcl a b) :
+    letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+    Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
+    let TV := FixedTables.fixedTrace sysV
+      (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    let stepMax := threeCircuitStepMax BA BV BO
+    let chunkMax := threeCircuitChunkMax sysA BA sysV BV sysO BO
+    let rowMax := threeCircuitRowMax sysA sysV sysO
+    IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV
+      pinnedPkgDigestV pinnedVkDigestV ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots)
+      (_hslots : max (sysA.fri.numQueries + 1) (max (sysV.fri.numQueries + 1) 59) ≤ slots)
+      (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest × Digest × Digest → ℕ →
+        QState (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+          (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+          (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ ds k, IsUnitary (advU ds k))
+      {ψ0 : QState (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q NvA NvV NvO : ℕ}
+      (_hQA : Q + NvA + 2 * fixedRootQueries starkModel sysA TA +
+        (fixedRootQueries starkModel sysV TV + fixedRootQueries starkModel sysO TO) ≤ 2 ^ 64)
+      (_hQV : Q + NvV + 2 * fixedRootQueries starkModel sysV TV +
+        (fixedRootQueries starkModel sysA TA + fixedRootQueries starkModel sysO TO) ≤ 2 ^ 64)
+      (_hQO : Q + NvO + 2 * fixedRootQueries starkModel sysO TO +
+        (fixedRootQueries starkModel sysA TA + fixedRootQueries starkModel sysV TV) ≤ 2 ^ 64)
+      (_hNvA : BA.toBounds.shards * shardQueriesPinnedSponge sysA BA.toBounds 32 ≤ NvA)
+      (_hNvV : BV.toBounds.shards * shardQueriesPinnedSponge sysV BV.toBounds 32 ≤ NvV)
+      (_hNvO : BO.toBounds.shards * shardQueriesPinnedSponge sysO BO.toBounds 32 ≤ NvO)
+      (attemptA attemptV attemptO : Digest × Digest × Digest →
+        ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+          (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let dA_H := sharedFixedRootH s₀ sysA TA stepMax chunkMax rowMax H
+          let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
+          let dO_H := sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H
+          let ds := (dA_H, dV_H, dO_H)
+          QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H
+            (attemptA ds a) ∧
+          BatchLogDegLE 23 (attemptA ds a) ∧
+          QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+            (attemptV ds a) ∧
+          BatchLogDegLE 23 (attemptV ds a) ∧
+          QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
+            (attemptO ds a) ∧
+          BatchLogDegLE 23 (attemptO ds a) ∧
+          ∃ aDig bDig dV : Digest8,
+            batchClaimsFp (attemptA ds a).batch.preamble =
+              [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
+            batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
+            ¬ (AggrConcl aDig bDig ∧
+               IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
+               OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble))],
+      let NTA := fixedRootQueries starkModel sysA TA
+      let NTV := fixedRootQueries starkModel sysV TV
+      let NTO := fixedRootQueries starkModel sysO TO
+      (1 / (Fintype.card (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO →
+          PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let dA_H := sharedFixedRootH s₀ sysA TA stepMax chunkMax rowMax H
+            let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
+            let dO_H := sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H
+            let ds := (dA_H, dV_H, dO_H)
+            QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H
+              (attemptA ds a) ∧
+            BatchLogDegLE 23 (attemptA ds a) ∧
+            QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+              (attemptV ds a) ∧
+            BatchLogDegLE 23 (attemptV ds a) ∧
+            QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
+              (attemptO ds a) ∧
+            BatchLogDegLE 23 (attemptO ds a) ∧
+            ∃ aDig bDig dV : Digest8,
+              batchClaimsFp (attemptA ds a).batch.preamble =
+                [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
+              batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
+              ¬ (AggrConcl aDig bDig ∧
+                 IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
+                 OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble))
+            (runWithOracle H
+              (advU (sharedFixedRootH s₀ sysA TA stepMax chunkMax rowMax H,
+                     sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
+                     sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 8 : ℝ) * (((Q + NvA + 2 * NTA + (NTV + NTO) : ℝ) / 2 ^ 64) ^ 2) +
+        (7 / 8 : ℝ) * (((Q + NvV + 2 * NTV + (NTA + NTO) : ℝ) / 2 ^ 64) ^ 2) +
+        (7 / 8 : ℝ) * (((Q + NvO + 2 * NTO + (NTA + NTV) : ℝ) / 2 ^ 64) ^ 2) := by
+  classical
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨SV⟩ := exists_driverIxVMSetup_fused_stream_fromExport_perChip hFrontDrvV hLinkDrvV hStrictV
+    hBindV hRunTransV hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
+  obtain ⟨_, _, _, hcpowA, _, _, _⟩ := keyOk_to_innerV6_checked hkeyA hsysA
+  have hfixedA : sysA.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeA.hadm).1
+  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  refine ⟨SV.hMod, SV.hPinFacts,
+    fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
+      Q NvA NvV NvO hQA hQV hQO hNvA hNvV hNvO attemptA attemptV attemptO _ => ?_⟩
+  let TV := FixedTables.fixedTrace sysV
+    (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+  have hA := aggr2p22_16sh_fixedKeygenFieldBase_stdQro64_shared s₀ sysA TA BA hshapeA hTA
+    (le_threeCircuitStepMax_1 BA BV BO)
+    (le_threeCircuitChunkMax_1 sysA BA sysV BV sysO BO)
+    (le_threeCircuitRowMax_1 sysA sysV sysO)
+    (threeKeygenComp sysA sysV sysO TA TV TO BA BV BO) (default, default, default) Prod.fst _
+    (queryBound_threeKeygenComp_1 sysA sysV sysO TA TV TO BA BV BO)
+    (fun H => congrArg Prod.fst (run_threeKeygenComp s₀ sysA sysV sysO TA TV TO BA BV BO H))
+    hfslots ((le_max_left _ _).trans hslots) (hcpowA.trans hwidth)
+    (by rw [hshapeA.hqueryPow]; omega) hwidth hAdvU hψ0 hQA hNvA attemptA
+  have hV := ixVm2p23_4096sh_fixedKeygenFieldBase_stdQro64_shared s₀ sysV TV BV hshapeV hTV
+    (le_threeCircuitStepMax_2 BA BV BO)
+    (le_threeCircuitChunkMax_2 sysA BA sysV BV sysO BO)
+    (le_threeCircuitRowMax_2 sysA sysV sysO)
+    (threeKeygenComp sysA sysV sysO TA TV TO BA BV BO) (default, default, default) (fun p => p.2.1) _
+    (queryBound_threeKeygenComp_2 sysA sysV sysO TA TV TO BA BV BO)
+    (fun H => congrArg (fun p => p.2.1) (run_threeKeygenComp s₀ sysA sysV sysO TA TV TO BA BV BO H))
+    hfslots (((le_max_left _ _).trans (le_max_right _ _)).trans hslots) (SV.hcpow.trans hwidth)
+    (by rw [hshapeV.hqueryPow]; omega) hwidth hAdvU hψ0 hQV hNvV attemptV
+  have hO := ep1Tiling2Single_fixedKeygenFieldBase_stdQro64_shared s₀ sysO TO BO hshapeO hTO
+    (le_threeCircuitStepMax_3 BA BV BO)
+    (le_threeCircuitChunkMax_3 sysA BA sysV BV sysO BO)
+    (le_threeCircuitRowMax_3 sysA sysV sysO)
+    (threeKeygenComp sysA sysV sysO TA TV TO BA BV BO) (default, default, default) (fun p => p.2.2) _
+    (queryBound_threeKeygenComp_3 sysA sysV sysO TA TV TO BA BV BO)
+    (fun H => congrArg (fun p => p.2.2) (run_threeKeygenComp s₀ sysA sysV sysO TA TV TO BA BV BO H))
+    hfslots (((le_max_right _ _).trans (le_max_right _ _)).trans hslots) hwidth
+    hAdvU hψ0 hQO hNvO attemptO
+  refine (three_circuit_combine_outer s₀ sysA sysV sysO TA TV TO BA BV BO hA hV hO fun H a hBad => ?_).trans_eq
+    (by push_cast; ring)
+  obtain ⟨hQA_acc, hDegA, hQV_acc, hDegV, hQO_acc, hDegO, aDig, bDig, dV, hclA, hclV, hNot⟩ := hBad
+  have hrun := run_threeKeygenComp s₀ sysA sysV sysO TA TV TO BA BV BO H
+  by_contra hcon
+  rw [not_or, not_or] at hcon
+  dsimp only at hcon
+  rw [hrun] at hcon
+  dsimp only at hcon
+  have hFBA := Classical.byContradiction fun hna =>
+    hcon.1 ⟨hQA_acc.1, hQA_acc.2.1, hDegA, hna⟩
+  have hFBV := Classical.byContradiction fun hnv =>
+    hcon.2.1 ⟨hQV_acc.1, hQV_acc.2.1, hDegV, hnv⟩
+  have hFBO := Classical.byContradiction fun hno =>
+    hcon.2.2 ⟨hQO_acc.1, hQO_acc.2.1, hDegO, hno⟩
+  obtain ⟨w, hw⟩ := compiledAggrStepWitness_of_qrom_shared_fieldBase linkA unitA hEntryA hfixedA
+    hplainCA hTA hQA_acc (lookupRows_lt_of_aggr2p22_outerQrom hshapeA hQA_acc.2.1) hclA hFBA
+  have cV := compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap Ix.Kernel.VSet.{u} SV.L SV.hProgL
+    SV.hUnit SV.hfixedOk SV.hplainC hTV hQV_acc
+    (lookupRows_lt_of_ixVm2p23_outerQrom hshapeV hQV_acc.2.1) hclV hFBV
+  exact hNot ⟨hLiftA hw, cV,
+    outerTiling2SingleNarrowMirrorLenientHolds_of_qrom_ep1_fieldBase LO prepO hmO hsrcO
+      hfindO hresO hretO hfixedO hplainCO hTO hQO_acc hFBO⟩
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated 3-Key Full-Stack Single-Shared-QRO Concrete
+`64.0b`-per-term (`Aggr2p22_16ShShape + IxVm2p23_4096ShShape + Ep1V6Tiling2SingleShape`,
+`BatchLogDegLE 23`) Compiled `IxVM-C` + Compiled Aggregator (Shape-16 `Catalog`) + Constructive
+Bridge-Free EP1 `LeanTiling2V1` Option C Headline (ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`!).** -/
+theorem compiled_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_withCap_fused_stream_fromExport_perChip
+    {BA BV : BatchBounds}
+    (hshapeA : Aggr2p22_16ShShape sysA BA)
+    (hshapeV : IxVm2p23_4096ShShape sysV BV)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ bM Ax x, sem.Checked bM Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → ValidElem bM Ax y) → ValidElem bM Ax x) :
+    letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+    Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
+    let TV := FixedTables.fixedTrace sysV
+      (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    let stepMax := threeCircuitStepMax BA BV BO
+    let chunkMax := threeCircuitChunkMax sysA BA sysV BV sysO BO
+    let rowMax := threeCircuitRowMax sysA sysV sysO
+    IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV
+      pinnedPkgDigestV pinnedVkDigestV ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots)
+      (_hslots : max (sysA.fri.numQueries + 1) (max (sysV.fri.numQueries + 1) 59) ≤ slots)
+      (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest × Digest × Digest → ℕ →
+        QState (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+          (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+          (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ ds k, IsUnitary (advU ds k))
+      {ψ0 : QState (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q NvA NvV NvO : ℕ}
+      (_hQA : Q + NvA + 2 * fixedRootQueries starkModel sysA TA +
+        (fixedRootQueries starkModel sysV TV + fixedRootQueries starkModel sysO TO) ≤ 2 ^ 64)
+      (_hQV : Q + NvV + 2 * fixedRootQueries starkModel sysV TV +
+        (fixedRootQueries starkModel sysA TA + fixedRootQueries starkModel sysO TO) ≤ 2 ^ 64)
+      (_hQO : Q + NvO + 2 * fixedRootQueries starkModel sysO TO +
+        (fixedRootQueries starkModel sysA TA + fixedRootQueries starkModel sysV TV) ≤ 2 ^ 64)
+      (_hNvA : BA.toBounds.shards * shardQueriesPinnedSponge sysA BA.toBounds 32 ≤ NvA)
+      (_hNvV : BV.toBounds.shards * shardQueriesPinnedSponge sysV BV.toBounds 32 ≤ NvV)
+      (_hNvO : BO.toBounds.shards * shardQueriesPinnedSponge sysO BO.toBounds 32 ≤ NvO)
+      (attemptA attemptV attemptO : Digest × Digest × Digest →
+        ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+          (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let dA_H := sharedFixedRootH s₀ sysA TA stepMax chunkMax rowMax H
+          let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
+          let dO_H := sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H
+          let ds := (dA_H, dV_H, dO_H)
+          QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H
+            (attemptA ds a) ∧
+          BatchLogDegLE 23 (attemptA ds a) ∧
+          QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+            (attemptV ds a) ∧
+          BatchLogDegLE 23 (attemptV ds a) ∧
+          QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
+            (attemptO ds a) ∧
+          BatchLogDegLE 23 (attemptO ds a) ∧
+          ∃ aDig bDig dV : Digest8,
+            batchClaimsFp (attemptA ds a).batch.preamble =
+              [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
+            batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
+            ¬ (QromAggrCatalogConclusion sem batchClaim ValidElem sourceA entryA aDig bDig ∧
+               IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
+               OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble))],
+      let NTA := fixedRootQueries starkModel sysA TA
+      let NTV := fixedRootQueries starkModel sysV TV
+      let NTO := fixedRootQueries starkModel sysO TO
+      (1 / (Fintype.card (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO →
+          PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let dA_H := sharedFixedRootH s₀ sysA TA stepMax chunkMax rowMax H
+            let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
+            let dO_H := sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H
+            let ds := (dA_H, dV_H, dO_H)
+            QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H
+              (attemptA ds a) ∧
+            BatchLogDegLE 23 (attemptA ds a) ∧
+            QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+              (attemptV ds a) ∧
+            BatchLogDegLE 23 (attemptV ds a) ∧
+            QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
+              (attemptO ds a) ∧
+            BatchLogDegLE 23 (attemptO ds a) ∧
+            ∃ aDig bDig dV : Digest8,
+              batchClaimsFp (attemptA ds a).batch.preamble =
+                [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
+              batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
+              ¬ (QromAggrCatalogConclusion sem batchClaim ValidElem sourceA entryA aDig bDig ∧
+                 IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
+                 OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble))
+            (runWithOracle H
+              (advU (sharedFixedRootH s₀ sysA TA stepMax chunkMax rowMax H,
+                     sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
+                     sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 8 : ℝ) * (((Q + NvA + 2 * NTA + (NTV + NTO) : ℝ) / 2 ^ 64) ^ 2) +
+        (7 / 8 : ℝ) * (((Q + NvV + 2 * NTV + (NTA + NTO) : ℝ) / 2 ^ 64) ^ 2) +
+        (7 / 8 : ℝ) * (((Q + NvO + 2 * NTO + (NTA + NTV) : ℝ) / 2 ^ 64) ^ 2) :=
+  threeKey_ixvm_aggr_ep1_tiling2_single_qrom64_core_perChip hΩ hFrontDrvV hLinkDrvV hStrictV hBindV
+    hRunTransV hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
+    linkA unitA hEntryA hsysA hkeyA hplainCA hTA LO prepO hmO hsrcO hfindO hresO hretO hplainCO hTO
+    hshapeA hshapeV hshapeO
+    (fun hw => qromAggrCatalogConclusion_of_stepWitness hWf hStep hw)
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated 3-Key Full-Stack Single-Shared-QRO Concrete
+`64.0b`-per-term (`Aggr2p22_16ShShape + IxVm2p23_4096ShShape + Ep1V6Tiling2SingleShape`,
+`BatchLogDegLE 23`) Compiled `IxVM-C` + Compiled Aggregator (Shape-17 `DynamicLink`) + Constructive
+Bridge-Free EP1 `LeanTiling2V1` Option C Headline (ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`!).** -/
+theorem compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom64_withCap_fused_stream_fromExport_perChip
+    {BA BV : BatchBounds}
+    (hshapeA : Aggr2p22_16ShShape sysA BA)
+    (hshapeV : IxVm2p23_4096ShShape sysV BV)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
+    {accepts : Ix.DynamicLink.TraceRelation}
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    (hDLTrace : ∀ s : Ix.DynamicLink.DynamicLinkStatement,
+      sem.DynamicLinkValid s →
+      accepts s.circuit.vkDigest s.circuit.entryIdx s.expectedMultiStarkClaim) :
+    letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+    Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
+    let TV := FixedTables.fixedTrace sysV
+      (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    let stepMax := threeCircuitStepMax BA BV BO
+    let chunkMax := threeCircuitChunkMax sysA BA sysV BV sysO BO
+    let rowMax := threeCircuitRowMax sysA sysV sysO
+    IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV
+      pinnedPkgDigestV pinnedVkDigestV ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots)
+      (_hslots : max (sysA.fri.numQueries + 1) (max (sysV.fri.numQueries + 1) 59) ≤ slots)
+      (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest × Digest × Digest → ℕ →
+        QState (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+          (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+          (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ ds k, IsUnitary (advU ds k))
+      {ψ0 : QState (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q NvA NvV NvO : ℕ}
+      (_hQA : Q + NvA + 2 * fixedRootQueries starkModel sysA TA +
+        (fixedRootQueries starkModel sysV TV + fixedRootQueries starkModel sysO TO) ≤ 2 ^ 64)
+      (_hQV : Q + NvV + 2 * fixedRootQueries starkModel sysV TV +
+        (fixedRootQueries starkModel sysA TA + fixedRootQueries starkModel sysO TO) ≤ 2 ^ 64)
+      (_hQO : Q + NvO + 2 * fixedRootQueries starkModel sysO TO +
+        (fixedRootQueries starkModel sysA TA + fixedRootQueries starkModel sysV TV) ≤ 2 ^ 64)
+      (_hNvA : BA.toBounds.shards * shardQueriesPinnedSponge sysA BA.toBounds 32 ≤ NvA)
+      (_hNvV : BV.toBounds.shards * shardQueriesPinnedSponge sysV BV.toBounds 32 ≤ NvV)
+      (_hNvO : BO.toBounds.shards * shardQueriesPinnedSponge sysO BO.toBounds 32 ≤ NvO)
+      (attemptA attemptV attemptO : Digest × Digest × Digest →
+        ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+          (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let dA_H := sharedFixedRootH s₀ sysA TA stepMax chunkMax rowMax H
+          let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
+          let dO_H := sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H
+          let ds := (dA_H, dV_H, dO_H)
+          QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H
+            (attemptA ds a) ∧
+          BatchLogDegLE 23 (attemptA ds a) ∧
+          QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+            (attemptV ds a) ∧
+          BatchLogDegLE 23 (attemptV ds a) ∧
+          QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
+            (attemptO ds a) ∧
+          BatchLogDegLE 23 (attemptO ds a) ∧
+          ∃ aDig bDig dV : Digest8,
+            batchClaimsFp (attemptA ds a).batch.preamble =
+              [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
+            batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
+            ¬ (QromAggrDynamicLinkConclusion accepts sem batchClaim sourceA entryA aDig bDig ∧
+               IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
+               OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble))],
+      let NTA := fixedRootQueries starkModel sysA TA
+      let NTV := fixedRootQueries starkModel sysV TV
+      let NTO := fixedRootQueries starkModel sysO TO
+      (1 / (Fintype.card (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO →
+          PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let dA_H := sharedFixedRootH s₀ sysA TA stepMax chunkMax rowMax H
+            let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
+            let dO_H := sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H
+            let ds := (dA_H, dV_H, dO_H)
+            QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H
+              (attemptA ds a) ∧
+            BatchLogDegLE 23 (attemptA ds a) ∧
+            QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+              (attemptV ds a) ∧
+            BatchLogDegLE 23 (attemptV ds a) ∧
+            QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
+              (attemptO ds a) ∧
+            BatchLogDegLE 23 (attemptO ds a) ∧
+            ∃ aDig bDig dV : Digest8,
+              batchClaimsFp (attemptA ds a).batch.preamble =
+                [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
+              batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
+              ¬ (QromAggrDynamicLinkConclusion accepts sem batchClaim sourceA entryA aDig bDig ∧
+                 IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
+                 OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble))
+            (runWithOracle H
+              (advU (sharedFixedRootH s₀ sysA TA stepMax chunkMax rowMax H,
+                     sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
+                     sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 8 : ℝ) * (((Q + NvA + 2 * NTA + (NTV + NTO) : ℝ) / 2 ^ 64) ^ 2) +
+        (7 / 8 : ℝ) * (((Q + NvV + 2 * NTV + (NTA + NTO) : ℝ) / 2 ^ 64) ^ 2) +
+        (7 / 8 : ℝ) * (((Q + NvO + 2 * NTO + (NTA + NTV) : ℝ) / 2 ^ 64) ^ 2) :=
+  threeKey_ixvm_aggr_ep1_tiling2_single_qrom64_core_perChip hΩ hFrontDrvV hLinkDrvV hStrictV hBindV
+    hRunTransV hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
+    linkA unitA hEntryA hsysA hkeyA hplainCA hTA LO prepO hmO hsrcO hfindO hresO hretO hplainCO hTO
+    hshapeA hshapeV hshapeO
+    (fun hw => qromAggrDynamicLinkConclusion_of_stepWitness hDLTrace hw)
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated 3-Key Full-Stack Single-Shared-QRO Concrete
+`64.0b`-per-term (`Aggr2p22_16ShShape + IxVm2p23_4096ShShape + Ep1V6Tiling2SingleShape`,
+`BatchLogDegLE 23`) Compiled `IxVM-C` + Compiled Aggregator (Shape-18 Linked `CheckEnv`) +
+Constructive Bridge-Free EP1 `LeanTiling2V1` Option C Headline (ZERO `ChildKnowledgeAfter`,
+ZERO `MirrorBridge`!).** -/
+theorem compiled_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_withCap_fused_stream_fromExport_perChip
+    {BA BV : BatchBounds}
+    (hshapeA : Aggr2p22_16ShShape sysA BA)
+    (hshapeV : IxVm2p23_4096ShShape sysV BV)
+    (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {ValidLinked : _root_.Address → (_root_.Address → Prop) →
+      (Ix.DynamicLink.LinkedCircuitEntry → Prop) → _root_.Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ bL Ax Linked x, sem.Checked bL Ax (fun _ => False) Linked x →
+      (∀ y, sem.Dep x y → ValidLinked bL Ax Linked y) → ValidLinked bL Ax Linked x) :
+    letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+    Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
+    let TV := FixedTables.fixedTrace sysV
+      (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    let stepMax := threeCircuitStepMax BA BV BO
+    let chunkMax := threeCircuitChunkMax sysA BA sysV BV sysO BO
+    let rowMax := threeCircuitRowMax sysA sysV sysO
+    IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV
+      pinnedPkgDigestV pinnedVkDigestV ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots)
+      (_hslots : max (sysA.fri.numQueries + 1) (max (sysV.fri.numQueries + 1) 59) ≤ slots)
+      (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest × Digest × Digest → ℕ →
+        QState (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+          (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+          (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ ds k, IsUnitary (advU ds k))
+      {ψ0 : QState (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+        (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q NvA NvV NvO : ℕ}
+      (_hQA : Q + NvA + 2 * fixedRootQueries starkModel sysA TA +
+        (fixedRootQueries starkModel sysV TV + fixedRootQueries starkModel sysO TO) ≤ 2 ^ 64)
+      (_hQV : Q + NvV + 2 * fixedRootQueries starkModel sysV TV +
+        (fixedRootQueries starkModel sysA TA + fixedRootQueries starkModel sysO TO) ≤ 2 ^ 64)
+      (_hQO : Q + NvO + 2 * fixedRootQueries starkModel sysO TO +
+        (fixedRootQueries starkModel sysA TA + fixedRootQueries starkModel sysV TV) ≤ 2 ^ 64)
+      (_hNvA : BA.toBounds.shards * shardQueriesPinnedSponge sysA BA.toBounds 32 ≤ NvA)
+      (_hNvV : BV.toBounds.shards * shardQueriesPinnedSponge sysV BV.toBounds 32 ≤ NvV)
+      (_hNvO : BO.toBounds.shards * shardQueriesPinnedSponge sysO BO.toBounds 32 ≤ NvO)
+      (attemptA attemptV attemptO : Digest × Digest × Digest →
+        ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO ×
+          (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let dA_H := sharedFixedRootH s₀ sysA TA stepMax chunkMax rowMax H
+          let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
+          let dO_H := sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H
+          let ds := (dA_H, dV_H, dO_H)
+          QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H
+            (attemptA ds a) ∧
+          BatchLogDegLE 23 (attemptA ds a) ∧
+          QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+            (attemptV ds a) ∧
+          BatchLogDegLE 23 (attemptV ds a) ∧
+          QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
+            (attemptO ds a) ∧
+          BatchLogDegLE 23 (attemptO ds a) ∧
+          ∃ aDig bDig dV : Digest8,
+            batchClaimsFp (attemptA ds a).batch.preamble =
+              [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
+            batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
+            ¬ (QromAggrLinkedCheckEnvConclusion sem batchClaim ValidLinked sourceA entryA aDig bDig ∧
+               IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
+               OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble))],
+      let NTA := fixedRootQueries starkModel sysA TA
+      let NTV := fixedRootQueries starkModel sysV TV
+      let NTO := fixedRootQueries starkModel sysO TO
+      (1 / (Fintype.card (ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO →
+          PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : ThreeCircuitSpongeQuery sysA BA sysV BV sysO BO → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let dA_H := sharedFixedRootH s₀ sysA TA stepMax chunkMax rowMax H
+            let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
+            let dO_H := sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H
+            let ds := (dA_H, dV_H, dO_H)
+            QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H
+              (attemptA ds a) ∧
+            BatchLogDegLE 23 (attemptA ds a) ∧
+            QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
+              (attemptV ds a) ∧
+            BatchLogDegLE 23 (attemptV ds a) ∧
+            QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
+              (attemptO ds a) ∧
+            BatchLogDegLE 23 (attemptO ds a) ∧
+            ∃ aDig bDig dV : Digest8,
+              batchClaimsFp (attemptA ds a).batch.preamble =
+                [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
+              batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
+              ¬ (QromAggrLinkedCheckEnvConclusion sem batchClaim ValidLinked sourceA entryA aDig bDig ∧
+                 IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
+                 OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble))
+            (runWithOracle H
+              (advU (sharedFixedRootH s₀ sysA TA stepMax chunkMax rowMax H,
+                     sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
+                     sharedFixedRootH s₀ sysO TO stepMax chunkMax rowMax H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 8 : ℝ) * (((Q + NvA + 2 * NTA + (NTV + NTO) : ℝ) / 2 ^ 64) ^ 2) +
+        (7 / 8 : ℝ) * (((Q + NvV + 2 * NTV + (NTA + NTO) : ℝ) / 2 ^ 64) ^ 2) +
+        (7 / 8 : ℝ) * (((Q + NvO + 2 * NTO + (NTA + NTV) : ℝ) / 2 ^ 64) ^ 2) :=
+  threeKey_ixvm_aggr_ep1_tiling2_single_qrom64_core_perChip hΩ hFrontDrvV hLinkDrvV hStrictV hBindV
+    hRunTransV hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
+    linkA unitA hEntryA hsysA hkeyA hplainCA hTA LO prepO hmO hsrcO hfindO hresO hretO hplainCO hTO
+    hshapeA hshapeV hshapeO
+    (fun hw => qromAggrLinkedCheckEnvConclusion_of_stepWitness hWf hStep hw)
+
+end FullStackIxVMAggrEp1QromPerChip
+
+end Ep1OuterCompiledIxVMQromPerChip
+
 /-! ## Section 5: Mechanical `#guard_msgs` Axiom Audit Fences -/
 
 /-- info: 'Refine.EndToEnd.CompiledIxVMOuterQrom.ep1Balanced_fixedKeygenFieldBase_stdQro61_5_shared' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -6996,5 +8063,25 @@ end Ep1OuterCompiledIxVMQrom
 /-- info: 'Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_strict_withCap
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_two_run_ep1_tiling2_single_narrow_qrom63_5_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_two_run_ep1_tiling2_single_narrow_qrom63_5_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom64_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom64_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_withCap_fused_stream_fromExport_perChip
 
 end Refine.EndToEnd.CompiledIxVMOuterQrom

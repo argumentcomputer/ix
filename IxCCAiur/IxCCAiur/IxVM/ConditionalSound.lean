@@ -2080,22 +2080,26 @@ private theorem convertAssumedCtors_length
     (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (blockAddr : DigestWords) (indIdx : Nat) (trieTmp : FinalTrie .anon) (rctx : RootConvCtx)
     (natOps : Bool := true) :
-    ∀ (rootOff : Nat) (ctors : List WCtor) (out : List (ConstantVal .anon × Nat × Nat)),
-      convertAssumedCtors rt hashWordsFn blockAddr indIdx trieTmp rctx rootOff ctors natOps = some out →
+    ∀ (rootOff pos : Nat) (ctors : List WCtor) (out : List (ConstantVal .anon × Nat × Nat)),
+      convertAssumedCtors rt hashWordsFn blockAddr indIdx trieTmp rctx rootOff ctors natOps pos = some out →
       out.length = ctors.length
-  | _, [], out, h => by unfold convertAssumedCtors at h; cases h; rfl
-  | rootOff, ct :: rest, out, h => by
+  | _, _, [], out, h => by unfold convertAssumedCtors at h; cases h; rfl
+  | rootOff, pos, ct :: rest, out, h => by
     unfold convertAssumedCtors at h
     dsimp only at h
-    cases h1 : finalizeAssumedExpr trieTmp _ natOps with
-    | none => rw [h1] at h; exact nomatch h
-    | some kty =>
-      rw [h1] at h; dsimp only at h
-      cases h2 : convertAssumedCtors rt hashWordsFn blockAddr indIdx trieTmp rctx (Nat.succ rootOff) rest natOps with
-      | none => rw [h2] at h; exact nomatch h
-      | some restCs =>
-        rw [h2] at h; cases h
-        simp [convertAssumedCtors_length rt hashWordsFn blockAddr indIdx trieTmp rctx natOps _ rest restCs h2]
+    cases h0 : Nat.beq ct.cidx pos with
+    | false => rw [h0] at h; exact nomatch h
+    | true =>
+      rw [h0] at h; dsimp only at h
+      cases h1 : finalizeAssumedExpr trieTmp _ natOps with
+      | none => rw [h1] at h; exact nomatch h
+      | some kty =>
+        rw [h1] at h; dsimp only at h
+        cases h2 : convertAssumedCtors rt hashWordsFn blockAddr indIdx trieTmp rctx (Nat.succ rootOff) rest natOps (Nat.succ pos) with
+        | none => rw [h2] at h; exact nomatch h
+        | some restCs =>
+          rw [h2] at h; cases h
+          simp [convertAssumedCtors_length rt hashWordsFn blockAddr indIdx trieTmp rctx natOps _ _ rest restCs h2]
 
 private theorem normAssumedCtorList_length (trie : FinalTrie .anon) (T : Key .anon) (natOps : Bool) :
     ∀ (raw out : List (ConstantVal .anon × Nat × Nat)),
@@ -2189,7 +2193,7 @@ theorem buildAssumedMutsIndCis_singleInd_default_caps_no_table
           | none => rw [hct] at hb; exact nomatch hb
           | some rawCtorList =>
             have hlenRaw : rawCtorList.length = ind.ctors.length :=
-              convertAssumedCtors_length rt hashWordsFn blockAddr 0 _ _ natOps 1 ind.ctors rawCtorList hct
+              convertAssumedCtors_length rt hashWordsFn blockAddr 0 _ _ natOps 1 0 ind.ctors rawCtorList hct
             rw [hct] at hb; dsimp only at hb
             cases hnl : normAssumedCtorList _ _ natOps rawCtorList with
             | none => rw [hnl] at hb; exact nomatch hb

@@ -707,7 +707,7 @@ theorem verifyRootBytesWithFloor_refines_preambleAdmitted
     rw [hkc, ← keyRomWidths_eq_romWidthsOfCircuits k, ← keyHasUnsegmentedRom_eq_systemHasUnsegmentedRom k]
     simp only [Bool.and_eq_true, decide_eq_true_eq]
     refine ⟨⟨⟨⟨⟨⟨⟨⟨hka, hshPos⟩, Nat.le_refl _⟩, hrowsLe⟩, hmsgParts.1.1⟩,
-      hmsgParts.1.2.1.1⟩, hmsgParts.2⟩, hmsgParts.1.2.2⟩, trivial⟩
+      hmsgParts.1.2.1.1⟩, hmsgParts.2⟩, Bool.or_comm _ _ ▸ hmsgParts.1.2.2⟩, trivial⟩
   have hprepCap : (k.circuits.map Ix.Cert.MultiStark.Pinned.KeyCircuit.toAdmissionView).all
       (fun c => decide (c.preprocessedHeight ≤ 2 ^ (32 - k.params.logBlowup))) = true := by
     rw [Array.all_eq_true']
@@ -724,7 +724,7 @@ theorem verifyRootBytesWithFloor_refines_preambleAdmitted
     rw [hkc, ← keyRomWidths_eq_romWidthsOfCircuits k, ← keyHasUnsegmentedRom_eq_systemHasUnsegmentedRom k]
     simp only [Bool.and_eq_true, decide_eq_true_eq]
     refine ⟨⟨⟨⟨⟨⟨⟨⟨hka, hshPos⟩, Nat.le_refl _⟩, hrowsLe⟩, hmsgParts.1.1⟩,
-      hmsgParts.1.2.1.1⟩, hmsgParts.2⟩, hmsgParts.1.2.2⟩, ?_⟩
+      hmsgParts.1.2.1.1⟩, hmsgParts.2⟩, Bool.or_comm _ _ ▸ hmsgParts.1.2.2⟩, ?_⟩
     simpa using hprepCap
   have hvecC : MirrorRowBudgetVectorC (readSystem (ofBytes kb.data.toList)).val
       (readBatchProof 1 (ofBytes pb.data.toList)).val.headers :=
@@ -793,7 +793,7 @@ theorem verifyRootBytesWithFloor_admission_anti_wraparound
 #guard_msgs (whitespace := lax) in
 #print axioms rowBudgetOk_vectorC
 
-/-- info: 'WireBridge.keyRomWidths_eq_romWidthsOfCircuits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'WireBridge.keyRomWidths_eq_romWidthsOfCircuits' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms keyRomWidths_eq_romWidthsOfCircuits
 

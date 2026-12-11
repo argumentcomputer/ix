@@ -163,7 +163,7 @@ def statementTests : LSpec.Spec := do
       ["theorem: none", "no theorem states the composition of a shard partition"])
   itBool "an aggregation root states aggregated_root_checkEnv_sound, acyclicity, and ChildKnowledgeAfter"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate)
-      ["Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound",
+      ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
        "WellFounded Dep", "ChildKnowledgeAfter", "distinct validators 14/15"])
   itBool "Mode 2 EvalDischargedClaim (validators 14/15) is distinct from Ix.Claim.de and refused by default"
     (let dc : Ix.DynamicLink.EvalDischargedClaim := { ctx := mkCtx (), kind := .check (addr "c"), assumptions := none }
@@ -204,7 +204,7 @@ def statementTests : LSpec.Spec := do
      (match refusalDynamicBytes linkedPol b17 with | .ok (some _) => true | _ => false))
   itBool "  and a compressed one notes the outer wrap (or withholds theorem on --dev-keys / --dev-srs)"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed)
-      ["Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound",
+      ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
        "outer STARK or legacy pairing layer"] &&
      statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed true)
       ["theorem: none", "WARNING: unpinned --dev-keys outer shrinker key"] &&
@@ -287,14 +287,14 @@ def statementTests : LSpec.Spec := do
       ["theorem: none", "outerVerify_sound"])
   itBool "a certified compiled-IxVM transparent compressed root cites CompiledIxVMOuterE2E + CompiledIxVMAggrE2E + outerVerify_sound"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false false)
-      ["Refine.EndToEnd.CompiledIxVMOuterE2E", "compiled_ixvm_outer_compact_vset_e2e_bits_123_strict",
+      ["Refine.EndToEnd.CompiledIxVMOuterE2E", "compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip",
        "Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound",
        "123-bit", "depth-d"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false false)
       ["theorem: none", "outerVerify_zk_sound"])
   itBool "a certified compiled-IxVM --stark-zk compressed root cites CompiledIxVMOuterE2E + outerVerify_zk_sound (not outerVerify_sound)"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true)
-      ["Refine.EndToEnd.CompiledIxVMOuterE2E", "compiled_ixvm_outer_zk_vset_e2e_bits_123_strict",
+      ["Refine.EndToEnd.CompiledIxVMOuterE2E", "compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip",
        "Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7",
        "Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7",
        "outerVerify_zk_sound_bits_123", "outerVerify_zk_sound_pinnedVk_bits_123",
@@ -344,10 +344,10 @@ def statementTests : LSpec.Spec := do
        | .error _ => false
      let okLcClosed := match statementDynamicBytes (Ix.DynamicLink.serLinkedClaim lcClosed) with
        | .ok s =>
-         has s "Ix.Cert.Aggr.EndToEnd.aggregated_root_linked_checkEnv_sound" &&
-         has s "Refine.EndToEnd.CompiledIxVMDlcOuterE2E" &&
+         has s "Ix.Cert.Aggr.aggregated_root_linked_checkEnv_sound" &&
+         has s "Refine.EndToEnd.CompiledIxVMOuterE2E" &&
          !has s "theorem: none" &&
-         !has s "Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound ("
+         !has s "Ix.Cert.Aggr.aggregated_root_checkEnv_sound ("
        | .error _ => false
      let okLcOpen := match statementDynamicBytes (Ix.DynamicLink.serLinkedClaim lcOpen) with
        | .ok s => has s "theorem: none"
@@ -355,8 +355,8 @@ def statementTests : LSpec.Spec := do
      let okDl := match statementDynamicBytes (Ix.DynamicLink.serDynamicLink dlStmt) with
        | .ok s =>
          has s "kind: dynamic-link" &&
-         has s "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_dynamicLink_sound" &&
-         has s "Refine.EndToEnd.CompiledIxVMDlcOuterE2E" &&
+         has s "theorem: Ix.Cert.Aggr.aggregated_root_dynamicLink_sound" &&
+         has s "Refine.EndToEnd.CompiledIxVMOuterE2E" &&
          !has s "theorem: none"
        | .error _ => false
      let okUncertDynamic :=
@@ -434,7 +434,7 @@ def statementTests : LSpec.Spec := do
      let envStmtOk := match statementDynamicBytes envBytes with
        | .ok s =>
          has s "kind: check-env" &&
-         has s "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_linked_checkEnv_sound" &&
+         has s "theorem: Ix.Cert.Aggr.aggregated_root_linked_checkEnv_sound" &&
          !has s "theorem: none"
        | .error _ => false
      checkAdmitted && envAdmitted && checkStmtOk && envStmtOk)
@@ -966,37 +966,37 @@ def compiledAggrTests : IO Spec := do
     contains lineHandZk "Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7" &&
     !contains lineHandZk "outerVerify_sound" &&
     contains lineCert "Refine.EndToEnd.CompiledIxVMAggrE2E" &&
-    contains lineCert "compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withCap" &&
+    contains lineCert "compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip" &&
     contains lineCert "MultiStarkAggrPcd" &&
     !contains lineCert "FixedIxvmKey" &&
     !contains lineCert "theorem: none" &&
     !contains lineCert "aggregated_root_catalog_sound" &&
     contains lineFixed "Refine.EndToEnd.CompiledIxVMAggrE2E" &&
-    contains lineFixed "compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCap" &&
+    contains lineFixed "compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip" &&
     contains lineFixed "MultiStarkAggrPcd" &&
     contains lineFixed "FixedIxvmKey" &&
     !contains lineFixed "theorem: none" &&
     contains lineCertCompact "Refine.EndToEnd.CompiledIxVMOuterE2E" &&
-    contains lineCertCompact "compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap" &&
+    contains lineCertCompact "compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip" &&
     contains lineCertCompact "OuterCompact.outerVerify_sound" &&
     !contains lineCertCompact "outerVerify_zk_sound" &&
     !contains lineCertCompact "FixedIxvmKey" &&
     !contains lineCertCompact "theorem: none" &&
     contains lineFixedCompact "Refine.EndToEnd.CompiledIxVMOuterE2E" &&
-    contains lineFixedCompact "compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap" &&
+    contains lineFixedCompact "compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip" &&
     contains lineFixedCompact "FixedIxvmKey" &&
     contains lineFixedCompact "OuterCompact.outerVerify_sound" &&
     !contains lineFixedCompact "outerVerify_zk_sound" &&
     !contains lineFixedCompact "theorem: none" &&
     contains lineCertZk "Refine.EndToEnd.CompiledIxVMOuterE2E" &&
-    contains lineCertZk "compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap" &&
+    contains lineCertZk "compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip" &&
     contains lineCertZk "outerVerify_zk_sound_bits_123_7" &&
     contains lineCertZk "Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7" &&
     !contains lineCertZk "outerVerify_sound" &&
     !contains lineCertZk "FixedIxvmKey" &&
     !contains lineCertZk "theorem: none" &&
     contains lineFixedZk "Refine.EndToEnd.CompiledIxVMOuterE2E" &&
-    contains lineFixedZk "compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap" &&
+    contains lineFixedZk "compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip" &&
     contains lineFixedZk "FixedIxvmKey" &&
     contains lineFixedZk "outerVerify_zk_sound_bits_123_7" &&
     contains lineFixedZk "Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7" &&
@@ -1059,7 +1059,7 @@ def compiledAggrTests : IO Spec := do
      let cleanCatalogAdmitted :=
        contains (Ix.Cli.CatalogAggregate.catalogTheoremLine vcCert false false false
          (expected? := some catRootClaim) (memberClaims := #[cleanMember]))
-         "compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withCap" &&
+         "compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip" &&
        contains (Ix.Cli.CatalogAggregate.catalogTheoremLine vcHand false false false
          (expected? := some catRootClaim) (memberClaims := #[cleanMember]))
          "aggregated_root_catalog_sound"
@@ -1188,14 +1188,19 @@ def compiledAggrTests : IO Spec := do
       | .error _ => false)
 
   let pinnedVk := "pinned-outer-vk-bytes".toUTF8
-  let mkOuter (zk : Bool) (key fixed : ByteArray) : Ix.Cli.StarkShrinker.OuterInputs := {
-    zk, profile := "fast", key, claims := ByteArray.empty, proof := ByteArray.empty, fixed
+  let mkOuter (zk : Bool) (key fixed : ByteArray) (profile : String := "balanced")
+      (proof : ByteArray := "outer-proof-bytes".toUTF8) : Ix.Cli.StarkShrinker.OuterInputs := {
+    zk, profile, key, claims := ByteArray.empty, proof, fixed
   }
   let outerInputsCheckOk :=
     (Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanTiling2V1 (some false) (some pinnedVk)
-      (mkOuter false pinnedVk ByteArray.empty)).isOk &&
+      (mkOuter false pinnedVk ByteArray.empty) (some "balanced")).isOk &&
     (Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanTiling2V1 (some true) (some pinnedVk)
-      (mkOuter true pinnedVk ByteArray.empty)).isOk &&
+      (mkOuter true pinnedVk ByteArray.empty) (some "balanced")).isOk &&
+    !(Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanTiling2V1 (some false) (some pinnedVk)
+      (mkOuter false pinnedVk ByteArray.empty "fast") (some "balanced")).isOk &&
+    !(Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanTiling2V1 (some false) (some pinnedVk)
+      (mkOuter false pinnedVk ByteArray.empty "balanced" ByteArray.empty) (some "balanced")).isOk &&
     !(Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanTiling2V1 (some false) (some pinnedVk)
       (mkOuter true pinnedVk ByteArray.empty)).isOk &&
     !(Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanTiling2V1 none (some pinnedVk)

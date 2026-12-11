@@ -447,21 +447,22 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
         claims only under ShardedLeafContract (at ~124b classical byte-ROM via CertiFRI), and no \
         theorem states unconditional composition of a shard partition"
     else if bindingDischarged then
-      s!"theorem: IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness \
+      s!"theorem: IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness_withCap_fused_fromExport_perChip \
         (CompiledVerifyBridge + CompiledChain + ModulesArtifact + CertiFRI ~123b classical \
-        byte-ROM), with the compiled-IxVM binding proof for role table {ctx.binding} verified in \
-        this run, states for the pinned Protocol v6 key (ixvmClaimLength=10): a BLAKE3 collision, \
-        or the role table is valid and the claimed constants' non-empty environment has a model \
-        in every set theory. It states no typing by Lean's kernel"
+        byte-ROM, per-chip shipped IxVM-C build), with the compiled-IxVM binding proof for role \
+        table {ctx.binding} verified in this run, states for the pinned Protocol v6 key \
+        (ixvmClaimLength=10): a BLAKE3 collision, or the role table is valid and the claimed \
+        constants' non-empty environment has a model in every set theory. It states no typing by \
+        Lean's kernel"
     else
-      s!"theorem: IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_single_run_soundness \
-        (CompiledVerifyBridge + CompiledChain + CertiFRI ~124b classical byte-ROM) covers this \
-        single certified compiled IxVM run under the pinned Protocol v6 key (ixvmClaimLength=10), \
-        stating a BLAKE3 collision or a non-empty environment with a model in every set theory \
-        under Ix's kernel rules. Full two-run role-table validity \
-        (compiled_ixvm_certified_two_run_soundness, ~123b classical byte-ROM) additionally requires \
-        an accepted binding proof for role table {ctx.binding}, which this run did not verify \
-        (ix verify --binding-proof)" ++
+      s!"theorem: IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_withCap_fused_fromExport_perChip \
+        (CompiledVerifyBridge + CompiledChain + CertiFRI ~124b classical byte-ROM, per-chip \
+        shipped IxVM-C build) covers this single certified compiled IxVM run under the pinned \
+        Protocol v6 key (ixvmClaimLength=10), stating a BLAKE3 collision or a non-empty environment \
+        with a model in every set theory under Ix's kernel rules. Full two-run role-table validity \
+        (compiled_ixvm_certified_two_run_soundness_withCap_fused_fromExport_perChip, ~123b \
+        classical byte-ROM) additionally requires an accepted binding proof for role table \
+        {ctx.binding}, which this run did not verify (ix verify --binding-proof)" ++
       (if tableAdmitted then "; the kernel's admission of the table is not such a proof" else "") ++
       "; it states no typing by Lean's kernel"
   let compiledAggrScope (isCheckEnv compressed uncertified zk fixedIxvmVk devKeysOuter : Bool)
@@ -474,11 +475,19 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
     let theoremName :=
       if compressed then
         if zk then
-          "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_vset_e2e_bits_123_strict: Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
+          if fixedIxvmVk then
+            "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof --1hop: Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
+          else
+            "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof --1hop: Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_handwritten_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
+        else if fixedIxvmVk then
+          "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof --1hop: Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
         else
-          "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_vset_e2e_bits_123_strict: Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
+          "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof --1hop: Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_handwritten_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
       else
-        "Refine.EndToEnd.CompiledIxVMAggrE2E"
+        if fixedIxvmVk then
+          "Refine.EndToEnd.CompiledIxVMAggrE2E (compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip)"
+        else
+          "Refine.EndToEnd.CompiledIxVMAggrE2E (compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip)"
     if compressed && devKeysOuter then
       if uncertified then
         s!"theorem: none; WARNING: unpinned --dev-keys outer shrinker key (and UNCERTIFIED \
@@ -609,10 +618,10 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
   | .binding _ table =>
     match route with
     | .compiledDirect true =>
-      some s!"theorem: IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness \
-        (CompiledVerifyBridge + CompiledChain + CertiFRI ~123b classical byte-ROM) pairs this \
-        compiled-IxVM binding proof for role table {table} with an accepted check or check-env \
-        proof under the same table"
+      some s!"theorem: IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness_withCap_fused_fromExport_perChip \
+        (CompiledVerifyBridge + CompiledChain + CertiFRI ~123b classical byte-ROM, per-chip \
+        shipped IxVM-C build) pairs this compiled-IxVM binding proof for role table {table} with \
+        an accepted check or check-env proof under the same table"
     | .compiledDirect false =>
       some "theorem: none; verified against an UNCERTIFIED compiled IxVM artifact \
         (--allow-uncertified-ixvm)"
@@ -1087,9 +1096,9 @@ def statementDynamicBytes (bytes : ByteArray)
               assumed binding, and no undischarged typing assumptions"
           else
             s!"theorem: Ix.Cert.Aggr.aggregated_root_linked_checkEnv_sound \
-              (and Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_strict_withCap \
-              / compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_withCap / \
-              Refine.EndToEnd.CompiledIxVMDlcOuterE2E for compiled IxVM / outer STARK) proves Shape-18 \
+              (and Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_withCap_fused_stream_fromExport_perChip \
+              / compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_withCap_fused_stream_fromExport_perChip / \
+              Refine.EndToEnd.CompiledIxVMOuterE2E / Refine.EndToEnd.CompiledIxVMOuterExtract for compiled IxVM / outer STARK) proves Shape-18 \
               Mode-3a linked-circuit soundness (validator {lc.validator}, linkedCircuits \
               {lc.linkedCircuits}) under WellFounded Dep, ChildKnowledgeAfter, and out-of-band \
               TraceRelation/EvalSound premises for each allowlisted --allow-linked-circuit \
@@ -1109,9 +1118,9 @@ def statementDynamicBytes (bytes : ByteArray)
                 artifact or --dev-keys outer keys (not production-secure)"
             else
               "theorem: Ix.Cert.Aggr.aggregated_root_dynamicLink_sound \
-                (and Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCap \
-                / compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap / \
-                Refine.EndToEnd.CompiledIxVMDlcOuterE2E for compiled IxVM / outer STARK) proves Shape-17 \
+                (and Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_withCap_fused_stream_fromExport_perChip \
+                / compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_withCap_fused_stream_fromExport_perChip / \
+                Refine.EndToEnd.CompiledIxVMOuterE2E / Refine.EndToEnd.CompiledIxVMOuterExtract for compiled IxVM / outer STARK) proves Shape-17 \
                 DynamicLink aggregation soundness (EvalSound -> R x y / PropSound -> P x) under \
                 WellFounded Dep, ChildKnowledgeAfter, and out-of-band TraceRelation + \
                 EvalSound/PropSound specification for the allowlisted --allow-dynamic-circuit \

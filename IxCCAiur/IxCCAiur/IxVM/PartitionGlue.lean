@@ -9578,7 +9578,7 @@ theorem execInterleavedFinalLoop_compositional_primAll_no_leaf_primValid (W : Ty
         intMul := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
         intEdiv := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
         intEmod := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
-        intPow := fun _ _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        intPow := fun _ _ _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
         intBmod := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
         intBdiv := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf },
       fun _ =>
@@ -12671,7 +12671,7 @@ theorem partitionMove1_two_shard_VSet_witness
         intMul := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
         intEdiv := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
         intEmod := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
-        intPow := fun _ _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
+        intPow := fun _ _ _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
         intBmod := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf
         intBdiv := fun _ _ _ hf => by rw [hNoRole] at hf; exact nomatch hf },
       fun _ =>
@@ -17167,7 +17167,7 @@ theorem partitionMove1DAG_of_dagClosed_two_shard_witness
         intMul := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
         intEdiv := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
         intEmod := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
-        intPow := fun _ _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
+        intPow := fun _ _ _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
         intBmod := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf
         intBdiv := fun _ _ _ hf => by rw [hNRE] at hf; exact nomatch hf },
       fun _ =>

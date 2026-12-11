@@ -7,7 +7,8 @@
 /Ix/Cert/Aggr/RecursionAudit.lean @argumentcomputer/ix-reviewers
 /Ix/Cert/MultiStark/Audit.lean @argumentcomputer/ix-reviewers
 /IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean @argumentcomputer/ix-reviewers
-/IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CheckNonVacuityWitnesses.lean @argumentcomputer/ix-reviewers
+/IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/NonVacuityWitnesses.lean @argumentcomputer/ix-reviewers
+/Scripts/CheckNonVacuityWitnesses.lean @argumentcomputer/ix-reviewers
 /IxCK/Kernel/Audit.lean @argumentcomputer/ix-reviewers
 /.github/workflows/ @argumentcomputer/ix-reviewers
 /.github/actions/ @argumentcomputer/ix-reviewers

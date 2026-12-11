@@ -1709,12 +1709,26 @@ private theorem step_reducePrimBin2_ext (hag : EnvAgree final limit env)
               by_cases hb1 : roleEqFO r .intPow = true
               · rw [if_pos hb1] at h
                 obtain rfl : r = .intPow := by rw [roleEqFO_eq, beq_iff_eq] at hb1; exact hb1
-                by_cases hcap : Nat.ble n primCapMax = true
+                by_cases hcap : (Nat.ble n primCapMax &&
+                    (Nat.ble sa.mag 2 || Nat.ble n 1 || Nat.beq (Nat.shiftRight sa.mag (primCapMax / n)) 0)) = true
                 · rw [if_pos hcap] at h
                   obtain rfl := Option.some.inj (SilentM.ok.inj h)
                   rw [mkIntExpr_eq, primIntPow_toInt]
+                  simp only [Bool.and_eq_true, Bool.or_eq_true] at hcap
+                  have hmag : sa.toInt.natAbs = sa.mag := by
+                    unfold SignedNat.toInt
+                    by_cases h0 : sa.mag = 0
+                    · simp [h0]
+                    · cases sa.neg <;> simp [h0]
+                  have hbit : sa.toInt.natAbs > 2 → n > 1 → Nat.shiftRight sa.toInt.natAbs (16777216 / n) = 0 := by
+                    rw [hmag]
+                    intro hm hn
+                    rcases hcap.2 with (h1 | h2) | h3
+                    · exact absurd (Nat.le_of_ble_eq_true h1) (by omega)
+                    · exact absurd (Nat.le_of_ble_eq_true h2) (by omega)
+                    · exact Nat.eq_of_beq_eq_true h3
                   exact .trans hargs
-                    ((hprim.1 hrole).intPow d sa.toInt n (Nat.le_of_ble_eq_true hcap) hfind)
+                    ((hprim.1 hrole).intPow d sa.toInt n (Nat.le_of_ble_eq_true hcap.1) hbit hfind)
                 · rw [if_neg hcap] at h; exact nomatch h
               rw [if_neg hb1] at h
               by_cases hb2 : roleEqFO r .intBmod = true
@@ -6897,7 +6911,7 @@ theorem primEnableValid_of_bindingPrimEqnEnv {env : Env .anon}
         intMul := fun d x y _ => by simpa only [binding_intLitExpr_eq] using hpe.intMul d x y
         intEdiv := fun d x y _ => by simpa only [binding_intLitExpr_eq] using hpe.intEdiv d x y
         intEmod := fun d x y _ => by simpa only [binding_intLitExpr_eq] using hpe.intEmod d x y
-        intPow := fun d x n hn _ => by simpa only [binding_intLitExpr_eq] using hpe.intPow d x n hn
+        intPow := fun d x n hn hbit _ => by simpa only [binding_intLitExpr_eq] using hpe.intPow d x n hn hbit
         intBmod := fun d x m _ => by simpa only [binding_intLitExpr_eq] using hpe.intBmod d x m
         intBdiv := fun d x m _ => by simpa only [binding_intLitExpr_eq] using hpe.intBdiv d x m }
   · exact
@@ -6939,7 +6953,7 @@ theorem primEnableValidND_of_bindingPrimEqnEnv {envB X : Env .anon}
         intMul := fun d x y hf => redND_self ((hND.1 hi).intMul d x y (hEraseSome _ hf))
         intEdiv := fun d x y hf => redND_self ((hND.1 hi).intEdiv d x y (hEraseSome _ hf))
         intEmod := fun d x y hf => redND_self ((hND.1 hi).intEmod d x y (hEraseSome _ hf))
-        intPow := fun d x n hn hf => redND_self ((hND.1 hi).intPow d x n hn (hEraseSome _ hf))
+        intPow := fun d x n hn hbit hf => redND_self ((hND.1 hi).intPow d x n hn hbit (hEraseSome _ hf))
         intBmod := fun d x m hf => redND_self ((hND.1 hi).intBmod d x m (hEraseSome _ hf))
         intBdiv := fun d x m hf => redND_self ((hND.1 hi).intBdiv d x m (hEraseSome _ hf)) },
      fun hb =>

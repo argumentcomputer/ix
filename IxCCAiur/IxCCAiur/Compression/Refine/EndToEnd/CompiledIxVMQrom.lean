@@ -53,6 +53,16 @@ and **ZERO open `hDepth` / `hbud` / `hentries` / `hEntryTransfer` / `ModelAdvice
    - **Cryptographic Model:** Inherited directly from `Ix.Cert.Security.SecurityAudit` /
      `FixedKeygenQrom`: concrete finite ideal-sponge + Merkle standard QRO with unitary XOR/add
      oracle `permOracleV pinnedOpY` under pre-adversary honest classical keygen.
+   - **Single-Shot / Explicit-Attempt QROM Scope (`IX-8`):** Every theorem in this file is a
+     single-shot or explicit-multi-attempt standard-QRO statement: every proof whose semantic
+     conclusion is extracted (`attempt`, `attemptB`/`attemptA`, `attemptF`) is explicitly output
+     by the quantum adversary and verified against the shared oracle. No recursive QROM
+     extraction or quantum rewinding of hidden subtrees is claimed here.
+   - **Shipped Per-Chip (`IxVM-C`) QROM Lifting (`_fused_stream_fromExport_perChip`):** Section 4B
+     lifts the shipped fused + stream-eliminated per-chip driver pipeline (`buildFromExportPerChip`,
+     `formalKeyOfCertPerChip`, `checkCompiledIxVMKeyPinPerChip`, `CertifiedIxVMLinkedBelowStream`)
+     to full-cap (`61.5b` / `61.0b`) and tightened `ixvm-2p23` (`64.0b` / `63.5b`) standard-QRO
+     single-run, two-run, and `VSet.{u}` `no-False` capstones.
 
 All theorems depend strictly on `[propext, Classical.choice, Quot.sound]`. -/
 
@@ -1863,6 +1873,7 @@ open IxCC.AiurBackend.BigNatWholeProof (BigPtrEqClockBudgetRelative)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
   (CertifiedCutoverReport evaluateCertifiedCutoverChecks certifiedCutoverChecks_opt_implies_hyps
+   certifiedCutoverChecks_fusedStream_implies_hyps
    checkActivePtrEqCtorBounded activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
 open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCC.AiurBackend.Driver
@@ -2305,9 +2316,11 @@ private structure DriverIxVMQromSetup
     (cert : CompiledCertOf l.prepared.environment.source l.entry id)
     (ex : Aiur.Execution.Export Fp) (entryIdx : Nat)
     (key : Key) (sys : System Goldilocks Digest)
-    (packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray) where
+    (packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray)
+    (PinFacts : Prop := IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest) where
   hMod : Nonempty (Aiur.Optimized.ModulesArtifact l.prepared)
-  hPinFacts : IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest
+  hPinFacts : PinFacts
   hClaimLen : ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key)
   hImported : (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes
     (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables)
@@ -2423,6 +2436,125 @@ private theorem exists_driverIxVMQromSetup
     hbs := hbs
     hcpow := hcpow }⟩
 
+private theorem exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      true false false compression fuelErase fuelEraseMin deadFieldErase
+      constFold partialEvalTargeted true true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (hBound : ∀ lpOrig lpRun desc,
+      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
+      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
+      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
+        l.prepared.environment.source lpOrig lpRun.program.functions
+        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
+      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
+        l.lowered.cert l.bigNatPlan
+        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
+          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
+            l.prepared.environment.source.world lpRun.program.functions)
+          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
+          w.2.2.2.2.1 w.2.2.2.2.2)
+        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
+    {pCfg : PerChipConfig}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {entryIdx : Nat} {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildFromExportPerChip l.prepared.environment.source l.entry groups ex pCfg = .ok ⟨id, pc⟩)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B pc.cert
+      (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hDepthCap :
+      IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
+        IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
+        (groupedCallDepth rowCap
+          pc.cert.compiled.inlined.program.functions.length
+          pc.cert.compiled.inlined.maxExpandDepth) ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric true rowCap fuelEraseMin
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound pc.cert.compiled.system pc.cert.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true) :
+    Nonempty (DriverIxVMQromSetup rowCap l pc.cert ex entryIdx key sys
+      packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest
+      (IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+        pinnedPkgDigest pinnedVkDigest)) := by
+  have hElim : l.byteListElimFired = true :=
+    (IxCC.AiurBackend.Driver.linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
+  have hGate := (strictOk_parts_fusedStream_cdb hStrict).1
+  have hPtrEq := (strictOk_parts_fusedStream_cdb hStrict).2
+  have hCut := certifiedCutoverChecks_fusedStream_implies_hyps l fuelEraseMin rootIdx (some fr)
+    constFold hElim hGate
+  obtain ⟨_, _, _, sel, hfind, hname⟩ := hCut.aliasSelected
+  have hentries : l.prepared.entries = [l.entry] :=
+    linkTypedWithEnv_stream_prepared_entries_eq hLinkDrv ⟨sel, hfind, hname⟩
+  have hMod : Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) :=
+    ⟨pc.cert.toModulesArtifact l.prepared hentries⟩
+  have hroot' := hroot
+  rw [callableIndexFast_eq] at hroot'
+  obtain ⟨hfacts, hclaimLen, himported, hcommit, L, hLres, hLcert⟩ :=
+    compiled_package_sound_fromExport_per_chip hb hk hsys hdec hfixed
+      (rootFactsFields8_of_checks hroot') hpin
+  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields8_of_checks_result hroot')
+  let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream
+    hFrontDrv hLinkDrv hGate hBind hRunTrans hBound
+  have hProgC : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
+      l.entry pc.cert :=
+    verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused c pc.cert
+      (bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq hElim hGate hPtrEq)
+      hDepthCap hHfuel
+  have hProgL : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
+      l.entry L.cert :=
+    verifiedIxVMProgramBoundedArgsWithCap_cast_qrom hLcert hProgC
+  have hplainC := constraintsPlainOk_of_keyedPlainOk_qrom hsys hcommit hplain hfixed
+  obtain ⟨_, _, sys', hsys', hbs, -, hadm, _, _⟩ := Pinned.keyOk_checks hkey
+  rw [hsys] at hsys'
+  cases hsys'
+  obtain ⟨_, _, _, hcpow, _, _, _⟩ := keyOk_to_innerV6_checked hkey hsys
+  exact ⟨{
+    hMod := hMod
+    hPinFacts := hfacts
+    hClaimLen := hclaimLen
+    hImported := himported
+    L := L
+    hProgL := hProgL
+    hUnit := hLUnit
+    hfixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+    hplainC := hplainC
+    hbs := hbs
+    hcpow := hcpow }⟩
+
 /-- Bundled compiled Frontend (`verifyElabIxonLitePure`) setup extracted once per headline proof. -/
 private structure FrontendQromSetup
     (rowCapF : Nat) {frontF : Front} {idxF : Nat}
@@ -2524,8 +2656,9 @@ private theorem driver_single_run_qrom_of_setup (V : Type w) [Ix.Kernel.SetTheor
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
     {key : Key} {sys : System Goldilocks Digest} {B : BatchBounds}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    {PinFacts : Prop}
     (S : DriverIxVMQromSetup rowCap l cert ex entryIdx key sys
-      packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest)
+      packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest PinFacts)
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
     (s₀ : Digest)
@@ -2593,8 +2726,9 @@ private theorem driver_two_run_qrom_of_setup (V : Type w) [Ix.Kernel.SetTheory V
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
     {key : Key} {sys : System Goldilocks Digest} {B : BatchBounds}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    {PinFacts : Prop}
     (S : DriverIxVMQromSetup rowCap l cert ex entryIdx key sys
-      packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest)
+      packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest PinFacts)
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
     (s₀ : Digest)
@@ -5195,6 +5329,1149 @@ end Qrom64
 
 end DriverVSetStrict
 
+/-! ### Section 4B: Shipped Per-Chip Fused + Stream-Eliminated (`IxVM-C`) Standard-QRO Headlines
+(`buildFromExportPerChip`, `formalKeyOfCertPerChip`, `checkCompiledIxVMKeyPinPerChip`,
+`CertifiedIxVMLinkedBelowStream`) -/
+
+section DriverVWithCapPerChip
+
+variable
+  (V : Type w) [Ix.Kernel.SetTheory V]
+  {rowCap : Nat}
+  {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+  {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+  {frontOpts : FrontOptions} {fr : Front}
+  (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+  {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+  {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+  {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
+  (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+    true false false compression fuelErase fuelEraseMin deadFieldErase
+    constFold partialEvalTargeted true true true = .ok l)
+  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
+  {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+  (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+      [encVerifyParams transCIds p,
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+  {bindSlope bindSlack maxDepth : Nat}
+  (hBound : ∀ lpOrig lpRun desc,
+    l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
+    l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
+    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
+      l.prepared.environment.source lpOrig lpRun.program.functions
+      desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
+    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
+      l.lowered.cert l.bigNatPlan
+      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
+        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
+          l.prepared.environment.source.world lpRun.program.functions)
+        lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
+        w.2.2.2.2.1 w.2.2.2.2.2)
+      l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+  {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
+  {pCfg : PerChipConfig}
+  {id : String → Except String Nat}
+  {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+  {entryIdx : Nat} {key : Key} {sys : System Goldilocks Digest}
+
+section Qrom61_5PerChip
+
+variable
+  {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+  (hb : buildFromExportPerChip l.prepared.environment.source l.entry groups ex pCfg = .ok ⟨id, pc⟩)
+  (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+  (hsys : key.toPinnedSystem = some sys)
+  (hdec : decodeKey vkBytes = some key)
+  (hkey : Pinned.keyOk key = true)
+  (hplain : Pinned.keyedPlainOk key = true)
+  (hfixed : Pinned.noFixedOk key = false)
+  (hroot : rootChecksFields8B pc.cert
+    (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+  (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+    pinnedPkgDigest pinnedVkDigest = true)
+  (hT : fixedTraceOk sys
+    (FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
+  (hDepthCap :
+    IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
+      IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
+      (groupedCallDepth rowCap
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth) ≤ maxDepth)
+  (hHfuel :
+    checkStaticHfuelParametric true rowCap fuelEraseMin
+      pc.cert.compiled.inlined.program.functions.length
+      pc.cert.compiled.inlined.maxExpandDepth
+      bindSlope bindSlack
+      (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (effectiveRomDepthBound pc.cert.compiled.system pc.cert.specialized.program.enums
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        rowCap)
+      IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true)
+
+include hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+  hb hk hsys hdec hkey hplain hfixed hroot hpin hT hDepthCap hHfuel
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated Full-Cap `61.5`-Bit Standard-QRO Single-Run
+Compiled `IxVM-C` Soundness (`buildFromExportPerChip`, `CertifiedIxVMLinkedBelowStream`,
+parametric `rowCap ≤ 2^39`).** -/
+theorem compiled_ixvm_driver_single_run_qrom61_5_withCap_fused_stream_fromExport_perChip :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    let B := (Pinned.aiurProfile key).bounds
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest → ℕ →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ d k, IsUnitary (advU d k))
+      {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q Nv : ℕ}
+      (_hQ : (Q + Nv + 2 * fixedRootQueries starkModel sys T) ^ 2 ≤ 2 ^ 123)
+      (_hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+      (attempt : Digest →
+        PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
+          ∃ d8 : Digest8,
+            batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
+            ¬ IxVMCompiledConclusion V d8)],
+      let NT := fixedRootQueries starkModel sys T
+      (1 / (Fintype.card
+          (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let d := pinnedFixedRootH s₀ sys T B.toBounds H
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
+            ∃ d8 : Digest8,
+              batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
+              ¬ IxVMCompiledConclusion V d8)
+            (runWithOracle H
+              (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
+  classical
+  obtain ⟨S⟩ := exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hb hk hsys hdec hkey hplain hfixed hroot hpin hDepthCap hHfuel
+  refine ⟨S.hPinFacts, S.hClaimLen, S.hImported, fun s₀ fslots slots width hfslots hslots hwidth
+    W_aux _ advU hAdvU ψ0 hψ0 Q Nv hQ hNv attempt _ => ?_⟩
+  exact driver_single_run_qrom_of_setup V S hT s₀ attempt (fun _ => True)
+    (fun _ _ hcov => lookupRows_lt_of_aiurProfile_qrom S.hbs hcov)
+    (innerV6_keyOk_fixedKeygenFieldBase_stdQro61_5 s₀ key sys _ hkey hsys hT
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv attempt)
+    (fun _ _ h1 h2 _ h3 => ⟨h1, h2, h3⟩)
+    (fun _ _ ⟨hQacc, hEx⟩ => ⟨hQacc, trivial, hEx⟩)
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated Full-Cap Two-Run (`~61.0b`) Standard-QRO
+Compiled `IxVM-C` Soundness (`ModulesArtifact` + `IxVMTwoRunConclusion`, `buildFromExportPerChip`,
+parametric `rowCap ≤ 2^39`).** -/
+theorem compiled_ixvm_driver_two_run_qrom61_5_withCap_fused_stream_fromExport_perChip :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    let B := (Pinned.aiurProfile key).bounds
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest → ℕ →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ d k, IsUnitary (advU d k))
+      {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q Nv : ℕ}
+      (_hQ : (Q + Nv + 2 * fixedRootQueries starkModel sys T) ^ 2 ≤ 2 ^ 123)
+      (_hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+      (attemptB attemptA : Digest →
+        PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
+          ∃ dB dA : Digest8,
+            batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
+            batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
+            ¬ IxVMTwoRunConclusion V dA dB)],
+      let NT := fixedRootQueries starkModel sys T
+      (1 / (Fintype.card
+          (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let d := pinnedFixedRootH s₀ sys T B.toBounds H
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
+            ∃ dB dA : Digest8,
+              batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
+              batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
+              ¬ IxVMTwoRunConclusion V dA dB)
+            (runWithOracle H
+              (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 4 : ℝ) * (((Q + Nv + 2 * NT : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
+  classical
+  obtain ⟨S⟩ := exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hb hk hsys hdec hkey hplain hfixed hroot hpin hDepthCap hHfuel
+  refine ⟨S.hMod, S.hPinFacts, S.hClaimLen, S.hImported, fun s₀ fslots slots width hfslots hslots
+    hwidth W_aux _ advU hAdvU ψ0 hψ0 Q Nv hQ hNv attemptB attemptA _ => ?_⟩
+  refine (driver_two_run_qrom_of_setup V S hT s₀ attemptB attemptA (fun _ => True)
+    (IxVMTwoRunConclusion V) (fun hB hA => ixvmTwoRunConclusion_of_conclusions V hB hA)
+    (fun _ _ hcov => lookupRows_lt_of_aiurProfile_qrom S.hbs hcov)
+    (innerV6_keyOk_fixedKeygenFieldBase_stdQro61_5 s₀ key sys _ hkey hsys hT
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv attemptB)
+    (innerV6_keyOk_fixedKeygenFieldBase_stdQro61_5 s₀ key sys _ hkey hsys hT
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv attemptA)
+    (fun _ _ h1 h2 _ h3 => ⟨h1, h2, h3⟩)
+    (fun _ _ h1 h2 _ h3 => ⟨h1, h2, h3⟩)
+    (fun _ _ ⟨hQB, hQA, hEx⟩ => ⟨hQB, hQA, trivial, trivial, hEx⟩)).trans_eq (by ring)
+
+end Qrom61_5PerChip
+
+section Qrom64PerChip
+
+variable
+  {B : BatchBounds}
+  {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+  (hb : buildFromExportPerChip l.prepared.environment.source l.entry groups ex pCfg = .ok ⟨id, pc⟩)
+  (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+  (hsys : key.toPinnedSystem = some sys)
+  (hdec : decodeKey vkBytes = some key)
+  (hkey : Pinned.keyOk key = true)
+  (hplain : Pinned.keyedPlainOk key = true)
+  (hfixed : Pinned.noFixedOk key = false)
+  (hroot : rootChecksFields8B pc.cert
+    (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+  (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+    pinnedPkgDigest pinnedVkDigest = true)
+  (hT : fixedTraceOk sys
+    (FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
+  (hshape : IxVm2p23_4096ShShape sys B)
+  (hDepthCap :
+    IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
+      IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
+      (groupedCallDepth rowCap
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth) ≤ maxDepth)
+  (hHfuel :
+    checkStaticHfuelParametric true rowCap fuelEraseMin
+      pc.cert.compiled.inlined.program.functions.length
+      pc.cert.compiled.inlined.maxExpandDepth
+      bindSlope bindSlack
+      (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (effectiveRomDepthBound pc.cert.compiled.system pc.cert.specialized.program.enums
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        rowCap)
+      IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true)
+
+include hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+  hb hk hsys hdec hkey hplain hfixed hroot hpin hT hshape hDepthCap hHfuel
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated Tightened `64.0`-Bit `ixvm-2p23` Standard-QRO
+Single-Run Compiled `IxVM-C` Soundness (`buildFromExportPerChip`, `CertifiedIxVMLinkedBelowStream`,
+parametric `rowCap ≤ 2^39`).** -/
+theorem compiled_ixvm_driver_single_run_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest → ℕ →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ d k, IsUnitary (advU d k))
+      {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q Nv : ℕ}
+      (_hQ : Q + Nv + 2 * fixedRootQueries starkModel sys T ≤ 2 ^ 64)
+      (_hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+      (attempt : Digest →
+        PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
+          BatchLogDegLE 23 (attempt d a) ∧
+          ∃ d8 : Digest8,
+            batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
+            ¬ IxVMCompiledConclusion V d8)],
+      let NT := fixedRootQueries starkModel sys T
+      (1 / (Fintype.card
+          (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let d := pinnedFixedRootH s₀ sys T B.toBounds H
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
+            BatchLogDegLE 23 (attempt d a) ∧
+            ∃ d8 : Digest8,
+              batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
+              ¬ IxVMCompiledConclusion V d8)
+            (runWithOracle H
+              (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
+  classical
+  obtain ⟨S⟩ := exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hb hk hsys hdec hkey hplain hfixed hroot hpin hDepthCap hHfuel
+  refine ⟨S.hPinFacts, S.hClaimLen, S.hImported, fun s₀ fslots slots width hfslots hslots hwidth
+    W_aux _ advU hAdvU ψ0 hψ0 Q Nv hQ hNv attempt _ => ?_⟩
+  exact driver_single_run_qrom_of_setup V S hT s₀ attempt (BatchLogDegLE 23)
+    (fun _ _ hcov => lookupRows_lt_of_ixVm2p23_qrom hshape hcov)
+    (ixVm2p23_4096sh_fixedKeygenFieldBase_stdQro64_uncond s₀ sys _ B hshape hT
+      hfslots hslots (S.hcpow.trans hwidth) (hshape.hqueryPow ▸ by omega) hwidth
+      hAdvU hψ0 hQ hNv attempt)
+    (fun _ _ h1 h2 h3 h4 => ⟨h1, h2, h3, h4⟩)
+    (fun _ _ ⟨hQacc, hdeg, hEx⟩ => ⟨hQacc, hdeg, hEx⟩)
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated Tightened `64.0`-Bit `ixvm-2p23` Two-Run (`~63.5b`)
+Standard-QRO Compiled `IxVM-C` Soundness (`ModulesArtifact` + `IxVMTwoRunConclusion`,
+`buildFromExportPerChip`, parametric `rowCap ≤ 2^39`).** -/
+theorem compiled_ixvm_driver_two_run_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest → ℕ →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ d k, IsUnitary (advU d k))
+      {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q Nv : ℕ}
+      (_hQ : Q + Nv + 2 * fixedRootQueries starkModel sys T ≤ 2 ^ 64)
+      (_hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+      (attemptB attemptA : Digest →
+        PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
+          BatchLogDegLE 23 (attemptB d a) ∧
+          BatchLogDegLE 23 (attemptA d a) ∧
+          ∃ dB dA : Digest8,
+            batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
+            batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
+            ¬ IxVMTwoRunConclusion V dA dB)],
+      let NT := fixedRootQueries starkModel sys T
+      (1 / (Fintype.card
+          (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let d := pinnedFixedRootH s₀ sys T B.toBounds H
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
+            BatchLogDegLE 23 (attemptB d a) ∧
+            BatchLogDegLE 23 (attemptA d a) ∧
+            ∃ dB dA : Digest8,
+              batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
+              batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
+              ¬ IxVMTwoRunConclusion V dA dB)
+            (runWithOracle H
+              (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 4 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
+  classical
+  obtain ⟨S⟩ := exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hb hk hsys hdec hkey hplain hfixed hroot hpin hDepthCap hHfuel
+  refine ⟨S.hMod, S.hPinFacts, S.hClaimLen, S.hImported, fun s₀ fslots slots width hfslots hslots
+    hwidth W_aux _ advU hAdvU ψ0 hψ0 Q Nv hQ hNv attemptB attemptA _ => ?_⟩
+  refine (driver_two_run_qrom_of_setup V S hT s₀ attemptB attemptA (BatchLogDegLE 23)
+    (IxVMTwoRunConclusion V) (fun hB hA => ixvmTwoRunConclusion_of_conclusions V hB hA)
+    (fun _ _ hcov => lookupRows_lt_of_ixVm2p23_qrom hshape hcov)
+    (ixVm2p23_4096sh_fixedKeygenFieldBase_stdQro64_uncond s₀ sys _ B hshape hT
+      hfslots hslots (S.hcpow.trans hwidth) (hshape.hqueryPow ▸ by omega) hwidth
+      hAdvU hψ0 hQ hNv attemptB)
+    (ixVm2p23_4096sh_fixedKeygenFieldBase_stdQro64_uncond s₀ sys _ B hshape hT
+      hfslots hslots (S.hcpow.trans hwidth) (hshape.hqueryPow ▸ by omega) hwidth
+      hAdvU hψ0 hQ hNv attemptA)
+    (fun _ _ h1 h2 h3 h4 => ⟨h1, h2, h3, h4⟩)
+    (fun _ _ h1 h2 h3 h4 => ⟨h1, h2, h3, h4⟩)
+    (fun _ _ ⟨hQB, hQA, hdegB, hdegA, hEx⟩ => ⟨hQB, hQA, hdegB, hdegA, hEx⟩)).trans_eq (by ring)
+
+end Qrom64PerChip
+
+end DriverVWithCapPerChip
+
+section DriverVSetWithCapPerChip
+
+variable
+  (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+  {rowCap : Nat}
+  {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+  {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+  {frontOpts : FrontOptions} {fr : Front}
+  (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+  {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+  {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+  {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
+  (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+    true false false compression fuelErase fuelEraseMin deadFieldErase
+    constFold partialEvalTargeted true true true = .ok l)
+  (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
+  {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+  (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+      [encVerifyParams transCIds p,
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+  {bindSlope bindSlack maxDepth : Nat}
+  (hBound : ∀ lpOrig lpRun desc,
+    l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
+    l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
+    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
+      l.prepared.environment.source lpOrig lpRun.program.functions
+      desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
+    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
+      l.lowered.cert l.bigNatPlan
+      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
+        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
+          l.prepared.environment.source.world lpRun.program.functions)
+        lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
+        w.2.2.2.2.1 w.2.2.2.2.2)
+      l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+  {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
+  {pCfg : PerChipConfig}
+  {id : String → Except String Nat}
+  {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+  {entryIdx : Nat} {key : Key} {sys : System Goldilocks Digest}
+
+section Qrom61_5PerChip
+
+variable
+  {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+  (hb : buildFromExportPerChip l.prepared.environment.source l.entry groups ex pCfg = .ok ⟨id, pc⟩)
+  (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+  (hsys : key.toPinnedSystem = some sys)
+  (hdec : decodeKey vkBytes = some key)
+  (hkey : Pinned.keyOk key = true)
+  (hplain : Pinned.keyedPlainOk key = true)
+  (hfixed : Pinned.noFixedOk key = false)
+  (hroot : rootChecksFields8B pc.cert
+    (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+  (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+    pinnedPkgDigest pinnedVkDigest = true)
+  (hT : fixedTraceOk sys
+    (FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
+  (hDepthCap :
+    IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
+      IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
+      (groupedCallDepth rowCap
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth) ≤ maxDepth)
+  (hHfuel :
+    checkStaticHfuelParametric true rowCap fuelEraseMin
+      pc.cert.compiled.inlined.program.functions.length
+      pc.cert.compiled.inlined.maxExpandDepth
+      bindSlope bindSlack
+      (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (effectiveRomDepthBound pc.cert.compiled.system pc.cert.specialized.program.enums
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        rowCap)
+      IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true)
+
+include hΩ hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+  hb hk hsys hdec hkey hplain hfixed hroot hpin hT hDepthCap hHfuel
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated Full-Cap `61.5`-Bit Standard-QRO `Check` `no-False`
+Headline (`VSet.{u}`, `buildFromExportPerChip`, parametric `rowCap ≤ 2^39`).** -/
+theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_withCap_fused_stream_fromExport_perChip :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    let B := (Pinned.aiurProfile key).bounds
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest → ℕ →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ d k, IsUnitary (advU d k))
+      {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q Nv : ℕ}
+      (_hQ : (Q + Nv + 2 * fixedRootQueries starkModel sys T) ^ 2 ≤ 2 ^ 123)
+      (_hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+      (attempt : Digest →
+        PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
+          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            (rt : WRoleTable) (falseAddr : DigestWords),
+            batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
+            IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
+            ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)],
+      let NT := fixedRootQueries starkModel sys T
+      (1 / (Fintype.card
+          (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let d := pinnedFixedRootH s₀ sys T B.toBounds H
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
+            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              (rt : WRoleTable) (falseAddr : DigestWords),
+              batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
+              IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
+              ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)
+            (runWithOracle H
+              (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
+  classical
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hfacts, hcl, himp, hbound⟩ :=
+    compiled_ixvm_driver_single_run_qrom61_5_withCap_fused_stream_fromExport_perChip.{u + 1}
+      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hb hk hsys hdec hkey hplain hfixed hroot hpin hT hDepthCap hHfuel
+  refine ⟨hfacts, hcl, himp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU
+    ψ0 hψ0 Q Nv hQ hNv attempt _ => ?_⟩
+  refine avg_measProb_mono (fun H a hE => ?_)
+    (hbound s₀ hfslots hslots hwidth hAdvU hψ0 hQ hNv attempt)
+  obtain ⟨hQacc, d8, refClaim, refRoleBytes, refConstBytes, rt, falseAddr,
+    hcl, hFalse, hNot⟩ := hE
+  exact ⟨hQacc, d8, hcl, fun hConc =>
+    hNot (ixvmNoFalseRunCollision_of_compiledConclusion_VSet hΩ hConc hFalse)⟩
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated Full-Cap `61.5`-Bit Standard-QRO `CheckEnv`
+`no-False` Headline (`VSet.{u}`, `buildFromExportPerChip`, parametric `rowCap ≤ 2^39`).** -/
+theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_withCap_fused_stream_fromExport_perChip :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    let B := (Pinned.aiurProfile key).bounds
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest → ℕ →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ d k, IsUnitary (advU d k))
+      {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q Nv : ℕ}
+      (_hQ : (Q + Nv + 2 * fixedRootQueries starkModel sys T) ^ 2 ≤ 2 ^ 123)
+      (_hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+      (attempt : Digest →
+        PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
+          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            (rt : WRoleTable) (falseAddr : DigestWords),
+            batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
+            IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
+            ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)],
+      let NT := fixedRootQueries starkModel sys T
+      (1 / (Fintype.card
+          (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let d := pinnedFixedRootH s₀ sys T B.toBounds H
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
+            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              (rt : WRoleTable) (falseAddr : DigestWords),
+              batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
+              IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
+              ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)
+            (runWithOracle H
+              (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
+  classical
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hfacts, hcl, himp, hbound⟩ :=
+    compiled_ixvm_driver_single_run_qrom61_5_withCap_fused_stream_fromExport_perChip.{u + 1}
+      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hb hk hsys hdec hkey hplain hfixed hroot hpin hT hDepthCap hHfuel
+  refine ⟨hfacts, hcl, himp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU
+    ψ0 hψ0 Q Nv hQ hNv attempt _ => ?_⟩
+  refine avg_measProb_mono (fun H a hE => ?_)
+    (hbound s₀ hfslots hslots hwidth hAdvU hψ0 hQ hNv attempt)
+  obtain ⟨hQacc, d8, refClaim, refRoleBytes, refConstBytes, rt, falseAddr,
+    hcl, hFalse, hNot⟩ := hE
+  exact ⟨hQacc, d8, hcl, fun hConc =>
+    hNot (ixvmNoFalseCheckEnvRunCollision_of_compiledConclusion_VSet hΩ hConc hFalse)⟩
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated Full-Cap Two-Run `Binding + Check` `no-False`
+Headline (`VSet.{u}` + `ModulesArtifact`, `~61.0b`, `buildFromExportPerChip`, `rowCap ≤ 2^39`).** -/
+theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_withCap_fused_stream_fromExport_perChip :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    let B := (Pinned.aiurProfile key).bounds
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest → ℕ →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ d k, IsUnitary (advU d k))
+      {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q Nv : ℕ}
+      (_hQ : (Q + Nv + 2 * fixedRootQueries starkModel sys T) ^ 2 ≤ 2 ^ 123)
+      (_hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+      (attemptB attemptA : Digest →
+        PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
+          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            (rt : WRoleTable) (falseAddr : DigestWords),
+            batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
+            batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
+            IsFalseBindingAndCheckClaimFor dB dA
+              refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr ∧
+            ¬ (@IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+               @IxVMNoFalseBindingAndCheckCollision.{u + 1} Ix.Kernel.VSet.{u}
+                (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+                dB dA refClaimB refClaimT refRoleBytes refConstBytes rt))],
+      let NT := fixedRootQueries starkModel sys T
+      (1 / (Fintype.card
+          (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let d := pinnedFixedRootH s₀ sys T B.toBounds H
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
+            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              (rt : WRoleTable) (falseAddr : DigestWords),
+              batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
+              batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
+              IsFalseBindingAndCheckClaimFor dB dA
+                refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr ∧
+              ¬ (@IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                  (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+                 @IxVMNoFalseBindingAndCheckCollision.{u + 1} Ix.Kernel.VSet.{u}
+                  (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+                  dB dA refClaimB refClaimT refRoleBytes refConstBytes rt))
+            (runWithOracle H
+              (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 4 : ℝ) * (((Q + Nv + 2 * NT : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
+  classical
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hMod, hfacts, hcl, himp, hbound⟩ :=
+    compiled_ixvm_driver_two_run_qrom61_5_withCap_fused_stream_fromExport_perChip.{u + 1}
+      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hb hk hsys hdec hkey hplain hfixed hroot hpin hT hDepthCap hHfuel
+  refine ⟨hMod, hfacts, hcl, himp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU
+    hAdvU ψ0 hψ0 Q Nv hQ hNv attemptB attemptA _ => ?_⟩
+  refine avg_measProb_mono (fun H a hE => ?_)
+    (hbound s₀ hfslots hslots hwidth hAdvU hψ0 hQ hNv attemptB attemptA)
+  obtain ⟨hQB, hQA, dB, dA, refClaimB, refClaimT, refRoleBytes, refConstBytes, rt, falseAddr,
+    hclB, hclA, hFalse, hNot⟩ := hE
+  exact ⟨hQB, hQA, dB, dA, hclB, hclA, fun hTwo =>
+    hNot ⟨hTwo, ixvmNoFalseBindingAndCheckCollision_of_twoRun_VSet hΩ hTwo hFalse⟩⟩
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated Full-Cap Two-Run `Binding + CheckEnv` `no-False`
+Headline (`VSet.{u}` + `ModulesArtifact`, `~61.0b`, `buildFromExportPerChip`, `rowCap ≤ 2^39`).** -/
+theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_withCap_fused_stream_fromExport_perChip :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    let B := (Pinned.aiurProfile key).bounds
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest → ℕ →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ d k, IsUnitary (advU d k))
+      {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q Nv : ℕ}
+      (_hQ : (Q + Nv + 2 * fixedRootQueries starkModel sys T) ^ 2 ≤ 2 ^ 123)
+      (_hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+      (attemptB attemptA : Digest →
+        PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
+          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            (rt : WRoleTable) (falseAddr : DigestWords),
+            batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
+            batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
+            IsFalseBindingAndCheckEnvClaimFor dB dA
+              refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr ∧
+            ¬ (@IxVMTwoRunCheckEnvConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+               @IxVMNoFalseBindingAndCheckEnvCollision.{u + 1} Ix.Kernel.VSet.{u}
+                (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+                dB dA refClaimB refClaimT refRoleBytes refConstBytes rt))],
+      let NT := fixedRootQueries starkModel sys T
+      (1 / (Fintype.card
+          (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let d := pinnedFixedRootH s₀ sys T B.toBounds H
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
+            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              (rt : WRoleTable) (falseAddr : DigestWords),
+              batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
+              batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
+              IsFalseBindingAndCheckEnvClaimFor dB dA
+                refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr ∧
+              ¬ (@IxVMTwoRunCheckEnvConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                  (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+                 @IxVMNoFalseBindingAndCheckEnvCollision.{u + 1} Ix.Kernel.VSet.{u}
+                  (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+                  dB dA refClaimB refClaimT refRoleBytes refConstBytes rt))
+            (runWithOracle H
+              (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 4 : ℝ) * (((Q + Nv + 2 * NT : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
+  classical
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨S⟩ := exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hb hk hsys hdec hkey hplain hfixed hroot hpin hDepthCap hHfuel
+  refine ⟨S.hMod, S.hPinFacts, S.hClaimLen, S.hImported, fun s₀ fslots slots width hfslots hslots
+    hwidth W_aux _ advU hAdvU ψ0 hψ0 Q Nv hQ hNv attemptB attemptA _ => ?_⟩
+  refine (driver_two_run_qrom_of_setup.{u + 1} Ix.Kernel.VSet.{u} S hT s₀ attemptB attemptA
+    (fun _ => True)
+    (@IxVMTwoRunCheckEnvConclusion.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ))
+    (fun hB hA => ixvmTwoRunCheckEnvConclusion_of_conclusions.{u + 1} Ix.Kernel.VSet.{u} hB hA)
+    (fun _ _ hcov => lookupRows_lt_of_aiurProfile_qrom S.hbs hcov)
+    (innerV6_keyOk_fixedKeygenFieldBase_stdQro61_5 s₀ key sys _ hkey hsys hT
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv attemptB)
+    (innerV6_keyOk_fixedKeygenFieldBase_stdQro61_5 s₀ key sys _ hkey hsys hT
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv attemptA)
+    (fun _ _ h1 h2 _ h3 => ⟨h1, h2, h3⟩)
+    (fun _ _ h1 h2 _ h3 => ⟨h1, h2, h3⟩)
+    (fun _ _ ⟨hQB, hQA, dB, dA, refClaimB, refClaimT, refRoleBytes, refConstBytes, rt, falseAddr,
+        hclB, hclA, hFalse, hNot⟩ =>
+      ⟨hQB, hQA, trivial, trivial, dB, dA, hclB, hclA, fun hTwo =>
+        hNot ⟨hTwo, ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet hΩ hTwo hFalse⟩⟩)).trans_eq
+    (by ring)
+
+end Qrom61_5PerChip
+
+section Qrom64PerChip
+
+variable
+  {B : BatchBounds}
+  {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+  (hb : buildFromExportPerChip l.prepared.environment.source l.entry groups ex pCfg = .ok ⟨id, pc⟩)
+  (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+  (hsys : key.toPinnedSystem = some sys)
+  (hdec : decodeKey vkBytes = some key)
+  (hkey : Pinned.keyOk key = true)
+  (hplain : Pinned.keyedPlainOk key = true)
+  (hfixed : Pinned.noFixedOk key = false)
+  (hroot : rootChecksFields8B pc.cert
+    (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+  (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+    pinnedPkgDigest pinnedVkDigest = true)
+  (hT : fixedTraceOk sys
+    (FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
+  (hshape : IxVm2p23_4096ShShape sys B)
+  (hDepthCap :
+    IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
+      IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
+      (groupedCallDepth rowCap
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth) ≤ maxDepth)
+  (hHfuel :
+    checkStaticHfuelParametric true rowCap fuelEraseMin
+      pc.cert.compiled.inlined.program.functions.length
+      pc.cert.compiled.inlined.maxExpandDepth
+      bindSlope bindSlack
+      (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (effectiveRomDepthBound pc.cert.compiled.system pc.cert.specialized.program.enums
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        rowCap)
+      IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true)
+
+include hΩ hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+  hb hk hsys hdec hkey hplain hfixed hroot hpin hT hshape hDepthCap hHfuel
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated Tightened `64.0`-Bit `ixvm-2p23` Standard-QRO
+`Check` `no-False` Headline (`VSet.{u}`, `buildFromExportPerChip`, parametric `rowCap ≤ 2^39`).** -/
+theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest → ℕ →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ d k, IsUnitary (advU d k))
+      {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q Nv : ℕ}
+      (_hQ : Q + Nv + 2 * fixedRootQueries starkModel sys T ≤ 2 ^ 64)
+      (_hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+      (attempt : Digest →
+        PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
+          BatchLogDegLE 23 (attempt d a) ∧
+          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            (rt : WRoleTable) (falseAddr : DigestWords),
+            batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
+            IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
+            ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)],
+      let NT := fixedRootQueries starkModel sys T
+      (1 / (Fintype.card
+          (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let d := pinnedFixedRootH s₀ sys T B.toBounds H
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
+            BatchLogDegLE 23 (attempt d a) ∧
+            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              (rt : WRoleTable) (falseAddr : DigestWords),
+              batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
+              IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
+              ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)
+            (runWithOracle H
+              (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
+  classical
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hfacts, hcl, himp, hbound⟩ :=
+    compiled_ixvm_driver_single_run_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip.{u + 1}
+      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hb hk hsys hdec hkey hplain hfixed hroot hpin hT hshape hDepthCap hHfuel
+  refine ⟨hfacts, hcl, himp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU
+    ψ0 hψ0 Q Nv hQ hNv attempt _ => ?_⟩
+  refine avg_measProb_mono (fun H a hE => ?_)
+    (hbound s₀ hfslots hslots hwidth hAdvU hψ0 hQ hNv attempt)
+  obtain ⟨hQacc, hdeg, d8, refClaim, refRoleBytes, refConstBytes, rt, falseAddr,
+    hcl, hFalse, hNot⟩ := hE
+  exact ⟨hQacc, hdeg, d8, hcl, fun hConc =>
+    hNot (ixvmNoFalseRunCollision_of_compiledConclusion_VSet hΩ hConc hFalse)⟩
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated Tightened `64.0`-Bit `ixvm-2p23` Standard-QRO
+`CheckEnv` `no-False` Headline (`VSet.{u}`, `buildFromExportPerChip`, `rowCap ≤ 2^39`).** -/
+theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest → ℕ →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ d k, IsUnitary (advU d k))
+      {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q Nv : ℕ}
+      (_hQ : Q + Nv + 2 * fixedRootQueries starkModel sys T ≤ 2 ^ 64)
+      (_hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+      (attempt : Digest →
+        PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
+          BatchLogDegLE 23 (attempt d a) ∧
+          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            (rt : WRoleTable) (falseAddr : DigestWords),
+            batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
+            IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
+            ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)],
+      let NT := fixedRootQueries starkModel sys T
+      (1 / (Fintype.card
+          (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let d := pinnedFixedRootH s₀ sys T B.toBounds H
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
+            BatchLogDegLE 23 (attempt d a) ∧
+            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              (rt : WRoleTable) (falseAddr : DigestWords),
+              batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
+              IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
+              ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)
+            (runWithOracle H
+              (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
+  classical
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hfacts, hcl, himp, hbound⟩ :=
+    compiled_ixvm_driver_single_run_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip.{u + 1}
+      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hb hk hsys hdec hkey hplain hfixed hroot hpin hT hshape hDepthCap hHfuel
+  refine ⟨hfacts, hcl, himp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU
+    ψ0 hψ0 Q Nv hQ hNv attempt _ => ?_⟩
+  refine avg_measProb_mono (fun H a hE => ?_)
+    (hbound s₀ hfslots hslots hwidth hAdvU hψ0 hQ hNv attempt)
+  obtain ⟨hQacc, hdeg, d8, refClaim, refRoleBytes, refConstBytes, rt, falseAddr,
+    hcl, hFalse, hNot⟩ := hE
+  exact ⟨hQacc, hdeg, d8, hcl, fun hConc =>
+    hNot (ixvmNoFalseCheckEnvRunCollision_of_compiledConclusion_VSet hΩ hConc hFalse)⟩
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated Tightened `64.0`-Bit `ixvm-2p23` Two-Run
+`Binding + Check` `no-False` Headline (`VSet.{u}` + `ModulesArtifact`, `~63.5b`,
+`buildFromExportPerChip`, `rowCap ≤ 2^39`).** -/
+theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest → ℕ →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ d k, IsUnitary (advU d k))
+      {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q Nv : ℕ}
+      (_hQ : Q + Nv + 2 * fixedRootQueries starkModel sys T ≤ 2 ^ 64)
+      (_hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+      (attemptB attemptA : Digest →
+        PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
+          BatchLogDegLE 23 (attemptB d a) ∧
+          BatchLogDegLE 23 (attemptA d a) ∧
+          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            (rt : WRoleTable) (falseAddr : DigestWords),
+            batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
+            batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
+            IsFalseBindingAndCheckClaimFor dB dA
+              refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr ∧
+            ¬ (@IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+               @IxVMNoFalseBindingAndCheckCollision.{u + 1} Ix.Kernel.VSet.{u}
+                (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+                dB dA refClaimB refClaimT refRoleBytes refConstBytes rt))],
+      let NT := fixedRootQueries starkModel sys T
+      (1 / (Fintype.card
+          (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let d := pinnedFixedRootH s₀ sys T B.toBounds H
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
+            BatchLogDegLE 23 (attemptB d a) ∧
+            BatchLogDegLE 23 (attemptA d a) ∧
+            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              (rt : WRoleTable) (falseAddr : DigestWords),
+              batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
+              batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
+              IsFalseBindingAndCheckClaimFor dB dA
+                refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr ∧
+              ¬ (@IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                  (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+                 @IxVMNoFalseBindingAndCheckCollision.{u + 1} Ix.Kernel.VSet.{u}
+                  (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+                  dB dA refClaimB refClaimT refRoleBytes refConstBytes rt))
+            (runWithOracle H
+              (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 4 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
+  classical
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hMod, hfacts, hcl, himp, hbound⟩ :=
+    compiled_ixvm_driver_two_run_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip.{u + 1}
+      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hb hk hsys hdec hkey hplain hfixed hroot hpin hT hshape hDepthCap hHfuel
+  refine ⟨hMod, hfacts, hcl, himp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU
+    hAdvU ψ0 hψ0 Q Nv hQ hNv attemptB attemptA _ => ?_⟩
+  refine avg_measProb_mono (fun H a hE => ?_)
+    (hbound s₀ hfslots hslots hwidth hAdvU hψ0 hQ hNv attemptB attemptA)
+  obtain ⟨hQB, hQA, hdegB, hdegA, dB, dA, refClaimB, refClaimT, refRoleBytes, refConstBytes,
+    rt, falseAddr, hclB, hclA, hFalse, hNot⟩ := hE
+  exact ⟨hQB, hQA, hdegB, hdegA, dB, dA, hclB, hclA, fun hTwo =>
+    hNot ⟨hTwo, ixvmNoFalseBindingAndCheckCollision_of_twoRun_VSet hΩ hTwo hFalse⟩⟩
+
+/-- **Shipped Per-Chip Fused + Stream-Eliminated Tightened `64.0`-Bit `ixvm-2p23` Two-Run
+`Binding + CheckEnv` `no-False` Headline (`VSet.{u}` + `ModulesArtifact`, `~63.5b`,
+`buildFromExportPerChip`, `rowCap ≤ 2^39`).** -/
+theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    ∀ (s₀ : Digest) {fslots slots width : ℕ}
+      (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
+      {W_aux : Type} [Fintype W_aux]
+      {advU : Digest → ℕ →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+        QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hAdvU : ∀ d k, IsUnitary (advU d k))
+      {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+      (_hψ0 : IsUnitState ψ0)
+      {Q Nv : ℕ}
+      (_hQ : Q + Nv + 2 * fixedRootQueries starkModel sys T ≤ 2 ^ 64)
+      (_hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+      (attemptB attemptA : Digest →
+        PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+        PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+      [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        DecidablePred (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
+          QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
+          BatchLogDegLE 23 (attemptB d a) ∧
+          BatchLogDegLE 23 (attemptA d a) ∧
+          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            (rt : WRoleTable) (falseAddr : DigestWords),
+            batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
+            batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
+            IsFalseBindingAndCheckEnvClaimFor dB dA
+              refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr ∧
+            ¬ (@IxVMTwoRunCheckEnvConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+               @IxVMNoFalseBindingAndCheckEnvCollision.{u + 1} Ix.Kernel.VSet.{u}
+                (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+                dB dA refClaimB refClaimT refRoleBytes refConstBytes rt))],
+      let NT := fixedRootQueries starkModel sys T
+      (1 / (Fintype.card
+          (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+        ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+          measProb (fun a =>
+            let d := pinnedFixedRootH s₀ sys T B.toBounds H
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
+            QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
+            BatchLogDegLE 23 (attemptB d a) ∧
+            BatchLogDegLE 23 (attemptA d a) ∧
+            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              (rt : WRoleTable) (falseAddr : DigestWords),
+              batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
+              batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
+              IsFalseBindingAndCheckEnvClaimFor dB dA
+                refClaimB refClaimT refRoleBytes refConstBytes rt falseAddr ∧
+              ¬ (@IxVMTwoRunCheckEnvConclusion.{u + 1} Ix.Kernel.VSet.{u}
+                  (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
+                 @IxVMNoFalseBindingAndCheckEnvCollision.{u + 1} Ix.Kernel.VSet.{u}
+                  (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
+                  dB dA refClaimB refClaimT refRoleBytes refConstBytes rt))
+            (runWithOracle H
+              (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+              (permOracleV pinnedOpY) ψ0 Q) ≤
+        (7 / 4 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
+  classical
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨S⟩ := exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hb hk hsys hdec hkey hplain hfixed hroot hpin hDepthCap hHfuel
+  refine ⟨S.hMod, S.hPinFacts, S.hClaimLen, S.hImported, fun s₀ fslots slots width hfslots hslots
+    hwidth W_aux _ advU hAdvU ψ0 hψ0 Q Nv hQ hNv attemptB attemptA _ => ?_⟩
+  refine (driver_two_run_qrom_of_setup.{u + 1} Ix.Kernel.VSet.{u} S hT s₀ attemptB attemptA
+    (BatchLogDegLE 23)
+    (@IxVMTwoRunCheckEnvConclusion.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ))
+    (fun hB hA => ixvmTwoRunCheckEnvConclusion_of_conclusions.{u + 1} Ix.Kernel.VSet.{u} hB hA)
+    (fun _ _ hcov => lookupRows_lt_of_ixVm2p23_qrom hshape hcov)
+    (ixVm2p23_4096sh_fixedKeygenFieldBase_stdQro64_uncond s₀ sys _ B hshape hT
+      hfslots hslots (S.hcpow.trans hwidth) (hshape.hqueryPow ▸ by omega) hwidth
+      hAdvU hψ0 hQ hNv attemptB)
+    (ixVm2p23_4096sh_fixedKeygenFieldBase_stdQro64_uncond s₀ sys _ B hshape hT
+      hfslots hslots (S.hcpow.trans hwidth) (hshape.hqueryPow ▸ by omega) hwidth
+      hAdvU hψ0 hQ hNv attemptA)
+    (fun _ _ h1 h2 h3 h4 => ⟨h1, h2, h3, h4⟩)
+    (fun _ _ h1 h2 h3 h4 => ⟨h1, h2, h3, h4⟩)
+    (fun _ _ ⟨hQB, hQA, hdegB, hdegA, dB, dA, refClaimB, refClaimT, refRoleBytes, refConstBytes,
+        rt, falseAddr, hclB, hclA, hFalse, hNot⟩ =>
+      ⟨hQB, hQA, hdegB, hdegA, dB, dA, hclB, hclA, fun hTwo =>
+        hNot ⟨hTwo, ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet hΩ hTwo hFalse⟩⟩)).trans_eq
+    (by ring)
+
+end Qrom64PerChip
+
+end DriverVSetWithCapPerChip
+
 /-! ## Section 5: Single-Shared-Quantum-Oracle Multi-Circuit Standard-QRO Frontend (`verifyElabIxonLitePure`) →
 `IxonLite` → Compiled `IxVM` E2E Headlines -/
 
@@ -7339,6 +8616,54 @@ section AxiomLocks
 /-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5_ixvm2p23_strict
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_qrom61_5_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_qrom61_5_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_check_no_False_VSet_qrom61_5_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_check_no_False_VSet_qrom61_5_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip
 
 end AxiomLocks
 

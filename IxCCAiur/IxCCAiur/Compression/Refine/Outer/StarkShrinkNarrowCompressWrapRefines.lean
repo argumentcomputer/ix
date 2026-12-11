@@ -1726,6 +1726,48 @@ def CompressWrapMirrorLenient (reserved stmtDig : Digest8) : Prop :=
         verifyMultiStarkProofPureF fuel sd cd
           (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
 
+/-- **Fuel-parameterized mirror statement** for `CompressWrap::verify_root` / `FixedHop::verify_root`
+at concrete sampler fuel `fuel`: identical to `CompressWrapMirrorLenient`, except that proof
+acceptance holds at the concrete execution fuel `fuel` rather than an unbounded existential fuel. -/
+def CompressWrapMirrorF (fuel : Nat) (reserved stmtDig : Digest8) : Prop :=
+  (∀ i : Fin 8, reserved i = 0) ∧
+  ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
+    kb.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
+    packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
+    packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
+    digest8OfWords (computeStatementDigest (ofBytes kb.data.toList) (ofBytes cb.data.toList)) =
+      stmtDig ∧
+    (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
+    (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
+    (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
+    (cb.size < 2 ^ 35 →
+      ∃ pb : ByteArray,
+        verifyMultiStarkProofPureF fuel sd cd
+          (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
+
+theorem CompressWrapMirrorF.toLenient {fuel : Nat} {reserved stmtDig : Digest8}
+    (h : CompressWrapMirrorF fuel reserved stmtDig) :
+    CompressWrapMirrorLenient reserved stmtDig := by
+  obtain ⟨hres, kb, cb, sd, cd, hkb, hcb, hsd, hcd, hstmt, hsys, hcl, hcr, hacc⟩ := h
+  exact ⟨hres, kb, cb, sd, cd, hkb, hcb, hsd, hcd, hstmt, hsys, hcl, hcr, fun h35 =>
+    let ⟨pb, hp⟩ := hacc h35
+    ⟨fuel, pb, hp⟩⟩
+
+/-- **Target-scoped 256-bit BLAKE3 second-preimage collision** for `"ix/compress-wrap/v1\0"`
+statement unchaining against concrete `(vkDig₀, cb₀)`:
+- either a distinct preimage `x` colliding with the concrete 84-byte statement preimage
+  `compressWrapStatementDomain ++ vkDig₀ ++ (Address.blake3Pure cb₀).hash`,
+- or a distinct claims byte array `cb` colliding with `cb₀`.
+Unlike a closed existential `∃ x y, x ≠ y ∧ Address.blake3Pure x = Address.blake3Pure y`, neither
+disjunct is provable by pigeonhole alone without breaking BLAKE3 second-preimage resistance on
+the concrete target `(vkDig₀, cb₀)`. -/
+def CompressWrapStatementSecondPreimage (vkDig₀ cb₀ : ByteArray) : Prop :=
+  (∃ x : ByteArray,
+    x ≠ compressWrapStatementDomain ++ vkDig₀ ++ (Address.blake3Pure cb₀).hash ∧
+    Address.blake3Pure x =
+      Address.blake3Pure (compressWrapStatementDomain ++ vkDig₀ ++ (Address.blake3Pure cb₀).hash)) ∨
+  (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀)
+
 /-- **Strict fuel-64 mirror statement directly hitting `CompressWrapPure.verifyRootBytes = 1`**
 on public inputs `(reserved, stmtDig : Digest8)`. -/
 def CompressWrapMirror (reserved stmtDig : Digest8) : Prop :=
@@ -1823,8 +1865,9 @@ digest `vkDig₀` (`vkDig₀.size = 32`) and known claims bytes `cb₀` (`cb₀.
 **either**:
 - concrete `(kb, pb, fuel, sd, cd)` with `(Address.blake3Pure kb).hash = vkDig₀` accepted by
   `verifyMultiStarkProofPureF fuel sd cd kb cb₀ pb = 1`, **or**
-- a concrete 256-bit BLAKE3 collision (either on the 84-byte `"ix/compress-wrap/v1\0"` preimage or
-  on `cb₀`). -/
+- a concrete target-scoped 256-bit BLAKE3 second-preimage collision
+  `CompressWrapStatementSecondPreimage vkDig₀ cb₀` (either against the 84-byte
+  `"ix/compress-wrap/v1\0"` statement preimage or against `cb₀`). -/
 theorem compressWrapMirrorLenient_knownStatement {reserved stmtDig : Digest8}
     (h : CompressWrapMirrorLenient reserved stmtDig)
     (vkDig₀ : ByteArray) (hvk32 : vkDig₀.size = 32)
@@ -1838,7 +1881,7 @@ theorem compressWrapMirrorLenient_knownStatement {reserved stmtDig : Digest8}
       digest8OfWords cd = packDigest8 (Address.blake3Pure cb₀) ∧
       verifyMultiStarkProofPureF fuel sd cd
         (ofBytes kb.data.toList) (ofBytes cb₀.data.toList) (ofBytes pb.data.toList) = 1) ∨
-    (∃ (x y : ByteArray), x ≠ y ∧ Address.blake3Pure x = Address.blake3Pure y) := by
+    CompressWrapStatementSecondPreimage vkDig₀ cb₀ := by
   obtain ⟨-, kb, cb, sd, cd, hkb, hcb, hsd, hcd, hstmt, -, -, -, hacc⟩ := h
   have hpreHash :
       Address.blake3Pure
@@ -1882,8 +1925,71 @@ theorem compressWrapMirrorLenient_knownStatement {reserved stmtDig : Digest8}
       have hcdEq : digest8OfWords cd = packDigest8 (Address.blake3Pure cb) := by
         rw [packDigest8_blake3Pure_eq cb hcb, hcd]
       exact .inl ⟨kb, pb, fuel, sd, cd, hkb, hkEq, hsdEq, hcdEq, hvf⟩
-    · exact .inr ⟨cb, cb₀, hcbEq, hcEq⟩
-  · exact .inr ⟨p1, p2, hp, hpreHash⟩
+    · exact .inr (.inr ⟨cb, hcbEq, hcEq⟩)
+  · exact .inr (.inl ⟨p1, hp, hpreHash⟩)
+
+/-- **Fuel-preserving deterministic `"ix/compress-wrap/v1\0"` unchaining with known `(vkDig₀, cb₀)`:**
+given `CompressWrapMirrorF fuel reserved stmtDig`, preserves the concrete execution fuel `fuel`
+or yields a target-scoped second-preimage collision `CompressWrapStatementSecondPreimage vkDig₀ cb₀`. -/
+theorem compressWrapMirrorF_knownStatement {fuel : Nat} {reserved stmtDig : Digest8}
+    (h : CompressWrapMirrorF fuel reserved stmtDig)
+    (vkDig₀ : ByteArray) (hvk32 : vkDig₀.size = 32)
+    (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
+    (hstmt₀ : packDigest8 (Address.blake3Pure
+      (compressWrapStatementDomain ++ vkDig₀ ++ (Address.blake3Pure cb₀).hash)) = stmtDig) :
+    (∃ (kb pb : ByteArray) (sd cd : Digest32Words),
+      kb.size < 2 ^ 64 ∧
+      (Address.blake3Pure kb).hash = vkDig₀ ∧
+      digest8OfWords sd = packDigest8 ⟨vkDig₀⟩ ∧
+      digest8OfWords cd = packDigest8 (Address.blake3Pure cb₀) ∧
+      verifyMultiStarkProofPureF fuel sd cd
+        (ofBytes kb.data.toList) (ofBytes cb₀.data.toList) (ofBytes pb.data.toList) = 1) ∨
+    CompressWrapStatementSecondPreimage vkDig₀ cb₀ := by
+  obtain ⟨-, kb, cb, sd, cd, hkb, hcb, hsd, hcd, hstmt, -, -, -, hacc⟩ := h
+  have hpreHash :
+      Address.blake3Pure
+        (compressWrapStatementDomain ++ (Address.blake3Pure kb).hash ++ (Address.blake3Pure cb).hash) =
+      Address.blake3Pure
+        (compressWrapStatementDomain ++ vkDig₀ ++ (Address.blake3Pure cb₀).hash) := by
+    apply packDigest8_inj (address_blake3Pure_size _) (address_blake3Pure_size _)
+    rw [← digest8OfWords_computeStatementDigest_eq_packDigest8 kb cb hkb hcb, hstmt, hstmt₀]
+  let p1 := compressWrapStatementDomain ++ (Address.blake3Pure kb).hash ++ (Address.blake3Pure cb).hash
+  let p2 := compressWrapStatementDomain ++ vkDig₀ ++ (Address.blake3Pure cb₀).hash
+  by_cases hp : p1 = p2
+  · have hlist : p1.data.toList = p2.data.toList := congrArg (fun b => b.data.toList) hp
+    simp only [p1, p2, ByteArray.data_append, Array.toList_append] at hlist
+    have hrest : (Address.blake3Pure kb).hash.data.toList ++ (Address.blake3Pure cb).hash.data.toList =
+        vkDig₀.data.toList ++ (Address.blake3Pure cb₀).hash.data.toList := by
+      rw [List.append_assoc, List.append_assoc] at hlist
+      exact List.append_cancel_left hlist
+    have hlenK : (Address.blake3Pure kb).hash.data.toList.length = vkDig₀.data.toList.length := by
+      rw [Array.length_toList, Array.length_toList]
+      exact (address_blake3Pure_size kb).trans hvk32.symm
+    obtain ⟨hkL, hcL⟩ := List.append_inj hrest hlenK
+    have hkEq : (Address.blake3Pure kb).hash = vkDig₀ := by
+      apply ByteArray.ext; apply Array.ext'; exact hkL
+    have hcEq : Address.blake3Pure cb = Address.blake3Pure cb₀ := by
+      have hcHash : (Address.blake3Pure cb).hash = (Address.blake3Pure cb₀).hash := by
+        apply ByteArray.ext; apply Array.ext'; exact hcL
+      cases ha : Address.blake3Pure cb
+      cases hb : Address.blake3Pure cb₀
+      rw [ha, hb] at hcHash
+      simp only at hcHash
+      subst hcHash
+      rfl
+    by_cases hcbEq : cb = cb₀
+    · subst hcbEq
+      obtain ⟨pb, hvf⟩ := hacc hcb₀
+      have hsdEq : digest8OfWords sd = packDigest8 ⟨vkDig₀⟩ := by
+        have hkAddr : Address.blake3Pure kb = ⟨vkDig₀⟩ := by
+          cases ha : Address.blake3Pure kb
+          rw [ha] at hkEq; simp only at hkEq; subst hkEq; rfl
+        rw [← hkAddr, packDigest8_blake3Pure_eq kb hkb, hsd]
+      have hcdEq : digest8OfWords cd = packDigest8 (Address.blake3Pure cb) := by
+        rw [packDigest8_blake3Pure_eq cb hcb, hcd]
+      exact .inl ⟨kb, pb, sd, cd, hkb, hkEq, hsdEq, hcdEq, hvf⟩
+    · exact .inr (.inr ⟨cb, hcbEq, hcEq⟩)
+  · exact .inr (.inl ⟨p1, hp, hpreHash⟩)
 
 private theorem verifyRootBytesWithFloor_eq_core (e : Nat) (k c p : ByteList) :
     verifyRootBytesWithFloor e 0 0 0 0 0 0 0 0
@@ -2347,8 +2453,24 @@ theorem verify_root_compressWrap_narrow_source_lenient
     CompressWrapMirrorLenient reserved stmtDig :=
   verify_root_compressWrap_narrow_lenient (hm.world_eq ▸ ob) hb
 
+/-- **Fuel-parameterized refinement of `MultiStark.StarkShrinkNarrow.compressWrapProgram`**
+into `CompressWrapMirrorF fuel reserved stmtDig` at concrete sampler fuel `fuel`. -/
+theorem verify_root_compressWrap_narrow_mirrorF {fuel : Nat} {reserved stmtDig : Digest8}
+    {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
+    (ob : ObsFn NarrowCW.W MultiStark.StarkShrinkNarrow.compressWrapEntry
+      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [] value heap calls)
+    (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
+    (hsamp : SampleBound fuel calls) :
+    CompressWrapMirrorF fuel reserved stmtDig := by
+  obtain ⟨hres, kb, cb, sd, cd, hkb, hcb, hsd, hcd, hstmt, hsys, hcl, hcr, hacc⟩ :=
+    verify_root_compressWrap_narrow_refinesF ob hb hsamp
+  exact ⟨hres, kb, cb, sd, cd, lt_of_le_of_lt hkb (by decide), lt_of_le_of_lt hcb (by decide),
+    hsd, hcd, hstmt, hsys, hcl, hcr, hacc⟩
+
 /-- **Strict fuel-64 refinement directly into `CompressWrapMirror` (`CompressWrapPure.verifyRootBytes = 1`)**
-for `MultiStark.StarkShrinkNarrow.compressWrapProgram` with known `(vkDig₀, cb₀)`. -/
+for `MultiStark.StarkShrinkNarrow.compressWrapProgram` with known `(vkDig₀, cb₀)` (or a target-scoped
+256-bit BLAKE3 second-preimage collision `CompressWrapStatementSecondPreimage vkDig₀ cb₀`). -/
 theorem verify_root_compressWrap_narrow_strict64 {reserved stmtDig : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn NarrowCW.W MultiStark.StarkShrinkNarrow.compressWrapEntry
@@ -2361,7 +2483,7 @@ theorem verify_root_compressWrap_narrow_strict64 {reserved stmtDig : Digest8}
     (hstmt₀ : packDigest8 (Address.blake3Pure
       (compressWrapStatementDomain ++ vkDig₀ ++ (Address.blake3Pure cb₀).hash)) = stmtDig) :
     CompressWrapMirror reserved stmtDig ∨
-      (∃ (x y : ByteArray), x ≠ y ∧ Address.blake3Pure x = Address.blake3Pure y) := by
+      CompressWrapStatementSecondPreimage vkDig₀ cb₀ := by
   obtain ⟨hres, kb, cb, sd, cd, hkb, hcb, hsd, hcd, hstmt, -, -, -, hacc⟩ :=
     verify_root_compressWrap_narrow_refinesF ob hb h64
   have hkb64 : kb.size < 2 ^ 64 := lt_of_le_of_lt hkb (by decide)
@@ -2406,8 +2528,8 @@ theorem verify_root_compressWrap_narrow_strict64 {reserved stmtDig : Digest8}
         simpa [digestWordsEqNat_self] using hvf
       exact .inl ⟨hres, kb, cb, pb, sd, cd, hkb64, hcb64, hsd, hcd, hstmt,
         verifyRootBytes_of_core hres hkb64 hcb64 hstmt hcore⟩
-    · exact .inr ⟨cb, cb₀, hcbEq, hcEq⟩
-  · exact .inr ⟨p1, p2, hp, hpreHash⟩
+    · exact .inr (.inr ⟨cb, hcbEq, hcEq⟩)
+  · exact .inr (.inl ⟨p1, hp, hpreHash⟩)
 
 section NarrowCWPrepared
 
@@ -2431,9 +2553,19 @@ theorem verify_root_compressWrap_narrow_prepared_lenient :
   exact verify_root_compressWrap_narrow_lenient obW hb
 
 include hm hres ob hb in
+/-- **Prepared-program fuel-parameterized refinement** of
+`MultiStark.StarkShrinkNarrow.compressWrapProgram` directly into `CompressWrapMirrorF fuel`. -/
+theorem verify_root_compressWrap_narrow_prepared_mirrorF {fuel : Nat}
+    (hsamp : SampleBound fuel calls) :
+    CompressWrapMirrorF fuel reserved stmtDig := by
+  obtain ⟨entry, hfind, obW⟩ := hm.obsFn ob
+  rw [hres entry hfind] at obW
+  exact verify_root_compressWrap_narrow_mirrorF obW hb hsamp
+
+include hm hres ob hb in
 /-- **Prepared-program strict fuel-64 refinement** of `MultiStark.StarkShrinkNarrow.compressWrapProgram`
 directly into `CompressWrapMirror reserved stmtDig` (`CompressWrapPure.verifyRootBytes = 1`) or a
-concrete 256-bit BLAKE3 collision. -/
+target-scoped 256-bit BLAKE3 second-preimage collision `CompressWrapStatementSecondPreimage vkDig₀ cb₀`. -/
 theorem verify_root_compressWrap_narrow_prepared_strict64
     (h64 : SampleBound 64 calls)
     (vkDig₀ : ByteArray) (hvk32 : vkDig₀.size = 32)
@@ -2441,7 +2573,7 @@ theorem verify_root_compressWrap_narrow_prepared_strict64
     (hstmt₀ : packDigest8 (Address.blake3Pure
       (compressWrapStatementDomain ++ vkDig₀ ++ (Address.blake3Pure cb₀).hash)) = stmtDig) :
     CompressWrapMirror reserved stmtDig ∨
-      (∃ (x y : ByteArray), x ≠ y ∧ Address.blake3Pure x = Address.blake3Pure y) := by
+      CompressWrapStatementSecondPreimage vkDig₀ cb₀ := by
   obtain ⟨entry, hfind, obW⟩ := hm.obsFn ob
   rw [hres entry hfind] at obW
   exact verify_root_compressWrap_narrow_strict64 obW hb h64 vkDig₀ hvk32 cb₀ hcb₀ hstmt₀
@@ -2550,6 +2682,18 @@ section AxiomFences
 /-- info: 'Refine.Outer.compressWrapMirrorLenient_knownStatement' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compressWrapMirrorLenient_knownStatement
+
+/-- info: 'Refine.Outer.compressWrapMirrorF_knownStatement' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compressWrapMirrorF_knownStatement
+
+/-- info: 'Refine.Outer.verify_root_compressWrap_narrow_mirrorF' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_root_compressWrap_narrow_mirrorF
+
+/-- info: 'Refine.Outer.verify_root_compressWrap_narrow_prepared_mirrorF' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_root_compressWrap_narrow_prepared_mirrorF
 
 /-- info: 'Refine.Outer.verifyRootBytes_of_core' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -138,9 +138,9 @@ structure CompiledAggregateExecutionRel
     (execChildren : Digest8 → Digest8 → AggrStepWitness → List ByteNode → Prop) : Prop where
   /-- A node not under the aggregation key has no children. -/
   leaf : ∀ l n, ¬ isAggr n → R.children l n = []
-  /-- A valid aggregation witness is an accepting compiled execution yielding an accepted
-  `AggrStepWitness` related to the node's children by `execChildren`. -/
-  execution : ∀ l n, isAggr n → R.Good l n →
+  /-- A valid aggregation witness on an accepted node is an accepting compiled execution yielding
+  an accepted `AggrStepWitness` related to the node's children by `execChildren`. -/
+  execution : ∀ l n, isAggr n → Accepts R.verifier l n → R.Good l n →
     ∃ (a b : Digest8) (w : AggrStepWitness),
       CompiledAggrStepWitness sourceA entryA a b w ∧ execChildren a b w (R.children l n)
 
@@ -173,21 +173,24 @@ theorem compiledIxChildKnowledge_of_closed_by_kind {PA : Profile} {kA kV : Key}
       (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
       execChildren)
     (hstmt : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
       (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
-        l n → VmChildStatement kA kV sysV TV idx n)
+        l n → IsVmNode kA kV n → VmChildStatement kA kV sysV TV idx n)
     (hclosed : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
       (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
         l n → ∀ c ∈ children l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l c ∧
       (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
         l c) :
     ChildKnowledgeAfter setup
       (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls) Class
       (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idx)
       (CompiledAggrWitnessedRel sourceA entryA execChildren kA kV) fun _ _ => 0 := by
-  refine childKnowledge_of_forall _ _ _ _ _ _ (fun l n hG _ => hstmt l n hG)
-    (fun l n hG _ => ?_) hclosed
+  refine childKnowledge_of_forall _ _ _ _ _ _ hstmt
+    (fun l n hAcc hG _ => ?_) hclosed
   by_cases hA : IsAggrNode kA kV n
-  · obtain ⟨a, b, w, hw, hch⟩ := hAgg.execution l n hA hG
+  · obtain ⟨a, b, w, hw, hch⟩ := hAgg.execution l n hA hAcc hG
     exact Or.inl ⟨hA, a, b, w, hw, hch⟩
   · exact Or.inr ⟨hA, hAgg.leaf l n hA⟩
 
@@ -310,7 +313,8 @@ theorem compiled_ix_consumer_depth_le_by_kind {PA : Profile} {kA kV : Key}
     ∃ (Valid : Log ByteAns → ByteNode → Prop) (children : Log ByteAns → ByteNode → List ByteNode),
       (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
         CompiledAggrWitnessedRel sourceA entryA execChildren kA kV n (children l n)) ∧
-      (∀ l n, (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV childrenR
+      (∀ l n, Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+        (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV childrenR
         callsR).Good l n → ¬ IsVmNode kA kV n → children l n = childrenR l n) ∧
       (∀ l n, IsVmNode kA kV n → children l n = []) ∧
       prob (fun r l => r.2 = true ∧ ConsumerFails kA kV idxV children (root r.1) d l)
@@ -321,18 +325,19 @@ theorem compiled_ix_consumer_depth_le_by_kind {PA : Profile} {kA kV : Key}
   obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := hK A adv Q hQ root hcl
   refine ⟨Valid, pruneLeaves (IsVmNode kA kV) ch,
     fun l n hv hL => by rw [pruneLeaves_of_not_leaf hL]; exact hwit l n hv hL,
-    fun l n hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hG).2,
+    fun l n hA hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hA hG).2,
     fun l n hL => pruneLeaves_of_leaf hL, ?_⟩
   refine (prob_le_add_of_outcome (E₁ := fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
     (E₂ := fun r l => ∃ k : Fin d, r.2 = true ∧ R.Good l (root r.1) ∧
       (∀ p : List ℕ, p.length ≤ k.1 → ∀ m, nodeAt ch l (root r.1) p = some m → Valid l m) ∧
       ∃ p : List ℕ, p.length = k.1 + 1 ∧ ∃ m, nodeAt ch l (root r.1) p = some m ∧
-        ¬ Valid l m) fun r l _ ⟨hacc, hF⟩ => ?_).trans
+        ¬ Valid l m) fun r l hr ⟨hacc, hF⟩ => ?_).trans
     (add_le_add (h₀ A adv Q hQ root) (prob_exists_key_le _ _ _ fun k => hlev k.1))
   by_cases hG : R.Good l (root r.1)
   · refine Or.inr ?_
+    have hAcc : Accepts R.verifier l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
     by_contra hno
-    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hG).1
+    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hAcc hG).1
       (d := d) fun k hk hk' => hno ⟨⟨k, hk⟩, hacc, hG, hk'⟩
     exact not_consumerFails_of_valid L hleaf
       (fun p hp m hm => hall p hp m (nodeAt_pruneLeaves hm)) hF
@@ -364,7 +369,8 @@ theorem compiled_ix_consumer_depth_le_load_by_kind {PA : Profile} {kA kV : Key}
     ∃ (Valid : Log ByteAns → ByteNode → Prop) (children : Log ByteAns → ByteNode → List ByteNode),
       (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
         CompiledAggrWitnessedRel sourceA entryA execChildren kA kV n (children l n)) ∧
-      (∀ l n, (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV childrenR
+      (∀ l n, Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+        (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV childrenR
         callsR).Good l n → ¬ IsVmNode kA kV n → children l n = childrenR l n) ∧
       (∀ l n, IsVmNode kA kV n → children l n = []) ∧
       prob (fun r l => r.2 = true ∧ ConsumerFails kA kV idxV children (root r.1) d l)
@@ -375,18 +381,19 @@ theorem compiled_ix_consumer_depth_le_load_by_kind {PA : Profile} {kA kV : Key}
   obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := hK A adv Q hQ root hcl
   refine ⟨Valid, pruneLeaves (IsVmNode kA kV) ch,
     fun l n hv hL => by rw [pruneLeaves_of_not_leaf hL]; exact hwit l n hv hL,
-    fun l n hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hG).2,
+    fun l n hA hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hA hG).2,
     fun l n hL => pruneLeaves_of_leaf hL, ?_⟩
   refine (prob_le_add_of_outcome (E₁ := fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
     (E₂ := fun r l => ∃ k : Fin d, r.2 = true ∧ R.Good l (root r.1) ∧
       (∀ p : List ℕ, p.length ≤ k.1 → ∀ m, nodeAt ch l (root r.1) p = some m → Valid l m) ∧
       ∃ p : List ℕ, p.length = k.1 + 1 ∧ ∃ m, nodeAt ch l (root r.1) p = some m ∧
-        ¬ Valid l m) fun r l _ ⟨hacc, hF⟩ => ?_).trans
+        ¬ Valid l m) fun r l hr ⟨hacc, hF⟩ => ?_).trans
     (add_le_add (h₀ A adv Q W hQ root hW) (prob_exists_key_le _ _ _ fun k => hlev k.1))
   by_cases hG : R.Good l (root r.1)
   · refine Or.inr ?_
+    have hAcc : Accepts R.verifier l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
     by_contra hno
-    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hG).1
+    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hAcc hG).1
       (d := d) fun k hk hk' => hno ⟨⟨k, hk⟩, hacc, hG, hk'⟩
     exact not_consumerFails_of_valid L hleaf
       (fun p hp m hm => hall p hp m (nodeAt_pruneLeaves hm)) hF
@@ -447,7 +454,7 @@ theorem compiled_ix_aggregation_consumer_sound_pcd_tight_depth_by_kind
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               CompiledAggrWitnessedRel sourceA entryA execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ ConsumerFails kA kV idxV ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -525,7 +532,7 @@ theorem compiled_ix_aggregation_consumer_sound_pcd_depth_by_kind
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               CompiledAggrWitnessedRel sourceA entryA execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ ConsumerFails kA kV idxV ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
