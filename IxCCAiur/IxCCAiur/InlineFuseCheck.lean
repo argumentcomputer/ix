@@ -1104,10 +1104,11 @@ variable {F : Type} [Field F] [DecidableEq F]
 the Boolean check `checkInlineFuseSideCond enums fns = true`. -/
 theorem inlineFuse_backward_checked {wPruned wOrig : World F}
     {enums : List Aiur.Generic.EnumDecl} {roots : List String} {fns : List Fn}
+    {profileRows : Std.HashMap String Nat}
     (hchk : checkInlineFuseSideCond enums fns = true)
     (haux : SameAuxWorld wPruned wOrig)
-    (hPrunedHas : WorldHasFns wPruned (pruneUnreachable roots (optimizeFns fns)))
-    (hOnlyPruned : ∀ f ∈ optimizeFns fns, f ∉ pruneUnreachable roots (optimizeFns fns) →
+    (hPrunedHas : WorldHasFns wPruned (pruneUnreachable roots (optimizeFns fns profileRows)))
+    (hOnlyPruned : ∀ f ∈ optimizeFns fns profileRows, f ∉ pruneUnreachable roots (optimizeFns fns profileRows) →
       ∀ args res, wPruned.prepare (qualified f.name) args ≠ .ok res)
     (hOrigHas : WorldHasFns wOrig fns) (hOrigProv : WorldProvidesFns wOrig fns)
     (hNonProg : ∀ m a, isProgQName m = false → wPruned.prepare m a = wOrig.prepare m a)

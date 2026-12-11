@@ -132,6 +132,8 @@ structure ConcreteIxvmArtifactPin where
   rootAddrDigest? : Option String := none
   allowlistCount? : Option Nat := none
   allowlistDigest? : Option String := none
+  vectorized : Bool := false
+  vectorizedCount : Nat := 0
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Effective binding slope routed into `IxVMCert`'s `fuelEraseMin < (slope + 1) * natLimit`
@@ -194,7 +196,9 @@ def ConcreteIxvmArtifactPin.ofPinnedManifest (m : Translate.PinnedArtifactManife
     (romDepthPerRow? : Option Nat := m.romDepthPerRow?)
     (rootAddrDigest? : Option String := m.rootAddrHex)
     (allowlistCount? : Option Nat := m.certifiedBindingsAllowlistCount?)
-    (allowlistDigest? : Option String := m.certifiedBindingsAllowlistDigestHex?) :
+    (allowlistDigest? : Option String := m.certifiedBindingsAllowlistDigestHex?)
+    (vectorized : Bool := false)
+    (vectorizedCount : Nat := 0) :
     ConcreteIxvmArtifactPin := {
   ixeDigest := m.closureDigestHex
   eqDigest := m.equationsDigestHex.getD ""
@@ -218,6 +222,8 @@ def ConcreteIxvmArtifactPin.ofPinnedManifest (m : Translate.PinnedArtifactManife
   rootAddrDigest? := rootAddrDigest?
   allowlistCount? := allowlistCount?
   allowlistDigest? := allowlistDigest?
+  vectorized := vectorized
+  vectorizedCount := vectorizedCount
 }
 
 private def ConcreteIxvmArtifactPin.matchesPinJsonCore (pin : ConcreteIxvmArtifactPin)
@@ -252,8 +258,8 @@ private def ConcreteIxvmArtifactPin.matchesPinJsonCore (pin : ConcreteIxvmArtifa
   (getBool "const_fold" == some pin.constFold) &&
   (getBool "inline_fuse" == some pin.inlineFuse) &&
   (getBool "static_hfuel_ok" == some true) &&
-  (getBool "vectorized" == some false) &&
-  (getNat "vectorized_count" == some 0) &&
+  (getBool "vectorized" == some pin.vectorized) &&
+  (getNat "vectorized_count" == some pin.vectorizedCount) &&
   (match j.getObjVal? "rom_depth_per_row" with
    | .error _ | .ok .null => pin.romDepthPerRow?.isNone
    | .ok v =>
@@ -331,7 +337,8 @@ def checkConcreteIxvmArtifactPin (pin : ConcreteIxvmArtifactPin) : Bool :=
   isHex64 pin.vkDigest &&
   isHex64 pin.pinJsonDigest &&
   (match pin.rootAddrDigest? with | none => true | some h => isHex64 h) &&
-  (match pin.allowlistDigest? with | none => true | some h => isHex64 h)
+  (match pin.allowlistDigest? with | none => true | some h => isHex64 h) &&
+  (pin.vectorized == (pin.vectorizedCount != 0))
 
 /-- Strict unlifted fuel-cap companion checker additionally requiring
 `pin.fuelEraseMin < (pin.bindSlope + 1) * natLimit` directly (without lifting `bindSlope` to
@@ -399,9 +406,9 @@ theorem checkConcreteIxvmArtifactPin_sound {pin : ConcreteIxvmArtifactPin}
   unfold checkConcreteIxvmArtifactPin at hPin
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hPin
   rcases hPin with
-    ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hRowPos, hRowCap⟩, hFnPos⟩, hFuelMin⟩, hFuelCap⟩, hDepthCap⟩,
+    ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hRowPos, hRowCap⟩, hFnPos⟩, hFuelMin⟩, hFuelCap⟩, hDepthCap⟩,
       _hPtrRdpr⟩, hRomPerRow⟩, hParamRaw⟩, hParamEffRaw⟩,
-      hIxe⟩, hEq⟩, hIxa⟩, hVk⟩, hPinJson⟩, _hRootAddr⟩, _hAllowDig⟩
+      hIxe⟩, hEq⟩, hIxa⟩, hVk⟩, hPinJson⟩, _hRootAddr⟩, _hAllowDig⟩, _hVec⟩
   have hParam := checkStaticHfuelParametric_weaken_inlineFuse hParamRaw
   have hParamEff := checkStaticHfuelParametric_weaken_inlineFuse hParamEffRaw
   have hRowPinValid : pin.toRowCapPin.isValid = true := by
@@ -433,9 +440,9 @@ theorem checkConcreteIxvmArtifactPin_sound_fused {pin : ConcreteIxvmArtifactPin}
   unfold checkConcreteIxvmArtifactPin at hPin
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hPin
   rcases hPin with
-    ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, _⟩, hDepthCap⟩,
+    ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, _⟩, hDepthCap⟩,
       _⟩, _⟩, hParamRaw⟩, hParamEffRaw⟩,
-      _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩
+      _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩
   rw [hFuse] at hDepthCap hParamRaw hParamEffRaw
   unfold CertifiedBuild.checkGroupedCallDepthCap CertifiedBuild.groupedCallDepthLimit at hDepthCap
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hDepthCap
@@ -1068,8 +1075,8 @@ private def samplePinJsonOf (pin : ConcreteIxvmArtifactPin) (rawNullVk : Bool :=
     ("const_fold", pin.constFold),
     ("inline_fuse", pin.inlineFuse),
     ("static_hfuel_ok", true),
-    ("vectorized", false),
-    ("vectorized_count", 0)
+    ("vectorized", pin.vectorized),
+    ("vectorized_count", pin.vectorizedCount)
   ]
   let withRdpr := match pin.romDepthPerRow? with
     | none => base
@@ -1169,6 +1176,20 @@ theorem s6ConcretePin_fusedPreset_nonvacuous_and_failClosed :
   ((samplePinJsonOf s6ConcretePin_fusedPreset).setObjVal! "rom_depth_per_row" .null) == false
 #guard (CertifiedBuild.checkPinJsonRowCap (samplePinJsonOf s6ConcretePin_fusedPreset) (2 ^ 39)).isOk == true
 #guard (CertifiedBuild.checkPinJsonRowCap (samplePinJsonOf s6ConcretePin_fusedPreset) (2 ^ 39 + 1)).isOk == false
+
+-- Certified vectorized concrete pin positive & fail-closed negative controls.
+private def s6ConcretePin_fusedPresetVectorized : ConcreteIxvmArtifactPin :=
+  { s6ConcretePin_fusedPreset with vectorized := true, vectorizedCount := 4 }
+
+#guard checkConcreteIxvmArtifactPin s6ConcretePin_fusedPresetVectorized == true
+#guard checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with vectorized := true, vectorizedCount := 0 } == false
+#guard checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with vectorized := false, vectorizedCount := 4 } == false
+#guard s6ConcretePin_fusedPresetVectorized.matchesPinJson (samplePinJsonOf s6ConcretePin_fusedPresetVectorized) == true
+#guard s6ConcretePin_fusedPresetVectorized.matchesRawPinJson (samplePinJsonOf s6ConcretePin_fusedPresetVectorized true) == true
+#guard s6ConcretePin_fusedPresetVectorized.matchesPinJson
+  ((samplePinJsonOf s6ConcretePin_fusedPresetVectorized).setObjVal! "vectorized" false) == false
+#guard s6ConcretePin_fusedPresetVectorized.matchesPinJson
+  ((samplePinJsonOf s6ConcretePin_fusedPresetVectorized).setObjVal! "vectorized_count" (0 : Nat)) == false
 
 /-- Live rotated Stage 2 concrete instantiation of the flagship collision-only `no-False` theorem
 on `s6ConcretePin_blake3Slope63` (`inlinedFnCount = 2519, maxExpandDepth = 5, inlineFuse = true,

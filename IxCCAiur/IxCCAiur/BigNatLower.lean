@@ -2963,12 +2963,13 @@ def bigDataDecls (cx : BigCx) : List Aiur.Generic.EnumDecl :=
 upgrade. When `inferBigNatPlan` finds no unbounded-growth `Nat` slots, delegates
 directly to `TypedLower.lowerProgram` with zero overhead. -/
 def lowerProgramWithBigNat (P : Program) (cert : ShapeCert)
-    (sched : CircuitSchedule := {}) (fieldLower : Bool := true) : Except String (LoweredProgram × BigNatPlan) := do
+    (sched : CircuitSchedule := {}) (fieldLower : Bool := true)
+    (profileRows : Std.HashMap String Nat := {}) : Except String (LoweredProgram × BigNatPlan) := do
   let feat := scanFeatures P
   let fast := buildFastRepEnv P cert feat
   let bigPlan := inferBigNatPlanFast P cert sched fast fieldLower
   if bigPlan.isEmpty then
-    return (← TypedLower.lowerProgram P cert sched, .empty)
+    return (← TypedLower.lowerProgram P cert sched profileRows, .empty)
   unless allDistinct (P.ctors.map (·.key)) do
     throw "duplicate constructor key in constructor table"
   unless allDistinct (objCtorNames P) do
@@ -2979,7 +2980,7 @@ def lowerProgramWithBigNat (P : Program) (cert : ShapeCert)
     match fast.repOf s with | .data d => some d | _ => none
   let repEnumId (s : Shape) : Option IxCC.Src.CId :=
     match fast.repOf s with | .enum ind => some ind | _ => none
-  let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands
+  let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands profileRows
   let ((fns, entriesWithReps), st) ← (do
     for entry in cx.base.cert.datas.zipIdx do
       let D : IxCC.Shape.DataDecl CtorKey := entry.1
@@ -3085,7 +3086,8 @@ def tEntryBigLimbE (cx : BigCx) (i : Nat) (f : FunId) : BLowerM (Fn × BigRep) :
 /-- Lower `(P, cert)` using an explicit `bigPlan` and structured limb entrypoints
 (`tEntryBigLimbE`), preserving exact `exportIsBigNat` return metadata for all exports. -/
 def lowerProgramWithBigNatPlanLimbEntry (P : Program) (cert : ShapeCert)
-    (bigPlan : BigNatPlan) (sched : CircuitSchedule := {}) :
+    (bigPlan : BigNatPlan) (sched : CircuitSchedule := {})
+    (profileRows : Std.HashMap String Nat := {}) :
     Except String (LoweredProgram × BigNatPlan) := do
   unless allDistinct (P.ctors.map (·.key)) do
     throw "duplicate constructor key in constructor table"
@@ -3099,7 +3101,7 @@ def lowerProgramWithBigNatPlanLimbEntry (P : Program) (cert : ShapeCert)
     match fast.repOf s with | .data d => some d | _ => none
   let repEnumId (s : Shape) : Option IxCC.Src.CId :=
     match fast.repOf s with | .enum ind => some ind | _ => none
-  let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands
+  let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands profileRows
   let ((fns, entriesWithBigReps), st) ← (do
     for entry in cx.base.cert.datas.zipIdx do
       let D : IxCC.Shape.DataDecl CtorKey := entry.1
@@ -3169,9 +3171,10 @@ def lowerProgramWithBigNatPlanLimbEntry (P : Program) (cert : ShapeCert)
 or an explicit override such as `some (inferBigNatPlanAll P cert)`) and structured limb
 entrypoints (`tEntryBigLimbE`). -/
 def lowerProgramWithBigNatLimbEntry (P : Program) (cert : ShapeCert)
-    (sched : CircuitSchedule := {}) (plan? : Option BigNatPlan := none) :
+    (sched : CircuitSchedule := {}) (plan? : Option BigNatPlan := none)
+    (profileRows : Std.HashMap String Nat := {}) :
     Except String (LoweredProgram × BigNatPlan) :=
-  lowerProgramWithBigNatPlanLimbEntry P cert (plan?.getD (inferBigNatPlanSound P cert)) sched
+  lowerProgramWithBigNatPlanLimbEntry P cert (plan?.getD (inferBigNatPlanSound P cert)) sched profileRows
 
 /-! ## 5. Return Metadata Lemmas (`S4-06`) & Forward-Lowerability Checkers (`S4-02`) -/
 
@@ -3205,17 +3208,18 @@ theorem retBigRep_empty_ne_bigNat (P : Program) (cert : ShapeCert) (f : FunId) :
 with exact length `P.exports.length`. -/
 theorem lowerProgramWithBigNat_exportIsBigNat_length
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {fieldLower : Bool} {profileRows : Std.HashMap String Nat}
     {lp : LoweredProgram} {plan : BigNatPlan}
-    (h : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (h : lowerProgramWithBigNat P cert sched fieldLower profileRows = .ok (lp, plan))
     (hne : plan.isEmpty = false) :
     lp.exportIsBigNat.length = P.exports.length := by
   unfold lowerProgramWithBigNat at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   cases hE : (inferBigNatPlanFast P cert sched
-      (buildFastRepEnv P cert (scanFeatures P))).isEmpty with
+      (buildFastRepEnv P cert (scanFeatures P)) fieldLower).isEmpty with
   | true =>
     simp only [hE, ↓reduceIte] at h
-    cases htl : TypedLower.lowerProgram P cert sched with
+    cases htl : TypedLower.lowerProgram P cert sched profileRows with
     | error _ => simp [htl] at h
     | ok lp0 =>
       simp only [htl, Except.ok.injEq, Prod.mk.injEq] at h
@@ -3237,17 +3241,18 @@ fast path and non-empty `BigNat` path): `lp.exportIsBigNat[i]? = some true` iff
 `retBigRep P cert plan f = .bigNat`. -/
 theorem exportIsBigNat_getElem?_iff
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {fieldLower : Bool} {profileRows : Std.HashMap String Nat}
     {lp : LoweredProgram} {plan : BigNatPlan}
-    (h : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (h : lowerProgramWithBigNat P cert sched fieldLower profileRows = .ok (lp, plan))
     {i : Nat} {f : FunId} (hexp : P.exports[i]? = some f) :
     lp.exportIsBigNat[i]? = some true ↔ retBigRep P cert plan f = .bigNat := by
   unfold lowerProgramWithBigNat at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   cases hE : (inferBigNatPlanFast P cert sched
-      (buildFastRepEnv P cert (scanFeatures P))).isEmpty with
+      (buildFastRepEnv P cert (scanFeatures P)) fieldLower).isEmpty with
   | true =>
     simp only [hE, ↓reduceIte] at h
-    cases htl : TypedLower.lowerProgram P cert sched with
+    cases htl : TypedLower.lowerProgram P cert sched profileRows with
     | error _ => simp [htl] at h
     | ok lp0 =>
       simp only [htl, Except.ok.injEq, Prod.mk.injEq] at h
@@ -3267,8 +3272,9 @@ theorem exportIsBigNat_getElem?_iff
 /-- Unconditional export metadata length for `lowerProgramWithBigNatLimbEntry`. -/
 theorem lowerProgramWithBigNatLimbEntry_exportIsBigNat_length
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {plan? : Option BigNatPlan}
+    {profileRows : Std.HashMap String Nat}
     {lp : LoweredProgram} {plan : BigNatPlan}
-    (h : lowerProgramWithBigNatLimbEntry P cert sched plan? = .ok (lp, plan)) :
+    (h : lowerProgramWithBigNatLimbEntry P cert sched plan? profileRows = .ok (lp, plan)) :
     lp.exportIsBigNat.length = P.exports.length := by
   unfold lowerProgramWithBigNatLimbEntry lowerProgramWithBigNatPlanLimbEntry at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
@@ -3283,8 +3289,9 @@ theorem lowerProgramWithBigNatLimbEntry_exportIsBigNat_length
 `lowerProgramWithBigNatLimbEntry`. -/
 theorem lowerProgramWithBigNatLimbEntry_exportIsBigNat_getElem?_iff
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {plan? : Option BigNatPlan}
+    {profileRows : Std.HashMap String Nat}
     {lp : LoweredProgram} {plan : BigNatPlan}
-    (h : lowerProgramWithBigNatLimbEntry P cert sched plan? = .ok (lp, plan))
+    (h : lowerProgramWithBigNatLimbEntry P cert sched plan? profileRows = .ok (lp, plan))
     {i : Nat} {f : FunId} (hexp : P.exports[i]? = some f) :
     lp.exportIsBigNat[i]? = some true ↔ retBigRep P cert plan f = .bigNat := by
   unfold lowerProgramWithBigNatLimbEntry lowerProgramWithBigNatPlanLimbEntry at h

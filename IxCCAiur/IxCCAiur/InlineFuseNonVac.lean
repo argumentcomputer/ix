@@ -84,10 +84,12 @@ def isVerbatimUnderOptimizePre (inlNames : List String) (optFull : List Fn) (f :
     | some g => fnEqB g f
     | none => false
 
-/-- Whether `f` is never inlined by `buildInlineMap fns` and is kept verbatim unchanged by
-`optimizeFns fns`. -/
-def isVerbatimUnderOptimize (fns : List Fn) (f : Fn) : Bool :=
-  isVerbatimUnderOptimizePre ((buildInlineMap fns).map Prod.fst) (optimizeFns fns) f
+/-- Whether `f` is never inlined by `buildInlineMap fns (profileRows := profileRows)` and is kept
+verbatim unchanged by `optimizeFns fns profileRows`. -/
+def isVerbatimUnderOptimize (fns : List Fn) (f : Fn)
+    (profileRows : Std.HashMap String Nat := {}) : Bool :=
+  isVerbatimUnderOptimizePre ((buildInlineMap fns (profileRows := profileRows)).map Prod.fst)
+    (optimizeFns fns profileRows) f
 
 mutual
 
@@ -124,17 +126,17 @@ def closeNamesDown (fns : List Fn) : Nat → List String → List String
     else closeNamesDown fns fuel (acc ++ added.eraseDups)
 
 /-- Active `InlineFuse`-optimized core subset of `fns`: every function in `fns` that is either
-inlined or modified by `optimizeFns fns`, closed downward under `Prog` calls in `fns`. -/
-def coreFns (fns : List Fn) : List Fn :=
-  let inlNames := (buildInlineMap fns).map Prod.fst
-  let optFull := optimizeFns fns
+inlined or modified by `optimizeFns fns profileRows`, closed downward under `Prog` calls in `fns`. -/
+def coreFns (fns : List Fn) (profileRows : Std.HashMap String Nat := {}) : List Fn :=
+  let inlNames := (buildInlineMap fns (profileRows := profileRows)).map Prod.fst
+  let optFull := optimizeFns fns profileRows
   let seeds := (fns.filter fun f => !isVerbatimUnderOptimizePre inlNames optFull f).map (·.name)
   let closed := closeNamesDown fns (fns.length + 1) seeds
   fns.filter fun f => closed.contains f.name
 
 /-- Proof-level augmented core function list appending any unused standard `UInt32` helpers. -/
-def coreFnsAug (fns : List Fn) : List Fn :=
-  let core := coreFns fns
+def coreFnsAug (fns : List Fn) (profileRows : Std.HashMap String Nat := {}) : List Fn :=
+  let core := coreFns fns profileRows
   core ++ missingStdU32Helpers core
 
 /-- Greatest-fixpoint shrinking of a verbatim function list so every retained function calls
@@ -148,18 +150,19 @@ def shrinkVerbatimClosed : Nat → List Fn → List Fn
     if next.length == cur.length then cur
     else shrinkVerbatimClosed fuel next
 
-/-- Largest subset of `fns` that is both verbatim unchanged by `optimizeFns fns` and closed
-under `"Prog::"` calls (automatically capturing `u64ShrFn`, `u64ShlFn`, and fixed helpers). -/
-def verbatimClosedFns (fns : List Fn) : List Fn :=
-  let inlNames := (buildInlineMap fns).map Prod.fst
-  let optFull := optimizeFns fns
+/-- Largest subset of `fns` that is both verbatim unchanged by `optimizeFns fns profileRows` and
+closed under `"Prog::"` calls (automatically capturing `u64ShrFn`, `u64ShlFn`, and fixed helpers). -/
+def verbatimClosedFns (fns : List Fn) (profileRows : Std.HashMap String Nat := {}) : List Fn :=
+  let inlNames := (buildInlineMap fns (profileRows := profileRows)).map Prod.fst
+  let optFull := optimizeFns fns profileRows
   let init := fns.filter (isVerbatimUnderOptimizePre inlNames optFull)
   shrinkVerbatimClosed (init.length + 1) init
 
 /-- Check that `fnsCore` is a call-closed subset of `fns` (both before and after `optimizeFns`). -/
-def checkCoreClosed (fns fnsCore : List Fn) : Bool :=
+def checkCoreClosed (fns fnsCore : List Fn)
+    (profileRows : Std.HashMap String Nat := {}) : Bool :=
   let coreQNames := fnsCore.map fun f => qualified f.name
-  let optFull := optimizeFns fns
+  let optFull := optimizeFns fns profileRows
   fnsCore.all (fun f =>
     exprCallsBool (fun nm => !isProgQName nm || coreQNames.contains nm) (qualifyExpr f.body) &&
     match optFull.find? (fun g => g.name == f.name) with
@@ -167,11 +170,13 @@ def checkCoreClosed (fns fnsCore : List Fn) : Bool :=
       exprCallsBool (fun nm => !isProgQName nm || coreQNames.contains nm) (qualifyExpr gf.body)
     | none => false)
 
-/-- Check that `optimizeFns fns` and `optimizeFns fnsCoreAug` agree verbatim on every `f ∈ fnsCore`
-and that `optimizeFns fnsCoreAug` has distinct function names. -/
-def checkCoreOptAgrees (fns fnsCore fnsCoreAug : List Fn) : Bool :=
-  let optFull := optimizeFns fns
-  let optCore := optimizeFns fnsCoreAug
+/-- Check that `optimizeFns fns profileRows` and `optimizeFns fnsCoreAug profileRows` agree
+verbatim on every `f ∈ fnsCore` and that `optimizeFns fnsCoreAug profileRows` has distinct
+function names. -/
+def checkCoreOptAgrees (fns fnsCore fnsCoreAug : List Fn)
+    (profileRows : Std.HashMap String Nat := {}) : Bool :=
+  let optFull := optimizeFns fns profileRows
+  let optCore := optimizeFns fnsCoreAug profileRows
   decide ((optCore.map (·.name)).Nodup) &&
   fnsCore.all fun f =>
     match optFull.find? (fun g => g.name == f.name),
@@ -179,12 +184,13 @@ def checkCoreOptAgrees (fns fnsCore fnsCoreAug : List Fn) : Bool :=
     | some gf, some gc => fnEqB gf gc
     | _, _ => false
 
-/-- Check that `verbatimClosedFns fns` is indeed closed under `"Prog::"` calls and verbatim
-under `optimizeFns fns`. -/
-def checkVerbatimClosedOk (fns : List Fn) : Bool :=
-  let inlNames := (buildInlineMap fns).map Prod.fst
-  let optFull := optimizeFns fns
-  let vc := verbatimClosedFns fns
+/-- Check that `verbatimClosedFns fns profileRows` is indeed closed under `"Prog::"` calls and
+verbatim under `optimizeFns fns profileRows`. -/
+def checkVerbatimClosedOk (fns : List Fn)
+    (profileRows : Std.HashMap String Nat := {}) : Bool :=
+  let inlNames := (buildInlineMap fns (profileRows := profileRows)).map Prod.fst
+  let optFull := optimizeFns fns profileRows
+  let vc := verbatimClosedFns fns profileRows
   let vcQNames := vc.map fun f => qualified f.name
   vc.all fun f =>
     isVerbatimUnderOptimizePre inlNames optFull f &&
@@ -196,23 +202,24 @@ combines `checkInlineFuseSideCondExceptDynamic` (parameterized by `fnSigsOfSourc
 source-level world hygiene checks. -/
 def checkInlineFuseDriverExceptDynamic {F : Type} [Field F] [DecidableEq F]
     (skip : List String) (sPruned : Generic.Source F)
-    (roots : List String) (lpOrig : LoweredProgram) : Bool :=
+    (roots : List String) (lpOrig : LoweredProgram)
+    (profileRows : Std.HashMap String Nat := {}) : Bool :=
   let enums := lpOrig.program.enums
   let fns := lpOrig.program.functions
   let extraSigs := fnSigsOfSource sPruned
   let extraTrivial := extraSigs.filter fun e => !skip.contains e.1 && isValOkTrivial enums e.2.2
-  let fnsCore := coreFns fns
-  let fnsCoreAug := coreFnsAug fns
+  let fnsCore := coreFns fns profileRows
+  let fnsCoreAug := coreFnsAug fns profileRows
   let coreNames := fnsCore.map (·.name)
-  let vcNames := (verbatimClosedFns fns).map (·.name)
-  let inlNames := (buildInlineMap fns).map Prod.fst
-  let optFull := optimizeFns fns
+  let vcNames := (verbatimClosedFns fns profileRows).map (·.name)
+  let inlNames := (buildInlineMap fns (profileRows := profileRows)).map Prod.fst
+  let optFull := optimizeFns fns profileRows
   let sigsWith := fnSigsOfWith extraTrivial fns
   skip.all (fun nm => !isProgQName nm) &&
   checkInlineFuseSideCondExceptDynamic skip extraSigs enums fns &&
   checkTypedTier sPruned lpOrig.tier &&
-  checkPrunedFunctions sPruned roots fns &&
-  checkOnlyPruned sPruned roots fns &&
+  checkPrunedFunctions sPruned roots fns profileRows &&
+  checkOnlyPruned sPruned roots fns profileRows &&
   checkNoDollarCalls sPruned &&
   checkNoCallsTo skip sPruned &&
   checkProgNonGeneric sPruned &&
@@ -221,9 +228,9 @@ def checkInlineFuseDriverExceptDynamic {F : Type} [Field F] [DecidableEq F]
   checkEmittedHelpersSelfContained sPruned fns &&
   checkInlineFuseSideCondExt extraTrivial enums fnsCoreAug &&
   checkHelpersSelfContained fnsCoreAug &&
-  checkCoreClosed fns fnsCore &&
-  checkCoreOptAgrees fns fnsCore fnsCoreAug &&
-  checkVerbatimClosedOk fns &&
+  checkCoreClosed fns fnsCore profileRows &&
+  checkCoreOptAgrees fns fnsCore fnsCoreAug profileRows &&
+  checkVerbatimClosedOk fns profileRows &&
   fns.all fun f =>
     coreNames.contains f.name ||
     (isVerbatimUnderOptimizePre inlNames optFull f &&
@@ -232,8 +239,9 @@ def checkInlineFuseDriverExceptDynamic {F : Type} [Field F] [DecidableEq F]
 
 /-- **Dynamic Driver Check (`skip := []`, `S5-04`).** -/
 def checkInlineFuseDriverDynamic {F : Type} [Field F] [DecidableEq F]
-    (sPruned : Generic.Source F) (roots : List String) (lpOrig : LoweredProgram) : Bool :=
-  checkInlineFuseDriverExceptDynamic [] sPruned roots lpOrig
+    (sPruned : Generic.Source F) (roots : List String) (lpOrig : LoweredProgram)
+    (profileRows : Std.HashMap String Nat := {}) : Bool :=
+  checkInlineFuseDriverExceptDynamic [] sPruned roots lpOrig profileRows
 
 end DynamicDriverDefs
 
@@ -652,8 +660,9 @@ private theorem exprCallsSatisfy_of_qualifyBool {P : String → Prop} {qnames : 
 
 omit [Field F] in
 private theorem checkOnlyPruned_nodup {s : Generic.Source F} {roots : List String} {fns : List Fn}
-    (h : checkOnlyPruned s roots fns = true) :
-    ((optimizeFns fns).map (·.name)).Nodup := by
+    {profileRows : Std.HashMap String Nat}
+    (h : checkOnlyPruned s roots fns profileRows = true) :
+    ((optimizeFns fns profileRows).map (·.name)).Nodup := by
   unfold checkOnlyPruned at h
   dsimp only at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
@@ -661,20 +670,21 @@ private theorem checkOnlyPruned_nodup {s : Generic.Source F} {roots : List Strin
 
 private theorem unpack_checkInlineFuseDriverExceptDynamic {skip : List String}
     {sPruned : Generic.Source F} {roots : List String} {lpOrig : LoweredProgram}
-    (h : checkInlineFuseDriverExceptDynamic skip sPruned roots lpOrig = true) :
+    {profileRows : Std.HashMap String Nat}
+    (h : checkInlineFuseDriverExceptDynamic skip sPruned roots lpOrig profileRows = true) :
     let enums := lpOrig.program.enums
     let fns := lpOrig.program.functions
     let extraSigs := fnSigsOfSource sPruned
     let extraTrivial := extraSigs.filter fun e => !skip.contains e.1 && isValOkTrivial enums e.2.2
-    let fnsCore := coreFns fns
-    let fnsCoreAug := coreFnsAug fns
+    let fnsCore := coreFns fns profileRows
+    let fnsCoreAug := coreFnsAug fns profileRows
     let coreNames := fnsCore.map (·.name)
-    let vcNames := (verbatimClosedFns fns).map (·.name)
+    let vcNames := (verbatimClosedFns fns profileRows).map (·.name)
     skip.all (fun nm => !isProgQName nm) = true ∧
     checkInlineFuseSideCondExceptDynamic skip extraSigs enums fns = true ∧
     checkTypedTier sPruned lpOrig.tier = true ∧
-    checkPrunedFunctions sPruned roots fns = true ∧
-    checkOnlyPruned sPruned roots fns = true ∧
+    checkPrunedFunctions sPruned roots fns profileRows = true ∧
+    checkOnlyPruned sPruned roots fns profileRows = true ∧
     checkNoDollarCalls sPruned = true ∧
     checkNoCallsTo skip sPruned = true ∧
     checkProgNonGeneric sPruned = true ∧
@@ -683,12 +693,12 @@ private theorem unpack_checkInlineFuseDriverExceptDynamic {skip : List String}
     checkEmittedHelpersSelfContained sPruned fns = true ∧
     checkInlineFuseSideCondExt extraTrivial enums fnsCoreAug = true ∧
     checkHelpersSelfContained fnsCoreAug = true ∧
-    checkCoreClosed fns fnsCore = true ∧
-    checkCoreOptAgrees fns fnsCore fnsCoreAug = true ∧
-    checkVerbatimClosedOk fns = true ∧
+    checkCoreClosed fns fnsCore profileRows = true ∧
+    checkCoreOptAgrees fns fnsCore fnsCoreAug profileRows = true ∧
+    checkVerbatimClosedOk fns profileRows = true ∧
     fns.all (fun f =>
       coreNames.contains f.name ||
-      (isVerbatimUnderOptimize fns f &&
+      (isVerbatimUnderOptimize fns f profileRows &&
         (tcCheck (fnSigsOfWith extraTrivial fns) enums f.params f.body f.result ||
          (vcNames.contains f.name && isValOkTrivial enums f.result)))) = true := by
   unfold checkInlineFuseDriverExceptDynamic at h
@@ -713,41 +723,43 @@ private theorem unpack_checkInlineFuseDriverExceptDynamic {skip : List String}
     h.2⟩
 
 private theorem isVerbatimUnderOptimize_find {fns : List Fn} {f : Fn}
-    (h : isVerbatimUnderOptimize fns f = true) :
-    (optimizeFns fns).find? (fun g => g.name == f.name) = some f := by
+    {profileRows : Std.HashMap String Nat}
+    (h : isVerbatimUnderOptimize fns f profileRows = true) :
+    (optimizeFns fns profileRows).find? (fun g => g.name == f.name) = some f := by
   unfold isVerbatimUnderOptimize isVerbatimUnderOptimizePre at h
   simp only [Bool.and_eq_true] at h
-  cases hfd : (optimizeFns fns).find? (fun g => g.name == f.name) with
+  cases hfd : (optimizeFns fns profileRows).find? (fun g => g.name == f.name) with
   | none => rw [hfd] at h; cases h.2
   | some g =>
     rw [hfd] at h
     rw [fnEqB_eq h.2]
 
-/-- Core-subset backward lift: lifts any `EvalFnN` on `f ∈ coreFns fns` from `wOptFull`
-through `optimizeFns_backward_N` on `coreFnsAug fns` back into `wOrigFull` at depth
-`inlineFuseDepthBound u32D d`. -/
+/-- Core-subset backward lift: lifts any `EvalFnN` on `f ∈ coreFns fns profileRows` from
+`wOptFull` through `optimizeFns_backward_N` on `coreFnsAug fns profileRows` back into `wOrigFull`
+at depth `inlineFuseDepthBound u32D d`. -/
 private theorem coreFns_evalFnN_backward {skip : List String} {sPruned : Generic.Source F}
     {enums : List Aiur.Generic.EnumDecl} {extra : ExtraSigs} {fns : List Fn} {u32D d : Nat}
+    {profileRows : Std.HashMap String Nat}
     (hnd : (fns.map (·.name)).Nodup)
     (hlib : checkLibNoProgCallsExcept skip sPruned = true)
-    (hCoreSide : checkInlineFuseSideCondExt extra enums (coreFnsAug fns) = true)
-    (hCoreHelp : checkHelpersSelfContained (coreFnsAug fns) = true)
-    (hCoreClosed : checkCoreClosed fns (coreFns fns) = true)
-    (hCoreAgrees : checkCoreOptAgrees fns (coreFns fns) (coreFnsAug fns) = true)
-    (specCore : U32WorldSpecBounded (unfusedWorldExcept skip sPruned.world (coreFnsAug fns)) u32D)
-    {f : Fn} (hfCore : f ∈ coreFns fns)
+    (hCoreSide : checkInlineFuseSideCondExt extra enums (coreFnsAug fns profileRows) = true)
+    (hCoreHelp : checkHelpersSelfContained (coreFnsAug fns profileRows) = true)
+    (hCoreClosed : checkCoreClosed fns (coreFns fns profileRows) profileRows = true)
+    (hCoreAgrees : checkCoreOptAgrees fns (coreFns fns profileRows) (coreFnsAug fns profileRows) profileRows = true)
+    (specCore : U32WorldSpecBounded (unfusedWorldExcept skip sPruned.world (coreFnsAug fns profileRows)) u32D)
+    {f : Fn} (hfCore : f ∈ coreFns fns profileRows)
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
     (hargs : List.Forall₂ (ValOk enums h h.length) (f.params.map Prod.snd) args)
-    (ev : EvalFnN (overlayWorld (stripBogusProgDollarAndSkip skip sPruned.world) (optimizeFns fns))
+    (ev : EvalFnN (overlayWorld (stripBogusProgDollarAndSkip skip sPruned.world) (optimizeFns fns profileRows))
       d (qualified f.name) args h r h') :
     EvalFnN (unfusedWorldExcept skip sPruned.world fns)
       (inlineFuseDepthBound u32D d) (qualified f.name) args h r h' ∧
       ValOk enums h' h'.length f.result r := by
   let wClean := stripBogusProgDollarAndSkip skip sPruned.world
   let wBase := stripProgAndSkipWorld skip sPruned.world
-  let wOptFull := overlayWorld wClean (optimizeFns fns)
-  let wOptCore := overlayWorld wBase (optimizeFns (coreFnsAug fns))
-  let wOrigCore := unfusedWorldExcept skip sPruned.world (coreFnsAug fns)
+  let wOptFull := overlayWorld wClean (optimizeFns fns profileRows)
+  let wOptCore := overlayWorld wBase (optimizeFns (coreFnsAug fns profileRows) profileRows)
+  let wOrigCore := unfusedWorldExcept skip sPruned.world (coreFnsAug fns profileRows)
   let wOrigFull := unfusedWorldExcept skip sPruned.world fns
   have hokCore := checkInlineFuseSideCondExt_sound hCoreSide
   unfold checkCoreOptAgrees at hCoreAgrees
@@ -757,11 +769,11 @@ private theorem coreFns_evalFnN_backward {skip : List String} {sPruned : Generic
   unfold checkCoreClosed at hCoreClosed
   dsimp only at hCoreClosed
   let Pcore : String → Prop :=
-    fun m => isProgQName m = false ∨ ∃ g ∈ coreFns fns, m = qualified g.name
-  have hmemCore : ∀ nm, ((coreFns fns).map fun g => qualified g.name).contains nm = true →
-      ∃ g ∈ coreFns fns, nm = qualified g.name := by
+    fun m => isProgQName m = false ∨ ∃ g ∈ coreFns fns profileRows, m = qualified g.name
+  have hmemCore : ∀ nm, ((coreFns fns profileRows).map fun g => qualified g.name).contains nm = true →
+      ∃ g ∈ coreFns fns profileRows, nm = qualified g.name := by
     intro nm hm
-    have hm' : nm ∈ (coreFns fns).map fun g => qualified g.name := by simpa using hm
+    have hm' : nm ∈ (coreFns fns profileRows).map fun g => qualified g.name := by simpa using hm
     obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hm'
     exact ⟨g, hg, rfl⟩
   -- Step 1: Transfer `wOptFull → wOptCore` on call-closed `Pcore` at exact depth `d`
@@ -779,11 +791,11 @@ private theorem coreFns_evalFnN_backward {skip : List String} {sPruned : Generic
         rw [overlayWorld_prepare_nonProg wBase _ hnp a]
         exact hp
       · have hag := List.all_eq_true.mp hAgreesAll g hg
-        cases h1 : (optimizeFns fns).find? (fun h => h.name == g.name) with
+        cases h1 : (optimizeFns fns profileRows).find? (fun h => h.name == g.name) with
         | none => rw [h1] at hag; cases hag
         | some gf =>
           rw [h1] at hag
-          cases h2 : (optimizeFns (coreFnsAug fns)).find? (fun h => h.name == g.name) with
+          cases h2 : (optimizeFns (coreFnsAug fns profileRows) profileRows).find? (fun h => h.name == g.name) with
           | none => rw [h2] at hag; cases hag
           | some gc =>
             rw [h2] at hag
@@ -798,7 +810,7 @@ private theorem coreFns_evalFnN_backward {skip : List String} {sPruned : Generic
           (stripProgAndSkipWorld_calls_nonProg hlib hp)
       · have hcl := List.all_eq_true.mp hCoreClosed g hg
         simp only [Bool.and_eq_true] at hcl
-        cases h1 : (optimizeFns fns).find? (fun h => h.name == g.name) with
+        cases h1 : (optimizeFns fns profileRows).find? (fun h => h.name == g.name) with
         | none => rw [h1] at hcl; cases hcl.2
         | some gf =>
           rw [h1] at hcl
@@ -809,9 +821,9 @@ private theorem coreFns_evalFnN_backward {skip : List String} {sPruned : Generic
             exact exprCallsSatisfy_of_qualifyBool (fun nm hm => Or.inr (hmemCore nm hm))
               (fun _ hx => Or.inl hx) hcl.2
           · cases hp
-  -- Step 2: Apply `InlineFuseDriverBridge.optimizeFns_backward_N` on `coreFnsAug fns`
-  have hfCoreAug : f ∈ coreFnsAug fns := List.mem_append_left _ hfCore
-  have hsigCore : fnSigsOfExt enums extra (coreFnsAug fns) (qualified f.name) =
+  -- Step 2: Apply `InlineFuseDriverBridge.optimizeFns_backward_N` on `coreFnsAug fns profileRows`
+  have hfCoreAug : f ∈ coreFnsAug fns profileRows := List.mem_append_left _ hfCore
+  have hsigCore : fnSigsOfExt enums extra (coreFnsAug fns profileRows) (qualified f.name) =
       some (f.params.map Prod.snd, f.result) := by
     unfold fnSigsOfExt
     rw [find?_qualified_eq_find?_name, find?_name_eq_of_nodup hokCore.nodup hfCoreAug]
@@ -828,7 +840,7 @@ private theorem coreFns_evalFnN_backward {skip : List String} {sPruned : Generic
       dsimp only [wOptCore, wOrigCore]
       rw [overlayWorld_prepare_nonProg wBase _ hm a,
           unfusedWorldExcept, overlayWorld_prepare_nonProg wBase _ hm a])
-    (libSelfContainedN_unfusedWorldExcept hlib (coreFnsAug fns))
+    (libSelfContainedN_unfusedWorldExcept hlib (coreFnsAug fns profileRows))
     (helpersSelfContainedN_unfusedWorldExcept hlib hokCore.nodup hCoreHelp)
     specCore hsigCore hargs evOptCore
   -- Step 3: Transfer `wOrigCore → wOrigFull` on call-closed `Pcore` at exact depth `D`
@@ -842,7 +854,7 @@ private theorem coreFns_evalFnN_backward {skip : List String} {sPruned : Generic
       · rw [unfusedWorldExcept, overlayWorld_prepare_nonProg wBase _ hnp a] at hp ⊢
         exact hp
       · have hgFull : g ∈ fns := (List.mem_filter.mp hg).1
-        have hgAug : g ∈ coreFnsAug fns := List.mem_append_left _ hg
+        have hgAug : g ∈ coreFnsAug fns profileRows := List.mem_append_left _ hg
         simp only [unfusedWorldExcept, overlayWorld,
           find?_qualified_eq_find?_name,
           find?_name_eq_of_nodup hokCore.nodup hgAug,
@@ -854,7 +866,7 @@ private theorem coreFns_evalFnN_backward {skip : List String} {sPruned : Generic
           (stripProgAndSkipWorld_calls_nonProg hlib hp)
       · have hcl := List.all_eq_true.mp hCoreClosed g hg
         simp only [Bool.and_eq_true] at hcl
-        have hgAug : g ∈ coreFnsAug fns := List.mem_append_left _ hg
+        have hgAug : g ∈ coreFnsAug fns profileRows := List.mem_append_left _ hg
         simp only [unfusedWorldExcept, overlayWorld,
           find?_qualified_eq_find?_name, find?_name_eq_of_nodup hokCore.nodup hgAug] at hp
         split at hp
@@ -865,25 +877,25 @@ private theorem coreFns_evalFnN_backward {skip : List String} {sPruned : Generic
         · cases hp
   exact ⟨evOrigFull, hokRes⟩
 
-/-- Verbatim-closed subset transfer: lifts any `EvalFnN` on `f ∈ verbatimClosedFns fns`
+/-- Verbatim-closed subset transfer: lifts any `EvalFnN` on `f ∈ verbatimClosedFns fns profileRows`
 (such as `u64ShrFn` / `u64ShlFn`) directly from `wOptFull` to `wOrigFull` at exact depth `d`. -/
 private theorem verbatimClosed_evalFnN_backward {skip : List String} {sPruned : Generic.Source F}
-    {fns : List Fn} {d : Nat}
+    {fns : List Fn} {d : Nat} {profileRows : Std.HashMap String Nat}
     (hnd : (fns.map (·.name)).Nodup)
     (hlib : checkLibNoProgCallsExcept skip sPruned = true)
-    (hvc : checkVerbatimClosedOk fns = true)
-    {f : Fn} (hfVC : f ∈ verbatimClosedFns fns)
+    (hvc : checkVerbatimClosedOk fns profileRows = true)
+    {f : Fn} (hfVC : f ∈ verbatimClosedFns fns profileRows)
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
-    (ev : EvalFnN (overlayWorld (stripBogusProgDollarAndSkip skip sPruned.world) (optimizeFns fns))
+    (ev : EvalFnN (overlayWorld (stripBogusProgDollarAndSkip skip sPruned.world) (optimizeFns fns profileRows))
       d (qualified f.name) args h r h') :
     EvalFnN (unfusedWorldExcept skip sPruned.world fns) d (qualified f.name) args h r h' := by
   let wClean := stripBogusProgDollarAndSkip skip sPruned.world
   let wBase := stripProgAndSkipWorld skip sPruned.world
-  let wOptFull := overlayWorld wClean (optimizeFns fns)
+  let wOptFull := overlayWorld wClean (optimizeFns fns profileRows)
   let wOrigFull := unfusedWorldExcept skip sPruned.world fns
   unfold checkVerbatimClosedOk at hvc
   dsimp only at hvc
-  have hvcSub : ∀ g ∈ verbatimClosedFns fns, g ∈ fns := by
+  have hvcSub : ∀ g ∈ verbatimClosedFns fns profileRows, g ∈ fns := by
     have hshr : ∀ fuel cur, ∀ g ∈ shrinkVerbatimClosed fuel cur, g ∈ cur := by
       intro fuel
       induction fuel with
@@ -898,11 +910,11 @@ private theorem verbatimClosed_evalFnN_backward {skip : List String} {sPruned : 
     intro g hg
     exact (List.mem_filter.mp (hshr _ _ g hg)).1
   let Pvc : String → Prop :=
-    fun m => isProgQName m = false ∨ ∃ g ∈ verbatimClosedFns fns, m = qualified g.name
-  have hmemVC : ∀ nm, ((verbatimClosedFns fns).map fun g => qualified g.name).contains nm = true →
-      ∃ g ∈ verbatimClosedFns fns, nm = qualified g.name := by
+    fun m => isProgQName m = false ∨ ∃ g ∈ verbatimClosedFns fns profileRows, m = qualified g.name
+  have hmemVC : ∀ nm, ((verbatimClosedFns fns profileRows).map fun g => qualified g.name).contains nm = true →
+      ∃ g ∈ verbatimClosedFns fns profileRows, nm = qualified g.name := by
     intro nm hm
-    have hm' : nm ∈ (verbatimClosedFns fns).map fun g => qualified g.name := by simpa using hm
+    have hm' : nm ∈ (verbatimClosedFns fns profileRows).map fun g => qualified g.name := by simpa using hm
     obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hm'
     exact ⟨g, hg, rfl⟩
   refine evalFnN_transfer_closed (P := Pvc)
@@ -918,8 +930,8 @@ private theorem verbatimClosed_evalFnN_backward {skip : List String} {sPruned : 
       exact hp
     · have h1 := List.all_eq_true.mp hvc g hg
       simp only [Bool.and_eq_true] at h1
-      have hfindOpt : (optimizeFns fns).find? (fun k => k.name == g.name) = some g :=
-        isVerbatimUnderOptimize_find h1.1
+      have hfindOpt : (optimizeFns fns profileRows).find? (fun k => k.name == g.name) = some g :=
+        isVerbatimUnderOptimize_find (profileRows := profileRows) h1.1
       have hgFull : g ∈ fns := hvcSub g hg
       simp only [unfusedWorldExcept, overlayWorld,
         find?_qualified_eq_find?_name, hfindOpt, find?_name_eq_of_nodup hnd hgFull] at hp ⊢
@@ -931,8 +943,8 @@ private theorem verbatimClosed_evalFnN_backward {skip : List String} {sPruned : 
         (stripProgAndSkipWorld_calls_nonProg hlib hp)
     · have h1 := List.all_eq_true.mp hvc g hg
       simp only [Bool.and_eq_true] at h1
-      have hfindOpt : (optimizeFns fns).find? (fun k => k.name == g.name) = some g :=
-        isVerbatimUnderOptimize_find h1.1
+      have hfindOpt : (optimizeFns fns profileRows).find? (fun k => k.name == g.name) = some g :=
+        isVerbatimUnderOptimize_find (profileRows := profileRows) h1.1
       simp only [overlayWorld, find?_qualified_eq_find?_name, hfindOpt] at hp
       split at hp
       · simp only [Except.ok.injEq, Prod.mk.injEq] at hp
@@ -949,9 +961,10 @@ non-skipped non-`"Prog::"` function in `fnSigsOfWith extraTrivial fns`) into
 `IxVMIO::*` / `Blake3::*` / `*Prim::*` / `u64ShrFn` / `u64ShlFn` and partial `UInt32` helpers. -/
 theorem inlineFuse_driver_except_dynamic_backward_N {skip : List String}
     {sPruned : Generic.Source F} {roots : List String} {lpOrig : LoweredProgram} {u32D d : Nat}
-    (hdrv : checkInlineFuseDriverExceptDynamic skip sPruned roots lpOrig = true)
+    {profileRows : Std.HashMap String Nat}
+    (hdrv : checkInlineFuseDriverExceptDynamic skip sPruned roots lpOrig profileRows = true)
     (specCore : U32WorldSpecBounded
-      (unfusedWorldExcept skip sPruned.world (coreFnsAug lpOrig.program.functions)) u32D)
+      (unfusedWorldExcept skip sPruned.world (coreFnsAug lpOrig.program.functions profileRows)) u32D)
     {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
     (hqnd : qnm.toList.head? ≠ some '$')
     (hqns : skip.contains qnm = false)
@@ -973,12 +986,12 @@ theorem inlineFuse_driver_except_dynamic_backward_N {skip : List String}
     _, hCoreSide, hCoreHelp, hCoreClosed, hCoreAgrees, hvc, hPassAll⟩ :=
     unpack_checkInlineFuseDriverExceptDynamic hdrv
   have hnd : (fns.map (·.name)).Nodup := (checkInlineFuseSideCondExceptDynamic_sound hdynSide).nodup
-  have hndOpt : ((optimizeFns fns).map (·.name)).Nodup := checkOnlyPruned_nodup honly
+  have hndOpt : ((optimizeFns fns profileRows).map (·.name)).Nodup := checkOnlyPruned_nodup honly
   -- Step 1: Strip `$`-prefixed bogus calls & skipped wrappers, then lift out of `pruneUnreachable`
   have evClean : EvalFnN (stripBogusProgDollarAndSkip skip sPruned.world) d qnm args h r h' :=
     evalFnN_to_stripBogusProgDollarAndSkip hndCalls hnoSkip hng hmaps hqnd hqns ev
   have evOptFull : EvalFnN (overlayWorld (stripBogusProgDollarAndSkip skip sPruned.world)
-      (optimizeFns fns)) d qnm args h r h' :=
+      (optimizeFns fns profileRows)) d qnm args h r h' :=
     pruneUnreachable_overlay_backward_N hndOpt
       (stripBogusProgDollarAndSkip_worldHasFns sPruned.world hskipNP
         (worldHasFns_of_checkPrunedFunctions hpruned))
@@ -986,11 +999,11 @@ theorem inlineFuse_driver_except_dynamic_backward_N {skip : List String}
   -- Step 2: Strong induction on call depth `d` over `wOptFull → wOrigFull`
   let wClean := stripBogusProgDollarAndSkip skip sPruned.world
   let wBase := stripProgAndSkipWorld skip sPruned.world
-  let wOptFull := overlayWorld wClean (optimizeFns fns)
+  let wOptFull := overlayWorld wClean (optimizeFns fns profileRows)
   let wOrigFull := unfusedWorldExcept skip sPruned.world fns
-  let wOrigCore := unfusedWorldExcept skip sPruned.world (coreFnsAug fns)
+  let wOrigCore := unfusedWorldExcept skip sPruned.world (coreFnsAug fns profileRows)
   have hauxOptOrig : SameAuxWorld wOptFull wOrigFull :=
-    ((sameAuxWorld_overlayWorld wClean (optimizeFns fns)).trans
+    ((sameAuxWorld_overlayWorld wClean (optimizeFns fns profileRows)).trans
       (sameAuxWorld_stripBogusProgDollarAndSkip skip sPruned.world)).trans
       (sameAuxWorld_unfusedWorldExcept skip sPruned.world fns).symm
   have hnpOptOrig : ∀ m a, isProgQName m = false → wOptFull.prepare m a = wOrigFull.prepare m a := by
@@ -1000,7 +1013,7 @@ theorem inlineFuse_driver_except_dynamic_backward_N {skip : List String}
         stripBogusProgDollarAndSkip_eq_stripProgAndSkip_nonProg skip sPruned.world hnp a,
         unfusedWorldExcept, overlayWorld_prepare_nonProg wBase _ hnp a]
   have hLibOrig := libSelfContainedN_unfusedWorldExcept hlib fns
-  have hLibCore := libSelfContainedN_unfusedWorldExcept hlib (coreFnsAug fns)
+  have hLibCore := libSelfContainedN_unfusedWorldExcept hlib (coreFnsAug fns profileRows)
   clear ev evClean hqnd hqns
   revert qnm ptys rty hsig args h h' r hargs evOptFull
   induction d using Nat.strongRecOn with
@@ -1018,8 +1031,8 @@ theorem inlineFuse_driver_except_dynamic_backward_N {skip : List String}
       have hfCase := List.all_eq_true.mp hPassAll f hf
       simp only [Bool.or_eq_true] at hfCase
       rcases hfCase with hInCore | hPass
-      · -- Case 1: `f ∈ coreFns fns` (inlined / peephole-fused core)
-        have hmemName : f.name ∈ (coreFns fns).map (·.name) := by simpa using hInCore
+      · -- Case 1: `f ∈ coreFns fns profileRows` (inlined / peephole-fused core)
+        have hmemName : f.name ∈ (coreFns fns profileRows).map (·.name) := by simpa using hInCore
         obtain ⟨g, hgCore, hgnm⟩ := List.mem_map.mp hmemName
         have hgInFns : g ∈ fns := (List.mem_filter.mp hgCore).1
         have hfg : g = f := eq_of_name_eq_nodup hnd hgInFns hf hgnm
@@ -1032,8 +1045,8 @@ theorem inlineFuse_driver_except_dynamic_backward_N {skip : List String}
         · -- Case 3: `f` is verbatim pass-through & typed under `fnSigsOfWith extraTrivial fns`
           have hty : HasTy (fnSigsOfWith extraTrivial fns) enums f.params f.body f.result :=
             tcCheck_sound _ _ _ hTC
-          have hfindOpt : (optimizeFns fns).find? (fun g => g.name == f.name) = some f :=
-            isVerbatimUnderOptimize_find hVerb
+          have hfindOpt : (optimizeFns fns profileRows).find? (fun g => g.name == f.name) = some f :=
+            isVerbatimUnderOptimize_find (profileRows := profileRows) hVerb
           have hcall : ∀ d' < d, ∀ qnm' ptys' rty' args' h1 r1 h2,
               fnSigsOfWith extraTrivial fns qnm' = some (ptys', rty') →
               List.Forall₂ (ValOk enums h1 h1.length) ptys' args' →
@@ -1067,8 +1080,8 @@ theorem inlineFuse_driver_except_dynamic_backward_N {skip : List String}
               exact False.elim (no_evalExit_of_plain
                 (by rw [isPlainExpr_qualifyExprF]; exact hty.isPlain) bodyExit.toEvalExit)
             · cases prep
-        · -- Case 2: `f ∈ verbatimClosedFns fns` with `ValOk`-trivial result (e.g., `u64ShrFn`/`u64ShlFn`)
-          have hmemName : f.name ∈ (verbatimClosedFns fns).map (·.name) := by simpa using hInVC
+        · -- Case 2: `f ∈ verbatimClosedFns fns profileRows` with `ValOk`-trivial result (e.g., `u64ShrFn`/`u64ShlFn`)
+          have hmemName : f.name ∈ (verbatimClosedFns fns profileRows).map (·.name) := by simpa using hInVC
           obtain ⟨g, hgVC, hgnm⟩ := List.mem_map.mp hmemName
           have hshr : ∀ fuel cur, ∀ k ∈ shrinkVerbatimClosed fuel cur, k ∈ cur := by
             intro fuel
@@ -1105,7 +1118,7 @@ theorem inlineFuse_driver_except_dynamic_backward_N {skip : List String}
         have evCore : EvalFnN wOrigCore d qnm args h r h' :=
           hLibCore wOptFull wOrigCore d qnm args h h' r
             (hauxOptOrig.trans ((sameAuxWorld_unfusedWorldExcept skip sPruned.world fns).trans
-              (sameAuxWorld_unfusedWorldExcept skip sPruned.world (coreFnsAug fns)).symm))
+              (sameAuxWorld_unfusedWorldExcept skip sPruned.world (coreFnsAug fns profileRows)).symm))
             (.refl wOrigCore)
             (fun m a hm => (hnpOptOrig m a hm).trans (by
               dsimp only [wOrigFull, wOrigCore]
@@ -1135,9 +1148,10 @@ theorem inlineFuse_driver_except_dynamic_backward_N {skip : List String}
 unbounded `EvalFn` corollary of `inlineFuse_driver_except_dynamic_backward_N`. -/
 theorem inlineFuse_driver_except_dynamic_backward {skip : List String}
     {sPruned : Generic.Source F} {roots : List String} {lpOrig : LoweredProgram} {u32D : Nat}
-    (hdrv : checkInlineFuseDriverExceptDynamic skip sPruned roots lpOrig = true)
+    {profileRows : Std.HashMap String Nat}
+    (hdrv : checkInlineFuseDriverExceptDynamic skip sPruned roots lpOrig profileRows = true)
     (specCore : U32WorldSpecBounded
-      (unfusedWorldExcept skip sPruned.world (coreFnsAug lpOrig.program.functions)) u32D)
+      (unfusedWorldExcept skip sPruned.world (coreFnsAug lpOrig.program.functions profileRows)) u32D)
     {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
     (hqnd : qnm.toList.head? ≠ some '$')
     (hqns : skip.contains qnm = false)
@@ -1162,9 +1176,10 @@ straight to `EvalFnN (unfusedWorldExcept skip sPruned.world lpOrig.program.funct
 (inlineFuseDepthBound u32D d)`. -/
 theorem inlineFuse_driver_except_dynamic_entry_backward_N {skip : List String}
     {sPruned : Generic.Source F} {roots : List String} {lpOrig : LoweredProgram} {u32D d : Nat}
-    (hdrv : checkInlineFuseDriverExceptDynamic skip sPruned roots lpOrig = true)
+    {profileRows : Std.HashMap String Nat}
+    (hdrv : checkInlineFuseDriverExceptDynamic skip sPruned roots lpOrig profileRows = true)
     (specCore : U32WorldSpecBounded
-      (unfusedWorldExcept skip sPruned.world (coreFnsAug lpOrig.program.functions)) u32D)
+      (unfusedWorldExcept skip sPruned.world (coreFnsAug lpOrig.program.functions profileRows)) u32D)
     {f : Fn} (hf : f ∈ lpOrig.program.functions)
     (htriv : ∀ p ∈ f.params, isValOkTrivial lpOrig.program.enums p.2 = true)
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
@@ -1198,9 +1213,10 @@ theorem inlineFuse_driver_except_dynamic_entry_backward_N {skip : List String}
 /-- Unbounded entrypoint specialization (`inlineFuse_driver_except_dynamic_entry_backward`). -/
 theorem inlineFuse_driver_except_dynamic_entry_backward {skip : List String}
     {sPruned : Generic.Source F} {roots : List String} {lpOrig : LoweredProgram} {u32D : Nat}
-    (hdrv : checkInlineFuseDriverExceptDynamic skip sPruned roots lpOrig = true)
+    {profileRows : Std.HashMap String Nat}
+    (hdrv : checkInlineFuseDriverExceptDynamic skip sPruned roots lpOrig profileRows = true)
     (specCore : U32WorldSpecBounded
-      (unfusedWorldExcept skip sPruned.world (coreFnsAug lpOrig.program.functions)) u32D)
+      (unfusedWorldExcept skip sPruned.world (coreFnsAug lpOrig.program.functions profileRows)) u32D)
     {f : Fn} (hf : f ∈ lpOrig.program.functions)
     (htriv : ∀ p ∈ f.params, isValOkTrivial lpOrig.program.enums p.2 = true)
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
@@ -1213,10 +1229,10 @@ theorem inlineFuse_driver_except_dynamic_entry_backward {skip : List String}
 
 /-- Non-exempt (`skip := []`) depth-bounded dynamic backward bridge. -/
 theorem inlineFuse_driver_dynamic_backward_N {sPruned : Generic.Source F} {roots : List String}
-    {lpOrig : LoweredProgram} {u32D d : Nat}
-    (hdrv : checkInlineFuseDriverDynamic sPruned roots lpOrig = true)
+    {lpOrig : LoweredProgram} {u32D d : Nat} {profileRows : Std.HashMap String Nat}
+    (hdrv : checkInlineFuseDriverDynamic sPruned roots lpOrig profileRows = true)
     (specCore : U32WorldSpecBounded
-      (unfusedWorldExcept [] sPruned.world (coreFnsAug lpOrig.program.functions)) u32D)
+      (unfusedWorldExcept [] sPruned.world (coreFnsAug lpOrig.program.functions profileRows)) u32D)
     {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
     (hqnd : qnm.toList.head? ≠ some '$')
     (hsig : fnSigsOfWith
@@ -1232,10 +1248,10 @@ theorem inlineFuse_driver_dynamic_backward_N {sPruned : Generic.Source F} {roots
 
 /-- Non-exempt (`skip := []`) unbounded dynamic backward bridge. -/
 theorem inlineFuse_driver_dynamic_backward {sPruned : Generic.Source F} {roots : List String}
-    {lpOrig : LoweredProgram} {u32D : Nat}
-    (hdrv : checkInlineFuseDriverDynamic sPruned roots lpOrig = true)
+    {lpOrig : LoweredProgram} {u32D : Nat} {profileRows : Std.HashMap String Nat}
+    (hdrv : checkInlineFuseDriverDynamic sPruned roots lpOrig profileRows = true)
     (specCore : U32WorldSpecBounded
-      (unfusedWorldExcept [] sPruned.world (coreFnsAug lpOrig.program.functions)) u32D)
+      (unfusedWorldExcept [] sPruned.world (coreFnsAug lpOrig.program.functions profileRows)) u32D)
     {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
     (hqnd : qnm.toList.head? ≠ some '$')
     (hsig : fnSigsOfWith
@@ -1444,16 +1460,20 @@ private def smallInlineCandB (fns : List Fn) : Bool :=
 private def noFJName (fns : List Fn) : Bool :=
   fns.all fun f => !(f.name.startsWith "f" || f.name.startsWith "j")
 
-private theorem decide_le_inlineNodeLimit {n m1 m2 m3 : Nat} {cc : Std.HashMap String Nat} {f : Fn}
-    (h : n ≤ m1) : decide (n ≤ inlineNodeLimit m1 m2 m3 cc f) = true := by
+private theorem decide_le_inlineNodeLimit {n m1 m2 m3 : Nat} {cc : Std.HashMap String Nat}
+    {f : Fn} {pr : Std.HashMap String Nat}
+    (h : n ≤ m1) : decide (n ≤ inlineNodeLimit m1 m2 m3 cc f pr) = true := by
   unfold inlineNodeLimit
+  dsimp only
   split
   · split
     · exact decide_eq_true (Nat.le_trans h (Nat.le_max_left _ _))
     · split
       · exact decide_eq_true (Nat.le_trans h (Nat.le_max_left _ _))
       · exact decide_eq_true h
-  · exact decide_eq_true h
+  · split
+    · exact decide_eq_true (Nat.le_trans h (Nat.le_max_left _ _))
+    · exact decide_eq_true h
 
 private theorem buildInlineMap_eq_pure {fns : List Fn} (h : smallInlineCandB fns = true) :
     buildInlineMap fns = buildInlineMapPure fns := by
@@ -1470,8 +1490,8 @@ private theorem buildInlineMap_eq_pure {fns : List Fn} (h : smallInlineCandB fns
   intro f hf
   have h1 := List.all_eq_true.mp h f hf
   simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h1
-  have hjp : ∀ cc mc wm, (f.isInline || jpFuseEligible cc mc wm f) = f.isInline := by
-    intro cc mc wm
+  have hjp : ∀ cc mc wm pr, (f.isInline || jpFuseEligible cc mc wm f pr) = f.isInline := by
+    intro cc mc wm pr
     rcases h1.1 with hinl | ⟨hnotj, hnotf⟩
     · simp [hinl]
     · unfold jpFuseEligible unmarkedFunCandidateName
