@@ -143,7 +143,7 @@ theorem Candidate.equivalent {chip : Circuit.Chip F} {candidate : Candidate F}
   · intro rom a valid
     exact ⟨_, (rewrite_valid chip (fun i => i) candidate.replace rom a).mp valid,
       (rewrite_claims chip (fun i => i) candidate.replace fixed a).1.symm,
-      (rewrite_claims chip (fun i => i) candidate.replace fixed a).2.symm⟩
+      List.Perm.of_eq (rewrite_claims chip (fun i => i) candidate.replace fixed a).2.symm⟩
 
 /-- Retain the equation found by the untrusted search so validation does not
 repeat an existential search through the entire constraint list. -/
@@ -236,10 +236,10 @@ theorem compact_equivalent (chip : Circuit.Chip F) (columns : List Witness)
     have same := chip.agree agree rom
     refine ⟨b, (rewrite_valid chip columns.idxOf replace rom b).mpr (same.1.mpr valid), ?_, ?_⟩
     · exact (claims b).1.trans same.2.1
-    · exact (claims b).2.trans same.2.2
+    · exact List.Perm.of_eq ((claims b).2.trans same.2.2)
   · intro rom a valid
     exact ⟨_, (rewrite_valid chip columns.idxOf replace rom a).mp valid,
-      (claims a).1.symm, (claims a).2.symm⟩
+      (claims a).1.symm, List.Perm.of_eq (claims a).2.symm⟩
 
 /-- Renumber surviving columns densely after propagation, including columns
 made irrelevant by constant-folded equations. -/
@@ -258,7 +258,7 @@ theorem rewrite_of_soundSub (chip : Circuit.Chip F)
   · intro rom a valid
     exact ⟨_, (rewrite_valid chip id sub rom a).mp valid,
       (rewrite_claims chip id sub hfixed a).1.symm,
-      (rewrite_claims chip id sub hfixed a).2.symm⟩
+      List.Perm.of_eq (rewrite_claims chip id sub hfixed a).2.symm⟩
 
 private def mapSub (m : Std.HashMap Witness (Polynomial F)) (id : Witness) : Polynomial F :=
   match m[id]? with
@@ -520,10 +520,10 @@ theorem compactWith_equivalent (chip : Circuit.Chip F) (columns : List Witness)
     have same := chip.agree agree rom
     refine ⟨b, (rewrite_valid chip colOf replace rom b).mpr (same.1.mpr valid), ?_, ?_⟩
     · exact (claims b).1.trans same.2.1
-    · exact (claims b).2.trans same.2.2
+    · exact List.Perm.of_eq ((claims b).2.trans same.2.2)
   · intro rom a valid
     exact ⟨_, (rewrite_valid chip colOf replace rom a).mp valid,
-      (claims a).1.symm, (claims a).2.symm⟩
+      (claims a).1.symm, List.Perm.of_eq (claims a).2.symm⟩
 
 /-- Certified batched propagation and `O(V + |occ|)` dense column compaction,
 returning both the certified chip and the surviving column list for trace replay. -/

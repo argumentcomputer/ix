@@ -189,5 +189,110 @@ theorem failures (context : InactiveContext rom calls scope before initial) {pre
         (fun conditions member condition inside => headExt.bound (bounded conditions (by simp [member]) condition inside))
       exact ⟨b, headExt.trans tailExt, tailContext⟩
 
+theorem compileFailures (context : InactiveContext rom calls scope before initial)
+    {previous : List (List (Polynomial F))}
+    (compiled : Compiler.compileFailures scope previous before = .ok ((), after))
+    (bounded : ∀ conditions ∈ previous, ∀ condition ∈ conditions, condition.inBounds before.roles.size = true) :
+    ∃ assignment, Extension rom calls before after initial assignment ∧
+      InactiveContext rom calls scope after assignment := by
+  have prove : ∀ n (previous : List (List (Polynomial F))), previous.length ≤ n →
+      ∀ {before after : State F} {initial : Witness → F},
+      InactiveContext rom calls scope before initial →
+      Compiler.compileFailures scope previous before = .ok ((), after) →
+      (∀ conditions ∈ previous, ∀ condition ∈ conditions, condition.inBounds before.roles.size = true) →
+      ∃ assignment, Extension rom calls before after initial assignment ∧
+        InactiveContext rom calls scope after assignment := by
+    intro n
+    induction n with
+    | zero =>
+        intro previous hlen before after initial ctx hcomp _
+        cases previous with
+        | nil =>
+            obtain ⟨_, rfl⟩ := pure_ok.mp (by simpa only [Compiler.compileFailures] using hcomp)
+            exact ⟨initial, ctx.refl, ctx⟩
+        | cons => simp at hlen
+    | succ n ih =>
+        intro previous hlen before after initial ctx hcomp hbound
+        have hstep (earlier : List (Polynomial F)) (rest : List (List (Polynomial F)))
+            (hrestLen : rest.length ≤ n)
+            (hrun : (do Compiler.failure scope earlier; Compiler.compileFailures scope rest) before = .ok ((), after))
+            (hheadBound : ∀ c ∈ earlier, c.inBounds before.roles.size = true)
+            (hrestBound : ∀ cs ∈ rest, ∀ c ∈ cs, c.inBounds before.roles.size = true) :
+            ∃ assignment, Extension rom calls before after initial assignment ∧
+              InactiveContext rom calls scope after assignment := by
+          obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hrun
+          obtain ⟨a, headExt, headCtx⟩ := ctx.failure headRun hheadBound
+          obtain ⟨b, tailExt, tailCtx⟩ := ih rest hrestLen headCtx tailRun
+            (fun cs hcs c hc => headExt.bound (hrestBound cs hcs c hc))
+          exact ⟨b, headExt.trans tailExt, tailCtx⟩
+        cases previous with
+        | nil =>
+            obtain ⟨_, rfl⟩ := pure_ok.mp (by simpa only [Compiler.compileFailures] using hcomp)
+            exact ⟨initial, ctx.refl, ctx⟩
+        | cons earlier rest =>
+            cases earlier with
+            | nil =>
+                exact hstep [] rest (by simp at hlen; omega)
+                  (by simpa only [Compiler.compileFailures] using hcomp)
+                  (hbound [] (by simp)) (fun cs hcs => hbound cs (by simp [hcs]))
+            | cons d₁ ds₁ =>
+                cases ds₁ with
+                | cons d1b ds1b =>
+                    rw [Compiler.compileFailures.eq_def] at hcomp
+                    exact hstep (d₁ :: d1b :: ds1b) rest (by simp at hlen; omega) hcomp
+                      (hbound _ (by simp)) (fun cs hcs => hbound cs (by simp [hcs]))
+                | nil =>
+                    cases rest with
+                    | nil =>
+                        rw [Compiler.compileFailures.eq_def] at hcomp
+                        exact hstep [d₁] [] (by simp) hcomp
+                          (hbound [d₁] (by simp)) (by simp)
+                    | cons r₁ rs =>
+                        cases r₁ with
+                        | nil =>
+                            rw [Compiler.compileFailures.eq_def] at hcomp
+                            exact hstep [d₁] ([] :: rs) (by simp at hlen; omega) hcomp
+                              (hbound [d₁] (by simp)) (fun cs hcs => hbound cs (by simp [hcs]))
+                        | cons d₂ ds₂ =>
+                            cases ds₂ with
+                            | cons d2b ds2b =>
+                                rw [Compiler.compileFailures.eq_def] at hcomp
+                                exact hstep [d₁] ((d₂ :: d2b :: ds2b) :: rs) (by simp at hlen; omega) hcomp
+                                  (hbound [d₁] (by simp)) (fun cs hcs => hbound cs (by simp [hcs]))
+                            | nil =>
+                                rw [Compiler.compileFailures.eq_def] at hcomp
+                                dsimp only at hcomp
+                                split at hcomp
+                                · obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hcomp
+                                  have hmulBound : ∀ c ∈ [Polynomial.mul d₁ d₂], c.inBounds before.roles.size = true := by
+                                    intro c hc
+                                    rw [List.mem_singleton] at hc; subst hc
+                                    simp only [Circuit.ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, Bool.and_eq_true]
+                                    exact ⟨hbound [d₁] (by simp) d₁ (by simp), hbound [d₂] (by simp) d₂ (by simp)⟩
+                                  obtain ⟨a, headExt, headCtx⟩ := ctx.failure headRun hmulBound
+                                  obtain ⟨b, tailExt, tailCtx⟩ := ih rs (by simp at hlen; omega) headCtx tailRun
+                                    (fun cs hcs c hc => headExt.bound (hbound cs (by simp [hcs]) c hc))
+                                  exact ⟨b, headExt.trans tailExt, tailCtx⟩
+                                · exact hstep [d₁] ([d₂] :: rs) (by simp at hlen ⊢; omega) hcomp
+                                    (hbound [d₁] (by simp)) (fun cs hcs => hbound cs (by simp [hcs]))
+  exact prove previous.length previous le_rfl context compiled bounded
+
+theorem compileArmFailures (context : InactiveContext rom calls scope before initial)
+    {decls : Declarations} {scrutinee : Symbolic F} {previous : List (List (Polynomial F))}
+    (compiled : Compiler.compileArmFailures decls scrutinee scope previous before = .ok ((), after))
+    (scrutineeBound : Circuit.Compiler.Bounded before.roles.size scrutinee)
+    (bounded : ∀ conditions ∈ previous, ∀ condition ∈ conditions, condition.inBounds before.roles.size = true) :
+    ∃ assignment, Extension rom calls before after initial assignment ∧
+      InactiveContext rom calls scope after assignment := by
+  unfold Compiler.compileArmFailures at compiled
+  cases hcomp : enumComplement? decls scrutinee previous with
+  | none =>
+      simp only [hcomp] at compiled
+      exact context.compileFailures compiled bounded
+  | some poly =>
+      simp only [hcomp] at compiled
+      obtain ⟨ext, ctx'⟩ := context.equation compiled (enumComplement_inBounds hcomp scrutineeBound)
+      exact ⟨initial, ext, ctx'⟩
+
 end InactiveContext
 end Aiur.Optimized.Compiler

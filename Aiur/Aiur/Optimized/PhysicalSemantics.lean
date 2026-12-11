@@ -26,13 +26,14 @@ def Chip.requirements (chip : Chip F) (a : Var → F) : List (Message F) :=
 def Chip.Refines (source target : Chip F) : Prop :=
   ∀ rom a, source.ValidAssignment rom a → ∃ b,
     target.ValidAssignment rom b ∧ target.conclusion b = source.conclusion a ∧
-      target.requirements b = source.requirements a
+      (target.requirements b).Perm (source.requirements a)
 
 def Chip.Equivalent (source target : Chip F) : Prop :=
   source.Refines target ∧ target.Refines source
 
 theorem Chip.Equivalent.refl (chip : Chip F) : chip.Equivalent chip :=
-  ⟨fun _ a valid => ⟨a, valid, rfl, rfl⟩, fun _ a valid => ⟨a, valid, rfl, rfl⟩⟩
+  ⟨fun _ a valid => ⟨a, valid, rfl, List.Perm.refl _⟩,
+   fun _ a valid => ⟨a, valid, rfl, List.Perm.refl _⟩⟩
 
 theorem Chip.Refines.trans {first second third : Chip F}
     (left : first.Refines second) (right : second.Refines third) : first.Refines third := by
@@ -172,16 +173,24 @@ theorem Chip.finiteAssignment {chip : Chip F} (formed : chip.wellFormed = true)
 theorem Chip.Equivalent.localRule {source target : Chip F} (same : source.Equivalent target)
     (sourceFormed : source.wellFormed = true) (targetFormed : target.wellFormed = true)
     (rom : WireROM F) (root : Message F) (premises : List (Message F)) :
-    source.LocalRule rom root premises ↔ target.LocalRule rom root premises := by
+    (∃ p', p'.Perm premises ∧ source.LocalRule rom root p') ↔
+      (∃ p', p'.Perm premises ∧ target.LocalRule rom root p') := by
   have forward {source target : Chip F} (refines : source.Refines target)
       (formed : target.wellFormed = true) :
-      source.LocalRule rom root premises → target.LocalRule rom root premises := by
-    rintro ⟨row, _, valid, rootEq, callsEq⟩
+      (∃ p', p'.Perm premises ∧ source.LocalRule rom root p') →
+        (∃ p', p'.Perm premises ∧ target.LocalRule rom root p') := by
+    rintro ⟨p', hperm, row, _, valid, rootEq, callsEq⟩
     obtain ⟨a, valid, root', calls'⟩ := refines rom row.assignment valid.2.2
     have finite := target.finiteAssignment formed a rom
-    exact ⟨Row.ofAssignment target.name target.numVars a, rfl,
+    let row' := Row.ofAssignment target.name target.numVars a
+    refine ⟨target.premises row', ?_, row', rfl,
       ⟨formed, Row.ofAssignment_length _ _ _, finite.1.mp valid⟩,
-      finite.2.1.symm.trans (root'.trans rootEq), finite.2.2.symm.trans (calls'.trans callsEq)⟩
+      finite.2.1.symm.trans (root'.trans rootEq), rfl⟩
+    have h1 : (target.premises row').Perm (source.requirements row.assignment) :=
+      finite.2.2 ▸ calls'
+    have h2 : source.requirements row.assignment = p' := by
+      simpa only [Chip.requirements, Chip.premises] using callsEq
+    exact (h2 ▸ h1).trans hperm
   exact ⟨forward same.1 targetFormed, forward same.2 sourceFormed⟩
 
 end Aiur.Circuit

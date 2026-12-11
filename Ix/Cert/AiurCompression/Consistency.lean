@@ -2711,7 +2711,10 @@ private theorem degree_reduce_subConstPoly (v : Nat) (c : F) (st : Degree.State 
       stateT_pure_run, simplify_sub_var_const, bind, pure]
 
 private theorem degree_boundState_eq (s : FlatAssertSpec F) :
-    Degree.boundState minimalConfig s.scopedChipAfterAlias = .ok ⟨s.scopedChipNorm, [], {}⟩ := by
+    ∃ ancs, Degree.boundState minimalConfig s.scopedChipAfterAlias =
+      .ok ⟨s.scopedChipNorm, [], {}, ancs⟩ := by
+  refine ⟨?ancs, ?_⟩
+  swap
   unfold Degree.boundState
   simp only [minimalConfig, show ¬ (3 < 3) by omega, ↓reduceIte, scopedChipAfterAlias,
     scopedChipRaw, ← Array.forIn_toList, List.forIn_cons, List.forIn_nil,
@@ -2795,9 +2798,10 @@ private theorem degree_boundState_eq (s : FlatAssertSpec F) :
   simp only [Array.mapM_empty,     modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, StateT.run, StateT.pure,
     bind, Except.bind, pure, Except.pure, Except.ok.injEq, scopedChipNorm, scopedChipRaw]
   congr 1
-  congr 1
-  apply Array.toList_inj.mp
-  simp
+  · congr 1
+    apply Array.toList_inj.mp
+    simp
+  · rfl
 
 private theorem allocateColumns_eq (s : FlatAssertSpec F) :
     allocateColumns minimalConfig s.scopedChipNorm = s.colLayout := by
@@ -3032,7 +3036,8 @@ private theorem layOut_minimalConfig_eq (s : FlatAssertSpec F) :
     simp only [resolveAliasValues_eq, bind, Except.bind, pure, Except.pure, hAliasCert, ↓reduceDIte]
     congr 1
     exact degreeChecked_eq (scopedChipRaw_subst_var s)
-  have hDegCert : Degree.Certificate s.scopedChipAfterAlias s.scopedChipNorm []
+  have hDegCert : Degree.CertificateWith (Control.ownerAllowed s.scopedChipNorm)
+      s.scopedChipAfterAlias s.scopedChipNorm []
       (Degree.expand s.scopedChipNorm.roles.size ([] : List (Degree.Definition F))) := by
     have hSz : s.scopedChipNorm.roles.size = s.numVars := by
       simp [scopedChipNorm, scopedChipRaw, numVars, allConsts]
@@ -3096,9 +3101,14 @@ private theorem layOut_minimalConfig_eq (s : FlatAssertSpec F) :
       · simp only [scopedChipNorm, scopedChipAfterAlias, List.toList_toArray] at heq ⊢
         exact List.mem_append_left _ heq
       · rw [hSubVar]; rfl
-  have hDegCertify : Degree.certify s.scopedChipAfterAlias ⟨s.scopedChipNorm, [], {}⟩ =
-      .ok ⟨s.scopedChipNorm, hDegCert.equivalent, rfl, rfl, rfl⟩ := by
-    unfold Degree.certify
+  obtain ⟨ancs, hBoundState⟩ := degree_boundState_eq s
+  have hDegCertify : ∀ (hctrl : Control.Certificate s.scopedChipNorm),
+      Degree.certifyStateWithControl s.scopedChipAfterAlias ⟨s.scopedChipNorm, [], {}, ancs⟩ hctrl =
+        .ok ⟨⟨hDegCert.equivalent (fun valid _ _ h ha =>
+          hctrl.available_active valid (Control.ownerAllowed_available h) ha),
+          rfl, rfl, rfl⟩⟩ := by
+    intro hctrl
+    unfold Degree.certifyStateWithControl
     simp only [hDegCert, ↓reduceDIte, pure, Except.pure]
   have hWellScoped : s.scopedChipNorm.wellScoped = true := by
     have hNotAux : ∀ id (hid : id < s.numVars),
@@ -3220,7 +3230,7 @@ private theorem layOut_minimalConfig_eq (s : FlatAssertSpec F) :
       show ¬ (s.physChip.stats.maxLookupDegree > 1) by omega,
       show ¬ (s.physChip.maxLookupGuardDegree > 1) by omega]
   simp only [hAlias, hps, hsc, hScId, Bool.false_eq_true, ↓reduceIte,
-    bind, Except.bind, pure, Except.pure, degree_boundState_eq, hDegCertify,
+    bind, Except.bind, pure, Except.pure, hBoundState, hDegCertify,
     hWellScoped, allocateColumns_eq, hAllocCert, ↓reduceDIte, hLook, hpv, hml, hmd,
     hPrId, emitChip_eq, hwf, Bool.false_and, hDegFalse, Except.map]
 

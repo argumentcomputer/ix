@@ -56,13 +56,10 @@ theorem lowerArms_complete {program : Program F} (checked : checkDeclarations pr
           have scopeValid := scopesValid scope (by simp)
           have equationsRun' : (do for condition in conditions do equation scope condition : Build F Unit)
               before = .ok ((), s₁) := bind_ok.mpr ⟨(), s₁, equationsRun, rfl⟩
-          have failuresRun' : (do for earlier in previous do failure scope earlier : Build F Unit)
-              s₁ = .ok ((), s₂) := bind_ok.mpr ⟨(), s₂, failuresRun, rfl⟩
           have equationStructure := equations_grow equationsRun'
           have equationScoped := equations_scoped equationsRun' scopeLayout scopeValid
           have scopeValid₁ := equationStructure.scopeValid scopeValid
-          obtain ⟨failureStructure, failureScoped⟩ := forIn_scoped failuresRun equationScoped scopeValid₁
-            (fun _ _ {_ _} run stateShape bound => failure_scoped run stateShape bound)
+          obtain ⟨failureStructure, failureScoped⟩ := compileArmFailures_scoped failuresRun equationScoped scopeValid₁
           have beforeBody := equationStructure.trans failureStructure
           have scopeValid₂ := beforeBody.scopeValid scopeValid
           obtain ⟨bodyStructure, bodyScoped⟩ := lower_scoped bodyRun failureScoped scopeValid₂
@@ -86,10 +83,10 @@ theorem lowerArms_complete {program : Program F} (checked : checkDeclarations pr
                 subst sourceBindings
                 have equationExt := equations_complete equationsRun' layout valid
                   (scopeLayout.activation_bound scope) conditionsBound (Or.inr zero)
-                obtain ⟨a, failureExt⟩ := failures_complete failuresRun' equationExt.layout equationScoped
-                  equationExt.validAssignment scopeValid₁
+                obtain ⟨a, failureExt⟩ := compileArmFailures_complete tags failuresRun equationExt.layout equationScoped
+                  equationExt.validAssignment scopeValid₁ (scrutineeBound.mono equationExt.increase)
                   (fun earlier member condition inside => equationExt.bound (previousBound earlier member condition inside))
-                  (Or.inr previousFailed)
+                  inputDecode (Or.inr previousFailed)
                 have prefixExt := equationExt.trans failureExt
                 have active₂ := (Extension.activation prefixExt beforeBody scopeLayout scopeValid).trans active
                 have envDecode : DecodesEnvironment program.enums
@@ -138,7 +135,8 @@ theorem lowerArms_complete {program : Program F} (checked : checkDeclarations pr
               let start : InactiveContext rom calls scope before initial :=
                 ⟨layout, scopeLayout, valid, scopeValid, inactive⟩
               obtain ⟨equationExt, equationContext⟩ := start.equations equationsRun' conditionsBound
-              obtain ⟨a, failureExt, failureContext⟩ := equationContext.failures failuresRun
+              obtain ⟨a, failureExt, failureContext⟩ := equationContext.compileArmFailures failuresRun
+                (scrutineeBound.mono equationExt.increase)
                 (fun earlier member condition inside => equationExt.bound (previousBound earlier member condition inside))
               have prefixExt := equationExt.trans failureExt
               obtain ⟨b, bodyExt, _⟩ := lower_inactive bodyRun failureContext.layout failureContext.scopeLayout

@@ -1122,14 +1122,14 @@ theorem trace_reads {enc : FieldEncoding} {m : Nat} {limbs : List Nat} {P C G : 
   have size : E.size < 2 ^ 64 := good.count ▸ hcount
   have rn := getNodes_reads good size
   rw [good.count] at *
-  refine ⟨{ wide := enc == .wide, modulus := m, limbs, plans := ps, chips, groups := gs }, ?_, rfl, rfl⟩
+  refine ⟨{ wide := enc == .wide, modulus := m, limbs, plans := ps, chips, groups := gs, vectorized := [] }, ?_, rfl, rfl⟩
   unfold getTrace
   refine reads_congr (e := v ++ ([] ++ (em ++ ([] ++ (el ++ ((tagBytes E.size ++ pool.bytes.data.toList) ++
-    (f₁ ++ (f₂ ++ (f₃ ++ []))))))))) ?_ ?_
+    (f₁ ++ (f₂ ++ (f₃ ++ ([] ++ [])))))))))) ?_ ?_
   · refine reads_bind rv (reads_bind (reads_pure ()) (reads_bind rm ?_))
     simp only [beq_self_eq_true, ↓reduceIte]
     exact reads_bind (reads_pure ()) (reads_bind rl (reads_bind rn
-      (reads_bind r₁ (reads_bind r₂ (reads_bind r₃ (reads_pure _))))))
+      (reads_bind r₁ (reads_bind r₂ (reads_bind r₃ (reads_bind (reads_pure []) (reads_pure _)))))))
   · have e₁ : (ByteArray.emptyWithCapacity 65536).data.toList = [] := rfl
     simp [ByteArray.data_append, e₁]
 end Trace

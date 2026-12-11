@@ -204,6 +204,89 @@ theorem failure_scoped {scope : ScopeId} {conditions : List (Polynomial F)} {bef
   exact ⟨termsExtension.trans (equation_grow equationRun),
     equation_scoped equationRun middleLayout (termsExtension.scopeValid scopeValid)⟩
 
+theorem compileFailures_scoped {scope : ScopeId} {previous : List (List (Polynomial F))}
+    {before after : State F} (compiled : compileFailures scope previous before = .ok ((), after))
+    (scopeLayout : before.Scoped) (scopeValid : scope < before.scopes.size) :
+    before.Extends after ∧ after.Scoped := by
+  have prove : ∀ n (previous : List (List (Polynomial F))), previous.length ≤ n →
+      ∀ {before after : State F}, compileFailures scope previous before = .ok ((), after) →
+      before.Scoped → scope < before.scopes.size → before.Extends after ∧ after.Scoped := by
+    intro n
+    induction n with
+    | zero =>
+        intro previous hlen before after hcomp hsc hsv
+        cases previous with
+        | nil =>
+            obtain ⟨_, rfl⟩ := pure_ok.mp (by simpa only [compileFailures] using hcomp)
+            exact ⟨.refl _, hsc⟩
+        | cons => simp at hlen
+    | succ n ih =>
+        intro previous hlen before after hcomp hsc hsv
+        match previous with
+        | [] =>
+            obtain ⟨_, rfl⟩ := pure_ok.mp (by simpa only [compileFailures] using hcomp)
+            exact ⟨.refl _, hsc⟩
+        | [d₁] :: [d₂] :: rest =>
+            unfold compileFailures at hcomp
+            split at hcomp
+            · obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hcomp
+              obtain ⟨hext, hmid⟩ := failure_scoped headRun hsc hsv
+              obtain ⟨text, hfin⟩ := ih rest (by simp at hlen; omega) tailRun hmid (hext.scopeValid hsv)
+              exact ⟨hext.trans text, hfin⟩
+            · obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hcomp
+              obtain ⟨hext, hmid⟩ := failure_scoped headRun hsc hsv
+              obtain ⟨text, hfin⟩ := ih ([d₂] :: rest) (by simp at hlen ⊢; omega) tailRun hmid (hext.scopeValid hsv)
+              exact ⟨hext.trans text, hfin⟩
+        | earlier :: rest =>
+            have hstep : ∀ {before after : State F},
+                (do failure scope earlier; compileFailures scope rest) before = .ok ((), after) →
+                before.Scoped → scope < before.scopes.size → before.Extends after ∧ after.Scoped := by
+              intro before after hrun hsc hsv
+              obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hrun
+              obtain ⟨hext, hmid⟩ := failure_scoped headRun hsc hsv
+              obtain ⟨text, hfin⟩ := ih rest (by simp at hlen; omega) tailRun hmid (hext.scopeValid hsv)
+              exact ⟨hext.trans text, hfin⟩
+            cases earlier with
+            | nil => exact hstep (by simpa only [compileFailures] using hcomp) hsc hsv
+            | cons d₁ ds₁ =>
+                cases ds₁ with
+                | cons => exact hstep (by simpa only [compileFailures] using hcomp) hsc hsv
+                | nil =>
+                    cases rest with
+                    | nil => exact hstep (by simpa only [compileFailures] using hcomp) hsc hsv
+                    | cons r₁ rs =>
+                        cases r₁ with
+                        | nil => exact hstep (by simpa only [compileFailures] using hcomp) hsc hsv
+                        | cons d₂ ds₂ =>
+                            cases ds₂ with
+                            | cons => exact hstep (by simpa only [compileFailures] using hcomp) hsc hsv
+                            | nil =>
+                                unfold compileFailures at hcomp
+                                split at hcomp
+                                · obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hcomp
+                                  obtain ⟨hext, hmid⟩ := failure_scoped headRun hsc hsv
+                                  obtain ⟨text, hfin⟩ := ih rs (by simp at hlen; omega) tailRun hmid (hext.scopeValid hsv)
+                                  exact ⟨hext.trans text, hfin⟩
+                                · obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hcomp
+                                  obtain ⟨hext, hmid⟩ := failure_scoped headRun hsc hsv
+                                  obtain ⟨text, hfin⟩ := ih ([d₂] :: rs) (by simp at hlen ⊢; omega) tailRun hmid (hext.scopeValid hsv)
+                                  exact ⟨hext.trans text, hfin⟩
+  exact prove previous.length previous le_rfl compiled scopeLayout scopeValid
+
+theorem compileArmFailures_scoped {decls : Declarations} {scrutinee : Symbolic F} {scope : ScopeId}
+    {previous : List (List (Polynomial F))} {before after : State F}
+    (compiled : compileArmFailures decls scrutinee scope previous before = .ok ((), after))
+    (scopeLayout : before.Scoped) (scopeValid : scope < before.scopes.size) :
+    before.Extends after ∧ after.Scoped := by
+  unfold compileArmFailures at compiled
+  cases hcomp : enumComplement? decls scrutinee previous with
+  | none =>
+      simp only [hcomp] at compiled
+      exact compileFailures_scoped compiled scopeLayout scopeValid
+  | some poly =>
+      simp only [hcomp] at compiled
+      exact ⟨equation_grow compiled, equation_scoped compiled scopeLayout scopeValid⟩
+
 theorem forIn_scoped {α : Type} {items : List α} {action : α → Build F Unit}
     {scope : ScopeId} {before after : State F}
     (compiled : (forIn items PUnit.unit (fun item _ => do
@@ -659,9 +742,8 @@ mutual
                     before = .ok ((), s₂) := bind_ok.mpr ⟨PUnit.unit, s₂, equationsRun, rfl⟩
                 have equationExtension := equations_grow equationsRun'
                 have equationLayout := equations_scoped equationsRun' scopeLayout branchValid
-                obtain ⟨failuresExtension, failuresLayout⟩ := forIn_scoped failuresRun equationLayout
+                obtain ⟨failuresExtension, failuresLayout⟩ := compileArmFailures_scoped failuresRun equationLayout
                   (equationExtension.scopeValid branchValid)
-                  (fun earlier _ {_ _} run layout bound => failure_scoped run layout bound)
                 have prefixExtension := equationExtension.trans failuresExtension
                 obtain ⟨bodyExtension, bodyLayout⟩ := lower_scoped bodyRun failuresLayout
                   (prefixExtension.scopeValid branchValid)

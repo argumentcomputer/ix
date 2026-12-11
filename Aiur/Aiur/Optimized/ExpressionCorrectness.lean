@@ -95,6 +95,123 @@ theorem failures_sound {scope : ScopeId} {previous : List (List (Polynomial F))}
       exact ⟨beforeValid, fun active => by
         simpa using And.intro (head active) (tail (extension.active active))⟩
 
+theorem compileFailures_sound {scope : ScopeId} {previous : List (List (Polynomial F))}
+    {before after : State F} (compiled : compileFailures scope previous before = .ok ((), after)) :
+    before.Extends after ∧ ∀ {rom : WireROM F} {calls : Circuit.CallRelation F} {assignment : Witness → F},
+      after.Valid rom calls assignment → before.Valid rom calls assignment ∧
+      ((before.activation scope).denote assignment = 1 → ∀ earlier ∈ previous, ¬AllZero earlier assignment) := by
+  have prove : ∀ n (previous : List (List (Polynomial F))), previous.length ≤ n →
+      ∀ {before after : State F}, compileFailures scope previous before = .ok ((), after) →
+      before.Extends after ∧ ∀ {rom : WireROM F} {calls : Circuit.CallRelation F} {assignment : Witness → F},
+        after.Valid rom calls assignment → before.Valid rom calls assignment ∧
+        ((before.activation scope).denote assignment = 1 → ∀ earlier ∈ previous, ¬AllZero earlier assignment) := by
+    intro n
+    induction n with
+    | zero =>
+        intro previous hlen before after hcomp
+        cases previous with
+        | nil =>
+            obtain ⟨_, rfl⟩ := pure_ok.mp (by simpa only [compileFailures] using hcomp)
+            exact ⟨.refl _, fun valid => ⟨valid, by simp⟩⟩
+        | cons => simp at hlen
+    | succ n ih =>
+        intro previous hlen before after hcomp
+        have hstep (earlier : List (Polynomial F)) (rest : List (List (Polynomial F)))
+            (hrestLen : rest.length ≤ n)
+            (hrun : (do failure scope earlier; compileFailures scope rest) before = .ok ((), after)) :
+            before.Extends after ∧ ∀ {rom : WireROM F} {calls : Circuit.CallRelation F} {assignment : Witness → F},
+              after.Valid rom calls assignment → before.Valid rom calls assignment ∧
+              ((before.activation scope).denote assignment = 1 →
+                ∀ e ∈ earlier :: rest, ¬AllZero e assignment) := by
+          obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hrun
+          have hext := failure_extends headRun
+          obtain ⟨text, tmean⟩ := ih rest hrestLen tailRun
+          refine ⟨hext.trans text, fun valid => ?_⟩
+          obtain ⟨mvalid, tail⟩ := tmean valid
+          obtain ⟨bvalid, head⟩ := failure_sound headRun mvalid
+          exact ⟨bvalid, fun active => by
+            simpa using And.intro (head active) (tail (hext.active active))⟩
+        cases previous with
+        | nil =>
+            obtain ⟨_, rfl⟩ := pure_ok.mp (by simpa only [compileFailures] using hcomp)
+            exact ⟨.refl _, fun valid => ⟨valid, by simp⟩⟩
+        | cons earlier rest =>
+            cases earlier with
+            | nil =>
+                exact hstep [] rest (by simp at hlen; omega) (by simpa only [compileFailures] using hcomp)
+            | cons d₁ ds₁ =>
+                cases ds₁ with
+                | cons d1b ds1b =>
+                    rw [compileFailures.eq_def] at hcomp
+                    exact hstep (d₁ :: d1b :: ds1b) rest (by simp at hlen; omega) hcomp
+                | nil =>
+                    cases rest with
+                    | nil =>
+                        rw [compileFailures.eq_def] at hcomp
+                        exact hstep [d₁] [] (by simp) hcomp
+                    | cons r₁ rs =>
+                        cases r₁ with
+                        | nil =>
+                            rw [compileFailures.eq_def] at hcomp
+                            exact hstep [d₁] ([] :: rs) (by simp at hlen; omega) hcomp
+                        | cons d₂ ds₂ =>
+                            cases ds₂ with
+                            | cons d2b ds2b =>
+                                rw [compileFailures.eq_def] at hcomp
+                                exact hstep [d₁] ((d₂ :: d2b :: ds2b) :: rs) (by simp at hlen; omega) hcomp
+                            | nil =>
+                                rw [compileFailures.eq_def] at hcomp
+                                dsimp only at hcomp
+                                split at hcomp
+                                · obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hcomp
+                                  have hext := failure_extends headRun
+                                  obtain ⟨text, tmean⟩ := ih rs (by simp at hlen; omega) tailRun
+                                  refine ⟨hext.trans text, fun valid => ?_⟩
+                                  obtain ⟨mvalid, tail⟩ := tmean valid
+                                  obtain ⟨bvalid, head⟩ := failure_sound headRun mvalid
+                                  refine ⟨bvalid, fun active e he => ?_⟩
+                                  rcases List.mem_cons.mp he with rfl | he
+                                  · intro hzero
+                                    have h0 : d₁.denote _ = 0 := hzero d₁ List.mem_cons_self
+                                    apply head active
+                                    intro p hp; rw [List.mem_singleton] at hp; subst hp
+                                    simp [Scalar.Circuit.ArithExpr.denote, h0]
+                                  · rcases List.mem_cons.mp he with rfl | he
+                                    · intro hzero
+                                      have h0 : d₂.denote _ = 0 := hzero d₂ List.mem_cons_self
+                                      apply head active
+                                      intro p hp; rw [List.mem_singleton] at hp; subst hp
+                                      simp [Scalar.Circuit.ArithExpr.denote, h0]
+                                    · exact tail (hext.active active) e he
+                                · exact hstep [d₁] ([d₂] :: rs) (by simp at hlen ⊢; omega) hcomp
+  exact prove previous.length previous le_rfl compiled
+
+theorem compileArmFailures_sound {decls : Declarations} (tags : decls.tagsValid F = true)
+    {scrutinee : Symbolic F} {scope : ScopeId} {previous : List (List (Polynomial F))}
+    {before after : State F}
+    (compiled : compileArmFailures decls scrutinee scope previous before = .ok ((), after)) :
+    before.Extends after ∧ ∀ {rom : WireROM F} {calls : Circuit.CallRelation F} {assignment : Witness → F},
+      after.Valid rom calls assignment → before.Valid rom calls assignment ∧
+      ((before.activation scope).denote assignment = 1 →
+        ∀ input, (scrutinee.map (Circuit.ArithExpr.denote assignment)).decode decls = some input →
+        ∀ earlier ∈ previous, ¬AllZero earlier assignment) := by
+  unfold compileArmFailures at compiled
+  cases hcomp : enumComplement? decls scrutinee previous with
+  | none =>
+      simp only [hcomp] at compiled
+      obtain ⟨ext, mean⟩ := compileFailures_sound compiled
+      exact ⟨ext, fun valid => ⟨(mean valid).1, fun active _ _ => (mean valid).2 active⟩⟩
+  | some poly =>
+      simp only [hcomp] at compiled
+      have hExt := equation_extends compiled
+      obtain rfl := equation_eq compiled
+      refine ⟨hExt, fun {_ _ assignment} valid => ?_⟩
+      refine ⟨valid.of_extends hExt, fun active input decoded => ?_⟩
+      have heq : (before.activation scope).denote assignment * poly.denote assignment = 0 :=
+        valid.1 ⟨scope, poly⟩ (by simp)
+      have hpolyZero : poly.denote assignment = 0 := by simpa only [active, one_mul] using heq
+      exact (enumComplement_iff tags hcomp decoded).mp hpolyZero
+
 theorem finish_sound {scope : ScopeId} {target : Option (WireValue Witness)} {value output : Symbolic F}
     {before after : State F}
     (compiled : (do
@@ -775,10 +892,8 @@ mutual
             obtain ⟨bodyWire, s₃, bodyRun, rest⟩ := bind_ok.mp bodyBind
             have guardRun' : (do for condition in conditions do equation scope condition : Build F Unit)
                 before = .ok ((), s₁) := bind_ok.mpr ⟨(), s₁, guardRun, rfl⟩
-            have failuresRun' : (do for earlier in previous do failure scope earlier : Build F Unit)
-                s₁ = .ok ((), s₂) := bind_ok.mpr ⟨(), s₂, failuresRun, rfl⟩
             have guardExtension := equations_extends guardRun'
-            obtain ⟨failuresExtension, failuresMeaning⟩ := failures_sound failuresRun'
+            obtain ⟨failuresExtension, failuresMeaning⟩ := compileArmFailures_sound tags failuresRun
             have beforeBody := guardExtension.trans failuresExtension
             obtain ⟨bodyExtension, bodyMeaning⟩ := lower_sound checked tags romValid callSound callProvenance bodyRun
             have headExtension := beforeBody.trans bodyExtension
@@ -805,7 +920,7 @@ mutual
               have allZero : AllZero conditions assignment := fun condition member => by
                 simpa only [active, one_mul] using equations condition member
               have hprev : ∀ earlier ∈ previous, ¬AllZero earlier assignment :=
-                failed (guardExtension.active active)
+                failed (guardExtension.active active) input inputDecoded
               refine ⟨hprev, ?_⟩
               rcases patternMeaning assignment input inputDecoded with
                 ⟨values, matched, _, bindingsDecoded⟩ | ⟨_, unmatched⟩

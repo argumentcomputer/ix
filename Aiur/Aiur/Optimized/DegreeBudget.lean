@@ -71,13 +71,24 @@ def freeConstraintDegreeForQuotient (quotient : Nat) (isZk : Bool := false) : Na
   max 3 (if isZk then quotient else quotient + 1)
 
 /-- Candidate `maxDegree` budgets for `logBlowup`: ascending power-of-2
-thresholds up to `effectiveMaxDegree logBlowup isZk` (e.g., `[3]` for
-`logBlowup ≤ 1`, `[3, 5]` for `logBlowup = 2`, `[3, 5, 9]` for `logBlowup = 3`). -/
+thresholds up to `effectiveMaxDegree logBlowup isZk`, plus `4` whenever
+`!isZk` and the cap is at least `5` (e.g., `[3]` for `logBlowup ≤ 1`,
+`[3, 4, 5]` for `logBlowup = 2`, `[3, 4, 5, 9]` for `logBlowup = 3`).
+Including `4` allows chips whose equations fit in degree 4 (or whose grouped
+selector-multiplied equations fit in degree 5 = 1 + 4) to avoid degree-5
+quotient-degree bumps without paying degree-3 auxiliary splits. -/
 def candidateMaxDegrees (logBlowup : Nat) (isZk : Bool := false) : List Nat :=
   if logBlowup ≤ 1 then [3]
   else
-    ((List.range logBlowup).map fun i =>
-      effectiveMaxDegree (i + 1) isZk).dedup
+    let raw := (List.range logBlowup).map fun i =>
+      effectiveMaxDegree (i + 1) isZk
+    let withFour :=
+      if !isZk && 5 ≤ effectiveMaxDegree logBlowup isZk then
+        match raw with
+        | a :: rest => a :: 4 :: rest
+        | [] => [4]
+      else raw
+    withFour.dedup
 
 theorem nextPow2_pos {n : Nat} (hn : 1 ≤ n) : 1 ≤ nextPow2 n := by
   unfold nextPow2
@@ -205,8 +216,17 @@ theorem effectiveMaxDegree_mono {a b : Nat} (hab : a ≤ b) (isZk : Bool) :
 theorem candidateMaxDegrees_nonempty (logBlowup : Nat) (isZk : Bool := false) :
     candidateMaxDegrees logBlowup isZk ≠ [] := by
   unfold candidateMaxDegrees
-  split_ifs with h
+  split_ifs with h h4
   · simp
+  · intro hemp
+    have hmem : 4 ∈
+        (match (List.range logBlowup).map fun i => effectiveMaxDegree (i + 1) isZk with
+         | a :: rest => a :: 4 :: rest
+         | [] => [4]).dedup := by
+      rw [List.mem_dedup]
+      cases (List.range logBlowup).map fun i => effectiveMaxDegree (i + 1) isZk <;> simp
+    rw [hemp] at hmem
+    cases hmem
   · intro hemp
     have hmem : effectiveMaxDegree 1 isZk ∈
         ((List.range logBlowup).map fun i => effectiveMaxDegree (i + 1) isZk).dedup := by
@@ -219,10 +239,35 @@ theorem candidateMaxDegrees_bounds {logBlowup d : Nat} {isZk : Bool}
     (hd : d ∈ candidateMaxDegrees logBlowup isZk) :
     3 ≤ d ∧ d ≤ effectiveMaxDegree logBlowup isZk := by
   unfold candidateMaxDegrees at hd
-  split_ifs at hd with h
+  split_ifs at hd with h h4
   · simp only [List.mem_singleton] at hd
     subst hd
     exact ⟨le_rfl, Nat.le_max_left 3 _⟩
+  · have hcap : 5 ≤ effectiveMaxDegree logBlowup isZk := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h4
+      exact h4.2
+    rw [List.mem_dedup] at hd
+    cases hraw : (List.range logBlowup).map fun i => effectiveMaxDegree (i + 1) isZk with
+    | nil =>
+        rw [hraw] at hd
+        simp only [List.mem_singleton] at hd
+        subst hd
+        omega
+    | cons a rest =>
+        rw [hraw] at hd
+        simp only [List.mem_cons] at hd
+        rcases hd with rfl | rfl | hrest
+        · have hmem : d ∈ (List.range logBlowup).map fun i => effectiveMaxDegree (i + 1) isZk := by
+            rw [hraw]; exact List.mem_cons_self
+          rcases List.mem_map.mp hmem with ⟨i, hi, rfl⟩
+          have hiLt : i < logBlowup := List.mem_range.mp hi
+          exact ⟨Nat.le_max_left 3 _, effectiveMaxDegree_mono (by omega) isZk⟩
+        · omega
+        · have hmem : d ∈ (List.range logBlowup).map fun i => effectiveMaxDegree (i + 1) isZk := by
+            rw [hraw]; exact List.mem_cons_of_mem _ hrest
+          rcases List.mem_map.mp hmem with ⟨i, hi, rfl⟩
+          have hiLt : i < logBlowup := List.mem_range.mp hi
+          exact ⟨Nat.le_max_left 3 _, effectiveMaxDegree_mono (by omega) isZk⟩
   · rw [List.mem_dedup, List.mem_map] at hd
     rcases hd with ⟨i, hi, rfl⟩
     have hiLt : i < logBlowup := List.mem_range.mp hi
@@ -526,10 +571,17 @@ def layOutQuotientAwareWithReplay {F : Type} [Field F] [DecidableEq F]
   | [] => .error "no candidate degree budgets"
   | d0 :: rest =>
       let cfg0 : Config := { base with maxDegree := d0 }
-      let canBenefitHigher :=
-        !rest.isEmpty &&
-          (needsHigherDegree pre.chip d0 || (base.mergeLookups && !pre.chip.choices.isEmpty))
-      if !canBenefitHigher then
+      let hasChoiceMerge := base.mergeLookups && !pre.chip.choices.isEmpty
+      -- Prune trailing candidates whose previous budget already covers every
+      -- equation+activation degree (when choice-based lookup merging is inactive).
+      let rec filterUseful (prev : Nat) : List Nat → List Nat
+        | [] => []
+        | d :: ds =>
+            if hasChoiceMerge || needsHigherDegree pre.chip prev then
+              d :: filterUseful d ds
+            else []
+      let activeRest := filterUseful d0 rest
+      if activeRest.isEmpty then
         match evalOne cfg0 with
         | .ok (laid0, rep0) => .ok (cfg0, laid0, rep0)
         | .error err0 => .error err0
@@ -537,7 +589,7 @@ def layOutQuotientAwareWithReplay {F : Type} [Field F] [DecidableEq F]
         -- Non-trivial chip: launch higher degree candidates at `.max` priority so they
         -- run immediately on idle pool workers instead of queueing behind thousands of
         -- `.default`-priority small chips in `parMapMLpt`.
-        let restTasks := rest.map fun d =>
+        let restTasks := activeRest.map fun d =>
           let cfg : Config := { base with maxDegree := d }
           (cfg, Task.spawn (prio := .max) fun _ => evalOne cfg)
         let init := match evalOne cfg0 with
@@ -545,19 +597,26 @@ def layOutQuotientAwareWithReplay {F : Type} [Field F] [DecidableEq F]
           | .error err0 => .error err0
         restTasks.foldl (fun acc (cfg, t) => mergeCandidate acc cfg t.get) init
       else
+        let rec runSeq (acc : Except String (Config × CheckedLayoutWithReplay chip × ChipBudgetReport)) :
+            List Nat → Except String (Config × CheckedLayoutWithReplay chip × ChipBudgetReport)
+          | [] => acc
+          | d :: ds =>
+              let cfg : Config := { base with maxDegree := d }
+              let res := evalOne cfg
+              let acc' := mergeCandidate acc cfg res
+              match res with
+              | .ok (laid, _) =>
+                  if laid.logical.roles.size ≤ pre.chip.roles.size && !hasChoiceMerge then acc'
+                  else runSeq acc' ds
+              | .error _ => runSeq acc' ds
         match evalOne cfg0 with
         | .ok (laid0, rep0) =>
-            if laid0.logical.roles.size ≤ pre.chip.roles.size &&
-                !(base.mergeLookups && !pre.chip.choices.isEmpty) then
+            if laid0.logical.roles.size ≤ pre.chip.roles.size && !hasChoiceMerge then
               .ok (cfg0, laid0, rep0)
             else
-              rest.foldl (fun acc d =>
-                let cfg : Config := { base with maxDegree := d }
-                mergeCandidate acc cfg (evalOne cfg)) (.ok (cfg0, laid0, rep0))
+              runSeq (.ok (cfg0, laid0, rep0)) activeRest
         | .error err0 =>
-            rest.foldl (fun acc d =>
-              let cfg : Config := { base with maxDegree := d }
-              mergeCandidate acc cfg (evalOne cfg)) (.error err0)
+            runSeq (.error err0) activeRest
 
 /-! ## 4. Certified Soundness, Completeness & Degree-Budget Invariance -/
 
@@ -848,8 +907,10 @@ section SmokeTests
 #guard maxConstraintDegreeForBlowup 2 true == 4
 #guard maxConstraintDegreeForBlowup 3 true == 8
 #guard candidateMaxDegrees 1 false == [3]
-#guard candidateMaxDegrees 2 false == [3, 5]
-#guard candidateMaxDegrees 3 false == [3, 5, 9]
+#guard candidateMaxDegrees 2 false == [3, 4, 5]
+#guard candidateMaxDegrees 3 false == [3, 4, 5, 9]
+#guard candidateMaxDegrees 2 true == [3, 4]
+#guard candidateMaxDegrees 3 true == [3, 4, 8]
 
 /-- Concrete degree-5 polynomial chip (`y = x^5`, with 6 degree-1 calls so
 `lookup_groups::retune` at `logBlowup = 2` chooses `q = 4`): demonstrates `C7b`

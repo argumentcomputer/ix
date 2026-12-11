@@ -120,6 +120,28 @@ def failure [Field F] (scope : ScopeId) (conditions : List (Polynomial F)) : Bui
   core (Optimized.Compiler.failure scope conditions)
   emit scope (.failure ((List.range conditions.length).map (first + ·)) conditions)
 
+def compileFailures [Field F] (scope : ScopeId) :
+    List (List (Polynomial F)) → Build F Unit
+  | [] => pure ()
+  | [d₁] :: [d₂] :: rest =>
+      if d₁.degree ≤ 1 && d₂.degree ≤ 1 then do
+        failure scope [.mul d₁ d₂]
+        compileFailures scope rest
+      else do
+        failure scope [d₁]
+        compileFailures scope ([d₂] :: rest)
+  | earlier :: rest => do
+      failure scope earlier
+      compileFailures scope rest
+termination_by l => l.length
+
+def compileArmFailures [Field F] [DecidableEq F] (decls : Declarations)
+    (scrutinee : Symbolic F) (scope : ScopeId) (previous : List (List (Polynomial F))) :
+    Build F Unit :=
+  match Optimized.Compiler.enumComplement? decls scrutinee previous with
+  | some poly => equation scope poly
+  | none => compileFailures scope previous
+
 /-- Execution lowers even unreachable arms. Count their hint sites so that a
 later live site's ordinal still binds to the exact execution instruction PC. -/
 def hintCount : Expr F → Nat
@@ -280,7 +302,7 @@ mutual
     | scope :: scopes, (pat, body) :: rest => do
         let (conditions, bindings) ← pattern program.enums pat scrutinee
         for condition in conditions do equation scope condition
-        for earlier in previous do failure scope earlier
+        compileArmFailures program.enums scrutinee scope previous
         let _ ← lower program function (bindings ++ locals) scope body (some result)
         if pat.irrefutable program.enums then
           modify fun state => { state with nextHint := state.nextHint + (rest.map fun (_, body) => hintCount body).sum }
@@ -340,6 +362,28 @@ def failureFast [Field F] (scope : ScopeId) (conditions : List (Polynomial F)) :
       | .error e => .error e
       | .ok ((), next) =>
           .ok ((), ⟨next, steps.push ⟨scope, .failure ((List.range conditions.length).map (first + ·)) conditions⟩, nextHint⟩)
+
+def compileFailuresFast [Field F] (scope : ScopeId) :
+    List (List (Polynomial F)) → Build F Unit
+  | [] => pure ()
+  | [d₁] :: [d₂] :: rest =>
+      if d₁.degree ≤ 1 && d₂.degree ≤ 1 then do
+        failureFast scope [.mul d₁ d₂]
+        compileFailuresFast scope rest
+      else do
+        failureFast scope [d₁]
+        compileFailuresFast scope ([d₂] :: rest)
+  | earlier :: rest => do
+      failureFast scope earlier
+      compileFailuresFast scope rest
+termination_by l => l.length
+
+def compileArmFailuresFast [Field F] [DecidableEq F] (enumMap : Std.HashMap String EnumDecl)
+    (scrutinee : Symbolic F) (scope : ScopeId) (previous : List (List (Polynomial F))) :
+    Build F Unit :=
+  match Optimized.Compiler.enumComplementFast? enumMap scrutinee previous with
+  | some poly => equation scope poly
+  | none => compileFailuresFast scope previous
 
 mutual
   def lowerFast [Field F] [DecidableEq F] (ctx : Optimized.Compiler.Ctx F) (function : String)
@@ -482,7 +526,7 @@ mutual
     | scope :: scopes, (pat, body) :: rest => do
         let (conditions, bindings) ← patternCtx ctx pat scrutinee
         for condition in conditions do equation scope condition
-        for earlier in previous do failureFast scope earlier
+        compileArmFailuresFast ctx.enumMap scrutinee scope previous
         let _ ← lowerFast ctx function (bindings ++ locals) scope body (some result)
         if Optimized.Compiler.irrefutableFast ctx.enumMap pat then
           modify fun state => { state with nextHint := state.nextHint + (rest.map fun (_, body) => hintCount body).sum }

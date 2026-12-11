@@ -1,4 +1,4 @@
-import Aiur.Optimized.AliasCertificate
+import Aiur.Optimized.ScopedSemantics
 import Aiur.Optimized.BranchFacts
 import Aiur.Optimized.EquationIndex
 import Mathlib.Algebra.BigOperators.Fin
@@ -313,4 +313,54 @@ theorem paths_exclusive (checked : Certificate chip) (valid : chip.ValidAssignme
   exact (mul_ne_zero aActive bActive) zero
 
 end Certificate
+/-- A scope `owner` is guaranteed active whenever `current` is active if `owner`
+is root `0`, equals `current`, or is recorded on `current`'s choice path. -/
+def available (chip : ScopedChip F) (owner current : ScopeId) : Bool :=
+  owner == 0 || owner == current ||
+    match chip.scopes[current]? with
+    | none => false
+    | some scope => scope.path.any fun tag =>
+        ((chip.choices[tag.1]?).bind fun choice => choice.children[tag.2]?) == some owner
+
+/-- True when an auxiliary declared in `owner` is both guaranteed active whenever
+`current` is active (`available`) and path-owned by `current` (`isPrefixOf`). -/
+def ownerAllowed (chip : ScopedChip F) (owner current : ScopeId) : Bool :=
+  owner == current ||
+    (available chip owner current &&
+      match chip.scopes[owner]?, chip.scopes[current]? with
+      | some o, some c => o.path.isPrefixOf c.path
+      | _, _ => false)
+
+theorem ownerAllowed_available {chip : ScopedChip F} {owner current : ScopeId}
+    (h : ownerAllowed chip owner current = true) : available chip owner current = true := by
+  unfold ownerAllowed at h
+  rcases Bool.or_eq_true_iff.mp h with heq | hrest
+  · simp [available, heq]
+  · exact (Bool.and_eq_true_iff.mp hrest).1
+
+theorem Certificate.available_active {chip : ScopedChip F} (checked : Certificate chip)
+    {rom : WireROM F} {assignment : Witness → F} (valid : chip.ValidAssignment rom assignment)
+    {owner current : ScopeId} (found : available chip owner current = true)
+    (active : (chip.activation current).denote assignment ≠ 0) :
+    (chip.activation owner).denote assignment ≠ 0 := by
+  simp only [available, Bool.or_eq_true, beq_iff_eq] at found
+  rcases found with (root | same) | inherited
+  · subst owner
+    rw [checked.1.denote]
+    exact one_ne_zero
+  · simpa [same] using active
+  · cases scopeFound : chip.scopes[current]? with
+    | none => simp [scopeFound] at inherited
+    | some scope =>
+        simp only [scopeFound] at inherited
+        obtain ⟨tag, member, selected⟩ := List.any_eq_true.mp inherited
+        have selected := beq_iff_eq.mp selected
+        obtain ⟨choice, choiceFound, child, childFound, childActive⟩ :=
+          checked.activePath valid scopeFound active tag member
+        simp only [choiceFound, Option.bind_some, childFound, Option.some.injEq] at selected
+        simpa [selected] using childActive
+
+def certify (chip : ScopedChip F) : Option (PLift (Certificate chip)) :=
+  if h : Certificate chip then some ⟨h⟩ else none
+
 end Aiur.Optimized.Control
