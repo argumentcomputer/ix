@@ -107,9 +107,9 @@ def verifyContractsAndPolicy : IO Unit := do
     throw (IO.userError "M-4: RcReplay.runUnified under cfg.env.allowRbp=true diverged on allowRbp=false cert")
   IO.println "PASS M-4: RcReplay.runUnified honours cert.base.allowRbp across cfg.env.allowRbp"
 
-  -- M-1 regression: `DefAsserts.rcProcIds` branches on `front.fir.hasArrPrim` so read-only
+  -- M-1 regression: `DefAsserts.rcProcIds` classifies the ids of `ArrayNative.rawProgram`: read-only
   -- array helpers (`classFor`/`classWords`/`copy`/`size`/`get`/`wrapEmpty`/`wrapSize`/`wrapGet`)
-  -- never collide with `isUniqueProc`/`reset*`/`reuse*` on array-using plain-RC programs!
+  -- are neither RC nor allocation procedures.
   let arrFir : Fir.Program :=
     { art14.front.fir with
       funs := art14.front.fir.funs.insert 0

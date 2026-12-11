@@ -274,38 +274,30 @@ def lirHasNatOverflow (fn : Lir.Func) : Bool :=
   fn.blocks.toList.any (fun blk => blk.term == .fail .natOverflow)
 
 /-- Exact runtime `Lir.FunId`s for boxed constructor allocators, constructor
-reset/reuse wrappers, and boxed array operations on a plain-RC layout. -/
-def boxedOrTaggedProcs (layout : Cfg.Rc.Native.Layout) (hasArrPrim : Bool) :
-    List Lir.FunId :=
+reset/reuse wrappers, and boxed array operations, at the ids of `Cfg.Rc.ArrayNative.rawProgram`. -/
+def boxedOrTaggedProcs (layout : Cfg.Rc.Native.Layout) : List Lir.FunId :=
   let ctorIdxs := List.range layout.ctors.length
   let ctorAllocs : List Lir.FunId :=
     ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]
-  if !hasArrPrim then
-    ctorAllocs ++
-      [layout.isUniqueProc] ++
-      ctorIdxs.flatMap fun i =>
-        [layout.resetWrapper i, layout.resetUWrapper i,
-         layout.reuseWrapper i, layout.reuseUWrapper i]
-  else
-    let ops := Cfg.Rc.ArrayNative.opsFns layout
-    let wf := Cfg.Rc.ArrayNative.wrapperFns layout
-    let boxedArrWrappers : List Lir.FunId :=
-      Rt.Rc.Array.supportedArrOps.filterMap fun op =>
-        (Rt.Rc.Array.arrOpIndex op).map (Cfg.Rc.ArrayNative.arrOpWrapperId layout)
-    let arrReuseProcs : List Lir.FunId :=
-      [Cfg.Rc.ArrayNative.arrIsUniqueProc layout] ++
-      ctorIdxs.flatMap fun i =>
-        [Cfg.Rc.ArrayNative.arrResetWrapper layout i,
-         Cfg.Rc.ArrayNative.arrResetUWrapper layout i,
-         Cfg.Rc.ArrayNative.arrReuseWrapper layout i,
-         Cfg.Rc.ArrayNative.arrReuseUWrapper layout i]
-    ctorAllocs ++
-      [ops.alloc, ops.incs, ops.copy,
-       wf.size, wf.get, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
-       wf.ofList, wf.consCell, wf.toList,
-       Cfg.Rc.ArrayUniq.setUniqId layout .boxed,
-       Cfg.Rc.ArrayUniq.ensureUniqId layout .boxed] ++
-      boxedArrWrappers ++ arrReuseProcs
+  let ops := Cfg.Rc.ArrayNative.opsFns layout
+  let wf := Cfg.Rc.ArrayNative.wrapperFns layout
+  let boxedArrWrappers : List Lir.FunId :=
+    Rt.Rc.Array.supportedArrOps.filterMap fun op =>
+      (Rt.Rc.Array.arrOpIndex op).map (Cfg.Rc.ArrayNative.arrOpWrapperId layout)
+  let arrReuseProcs : List Lir.FunId :=
+    [Cfg.Rc.ArrayNative.arrIsUniqueProc layout] ++
+    ctorIdxs.flatMap fun i =>
+      [Cfg.Rc.ArrayNative.arrResetWrapper layout i,
+       Cfg.Rc.ArrayNative.arrResetUWrapper layout i,
+       Cfg.Rc.ArrayNative.arrReuseWrapper layout i,
+       Cfg.Rc.ArrayNative.arrReuseUWrapper layout i]
+  ctorAllocs ++
+    [ops.alloc, ops.incs, ops.copy,
+     wf.size, wf.get, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
+     wf.ofList, wf.consCell, wf.toList,
+     Cfg.Rc.ArrayUniq.setUniqId layout .boxed,
+     Cfg.Rc.ArrayUniq.ensureUniqId layout .boxed] ++
+    boxedArrWrappers ++ arrReuseProcs
 
 /-- LIR defense-in-depth predicate: true iff `g` is missing from `P`, is a boxed
 ctor/array/reuse procedure, contains any `.fail .natOverflow` terminator, or calls

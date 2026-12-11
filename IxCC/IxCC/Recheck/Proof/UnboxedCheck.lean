@@ -10,10 +10,10 @@ Proves:
 - `scalarPrimUnboxed_rejects_tagged_prims`: explicit rejection of tagged-only
   scalar primitives (`.natPow`, `.natGcd`, `.natShl`) and unsupported word
   comparison ops (`.decEq`, `.decLt`, `.decLe`).
-- `boxedOrTaggedProcs_arr_contains_arrReuse`: all 5 array-route constructor
+- `boxedOrTaggedProcs_arr_contains_arrReuse`: all 5 constructor
   reuse runtime procedures (`arrIsUniqueProc`, `arrResetWrapper`,
   `arrResetUWrapper`, `arrReuseWrapper`, `arrReuseUWrapper`) belong to
-  `boxedOrTaggedProcs layout true`.
+  `boxedOrTaggedProcs layout`.
 - `checkUnboxed_rejects_none_arrLayout` & `checkUnboxed_rejects_none_rcOwn`:
   fail-closed rejection when `arrLayout` or `rcOwn` is absent.
 - `funUnboxedFir_spec`: decomposes `funUnboxedFir F L f = true` into
@@ -81,18 +81,18 @@ theorem scalarPrimUnboxed_rejects_tagged_prims (L : ArrLayout) (f : FunId) (x : 
   refine ⟨?_, ?_, ?_, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩ <;>
     simp [scalarPrimUnboxed, Rt.LowerRaw.isNatRaw64]
 
-/-- On the array-RC route, `boxedOrTaggedProcs layout true` includes all 5 constructor
+/-- `boxedOrTaggedProcs layout` includes all 5 constructor
 reuse runtime procedures (`arrIsUniqueProc`, `arrResetWrapper`, `arrResetUWrapper`,
 `arrReuseWrapper`, `arrReuseUWrapper`) located at `arrReuseBase layout`. -/
 theorem boxedOrTaggedProcs_arr_contains_arrReuse (layout : Cfg.Rc.Native.Layout) :
-    Cfg.Rc.ArrayNative.arrIsUniqueProc layout ∈ boxedOrTaggedProcs layout true ∧
+    Cfg.Rc.ArrayNative.arrIsUniqueProc layout ∈ boxedOrTaggedProcs layout ∧
     (∀ i < layout.ctors.length,
-      Cfg.Rc.ArrayNative.arrResetWrapper layout i ∈ boxedOrTaggedProcs layout true ∧
-      Cfg.Rc.ArrayNative.arrResetUWrapper layout i ∈ boxedOrTaggedProcs layout true ∧
-      Cfg.Rc.ArrayNative.arrReuseWrapper layout i ∈ boxedOrTaggedProcs layout true ∧
-      Cfg.Rc.ArrayNative.arrReuseUWrapper layout i ∈ boxedOrTaggedProcs layout true) := by
+      Cfg.Rc.ArrayNative.arrResetWrapper layout i ∈ boxedOrTaggedProcs layout ∧
+      Cfg.Rc.ArrayNative.arrResetUWrapper layout i ∈ boxedOrTaggedProcs layout ∧
+      Cfg.Rc.ArrayNative.arrReuseWrapper layout i ∈ boxedOrTaggedProcs layout ∧
+      Cfg.Rc.ArrayNative.arrReuseUWrapper layout i ∈ boxedOrTaggedProcs layout) := by
   unfold boxedOrTaggedProcs
-  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, List.mem_append, List.mem_cons,
+  simp only [List.mem_append, List.mem_cons,
     List.mem_flatMap, List.mem_range, List.not_mem_nil, or_false]
   refine ⟨Or.inr (Or.inl trivial), fun i hi =>
     ⟨Or.inr (Or.inr ⟨i, hi, Or.inl rfl⟩),

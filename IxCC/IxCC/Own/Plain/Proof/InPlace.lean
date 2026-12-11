@@ -467,16 +467,16 @@ theorem checkInPlace_sound {cfgSize : Nat} {rcOwn? : Option InPlaceOwnCtx}
             · simp [hdeep, throw, throwThe, MonadExceptOf.throw] at h
     · simp [hcl, throw, throwThe, MonadExceptOf.throw] at h
 
-/-- On the array-RC route, `inPlaceForbiddenProcs layout true` includes the array-route
+/-- `inPlaceForbiddenProcs layout` includes the
 dynamic reuse runtime procedures (`arrIsUniqueProc`, `arrResetWrapper`, `arrReuseWrapper`)
 located at `arrReuseBase layout`. -/
 theorem inPlaceForbiddenProcs_arr_contains_arrReuse (layout : Cfg.Rc.Native.Layout) :
-    Cfg.Rc.ArrayNative.arrIsUniqueProc layout ∈ inPlaceForbiddenProcs layout true ∧
+    Cfg.Rc.ArrayNative.arrIsUniqueProc layout ∈ inPlaceForbiddenProcs layout ∧
     (∀ i < layout.ctors.length,
-      Cfg.Rc.ArrayNative.arrResetWrapper layout i ∈ inPlaceForbiddenProcs layout true ∧
-      Cfg.Rc.ArrayNative.arrReuseWrapper layout i ∈ inPlaceForbiddenProcs layout true) := by
+      Cfg.Rc.ArrayNative.arrResetWrapper layout i ∈ inPlaceForbiddenProcs layout ∧
+      Cfg.Rc.ArrayNative.arrReuseWrapper layout i ∈ inPlaceForbiddenProcs layout) := by
   unfold inPlaceForbiddenProcs
-  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, List.mem_append, List.mem_cons,
+  simp only [List.mem_append, List.mem_cons,
     List.mem_flatMap, List.mem_range, List.not_mem_nil, or_false]
   refine ⟨Or.inr (Or.inl trivial), fun i hi =>
     ⟨Or.inr (Or.inr ⟨i, hi, Or.inl rfl⟩), Or.inr (Or.inr ⟨i, hi, Or.inr rfl⟩)⟩⟩

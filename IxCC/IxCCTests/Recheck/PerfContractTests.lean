@@ -1,6 +1,8 @@
 import IxCC.Own.Plain.Proof.InPlace
 import IxCC.Recheck.Proof.UnboxedCheck
 import IxCC.Recheck.DefAsserts
+import IxCC.Cfg.Rc.ArrayPublic
+import IxCC.Own.Plain.Live
 
 /-!
 # Wave-4 Performance Contract Tests (`@[in_place]` & `@[unboxed]`)
@@ -476,15 +478,15 @@ private def testReuseLayout : Cfg.Rc.Native.Layout :=
   { sourceCount := 1, ctors := [pairLamInfo, unitLamInfo] }
 
 -- `boxedOrTaggedProcs` on the array route bans all 5 constructor reuse procs (`arrReuseBase`)
-#guard (boxedOrTaggedProcs testReuseLayout true).contains
+#guard (boxedOrTaggedProcs testReuseLayout).contains
   (Cfg.Rc.ArrayNative.arrIsUniqueProc testReuseLayout) == true
-#guard (boxedOrTaggedProcs testReuseLayout true).contains
+#guard (boxedOrTaggedProcs testReuseLayout).contains
   (Cfg.Rc.ArrayNative.arrResetWrapper testReuseLayout 0) == true
-#guard (boxedOrTaggedProcs testReuseLayout true).contains
+#guard (boxedOrTaggedProcs testReuseLayout).contains
   (Cfg.Rc.ArrayNative.arrResetUWrapper testReuseLayout 0) == true
-#guard (boxedOrTaggedProcs testReuseLayout true).contains
+#guard (boxedOrTaggedProcs testReuseLayout).contains
   (Cfg.Rc.ArrayNative.arrReuseWrapper testReuseLayout 0) == true
-#guard (boxedOrTaggedProcs testReuseLayout true).contains
+#guard (boxedOrTaggedProcs testReuseLayout).contains
   (Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0) == true
 
 -- Direct `checkUnboxed` negative control: calling `arrReuseUWrapper` in LIR is rejected
@@ -499,24 +501,24 @@ private def ubArrReuseCallLir : Lir.Program :=
       blocks := #[{ body := #[.call [3] ubArrReuseUId [.v 0]], term := .ret [.v 3] }] }
   { funcs := funcs.set! 0 f0, main := 0 }
 
-#guard funcHasBoxedOrTaggedFallback (boxedOrTaggedProcs testReuseLayout true)
+#guard funcHasBoxedOrTaggedFallback (boxedOrTaggedProcs testReuseLayout)
   ubArrReuseCallLir 0 == true
 #guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn)
-  (boxedOrTaggedProcs testReuseLayout true) ubArrReuseCallLir 0 [0, ubArrReuseUId]).isOk == false
+  (boxedOrTaggedProcs testReuseLayout) ubArrReuseCallLir 0 [0, ubArrReuseUId]).isOk == false
 
 -- `inPlaceForbiddenProcs` on the array route bans dynamic `arrIsUniqueProc`/`arrResetWrapper`/`arrReuseWrapper`
 -- without falsely flagging `ops.classFor` (`testReuseLayout.isUniqueProc`) or static `arrResetU`/`arrReuseU`
-#guard (inPlaceForbiddenProcs testReuseLayout true).contains
+#guard (inPlaceForbiddenProcs testReuseLayout).contains
   (Cfg.Rc.ArrayNative.arrIsUniqueProc testReuseLayout) == true
-#guard (inPlaceForbiddenProcs testReuseLayout true).contains
+#guard (inPlaceForbiddenProcs testReuseLayout).contains
   (Cfg.Rc.ArrayNative.arrResetWrapper testReuseLayout 0) == true
-#guard (inPlaceForbiddenProcs testReuseLayout true).contains
+#guard (inPlaceForbiddenProcs testReuseLayout).contains
   (Cfg.Rc.ArrayNative.arrReuseWrapper testReuseLayout 0) == true
-#guard (inPlaceForbiddenProcs testReuseLayout true).contains
+#guard (inPlaceForbiddenProcs testReuseLayout).contains
   (Cfg.Rc.ArrayNative.arrResetUWrapper testReuseLayout 0) == false
-#guard (inPlaceForbiddenProcs testReuseLayout true).contains
+#guard (inPlaceForbiddenProcs testReuseLayout).contains
   (Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0) == false
-#guard (inPlaceForbiddenProcs testReuseLayout true).contains
+#guard (inPlaceForbiddenProcs testReuseLayout).contains
   (Cfg.Rc.ArrayNative.opsFns testReuseLayout).classFor == false
 
 -- `DefAsserts.arrayRcProcIds` includes `arrReuseProcs` in `rcProcs` and `arrReuse(U)Wrapper` in `allocProcs`
@@ -531,5 +533,77 @@ private def testArrRcPair : List Lir.FunId × List Lir.FunId :=
 #guard testArrRcPair.2.contains (Cfg.Rc.ArrayNative.arrReuseWrapper testReuseLayout 0) == true
 #guard testArrRcPair.2.contains (Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0) == true
 #guard testArrRcPair.2.contains (Cfg.Rc.ArrayNative.arrIsUniqueProc testReuseLayout) == false
+
+/-! ## Array-free programs: the ids and the inlined code of `ArrayPublic.lower`
+
+Every plain-RC program is lowered by `ArrayPublic.lower`, so an array-free program's constructor
+reuse procedures sit at `arrReuseBase` like an array program's. `swapPair` takes a shared `Pair`
+(the caller reads it again), so its body counts the fields and allocates a fresh cell; the
+lowering inlines both, and the `@[no_rc]` and `@[no_alloc]` checks refuse the inlined code with
+no help from the Cfg tables. -/
+
+private def afFalse : Key.CtorKey := .src 1990
+private def afTrue : Key.CtorKey := .src 1991
+private def afPair : Key.CtorKey := .src 1992
+private def afPairInfo : Fir.CtorInfo :=
+  { key := afPair, tag := 0, nobj := 2, nscalar := 0, fieldKinds := [.shared, .shared] }
+
+private def swapPair : Fir.Fun :=
+  { key := .const 1200 [], params := [(0, .tobj)], vars := 4, joins := 0
+    body := .case 0 [.mk afPair (.bind 1 (.proj 0 afPair 0) <| .bind 2 (.proj 0 afPair 1) <|
+      .bind 3 (.ctor afPairInfo [.var 2, .var 1]) (.ret (.var 3)))] none }
+
+private def swapMain : Fir.Fun :=
+  { key := .const 1201 [], params := [(0, .tobj)], vars := 8, joins := 0
+    body := .bind 1 (.prim .natAdd [.var 0, .lit (.nat 1)]) <|
+      .bind 2 (.ctor afPairInfo [.var 0, .var 1]) <| .bind 3 (.call 0 [.var 2]) <|
+      .bind 4 (.proj 3 afPair 0) <| .bind 5 (.proj 2 afPair 0) <|
+      .bind 6 (.prim .natAdd [.var 4, .var 5]) (.ret (.var 6)) }
+
+private def swapProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [swapPair, swapMain], size := 2, exports := [1]
+    ctors := [{ key := afFalse, tag := 0, arity := 0 }, { key := afTrue, tag := 1, arity := 0 },
+              { key := afPair, tag := 0, arity := 2 }]
+    known := { boolFalse := some afFalse, boolTrue := some afTrue } }
+
+private def swapLowered : Option (Cfg.Rc.Program × Cfg.Rc.Public.Lowered) := do
+  let (bodies, borrows, uniqs) := Live.liveMapFull swapProg
+  let P ← Cfg.Rc.generate swapProg bodies
+  guard (Cfg.Rc.checkScopedProgram swapProg bodies P borrows uniqs)
+  match Cfg.Rc.ArrayPublic.lower {} swapProg bodies P borrows uniqs with
+  | .ok l => some (P, l)
+  | .error _ => none
+
+private def swapLayout : Cfg.Rc.Native.Layout :=
+  match swapLowered with
+  | some (P, _) => ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  | none => ⟨0, []⟩
+
+#guard swapProg.hasArrPrim == false
+#guard swapLowered.isSome
+
+-- The forbidden and boxed id sets of the array-free program name its reuse procedures.
+#guard (inPlaceForbiddenProcs swapLayout).contains
+  (Cfg.Rc.ArrayNative.arrIsUniqueProc swapLayout)
+#guard (inPlaceForbiddenProcs swapLayout).contains
+  (Cfg.Rc.ArrayNative.arrResetWrapper swapLayout 0)
+#guard (boxedOrTaggedProcs swapLayout).contains
+  (Cfg.Rc.ArrayNative.arrReuseWrapper swapLayout 0)
+#guard ((Recheck.DefAsserts.arrayRcProcIds swapLayout 0).1).contains
+  (Cfg.Rc.ArrayNative.arrResetWrapper swapLayout 0)
+
+-- The inlined counting and allocation of `swapPair` (function 0) are refused on the LIR alone.
+private def swapNoCfg (P : Cfg.Rc.Program) : Cfg.Program := { P.base with funs := Src.NatMap.leaf }
+
+#guard match swapLowered with
+  | some (P, l) =>
+    let lp := l.runtime.program
+    let (rc, alloc) := Recheck.DefAsserts.arrayRcProcIds swapLayout l.drop
+    match Recheck.DefAsserts.computeReach lp 0 with
+    | some reach =>
+      !Recheck.DefAsserts.checkNoRc (swapNoCfg P) none rc lp 0 reach &&
+      Recheck.DefAsserts.funcHasAlloc (swapNoCfg P) alloc lp 0
+    | none => false
+  | none => false
 
 end IxCCTests.Recheck.PerfContractTests
