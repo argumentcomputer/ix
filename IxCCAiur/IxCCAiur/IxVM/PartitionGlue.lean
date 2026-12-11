@@ -3,7 +3,7 @@ import IxCCAiur.IxVM.PrimEqnsBridge
 import IxCCAiur.IxVM.WireLift
 import IxCCAiur.IxVM.Soundness
 import IxCK.Kernel.Model.PartitionCoherence
-import IxCK.Kernel.Verify.CompositionalPrim
+import IxCCAiur.IxVM.CompositionalPrim
 import IxCK.Kernel.SetTheory.FiniteChain
 import IxCK.Kernel.Model.Capstone
 import IxCK.Kernel.Audit.Axioms

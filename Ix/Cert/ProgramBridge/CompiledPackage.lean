@@ -248,4 +248,313 @@ theorem compiledIxVMLink_of_checks
   obtain ⟨hcommit, L, hunit⟩ := programLink_unit_of_checks hb hex hk hsys hroot
   exact ⟨hfacts, hclaimLen, himported, hcommit, ⟨L.toDigest8, hunit⟩⟩
 
+/-! ## Per-Chip Degree-Budget `.ixa` Package & Pinned-Key Binding -/
+
+/-- Reconstruct the canonical serialized `.ixa` program package bytes from a `CompiledCertOf`,
+its execution export `ex`, and an optional per-chip population replay list `replays` (matching
+`Aiur.Trace.exportBytecode` and `Aiur.Trace.exportSelectedTrace` on the shipped per-chip
+`compileAndReplayParCertified` build). -/
+def encodeCompiledIxVMPackageWithReplays {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
+    (ex : Aiur.Execution.Export Fp)
+    (replays : Option (List (Except String (Aiur.Trace.Replay Fp))) := none) :
+    Except String ByteArray := do
+  let code := cert.compiled.inlined.program
+  let modulus := Aiur.Library.U32.Goldilocks.modulus
+  let (derived, structural, bytecode) ←
+    Aiur.Trace.exportBytecode modulus code cert.compiled.artifact cert.prepared ex replays
+  unless derived == cert.cfg && structural == cert.measures do
+    throw "compiled IxVM package depth metadata differs"
+  let names := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
+  unless names.zipIdx.all (fun (nm, pos) => id nm == .ok pos) do
+    throw "compiled IxVM package callable IDs differ"
+  let trace ← Aiur.Trace.exportSelectedTrace .narrow modulus ZMod.val code cert.compiled.artifact
+    cert.prepared ex.bytecode cert.cfg cert.measures bytecode cert.plan replays
+  Aiur.Artifact.package { ex with bytecode } modulus ZMod.val (some trace)
+
+/-- `encodeCompiledIxVMPackage` is definitionally `encodeCompiledIxVMPackageWithReplays` at
+`replays = none`. -/
+theorem encodeCompiledIxVMPackage_eq_withReplays_none {source : Generic.Source Fp}
+    {entry : String} {id : String → Except String Nat}
+    (cert : CompiledCertOf source entry id) (ex : Aiur.Execution.Export Fp) :
+    encodeCompiledIxVMPackage cert ex = encodeCompiledIxVMPackageWithReplays cert ex none :=
+  rfl
+
+/-- Reconstruct the canonical serialized `.ixa` program package bytes for a per-chip
+degree-budget certificate `pc` using its exact per-chip population replays `pc.replays`. -/
+def encodeCompiledIxVMPackagePerChip {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (pc : CompiledCertOfPerChip source entry id)
+    (ex : Aiur.Execution.Export Fp) : Except String ByteArray :=
+  encodeCompiledIxVMPackageWithReplays pc.cert ex (some pc.replays)
+
+/-- Byte-for-byte check that `packageBytes` equals the canonical per-chip serialized `.ixa`
+package of `(pc, ex)`. -/
+def checkCompiledIxVMPackageBytesPerChip {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (pc : CompiledCertOfPerChip source entry id)
+    (ex : Aiur.Execution.Export Fp) (packageBytes : ByteArray) : Bool :=
+  match encodeCompiledIxVMPackagePerChip pc ex with
+  | .ok expected => expected.data == packageBytes.data
+  | .error _ => false
+
+theorem checkCompiledIxVMPackageBytesPerChip_iff {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (pc : CompiledCertOfPerChip source entry id)
+    (ex : Aiur.Execution.Export Fp) (packageBytes : ByteArray) :
+    checkCompiledIxVMPackageBytesPerChip pc ex packageBytes = true ↔
+      encodeCompiledIxVMPackagePerChip pc ex = .ok packageBytes := by
+  unfold checkCompiledIxVMPackageBytesPerChip
+  cases h : encodeCompiledIxVMPackagePerChip pc ex with
+  | error _ => simp
+  | ok expected => cases expected; cases packageBytes; simp
+
+/-- Decidable check binding a per-chip compiled IxVM `.ixa` package, its verifying key, and its
+fixed-table source to `(pc, ex)`, pinned pure-Lean BLAKE3 digests for both `.ixa` and verifying
+key, and `consumerKeyCheck` at `ixvmClaimLength = 10`. -/
+def checkCompiledIxVMKeyPinPerChip {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (pc : CompiledCertOfPerChip source entry id)
+    (ex : Aiur.Execution.Export Fp)
+    (packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray) : Bool :=
+  checkCompiledIxVMPackageBytesPerChip pc ex packageBytes &&
+  ((Blake3.Pure.hash packageBytes).val.data == pinnedPkgDigest.data) &&
+  ((Blake3.Pure.hash vkBytes).val.data == pinnedVkDigest.data) &&
+  (match FixedTables.Source.ofBytes sourceBytes with
+   | some src => ixvmSourceEqB src (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex))
+   | none => false) &&
+  ConsumerKeyCheck.consumerKeyCheck ConsumerKeyCheck.ixvmClaimLength vkBytes sourceBytes
+
+/-- Unpacked guarantees of `checkCompiledIxVMKeyPinPerChip`. -/
+structure IxVMKeyPinFactsPerChip {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (pc : CompiledCertOfPerChip source entry id)
+    (ex : Aiur.Execution.Export Fp)
+    (packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray) : Prop where
+  packageEncoded : encodeCompiledIxVMPackagePerChip pc ex = .ok packageBytes
+  pkgDigestEq : (Blake3.Pure.hash packageBytes).val = pinnedPkgDigest
+  vkDigestEq : (Blake3.Pure.hash vkBytes).val = pinnedVkDigest
+  sourceDecoded : FixedTables.Source.ofBytes sourceBytes =
+    some (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex))
+  consumerChecked : ConsumerKeyCheck.consumerKeyCheck
+    ConsumerKeyCheck.ixvmClaimLength vkBytes sourceBytes = true
+
+theorem checkCompiledIxVMKeyPinPerChip_spec {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
+    {ex : Aiur.Execution.Export Fp}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (h : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true) :
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest
+      pinnedVkDigest := by
+  unfold checkCompiledIxVMKeyPinPerChip at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨hpkg, hdp⟩, hdv⟩, hsrc⟩, hcons⟩ := h
+  have hsrcEq : FixedTables.Source.ofBytes sourceBytes =
+      some (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)) := by
+    cases hs : FixedTables.Source.ofBytes sourceBytes with
+    | none => simp [hs] at hsrc
+    | some src =>
+      simp only [hs, ixvmSourceEqB_iff] at hsrc
+      rw [hsrc]
+  exact ⟨(checkCompiledIxVMPackageBytesPerChip_iff pc ex packageBytes).mp hpkg,
+    byteArray_eq_of_data_eq hdp, byteArray_eq_of_data_eq hdv, hsrcEq, hcons⟩
+
+/-- Unpack `checkCompiledIxVMKeyPinPerChip` together with `decodeKey`, `toPinnedSystem`, and
+`noFixedOk = false` into `IxVMKeyPinFactsPerChip`, the claim-length check, and CertiFRI's
+`keyChecksPinnedImported`. Works for any entry ABI (both `[Field; 8]` tuple and 8-scalar-field
+`--params-entry`). -/
+theorem compiledIxVMKeyPinPerChip_facts_of_checks
+    {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
+    {ex : Aiur.Execution.Export Fp}
+    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true := by
+  have hfacts := checkCompiledIxVMKeyPinPerChip_spec hpin
+  obtain ⟨hprogKey, key', hdec', hclaimLen⟩ :=
+    ConsumerKeyCheck.consumerKeyCheck_spec hfacts.consumerChecked
+  have hkeyEq : key' = key := Option.some.inj (hdec'.symm.trans hdec)
+  subst key'
+  obtain ⟨key'', hdec'', hbranch⟩ := FixedTables.programKeyCheck_spec hprogKey
+  have hkeyEq2 : key'' = key := Option.some.inj (hdec''.symm.trans hdec)
+  subst key''
+  have himported :
+      (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes
+        (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables)
+        false true = true := by
+    rcases hbranch with ⟨hnf, _⟩ | ⟨_, sys', src', hsrc', hsys', himp⟩
+    · rw [hfixed] at hnf; cases hnf
+    · have hsysEq : sys' = sys := Option.some.inj (hsys'.symm.trans hsys)
+      subst hsysEq
+      have hsrcEq : src' = fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex) :=
+        Option.some.inj (hsrc'.symm.trans hfacts.sourceDecoded)
+      subst hsrcEq
+      exact himp
+  exact ⟨hfacts, hclaimLen, himported⟩
+
+/-- **Generalized Per-Chip Compiled Package & Key-Pin to Exact `ProgramLink` Theorem**
+(parameterized by `hid : id = buildIdOf (certBytecodeOf pc.cert ex)` and arbitrary `Digest8`
+argument encoding `argsOf` / `RootFactsOf`, so both `[Field; 8]` tuple and 8-scalar-field
+`rootChecksFields8B` ABIs plug in directly). -/
+theorem compiled_package_sound_of_id_per_chip
+    {source : Generic.Source Fp} {entry : String}
+    {argsOf : Digest8 → List (SourceValue Fp)}
+    {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hid : id = FormalKey.buildIdOf (certBytecodeOf pc.cert ex))
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hfixed : Pinned.noFixedOk key = false)
+    (R : RootFactsOf pc.cert (FormalKey.callableIndexOf (certBytecodeOf pc.cert ex))
+      entryIdx argsOf (fun d => List.ofFn d))
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
+      L.result = R.result ∧
+      (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, pc.cert⟩ := by
+  obtain ⟨hfacts, hclaimLen, himported⟩ :=
+    compiledIxVMKeyPinPerChip_facts_of_checks hsys hdec hfixed hpin
+  obtain ⟨hcommit, L, hres, hcert⟩ := programLink_formalKey_exact_of_id hid hk hsys R
+  exact ⟨hfacts, hclaimLen, himported, hcommit, ⟨L, hres, hcert⟩⟩
+
+/-- **Per-Chip Compiled Package & Key-Pin to Exact `ProgramLink` Theorem** from
+`buildFromExportPerChip` over any execution export `ex` (such as
+`Modules.Prepared.exportExecutionFromInlined`), supporting arbitrary `Digest8` argument
+encodings (including 8-scalar-field `rootChecksFields8B`). -/
+theorem compiled_package_sound_fromExport_per_chip
+    {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
+    {ex : Aiur.Execution.Export Fp} {pCfg : PerChipConfig}
+    {argsOf : Digest8 → List (SourceValue Fp)}
+    {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
+    {entryIdx : Nat} {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildFromExportPerChip source entry groups ex pCfg = .ok ⟨id, pc⟩)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hfixed : Pinned.noFixedOk key = false)
+    (R : RootFactsOf pc.cert (FormalKey.callableIndexOf (certBytecodeOf pc.cert ex))
+      entryIdx argsOf (fun d => List.ofFn d))
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
+      L.result = R.result ∧
+      (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, pc.cert⟩ :=
+  compiled_package_sound_of_id_per_chip (buildFromExportPerChip_id hb) hk hsys hdec hfixed R hpin
+
+/-- **Per-Chip Compiled Package & Key-Pin to Exact `ProgramLink` Theorem** from
+`buildExportedOfPerChip`, supporting arbitrary `Digest8` argument encodings (including
+8-scalar-field `rootChecksFields8B`). -/
+theorem compiled_package_sound_per_chip
+    {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
+    {pCfg : PerChipConfig} {argsOf : Digest8 → List (SourceValue Fp)}
+    {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOfPerChip source entry groups pCfg = .ok ⟨id, pc⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hfixed : Pinned.noFixedOk key = false)
+    (R : RootFactsOf pc.cert (FormalKey.callableIndexOf (certBytecodeOf pc.cert ex))
+      entryIdx argsOf (fun d => List.ofFn d))
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
+      L.result = R.result ∧
+      (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, pc.cert⟩ := by
+  obtain ⟨ex', hex', hid⟩ := buildExportedOfPerChip_id hb
+  rw [hex] at hex'
+  cases hex'
+  exact compiled_package_sound_of_id_per_chip hid hk hsys hdec hfixed R hpin
+
+/-- Per-chip degree-budget companion to `compiledIxVMLink_of_checks` from
+`buildFromExportPerChip` (for the `[Field; 8]` tuple ABI, with arbitrary `ex` such as
+`Modules.Prepared.exportExecutionFromInlined`). -/
+theorem compiledIxVMLink_of_checks_fromExport_perChip
+    {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
+    {ex : Aiur.Execution.Export Fp} {pCfg : PerChipConfig}
+    {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
+    {entryIdx : Nat} {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildFromExportPerChip source entry groups ex pCfg = .ok ⟨id, pc⟩)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksOfB pc.cert [8] (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    ∃ L : ProgramLink source entry key sys T entryIdx (fun d => [digest8Value d]) (fun d => List.ofFn d),
+      L.result = .tuple [] ∧
+      (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, pc.cert⟩ := by
+  obtain ⟨hfacts, hclaimLen, himported⟩ :=
+    compiledIxVMKeyPinPerChip_facts_of_checks hsys hdec hfixed hpin
+  rw [Ix.Cert.IxVMBridge.callableIndexFast_eq] at hroot
+  obtain ⟨hcommit, L, hunit, hcert⟩ := programLink_formalKey_exact_fromExport_perChip hb hk hsys
+    (rootFactsOf_of_checks (rootChecksOfB_spec hroot))
+  exact ⟨hfacts, hclaimLen, himported, hcommit, ⟨L.toDigest8, hunit, hcert⟩⟩
+
+/-- Per-chip degree-budget companion to `compiledIxVMLink_of_checks` from
+`buildExportedOfPerChip` (for the `[Field; 8]` tuple ABI). -/
+theorem compiledIxVMLink_of_checks_perChip
+    {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
+    {pCfg : PerChipConfig}
+    {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOfPerChip source entry groups pCfg = .ok ⟨id, pc⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksOfB pc.cert [8] (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    ∃ L : ProgramLink source entry key sys T entryIdx (fun d => [digest8Value d]) (fun d => List.ofFn d),
+      L.result = .tuple [] ∧
+      (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, pc.cert⟩ := by
+  obtain ⟨hfacts, hclaimLen, himported⟩ :=
+    compiledIxVMKeyPinPerChip_facts_of_checks hsys hdec hfixed hpin
+  rw [Ix.Cert.IxVMBridge.callableIndexFast_eq] at hroot
+  obtain ⟨hcommit, L, hunit, hcert⟩ := programLink_formalKey_exact_perChip hb hex hk hsys
+    (rootFactsOf_of_checks (rootChecksOfB_spec hroot))
+  exact ⟨hfacts, hclaimLen, himported, hcommit, ⟨L.toDigest8, hunit, hcert⟩⟩
+
 end Ix.Cert.ProgramBridge

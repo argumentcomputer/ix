@@ -823,7 +823,7 @@ theorem reduceNatC_sim (ih : SSimC mode env f) {d : Nat} {i : Expr md}
               | some n₁ =>
                 (fueledFns mode env).whnf d b >>= fun w₂ =>
                 match rawNatLit? w₂ with
-                | some n₂ => pure (natOpResult cv n₁ n₂)
+                | some n₂ => pure (natOpResultExec cv n₁ n₂)
                 | none => pure none
               | none => pure none
             else if natOpWfNames.contains cv ∧ natLitSupported env then
@@ -861,13 +861,13 @@ theorem reduceNatC_sim (ih : SSimC mode env f) {d : Nat} {i : Expr md}
               cases rawNatLit? wx₂ with
               | some n₂ =>
                 dsimp only
-                cases hres : natOpResult cv n₁ n₂ with
+                cases hres : natOpResultExec cv n₁ n₂ with
                 | some x =>
                   dsimp only
                   refine SimC.bind_left (pureC_eff hs₂ x)
                     (fun s₃ r hs₃ hQ => ?_)
                   refine SimC.pure hs₃ ⟨hQ, ?_⟩
-                  rcases natOpResult_shape hres with ⟨n', rfl⟩ |
+                  rcases natOpResult_shape (natOpResultExec_sound hres) with ⟨n', rfl⟩ |
                     ⟨bn, rfl⟩ <;> simp [Expr.WScoped]
                 | none => exact SimC.pure hs₂ trivial
               | none => exact SimC.pure hs₂ trivial

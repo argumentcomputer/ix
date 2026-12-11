@@ -179,6 +179,18 @@ def certInputsOf {source : Generic.Source Fp} {entry : String}
   let bc := certBytecodeOf cert ex
   planInputs bc (callableIndexOf bc) cert.plan
 
+/-- The callable numbering of a certificate built by `buildFromExport` is `buildIdOf` of the
+depth bytecode of the supplied execution export. -/
+theorem buildFromExport_id {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)} {ex : Execution.Export Fp}
+    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
+    (h : buildFromExport source entry groups ex = .ok ⟨id, cert⟩) :
+    id = buildIdOf (certBytecodeOf cert ex) := by
+  unfold buildFromExport at h
+  simp only [bind, Except.bind] at h
+  repeat (split at h <;> (try (cases h; done)))
+  all_goals (cases h; rfl)
+
 /-- The callable numbering of a certificate built by `buildExportedOf` is `buildIdOf` of the
 depth bytecode of the execution export. -/
 theorem buildExportedOf_id {source : Generic.Source Fp} {entry : String}
@@ -191,10 +203,210 @@ theorem buildExportedOf_id {source : Generic.Source Fp} {entry : String}
   split at h
   · cases h
   rename_i ex hex
-  refine ⟨ex, hex, ?_⟩
-  unfold buildFromExport at h
+  exact ⟨ex, hex, buildFromExport_id h⟩
+
+/-! ## Per-chip quotient-aware degree-budget certificates -/
+
+/-- Compilation options for per-chip quotient-aware degree-budget builds
+(`Aiur.Trace.compileAndReplayParProgram`), defaulting to the shipped `IxVM-C`
+non-ZK `logBlowup = 2` (`ExtVal3`, per-chip degree budgeting enabled) configuration. -/
+structure PerChipConfig where
+  config : Optimized.Config := {}
+  perChipDegreeBudget : Bool := true
+  logBlowup : Nat := 2
+  extDegree : Nat := Optimized.DegreeBudget.v6ExtDegree
+  isZk : Bool := false
+  deriving Repr, BEq
+
+/-- **A per-chip degree-budget certified compilation of `source` at `[entry]`**: pairs a
+`CompiledCertOf source entry id` (whose `compiled : GenericArtifact` carries per-chip
+`ArtifactValid` up to `maxChosenDegree`) with the exact per-chip population `replays` emitted
+by `Aiur.Trace.compileAndReplayParProgram` so canonical `.ixa` serialization matches the
+shipped per-chip build bit-for-bit. -/
+structure CompiledCertOfPerChip (source : Generic.Source Fp) (entry : String)
+    (id : String → Except String Nat) where
+  cert : CompiledCertOf source entry id
+  replays : List (Except String (Trace.Replay Fp))
+  maxChosenDegree : Nat
+
+namespace CompiledCertOfPerChip
+
+variable {source : Generic.Source Fp} {entry : String} {id : String → Except String Nat}
+
+/-- The certified grouped plan over `Depth.system pc.cert.cfg pc.cert.prepared.system`. -/
+def plan (pc : CompiledCertOfPerChip source entry id) :
+    Grouping.Plan (Depth.system pc.cert.cfg pc.cert.prepared.system) id :=
+  pc.cert.plan
+
+/-- The depth certificate, the gap-word bound, and well-formed activation. -/
+theorem safety (pc : CompiledCertOfPerChip source entry id) :
+    Physical.Prepared.DepthCertified pc.cert.compiled pc.cert.prepared pc.cert.cfg ∧
+      pc.cert.cfg.bits ≤ 24 ∧ pc.plan.WellFormedActivation :=
+  pc.cert.safety
+
+theorem depthCertified (pc : CompiledCertOfPerChip source entry id) :
+    Physical.Prepared.DepthCertified pc.cert.compiled pc.cert.prepared pc.cert.cfg :=
+  pc.cert.depthCertified
+
+theorem bitsLe24 (pc : CompiledCertOfPerChip source entry id) : pc.cert.cfg.bits ≤ 24 :=
+  pc.cert.bitsLe24
+
+theorem wellFormedActivation (pc : CompiledCertOfPerChip source entry id) :
+    pc.plan.WellFormedActivation :=
+  pc.cert.wellFormedActivation
+
+end CompiledCertOfPerChip
+
+/-- The bytecode a per-chip certificate numbers callables by: the depth bytecode of `ex`. -/
+def certBytecodeOfPerChip {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (pc : CompiledCertOfPerChip source entry id)
+    (ex : Execution.Export Fp) : Bytecode Fp :=
+  certBytecodeOf pc.cert ex
+
+/-- **The verifying key of a per-chip compiled certificate**, failing closed unless `entry` has
+callable number `entryIdx`, `keyOfPlan` succeeds, and the key commits to fixed traces. -/
+def formalKeyOfCertPerChip {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (pc : CompiledCertOfPerChip source entry id)
+    (ex : Execution.Export Fp) (entryIdx : Nat) : Except String Key :=
+  formalKeyOfCertOf pc.cert ex entryIdx
+
+theorem formalKeyOfCertPerChip_ok {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
+    {ex : Execution.Export Fp} {entryIdx : Nat} {key : Key}
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key) :
+    callableIndexOf (certBytecodeOfPerChip pc ex) entry = entryIdx ∧
+      keyOfPlan (certBytecodeOfPerChip pc ex) (callableIndexOf (certBytecodeOfPerChip pc ex))
+        pc.plan = .ok key ∧
+      key.preprocessedCommit.isSome = true :=
+  formalKeyOfCertOf_ok hk
+
+/-- The circuit inputs `formalKeyOfCertPerChip` keys (`planInputs`). -/
+def certInputsOfPerChip {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (pc : CompiledCertOfPerChip source entry id)
+    (ex : Execution.Export Fp) : Except String (List (CircuitInput Fp)) :=
+  certInputsOf pc.cert ex
+
+/-- Construct a `CompiledCertOf` from an already-certified `GenericArtifact` (such as one
+produced by `Aiur.Trace.compileAndReplayParProgram` or `compileAndReplayParCertified`), a
+grouping plan, and an execution export `exported` (either `source.exportExecution [entry]` or
+`Modules.Prepared.exportExecutionFromInlined`), compiling groups in parallel at
+`compiled.artifact.config.maxDegree`. -/
+def buildFromCompiled {source : Generic.Source Fp} {entry : String}
+    (specialized : Generic.Specialized source [entry])
+    (compiled : Optimized.GenericArtifact specialized)
+    (groups : List (String × List String)) (exported : Execution.Export Fp) :
+    Except String (Σ id : String → Except String Nat, CompiledCertOf source entry id) := do
+  let prepared ← Physical.prepare compiled.artifact
+  let (cfg, measures) ← Trace.depthConfig modulus compiled.inlined.program prepared
+  let bytecode := Trace.depthBytecode cfg exported.bytecode
+  let system := Depth.system cfg prepared.system
+  let id : String → Except String Nat := buildIdOf bytecode
+  let selected := exportSelection system prepared.representative compiled.artifact.entries groups
+  let packedOpt ← Optimized.parMapM (fun (name, chips) => do
+    let res ← Grouping.compile name id chips (maxDegree := compiled.artifact.config.maxDegree)
+    match chips, res with
+    | [c], res =>
+      if singletonC2Profitable c res.layout then
+        return some (⟨[c], res⟩ : Grouping.Packed Fp id)
+      else
+        return none
+    | cs, res => return some (⟨cs, res⟩ : Grouping.Packed Fp id)) selected
+  let plan ← Grouping.preparePlan system id (packedOpt.filterMap fun p => p)
+  if hPlan : checkPlanCertificate system plan.singles plan.groups = true then
+    if hDepth : prepared.checkDepthPlan compiled.inlined.program cfg measures
+        (⟨plan.singles, plan.groups, checkPlanCertificate_sound hPlan⟩ :
+          Grouping.Plan system id) = true then
+      return ⟨id, {
+        specialized, compiled, prepared, cfg, measures
+        singles := plan.singles
+        groups := plan.groups
+        planCertChecked := hPlan
+        depthPlanChecked := hDepth }⟩
+    else
+      throw "buildFromCompiled: Physical.Prepared.checkDepthPlan failed"
+  else
+    throw "buildFromCompiled: checkPlanCertificate failed"
+
+/-- The callable numbering of a certificate built by `buildFromCompiled` is `buildIdOf` of the
+depth bytecode of the supplied execution export. -/
+theorem buildFromCompiled_id {source : Generic.Source Fp} {entry : String}
+    {specialized : Generic.Specialized source [entry]}
+    {compiled : Optimized.GenericArtifact specialized}
+    {groups : List (String × List String)} {ex : Execution.Export Fp}
+    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
+    (h : buildFromCompiled specialized compiled groups ex = .ok ⟨id, cert⟩) :
+    id = buildIdOf (certBytecodeOf cert ex) := by
+  unfold buildFromCompiled at h
   simp only [bind, Except.bind] at h
   repeat (split at h <;> (try (cases h; done)))
   all_goals (cases h; rfl)
+
+/-- Construct a per-chip quotient-aware degree-budget certificate and its exact per-chip
+population replays from `source`, `entry`, `groups`, and an execution export `exported`
+(either `source.exportExecution [entry]` or `Modules.Prepared.exportExecutionFromInlined`),
+using `Aiur.Trace.compileAndReplayParProgram` and `compileAndReplayParProgram_valid`. -/
+def buildFromExportPerChip (source : Generic.Source Fp) (entry : String)
+    (groups : List (String × List String)) (exported : Execution.Export Fp)
+    (pCfg : PerChipConfig := {}) :
+    Except String (Σ id : String → Except String Nat, CompiledCertOfPerChip source entry id) := do
+  let specialized ← Generic.specialize source [entry]
+  let inlined ← Inlining.prepareChecked specialized.program specialized.valid.1
+    specialized.inlineNames [entry]
+  match hcp : Trace.compileAndReplayParProgram inlined.program inlined.valid.1 [entry]
+      pCfg.config pCfg.perChipDegreeBudget pCfg.logBlowup pCfg.extDegree pCfg.isZk with
+  | .error err => throw err
+  | .ok cp =>
+    let hvalid := (Trace.compileAndReplayParProgram_valid hcp).2
+    let compiled : Optimized.GenericArtifact specialized :=
+      ⟨inlined, cp.artifact, cp.artifact.config, hvalid⟩
+    let ⟨id, cert⟩ ← buildFromCompiled specialized compiled groups exported
+    return ⟨id, { cert, replays := cp.replays, maxChosenDegree := cp.maxChosenDegree }⟩
+
+/-- The callable numbering of a per-chip certificate built by `buildFromExportPerChip` is
+`buildIdOf` of the depth bytecode of the supplied execution export. -/
+theorem buildFromExportPerChip_id {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)} {ex : Execution.Export Fp}
+    {pCfg : PerChipConfig}
+    {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
+    (h : buildFromExportPerChip source entry groups ex pCfg = .ok ⟨id, pc⟩) :
+    id = buildIdOf (certBytecodeOf pc.cert ex) := by
+  unfold buildFromExportPerChip at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i specialized _ inlined _ cp hcp res hbc
+  rcases res with ⟨id', cert'⟩
+  cases h
+  exact buildFromCompiled_id hbc
+
+/-- **A per-chip degree-budget certificate of `source` at `entry` with the exporter's grouping
+plan**: compiles via `Aiur.Trace.compileAndReplayParProgram` under `pCfg`, preserves exact
+per-chip population replays, groups via `exportSelection` and `singletonC2Profitable`, and
+fails closed unless `checkPlanCertificate` and `Physical.Prepared.checkDepthPlan` pass. -/
+def buildExportedOfPerChip (source : Generic.Source Fp) (entry : String)
+    (groups : List (String × List String)) (pCfg : PerChipConfig := {}) :
+    Except String (Σ id : String → Except String Nat, CompiledCertOfPerChip source entry id) := do
+  let exported ← source.exportExecution [entry]
+  buildFromExportPerChip source entry groups exported pCfg
+
+/-- The callable numbering of a per-chip certificate built by `buildExportedOfPerChip` is
+`buildIdOf` of the depth bytecode of the execution export. -/
+theorem buildExportedOfPerChip_id {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)} {pCfg : PerChipConfig}
+    {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
+    (h : buildExportedOfPerChip source entry groups pCfg = .ok ⟨id, pc⟩) :
+    ∃ ex, source.exportExecution [entry] = .ok ex ∧ id = buildIdOf (certBytecodeOf pc.cert ex) := by
+  unfold buildExportedOfPerChip at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i ex hex
+  exact ⟨ex, hex, buildFromExportPerChip_id h⟩
 
 end Ix.Cert.ProgramBridge

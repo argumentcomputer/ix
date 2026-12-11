@@ -1533,9 +1533,38 @@ theorem strLitToConstructorListFO_eq :
   simp only [natOpDepsFO, natOpDeps, keyEqFO_eq, beq_iff_eq]
 
 @[simp] theorem natOpResultFO_eq (c : Key md) (a b : Nat) :
-    natOpResultFO c a b = natOpResult c a b := by
-  simp only [natOpResultFO, natOpResult, keyEqFO_eq, beq_iff_eq, natBeq_eq_true,
-    natBle_eq_true_iff]
+    natOpResultFO c a b = natOpResultExec c a b := by
+  unfold natOpResultFO natOpResultExec natOpResult
+  simp only [keyEqFO_eq, beq_iff_eq, natBeq_eq_true, natBle_eq_true_iff]
+  by_cases hpow : c = natPowName
+  · subst hpow
+    have h1 : (natPowName : Key md) ≠ natPredName := by cases md <;> decide
+    have h2 : (natPowName : Key md) ≠ natAddName := by cases md <;> decide
+    have h3 : (natPowName : Key md) ≠ natSubName := by cases md <;> decide
+    have h4 : (natPowName : Key md) ≠ natMulName := by cases md <;> decide
+    simp only [h1, h2, h3, h4, ↓reduceIte]
+    split <;> simp_all
+  · by_cases hshl : c = natShiftLeftName
+    · subst hshl
+      have h1 : (natShiftLeftName : Key md) ≠ natPredName := by cases md <;> decide
+      have h2 : (natShiftLeftName : Key md) ≠ natAddName := by cases md <;> decide
+      have h3 : (natShiftLeftName : Key md) ≠ natSubName := by cases md <;> decide
+      have h4 : (natShiftLeftName : Key md) ≠ natMulName := by cases md <;> decide
+      have h5 : (natShiftLeftName : Key md) ≠ natPowName := by cases md <;> decide
+      have h6 : (natShiftLeftName : Key md) ≠ natDivName := by cases md <;> decide
+      have h7 : (natShiftLeftName : Key md) ≠ natModName := by cases md <;> decide
+      have h8 : (natShiftLeftName : Key md) ≠ natGcdName := by cases md <;> decide
+      have h9 : (natShiftLeftName : Key md) ≠ natLandName := by cases md <;> decide
+      have h10 : (natShiftLeftName : Key md) ≠ natLorName := by cases md <;> decide
+      have h11 : (natShiftLeftName : Key md) ≠ natXorName := by cases md <;> decide
+      simp only [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, ↓reduceIte]
+      split <;> simp_all
+    · simp only [hpow, hshl, ↓reduceIte, decide_false, Bool.false_and, Bool.false_eq_true]
+
+theorem natOpResultFO_sound {c : Key md} {a b : Nat} {r : Expr md}
+    (h : natOpResultFO c a b = some r) : natOpResult c a b = some r := by
+  rw [natOpResultFO_eq] at h
+  exact natOpResultExec_sound h
 
 @[simp] theorem natOpEquationsFO_eq (d : Nat) (c : Key md) :
     natOpEquationsFO d c = natOpEquations d c := by

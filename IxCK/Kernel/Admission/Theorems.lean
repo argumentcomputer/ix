@@ -6,6 +6,7 @@ import IxCK.Kernel.Ixon.Values
 import IxCK.Kernel.Verify.Cached.StreamThm
 import IxCK.Kernel.Verify.Cached.StreamConsts
 import IxCK.Kernel.Verify.Frontend.Prepare
+import IxCK.Kernel.Verify.Cached.MainC
 import IxCK.Kernel.MainTheorem
 
 /-! # The public theorems of the certified Ixon entry
@@ -1017,5 +1018,233 @@ theorem checkBytesStrict_consts (V : Type v) [Ix.Kernel.SetTheory V] {pins : Rol
           ci.toConstantVal.levelParams = cv.levelParams ∧
           Ix.Kernel.AnnotOf cv.type ci.toConstantVal.type :=
   checkBytes_consts V (checkBytesStrict_checkBytes h) ht hpre reading hmem hs
+
+/-! ## Semantic no-empty-type and `Empty` / `False` consistency corollaries (`IX-51`) -/
+
+/-- **Direct semantic no-empty-type corollary**: in every set-theoretic model
+`M` of an accepted environment (and one exists by `Installed.has_model`), no
+stored constant can have a type whose denotation is the empty set
+`SetTheory.empty`. -/
+theorem Installed.no_empty_type (V : Type v) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {t : Ix.Kernel.RoleTable} {pre : Prelude .anon}
+    {constants : List (Address × Ixon.Constant)} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : Installed hash t pre constants blobs hint env) :
+    ∃ M : Ix.Kernel.Model V env,
+      ∀ ci ∈ env.consts, ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → V) (T : V),
+        Ix.Kernel.Denotes M.cval env φ ρ ci.toConstantVal.type T → T ≠ Ix.Kernel.SetTheory.empty := by
+  obtain ⟨M⟩ := h.has_model V
+  refine ⟨M, fun ci hci φ ρ T hden hEmpty => ?_⟩
+  obtain ⟨T', hden', hmem⟩ := M.mem ci hci φ ρ
+  have hEq := Ix.Kernel.Denotes_functional hden' hden
+  rw [hEq, hEmpty] at hmem
+  exact Ix.Kernel.SetTheory.not_mem_empty _ hmem
+
+/-- **No proof of `Empty`**, at `Empty`'s role key, for every role table and
+fold configuration. -/
+theorem Installed.no_proof_of_Empty (V : Type v) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {t : Ix.Kernel.RoleTable} {pre : Prelude .anon}
+    {constants : List (Address × Ixon.Constant)} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : Installed hash t pre constants blobs hint env) :
+    ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (Ix.Kernel.roleKey .empty) [] → False := by
+  obtain ⟨_, _, _, _, hc⟩ := h.reading
+  obtain ⟨mp⟩ := Ix.Kernel.Cached.checkDecls_sound_cfg (V := V) rfl hc
+  exact fun ci hci hty => Ix.Kernel.Model.no_constant_of_Empty mp ci hci hty
+
+/-- **No accepted theorem of `Empty`, at the records**: no theorem record of
+an accepted input has a type that reads as `Empty`'s role key. -/
+theorem Installed.no_Empty_theorem (V : Type v) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {t : Ix.Kernel.RoleTable} {pre : Prelude .anon}
+    {constants : List (Address × Ixon.Constant)} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : Installed hash t pre constants blobs hint env)
+    {owner : Address} {c : Ixon.Constant} {d : Ixon.Definition}
+    (hmem : (owner, c) ∈ constants) (hc : c.info = .defn d) (hk : d.kind = .thm)
+    (hty : (definitionReader (streamContext hash t pre constants blobs hint) owner c d).read d.typ =
+      .ok (.const (Ix.Kernel.roleKey .empty) [])) : False := by
+  obtain ⟨decls, st', cfg, hstream, hcheck⟩ := h.reading
+  obtain ⟨st, decl, hread, hd⟩ := hstream.singleton hmem (by simp [isSingleton, hc])
+  cases hread with
+  | defn info _ type _ kind =>
+    rw [hc] at info
+    cases info
+    rw [hty] at type
+    cases type
+    rw [hk] at kind
+    cases kind
+    obtain ⟨ci, hci, hcity⟩ := Ix.Kernel.Cached.checkDecls_thmDecl_const rfl
+      (Ix.Kernel.Frontend.mem_preparePrelude hd) hcheck
+    exact h.no_proof_of_Empty V ci hci hcity
+  | axio info => rw [hc] at info; cases info
+  | quot info => rw [hc] at info; cases info
+
+/-- **Semantic consistency (`Ix.Kernel.Consistent`) for `checkBytesWith`**. -/
+theorem checkBytesWith_consistent (V : Type v) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {binding : Binding} {pre : Prelude .anon}
+    {limits : Limits} {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : checkBytesWith hash binding pre limits records blobs hint = .ok env) :
+    Ix.Kernel.Consistent env :=
+  Ix.Kernel.consistent_of_model V (checkBytesWith_has_model V h)
+
+/-- **Direct semantic no-empty-type corollary for `checkBytesWith`**. -/
+theorem checkBytesWith_no_empty_type (V : Type v) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {binding : Binding} {pre : Prelude .anon}
+    {limits : Limits} {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : checkBytesWith hash binding pre limits records blobs hint = .ok env) :
+    ∃ M : Ix.Kernel.Model V env,
+      ∀ ci ∈ env.consts, ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → V) (T : V),
+        Ix.Kernel.Denotes M.cval env φ ρ ci.toConstantVal.type T → T ≠ Ix.Kernel.SetTheory.empty := by
+  obtain ⟨_, _, _, _, _, _, _, _, installed⟩ := checkBytesWith_reading h
+  exact installed.no_empty_type V
+
+/-- **No proof of `Empty` for `checkBytesWith`**. -/
+theorem checkBytesWith_no_proof_of_Empty (V : Type v) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {binding : Binding} {pre : Prelude .anon}
+    {limits : Limits} {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : checkBytesWith hash binding pre limits records blobs hint = .ok env) :
+    ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (Ix.Kernel.roleKey .empty) [] → False := by
+  obtain ⟨_, _, _, _, _, _, _, _, installed⟩ := checkBytesWith_reading h
+  exact installed.no_proof_of_Empty V
+
+/-- **No accepted theorem of `Empty` for `checkBytesWith`**. -/
+theorem checkBytesWith_no_Empty_theorem (V : Type v) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {binding : Binding} {pre : Prelude .anon}
+    {limits : Limits} {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : checkBytesWith hash binding pre limits records blobs hint = .ok env)
+    {t : Ix.Kernel.RoleTable} (ht : admitBinding hash binding = .ok t)
+    {constants : List (Address × Ixon.Constant)} (reading : RecordsRead limits records constants)
+    {owner : Address} {c : Ixon.Constant} {d : Ixon.Definition}
+    (hmem : (owner, c) ∈ constants) (hc : c.info = .defn d) (hk : d.kind = .thm)
+    (hty : (definitionReader (streamContext hash t pre constants blobs hint) owner c d).read d.typ =
+      .ok (.const (Ix.Kernel.roleKey .empty) [])) : False := by
+  obtain ⟨_, _, _, t', constants', hb, reading', _, installed⟩ := checkBytesWith_reading h
+  have ht' : t' = t := by
+    rw [(admitBinding_ok_iff _ _ _).mpr hb] at ht
+    exact Except.ok.inj ht
+  subst ht'
+  obtain rfl := reading.deterministic reading'
+  exact installed.no_Empty_theorem V hmem hc hk hty
+
+/-- **Semantic consistency (`Ix.Kernel.Consistent`) for `checkBytes`**. -/
+theorem checkBytes_consistent (V : Type v) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : checkBytes hash binding limits records blobs hint = .ok env) :
+    Ix.Kernel.Consistent env :=
+  Ix.Kernel.consistent_of_model V (checkBytes_has_model V h)
+
+/-- **Direct semantic no-empty-type corollary for `checkBytes`**. -/
+theorem checkBytes_no_empty_type (V : Type v) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : checkBytes hash binding limits records blobs hint = .ok env) :
+    ∃ M : Ix.Kernel.Model V env,
+      ∀ ci ∈ env.consts, ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → V) (T : V),
+        Ix.Kernel.Denotes M.cval env φ ρ ci.toConstantVal.type T → T ≠ Ix.Kernel.SetTheory.empty := by
+  obtain ⟨_, _, _, _, hw⟩ := checkBytes_with h
+  exact checkBytesWith_no_empty_type V hw
+
+/-- **No proof of `Empty` for `checkBytes`**. -/
+theorem checkBytes_no_proof_of_Empty (V : Type v) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : checkBytes hash binding limits records blobs hint = .ok env) :
+    ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (Ix.Kernel.roleKey .empty) [] → False := by
+  obtain ⟨_, _, _, _, hw⟩ := checkBytes_with h
+  exact checkBytesWith_no_proof_of_Empty V hw
+
+/-- **No accepted theorem of `Empty` for `checkBytes`**. -/
+theorem checkBytes_no_Empty_theorem (V : Type v) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint} {env : Ix.Kernel.Env .anon}
+    (h : checkBytes hash binding limits records blobs hint = .ok env)
+    {t : Ix.Kernel.RoleTable} {pre : Prelude .anon}
+    (ht : admitBinding hash binding = .ok t) (hpre : preludeFor t = .ok pre)
+    {constants : List (Address × Ixon.Constant)} (reading : RecordsRead limits records constants)
+    {owner : Address} {c : Ixon.Constant} {d : Ixon.Definition}
+    (hmem : (owner, c) ∈ constants) (hc : c.info = .defn d) (hk : d.kind = .thm)
+    (hty : (definitionReader (streamContext hash t pre constants blobs hint) owner c d).read d.typ =
+      .ok (.const (Ix.Kernel.roleKey .empty) [])) : False := by
+  obtain ⟨t', pre', ht', hq, hw⟩ := checkBytes_with h
+  rw [ht] at ht'; cases ht'
+  rw [hpre] at hq; cases hq
+  exact checkBytesWith_no_Empty_theorem V hw ht reading hmem hc hk hty
+
+/-- **Semantic consistency (`Ix.Kernel.Consistent`) for `checkBytesStrict`**. -/
+theorem checkBytesStrict_consistent (V : Type v) [Ix.Kernel.SetTheory V] {pins : RolePins}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits} {records : Records}
+    {blobs : Ix.Kernel.Ingress.Blobs} {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesStrict pins hash binding limits records blobs hint = .ok env) :
+    Ix.Kernel.Consistent env :=
+  checkBytes_consistent V (checkBytesStrict_checkBytes h)
+
+/-- **Direct semantic no-empty-type corollary for `checkBytesStrict`**. -/
+theorem checkBytesStrict_no_empty_type (V : Type v) [Ix.Kernel.SetTheory V] {pins : RolePins}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits} {records : Records}
+    {blobs : Ix.Kernel.Ingress.Blobs} {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesStrict pins hash binding limits records blobs hint = .ok env) :
+    ∃ M : Ix.Kernel.Model V env,
+      ∀ ci ∈ env.consts, ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → V) (T : V),
+        Ix.Kernel.Denotes M.cval env φ ρ ci.toConstantVal.type T → T ≠ Ix.Kernel.SetTheory.empty :=
+  checkBytes_no_empty_type V (checkBytesStrict_checkBytes h)
+
+/-- **No proof of `False` for `checkBytesStrict`**. -/
+theorem checkBytesStrict_no_proof_of_False (V : Type v) [Ix.Kernel.SetTheory V] {pins : RolePins}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits} {records : Records}
+    {blobs : Ix.Kernel.Ingress.Blobs} {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesStrict pins hash binding limits records blobs hint = .ok env) :
+    ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (Ix.Kernel.roleKey .false) [] → False :=
+  checkBytes_no_proof_of_False V (checkBytesStrict_checkBytes h)
+
+/-- **No accepted theorem of `False` for `checkBytesStrict`**. -/
+theorem checkBytesStrict_no_False_theorem (V : Type v) [Ix.Kernel.SetTheory V] {pins : RolePins}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits} {records : Records}
+    {blobs : Ix.Kernel.Ingress.Blobs} {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesStrict pins hash binding limits records blobs hint = .ok env)
+    {t : Ix.Kernel.RoleTable} {pre : Prelude .anon}
+    (ht : admitBinding hash binding = .ok t) (hpre : preludeFor t = .ok pre)
+    {constants : List (Address × Ixon.Constant)} (reading : RecordsRead limits records constants)
+    {owner : Address} {c : Ixon.Constant} {d : Ixon.Definition}
+    (hmem : (owner, c) ∈ constants) (hc : c.info = .defn d) (hk : d.kind = .thm)
+    (hty : (definitionReader (streamContext hash t pre constants blobs hint) owner c d).read d.typ =
+      .ok (.const (Ix.Kernel.roleKey .false) [])) : False :=
+  checkBytes_no_False_theorem V (checkBytesStrict_checkBytes h) ht hpre reading hmem hc hk hty
+
+/-- **No proof of `Empty` for `checkBytesStrict`**. -/
+theorem checkBytesStrict_no_proof_of_Empty (V : Type v) [Ix.Kernel.SetTheory V] {pins : RolePins}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits} {records : Records}
+    {blobs : Ix.Kernel.Ingress.Blobs} {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesStrict pins hash binding limits records blobs hint = .ok env) :
+    ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (Ix.Kernel.roleKey .empty) [] → False :=
+  checkBytes_no_proof_of_Empty V (checkBytesStrict_checkBytes h)
+
+/-- **No accepted theorem of `Empty` for `checkBytesStrict`**. -/
+theorem checkBytesStrict_no_Empty_theorem (V : Type v) [Ix.Kernel.SetTheory V] {pins : RolePins}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits} {records : Records}
+    {blobs : Ix.Kernel.Ingress.Blobs} {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesStrict pins hash binding limits records blobs hint = .ok env)
+    {t : Ix.Kernel.RoleTable} {pre : Prelude .anon}
+    (ht : admitBinding hash binding = .ok t) (hpre : preludeFor t = .ok pre)
+    {constants : List (Address × Ixon.Constant)} (reading : RecordsRead limits records constants)
+    {owner : Address} {c : Ixon.Constant} {d : Ixon.Definition}
+    (hmem : (owner, c) ∈ constants) (hc : c.info = .defn d) (hk : d.kind = .thm)
+    (hty : (definitionReader (streamContext hash t pre constants blobs hint) owner c d).read d.typ =
+      .ok (.const (Ix.Kernel.roleKey .empty) [])) : False :=
+  checkBytes_no_Empty_theorem V (checkBytesStrict_checkBytes h) ht hpre reading hmem hc hk hty
 
 end Ix.Kernel.Admission

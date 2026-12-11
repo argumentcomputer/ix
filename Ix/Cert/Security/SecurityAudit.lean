@@ -179,31 +179,76 @@ theorem release05_ep1_balanced_ok :
       Aiur.stage1PinningV6 ⟨4, 0⟩ ⟨8, 3, 58, 0, 28⟩ :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- Negative control: unpinned (`stage_1_pinning = 0`) is rejected by Release `0.5` profiles. -/
-theorem negControl_release05_rejects_unpinned :
-    ¬ Release05InnerProfile Aiur.extensionDegreeV6 Aiur.protocolVersionV6 digestBytesBlake3 0
-        Aiur.defaultCommitmentParameters Aiur.defaultFriParameters ∧
-    ¬ Release05Ep1BalancedProfile Aiur.extensionDegreeV6 Aiur.protocolVersionV6
-        digestBytesBlake3 0 ⟨4, 0⟩ ⟨8, 3, 58, 0, 28⟩ := by
-  constructor <;> intro ⟨_, _, _, hpin, _⟩ <;> simp [Aiur.stage1PinningV6] at hpin
+/-- Real negative control (`IX-71`): ANY unpinned verifying key (`stage1Pinning = false`) is
+rejected fail-closed by the shipped runtime key check (`Pinned.keyOk`), system builder
+(`Key.toPinnedSystem`), and byte-level verifier (`Pinned.verifyBatchBytesPinned`). -/
+theorem negControl_release05_rejects_unpinned
+    (k : CertiFri.P3.Wire.Key) (hpin : k.params.stage1Pinning = false) :
+    Ix.Cert.MultiStark.Pinned.keyOk k = false ∧
+    k.toPinnedSystem = none ∧
+    ∀ (vkBytes claimsBytes proofBytes : ByteArray),
+      CertiFri.P3.Wire.decodeKey vkBytes = some k →
+      Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes = false := by
+  have hk : Ix.Cert.MultiStark.Pinned.keyOk k = false := by
+    simp [Ix.Cert.MultiStark.Pinned.keyOk, hpin]
+  have hs : k.toPinnedSystem = none := by
+    simp [CertiFri.P3.Wire.Key.toPinnedSystem, hpin]
+  refine ⟨hk, hs, fun vkBytes claimsBytes proofBytes hdec => ?_⟩
+  simp [Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned,
+    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWith, hdec, hk]
 
-/-- Negative control: retired `Fp^2` (`extension_degree = 2`) is rejected. -/
+/-- Real negative control (`IX-71`): retired quadratic extension `Fp^2` (`extension_degree = 2`)
+mathematically FAILS CertiFRI's `128`-bit Schwartz-Zippel round check (`Admissible.securityOk`)
+for EVERY non-trivial round (`x ≥ 1`, because `3 * p^2 < 4 * 2^128`), whereas `Fp^3` clears it. -/
 theorem negControl_release05_rejects_fp2 :
-    ¬ Release05InnerProfile 2 Aiur.protocolVersionV6 digestBytesBlake3 Aiur.stage1PinningV6
-        Aiur.defaultCommitmentParameters Aiur.defaultFriParameters := by
-  intro ⟨hext, _⟩; simp [Aiur.extensionDegreeV6] at hext
+    (∀ x : ℕ, 1 ≤ x → CertiFri.Stark.Admissible.securityOk Goldilocks.order 2 x = false) ∧
+    CertiFri.Stark.Admissible.securityOk Goldilocks.order 3 1 = true := by
+  refine ⟨fun x hx => ?_, by decide⟩
+  simp only [CertiFri.Stark.Admissible.securityOk, decide_eq_false_iff_not]
+  have h1 : 3 * Goldilocks.order ^ 2 < 4 * 2 ^ 128 := by
+    unfold Goldilocks.order; decide
+  have hmul : 4 * 2 ^ 128 ≤ 4 * 2 ^ 128 * x := Nat.le_mul_of_pos_right _ (by omega)
+  omega
 
-/-- Negative control: retired `v5` default `(2, 100, 0, 20)` fails the security floor. -/
-theorem negControl_release05_rejects_v5_default :
-    ¬ Release05InnerProfile Aiur.extensionDegreeV6 Aiur.protocolVersionV6 digestBytesBlake3
-        Aiur.stage1PinningV6 ⟨2, 0⟩ ⟨0, 1, 100, 0, 20⟩ := by
-  intro ⟨_, _, _, _, hfl⟩; revert hfl; decide
+/-- Real negative control (`IX-71`): ANY key carrying retired `v5` default `(2, 100, 0, 20)`
+fails BOTH `Aiur.meetsSecurityFloor` AND the shipped runtime key checks (`Pinned.keyFloorOk`
+and `Pinned.keyOk`). -/
+theorem negControl_release05_rejects_v5_default
+    (k : CertiFri.P3.Wire.Key)
+    (hp : k.params = ⟨2, 0, 0, 1, 100, 0, 20, true⟩) :
+    Aiur.meetsSecurityFloor ⟨2, 0⟩ ⟨0, 1, 100, 0, 20⟩ = false ∧
+    Ix.Cert.MultiStark.Pinned.keyFloorOk k.params = false ∧
+    Ix.Cert.MultiStark.Pinned.keyOk k = false := by
+  have hfl : Aiur.meetsSecurityFloor ⟨2, 0⟩ ⟨0, 1, 100, 0, 20⟩ = false := by decide
+  have hkfl : Ix.Cert.MultiStark.Pinned.keyFloorOk k.params = false := by
+    rw [hp]; decide
+  refine ⟨hfl, hkfl, ?_⟩
+  simp [Ix.Cert.MultiStark.Pinned.keyOk, hkfl]
 
-/-- Negative control: deceptive `(4, 55, 0, 0)` (220 conjectured, 50.2 UD) fails the floor. -/
-theorem negControl_release05_rejects_deceptive_4_55_0 :
-    ¬ Release05InnerProfile Aiur.extensionDegreeV6 Aiur.protocolVersionV6 digestBytesBlake3
-        Aiur.stage1PinningV6 ⟨4, 0⟩ ⟨0, 1, 55, 0, 0⟩ := by
-  intro ⟨_, _, _, _, hfl⟩; revert hfl; decide
+/-- Real negative control (`IX-71`): ANY key carrying deceptive `(4, 55, 0, 0)` (220 conjectured,
+50.2 UD) fails BOTH `Aiur.meetsSecurityFloor` AND the shipped runtime key checks
+(`Pinned.keyFloorOk` and `Pinned.keyOk`). -/
+theorem negControl_release05_rejects_deceptive_4_55_0
+    (k : CertiFri.P3.Wire.Key)
+    (hp : k.params = ⟨4, 0, 0, 1, 55, 0, 0, true⟩) :
+    Aiur.meetsSecurityFloor ⟨4, 0⟩ ⟨0, 1, 55, 0, 0⟩ = false ∧
+    Ix.Cert.MultiStark.Pinned.keyFloorOk k.params = false ∧
+    Ix.Cert.MultiStark.Pinned.keyOk k = false := by
+  have hfl : Aiur.meetsSecurityFloor ⟨4, 0⟩ ⟨0, 1, 55, 0, 0⟩ = false := by decide
+  have hkfl : Ix.Cert.MultiStark.Pinned.keyFloorOk k.params = false := by
+    rw [hp]; decide
+  refine ⟨hfl, hkfl, ?_⟩
+  simp [Ix.Cert.MultiStark.Pinned.keyOk, hkfl]
+
+/-- Real negative control (`IX-71` / `IX-21`): the unguarded full-cap `Pinned.rowsBudget`
+(`13835058045618487300`, sized for `L = 5, 2^128`) strictly VIOLATES the tightened `64.0`-bit
+QROM (`L = 7, C(7, 2) = 21, 2^133`) pinning round inequality, demonstrating why
+`verifyBatchBytesPinnedLogDeg23` must enforce tightened `IxVmC2p23_4096ShShape` bounds. -/
+theorem negControl_release05_fullCap_rowsBudget_exceeds_qrom64 :
+    ¬ (4 * 2 ^ 133 * (21 * Ix.Cert.MultiStark.Pinned.rowsBudget) ≤ 3 * Goldilocks.order ^ 3) := by
+  unfold Ix.Cert.MultiStark.Pinned.rowsBudget Ix.Cert.MultiStark.Pinned.roundBudget
+    Ix.Cert.MultiStark.Pinned.PINNED_PAIRS Goldilocks.order
+  decide
 
 /-- Positive boundary: 32-byte `BLAKE3-256` clears `127.0` bits classical ideal sponge
 (`3 * (2^127)^2 / (2 * 2^256) = 3 / 8 < 1`, exact ceiling `127.71` bits). -/
@@ -1820,6 +1865,541 @@ theorem ixVmC2p23_4096sh_fixedKeygenBase_stdQro64_uncond
     hbal hT hpreH hk hC hZ hβ hγ hpin hshape.hNp hfslots hslots hcommit hquery hwidth
     hAdvU hψ0 hQ hNv attempt
 
+/-- **Pre-adversary honest classical keygen concrete-bridge standard-QRO soundness yielding
+`BatchStatementHoldsFieldPlainBase`** (fixed-trace agreement `T`, plain row constraints on
+base-field tables, AND field-level lookup balance — ZERO `balanceKeyOk` and ZERO `statementOk`,
+matching real Aiur/IxVM-C keys whose `CALL`/`ROM` channels have multiple arities and dynamic
+function-group tags). -/
+theorem stdQro_verifyBatchPinned_fixedKeygenFieldPlainBase_concrete_uncond
+    (s₀ : Digest) (sys : System Goldilocks Digest) (T : FixedKeygen.FixedTrace Goldilocks)
+    (θ : ℝ) (B : BatchBounds) (multiArity : Bool)
+    (hcap : multiArity = true → 0 < sys.fri.maxLogArity)
+    (doomedFam : Digest → List (IMsg Goldilocks GoldilocksExt3 Digest Fp3Model) →
+      List (UTensorAns Fp3Model fslots slots width) → Prop)
+    (hkeyed : KeyedFamily doomedFam (fixedKeyOf (EF := GoldilocksExt3) sys))
+    (V : Digest → Variant Goldilocks GoldilocksExt3 Digest)
+    (Pd : (d : Digest) → PinPcsState starkModel (sys.withFixedCommit d) fslots slots width)
+    (hPd : ∀ d msgs chals,
+      sdoomedPinnedL starkModel (sys.withFixedCommit d) (V d) θ B.toBounds (Pd d) msgs chals →
+      sdoomedPinnedL starkModel (sys.withFixedCommit d) (V d) θ B.toBounds
+        (pinPcs multiArity starkModel (sys.withFixedCommit d) θ) msgs chals)
+    (hDom : ∀ d msgs chals, doomedFam d msgs chals ↔
+      sdoomedPinnedL starkModel (sys.withFixedCommit d) (V d) θ B.toBounds (Pd d) msgs chals)
+    (P_att : PAttemptPruned Goldilocks GoldilocksExt3 Digest → Prop)
+    (hdecV : ∀ d a, BatchCoveredPinned (sys.withFixedCommit d) B.toBounds a → P_att a →
+      PreOk (sys.withFixedCommit d) B.toBounds a.batch.preamble →
+      (V d).dec0 (batchFirstMessage (sys.withFixedCommit d) a.batch.preamble) =
+        some a.batch.preamble)
+    (hshardV : ∀ d (γ : GoldilocksExt3) (i : ℕ)
+      (proof : Proof Goldilocks GoldilocksExt3 Digest (PrunedPaths Digest) (PrunedPaths Digest)),
+      i < B.toBounds.shards →
+      (V d).shard (.ext γ :: ([observeNat i] ++ secondMessage proof)) = i)
+    (hplain : ∀ c ∈ sys.circuits.toList, c.LookupsPlain)
+    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hmainW : ∀ c ∈ sys.circuits.toList, 0 < c.mainWidth)
+    (hfixed : sys.FixedOk) (hheightOk : sys.HeightOk)
+    (hθ0 : 0 < θ) (hθ1 : θ ≤ 1) (hgap : (1 / 2 : ℝ) ^ sys.fri.logBlowup < θ ^ 2)
+    {εmax : ℝ} (h0 : 0 ≤ εmax)
+    (hstepFam : ∀ d msgs chals, chals.length = msgs.length → doomedFam d msgs chals →
+      ∀ m : IMsg Goldilocks GoldilocksExt3 Digest Fp3Model,
+        CertiFri.Oracle.FractionLE (fun u : UTensorAns Fp3Model fslots slots width =>
+          ¬ doomedFam d (msgs ++ [m]) (chals ++ [u])) εmax)
+    (hT : fixedTraceOk sys T = true)
+    {advU : Digest → ℕ →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ d k, IsUnitary (advU d k))
+    {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    (Q Nv : ℕ)
+    (hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+    (attempt : Digest →
+      PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+      PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+    [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let d := pinnedFixedRootH s₀ sys T B.toBounds H
+        batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) multiArity
+          (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+        BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+        P_att (attempt d a) ∧
+        ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+            (attempt d a).batch.preamble)] :
+    let NT := fixedRootQueries starkModel sys T
+    (1 / (Fintype.card (PinnedSpongeQuery sys B.toBounds →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) multiArity
+            (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+          BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+          P_att (attempt d a) ∧
+          ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+              (attempt d a).batch.preamble)
+          (runWithOracle H (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+            (permOracleV pinnedOpY) ψ0 Q) ≤
+      32 * ((Q + Nv + 2 * NT : ℕ) : ℝ) ^ 2 * εmax +
+        96 * ((Q + Nv + 2 * NT : ℕ) : ℝ) ^ 3 / (2 : ℝ) ^ 256 +
+        2 * ((Nv + NT : ℕ) : ℝ) / (Fintype.card (PinnedSpongeAns fslots slots width) : ℝ) := by
+  classical
+  intro NT
+  set stepMax := pinnedSpongeMaxSteps B.toBounds 32
+  set chunkMax := pinnedSpongeChunkMax sys B.toBounds 3 32
+  set rowMax := pinnedSpongeRowMax sys 3 3
+  let bridge := concreteSpongeBridge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width
+    stepMax chunkMax rowMax
+  let encQuery := concreteEncQuery Goldilocks GoldilocksExt3 Digest Fp3Model
+    stepMax chunkMax rowMax
+  let rootCompSponge : OracleComp
+      (STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width) Digest :=
+    merkleRootComp spongeIface (fixedMats starkModel sys T)
+  let keygenComp : OracleComp (fun _ : PinnedSpongeQuery sys B.toBounds =>
+      PinnedSpongeAns fslots slots width) Digest :=
+    bridge.compileComp encQuery rootCompSponge
+  have hNT_qb : keygenComp.QueryBound NT :=
+    queryBound_compileComp bridge encQuery (queryBound_merkleRootComp spongeIface _)
+  have hkg_run : ∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+      keygenComp.run H = pinnedFixedRootH s₀ sys T B.toBounds H := fun H => by
+    dsimp only [keygenComp, rootCompSponge, pinnedFixedRootH]
+    rw [run_compileComp_eq bridge encQuery H, run_merkleRootComp_eq,
+      ← root_inputHasher_fixedMatsF s₀ starkModel sys T (pinnedSpongeOracle sys B.toBounds H)]
+  let verCompSponge : Digest →
+      (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+      OracleComp (STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width) Bool :=
+    fun d a =>
+      rootCompSponge.bind fun _ =>
+        batchComp s₀ starkModel (sys.withFixedCommit d) B.toBounds multiArity (attempt d a)
+  let verComp : Digest →
+      (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+      OracleComp (fun _ : PinnedSpongeQuery sys B.toBounds =>
+        PinnedSpongeAns fslots slots width) Bool :=
+    fun d a => bridge.compileComp encQuery (verCompSponge d a)
+  have hVerQb : ∀ d a, (verComp d a).QueryBound (Nv + NT) := fun d a => by
+    have h1 : rootCompSponge.QueryBound NT := queryBound_merkleRootComp spongeIface _
+    have h2 : (batchComp (fslots := fslots) (slots := slots) (width := width)
+        s₀ starkModel (sys.withFixedCommit d) B.toBounds multiArity (attempt d a)).QueryBound Nv :=
+      (queryBound_batchComp s₀ starkModel (sys.withFixedCommit d) B.toBounds multiArity
+        (attempt d a)).mono hNv
+    exact queryBound_compileComp bridge encQuery ((h1.bind fun _ => h2).mono (by omega))
+  have hθρ : (1 / 2 : ℝ) ^ sys.fri.logBlowup < θ :=
+    hgap.trans_le (pow_le_of_le_one hθ0.le hθ1 two_ne_zero)
+  have hθ : 1 < θ * 2 ^ sys.fri.logBlowup := by
+    have h1 : (1 / 2 : ℝ) ^ sys.fri.logBlowup * 2 ^ sys.fri.logBlowup = 1 := by
+      rw [← mul_pow]; norm_num
+    have h2pos : (0 : ℝ) < 2 ^ sys.fri.logBlowup := by positivity
+    nlinarith
+  have hNonemptyX : Nonempty (PinnedSpongeQuery sys B.toBounds) := by
+    by_contra h
+    have hemp : (Finset.univ : Finset (PinnedSpongeQuery sys B.toBounds ×
+        (PinnedSpongeAns fslots slots width × W_aux))) = ∅ := by
+      ext ⟨x, _⟩; exact False.elim (h ⟨x⟩)
+    unfold IsUnitState sqNorm at hψ0
+    rw [hemp, Finset.sum_empty] at hψ0
+    norm_num at hψ0
+  let x0 : PinnedSpongeQuery sys B.toBounds := Classical.arbitrary _
+  let BadDB : (PinnedSpongeQuery sys B.toBounds → Option (PinnedSpongeAns fslots slots width)) →
+      Prop :=
+    DbHasSpongeBad bridge s₀ stepMax (collapseDoomed (doomedAll doomedFam))
+  have hrbr : RbrSound stepMax (collapseDoomed (doomedAll doomedFam)) (fun _ => εmax) :=
+    rbrSound_collapseDoomed h0 (hstep_doomedAll hkeyed h0 hstepFam) stepMax
+  have hcardD : (Fintype.card Digest : ℝ) = (2 : ℝ) ^ 256 := by
+    rw [CertiFri.P3.card_digest]; norm_num
+  have hBad : ∀ (W_co : Type) [Fintype W_co]
+      (alg : QQueryAlgorithm
+        (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_co))
+        (PinnedSpongeQuery sys B.toBounds) (PinnedSpongeAns fslots slots width)),
+      (∀ k, alg.oracleU k = compressedOracle (permOracleV pinnedOpY)) →
+      measProb (fun s => BadDB s.2) (runAlg alg (NT + Q + (Nv + NT))) ≤
+        32 * ((Q + Nv + 2 * NT : ℕ) : ℝ) ^ 2 * εmax +
+          96 * ((Q + Nv + 2 * NT : ℕ) : ℝ) ^ 3 / (2 : ℝ) ^ 256 := by
+    intro W_co _ alg halg
+    have hco := compressed_oracle_sponge_bad_bound bridge
+      (concreteSpongeBridge_hObs Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width
+        stepMax chunkMax rowMax)
+      (concreteSpongeBridge_hExtract Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width
+        stepMax chunkMax rowMax)
+      (s₀ := s₀) hrbr (fun _ _ => le_rfl) h0 (isUnitary_permOracleV pinnedOpY) alg halg
+      (NT + Q + (Nv + NT))
+    rw [hcardD] at hco
+    have hq_eq : NT + Q + (Nv + NT) = Q + Nv + 2 * NT := by omega
+    rw [← hq_eq]
+    exact hco
+  have hImp : ∀ (d : Digest)
+      (a : PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))
+      (H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width)
+      (D : PinnedSpongeQuery sys B.toBounds → Option (PinnedSpongeAns fslots slots width))
+      (trX : Fin (Nv + NT) → Option (PinnedSpongeQuery sys B.toBounds))
+      (trY : Fin (Nv + NT) → PinnedSpongeAns fslots slots width),
+      d = keygenComp.run H →
+      (batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) multiArity
+          (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+        BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+        P_att (attempt d a) ∧
+        ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+            (attempt d a).batch.preamble) →
+      (∀ k : Fin (Nv + NT), trX k = nextQueryAt (trYFun pinnedY0 trY) k.val (verComp d a)) →
+      (∀ (k : Fin (Nv + NT)) (x : PinnedSpongeQuery sys B.toBounds), trX k = some x → H x = trY k) →
+      (∀ (k : Fin (Nv + NT)) (x : PinnedSpongeQuery sys B.toBounds), trX k = some x → D x = some (trY k)) →
+      BadDB D := by
+    intro d a H D trX trY hd_eq ⟨haccH, hcov, hPatt, hnot⟩ hTrNext hTrH hRec
+    by_contra hnoBad
+    set pa := attempt d a
+    set sys' := sys.withFixedCommit d
+    have hStep : ∀ k < Nv + NT, ∀ x,
+        nextQueryAt (trYFun pinnedY0 trY) k (verComp d a) = some x →
+        trYFun pinnedY0 trY k = H x := by
+      intro k hk x hq
+      simp only [trYFun, hk, ↓reduceDIte]
+      exact (hTrH ⟨k, hk⟩ x (by rw [hTrNext ⟨k, hk⟩]; exact hq)).symm
+    obtain ⟨lX, houtX, hXH, hXTr⟩ :=
+      exists_outcome_of_verTrace (hVerQb d a) H (trYFun pinnedY0 trY) hStep
+    have hXD : ∀ x y, lX.dlookup x = some y → D x = some y := by
+      intro x y hxy
+      obtain ⟨k, hk, hqk, hyk⟩ := hXTr x y hxy
+      have htx : trX ⟨k, hk⟩ = some x := by rw [hTrNext ⟨k, hk⟩]; exact hqk
+      have hy : trY ⟨k, hk⟩ = y := by simpa [trYFun, hk] using hyk
+      rw [← hy]
+      exact hRec ⟨k, hk⟩ x htx
+    have hdomH : CompInDomain encQuery (verCompSponge d a) (pinnedSpongeOracle sys B.toBounds H) := by
+      rw [compInDomain_bind]
+      refine ⟨compInDomain_merkleRootComp_fixedMats starkModel sys T 3 (Nat.le_max_left ..) _, ?_⟩
+      exact compInDomain_batchComp_of_accepts s₀ starkModel sys' B.toBounds multiArity hcap hfixed
+        (pinnedSpongeOracle sys B.toBounds H) pa haccH hcov
+    obtain ⟨l_ver, hout_ver, hlH, hlD⟩ :=
+      outcome_of_compileComp_recorded bridge encQuery
+        (concreteSpongeBridge_hEnc Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width
+          stepMax chunkMax rowMax)
+        (concreteSpongeBridge_hObsSome Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width
+          stepMax chunkMax rowMax)
+        houtX hXH hXD hdomH
+    obtain ⟨l', _, hlu, _, hgood⟩ := goodLogSponge_of_not_dbBad bridge (doomedAll doomedFam)
+      s₀ stepMax D hnoBad
+    let f_D : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q :=
+      fun q => ((bridge.dbLog D).dlookup q).getD (pinnedSpongeOracle sys B.toBounds H q)
+    have hfD : ∀ q v, l'.dlookup q = some v → f_D q = v := fun q v hqv => by
+      simp [f_D, ← hlu q, hqv]
+    have hlfD : ∀ q v, l_ver.dlookup q = some v → f_D q = v := fun q v hqv =>
+      hfD q v (by rw [hlu q]; exact hlD q v hqv)
+    obtain ⟨r_out, l₁, hroot_ver, hbatch_ver⟩ := outcome_bind.mp hout_ver
+    have hl₁_H : ∀ q v, l₁.dlookup q = some v → pinnedSpongeOracle sys B.toBounds H q = v :=
+      fun q v hqv => hlH q v (dlookup_of_prefix hqv hbatch_ver.prefix)
+    have hr_eq_d : r_out = d := by
+      have hr1 := outcome_merkleRootComp_fun hroot_ver hl₁_H
+      rw [hd_eq, hkg_run H, pinnedFixedRootH, root_inputHasher_fixedMatsF]
+      exact hr1.symm
+    have haccD : batchPinnedPrunedSpongeAccepts s₀ starkModel sys' multiArity f_D pa = true :=
+      batchPinnedPrunedSpongeAccepts_congr_of_outcome s₀ starkModel sys' B.toBounds multiArity
+        hcap hfixed hmainW hbatch_ver hlH hlfD hcov haccH
+    have hrootD : Outcome rootCompSponge l' r_out l' :=
+      outcome_of_dlookup_subset hroot_ver (fun q v hqv => by
+        rw [hlu q]; exact hlD q v (dlookup_of_prefix hqv hbatch_ver.prefix))
+    have hbatchD : Outcome (batchComp s₀ starkModel sys' B.toBounds multiArity pa)
+        l' ((verComp d a).run H) l' :=
+      outcome_of_dlookup_subset hbatch_ver (fun q v hqv => by rw [hlu q]; exact hlD q v hqv)
+    have hknown : TreeKnown l' d (fixedMats starkModel sys' T) :=
+      hr_eq_d ▸ outcome_spongeMerkleRoot hrootD
+    have hgood_d : GoodLogSponge (doomedFam d) s₀ stepMax l' :=
+      goodLogSponge_of_doomedAll hkeyed hgood d
+    have hgood_pin : GoodLogSponge
+        (sdoomedPinnedL starkModel sys' (V d) θ B.toBounds (Pd d)) s₀ stepMax l' := by
+      have heqFam : doomedFam d =
+          sdoomedPinnedL starkModel sys' (V d) θ B.toBounds (Pd d) :=
+        funext fun msgs => funext fun chals => propext (hDom d msgs chals)
+      exact heqFam ▸ hgood_d
+    have hl_nocol : ¬ LogCollision spongeHashObs l' :=
+      not_logCollision_sponge_of_not_jointHit hgood.2
+    have hpre' : PreOk sys' B.toBounds pa.batch.preamble := preOk_of_accepts haccD hcov
+    have hpre : PreOk sys B.toBounds pa.batch.preamble :=
+      ⟨hpre'.shards, fun h hh => ⟨(hpre'.header h hh).active, (hpre'.header h hh).logDegrees,
+        (hpre'.header h hh).logDegree_le, (hpre'.header h hh).claims,
+        (hpre'.header h hh).claim_len⟩, hpre'.messages, hpre'.message_len⟩
+    have hviol := verifyBatchPinnedPrunedSpongeJ_good_of_variant s₀ starkModel sys' θ B.toBounds
+      multiArity hcap (V d) (Pd d) (hPd d) hplain Fp3Model.two_ne_zero
+      hfixed hheightOk hmainW hθρ hθ1 hgood_pin hfD pa hbatchD haccD hcov
+      (fun hpr => hdecV d pa hcov hPatt hpr) (hshardV d)
+    refine hviol fun ⟨w, hpairs, _, hbal⟩ => hnot ?_
+    have htwo := twoAdic_of_verifyBatchPinned (sys := sys') hfixed
+      (by rw [batchPinnedPrunedSpongeAccepts] at haccD; exact haccD)
+    have hFB : BatchStatementHoldsFieldBase starkModel sys T B pa.batch.preamble :=
+      ⟨w,
+       ⟨fun q hq i => Polynomial.natDegree_le_iff_degree_le.mpr
+          (Order.le_of_lt_succ (by exact_mod_cast (hpairs q hq).1.1 i)),
+        fun q hq hfix i hi => by
+          obtain ⟨hhdr, hp⟩ := header_mem_of_mem_shardPairs hq
+          exact inBall_fixed_eq_fixedInterp (sys := sys') rfl hT hknown hl_nocol
+            (heights_of_accepts haccD hhdr) hθ hp hfix (hpairs q hq).1 i hi,
+        ⟨_, _, _, _, fun q hq => (hpairs q hq).2⟩,
+        senderBound_of_not_circCFail hpre ⟨hcov.rows.rows, hcov.rows.lookupRows⟩
+          (fun q hq => (hpairs q hq).2),
+        hbal⟩,
+       fun q hq i n => inBall_coeff_mem_base (hpairs q hq).1 hθ (htwo q hq) i n⟩
+    have hheights : ∀ q ∈ shardPairs pa.batch.preamble,
+        (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+          2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
+            (sys.circuits.getD q.2.2.1 default).preprocessedHeight := by
+      intro q hq
+      obtain ⟨hhdr, hp⟩ := header_mem_of_mem_shardPairs hq
+      exact heights_of_accepts haccD hhdr q.2.2 hp
+    exact hFB.plainBase (φ := Fp3Model.embedHom) Fp3Model.embedHom_injective (fun _ => rfl)
+      hplainC hT hheights (fun q hq => Nat.le_trans (Nat.le_add_right _ _) (htwo q hq))
+  have hmain := stdQro_preKeygen_compressedOracle_bound keygenComp default NT hNT_qb verComp
+    pinnedOpY x0 pinnedY0 concreteOpY_y0 hAdvU hψ0 Q (Nv + NT)
+    (fun d a H =>
+      batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) multiArity
+        (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+      BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+      P_att (attempt d a) ∧
+      ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+          (attempt d a).batch.preamble)
+    BadDB hImp hBad
+  have hEqSum :
+      (∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) multiArity
+            (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+          BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+          P_att (attempt d a) ∧
+          ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+              (attempt d a).batch.preamble)
+          (runWithOracle H (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+            (permOracleV pinnedOpY) ψ0 Q)) =
+      (∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit (keygenComp.run H))
+            multiArity (pinnedSpongeOracle sys B.toBounds H) (attempt (keygenComp.run H) a) = true ∧
+          BatchCoveredPinned (sys.withFixedCommit (keygenComp.run H)) B.toBounds
+            (attempt (keygenComp.run H) a) ∧
+          P_att (attempt (keygenComp.run H) a) ∧
+          ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+              (attempt (keygenComp.run H) a).batch.preamble)
+          (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q)) := by
+    refine Finset.sum_congr rfl fun H _ => ?_
+    simp only [hkg_run H]
+  rw [hEqSum]
+  exact hmain
+
+/-- **Tightened `64.0`-bit unconditional pre-adversary honest classical keygen standard-QRO
+soundness for inner `v6` binary-arity yielding `BatchStatementHoldsFieldPlainBase`**
+(`BatchLogDegLE 23`, `θ = 553/1024`, `L = 7`, `Q + Nv + 2 * NT ≤ 2^64`, ZERO `balanceKeyOk`,
+ZERO `statementOk`). -/
+theorem stdQro64_verifyBatchTensorPinned_v6_fixedKeygenFieldPlainBase_uncond_checked
+    (s₀ : Digest) (sys : System Goldilocks Digest) (T : FixedKeygen.FixedTrace Goldilocks)
+    (B : BatchBounds)
+    (hbl : sys.fri.logBlowup = 2) (hqn : 128 ≤ sys.fri.numQueries)
+    (hqpow : sys.fri.queryPowBits = 20)
+    (hadm : sys.admissible = true) (hmainOk : Admissible.mainWidthOk sys = true)
+    (hplainC : Admissible.constraintsPlainOk sys = true)
+    (hT : fixedTraceOk sys T = true)
+    (hpreH : ∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23)
+    (hk : tensorNumChallenges (maxWidthBound sys 3) +
+        tensorNumChallenges (9 * sys.circuits.size) ≤ 26)
+    (hC : 4 * 2 ^ 133 * (7 * (constraintBound sys 3 - 1)) ≤ 3 * Goldilocks.order ^ 3)
+    (hZ : 4 * 2 ^ 133 * (7 * zetaBound sys + cosetBound sys) ≤ 3 * Goldilocks.order ^ 3)
+    (hβ : 4 * 2 ^ 133 * (2 * rowItemBound B.toBounds) ≤ 3 * Goldilocks.order ^ 3)
+    (hγ : 4 * 2 ^ 133 * (2 * rowItemBound B.toBounds * lenBound sys B.toBounds) ≤
+      3 * Goldilocks.order ^ 3)
+    (hpin : 4 * 2 ^ 133 * (21 * B.toBounds.rows) ≤ 3 * Goldilocks.order ^ 3)
+    (hNp : Admissible.boundsMax sys B < Goldilocks.order)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
+    (hwidth : 32 ≤ width)
+    {advU : Digest → ℕ →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ d k, IsUnitary (advU d k))
+    {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hQ : Q + Nv + 2 * fixedRootQueries starkModel sys T ≤ 2 ^ 64)
+    (hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+    (attempt : Digest →
+      PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+      PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+    [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let d := pinnedFixedRootH s₀ sys T B.toBounds H
+        batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) false
+          (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+        BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+        BatchLogDegLE 23 (attempt d a) ∧
+        ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+            (attempt d a).batch.preamble)] :
+    let NT := fixedRootQueries starkModel sys T
+    (1 / (Fintype.card (PinnedSpongeQuery sys B.toBounds →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) false
+            (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+          BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+          BatchLogDegLE 23 (attempt d a) ∧
+          ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+              (attempt d a).batch.preamble)
+          (runWithOracle H (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+            (permOracleV pinnedOpY) ψ0 Q) ≤
+      (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
+  obtain ⟨hfixed, hheightOk, hplain⟩ := System.admissible_sound hadm
+  have hmainW := Admissible.mainWidthOk_sound hmainOk
+  have hN : BoundsLE sys B.toBounds (Admissible.boundsMax sys B) :=
+    ⟨by dsimp [Admissible.boundsMax]; omega,
+     by dsimp [Admissible.boundsMax]; omega,
+     by dsimp [Admissible.boundsMax, BatchBounds.toBounds]; omega,
+     by dsimp [Admissible.boundsMax, BatchBounds.toBounds]; omega,
+     by dsimp [Admissible.boundsMax, BatchBounds.toBounds]; omega,
+     by dsimp [Admissible.boundsMax, BatchBounds.toBounds]; omega⟩
+  have hL7 : ((553 / 1024 : ℝ) - (1 / 2 : ℝ) ^ sys.fri.logBlowup) /
+      ((553 / 1024 : ℝ) ^ 2 - (1 / 2 : ℝ) ^ sys.fri.logBlowup) < (7 : ℕ) + 1 := by
+    rw [hbl]; norm_num
+  have hmain := stdQro_verifyBatchPinned_fixedKeygenFieldPlainBase_concrete_uncond
+    s₀ sys T (553 / 1024) B false (fun h => absurd h Bool.false_ne_true)
+    (sdoomedPinnedFamH sys (553 / 1024) B.toBounds (Admissible.boundsMax sys B))
+    (keyedFamily_sdoomedPinnedFamH sys (553 / 1024) B.toBounds (Admissible.boundsMax sys B))
+    (fun d => maxLogDegVariant (sys.withFixedCommit d) B.toBounds (Admissible.boundsMax sys B) 23)
+    (fun d => pinPcsBinH (sys.withFixedCommit d) 25 26 (553 / 1024))
+    (fun d msgs chals h => sdoomedPinnedL_pinPcsBin_of_pinPcsBinH (sys.withFixedCommit d)
+      B.toBounds (Admissible.boundsMax sys B) (553 / 1024) hbl hpreH hk msgs chals h)
+    (fun _ _ _ => Iff.rfl)
+    (BatchLogDegLE 23)
+    (fun d a _ hdeg hpre => by
+      have hbv := batchVariant_dec0 (EF := GoldilocksExt3) starkModel.base
+        (sys := sys.withFixedCommit d)
+        ⟨hN.circuits, hN.logDegree, hN.shards, hN.claims, hN.messages, hN.len⟩
+        (Fp3Model.natCast_inj_le hNp) hpre
+      unfold maxLogDegVariant
+      simp only [hbv]
+      exact ite_eq_left_iff.mpr (fun h => absurd hdeg h))
+    (fun d γ i proof hi => by
+      dsimp only [maxLogDegVariant]
+      exact batchVariant_shard starkModel.base (sys.withFixedCommit d) B.toBounds
+        (Fp3Model.natCast_inj_le hNp) γ (hi.le.trans hN.shards) (secondMessage proof))
+    (fun c hc => hplain c (Array.mem_toList_iff.mp hc)) hplainC hmainW hfixed hheightOk
+    (by norm_num) (by norm_num) (by rw [hbl]; norm_num) (by positivity)
+    (fun d msgs chals hlen hd m =>
+      (fractionLE_sdoomedPinnedL
+        (Pd := pinPcsBinH (sys.withFixedCommit d) 25 26 (553 / 1024))
+        (L := 7) (εpcs := (3 / 4 : ℝ) / 2 ^ 133)
+        (by positivity) (by norm_num) (by norm_num)
+        (show (1 / 2 : ℝ) ^ (sys.withFixedCommit d).fri.logBlowup < (553 / 1024) ^ 2 by
+          change (1 / 2 : ℝ) ^ sys.fri.logBlowup < _; rw [hbl]; norm_num) hL7 hfslots
+        (pinPcsStep_binH_v6_553_133 (sys.withFixedCommit d) hbl hqn hqpow hfslots hslots hwidth
+          hcommit hquery) hlen m hd).mono_right
+        (roundErrP_le_133 (sys.withFixedCommit d) B.toBounds 7 hC hZ hβ hγ
+          (by rw [show Nat.choose 7 2 = 21 by decide]; exact hpin) msgs.length))
+    hT hAdvU hψ0 Q Nv hNv attempt
+  exact hmain.trans (qrom64_bound_7_8_fixed le_rfl hQ (card_pinnedSpongeAns_ge fslots slots width))
+
+/-- **Concrete compiled `IxVM-C` (`IxVmC2p23_4096ShShape`, 4,096 shards, `BatchLogDegLE 23`,
+`Pinned.keyOk key = true`) keyed field-plain-base `64.0`-bit QROM soundness (`IX-21`)**:
+discharges `constraintsPlainOk`, `commitPowBits ≤ 32`, `queryPowBits = 20`, and all five `2^133`
+shape inequalities directly from `Pinned.keyOk key = true` and `IxVmC2p23_4096ShShape sys B`,
+binding `BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B` under
+pre-adversary honest classical keygen with **ZERO `balanceKeyOk`** and **ZERO `statementOk`**
+(matching real compiled `IxVM-C` keys). -/
+theorem ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond
+    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (T : FixedKeygen.FixedTrace Goldilocks) (B : BatchBounds)
+    (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
+    (hsys : key.toPinnedSystem = some sys)
+    (hshape : IxVmC2p23_4096ShShape sys B)
+    (hT : fixedTraceOk sys T = true)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hwidth : 32 ≤ width)
+    {advU : Digest → ℕ →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ d k, IsUnitary (advU d k))
+    {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hQ : Q + Nv + 2 * fixedRootQueries starkModel sys T ≤ 2 ^ 64)
+    (hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+    (attempt : Digest →
+      PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+      PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+    [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let d := pinnedFixedRootH s₀ sys T B.toBounds H
+        batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) false
+          (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+        BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+        BatchLogDegLE 23 (attempt d a) ∧
+        ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+            (attempt d a).batch.preamble)] :
+    let NT := fixedRootQueries starkModel sys T
+    (1 / (Fintype.card (PinnedSpongeQuery sys B.toBounds →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) false
+            (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+          BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+          BatchLogDegLE 23 (attempt d a) ∧
+          ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+              (attempt d a).batch.preamble)
+          (runWithOracle H (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+            (permOracleV pinnedOpY) ψ0 Q) ≤
+      (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
+  obtain ⟨_, _, hqpow, hcpow, _, _, _⟩ := keyOk_to_innerV6_checked hkey hsys
+  obtain ⟨_, _, sys', hsys', hbuild', _, _, _, _⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
+  rw [hsys] at hsys'; cases hsys'
+  have hplainC := Ix.Cert.MultiStark.Pinned.keyOk_constraintsPlainOk hbuild' hkey
+  obtain ⟨hpreH, hk, hC, hZ, hβ, hγ, hpin⟩ := ixVmC2p23_4096sh_hypotheses hshape
+  exact stdQro64_verifyBatchTensorPinned_v6_fixedKeygenFieldPlainBase_uncond_checked s₀ sys T B
+    hshape.hlogBlowup hshape.hnumQueries hshape.hqueryPow hshape.hadm hshape.hmainOk
+    hplainC hT hpreH hk hC hZ hβ hγ hpin hshape.hNp hfslots hslots
+    (hcpow.trans hwidth) (by omega) hwidth hAdvU hψ0 hQ hNv attempt
+
+/-- Strict sub-unit (`< 1`) keyed field-plain-base `64.0`-bit QROM corollary for compiled
+`IxVM-C` (`IxVmC2p23_4096ShShape`, `Pinned.keyOk key = true`, `Q + Nv + 2 * NT ≤ 2^64`). -/
+theorem ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond_sub_one
+    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (T : FixedKeygen.FixedTrace Goldilocks) (B : BatchBounds)
+    (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
+    (hsys : key.toPinnedSystem = some sys)
+    (hshape : IxVmC2p23_4096ShShape sys B)
+    (hT : fixedTraceOk sys T = true)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hwidth : 32 ≤ width)
+    {advU : Digest → ℕ →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ d k, IsUnitary (advU d k))
+    {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hQ : Q + Nv + 2 * fixedRootQueries starkModel sys T ≤ 2 ^ 64)
+    (hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+    (attempt : Digest →
+      PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+      PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+    [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let d := pinnedFixedRootH s₀ sys T B.toBounds H
+        batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) false
+          (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+        BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+        BatchLogDegLE 23 (attempt d a) ∧
+        ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+            (attempt d a).batch.preamble)] :
+    (1 / (Fintype.card (PinnedSpongeQuery sys B.toBounds →
+        PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) false
+            (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+          BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+          BatchLogDegLE 23 (attempt d a) ∧
+          ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+              (attempt d a).batch.preamble)
+          (runWithOracle H (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+            (permOracleV pinnedOpY) ψ0 Q) < 1 :=
+  lt_of_le_of_lt
+    (ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond s₀ key sys T B hkey hsys hshape hT
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv attempt)
+    (sub_one_of_64_fixed hQ)
+
 /-- **Transparent 1-shard outer compact full-cap (`~61.7`-bit) pre-adversary honest classical
 keygen standard-QRO soundness** for ANY profile `P` (covering arbitrary claim bounds, including
 `claims = 4` in both `OuterCompact.outerProfile` and the compiled outer verifier `OuterCompiled`)
@@ -2477,9 +3057,17 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.release05_ep1_balanced_ok
 
-/-- info: 'Ix.Cert.Security.negControl_release05_rejects_unpinned' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Security.negControl_release05_rejects_unpinned' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.negControl_release05_rejects_unpinned
+
+/-- info: 'Ix.Cert.Security.negControl_release05_rejects_fp2' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Security.negControl_release05_rejects_fp2
+
+/-- info: 'Ix.Cert.Security.negControl_release05_fullCap_rowsBudget_exceeds_qrom64' depends on axioms: [propext] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Security.negControl_release05_fullCap_rowsBudget_exceeds_qrom64
 
 /-- info: 'Ix.Cert.Security.negControl_release05_blake3_256_below_128_classical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
@@ -2497,7 +3085,7 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.posControl_release05_blake3_256_qrom64_headroom
 
-/-- info: 'Ix.Cert.Security.keyOk_to_innerV6_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.keyOk_to_innerV6_checked' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.keyOk_to_innerV6_checked
 
@@ -2684,6 +3272,14 @@ section AxiomAudit
 /-- info: 'Ix.Cert.Security.ixVmC2p23_4096sh_fixedKeygenBase_stdQro64_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ixVmC2p23_4096sh_fixedKeygenBase_stdQro64_uncond
+
+/-- info: 'Ix.Cert.Security.ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Security.ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond
+
+/-- info: 'Ix.Cert.Security.ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond_sub_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Security.ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond_sub_one
 
 /-- info: 'Ix.Cert.Security.outerCompact_imported_stdQroFull' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in

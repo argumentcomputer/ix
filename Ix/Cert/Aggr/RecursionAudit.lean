@@ -372,7 +372,8 @@ fun {X} {Y} [DecidableEq X] {Node} [(x : X) → Fintype (Y x)] {K} setup R Class
               (Ix.Cert.Aggr.Recursion.experiment R.verifier (Ix.Cert.Aggr.Recursion.afterSetup setup adv) root) [] ≤
             κ Q -/
 #guard_msgs (whitespace := lax) in #print Ix.Cert.Aggr.Recursion.ChildSoundAfter
-/-- info: def Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter : {X : Type} →
+/--
+info: def Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter : {X : Type} →
   {Y : X → Type} →
     [DecidableEq X] →
       {Node : Type} →
@@ -390,7 +391,9 @@ fun {X} {Y} [DecidableEq X] {Node} [(x : X) → Fintype (Y x)] {K} setup R Class
           ∃ Valid children,
             (∀ (l : CertiFri.Oracle.Log Y) (n : Node), Valid l n → Leaf n → Holds n) ∧
               (∀ (l : CertiFri.Oracle.Log Y) (n : Node), Valid l n → ¬Leaf n → Witnessed n (children l n)) ∧
-                (∀ (l : CertiFri.Oracle.Log Y) (n : Node), R.Good l n → Valid l n ∧ children l n = R.children l n) ∧
+                (∀ (l : CertiFri.Oracle.Log Y) (n : Node),
+                    Ix.Cert.Aggr.Recursion.Accepts R.verifier l n →
+                      R.Good l n → Valid l n ∧ children l n = R.children l n) ∧
                   ∀ (k : ℕ),
                     CertiFri.Oracle.OracleComp.prob
                         (fun r l =>
@@ -406,7 +409,8 @@ fun {X} {Y} [DecidableEq X] {Node} [(x : X) → Fintype (Y x)] {K} setup R Class
                         (Ix.Cert.Aggr.Recursion.experiment R.verifier (Ix.Cert.Aggr.Recursion.afterSetup setup adv)
                           root)
                         [] ≤
-                      κ k Q -/
+                      κ k Q
+-/
 #guard_msgs (whitespace := lax) in #print Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter
 /-- info: @[reducible] def Ix.Cert.Aggr.Recursion.AdversaryClass : {X : Type} → (X → Type) → Type → Type → Type 1 :=
 fun {X} Y K Node => (A : Type) → (K → CertiFri.Oracle.OracleComp Y A) → (K × A → Node) → Prop -/
@@ -425,7 +429,8 @@ fun {X} Y K Node => (A : Type) → (K → CertiFri.Oracle.OracleComp Y A) → (K
                   (Ix.Cert.Aggr.Recursion.experiment R.verifier (Ix.Cert.Aggr.Recursion.afterSetup setup adv) root) [] ≤
                 κ₀ Q + κ Q -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.Recursion.prob_children_not_holds_le
-/-- info: @Ix.Cert.Aggr.Recursion.prob_leaves_not_holds_le : ∀ {X : Type} {Y : X → Type} [inst : DecidableEq X] {Node : Type}
+/--
+info: @Ix.Cert.Aggr.Recursion.prob_leaves_not_holds_le : ∀ {X : Type} {Y : X → Type} [inst : DecidableEq X] {Node : Type}
   [inst_1 : (x : X) → Fintype (Y x)] [∀ (x : X), Nonempty (Y x)] {K : Type} {setup : CertiFri.Oracle.OracleComp Y K}
   {R : Ix.Cert.Aggr.Recursion.RecSystem Y Node} {Class : Ix.Cert.Aggr.Recursion.AdversaryClass Y K Node}
   {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop} {κ₀ : ℕ → ℝ} {κ : ℕ → ℕ → ℝ},
@@ -438,7 +443,8 @@ fun {X} Y K Node => (A : Type) → (K → CertiFri.Oracle.OracleComp Y A) → (K
               ∀ (d : ℕ),
                 ∃ Valid children,
                   (∀ (l : CertiFri.Oracle.Log Y) (n : Node), Valid l n → ¬Leaf n → Witnessed n (children l n)) ∧
-                    (∀ (l : CertiFri.Oracle.Log Y) (n : Node), R.Good l n → children l n = R.children l n) ∧
+                    (∀ (l : CertiFri.Oracle.Log Y) (n : Node),
+                        Ix.Cert.Aggr.Recursion.Accepts R.verifier l n → R.Good l n → children l n = R.children l n) ∧
                       CertiFri.Oracle.OracleComp.prob
                           (fun r l =>
                             r.2 = true ∧
@@ -451,7 +457,8 @@ fun {X} Y K Node => (A : Type) → (K → CertiFri.Oracle.OracleComp Y A) → (K
                           (Ix.Cert.Aggr.Recursion.experiment R.verifier (Ix.Cert.Aggr.Recursion.afterSetup setup adv)
                             root)
                           [] ≤
-                        κ₀ Q + ∑ k, κ (↑k) Q -/
+                        κ₀ Q + ∑ k, κ (↑k) Q
+-/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.Recursion.prob_leaves_not_holds_le
 /-- info: @Ix.Cert.Aggr.Recursion.childSound_of_forall : ∀ {X : Type} {Y : X → Type} [inst : DecidableEq X] {Node : Type}
   [inst_1 : (x : X) → Fintype (Y x)] [∀ (x : X), Nonempty (Y x)] {K : Type} (setup : CertiFri.Oracle.OracleComp Y K)
@@ -464,7 +471,8 @@ fun {X} Y K Node => (A : Type) → (K → CertiFri.Oracle.OracleComp Y A) → (K
     (CertiFri.Oracle.OracleComp.pure ()) Ix.Cert.Aggr.Recursion.falseChild
     (Ix.Cert.Aggr.Recursion.allAdversaries Unit Bool) (fun b => b = true) fun x => 0 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.Recursion.not_childSound_acceptAll
-/-- info: @Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd : ∀ {vkA vkV : ByteArray} {kA kV : CertiFri.P3.Wire.Key}
+/--
+info: @Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd : ∀ {vkA vkV : ByteArray} {kA kV : CertiFri.P3.Wire.Key}
   {TA TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
   {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {idx : ℕ},
   CertiFri.P3.Wire.decodeKey vkA = some kA →
@@ -499,14 +507,7 @@ fun {X} Y K Node => (A : Type) → (K → CertiFri.Oracle.OracleComp Y A) → (K
                             (Ix.Cert.Aggr.RecursionPinned.nodeQueries (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
                               (sysV.withFixedCommit default) TV)
                             vV),
-                          ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-                            (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
-                            (dec :
-                              List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                ℕ → Ix.Cert.Aggr.Recursion.ByteNode)
-                            (childrenOf :
-                              List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                List Ix.Cert.Aggr.Recursion.ByteNode)
+                          ∀
                             (children :
                               CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns →
                                 Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode)
@@ -518,59 +519,54 @@ fun {X} Y K Node => (A : Type) → (K → CertiFri.Oracle.OracleComp Y A) → (K
                               Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
                                 (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
                                 Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls;
-                            Ix.Cert.Aggr.RecursionIx.ChildArgsDecode preparedA dec childrenOf →
-                              Ix.Cert.Aggr.RecursionIx.AggregateExecution preparedA
-                                  (Ix.Cert.Aggr.RecursionIx.IsAggrNode kA kV) R argsOf childrenOf →
-                                ∀
-                                  (Class :
-                                    Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
-                                      (CertiFri.P3.Digest × CertiFri.P3.Digest) Ix.Cert.Aggr.Recursion.ByteNode)
-                                  (κ : ℕ → ℝ),
-                                  Ix.Cert.Aggr.Recursion.ChildSoundAfter
-                                      (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default) TA
-                                        (sysV.withFixedCommit default) TV)
-                                      R Class (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV idx) κ →
-                                    ∀ (A : Type)
-                                      (adv :
-                                        CertiFri.P3.Digest × CertiFri.P3.Digest →
-                                          CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
-                                      (Q : ℕ),
-                                      (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest), (adv k).QueryBound Q) →
-                                        ∀
-                                          (root :
-                                            (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
-                                              Ix.Cert.Aggr.Recursion.ByteNode),
-                                          Class A adv root →
-                                            have NS :=
-                                              CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel
-                                                  (sysA.withFixedCommit default) TA +
-                                                CertiFri.Exec.Stark.fixedRootQueries
-                                                  CertiFri.P3.GoldilocksExt3.starkModel (sysV.withFixedCommit default)
-                                                  TV;
-                                            CertiFri.Oracle.OracleComp.prob
-                                                (fun r l =>
-                                                  r.2 = true ∧
-                                                    Ix.Cert.Aggr.RecursionConsumer.ConsumerFails kA kV idx R.children
-                                                      (root r.1) 1 l)
-                                                (Ix.Cert.Aggr.Recursion.experiment R.verifier
-                                                  (Ix.Cert.Aggr.Recursion.afterSetup
-                                                    (Ix.Cert.Aggr.RecursionPinned.twoKeySetup
-                                                      (sysA.withFixedCommit default) TA (sysV.withFixedCommit default)
-                                                      TV)
-                                                    adv)
-                                                  root)
-                                                [] ≤
-                                              ∑ i,
-                                                  Ix.Cert.Aggr.RecursionPinned.twoKeyErr
-                                                    (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
-                                                    (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
-                                                    (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV
-                                                    (Ix.Cert.Aggr.RecursionPinned.vmKeyedErr
-                                                      (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
-                                                      (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA
-                                                      TV)
-                                                    i (NS + (NS + (Q + R.verifier.queries) + R.verifier.queries)) +
-                                                κ Q -/
+                            ∀
+                              (Class :
+                                Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
+                                  (CertiFri.P3.Digest × CertiFri.P3.Digest) Ix.Cert.Aggr.Recursion.ByteNode)
+                              (κ : ℕ → ℝ),
+                              Ix.Cert.Aggr.Recursion.ChildSoundAfter
+                                  (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default) TA
+                                    (sysV.withFixedCommit default) TV)
+                                  R Class (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV idx) κ →
+                                ∀ (A : Type)
+                                  (adv :
+                                    CertiFri.P3.Digest × CertiFri.P3.Digest →
+                                      CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                                  (Q : ℕ),
+                                  (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest), (adv k).QueryBound Q) →
+                                    ∀
+                                      (root :
+                                        (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
+                                          Ix.Cert.Aggr.Recursion.ByteNode),
+                                      Class A adv root →
+                                        have NS :=
+                                          CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel
+                                              (sysA.withFixedCommit default) TA +
+                                            CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel
+                                              (sysV.withFixedCommit default) TV;
+                                        CertiFri.Oracle.OracleComp.prob
+                                            (fun r l =>
+                                              r.2 = true ∧
+                                                Ix.Cert.Aggr.RecursionConsumer.ConsumerFails kA kV idx R.children
+                                                  (root r.1) 1 l)
+                                            (Ix.Cert.Aggr.Recursion.experiment R.verifier
+                                              (Ix.Cert.Aggr.Recursion.afterSetup
+                                                (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default)
+                                                  TA (sysV.withFixedCommit default) TV)
+                                                adv)
+                                              root)
+                                            [] ≤
+                                          ∑ i,
+                                              Ix.Cert.Aggr.RecursionPinned.twoKeyErr
+                                                (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                                                (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                                                (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV
+                                                (Ix.Cert.Aggr.RecursionPinned.vmKeyedErr
+                                                  (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                                                  (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV)
+                                                i (NS + (NS + (Q + R.verifier.queries) + R.verifier.queries)) +
+                                            κ Q
+-/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd
 /-- info: 'Ix.Cert.Aggr.Recursion.prob_children_not_holds_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_children_not_holds_le
@@ -630,7 +626,8 @@ fun kA kV sysV TV idx c =>
  Classical.choice,
  Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd
-/-- info: @Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd_formal : ∀ {vkA vkV : ByteArray}
+/--
+info: @Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd_formal : ∀ {vkA vkV : ByteArray}
   {kA kV : CertiFri.P3.Wire.Key} {TA : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
   {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {groups : List (String × List String)}
   {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F},
@@ -680,14 +677,7 @@ fun kA kV sysV TV idx c =>
                                         (Ix.Cert.Aggr.RecursionPinned.nodeQueries
                                           (Ix.Cert.MultiStark.Pinned.aiurProfile kV) (sysV.withFixedCommit default) TV)
                                         vV),
-                                      ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-                                        (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
-                                        (dec :
-                                          List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                            ℕ → Ix.Cert.Aggr.Recursion.ByteNode)
-                                        (childrenOf :
-                                          List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                            List Ix.Cert.Aggr.Recursion.ByteNode)
+                                      ∀
                                         (children :
                                           CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns →
                                             Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode)
@@ -701,70 +691,65 @@ fun kA kV sysV TV idx c =>
                                             (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
                                             (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
                                             Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls;
-                                        Ix.Cert.Aggr.RecursionIx.ChildArgsDecode preparedA dec childrenOf →
-                                          Ix.Cert.Aggr.RecursionIx.AggregateExecution preparedA
-                                              (Ix.Cert.Aggr.RecursionIx.IsAggrNode kA kV) R argsOf childrenOf →
-                                            ∀
-                                              (Class :
-                                                Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
-                                                  (CertiFri.P3.Digest × CertiFri.P3.Digest)
-                                                  Ix.Cert.Aggr.Recursion.ByteNode)
-                                              (κ : ℕ → ℝ),
-                                              Ix.Cert.Aggr.Recursion.ChildSoundAfter
-                                                  (Ix.Cert.Aggr.RecursionPinned.twoKeySetup
-                                                    (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
-                                                  R Class
-                                                  (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV
-                                                    Ix.Cert.MultiStark.FormalKey.entryIndex)
-                                                  κ →
-                                                ∀ (A : Type)
-                                                  (adv :
-                                                    CertiFri.P3.Digest × CertiFri.P3.Digest →
-                                                      CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
-                                                  (Q : ℕ),
-                                                  (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest),
-                                                      (adv k).QueryBound Q) →
-                                                    ∀
-                                                      (root :
-                                                        (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
-                                                          Ix.Cert.Aggr.Recursion.ByteNode),
-                                                      Class A adv root →
-                                                        have NS :=
-                                                          CertiFri.Exec.Stark.fixedRootQueries
-                                                              CertiFri.P3.GoldilocksExt3.starkModel
-                                                              (sysA.withFixedCommit default) TA +
-                                                            CertiFri.Exec.Stark.fixedRootQueries
-                                                              CertiFri.P3.GoldilocksExt3.starkModel
-                                                              (sysV.withFixedCommit default) TV;
-                                                        CertiFri.Oracle.OracleComp.prob
-                                                            (fun r l =>
-                                                              r.2 = true ∧
-                                                                Ix.Cert.Aggr.RecursionConsumer.ConsumerFails kA kV
-                                                                  Ix.Cert.MultiStark.FormalKey.entryIndex R.children
-                                                                  (root r.1) 1 l)
-                                                            (Ix.Cert.Aggr.Recursion.experiment R.verifier
-                                                              (Ix.Cert.Aggr.Recursion.afterSetup
-                                                                (Ix.Cert.Aggr.RecursionPinned.twoKeySetup
-                                                                  (sysA.withFixedCommit default) TA
-                                                                  (sysV.withFixedCommit default) TV)
-                                                                adv)
-                                                              root)
-                                                            [] ≤
-                                                          ∑ i,
-                                                              Ix.Cert.Aggr.RecursionPinned.twoKeyErr
-                                                                (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
-                                                                (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
-                                                                (sysA.withFixedCommit default)
-                                                                (sysV.withFixedCommit default) TA TV
-                                                                (Ix.Cert.Aggr.RecursionPinned.vmKeyedErr
-                                                                  (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
-                                                                  (sysA.withFixedCommit default)
-                                                                  (sysV.withFixedCommit default) TA TV)
-                                                                i
-                                                                (NS +
-                                                                  (NS + (Q + R.verifier.queries) +
-                                                                    R.verifier.queries)) +
-                                                            κ Q -/
+                                        ∀
+                                          (Class :
+                                            Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
+                                              (CertiFri.P3.Digest × CertiFri.P3.Digest) Ix.Cert.Aggr.Recursion.ByteNode)
+                                          (κ : ℕ → ℝ),
+                                          Ix.Cert.Aggr.Recursion.ChildSoundAfter
+                                              (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default)
+                                                TA (sysV.withFixedCommit default) TV)
+                                              R Class
+                                              (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV
+                                                Ix.Cert.MultiStark.FormalKey.entryIndex)
+                                              κ →
+                                            ∀ (A : Type)
+                                              (adv :
+                                                CertiFri.P3.Digest × CertiFri.P3.Digest →
+                                                  CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                                              (Q : ℕ),
+                                              (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest), (adv k).QueryBound Q) →
+                                                ∀
+                                                  (root :
+                                                    (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
+                                                      Ix.Cert.Aggr.Recursion.ByteNode),
+                                                  Class A adv root →
+                                                    have NS :=
+                                                      CertiFri.Exec.Stark.fixedRootQueries
+                                                          CertiFri.P3.GoldilocksExt3.starkModel
+                                                          (sysA.withFixedCommit default) TA +
+                                                        CertiFri.Exec.Stark.fixedRootQueries
+                                                          CertiFri.P3.GoldilocksExt3.starkModel
+                                                          (sysV.withFixedCommit default) TV;
+                                                    CertiFri.Oracle.OracleComp.prob
+                                                        (fun r l =>
+                                                          r.2 = true ∧
+                                                            Ix.Cert.Aggr.RecursionConsumer.ConsumerFails kA kV
+                                                              Ix.Cert.MultiStark.FormalKey.entryIndex R.children
+                                                              (root r.1) 1 l)
+                                                        (Ix.Cert.Aggr.Recursion.experiment R.verifier
+                                                          (Ix.Cert.Aggr.Recursion.afterSetup
+                                                            (Ix.Cert.Aggr.RecursionPinned.twoKeySetup
+                                                              (sysA.withFixedCommit default) TA
+                                                              (sysV.withFixedCommit default) TV)
+                                                            adv)
+                                                          root)
+                                                        [] ≤
+                                                      ∑ i,
+                                                          Ix.Cert.Aggr.RecursionPinned.twoKeyErr
+                                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                                                            (sysA.withFixedCommit default)
+                                                            (sysV.withFixedCommit default) TA TV
+                                                            (Ix.Cert.Aggr.RecursionPinned.vmKeyedErr
+                                                              (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                                                              (sysA.withFixedCommit default)
+                                                              (sysV.withFixedCommit default) TA TV)
+                                                            i
+                                                            (NS +
+                                                              (NS + (Q + R.verifier.queries) + R.verifier.queries)) +
+                                                        κ Q
+-/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd_formal
 /-- info: 'Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd_formal' depends on axioms: [propext,
  Classical.choice,
@@ -805,7 +790,8 @@ fun preparedA dec childrenOf =>
     preparedA.ObsFn Ix.Cert.Aggr.ixAggrEntry args value heap cs →
       childrenOf cs = Ix.Cert.Aggr.RecursionIx.decodedChildren dec cs -/
 #guard_msgs (whitespace := lax) in #print Ix.Cert.Aggr.RecursionIx.ChildArgsDecode
-/-- info: structure Ix.Cert.Aggr.RecursionIx.AggregateExecution (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
+/--
+info: structure Ix.Cert.Aggr.RecursionIx.AggregateExecution (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
   (isAggr : Ix.Cert.Aggr.Recursion.ByteNode → Prop)
   (R : Ix.Cert.Aggr.Recursion.RecSystem CertiFri.P3.ByteOracle.ByteAns Ix.Cert.Aggr.Recursion.ByteNode)
   (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
@@ -818,9 +804,10 @@ fields:
   Ix.Cert.Aggr.RecursionIx.AggregateExecution.execution : ∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns)
       (n : Ix.Cert.Aggr.Recursion.ByteNode),
       isAggr n →
-        R.Good l n →
-          ∃ value heap cs,
-            preparedA.ObsFn Ix.Cert.Aggr.ixAggrEntry (argsOf n.2.1) value heap cs ∧ R.children l n = childrenOf cs
+        Ix.Cert.Aggr.Recursion.Accepts R.verifier l n →
+          R.Good l n →
+            ∃ value heap cs,
+              preparedA.ObsFn Ix.Cert.Aggr.ixAggrEntry (argsOf n.2.1) value heap cs ∧ R.children l n = childrenOf cs
 constructor:
   Ix.Cert.Aggr.RecursionIx.AggregateExecution.mk {preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram}
     {isAggr : Ix.Cert.Aggr.Recursion.ByteNode → Prop}
@@ -833,12 +820,16 @@ constructor:
     (execution :
       ∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns) (n : Ix.Cert.Aggr.Recursion.ByteNode),
         isAggr n →
-          R.Good l n →
-            ∃ value heap cs,
-              preparedA.ObsFn Ix.Cert.Aggr.ixAggrEntry (argsOf n.2.1) value heap cs ∧ R.children l n = childrenOf cs) :
-    Ix.Cert.Aggr.RecursionIx.AggregateExecution preparedA isAggr R argsOf childrenOf -/
+          Ix.Cert.Aggr.Recursion.Accepts R.verifier l n →
+            R.Good l n →
+              ∃ value heap cs,
+                preparedA.ObsFn Ix.Cert.Aggr.ixAggrEntry (argsOf n.2.1) value heap cs ∧
+                  R.children l n = childrenOf cs) :
+    Ix.Cert.Aggr.RecursionIx.AggregateExecution preparedA isAggr R argsOf childrenOf
+-/
 #guard_msgs (whitespace := lax) in #print Ix.Cert.Aggr.RecursionIx.AggregateExecution
-/-- info: @Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth : ∀ {vkA vkV : ByteArray}
+/--
+info: @Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth : ∀ {vkA vkV : ByteArray}
   {kA kV : CertiFri.P3.Wire.Key} {TA TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
   {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {idx : ℕ},
   CertiFri.P3.Wire.decodeKey vkA = some kA →
@@ -875,9 +866,6 @@ constructor:
                             vV),
                           ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
                             (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
-                            (dec :
-                              List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                ℕ → Ix.Cert.Aggr.Recursion.ByteNode)
                             (childrenOf :
                               List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
                                 List Ix.Cert.Aggr.Recursion.ByteNode)
@@ -892,80 +880,80 @@ constructor:
                               Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
                                 (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
                                 Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls;
-                            Ix.Cert.Aggr.RecursionIx.ChildArgsDecode preparedA dec childrenOf →
-                              ∀
-                                (Class :
-                                  Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
-                                    (CertiFri.P3.Digest × CertiFri.P3.Digest) Ix.Cert.Aggr.Recursion.ByteNode)
-                                (κ : ℕ → ℕ → ℝ),
-                                Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter
-                                    (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default) TA
-                                      (sysV.withFixedCommit default) TV)
-                                    R Class (Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV)
-                                    (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV idx)
-                                    (Ix.Cert.Aggr.RecursionPcdDepth.AggrWitnessed preparedA argsOf childrenOf kA kV) κ →
-                                  ∀ (A : Type)
-                                    (adv :
-                                      CertiFri.P3.Digest × CertiFri.P3.Digest →
-                                        CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
-                                    (Q : ℕ),
-                                    (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest), (adv k).QueryBound Q) →
-                                      ∀
-                                        (root :
-                                          (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
-                                            Ix.Cert.Aggr.Recursion.ByteNode),
-                                        Class A adv root →
-                                          ∀ (d : ℕ),
-                                            have NS :=
+                            ∀
+                              (Class :
+                                Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
+                                  (CertiFri.P3.Digest × CertiFri.P3.Digest) Ix.Cert.Aggr.Recursion.ByteNode)
+                              (κ : ℕ → ℕ → ℝ),
+                              Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter
+                                  (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default) TA
+                                    (sysV.withFixedCommit default) TV)
+                                  R Class (Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV)
+                                  (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV idx)
+                                  (Ix.Cert.Aggr.RecursionPcdDepth.AggrWitnessed preparedA argsOf childrenOf kA kV) κ →
+                                ∀ (A : Type)
+                                  (adv :
+                                    CertiFri.P3.Digest × CertiFri.P3.Digest →
+                                      CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                                  (Q : ℕ),
+                                  (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest), (adv k).QueryBound Q) →
+                                    ∀
+                                      (root :
+                                        (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
+                                          Ix.Cert.Aggr.Recursion.ByteNode),
+                                      Class A adv root →
+                                        ∀ (d : ℕ),
+                                          have NS :=
+                                            CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel
+                                                (sysA.withFixedCommit default) TA +
                                               CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel
-                                                  (sysA.withFixedCommit default) TA +
-                                                CertiFri.Exec.Stark.fixedRootQueries
-                                                  CertiFri.P3.GoldilocksExt3.starkModel (sysV.withFixedCommit default)
-                                                  TV;
-                                            ∃ Valid ch,
+                                                (sysV.withFixedCommit default) TV;
+                                          ∃ Valid ch,
+                                            (∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns)
+                                                (n : Ix.Cert.Aggr.Recursion.ByteNode),
+                                                Valid l n →
+                                                  ¬Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV n →
+                                                    Ix.Cert.Aggr.RecursionPcdDepth.AggrWitnessed preparedA argsOf
+                                                      childrenOf kA kV n (ch l n)) ∧
                                               (∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns)
                                                   (n : Ix.Cert.Aggr.Recursion.ByteNode),
-                                                  Valid l n →
-                                                    ¬Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV n →
-                                                      Ix.Cert.Aggr.RecursionPcdDepth.AggrWitnessed preparedA argsOf
-                                                        childrenOf kA kV n (ch l n)) ∧
-                                                (∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns)
-                                                    (n : Ix.Cert.Aggr.Recursion.ByteNode),
+                                                  Ix.Cert.Aggr.Recursion.Accepts R.verifier l n →
                                                     R.Good l n →
                                                       ¬Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV n →
                                                         ch l n = R.children l n) ∧
-                                                  (∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns)
-                                                      (n : Ix.Cert.Aggr.Recursion.ByteNode),
-                                                      Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV n → ch l n = []) ∧
-                                                    CertiFri.Oracle.OracleComp.prob
-                                                        (fun r l =>
-                                                          r.2 = true ∧
-                                                            Ix.Cert.Aggr.RecursionConsumer.ConsumerFails kA kV idx ch
-                                                              (root r.1) d l)
-                                                        (Ix.Cert.Aggr.Recursion.experiment R.verifier
-                                                          (Ix.Cert.Aggr.Recursion.afterSetup
-                                                            (Ix.Cert.Aggr.RecursionPinned.twoKeySetup
-                                                              (sysA.withFixedCommit default) TA
-                                                              (sysV.withFixedCommit default) TV)
-                                                            adv)
-                                                          root)
-                                                        [] ≤
-                                                      ∑ i,
-                                                          Ix.Cert.Aggr.RecursionPinned.twoKeyErr
-                                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                                                (∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns)
+                                                    (n : Ix.Cert.Aggr.Recursion.ByteNode),
+                                                    Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV n → ch l n = []) ∧
+                                                  CertiFri.Oracle.OracleComp.prob
+                                                      (fun r l =>
+                                                        r.2 = true ∧
+                                                          Ix.Cert.Aggr.RecursionConsumer.ConsumerFails kA kV idx ch
+                                                            (root r.1) d l)
+                                                      (Ix.Cert.Aggr.Recursion.experiment R.verifier
+                                                        (Ix.Cert.Aggr.Recursion.afterSetup
+                                                          (Ix.Cert.Aggr.RecursionPinned.twoKeySetup
+                                                            (sysA.withFixedCommit default) TA
+                                                            (sysV.withFixedCommit default) TV)
+                                                          adv)
+                                                        root)
+                                                      [] ≤
+                                                    ∑ i,
+                                                        Ix.Cert.Aggr.RecursionPinned.twoKeyErr
+                                                          (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                                                          (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                                                          (sysA.withFixedCommit default) (sysV.withFixedCommit default)
+                                                          TA TV
+                                                          (Ix.Cert.Aggr.RecursionPinned.vmKeyedErr
                                                             (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
                                                             (sysA.withFixedCommit default)
-                                                            (sysV.withFixedCommit default) TA TV
-                                                            (Ix.Cert.Aggr.RecursionPinned.vmKeyedErr
-                                                              (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
-                                                              (sysA.withFixedCommit default)
-                                                              (sysV.withFixedCommit default) TA TV)
-                                                            i
-                                                            (NS +
-                                                              (NS + (Q + R.verifier.queries) + R.verifier.queries)) +
-                                                        ∑ k, κ (↑k) Q -/
+                                                            (sysV.withFixedCommit default) TA TV)
+                                                          i
+                                                          (NS + (NS + (Q + R.verifier.queries) + R.verifier.queries)) +
+                                                      ∑ k, κ (↑k) Q
+-/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth
-/-- info: @Ix.Cert.Aggr.RecursionPcdDepth.ix_consumer_depth_le : ∀ {PA : CertiFri.Stark.Profile} {kA kV : CertiFri.P3.Wire.Key}
+/--
+info: @Ix.Cert.Aggr.RecursionPcdDepth.ix_consumer_depth_le : ∀ {PA : CertiFri.Stark.Profile} {kA kV : CertiFri.P3.Wire.Key}
   {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
   {TA TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks} {NA NV : ℕ}
   {vA vV :
@@ -1010,10 +998,14 @@ constructor:
                           Ix.Cert.Aggr.RecursionPcdDepth.AggrWitnessed preparedA argsOf childrenOf kA kV n
                             (children l n)) ∧
                     (∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns) (n : Ix.Cert.Aggr.Recursion.ByteNode),
-                        (Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem PA (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA
-                                kV Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV childrenR callsR).Good
+                        Ix.Cert.Aggr.Recursion.Accepts
+                            (Ix.Cert.Aggr.RecursionPinned.twoKeyVerifier PA (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                              kA kV Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV)
                             l n →
-                          ¬Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV n → children l n = childrenR l n) ∧
+                          (Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem PA (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA
+                                  kV Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV childrenR callsR).Good
+                              l n →
+                            ¬Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV n → children l n = childrenR l n) ∧
                       (∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns) (n : Ix.Cert.Aggr.Recursion.ByteNode),
                           Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV n → children l n = []) ∧
                         CertiFri.Oracle.OracleComp.prob
@@ -1025,7 +1017,8 @@ constructor:
                                 kA kV Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV)
                               (Ix.Cert.Aggr.Recursion.afterSetup setup adv) root)
                             [] ≤
-                          κ₀ Q + ∑ k, κ (↑k) Q -/
+                          κ₀ Q + ∑ k, κ (↑k) Q
+-/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdDepth.ix_consumer_depth_le
 /-- info: @Ix.Cert.Aggr.RecursionPcdDepth.ix_consumer_one_le : ∀ {PA : CertiFri.Stark.Profile} {kA kV : CertiFri.P3.Wire.Key}
   {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
@@ -1077,29 +1070,39 @@ constructor:
                     [] ≤
                   κ₀ Q + κ 0 Q -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdDepth.ix_consumer_one_le
-/-- info: @Ix.Cert.Aggr.RecursionPcdDepth.childSound_of_childKnowledge : ∀ {X : Type} {Y : X → Type} [inst : DecidableEq X]
-  {Node : Type} [inst_1 : (x : X) → Fintype (Y x)] {K : Type} {setup : CertiFri.Oracle.OracleComp Y K}
-  {R : Ix.Cert.Aggr.Recursion.RecSystem Y Node} {Class : Ix.Cert.Aggr.Recursion.AdversaryClass Y K Node}
-  {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop} {κ : ℕ → ℕ → ℝ},
+/--
+info: @Ix.Cert.Aggr.RecursionPcdDepth.childSound_of_childKnowledge : ∀ {X : Type} {Y : X → Type} [inst : DecidableEq X]
+  {Node : Type} [inst_1 : (x : X) → Fintype (Y x)] [∀ (x : X), Nonempty (Y x)] {K : Type}
+  {setup : CertiFri.Oracle.OracleComp Y K} {R : Ix.Cert.Aggr.Recursion.RecSystem Y Node}
+  {Class : Ix.Cert.Aggr.Recursion.AdversaryClass Y K Node} {Leaf Holds : Node → Prop}
+  {Witnessed : Node → List Node → Prop} {κ : ℕ → ℕ → ℝ},
   Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ →
-    (∀ (n : Node), ¬Leaf n → Holds n) → Ix.Cert.Aggr.Recursion.ChildSoundAfter setup R Class Holds (κ 0) -/
+    (∀ (n : Node), ¬Leaf n → Holds n) → Ix.Cert.Aggr.Recursion.ChildSoundAfter setup R Class Holds (κ 0)
+-/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdDepth.childSound_of_childKnowledge
-/-- info: @Ix.Cert.Aggr.RecursionPcdDepth.childKnowledge_of_forall : ∀ {X : Type} {Y : X → Type} [inst : DecidableEq X]
+/--
+info: @Ix.Cert.Aggr.RecursionPcdDepth.childKnowledge_of_forall : ∀ {X : Type} {Y : X → Type} [inst : DecidableEq X]
   {Node : Type} [inst_1 : (x : X) → Fintype (Y x)] [∀ (x : X), Nonempty (Y x)] {K : Type}
   (setup : CertiFri.Oracle.OracleComp Y K) (R : Ix.Cert.Aggr.Recursion.RecSystem Y Node)
   (Class : Ix.Cert.Aggr.Recursion.AdversaryClass Y K Node) (Leaf Holds : Node → Prop)
   (Witnessed : Node → List Node → Prop),
-  (∀ (l : CertiFri.Oracle.Log Y) (n : Node), R.Good l n → Leaf n → Holds n) →
-    (∀ (l : CertiFri.Oracle.Log Y) (n : Node), R.Good l n → ¬Leaf n → Witnessed n (R.children l n)) →
-      (∀ (l : CertiFri.Oracle.Log Y) (n : Node), R.Good l n → ∀ c ∈ R.children l n, R.Good l c) →
-        Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter setup R Class Leaf Holds Witnessed fun x x_1 => 0 -/
+  (∀ (l : CertiFri.Oracle.Log Y) (n : Node),
+      Ix.Cert.Aggr.Recursion.Accepts R.verifier l n → R.Good l n → Leaf n → Holds n) →
+    (∀ (l : CertiFri.Oracle.Log Y) (n : Node),
+        Ix.Cert.Aggr.Recursion.Accepts R.verifier l n → R.Good l n → ¬Leaf n → Witnessed n (R.children l n)) →
+      (∀ (l : CertiFri.Oracle.Log Y) (n : Node),
+          Ix.Cert.Aggr.Recursion.Accepts R.verifier l n →
+            R.Good l n → ∀ c ∈ R.children l n, Ix.Cert.Aggr.Recursion.Accepts R.verifier l c ∧ R.Good l c) →
+        Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter setup R Class Leaf Holds Witnessed fun x x_1 => 0
+-/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdDepth.childKnowledge_of_forall
 /-- info: Ix.Cert.Aggr.RecursionPcdDepth.falseChild_childKnowledge : Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter
   (CertiFri.Oracle.OracleComp.pure ()) Ix.Cert.Aggr.Recursion.falseChild
   (Ix.Cert.Aggr.Recursion.allAdversaries Unit Bool) (fun b => b = false) (fun b => b = false) (fun x cs => cs = [false])
   fun x x_1 => 0 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdDepth.falseChild_childKnowledge
-/-- info: @Ix.Cert.Aggr.RecursionPcdDepth.ixChildKnowledge_of_closed : ∀ {PA : CertiFri.Stark.Profile}
+/--
+info: @Ix.Cert.Aggr.RecursionPcdDepth.ixChildKnowledge_of_closed : ∀ {PA : CertiFri.Stark.Profile}
   {kA kV : CertiFri.P3.Wire.Key} {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
   {TA TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks} {NA NV : ℕ}
   {vA vV :
@@ -1127,24 +1130,38 @@ constructor:
         Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls)
       argsOf childrenOf →
     (∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns) (n : Ix.Cert.Aggr.Recursion.ByteNode),
-        (Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem PA (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
-                Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls).Good
+        Ix.Cert.Aggr.Recursion.Accepts
+            (Ix.Cert.Aggr.RecursionPinned.twoKeyVerifier PA (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
+              Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV)
             l n →
-          Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV idx n) →
-      (∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns) (n : Ix.Cert.Aggr.Recursion.ByteNode),
           (Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem PA (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
                   Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls).Good
               l n →
-            ∀ c ∈ children l n,
-              (Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem PA (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
+            Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV n →
+              Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV idx n) →
+      (∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns) (n : Ix.Cert.Aggr.Recursion.ByteNode),
+          Ix.Cert.Aggr.Recursion.Accepts
+              (Ix.Cert.Aggr.RecursionPinned.twoKeyVerifier PA (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
+                Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV)
+              l n →
+            (Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem PA (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
                     Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls).Good
-                l c) →
+                l n →
+              ∀ c ∈ children l n,
+                Ix.Cert.Aggr.Recursion.Accepts
+                    (Ix.Cert.Aggr.RecursionPinned.twoKeyVerifier PA (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
+                      Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV)
+                    l c ∧
+                  (Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem PA (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
+                        Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls).Good
+                    l c) →
         Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter setup
           (Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem PA (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
             Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls)
           Class (Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV)
           (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV idx)
-          (Ix.Cert.Aggr.RecursionPcdDepth.AggrWitnessed preparedA argsOf childrenOf kA kV) fun x x_1 => 0 -/
+          (Ix.Cert.Aggr.RecursionPcdDepth.AggrWitnessed preparedA argsOf childrenOf kA kV) fun x x_1 => 0
+-/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdDepth.ixChildKnowledge_of_closed
 /-- info: @Ix.Cert.Aggr.RecursionPcdDepth.not_childKnowledge_leafChild : ∀ {κ : ℕ → ℕ → ℝ},
   κ 0 0 < 1 →
@@ -1392,7 +1409,8 @@ fun PA PV b =>
       (∀ (i : ι) (x : X), wt i x ≤ B i) →
         Ix.Cert.Aggr.Recursion.RootKnowledgeAfter setup R fun Q => κ₀ Q fun i => Q * B i -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.Recursion.rootKnowledgeAfter_of_load
-/-- info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_tight : ∀ {vkA vkV : ByteArray}
+/--
+info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_tight : ∀ {vkA vkV : ByteArray}
   {kA kV : CertiFri.P3.Wire.Key} {TA TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
   {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {idx : ℕ},
   CertiFri.P3.Wire.decodeKey vkA = some kA →
@@ -1427,14 +1445,7 @@ fun PA PV b =>
                             (Ix.Cert.Aggr.RecursionPinned.nodeQueries (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
                               (sysV.withFixedCommit default) TV)
                             vV),
-                          ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-                            (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
-                            (dec :
-                              List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                ℕ → Ix.Cert.Aggr.Recursion.ByteNode)
-                            (childrenOf :
-                              List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                List Ix.Cert.Aggr.Recursion.ByteNode)
+                          ∀
                             (children :
                               CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns →
                                 Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode)
@@ -1446,275 +1457,32 @@ fun PA PV b =>
                               Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
                                 (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
                                 Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls;
-                            Ix.Cert.Aggr.RecursionIx.ChildArgsDecode preparedA dec childrenOf →
-                              Ix.Cert.Aggr.RecursionIx.AggregateExecution preparedA
-                                  (Ix.Cert.Aggr.RecursionIx.IsAggrNode kA kV) R argsOf childrenOf →
-                                ∀
-                                  (Class :
-                                    Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
-                                      (CertiFri.P3.Digest × CertiFri.P3.Digest) Ix.Cert.Aggr.Recursion.ByteNode)
-                                  (κ : ℕ → ℝ),
-                                  Ix.Cert.Aggr.Recursion.ChildSoundAfter
-                                      (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default) TA
-                                        (sysV.withFixedCommit default) TV)
-                                      R Class (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV idx) κ →
-                                    ∀ (A : Type)
-                                      (adv :
-                                        CertiFri.P3.Digest × CertiFri.P3.Digest →
-                                          CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
-                                      (Q : ℕ),
-                                      (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest), (adv k).QueryBound Q) →
-                                        ∀
-                                          (root :
-                                            (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
-                                              Ix.Cert.Aggr.Recursion.ByteNode),
-                                          Class A adv root →
-                                            ∀ (W : Bool → ℕ),
-                                              Ix.Cert.Aggr.Recursion.LoadBounded
-                                                  (Ix.Cert.Aggr.RecursionPinnedTight.twoKeyLoad
-                                                    (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
-                                                    (Ix.Cert.MultiStark.Pinned.aiurProfile kV))
-                                                  W A adv root →
-                                                have NS :=
-                                                  CertiFri.Exec.Stark.fixedRootQueries
-                                                      CertiFri.P3.GoldilocksExt3.starkModel
-                                                      (sysA.withFixedCommit default) TA +
-                                                    CertiFri.Exec.Stark.fixedRootQueries
-                                                      CertiFri.P3.GoldilocksExt3.starkModel
-                                                      (sysV.withFixedCommit default) TV;
-                                                CertiFri.Oracle.OracleComp.prob
-                                                    (fun r l =>
-                                                      r.2 = true ∧
-                                                        Ix.Cert.Aggr.RecursionConsumer.ConsumerFails kA kV idx
-                                                          R.children (root r.1) 1 l)
-                                                    (Ix.Cert.Aggr.Recursion.experiment R.verifier
-                                                      (Ix.Cert.Aggr.Recursion.afterSetup
-                                                        (Ix.Cert.Aggr.RecursionPinned.twoKeySetup
-                                                          (sysA.withFixedCommit default) TA
-                                                          (sysV.withFixedCommit default) TV)
-                                                        adv)
-                                                      root)
-                                                    [] ≤
-                                                  ∑ i,
-                                                      Ix.Cert.Aggr.RecursionPinnedTight.twoKeyTightErr
-                                                        (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
-                                                        (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
-                                                        (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA
-                                                        TV NS R.verifier.queries Q W i +
-                                                    κ Q -/
-#guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_tight
-/-- info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_tight : ∀ {vkA vkV : ByteArray}
-  {kA kV : CertiFri.P3.Wire.Key} {TA : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
-  {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {groups : List (String × List String)}
-  {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F},
-  CertiFri.P3.Wire.decodeKey vkA = some kA →
-    (Ix.Cert.MultiStark.Pinned.aiurProfile kA).keyChecksPinnedImported CertiFri.Stark.Preset.binary vkA TA false true =
-        true →
-      kA.toPinnedSystem = some sysA →
-        CertiFri.P3.Wire.decodeKey vkV = some kV →
-          Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
-            IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
-              Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok kV →
-                kV.toPinnedSystem = some sysV →
-                  Ix.Cert.IxVMBridge.rootChecksB cert
-                        (Ix.Cert.MultiStark.FormalKey.callableIndexOf
-                          (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex))
-                        Ix.Cert.MultiStark.FormalKey.entryIndex =
-                      true →
-                    ∀ {TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks},
-                      TV =
-                          Ix.Cert.MultiStark.FixedTables.fixedTrace sysV
-                            (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
-                                (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables →
-                        (Ix.Cert.MultiStark.Pinned.aiurProfile kV).keyChecksPinnedImported CertiFri.Stark.Preset.binary
-                              vkV TV false true =
-                            true →
-                          ∀ (s₀ : CertiFri.P3.Digest),
-                            (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
-                                Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-                                  (Ix.Cert.MultiStark.Pinned.aiurProfile kA).verifyBytesPinnedOf
-                                      CertiFri.P3.Encoding.keyedDigest (CertiFri.P3.Wire.encodeKey kA) claimsBytes
-                                      (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
-                                    true) ∧
-                              ∃ vA,
-                                ∃ (hvA :
-                                  CertiFri.P3.ByteLink.ComputesByteVerifier
-                                    (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf
-                                      (Ix.Cert.MultiStark.Pinned.aiurProfile kA) kA (sysA.withFixedCommit default) TA)
-                                    (Ix.Cert.Aggr.RecursionPinned.nodeQueries (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
-                                      (sysA.withFixedCommit default) TA)
-                                    vA),
-                                  ∃ vV,
-                                    ∃ (hvV :
-                                      CertiFri.P3.ByteLink.ComputesByteVerifier
-                                        (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf
-                                          (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kV (sysV.withFixedCommit default)
-                                          TV)
-                                        (Ix.Cert.Aggr.RecursionPinned.nodeQueries
-                                          (Ix.Cert.MultiStark.Pinned.aiurProfile kV) (sysV.withFixedCommit default) TV)
-                                        vV),
-                                      ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-                                        (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
-                                        (dec :
-                                          List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                            ℕ → Ix.Cert.Aggr.Recursion.ByteNode)
-                                        (childrenOf :
-                                          List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                            List Ix.Cert.Aggr.Recursion.ByteNode)
-                                        (children :
-                                          CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns →
-                                            Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode)
-                                        (calls :
-                                          CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns →
-                                            Ix.Cert.Aggr.Recursion.ByteNode →
-                                              Ix.Cert.Aggr.Recursion.ByteNode →
-                                                CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns),
-                                        have R :=
-                                          Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem
-                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
-                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
-                                            Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls;
-                                        Ix.Cert.Aggr.RecursionIx.ChildArgsDecode preparedA dec childrenOf →
-                                          Ix.Cert.Aggr.RecursionIx.AggregateExecution preparedA
-                                              (Ix.Cert.Aggr.RecursionIx.IsAggrNode kA kV) R argsOf childrenOf →
-                                            ∀
-                                              (Class :
-                                                Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
-                                                  (CertiFri.P3.Digest × CertiFri.P3.Digest)
-                                                  Ix.Cert.Aggr.Recursion.ByteNode)
-                                              (κ : ℕ → ℝ),
-                                              Ix.Cert.Aggr.Recursion.ChildSoundAfter
-                                                  (Ix.Cert.Aggr.RecursionPinned.twoKeySetup
-                                                    (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
-                                                  R Class
-                                                  (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV
-                                                    Ix.Cert.MultiStark.FormalKey.entryIndex)
-                                                  κ →
-                                                ∀ (A : Type)
-                                                  (adv :
-                                                    CertiFri.P3.Digest × CertiFri.P3.Digest →
-                                                      CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
-                                                  (Q : ℕ),
-                                                  (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest),
-                                                      (adv k).QueryBound Q) →
-                                                    ∀
-                                                      (root :
-                                                        (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
-                                                          Ix.Cert.Aggr.Recursion.ByteNode),
-                                                      Class A adv root →
-                                                        ∀ (W : Bool → ℕ),
-                                                          Ix.Cert.Aggr.Recursion.LoadBounded
-                                                              (Ix.Cert.Aggr.RecursionPinnedTight.twoKeyLoad
-                                                                (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
-                                                                (Ix.Cert.MultiStark.Pinned.aiurProfile kV))
-                                                              W A adv root →
-                                                            have NS :=
-                                                              CertiFri.Exec.Stark.fixedRootQueries
-                                                                  CertiFri.P3.GoldilocksExt3.starkModel
-                                                                  (sysA.withFixedCommit default) TA +
-                                                                CertiFri.Exec.Stark.fixedRootQueries
-                                                                  CertiFri.P3.GoldilocksExt3.starkModel
-                                                                  (sysV.withFixedCommit default) TV;
-                                                            CertiFri.Oracle.OracleComp.prob
-                                                                (fun r l =>
-                                                                  r.2 = true ∧
-                                                                    Ix.Cert.Aggr.RecursionConsumer.ConsumerFails kA kV
-                                                                      Ix.Cert.MultiStark.FormalKey.entryIndex R.children
-                                                                      (root r.1) 1 l)
-                                                                (Ix.Cert.Aggr.Recursion.experiment R.verifier
-                                                                  (Ix.Cert.Aggr.Recursion.afterSetup
-                                                                    (Ix.Cert.Aggr.RecursionPinned.twoKeySetup
-                                                                      (sysA.withFixedCommit default) TA
-                                                                      (sysV.withFixedCommit default) TV)
-                                                                    adv)
-                                                                  root)
-                                                                [] ≤
-                                                              ∑ i,
-                                                                  Ix.Cert.Aggr.RecursionPinnedTight.twoKeyTightErr
-                                                                    (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
-                                                                    (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
-                                                                    (sysA.withFixedCommit default)
-                                                                    (sysV.withFixedCommit default) TA TV NS
-                                                                    R.verifier.queries Q W i +
-                                                                κ Q -/
-#guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_tight
-/-- info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_of_tight : ∀ {vkA vkV : ByteArray}
-  {kA kV : CertiFri.P3.Wire.Key} {TA TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
-  {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {idx : ℕ},
-  CertiFri.P3.Wire.decodeKey vkA = some kA →
-    (Ix.Cert.MultiStark.Pinned.aiurProfile kA).keyChecksPinnedImported CertiFri.Stark.Preset.binary vkA TA false true =
-        true →
-      kA.toPinnedSystem = some sysA →
-        CertiFri.P3.Wire.decodeKey vkV = some kV →
-          (Ix.Cert.MultiStark.Pinned.aiurProfile kV).keyChecksPinnedImported CertiFri.Stark.Preset.binary vkV TV false
-                true =
-              true →
-            kV.toPinnedSystem = some sysV →
-              ∀ (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idx) (s₀ : CertiFri.P3.Digest),
-                (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
-                    Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-                      (Ix.Cert.MultiStark.Pinned.aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest
-                          (CertiFri.P3.Wire.encodeKey kA) claimsBytes
-                          (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
-                        true) ∧
-                  ∃ vA,
-                    ∃ (hvA :
-                      CertiFri.P3.ByteLink.ComputesByteVerifier
-                        (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf (Ix.Cert.MultiStark.Pinned.aiurProfile kA) kA
-                          (sysA.withFixedCommit default) TA)
-                        (Ix.Cert.Aggr.RecursionPinned.nodeQueries (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
-                          (sysA.withFixedCommit default) TA)
-                        vA),
-                      ∃ vV,
-                        ∃ (hvV :
-                          CertiFri.P3.ByteLink.ComputesByteVerifier
-                            (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kV
-                              (sysV.withFixedCommit default) TV)
-                            (Ix.Cert.Aggr.RecursionPinned.nodeQueries (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
-                              (sysV.withFixedCommit default) TV)
-                            vV),
-                          ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-                            (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
-                            (dec :
-                              List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                ℕ → Ix.Cert.Aggr.Recursion.ByteNode)
-                            (childrenOf :
-                              List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                List Ix.Cert.Aggr.Recursion.ByteNode)
-                            (children :
-                              CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns →
-                                Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode)
-                            (calls :
-                              CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns →
-                                Ix.Cert.Aggr.Recursion.ByteNode →
-                                  Ix.Cert.Aggr.Recursion.ByteNode → CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns),
-                            have R :=
-                              Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
-                                (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
-                                Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls;
-                            Ix.Cert.Aggr.RecursionIx.ChildArgsDecode preparedA dec childrenOf →
-                              Ix.Cert.Aggr.RecursionIx.AggregateExecution preparedA
-                                  (Ix.Cert.Aggr.RecursionIx.IsAggrNode kA kV) R argsOf childrenOf →
-                                ∀
-                                  (Class :
-                                    Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
-                                      (CertiFri.P3.Digest × CertiFri.P3.Digest) Ix.Cert.Aggr.Recursion.ByteNode)
-                                  (κ : ℕ → ℝ),
-                                  Ix.Cert.Aggr.Recursion.ChildSoundAfter
-                                      (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default) TA
-                                        (sysV.withFixedCommit default) TV)
-                                      R Class (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV idx) κ →
-                                    ∀ (A : Type)
-                                      (adv :
-                                        CertiFri.P3.Digest × CertiFri.P3.Digest →
-                                          CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
-                                      (Q : ℕ),
-                                      (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest), (adv k).QueryBound Q) →
-                                        ∀
-                                          (root :
-                                            (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
-                                              Ix.Cert.Aggr.Recursion.ByteNode),
-                                          Class A adv root →
+                            ∀
+                              (Class :
+                                Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
+                                  (CertiFri.P3.Digest × CertiFri.P3.Digest) Ix.Cert.Aggr.Recursion.ByteNode)
+                              (κ : ℕ → ℝ),
+                              Ix.Cert.Aggr.Recursion.ChildSoundAfter
+                                  (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default) TA
+                                    (sysV.withFixedCommit default) TV)
+                                  R Class (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV idx) κ →
+                                ∀ (A : Type)
+                                  (adv :
+                                    CertiFri.P3.Digest × CertiFri.P3.Digest →
+                                      CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                                  (Q : ℕ),
+                                  (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest), (adv k).QueryBound Q) →
+                                    ∀
+                                      (root :
+                                        (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
+                                          Ix.Cert.Aggr.Recursion.ByteNode),
+                                      Class A adv root →
+                                        ∀ (W : Bool → ℕ),
+                                          Ix.Cert.Aggr.Recursion.LoadBounded
+                                              (Ix.Cert.Aggr.RecursionPinnedTight.twoKeyLoad
+                                                (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                                                (Ix.Cert.MultiStark.Pinned.aiurProfile kV))
+                                              W A adv root →
                                             have NS :=
                                               CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel
                                                   (sysA.withFixedCommit default) TA +
@@ -1735,18 +1503,16 @@ fun PA PV b =>
                                                   root)
                                                 [] ≤
                                               ∑ i,
-                                                  Ix.Cert.Aggr.RecursionPinned.twoKeyErr
+                                                  Ix.Cert.Aggr.RecursionPinnedTight.twoKeyTightErr
                                                     (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
                                                     (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
                                                     (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV
-                                                    (Ix.Cert.Aggr.RecursionPinned.vmKeyedErr
-                                                      (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
-                                                      (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA
-                                                      TV)
-                                                    i (NS + (NS + (Q + R.verifier.queries) + R.verifier.queries)) +
-                                                κ Q -/
-#guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_of_tight
-/-- info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_of_tight : ∀ {vkA vkV : ByteArray}
+                                                    NS R.verifier.queries Q W i +
+                                                κ Q
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_tight
+/--
+info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_tight : ∀ {vkA vkV : ByteArray}
   {kA kV : CertiFri.P3.Wire.Key} {TA : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
   {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {groups : List (String × List String)}
   {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F},
@@ -1796,14 +1562,7 @@ fun PA PV b =>
                                         (Ix.Cert.Aggr.RecursionPinned.nodeQueries
                                           (Ix.Cert.MultiStark.Pinned.aiurProfile kV) (sysV.withFixedCommit default) TV)
                                         vV),
-                                      ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-                                        (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
-                                        (dec :
-                                          List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                            ℕ → Ix.Cert.Aggr.Recursion.ByteNode)
-                                        (childrenOf :
-                                          List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-                                            List Ix.Cert.Aggr.Recursion.ByteNode)
+                                      ∀
                                         (children :
                                           CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns →
                                             Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode)
@@ -1817,34 +1576,35 @@ fun PA PV b =>
                                             (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
                                             (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
                                             Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls;
-                                        Ix.Cert.Aggr.RecursionIx.ChildArgsDecode preparedA dec childrenOf →
-                                          Ix.Cert.Aggr.RecursionIx.AggregateExecution preparedA
-                                              (Ix.Cert.Aggr.RecursionIx.IsAggrNode kA kV) R argsOf childrenOf →
-                                            ∀
-                                              (Class :
-                                                Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
-                                                  (CertiFri.P3.Digest × CertiFri.P3.Digest)
-                                                  Ix.Cert.Aggr.Recursion.ByteNode)
-                                              (κ : ℕ → ℝ),
-                                              Ix.Cert.Aggr.Recursion.ChildSoundAfter
-                                                  (Ix.Cert.Aggr.RecursionPinned.twoKeySetup
-                                                    (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
-                                                  R Class
-                                                  (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV
-                                                    Ix.Cert.MultiStark.FormalKey.entryIndex)
-                                                  κ →
-                                                ∀ (A : Type)
-                                                  (adv :
-                                                    CertiFri.P3.Digest × CertiFri.P3.Digest →
-                                                      CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
-                                                  (Q : ℕ),
-                                                  (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest),
-                                                      (adv k).QueryBound Q) →
-                                                    ∀
-                                                      (root :
-                                                        (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
-                                                          Ix.Cert.Aggr.Recursion.ByteNode),
-                                                      Class A adv root →
+                                        ∀
+                                          (Class :
+                                            Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
+                                              (CertiFri.P3.Digest × CertiFri.P3.Digest) Ix.Cert.Aggr.Recursion.ByteNode)
+                                          (κ : ℕ → ℝ),
+                                          Ix.Cert.Aggr.Recursion.ChildSoundAfter
+                                              (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default)
+                                                TA (sysV.withFixedCommit default) TV)
+                                              R Class
+                                              (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV
+                                                Ix.Cert.MultiStark.FormalKey.entryIndex)
+                                              κ →
+                                            ∀ (A : Type)
+                                              (adv :
+                                                CertiFri.P3.Digest × CertiFri.P3.Digest →
+                                                  CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                                              (Q : ℕ),
+                                              (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest), (adv k).QueryBound Q) →
+                                                ∀
+                                                  (root :
+                                                    (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
+                                                      Ix.Cert.Aggr.Recursion.ByteNode),
+                                                  Class A adv root →
+                                                    ∀ (W : Bool → ℕ),
+                                                      Ix.Cert.Aggr.Recursion.LoadBounded
+                                                          (Ix.Cert.Aggr.RecursionPinnedTight.twoKeyLoad
+                                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kV))
+                                                          W A adv root →
                                                         have NS :=
                                                           CertiFri.Exec.Stark.fixedRootQueries
                                                               CertiFri.P3.GoldilocksExt3.starkModel
@@ -1867,20 +1627,236 @@ fun PA PV b =>
                                                               root)
                                                             [] ≤
                                                           ∑ i,
-                                                              Ix.Cert.Aggr.RecursionPinned.twoKeyErr
+                                                              Ix.Cert.Aggr.RecursionPinnedTight.twoKeyTightErr
                                                                 (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
                                                                 (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
                                                                 (sysA.withFixedCommit default)
-                                                                (sysV.withFixedCommit default) TA TV
-                                                                (Ix.Cert.Aggr.RecursionPinned.vmKeyedErr
-                                                                  (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
-                                                                  (sysA.withFixedCommit default)
-                                                                  (sysV.withFixedCommit default) TA TV)
-                                                                i
-                                                                (NS +
-                                                                  (NS + (Q + R.verifier.queries) +
-                                                                    R.verifier.queries)) +
-                                                            κ Q -/
+                                                                (sysV.withFixedCommit default) TA TV NS
+                                                                R.verifier.queries Q W i +
+                                                            κ Q
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_tight
+/--
+info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_of_tight : ∀ {vkA vkV : ByteArray}
+  {kA kV : CertiFri.P3.Wire.Key} {TA TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
+  {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {idx : ℕ},
+  CertiFri.P3.Wire.decodeKey vkA = some kA →
+    (Ix.Cert.MultiStark.Pinned.aiurProfile kA).keyChecksPinnedImported CertiFri.Stark.Preset.binary vkA TA false true =
+        true →
+      kA.toPinnedSystem = some sysA →
+        CertiFri.P3.Wire.decodeKey vkV = some kV →
+          (Ix.Cert.MultiStark.Pinned.aiurProfile kV).keyChecksPinnedImported CertiFri.Stark.Preset.binary vkV TV false
+                true =
+              true →
+            kV.toPinnedSystem = some sysV →
+              ∀ (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idx) (s₀ : CertiFri.P3.Digest),
+                (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
+                    Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
+                      (Ix.Cert.MultiStark.Pinned.aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest
+                          (CertiFri.P3.Wire.encodeKey kA) claimsBytes
+                          (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
+                        true) ∧
+                  ∃ vA,
+                    ∃ (hvA :
+                      CertiFri.P3.ByteLink.ComputesByteVerifier
+                        (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf (Ix.Cert.MultiStark.Pinned.aiurProfile kA) kA
+                          (sysA.withFixedCommit default) TA)
+                        (Ix.Cert.Aggr.RecursionPinned.nodeQueries (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                          (sysA.withFixedCommit default) TA)
+                        vA),
+                      ∃ vV,
+                        ∃ (hvV :
+                          CertiFri.P3.ByteLink.ComputesByteVerifier
+                            (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kV
+                              (sysV.withFixedCommit default) TV)
+                            (Ix.Cert.Aggr.RecursionPinned.nodeQueries (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                              (sysV.withFixedCommit default) TV)
+                            vV),
+                          ∀
+                            (children :
+                              CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns →
+                                Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode)
+                            (calls :
+                              CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns →
+                                Ix.Cert.Aggr.Recursion.ByteNode →
+                                  Ix.Cert.Aggr.Recursion.ByteNode → CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns),
+                            have R :=
+                              Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                                (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
+                                Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls;
+                            ∀
+                              (Class :
+                                Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
+                                  (CertiFri.P3.Digest × CertiFri.P3.Digest) Ix.Cert.Aggr.Recursion.ByteNode)
+                              (κ : ℕ → ℝ),
+                              Ix.Cert.Aggr.Recursion.ChildSoundAfter
+                                  (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default) TA
+                                    (sysV.withFixedCommit default) TV)
+                                  R Class (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV idx) κ →
+                                ∀ (A : Type)
+                                  (adv :
+                                    CertiFri.P3.Digest × CertiFri.P3.Digest →
+                                      CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                                  (Q : ℕ),
+                                  (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest), (adv k).QueryBound Q) →
+                                    ∀
+                                      (root :
+                                        (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
+                                          Ix.Cert.Aggr.Recursion.ByteNode),
+                                      Class A adv root →
+                                        have NS :=
+                                          CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel
+                                              (sysA.withFixedCommit default) TA +
+                                            CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel
+                                              (sysV.withFixedCommit default) TV;
+                                        CertiFri.Oracle.OracleComp.prob
+                                            (fun r l =>
+                                              r.2 = true ∧
+                                                Ix.Cert.Aggr.RecursionConsumer.ConsumerFails kA kV idx R.children
+                                                  (root r.1) 1 l)
+                                            (Ix.Cert.Aggr.Recursion.experiment R.verifier
+                                              (Ix.Cert.Aggr.Recursion.afterSetup
+                                                (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default)
+                                                  TA (sysV.withFixedCommit default) TV)
+                                                adv)
+                                              root)
+                                            [] ≤
+                                          ∑ i,
+                                              Ix.Cert.Aggr.RecursionPinned.twoKeyErr
+                                                (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                                                (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                                                (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV
+                                                (Ix.Cert.Aggr.RecursionPinned.vmKeyedErr
+                                                  (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                                                  (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV)
+                                                i (NS + (NS + (Q + R.verifier.queries) + R.verifier.queries)) +
+                                            κ Q
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_of_tight
+/--
+info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_of_tight : ∀ {vkA vkV : ByteArray}
+  {kA kV : CertiFri.P3.Wire.Key} {TA : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
+  {sysA sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {groups : List (String × List String)}
+  {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F},
+  CertiFri.P3.Wire.decodeKey vkA = some kA →
+    (Ix.Cert.MultiStark.Pinned.aiurProfile kA).keyChecksPinnedImported CertiFri.Stark.Preset.binary vkA TA false true =
+        true →
+      kA.toPinnedSystem = some sysA →
+        CertiFri.P3.Wire.decodeKey vkV = some kV →
+          Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
+            IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
+              Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok kV →
+                kV.toPinnedSystem = some sysV →
+                  Ix.Cert.IxVMBridge.rootChecksB cert
+                        (Ix.Cert.MultiStark.FormalKey.callableIndexOf
+                          (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex))
+                        Ix.Cert.MultiStark.FormalKey.entryIndex =
+                      true →
+                    ∀ {TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks},
+                      TV =
+                          Ix.Cert.MultiStark.FixedTables.fixedTrace sysV
+                            (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
+                                (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables →
+                        (Ix.Cert.MultiStark.Pinned.aiurProfile kV).keyChecksPinnedImported CertiFri.Stark.Preset.binary
+                              vkV TV false true =
+                            true →
+                          ∀ (s₀ : CertiFri.P3.Digest),
+                            (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
+                                Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
+                                  (Ix.Cert.MultiStark.Pinned.aiurProfile kA).verifyBytesPinnedOf
+                                      CertiFri.P3.Encoding.keyedDigest (CertiFri.P3.Wire.encodeKey kA) claimsBytes
+                                      (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
+                                    true) ∧
+                              ∃ vA,
+                                ∃ (hvA :
+                                  CertiFri.P3.ByteLink.ComputesByteVerifier
+                                    (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf
+                                      (Ix.Cert.MultiStark.Pinned.aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+                                    (Ix.Cert.Aggr.RecursionPinned.nodeQueries (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                                      (sysA.withFixedCommit default) TA)
+                                    vA),
+                                  ∃ vV,
+                                    ∃ (hvV :
+                                      CertiFri.P3.ByteLink.ComputesByteVerifier
+                                        (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf
+                                          (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kV (sysV.withFixedCommit default)
+                                          TV)
+                                        (Ix.Cert.Aggr.RecursionPinned.nodeQueries
+                                          (Ix.Cert.MultiStark.Pinned.aiurProfile kV) (sysV.withFixedCommit default) TV)
+                                        vV),
+                                      ∀
+                                        (children :
+                                          CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns →
+                                            Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode)
+                                        (calls :
+                                          CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns →
+                                            Ix.Cert.Aggr.Recursion.ByteNode →
+                                              Ix.Cert.Aggr.Recursion.ByteNode →
+                                                CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns),
+                                        have R :=
+                                          Ix.Cert.Aggr.RecursionPinned.twoKeyRecSystem
+                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV
+                                            Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV children calls;
+                                        ∀
+                                          (Class :
+                                            Ix.Cert.Aggr.Recursion.AdversaryClass CertiFri.P3.ByteOracle.ByteAns
+                                              (CertiFri.P3.Digest × CertiFri.P3.Digest) Ix.Cert.Aggr.Recursion.ByteNode)
+                                          (κ : ℕ → ℝ),
+                                          Ix.Cert.Aggr.Recursion.ChildSoundAfter
+                                              (Ix.Cert.Aggr.RecursionPinned.twoKeySetup (sysA.withFixedCommit default)
+                                                TA (sysV.withFixedCommit default) TV)
+                                              R Class
+                                              (Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement kA kV sysV TV
+                                                Ix.Cert.MultiStark.FormalKey.entryIndex)
+                                              κ →
+                                            ∀ (A : Type)
+                                              (adv :
+                                                CertiFri.P3.Digest × CertiFri.P3.Digest →
+                                                  CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                                              (Q : ℕ),
+                                              (∀ (k : CertiFri.P3.Digest × CertiFri.P3.Digest), (adv k).QueryBound Q) →
+                                                ∀
+                                                  (root :
+                                                    (CertiFri.P3.Digest × CertiFri.P3.Digest) × A →
+                                                      Ix.Cert.Aggr.Recursion.ByteNode),
+                                                  Class A adv root →
+                                                    have NS :=
+                                                      CertiFri.Exec.Stark.fixedRootQueries
+                                                          CertiFri.P3.GoldilocksExt3.starkModel
+                                                          (sysA.withFixedCommit default) TA +
+                                                        CertiFri.Exec.Stark.fixedRootQueries
+                                                          CertiFri.P3.GoldilocksExt3.starkModel
+                                                          (sysV.withFixedCommit default) TV;
+                                                    CertiFri.Oracle.OracleComp.prob
+                                                        (fun r l =>
+                                                          r.2 = true ∧
+                                                            Ix.Cert.Aggr.RecursionConsumer.ConsumerFails kA kV
+                                                              Ix.Cert.MultiStark.FormalKey.entryIndex R.children
+                                                              (root r.1) 1 l)
+                                                        (Ix.Cert.Aggr.Recursion.experiment R.verifier
+                                                          (Ix.Cert.Aggr.Recursion.afterSetup
+                                                            (Ix.Cert.Aggr.RecursionPinned.twoKeySetup
+                                                              (sysA.withFixedCommit default) TA
+                                                              (sysV.withFixedCommit default) TV)
+                                                            adv)
+                                                          root)
+                                                        [] ≤
+                                                      ∑ i,
+                                                          Ix.Cert.Aggr.RecursionPinned.twoKeyErr
+                                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                                                            (sysA.withFixedCommit default)
+                                                            (sysV.withFixedCommit default) TA TV
+                                                            (Ix.Cert.Aggr.RecursionPinned.vmKeyedErr
+                                                              (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                                                              (sysA.withFixedCommit default)
+                                                              (sysV.withFixedCommit default) TA TV)
+                                                            i
+                                                            (NS +
+                                                              (NS + (Q + R.verifier.queries) + R.verifier.queries)) +
+                                                        κ Q
+-/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal_of_tight
 /-- info: 'Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_tight' depends on axioms: [propext,
  Classical.choice,

@@ -752,10 +752,10 @@ theorem keyOk_implies_keyAdmitted {k : Key} (hcheck : k.check = true) (hok : key
     simp [AdmissionSpec.KeyAdmitted, Key.toAdmissionSummary, hs, hpin, hfloor, hcheck, hwire,
       hplain, hsys, hmw, hpinOk, hnomem']
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.keyAdmitted_implies_certifri_admissible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.keyAdmitted_implies_certifri_admissible' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in #print axioms keyAdmitted_implies_certifri_admissible
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.keyOk_implies_keyAdmitted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.keyOk_implies_keyAdmitted' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in #print axioms keyOk_implies_keyAdmitted
 
 private def keyCircuitRowWeightGt1? (c : KeyCircuit) : Option Nat :=
@@ -797,7 +797,7 @@ def messagesOk (k : Key) (shards : Nat) (msgs : Array (Stark.BatchMessage Goldil
   let numPairs := msgs.size / 2
   checkClosurePairs (msgs.map fun m => { args := m.args, multiplicity := m.multiplicity })
     && (decide (numPairs ≤ shards * widths.size) && !keyHasForbiddenMemseg k
-        && (!keyHasUnsegmentedRom k || shards == 1))
+        && (shards == 1 || !keyHasUnsegmentedRom k))
     && (List.range numPairs).all fun i =>
       match msgs[2 * i]?.bind (·.args[1]?) with
       | some w => widths.contains w.toNat
@@ -811,9 +811,9 @@ theorem messagesOk_unsegmentedRom_one_shard {k : Key} {shards : Nat}
     shards = 1 := by
   simp only [messagesOk, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     beq_iff_eq] at h
-  rcases h.1.2.2 with hfalse | hone
-  · rw [hu] at hfalse; cases hfalse
+  rcases h.1.2.2 with hone | hfalse
   · exact hone
+  · rw [hu] at hfalse; cases hfalse
 
 /-- The messages of a preamble pass the message policy (`messagesOk`). -/
 def memsegOk (k : Key) (pre : Stark.BatchPreamble Goldilocks Digest) : Bool :=
@@ -933,6 +933,93 @@ def verifyBatchBytesPinnedWith (vkBytes claimsBytes messagesBytes proofBytes : B
 carries (`proofMessagesBytes`), which the message policy admits or rejects. -/
 def verifyBatchBytesPinned (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
   verifyBatchBytesPinnedWith vkBytes claimsBytes (proofMessagesBytes proofBytes) proofBytes
+
+/-- Maximum admitted serialized proof byte length (`256 MiB`, DoS ceiling guard `IX-22`). -/
+def MAX_PROOF_BYTES : Nat := 256 * 1024 * 1024
+
+/-- Decode-once core verifier for `verifyBatchBytesPinned`, operating directly on already-decoded
+`(key, sys, expected, msgs, pb)` without re-decoding `vkBytes`, `claimsBytes`, `messagesBytes`,
+or `proofBytes`. -/
+def verifyBatchDecodedPinned (key : Key) (sys : System Goldilocks Digest)
+    (expected : Array (Array Goldilocks)) (msgs : Array (Stark.BatchMessage Goldilocks))
+    (pb : PinnedBatch) : Bool :=
+  let P := aiurProfile key
+  keyOk key
+    && (messagesOk key pb.batch.preamble.headers.size msgs
+        && batchRowsOk key pb.batch.preamble && powWitnessesOk key.params pb.batch)
+    && decide (sys.fri = P.fri)
+    && P.pinnedPreambleChecks sys pb.batch
+    && P.verifyBatchPinned (P3.v6BatchInit key) sys pb
+    && P3.carriesStatement pb.batch expected msgs
+    && P.statementAdmitted sys expected msgs
+
+/-- **Decode-once pinned batch verifier with explicit `maxProofBytes` ceiling (`IX-22`)**:
+rejects proofs larger than `maxProofBytes` before decoding, decodes `vkBytes`, `claimsBytes`,
+and `proofBytes` strictly once each, and avoids round-tripping `proofMessagesBytes`. -/
+def verifyBatchBytesPinnedDecodeOnce (vkBytes claimsBytes proofBytes : ByteArray)
+    (maxProofBytes : Nat := MAX_PROOF_BYTES) : Bool :=
+  if proofBytes.size > maxProofBytes then false
+  else
+    match decodeKey vkBytes, Wire.decodeClaims claimsBytes, decodeBatchPinned proofBytes with
+    | some key, some expected, some pb =>
+      match key.toPinnedSystem with
+      | some sys => verifyBatchDecodedPinned key sys expected pb.batch.preamble.messages pb
+      | none => false
+    | _, _, _ => false
+
+/-- Any proof exceeding `maxProofBytes` is rejected fail-closed before decoding. -/
+theorem verifyBatchBytesPinnedDecodeOnce_rejects_oversize
+    {vkBytes claimsBytes proofBytes : ByteArray} {maxProofBytes : Nat}
+    (hgt : proofBytes.size > maxProofBytes) :
+    verifyBatchBytesPinnedDecodeOnce vkBytes claimsBytes proofBytes maxProofBytes = false := by
+  simp [verifyBatchBytesPinnedDecodeOnce, hgt]
+
+/-- **Decode-once equivalence (`IX-22`)**: whenever `proofBytes.size ≤ maxProofBytes` and the
+batch's messages round-trip through `encodeMessages`/`decodeMessages`, the decode-once verifier
+`verifyBatchBytesPinnedDecodeOnce` agrees bit-for-bit with `verifyBatchBytesPinned`. -/
+theorem verifyBatchBytesPinnedDecodeOnce_eq_verifyBatchBytesPinned
+    {vkBytes claimsBytes proofBytes : ByteArray} {maxProofBytes : Nat}
+    (hcap : proofBytes.size ≤ maxProofBytes)
+    (hmsgRT : ∀ pb, decodeBatchPinned proofBytes = some pb →
+      Wire.decodeMessages (Wire.encodeMessages pb.batch.preamble.messages) =
+        some pb.batch.preamble.messages) :
+    verifyBatchBytesPinnedDecodeOnce vkBytes claimsBytes proofBytes maxProofBytes =
+      verifyBatchBytesPinned vkBytes claimsBytes proofBytes := by
+  have hnotgt : ¬ (proofBytes.size > maxProofBytes) := Nat.not_lt.mpr hcap
+  unfold verifyBatchBytesPinnedDecodeOnce verifyBatchBytesPinned verifyBatchBytesPinnedWith
+    proofMessagesBytes batchPolicyOk Profile.verifyBytesPinned Wire.pinnedBatchMessagesOf
+  simp only [hnotgt, ↓reduceIte]
+  cases hk : decodeKey vkBytes with
+  | none => rfl
+  | some key =>
+    cases hpb : decodeBatchPinned proofBytes with
+    | none =>
+      simp only [Option.map_none]
+      cases Wire.decodeClaims claimsBytes <;>
+        cases Wire.decodeMessages ByteArray.empty <;> simp
+    | some pb =>
+      have hm : Wire.decodeMessages (Wire.encodeMessages pb.batch.preamble.messages) =
+          some pb.batch.preamble.messages := hmsgRT pb hpb
+      have hzk : (aiurProfile key).zk = false := rfl
+      have hpin : (aiurProfile key).stage1Pinning = true := rfl
+      simp only [Option.map_some, hm, hzk, hpin, Bool.not_true, Bool.or_false,
+        Bool.false_eq_true, ↓reduceIte]
+      cases hc : Wire.decodeClaims claimsBytes with
+      | none =>
+        cases hsys : key.toPinnedSystem with
+        | none => simp
+        | some sys =>
+          by_cases hfri : sys.fri = (aiurProfile key).fri <;> simp [hfri]
+      | some expected =>
+        cases hsys : key.toPinnedSystem with
+        | none => simp [hsys]
+        | some sys =>
+          unfold verifyBatchDecodedPinned
+          by_cases hfri : sys.fri = (aiurProfile key).fri
+          · simp only [hsys, hfri, ne_eq, not_true_eq_false, ↓reduceIte, decide_true,
+              Bool.and_true, Bool.and_assoc]
+          · simp only [hsys, hfri, ne_eq, not_false_eq_true, ↓reduceIte, decide_false,
+              Bool.and_false, Bool.false_and]
 
 /-- **What acceptance of a statement means**: the key decodes, carries the pinning flag and
 passes Ix's key checks, the expected messages and the batch pass Ix's checks, and CertiFRI's

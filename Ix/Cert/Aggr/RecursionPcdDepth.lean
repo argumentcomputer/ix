@@ -116,49 +116,61 @@ theorem nodeAt_congr_one {c₁ c₂ : Log Y → Node → List Node} {l : Log Y} 
 
 variable [∀ x, Fintype (Y x)]
 
-/-- **Satisfiable.** If every leaf with a valid witness holds, every inner node with a valid
-witness is witnessed with its children, and every child of a valid witness is valid, the knowledge
-form holds with error `0`: the extractor is the one of the log (`R.Good`, `R.children`). -/
-theorem childKnowledge_of_forall [∀ x, Nonempty (Y x)] {K : Type} (setup : OracleComp Y K) (R : RecSystem Y Node)
-    (Class : AdversaryClass Y K Node) (Leaf Holds : Node → Prop)
+/-- **Satisfiable.** If every accepted leaf with a valid witness holds, every accepted inner node
+with a valid witness is witnessed with its children, and every child of an accepted valid witness
+is accepted and valid, the knowledge form holds with error `0`: the extractor is acceptance
+combined with the log's validity (`Accepts ∧ R.Good`, `R.children`). -/
+theorem childKnowledge_of_forall [∀ x, Nonempty (Y x)] {K : Type} (setup : OracleComp Y K)
+    (R : RecSystem Y Node) (Class : AdversaryClass Y K Node) (Leaf Holds : Node → Prop)
     (Witnessed : Node → List Node → Prop)
-    (hleaf : ∀ l n, R.Good l n → Leaf n → Holds n)
-    (hwit : ∀ l n, R.Good l n → ¬ Leaf n → Witnessed n (R.children l n))
-    (hclosed : ∀ l n, R.Good l n → ∀ c ∈ R.children l n, R.Good l c) :
+    (hleaf : ∀ l n, Accepts R.verifier l n → R.Good l n → Leaf n → Holds n)
+    (hwit : ∀ l n, Accepts R.verifier l n → R.Good l n → ¬ Leaf n → Witnessed n (R.children l n))
+    (hclosed : ∀ l n, Accepts R.verifier l n → R.Good l n → ∀ c ∈ R.children l n,
+      Accepts R.verifier l c ∧ R.Good l c) :
     ChildKnowledgeAfter setup R Class Leaf Holds Witnessed fun _ _ => 0 := by
   intro A adv Q hQ root hcl
-  refine ⟨R.Good, R.children, hleaf, hwit, fun l n h => ⟨h, rfl⟩, fun k => ?_⟩
+  refine ⟨fun l n => Accepts R.verifier l n ∧ R.Good l n, R.children,
+    fun l n ⟨hA, hG⟩ hL => hleaf l n hA hG hL,
+    fun l n ⟨hA, hG⟩ hL => hwit l n hA hG hL,
+    fun l n hA hG => ⟨⟨hA, hG⟩, rfl⟩, fun k => ?_⟩
   refine (prob_eq_zero_of_outcome fun r l _ ⟨_, _, hall, p, hp, m, hm, hv⟩ => ?_).le
   have hne : p ≠ [] := by
     rintro rfl
     simp at hp
   obtain ⟨q, i, rfl⟩ := exists_snoc_of_ne_nil hne
   obtain ⟨m', hm', hmem⟩ := nodeAt_snoc hm
-  exact hv (hclosed l m' (hall q (by simp at hp; omega) m' hm') m hmem)
+  have ⟨hAm', hGm'⟩ := hall q (by simp at hp; omega) m' hm'
+  exact hv (hclosed l m' hAm' hGm' m hmem)
 
 /-- **The knowledge form gives the soundness form.** With errors `κ`, and `Holds` true of every
 node that is not a leaf, the soundness form holds with the error `κ 0` of the first level: a child
 of a valid root witness with a false statement is a leaf at depth one whose extracted witness is
 not valid. -/
-theorem childSound_of_childKnowledge {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
-    {Class : AdversaryClass Y K Node} {Leaf Holds : Node → Prop}
+theorem childSound_of_childKnowledge [∀ x, Nonempty (Y x)] {K : Type} {setup : OracleComp Y K}
+    {R : RecSystem Y Node} {Class : AdversaryClass Y K Node} {Leaf Holds : Node → Prop}
     {Witnessed : Node → List Node → Prop} {κ : ℕ → ℕ → ℝ}
     (hK : ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ)
     (hnl : ∀ n, ¬ Leaf n → Holds n) : ChildSoundAfter setup R Class Holds (κ 0) := by
   intro A adv Q hQ root hcl
   obtain ⟨Valid, ch, hleaf, -, hgood, hlev⟩ := hK A adv Q hQ root hcl
-  refine (prob_mono (fun r l ⟨hacc, hG, c, hc, hn⟩ => ⟨hacc, hG, ?_, ?_⟩) _ _).trans (hlev 0)
-  · intro p hp m hm
-    have hp0 : p = [] := List.eq_nil_of_length_eq_zero (by omega)
-    subst hp0
-    simp only [nodeAt, Option.some.injEq] at hm
-    exact hm ▸ (hgood l _ hG).1
-  · rw [← (hgood l _ hG).2] at hc
-    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc
-    refine ⟨[i], rfl, c, by simp [nodeAt, hi], fun hv => hn ?_⟩
-    by_cases hL : Leaf c
-    · exact hleaf l c hv hL
-    · exact hnl c hL
+  refine (prob_mono_of_outcome
+    (E' := fun r l => r.2 = true ∧ R.Good l (root r.1) ∧
+      (∀ p : List ℕ, p.length ≤ 0 → ∀ m, nodeAt ch l (root r.1) p = some m → Valid l m) ∧
+      ∃ p : List ℕ, p.length = 0 + 1 ∧ ∃ m, nodeAt ch l (root r.1) p = some m ∧ ¬ Valid l m)
+    fun r l hr ⟨hacc, hG, c, hc, hn⟩ => by
+      have hAcc : Accepts R.verifier l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
+      refine ⟨hacc, hG, ?_, ?_⟩
+      · intro p hp m hm
+        have hp0 : p = [] := List.eq_nil_of_length_eq_zero (by omega)
+        subst hp0
+        simp only [nodeAt, Option.some.injEq] at hm
+        exact hm ▸ (hgood l _ hAcc hG).1
+      · rw [← (hgood l _ hAcc hG).2] at hc
+        obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc
+        refine ⟨[i], rfl, c, by simp [nodeAt, hi], fun hv => hn ?_⟩
+        by_cases hL : Leaf c
+        · exact hleaf l c hv hL
+        · exact hnl c hL).trans (hlev 0)
 
 end Generic
 
@@ -178,8 +190,9 @@ holds at error `0`. -/
 theorem falseChild_childKnowledge :
     ChildKnowledgeAfter (.pure () : OracleComp BitAns Unit) falseChild (allAdversaries Unit Bool)
       (fun b => b = false) (fun b => b = false) (fun _ cs => cs = [false]) fun _ _ => 0 :=
-  childKnowledge_of_forall _ _ _ _ _ _ (fun _ _ _ h => h) (fun _ _ _ _ => rfl)
-    (fun _ _ _ _ _ => trivial)
+  childKnowledge_of_forall _ _ _ _ _ _ (fun _ _ _ _ h => h) (fun _ _ _ _ _ => rfl)
+    (fun l _ _ _ _ _ => ⟨⟨l.toFun fun _ => false, fun _ _ h => Log.toFun_of_dlookup _ h, rfl⟩,
+      trivial⟩)
 
 /-- **Refutable.** The root `true` is accepted with a valid witness, its one child `false` is a
 leaf whose statement is false, so no extractor makes `false` valid: the level-`0` event has
@@ -195,14 +208,16 @@ theorem not_childKnowledge_leafChild {κ : ℕ → ℕ → ℝ} (hκ : κ 0 0 < 
   · linarith
   · intro r l hr
     obtain ⟨rfl, rfl⟩ := hr
+    have hAcc : Accepts leafChild.verifier [] true :=
+      ⟨fun _ => false, fun _ _ hl => by simp at hl, rfl⟩
     have hg : leafChild.Good [] true := rfl
     refine ⟨rfl, hg, ?_, [0], rfl, false, ?_, fun hv => hleaf [] false hv rfl⟩
     · intro p hp m hm
       have hp0 : p = [] := List.eq_nil_of_length_eq_zero (by omega)
       subst hp0
       simp only [nodeAt, Option.some.injEq] at hm
-      exact hm ▸ (hgood [] true hg).1
-    · simp [nodeAt, (hgood [] true hg).2, leafChild]
+      exact hm ▸ (hgood [] true hAcc hg).1
+    · simp [nodeAt, (hgood [] true hAcc hg).2, leafChild]
 
 /-! ## The Ix instance -/
 
@@ -229,10 +244,10 @@ theorem not_isAggrNode_of_isVmNode {kA kV : Key} {n : ByteNode} (h : IsVmNode kA
   rw [h]
   simp
 
-/-- **The Ix instance at error `0` for a closed tree.** Under `AggregateExecution`, if every
-valid IxVM witness has `VmChildStatement` and every child of a valid witness is valid, the
-knowledge form for the IxVM leaves, `VmChildStatement` and the aggregator's relation holds with
-error `0`. -/
+/-- **The Ix instance at error `0` for a closed tree (acceptance-bound).** Under
+`AggregateExecution`, if every accepted valid IxVM witness has `VmChildStatement` and every child
+of an accepted valid witness is accepted and valid, the knowledge form for the IxVM leaves,
+`VmChildStatement` and the aggregator's relation holds with error `0`. -/
 theorem ixChildKnowledge_of_closed {PA : Profile} {kA kV : Key}
     {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
     {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
@@ -250,23 +265,77 @@ theorem ixChildKnowledge_of_closed {PA : Profile} {kA kV : Key}
       (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
       argsOf childrenOf)
     (hstmt : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
       (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
-        l n → VmChildStatement kA kV sysV TV idx n)
+        l n → IsVmNode kA kV n → VmChildStatement kA kV sysV TV idx n)
     (hclosed : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
       (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
         l n → ∀ c ∈ children l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l c ∧
       (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
         l c) :
     ChildKnowledgeAfter setup
       (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls) Class
       (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idx)
       (AggrWitnessed preparedA argsOf childrenOf kA kV) fun _ _ => 0 := by
-  refine childKnowledge_of_forall _ _ _ _ _ _ (fun l n hG _ => hstmt l n hG)
-    (fun l n hG _ => ?_) hclosed
+  refine childKnowledge_of_forall _ _ _ _ _ _ hstmt (fun l n hAcc hG _ => ?_) hclosed
   by_cases hA : IsAggrNode kA kV n
-  · obtain ⟨value, heap, cs, hobs, hch⟩ := hAgg.execution l n hA hG
+  · obtain ⟨value, heap, cs, hobs, hch⟩ := hAgg.execution l n hA hAcc hG
     exact Or.inl ⟨hA, value, heap, cs, hobs, hch.symm⟩
   · exact Or.inr ⟨hA, hAgg.leaf l n hA⟩
+
+/-- **Non-vacuity for `twoKeyRecSystem` deriving `VmChildStatement` from acceptance and batch
+policy (IX-2 + IX-79).** On the deployed IxVM key (`hdecV`, `hchkV`, `hsV`), `VmChildStatement`
+(all seven conjuncts of `LeafFacts`) is derived from `Accepts`, `twoKeyGood` (`leafHolds_of_good`),
+and `batchPolicyOk` via `leafFacts_of_accepted` — without quantifying unconditionally over all
+`Good` nodes and without assuming the claim/policy conjuncts independently of acceptance. -/
+theorem ixChildKnowledge_of_accepted_policy {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx : ℕ}
+    {preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram}
+    {argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp)}
+    {childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
+      List ByteNode}
+    {K : Type} (setup : OracleComp ByteAns K) (Class : AdversaryClass ByteAns K ByteNode)
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hAgg : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l n → ¬ IsVmNode kA kV n →
+        AggrWitnessed preparedA argsOf childrenOf kA kV n (children l n))
+    (hpol : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l n → IsVmNode kA kV n → batchPolicyOk kV (proofMessagesBytes n.2.2) n.2.2 = true)
+    (hclosed : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l n → ∀ c ∈ children l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l c ∧
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l c) :
+    ChildKnowledgeAfter setup
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls) Class
+      (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idx)
+      (AggrWitnessed preparedA argsOf childrenOf kA kV) fun _ _ => 0 := by
+  obtain ⟨hrootV, hdecK, hfixed⟩ := vm_key_facts hdecV hchkV hsV
+  refine childKnowledge_of_forall setup _ Class _ _ _ (fun l n hAcc hG hV _ d hcl => ?_) hAgg
+    hclosed
+  have hp := hpol l n hAcc hG hV
+  obtain ⟨G, -, hv⟩ := hAcc
+  have hV' : familyIdx kA kV n = some false := hV
+  simp only [twoKeyRecSystem, twoKeyVerifier, RomVerifier.dispatch, hV', Option.elim,
+    twoKeyVerifiers, Bool.cond_false, fixedNodeVerifier, Bool.and_eq_true, familyGate,
+    decide_eq_true_eq] at hv
+  exact leafFacts_of_accepted hsV hrootV hdecK hfixed hv.2.1 hv.2.2 hp hcl (leafHolds_of_good hV hG)
 
 /-! ## The consumer statement over the extractor's tree -/
 
@@ -337,8 +406,9 @@ theorem ix_consumer_depth_le {PA : Profile} {kA kV : Key}
     ∃ (Valid : Log ByteAns → ByteNode → Prop) (children : Log ByteAns → ByteNode → List ByteNode),
       (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
         AggrWitnessed preparedA argsOf childrenOf kA kV n (children l n)) ∧
-      (∀ l n, (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV childrenR
-        callsR).Good l n → ¬ IsVmNode kA kV n → children l n = childrenR l n) ∧
+      (∀ l n, Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+        (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV childrenR
+          callsR).Good l n → ¬ IsVmNode kA kV n → children l n = childrenR l n) ∧
       (∀ l n, IsVmNode kA kV n → children l n = []) ∧
       prob (fun r l => r.2 = true ∧ ConsumerFails kA kV idx children (root r.1) d l)
         (experiment (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV)
@@ -349,18 +419,19 @@ theorem ix_consumer_depth_le {PA : Profile} {kA kV : Key}
   obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := hK A adv Q hQ root hcl
   refine ⟨Valid, pruneLeaves (IsVmNode kA kV) ch,
     fun l n hv hL => by rw [pruneLeaves_of_not_leaf hL]; exact hwit l n hv hL,
-    fun l n hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hG).2,
+    fun l n hA hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hA hG).2,
     fun l n hL => pruneLeaves_of_leaf hL, ?_⟩
   refine (prob_le_add_of_outcome (E₁ := fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
     (E₂ := fun r l => ∃ k : Fin d, r.2 = true ∧ R.Good l (root r.1) ∧
       (∀ p : List ℕ, p.length ≤ k.1 → ∀ m, nodeAt ch l (root r.1) p = some m → Valid l m) ∧
       ∃ p : List ℕ, p.length = k.1 + 1 ∧ ∃ m, nodeAt ch l (root r.1) p = some m ∧
-        ¬ Valid l m) fun r l _ ⟨hacc, hF⟩ => ?_).trans
+        ¬ Valid l m) fun r l hr ⟨hacc, hF⟩ => ?_).trans
     (add_le_add (h₀ A adv Q hQ root) (prob_exists_key_le _ _ _ fun k => hlev k.1))
   by_cases hG : R.Good l (root r.1)
   · refine Or.inr ?_
+    have hAcc : Accepts R.verifier l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
     by_contra hno
-    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hG).1
+    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hAcc hG).1
       (d := d) fun k hk hk' => hno ⟨⟨k, hk⟩, hacc, hG, hk'⟩
     exact not_consumerFails_of_valid L hleaf
       (fun p hp m hm => hall p hp m (nodeAt_pruneLeaves hm)) hF
@@ -416,12 +487,13 @@ theorem ix_consumer_one_le {PA : Profile} {kA kV : Key}
     (E₂ := fun r l => r.2 = true ∧ R.Good l (root r.1) ∧
       (∀ p : List ℕ, p.length ≤ 0 → ∀ m, nodeAt ch l (root r.1) p = some m → Valid l m) ∧
       ∃ p : List ℕ, p.length = 0 + 1 ∧ ∃ m, nodeAt ch l (root r.1) p = some m ∧
-        ¬ Valid l m) fun r l _ ⟨hacc, hF⟩ => ?_).trans
+        ¬ Valid l m) fun r l hr ⟨hacc, hF⟩ => ?_).trans
     (add_le_add (h₀ A adv Q hQ root) (hlev 0))
   by_cases hG : R.Good l (root r.1)
   · refine Or.inr ?_
+    have hAcc : Accepts R.verifier l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
     by_contra hno
-    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hG).1
+    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hAcc hG).1
       (d := 1) fun k hk hk' => by
         obtain rfl : k = 0 := by omega
         exact hno ⟨hacc, hG, hk'⟩
@@ -429,7 +501,7 @@ theorem ix_consumer_one_le {PA : Profile} {kA kV : Key}
       by_cases hL : IsVmNode kA kV (root r.1)
       · rw [pruneLeaves_of_leaf hL, hleafR l _ (not_isAggrNode_of_isVmNode hL)]
       · rw [pruneLeaves_of_not_leaf hL]
-        exact (hgood l _ hG).2.symm
+        exact (hgood l _ hAcc hG).2.symm
     exact not_consumerFails_of_valid L hleaf
       (fun p hp m hm => hall p hp m (nodeAt_pruneLeaves hm)) (consumerFails_one_congr hroot hF)
   · exact Or.inl ⟨hacc, hG⟩
@@ -483,14 +555,12 @@ theorem ix_aggregation_consumer_sound_pcd_depth {vkA vkV : ByteArray} {kA kV : K
         (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
       ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
         (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
-        (dec : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → ℕ → ByteNode)
         (childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
           List ByteNode)
         (children : Log ByteAns → ByteNode → List ByteNode)
         (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
         let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
           hvA hvV children calls
-        ChildArgsDecode preparedA dec childrenOf →
         ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
@@ -505,7 +575,8 @@ theorem ix_aggregation_consumer_sound_pcd_depth {vkA vkV : ByteArray} {kA kV : K
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessed preparedA argsOf childrenOf kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n →
+              ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ ConsumerFails kA kV idx ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -532,7 +603,7 @@ theorem ix_aggregation_consumer_sound_pcd_depth {vkA vkV : ByteArray} {kA kV : K
     hcpowA hadmA hpinOkA hmainOkA hplainCA s₀ hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV
     hpinOkV hmainOkV hplainCV
   refine ⟨vA, hvA, vV, hvV, ?_⟩
-  intro preparedA argsOf dec childrenOf children calls R _ Class κ hK A adv Q hQ root hcl d _
+  intro preparedA argsOf childrenOf children calls R Class κ hK A adv Q hQ root hcl d _
   have hS : (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default)
       TV).QueryBound (fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
         fixedRootQueries starkModel (sysV.withFixedCommit default) TV) :=

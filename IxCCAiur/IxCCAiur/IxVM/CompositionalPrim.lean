@@ -1010,7 +1010,8 @@ private theorem step_reduceNat_ext (hag : EnvAgree final limit env) (hext : EnvE
             | some n₂ =>
               simp only [hrb] at h
               exact .natOp (isNatBinOp_mem hmem) (hext.natOpStored_mono hst)
-                (ih.whnf d a wa hwa) hra (ih.whnf d arg wb hwb) hrb (SilentM.ok.inj h)
+                (ih.whnf d a wa hwa) hra (ih.whnf d arg wb hwb) hrb
+                (natOpResultExec_sound (SilentM.ok.inj h))
         | none =>
           simp only [hra] at h
           by_cases hadd : ((c == natAddName) && natLitSupportedIdx final limit &&

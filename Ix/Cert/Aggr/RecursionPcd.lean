@@ -106,7 +106,8 @@ given by the validity `Valid` of the witnesses it returns and their children `ch
 * a leaf (`Leaf`) with a valid witness has a true statement (`Holds`);
 * an inner node with a valid witness is witnessed by an execution carrying those children
   (`Witnessed`);
-* a node whose witness extracted from the log is valid (`Good`) has a valid witness, with the
+* a node that is accepted by `R.verifier` against an oracle agreeing with the log (`Accepts`)
+  and whose witness extracted from the log is valid (`Good`) has a valid witness, with the
   children of the extracted one;
 * for every level `k`, the probability that the root is accepted with a valid extracted witness,
   every node at depth at most `k` is valid, and some node at depth `k + 1` is not, is at most
@@ -123,7 +124,7 @@ def ChildKnowledgeAfter {K : Type} (setup : OracleComp Y K) (R : RecSystem Y Nod
       ∃ (Valid : Log Y → Node → Prop) (children : Log Y → Node → List Node),
         (∀ l n, Valid l n → Leaf n → Holds n) ∧
         (∀ l n, Valid l n → ¬ Leaf n → Witnessed n (children l n)) ∧
-        (∀ l n, R.Good l n → Valid l n ∧ children l n = R.children l n) ∧
+        (∀ l n, Accepts R.verifier l n → R.Good l n → Valid l n ∧ children l n = R.children l n) ∧
         ∀ k : ℕ,
           prob (fun r l => r.2 = true ∧ R.Good l (root r.1) ∧
               (∀ p : List ℕ, p.length ≤ k → ∀ m, nodeAt children l (root r.1) p = some m →
@@ -220,24 +221,25 @@ theorem prob_leaves_not_holds_le {K : Type} {setup : OracleComp Y K} {R : RecSys
     (root : K × A → Node) (hcl : Class A adv root) (d : ℕ) :
     ∃ (Valid : Log Y → Node → Prop) (children : Log Y → Node → List Node),
       (∀ l n, Valid l n → ¬ Leaf n → Witnessed n (children l n)) ∧
-      (∀ l n, R.Good l n → children l n = R.children l n) ∧
+      (∀ l n, Accepts R.verifier l n → R.Good l n → children l n = R.children l n) ∧
       prob (fun r l => r.2 = true ∧ ∃ p : List ℕ, p ≠ [] ∧ p.length ≤ d ∧
           ∃ m, nodeAt children l (root r.1) p = some m ∧ Leaf m ∧ ¬ Holds m)
         (experiment R.verifier (afterSetup setup adv) root) [] ≤
         κ₀ Q + ∑ k : Fin d, κ k Q := by
   obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := hK A adv Q hQ root hcl
-  refine ⟨Valid, ch, hwit, fun l n h => (hgood l n h).2, ?_⟩
+  refine ⟨Valid, ch, hwit, fun l n hA hG => (hgood l n hA hG).2, ?_⟩
   refine (prob_le_add_of_outcome (E₁ := fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
     (E₂ := fun r l => ∃ k : Fin d, r.2 = true ∧ R.Good l (root r.1) ∧
       (∀ p : List ℕ, p.length ≤ k.1 → ∀ m, nodeAt ch l (root r.1) p = some m → Valid l m) ∧
       ∃ p : List ℕ, p.length = k.1 + 1 ∧ ∃ m, nodeAt ch l (root r.1) p = some m ∧
-        ¬ Valid l m) fun r l _ ⟨hacc, p, _, hp, m, hm, hL, hH⟩ => ?_).trans
+        ¬ Valid l m) fun r l hr ⟨hacc, p, _, hp, m, hm, hL, hH⟩ => ?_).trans
     (add_le_add (h₀ A adv Q hQ root)
       (prob_exists_key_le _ _ _ fun k => hlev k.1))
   by_cases hG : R.Good l (root r.1)
   · refine Or.inr ?_
+    have hAcc : Accepts R.verifier l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
     by_contra hno
-    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hG).1
+    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hAcc hG).1
       (d := d) fun k hk hk' => hno ⟨⟨k, hk⟩, hacc, hG, hk'⟩
     exact hH (hleaf l m (hall p hp m hm) hL)
   · exact Or.inl ⟨hacc, hG⟩
@@ -281,5 +283,71 @@ theorem not_childSound_all_of_constant {K : Type} {setup : OracleComp Y K}
   have hb := h A (fun _ => .pure a) Q (fun _ => trivial) root trivial
   rw [prob_eq_one_of_outcome hev] at hb
   linarith
+
+/-- The verifier that accepts `true` and rejects `false`, without querying the oracle. -/
+def acceptTrue : RomVerifier BitAns Bool where
+  verdict _ b := b
+  verifyM b := .pure b
+  queries := 0
+  run_eq _ _ := rfl
+  queryBound _ := trivial
+
+/-- A nontrivial sound recursive system whose verifier accepts only `true` (rejecting `false`),
+whose `Good` holds unconditionally on all nodes (including the unaccepted node `false`, mirroring
+CertiFRI's `twoKeyGood` on empty proofs), and where `true` has child `[true]` and `false` has no
+children. -/
+def soundBoolSystem : RecSystem BitAns Bool where
+  verifier := acceptTrue
+  Good _ _ := True
+  children _ b := bif b then [true] else []
+  calls _ _ _ := []
+
+private theorem nodeAt_soundBoolSystem {l : Log BitAns} :
+    ∀ (p : List ℕ) {n₀ m : Bool}, n₀ = true →
+      nodeAt soundBoolSystem.children l n₀ p = some m → m = true
+  | [], _, _, rfl, hm => by simpa [nodeAt] using hm.symm
+  | i :: p, _, m, rfl, hm => by
+    simp only [nodeAt, soundBoolSystem, Bool.cond_true] at hm
+    cases i with
+    | zero => exact nodeAt_soundBoolSystem p rfl hm
+    | succ _ => simp at hm
+
+/-- **Non-vacuity control (IX-2).** The acceptance-bound `ChildKnowledgeAfter` is inhabited at error
+`0` for `soundBoolSystem` even though `false` is a `Good` leaf violating `Holds` (`b = true`):
+because `acceptTrue` rejects `false` (`¬ Accepts soundBoolSystem.verifier l false`), clause 3 does
+not force `Valid l false`. -/
+theorem soundBoolSystem_childKnowledge :
+    ChildKnowledgeAfter (.pure () : OracleComp BitAns Unit) soundBoolSystem
+      (allAdversaries Unit Bool) (fun _ => True) (fun b => b = true)
+      (fun _ _ => True) fun _ _ => 0 := by
+  intro A adv Q _ root _
+  refine ⟨fun _ b => b = true, soundBoolSystem.children, fun _ _ h _ => h,
+    fun _ _ _ _ => trivial, fun _ _ ⟨_, _, hacc⟩ _ => ⟨hacc, rfl⟩, fun k => ?_⟩
+  refine (prob_eq_zero_of_outcome fun r l _ ⟨_, _, hall, p, _, m, hm, hv⟩ => ?_).le
+  exact hv (nodeAt_soundBoolSystem p (hall [] (Nat.zero_le k) _ rfl) hm)
+
+/-- An empty-proof recursive system whose verifier accepts everything (`acceptAll Bool`), whose
+`Good` holds unconditionally, and which has a `Good` leaf (`false`) violating `Holds`. -/
+def emptyProofBadLeaf : RecSystem BitAns Bool where
+  verifier := acceptAll Bool
+  Good _ _ := True
+  children _ _ := []
+  calls _ _ _ := []
+
+/-- **Refutable (IX-2 negative control).** An empty-proof system (`verifier = acceptAll Bool`, where
+`Accepts` is identically `True`) with a `Good` leaf (`false`) violating `Holds` (`fun b => b = true`)
+cannot satisfy the acceptance-bound `ChildKnowledgeAfter` at any error bound `κ`. -/
+theorem not_childKnowledge_acceptAll_badLeaf (κ : ℕ → ℕ → ℝ) :
+    ¬ ChildKnowledgeAfter (.pure () : OracleComp BitAns Unit) emptyProofBadLeaf
+      (allAdversaries Unit Bool) (fun _ => True) (fun b => b = true)
+      (fun _ _ => True) κ := by
+  intro h
+  obtain ⟨Valid, _, hleaf, _, hgood, _⟩ :=
+    h Unit (fun _ => .pure ()) 0 (fun _ => trivial) (fun _ => false) trivial
+  have hAcc : Accepts emptyProofBadLeaf.verifier [] false :=
+    ⟨fun _ => false, fun _ _ hl => by simp at hl, rfl⟩
+  have hV : Valid [] false := (hgood [] false hAcc trivial).1
+  have hH : false = true := hleaf [] false hV trivial
+  cases hH
 
 end Ix.Cert.Aggr.Recursion

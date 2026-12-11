@@ -139,7 +139,7 @@ end Ixon.Authenticated.Audit
 -- add 31 compiled functions, 1 inherited csimp (`8 -> 9`), and 6 ruled csimps (`43 -> 49`).
 /-- info: runtime closure of [Ixon.Authenticated.checkBytes,
  Ixon.Authenticated.checkBytesProjection,
- Address.admissionHash]: 8419 compiled functions; inherited externs 120, implemented_by 1, unsafe 43, csimp 9; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
+ Address.admissionHash]: 8420 compiled functions; inherited externs 120, implemented_by 1, unsafe 43, csimp 9; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Authenticated.Audit.operations #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 
@@ -325,7 +325,7 @@ and the prelude-copy check (`State.keepsPrelude` in `readStream`) from 6060, lik
 -- and 1 ruled csimp (`42 -> 43`).
 -- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
 -- add 31 compiled functions, 1 inherited csimp (`8 -> 9`), and 6 ruled csimps (`43 -> 49`).
-/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 8502 compiled functions; inherited externs 120, implemented_by 0, unsafe 43, csimp 9; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
+/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 8503 compiled functions; inherited externs 120, implemented_by 0, unsafe 43, csimp 9; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ixon.Authenticated.checkBytesTiered] #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 

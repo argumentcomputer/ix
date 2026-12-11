@@ -3420,7 +3420,8 @@ private theorem defEq_intEmod (ik : IntKit env wDec wNot wDecide wInt wIntLe wIn
           (ik.defEq_intSubNatNat (n + 1) (m % (n + 1) + 1)))
 
 private theorem defEq_intPow (ik : IntKit env wDec wNot wDecide wInt wIntLe wIntOfNat wIntAdd)
-    (x : Int) (n : Nat) (hn : n ≤ 2 ^ 24) :
+    (x : Int) (n : Nat) (hn : n ≤ 2 ^ 24)
+    (hbit : x.natAbs > 2 → n > 1 → Nat.shiftRight x.natAbs (16777216 / n) = 0) :
     DefEq env 0 (.app (.app (.const (.role .intPow) []) (intLitExpr x)) (.lit (.natVal n)))
       (intLitExpr (x ^ n)) := by
   have hsc := ik.bk.storeClosed
@@ -4693,6 +4694,7 @@ structure IntPrimEqns (env : Ix.Kernel.Env .anon) : Prop where
     Red env d (.app (.app (.const (.role .intEmod) []) (intLitExpr x)) (intLitExpr y))
       (intLitExpr (x.emod y))
   intPow : ∀ d (x : Int) (n : Nat), n ≤ 2 ^ 24 →
+    (x.natAbs > 2 → n > 1 → Nat.shiftRight x.natAbs (16777216 / n) = 0) →
     Red env d (.app (.app (.const (.role .intPow) []) (intLitExpr x)) (.lit (.natVal n)))
       (intLitExpr (x ^ n))
   intBmod : ∀ d (x : Int) (m : Nat),
@@ -4776,11 +4778,11 @@ theorem intPrimEqns_of_shapes {env : Ix.Kernel.Env .anon}
         ((ik.intEmodAt.app_nondep (ik.intLitAt x) ik.forallIntInt_lbb0).app_nondep
           (ik.intLitAt y) ik.wInt_cl.2)
         (ik.intLitAt (x.emod y)) (ik.defEq_intEmod x y) d
-    intPow := fun d x n hn =>
+    intPow := fun d x n hn hbit =>
       ClosedAt.red_of_defEq rfl
         ((ik.intPowAt.app_nondep (ik.intLitAt x) ik.forallNatInt_lbb0).app_nondep
           (bk.natLitAt n) ik.wInt_cl.2)
-        (ik.intLitAt (x ^ n)) (ik.defEq_intPow x n hn) d
+        (ik.intLitAt (x ^ n)) (ik.defEq_intPow x n hn hbit) d
     intBmod := fun d x m =>
       ClosedAt.red_of_defEq rfl
         ((ik.intBmodAt.app_nondep (ik.intLitAt x) ik.forallNatInt_lbb0).app_nondep
