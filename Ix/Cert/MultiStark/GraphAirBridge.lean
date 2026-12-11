@@ -1,5 +1,6 @@
 import Aiur.MultiStarkBridge
 import Aiur.Optimized.Observed
+import Aiur.Optimized.Vectorize.Plan
 import CertiFriProofs.Exec.Stark.Meaning
 import CertiFriProofs.Exec.Stark.SoundnessTensor
 import Ix.Cert.MultiStark.LookupsPlain
@@ -190,6 +191,11 @@ theorem lowerPoly_selectorFree {F : Type} (p : Circuit.ArithExpr F) :
   | sub _ _ iha ihb => exact .sub iha ihb
   | mul _ _ iha ihb => exact .mul iha ihb
 
+/-- `lowerPoly` of a lane-shifted arithmetic expression (`Vectorize.shiftExpr`) is `SelectorFree`. -/
+theorem shiftExpr_selectorFree {F : Type} (off : Nat) (p : Circuit.ArithExpr F) :
+    (lowerPoly (Vectorize.shiftExpr off p)).SelectorFree :=
+  lowerPoly_selectorFree (Vectorize.shiftExpr off p)
+
 /-- A `CircuitInput F` is selector-structured when every constraint is `SelectorGated`
 and every lookup multiplicity and argument is `SelectorFree`. -/
 def _root_.Aiur.MultiStarkSpec.CircuitInput.WellStructured {F : Type} (inp : CircuitInput F) : Prop :=
@@ -264,6 +270,39 @@ theorem lowerSingleChip_wellStructured {F : Type} [Field F]
       · exact lowerPoly_selectorFree _
       · exact .main _
     · exact lowerRomAccess_selectorFree cell
+
+theorem lowerVectorizedChip_wellStructured {F : Type} [Field F]
+    (callableId : String → Nat) (chip : Circuit.Chip F) (activationCol K : Nat) :
+    (Vectorize.lowerVectorizedChip callableId chip activationCol K).WellStructured := by
+  unfold Vectorize.lowerVectorizedChip
+  split_ifs
+  · exact lowerSingleChip_wellStructured callableId chip activationCol
+  · constructor
+    · intro e he
+      simp only [List.mem_append, List.mem_flatMap, List.mem_map] at he
+      rcases he with ⟨_, _, p, _, rfl⟩ | ⟨_, _, rfl⟩
+      · exact .free (shiftExpr_selectorFree _ p)
+      · exact .free (.mul (.sub (.const _) (.main _)) (.main _))
+    · intro l hl
+      simp only [List.mem_append, List.mem_flatMap, List.mem_map] at hl
+      rcases hl with (⟨_, _, rfl⟩ | ⟨_, _, s, _, rfl⟩) | ⟨_, _, cell, _, rfl⟩
+      · refine ⟨.neg (.main _), fun a ha => ?_⟩
+        simp only [AirLookup.pull, List.mem_append, List.mem_cons, List.not_mem_nil, or_false,
+          List.mem_map] at ha
+        rcases ha with ((rfl | rfl) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩
+        · exact .const _
+        · exact .const _
+        · exact .main _
+        · exact shiftExpr_selectorFree _ _
+      · refine ⟨shiftExpr_selectorFree _ _, fun a ha => ?_⟩
+        simp only [AirLookup.push, List.mem_append, List.mem_cons, List.not_mem_nil, or_false,
+          List.mem_map] at ha
+        rcases ha with ((rfl | rfl) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩
+        · exact .const _
+        · exact .const _
+        · exact shiftExpr_selectorFree _ _
+        · exact .main _
+      · exact lowerRomAccess_selectorFree (Vectorize.shiftMemory _ cell)
 
 theorem lowerGroupLayout_wellStructured {F : Type} [Field F] [DecidableEq F]
     (g : Grouping.Layout F) :
@@ -578,6 +617,74 @@ theorem lowerFullSystem_wellStructured {F : Type} [Field F] [DecidableEq F]
   simp only [List.mem_append] at hinp
   rcases hinp with (hfn | htbl) | hrom
   · exact lowerPlanFunctionsOrdered_wellStructured callableId plan inp hfn
+  · exact lowerFixedTables_wellStructured fixedMaps logBlowup inp htbl
+  · exact lowerRomCircuitsWithLayout_wellStructured romWidths segmented romLayout inp hrom
+
+private theorem lowerVectorizedPlanFunctionsOrdered_foldl_wellStructured {F : Type} [Field F]
+    [DecidableEq F] {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id) :
+    ∀ (chips : List (Circuit.Chip F)) (acc : List String × List (CircuitInput F)),
+      (∀ inp ∈ acc.2, inp.WellStructured) →
+      ∀ inp ∈ (chips.foldl (fun (emittedGroups, out) chip =>
+        match vplan.base.groups.find? fun p => p.checked.layout.members.any (·.name == chip.name) with
+        | some p =>
+            let gname := p.checked.layout.name
+            if emittedGroups.contains gname then (emittedGroups, out)
+            else (gname :: emittedGroups, out ++ [lowerGroupLayout p.checked.layout])
+        | none =>
+            let k := vplan.lanesOf chip.name
+            (emittedGroups,
+              out ++ [Vectorize.lowerVectorizedChip callableId (Activation.compile chip) chip.numVars k]))
+        acc).2, inp.WellStructured
+  | [], _, hacc => hacc
+  | chip :: chips, (emitted, out), hacc => by
+    simp only [List.foldl_cons]
+    refine lowerVectorizedPlanFunctionsOrdered_foldl_wellStructured callableId vplan chips _ ?_
+    cases vplan.base.groups.find? (fun p => p.checked.layout.members.any (·.name == chip.name)) with
+    | some p =>
+      dsimp only
+      split_ifs
+      · exact hacc
+      · intro inp hinp
+        simp only [List.mem_append, List.mem_singleton] at hinp
+        rcases hinp with h | rfl
+        · exact hacc inp h
+        · exact lowerGroupLayout_wellStructured p.checked.layout
+    | none =>
+      intro inp hinp
+      simp only [List.mem_append, List.mem_singleton] at hinp
+      rcases hinp with h | rfl
+      · exact hacc inp h
+      · exact lowerVectorizedChip_wellStructured callableId (Activation.compile chip) chip.numVars
+          (vplan.lanesOf chip.name)
+
+theorem lowerVectorizedPlanFunctionsOrdered_wellStructured {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id) :
+    ∀ inp ∈ Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan, inp.WellStructured :=
+  lowerVectorizedPlanFunctionsOrdered_foldl_wellStructured callableId vplan source.chips ([], [])
+    (fun _ h => nomatch h)
+
+/-- **Every circuit emitted by `lowerVectorizedFullSystem` is selector-structured:**
+every constraint is `SelectorGated` and every lookup multiplicity & argument is `SelectorFree`. -/
+theorem lowerVectorizedFullSystem_wellStructured {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (romLayout : RomLayout := .vectorized) :
+    ∀ c ∈ Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps romWidths logBlowup
+      segmented extDegree romLayout,
+      c.WellStructured := by
+  intro c hc
+  unfold Vectorize.lowerVectorizedFullSystem at hc
+  dsimp only at hc
+  obtain ⟨inp, hinp, rfl⟩ := List.mem_map.mp hc
+  change (compileRetune logBlowup extDegree inp).WellStructured
+  refine compileRetune_wellStructured ?_ logBlowup extDegree
+  simp only [List.mem_append] at hinp
+  rcases hinp with (hfn | htbl) | hrom
+  · exact lowerVectorizedPlanFunctionsOrdered_wellStructured callableId vplan inp hfn
   · exact lowerFixedTables_wellStructured fixedMaps logBlowup inp htbl
   · exact lowerRomCircuitsWithLayout_wellStructured romWidths segmented romLayout inp hrom
 

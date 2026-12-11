@@ -197,4 +197,95 @@ theorem buildExportedOf_id {source : Generic.Source Fp} {entry : String}
   repeat (split at h <;> (try (cases h; done)))
   all_goals (cases h; rfl)
 
+/-! ## Certified Vectorized Compilations (`CompiledVectorizedCertOf`) -/
+
+/-- **A certified horizontally vectorized compilation of `source` at `[entry]`**:
+overlays certified `K`-lane vectorized ungrouped single chips (`entries`, `2 ≤ K ≤ 16`)
+onto a certified grouped `CompiledCertOf source entry id`, failing closed unless
+`VectorizedPlan.checkValidLanesCapped = true`. -/
+structure CompiledVectorizedCertOf (source : Generic.Source Fp) (entry : String)
+    (id : String → Except String Nat) where
+  base : CompiledCertOf source entry id
+  entries : List (Optimized.Vectorize.VectorizedSingle Fp)
+  vplanChecked :
+    (⟨base.plan, entries⟩ :
+      Optimized.Vectorize.VectorizedPlan (Depth.system base.cfg base.prepared.system)
+        id).checkValidLanesCapped = true
+
+namespace CompiledVectorizedCertOf
+
+variable {source : Generic.Source Fp} {entry : String} {id : String → Except String Nat}
+
+/-- The certified vectorized plan over `Depth.system vcert.base.cfg vcert.base.prepared.system`. -/
+def vplan (vcert : CompiledVectorizedCertOf source entry id) :
+    Optimized.Vectorize.VectorizedPlan (Depth.system vcert.base.cfg vcert.base.prepared.system) id :=
+  ⟨vcert.base.plan, vcert.entries⟩
+
+theorem validLanesCapped (vcert : CompiledVectorizedCertOf source entry id) :
+    vcert.vplan.checkValidLanesCapped = true :=
+  vcert.vplanChecked
+
+theorem valid (vcert : CompiledVectorizedCertOf source entry id) :
+    vcert.vplan.checkValid = true :=
+  (Optimized.Vectorize.VectorizedPlan.checkValidLanesCapped_sound vcert.vplanChecked).1
+
+/-- Build a `CompiledVectorizedCertOf` from a `CompiledCertOf` and explicit `(chipName, lanes)`
+vectorization specifications, failing closed unless `VectorizedPlan.build` and
+`checkValidLanesCapped` succeed. -/
+def ofSpecs (cert : CompiledCertOf source entry id) (specs : List (String × Nat)) :
+    Except String (CompiledVectorizedCertOf source entry id) := do
+  let vp ← Optimized.Vectorize.VectorizedPlan.build cert.plan specs
+  if h : (⟨cert.plan, vp.entries⟩ :
+      Optimized.Vectorize.VectorizedPlan (Depth.system cert.cfg cert.prepared.system)
+        id).checkValidLanesCapped = true then
+    return { base := cert, entries := vp.entries, vplanChecked := h }
+  else
+    throw "CompiledVectorizedCertOf.ofSpecs: VectorizedPlan.checkValidLanesCapped failed"
+
+end CompiledVectorizedCertOf
+
+/-- **The verifying key of a compiled vectorized certificate**, failing closed unless `entry`
+has callable number `entryIdx`, `keyOfVectorizedPlan` succeeds, and the key commits to fixed
+traces. -/
+def formalKeyOfVectorizedCertOf {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (vcert : CompiledVectorizedCertOf source entry id)
+    (ex : Execution.Export Fp) (entryIdx : Nat) : Except String Key :=
+  let bc := certBytecodeOf vcert.base ex
+  if callableIndexOf bc entry = entryIdx then
+    match keyOfVectorizedPlan bc (callableIndexOf bc) vcert.vplan with
+    | .ok key =>
+      if key.preprocessedCommit.isSome then .ok key
+      else .error "the key commits to no fixed traces"
+    | .error e => .error e
+  else .error s!"{entry} is not callable {entryIdx}"
+
+theorem formalKeyOfVectorizedCertOf_ok {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} {vcert : CompiledVectorizedCertOf source entry id}
+    {ex : Execution.Export Fp} {entryIdx : Nat} {key : Key}
+    (hk : formalKeyOfVectorizedCertOf vcert ex entryIdx = .ok key) :
+    callableIndexOf (certBytecodeOf vcert.base ex) entry = entryIdx ∧
+      keyOfVectorizedPlan (certBytecodeOf vcert.base ex)
+        (callableIndexOf (certBytecodeOf vcert.base ex)) vcert.vplan = .ok key ∧
+      key.preprocessedCommit.isSome = true := by
+  unfold formalKeyOfVectorizedCertOf at hk
+  dsimp only at hk
+  split at hk
+  · rename_i hentry
+    split at hk
+    · rename_i k hkp
+      split at hk
+      · rename_i hc
+        cases hk
+        exact ⟨hentry, hkp, hc⟩
+      · cases hk
+    · cases hk
+  · cases hk
+
+/-- The circuit inputs `formalKeyOfVectorizedCertOf` keys (`vectorizedPlanInputs`). -/
+def vectorizedCertInputsOf {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (vcert : CompiledVectorizedCertOf source entry id)
+    (ex : Execution.Export Fp) : Except String (List (CircuitInput Fp)) :=
+  let bc := certBytecodeOf vcert.base ex
+  vectorizedPlanInputs bc (callableIndexOf bc) vcert.vplan
+
 end Ix.Cert.ProgramBridge

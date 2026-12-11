@@ -1,8 +1,10 @@
 import IxVM_A.Package
 import MultiStark.Package
 import Aiur.Tiling.Ixa
+import Aiur.Optimized.Vectorize
 import Ix.Cert.MultiStark.IxVMKey
 import Ix.Cert.ProgramBridge.MultiStarkKeys
+import Std.Data.HashSet
 
 /-! # The verifying keys of the certified Aiur programs, computed in Lean
 
@@ -229,6 +231,55 @@ def ichipInput (callableId : String → Nat) (c : IChip Fp) : CircuitInput Fp :=
     lookups := receive :: sends ++ memory }
 
 open Aiur.Tiling.Ixa in
+/-- A `K`-lane horizontally vectorized activated chip of a package's trace section as a circuit
+input (`grouping.rs`, `FunctionCircuit::Chip`, `lanes` lanes; exact 1-for-1 mirror of
+`Aiur.Optimized.Vectorize.lowerVectorizedChip`): falls back to `ichipInput` when `lanes ≤ 1`,
+and otherwise places lane `j` at columns `[j * c.width, (j + 1) * c.width)` with per-lane
+multiplicity column `lanes * c.width + j`, matching `lowerVectorizedChip` and `grouping.rs`
+constraint and lookup ordering. -/
+def ichipVectorizedInput (callableId : String → Nat) (c : IChip Fp) (lanes : Nat) :
+    CircuitInput Fp :=
+  if lanes ≤ 1 then
+    ichipInput callableId c
+  else
+    let w := c.width
+    let multBase := lanes * w
+    let laneConstraints : List (AirExpr Fp) :=
+      (List.range lanes).flatMap fun j =>
+        let off := j * w
+        c.constraints.map fun p => lowerPoly (Vectorize.shiftExpr off p)
+    let paddingConstraints : List (AirExpr Fp) :=
+      (List.range lanes).map fun j =>
+        .mul (.sub (.const 1) (.main (j * w + c.activation))) (.main (multBase + j))
+    let receiveLookups : List (AirLookup Fp) :=
+      (List.range lanes).map fun j =>
+        let off := j * w
+        AirLookup.pull (.main (multBase + j))
+          ([.const (callTag : Fp), .const (callableId c.name : Fp)] ++
+            c.inputs.map (fun v => AirExpr.main (off + v)) ++
+            c.output.map fun p => lowerPoly (Vectorize.shiftExpr off p))
+    let sendLookups : List (AirLookup Fp) :=
+      (List.range lanes).flatMap fun j =>
+        let off := j * w
+        c.sends.map fun s =>
+          AirLookup.push (lowerPoly (Vectorize.shiftExpr off s.enable))
+            ([.const (callTag : Fp), .const (callableId s.channel : Fp)] ++
+              s.args.map (fun p => lowerPoly (Vectorize.shiftExpr off p)) ++
+              s.result.map fun v => AirExpr.main (off + v))
+    let romLookups : List (AirLookup Fp) :=
+      (List.range lanes).flatMap fun j =>
+        let off := j * w
+        c.memory.map fun m =>
+          AirLookup.push (lowerPoly (Vectorize.shiftExpr off m.enable))
+            ([.const (romTag : Fp), .const (m.values.length : Fp),
+                lowerPoly (Vectorize.shiftExpr off m.address)] ++
+              m.values.map fun p => lowerPoly (Vectorize.shiftExpr off p))
+    { name := c.name
+      mainWidth := lanes * (w + 1)
+      constraints := laneConstraints ++ paddingConstraints
+      lookups := receiveLookups ++ sendLookups ++ romLookups }
+
+open Aiur.Tiling.Ixa in
 /-- A function group of a package's trace section as a circuit input (`grouping.rs`,
 `FunctionCircuit::Group`). -/
 def igroupInput (g : IGroup Fp) : CircuitInput Fp :=
@@ -242,21 +293,48 @@ def igroupInput (g : IGroup Fp) : CircuitInput Fp :=
 
 open Aiur.Tiling.Ixa in
 /-- **The key inputs of a compiled package**, as the Rust batch backend lowers it: the function
-circuits in chip order, each group at its first member (`TracePlan::layout`), then the fixed
-tables and the segmented, vectorized ROM circuits. -/
+circuits in chip order, each group at its first member (`TracePlan::layout`), each vectorized
+ungrouped chip via `ichipVectorizedInput` after fail-closed validation matching
+`crates/aiur/src/trace.rs:928-1017`, then the fixed tables and the segmented, vectorized ROM
+circuits. -/
 def ixaKeyInputs (bytes : ByteArray) : Except String KeyInputs := do
   let pkg ← decodePackage (F := Fp) Aiur.Library.U32.Goldilocks.modulus bytes
   let bc := pkg.program.bytecode
   let callableId := callableIdOf bc
   let groups := pkg.trace.groups
   let chips := pkg.trace.chips.map (·.1)
-  let (_, functions) := chips.foldl (init := (([] : List String), ([] : List (CircuitInput Fp))))
-    fun (emitted, out) c =>
-      match groups.find? fun g => g.members.any (·.name == c.name) with
-      | some g =>
-        if emitted.contains g.name then (emitted, out)
-        else (g.name :: emitted, out ++ [igroupInput g])
-      | none => (emitted, out ++ [ichipInput callableId c])
+  let groupedNames : Std.HashSet String :=
+    groups.foldl (init := {}) fun s g =>
+      g.members.foldl (init := s) fun s m => s.insert m.name
+  let mut vecMap : Std.HashMap String Nat := {}
+  for (chipName, lanes) in pkg.trace.vectorized do
+    unless 2 ≤ lanes && lanes ≤ 16 do
+      throw s!"vectorized chip {chipName} has invalid lane count {lanes} (expected 2..=16)"
+    if vecMap.contains chipName then
+      throw s!"duplicate vectorized chip {chipName}"
+    if groupedNames.contains chipName then
+      throw s!"vectorized chip {chipName} also appears in a function group"
+    vecMap := vecMap.insert chipName lanes
+  let mut emitted : List String := []
+  let mut functions : List (CircuitInput Fp) := []
+  let mut matchedVec : Std.HashSet String := {}
+  for c in chips do
+    match groups.find? fun g => g.members.any (·.name == c.name) with
+    | some g =>
+      if !emitted.contains g.name then
+        emitted := g.name :: emitted
+        functions := functions ++ [igroupInput g]
+    | none =>
+      match vecMap[c.name]? with
+      | some lanes =>
+        unless lanes * (c.width + 1) < 65536 do
+          throw s!"vectorized chip {c.name} ({lanes} lanes, width {c.width}) exceeds Protocol v6 u16 main_width limit"
+        matchedVec := matchedVec.insert c.name
+        functions := functions ++ [ichipVectorizedInput callableId c lanes]
+      | none =>
+        functions := functions ++ [ichipInput callableId c]
+  unless matchedVec.size == vecMap.size do
+    throw "unknown vectorized chip"
   let fixedMaps ← fixedMapsOf bc
   let romWidths := romWidthsOf bc (chips.any fun c => !c.memory.isEmpty)
   let inputs := functions ++ lowerFixedTables (F := Fp) fixedMaps keyParams.logBlowup ++

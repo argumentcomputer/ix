@@ -361,7 +361,8 @@ By default (`allowUncertified = false`), fails closed unless all certified compi
 (`inlined_fn_count ≥ 1`, `max_expand_depth`, `bind_slope`, `bind_slack`, `ptr_slope`, `ptr_slack`,
 `rom_depth`, `u32_d` with `u32_d ≥ 16` when `inline_fuse = true`), re-evaluated
 `checkGroupedCallDepthCap` and `checkStaticHfuelParametric`,
-`vectorized = false`, `vectorized_count = 0` (both mandatory), and no uncertified
+`vectorized` and `vectorized_count` both present and mutually consistent
+(`vectorized == (vectorized_count != 0)`), and no uncertified
 structured-entry, fragment, or aggregation markers. -/
 def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool := false) :
     Except String CompiledIxvmPin := do
@@ -493,10 +494,17 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
       failures := failures.push s!"certified_bindings_allowlist_blake3={addr} (expected canonical allowlist digest {compiledIxvmPinnedAllowlistBlake3Hex})"
   | none =>
     failures := failures.push s!"certified_bindings_allowlist_blake3=none (required canonical allowlist digest {compiledIxvmPinnedAllowlistBlake3Hex})"
-  if vectorized? != some false then
-    failures := failures.push s!"vectorized={reprStr vectorized?} (required false)"
-  if vectorizedCount? != some 0 then
-    failures := failures.push s!"vectorized_count={reprStr vectorizedCount?} (required 0)"
+  match vectorized?, vectorizedCount? with
+  | some v, some vc =>
+    if v != (vc != 0) then
+      failures := failures.push s!"vectorized={v} inconsistent with vectorized_count={vc}"
+  | none, some _ =>
+    failures := failures.push "vectorized=none (required boolean)"
+  | some _, none =>
+    failures := failures.push "vectorized_count=none (required natural number)"
+  | none, none =>
+    failures := failures.push "vectorized=none (required boolean)"
+    failures := failures.push "vectorized_count=none (required natural number)"
   if paramsStreamEntry? == some true && byteListElim? != some true then
     failures := failures.push
       "params_stream_entry=true requires byte_list_elim=true under certified IxVM"

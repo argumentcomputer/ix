@@ -2719,6 +2719,17 @@ impl BoolAnalysis {
     node_affs: &[Option<Affine>],
   ) -> Option<u64> {
     use multi_stark::graph::Node;
+    let is_pos_main_cur = |a: &Affine| -> Option<u32> {
+      if a.c == 0
+        && a.terms.len() == 1
+        && a.terms[0].0.is_multiple_of(2)
+        && a.terms[0].1 == 1
+      {
+        u32::try_from(a.terms[0].0 / 2).ok()
+      } else {
+        None
+      }
+    };
     if root >= nodes.len() {
       return None;
     }
@@ -2742,6 +2753,40 @@ impl BoolAnalysis {
           {
             memo[id] = Some(Some(m));
             continue;
+          }
+        }
+        // Gated-factor specialization for `sel * aff` (or `aff * sel`) when
+        // `node_affs[id]` is `None`: if one operand is `1 * MainCur(s)` with
+        // `s ∈ gate_vars ∩ var_bool` and the other is affine `a`, then `s = 0`
+        // gives `0 ∈ [0, m]` and `s = 1` gives `a ∈ [0, m]` via `build_inner(..., Some(s))`.
+        if node_affs.get(id).is_none_or(Option::is_none)
+          && !self.gate_vars.is_empty()
+          && let Some(Node::Mul(x, y)) = nodes.get(id)
+        {
+          let (xi, yi) = (x.0 as usize, y.0 as usize);
+          if xi < id && yi < id {
+            let mut gated_bound: Option<u64> = None;
+            for (sel_i, aff_i) in [(xi, yi), (yi, xi)] {
+              if let (Some(Some(sa)), Some(Some(a))) =
+                (node_affs.get(sel_i), node_affs.get(aff_i))
+                && let Some(s) = is_pos_main_cur(sa)
+                && self.gate_vars.binary_search(&s).is_ok()
+                && self.var_bool.contains(&s)
+              {
+                let mut cache = self.gated_cache.borrow_mut();
+                let sub = cache.entry(s).or_insert_with(|| {
+                  Self::build_inner(nodes, zeros, node_affs, Some(s))
+                });
+                if let Some(m) = sub.nonneg_bool_aff_bound(a) {
+                  gated_bound = Some(m);
+                  break;
+                }
+              }
+            }
+            if let Some(m) = gated_bound {
+              memo[id] = Some(Some(m));
+              continue;
+            }
           }
         }
         match nodes.get(id) {
@@ -7870,6 +7915,207 @@ mod tests {
         clone_circuit(&all_vectors[14]),
         clone_circuit(&all_vectors[19]),
       ],
+    );
+  }
+
+  #[test]
+  fn proven_nonneg_upper_bound_gated_mul_factor() {
+    use multi_stark::{
+      expr::Expr,
+      lookup::Lookup,
+      p3_adapter::fri_batching::FriBatching,
+      p3_field::PrimeCharacteristicRing,
+      system::{CircuitInputs, System},
+      types::{CommitmentParameters, FriParameters},
+    };
+
+    let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
+    let fp = FriParameters {
+      num_queries: 8,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      max_log_arity: 1,
+      log_final_poly_len: 0,
+    };
+    let build_one = |ci: CircuitInputs<Val>| {
+      let (sys, _) = System::new(
+        GoldilocksBlake3V6Config::with_device(
+          cp,
+          fp,
+          FriBatching::Tensor,
+          None,
+        )
+        .with_stage_1_pinning(true),
+        vec![ci],
+      );
+      sys.circuits.into_iter().next().unwrap()
+    };
+    let one = || Expr::constant(Val::ONE);
+    // Columns: 0 = sel_0, 1 = sel_1, 2 = v_0, 3 = v_1, 4 = unconstrained_x, 5 = recv_mult.
+    // v_0 and v_1 are ONLY gated-boolean under sel_0 and sel_1 respectively.
+    let base_constraints = || {
+      vec![
+        Expr::main(0) * (Expr::main(0) - one()),
+        Expr::main(1) * (Expr::main(1) - one()),
+        Expr::main(0) * Expr::main(1),
+        Expr::main(0) * Expr::main(2) * (Expr::main(2) - one()),
+        Expr::main(1) * Expr::main(3) * (Expr::main(3) - one()),
+      ]
+    };
+
+    // Grouped lookup enable `sel_0 * v_0 + sel_1 * v_1` on ROM channel + 1 receive pull on CALL.
+    let grouped_ok = build_one(CircuitInputs {
+      main_width: 6,
+      constraints: base_constraints(),
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(5),
+          vec![Expr::constant(Val::from_u64(CALL)), Expr::main(0)],
+        ),
+        Lookup::push(
+          Expr::main(0) * Expr::main(2) + Expr::main(1) * Expr::main(3),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+      ],
+      ..Default::default()
+    });
+    let affs = compute_affines(&grouped_ok.graph.nodes, false);
+    let ba =
+      BoolAnalysis::build(&grouped_ok.graph.nodes, &grouped_ok.graph.zeros, &affs);
+    let enable_id = grouped_ok.graph.lookups[1].multiplicity.0 as usize;
+    assert_eq!(
+      ba.proven_nonneg_upper_bound(
+        &grouped_ok.graph.nodes,
+        &grouped_ok.graph.zeros,
+        enable_id,
+        &affs,
+      ),
+      Some(2),
+      "sel_0 * v_0 + sel_1 * v_1 with gated-boolean v_i must get exact bound Some(2)"
+    );
+    assert!(
+      !circuit_has_unsegmented_rom_pull(&grouped_ok),
+      "grouped gated-boolean ROM push must pass circuit_has_unsegmented_rom_pull"
+    );
+    assert_eq!(
+      circuit_row_weight(&grouped_ok),
+      1,
+      "grouped gated-boolean circuit must keep lane pull weight = 1"
+    );
+    assert!(
+      !circuit_has_dynamic_vk_unsafe_weight(&grouped_ok),
+      "grouped gated-boolean circuit must pass circuit_has_dynamic_vk_unsafe_weight"
+    );
+
+    // Commuted operand order `v_0 * sel_0 + (1 - v_1) * sel_1` also gets exact bound Some(2).
+    let commuted_ok = build_one(CircuitInputs {
+      main_width: 6,
+      constraints: base_constraints(),
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(5),
+          vec![Expr::constant(Val::from_u64(CALL)), Expr::main(0)],
+        ),
+        Lookup::push(
+          Expr::main(2) * Expr::main(0) + (one() - Expr::main(3)) * Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+      ],
+      ..Default::default()
+    });
+    let affs_c = compute_affines(&commuted_ok.graph.nodes, false);
+    let ba_c = BoolAnalysis::build(
+      &commuted_ok.graph.nodes,
+      &commuted_ok.graph.zeros,
+      &affs_c,
+    );
+    let enable_c = commuted_ok.graph.lookups[1].multiplicity.0 as usize;
+    assert_eq!(
+      ba_c.proven_nonneg_upper_bound(
+        &commuted_ok.graph.nodes,
+        &commuted_ok.graph.zeros,
+        enable_c,
+        &affs_c,
+      ),
+      Some(2),
+    );
+
+    // Negative control 1: `sel_0 * unconstrained_x` must still return `None` and be rejected.
+    let ungated_bad = build_one(CircuitInputs {
+      main_width: 6,
+      constraints: base_constraints(),
+      lookups: vec![Lookup::push(
+        Expr::main(0) * Expr::main(4),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    });
+    let affs_u = compute_affines(&ungated_bad.graph.nodes, false);
+    let ba_u = BoolAnalysis::build(
+      &ungated_bad.graph.nodes,
+      &ungated_bad.graph.zeros,
+      &affs_u,
+    );
+    let enable_u = ungated_bad.graph.lookups[0].multiplicity.0 as usize;
+    assert_eq!(
+      ba_u.proven_nonneg_upper_bound(
+        &ungated_bad.graph.nodes,
+        &ungated_bad.graph.zeros,
+        enable_u,
+        &affs_u,
+      ),
+      None,
+      "sel_0 * unconstrained_x must return None"
+    );
+    assert!(circuit_has_unsegmented_rom_pull(&ungated_bad));
+    assert!(circuit_has_dynamic_vk_unsafe_weight(&ungated_bad));
+
+    // Negative control 2: negated gate selector `(-sel_0) * v_0` must NOT be accepted.
+    let neg_sel_bad = build_one(CircuitInputs {
+      main_width: 6,
+      constraints: base_constraints(),
+      lookups: vec![Lookup::push(
+        (Expr::constant(Val::ZERO) - Expr::main(0)) * Expr::main(2),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    });
+    let affs_n = compute_affines(&neg_sel_bad.graph.nodes, false);
+    let ba_n = BoolAnalysis::build(
+      &neg_sel_bad.graph.nodes,
+      &neg_sel_bad.graph.zeros,
+      &affs_n,
+    );
+    let enable_n = neg_sel_bad.graph.lookups[0].multiplicity.0 as usize;
+    assert_eq!(
+      ba_n.proven_nonneg_upper_bound(
+        &neg_sel_bad.graph.nodes,
+        &neg_sel_bad.graph.zeros,
+        enable_n,
+        &affs_n,
+      ),
+      None,
+      "(-sel_0) * v_0 must return None"
     );
   }
 }

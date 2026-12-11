@@ -626,4 +626,164 @@ theorem loweredSystemSatisfiedSharded_of_fieldPlainBase
   convert htrim0 using 1
   abel
 
+/-- **Vectorized companion of `loweredSystemSatisfiedSharded_of_fieldPlainBase`**:
+from CertiFRI's base-field batch statement, `KeyGraphSem` against `lowerVectorizedFullSystem`,
+and `FixedTableSem`, the sharded stage-1 traces satisfy `LoweredVectorizedSystemSatisfiedSharded`. -/
+theorem loweredVectorizedSystemSatisfiedSharded_of_fieldPlainBase
+    {sys : CertiFri.Stark.System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    {B : BatchBounds} {pre : BatchPreamble Goldilocks Digest}
+    {source : Aiur.Circuit.System Fp} {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat) (romLayout : RomLayout)
+    (root : Aiur.Circuit.Message Fp)
+    (hsem : KeyGraphSem sys (Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps
+      romWidths logBlowup segmented extDegree romLayout))
+    (hfix : FixedTableSem sys T source callableId
+      (Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length
+      (lowerFixedTables (F := Fp) fixedMaps logBlowup))
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (htwo : ∀ q ∈ shardPairs pre,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ TwoAdicOps.twoAdicity (F := Goldilocks))
+    {claim : List Fp} (hclaims : batchClaimsFp pre = [claim])
+    (htrim : trimZeros claim = trimZeros (encode callableId root))
+    (henables : ∀ c ∈ allChips vplan.base, checkChipEnables c = true)
+    (hboundary : ∀ t, msgLedger pre t ≠ 0 → t.head? = some (memsegTag : Fp))
+    (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B
+      pre) :
+    ∃ t, LoweredVectorizedSystemSatisfiedSharded callableId vplan fixedMaps romWidths logBlowup
+      segmented extDegree romLayout root (msgLedger pre)
+      (shardTraces sys pre t (Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps
+        romWidths logBlowup segmented extDegree romLayout).length) := by
+  obtain ⟨w, t, hW, hT⟩ := h
+  obtain ⟨-, heval, hfixcol, hzeros⟩ := hT
+  obtain ⟨-, -, -, -, hbal⟩ := hW
+  refine ⟨t, ?_⟩
+  set L := Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps romWidths logBlowup
+    segmented extDegree romLayout with hL
+  have hws : ∀ c ∈ L, c.WellStructured :=
+    Ix.Cert.MultiStark.lowerVectorizedFullSystem_wellStructured callableId vplan fixedMaps romWidths
+      logBlowup segmented extDegree romLayout
+  have hairOk : List.Forall₂ (fun c trs => ∀ tr ∈ trs, CircuitAirSatisfied c tr) L
+      (shardTraces sys pre t L.length) := by
+    rw [List.forall₂_iff_get]
+    refine ⟨by simp [shardTraces], fun i h1 _ => ?_⟩
+    simp only [List.get_eq_getElem, shardTraces, List.getElem_map, List.getElem_range]
+    intro tr htr
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp htr
+    obtain ⟨hqmem, hqci⟩ := List.mem_filter.mp hq
+    have hci : q.2.2.1 = i := by simpa using hqci
+    subst hci
+    exact tableTrace_airSatisfied hsem hws h1 (htwo q hqmem) (t q)
+      (fun r hr z hz => hzeros q hqmem r hr z hz)
+  have hlen : L.length =
+      (Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length +
+      (lowerFixedTables (F := Fp) fixedMaps logBlowup).length +
+      (lowerRomCircuitsWithLayout (F := Fp) romWidths segmented romLayout).length := by
+    rw [hL]
+    unfold Vectorize.lowerVectorizedFullSystem
+    simp [Nat.add_assoc]
+  have hfixed : FixedTablesValidSharded source callableId
+      (lowerFixedTables (F := Fp) fixedMaps logBlowup)
+      (vecTblShardsOf callableId vplan fixedMaps logBlowup (shardTraces sys pre t L.length)) := by
+    unfold FixedTablesValidSharded vecTblShardsOf
+    rw [List.forall₂_iff_get]
+    refine ⟨by simp [shardTraces, hlen]; omega, fun i h1 _ => ?_⟩
+    simp only [List.get_eq_getElem, List.getElem_take, List.getElem_drop, shardTraces,
+      List.getElem_map, List.getElem_range]
+    intro tr htr hpos
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp htr
+    obtain ⟨hqmem, hqci⟩ := List.mem_filter.mp hq
+    have hci : q.2.2.1 =
+        (Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length + i := by
+      simpa using hqci
+    obtain ⟨hsome, hph, H⟩ := hfix i h1 hpos
+    rw [← hci] at hsome hph H ⊢
+    have hheight : 2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
+        (sys.circuits.getD q.2.2.1 default).preprocessedHeight :=
+      (hheights q hqmem).resolve_left (by omega)
+    refine H _ hheight (fun r hr => funext fun j => ?_)
+    unfold fixedRowFp
+    by_cases hj : j < (sys.circuits.getD q.2.2.1 default).preprocessedWidth
+    · rw [tableTrace_prepRow_lt hj, ite_eq_left hj, hfixcol q hqmem hsome r hr j hj]
+    · rw [tableTrace_prepRow_ge hj, ite_eq_right hj]
+  let tr : ℕ × ShardHeader Goldilocks Digest × (ℕ × ℕ) → CircuitTrace Fp := fun q =>
+    tableTrace (sys.circuits.getD q.2.2.1 default) (q.2.1.logDegrees.getD q.2.2.2 0) (t q)
+  let stageBase : List (Fp × List Fp) := (shardPairs pre).flatMap fun q =>
+    if hq : q.2.2.1 < L.length then compiledCircuitItems (L[q.2.2.1]'hq) (tr q) else []
+  let allBase : List (Fp × List Fp) := ((1 : Fp), claim) :: (stageBase ++ msgItemsFp pre)
+  have hstagePerm : ((shardPairs pre).flatMap fun q =>
+      stage1Items GoldilocksExt3.starkModel sys q.2.1 q.2.2 (w q.1 q.2.2)).Perm
+      (stageBase.map fun it => (ε it.1, it.2.map ε)) := by
+    simp only [stageBase, List.map_flatMap]
+    refine List.Perm.flatMap_left _ fun q hq => ?_
+    by_cases hci : q.2.2.1 < L.length
+    · rw [dite_eq_left hci]
+      exact stage1Items_perm hsem hws q.2.1 q.2.2 hci (htwo q hq) (w q.1 q.2.2) (t q)
+        (heval q hq)
+    · rw [dite_eq_right hci, List.map_nil]
+      have hsz : sys.circuits.size ≤ q.2.2.1 := by rw [hsem.size_eq]; omega
+      have hdef : sys.circuits.getD q.2.2.1 default = default := by
+        simp only [Array.getD_eq_getD_getElem?, Array.getElem?_eq_none hsz, Option.getD_none]
+      have hlk : (sys.circuits.getD q.2.2.1 default).graph.lookups = #[] := by
+        rw [hdef]; rfl
+      unfold stage1Items colsItems circuitItems
+      simp only [hlk]
+      simp
+  have hbalBase : CertiFri.Stark.Model.Balanced
+      (allBase.map fun it => (ε it.1, it.2.map ε)) := by
+    refine balanced_of_perm ?_ hbal
+    refine (batchItemsJ_perm pre w).trans ?_
+    rw [claimItems_all, hclaims, msgItems_eq]
+    simp only [allBase, List.map_cons, List.map_append, map_one, List.map_nil, List.cons_append,
+      List.nil_append]
+    exact List.Perm.cons _ (hstagePerm.append_right _)
+  have htrim0 := trimmed_ledger_zero_of_balanced ε allBase hbalBase
+  have hstageLedger : itemsLedger stageBase =
+      (List.zipWith shardedLedger L (shardTraces sys pre t L.length)).sum := by
+    let G : ℕ → ℕ × ShardHeader Goldilocks Digest × (ℕ × ℕ) → Ledger Fp := fun ci q =>
+      if hci : ci < L.length then
+        circuitLedger (L[ci]'hci)
+          (tableTrace (sys.circuits.getD ci default) (q.2.1.logDegrees.getD q.2.2.2 0) (t q))
+      else 0
+    have h1 : itemsLedger stageBase =
+        ((shardPairs pre).map fun q => if q.2.2.1 < L.length then G q.2.2.1 q else 0).sum := by
+      simp only [stageBase, itemsLedger_flatMap]
+      congr 1
+      apply List.map_congr_left
+      intro q _
+      by_cases hci : q.2.2.1 < L.length
+      · simp only [dite_eq_left hci, ite_eq_left hci, G]
+        exact itemsLedger_compiledCircuitItems _ _
+      · simp only [dite_eq_right hci, ite_eq_right hci, itemsLedger_nil]
+    have h2 : (List.zipWith shardedLedger L (shardTraces sys pre t L.length)).sum =
+        ((List.range L.length).map fun ci =>
+          (((shardPairs pre).filter fun q => q.2.2.1 == ci).map (G ci)).sum).sum := by
+      congr 1
+      apply List.ext_getElem
+      · simp [shardTraces]
+      · intro i _ hi2
+        have hi : i < L.length := by simpa using hi2
+        simp only [List.getElem_zipWith, List.getElem_map, List.getElem_range, shardTraces,
+          shardedLedger, List.map_map]
+        congr 1
+        apply List.map_congr_left
+        intro q _
+        simp only [Function.comp_apply, G, dite_eq_left hi]
+    rw [h1, h2]
+    exact sum_regroup (fun q => q.2.2.1) L.length G (shardPairs pre)
+  have hallLedger : itemsLedger allBase =
+      Finsupp.single claim 1 + (itemsLedger stageBase + msgLedger pre) := by
+    simp only [allBase, itemsLedger_cons, itemsLedger_append, msgLedger]
+  refine ⟨hairOk, hfixed, henables, hboundary, ?_⟩
+  rw [hallLedger, hstageLedger, Finsupp.mapDomain_add, Finsupp.mapDomain_add,
+    Finsupp.mapDomain_single, htrim] at htrim0
+  show Finsupp.mapDomain trimZeros
+    ((List.zipWith shardedLedger L (shardTraces sys pre t L.length)).sum +
+      Finsupp.single (encode callableId root) 1 + msgLedger pre) = 0
+  rw [Finsupp.mapDomain_add, Finsupp.mapDomain_add, Finsupp.mapDomain_single]
+  convert htrim0 using 1
+  abel
+
 end Ix.Cert.IxVMBridge

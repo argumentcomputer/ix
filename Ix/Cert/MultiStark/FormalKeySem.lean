@@ -224,6 +224,23 @@ theorem formalKeyOf_refines_lowerFullSystem {params : KeyParams}
   rw [lowerFullSystem_eq_map_lowerInput]
   exact formalKeyOf_refines h
 
+/-- **A key computed by `formalKeyOf` from `lowerVectorizedFullInputs` refines
+`lowerVectorizedFullSystem`.** -/
+theorem formalKeyOf_refines_lowerVectorizedFullSystem {params : KeyParams}
+    {source : Circuit.System Fp} {id : String → Except String Nat}
+    {callableId : String → Nat} {vplan : Optimized.Vectorize.VectorizedPlan source id}
+    {fixedMaps : List FixedMapMeta} {romWidths : List Nat} {segmented : Bool}
+    {romLayout : RomLayout} {tables : Array FixedTables.Table} {k : Key}
+    (h : formalKeyOf params
+      (lowerVectorizedFullInputs callableId vplan fixedMaps romWidths params.logBlowup segmented
+        romLayout)
+      tables = .ok k) :
+    KeyGraphRefinesLowering k
+      (Optimized.Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps romWidths
+        params.logBlowup segmented goldilocksExtDegree romLayout) := by
+  rw [lowerVectorizedFullSystem_eq_map_lowerInput]
+  exact formalKeyOf_refines h
+
 /-- A key computed by `formalKeyOf` decodes from its own encoding. -/
 theorem formalKeyOf_decode {params : KeyParams} {inputs : List (CircuitInput Fp)}
     {tables : Array FixedTables.Table} {k : Key} (h : formalKeyOf params inputs tables = .ok k) :

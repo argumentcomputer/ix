@@ -15,7 +15,8 @@
 //!   `static_hfuel_ok == true`, and re-evaluated `S8-04`
 //!   [`check_static_hfuel_parametric`] inequality holds from the pinned
 //!   `inlined_fn_count`/`max_expand_depth`/`bind_slope`/`bind_slack` fields,
-//! - `vectorized == false` and `vectorized_count == 0` (both mandatory),
+//! - `vectorized` and `vectorized_count` both present and mutually consistent
+//!   (`vectorized == (vectorized_count > 0)`),
 //! - no uncertified structured-entry or fragment markers
 //!   (`params_stream_entry`, `recursive_entry`, `bignat_proof_fragment`,
 //!   `aggregation_*`),
@@ -762,14 +763,21 @@ pub fn check_pin_bytes_with_policy(
         "certified_bindings_allowlist_blake3: missing required canonical allowlist digest {expected_allowlist}"
       )),
     }
-    if vectorized != Some(false) {
-      mismatches
-        .push(format!("vectorized: expected false, pin {vectorized:?}"));
-    }
-    if vectorized_count != Some(0) {
-      mismatches.push(format!(
-        "vectorized_count: expected 0, pin {vectorized_count:?}"
-      ));
+    match (vectorized, vectorized_count) {
+      (Some(v), Some(vc)) if v == (vc > 0) => {},
+      (Some(v), Some(vc)) => mismatches.push(format!(
+        "vectorized/vectorized_count: inconsistent pair (vectorized={v}, vectorized_count={vc})"
+      )),
+      (None, Some(_)) => {
+        mismatches.push("vectorized: missing required boolean field".into());
+      },
+      (Some(_), None) => {
+        mismatches.push("vectorized_count: missing required u64 field".into());
+      },
+      (None, None) => {
+        mismatches.push("vectorized: missing required boolean field".into());
+        mismatches.push("vectorized_count: missing required u64 field".into());
+      },
     }
     if params_stream_entry == Some(true) && byte_list_elim != Some(true) {
       mismatches.push(
@@ -1371,7 +1379,7 @@ mod tests {
       "fuel_erase_min",
     );
     push_case(
-      "vectorized=true",
+      "vectorized=true with vectorized_count=0",
       |v| v["vectorized"] = json!(true),
       "vectorized",
     );
@@ -1383,7 +1391,7 @@ mod tests {
       "vectorized",
     );
     push_case(
-      "vectorized_count=1",
+      "vectorized=false with vectorized_count=1",
       |v| v["vectorized_count"] = json!(1u64),
       "vectorized_count",
     );
@@ -1560,6 +1568,24 @@ mod tests {
       assert!(report.checked);
       assert!(!report.certified_policy_enforced);
     }
+    // Valid certified vectorized pin (`vectorized=true`, `vectorized_count=3`)
+    // is accepted under `PinPolicy::CertifiedIxvm`.
+    let mut vec_ok = base.clone();
+    vec_ok["vectorized"] = json!(true);
+    vec_ok["vectorized_count"] = json!(3u64);
+    let vec_ok_bytes = serde_json::to_vec(&vec_ok).unwrap();
+    let vec_report = check_pin_bytes(
+      "vectorized=true, vectorized_count=3",
+      &vec_ok_bytes,
+      &pkg_bytes,
+      digest,
+      Some("IxVM::verify_claim"),
+    )
+    .expect("consistent vectorized pin (true/3) must pass under CertifiedIxvm");
+    assert!(vec_report.checked);
+    assert!(vec_report.certified_policy_enforced);
+    assert_eq!(vec_report.vectorized, Some(true));
+
     // Out-of-range row_cap (0 or > 2^39) fails closed under BOTH policies.
     for (label, bad_rc) in
       [("row_cap=0", 0u64), ("row_cap=2^39+1", GOLDILOCKS_MAX_ROW_CAP + 1)]

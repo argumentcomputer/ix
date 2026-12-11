@@ -469,6 +469,12 @@ def isSingleVar? (a : Affine) : Option Nat :=
     if k % 2 == 0 && (v == 1 || v == GOLDILOCKS_P_MINUS_1) then some (k / 2) else none
   else none
 
+def isPosMainCur? (a : Affine) : Option Nat :=
+  if a.c == 0 && a.terms.size == 1 then
+    let (k, v) := a.terms[0]!
+    if k % 2 == 0 && v == 1 then some (k / 2) else none
+  else none
+
 def isOneMinusVar? (a : Affine) : Option Nat :=
   if a.terms.size == 1 then
     let (k, v) := a.terms[0]!
@@ -1575,6 +1581,31 @@ def provenNonnegUpperBound? (ba : BoolAnalysis) (nodes : Array NodeView) (zeros 
       if let some m := resolved then
         memo := memo.set! id (some (some m))
         continue
+      -- Gated-factor specialization for `.mul sel aff` (or `.mul aff sel`) when `nodeAffs[id]`
+      -- is `none`: if one operand is `1 * MainCur(s)` with `s ∈ gateVars ∩ varBool` and the other
+      -- is affine `a`, then `s = 0` gives `0 ∈ [0, m]` and `s = 1` gives `a ∈ [0, m]` via
+      -- `buildInner nodes zeros nodeAffs (some s)`.
+      if nodeAffs[id]?.join.isNone && !ba.gateVars.isEmpty then
+        if let .mul x y := nodes[id]! then
+          if x < id && y < id then
+            for (selIdx, affIdx) in #[(x, y), (y, x)] do
+              match nodeAffs[selIdx]?, nodeAffs[affIdx]? with
+              | some (some sa), some (some a) =>
+                if let some s := isPosMainCur? sa then
+                  if sortedContains ba.gateVars s && ba.varBool.contains s then
+                    let sub ← match cache[s]? with
+                      | some sub => pure sub
+                      | none =>
+                        let built := buildInner nodes zeros nodeAffs (some s)
+                        cache := cache.insert s built
+                        pure built
+                    if let some m := sub.nonnegBoolAffBound a then
+                      resolved := some m
+                      break
+              | _, _ => pure ()
+      if let some m := resolved then
+        memo := memo.set! id (some (some m))
+        continue
       match nodes[id]! with
       | .add x y | .mul x y =>
         if x < id && y < id then
@@ -2123,6 +2154,88 @@ theorem exhaustive_bool_sum_bool {xs : List Nat}
       have hy : y = 0 := hall0 y (by simp)
       have hys : ys.sum = 0 := ih (fun z hz => hall0 z (by simp [hz]))
       omega
+
+/-- `isPosMainCur? sa = some s` characterizes `sa = Affine.mainCur s` (coefficient `+1`, never `-1`). -/
+theorem isPosMainCur?_eq_some {sa : Affine} {s : Nat} (h : isPosMainCur? sa = some s) :
+    sa = Affine.mainCur s := by
+  cases sa with
+  | mk c terms =>
+    cases terms with
+    | mk l =>
+      cases l with
+      | nil => simp [isPosMainCur?] at h
+      | cons hd tl =>
+        cases tl with
+        | cons _ _ => simp [isPosMainCur?] at h
+        | nil =>
+          cases hd with
+          | mk k v =>
+            unfold isPosMainCur? at h
+            dsimp only at h
+            have hsz : (Array.mk [(k, v)]).size = 1 := rfl
+            have hget : (Array.mk [(k, v)])[0]! = (k, v) := rfl
+            rw [hsz, hget] at h
+            by_cases hc : c = 0
+            · subst hc
+              by_cases hmod : k % 2 = 0
+              · by_cases hv : v = 1
+                · subst hv
+                  simp [hmod] at h
+                  have hk : k = 2 * s := by omega
+                  subst hk
+                  rfl
+                · simp [hmod, hv] at h
+              · simp [hmod] at h
+            · simp [hc] at h
+
+/-- If `isPosMainCur? sa = some s`, then `evalAffine cur next sa = cur s % GOLDILOCKS_P_NAT`. -/
+theorem evalAffine_of_isPosMainCur {cur next : Nat → Nat} {sa : Affine} {s : Nat}
+    (h : isPosMainCur? sa = some s) :
+    evalAffine cur next sa = cur s % GOLDILOCKS_P_NAT := by
+  rw [isPosMainCur?_eq_some h, evalAffine_mainCur]
+
+/-- Gated-factor non-negativity soundness (`BoolAnalysis` `.mul sel aff` rule):
+if `s ∈ {0, 1}` and under `s = 1` we have `a % p ≤ m` (with `m ≤ MAX_NONNEG_SEND_BOUND`),
+then `(s * a) % p ≤ m < GOLDILOCKS_P_NAT` (both `s = 0 ⇒ 0 ∈ [0, m]` and `s = 1 ⇒ a ∈ [0, m]`,
+never wrapping modulo Goldilocks `p` to a negative pull). -/
+theorem gated_mul_nonneg_bound {s a m : Nat}
+    (hs : s = 0 ∨ s = 1)
+    (hm : m ≤ MAX_NONNEG_SEND_BOUND)
+    (h1 : s = 1 → a % GOLDILOCKS_P_NAT ≤ m) :
+    (s * a) % GOLDILOCKS_P_NAT ≤ m ∧ (s * a) % GOLDILOCKS_P_NAT < GOLDILOCKS_P_NAT := by
+  have hmp : m < GOLDILOCKS_P_NAT := by
+    have hmax : MAX_NONNEG_SEND_BOUND < GOLDILOCKS_P_NAT := by decide
+    omega
+  rcases hs with rfl | rfl
+  · simp [Nat.zero_mul, Nat.zero_mod]
+    omega
+  · rw [Nat.one_mul]
+    have hle := h1 rfl
+    exact ⟨hle, Nat.lt_of_le_of_lt hle hmp⟩
+
+/-- Affine-level soundness of the `.mul sel aff` gated-factor branch in `provenNonnegUpperBound?`:
+if `sa` represents `1 * MainCur(s)` with `cur s ∈ {0, 1}` and under `cur s = 1` the affine operand
+`a` evaluates in `[0, m]` (`m ≤ MAX_NONNEG_SEND_BOUND`), then the Goldilocks product
+`(evalAffine cur next sa * evalAffine cur next a) % GOLDILOCKS_P_NAT` lies in `[0, m]` and
+cannot wrap to a negative pull. -/
+theorem gated_mul_evalAffine_bound {cur next : Nat → Nat} {sa a : Affine} {s m : Nat}
+    (hsa : isPosMainCur? sa = some s)
+    (hbool : cur s = 0 ∨ cur s = 1)
+    (hm : m ≤ MAX_NONNEG_SEND_BOUND)
+    (hsub : cur s = 1 → evalAffine cur next a ≤ m) :
+    (evalAffine cur next sa * evalAffine cur next a) % GOLDILOCKS_P_NAT ≤ m ∧
+    (evalAffine cur next sa * evalAffine cur next a) % GOLDILOCKS_P_NAT < GOLDILOCKS_P_NAT := by
+  rw [evalAffine_of_isPosMainCur hsa]
+  have hp : 1 < GOLDILOCKS_P_NAT := by decide
+  have hmod : cur s % GOLDILOCKS_P_NAT = cur s := by
+    rcases hbool with h0 | h1
+    · rw [h0]; exact Nat.zero_mod _
+    · rw [h1]; exact Nat.mod_eq_of_lt hp
+  rw [hmod]
+  have hmodA : evalAffine cur next a % GOLDILOCKS_P_NAT = evalAffine cur next a := by
+    unfold evalAffine
+    exact Nat.mod_mod _ _
+  exact gated_mul_nonneg_bound hbool hm (fun h1 => by rw [hmodA]; exact hsub h1)
 
 /-- Every circuit has logical per-row weight at least `1`. -/
 theorem one_le_circuitRowWeight (c : CircuitView) : 1 ≤ circuitRowWeight c := by
