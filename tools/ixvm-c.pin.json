@@ -8,19 +8,19 @@
  "row_cap": 549755813888,
  "roots": ["IxCCAiur.IxVM.verify"],
  "root_address":
- "72002fa00e6ea121f1b1bae99b301e5a65314f76db06e25e3ef5f55215dc9990",
+ "b466e2485f5c900843b2b5028ac7e0bcf7db4ec05929380bc8dd1c119016a197",
  "rom_depth_per_row": 91710,
  "rom_depth": 50418105691668480,
  "ptr_slope": 1,
  "ptr_slack": 54,
  "program_bytes": 9646050,
  "program_blake3":
- "8849f4babe6e783b847878bc9b94f57d7d73fd9f0a85e8317b96be280ba03d6c",
+ "f9f76e95b236e8cca37ce09da1ed4bc603b16348b960ca283a6de8640a96cbca",
  "params_stream_entry": true,
  "params_entry": true,
  "package_bytes": 22569075,
  "package_blake3":
- "a1b4be539a4b298b0a44a52c14e555d09059ff3e7d68ed0cb0631ed61ea5f5bb",
+ "314aabaefa9e9f6c5c96de5f92d88ec4644d4b1c7296d07da90bd269855479ab",
  "max_expand_depth": 5,
  "inlined_fn_count": 2548,
  "inline_fuse": true,
@@ -28,12 +28,12 @@
  "format": "ixcc-aiur-pin/1",
  "export": 0,
  "equations_blake3":
- "e505afaa5aa15e0645c252c2b39d9378f7a718a065bb3de1cb47bd2d8ac87504",
+ "f967abf6b85fa657dffb0a0becdd7e141fa2e815eedc13ff74e326d2c94ca3d8",
  "entry_index": 0,
  "entry": "IxVM::verify_claim",
  "const_fold": true,
  "closure_blake3":
- "354413d30217d831a12058d6133c5f48958587e45453e8d7ce3705794cb321e0",
+ "2c8e21cf33fc59a06af06f2cf5be85921453165f79ca6828dd341be2c7f4b5e7",
  "chosen_max_degree": 5,
  "certified_build": true,
  "certified_bindings_allowlist_count": 31,

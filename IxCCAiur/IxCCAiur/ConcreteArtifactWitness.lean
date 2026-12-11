@@ -53,7 +53,7 @@ constFold = true, deadJpEraseEnabled = true`):
 
 4. **Section 4 — Live Rotated Stage 2 `by decide` Instantiations (`tools/ixvm-c.pin.json` + `tools/formal-aiur.keys`):**
    - `s6ReferenceVkDigest` = live `ixvm-c` VK `"925e0d8960e0e73bd50f1361407f7dbf50135661882f7cc542fe3fd6da8f9f7d"`.
-   - `s6ReferencePinJsonDigest` = live `ixvm-c-pin` `"e5f71652d839ee25344e001f273c33bc390d2c32857c5177ea51e4392de994e5"`.
+   - `s6ReferencePinJsonDigest` = live `ixvm-c-pin` `"f1969f66fba9b382e2a1aceb9aca33da298f0d8db08809edea03f85a8cb76c36"`.
    - `s6ConcretePin_blake3Slope63`, `s6ConcretePin_blake3Linear`, `s6ConcretePin_fusedPreset`,
      raw-pin JSON (`"vk_blake3": null`) + `formal-aiur.keys` binding checks, fail-closed negative
      controls, and concrete specializations `h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63`
@@ -951,7 +951,7 @@ def s6ReferenceVkDigest : String :=
 /-- Live rotated Stage 2 `ixvm-c-pin` (`blake3(tools/ixvm-c.pin.json)`) digest recorded in
 `tools/formal-aiur.keys`. -/
 def s6ReferencePinJsonDigest : String :=
-  "e5f71652d839ee25344e001f273c33bc390d2c32857c5177ea51e4392de994e5"
+  "f1969f66fba9b382e2a1aceb9aca33da298f0d8db08809edea03f85a8cb76c36"
 
 /-- Live rotated Stage 2 concrete artifact witness on `Translate.s6PureVerifyCertManifest`
 (`inlinedFnCount = 2548`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
@@ -1022,13 +1022,13 @@ theorem s6ConcretePin_nonvacuous_and_failClosed :
     s6ConcretePin_blake3Linear.toRowCapPin.isValid = true ∧
     -- External formal-aiur.keys binding (accepts live ixvm-c VK, rejects handwritten ixvm VK)
     s6ConcretePin_blake3Slope63.matchesKeysPin
-      "a1b4be539a4b298b0a44a52c14e555d09059ff3e7d68ed0cb0631ed61ea5f5bb"
+      "314aabaefa9e9f6c5c96de5f92d88ec4644d4b1c7296d07da90bd269855479ab"
       "925e0d8960e0e73bd50f1361407f7dbf50135661882f7cc542fe3fd6da8f9f7d"
-      "e5f71652d839ee25344e001f273c33bc390d2c32857c5177ea51e4392de994e5" = true ∧
+      "f1969f66fba9b382e2a1aceb9aca33da298f0d8db08809edea03f85a8cb76c36" = true ∧
     s6ConcretePin_blake3Slope63.matchesKeysPin
-      "a1b4be539a4b298b0a44a52c14e555d09059ff3e7d68ed0cb0631ed61ea5f5bb"
+      "314aabaefa9e9f6c5c96de5f92d88ec4644d4b1c7296d07da90bd269855479ab"
       "81c00ddc4120f8fd6ae4fd3a5f46d23f64d6fefcb448e83493cb35f5d7478ef5"
-      "e5f71652d839ee25344e001f273c33bc390d2c32857c5177ea51e4392de994e5" = false ∧
+      "f1969f66fba9b382e2a1aceb9aca33da298f0d8db08809edea03f85a8cb76c36" = false ∧
     -- Fail-closed negative controls
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with rowCap := 0 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with rowCap := 2 ^ 39 + 1 } = false ∧

@@ -1775,18 +1775,18 @@ private def collectUnknownCalls (sigs : InlineFuseProof.FnSigs) : Lower.Expr →
   | .binary _ x y | .letValue _ x y => collectUnknownCalls sigs x ++ collectUnknownCalls sigs y
   | .matchValue s arms => collectUnknownCalls sigs s ++ collectUnknownCallsArms sigs arms
   | .literal _ | .var _ | .global _ _ => []
-termination_by e => sizeOf e
+termination_by structural e => e
 
 private def collectUnknownCallsList (sigs : InlineFuseProof.FnSigs) : List Lower.Expr → List String
   | [] => []
   | x :: xs => collectUnknownCalls sigs x ++ collectUnknownCallsList sigs xs
-termination_by xs => sizeOf xs
+termination_by structural xs => xs
 
 private def collectUnknownCallsArms (sigs : InlineFuseProof.FnSigs) :
     List (Lower.Pat × Lower.Expr) → List String
   | [] => []
   | (_, b) :: rest => collectUnknownCalls sigs b ++ collectUnknownCallsArms sigs rest
-termination_by arms => sizeOf arms
+termination_by structural arms => arms
 
 end
 
@@ -2236,7 +2236,7 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
 
 /-- Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify` (Wave 18 Finding 47). -/
 def canonicalIxvmVerifyRootAddressHex : String :=
-  "72002fa00e6ea121f1b1bae99b301e5a65314f76db06e25e3ef5f55215dc9990"
+  "b466e2485f5c900843b2b5028ac7e0bcf7db4ec05929380bc8dd1c119016a197"
 
 /-- Parsed canonical content-addressed Ixon `Address` of `IxCCAiur.IxVM.verify`. -/
 def canonicalIxvmVerifyRootAddress : IxCC.Ixon.Address :=

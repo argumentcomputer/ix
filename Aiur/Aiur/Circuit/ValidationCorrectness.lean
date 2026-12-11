@@ -90,7 +90,7 @@ mutual
                   simpa [Scalar.Circuit.ArithExpr.denote, Scalar.Circuit.ArithExpr.denote_foldl_add,
                     active, sub_eq_zero] using sumEquation
                 exact (zero_ne_one (zero.symm.trans sum)).elim
-  termination_by sizeOf layout
+  termination_by structural layout
 
   theorem validateList_sound [Field F] [DecidableEq F] {layouts : List Layout}
       (proper : ∀ layout ∈ layouts, layout.TuplePayloads) {enable : ArithExpr F} {words : List (ArithExpr F)}
@@ -119,7 +119,7 @@ mutual
           obtain ⟨head, headDecode⟩ := heads active
           obtain ⟨tail, tailDecode⟩ := tails active
           exact ⟨head :: tail, by simp [Layout.decodeList, ← List.map_take, ← List.map_drop, headDecode, tailDecode]⟩
-  termination_by sizeOf layouts
+  termination_by structural layouts
 
   theorem validateConstructors_sound [Field F] [DecidableEq F]
       {constructors : List (String × Layout)}
@@ -139,8 +139,7 @@ mutual
         obtain ⟨rfl, rfl⟩ := pure_ok.mp compiled
         exact ⟨valid, fun _ => Or.inr (by simp)⟩
     | cons pair constructors =>
-        rcases hpair : pair with ⟨name, layout⟩
-        rw [hpair] at compiled proper
+        rcases pair with ⟨name, layout⟩
         simp only [validateConstructors] at compiled
         obtain ⟨test, s₁, indicatorRun, rest⟩ := bind_ok.mp compiled
         obtain ⟨⟨⟩, s₂, payloadRun, rest⟩ := bind_ok.mp rest
@@ -172,10 +171,7 @@ mutual
           rcases tails active with ⟨value, decoded⟩ | absent
           · exact Or.inl ⟨value, by simp [Layout.decodeConstructor, matchedTag, decoded]⟩
           · exact Or.inr (by simpa [indicator] using absent)
-  termination_by sizeOf constructors
-  decreasing_by
-    all_goals simp_all only [List.cons.sizeOf_spec, Prod.mk.sizeOf_spec]
-    all_goals omega
+  termination_by structural constructors
 end
 
 /-- Active interface and ROM encodings have a well-formed nominal source value. -/

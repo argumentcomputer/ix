@@ -196,7 +196,7 @@ mutual
                 (choice_child_bound choiceRun) (choiceExt.bound tagBound)
                 (fun p member => choiceExt.bound (payloadBound p member)) selected
               exact ⟨b, choiceExt.trans constructorsExt⟩
-  termination_by sizeOf type
+  termination_by structural type
 
   theorem validateList_complete {types : List Layout} {scope : ScopeId}
       {words : List (Polynomial F)} {before after : State F}
@@ -246,7 +246,7 @@ mutual
           obtain ⟨b, tailExt⟩ := validateList_complete tailRun headExt.layout headScoped headExt.validAssignment
             (headStructure.scopeValid scopeValid) (fun p member => headExt.bound (tailBound p member)) tailAdmissible
           exact ⟨b, headExt.trans tailExt⟩
-  termination_by sizeOf types
+  termination_by structural types
 
   private theorem validateConstructors_complete
       {constructors : List (String × Layout)} {branches : List ScopeId} {tag : Polynomial F}
@@ -268,8 +268,7 @@ mutual
           exact ⟨initial, .refl layout ((before.valid_iff_reference rom calls initial).mp valid)⟩
       | cons => simp [validateConstructors] at compiled
     | cons pair constructors =>
-        rcases hpair : pair with ⟨name, type⟩
-        rw [hpair] at compiled inputs
+        rcases pair with ⟨name, type⟩
         cases branches with
         | nil => simp [validateConstructors] at compiled
         | cons branch branches =>
@@ -336,10 +335,7 @@ mutual
               (Extension.validAssignment throughPadding) tailValid (throughPadding.bound tagBound)
               (fun p member => throughPadding.bound (bounded p member)) tailInputs
             exact ⟨b, throughPadding.trans tailExt⟩
-  termination_by sizeOf constructors
-  decreasing_by
-    all_goals simp_all only [List.cons.sizeOf_spec, Prod.mk.sizeOf_spec]
-    all_goals omega
+  termination_by structural constructors
 end
 
 theorem validateValue_complete {decls : Declarations} (tags : decls.tagsValid F = true)

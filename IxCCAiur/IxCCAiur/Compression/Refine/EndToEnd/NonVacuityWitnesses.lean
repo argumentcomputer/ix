@@ -92,7 +92,7 @@ def s6ReferenceVkDigest : String :=
 /-- Live rotated raw BLAKE3 digest of `tools/ixvm-c.pin.json` from `tools/formal-aiur.keys`
 (`ixvm-c-pin`). -/
 def s6ReferencePinJsonDigest : String :=
-  "e5f71652d839ee25344e001f273c33bc390d2c32857c5177ea51e4392de994e5"
+  "f1969f66fba9b382e2a1aceb9aca33da298f0d8db08809edea03f85a8cb76c36"
 
 /-- Handwritten `ixvm` verifying-key digest from `tools/formal-aiur.keys`, recorded solely for
 strict inequality separation against `s6ReferenceVkDigest`. -/
@@ -131,11 +131,11 @@ structure LiveIxvmCPinConstants where
 
 /-- Live rotated Stage 2 constants matching `tools/ixvm-c.pin.json` verbatim. -/
 def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
-  rootAddress := "72002fa00e6ea121f1b1bae99b301e5a65314f76db06e25e3ef5f55215dc9990"
-  closureBlake3 := "354413d30217d831a12058d6133c5f48958587e45453e8d7ce3705794cb321e0"
-  equationsBlake3 := "e505afaa5aa15e0645c252c2b39d9378f7a718a065bb3de1cb47bd2d8ac87504"
-  programBlake3 := "8849f4babe6e783b847878bc9b94f57d7d73fd9f0a85e8317b96be280ba03d6c"
-  packageBlake3 := "a1b4be539a4b298b0a44a52c14e555d09059ff3e7d68ed0cb0631ed61ea5f5bb"
+  rootAddress := "b466e2485f5c900843b2b5028ac7e0bcf7db4ec05929380bc8dd1c119016a197"
+  closureBlake3 := "2c8e21cf33fc59a06af06f2cf5be85921453165f79ca6828dd341be2c7f4b5e7"
+  equationsBlake3 := "f967abf6b85fa657dffb0a0becdd7e141fa2e815eedc13ff74e326d2c94ca3d8"
+  programBlake3 := "f9f76e95b236e8cca37ce09da1ed4bc603b16348b960ca283a6de8640a96cbca"
+  packageBlake3 := "314aabaefa9e9f6c5c96de5f92d88ec4644d4b1c7296d07da90bd269855479ab"
   inlineFuse := true
   constFold := true
   byteListElim := true

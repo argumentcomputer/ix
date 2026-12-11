@@ -1114,11 +1114,11 @@ def PinnedArtifactManifest.checkRawPinJson (m : PinnedArtifactManifest) (j : Lea
 def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   entry := "IxVM::verify_claim"
   roots := ["IxCCAiur.IxVM.verify"]
-  rootAddrHex := some "72002fa00e6ea121f1b1bae99b301e5a65314f76db06e25e3ef5f55215dc9990"
-  closureDigestHex := "354413d30217d831a12058d6133c5f48958587e45453e8d7ce3705794cb321e0"
-  equationsDigestHex := some "e505afaa5aa15e0645c252c2b39d9378f7a718a065bb3de1cb47bd2d8ac87504"
-  programDigestHex := "8849f4babe6e783b847878bc9b94f57d7d73fd9f0a85e8317b96be280ba03d6c"
-  packageDigestHex := "a1b4be539a4b298b0a44a52c14e555d09059ff3e7d68ed0cb0631ed61ea5f5bb"
+  rootAddrHex := some "b466e2485f5c900843b2b5028ac7e0bcf7db4ec05929380bc8dd1c119016a197"
+  closureDigestHex := "2c8e21cf33fc59a06af06f2cf5be85921453165f79ca6828dd341be2c7f4b5e7"
+  equationsDigestHex := some "f967abf6b85fa657dffb0a0becdd7e141fa2e815eedc13ff74e326d2c94ca3d8"
+  programDigestHex := "f9f76e95b236e8cca37ce09da1ed4bc603b16348b960ca283a6de8640a96cbca"
+  packageDigestHex := "314aabaefa9e9f6c5c96de5f92d88ec4644d4b1c7296d07da90bd269855479ab"
   chosenMaxDegree := 5
   inlinedFnCount := 2548
   maxExpandDepth := 5
@@ -1184,28 +1184,28 @@ private def s6LiveRawPinJsonSample : Lean.Json :=
     ("shape_canon_ok", .bool false),
     ("row_cap", .num 549755813888),
     ("roots", Lean.Json.arr #[.str "IxCCAiur.IxVM.verify"]),
-    ("root_address", .str "72002fa00e6ea121f1b1bae99b301e5a65314f76db06e25e3ef5f55215dc9990"),
+    ("root_address", .str "b466e2485f5c900843b2b5028ac7e0bcf7db4ec05929380bc8dd1c119016a197"),
     ("rom_depth_per_row", .num 91710),
     ("rom_depth", .num 50418105691668480),
     ("ptr_slope", .num 1),
     ("ptr_slack", .num 54),
     ("program_bytes", .num 9646050),
-    ("program_blake3", .str "8849f4babe6e783b847878bc9b94f57d7d73fd9f0a85e8317b96be280ba03d6c"),
+    ("program_blake3", .str "f9f76e95b236e8cca37ce09da1ed4bc603b16348b960ca283a6de8640a96cbca"),
     ("params_stream_entry", .bool true),
     ("params_entry", .bool true),
     ("package_bytes", .num 22569075),
-    ("package_blake3", .str "a1b4be539a4b298b0a44a52c14e555d09059ff3e7d68ed0cb0631ed61ea5f5bb"),
+    ("package_blake3", .str "314aabaefa9e9f6c5c96de5f92d88ec4644d4b1c7296d07da90bd269855479ab"),
     ("max_expand_depth", .num 5),
     ("inlined_fn_count", .num 2548),
     ("inline_fuse", .bool true),
     ("fuel_erase_min", .num 4611686018427387903),
     ("format", .str "ixcc-aiur-pin/1"),
     ("export", .num 0),
-    ("equations_blake3", .str "e505afaa5aa15e0645c252c2b39d9378f7a718a065bb3de1cb47bd2d8ac87504"),
+    ("equations_blake3", .str "f967abf6b85fa657dffb0a0becdd7e141fa2e815eedc13ff74e326d2c94ca3d8"),
     ("entry_index", .num 0),
     ("entry", .str "IxVM::verify_claim"),
     ("const_fold", .bool true),
-    ("closure_blake3", .str "354413d30217d831a12058d6133c5f48958587e45453e8d7ce3705794cb321e0"),
+    ("closure_blake3", .str "2c8e21cf33fc59a06af06f2cf5be85921453165f79ca6828dd341be2c7f4b5e7"),
     ("chosen_max_degree", .num 5),
     ("certified_build", .bool true),
     ("certified_bindings_allowlist_count", .num 31),
