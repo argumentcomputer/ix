@@ -31,6 +31,50 @@ def resolveAliases [Field F] [DecidableEq F] (chip : ScopedChip F) : Except Stri
 
 namespace Degree
 
+/-- Field-independent structural ordering on `Polynomial F` for canonicalizing
+commutative `.add` and `.mul` nodes without requiring `Ord F`. -/
+def commCmp : Polynomial F → Polynomial F → Ordering
+  | .const _, .const _ => .eq
+  | .const _, _ => .lt
+  | _, .const _ => .gt
+  | .var a, .var b => compare a b
+  | .var _, _ => .lt
+  | _, .var _ => .gt
+  | .add a₁ b₁, .add a₂ b₂ =>
+      match commCmp a₁ a₂ with
+      | .eq => commCmp b₁ b₂
+      | o => o
+  | .add _ _, _ => .lt
+  | _, .add _ _ => .gt
+  | .sub a₁ b₁, .sub a₂ b₂ =>
+      match commCmp a₁ a₂ with
+      | .eq => commCmp b₁ b₂
+      | o => o
+  | .sub _ _, _ => .lt
+  | _, .sub _ _ => .gt
+  | .mul a₁ b₁, .mul a₂ b₂ =>
+      match commCmp a₁ a₂ with
+      | .eq => commCmp b₁ b₂
+      | o => o
+
+/-- Bottom-up structural commutative normalization for `.add` and `.mul`. -/
+def commNorm : Polynomial F → Polynomial F
+  | .const c => .const c
+  | .var id => .var id
+  | .add a b =>
+      let a' := commNorm a
+      let b' := commNorm b
+      if commCmp a' b' == .gt then .add b' a' else .add a' b'
+  | .sub a b => .sub (commNorm a) (commNorm b)
+  | .mul a b =>
+      let a' := commNorm a
+      let b' := commNorm b
+      if commCmp a' b' == .gt then .mul b' a' else .mul a' b'
+
+/-- Degree-reduction canonical form: simplify then commutatively normalize. -/
+def degNF [Field F] [DecidableEq F] (expr : Polynomial F) : Polynomial F :=
+  commNorm expr.simplify
+
 private def exprKey : Polynomial F → Nat
   | .const _ => 0
   | .var id => id + 1
@@ -38,10 +82,24 @@ private def exprKey : Polynomial F → Nat
       let left := exprKey a
       if left == 0 then exprKey b else left
 
+/-- Precompute reusable ancestor scopes for each scope (starting with the scope
+itself, then choice-path ancestors and root `0` whose path is a prefix). -/
+private def computeAncestors (chip : ScopedChip F) : Array (List ScopeId) :=
+  chip.scopes.mapIdx fun cur scope =>
+    let pathAncs := scope.path.filterMap fun tag =>
+      (chip.choices[tag.1]?).bind fun choice => choice.children[tag.2]?
+    let cands := (cur :: pathAncs ++ [0]).eraseDups
+    cands.filter fun owner =>
+      owner == cur ||
+        match chip.scopes[owner]? with
+        | some ownerScope => ownerScope.path.isPrefixOf scope.path
+        | none => false
+
 structure State (F : Type) where
   chip : ScopedChip F
   cache : List (ScopeId × Polynomial F × Witness) := []
   cacheIndex : Std.HashMap (ScopeId × Nat) (List (Polynomial F × Witness)) := {}
+  ancestors : Array (List ScopeId) := #[]
 
 abbrev Build (F : Type) := StateT (State F) (Except String)
 
@@ -50,19 +108,24 @@ def emit [Field F] [DecidableEq F] (scope : ScopeId) (expr : Polynomial F) : Bui
   if expr == .const 0 then return
   modify fun state => { state with chip.equations := state.chip.equations.push ⟨scope, expr⟩ }
 
-/-- Reuse only definitions of total expressions in the very same scope. -/
+/-- Reuse definitions of commutatively-equivalent expressions from the current
+scope or any available ancestor scope whose path is a prefix of `scope`'s path. -/
 def materialize [Field F] [DecidableEq F] (scope : ScopeId) (expr : Polynomial F) : Build F (Polynomial F) := do
   let state ← get
-  let key := (scope, exprKey expr)
-  if let some (_, id) := (state.cacheIndex.getD key []).find? (fun (value, _) => value == expr) then
-    return .var id
+  let canon := degNF expr
+  let eKey := exprKey canon
+  let scopesToCheck := state.ancestors.getD scope [scope]
+  for candScope in scopesToCheck do
+    if let some (_, id) := (state.cacheIndex.getD (candScope, eKey) []).find? (fun (value, _) => value == canon) then
+      return .var id
   let id := state.chip.roles.size
+  let key := (scope, eKey)
   set { state with
     chip.roles := state.chip.roles.push (.auxiliary scope)
     chip.aliases := state.chip.aliases.push none
-    cache := (scope, expr, id) :: state.cache
-    cacheIndex := state.cacheIndex.insert key ((expr, id) :: state.cacheIndex.getD key []) }
-  emit scope (.sub (.var id) expr)
+    cache := (scope, canon, id) :: state.cache
+    cacheIndex := state.cacheIndex.insert key ((canon, id) :: state.cacheIndex.getD key []) }
+  emit scope (.sub (.var id) canon)
   return .var id
 
 /-- With budget one, name a quadratic product. With a larger budget, name
@@ -107,7 +170,9 @@ def boundState [Field F] [DecidableEq F] (config : Config) (chip : ScopedChip F)
       let words ← cell.value.words.mapM (reduce cell.scope 1)
       return { cell with address, value := { cell.value with words } }
     modify fun state => { state with chip.calls := calls, chip.cells := cells }
-  let (_, state) ← build.run { chip := { chip with equations := #[] } }
+  let (_, state) ← build.run {
+    chip := { chip with equations := #[] }
+    ancestors := computeAncestors chip }
   return state
 
 def bound [Field F] [DecidableEq F] (config : Config) (chip : ScopedChip F) : Except String (ScopedChip F) :=
@@ -220,37 +285,30 @@ def allocateColumns (config : Config) (chip : ScopedChip F) : ColumnLayout := Id
           if sl.channel == call.channel && sl.resultType == call.result.type &&
               sl.argShapes == argShapes && sl.resultWords.size == resWords.size &&
               sl.callPaths.all (cPath.exclusive ·) then
-            -- Mirror `LookupCalls.insertCall`'s gap-exclusivity check across later slots.
-            let mut gapOk := true
-            for j in [sIdx + 1 : slots.size] do
-              if !(slots[j]!.callPaths.all (cPath.exclusive ·)) then
-                gapOk := false
-                break
-            if gapOk then
-              -- Check every word position can share a column with all existing witnesses in `sl`.
-              let mut wordsOk := true
-              for w in List.range resWords.size do
-                let id := resWords[w]!
-                let existing := sl.resultWords[w]!
-                if !existing.contains id then
-                  match auxOwnerPath? id with
-                  | none =>
-                      wordsOk := false
-                      break
-                  | some pNew =>
-                      for prevId in existing do
-                        match auxOwnerPath? prevId with
-                        | none =>
+            -- Check every word position can share a column with all existing witnesses in `sl`.
+            let mut wordsOk := true
+            for w in List.range resWords.size do
+              let id := resWords[w]!
+              let existing := sl.resultWords[w]!
+              if !existing.contains id then
+                match auxOwnerPath? id with
+                | none =>
+                    wordsOk := false
+                    break
+                | some pNew =>
+                    for prevId in existing do
+                      match auxOwnerPath? prevId with
+                      | none =>
+                          wordsOk := false
+                          break
+                      | some pPrev =>
+                          if !pNew.exclusive pPrev then
                             wordsOk := false
                             break
-                        | some pPrev =>
-                            if !pNew.exclusive pPrev then
-                              wordsOk := false
-                              break
-                      if !wordsOk then break
-              if wordsOk then
-                joined := some sIdx
-                break
+                    if !wordsOk then break
+            if wordsOk then
+              joined := some sIdx
+              break
       match joined with
       | some sIdx =>
           let sl := slots[sIdx]!

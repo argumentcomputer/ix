@@ -64,59 +64,58 @@ theorem callClaims_inactive {ctx : Context F} {right : CallSlot ctx} {gap : List
     (by rw [active]; exact one_ne_zero)
   simp [CallSlot.claims, zero]
 
-/-- Moving the right slot across a gap preserves premise order only when its
-activation excludes every slot in that gap. Simultaneous calls retain their
-separate occurrences, even when their messages happen to agree. -/
-theorem CallSlot.join_across {ctx : Context F} {left right : CallSlot ctx} {gap : List (CallSlot ctx)}
+/-- Moving the right slot across a gap preserves the multiset (`List.Perm`)
+of active call claims unconditionally, without requiring the right guard to
+exclude every intervening slot in the gap. -/
+theorem CallSlot.join_across_perm {ctx : Context F} {left right : CallSlot ctx} {gap : List (CallSlot ctx)}
     (different : left.payload.guard.exclusive right.payload.guard = true)
     (shape : left.Compatible right)
-    (crossing : gap.all (fun call => right.payload.guard.exclusive call.payload.guard) = true)
     {a : Witness → F} (valid : ctx.Valid a) :
-    (left.join right different).claims a ++ callClaims a gap =
-      left.claims a ++ callClaims a gap ++ right.claims a := by
-  rw [CallSlot.join_claims different shape valid]
-  by_cases active : right.payload.guard.expr.denote a = 1
-  · rw [callClaims_inactive crossing valid active]; simp
-  · simp [CallSlot.claims, active]
+    ((left.join right different).claims a ++ callClaims a gap).Perm
+      (left.claims a ++ callClaims a gap ++ right.claims a) := by
+  rw [CallSlot.join_claims different shape valid, List.append_assoc, List.append_assoc]
+  exact List.Perm.append_left (left.claims a) List.perm_append_comm
 
 def insertCall {ctx : Context F} (right : CallSlot ctx) : List (CallSlot ctx) → List (CallSlot ctx)
   | [] => [right]
   | left :: rest =>
     if left.Compatible right then
       if different : left.payload.guard.exclusive right.payload.guard = true then
-        if rest.all (fun call => right.payload.guard.exclusive call.payload.guard) then
-          left.join right different :: rest
-        else left :: insertCall right rest
+        left.join right different :: rest
       else left :: insertCall right rest
     else left :: insertCall right rest
 
 theorem insertCall_claims {ctx : Context F} (right : CallSlot ctx) (calls : List (CallSlot ctx))
     {a : Witness → F} (valid : ctx.Valid a) :
-    callClaims a (insertCall right calls) = callClaims a calls ++ right.claims a := by
+    (callClaims a (insertCall right calls)).Perm (callClaims a calls ++ right.claims a) := by
   induction calls with
   | nil => simp [insertCall, callClaims]
   | cons left rest ih =>
     unfold insertCall
     split
     · split
-      · split
-        · exact CallSlot.join_across (by assumption) (by assumption) (by assumption) valid
-        · simpa only [callClaims, List.flatMap_cons, List.append_assoc] using congrArg (left.claims a ++ ·) ih
-      · simpa only [callClaims, List.flatMap_cons, List.append_assoc] using congrArg (left.claims a ++ ·) ih
-    · simpa only [callClaims, List.flatMap_cons, List.append_assoc] using congrArg (left.claims a ++ ·) ih
+      · exact CallSlot.join_across_perm (by assumption) (by assumption) valid
+      · simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
+          List.Perm.append_left (left.claims a) ih
+    · simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
+        List.Perm.append_left (left.claims a) ih
 
 def mergeCalls {ctx : Context F} (calls : List (CallSlot ctx)) : List (CallSlot ctx) :=
   calls.foldl (fun acc call => insertCall call acc) []
 
 theorem mergeCalls_claims {ctx : Context F} (calls : List (CallSlot ctx))
-    {a : Witness → F} (valid : ctx.Valid a) : callClaims a (mergeCalls calls) = callClaims a calls := by
+    {a : Witness → F} (valid : ctx.Valid a) :
+    (callClaims a (mergeCalls calls)).Perm (callClaims a calls) := by
   have fold (rest acc : List (CallSlot ctx)) :
-      callClaims a (rest.foldl (fun acc call => insertCall call acc) acc) = callClaims a acc ++ callClaims a rest := by
+      (callClaims a (rest.foldl (fun acc call => insertCall call acc) acc)).Perm
+        (callClaims a acc ++ callClaims a rest) := by
     induction rest generalizing acc with
     | nil => simp [callClaims]
     | cons call rest ih =>
-      rw [List.foldl_cons, ih, insertCall_claims call acc valid]
-      simp only [callClaims, List.flatMap_cons, List.append_assoc]
+      rw [List.foldl_cons]
+      refine (ih (insertCall call acc)).trans ?_
+      simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
+        List.Perm.append_right (callClaims a rest) (insertCall_claims call acc valid)
   simpa only [mergeCalls, callClaims, List.flatMap_nil, List.nil_append] using fold calls []
 
 theorem emitCalls_claims {ctx : Context F} (calls : List (CallSlot ctx)) (a : Witness → F) :
@@ -175,38 +174,30 @@ def insertCallGroup {ctx : Context F} (right : CallSlot ctx) :
   | left :: rest =>
     if shape : left.merged.Compatible right then
       if different : left.merged.payload.guard.exclusive right.payload.guard = true then
-        if rest.all (fun g => right.payload.guard.exclusive g.merged.payload.guard) then
-          left.join right different shape :: rest
-        else left :: insertCallGroup right rest
+        left.join right different shape :: rest
       else left :: insertCallGroup right rest
     else left :: insertCallGroup right rest
 
 theorem insertCallGroup_claims {ctx : Context F} (right : CallSlot ctx)
     (groups : List (CallGroup ctx)) {a : Witness → F} (valid : ctx.Valid a) :
-    groupClaims a (insertCallGroup right groups) = groupClaims a groups ++ right.claims a := by
+    (groupClaims a (insertCallGroup right groups)).Perm (groupClaims a groups ++ right.claims a) := by
   induction groups with
   | nil => simp [insertCallGroup, CallGroup.single, groupClaims]
   | cons left rest ih =>
     unfold insertCallGroup
     split
     · split
-      · split
-        · rename_i shape different crossing
-          have hcross : (rest.map CallGroup.merged).all
-              (fun call => right.payload.guard.exclusive call.payload.guard) = true := by
-            simpa [List.all_map, Function.comp_def] using crossing
-          have hmap : List.flatMap (fun g => g.merged.claims a) rest =
-              callClaims a (rest.map CallGroup.merged) := by
-            simp [callClaims, List.flatMap_map, Function.comp_def]
-          simp only [groupClaims, List.flatMap_cons, CallGroup.join]
-          rw [hmap]
-          exact CallSlot.join_across different shape hcross valid
-        · simpa only [groupClaims, List.flatMap_cons, List.append_assoc] using
-            congrArg (left.merged.claims a ++ ·) ih
+      · rename_i shape different
+        have hmap : List.flatMap (fun g => g.merged.claims a) rest =
+            callClaims a (rest.map CallGroup.merged) := by
+          simp [callClaims, List.flatMap_map, Function.comp_def]
+        simp only [groupClaims, List.flatMap_cons, CallGroup.join]
+        rw [hmap]
+        exact CallSlot.join_across_perm different shape valid
       · simpa only [groupClaims, List.flatMap_cons, List.append_assoc] using
-          congrArg (left.merged.claims a ++ ·) ih
+          List.Perm.append_left (left.merged.claims a) ih
     · simpa only [groupClaims, List.flatMap_cons, List.append_assoc] using
-        congrArg (left.merged.claims a ++ ·) ih
+        List.Perm.append_left (left.merged.claims a) ih
 
 def mergeCallsMin {ctx : Context F} (minSize : Nat) (calls : List (CallSlot ctx)) :
     List (CallSlot ctx) :=
@@ -214,7 +205,7 @@ def mergeCallsMin {ctx : Context F} (minSize : Nat) (calls : List (CallSlot ctx)
 
 theorem mergeCallsMin_claims {ctx : Context F} (minSize : Nat) (calls : List (CallSlot ctx))
     {a : Witness → F} (valid : ctx.Valid a) :
-    callClaims a (mergeCallsMin minSize calls) = callClaims a calls := by
+    (callClaims a (mergeCallsMin minSize calls)).Perm (callClaims a calls) := by
   have flat : ∀ groups : List (CallGroup ctx),
       callClaims a (groups.flatMap (CallGroup.select minSize)) = groupClaims a groups := by
     intro groups
@@ -226,15 +217,17 @@ theorem mergeCallsMin_claims {ctx : Context F} (minSize : Nat) (calls : List (Ca
         simp only [List.flatMap_cons, callClaims, List.flatMap_append, groupClaims] at ih ⊢
         rw [hhead, ih]
   have fold (rest : List (CallSlot ctx)) (acc : List (CallGroup ctx)) :
-      groupClaims a (rest.foldl (fun acc call => insertCallGroup call acc) acc) =
-        groupClaims a acc ++ callClaims a rest := by
+      (groupClaims a (rest.foldl (fun acc call => insertCallGroup call acc) acc)).Perm
+        (groupClaims a acc ++ callClaims a rest) := by
     induction rest generalizing acc with
     | nil => simp [callClaims]
     | cons call rest ih =>
-      rw [List.foldl_cons, ih, insertCallGroup_claims call acc valid]
-      simp only [callClaims, List.flatMap_cons, List.append_assoc]
+      rw [List.foldl_cons]
+      refine (ih (insertCallGroup call acc)).trans ?_
+      simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
+        List.Perm.append_right (callClaims a rest) (insertCallGroup_claims call acc valid)
   unfold mergeCallsMin
-  rw [flat, fold]
-  simp [groupClaims]
+  rw [flat]
+  simpa only [groupClaims, List.flatMap_nil, List.nil_append] using fold calls []
 
 end Aiur.Optimized.LookupMerging

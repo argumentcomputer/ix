@@ -57,9 +57,9 @@ theorem ArtifactValid.semanticModel {program : Program F} {entries : List String
         obtain ⟨function, found, lowered⟩ := hvalid.find_chip lookup
         have interface := lowered.interface
         obtain ⟨_, logical, cl, _, _, lowered, rfl⟩ := lowered
-        obtain ⟨assignment, logicalValid, conclusion, requires⟩ :=
+        obtain ⟨p', hperm, assignment, logicalValid, conclusion, requires⟩ :=
           (cl.equivalent rom (cl.chip.receive row) (cl.chip.premises row)).mpr
-            ⟨{row with chip := cl.chip.name}, rfl, rowValid, rfl, rfl⟩
+            ⟨cl.chip.premises row, List.Perm.refl _, {row with chip := cl.chip.name}, rfl, rowValid, rfl, rfl⟩
         have logicalArguments : DecodesValues program.enums (logical.conclusion assignment).args args := by
           simpa only [conclusion, Circuit.RuleInstance.conclusion] using arguments
         obtain ⟨result, decoded, evaluated, resultTrusted⟩ :=
@@ -68,7 +68,8 @@ theorem ArtifactValid.semanticModel {program : Program F} {entries : List String
             romValid (sourceCalls := calls)
             (CallGuard.all _ _ _) logicalValid (by
             intro premise member values argumentDecode trusted _
-            exact premises premise (by simpa only [requires, Circuit.RuleInstance.premises] using member) values argumentDecode trusted)
+            have hmem : premise ∈ cl.chip.premises row := hperm.subset (requires ▸ member)
+            exact premises premise hmem values argumentDecode trusted)
             callProvenance logicalArguments trusted trivial
         rw [conclusion] at decoded
         refine ⟨result, decoded, ⟨_, _, ?_, evaluated⟩, resultTrusted⟩
@@ -97,9 +98,9 @@ theorem ArtifactValid.semanticModel {program : Program F} {entries : List String
       have checked := typecheck_function hvalid.typechecked (List.mem_of_find?_eq_some found)
       obtain ⟨assignment, logicalValid, arguments, decoded, premises⟩ :=
         Compiler.function_complete declarations hvalid.tags lowered typed callComplete checked types formed evaluated
-      obtain ⟨row, rowName, rowValid, conclusion, requires⟩ :=
+      obtain ⟨p', hperm, row, rowName, rowValid, conclusion, requires⟩ :=
         (cl.equivalent rom (logical.conclusion assignment) (logical.premises assignment)).mp
-          ⟨assignment, logicalValid, rfl, rfl⟩
+          ⟨logical.premises assignment, List.Perm.refl _, assignment, logicalValid, rfl, rfl⟩
       have functionName := Circuit.findFunction_name found
       have rowLookup : artifact.unmerged.findChip? row.chip = some cl.chip := by
         rw [rowName, interface.1, functionName]
@@ -107,7 +108,10 @@ theorem ArtifactValid.semanticModel {program : Program F} {entries : List String
       refine ⟨.node cl.chip row rowLookup rowValid, interface.1.trans functionName, ?_, ?_, ?_⟩
       · simpa only [Circuit.RuleInstance.conclusion, conclusion] using arguments
       · simpa only [Circuit.RuleInstance.conclusion, conclusion] using decoded
-      · simpa only [Circuit.RuleInstance.premises, requires] using premises
+      · intro premise member
+        have hmem : premise ∈ logical.premises assignment :=
+          hperm.subset (requires ▸ member)
+        exact premises premise hmem
     · obtain ⟨constant, _, looked, rfl, rfl⟩ := table
       obtain rfl := (ROMEvalExprWith.constant_iff constant).mp evaluated
       obtain ⟨wires, output, arguments, decoded, member⟩ := hvalid.map_lookup looked
@@ -130,9 +134,9 @@ theorem ArtifactValid.entry_arguments {program : Program F} {entries : List Stri
         apply List.contains_iff_mem.mpr
         simpa only [Circuit.RuleInstance.conclusion, Circuit.Chip.receive, interface.1] using entry
       rw [selected] at lowered
-      obtain ⟨assignment, logicalValid, conclusion, _⟩ :=
+      obtain ⟨_, _, assignment, logicalValid, conclusion, _⟩ :=
         (cl.equivalent rom (cl.chip.receive row) (cl.chip.premises row)).mpr
-          ⟨{row with chip := cl.chip.name}, rfl, rowValid, rfl, rfl⟩
+          ⟨cl.chip.premises row, List.Perm.refl _, {row with chip := cl.chip.name}, rfl, rowValid, rfl, rfl⟩
       obtain ⟨args, decoded⟩ := Compiler.function_arguments_sound
         (typecheck_declarations hvalid.typechecked) hvalid.tags lowered logicalValid
       exact ⟨args, by simpa only [conclusion, Circuit.RuleInstance.conclusion] using decoded⟩

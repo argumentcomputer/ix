@@ -1,4 +1,4 @@
-import Aiur.Optimized.ControlCertificate
+import Aiur.Optimized.DegreeCertificate
 import Aiur.Optimized.AffineEquation
 import Std.Data.HashMap
 import Std.Data.HashSet
@@ -240,21 +240,28 @@ private def availableFast (anc : Array (Std.HashSet ScopeId)) (owner current : S
 private def taggedEntries (chip : ScopedChip F) (anc : Array (Std.HashSet ScopeId)) :
     Array (Equation F × Option (Witness × Polynomial F) × Bool) :=
   let defs := chip.equations.map fun eq => (eq, definition? eq.polynomial)
-  let byId := defs.foldl (init := ({} : Std.HashMap Witness (List ScopeId))) fun acc (eq, d?) =>
-    match d? with
-    | none => acc
-    | some (id, _) => acc.insert id (eq.scope :: acc.getD id [])
-  defs.map fun (eq, d?) =>
+  let byId := (defs.foldl (init := (0, ({} : Std.HashMap Witness (List (Nat × ScopeId)))))
+    fun (idx, acc) (eq, d?) =>
+      let acc' := match d? with
+        | none => acc
+        | some (id, _) => acc.insert id ((idx, eq.scope) :: acc.getD id [])
+      (idx + 1, acc')).2
+  defs.mapIdx fun idx (eq, d?) =>
     let kept := eq.scope == 0 || match d? with
       | none => false
       | some (id, _) =>
-          !(byId.getD id []).any fun sc => sc < eq.scope && availableFast anc sc eq.scope
+          !(byId.getD id []).any fun (prevIdx, sc) =>
+            (sc < eq.scope && availableFast anc sc eq.scope) ||
+            (sc == eq.scope && prevIdx < idx)
     (eq, d?, kept)
 
 private theorem taggedEntries_fst (chip : ScopedChip F) (anc : Array (Std.HashSet ScopeId)) :
     (taggedEntries chip anc).map (·.1) = chip.equations := by
   unfold taggedEntries
-  simp [Array.map_map, Function.comp_def]
+  apply Array.ext
+  · simp
+  · intro i hi1 hi2
+    simp
 
 private def basisOfTagged (chip : ScopedChip F)
     (tagged : Array (Equation F × Option (Witness × Polynomial F) × Bool)) : ScopedChip F :=
@@ -279,7 +286,7 @@ private def keptFactsOfTagged (chip : ScopedChip F)
 
 private def indexFacts {basis : ScopedChip F} (fs : List (Fact basis)) :
     Std.HashMap Witness (List (Fact basis)) :=
-  fs.foldr (fun fact acc => acc.insert fact.id (fact :: acc.getD fact.id [])) {}
+  fs.reverse.foldl (fun acc fact => acc.insert fact.id (fact :: acc.getD fact.id [])) {}
 
 private def replacementMap {basis : ScopedChip F}
     (anc : Array (Std.HashSet ScopeId))
@@ -447,23 +454,87 @@ private theorem equivalent_fast (chip : ScopedChip F)
     have basis := basisOfTagged_of_target valid
     exact ⟨a, (valid_iff_fast htag checked basis).mp valid, rfl, (premises_eq_fast checked basis).symm⟩
 
-/-- O(E) hash-indexed equivalent of `transform`, sharing the exact same
-transformation pipeline as `run`. -/
+/-- Single transitive refinement pass over the verified fact list: substitutes
+available facts into each fact's RHS while preserving self-reference freedom,
+affineness (`degree ≤ 1`), bounded variable count, and semantic soundness via
+`expressionMap_denote`. -/
+private def refineFactsStep {basis : ScopedChip F} (checked : Control.Certificate basis)
+    (anc : Array (Std.HashSet ScopeId))
+    (fs : List (Fact basis))
+    (factMap : Std.HashMap Witness (List (Fact basis))) :
+    List (Fact basis) × Bool :=
+  let rec go (remaining acc : List (Fact basis)) (changed : Bool) : List (Fact basis) × Bool :=
+    match remaining with
+    | [] => (acc.reverse, changed)
+    | fact :: rest =>
+        let nextVal := expressionMap anc factMap fact.scope fact.value
+        if nextVal != fact.value && !nextVal.vars.contains fact.id &&
+            nextVal.degree ≤ 1 && nextVal.vars.length ≤ max fact.value.vars.length 2 then
+          let fact' : Fact basis := {
+            scope := fact.scope
+            id := fact.id
+            value := nextVal
+            sound := fun rom a valid active =>
+              (fact.sound rom a valid active).trans
+                (expressionMap_denote checked anc factMap valid active fact.value).symm
+          }
+          go rest (fact' :: acc) true
+        else
+          go rest (fact :: acc) changed
+  go fs [] false
+
+/-- Iteratively refine `factMap` transitively up to `fuel` iterations, stopping
+early once a fixpoint (`!changed`) is reached. -/
+private def refineFactMap {basis : ScopedChip F} (checked : Control.Certificate basis)
+    (anc : Array (Std.HashSet ScopeId)) :
+    Nat → List (Fact basis) → Std.HashMap Witness (List (Fact basis)) →
+      Std.HashMap Witness (List (Fact basis))
+  | 0, _, factMap => factMap
+  | fuel + 1, fs, factMap =>
+      let (fs', changed) := refineFactsStep checked anc fs factMap
+      if !changed then factMap
+      else refineFactMap checked anc fuel fs' (indexFacts fs')
+
+/-- O(E) hash-indexed single-round transformation (without control-certificate
+transitive refinement; use `run` for the full certified multi-round pass). -/
 def transformIndexed (chip : ScopedChip F) : ScopedChip F :=
   let anc := ancestorSets chip
   let tagged := taggedEntries chip anc
   let factMap := indexFacts (keptFactsOfTagged chip tagged)
   transformFast chip tagged anc factMap
 
-def run (chip : ScopedChip F) : Except String (Degree.Checked chip) := do
-  let anc := ancestorSets chip
+private def runOnce (anc : Array (Std.HashSet ScopeId)) (chip : ScopedChip F) :
+    Except String (Degree.Checked chip) := do
   let tagged := taggedEntries chip anc
   let basis := basisOfTagged chip tagged
   if checked : Control.Certificate basis then
-    let factMap := indexFacts (keptFactsOfTagged chip tagged)
+    let fs := keptFactsOfTagged chip tagged
+    let factMap := refineFactMap checked anc 4 fs (indexFacts fs)
     return ⟨transformFast chip tagged anc factMap,
       equivalent_fast chip tagged anc factMap (taggedEntries_fst chip anc) checked,
       rfl, rfl, rfl⟩
   else throw s!"invalid scoped-propagation control certificate in {chip.name}"
+
+private def runRounds (anc : Array (Std.HashSet ScopeId)) :
+    Nat → (chip : ScopedChip F) → Except String (Degree.Checked chip)
+  | 0, chip => pure (identity chip)
+  | fuel + 1, chip => do
+      let step ← runOnce anc chip
+      if fuel == 0 ||
+          (step.chip.equations == chip.equations &&
+           step.chip.calls == chip.calls &&
+           step.chip.cells == chip.cells) then
+        return step
+      else
+        let rest ← runRounds anc fuel step.chip
+        return {
+          chip := rest.chip
+          equivalent := step.equivalent.trans rest.equivalent
+          name_eq := rest.name_eq.trans step.name_eq
+          inputs_eq := rest.inputs_eq.trans step.inputs_eq
+          output_eq := rest.output_eq.trans step.output_eq }
+
+def run (chip : ScopedChip F) : Except String (Degree.Checked chip) :=
+  runRounds (ancestorSets chip) 3 chip
 
 end Aiur.Optimized.ScopedPropagation

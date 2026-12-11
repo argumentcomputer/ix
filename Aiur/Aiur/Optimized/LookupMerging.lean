@@ -58,11 +58,11 @@ theorem mergedChip_valid (ctx : Context F) (calls : ctx.CallsBounded) (cells : c
 
 theorem mergedChip_claims (ctx : Context F) (calls : ctx.CallsBounded) (cells : ctx.CellsBounded)
     {a : Witness → F} (valid : ctx.Valid a) :
-    (mergedChip ctx calls cells).requirements a = (emitChip ctx.logical ctx.layout).requirements a := by
+    ((mergedChip ctx calls cells).requirements a).Perm ((emitChip ctx.logical ctx.layout).requirements a) := by
   unfold Circuit.Chip.requirements
-  change (List.map CallSlot.emit (mergeCalls (ctx.calls calls))).filterMap _ = _
-  rw [emitCalls_claims, mergeCalls_claims _ valid]
-  rw [← ctx.calls_emit calls, emitCalls_claims]
+  change ((List.map CallSlot.emit (mergeCalls (ctx.calls calls))).filterMap _).Perm _
+  rw [emitCalls_claims, ← ctx.calls_emit calls, emitCalls_claims]
+  exact mergeCalls_claims _ valid
 
 def merge (ctx : Context F) (calls : ctx.CallsBounded) (cells : ctx.CellsBounded) :
     Propagation.Checked (emitChip ctx.logical ctx.layout) where
@@ -101,12 +101,12 @@ theorem mergedChipMin_valid (minSize : Nat) (ctx : Context F) (calls : ctx.Calls
 
 theorem mergedChipMin_claims (minSize : Nat) (ctx : Context F) (calls : ctx.CallsBounded)
     (cells : ctx.CellsBounded) {a : Witness → F} (valid : ctx.Valid a) :
-    (mergedChipMin minSize ctx calls cells).requirements a =
-      (emitChip ctx.logical ctx.layout).requirements a := by
+    ((mergedChipMin minSize ctx calls cells).requirements a).Perm
+      ((emitChip ctx.logical ctx.layout).requirements a) := by
   unfold Circuit.Chip.requirements
-  change (List.map CallSlot.emit (mergeCallsMin minSize (ctx.calls calls))).filterMap _ = _
-  rw [emitCalls_claims, mergeCallsMin_claims minSize _ valid]
-  rw [← ctx.calls_emit calls, emitCalls_claims]
+  change ((List.map CallSlot.emit (mergeCallsMin minSize (ctx.calls calls))).filterMap _).Perm _
+  rw [emitCalls_claims, ← ctx.calls_emit calls, emitCalls_claims]
+  exact mergeCallsMin_claims minSize _ valid
 
 def mergeMin (minSize : Nat) (ctx : Context F) (calls : ctx.CallsBounded)
     (cells : ctx.CellsBounded) : Propagation.Checked (emitChip ctx.logical ctx.layout) where

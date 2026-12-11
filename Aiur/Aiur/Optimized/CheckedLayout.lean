@@ -1,3 +1,4 @@
+import Aiur.Optimized.AliasCertificate
 import Aiur.Optimized.AllocationCertificate
 import Aiur.Optimized.Propagation
 import Aiur.Optimized.ScopedPropagation
@@ -9,18 +10,21 @@ namespace Aiur.Optimized
 variable {F : Type} [Field F] [DecidableEq F]
 
 def ScopedChip.Realizes (source : ScopedChip F) (physical : Circuit.Chip F) : Prop :=
-  ∀ rom conclusion premises, source.Rule rom conclusion premises ↔ physical.LocalRule rom conclusion premises
+  ∀ rom conclusion premises,
+    (∃ p', p'.Perm premises ∧ source.Rule rom conclusion p') ↔
+      (∃ p', p'.Perm premises ∧ physical.LocalRule rom conclusion p')
 
 theorem realizes_emit {source logical : ScopedChip F} {layout : ColumnLayout}
     (same : source.Equivalent logical) (allocation : Allocation.Certificate logical layout)
     (formed : (emitChip logical layout).wellFormed = true) : source.Realizes (emitChip logical layout) := by
   intro rom conclusion premises
-  rw [same.rule_iff]
   constructor
-  · rintro ⟨a, valid, root, calls⟩
+  · rintro ⟨p', hperm, hrule⟩
+    obtain ⟨a, valid, root, calls⟩ := (same.rule_iff rom conclusion p').mp hrule
     obtain ⟨row, name, valid, root', calls'⟩ := allocation.complete rom a formed valid
-    exact ⟨row, name, valid, root'.trans root, calls'.trans calls⟩
-  · rintro ⟨row, _, valid, root, calls⟩
+    exact ⟨p', hperm, row, name, valid, root'.trans root, calls'.trans calls⟩
+  · rintro ⟨p', hperm, row, _, valid, root, calls⟩
+    refine ⟨p', hperm, (same.rule_iff rom conclusion p').mpr ?_⟩
     exact ⟨_, ((emitChip_validRow logical layout rom row).mp valid).2.2,
       (emitChip_receive logical layout row).symm.trans root,
       (emitChip_premises logical layout row).symm.trans calls⟩
@@ -58,12 +62,13 @@ structure CheckedLayoutWithReplay (source : ScopedChip F) extends CheckedLayout 
 def checkedLayOutFromPreWithReplay (config : Config) (chip : ScopedChip F)
     (pre : Degree.Checked chip) : Except String (CheckedLayoutWithReplay chip) := do
   let degreeState ← Degree.boundState config pre.chip
-  let degree ← Degree.certify pre.chip degreeState
-  let logical := degree.chip
+  let logical := degreeState.chip
   unless logical.wellScoped do throw s!"auxiliary escaped its activation scope in {chip.name}"
   let layout := allocateColumns config logical
   let physical := emitChip logical layout
   if allocation : Allocation.Certificate logical layout then
+    let ⟨⟨degreeEquiv, degreeNameEq, degreeInputsEq, degreeOutputEq⟩⟩ ←
+      Degree.certifyStateWithControl pre.chip degreeState allocation.1
     if formed : physical.wellFormed = true then
       let lookups := LookupMerging.runWithControl config logical layout allocation.1
       let propPair : Except String (Propagation.Checked lookups.chip × List Witness) :=
@@ -86,15 +91,15 @@ def checkedLayOutFromPreWithReplay (config : Config) (chip : ScopedChip F)
         return {
           logical, layout, chip := values.chip
           equivalent := fun rom root premises =>
-            (realizes_emit (pre.equivalent.trans degree.equivalent)
+            (realizes_emit (pre.equivalent.trans degreeEquiv)
               allocation formed rom root premises).trans
               (values.equivalent.localRule formed finalFormed rom root premises)
-          name_eq := values.name_eq.trans (degree.name_eq.trans pre.name_eq)
+          name_eq := values.name_eq.trans (degreeNameEq.trans pre.name_eq)
           inputTypes := values.inputTypes.trans (by
-            simp [physical, emitChip, logical, degree.inputs_eq, pre.inputs_eq,
+            simp [physical, emitChip, logical, degreeInputsEq, pre.inputs_eq,
               List.map_map, Function.comp_def])
           outputType := values.outputType.trans (by
-            simp [physical, emitChip, logical, degree.output_eq, pre.output_eq])
+            simp [physical, emitChip, logical, degreeOutputEq, pre.output_eq])
           degreeState
           columns }
       else throw s!"invalid propagated layout in {chip.name}"

@@ -135,11 +135,13 @@ def selectArgument (selector : Nat) (privateCols : List Nat) (p : Polynomial F) 
   selectArgumentSet selector (Std.HashSet.ofList privateCols) p
 
 def privateColumns (source : Chip F) (selector : Nat)
-    (lookupArgs : List (Polynomial F) := []) (maxConstraintDegree : Nat := 3) :
+    (lookupArgs : List (Polynomial F) := []) (maxConstraintDegree : Nat := 3)
+    (allowDeg2Enables : Bool := false) :
     Except String (List Nat) := do
   let quiet := source.sends.map (·.enable) ++ source.memory.map (·.enable)
+  let quietReq := if allowDeg2Enables then quiet.filter (·.degree ≥ 2) else quiet
   let threshold := maxConstraintDegree - 1
-  let required := source.constraints.filter (·.degree > threshold) ++ quiet
+  let required := source.constraints.filter (·.degree > threshold) ++ quietReq
   let mut columns : List Nat := [selector]
   let mut colSet : Std.HashSet Nat := ({} : Std.HashSet Nat).insert selector
   let mut terms : Array (List Nat) := #[]
@@ -297,7 +299,8 @@ private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privSet : St
     let actL := actArr[k]?.getD emptyLk
     let origArgDeg := origL.args.foldl (fun acc w => max acc w.degree) 0
     let origEn := origL.enable.simplify
-    let chSafe := isAffinePoly origEn && (k < origin.sends.length || isPosVarSum origEn)
+    let chSafe := isAffinePoly origEn && (k < origin.sends.length || isPosVarSum origEn) &&
+      (singleton || silentSet privSet actL.enable)
     if ctx.isBool origL.enable && chSafe then
       let mut ok := true
       let mut gDeg := 0
@@ -527,7 +530,7 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
     let chip := Activation.compile origin
     let (provided, actRequired) ← messages id chip
     let args := if optimizeLookups && !singleton then provided ++ actRequired.flatMap (·.args) else []
-    let privCols ← privateColumns chip origin.numVars args constraintCap
+    let privCols ← privateColumns chip origin.numVars args constraintCap (!singleton && optimizeLookups)
     return (origin, chip, provided, actRequired, privCols)
   let shared := selected.foldl (fun n (origin, _, _, _, privateCols) =>
     max n (origin.numVars + 1 - privateCols.length)) 0
@@ -597,6 +600,7 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
       match B with
       | [] => pure ()
       | [k] =>
+          let origL := origArr[k]?.getD emptyLk
           let actL := actArr[k]?.getD emptyLk
           let mut outRev : List (Polynomial F) := []
           for p in actL.args do
@@ -620,7 +624,10 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
                 pure (.var column)
             outRev := value :: outRev
           let out := outRev.reverse
-          let en := (ren actL.enable).simplify
+          let enRaw :=
+            if singleton || silentSet privSet actL.enable then actL.enable
+            else selectArgumentSet selector privSet origL.enable
+          let en := (ren enRaw).simplify
           let lk := Lookup.mk en out
           let (tag, chId) := lookupChannelKey id origin k
           let key : BucketSortKey := {
@@ -664,7 +671,13 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
               accWord := plus accWord value
             outRev := accWord :: outRev
           let out := outRev.reverse
-          let en := sum (B.map fun k => (ren (actArr[k]?.getD emptyLk).enable).simplify)
+          let en := sum (B.map fun k =>
+            let origL := origArr[k]?.getD emptyLk
+            let actL := actArr[k]?.getD emptyLk
+            let enRaw :=
+              if singleton || silentSet privSet actL.enable then actL.enable
+              else selectArgumentSet selector privSet origL.enable
+            (ren enRaw).simplify)
           let lk := Lookup.mk en out
           let (tag, chId) := minChannelKey id origin B
           let key : BucketSortKey := {
@@ -729,7 +742,7 @@ def candidate (name : String) (id : String → Except String Nat)
         c.constraints.foldl (fun d p =>
           if p.degree ≤ 3 then max d p.degree else max d (Polynomial.simplify p).degree) acc) 0
       if maxRawDeg > 3 then
-        if maxRawDeg ≤ 5 && maxDegree ≥ 5 then
+        if maxRawDeg ≤ 5 && maxDegree ≥ 4 then
           candidateWithCap name id sources optimizeLookups compactRaw 5
         else
           throw s!"group {name} exceeds degree or column budget"

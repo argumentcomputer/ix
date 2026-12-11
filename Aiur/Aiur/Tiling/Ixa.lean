@@ -165,6 +165,7 @@ structure ITrace (F : Type) where
   plans : List (IPlan F)
   chips : List (IChip F × IDepth)
   groups : List (IGroup F)
+  vectorized : List (String × Nat) := []
 
 /-- A decoded package: what an export needs from it. -/
 structure Package (F : Type) where
@@ -314,7 +315,7 @@ def getIGroup (pool : Array (ArithExpr F)) : GetM (IGroup F) := do
 option byte). -/
 def getTrace (wide : Bool) (modulus : Nat) : GetM (ITrace F) := do
   let pv ← getNat
-  unless pv == 3 do fail s!"unsupported trace plan version {pv}"
+  unless pv == 3 || pv == 4 do fail s!"unsupported trace plan version {pv}"
   let tm ← getScalar wide
   unless tm == modulus do fail s!"trace modulus {tm} is not {modulus}"
   let limbs ← getNats
@@ -322,7 +323,12 @@ def getTrace (wide : Bool) (modulus : Nat) : GetM (ITrace F) := do
   let plans ← getList (getIPlan pool)
   let chips ← getList do return (← getChipRecord pool, ← getIDepth)
   let groups ← getList (getIGroup pool)
-  return { wide, modulus, limbs, plans, chips, groups }
+  let vectorized ←
+    if pv == 4 then
+      getList do return (← getString, ← getNat)
+    else
+      pure []
+  return { wide, modulus, limbs, plans, chips, groups, vectorized }
 
 
 /-- `getIOType` with a bound on the nesting depth. -/

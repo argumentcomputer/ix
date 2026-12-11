@@ -183,8 +183,7 @@ private def insertSlotOrigin (right : SlotOrigin F) :
     List (SlotOrigin F) → List (SlotOrigin F)
   | [] => [right]
   | left :: rest =>
-      if left.compatible right && left.exclusive right &&
-          rest.all (fun other => right.exclusive other) then
+      if left.compatible right && left.exclusive right then
         let lf := if left.weighted then .const 1 else left.guard
         let rf := if right.weighted then .const 1 else right.guard
         { left with
