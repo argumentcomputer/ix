@@ -7,6 +7,7 @@ import IxCC.Lir.Opt.IfConv
 import IxCC.Lir.Opt.MergeJump
 import IxCC.Lir.Opt.SinkLoad
 import IxCC.Lir.Opt.GuardPeel
+import IxCC.Lir.Opt.Trace
 import IxCC.Lir.WellFormed
 
 /-!
@@ -32,8 +33,69 @@ namespace IxCC.Lir.Opt
 
 open IxCC.Lir (FunId Label Func Program)
 
+/-- Unreachable-block pruning of `F` with its validated `FuncPlan` (`(F, none)` if nothing is
+pruned or the plan is rejected). -/
+def pruneFuncWithPlan (F : Func) : Func × Option FuncPlan :=
+  let P := pruneUnreachable F
+  if P == F then (F, none)
+  else
+    let pl := inferFuncPlan F P
+    if checkFuncWithPlan F P pl then (P, some pl) else (F, none)
+
+/-- The full local pipeline with the terminators listed in `keep` left as written: the result
+after the first GVN, and the full result. -/
+def fullPipeline (F : Func) (keep : List Term := []) : Func × Func :=
+  let F1 := gvnFunc F keep
+  (F1, hoistLargeConstsFunc (gvnFunc (licmFunc F1) keep))
+
+/-- The `keep` keys of the conditional terminators of `F` whose blocks `checkBlock` refuses under
+`plan` although their first call-free segment checks (the refusal lies in the terminator, the
+edges it takes, or the call chain), and which the candidate `G` changed: a terminator that the
+pipeline left as written (same condition, operands and edge arguments) cannot be kept any
+more than it already is. -/
+def refusedTermKeys (F G : Func) (plan : FuncPlan) : List Term :=
+  let refused (L : Label) (bp : BlockPlan) : Option Term :=
+    match F.blocks[L]?, G.blocks[bp.target]? with
+    | some b1, some b2 =>
+        let segOk := bp.entryInv.isMemFree &&
+          (checkSeg (funcRegBound F) bp.entryInv (splitByCalls b1.body.toList).1
+            (splitByCalls b2.body.toList).1).isSome
+        let changed := termKeepKey? b1.term != termKeepKey? b2.term ||
+          b1.term.edges.map (·.args) != b2.term.edges.map (·.args)
+        if segOk && changed && !checkBlock F G plan L bp then termKeepKey? b1.term else none
+    | _, _ => none
+  let main := (List.range F.blocks.size).filterMap fun L =>
+    match plan.blocks[L]? with
+    | some (some bp) => refused L bp
+    | _ => none
+  main ++ plan.extra.filterMap fun (L, bp) => refused L bp
+
+/-- Rounds of the full pipeline that leave the refused conditional terminators of the previous
+candidate `G` (rejected under `pl`) as written, accumulating them in `keep`. Returns the first
+candidate the validator accepts, with its plan; `none` once `rounds` are used up, no new
+terminator is refused, or the candidate is the input or the previous candidate. -/
+def repairFullWithPlan (F : Func) : Nat → List Term → Func → FuncPlan → Option (Func × FuncPlan)
+  | 0, _, _, _ => none
+  | rounds + 1, keep, G, pl =>
+      let keep' := (refusedTermKeys F G pl).foldl
+        (fun k t => if k.contains t then k else k ++ [t]) keep
+      if keep'.length == keep.length then none
+      else
+        let G' := (fullPipeline F keep').2
+        if G' == F || G' == G then none
+        else
+          let pl' := inferFuncPlan F G'
+          if checkFuncWithPlan F G' pl' then some (G', pl')
+          else repairFullWithPlan F rounds keep' G' pl'
+
+/-- Rounds `optimizeFuncWithPlan` spends leaving refused terminators of the full candidate as
+written before it falls back to weaker candidates. -/
+def repairRounds : Nat := 2
+
 /-- Untrusted optimization pipeline on a single function, returning `(G, some pl)` with the
-already-inferred `FuncPlan` whenever the validator accepts a change (`(F, none)` if unchanged). -/
+already-inferred `FuncPlan` whenever the validator accepts a change (`(F, none)` if unchanged).
+When the full candidate is refused, the full pipeline is rerun with the refused conditional
+terminators left as written (`repairFullWithPlan`) before weaker candidates are tried. -/
 def optimizeFuncWithPlan (F : Func) : Func × Option FuncPlan :=
   let F1 := gvnFunc F
   let F2 := licmFunc F1
@@ -43,7 +105,9 @@ def optimizeFuncWithPlan (F : Func) : Func × Option FuncPlan :=
   else
     let plG := inferFuncPlan F G
     if checkFuncWithPlan F G plG then (G, some plG)
-    else
+    else match repairFullWithPlan F repairRounds [] G plG with
+    | some (Gk, plK) => (Gk, some plK)
+    | none =>
       let F2p := licmPureFunc F1
       let Gp := hoistLargeConstsFunc (gvnFunc F2p)
       if Gp != G && Gp != F && Gp != F1 then
@@ -53,17 +117,14 @@ def optimizeFuncWithPlan (F : Func) : Func × Option FuncPlan :=
           let pl1 := inferFuncPlan F F1
           if F1 != F && checkFuncWithPlan F F1 pl1 then (F1, some pl1)
           else
-            let P := pruneUnreachable F
-            if P == F then (F, none) else (P, some (inferFuncPlan F P))
+            pruneFuncWithPlan F
       else if F1 != G then
         let pl1 := inferFuncPlan F F1
-        if checkFuncWithPlan F F1 pl1 then (F1, some pl1)
+        if F1 != F && checkFuncWithPlan F F1 pl1 then (F1, some pl1)
         else
-          let P := pruneUnreachable F
-          if P == F then (F, none) else (P, some (inferFuncPlan F P))
+          pruneFuncWithPlan F
       else
-        let P := pruneUnreachable F
-        if P == F then (F, none) else (P, some (inferFuncPlan F P))
+        pruneFuncWithPlan F
 
 /-- Untrusted optimization pipeline on a single function:
 1. GVN/CSE + algebraic simplification + div strength reduction + branch/brOvf fold +
@@ -113,23 +174,25 @@ def localOptPair (p : Program) (fi : Nat) : Func × Option FuncPlan :=
       else match optimizeFuncWithPlan F with
       | (_, none) => (F, none)
       | (G, some pl) =>
-          if checkFuncWithPlan F G pl &&
-             (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then (G, some pl)
+          if (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then (G, some pl)
           else (F, none)
 
 /-- Validated per-function local optimization: optimizes each non-trivial function within
-`maxLocalOptBlocks` independently, reusing its inferred `FuncPlan` in a single
-`checkProgramWithPlan` pass and verifying per-function shape/SSA without redundant whole-program
-re-checks. -/
+`maxLocalOptBlocks` independently. Each function keeps the strongest tier `optimizeFuncWithPlan`
+validated for it (one `checkFuncWithPlan` per tier tried), or stays unchanged; a rejected function
+does not affect the others. The result passes `checkProgramWithPlan` against `localPlan p` by
+construction (`runLocal_check`), so that pass is not repeated at run time. -/
 def runLocal (p : Program) : Program :=
-  let pairs : Array (Func × Option FuncPlan) := (List.range p.funcs.size).toArray.map (localOptPair p)
-  let cand : Program := { p with funcs := pairs.map Prod.fst }
-  let plan : ProgPlan := { funcs := pairs.map Prod.snd }
-  if checkProgramWithPlan p cand plan then cand else p
+  { p with funcs := (List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).1 }
+
+/-- The `ProgPlan` under which `runLocal p` is validated. -/
+def localPlan (p : Program) : ProgPlan :=
+  { funcs := (List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).2 }
 
 /-- Validated single-function local optimization: optimizes only function `fi` and
-validates it with a singleton `ProgPlan` + `checkFuncWf` (`O(|F|)` on all untouched functions,
-avoiding `O(N²)` work across large RC/`--bignat` programs). -/
+keeps the tier `optimizeFuncWithPlan` validated with `checkFuncWithPlan`, then checks only that
+function's shape and SSA (`checkFuncWf`); the singleton-plan `checkProgramWithPlan` holds by
+construction (`runLocalAt_check`), so untouched functions are never re-compared. -/
 def runLocalAt (p : Program) (fi : FunId) : Program :=
   match p.funcs[fi]? with
   | none => p
@@ -137,11 +200,9 @@ def runLocalAt (p : Program) (fi : FunId) : Program :=
       if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then p
       else match optimizeFuncWithPlan F with
       | (_, none) => p
-      | (G, some pl) =>
+      | (G, some _) =>
           let cand : Program := { p with funcs := p.funcs.set! fi G }
-          let plan : ProgPlan :=
-            { funcs := (Array.replicate p.funcs.size none).set! fi (some pl) }
-          if checkProgramWithPlan p cand plan && checkFuncWf cand fi then cand else p
+          if checkFuncWf cand fi then cand else p
 
 /-- Validated single-function VReg compaction: when `F.defBound > 2048` (e.g. after repeated
 `IfConv`/`Unroll` shifts), renumbers sparse high VRegs into dense unused slots as a pure
@@ -256,14 +317,6 @@ def sinkLoadFuel : Nat := 64
 def sinkLoadPassFuel : Nat := 96
 def selfInlineMaxBlocks : Nat := 96
 
-def findNextVersionOddFuncSite (doneFns : Src.NatSet) (p : Program) :
-    Option (FunId × List Lir.VReg) :=
-  (List.range p.funcs.size).findSome? fun fi =>
-    if doneFns.contains fi then none
-    else match p.funcs[fi]? with
-    | none => none
-    | some F => (findVersionOddFuncSite F).map fun ps => (fi, ps)
-
 /-- Extended forward jump-block merge site finder: runs `findMergeJumpSite` first, and also
 allows merging larger sole-predecessor straight-line blocks (up to 256 stmts, zero code
 duplication since the target block is cleared to a dead stub) to expose cross-block forwarding
@@ -354,12 +407,6 @@ def mergeJumpFuncLoop : Nat → Program → FunId → Program
               | none => p
               | some p1 => mergeJumpFuncLoop fuel p1 fi
 
-/-- Split critical edges in function `fi` only (preserving exact clock and interface). -/
-def splitCriticalEdgesAt (p : Program) (fi : FunId) : Program :=
-  match p.funcs[fi]? with
-  | none => p
-  | some F => { p with funcs := p.funcs.set! fi F.splitCriticalEdges }
-
 /-- Coalesce forward jump chains in function `fi`, split any temporary critical edges, prune dead
 stubs via `runPruneAt`, and return `p` unchanged if the result is not well-formed. -/
 def mergeJumpOnlyAt (p : Program) (fi : FunId) : Program :=
@@ -426,6 +473,32 @@ def sinkLoadPassLoop : Nat → Src.NatSet → Program → Program
       match findNextSinkLoadFunc doneFns p with
       | none => p
       | some fi => sinkLoadPassLoop fuel (doneFns.insert fi) (sinkLoadAt p fi)
+
+/-- Whether versioning `fi` on `oddParams` removes anything from its fast copy: after the cleanup
+`versionOddFuncLoop` applies (`runLocalAt`, `mergeJumpAt`), the versioned function is smaller than
+the dispatch plus two copies of the unversioned function after the same cleanup. A version whose
+fast copy simplifies nothing only adds the dispatch to every call. -/
+def versionOddFuncSimplifies (funcs : Array Func) (fi : FunId) (oddParams : List VReg) : Bool :=
+  let p : Program := { funcs, main := 0 }
+  match versionOddFuncSite p fi oddParams with
+  | none => false
+  | some q =>
+      let size (r : Program) : Nat := ((r.funcs[fi]?).map Func.size).getD 0
+      size (mergeJumpAt (runLocalAt q fi) fi) <
+        2 * size (mergeJumpAt (runLocalAt p fi) fi) + oddParams.length
+
+/-- The first function outside `doneFns` with an odd-entry versioning site
+(`findVersionOddFuncSiteIn`) whose version simplifies its fast copy (`versionOddFuncSimplifies`). -/
+def findNextVersionOddFuncSite (doneFns : Src.NatSet) (p : Program) :
+    Option (FunId × List Lir.VReg) :=
+  (List.range p.funcs.size).findSome? fun fi =>
+    if doneFns.contains fi then none
+    else match p.funcs[fi]? with
+    | none => none
+    | some F =>
+        match findVersionOddFuncSiteIn p fi F with
+        | none => none
+        | some ps => if versionOddFuncSimplifies p.funcs fi ps then some (fi, ps) else none
 
 /-- Iterated odd-fixnum entry function versioning (at most once per function),
 cleaning up the modified function with `runLocalAt` + `mergeJumpAt` after each step so scalar RC

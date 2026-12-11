@@ -132,7 +132,7 @@ namespace IxCC.Recheck.OptReplay
 def runOptRcRawBytes (cfg : Config) (P : Src.Program) (c : RcOptRawCert) :
     Except Err RcOptArtifact :=
   (RcReplay.runFrontRaw cfg P c.rc).mapError (fun _ => rawFrontErr) >>= fun f =>
-    runOptRcBytesFrom cfg f c.rc.base c.optLir c.optPlan
+    runOptRcBytesFrom cfg f c.rc.base c.trace
 
 /-- **Bridge**: any artifact `runOptRcRawBytes` returns is the one `runOptRcBytes` returns on
 `c.toCert`. -/

@@ -1404,21 +1404,21 @@ private def emptyReading : Src.KernelFront.Reading := default
 #guard match mkForgedZeroRcOptArtifact? forgedDupUniquePairProg with
   | some art =>
     match Recheck.OptReplay.checkOptWithReading emptyReading art
-        { base := default, optLir := art.optLir } with
+        { base := default, trace := default } with
     | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@unique").length > 1
     | .ok () => false
   | none => false
 #guard match mkForgedZeroRcOptArtifact? badUniqZeroRcProg with
   | some art =>
     match Recheck.OptReplay.checkOptWithReading emptyReading art
-        { base := default, optLir := art.optLir } with
+        { base := default, trace := default } with
     | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@unique").length > 1
     | .ok () => false
   | none => false
 #guard match mkForgedZeroRcOptArtifact? a2Prog with
   | some art =>
     match Recheck.OptReplay.checkOptWithReading emptyReading art
-        { base := default, optLir := art.optLir } with
+        { base := default, trace := default } with
     | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@borrowed").length > 1
     | .ok () => false
   | none => false
@@ -1443,7 +1443,7 @@ private def emptyReading : Src.KernelFront.Reading := default
 #guard match mkForgedZeroRcOptArtifact? unannotatedZeroRcProg with
   | some art =>
     (Recheck.OptReplay.checkOptWithReading emptyReading art
-      { base := default, optLir := art.optLir }).isOk
+      { base := default, trace := default }).isOk
   | none => false
 
 -- (a2) P1 #1 (`withPlainRcProposal` pre-check immortal fallback):
@@ -1718,9 +1718,9 @@ private def mkMidForgedBigNatArtifact? : Option Recheck.BigNatReplay.BigNatArtif
 #guard match mkMidForgedOptArtifact? with
   | some art =>
     match Recheck.OptReplay.checkOptWithReading emptyReading art
-            { base := { mid := forgedInlineMid }, optLir := art.optLir },
+            { base := { mid := forgedInlineMid }, trace := default },
           Recheck.OptReplay.checkOptWithReading emptyReading art
-            { base := default, optLir := art.optLir } with
+            { base := default, trace := default } with
     | .error e1, .error e2 =>
       e1.code == "assert.contract.written" && e2.code == "assert.contract.written"
     | _, _ => false

@@ -132,8 +132,8 @@ theorem Replayed.gate_allows {cfg : Recheck.Config} {rep rep' : Replayed}
 
 /-- Single replay dispatching on `ZeroOrRcRawCert` (zero JSON, zero duplicate passes). The `--opt`
 certificates (IxMP lane R, E6) replay through `OptReplay.runOpt` and the algebraic
-`OptReplay.runOptRcRaw`: the certified `Lir.Opt.run` pipeline, then the certificate's optimised
-program checked by the proved validator (`checkOptCert`). Every replay passes `Replayed.gate`. -/
+`OptReplay.runOptRcRaw`: the certificate's optimisation trace checked by `Lir.Opt.replayTrace`.
+Every replay passes `Replayed.gate`. -/
 def replayOne (cfg : Recheck.Config) (P : Src.Program) : ZeroOrRcRawCert → Option Replayed
   | .zero c =>
     match Recheck.run cfg P c with

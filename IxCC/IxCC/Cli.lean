@@ -13,6 +13,7 @@ import IxCC.Anf.Print
 import IxCC.Fir.Print
 import IxCC.Cfg.Print
 import IxCC.Lir.Print
+import IxCC.Lir.Opt.Audit
 import IxCC.Xv.Print
 import IxCC.Exe
 import IxCC.Exe.Cert
@@ -944,7 +945,7 @@ private def produceAutoWith (opt : Bool) (cfg : Config) (inp : Input) :
         front.wordHints)
 
 /-- The certificate text `compile` writes under optimization flag `opt` and `--rc` mode `rc`
-(the producer's file text, read back through the verifier's reader inside the producer), with the
+(the producer's certificate file text), with the
 allocation outcomes, for `--rc auto` the policy compiled under, and the word hints after admission
 (stage W1). -/
 def produceTextWith (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :
@@ -2312,6 +2313,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
         "lir.opt: enabled (BigNatReplay + certified OptReplay; covered by LIR opt replay)"
       else
         "lir.opt: enabled (certified OptReplay; covered by certificate replay)")
+      for l in Lir.Opt.auditLines a.lowered.program do stdout := stdout.push l
     if o.splitRecheck then
       stdout := stdout.push "split-recheck: enabled (Recheck.Split per-function back-half rechecker)"
     for l in statsLines a r.outcomes do stdout := stdout.push l

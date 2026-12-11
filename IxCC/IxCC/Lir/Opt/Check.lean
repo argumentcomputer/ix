@@ -564,16 +564,33 @@ def memFactFromWrites (facts : List PFact) (w : Width) (a v : SymExpr) : List Me
         memFactFromWrites facts w a v rest
       else false
 
+/-- `e` with every register whose range under `facts` is a single value replaced by that value
+(through `.bin` nodes). -/
+def SymExpr.pinRegs (facts : List PFact) : SymExpr → SymExpr
+  | .reg x =>
+      let r := rangeOf facts (.reg x)
+      if r.lo == r.hi then .imm (UInt64.ofNat r.lo) else .reg x
+  | .bin o w a b => .bin o w (a.pinRegs facts) (b.pinRegs facts)
+  | e => e
+
+/-- `exprEquivFactsEx`, or equal once the registers `facts` pin to one value are replaced by it.
+`normFacts` folds `x &&& m` to a constant when the facts pin `x`, but leaves a bare `x` alone, so
+`((x &&& m) <<< 1) + 1` and `(x <<< 1) + 1` stay apart under facts that make them equal. -/
+def exprEquivPinned (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
+  exprEquivFactsEx facts e1 e2 ||
+    (!facts.isEmpty &&
+      exprEquiv ((e1.pinRegs facts).normFacts facts) ((e2.pinRegs facts).normFacts facts))
+
 /-- Final-memory equivalence of two normalized write logs under dominating `facts`: entry by entry,
 the same width, fact-equivalent addresses (`exprEquivFacts`) and fact-equivalent stored values
-(`exprEquivFactsEx`), or coalescing `w.bytes` consecutive LE byte stores in `ws1` against a single
+(`exprEquivPinned`), or coalescing `w.bytes` consecutive LE byte stores in `ws1` against a single
 wide store in `ws2` (`matchWideStoreBytes`). -/
 def writesEquivFacts (facts : List PFact) : List MemWrite → List MemWrite → Bool
   | [], [] => true
   | w1 :: r1, w2 :: r2 =>
       if w1.width == w2.width &&
          exprEquivFacts facts w1.addr w2.addr &&
-         exprEquivFactsEx facts w1.val w2.val then
+         exprEquivPinned facts w1.val w2.val then
         writesEquivFacts facts r1 r2
       else
         match matchWideStoreBytes w2.width w2.addr w2.val (w1 :: r1) with
@@ -883,7 +900,9 @@ def isSafeLoad (st : SegState) (w : Width) (addr : SymExpr) : Bool :=
   (!st.facts.isEmpty &&
     let addrF := addr.normFacts st.facts
     st.safeReads.any (fun (w', a') => w' == w && exprEquiv (a'.normFacts st.facts) addrF)) ||
-  allByteOffsetsSafe st.safeReads st.facts w addr
+  allByteOffsetsSafe st.safeReads st.facts w addr ||
+  (st.facts.any PFact.isDef &&
+    st.safeReads.any (fun (w', a') => w' == w && exprEquivFacts st.facts a' addr))
 
 /-- Whether a target store at `(w, addr)` is guaranteed writable (executed by `F` in this segment,
 or all `w.bytes` constituent byte stores were executed by `F`). -/
@@ -892,7 +911,9 @@ def isSafeStore (st : SegState) (w : Width) (addr : SymExpr) : Bool :=
   (!st.facts.isEmpty &&
     let addrF := addr.normFacts st.facts
     st.safeWrites.any (fun (w', a') => w' == w && exprEquiv (a'.normFacts st.facts) addrF)) ||
-  allByteOffsetsSafe st.safeWrites st.facts w addr
+  allByteOffsetsSafe st.safeWrites st.facts w addr ||
+  (st.facts.any PFact.isDef &&
+    st.safeWrites.any (fun (w', a') => w' == w && exprEquivFacts st.facts a' addr))
 
 /-- Symbolically step one non-call target statement, checking full safety.
 Returns `none` if any safety check fails. -/
@@ -1061,6 +1082,23 @@ def stepTotalTgtList (tgtEnv : Src.NatMap SymExpr) : List Stmt → Option (Src.N
       let tgtEnv' ← stepTotalTgtStmt tgtEnv s
       stepTotalTgtList tgtEnv' rest
 
+/-- Equation facts `.reg (off + i) = e` for the memory-free hash-consed values `es`, the first
+numbered `i`. -/
+def valFactsAux (off : VReg) : Nat → List SymExpr → List PFact
+  | _, [] => []
+  | i, e :: es =>
+      if e.isMemFree then
+        { cond := .eq, width := .w64, lhs := .reg (off + i), rhs := e, result := true } ::
+          valFactsAux off (i + 1) es
+      else valFactsAux off (i + 1) es
+
+/-- `st` with the definitions of its memory-free hash-consed values (`SegState.internExpr`) added
+to its facts: register-definition facts (`PFact.defOf?`) through which the memory, terminator and
+edge checks can see an oversized value that the symbolic state names by a fresh register. -/
+def SegState.withValFacts (st : SegState) : SegState :=
+  if st.vals.isEmpty then st
+  else { st with facts := st.facts ++ valFactsAux st.valOff 0 st.vals.toList }
+
 /-- Verify one straight-line segment `(seg1, seg2)` starting from `inv`, checking safety
 and exact final memory equivalence. `valOff` is a strict upper bound on registers defined in `F`
 for segment-local hash-consing of oversized `SymExpr`s. Returns the post-segment `SegState` on success. -/
@@ -1068,7 +1106,8 @@ def checkSeg (valOff : VReg) (inv : BlockInv) (seg1 seg2 : List Stmt) : Option S
   let st0 := { SegState.ofInv inv with valOff }
   let st1 := stepSrcList st0 seg1
   let st2 ← stepTgtList st1 seg2
-  if symMemEquiv st2.smem1 st2.smem2 || writesEquivFacts st2.facts st2.smem1 st2.smem2 then some st2
+  let st3 := st2.withValFacts
+  if symMemEquiv st3.smem1 st3.smem2 || writesEquivFacts st3.facts st3.smem1 st3.smem2 then some st3
   else none
 
 /-! ## Checking arguments, calls, entailment, edges, and terminators -/
@@ -1118,7 +1157,8 @@ def checkEntails (srcEnv1 : Src.NatMap SymExpr) (srcDef1 : Src.NatSet)
     f.lhs.vars.all srcDef1.contains && f.rhs.vars.all srcDef1.contains &&
     let lhs' := f.lhs.subst (srcLookup srcEnv1)
     let rhs' := f.rhs.subst (srcLookup srcEnv1)
-    condFromFactsEx allFacts f.cond f.width lhs' rhs' == some f.result) &&
+    (condFromFactsEx allFacts f.cond f.width lhs' rhs' == some f.result ||
+      (f.cond == .eq && f.width == .w64 && f.result && exprEquivFactsEx allFacts lhs' rhs'))) &&
   tgtInv.memEq.all (fun mf =>
     mf.addr.isTotal && mf.val.isTotal &&
     mf.addr.vars.all srcDef1.contains && mf.val.vars.all srcDef1.contains &&
@@ -1800,6 +1840,16 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
   -- Map normalized symbolic expression (including loaded values!) back to a canonical source register `x ∈ srcDef1`
   let exprToSrc : List (SymExpr × VReg) :=
     defList.map fun x => ((srcLookup srcEnv1 x).norm, x)
+  -- A target register renamed by a loop clone may hold a source register's value only up to
+  -- `normFacts` (a mask the facts make redundant on one side); match it through the fact-normal form.
+  let needNf := tgtEnv1.toList.any fun (y, _) => liveG.contains y && !srcDef1.contains y
+  let exprToSrcNf : List (SymExpr × VReg) :=
+    if needNf then defList.map fun x => (((srcLookup srcEnv1 x).norm).normFacts facts, x) else []
+  let nfSrcReg (ty : SymExpr) : Option VReg :=
+    if exprToSrcNf.isEmpty then none
+    else
+      let tn := ty.norm.normFacts facts
+      (exprToSrcNf.find? fun (se, _) => se == tn).map (·.2)
   -- A register that still holds its own entry value (`srcEnv1[z] = .reg z`) is the canonical name
   -- of `.reg z`: prefer it to any alias `x` with `srcEnv1[x] = .reg z` (an invariant loop-header
   -- parameter, say). Otherwise the name chosen inside a loop body (the alias, by ascending order)
@@ -1905,7 +1955,7 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
       | none =>
           let matchedReg? : Option VReg :=
             if (domDefs[L]?.join).isNone then findSrcReg ty.norm else none
-          match matchedReg? with
+          match matchedReg?.orElse (fun _ => if srcDef1.contains y then none else nfSrcReg ty) with
           | some x => some (y, SymExpr.reg x)
           | none =>
               if ty.isTotal && ty.isMemFree && ty.vars.all isFixed then
@@ -2136,6 +2186,41 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
   -- would leave that equation stated over a register `SegState.ofInv` does not expand.
   let srcEq := srcEq.filter fun (x, _) =>
     srcEqOrd.any (·.1 == x) || !(srcEq.any fun (_, e) => e.vars.contains x)
+  -- A register whose value the target holds (under its own name or a live target register) gets
+  -- no `srcEq` (see the second chance), so its definition would be lost at this edge. State it as
+  -- a register-definition fact instead (`PFact.defOf?`): the register keeps its name in every later
+  -- invariant, and the checker's equivalence tests expand it when names alone do not match. A
+  -- value interned in this block (`SegState.withValFacts`) is matched through its definition.
+  let keptDefFacts : List PFact :=
+    defList.filterMap fun x =>
+      let sx := (srcLookup srcEnv1 x).norm
+      if srcEq.any (·.1 == x) || ((tgtEnv1.get? x).isNone && !tgtHeld.contains sx) then none
+      else
+        let cand? : Option SymExpr :=
+          match (match sx with
+            | .reg r => (facts.findSome? (PFact.defOf? r)).getD sx
+            | _ => sx) with
+          | .select c w a b t f =>
+              match rewriteExpr 4 a, rewriteExpr 4 b, rewriteExpr 4 t, rewriteExpr 4 f with
+              | some a', some b', some t', some f' => some (SymExpr.norm (.select c w a' b' t' f'))
+              | _, _, _, _ => none
+          | .bin o w a b =>
+              if binOpIsTotal o then
+                match rewriteExpr 4 a, rewriteExpr 4 b with
+                | some a', some b' => some (mkBin o w a' b')
+                | _, _ => none
+              else none
+          | _ => none
+        match cand? with
+        | some en =>
+            let f : PFact := { cond := .eq, width := .w64, lhs := .reg x, rhs := en, result := true }
+            if f.isDef && en.isMemFree && en.isTotal && (symSmall 24 en).isSome &&
+               en.vars.all (fun v => v != x && srcDef1.contains v) &&
+               (condFromFactsEx facts .eq .w64 sx (en.subst (srcLookup srcEnv1)) == some true ||
+                exprEquivFactsEx facts sx (en.subst (srcLookup srcEnv1))) then
+              some f
+            else none
+        | none => none
   -- Build `facts`: rewrite each fact into post-edge registers and keep only total facts
   -- entailed by `condFromFacts facts`, plus inductive LSB parity facts for `defList`.
   let isTrivialFact (f : PFact) : Bool :=
@@ -2161,14 +2246,22 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
     match cand? with
     | some f => if condFromFacts facts f.cond f.width sx (.imm 1) == some true then some f else none
     | none => none
+  -- Past the carried-fact budget only the width bound of a narrow value (a zero-extended narrow
+  -- load or a narrow operation) is still stated: a later block's checker needs it to see
+  -- `x & w.mask` as `x`, and nothing downstream can re-derive it once `x` is an opaque register.
+  let narrowOnly := carriedFacts.length ≥ 48
+  let isNarrowVal (sx : SymExpr) : Bool :=
+    match sx with
+    | .load _ w .zero _ => w != .w64
+    | .bin _ bw _ _ => bw != .w64
+    | _ => false
   let rangeFacts :=
-    if carriedFacts.length ≥ 48 then []
-    else
       (defList.flatMap fun x =>
         let sx := (srcLookup srcEnv1 x).norm
         match sx with
         | .reg _ | .load _ .w16 .sign .. | .load _ .w8 .sign .. | .load _ .w32 .sign .. => []
         | _ =>
+          if narrowOnly && !isNarrowVal sx then [] else
           let r := rangeOf facts sx
           let hiNat := match sx with
             | .bin _ bw _ _ => if bw != .w64 then min r.hi bw.mask.toNat else r.hi
@@ -2183,7 +2276,8 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
                 else []
               else []
             let loCands : List Nat :=
-              if hasBackPred F L && fParamSet.contains x then
+              if narrowOnly then []
+              else if hasBackPred F L && fParamSet.contains x then
                 ([min r.lo 3, min r.lo 2, min r.lo 1].filter (· > 0)).eraseDups
               else if r.lo > 0 then [r.lo]
               else []
@@ -2223,7 +2317,11 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
                 { cond := .ule, width := .w64, lhs := .reg pi, rhs := .imm sW, result := true },
                 { cond := .ule, width := .w64, lhs := .reg pj, rhs := .imm sW, result := true } ]
             else []
-  let newFacts := (dedupList (parityFacts ++ sumFacts ++ carriedFacts ++ rangeFacts)).take 64
+  -- The newest carried facts (the branch conditions just taken, `addFact` prepends) go first: the
+  -- list is cut at 64 and a block's own guard is the fact its body is most likely to need.
+  let newFacts :=
+    (dedupList (carriedFacts.take 4 ++ parityFacts ++ sumFacts ++ keptDefFacts ++ carriedFacts.drop 4 ++
+      rangeFacts)).take 64
   let newMemEq : List MemFact :=
     let carriedMem := memEq0.filterMap fun m0 =>
       match rewriteExpr 4 m0.addr, rewriteExpr 4 m0.val with
@@ -2794,12 +2892,12 @@ private def inferBlockCalls (valOff : VReg) (hoistedTgt : Src.NatSet) (inv : Blo
         let postInv := buildAfterCallInv st hoistedTgt c1.rs c2.rs liveF liveG
         let st1 := stepSrcList { SegState.ofInv postInv with valOff } c1.after
         match stepTgtList st1 c2.after with
-        | some st2 => go st2 (postInv :: acc) r1 r2
+        | some st2 => go st2.withValFacts (postInv :: acc) r1 r2
         | none => none
     | _, _ => none
   let st1 := stepSrcList { SegState.ofInv inv with valOff } seg1
   match stepTgtList st1 seg2 with
-  | some st2 => go st2 [] calls1 calls2
+  | some st2 => go st2.withValFacts [] calls1 calls2
   | none => none
 
 /-- Pass budget of `inferFuncPlan`'s fixpoint (it stops at the first pass that changes nothing).
@@ -2959,6 +3057,29 @@ def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Fu
                           else
                           outs.foldl (init := (cur1, edgesA, todoA, ndA, ch1)) fun (c, es, td, nd, ch) ((tgt, tgt', edgeInv), eIdx) =>
                             if tgt < c.size then
+                              -- A changed entry edge into a source loop header restarts that loop's
+                              -- iteration: the back-edge invariants still stored were computed from the
+                              -- previous entry state (a first-iteration constant, say) and the meet with
+                              -- them would drop an equality the new entry state establishes and the loop
+                              -- preserves. Their sources are re-queued and send fresh back edges in this pass.
+                              let posT := rpoPos.getD tgt 0
+                              let bucket0 := ((es[tgt]!).find? (·.1 == tgt')).map (·.2)
+                              let restart : Bool :=
+                                loopHdrsF.contains tgt && posL < posT &&
+                                match bucket0 with
+                                | some ents =>
+                                    match ents.find? (·.1 == (L, bp.target, eIdx)) with
+                                    | some (_, old) => old != edgeInv
+                                    | none => false
+                                | none => false
+                              let staleSrcs : List Label :=
+                                if !restart then [] else
+                                  ((bucket0.getD []).filter fun ((s, _, _), _) => posT ≤ rpoPos.getD s 0).map (·.1.1)
+                              let es := if staleSrcs.isEmpty then es else
+                                es.set! tgt ((es[tgt]!).map fun (t, ents) =>
+                                  if t == tgt' then (t, ents.filter fun ((s, _, _), _) => !staleSrcs.contains s)
+                                  else (t, ents))
+                              let td := staleSrcs.foldl (fun s x => Src.NatSet.insert s x) td
                               let (buckets', esTgt) := upsertInBucket es[tgt]! tgt' (L, bp.target, eIdx) edgeInv
                               let es' := es.set! tgt buckets'
                               let merged0 := meetEdges esTgt

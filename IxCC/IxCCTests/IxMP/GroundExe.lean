@@ -18,8 +18,8 @@ Tier2`, relative to the kernel's meaning) on an executable file as `ixcc compile
    `verifySoundShipped` on the file's bytes: the verdict is the verifier's answer about the file,
    since it checks the file's assembly (`checkTrailer core payload file`) against the core it
    rebuilds itself;
-4. three negative controls, which must be refused: the certificate with one immediate operand of the
-   optimised program changed (`tamperProgram`), the file with one byte of its core changed, and the
+4. three negative controls, which must be refused: the certificate with one immediate operand of a
+   validated replacement in its optimisation trace changed (`tamperTrace`), the file with one byte of its core changed, and
    certificate with one array entry made theorem-free (`theoremFreeCert`, the array-entry review's
    hostile certificate; absent when the table has no array entry but `Array.mk`).
 
@@ -47,21 +47,30 @@ def tamperBody (body : Array Lir.Stmt) : Option (Array Lir.Stmt) := Id.run do
         return some (body.modify i fun _ => .assign x r')
   return none
 
-/-- The program with the first immediate assignment operand of any block changed. -/
-def tamperProgram (p : Lir.Program) : Option Lir.Program := Id.run do
-  for fi in [0:p.funcs.size] do
-    if let some f := p.funcs[fi]? then
-      for bi in [0:f.blocks.size] do
-        if let some b := f.blocks[bi]? then
-          if let some body' := tamperBody b.body then
-            let f' := { f with blocks := f.blocks.modify bi fun _ => { b with body := body' } }
-            return some { p with funcs := p.funcs.modify fi fun _ => f' }
-  return none
+/-- Patch blocks with the first immediate assignment operand of any of them changed. -/
+def tamperBlocks : List (Nat × Lir.Block) → Option (List (Nat × Lir.Block))
+  | [] => none
+  | (l, b) :: rest =>
+      match tamperBody b.body with
+      | some body' => some ((l, { b with body := body' }) :: rest)
+      | none => (tamperBlocks rest).map ((l, b) :: ·)
 
-/-- The certificate with its optimised program tampered (the `--opt` kinds only). -/
+/-- The trace with the patch of its first tamperable validated replacement changed, so that the
+replacement is no longer the candidate its plan validates. -/
+def tamperTrace : Lir.Opt.Trace → Option Lir.Opt.Trace
+  | [] => none
+  | s :: t =>
+      match s with
+      | .check fi pt pl =>
+          match tamperBlocks pt.blocks with
+          | some bs => some (.check fi { pt with blocks := bs } pl :: t)
+          | none => (tamperTrace t).map (s :: ·)
+      | _ => (tamperTrace t).map (s :: ·)
+
+/-- The certificate with its optimisation trace tampered (the `--opt` kinds only). -/
 def tamperCert : ZeroOrRcRawCert → Option ZeroOrRcRawCert
-  | .rcOpt c => (tamperProgram c.optLir).map fun p => .rcOpt { c with optLir := p }
-  | .opt c => (tamperProgram c.optLir).map fun p => .opt { c with optLir := p }
+  | .rcOpt c => (tamperTrace c.trace).map fun t => .rcOpt { c with trace := t }
+  | .opt c => (tamperTrace c.trace).map fun t => .opt { c with trace := t }
   | _ => none
 
 /-! ## The negative control: a theorem-free array entry (array-entry review)
@@ -108,7 +117,7 @@ def rawCertOf (cfg : Recheck.Config) (P : Src.Program) (certText : String) :
     pure ("plain-RC --opt", .rcOpt
       { rc := Recheck.RcReplay.RcRawCert.ofOwned c.rc.base a.front.fir a.front.own.bodies
           a.front.own.borrows a.front.own.uniqs
-        optLir := c.optLir, optPlan := c.optPlan })
+        trace := c.trace })
   else if Recheck.OptReplay.isOptCertText certText then do
     let c ← Recheck.OptReplay.OptReplayCert.ofText certText
     pure ("immortal/zero-RC --opt", .opt c)
@@ -217,12 +226,11 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
   let names := (Src.AutoHints.extractNamedMap env).toOption.getD {}
   let route := if viaA then "array (certOkT, NeverStuck; groundPredA)"
     else if accepted then "existing (certOk, NeverWrong; groundOkB)" else "none"
-  -- whether the certificate's optimised program is the certified pipeline's own output or a
-  -- producer's (`Lir.Opt.TagUnswitch` ships no explicit plan where it changed a function)
+  -- the trace length, and whether the checked trace's output differs from `Lir.Opt.run`'s
   let optNote := match rep with
-    | .rcOpt c a => s!"optimised program: explicit plan {c.optPlan.isSome}; differs from \
+    | .rcOpt c a => s!"optimisation trace: {c.trace.length} steps; differs from \
         Lir.Opt.run's output {!(a.optLir == Lir.Opt.run a.front.lowered.program)}"
-    | .opt c a => s!"optimised program: explicit plan {c.optPlan.isSome}; differs from \
+    | .opt c a => s!"optimisation trace: {c.trace.length} steps; differs from \
         Lir.Opt.run's output {!(a.optLir == Lir.Opt.run a.front.lowered.program)}"
     | _ => "not an --opt certificate"
   let notes := [s!"certificate: {kind}; claim policy {repr cclaim.policy}; target matches the claim \

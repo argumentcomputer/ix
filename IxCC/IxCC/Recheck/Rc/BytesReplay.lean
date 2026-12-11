@@ -23,8 +23,8 @@ production across all four certified replay paths:
 2. **`OptReplay.runOptBytes`** & **`OptReplay.runOptWithContractsBytes`** (immortal/zero-RC
    `--opt --stdin`): `OptReplay.runOpt` with `f.lowered.repsBytes`.
 3. **`OptReplay.runOptRcBytes`** & **`OptReplay.runOptRcRawBytes`** (plain-RC `--opt --stdin`):
-   runs `Lir.Opt.run` + `checkOptCert` on `wrapBytesProgram f`, preserving `entryFn` and its
-   exact Lir semantics through `checkOptCert_run_sim_at`.
+   checks the optimisation trace (`optStage`) on `wrapBytesProgram f`, preserving `entryFn` and its
+   exact Lir semantics through `optStage_sim_at`.
 4. **Algebraic-to-JSON bridges** (`runRawFullBytes_to_runUnifiedBytes`,
    `runOptRcRawBytes_to_runOptRcBytes`) and untrusted producers for CLI `--stdin --rc on` /
    `--stdin --opt`.
@@ -295,8 +295,7 @@ def optBackendConfigBytes (cfg : Config) (f : Recheck.Front) (c : Recheck.Cert) 
 (`f.lowered.repsBytes`). -/
 def runOptBytes (cfg : Config) (P : Src.Program) (cert : OptReplayCert) : Except Err OptArtifact := do
   let f ← Recheck.runLir cfg P cert.base
-  let structLir := Lir.Opt.run f.lowered.program
-  let optLir ← checkOptCert structLir cert.optLir cert.optPlan
+  let optLir ← optStage f.lowered.program cert.trace
   let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
   (Xv.Validate.program (Recheck.replayEnv cfg cert.base) xv cert.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv cert.base.alloc).mapError fun msg =>
@@ -331,12 +330,11 @@ def rcOptBackendConfigBytes (cfg : Config) (f : RcReplay.Front) (entryFn : Lir.F
 
 /-- Back half of plain-RC `--opt --stdin` replay from a checked `RcReplay.Front`. -/
 def runOptRcBytesFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert)
-    (lir : Lir.Program) (plan : Option Lir.Opt.ProgPlan) : Except Err RcOptArtifact := do
+    (trace : Lir.Opt.Trace) : Except Err RcOptArtifact := do
   let some (prog', entryFn) := wrapBytesProgram f |
     throw { stage := .rt, code := "rc.stdin",
             message := "plain-RC stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
-  let structLir := Lir.Opt.run prog'
-  let optLir ← checkOptCert structLir lir plan
+  let optLir ← optStage prog' trace
   let rcEnv := rcOptEnv cfg f base
   let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
   (Xv.Validate.program rcEnv xv base.alloc).mapError Err.ofValidate
@@ -353,44 +351,25 @@ def runOptRcBytesFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert)
   pure { front := f, optLir, xv, xl, backend, roots }
 
 /-- **Certified `--opt --stdin` replay (plain-RC, JSON envelope)**: replays
-`RcReplay.runFrontUnified`, wraps root 0 via `wrapBytesProgram`, applies `Lir.Opt.run`,
-validates `cert.optLir` via `checkOptCert`, and emits the ELF64 object. -/
+`RcReplay.runFrontUnified`, wraps root 0 via `wrapBytesProgram`, checks the optimisation trace
+with `optStage`, and emits the ELF64 object. -/
 def runOptRcBytes (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
     Except Err RcOptArtifact :=
   RcReplay.runFrontUnified cfg P cert.rc >>= fun f =>
-    runOptRcBytesFrom cfg f cert.rc.base cert.optLir cert.optPlan
+    runOptRcBytesFrom cfg f cert.rc.base cert.trace
 
 /-! ## Untrusted `--opt --stdin` producers -/
 
-private def readBackOptCertBytes (base : Recheck.Cert) (optLir : Lir.Program)
-    (optPlan : Option Lir.Opt.ProgPlan) : Except Err OptReplayCert.Read :=
-  match OptReplayCert.readBack { base, optLir, optPlan } with
-  | .ok r => .ok r
-  | .error e =>
-    if optPlan.isSome then OptReplayCert.readBack { base, optLir, optPlan := none }
-    else .error e
-
-private def readBackRcOptCertBytes (rc : RcReplay.Cert) (optLir : Lir.Program)
-    (optPlan : Option Lir.Opt.ProgPlan) : Except Err RcOptReplayCert.Read :=
-  match RcOptReplayCert.readBack { rc, optLir, optPlan } with
-  | .ok r => .ok r
-  | .error e =>
-    if optPlan.isSome then RcOptReplayCert.readBack { rc, optLir, optPlan := none }
-    else .error e
-
 /-- Finish a zero-RC / immortal certified `--opt --stdin` certificate from `front`. -/
-def finishZeroRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
-    (withPlan : Bool := true) : Except Err ProducedOpt := do
+def finishZeroRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
+    Except Err ProducedOpt := do
   let C := Cfg.lower (Own.immortal front.rawFir)
   Recheck.checkParams cfg C (C.exports.zipIdx.map fun (f, i) => (i, f))
   if !(Rt.lowerStrs C).isEmpty then
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let structLir := Lir.Opt.run lowered.program
-  let optLir := structLir
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
-  let _ ← checkOptCert structLir optLir optPlan
+  let (optLir, optTrace) := Lir.Opt.runTraced lowered.program
   let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
   let r ← (Xv.Alloc.runProducer cfg.env xv).mapError fun m =>
     { stage := .alloc, code := "alloc.fallback", message := m }
@@ -401,18 +380,18 @@ def finishZeroRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
   let built : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← readBackOptCertBytes built optLir optPlan
-  pure { cert, text, read, alloc := r.outcomes, wordHints := front.wordHints }
+  let cert : OptReplayCert := { base := built, trace := optTrace }
+  pure { cert, text := cert.toFile, alloc := r.outcomes, wordHints := front.wordHints }
 
 /-- Untrusted producer for zero-RC / immortal `--opt --stdin`. -/
-def produceOptWithBytes (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
+def produceOptWithBytes (cfg : Config) (inp : Recheck.Input) :
     Except Err ProducedOpt := do
   let cfg := cfg.forInput inp
   let front ← RcReplay.produceFir cfg inp
-  finishZeroRcOptCertBytes cfg front withPlan
+  finishZeroRcOptCertBytes cfg front
 
 private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedFir)
-    (own : Own.Plain.Program) (encoded? : Option Lean.Json) (withPlan : Bool) :
+    (own : Own.Plain.Program) (encoded? : Option Lean.Json) :
     Except Err ProducedOptRc := do
   let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
   let ownP ← RcReplay.ownProposal ownJson
@@ -437,10 +416,7 @@ private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedF
   let some (prog', entryFn) := wrapBytesProgram f |
     throw { stage := .rt, code := "rc.stdin",
             message := "plain-RC stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
-  let structLir := Lir.Opt.run prog'
-  let optLir := structLir
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
-  let _ ← checkOptCert structLir optLir optPlan
+  let (optLir, optTrace) := Lir.Opt.runTraced prog'
   let rcEnv : Xv.Xl.Env := { f.envUnified cfg.env with allowRbp := cfg.env.allowRbp }
   let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
@@ -452,12 +428,12 @@ private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedF
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← readBackRcOptCertBytes { base, own := ownP } optLir optPlan
-  pure { cert, text, read, front, alloc := allocated.outcomes }
+  let cert : RcOptReplayCert := { rc := { base, own := ownP }, trace := optTrace }
+  pure { cert, text := cert.toFile, front, alloc := allocated.outcomes }
 
 /-- Finish a plain-RC certified `--opt --stdin` certificate from `front`. -/
-def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
-    (withPlan : Bool := true) : Except Err ProducedOptRc := do
+def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
+    Except Err ProducedOptRc := do
   (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   unless Own.Plain.programDomain front.fir && Own.Plain.checkBoolPins front.fir do
@@ -472,7 +448,7 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
     unless RcReplay.ownJsonFitsLimits ownJson do
       throw { stage := .cert, code := "cert.parse",
               message := "array ownership exceeds certificate text/depth limits" }
-    finishPlainRcOptBytesWith cfg front arrOwn (some ownJson) withPlan
+    finishPlainRcOptBytesWith cfg front arrOwn (some ownJson)
   else
     let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
     let fbipOwn : Own.Plain.Program :=
@@ -484,7 +460,7 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
       unless RcReplay.ownJsonFitsLimits ownJson do
         throw { stage := .cert, code := "cert.parse",
                 message := "FBIP ownership exceeds certificate text/depth limits" }
-      finishPlainRcOptBytesWith cfg front fbipOwn (some ownJson) withPlan
+      finishPlainRcOptBytesWith cfg front fbipOwn (some ownJson)
     match fbipAttempt with
     | .ok p => pure p
     | .error _ =>
@@ -497,7 +473,7 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
         unless RcReplay.ownJsonFitsLimits ownJson do
           throw { stage := .cert, code := "cert.parse",
                   message := "borrowed liveness ownership exceeds certificate text/depth limits" }
-        finishPlainRcOptBytesWith cfg front borrowOwn (some ownJson) withPlan
+        finishPlainRcOptBytesWith cfg front borrowOwn (some ownJson)
       match borrowAttempt with
       | .ok p => pure p
       | .error _ =>
@@ -510,7 +486,7 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
           unless RcReplay.ownJsonFitsLimits ownJson do
             throw { stage := .cert, code := "cert.parse",
                     message := "liveness ownership exceeds certificate text/depth limits" }
-          finishPlainRcOptBytesWith cfg front liveOwn (some ownJson) withPlan
+          finishPlainRcOptBytesWith cfg front liveOwn (some ownJson)
         match liveAttempt with
         | .ok p => pure p
         | .error _ =>
@@ -523,13 +499,13 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
           unless RcReplay.ownJsonFitsLimits ownJson do
             throw { stage := .cert, code := "cert.parse",
                     message := "canonical ownership exceeds certificate text/depth limits" }
-          finishPlainRcOptBytesWith cfg front canonicalOwn (some ownJson) withPlan
+          finishPlainRcOptBytesWith cfg front canonicalOwn (some ownJson)
 
 /-- Untrusted producer for plain-RC certified `--opt --stdin`. -/
-def produceOptRcWithBytes (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
+def produceOptRcWithBytes (cfg : Config) (inp : Recheck.Input) :
     Except Err ProducedOptRc := do
   let cfg := cfg.forInput inp
   let front ← RcReplay.produceFir cfg inp
-  finishPlainRcOptCertBytes cfg front withPlan
+  finishPlainRcOptCertBytes cfg front
 
 end IxCC.Recheck.OptReplay

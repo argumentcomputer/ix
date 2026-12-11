@@ -2459,7 +2459,7 @@ theorem SameIfaceAt.trans {p q r : Program} {fi : FunId}
     (h1 : SameIfaceAt p q fi) (h2 : SameIfaceAt q r fi) : SameIfaceAt p r fi :=
   ⟨h1.1.trans h2.1, fun fj hne => (h2.2 fj hne).trans (h1.2 fj hne)⟩
 
-private theorem sameIface_of_set {p : Program} {fi : FunId} {F F' : Func}
+theorem sameIface_of_set {p : Program} {fi : FunId} {F F' : Func}
     (hF : p.funcs[fi]? = some F)
     (hc : F'.conv = F.conv) (hp : F'.params = F.params) (hr : F'.results = F.results) :
     SameIface p { p with funcs := p.funcs.set! fi F' } := by
@@ -2772,68 +2772,120 @@ private theorem wellFormed_of_sameIfaceAt {p q : Program} {fi : FunId}
   wellFormed_of_sameIface_allFuncWf hwf h.1 fun fj _ =>
     if hne : fj = fi then .inr (hne ▸ hfi) else .inl (h.2 fj hne)
 
-private theorem localOptPair_fst (p : Program) (i : Nat) (hlt : i < p.funcs.size) :
-    (localOptPair p i).1 = p.funcs[i] ∨
-      (((localOptPair p i).1.checkShape p i).toBool &&
-        ((localOptPair p i).1.checkSsa i).toBool) = true := by
+theorem pruneFuncWithPlan_checked {F G : Func} {pl : FuncPlan}
+    (h : pruneFuncWithPlan F = (G, some pl)) : checkFuncWithPlan F G pl = true := by
+  unfold pruneFuncWithPlan at h
+  dsimp only at h
+  split at h
+  · cases h
+  · split at h
+    · cases h; assumption
+    · cases h
+
+/-- Every candidate `repairFullWithPlan` returns was accepted by `checkFuncWithPlan`. -/
+theorem repairFullWithPlan_checked {F G' : Func} {pl' : FuncPlan} :
+    ∀ {n : Nat} {keep : List Lir.Term} {G : Func} {pl : FuncPlan},
+      repairFullWithPlan F n keep G pl = some (G', pl') → checkFuncWithPlan F G' pl' = true
+  | 0, _, _, _, h => by simp [repairFullWithPlan] at h
+  | n + 1, keep, G, pl, h => by
+    unfold repairFullWithPlan at h
+    dsimp only at h
+    repeat' split at h
+    all_goals first
+      | (cases h; done)
+      | (cases h; assumption)
+      | exact repairFullWithPlan_checked h
+
+/-- Every tier `optimizeFuncWithPlan` returns with a plan was accepted by `checkFuncWithPlan`. -/
+theorem optimizeFuncWithPlan_checked {F G : Func} {pl : FuncPlan}
+    (h : optimizeFuncWithPlan F = (G, some pl)) : checkFuncWithPlan F G pl = true := by
+  unfold optimizeFuncWithPlan at h
+  dsimp only at h
+  repeat' split at h
+  all_goals first
+    | exact pruneFuncWithPlan_checked h
+    | (cases h; exact repairFullWithPlan_checked (by assumption))
+    | (cases h; done)
+    | (cases h; simp_all; done)
+
+private theorem localOptPair_cases (p : Program) (i : Nat) (hlt : i < p.funcs.size) :
+    ((localOptPair p i).1 = p.funcs[i] ∧ (localOptPair p i).2 = none) ∨
+      (∃ pl, (localOptPair p i).2 = some pl ∧
+        checkFuncWithPlan p.funcs[i] (localOptPair p i).1 pl = true ∧
+        (((localOptPair p i).1.checkShape p i).toBool &&
+          ((localOptPair p i).1.checkSsa i).toBool) = true) := by
   have hpf : p.funcs[i]? = some p.funcs[i] := Array.getElem?_eq_getElem hlt
   unfold localOptPair
   rw [hpf]
   dsimp only
   split
-  · exact .inl rfl
-  · split
-    · exact .inl rfl
-    · split
-      · rename_i hacc
-        right
-        simp only [Bool.and_eq_true] at hacc ⊢
-        exact ⟨hacc.1.2, hacc.2⟩
-      · exact .inl rfl
+  · exact .inl ⟨rfl, rfl⟩
+  · cases hopt : optimizeFuncWithPlan p.funcs[i] with
+    | mk G opl =>
+        cases opl with
+        | none => exact .inl ⟨rfl, rfl⟩
+        | some pl =>
+            dsimp only
+            split
+            · rename_i hacc
+              exact .inr ⟨pl, rfl, optimizeFuncWithPlan_checked hopt, hacc⟩
+            · exact .inl ⟨rfl, rfl⟩
+
+private theorem localOptPair_fst (p : Program) (i : Nat) (hlt : i < p.funcs.size) :
+    (localOptPair p i).1 = p.funcs[i] ∨
+      (((localOptPair p i).1.checkShape p i).toBool &&
+        ((localOptPair p i).1.checkSsa i).toBool) = true := by
+  rcases localOptPair_cases p i hlt with h | ⟨_, _, _, h⟩
+  · exact .inl h.1
+  · exact .inr h
+
+private theorem getElem?_map_range {α : Type} (n : Nat) (f : Nat → α) {i : Nat} (h : i < n) :
+    ((List.range n).toArray.map f)[i]? = some (f i) := by
+  rw [Array.getElem?_map, List.getElem?_toArray, List.getElem?_range h]; rfl
+
+/-- `runLocal p` passes the trusted validator under `localPlan p`. -/
+theorem runLocal_check (p : Program) :
+    checkProgramWithPlan p (Lir.Opt.runLocal p) (Lir.Opt.localPlan p) = true := by
+  unfold checkProgramWithPlan Lir.Opt.runLocal Lir.Opt.localPlan
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Array.size_map, List.size_toArray,
+    List.length_range, and_self, true_and]
+  intro fi hfi
+  have hlt := List.mem_range.1 hfi
+  have hpf : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hlt
+  have hq : ((List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).1)[fi]? =
+      some (localOptPair p fi).1 := getElem?_map_range _ _ hlt
+  have hpl : ((List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).2)[fi]? =
+      some (localOptPair p fi).2 := getElem?_map_range _ _ hlt
+  rw [hpf, hq, hpl]
+  rcases localOptPair_cases p fi hlt with ⟨h1, h2⟩ | ⟨pl, h2, hc, _⟩
+  · rw [h2, h1]; exact beq_self_eq_true _
+  · rw [h2]; exact hc
 
 /-- `Lir.Opt.runLocal` preserves `Lir.Program.wellFormed`. -/
 theorem runLocal_wellFormed {p : Program} (hwf : p.wellFormed = true) :
     (Lir.Opt.runLocal p).wellFormed = true := by
-  unfold Lir.Opt.runLocal
-  dsimp only
-  split
-  · rename_i hck
-    have hsi := sameIface_of_checkProgramWithPlan hck
-    apply wellFormed_of_sameIface_allFuncWf hwf hsi
-    intro fi hlt
-    have hltp : fi < p.funcs.size := by rw [← hsi.2.1]; exact hlt
-    have hget : ((((List.range p.funcs.size).toArray.map (localOptPair p)).map Prod.fst))[fi]? =
-        some (localOptPair p fi).1 := by
-      have hsz : (((List.range p.funcs.size).toArray.map (localOptPair p)).map Prod.fst).size = p.funcs.size := by
-        simp
-      rw [Array.getElem?_eq_getElem (by omega)]
-      simp [Array.getElem_map]
-    have hpf : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
-    change ((((List.range p.funcs.size).toArray.map (localOptPair p)).map Prod.fst))[fi]? = p.funcs[fi]? ∨
-      checkFuncWf { funcs := (((List.range p.funcs.size).toArray.map (localOptPair p)).map Prod.fst), main := p.main } fi = true
-    rcases localOptPair_fst p fi hltp with h | h
-    · left
-      rw [hget, hpf, h]
-    · right
-      unfold checkFuncWf
-      rw [hget]
-      have hsi' : SameIface p
-          { funcs := ((List.range p.funcs.size).toArray.map (localOptPair p)).map Prod.fst, main := p.main } := hsi
-      have hcs := func_checkShape_sameIface hsi' fi (localOptPair p fi).1
-      dsimp only
-      rw [hcs]
-      exact h
-  · exact hwf
+  have hsi := sameIface_of_checkProgramWithPlan (runLocal_check p)
+  apply wellFormed_of_sameIface_allFuncWf hwf hsi
+  intro fi hlt
+  have hltp : fi < p.funcs.size := by rw [← hsi.2.1]; exact hlt
+  have hget : (Lir.Opt.runLocal p).funcs[fi]? = some (localOptPair p fi).1 := by
+    simp [Lir.Opt.runLocal, hltp]
+  have hpf : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
+  rcases localOptPair_fst p fi hltp with h | h
+  · left
+    rw [hget, hpf, h]
+  · right
+    unfold checkFuncWf
+    rw [hget]
+    have hcs := func_checkShape_sameIface hsi fi (localOptPair p fi).1
+    dsimp only
+    rw [hcs]
+    exact h
 
 /-- **Clocked simulation for `Lir.Opt.runLocal`** (`Sem.Sim Eq id`). -/
 theorem runLocal_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word) :
-    Sem.Sim Eq id (fun k => eval p k args mem ctx) (fun k => eval (Lir.Opt.runLocal p) k args mem ctx) := by
-  unfold Lir.Opt.runLocal
-  dsimp only
-  split
-  · rename_i hck
-    exact checkProgramWithPlan_sim hck args mem ctx
-  · exact ⟨fun k _ => ⟨k, Sem.Result.Refines.refl (fun _ => rfl)⟩, fun k hk => .inl hk⟩
+    Sem.Sim Eq id (fun k => eval p k args mem ctx) (fun k => eval (Lir.Opt.runLocal p) k args mem ctx) :=
+  checkProgramWithPlan_sim (runLocal_check p) args mem ctx
 
 /-- `runLoopVersion`'s candidate for a function of `p` is that function, or passes `checkFuncWf`'s
 two checks (in `p`). -/
@@ -2969,63 +3021,75 @@ theorem runStripMine_sim (p : Program) (args : List Word) (mem : X86.Memory) (ct
   · exact ⟨fun k _ => ⟨k, Sem.Result.Refines.refl (fun _ => rfl)⟩, fun k hk => .inl hk⟩
 
 
-private theorem runLocalAt_sameIfaceAt (p : Program) (fi : FunId) :
-    SameIfaceAt p (runLocalAt p fi) fi := by
+/-- Replacing function `fi` by a `G` that `checkFuncWithPlan` accepts passes the trusted validator
+under the singleton plan. -/
+theorem checkProgramWithPlan_setFunc {p : Program} {fi : FunId} {F G : Func} {pl : FuncPlan}
+    (hF : p.funcs[fi]? = some F) (hc : checkFuncWithPlan F G pl = true) :
+    checkProgramWithPlan p { p with funcs := p.funcs.set! fi G }
+      { funcs := (Array.replicate p.funcs.size none).set! fi (some pl) } = true := by
+  have hlt : fi < p.funcs.size := (Array.getElem?_eq_some_iff.1 hF).1
+  unfold checkProgramWithPlan
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Array.set!_eq_setIfInBounds,
+    Array.size_setIfInBounds, Array.size_replicate, and_self, true_and]
+  intro j hj
+  have hjlt := List.mem_range.1 hj
+  by_cases hji : j = fi
+  · subst hji
+    rw [hF]
+    simp [hlt, hc]
+  · have hpj : p.funcs[j]? = some p.funcs[j] := Array.getElem?_eq_getElem hjlt
+    rw [hpj]
+    simp [Ne.symm hji, hjlt]
+
+private theorem runLocalAt_cases (p : Program) (fi : FunId) :
+    runLocalAt p fi = p ∨
+      ∃ F G pl, p.funcs[fi]? = some F ∧ checkFuncWithPlan F G pl = true ∧
+        runLocalAt p fi = { p with funcs := p.funcs.set! fi G } ∧
+        checkFuncWf { p with funcs := p.funcs.set! fi G } fi = true := by
   unfold runLocalAt
   cases hpfi : p.funcs[fi]? with
-  | none => exact SameIfaceAt.refl p fi
+  | none => exact .inl rfl
   | some F =>
       dsimp only
       split
-      · exact SameIfaceAt.refl p fi
-      · split
-        · exact SameIfaceAt.refl p fi
-        · split
-          · rename_i hcond
-            rw [Bool.and_eq_true] at hcond
-            exact ⟨sameIface_of_checkProgramWithPlan hcond.1, fun fj hne => by
-              simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩
-          · exact SameIfaceAt.refl p fi
+      · exact .inl rfl
+      · cases hopt : optimizeFuncWithPlan F with
+        | mk G opl =>
+            cases opl with
+            | none => exact .inl rfl
+            | some pl =>
+                dsimp only
+                split
+                · rename_i hwf
+                  exact .inr ⟨F, G, pl, rfl, optimizeFuncWithPlan_checked hopt, rfl, hwf⟩
+                · exact .inl rfl
+
+private theorem runLocalAt_sameIfaceAt (p : Program) (fi : FunId) :
+    SameIfaceAt p (runLocalAt p fi) fi := by
+  rcases runLocalAt_cases p fi with h | ⟨_, _, _, hF, hc, h, _⟩
+  · rw [h]; exact SameIfaceAt.refl p fi
+  · rw [h]
+    exact ⟨sameIface_of_checkProgramWithPlan (checkProgramWithPlan_setFunc hF hc), fun fj hne => by
+      simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩
 
 /-- `Lir.Opt.runLocalAt` preserves `Lir.Program.wellFormed`. -/
 theorem runLocalAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = true) :
     (Lir.Opt.runLocalAt p fi).wellFormed = true := by
-  unfold Lir.Opt.runLocalAt
-  cases hpfi : p.funcs[fi]? with
-  | none => exact hwf
-  | some F =>
-      dsimp only
-      split
-      · exact hwf
-      · split
-        · exact hwf
-        · split
-          · rename_i hcond
-            rw [Bool.and_eq_true] at hcond
-            exact wellFormed_of_sameIfaceAt hwf
-              ⟨sameIface_of_checkProgramWithPlan hcond.1, fun fj hne => by
-                simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩ hcond.2
-          · exact hwf
+  rcases runLocalAt_cases p fi with h | ⟨_, _, _, hF, hc, h, hfw⟩
+  · rw [h]; exact hwf
+  · rw [h]
+    exact wellFormed_of_sameIfaceAt hwf
+      ⟨sameIface_of_checkProgramWithPlan (checkProgramWithPlan_setFunc hF hc), fun fj hne => by
+        simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩ hfw
 
 /-- **Clocked simulation for `Lir.Opt.runLocalAt`** (`Sem.Sim Eq id`). -/
 theorem runLocalAt_sim (p : Program) (fi : FunId)
     (args : List Word) (mem : X86.Memory) (ctx : Word) :
     Sem.Sim Eq id (fun k => eval p k args mem ctx)
       (fun k => eval (Lir.Opt.runLocalAt p fi) k args mem ctx) := by
-  unfold Lir.Opt.runLocalAt
-  cases p.funcs[fi]? with
-  | none => exact Sem.Sim.refl (fun _ => rfl) _
-  | some F =>
-      dsimp only
-      split
-      · exact Sem.Sim.refl (fun _ => rfl) _
-      · split
-        · exact Sem.Sim.refl (fun _ => rfl) _
-        · split
-          · rename_i hcond
-            rw [Bool.and_eq_true] at hcond
-            exact checkProgramWithPlan_sim hcond.1 args mem ctx
-          · exact Sem.Sim.refl (fun _ => rfl) _
+  rcases runLocalAt_cases p fi with h | ⟨_, _, _, hF, hc, h, _⟩
+  · rw [h]; exact Sem.Sim.refl (fun _ => rfl) _
+  · rw [h]; exact checkProgramWithPlan_sim (checkProgramWithPlan_setFunc hF hc) args mem ctx
 
 private theorem runPruneAt_sameIfaceAt (p : Program) (fi : FunId) :
     SameIfaceAt p (runPruneAt p fi) fi := by
@@ -3132,7 +3196,7 @@ private theorem unrollClock_ge : ∀ n k, k ≤ unrollClock n k
 
 /-! ## Single-function `SameIfaceAt` helpers for all structural sites -/
 
-private theorem inlineTailSite_sameIfaceAt {p q : Program} {fi : FunId} {blk : Label}
+theorem inlineTailSite_sameIfaceAt {p q : Program} {fi : FunId} {blk : Label}
     (h : inlineTailSite p fi blk = some q) : SameIfaceAt p q fi := by
   unfold inlineTailSite at h
   cases hpfi : p.funcs[fi]? with
@@ -3155,7 +3219,7 @@ private theorem inlineTailSite_sameIfaceAt {p q : Program} {fi : FunId} {blk : L
                   · cases h
           | _ => simp [ht] at h
 
-private theorem inlineCallSite_sameIfaceAt {p q : Program} {fi : FunId} {blk pos : Nat}
+theorem inlineCallSite_sameIfaceAt {p q : Program} {fi : FunId} {blk pos : Nat}
     (h : inlineCallSite p fi blk pos = some q) : SameIfaceAt p q fi := by
   unfold inlineCallSite at h
   cases hpfi : p.funcs[fi]? with
@@ -3181,7 +3245,7 @@ private theorem inlineCallSite_sameIfaceAt {p q : Program} {fi : FunId} {blk pos
               | _ => cases h
           | none => simp [hpos] at h
 
-private theorem versionOddFuncSite_sameIfaceAt {p q : Program} {fi : FunId}
+theorem versionOddFuncSite_sameIfaceAt {p q : Program} {fi : FunId}
     {oddParams : List VReg} (h : versionOddFuncSite p fi oddParams = some q) : SameIfaceAt p q fi := by
   unfold versionOddFuncSite at h
   cases hpfi : p.funcs[fi]? with
@@ -3192,7 +3256,7 @@ private theorem versionOddFuncSite_sameIfaceAt {p q : Program} {fi : FunId}
       · cases h; exact sameIfaceAt_of_set hpfi rfl rfl rfl
       · cases h
 
-private theorem versionOddLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label}
+theorem versionOddLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label}
     {idxs : List Nat} {outers : List VReg}
     (h : versionOddLoopSite p fi hLbl idxs outers = some q) : SameIfaceAt p q fi := by
   unfold versionOddLoopSite at h
@@ -3220,9 +3284,10 @@ private theorem buildIfConvFunc_iface (F : Func) (b : Label) (armT armF : Diamon
       cases (armT.failRes?.orElse fun _ => armF.failRes?) <;> exact ⟨rfl, rfl, rfl⟩
   | _ => exact ⟨rfl, rfl, rfl⟩
 
-private theorem ifConvDiamondSite_sameIfaceAt {p q : Program} {fi : FunId} {b : Label}
-    (h : ifConvDiamondSite p fi b = some q) : SameIfaceAt p q fi := by
-  unfold ifConvDiamondSite at h
+theorem ifConvDiamondSiteWith_sameIfaceAt {avail : Func → Array (List VReg)} {p q : Program}
+    {fi : FunId} {b : Label}
+    (h : ifConvDiamondSiteWith avail p fi b = some q) : SameIfaceAt p q fi := by
+  unfold ifConvDiamondSiteWith at h
   cases hpfi : p.funcs[fi]? with
   | none => simp [hpfi] at h
   | some F =>
@@ -3248,7 +3313,11 @@ private theorem ifConvDiamondSite_sameIfaceAt {p q : Program} {fi : FunId} {b : 
                       · cases h
           | _ => simp [ht] at h
 
-private theorem unrollLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label} {U : Nat}
+theorem ifConvDiamondSite_sameIfaceAt {p q : Program} {fi : FunId} {b : Label}
+    (h : ifConvDiamondSite p fi b = some q) : SameIfaceAt p q fi :=
+  ifConvDiamondSiteWith_sameIfaceAt (avail := computeAvail) h
+
+theorem unrollLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label} {U : Nat}
     (h : unrollLoopSite p fi hLbl U = some q) : SameIfaceAt p q fi := by
   unfold unrollLoopSite at h
   split at h
@@ -3265,7 +3334,7 @@ private theorem unrollLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : 
             · cases h; exact sameIfaceAt_of_set hpfi rfl rfl rfl
             · cases h
 
-private theorem mergeJumpSite_sameIfaceAt {p q : Program} {fi : FunId} {a b : Label}
+theorem mergeJumpSite_sameIfaceAt {p q : Program} {fi : FunId} {a b : Label}
     (h : mergeJumpSite p fi a b = some q) : SameIfaceAt p q fi := by
   unfold mergeJumpSite at h
   cases hpfi : p.funcs[fi]? with
@@ -3360,7 +3429,7 @@ theorem mergeJumpFuncLoop_sim : ∀ (fuel : Nat) (p : Program) (fi : FunId)
                 (mergeJumpSite_sim hm args mem ctx)
                 (mergeJumpFuncLoop_sim fuel p1 fi args mem ctx)
 
-private theorem splitCriticalEdgesAt_sameIfaceAt (p : Program) (fi : FunId) :
+theorem splitCriticalEdgesAt_sameIfaceAt (p : Program) (fi : FunId) :
     SameIfaceAt p (splitCriticalEdgesAt p fi) fi := by
   unfold splitCriticalEdgesAt
   cases hF : p.funcs[fi]? with
@@ -3375,7 +3444,7 @@ private theorem splitCriticalEdgesAt_sameIfaceAt (p : Program) (fi : FunId) :
         unfold Func.splitCriticalEdges; dsimp only; split <;> rfl
       exact sameIfaceAt_of_set hF hconv hparams hres
 
-private theorem splitCriticalEdgesAt_sim (p : Program) (fi : FunId)
+theorem splitCriticalEdgesAt_sim (p : Program) (fi : FunId)
     (args : List Word) (mem : X86.Memory) (ctx : Word) :
     Sem.Sim Eq id
       (fun k => eval p k args mem ctx)
@@ -3441,7 +3510,7 @@ private theorem splitCriticalEdgesAt_sim (p : Program) (fi : FunId)
               hruns₂.eq (hlock.reaches (hruns₁ k) hst hrel0)
             exact Or.inl (heq.trans hk)
 
-private theorem splitCriticalEdgesAt_withMain (p : Program) (g fi : FunId) :
+theorem splitCriticalEdgesAt_withMain (p : Program) (g fi : FunId) :
     splitCriticalEdgesAt { p with main := g } fi = { splitCriticalEdgesAt p fi with main := g } := by
   unfold splitCriticalEdgesAt
   cases p.funcs[fi]? <;> rfl
@@ -3563,7 +3632,7 @@ theorem mergeJumpPassLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Pro
           (mergeJumpAt_sim p fi args mem ctx)
           (mergeJumpPassLoop_sim fuel (doneFns.insert fi) (mergeJumpAt p fi) args mem ctx)
 
-private theorem sinkLoadSite_sameIfaceAt {p q : Program} {fi : FunId} {b pos : Nat}
+theorem sinkLoadSite_sameIfaceAt {p q : Program} {fi : FunId} {b pos : Nat}
     {x : VReg} {w : Width} {ext : Ext} {addr : Addr} {t1 : Label} {inSub1 : Array Bool}
     {t2? : Option (Label × VReg)} {inSub2 : Array Bool}
     (h : sinkLoadSite p fi b pos x w ext addr t1 inSub1 t2? inSub2 = some q) :
@@ -4208,13 +4277,8 @@ theorem runClock_ge (k : Nat) : k ≤ runClock k := by
         (unrollClock unrollFuel (stripMine4Clock stripMine4Fuel (unrollClock postUnrollFuel k)))))
   omega
 
-private theorem runLocal_sameIface (p : Program) : SameIface p (runLocal p) := by
-  unfold runLocal
-  dsimp only
-  split
-  · rename_i hck
-    exact sameIface_of_checkProgramWithPlan hck
-  · exact SameIface.refl p
+private theorem runLocal_sameIface (p : Program) : SameIface p (runLocal p) :=
+  sameIface_of_checkProgramWithPlan (runLocal_check p)
 
 private theorem runLoopVersion_sameIface (p : Program) : SameIface p (runLoopVersion p) := by
   unfold runLoopVersion
@@ -4371,7 +4435,7 @@ private theorem unrollLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (
           · exact SameIface.refl p
         · exact SameIface.refl p
 
-private theorem stripMine4LoopSite_sameIface {p q : Program} {fi ph h b ivIdx step : Nat}
+theorem stripMine4LoopSite_sameIface {p q : Program} {fi ph h b ivIdx step : Nat}
     (hsm : stripMine4LoopSite p fi ph h b ivIdx step = some q) : SameIface p q := by
   unfold stripMine4LoopSite at hsm
   cases hpfi : p.funcs[fi]? with
@@ -4511,25 +4575,7 @@ private theorem runLocal_withMain {p : Program} {g : FunId} :
       have hpair : localOptPair { funcs, main := g } = localOptPair { funcs, main } :=
         funext (localOptPair_withMain funcs main g)
       unfold runLocal
-      dsimp only
-      simp only [hpair]
-      let pairs : Array (Func × Option FuncPlan) :=
-        (List.range funcs.size).toArray.map (localOptPair { funcs, main })
-      have hck := checkProgramWithPlan_withMain_eq
-        (p := { main := main, funcs })
-        (q := { main := main, funcs := pairs.map Prod.fst })
-        rfl { funcs := pairs.map Prod.snd } g
-      dsimp only at hck
-      change (if checkProgramWithPlan ({ funcs := funcs, main := g } : Program)
-                  ({ funcs := pairs.map Prod.fst, main := g } : Program) { funcs := pairs.map Prod.snd }
-              then ({ funcs := pairs.map Prod.fst, main := g } : Program)
-              else ({ funcs := funcs, main := g } : Program)) =
-             { (if checkProgramWithPlan ({ funcs := funcs, main := main } : Program)
-                    ({ funcs := pairs.map Prod.fst, main := main } : Program) { funcs := pairs.map Prod.snd }
-                then ({ funcs := pairs.map Prod.fst, main := main } : Program)
-                else ({ funcs := funcs, main := main } : Program)) with main := g }
-      rw [hck]
-      split <;> rfl
+      all_goals simp only [hpair]
 
 private theorem loopVersionPair_withMain (funcs : Array Func) (main g : FunId) (i : Nat) :
     loopVersionPair { funcs, main := g } i = loopVersionPair { funcs, main } i := by
@@ -4609,16 +4655,10 @@ private theorem runLocalAt_withMain (p : Program) (g fi : FunId) :
           · rfl
           · split
             · rfl
-            · rename_i G pl _
-              have hck := checkProgramWithPlan_withMain_eq
-                (p := { main := main, funcs })
-                (q := { main := main, funcs := funcs.set! fi G })
-                rfl
-                { funcs := (Array.replicate funcs.size none).set! fi (some pl) }
-                g
+            · rename_i G _ _
               have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi G } g fi
-              dsimp only at hck hwf
-              rw [hck, hwf]
+              dsimp only at hwf
+              rw [hwf]
               split <;> rfl
 
 private theorem runPruneAt_withMain (p : Program) (g fi : FunId) :
@@ -4671,7 +4711,7 @@ private theorem runCompactAt_withMain (p : Program) (g fi : FunId) :
               rw [hck, hwf]
               split <;> rfl
 
-private theorem inlineTailSite_withMain (p : Program) (g fi : FunId) (blk : Label) :
+theorem inlineTailSite_withMain (p : Program) (g fi : FunId) (blk : Label) :
     inlineTailSite { p with main := g } fi blk =
       (inlineTailSite p fi blk).map fun q => { q with main := g } := by
   cases p with
@@ -4696,7 +4736,7 @@ private theorem inlineTailSite_withMain (p : Program) (g fi : FunId) (blk : Labe
                       split <;> rfl
               | _ => rfl
 
-private theorem inlineCallSite_withMain (p : Program) (g fi : FunId) (blk pos : Nat) :
+theorem inlineCallSite_withMain (p : Program) (g fi : FunId) (blk pos : Nat) :
     inlineCallSite { p with main := g } fi blk pos =
       (inlineCallSite p fi blk pos).map fun q => { q with main := g } := by
   cases p with
@@ -4724,7 +4764,7 @@ private theorem inlineCallSite_withMain (p : Program) (g fi : FunId) (blk pos : 
                   | _ => rfl
               | none => rfl
 
-private theorem versionOddFuncSite_withMain (p : Program) (g fi : FunId)
+theorem versionOddFuncSite_withMain (p : Program) (g fi : FunId)
     (oddParams : List VReg) :
     versionOddFuncSite { p with main := g } fi oddParams =
       (versionOddFuncSite p fi oddParams).map fun q => { q with main := g } := by
@@ -4738,7 +4778,7 @@ private theorem versionOddFuncSite_withMain (p : Program) (g fi : FunId)
           dsimp only
           split <;> rfl
 
-private theorem versionOddLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label)
+theorem versionOddLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label)
     (idxs : List Nat) (outers : List VReg) :
     versionOddLoopSite { p with main := g } fi hLbl idxs outers =
       (versionOddLoopSite p fi hLbl idxs outers).map fun q => { q with main := g } := by
@@ -4756,12 +4796,13 @@ private theorem versionOddLoopSite_withMain (p : Program) (g fi : FunId) (hLbl :
               dsimp only
               split <;> rfl
 
-private theorem ifConvDiamondSite_withMain (p : Program) (g fi : FunId) (b : Label) :
-    ifConvDiamondSite { p with main := g } fi b =
-      (ifConvDiamondSite p fi b).map fun q => { q with main := g } := by
+theorem ifConvDiamondSiteWith_withMain (avail : Func → Array (List VReg)) (p : Program) (g fi : FunId)
+    (b : Label) :
+    ifConvDiamondSiteWith avail { p with main := g } fi b =
+      (ifConvDiamondSiteWith avail p fi b).map fun q => { q with main := g } := by
   cases p with
   | mk funcs main =>
-      unfold ifConvDiamondSite
+      unfold ifConvDiamondSiteWith
       dsimp only
       cases funcs[fi]? with
       | none => rfl
@@ -4784,7 +4825,12 @@ private theorem ifConvDiamondSite_withMain (p : Program) (g fi : FunId) (b : Lab
                           split <;> rfl
               | _ => rfl
 
-private theorem unrollLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label) (U : Nat) :
+theorem ifConvDiamondSite_withMain (p : Program) (g fi : FunId) (b : Label) :
+    ifConvDiamondSite { p with main := g } fi b =
+      (ifConvDiamondSite p fi b).map fun q => { q with main := g } :=
+  ifConvDiamondSiteWith_withMain computeAvail p g fi b
+
+theorem unrollLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label) (U : Nat) :
     unrollLoopSite { p with main := g } fi hLbl U =
       (unrollLoopSite p fi hLbl U).map fun q => { q with main := g } := by
   cases p with
@@ -4839,7 +4885,7 @@ private theorem findNextUnrollSite_withMain (doneFns : Src.NatSet) (p : Program)
     findNextUnrollSite doneFns { p with main := g } = findNextUnrollSite doneFns p := by
   cases p; unfold findNextUnrollSite; rfl
 
-private theorem mergeJumpSite_withMain (p : Program) (g fi : FunId) (a b : Label) :
+theorem mergeJumpSite_withMain (p : Program) (g fi : FunId) (a b : Label) :
     mergeJumpSite { p with main := g } fi a b =
       (mergeJumpSite p fi a b).map fun q => { q with main := g } := by
   cases p with
@@ -5167,7 +5213,7 @@ private theorem sameFuncs_withMain (p q : Program) (g : FunId) :
 private theorem diffFuncs_withMain (p q : Program) (g : FunId) :
     diffFuncs { p with main := g } { q with main := g } = diffFuncs p q := rfl
 
-private theorem stripMine4LoopSite_withMain (p : Program) (g fi ph h b ivIdx step : Nat) :
+theorem stripMine4LoopSite_withMain (p : Program) (g fi ph h b ivIdx step : Nat) :
     stripMine4LoopSite { p with main := g } fi ph h b ivIdx step =
       (stripMine4LoopSite p fi ph h b ivIdx step).map fun q => { q with main := g } := by
   unfold stripMine4LoopSite

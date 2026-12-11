@@ -564,11 +564,25 @@ def autoWritten (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   | .ok () => expect a true ""
   | .error e => expect a false s!"auto: compile --rc auto refused: {e.render}"
   let certText := (← IO.FS.readFile (dir / "auto.cert")).trimAscii.toString
-  expect a (certText.startsWith "[\"ixcc/rc-cert/2\"" || certText.startsWith "[\"ixcc/rc-opt-cert/1\"")
+  let rcOpt := certText.startsWith (Recheck.OptReplay.rcOptCertFormat ++ "\n")
+  expect a (certText.startsWith "[\"ixcc/rc-cert/2\"" || rcOpt)
     s!"auto: compile --rc auto did not emit a plain-RC certificate: {certText.take 40}"
   match ← cli (["check-cert"] ++ common ++ ["--cert", (dir / "auto.cert").toString]) with
   | .ok () => expect a true ""
   | .error e => expect a false s!"auto: check-cert refused --rc auto's certificate: {e.render}"
+  -- the same certificate under a retired format name, and with its trace cut short, is refused
+  if rcOpt then
+    let lines := certText.splitOn "\n"
+    let retired := "\n".intercalate ("ixcc/rc-opt-cert/1" :: lines.drop 1)
+    let cut := (certText.dropEnd 2).toString
+    for (what, text, why) in [("a retired format name", retired, "retired"),
+        ("a truncated trace", cut, "trace")] do
+      IO.FS.writeFile (dir / "bad.cert") text
+      match ← cli (["check-cert"] ++ common ++ ["--cert", (dir / "bad.cert").toString]) with
+      | .ok () => expect a false s!"auto: check-cert accepted the certificate with {what}"
+      | .error e =>
+        expect a ((e.render.splitOn why).length > 1)
+          s!"auto: check-cert refused the certificate with {what} without saying why: {e.render}"
   match ← cli (["compile"] ++ common ++ ["--rc", "on", "--uncertified", "-o", (dir / "on.o").toString]) with
   | .ok () => expect a true ""
   | .error e => expect a false s!"auto: compile --rc on refused it with {e.render}"

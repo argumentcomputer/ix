@@ -70,11 +70,11 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.run_sim_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.run_sim_at
 
-/-- info: 'IxCC.Recheck.OptReplay.checkOptCert_run_sim_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.OptReplay.checkOptCert_run_sim_at
+/-- info: 'IxCC.Recheck.OptReplay.optStage_sim_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.OptReplay.optStage_sim_at
 
-/-- info: 'IxCC.Recheck.OptReplay.call_sim_export_opt_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.OptReplay.call_sim_export_opt_run
+/-- info: 'IxCC.Recheck.OptReplay.call_sim_export_optStage' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.OptReplay.call_sim_export_optStage
 
 /-- info: 'IxCC.Recheck.OptReplay.runOpt_driver_exists' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.OptReplay.runOpt_driver_exists
@@ -106,9 +106,6 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Recheck.OptReplay.runOpt_sound_of_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.OptReplay.runOpt_sound_of_eval
 
-/-- info: 'IxCC.Recheck.OptReplay.runOptWithBackend_refines_main' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.OptReplay.runOptWithBackend_refines_main
-
 /-- info: 'IxCC.Recheck.OptReplay.runOptRc_driver_exists' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.OptReplay.runOptRc_driver_exists
 
@@ -136,5 +133,3 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Recheck.OptReplay.runOpt_rc_sound_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.OptReplay.runOpt_rc_sound_bytes
 
-/-- info: 'IxCC.Recheck.OptReplay.runOptRcWithBackend_refines_main' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.OptReplay.runOptRcWithBackend_refines_main

@@ -8,10 +8,8 @@ import IxCC.VerifySound
 trap; the only escape left is a stuck source), for the executables `Recheck.run` and
 `Recheck.RcReplay.runUnified` replay. This module states the same for the executables built with
 `--opt`, which `Recheck.OptReplay.runOpt` (immortal and zero-RC) and `Recheck.OptReplay.runOptRc`
-(plain RC) replay: the certified `Lir.Opt.run` pipeline, then the certificate's optimised program
-checked against it by the proved validator (`checkOptCert`: `Lir.Opt.checkProgramWithPlan` with the
-certificate's plan, or `Lir.Opt.validateCert`, which infers the plan, when the certificate carries
-none, as the pointer-tag unswitching producer `Lir.Opt.TagUnswitch` leaves it).
+(plain RC) replay: the certificate's optimisation trace checked by `Lir.Opt.replayTrace` (proved site
+transforms at the shipped sites, validated replacements under their shipped plans).
 
 * `Opt.plain_exe_trailer_soundT`, `RcOpt.plain_exe_trailer_soundT`: every finite trace of any
   `ExecAgree` image (a shipped file passing `checkTrailer`) satisfies `PlainExeOutcomeT` with

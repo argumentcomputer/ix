@@ -1,14 +1,15 @@
 import IxCC.Recheck
 import IxCC.Recheck.Rc.Replay
 import IxCC.Recheck.Rc.Produce
-import IxCC.Lir.Opt.Driver
+import IxCC.Lir.Opt.Producer
+import IxCC.Lir.Opt.TraceCodec
 import IxCC.Lir.Gc
 
 /-!
-# Certified `--opt` Replay Core & JSON Codec (`Recheck.OptReplay`)
+# Certified `--opt` Replay Core and Certificate Container (`Recheck.OptReplay`)
 
-Executable definitions, JSON serialization (`"ixcc/opt-cert/1"` and
-`"ixcc/rc-opt-cert/1"`), certified replay entry points (`runOpt`,
+Executable definitions, the certificate container (`"ixcc/opt-cert/4"` and
+`"ixcc/rc-opt-cert/4"`, binary trace), certified replay entry points (`runOpt`,
 `runOptWithContracts`, `runOptRc`), `DefAsserts` checkers, and untrusted
 producers (`produceOpt`, `produceOptWith`, `produceOptRc`, `produceOptRcWith`)
 for validated `Lir` SSA optimization.
@@ -27,24 +28,24 @@ namespace IxCC.Recheck.OptReplay
 /-! ## Certificates and Lir SSA optimization certificate validation -/
 
 /-- Certified `--opt` replay certificate for the zero-RC / immortal route:
-front-half and post-opt backend decisions (`base`), the externally supplied
-optimized `Lir.Program` (`optLir`), and an optional explicit verification plan
-(`optPlan`). When `optPlan = none`, replay runs `Lir.Opt.validateCert`; when
-`optPlan = some plan`, replay checks `Lir.Opt.checkProgramWithPlan` directly. -/
+front-half and post-opt backend decisions (`base`) and the optimisation trace (`trace`) that
+`Lir.Opt.replayTrace` checks against the lowered program. -/
 structure OptReplayCert where
   base : Recheck.Cert
-  optLir : Lir.Program
-  optPlan : Option Lir.Opt.ProgPlan := none
+  trace : Lir.Opt.Trace
   deriving Inhabited
 
 /-- Certified `--opt` replay certificate for the plain-RC route. -/
 structure RcOptReplayCert where
   rc : RcReplay.Cert
-  optLir : Lir.Program
-  optPlan : Option Lir.Opt.ProgPlan := none
+  trace : Lir.Opt.Trace
+
+/-- The optimisation stage of every `--opt` replay: check trace `t` on the lowered program `p`. -/
+def optStage (p : Lir.Program) (t : Lir.Opt.Trace) : Except Err Lir.Program :=
+  (Lir.Opt.replayTrace p t).mapError fun message => { stage := .select, code := "lir.opt", message }
 
 /-- Validate an externally supplied optimized `Lir.Program` (and optional
-explicit proof plan) against lowered program `p`. -/
+explicit proof plan) against `p` (the `--bignat` route's library optimisation). -/
 def checkOptCert (p optLir : Lir.Program) (optPlan : Option Lir.Opt.ProgPlan) :
     Except Err Lir.Program :=
   match optPlan with
@@ -62,18 +63,12 @@ def checkOptCert (p optLir : Lir.Program) (optPlan : Option Lir.Opt.ProgPlan) :
                      message := s!"lir.opt: optimized program not well-formed: {msg}" }
         | .ok () => .ok optLir
 
-/-! ## JSON Codec (`"ixcc/opt-cert/1"`, `"ixcc/rc-opt-cert/1"`) -/
+/-! ## JSON codec of `Lir` programs and plans (the BigNat route's library certificate) -/
 
 namespace OptJson
 
 open Lean (Json)
 open IxCC.Recheck.CertJson (Dec str nat arr getNat getStr getBool getArr listOf nats pair)
-
-/-- Format tag for certified zero-RC / immortal `--opt` certificates. -/
-def optCertFormat : String := "ixcc/opt-cert/1"
-
-/-- Format tag for certified plain-RC `--opt` certificates. -/
-def rcOptCertFormat : String := "ixcc/rc-opt-cert/1"
 
 /-- Maximum nesting depth allowed when decoding `Lir.Opt.SymExpr`. -/
 def maxSymExprDepth : Nat := 256
@@ -479,48 +474,105 @@ def progPlanJson (pp : Lir.Opt.ProgPlan) : Json :=
 def progPlan? (j : Json) : Dec Lir.Opt.ProgPlan := do
   return { funcs := (← listOf (opt? funcPlan?) j).toArray }
 
-def optCertJson (c : OptReplayCert) : Json :=
-  Json.arr #[str optCertFormat, CertJson.cert c.base, programJson c.optLir, optJson progPlanJson c.optPlan]
-
-def optCert? (j : Json) : Dec OptReplayCert := do
-  match ← getArr j with
-  | [.str f, base, optLir, optPlan] =>
-    unless f == optCertFormat do throw s!"opt.cert: unsupported format {f}"
-    return { base := ← CertJson.cert? base
-             optLir := ← program? optLir
-             optPlan := ← opt? progPlan? optPlan }
-  | _ => throw "opt.cert: unsupported certificate envelope"
-
-def rcOptCertJson (c : RcOptReplayCert) : Json :=
-  Json.arr #[str rcOptCertFormat, CertJson.cert c.rc.base, c.rc.own.toJson, programJson c.optLir,
-    optJson progPlanJson c.optPlan]
-
-def rcOptCert? (j : Json) : Dec RcOptReplayCert := do
-  match ← getArr j with
-  | [.str f, base, own, optLir, optPlan] =>
-    unless f == rcOptCertFormat do throw s!"rc.opt.cert: unsupported format {f}"
-    return { rc := { base := ← CertJson.cert? base, own := ← Own.Plain.Certificate.Proposal.ofJson own }
-             optLir := ← program? optLir
-             optPlan := ← opt? progPlan? optPlan }
-  | _ => throw "rc.opt.cert: unsupported certificate envelope"
+/-- `Src.Hints.checkJsonText`'s token checks without its size limit. A backend certificate grows
+with the program it certifies, so parsing need only be linear in the text. -/
+def checkCertTokens (text : String) : Except String Unit :=
+  let s := Src.Hints.scanJson text
+  if s.maxDepth > Src.Hints.maxJsonDepth then
+    .error s!"JSON nesting depth {s.maxDepth} exceeds maximum {Src.Hints.maxJsonDepth}"
+  else if s.maxDigits > Src.Hints.maxJsonDigits then
+    .error s!"JSON number token of {s.maxDigits} digits exceeds maximum {Src.Hints.maxJsonDigits}"
+  else if s.expOrFrac then .error "scientific or fractional number"
+  else .ok ()
 
 end OptJson
 
-/-- Whether `text` begins with the `"ixcc/opt-cert/1"` JSON envelope tag. -/
-def isOptCertText (text : String) : Bool :=
-  text.trimAscii.toString.startsWith "[\"ixcc/opt-cert/1\""
+/-! ## Certificate container (`"ixcc/opt-cert/4"`, `"ixcc/rc-opt-cert/4"`)
 
-/-- Whether `text` begins with the `"ixcc/rc-opt-cert/1"` JSON envelope tag. -/
+A certificate is lines: the format tag, the backend certificate's JSON (`CertJson.cert`), for the
+plain-RC route the ownership proposal's JSON, and the optimisation trace's binary encoding
+(`Lir.Opt.TraceCodec`) as lower-case hex. The checker reads the trace only through
+`TraceCodec.decode`. -/
+
+/-- Format tag for certified zero-RC / immortal `--opt` certificates. -/
+def optCertFormat : String := "ixcc/opt-cert/4"
+
+/-- Format tag for certified plain-RC `--opt` certificates. -/
+def rcOptCertFormat : String := "ixcc/rc-opt-cert/4"
+
+/-- Certificate formats this replay no longer reads (the JSON trace envelopes); refused by name. -/
+def retiredOptCertFormats : List String :=
+  ["ixcc/opt-cert/1", "ixcc/rc-opt-cert/1", "ixcc/opt-cert/2", "ixcc/rc-opt-cert/2",
+   "ixcc/opt-cert/3", "ixcc/rc-opt-cert/3"]
+
+def hexDigit (n : UInt8) : Char :=
+  if n < 10 then Char.ofNat (48 + n.toNat) else Char.ofNat (87 + n.toNat)
+
+def toHexN (bs : ByteArray) : Nat → Nat → String → String
+  | 0, _, s => s
+  | n + 1, i, s =>
+    let b := bs[i]?.getD 0
+    toHexN bs n (i + 1) ((s.push (hexDigit (b >>> 4))).push (hexDigit (b &&& 15)))
+
+def toHex (bs : ByteArray) : String := toHexN bs bs.size 0 ""
+
+def hexValue (c : UInt8) : Option UInt8 :=
+  if 48 ≤ c ∧ c ≤ 57 then some (c - 48) else if 97 ≤ c ∧ c ≤ 102 then some (c - 87) else none
+
+def ofHexN (s : ByteArray) : Nat → Nat → ByteArray → Option ByteArray
+  | 0, _, acc => some acc
+  | n + 1, i, acc => do
+    let hi ← hexValue (← s[i]?)
+    let lo ← hexValue (← s[i + 1]?)
+    ofHexN s n (i + 2) (acc.push ((hi <<< 4) ||| lo))
+
+/-- Lower-case hex digits, two per byte; `none` on any other character or an odd length. -/
+def ofHex (s : String) : Option ByteArray :=
+  let u := s.toUTF8
+  if u.size % 2 = 0 then ofHexN u (u.size / 2) 0 (ByteArray.emptyWithCapacity (u.size / 2))
+  else none
+
+/-- The refusal of a certificate whose first line `first` is not format `expected`, naming a
+retired JSON format. -/
+def formatError (what expected first : String) : String :=
+  let named := if first.startsWith "[\"" then (first.splitOn "\"").getD 1 "" else first
+  if retiredOptCertFormats.contains named then
+    s!"{what}: certificate format {named} is retired; recompile to produce {expected}"
+  else s!"{what}: unsupported format {(named.take 40).toString}"
+
+def jsonOfText (text : String) : Except String Lean.Json := do
+  OptJson.checkCertTokens text
+  Lean.Json.parse text
+
+def traceOfHex (what hex : String) : Except String Lir.Opt.Trace :=
+  match ofHex hex with
+  | none => .error s!"{what}: trace is not lower-case hex"
+  | some bs =>
+    match Lir.Opt.TraceCodec.decode bs with
+    | some t => .ok t
+    | none => .error s!"{what}: malformed {Lir.Opt.TraceCodec.formatTag} trace"
+
+/-- Whether `text` names an `"ixcc/opt-cert/…"` format, binary-trace or retired JSON. -/
+def isOptCertText (text : String) : Bool :=
+  let t := text.trimAscii.toString
+  t.startsWith "ixcc/opt-cert/" || t.startsWith "[\"ixcc/opt-cert/"
+
+/-- Whether `text` names an `"ixcc/rc-opt-cert/…"` format. -/
 def isRcOptCertText (text : String) : Bool :=
-  text.trimAscii.toString.startsWith "[\"ixcc/rc-opt-cert/1\""
+  let t := text.trimAscii.toString
+  t.startsWith "ixcc/rc-opt-cert/" || t.startsWith "[\"ixcc/rc-opt-cert/"
 
 def OptReplayCert.toText (c : OptReplayCert) : String :=
-  (OptJson.optCertJson c).compress
+  s!"{optCertFormat}\n{(CertJson.cert c.base).compress}\n{toHex (Lir.Opt.TraceCodec.encode c.trace)}"
 
-def OptReplayCert.ofText (text : String) : Except String OptReplayCert := do
-  CertJson.checkJsonText text
-  let j ← Lean.Json.parse text
-  OptJson.optCert? j
+def OptReplayCert.ofText (text : String) : Except String OptReplayCert :=
+  match text.trimAscii.toString.splitOn "\n" with
+  | [f, base, trace] =>
+    if f == optCertFormat then do
+      return { base := ← CertJson.cert? (← jsonOfText base), trace := ← traceOfHex "opt.cert" trace }
+    else .error (formatError "opt.cert" optCertFormat f)
+  | f :: _ => .error (formatError "opt.cert" optCertFormat f)
+  | [] => .error "opt.cert: empty certificate"
 
 def OptReplayCert.parse (text : String) : Except Err OptReplayCert :=
   (OptReplayCert.ofText text).mapError fun message =>
@@ -528,24 +580,20 @@ def OptReplayCert.parse (text : String) : Except Err OptReplayCert :=
 
 def OptReplayCert.toFile (c : OptReplayCert) : String := c.toText ++ "\n"
 
-structure OptReplayCert.Read where
-  text : String
-  cert : OptReplayCert
-  read : OptReplayCert.parse text = .ok cert
-
-def OptReplayCert.readBack (c : OptReplayCert) : Except Err OptReplayCert.Read :=
-  let text := c.toFile
-  match h : OptReplayCert.parse text with
-  | .ok d => .ok ⟨text, d, h⟩
-  | .error e => .error e
-
 def RcOptReplayCert.toText (c : RcOptReplayCert) : String :=
-  (OptJson.rcOptCertJson c).compress
+  s!"{rcOptCertFormat}\n{(CertJson.cert c.rc.base).compress}\n{c.rc.own.toJson.compress}\n\
+    {toHex (Lir.Opt.TraceCodec.encode c.trace)}"
 
-def RcOptReplayCert.ofText (text : String) : Except String RcOptReplayCert := do
-  CertJson.checkJsonText text
-  let j ← Lean.Json.parse text
-  OptJson.rcOptCert? j
+def RcOptReplayCert.ofText (text : String) : Except String RcOptReplayCert :=
+  match text.trimAscii.toString.splitOn "\n" with
+  | [f, base, own, trace] =>
+    if f == rcOptCertFormat then do
+      return { rc := { base := ← CertJson.cert? (← jsonOfText base),
+                       own := ← Own.Plain.Certificate.Proposal.ofJson (← jsonOfText own) },
+               trace := ← traceOfHex "rc.opt.cert" trace }
+    else .error (formatError "rc.opt.cert" rcOptCertFormat f)
+  | f :: _ => .error (formatError "rc.opt.cert" rcOptCertFormat f)
+  | [] => .error "rc.opt.cert: empty certificate"
 
 def RcOptReplayCert.parse (text : String) : Except Err RcOptReplayCert :=
   (RcOptReplayCert.ofText text).mapError fun message =>
@@ -553,16 +601,6 @@ def RcOptReplayCert.parse (text : String) : Except Err RcOptReplayCert :=
 
 def RcOptReplayCert.toFile (c : RcOptReplayCert) : String := c.toText ++ "\n"
 
-structure RcOptReplayCert.Read where
-  text : String
-  cert : RcOptReplayCert
-  read : RcOptReplayCert.parse text = .ok cert
-
-def RcOptReplayCert.readBack (c : RcOptReplayCert) : Except Err RcOptReplayCert.Read :=
-  let text := c.toFile
-  match h : RcOptReplayCert.parse text with
-  | .ok d => .ok ⟨text, d, h⟩
-  | .error e => .error e
 
 /-! ## Zero-RC / Immortal Certified `--opt` Replay -/
 
@@ -619,17 +657,13 @@ def optCompactBackendConfig (cfg : Config) (f : Recheck.Front) (c : Recheck.Cert
     env := remapXlEnv gcMap base.env }
 
 /-- **Certified `--opt` replay (zero-RC / immortal)**: replays `Recheck.runLir`,
-applies the formally verified `Lir.Opt.run` pipeline (validated local SSA opt +
-all 6 structural passes: `inlineTailLoop`, `inlineHelpersLoop`, `versionOddLoop`,
-`ifConvLoop`, `inlineSelfLoop`, `unrollLoop`), validates the `OptReplayCert`
-against that optimized program via `checkOptCert` (`Lir.Opt.validateCert` /
-`checkProgramWithPlan`), compacts unreachable functions via `Lir.Gc.compactExports`,
-selects Xv, validates and applies the post-opt allocation certificate, and emits
-the checked ELF64 object. -/
+checks the certificate's optimisation trace with `optStage` (`Lir.Opt.replayTrace`: proved site
+transforms at the shipped sites and validated replacements under their shipped plans; no search),
+compacts unreachable functions via `Lir.Gc.compactExports`, selects Xv, validates and applies the
+post-opt allocation certificate, and emits the checked ELF64 object. -/
 def runOpt (cfg : Config) (P : Src.Program) (cert : OptReplayCert) : Except Err OptArtifact := do
   let f ← Recheck.runLir cfg P cert.base
-  let structLir := Lir.Opt.run f.lowered.program
-  let optLir ← checkOptCert structLir cert.optLir cert.optPlan
+  let optLir ← optStage f.lowered.program cert.trace
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := optCompactBackendConfig cfg f cert.base gcMap
   let xv ← (Xv.Select.selectFor cfg.isa compactLir).mapError Err.ofSelect
@@ -680,7 +714,7 @@ def checkOptWithReading (rd : Src.KernelFront.Reading) (art : OptArtifact)
   DefAsserts.check postCtx asserts witness?
 
 /-- **Verifier-side zero-RC written-contract guarantee for `OptReplay.checkOptWithReading`**:
-any `ixcc/opt-cert/1` accepted by `checkOptWithReading` carries no enforced written
+any `ixcc/opt-cert/3` accepted by `checkOptWithReading` carries no enforced written
 `@borrowed`/`@unique` contract in its contract-enriched FIR. -/
 theorem checkOptWithReading_writtenHonoured_zeroRc {rd : Src.KernelFront.Reading}
     {art : OptArtifact} {cert : OptReplayCert} {witness? : Option DefAsserts.StackWitness}
@@ -707,15 +741,6 @@ theorem checkOptWithReading_writtenHonoured_zeroRc {rd : Src.KernelFront.Reading
     | ok u2 =>
       cases u2
       exact DefAsserts.check_writtenHonoured_zeroRc hp rfl rfl
-
-/-- Direct replay calling `Recheck.runLir`, `Lir.Opt.run`, and `Backend.compileWithOptCert`
-(using `Backend.compile`'s validated allocator and `cert.base` frame/order hints). -/
-def runOptWithBackend (cfg : Config) (P : Src.Program) (cert : OptReplayCert) :
-    Except Err (Recheck.Front × Backend.Artifact) := do
-  let f ← Recheck.runLir cfg P cert.base
-  let bcfg := { optBackendConfig cfg f cert.base with layouts := none, order := none }
-  let art ← (Backend.compileWithOptCert cert.optLir (Lir.Opt.run f.lowered.program) bcfg).mapError Err.ofBackend
-  pure (f, art)
 
 /-! ## Plain-RC Certified `--opt` Replay -/
 
@@ -770,16 +795,14 @@ def rcOptCompactBackendConfig (cfg : Config) (f : RcReplay.Front) (c : Recheck.C
     env := remapXlEnv gcMap base.env }
 
 /-- **Certified `--opt` replay (plain-RC, unified 12/12 array semantics)**: replays
-`RcReplay.runFrontUnified`, applies the formally verified `Lir.Opt.run` pipeline,
-validates `cert.optLir` against that optimized program via `checkOptCert`, compacts
+`RcReplay.runFrontUnified`, checks the certificate's optimisation trace with `optStage`, compacts
 unreachable functions via `Lir.Gc.compactExports`, selects Xv, validates and applies
 the post-opt allocation certificate under the remapped `rcOptEnv`, and emits the
 checked ELF64 object. -/
 def runOptRc (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
     Except Err RcOptArtifact := do
   let f ← RcReplay.runFrontUnified cfg P cert.rc
-  let structLir := Lir.Opt.run f.lowered.program
-  let optLir ← checkOptCert structLir cert.optLir cert.optPlan
+  let optLir ← optStage f.lowered.program cert.trace
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := rcOptCompactBackendConfig cfg f cert.rc.base gcMap
   let xv ← (Xv.Select.selectFor cfg.isa compactLir).mapError Err.ofSelect
@@ -812,22 +835,12 @@ def checkRcOptWithReading (rd : Src.KernelFront.Reading) (art : RcOptArtifact)
   let postCtx := DefAsserts.ctxOfRcFront art.front art.optLir preGcFrames
   DefAsserts.check postCtx asserts witness?
 
-/-- Direct plain-RC replay calling `RcReplay.runFrontUnified`, `Lir.Opt.run`,
-and `Backend.compileWithOptCert`. -/
-def runOptRcWithBackend (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
-    Except Err (RcReplay.Front × Backend.Artifact) := do
-  let f ← RcReplay.runFrontUnified cfg P cert.rc
-  let bcfg := { rcOptBackendConfig cfg f cert.rc.base with layouts := none, order := none }
-  let art ← (Backend.compileWithOptCert cert.optLir (Lir.Opt.run f.lowered.program) bcfg).mapError Err.ofBackend
-  pure (f, art)
-
 /-! ## Untrusted Producers (`produceOpt`, `produceOptWith`, `produceOptRc`, `produceOptRcWith`) -/
 
 /-- What `produceOptWith` / `finishZeroRcOptCert` produced beside the certificate. -/
 structure ProducedOpt where
   cert : OptReplayCert
   text : String
-  read : OptReplayCert.parse text = .ok cert
   alloc : List Xv.Alloc.Outcome
   wordHints : Array Src.Diag
 
@@ -835,35 +848,14 @@ structure ProducedOpt where
 structure ProducedOptRc where
   cert : RcOptReplayCert
   text : String
-  read : RcOptReplayCert.parse text = .ok cert
   front : RcReplay.ProducedFir
   alloc : List Xv.Alloc.Outcome
-
-/-- Read back `OptReplayCert` through its JSON parser, falling back to `optPlan := none`
-if an explicit plan exceeds JSON text or depth limits (replay still runs `Lir.Opt.validateCert`). -/
-private def readBackOptCert (base : Recheck.Cert) (optLir : Lir.Program)
-    (optPlan : Option Lir.Opt.ProgPlan) : Except Err OptReplayCert.Read :=
-  match OptReplayCert.readBack { base, optLir, optPlan } with
-  | .ok r => .ok r
-  | .error e =>
-    if optPlan.isSome then OptReplayCert.readBack { base, optLir, optPlan := none }
-    else .error e
-
-/-- Read back `RcOptReplayCert` through its JSON parser, falling back to `optPlan := none`
-if an explicit plan exceeds JSON text or depth limits. -/
-private def readBackRcOptCert (rc : RcReplay.Cert) (optLir : Lir.Program)
-    (optPlan : Option Lir.Opt.ProgPlan) : Except Err RcOptReplayCert.Read :=
-  match RcOptReplayCert.readBack { rc, optLir, optPlan } with
-  | .ok r => .ok r
-  | .error e =>
-    if optPlan.isSome then RcOptReplayCert.readBack { rc, optLir, optPlan := none }
-    else .error e
 
 /-- Finish a zero-RC / immortal certified `--opt` certificate from an already-produced
 `RcReplay.ProducedFir` (using `front.rawFir`, matching `RcReplay.finishZeroRcCert`),
 refusing fail-closed (`assert.contract.written`) whenever `front` carries enforced written
 `@borrowed`/`@unique` contracts. -/
-def finishZeroRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan : Bool := true) :
+def finishZeroRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) :
     Except Err ProducedOpt := do
   RcReplay.verifyWrittenContractsForZeroRc front
   let C := Cfg.lower (Own.immortal front.rawFir)
@@ -872,10 +864,7 @@ def finishZeroRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan 
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let structLir := Lir.Opt.run lowered.program
-  let optLir := structLir
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
-  let _ ← checkOptCert structLir optLir optPlan
+  let (optLir, optTrace) := Lir.Opt.runTraced lowered.program
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let compactEnv := remapXlEnv gcMap cfg.env
   let compactReps := Lir.Gc.remapReps gcMap lowered.reps
@@ -889,12 +878,12 @@ def finishZeroRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan 
   let built : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← readBackOptCert built optLir optPlan
-  pure { cert, text, read, alloc := r.outcomes, wordHints := front.wordHints }
+  let cert : OptReplayCert := { base := built, trace := optTrace }
+  pure { cert, text := cert.toFile, alloc := r.outcomes, wordHints := front.wordHints }
 
 /-- Untrusted producer for zero-RC / immortal certified `--opt` replay, returning
-the read-back certificate text, outcomes, and word hints for the CLI. -/
-def produceOptWith (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
+the certificate file text, outcomes, and word hints for the CLI. -/
+def produceOptWith (cfg : Config) (inp : Recheck.Input) :
     Except Err ProducedOpt := do
   let cfg := cfg.forInput inp
   let ps ← Recheck.produceSource cfg inp
@@ -908,10 +897,7 @@ def produceOptWith (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let structLir := Lir.Opt.run lowered.program
-  let optLir := structLir
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
-  let _ ← checkOptCert structLir optLir optPlan
+  let (optLir, optTrace) := Lir.Opt.runTraced lowered.program
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let compactEnv := remapXlEnv gcMap cfg.env
   let compactReps := Lir.Gc.remapReps gcMap lowered.reps
@@ -925,28 +911,28 @@ def produceOptWith (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true
   let built : Recheck.Cert :=
     { table := Src.Table.TableCert.ofTable ps.table, relevance := ps.ann, mid := trace.cert,
       alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← readBackOptCert built optLir optPlan
-  pure { cert, text, read, alloc := r.outcomes, wordHints := ps.wordHints }
+  let cert : OptReplayCert := { base := built, trace := optTrace }
+  pure { cert, text := cert.toFile, alloc := r.outcomes, wordHints := ps.wordHints }
 
 /-- Untrusted producer for zero-RC / immortal certified `--opt` replay.
-Runs the front end, lowers to `Lir`, runs formally verified `Lir.Opt.run`
+Runs the front end, lowers to `Lir`, runs the traced optimiser `Lir.Opt.runTraced`
 (local SSA opt + all 6 structural passes), allocates registers under `cfg.env`
 (using 14 GPRs when `cfg.env.allowRbp`), computes frame layouts and block order,
 and returns the `OptReplayCert`. -/
-def produceOpt (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
+def produceOpt (cfg : Config) (inp : Recheck.Input) :
     Except Err OptReplayCert :=
-  (·.cert) <$> produceOptWith cfg inp withPlan
+  (·.cert) <$> produceOptWith cfg inp
 
 /-- Produce and replay a zero-RC certified `--opt` artifact. -/
-def compileOpt (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
+def compileOpt (cfg : Config) (inp : Recheck.Input) :
     Except Err (OptReplayCert × OptArtifact) := do
   let cfg := cfg.forInput inp
-  let cert ← produceOpt cfg inp withPlan
+  let cert ← produceOpt cfg inp
   let art ← runOpt cfg inp.program cert
   pure (cert, art)
 
 private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
-    (own : Own.Plain.Program) (encoded? : Option Lean.Json) (withPlan : Bool) :
+    (own : Own.Plain.Program) (encoded? : Option Lean.Json) :
     Except Err ProducedOptRc := do
   let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
   let ownP ← RcReplay.ownProposal ownJson
@@ -966,10 +952,7 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
   let lowered ← (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } front.fir admittedOwn.bodies
       candidate admittedOwn.borrows admittedOwn.uniqs).mapError fun message =>
     { stage := .rt, code := "rc.lower", message }
-  let structLir := Lir.Opt.run lowered.runtime.program
-  let optLir := structLir
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
-  let _ ← checkOptCert structLir optLir optPlan
+  let (optLir, optTrace) := Lir.Opt.runTraced lowered.runtime.program
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     Lir.Gc.remapReps gcMap (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
@@ -989,44 +972,44 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← readBackRcOptCert { base, own := ownP } optLir optPlan
-  pure { cert, text, read, front, alloc := allocated.outcomes }
+  let cert : RcOptReplayCert := { rc := { base, own := ownP }, trace := optTrace }
+  pure { cert, text := cert.toFile, front, alloc := allocated.outcomes }
 
 /-- Finish a plain-RC certified `--opt` certificate from an already-produced `ProducedFir`
 (unified 12/12 array-aware dispatch, sharing `RcReplay.withPlainRcProposal`). -/
-def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan : Bool := true) :
+def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) :
     Except Err ProducedOptRc :=
   RcReplay.withPlainRcProposal front fun own ownJson =>
-    finishPlainRcOptWith cfg front own (some ownJson) withPlan
+    finishPlainRcOptWith cfg front own (some ownJson)
 
-/-- Untrusted producer for plain-RC certified `--opt` replay, returning the read-back
+/-- Untrusted producer for plain-RC certified `--opt` replay, returning the
 certificate text, front-end witness, and allocation outcomes. -/
-def produceOptRcWith (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
+def produceOptRcWith (cfg : Config) (inp : Recheck.Input) :
     Except Err ProducedOptRc := do
   let cfg := cfg.forInput inp
   let front ← RcReplay.produceFir cfg inp (nativeArrays := true)
-  finishPlainRcOptCert cfg front withPlan
+  finishPlainRcOptCert cfg front
 
 /-- Produce and replay a plain-RC certified `--opt` certificate from `front`, checking
 decoded `Definition.asserts` (used by `--rc auto --opt`), from `RcReplay.plainFront`. -/
 def produceOptPlain (cfg : Config) (inp : Recheck.Input) (front : RcReplay.ProducedFir)
-    (withPlan : Bool := true) : Except Err (ProducedOptRc × RcOptArtifact) := do
+    : Except Err (ProducedOptRc × RcOptArtifact) := do
   let front ← RcReplay.plainFront cfg inp front
-  let p ← finishPlainRcOptCert cfg front withPlan
+  let p ← finishPlainRcOptCert cfg front
   let a ← runOptRc cfg inp.program p.cert
   checkRcOptWithReading inp.kernel.rd a p.cert
   pure (p, a)
 
 /-- Untrusted producer for plain-RC certified `--opt` replay. -/
-def produceOptRc (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
+def produceOptRc (cfg : Config) (inp : Recheck.Input) :
     Except Err RcOptReplayCert :=
-  (·.cert) <$> produceOptRcWith cfg inp withPlan
+  (·.cert) <$> produceOptRcWith cfg inp
 
 /-- Produce and replay a plain-RC certified `--opt` artifact. -/
-def compileOptRc (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
+def compileOptRc (cfg : Config) (inp : Recheck.Input) :
     Except Err (RcOptReplayCert × RcOptArtifact) := do
   let cfg := cfg.forInput inp
-  let cert ← produceOptRc cfg inp withPlan
+  let cert ← produceOptRc cfg inp
   let art ← runOptRc cfg inp.program cert
   pure (cert, art)
 
@@ -1076,10 +1059,37 @@ def compileOptRc (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) 
       })]
     }]
   }
-  let cert : OptReplayCert := { base := {}, optLir := p, optPlan := some plan }
+  let F := p.funcs[0]!
+  let pt := Lir.Opt.FuncPatch.diff F { F with blocks := F.blocks.push { term := .ret [.v 0] } }
+  let fp := plan.funcs[0]!.get!
+  let trace : Lir.Opt.Trace :=
+    [.inlineCall 0 1 2, .inlineTail 0 3, .versionOddFunc 0 [1, 2], .versionOddLoop 0 1 [0] [3],
+     .ifConv 0 4 [{ runs := [.lit 0] }, { parent := some 0, runs := [.copy 0 1, .lit 2] }],
+     .unroll 0 1 3, .stripMine 0 1 2 3 4 5, .mergeJump 0 1 2, .splitEdges 0,
+     .sinkLoad 0 1 2 3 .w32 .zero { base := some (.v 0), disp := 8 } 4 #[true, false] (some (5, 6))
+       #[false], .check 0 pt (Lir.Opt.PlanCode.literal fp)]
+  let cert : OptReplayCert := { base := {}, trace }
   match OptReplayCert.ofText cert.toText with
-  | .ok c => c.optLir == p && c.optPlan == some plan
+  | .ok c => c.trace == trace
   | .error _ => false
+
+#guard
+  match OptReplayCert.ofText "[\"ixcc/opt-cert/1\",{},[],null]" with
+  | .error e => (e.splitOn "retired").length == 2
+  | .ok _ => false
+
+#guard
+  match OptReplayCert.ofText "[\"ixcc/opt-cert/3\",{},[]]" with
+  | .error e => (e.splitOn "ixcc/opt-cert/3 is retired").length == 2
+  | .ok _ => false
+
+#guard
+  match RcOptReplayCert.ofText "[\"ixcc/rc-opt-cert/3\",{},null,[]]" with
+  | .error e => (e.splitOn "ixcc/rc-opt-cert/3 is retired").length == 2
+  | .ok _ => false
+
+#guard (ofHex (toHex ⟨#[0, 15, 16, 255]⟩)).map (·.data) == some #[0, 15, 16, 255]
+#guard (ofHex "0F").isNone && (ofHex "abc").isNone && (ofHex "").map (·.size) == some 0
 
 #guard (OptJson.word? (CertJson.nat (2 ^ 64))).isOk == false
 #guard (OptJson.word? (CertJson.nat (2 ^ 64 - 1))).toOption == some (UInt64.ofNat (2 ^ 64 - 1))

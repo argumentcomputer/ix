@@ -1304,7 +1304,7 @@ def transHiOfCore (facts : List PFact) (e : SymExpr) (hi0 : Nat) : Nat :=
 /-- Depth-bounded fact-aware normalizer: performs `SymExpr.norm` plus parity/range-justified
 rewrites (`even ||| 1 → even + 1`, range-proven redundant bitmask
 narrowing/elimination, untag-of-tag `(2*u+1)>>>1 → u`, `(even+1)>>>s → even>>>s`,
-and fact/range-decided `.select` folding) up to depth `fuel`
+and fact/range-decided `.select` and `.test` folding) up to depth `fuel`
 (preventing exponential blowup on DAG-shared expressions). -/
 def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
   | 0, _, e => e
@@ -1382,7 +1382,19 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
           | some false => f.normFactsFuel fuel facts
           | none => SymExpr.norm (.select c w a' b' (t.normFactsFuel fuel facts) (f.normFactsFuel fuel facts))
       | .test c w a b =>
-          SymExpr.norm (.test c w (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts))
+          let a' := a.normFactsFuel fuel facts
+          let b' := b.normFactsFuel fuel facts
+          let decided : Option Bool :=
+            match facts.findSome? (fun pf => factMatches pf c w a' b') with
+            | some r => some r
+            | none =>
+                if w == .w64 then
+                  condFromRanges c (rangeOfCore 2 facts a') (rangeOfCore 2 facts b')
+                else none
+          match decided with
+          | some true => .imm 1
+          | some false => .imm 0
+          | none => SymExpr.norm (.test c w a' b')
       | .bsr64 a => SymExpr.norm (.bsr64 (a.normFactsFuel fuel facts))
       | .mulHi .. | .divQ .. | .divR .. | .addCLo .. | .addCHi .. | .subBLo .. | .subBHi .. => e
       | .load s w e a => .load s w e (a.normFactsFuel fuel facts)
@@ -1391,11 +1403,53 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
 def SymExpr.normFacts (facts : List PFact) (e : SymExpr) : SymExpr :=
   if facts.isEmpty then e else e.normFactsFuel 6 facts
 
-/-- Fact-aware semantic equivalence check between two `SymExpr`s. -/
+/-- The right-hand side `e` of `f` when `f` is a register definition `x = e`: a 64-bit `eq`
+fact with result `true`, left-hand side `.reg x`, and a right-hand side that is neither a
+register nor a constant. Such a fact lets a register keep its name in the symbolic state (it is
+not substituted by its definition) while equivalence checks can still see through it. -/
+def PFact.defOf? (x : VReg) (f : PFact) : Option SymExpr :=
+  if f.cond == .eq && f.width == .w64 && f.result && f.lhs == .reg x then
+    match f.rhs with
+    | .reg _ | .imm _ | .ctx => none
+    | e => some e
+  else none
+
+/-- Whether `f` is a register definition (`PFact.defOf?`). -/
+def PFact.isDef (f : PFact) : Bool :=
+  match f.lhs with
+  | .reg x => (f.defOf? x).isSome
+  | _ => false
+
+/-- Replace registers defined by a register-definition fact (`PFact.defOf?`) with their
+right-hand sides, through `.bin`, `.select`, `.test` nodes and load addresses, up to depth `fuel`. -/
+def SymExpr.expandDefsFuel : Nat → List PFact → SymExpr → SymExpr
+  | 0, _, e => e
+  | fuel + 1, facts, e =>
+      match e with
+      | .reg x =>
+          match facts.findSome? (PFact.defOf? x) with
+          | some d => d.expandDefsFuel fuel facts
+          | none => .reg x
+      | .bin o w a b => .bin o w (a.expandDefsFuel fuel facts) (b.expandDefsFuel fuel facts)
+      | .select c w a b t f =>
+          .select c w (a.expandDefsFuel fuel facts) (b.expandDefsFuel fuel facts)
+            (t.expandDefsFuel fuel facts) (f.expandDefsFuel fuel facts)
+      | .test c w a b => .test c w (a.expandDefsFuel fuel facts) (b.expandDefsFuel fuel facts)
+      | .load s w x a => .load s w x (a.expandDefsFuel fuel facts)
+      | _ => e
+
+/-- `expandDefsFuel` at depth 8. -/
+def SymExpr.expandDefs (facts : List PFact) (e : SymExpr) : SymExpr :=
+  e.expandDefsFuel 8 facts
+
+/-- Fact-aware semantic equivalence check between two `SymExpr`s. The last resort expands
+registers defined by register-definition facts (`PFact.defOf?`) on both sides. -/
 def exprEquivFacts (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
   if exprEquiv e1 e2 then true
   else if facts.isEmpty then false
-  else exprEquiv (e1.normFacts facts) (e2.normFacts facts)
+  else exprEquiv (e1.normFacts facts) (e2.normFacts facts) ||
+    (facts.any PFact.isDef &&
+      exprEquiv ((e1.expandDefs facts).normFacts facts) ((e2.expandDefs facts).normFacts facts))
 
 /-- Whether `ult.64 lo hi` is implied by a tagged/untagged bounds check in `facts`:
 - untagged `lo < ((hi <<< 1) + 1) >>> 1` or `lo < (hi <<< 1) >>> 1`,

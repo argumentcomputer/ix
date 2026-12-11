@@ -41,7 +41,7 @@ def run : IO Unit := do
     expectRefused s!"{root} run" (Recheck.RcReplay.run cfg input.program tagged)
     expectRefused s!"{root} runUnified" (Recheck.RcReplay.runUnified cfg input.program tagged)
     expectRefused s!"{root} runOptRc"
-      (Recheck.OptReplay.runOptRc cfg input.program { rc := tagged, optLir := default })
+      (Recheck.OptReplay.runOptRc cfg input.program { rc := tagged, trace := default })
     let some (target, _) := input.program.roots.head? | throw (IO.userError s!"{root}: no root")
     let claim : CompileClaim := {
       env := input.env.root, roleTable := input.env.bindingAddress, target, policy := .plainRc,
