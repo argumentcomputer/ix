@@ -128,13 +128,16 @@ pub async fn serve() -> n0_error::Result<()> {
 
   let store: Arc<Mutex<BoundedStore>> =
     Arc::new(Mutex::new(BoundedStore::new()));
-  let conn_limit = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
+  let conn_limit =
+    Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
   // accept incoming connections, returns a normal QUIC connection
   while let Some(incoming) = endpoint.accept().await {
     let permit = match conn_limit.clone().try_acquire_owned() {
       Ok(p) => p,
       Err(_) => {
-        warn!("rejecting incoming connection: concurrency limit ({MAX_CONCURRENT_CONNECTIONS}) reached");
+        warn!(
+          "rejecting incoming connection: concurrency limit ({MAX_CONCURRENT_CONNECTIONS}) reached"
+        );
         continue;
       },
     };
@@ -151,22 +154,24 @@ pub async fn serve() -> n0_error::Result<()> {
     // cannot stall or terminate the accept loop (`IX-34`).
     tokio::spawn(async move {
       let _permit = permit;
-      let alpn = match tokio::time::timeout(HANDSHAKE_TIMEOUT, accepting.alpn()).await {
-        Ok(Ok(a)) => a,
-        Ok(Err(err)) => {
-          warn!("incoming ALPN negotiation failed: {err:#}");
-          return n0_error::Ok(());
-        },
-        Err(_) => {
-          warn!("incoming ALPN negotiation timed out");
-          return n0_error::Ok(());
-        },
-      };
+      let alpn =
+        match tokio::time::timeout(HANDSHAKE_TIMEOUT, accepting.alpn()).await {
+          Ok(Ok(a)) => a,
+          Ok(Err(err)) => {
+            warn!("incoming ALPN negotiation failed: {err:#}");
+            return n0_error::Ok(());
+          },
+          Err(_) => {
+            warn!("incoming ALPN negotiation timed out");
+            return n0_error::Ok(());
+          },
+        };
       if alpn.as_slice() != IX_STORE_ALPN {
         warn!("rejecting unexpected ALPN {}", String::from_utf8_lossy(&alpn));
         return n0_error::Ok(());
       }
-      let conn = match tokio::time::timeout(HANDSHAKE_TIMEOUT, accepting).await {
+      let conn = match tokio::time::timeout(HANDSHAKE_TIMEOUT, accepting).await
+      {
         Ok(Ok(c)) => c,
         Ok(Err(err)) => {
           warn!("incoming QUIC handshake failed: {err:#}");
@@ -183,19 +188,25 @@ pub async fn serve() -> n0_error::Result<()> {
         String::from_utf8_lossy(&alpn),
       );
       // accept a bi-directional QUIC connection with a bounded timeout
-      let (mut send, mut recv) = match tokio::time::timeout(REQUEST_TIMEOUT, conn.accept_bi()).await {
-        Ok(Ok(pair)) => pair,
-        Ok(Err(err)) => {
-          warn!("accept_bi from {endpoint_id} failed: {err:#}");
-          return n0_error::Ok(());
-        },
-        Err(_) => {
-          warn!("accept_bi from {endpoint_id} timed out");
-          return n0_error::Ok(());
-        },
-      };
+      let (mut send, mut recv) =
+        match tokio::time::timeout(REQUEST_TIMEOUT, conn.accept_bi()).await {
+          Ok(Ok(pair)) => pair,
+          Ok(Err(err)) => {
+            warn!("accept_bi from {endpoint_id} failed: {err:#}");
+            return n0_error::Ok(());
+          },
+          Err(_) => {
+            warn!("accept_bi from {endpoint_id} timed out");
+            return n0_error::Ok(());
+          },
+        };
       debug!("accepted bi stream, waiting for data...");
-      let message = match tokio::time::timeout(REQUEST_TIMEOUT, recv.read_to_end(READ_SIZE_LIMIT)).await {
+      let message = match tokio::time::timeout(
+        REQUEST_TIMEOUT,
+        recv.read_to_end(READ_SIZE_LIMIT),
+      )
+      .await
+      {
         Ok(Ok(m)) => m,
         Ok(Err(err)) => {
           warn!("read from {endpoint_id} failed: {err:#}");

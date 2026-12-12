@@ -38,8 +38,8 @@ together with live rotated Stage 2 artifact pin parity against `tools/ixvm-c.pin
 
 1. **Section 1 — Live Rotated Stage 2 Pin Constants & Parity (`liveIxvmCPinConstants`):**
    Pins all 23 live `tools/ixvm-c.pin.json` fields (including `inline_fuse = true`, `u32_d = 16`,
-   `byte_list_elim = true`, `params_stream_entry = true`, `program_bytes = 9646050`,
-   `package_bytes = 22569075`, `certified_bindings_allowlist_count = 31`) plus
+   `byte_list_elim = true`, `params_stream_entry = true`, `program_bytes = 9862545`,
+   `package_bytes = 23490801`, `certified_bindings_allowlist_count = 31`) plus
    `s6ReferenceVkDigest` (`ixvm-c` VK, strictly distinct from handwritten `ixvm` VK) and
    `s6ReferencePinJsonDigest` (`ixvm-c-pin`), with kernel-checked `decide` parity against
    `Translate.s6PureVerifyCertManifest`, `ConcreteArtifactWitness.s6ConcretePin_blake3Slope63`,
@@ -87,12 +87,12 @@ open IxCC.AiurBackend.CertifiedBindings23
 /-- Live rotated `ixvm-c` verifying-key digest from `tools/formal-aiur.keys`
 (strictly distinct from the handwritten `ixvm` VK). -/
 def s6ReferenceVkDigest : String :=
-  "925e0d8960e0e73bd50f1361407f7dbf50135661882f7cc542fe3fd6da8f9f7d"
+  "3c612b48e151ab8cfe6430f0ad0d5139875a2b81f80edc9218a452d76d4fbcf6"
 
 /-- Live rotated raw BLAKE3 digest of `tools/ixvm-c.pin.json` from `tools/formal-aiur.keys`
 (`ixvm-c-pin`). -/
 def s6ReferencePinJsonDigest : String :=
-  "f1969f66fba9b382e2a1aceb9aca33da298f0d8db08809edea03f85a8cb76c36"
+  "8941d85ef1411765981dd6d03db9fa9033c89745ca2ed3f07f9cac274cc7fb17"
 
 /-- Handwritten `ixvm` verifying-key digest from `tools/formal-aiur.keys`, recorded solely for
 strict inequality separation against `s6ReferenceVkDigest`. -/
@@ -131,17 +131,17 @@ structure LiveIxvmCPinConstants where
 
 /-- Live rotated Stage 2 constants matching `tools/ixvm-c.pin.json` verbatim. -/
 def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
-  rootAddress := "b466e2485f5c900843b2b5028ac7e0bcf7db4ec05929380bc8dd1c119016a197"
-  closureBlake3 := "2c8e21cf33fc59a06af06f2cf5be85921453165f79ca6828dd341be2c7f4b5e7"
+  rootAddress := "f03b38245cd784ff72e73909642c76ead990da8d5700b536b5ae8d40c26259b8"
+  closureBlake3 := "fe54059e727bd363692b4b1c5bf07480cf60e884552f678d7c7509b3d5502969"
   equationsBlake3 := "f967abf6b85fa657dffb0a0becdd7e141fa2e815eedc13ff74e326d2c94ca3d8"
-  programBlake3 := "f9f76e95b236e8cca37ce09da1ed4bc603b16348b960ca283a6de8640a96cbca"
-  packageBlake3 := "314aabaefa9e9f6c5c96de5f92d88ec4644d4b1c7296d07da90bd269855479ab"
+  programBlake3 := "f882618f7bae3593a70d7a62a4dade262f3b039c0a02ecf6352a5041e7813e7e"
+  packageBlake3 := "62fb1b40d1eb9e2faa54b63d409b6d7be6b3f670281de4d0646600a222687b88"
   inlineFuse := true
   constFold := true
   byteListElim := true
   paramsStreamEntry := true
   u32D := 16
-  inlinedFnCount := 2548
+  inlinedFnCount := 2624
   maxExpandDepth := 5
   rowCap := 549755813888
   fuelEraseMin := 4611686018427387903
@@ -149,10 +149,10 @@ def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
   bindSlack := 256
   ptrSlope := 1
   ptrSlack := 54
-  romDepthPerRow := 91710
-  romDepth := 50418105691668480
-  programBytes := 9646050
-  packageBytes := 22569075
+  romDepthPerRow := 91955
+  romDepth := 50552795866071040
+  programBytes := 9862545
+  packageBytes := 23490801
   certifiedBindingsAllowlistCount := 31
   certifiedBindingsAllowlistBlake3 :=
     "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
@@ -260,8 +260,8 @@ theorem liveIxvmCPinConstants_parity_ok :
 
 /-- **Witness 1 (`IxCC.AiurBackend.ConcreteArtifactWitness`, `IxCC.AiurBackend.IxVMCert`):**
 Inhabits the live rotated Stage 2 concrete artifact pin (`inlineFuse = true`, `u32D = 16`,
-`ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 50418105691668480`, `romDepthPerRow = 91710`,
-`constFold = true`, `inlinedFnCount = 2548`, `fuelEraseMin = 2^62 - 1`, `allowlistCount = 31`,
+`ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 50552795866071040`, `romDepthPerRow = 91955`,
+`constFold = true`, `inlinedFnCount = 2624`, `fuelEraseMin = 2^62 - 1`, `allowlistCount = 31`,
 `"vk_blake3": null` bound via `tools/formal-aiur.keys` with strict `ixvm-c ≠ ixvm` VK separation)
 alongside fail-closed negative controls and live `IxVMCert` / `ConcreteArtifactWitness`
 capstones. -/
@@ -277,10 +277,10 @@ theorem nonempty_livePinParity_and_sq8ConcreteArtifactWitness :
        s6ConcretePin_blake3Slope63.matchesKeysPin
          liveIxvmCPinConstants.packageBlake3 handwrittenIxvmVkDigest s6ReferencePinJsonDigest = false ∧
        2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
-       CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2548 5 true 16 = true ∧
-       CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 50418105691668480 (some 91710) = true ∧
-       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2548 5 63 256 1 54
-         50418105691668480 16 true = true) := by
+       CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2624 5 true 16 = true ∧
+       CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 50552795866071040 (some 91955) = true ∧
+       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2624 5 63 256 1 54
+         50552795866071040 16 true = true) := by
   let _ := @IxCC.AiurBackend.IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet.{0}
   let _ := @IxCC.AiurBackend.ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63.{0}
   let _ := @IxCC.AiurBackend.ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear.{0}
@@ -420,7 +420,7 @@ theorem nonempty_frontendEndToEnd_outer_tiling2_multiHop :
     Nonempty
       (2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
        CertifiedBuild.checkStaticHfuelParametric
-         true (2 ^ 39) (2 ^ 62 - 1) 2548 5 63 256 1 54 50418105691668480 16 true = true ∧
+         true (2 ^ 39) (2 ^ 62 - 1) 2624 5 63 256 1 54 50552795866071040 16 true = true ∧
        ∃ (P0 : CertiFri.Stark.Profile) (pre0 : CertiFri.Stark.Preset)
          (kb0 kb1 : ByteArray) (k0 k1 : Key)
          (T0 : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks)
@@ -616,8 +616,8 @@ theorem nonempty_qrom_stack_and_batchLogDeg23 :
           k1.toSystem = some sys1 ∧
           (_root_.Address.blake3Pure (CertiFri.P3.Wire.encodeKey k0)).hash = vkDig 1 ∧
           (vkDig 1).size = 32) ∧
-       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2548 5 63 256 1 54
-         50418105691668480 16 true = true) := by
+       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2624 5 63 256 1 54
+         50552795866071040 16 true = true) := by
   let _ := @Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict.{0}
   let _ := @Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict.{0}
   let _ := @Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_strict_withCap.{0}

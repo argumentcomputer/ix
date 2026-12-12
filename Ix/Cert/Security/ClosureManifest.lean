@@ -39,6 +39,7 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Security.negControl_release05_blake3_256_below_128_qrom,
   ``Ix.Cert.Security.negControl_release05_fp3_below_100_qrom,
   ``Ix.Cert.Security.posControl_release05_blake3_256_qrom64_headroom,
+  ``Ix.Cert.Security.negControl_release05_fullCap_rowsBudget_exceeds_qrom64,
   ``Ix.Cert.Security.keyOk_to_innerV6_checked,
   ``Ix.Cert.Security.innerV6_keyOk_stdQroFull,
   ``Ix.Cert.Security.innerV6_keyOk_stdQro61_5,
@@ -67,6 +68,8 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Security.ixVmC2p23_64sh_stdQro64_uncond_sub_one,
   ``Ix.Cert.Security.ixVmC2p23_4096sh_stdQro64_uncond,
   ``Ix.Cert.Security.ixVmC2p23_4096sh_stdQro64_uncond_sub_one,
+  ``Ix.Cert.Security.ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond,
+  ``Ix.Cert.Security.ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond_sub_one,
   ``Ix.Cert.Security.aggr2p22_16sh_stdQro64_uncond,
   ``Ix.Cert.Security.rec2p22_1sh_stdQro64_uncond,
   ``Ix.Cert.Security.ep1V6Hop4_stdQro64_uncond,
@@ -121,7 +124,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/release-05-closure-manifes
 
 /-- The SHA-256 digest of the manifest's text (populated on first build with
 `IX_RELEASE05_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-05-closure-manifest.txt`). -/
-def pinnedDigest : String := "c078c1d92c343d6569604278f334de67bcfa59edc7330294389189bc45de7176"
+def pinnedDigest : String := "171d4c11c7b4251db5bb0d189ca3bc68d23a77a923173e3dc65410af5cb00d9a"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

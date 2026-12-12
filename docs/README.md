@@ -1,6 +1,6 @@
 # Ix 0.5.0 Documentation
 
-Ix 0.5.0 (Lean `4.34.1`, CertiFRI `927cad7`) is a content-addressed proof-carrying compilation and verification stack for Lean 4: a standalone certified Lean kernel (`ixck`), a certified Lean-to-Ixon compiler and `.ix` frontend (`ix compile`, `ix elab`), a Multi-STARK prover/aggregator (`ix`), transparent and hiding Protocol `v6` / `v6-zk` STARK compression (1–8 hops, verified live by `OuterCompact.outerAcceptsStrict`), amortized 257-byte Merkle margin proofs (`ix margin`), and a zero-native-extern certified Lean-to-x86-64 compiler (`ixcc`, shipping a `983 KiB` standalone Endpoint 1 STARK verifier ELF; byte-ABI grounding G8 deferred to Wave 4).
+Ix 0.5.0 (Lean `4.34.1`, CertiFRI Lean proofs `927cad7` / Rust `multi-stark` `a5336e1` — audited diff confirms `multi-stark/src/verifier.rs` differs only by a `PhaseTimer` instrumentation line, with all other delta in GPU/CUDA prover acceleration) is a content-addressed proof-carrying compilation and verification stack for Lean 4: a standalone certified Lean kernel (`ixck`), a certified Lean-to-Ixon compiler and `.ix` frontend (`ix compile`, `ix elab`), a Multi-STARK prover/aggregator (`ix`), transparent and hiding Protocol `v6` / `v6-zk` STARK compression (1–8 hops, verified live by `OuterCompact.outerAcceptsStrict`), amortized 257-byte Merkle margin proofs (`ix margin`), and a zero-native-extern certified Lean-to-x86-64 compiler (`ixcc`, shipping a `983 KiB` standalone Endpoint 1 STARK verifier ELF; byte-ABI grounding G8 deferred to Wave 4).
 
 ## Core Guide (Release 0.5.0)
 

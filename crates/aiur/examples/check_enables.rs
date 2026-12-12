@@ -109,7 +109,10 @@ fn eval_aff(a: &Affine, col: &dyn Fn(u32) -> Val) -> Val {
 ///  * if `r = 0`, `fa = 0` holds on every satisfying row (`Ok(None)`);
 ///  * if `r ≠ 0`, `fa / r ∈ {0, 1}` on every satisfying row (`Ok(Some(fa / r))`).
 /// Returns `Err(())` when `fa` and `fb` do not have proportional linear parts.
-fn direct_bool_from_pair(fa: &Affine, fb: &Affine) -> Result<Option<Affine>, ()> {
+fn direct_bool_from_pair(
+  fa: &Affine,
+  fb: &Affine,
+) -> Result<Option<Affine>, ()> {
   if fa.0.is_empty() || fb.0.is_empty() || fa.0.len() != fb.0.len() {
     return Err(());
   }
@@ -125,11 +128,7 @@ fn direct_bool_from_pair(fa: &Affine, fb: &Affine) -> Result<Option<Affine>, ()>
     }
   }
   let r = fa.1 - fb.1 * s.inverse();
-  if r == Val::ZERO {
-    Ok(None)
-  } else {
-    Ok(Some(aff_scale(fa, r.inverse())))
-  }
+  if r == Val::ZERO { Ok(None) } else { Ok(Some(aff_scale(fa, r.inverse()))) }
 }
 
 /// A constraint evaluated during boolean DFS.
@@ -770,25 +769,24 @@ fn check_circuit(
   //      non-boolean column, introducing a fresh virtual boolean variable `v = E`.
   let mut substs: Vec<(u32, Affine)> = vec![];
   let mut next_virt: u32 = u32::try_from(main_width).unwrap_or(u32::MAX / 2);
-  let apply_subst = |pivot: u32,
-                     repl: &Affine,
-                     lin_zeros: &mut Vec<Affine>,
-                     mul_zeros: &mut Vec<(Affine, Affine)>,
-                     direct_bool_affs: &mut BTreeSet<Affine>| {
-    for l in lin_zeros.iter_mut() {
-      *l = aff_subst(l, pivot, repl);
-    }
-    lin_zeros.retain(|l| !l.0.is_empty());
-    for (fa, fb) in mul_zeros.iter_mut() {
-      *fa = aff_subst(fa, pivot, repl);
-      *fb = aff_subst(fb, pivot, repl);
-    }
-    let updated: BTreeSet<Affine> = direct_bool_affs
-      .iter()
-      .map(|a| aff_subst(a, pivot, repl))
-      .collect();
-    *direct_bool_affs = updated;
-  };
+  let apply_subst =
+    |pivot: u32,
+     repl: &Affine,
+     lin_zeros: &mut Vec<Affine>,
+     mul_zeros: &mut Vec<(Affine, Affine)>,
+     direct_bool_affs: &mut BTreeSet<Affine>| {
+      for l in lin_zeros.iter_mut() {
+        *l = aff_subst(l, pivot, repl);
+      }
+      lin_zeros.retain(|l| !l.0.is_empty());
+      for (fa, fb) in mul_zeros.iter_mut() {
+        *fa = aff_subst(fa, pivot, repl);
+        *fb = aff_subst(fb, pivot, repl);
+      }
+      let updated: BTreeSet<Affine> =
+        direct_bool_affs.iter().map(|a| aff_subst(a, pivot, repl)).collect();
+      *direct_bool_affs = updated;
+    };
   for _ in 0..64 {
     let mut progressed = false;
     // (a) Single-column linear elimination of a non-boolean column.
@@ -844,12 +842,17 @@ fn check_circuit(
     //     column into a fresh virtual boolean variable `v = E`.
     if !progressed {
       if let Some((pivot, repl, virt)) = direct_bool_affs.iter().find_map(|e| {
-        let (&pivot, &coeff) = e.0.iter().find(|(c, _)| !boolean.contains(c))?;
+        let (&pivot, &coeff) =
+          e.0.iter().find(|(c, _)| !boolean.contains(c))?;
         let virt = next_virt;
         // `E = virt` => `coeff * pivot + rest + c = virt`
         // => `pivot = coeff⁻¹ * (virt - rest - c)`.
-        let mut m: BTreeMap<u32, Val> =
-          e.0.iter().filter(|&(&c, _)| c != pivot).map(|(&c, &v)| (c, -v)).collect();
+        let mut m: BTreeMap<u32, Val> = e
+          .0
+          .iter()
+          .filter(|&(&c, _)| c != pivot)
+          .map(|(&c, &v)| (c, -v))
+          .collect();
         m.insert(virt, Val::ONE);
         let repl = aff_scale(&(m, -e.1), coeff.inverse());
         Some((pivot, repl, virt))
@@ -992,7 +995,8 @@ fn check_circuit(
             let complete = local
               .iter()
               .filter(|zs| {
-                zs.contains(&c) && zs.iter().all(|v| *v == c || done.contains(v))
+                zs.contains(&c)
+                  && zs.iter().all(|v| *v == c || done.contains(v))
               })
               .count();
             let incident = local.iter().filter(|zs| zs.contains(&c)).count();

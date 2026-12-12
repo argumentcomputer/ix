@@ -84,6 +84,8 @@ theorem Checked.tierTyped (V : Type u) [Ix.Kernel.SetTheory V]
   rcases checked with ⟨run, _⟩
   cases run with
   | logical _ => exact ⟨[], by simp [Run.typed]⟩
-  | tiered receipt => exact (receipt.typed V).2.2
+  | tiered receipt =>
+    obtain ⟨_, _, _, _, _, _, tds, _, _, _, _, typed⟩ := receipt.typed V
+    exact ⟨tds.toList.map Prod.snd, typed⟩
 
 end Ix.HostAdmission
