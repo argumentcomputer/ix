@@ -186,9 +186,24 @@ checked 64-bit arithmetic. Only the header shapes transfer between the
 two weight models. This proof of `rowBudgetOk` requires pinning and
 `logBlowup = 2`, both tested by the program check.
 
-The transcript and shard calls still need refinement. Weak pinned
-verification also requires the serialized proof size to fit in 40 bits.
-The parent must supply every required dispatch and range check.
+**Fixed transcript.** [The limb scan](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedLimbs.lean)
+checks the transcript words against the decoded key in order.
+[The commitment reader](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedPrep.lean)
+checks the flag and reconstructs the optional digest from four words.
+[The per-shard scan](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedPinRows.lean)
+compares each active circuit's pinned width with the loaded circuit row.
+[The batch loop](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedPinLoop.lean)
+requires the headers and pin lists to end together. With those inputs
+and the sampler bound, [the transcript proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedChallenge.lean)
+recovers all three Fiat–Shamir challenges and the 56-byte shard input.
+
+**Shard loop.** [The loop proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShardLoop.lean)
+follows the observed shard calls at consecutive indices and accumulates
+their results. [`FixedExecution.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedExecution.lean)
+combines these steps. Weak pinned verification still requires
+`SampleBound 64` on the batch trace, the individual `verify_shard_fixed`
+refinement for the observed calls and a serialized proof size below
+`2^40` bytes. The parent must supply every required dispatch and range check.
 
 To evaluate the [child-key check](../Scripts/CheckIxvmChildKeys.lean) on Linux,
 build `formal-keys`, `Ix.Cert.Aggr.FixedIxvmKey`, the compiled closure manifest
@@ -197,7 +212,7 @@ artifacts in `$vm` and `$fixed`, run from the repository root
 
 ```bash
 keys=$(mktemp -d)
-lake -d IxCCAiur build IxCCAiur.Compression.Refine.Aggr.FixedBudget \
+lake -d IxCCAiur build IxCCAiur.Compression.Refine.Aggr.FixedExecution \
   IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 lake env .lake/build/bin/formal-keys --export "$keys" --ixvm-c "$vm" --aggr-c "$fixed"
 lib=.lake/packages/Blake3/.lake/build/lib
@@ -210,12 +225,14 @@ The diagnostic compares both key digests with the embedded pins before
 evaluating the key checks at widths 10 and 18. With `--fixed` it checks
 the fixed IxVM-C key, prepares the fixed program and checks the generic
 aggregation key. It checks the controller and batch function bodies and
-parameters, the populated digest constants, the four maps, the system
-reader, the budget metadata and the shared helpers. `checkProgram_eq`
+parameters, the populated digest constants, circuit and lookup tables,
+IDs, nodes, transcript words, optional commitment, pin widths, system
+reader, budget metadata and shared helpers. `checkProgram_eq`
 proves that converting the key bytes with a tail-recursive fold preserves
 the program check. Negative controls substitute the generic dispatch, remove
 selected helpers, change a digest word, add the field modulus to another
-word and change the circuit count and one row of each map in turn.
+word, change the circuit count and table rows, alter or drop a transcript
+word and change the commitment.
 This diagnostic does not run an accepted proof.
 For generic keys the diagnostic checks circuit weights in parallel.
 The Lean theorem `parallelCheck_eq` proves equivalence to `checkChildKey`
@@ -984,7 +1001,7 @@ completes direct end-to-end source refinement of all three `MultiStark.StarkShri
 `Refine.Lenient.verifyMultiStarkProofPureF` / `CompressWrapPure.verifyRootBytes` (both lenient and
 strict fuel-64) in `IxCCAiur/IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
 and composes them with the production handwritten aggregators (`MultiStark.aggregateProgram` and
-`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 334-root
+`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 342-root
 `CompiledIxVMClosureManifest`.
 
 Further gaps:

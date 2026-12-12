@@ -1,6 +1,6 @@
 import Ix.Cert.Aggr.FixedIxvmKey
 import IxCCAiur.Compression.WireBridge.FixedChild
-import IxCCAiur.Compression.Refine.Aggr.FixedBudget
+import IxCCAiur.Compression.Refine.Aggr.FixedExecution
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
 import Ix.Cli.FormalKeys
 
@@ -160,12 +160,12 @@ private def checkProgram (s : Source MultiStark.F) (raw : ByteArray)
     (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) : Bool :=
   let parsed := StarkWire.readSystem (keyBytes raw.data.toList)
   parsed.ok == 1 && Refine.Aggr.FixedBudget.check s tbl parsed.val &&
-    Refine.Aggr.FixedPolicy.programChecks s tbl
+    Refine.Aggr.FixedPolicy.programChecks s tbl && Refine.Aggr.FixedExecution.check s tbl parsed.val
 
 theorem checkProgram_eq (s : Source MultiStark.F) (raw : ByteArray)
     (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) :
-    checkProgram s raw tbl = Refine.Aggr.FixedBudget.programChecks s raw tbl := by
-  unfold checkProgram Refine.Aggr.FixedBudget.programChecks
+    checkProgram s raw tbl = Refine.Aggr.FixedExecution.programChecks s raw tbl := by
+  unfold checkProgram Refine.Aggr.FixedExecution.programChecks
   rw [keyBytes_eq]
 
 /-- Compare both fixed function bodies and their actual parameter lists
@@ -195,7 +195,25 @@ private def checkFixed (raw : ByteArray) : IO Unit := do
     throw (IO.userError "invalid fixed key length or digest width")
   let expected := Refine.Aggr.FixedBatch.tableDigest tbl
   unless checkProgram src raw tbl do
-    throw (IO.userError "fixed controller, batch, key, budget or shared helper check failed")
+    throw (IO.userError "fixed controller, batch, key, budget, transcript or shard loop check failed")
+  let system := (StarkWire.readSystem (keyBytes raw.data.toList)).val
+  let .cons word rest := system.transcriptLimbs | throw (IO.userError "missing transcript limbs")
+  let alteredWord := { word with b0 := (word.b0 + 1) % 256 }
+  if Refine.Aggr.FixedLimbs.check src (.cons alteredWord rest) ||
+      Refine.Aggr.FixedLimbs.check src rest then
+    throw (IO.userError "transcript table accepted a changed or missing limb")
+  let cap := CompressWrapPure.optCommitCap system.prepCommit
+  let changedCap : StarkWire.DigestBytesList := match cap with
+    | .nil => .cons ⟨word, word, word, word⟩ .nil
+    | .cons d _ => .cons { d with d0 := { d.d0 with b0 := (d.d0.b0 + 1) % 256 } } .nil
+  if Refine.Aggr.FixedPrep.check src changedCap then
+    throw (IO.userError "preprocessed commitment accepted a changed digest")
+  for name in ["batch_challenges_fixed", "fixed_tlimbs", "fixed_prep_cap",
+      "assert_batch_pins_shape_fixed", "assert_shard_pins_shape_fixed", "verify_shards_fixed"] do
+    let rest := src.program.functions.filter (·.name != ("FixedIxvmKey::" ++ name))
+    let missing := { src with program := { src.program with functions := rest } }
+    if Refine.Aggr.FixedExecution.check missing tbl system then
+      throw (IO.userError s!"fixed program accepted a missing {name}")
   -- Check that the comparisons use the populated tables and count. The
   -- control changes the data while retaining the original prepared source.
   let some row := tbl.circuits[0]? | throw (IO.userError "no circuits")
@@ -240,7 +258,7 @@ private def checkFixed (raw : ByteArray) : IO Unit := do
     let rest := src.program.functions.filter (·.name != helper)
     if checkController { src with program := { src.program with functions := rest } } then
       throw (IO.userError s!"controller check accepted a missing {helper}")
-  IO.println "prepared fixed aggregator passed the controller, batch, digest, table, row budget and shared helper checks"
+  IO.println "prepared fixed aggregator passed the controller, batch, digest, table, row budget, transcript and shard loop checks"
   (← IO.getStdout).flush
 
 def main (args : List String) : IO Unit := do

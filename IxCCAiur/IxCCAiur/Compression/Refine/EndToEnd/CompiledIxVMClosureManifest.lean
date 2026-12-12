@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.Refine.Aggr.FixedBudget
+import IxCCAiur.Compression.Refine.Aggr.FixedExecution
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveChoice
@@ -40,15 +40,17 @@ import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.MultiStarkAggrPcd
 
-/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (334 roots)
+/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (342 roots)
 
 Pins the full definitional closure (every definition, inductive, constructor, recursor, and
-statement type — excluding theorem proofs) of the 334 compiled-IxVM end-to-end headline roots across:
+statement type — excluding theorem proofs) of the 342 compiled-IxVM end-to-end headline roots across:
 * `StreamBindings` and `StreamDriver` (per-chip driver bounds from linked FIR evidence),
 * `CompiledIxVMAggrExtract`, `CompiledIxVMOuterAggrExtract`, `CompiledIxVMAggrChecks`, `CompiledIxVMAggrLocal`, `CompiledIxVMAggrWitness` and `CompiledIxVMAggrExecution` (whole-batch witness trees),
 * `CompiledIxVMGuarded` (guarded field soundness through the compiled driver),
 * `FixedChild`, `CompiledIxVMFixedGate`, `FixedSource`, `FixedRecursive`, `FixedClaims`, `FixedDispatch`, `FixedKeyDigest`, `FixedBatch`, `FixedPolicy` and `FixedBudget` (fixed leaf model,
   source call transfer and recursive child recovery from observed calls),
+* `FixedLimbs`, `FixedPrep`, `FixedPinRows`, `FixedPinLoop`, `FixedChallenge`, `FixedShardLoop` and
+  `FixedExecution` (the fixed transcript and traversal of the observed shards),
 * `CompiledIxVMRecursiveQrom` and `CompiledIxVMRecursiveChoice` (single-output shared-QRO composition and measured-output decoding),
 * `Refine.EndToEnd.CompiledIxVM128` (124-bit single-run and 123-bit two-run compiled IxVM `VSet`
   soundness & `no-False` headlines, default `2^39` and parametric `rowCap ≤ 2^39`),
@@ -104,7 +106,7 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CompiledIxVMClosureManifest
 
-/-- All 334 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
+/-- All 342 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
 3-stage outer STARK/EP1/constructive `LeanTiling2V1`, narrow `CompressWrap`/`FixedHop` refinements
 with kernel-checked table typing, multi-hop up to 8-hop including concrete `NarrowCW`/`NarrowFixedHop`
 wired shipped capstones, single-final-proof outer-to-inner recursive extraction, 4-stage Frontend
@@ -193,6 +195,14 @@ def roots : Array Lean.Name := #[
   ``Refine.Aggr.FixedPolicy.extract,
   ``Refine.Aggr.FixedBudget.result,
   ``Refine.Aggr.FixedBudget.extract,
+  ``Refine.Aggr.FixedLimbs.result,
+  ``Refine.Aggr.FixedPrep.result,
+  ``Refine.Aggr.FixedPinRows.result,
+  ``Refine.Aggr.FixedPinLoop.result,
+  ``Refine.Aggr.FixedChallenge.transcript,
+  ``Refine.Aggr.FixedShardLoop.shards,
+  ``Refine.Aggr.FixedExecution.calls,
+  ``Refine.Aggr.FixedExecution.extract,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom_eight,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.noChild_le,
@@ -479,7 +489,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "3880fbcb99db8370388f0b8151c397e6682399f9c178287537876950ce3f754b"
+def pinnedDigest : String := "34e66ecef983e65c91fffd4a91e813a9881f5dd550fde1e6168fddd413c35c17"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

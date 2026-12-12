@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMGuarded
-import IxCCAiur.Compression.Refine.Aggr.FixedBudget
+import IxCCAiur.Compression.Refine.Aggr.FixedExecution
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
@@ -859,6 +859,24 @@ theorem nonempty_fixed_child_controls :
       (∀ s : Source _root_.MultiStark.F,
         s.program.sourceFunction? "FixedIxvmKey::verify_batch_fixed" = none →
         Refine.Aggr.FixedBatch.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl sys,
+        s.program.sourceFunction? "FixedIxvmKey::batch_challenges_fixed" = none →
+        Refine.Aggr.FixedExecution.check s tbl sys ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) tl,
+        s.program.sourceFunction? "FixedIxvmKey::fixed_tlimbs" = none →
+        Refine.Aggr.FixedLimbs.check s tl ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) cap,
+        s.program.sourceFunction? "FixedIxvmKey::fixed_prep_cap" = none →
+        Refine.Aggr.FixedPrep.check s cap ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl C I,
+        s.program.sourceFunction? "FixedIxvmKey::assert_shard_pins_shape_fixed" = none →
+        Refine.Aggr.FixedPinRows.check s tbl C I ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) C,
+        s.program.sourceFunction? "FixedIxvmKey::assert_batch_pins_shape_fixed" = none →
+        Refine.Aggr.FixedPinLoop.check s C ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::verify_shards_fixed" = none →
+        Refine.Aggr.FixedShardLoop.check s ≠ true) ∧
       Refine.Aggr.FixedBudget.countCheck (sampleTable 0 4) 0 .nil = true ∧
       (∀ (s : Source _root_.MultiStark.F) tbl sys,
         s.program.sourceFunction? "FixedIxvmKey::assert_row_budget_fixed" = none →
@@ -895,7 +913,7 @@ theorem nonempty_fixed_child_controls :
           ChildBatch (cs₂.length + 1) kb cb h' r)) := by
   refine ⟨by decide +kernel, by decide +kernel, by decide +kernel,
     fun _ _ _ _ ok => Refine.EndToEnd.CompiledIxVMGuarded.capRows ok, fun _ _ => rfl,
-    WireBridge.FixedChild.reject_empty_claims, ?_, ?_, ?_, ?_, rfl, ?_,
+    WireBridge.FixedChild.reject_empty_claims, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_,
     rfl, rfl, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
     by decide +kernel, by decide +kernel, ?_, ?_, ?_, ?_, ?_⟩
   · intro dv r h h' cs bound ob
@@ -910,6 +928,37 @@ theorem nonempty_fixed_child_controls :
     contradiction
   · intro s missing checked
     have present := (Refine.Aggr.FixedBatch.lookups checked).2
+    rw [missing] at present
+    contradiction
+  · intro s tbl sys missing checked
+    simp only [Refine.Aggr.FixedExecution.check, Refine.Aggr.FixedChallenge.check,
+      Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tl missing checked
+    simp only [Refine.Aggr.FixedLimbs.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.2.1
+    rw [missing] at present
+    contradiction
+  · intro s cap missing checked
+    simp only [Refine.Aggr.FixedPrep.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl C I missing checked
+    simp only [Refine.Aggr.FixedPinRows.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s C missing checked
+    simp only [Refine.Aggr.FixedPinLoop.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedShardLoop.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
     rw [missing] at present
     contradiction
   · intro s tbl sys missing checked
