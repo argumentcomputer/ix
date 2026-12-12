@@ -32,14 +32,16 @@ structure State (F : Type) where
 
 abbrev Build (F : Type) := StateT (State F) (Except String)
 
-def core (action : Optimized.Compiler.Build F α) : Build F α := do
-  let state ← get
-  let (value, next) ← liftM (action.run state.core)
-  set { state with core := next }
-  return value
+def core (action : Optimized.Compiler.Build F α) : Build F α := fun s =>
+  match s with
+  | ⟨c, steps, nextHint⟩ =>
+      match action c with
+      | .error e => .error e
+      | .ok (value, next) => .ok (value, ⟨next, steps, nextHint⟩)
 
-def emit (scope : ScopeId) (operation : Operation F) : Build F Unit :=
-  modify fun state => { state with steps := state.steps.push ⟨scope, operation⟩ }
+def emit (scope : ScopeId) (operation : Operation F) : Build F Unit := fun s =>
+  match s with
+  | ⟨c, steps, nextHint⟩ => .ok ((), ⟨c, steps.push ⟨scope, operation⟩, nextHint⟩)
 
 def capture (action : Build F α) : Build F (α × Array (Step F)) := do
   let previous := (← get).steps
@@ -300,7 +302,7 @@ def function [Field F] [DecidableEq F] (program : Program F) (config : Config)
     if validateInputs then
       for value in inputs do validateValue program.enums 0 (value.map Polynomial.var)
     let locals := (fn.params.map Prod.fst).zip (inputs.map (WireValue.map Polynomial.var))
-    let _ ← lower program fn.name locals 0 fn.body (some output)
+    let _ ← lower program fn.name locals 0 (Optimized.SimplifyExpr.simplify program.enums fn.body) (some output)
     return (inputs, output)
   let ((inputs, output), state) ← build.run { core := { config, scopes := #[⟨.const 1, []⟩] } }
   let c := state.core
@@ -308,6 +310,228 @@ def function [Field F] [DecidableEq F] (program : Program F) (config : Config)
   let original ← Optimized.Compiler.function program config fn validateInputs
   unless chip == original do throw s!"trace lowering differs from certified lowering in {fn.name}"
   return ⟨chip, state.steps, state.nextHint⟩
+
+/-! ## O(1)-Indexed Fast Companion Lowering (cross-checked against certified `functionFast`) -/
+
+def freshValueCtx (ctx : Optimized.Compiler.Ctx F) (role : Role) (type : Ty) :
+    Build F (WireValue Witness) := core (Optimized.Compiler.freshValueCtx ctx role type)
+def splitValuesCtx (ctx : Optimized.Compiler.Ctx F) (types : List Ty) (words : List α) :
+    Build F (List (WireValue α)) := core (Optimized.Compiler.splitValuesCtx ctx types words)
+def patternCtx [Field F] (ctx : Optimized.Compiler.Ctx F) (pat : Pattern F) (value : Symbolic F) :
+    Build F (List (Polynomial F) × Locals F) := core (Optimized.Compiler.patternCtx ctx pat value)
+def destinationCtx (ctx : Optimized.Compiler.Ctx F) (scope : ScopeId) (type : Ty)
+    (target : Option (WireValue Witness)) : Build F (WireValue Witness) :=
+  core (Optimized.Compiler.destinationCtx ctx scope type target)
+
+def choiceFast [Field F] (scope : ScopeId) (tests : List (List (Polynomial F))) : Build F (List ScopeId) := fun s =>
+  match s with
+  | ⟨c, steps, nextHint⟩ =>
+      let first := c.roles.size
+      match Optimized.Compiler.choiceFast scope tests.length c with
+      | .error e => .error e
+      | .ok (children, next) =>
+          .ok (children, ⟨next, steps.push ⟨scope, .choose ((List.range tests.length).map (first + ·)) tests⟩, nextHint⟩)
+
+def failureFast [Field F] (scope : ScopeId) (conditions : List (Polynomial F)) : Build F Unit := fun s =>
+  match s with
+  | ⟨c, steps, nextHint⟩ =>
+      let first := c.roles.size
+      match Optimized.Compiler.failure scope conditions c with
+      | .error e => .error e
+      | .ok ((), next) =>
+          .ok ((), ⟨next, steps.push ⟨scope, .failure ((List.range conditions.length).map (first + ·)) conditions⟩, nextHint⟩)
+
+mutual
+  def lowerFast [Field F] [DecidableEq F] (ctx : Optimized.Compiler.Ctx F) (function : String)
+      (locals : Locals F) (scope : ScopeId) (expr : Expr F)
+      (target : Option (WireValue Witness) := none) : Build F (Symbolic F) := do
+    let step : Build F (Symbolic F) := do
+      match expr with
+      | .literal value => pure (WireValue.field (.const value))
+      | .var name => do
+          let some (_, value) := locals.find? (·.1 == name) | throw s!"unbound variable {name}"
+          pure value
+      | .tuple items => do
+          pure (.tuple (← lowerArgsFast ctx function locals scope items))
+      | .construct name ctor args => do
+          let some definition := ctx.enumMap[name]? | throw "unknown enum"
+          let index := definition.constructors.findIdx (·.name == ctor)
+          let some constructor := definition.constructors[index]? | throw "unknown constructor"
+          let values ← lowerArgsFast ctx function locals scope args
+          if values.map WireValue.type ≠ constructor.fields then throw "constructor argument types"
+          let width ← liftM (ctx.typeWidth (.enum name))
+          let payload := values.flatMap WireValue.words
+          let tagWidth := Layout.tagWidth definition.constructors.length
+          if payload.length + tagWidth > width then throw "constructor payload width"
+          pure ⟨.enum name, Layout.enumWords definition.constructors.length (.const (index : F))
+            (payload ++ List.replicate (width - tagWidth - payload.length) (.const 0))⟩
+      | .project operand index => do
+          let value ← lowerFast ctx function locals scope operand
+          let .tuple types := value.type | throw "non-tuple projection"
+          let items ← splitValuesCtx ctx types value.words
+          let some result := items[index]? | throw "projection out of bounds"
+          pure result
+      | .letValue pat value body => do
+          let value ← lowerFast ctx function locals scope value
+          let (conditions, bindings) ← patternCtx ctx pat value
+          for condition in conditions do equation scope condition
+          lowerFast ctx function (bindings ++ locals) scope body target
+      | .store operand => do
+          let value ← lowerFast ctx function locals scope operand
+          let result ← destinationCtx ctx scope (.ptr value.type) target
+          let [address] := result.words | throw "pointer width"
+          emit scope (.store value.type value.words address)
+          core <| modify fun state => { state with cells := state.cells.push ⟨scope, .var address, value⟩ }
+          pure (result.map Polynomial.var)
+      | .load operand => do
+          let pointer ← lowerFast ctx function locals scope operand
+          let ⟨.ptr type, [address]⟩ := pointer | throw "non-pointer load"
+          let result ← destinationCtx ctx scope type target
+          let value := result.map Polynomial.var
+          emit scope (.load type address result.words)
+          core <| modify fun state => { state with cells := state.cells.push ⟨scope, address, value⟩ }
+          pure value
+      | .neg operand => do
+          pure (.field (.sub (.const 0) (← asField (← lowerFast ctx function locals scope operand))))
+      | .hint type key channel => do
+          let key ← lowerFast ctx function locals scope key
+          let site ← modifyGet fun state => (state.nextHint, { state with nextHint := state.nextHint + 1 })
+          if !ctx.typePointerFree type then throw "hint result contains pointers"
+          let result ← destinationCtx ctx scope type target
+          emit scope (.hint site type key.type key.words result.words channel)
+          validateValue ctx.program.enums scope (result.map Polynomial.var)
+          pure (result.map Polynomial.var)
+      | .assertEq _ left right => do
+          let left ← lowerFast ctx function locals scope left
+          let right ← lowerFast ctx function locals scope right
+          if !ctx.typePointerFree left.type then throw "assertion contains pointers"
+          equalValue scope left right
+          pure (.tuple [])
+      | .ptrEq left right => do
+          let ⟨.ptr t₁, [a₁]⟩ ← lowerFast ctx function locals scope left | throw "non-pointer ptr_eq"
+          let ⟨.ptr t₂, [a₂]⟩ ← lowerFast ctx function locals scope right | throw "non-pointer ptr_eq"
+          if t₁ ≠ t₂ then throw "mismatched pointer types in ptr_eq"
+          let diff := Polynomial.sub a₁ a₂
+          let [eqBranch, neqBranch] ← choiceFast scope [[diff], []] | throw "ptr_eq choice"
+          equation eqBranch diff
+          failureFast neqBranch [diff]
+          let eqScope ← core (Optimized.Compiler.getScope eqBranch)
+          pure (.field eqScope.activation)
+      | .binary op left right => do
+          let left ← asField (← lowerFast ctx function locals scope left)
+          let right ← asField (← lowerFast ctx function locals scope right)
+          match op with
+          | .add => pure (.field (.add left right))
+          | .sub => pure (.field (.sub left right))
+          | .mul => pure (.field (.mul left right))
+          | .div =>
+              match right.constantInverse? with
+              | some inverse => pure (.field (.mul left (.const inverse)))
+              | none => do
+                  let inverse ← fresh (.auxiliary scope)
+                  emit scope (.inverse inverse right)
+                  equation scope (.sub (.mul right (.var inverse)) (.const 1))
+                  pure (.field (.mul left (.var inverse)))
+      | .call name args => do
+          let some callee := ctx.sigMap[name]? | throw s!"unknown function {name}"
+          let args ← lowerArgsFast ctx function locals scope args
+          if args.map WireValue.type ≠ callee.params.map Prod.snd then throw "call argument types"
+          let result ← destinationCtx ctx scope callee.result target
+          emit scope (.call name (args.flatMap WireValue.words) result.words)
+          core <| modify fun state => { state with calls := state.calls.push ⟨scope, name, args, result⟩ }
+          pure (result.map Polynomial.var)
+      | .matchValue scrutinee arms => do
+          let _ ← liftM ((Circuit.Compiler.checkPatterns ctx.program.enums function arms []).mapError reprStr)
+          let type ← match target with
+            | some dest => pure dest.type
+            | none =>
+                match Optimized.Compiler.inferTypeSpine ctx
+                    (locals.map fun (name, value) => (name, value.type)) expr with
+                | some t => pure t
+                | none => liftM ((inferType ctx.program function
+                    (locals.map fun (name, value) => (name, value.type)) expr).mapError reprStr)
+          let scrutinee ← lowerFast ctx function locals scope scrutinee
+          let result ← destinationCtx ctx scope type target
+          let retained := Optimized.Compiler.retainArmsFast ctx.enumMap arms
+          let tests ← retained.mapM fun (pat, _) => return (← patternCtx ctx pat scrutinee).1
+          let branches ← choiceFast scope tests
+          lowerArmsFast ctx function locals scrutinee result branches arms []
+          pure (result.map Polynomial.var)
+    let value ← step
+    if let some result := target then
+      emit scope (.assign result.words value.words)
+      equalValue scope (result.map Polynomial.var) value
+      return result.map Polynomial.var
+    return value
+  termination_by sizeOf expr
+
+  def lowerArgsFast [Field F] [DecidableEq F] (ctx : Optimized.Compiler.Ctx F) (function : String)
+      (locals : Locals F) (scope : ScopeId) (args : List (Expr F)) : Build F (List (Symbolic F)) := do
+    match args with
+    | [] => return []
+    | arg :: rest => return (← lowerFast ctx function locals scope arg) ::
+        (← lowerArgsFast ctx function locals scope rest)
+  termination_by sizeOf args
+
+  def lowerArmsFast [Field F] [DecidableEq F] (ctx : Optimized.Compiler.Ctx F) (function : String)
+      (locals : Locals F) (scrutinee : Symbolic F) (result : WireValue Witness)
+      (scopes : List ScopeId) (arms : List (Pattern F × Expr F))
+      (previous : List (List (Polynomial F))) : Build F Unit := do
+    match scopes, arms with
+    | [], [] => pure ()
+    | scope :: scopes, (pat, body) :: rest => do
+        let (conditions, bindings) ← patternCtx ctx pat scrutinee
+        for condition in conditions do equation scope condition
+        for earlier in previous do failureFast scope earlier
+        let _ ← lowerFast ctx function (bindings ++ locals) scope body (some result)
+        if Optimized.Compiler.irrefutableFast ctx.enumMap pat then
+          modify fun state => { state with nextHint := state.nextHint + (rest.map fun (_, body) => hintCount body).sum }
+        else lowerArmsFast ctx function locals scrutinee result scopes rest (previous ++ [conditions])
+    | _, _ => throw "branch scope mismatch"
+  termination_by sizeOf arms
+end
+
+/-- O(S) linear-time companion lowering reusing a precomputed `Optimized.Compiler.Ctx F`
+and cross-checked against `Optimized.Compiler.functionFast` (proved equal to certified
+`Optimized.Compiler.function` under `typecheck program = .ok ()`). -/
+def functionFast [Field F] [DecidableEq F] (ctx : Optimized.Compiler.Ctx F) (config : Config)
+    (fn : Function F) (validateInputs : Bool := true) : Except String (Result F) := do
+  let build : Build F (List (WireValue Witness) × WireValue Witness) := do
+    let inputs ← (fn.params.map Prod.snd).mapM (freshValueCtx ctx .input)
+    let output ← freshValueCtx ctx .output fn.result
+    if validateInputs then
+      for value in inputs do validateValue ctx.program.enums 0 (value.map Polynomial.var)
+    let locals := (fn.params.map Prod.fst).zip (inputs.map (WireValue.map Polynomial.var))
+    let _ ← lowerFast ctx fn.name locals 0 (Optimized.SimplifyExpr.simplifyFast ctx.enumMap fn.body) (some output)
+    return (inputs, output)
+  let ((inputs, output), state) ← build.run { core := { config, scopes := #[⟨.const 1, []⟩] } }
+  let c := state.core
+  let chip := ScopedChip.mk fn.name inputs output c.roles c.aliases c.scopes c.equations c.calls c.cells c.choices
+  let original ← Optimized.Compiler.functionFast ctx config fn validateInputs
+  if chip = original then
+    return ⟨chip, state.steps, state.nextHint⟩
+  else
+    throw s!"trace lowering differs from certified lowering in {fn.name}"
+
+/-- Any chip returned by `Trace.Compiler.functionFast` equals the certified
+`Optimized.Compiler.function` output (by the runtime equality check plus
+`Optimized.Compiler.functionFast_eq`). -/
+theorem functionFast_chip_eq [Field F] [DecidableEq F] {program : Program F}
+    (htc : typecheck program = .ok ()) {config : Config} {fn : Function F}
+    (hmem : fn ∈ program.functions) {validateInputs : Bool} {res : Result F}
+    (h : functionFast (Optimized.Compiler.Ctx.ofProgram program) config fn validateInputs = .ok res) :
+    Optimized.Compiler.function program config fn validateInputs = .ok res.chip := by
+  unfold functionFast at h
+  dsimp only at h
+  obtain ⟨⟨⟨inputs, output⟩, state⟩, _, rest₁⟩ := except_bind_ok.mp h
+  obtain ⟨original, horig, rest₂⟩ := except_bind_ok.mp rest₁
+  split at rest₂
+  · rename_i heq
+    obtain rfl := except_pure_ok.mp rest₂
+    dsimp only
+    rw [heq, ← Optimized.Compiler.functionFast_eq htc config hmem validateInputs]
+    exact horig
+  · cases rest₂
 
 end Compiler
 end Aiur.Trace

@@ -53,6 +53,12 @@
 //! device planning does not reserve the record beside the proving peak.
 //! `AIUR_GPU_TRACE_RELEASE=0` pins the record instead; device planning then
 //! charges it.
+//!
+//! When `multi-stark` falls back to host row downloads via
+//! [`DeviceTrace::write_rows`], rows are populated and downloaded in bounded
+//! 64 MiB GPU scratch tiles (`WRITE_ROWS_TILE_BYTES`), halving the tile size
+//! and trimming cached CUDA pools on allocation failure so fallback never
+//! requires a single multi-GiB temporary device buffer.
 use super::{
   planning::HostCause,
   streaming::{BatchLayout, ShardLayout},
@@ -61,6 +67,7 @@ use super::{
 use crate::{
   Execution,
   bytecode::Type,
+  execute::ShardedMode,
   hints::{ArenaData, DeviceArenas},
   query::Stored,
   trace::{
@@ -85,11 +92,15 @@ const POLY_VAR: u32 = 1;
 const POLY_ADD: u32 = 2;
 const POLY_SUB: u32 = 3;
 const POLY_MUL: u32 = 4;
+/// Must match `POLY_STACK` in `cuda/population.cu`.
+const POLY_STACK: usize = 256;
 
 /// The hint kind of a read of a record's advice arenas, after the word
 /// hints of [`crate::trace::DEVICE_HINTS`] (`HINT_ARENA_READ` in
 /// `cuda/population.cu`).
-const HINT_ARENA_READ: u32 = 6;
+const HINT_ARENA_READ: u32 = 8;
+const _: () =
+  assert!(crate::trace::DEVICE_HINTS.len() == HINT_ARENA_READ as usize);
 
 /// The depth column word of a circuit without one.
 const NO_COLUMN: u32 = u32::MAX;
@@ -146,7 +157,7 @@ struct AiurCircuit {
   member_count: u32,
   width: u32,
   scratch: u32,
-  pad: u32,
+  lanes: u32,
 }
 
 #[repr(C)]
@@ -188,6 +199,17 @@ unsafe extern "C" {
     source: *const c_void,
     bytes: usize,
   ) -> i32;
+  fn aiur_gpu_upload_async(
+    device: i32,
+    destination: *mut c_void,
+    source: *const c_void,
+    bytes: usize,
+  ) -> i32;
+  fn aiur_gpu_stream_synchronize(device: i32) -> i32;
+  fn aiur_gpu_event_create(device: i32, output: *mut *mut c_void) -> i32;
+  fn aiur_gpu_event_destroy(device: i32, event: *mut c_void) -> i32;
+  fn aiur_gpu_event_record(device: i32, event: *mut c_void) -> i32;
+  fn aiur_gpu_event_synchronize(device: i32, event: *mut c_void) -> i32;
   fn aiur_gpu_download(
     device: i32,
     destination: *mut c_void,
@@ -245,11 +267,11 @@ fn check(status: i32, what: &str) -> Result<(), String> {
   Err(format!("{what}: CUDA error {status} ({})", message.to_string_lossy()))
 }
 
-/// The device bytes a shard may plan to hold: the device's memory minus the
-/// reserve multi-stark keeps free when it admits a phase
-/// (`MULTI_STARK_CUDA_MIN_FREE_BYTES`, by default none).
-/// Planning against the same bound multi-stark admits against keeps a
-/// planned shard from spilling.
+/// The device bytes a shard may plan to hold: the device's memory minus a
+/// safety reserve for CUDA context/driver/mempool headroom (by default
+/// [`planning::DEFAULT_CUDA_MEMORY_RESERVE_BYTES`], capped at 1/8 of total
+/// VRAM on smaller GPUs, or the explicit byte count in
+/// `MULTI_STARK_CUDA_MIN_FREE_BYTES` when set).
 pub(super) fn memory_budget(device: i32) -> Result<u64, String> {
   let (mut free, mut total) = (0usize, 0usize);
   // SAFETY: both output pointers refer to initialized, writable values.
@@ -258,15 +280,17 @@ pub(super) fn memory_budget(device: i32) -> Result<u64, String> {
     "GPU memory information",
   )?;
   let total = total as u64;
-  let reserve = match std::env::var("MULTI_STARK_CUDA_MIN_FREE_BYTES") {
-    Ok(value) => value.parse::<u64>().map_err(|_| {
+  let reserve_override = match std::env::var("MULTI_STARK_CUDA_MIN_FREE_BYTES")
+  {
+    Ok(value) => Some(value.parse::<u64>().map_err(|e| {
       format!(
-        "MULTI_STARK_CUDA_MIN_FREE_BYTES must be a byte count, not {value:?}"
+        "MULTI_STARK_CUDA_MIN_FREE_BYTES must be a byte count, not {value:?}: {e}"
       )
-    })?,
-    Err(_) => 0,
+    })?),
+    Err(std::env::VarError::NotPresent) => None,
+    Err(e) => return Err(format!("MULTI_STARK_CUDA_MIN_FREE_BYTES: {e}")),
   };
-  Ok(total.saturating_sub(reserve))
+  Ok(planning::cuda_memory_budget_from_total(total, reserve_override))
 }
 
 /// Free bytes on `device`, or zero if the query fails.
@@ -276,6 +300,38 @@ fn device_free(device: i32) -> u64 {
   let status = unsafe { aiur_gpu_memory_info(device, &mut free, &mut total) };
   if status == 0 { free as u64 } else { 0 }
 }
+
+/// Total VRAM bytes on `device`, or `None` if the query fails.
+pub(super) fn device_total_bytes(device: i32) -> Option<u64> {
+  let (mut free, mut total) = (0usize, 0usize);
+  // SAFETY: both output pointers refer to initialized, writable values.
+  let status = unsafe { aiur_gpu_memory_info(device, &mut free, &mut total) };
+  (status == 0 && total > 0).then_some(total as u64)
+}
+
+/// CUDA runtime status code for `cudaErrorMemoryAllocation`.
+const CUDA_ERROR_MEMORY_ALLOCATION: i32 = 2;
+
+/// Maximum GPU scratch tile size used when downloading host-requested rows in
+/// [`DeviceTrace::write_rows`]. Keeping each tile bounded (64 MiB) avoids
+/// multi-GiB temporary device allocations when multi-stark falls back to host
+/// `write_rows` under tight VRAM pressure.
+const WRITE_ROWS_TILE_BYTES: usize = 64 << 20;
+
+/// Target aligned host-cache chunk size (8 MiB) for small host-side
+/// [`DeviceTrace::write_rows`] requests (e.g. `multi-stark`'s 512 KiB Rayon
+/// pinning tiles). Amortizes GPU launches and stream synchronizations (~16×
+/// larger than 512 KiB) while fitting `2×` active chunks per worker thread.
+const WRITE_ROWS_CACHE_CHUNK_BYTES: usize = 8 << 20;
+
+/// Baseline upper bound (512 MiB) on cached host chunks retained per
+/// [`DeviceTrace`]; scaled up if needed so every Rayon worker has `2×` chunk
+/// headroom without FIFO thrashing.
+const WRITE_ROWS_CACHE_MAX_BYTES: usize = 512 << 20;
+
+/// Maximum evicted chunk buffers kept page-faulted for immediate reuse by
+/// [`HostChunkCache`], avoiding repeated `mmap`/`munmap` TLB shootdowns.
+const WRITE_ROWS_CACHE_SPARE_BUFFERS: usize = 4;
 
 /// A device allocation, freed on drop.
 struct Buffer {
@@ -289,10 +345,17 @@ impl Buffer {
   fn new(device: i32, bytes: usize) -> Result<Self, String> {
     let mut pointer = std::ptr::null_mut();
     // SAFETY: the out-pointer is valid for writing.
-    check(
-      unsafe { aiur_gpu_malloc(device, bytes, &raw mut pointer) },
-      "GPU population allocation",
-    )?;
+    let mut status =
+      unsafe { aiur_gpu_malloc(device, bytes, &raw mut pointer) };
+    if status == CUDA_ERROR_MEMORY_ALLOCATION {
+      // Return idle default-pool pages retained by other streams/provers to
+      // the driver before retrying the allocation once.
+      multi_stark::cuda::release_device_memory();
+      pointer = std::ptr::null_mut();
+      // SAFETY: the out-pointer is valid for writing.
+      status = unsafe { aiur_gpu_malloc(device, bytes, &raw mut pointer) };
+    }
+    check(status, "GPU population allocation")?;
     Ok(Self { device, pointer })
   }
   fn upload<T: Copy>(device: i32, data: &[T]) -> Result<Self, String> {
@@ -375,20 +438,216 @@ impl Drop for Staging {
 /// [`STAGING_POOL`] are kept; concurrent uploads beyond that allocate their
 /// own and free them afterwards.
 static STAGING: Mutex<Vec<Staging>> = Mutex::new(Vec::new());
-const STAGING_POOL: usize = 4;
+const STAGING_POOL: usize = 8;
 
-impl Buffer {
-  /// Copies `pieces`, concatenated, to this buffer from word `offset` on.
-  /// The driver stages pageable copies one at a time, at about the same
-  /// rate however many threads issue them; packing into page-locked memory
-  /// in parallel and copying from there runs at host memory and link speed.
+fn take_staging() -> Result<Staging, String> {
+  if let Some(staging) =
+    STAGING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop()
+  {
+    return Ok(staging);
+  }
+  Ok(Staging(host_alloc(
+    STAGING_WORDS * 8,
+    "GPU population staging allocation",
+  )?))
+}
+
+fn return_staging(staging: Staging) {
+  let mut pool =
+    STAGING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+  if pool.len() < STAGING_POOL {
+    pool.push(staging);
+  }
+}
+
+/// A non-timing CUDA event used to fence double-buffered async staging copies
+/// on the calling thread's per-thread stream.
+struct CudaEvent {
+  device: i32,
+  handle: *mut c_void,
+}
+
+impl CudaEvent {
+  fn new(device: i32) -> Result<Self, String> {
+    let mut handle = std::ptr::null_mut();
+    // SAFETY: `handle` is a valid writable out-pointer.
+    check(
+      unsafe { aiur_gpu_event_create(device, &raw mut handle) },
+      "GPU population upload event creation",
+    )?;
+    Ok(Self { device, handle })
+  }
+  fn record(&self) -> Result<(), String> {
+    // SAFETY: `self.handle` was created by `aiur_gpu_event_create` on `self.device`.
+    check(
+      unsafe { aiur_gpu_event_record(self.device, self.handle) },
+      "GPU population upload event record",
+    )
+  }
+  fn synchronize(&self) -> Result<(), String> {
+    // SAFETY: `self.handle` was created by `aiur_gpu_event_create` on `self.device`.
+    check(
+      unsafe { aiur_gpu_event_synchronize(self.device, self.handle) },
+      "GPU population upload event synchronization",
+    )
+  }
+}
+
+impl Drop for CudaEvent {
+  fn drop(&mut self) {
+    // SAFETY: created by `aiur_gpu_event_create` on `self.device`, destroyed once.
+    unsafe { aiur_gpu_event_destroy(self.device, self.handle) };
+  }
+}
+
+/// Batched asynchronous H2D uploader sharing at most two page-locked staging
+/// buffers from [`STAGING`] across an entire record or arena upload, replacing
+/// per-table `cudaStreamSynchronize` barriers with a single stream sync at
+/// [`Self::finish`] (or on drop).
+///
+/// Small tables and descriptor arrays pack consecutively into the active
+/// [`STAGING_WORDS`]-word pinned buffer and enqueue `aiur_gpu_upload_async`
+/// immediately with zero synchronization; only when the active staging buffer
+/// fills does it record an event and flip to the second staging buffer,
+/// overlapping host packing with PCIe DMA and subsequent stream kernels.
+struct UploadBatch {
+  device: i32,
+  staging: [Option<Staging>; 2],
+  events: Option<[CudaEvent; 2]>,
+  in_flight: [bool; 2],
+  slot: usize,
+  /// Used 8-byte words in `staging[slot]`.
+  pos: usize,
+  /// Whether [`Self::finish`] has already synchronized the stream.
+  finished: bool,
+}
+
+impl UploadBatch {
+  fn new(device: i32) -> Self {
+    Self {
+      device,
+      staging: [None, None],
+      events: None,
+      in_flight: [false; 2],
+      slot: 0,
+      pos: 0,
+      finished: false,
+    }
+  }
+
+  fn ensure_slot(&mut self, slot: usize) -> Result<*mut u64, String> {
+    if self.staging[slot].is_none() {
+      self.staging[slot] = Some(take_staging()?);
+    }
+    Ok(
+      self.staging[slot]
+        .as_ref()
+        .expect("staging slot initialized above")
+        .0
+        .as_ptr(),
+    )
+  }
+
+  fn flip(&mut self) -> Result<(), String> {
+    if self.events.is_none() {
+      self.events =
+        Some([CudaEvent::new(self.device)?, CudaEvent::new(self.device)?]);
+    }
+    let Some(events) = &self.events else {
+      unreachable!("events initialized above");
+    };
+    events[self.slot].record()?;
+    self.in_flight[self.slot] = true;
+    self.slot ^= 1;
+    self.pos = 0;
+    if self.in_flight[self.slot] {
+      events[self.slot].synchronize()?;
+      self.in_flight[self.slot] = false;
+    }
+    let _ = self.ensure_slot(self.slot)?;
+    Ok(())
+  }
+
+  fn reserve_words(&mut self, words: usize) -> Result<*mut u64, String> {
+    debug_assert!(words > 0 && words <= STAGING_WORDS);
+    if self.pos + words > STAGING_WORDS {
+      self.flip()?;
+    }
+    let base = self.ensure_slot(self.slot)?;
+    // SAFETY: `self.pos + words <= STAGING_WORDS`, and no in-flight DMA reads
+    // `staging[self.slot][self.pos..STAGING_WORDS]`.
+    Ok(unsafe { base.add(self.pos) })
+  }
+
+  /// Copies `data` into `buffer` starting at byte offset zero, chunked through
+  /// the pinned staging buffers.
+  fn write_slice<T: Copy>(
+    &mut self,
+    buffer: &Buffer,
+    data: &[T],
+  ) -> Result<(), String> {
+    let total_bytes = size_of_val(data);
+    if total_bytes == 0 {
+      return Ok(());
+    }
+    debug_assert_eq!(self.device, buffer.device);
+    let src = data.as_ptr().cast::<u8>();
+    let max_bytes = STAGING_WORDS * 8;
+    let mut done = 0usize;
+    while done < total_bytes {
+      let avail_words = STAGING_WORDS - self.pos;
+      let remaining_bytes = total_bytes - done;
+      let chunk_bytes = if remaining_bytes <= avail_words * 8 {
+        remaining_bytes
+      } else if avail_words >= (1 << 16) {
+        // Fill remaining >= 512 KiB before flipping to avoid wasted tail space.
+        avail_words * 8
+      } else {
+        self.flip()?;
+        remaining_bytes.min(max_bytes)
+      };
+      let words = chunk_bytes.div_ceil(8);
+      let dst_staging = self.reserve_words(words)?;
+      // SAFETY: `dst_staging` holds `words * 8 >= chunk_bytes` writable bytes
+      // in our pinned staging buffer, `src + done` holds `chunk_bytes` valid
+      // bytes of `data`, and `buffer` holds `total_bytes` bytes.
+      unsafe {
+        std::ptr::copy_nonoverlapping(
+          src.add(done),
+          dst_staging.cast::<u8>(),
+          chunk_bytes,
+        );
+        check(
+          aiur_gpu_upload_async(
+            self.device,
+            buffer.pointer.cast::<u8>().add(done).cast(),
+            dst_staging.cast(),
+            chunk_bytes,
+          ),
+          "GPU population upload",
+        )?;
+      }
+      self.pos += words;
+      done += chunk_bytes;
+    }
+    Ok(())
+  }
+
+  /// Allocates a device buffer sized for `data` and enqueues its pinned H2D
+  /// copy on the calling thread's stream.
+  fn upload<T: Copy>(&mut self, data: &[T]) -> Result<Buffer, String> {
+    let buffer = Buffer::new(self.device, size_of_val(data))?;
+    self.write_slice(&buffer, data)?;
+    Ok(buffer)
+  }
+
+  /// Copies `pieces`, concatenated, into `buffer` from word `offset` on.
   ///
-  /// `parallel` packs on the current Rayon pool. Callers holding a lock
-  /// that pool workers can wait on must pass `false`: a worker blocked in
-  /// a parallel loop may run any queued job, including one that waits on
-  /// that same lock.
+  /// `parallel` packs on scoped OS threads (never Rayon), so callers holding
+  /// the device record's state lock cannot deadlock against queued tile jobs.
   fn write_staged<T: Copy + Into<u64> + Sync>(
-    &self,
+    &mut self,
+    buffer: &Buffer,
     offset: usize,
     pieces: &[&[T]],
     parallel: bool,
@@ -397,28 +656,25 @@ impl Buffer {
     if total == 0 {
       return Ok(());
     }
-    let staging =
-      STAGING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop();
-    let staging = match staging {
-      Some(staging) => staging,
-      None => Staging(host_alloc(
-        STAGING_WORDS * 8,
-        "GPU population staging allocation",
-      )?),
-    };
+    debug_assert_eq!(self.device, buffer.device);
+    let avail = STAGING_WORDS - self.pos;
+    if total > avail && (total <= STAGING_WORDS || avail < (1 << 16)) {
+      self.flip()?;
+    }
     // Pieces split at batch boundaries and into parallel-sized parts.
     const PART: usize = 1 << 17;
     let mut parts = Vec::new();
     let mut batch_start = offset;
-    let mut used = 0;
-    let mut result = Ok(());
-    let flush = |parts: &mut Vec<(usize, &[T])>,
+    let mut used = 0usize;
+    let flush = |batch: &mut Self,
+                 parts: &mut Vec<(usize, &[T])>,
                  used: &mut usize,
                  batch_start: &mut usize|
      -> Result<(), String> {
-      let base = staging.0.as_ptr() as usize;
-      let copy = |&(at, piece): &(usize, &[T])| {
-        // SAFETY: each part has its own range within the staging buffer.
+      let buf_ptr = batch.reserve_words(*used)?;
+      let base = buf_ptr as usize;
+      let copy = move |&(at, piece): &(usize, &[T])| {
+        // SAFETY: each part has its own range within the staging slice.
         let words = unsafe {
           std::slice::from_raw_parts_mut(
             (base as *mut u64).add(at),
@@ -429,70 +685,74 @@ impl Buffer {
           *word = value.into();
         }
       };
-      #[cfg(feature = "parallel")]
-      if parallel {
-        parts.par_iter().for_each(copy);
+      if parallel && *used >= (1 << 18) && parts.len() > 1 {
+        let threads = std::thread::available_parallelism()
+          .map_or(1, usize::from)
+          .min(parts.len());
+        let per_thread = parts.len().div_ceil(threads);
+        std::thread::scope(|scope| {
+          for chunk in parts.chunks(per_thread) {
+            scope.spawn(move || {
+              for part in chunk {
+                copy(part);
+              }
+            });
+          }
+        });
       } else {
-        parts.iter().for_each(copy);
+        for part in &*parts {
+          copy(part);
+        }
       }
-      #[cfg(not(feature = "parallel"))]
-      {
-        let _ = parallel;
-        parts.iter().for_each(copy);
-      }
-      // SAFETY: the destination range lies within this buffer.
+      // SAFETY: the destination range lies within `buffer`, and `buf_ptr` is
+      // page-locked and remains unmodified until its event/stream syncs.
       check(
         unsafe {
-          aiur_gpu_upload(
-            self.device,
-            self.pointer.cast::<u64>().add(*batch_start).cast(),
-            staging.0.as_ptr().cast(),
+          aiur_gpu_upload_async(
+            batch.device,
+            buffer.pointer.cast::<u64>().add(*batch_start).cast(),
+            buf_ptr.cast(),
             *used * 8,
           )
         },
         "GPU population upload",
       )?;
+      batch.pos += *used;
       *batch_start += *used;
       *used = 0;
       parts.clear();
       Ok(())
     };
-    'pieces: for piece in pieces {
+    for piece in pieces {
       let mut rest = *piece;
       while !rest.is_empty() {
-        let take = rest.len().min(PART).min(STAGING_WORDS - used);
+        if self.pos == STAGING_WORDS {
+          self.flip()?;
+        }
+        let avail = STAGING_WORDS - self.pos;
+        let take = rest.len().min(PART).min(avail - used);
         parts.push((used, &rest[..take]));
         used += take;
         rest = &rest[take..];
-        if used == STAGING_WORDS {
-          result = flush(&mut parts, &mut used, &mut batch_start);
-          if result.is_err() {
-            break 'pieces;
-          }
+        if used == avail {
+          flush(self, &mut parts, &mut used, &mut batch_start)?;
         }
       }
     }
-    if result.is_ok() && used > 0 {
-      result = flush(&mut parts, &mut used, &mut batch_start);
+    if used > 0 {
+      flush(self, &mut parts, &mut used, &mut batch_start)?;
     }
-    let mut pool =
-      STAGING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if pool.len() < STAGING_POOL {
-      pool.push(staging);
-    }
-    drop(pool);
-    result
+    Ok(())
   }
-}
 
-impl Buffer {
-  /// Writes `rows` rows of `stride` words from word zero on, row `i` filled
-  /// by `fill(i, row)`, packed into page-locked staging a buffer at a time,
+  /// Writes `rows` rows of `stride` words into `buffer` from word zero on,
+  /// row `i` filled by `fill(i, row)`, packed into the pinned staging buffers,
   /// on scoped threads when `parallel`. Not on the Rayon pool: callers may
   /// hold the device record's state lock, and a Rayon worker waiting in a
   /// parallel loop can run a queued tile job that waits on that lock.
   fn write_gathered(
-    &self,
+    &mut self,
+    buffer: &Buffer,
     rows: usize,
     stride: usize,
     parallel: bool,
@@ -501,68 +761,108 @@ impl Buffer {
     if rows == 0 || stride == 0 {
       return Ok(());
     }
-    let staging =
-      STAGING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop();
-    let staging = match staging {
-      Some(staging) => staging,
-      None => Staging(host_alloc(
-        STAGING_WORDS * 8,
-        "GPU population staging allocation",
-      )?),
-    };
-    let batch = (STAGING_WORDS / stride).max(1);
-    let mut result = Ok(());
-    let mut first = 0;
-    while first < rows && result.is_ok() {
-      let count = batch.min(rows - first);
-      // SAFETY: the staging buffer holds `STAGING_WORDS >= count * stride`
-      // words, and only this call uses it.
-      let words = unsafe {
-        std::slice::from_raw_parts_mut(staging.0.as_ptr(), count * stride)
-      };
-      let threads = if parallel {
-        std::thread::available_parallelism().map_or(1, usize::from)
-      } else {
-        1
-      };
-      let per_thread = count.div_ceil(threads).max(4096) * stride;
-      let fill = &fill;
-      std::thread::scope(|scope| {
-        for (part, words) in words.chunks_mut(per_thread).enumerate() {
-          let start = first + part * (per_thread / stride);
-          let mut pack = move || {
-            for (i, row) in words.chunks_mut(stride).enumerate() {
-              fill(start + i, row);
+    if stride > STAGING_WORDS {
+      return Err("table row exceeds GPU population staging buffer".into());
+    }
+    debug_assert_eq!(self.device, buffer.device);
+    let avail = STAGING_WORDS - self.pos;
+    if rows.checked_mul(stride).map_or(avail < (1 << 16), |w| {
+      w > avail && (w <= STAGING_WORDS || avail < (1 << 16))
+    }) {
+      self.flip()?;
+    }
+    let mut first = 0usize;
+    while first < rows {
+      let mut avail_rows = (STAGING_WORDS - self.pos) / stride;
+      if avail_rows == 0 {
+        self.flip()?;
+        avail_rows = STAGING_WORDS / stride;
+      }
+      let count = avail_rows.min(rows - first);
+      let words_needed = count * stride;
+      let buf_ptr = self.reserve_words(words_needed)?;
+      // SAFETY: `buf_ptr` holds `words_needed` writable words in our pinned
+      // staging buffer, disjoint from any in-flight DMA.
+      let words =
+        unsafe { std::slice::from_raw_parts_mut(buf_ptr, words_needed) };
+      if parallel && count > 4096 {
+        let threads =
+          std::thread::available_parallelism().map_or(1, usize::from);
+        let per_thread = count.div_ceil(threads).max(4096) * stride;
+        let fill = &fill;
+        std::thread::scope(|scope| {
+          for (part, words) in words.chunks_mut(per_thread).enumerate() {
+            let start = first + part * (per_thread / stride);
+            let mut pack = move || {
+              for (i, row) in words.chunks_mut(stride).enumerate() {
+                fill(start + i, row);
+              }
+            };
+            if threads == 1 {
+              pack();
+            } else {
+              scope.spawn(pack);
             }
-          };
-          if threads == 1 {
-            pack();
-          } else {
-            scope.spawn(pack);
           }
+        });
+      } else {
+        for (i, row) in words.chunks_mut(stride).enumerate() {
+          fill(first + i, row);
         }
-      });
-      // SAFETY: the destination range lies within this buffer.
-      result = check(
+      }
+      // SAFETY: the destination range lies within `buffer`.
+      check(
         unsafe {
-          aiur_gpu_upload(
+          aiur_gpu_upload_async(
             self.device,
-            self.pointer.cast::<u64>().add(first * stride).cast(),
-            staging.0.as_ptr().cast(),
-            count * stride * 8,
+            buffer.pointer.cast::<u64>().add(first * stride).cast(),
+            buf_ptr.cast(),
+            words_needed * 8,
           )
         },
         "GPU population upload",
-      );
+      )?;
+      self.pos += words_needed;
       first += count;
     }
-    let mut pool =
-      STAGING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if pool.len() < STAGING_POOL {
-      pool.push(staging);
+    Ok(())
+  }
+
+  fn release_resources(&mut self) {
+    self.events = None;
+    for slot in &mut self.staging {
+      if let Some(staging) = slot.take() {
+        return_staging(staging);
+      }
     }
-    drop(pool);
-    result
+  }
+
+  /// Synchronizes the calling thread's per-thread stream so all stream-ordered
+  /// allocations, frees, async H2D uploads, canonicalizations, and index
+  /// builds queued on it are globally visible across streams before returning
+  /// pinned staging buffers to [`STAGING`].
+  fn finish(mut self) -> Result<(), String> {
+    self.finished = true;
+    // SAFETY: synchronizes the calling thread's per-thread stream.
+    let sync = check(
+      unsafe { aiur_gpu_stream_synchronize(self.device) },
+      "GPU population upload sync",
+    );
+    self.release_resources();
+    sync
+  }
+}
+
+impl Drop for UploadBatch {
+  fn drop(&mut self) {
+    if !self.finished {
+      // Always drain pending async H2D transfers and stream-ordered frees
+      // before returning pinned staging buffers to the global pool (error /
+      // unwind path).
+      // SAFETY: synchronizes the calling thread's per-thread stream.
+      let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+    }
+    self.release_resources();
   }
 }
 
@@ -622,30 +922,47 @@ fn pooled_scratch(workspaces: &[u64]) -> u64 {
 
 /// A launch's scratch and failure report, reused across tiles.
 struct Workspace {
+  device: i32,
   scratch: Buffer,
   /// Words `scratch` holds.
   capacity: u64,
   error: Buffer,
   /// Page-locked host copy of `error`, written by each launch.
   status: NonNull<AiurPopulationError>,
+  /// Set before an async launch that writes `status` and cleared after the
+  /// launch synchronizes. When an error path drops the workspace early,
+  /// `Drop` synchronizes the stream before freeing `status`.
+  in_flight: bool,
 }
 // SAFETY: the buffers are owned by this value and used by one launch at a time.
 unsafe impl Send for Workspace {}
 impl Workspace {
   fn new(device: i32, capacity: u64) -> Result<Self, String> {
     let bytes = usize::try_from(capacity.saturating_mul(8))
-      .map_err(|_| "population scratch size overflow")?;
+      .map_err(|e| format!("population scratch size overflow: {e}"))?;
     let scratch = Buffer::new(device, bytes)?;
     let error = Buffer::new(device, size_of::<AiurPopulationError>())?;
+    // Synchronize once so stream-ordered allocations are safe to reuse or drop
+    // on any thread even if the first launch returns early (`rows == 0`).
+    // SAFETY: synchronizes the calling thread's per-thread stream.
+    check(
+      unsafe { aiur_gpu_stream_synchronize(device) },
+      "GPU population workspace sync",
+    )?;
     let status = host_alloc(
       size_of::<AiurPopulationError>(),
       "GPU population status allocation",
     )?;
-    Ok(Self { scratch, capacity, error, status })
+    Ok(Self { device, scratch, capacity, error, status, in_flight: false })
   }
 }
 impl Drop for Workspace {
   fn drop(&mut self) {
+    if self.in_flight {
+      // SAFETY: synchronizes the calling thread's per-thread stream before
+      // releasing page-locked `status` and device buffers.
+      let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+    }
     // SAFETY: allocated by `aiur_gpu_host_alloc`, freed once.
     unsafe { aiur_gpu_host_free(self.status.as_ptr().cast()) };
   }
@@ -683,23 +1000,33 @@ pub(super) struct DevicePlans {
 }
 
 fn map_kind(name: &str) -> Option<u32> {
-  crate::trace::DEVICE_MAPS.iter().position(|&m| m == name).map(|i| i as u32)
+  crate::trace::DEVICE_MAPS
+    .iter()
+    .position(|&m| m == name)
+    .and_then(|i| u32::try_from(i).ok())
 }
 
 fn hint_kind(channel: &str) -> Option<u32> {
   crate::trace::DEVICE_HINTS
     .iter()
     .position(|&h| h == channel)
-    .map(|i| i as u32)
+    .and_then(|i| u32::try_from(i).ok())
 }
 
 /// The device kind of a hint step: a word hint, or an arena read for a
 /// channel keyed by two fields with field outputs, which a record can bind
-/// to [`DeviceArenas`].
+/// to [`DeviceArenas`]. Host-only witness/metadata channels (`ixcc.guess.*`,
+/// `ixvm.params.*`, `stark.io.info`, `kzg.io.div`) are excluded.
 fn step_hint_kind(action: &Action) -> Option<u32> {
   let Action::Hint { channel, key_type, r#type, .. } = action else {
     return None;
   };
+  if channel.starts_with("ixcc.guess.")
+    || channel.starts_with("ixvm.params.")
+    || matches!(channel.as_str(), "stark.io.info" | "kzg.io.div")
+  {
+    return None;
+  }
   hint_kind(channel).or_else(|| {
     let fields = |ty: &Type, n: Option<usize>| match ty {
       Type::Tuple { items } => {
@@ -736,9 +1063,41 @@ fn arena_sites<B: WitnessField>(
   sites
 }
 
+/// Minimum evaluation-stack depth needed for `p` when commutative `Add`/`Mul`
+/// children are emitted in Sethi-Ullman order (deeper child first).
+fn polynomial_stack_need(p: &Polynomial) -> usize {
+  match p {
+    Polynomial::Const(_) | Polynomial::Var(_) => 1,
+    Polynomial::Add(xs) | Polynomial::Mul(xs) => {
+      let a = polynomial_stack_need(&xs[0]);
+      let b = polynomial_stack_need(&xs[1]);
+      if a == b { a + 1 } else { a.max(b) }
+    },
+    Polynomial::Sub(xs) => {
+      let a = polynomial_stack_need(&xs[0]);
+      let b = polynomial_stack_need(&xs[1]);
+      a.max(b + 1)
+    },
+  }
+}
+
 /// Postfix tokens of `p`, reading physical column `column(c)` for each of
-/// its columns `c`.
+/// its columns `c`. Returns `None` if `p` would overflow `POLY_STACK` on the
+/// device (`cuda/population.cu`), letting the circuit fall back to host
+/// population instead of failing at GPU runtime.
 fn polynomial(
+  p: &Polynomial,
+  constants: &mut Constants,
+  out: &mut Vec<u32>,
+  column: &impl Fn(usize) -> usize,
+) -> Option<()> {
+  if polynomial_stack_need(p) > POLY_STACK {
+    return None;
+  }
+  polynomial_emit(p, constants, out, column)
+}
+
+fn polynomial_emit(
   p: &Polynomial,
   constants: &mut Constants,
   out: &mut Vec<u32>,
@@ -751,17 +1110,29 @@ fn polynomial(
     Polynomial::Var(c) => {
       out.extend([POLY_VAR, u32::try_from(column(*c)).ok()?]);
     },
-    Polynomial::Add(xs) | Polynomial::Sub(xs) | Polynomial::Mul(xs) => {
-      polynomial(&xs[0], constants, out, column)?;
-      polynomial(&xs[1], constants, out, column)?;
+    Polynomial::Add(xs) | Polynomial::Mul(xs) => {
+      // Sethi-Ullman order for commutative ops: evaluate the deeper child
+      // first so right-nested chains (`a + (b + (c + ...))`) stay at depth 2.
+      let (first, second) =
+        if polynomial_stack_need(&xs[1]) > polynomial_stack_need(&xs[0]) {
+          (&xs[1], &xs[0])
+        } else {
+          (&xs[0], &xs[1])
+        };
+      polynomial_emit(first, constants, out, column)?;
+      polynomial_emit(second, constants, out, column)?;
       out.extend([
         match p {
           Polynomial::Add(_) => POLY_ADD,
-          Polynomial::Sub(_) => POLY_SUB,
           _ => POLY_MUL,
         },
         0,
       ]);
+    },
+    Polynomial::Sub(xs) => {
+      polynomial_emit(&xs[0], constants, out, column)?;
+      polynomial_emit(&xs[1], constants, out, column)?;
+      out.extend([POLY_SUB, 0]);
     },
   }
   Some(())
@@ -1029,6 +1400,20 @@ impl DevicePlans {
     pooled_scratch(&workspaces)
   }
 
+  /// The function circuits the device can populate for `record`: device
+  /// circuits whose arena-read sites all bind the record's device arenas.
+  pub(super) fn supported<B: WitnessField>(
+    &self,
+    record: &Execution<B>,
+  ) -> Vec<bool> {
+    let arenas = self.record_arenas(record);
+    (0..self.circuits.len())
+      .map(|ci| {
+        self.circuits[ci] && self.reads_arenas(record, arenas.as_ref(), ci)
+      })
+      .collect()
+  }
+
   /// The function circuits the device populates for `record`: the device
   /// circuits its planner admitted.
   pub(super) fn enabled<B: WitnessField>(
@@ -1046,14 +1431,20 @@ impl DevicePlans {
   }
 
   /// The advice arenas `record` binds to its arena-read sites: those of the
-  /// first site that has any.
+  /// first enabled device circuit site that has any.
   pub(super) fn record_arenas<B: WitnessField>(
     &self,
     record: &Execution<B>,
   ) -> Option<Arc<dyn DeviceArenas>> {
-    self.arena_sites.iter().flatten().find_map(|&(f, i)| {
-      record.hints.sites.get(f)?.get(i)?.as_ref()?.arenas.clone()
-    })
+    self
+      .arena_sites
+      .iter()
+      .zip(&self.circuits)
+      .filter(|&(_, &on)| on)
+      .flat_map(|(sites, _)| sites)
+      .find_map(|&(f, i)| {
+        record.hints.sites.get(f)?.get(i)?.as_ref()?.arenas.clone()
+      })
   }
 
   /// Whether every arena-read site of circuit `ci` reads `arenas` in
@@ -1146,11 +1537,13 @@ impl DevicePlans {
     let tables = &record.queries.tables;
     let code: u128 =
       self.programs.iter().flatten().map(|p| p.code.len() as u128).sum();
-    let mut fixed = allocated(code * 4)
+    let fixed = allocated(code * 4)
       + allocated(self.constants.len() as u128 * 8)
+      + allocated(8)
       + allocated(self.callees.len() as u128 * size_of::<AiurCallee>() as u128);
+    let supported = self.supported(record);
     let mut sources: Vec<Source> = self.callees.clone();
-    for (ci, &on) in self.circuits.iter().enumerate() {
+    for (ci, &on) in supported.iter().enumerate() {
       if on {
         sources
           .extend(backend.members[ci].iter().map(|&f| Source::Function(f)));
@@ -1163,9 +1556,7 @@ impl DevicePlans {
     sources.dedup();
     let index: FxHashMap<Source, usize> =
       sources.iter().enumerate().map(|(i, &s)| (s, i)).collect();
-    let mut empty = vec![0u128; sources.len()];
     let mut full = vec![0u128; sources.len()];
-    let mut always = vec![false; sources.len()];
     for (i, &source) in sources.iter().enumerate() {
       let (count, stride, depths) = match source {
         Source::Function(f) => {
@@ -1176,26 +1567,17 @@ impl DevicePlans {
           (record.memory.width_cells(width).len(), width, false)
         },
       };
-      let table = |count: usize| {
-        allocated((count as u128 * stride as u128).max(1) * 8)
-          + allocated(count.max(1) as u128 * 8) * (1 + u128::from(depths))
-      };
-      empty[i] = table(0);
-      full[i] = table(count);
+      if count == 0 {
+        continue;
+      }
       let lookups = self.callees.iter().filter(|&&c| c == source).count();
-      empty[i] +=
-        lookups as u128 * allocated(Image::index_slots(0)? as u128 * 4);
-      full[i] +=
-        lookups as u128 * allocated(Image::index_slots(count)? as u128 * 4);
-      always[i] = lookups != 0;
-    }
-    for i in (0..sources.len()).filter(|&i| always[i]) {
-      fixed += empty[i];
-      full[i] -= empty[i];
+      full[i] = allocated((count as u128 * stride as u128).max(1) * 8)
+        + allocated(count as u128 * 8) * (1 + u128::from(depths))
+        + lookups as u128 * allocated(Image::index_slots(count)? as u128 * 4);
     }
     let circuits = (0..self.circuits.len())
       .map(|ci| {
-        if !self.circuits[ci] {
+        if !supported[ci] {
           return CircuitModel {
             read: vec![],
             members: 0,
@@ -1233,110 +1615,201 @@ impl DevicePlans {
 
   /// [`Self::record_model`] for proving `record` with `layout`: when its
   /// device record is uploaded one shard image at a time
-  /// ([`DeviceRecord::upload_sharded`]), the largest image's bound.
+  /// ([`DeviceRecord::upload_sharded`]), using row references when recorded
+  /// and active-circuit sharding otherwise. When `prefetch` is false, at most
+  /// one shard image is charged at a time ([`ShardedMode::SingleImage`]).
   pub(super) fn record_model_for<B: WitnessField>(
     &self,
     backend: &Backend<'_, '_, B>,
     record: &Execution<B>,
     layout: &BatchLayout,
+    prefetch: bool,
   ) -> Result<RecordModel, String> {
     let mut model = self.record_model(backend, record)?;
-    let image = Image::of(backend, self, record, &self.circuits)?;
-    let Ok(sharding) = Sharding::new(&image, backend, record) else {
-      return Ok(model);
-    };
+    let supported = self.supported(record);
+    let image = Image::of(backend, self, record, &supported)?;
+    let sharding = Sharding::new(&image, self, backend, record);
     let tables = &record.queries.tables;
-    let count = |shard: &ShardLayout, ci: usize| -> Vec<(usize, usize)> {
-      let (Some(circuit), Some(slice)) =
-        (&image.circuits[ci], shard.circuits.get(ci))
-      else {
-        return vec![];
-      };
-      let mut rows: FxHashMap<usize, usize> = FxHashMap::default();
-      for m in &circuit.members {
-        let Source::Function(f) = image.tables[m.table].source else {
-          continue;
-        };
-        let first = m.first as usize;
-        let lo = slice.first.max(first);
-        let hi = (slice.first + slice.rows).min(first + tables[f].len());
-        if lo >= hi {
-          continue;
-        }
-        *rows.entry(m.table).or_default() += hi - lo;
-        let Some(refs) = tables[f].refs.as_ref() else { continue };
-        let (lo, hi) = (lo - first, hi - first);
-        let blocks = lo >> crate::refs::BLOCK_SHIFT
-          ..((hi - 1) >> crate::refs::BLOCK_SHIFT) + 1;
-        sharding.each_ref(refs, f, blocks, |site, _| {
-          if let Some(Some(table)) = sharding.targets[f].get(site) {
-            *rows.entry(*table).or_default() += 1;
-          }
-          // Each alias holds at most one row of a key.
-          if let Some(Some((_, aliases))) = sharding.aliases[f].get(site) {
-            for &(_, table) in aliases {
-              *rows.entry(table).or_default() += 1;
-            }
-          }
-        });
-      }
-      let mut rows: Vec<(usize, usize)> = rows.into_iter().collect();
-      rows.sort_unstable();
-      rows
-    };
     let circuits = image.circuits.len();
-    let per_shard = |shard: &ShardLayout| -> Vec<Vec<(usize, usize)>> {
-      (0..circuits).map(|ci| count(shard, ci)).collect()
+    let full_counts: Vec<usize> = image
+      .tables
+      .iter()
+      .map(|t| match t.source {
+        Source::Function(f) => tables[f].len(),
+        Source::Rom(width) => record.memory.width_cells(width).len(),
+      })
+      .collect();
+    let kind = match sharding {
+      Sharding::Refs(ref_sharding) => {
+        let count = |shard: &ShardLayout, ci: usize| -> Vec<(usize, usize)> {
+          let (Some(circuit), Some(slice)) =
+            (&image.circuits[ci], shard.circuits.get(ci))
+          else {
+            return vec![];
+          };
+          if slice.rows == 0 {
+            return vec![];
+          }
+          let mut rows: FxHashMap<usize, usize> = FxHashMap::default();
+          let lanes = circuit.lanes as usize;
+          let slice_lo = slice.first * lanes;
+          let slice_hi = (slice.first + slice.rows) * lanes;
+          for m in &circuit.members {
+            let Source::Function(f) = image.tables[m.table].source else {
+              continue;
+            };
+            let Ok(first) = usize::try_from(m.first) else {
+              continue;
+            };
+            let lo = slice_lo.max(first);
+            let hi = slice_hi.min(first + tables[f].len());
+            if lo >= hi {
+              continue;
+            }
+            *rows.entry(m.table).or_default() += hi - lo;
+            let Some(refs) = tables[f].refs.as_ref() else { continue };
+            let (lo, hi) = (lo - first, hi - first);
+            let blocks = lo >> crate::refs::BLOCK_SHIFT
+              ..((hi - 1) >> crate::refs::BLOCK_SHIFT) + 1;
+            ref_sharding.each_ref(refs, f, blocks, |site, _| {
+              if let Some(Some(table)) = ref_sharding.targets[f].get(site) {
+                *rows.entry(*table).or_default() += 1;
+              }
+              // Each alias holds at most one row of a key.
+              if let Some(Some((_, aliases))) =
+                ref_sharding.aliases[f].get(site)
+              {
+                for &(_, table) in aliases {
+                  *rows.entry(table).or_default() += 1;
+                }
+              }
+            });
+          }
+          let mut rows: Vec<(usize, usize)> = rows.into_iter().collect();
+          rows.sort_unstable();
+          rows
+        };
+        let per_shard = |shard: &ShardLayout| -> Vec<Vec<(usize, usize)>> {
+          (0..circuits).map(|ci| count(shard, ci)).collect()
+        };
+        #[cfg(feature = "parallel")]
+        let rows = layout.shards.par_iter().map(per_shard).collect();
+        #[cfg(not(feature = "parallel"))]
+        let rows = layout.shards.iter().map(per_shard).collect();
+        let active: Vec<Vec<bool>> = layout
+          .shards
+          .iter()
+          .map(|shard| {
+            (0..circuits)
+              .map(|ci| {
+                image.circuits[ci].is_some()
+                  && shard.circuits.get(ci).is_some_and(|sl| sl.rows > 0)
+              })
+              .collect()
+          })
+          .collect();
+        ShardModelKind::Refs {
+          rows,
+          active,
+          circuit_slots: ref_sharding.circuit_slots,
+          full_counts,
+        }
+      },
+      Sharding::Active(active) => {
+        let member_slices: Vec<Vec<Vec<(usize, usize, usize)>>> = layout
+          .shards
+          .iter()
+          .map(|shard| {
+            (0..circuits)
+              .map(|ci| {
+                let (Some(circuit), Some(slice)) =
+                  (&image.circuits[ci], shard.circuits.get(ci))
+                else {
+                  return vec![];
+                };
+                if slice.rows == 0 {
+                  return vec![];
+                }
+                let mut out = vec![];
+                let lanes = circuit.lanes as usize;
+                let slice_lo = slice.first * lanes;
+                let slice_hi = (slice.first + slice.rows) * lanes;
+                for m in &circuit.members {
+                  let Source::Function(f) = image.tables[m.table].source else {
+                    continue;
+                  };
+                  let Ok(first) = usize::try_from(m.first) else {
+                    continue;
+                  };
+                  let lo = slice_lo.max(first);
+                  let hi = slice_hi.min(first + tables[f].len());
+                  if lo < hi {
+                    out.push((m.table, lo - first, hi - first));
+                  }
+                }
+                out
+              })
+              .collect()
+          })
+          .collect();
+        ShardModelKind::Active {
+          circuit_slots: active.circuit_slots,
+          member_slices,
+          full_counts: active.full_counts,
+        }
+      },
     };
-    #[cfg(feature = "parallel")]
-    let rows = layout.shards.par_iter().map(per_shard).collect();
-    #[cfg(not(feature = "parallel"))]
-    let rows = layout.shards.iter().map(per_shard).collect();
-    model.shards = Some(ShardModel { image, rows });
+    model.shards =
+      Some(ShardModel { image, kind, shards: layout.shards.len(), prefetch });
     Ok(model)
   }
 
   /// Per shard of `layout`, with every device circuit admitted: the image
   /// bound planning charges ([`Self::record_model_for`]), the image the
   /// gather builds, and the gather's seconds; and the whole record's
-  /// device bytes. `None` when the record has no usable references.
+  /// device bytes.
   pub(super) fn shard_image_sizes<B: WitnessField>(
     &self,
     backend: &Backend<'_, '_, B>,
     record: &Execution<B>,
     layout: &BatchLayout,
   ) -> Result<Option<(Vec<(u64, u64, f64)>, u64)>, String> {
-    let model = self.record_model_for(backend, record, layout)?;
+    let model = self.record_model_for(backend, record, layout, true)?;
     let Some(shards) = &model.shards else { return Ok(None) };
+    let supported = self.supported(record);
     let image = &shards.image;
-    let sharding = Sharding::new(image, backend, record)?;
+    let sharding = Sharding::new(image, self, backend, record);
     let sizes = layout
       .shards
       .iter()
       .enumerate()
       .map(|(s, shard)| {
         let rows = image.shard_rows(&sharding, record, shard, |_| true)?;
-        let bound = u64::try_from(shards.shard_bytes(s, &self.circuits))
-          .unwrap_or(u64::MAX);
+        let bound =
+          u64::try_from(shards.shard_bytes(s, &supported)).unwrap_or(u64::MAX);
         Ok((bound, rows.bytes, rows.seconds))
       })
       .collect::<Result<_, String>>()?;
     Ok(Some((sizes, image.bytes()?)))
   }
 
-  /// [`Self::record_bytes`] for proving `record` with `layout`, as
-  /// [`Self::record_model_for`] bounds it.
-  pub(super) fn record_bytes_for<B: WitnessField>(
+  /// Per-shard device record bytes for proving `record` with `layout`, as
+  /// [`Self::record_model_for`] bounds each shard (including prefetched
+  /// neighbor residency when `prefetch` is true, advice arenas, and scratch).
+  pub(super) fn shard_record_bytes_for<B: WitnessField>(
     &self,
     backend: &Backend<'_, '_, B>,
     record: &Execution<B>,
     layout: &BatchLayout,
-  ) -> Result<u64, String> {
-    let model = self.record_model_for(backend, record, layout)?;
-    if model.shards.is_none() {
-      return self.record_bytes(backend, record);
+    prefetch: bool,
+  ) -> Result<Vec<u64>, String> {
+    let model = self.record_model_for(backend, record, layout, prefetch)?;
+    let enabled = self.enabled(record);
+    if let Some(per_shard) = model.shard_bytes_vec(&enabled) {
+      return Ok(per_shard);
     }
-    Ok(model.bytes(&self.enabled(record)))
+    let whole = self.record_bytes(backend, record)?;
+    Ok(vec![whole; layout.shards.len()])
   }
 
   /// Device bytes population holds for `record`: the uploaded record and
@@ -1407,18 +1880,44 @@ impl DevicePlans {
     (causes, format!("unsupported population plans: {}", names.join(", ")))
   }
 
+  /// Default `AIUR_GPU_TRACE` mode when the environment variable is unset.
+  pub(super) const fn default_mode_when_unset(
+    gpu_lookup_only: bool,
+    has_gpu: bool,
+    compiled_registered: bool,
+  ) -> Option<&'static str> {
+    if !gpu_lookup_only || !has_gpu {
+      None
+    } else if compiled_registered {
+      Some("compiled-or-cpu")
+    } else {
+      Some("generated")
+    }
+  }
+
   /// The device population `AIUR_GPU_TRACE` selects. Unset, it is
-  /// `compiled+generated` when a compiled bundle is registered and lookups
-  /// run on the device, and host population otherwise: the interpreter
-  /// fills the circuits a bundle skips instead of the host.
+  /// `compiled-or-cpu` when a compiled bundle is registered and a CUDA device
+  /// with device lookups is available (compiled CUDA writers run for programs
+  /// whose bundle matches, while uncovered circuits and unmatched programs use
+  /// fast parallel CPU host population rather than the serialized GPU
+  /// interpreter), `generated` when a CUDA device with device lookups is
+  /// available without a compiled bundle, and host population otherwise (or
+  /// with `AIUR_GPU_TRACE=cpu`). Explicit `AIUR_GPU_TRACE=compiled` stays
+  /// strict (erroring on unmatched/stale bundles), while
+  /// `AIUR_GPU_TRACE=compiled+generated` keeps the GPU interpreter fallback.
   pub(super) fn from_env<B: WitnessField>(
     backend: &Backend<'_, '_, B>,
   ) -> Result<Option<Self>, String> {
     let mode = match std::env::var("AIUR_GPU_TRACE") {
-      Err(std::env::VarError::NotPresent)
-        if backend.gpu_lookup_only && compiled::registered() =>
-      {
-        Ok("compiled+generated".to_owned())
+      Err(std::env::VarError::NotPresent) => {
+        match Self::default_mode_when_unset(
+          backend.gpu_lookup_only,
+          planning::gpu_count() > 0,
+          compiled::registered(),
+        ) {
+          Some(default_mode) => Ok(default_mode.to_owned()),
+          None => Err(std::env::VarError::NotPresent),
+        }
       },
       mode => mode,
     };
@@ -1432,25 +1931,34 @@ impl DevicePlans {
         }
         Self::select(backend, allowlist()?.as_deref()).map(Some)
       },
-      Ok(mode @ ("compiled" | "compiled+generated")) => {
+      Ok(mode @ ("compiled" | "compiled-or-cpu" | "compiled+generated")) => {
         if !backend.gpu_lookup_only {
           return Err(format!(
             "AIUR_GPU_TRACE={mode} requires device lookups (unset AIUR_TRACE_ONLY_LOOKUPS=0)"
           ));
         }
+        let fallback = match mode {
+          "compiled" => compiled::Fallback::Strict,
+          "compiled-or-cpu" => compiled::Fallback::Cpu,
+          "compiled+generated" => compiled::Fallback::Interpreter,
+          _ => unreachable!(),
+        };
         let mut plans = Self::select(backend, allowlist()?.as_deref())?;
-        let selection = compiled::select(
+        let Some(selection) = compiled::select(
           backend,
           &mut plans.circuits,
           &mut plans.callees,
-          mode == "compiled+generated",
-        )?;
+          fallback,
+        )?
+        else {
+          return Ok(None);
+        };
         plans.compiled = Some(Arc::new(selection));
         Ok(Some(plans))
       },
-      Ok("cpu") | Ok("") | Err(_) => Ok(None),
+      Ok("cpu" | "") | Err(_) => Ok(None),
       Ok(other) => Err(format!(
-        "AIUR_GPU_TRACE must be cpu, generated, compiled or compiled+generated, not {other:?}"
+        "AIUR_GPU_TRACE must be cpu, generated, compiled, compiled-or-cpu or compiled+generated, not {other:?}"
       )),
     }
   }
@@ -1535,7 +2043,11 @@ impl DevicePlans {
     let arena_sites = backend
       .members
       .iter()
-      .map(|members| {
+      .zip(&circuits)
+      .map(|(members, &on)| {
+        if !on {
+          return vec![];
+        }
         members
           .iter()
           .flat_map(|&f| {
@@ -1587,7 +2099,7 @@ impl DevicePlans {
       *reasons.entry(causes.join("+")).or_default() += 1;
     }
     let mut reasons: Vec<_> = reasons.into_iter().collect();
-    reasons.sort_by(|a, b| b.1.cmp(&a.1));
+    reasons.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
     let reasons: Vec<String> = reasons
       .iter()
       .map(|(causes, count)| format!("{count} {causes}"))
@@ -1604,8 +2116,7 @@ impl DevicePlans {
 /// admitted, and what each table and circuit adds.
 pub(super) struct RecordModel {
   fixed: u128,
-  /// Per table: its bytes when some admitted circuit reads it, beyond what
-  /// `fixed` already holds for it.
+  /// Per table: its bytes when some admitted circuit reads it.
   full: Vec<u128>,
   circuits: Vec<CircuitModel>,
   /// For a record uploaded one shard image at a time, the images' bounds,
@@ -1616,44 +2127,122 @@ pub(super) struct RecordModel {
   arenas: u128,
 }
 
+enum ShardModelKind {
+  /// Row-level sharding from recorded execution references.
+  Refs {
+    /// Per shard, per device circuit: `(table, row_count)` bounds.
+    rows: Vec<Vec<Vec<(usize, usize)>>>,
+    /// Per shard, per device circuit: whether the circuit has active rows.
+    active: Vec<Vec<bool>>,
+    /// Per circuit: callee slot indices used by the circuit.
+    circuit_slots: Vec<Vec<usize>>,
+    /// Per table: full row count in the execution record.
+    full_counts: Vec<usize>,
+  },
+  /// Circuit-level sharding requiring no execution references.
+  Active {
+    /// Per circuit: sorted, deduped `(slot, table)` callee pairs.
+    circuit_slots: Vec<Vec<(usize, usize)>>,
+    /// Per shard, per circuit: `(table, lo, hi)` member row spans.
+    member_slices: Vec<Vec<Vec<(usize, usize, usize)>>>,
+    /// Per table: full row count in the execution record.
+    full_counts: Vec<usize>,
+  },
+}
+
 /// Bounds on the shard images of one layout ([`ShardRows`]).
 struct ShardModel {
   image: Image,
-  /// Per shard, per device circuit: the rows of each table its rows read,
-  /// counted once per member row and reference (so at least the rows its
-  /// image holds).
-  rows: Vec<Vec<Vec<(usize, usize)>>>,
+  kind: ShardModelKind,
+  shards: usize,
+  /// Whether prefetching can hold an adjacent shard image concurrently.
+  prefetch: bool,
 }
 
 impl ShardModel {
-  /// The device bytes of the two largest shard images when the `admitted`
-  /// circuits are populated: the next shard's image is uploaded while the
-  /// current one proves ([`DeviceRecord::prefetch`]).
-  fn bytes(&self, admitted: &[bool]) -> u128 {
-    let mut largest = [0u128; 2];
-    for shard in 0..self.rows.len() {
-      let bytes = self.shard_bytes(shard, admitted);
-      if bytes > largest[0] {
-        largest = [bytes, largest[0]];
-      } else if bytes > largest[1] {
-        largest[1] = bytes;
-      }
+  /// Per-shard device bytes held during each shard when the `admitted`
+  /// circuits are populated: either just that shard's image (`!prefetch`) or
+  /// that shard's image plus its largest adjacent neighbor (`prefetch`).
+  fn per_shard_bytes(&self, admitted: &[bool]) -> Vec<u128> {
+    let raw: Vec<u128> =
+      (0..self.shards).map(|s| self.shard_bytes(s, admitted)).collect();
+    if !self.prefetch || raw.len() <= 1 {
+      return raw;
     }
-    largest[0] + largest[1]
+    (0..raw.len())
+      .map(|s| {
+        let prev = if s > 0 { raw[s - 1] } else { 0 };
+        let next = if s + 1 < raw.len() { raw[s + 1] } else { 0 };
+        raw[s].saturating_add(prev.max(next))
+      })
+      .collect()
   }
 
   /// The bound on shard `shard`'s image when the `admitted` circuits are
   /// populated.
   fn shard_bytes(&self, shard: usize, admitted: &[bool]) -> u128 {
-    let mut counts = vec![0usize; self.image.tables.len()];
-    for (ci, rows) in self.rows[shard].iter().enumerate() {
-      if admitted.get(ci).copied().unwrap_or(false) {
-        for &(table, n) in rows {
-          counts[table] += n;
+    match &self.kind {
+      ShardModelKind::Refs { rows, active, circuit_slots, full_counts } => {
+        let mut counts = vec![0usize; self.image.tables.len()];
+        let mut indexed = vec![false; self.image.callees.len()];
+        for (ci, table_rows) in rows[shard].iter().enumerate() {
+          if !admitted.get(ci).copied().unwrap_or(false) || !active[shard][ci] {
+            continue;
+          }
+          for &(table, n) in table_rows {
+            counts[table] = counts[table].saturating_add(n);
+          }
+          for &slot in &circuit_slots[ci] {
+            indexed[slot] = true;
+          }
         }
-      }
+        for (c, &full) in counts.iter_mut().zip(full_counts) {
+          *c = (*c).min(full);
+        }
+        u128::from(
+          self
+            .image
+            .bytes_with(&counts, |_| true, Some(&indexed), Some(admitted))
+            .unwrap_or(u64::MAX),
+        )
+      },
+      ShardModelKind::Active { circuit_slots, member_slices, full_counts } => {
+        let mut indexed = vec![false; self.image.callees.len()];
+        let mut callee_table = vec![false; self.image.tables.len()];
+        let mut member_range: Vec<Option<(usize, usize)>> =
+          vec![None; self.image.tables.len()];
+        for (ci, slices) in member_slices[shard].iter().enumerate() {
+          if !admitted.get(ci).copied().unwrap_or(false) || slices.is_empty() {
+            continue;
+          }
+          for &(slot, table) in &circuit_slots[ci] {
+            indexed[slot] = true;
+            callee_table[table] = true;
+          }
+          for &(table, lo, hi) in slices {
+            member_range[table] = Some(match member_range[table] {
+              Some((a, b)) => (a.min(lo), b.max(hi)),
+              None => (lo, hi),
+            });
+          }
+        }
+        let counts: Vec<usize> = (0..self.image.tables.len())
+          .map(|t| {
+            if callee_table[t] {
+              full_counts[t]
+            } else {
+              member_range[t].map_or(0, |(lo, hi)| hi - lo)
+            }
+          })
+          .collect();
+        u128::from(
+          self
+            .image
+            .bytes_with(&counts, |_| false, Some(&indexed), Some(admitted))
+            .unwrap_or(u64::MAX),
+        )
+      },
     }
-    u128::from(self.image.bytes_with(&counts, true).unwrap_or(u64::MAX))
   }
 }
 
@@ -1668,28 +2257,256 @@ struct CircuitModel {
   arenas: bool,
 }
 
+enum MarginalKind {
+  Whole {
+    table_refs: Vec<u32>,
+  },
+  ShardedRefs {
+    table_counts: Vec<Vec<usize>>,
+    slot_refs: Vec<Vec<u32>>,
+    table_slots: Vec<Vec<usize>>,
+    active_shards: Vec<Vec<usize>>,
+  },
+  ShardedActive {
+    callee_refs: Vec<Vec<u32>>,
+    slot_refs: Vec<Vec<u32>>,
+    member_spans: Vec<Vec<Option<(usize, usize)>>>,
+    active_shards: Vec<Vec<usize>>,
+  },
+}
+
+/// Incremental marginal-byte tracker for [`Backend::fit_device_circuits`]:
+/// computes the additional device bytes admitting one more circuit requires
+/// given the tables already uploaded for previously admitted circuits.
+pub(super) struct MarginalState<'a> {
+  model: &'a RecordModel,
+  has_arenas: bool,
+  kind: MarginalKind,
+}
+
+impl MarginalState<'_> {
+  /// Additional device bytes (tables, indexes, descriptors, arenas) that
+  /// admitting circuit `ci` adds beyond currently committed circuits.
+  pub(super) fn delta_bytes(&self, ci: usize) -> u128 {
+    let circuit = &self.model.circuits[ci];
+    let new_arena =
+      if circuit.arenas && !self.has_arenas { self.model.arenas } else { 0 };
+    let base = circuit.members + new_arena;
+    match &self.kind {
+      MarginalKind::Whole { table_refs } => {
+        let tables: u128 = circuit
+          .read
+          .iter()
+          .filter(|&&t| table_refs[t] == 0)
+          .map(|&t| self.model.full[t])
+          .sum();
+        base + tables
+      },
+      MarginalKind::ShardedRefs {
+        table_counts,
+        slot_refs,
+        table_slots,
+        active_shards,
+      } => {
+        let Some(shards) = &self.model.shards else { return base };
+        let ShardModelKind::Refs { rows, circuit_slots, full_counts, .. } =
+          &shards.kind
+        else {
+          return base;
+        };
+        let mut max_shard = 0u128;
+        for &s in &active_shards[ci] {
+          let mut delta_s = 0u128;
+          for &(t, n) in &rows[s][ci] {
+            let old_c = table_counts[s][t].min(full_counts[t]);
+            let new_c =
+              table_counts[s][t].saturating_add(n).min(full_counts[t]);
+            delta_s += shards
+              .image
+              .table_bytes(t, new_c, true)
+              .saturating_sub(shards.image.table_bytes(t, old_c, true));
+            for &slot in &table_slots[t] {
+              if slot_refs[s][slot] > 0 {
+                delta_s += Image::index_bytes(new_c)
+                  .unwrap_or(0)
+                  .saturating_sub(Image::index_bytes(old_c).unwrap_or(0));
+              }
+            }
+          }
+          for &slot in &circuit_slots[ci] {
+            if slot_refs[s][slot] == 0 {
+              let t = shards.image.callees[slot].0;
+              let added = rows[s][ci]
+                .binary_search_by_key(&t, |&(k, _)| k)
+                .ok()
+                .map_or(0, |idx| rows[s][ci][idx].1);
+              let new_c =
+                table_counts[s][t].saturating_add(added).min(full_counts[t]);
+              delta_s += Image::index_bytes(new_c).unwrap_or(0);
+            }
+          }
+          max_shard = max_shard.max(delta_s);
+        }
+        base + max_shard
+      },
+      MarginalKind::ShardedActive {
+        callee_refs,
+        slot_refs,
+        member_spans,
+        active_shards,
+      } => {
+        let Some(shards) = &self.model.shards else { return base };
+        let ShardModelKind::Active {
+          circuit_slots,
+          member_slices,
+          full_counts,
+        } = &shards.kind
+        else {
+          return base;
+        };
+        let mut max_shard = 0u128;
+        for &s in &active_shards[ci] {
+          let mut delta_s = 0u128;
+          for &(slot, t) in &circuit_slots[ci] {
+            let full = full_counts[t];
+            if full == 0 {
+              continue;
+            }
+            if callee_refs[s][t] == 0 {
+              let old_len = member_spans[s][t].map_or(0, |(lo, hi)| hi - lo);
+              delta_s += shards
+                .image
+                .table_bytes(t, full, false)
+                .saturating_sub(shards.image.table_bytes(t, old_len, false));
+            }
+            if slot_refs[s][slot] == 0 {
+              delta_s += Image::index_bytes(full).unwrap_or(0);
+            }
+          }
+          for &(t, lo, hi) in &member_slices[s][ci] {
+            if callee_refs[s][t] == 0
+              && !circuit_slots[ci].iter().any(|&(_, ct)| ct == t)
+            {
+              let old_len = member_spans[s][t].map_or(0, |(a, b)| b - a);
+              let (a, b) = member_spans[s][t]
+                .map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi)));
+              delta_s += shards
+                .image
+                .table_bytes(t, b - a, false)
+                .saturating_sub(shards.image.table_bytes(t, old_len, false));
+            }
+          }
+          max_shard = max_shard.max(delta_s);
+        }
+        base + max_shard
+      },
+    }
+  }
+
+  /// Records that circuit `ci` has been admitted.
+  pub(super) fn commit(&mut self, ci: usize) {
+    let circuit = &self.model.circuits[ci];
+    if circuit.arenas {
+      self.has_arenas = true;
+    }
+    match &mut self.kind {
+      MarginalKind::Whole { table_refs } => {
+        for &t in &circuit.read {
+          table_refs[t] += 1;
+        }
+      },
+      MarginalKind::ShardedRefs {
+        table_counts,
+        slot_refs,
+        active_shards,
+        ..
+      } => {
+        let Some(shards) = &self.model.shards else { return };
+        let ShardModelKind::Refs { rows, circuit_slots, .. } = &shards.kind
+        else {
+          return;
+        };
+        for &s in &active_shards[ci] {
+          for &(t, n) in &rows[s][ci] {
+            table_counts[s][t] = table_counts[s][t].saturating_add(n);
+          }
+          for &slot in &circuit_slots[ci] {
+            slot_refs[s][slot] += 1;
+          }
+        }
+      },
+      MarginalKind::ShardedActive {
+        callee_refs,
+        slot_refs,
+        member_spans,
+        active_shards,
+      } => {
+        let Some(shards) = &self.model.shards else { return };
+        let ShardModelKind::Active { circuit_slots, member_slices, .. } =
+          &shards.kind
+        else {
+          return;
+        };
+        for &s in &active_shards[ci] {
+          for &(slot, t) in &circuit_slots[ci] {
+            callee_refs[s][t] += 1;
+            slot_refs[s][slot] += 1;
+          }
+          for &(t, lo, hi) in &member_slices[s][ci] {
+            member_spans[s][t] = Some(match member_spans[s][t] {
+              Some((a, b)) => (a.min(lo), b.max(hi)),
+              None => (lo, hi),
+            });
+          }
+        }
+      },
+    }
+  }
+}
+
 impl RecordModel {
-  /// [`DevicePlans::record_bytes`] when exactly the `admitted` device
-  /// circuits are populated.
-  pub(super) fn bytes(&self, admitted: &[bool]) -> u64 {
+  /// Per-shard device record bytes when `self` models sharded uploads, or
+  /// `None` for a whole-record model.
+  pub(super) fn shard_bytes_vec(&self, admitted: &[bool]) -> Option<Vec<u64>> {
+    let shards = self.shards.as_ref()?;
     let arenas =
       if self.circuits.iter().zip(admitted).any(|(c, on)| *on && c.arenas) {
         self.arenas
       } else {
         0
       };
-    if let Some(shards) = &self.shards {
-      let workspaces: Vec<u64> = self
-        .circuits
-        .iter()
-        .zip(admitted)
-        .filter(|(_, on)| **on)
-        .map(|(c, _)| c.workspace)
-        .collect();
-      return u64::try_from(shards.bytes(admitted) + arenas)
-        .unwrap_or(u64::MAX)
-        .saturating_add(pooled_scratch(&workspaces));
+    let workspaces: Vec<u64> = self
+      .circuits
+      .iter()
+      .zip(admitted)
+      .filter(|(_, on)| **on)
+      .map(|(c, _)| c.workspace)
+      .collect();
+    let scratch = pooled_scratch(&workspaces);
+    let per_shard = shards
+      .per_shard_bytes(admitted)
+      .into_iter()
+      .map(|bytes| {
+        u64::try_from(bytes + arenas)
+          .unwrap_or(u64::MAX)
+          .saturating_add(scratch)
+      })
+      .collect();
+    Some(per_shard)
+  }
+
+  /// [`DevicePlans::record_bytes`] when exactly the `admitted` device
+  /// circuits are populated.
+  pub(super) fn bytes(&self, admitted: &[bool]) -> u64 {
+    if let Some(per_shard) = self.shard_bytes_vec(admitted) {
+      return per_shard.into_iter().max().unwrap_or(0);
     }
+    let arenas =
+      if self.circuits.iter().zip(admitted).any(|(c, on)| *on && c.arenas) {
+        self.arenas
+      } else {
+        0
+      };
     let mut read = vec![false; self.full.len()];
     let mut upload = self.fixed + arenas;
     let mut workspaces = vec![];
@@ -1709,21 +2526,60 @@ impl RecordModel {
       .saturating_add(pooled_scratch(&workspaces))
   }
 
-  /// The bytes admitting circuit `ci` alone adds to an empty upload.
-  pub(super) fn alone(&self, ci: usize) -> u64 {
-    let circuit = &self.circuits[ci];
-    let arenas = if circuit.arenas { self.arenas } else { 0 };
-    if let Some(shards) = &self.shards {
-      let mut admitted = vec![false; self.circuits.len()];
-      admitted[ci] = true;
-      return u64::try_from(shards.bytes(&admitted) + arenas)
-        .unwrap_or(u64::MAX)
-        .saturating_add(pooled_scratch(&[circuit.workspace]));
-    }
-    let tables: u128 = circuit.read.iter().map(|&t| self.full[t]).sum();
-    u64::try_from(tables + circuit.members + arenas)
-      .unwrap_or(u64::MAX)
-      .saturating_add(pooled_scratch(&[circuit.workspace]))
+  /// Creates an incremental marginal-byte tracker starting from zero admitted
+  /// circuits.
+  pub(super) fn marginal_state(&self) -> MarginalState<'_> {
+    let kind = match &self.shards {
+      None => MarginalKind::Whole { table_refs: vec![0; self.full.len()] },
+      Some(shards) => match &shards.kind {
+        ShardModelKind::Refs { active, .. } => {
+          let mut table_slots = vec![vec![]; shards.image.tables.len()];
+          for (slot, &(t, _, _)) in shards.image.callees.iter().enumerate() {
+            table_slots[t].push(slot);
+          }
+          let mut active_shards = vec![vec![]; self.circuits.len()];
+          for (s, shard_active) in active.iter().enumerate() {
+            for (ci, &on) in shard_active.iter().enumerate() {
+              if on {
+                active_shards[ci].push(s);
+              }
+            }
+          }
+          MarginalKind::ShardedRefs {
+            table_counts: vec![
+              vec![0; shards.image.tables.len()];
+              shards.shards
+            ],
+            slot_refs: vec![vec![0; shards.image.callees.len()]; shards.shards],
+            table_slots,
+            active_shards,
+          }
+        },
+        ShardModelKind::Active { member_slices, .. } => {
+          let mut active_shards = vec![vec![]; self.circuits.len()];
+          for (s, shard_slices) in member_slices.iter().enumerate() {
+            for (ci, slices) in shard_slices.iter().enumerate() {
+              if !slices.is_empty() {
+                active_shards[ci].push(s);
+              }
+            }
+          }
+          MarginalKind::ShardedActive {
+            callee_refs: vec![
+              vec![0; shards.image.tables.len()];
+              shards.shards
+            ],
+            slot_refs: vec![vec![0; shards.image.callees.len()]; shards.shards],
+            member_spans: vec![
+              vec![None; shards.image.tables.len()];
+              shards.shards
+            ],
+            active_shards,
+          }
+        },
+      },
+    };
+    MarginalState { model: self, has_arenas: false, kind }
   }
 }
 
@@ -1744,6 +2600,7 @@ struct CircuitImage {
   real: u64,
   width: u32,
   scratch: u32,
+  lanes: u32,
   /// Whether a member has gap slots, whose limbs use the range tables.
   gaps: bool,
 }
@@ -1842,8 +2699,10 @@ impl Image {
         };
         Ok((
           table_of[&source],
-          u32::try_from(inputs).map_err(|_| "callee width overflow")?,
-          u32::try_from(outputs).map_err(|_| "callee width overflow")?,
+          u32::try_from(inputs)
+            .map_err(|e| format!("callee width overflow: {e}"))?,
+          u32::try_from(outputs)
+            .map_err(|e| format!("callee width overflow: {e}"))?,
         ))
       })
       .collect::<Result<_, String>>()?;
@@ -1864,7 +2723,7 @@ impl Image {
           table: table_of[&Source::Function(f)],
           code_offset: offsets[f],
           code_len: u32::try_from(program.code.len())
-            .map_err(|_| "device plan too long")?,
+            .map_err(|e| format!("device plan too long: {e}"))?,
           scratch: program.scratch,
           inputs: program.inputs,
           outputs: program.outputs,
@@ -1873,18 +2732,23 @@ impl Image {
         first += tables[f].len() as u64;
         scratch = scratch.max(program.scratch);
       }
-      let real = usize::try_from(first).map_err(|_| "row count overflow")?;
-      heights[ci] = if real == 0 {
+      let lanes = backend.circuit_lanes[ci];
+      let real = usize::try_from(first)
+        .map_err(|e| format!("row count overflow: {e}"))?;
+      let phys_rows = real.div_ceil(lanes);
+      heights[ci] = if phys_rows == 0 {
         0
       } else {
-        real.checked_next_power_of_two().ok_or("trace height overflow")?
+        phys_rows.checked_next_power_of_two().ok_or("trace height overflow")?
       };
       circuits[ci] = Some(CircuitImage {
         members,
         real: first,
         width: u32::try_from(backend.system.circuits[ci].main_width)
-          .map_err(|_| "circuit width overflow")?,
+          .map_err(|e| format!("circuit width overflow: {e}"))?,
         scratch,
+        lanes: u32::try_from(lanes)
+          .map_err(|e| format!("circuit lanes overflow: {e}"))?,
         gaps: backend.members[ci].iter().any(|&f| {
           backend.plan.depth.fills[backend.plan.members[f]]
             .slots
@@ -1911,37 +2775,86 @@ impl Image {
       .ok_or_else(|| "device index size overflow".into())
   }
 
+  fn table_bytes(&self, table: usize, count: usize, rom_ids: bool) -> u128 {
+    if count == 0 {
+      return 0;
+    }
+    let t = self.tables[table];
+    let mut bytes = allocated((count as u128 * t.stride as u128).max(1) * 8)
+      + allocated(count as u128 * 8);
+    if t.depths {
+      bytes += allocated(count as u128 * 8);
+    }
+    if rom_ids && matches!(t.source, Source::Rom(_)) {
+      bytes += allocated(count as u128 * 8);
+    }
+    bytes
+  }
+
+  fn index_bytes(count: usize) -> Result<u128, String> {
+    if count == 0 {
+      return Ok(0);
+    }
+    Ok(allocated(Self::index_slots(count)? as u128 * 4))
+  }
+
   /// Device bytes [`Self::upload`] allocates.
   fn bytes(&self) -> Result<u64, String> {
     let counts: Vec<usize> = self.tables.iter().map(|t| t.count).collect();
-    self.bytes_with(&counts, false)
+    self.bytes_with(&counts, |_| false, None, None)
   }
 
-  /// Device bytes [`Self::upload_rows`] allocates for tables of `counts`
-  /// rows, with ROM ids for a shard image.
-  fn bytes_with(&self, counts: &[usize], shard: bool) -> Result<u64, String> {
+  /// Device bytes [`Self::upload_rows_reuse`] allocates for `slices` and
+  /// `indexed`.
+  fn bytes_for_slices(
+    &self,
+    slices: &[TableSlice],
+    indexed: &[bool],
+  ) -> Result<u64, String> {
+    let counts: Vec<usize> = slices.iter().map(TableSlice::len).collect();
+    self.bytes_with(
+      &counts,
+      |i| matches!(slices[i], TableSlice::Gathered(_)),
+      Some(indexed),
+      None,
+    )
+  }
+
+  /// Device bytes [`Self::upload_rows_reuse`] allocates for tables of `counts`
+  /// rows, with per-table ROM `ids`, optional callee index filter, and
+  /// optional admitted circuit filter.
+  fn bytes_with(
+    &self,
+    counts: &[usize],
+    rom_ids: impl Fn(usize) -> bool,
+    indexed: Option<&[bool]>,
+    admitted: Option<&[bool]>,
+  ) -> Result<u64, String> {
     let mut bytes = allocated(self.code.len() as u128 * 4)
-      + allocated(self.constants.len() as u128 * 8);
-    for (table, &count) in self.tables.iter().zip(counts) {
-      bytes += allocated((count as u128 * table.stride as u128).max(1) * 8);
-      bytes += allocated(count.max(1) as u128 * 8);
-      if table.depths {
-        bytes += allocated(count.max(1) as u128 * 8);
-      }
-      if shard && matches!(table.source, Source::Rom(_)) {
-        bytes += allocated(count.max(1) as u128 * 8);
-      }
+      + allocated(self.constants.len() as u128 * 8)
+      + allocated(8);
+    for (i, &count) in counts.iter().enumerate() {
+      bytes += self.table_bytes(i, count, rom_ids(i));
     }
-    for &(table, _, _) in &self.callees {
-      bytes += allocated(Self::index_slots(counts[table])? as u128 * 4);
+    for (slot, &(table, _, _)) in self.callees.iter().enumerate() {
+      if indexed.is_some_and(|idx| !idx[slot]) {
+        continue;
+      }
+      bytes += Self::index_bytes(counts[table])?;
     }
     bytes +=
       allocated(self.callees.len() as u128 * size_of::<AiurCallee>() as u128);
-    for circuit in self.circuits.iter().flatten() {
-      bytes +=
-        allocated((circuit.members.len() * size_of::<AiurFunction>()) as u128);
+    for (ci, circuit) in self.circuits.iter().enumerate() {
+      if let Some(circuit) = circuit
+        && admitted.is_none_or(|a| a.get(ci).copied().unwrap_or(false))
+      {
+        bytes += allocated(
+          (circuit.members.len() * size_of::<AiurFunction>()) as u128,
+        );
+      }
     }
-    u64::try_from(bytes).map_err(|_| "device record size overflow".into())
+    u64::try_from(bytes)
+      .map_err(|e| format!("device record size overflow: {e}"))
   }
 
   /// Allocates the record on `device`, filling each query table's rows,
@@ -1949,73 +2862,165 @@ impl Image {
   fn upload(
     &self,
     device: i32,
-    fill: impl FnMut(usize, &TableBuffers) -> Result<(), String>,
+    mut fill: impl FnMut(
+      usize,
+      &TableBuffers,
+      &mut UploadBatch,
+    ) -> Result<(), String>,
   ) -> Result<Resident, String> {
-    let counts: Vec<usize> = self.tables.iter().map(|t| t.count).collect();
-    self.upload_rows(device, &counts, None, fill)
+    let slices: Vec<TableSlice> = self
+      .tables
+      .iter()
+      .map(|t| {
+        if t.count == 0 {
+          TableSlice::Empty
+        } else {
+          TableSlice::Range { start: 0, len: t.count }
+        }
+      })
+      .collect();
+    self.upload_rows_reuse(
+      device,
+      &slices,
+      None,
+      None,
+      None,
+      |i, _, buffers, batch| fill(i, buffers, batch),
+    )
   }
 
-  /// Allocates `counts[i]` rows of each table `i` on `device`, filled by
-  /// `fill`. With `shard`, those are the rows its ids list, and members
-  /// index them through its offsets; without, every row of the table.
-  fn upload_rows(
+  /// Allocates each table `i` according to `slices[i]` on `device`, filled by
+  /// `fill`. When `prev` is provided, frees every stale table, index and
+  /// descriptor before allocating anything new, and reuses matching contiguous
+  /// tables, indexes and immutable code/constant buffers without re-uploading.
+  /// Zero-row tables and non-indexed callee slots skip device allocation and
+  /// index builds, sharing a single zeroed 8-byte sentinel
+  /// (`index[0] == 0 == EMPTY`).
+  fn upload_rows_reuse(
     &self,
     device: i32,
-    counts: &[usize],
-    shard: Option<&ShardRows>,
-    mut fill: impl FnMut(usize, &TableBuffers) -> Result<(), String>,
+    slices: &[TableSlice],
+    indexed: Option<&[bool]>,
+    offsets: Option<&[Vec<u64>]>,
+    prev: Option<Resident>,
+    mut fill: impl FnMut(
+      usize,
+      &TableSlice,
+      &TableBuffers,
+      &mut UploadBatch,
+    ) -> Result<(), String>,
   ) -> Result<Resident, String> {
-    let code = Buffer::upload(device, &self.code)?;
-    let constants = Buffer::upload(device, &self.constants)?;
-    let mut tables = vec![];
+    let mut batch = UploadBatch::new(device);
+    let (code, constants, empty_zero, mut tables, mut indexes) = match prev {
+      Some(mut prev) => {
+        prev._descriptors.clear();
+        let mut prev_tables = prev.tables;
+        let mut prev_indexes = prev.indexes;
+        for (i, slot_table) in prev_tables.iter_mut().enumerate() {
+          let keep = matches!(
+            (&*slot_table, &slices[i]),
+            (Some(rt), TableSlice::Range { start, len })
+              if rt.slice == ResidentSlice::Range { start: *start, len: *len }
+          );
+          if !keep {
+            *slot_table = None;
+          }
+        }
+        for (slot, &(table, _, _)) in self.callees.iter().enumerate() {
+          let want_index =
+            !slices[table].is_empty() && indexed.is_none_or(|idx| idx[slot]);
+          if !want_index || prev_tables[table].is_none() {
+            prev_indexes[slot] = None;
+          }
+        }
+        (prev.code, prev.constants, prev.empty_zero, prev_tables, prev_indexes)
+      },
+      None => (
+        batch.upload(&self.code)?,
+        batch.upload(&self.constants)?,
+        batch.upload(&[0u64])?,
+        (0..self.tables.len()).map(|_| None).collect(),
+        (0..self.callees.len()).map(|_| None).collect(),
+      ),
+    };
     for (i, table) in self.tables.iter().enumerate() {
-      let count = counts[i];
+      let count = slices[i].len();
+      if count == 0 || tables[i].is_some() {
+        continue;
+      }
       let words =
         count.checked_mul(table.stride).ok_or("table size overflow")?;
       let buffers = TableBuffers {
         rows: Buffer::new(device, words.max(1) * 8)?,
-        multiplicities: Buffer::new(device, count.max(1) * 8)?,
+        multiplicities: Buffer::new(device, count * 8)?,
         depths: table
           .depths
-          .then(|| Buffer::new(device, count.max(1) * 8))
+          .then(|| Buffer::new(device, count * 8))
           .transpose()?,
-        ids: match (shard, table.source) {
-          (Some(shard), Source::Rom(_)) => {
-            let ids: Vec<u64> =
-              shard.ids[i].iter().map(|&id| u64::from(id)).collect();
-            Some(Buffer::upload(device, &ids)?)
+        ids: match (&slices[i], table.source) {
+          (TableSlice::Gathered(ids), Source::Rom(_)) => {
+            let ids: Vec<u64> = ids.iter().map(|&id| u64::from(id)).collect();
+            Some(batch.upload(&ids)?)
           },
           _ => None,
         },
       };
-      fill(i, &buffers)?;
-      tables.push(buffers);
-    }
-    let mut indexes = vec![];
-    let mut callees = vec![];
-    for &(table, inputs, outputs) in &self.callees {
-      let TableImage { stride, .. } = self.tables[table];
-      let count = counts[table];
-      let size = Self::index_slots(count)?;
-      let mask =
-        u32::try_from(size - 1).map_err(|_| "callee index overflow")?;
-      let index = Buffer::new(device, size * 4)?;
-      let buffers = &tables[table];
-      // SAFETY: `index` holds `size` words; `rows` holds the table rows.
-      check(
-        unsafe {
-          aiur_gpu_build_index(
-            device,
-            buffers.rows.as_ptr(),
-            count as u64,
-            inputs,
-            stride as u32,
-            index.as_ptr(),
-            mask,
-          )
+      fill(i, &slices[i], &buffers, &mut batch)?;
+      let slice = match &slices[i] {
+        TableSlice::Range { start, len } => {
+          ResidentSlice::Range { start: *start, len: *len }
         },
-        "GPU population callee index",
-      )?;
+        TableSlice::Gathered(_) => ResidentSlice::Gathered,
+        TableSlice::Empty => unreachable!("count > 0"),
+      };
+      tables[i] = Some(ResidentTable { slice, buffers });
+    }
+    let mut callees = Vec::with_capacity(self.callees.len());
+    for (slot, &(table, inputs, outputs)) in self.callees.iter().enumerate() {
+      let TableImage { stride, .. } = self.tables[table];
+      let stride = u32::try_from(stride)
+        .map_err(|e| format!("callee stride overflow: {e}"))?;
+      let count = slices[table].len();
+      if count == 0 || indexed.is_some_and(|idx| !idx[slot]) {
+        callees.push(AiurCallee {
+          rows: empty_zero.as_ptr(),
+          index: empty_zero.as_ptr(),
+          multiplicities: empty_zero.as_ptr(),
+          depths: std::ptr::null(),
+          ids: std::ptr::null(),
+          count: 0,
+          mask: 0,
+          inputs,
+          outputs,
+          stride,
+        });
+        continue;
+      }
+      let size = Self::index_slots(count)?;
+      let mask = u32::try_from(size - 1)
+        .map_err(|e| format!("callee index overflow: {e}"))?;
+      let buffers =
+        &tables[table].as_ref().expect("non-empty table uploaded").buffers;
+      if indexes[slot].is_none() {
+        let index = Buffer::new(device, size * 4)?;
+        // SAFETY: `index` holds `size` words; `rows` holds the table rows.
+        check(
+          unsafe {
+            aiur_gpu_build_index(
+              device,
+              buffers.rows.as_ptr(),
+              count as u64,
+              inputs,
+              stride,
+              index.as_ptr(),
+              mask,
+            )
+          },
+          "GPU population callee index",
+        )?;
+        indexes[slot] = Some(index);
+      }
+      let index = indexes[slot].as_ref().expect("callee index built");
       callees.push(AiurCallee {
         rows: buffers.rows.as_ptr(),
         index: index.as_ptr(),
@@ -2026,79 +3031,148 @@ impl Image {
         mask,
         inputs,
         outputs,
-        stride: stride as u32,
+        stride,
       });
-      indexes.push(index);
     }
-    let callee_buffer = Buffer::upload(device, &callees)?;
-    let mut descriptors = vec![];
+    let callee_buffer = batch.upload(&callees)?;
+    let callee_ptr = callee_buffer.as_ptr();
+    // Pack every circuit's `AiurFunction` descriptors into one contiguous
+    // device buffer so a shard upload performs 1 allocation + 1 H2D copy
+    // instead of one per circuit.
+    let total_members: usize = self
+      .circuits
+      .iter()
+      .filter_map(Option::as_ref)
+      .map(|c| c.members.len())
+      .sum();
+    let mut members_all = Vec::with_capacity(total_members);
+    let mut member_spans = Vec::with_capacity(self.circuits.len());
+    for (ci, circuit) in self.circuits.iter().enumerate() {
+      let Some(circuit) = circuit else {
+        member_spans.push(None);
+        continue;
+      };
+      let start = members_all.len();
+      for (member, m) in circuit.members.iter().enumerate() {
+        let TableImage { stride, .. } = self.tables[m.table];
+        let stride = u32::try_from(stride)
+          .map_err(|e| format!("member stride overflow: {e}"))?;
+        let count = slices[m.table].len();
+        let offset =
+          offsets.and_then(|o| o.get(ci)?.get(member).copied()).unwrap_or(0);
+        let (rows, multiplicities, depths): (
+          *const u64,
+          *const u64,
+          *const u64,
+        ) = match &tables[m.table] {
+          Some(entry) => (
+            entry.buffers.rows.as_ptr::<u64>(),
+            entry.buffers.multiplicities.as_ptr::<u64>(),
+            entry.buffers.depths_ptr(),
+          ),
+          None => (
+            empty_zero.as_ptr::<u64>(),
+            empty_zero.as_ptr::<u64>(),
+            std::ptr::null(),
+          ),
+        };
+        members_all.push(AiurFunction {
+          // SAFETY: offsets index the uploaded code.
+          code: unsafe { code.as_ptr::<u32>().add(m.code_offset) },
+          constants: constants.as_ptr(),
+          rows,
+          multiplicities,
+          depths,
+          count: count as u64,
+          first: m.first,
+          offset,
+          code_len: m.code_len,
+          scratch: m.scratch,
+          inputs: m.inputs,
+          outputs: m.outputs,
+          stride,
+          pad: 0,
+        });
+      }
+      let member_count = u32::try_from(circuit.members.len())
+        .map_err(|e| format!("too many circuit members: {e}"))?;
+      member_spans.push(Some((start, member_count)));
+    }
+    let members_buffer = batch.upload(&members_all)?;
+    let members_ptr = members_buffer.as_ptr::<AiurFunction>();
     let circuits = self
       .circuits
       .iter()
-      .enumerate()
-      .map(|(ci, circuit)| {
-        let Some(circuit) = circuit else { return Ok(None) };
-        let members: Vec<_> = circuit
-          .members
-          .iter()
-          .enumerate()
-          .map(|(member, m)| {
-            let TableImage { stride, .. } = self.tables[m.table];
-            let count = counts[m.table];
-            let offset = shard
-              .and_then(|s| s.offsets.get(ci)?.get(member).copied())
-              .unwrap_or(0);
-            let buffers = &tables[m.table];
-            AiurFunction {
-              // SAFETY: offsets index the uploaded code.
-              code: unsafe { code.as_ptr::<u32>().add(m.code_offset) },
-              constants: constants.as_ptr(),
-              rows: buffers.rows.as_ptr(),
-              multiplicities: buffers.multiplicities.as_ptr(),
-              depths: buffers.depths_ptr(),
-              count: count as u64,
-              first: m.first,
-              offset,
-              code_len: m.code_len,
-              scratch: m.scratch,
-              inputs: m.inputs,
-              outputs: m.outputs,
-              stride: stride as u32,
-              pad: 0,
-            }
+      .zip(member_spans)
+      .map(|(circuit, span)| match (circuit, span) {
+        (Some(circuit), Some((start, member_count))) => {
+          // SAFETY: `start <= members_all.len()`, within `members_buffer`
+          // (or `start == 0` when empty and `member_count == 0`).
+          let members = unsafe { members_ptr.add(start) };
+          Some(AiurCircuit {
+            members,
+            callees: callee_ptr,
+            real: circuit.real,
+            member_count,
+            width: circuit.width,
+            scratch: circuit.scratch,
+            lanes: circuit.lanes,
           })
-          .collect();
-        let buffer = Buffer::upload(device, &members)?;
-        let descriptor = AiurCircuit {
-          members: buffer.as_ptr(),
-          callees: callee_buffer.as_ptr(),
-          real: circuit.real,
-          member_count: members.len() as u32,
-          width: circuit.width,
-          scratch: circuit.scratch,
-          pad: 0,
-        };
-        descriptors.push(buffer);
-        Ok(Some(descriptor))
+        },
+        _ => None,
       })
-      .collect::<Result<_, String>>()?;
-    let mut buffers = vec![code, constants, callee_buffer];
-    buffers.extend(indexes);
-    buffers.extend(descriptors);
-    Ok(Resident { circuits, tables, _buffers: buffers })
+      .collect();
+    batch.finish()?;
+    Ok(Resident {
+      circuits,
+      code,
+      constants,
+      empty_zero,
+      tables,
+      indexes,
+      _descriptors: vec![callee_buffer, members_buffer],
+    })
+  }
+}
+
+/// Which rows of one [`Image::tables`] entry a shard image uploads.
+#[derive(Clone, PartialEq, Eq)]
+enum TableSlice {
+  /// Not read by any active admitted circuit in this shard.
+  Empty,
+  /// Contiguous slice `start..start + len`, streamed directly without an
+  /// `ids` indirection buffer.
+  Range { start: usize, len: usize },
+  /// Sparse gathered row/ROM indices, ascending (from recorded references).
+  Gathered(Vec<u32>),
+}
+
+impl TableSlice {
+  fn len(&self) -> usize {
+    match self {
+      Self::Empty => 0,
+      Self::Range { len, .. } => *len,
+      Self::Gathered(ids) => ids.len(),
+    }
+  }
+
+  fn is_empty(&self) -> bool {
+    self.len() == 0
   }
 }
 
 /// The rows of each record table that one trace shard's device rows read:
-/// their own queries, and the callee rows and ROM cells their recorded
-/// references ([`crate::refs`]) name. A shard image uploads only these,
-/// and the device looks callees up among them.
+/// either row-gathered from recorded references ([`crate::refs`]) or
+/// circuit-active (whole active callee tables plus contiguous member row
+/// slices, with zero callee indexes for non-callee member tables).
 pub(super) struct ShardRows {
-  /// Per [`Image::tables`] entry: its query rows or ROM addresses,
-  /// ascending.
-  ids: Vec<Vec<u32>>,
+  /// Per [`Image::tables`] entry: which rows to upload.
+  tables: Vec<TableSlice>,
+  /// Per [`Image::callees`] slot: whether an active admitted circuit in this
+  /// shard looks up this slot.
+  indexed: Vec<bool>,
   /// Per circuit, per member: the offset from a query to its row among its
-  /// table's ids.
+  /// table's uploaded rows.
   offsets: Vec<Vec<u64>>,
   /// Device bytes of the image.
   bytes: u64,
@@ -2106,14 +3180,16 @@ pub(super) struct ShardRows {
   pub(super) seconds: f64,
 }
 
-impl ShardRows {
-  fn counts(&self) -> Vec<usize> {
-    self.ids.iter().map(Vec::len).collect()
-  }
+/// How shard images are constructed for a per-shard device record.
+enum Sharding {
+  /// Row-level sharding from recorded execution references.
+  Refs(RefSharding),
+  /// Active-circuit sharding requiring no execution references.
+  Active(ActiveSharding),
 }
 
-/// What gathering shard images needs beyond the [`Image`].
-struct Sharding {
+/// What gathering reference-based shard images needs beyond the [`Image`].
+struct RefSharding {
   /// Per function: the [`Image::tables`] entry of each of its reference
   /// targets, if the image holds it.
   targets: Vec<Vec<Option<usize>>>,
@@ -2124,13 +3200,87 @@ struct Sharding {
   /// with its table, whose rows with the key of a referenced row of `g` a
   /// depth slot may read instead.
   aliases: Vec<Vec<Option<(usize, Vec<(usize, usize)>)>>>,
+  /// Per circuit: callee slot indices looked up by the circuit.
+  circuit_slots: Vec<Vec<usize>>,
+}
+
+/// What active-circuit sharding needs beyond the [`Image`].
+struct ActiveSharding {
+  /// Per circuit: sorted, deduped `(slot, table)` callee pairs.
+  circuit_slots: Vec<Vec<(usize, usize)>>,
+  /// Per [`Image::tables`] entry: full row count in `record`.
+  full_counts: Vec<usize>,
 }
 
 impl Sharding {
+  /// Uses reference-based sharding when every device circuit member recorded
+  /// compact row references; otherwise uses active-circuit sharding, which
+  /// needs no references and works with both native and interpreted records.
+  fn new<B: WitnessField>(
+    image: &Image,
+    plans: &DevicePlans,
+    backend: &Backend<'_, '_, B>,
+    record: &Execution<B>,
+  ) -> Self {
+    match RefSharding::new(image, plans, backend, record) {
+      Ok(refs) => Self::Refs(refs),
+      Err(_) => {
+        Self::Active(ActiveSharding::new(image, plans, backend, record))
+      },
+    }
+  }
+
+  fn label(&self) -> &'static str {
+    match self {
+      Self::Refs(_) => "refs",
+      Self::Active(_) => "active-circuits",
+    }
+  }
+}
+
+impl ActiveSharding {
+  fn new<B: WitnessField>(
+    image: &Image,
+    plans: &DevicePlans,
+    backend: &Backend<'_, '_, B>,
+    record: &Execution<B>,
+  ) -> Self {
+    let circuit_slots = (0..image.circuits.len())
+      .map(|ci| {
+        if image.circuits[ci].is_none() {
+          return vec![];
+        }
+        let mut slots: Vec<(usize, usize)> = plans
+          .slots_of(ci, &backend.members)
+          .into_iter()
+          .map(|slot| {
+            let slot = slot as usize;
+            (slot, image.callees[slot].0)
+          })
+          .collect();
+        slots.sort_unstable();
+        slots.dedup();
+        slots
+      })
+      .collect();
+    let full_counts = image
+      .tables
+      .iter()
+      .map(|t| match t.source {
+        Source::Function(f) => record.queries.tables[f].len(),
+        Source::Rom(width) => record.memory.width_cells(width).len(),
+      })
+      .collect();
+    Self { circuit_slots, full_counts }
+  }
+}
+
+impl RefSharding {
   /// How `image`'s shard images are gathered from `record`'s references, or
   /// why they cannot be: a device circuit member's references are missing.
   fn new<B: WitnessField>(
     image: &Image,
+    plans: &DevicePlans,
     backend: &Backend<'_, '_, B>,
     record: &Execution<B>,
   ) -> Result<Self, String> {
@@ -2200,11 +3350,24 @@ impl Sharding {
       );
       row_bits.push(refs.row_bits);
     }
-    Ok(Self { targets, row_bits, aliases })
+    let circuit_slots = (0..image.circuits.len())
+      .map(|ci| {
+        if image.circuits[ci].is_none() {
+          return vec![];
+        }
+        let mut slots: Vec<usize> = plans
+          .slots_of(ci, &backend.members)
+          .into_iter()
+          .map(|s| s as usize)
+          .collect();
+        slots.sort_unstable();
+        slots.dedup();
+        slots
+      })
+      .collect();
+    Ok(Self { targets, row_bits, aliases, circuit_slots })
   }
-}
 
-impl Sharding {
   /// Visits each reference, as (target index, row or address), that
   /// function `f`'s rows of blocks `blocks` recorded in `refs`.
   fn each_ref(
@@ -2215,7 +3378,7 @@ impl Sharding {
     mut visit: impl FnMut(usize, usize),
   ) {
     let bits = self.row_bits[f];
-    let mask = ((1u64 << bits) - 1) as u32;
+    let mask = u32::try_from((1u64 << bits) - 1).expect("row_bits <= 32");
     let rows = blocks.start << crate::refs::BLOCK_SHIFT
       ..blocks.end << crate::refs::BLOCK_SHIFT;
     for &reference in refs.block_refs(blocks) {
@@ -2257,8 +3420,12 @@ impl Marks {
     let mut ids = vec![];
     for (w, word) in self.0.iter().enumerate() {
       let mut bits = word.load(Ordering::Relaxed);
+      if bits == 0 {
+        continue;
+      }
+      let base = u32::try_from(w * 64).expect("row index exceeds u32");
       while bits != 0 {
-        ids.push((w * 64) as u32 + bits.trailing_zeros());
+        ids.push(base + bits.trailing_zeros());
         bits &= bits - 1;
       }
     }
@@ -2267,11 +3434,116 @@ impl Marks {
 }
 
 impl Image {
-  /// The shard image of the rows `shard` gives the circuits `include`
-  /// admits, from `record`'s compacted references.
+  /// The shard image of the rows `shard` gives the circuits `include` admits.
   fn shard_rows<B: WitnessField>(
     &self,
     sharding: &Sharding,
+    record: &Execution<B>,
+    shard: &ShardLayout,
+    include: impl Fn(usize) -> bool + Sync,
+  ) -> Result<ShardRows, String> {
+    match sharding {
+      Sharding::Refs(refs) => {
+        self.shard_rows_refs(refs, record, shard, include)
+      },
+      Sharding::Active(active) => {
+        self.shard_rows_active(active, record, shard, include)
+      },
+    }
+  }
+
+  fn shard_rows_active<B: WitnessField>(
+    &self,
+    active: &ActiveSharding,
+    record: &Execution<B>,
+    shard: &ShardLayout,
+    include: impl Fn(usize) -> bool,
+  ) -> Result<ShardRows, String> {
+    let start = std::time::Instant::now();
+    let mut indexed = vec![false; self.callees.len()];
+    let mut callee_table = vec![false; self.tables.len()];
+    let mut member_range: Vec<Option<(usize, usize)>> =
+      vec![None; self.tables.len()];
+    for (ci, circuit) in self.circuits.iter().enumerate() {
+      let (Some(circuit), Some(slice)) = (circuit, shard.circuits.get(ci))
+      else {
+        continue;
+      };
+      if slice.rows == 0 || !include(ci) {
+        continue;
+      }
+      for &(slot, table) in &active.circuit_slots[ci] {
+        indexed[slot] = true;
+        callee_table[table] = true;
+      }
+      let lanes = circuit.lanes as usize;
+      let slice_lo = slice.first * lanes;
+      let slice_hi = (slice.first + slice.rows) * lanes;
+      for m in &circuit.members {
+        let Source::Function(f) = self.tables[m.table].source else {
+          return Err("device circuit member is not a function".into());
+        };
+        let first = usize::try_from(m.first)
+          .map_err(|err| format!("member offset exceeds host range: {err}"))?;
+        let end = first + record.queries.tables[f].len();
+        let lo = slice_lo.max(first);
+        let hi = slice_hi.min(end);
+        if lo >= hi {
+          continue;
+        }
+        let (lo, hi) = (lo - first, hi - first);
+        member_range[m.table] = Some(match member_range[m.table] {
+          Some((prev_lo, prev_hi)) => (prev_lo.min(lo), prev_hi.max(hi)),
+          None => (lo, hi),
+        });
+      }
+    }
+    let tables: Vec<TableSlice> = (0..self.tables.len())
+      .map(|t| {
+        if callee_table[t] {
+          let len = active.full_counts[t];
+          if len == 0 {
+            TableSlice::Empty
+          } else {
+            TableSlice::Range { start: 0, len }
+          }
+        } else if let Some((lo, hi)) = member_range[t] {
+          TableSlice::Range { start: lo, len: hi - lo }
+        } else {
+          TableSlice::Empty
+        }
+      })
+      .collect();
+    let offsets = self
+      .circuits
+      .iter()
+      .map(|circuit| {
+        let Some(circuit) = circuit else { return vec![] };
+        circuit
+          .members
+          .iter()
+          .map(|m| match &tables[m.table] {
+            TableSlice::Range { start, .. } => *start as u64,
+            TableSlice::Empty | TableSlice::Gathered(_) => 0,
+          })
+          .collect()
+      })
+      .collect();
+    let bytes = self.bytes_for_slices(&tables, &indexed)?;
+    Ok(ShardRows {
+      tables,
+      indexed,
+      offsets,
+      bytes,
+      seconds: start.elapsed().as_secs_f64(),
+    })
+  }
+
+  /// The shard image of the rows `shard` gives the circuits `include`
+  /// admits, from `record`'s compacted references.
+  fn shard_rows_refs<B: WitnessField>(
+    &self,
+    sharding: &RefSharding,
     record: &Execution<B>,
     shard: &ShardLayout,
     include: impl Fn(usize) -> bool + Sync,
@@ -2288,6 +3560,7 @@ impl Image {
         },
       })
       .collect();
+    let mut indexed = vec![false; self.callees.len()];
     // Work items: a member's own rows, and runs of blocks of its references.
     const RUN: usize = 64;
     let mut work = vec![];
@@ -2299,14 +3572,21 @@ impl Image {
       if slice.rows == 0 || !include(ci) {
         continue;
       }
+      for &slot in &sharding.circuit_slots[ci] {
+        indexed[slot] = true;
+      }
+      let lanes = circuit.lanes as usize;
+      let slice_lo = slice.first * lanes;
+      let slice_hi = (slice.first + slice.rows) * lanes;
       for m in &circuit.members {
         let Source::Function(f) = self.tables[m.table].source else {
           return Err("device circuit member is not a function".into());
         };
-        let first = m.first as usize;
+        let first = usize::try_from(m.first)
+          .map_err(|err| format!("member offset exceeds host range: {err}"))?;
         let end = first + tables[f].len();
-        let lo = slice.first.max(first);
-        let hi = (slice.first + slice.rows).min(end);
+        let lo = slice_lo.max(first);
+        let hi = slice_hi.min(end);
         if lo >= hi {
           continue;
         }
@@ -2362,21 +3642,36 @@ impl Image {
         else {
           return vec![];
         };
+        let slice_lo = slice.first * (circuit.lanes as usize);
         circuit
           .members
           .iter()
           .map(|m| {
-            let lo = slice.first.saturating_sub(m.first as usize) as u32;
-            let position = ids[m.table].partition_point(|&id| id < lo) as u32;
-            u64::from(lo - position.min(lo))
+            let lo = usize::try_from(m.first)
+              .map_or(0, |first| slice_lo.saturating_sub(first));
+            let position = match u32::try_from(lo) {
+              Ok(lo_u32) => ids[m.table].partition_point(|&id| id < lo_u32),
+              Err(_) => ids[m.table].len(),
+            };
+            lo.saturating_sub(position) as u64
           })
           .collect()
       })
       .collect();
-    let counts: Vec<usize> = ids.iter().map(Vec::len).collect();
-    let bytes = self.bytes_with(&counts, true)?;
+    let slices: Vec<TableSlice> = ids
+      .into_iter()
+      .map(|ids| {
+        if ids.is_empty() {
+          TableSlice::Empty
+        } else {
+          TableSlice::Gathered(ids)
+        }
+      })
+      .collect();
+    let bytes = self.bytes_for_slices(&slices, &indexed)?;
     Ok(ShardRows {
-      ids,
+      tables: slices,
+      indexed,
       offsets,
       bytes,
       seconds: start.elapsed().as_secs_f64(),
@@ -2384,14 +3679,36 @@ impl Image {
   }
 }
 
+/// Fills a shard image's table `table` from `record` according to `slice`.
+fn fill_table_slice<B: WitnessField>(
+  device: i32,
+  record: &Execution<B>,
+  table: TableImage,
+  slice: &TableSlice,
+  buffers: &TableBuffers,
+  batch: &mut UploadBatch,
+  parallel: bool,
+) -> Result<(), String> {
+  match slice {
+    TableSlice::Empty => Ok(()),
+    TableSlice::Range { start, len } => fill_table_range(
+      device, record, table, *start, *len, buffers, batch, parallel,
+    ),
+    TableSlice::Gathered(ids) => {
+      fill_rows(device, record, table, ids, buffers, batch, parallel)
+    },
+  }
+}
+
 /// Fills a shard image's table `table` from `record`: the rows, counts,
-/// heights of the queries or ROM cells `ids` lists, staged a buffer at a time.
+/// heights of the queries or ROM cells `ids` lists, staged into `batch`.
 fn fill_rows<B: WitnessField>(
   device: i32,
   record: &Execution<B>,
   table: TableImage,
   ids: &[u32],
   buffers: &TableBuffers,
+  batch: &mut UploadBatch,
   parallel: bool,
 ) -> Result<(), String> {
   let stride = table.stride;
@@ -2407,19 +3724,26 @@ fn fill_rows<B: WitnessField>(
       if table.widths().0 + table.widths().1 != stride {
         return Err("query table stride changed".into());
       }
-      buffers.rows.write_gathered(ids.len(), stride, parallel, |i, out| {
-        let row = ids[i] as usize;
-        match table.stored(row) {
-          Stored::Narrow(values) => {
-            for (out, &value) in out.iter_mut().zip(values) {
-              *out = u64::from(value);
-            }
-          },
-          Stored::Wide(values) => out.copy_from_slice(&B::words(values)),
-          Stored::Mixed => table.row_words(row, out),
-        }
-      })?;
-      buffers.multiplicities.write_gathered(
+      batch.write_gathered(
+        &buffers.rows,
+        ids.len(),
+        stride,
+        parallel,
+        |i, out| {
+          let row = ids[i] as usize;
+          match table.stored(row) {
+            Stored::Narrow(values) => {
+              for (out, &value) in out.iter_mut().zip(values) {
+                *out = u64::from(value);
+              }
+            },
+            Stored::Wide(values) => out.copy_from_slice(&B::words(values)),
+            Stored::Mixed => table.row_words(row, out),
+          }
+        },
+      )?;
+      batch.write_gathered(
+        &buffers.multiplicities,
         ids.len(),
         1,
         parallel,
@@ -2431,7 +3755,7 @@ fn fill_rows<B: WitnessField>(
         if table.depths_len() < table.len() {
           return Err("query record is missing depth heights".into());
         }
-        depths.write_gathered(ids.len(), 1, parallel, |i, out| {
+        batch.write_gathered(depths, ids.len(), 1, parallel, |i, out| {
           out[0] = table.depth(ids[i] as usize);
         })?;
       }
@@ -2441,12 +3765,19 @@ fn fill_rows<B: WitnessField>(
       if ids.iter().any(|&id| id as usize >= cells.len()) {
         return Err("missing ROM cell".into());
       }
-      buffers.rows.write_gathered(ids.len(), stride, parallel, |i, out| {
-        if let Some(entry) = cells.get(ids[i] as usize) {
-          out.copy_from_slice(&B::words(entry.cell.value));
-        }
-      })?;
-      buffers.multiplicities.write_gathered(
+      batch.write_gathered(
+        &buffers.rows,
+        ids.len(),
+        stride,
+        parallel,
+        |i, out| {
+          if let Some(entry) = cells.get(ids[i] as usize) {
+            out.copy_from_slice(&B::words(entry.cell.value));
+          }
+        },
+      )?;
+      batch.write_gathered(
+        &buffers.multiplicities,
         ids.len(),
         1,
         parallel,
@@ -2495,6 +3826,7 @@ struct ArenaBuffers {
 
 impl ArenaBuffers {
   fn upload(device: i32, arenas: &[ArenaData<'_>]) -> Result<Self, String> {
+    let mut batch = UploadBatch::new(device);
     let mut data = vec![];
     let mut descriptors = Vec::with_capacity(arenas.len());
     for arena in arenas {
@@ -2506,20 +3838,22 @@ impl ArenaBuffers {
       match arena {
         _ if arena.is_empty() => {},
         ArenaData::Bytes(bytes) => {
-          let buffer = Buffer::upload(device, bytes)?;
+          let buffer = batch.upload(bytes)?;
           descriptor.bytes = buffer.as_ptr::<u8>();
           data.push(buffer);
         },
         ArenaData::Words(words) => {
-          let buffer = Buffer::upload(device, words.as_ref())?;
+          let buffer = batch.upload(words.as_ref())?;
           descriptor.words = buffer.as_ptr::<u64>();
           data.push(buffer);
         },
       }
       descriptors.push(descriptor);
     }
+    let descriptor_buffer = batch.upload(&descriptors)?;
+    batch.finish()?;
     Ok(Self {
-      descriptors: Buffer::upload(device, &descriptors)?,
+      descriptors: descriptor_buffer,
       count: descriptors.len() as u64,
       _data: data,
     })
@@ -2533,12 +3867,36 @@ impl ArenaBuffers {
   }
 }
 
+/// Which rows of a table a [`ResidentTable`] holds on the device.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResidentSlice {
+  /// Contiguous range `start..start + len` (no ROM `ids` buffer).
+  Range { start: usize, len: usize },
+  /// Sparse gathered rows (not reused across shard images).
+  Gathered,
+}
+
+/// One resident table and the row span it holds.
+struct ResidentTable {
+  slice: ResidentSlice,
+  buffers: TableBuffers,
+}
+
 /// A record's device allocations.
 struct Resident {
   circuits: Vec<Option<AiurCircuit>>,
-  /// Each [`Image::tables`] entry's buffers.
-  tables: Vec<TableBuffers>,
-  _buffers: Vec<Buffer>,
+  /// Immutable program/constant/sentinel device buffers reused across shard
+  /// transitions.
+  code: Buffer,
+  constants: Buffer,
+  empty_zero: Buffer,
+  /// Each [`Image::tables`] entry's buffers (`None` when `count == 0`).
+  tables: Vec<Option<ResidentTable>>,
+  /// Per [`Image::callees`] slot: its hash index buffer (`None` when empty or
+  /// not indexed in this image).
+  indexes: Vec<Option<Buffer>>,
+  /// Per-image descriptor buffers (`callee_buffer` and packed `members`).
+  _descriptors: Vec<Buffer>,
 }
 
 /// Host copy of an uploaded table's canonical rows, multiplicities and
@@ -2563,6 +3921,13 @@ struct State {
   arenas: Option<ArenaBuffers>,
 }
 
+/// Reusable device download buffer for host-fallback
+/// [`DeviceTrace::write_rows`].
+struct DownloadTile {
+  buffer: Buffer,
+  bytes: usize,
+}
+
 /// One proof's device-resident record tables and circuit descriptors.
 pub(super) struct DeviceRecord {
   device: i32,
@@ -2575,6 +3940,12 @@ pub(super) struct DeviceRecord {
   restore: RwLock<Option<RecordOrigin>>,
   /// Launch workspaces, reused by tiles and freed with the record.
   workspaces: Mutex<Vec<Workspace>>,
+  /// Serializes host-fallback [`DeviceTrace::write_rows`] calls and caches the
+  /// device download tile across small host evaluation chunks (e.g. rayon
+  /// pinning tiles) so parallel callers hold at most one bounded download tile
+  /// and one interpreter workspace without per-chunk device allocation churn.
+  /// Always acquired outside `state` (never while `state` is held).
+  write_rows_tile: Mutex<Option<DownloadTile>>,
   /// Whether multi-stark's release requests free the record.
   releasable: bool,
   /// Device bytes of the uploaded record.
@@ -2585,8 +3956,17 @@ pub(super) struct DeviceRecord {
   ranges: RangeCounts,
   /// Set when the record is uploaded one shard image at a time.
   sharding: Option<Sharding>,
+  /// Whether per-shard uploads prefetch the next shard image concurrently
+  /// (`false` in [`ShardedMode::SingleImage`]).
+  prefetch_enabled: bool,
   /// Held while a shard image is prefetched ([`Self::prefetch`]).
   prefetching: Mutex<()>,
+  /// Active `"aiur-prefetch"` worker handles joined on release, detach, and
+  /// drop.
+  prefetch_threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
+  /// Generation bumped on release, detach, and drop to cancel in-flight
+  /// prefetches before they upload or install `state.next`.
+  prefetch_epoch: AtomicU64,
   /// Per shard of the layout, for a per-shard record: the bound on its
   /// image's device bytes that planning charges.
   image_bounds: Vec<u64>,
@@ -2607,33 +3987,41 @@ fn poisoned<T>(_: T) -> String {
   "GPU population state poisoned".into()
 }
 
-/// A lent execution record and the [`fill_table`] that reads its type.
+/// A lent execution record and the [`fill_table`] / [`fill_table_slice`] that
+/// read its type.
 #[derive(Clone, Copy)]
 struct RecordOrigin {
   record: *const (),
-  fill:
-    unsafe fn(i32, *const (), TableImage, &TableBuffers) -> Result<(), String>,
-  fill_rows: unsafe fn(
+  fill: unsafe fn(
     i32,
     *const (),
     TableImage,
-    &[u32],
     &TableBuffers,
+    &mut UploadBatch,
+  ) -> Result<(), String>,
+  fill_slice: unsafe fn(
+    i32,
+    *const (),
+    TableImage,
+    &TableSlice,
+    &TableBuffers,
+    &mut UploadBatch,
   ) -> Result<(), String>,
 }
 
 /// # Safety
 /// `record` points to a live `Execution<B>`.
-unsafe fn fill_rows_from<B: WitnessField>(
+unsafe fn fill_slice_from<B: WitnessField>(
   device: i32,
   record: *const (),
   table: TableImage,
-  ids: &[u32],
+  slice: &TableSlice,
   buffers: &TableBuffers,
+  batch: &mut UploadBatch,
 ) -> Result<(), String> {
   // SAFETY: the caller's contract.
   let record = unsafe { &*record.cast::<Execution<B>>() };
-  fill_rows(device, record, table, ids, buffers, true)
+  fill_table_slice(device, record, table, slice, buffers, batch, true)
 }
 
 /// # Safety
@@ -2643,10 +4031,13 @@ unsafe fn fill_from<B: WitnessField>(
   record: *const (),
   table: TableImage,
   buffers: &TableBuffers,
+  batch: &mut UploadBatch,
 ) -> Result<(), String> {
   // SAFETY: the caller's contract.
   let record = unsafe { &*record.cast::<Execution<B>>() };
-  fill_table(device, record, table, buffers, false)
+  // Packing uses scoped OS threads (never Rayon), so parallel staging is
+  // deadlock-free even while `DeviceRecord::resident` holds the state lock.
+  fill_table(device, record, table, buffers, batch, true)
 }
 
 /// Lends a [`DeviceRecord`] its execution record until dropped
@@ -2657,11 +4048,13 @@ pub(super) struct Attached<'a> {
 
 impl Drop for Attached<'_> {
   fn drop(&mut self) {
+    self.record.prefetch_epoch.fetch_add(1, Ordering::AcqRel);
     *self
       .record
       .restore
       .write()
       .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    self.record.join_prefetch();
   }
 }
 
@@ -2680,8 +4073,8 @@ impl DeviceRecord {
     let advice = plans.arenas_for(record, &plans.enabled(record));
     let report = std::env::var_os("AIUR_POPULATION_REPORT").is_some();
     let free_before = if report { device_free(device) } else { 0 };
-    let resident = image.upload(device, |i, buffers| {
-      fill_table(device, record, image.tables[i], buffers, true)
+    let resident = image.upload(device, |i, buffers, batch| {
+      fill_table(device, record, image.tables[i], buffers, batch, true)
     })?;
     let mut bytes = image.bytes()?;
     let arenas = match &advice {
@@ -2724,12 +4117,16 @@ impl DeviceRecord {
       origin: std::ptr::from_ref(record).cast(),
       restore: RwLock::new(None),
       workspaces: Mutex::new(vec![]),
+      write_rows_tile: Mutex::new(None),
       releasable: release_enabled(),
       bytes,
       compiled: plans.compiled.clone(),
       ranges: RangeCounts::default(),
       sharding: None,
+      prefetch_enabled: false,
       prefetching: Mutex::new(()),
+      prefetch_threads: Mutex::new(vec![]),
+      prefetch_epoch: AtomicU64::new(0),
       image_bounds: vec![],
       reserved: Mutex::default(),
       advice,
@@ -2739,12 +4136,12 @@ impl DeviceRecord {
   }
 
   /// A record uploaded one shard image of `layout` at a time
-  /// ([`ShardRows`]), when every device circuit's members recorded their
-  /// references; otherwise the whole record ([`Self::upload`]). Each shard
-  /// image is gathered when the shard's witness is built and uploaded by its
-  /// first tile, which needs the execution record attached
-  /// ([`Self::attach`]). The depth range uses are counted here, shard by
-  /// shard.
+  /// ([`ShardRows`]): uses row references when recorded, and active-circuit
+  /// sharding otherwise (works without `AIUR_RECORD_REFS` and with native
+  /// execution). Each shard image is built when the shard's witness is built
+  /// and uploaded by prefetch or by its first tile, which needs the execution
+  /// record attached ([`Self::attach`]). The depth range uses are counted
+  /// here, shard by shard.
   pub(super) fn upload_sharded<B: WitnessField>(
     backend: &Backend<'_, '_, B>,
     plans: &DevicePlans,
@@ -2753,25 +4150,28 @@ impl DeviceRecord {
     layout: &BatchLayout,
   ) -> Result<Self, String> {
     let image = Image::new(backend, plans, record)?;
-    let sharding = match Sharding::new(&image, backend, record) {
-      Ok(sharding) => sharding,
-      Err(reason) => {
-        if std::env::var_os("AIUR_POPULATION_REPORT").is_some() {
-          eprintln!("[aiur/gpu] uploading the whole device record: {reason}");
-        }
-        return Self::upload(backend, plans, record, device);
-      },
-    };
+    let sharding = Sharding::new(&image, plans, backend, record);
+    let prefetch_enabled =
+      record.host_population.sharded_mode() != ShardedMode::SingleImage;
+    if std::env::var_os("AIUR_POPULATION_REPORT").is_some() {
+      eprintln!(
+        "[aiur/gpu] per-shard device record ({}, {})",
+        sharding.label(),
+        if prefetch_enabled { "prefetch" } else { "single-image" }
+      );
+    }
     let enabled = plans.enabled(record);
-    let image_bounds =
-      match plans.record_model_for(backend, record, layout)?.shards {
-        Some(model) => (0..layout.shards.len())
-          .map(|s| {
-            u64::try_from(model.shard_bytes(s, &enabled)).unwrap_or(u64::MAX)
-          })
-          .collect(),
-        None => vec![],
-      };
+    let image_bounds = match plans
+      .record_model_for(backend, record, layout, prefetch_enabled)?
+      .shards
+    {
+      Some(model) => (0..layout.shards.len())
+        .map(|s| {
+          u64::try_from(model.shard_bytes(s, &enabled)).unwrap_or(u64::MAX)
+        })
+        .collect(),
+      None => vec![],
+    };
     let mut record_state = Self {
       device,
       image,
@@ -2779,12 +4179,16 @@ impl DeviceRecord {
       origin: std::ptr::from_ref(record).cast(),
       restore: RwLock::new(None),
       workspaces: Mutex::new(vec![]),
+      write_rows_tile: Mutex::new(None),
       releasable: release_enabled(),
       bytes: 0,
       compiled: plans.compiled.clone(),
       ranges: RangeCounts::default(),
       sharding: Some(sharding),
+      prefetch_enabled,
       prefetching: Mutex::new(()),
+      prefetch_threads: Mutex::new(vec![]),
+      prefetch_epoch: AtomicU64::new(0),
       image_bounds,
       reserved: Mutex::default(),
       advice: plans.arenas_for(record, &enabled),
@@ -2809,8 +4213,9 @@ impl DeviceRecord {
   }
 
   /// Depth range-table uses of the device circuits with gap slots, counted
-  /// shard by shard: each shard's image of those circuits is uploaded and
-  /// its rows of them are filled once, as [`Self::count_ranges`] does.
+  /// shard by shard: each shard's image of those circuits is uploaded (reusing
+  /// unchanged tables across shards) and its rows of them are filled once, as
+  /// [`Self::count_ranges`] does.
   fn count_shard_ranges<B: WitnessField>(
     &self,
     depth: &DepthPlan,
@@ -2830,6 +4235,7 @@ impl DeviceRecord {
     let mut uploaded = 0u64;
     self.upload_arenas(&mut *self.state.write().map_err(poisoned)?)?;
     let state = self.state.read().map_err(poisoned)?;
+    let mut prev: Option<Resident> = None;
     for shard in &layout.shards {
       let counted: Vec<usize> = (0..self.image.circuits.len())
         .filter(|&ci| {
@@ -2841,33 +4247,40 @@ impl DeviceRecord {
       }
       let rows = self.image.shard_rows(sharding, record, shard, gapped)?;
       uploaded += rows.bytes;
-      let resident = self.image.upload_rows(
+      let resident = self.image.upload_rows_reuse(
         self.device,
-        &rows.counts(),
-        Some(&rows),
-        |i, buffers| {
-          fill_rows(
+        &rows.tables,
+        Some(&rows.indexed),
+        Some(&rows.offsets),
+        prev.take(),
+        |i, slice, buffers, batch| {
+          fill_table_slice(
             self.device,
             record,
             self.image.tables[i],
-            &rows.ids[i],
+            slice,
             buffers,
+            batch,
             true,
           )
         },
       )?;
       for &ci in &counted {
+        let lanes =
+          u64::from(self.image.circuits[ci].as_ref().map_or(1, |c| c.lanes));
         let slice = shard.circuits[ci];
         self.count_circuit(
           &resident,
           state.arenas.as_ref(),
           ci,
-          slice.first as u64,
-          (slice.first + slice.rows) as u64,
+          (slice.first as u64) * lanes,
+          ((slice.first + slice.rows) as u64) * lanes,
           &ranges,
         )?;
       }
+      prev = Some(resident);
     }
+    drop(prev);
     drop(state);
     if std::env::var_os("AIUR_POPULATION_REPORT").is_some() {
       eprintln!(
@@ -2898,7 +4311,7 @@ impl DeviceRecord {
     *self.restore.write().map_err(poisoned)? = Some(RecordOrigin {
       record: self.origin,
       fill: fill_from::<B>,
-      fill_rows: fill_rows_from::<B>,
+      fill_slice: fill_slice_from::<B>,
     });
     Ok(Attached { record: self })
   }
@@ -2958,11 +4371,12 @@ impl DeviceRecord {
         usize::try_from(threads * width * 8)
           .map_err(|e| format!("range counting buffer: {e}"))?,
       )?;
-      let workspace = Workspace::new(
+      let mut workspace = Workspace::new(
         self.device,
         threads.saturating_mul(u64::from(circuit.scratch).max(1)),
       )?;
       let (arena_descriptors, arena_count) = ArenaBuffers::launch(arenas);
+      workspace.in_flight = true;
       // SAFETY: device pointers come from this record's resident buffers,
       // which the read guard keeps alive, and from buffers sized above for
       // `threads` threads.
@@ -2985,6 +4399,7 @@ impl DeviceRecord {
         },
         "GPU depth range counting",
       )?;
+      workspace.in_flight = false;
       // SAFETY: the launch completed, so the page-locked copy is current.
       population_status(ci, unsafe { workspace.status.read_volatile() })?;
     }
@@ -2996,6 +4411,12 @@ impl DeviceRecord {
     &self.ranges
   }
 
+  /// Device VRAM bytes occupied by a whole-record upload (0 for per-shard
+  /// records whose images are uploaded dynamically per shard).
+  pub(super) const fn vram_bytes(&self) -> u64 {
+    self.bytes
+  }
+
   /// The padded height of a device circuit, if `ci` is one.
   pub(super) fn height(&self, ci: usize) -> Option<usize> {
     self.image.circuits[ci].as_ref().map(|_| self.image.heights[ci])
@@ -3005,6 +4426,10 @@ impl DeviceRecord {
     self.image.circuits[ci].as_ref().map_or(0, |c| c.width as usize)
   }
 
+  fn is_compiled(&self, ci: usize) -> bool {
+    self.compiled.as_ref().is_some_and(|s| s.covers(ci))
+  }
+
   /// Whether `state` holds what a tile of `shard` reads: the whole record,
   /// or for a per-shard record that shard's image.
   fn holds(&self, state: &State, shard: Option<&Arc<ShardRows>>) -> bool {
@@ -3012,6 +4437,27 @@ impl DeviceRecord {
       && (self.advice.is_none() || state.arenas.is_some())
       && (self.sharding.is_none()
         || matches!((&state.shard, shard), (Some(a), Some(b)) if Arc::ptr_eq(a, b)))
+  }
+
+  /// Whether `state` already holds the device buffers required to serve `shard`
+  /// without allocating new device memory: either `state.resident` holds it
+  /// directly ([`Self::holds`]), or a per-shard prefetch in `state.next`
+  /// matches `shard` (with required advice arenas already resident) so
+  /// promoting `state.next` needs zero fresh allocations.
+  fn state_resident_for(
+    &self,
+    state: &State,
+    shard: Option<&Arc<ShardRows>>,
+  ) -> bool {
+    if self.holds(state, shard) {
+      return true;
+    }
+    self.sharding.is_some()
+      && (self.advice.is_none() || state.arenas.is_some())
+      && matches!(
+        (&state.next, shard),
+        (Some((next, _)), Some(rows)) if Arc::ptr_eq(next, rows)
+      )
   }
 
   /// The record on the device, uploaded again from its host copy if it was
@@ -3039,18 +4485,31 @@ impl DeviceRecord {
         // Held across the upload, so the lent record outlives its reads.
         let restore = self.restore.read().map_err(poisoned)?;
         if let Some(rows) = shard {
-          // The other shard's image is freed before this one is allocated.
-          state.resident = None;
+          // Move the previous shard image out: on a prefetch hit drop it
+          // immediately; otherwise hand it to `upload_shard`, which drops
+          // every stale table/index before allocating anything new and reuses
+          // matching contiguous tables and indexes without re-uploading.
+          let prev = state.resident.take();
           state.shard = None;
           let resident = match state.next.take() {
-            Some((next, resident)) if Arc::ptr_eq(&next, rows) => resident,
+            Some((next, resident)) if Arc::ptr_eq(&next, rows) => {
+              if let Some(prev) = prev {
+                drop(prev);
+                // Flush queued `cudaFreeAsync` frees of the previous shard
+                // image so other streams (multi-stark LDEs and prefetch) can
+                // immediately reuse its pool pages.
+                // SAFETY: synchronizes the calling thread's per-thread stream.
+                let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+              }
+              resident
+            },
             _ => {
               let origin = (*restore).ok_or(
                 "a per-shard device record needs its execution record attached",
               )?;
               // SAFETY: the read guard keeps the attachment.
               unsafe {
-                self.upload_shard(origin, rows, "uploaded by its tile")
+                self.upload_shard(origin, rows, prev, "uploaded by its tile")
               }?
             },
           };
@@ -3059,27 +4518,29 @@ impl DeviceRecord {
           state.shard = Some(rows.clone());
           continue;
         }
-        // Sequential packing: a parallel loop here could run a queued
-        // tile job on this thread, which would wait on the write lock it
-        // holds.
+        // Staging packs on scoped OS threads (never Rayon), so re-uploading
+        // under the state write lock cannot deadlock against queued tiles.
         let resident = match (&state.spilled, *restore) {
           (Some(spilled), _) => {
-            self.image.upload(self.device, |i, buffers| {
+            self.image.upload(self.device, |i, buffers, batch| {
               let copy = &spilled[i];
-              buffers.rows.write_staged(0, &[&copy.rows], false)?;
-              buffers.multiplicities.write_staged(
+              batch.write_staged(&buffers.rows, 0, &[&copy.rows], true)?;
+              batch.write_staged(
+                &buffers.multiplicities,
                 0,
                 &[&copy.multiplicities],
-                false,
+                true,
               )?;
               match &buffers.depths {
-                Some(depths) => depths.write_staged(0, &[&copy.depths], false),
+                Some(depths) => {
+                  batch.write_staged(depths, 0, &[&copy.depths], true)
+                },
                 None => Ok(()),
               }
             })?
           },
           (None, Some(origin)) => {
-            self.image.upload(self.device, |i, buffers| {
+            self.image.upload(self.device, |i, buffers, batch| {
               // SAFETY: the read guard keeps the attachment, whose record
               // outlives it.
               unsafe {
@@ -3088,6 +4549,7 @@ impl DeviceRecord {
                   origin.record,
                   self.image.tables[i],
                   buffers,
+                  batch,
                 )
               }
             })?
@@ -3122,7 +4584,9 @@ impl DeviceRecord {
     Ok(())
   }
 
-  /// Uploads `rows`' image from the record `origin` lends.
+  /// Uploads `rows`' image from the record `origin` lends, optionally reusing
+  /// matching contiguous tables and indexes from `prev` (freeing stale tables
+  /// and indexes before allocating anything new).
   ///
   /// # Safety
   /// `origin`'s record must outlive the call.
@@ -3130,22 +4594,26 @@ impl DeviceRecord {
     &self,
     origin: RecordOrigin,
     rows: &ShardRows,
+    prev: Option<Resident>,
     how: &str,
   ) -> Result<Resident, String> {
     let start = std::time::Instant::now();
-    let resident = self.image.upload_rows(
+    let resident = self.image.upload_rows_reuse(
       self.device,
-      &rows.counts(),
-      Some(rows),
-      |i, buffers| {
+      &rows.tables,
+      Some(&rows.indexed),
+      Some(&rows.offsets),
+      prev,
+      |i, slice, buffers, batch| {
         // SAFETY: the caller's contract.
         unsafe {
-          (origin.fill_rows)(
+          (origin.fill_slice)(
             self.device,
             origin.record,
             self.image.tables[i],
-            &rows.ids[i],
+            slice,
             buffers,
+            batch,
           )
         }
       },
@@ -3162,42 +4630,90 @@ impl DeviceRecord {
   }
 
   /// Uploads `rows`' image beside the current shard's on another thread,
-  /// for a per-shard record whose execution record is attached, so that
-  /// the shard's first tile need not wait for it and neither does the
-  /// witness that called this. Called when the next shard's witness is
-  /// built, while the current shard proves. A failed upload (the device
-  /// short of memory, say) leaves the tile to upload it.
+  /// for a per-shard record with prefetch enabled whose execution record is
+  /// attached, so that the shard's first tile need not wait for it and
+  /// neither does the witness that called this. Called when the next shard's
+  /// witness is built, while the current shard proves. A failed upload (the
+  /// device short of memory, say) leaves the tile to upload it.
   ///
   /// The upload runs within the oldest reservation [`Self::reserve_next`]
   /// made, which ends with it, whether it uploads, finds the image already
   /// on the device, or fails.
   pub(super) fn prefetch(self: &Arc<Self>, rows: &Arc<ShardRows>) {
-    if self.sharding.is_none() {
+    if self.sharding.is_none() || !self.prefetch_enabled {
       return;
+    }
+    let finished: Vec<_> = {
+      let mut threads = self
+        .prefetch_threads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      let mut done = Vec::new();
+      let mut i = 0;
+      while i < threads.len() {
+        if threads[i].is_finished() {
+          done.push(threads.swap_remove(i));
+        } else {
+          i += 1;
+        }
+      }
+      done
+    };
+    for handle in finished {
+      let _ = handle.join();
     }
     let reservation = self
       .reserved
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
       .pop_front();
+    let epoch = self.prefetch_epoch.load(Ordering::Acquire);
     let (record, rows) = (Arc::clone(self), Arc::clone(rows));
     let spawned = std::thread::Builder::new()
       .name("aiur-prefetch".into())
-      .spawn(move || record.prefetch_now(&rows, reservation));
-    if let Err(error) = spawned {
-      eprintln!("[aiur/gpu] shard image not prefetched: {error}");
+      .spawn(move || record.prefetch_now(&rows, reservation, epoch));
+    match spawned {
+      Ok(handle) => {
+        self
+          .prefetch_threads
+          .lock()
+          .unwrap_or_else(std::sync::PoisonError::into_inner)
+          .push(handle);
+      },
+      Err(error) => {
+        eprintln!("[aiur/gpu] shard image not prefetched: {error}");
+      },
+    }
+  }
+
+  /// Joins all tracked `"aiur-prefetch"` threads without holding `self.state`
+  /// or `self.prefetch_threads`.
+  fn join_prefetch(&self) {
+    let handles = {
+      let mut threads = self
+        .prefetch_threads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      std::mem::take(&mut *threads)
+    };
+    let current = std::thread::current().id();
+    for handle in handles {
+      if handle.thread().id() != current {
+        let _ = handle.join();
+      }
     }
   }
 
   /// Holds `shard`'s image bound back from multi-stark's admission until
-  /// the [`Self::prefetch`] that uploads it ends, for a per-shard record.
+  /// the [`Self::prefetch`] that uploads it ends, for a per-shard record with
+  /// prefetch enabled.
   /// Called before the shard proving beside that prefetch starts: each
   /// multi-stark phase sizes its device work from the free memory it
   /// measures when it starts, so an image uploaded later must already be
   /// reserved then, or the phase can admit the memory the upload takes and
   /// fail to allocate it.
   pub(super) fn reserve_next(&self, shard: usize) {
-    if self.sharding.is_none() {
+    if self.sharding.is_none() || !self.prefetch_enabled {
       return;
     }
     let Some(&bytes) = self.image_bounds.get(shard) else { return };
@@ -3221,33 +4737,98 @@ impl DeviceRecord {
       .sum()
   }
 
+  /// Whether a prefetched next-shard image is currently waiting in `state.next`.
+  #[cfg(test)]
+  pub(super) fn has_prefetched(&self) -> bool {
+    self
+      .state
+      .read()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .next
+      .is_some()
+  }
+
+  /// Whether `state.next` currently holds `rows`' prefetched image.
+  #[cfg(test)]
+  pub(super) fn prefetched_shard_matches(&self, rows: &Arc<ShardRows>) -> bool {
+    self
+      .state
+      .read()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .next
+      .as_ref()
+      .is_some_and(|(next, _)| Arc::ptr_eq(next, rows))
+  }
+
   fn prefetch_now(
     &self,
     rows: &Arc<ShardRows>,
     _reservation: Option<DeviceMemoryReservation>,
+    epoch: u64,
   ) {
     let Ok(_prefetching) = self.prefetching.lock() else { return };
+    if self.prefetch_epoch.load(Ordering::Acquire) != epoch {
+      return;
+    }
     {
       let Ok(state) = self.state.read() else { return };
-      let pending =
-        state.next.as_ref().is_some_and(|(n, _)| Arc::ptr_eq(n, rows));
-      if pending || self.holds(&state, Some(rows)) {
+      // Never overwrite an unconsumed prefetched image in `state.next`, and
+      // never re-upload the shard that is already resident.
+      if state.next.is_some() || self.holds(&state, Some(rows)) {
         return;
       }
     }
     let Ok(restore) = self.restore.read() else { return };
     let Some(origin) = *restore else { return };
+    if self.prefetch_epoch.load(Ordering::Acquire) != epoch {
+      return;
+    }
     // SAFETY: the read guard keeps the attachment.
     let Ok(resident) =
-      (unsafe { self.upload_shard(origin, rows, "prefetched") })
+      (unsafe { self.upload_shard(origin, rows, None, "prefetched") })
     else {
       return;
     };
     drop(restore);
-    let Ok(mut state) = self.state.write() else { return };
-    if !self.holds(&state, Some(rows)) {
-      state.next = Some((rows.clone(), resident));
+    let discarded = match self.state.write() {
+      Ok(mut state)
+        if self.prefetch_epoch.load(Ordering::Acquire) == epoch
+          && state.next.is_none()
+          && !self.holds(&state, Some(rows)) =>
+      {
+        state.next = Some((rows.clone(), resident));
+        None
+      },
+      _ => Some(resident),
+    };
+    if let Some(discarded) = discarded {
+      drop(discarded);
+      // Flush queued `cudaFreeAsync` frees before this prefetch thread exits.
+      // SAFETY: synchronizes the calling thread's per-thread stream.
+      let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
     }
+  }
+
+  /// Drops any speculative prefetched next-shard image (`state.next`) without
+  /// evicting the currently resident shard, returning `true` if memory was
+  /// freed.
+  fn shed_prefetched(&self) -> bool {
+    if self.sharding.is_none() {
+      return false;
+    }
+    self.prefetch_epoch.fetch_add(1, Ordering::AcqRel);
+    self.join_prefetch();
+    let freed = {
+      let mut state =
+        self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+      state.next.take().is_some()
+    };
+    if freed {
+      // SAFETY: synchronizes the calling thread's per-thread stream so freed
+      // prefetch pages are immediately visible to allocations on other streams.
+      let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+    }
+    freed
   }
 
   /// Frees the record and launch workspaces on `device`, first copying the
@@ -3258,70 +4839,107 @@ impl DeviceRecord {
     if device != self.device {
       return;
     }
-    let mut state =
-      self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if self.sharding.is_some() && state.resident.is_none() {
-      if self.restore.read().is_ok_and(|r| r.is_some()) {
-        state.next = None;
-        state.arenas = None;
-      }
-      return;
-    }
-    let Some(resident) = &state.resident else { return };
-    if self.sharding.is_some() {
-      // A shard image is gathered again from the attached record; without
-      // one it stays.
-      if self.restore.read().map_or(true, |r| r.is_none()) {
-        return;
-      }
-      state.next = None;
-      state.resident = None;
-      state.shard = None;
-      state.arenas = None;
-      self
-        .workspaces
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clear();
-      return;
-    }
-    let attached = self
-      .restore
-      .read()
-      .unwrap_or_else(std::sync::PoisonError::into_inner)
-      .is_some();
-    if state.spilled.is_none() && !attached {
-      let copy = self
-        .image
-        .tables
-        .iter()
-        .zip(&resident.tables)
-        .map(|(table, buffers)| {
-          Ok(Spilled {
-            rows: buffers.rows.read(table.count * table.stride)?,
-            multiplicities: buffers.multiplicities.read(table.count)?,
-            depths: match &buffers.depths {
-              Some(depths) => depths.read(table.count)?,
-              None => vec![],
+    self.prefetch_epoch.fetch_add(1, Ordering::AcqRel);
+    self.join_prefetch();
+    let mut freed = {
+      let mut state =
+        self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+      if self.sharding.is_some() {
+        // A shard image is gathered again from the attached record; without
+        // one it stays.
+        if !self.restore.read().is_ok_and(|r| r.is_some()) {
+          false
+        } else if state.next.take().is_some() {
+          // Shed any speculative prefetched next-shard image first while
+          // keeping the active shard's resident image and advice arenas intact:
+          // callers re-measure free VRAM after each release and stop once
+          // headroom is restored, avoiding mid-shard eviction thrashing.
+          true
+        } else if state.resident.is_none() {
+          state.arenas.take().is_some()
+        } else {
+          state.resident = None;
+          state.shard = None;
+          state.arenas = None;
+          self
+            .workspaces
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+          true
+        }
+      } else if state.resident.is_none() {
+        state.arenas.take().is_some()
+      } else if let Some(resident) = &state.resident {
+        let attached = self
+          .restore
+          .read()
+          .unwrap_or_else(std::sync::PoisonError::into_inner)
+          .is_some();
+        let mut spilled_ok = true;
+        if state.spilled.is_none() && !attached {
+          let copy = self
+            .image
+            .tables
+            .iter()
+            .zip(&resident.tables)
+            .map(|(table, entry)| {
+              let Some(entry) = entry else {
+                return Ok(Spilled {
+                  rows: vec![],
+                  multiplicities: vec![],
+                  depths: vec![],
+                });
+              };
+              let buffers = &entry.buffers;
+              Ok(Spilled {
+                rows: buffers.rows.read(table.count * table.stride)?,
+                multiplicities: buffers.multiplicities.read(table.count)?,
+                depths: match &buffers.depths {
+                  Some(depths) => depths.read(table.count)?,
+                  None => vec![],
+                },
+              })
+            })
+            .collect::<Result<Vec<_>, String>>();
+          match copy {
+            Ok(copy) => state.spilled = Some(copy),
+            Err(error) => {
+              eprintln!("[aiur/gpu] keeping device record resident: {error}");
+              spilled_ok = false;
             },
-          })
-        })
-        .collect::<Result<Vec<_>, String>>();
-      match copy {
-        Ok(copy) => state.spilled = Some(copy),
-        Err(error) => {
-          eprintln!("[aiur/gpu] keeping device record resident: {error}");
-          return;
-        },
+          }
+        }
+        if spilled_ok {
+          state.resident = None;
+          state.arenas = None;
+          self
+            .workspaces
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+          true
+        } else {
+          false
+        }
+      } else {
+        false
       }
-    }
-    state.resident = None;
-    state.arenas = None;
-    self
-      .workspaces
+    };
+    // Clear the cached host-fallback download tile after dropping `state` so
+    // lock ordering remains strictly `write_rows_tile` -> `state`.
+    freed |= self
+      .write_rows_tile
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
-      .clear();
+      .take()
+      .is_some();
+    if freed {
+      // Complete queued `cudaFreeAsync` frees on this thread's stream before
+      // callers re-measure free VRAM or allocate on another thread's stream.
+      // SAFETY: synchronizes the calling thread's per-thread stream.
+      let _ = unsafe { aiur_gpu_stream_synchronize(device) };
+    }
   }
 
   /// A workspace for at least `words` scratch words per launch thread.
@@ -3356,7 +4974,27 @@ impl DeviceRecord {
       drop(pool.swap_remove(i));
     }
     drop(pool);
-    Workspace::new(self.device, capacity)
+    match Workspace::new(self.device, capacity) {
+      Ok(workspace) => Ok(workspace),
+      Err(err) => {
+        // Reclaim any remaining idle pooled workspaces and cached mempool
+        // pages before failing a workspace allocation under tight VRAM.
+        let cleared = {
+          let mut pool = self.workspaces.lock().map_err(poisoned)?;
+          let had_any = !pool.is_empty();
+          pool.clear();
+          had_any
+        };
+        if !cleared {
+          return Err(err);
+        }
+        // SAFETY: synchronizes the calling thread's per-thread stream so
+        // dropped workspaces return pages to the pool before retrying.
+        let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+        multi_stark::cuda::release_device_memory();
+        Workspace::new(self.device, capacity)
+      },
+    }
   }
 
   /// Fills `rows` rows of circuit `ci`'s shard (`base`, `height`) from shard
@@ -3376,19 +5014,26 @@ impl DeviceRecord {
     let state = self.resident(shard)?;
     let resident = state.resident.as_ref().expect("resident record");
     let mut circuit = resident.circuits[ci].ok_or("not a device circuit")?;
-    circuit.real = circuit
-      .real
-      .min(base.checked_add(real_rows).ok_or("device slice overflow")? as u64);
+    let lanes = u64::from(circuit.lanes.max(1));
+    let slice_end =
+      (base.checked_add(real_rows).ok_or("device slice overflow")? as u64)
+        .checked_mul(lanes)
+        .ok_or("device slice overflow")?;
+    circuit.real = circuit.real.min(slice_end);
     if let Some(selection) = &self.compiled
       && selection.covers(ci)
     {
       // Compiled writers keep their slots in registers: the smallest
       // pooled workspace serves for its error and status words.
-      let workspace = self.workspace(0)?;
+      let mut workspace = self.workspace(0)?;
+      let (arenas, arena_count) = ArenaBuffers::launch(state.arenas.as_ref());
+      workspace.in_flight = true;
       let launched = selection.populate(
         ci,
         self.device,
         (&raw const circuit).cast(),
+        arenas.cast(),
+        arena_count,
         output,
         base,
         first,
@@ -3398,15 +5043,17 @@ impl DeviceRecord {
         workspace.status.as_ptr().cast(),
       );
       // A failed launch may leave work queued on the workspace, so it is
-      // freed rather than reused.
+      // synchronized on drop and freed rather than reused.
       launched?;
+      workspace.in_flight = false;
       // SAFETY: the launch completed, so the page-locked copy is current.
       let status = unsafe { workspace.status.read_volatile() };
       self.workspaces.lock().map_err(poisoned)?.push(workspace);
       return population_status(ci, status);
     }
-    let workspace = self.workspace(u64::from(circuit.scratch))?;
+    let mut workspace = self.workspace(u64::from(circuit.scratch))?;
     let (arenas, arena_count) = ArenaBuffers::launch(state.arenas.as_ref());
+    workspace.in_flight = true;
     // SAFETY: device pointers come from this record's resident buffers,
     // which the read guard keeps alive; the caller owns `rows * width`
     // words at `output` on this device; the workspace is exclusively ours.
@@ -3430,8 +5077,9 @@ impl DeviceRecord {
       "GPU population",
     );
     // A failed launch may leave work queued on the workspace, so it is
-    // freed rather than reused.
+    // synchronized on drop and freed rather than reused.
     launched?;
+    workspace.in_flight = false;
     // SAFETY: the launch completed, so the page-locked copy is current.
     let status = unsafe { workspace.status.read_volatile() };
     self.workspaces.lock().map_err(poisoned)?.push(workspace);
@@ -3484,101 +5132,184 @@ impl DeviceRecord {
   }
 }
 
+impl Drop for DeviceRecord {
+  fn drop(&mut self) {
+    self.prefetch_epoch.fetch_add(1, Ordering::AcqRel);
+    self.join_prefetch();
+    let mut freed = false;
+    let state =
+      self.state.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
+    freed |= state.resident.take().is_some();
+    freed |= state.next.take().is_some();
+    freed |= state.arenas.take().is_some();
+    let workspaces = self
+      .workspaces
+      .get_mut()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    freed |= !workspaces.is_empty();
+    workspaces.clear();
+    let tile = self
+      .write_rows_tile
+      .get_mut()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    freed |= tile.take().is_some();
+    if freed {
+      // Flush queued `cudaFreeAsync` frees so the device's default pool
+      // credits them back immediately to other threads and proving phases.
+      // SAFETY: synchronizes the calling thread's per-thread stream.
+      let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+    }
+  }
+}
+
 /// Fills one uploaded table's rows, multiplicities and recorded heights
-/// from `record`. With `parallel` off, no rayon job runs on this thread, so
-/// a caller holding a lock that queued tile jobs wait on cannot run one.
+/// from `record`.
 fn fill_table<B: WitnessField>(
   device: i32,
   record: &Execution<B>,
   table: TableImage,
   buffers: &TableBuffers,
+  batch: &mut UploadBatch,
   parallel: bool,
 ) -> Result<(), String> {
-  let TableImage { source, count, stride, .. } = table;
+  fill_table_range(
+    device,
+    record,
+    table,
+    0,
+    table.count,
+    buffers,
+    batch,
+    parallel,
+  )
+}
+
+/// Fills a contiguous row range `start..start + len` of `table` from `record`.
+fn fill_table_range<B: WitnessField>(
+  device: i32,
+  record: &Execution<B>,
+  table: TableImage,
+  start: usize,
+  len: usize,
+  buffers: &TableBuffers,
+  batch: &mut UploadBatch,
+  parallel: bool,
+) -> Result<(), String> {
+  if len == 0 {
+    return Ok(());
+  }
+  let TableImage { source, stride, .. } = table;
   let function = match source {
     Source::Function(f) => f,
     Source::Rom(width) => {
-      return upload_rom::<B>(device, record, width, count, buffers, parallel);
+      if start != 0 {
+        return Err("ROM slice must start at address zero".into());
+      }
+      return upload_rom::<B>(
+        device, record, width, len, buffers, batch, parallel,
+      );
     },
   };
   let table = &record.queries.tables[function];
   if table.static_map.is_some() {
     return Err("GPU population cannot read a map's table".into());
   }
+  let end = start.checked_add(len).ok_or("query range overflow")?;
+  if table.len() < end {
+    return Err("query table storage ended early".into());
+  }
   let (chunks, chunk_stride, per_chunk) = table.row_chunks();
   if chunk_stride != stride {
     return Err("query table stride changed".into());
   }
-  // The first `count` rows of `chunks`, chunk by chunk.
-  fn take<T>(
+  // Rows `start..start + len` of `chunks`, chunk by chunk.
+  fn take_range<T>(
     chunks: &[Vec<T>],
-    count: usize,
+    start: usize,
+    len: usize,
     stride: usize,
     per_chunk: usize,
   ) -> Result<Vec<&[T]>, String> {
-    let mut done = 0;
-    let mut pieces = Vec::new();
-    for chunk in chunks {
-      let take = per_chunk.min(count - done);
-      if take == 0 {
-        break;
-      }
-      pieces.push(&chunk[..take * stride]);
-      done += take;
+    if per_chunk == 0 {
+      return Err("query table chunk size is zero".into());
     }
-    if done != count {
-      return Err("query table storage ended early".into());
+    let mut chunk_idx = start / per_chunk;
+    let mut row_in_chunk = start % per_chunk;
+    let mut remaining = len;
+    let mut pieces = Vec::new();
+    while remaining > 0 {
+      let chunk =
+        chunks.get(chunk_idx).ok_or("query table storage ended early")?;
+      let avail = per_chunk - row_in_chunk;
+      let take = avail.min(remaining);
+      let lo = row_in_chunk * stride;
+      let hi = (row_in_chunk + take) * stride;
+      if hi > chunk.len() {
+        return Err("query table storage ended early".into());
+      }
+      pieces.push(&chunk[lo..hi]);
+      remaining -= take;
+      chunk_idx += 1;
+      row_in_chunk = 0;
     }
     Ok(pieces)
   }
-  match chunks {
-    // Rows of `u32` columns only hold canonical values, widened while staged.
-    Stored::Narrow(chunks) => {
-      let pieces = take(chunks, count, stride, per_chunk)?;
-      buffers.rows.write_staged(0, &pieces, parallel)?;
-    },
-    Stored::Wide(chunks) => {
-      let words: Vec<_> = take(chunks, count, stride, per_chunk)?
-        .into_iter()
-        .map(B::words)
-        .collect();
-      let pieces: Vec<&[u64]> = words.iter().map(|w| &w[..]).collect();
-      buffers.rows.write_staged(0, &pieces, parallel)?;
-    },
-    // Packed rows with field-element columns are unpacked row by row.
-    Stored::Mixed => {
-      if table.len() < count {
-        return Err("query table storage ended early".into());
-      }
-      buffers.rows.write_gathered(count, stride, parallel, |i, out| {
-        table.row_words(i, out);
-      })?;
-    },
+  if stride > 0 {
+    match chunks {
+      // Rows of `u32` columns only hold canonical values, widened while staged.
+      Stored::Narrow(chunks) => {
+        let pieces = take_range(chunks, start, len, stride, per_chunk)?;
+        batch.write_staged(&buffers.rows, 0, &pieces, parallel)?;
+      },
+      Stored::Wide(chunks) => {
+        let words: Vec<_> = take_range(chunks, start, len, stride, per_chunk)?
+          .into_iter()
+          .map(B::words)
+          .collect();
+        let pieces: Vec<&[u64]> = words.iter().map(|w| &w[..]).collect();
+        batch.write_staged(&buffers.rows, 0, &pieces, parallel)?;
+      },
+      // Packed rows with field-element columns are unpacked row by row.
+      Stored::Mixed => {
+        batch.write_gathered(
+          &buffers.rows,
+          len,
+          stride,
+          parallel,
+          |i, out| {
+            table.row_words(start + i, out);
+          },
+        )?;
+      },
+    }
+    // SAFETY: the buffer holds `len * stride` words.
+    check(
+      unsafe {
+        aiur_gpu_canonicalize(
+          device,
+          buffers.rows.as_ptr(),
+          (len * stride) as u64,
+        )
+      },
+      "GPU population canonicalization",
+    )?;
   }
-  // SAFETY: the buffer holds `count * stride` words.
-  check(
-    unsafe {
-      aiur_gpu_canonicalize(
-        device,
-        buffers.rows.as_ptr(),
-        (count * stride) as u64,
-      )
-    },
-    "GPU population canonicalization",
-  )?;
   // Counts and heights are `u32`s, below the field characteristic.
-  if table.len() < count {
-    return Err("query table storage ended early".into());
-  }
-  buffers.multiplicities.write_gathered(count, 1, parallel, |i, out| {
-    out[0] = table.count(i);
-  })?;
+  batch.write_gathered(
+    &buffers.multiplicities,
+    len,
+    1,
+    parallel,
+    |i, out| {
+      out[0] = table.count(start + i);
+    },
+  )?;
   if let Some(depths) = &buffers.depths {
-    if table.depths_len() < count {
+    if table.depths_len() < end {
       return Err("query record is missing depth heights".into());
     }
-    depths.write_gathered(count, 1, parallel, |i, out| {
-      out[0] = table.depth(i);
+    batch.write_gathered(depths, len, 1, parallel, |i, out| {
+      out[0] = table.depth(start + i);
     })?;
   }
   Ok(())
@@ -3586,14 +5317,15 @@ fn fill_table<B: WitnessField>(
 
 /// Uploads the `count` ROM cells of `width` in address order as table rows
 /// (`width` words each), with their multiplicities. A cell's row index is
-/// its width-local address. Cells are gathered a staging buffer's worth at
-/// a time, so the host holds no copy of the whole table.
+/// its width-local address. Cells are packed directly into double-buffered
+/// page-locked staging overlapped with async H2D transfers.
 fn upload_rom<B: WitnessField>(
   device: i32,
   record: &Execution<B>,
   width: usize,
   count: usize,
   buffers: &TableBuffers,
+  batch: &mut UploadBatch,
   parallel: bool,
 ) -> Result<(), String> {
   let memory = &record.memory;
@@ -3604,57 +5336,54 @@ fn upload_rom<B: WitnessField>(
   if bucket.len() != count {
     return Err("ROM cell count changed".into());
   }
-  let block = (STAGING_WORDS / width.max(1)).max(1);
-  let mut words = vec![0u64; block.min(count) * width];
-  let mut multiplicities = vec![0u64; block.min(count)];
-  for start in (0..count).step_by(block) {
-    let cells = block.min(count - start);
-    let words = &mut words[..cells * width];
-    let multiplicities = &mut multiplicities[..cells];
-    type Cell<'a> = (usize, (&'a mut [u64], &'a mut u64));
-    let fill = |(offset, (row, multiplicity)): Cell<'_>| -> Result<(), String> {
-      let address = start + offset;
-      let entry = bucket.get(address).ok_or("missing ROM cell")?;
-      if entry.address != address {
-        return Err("ROM addresses are not consecutive from zero".into());
+  let invalid = std::sync::atomic::AtomicU8::new(0);
+  if width > 0 {
+    batch.write_gathered(
+      &buffers.rows,
+      count,
+      width,
+      parallel,
+      |address, out| {
+        if let Some(entry) = bucket.get(address) {
+          if entry.address != address {
+            invalid.fetch_or(1, Ordering::Relaxed);
+          } else {
+            out.copy_from_slice(&B::words(entry.cell.value));
+          }
+        } else {
+          invalid.fetch_or(4, Ordering::Relaxed);
+        }
+      },
+    )?;
+  }
+  batch.write_gathered(
+    &buffers.multiplicities,
+    count,
+    1,
+    parallel,
+    |address, out| {
+      if let Some(entry) = bucket.get(address) {
+        if entry.address != address {
+          invalid.fetch_or(1, Ordering::Relaxed);
+        } else if entry.multiplicity >= Val::ORDER_U64 {
+          invalid.fetch_or(2, Ordering::Relaxed);
+        } else {
+          out[0] = entry.multiplicity;
+        }
+      } else {
+        invalid.fetch_or(4, Ordering::Relaxed);
       }
-      if entry.multiplicity >= Val::ORDER_U64 {
-        return Err("ROM multiplicity reaches field characteristic".into());
-      }
-      row.copy_from_slice(&B::words(entry.cell.value));
-      *multiplicity = entry.multiplicity;
-      Ok(())
-    };
-    // Zero-width cells have empty rows; `chunks_mut` needs a positive size.
-    let mut empty: Vec<&mut [u64]> = vec![];
-    let rows: Vec<&mut [u64]> = if width == 0 {
-      empty.resize_with(cells, || &mut []);
-      empty
-    } else {
-      words.chunks_mut(width).collect()
-    };
-    #[cfg(feature = "parallel")]
-    if parallel {
-      rows
-        .into_par_iter()
-        .zip(multiplicities.par_iter_mut())
-        .enumerate()
-        .try_for_each(fill)?;
-    } else {
-      rows
-        .into_iter()
-        .zip(multiplicities.iter_mut())
-        .enumerate()
-        .try_for_each(fill)?;
-    }
-    #[cfg(not(feature = "parallel"))]
-    rows
-      .into_iter()
-      .zip(multiplicities.iter_mut())
-      .enumerate()
-      .try_for_each(fill)?;
-    buffers.rows.write_staged(start * width, &[words], parallel)?;
-    buffers.multiplicities.write_staged(start, &[multiplicities], parallel)?;
+    },
+  )?;
+  let flags = invalid.load(Ordering::Relaxed);
+  if flags & 4 != 0 {
+    return Err("missing ROM cell".into());
+  }
+  if flags & 1 != 0 {
+    return Err("ROM addresses are not consecutive from zero".into());
+  }
+  if flags & 2 != 0 {
+    return Err("ROM multiplicity reaches field characteristic".into());
   }
   // SAFETY: the buffer holds `count * width` words.
   check(
@@ -3700,6 +5429,79 @@ fn population_status(
   ))
 }
 
+/// Bounded FIFO cache of aligned host trace chunks owned by one
+/// [`DeviceTrace`]. Read hits acquire only `RwLock::read` and clone an
+/// `Arc<Vec<Val>>` so parallel host readers copy out without contention;
+/// uniquely-owned evicted buffers are recycled via `spare` to avoid `mmap`/
+/// `munmap` TLB shootdowns on steady-state sweeps.
+#[derive(Default)]
+pub(super) struct HostChunkCache {
+  chunks: FxHashMap<usize, Arc<Vec<Val>>>,
+  order: std::collections::VecDeque<usize>,
+  spare: Vec<Vec<Val>>,
+}
+
+impl HostChunkCache {
+  pub(super) fn get(&self, chunk_idx: usize) -> Option<Arc<Vec<Val>>> {
+    self.chunks.get(&chunk_idx).map(Arc::clone)
+  }
+
+  pub(super) fn take_spare(&mut self, min_cells: usize) -> Option<Vec<Val>> {
+    let pos = self.spare.iter().position(|buf| buf.capacity() >= min_cells)?;
+    Some(self.spare.swap_remove(pos))
+  }
+
+  pub(super) fn insert(
+    &mut self,
+    chunk_idx: usize,
+    chunk: Arc<Vec<Val>>,
+    max_slots: usize,
+  ) {
+    let limit = max_slots.max(1);
+    if self.chunks.contains_key(&chunk_idx) {
+      return;
+    }
+    while self.chunks.len() >= limit {
+      let Some(evicted_idx) = self.order.pop_front() else {
+        break;
+      };
+      if let Some(evicted) = self.chunks.remove(&evicted_idx)
+        && self.spare.len() < WRITE_ROWS_CACHE_SPARE_BUFFERS
+        && let Ok(mut buf) = Arc::try_unwrap(evicted)
+      {
+        buf.clear();
+        self.spare.push(buf);
+      }
+    }
+    self.chunks.insert(chunk_idx, chunk);
+    self.order.push_back(chunk_idx);
+  }
+
+  pub(super) fn clear(&mut self) {
+    self.chunks.clear();
+    self.order.clear();
+    self.spare.clear();
+  }
+}
+
+/// Geometry of the aligned chunk covering logical row `row` (`row < height`):
+/// returns `(chunk_idx, chunk_start, chunk_len, offset_in_chunk, take)` where
+/// `take` is the contiguous row count available in that chunk up to
+/// `remaining`.
+pub(super) fn write_rows_chunk_window(
+  row: usize,
+  height: usize,
+  chunk_rows: usize,
+  remaining: usize,
+) -> (usize, usize, usize, usize, usize) {
+  let chunk_idx = row / chunk_rows;
+  let chunk_start = chunk_idx * chunk_rows;
+  let chunk_len = chunk_rows.min(height - chunk_start);
+  let offset_in_chunk = row - chunk_start;
+  let take = (chunk_len - offset_in_chunk).min(remaining);
+  (chunk_idx, chunk_start, chunk_len, offset_in_chunk, take)
+}
+
 /// Rows `base..base + height` of a device circuit: one batch shard.
 pub(super) struct DeviceTrace {
   pub(super) record: Arc<DeviceRecord>,
@@ -3709,6 +5511,207 @@ pub(super) struct DeviceTrace {
   pub(super) real_rows: usize,
   /// The shard's image, for a per-shard record.
   pub(super) rows: Option<Arc<ShardRows>>,
+  /// Per-shard bounded host chunk cache for small parallel `write_rows` reads.
+  /// Lock ordering: always acquired alone (read fast path) or inside
+  /// `record.write_rows_tile` (miss double-check and insert), never before
+  /// `record.write_rows_tile` or `record.state`.
+  host_cache: RwLock<HostChunkCache>,
+}
+
+impl DeviceTrace {
+  pub(super) fn new(
+    record: Arc<DeviceRecord>,
+    circuit: usize,
+    base: usize,
+    height: usize,
+    real_rows: usize,
+    rows: Option<Arc<ShardRows>>,
+  ) -> Self {
+    Self {
+      record,
+      circuit,
+      base,
+      height,
+      real_rows,
+      rows,
+      host_cache: RwLock::new(HostChunkCache::default()),
+    }
+  }
+
+  /// Populate and download `output.len() / width` contiguous rows starting at
+  /// logical row `first` (wrapping modulo `self.height`) into uninitialized
+  /// slice `output`, reusing the locked bounded GPU scratch tile `cached`.
+  /// On `Ok(())`, every element of `output` has been overwritten with a
+  /// canonical `Val` word from `aiur_gpu_download`.
+  fn download_range_uninit_locked(
+    &self,
+    cached: &mut Option<DownloadTile>,
+    first: usize,
+    width: usize,
+    row_bytes: usize,
+    output: &mut [MaybeUninit<Val>],
+  ) -> Result<(), String> {
+    let rows = output.len() / width;
+    if rows == 0 {
+      return Ok(());
+    }
+    let mut tile_rows =
+      (WRITE_ROWS_TILE_BYTES / row_bytes.max(1)).max(1).min(rows);
+    let needed_bytes = tile_rows * row_bytes;
+    // Reuse a cached bounded download tile (<= 64 MiB) when large enough so
+    // small host-evaluation chunks avoid per-call async alloc/free churn.
+    if cached.as_ref().is_none_or(|tile| tile.bytes < needed_bytes) {
+      if cached.take().is_some() {
+        // Flush the previous tile's async free before growing so the driver
+        // pool can reclaim its pages immediately.
+        // SAFETY: synchronizes the calling thread's per-thread stream.
+        let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+      }
+      let tile = loop {
+        let bytes = tile_rows * row_bytes;
+        match Buffer::new(self.record.device, bytes) {
+          Ok(buffer) => break DownloadTile { buffer, bytes },
+          Err(err) => {
+            let shed = self.record.shed_prefetched();
+            // SAFETY: synchronizes the calling thread's per-thread stream so
+            // freed blocks return to the device pool before retrying.
+            let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+            multi_stark::cuda::release_device_memory();
+            if shed {
+              continue;
+            }
+            if tile_rows > 1 {
+              tile_rows = (tile_rows / 2).max(1);
+              let _ = err;
+              continue;
+            }
+            return Err(err);
+          },
+        }
+      };
+      *cached = Some(tile);
+    }
+    let tile_ptr: *mut u64 =
+      cached.as_ref().expect("cached download tile").buffer.as_ptr();
+    let mut done = 0usize;
+    while done < rows {
+      let take = tile_rows.min(rows - done);
+      if let Err(err) = self.record.populate(
+        self.circuit,
+        self.rows.as_ref(),
+        tile_ptr,
+        self.base,
+        (first + done) % self.height,
+        take,
+        self.height,
+        self.real_rows,
+      ) {
+        // Discard any freshly allocated tile whose stream allocation may not
+        // have synchronized yet before propagating the failure.
+        *cached = None;
+        // SAFETY: synchronizes the calling thread's per-thread stream.
+        let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+        return Err(err);
+      }
+      let out_slice = &mut output[done * width..(done + take) * width];
+      // SAFETY: `Goldilocks` is `#[repr(transparent)]` over `u64`, and
+      // `MaybeUninit<Val>` has identical layout; `aiur_gpu_download` writes
+      // `out_slice.len() * 8` bytes of canonical field words.
+      if let Err(err) = check(
+        unsafe {
+          aiur_gpu_download(
+            self.record.device,
+            out_slice.as_mut_ptr().cast(),
+            tile_ptr.cast(),
+            out_slice.len() * 8,
+          )
+        },
+        "GPU population download",
+      ) {
+        *cached = None;
+        // SAFETY: synchronizes the calling thread's per-thread stream.
+        let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+        return Err(err);
+      }
+      done += take;
+    }
+    Ok(())
+  }
+
+  fn download_range_locked(
+    &self,
+    cached: &mut Option<DownloadTile>,
+    first: usize,
+    width: usize,
+    row_bytes: usize,
+    output: &mut [Val],
+  ) -> Result<(), String> {
+    // SAFETY: `MaybeUninit<Val>` has identical layout to `Val`, and
+    // `download_range_uninit_locked` only writes valid initialized `Val` words.
+    let uninit = unsafe {
+      std::slice::from_raw_parts_mut(
+        output.as_mut_ptr().cast::<MaybeUninit<Val>>(),
+        output.len(),
+      )
+    };
+    self.download_range_uninit_locked(cached, first, width, row_bytes, uninit)
+  }
+
+  fn get_or_populate_chunk(
+    &self,
+    chunk_idx: usize,
+    chunk_start: usize,
+    chunk_len: usize,
+    width: usize,
+    row_bytes: usize,
+    max_slots: usize,
+  ) -> Result<Arc<Vec<Val>>, String> {
+    if let Some(hit) = self
+      .host_cache
+      .read()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .get(chunk_idx)
+    {
+      return Ok(hit);
+    }
+    let mut cached = self.record.write_rows_tile.lock().map_err(poisoned)?;
+    if let Some(hit) = self
+      .host_cache
+      .read()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .get(chunk_idx)
+    {
+      return Ok(hit);
+    }
+    let cells =
+      chunk_len.checked_mul(width).ok_or("generated chunk overflow")?;
+    let mut buf = self
+      .host_cache
+      .write()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .take_spare(cells)
+      .unwrap_or_else(|| Vec::with_capacity(cells));
+    buf.clear();
+    self.download_range_uninit_locked(
+      &mut cached,
+      chunk_start,
+      width,
+      row_bytes,
+      &mut buf.spare_capacity_mut()[..cells],
+    )?;
+    // SAFETY: `download_range_uninit_locked` returned `Ok(())`, which
+    // initialized every element in `0..cells` with canonical `Val` words.
+    unsafe {
+      buf.set_len(cells);
+    }
+    let arc = Arc::new(buf);
+    self
+      .host_cache
+      .write()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .insert(chunk_idx, Arc::clone(&arc), max_slots);
+    Ok(arc)
+  }
 }
 
 impl TraceGenerator<Val> for DeviceTrace {
@@ -3722,31 +5725,54 @@ impl TraceGenerator<Val> for DeviceTrace {
     let width = self.width();
     assert_eq!(output.len() % width, 0, "partial generated row");
     let rows = output.len() / width;
+    if rows == 0 {
+      return;
+    }
+    let row_bytes = width.checked_mul(8).expect("generated row byte overflow");
+    let chunk_rows =
+      (WRITE_ROWS_CACHE_CHUNK_BYTES / row_bytes.max(1)).max(1).min(self.height);
     let mut run = || -> Result<(), String> {
-      let tile = Buffer::new(self.record.device, output.len().max(1) * 8)?;
-      self.record.populate(
-        self.circuit,
-        self.rows.as_ref(),
-        tile.as_ptr(),
-        self.base,
-        first % self.height,
-        rows,
-        self.height,
-        self.real_rows,
-      )?;
-      // SAFETY: `Goldilocks` is `#[repr(transparent)]` over `u64`; the tile
-      // holds `output.len()` canonical words.
-      check(
-        unsafe {
-          aiur_gpu_download(
-            self.record.device,
-            output.as_mut_ptr().cast(),
-            tile.as_ptr(),
-            output.len() * 8,
-          )
-        },
-        "GPU population download",
-      )
+      // Requests already at or above one cache chunk stream directly into
+      // `output` without allocating duplicate host-cache buffers.
+      if rows >= chunk_rows {
+        let mut cached =
+          self.record.write_rows_tile.lock().map_err(poisoned)?;
+        return self.download_range_locked(
+          &mut cached,
+          first,
+          width,
+          row_bytes,
+          output,
+        );
+      }
+      let chunk_bytes = chunk_rows.saturating_mul(row_bytes).max(1);
+      #[cfg(feature = "parallel")]
+      let workers = rayon::current_num_threads();
+      #[cfg(not(feature = "parallel"))]
+      let workers = 1usize;
+      let max_slots = (WRITE_ROWS_CACHE_MAX_BYTES / chunk_bytes)
+        .max(workers.saturating_mul(2))
+        .max(1);
+      let mut done = 0usize;
+      while done < rows {
+        let row = (first + done) % self.height;
+        let (chunk_idx, chunk_start, chunk_len, offset_in_chunk, take) =
+          write_rows_chunk_window(row, self.height, chunk_rows, rows - done);
+        let chunk = self.get_or_populate_chunk(
+          chunk_idx,
+          chunk_start,
+          chunk_len,
+          width,
+          row_bytes,
+          max_slots,
+        )?;
+        let src_start = offset_in_chunk * width;
+        let dst_start = done * width;
+        output[dst_start..dst_start + take * width]
+          .copy_from_slice(&chunk[src_start..src_start + take * width]);
+        done += take;
+      }
+      Ok(())
     };
     run().unwrap_or_else(|error| panic!("{error}"));
   }
@@ -3778,7 +5804,7 @@ impl TraceGenerator<Val> for DeviceTrace {
       .state
       .read()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
-    self.record.holds(&state, self.rows.as_ref())
+    self.record.state_resident_for(&state, self.rows.as_ref())
   }
   fn device_workspace_bytes(&self) -> usize {
     let words = if self
@@ -3796,6 +5822,11 @@ impl TraceGenerator<Val> for DeviceTrace {
     usize::try_from(workspace_bytes(words)).unwrap_or(usize::MAX)
   }
   fn release_device(&self, device_id: i32) {
+    self
+      .host_cache
+      .write()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .clear();
     if self.record.releasable {
       self.record.release(device_id);
     }

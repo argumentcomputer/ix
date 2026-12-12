@@ -2,6 +2,15 @@ module
 public import Cli
 public import Ix.Cli.Compression
 
+/-! # Legacy Pairing Aiur Compression Bridge (`Ix.Cli.AiurCompression`)
+
+CLI option parsing and Rust FFI bindings for the legacy pairing-based Aiur proof-compression
+demonstrations (`--aiur-gl` / `CompressGL` and `--aiur-chain` / GL-to-BN chain, envelopes
+`IXACG` / `IXAUCH`). Pairing endpoints (BN254 ~100b classical, BLS12-381 ~113.4b classical
+limited by Cheon on the Filecoin setup, 0b PQ) are refused in production without
+`--allow-legacy` (`legacyPairingNotice`); use Endpoint 1 STARK shrinking
+(`ix compress --stark` / `--stark-zk`) for supported compressed proofs. -/
+
 public section
 namespace Ix.Cli.AiurCompression
 
@@ -23,6 +32,13 @@ inductive Options where
 def Options.label : Options → String
   | .gl _ => "Aiur CompressGL"
   | .chain .. => "Aiur GL-to-BN chain"
+
+/-- The line `ix compress` and `ix verify` print whenever they produce or accept a proof of a
+pairing endpoint (BN254 or BLS12-381 KZG/PLONK: `--aiur-stages`, `--aiur-gl`, `--aiur-chain`,
+`--l3-verifier`). -/
+def legacyPairingNotice : String :=
+  "  note: the pairing endpoints (BN254, BLS12-381) are legacy demonstrations, not supported in \
+  production; the supported compressed proof is the transparent STARK of `ix compress --stark`"
 
 private def glFlags : Array String :=
   #["aiur-gl", "aiur-gl-blake3", "aiur-kzg-key", "aiur-kzg-key-blake3",
@@ -102,7 +118,7 @@ def runOptions (options : Options) (vk raw claim rows : ByteArray) (out : String
   | .chain manifest pin => chainRun vk raw claim rows manifest pin out development fresh
 
 def verifyProof (opts : Options) (addr : Address) (wrapper : Ixon.Proof)
-    (vk rows : ByteArray) (development : Bool) : IO Unit := do
+    (vk rows : ByteArray) (development : Bool) (statement : String) : IO Unit := do
   let claim := Ix.Claim.ser wrapper.claim
   let setup ← match opts with
     | .gl gl =>
@@ -110,9 +126,13 @@ def verifyProof (opts : Options) (addr : Address) (wrapper : Ixon.Proof)
         gl.maxLogHeight gl.quotientDegree development
     | .chain manifest pin => chainVerify wrapper.proof vk claim rows manifest pin development
   if setup == "development" then
+    unless development do
+      throw (IO.userError "development KZG proof accepted without --dev-srs")
     IO.println s!"development-only: algebraic checks passed for {opts.label} proof {addr}, claim {Address.blake3 claim}; the independently pinned KZG setup is not admitted for production verification"
   else
     IO.println s!"ok: {opts.label} proof {addr} verifies claim {Address.blake3 claim} under the independently pinned {setup} KZG verifier"
+  IO.println legacyPairingNotice
+  IO.println statement
 
 def runPrepareKey (p : Cli.Parsed) : IO UInt32 := do
   try
@@ -130,7 +150,7 @@ def runPrepareKey (p : Cli.Parsed) : IO UInt32 := do
 
 def keyCmd : Cli.Cmd := `[Cli|
   "aiur-key" VIA runPrepareKey;
-  "Derive an Aiur CompressGL verifier from an independently trusted compiler artifact and setup; print its BLAKE3 pin."
+  "Derive an Aiur CompressGL verifier from an independently trusted compiler artifact and setup; print its BLAKE3 pin. Pairing endpoint (BN254 KZG): a legacy demonstration, not supported in production."
   FLAGS:
     "artifact-blake3" : String; "Independent BLAKE3 pin for the compiler artifact."
     "out" : String; "New output file for the verifying key; existing files are refused."
@@ -152,7 +172,7 @@ def runCheck (p : Cli.Parsed) : IO UInt32 := do
 
 def checkCmd : Cli.Cmd := `[Cli|
   "aiur-check" VIA runCheck;
-  "Check that a pinned Aiur compiler artifact, verifier key, setup and public capacity agree."
+  "Check that a pinned Aiur compiler artifact, verifier key, setup and public capacity agree. Pairing endpoint (BN254 KZG): a legacy demonstration, not supported in production."
   FLAGS:
     "aiur-chain" : String; "Trusted GL-to-BN chain manifest with artifact/key pins, capacities and resource limits."
     "aiur-chain-blake3" : String; "Independent BLAKE3 pin for the exact --aiur-chain manifest bytes."
@@ -177,7 +197,7 @@ def runPrepareChain (p : Cli.Parsed) : IO UInt32 := do
 
 def chainKeyCmd : Cli.Cmd := `[Cli|
   "aiur-chain-key" VIA runPrepareChain;
-  "Derive both Aiur chain keys from pinned compiler artifacts and emit a candidate trusted manifest; print its BLAKE3 digest."
+  "Derive both Aiur chain keys from pinned compiler artifacts and emit a candidate trusted manifest; print its BLAKE3 digest. Pairing endpoint (BN254 KZG): a legacy demonstration, not supported in production."
   FLAGS:
     "out" : String; "New directory for GL/BN keys and manifest.json; existing directories are refused."
     "dev-srs"; "Explicitly select known-trapdoor development parameters."

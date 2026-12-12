@@ -33,8 +33,13 @@ private theorem choiceEquation_scope {before : State F} {enclosing : Scope F} {c
     {equation : Equation F} (member : equation ∈ choiceEquations before enclosing count) :
     equation.scope = 0 := by
   simp only [choiceEquations, List.mem_append, List.mem_flatMap, List.mem_cons,
-    List.mem_map, List.mem_singleton, List.not_mem_nil, or_false] at member
-  rcases member with ⟨i, _, equal | ⟨j, _, equal⟩⟩ | equal <;> subst equation <;> rfl
+    List.mem_singleton, List.not_mem_nil, or_false] at member
+  rcases member with ⟨i, _, rfl | hrest⟩ | rfl
+  · rfl
+  · split at hrest
+    · cases hrest
+    · simp only [List.mem_singleton] at hrest; subst hrest; rfl
+  · rfl
 
 theorem choice_scoped {parent count : Nat} {children : List ScopeId} {before after : State F}
     (compiled : choice parent count before = .ok (children, after))
@@ -71,23 +76,24 @@ private theorem choiceEquation_bounded {before : State F} {enclosing : Scope F} 
       (Polynomial.var (F := F) (before.roles.size + i)).inBounds (before.roles.size + count) = true := by
     simpa [Circuit.ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using
       Nat.add_lt_add_left bounded before.roles.size
-  have total : ((choiceSelectors before count).foldl Polynomial.add (.const 0)).inBounds
-      (before.roles.size + count) = true := by
+  have prefixBound (n : Nat) (hle : n ≤ count) :
+      (choicePrefix before n).inBounds (before.roles.size + count) = true := by
+    unfold choicePrefix
     apply Scalar.Circuit.Compiler.foldl_add_inBounds rfl
     intro p member
     obtain ⟨i, bounded, rfl⟩ := List.mem_map.mp member
-    exact selector i (List.mem_range.mp bounded)
+    exact selector i (lt_of_lt_of_le (List.mem_range.mp bounded) hle)
   simp only [choiceEquations, List.mem_append, List.mem_flatMap, List.mem_cons,
-    List.mem_map, List.mem_singleton, List.mem_range, List.not_mem_nil, or_false] at member
-  rcases member with ⟨i, bounded, equal | ⟨j, less, equal⟩⟩ | equal
-  · subst equation
-    simpa [Circuit.ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using selector i bounded
-  · subst equation
-    simpa [Circuit.ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using
-      And.intro (selector i bounded) (selector j (less.trans bounded))
-  · subst equation
-    simpa [Circuit.ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using
-      And.intro total (Scalar.Circuit.ArithExpr.inBounds_mono (Nat.le_add_right _ _) enclosingBound)
+    List.mem_singleton, List.mem_range, List.not_mem_nil, or_false] at member
+  rcases member with ⟨i, bounded, rfl | hrest⟩ | rfl
+  · simpa [Circuit.ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using selector i bounded
+  · split at hrest
+    · cases hrest
+    · simp only [List.mem_singleton] at hrest; subst hrest
+      simpa [Circuit.ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using
+        And.intro (selector i bounded) (prefixBound i (Nat.le_of_lt bounded))
+  · simpa [Circuit.ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using
+      And.intro (prefixBound count (le_refl _)) (Scalar.Circuit.ArithExpr.inBounds_mono (Nat.le_add_right _ _) enclosingBound)
 
 private theorem choiceState_wellformed {before : State F} {parent count : Nat} {enclosing : Scope F}
     (found : before.scopes[parent]? = some enclosing) (scopeLayout : before.Scoped)
@@ -213,16 +219,20 @@ theorem choice_complete {parent count : Nat} {children : List ScopeId} {before a
       equation.polynomial.denote assignment = 0 := by
     intro equation member
     simp only [choiceEquations, List.mem_append, List.mem_flatMap, List.mem_cons,
-      List.mem_map, List.mem_singleton, List.mem_range, List.not_mem_nil, or_false] at member
-    rcases member with ⟨i, bounded, equal | ⟨j, less, equal⟩⟩ | equal
-    · subst equation
-      simpa only [Circuit.ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, witness] using
+      List.mem_singleton, List.mem_range, List.not_mem_nil, or_false] at member
+    rcases member with ⟨i, bounded, rfl | hrest⟩ | rfl
+    · simpa only [Circuit.ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, witness] using
         choiceSelected_boolean (F := F) selected i
-    · subst equation
-      simpa only [Circuit.ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, witness] using
-        choiceSelected_exclusive (F := F) selected i j (Nat.ne_of_gt less)
-    · subst equation
-      change ((choiceSelectors before count).foldl Polynomial.add (.const 0)).denote assignment -
+    · split at hrest
+      · cases hrest
+      · simp only [List.mem_singleton] at hrest; subst hrest
+        change assignment (before.roles.size + i) *
+          ((choiceSelectors before i).foldl Polynomial.add (.const 0)).denote assignment = 0
+        rw [choice_total_denote, Finset.mul_sum]
+        apply Finset.sum_eq_zero
+        intro j _
+        simpa only [witness] using choiceSelected_exclusive (F := F) selected i j.val (Nat.ne_of_gt j.isLt)
+    · change ((choiceSelectors before count).foldl Polynomial.add (.const 0)).denote assignment -
         enclosing.activation.denote assignment = 0
       rw [choice_total_denote, parentValue']
       simp_rw [witness]

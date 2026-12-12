@@ -1,0 +1,247 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `blake3`, rung K4.
+
+   Ports Blake3Bench.iv, sched0 .. sched6, rotr32, g, round, compress,
+   getByteOrZero, blockWords, cvBytes, Output (chainingValue, rootHash),
+   chunkLoop, chunkOutput, parentOutput, largestPow2Lt, subtree, mkInput,
+   hashInput, hexDigit, toHex and `entry` from
+   IxCC/benchmarks/fixtures/blake3/Blake3.lean: standalone unkeyed 32-byte
+   BLAKE3 of the n-byte pattern buf[i] = i % 251, with the same fuel
+   arguments and recursion (chunkLoop tail-recursive, subtree binary).
+
+   Data: Lean `ByteArray` is `Word8Array` (mkInput fills a preallocated
+   array where Lean pushes into one with capacity n; cvBytes likewise).
+   Lean `Array UInt32` is `Word64.word Array.array`: compress allocates a
+   fresh 16-word state, `g` updates it in place (Lean's `set!` on the
+   unshared state does the same), and compress returns a fresh 8-word
+   chaining value; blockWords and parentOutput allocate fresh 16-word
+   blocks, as Lean does. The constant tables are built once at start-up,
+   as Lean's closed `def`s are: iv an Array (it is a chaining value), the
+   schedules `int Vector.vector` (Lean `Array Nat`).
+
+   Numbers: this basis has no 32-bit word type, so `UInt32` is a
+   `Word64.word` holding a value below 2^32: additions are masked with
+   0xFFFFFFFF (once per Lean expression, as `va + vb + mx` mod 2^32 is the
+   same either way), xor and or need no mask, and rotr32 w c is
+   ((w >> c) orb (w << (32 - c))) masked. Lean's `UInt64` counter is a
+   `Word64.word`; `toUInt32` is a mask, `toUInt8` is Word8.fromInt
+   (mod 256). Lean `Nat` (offsets, lengths, the subtree counter) is `int`.
+   CakeML boxes every Word64 value on x64 (a 2-word heap cell per result;
+   data_to_word's WordOp W64), where Lean's UInt32 is an unboxed scalar;
+   this is the basis's only 32/64-bit word type with xor, so the twin
+   pays that allocation.
+
+   Deviations: Lean's identical `0` and `rem <= 64` cases of chunkLoop
+   share one helper (chunk_final). `round` is named blake_round.
+
+   I/O: ./blake3 N prints the 64-digit lowercase hex digest, as the Lean
+   `main`. Build (from IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/blake3/blake3.cml > blake3.S
+     $BENCH_GCC -O2 -o blake3 blake3.S $BENCH_CAKE_FFI -lm *)
+
+val w0 = Word64.fromInt 0;
+val w1 = Word64.fromInt 1;
+val w2 = Word64.fromInt 2;
+val w4 = Word64.fromInt 4;
+val w8 = Word64.fromInt 8;
+val w64 = Word64.fromInt 64;
+val mask32 = Word64.fromInt 4294967295;
+
+val iv = Array.fromList (List.map Word64.fromInt
+  [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+   0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19]);
+
+val sched0 = Vector.fromList [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+val sched1 = Vector.fromList [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
+val sched2 = Vector.fromList [3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1];
+val sched3 = Vector.fromList [10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6];
+val sched4 = Vector.fromList [12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4];
+val sched5 = Vector.fromList [9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7];
+val sched6 = Vector.fromList [11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13];
+
+fun add32 a b = Word64.andb (Word64.+ a b) mask32;
+
+fun add32_3 a b c = Word64.andb (Word64.+ (Word64.+ a b) c) mask32;
+
+fun rotr32 w c = Word64.andb (Word64.orb (Word64.>> w c) (Word64.<< w (32 - c))) mask32;
+
+fun g st a b c d mx my =
+  let
+    val va = Array.sub st a
+    val vb = Array.sub st b
+    val vc = Array.sub st c
+    val vd = Array.sub st d
+    val va = add32_3 va vb mx
+    val vd = rotr32 (Word64.xorb vd va) 16
+    val vc = add32 vc vd
+    val vb = rotr32 (Word64.xorb vb vc) 12
+    val va = add32_3 va vb my
+    val vd = rotr32 (Word64.xorb vd va) 8
+    val vc = add32 vc vd
+    val vb = rotr32 (Word64.xorb vb vc) 7
+  in
+    (Array.update st a va; Array.update st b vb;
+     Array.update st c vc; Array.update st d vd)
+  end;
+
+fun msg_word msg s i = Array.sub msg (Vector.sub s i);
+
+fun blake_round st msg s =
+  (g st 0 4 8 12 (msg_word msg s 0) (msg_word msg s 1);
+   g st 1 5 9 13 (msg_word msg s 2) (msg_word msg s 3);
+   g st 2 6 10 14 (msg_word msg s 4) (msg_word msg s 5);
+   g st 3 7 11 15 (msg_word msg s 6) (msg_word msg s 7);
+   g st 0 5 10 15 (msg_word msg s 8) (msg_word msg s 9);
+   g st 1 6 11 12 (msg_word msg s 10) (msg_word msg s 11);
+   g st 2 7 8 13 (msg_word msg s 12) (msg_word msg s 13);
+   g st 3 4 9 14 (msg_word msg s 14) (msg_word msg s 15));
+
+fun xor_halves st out i =
+  if i = 8 then out
+  else (Array.update out i (Word64.xorb (Array.sub st i) (Array.sub st (i + 8)));
+        xor_halves st out (i + 1));
+
+fun compress cv msg counter block_len flags =
+  let
+    val st = Array.array 16 w0
+    val _ = Array.update st 0 (Array.sub cv 0)
+    val _ = Array.update st 1 (Array.sub cv 1)
+    val _ = Array.update st 2 (Array.sub cv 2)
+    val _ = Array.update st 3 (Array.sub cv 3)
+    val _ = Array.update st 4 (Array.sub cv 4)
+    val _ = Array.update st 5 (Array.sub cv 5)
+    val _ = Array.update st 6 (Array.sub cv 6)
+    val _ = Array.update st 7 (Array.sub cv 7)
+    val _ = Array.update st 8 (Array.sub iv 0)
+    val _ = Array.update st 9 (Array.sub iv 1)
+    val _ = Array.update st 10 (Array.sub iv 2)
+    val _ = Array.update st 11 (Array.sub iv 3)
+    val _ = Array.update st 12 (Word64.andb counter mask32)
+    val _ = Array.update st 13 (Word64.andb (Word64.>> counter 32) mask32)
+    val _ = Array.update st 14 block_len
+    val _ = Array.update st 15 flags
+    val _ = blake_round st msg sched0
+    val _ = blake_round st msg sched1
+    val _ = blake_round st msg sched2
+    val _ = blake_round st msg sched3
+    val _ = blake_round st msg sched4
+    val _ = blake_round st msg sched5
+    val _ = blake_round st msg sched6
+  in xor_halves st (Array.array 8 w0) 0 end;
+
+fun get_byte_or_zero buf offset len idx =
+  if idx < len then Word64.fromInt (Word8.toInt (Word8Array.sub buf (offset + idx))) else w0;
+
+fun block_words_loop buf offset len out w =
+  if w = 16 then out
+  else
+    let
+      val base = w * 4
+      val b0 = get_byte_or_zero buf offset len base
+      val b1 = get_byte_or_zero buf offset len (base + 1)
+      val b2 = get_byte_or_zero buf offset len (base + 2)
+      val b3 = get_byte_or_zero buf offset len (base + 3)
+    in
+      Array.update out w
+        (Word64.orb (Word64.orb (Word64.orb b0 (Word64.<< b1 8)) (Word64.<< b2 16)) (Word64.<< b3 24));
+      block_words_loop buf offset len out (w + 1)
+    end;
+
+fun block_words buf offset len = block_words_loop buf offset len (Array.array 16 w0) 0;
+
+fun cv_bytes_loop cv out i =
+  if i = 8 then out
+  else
+    let val w = Array.sub cv i in
+      Word8Array.update out (4 * i) (Word8.fromInt (Word64.toInt w));
+      Word8Array.update out (4 * i + 1) (Word8.fromInt (Word64.toInt (Word64.>> w 8)));
+      Word8Array.update out (4 * i + 2) (Word8.fromInt (Word64.toInt (Word64.>> w 16)));
+      Word8Array.update out (4 * i + 3) (Word8.fromInt (Word64.toInt (Word64.>> w 24)));
+      cv_bytes_loop cv out (i + 1)
+    end;
+
+fun cv_bytes cv = cv_bytes_loop cv (Word8Array.array 32 (Word8.fromInt 0)) 0;
+
+(* Output: cv, block, blockLen, counter, flags. *)
+datatype output =
+  Output (Word64.word Array.array) (Word64.word Array.array) Word64.word Word64.word Word64.word;
+
+fun chaining_value out =
+  case out of Output cv block block_len counter flags => compress cv block counter block_len flags;
+
+fun root_hash out =
+  case out of
+    Output cv block block_len counter flags =>
+      cv_bytes (compress cv block w0 block_len (Word64.orb flags w8));
+
+fun start_flag is_start = if is_start then w1 else w0;
+
+fun chunk_final buf counter offset rem cv is_start =
+  Output cv (block_words buf offset rem) (Word64.andb (Word64.fromInt rem) mask32) counter
+         (Word64.orb (start_flag is_start) w2);
+
+fun chunk_loop buf counter fuel offset rem cv is_start =
+  if fuel = 0 then chunk_final buf counter offset rem cv is_start
+  else if rem <= 64 then chunk_final buf counter offset rem cv is_start
+  else
+    let val next = compress cv (block_words buf offset 64) counter w64 (start_flag is_start)
+    in chunk_loop buf counter (fuel - 1) (offset + 64) (rem - 64) next False end;
+
+fun chunk_output buf offset len counter = chunk_loop buf counter 16 offset len iv True;
+
+fun copy8 src dst off i =
+  if i = 8 then () else (Array.update dst (off + i) (Array.sub src i); copy8 src dst off (i + 1));
+
+fun parent_output left right =
+  let
+    val block = Array.array 16 w0
+    val _ = copy8 left block 0 0
+    val _ = copy8 right block 8 0
+  in Output iv block w64 w0 w4 end;
+
+fun largest_pow2_lt_go n fuel p =
+  if fuel = 0 then p
+  else if p * 2 < n then largest_pow2_lt_go n (fuel - 1) (p * 2)
+  else p;
+
+fun largest_pow2_lt n = largest_pow2_lt_go n 64 1;
+
+fun subtree buf fuel offset len counter =
+  if fuel = 0 then chunk_output buf offset len (Word64.fromInt counter)
+  else if len <= 1024 then chunk_output buf offset len (Word64.fromInt counter)
+  else
+    let
+      val split = largest_pow2_lt len
+      val left = subtree buf (fuel - 1) offset split counter
+      val right = subtree buf (fuel - 1) (offset + split) (len - split) (counter + split div 1024)
+      val lcv = chaining_value left
+      val rcv = chaining_value right
+    in parent_output lcv rcv end;
+
+fun mk_input_loop buf n i =
+  if i < n then (Word8Array.update buf i (Word8.fromInt (i mod 251)); mk_input_loop buf n (i + 1))
+  else buf;
+
+fun mk_input n = mk_input_loop (Word8Array.array n (Word8.fromInt 0)) n 0;
+
+fun hash_input n =
+  let val buf = mk_input n in root_hash (subtree buf 64 0 n 0) end;
+
+fun hex_digit n = if n < 10 then Char.chr (48 + n) else Char.chr (97 + (n - 10));
+
+fun hex_chars bs i n =
+  if i = n then []
+  else
+    let val b = Word8.toInt (Word8Array.sub bs i)
+    in hex_digit (b div 16) :: hex_digit (b mod 16) :: hex_chars bs (i + 1) n end;
+
+fun to_hex bs = String.implode (hex_chars bs 0 (Word8Array.length bs));
+
+fun entry n = hash_input n;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => let val r = entry n in TextIO.print (to_hex r ^ "\n") end
+       | None => (TextIO.print_err "usage: blake3 N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: blake3 N\n"; Runtime.exit 1);

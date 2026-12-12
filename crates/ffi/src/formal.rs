@@ -6,7 +6,7 @@
 //! Errors become Lean `IO` errors. The workspace profiles abort on panic,
 //! so a panic never unwinds into Lean.
 //!
-//! Lean declarations: `Ix/FormalProver.lean`.
+//! Lean declarations: `Ix/Prover/FormalProver.lean`.
 use std::{
   path::Path,
   sync::{Arc, LazyLock},
@@ -27,14 +27,14 @@ use lean_ffi::object::{
 };
 use records::{
   LeanAggregateConfig, LeanCatalogConfig, LeanJobOptions, LeanLaneConfig,
-  LeanLaneResult, LeanNormalizeConfig, LeanProtocolParameters,
+  LeanLaneResult, LeanProtocolParameters,
 };
 
 struct FormalEnvironment(Arc<Environment>);
 struct FormalRequest(Request);
 struct FormalRegistry(Registry);
 struct FormalProgram(Program);
-struct FormalSystem(System);
+pub(crate) struct FormalSystem(pub(crate) System);
 
 static ENVIRONMENT_CLASS: LazyLock<ExternalClass> =
   LazyLock::new(ExternalClass::register_with_drop::<FormalEnvironment>);
@@ -205,12 +205,68 @@ extern "C" fn rs_formal_registry_load(
   })
 }
 
+/// `Ix.FormalProver.Registry.loadWithRowCap : @& Registry → (path : @& String) →
+/// (rowCap : @& Option Nat) → IO Program`: the compiled package at `path`,
+/// decoded and checked once per registry, with an optional validated `S8-04`
+/// compiled-IxVM row cap (`1..=2^39`) attached to the returned program handle.
+/// When both `IX_AIUR_PIN` and `rowCap` specify a cap, the tighter bound is
+/// enforced.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_registry_load_with_row_cap(
+  registry: Borrowed<'_, FormalRegistry>,
+  path: LeanString<LeanBorrowed<'_>>,
+  row_cap: LeanOption<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    let requested_cap = records::option(*row_cap.inner(), |n| {
+      u64::try_from(records::nat(n)?).map_err(|e| e.to_string())
+    })?;
+    let path = Path::new(path.as_str());
+    let canonical = std::fs::canonicalize(path)
+      .map_err(|e| format!("{}: {e}", path.display()))?;
+    let key = canonical.to_str().ok_or("artifact path is not UTF-8")?;
+    let program =
+      registry.get().0.program(key, || ix_prover::load_program(&canonical))?;
+    let program = program.with_tighter_row_cap(requested_cap)?;
+    Ok(LeanExternal::alloc(&PROGRAM_CLASS, FormalProgram(program)))
+  })
+}
+
+/// `Ix.FormalProver.Program.rowCap : @& Program → IO (Option Nat)`
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_program_row_cap(
+  program: Borrowed<'_, FormalProgram>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    Ok(records::some_or_none(program.get().0.row_cap().map(records::lean_nat)))
+  })
+}
+
 /// `Ix.FormalProver.Program.identity : @& Program → IO ByteArray`
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_program_identity(
   program: Borrowed<'_, FormalProgram>,
 ) -> LeanIOResult<LeanOwned> {
   io(|| Ok(LeanByteArray::from_bytes(program.get().0.identity())))
+}
+
+/// `Ix.FormalProver.Program.fixedIxvmKey : @& Program → IO (Option ByteArray)`:
+/// the 32-byte BLAKE3 digest of the fixed `kind = 0` IxVM verifying key baked
+/// into `program` (`MultiStark.FixedIxvmKey`), or `none` for dynamic-VK
+/// aggregation and other programs.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_program_fixed_ixvm_key(
+  program: Borrowed<'_, FormalProgram>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    Ok(records::some_or_none(
+      program
+        .get()
+        .0
+        .fixed_ixvm_key()
+        .map(|info| LeanByteArray::from_bytes(&info.vk_digest)),
+    ))
+  })
 }
 
 /// `Ix.FormalProver.Program.executor : @& Program → IO (String × String × Bool)`:
@@ -269,6 +325,24 @@ extern "C" fn rs_formal_registry_system(
   })
 }
 
+/// `Ix.FormalProver.Registry.systemFriAware : @& Registry → @& Program →
+/// @& ProtocolParameters → IO System`: like `rs_formal_registry_system`, using
+/// `LookupGroupPolicy::FriAware` to narrow Stage-2 LogUp columns.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_registry_system_fri_aware(
+  registry: Borrowed<'_, FormalRegistry>,
+  program: Borrowed<'_, FormalProgram>,
+  params: LeanProtocolParameters<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    let system = registry
+      .get()
+      .0
+      .system_fri_aware(&program.get().0, records::parameters(params)?)?;
+    Ok(LeanExternal::alloc(&SYSTEM_CLASS, FormalSystem(system)))
+  })
+}
+
 /// `Ix.FormalProver.counters : IO (Nat × Nat × Nat × Nat)`: programs, plans,
 /// systems and proving backends constructed by this process.
 #[unsafe(no_mangle)]
@@ -301,6 +375,45 @@ extern "C" fn rs_formal_system_verify(
   })
 }
 
+/// `Ix.FormalProver.System.fixedSource : @& System → IO ByteArray`: the fixed
+/// data of the system's program, from which its fixed traces are built, as
+/// little-endian `u64`s: the table count; per table its row count, row width
+/// and rows; the map count; per map its input and output table.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_system_fixed_source(
+  system: Borrowed<'_, FormalSystem>,
+) -> LeanIOResult<LeanOwned> {
+  fn push(out: &mut Vec<u8>, v: u64) {
+    out.extend_from_slice(&v.to_le_bytes());
+  }
+  io(|| {
+    let program = system.get().0.program().checked().program();
+    let mut out = Vec::new();
+    push(&mut out, program.tables.len() as u64);
+    for table in &program.tables {
+      let width = table.rows.first().map_or(0, Vec::len);
+      push(&mut out, table.rows.len() as u64);
+      push(&mut out, width as u64);
+      for row in &table.rows {
+        if row.len() != width {
+          return Err(format!(
+            "table {} has rows of several widths",
+            table.name
+          ));
+        }
+        for &value in row {
+          push(&mut out, value);
+        }
+      }
+    }
+    push(&mut out, program.maps.len() as u64);
+    for map in &program.maps {
+      push(&mut out, map.input as u64);
+      push(&mut out, map.output as u64);
+    }
+    Ok(LeanByteArray::from_bytes(&out))
+  })
+}
 /// `Ix.FormalProver.System.key : @& System → IO ByteArray`
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_system_key(
@@ -496,35 +609,5 @@ extern "C" fn rs_formal_aggregate_catalog(
       &aggr.get().0,
     )?;
     Ok(records::lean_address(&root))
-  })
-}
-
-/// `Ix.FormalProver.normalizeRoot : (ixvm aggr : @& System) →
-/// @& NormalizeConfig → (layout claim proof : @& ByteArray) → IO ByteArray`:
-/// the raw proof of one more wrap of the aggregate root `proof` of `claim`,
-/// proved at the heights of the fixed layout `layout` (`.ixl` bytes).
-#[unsafe(no_mangle)]
-extern "C" fn rs_formal_normalize_root(
-  ixvm: Borrowed<'_, FormalSystem>,
-  aggr: Borrowed<'_, FormalSystem>,
-  config: LeanNormalizeConfig<LeanBorrowed<'_>>,
-  layout: LeanByteArray<LeanBorrowed<'_>>,
-  claim: LeanByteArray<LeanBorrowed<'_>>,
-  proof: LeanByteArray<LeanBorrowed<'_>>,
-) -> LeanIOResult<LeanOwned> {
-  io(|| {
-    let config = records::normalize_config(config)?;
-    let layout =
-      ix_proof_compression::pipeline::FixedRoot::from_bytes(layout.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let normalized = ix_prover::aggregate::normalize_root(
-      &config,
-      &ixvm.get().0,
-      &aggr.get().0,
-      layout.log_heights(),
-      claim.as_bytes(),
-      proof.as_bytes(),
-    )?;
-    Ok(LeanByteArray::from_bytes(&normalized))
   })
 }

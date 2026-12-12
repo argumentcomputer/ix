@@ -1,4 +1,5 @@
 import Ix.Cert.Compression.StarkShrinker
+import CertiFriP3.DomainSep
 import Mathlib.Algebra.Polynomial.Degree.Operations
 
 /-! # Endpoint 1b: Native `Fp^3` `v6-zk` Hiding STARK Shrinker Certification
@@ -6,10 +7,22 @@ import Mathlib.Algebra.Polynomial.Degree.Operations
 Models and certifies the 1-circuit fixed-layout Native `Fp^3` `v6-zk` hiding STARK Shrinker
 matching `multi-stark/src/p3_adapter/{domain_blake3,zk}.rs` and `CertiFriProofs/Exec/SoundnessZk.lean`
 byte-for-byte, in the **same pure Random Oracle Model** (ZERO elliptic curves, ZERO SRS,
-ZERO `gnark` assumptions):
+ZERO `gnark` assumptions).
 
-1. **16-Byte BLAKE3-CTR Leaf Salting & Strict `v6-zk` Domain Separation:**
-   - `ZK_LEAF_SALT_BYTES = 16`, `PREPROCESSED_SALT_CONTEXT = "multi-stark/v6-zk/preprocessed-salt"`,
+Scope: no hiding (zero-knowledge) property is defined or proved in this module — the results
+below are soundness-side and completeness-side facts (salted Merkle binding, blinding algebra,
+quotient slicing, tensor span bound) and Boolean guardrail predicates. No soundness theorem
+of the shipped `v6-zk` shrinker is stated here.
+
+**Zero-knowledge scope:** No simulator, view or hiding statement is defined in this module.
+Separately, `CertiFRI` (`e815d47`, `Proofs/CertiFriProofs/Exec/Zk/V6ZkHvzk.lean`) proves an
+honest-verifier zero-knowledge (HVZK) bound in the ROM (`v6Zk_hvzk`,
+`|Real − Sim| ≤ N_RO · L_unopened / |Salt|`, for `Salt16` and `Salt32`) for a Lean algebraic
+model of `v6-zk`; no hiding or zero-knowledge theorem covers the shipped Rust `stark-shrinker`
+or `multi-stark` prover. The items below:
+
+1. **BLAKE3-CTR Leaf Salting & Strict `v6-zk` Domain Separation:**
+   - `ZK_LEAF_SALT_BYTES = 32`, `PREPROCESSED_SALT_CONTEXT = "multi-stark/v6-zk/preprocessed-salt"`,
    - `salted_merkle_binding_of_no_collision`: salted Merkle openings bind BOTH `row` and `salt`,
    - `v6Zk_domains_disjoint_from_v6_and_plain`: all 5 `v6-zk` BLAKE3 `derive_key` domains
      (`zkMerkleLeaf`, `zkMerkleCompress`, `zkTranscriptSingle`, `zkTranscriptBatch`,
@@ -22,13 +35,12 @@ ZERO `gnark` assumptions):
      `X^p - X`, ZERO `native_decide`!),
    - `fp3_tensor4_spans_of_not_base` & `fp3_tensor4_span_failure_prob_le` (`≤ 2 / p^2 < 1 / 2^126`),
    - Constructive negative control `negControl_fp3_tensor3_span_failure_ge` (`≥ 1 / p > 1 / 2^64`).
-4. **All 4 `v6-zk` Guardrails + Blinded Interior Accumulators & Pure-ROM 128-Bit Soundness:**
+4. **All 4 `v6-zk` Guardrails + Blinded Interior Accumulators:**
    - Guardrail 1: `N ≥ next_pow2(2Q + 2D)` (`minZkLogDegree`) & `logN + 1 + lb ≤ 32`,
    - Guardrail 2: `W_R ≥ 4` (`ZK_RANDOMIZER_WIDTH`),
    - Guardrail 3: `1 ≤ logBlowup ∧ zkQuotientDegree d ≤ 2 ^ logBlowup` (implies `d ≤ 2^logBlowup`),
-   - Guardrail 4: Blinded interior `intermediate_accumulators`, 1-circuit zero-leakage layout,
-     16B leaf salting, 2× odd-coset blinding, and strict `v6-zk` BLAKE3 `derive_key` domains.
-   - `starkShrinker_v6zk_sound_128` & `starkShrinker_v6zk_concrete_prob_128`.
+   - Guardrail 4: Blinded interior `intermediate_accumulators`, 1-circuit layout,
+     32-byte leaf salting, 2× odd-coset blinding, and strict `v6-zk` BLAKE3 `derive_key` domains.
 5. **5 Constructive Negative Controls:**
    - `negControl_zkShrinker_rejects_wr3` (`W_R = 3` + `≥ 1/p > 1/2^64` tensor span failure),
    - `negControl_zkShrinker_rejects_small_trace` (`N = 256 < 2*160 + 2*3`),
@@ -52,13 +64,13 @@ open Ix.Cert.Compression.Foreign
 open Ix.Cert.Compression.FriVerifier
 open Ix.Cert.Compression.StarkShrinker
 
-/-! ## 1. `v6-zk` Constants, 16-Byte Leaf Salting, & Salted Merkle Binding -/
+/-! ## 1. `v6-zk` Constants, Leaf Salting, & Salted Merkle Binding -/
 
 /-- Mandatory minimum base-field randomizer width (`W_R ≥ 4`) in `multi-stark/v6-zk`. -/
 def ZK_RANDOMIZER_WIDTH : ℕ := 4
 
-/-- Mandatory leaf salt length in bytes (`16` bytes = 128 bits) in `multi-stark/v6-zk`. -/
-def ZK_LEAF_SALT_BYTES : ℕ := 16
+/-- Leaf salt width of the CertiFRI hiding verifier. -/
+def ZK_LEAF_SALT_BYTES : ℕ := CertiFri.P3.DomainSep.saltLen
 
 /-- Goldilocks two-adicity (`2 ^ 32 ∣ p - 1`). -/
 def GOLDILOCKS_TWO_ADICITY : ℕ := 32
@@ -67,9 +79,9 @@ def GOLDILOCKS_TWO_ADICITY : ℕ := 32
 in `multi-stark/src/p3_adapter/zk.rs`. -/
 def PREPROCESSED_SALT_CONTEXT : String := "multi-stark/v6-zk/preprocessed-salt"
 
-/-- 16-byte per-leaf salt (`Salt16`, 128 bits of entropy). -/
+/-- A salt in the legacy 16-byte format. -/
 structure Salt16 where
-  bytes : Fin ZK_LEAF_SALT_BYTES → UInt8
+  bytes : Fin 16 → UInt8
   deriving DecidableEq
 
 /-- Evaluating a Merkle authentication path bottom-up from leaf digest `acc`
@@ -81,9 +93,9 @@ def evalMerklePath {D : Type} (compress : D → D → D) : ℕ → D → List D 
     evalMerklePath compress (idx / 2) next rest
 
 /-- **Salted Merkle Binding (`salted_merkle_binding_of_no_collision`):**
-A collision-free Merkle tree with 16-byte salted leaves `(row, salt)` binds BOTH `row` and
+A collision-free Merkle tree with salted leaves `(row, salt)` binds BOTH `row` and
 `salt`: two valid authentication paths at the same index against the same root must agree
-on both the leaf row and the 16-byte salt. -/
+on both the leaf row and the salt. -/
 theorem salted_merkle_binding_of_no_collision {Row Salt D : Type}
     (hashLeaf : Row × Salt → D) (compress : D → D → D)
     (hLeafInj : Function.Injective hashLeaf)
@@ -1035,11 +1047,11 @@ structure StarkShrinkerZkConfig where
    `1 ≤ logBlowup` AND `zkQuotientDegree maxConstraintDegree ≤ 2 ^ logBlowup` (which also
    enforces `maxConstraintDegree ≤ 2 ^ logBlowup`).
 4. **Guardrail 4 (Zero-Leakage Blinded Interior Accumulators, 1-Circuit Fixed Layout,
-   16B BLAKE3-CTR Leaf Salting, 2× Odd-Coset Blinding, & Strict `v6-zk` Domain Separation):**
-   `version = .v6Zk`, `extDegree = 3`, `digestBytes = 48`, `pinnedVkDigest.length = 48`,
-   `batching = .tensor`, `v6QueryFloorOk`, `leafSaltBytes = 16`, `oddCosetBlinding = true`,
-   `interiorAccumulatorsBlinded = true`, `numCircuits = 1`, and all 4 BLAKE3 `derive_key`
-   domains strictly in `v6-zk`. -/
+   32-byte BLAKE3-CTR Leaf Salting, 2× Odd-Coset Blinding, & Strict `v6-zk` Domain Separation):**
+   `version = .v6Zk`, `extDegree = 3`, `digestBytes = 64` (RFC 7693 `BLAKE2b-512`),
+   `pinnedVkDigest.length = 64`, `batching = .tensor`, `v6QueryFloorOk`, `leafSaltBytes = ZK_LEAF_SALT_BYTES`,
+   `oddCosetBlinding = true`, `interiorAccumulatorsBlinded = true`, `numCircuits = 1`, and all 4
+   `v6-zk` domains strictly separated from non-ZK modes. -/
 def StarkShrinkerZkGuardrailsOk (cfg : StarkShrinkerZkConfig) : Prop :=
   -- Guardrail 1: N ≥ next_pow2(2Q + 2D) and 2× LDE fits in 2^32
   minZkLogDegree cfg.numQueries cfg.extDegree ≤ cfg.logTraceHeight ∧
@@ -1049,11 +1061,11 @@ def StarkShrinkerZkGuardrailsOk (cfg : StarkShrinkerZkConfig) : Prop :=
   -- Guardrail 3: 1 ≤ lb and zkQuotientDegree d ≤ 2^lb
   1 ≤ cfg.logBlowup ∧
   zkQuotientDegree cfg.maxConstraintDegree ≤ 2 ^ cfg.logBlowup ∧
-  -- Guardrail 4: zero-leakage blinded interior accumulators, 1-circuit, 16B salt, 2× odd-coset, v6-zk domains
+  -- Guardrail 4: zero-leakage blinded interior accumulators, 1-circuit, 32-byte salt, 2× odd-coset, v6-zk domains
   cfg.version = .v6Zk ∧
   cfg.extDegree = 3 ∧
-  cfg.digestBytes = 48 ∧
-  cfg.pinnedVkDigest.length = 48 ∧
+  cfg.digestBytes = 64 ∧
+  cfg.pinnedVkDigest.length = 64 ∧
   cfg.batching = .tensor ∧
   v6QueryFloorOk cfg.regime cfg.logBlowup cfg.numQueries cfg.queryPowBits ∧
   cfg.leafSaltBytes = ZK_LEAF_SALT_BYTES ∧
@@ -1103,12 +1115,12 @@ theorem zkShrinkerGuardrails_domains_disjoint_from_nonZk {cfg : StarkShrinkerZkC
 
 /-! ### Canonical Endpoint 1b (`v6-zk`) Shrinker Profiles (Positive Certificates) -/
 
-def canonicalV6ZkVkDigest : List UInt8 := List.replicate 48 0x7B
+def canonicalV6ZkVkDigest : List UInt8 := List.replicate 64 0x7B
 
 def zkShrinkerUd128 : StarkShrinkerZkConfig where
   version                     := .v6Zk
   extDegree                   := 3
-  digestBytes                 := 48
+  digestBytes                 := 64
   batching                    := .tensor
   regime                      := .uniqueDecoding
   logTraceHeight              := 9
@@ -1117,7 +1129,7 @@ def zkShrinkerUd128 : StarkShrinkerZkConfig where
   queryPowBits                := 20
   randomizerWidth             := 4
   maxConstraintDegree         := 3
-  leafSaltBytes               := 16
+  leafSaltBytes               := ZK_LEAF_SALT_BYTES
   oddCosetBlinding            := true
   interiorAccumulatorsBlinded := true
   numCircuits                 := 1
@@ -1160,12 +1172,12 @@ theorem zkShrinkerJohnsonLb4_ok : StarkShrinkerZkGuardrailsOk zkShrinkerJohnsonL
    rfl, rfl, rfl, by decide, rfl, ⟨by decide, Or.inr (Or.inr ⟨rfl, by decide⟩)⟩,
    rfl, rfl, rfl, rfl, rfl, rfl, Or.inl rfl, rfl⟩
 
-/-! ## 5. Endpoint 1b (`v6-zk`) Public-Input Binding & Pure-ROM 128-Bit Soundness -/
+/-! ## 5. Endpoint 1b (`v6-zk`) Public-Input Binding -/
 
 /-- Public-input binding for the `v6-zk` hiding STARK Shrinker:
-binds the pinned 48-byte `zkVerifyingKey` digest and 8-word Goldilocks claim digest while
-enforcing that interior `intermediate_accumulators` are blinded (`interiorAccumulatorsBlinded = true`,
-1-circuit fixed layout with zero unblinded public leakage). -/
+binds the pinned 64-byte `zkVerifyingKey` digest (RFC 7693 `BLAKE2b-512`) and 8-word Goldilocks
+claim digest while enforcing that interior `intermediate_accumulators` are blinded
+(`interiorAccumulatorsBlinded = true`, 1-circuit fixed layout with zero unblinded public leakage). -/
 structure StarkShrinkerZkPublicBinding (cfg : StarkShrinkerZkConfig)
     (stmt : StarkShrinkerPublicStatement)
     (friPub : List GoldilocksF)
@@ -1174,152 +1186,6 @@ structure StarkShrinkerZkPublicBinding (cfg : StarkShrinkerZkConfig)
   friBindsClaim       : ∀ i : Fin 8, friPub[i.val]? = some (stmt.claimDigest i)
   aggrBindsClaim      : ∀ i : Fin 8, GoldilocksF.ofNat (ZMod.val (outClaimDig i)) = stmt.claimDigest i
   accumulatorsBlinded : cfg.interiorAccumulatorsBlinded = true
-
-/-- **Endpoint 1b Pure-ROM 128-Bit Soundness (`starkShrinker_v6zk_sound_128`):**
-Composes:
-- All 4 `v6-zk` guardrails + blinded interior `intermediate_accumulators` (`StarkShrinkerZkGuardrailsOk`),
-- Monolithic single-oracle pure-ROM extraction (`monolithic_multiNode_rom_sound`) over ALL
-  `1 + t.verificationCount` verifications (outer `v6-zk` shrinker + inner `v6` aggregation root)
-  with 16-byte salted Merkle leaves, 48-byte BLAKE3 XOF (`|D| = 2^384`), and `c = 3/2`,
-- 2× odd-coset randomizer `W_R ≥ 4` tensor span failure bound `≤ 2 / p^2 < 1 / 2^126`,
-- In-circuit Goldilocks FRI verifier (`FriVerifier.friVerifierCircuit_sound`),
-- 19-shape inner aggregation tree (`AcceptedAggrTree` → `AggrNodeHolds sem rootStmt`),
-- Explicit zero-leakage public-input binding (`StarkShrinkerZkPublicBinding`).
-
-**ZERO elliptic curves, ZERO SRS, ZERO `gnark` assumptions!** -/
-theorem starkShrinker_v6zk_sound_128
-    (cfg : StarkShrinkerZkConfig) (hCfg : StarkShrinkerZkGuardrailsOk cfg)
-    -- Pure-ROM monolithic multi-node experiment (outer v6-zk shrinker + inner v6 aggr root)
-    {Inst Msg : Type} {Chal : ℕ → Type} {X' : Type} {Y' : X' → Type}
-    [DecidableEq Inst] [DecidableEq Msg] [∀ i, DecidableEq (Chal i)] [DecidableEq X']
-    [∀ i, Fintype (Chal i)] [∀ i, Nonempty (Chal i)]
-    [∀ x, Fintype (Y' x)] [∀ x, Nonempty (Y' x)]
-    {D : Type} [Fintype D] [Nonempty D]
-    (hDigestCard : Fintype.card D = 2 ^ (8 * cfg.digestBytes))
-    {r : Inst → ℕ} {doomed : Inst → ∀ i, Transcript Msg Chal i → Prop}
-    {ε : Inst → ℕ → ℝ} {εmax : ℝ}
-    (hsound : MultiRbrSound r doomed ε)
-    (hε : ∀ inst, ∀ i < r inst, ε inst i ≤ εmax)
-    (h0 : 0 ≤ εmax)
-    (hε128 : εmax ≤ (1 / 2 : ℝ) / (2 : ℝ) ^ 128)
-    (hashBad : Log (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') →
-      (x : MultiQuery Inst Msg Chal X') → MultiAnswer Chal Y' x → Prop)
-    (hHashBad : ∀ l x, l.dlookup x = none →
-      FractionLE (hashBad l x) ((2 * (3 / 2 : ℝ)) * (l.length : ℝ) / (Fintype.card D : ℝ)))
-    -- Inner FRI verifier + 19-shape aggregation tree + zero-leakage public binding
-    (friBase : Circuit GoldilocksF) (friLayout : FriVerifierLayout)
-    (hMerkleLen : ∀ s ∈ friLayout.merkleSteps, s.2.1.length = s.2.2.1.length)
-    (friPub : List GoldilocksF) (wFri : Wire → GoldilocksF)
-    (hFri : (buildFriVerifierCircuit friBase friLayout).Satisfies friPub wFri)
-    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
-      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
-    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
-      (_root_.Address → Prop) → (_root_.Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
-    {rootStmt : _root_.Aggr.AggrNodeStmt _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
-      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
-    (t : Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim rootStmt)
-    (stmt : StarkShrinkerPublicStatement) (outClaimDig : Fin 8 → Ix.Cert.MultiStark.Fp)
-    (hBind : StarkShrinkerZkPublicBinding cfg stmt friPub outClaimDig)
-    -- Shared single-oracle adversary + verifier over all `1 + t.verificationCount` nodes
-    {A B : Type}
-    (adv : OracleComp (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') A)
-    {Q M_verif : ℕ} (hadv : adv.QueryBound Q)
-    (verifyAll : A → OracleComp (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') B)
-    (hver : ∀ a, (verifyAll a).QueryBound M_verif)
-    (hM20 : M_verif ≤ 2 ^ 20)
-    (hN128 : Q + M_verif ≤ 2 ^ 128)
-    (NodeForges : B → Fin (1 + t.verificationCount) →
-      Log (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') → Prop)
-    (hExtract : ∀ b l', Outcome (adv.bind verifyAll) [] b l' →
-      (∃ k : Fin (1 + t.verificationCount), NodeForges b k l') →
-      ¬ HasBad hashBad l' →
-      ∃ (inst : Inst) (tr : Transcript Msg Chal (r inst)),
-        doomed inst 0 .nil ∧ MultiSupports inst tr l' ∧ ¬ doomed inst (r inst) tr) :
-    prob (fun b l' => ∃ k : Fin (1 + t.verificationCount), NodeForges b k l')
-        (adv.bind verifyAll) [] ≤ ((Q + M_verif : ℕ) : ℝ) / (2 : ℝ) ^ 128 ∧
-    (shrinkerProximityTheta cfg.regime cfg.logBlowup) ^ cfg.numQueries /
-        (2 : ℝ) ^ cfg.queryPowBits ≤ 1 / (2 : ℝ) ^ 128 ∧
-    (Nat.card {p : Fp3Model × Fp3Model //
-        ¬ FpSpan3 (![1, p.1, p.2, p.1 * p.2] : Fin 4 → Fp3Model)} : ℝ) /
-      (Nat.card (Fp3Model × Fp3Model) : ℝ) < 1 / (2 : ℝ) ^ 126 ∧
-    2 * cfg.numQueries + 2 * cfg.extDegree ≤ 2 ^ cfg.logTraceHeight ∧
-    cfg.maxConstraintDegree ≤ 2 ^ cfg.logBlowup ∧
-    (2 : ℕ) ^ 191 ≤ CertiFri.P3.Goldilocks.order ^ cfg.extDegree ∧
-    FriVerifierSatisfied friBase friLayout friPub wFri ∧
-    _root_.Aggr.AggrNodeHolds sem rootStmt ∧
-    stmt.vkDigest = cfg.pinnedVkDigest ∧
-    (∀ i : Fin 8, GoldilocksF.ofNat (ZMod.val (outClaimDig i)) = stmt.claimDigest i) ∧
-    cfg.interiorAccumulatorsBlinded = true ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
-  have hProbRaw := monolithic_multiNode_rom_sound (D := D) (c := 3 / 2)
-    hsound hε h0 (by norm_num) hashBad hHashBad adv hadv verifyAll hver NodeForges hExtract
-  have hDigest48 : cfg.digestBytes = 48 := hCfg.2.2.2.2.2.2.2.1
-  have hD384 : (Fintype.card D : ℝ) = (2 : ℝ) ^ 384 := by
-    rw [hDigestCard, hDigest48, show 8 * 48 = 384 by decide, Nat.cast_pow, Nat.cast_ofNat]
-  rw [hD384] at hProbRaw
-  have hRate := monolithic_goldilocksExt3_xof48_rate_128 Q M_verif hM20 hN128 hε128
-  unfold monolithicRomBound at hRate
-  have hProb := hProbRaw.trans hRate
-  have hQuery := starkShrinker_query_soundness_128 hCfg.2.2.2.2.2.2.2.2.2.2.1
-  have hSpan : (Nat.card {p : Fp3Model × Fp3Model //
-      ¬ FpSpan3 (![1, p.1, p.2, p.1 * p.2] : Fin 4 → Fp3Model)} : ℝ) /
-      (Nat.card (Fp3Model × Fp3Model) : ℝ) < 1 / (2 : ℝ) ^ 126 :=
-    lt_of_le_of_lt fp3_tensor4_span_failure_prob_le fp3_tensor4_span_failure_lt_two_neg_126
-  have hExt : (2 : ℕ) ^ 191 ≤ CertiFri.P3.Goldilocks.order ^ cfg.extDegree := by
-    rw [hCfg.2.2.2.2.2.2.1]
-    exact goldilocksExt3_card_ge_two_pow_191
-  have hFriSat := friVerifierCircuit_sound friBase friLayout hMerkleLen friPub wFri hFri
-  obtain ⟨hDeriv, hChildOk⟩ := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t
-  exact ⟨hProb, hQuery, hSpan,
-    zkShrinkerGuardrails_trace_height_ge hCfg,
-    zkShrinkerGuardrails_constraintDegree_le_blowup hCfg,
-    hExt, hFriSat, _root_.Aggr.aggrDerivation19_invariant hDeriv,
-    hBind.vkPinned, hBind.aggrBindsClaim, hBind.accumulatorsBlinded, hChildOk⟩
-
-/-- **Endpoint 1b Concrete `≤ 1 / 2^128` Probability Corollary (`starkShrinker_v6zk_concrete_prob_128`):**
-Under `Q + M_verif ≤ 2^127` and `((Q + M_verif : ℕ) : ℝ) * εmax ≤ (1 / 2) / 2^128` (ZERO
-curve/SRS/`gnark` assumptions), global pure-ROM forgery probability is literally `≤ 1 / 2^128`! -/
-theorem starkShrinker_v6zk_concrete_prob_128
-    (cfg : StarkShrinkerZkConfig) (hCfg : StarkShrinkerZkGuardrailsOk cfg)
-    {Inst Msg : Type} {Chal : ℕ → Type} {X' : Type} {Y' : X' → Type}
-    [DecidableEq Inst] [DecidableEq Msg] [∀ i, DecidableEq (Chal i)] [DecidableEq X']
-    [∀ i, Fintype (Chal i)] [∀ i, Nonempty (Chal i)]
-    [∀ x, Fintype (Y' x)] [∀ x, Nonempty (Y' x)]
-    {D : Type} [Fintype D] [Nonempty D]
-    (hDigestCard : Fintype.card D = 2 ^ (8 * cfg.digestBytes))
-    {r : Inst → ℕ} {doomed : Inst → ∀ i, Transcript Msg Chal i → Prop}
-    {ε : Inst → ℕ → ℝ} {εmax : ℝ}
-    (hsound : MultiRbrSound r doomed ε)
-    (hε : ∀ inst, ∀ i < r inst, ε inst i ≤ εmax)
-    (h0 : 0 ≤ εmax)
-    (hashBad : Log (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') →
-      (x : MultiQuery Inst Msg Chal X') → MultiAnswer Chal Y' x → Prop)
-    (hHashBad : ∀ l x, l.dlookup x = none →
-      FractionLE (hashBad l x) ((2 * (3 / 2 : ℝ)) * (l.length : ℝ) / (Fintype.card D : ℝ)))
-    {A B : Type} {M : ℕ}
-    (adv : OracleComp (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') A)
-    {Q M_verif : ℕ} (hadv : adv.QueryBound Q)
-    (verifyAll : A → OracleComp (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') B)
-    (hver : ∀ a, (verifyAll a).QueryBound M_verif)
-    (hM20 : M_verif ≤ 2 ^ 20)
-    (hN127 : Q + M_verif ≤ 2 ^ 127)
-    (hBudget : ((Q + M_verif : ℕ) : ℝ) * εmax ≤ (1 / 2 : ℝ) / (2 : ℝ) ^ 128)
-    (NodeForges : B → Fin M → Log (MultiAnswer (Inst := Inst) (Msg := Msg) Chal Y') → Prop)
-    (hExtract : ∀ b l', Outcome (adv.bind verifyAll) [] b l' →
-      (∃ k : Fin M, NodeForges b k l') →
-      ¬ HasBad hashBad l' →
-      ∃ (inst : Inst) (tr : Transcript Msg Chal (r inst)),
-        doomed inst 0 .nil ∧ MultiSupports inst tr l' ∧ ¬ doomed inst (r inst) tr) :
-    prob (fun b l' => ∃ k : Fin M, NodeForges b k l') (adv.bind verifyAll) [] ≤
-      1 / (2 : ℝ) ^ 128 := by
-  have hProbRaw := monolithic_multiNode_rom_sound (D := D) (c := 3 / 2)
-    hsound hε h0 (by norm_num) hashBad hHashBad adv hadv verifyAll hver NodeForges hExtract
-  have hD384 : (Fintype.card D : ℝ) = (2 : ℝ) ^ 384 := by
-    rw [hDigestCard, hCfg.2.2.2.2.2.2.2.1, show 8 * 48 = 384 by decide, Nat.cast_pow, Nat.cast_ofNat]
-  rw [hD384] at hProbRaw
-  exact hProbRaw.trans (monolithic_goldilocksExt3_xof48_concrete_prob_128 Q M_verif hM20 hN127 hBudget)
 
 /-! ## 6. Constructive Negative Controls (All 4 ZK Guardrails + Zero-Leakage) -/
 
@@ -1394,7 +1260,8 @@ theorem negControl_zkShrinker_rejects_unblinded_accumulators :
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro h; cases h.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   · intro h; cases h.2.2.2.2.2.2.2.2.2.2.2.2.1
-  · intro h; have := h.2.2.2.2.2.2.2.2.2.2.2.1; simp [ZK_LEAF_SALT_BYTES] at this
+  · intro h
+    exact (Nat.ne_of_gt CertiFri.P3.DomainSep.saltLen_pos) h.2.2.2.2.2.2.2.2.2.2.2.1.symm
   · intro h; have := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1; simp at this
 
 end Ix.Cert.Compression.StarkShrinkerZk

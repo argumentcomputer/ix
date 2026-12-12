@@ -2,12 +2,13 @@
 //! 10–12): the advice a recursion node needs to verify shards `[lo, hi)` of
 //! one batch, and the statement it publishes about them.
 //!
-//! A batch proof is `preamble ‖ proofs` on the wire (bincode, fixed-width
-//! little-endian integers). The preamble — every shard's header and the
-//! verifier-side messages — is what fixes the batch challenges, so a node
-//! binds the batch by the preamble's Blake3 digest and re-derives the
-//! challenges from the preamble bytes it hashes; the proofs of its range are
-//! plain advice.
+//! A batch proof is `preamble ‖ proofs ‖ pins` on the wire (bincode,
+//! fixed-width little-endian integers), `pins` being present under stage-1
+//! pinning only. The preamble — every shard's header and the verifier-side
+//! messages — and the pins — every shard's claimed stage-1 values at `z₀` —
+//! are what fix the batch challenges, so a node binds the batch by the
+//! Blake3 digest of `preamble ‖ pins` and re-derives the challenges from the
+//! bytes it hashes; the proofs of its range are plain advice.
 
 use bincode::serde::encode_to_vec;
 use multi_stark::p3_field::{BasedVectorSpace, PrimeField64};
@@ -19,15 +20,24 @@ type AiurProof = multi_stark::batch::BatchProof<GoldilocksBlake3V6Config>;
 /// `0xE0..=0xF?`, so a range statement never parses as a `CheckEnv` claim.
 pub const RANGE_STATEMENT_TAG: u8 = 0x52;
 
-/// The batch preamble as the in-circuit stream readers expect it: the
-/// headers vector, then the messages vector — the prefix of the batch's
-/// own wire encoding.
+/// What fixes the batch challenges, as the in-circuit stream readers expect
+/// it: the headers vector, then the messages vector, then under stage-1
+/// pinning the claimed values at `z₀` (`Vec<Vec<Vec<ExtVal3>>>`, by shard,
+/// active circuit and column). Without pinning this is the prefix of the
+/// batch's own wire encoding; with it, the same with the shard proofs left
+/// out.
 pub fn preamble_bytes(proof: &AiurProof) -> Result<Vec<u8>, String> {
-  encode_to_vec(
-    &proof.preamble,
-    bincode::config::standard().with_little_endian().with_fixed_int_encoding(),
-  )
-  .map_err(|e| format!("batch preamble serialization failed: {e}"))
+  let config =
+    bincode::config::standard().with_little_endian().with_fixed_int_encoding();
+  let mut bytes = encode_to_vec(&proof.preamble, config)
+    .map_err(|e| format!("batch preamble serialization failed: {e}"))?;
+  if !proof.pinned.is_empty() {
+    bytes.extend(
+      encode_to_vec(&proof.pinned, config)
+        .map_err(|e| format!("batch pins serialization failed: {e}"))?,
+    );
+  }
+  Ok(bytes)
 }
 
 /// The proofs of shards `[lo, hi)` as one length-prefixed vector, each

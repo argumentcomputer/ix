@@ -23,14 +23,109 @@ use record_pool::BudgetError;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
   borrow::Cow,
+  collections::HashSet,
   path::Path,
   sync::{Arc, OnceLock},
   time::Instant,
 };
 
-pub(crate) const IXVM_ENTRY: &str = "IxVM::verify_claim";
+pub(crate) const IXVM_ENTRY: &str = ixvm::IXVM_ENTRY;
 pub(crate) const RECURSIVE_ENTRIES: [&str; 2] =
   ["MultiStark::verify_multi_stark_proof", "MultiStark::ix_aggr"];
+
+/// Binary magic header for Channel-8 lazy-assumed allowlist caches
+/// (`IX_LAZY_ASSUMED_CACHE`, dumped by `ix-prover fft-compare --dump-lazy-assumed`).
+pub const LAZY_ASSUMED_CACHE_MAGIC: &[u8; 8] = b"IXLAZY1\0";
+
+/// Claim-digest-keyed cache of Channel-8 lazy-assumed constant allowlists
+/// (`BLAKE3(Ix.Claim.ser) -> HashSet<[u8; 32]>`). Zero TCB: compiled IxVM fails
+/// closed if any needed assumed constant is omitted.
+#[derive(Clone, Default)]
+pub struct LazyAssumedCache {
+  entries: FxHashMap<[u8; 32], Arc<HashSet<[u8; 32]>>>,
+}
+
+impl LazyAssumedCache {
+  pub fn get(&self, claim_digest: &[u8; 32]) -> Option<Arc<HashSet<[u8; 32]>>> {
+    self.entries.get(claim_digest).map(Arc::clone)
+  }
+
+  pub fn len(&self) -> usize {
+    self.entries.len()
+  }
+
+  pub fn is_empty(&self) -> bool {
+    self.entries.is_empty()
+  }
+
+  pub fn encode(entries: &[([u8; 32], Vec<[u8; 32]>)]) -> Vec<u8> {
+    let total_addrs: usize = entries.iter().map(|(_, a)| a.len()).sum();
+    let mut out =
+      Vec::with_capacity(16 + entries.len() * 40 + total_addrs * 32);
+    out.extend_from_slice(LAZY_ASSUMED_CACHE_MAGIC);
+    out.extend_from_slice(&(entries.len() as u64).to_le_bytes());
+    for (digest, addrs) in entries {
+      out.extend_from_slice(digest);
+      out.extend_from_slice(&(addrs.len() as u64).to_le_bytes());
+      for addr in addrs {
+        out.extend_from_slice(addr);
+      }
+    }
+    out
+  }
+
+  pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+    let mut rest = bytes
+      .strip_prefix(LAZY_ASSUMED_CACHE_MAGIC)
+      .ok_or("invalid lazy-assumed cache magic (expected IXLAZY1\\0)")?;
+    let read_u64 = |buf: &mut &[u8]| -> Result<u64, String> {
+      let (head, tail) =
+        buf.split_first_chunk::<8>().ok_or("truncated lazy-assumed cache")?;
+      *buf = tail;
+      Ok(u64::from_le_bytes(*head))
+    };
+    let read_hash = |buf: &mut &[u8]| -> Result<[u8; 32], String> {
+      let (head, tail) =
+        buf.split_first_chunk::<32>().ok_or("truncated lazy-assumed cache")?;
+      *buf = tail;
+      Ok(*head)
+    };
+    let count = usize::try_from(read_u64(&mut rest)?)
+      .map_err(|e| format!("lazy-assumed cache entry count overflow: {e}"))?;
+    let mut entries = FxHashMap::default();
+    entries.reserve(count);
+    for _ in 0..count {
+      let digest = read_hash(&mut rest)?;
+      let n = usize::try_from(read_u64(&mut rest)?)
+        .map_err(|e| format!("lazy-assumed cache addr count overflow: {e}"))?;
+      let byte_len = n
+        .checked_mul(32)
+        .filter(|&len| len <= rest.len())
+        .ok_or("truncated lazy-assumed cache address list")?;
+      let (addr_bytes, tail) = rest.split_at(byte_len);
+      rest = tail;
+      let (chunks, rem) = addr_bytes.as_chunks::<32>();
+      debug_assert!(rem.is_empty());
+      let set: HashSet<[u8; 32]> = chunks.iter().copied().collect();
+      entries.insert(digest, Arc::new(set));
+    }
+    if !rest.is_empty() {
+      return Err(format!(
+        "trailing {} bytes in lazy-assumed cache",
+        rest.len()
+      ));
+    }
+    Ok(Self { entries })
+  }
+
+  pub fn load(path: &Path) -> Result<Self, String> {
+    let bytes = std::fs::read(path)
+      .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    Self::decode(&bytes).map_err(|e| {
+      format!("invalid lazy-assumed cache {}: {e}", path.display())
+    })
+  }
+}
 
 /// An immutable environment shared by every job that names it, with its
 /// ownership index and inert-axiom users built on first use.
@@ -61,6 +156,16 @@ impl Environment {
 
   pub fn new(env: ixon::Env) -> Self {
     Self { env, owners: OnceLock::new(), inert: OnceLock::new() }
+  }
+
+  /// Attach prover-side model advice (`IXVMMDL\0`,
+  /// [`ixon::model_advice::ModelAdvice`]) for mutual/nested inductive blocks.
+  pub fn with_models(
+    mut self,
+    models: Arc<ixon::model_advice::ModelAdvice>,
+  ) -> Self {
+    self.env.models = models;
+    self
   }
 
   pub fn env(&self) -> &ixon::Env {
@@ -361,6 +466,7 @@ pub(crate) struct Bound<'a> {
 /// and holding the payload's retained bytes afterwards.
 pub(crate) fn bind<'a>(
   program: &'a Program,
+  advice_program: Option<&aiur::library::ixcc::PreparedAdviceProgram<Field>>,
   kind: Kind,
   request: &Request,
   charge: &impl Charge,
@@ -402,9 +508,10 @@ pub(crate) fn bind<'a>(
           }
         },
       };
-      let (args, advice) =
+      let entry = ixvm::resolve_entry(program).map_err(other)?;
+      let LeafAdvice { args, advice, .. } =
         leaf_advice(env.env(), request, expected, field, charge, &mut report)?;
-      (IXVM_ENTRY.to_owned(), args, Cow::Owned(advice))
+      (entry.to_owned(), args, Cow::Owned(advice))
     },
     Request::Advice { entry, args, advice } => {
       charge.reserve(advice.retained_bytes().total())?;
@@ -414,7 +521,26 @@ pub(crate) fn bind<'a>(
       return Err(other("job input was already released".into()));
     },
   };
-  bind_advice(program, kind, entry, &args, &advice, charge, report)
+  bind_advice(
+    program,
+    advice_program,
+    None,
+    kind,
+    entry,
+    &args,
+    &advice,
+    charge,
+    report,
+  )
+}
+
+/// Compact advice prepared for a leaf claim together with the `verify_claim`
+/// public arguments and the count of base constants (`CONSTANT_CHANNEL`) in
+/// the claim's advice scope.
+pub(crate) struct LeafAdvice {
+  pub args: Vec<u64>,
+  pub advice: Advice<Field>,
+  pub scope_constants: usize,
 }
 
 /// The witness of `request`, whose claim must be `expected`, as compact
@@ -426,25 +552,66 @@ pub(crate) fn leaf_advice(
   field: Field,
   charge: &impl Charge,
   report: &mut serde_json::Map<String, serde_json::Value>,
-) -> Result<(Vec<u64>, Advice<Field>), PrepFailure> {
+) -> Result<LeafAdvice, PrepFailure> {
   use serde_json::json;
   let other = PrepFailure::Other;
   let start = Instant::now();
   let witness = witness::prepare(env, request, expected)
     .map_err(|e| other(e.to_string()))?;
+  let scope_constants = witness
+    .streams
+    .iter()
+    .filter(|stream| stream.channel == witness::CONSTANT_CHANNEL)
+    .count();
   report.insert("witness_seconds".into(), json!(start.elapsed().as_secs_f64()));
   report.insert("claim_digest".into(), json!(witness.digest.hex()));
+  report.insert("scope_constants".into(), json!(scope_constants));
   let estimate = advice_size(&witness.streams);
   charge.reserve(estimate)?;
   let advice = witness_advice(field, &witness).map_err(other)?;
   settle(charge, estimate, advice.retained_bytes().total())?;
-  Ok((witness.digest_words().to_vec(), advice))
+  Ok(LeafAdvice {
+    args: witness.digest_words().to_vec(),
+    advice,
+    scope_constants,
+  })
 }
 
 /// Binds advice whose payload is already charged: checks the entrypoint,
 /// then charges the hint maps and builds the hints.
 pub(crate) fn bind_advice<'a>(
   program: &'a Program,
+  advice_program: Option<&aiur::library::ixcc::PreparedAdviceProgram<Field>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  kind: Kind,
+  entry: String,
+  args: &[u64],
+  advice: &Advice<Field>,
+  charge: &impl Charge,
+  report: serde_json::Map<String, serde_json::Value>,
+) -> Result<Bound<'a>, PrepFailure> {
+  bind_advice_with_blobs(
+    program,
+    advice_program,
+    needed_assumed,
+    None,
+    kind,
+    entry,
+    args,
+    advice,
+    charge,
+    report,
+  )
+}
+
+/// Like [`bind_advice`], also forwarding an optional `ixvm.params.*` channel-4
+/// blob allowlist (`needed_blobs`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bind_advice_with_blobs<'a>(
+  program: &'a Program,
+  advice_program: Option<&aiur::library::ixcc::PreparedAdviceProgram<Field>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_blobs: Option<&HashSet<[u8; 32]>>,
   kind: Kind,
   entry: String,
   args: &[u64],
@@ -455,15 +622,22 @@ pub(crate) fn bind_advice<'a>(
   use serde_json::json;
   let other = PrepFailure::Other;
   let field = program.field();
-  let valid = match kind {
-    Kind::Ixvm => entry == IXVM_ENTRY && args.len() == 8,
+  let entry = match kind {
+    Kind::Ixvm => {
+      if !ixvm::is_ixvm_entry(&entry) || args.len() != 8 {
+        return Err(other("wrong application entrypoint".into()));
+      }
+      let resolved =
+        ixvm::resolve_invocation_entry(program, &entry).map_err(other)?;
+      resolved.to_owned()
+    },
     Kind::Recursion => {
-      RECURSIVE_ENTRIES.contains(&entry.as_str()) && args.len() == 16
+      if !RECURSIVE_ENTRIES.contains(&entry.as_str()) || args.len() != 16 {
+        return Err(other("wrong application entrypoint".into()));
+      }
+      entry
     },
   };
-  if !valid {
-    return Err(other("wrong application entrypoint".into()));
-  }
   let args = field.decode(args).map_err(other)?;
   let retained = advice.retained_bytes();
   // The hint providers copy every stream's key and metadata value into their
@@ -472,7 +646,14 @@ pub(crate) fn bind_advice<'a>(
   charge.reserve(retained.metadata)?;
   let binding = Instant::now();
   let hints = match kind {
-    Kind::Ixvm => ixvm::prepare_advice(program, advice),
+    Kind::Ixvm => ixvm::prepare_advice_with_shared_and_params(
+      program,
+      advice,
+      advice_program,
+      needed_assumed,
+      needed_blobs,
+      None,
+    ),
     Kind::Recursion => stark_verifier::prepare_advice(program, advice),
   }
   .map_err(other)?;
@@ -531,5 +712,335 @@ mod tests {
     assert!(parse_addresses(&[0; 33]).is_err());
     assert_eq!(parse_addresses(&[0; 64]).unwrap().len(), 2);
     assert!(parse_claim(&[]).is_err());
+  }
+
+  #[test]
+  fn lazy_assumed_cache_roundtrips_and_rejects_malformed() {
+    let claim_a = [1u8; 32];
+    let claim_b = [2u8; 32];
+    let addr_1 = [10u8; 32];
+    let addr_2 = [20u8; 32];
+    let bytes = LazyAssumedCache::encode(&[
+      (claim_a, vec![addr_1, addr_2]),
+      (claim_b, vec![]),
+    ]);
+    let cache = LazyAssumedCache::decode(&bytes).unwrap();
+    assert_eq!(cache.len(), 2);
+    let set_a = cache.get(&claim_a).unwrap();
+    assert_eq!(set_a.len(), 2);
+    assert!(set_a.contains(&addr_1) && set_a.contains(&addr_2));
+    assert!(cache.get(&claim_b).unwrap().is_empty());
+    assert!(cache.get(&[99u8; 32]).is_none());
+
+    assert!(LazyAssumedCache::decode(b"BADMAGIC").is_err());
+    assert!(LazyAssumedCache::decode(&bytes[..bytes.len() - 1]).is_err());
+    let mut extra = bytes;
+    extra.push(0);
+    assert!(LazyAssumedCache::decode(&extra).is_err());
+  }
+
+  #[test]
+  fn binding_108_role_witness_serves_ixvm_params_and_dual_entries() {
+    use aiur::{
+      bytecode::{
+        Entry, Function, Instruction, Program as RawProgram, Type, VERSION,
+      },
+      value::IoType,
+    };
+    use ixon::{
+      Env,
+      constant::{Axiom, Constant, ConstantInfo},
+      env::RoleBinding,
+      expr::Expr,
+      role_table::{Role, RoleTable},
+    };
+
+    let field = Field::default();
+    let mut env = Env::new();
+    let mut bound_roles = Vec::with_capacity(Role::ALL.len());
+    for role in Role::ALL {
+      let label = format!("role-{:03}-{}", role.index(), role.lean_name());
+      let addr = Address::hash(label.as_bytes());
+      let constant = Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: u64::from(role.index()),
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+      );
+      env.store_const(addr.clone(), constant);
+      bound_roles.push((role, addr));
+    }
+    assert_eq!(bound_roles.len(), 108);
+    let role_bytes =
+      RoleTable { version: 2, bound: bound_roles, evidence: vec![] }
+        .to_bytes()
+        .unwrap();
+    assert_eq!(&role_bytes[..4], &[0xe8, 0x03, 2, 108]);
+    let binding_addr = Address::hash(&role_bytes);
+    env.role_binding = Some(RoleBinding {
+      address: binding_addr.clone(),
+      bytes: role_bytes.clone().into(),
+    });
+
+    let claim_witness =
+      witness::witness(&env, WitnessRequest::Binding).unwrap();
+    assert!(matches!(claim_witness.claim, Claim::Binding { .. }));
+    let advice = witness_advice(field, &claim_witness).unwrap();
+    let args = claim_witness.digest_words().to_vec();
+
+    let Payload::Bytes(claim_bytes) = &claim_witness.streams[0].payload else {
+      panic!("expected byte payload on channel 0");
+    };
+    let claim_len = u64::try_from(claim_bytes.as_slice().len()).unwrap();
+    let claim_b0 = u64::from(claim_bytes.as_slice()[0]);
+
+    let ch2: Vec<_> = claim_witness
+      .streams
+      .iter()
+      .filter(|s| s.channel == witness::CONSTANT_CHANNEL)
+      .collect();
+    assert_eq!(ch2.len(), 108);
+    let StreamKey::Address(const0_addr) = &ch2[0].key else {
+      panic!("expected address key on channel 2[0]");
+    };
+    let StreamKey::Address(const107_addr) = &ch2[107].key else {
+      panic!("expected address key on channel 2[107]");
+    };
+    let Payload::Bytes(const107_bytes) = &ch2[107].payload else {
+      panic!("expected byte payload on channel 2[107]");
+    };
+    let const107_off: usize = ch2[..107].iter().map(|s| s.payload.len()).sum();
+    assert!(const107_off > 107);
+    let const107_off_u64 = u64::try_from(const107_off).unwrap();
+    let const107_len_u64 =
+      u64::try_from(const107_bytes.as_slice().len()).unwrap();
+    let const107_b0 = u64::from(const107_bytes.as_slice()[0]);
+    let role_len_u64 = u64::try_from(role_bytes.len()).unwrap();
+
+    struct ProgBuilder {
+      code: Vec<Instruction>,
+      next: usize,
+    }
+    impl ProgBuilder {
+      fn lit(&mut self, value: u64) -> usize {
+        let dest = self.next;
+        self.next += 1;
+        self.code.push(Instruction::Literal { dest, value });
+        dest
+      }
+
+      fn hint(
+        &mut self,
+        channel: &str,
+        key_type: Type,
+        r#type: Type,
+        key: Vec<usize>,
+        width: usize,
+      ) -> Vec<usize> {
+        let dest: Vec<usize> = (self.next..self.next + width).collect();
+        self.next += width;
+        self.code.push(Instruction::Hint {
+          channel: channel.into(),
+          r#type,
+          key_type,
+          key,
+          dest: dest.clone(),
+        });
+        dest
+      }
+
+      fn hint1(
+        &mut self,
+        channel: &str,
+        key_type: Type,
+        key: Vec<usize>,
+      ) -> usize {
+        self.hint(channel, key_type, Type::Field, key, 1)[0]
+      }
+
+      fn assert_lit(&mut self, reg: usize, expected: u64, msg: &str) {
+        let rhs = self.lit(expected);
+        self.code.push(Instruction::AssertEq {
+          left: vec![reg],
+          right: vec![rhs],
+          message: Some(msg.into()),
+          runtime_check: true,
+        });
+      }
+    }
+
+    let build_program = |entry_name: &str| -> Program {
+      let pair = Type::Tuple { items: vec![Type::Field; 2] };
+      let words8 = Type::Tuple { items: vec![Type::Field; 8] };
+      let mut b = ProgBuilder { code: Vec::new(), next: 8 };
+
+      let zero = b.lit(0);
+      let cl = b.hint1(ixvm::PARAMS_CLAIM_LEN_CHANNEL, Type::Field, vec![zero]);
+      b.assert_lit(cl, claim_len, "binding claim_len mismatch");
+      let cb0 = b.hint1("ixvm.io.read", pair.clone(), vec![zero, zero]);
+      b.assert_lit(cb0, claim_b0, "binding claim byte 0 mismatch");
+
+      let counts = [(1u64, 0u64), (2, 108), (3, 0), (4, 0), (6, 1), (7, 0)];
+      for (ch, expected) in counts {
+        let ch_r = b.lit(ch);
+        let cnt = b.hint1(ixvm::PARAMS_COUNT_CHANNEL, Type::Field, vec![ch_r]);
+        b.assert_lit(cnt, expected, "binding channel count mismatch");
+      }
+
+      let ch2_r = b.lit(2);
+      let idx0 = b.lit(0);
+      let idx107 = b.lit(107);
+      let k0 = b.hint(
+        ixvm::PARAMS_KEY_CHANNEL,
+        pair.clone(),
+        words8.clone(),
+        vec![ch2_r, idx0],
+        8,
+      );
+      for (reg, expected) in
+        k0.into_iter().zip(witness::packed_digest_words(const0_addr))
+      {
+        b.assert_lit(reg, expected, "const[0] key mismatch");
+      }
+      let k107 = b.hint(
+        ixvm::PARAMS_KEY_CHANNEL,
+        pair.clone(),
+        words8.clone(),
+        vec![ch2_r, idx107],
+        8,
+      );
+      for (reg, expected) in
+        k107.into_iter().zip(witness::packed_digest_words(const107_addr))
+      {
+        b.assert_lit(reg, expected, "const[107] key mismatch");
+      }
+      let s107 = b.hint(
+        ixvm::PARAMS_SPAN_CHANNEL,
+        pair.clone(),
+        pair.clone(),
+        vec![ch2_r, idx107],
+        2,
+      );
+      b.assert_lit(s107[0], const107_off_u64, "const[107] off");
+      b.assert_lit(s107[1], const107_len_u64, "const[107] len");
+      let b107 = b.hint1("ixvm.io.read", pair.clone(), vec![ch2_r, s107[0]]);
+      b.assert_lit(b107, const107_b0, "const[107] byte 0");
+
+      let ch6_r = b.lit(6);
+      let kr = b.hint(
+        ixvm::PARAMS_KEY_CHANNEL,
+        pair.clone(),
+        words8,
+        vec![ch6_r, idx0],
+        8,
+      );
+      for (reg, expected) in
+        kr.into_iter().zip(witness::packed_digest_words(&binding_addr))
+      {
+        b.assert_lit(reg, expected, "role key mismatch");
+      }
+      let sr = b.hint(
+        ixvm::PARAMS_SPAN_CHANNEL,
+        pair.clone(),
+        pair.clone(),
+        vec![ch6_r, idx0],
+        2,
+      );
+      b.assert_lit(sr[0], 0, "role offset mismatch");
+      b.assert_lit(sr[1], role_len_u64, "role len mismatch");
+      for (off, expected) in [0xe8u64, 0x03, 2, 108].into_iter().enumerate() {
+        let off_r = b.lit(u64::try_from(off).unwrap());
+        let rb = b.hint1("ixvm.io.read", pair.clone(), vec![ch6_r, off_r]);
+        b.assert_lit(rb, expected, "role header byte mismatch");
+      }
+
+      b.code.push(Instruction::Ret { value: vec![] });
+      RawProgram {
+        version: VERSION,
+        modulus: field.modulus(),
+        functions: vec![Function {
+          name: entry_name.into(),
+          params: vec![Type::Field; 8],
+          result: Type::Tuple { items: vec![] },
+          registers: b.next,
+          code: b.code,
+        }],
+        enums: vec![],
+        tables: vec![],
+        maps: vec![],
+        entries: vec![Entry {
+          name: entry_name.into(),
+          function: 0,
+          inputs: vec![IoType::Field; 8],
+          output: Some(IoType::Tuple { items: vec![] }),
+        }],
+      }
+      .check_with(field)
+      .unwrap()
+    };
+
+    for (artifact_entry, requested_entry) in [
+      (ixvm::IXVM_ENTRY, IXVM_ENTRY),
+      (ixvm::PARAMS_ENTRY, IXVM_ENTRY),
+      (ixvm::PARAMS_ENTRY, ixvm::PARAMS_ENTRY),
+    ] {
+      let prog = build_program(artifact_entry);
+      let bound = bind_advice(
+        &prog,
+        None,
+        None,
+        Kind::Ixvm,
+        requested_entry.to_owned(),
+        &args,
+        &advice,
+        &Uncharged,
+        serde_json::Map::new(),
+      )
+      .unwrap_or_else(|err| match err {
+        PrepFailure::Resource(e) => {
+          panic!("bind_advice budget failed for {artifact_entry}: {e}")
+        },
+        PrepFailure::Other(e) => {
+          panic!("bind_advice failed for {artifact_entry}: {e}")
+        },
+      });
+      assert_eq!(bound.entry, artifact_entry);
+      let record = bound.hints.execute(&bound.entry, bound.args).unwrap();
+      assert!(record.output.is_empty());
+    }
+
+    let prog = build_program(ixvm::IXVM_ENTRY);
+    assert!(
+      bind_advice(
+        &prog,
+        None,
+        None,
+        Kind::Ixvm,
+        "Other::entry".to_owned(),
+        &args,
+        &advice,
+        &Uncharged,
+        serde_json::Map::new(),
+      )
+      .is_err()
+    );
+    assert!(
+      bind_advice(
+        &prog,
+        None,
+        None,
+        Kind::Ixvm,
+        IXVM_ENTRY.to_owned(),
+        &args[..7],
+        &advice,
+        &Uncharged,
+        serde_json::Map::new(),
+      )
+      .is_err()
+    );
   }
 }

@@ -2,7 +2,7 @@ import Lake
 open System Lake DSL
 
 package ix where
-  version := v!"0.1.0"
+  version := v!"0.5.0"
   -- CUDA builds load their shared libraries from `.lake/build/lib`. Those
   -- resolve libc against the running system, whose glibc can be newer than
   -- Lean's link-time stubs; each library is itself linked with -z defs. The
@@ -12,17 +12,17 @@ package ix where
     #["-Wl,--allow-shlib-undefined", "-Wl,-rpath,$ORIGIN/../lib"] else #[]
 
 require aiur from "Aiur"
-require ixvm from "IxVM"
+require ixvm_a from "IxVM_A"
 require multiStark from "MultiStark"
 
 require certifri from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "a835ba93059df440df04570298103a591abb9573"
+  "https://github.com/argumentcomputer/CertiFRI" @ "927cad76872db0ee2c67ec04f678a1ea327e5920"
 
 require «certifri-proofs» from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "a835ba93059df440df04570298103a591abb9573" / "Proofs"
+  "https://github.com/argumentcomputer/CertiFRI" @ "927cad76872db0ee2c67ec04f678a1ea327e5920" / "Proofs"
 
 require LSpec from git
-  "https://github.com/argumentcomputer/LSpec" @ "d8eb3e0d9a8e33fc116e6700df0418a1d8114508"
+  "https://github.com/argumentcomputer/LSpec" @ "b12338b60c87cc2d2dfeeeaa16d859100ec038c8"
 
 /- The pinned package supplies the pure Lean hash and host C/Rust
 accelerators. -/
@@ -35,7 +35,7 @@ require Cli from git
 require batteries from git
   "https://github.com/leanprover-community/batteries" @ "v4.34.0"
 
-require «ix-kernel» from "IxC" with
+require «ix-ck» from "IxCK" with
   if (get_config? profile).isSome then
     ({} : Lean.NameMap String).insert `profile ""
   else {}
@@ -49,16 +49,17 @@ The Rust static libraries use `target` + `moreLinkObjs` instead of `extern_lib` 
 - Other application targets inherit `ix_rs` (`parallel`, plus opt-in `cuda`)
   from the `Ix` `lean_lib`.
 
-Compression runs inside `ix`. Its final backends (`plonk`, `groth16`) are
-compiled into `ix_rs_net` only, so other executables never build Go. With
-`cuda`, the native libraries (multi-stark's, the BN254 KZG/PLONK library and,
-for Groth16, ICICLE) are copied to `.lake/build/lib` and found through
-`$ORIGIN/../lib`; each Rust archive target links them itself.
+Compression runs inside `ix`. With `cuda`, the native libraries (multi-stark's
+and the KZG/PLONK CUDA libraries) are copied to `.lake/build/lib` and found
+through `$ORIGIN/../lib`; each Rust archive target links them itself.
 
 Each Rust staticlib target traces its Rust sources, manifests and build env
-vars via Lake so Cargo only runs when inputs change, and holds a workspace lock
-around Cargo + snapshotting so concurrent variants never race on
-`target/release/libix_ffi.a`.
+vars via Lake so Cargo only runs when inputs change. Every feature selection
+builds the same crate, so Cargo would write each one to
+`target/release/libix_ffi.a`; each target instead gives Cargo an output
+directory of its own, `target/ix-ffi/<tag>`, while all of them share the
+intermediate artifacts in `target`. No two targets write the same file, and
+Cargo's own lock on `target` orders concurrent builds.
 
 The archives are built when native targets need them. Keeping Rust linkage on
 `Ix` keeps `ix_rs` out of the certified kernel's build.
@@ -79,32 +80,44 @@ section FFI
 def enabled (name : String) : IO Bool :=
   return (← IO.getEnv name) matches some "1" | some "true" | some "yes"
 
+/-- Whether compiled formal CUDA trace writers are enabled: explicit
+`IX_FORMAL_COMPILED_TRACE=1`, or implied by `IX_CUDA=1` unless
+`IX_FORMAL_COMPILED_TRACE=0`. -/
+def formalCompiledTraceEnabled : IO Bool := do
+  match ← IO.getEnv "IX_FORMAL_COMPILED_TRACE" with
+  | some "0" | some "false" | some "no" => return false
+  | some "1" | some "true" | some "yes" => return true
+  | _ => enabled "IX_CUDA"
+
 /-- Whether the Rust archives are built with CUDA: IX_CUDA, or
 IX_FORMAL_COMPILED_TRACE=1, which implies it. -/
 def cudaEnabled : IO Bool := do
-  return (← enabled "IX_CUDA") || (← IO.getEnv "IX_FORMAL_COMPILED_TRACE") == some "1"
+  return (← enabled "IX_CUDA") || (← formalCompiledTraceEnabled)
 
 /-- Whether `ix` links the native executors generated from the certified
 programs (`formal_generated`). -/
 def nativeExecutors : Bool := true
 
+/-- Whether native executors are enabled after checking `IX_NATIVE_EXECUTORS=0`
+(or `false`/`no`) for lightweight or CI builds. -/
+def nativeExecutorsEnabled : IO Bool := do
+  if !nativeExecutors then return false
+  let disabled := (← IO.getEnv "IX_NATIVE_EXECUTORS") matches some "0" | some "false" | some "no"
+  return !disabled
+
 /-- Rust feature selection shared by compilation and native runtime linkage.
 IX_NO_PAR=1 disables parallel; `cudaEnabled` enables CUDA. `native` links the
 generated native executors (`formal_generated`), and with
 IX_FORMAL_COMPILED_TRACE=1 also the generated CUDA trace writers of formal
-IxVM (`AIUR_GPU_TRACE=compiled`). For `net` (the `ix` CLI), IX_PLONK and
-IX_GROTH16 add those final compression backends, which otherwise end at the
-recursive KZG proof; with CUDA, Groth16 links an installed ICICLE library. -/
+IxVM (`AIUR_GPU_TRACE=compiled`). -/
 def cargoFeatures (testFfi : Bool := false) (net : Bool := false) (native : Bool := false) :
     IO (Array String) := do
   let mut features := #[]
-  if net && (← enabled "IX_PLONK") then features := features.push "plonk"
-  if net && (← enabled "IX_GROTH16") then features := features.push "groth16"
   if (← IO.getEnv "IX_NO_PAR") != some "1" then features := features.push "parallel"
   if ← cudaEnabled then features := features.push "cuda"
   if native then
     features := features.push "native-executors"
-    if (← IO.getEnv "IX_FORMAL_COMPILED_TRACE") == some "1" then
+    if ← formalCompiledTraceEnabled then
       features := features.push "formal-compiled-trace"
   if net && !System.Platform.isOSX then features := features.push "net"
   if testFfi then features := features.push "test-ffi"
@@ -158,29 +171,23 @@ def runtimeArtifacts (archive : FilePath) : IO (Array (Bool × String)) := do
     | ["load", path] => pure (false, path)
     | _ => throw <| IO.userError s!"malformed runtime manifest line: {line}"
 
-/-- Acquire an atomic directory lock before running Cargo against the shared
-`target/release/libix_ffi.a` output, preventing races between `ix_rs`,
-`ix_rs_test`, and `ix_rs_net` without requiring `flock` (works on Linux and
-macOS). -/
-private def acquireCargoLock (lockDir : FilePath) : IO Unit := do
-  IO.FS.createDirAll lockDir.parent.get!
-  let mut acquired := false
-  while !acquired do
-    try
-      IO.FS.createDir lockDir
-      acquired := true
-    catch _ =>
-      IO.sleep 100
+/-- Whether the `ix-ffi` archive is prebuilt. Sandboxed Nix builds omit the
+Rust sources and symlink Crane's archive to `target/release/libix_ffi.a`. -/
+def rustArchivePrebuilt (pkg : Package) : BaseIO Bool :=
+  return !(← (pkg.dir / "Cargo.lock").pathExists)
 
-private def releaseCargoLock (lockDir : FilePath) : IO Unit := do
-  try IO.FS.removeDir lockDir catch _ => pure ()
+/-- Cargo's output directory for the feature selection `tag`, relative to the
+package root, which is Cargo's working directory. -/
+def cargoOutputDir (tag : String) : FilePath :=
+  FilePath.mk "target" / "ix-ffi" / tag
 
-def withCargoLock (lockDir : FilePath) (act : JobM α) : JobM α := do
-  acquireCargoLock lockDir
-  try
-    act
-  finally
-    releaseCargoLock lockDir
+/-- The `ix-ffi` archive of the feature selection `tag`, where Cargo or Nix
+leaves it. -/
+def cargoArchive (pkg : Package) (tag : String) : BaseIO FilePath := do
+  let name := nameToStaticLib "ix_ffi"
+  if ← rustArchivePrebuilt pkg then
+    return pkg.dir / "target" / "release" / name
+  return pkg.dir / cargoOutputDir tag / "release" / name
 
 /-- Whether a file under `crates/` can affect the `ix-ffi` static library. -/
 def isRustBuildInput (path : FilePath) : Bool :=
@@ -188,16 +195,15 @@ def isRustBuildInput (path : FilePath) : Bool :=
   !comps.contains "target" &&
     (path.fileName == some "Cargo.toml" ||
      match path.extension with
-     | some "rs" | some "cu" | some "c" | some "cpp" | some "h" | some "json" | some "bin" | some "ixl" => true
+     | some "rs" | some "cu" | some "cuh" | some "c" | some "cpp" | some "h" | some "json" | some "bin" | some "ixl" => true
      | _ => false)
 
 /-- Input trace for `buildRustStatic`: Rust sources, manifests, CUDA/C sources,
-embedded fixtures, optional gnark sources, and build-affecting environment
-variables. When none of these change, Lake skips invoking Cargo altogether. -/
+embedded fixtures, and build-affecting environment variables. When none of these
+change, Lake skips invoking Cargo altogether. -/
 def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) := do
-  -- Sandboxed Nix builds omit Rust sources and symlink Crane's prebuilt
-  -- `target/release/libix_ffi.a`; trace the prebuilt archive directly.
-  if !(← (pkg.dir / "Cargo.lock").pathExists) then
+  -- A prebuilt archive has no sources here to trace; trace the archive itself.
+  if ← rustArchivePrebuilt pkg then
     let prebuilt ← inputBinFile (pkg.dir / "target" / "release" / nameToStaticLib "ix_ffi")
     return prebuilt.map fun _ => ()
   let crates ← inputDir (pkg.dir / "crates") false isRustBuildInput
@@ -209,18 +215,10 @@ def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) 
   if ← (pkg.dir / ".cargo" / "config.toml").pathExists then
     manifestJobs := manifestJobs.push (← inputTextFile (pkg.dir / ".cargo" / "config.toml"))
   let manifests := Job.collectArray manifestJobs
-  let mut deps := crates.zipWith (fun _ _ => ()) manifests
-  if (features.contains "plonk" || features.contains "groth16") &&
-      (← (pkg.dir / "tools" / "gnark").pathExists) then
-    let gnark ← inputDir (pkg.dir / "tools" / "gnark") false fun path =>
-      path.fileName == some "go.mod" || path.fileName == some "go.sum" ||
-      match path.extension with
-      | some "go" | some "h" | some "json" | some "bin" => true
-      | _ => false
-    deps := deps.zipWith (fun _ _ => ()) gnark
+  let deps := crates.zipWith (fun _ _ => ()) manifests
   let envVars := #["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "MULTI_STARK_CUDA_ARCHS",
     "LEAN_SYSROOT", "LIBCLANG_PATH", "CLANG_PATH", "IX_CUDA", "IX_NO_PAR",
-    "IX_PLONK", "IX_GROTH16", "IX_FORMAL_COMPILED_TRACE"]
+    "IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS", "IX_AGGR_FIXED_IXVM_VK"]
   let envVals ← envVars.mapM fun k => do return s!"{k}={(← IO.getEnv k).getD ""}"
   let envKey := s!"features={",".intercalate features.toList};target={System.Platform.target};" ++
     ";".intercalate envVals.toList
@@ -230,8 +228,11 @@ def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) 
 
 /-- One feature selection of the Rust static lib, as a target links it. Lake
 traces the Rust sources, manifests and build env vars so Cargo only runs when
-inputs change; when Cargo runs, an atomic lock serializes writes to Cargo's
-shared `target/release/libix_ffi.a` before snapshotting to `lib/libix_ffi_{tag}.a`.
+inputs change. Cargo writes this selection's archive under `cargoOutputDir tag`
+and keeps its intermediate artifacts in `target`, the directory every other
+Cargo build of the workspace uses, so the selections reuse each other's
+compiled dependencies without sharing an output file. The archive is then
+snapshotted to `lib/libix_ffi_{tag}.a`.
 A static archive does not carry its shared-library dependencies to Lean's
 linker, so with CUDA this is an `ld` script naming the archive together with
 the libraries the build scripts report. -/
@@ -243,28 +244,32 @@ def buildRustStatic (pkg : Package) (features : Array String) (args : Array Stri
   let deps := match extraDep with
     | some dep => deps.zipWith (fun _ _ => ()) dep
     | none => deps
+  let cargoArchive ← cargoArchive pkg tag
   let archiveJob ← buildFileAfterDep archive deps fun _ => do
-    withCargoLock (pkg.buildDir / "cargo-ffi.lock") do
-      let result ← captureProc' {
-        cmd := "cargo"
-        args := args.push "--message-format=json-render-diagnostics"
-        cwd := pkg.dir
-      }
-      unless result.stderr.isEmpty do logVerbose result.stderr
-      let artifacts ← match cargoRuntimeArtifacts result.stdout with
-        | .ok artifacts => pure artifacts
-        | .error message => error message
-      for (source, path, _) in artifacts do
-        snapshot source (lib / FilePath.mk path)
-      snapshot (pkg.dir / "target" / "release" / nameToStaticLib "ix_ffi") archive
-      -- One `link <path>` or `load <path>` line per library, relative to `lib/`.
-      IO.FS.writeFile (archive.withExtension "runtime") <| String.join <|
-        artifacts.toList.map fun (_, path, link) => s!"{if link then "link" else "load"} {path}\n"
-      let linked := artifacts.filterMap fun (_, path, link) => if link then some path else none
-      if !linked.isEmpty then
-        let ldScript := lib / s!"libix_ffi_{tag}_link.so"
-        let paths := #[archive.toString] ++ linked.map fun path => (lib / FilePath.mk path).toString
-        IO.FS.writeFile ldScript s!"INPUT({" ".intercalate paths.toList})\n"
+    let result ← captureProc' {
+      cmd := "cargo"
+      -- Both paths are relative to `cwd`. The flags take precedence over a
+      -- `CARGO_TARGET_DIR` or `CARGO_BUILD_BUILD_DIR` in the environment.
+      args := args ++ #["--target-dir", (cargoOutputDir tag).toString,
+        "--config", "build.build-dir=\"target\"",
+        "--message-format=json-render-diagnostics"]
+      cwd := pkg.dir
+    }
+    unless result.stderr.isEmpty do logVerbose result.stderr
+    let artifacts ← match cargoRuntimeArtifacts result.stdout with
+      | .ok artifacts => pure artifacts
+      | .error message => error message
+    for (source, path, _) in artifacts do
+      snapshot source (lib / FilePath.mk path)
+    snapshot cargoArchive archive
+    -- One `link <path>` or `load <path>` line per library, relative to `lib/`.
+    IO.FS.writeFile (archive.withExtension "runtime") <| String.join <|
+      artifacts.toList.map fun (_, path, link) => s!"{if link then "link" else "load"} {path}\n"
+    let linked := artifacts.filterMap fun (_, path, link) => if link then some path else none
+    if !linked.isEmpty then
+      let ldScript := lib / s!"libix_ffi_{tag}_link.so"
+      let paths := #[archive.toString] ++ linked.map fun path => (lib / FilePath.mk path).toString
+      IO.FS.writeFile ldScript s!"INPUT({" ".intercalate paths.toList})\n"
   archiveJob.mapM fun archive => do
     let runtimeFile := archive.withExtension "runtime"
     if !(← runtimeFile.pathExists) then return archive
@@ -291,48 +296,103 @@ lean_exe «formal-codegen» where
   root := `FormalCodegen
 
 /-- The generated sources of the certified programs in
-`.lake/build/formal-generated`: the native executors, and in a CUDA build
-(`cudaEnabled`) the trace writers. `formal-codegen` writes them, compiling
-programs missing from the artifact cache first; it reruns only when it (and so
-the programs and compiler it links) or the CUDA selection changed, and rewrites
-only files whose contents changed. A CPU build removes any CUDA output. -/
+`.lake/build/formal-generated`: the native executors, and when both CUDA and
+`IX_FORMAL_COMPILED_TRACE=1` are enabled, the CUDA trace writers.
+`formal-codegen` writes them, compiling programs missing from the artifact
+cache first; it reruns whenever it, the CUDA trace selection, or the actual
+bytes of any `IX_*_ARTIFACT` override changed, and rewrites only files whose
+contents changed. A build without compiled CUDA traces removes any CUDA
+output. -/
 target formal_generated pkg : FilePath := do
   let codegen ← «formal-codegen».fetch
   let cuda ← cudaEnabled
+  let compiledTrace ← formalCompiledTraceEnabled
+  let genCuda := cuda && compiledTrace
+  let ixvmA ← enabled "IX_CODEGEN_IXVM_A"
   let directory := pkg.buildDir / "formal-generated"
   buildFileAfterDep (directory / "inputs") codegen (extraDepTrace := do
-      let envKey := s!"cuda={cuda};compiledTrace={(← IO.getEnv "IX_FORMAL_COMPILED_TRACE").getD ""};" ++
-        s!"aiur={(← IO.getEnv "IX_AIUR_ARTIFACT").getD ""};" ++
-        s!"verifier={(← IO.getEnv "IX_VERIFIER_ARTIFACT").getD ""};" ++
-        s!"aggr={(← IO.getEnv "IX_AGGR_ARTIFACT").getD ""}"
+      let artifactTrace (envVar : String) : IO String := do
+        match ← IO.getEnv envVar with
+        | none | some "" => return ""
+        | some path =>
+          let fp := FilePath.mk path
+          if ← fp.pathExists then
+            let h := Hash.ofByteArray (← IO.FS.readBinFile fp)
+            return s!"{path}@{h}"
+          else
+            return s!"{path}@missing"
+      let compiledIxvmTrace ← artifactTrace "IX_IXVM_COMPILED_ARTIFACT"
+      let compiledIxvmPinEnvTrace ← artifactTrace "IX_IXVM_COMPILED_PIN"
+      let envVal (name : String) : IO String := return (← IO.getEnv name).getD ""
+      let compiledPinDigestEnv ← envVal "IX_IXVM_COMPILED_PIN_DIGEST"
+      let compiledDigestEnv ← envVal "IX_IXVM_COMPILED_DIGEST"
+      let compiledVkDigestEnv ← envVal "IX_IXVM_COMPILED_VK_DIGEST"
+      let aggrFixedIxvmVkEnv ← envVal "IX_AGGR_FIXED_IXVM_VK"
+      let aiurTrace ← artifactTrace "IX_AIUR_ARTIFACT"
+      let verifierTrace ← artifactTrace "IX_VERIFIER_ARTIFACT"
+      let aggrTrace ← artifactTrace "IX_AGGR_ARTIFACT"
+      let ixvmCPinPath := pkg.dir / "tools" / "ixvm-c.pin.json"
+      let ixvmCPinTrace ← if ← ixvmCPinPath.pathExists then
+        pure (toString (Hash.ofByteArray (← IO.FS.readBinFile ixvmCPinPath)))
+      else
+        pure "missing"
+      let envKey := s!"cuda={cuda};compiledTrace={compiledTrace};genCuda={genCuda};" ++
+        s!"ixvmA={ixvmA};compiledIxvm={compiledIxvmTrace};compiledIxvmPin={compiledIxvmPinEnvTrace};" ++
+        s!"compiledPinDigest={compiledPinDigestEnv};compiledDigest={compiledDigestEnv};" ++
+        s!"compiledVkDigest={compiledVkDigestEnv};aggrFixedIxvmVk={aggrFixedIxvmVkEnv};" ++
+        s!"ixvmCPin={ixvmCPinTrace};" ++
+        s!"aiur={aiurTrace};verifier={verifierTrace};aggr={aggrTrace}"
       return .ofHash (Hash.ofString envKey) s!"formal_generated: {envKey}") fun exe => do
     proc {
       cmd := exe.toString
-      args := #[directory.toString] ++ (if cuda then #["--cuda"] else #[])
+      args := #[directory.toString]
+        ++ (if genCuda then #["--cuda"] else #[])
+        ++ (if ixvmA then #["--ixvm-a"] else #[])
       cwd := pkg.dir
       env := #[("IX_ROOT", some pkg.dir.toString)]
     }
     let inputsPath := directory / "inputs"
+    let inputsHashPath := inputsPath.addExtension "hash"
+    let inputsTracePath := inputsPath.addExtension "trace"
+    let inputsTmpPath := inputsPath.addExtension "tmp"
     let mut files : Array FilePath := #[]
     if ← directory.pathExists then
       for entry in ← directory.walkDir do
-        if entry != inputsPath && !(← entry.isDir) then
+        let isInputsSidecar :=
+          entry == inputsPath ||
+          entry == inputsHashPath ||
+          entry == inputsTracePath ||
+          entry == inputsTmpPath ||
+          (entry.parent == some directory &&
+            match entry.fileName with
+            | some name => name.startsWith "inputs."
+            | none => false)
+        if !isInputsSidecar && !(← entry.isDir) then
           files := files.push entry
     files := files.qsort (·.toString < ·.toString)
-    let mut manifest := s!"cuda {cuda}\n"
+    let mut manifest := s!"cuda {genCuda}\nixvm-a {ixvmA}\n"
     for f in files do
       let h := Hash.ofByteArray (← IO.FS.readBinFile f)
       manifest := manifest ++ s!"{f.toString} {h}\n"
-    IO.FS.writeFile inputsPath manifest
+    let existing ← if ← inputsPath.pathExists then
+      some <$> IO.FS.readFile inputsPath
+    else
+      pure none
+    unless existing == some manifest do
+      if let some parent := inputsPath.parent then IO.FS.createDirAll parent
+      IO.FS.writeFile inputsTmpPath manifest
+      IO.FS.rename inputsTmpPath inputsPath
 
 /-- Build the Rust static lib with `net` for the `ix` CLI, with the native
-executors generated from the certified programs. -/
+executors generated from the certified programs (unless disabled by
+`IX_NATIVE_EXECUTORS=0` or `nativeExecutors := false`). -/
 target ix_rs_net pkg : FilePath := do
-  let generated? ← if nativeExecutors then
+  let useNative ← nativeExecutorsEnabled
+  let generated? ← if useNative then
       some <$> formal_generated.fetch
     else pure none
-  let features ← cargoFeatures (net := true) (native := nativeExecutors)
-  buildRustStatic pkg features (← cargoArgs (net := true) (native := nativeExecutors)) "net" generated?
+  let features ← cargoFeatures (net := true) (native := useNative)
+  buildRustStatic pkg features (← cargoArgs (net := true) (native := useNative)) "net" generated?
 
 end FFI
 
@@ -348,15 +408,31 @@ input_file formalAiurKeys where
   path := "tools/formal-aiur.keys"
   text := true
 
+/-- The committed certified-build provenance pin of the default compiled
+IxVM (`IxVM-C`) artifact. -/
+input_file ixvmCPin where
+  path := "tools/ixvm-c.pin.json"
+  text := true
+
 /-- The pins, embedded in the module `FormalAiurKeys`, which Lake rebuilds
-whenever the pin file changes. -/
+whenever either pin file changes. -/
 lean_lib FormalAiurKeys where
-  needs := #[formalAiurKeys]
+  needs := #[formalAiurKeys, ixvmCPin]
+
+/-- The committed outer-VK and metadata digest manifest for pinned multi-hop
+`lean-tiling2-v1` verification (`Scripts/CheckFormalKeys.lean --update-tiling2`). -/
+input_file formalTiling2Keys where
+  path := "tools/ep1-tiling2/manifest.json"
+  text := true
+
+/-- The `lean-tiling2-v1` outer manifest, embedded in `FormalTiling2Keys`. -/
+lean_lib FormalTiling2Keys where
+  needs := #[formalTiling2Keys]
 
 /-- The main library, with Lake's default root: the module `Ix` (`Ix.lean`) and
 its imports, not every module under `Ix/`. A module that `Ix.lean` does not
 import, such as `Ix.Cert.Audit`, is built only when named, as the
-`check-kernel` gate and `lake lint`'s module coverage name it. Nothing the `ix-kernel` dependency or `IxSharingVerify` owns
+`check-kernel` gate and `lake lint`'s module coverage name it. Nothing the `ix-ck` dependency or `IxSharingVerify` owns
 is under the `Ix.` module root (their declaration namespaces are, their module
 names are not), so this library never shadows them. Keep new modules of theirs
 under their roots. -/
@@ -372,13 +448,38 @@ lean_exe ix where
   supportInterpreter := true
   moreLinkObjs := #[ix_rs_net]
 
+/-- Standalone IxCK certified kernel checker and host admission verifier
+(`ixck check`, `ixck verify-host`). -/
+lean_exe ixck where
+  root := `Ix.Cli.IxckMain
+  moreLinkObjs := #[ix_rs]
+
+/-- Standalone certified Lean-to-Ixon compiler (`ix compile`), linked against
+`ix_rs` without `formal_generated` so compiled-IxVM artifact builds have no
+build-graph cycle through `ix`. -/
+lean_exe «ix-compile» where
+  root := `Ix.Cli.CompileMain
+  supportInterpreter := true
+  moreLinkObjs := #[ix_rs]
+
 /-- FRI soundness estimates for a key's instance (`docs/stark-parameters.md`). -/
 lean_exe «fri-security» where
   root := `Scripts.FriSecurity
 
+/-- Standalone Mathlib-free native Lean Protocol `v6` Multi-STARK batch verifier
+(`Scripts/VerifyMultiStark.lean`, zero Rust FFI calls). -/
+lean_exe «verify-multistark» where
+  root := `Scripts.VerifyMultiStark
+
+/-- Appendix A wire-format fixture generator & round-trip verifier
+(`Scripts/GenPaperFixtures.lean`). -/
+lean_exe «gen-paper-fixtures» where
+  root := `Scripts.GenPaperFixtures
+
 section Tests
 
-lean_lib Tests
+lean_lib Tests where
+  moreLeanArgs := #["-Dcompiler.extract_closed=false"]
 
 /-- The certified entry's host cases (`Tests.Ix.Kernel.EntryCaseDefs`), built as a
 library of their own so that suites can import them at run time (some host cases
@@ -407,6 +508,42 @@ lean_exe «formal-keys» where
   root := `Tests.FormalKeys
   supportInterpreter := true
 
+/-- The Lean key calculation and its root-checking modules. Keeping these
+modules in their own Lake library leaves `ix_rs` out of both audit executables.
+The IxVM and MultiStark program modules import `Blake3.Rust` to compute source
+identities, so their BLAKE3 archive is also linked. Key construction, key
+comparison and the retained-function checks use their Lean implementations. -/
+lean_lib IxFormalKeyLean where
+  roots := #[`Ix.Prover.KeyLean]
+  globs := #[`Ix.Prover.KeyLean, `Ix.Address.Pure, `Ix.Aiur.Parameters,
+    `Ix.Cert.MultiStark.Air, `Ix.Cert.MultiStark.FieldModel,
+    `Ix.Cert.MultiStark.FixedTables, `Ix.Cert.MultiStark.FixedTablesCore,
+    `Ix.Cert.MultiStark.ConsumerKeyCheck,
+    `Ix.Cert.MultiStark.FormalKey,
+    `Ix.Cert.MultiStark.KeyInputs, `Ix.Cert.MultiStark.KeyOfPlan,
+    `Ix.Cert.MultiStark.IxVMKey,
+    `Ix.Cert.MultiStark.KeyGraph, `Ix.Cert.MultiStark.ExprOps,
+    `Ix.Cert.MultiStark.LookupsPlain, `Ix.Cert.MultiStark.PinnedVerifier,
+    `Ix.Cert.MultiStark.Preamble, `Ix.Cert.MultiStark.Types,
+    `Ix.Cert.MultiStark.Wire, `Ix.Cert.MultiStark.KeyBoundsCore, `Ix.Cert.MultiStark.KeyBounds,
+    `Ix.Cert.MultiStarkSource.Elab, `Ix.Cert.MultiStarkSource.Program,
+    `Ix.Cert.MultiStarkSource.RecursionProgram, `Ix.Cert.MultiStarkSource.Source,
+    `Ix.Cert.IxVMBridge.RootCheck, `Ix.Cert.ProgramBridge.Cert,
+    `Ix.Cert.ProgramBridge.RootCheck, `Ix.Cert.ProgramBridge.MultiStarkKeys,
+    `Ix.Cert.ProgramBridge.Retained].map .one
+
+/-- Byte parity of the Lean-computed verifying keys of the certified programs
+with keys Rust wrote (`Tests/Ix/KeyParity.lean`). -/
+lean_exe «key-parity» where
+  root := `Tests.Ix.KeyParity
+  supportInterpreter := true
+
+/-- The root-message checks of the IxVM program (`Tests/Ix/RootChecks.lean`): the runnable
+hypothesis of `Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks`. -/
+lean_exe «root-checks» where
+  root := `Tests.Ix.RootChecks
+  supportInterpreter := true
+
 /-- Formal-package checks (`instance-symbols`, `ixvm-source`, and formal-package
 manual runners) that import the nested `Aiur`/`IxVM`/`MultiStark` proof packages
 (and therefore Mathlib). Kept separate from `IxTests` so the Nix flake and
@@ -420,7 +557,7 @@ lean_exe «formal-package-tests» where
 lean_exe IxTests where
   root := `Tests.Main
   supportInterpreter := true
-  needs := #[`@/ix, `@/«kernel-check-ixe», `@/EntryCaseFixtures]
+  needs := #[`@/ix, `@/ixck, `@/«kernel-check-ixe», `@/«kernel-depth-case», `@/EntryCaseFixtures]
   moreLinkObjs := #[ix_rs_test]
 
 /-- IxVM circuit-verdict and FFT-pin test runner (`--tier ci:ixvm`,
@@ -440,6 +577,13 @@ lean_exe IxManualTests where
   supportInterpreter := true
   needs := #[`@/ix, `@/«kernel-check-ixe»]
   moreLinkObjs := #[ix_rs_test]
+
+/-- One case of the `kernel-depth` test (`kernel-depth-case NAME N`), in a
+process of its own on the stack `LEAN_STACK_SIZE_KB` sets: a small binary,
+so that each case starts in milliseconds. -/
+lean_exe «kernel-depth-case» where
+  root := `Tests.Ix.Kernel.DepthCaseMain
+  moreLinkObjs := #[ix_rs]
 
 /-- The FFI suite (`IxTests ffi`) on its own, linked like `IxTests` with the
 test-only FFI code, for the Valgrind job: its import closure is
@@ -582,6 +726,9 @@ inductive ModuleExclusionKind where
   /-- A reproducer Lean itself rejects, kept so that `suite`'s record is
   complete; the suite expects `firstError`. -/
   | rejectedFixture (suite : String) (firstError : String)
+  /-- A module built from a nested workspace package (e.g. `IxCCAiur`) because it
+  imports modules defined in that nested package. -/
+  | nestedPackage (pkg : String)
 
 /-- A `.lean` file under a covered directory that `check-modules` leaves out. -/
 structure ModuleExclusion where
@@ -607,10 +754,13 @@ def moduleExclusions : Array ModuleExclusion := #[
     kind := .data },
   { module := `Tests.Fixtures.toolchains.Regenerate
     reason := "the toolchain fixtures' regeneration recipe, run with `lean --run`"
-    kind := .script }]
+    kind := .script },
+  { module := `Tests.Ix.TogetherCompat
+    reason := "cross-TCB environment compatibility check importing `IxCCAiur.Compression.Refine.EndToEnd.Together`; built from `IxCCAiur` (`lake -d IxCCAiur build TogetherCompat`)"
+    kind := .nestedPackage "IxCCAiur" }]
 
 /-- The directories whose modules `check-modules` builds, with the root files.
-`IxC/` (its own package, globbed, `lake -d IxC build --wfail`) and
+`IxCK/` (its own package, globbed, `lake -d IxCK build --wfail`) and
 `IxSharingVerify/` (a globbed library, built by `lake lint`) are covered by
 their own targets, and `IxVMRefinement/` (a globbed library) by the refinement
 step only; `Models/` and every directory with its own lakefile are
@@ -657,17 +807,16 @@ host CI builds require no Mathlib cache, while `check-formal-modules` builds
 this exact complement in the formal CI job. -/
 def isFormalOnlyModule (m : Lean.Name) : Bool :=
   let s := m.toString
-  (s.startsWith "Ix.IxVM.Refinement." && m != `Ix.IxVM.Refinement.Claim) ||
-  (s.startsWith "Ix.IxVM.Consistency." &&
-    m != `Ix.IxVM.Consistency.ReaderAdmission &&
-    m != `Ix.IxVM.Consistency.ReaderFootprint) ||
-  m == `Ix.IxVM.ConsistencyAudit ||
+  s.startsWith "Ix.IxVM_A." ||
   s.startsWith "Ix.Cert.MultiStark." ||
   s.startsWith "Ix.Cert.MultiStarkRefinement." ||
   s.startsWith "Ix.Cert.Aggr." ||
   s.startsWith "Ix.Cert.Compression." ||
-  s.startsWith "Ix.Cert.IxccAiur." ||
+  s.startsWith "Ix.Cert.AiurCompression." ||
+  s.startsWith "Ix.Cert.Security." ||
   m == `Ix.Cert.Security128ClosureManifest ||
+  m == `Ix.Cert.StatementClosureManifest ||
+  m == `Ix.Cert.AiurCompressionClosureManifest ||
   m == `Ix.Cert.RecordSectionsBridge ||
   m == `Tests.FormalPackageMain ||
   m == `Tests.Ix.MultiStarkVerifier ||
@@ -771,7 +920,7 @@ script "get-exe-targets" := do
   return 0
 
 /-- Libraries `build-all` leaves to their own step (see each library's comment). -/
-def separateLibs : List String := ["IxVMRefinement"]
+def separateLibs : List String := ["IxVM_A_Refinement"]
 
 @[lint_driver]
 script "build-all" (args) := do
@@ -887,24 +1036,24 @@ lean_lib IxSharingVerify where
 
 end IxSharingVerify
 
-section IxVMRefinement
+section IxVM_A_Refinement
 
-/-- **The IxVM refinement proofs**: every module under `IxVMRefinement/`. They are
-written against the path lemmas of the IxVM functions, which the modules `IxVM.Obs.*` of
-the IxVM package derive from `IxVM.source` when they are elaborated
+/-- **The IxVM-A refinement proofs**: every module under `IxVM_A_Refinement/`. They are
+written against the path lemmas of the IxVM-A functions, which the modules `IxVM_A.Obs.*` of
+the IxVM_A package derive from `IxVM_A.source` when they are elaborated
 (`Aiur.Generic.Derive`): building this library builds those too, at the cost of checking
 every derived proof. Built only by the refinement step,
-`lake build --wfail IxVMRefinement`: it is not a default target, its directory is not
+`lake build --wfail IxVM_A_Refinement`: it is not a default target, its directory is not
 one of `coveredDirs`, and `build-all` (the lint driver) skips it (`separateLibs`). -/
-lean_lib IxVMRefinement where
-  globs := #[.submodules `IxVMRefinement]
+lean_lib IxVM_A_Refinement where
+  globs := #[.submodules `IxVM_A_Refinement]
 
-end IxVMRefinement
+end IxVM_A_Refinement
 
-section IxC
+section IxCK
 
-/- The `ix-kernel` dependency owns the certified modules and their artifacts.
-`lake -d IxC build --wfail` checks them without host dependencies;
+/- The `ix-ck` dependency owns the certified modules and their artifacts.
+`lake -d IxCK build --wfail` checks them without host dependencies;
 the host tests below consume that same package. See `docs/kernel.md`. -/
 
 /-- The kernel's fences, derived from con-leche's (`Tests/Ix/Kernel/{Layering,
@@ -965,7 +1114,7 @@ lean_exe «kernel-check-ixe» where
   root := `Benchmarks.Kernel.CheckIxeMain
   moreLinkObjs := #[ix_rs]
 
-/-- The role-table generator: regenerates `IxC/Kernel/Ixon/RoleData.lean` (the
+/-- The role-table generator: regenerates `IxCK/Kernel/Ixon/RoleData.lean` (the
 default role table, its evidence records and the Ixon prelude) from a compiled
 Init (`.lake/envs/initstd.ixe`), each binding validated by the verified fold,
 and Source mode's evidence from the certificate module's environment, which it
@@ -975,21 +1124,82 @@ lean_exe «kernel-pin-gen» where
   supportInterpreter := true
   moreLinkObjs := #[ix_rs]
 
+/-- Run `cmd args`, inheriting the output, and fail on a nonzero exit code. -/
+def runChecked (cmd : String) (args : Array String) : IO Unit := do
+  let child ← IO.Process.spawn { cmd, args, stdout := .inherit, stderr := .inherit }
+  let code ← child.wait
+  unless code == 0 do
+    throw <| IO.userError s!"{cmd} {args} failed with exit code {code}"
+
+/-- The certified kernel gate's roots for the full-closure kernel replay: its
+audit and freeze modules (the modules CI's kernel job also names to
+`leanchecker`) and the certified sharing library. The replay re-checks every
+project module in their import closure, so a lemma below them that entered an
+`.olean` without a kernel check fails the gate. -/
+def kernelReplayRoots : Array String := #[
+  "IxCK.Kernel.Audit.Roots",
+  "IxCK.Kernel.Audit.RebaseAudit",
+  "IxCK.Kernel.Audit.SilentAudit",
+  "IxCK.Kernel.Audit.IndexedAudit",
+  "IxCK.Kernel.Audit.TrieAudit",
+  "IxCK.Kernel.Audit.FinalAudit",
+  "IxCK.Kernel.Audit.DeclWeakenAudit",
+  "IxCK.Kernel.Audit.PartitionAudit",
+  "IxCK.Kernel.Audit.Utf8NatAudit",
+  "IxCK.Kernel.Binding.Audit",
+  "IxCK.Kernel.Admission.Audit",
+  "Ix.Ixon.Projection.Audit", "Ix.Ixon.BlockOrder.Audit", "Ix.Ixon.Authenticated.Audit",
+  "Ix.HostAdmission.Audit", "Ix.Cert.RuntimeAudit", "Ix.Cert.ModuleAudit", "Ix.Cert.Audit",
+  "Ix.Cert.ClosureManifest", "Ix.SpecDigest",
+  "IxSharingVerify", "IxSharingVerify.Audit.Statements", "IxSharingVerify.Audit.CompiledCode",
+  "IxSharingVerify.Audit.SorryFrontier",
+  "IxCK.Kernel", "IxCK.Resource", "IxCK.Address.Core"]
+
+/-- Every module of the certified kernel package (its libraries glob these
+directories) and of the certified sharing library, replayed whether or not an
+audit root imports it: the kernel theory only IxVM's consistency proof uses is
+here too. -/
+def kernelReplayTrees : Array String := #[
+  "IxCK/Kernel:IxCK.Kernel", "IxCK/Ixon:IxCK.Ixon", "IxCK/Resource:IxCK.Resource",
+  "IxCK/Fixtures:IxCK.Fixtures", "IxSharingVerify:IxSharingVerify"]
+
+/-- Build the kernel replay's roots, then replay their closure (and, with the
+model, the set-theory model's) with Lean's kernel (`Scripts/KernelReplay.lean`). -/
+def kernelReplay (withModel : Bool) : IO Unit := do
+  runChecked "lake" #["-d", "IxCK", "build", "--wfail"]
+  runChecked "lake" (#["build", "--wfail"] ++ kernelReplayRoots)
+  runChecked "lake" (#["env", "lean", "--run", "Scripts/KernelReplay.lean", "--jobs", "8"] ++
+    (kernelReplayTrees.flatMap fun t => #["--tree", t]) ++ kernelReplayRoots)
+  if withModel then
+    runChecked "lake" #["-d", "Models/SetTheory", "build", "--wfail"]
+    runChecked "lake" #["-d", "Models/SetTheory", "env", "lean", "--run",
+      "Scripts/KernelReplay.lean", "--jobs", "4",
+      "--tree", "Models/SetTheory/IxSetTheoryModel:IxSetTheoryModel",
+      "IxSetTheoryModel", "IxSetTheoryModel.Audit"]
+
+/-- The certified kernel gate's full-closure kernel replay alone (`check-kernel`
+runs it last). CI runs it on pushes to `main`, where the other checks are not
+repeated. Accepts `--with-model`. -/
+script "check-kernel-replay" (args) := do
+  unless args.isEmpty || args == ["--with-model"] do
+    IO.eprintln "usage: lake run check-kernel-replay [--with-model]"
+    return 2
+  kernelReplay (args == ["--with-model"])
+  IO.println "Certified kernel replay passed."
+  return 0
+
 /-- Run the certified kernel gate: the standalone strict build with its audits,
 the host-side tests, optionally the set-theory model, the certification
 statements' freeze (`Ix.Cert.Audit`), the layering and
 trust-surface fences, the certified entry's host-compiled
-cases, and the `.meta` and `.source` names against Lean's. -/
+cases, the `.meta` and `.source` names against Lean's, and the full-closure
+kernel replay of the kernel package and its audit roots (`check-kernel-replay`). -/
 script "check-kernel" (args) := do
   unless args.isEmpty || args == ["--with-model"] do
     IO.eprintln "usage: lake run check-kernel [--with-model]"
     return 2
-  let run (cmd : String) (args : Array String) : ScriptM Unit := do
-    let child ← IO.Process.spawn { cmd, args, stdout := .inherit, stderr := .inherit }
-    let code ← child.wait
-    unless code == 0 do
-      throw <| IO.userError s!"{cmd} {args} failed with exit code {code}"
-  run "lake" #["-d", "IxC", "build", "--wfail"]
+  let run (cmd : String) (args : Array String) : ScriptM Unit := runChecked cmd args
+  run "lake" #["-d", "IxCK", "build", "--wfail"]
   -- Batch all root-workspace kernel audit modules, freeze, fences and host-entry
   -- executables into one Lake invocation so dependency tracing runs once.
   run "lake" #["build", "--wfail",
@@ -1018,7 +1228,87 @@ script "check-kernel" (args) := do
   -- The `.meta` and `.source` names against Lean's, on ill-typed declarations
   -- and the fixtures (`Tests/Ix/Kernel/MetaNames.lean`).
   run ".lake/build/bin/kernel-meta-names" #[]
+  -- Every project module below the audit roots, and every module of the
+  -- kernel package, re-checked by Lean's kernel.
+  kernelReplay (args == ["--with-model"])
   IO.println "Certified kernel checks passed."
   return 0
 
-end IxC
+/-- The theorems `Models/KernelBridge/IxKernelBridge/Audit.lean` fences with
+`#guard_msgs in #print axioms`. `check-kernel-bridge` fails unless the fenced
+set is exactly this list, so removing or adding a fence also changes this
+inventory. -/
+def kernelBridgeFences : List String := [
+  "IxKernelBridge.srcRun_to_red",
+  "IxKernelBridge.red_to_denotes_nat",
+  "IxKernelBridge.infer_red_to_denotes_nat",
+  "IxKernelBridge.srcRun_to_denotes_nat",
+  "IxKernelBridge.srcRun_infer_to_denotes_nat",
+  "IxKernelBridge.checkDecls_srcRun_denotes_nat",
+  "IxKernelBridge.checkDecls_recheck_x86_denotes_nat",
+  "IxKernelBridge.checkDecls_verifyBytes_immortal_denotes_nat",
+  "IxKernelBridge.Examples.add_premise",
+  "IxKernelBridge.Examples.sub_premise",
+  "IxKernelBridge.Examples.mul_premise",
+  "IxKernelBridge.Examples.div_premise",
+  "IxKernelBridge.Examples.mod_premise",
+  "IxKernelBridge.Examples.gcd_premise",
+  "IxKernelBridge.Examples.land_premise",
+  "IxKernelBridge.Examples.lor_premise",
+  "IxKernelBridge.Examples.xor_premise",
+  "IxKernelBridge.Examples.shiftLeft_premise",
+  "IxKernelBridge.Examples.shiftRight_premise",
+  "IxKernelBridge.Examples.beq_premise_false",
+  "IxKernelBridge.Examples.ble_premise_false",
+  "IxKernelBridge.Examples.pow_premise_false",
+  "IxKernelBridge.Examples.id_bridge",
+  "IxKernelBridge.Examples.succ_bridge",
+  "IxKernelBridge.Examples.add_bridge",
+  "IxKernelBridge.Examples.addLit_bridge",
+  "IxKernelBridge.Examples.addLit_concrete",
+  "IxKernelBridge.KernelFront.infer_derives",
+  "IxKernelBridge.KernelFront.whnf_derives",
+  "IxKernelBridge.KernelFront.annotate_runs",
+  "IxKernelBridge.KernelFront.classifyTerm_derivations",
+  "IxKernelBridge.KernelFront.classifyTerm_sound"]
+
+/-- Build the kernel-bridge model (`Models/KernelBridge`, a workspace of its
+own that requires `IxCK` and `IxCC` by path: a conditional simulation lemma
+between IxCC's source evaluator and the kernel's reduction; its README states
+the scope), whose modules treat warnings as errors and whose audit module
+holds the axiom fences, check that the fenced theorems are exactly
+`kernelBridgeFences` with no unguarded `#print axioms`, and replay the full
+project import closure through Lean's kernel (`Scripts/KernelReplay.lean`).
+Run from the repository root. -/
+script "check-kernel-bridge" (args) := do
+  unless args.isEmpty do
+    IO.eprintln "usage: lake run check-kernel-bridge"
+    return 2
+  let child ← IO.Process.spawn {
+    cmd := "lake", args := #["-d", "Models/KernelBridge", "build"],
+    stdout := .inherit, stderr := .inherit }
+  let code ← child.wait
+  unless code == 0 do
+    IO.eprintln s!"lake -d Models/KernelBridge build failed with exit code {code}"
+    return 1
+  let marker := "#guard_msgs in #print axioms "
+  let lines := (← IO.FS.readFile "Models/KernelBridge/IxKernelBridge/Audit.lean").splitOn "\n"
+  let fenced := lines.filterMap fun line =>
+    if line.startsWith marker then some (line.drop marker.length).toString.trimAscii.toString
+    else none
+  let unguarded := lines.filter fun line =>
+    line.trimAscii.toString.startsWith "#print axioms"
+  let missing := kernelBridgeFences.filter (!fenced.contains ·)
+  let extra := fenced.filter (!kernelBridgeFences.contains ·)
+  unless unguarded.isEmpty && missing.isEmpty && extra.isEmpty &&
+      fenced.eraseDups.length == fenced.length do
+    IO.eprintln s!"kernel-bridge fence inventory changed: missing {missing}, unlisted {extra}, unguarded {unguarded}, {fenced.length - fenced.eraseDups.length} duplicates"
+    return 1
+  runChecked "lake" #["-d", "Models/KernelBridge", "env", "lean", "--run",
+    "Scripts/KernelReplay.lean", "--jobs", "8",
+    "--tree", "Models/KernelBridge/IxKernelBridge:IxKernelBridge",
+    "IxKernelBridge", "IxKernelBridge.Audit"]
+  IO.println s!"Kernel bridge checks passed: {fenced.length} exact axiom fences and full-closure kernel replay."
+  return 0
+
+end IxCK

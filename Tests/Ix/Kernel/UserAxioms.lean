@@ -1,11 +1,11 @@
 import LSpec
-import IxC.Kernel.Admission
+import IxCK.Kernel.Admission
 
 /-! # The checks that admit user axioms, at the kernel
 
 Small declaration arrays over the committed Ixon prelude, through the fold
 under each axiom policy (`Ix.Kernel.Cached.AxiomPolicy`,
-`IxC/Kernel/Cached/Policy.lean`), and the role table's admission under the
+`IxCK/Kernel/Cached/Policy.lean`), and the role table's admission under the
 policy (`Ix.Kernel.Admission.admitAxiomPolicy`):
 
 * a user axiom (`axiom cheat : False`) declines under `strict` and is admitted
@@ -146,16 +146,12 @@ def gateChecks : Except String Unit := do
       (env.consts.length == env'.consts.length)
   | _, _ => throw "the prelude through the entry does not accept under both policies"
 
-private def unit (label : String) (check : Unit → Except String Unit) : LSpec.TestSeq :=
-  .individualIO label none (do
-    let result ← IO.lazyPure check
-    return match result with
-      | .ok _ => (true, 0, 0, none)
-      | .error message => (false, 0, 0, some message)) .done
+private def unit (label : String) (check : Unit → Except String Unit) : LSpec.Spec :=
+  it label do
+    let _ ← LSpec.expectOk (check ())
 
-def suite : List LSpec.TestSeq := [
-  unit "the fold under each axiom policy: user axioms, axiom role specifications, T1" (fun _ => foldChecks),
+def suite : LSpec.Spec := do
+  unit "the fold under each axiom policy: user axioms, axiom role specifications, T1" (fun _ => foldChecks)
   unit "the role table's admission under each axiom policy" (fun _ => gateChecks)
-]
 
 end Tests.Ix.Kernel.UserAxioms

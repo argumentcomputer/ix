@@ -111,9 +111,9 @@ def selfCheck : IO Unit := do
       "open LSpec _root_.Ix", "open _root_.Ix.CompileM", "crates/ixon/src/shard.rs",
       "ix check-lean --anon", "crates/common/src/prim_addrs.rs",
       "import Ix.Sharing.Exact.EvalUpFast", "Tests.Ix.IxVM.InductiveDeclBench", "ixvm-ind-decl-bench",
-      "import Ix.IxVM.Consistency.CircuitToSource", "import IxVMRefinement.Ingress.Records",
-      "IxVMRefinement.Assembly.LayerSeams", "IxVMRefinement.Assembly.ClaimedModelAssembly",
-      "IxVMRefinement.Claim.ClaimSeam", "Core.BaseSeams.addr", "Core.baseSeams",
+      "import Ix.IxVM_A.Consistency.CircuitToSource", "import IxVM_A_Refinement.Ingress.Records",
+      "IxVM_A_Refinement.Assembly.LayerSeams", "IxVM_A_Refinement.Assembly.ClaimedModelAssembly",
+      "IxVM_A_Refinement.Claim.ClaimSeam", "Core.BaseSeams.addr", "Core.baseSeams",
       "Stage1", "Stage2", "Stage3"] do
     unless (violations good).isEmpty do throw <| IO.userError s!"scanner rejected ordinary text: {good}"
 
@@ -122,11 +122,18 @@ def sourceFile (path : System.FilePath) : Bool :=
 
 def files : IO (Array System.FilePath) := do
   let mut result : Array System.FilePath :=
-    #["Ix.lean", "Main.lean", "Tests.lean", "Apps.lean", "README.md", "lakefile.lean"]
-  for root in ["Ix", "IxC", "IxSharingVerify", "IxVMRefinement", "Tests", "crates", "docs", "Benchmarks", "Apps", "Aiur", "IxVM", "MultiStark"] do
+    #["Ix.lean", "Main.lean", "Tests.lean", "Apps.lean", "README.md", "lakefile.lean",
+      "FormalCodegen.lean", "FormalAiurKeys.lean",
+      "IxCC/IxCC.lean", "IxCC/IxCCCorrect.lean", "IxCC/IxCCGrounding.lean",
+      "IxCC/README.md", "IxCC/lakefile.lean"]
+  for root in ["Ix", "IxCK", "IxCC/IxCC", "IxCC/IxCCCorrect", "IxCC/IxCCGrounding",
+      "IxCC/docs", "IxCCAiur", "IxSharingVerify", "IxVM_A_Refinement", "Tests",
+      "Scripts", "crates", "docs", "Benchmarks", "Apps", "Aiur", "IxVM_A", "MultiStark"] do
     for path in ← System.FilePath.walkDir root (fun p =>
         pure (!([".lake", "target", ".git"].contains (p.fileName.getD "")))) do
-      if sourceFile path then result := result.push path
+      if sourceFile path &&
+          path.components.filter (· != ".") != ["Scripts", "SourceHygiene.lean"] then
+        result := result.push path
   pure result
 
 def check (paths : Array System.FilePath) : IO UInt32 := do

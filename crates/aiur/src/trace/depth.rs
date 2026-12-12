@@ -289,8 +289,86 @@ impl<W: Word> DepthPlan<W> {
     Ok(Self { fills, limbs, tables, bits })
   }
 
+  /// Columns of circuit `chip` referenced by any `Gap` slot's `enable` or
+  /// `args` polynomials, or `None` when `chip` has no `Gap` slots.
+  #[cfg(feature = "stark")]
+  pub(super) fn gap_columns(
+    &self,
+    chip: usize,
+    width: usize,
+  ) -> Option<Vec<bool>> {
+    let fill = &self.fills[chip];
+    let mut has_gap = false;
+    let mut needed = vec![false; width];
+    for slot in &fill.slots {
+      if !matches!(slot.kind, Kind::Gap(_)) {
+        continue;
+      }
+      has_gap = true;
+      slot.enable.visit(&mut |c| {
+        if c < width {
+          needed[c] = true;
+        }
+      });
+      for arg in &slot.args {
+        arg.visit(&mut |c| {
+          if c < width {
+            needed[c] = true;
+          }
+        });
+      }
+    }
+    has_gap.then_some(needed)
+  }
+
+  /// Count only the `Gap` slots' range-table uses from `row` (which only needs
+  /// the columns marked by [`Self::gap_columns`] plus `activation`), skipping
+  /// `External` slots and row writes.
+  #[cfg(feature = "stark")]
+  #[allow(clippy::too_many_arguments)]
+  pub(super) fn count_gaps<B: FieldBackend<Word = W>>(
+    &self,
+    chip: usize,
+    record: &Execution<B>,
+    depth: u64,
+    row: &[B::Element],
+    field: B,
+    buffer: &mut Vec<B::Element>,
+    counts: &mut RangeCounts,
+  ) -> Result<(), String> {
+    let fill = &self.fills[chip];
+    for slot in &fill.slots {
+      if !matches!(slot.kind, Kind::Gap(_))
+        || slot.enable.eval(row, field) != field.one()
+      {
+        continue;
+      }
+      buffer.clear();
+      buffer.extend(slot.args.iter().map(|p| p.eval(row, field)));
+      let callee = callee_depth(record, &slot.callees, buffer)?;
+      let gap = depth
+        .checked_sub(callee)
+        .and_then(|n| n.checked_sub(1))
+        .ok_or("callee is not below its caller")?;
+      if gap >> self.bits != 0 {
+        return Err(format!("depth gap {gap} exceeds 2^{}", self.bits));
+      }
+      let mut rest = gap;
+      for &(width, table) in &self.limbs {
+        let limb = rest & ((1 << width) - 1);
+        rest >>= width;
+        counts.add(
+          table,
+          1 << width,
+          usize::try_from(limb).map_err(|e| e.to_string())?,
+        );
+      }
+    }
+    Ok(())
+  }
+
   /// Fill circuit `chip`'s depth columns in `row`, a populated row of the
-  /// query whose height is `depth`, and count its range-table uses.
+  /// query whose height is `depth`, and optionally count its range-table uses.
   #[allow(clippy::too_many_arguments)]
   pub(super) fn fill<B: FieldBackend<Word = W>>(
     &self,
@@ -300,7 +378,7 @@ impl<W: Word> DepthPlan<W> {
     row: &mut [B::Element],
     field: B,
     buffer: &mut Vec<B::Element>,
-    counts: &mut RangeCounts,
+    mut counts: Option<&mut RangeCounts>,
   ) -> Result<(), String> {
     let fill = &self.fills[chip];
     if let Some(column) = fill.column {
@@ -343,11 +421,13 @@ impl<W: Word> DepthPlan<W> {
             let limb = rest & ((1 << width) - 1);
             rest >>= width;
             row[column + i] = field.from_u64(limb);
-            counts.add(
-              table,
-              1 << width,
-              usize::try_from(limb).map_err(|e| e.to_string())?,
-            );
+            if let Some(counts) = counts.as_deref_mut() {
+              counts.add(
+                table,
+                1 << width,
+                usize::try_from(limb).map_err(|e| e.to_string())?,
+              );
+            }
           }
         },
       }

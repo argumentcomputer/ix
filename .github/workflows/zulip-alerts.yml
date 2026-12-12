@@ -1,0 +1,169 @@
+name: Zulip CI alerts
+
+on:
+  # `workflow_run` only fires for this file as it exists on the default branch,
+  # and it runs in the default branch's context with access to secrets. That is
+  # acceptable here because the job never checks out or executes code from the
+  # triggering run: it reads run metadata through the API and treats every
+  # string from it as untrusted text.
+  workflow_run: # zizmor: ignore[dangerous-triggers] no checkout or execution of the triggering run's code
+    # Watched workflows, by their `name:`. Each must also satisfy the event
+    # filter in the job's `if:` below.
+    workflows:
+      - Nightly Sweeps
+    types: [completed]
+    branches: [main]
+  # Sends a message marked as a test, without the wildcard mention, to check
+  # delivery. With `run-id`, the message describes that run of this repository
+  # exactly as a real alert would, failed jobs included.
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: 'Optional run ID to render as a test alert, e.g. a past failed run'
+        type: string
+        required: false
+
+permissions: {}
+
+env:
+  ZULIP_ORGANIZATION_URL: https://zulip.argument.xyz
+  ZULIP_BOT_EMAIL: aineko-bot@zulip.lurk-lab.com
+  ZULIP_STREAM: acc-github-bot
+  # Triggering events (space-separated) whose failures tag `@**all**`. Other
+  # watched events still post, without the mention. Test messages never
+  # mention.
+  MENTION_EVENTS: schedule
+
+jobs:
+  notify:
+    name: Post failure to Zulip
+    # Alert on failures of non-PR runs. A job that hits its `timeout-minutes`
+    # is reported as `cancelled`, and so is its run, so `cancelled` has to
+    # alert or a hung job would be silent. The watched events are never
+    # cancelled by workflow concurrency, which leaves a timeout or someone
+    # cancelling by hand. `startup_failure` covers a broken workflow file,
+    # which would otherwise silence a scheduled workflow indefinitely. The
+    # event list keeps out `pull_request` and `merge_group` runs;
+    # `branches: [main]` above alone would let through a PR whose head branch
+    # happens to be named `main`.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(fromJSON('["failure", "timed_out", "cancelled", "startup_failure"]'), github.event.workflow_run.conclusion) &&
+       contains(fromJSON('["schedule", "workflow_dispatch", "push"]'), github.event.workflow_run.event))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # read the triggering run and its jobs
+    steps:
+      - name: Compose message
+        id: message
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TRIGGER: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run-id }}
+        run: |
+          set -euo pipefail
+
+          # Reduces untrusted text (job, workflow and branch names) to
+          # characters with no meaning in Zulip markdown, so it cannot form a
+          # mention, link, code span or emphasis, and caps its length.
+          plain() {
+            printf '%s' "$1" | tr -c 'A-Za-z0-9 .,:+=/()&-' '?' | cut -c "1-${2:-100}"
+          }
+
+          is_test=false
+          [[ "$TRIGGER" == workflow_dispatch ]] && is_test=true
+
+          if [[ -z "$RUN_ID" ]]; then
+            content="**[TEST]** Delivery check from \`zulip-alerts.yml\` in ${REPO}. No action needed."
+            topic="CI failures: test"
+          else
+            if [[ ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
+              echo "::error::run-id must be a numeric workflow run ID"
+              exit 1
+            fi
+            run_json=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}")
+            # The run's `.name` is its `run-name:`, which can vary between runs;
+            # the workflow's own `name:` keeps every alert in one topic.
+            workflow_id=$(jq -r '.workflow_id' <<<"$run_json")
+            [[ "$workflow_id" =~ ^[0-9]+$ ]] || { echo "::error::unexpected workflow_id"; exit 1; }
+            workflow=$(plain "$(gh api "repos/${REPO}/actions/workflows/${workflow_id}" --jq '.name')" 40)
+            branch=$(plain "$(jq -r '.head_branch // ""' <<<"$run_json")" 60)
+            event=$(plain "$(jq -r '.event' <<<"$run_json")" 30)
+            case "$(jq -r '.conclusion // ""' <<<"$run_json")" in
+              failure) outcome="failed" ;;
+              timed_out) outcome="timed out" ;;
+              cancelled) outcome="was cancelled (a job timeout, or cancelled by hand)" ;;
+              startup_failure) outcome="failed to start" ;;
+              "") outcome="is still running" ;;
+              *) outcome="finished as $(plain "$(jq -r '.conclusion' <<<"$run_json")" 30)" ;;
+            esac
+            attempt=$(jq -r '.run_attempt' <<<"$run_json")
+            sha=$(jq -r '.head_sha' <<<"$run_json")
+            run_url=$(jq -r '.html_url' <<<"$run_json")
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::unexpected head_sha"; exit 1; }
+            [[ "$attempt" =~ ^[0-9]+$ ]] || { echo "::error::unexpected run_attempt"; exit 1; }
+            [[ "$run_url" == "https://github.com/${REPO}/actions/runs/${RUN_ID}" ]] ||
+              { echo "::error::unexpected run URL"; exit 1; }
+
+            # Jobs of the attempt that completed, not of a later re-run.
+            jobs_tsv=$(gh api --paginate \
+              "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${attempt}/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")
+                    | [.name, .conclusion, .html_url] | @tsv')
+
+            job_lines=""
+            count=0
+            while IFS=$'\t' read -r name job_conclusion url; do
+              [[ -n "$name" ]] || continue
+              count=$((count + 1))
+              if (( count > 30 )); then
+                job_lines+=$'\n'"- ...and more, see the run"
+                break
+              fi
+              entry=$(plain "$name")
+              if [[ "$url" == "https://github.com/${REPO}/actions/runs/${RUN_ID}/job/"* ]]; then
+                entry="[${entry}](${url})"
+              fi
+              job_lines+=$'\n'"- ${entry} ($(plain "$job_conclusion" 20))"
+            done <<<"$jobs_tsv"
+            [[ -n "$job_lines" ]] || job_lines=$'\n'"- (no failed job reported; see the run)"
+
+            mention=""
+            if [[ "$is_test" == false && " ${MENTION_EVENTS} " == *" ${event} "* ]]; then
+              mention="@**all** "
+            fi
+            prefix=""
+            [[ "$is_test" == true ]] && prefix="**[TEST]** "
+
+            commit_url="https://github.com/${REPO}/commit/${sha}"
+            content="${prefix}${mention}**${workflow}** ${outcome} on ${branch} at [\`${sha:0:7}\`](${commit_url}) (${event})"
+            content+=$'\n'"[Run ${RUN_ID}, attempt ${attempt}](${run_url}). Failed jobs:${job_lines}"
+
+            if [[ "$is_test" == true ]]; then
+              topic="CI failures: test"
+            else
+              topic="CI failures: ${workflow}"
+            fi
+          fi
+
+          delimiter="EOF_$(openssl rand -hex 16)"
+          {
+            echo "topic=${topic}"
+            echo "content<<${delimiter}"
+            printf '%s\n' "$content"
+            echo "${delimiter}"
+          } >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$content"
+
+      - name: Send to Zulip
+        uses: zulip/github-actions-zulip/send-message@f675f2b4eb2a95fae974215476dcb7ad8dfeff6b # v2.0.2
+        with:
+          api-key: ${{ secrets.ZULIP_API_KEY }}
+          email: ${{ env.ZULIP_BOT_EMAIL }}
+          organization-url: ${{ env.ZULIP_ORGANIZATION_URL }}
+          to: ${{ env.ZULIP_STREAM }}
+          type: stream
+          topic: ${{ steps.message.outputs.topic }}
+          content: ${{ steps.message.outputs.content }}

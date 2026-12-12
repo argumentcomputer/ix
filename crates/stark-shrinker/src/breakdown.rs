@@ -2,6 +2,7 @@
 //! (`Fp^3` hiding) `multi-stark` proofs.
 
 use multi_stark::{
+  p3_adapter::zk::ZK_LEAF_SALT_BYTES,
   prover::Proof,
   types::{GoldilocksBlake3V6Config, GoldilocksBlake3V6ZkConfig},
 };
@@ -9,7 +10,11 @@ use multi_stark::{
 const VAL_BYTES: usize = 8;
 const EXT3_BYTES: usize = 24;
 const HASH_BYTES: usize = 32;
-const SALT_BYTES: usize = 16;
+
+/// `bytes` in KiB as `(whole, tenths)`, rounded down.
+pub(crate) const fn kib_tenths(bytes: usize) -> (usize, usize) {
+  (bytes / 1024, (bytes % 1024) * 10 / 1024)
+}
 
 /// Exact component-by-component breakdown of a `multi-stark` proof.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -97,17 +102,16 @@ impl ProofBreakdown {
       self.total_bincode_bytes.saturating_sub(self.raw_payload_bytes);
   }
 
-  #[allow(clippy::cast_precision_loss)]
   pub fn summary_line(&self) -> String {
+    let (bincode_kib, bincode_tenth) = kib_tenths(self.total_bincode_bytes);
+    let (compact_kib, compact_tenth) = kib_tenths(self.total_compact_bytes);
     format!(
-      "bincode={} B ({:.1} KB) | compact={} B ({:.1} KB) | raw={} B + framing={} B | \
+      "bincode={} B ({bincode_kib}.{bincode_tenth} KiB) | compact={} B ({compact_kib}.{compact_tenth} KiB) | raw={} B + framing={} B | \
        rows={} B (s1={}, s2={}, q={}, prep={}) | in_merkle={} B | \
        fri={} B (caps+pow={}, fpoly={}, sibs={}, merkle={}, salts={}) | \
        in_salts={} B | ood={} B | caps={} B | circuits={} max_log={} rounds={}",
       self.total_bincode_bytes,
-      self.total_bincode_bytes as f64 / 1024.0,
       self.total_compact_bytes,
-      self.total_compact_bytes as f64 / 1024.0,
       self.raw_payload_bytes,
       self.bincode_framing_overhead_bytes,
       self.query_rows_total_bytes(),
@@ -255,7 +259,7 @@ pub fn analyze_v6_zk(
         opening.opening_proof.pruned.sibling_hashes.len() * HASH_BYTES;
     }
     let salts: usize = opening.opening_proof.salts.iter().map(Vec::len).sum();
-    out.input_leaf_salts_bytes += salts * SALT_BYTES;
+    out.input_leaf_salts_bytes += salts * ZK_LEAF_SALT_BYTES;
   }
 
   let fri_cap_roots: usize =
@@ -270,7 +274,7 @@ pub fn analyze_v6_zk(
     out.fri_merkle_siblings_bytes +=
       step.opening_proof.pruned.sibling_hashes.len() * HASH_BYTES;
     let salts: usize = step.opening_proof.salts.iter().map(Vec::len).sum();
-    out.fri_leaf_salts_bytes += salts * SALT_BYTES;
+    out.fri_leaf_salts_bytes += salts * ZK_LEAF_SALT_BYTES;
   }
 
   out.finalize();

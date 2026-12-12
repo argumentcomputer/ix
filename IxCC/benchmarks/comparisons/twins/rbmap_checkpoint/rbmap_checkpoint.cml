@@ -1,0 +1,103 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `rbmap_checkpoint`, rung K3.
+
+   Ports Color, Tree, fold, balance1, balance2, isRed, ins, setBlack,
+   insert, mkMapAux (with the checkpoint list), mkMap, myLen and `entry`
+   from IxCC/benchmarks/fixtures/rbmap_checkpoint/RbmapCheckpoint.lean
+   (Lean tests/compile_bench/rbmap_checkpoint.lean, unchanged above
+   `entry`), clause for clause. The tree code is the `rbmap` twin's.
+   `entry n freq` replaces freq = 0 by 1, builds the checkpoint list (a
+   checkpoint whenever n % freq == 0, then the final map), and returns
+   (myLen of the list, the count of `true` values in its head).
+
+   Numbers: Lean `Nat` is CakeML `int` (exact); `Bool` is `bool`.
+
+   Deviations: none. Lean's `mList.head!` is the head of a list that
+   mkMapAux always makes non-empty. The checkpoints share structure as
+   persistent trees in both programs; CakeML never updates a node in place,
+   where Lean reuses unshared nodes.
+
+   I/O: ./rbmap_checkpoint N FREQ prints "LEN COUNT", as the Lean `main`.
+   Build (from IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/rbmap_checkpoint/rbmap_checkpoint.cml > rbmap_checkpoint.S
+     $BENCH_GCC -O2 -o rbmap_checkpoint rbmap_checkpoint.S $BENCH_CAKE_FFI -lm *)
+
+datatype color = Red | Black;
+
+datatype tree = Leaf | Node color tree int bool tree;
+
+fun fold f t b =
+  case t of
+    Leaf => b
+  | Node _ l k v r => fold f r (f k v (fold f l b));
+
+fun balance1 kv vv t n =
+  case n of
+    Node _ (Node Red l kx vx r1) ky vy r2 =>
+      Node Red (Node Black l kx vx r1) ky vy (Node Black r2 kv vv t)
+  | Node _ l1 ky vy (Node Red l2 kx vx r) =>
+      Node Red (Node Black l1 ky vy l2) kx vx (Node Black r kv vv t)
+  | Node _ l ky vy r => Node Black (Node Red l ky vy r) kv vv t
+  | _ => Leaf;
+
+fun balance2 t kv vv n =
+  case n of
+    Node _ (Node Red l kx1 vx1 r1) ky vy r2 =>
+      Node Red (Node Black t kv vv l) kx1 vx1 (Node Black r1 ky vy r2)
+  | Node _ l1 ky vy (Node Red l2 kx2 vx2 r2) =>
+      Node Red (Node Black t kv vv l1) ky vy (Node Black l2 kx2 vx2 r2)
+  | Node _ l ky vy r => Node Black t kv vv (Node Red l ky vy r)
+  | _ => Leaf;
+
+fun is_red t = case t of Node Red _ _ _ _ => True | _ => False;
+
+fun ins kx vx t =
+  case t of
+    Leaf => Node Red Leaf kx vx Leaf
+  | Node Red a ky vy b =>
+      if kx < ky then Node Red (ins kx vx a) ky vy b
+      else if kx = ky then Node Red a kx vx b
+      else Node Red a ky vy (ins kx vx b)
+  | Node Black a ky vy b =>
+      if kx < ky then
+        (if is_red a then balance1 ky vy b (ins kx vx a)
+         else Node Black (ins kx vx a) ky vy b)
+      else if kx = ky then Node Black a kx vx b
+      else if is_red b then balance2 a ky vy (ins kx vx b)
+      else Node Black a ky vy (ins kx vx b);
+
+fun set_black t = case t of Node _ l k v r => Node Black l k v r | e => e;
+
+fun insert k v t = if is_red t then set_black (ins k v t) else ins k v t;
+
+fun mk_map_aux freq n m r =
+  if n = 0 then m :: r
+  else
+    let
+      val m = insert (n - 1) ((n - 1) mod 10 = 0) m
+      val r = if (n - 1) mod freq = 0 then m :: r else r
+    in mk_map_aux freq (n - 1) m r end;
+
+fun mk_map n freq = mk_map_aux freq n Leaf [];
+
+fun my_len ts r =
+  case ts of
+    Node _ _ _ _ _ :: xs => my_len xs (r + 1)
+  | _ :: xs => my_len xs r
+  | [] => r;
+
+fun entry n freq0 =
+  let
+    val freq = if freq0 = 0 then 1 else freq0
+    val m_list = mk_map n freq
+    val v = fold (fn _ => fn v => fn r => if v then r + 1 else r) (List.hd m_list) 0
+  in (my_len m_list 0, v) end;
+
+val _ =
+  case CommandLine.arguments () of
+    [s1, s2] =>
+      (case (Int.fromNatString s1, Int.fromNatString s2) of
+         (Some n, Some freq) =>
+           let val (len, v) = entry n freq
+           in TextIO.print (Int.toString len ^ " " ^ Int.toString v ^ "\n") end
+       | _ => (TextIO.print_err "invalid input\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "invalid input\n"; Runtime.exit 1);

@@ -23,6 +23,71 @@ open Circuit
 variable {F : Type} [Field F] [DecidableEq F]
 
 /-- Row-local soundness with the call premise restricted to the calls the static analysis
+allows, for any `ArtifactValid` artifact. A fixed-table row has no premises. -/
+theorem ArtifactValid.structural_sound {program : Program F} {entries : List String}
+    {artifact : Artifact F} (hvalid : ArtifactValid program entries artifact)
+    (rom : WireROM F) (romValid : rom.Valid) (rule : RuleInstance artifact.unmerged rom)
+    (calls : Aiur.CallRelation F) (args : List (Value F))
+    (arguments : DecodesValues program.enums rule.conclusion.args args)
+    (trusted : ∀ value ∈ args, (rom.decode program.enums).Provenance value)
+    (premises : ∀ premise ∈ rule.premises, ∀ values,
+      DecodesValues program.enums premise.args values →
+      (∀ value ∈ values, (rom.decode program.enums).Provenance value) →
+      (∀ function, program.findFunction? rule.conclusion.channel = some function →
+        Depth.Structural.Allowed (rom.decode program.enums) args (Depth.Structural.calls function)
+          premise.channel values) →
+      ∃ result, premise.result.decode program.enums = some result ∧
+        calls premise.channel values result)
+    (callProvenance : ∀ name values result, calls name values result →
+      (∀ value ∈ values, (rom.decode program.enums).Provenance value) →
+      (rom.decode program.enums).Provenance result) :
+    ∃ result, rule.conclusion.result.decode program.enums = some result ∧
+      CallStep program rom calls rule.conclusion.channel args result ∧
+      (rom.decode program.enums).Provenance result := by
+  have declarations := typecheck_declarations hvalid.typechecked
+  cases rule with
+  | node chip row lookup rowValid =>
+      obtain ⟨function, found, lowered⟩ := hvalid.find_chip lookup
+      have interface := lowered.interface
+      obtain ⟨_, logical, cl, _, _, lowered, rfl⟩ := lowered
+      have functionFound : program.findFunction? cl.chip.name = some function := by
+        rw [interface.1, Circuit.findFunction_name found]
+        exact found
+      obtain ⟨assignment, logicalValid, conclusion, requires⟩ :=
+        (cl.equivalent rom (cl.chip.receive row) (cl.chip.premises row)).mpr
+          ⟨{row with chip := cl.chip.name}, rfl, rowValid, rfl, rfl⟩
+      have logicalArguments : DecodesValues program.enums (logical.conclusion assignment).args args := by
+        simpa only [conclusion, Circuit.RuleInstance.conclusion] using arguments
+      obtain ⟨result, decoded, evaluated, resultTrusted⟩ :=
+        Compiler.function_sound declarations hvalid.tags lowered
+          (typecheck_function hvalid.typechecked (List.mem_of_find?_eq_some found))
+          romValid (sourceCalls := calls)
+          (Depth.Structural.guard program.enums (rom.decode program.enums) calls args
+            (Depth.Structural.calls function)) logicalValid (by
+            intro premise member values argumentDecode trusted allowed
+            refine premises premise
+              (by simpa only [requires, Circuit.RuleInstance.premises] using member)
+              values argumentDecode trusted ?_
+            intro other otherFound
+            obtain rfl := Option.some.inj (otherFound.symm.trans functionFound)
+            exact allowed)
+          callProvenance logicalArguments trusted (Depth.Structural.guard_body function args)
+      rw [conclusion] at decoded
+      refine ⟨result, decoded, ⟨_, _, ?_, evaluated⟩, resultTrusted⟩
+      have types : function.params.map Prod.snd = args.map Value.type := by
+        rw [arguments.types]
+        simpa only [Circuit.RuleInstance.conclusion, Circuit.Chip.receive, List.map_map,
+          Function.comp_def, WireValue.type_map] using interface.2.1.symm
+      exact prepareCall_of_types (fn := function) functionFound types arguments.wellFormed
+  | table message member =>
+      obtain ⟨mapArgs, constant, mapArguments, decoded, absent, looked⟩ := hvalid.map_spec member
+      have same := arguments.unique mapArguments
+      subst mapArgs
+      exact ⟨constant.toValue, decoded,
+        ⟨_, _, prepareCall_map absent looked, (ROMEvalExprWith.constant_iff constant).mpr rfl⟩,
+        .of_pointerFree constant.toValue (Constant.toValue_pointerFree constant)⟩
+
+/-- Row-local soundness with the call premise restricted to the calls the static analysis
 allows. A fixed-table row has no premises. -/
 theorem compile_structural_sound {program : Program F} {entries : List String} {config : Config}
     {artifact : Artifact F} (compiled : compile program entries config = .ok artifact)
@@ -43,48 +108,9 @@ theorem compile_structural_sound {program : Program F} {entries : List String} {
       (rom.decode program.enums).Provenance result) :
     ∃ result, rule.conclusion.result.decode program.enums = some result ∧
       CallStep program rom calls rule.conclusion.channel args result ∧
-      (rom.decode program.enums).Provenance result := by
-  have stages := compile_stages compiled
-  have declarations := typecheck_declarations stages.1
-  cases rule with
-  | node chip row lookup valid =>
-      obtain ⟨function, found, lowered⟩ := compile_find_chip compiled lookup
-      have interface := lowered.interface
-      obtain ⟨logical, layout, lowered, laidOut, rfl⟩ := lowered
-      have functionFound : program.findFunction? layout.chip.name = some function := by
-        rw [interface.1, Circuit.findFunction_name found]
-        exact found
-      obtain ⟨assignment, logicalValid, conclusion, requires⟩ :=
-        (layOut_correct laidOut rom (layout.chip.receive row) (layout.chip.premises row)).mpr
-          ⟨{row with chip := layout.chip.name}, rfl, valid, rfl, rfl⟩
-      have logicalArguments : DecodesValues program.enums (logical.conclusion assignment).args args := by
-        simpa only [conclusion, Circuit.RuleInstance.conclusion] using arguments
-      obtain ⟨result, decoded, evaluated, resultTrusted⟩ :=
-        Compiler.function_sound declarations stages.2.1 lowered romValid (sourceCalls := calls)
-          (Depth.Structural.guard program.enums (rom.decode program.enums) calls args
-            (Depth.Structural.calls function)) logicalValid (by
-            intro premise member values argumentDecode trusted allowed
-            refine premises premise
-              (by simpa only [requires, Circuit.RuleInstance.premises] using member)
-              values argumentDecode trusted ?_
-            intro other otherFound
-            obtain rfl := Option.some.inj (otherFound.symm.trans functionFound)
-            exact allowed)
-          callProvenance logicalArguments trusted (Depth.Structural.guard_body function args)
-      rw [conclusion] at decoded
-      refine ⟨result, decoded, ⟨_, _, ?_, evaluated⟩, resultTrusted⟩
-      have types : function.params.map Prod.snd = args.map Value.type := by
-        rw [arguments.types]
-        simpa only [Circuit.RuleInstance.conclusion, Circuit.Chip.receive, List.map_map,
-          Function.comp_def, WireValue.type_map] using interface.2.1.symm
-      exact prepareCall_of_types (fn := function) functionFound types arguments.wellFormed
-  | table message member =>
-      obtain ⟨mapArgs, constant, mapArguments, decoded, absent, looked⟩ := compile_map_spec compiled member
-      have same := arguments.unique mapArguments
-      subst mapArgs
-      exact ⟨constant.toValue, decoded,
-        ⟨_, _, prepareCall_map absent looked, (ROMEvalExprWith.constant_iff constant).mpr rfl⟩,
-        .of_pointerFree constant.toValue (Constant.toValue_pointerFree constant)⟩
+      (rom.decode program.enums).Provenance result :=
+  (compile_valid compiled).structural_sound rom romValid rule calls args arguments trusted
+    premises callProvenance
 
 namespace Physical
 

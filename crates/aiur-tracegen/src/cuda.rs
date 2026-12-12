@@ -73,7 +73,12 @@ pub const SYMBOL_PREFIX: &str = "aiur_tracegen";
 /// The largest unit emitted. nvcc's optimizer is superlinear in the length
 /// of a straight-line function, so a larger unit would dominate a bundle's
 /// build; its circuit is left to the interpreter.
-pub const MAX_UNIT_BYTES: usize = 1 << 20;
+pub const MAX_UNIT_BYTES: usize = 16 << 20;
+
+/// Maximum lookup slots (`callees + roms`) passed by value in `Slots` to stay
+/// comfortably within sm_80's 4 KiB kernel parameter bank alongside the fixed
+/// launch arguments. Larger circuits fall back to the GPU interpreter.
+pub const MAX_SLOTS: usize = 900;
 
 /// Emits the selected circuits. `tag` distinguishes the launcher symbols of
 /// bundles linked into one binary.
@@ -135,7 +140,7 @@ const PRELUDE: &str = r#"#include <cuda_runtime.h>
 using namespace multi_stark_cuda;
 
 // Layouts shared with `crates/aiur/src/trace/stark/gpu.rs` and
-// `crates/aiur/cuda/population.cu` (compiled ABI version 5).
+// `crates/aiur/cuda/population.cu` (compiled ABI version 6).
 struct AiurFunction {
     const uint32_t* code;
     const uint64_t* constants;
@@ -177,6 +182,15 @@ struct AiurPopulationError {
     int32_t code;
     uint32_t op;
     uint64_t row;
+};
+struct AiurArena {
+    const uint8_t* bytes;
+    const uint64_t* words;
+    uint64_t len;
+};
+struct AiurArenas {
+    const AiurArena* arenas;
+    uint64_t count;
 };
 
 namespace {
@@ -337,6 +351,12 @@ impl Unit<'_> {
       }
       unit.function(m, function, member, width)?;
     }
+    let slot_count = unit.callees.len() + unit.roms.len();
+    if slot_count > MAX_SLOTS {
+      return Err(format!(
+        "{slot_count} lookup slots exceed the {MAX_SLOTS} parameter bound"
+      ));
+    }
     let mut s = String::new();
     let _ = writeln!(
       s,
@@ -344,7 +364,7 @@ impl Unit<'_> {
       circuit.name
     );
     s.push_str(PRELUDE);
-    let slots = (unit.callees.len() + unit.roms.len()).max(1);
+    let slots = slot_count.max(1);
     let _ = writeln!(
       s,
       "struct Slots {{ uint32_t v[{slots}]; }};\nconstexpr uint32_t ROMS = {}u;\n",
@@ -353,23 +373,28 @@ impl Unit<'_> {
     s.push_str(&unit.s);
     let _ = writeln!(
       s,
-      "__global__ void __launch_bounds__(BLOCK) circuit_kernel(AiurCircuit circuit, Slots slots,\n\
-       uint64_t* output, uint64_t base, uint64_t first, uint64_t rows, uint64_t height,\n\
+      "__global__ void __launch_bounds__(BLOCK) circuit_kernel(AiurCircuit circuit, AiurArenas arenas,\n\
+       Slots slots, uint64_t* output, uint64_t base, uint64_t first, uint64_t rows, uint64_t height,\n\
        AiurPopulationError* error) {{\n\
        const uint64_t threads = uint64_t(gridDim.x) * blockDim.x;\n\
        for (uint64_t r = uint64_t(blockIdx.x) * blockDim.x + threadIdx.x; r < rows; r += threads) {{\n\
        uint64_t* row = output + r * {width}u;\n\
        const uint64_t index = base + (first + r) % height;\n\
        if (index >= circuit.real) continue;\n\
-       uint32_t member = 0;\n\
-       while (member + 1 < circuit.member_count && circuit.members[member + 1].first <= index) ++member;\n\
+       uint32_t lo = 0, hi = circuit.member_count;\n\
+       while (lo + 1 < hi) {{\n\
+       const uint32_t mid = lo + (hi - lo) / 2;\n\
+       if (circuit.members[mid].first <= index) lo = mid;\n\
+       else hi = mid;\n\
+       }}\n\
+       const uint32_t member = lo;\n\
        const AiurFunction& f = circuit.members[member];\n\
        switch (member) {{"
     );
     for m in 0..circuit.members.len() {
       let _ = writeln!(
         s,
-        "case {m}: fill_{m}(f, circuit.callees, slots, index - f.first - f.offset, index, row, error); break;"
+        "case {m}: fill_{m}(f, circuit.callees, arenas, slots, index - f.first - f.offset, index, row, error); break;"
       );
     }
     let _ = writeln!(
@@ -378,9 +403,10 @@ impl Unit<'_> {
     );
     let _ = writeln!(
       s,
-      "extern \"C\" int {symbol}(int device, const AiurCircuit* circuit, const uint32_t* callees,\n\
-       uint32_t callee_count, uint64_t* output, uint64_t base, uint64_t first, uint64_t rows,\n\
-       uint64_t height, AiurPopulationError* error, AiurPopulationError* status) {{\n\
+      "extern \"C\" int {symbol}(int device, const AiurCircuit* circuit, const AiurArena* arenas,\n\
+       uint64_t arena_count, const uint32_t* callees, uint32_t callee_count, uint64_t* output,\n\
+       uint64_t base, uint64_t first, uint64_t rows, uint64_t height, AiurPopulationError* error,\n\
+       AiurPopulationError* status) {{\n\
        *status = AiurPopulationError{{}};\n\
        if (callee_count != {count}u || circuit->width != {width}u\n\
            || circuit->member_count != {members}u || height == 0)\n\
@@ -396,8 +422,9 @@ impl Unit<'_> {
        for (uint32_t i = 0; i < callee_count; ++i) slots.v[i] = callees[i];\n\
        const uint64_t wanted = (rows + BLOCK - 1) / BLOCK;\n\
        const unsigned blocks = unsigned(wanted < 65536 ? wanted : 65536);\n\
-       circuit_kernel<<<blocks, BLOCK, 0, stream>>>(*circuit, slots, output, base, first, rows,\n\
-                                                    height, error);\n\
+       circuit_kernel<<<blocks, BLOCK, 0, stream>>>(*circuit, AiurArenas{{arenas, arena_count}},\n\
+                                                    slots, output, base, first, rows, height,\n\
+                                                    error);\n\
        result = cudaGetLastError();\n\
        if (result != cudaSuccess) return int(result);\n\
        result = cudaMemcpyAsync(status, error, sizeof(AiurPopulationError),\n\
@@ -545,10 +572,10 @@ impl Unit<'_> {
     let _ = writeln!(
       b,
       "// {}\n__device__ __noinline__ void fill_{m}(const AiurFunction& f, const AiurCallee* callees,\n\
-       const Slots& slots, uint64_t query, uint64_t row_index, uint64_t* __restrict__ row,\n\
-       AiurPopulationError* error) {{\n\
+       AiurArenas arenas, const Slots& slots, uint64_t query, uint64_t row_index,\n\
+       uint64_t* __restrict__ row, AiurPopulationError* error) {{\n\
        const uint64_t* __restrict__ recorded = f.rows + query * f.stride;",
-      f.name.replace('\n', " ")
+      sanitize_comment(&f.name)
     );
     for i in 0..f.inputs + f.outputs {
       let _ = writeln!(b, "const uint64_t s{i} = recorded[{i}];");
@@ -747,7 +774,7 @@ impl Unit<'_> {
         NodeDescription::Hint { site, key } => {
           let hint = WordHint::of(site).ok_or_else(|| {
             format!(
-              "hint channel {:?} is outside the word hint contract",
+              "hint channel {:?} is neither a word hint nor an arena read",
               site.channel
             )
           })?;
@@ -818,5 +845,25 @@ impl Unit<'_> {
     let _ = writeln!(b, "row[{}] = f.multiplicities[query];\n}}\n", width - 1);
     self.s.push_str(&b);
     Ok(())
+  }
+}
+
+fn sanitize_comment(text: &str) -> String {
+  let mut sanitized = text.replace(['\r', '\n'], " ");
+  while sanitized.ends_with('\\') {
+    sanitized.pop();
+  }
+  sanitized
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn sanitize_comment_strips_line_breaks_and_trailing_backslashes() {
+    assert_eq!(sanitize_comment("foo\r\nbar\\"), "foo  bar");
+    assert_eq!(sanitize_comment("a\rb\nc\\\\\\"), "a b c");
+    assert_eq!(sanitize_comment("plain::fn_name"), "plain::fn_name");
   }
 }

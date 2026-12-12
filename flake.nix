@@ -71,15 +71,27 @@
             sha256 = "sha256-p8h3Sl/YRByZfZTAKXdsvF6xEenXKrXSVvpphmZENH4=";
           };
 
+          # IxCC/ and IxCCAiur/ are standalone nested packages not imported by
+          # the root Lake or Cargo workspace (`IxCC/` selects its own sources in
+          # `ixcc` below). Excluding them keeps host Nix builds decoupled from
+          # edits to those trees.
+          withoutIxcc =
+            fileset:
+            pkgs.lib.fileset.difference (pkgs.lib.fileset.difference fileset ./IxCC) ./IxCCAiur;
           # Rust package
           craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
           # The Cargo files the workspace builds from.
-          cargoSource = pkgs.lib.fileset.fromSource (craneLib.cleanCargoSource ./.);
-          # Profiles are embedded in the verifier; compression tests also read
-          # binary fixtures that Cargo's source filter does not retain.
+          cargoSource = withoutIxcc (pkgs.lib.fileset.fromSource (craneLib.cleanCargoSource ./.));
+          # Profiles and PLONK Solidity verifier templates are embedded in the
+          # verifier/exporter via `include_bytes!` / `include_str!`; compression
+          # tests also read binary fixtures that Cargo's source filter does not retain.
           compressionData = pkgs.lib.fileset.unions [
             ./crates/proof-compression/tests/fixtures
-            ./crates/proof-compression/verifying-keys
+            ./contracts/groth16/src/IxGroth16Verifier.sol
+            ./contracts/plonk/src/PlonkVerifier.sol
+            ./contracts/plonk/testdata/bls12-381/Bls12381PlonkVerifier.sol
+            ./tools/formal-aiur.keys
+            ./tools/ixvm-c.pin.json
           ];
           # Rust format, host-admission and kernel-boundary tests include
           # immutable fixtures that cleanCargoSource does not retain by extension.
@@ -115,7 +127,7 @@
             // {
               inherit src;
               pname = "ix";
-              version = "0.1.0";
+              version = "0.5.0";
               strictDeps = true;
 
               # build.rs uses LEAN_SYSROOT to locate lean/lean.h for bindgen
@@ -168,13 +180,24 @@
             root = ./.;
             fileset = pkgs.lib.fileset.unions [
               # What `lake build` reads: Lean sources, manifests, FFI shims.
-              (pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./.))
-              ./IxC/lake-manifest.json
-              ./IxC/lean-toolchain
-              # The pinned verifying keys `FormalAiurKeys` embeds.
+              (withoutIxcc (pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./.)))
+              ./IxCK/lake-manifest.json
+              ./IxCK/lean-toolchain
+              # The pinned verifying keys and compiled-IxVM provenance pin `FormalAiurKeys` embeds.
               ./tools/formal-aiur.keys
+              ./tools/ixvm-c.pin.json
             ];
           };
+          # Blake3.lean's `rust` package builds only its `Blake3Rust` library
+          # (`Blake3.Rust` and the `Blake3` root). Ix also imports `Blake3.Pure`
+          # (`Ix.Address.Pure`), and binaries that import their closure at run
+          # time (`get_env!`) look for it under this package's path in
+          # `LEAN_PATH`, so build it here as well. IxCC uses the same build.
+          blake3Lake = blake3-lean.packages.${system}.rust.overrideAttrs (old: {
+            postBuild = (old.postBuild or "") + ''
+              lake build +Blake3.Pure
+            '';
+          });
           lakeManifest = builtins.fromJSON (builtins.readFile ./lake-manifest.json);
           # Local packages build in the workspace; buildDeps only supports Git sources.
           lakeDeps = builtins.removeAttrs (lake2nix.buildDeps {
@@ -194,7 +217,6 @@
                   "importGraph"
                   "aesop"
                   "Qq"
-                  "certifri"
                   "certifri-proofs"
                   "«certifri-proofs»"
                 ]
@@ -203,19 +225,20 @@
                     runHook preBuild
                     runHook postBuild
                   '';
-                });
-            depOverrideDeriv = {
-              # Blake3.lean's `rust` package builds only its `Blake3Rust`
-              # library (`Blake3.Rust` and the `Blake3` root). Ix also imports
-              # `Blake3.Pure` (`Ix.Address.Pure`), and binaries that import
-              # their closure at run time (`get_env!`) look for it under this
-              # package's path in `LEAN_PATH`, so build it here as well.
-              Blake3 = blake3-lean.packages.${system}.rust.overrideAttrs (old: {
-                postBuild = (old.postBuild or "") + ''
-                  lake build +Blake3.Pure
-                '';
-              });
-            };
+                })
+              // {
+                # CertiFRI's `certifri` package is Mathlib-free and exposes
+                # `CertiFri` and `CertiFriP3` (lean4-nix would guess `Certifri`).
+                certifri = {
+                  buildLibrary = false;
+                  buildPhase = ''
+                    runHook preBuild
+                    lake build CertiFri CertiFriP3
+                    runHook postBuild
+                  '';
+                };
+              };
+            depOverrideDeriv.Blake3 = blake3Lake;
           }) (map (p: p.name) (builtins.filter (p: p.type == "path") lakeManifest.packages));
           lakePackageOverrides = pkgs.writers.writeJSON "lake-package-overrides.json" (
             lakeManifest
@@ -247,7 +270,13 @@
               substituteInPlace lakefile.lean \
                 --replace-fail 'def nativeExecutors : Bool := true' 'def nativeExecutors : Bool := false'
               substituteInPlace Main.lean \
-                --replace-fail 'import Ix.FormalCompiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)'
+                --replace-fail 'import Ix.Prover.Compiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)' \
+                --replace-fail 'import Ix.Cli.AiurStages' '-- omitted in Mathlib-free Nix build (legacy pairing stage exporters need Mathlib)' \
+                --replace-fail 'Ix.Cli.AiurStages.compressCmd;' 'compressCmd;'
+              substituteInPlace Ix/Cli/LegacyCmd.lean \
+                --replace-fail 'import Ix.Cli.AiurStages' 'import Ix.Cli.CompressCmd' \
+                --replace-fail 'Ix.Cli.AiurStages.compressCmd' '_root_.compressCmd' \
+                --replace-fail '    Ix.Cli.AiurStages.runStagesCmd;' ""
             '';
             # Preserve workspace-relative paths instead of shadowing local packages.
             preConfigure = ''
@@ -269,7 +298,7 @@
               if [ -d .lake/build/bin ]; then
                 cp -R .lake/build/bin $out
               fi
-              for pkg in Aiur IxVM MultiStark; do
+              for pkg in Aiur IxVM_A MultiStark; do
                 if [ -d "$pkg/.lake" ]; then
                   mkdir -p "$out/$pkg"
                   cp -rP "$pkg/.lake" "$out/$pkg/.lake"
@@ -295,7 +324,7 @@
           );
           localPkgLeanPaths = drv: [
             "${drv}/Aiur/.lake/build/lib/lean"
-            "${drv}/IxVM/.lake/build/lib/lean"
+            "${drv}/IxVM_A/.lake/build/lib/lean"
             "${drv}/MultiStark/.lake/build/lib/lean"
           ];
           leanPath = pkgs.lib.concatStringsSep ":" (
@@ -324,20 +353,33 @@
             '';
           # The CLI reuses ixLib's oleans. It imports Ix modules at run time, so
           # it installs its workspace for `wrapBin`'s LEAN_PATH.
-          ixCLI = wrapBin (
-            lake2nix.mkPackage (
-              lakeBuildArgs
-              // {
-                lakeArtifacts = ixLib;
-                installArtifacts = true;
-                name = "ix";
-              }
-            )
+          ixExecutable = lake2nix.mkPackage (
+            lakeBuildArgs
+            // {
+              lakeArtifacts = ixLib;
+              installArtifacts = true;
+              name = "ix";
+            }
           );
+          ixCLI = wrapBin ixExecutable;
+          ixckExecutable = lake2nix.mkPackage (
+            lakeBuildArgs
+            // {
+              lakeArtifacts = ixLib;
+              installArtifacts = true;
+              name = "ixck";
+            }
+          );
+          ixckCLI = wrapBin ixckExecutable;
 
           # Lean + Rust shell for host development (`cargo build`, `lake build`).
           devShell = pkgs.mkShell {
             LIBCLANG_PATH = libclangPath;
+            hardeningDisable = [
+              "zerocallusedregs"
+              "strictoverflow"
+              "stackclashprotection"
+            ];
             packages = with pkgs; [
               pkg-config
               openssl
@@ -369,23 +411,210 @@
                 test -e "$LIBCLANG_PATH/libclang${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}"
                 touch $out
               '';
+
+          # IxCC certified compiler (`IxCC/`, its own Lake package `«ix-cc»`),
+          # built with the repo's Lean toolchain, Blake3, and `IxCK` package.
+          # `IxCK/lakefile.lean` uses `srcDir := ".."` and `buildDir := "../.lake/kernel"`,
+          # so package its Lean sources under a standard Lake layout here.
+          ixckSrc = pkgs.runCommand "ix-ck-src" { } ''
+            mkdir -p $out/IxCK
+            cp -r ${
+              pkgs.lib.fileset.toSource {
+                root = ./IxCK;
+                fileset = pkgs.lib.fileset.unions [
+                  ./IxCK/Address
+                  ./IxCK/Ixon
+                  ./IxCK/Kernel
+                  ./IxCK/Kernel.lean
+                  ./IxCK/Host
+                  ./IxCK/Resource
+                  ./IxCK/Resource.lean
+                ];
+              }
+            }/. $out/IxCK/
+            chmod -R u+w $out
+            mkdir -p $out/Tests/Fixtures
+            cp ${./Tests/Fixtures/check-bytes-closure-manifest.txt} $out/Tests/Fixtures/check-bytes-closure-manifest.txt
+            cp ${./IxCK/lean-toolchain} $out/lean-toolchain
+            cp ${./IxCK/lake-manifest.json} $out/lake-manifest.json
+            cat > $out/lakefile.lean <<'LAKEFILE'
+            import Lake
+            open Lake DSL
+
+            package «ix-ck» where
+              version := v!"0.5.0"
+
+            @[default_target]
+            lean_lib IxCK.Kernel where
+              roots := #[`IxCK.Kernel]
+              globs := #[.andSubmodules `IxCK.Kernel]
+              leanOptions := #[⟨`linter.deprecated, false⟩]
+
+            @[default_target]
+            lean_lib IxCK.Ixon where
+              roots := #[`IxCK.Address.Core, `IxCK.Ixon]
+              globs := #[.one `IxCK.Address.Core, .submodules `IxCK.Ixon]
+
+            @[default_target]
+            lean_lib IxCK.Host where
+              roots := #[`IxCK.Host.Limits]
+              globs := #[.submodules `IxCK.Host]
+
+            @[default_target]
+            lean_lib IxCK.Resource where
+              roots := #[`IxCK.Resource]
+              globs := #[.andSubmodules `IxCK.Resource]
+            LAKEFILE
+          '';
+          ixckPkg = lake2nix.mkLakeDerivation {
+            name = "IxCK";
+            src = ixckSrc;
+            buildLibrary = false;
+            buildPhase = ''
+              runHook preBuild
+              lake build IxCK.Kernel IxCK.Ixon IxCK.Host IxCK.Resource \
+                IxCK.Kernel:static IxCK.Ixon:static IxCK.Host:static IxCK.Resource:static
+              runHook postBuild
+            '';
+          };
+          ixccSrc = pkgs.lib.fileset.toSource {
+            root = ./IxCC;
+            fileset = pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./IxCC);
+          };
+          ixccManifest = builtins.fromJSON (builtins.readFile ./IxCC/lake-manifest.json);
+          ixccLakeDeps = lake2nix.buildDeps {
+            src = pkgs.lib.fileset.toSource {
+              root = ./IxCC;
+              fileset = pkgs.lib.fileset.unions [
+                ./IxCC/lakefile.lean
+                ./IxCC/lake-manifest.json
+                ./IxCC/lean-toolchain
+              ];
+            };
+            depOverrideDeriv = {
+              Blake3 = blake3Lake;
+              "«ix-ck»" = ixckPkg;
+            };
+          };
+          # lean4-nix shadows `«ix-ck»` under `.lake/packages/«ix-ck»`, whose
+          # non-ASCII guillemets Lake mangles in linker args. Move it to `ix-ck`.
+          ixccPackageOverrides = pkgs.writers.writeJSON "ixcc-package-overrides.json" (
+            ixccManifest
+            // {
+              packages = map (p: {
+                inherit (p) name;
+                inherited = p.inherited or false;
+                type = "path";
+                dir = ".lake/packages/${if p.name == "«ix-ck»" then "ix-ck" else p.name}";
+              }) ixccManifest.packages;
+            }
+          );
+          ixccBuildArgs = {
+            lakeDeps = ixccLakeDeps;
+            src = ixccSrc;
+            buildInputs = [
+              pkgs.gmp
+              lean
+              pkgs.rsync
+            ];
+            postConfigure = ''
+              mv ".lake/packages/«ix-ck»" .lake/packages/ix-ck
+              rm -f .lake/package-overrides.json
+              cp ${ixccPackageOverrides} .lake/package-overrides.json
+            '';
+          };
+          ixccLib = lake2nix.mkPackage (
+            ixccBuildArgs
+            // {
+              name = "IxCC";
+              buildLibrary = false;
+              meta.description = "IxCC certified Lean-to-x86-64 compiler library";
+            }
+          );
+          ixccCLI = lake2nix.mkPackage (
+            ixccBuildArgs
+            // {
+              name = "ixcc";
+              lakeArtifacts = ixccLib;
+              postConfigure = ''
+                if [ ! -e .lake/packages/ix-ck ]; then
+                  mv ".lake/packages/«ix-ck»" .lake/packages/ix-ck
+                fi
+                rm -f .lake/package-overrides.json
+                cp ${ixccPackageOverrides} .lake/package-overrides.json
+              '';
+              postInstall = ''
+                if [ -d .lake/build/bin ]; then
+                  cp -R .lake/build/bin $out
+                fi
+              '';
+              meta.description = "IxCC certified Lean-to-x86-64 compiler CLI";
+            }
+          );
+          # IxCC's required checks (IxCC/nix/checks.nix): the library, the CLI, the
+          # shared program and proof build (whose target list the file holds), and
+          # the trust-ledger audit. The ledger records their names
+          # (`required_checks`) and ixcc.yml requires the `ixcc-*` checks below to be
+          # exactly those.
+          ixccChecks = import ./IxCC/nix/checks.nix {
+            inherit pkgs lean blake3-lean ixccLib ixccCLI;
+            workspace = ./.;
+            mkPrograms = mkIxccPrograms;
+          };
+          ixccPrograms = ixccChecks.proofs;
+          mkIxccPrograms = targets: lake2nix.mkPackage (
+            ixccBuildArgs
+            // {
+              name = "ixcc-programs";
+              prePatch = ''
+                mkdir -p .lake
+                cp -R ${ixccLib}/.lake/build .lake/build
+                chmod -R +w .lake/build
+              '';
+              buildPhase = ''
+                runHook preBuild
+                lake -KciLeanLibDir=${lean}/lib/lean build ${pkgs.lib.escapeShellArgs targets}
+                runHook postBuild
+              '';
+              installPhase = ''
+                mkdir -p "$out"
+                cp -R .lake/build/bin "$out/bin"
+              '';
+              postInstall = "";
+              meta.description = "IxCC proof/grounding libraries and test/verification binaries";
+            }
+          );
         in
         {
           packages = {
             default = ixLib;
             ix = ixCLI;
+            ixck = ixckCLI;
+            ixcc = ixccLib;
+            ixcc-cli = ixccCLI;
+            ixcc-programs = ixccPrograms;
           };
 
-          # The Nix build is a compatibility check: the library and the CLI
-          # build, and the dev shell builds and its tools run. The tests run in
-          # CI Jobs (`.github/workflows/ci.yml`), not in the flake. Building
-          # the shell here also lets CI push its closure to Cachix.
+          # The compiler's command line (`IxCC.Cli`): `nix run .#ixcc -- compile ...`.
+          apps.ixcc = {
+            type = "app";
+            program = "${ixccCLI}/bin/ixcc";
+            meta.description = "Compile an Ixon closure to an x86-64 ELF object";
+          };
+
+          # The Nix build is a compatibility check: the libraries, CLIs, proof/test
+          # binaries, and dev shell build, and the dev shell tools run. The test
+          # suites themselves run in CI (`.github/workflows/ci.yml` and `ixcc.yml`),
+          # not inside the flake. IxCC's required checks are exposed as `ixcc-*`
+          # (IxCC/nix/checks.nix); one of them runs IxCC's trust-ledger audit.
           checks = {
             ix-lib = ixLib;
             ix-cli = ixCLI;
+            ixck-cli = ixckCLI;
             dev-shell = devShell;
             dev-shell-tools = devShellTools;
-          };
+          }
+          // pkgs.lib.mapAttrs' (name: check: pkgs.lib.nameValuePair "ixcc-${name}" check) ixccChecks;
 
           devShells.default = devShell;
 

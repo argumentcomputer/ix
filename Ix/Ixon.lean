@@ -2,7 +2,7 @@
   Ixon: Alpha-invariant serialization format for Lean constants.
 
   This host module reexports the pure types and anonymous codecs from
-  IxC.Ixon.Codec (Ixon v5: TagN integers and binder-data sections), and adds metadata, lazy
+  IxCK.Ixon.Codec (Ixon v5: TagN integers and binder-data sections), and adds metadata, lazy
   records, environments, and hashing.
   The pure anonymous grammar is shared with the certified codec proofs.
 -/
@@ -12,9 +12,11 @@ public import Ix.Address.Admission
 public import Ix.Common
 public import Ix.Environment
 public import Ix.IxonContract
-public import IxC.Ixon.Codec
-public import IxC.Ixon.Bounded.Constant
-import all IxC.Ixon.Codec
+public import IxCK.Ixon.Codec
+public import IxCK.Ixon.Bounded.Constant
+public import IxCK.Kernel.Admission.Depth
+import all IxCK.Ixon.Codec
+public import Ix.Ixon.CircuitMeta
 public import Ix.Merkle
 
 public section
@@ -397,6 +399,37 @@ structure LazyConstant where
   cache : Option Constant := none
   deriving Inhabited
 
+/-- The depth limit the loaders apply when the caller gives none: the kernel's default
+    (`Ix.Kernel.Admission.Limits.maxDepth`, 16,384 levels). -/
+def loadMaxDepth : Nat := 16384
+
+/-- How a loader reports a record nested past its depth limit; a host reads an error
+    that starts with it as a decline by the depth limit (exit 6), not as malformed input. -/
+def depthLimitMessage : String := "Env.get: a record nests past the depth limit"
+
+/-- The loaders' error for a record nested past `maxDepth`, found by the certified
+    entry's byte scan (`Ix.Kernel.Admission.Depth.within`, which reads the bytes with a stack
+    of its own and builds nothing) before the record is decoded. The decoder recurses on
+    the native stack once per level, so the scan is what bounds it: without it a record
+    nested deep enough overflows the loader's thread before any limit is checked. -/
+def depthLimitError (maxDepth : Nat) (address : Address) : String :=
+  s!"{depthLimitMessage} ({maxDepth} levels): record {address}"
+
+/-- Whether a loader's error (possibly prefixed by a caller) is `depthLimitError`. -/
+def isDepthLimitError (e : String) : Bool := (e.splitOn depthLimitMessage).length > 1
+
+/-- `deConstantAt`, guarded by `Ix.Kernel.Admission.Depth.within maxDepth` before
+    invoking the recursive decoder. -/
+def deConstantAtWithin (buf : ByteArray) (off len : Nat)
+    (maxDepth : Nat := loadMaxDepth) (maxUnivNodes : Nat := loadMaxUnivNodes) :
+    Except String Constant :=
+  if off + len ≤ buf.size then
+    let slice := if off == 0 && len == buf.size then buf else buf.extract off (off + len)
+    if Ix.Kernel.Admission.Depth.within maxDepth slice then
+      deConstantAt buf off len maxUnivNodes
+    else .error s!"{depthLimitMessage} ({maxDepth} levels)"
+  else .error s!"constant window: {off} + {len} exceeds the buffer's {buf.size} bytes"
+
 namespace LazyConstant
 
 /-- Build from a structured constant (build/compile path). Serializes once into
@@ -411,13 +444,19 @@ def ofConstant (c : Constant) : LazyConstant :=
 def ofSlice (buf : ByteArray) (off len : Nat) : LazyConstant :=
   { buf, off, len, cache := none }
 
+/-- Build from a verified offset window paired with its decoded `Constant`,
+    avoiding redundant re-parses when callers immediately inspect every
+    constant in the environment. -/
+def ofVerifiedSlice (buf : ByteArray) (off len : Nat) (c : Constant) : LazyConstant :=
+  { buf, off, len, cache := some c }
+
 /-- Materialize the constant, surfacing parse errors. Returns the cached value
-    when present, otherwise parses exactly the window in place (no copy;
-    `deConstantAt`). -/
+    when present, otherwise checks `Depth.within loadMaxDepth` and parses the
+    window (`deConstantAtWithin`). -/
 def get (lc : LazyConstant) : Except String Constant :=
   match lc.cache with
   | some c => .ok c
-  | none => deConstantAt lc.buf lc.off lc.len
+  | none => deConstantAtWithin lc.buf lc.off lc.len loadMaxDepth
 
 /-- Materialize the constant, discarding parse errors. -/
 def get? (lc : LazyConstant) : Option Constant :=
@@ -431,6 +470,24 @@ def get? (lc : LazyConstant) : Option Constant :=
 @[inline] def rawBytes (lc : @& LazyConstant) : ByteArray :=
   if lc.off == 0 && lc.len == lc.buf.size then lc.buf
   else lc.buf.extract lc.off (lc.off + lc.len)
+
+/-- Whether the constant is already materialized or its raw bytes nest within `maxDepth`. -/
+def withinDepth (maxDepth : Nat := loadMaxDepth) (lc : LazyConstant) : Bool :=
+  lc.cache.isSome || Ix.Kernel.Admission.Depth.within maxDepth lc.rawBytes
+
+/-- `get`, after the depth scan of the record's bytes: a record nested past
+    `maxDepth` is `depthLimitError`, not decoded. -/
+def getWithin (maxDepth : Nat) (address : Address) (lc : LazyConstant) : Except String Constant :=
+  match lc.cache with
+  | some c => .ok c
+  | none =>
+    if Ix.Kernel.Admission.Depth.within maxDepth lc.rawBytes then
+      deConstantAt lc.buf lc.off lc.len
+    else .error (depthLimitError maxDepth address)
+
+/-- `get?`, guarded by `Depth.within maxDepth` before invoking the recursive decoder. -/
+def getWithin? (maxDepth : Nat := loadMaxDepth) (lc : LazyConstant) : Option Constant :=
+  if lc.withinDepth maxDepth then lc.get? else none
 
 end LazyConstant
 
@@ -2141,13 +2198,15 @@ structure PutTasks where
 
   putBytes commsTask.get
 
-/-- Serialize an Env to bytes.
+/-- Serialize an Env to bytes, with an optional unhashed §7 circuit-metadata
+    section appended after §6 (`comms`).
 
     Runs in `ExceptT String PutM`: the §3/§5 sections key their entries
     by §2/§4 indices, so hints keyed outside `consts` or named entries
     referencing unstored constants/names are unrepresentable and must
     fail at write time (mirrors Rust `Env::put`). -/
-def putEnv (env : Env) (tasks? : Option PutTasks := none) : ExceptT String PutM Unit := do
+def putEnv (env : Env) (tasks? : Option PutTasks := none)
+    (circuitMeta? : Option CircuitMeta := none) : ExceptT String PutM Unit := do
   if let some binding := env.roleBinding then
     if let .error e := checkBinding binding then throw e
   putTagN 4 FLAG env.envelopeVersion
@@ -2172,6 +2231,8 @@ def putEnv (env : Env) (tasks? : Option PutTasks := none) : ExceptT String PutM 
   putBindingHeader env.roleBinding
   putSections tasks.blobsTask tasks.commsTask tasks.namesBytesTask tasks.constsTasksTask
     tasks.constIdxTask tasks.hintsSortTask tasks.namedTasksTask
+  if let some cm := circuitMeta? then
+    CircuitMeta.putSection cm
 
 /-- The most universe constructors one record's universes may expand to when the
     loaders below decode it: the host admission limit
@@ -2185,12 +2246,13 @@ abbrev loadMaxUnivNodes : Nat := Ixon.loadMaxUnivNodes
 def deConstantLoaded (bytes : ByteArray) : Except String Constant :=
   Bounded.deConstant bytes.size loadMaxUnivNodes bytes
 
-/-- Deserialize an Env from bytes (pure Lean, full metadata). Used for
-    round-trip (`deEnv`) on small/in-memory envs. The lazy/anon `.ixe` check
+/-- Deserialize an Env and its optional unhashed §7 circuit-metadata section
+    from bytes (pure Lean, full metadata). Used for round-trip (`deEnv` /
+    `deEnvWithCircuitMeta`) on small/in-memory envs. The lazy/anon `.ixe` check
     path does **not** go through here — it uses the Rust parser via
     `deEnvAnon` / `rsDeEnvLazyFFI`, which handles every metadata variant and
     returns zero-copy constant windows. -/
-def getEnv : GetM Env := do
+def getEnvWithCircuitMeta (maxDepth : Nat := loadMaxDepth) : GetM (Env × Option CircuitMeta) := do
   -- Header
   let tag ← getTagN 4
   if tag.flag != FLAG then
@@ -2256,6 +2318,7 @@ def getEnv : GetM Env := do
       if !(compare prev addr).isLT then
         throw "Env.get: §2 constants not in strictly ascending address order"
     constOrder := constOrder.push addr
+    unless Ix.Kernel.Admission.Depth.within maxDepth bytes do throw (depthLimitError maxDepth addr)
     match deConstantLoaded bytes with
     | .ok constant => env := env.storeConst addr constant
     | .error e =>
@@ -2363,6 +2426,9 @@ def getEnv : GetM Env := do
     let comm ← getComm
     env := { env with comms := env.comms.insert addr comm }
 
+  -- Optional Section 7: unhashed circuit metadata (`0xE8 0x10`).
+  let circuitMeta? ← CircuitMeta.getOptSection
+
   -- Verify the stored merkle root against the recomputed value —
   -- `constOrder` is the §2 key set (ascending, enforced above). Empty
   -- const set → expected = zeroAddress.
@@ -2376,7 +2442,12 @@ def getEnv : GetM Env := do
   if st.idx != st.bytes.size then
     throw s!"Env.get: {st.bytes.size - st.idx} trailing bytes after final section"
 
-  pure env
+  pure (env, circuitMeta?)
+
+/-- Deserialize an Env from bytes (pure Lean, full metadata), validating any
+    optional §7 circuit-metadata section and returning the `Env`. -/
+def getEnv (maxDepth : Nat := loadMaxDepth) : GetM Env :=
+  Prod.fst <$> getEnvWithCircuitMeta maxDepth
 
 end Env
 
@@ -2427,6 +2498,8 @@ structure LazyEnvParts where
   nameRev : NameReverseIndex
   /-- The full serialized image; every window points into it. -/
   backing : ByteArray
+  /-- Optional unhashed §7 circuit metadata decoded and writer-checked during load. -/
+  circuitMeta : Option CircuitMeta := none
 
 /-- Parse a `NamedRow`'s metadata window into a full `Named`. -/
 def NamedRow.materialize (row : NamedRow) (backing : ByteArray)
@@ -2513,9 +2586,19 @@ private structure NamedEntrySpan where
   eEnd : Nat
   deriving Inhabited
 
-/-- Streaming counterpart of `deEnv` + `serEnv` roundtrip verification.
-    See the section comment above. -/
-def getEnvVerifiedLazy : GetM LazyEnvParts := do
+private structure VerifiedPrefix where
+  env : Env
+  storedRoot : Address
+  constOrder : Array Address
+  merkleTask : Task Address
+  backing : ByteArray
+
+/-- Header + §1 (blobs) + §2 (consts) + §3 (anon_hints) verification shared by
+    `getEnvVerifiedLazy` and `getEnvVerifiedForVerify`. When `retainConsts` is
+    true, each verified §2 constant retains its decoded `Constant` in
+    `LazyConstant.cache` so verification passes do not re-parse §2. -/
+private def getEnvVerifiedPrefix (maxDepth : Nat) (retainConsts : Bool) :
+    GetM VerifiedPrefix := do
   -- Header (verified as one span; the root's VALUE is verified against
   -- the recomputed merkle root after §2, exactly as `getEnv` does).
   let hdrStart := (← get).idx
@@ -2588,11 +2671,13 @@ def getEnvVerifiedLazy : GetM LazyEnvParts := do
       checkSpan "§1 blob" backing e.eStart e.eEnd frag
       out := out.push (e.addr, bytes)
     return out
+  let mut blobs : Std.HashMap Address ByteArray :=
+    Std.HashMap.emptyWithCapacity blobEntries.size
   if blobEntries.size ≤ 256 then
     match verifyBlobRange 0 blobEntries.size with
     | .ok pairs =>
       for (addr, bytes) in pairs do
-        env := { env with blobs := env.blobs.insert addr bytes }
+        blobs := blobs.insert addr bytes
     | .error err => throw err
   else
     let blobChunkSize := Nat.max 256 ((blobEntries.size + 31) / 32)
@@ -2605,12 +2690,13 @@ def getEnvVerifiedLazy : GetM LazyEnvParts := do
       match task.get with
       | .ok pairs =>
         for (addr, bytes) in pairs do
-          env := { env with blobs := env.blobs.insert addr bytes }
+          blobs := blobs.insert addr bytes
       | .error err => throw err
+  env := { env with blobs }
 
   -- Section 2: Consts. Scan framing offsets linearly, then verify BLAKE3,
   -- ascending order, bounded decode and exact writer roundtrip in parallel
-  -- chunks, retaining only zero-copy windows.
+  -- chunks.
   let s2Start := (← get).idx
   let numConsts := (← getTagN 0).value
   reserCheck "§2 count" s2Start <| runPut (putTagN 0 0 numConsts)
@@ -2624,7 +2710,10 @@ def getEnvVerifiedLazy : GetM LazyEnvParts := do
     let eEnd := bodyStart + len.toNat
     constEntries := constEntries.push { eStart, addr, len, bodyStart, eEnd }
     constOrder := constOrder.push addr
-  let verifyConstRange (lo hi : Nat) : Except String Unit := do
+  let verifyConstRange (lo hi : Nat) :
+      Except String (Array (Address × LazyConstant)) := do
+    let mut out : Array (Address × LazyConstant) :=
+      if retainConsts then Array.emptyWithCapacity (hi - lo) else #[]
     for i in [lo:hi] do
       let e := constEntries[i]!
       let body := backing.extract e.bodyStart e.eEnd
@@ -2634,6 +2723,7 @@ def getEnvVerifiedLazy : GetM LazyEnvParts := do
         let prev := constEntries[i - 1]!.addr
         if !(compare prev e.addr).isLT then
           throw "Env.get: §2 constants not in strictly ascending address order"
+      unless Ix.Kernel.Admission.Depth.within maxDepth body do throw (depthLimitError maxDepth e.addr)
       match Env.deConstantLoaded body with
       | .ok constant =>
         let frag := runPut do
@@ -2641,11 +2731,19 @@ def getEnvVerifiedLazy : GetM LazyEnvParts := do
           putTagN 0 0 e.len
           putBytes (serConstant constant)
         checkSpan "§2 const" backing e.eStart e.eEnd frag
+        if retainConsts then
+          out := out.push (e.addr, LazyConstant.ofVerifiedSlice backing e.bodyStart e.len.toNat constant)
       | .error err =>
         throw s!"Env.get: bad constant bytes for addr {reprStr (toString e.addr)}: {err}"
+    return out
+  let mut consts : Std.HashMap Address LazyConstant :=
+    Std.HashMap.emptyWithCapacity constEntries.size
   if constEntries.size ≤ 256 then
     match verifyConstRange 0 constEntries.size with
-    | .ok () => pure ()
+    | .ok pairs =>
+      if retainConsts then
+        for (addr, lc) in pairs do
+          consts := consts.insert addr lc
     | .error err => throw err
   else
     let constChunkSize := Nat.max 256 ((constEntries.size + 31) / 32)
@@ -2656,12 +2754,16 @@ def getEnvVerifiedLazy : GetM LazyEnvParts := do
       Task.spawn fun _ => verifyConstRange lo hi
     for task in constTasks do
       match task.get with
-      | .ok () => pure ()
+      | .ok pairs =>
+        if retainConsts then
+          for (addr, lc) in pairs do
+            consts := consts.insert addr lc
       | .error err => throw err
-  for e in constEntries do
-    env := { env with
-      consts := env.consts.insert e.addr
-        (LazyConstant.ofSlice backing e.bodyStart e.len.toNat) }
+  if !retainConsts then
+    for e in constEntries do
+      consts := consts.insert e.addr
+        (LazyConstant.ofSlice backing e.bodyStart e.len.toNat)
+  env := { env with consts }
 
   let merkleTask := Task.spawn fun _ =>
     (Ix.Merkle.merkleRootCanonical constOrder).getD Ix.Merkle.zeroAddress
@@ -2697,6 +2799,60 @@ def getEnvVerifiedLazy : GetM LazyEnvParts := do
     reserCheck "§3 hint" eStart <| runPut do
       putTagN 0 0 delta
       putFusedHint hints
+
+  pure { env, storedRoot, constOrder, merkleTask, backing }
+
+/-- §6 (comms) + optional §7 (circuit_meta) + merkle root + EOF verification
+    shared by `getEnvVerifiedLazy` and `getEnvVerifiedForVerify`. -/
+private def getEnvVerifiedTail (env : Env) (storedRoot : Address)
+    (merkleTask : Task Address) : GetM (Env × Option CircuitMeta) := do
+  let mut env := env
+  -- Section 6: Comms.
+  let s6Start := (← get).idx
+  let numComms := (← getTagN 0).value
+  reserCheck "§6 count" s6Start <| runPut (putTagN 0 0 numComms)
+  let mut prevCommAddr : Option Address := none
+  for _ in [:numComms.toNat] do
+    let eStart := (← get).idx
+    let addr : Address ← Serialize.get
+    let comm ← getComm
+    if let some prev := prevCommAddr then
+      if !(compare prev addr).isLT then
+        throw "Env.get: §6 comms not in strictly ascending address order"
+    prevCommAddr := some addr
+    env := { env with comms := env.comms.insert addr comm }
+    reserCheck "§6 comm" eStart <| runPut do
+      Serialize.put addr
+      putComm comm
+
+  -- Optional Section 7: unhashed circuit metadata (`0xE8 0x10`), writer-checked.
+  let circuitMeta ← if ← CircuitMeta.peekHasSection then
+    let s7Start := (← get).idx
+    let cm ← CircuitMeta.getSection
+    match CircuitMeta.serSection cm with
+    | .ok frag => reserCheck "§7 circuit_meta" s7Start frag
+    | .error e => throw s!"serde gate (§7 circuit_meta): {e}"
+    pure (some cm)
+  else
+    pure none
+
+  let computedRoot := merkleTask.get
+  if computedRoot != storedRoot then
+    throw "Env.get: merkle root mismatch"
+
+  let st ← get
+  if st.idx != st.bytes.size then
+    throw s!"Env.get: {st.bytes.size - st.idx} trailing bytes after final section"
+
+  pure (env, circuitMeta)
+
+/-- Streaming counterpart of `deEnv` + `serEnv` roundtrip verification.
+    See the section comment above. -/
+def getEnvVerifiedLazy (maxDepth : Nat := loadMaxDepth) : GetM LazyEnvParts := do
+  let p ← getEnvVerifiedPrefix maxDepth false
+  let mut env := p.env
+  let backing := p.backing
+  let constOrder := p.constOrder
 
   -- Section 4: Names. Order must equal the writer's topological sort of
   -- the parsed set (the whole-image compare used to pin this).
@@ -2828,38 +2984,65 @@ def getEnvVerifiedLazy : GetM LazyEnvParts := do
       | .ok () => pure ()
       | .error err => throw err
 
-  -- Section 6: Comms.
-  let s6Start := (← get).idx
-  let numComms := (← getTagN 0).value
-  reserCheck "§6 count" s6Start <| runPut (putTagN 0 0 numComms)
-  let mut prevCommAddr : Option Address := none
-  for _ in [:numComms.toNat] do
-    let eStart := (← get).idx
-    let addr : Address ← Serialize.get
-    let comm ← getComm
-    if let some prev := prevCommAddr then
-      if !(compare prev addr).isLT then
-        throw "Env.get: §6 comms not in strictly ascending address order"
-    prevCommAddr := some addr
-    env := { env with comms := env.comms.insert addr comm }
-    reserCheck "§6 comm" eStart <| runPut do
-      Serialize.put addr
-      putComm comm
-
-  let computedRoot := merkleTask.get
-  if computedRoot != storedRoot then
-    throw "Env.get: merkle root mismatch"
-
-  let st ← get
-  if st.idx != st.bytes.size then
-    throw s!"Env.get: {st.bytes.size - st.idx} trailing bytes after final section"
-
-  pure { env, namedRows, rowIdx, nameRev, backing }
+  let (env', circuitMeta) ← getEnvVerifiedTail env p.storedRoot p.merkleTask
+  pure { env := env', namedRows, rowIdx, nameRev, backing, circuitMeta }
 
 /-- Run the streaming verified lazy load over an image. -/
-def deEnvVerifiedLazy (bytes : ByteArray) : Except String LazyEnvParts :=
-  match getEnvVerifiedLazy.run { idx := 0, bytes } with
+def deEnvVerifiedLazy (bytes : ByteArray) (maxDepth : Nat := loadMaxDepth) :
+    Except String LazyEnvParts :=
+  match (getEnvVerifiedLazy maxDepth).run { idx := 0, bytes } with
   | .ok parts _ => .ok parts
+  | .error e _ => .error e
+
+/-- Verify-only streaming load: runs the full Header, §1 (blobs), §2 (consts),
+    §3 (anon_hints), §6 (comms), §7 (circuit_meta), merkle-root, and EOF gates
+    while retaining the decoded §2 `Constant`s in `LazyConstant.cache` and
+    framing cleanly past §4 (names) and §5 (named) without building name tables
+    or roundtripping per-name metadata. Leaves `names`, `named`, and `addrToName`
+    empty; callers that inspect names must use `deEnvVerifiedLazy`. -/
+def getEnvVerifiedForVerify (maxDepth : Nat := loadMaxDepth) : GetM Env := do
+  let p ← getEnvVerifiedPrefix maxDepth true
+
+  -- Skip Section 4 (Names): frame-check count and per-entry lengths without
+  -- building name tables or running topological sort.
+  let numNames := (← getTagN 0).value
+  for _ in [:numNames.toNat] do
+    let _ ← skipBytes 32
+    let tag ← getU8
+    match tag with
+    | 0 => pure ()
+    | 1 | 2 =>
+      let _ ← skipBytes 32
+      let len := (← getTagN 0).value
+      let _ ← skipBytes len.toNat
+    | t => throw s!"getNameComponent: invalid tag {t}"
+
+  -- Skip Section 5 (Named): frame-check count, indices, hints, and metadata
+  -- blob lengths without parsing or re-serializing per-name metadata.
+  let numNamed := (← getTagN 0).value
+  for _ in [:numNamed.toNat] do
+    let nameIdx := (← getTagN 0).value
+    if nameIdx.toNat ≥ numNames.toNat then
+      throw s!"Env.get: §5 name index {nameIdx} out of range \
+               ({numNames} names) — possibly a pre-compact-keys .ixe; \
+               recompile it"
+    let constRank := (← getTagN 0).value
+    if constRank.toNat ≥ p.constOrder.size then
+      throw s!"Env.get: §5 constant index {constRank} out of range \
+               ({p.constOrder.size} consts) — possibly a pre-compact-keys \
+               .ixe; recompile it"
+    let _ ← getFusedOptHint
+    let metaLen := (← getTagN 0).value
+    let _ ← skipBytes metaLen.toNat
+
+  let (env, _) ← getEnvVerifiedTail p.env p.storedRoot p.merkleTask
+  pure env
+
+/-- Run the verify-only streaming load (`getEnvVerifiedForVerify`) over an image. -/
+def deEnvVerifiedForVerify (bytes : ByteArray) (maxDepth : Nat := loadMaxDepth) :
+    Except String Env :=
+  match (getEnvVerifiedForVerify maxDepth).run { idx := 0, bytes } with
+  | .ok env _ => .ok env
   | .error e _ => .error e
 
 private def materializeNamedRange (parts : LazyEnvParts) (lo hi : Nat) :
@@ -2886,7 +3069,10 @@ private def materializeConstRange (constArr : Array (Address × LazyConstant)) (
   let mut out : Array (Address × LazyConstant) := Array.emptyWithCapacity (hi - lo)
   for i in [lo:hi] do
     let (addr, lc) := constArr[i]!
-    match lc.get with
+    let parsed : Except String Constant := match lc.cache with
+      | some c => .ok c
+      | none => deConstantAt lc.buf lc.off lc.len
+    match parsed with
     | .ok c => out := out.push (addr, { lc with cache := some c })
     | .error e =>
       throw s!"materializeAll: constant {reprStr (toString addr)}: {e}"
@@ -2941,22 +3127,37 @@ def LazyEnvParts.materializeAll (parts : LazyEnvParts) : Except String Env := do
         consts := consts.insert addr lc
     return { parts.env with named, consts }
 
-/-- Serialize an Env to bytes. Fails when the env is not
-    self-contained: §3 hints and §5 named entries are index-keyed on
-    the wire, so keys outside the stored consts/names are
-    unrepresentable (see `Env.putEnv`). -/
-def serEnv (env : Env) : Except String ByteArray :=
+/-- Serialize an Env to bytes with an optional unhashed §7 circuit-metadata
+    section. Fails when the env is not self-contained: §3 hints and §5 named
+    entries are index-keyed on the wire, so keys outside the stored
+    consts/names are unrepresentable (see `Env.putEnv`). -/
+def serEnvWithCircuitMeta (env : Env) (circuitMeta? : Option CircuitMeta) :
+    Except String ByteArray :=
   let tasks := Env.spawnPutTasks env
   let cap := env.consts.fold (fun acc _ lc => acc + 37 + lc.len)
     (env.blobs.fold (fun acc _ b => acc + 37 + b.size)
       (env.named.size * 64 + env.names.size * 48 +
         env.anonHints.size * 8 + env.comms.size * 97 + 128))
-  match (Env.putEnv env (some tasks)).run.run (ByteArray.emptyWithCapacity cap) with
+  match (Env.putEnv env (some tasks) circuitMeta?).run.run (ByteArray.emptyWithCapacity cap) with
   | (.ok _, bytes) => .ok bytes
   | (.error e, _) => .error e
 
+/-- Serialize an Env to bytes. Fails when the env is not
+    self-contained: §3 hints and §5 named entries are index-keyed on
+    the wire, so keys outside the stored consts/names are
+    unrepresentable (see `Env.putEnv`). -/
+def serEnv (env : Env) : Except String ByteArray :=
+  serEnvWithCircuitMeta env none
+
+/-- Deserialize an Env and its optional unhashed §7 circuit metadata from bytes
+    (full metadata, pure Lean). -/
+def deEnvWithCircuitMeta (bytes : ByteArray) (maxDepth : Nat := loadMaxDepth) :
+    Except String (Env × Option CircuitMeta) :=
+  runGet (Env.getEnvWithCircuitMeta maxDepth) bytes
+
 /-- Deserialize an Env from bytes (full metadata, pure Lean). -/
-def deEnv (bytes : ByteArray) : Except String Env := runGet Env.getEnv bytes
+def deEnv (bytes : ByteArray) (maxDepth : Nat := loadMaxDepth) : Except String Env :=
+  runGet (Env.getEnv maxDepth) bytes
 
 /-- Compute section sizes for debugging.
     Returns (blobs, consts, anonHints, names, named, comms). -/
@@ -3136,6 +3337,13 @@ opaque rsDeEnvLazyFFI : @& ByteArray → Except String RawEnvLazy
     lazy + metadata-light, over a resident buffer. -/
 def deEnvAnon (bytes : ByteArray) : Except String Env :=
   return (← rsDeEnvLazyFFI bytes).toEnv bytes
+
+/-- Check that every uncached constant record in `env` nests within `maxDepth`
+    (`Ix.Kernel.Admission.Depth.within`) before any caller decodes it. -/
+def Env.checkDepthWithin (env : Env) (maxDepth : Nat := loadMaxDepth) : Except String Unit := do
+  for (addr, lc) in env.consts do
+    unless lc.withinDepth maxDepth do
+      throw (depthLimitError maxDepth addr)
 
 /-- Anonymous-only deserialization: keep blobs + consts + anon_hints
     and stop — the metadata sections (names/named/comms) are laid out

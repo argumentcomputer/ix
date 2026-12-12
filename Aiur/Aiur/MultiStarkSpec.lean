@@ -5,7 +5,7 @@ import Mathlib.Tactic.FieldSimp
 import Mathlib.Tactic.Ring
 
 /-!
-# Formal Multi-STARK Lowering Specification & `lookup_groups::retune` LogUp Equivalence (`WS 2B-2`)
+# Formal Multi-STARK Lowering Specification & `lookup_groups::retune` LogUp Equivalence
 
 This module formalizes the Rust `.ixa` → `multi-stark` lowering layer
 (`crates/aiur/src/trace/stark.rs`, `grouping.rs`, `tables.rs`, `rom.rs`, and
@@ -41,11 +41,15 @@ This module formalizes the Rust `.ixa` → `multi-stark` lowering layer
      the lowered Multi-STARK AIR constraints + ROM membership implies
      `Plan.inspectRow` acceptance (and forces padding rows to have zero
      provide multiplicity).
-   - `lowered_trace_checkMemo_sound` & `lowered_trace_depth_sound_goldilocks`:
-     connects lowered Multi-STARK AIR + retuned LogUp satisfaction (with
-     `rows.length ≤ 2^39` and demand bound `< Goldilocks.order`) through
-     `Grouping.Plan.checkMemo` directly to
-     `Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_goldilocks`.
+   - `checkMemo_of_inspected_field_balance` & `depth_sound_of_inspected_field_balance_goldilocks`:
+     from rows that already pass the model row check (`hinsp : rows.mapM (plan.inspectRow rom) =
+     .ok inspected`) and a per-claim field balance over model messages (`hbal`, with an arbitrary
+     `provWeight`; `rows.length ≤ 2^39`, demand `< Goldilocks.order`), reach
+     `Grouping.Plan.checkMemo` and `Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_goldilocks`.
+     No lowered circuit, constraint polynomial or LogUp sum occurs in their statements: the steps
+     from lowered-AIR satisfaction and one batch-wide LogUp equation to `hinsp` and `hbal` are
+     assumed, not proved (formerly named `lowered_trace_checkMemo_sound` and
+     `lowered_trace_depth_sound_goldilocks`).
 
 Zero `sorry`, zero `native_decide`, standard axioms `[propext, Classical.choice, Quot.sound]` only.
 -/
@@ -67,8 +71,9 @@ def maxBatchRows : Nat := 2 ^ 39
 /-- Maximum LogUp chunk size matching `multi_stark::lookup::MAX_LOOKUP_GROUP`. -/
 def maxLookupGroup : Nat := 8
 
-/-- Goldilocks quadratic extension degree (`Fp2`). -/
-def goldilocksExtDegree : Nat := 2
+/-- Goldilocks extension degree of the shipped Protocol v6 adapter: the cubic extension `Fp^3`
+(`crates/aiur/src/trace/stark.rs`, `GoldilocksBlake3V6Config`). -/
+def goldilocksExtDegree : Nat := 3
 
 /-- Symbolic AIR expression matching `multi_stark::expr::Expr<Val>`. -/
 inductive AirExpr (F : Type) where
@@ -1648,11 +1653,11 @@ theorem exists_provider_of_goldilocks_balance
     (ZMod.natCast_eq_zero_iff d Library.U32.Goldilocks.modulus).mp hzero
   exact Nat.not_lt.mpr (Nat.le_of_dvd hpos hdvd) hlt
 
-/-- **Lowered Multi-STARK trace → `Grouping.Plan.checkMemo` soundness (Goldilocks):**
+/-- **Inspected rows + field balance → `Grouping.Plan.checkMemo` (Goldilocks):**
 Given extracted rows over a plan `plan` satisfying `plan.inspectRow` and Goldilocks
 field-level LogUp balance (under total dynamic demand `< Goldilocks.modulus`),
 there exist integer-weighted rows of identical length accepted by `plan.checkMemo`. -/
-theorem lowered_trace_checkMemo_sound
+theorem checkMemo_of_inspected_field_balance
     {source : Circuit.System Library.U32.Goldilocks.F} {id : String → Except String Nat}
     (plan : Grouping.Plan source id) (rom : WireROM Library.U32.Goldilocks.F)
     (root : Circuit.Message Library.U32.Goldilocks.F)
@@ -1695,10 +1700,11 @@ theorem lowered_trace_checkMemo_sound
   rw [Balance.weigh_balanced hcov]
   rfl
 
-/-- **End-to-End Multi-STARK Lowering → Certified Aiur Source Evaluation (Goldilocks):**
-Composes `Physical.Prepared.checkDepthPlan` (`WS 2B-1`) + `lowered_trace_checkMemo_sound`
-(`WS 2B-2`) + `Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_goldilocks`! -/
-theorem lowered_trace_depth_sound_goldilocks
+/-- **Inspected rows + field balance → certified Aiur source evaluation (Goldilocks).** No lowered
+AIR occurs in the statement (see the module header).
+Composes `Physical.Prepared.checkDepthPlan` + `checkMemo_of_inspected_field_balance`
++ `Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_goldilocks`! -/
+theorem depth_sound_of_inspected_field_balance_goldilocks
     {program : Aiur.Modules.Program Library.U32.Goldilocks.F}
     (prepared : Aiur.Modules.Prepared program) (compiled : ModulesArtifact prepared)
     (physical : Physical.Prepared compiled.circuit.artifact)
@@ -1742,7 +1748,7 @@ theorem lowered_trace_depth_sound_goldilocks
         compiled.specialized.program.enums) heap value result := by
   obtain ⟨certified, bits, activated⟩ := Physical.Prepared.checkDepthPlan_sound certOK
   obtain ⟨wrows, hlen, hchecked⟩ :=
-    lowered_trace_checkMemo_sound plan (Erasure.rawROM rom) root rows inspected
+    checkMemo_of_inspected_field_balance plan (Erasure.rawROM rom) root rows inspected
       hctx hinsp hdemLt provWeight hbal
   exact prepared.depth_grouped_activated_heap_sound_goldilocks compiled physical certified bits
     plan activated selected valid signed rooted outside (hlen ▸ bound) hchecked arguments decoded
@@ -2046,9 +2052,25 @@ theorem checked_padding_logup_sum_zero {sources : List (Circuit.Chip F)}
     (valid : Circuit.Satisfies checked.layout.constraints a)
     (off : checked.layout.activation.denote a = 0) :
     ungroupedLogUpSum (checked.layout.sends.map (evalGroupingLookup embed β γ a)) = 0 := by
-  have hsame := checked.padding_sound a valid off
-  have h := (samePackets_logup_sum_eq embed β γ hsame).2
-  simpa [ungroupedLogUpSum] using h
+  have hzero := checked.padding_sound a valid off
+  have hall : ∀ l ∈ checked.layout.sends.map (evalGroupingLookup embed β γ a), l.1 = 0 := by
+    intro l hl
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hl
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hs
+    have hsi := hzero i
+    simp only [Grouping.Layout.slot, List.getElem?_eq_getElem hi, Option.getD_some] at hsi
+    simp [evalGroupingLookup, hsi]
+  have hgo : ∀ ls : List (K × K), (∀ l ∈ ls, l.1 = 0) → ungroupedLogUpSum ls = 0 := by
+    intro ls
+    induction ls with
+    | nil => intro _; rfl
+    | cons x xs ih =>
+        intro h
+        have hx : x.1 = 0 := h x List.mem_cons_self
+        have htail := ih (fun y hy => h y (List.mem_cons_of_mem _ hy))
+        simp only [ungroupedLogUpSum, List.map_cons, List.sum_cons, hx, zero_mul, zero_add] at htail ⊢
+        exact htail
+  exact hgo _ hall
 
 end GroupingPacketLogUp
 
@@ -2779,7 +2801,504 @@ theorem vectorizedRom_telescopes_memseg (embed : F →+* E) (β γ : E)
 
 end VectorizedRomSoundness
 
-/-! ## 6. Axiom Audit Guards (`WS 2B-2`) -/
+/-! ## 5b. Policy-Aware Retune (`LookupGroupPolicy::FriAware`)
+
+Exact Lean mirror of `crates/aiur/src/trace/stark/lookup_groups.rs:retune_with_policy`
+(`LookupGroupPolicy`, `fri_opening_bytes`, `no_worse_than_with_fri`, `score_with_fri`).
+Added strictly alongside legacy `retune` without modifying any existing definition,
+reusing `balancedLookupOrder_perm` and `circuitLogUp_telescopes` to establish exact
+per-circuit and batch-wide LogUp equivalence with zero new math proofs. -/
+
+/-- Default per-byte FRI opening weight in leaf FFT-op equivalents matching
+`crates/aiur/src/trace/stark/lookup_groups.rs:DEFAULT_FRI_OP_WEIGHT`. -/
+def defaultFriOpWeight : Nat := 1000
+
+/-- Policy controlling how `retuneWithPolicy` trades higher quotient degree
+against narrower Stage-2 LogUp accumulator columns, matching
+`crates/aiur/src/trace/stark/lookup_groups.rs:LookupGroupPolicy`. -/
+inductive LookupGroupPolicy where
+  | fftDominance
+  | friAware
+  | friAwareWeighted (weight : Nat)
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+def LookupGroupPolicy.friOpWeight : LookupGroupPolicy → Nat
+  | .fftDominance => 0
+  | .friAware => defaultFriOpWeight
+  | .friAwareWeighted w => w
+
+/-- Per-shard FRI query + OOD opening bytes attributable to Stage-2 (`stage2`
+base-field columns, opened at 2 OOD points) and quotient (`quotient * qMult`
+base-field columns, opened at 1 OOD point), matching
+`crates/aiur/src/trace/stark/lookup_groups.rs:fri_opening_bytes`. -/
+def friOpeningBytes (stage2 quotient degree : Nat) (isZk : Bool) (numQueries : Nat) : Nat :=
+  let qMult := if isZk then degree * 2 else degree
+  let qCols := quotient * qMult
+  let s2ColBytes := (numQueries + degree * 2) * 8
+  let qColBytes := (numQueries + degree) * 8
+  stage2 * s2ColBytes + qCols * qColBytes
+
+/-- Quotient degree from max constraint degree with ZK flag, matching
+`crates/aiur/src/trace/stark/lookup_groups.rs:quotient_degree_from_max`. -/
+def quotientDegreeFromMaxWithZk (maxDeg : Nat) (isZk : Bool) : Nat :=
+  if isZk then nextPow2 (max maxDeg 1) else nextPow2 (max maxDeg 2 - 1)
+
+/-- Policy-aware FFT + FRI opening cost tuple matching
+`crates/aiur/src/trace/stark/lookup_groups.rs:FftCost`. -/
+structure FriFftCost where
+  one : Nat
+  two : Nat
+  slope : Nat
+  intercept : Nat
+  friBytes : Nat
+  deriving Repr, BEq, DecidableEq
+
+def FriFftCost.make (stage2 quotient blowup degree : Nat)
+    (isZk : Bool) (numQueries : Nat) : Option FriFftCost :=
+  if !isPow2 quotient || !isPow2 blowup then none
+  else
+    let logQ := Nat.log2 quotient
+    let logB := Nat.log2 blowup
+    let qMult := if isZk then degree * 2 else degree
+    let qd := quotient * qMult
+    let trace := (blowup + 1) * stage2
+    let slope := (blowup + 1) * (stage2 + qd)
+    let intercept := qd * (logQ + blowup * logB)
+    let one := trace + qd * (max logQ 1 + blowup * max logB 1)
+    let two := slope + intercept
+    let friBytes :=
+      if numQueries == 0 then 0
+      else friOpeningBytes stage2 quotient degree isZk numQueries
+    some ⟨one, two, slope, intercept, friBytes⟩
+
+def FriFftCost.noWorseThan (self other : FriFftCost) : Bool :=
+  decide (self.one ≤ other.one) && decide (self.two ≤ other.two) && decide (self.slope ≤ other.slope)
+
+def FriFftCost.noWorseThanWithFri (self other : FriFftCost) (friOpWeight : Nat) : Bool :=
+  if friOpWeight == 0 then
+    self.noWorseThan other
+  else if decide (self.slope > other.slope) ||
+      (self.slope == other.slope && decide (self.intercept > other.intercept)) then
+    false
+  else
+    let friSelf := self.friBytes * friOpWeight
+    let friOther := other.friBytes * friOpWeight
+    if self.one + friSelf > other.one + friOther then
+      false
+    else if self.intercept ≤ other.intercept then
+      decide (self.two * 2 + friSelf ≤ other.two * 2 + friOther)
+    else
+      let ds := other.slope - self.slope
+      let di := self.intercept - other.intercept
+      let kMax := di / ds
+      if kMax ≥ 120 then
+        false
+      else
+        let checkRange := (List.range kMax).all fun j =>
+          let k := j + 1
+          let rem := di - ds * k
+          decide ((2 ^ k) * rem + friSelf ≤ friOther)
+        if !checkRange then
+          false
+        else if friSelf > friOther then
+          let kFirst := kMax + 1
+          if kFirst < 120 then
+            let gainPerRow := ds * kFirst - di
+            let leafGain := (2 ^ kFirst) * gainPerRow
+            decide (friSelf - friOther ≤ leafGain)
+          else
+            true
+        else
+          true
+
+def FriFftCost.scoreKey (self : FriFftCost) (friOpWeight : Nat) : Nat × Nat × Nat × Nat :=
+  if friOpWeight == 0 then
+    (self.slope, self.intercept, self.one, 0)
+  else
+    (self.slope, self.friBytes, self.intercept, self.one)
+
+def FriFftCost.scoreLt (self other : FriFftCost) (friOpWeight : Nat) : Bool :=
+  tuple4Lt (self.scoreKey friOpWeight) (other.scoreKey friOpWeight)
+
+def FriFftCost.scoreEq (self other : FriFftCost) (friOpWeight : Nat) : Bool :=
+  self.scoreKey friOpWeight == other.scoreKey friOpWeight
+
+private def makePolicyCost (stage2 quotient blowup degree : Nat)
+    (isZk : Bool) (numQueries friWeight : Nat) : Option FriFftCost :=
+  if friWeight == 0 then
+    FriFftCost.make stage2 quotient blowup degree false 0
+  else
+    FriFftCost.make stage2 quotient blowup degree isZk numQueries
+
+private abbrev PolicyRetuneCandidate := Nat × FriFftCost × Nat × Option (List Nat)
+
+private def recordPolicyCandidate (friWeight : Nat) (byQ : List PolicyRetuneCandidate)
+    (quotient : Nat) (cost : FriFftCost) (group : Nat) (order : Option (List Nat)) :
+    List PolicyRetuneCandidate :=
+  match byQ.findIdx? (fun e => e.1 == quotient) with
+  | none => byQ ++ [(quotient, cost, group, order)]
+  | some idx =>
+      match byQ[idx]? with
+      | none => byQ
+      | some (_, prevCost, _, prevOrder) =>
+          let better := cost.scoreLt prevCost friWeight ||
+            (cost.scoreEq prevCost friWeight && order.isNone && prevOrder.isSome)
+          if better then byQ.set idx (quotient, cost, group, order) else byQ
+
+private def addPlainPolicyCandidate (numLookups userMax blowup extDegree : Nat)
+    (isZk : Bool) (numQueries friWeight : Nat)
+    (degs : List (Nat × Nat)) (acc : List PolicyRetuneCandidate) (g0 : Nat) :
+    List PolicyRetuneCandidate :=
+  let group := g0 + 1
+  let maxDeg := max userMax (logupMaxDegreeForDegs degs group)
+  let quotient := quotientDegreeFromMaxWithZk maxDeg isZk
+  if quotient > blowup then acc
+  else match makePolicyCost (stage2Width numLookups group extDegree) quotient blowup extDegree
+      isZk numQueries friWeight with
+    | none => acc
+    | some cost => recordPolicyCandidate friWeight acc quotient cost group none
+
+private def addBalancedPolicyCandidate (numLookups userMax blowup extDegree : Nat)
+    (isZk : Bool) (numQueries friWeight : Nat)
+    (degs : List (Nat × Nat)) (acc : List PolicyRetuneCandidate) (g0 : Nat) :
+    List PolicyRetuneCandidate :=
+  let group := g0 + 2
+  let order := balancedLookupOrder degs group
+  let maxDeg := max userMax (logupMaxDegreeForOrder degs order group)
+  let quotient := quotientDegreeFromMaxWithZk maxDeg isZk
+  if quotient > blowup then acc
+  else match makePolicyCost (stage2Width numLookups group extDegree) quotient blowup extDegree
+      isZk numQueries friWeight with
+    | none => acc
+    | some cost => recordPolicyCandidate friWeight acc quotient cost group (some order)
+
+private def selectBestPolicyCandidate (friWeight : Nat) (sorted : List PolicyRetuneCandidate)
+    (initialCost : FriFftCost) (initialGroup : Nat) : FriFftCost × Nat × Option (List Nat) :=
+  sorted.foldl (fun (bestCost, bestGroup, bestOrder) (_, cost, group, order) =>
+    if cost.noWorseThanWithFri bestCost friWeight && cost.scoreLt bestCost friWeight then
+      (cost, group, order)
+    else (bestCost, bestGroup, bestOrder)) (initialCost, initialGroup, none)
+
+private def retunePolicySortedCandidates (numLookups userMax blowup extDegree : Nat)
+    (isZk : Bool) (numQueries friWeight : Nat)
+    (degs : List (Nat × Nat)) : List PolicyRetuneCandidate :=
+  let maxGroup := max 1 (min numLookups maxLookupGroup)
+  let byQ1 := (List.range maxGroup).foldl
+    (addPlainPolicyCandidate numLookups userMax blowup extDegree isZk numQueries friWeight degs) []
+  let byQ2 :=
+    if !hasMixedDegs degs then byQ1
+    else (List.range (maxGroup - 1)).foldl
+      (addBalancedPolicyCandidate numLookups userMax blowup extDegree isZk numQueries friWeight degs) byQ1
+  byQ2.mergeSort (fun a b => a.1 ≤ b.1)
+
+/-- Exact Lean mirror of `crates/aiur/src/trace/stark/lookup_groups.rs:retune_with_policy`.
+Supports `LookupGroupPolicy.fftDominance` (exact legacy `retune`) as well as
+`LookupGroupPolicy.friAware` and `LookupGroupPolicy.friAwareWeighted`. -/
+def retuneWithPolicy {F : Type} [Ring F] [DecidableEq F] (c : CompiledCircuit F) (blowup : Nat)
+    (extDegree : Nat := goldilocksExtDegree)
+    (isZk : Bool := false) (numQueries : Nat := 128)
+    (policy : LookupGroupPolicy := .fftDominance) : CompiledCircuit F :=
+  let friWeight := policy.friOpWeight
+  match makePolicyCost c.stage2Width (quotientDegreeFromMaxWithZk c.maxConstraintDegree isZk)
+      blowup extDegree isZk numQueries friWeight with
+  | none => c
+  | some initialCost =>
+      let degs := lookupDegrees c.lookups
+      let sorted := retunePolicySortedCandidates c.lookups.length c.userMaxDegree blowup extDegree
+        isZk numQueries friWeight degs
+      let (_, bestGroup, bestOrder) :=
+        selectBestPolicyCandidate friWeight sorted initialCost c.lookupGroupSize
+      let newLookups :=
+        match bestOrder with
+        | none => c.lookups
+        | some order =>
+            letI : Inhabited (AirLookup F) := ⟨⟨.const 0, []⟩⟩
+            permuteBy c.lookups order
+      let newDegs := lookupDegrees newLookups
+      let newMaxDeg := max c.userMaxDegree (logupMaxDegreeForDegs newDegs bestGroup)
+      { c with
+        lookups := newLookups
+        lookupGroupSize := bestGroup
+        stage2Width := stage2Width newLookups.length bestGroup extDegree
+        constraintCount := c.constraints.length + logupConstraintCount newLookups.length bestGroup extDegree
+        maxConstraintDegree := newMaxDeg }
+
+private def PolicyCandidatesPerm (n : Nat) (cs : List PolicyRetuneCandidate) : Prop :=
+  ∀ e ∈ cs, ∀ o, e.2.2.2 = some o → o.Perm (List.range n)
+
+private theorem recordPolicyCandidate_perm {n friWeight : Nat} {byQ : List PolicyRetuneCandidate}
+    {q : Nat} {cost : FriFftCost} {g : Nat} {ord : Option (List Nat)}
+    (hbyQ : PolicyCandidatesPerm n byQ) (hord : ∀ o, ord = some o → o.Perm (List.range n)) :
+    PolicyCandidatesPerm n (recordPolicyCandidate friWeight byQ q cost g ord) := by
+  unfold recordPolicyCandidate
+  cases hidx : byQ.findIdx? (fun e => e.1 == q) with
+  | none =>
+      simp only
+      intro e he o ho
+      rcases List.mem_append.mp he with h | h
+      · exact hbyQ e h o ho
+      · simp only [List.mem_singleton] at h
+        subst h
+        exact hord o ho
+  | some idx =>
+      simp only
+      cases hget : byQ[idx]? with
+      | none => exact hbyQ
+      | some entry =>
+          rcases entry with ⟨_, prevCost, _, prevOrder⟩
+          dsimp only
+          split_ifs
+          · intro e he o ho
+            rcases mem_of_mem_set he with h | h
+            · exact hbyQ e h o ho
+            · subst h
+              exact hord o ho
+          · exact hbyQ
+
+private theorem addPlainPolicyCandidate_perm {n userMax blowup extDegree : Nat}
+    {isZk : Bool} {numQueries friWeight : Nat}
+    {degs : List (Nat × Nat)} {acc : List PolicyRetuneCandidate} {g0 : Nat}
+    (hacc : PolicyCandidatesPerm n acc) :
+    PolicyCandidatesPerm n
+      (addPlainPolicyCandidate n userMax blowup extDegree isZk numQueries friWeight degs acc g0) := by
+  unfold addPlainPolicyCandidate
+  dsimp only
+  split_ifs
+  · exact hacc
+  · split
+    · exact hacc
+    · exact recordPolicyCandidate_perm hacc (fun _ h => by cases h)
+
+private theorem addBalancedPolicyCandidate_perm {n userMax blowup extDegree : Nat}
+    {isZk : Bool} {numQueries friWeight : Nat}
+    {degs : List (Nat × Nat)} (hlen : degs.length = n)
+    {acc : List PolicyRetuneCandidate} {g0 : Nat}
+    (hacc : PolicyCandidatesPerm n acc) :
+    PolicyCandidatesPerm n
+      (addBalancedPolicyCandidate n userMax blowup extDegree isZk numQueries friWeight degs acc g0) := by
+  unfold addBalancedPolicyCandidate
+  dsimp only
+  split_ifs
+  · exact hacc
+  · split
+    · exact hacc
+    · refine recordPolicyCandidate_perm hacc (fun o ho => ?_)
+      cases ho
+      simpa [hlen] using balancedLookupOrder_perm degs (g0 + 2)
+
+private theorem foldl_policyCandidatesPerm {n : Nat}
+    {f : List PolicyRetuneCandidate → Nat → List PolicyRetuneCandidate}
+    (hstep : ∀ acc g, PolicyCandidatesPerm n acc → PolicyCandidatesPerm n (f acc g)) :
+    ∀ (xs : List Nat) (acc : List PolicyRetuneCandidate),
+      PolicyCandidatesPerm n acc → PolicyCandidatesPerm n (xs.foldl f acc)
+  | [], _, hacc => hacc
+  | x :: xs, acc, hacc => foldl_policyCandidatesPerm hstep xs (f acc x) (hstep acc x hacc)
+
+private theorem retunePolicySortedCandidates_perm {n userMax blowup extDegree : Nat}
+    {isZk : Bool} {numQueries friWeight : Nat}
+    {degs : List (Nat × Nat)} (hlen : degs.length = n) :
+    PolicyCandidatesPerm n
+      (retunePolicySortedCandidates n userMax blowup extDegree isZk numQueries friWeight degs) := by
+  unfold retunePolicySortedCandidates
+  dsimp only
+  intro e he o ho
+  have hmem := (List.mergeSort_perm _ _).subset he
+  have h1 : PolicyCandidatesPerm n
+      ((List.range (max 1 (min n maxLookupGroup))).foldl
+        (addPlainPolicyCandidate n userMax blowup extDegree isZk numQueries friWeight degs) []) :=
+    foldl_policyCandidatesPerm (fun _ _ h => addPlainPolicyCandidate_perm h) _ [] (fun _ h => by cases h)
+  by_cases hmix : (!hasMixedDegs degs) = true
+  · simp only [hmix, ↓reduceIte] at hmem
+    exact h1 e hmem o ho
+  · simp only [hmix, ↓reduceIte] at hmem
+    exact (foldl_policyCandidatesPerm (fun _ _ h => addBalancedPolicyCandidate_perm hlen h) _ _ h1) e hmem o ho
+
+private theorem selectBestPolicyCandidate_perm {n friWeight : Nat}
+    (sorted : List PolicyRetuneCandidate)
+    (initCost : FriFftCost) (initGroup : Nat) (hsorted : PolicyCandidatesPerm n sorted) :
+    ∀ o, (selectBestPolicyCandidate friWeight sorted initCost initGroup).2.2 = some o →
+      o.Perm (List.range n) := by
+  unfold selectBestPolicyCandidate
+  suffices ∀ (xs : List PolicyRetuneCandidate) (init : FriFftCost × Nat × Option (List Nat)),
+      PolicyCandidatesPerm n xs →
+      (∀ o, init.2.2 = some o → o.Perm (List.range n)) →
+      ∀ o, (xs.foldl (fun (bestCost, bestGroup, bestOrder) (_, cost, group, order) =>
+        if cost.noWorseThanWithFri bestCost friWeight && cost.scoreLt bestCost friWeight then
+          (cost, group, order)
+        else (bestCost, bestGroup, bestOrder)) init).2.2 = some o → o.Perm (List.range n) from
+    this sorted (initCost, initGroup, none) hsorted (fun _ h => by cases h)
+  intro xs
+  induction xs with
+  | nil => intro init _ hinit; exact hinit
+  | cons x xs ih =>
+      intro init hxs hinit
+      simp only [List.foldl_cons]
+      apply ih
+      · intro e he; exact hxs e (List.mem_cons_of_mem _ he)
+      · rcases init with ⟨bc, bg, bo⟩
+        rcases x with ⟨q, cost, g, ord⟩
+        dsimp only
+        split_ifs
+        · exact hxs (q, cost, g, ord) List.mem_cons_self
+        · exact hinit
+
+/-- **Structural & permutation preservation of `lookup_groups::retune_with_policy`:**
+For any `LookupGroupPolicy` (`fftDominance`, `friAware`, `friAwareWeighted`), `isZk`,
+and `numQueries`, `retuneWithPolicy` preserves `mainWidth`, `preprocessed`, `constraints`,
+and replaces `lookups` with a genuine `List.Perm` of the original `lookups`. -/
+theorem retuneWithPolicy_lookups_perm {F : Type} [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (blowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy) :
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).lookups.Perm c.lookups ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).mainWidth = c.mainWidth ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).preprocessed = c.preprocessed ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).constraints = c.constraints := by
+  unfold retuneWithPolicy
+  dsimp only
+  cases hcost : makePolicyCost c.stage2Width
+      (quotientDegreeFromMaxWithZk c.maxConstraintDegree isZk)
+      blowup extDegree isZk numQueries policy.friOpWeight with
+  | none => exact ⟨List.Perm.refl _, rfl, rfl, rfl⟩
+  | some initialCost =>
+      dsimp only
+      have hdegsLen : (lookupDegrees c.lookups).length = c.lookups.length := by
+        simp [lookupDegrees]
+      have hSorted := retunePolicySortedCandidates_perm (userMax := c.userMaxDegree)
+        (blowup := blowup) (extDegree := extDegree)
+        (isZk := isZk) (numQueries := numQueries) (friWeight := policy.friOpWeight) hdegsLen
+      have hSel := selectBestPolicyCandidate_perm (friWeight := policy.friOpWeight)
+        _ initialCost c.lookupGroupSize hSorted
+      refine ⟨?_, rfl, rfl, rfl⟩
+      cases hbo : (selectBestPolicyCandidate policy.friOpWeight
+          (retunePolicySortedCandidates c.lookups.length c.userMaxDegree blowup extDegree
+            isZk numQueries policy.friOpWeight (lookupDegrees c.lookups))
+          initialCost c.lookupGroupSize).2.2 with
+      | none => exact List.Perm.refl _
+      | some order =>
+          letI : Inhabited (AirLookup F) := ⟨⟨.const 0, []⟩⟩
+          exact permuteBy_perm (hSel order hbo)
+
+/-- **Headline LogUp Equivalence of `lookup_groups::retune_with_policy` (per-circuit):**
+For any `LookupGroupPolicy` (including `LookupGroupPolicy.friAware`), `isZk`, and
+`numQueries`, if a trace of height `H > 0` with nonzero lookup denominators satisfies
+the retuned grouped LogUp constraints, then `accFinal - accInitial` equals the exact
+ungrouped, unpermuted LogUp rational sum of `c.lookups`. -/
+theorem retuneWithPolicy_logup_equiv {F K : Type} [Ring F] [DecidableEq F] [Field K]
+    (c : CompiledCircuit F) (blowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy)
+    (embed : F → K) (β γ : K)
+    (H : Nat)
+    (mainRow nextRow prepRow : Nat → Nat → F) (isFirst isLast isTrans : Nat → F)
+    (acc : Nat → Nat → K) (accInitial accFinal : K)
+    (hsat : CircuitLogUpSatisfied H
+      (fun r => chunkList (retuneWithPolicy c blowup extDegree isZk numQueries policy).lookupGroupSize
+        ((retuneWithPolicy c blowup extDegree isZk numQueries policy).lookups.map fun l =>
+          evalLookup embed β γ (mainRow r) (nextRow r) (prepRow r)
+            (isFirst r) (isLast r) (isTrans r) l))
+      acc accInitial accFinal)
+    (hne : ∀ r < H, ∀ l ∈ c.lookups,
+      (evalLookup embed β γ (mainRow r) (nextRow r) (prepRow r)
+        (isFirst r) (isLast r) (isTrans r) l).2 ≠ 0) :
+    accFinal - accInitial =
+      ((List.range H).map fun r =>
+        ungroupedLogUpSum (c.lookups.map fun l =>
+          evalLookup embed β γ (mainRow r) (nextRow r) (prepRow r)
+            (isFirst r) (isLast r) (isTrans r) l)).sum := by
+  let evalRow : Nat → AirLookup F → K × K := fun r l =>
+    evalLookup embed β γ (mainRow r) (nextRow r) (prepRow r) (isFirst r) (isLast r) (isTrans r) l
+  have hperm : (retuneWithPolicy c blowup extDegree isZk numQueries policy).lookups.Perm c.lookups :=
+    (retuneWithPolicy_lookups_perm c blowup extDegree isZk numQueries policy).1
+  have hneChunks : ∀ r < H,
+      ∀ ch ∈ chunkList (retuneWithPolicy c blowup extDegree isZk numQueries policy).lookupGroupSize
+          ((retuneWithPolicy c blowup extDegree isZk numQueries policy).lookups.map (evalRow r)),
+        ∀ t ∈ ch, t.2 ≠ 0 := by
+    intro r hr ch hch t ht
+    have htFlat : t ∈ (chunkList (retuneWithPolicy c blowup extDegree isZk numQueries policy).lookupGroupSize
+        ((retuneWithPolicy c blowup extDegree isZk numQueries policy).lookups.map (evalRow r))).flatten :=
+      List.mem_flatten.mpr ⟨ch, hch, ht⟩
+    rw [chunkList_flatten] at htFlat
+    obtain ⟨l, hl, rfl⟩ := List.mem_map.mp htFlat
+    exact hne r hr l (hperm.subset hl)
+  rw [circuitLogUp_telescopes hsat hneChunks]
+  congr 1
+  apply List.map_congr_left
+  intro r _
+  rw [chunkList_flatten]
+  exact ungroupedLogUpSum_perm (hperm.map (evalRow r))
+
+/-- **Batch-wide LogUp Equivalence of `lookup_groups::retune_with_policy`:**
+if a batch of policy-retuned circuits chains its global LogUp accumulator from `0` to `0`,
+then the exact ungrouped, unpermuted global LogUp rational sum vanishes. -/
+theorem retuneWithPolicy_batch_logup_equiv {F K : Type} [Ring F] [DecidableEq F] [Field K]
+    {n : Nat}
+    (circuits : Fin n → CompiledCircuit F) (blowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy)
+    (embed : F → K) (β γ : K)
+    (H : Fin n → Nat)
+    (mainRow nextRow prepRow : (i : Fin n) → Nat → Nat → F)
+    (isFirst isLast isTrans : (i : Fin n) → Nat → F)
+    (acc : (i : Fin n) → Nat → Nat → K) (accInitial accFinal : Fin n → K)
+    (hsat : ∀ i : Fin n,
+      CircuitLogUpSatisfied (H i)
+        (fun r => chunkList (retuneWithPolicy (circuits i) blowup extDegree isZk numQueries policy).lookupGroupSize
+          ((retuneWithPolicy (circuits i) blowup extDegree isZk numQueries policy).lookups.map fun l =>
+            evalLookup embed β γ (mainRow i r) (nextRow i r) (prepRow i r)
+              (isFirst i r) (isLast i r) (isTrans i r) l))
+        (acc i) (accInitial i) (accFinal i))
+    (hne : ∀ i : Fin n, ∀ r < H i, ∀ l ∈ (circuits i).lookups,
+      (evalLookup embed β γ (mainRow i r) (nextRow i r) (prepRow i r)
+        (isFirst i r) (isLast i r) (isTrans i r) l).2 ≠ 0)
+    (hbalance : ((List.finRange n).map fun i => accFinal i - accInitial i).sum = 0) :
+    ((List.finRange n).map fun i =>
+      ((List.range (H i)).map fun r =>
+        ungroupedLogUpSum ((circuits i).lookups.map fun l =>
+          evalLookup embed β γ (mainRow i r) (nextRow i r) (prepRow i r)
+            (isFirst i r) (isLast i r) (isTrans i r) l)).sum).sum = 0 := by
+  rw [← hbalance]
+  congr 1
+  apply List.map_congr_left
+  intro i _
+  exact (retuneWithPolicy_logup_equiv (circuits i) blowup extDegree isZk numQueries policy
+    embed β γ (H i) (mainRow i) (nextRow i) (prepRow i) (isFirst i) (isLast i) (isTrans i)
+    (acc i) (accInitial i) (accFinal i) (hsat i) (hne i)).symm
+
+private def testFriAwareRetuneSpecParity : Bool :=
+  let linPush (col : Nat) : AirLookup Library.U32.Goldilocks.F :=
+    AirLookup.push (.main 0) [.main col]
+  let quadPush (col : Nat) : AirLookup Library.U32.Goldilocks.F :=
+    AirLookup.push (.main 0) [.mul (.main col) (.main col)]
+  let mk (w : Nat) (ls : List (AirLookup Library.U32.Goldilocks.F)) :=
+    compileCircuit { name := "t", mainWidth := w, lookups := ls } 3
+  let c10 := mk 2 (List.replicate 10 (linPush 1))
+  let c11 := mk 2 (List.replicate 11 (linPush 1))
+  let c20 := mk 2 (List.replicate 20 (linPush 1))
+  let c6q := mk 3 (List.replicate 6 (quadPush 1))
+  let cMix := mk 4 [linPush 1, quadPush 2, linPush 3]
+  let runFft (c : CompiledCircuit Library.U32.Goldilocks.F) :=
+    retuneWithPolicy c 4 3 false 128 .fftDominance
+  let runFri (c : CompiledCircuit Library.U32.Goldilocks.F) :=
+    retuneWithPolicy c 4 3 false 128 .friAware
+  let summary (c : CompiledCircuit Library.U32.Goldilocks.F) :=
+    (c.lookupGroupSize, c.quotientDegree, c.stage2Width)
+  let friDelta11 :=
+    friOpeningBytes 18 2 3 false 128 - friOpeningBytes 9 4 3 false 128
+  let friDelta20 :=
+    friOpeningBytes 30 2 3 false 128 - friOpeningBytes 15 4 3 false 128
+  friDelta11 == 3360 && friDelta20 == 9792 &&
+    summary (runFft c10) == (2, 2, 15) && summary (runFri c10) == (2, 2, 15) &&
+    summary (runFft c11) == (2, 2, 18) && summary (runFri c11) == (4, 4, 9) &&
+    summary (runFft c20) == (2, 2, 30) && summary (runFri c20) == (4, 4, 15) &&
+    summary (runFft c6q) == (1, 2, 18) && summary (runFri c6q) == (2, 4, 9) &&
+    runFft c10 == retune c10 4 3 &&
+    runFft c11 == retune c11 4 3 &&
+    runFft c20 == retune c20 4 3 &&
+    runFft c6q == retune c6q 4 3 &&
+    runFft cMix == retune cMix 4 3 &&
+    runFri cMix == retune cMix 4 3
+
+#guard testFriAwareRetuneSpecParity
+
+/-! ## 6. Axiom Audit Guards -/
 
 /-- info: 'Aiur.MultiStarkSpec.AirExpr.eval_fold' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
@@ -2821,13 +3340,13 @@ end VectorizedRomSoundness
 #guard_msgs (whitespace := lax) in
 #print axioms lowerGroupLayout_row_sound
 
-/-- info: 'Aiur.MultiStarkSpec.lowered_trace_checkMemo_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.checkMemo_of_inspected_field_balance' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms lowered_trace_checkMemo_sound
+#print axioms checkMemo_of_inspected_field_balance
 
-/-- info: 'Aiur.MultiStarkSpec.lowered_trace_depth_sound_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.depth_sound_of_inspected_field_balance_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms lowered_trace_depth_sound_goldilocks
+#print axioms depth_sound_of_inspected_field_balance_goldilocks
 
 /-- info: 'Aiur.MultiStarkSpec.samePackets_logup_sum_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -2864,5 +3383,259 @@ end VectorizedRomSoundness
 /-- info: 'Aiur.MultiStarkSpec.vectorizedRom_telescopes_memseg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms vectorizedRom_telescopes_memseg
+
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_lookups_perm' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms retuneWithPolicy_lookups_perm
+
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_logup_equiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms retuneWithPolicy_logup_equiv
+
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_batch_logup_equiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms retuneWithPolicy_batch_logup_equiv
+
+end Aiur.MultiStarkSpec
+
+namespace Aiur.MultiStarkSpec
+
+open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
+
+/-! ## 7. Policy- & ZK-Aware Full-System Lowering (`S7-08`) -/
+
+/-- Policy- and ZK-aware counterpart of `lowerFullSystem`: lowers functions,
+fixed tables, and ROM circuits in exact `crates/aiur/src/trace/stark.rs:360-404`
+order, compiling each circuit and running `retuneWithPolicy` with
+`blowup = 2^logBlowup` (supporting `v6-zk` and `LookupGroupPolicy.friAware`).
+Defaults (`isZk := false`, `numQueries := 128`, `policy := .fftDominance`) match
+legacy `lowerFullSystem`. -/
+def lowerFullSystemWithPolicy {F : Type} [Field F] [DecidableEq F] {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (romLayout : RomLayout := .vectorized)
+    (isZk : Bool := false) (numQueries : Nat := 128)
+    (policy : LookupGroupPolicy := .fftDominance) :
+    List (CompiledCircuit F) :=
+  let blowup := 2 ^ logBlowup
+  let inputs :=
+    lowerPlanFunctionsOrdered callableId plan ++
+    lowerFixedTables (F := F) fixedMaps logBlowup ++
+    lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout
+  inputs.map fun inp =>
+    retuneWithPolicy (compileCircuit inp extDegree) blowup extDegree isZk numQueries policy
+
+/-- `retuneWithPolicy` leaves the compiled AIR constraint list completely unchanged
+for every `isZk`, `numQueries`, and `LookupGroupPolicy`. -/
+theorem retuneWithPolicy_constraints_eq {F : Type} [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (blowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy) :
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).constraints = c.constraints :=
+  (retuneWithPolicy_lookups_perm c blowup extDegree isZk numQueries policy).2.2.2
+
+/-- `retuneWithPolicy` preserves all structural AIR metadata (`name`, `mainWidth`,
+`preprocessed` — hence `preprocessed.width` and `preprocessed.height` —
+`constraints`, and `userMaxDegree`) and replaces `lookups` with a genuine
+`List.Perm` of `c.lookups`. Consequently `CircuitRowSatisfied` and
+`circuitRowLedger` are invariant across `isZk`, `numQueries`, and `policy`. -/
+theorem retuneWithPolicy_metadata_eq {F : Type} [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (blowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy) :
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).name = c.name ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).mainWidth = c.mainWidth ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).preprocessed = c.preprocessed ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).preprocessed.width = c.preprocessed.width ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).preprocessed.height = c.preprocessed.height ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).constraints = c.constraints ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).userMaxDegree = c.userMaxDegree ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).lookups.Perm c.lookups := by
+  have h := retuneWithPolicy_lookups_perm c blowup extDegree isZk numQueries policy
+  have hmeta :
+      (retuneWithPolicy c blowup extDegree isZk numQueries policy).name = c.name ∧
+      (retuneWithPolicy c blowup extDegree isZk numQueries policy).userMaxDegree = c.userMaxDegree := by
+    unfold retuneWithPolicy
+    dsimp only
+    cases makePolicyCost c.stage2Width
+        (quotientDegreeFromMaxWithZk c.maxConstraintDegree isZk)
+        blowup extDegree isZk numQueries policy.friOpWeight <;> exact ⟨rfl, rfl⟩
+  exact ⟨hmeta.1, h.2.1, h.2.2.1, congrArg PreprocessedShape.width h.2.2.1,
+    congrArg PreprocessedShape.height h.2.2.1, h.2.2.2, hmeta.2, h.1⟩
+
+/-- Direct comparison between `retuneWithPolicy` and legacy `retune` on the same
+compiled circuit: identical `name`, `mainWidth`, `preprocessed`, `constraints`,
+and `userMaxDegree`, and permuted `lookups`. -/
+theorem retuneWithPolicy_vs_retune_metadata {F : Type} [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (blowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy) :
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).name =
+      (retune c blowup extDegree).name ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).mainWidth =
+      (retune c blowup extDegree).mainWidth ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).preprocessed =
+      (retune c blowup extDegree).preprocessed ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).constraints =
+      (retune c blowup extDegree).constraints ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).userMaxDegree =
+      (retune c blowup extDegree).userMaxDegree ∧
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).lookups.Perm
+      (retune c blowup extDegree).lookups := by
+  have hp := retuneWithPolicy_metadata_eq c blowup extDegree isZk numQueries policy
+  have hr := retune_lookups_perm c blowup extDegree
+  have hrmeta : (retune c blowup extDegree).name = c.name ∧
+      (retune c blowup extDegree).userMaxDegree = c.userMaxDegree := by
+    unfold retune
+    cases FftCost.make c.stage2Width c.quotientDegree blowup extDegree <;> exact ⟨rfl, rfl⟩
+  exact ⟨hp.1.trans hrmeta.1.symm, hp.2.1.trans hr.2.1.symm, hp.2.2.1.trans hr.2.2.1.symm,
+    hp.2.2.2.2.2.1.trans hr.2.2.2.symm, hp.2.2.2.2.2.2.1.trans hrmeta.2.symm,
+    hp.2.2.2.2.2.2.2.trans hr.1.symm⟩
+
+/-- Exact slice decomposition of `lowerFullSystemWithPolicy` into function,
+fixed-table, and ROM compiled circuits (matching `lowerFullSystem`). -/
+theorem lowerFullSystemWithPolicy_eq_append {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (romLayout : RomLayout := .vectorized)
+    (isZk : Bool := false) (numQueries : Nat := 128)
+    (policy : LookupGroupPolicy := .fftDominance) :
+    lowerFullSystemWithPolicy callableId plan fixedMaps romWidths logBlowup segmented
+      extDegree romLayout isZk numQueries policy =
+      (lowerPlanFunctionsOrdered callableId plan).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy) ++
+      (lowerFixedTables (F := F) fixedMaps logBlowup).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy) ++
+      (lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy) := by
+  simp [lowerFullSystemWithPolicy, List.map_append]
+
+/-- `lowerFullSystemWithPolicy` has the exact same total circuit count as
+`lowerFullSystem`, decomposing cleanly into function, fixed-table, and ROM slices. -/
+theorem lowerFullSystemWithPolicy_length_eq {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (romLayout : RomLayout := .vectorized)
+    (isZk : Bool := false) (numQueries : Nat := 128)
+    (policy : LookupGroupPolicy := .fftDominance) :
+    (lowerFullSystemWithPolicy callableId plan fixedMaps romWidths logBlowup segmented
+      extDegree romLayout isZk numQueries policy).length =
+    (lowerFullSystem callableId plan fixedMaps romWidths logBlowup segmented
+      extDegree romLayout).length := by
+  simp [lowerFullSystemWithPolicy, lowerFullSystem]
+
+/-- Explicit `take` / `drop` slice decomposition of `lowerFullSystemWithPolicy`
+into function, fixed-table, and ROM circuits. -/
+theorem lowerFullSystemWithPolicy_slices {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (romLayout : RomLayout := .vectorized)
+    (isZk : Bool := false) (numQueries : Nat := 128)
+    (policy : LookupGroupPolicy := .fftDominance) :
+    let cs := lowerFullSystemWithPolicy callableId plan fixedMaps romWidths logBlowup segmented
+      extDegree romLayout isZk numQueries policy
+    let fns := lowerPlanFunctionsOrdered callableId plan
+    let tbls := lowerFixedTables (F := F) fixedMaps logBlowup
+    let roms := lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout
+    let f := fun inp : CircuitInput F =>
+      retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+        isZk numQueries policy
+    cs.take fns.length = fns.map f ∧
+    (cs.drop fns.length).take tbls.length = tbls.map f ∧
+    cs.drop (fns.length + tbls.length) = roms.map f := by
+  dsimp only
+  rw [lowerFullSystemWithPolicy_eq_append callableId plan fixedMaps romWidths logBlowup segmented
+      extDegree romLayout isZk numQueries policy, List.append_assoc]
+  refine ⟨?_, ?_, ?_⟩
+  · have hlen : ((lowerPlanFunctionsOrdered callableId plan).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy)).length = (lowerPlanFunctionsOrdered callableId plan).length :=
+      List.length_map ..
+    rw [← hlen, List.take_left]
+  · have hlen1 : ((lowerPlanFunctionsOrdered callableId plan).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy)).length = (lowerPlanFunctionsOrdered callableId plan).length :=
+      List.length_map ..
+    have hlen2 : ((lowerFixedTables (F := F) fixedMaps logBlowup).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy)).length = (lowerFixedTables (F := F) fixedMaps logBlowup).length :=
+      List.length_map ..
+    rw [← hlen1, List.drop_left, ← hlen2, List.take_left]
+  · rw [← List.append_assoc]
+    have hlen : ((lowerPlanFunctionsOrdered callableId plan).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy) ++
+        (lowerFixedTables (F := F) fixedMaps logBlowup).map
+        (fun inp => retuneWithPolicy (compileCircuit inp extDegree) (2 ^ logBlowup) extDegree
+          isZk numQueries policy)).length =
+      (lowerPlanFunctionsOrdered callableId plan).length +
+        (lowerFixedTables (F := F) fixedMaps logBlowup).length := by
+      simp
+    rw [← hlen, List.drop_left]
+
+/-- Pointwise metadata & lookup-permutation equivalence between
+`lowerFullSystemWithPolicy` and `lowerFullSystem`. -/
+theorem lowerFullSystemWithPolicy_forall₂_lowerFullSystem {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (romLayout : RomLayout := .vectorized)
+    (isZk : Bool := false) (numQueries : Nat := 128)
+    (policy : LookupGroupPolicy := .fftDominance) :
+    List.Forall₂
+      (fun c₁ c₂ =>
+        c₁.name = c₂.name ∧
+        c₁.mainWidth = c₂.mainWidth ∧
+        c₁.preprocessed = c₂.preprocessed ∧
+        c₁.constraints = c₂.constraints ∧
+        c₁.userMaxDegree = c₂.userMaxDegree ∧
+        c₁.lookups.Perm c₂.lookups)
+      (lowerFullSystemWithPolicy callableId plan fixedMaps romWidths logBlowup segmented
+        extDegree romLayout isZk numQueries policy)
+      (lowerFullSystem callableId plan fixedMaps romWidths logBlowup segmented
+        extDegree romLayout) := by
+  unfold lowerFullSystemWithPolicy lowerFullSystem
+  dsimp only
+  rw [List.forall₂_map_left_iff, List.forall₂_map_right_iff]
+  refine List.forall₂_same.mpr fun inp _ => ?_
+  exact retuneWithPolicy_vs_retune_metadata (compileCircuit inp extDegree) (2 ^ logBlowup)
+    extDegree isZk numQueries policy
+
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_constraints_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms retuneWithPolicy_constraints_eq
+
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_metadata_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms retuneWithPolicy_metadata_eq
+
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_vs_retune_metadata' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms retuneWithPolicy_vs_retune_metadata
+
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_eq_append' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerFullSystemWithPolicy_eq_append
+
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_length_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerFullSystemWithPolicy_length_eq
+
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_slices' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerFullSystemWithPolicy_slices
+
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_forall₂_lowerFullSystem' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerFullSystemWithPolicy_forall₂_lowerFullSystem
 
 end Aiur.MultiStarkSpec

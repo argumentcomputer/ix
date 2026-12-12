@@ -8,12 +8,14 @@ use crate::{
 use serde_json::{Value as Json, json};
 mod depth;
 mod describe;
+mod fixed_tables;
 #[cfg(feature = "cuda")]
 mod gpu;
 mod memo_cycle;
 mod parameters;
 mod spec_parity;
 mod streaming;
+mod vectorize;
 
 fn f() -> Json {
   json!({"kind":"field"})
@@ -33,13 +35,10 @@ fn writes(n: usize) -> Vec<Json> {
   (0..n).map(|i| json!({"column":i,"source":i,"guard":k(1)})).collect()
 }
 fn parameters() -> Parameters {
-  // Protocol v6 128-bit floor without grinding (128.3b Johnson, 117.0b UD, 282b conj).
-  Parameters {
-    log_blowup: 1,
-    num_queries: 282,
-    commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: 0,
-  }
+  // The proved inner preset `(2, 128, 0, 20)`: the key floor admits only the
+  // parameter sets a pinned soundness theorem covers. (These tests used
+  // `(1, 282, 0, 0)`, which passes the heuristic floor but no theorem's preset.)
+  Parameters::DEFAULT
 }
 
 fn toy_parameters() -> Parameters {
@@ -77,8 +76,10 @@ fn cpu_verification_ignores_gpu_prover_environment() {
   }
   let (program, artifact) = fixture();
   let plan = TracePlan::new(&program, activate(artifact)).unwrap();
-  // A CPU prover must still reject a request for device-derived lookups.
-  assert!(Backend::for_batch(&plan, parameters()).is_err());
+  // CPU proving supports shape-only lookup witnesses when requested, and must
+  // produce byte-identical proofs to materialized host lookup buffers.
+  let shape_only = Backend::for_batch(&plan, parameters()).unwrap();
+  assert!(shape_only.gpu_lookup_only);
   let backend = Backend::for_batch_verification(&plan, parameters()).unwrap();
   assert!(!backend.gpu_lookup_only);
   let record = program.execute("root", vec![3]).unwrap();
@@ -93,6 +94,18 @@ fn cpu_verification_ignores_gpu_prover_environment() {
       multi_stark::batch::Retention::Regenerate,
     )
     .unwrap();
+  let shape_only_witness = shape_only.generate(&record, "root", &[3]).unwrap();
+  let shape_only_proof = shape_only
+    .prove_batch(
+      "root",
+      &[3],
+      &[9],
+      shape_only_witness,
+      1,
+      multi_stark::batch::Retention::Regenerate,
+    )
+    .unwrap();
+  assert_eq!(shape_only_proof.to_bytes().unwrap(), proof.to_bytes().unwrap());
   let key =
     VerifyingKey::from_bytes(&backend.verifying_key_bytes().unwrap()).unwrap();
   key.verify(&[backend.claim("root", &[3], &[9]).unwrap()], &proof).unwrap();
@@ -111,7 +124,10 @@ fn zk_backend_roundtrip_enforces_min_log_degree_and_rejects_tamper() {
     commit_proof_of_work_bits: 0,
     query_proof_of_work_bits: 20,
   };
-  let backend = ZkBackend::new(&plan, params).unwrap();
+  // `(3, 78, 0, 20)` is off the proved preset, so the floor-checked constructor
+  // refuses it; this test is about the hiding degree bounds at `log_blowup = 3`.
+  assert!(ZkBackend::new(&plan, params).is_err());
+  let backend = ZkBackend::new_below_floor(&plan, params).unwrap();
   assert_eq!(backend.min_log_degree(), 8);
   assert_eq!(backend.zk_randomizer_width(), 4);
 
@@ -150,6 +166,11 @@ fn zk_backend_roundtrip_enforces_min_log_degree_and_rejects_tamper() {
     query_proof_of_work_bits: 0,
   };
   assert!(ZkBackend::new(&plan, weak).is_err());
+
+  // Oversized proof exceeding configured htensor cap rejected fail-closed
+  let err =
+    backend.verify_with_htensor_cap("root", &[3], &[9], &proof, 1).unwrap_err();
+  assert!(err.contains("htensor cap"), "{err}");
 }
 
 #[test]
@@ -285,13 +306,16 @@ fn sliced_lookup_writer_matches_graph_and_retained_proof() {
       [MEMSEG, 1, (rom_lanes(1) + 2) as u64].map(Val::from_u64).to_vec(),
     ),
   ];
-  let reference = backend.system.prove_batch_with(
-    &backend.key,
-    &[vec![claim]],
-    messages,
-    Retention::Retain,
-    |_| SystemWitness::from_stage_1(traces.clone(), &backend.system),
-  );
+  let reference = backend
+    .system
+    .prove_batch_with(
+      &backend.key,
+      &[vec![claim]],
+      messages,
+      Retention::Retain,
+      |_| SystemWitness::from_stage_1(traces.clone(), &backend.system),
+    )
+    .unwrap();
   for retention in [Retention::Retain, Retention::Regenerate] {
     let proof = backend
       .prove_batch_stage_1("root", &[3], &[9], traces.clone(), 4, retention)
@@ -564,7 +588,7 @@ pub(super) fn host_lookups<'p, 'a>(
   .unwrap()
 }
 
-fn fixture() -> (CheckedProgram, TraceArtifact) {
+pub(super) fn fixture() -> (CheckedProgram, TraceArtifact) {
   let program: Program = serde_json::from_value(json!({
         "version":1,"modulus":Val::ORDER_U64,"enums":[],
         "functions":[
@@ -619,7 +643,7 @@ fn execution_statistics_report_raw_rows_fixed_heights_and_cache_hits() {
   let planning = Backend::for_planning(&plan, parameters(), None).unwrap();
   let record = program.execute("root", vec![3]).unwrap();
   let stats = stats_only.execution_statistics(&record);
-  assert_eq!(stats.log_blowup, 1);
+  assert_eq!(stats.log_blowup, parameters().log_blowup);
   assert_eq!(stats.extension_degree, 3);
   let rows: Vec<_> =
     stats.circuits.iter().map(|c| (c.rows, c.cache_hits)).collect();
@@ -2220,4 +2244,506 @@ fn visible_devices_follow_the_cuda_runtime() {
   assert_eq!(visible_devices("1,7,2", 4), 1);
   assert_eq!(visible_devices("GPU-8f2a,1", 2), 2);
   assert_eq!(visible_devices("0,1,2", 1), 1);
+}
+
+fn eleven_lookup_fixture() -> (CheckedProgram, TraceArtifact) {
+  let mut code: Vec<Json> = (1..=10)
+    .map(|i| json!({"op":"call","function":1,"args":[0],"dest":[i]}))
+    .collect();
+  code.push(json!({"op":"ret","value":[10]}));
+  let program: Program = serde_json::from_value(json!({
+    "version": 1,
+    "modulus": Val::ORDER_U64,
+    "enums": [],
+    "functions": [
+      {
+        "name": "root",
+        "params": [f()],
+        "result": f(),
+        "registers": 11,
+        "code": code
+      },
+      {
+        "name": "leaf",
+        "params": [f()],
+        "result": f(),
+        "registers": 2,
+        "code": [
+          {"op": "call", "function": 2, "args": [0], "dest": [1]},
+          {"op": "ret", "value": [1]}
+        ]
+      }
+    ],
+    "maps": [
+      {"name": "square", "params": [f()], "result": f(), "input": 0, "output": 1}
+    ],
+    "tables": [
+      {"name": "xs", "type": {"kind": "tuple", "items": [f()]}, "rows": [[2], [3], [4]]},
+      {"name": "ys", "type": f(), "rows": [[4], [9], [16]]}
+    ],
+    "entries": [
+      {"name": "root", "function": 0, "inputs": [f()], "output": f()}
+    ]
+  }))
+  .unwrap();
+  let steps: Vec<Json> = (1..=10)
+    .map(|i| step(json!({"op":"call","name":"leaf","args":[v(0)],"dest":[i]})))
+    .collect();
+  let sends: Vec<Json> = (1..=10)
+    .map(|i| json!({"channel":"leaf","args":[v(0)],"result":[i],"enable":k(1)}))
+    .collect();
+  let artifact = raw_artifact(json!({
+    "version": 1,
+    "modulus": Val::ORDER_U64,
+    "functions": [
+      {
+        "name": "root",
+        "chip": "root",
+        "witnesses": 11,
+        "inputs": [0],
+        "output": [10],
+        "steps": steps,
+        "writes": writes(11)
+      },
+      {
+        "name": "leaf",
+        "chip": "leaf",
+        "witnesses": 2,
+        "inputs": [0],
+        "output": [1],
+        "steps": [
+          step(json!({"op":"call","name":"square","args":[v(0)],"dest":[1]}))
+        ],
+        "writes": writes(2)
+      }
+    ],
+    "chips": [
+      {
+        "name": "root",
+        "width": 11,
+        "inputs": [0],
+        "output": [v(10)],
+        "constraints": [],
+        "sends": sends,
+        "memory": []
+      },
+      {
+        "name": "leaf",
+        "width": 2,
+        "inputs": [0],
+        "output": [v(1)],
+        "constraints": [],
+        "memory": [],
+        "sends": [
+          {"channel": "square", "args": [v(0)], "result": [1], "enable": k(1)}
+        ]
+      }
+    ]
+  }));
+  (program.check().unwrap(), artifact)
+}
+
+#[test]
+fn fri_aware_policy_roundtrips_through_verification_planning_and_compact_fri_backends()
+ {
+  use multi_stark::batch::Retention;
+  let (program, artifact) = eleven_lookup_fixture();
+  let plan = TracePlan::new(&program, activate(artifact)).unwrap();
+  let params = Parameters {
+    log_blowup: 2,
+    num_queries: 135,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 20,
+  };
+  let fft_verifier = Backend::for_batch_verification(&plan, params).unwrap();
+  assert_eq!(
+    fft_verifier.lookup_group_policy(),
+    LookupGroupPolicy::FftDominance
+  );
+  let fri_verifier = Backend::for_batch_verification_with_lookup_group_policy(
+    &plan,
+    params,
+    LookupGroupPolicy::FriAware,
+  )
+  .unwrap();
+  assert_eq!(fri_verifier.lookup_group_policy(), LookupGroupPolicy::FriAware);
+
+  // Circuit 0 ("root") has 11 linear lookups: FftDominance keeps (g=2, q=2, s2=18)
+  // while FriAware packs to (g=4, q=4, s2=9).
+  let root_shape = |b: &Backend<'_, '_>| {
+    let c = &b.system().circuits[0];
+    (c.lookup_group_size, c.quotient_degree(), c.stage_2_width)
+  };
+  assert_eq!(root_shape(&fft_verifier), (2, 2, 18));
+  assert_eq!(root_shape(&fri_verifier), (4, 4, 9));
+
+  // Planning and statistics backends match FriAware retuning exactly.
+  let fri_stats = Backend::for_statistics_with_lookup_group_policy(
+    &plan,
+    params,
+    LookupGroupPolicy::FriAware,
+  )
+  .unwrap();
+  let fri_plan = Backend::for_planning_with_lookup_group_policy(
+    &plan,
+    params,
+    None,
+    LookupGroupPolicy::FriAware,
+  )
+  .unwrap();
+  assert_eq!(fri_stats.lookup_group_policy(), LookupGroupPolicy::FriAware);
+  assert_eq!(fri_plan.lookup_group_policy(), LookupGroupPolicy::FriAware);
+  assert_eq!(root_shape(&fri_stats), (4, 4, 9));
+  assert_eq!(root_shape(&fri_plan), (4, 4, 9));
+
+  // Direct batch, on-device, and derived prover backends produce bit-exact VKs.
+  let fri_batch = Backend::for_batch_with_lookup_group_policy(
+    &plan,
+    params,
+    LookupGroupPolicy::FriAware,
+  )
+  .unwrap();
+  let fri_device = Backend::for_batch_on_device_with_lookup_group_policy(
+    &plan,
+    params,
+    None,
+    LookupGroupPolicy::FriAware,
+  )
+  .unwrap();
+  let fri_derived = fri_verifier.to_prover_on_device(None).unwrap();
+  assert_eq!(fri_derived.lookup_group_policy(), LookupGroupPolicy::FriAware);
+  let fri_vk_bytes = fri_verifier.verifying_key_bytes().unwrap();
+  assert_eq!(fri_batch.verifying_key_bytes().unwrap(), fri_vk_bytes);
+  assert_eq!(fri_device.verifying_key_bytes().unwrap(), fri_vk_bytes);
+  assert_eq!(fri_derived.verifying_key_bytes().unwrap(), fri_vk_bytes);
+  assert_ne!(fft_verifier.verifying_key_bytes().unwrap(), fri_vk_bytes);
+
+  // Full FriAware prove + verify roundtrip, and cross-policy rejection.
+  let record = program.execute("root", vec![3]).unwrap();
+  assert_eq!(record.output, vec![9]);
+  let witness = fri_derived.generate(&record, "root", &[3]).unwrap();
+  let proof = fri_derived
+    .prove_batch("root", &[3], &[9], witness, 4, Retention::Retain)
+    .unwrap();
+  fri_verifier.verify_batch("root", &[3], &[9], &proof).unwrap();
+  let fri_vk = VerifyingKey::from_bytes(&fri_vk_bytes).unwrap();
+  let claim = fri_verifier.claim("root", &[3], &[9]).unwrap();
+  fri_vk.verify(&[claim], &proof).unwrap();
+  assert!(fft_verifier.verify_batch("root", &[3], &[9], &proof).is_err());
+
+  // Compact 8-ary FRI shape parity under FriAware.
+  let wide = stark_key::security::ShapeLimits {
+    max_log_arity: 3,
+    max_log_final_poly_len: 8,
+  };
+  let compact_fri = FriParameters { max_log_arity: 3, ..params.fri() };
+  // No proved preset combines this blowup and folding arity. The public
+  // constructors and exporters must refuse it even when no shape is supplied.
+  let commitment = params.commitment();
+  let policy = LookupGroupPolicy::FriAware;
+  assert!(
+    Backend::for_batch_verification_with_fri_and_policy(
+      &plan,
+      commitment,
+      compact_fri,
+      wide,
+      policy,
+    )
+    .is_err()
+  );
+  assert!(
+    Backend::for_batch_on_device_with_fri_and_policy(
+      &plan,
+      commitment,
+      compact_fri,
+      wide,
+      None,
+      policy,
+    )
+    .is_err()
+  );
+  for shape in [Some(wide), None] {
+    assert!(
+      fri_verifier
+        .to_prover_on_device_with_fri(compact_fri, shape, None)
+        .is_err()
+    );
+  }
+  assert!(
+    fri_verifier.verifying_key_bytes_with_fri(compact_fri, wide).is_err()
+  );
+
+  // Use the underlying constructors here to keep comparing the circuits,
+  // the encoded key, and the proof at the original 8-ary test parameters.
+  let compact_verifier = Backend::assemble_with_fri(
+    &plan,
+    commitment,
+    compact_fri,
+    true,
+    RomLayout::Vectorized,
+    None,
+    false,
+    None,
+    true,
+    policy,
+  )
+  .unwrap();
+  let compact_device = Backend::build_with_fri(
+    &plan,
+    commitment,
+    compact_fri,
+    true,
+    RomLayout::Vectorized,
+    None,
+    None,
+    policy,
+  )
+  .unwrap();
+  let compact_derived =
+    fri_verifier.derive_prover_on_device(compact_fri, None).unwrap();
+  let compact_vk_bytes = compact_verifier.verifying_key_bytes().unwrap();
+  assert_eq!(
+    stark_key::try_to_bytes_named(
+      fri_verifier.system(),
+      commitment,
+      compact_fri,
+      Some(&fri_verifier.names),
+    )
+    .unwrap(),
+    compact_vk_bytes
+  );
+  assert_eq!(compact_device.verifying_key_bytes().unwrap(), compact_vk_bytes);
+  assert_eq!(compact_derived.verifying_key_bytes().unwrap(), compact_vk_bytes);
+  let compact_witness =
+    compact_derived.generate(&record, "root", &[3]).unwrap();
+  let compact_proof = compact_derived
+    .prove_batch("root", &[3], &[9], compact_witness, 4, Retention::Retain)
+    .unwrap();
+  compact_verifier.verify_batch("root", &[3], &[9], &compact_proof).unwrap();
+  assert!(
+    VerifyingKey::from_bytes_with_shape(&compact_vk_bytes, wide).is_err()
+  );
+  let compact_vk =
+    VerifyingKey::from_bytes_below_floor_with_shape(&compact_vk_bytes, wide)
+      .unwrap();
+  let compact_claim = compact_verifier.claim("root", &[3], &[9]).unwrap();
+  compact_vk.verify(&[compact_claim], &compact_proof).unwrap();
+}
+
+/// Finding 18A regression: Aiur pinned batch builders (`stage_1_pinning = true`)
+/// MUST reject `COMPACT_400KB_FAST` `(4, 8, 3, 62, 0, 24)` and accept
+/// `COMPACT_400KB_BALANCED` `(4, 8, 3, 58, 0, 28)` (`L = 8`, `C(8,2) = 28`) and
+/// `ULTRA_COMPACT_400KB_ZK` `(4, 8, 3, 55, 0, 30)` (`L = 10`, `C(10,2) = 45`),
+/// while unpinned (`stage_1_pinning = false`) accepts `COMPACT_400KB_FAST`.
+#[test]
+fn ep1_pinned_builders_reject_fast_and_accept_balanced_ultra() {
+  let (program, artifact) = eleven_lookup_fixture();
+  let plan = TracePlan::new(&program, activate(artifact)).unwrap();
+  let wide = stark_key::security::ShapeLimits {
+    max_log_arity: 3,
+    max_log_final_poly_len: 8,
+  };
+  let mk = |(lb, lfp, mla, q, cpow, qpow)| {
+    (
+      CommitmentParameters { log_blowup: lb, cap_height: 0 },
+      FriParameters {
+        log_final_poly_len: lfp,
+        max_log_arity: mla,
+        num_queries: q,
+        commit_proof_of_work_bits: cpow,
+        query_proof_of_work_bits: qpow,
+      },
+    )
+  };
+  let (fast_cp, fast_fp) = mk(stark_key::security::EP1_FAST_PRESET);
+  let (bal_cp, bal_fp) = mk(stark_key::security::EP1_BALANCED_PRESET);
+  let (ult_cp, ult_fp) = mk(stark_key::security::EP1_ULTRA_ZK_PRESET);
+
+  // Pinned batch constructors MUST reject COMPACT_400KB_FAST.
+  for err in [
+    Backend::for_batch_verification_with_fri(&plan, fast_cp, fast_fp, wide)
+      .err()
+      .expect("for_batch_verification_with_fri accepted pinned fast"),
+    Backend::for_batch_on_device_with_fri(&plan, fast_cp, fast_fp, wide, None)
+      .err()
+      .expect("for_batch_on_device_with_fri accepted pinned fast"),
+  ] {
+    assert!(err.contains("compact400KBFast"), "{err}");
+  }
+
+  // Unpinned assembly MUST accept COMPACT_400KB_FAST.
+  let unpinned_fast = Backend::assemble_with_fri_and_pinning(
+    &plan,
+    fast_cp,
+    fast_fp,
+    false,
+    false,
+    RomLayout::Vectorized,
+    None,
+    false,
+    Some(wide),
+    false,
+    LookupGroupPolicy::FriAware,
+  )
+  .expect("unpinned assembly must accept COMPACT_400KB_FAST");
+  assert!(!unpinned_fast.system().config.stage_1_pinning());
+
+  // Pinned balanced (L=8) and ultraZk (L=10) MUST be accepted with exact preset budgets.
+  let bal = Backend::for_batch_verification_with_fri_and_policy(
+    &plan,
+    bal_cp,
+    bal_fp,
+    wide,
+    LookupGroupPolicy::FriAware,
+  )
+  .expect("pinned balanced must succeed");
+  assert!(bal.system().config.stage_1_pinning());
+  assert_eq!(
+    bal.row_budget().expect("balanced row budget").rows,
+    stark_key::admission::ROUND_BUDGET / 28
+  );
+
+  // Re-deriving or re-encoding a pinned lb=4 backend with fast MUST fail;
+  // switching to ultraZk MUST succeed and recompute the L=10 (C(10,2)=45) budget.
+  let err_prover = bal
+    .to_prover_on_device_with_fri(fast_fp, Some(wide), None)
+    .err()
+    .expect("to_prover_on_device_with_fri accepted pinned fast");
+  assert!(err_prover.contains("compact400KBFast"), "{err_prover}");
+  let err_vk = bal
+    .verifying_key_bytes_with_fri(fast_fp, wide)
+    .expect_err("verifying_key_bytes_with_fri accepted pinned fast");
+  assert!(err_vk.contains("compact400KBFast"), "{err_vk}");
+
+  let ult_derived = bal
+    .to_prover_on_device_with_fri(ult_fp, Some(wide), None)
+    .expect("pinned ultraZk derive must succeed");
+  assert_eq!(
+    ult_derived.row_budget().expect("ultraZk row budget").rows,
+    stark_key::admission::ROUND_BUDGET / 45
+  );
+  let ult_vk_bytes = bal
+    .verifying_key_bytes_with_fri(ult_fp, wide)
+    .expect("pinned ultraZk vk export must succeed");
+  let ult_vk = VerifyingKey::from_bytes_with_shape(&ult_vk_bytes, wide)
+    .expect("decode pinned ultraZk vk");
+  assert_eq!(
+    ult_vk.system().config.batch_row_budget().unwrap().rows,
+    stark_key::admission::ROUND_BUDGET / 45
+  );
+  let _ = ult_cp;
+}
+
+#[test]
+fn admission_spec_zero_false_positives_on_honest_programs() {
+  let mut fixtures: Vec<std::path::PathBuf> = vec![
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/grouping.ixa").into(),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/memory.ixa").into(),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/depth.ixa").into(),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fixed-tables.ixa")
+      .into(),
+  ];
+  for optional in [
+    concat!(
+      env!("CARGO_MANIFEST_DIR"),
+      "/../../.lake/aiur/ixvm-d3e932a73b0f3d1cabdba511bd5e313bbfcaa2f502dd4a17856bf70c1de18790.ixa"
+    ),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../../.lake/aiur/ixvm-c.ixa"),
+    concat!(
+      env!("CARGO_MANIFEST_DIR"),
+      "/../../.lake/aiur/stark-export-3d4e35421223ed3d5d2148af69b86265a1c41d5936b785ca160a8e82dd932462.ixa"
+    ),
+  ] {
+    let path = std::path::PathBuf::from(optional);
+    if path.exists() {
+      fixtures.push(path);
+    }
+  }
+
+  let mut total_circuits = 0usize;
+  let mut rom_circuits = 0usize;
+  let mut bad: Vec<String> = Vec::new();
+  for path in &fixtures {
+    let bytes = std::fs::read(path).expect("read fixture .ixa");
+    let (program, trace) = crate::artifact::Package::decode(&bytes)
+      .and_then(crate::artifact::Package::traced)
+      .expect("decode fixture .ixa");
+    let mut program = program.check().expect("check fixture");
+    let _ = program.track_depth(&trace);
+    let plan = TracePlan::new(&program, trace).expect("trace plan");
+    let layouts = if path.ends_with("memory.ixa") {
+      vec![RomLayout::Scalar, RomLayout::Vectorized]
+    } else {
+      vec![RomLayout::Vectorized]
+    };
+    for layout in layouts {
+      let backend = if path.ends_with("memory.ixa") {
+        Backend::for_batch_with_rom_layout(&plan, parameters(), layout)
+      } else {
+        Backend::for_statistics(&plan, parameters())
+      }
+      .expect("build backend");
+      for (ci, c) in backend.system.circuits.iter().enumerate() {
+        total_circuits += 1;
+        let name = &backend.names[ci];
+        let is_rom = name.starts_with("<ROM:");
+        if is_rom {
+          rom_circuits += 1;
+          let memseg_w = batch::circuit_memseg_width(c);
+          let rom_w = batch::circuit_rom_width(c);
+          assert!(
+            memseg_w.is_some() && memseg_w == rom_w,
+            "{} ({layout:?}): canonical segmented ROM {name} rejected: memseg={memseg_w:?} rom={rom_w:?}",
+            path.display()
+          );
+          let expected_weight = match layout {
+            RomLayout::Scalar => 1,
+            RomLayout::Vectorized => {
+              rom_lanes(usize::try_from(memseg_w.unwrap()).unwrap()) as u64
+            },
+          };
+          let actual_weight = batch::circuit_row_weight(c);
+          assert_eq!(
+            actual_weight,
+            expected_weight,
+            "{} ({layout:?}): ROM {name} row weight mismatch",
+            path.display()
+          );
+        }
+        if batch::circuit_has_unsegmented_rom_pull(c) {
+          bad.push(format!(
+            "{} ({layout:?}) [{ci}] {name}: flagged unsegmented ROM",
+            path.display()
+          ));
+        }
+        if batch::circuit_has_dynamic_vk_unsafe_weight(c) {
+          bad.push(format!(
+            "{} ({layout:?}) [{ci}] {name}: flagged dynamic_vk_unsafe_weight (Finding 62)",
+            path.display()
+          ));
+        }
+        if !is_rom {
+          let w = batch::circuit_row_weight(c);
+          let expected_max = if c.preprocessed_height > 0 {
+            (c.graph.lookups.len() as u64).max(1)
+          } else {
+            1
+          };
+          if w == 0 || w > expected_max {
+            bad.push(format!(
+              "{} ({layout:?}) [{ci}] {name}: unexpected row_weight={w} (expected 1..={expected_max})",
+              path.display()
+            ));
+          }
+        }
+      }
+    }
+  }
+  assert!(
+    bad.is_empty(),
+    "honest circuits false-positived ({}/{total_circuits}):\n{}",
+    bad.len(),
+    bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+  );
+  assert!(total_circuits > 0 && rom_circuits > 0);
 }

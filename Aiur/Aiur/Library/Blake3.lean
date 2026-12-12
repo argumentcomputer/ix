@@ -386,14 +386,10 @@ module Blake3 {
     x: U32,
     y: U32
   ) -> [U32; 4] {
-    let a = UInt32::add3(a, b, x);
-    let d = UInt32::rotr16(UInt32::xor(d, a));
-    let c = UInt32::add(c, d);
-    let b = UInt32::xor_rotr12(b, c);
-    let a = UInt32::add3(a, b, y);
-    let d = UInt32::rotr8(UInt32::xor(d, a));
-    let c = UInt32::add(c, d);
-    let b = UInt32::xor_rotr7(b, c);
+    let (a, d) = UInt32::add3_xor_rotr16(a, b, x, d);
+    let (c, b) = UInt32::add_xor_rotr12(c, d, b);
+    let (a, d) = UInt32::add3_xor_rotr8(a, b, y, d);
+    let (c, b) = UInt32::add_xor_rotr7(c, d, b);
     [a, b, c, d]
   }
 
@@ -465,7 +461,30 @@ module Blake3 {
     state
   }
 
+  inline fn permute_state(state: [U32; 32]) -> [U32; 32] {
+    [
+      state[0],  state[1],  state[2],  state[3],
+      state[4],  state[5],  state[6],  state[7],
+      state[8],  state[9],  state[10], state[11],
+      state[12], state[13], state[14], state[15],
+      state[18], state[22], state[19], state[26],
+      state[23], state[16], state[20], state[29],
+      state[17], state[27], state[28], state[21],
+      state[25], state[30], state[31], state[24]
+    ]
+  }
+
   inline fn compress_init(
+    chaining_value: [U32; 8],
+    block_words: [U32; 16],
+    counter: U64,
+    block_len: Field,
+    flags: Field
+  ) -> [U32; 8] {
+    compress(chaining_value, block_words, counter, block_len, flags)
+  }
+
+  fn compress(
     chaining_value: [U32; 8],
     block_words: [U32; 16],
     counter: U64,
@@ -483,7 +502,7 @@ module Blake3 {
 
     let block_len_u32 = UInt32::from_bytes([UInt8::from_field(block_len), UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0]);
     let flags_u32 = UInt32::from_bytes([UInt8::from_field(flags), UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0]);
-    let state: [U32; 32] = [
+    let s0: [U32; 32] = [
       chaining_value[0], chaining_value[1], chaining_value[2], chaining_value[3],
       chaining_value[4], chaining_value[5], chaining_value[6], chaining_value[7],
                     IV0,               IV1,               IV2,               IV3,
@@ -493,62 +512,22 @@ module Blake3 {
          block_words[8],    block_words[9],   block_words[10],   block_words[11],
         block_words[12],   block_words[13],   block_words[14],   block_words[15]
     ];
-
-    compress(0, state)
-  }
-
-  fn compress(
-    stage: Field,
-    state: [U32; 32]
-  ) -> [U32; 8] {
-    let s1 = compress_inner_j(state);
-    match stage {
-      3 => {
-        let output0 = UInt32::xor(s1[0], s1[8]);
-        let output1 = UInt32::xor(s1[1], s1[9]);
-        let output2 = UInt32::xor(s1[2], s1[10]);
-        let output3 = UInt32::xor(s1[3], s1[11]);
-        let output4 = UInt32::xor(s1[4], s1[12]);
-        let output5 = UInt32::xor(s1[5], s1[13]);
-        let output6 = UInt32::xor(s1[6], s1[14]);
-        let output7 = UInt32::xor(s1[7], s1[15]);
-        [output0, output1, output2, output3, output4, output5, output6, output7] },
-      _ => {
-        let s1 = (s1 with { [16] = state[18] });
-        let s1 = (s1 with { [17] = state[22] });
-        let s1 = (s1 with { [18] = state[19] });
-        let s1 = (s1 with { [19] = state[26] });
-        let s1 = (s1 with { [20] = state[23] });
-        let s1 = (s1 with { [21] = state[16] });
-        let s1 = (s1 with { [22] = state[20] });
-        let s1 = (s1 with { [23] = state[29] });
-        let s1 = (s1 with { [24] = state[17] });
-        let s1 = (s1 with { [25] = state[27] });
-        let s1 = (s1 with { [26] = state[28] });
-        let s1 = (s1 with { [27] = state[21] });
-        let s1 = (s1 with { [28] = state[25] });
-        let s1 = (s1 with { [29] = state[30] });
-        let s1 = (s1 with { [30] = state[31] });
-        let s1 = (s1 with { [31] = state[24] });
-        let s2 = compress_inner_j(s1);
-        let s2 = (s2 with { [16] = s1[18] });
-        let s2 = (s2 with { [17] = s1[22] });
-        let s2 = (s2 with { [18] = s1[19] });
-        let s2 = (s2 with { [19] = s1[26] });
-        let s2 = (s2 with { [20] = s1[23] });
-        let s2 = (s2 with { [21] = s1[16] });
-        let s2 = (s2 with { [22] = s1[20] });
-        let s2 = (s2 with { [23] = s1[29] });
-        let s2 = (s2 with { [24] = s1[17] });
-        let s2 = (s2 with { [25] = s1[27] });
-        let s2 = (s2 with { [26] = s1[28] });
-        let s2 = (s2 with { [27] = s1[21] });
-        let s2 = (s2 with { [28] = s1[25] });
-        let s2 = (s2 with { [29] = s1[30] });
-        let s2 = (s2 with { [30] = s1[31] });
-        let s2 = (s2 with { [31] = s1[24] });
-        compress(stage + 1, s2) },
-    }
+    let s1 = permute_state(compress_inner_j(s0));
+    let s2 = permute_state(compress_inner_j(s1));
+    let s3 = permute_state(compress_inner_j(s2));
+    let s4 = permute_state(compress_inner_j(s3));
+    let s5 = permute_state(compress_inner_j(s4));
+    let s6 = permute_state(compress_inner_j(s5));
+    let s7 = compress_inner_j(s6);
+    let output0 = UInt32::xor(s7[0], s7[8]);
+    let output1 = UInt32::xor(s7[1], s7[9]);
+    let output2 = UInt32::xor(s7[2], s7[10]);
+    let output3 = UInt32::xor(s7[3], s7[11]);
+    let output4 = UInt32::xor(s7[4], s7[12]);
+    let output5 = UInt32::xor(s7[5], s7[13]);
+    let output6 = UInt32::xor(s7[6], s7[14]);
+    let output7 = UInt32::xor(s7[7], s7[15]);
+    [output0, output1, output2, output3, output4, output5, output6, output7]
   }
 
   inline fn digest_bytes(digest: [U32; 8]) -> [U8; 32] {

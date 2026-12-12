@@ -1,0 +1,257 @@
+import Ix.Cert.IxVMBridge.LinkFormalKey
+import Ix.Cert.ProgramBridge.CircuitSound
+
+set_option autoImplicit false
+
+/-! # The link between a pinned key and one entry of a Goldilocks Aiur program
+
+`ProgramLink source entry key sys T idx argsOf wordsOf` is `Ix.Cert.IxVMBridge.IxVMLink` over an
+arbitrary checked source `source` and entry `entry` in place of `IxVM_A.source` and
+`verify_claim`, with the public input of the entry ranging over a type `Pub`:
+
+* `argsOf p` are the entry's source arguments on the public input `p`;
+* `wordsOf p` are the words of its public claim after the channel and the entry index, so that
+  the claim of `entry` at index `idx` on `p` is `claimFpOf idx (wordsOf p)`.
+
+`RootFactsOf` collects the facts about the root message of `entry (argsOf p)`;
+`programLink_formalKey` builds the link for the key `formalKeyOfCertOf` computes from a
+certificate `buildExportedOf` builds, from those facts and the key-graph theorems, as
+`ixvmLink_formalKey` does for IxVM.
+-/
+
+namespace Ix.Cert.ProgramBridge
+
+open CertiFri CertiFri.P3
+open CertiFri.Exec CertiFri.Exec.Stark
+open CertiFri.Stark (System)
+open CertiFri.P3.Wire (Key)
+open Ix.Cert.MultiStark (Fp)
+open Ix.Cert.MultiStark.FormalKey
+open Ix.Cert.MultiStark.Pinned (keyRomWidths keyCircuitRowWeight)
+open Aiur Aiur.Circuit Aiur.Execution Aiur.Optimized Aiur.Optimized.Grouping
+open Aiur.MultiStarkSpec Aiur.MultiStarkBridge
+open Aiur.Tiling (trimZeros)
+open Aiur.Tiling.Bridge (checkChipEnables encode Shaped)
+open Aiur.Tiling.Grouped (allChips circuitNames)
+
+/-! ## Claims -/
+
+/-- **The public claim of an entry** at index `idx` whose argument and output words are `ws`, as a
+base-field message: the function channel `1`, the index, then `ws`. -/
+def claimFpOf (idx : ℕ) (ws : List Fp) : List Fp :=
+  (1 : Fp) :: (idx : Fp) :: ws
+
+/-- The claims bytes `claimsBytes` decode to the single claim `claimFpOf idx ws`. -/
+def ClaimsForOf (idx : ℕ) (ws : List Fp) (claimsBytes : ByteArray) : Prop :=
+  ∃ c : Array Goldilocks, Wire.decodeClaims claimsBytes = some #[c] ∧
+    c.toList.map Ix.Cert.MultiStark.baseToFp = claimFpOf idx ws
+
+/-- The IxVM claim is the claim of the digest's words. -/
+theorem claimFp_eq_claimFpOf (idx : ℕ) (d : Ix.Cert.IxVMBridge.Digest8) :
+    Ix.Cert.IxVMBridge.claimFp idx d = claimFpOf idx (List.ofFn d) := rfl
+
+/-! ## The link -/
+
+/-- The lowered system of a compilation at the production lowering parameters. -/
+abbrev loweredOfCert {source : Aiur.Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
+    (callableId : String → Nat) (fixedMaps : List FixedMapMeta) (romWidths : List Nat) :
+    List (CompiledCircuit Fp) :=
+  lowerFullSystem callableId cert.plan fixedMaps romWidths 2 true 3 .vectorized
+
+/-- **The link between a pinned key and the entry `entry` of `source`** (see the module
+docstring and `Ix.Cert.IxVMBridge.IxVMLink`). -/
+structure ProgramLink (source : Aiur.Generic.Source Fp) (entry : String) (key : Key)
+    (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) (idx : ℕ) {Pub : Type}
+    (argsOf : Pub → List (SourceValue Fp)) (wordsOf : Pub → List Fp) where
+  id : String → Except String Nat
+  cert : CompiledCertOf source entry id
+  callableId : String → Nat
+  idOk : ∀ x n, id x = .ok n → n = callableId x
+  fixedMaps : List FixedMapMeta
+  romWidths : List Nat
+  names : (circuitNames cert.plan).Nodup
+  romNodup : romWidths.Nodup
+  romWidthsLt : ∀ w ∈ romWidths, w < 2 ^ 63
+  memWidth : ∀ c ∈ allChips cert.plan, ∀ m ∈ c.memory, m.value.words.length < 2 ^ 63
+  enables : ∀ c ∈ allChips cert.plan, checkChipEnables c = true
+  keyRom : ∀ w ∈ (keyRomWidths key).toList, w ∈ romWidths
+  sem : Ix.Cert.IxVMBridge.KeyGraphSem sys (loweredOfCert cert callableId fixedMaps romWidths)
+  fixedSem : Ix.Cert.IxVMBridge.FixedTableSem sys T (Depth.system cert.cfg cert.prepared.system)
+    callableId
+    (lowerPlanFunctionsOrdered callableId cert.plan).length
+    (lowerFixedTables (F := Fp) fixedMaps 2)
+  romLanes : ∀ (j : ℕ) (hj : j < romWidths.length),
+    romLayoutLanes .vectorized romWidths[j] ≤
+      keyCircuitRowWeight (key.circuits.getD
+        ((lowerPlanFunctionsOrdered callableId cert.plan).length +
+          (lowerFixedTables (F := Fp) fixedMaps 2).length + j) default)
+  rootOf : Pub → Message Fp
+  wiresOf : Pub → List (WireValue Fp)
+  output : WireValue Fp
+  result : Value Fp
+  signed : ∀ p, Erasure.Signed cert.compiled.system ⟨entry, wiresOf p, output⟩
+  rooted : ∀ p, Depth.erase cert.cfg (rootOf p) =
+    Erasure.message cert.compiled.system ⟨entry, wiresOf p, output⟩
+  outside : ∀ p, (rootOf p).channel ∉ cert.cfg.names
+  arguments : ∀ p, DecodesValues cert.specialized.program.enums (wiresOf p)
+    (entryValues (argsOf p))
+  decoded : output.decode cert.specialized.program.enums = some result
+  rootEncode : ∀ p, trimZeros (encode callableId (rootOf p)) = trimZeros (claimFpOf idx (wordsOf p))
+  shaped : ∀ p, Shaped.check (Depth.system cert.cfg cert.prepared.system) (allChips cert.plan)
+    callableId (rootOf p) (2 ^ 63) = true
+  ctxEmpty : ∀ p, (Depth.system cert.cfg cert.prepared.system).checkContext
+    (Erasure.rawROM ⟨[]⟩) (rootOf p) = .ok ()
+
+/-- **The root-message facts of `entry`** on every public input, for a certificate, a callable
+numbering and an entry index: the root-message fields of `ProgramLink`. -/
+structure RootFactsOf {source : Aiur.Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
+    (callableId : String → Nat) (idx : ℕ) {Pub : Type}
+    (argsOf : Pub → List (SourceValue Fp)) (wordsOf : Pub → List Fp) where
+  rootOf : Pub → Message Fp
+  wiresOf : Pub → List (WireValue Fp)
+  output : WireValue Fp
+  result : Value Fp
+  signed : ∀ p, Erasure.Signed cert.compiled.system ⟨entry, wiresOf p, output⟩
+  rooted : ∀ p, Depth.erase cert.cfg (rootOf p) =
+    Erasure.message cert.compiled.system ⟨entry, wiresOf p, output⟩
+  outside : ∀ p, (rootOf p).channel ∉ cert.cfg.names
+  arguments : ∀ p, DecodesValues cert.specialized.program.enums (wiresOf p)
+    (entryValues (argsOf p))
+  decoded : output.decode cert.specialized.program.enums = some result
+  rootEncode : ∀ p, trimZeros (encode callableId (rootOf p)) = trimZeros (claimFpOf idx (wordsOf p))
+  shaped : ∀ p, Shaped.check (Depth.system cert.cfg cert.prepared.system) (allChips cert.plan)
+    callableId (rootOf p) (2 ^ 63) = true
+  ctxEmpty : ∀ p, (Depth.system cert.cfg cert.prepared.system).checkContext
+    (Erasure.rawROM ⟨[]⟩) (rootOf p) = .ok ()
+
+/-! ## The facts of the key of a certificate -/
+
+/-- **The key of a certificate built by `buildExportedOf`, and its facts**: the certificate's
+callable numbering `id` agrees with `callableIndexOf` of its bytecode wherever it succeeds,
+`entry` has number `entryIdx`, the key commits to fixed traces, and the key satisfies
+`PlanKeyFacts` with `cert.plan`, the fixed-map metadata and the ROM widths of the bytecode. -/
+theorem formalKeyOfCertOf_spec {source : Aiur.Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)}
+    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
+    {ex : Execution.Export Fp} {entryIdx : Nat} {key : Key}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) :
+    (∀ x n, id x = .ok n → n = callableIndexOf (certBytecodeOf cert ex) x) ∧
+      callableIndexOf (certBytecodeOf cert ex) entry = entryIdx ∧
+      key.preprocessedCommit.isSome = true ∧
+      ∃ fixedMaps, fixedMapsOf (certBytecodeOf cert ex) = .ok fixedMaps ∧
+        PlanKeyFacts key cert.plan (callableIndexOf (certBytecodeOf cert ex)) fixedMaps
+          (romWidthsOfPlan (certBytecodeOf cert ex) cert.plan) := by
+  obtain ⟨ex', hex', hid⟩ := buildExportedOf_id hb
+  rw [hex] at hex'
+  cases hex'
+  obtain ⟨hentry, hkp, hc⟩ := formalKeyOfCertOf_ok hk
+  exact ⟨fun x n h => buildIdOf_ok (hid ▸ h), hentry, hc, keyOfPlan_spec hkp⟩
+
+/-- **The fixed traces of the key of a certificate**: the key commits to the root of the fixed
+traces `T` of the certificate's bytecode, and `T` satisfies `FixedTableSem`. -/
+theorem formalKeyOfCertOf_fixedTableSem {source : Aiur.Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
+    {ex : Execution.Export Fp} {entryIdx : Nat} {key : Key}
+    {sys : System Goldilocks Digest}
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) (hsys : key.toPinnedSystem = some sys) :
+    ∃ fixedMaps, fixedMapsOf (certBytecodeOf cert ex) = .ok fixedMaps ∧
+      key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys
+          (Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+            (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables)] ∧
+      Ix.Cert.MultiStark.FormalKey.FixedTableSem sys
+        (Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+          (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables)
+        (Depth.system cert.cfg cert.prepared.system) (callableIndexOf (certBytecodeOf cert ex))
+        (lowerPlanFunctionsOrdered (callableIndexOf (certBytecodeOf cert ex)) cert.plan).length
+        (lowerFixedTables (F := Fp) fixedMaps 2) := by
+  obtain ⟨-, hkp, hc⟩ := formalKeyOfCertOf_ok hk
+  obtain ⟨fixedMaps, hfm, hcom, hsem⟩ := keyOfPlan_fixedTableSem hkp hsys
+  refine ⟨fixedMaps, hfm, ?_, hsem⟩
+  rcases hcom with hcom | ⟨hnone, -⟩
+  · exact hcom
+  · rw [hnone] at hc; cases hc
+
+/-- The link records the exact public result specified by the certified root message. -/
+theorem programLink_formalKey_result {source : Aiur.Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)}
+    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
+    {ex : Execution.Export Fp} {entryIdx : Nat} {key : Key} {sys : System Goldilocks Digest}
+    {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) (hsys : key.toPinnedSystem = some sys)
+    (R : RootFactsOf cert (callableIndexOf (certBytecodeOf cert ex)) entryIdx argsOf wordsOf) :
+    let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] ∧
+      ∃ L : ProgramLink source entry key sys T entryIdx argsOf wordsOf, L.result = R.result := by
+  intro T
+  obtain ⟨hidOk, -, -, fm, hfm, P⟩ := formalKeyOfCertOf_spec hb hex hk
+  obtain ⟨fm', hfm', hroot, hfix⟩ := formalKeyOfCertOf_fixedTableSem hk hsys
+  rw [hfm] at hfm'
+  cases hfm'
+  have hsem := keyGraphSem_of_refines P.refines hsys
+  refine ⟨hroot, ⟨{
+    id := id
+    cert := cert
+    callableId := callableIndexOf (certBytecodeOf cert ex)
+    idOk := hidOk
+    fixedMaps := fm
+    romWidths := romWidthsOfPlan (certBytecodeOf cert ex) cert.plan
+    names := P.names
+    romNodup := P.romNodup
+    romWidthsLt := P.romWidthsLt
+    memWidth := P.memWidth
+    enables := P.enables
+    keyRom := P.keyRom
+    sem := by
+      unfold Ix.Cert.IxVMBridge.KeyGraphSem Ix.Cert.IxVMBridge.keyNodeVal
+        Ix.Cert.IxVMBridge.loweredExprVal
+      unfold Ix.Cert.MultiStark.FormalKey.keyNodeVal
+        Ix.Cert.MultiStark.FormalKey.loweredExprVal at hsem
+      exact hsem
+    fixedSem := by
+      unfold Ix.Cert.IxVMBridge.FixedTableSem Ix.Cert.IxVMBridge.fixedRowFp
+      unfold Ix.Cert.MultiStark.FormalKey.FixedTableSem
+        Ix.Cert.MultiStark.FormalKey.fixedRowFp at hfix
+      exact hfix
+    romLanes := P.romLanes
+    rootOf := R.rootOf
+    wiresOf := R.wiresOf
+    output := R.output
+    result := R.result
+    signed := R.signed
+    rooted := R.rooted
+    outside := R.outside
+    arguments := R.arguments
+    decoded := R.decoded
+    rootEncode := R.rootEncode
+    shaped := R.shaped
+    ctxEmpty := R.ctxEmpty }, rfl⟩⟩
+
+/-- **The link for the Lean-computed key of a program.** Let `key` be the key
+`formalKeyOfCertOf` computes from the certificate `buildExportedOf` builds, with entry index
+`entryIdx` and pinned system `sys`, and let `T` be the fixed traces of its bytecode. Then `key`
+commits to the root of `T`, and, given the root-message facts at `entryIdx`,
+`ProgramLink source entry key sys T entryIdx argsOf wordsOf` holds. -/
+theorem programLink_formalKey {source : Aiur.Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)}
+    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
+    {ex : Execution.Export Fp} {entryIdx : Nat} {key : Key} {sys : System Goldilocks Digest}
+    {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) (hsys : key.toPinnedSystem = some sys)
+    (R : RootFactsOf cert (callableIndexOf (certBytecodeOf cert ex)) entryIdx argsOf wordsOf) :
+    let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] ∧
+      Nonempty (ProgramLink source entry key sys T entryIdx argsOf wordsOf) := by
+  obtain ⟨hroot, link, _⟩ := programLink_formalKey_result hb hex hk hsys R
+  exact ⟨hroot, ⟨link⟩⟩
+
+end Ix.Cert.ProgramBridge

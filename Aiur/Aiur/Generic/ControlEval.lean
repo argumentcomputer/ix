@@ -56,7 +56,8 @@ def evalOutcomeWith [Field F] [DecidableEq F] (world : World F) (hints : HintPro
       | .index value i | .project value i => liftM (projectValue (← evalOutcomeWith world hints types locals fuel value) i)
       | .slice value start stop => liftM (sliceValue (← evalOutcomeWith world hints types locals fuel value) start stop)
       | .builtin op items =>
-          liftM (op.apply (← items.mapM (evalOutcomeWith world hints types locals fuel)))
+          let values ← items.mapM (evalOutcomeWith world hints types locals fuel)
+          liftM (op.applyWithHeap (← get) values)
       | .update paths items =>
           liftM (Update.value types paths (← items.mapM (evalOutcomeWith world hints types locals fuel)))
       | .record head items =>

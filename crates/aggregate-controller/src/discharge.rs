@@ -94,6 +94,20 @@ pub fn load_binding<B: Backend>(
   })
 }
 
+/// A freshly proven binding discharge that still needs native verification
+/// before being persisted to the store/aggregate cache.
+pub struct PendingDischarge {
+  pub key: Address,
+}
+
+/// Result of [`discharge_unverified`]: the discharged root slot plus an
+/// optional [`PendingDischarge`] when the proof was freshly generated rather
+/// than loaded from cache.
+pub struct DischargeOutcome<B: Backend> {
+  pub slot: Arc<BackendSlot<B>>,
+  pub pending: Option<PendingDischarge>,
+}
+
 /// Discharges `root`'s binding assumption with `binding` on `lane`: a proof
 /// of `root.statement.discharged()`, found in the aggregate cache or proven
 /// and published there.
@@ -164,4 +178,97 @@ pub fn discharge<B: Backend>(
     proof,
     proof_address,
   }))
+}
+
+/// Like [`discharge`], but when a cache miss occurs it proves via
+/// [`Backend::prove_extra_unverified`] and defers native verification + cache
+/// persistence to the caller (so a following wrap can start executing on CPU
+/// while verification and disk persistence run off-thread).
+///
+/// Strict fail-closed contract: whenever `pending` is `Some`, the caller MUST
+/// run `backend.verify(ChildKind::Aggr, &slot.outer_claim, &slot.proof)` BEFORE
+/// persisting the discharge to cache or returning any downstream proof.
+pub fn discharge_unverified<B: Backend>(
+  backend: &B,
+  lane: &B::Lane,
+  run: Run<'_, B::Claim>,
+  root: &BackendSlot<B>,
+  binding: &BindingProof<B>,
+  reservation: &RecordReservation,
+) -> Result<DischargeOutcome<B>, String> {
+  const LABEL: &str = "binding discharge";
+  let output = root.statement.discharged()?;
+  let outer = backend.outer_claim(ChildKind::Aggr, &output.claim_bytes);
+  let key = backend.cache_key(&outer);
+  let cached = load_cached_claim(
+    run.store_dir,
+    if run.reuse_cache { run.cache_dir } else { None },
+    LABEL,
+    &key,
+    &output.claim,
+    &outer,
+    |bytes| backend.decode_proof(bytes),
+    |outer, proof| backend.verify(ChildKind::Aggr, outer, proof),
+  );
+  let (proof, proof_address, pending) = match cached {
+    Some((proof, address)) => (proof, Some(address), None),
+    None => {
+      let node = ExtraNode::Discharge {
+        child: ChildProof {
+          kind: root.kind,
+          claim_bytes: &root.statement.claim_bytes,
+          claims_bytes: &root.claims_bytes,
+          proof: &root.proof,
+        },
+        binding: ChildProof {
+          kind: ChildKind::Ixvm,
+          claim_bytes: &binding.claim_bytes,
+          claims_bytes: &binding.claims_bytes,
+          proof: &binding.proof,
+        },
+        output: &output.claim_bytes,
+      };
+      let proof = backend.prove_extra_unverified(lane, node, reservation)?;
+      (proof, None, Some(PendingDischarge { key }))
+    },
+  };
+  eprintln!(
+    "[aggregate] binding {} discharged with {}",
+    output.ctx.binding.hex(),
+    binding.address.hex()
+  );
+  let slot = Arc::new(BackendSlot::<B> {
+    kind: ChildKind::Aggr,
+    statement: output,
+    claims_bytes: backend.claims_bytes(&outer),
+    outer_claim: outer,
+    proof,
+    proof_address,
+  });
+  Ok(DischargeOutcome { slot, pending })
+}
+
+/// Verify and persist a [`PendingDischarge`] produced by
+/// [`discharge_unverified`]. Strict fail-closed: verification runs BEFORE any
+/// store/cache write.
+pub fn verify_and_persist_discharge<B: Backend>(
+  backend: &B,
+  run: Run<'_, B::Claim>,
+  slot: &BackendSlot<B>,
+  pending: &PendingDischarge,
+) -> Result<Option<Address>, String> {
+  const LABEL: &str = "binding discharge";
+  backend
+    .verify(ChildKind::Aggr, &slot.outer_claim, &slot.proof)
+    .map_err(|error| format!("{LABEL} proof failed verification: {error}"))?;
+  persist_cached_claim(
+    run.store_dir,
+    run.cache_dir,
+    run.write_outputs,
+    LABEL,
+    &pending.key,
+    &slot.statement.claim,
+    &slot.statement.claim_bytes,
+    || backend.encode_proof(&slot.proof),
+  )
 }

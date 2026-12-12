@@ -15,11 +15,12 @@ use std::{path::Path, sync::Mutex};
 /// `AIUR_GPU_TRACE` is read when a backend is built.
 static ENVIRONMENT: Mutex<()> = Mutex::new(());
 
+// At the proved inner preset (query proof of work 20), which the key floor requires.
 const PARAMETERS: Parameters = Parameters {
-  log_blowup: 1,
-  num_queries: 220,
+  log_blowup: 2,
+  num_queries: 136,
   commit_proof_of_work_bits: 0,
-  query_proof_of_work_bits: 0,
+  query_proof_of_work_bits: 20,
 };
 
 fn fixture(name: &str, depth: bool) -> (CheckedProgram, TraceArtifact) {
@@ -109,7 +110,7 @@ fn compiled_depth_circuits_match_host_population() {
     "depth",
     true,
     "Depth::run",
-    &[12],
+    &[1], // 2^(12 - 12) = depth::at(12)
     &["Depth::fib", "Depth::even", "Depth::odd", "Depth::run"],
     &[4, 64],
   );
@@ -134,4 +135,77 @@ fn compiled_grouped_circuits_match_host_population() {
     &["arithmetic_and_memory"],
     &[2, 8],
   );
+}
+
+/// Advice arena reads (`ixvm.io.read` and `ixvm.io.read2`) over both byte and
+/// word arenas, matching host tiles and STARK proof bytes.
+#[test]
+fn compiled_arena_read_circuit_matches_host_population() {
+  use aiur::{
+    hints::HintChannels,
+    library::{
+      advice::{Advice, Entry, Payload},
+      io::StreamAdvice,
+    },
+  };
+  aiur::trace::stark::compiled::register(&aiur_tracegen_tests::arena::BUNDLE);
+  let (program, trace) = aiur_tracegen_tests::arena_fixture::build();
+  let plan = TracePlan::new(&program, trace).unwrap();
+  let advice = Advice::from_entries(
+    program.field(),
+    [
+      Entry { channel: 0, key: &[1], payload: Payload::Bytes(&[7, 0, 255, 9]) },
+      Entry { channel: 2, key: &[2], payload: Payload::Bytes(&[3]) },
+      Entry {
+        channel: 2,
+        key: &[3],
+        payload: Payload::Words(&[
+          aiur_tracegen_tests::arena_fixture::GOLDILOCKS_MODULUS - 1,
+          1 << 40,
+        ]),
+      },
+    ],
+  )
+  .unwrap();
+  let mut channels = HintChannels::new();
+  advice.register_read::<1>("ixvm.io.read", true, &mut channels).unwrap();
+  advice.register_read::<2>("ixvm.io.read2", false, &mut channels).unwrap();
+  let hints = program.prepare_hint_channels(&[], &channels).unwrap();
+  let compiled = backend(&plan, "compiled");
+  let host = backend(&plan, "cpu");
+  for args in [vec![0, 0], vec![0, 2], vec![2, 0], vec![2, 1]] {
+    let record = hints.execute("root", args.clone()).unwrap();
+    let (_, tiles, _) = compiled.check_device_tiles(&record).unwrap();
+    assert!(
+      tiles.iter().any(|t| t.circuit == "root" && t.provider == "gpu_codegen"),
+      "root has no compiled writer"
+    );
+    for tile in &tiles {
+      assert_eq!((tile.mismatches, tile.noncanonical), (0, 0), "{tile:?}");
+    }
+    for rows in [2, 8] {
+      let layout = host.uniform_layout(&record, rows).unwrap();
+      let prove = |b: &Backend<'_, '_>, retention| {
+        b.prove_incremental(
+          &record,
+          "root",
+          &args,
+          &record.output,
+          &layout,
+          retention,
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap()
+      };
+      let expected = prove(&host, Retention::Retain);
+      for retention in [Retention::Retain, Retention::Regenerate] {
+        assert_eq!(
+          prove(&compiled, retention),
+          expected,
+          "arena read {args:?} with {rows} rows, {retention:?}"
+        );
+      }
+    }
+  }
 }

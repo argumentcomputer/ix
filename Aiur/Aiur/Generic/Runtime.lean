@@ -66,6 +66,36 @@ def prepare [DecidableEq F] (p : Program F) : Except String (Source F) := do
     | .error e => throw (toString e)
     | .ok _ => throw "invalid static tables"
 
+/-- `prepare` using an `O(N)` keyed table-row uniqueness check (`typecheckWithKey key`).
+Produces the exact same `Source F` certificate as `prepare` (`prepareWithKey_eq`). -/
+def prepareWithKey [DecidableEq F] (key : F → Nat) (p : Program F) : Except String (Source F) := do
+  let p ← elaborate p
+  for fn in p.functions do checkLoadPatterns p fn.name fn.body
+  let staticSource ← prepareTemplates { p with functions := [] }
+  let tables ← staticProgram staticSource
+  match h : typecheckWithKey key tables with
+  | .ok () =>
+      have checked : typecheck tables = .ok () := by
+        rw [← typecheckWithKey_eq key tables]; exact h
+      return ⟨p, tables, checked⟩
+  | .error e => throw (toString e)
+
+theorem prepareWithKey_eq [DecidableEq F] (key : F → Nat) (p : Program F) :
+    prepareWithKey key p = prepare p := by
+  unfold prepareWithKey prepare
+  congr 1; funext p'
+  congr 1; funext _
+  congr 1; funext staticSource
+  congr 1; funext tables
+  have hkey : typecheckWithKey key tables = typecheck tables := typecheckWithKey_eq key tables
+  split
+  · next h =>
+      have checked : typecheck tables = .ok () := by rw [← hkey]; exact h
+      simp [checked]
+  · next e h =>
+      have herr : typecheck tables = .error e := by rw [← hkey]; exact h
+      simp [herr]
+
 
 def Source.checkEntry [DecidableEq F] (s : Source F) (name : String) : Except String Unit := do
   let some fn := s.program.findFunction? name | throw s!"unknown entrypoint '{name}'"

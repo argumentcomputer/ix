@@ -1,4 +1,12 @@
-//! Trusted-file configuration and CLI transport for the Aiur GL-to-BN chain.
+//! Legacy trusted-file configuration and CLI transport for the Aiur GL-to-BN
+//! KZG chain.
+//!
+//! **Legacy pairing disclaimer (unsupported in production):** BN254 provides
+//! only `~100` bits classical security (exTNFS; `~113.5`b Cheon on Aztec
+//! Ignition) and `0` bits post-quantum security (Shor). Grouped under
+//! `ix legacy` and refused by `ix verify` without `--allow-legacy`; production
+//! compression uses transparent Endpoint 1 STARK shrinking
+//! (`ix compress --stark` / `--stark-zk`). See `docs/legacy-pairing.md`.
 use ix_proof_compression::{
   aiur_backend::{
     chain::{
@@ -7,7 +15,7 @@ use ix_proof_compression::{
     compress_bn, compress_gl,
     kzg::Compiler,
   },
-  pipeline::{SetupClass, SetupConfig},
+  kzg::setup::{SetupClass, SetupConfig},
 };
 use lean_ffi::object::{
   LeanBorrowed, LeanByteArray, LeanIOResult, LeanOwned, LeanString,
@@ -183,7 +191,7 @@ extern "C" fn rs_aiur_chain_preflight(
   development: bool,
 ) -> LeanIOResult<LeanOwned> {
   string_result((|| {
-    super::aiur_compression::configure_prover(development)?;
+    super::aiur_compression::configure_prover()?;
     let (_, class) = Manifest::read(
       Path::new(&manifest.to_string()),
       &manifest_pin.to_string(),
@@ -211,7 +219,7 @@ extern "C" fn rs_aiur_chain_run(
     if fresh {
       super::aiur_compression::reset_output(&out)?;
     }
-    super::aiur_compression::configure_prover(development)?;
+    super::aiur_compression::configure_prover()?;
     let expected = super::aiur_compression::expected(
       vk.as_bytes(),
       claim.as_bytes(),
@@ -379,7 +387,7 @@ extern "C" fn rs_aiur_chain_prepare(
   development: bool,
 ) -> LeanIOResult<LeanOwned> {
   string_result((|| {
-    super::aiur_compression::configure_prover(development)?;
+    super::aiur_compression::configure_prover()?;
     prepare(
       Path::new(&template.to_string()),
       Path::new(&output.to_string()),

@@ -8,6 +8,7 @@
 
 use multi_stark::{
   batch::{BatchMessage, BatchProof, ShardInput},
+  config::ProofConfig,
   expr::{ColRef, Expr, RowOffset, Source},
   graph::Node,
   lookup::Lookup,
@@ -166,7 +167,7 @@ fn wire_verify_system(
   expected_fp: FriParameters,
 ) -> Result<(), String> {
   let mut c = WireCursor::new(bytes);
-  assert_eq!(c.read_u16_le()?, usize::from(stark_key::PROTOCOL_VERSION));
+  assert_eq!(c.read_u16_le()?, usize::from(stark_key::KEY_LAYOUT_VERSION));
   assert_eq!(c.read_u16_le()?, usize::from(stark_key::EXTENSION_DEGREE));
   assert_eq!(c.read_u16_le()?, usize::from(stark_key::FRI_BATCHING_TENSOR));
   assert_eq!(c.read_digest()?, expected_system.vk_digest);
@@ -177,6 +178,10 @@ fn wire_verify_system(
   assert_eq!(c.read_u16_le()?, expected_fp.num_queries);
   assert_eq!(c.read_u16_le()?, expected_fp.commit_proof_of_work_bits);
   assert_eq!(c.read_u16_le()?, expected_fp.query_proof_of_work_bits);
+  assert_eq!(
+    c.read_u16_le()?,
+    usize::from(expected_system.config.stage_1_pinning())
+  );
 
   let circuit_count = c.read_u16_le()?;
   assert_eq!(circuit_count, expected_system.circuits.len());
@@ -449,6 +454,24 @@ fn wire_verify_batch_proof(
     assert_opened_round_eq(&s2_opened, &exp_p.stage_2_opened_values);
   }
 
+  // Under stage-1 pinning, the claimed values at z0 by shard, active circuit
+  // and column; nothing without it.
+  if !expected.pinned.is_empty() {
+    let pinned =
+      c.read_vec(|cur| cur.read_vec(|cur| cur.read_vec(WireCursor::read_ef)))?;
+    let exp_pinned: Vec<Vec<Vec<[u64; 3]>>> = expected
+      .pinned
+      .iter()
+      .map(|shard| {
+        shard
+          .iter()
+          .map(|row| row.iter().copied().map(ef_to_triple).collect())
+          .collect()
+      })
+      .collect();
+    assert_eq!(pinned, exp_pinned);
+  }
+
   c.ensure_eof()?;
   Ok(())
 }
@@ -474,13 +497,19 @@ fn wire_verify_claims(
 // ---------------------------------------------------------------------------
 
 fn fixture_params() -> (CommitmentParameters, FriParameters) {
+  // The proved inner preset `(2, 128, 0, 20)` (`stark_key::security::check_proved_preset`),
+  // so that the committed fixtures are keys the soundness theorems cover and
+  // `ixVerifyAccepts` can accept them. (The fixtures were at `(4, 77, 0, 10)`,
+  // above the heuristic floor but outside every theorem's preset; review M-9.)
+  // Commit proof of work 0 exercises zero-bit PoW canonicalization, query
+  // proof of work 20 nonzero PoW verification.
   let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
   let fp = FriParameters {
     log_final_poly_len: 0,
     max_log_arity: 1,
-    num_queries: 4,
-    commit_proof_of_work_bits: 1,
-    query_proof_of_work_bits: 2,
+    num_queries: 128,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 20,
   };
   (cp, fp)
 }
@@ -498,6 +527,20 @@ fn fixture_params() -> (CommitmentParameters, FriParameters) {
 fn two_circuit_system(
   cp: CommitmentParameters,
   fp: FriParameters,
+) -> (
+  System<GoldilocksBlake3V6Config>,
+  multi_stark::system::ProverKey<GoldilocksBlake3V6Config>,
+) {
+  two_circuit_system_ordered(cp, fp, false, true)
+}
+
+/// The same two circuits, with the fixed-table circuit (Circuit 1 above) first
+/// when `prep_first`.
+fn two_circuit_system_ordered(
+  cp: CommitmentParameters,
+  fp: FriParameters,
+  prep_first: bool,
+  pinned: bool,
 ) -> (
   System<GoldilocksBlake3V6Config>,
   multi_stark::system::ProverKey<GoldilocksBlake3V6Config>,
@@ -574,7 +617,11 @@ fn two_circuit_system(
     ..Default::default()
   };
 
-  System::new(GoldilocksBlake3V6Config::new(cp, fp), vec![c0, c1])
+  let circuits = if prep_first { vec![c1, c0] } else { vec![c0, c1] };
+  System::new(
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(pinned),
+    circuits,
+  )
 }
 
 fn c0_trace() -> RowMajorMatrix<Val> {
@@ -642,10 +689,10 @@ fn dump_and_verify_fixture(
   let proof_bytes = proof.to_bytes().expect("proof to_bytes");
   let claims_bytes = stark_verifier::claims_bytes(all_claims);
 
-  // Round-trip via Rust decoders
+  // Round-trip via Rust decoders (enforcing the production security floor).
   let (decoded_sys, decoded_cp, decoded_fp) =
-    stark_key::from_bytes_below_floor(&system_bytes)
-      .expect("stark_key::from_bytes_below_floor");
+    stark_key::from_bytes(&system_bytes)
+      .expect("stark_key::from_bytes (at-floor fixture)");
   assert_eq!(
     stark_key::to_bytes(&decoded_sys, decoded_cp, decoded_fp),
     system_bytes
@@ -657,6 +704,21 @@ fn dump_and_verify_fixture(
   decoded_sys
     .verify_batch(&decoded_proof)
     .expect("decoded system verifies decoded proof");
+  // The size rule of the key: row budgets under pinning, one shard without.
+  stark_key::admission::check_batch(
+    &decoded_sys,
+    proof
+      .preamble
+      .headers
+      .iter()
+      .map(|h| (h.active.as_slice(), h.log_degrees.as_slice())),
+  )
+  .unwrap_or_else(|e| panic!("{description}: batch size rule: {e}"));
+  assert_eq!(
+    proof.pinned.is_empty(),
+    !system.config.stage_1_pinning(),
+    "{description}: values at z0 exactly under pinning"
+  );
 
   // Strict byte-for-byte mirror of `Ix/Cert/MultiStark/Wire.lean`
   wire_verify_system(&system_bytes, system, cp, fp).unwrap_or_else(|e| {
@@ -690,6 +752,16 @@ fn dump_and_verify_fixture(
   let mut bad_proof = proof.clone();
   bad_proof.proofs[0].stage_1_opened_values[0][0][0] += ExtVal3::ONE;
   assert!(system.verify_batch(&bad_proof).is_err());
+  if !proof.pinned.is_empty() {
+    // A changed value at z0, or values stripped from a pinned batch.
+    let mut changed = proof.clone();
+    *changed.pinned.last_mut().unwrap()[0].last_mut().unwrap() += ExtVal3::ONE;
+    assert!(system.verify_batch(&changed).is_err());
+    let mut stripped = proof.clone();
+    stripped.pinned.clear();
+    assert!(system.verify_batch(&stripped).is_err());
+    assert!(decoded_sys.verify_batch(&stripped).is_err());
+  }
 
   let claims_u64: Vec<Vec<u64>> = all_claims
     .iter()
@@ -713,6 +785,7 @@ fn dump_and_verify_fixture(
     "num_shards": proof.proofs.len(),
     "num_circuits": system.circuits.len(),
     "num_messages": proof.preamble.messages.len(),
+    "stage_1_pinning": system.config.stage_1_pinning(),
     "vk_digest": vk_digest,
     "proof_digest": proof_digest,
     "claims_digest": claims_digest,
@@ -722,26 +795,33 @@ fn dump_and_verify_fixture(
   });
   let meta_json = format!("{}\n", serde_json::to_string_pretty(&meta).unwrap());
 
-  let regen = std::env::var_os("IX_REGEN_FIXTURES").is_some();
-  std::fs::create_dir_all(dir).expect("create fixture dir");
   for (name, bytes) in [
     ("system.bin", system_bytes.as_slice()),
     ("proof.bin", proof_bytes.as_slice()),
     ("claims.bin", claims_bytes.as_slice()),
     ("claims.json", meta_json.as_bytes()),
   ] {
-    let path = dir.join(name);
-    if !regen && path.exists() {
-      let existing = std::fs::read(&path).expect("read existing fixture");
-      assert_eq!(
-        existing,
-        bytes,
-        "fixture {} drifted from deterministic Rust output (re-run with IX_REGEN_FIXTURES=1 to update)",
-        path.display()
-      );
-    } else {
-      std::fs::write(&path, bytes).expect("write fixture file");
-    }
+    write_or_compare_fixture(&dir.join(name), bytes);
+  }
+}
+
+/// Write a fixture file or, when it exists and `IX_REGEN_FIXTURES` is unset,
+/// require the deterministic output to equal it.
+fn write_or_compare_fixture(path: &Path, bytes: &[u8]) {
+  let regen = std::env::var_os("IX_REGEN_FIXTURES").is_some();
+  if let Some(parent) = path.parent() {
+    std::fs::create_dir_all(parent).expect("create fixture dir");
+  }
+  if !regen && path.exists() {
+    let existing = std::fs::read(path).expect("read existing fixture");
+    assert_eq!(
+      existing,
+      bytes,
+      "fixture {} drifted from deterministic Rust output (re-run with IX_REGEN_FIXTURES=1 to update)",
+      path.display()
+    );
+  } else {
+    std::fs::write(path, bytes).expect("write fixture file");
   }
 }
 
@@ -837,6 +917,79 @@ fn generate_and_verify_multi_stark_fixtures() {
   );
 
   // -------------------------------------------------------------------------
+  // 2b. Rejected fixture (`unpinned_two_shard/`): the same two shards under
+  //     the unpinned key of the same circuits. multi-stark accepts the batch;
+  //     the size rule of a key without pinning (one shard below 128
+  //     unique-decoding bits) rejects it, and so must every Aiur verifier.
+  // -------------------------------------------------------------------------
+  let (sys_up, pk_up) = two_circuit_system_ordered(cp, fp, false, false);
+  let proof_up = sys_up.prove_batch(
+    &pk_up,
+    vec![
+      ShardInput {
+        claims: claims.clone(),
+        witness: SystemWitness::from_stage_1(
+          vec![c0_trace(), empty_trace(2)],
+          &sys_up,
+        ),
+      },
+      ShardInput {
+        claims: vec![],
+        witness: SystemWitness::from_stage_1(
+          vec![empty_trace(3), c1_trace()],
+          &sys_up,
+        ),
+      },
+    ],
+    vec![],
+  );
+  assert!(proof_up.pinned.is_empty());
+  sys_up.verify_batch(&proof_up).expect("multi-stark accepts the batch");
+  let up_sys_bytes = stark_key::to_bytes(&sys_up, cp, fp);
+  assert!(stark_key::from_bytes(&up_sys_bytes).is_err());
+  assert!(
+    stark_key::admission::check_batch(
+      &sys_up,
+      proof_up
+        .preamble
+        .headers
+        .iter()
+        .map(|h| (h.active.as_slice(), h.log_degrees.as_slice())),
+    )
+    .is_err(),
+    "an unpinned batch of two shards passed the size rule"
+  );
+  // The same key also has a genuine one-shard proof: the generic native
+  // verifier accepts it, so the recursive verifier must reject the key itself.
+  let one_shard_up = sys_up.prove_batch(
+    &pk_up,
+    vec![ShardInput {
+      claims: claims.clone(),
+      witness: SystemWitness::from_stage_1(
+        vec![c0_trace(), c1_trace()],
+        &sys_up,
+      ),
+    }],
+    vec![],
+  );
+  assert!(one_shard_up.pinned.is_empty());
+  sys_up.verify_batch(&one_shard_up).unwrap();
+  let up_dir = root.join("unpinned_two_shard");
+  write_or_compare_fixture(
+    &up_dir.join("one_shard.bin"),
+    &one_shard_up.to_bytes().unwrap(),
+  );
+  write_or_compare_fixture(&up_dir.join("system.bin"), &up_sys_bytes);
+  write_or_compare_fixture(
+    &up_dir.join("proof.bin"),
+    &proof_up.to_bytes().unwrap(),
+  );
+  write_or_compare_fixture(
+    &up_dir.join("claims.bin"),
+    &stark_verifier::claims_bytes(&claims),
+  );
+
+  // -------------------------------------------------------------------------
   // 3. Single-circuit no-preprocessed fixture (`single_no_prep/`): exercises
   //    `preprocessedCommit = none` and `preprocessedOpenedValues = none`.
   // -------------------------------------------------------------------------
@@ -845,7 +998,7 @@ fn generate_and_verify_multi_stark_fixtures() {
   let sel = Expr::main(2);
   let one = Expr::constant(Val::ONE);
   let (sys_np, pk_np) = System::new(
-    GoldilocksBlake3V6Config::new(cp, fp),
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
     vec![CircuitInputs {
       main_width: 3,
       constraints: vec![
@@ -898,37 +1051,129 @@ fn generate_and_verify_multi_stark_fixtures() {
     &proof_np,
     &claims_np,
   );
+  // Negative-control mutant: non-zero commit PoW witness when commit_pow_bits == 0.
+  let mut bad_cpow = proof_np.clone();
+  assert!(!bad_cpow.proofs[0].opening_proof.commit_pow_witnesses.is_empty());
+  bad_cpow.proofs[0].opening_proof.commit_pow_witnesses[0] = Val::ONE;
+  write_or_compare_fixture(
+    &root.join("single_no_prep/nonzero_cpow/proof.bin"),
+    &bad_cpow.to_bytes().expect("nonzero_cpow to_bytes"),
+  );
+  // Negative-control fixture: natively valid proof under below-floor parameters
+  // `(2, 0, 0, 1, 4, 1, 2)`. Both `stark_key::from_bytes` and the in-circuit
+  // verifier must reject it.
+  let cp_low = CommitmentParameters { log_blowup: 2, cap_height: 0 };
+  let fp_low = FriParameters {
+    log_final_poly_len: 0,
+    max_log_arity: 1,
+    num_queries: 4,
+    commit_proof_of_work_bits: 1,
+    query_proof_of_work_bits: 2,
+  };
+  let x_low = Expr::main(0);
+  let y_low = Expr::main(1);
+  let sel_low = Expr::main(2);
+  let one_low = Expr::constant(Val::ONE);
+  let (sys_low, pk_low) = System::new(
+    GoldilocksBlake3V6Config::new(cp_low, fp_low).with_stage_1_pinning(true),
+    vec![CircuitInputs {
+      main_width: 3,
+      constraints: vec![
+        x_low.clone() * x_low.clone() - y_low.clone(),
+        sel_low.clone() * (sel_low.clone() - one_low.clone()),
+      ],
+      lookups: vec![Lookup::pull(
+        sel_low,
+        vec![one_low, Expr::constant(Val::ZERO), x_low, y_low],
+      )],
+      lookup_group_size: 1,
+      ..Default::default()
+    }],
+  );
+  let witness_low = SystemWitness::from_stage_1(
+    vec![RowMajorMatrix::new(
+      vec![
+        Val::from_u64(3),
+        Val::from_u64(9),
+        Val::ONE,
+        Val::from_u64(4),
+        Val::from_u64(16),
+        Val::ZERO,
+        Val::from_u64(5),
+        Val::from_u64(25),
+        Val::ZERO,
+        Val::from_u64(6),
+        Val::from_u64(36),
+        Val::ZERO,
+      ],
+      3,
+    )],
+    &sys_low,
+  );
+  let proof_low = sys_low.prove_batch(
+    &pk_low,
+    vec![ShardInput { claims: claims_np.clone(), witness: witness_low }],
+    vec![],
+  );
+  sys_low.verify_batch(&proof_low).expect("native verify below-floor proof");
+  let low_sys_bytes = stark_key::to_bytes(&sys_low, cp_low, fp_low);
+  assert!(
+    stark_key::from_bytes(&low_sys_bytes).is_err(),
+    "stark_key::from_bytes must reject below-floor key"
+  );
+  let low_dir = root.join("single_no_prep/below_floor");
+  write_or_compare_fixture(&low_dir.join("system.bin"), &low_sys_bytes);
+  write_or_compare_fixture(
+    &low_dir.join("proof.bin"),
+    &proof_low.to_bytes().expect("below-floor proof to_bytes"),
+  );
+  write_or_compare_fixture(
+    &low_dir.join("claims.bin"),
+    &stark_verifier::claims_bytes(&claims_np),
+  );
 
   // -------------------------------------------------------------------------
-  // 4. Two-shard MEMSEG=16 closure-pair fixture (`memseg_two_shard/`):
+  // 4. Two-shard canonical scalar `<ROM:1>` MEMSEG=16 closure-pair fixture
+  //    (`memseg_two_shard/`): matches `rom.rs:143-180` scalar `<ROM:1>` layout
+  //    (required by Wave 18 Finding 31 `AdmissionSpec.circuitMemsegWidth?`) and
   //    exercises non-empty `BatchMessage`s passing `Preamble.checkClosurePairs`
   //    with a telescoping memory segment across two shards:
   //      preamble: pull [16, 1, 0], push [16, 1, 4]
   //      shard 0:  push [16, 1, 0], pull [16, 1, 2]
   //      shard 1:  push [16, 1, 2], pull [16, 1, 4]
   // -------------------------------------------------------------------------
-  let start_col = Expr::main(0);
-  let end_col = Expr::main(1);
-  let active_col = Expr::main(2);
+  let count_col = Expr::main(0);
+  let active_col = Expr::main(1);
+  let addr_col = Expr::main(2);
+  let payload_col = Expr::main(3);
+  let rom_ch = Expr::constant(Val::from_u64(2));
   let memseg = Expr::constant(Val::from_u64(16));
   let width_one = Expr::constant(Val::ONE);
+  let transition = Expr::IsTransition * Expr::main_next(1);
   let (sys_ms, pk_ms) = System::new(
-    GoldilocksBlake3V6Config::new(cp, fp),
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
     vec![CircuitInputs {
-      main_width: 3,
+      main_width: 4,
       constraints: vec![
         active_col.clone() * (active_col.clone() - Expr::constant(Val::ONE)),
-        active_col.clone()
-          * (end_col.clone()
-            - start_col.clone()
-            - Expr::constant(Val::from_u64(2))),
+        count_col.clone() * (Expr::constant(Val::ONE) - active_col.clone()),
+        transition.clone() * (active_col.clone() - Expr::constant(Val::ONE)),
+        transition
+          * (Expr::main_next(2) - addr_col.clone() - Expr::constant(Val::ONE)),
       ],
       lookups: vec![
+        Lookup::pull(
+          count_col,
+          vec![rom_ch, width_one.clone(), addr_col.clone(), payload_col],
+        ),
         Lookup::push(
           active_col.clone(),
-          vec![memseg.clone(), width_one.clone(), start_col],
+          vec![memseg.clone(), width_one.clone(), addr_col.clone()],
         ),
-        Lookup::pull(active_col, vec![memseg, width_one, end_col]),
+        Lookup::pull(
+          active_col,
+          vec![memseg, width_one, addr_col + Expr::constant(Val::ONE)],
+        ),
       ],
       lookup_group_size: 2,
       ..Default::default()
@@ -937,9 +1182,13 @@ fn generate_and_verify_multi_stark_fixtures() {
   let w_ms0 = SystemWitness::from_stage_1(
     vec![RowMajorMatrix::new(
       vec![
-        Val::from_u64(0),
-        Val::from_u64(2),
+        Val::ZERO,
         Val::ONE,
+        Val::from_u64(0),
+        Val::ZERO,
+        Val::ZERO,
+        Val::ONE,
+        Val::from_u64(1),
         Val::ZERO,
         Val::ZERO,
         Val::ZERO,
@@ -950,16 +1199,20 @@ fn generate_and_verify_multi_stark_fixtures() {
         Val::ZERO,
         Val::ZERO,
       ],
-      3,
+      4,
     )],
     &sys_ms,
   );
   let w_ms1 = SystemWitness::from_stage_1(
     vec![RowMajorMatrix::new(
       vec![
-        Val::from_u64(2),
-        Val::from_u64(4),
+        Val::ZERO,
         Val::ONE,
+        Val::from_u64(2),
+        Val::ZERO,
+        Val::ZERO,
+        Val::ONE,
+        Val::from_u64(3),
         Val::ZERO,
         Val::ZERO,
         Val::ZERO,
@@ -970,7 +1223,7 @@ fn generate_and_verify_multi_stark_fixtures() {
         Val::ZERO,
         Val::ZERO,
       ],
-      3,
+      4,
     )],
     &sys_ms,
   );
@@ -995,4 +1248,49 @@ fn generate_and_verify_multi_stark_fixtures() {
     &proof_ms,
     &[],
   );
+
+  // -------------------------------------------------------------------------
+  // 5. Fixed-table circuit first (`prep_first/`) and its height mutants
+  //    (`prep_first/logdeg_<k>/proof.bin`, under the same `system.bin` and
+  //    `claims.bin`): the fixed-table circuit's log degree changed from 2 to k
+  //    in the preamble header and the shard proof together. A fixed table must
+  //    be bound to its height (a historical soundness bug of the in-circuit
+  //    verifier); with the fixed-table circuit first, the in-circuit verifier
+  //    meets its height assertion (`StarkVerifier::ood_loop`) before any other
+  //    circuit's out-of-domain check. Native verification rejects every mutant.
+  // -------------------------------------------------------------------------
+  let (sys_pf, pk_pf) = two_circuit_system_ordered(cp, fp, true, true);
+  let witness_pf =
+    SystemWitness::from_stage_1(vec![c1_trace(), c0_trace()], &sys_pf);
+  let proof_pf = sys_pf.prove_batch(
+    &pk_pf,
+    vec![ShardInput { claims: claims.clone(), witness: witness_pf }],
+    vec![],
+  );
+  let pf_dir = root.join("prep_first");
+  dump_and_verify_fixture(
+    &pf_dir,
+    "2 circuits, the fixed-table circuit first, 1 shard",
+    &sys_pf,
+    cp,
+    fp,
+    &proof_pf,
+    &claims,
+  );
+  assert_eq!(proof_pf.proofs[0].active, vec![true, true]);
+  assert_eq!(proof_pf.proofs[0].log_degrees[0], 2, "a fixed table of 4 rows");
+  for ld in [0u8, 1, 3, 4] {
+    let mut bad = proof_pf.clone();
+    bad.proofs[0].log_degrees[0] = ld;
+    bad.preamble.headers[0].log_degrees[0] = ld;
+    assert!(
+      sys_pf.verify_batch(&bad).is_err(),
+      "prep_first: native verify_batch accepted the fixed table at log degree {ld}"
+    );
+    let bytes = bad.to_bytes().expect("height mutant to_bytes");
+    write_or_compare_fixture(
+      &pf_dir.join(format!("logdeg_{ld}")).join("proof.bin"),
+      &bytes,
+    );
+  }
 }

@@ -887,6 +887,7 @@ theorem Safe.pair [Safe α] [Safe β] {a : α} {b : β}
 theorem Safe.fst [Safe α] [Safe β] {p : α × β} (h : Safe.holds p) : Safe.holds p.1 := h.1
 theorem Safe.snd [Safe α] [Safe β] {p : α × β} (h : Safe.holds p) : Safe.holds p.2 := h.2
 theorem Safe.yield [Safe α] {a : α} (ha : Safe.holds a) : Safe.holds (.yield a : ForInStep α) := ha
+theorem Safe.done [Safe α] {a : α} (ha : Safe.holds a) : Safe.holds (.done a : ForInStep α) := ha
 theorem Safe.push [Safe α] {xs : Array α} {a : α}
     (hx : Safe.holds xs) (ha : Safe.holds a) : Safe.holds (xs.push a) := by
   intro x h
@@ -969,6 +970,102 @@ theorem ExSafe.forIn_array [Safe σ] (xs : Array α) (body : α → σ → Excep
   rw [← Array.forIn_toList]
   exact ExSafe.forIn _ _ hb s hs
 
+theorem ExSafe.have_safe [Safe γ] [Safe α] (v : γ) (body : γ → Except ε α)
+    (hv : Safe.holds v) (hbody : ∀ x, Safe.holds x → ExSafe (body x)) :
+    ExSafe ((fun x => body x) v) := hbody v hv
+
+theorem ExSafe.jp1 [Safe γ] [Safe α] (jp : γ → Except ε α) (body : (γ → Except ε α) → Except ε α)
+    (hjp : ∀ r, Safe.holds r → ExSafe (jp r))
+    (hbody : ∀ f : γ → Except ε α, (∀ r, Safe.holds r → ExSafe (f r)) → ExSafe (body f)) :
+    ExSafe (body jp) := hbody jp hjp
+
+theorem ExSafe.jp2 [Safe γ₁] [Safe γ₂] [Safe α] (jp : γ₁ → γ₂ → Except ε α)
+    (body : (γ₁ → γ₂ → Except ε α) → Except ε α)
+    (hjp : ∀ r₁ r₂, Safe.holds r₁ → Safe.holds r₂ → ExSafe (jp r₁ r₂))
+    (hbody : ∀ f : γ₁ → γ₂ → Except ε α, (∀ r₁ r₂, Safe.holds r₁ → Safe.holds r₂ → ExSafe (f r₁ r₂)) → ExSafe (body f)) :
+    ExSafe (body jp) := hbody jp hjp
+
+theorem ExSafe.jp3 [Safe γ₁] [Safe γ₂] [Safe γ₃] [Safe α] (jp : γ₁ → γ₂ → γ₃ → Except ε α)
+    (body : (γ₁ → γ₂ → γ₃ → Except ε α) → Except ε α)
+    (hjp : ∀ r₁ r₂ r₃, Safe.holds r₁ → Safe.holds r₂ → Safe.holds r₃ → ExSafe (jp r₁ r₂ r₃))
+    (hbody : ∀ f : γ₁ → γ₂ → γ₃ → Except ε α, (∀ r₁ r₂ r₃, Safe.holds r₁ → Safe.holds r₂ → Safe.holds r₃ → ExSafe (f r₁ r₂ r₃)) → ExSafe (body f)) :
+    ExSafe (body jp) := hbody jp hjp
+
+theorem ExSafe.jp4 [Safe γ₁] [Safe γ₂] [Safe γ₃] [Safe γ₄] [Safe α] (jp : γ₁ → γ₂ → γ₃ → γ₄ → Except ε α)
+    (body : (γ₁ → γ₂ → γ₃ → γ₄ → Except ε α) → Except ε α)
+    (hjp : ∀ r₁ r₂ r₃ r₄, Safe.holds r₁ → Safe.holds r₂ → Safe.holds r₃ → Safe.holds r₄ → ExSafe (jp r₁ r₂ r₃ r₄))
+    (hbody : ∀ f : γ₁ → γ₂ → γ₃ → γ₄ → Except ε α, (∀ r₁ r₂ r₃ r₄, Safe.holds r₁ → Safe.holds r₂ → Safe.holds r₃ → Safe.holds r₄ → ExSafe (f r₁ r₂ r₃ r₄)) → ExSafe (body f)) :
+    ExSafe (body jp) := hbody jp hjp
+
+open Lean Elab Tactic in
+elab "shape_let" : tactic => withMainContext do
+  let t := (← instantiateMVars (← (← getMainGoal).getType)).consumeMData
+  if t.isAppOf ``ExSafe then
+    let e := t.getAppArgs.back!.consumeMData
+    if let .letE n ty val body _ := e then
+      if n.eraseMacroScopes == `__do_jp then
+        let bodyLam := Lean.Expr.lam n ty body .default
+        let mut arity := 0
+        let mut cur := ty.consumeMData
+        while cur.isForall && !cur.bindingBody!.hasLooseBVars do
+          arity := arity + 1
+          cur := cur.bindingBody!.consumeMData
+        let jpName? : Option Lean.Name := match arity with
+          | 1 => some ``ExSafe.jp1
+          | 2 => some ``ExSafe.jp2
+          | 3 => some ``ExSafe.jp3
+          | 4 => some ``ExSafe.jp4
+          | _ => none
+        if let some jpName := jpName? then
+          let jpApp ← Meta.mkAppM jpName #[val, bodyLam]
+          let goals ← (← getMainGoal).apply jpApp
+          replaceMainGoal goals
+          return
+      let tyC := ty.consumeMData
+      if !tyC.isForall && (tyC.find? (·.isConstOf ``Ix.Kernel.Declaration)).isSome then
+        let bodyLam := Lean.Expr.lam n ty body .default
+        let haveApp ← Meta.mkAppM ``ExSafe.have_safe #[val, bodyLam]
+        let goals ← (← getMainGoal).apply haveApp
+        replaceMainGoal goals
+        return
+      if n.eraseMacroScopes == `push then
+        let body' := body.instantiate1 val
+        let newGoalType := Lean.mkAppN t.getAppFn (t.getAppArgs.set! (t.getAppArgs.size - 1) body')
+        replaceMainGoal [← (← getMainGoal).change newGoalType]
+        return
+      Meta.withLetDecl n ty val fun fvar => do
+        let body' := body.instantiate1 fvar
+        let newGoalType := Lean.mkAppN t.getAppFn (t.getAppArgs.set! (t.getAppArgs.size - 1) body')
+        let newMVar ← Meta.mkFreshExprSyntheticOpaqueMVar newGoalType
+        let proof ← Meta.mkLetFVars #[fvar] newMVar (usedLetOnly := false)
+        (← getMainGoal).assign proof
+        replaceMainGoal [newMVar.mvarId!]
+    else if e.isApp && e.getAppFn.isFVar then
+      evalTactic (← `(tactic| apply_assumption))
+    else if let some ma ← Meta.matchMatcherApp? e then
+      let mut changed := false
+      let mut newDiscrs := ma.discrs
+      for i in [0:newDiscrs.size] do
+        let d := newDiscrs[i]!
+        if d.isApp && d.getAppFn.isLambda then
+          let d' := d.headBeta
+          if d' != d then
+            newDiscrs := newDiscrs.set! i d'
+            changed := true
+      if changed then
+        let e1 := { ma with discrs := newDiscrs }.toExpr
+        let e2 ← Meta.whnfCore e1
+        let newGoalType := Lean.mkAppN t.getAppFn (t.getAppArgs.set! (t.getAppArgs.size - 1) e2)
+        replaceMainGoal [← (← getMainGoal).change newGoalType]
+      else
+        let e' ← Meta.whnfCore e
+        if e' != e then
+          let newGoalType := Lean.mkAppN t.getAppFn (t.getAppArgs.set! (t.getAppArgs.size - 1) e')
+          replaceMainGoal [← (← getMainGoal).change newGoalType]
+        else throwError "irreducible match"
+    else throwError "not a let/jp/match"
+  else throwError "not a shape postcondition"
+
 open Lean Elab Tactic in
 elab "shape_bind" : tactic => do
   let t := (← instantiateMVars (← (← getMainGoal).getType)).consumeMData
@@ -1032,12 +1129,43 @@ elab "shape_safe" : tactic => withMainContext do
   else if e.isAppOf ``Prod.fst then evalTactic (← `(tactic| apply Safe.fst))
   else if e.isAppOf ``Prod.snd then evalTactic (← `(tactic| apply Safe.snd))
   else if e.isAppOf ``ForInStep.yield then evalTactic (← `(tactic| apply Safe.yield))
+  else if e.isAppOf ``ForInStep.done then evalTactic (← `(tactic| apply Safe.done))
   else if e.isAppOf ``Array.push then evalTactic (← `(tactic| apply Safe.push))
   else if e.isAppOf ``Array.toList then evalTactic (← `(tactic| apply Safe.toList))
   else if e.isAppOf ``Ix.Kernel.Declaration.indDecl then evalTactic (← `(tactic| exact Safe.ind _ _))
   else if e.isAppOf ``Ix.Kernel.Declaration.defnDecl then evalTactic (← `(tactic| exact Safe.defn _ _ _))
   else if e.isAppOf ``Ix.Kernel.Declaration.thmDecl then evalTactic (← `(tactic| exact Safe.thm _ _))
+  else if e.isFVar then
+    let decl ← e.fvarId!.getDecl
+    if let some val := decl.value? then
+      let newGoalType := Lean.mkAppN t.getAppFn (t.getAppArgs.set! (t.getAppArgs.size - 1) val)
+      replaceMainGoal [← (← getMainGoal).change newGoalType]
+    else evalTactic (← `(tactic| assumption))
   else evalTactic (← `(tactic| first | exact Safe.empty | exact True.intro))
+
+open Lean Elab Tactic in
+elab "shape_leaf" : tactic => withMainContext do
+  let t := (← instantiateMVars (← (← getMainGoal).getType)).consumeMData
+  unless t.isAppOf ``Safe.holds do throwError "not a safe leaf"
+  evalTactic (← `(tactic| solve | simp_all only [Safe.holds, forall_const, implies_true, and_true]))
+
+open Lean Elab Tactic in
+elab "shape_split" : tactic => withMainContext do
+  try
+    evalTactic (← `(tactic| split))
+  catch _ =>
+    let t := (← instantiateMVars (← (← getMainGoal).getType)).consumeMData
+    let e := t.getAppArgs.back!.consumeMData
+    if let some ma ← Meta.matchMatcherApp? e then
+      for d in ma.discrs do
+        if d.isFVar then
+          let decl ← d.fvarId!.getDecl
+          if decl.value?.isSome then
+            let goals ← (← getMainGoal).generalize #[{ expr := d }]
+            replaceMainGoal [goals.2]
+            evalTactic (← `(tactic| split))
+            return
+    throwError "cannot split"
 
 open Lean Elab Tactic in
 elab "shape_repeat " n:num tac:tacticSeq : tactic => do
@@ -1047,34 +1175,33 @@ set_option maxHeartbeats 400000 in
 set_option maxRecDepth 2000 in
 theorem genMutual_safe (ctx : Ctx md) (b : BlockRec md) : ExSafe (genMutual ctx b) := by
   unfold genMutual
-  simp only [← Bool.cond_eq_ite]
   shape_repeat 10000 first
     | shape_all
+    | shape_let
     | shape_bind
     | shape_loop
     | shape_value
     | shape_safe
     | shape_intro
     | assumption
-    | solve | simp_all only [Safe.holds, forall_const, implies_true, and_true]
-    | (split)
+    | shape_leaf
+    | shape_split
 
 set_option maxHeartbeats 1500000 in
 set_option maxRecDepth 4000 in
 theorem genNested_safe (ctx : Ctx md) (b : BlockRec md) : ExSafe (genNested ctx b) := by
   unfold genNested
-  simp only [← Bool.cond_eq_ite]
   shape_repeat 20000 first
     | shape_all
+    | shape_let
     | shape_bind
     | shape_loop
     | shape_value
     | shape_safe
     | shape_intro
     | assumption
-    | solve | simp_all only [Safe.holds, forall_const, implies_true, and_true]
-    | (dsimp only)
-    | (split)
+    | shape_leaf
+    | shape_split
 
 theorem generate_noBasis {ctx : Ctx md} {b : BlockRec md} {ds : List (Declaration md)}
     (h : generate ctx b = .ok ds) : ∀ d ∈ ds, ∀ k, d ≠ .basisDecl k := by

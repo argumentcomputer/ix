@@ -1,0 +1,25 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `collatz`, rung K1.
+
+   Ports Scalar.collatzGo, Scalar.collatz (fuel 1000 per start) and
+   `entry` (the `for n in [1:limit]` sum, a tail-recursive loop) from
+   IxCC/benchmarks/fixtures/collatz/Collatz.lean.
+
+   Numbers: Lean `Nat` is CakeML `int` (exact; no trajectory below 10^6
+   leaves the small-int range).
+
+   Deviations: none. Not standalone: compile as
+   `cat ../cakeml/bench_entry.cml collatz.cml` (see bench_entry.cml). *)
+
+fun collatz_go fuel n s =
+  if fuel = 0 then s
+  else if n <= 1 then s
+  else collatz_go (fuel - 1) (if n mod 2 = 0 then n div 2 else 3 * n + 1) (s + 1);
+
+fun collatz n = collatz_go 1000 n 0;
+
+fun entry_loop n limit s =
+  if n < limit then entry_loop (n + 1) limit (s + collatz n) else s;
+
+fun entry limit = entry_loop 1 limit 0;
+
+val _ = bench_main1 "collatz LIMIT" entry;

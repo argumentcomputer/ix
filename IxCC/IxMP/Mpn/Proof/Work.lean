@@ -1,0 +1,1097 @@
+import IxMP.Mpn.Work
+import IxMP.Mpn.Proof.Limb
+import IxMP.Mpn.Proof.Window
+import IxMP.Mpn.Proof.Mul
+import IxMP.Mpn.Proof.Cmp
+
+/-!
+# The work-buffer kernels compute what they say (`IxMP.Mpn.Proof.Work`)
+
+Windowed value equations for the kernels of `IxMP.Mpn.Work`, over `IxMP.Spec.natOfWindow` and
+`IxMP.Spec.limbAt`, each with the size of the result and the frame (the limbs outside the written
+window are unchanged). Every operand window is a window of the same array as the destination. The
+hypotheses `d ≤ a ∨ e ≤ d` say that the loop never reads a limb it has already written (the
+destination starts at or below the source, or above its end).
+
+The loop invariants are suffix statements over the number `n` of limbs left, proved by induction
+with every running index generalized; each step first rewrites the loop by an explicit unfolding
+equation (`…_step`).
+-/
+
+set_option autoImplicit false
+
+namespace IxMP.Mpn
+
+open IxMP.Spec
+
+/-- Two arrays that agree on a window give it the same value. -/
+theorem natOfWindow_eq_of_agree {r w : Array UInt64} {lo len : Nat}
+    (h : ∀ j, lo ≤ j → j < lo + len → limbAt r j = limbAt w j) :
+    natOfWindow r lo len = natOfWindow w lo len :=
+  natOfWindow_congr (fun i hi => h (lo + i) (by omega) (by omega))
+
+/-- Writing one limb outside a window leaves the window's value unchanged (a restatement of
+`natOfWindow_set_outside` with the hypothesis in the form the loops produce). -/
+theorem natOfWindow_set_of_le_or (w : Array UInt64) (p : Nat) (v : UInt64) (hp : p < w.size)
+    (off len : Nat) (h : p < off ∨ off + len ≤ p) :
+    natOfWindow (w.set p v hp) off len = natOfWindow w off len :=
+  natOfWindow_set_outside w p v hp off len h
+
+/-! ## `copyW` -/
+
+theorem copyW_step (w : Array UInt64) (d a e : Nat) (hae : a < e) (hd : d < w.size)
+    (ha : a < w.size) : copyW w d a e = copyW (w.set d w[a] hd) (d + 1) (a + 1) e := by
+  conv => lhs; rw [copyW]
+  rw [ite_eq_left hae, dite_eq_left hd, dite_eq_left ha]
+
+/-- **`copyW` copies**: `w'[d, n) = w[a, n)`, the rest of `w` unchanged, for a destination at or
+below the source or above its end. -/
+theorem copyW_spec : ∀ (n : Nat) (w : Array UInt64) (d a e : Nat), e = a + n →
+    d + n ≤ w.size → e ≤ w.size → (d ≤ a ∨ e ≤ d) →
+    (copyW w d a e).size = w.size ∧
+    (∀ j, j < d ∨ d + n ≤ j → limbAt (copyW w d a e) j = limbAt w j) ∧
+    natOfWindow (copyW w d a e) d n = natOfWindow w a n := by
+  intro n
+  induction n with
+  | zero =>
+    intro w d a e he _ _ _
+    have hn : ¬ a < e := by omega
+    rw [copyW, ite_eq_right hn]
+    exact ⟨rfl, fun _ _ => rfl, rfl⟩
+  | succ n ih =>
+    intro w d a e he hd hea hdis
+    have hlt : a < e := by omega
+    have hd' : d < w.size := by omega
+    have ha' : a < w.size := by omega
+    rw [copyW_step w d a e hlt hd' ha']
+    have hs : (w.set d w[a] hd').size = w.size := Array.size_set ..
+    obtain ⟨h1, h2, h3⟩ := ih (w.set d w[a] hd') (d + 1) (a + 1) e (by omega) (by rw [hs]; omega)
+      (by rw [hs]; omega) (by omega)
+    refine ⟨by rw [h1, hs], ?_, ?_⟩
+    · intro j hj
+      rw [h2 j (by omega)]
+      exact limbAt_set_ne w d _ hd' j (by omega)
+    · have hrd : limbAt (copyW (w.set d w[a] hd') (d + 1) (a + 1) e) d = w[a] := by
+        rw [h2 d (by omega)]
+        exact limbAt_set_self w d _ hd'
+      rw [natOfWindow_succ, natOfWindow_succ, h3, hrd, limbAt_of_lt ha',
+        natOfWindow_set_of_le_or w d _ hd' (a + 1) n (by omega)]
+
+/-! ## `addW` -/
+
+theorem addW_step (w : Array UInt64) (d a b e : Nat) (c : UInt64) (hae : a < e) (hd : d < w.size)
+    (ha : a < w.size) (hb : b < w.size) :
+    addW w d a b e c =
+      addW (w.set d (IxMP.Word.addCarryLo w[a] w[b] c) hd) (d + 1) (a + 1) (b + 1) e
+        (IxMP.Word.addCarryOut w[a] w[b] c) := by
+  conv => lhs; rw [addW]
+  rw [ite_eq_left hae, dite_eq_left hd, dite_eq_left ha, dite_eq_left hb]
+
+/-- **`addW` adds two windows**: `w'[d, n) + carry · (2^64)^n = w[a, n) + w[b, n) + c`, the carry
+(0 or 1) in `w'[d + n]`, the rest unchanged. -/
+theorem addW_spec : ∀ (n : Nat) (w : Array UInt64) (d a b e : Nat) (c : UInt64), e = a + n →
+    c.toNat ≤ 1 → d + n < w.size → e ≤ w.size → b + n ≤ w.size → (d ≤ a ∨ e ≤ d) →
+    (d ≤ b ∨ b + n ≤ d) →
+    (addW w d a b e c).size = w.size ∧
+    (∀ j, j < d ∨ d + n < j → limbAt (addW w d a b e c) j = limbAt w j) ∧
+    (limbAt (addW w d a b e c) (d + n)).toNat ≤ 1 ∧
+    natOfWindow (addW w d a b e c) d n + (limbAt (addW w d a b e c) (d + n)).toNat * (2 ^ 64) ^ n =
+      natOfWindow w a n + natOfWindow w b n + c.toNat := by
+  intro n
+  induction n with
+  | zero =>
+    intro w d a b e c he hc hd _ _ _ _
+    have hn : ¬ a < e := by omega
+    have hd0 : d < w.size := by omega
+    rw [addW, ite_eq_right hn, dite_eq_left hd0]
+    refine ⟨Array.size_set .., ?_, ?_, ?_⟩
+    · intro j hj
+      exact limbAt_set_ne w d c hd0 j (by omega)
+    · rw [Nat.add_zero, limbAt_set_self]; exact hc
+    · rw [Nat.add_zero, limbAt_set_self, natOfWindow_zero, natOfWindow_zero, natOfWindow_zero,
+        Nat.pow_zero, Nat.mul_one]
+      all_goals omega
+  | succ n ih =>
+    intro w d a b e c he hc hd hea hbe hda hdb
+    have hlt : a < e := by omega
+    have hd' : d < w.size := by omega
+    have ha' : a < w.size := by omega
+    have hb' : b < w.size := by omega
+    rw [addW_step w d a b e c hlt hd' ha' hb']
+    have hstep := addCarry_limb w[a] w[b] c hc
+    generalize hx : w[a] = x at hstep ⊢
+    generalize hy : w[b] = y at hstep ⊢
+    have hs : (w.set d (IxMP.Word.addCarryLo x y c) hd').size = w.size := Array.size_set ..
+    obtain ⟨h1, h2, h3, h4⟩ := ih (w.set d (IxMP.Word.addCarryLo x y c) hd') (d + 1) (a + 1) (b + 1)
+      e (IxMP.Word.addCarryOut x y c) (by omega) hstep.2 (by rw [hs]; omega) (by rw [hs]; omega)
+      (by rw [hs]; omega) (by omega) (by omega)
+    generalize hr : addW (w.set d (IxMP.Word.addCarryLo x y c) hd') (d + 1) (a + 1) (b + 1) e
+      (IxMP.Word.addCarryOut x y c) = r at h1 h2 h3 h4 ⊢
+    have e1 : d + 1 + n = d + (n + 1) := by omega
+    rw [e1] at h3 h4
+    refine ⟨by rw [h1, hs], ?_, h3, ?_⟩
+    · intro j hj
+      rw [h2 j (by omega)]
+      exact limbAt_set_ne w d _ hd' j (by omega)
+    · have hrd : limbAt r d = IxMP.Word.addCarryLo x y c := by
+        rw [h2 d (by omega)]
+        exact limbAt_set_self w d _ hd'
+      have hwa : natOfWindow (w.set d (IxMP.Word.addCarryLo x y c) hd') (a + 1) n =
+          natOfWindow w (a + 1) n := natOfWindow_set_of_le_or w d _ hd' (a + 1) n (by omega)
+      have hwb : natOfWindow (w.set d (IxMP.Word.addCarryLo x y c) hd') (b + 1) n =
+          natOfWindow w (b + 1) n := natOfWindow_set_of_le_or w d _ hd' (b + 1) n (by omega)
+      rw [hwa, hwb] at h4
+      have hax : limbAt w a = x := by rw [limbAt_of_lt ha', hx]
+      have hby : limbAt w b = y := by rw [limbAt_of_lt hb', hy]
+      rw [natOfWindow_succ r, natOfWindow_succ w a, natOfWindow_succ w b, hrd, hax, hby,
+        mul_pow_succ]
+      have h5 : 2 ^ 64 * (natOfWindow r (d + 1) n + (limbAt r (d + (n + 1))).toNat * (2 ^ 64) ^ n) =
+          2 ^ 64 * (natOfWindow w (a + 1) n + natOfWindow w (b + 1) n +
+            (IxMP.Word.addCarryOut x y c).toNat) := by rw [h4]
+      rw [Nat.mul_add, Nat.mul_add, Nat.mul_add] at h5
+      have h6 := hstep.1
+      omega
+
+/-! ## `subW` -/
+
+theorem subW_step (w : Array UInt64) (d a b e : Nat) (c : UInt64) (hae : a < e) (hd : d < w.size)
+    (ha : a < w.size) (hb : b < w.size) :
+    subW w d a b e c =
+      subW (w.set d (IxMP.Word.subBorrowLo w[a] w[b] c) hd) (d + 1) (a + 1) (b + 1) e
+        (IxMP.Word.subBorrowOut w[a] w[b] c) := by
+  conv => lhs; rw [subW]
+  rw [ite_eq_left hae, dite_eq_left hd, dite_eq_left ha, dite_eq_left hb]
+
+/-- **`subW` subtracts two windows**: `w'[d, n) + w[b, n) + c = w[a, n) + borrow · (2^64)^n`, the
+borrow (0 or 1) in `w'[d + n]`, the rest unchanged. -/
+theorem subW_spec : ∀ (n : Nat) (w : Array UInt64) (d a b e : Nat) (c : UInt64), e = a + n →
+    c.toNat ≤ 1 → d + n < w.size → e ≤ w.size → b + n ≤ w.size → (d ≤ a ∨ e ≤ d) →
+    (d ≤ b ∨ b + n ≤ d) →
+    (subW w d a b e c).size = w.size ∧
+    (∀ j, j < d ∨ d + n < j → limbAt (subW w d a b e c) j = limbAt w j) ∧
+    (limbAt (subW w d a b e c) (d + n)).toNat ≤ 1 ∧
+    natOfWindow (subW w d a b e c) d n + natOfWindow w b n + c.toNat =
+      natOfWindow w a n + (limbAt (subW w d a b e c) (d + n)).toNat * (2 ^ 64) ^ n := by
+  intro n
+  induction n with
+  | zero =>
+    intro w d a b e c he hc hd _ _ _ _
+    have hn : ¬ a < e := by omega
+    have hd0 : d < w.size := by omega
+    rw [subW, ite_eq_right hn, dite_eq_left hd0]
+    refine ⟨Array.size_set .., ?_, ?_, ?_⟩
+    · intro j hj
+      exact limbAt_set_ne w d c hd0 j (by omega)
+    · rw [Nat.add_zero, limbAt_set_self]; exact hc
+    · rw [Nat.add_zero, limbAt_set_self, natOfWindow_zero, natOfWindow_zero, natOfWindow_zero,
+        Nat.pow_zero, Nat.mul_one]
+      all_goals omega
+  | succ n ih =>
+    intro w d a b e c he hc hd hea hbe hda hdb
+    have hlt : a < e := by omega
+    have hd' : d < w.size := by omega
+    have ha' : a < w.size := by omega
+    have hb' : b < w.size := by omega
+    rw [subW_step w d a b e c hlt hd' ha' hb']
+    have hstep := subBorrow_limb w[a] w[b] c hc
+    generalize hx : w[a] = x at hstep ⊢
+    generalize hy : w[b] = y at hstep ⊢
+    have hs : (w.set d (IxMP.Word.subBorrowLo x y c) hd').size = w.size := Array.size_set ..
+    obtain ⟨h1, h2, h3, h4⟩ := ih (w.set d (IxMP.Word.subBorrowLo x y c) hd') (d + 1) (a + 1) (b + 1)
+      e (IxMP.Word.subBorrowOut x y c) (by omega) hstep.2 (by rw [hs]; omega) (by rw [hs]; omega)
+      (by rw [hs]; omega) (by omega) (by omega)
+    generalize hr : subW (w.set d (IxMP.Word.subBorrowLo x y c) hd') (d + 1) (a + 1) (b + 1) e
+      (IxMP.Word.subBorrowOut x y c) = r at h1 h2 h3 h4 ⊢
+    have e1 : d + 1 + n = d + (n + 1) := by omega
+    rw [e1] at h3 h4
+    refine ⟨by rw [h1, hs], ?_, h3, ?_⟩
+    · intro j hj
+      rw [h2 j (by omega)]
+      exact limbAt_set_ne w d _ hd' j (by omega)
+    · have hrd : limbAt r d = IxMP.Word.subBorrowLo x y c := by
+        rw [h2 d (by omega)]
+        exact limbAt_set_self w d _ hd'
+      have hwa : natOfWindow (w.set d (IxMP.Word.subBorrowLo x y c) hd') (a + 1) n =
+          natOfWindow w (a + 1) n := natOfWindow_set_of_le_or w d _ hd' (a + 1) n (by omega)
+      have hwb : natOfWindow (w.set d (IxMP.Word.subBorrowLo x y c) hd') (b + 1) n =
+          natOfWindow w (b + 1) n := natOfWindow_set_of_le_or w d _ hd' (b + 1) n (by omega)
+      rw [hwa, hwb] at h4
+      have hax : limbAt w a = x := by rw [limbAt_of_lt ha', hx]
+      have hby : limbAt w b = y := by rw [limbAt_of_lt hb', hy]
+      rw [natOfWindow_succ r, natOfWindow_succ w a, natOfWindow_succ w b, hrd, hax, hby,
+        mul_pow_succ]
+      have h5 : 2 ^ 64 * (natOfWindow r (d + 1) n + natOfWindow w (b + 1) n +
+          (IxMP.Word.subBorrowOut x y c).toNat) =
+          2 ^ 64 * (natOfWindow w (a + 1) n + (limbAt r (d + (n + 1))).toNat * (2 ^ 64) ^ n) := by
+        rw [h4]
+      rw [Nat.mul_add, Nat.mul_add, Nat.mul_add] at h5
+      have h6 := hstep.1
+      omega
+
+/-! ## `addCW` and `subCW` -/
+
+theorem addCW_step (w : Array UInt64) (d a e : Nat) (c : UInt64) (hae : a < e) (hd : d < w.size)
+    (ha : a < w.size) :
+    addCW w d a e c =
+      addCW (w.set d (IxMP.Word.addCarryLo w[a] 0 c) hd) (d + 1) (a + 1) e
+        (IxMP.Word.addCarryOut w[a] 0 c) := by
+  conv => lhs; rw [addCW]
+  rw [ite_eq_left hae, dite_eq_left hd, dite_eq_left ha]
+
+/-- **`addCW` adds a carry**: `w'[d, n) + carry · (2^64)^n = w[a, n) + c`, the carry (0 or 1) in
+`w'[d + n]`, the rest unchanged. -/
+theorem addCW_spec : ∀ (n : Nat) (w : Array UInt64) (d a e : Nat) (c : UInt64), e = a + n →
+    c.toNat ≤ 1 → d + n < w.size → e ≤ w.size → (d ≤ a ∨ e ≤ d) →
+    (addCW w d a e c).size = w.size ∧
+    (∀ j, j < d ∨ d + n < j → limbAt (addCW w d a e c) j = limbAt w j) ∧
+    (limbAt (addCW w d a e c) (d + n)).toNat ≤ 1 ∧
+    natOfWindow (addCW w d a e c) d n + (limbAt (addCW w d a e c) (d + n)).toNat * (2 ^ 64) ^ n =
+      natOfWindow w a n + c.toNat := by
+  intro n
+  induction n with
+  | zero =>
+    intro w d a e c he hc hd _ _
+    have hn : ¬ a < e := by omega
+    have hd0 : d < w.size := by omega
+    rw [addCW, ite_eq_right hn, dite_eq_left hd0]
+    refine ⟨Array.size_set .., ?_, ?_, ?_⟩
+    · intro j hj
+      exact limbAt_set_ne w d c hd0 j (by omega)
+    · rw [Nat.add_zero, limbAt_set_self]; exact hc
+    · rw [Nat.add_zero, limbAt_set_self, natOfWindow_zero, natOfWindow_zero,
+        Nat.pow_zero, Nat.mul_one]
+      all_goals omega
+  | succ n ih =>
+    intro w d a e c he hc hd hea hda
+    have hlt : a < e := by omega
+    have hd' : d < w.size := by omega
+    have ha' : a < w.size := by omega
+    rw [addCW_step w d a e c hlt hd' ha']
+    have hstep := addCarry_limb w[a] 0 c hc
+    have h0 : (0 : UInt64).toNat = 0 := rfl
+    generalize hx : w[a] = x at hstep ⊢
+    have hs : (w.set d (IxMP.Word.addCarryLo x 0 c) hd').size = w.size := Array.size_set ..
+    obtain ⟨h1, h2, h3, h4⟩ := ih (w.set d (IxMP.Word.addCarryLo x 0 c) hd') (d + 1) (a + 1)
+      e (IxMP.Word.addCarryOut x 0 c) (by omega) hstep.2 (by rw [hs]; omega) (by rw [hs]; omega)
+      (by omega)
+    generalize hr : addCW (w.set d (IxMP.Word.addCarryLo x 0 c) hd') (d + 1) (a + 1) e
+      (IxMP.Word.addCarryOut x 0 c) = r at h1 h2 h3 h4 ⊢
+    have e1 : d + 1 + n = d + (n + 1) := by omega
+    rw [e1] at h3 h4
+    refine ⟨by rw [h1, hs], ?_, h3, ?_⟩
+    · intro j hj
+      rw [h2 j (by omega)]
+      exact limbAt_set_ne w d _ hd' j (by omega)
+    · have hrd : limbAt r d = IxMP.Word.addCarryLo x 0 c := by
+        rw [h2 d (by omega)]
+        exact limbAt_set_self w d _ hd'
+      have hwa : natOfWindow (w.set d (IxMP.Word.addCarryLo x 0 c) hd') (a + 1) n =
+          natOfWindow w (a + 1) n := natOfWindow_set_of_le_or w d _ hd' (a + 1) n (by omega)
+      rw [hwa] at h4
+      have hax : limbAt w a = x := by rw [limbAt_of_lt ha', hx]
+      rw [natOfWindow_succ r, natOfWindow_succ w a, hrd, hax, mul_pow_succ]
+      have h5 : 2 ^ 64 * (natOfWindow r (d + 1) n + (limbAt r (d + (n + 1))).toNat * (2 ^ 64) ^ n) =
+          2 ^ 64 * (natOfWindow w (a + 1) n + (IxMP.Word.addCarryOut x 0 c).toNat) := by rw [h4]
+      rw [Nat.mul_add, Nat.mul_add] at h5
+      have h6 := hstep.1
+      omega
+
+theorem subCW_step (w : Array UInt64) (d a e : Nat) (c : UInt64) (hae : a < e) (hd : d < w.size)
+    (ha : a < w.size) :
+    subCW w d a e c =
+      subCW (w.set d (IxMP.Word.subBorrowLo w[a] 0 c) hd) (d + 1) (a + 1) e
+        (IxMP.Word.subBorrowOut w[a] 0 c) := by
+  conv => lhs; rw [subCW]
+  rw [ite_eq_left hae, dite_eq_left hd, dite_eq_left ha]
+
+/-- **`subCW` subtracts a borrow**: `w'[d, n) + c = w[a, n) + borrow · (2^64)^n`, the borrow (0 or
+1) in `w'[d + n]`, the rest unchanged. -/
+theorem subCW_spec : ∀ (n : Nat) (w : Array UInt64) (d a e : Nat) (c : UInt64), e = a + n →
+    c.toNat ≤ 1 → d + n < w.size → e ≤ w.size → (d ≤ a ∨ e ≤ d) →
+    (subCW w d a e c).size = w.size ∧
+    (∀ j, j < d ∨ d + n < j → limbAt (subCW w d a e c) j = limbAt w j) ∧
+    (limbAt (subCW w d a e c) (d + n)).toNat ≤ 1 ∧
+    natOfWindow (subCW w d a e c) d n + c.toNat =
+      natOfWindow w a n + (limbAt (subCW w d a e c) (d + n)).toNat * (2 ^ 64) ^ n := by
+  intro n
+  induction n with
+  | zero =>
+    intro w d a e c he hc hd _ _
+    have hn : ¬ a < e := by omega
+    have hd0 : d < w.size := by omega
+    rw [subCW, ite_eq_right hn, dite_eq_left hd0]
+    refine ⟨Array.size_set .., ?_, ?_, ?_⟩
+    · intro j hj
+      exact limbAt_set_ne w d c hd0 j (by omega)
+    · rw [Nat.add_zero, limbAt_set_self]; exact hc
+    · rw [Nat.add_zero, limbAt_set_self, natOfWindow_zero, natOfWindow_zero,
+        Nat.pow_zero, Nat.mul_one]
+      all_goals omega
+  | succ n ih =>
+    intro w d a e c he hc hd hea hda
+    have hlt : a < e := by omega
+    have hd' : d < w.size := by omega
+    have ha' : a < w.size := by omega
+    rw [subCW_step w d a e c hlt hd' ha']
+    have hstep := subBorrow_limb w[a] 0 c hc
+    have h0 : (0 : UInt64).toNat = 0 := rfl
+    generalize hx : w[a] = x at hstep ⊢
+    have hs : (w.set d (IxMP.Word.subBorrowLo x 0 c) hd').size = w.size := Array.size_set ..
+    obtain ⟨h1, h2, h3, h4⟩ := ih (w.set d (IxMP.Word.subBorrowLo x 0 c) hd') (d + 1) (a + 1)
+      e (IxMP.Word.subBorrowOut x 0 c) (by omega) hstep.2 (by rw [hs]; omega) (by rw [hs]; omega)
+      (by omega)
+    generalize hr : subCW (w.set d (IxMP.Word.subBorrowLo x 0 c) hd') (d + 1) (a + 1) e
+      (IxMP.Word.subBorrowOut x 0 c) = r at h1 h2 h3 h4 ⊢
+    have e1 : d + 1 + n = d + (n + 1) := by omega
+    rw [e1] at h3 h4
+    refine ⟨by rw [h1, hs], ?_, h3, ?_⟩
+    · intro j hj
+      rw [h2 j (by omega)]
+      exact limbAt_set_ne w d _ hd' j (by omega)
+    · have hrd : limbAt r d = IxMP.Word.subBorrowLo x 0 c := by
+        rw [h2 d (by omega)]
+        exact limbAt_set_self w d _ hd'
+      have hwa : natOfWindow (w.set d (IxMP.Word.subBorrowLo x 0 c) hd') (a + 1) n =
+          natOfWindow w (a + 1) n := natOfWindow_set_of_le_or w d _ hd' (a + 1) n (by omega)
+      rw [hwa] at h4
+      have hax : limbAt w a = x := by rw [limbAt_of_lt ha', hx]
+      rw [natOfWindow_succ r, natOfWindow_succ w a, hrd, hax, mul_pow_succ]
+      have h5 : 2 ^ 64 * (natOfWindow r (d + 1) n + (IxMP.Word.subBorrowOut x 0 c).toNat) =
+          2 ^ 64 * (natOfWindow w (a + 1) n + (limbAt r (d + (n + 1))).toNat * (2 ^ 64) ^ n) := by
+        rw [h4]
+      rw [Nat.mul_add, Nat.mul_add] at h5
+      have h6 := hstep.1
+      omega
+
+/-! ## Carry and borrow propagation (`incW`, `decW`) -/
+
+theorem incW_step (w : Array UInt64) (d f : Nat) (hdf : d < f) (hd : d < w.size) :
+    incW w d f =
+      if w[d] + 1 < w[d] then incW (w.set d (w[d] + 1) hd) (d + 1) f
+      else w.set d (w[d] + 1) hd := by
+  conv => lhs; rw [incW]
+  rw [ite_eq_left hdf, dite_eq_left hd]
+
+/-- **`incW` adds one** to the window `w[d, n)` modulo `(2^64)^n`. -/
+theorem incW_spec : ∀ (n : Nat) (w : Array UInt64) (d f : Nat), f = d + n → f ≤ w.size →
+    (incW w d f).size = w.size ∧
+    (∀ j, j < d ∨ d + n ≤ j → limbAt (incW w d f) j = limbAt w j) ∧
+    ∃ β : Nat, β ≤ 1 ∧ natOfWindow (incW w d f) d n + β * (2 ^ 64) ^ n = natOfWindow w d n + 1 := by
+  intro n
+  induction n with
+  | zero =>
+    intro w d f hf _
+    have hn : ¬ d < f := by omega
+    rw [incW, ite_eq_right hn]
+    refine ⟨rfl, fun _ _ => rfl, 1, Nat.le_refl 1, ?_⟩
+    rw [natOfWindow_zero, Nat.pow_zero]
+    all_goals omega
+  | succ n ih =>
+    intro w d f hf hfw
+    have hdf : d < f := by omega
+    have hd : d < w.size := by omega
+    have hstep := inc_limb w[d]
+    rw [incW_step w d f hdf hd]
+    have hdx : limbAt w d = w[d] := limbAt_of_lt hd
+    generalize hx : w[d] = x at hstep hdx ⊢
+    have hs : (w.set d (x + 1) hd).size = w.size := Array.size_set ..
+    by_cases hw : x + 1 < x
+    · rw [ite_eq_left hw]
+      rw [ite_eq_left hw] at hstep
+      obtain ⟨h1, h2, β, hβ, h4⟩ := ih (w.set d (x + 1) hd) (d + 1) f (by omega) (by rw [hs]; omega)
+      generalize hr : incW (w.set d (x + 1) hd) (d + 1) f = r at h1 h2 h4 ⊢
+      refine ⟨by rw [h1, hs], ?_, β, hβ, ?_⟩
+      · intro j hj
+        rw [h2 j (by omega)]
+        exact limbAt_set_ne w d _ hd j (by omega)
+      · have hrd : limbAt r d = x + 1 := by
+          rw [h2 d (by omega)]
+          exact limbAt_set_self w d _ hd
+        rw [natOfWindow_set_of_le_or w d _ hd (d + 1) n (by omega)] at h4
+        rw [natOfWindow_succ r, natOfWindow_succ w d, hrd, hdx, mul_pow_succ]
+        have h5 : 2 ^ 64 * (natOfWindow r (d + 1) n + β * (2 ^ 64) ^ n) =
+            2 ^ 64 * (natOfWindow w (d + 1) n + 1) := by rw [h4]
+        rw [Nat.mul_add, Nat.mul_add] at h5
+        omega
+    · rw [ite_eq_right hw]
+      rw [ite_eq_right hw] at hstep
+      refine ⟨Array.size_set .., ?_, 0, Nat.zero_le 1, ?_⟩
+      · intro j hj
+        exact limbAt_set_ne w d _ hd j (by omega)
+      · rw [natOfWindow_succ (w.set d (x + 1) hd), natOfWindow_succ w d, limbAt_set_self, hdx,
+          natOfWindow_set_of_le_or w d _ hd (d + 1) n (by omega)]
+        omega
+
+theorem decW_step (w : Array UInt64) (d f : Nat) (hdf : d < f) (hd : d < w.size) :
+    decW w d f =
+      if w[d] < w[d] - 1 then decW (w.set d (w[d] - 1) hd) (d + 1) f
+      else w.set d (w[d] - 1) hd := by
+  conv => lhs; rw [decW]
+  rw [ite_eq_left hdf, dite_eq_left hd]
+
+/-- **`decW` subtracts one** from the window `w[d, n)` modulo `(2^64)^n`. -/
+theorem decW_spec : ∀ (n : Nat) (w : Array UInt64) (d f : Nat), f = d + n → f ≤ w.size →
+    (decW w d f).size = w.size ∧
+    (∀ j, j < d ∨ d + n ≤ j → limbAt (decW w d f) j = limbAt w j) ∧
+    ∃ β : Nat, β ≤ 1 ∧ natOfWindow (decW w d f) d n + 1 = natOfWindow w d n + β * (2 ^ 64) ^ n := by
+  intro n
+  induction n with
+  | zero =>
+    intro w d f hf _
+    have hn : ¬ d < f := by omega
+    rw [decW, ite_eq_right hn]
+    refine ⟨rfl, fun _ _ => rfl, 1, Nat.le_refl 1, ?_⟩
+    rw [natOfWindow_zero, Nat.pow_zero]
+    all_goals omega
+  | succ n ih =>
+    intro w d f hf hfw
+    have hdf : d < f := by omega
+    have hd : d < w.size := by omega
+    have hstep := dec_limb w[d]
+    rw [decW_step w d f hdf hd]
+    have hdx : limbAt w d = w[d] := limbAt_of_lt hd
+    generalize hx : w[d] = x at hstep hdx ⊢
+    have hs : (w.set d (x - 1) hd).size = w.size := Array.size_set ..
+    by_cases hw : x < x - 1
+    · rw [ite_eq_left hw]
+      rw [ite_eq_left hw] at hstep
+      obtain ⟨h1, h2, β, hβ, h4⟩ := ih (w.set d (x - 1) hd) (d + 1) f (by omega) (by rw [hs]; omega)
+      generalize hr : decW (w.set d (x - 1) hd) (d + 1) f = r at h1 h2 h4 ⊢
+      refine ⟨by rw [h1, hs], ?_, β, hβ, ?_⟩
+      · intro j hj
+        rw [h2 j (by omega)]
+        exact limbAt_set_ne w d _ hd j (by omega)
+      · have hrd : limbAt r d = x - 1 := by
+          rw [h2 d (by omega)]
+          exact limbAt_set_self w d _ hd
+        rw [natOfWindow_set_of_le_or w d _ hd (d + 1) n (by omega)] at h4
+        rw [natOfWindow_succ r, natOfWindow_succ w d, hrd, hdx, mul_pow_succ]
+        have h5 : 2 ^ 64 * (natOfWindow r (d + 1) n + 1) =
+            2 ^ 64 * (natOfWindow w (d + 1) n + β * (2 ^ 64) ^ n) := by rw [h4]
+        rw [Nat.mul_add, Nat.mul_add] at h5
+        omega
+    · rw [ite_eq_right hw]
+      rw [ite_eq_right hw] at hstep
+      refine ⟨Array.size_set .., ?_, 0, Nat.zero_le 1, ?_⟩
+      · intro j hj
+        exact limbAt_set_ne w d _ hd j (by omega)
+      · rw [natOfWindow_succ (w.set d (x - 1) hd), natOfWindow_succ w d, limbAt_set_self, hdx,
+          natOfWindow_set_of_le_or w d _ hd (d + 1) n (by omega)]
+        omega
+
+/-! ## In-place addition and subtraction (`addInW`, `subInW`) -/
+
+theorem addInW_step (w : Array UInt64) (d b e f : Nat) (c : UInt64) (hbe : b < e)
+    (hd : d < w.size) (hb : b < w.size) :
+    addInW w d b e f c =
+      addInW (w.set d (IxMP.Word.addCarryLo w[d] w[b] c) hd) (d + 1) (b + 1) e f
+        (IxMP.Word.addCarryOut w[d] w[b] c) := by
+  conv => lhs; rw [addInW]
+  rw [ite_eq_left hbe, dite_eq_left hd, dite_eq_left hb]
+
+/-- **`addInW` adds in place**: for some carry out `β ≤ 1`,
+`w'[d, m) + β · (2^64)^m = w[d, m) + w[b, n) + c` (`n ≤ m`), the rest unchanged. -/
+theorem addInW_spec : ∀ (n : Nat) (w : Array UInt64) (d b e f m : Nat) (c : UInt64), e = b + n →
+    f = d + m → n ≤ m → c.toNat ≤ 1 → f ≤ w.size → e ≤ w.size → (d ≤ b ∨ e ≤ d) →
+    (addInW w d b e f c).size = w.size ∧
+    (∀ j, j < d ∨ d + m ≤ j → limbAt (addInW w d b e f c) j = limbAt w j) ∧
+    ∃ β : Nat, β ≤ 1 ∧
+      natOfWindow (addInW w d b e f c) d m + β * (2 ^ 64) ^ m =
+        natOfWindow w d m + natOfWindow w b n + c.toNat := by
+  intro n
+  induction n with
+  | zero =>
+    intro w d b e f m c he hf _ hc hfw _ _
+    have hn : ¬ b < e := by omega
+    rw [addInW, ite_eq_right hn]
+    by_cases hc0 : c = 0
+    · rw [ite_eq_left hc0]
+      refine ⟨rfl, fun _ _ => rfl, 0, Nat.zero_le 1, ?_⟩
+      have h0 : c.toNat = 0 := by rw [hc0]; rfl
+      rw [natOfWindow_zero, h0]
+      all_goals omega
+    · rw [ite_eq_right hc0]
+      have hc1 : c.toNat = 1 := by
+        have hne : c.toNat ≠ 0 := fun h => hc0 (UInt64.toNat_inj.mp (by rw [h]; rfl))
+        omega
+      obtain ⟨h1, h2, β, hβ, h4⟩ := incW_spec m w d f hf hfw
+      refine ⟨h1, h2, β, hβ, ?_⟩
+      rw [natOfWindow_zero, hc1, h4]
+      all_goals omega
+  | succ n ih =>
+    intro w d b e f m c he hf hnm hc hfw hew hdb
+    have hlt : b < e := by omega
+    have hd' : d < w.size := by omega
+    have hb' : b < w.size := by omega
+    rw [addInW_step w d b e f c hlt hd' hb']
+    have hstep := addCarry_limb w[d] w[b] c hc
+    have hdx : limbAt w d = w[d] := limbAt_of_lt hd'
+    have hby : limbAt w b = w[b] := limbAt_of_lt hb'
+    generalize hx : w[d] = x at hstep hdx ⊢
+    generalize hy : w[b] = y at hstep hby ⊢
+    have hs : (w.set d (IxMP.Word.addCarryLo x y c) hd').size = w.size := Array.size_set ..
+    obtain ⟨h1, h2, β, hβ, h4⟩ := ih (w.set d (IxMP.Word.addCarryLo x y c) hd') (d + 1) (b + 1)
+      e f (m - 1) (IxMP.Word.addCarryOut x y c) (by omega) (by omega) (by omega) hstep.2
+      (by rw [hs]; omega) (by rw [hs]; omega) (by omega)
+    generalize hr : addInW (w.set d (IxMP.Word.addCarryLo x y c) hd') (d + 1) (b + 1) e f
+      (IxMP.Word.addCarryOut x y c) = r at h1 h2 h4 ⊢
+    refine ⟨by rw [h1, hs], ?_, β, hβ, ?_⟩
+    · intro j hj
+      rw [h2 j (by omega)]
+      exact limbAt_set_ne w d _ hd' j (by omega)
+    · have hrd : limbAt r d = IxMP.Word.addCarryLo x y c := by
+        rw [h2 d (by omega)]
+        exact limbAt_set_self w d _ hd'
+      have hwd : natOfWindow (w.set d (IxMP.Word.addCarryLo x y c) hd') (d + 1) (m - 1) =
+          natOfWindow w (d + 1) (m - 1) :=
+        natOfWindow_set_of_le_or w d _ hd' (d + 1) (m - 1) (by omega)
+      have hwb : natOfWindow (w.set d (IxMP.Word.addCarryLo x y c) hd') (b + 1) n =
+          natOfWindow w (b + 1) n := natOfWindow_set_of_le_or w d _ hd' (b + 1) n (by omega)
+      rw [hwd, hwb] at h4
+      have hm : m = (m - 1) + 1 := by omega
+      rw [hm, natOfWindow_succ r, natOfWindow_succ w d, natOfWindow_succ w b, hrd, hdx, hby,
+        mul_pow_succ]
+      have h5 : 2 ^ 64 * (natOfWindow r (d + 1) (m - 1) + β * (2 ^ 64) ^ (m - 1)) =
+          2 ^ 64 * (natOfWindow w (d + 1) (m - 1) + natOfWindow w (b + 1) n +
+            (IxMP.Word.addCarryOut x y c).toNat) := by rw [h4]
+      rw [Nat.mul_add, Nat.mul_add, Nat.mul_add] at h5
+      have h6 := hstep.1
+      omega
+
+/-- **When the sum fits the window, `addInW` leaves exactly the sum in it.** -/
+theorem natOfWindow_addInW (n : Nat) (w : Array UInt64) (d b e f m : Nat) (c : UInt64)
+    (he : e = b + n) (hf : f = d + m) (hnm : n ≤ m) (hc : c.toNat ≤ 1) (hfw : f ≤ w.size)
+    (hew : e ≤ w.size) (hdb : d ≤ b ∨ e ≤ d)
+    (hlt : natOfWindow w d m + natOfWindow w b n + c.toNat < (2 ^ 64) ^ m) :
+    natOfWindow (addInW w d b e f c) d m = natOfWindow w d m + natOfWindow w b n + c.toNat := by
+  obtain ⟨_, _, β, hβ, h⟩ := addInW_spec n w d b e f m c he hf hnm hc hfw hew hdb
+  rcases Nat.lt_or_ge β 1 with h0 | h1
+  · have hβ0 : β = 0 := by omega
+    rw [hβ0, Nat.zero_mul, Nat.add_zero] at h
+    exact h
+  · have hle : 1 * (2 ^ 64) ^ m ≤ β * (2 ^ 64) ^ m := Nat.mul_le_mul_right _ h1
+    rw [Nat.one_mul] at hle
+    omega
+
+theorem subInW_step (w : Array UInt64) (d b e f : Nat) (c : UInt64) (hbe : b < e)
+    (hd : d < w.size) (hb : b < w.size) :
+    subInW w d b e f c =
+      subInW (w.set d (IxMP.Word.subBorrowLo w[d] w[b] c) hd) (d + 1) (b + 1) e f
+        (IxMP.Word.subBorrowOut w[d] w[b] c) := by
+  conv => lhs; rw [subInW]
+  rw [ite_eq_left hbe, dite_eq_left hd, dite_eq_left hb]
+
+/-- **`subInW` subtracts in place**: for some borrow out `β ≤ 1`,
+`w'[d, m) + w[b, n) + c = w[d, m) + β · (2^64)^m` (`n ≤ m`), the rest unchanged. -/
+theorem subInW_spec : ∀ (n : Nat) (w : Array UInt64) (d b e f m : Nat) (c : UInt64), e = b + n →
+    f = d + m → n ≤ m → c.toNat ≤ 1 → f ≤ w.size → e ≤ w.size → (d ≤ b ∨ e ≤ d) →
+    (subInW w d b e f c).size = w.size ∧
+    (∀ j, j < d ∨ d + m ≤ j → limbAt (subInW w d b e f c) j = limbAt w j) ∧
+    ∃ β : Nat, β ≤ 1 ∧
+      natOfWindow (subInW w d b e f c) d m + natOfWindow w b n + c.toNat =
+        natOfWindow w d m + β * (2 ^ 64) ^ m := by
+  intro n
+  induction n with
+  | zero =>
+    intro w d b e f m c he hf _ hc hfw _ _
+    have hn : ¬ b < e := by omega
+    rw [subInW, ite_eq_right hn]
+    by_cases hc0 : c = 0
+    · rw [ite_eq_left hc0]
+      refine ⟨rfl, fun _ _ => rfl, 0, Nat.zero_le 1, ?_⟩
+      have h0 : c.toNat = 0 := by rw [hc0]; rfl
+      rw [natOfWindow_zero, h0]
+      all_goals omega
+    · rw [ite_eq_right hc0]
+      have hc1 : c.toNat = 1 := by
+        have hne : c.toNat ≠ 0 := fun h => hc0 (UInt64.toNat_inj.mp (by rw [h]; rfl))
+        omega
+      obtain ⟨h1, h2, β, hβ, h4⟩ := decW_spec m w d f hf hfw
+      refine ⟨h1, h2, β, hβ, ?_⟩
+      rw [natOfWindow_zero, hc1, ← h4]
+      all_goals omega
+  | succ n ih =>
+    intro w d b e f m c he hf hnm hc hfw hew hdb
+    have hlt : b < e := by omega
+    have hd' : d < w.size := by omega
+    have hb' : b < w.size := by omega
+    rw [subInW_step w d b e f c hlt hd' hb']
+    have hstep := subBorrow_limb w[d] w[b] c hc
+    have hdx : limbAt w d = w[d] := limbAt_of_lt hd'
+    have hby : limbAt w b = w[b] := limbAt_of_lt hb'
+    generalize hx : w[d] = x at hstep hdx ⊢
+    generalize hy : w[b] = y at hstep hby ⊢
+    have hs : (w.set d (IxMP.Word.subBorrowLo x y c) hd').size = w.size := Array.size_set ..
+    obtain ⟨h1, h2, β, hβ, h4⟩ := ih (w.set d (IxMP.Word.subBorrowLo x y c) hd') (d + 1) (b + 1)
+      e f (m - 1) (IxMP.Word.subBorrowOut x y c) (by omega) (by omega) (by omega) hstep.2
+      (by rw [hs]; omega) (by rw [hs]; omega) (by omega)
+    generalize hr : subInW (w.set d (IxMP.Word.subBorrowLo x y c) hd') (d + 1) (b + 1) e f
+      (IxMP.Word.subBorrowOut x y c) = r at h1 h2 h4 ⊢
+    refine ⟨by rw [h1, hs], ?_, β, hβ, ?_⟩
+    · intro j hj
+      rw [h2 j (by omega)]
+      exact limbAt_set_ne w d _ hd' j (by omega)
+    · have hrd : limbAt r d = IxMP.Word.subBorrowLo x y c := by
+        rw [h2 d (by omega)]
+        exact limbAt_set_self w d _ hd'
+      have hwd : natOfWindow (w.set d (IxMP.Word.subBorrowLo x y c) hd') (d + 1) (m - 1) =
+          natOfWindow w (d + 1) (m - 1) :=
+        natOfWindow_set_of_le_or w d _ hd' (d + 1) (m - 1) (by omega)
+      have hwb : natOfWindow (w.set d (IxMP.Word.subBorrowLo x y c) hd') (b + 1) n =
+          natOfWindow w (b + 1) n := natOfWindow_set_of_le_or w d _ hd' (b + 1) n (by omega)
+      rw [hwd, hwb] at h4
+      have hm : m = (m - 1) + 1 := by omega
+      rw [hm, natOfWindow_succ r, natOfWindow_succ w d, natOfWindow_succ w b, hrd, hdx, hby,
+        mul_pow_succ]
+      have h5 : 2 ^ 64 * (natOfWindow r (d + 1) (m - 1) + natOfWindow w (b + 1) n +
+          (IxMP.Word.subBorrowOut x y c).toNat) =
+          2 ^ 64 * (natOfWindow w (d + 1) (m - 1) + β * (2 ^ 64) ^ (m - 1)) := by rw [h4]
+      rw [Nat.mul_add, Nat.mul_add, Nat.mul_add] at h5
+      have h6 := hstep.1
+      omega
+
+/-- **When the subtrahend is at most the window, `subInW` leaves exactly the difference.** -/
+theorem natOfWindow_subInW (n : Nat) (w : Array UInt64) (d b e f m : Nat) (c : UInt64)
+    (he : e = b + n) (hf : f = d + m) (hnm : n ≤ m) (hc : c.toNat ≤ 1) (hfw : f ≤ w.size)
+    (hew : e ≤ w.size) (hdb : d ≤ b ∨ e ≤ d)
+    (hle : natOfWindow w b n + c.toNat ≤ natOfWindow w d m) :
+    natOfWindow (subInW w d b e f c) d m = natOfWindow w d m - natOfWindow w b n - c.toNat := by
+  obtain ⟨_, _, β, hβ, h⟩ := subInW_spec n w d b e f m c he hf hnm hc hfw hew hdb
+  have hl := natOfWindow_lt (subInW w d b e f c) d m
+  rcases Nat.lt_or_ge β 1 with h0 | h1
+  · have hβ0 : β = 0 := by omega
+    rw [hβ0, Nat.zero_mul, Nat.add_zero] at h
+    omega
+  · have hle' : 1 * (2 ^ 64) ^ m ≤ β * (2 ^ 64) ^ m := Nat.mul_le_mul_right _ h1
+    rw [Nat.one_mul] at hle'
+    have hw := natOfWindow_lt w d m
+    omega
+
+/-! ## Tests: `isZeroW`, `ltUnW` -/
+
+theorem isZeroW_step (w : Array UInt64) (a e : Nat) (hae : a < e) (ha : a < w.size) :
+    isZeroW w a e = if w[a] = 0 then isZeroW w (a + 1) e else false := by
+  conv => lhs; rw [isZeroW]
+  rw [ite_eq_left hae, dite_eq_left ha]
+
+/-- **`isZeroW` tests a window for zero.** -/
+theorem isZeroW_iff : ∀ (n : Nat) (w : Array UInt64) (a e : Nat), e = a + n → e ≤ w.size →
+    (isZeroW w a e = true ↔ natOfWindow w a n = 0) := by
+  intro n
+  induction n with
+  | zero =>
+    intro w a e he _
+    have hn : ¬ a < e := by omega
+    rw [isZeroW, ite_eq_right hn, natOfWindow_zero]
+    exact ⟨fun _ => rfl, fun _ => rfl⟩
+  | succ n ih =>
+    intro w a e he hew
+    have hae : a < e := by omega
+    have ha : a < w.size := by omega
+    rw [isZeroW_step w a e hae ha, natOfWindow_succ, limbAt_of_lt ha]
+    have ih' := ih w (a + 1) e (by omega) hew
+    by_cases h0 : w[a] = 0
+    · rw [ite_eq_left h0, ih', h0, UInt64.toNat_zero, Nat.zero_add]
+      constructor
+      · intro h; omega
+      · intro h; omega
+    · rw [ite_eq_right h0]
+      have hne : (w[a]).toNat ≠ 0 := fun h => h0 (UInt64.toNat_inj.mp (by rw [h]; rfl))
+      constructor
+      · intro h; cases h
+      · intro h; omega
+
+/-- **`ltUnW` compares an `na`-limb window with an `nb ≤ na`-limb window.** -/
+theorem ltUnW_iff (w : Array UInt64) (a na b nb : Nat) (hle : nb ≤ na) (ha : a + na ≤ w.size)
+    (hb : b + nb ≤ w.size) :
+    (ltUnW w a na b nb = true ↔ natOfWindow w a na < natOfWindow w b nb) := by
+  unfold ltUnW
+  rw [dite_eq_left (show a + nb ≤ w.size by omega), dite_eq_left hb, cmpN_eq]
+  have hz := isZeroW_iff (na - nb) w (a + nb) (a + na) (by omega) ha
+  have hsplit := natOfWindow_add w a nb (na - nb)
+  have e1 : nb + (na - nb) = na := by omega
+  rw [e1] at hsplit
+  have hlo := natOfWindow_lt w a nb
+  have hbl := natOfWindow_lt w b nb
+  generalize natOfWindow w a nb = lo at hsplit hlo ⊢
+  generalize natOfWindow w (a + nb) (na - nb) = hi at hsplit hz
+  generalize natOfWindow w b nb = bv at hbl ⊢
+  generalize natOfWindow w a na = av at hsplit ⊢
+  generalize (2 ^ 64) ^ nb = P at hsplit hlo hbl
+  rw [Bool.and_eq_true]
+  by_cases hh : hi = 0
+  · have hz1 : isZeroW w (a + nb) (a + na) = true := hz.mpr hh
+    rw [hz1]
+    rw [hh, Nat.mul_zero, Nat.add_zero] at hsplit
+    rw [hsplit]
+    rcases Nat.lt_trichotomy lo bv with h1 | h1 | h1
+    · rw [Nat.compare_eq_lt.mpr h1]
+      exact ⟨fun _ => h1, fun _ => ⟨rfl, rfl⟩⟩
+    · rw [h1, (Nat.compare_eq_eq (a := bv) (b := bv)).mpr rfl]
+      constructor
+      · intro hc; exact absurd hc.2 (by decide)
+      · intro hc; omega
+    · rw [Nat.compare_eq_gt.mpr h1]
+      constructor
+      · intro hc; exact absurd hc.2 (by decide)
+      · intro hc; omega
+  · have hzf : isZeroW w (a + nb) (a + na) = false := by
+      cases hq : isZeroW w (a + nb) (a + na)
+      · rfl
+      · exact absurd (hz.mp hq) hh
+    rw [hzf]
+    have hP : P ≤ P * hi := Nat.le_mul_of_pos_right P (Nat.pos_of_ne_zero hh)
+    constructor
+    · intro hc; cases hc.1
+    · intro hc; omega
+
+/-! ## The absolute difference -/
+
+/-- The high limbs of `absDiffW`. -/
+theorem absDiffHiW_spec (w : Array UInt64) (d a na nb : Nat) (hle : nb ≤ na) (hd : d + na < w.size)
+    (ha : a + na ≤ d) (hc : (limbAt w (d + nb)).toNat ≤ 1) :
+    (absDiffHiW w d a na nb).size = w.size ∧
+    (∀ j, j < d + nb ∨ d + na < j → limbAt (absDiffHiW w d a na nb) j = limbAt w j) ∧
+    ∃ β : Nat, β ≤ 1 ∧
+      natOfWindow (absDiffHiW w d a na nb) (d + nb) (na - nb) + (limbAt w (d + nb)).toNat =
+        natOfWindow w (a + nb) (na - nb) + β * (2 ^ 64) ^ (na - nb) := by
+  have h1 : d + nb < w.size := by omega
+  unfold absDiffHiW
+  rw [dite_eq_left h1, ← limbAt_of_lt h1]
+  obtain ⟨s1, f1, c1, v1⟩ := subCW_spec (na - nb) w (d + nb) (a + nb) (a + na) (limbAt w (d + nb))
+    (by omega) hc (by omega) (by omega) (by omega)
+  have e1 : d + nb + (na - nb) = d + na := by omega
+  rw [e1] at f1 c1 v1
+  exact ⟨s1, fun j hj => f1 j (by omega), _, c1, v1⟩
+
+/-- **`absDiffW` is the absolute difference**: with `lt` telling whether `w[a, na) < w[b, nb)`
+(`nb ≤ na`, both operands below the destination), `w'[d, na)` is the larger less the smaller;
+only `w[d, na]` is written. -/
+theorem absDiffW_spec (w : Array UInt64) (d a na b nb : Nat) (lt : Bool) (hle : nb ≤ na)
+    (hd : d + na < w.size) (ha : a + na ≤ d) (hb : b + nb ≤ d)
+    (hlt : lt = true ↔ natOfWindow w a na < natOfWindow w b nb) :
+    (absDiffW w d a na b nb lt).size = w.size ∧
+    (∀ j, j < d ∨ d + na < j → limbAt (absDiffW w d a na b nb lt) j = limbAt w j) ∧
+    natOfWindow (absDiffW w d a na b nb lt) d na =
+      if lt then natOfWindow w b nb - natOfWindow w a na
+      else natOfWindow w a na - natOfWindow w b nb := by
+  have hsplit := natOfWindow_add w a nb (na - nb)
+  have e1 : nb + (na - nb) = na := by omega
+  rw [e1] at hsplit
+  have hPQ : (2 ^ 64) ^ na = (2 ^ 64) ^ nb * (2 ^ 64) ^ (na - nb) := by
+    rw [← Nat.pow_add, e1]
+  have hbl := natOfWindow_lt w b nb
+  have hQl := natOfWindow_lt w (a + nb) (na - nb)
+  cases lt with
+  | false =>
+    have hge : natOfWindow w b nb ≤ natOfWindow w a na := by
+      apply Nat.le_of_not_lt
+      intro h
+      exact Bool.false_ne_true (hlt.mpr h)
+    have hrw : absDiffW w d a na b nb false = absDiffHiW (subW w d a b (a + nb) 0) d a na nb := rfl
+    rw [hrw]
+    obtain ⟨s1, f1, c1, v1⟩ := subW_spec nb w d a b (a + nb) 0 rfl (by decide) (by omega) (by omega)
+      (by omega) (by omega) (by omega)
+    generalize hw1 : subW w d a b (a + nb) 0 = w1 at s1 f1 c1 v1
+    obtain ⟨s2, f2, β2, hβ2, v2⟩ := absDiffHiW_spec w1 d a na nb hle (by rw [s1]; omega) ha c1
+    generalize hr : absDiffHiW w1 d a na nb = r at s2 f2 v2
+    have hhi : natOfWindow w1 (a + nb) (na - nb) = natOfWindow w (a + nb) (na - nb) :=
+      natOfWindow_eq_of_agree (fun j h1 h2 => f1 j (by omega))
+    have hlo : natOfWindow r d nb = natOfWindow w1 d nb :=
+      natOfWindow_eq_of_agree (fun j h1 h2 => f2 j (by omega))
+    rw [hhi] at v2
+    refine ⟨by rw [s2, s1], ?_, ?_⟩
+    · intro j hj
+      rw [f2 j (by omega), f1 j (by omega)]
+    · have hsr := natOfWindow_add r d nb (na - nb)
+      rw [e1] at hsr
+      have hrl := natOfWindow_lt r d na
+      rw [hsr, hlo]
+      show natOfWindow w1 d nb + (2 ^ 64) ^ nb * natOfWindow r (d + nb) (na - nb) =
+        natOfWindow w a na - natOfWindow w b nb
+      rw [hsr, hlo, hPQ] at hrl
+      rw [hsplit] at hge ⊢
+      rw [UInt64.toNat_zero] at v1
+      generalize natOfWindow w1 d nb = L at v1 hrl ⊢
+      generalize natOfWindow r (d + nb) (na - nb) = H at v2 hrl ⊢
+      generalize (limbAt w1 (d + nb)).toNat = β1 at v1 v2 c1
+      generalize natOfWindow w a nb = Alo at v1 hge ⊢
+      generalize natOfWindow w (a + nb) (na - nb) = Ahi at v2 hge ⊢
+      generalize natOfWindow w b nb = Bv at v1 hge ⊢
+      generalize (2 ^ 64) ^ nb = P at v1 hrl hge ⊢
+      generalize (2 ^ 64) ^ (na - nb) = Q at v2 hrl
+      have hm : P * (H + β1) = P * (Ahi + β2 * Q) := by rw [v2]
+      rw [Nat.mul_add, Nat.mul_add] at hm
+      rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hβ2 with h0 | h0
+      · rw [h0, Nat.zero_mul, Nat.mul_zero] at hm
+        rcases Nat.le_one_iff_eq_zero_or_eq_one.mp c1 with h1 | h1
+        · rw [h1, Nat.zero_mul] at v1
+          rw [h1, Nat.mul_zero] at hm
+          omega
+        · rw [h1, Nat.one_mul] at v1
+          rw [h1, Nat.mul_one] at hm
+          omega
+      · rw [h0, Nat.one_mul] at hm
+        rcases Nat.le_one_iff_eq_zero_or_eq_one.mp c1 with h1 | h1
+        · rw [h1, Nat.zero_mul] at v1
+          rw [h1, Nat.mul_zero] at hm
+          omega
+        · rw [h1, Nat.one_mul] at v1
+          rw [h1, Nat.mul_one] at hm
+          omega
+  | true =>
+    have hltv : natOfWindow w a na < natOfWindow w b nb := hlt.mp rfl
+    have hrw : absDiffW w d a na b nb true = absDiffHiW (subW w d b a (b + nb) 0) d a na nb := rfl
+    rw [hrw]
+    -- the first operand's high limbs are zero, since it is below the second, which has `nb` limbs
+    have hAhi : natOfWindow w (a + nb) (na - nb) = 0 := by
+      apply Nat.eq_zero_of_not_pos
+      intro hpos
+      have hP : (2 ^ 64) ^ nb ≤ (2 ^ 64) ^ nb * natOfWindow w (a + nb) (na - nb) :=
+        Nat.le_mul_of_pos_right _ hpos
+      omega
+    have hAlo : natOfWindow w a na = natOfWindow w a nb := by
+      rw [hsplit, hAhi, Nat.mul_zero, Nat.add_zero]
+    obtain ⟨s1, f1, c1, v1⟩ := subW_spec nb w d b a (b + nb) 0 rfl (by decide) (by omega) (by omega)
+      (by omega) (by omega) (by omega)
+    generalize hw1 : subW w d b a (b + nb) 0 = w1 at s1 f1 c1 v1
+    have hL := natOfWindow_lt w1 d nb
+    have hβ1 : (limbAt w1 (d + nb)).toNat = 0 := by
+      rw [UInt64.toNat_zero, ← hAlo] at v1
+      rcases Nat.le_one_iff_eq_zero_or_eq_one.mp c1 with h1 | h1
+      · exact h1
+      · rw [h1, Nat.one_mul] at v1
+        omega
+    obtain ⟨s2, f2, β2, hβ2, v2⟩ := absDiffHiW_spec w1 d a na nb hle (by rw [s1]; omega) ha c1
+    generalize hr : absDiffHiW w1 d a na nb = r at s2 f2 v2
+    have hhi : natOfWindow w1 (a + nb) (na - nb) = natOfWindow w (a + nb) (na - nb) :=
+      natOfWindow_eq_of_agree (fun j h1 h2 => f1 j (by omega))
+    have hlo : natOfWindow r d nb = natOfWindow w1 d nb :=
+      natOfWindow_eq_of_agree (fun j h1 h2 => f2 j (by omega))
+    rw [hhi, hAhi, hβ1, Nat.add_zero, Nat.zero_add] at v2
+    have hH : natOfWindow r (d + nb) (na - nb) = 0 := by
+      have hHl := natOfWindow_lt r (d + nb) (na - nb)
+      rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hβ2 with h0 | h0
+      · rw [h0, Nat.zero_mul] at v2; exact v2
+      · rw [h0, Nat.one_mul] at v2; omega
+    refine ⟨by rw [s2, s1], ?_, ?_⟩
+    · intro j hj
+      rw [f2 j (by omega), f1 j (by omega)]
+    · have hsr := natOfWindow_add r d nb (na - nb)
+      rw [e1] at hsr
+      rw [hsr, hlo, hH, Nat.mul_zero, Nat.add_zero, hAlo]
+      show natOfWindow w1 d nb = natOfWindow w b nb - natOfWindow w a nb
+      simp only [UInt64.toNat_zero, hβ1, Nat.zero_mul, Nat.add_zero] at v1
+      omega
+
+/-! ## Rows -/
+
+theorem mulRowW_step (w : Array UInt64) (d a e : Nat) (m c : UInt64) (hae : a < e)
+    (hd : d < w.size) (ha : a < w.size) :
+    mulRowW w d a e m c =
+      mulRowW (w.set d (mulLow w[a] m c) hd) (d + 1) (a + 1) e m (mulCarry w[a] m c) := by
+  conv => lhs; rw [mulRowW]
+  rw [ite_eq_left hae, dite_eq_left hd, dite_eq_left ha]
+  all_goals rfl
+
+/-- **`mulRowW` multiplies a window by a limb**: `w'[d, n + 1) = w[a, n) * m + c`, the rest
+unchanged. -/
+theorem mulRowW_spec : ∀ (n : Nat) (w : Array UInt64) (d a e : Nat) (m c : UInt64), e = a + n →
+    d + n < w.size → e ≤ w.size → (d ≤ a ∨ e ≤ d) →
+    (mulRowW w d a e m c).size = w.size ∧
+    (∀ j, j < d ∨ d + n < j → limbAt (mulRowW w d a e m c) j = limbAt w j) ∧
+    natOfWindow (mulRowW w d a e m c) d (n + 1) = natOfWindow w a n * m.toNat + c.toNat := by
+  intro n
+  induction n with
+  | zero =>
+    intro w d a e m c he hd _ _
+    have hn : ¬ a < e := by omega
+    have hd0 : d < w.size := by omega
+    rw [mulRowW, ite_eq_right hn, dite_eq_left hd0]
+    refine ⟨Array.size_set .., ?_, ?_⟩
+    · intro j hj
+      exact limbAt_set_ne w d c hd0 j (by omega)
+    · rw [natOfWindow_succ, natOfWindow_zero, natOfWindow_zero, limbAt_set_self]
+      all_goals omega
+  | succ n ih =>
+    intro w d a e m c he hd hea hda
+    have hlt : a < e := by omega
+    have hd' : d < w.size := by omega
+    have ha' : a < w.size := by omega
+    rw [mulRowW_step w d a e m c hlt hd' ha']
+    have hstep := mul_limb w[a] m c
+    have hax : limbAt w a = w[a] := limbAt_of_lt ha'
+    generalize hx : w[a] = x at hstep hax ⊢
+    have hs : (w.set d (mulLow x m c) hd').size = w.size := Array.size_set ..
+    obtain ⟨h1, h2, h4⟩ := ih (w.set d (mulLow x m c) hd') (d + 1) (a + 1) e m (mulCarry x m c)
+      (by omega) (by rw [hs]; omega) (by rw [hs]; omega) (by omega)
+    generalize hr : mulRowW (w.set d (mulLow x m c) hd') (d + 1) (a + 1) e m (mulCarry x m c) = r
+      at h1 h2 h4 ⊢
+    refine ⟨by rw [h1, hs], ?_, ?_⟩
+    · intro j hj
+      rw [h2 j (by omega)]
+      exact limbAt_set_ne w d _ hd' j (by omega)
+    · have hrd : limbAt r d = mulLow x m c := by
+        rw [h2 d (by omega)]
+        exact limbAt_set_self w d _ hd'
+      rw [natOfWindow_set_of_le_or w d _ hd' (a + 1) n (by omega)] at h4
+      rw [natOfWindow_succ r d (n + 1), natOfWindow_succ w a n, hrd, hax, add_mul_base, h4,
+        Nat.mul_add]
+      omega
+
+theorem addMulRowW_step (w : Array UInt64) (d a e : Nat) (m c : UInt64) (hae : a < e)
+    (hd : d < w.size) (ha : a < w.size) :
+    addMulRowW w d a e m c =
+      addMulRowW (w.set d (addMulLow w[a] m w[d] c) hd) (d + 1) (a + 1) e m
+        (addMulCarry w[a] m w[d] c) := by
+  conv => lhs; rw [addMulRowW]
+  rw [ite_eq_left hae, dite_eq_left hd, dite_eq_left ha]
+  all_goals rfl
+
+/-- **`addMulRowW` is a multiply-add**: `w'[d, n + 1) = w[d, n) + w[a, n) * m + c`, the rest
+unchanged. -/
+theorem addMulRowW_spec : ∀ (n : Nat) (w : Array UInt64) (d a e : Nat) (m c : UInt64), e = a + n →
+    d + n < w.size → e ≤ w.size → (d ≤ a ∨ e ≤ d) →
+    (addMulRowW w d a e m c).size = w.size ∧
+    (∀ j, j < d ∨ d + n < j → limbAt (addMulRowW w d a e m c) j = limbAt w j) ∧
+    natOfWindow (addMulRowW w d a e m c) d (n + 1) =
+      natOfWindow w d n + natOfWindow w a n * m.toNat + c.toNat := by
+  intro n
+  induction n with
+  | zero =>
+    intro w d a e m c he hd _ _
+    have hn : ¬ a < e := by omega
+    have hd0 : d < w.size := by omega
+    rw [addMulRowW, ite_eq_right hn, dite_eq_left hd0]
+    refine ⟨Array.size_set .., ?_, ?_⟩
+    · intro j hj
+      exact limbAt_set_ne w d c hd0 j (by omega)
+    · rw [natOfWindow_succ, natOfWindow_zero, natOfWindow_zero, natOfWindow_zero, limbAt_set_self]
+      all_goals omega
+  | succ n ih =>
+    intro w d a e m c he hd hea hda
+    have hlt : a < e := by omega
+    have hd' : d < w.size := by omega
+    have ha' : a < w.size := by omega
+    rw [addMulRowW_step w d a e m c hlt hd' ha']
+    have hstep := addMul_limb w[a] m w[d] c
+    have hax : limbAt w a = w[a] := limbAt_of_lt ha'
+    have hdt : limbAt w d = w[d] := limbAt_of_lt hd'
+    generalize hx : w[a] = x at hstep hax ⊢
+    generalize ht : w[d] = t at hstep hdt ⊢
+    have hs : (w.set d (addMulLow x m t c) hd').size = w.size := Array.size_set ..
+    obtain ⟨h1, h2, h4⟩ := ih (w.set d (addMulLow x m t c) hd') (d + 1) (a + 1) e m
+      (addMulCarry x m t c) (by omega) (by rw [hs]; omega) (by rw [hs]; omega) (by omega)
+    generalize hr : addMulRowW (w.set d (addMulLow x m t c) hd') (d + 1) (a + 1) e m
+      (addMulCarry x m t c) = r at h1 h2 h4 ⊢
+    refine ⟨by rw [h1, hs], ?_, ?_⟩
+    · intro j hj
+      rw [h2 j (by omega)]
+      exact limbAt_set_ne w d _ hd' j (by omega)
+    · have hrd : limbAt r d = addMulLow x m t c := by
+        rw [h2 d (by omega)]
+        exact limbAt_set_self w d _ hd'
+      rw [natOfWindow_set_of_le_or w d _ hd' (a + 1) n (by omega),
+        natOfWindow_set_of_le_or w d _ hd' (d + 1) n (by omega)] at h4
+      rw [natOfWindow_succ r d (n + 1), natOfWindow_succ w d n, natOfWindow_succ w a n, hrd, hax,
+        hdt, add_mul_base, h4, Nat.mul_add, Nat.mul_add]
+      omega
+
+/-! ## The schoolbook product -/
+
+theorem addRowsW_step (w : Array UInt64) (d a e b f : Nat) (hbf : b < f) (hb : b < w.size) :
+    addRowsW w d a e b f = addRowsW (addMulRowW w d a e w[b] 0) (d + 1) a e (b + 1) f := by
+  conv => lhs; rw [addRowsW]
+  rw [ite_eq_left hbf, dite_eq_left hb]
+
+/-- The arithmetic of one row of the product: the low limb of the row, then the rows above. -/
+theorem row_step_arith (W A y X1 L1 R Bk : Nat)
+    (hrow : L1 + 2 ^ 64 * X1 = W + A * y) (hrest : R = X1 + A * Bk) :
+    L1 + 2 ^ 64 * R = W + A * (y + 2 ^ 64 * Bk) := by
+  rw [hrest, Nat.mul_add, Nat.mul_add, Nat.mul_left_comm A (2 ^ 64) Bk]
+  omega
+
+/-- **The rows `b ..< f` of a schoolbook product**: with `n` limbs of `a` and `k` rows,
+`w'[d, n + k) = w[d, n) + w[a, n) * w[b, k)`, the rest unchanged (the rows' region is disjoint from
+both operands). -/
+theorem addRowsW_spec (n : Nat) : ∀ (k : Nat) (w : Array UInt64) (d a e b f : Nat), f = b + k →
+    e = a + n → d + n + k ≤ w.size → e ≤ w.size → f ≤ w.size → (d + n + k ≤ a ∨ e ≤ d) →
+    (d + n + k ≤ b ∨ f ≤ d) →
+    (addRowsW w d a e b f).size = w.size ∧
+    (∀ j, j < d ∨ d + n + k ≤ j → limbAt (addRowsW w d a e b f) j = limbAt w j) ∧
+    natOfWindow (addRowsW w d a e b f) d (n + k) =
+      natOfWindow w d n + natOfWindow w a n * natOfWindow w b k := by
+  intro k
+  induction k with
+  | zero =>
+    intro w d a e b f hf _ _ _ _ _ _
+    have hn : ¬ b < f := by omega
+    rw [addRowsW, ite_eq_right hn]
+    refine ⟨rfl, fun _ _ => rfl, ?_⟩
+    simp only [natOfWindow_zero, Nat.mul_zero, Nat.add_zero]
+  | succ k ih =>
+    intro w d a e b f hf he hd hew hfw hda hdb
+    have hbf : b < f := by omega
+    have hb : b < w.size := by omega
+    rw [addRowsW_step w d a e b f hbf hb]
+    have hby : limbAt w b = w[b] := limbAt_of_lt hb
+    generalize hy : w[b] = y at hby ⊢
+    obtain ⟨s1, f1, v1⟩ := addMulRowW_spec n w d a e y 0 he (by omega) hew (by omega)
+    generalize hw1 : addMulRowW w d a e y 0 = w1 at s1 f1 v1
+    obtain ⟨s2, f2, v2⟩ := ih w1 (d + 1) a e (b + 1) f (by omega) he (by rw [s1]; omega)
+      (by rw [s1]; omega) (by rw [s1]; omega) (by omega) (by omega)
+    generalize hr : addRowsW w1 (d + 1) a e (b + 1) f = r at s2 f2 v2
+    have hA : natOfWindow w1 a n = natOfWindow w a n :=
+      natOfWindow_eq_of_agree (fun j h1 h2 => f1 j (by omega))
+    have hB : natOfWindow w1 (b + 1) k = natOfWindow w (b + 1) k :=
+      natOfWindow_eq_of_agree (fun j h1 h2 => f1 j (by omega))
+    rw [hA, hB] at v2
+    refine ⟨by rw [s2, s1], ?_, ?_⟩
+    · intro j hj
+      rw [f2 j (by omega), f1 j (by omega)]
+    · have hrd : limbAt r d = limbAt w1 d := f2 d (by omega)
+      have e2 : n + (k + 1) = (n + k) + 1 := by omega
+      rw [e2, natOfWindow_succ r d (n + k), hrd, natOfWindow_succ w b k, hby]
+      rw [natOfWindow_succ w1 d n, UInt64.toNat_zero, Nat.add_zero] at v1
+      exact row_step_arith _ _ _ _ _ _ _ v1 v2
+
+/-- **The schoolbook product in a work buffer**: `w'[d, na + nb) = w[a, na) * w[b, nb)`, the rest
+unchanged, for `0 < nb` and a destination disjoint from both operands. -/
+theorem mulBaseW_spec (w : Array UInt64) (d a na b nb : Nat) (hnb : 0 < nb)
+    (hd : d + na + nb ≤ w.size) (ha : a + na ≤ w.size) (hb : b + nb ≤ w.size)
+    (hda : d + na + nb ≤ a ∨ a + na ≤ d) (hdb : d + na + nb ≤ b ∨ b + nb ≤ d) :
+    (mulBaseW w d a na b nb).size = w.size ∧
+    (∀ j, j < d ∨ d + na + nb ≤ j → limbAt (mulBaseW w d a na b nb) j = limbAt w j) ∧
+    natOfWindow (mulBaseW w d a na b nb) d (na + nb) = natOfWindow w a na * natOfWindow w b nb := by
+  have hb0 : b < w.size := by omega
+  unfold mulBaseW
+  rw [ite_eq_left hnb, dite_eq_left hb0]
+  dsimp only
+  have hby : limbAt w b = w[b] := limbAt_of_lt hb0
+  generalize hy : w[b] = y at hby ⊢
+  obtain ⟨s1, f1, v1⟩ := mulRowW_spec na w d a (a + na) y 0 rfl (by omega) ha (by omega)
+  generalize hw1 : mulRowW w d a (a + na) y 0 = w1 at s1 f1 v1
+  obtain ⟨s2, f2, v2⟩ := addRowsW_spec na (nb - 1) w1 (d + 1) a (a + na) (b + 1) (b + nb)
+    (by omega) rfl (by rw [s1]; omega) (by rw [s1]; omega) (by rw [s1]; omega) (by omega) (by omega)
+  generalize hr : addRowsW w1 (d + 1) a (a + na) (b + 1) (b + nb) = r at s2 f2 v2
+  have hA : natOfWindow w1 a na = natOfWindow w a na :=
+    natOfWindow_eq_of_agree (fun j h1 h2 => f1 j (by omega))
+  have hB : natOfWindow w1 (b + 1) (nb - 1) = natOfWindow w (b + 1) (nb - 1) :=
+    natOfWindow_eq_of_agree (fun j h1 h2 => f1 j (by omega))
+  rw [hA, hB] at v2
+  refine ⟨by rw [s2, s1], ?_, ?_⟩
+  · intro j hj
+    rw [f2 j (by omega), f1 j (by omega)]
+  · have hrd : limbAt r d = limbAt w1 d := f2 d (by omega)
+    have e2 : na + nb = (na + (nb - 1)) + 1 := by omega
+    have e3 : nb = (nb - 1) + 1 := by omega
+    rw [e2, natOfWindow_succ r d (na + (nb - 1)), hrd]
+    conv => rhs; rw [e3, natOfWindow_succ w b (nb - 1), hby]
+    rw [natOfWindow_succ w1 d na, UInt64.toNat_zero, Nat.add_zero] at v1
+    have v1' : (limbAt w1 d).toNat + 2 ^ 64 * natOfWindow w1 (d + 1) na =
+        0 + natOfWindow w a na * y.toNat := by omega
+    have h := row_step_arith 0 _ _ _ _ _ _ v1' v2
+    rw [Nat.zero_add] at h
+    exact h
+
+end IxMP.Mpn

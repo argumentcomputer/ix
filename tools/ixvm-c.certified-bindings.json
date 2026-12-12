@@ -1,0 +1,160 @@
+{
+  "format": "ixcc-aiur-certified-bindings/1",
+  "bindings": [
+    {
+      "address": "1841984ff9e8b04f831a330cee7af21731ff607646c606489ee191ef4c8610c0",
+      "intrinsic": "blake3.hash_leaf33",
+      "lean_name": "IxCCAiur.IxVM.hashLeaf33Pure"
+    },
+    {
+      "address": "2ad04122e8fd5de2cd1682de705b871fc82aa4b090407db9111f54f7d2c85377",
+      "intrinsic": "blake3.hash_node65",
+      "lean_name": "IxCCAiur.IxVM.hashNode65Pure"
+    },
+    {
+      "address": "b4b52dbaac350b19bde96f063e5db693c454fc177aa0c121d1c4cfc9c817df9e",
+      "intrinsic": "blake3.hash_words",
+      "lean_name": "IxCCAiur.IxVM.blake3PureWords"
+    },
+    {
+      "address": "50cb811a285d38efdb2cf73e6fb9e91d205d5208bd6d7846c55fe4d22a7c86ab",
+      "intrinsic": "ixvm.bytes.byte_crumbs4",
+      "lean_name": "Ix.Kernel.byteCrumbs4"
+    },
+    {
+      "address": "cbcaaafd9e5636d531401a40836731ac7f5a0f9ee54bfc8aa646374a912828f2",
+      "intrinsic": "ixvm.bytes.digest_to_stream",
+      "lean_name": "IxCCAiur.IxVM.Wire.digestWordsToByteList"
+    },
+    {
+      "address": "76e516b5a598daba43239e87122f1a34f2a9d42fdda8bf69a2f9a68a0fd0d14f",
+      "intrinsic": "ixvm.bytes.digest_words_eq",
+      "lean_name": "IxCCAiur.IxVM.Wire.digestWordsEq"
+    },
+    {
+      "address": "e59dd145561bf1e54a557a7d63255ba6b68c965e2692145b50fad7228654a864",
+      "intrinsic": "ixvm.bytes.prepend_digest",
+      "lean_name": "IxCCAiur.IxVM.Wire.prependDigestWords"
+    },
+    {
+      "address": "222664b61c4fb3816e1520fdc898a0e5a8e8f260774c796bf25d6d805113b126",
+      "intrinsic": "ixvm.codec.read_addr32",
+      "lean_name": "IxCCAiur.IxVM.Wire.parseAddrWords"
+    },
+    {
+      "address": "c5b78d180680b0b17967f9d39ccf603f0bbba69ce60a657d44087cfc017206a2",
+      "intrinsic": "ixvm.codec.read_bytes_slice",
+      "lean_name": "IxCCAiur.IxVM.Wire.parseBytesN"
+    },
+    {
+      "address": "21750f1a6176a519d96d4ec5b13d6890732e5b88fb2777ce7a20f635c8e092f8",
+      "intrinsic": "ixvm.codec.read_tag0",
+      "lean_name": "IxCCAiur.IxVM.Wire.parseTagN0"
+    },
+    {
+      "address": "f7d202f3df9ac13a7f019cb6675b1d45029e685a74fed8cd70e0242df0f580a0",
+      "intrinsic": "ixvm.codec.read_tag2",
+      "lean_name": "IxCCAiur.IxVM.Wire.parseTagN2"
+    },
+    {
+      "address": "57ea1ce5f8b2854d44c7953a23984e448b032d6f4c56cad45144e15ba3e14e83",
+      "intrinsic": "ixvm.codec.read_tag4",
+      "lean_name": "IxCCAiur.IxVM.Wire.parseTagN4"
+    },
+    {
+      "address": "d23b24bcc4993dc039bcf9423faa1bfaf58c2eef9f79dc25f34e7552b2c2a1c0",
+      "intrinsic": "ixvm.codec.skip_bytes_n",
+      "lean_name": "IxCCAiur.IxVM.Wire.skipBytesN"
+    },
+    {
+      "address": "1a56ca46100046ce843b64d7575493232a11c08afd89d8cdaa9564495f81b03c",
+      "intrinsic": "ixvm.codec.write_u32_le",
+      "lean_name": "IxCCAiur.IxVM.Wire.prependWordLE"
+    },
+    {
+      "address": "5733c336c05f44e730885a816dc50a8faf61d83dd60e7a212bbf399ca98e2171",
+      "intrinsic": "ixvm.prim.bitvec_to_nat",
+      "lean_name": "Ix.Kernel.primBitVecToNat"
+    },
+    {
+      "address": "2df34489c1ee0a0e7156d98fc074403f0ce2f4473077e7930424da3351c486f3",
+      "intrinsic": "ixvm.prim.bitvec_ult",
+      "lean_name": "Ix.Kernel.primBitVecUlt"
+    },
+    {
+      "address": "82adb391210fe7892d00dcd1ed98e2e2b4fe4c445823c7ae8293f57d10d993d3",
+      "intrinsic": "ixvm.prim.int_add",
+      "lean_name": "Ix.Kernel.primIntAdd"
+    },
+    {
+      "address": "46a34a3d9c5d2c1787761421d41db6a5aa5e9e866c7d722e0c59254961b2254f",
+      "intrinsic": "ixvm.prim.int_bdiv",
+      "lean_name": "Ix.Kernel.primIntBdiv"
+    },
+    {
+      "address": "15bd2535d400b3dca6c6a47c1ebc4b183812506ab5298bc455ac6cb6f5b1d2de",
+      "intrinsic": "ixvm.prim.int_bmod",
+      "lean_name": "Ix.Kernel.primIntBmod"
+    },
+    {
+      "address": "137c80fbdec2bbd789dde1b045df71e7f483731f3fee08b156dc4b9494ce8b72",
+      "intrinsic": "ixvm.prim.int_ediv",
+      "lean_name": "Ix.Kernel.primIntEdiv"
+    },
+    {
+      "address": "8b0d359d17b85384960eeaf33a7f2b2576ce13897066e29ada054ab82cf3e628",
+      "intrinsic": "ixvm.prim.int_emod",
+      "lean_name": "Ix.Kernel.primIntEmod"
+    },
+    {
+      "address": "a0d2315f03510c778f104505995331f6d0402db698d87884b26b06149b6215e6",
+      "intrinsic": "ixvm.prim.int_mul",
+      "lean_name": "Ix.Kernel.primIntMul"
+    },
+    {
+      "address": "994ccbe261697a5fa89b9c78be93afc5ad6f85614753300bdbfb03dc4ab50956",
+      "intrinsic": "ixvm.prim.int_nat_abs",
+      "lean_name": "Ix.Kernel.primIntNatAbs"
+    },
+    {
+      "address": "8c788fdd1bb9e29520311343726ec7b5cae347e0f00159db63dc3e0a33ace1ca",
+      "intrinsic": "ixvm.prim.int_neg",
+      "lean_name": "Ix.Kernel.primIntNeg"
+    },
+    {
+      "address": "fab74f2496ff47d0ef50ea242d8573ea7dc1b5ee1d7b20d907f289ed08c8d1b8",
+      "intrinsic": "ixvm.prim.int_pow",
+      "lean_name": "Ix.Kernel.primIntPow"
+    },
+    {
+      "address": "dfe52681f413561558b7f673ffc8b42474ebd0d44a2cdafb6978c4df9faa6d04",
+      "intrinsic": "ixvm.prim.int_sub",
+      "lean_name": "Ix.Kernel.primIntSub"
+    },
+    {
+      "address": "98c76bbd658c193db885eac64ca5549b84d7fa6d29cd1f26e29f68dd87b24a1e",
+      "intrinsic": "ixvm.prim.str_append",
+      "lean_name": "Ix.Kernel.primBytesAppend"
+    },
+    {
+      "address": "6db74bd4ff524b2cbed4cbd3096f6fb101357bc2b06ab35120a0f9f0c0a884cd",
+      "intrinsic": "ixvm.prim.str_byte_size",
+      "lean_name": "Ix.Kernel.primBytesLen"
+    },
+    {
+      "address": "dcec91c1fb9a8afda66196e0e92ffe37fcfc8a18b01226962cbd242e645f5fa1",
+      "intrinsic": "ixvm.prim.str_eq",
+      "lean_name": "Ix.Kernel.primBytesEq"
+    },
+    {
+      "address": "839933eff4c78ef72b57418ec48ee6b664b8366f809607b80ee6ac643b11e9a0",
+      "intrinsic": "ixvm.prim.str_last_char",
+      "lean_name": "Ix.Kernel.primUtf8LastChar"
+    },
+    {
+      "address": "98d2ce5e734e03c559da00244706d21f2cdf136623b8846742c7817af725ef8d",
+      "intrinsic": "ixvm.prim.str_utf8_encode",
+      "lean_name": "Ix.Kernel.primUtf8EncodePrepend"
+    }
+  ]
+}

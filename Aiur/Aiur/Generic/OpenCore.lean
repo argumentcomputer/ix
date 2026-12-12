@@ -151,5 +151,85 @@ theorem closed_iff :
       Engine.EvalExpr world locals expr before result after :=
   ⟨EvalExpr.close, of_closed⟩
 
+/-- Call-depth-bounded core evaluation: at depth `0` no nested function calls occur
+in the body; at depth `d + 1` every call inside the body evaluates within depth `d`. -/
+def CoreEvalFnN (program : Aiur.Program F) : Nat → CallRelation F
+  | 0, name, args, before, result, after =>
+      ∃ locals expr, (Engine.World.ofProgram program).prepare name args = .ok (locals, expr) ∧
+        EvalExpr (.ofProgram program) (fun _ _ _ _ _ => False) locals expr before result after
+  | d + 1, name, args, before, result, after =>
+      ∃ locals expr, (Engine.World.ofProgram program).prepare name args = .ok (locals, expr) ∧
+        EvalExpr (.ofProgram program) (CoreEvalFnN program d) locals expr before result after
+
+/-- Call-premise relation corresponding to `CoreEvalFnN` depth `d`:
+`False` at `0`, and `CoreEvalFnN program d` at `d + 1`. -/
+def CoreCallBound (program : Aiur.Program F) : Nat → CallRelation F
+  | 0, _, _, _, _, _ => False
+  | d + 1, name, args, before, result, after =>
+      CoreEvalFnN program d name args before result after
+
+theorem CoreEvalFnN.mono {program : Aiur.Program F} {d₁ d₂ : Nat} (hle : d₁ ≤ d₂) :
+    ∀ {name args before result after},
+      CoreEvalFnN program d₁ name args before result after →
+      CoreEvalFnN program d₂ name args before result after := by
+  induction d₁ generalizing d₂ with
+  | zero =>
+      cases d₂ with
+      | zero => intro _ _ _ _ _ h; exact h
+      | succ d₂ =>
+          intro _ _ _ _ _ ⟨locals, expr, prep, body⟩
+          exact ⟨locals, expr, prep, body.mapCalls fun _ _ _ _ _ h => False.elim h⟩
+  | succ d₁ ih =>
+      cases d₂ with
+      | zero => omega
+      | succ d₂ =>
+          intro _ _ _ _ _ ⟨locals, expr, prep, body⟩
+          exact ⟨locals, expr, prep,
+            body.mapCalls fun _ _ _ _ _ h => ih (Nat.le_of_succ_le_succ hle) h⟩
+
+theorem CoreCallBound.mono {program : Aiur.Program F} {d₁ d₂ : Nat} (hle : d₁ ≤ d₂) :
+    ∀ {name args before result after},
+      CoreCallBound program d₁ name args before result after →
+      CoreCallBound program d₂ name args before result after := by
+  cases d₁ with
+  | zero => intro _ _ _ _ _ h; exact False.elim h
+  | succ d₁ =>
+      cases d₂ with
+      | zero => omega
+      | succ d₂ => intro _ _ _ _ _ h; exact CoreEvalFnN.mono (Nat.le_of_succ_le_succ hle) h
+
+theorem CoreEvalFnN.toEngineEvalFn {program : Aiur.Program F} :
+    ∀ {d name args before result after},
+      CoreEvalFnN program d name args before result after →
+      Engine.EvalFn (.ofProgram program) name args before result after
+  | 0, _, _, _, _, _, ⟨_, _, prep, body⟩ =>
+      .intro prep (body.mapCalls fun _ _ _ _ _ h => False.elim h).close
+  | _ + 1, _, _, _, _, _, ⟨_, _, prep, body⟩ =>
+      .intro prep (body.mapCalls fun _ _ _ _ _ h => CoreEvalFnN.toEngineEvalFn h).close
+
+theorem constant_evaluates {locals : Environment F Nat} {heap : Heap F} (constant : Constant F) :
+    EvalExpr world calls locals constant.toExpr heap constant.toValue heap := by
+  have children (items : List (Constant F))
+      (smaller : ∀ item ∈ items, sizeOf item < sizeOf constant) :
+      EvalArgs world calls locals (items.map Constant.toExpr) heap
+        (items.map (Value.mapAddress Empty.elim)) heap := by
+    induction items with
+    | nil => exact .nil
+    | cons item items ih =>
+        exact .cons (constant_evaluates item) (ih (fun x hx => smaller x (by simp [hx])))
+  cases constant with
+  | field =>
+      simpa [Constant.toExpr, Constant.toValue, Value.mapAddress] using
+        (@EvalExpr.literal F _ _ world calls locals _ heap)
+  | ptr _ address => exact Empty.elim address
+  | tuple items =>
+      simpa only [Constant.toExpr, Constant.toValue, Value.mapAddress] using
+        EvalExpr.tuple (children items (by intros; simp_wf; have := List.sizeOf_lt_of_mem ‹_ ∈ _›; omega))
+  | construct _ _ items =>
+      simpa only [Constant.toExpr, Constant.toValue, Value.mapAddress] using
+        EvalExpr.construct (children items (by intros; simp_wf; have := List.sizeOf_lt_of_mem ‹_ ∈ _›; omega))
+termination_by sizeOf constant
+decreasing_by exact smaller _ (by simp)
+
 end OpenCore
 end Aiur.Generic

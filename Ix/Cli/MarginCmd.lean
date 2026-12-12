@@ -1,0 +1,352 @@
+/-
+  `ix margin <export|prove|verify>`: curated 256-constant export tables and
+  compact Merkle inclusion proofs fitting Fermat's 262-byte margin note.
+
+  Default path-only wire format (`1`-byte leaf index + `depth × 32`-byte
+  siblings): 257 bytes for 256 constants (`depth = 8`, `≤ 262` B).
+  Embedded-leaf option (`--embed-leaf`, `1`-byte leaf index + `32`-byte leaf +
+  `depth × 32`-byte siblings): 257 bytes for up to 128 constants (`depth = 7`,
+  `≤ 262` B), for readers who hold only the theorem statement or a hidden proof
+  commitment.
+-/
+module
+public import Cli
+public import Ix.Address
+public import Ix.AssumptionTree
+public import Ix.Claim
+public import Ix.Common
+public import Ix.IxVM.ClaimHarness
+public import Ix.Ixon
+public import Ix.Margin
+public import Ix.Store
+public import Ix.Cli.Compression
+public import Lean.Data.Json
+
+public section
+
+namespace Ix.Cli.MarginCmd
+
+open Lean (Json)
+open Ix.Margin
+
+private def addrOfHex! (label : String) (s : String) : IO Address := do
+  match Address.fromString s with
+  | some a => pure a
+  | none =>
+    throw <| IO.userError
+      s!"{label}: expected 64-char hex (32-byte address), got {s.length}-char '{s}'"
+
+private def parseCommaTokens (raw : String) : Array String :=
+  (raw.splitOn ",").toArray.map (fun s => s.trimAscii.toString)
+    |>.filter (fun s => !s.isEmpty)
+
+private def parseConstsFile (path : String) : IO (Array String) := do
+  let text ← IO.FS.readFile path
+  let mut out : Array String := #[]
+  for rawLine in text.splitOn "\n" do
+    let line := rawLine.trimAscii.toString
+    if line.isEmpty || line.startsWith "#" then continue
+    out := out.push line
+  return out
+
+private def loadIxe (path : String) : IO Ixon.Env := do
+  let bytes ← IO.FS.readBinFile path
+  match Ixon.rsDeEnv bytes with
+  | .ok env => pure env
+  | .error e => throw <| IO.userError s!"failed to deserialize {path}: {e}"
+
+private def loadTableFile (path : String) : IO MarginTable := do
+  let text ← IO.FS.readFile path
+  let j ← IO.ofExcept (Json.parse text)
+  IO.ofExcept (MarginTable.fromJson j)
+
+private def resolveNameInEnv (env : Ixon.Env) (token : String) : IO MarginEntry := do
+  if let some addr := Address.fromString token then
+    unless env.consts.contains addr do
+      throw <| IO.userError s!"constant address {addr} is not present in the .ixe environment"
+    let name? := (env.getName? addr).map toString
+    return { address := addr, name := name? }
+  let leanName := token.toName
+  let some addr := env.getAddr? (Ix.Name.fromLeanName leanName)
+    | throw <| IO.userError s!"constant '{token}' not found in the .ixe environment"
+  return { address := addr, name := some token }
+
+private def entriesFromFlags (p : Cli.Parsed) : IO (Array MarginEntry) := do
+  let hasIxe := p.hasFlag "ixe"
+  let hasLeaves := p.hasFlag "leaves"
+  if hasIxe && hasLeaves then
+    throw <| IO.userError "cannot combine --ixe and --leaves"
+  if !hasIxe && !hasLeaves then
+    throw <| IO.userError "must specify either --ixe <file> or --leaves <hex,...>"
+  if hasLeaves then
+    if p.hasFlag "consts" || p.hasFlag "consts-file" then
+      throw <| IO.userError "--consts / --consts-file require --ixe"
+    let toks := parseCommaTokens (p.flag! "leaves" |>.as! String)
+    if toks.isEmpty then
+      throw <| IO.userError "--leaves must list at least one 64-hex address"
+    let mut entries : Array MarginEntry := Array.mkEmpty toks.size
+    for tok in toks do
+      entries := entries.push { address := ← addrOfHex! "leaf" tok }
+    return entries
+  let ixePath := p.flag! "ixe" |>.as! String
+  let env ← loadIxe ixePath
+  let mut selected : Array String := #[]
+  if let some c := p.flag? "consts" then
+    selected := selected ++ parseCommaTokens (c.as! String)
+  if let some cf := p.flag? "consts-file" then
+    selected := selected ++ (← parseConstsFile (cf.as! String))
+  if !selected.isEmpty then
+    let mut entries : Array MarginEntry := Array.mkEmpty selected.size
+    for tok in selected do
+      entries := entries.push (← resolveNameInEnv env tok)
+    return entries
+  let addrs := IxVM.ClaimHarness.claimableConsts env
+  if addrs.isEmpty then
+    throw <| IO.userError s!"{ixePath} has no claimable constants"
+  return addrs.map fun a =>
+    { address := a, name := (env.getName? a).map toString }
+
+private def readCheckEnvRootFromProof (input : String) : IO (Address × Address) := do
+  let (proofAddr, wrapper) ← Compression.readProofInput input
+  match wrapper.claim with
+  | .checkEnv _ root _ => return (proofAddr, root)
+  | _ =>
+    throw <| IO.userError s!"proof {proofAddr} does not bundle a CheckEnv claim"
+
+private def readInclusionBytes (input : String) : IO ByteArray := do
+  let path : System.FilePath := input
+  if ← path.pathExists then
+    return ← IO.FS.readBinFile path
+  let trimmed := input.trimAscii.toString
+  match bytesOfHex trimmed with
+  | some bs => return bs
+  | none =>
+    throw <| IO.userError s!"inclusion proof '{input}' is neither an existing file nor valid hex"
+
+/-! ## `ix margin export` -/
+
+def runMarginExport (p : Cli.Parsed) : IO UInt32 := do
+  try
+    let limit := match p.flag? "max" with
+      | some f => f.as! Nat
+      | none => maxLeaves
+    if limit == 0 || limit > maxLeaves then
+      throw <| IO.userError s!"--max must be between 1 and {maxLeaves}, got {limit}"
+    let entries ← entriesFromFlags p
+    let mut table ← match MarginTable.build entries (limit := limit) with
+      | .ok t => pure t
+      | .error e =>
+        throw <| IO.userError
+          s!"{e} (curate up to {limit} constants with --consts or --consts-file)"
+    if let some rootFlag := p.flag? "root" then
+      let expected ← addrOfHex! "root" (rootFlag.as! String)
+      if expected != table.root then
+        throw <| IO.userError
+          s!"exported table root {table.root} does not match expected --root {expected}"
+    if let some proofFlag := p.flag? "proof" then
+      let (proofAddr, claimRoot) ← readCheckEnvRootFromProof (proofFlag.as! String)
+      if claimRoot != table.root then
+        throw <| IO.userError
+          s!"proof {proofAddr} commits to CheckEnv root {claimRoot}, which does not match exported table root {table.root}"
+      table := { table with proof := some proofAddr }
+    unless p.hasFlag "no-store" do
+      let tree ← IO.ofExcept table.assumptionTree
+      StoreIO.toIO (Store.writeAt table.root (Ix.AssumptionTree.ser tree))
+    let rendered := table.toJson.pretty ++ "\n"
+    match p.flag? "out" with
+    | some outFlag =>
+      let outPath := outFlag.as! String
+      IO.FS.writeFile outPath rendered
+      let d := table.depth
+      let proofBytes := 1 + 32 * d
+      IO.println s!"ok: exported margin table ({table.entries.size} constants, depth {d}, proof {proofBytes} B <= {fermatMarginBudget} B, root {table.root}) -> {outPath}"
+    | none =>
+      IO.print rendered
+    return 0
+  catch err =>
+    IO.eprintln s!"margin export: {err}"
+    return 1
+
+def marginExportCmd : Cli.Cmd := `[Cli|
+  "export" VIA runMarginExport;
+  "Curate and export a canonical table of up to 256 constants (sorted canonical Merkle tree of depth <= 8, 257 B inclusion proofs <= 262 B Fermat margin budget; use --max 128 for embedded-leaf proofs) bound to a committed root or CheckEnv aggregate proof."
+
+  FLAGS:
+    ixe : String; "Path to a serialized `.ixe` environment."
+    consts : String; "Comma-separated Lean constant names or 64-hex addresses to select from `--ixe`."
+    "consts-file" : String; "Path to a newline-delimited list of Lean constant names or 64-hex addresses (`#` comments ignored) to select from `--ixe`."
+    leaves : String; "Comma-separated 64-hex leaf addresses (direct mode, without `--ixe`)."
+    max : Nat; "Maximum table size (1..256, default 256; use 128 if embedding the 32-byte leaf in the margin)."
+    root : String; "Assert that the exported canonical Merkle root equals this 64-hex root."
+    proof : String; "Bind the table to a committed CheckEnv proof (64-hex store address or proof file); fails if the proof's CheckEnv root differs from the exported root."
+    out : String; "Write the canonical JSON export table to this path (default: stdout)."
+    "no-store"; "Do not persist the canonical Ix.AssumptionTree into `~/.ix/store/<root>`."
+]
+
+/-! ## `ix margin prove` -/
+
+def runMarginProve (p : Cli.Parsed) : IO UInt32 := do
+  try
+    let some targetArg := p.positionalArg? "target"
+      | throw <| IO.userError "must specify <target> (64-hex address or constant name)"
+    let targetStr := targetArg.as! String
+    let table ← match p.flag? "table" with
+      | some tf =>
+        if p.hasFlag "ixe" || p.hasFlag "leaves" then
+          throw <| IO.userError "cannot combine --table with --ixe or --leaves"
+        loadTableFile (tf.as! String)
+      | none =>
+        let entries ← entriesFromFlags p
+        IO.ofExcept (MarginTable.build entries)
+    let targetAddr ← IO.ofExcept (table.resolveTarget targetStr)
+    let embed := p.hasFlag "embed-leaf"
+    let (wire, idx, depth) ← if embed then do
+      let proof ← IO.ofExcept (table.proveEmbedded targetAddr)
+      let bytes ← IO.ofExcept proof.ser
+      pure (bytes, proof.index.toNat, proof.depth)
+    else do
+      let proof ← IO.ofExcept (table.prove targetAddr)
+      let bytes ← IO.ofExcept proof.ser
+      pure (bytes, proof.index.toNat, proof.depth)
+    if wire.size > fermatMarginBudget then
+      throw <| IO.userError
+        s!"internal error: proof wire size {wire.size} B exceeds {fermatMarginBudget} B margin budget"
+    match p.flag? "out" with
+    | some outFlag =>
+      let outPath := outFlag.as! String
+      IO.FS.writeBinFile outPath wire
+      let mode := if embed then "embedded-leaf" else "path-only"
+      IO.println s!"ok: wrote {mode} margin inclusion proof ({wire.size} B <= {fermatMarginBudget} B, index={idx}, depth={depth}, leaf={targetAddr}, root={table.root}) -> {outPath}"
+    | none =>
+      IO.println (hexOfBytes wire)
+    return 0
+  catch err =>
+    IO.eprintln s!"margin prove: {err}"
+    return 1
+
+def marginProveCmd : Cli.Cmd := `[Cli|
+  prove VIA runMarginProve;
+  "Generate a compact canonical Merkle inclusion proof for a constant in a curated margin table. Path-only wire format is [index:1B][siblings:depth*32B] = 257 B for 256 constants (<= 262 B). With --embed-leaf (<= 128 constants), wire format is [index:1B][leaf:32B][siblings:depth*32B] = 257 B (<= 262 B)."
+
+  FLAGS:
+    table : String; "Path to a margin export table JSON produced by `ix margin export`."
+    ixe : String; "Path to a serialized `.ixe` environment (alternative to `--table`)."
+    consts : String; "Comma-separated constant names or 64-hex addresses (with `--ixe`)."
+    "consts-file" : String; "File of constant names or 64-hex addresses (with `--ixe`)."
+    leaves : String; "Comma-separated 64-hex leaf addresses (alternative to `--table` / `--ixe`)."
+    "embed-leaf"; "Embed the 32-byte leaf address in the proof (supports up to 128 constants, depth <= 7, <= 257 B)."
+    out : String; "Write raw binary inclusion proof bytes to this file (default: print hex to stdout)."
+
+  ARGS:
+    target : String; "Constant to prove included (64-hex address or Lean constant name in the table)."
+]
+
+/-! ## `ix margin verify` -/
+
+def runMarginVerify (p : Cli.Parsed) : IO UInt32 := do
+  try
+    let some incArg := p.positionalArg? "inclusion"
+      | throw <| IO.userError "must specify <inclusion> (binary proof file path or hex string)"
+    let table? ← match p.flag? "table" with
+      | some tf => some <$> loadTableFile (tf.as! String)
+      | none => pure none
+    let root ← match p.flag? "root", p.flag? "proof", table? with
+      | some rf, _, _ =>
+        let r ← addrOfHex! "root" (rf.as! String)
+        if let some pf := p.flag? "proof" then
+          let (proofAddr, claimRoot) ← readCheckEnvRootFromProof (pf.as! String)
+          if claimRoot != r then
+            throw <| IO.userError
+              s!"proof {proofAddr} commits to root {claimRoot}, mismatching --root {r}"
+        if let some t := table? then
+          if t.root != r then
+            throw <| IO.userError
+              s!"table root {t.root} mismatches --root {r}"
+        pure r
+      | none, some pf, _ =>
+        let (proofAddr, claimRoot) ← readCheckEnvRootFromProof (pf.as! String)
+        if let some t := table? then
+          if t.root != claimRoot then
+            throw <| IO.userError
+              s!"table root {t.root} mismatches proof {proofAddr} root {claimRoot}"
+        pure claimRoot
+      | none, none, some t => pure t.root
+      | none, none, none =>
+        throw <| IO.userError "must specify --root <64-hex>, --proof <agg-proof>, or --table <json>"
+    let explicitLeaf? ← match p.flag? "leaf", p.flag? "const" with
+      | some _, some _ =>
+        throw <| IO.userError "cannot combine --leaf and --const"
+      | some lf, none => some <$> addrOfHex! "leaf" (lf.as! String)
+      | none, some cf =>
+        let cname := cf.as! String
+        match table?, p.flag? "ixe" with
+        | some t, _ => some <$> IO.ofExcept (t.resolveTarget cname)
+        | none, some ixeFlag =>
+          let env ← loadIxe (ixeFlag.as! String)
+          let entry ← resolveNameInEnv env cname
+          pure (some entry.address)
+        | none, none =>
+          throw <| IO.userError "--const requires --table or --ixe to resolve the constant name"
+      | none, none => pure none
+    let bytes ← readInclusionBytes (incArg.as! String)
+    if p.hasFlag "embed-leaf" then
+      let proof ← IO.ofExcept (MarginEmbeddedProof.de bytes)
+      if let some expectedLeaf := explicitLeaf? then
+        if proof.leaf != expectedLeaf then
+          throw <| IO.userError
+            s!"embedded leaf {proof.leaf} does not match expected leaf {expectedLeaf}"
+      unless proof.verify root do
+        throw <| IO.userError
+          s!"embedded-leaf margin inclusion proof failed verification for leaf {proof.leaf} against root {root}"
+      IO.println s!"ok: verified embedded-leaf margin inclusion proof ({bytes.size} B <= {fermatMarginBudget} B, index={proof.index.toNat}, depth={proof.depth}, leaf={proof.leaf}, root={root})"
+      return 0
+    else
+      let some leaf := explicitLeaf?
+        | throw <| IO.userError "must specify --leaf <64-hex> or --const <name> (or pass --embed-leaf for an embedded-leaf proof)"
+      let proof ← IO.ofExcept (MarginProof.de bytes)
+      unless proof.verify root leaf do
+        throw <| IO.userError
+          s!"margin inclusion proof failed verification for leaf {leaf} against root {root}"
+      IO.println s!"ok: verified margin inclusion proof ({bytes.size} B <= {fermatMarginBudget} B, index={proof.index.toNat}, depth={proof.depth}, leaf={leaf}, root={root})"
+      return 0
+  catch err =>
+    IO.eprintln s!"margin verify: {err}"
+    return 1
+
+def marginVerifyCmd : Cli.Cmd := `[Cli|
+  verify VIA runMarginVerify;
+  "Verify a compact canonical Merkle inclusion proof (binary file or hex string) against a committed root, CheckEnv proof, or validated margin table."
+
+  FLAGS:
+    root : String; "Trusted 64-hex canonical Merkle root."
+    proof : String; "Committed CheckEnv proof (64-hex store address or proof file) supplying the root (verify the shared STARK once with `ix verify`)."
+    table : String; "Validated margin export table JSON (supplies root if --root omitted, and resolves --const)."
+    leaf : String; "64-hex constant address being proved included (required unless --const or --embed-leaf is given)."
+    const : String; "Lean constant name to resolve to a 64-hex leaf via --table or --ixe."
+    ixe : String; "Path to `.ixe` environment used to resolve --const."
+    "embed-leaf"; "Decode and verify a 128-constant embedded-leaf proof ([index:1B][leaf:32B][siblings:depth*32B], depth <= 7, <= 257 B)."
+
+  ARGS:
+    inclusion : String; "Compact binary inclusion proof file path or hex-encoded proof bytes."
+]
+
+/-! ## Top-level `ix margin` -/
+
+def runMargin (p : Cli.Parsed) : IO UInt32 := do
+  p.printHelp
+  return 0
+
+end Ix.Cli.MarginCmd
+
+open Ix.Cli.MarginCmd in
+def marginCmd : Cli.Cmd := `[Cli|
+  margin VIA runMargin;
+  "Curate 256-constant export tables and generate/verify compact Merkle inclusion proofs (257 B for 256 constants, fitting Fermat's 262-byte margin note; 257 B for 128 constants with --embed-leaf)."
+
+  SUBCOMMANDS:
+    marginExportCmd;
+    marginProveCmd;
+    marginVerifyCmd
+]
+
+end

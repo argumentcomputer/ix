@@ -3,7 +3,7 @@ module
 public import Ix.Cli.FormalAiur
 public import Ix.IxVM.ClaimHarness
 public import Ix.Aiur.Statistics
-public import Ix.AiurInvocation
+public import Ix.Aiur.Invocation
 public import Ix.IxVM.RecordSections
 
 /-!
@@ -52,9 +52,10 @@ namespace Tests.Ix.IxVM
 
 open IxVM.ClaimHarness
 
-/-- The IxVM claim artifact the suites execute: `$IX_AIUR_ARTIFACT`, or the
-checkout's cached export. -/
-def programArtifact : IO String := Ix.Cli.FormalAiur.artifactPath default
+/-- The Aiur-authored IxVM-A claim artifact the suites execute: `$IX_AIUR_ARTIFACT`,
+or the checkout's cached IxVM-A export. -/
+def programArtifact : IO String :=
+  return (← Ix.Cli.FormalAiur.targetPathWithPin default .ixvm (forceIxvmA := true)).1
 
 /-- The Rust host that executes the cases (`ixvm-proof test`):
 `$IX_AIUR_HOST`, or the checkout's release build, built when missing. -/
@@ -73,7 +74,7 @@ order: the body of the `aiur⟦ … ⟧` block of each `.lean` file in `dir`, by
 default the IxVM program's modules, without `--` comment lines. Named DSL
 modules retain all function quotations; legacy module quotations (used by
 MultiStark) retain their whole block. Missing declarations fail the guard. -/
-def programSources (dir : System.FilePath := "IxVM/IxVM/Source") :
+def programSources (dir : System.FilePath := "IxVM_A/IxVM_A/Source") :
     IO (Array (System.FilePath × String)) := do
   let dir := (← Ix.Cli.FormalAiur.repoRoot) / dir
   let files := ((← dir.readDir).map (·.path)).filter (·.extension == some "lean")
@@ -116,7 +117,7 @@ structure Case where
 Records the compiler writes carry their binder-data section. The suites also
 build records by hand, without one, and name them in claims, trees and role
 tables by the address of their bytes. `withRecordSections` gives each decodable
-record that has no section but has a binder its section from IxC's pass
+record that has no section but has a binder its section from IxCK's pass
 (`IxVM.RecordSections`; `never` where the pass cannot compute a datum, so a
 deliberately ill-typed record is still rejected where it was), re-addresses it and
 every record that names it, and renames the environment's names, hints, role
@@ -150,6 +151,7 @@ def renameClaim (a t : Address → Address) : Ix.Claim → Ix.Claim
   | .contains tree c => .contains (t tree) (a c)
   | .catalog members => .catalog (t members)
   | .binding spec b => .binding spec (a b)
+  | .compile cc => .compile { cc with env := t cc.env, roleTable := cc.roleTable.map a, target := a cc.target }
 
 /-- Whether a `LazyConstant` may lack its binder-data section (`c.binders.isEmpty`).
 A canonical Ixon v5 constant with an empty binder section ends with the byte `0x00`
@@ -179,7 +181,7 @@ def withRecordSections (env : Ixon.Env) (claim : Ix.Claim)
         pendingSet := pendingSet.insert a
   if pending.isEmpty then return (env, claim, trees)
   -- Build `support` from only the transitive dependency closure of `pending` (plus any
-  -- recursor records in `env.consts` for inductive blocks reached by that closure, so IxC
+  -- recursor records in `env.consts` for inductive blocks reached by that closure, so IxCK
   -- installs those blocks with their recursors instead of passing all of `env.consts`).
   let drain (closed : Std.HashMap Address Ixon.Constant) (worklist : Array Address) :
       Std.HashMap Address Ixon.Constant := Id.run do

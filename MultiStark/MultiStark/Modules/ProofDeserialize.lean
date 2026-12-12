@@ -71,8 +71,11 @@ module ProofDeserialize {
       Mk(Lists::List<UInt64::U64>, UInt64::U64)
     }
 
+  -- The headers, the messages, the shard proofs and, under stage-1 pinning,
+  -- the claimed values at `z₀` (by shard, active circuit and column: fixed
+  -- columns, if any, then main columns; empty without pinning).
   enum Batch {
-      Mk(Lists::List<ShardHeader>, Lists::List<BatchMessage>, Lists::List<Proof>)
+      Mk(Lists::List<ShardHeader>, Lists::List<BatchMessage>, Lists::List<Proof>, OpenedRound)
     }
 
   fn read_u8(stream: Bytes::Stream) -> (UInt8::U8, Bytes::Stream) {
@@ -466,11 +469,17 @@ module ProofDeserialize {
       }
     }
 
-  inline fn read_batch(i: Field) -> (Batch, Field) {
+  -- `pinning` is the key's stage-1 pinning flag: under pinning the claimed
+  -- values at `z₀` follow the shard proofs.
+  inline fn read_batch(i: Field, pinning: Field) -> (Batch, Field) {
       let (headers, j0) = read_header_vec(i);
       let (messages, j1) = read_message_vec(j0);
       let (proofs, j2) = read_proof_vec(j1);
-      (Batch::Mk(headers, messages, proofs), j2)
+      let (pinned, j3) = match pinning {
+        0 => {  ((&(Lists::Node::Nil)), j2) } ,
+        1 => {  read_opened_round(j2) } ,
+      };
+      (Batch::Mk(headers, messages, proofs, pinned), j3)
     }
 }
 ⟧

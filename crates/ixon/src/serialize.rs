@@ -1068,7 +1068,7 @@ fn put_univs(univs: &[Arc<Univ>], buf: &mut Vec<u8>) {
 }
 
 /// A record's universe table, its universes' expanded constructors charged
-/// to one budget (`MAX_UNIV_NODES`), as IxC's bounded decoder charges a
+/// to one budget (`MAX_UNIV_NODES`), as IxCK's bounded decoder charges a
 /// record's.
 fn get_univs(buf: &mut &[u8]) -> Result<Vec<Arc<Univ>>, String> {
   let num = get_u64(buf)?;
@@ -2080,6 +2080,11 @@ impl Env {
       );
     }
 
+    // Optional Section 7: unhashed circuit metadata (`0xE8 0x10`).
+    if let Some(cm) = &self.circuit_meta {
+      cm.put_section(buf)?;
+    }
+
     if verbose {
       eprintln!(
         "[Env::put] ALL DONE: {} bytes in {:.1}s",
@@ -2355,6 +2360,11 @@ impl Env {
         entry.value().put(&mut buf);
         emit!();
       }
+    }
+
+    // Optional Section 7: unhashed circuit metadata (`0xE8 0x10`).
+    if let Some(cm) = &self.circuit_meta {
+      cm.put_section(&mut buf)?;
     }
 
     emit!();
@@ -2675,6 +2685,10 @@ impl Env {
       );
       sec_start = std::time::Instant::now();
     }
+
+    // Optional Section 7: unhashed circuit metadata (`0xE8 0x10`).
+    env.circuit_meta = crate::circuit_meta::CircuitMeta::get_opt_section(buf)?;
+
     let root_start = sec_start;
 
     // Verify the stored merkle root matches what we'd compute from
@@ -2883,6 +2897,10 @@ impl Env {
       index.comms.push((addr, comm));
     }
 
+    // Optional Section 7: unhashed circuit metadata (`0xE8 0x10`).
+    index.circuit_meta =
+      crate::circuit_meta::CircuitMeta::get_opt_section(&mut buf)?;
+
     // Every section consumed — enforce EOF like `Env::get`.
     if !buf.is_empty() {
       return Err(format!(
@@ -2963,6 +2981,10 @@ impl Env {
     if let Some(support) = support {
       support.finish(self, &out)?;
     }
+    out.circuit_meta = self
+      .circuit_meta
+      .as_ref()
+      .and_then(|cm| cm.prune_to_consts(|a| out.consts.contains_key(a)));
     Ok(out)
   }
 

@@ -1,0 +1,2246 @@
+module
+
+public import Ix.Aiur.Parameters
+public import Std.Data.HashMap
+public import Std.Data.HashSet
+
+@[expose] public section
+
+/-! # Single-Source Move 2 Multi-STARK Circuit & Preamble Admission Specification
+
+Canonical, executable, zero-FFI, Mathlib-free admission specification shared by every Lean host
+verifier (`StarkKey`, `Preamble`, `PinnedVerifier`, `PinnedProductionVerifier`, and Stage 2's
+`FormalAiur`) and mirrored 1-for-1 in Rust (`crates/aiur/src/trace/stark/batch.rs`).
+
+Closes Findings 31, 34, 40, and `#437`:
+1. **Canonical segmented `<ROM:w>` verification (`circuitMemsegWidth?`)**: checks exact `rom.rs`
+   layout (`preprocessedHeight == 0`, `mainWidth == 1 + lanes * (w + 2)`, `lookups.size == lanes + 2`),
+   exact `ROM = 2` receive pulls, exact paired `MEMSEG = 16` push/pull ASTs (`addr` vs `addr + 1`
+   or `base_addr` vs `base_addr + Σ active_l`, blocking self-cancelling `addr` vs `addr`), AND
+   exact AIR `zeros` (`active*(active-1)`, `count*(1-active)`, prefix contiguity, and
+   `IsTransition * next(active)` continuity/stride equations).
+2. **Fail-closed non-constant channel tags & bounded non-negative multiplicity soundness
+   (`BoolAnalysis`, `circuitHasUnsegmentedRomPull`, `circuitRowWeight`)**:
+   - Rejects unconstrained positive-syntax `Var(Main, _)` multiplicities on `ROM = 2` (F34 Vector 3b),
+     algebraic negations (`Sub(z, count)`, `Mul(p-1, count)`, `1 - (1 + count)`), and dynamic
+     channel tags not statically proven `∈ {0, 1}` (F34 Vector 2).
+   - Tracks an explicit integer upper bound `M ≤ MAX_NONNEG_SEND_BOUND = 2^30 << p` through
+     `Add`/`Mul` DAG traversal, mathematically blocking Goldilocks wraparound to `p - count` (`#437`).
+   - Preserves zero false positives on honest Aiur function groups (dynamic `args[0] = Σ sel_i ∈ {0, 1}`),
+     scalar/vectorized segmented `<ROM:w>`, and read-only fixed tables while counting `K`-lane
+     witness-valued preprocessed circuits (`VectorRom`/`WideStage`) at weight `K` (F40 Part C).
+3. **Canonical `KeyAdmitted` & `PreambleAdmitted` predicates** with zero-`sorry`, standard-axioms
+   algebraic soundness theorems. -/
+
+namespace Ix.Cert.MultiStark.AdmissionSpec
+
+/-! ## 1. Constants & Lightweight AST View -/
+
+/-- Goldilocks prime `p = 2^64 - 2^32 + 1`. -/
+def GOLDILOCKS_P_NAT : Nat := 18446744069414584321
+
+/-- Goldilocks `p - 1 = -1 (mod p)`. -/
+def GOLDILOCKS_P_MINUS_1 : Nat := 18446744069414584320
+
+/-- Aiur LogUp `CALL` channel tag (`crates/aiur/src/trace/stark.rs`). -/
+def CALL_CHANNEL : Nat := 1
+
+/-- Aiur LogUp `ROM` channel tag (`crates/aiur/src/trace/stark.rs`). -/
+def ROM_CHANNEL : Nat := 2
+
+/-- Aiur LogUp `MEMSEG` channel tag (`crates/aiur/src/trace/stark.rs`). -/
+def MEMSEG_CHANNEL : Nat := 16
+
+/-- Maximum proven integer upper bound for non-negative send multiplicities:
+`2^24`, matching `MAX_ROW_SEND_SUM = 2^24` so that:
+1. Single-lookup `m1 + m2 < p` and `m1 * m2 ≤ 2^48 < p` (`#437`);
+2. Per-row send-bound sum `≤ 2^24` across all shards (`≤ MAX_BATCH_ROWS = 2^39`) gives
+   global sum `≤ 2^39 * 2^24 = 2^63 < Goldilocks p` (Beta-31 Vector 2). -/
+def MAX_NONNEG_SEND_BOUND : Nat := 1 <<< 24
+
+/-- Maximum sum of proven non-negative send upper bounds per row across all lookups that can
+hit `ROM` / `CALL` in a circuit (`2^24`), guaranteeing `MAX_BATCH_ROWS * MAX_ROW_SEND_SUM = 2^63 < p`. -/
+def MAX_ROW_SEND_SUM : Nat := 1 <<< 24
+
+/-- Maximum global logical rows across all shards of a Goldilocks batch (`2^39`). -/
+def MAX_BATCH_ROWS : Nat := 1 <<< 39
+
+/-- `C6` vectorized ROM lane schedule (`crates/aiur/src/trace/stark/rom.rs`):
+`8` lanes for `w ≤ 4`, `4` lanes for `5 ≤ w ≤ 12`, `1` lane otherwise. -/
+def romLanes (w : Nat) : Nat :=
+  if w ≤ 4 then 8
+  else if w ≤ 12 then 4
+  else 1
+
+theorem one_le_romLanes (w : Nat) : 1 ≤ romLanes w := by
+  unfold romLanes
+  split
+  · omega
+  · split <;> omega
+
+/-- Column source view independent of CertiFRI / StarkKey representation. -/
+inductive ColSourceView where
+  | preprocessed
+  | main
+  | stage2
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+/-- Column reference view. -/
+structure ColRefView where
+  source : ColSourceView
+  next : Bool
+  index : Nat
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+/-- Expression DAG node view. Constants are canonical `Nat < GOLDILOCKS_P_NAT`. -/
+inductive NodeView where
+  | const (val : Nat)
+  | var (col : ColRefView)
+  | publicInput (index : Nat)
+  | isFirstRow
+  | isLastRow
+  | isTransition
+  | add (a b : Nat)
+  | sub (a b : Nat)
+  | mul (a b : Nat)
+  | neg (a : Nat)
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+/-- LogUp lookup entry view. -/
+structure LookupView where
+  multiplicity : Nat
+  args : Array Nat
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+/-- Circuit graph view consumed by the single-source admission spec. -/
+structure CircuitView where
+  mainWidth : Nat
+  preprocessedHeight : Nat
+  nodes : Array NodeView
+  zeros : Array Nat
+  lookups : Array LookupView
+  deriving Repr, BEq, Inhabited
+
+/-! ## 2. Goldilocks Field Arithmetic & Canonical Affine Normal Form -/
+
+@[inline] def gfMod (x : Nat) : Nat := x % GOLDILOCKS_P_NAT
+
+@[inline] def gfAdd (a b : Nat) : Nat := (a + b) % GOLDILOCKS_P_NAT
+
+@[inline] def gfNeg (a : Nat) : Nat :=
+  let r := a % GOLDILOCKS_P_NAT
+  if r == 0 then 0 else GOLDILOCKS_P_NAT - r
+
+@[inline] def gfSub (a b : Nat) : Nat := gfAdd a (gfNeg b)
+
+@[inline] def gfMul (a b : Nat) : Nat := (a * b) % GOLDILOCKS_P_NAT
+
+/-- Canonical affine normal form over `Main` current/next columns mod Goldilocks `p`:
+`c + ∑ (k, v) * x_k` where `k = 2 * col + (if next then 1 else 0)`, `terms` is sorted
+strictly ascending by `k`, and every coefficient `v` satisfies `0 < v < p`. -/
+structure Affine where
+  c : Nat
+  terms : Array (Nat × Nat)
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+instance : Hashable Affine where
+  hash a :=
+    a.terms.foldl (init := hash a.c) fun h (k, v) =>
+      mixHash h (mixHash (hash k) (hash v))
+
+namespace Affine
+
+@[inline] def constant (c : Nat) : Affine :=
+  { c := gfMod c, terms := #[] }
+
+@[inline] def mainCur (col : Nat) : Affine :=
+  { c := 0, terms := #[(2 * col, 1)] }
+
+@[inline] def mainNext (col : Nat) : Affine :=
+  { c := 0, terms := #[(2 * col + 1, 1)] }
+
+def neg (a : Affine) : Affine :=
+  { c := gfNeg a.c
+    terms := a.terms.map fun (k, v) => (k, gfNeg v) }
+
+def scale (a : Affine) (s : Nat) : Affine :=
+  let s' := gfMod s
+  if s' == 0 then constant 0
+  else if s' == 1 then a
+  else
+    { c := gfMul a.c s'
+      terms := a.terms.foldl (init := Array.mkEmpty a.terms.size) fun acc (k, v) =>
+        let nv := gfMul v s'
+        if nv == 0 then acc else acc.push (k, nv) }
+
+def add (a b : Affine) : Affine := Id.run do
+  let mut out : Array (Nat × Nat) := Array.mkEmpty (a.terms.size + b.terms.size)
+  let mut i := 0
+  let mut j := 0
+  while i < a.terms.size && j < b.terms.size do
+    let (ka, va) := a.terms[i]!
+    let (kb, vb) := b.terms[j]!
+    if ka < kb then
+      out := out.push (ka, va)
+      i := i + 1
+    else if kb < ka then
+      out := out.push (kb, vb)
+      j := j + 1
+    else
+      let s := gfAdd va vb
+      if s != 0 then
+        out := out.push (ka, s)
+      i := i + 1
+      j := j + 1
+  while i < a.terms.size do
+    out := out.push a.terms[i]!
+    i := i + 1
+  while j < b.terms.size do
+    out := out.push b.terms[j]!
+    j := j + 1
+  return { c := gfAdd a.c b.c, terms := out }
+
+def sub (a b : Affine) : Affine := Id.run do
+  let mut out : Array (Nat × Nat) := Array.mkEmpty (a.terms.size + b.terms.size)
+  let mut i := 0
+  let mut j := 0
+  while i < a.terms.size && j < b.terms.size do
+    let (ka, va) := a.terms[i]!
+    let (kb, vb) := b.terms[j]!
+    if ka < kb then
+      out := out.push (ka, va)
+      i := i + 1
+    else if kb < ka then
+      out := out.push (kb, gfNeg vb)
+      j := j + 1
+    else
+      let s := gfAdd va (gfNeg vb)
+      if s != 0 then
+        out := out.push (ka, s)
+      i := i + 1
+      j := j + 1
+  while i < a.terms.size do
+    out := out.push a.terms[i]!
+    i := i + 1
+  while j < b.terms.size do
+    let (kb, vb) := b.terms[j]!
+    out := out.push (kb, gfNeg vb)
+    j := j + 1
+  return { c := gfAdd a.c (gfNeg b.c), terms := out }
+
+@[inline] def asConst? (a : Affine) : Option Nat :=
+  if a.terms.isEmpty then some a.c else none
+
+@[inline] def isCurOnly (a : Affine) : Bool :=
+  a.terms.all fun (k, _) => k % 2 == 0
+
+@[inline] def eqUpToSign (a b : Affine) : Bool :=
+  a == b || a == b.neg
+
+/-- Binary search for key `target` in sorted `a.terms`. -/
+def findCoeff? (a : Affine) (target : Nat) : Option Nat := Id.run do
+  let mut lo := 0
+  let mut hi := a.terms.size
+  while lo < hi do
+    let mid := (lo + hi) / 2
+    let (k, v) := a.terms[mid]!
+    if k == target then
+      return some v
+    else if k < target then
+      lo := mid + 1
+    else
+      hi := mid
+  return none
+
+end Affine
+
+/-- Extract `col.index` if `nodes[idx]` is `NodeView.neg (NodeView.var { source := .main, next := false, index := col })`. -/
+def negMainCurCol? (nodes : Array NodeView) (idx : Nat) : Option Nat :=
+  match nodes[idx]? with
+  | some (.neg inner) =>
+    match nodes[inner]? with
+    | some (.var col) =>
+      if col.source == .main && !col.next then some col.index else none
+    | _ => none
+  | _ => none
+
+/-- Compute `Option Affine` for every node in topological order. -/
+def computeAffines (nodes : Array NodeView) (allowNext : Bool) : Array (Option Affine) := Id.run do
+  let mut out : Array (Option Affine) := Array.mkEmpty nodes.size
+  for i in [0:nodes.size] do
+    let a : Option Affine := match nodes[i]! with
+      | .const c => some (Affine.constant c)
+      | .var col =>
+        if col.source == .main then
+          if !col.next then some (Affine.mainCur col.index)
+          else if allowNext then some (Affine.mainNext col.index)
+          else none
+        else none
+      | .neg x =>
+        if x < i then (out[x]!).map Affine.neg else none
+      | .add x y =>
+        if x < i && y < i then
+          match out[x]!, out[y]! with
+          | some l, some r => some (l.add r)
+          | _, _ => none
+        else none
+      | .sub x y =>
+        if x < i && y < i then
+          match out[x]!, out[y]! with
+          | some l, some r => some (l.sub r)
+          | _, _ => none
+        else none
+      | .mul x y =>
+        if x < i && y < i then
+          match out[x]!, out[y]! with
+          | some l, some r =>
+            match l.asConst?, r.asConst? with
+            | some c, _ => some (r.scale c)
+            | _, some c => some (l.scale c)
+            | none, none => none
+          | _, _ => none
+        else none
+      | _ => none
+    out := out.push a
+  return out
+
+/-- Flatten a product tree of `NodeView.mul` nodes into `(transitionCount, affineFactors)`.
+Returns `none` if any non-`IsTransition` leaf is non-affine or a back-edge occurs. -/
+def collectMulFactorsExt (nodes : Array NodeView) (root : Nat)
+    (affs : Array (Option Affine)) : Option (Nat × Array Affine) :=
+  go nodes affs root 0 #[] (nodes.size + 1)
+where
+  go (nodes : Array NodeView) (affs : Array (Option Affine)) (id : Nat)
+      (tc : Nat) (acc : Array Affine) : Nat → Option (Nat × Array Affine)
+  | 0 => none
+  | fuel + 1 =>
+    match affs[id]? with
+    | some (some a) => some (tc, acc.push a)
+    | _ =>
+      match nodes[id]? with
+      | some .isTransition => some (tc + 1, acc)
+      | some (.neg x) =>
+        if x < id then go nodes affs x tc acc fuel else none
+      | some (.mul x y) =>
+        if x < id && y < id then
+          match go nodes affs x tc acc fuel with
+          | some (tc1, acc1) => go nodes affs y tc1 acc1 fuel
+          | none => none
+        else none
+      | _ => none
+
+/-! ## 3. Canonical Segmented `<ROM:w>` Verifier (`rom.rs:143-290`) -/
+
+def hasZeroEq (zeroFactors : Array (Nat × Array Affine)) (needTrans : Nat)
+    (expA expB : Affine) : Bool :=
+  zeroFactors.any fun (tc, fs) =>
+    if tc != needTrans || fs.size != 2 then false
+    else
+      let f0 := fs[0]!
+      let f1 := fs[1]!
+      (f0.eqUpToSign expA && f1.eqUpToSign expB) ||
+        (f0.eqUpToSign expB && f1.eqUpToSign expA)
+
+/-- Verify that `c` is an exact canonical segmented `<ROM:w>` circuit matching
+`crates/aiur/src/trace/stark/rom.rs:143-290` (both scalar and vectorized `K`-lane),
+checking column layout, exact `ROM = 2` pulls, exact paired `MEMSEG = 16` push/pull ASTs
+(`addr` vs `addr + 1` or `base_addr` vs `base_addr + Σ active_l`), AND exact AIR `zeros`. -/
+def circuitMemsegWidth? (c : CircuitView) : Option Nat := Id.run do
+  if c.preprocessedHeight != 0 || c.lookups.size < 3 || c.zeros.isEmpty then
+    return none
+  let affs := computeAffines c.nodes true
+  -- 1. Find candidate width `w` from any arity-3 `MEMSEG = 16` lookup.
+  let mut candW : Option Nat := none
+  for lk in c.lookups do
+    if lk.args.size == 3 then
+      let ch := (affs[lk.args[0]!]?.join).bind Affine.asConst?
+      let w := (affs[lk.args[1]!]?.join).bind Affine.asConst?
+      match ch, w with
+      | some chv, some wv =>
+        if chv == MEMSEG_CHANNEL then
+          candW := some wv
+          break
+      | _, _ => pure ()
+  let some wVal := candW | return none
+  let lanes := if c.lookups.size == 3 then 1 else romLanes wVal
+  if c.lookups.size != lanes + 2 then
+    return none
+  let stride := wVal + 2
+  let expectedMainWidth := 1 + lanes * stride
+  if c.mainWidth != expectedMainWidth then
+    return none
+
+  let one := Affine.constant 1
+  let romCh := Affine.constant ROM_CHANNEL
+  let memsegCh := Affine.constant MEMSEG_CHANNEL
+  let wAff := Affine.constant wVal
+
+  let lookupMatches (lk : LookupView) (expMult : Affine) (expArgs : Array Affine) : Bool :=
+    if lk.args.size != expArgs.size then false
+    else if (affs[lk.multiplicity]?.join) != some expMult then false
+    else Id.run do
+      for i in [0:expArgs.size] do
+        if (affs[lk.args[i]!]?.join) != some expArgs[i]! then
+          return false
+      return true
+
+  let mut zeroFactors : Array (Nat × Array Affine) := #[]
+  for z in c.zeros do
+    if let some (tc, fs) := collectMulFactorsExt c.nodes z affs then
+      if fs.size == 2 then
+        zeroFactors := zeroFactors.push (tc, fs)
+
+  let mut used : Array Bool := Array.replicate c.lookups.size false
+  let matchOne := fun (u : Array Bool) (expMult : Affine) (expArgs : Array Affine) => Id.run do
+    for idx in [0:c.lookups.size] do
+      if !u[idx]! && lookupMatches c.lookups[idx]! expMult expArgs then
+        return some (u.set! idx true)
+    return none
+
+  if lanes == 1 then
+    -- Scalar layout (`rom.rs:143-170`): col 0 = count, col 1 = active, col 2 = addr,
+    -- cols 3..3+w = payload.
+    let count := Affine.mainCur 0
+    let active := Affine.mainCur 1
+    let activeNext := Affine.mainNext 1
+    let addr := Affine.mainCur 2
+    let addrNext := Affine.mainNext 2
+    let mut romArgs : Array Affine := #[romCh, wAff, addr]
+    for j in [0:wVal] do
+      romArgs := romArgs.push (Affine.mainCur (3 + j))
+    let some u1 := matchOne used count.neg romArgs | return none
+    used := u1
+    let some u2 := matchOne used active #[memsegCh, wAff, addr] | return none
+    used := u2
+    let some u3 := matchOne used active.neg #[memsegCh, wAff, addr.add one] | return none
+    used := u3
+    if !hasZeroEq zeroFactors 0 active (active.sub one) then return none
+    if !hasZeroEq zeroFactors 0 count (one.sub active) then return none
+    if !hasZeroEq zeroFactors 1 activeNext (active.sub one) then return none
+    if !hasZeroEq zeroFactors 1 activeNext ((addrNext.sub addr).sub one) then return none
+    return some wVal
+
+  -- Vectorized K-lane layout (`rom.rs:198-277`)
+  let baseAddr := Affine.mainCur 0
+  let baseAddrNext := Affine.mainNext 0
+  let countCol (l : Nat) : Nat := 1 + l * stride
+  let activeCol (l : Nat) : Nat := 1 + l * stride + 1
+
+  for l in [0:lanes] do
+    let cCol := countCol l
+    let laneAddr := if l == 0 then baseAddr else baseAddr.add (Affine.constant l)
+    let mut romArgs : Array Affine := #[romCh, wAff, laneAddr]
+    for j in [0:wVal] do
+      romArgs := romArgs.push (Affine.mainCur (1 + l * stride + 2 + j))
+    let some uNext := matchOne used (Affine.mainCur cCol).neg romArgs | return none
+    used := uNext
+
+  let active0Col := activeCol 0
+  let active0 := Affine.mainCur active0Col
+  let active0Next := Affine.mainNext active0Col
+  let mut endAddr := baseAddr
+  for l in [0:lanes] do
+    endAddr := endAddr.add (Affine.mainCur (activeCol l))
+  let some uP := matchOne used active0 #[memsegCh, wAff, baseAddr] | return none
+  used := uP
+  let some uQ := matchOne used active0.neg #[memsegCh, wAff, endAddr] | return none
+  used := uQ
+
+  for l in [0:lanes] do
+    let cAff := Affine.mainCur (countCol l)
+    let aAff := Affine.mainCur (activeCol l)
+    if !hasZeroEq zeroFactors 0 aAff (aAff.sub one) then return none
+    if !hasZeroEq zeroFactors 0 cAff (one.sub aAff) then return none
+  for l in [0:(lanes - 1)] do
+    let cur := Affine.mainCur (activeCol l)
+    let nxt := Affine.mainCur (activeCol (l + 1))
+    if !hasZeroEq zeroFactors 0 nxt (one.sub cur) then return none
+  let lastActive := Affine.mainCur (activeCol (lanes - 1))
+  if !hasZeroEq zeroFactors 1 active0Next (lastActive.sub one) then return none
+  let baseStep := (baseAddrNext.sub baseAddr).sub (Affine.constant lanes)
+  if !hasZeroEq zeroFactors 1 active0Next baseStep then return none
+  return some wVal
+
+/-! ## 4. Interned Boolean / Bounded Non-Negative Multiplicity Prover (`BoolAnalysis`) -/
+
+def isSingleVar? (a : Affine) : Option Nat :=
+  if a.c == 0 && a.terms.size == 1 then
+    let (k, v) := a.terms[0]!
+    if k % 2 == 0 && (v == 1 || v == GOLDILOCKS_P_MINUS_1) then some (k / 2) else none
+  else none
+
+def isOneMinusVar? (a : Affine) : Option Nat :=
+  if a.terms.size == 1 then
+    let (k, v) := a.terms[0]!
+    if k % 2 == 0 &&
+        ((a.c == 1 && v == GOLDILOCKS_P_MINUS_1) || (a.c == GOLDILOCKS_P_MINUS_1 && v == 1)) then
+      some (k / 2)
+    else none
+  else none
+
+def sortedContains (arr : Array Nat) (target : Nat) : Bool := Id.run do
+  let mut lo := 0
+  let mut hi := arr.size
+  while lo < hi do
+    let mid := (lo + hi) / 2
+    let v := arr[mid]!
+    if v == target then return true
+    else if v < target then lo := mid + 1
+    else hi := mid
+  return false
+
+def sortedDedup (arr : Array Nat) : Array Nat := Id.run do
+  let s := arr.qsort (· < ·)
+  let mut out : Array Nat := Array.mkEmpty s.size
+  for x in s do
+    if out.isEmpty || out.back! != x then
+      out := out.push x
+  return out
+
+def sortedHasCommon (a b : Array Nat) : Bool := Id.run do
+  let mut i := 0
+  let mut j := 0
+  while i < a.size && j < b.size do
+    let va := a[i]!
+    let vb := b[j]!
+    if va == vb then return true
+    else if va < vb then i := i + 1
+    else j := j + 1
+  return false
+
+/-- Interned boolean / bounded non-negative affine prover over a circuit's `zeros`
+(exact 1-for-1 mirror of `crates/aiur/src/trace/stark/batch.rs::BoolAnalysis`). -/
+structure BoolAnalysis where
+  internMap : Std.HashMap Affine Nat
+  affs : Array Affine
+  isBool : Array Bool
+  multiBoolIds : Array Nat
+  zeroVars : Std.HashSet Nat
+  varBool : Std.HashSet Nat
+  varLe : Std.HashMap Nat (Std.HashSet Nat)
+  zwoCols : Std.HashMap Nat (Std.HashSet Nat)
+  varAnc : Std.HashMap Nat (Array Nat)
+  leEdges : Std.HashMap Nat (Array Nat)
+  varPosSums : Std.HashMap Nat (Array Nat)
+  disjAdj : Array (Array Nat)
+  prodSet : Std.HashSet (Nat × Nat)
+  gateVars : Array Nat
+
+namespace BoolAnalysis
+
+structure BuildState where
+  internMap : Std.HashMap Affine Nat := {}
+  affs : Array Affine := #[]
+  isBool : Array Bool := #[]
+  zeroVars : Std.HashSet Nat := {}
+  prodPairs : Array (Nat × Nat) := #[]
+  prodSet : Std.HashSet (Nat × Nat) := {}
+
+def internSt (st : BuildState) (a : Affine) : Nat × BuildState :=
+  match st.internMap[a]? with
+  | some id => (id, st)
+  | none =>
+    let id := st.affs.size
+    (id, { st with
+      internMap := st.internMap.insert a id
+      affs := st.affs.push a
+      isBool := st.isBool.push false })
+
+def markBoolSt (st : BuildState) (x : Affine) : Bool × BuildState :=
+  let (id, st) := internSt st x
+  if st.isBool[id]! then (false, st)
+  else (true, { st with isBool := st.isBool.set! id true })
+
+def recordPairSt (st : BuildState) (a b : Affine) : Bool × BuildState := Id.run do
+  let one := Affine.constant 1
+  let mut st := st
+  let mut added := false
+  if a == b || a == b.neg then
+    if let some v := isSingleVar? a then
+      if !st.zeroVars.contains v then
+        st := { st with zeroVars := st.zeroVars.insert v }
+        added := true
+  if b == a.sub one then
+    let (f1, s1) := markBoolSt st a
+    let (f2, s2) := markBoolSt s1 (one.sub a)
+    st := s2; added := added || f1 || f2
+  else if a == b.sub one then
+    let (f1, s1) := markBoolSt st b
+    let (f2, s2) := markBoolSt s1 (one.sub b)
+    st := s2; added := added || f1 || f2
+  else if a.add b == one then
+    let (f1, s1) := markBoolSt st a
+    let (f2, s2) := markBoolSt s1 b
+    st := s2; added := added || f1 || f2
+  else if b == a.add one then
+    let na := a.neg
+    let (f1, s1) := markBoolSt st na
+    let (f2, s2) := markBoolSt s1 (one.sub na)
+    st := s2; added := added || f1 || f2
+  else if a == b.add one then
+    let nb := b.neg
+    let (f1, s1) := markBoolSt st nb
+    let (f2, s2) := markBoolSt s1 (one.sub nb)
+    st := s2; added := added || f1 || f2
+  else if a.add b == one.neg then
+    let (f1, s1) := markBoolSt st a.neg
+    let (f2, s2) := markBoolSt s1 b.neg
+    st := s2; added := added || f1 || f2
+  let (aid, s1) := internSt st a
+  let (bid, s2) := internSt s1 b
+  st := s2
+  if !st.prodSet.contains (aid, bid) then
+    st := { st with prodSet := st.prodSet.insert (aid, bid), prodPairs := st.prodPairs.push (aid, bid) }
+    added := true
+  if !st.prodSet.contains (bid, aid) then
+    st := { st with prodSet := st.prodSet.insert (bid, aid), prodPairs := st.prodPairs.push (bid, aid) }
+    added := true
+  return (added, st)
+
+def insertLeEdge (m : Std.HashMap Nat (Std.HashSet Nat)) (u v : Nat) :
+    Bool × Std.HashMap Nat (Std.HashSet Nat) :=
+  let s := m.getD u {}
+  if s.contains v then (false, m)
+  else (true, m.insert u (s.insert v))
+
+def buildInner (nodes : Array NodeView) (zeros : Array Nat)
+    (nodeAffs : Array (Option Affine)) (assumedOne : Option Nat) : BoolAnalysis := Id.run do
+  let one := Affine.constant 1
+  let mut st : BuildState := {}
+  let (_, s0) := markBoolSt st (Affine.constant 0)
+  let (_, s1) := markBoolSt s0 one
+  st := s1
+  let mut tripleZeros : Array (Nat × Nat × Nat) := #[]
+  let mut linearZeros : Array Affine := #[]
+
+  for z in zeros do
+    if let some (tc, fs) := collectMulFactorsExt nodes z nodeAffs then
+      if tc == 0 && fs.all Affine.isCurOnly then
+        if fs.size == 1 then
+          if let some v := isSingleVar? fs[0]! then
+            st := { st with zeroVars := st.zeroVars.insert v }
+          else if !fs[0]!.terms.isEmpty then
+            linearZeros := linearZeros.push fs[0]!
+        else if fs.size == 2 then
+          let (_, st') := recordPairSt st fs[0]! fs[1]!
+          st := st'
+        else if fs.size == 3 then
+          let mut lifted := false
+          if let some s := assumedOne then
+            let perms := #[(fs[0]!, fs[1]!, fs[2]!), (fs[1]!, fs[0]!, fs[2]!), (fs[2]!, fs[0]!, fs[1]!)]
+            for (sf, af, bf) in perms do
+              if isSingleVar? sf == some s then
+                let (_, st') := recordPairSt st af bf
+                st := st'
+                lifted := true
+                break
+          if !lifted then
+            let (i0, t0) := internSt st fs[0]!
+            let (i1, t1) := internSt t0 fs[1]!
+            let (i2, t2) := internSt t1 fs[2]!
+            st := t2
+            tripleZeros := tripleZeros.push (i0, i1, i2)
+
+  let mut leEdges : Std.HashMap Nat (Std.HashSet Nat) := {}
+  let mut zwoCols : Std.HashMap Nat (Std.HashSet Nat) := {}
+
+  let sortPairs (s : BuildState) : BuildState :=
+    { s with prodPairs := s.prodPairs.qsort fun (p1, q1) (p2, q2) =>
+        s.affs[p1]!.terms.size + s.affs[q1]!.terms.size <
+        s.affs[p2]!.terms.size + s.affs[q2]!.terms.size }
+
+  st := sortPairs st
+
+  let mut changed := true
+  let mut iters := 0
+  while changed && iters < 128 do
+    changed := false
+    iters := iters + 1
+
+    for (pi, qi) in st.prodPairs do
+      match isOneMinusVar? st.affs[pi]!, isSingleVar? st.affs[qi]! with
+      | some s, some col =>
+        let cur := zwoCols.getD s {}
+        if !cur.contains col then
+          zwoCols := zwoCols.insert s (cur.insert col)
+      | _, _ => pure ()
+    -- Transitive closure of `zwoCols`: `(1 - s) * p = 0` and `(1 - p) * c = 0`
+    -- imply `s = 0 => p = 0 => c = 0`, so `c` also vanishes at `s = 0`.
+    let zwoSnap := zwoCols.toArray
+    for (s, ps) in zwoSnap do
+      let mut entry := zwoCols.getD s {}
+      let mut updated := false
+      for p in ps do
+        if let some gcs := zwoCols[p]? then
+          for gc in gcs do
+            if !entry.contains gc then
+              entry := entry.insert gc
+              updated := true
+      if updated then
+        zwoCols := zwoCols.insert s entry
+        changed := true
+
+    let mut newPairs : Array (Affine × Affine) := #[]
+
+    -- 1. Lift gated 3-factor zeros `s * a * b = 0` when `a` or `b` vanishes at `s = 0`.
+    for (i0, i1, i2) in tripleZeros do
+      let perms := #[(i0, i1, i2), (i1, i0, i2), (i2, i0, i1)]
+      for (si, ai, bi) in perms do
+        if let some s := isSingleVar? st.affs[si]! then
+          let sOk := match st.internMap[Affine.mainCur s]? with
+            | some sid => st.isBool[sid]!
+            | none => false
+          if sOk && !st.prodSet.contains (ai, bi) then
+            let zset := zwoCols.getD s {}
+            let zwo (e : Affine) : Bool :=
+              e.c == 0 && e.terms.all fun (k, _) =>
+                k % 2 == 0 && (let col := k / 2; col == s || zset.contains col)
+            if zwo st.affs[ai]! || zwo st.affs[bi]! then
+              newPairs := newPairs.push (st.affs[ai]!, st.affs[bi]!)
+
+    -- 1b. Lift linear branch-sum equalities `L = 0` (`fs.size == 1`):
+    --     - `1 - Σ b_i = 0` (all `b_i ∈ bools`) => `Σ b_i = 1 ∈ bools` (pairwise disjoint).
+    --     - `s - Σ b_i = 0` (`s ∈ bools`, all `b_i ∈ bools`) => `Σ b_i = s ∈ bools`
+    --       (all `b_i` pairwise disjoint AND `b_i ≤ s`).
+    for lz in linearZeros do
+      for cand in #[lz, lz.neg] do
+        if cand.c == 1 && cand.terms.size ≥ 2 &&
+            cand.terms.all (fun (k, coeff) =>
+              k % 2 == 0 && coeff == GOLDILOCKS_P_MINUS_1 &&
+                match st.internMap[Affine.mainCur (k / 2)]? with
+                | some id => st.isBool[id]!
+                | none => false) then
+          let b := one.sub cand
+          let (bid, st1) := internSt st b
+          st := st1
+          if !st.isBool[bid]! then
+            st := { st with isBool := st.isBool.set! bid true }
+            changed := true
+        else if cand.c == 0 && cand.terms.size ≥ 2 then
+          let mut posSingle : Option Nat := none
+          let mut negCols : Array Nat := #[]
+          let mut ok := true
+          for (k, coeff) in cand.terms do
+            if k % 2 != 0 then ok := false; break
+            let col := k / 2
+            if coeff == 1 then
+              if posSingle.isSome then ok := false; break
+              posSingle := some col
+            else if coeff == GOLDILOCKS_P_MINUS_1 then
+              negCols := negCols.push col
+            else
+              ok := false; break
+          if ok && !negCols.isEmpty then
+            if let some s := posSingle then
+              let sidOpt := match st.internMap[Affine.mainCur s]? with
+                | some id => if st.isBool[id]! then some id else none
+                | none => none
+              let allNegBool := negCols.all fun c =>
+                match st.internMap[Affine.mainCur c]? with
+                | some id => st.isBool[id]!
+                | none => false
+              if let (some sid, true) := (sidOpt, allNegBool) then
+                let b := (Affine.mainCur s).sub cand
+                let (bid, st1) := internSt st b
+                st := st1
+                if !st.isBool[bid]! then
+                  st := { st with isBool := st.isBool.set! bid true }
+                  changed := true
+                let curB := leEdges.getD bid {}
+                if !curB.contains sid then
+                  leEdges := leEdges.insert bid (curB.insert sid)
+                  changed := true
+                for c in negCols do
+                  if let some cid := st.internMap[Affine.mainCur c]? then
+                    let curC := leEdges.getD cid {}
+                    if !curC.contains sid then
+                      leEdges := leEdges.insert cid (curC.insert sid)
+                      changed := true
+
+    -- 2. Boolean self-cancellation: `a * (±(1 - a) ± r) = 0 => a * r = 0`.
+    for (pi, qi) in st.prodPairs do
+      let qAff := st.affs[qi]!
+      let qc := qAff.c
+      if qc != 1 && qc != GOLDILOCKS_P_MINUS_1 then continue
+      let pAff := st.affs[pi]!
+      if pAff.c != 0 || pAff.terms.isEmpty then continue
+      let pPos : Option Affine :=
+        if st.isBool[pi]! then some pAff
+        else
+          let np := pAff.neg
+          match st.internMap[np]? with
+          | some id => if st.isBool[id]! then some np else none
+          | none => none
+      if let some pa := pPos then
+        let r := if qc == 1 then (one.sub pa).sub qAff else (one.sub pa).add qAff
+        if r.c == 0 && !r.terms.isEmpty && r.terms.size < qAff.terms.size then
+          let already := match st.internMap[pa]?, st.internMap[r]? with
+            | some aId, some rId => st.prodSet.contains (aId, rId)
+            | _, _ => false
+          if !already then
+            newPairs := newPairs.push (pa, r)
+
+    -- 2b. Product-zero term cancellation: `p * q = 0 ∧ p * x_k = 0 => p * (q - c_k * x_k) = 0`.
+    let mut zeroWithVars : Std.HashMap Nat (Std.HashSet Nat) := {}
+    for (pi, qi) in st.prodPairs do
+      if let some col := isSingleVar? st.affs[qi]! then
+        let cur := zeroWithVars.getD pi {}
+        zeroWithVars := zeroWithVars.insert pi (cur.insert col)
+    for (pi, qi) in st.prodPairs do
+      if let some zcols := zeroWithVars[pi]? then
+        let qAff := st.affs[qi]!
+        let hasDrop := qAff.terms.any fun (k, _) => k % 2 == 0 && zcols.contains (k / 2)
+        if hasDrop then
+          let terms := qAff.terms.filter fun (k, _) => !(k % 2 == 0 && zcols.contains (k / 2))
+          if !terms.isEmpty then
+            let qRed : Affine := { c := qAff.c, terms := terms }
+            let already := match st.internMap[qRed]? with
+              | some rid => st.prodSet.contains (pi, rid)
+              | none => false
+            if !already then
+              newPairs := newPairs.push (st.affs[pi]!, qRed)
+
+    -- 2c. Exhaustive boolean sum rule: `∀ x_j ∈ B, x_j * (B - 1) = 0 => B ∈ bools`.
+    let mut candSums : Std.HashSet Nat := {}
+    for (pi, qi) in st.prodPairs do
+      let qAff := st.affs[qi]!
+      if (isSingleVar? st.affs[pi]!).isSome &&
+          (qAff.c == 1 || qAff.c == GOLDILOCKS_P_MINUS_1) && qAff.terms.size ≥ 2 then
+        candSums := candSums.insert qi
+    for qi in candSums do
+      let qAff := st.affs[qi]!
+      let bAff := if qAff.c == GOLDILOCKS_P_MINUS_1 then one.add qAff else one.sub qAff
+      if bAff.c != 0 || bAff.terms.size < 2 ||
+          !bAff.terms.all (fun (k, coeff) => k % 2 == 0 && coeff == 1) then
+        continue
+      let alreadyBool := match st.internMap[bAff]? with
+        | some bid => st.isBool[bid]!
+        | none => false
+      if alreadyBool then continue
+      let allOk := bAff.terms.all fun (k, _) =>
+        let col := k / 2
+        let vAff := Affine.mainCur col
+        let nvAff := vAff.neg
+        let vBool := match st.internMap[vAff]? with | some vid => st.isBool[vid]! | none => false
+        let hitsQ :=
+          (match st.internMap[vAff]? with | some vid => st.prodSet.contains (vid, qi) | none => false) ||
+          (match st.internMap[nvAff]? with | some vid => st.prodSet.contains (vid, qi) | none => false)
+        vBool && hitsQ
+      if allOk then
+        let (bid, st1) := internSt st bAff
+        st := st1
+        if !st.isBool[bid]! then
+          st := { st with isBool := st.isBool.set! bid true }
+          changed := true
+        for (k, _) in bAff.terms do
+          if let some vid := st.internMap[Affine.mainCur (k / 2)]? then
+            let (f, le') := insertLeEdge leEdges vid bid
+            leEdges := le'; changed := changed || f
+
+    if !newPairs.isEmpty then
+      for (a, b) in newPairs do
+        let (f, st') := recordPairSt st a b
+        st := st'; changed := changed || f
+      st := sortPairs st
+
+    -- 3. Disjoint boolean sums, inverse split, and activated complements.
+    let snapLen := st.prodPairs.size
+    for idx in [0:snapLen] do
+      let (pi, qi) := st.prodPairs[idx]!
+      let pAff := st.affs[pi]!
+      let qAff := st.affs[qi]!
+      let pc := pAff.c
+      let qc := qAff.c
+      if pc == 0 && qc == 0 && !pAff.terms.isEmpty && !qAff.terms.isEmpty then
+        let paId : Option Nat :=
+          if st.isBool[pi]! then some pi
+          else
+            match st.internMap[pAff.neg]? with
+            | some id => if st.isBool[id]! then some id else none
+            | none => none
+        let qaId : Option Nat :=
+          if st.isBool[qi]! then some qi
+          else
+            match st.internMap[qAff.neg]? with
+            | some id => if st.isBool[id]! then some id else none
+            | none => none
+        match paId, qaId with
+        | some pai, some qai =>
+          let s := st.affs[pai]!.add st.affs[qai]!
+          if s.c == 0 && !s.terms.isEmpty then
+            let (sid, st1) := internSt st s
+            st := st1
+            if !st.isBool[sid]! then
+              st := { st with isBool := st.isBool.set! sid true }
+              changed := true
+            let (f1, le1) := insertLeEdge leEdges pai sid
+            let (f2, le2) := insertLeEdge le1 qai sid
+            leEdges := le2; changed := changed || f1 || f2
+        | _, _ => pure ()
+        -- Inverse split: `A * B = 0 ∧ A + B ∈ bools => A, B ∈ bools`.
+        let sumAB := pAff.add qAff
+        if sumAB.c == 0 && !sumAB.terms.isEmpty then
+          if let some sid := st.internMap[sumAB]? then
+            if st.isBool[sid]! then
+              if !st.isBool[pi]! then
+                st := { st with isBool := st.isBool.set! pi true }; changed := true
+              if !st.isBool[qi]! then
+                st := { st with isBool := st.isBool.set! qi true }; changed := true
+              let (f1, le1) := insertLeEdge leEdges pi sid
+              let (f2, le2) := insertLeEdge le1 qi sid
+              leEdges := le2; changed := changed || f1 || f2
+        let diffAB := pAff.sub qAff
+        if diffAB.c == 0 && !diffAB.terms.isEmpty then
+          if let some sid := st.internMap[diffAB]? then
+            if st.isBool[sid]! then
+              let (nqid, st1) := internSt st qAff.neg
+              st := st1
+              if !st.isBool[pi]! then
+                st := { st with isBool := st.isBool.set! pi true }; changed := true
+              if !st.isBool[nqid]! then
+                st := { st with isBool := st.isBool.set! nqid true }; changed := true
+              let (f1, le1) := insertLeEdge leEdges pi sid
+              let (f2, le2) := insertLeEdge le1 nqid sid
+              leEdges := le2; changed := changed || f1 || f2
+
+      if (pc == 1 || pc == GOLDILOCKS_P_MINUS_1) && qc == 0 && !qAff.terms.isEmpty then
+        let a := if pc == 1 then one.sub pAff else one.add pAff
+        if a.c == 0 && !a.terms.isEmpty then
+          if let some aid := st.internMap[a]? then
+            if st.isBool[aid]! then
+              for qCand in #[qAff, qAff.neg] do
+                if qCand.terms.all (fun (_, c) => c == GOLDILOCKS_P_MINUS_1) then
+                  continue
+                let b := a.sub qCand
+                if b.c == 0 then
+                  if let some bid := st.internMap[b]? then
+                    if st.isBool[bid]! then
+                      let (qid, st1) := internSt st qCand
+                      st := st1
+                      if !st.isBool[qid]! then
+                        st := { st with isBool := st.isBool.set! qid true }; changed := true
+                      let (f1, le1) := insertLeEdge leEdges qid aid
+                      let (f2, le2) := insertLeEdge le1 bid aid
+                      leEdges := le2; changed := changed || f1 || f2
+                      if !st.affs[bid]!.terms.isEmpty then
+                        if !st.prodSet.contains (qid, bid) then
+                          st := { st with prodSet := st.prodSet.insert (qid, bid), prodPairs := st.prodPairs.push (qid, bid) }
+                          changed := true
+                        if !st.prodSet.contains (bid, qid) then
+                          st := { st with prodSet := st.prodSet.insert (bid, qid), prodPairs := st.prodPairs.push (bid, qid) }
+                          changed := true
+                if let some qid := st.internMap[qCand]? then
+                  if st.isBool[qid]! then
+                    let d := a.sub qCand
+                    if d.c == 0 && !d.terms.isEmpty then
+                      let (did, st1) := internSt st d
+                      st := st1
+                      if !st.isBool[did]! then
+                        st := { st with isBool := st.isBool.set! did true }; changed := true
+                      let (f1, le1) := insertLeEdge leEdges qid aid
+                      let (f2, le2) := insertLeEdge le1 did aid
+                      leEdges := le2; changed := changed || f1 || f2
+                      if !st.prodSet.contains (qid, did) then
+                        st := { st with prodSet := st.prodSet.insert (qid, did), prodPairs := st.prodPairs.push (qid, did) }
+                        changed := true
+                      if !st.prodSet.contains (did, qid) then
+                        st := { st with prodSet := st.prodSet.insert (did, qid), prodPairs := st.prodPairs.push (did, qid) }
+                        changed := true
+
+    -- 3b. Lift `zwoCols` (`(1 - s) * v = 0`) to any proven boolean `B` whose terms vanish at `s = 0`.
+    let curLen := st.affs.size
+    let mut zwoBools : Array (Nat × Nat) := #[]
+    for (s, zset) in zwoCols do
+      if let some sid := st.internMap[Affine.mainCur s]? then
+        if st.isBool[sid]! then
+          for bid in [0:curLen] do
+            if st.isBool[bid]! && bid != sid then
+              let bAff := st.affs[bid]!
+              if bAff.c == 0 && bAff.terms.size ≥ 2 then
+                let allZwo := bAff.terms.all fun (k, _) =>
+                  k % 2 == 0 && (let col := k / 2; col == s || zset.contains col)
+                if allZwo then
+                  zwoBools := zwoBools.push (sid, bid)
+    for (sid, bid) in zwoBools do
+      let d := st.affs[sid]!.sub st.affs[bid]!
+      if d.c == 0 && !d.terms.isEmpty then
+        let (did, st1) := internSt st d
+        st := st1
+        if !st.isBool[did]! then
+          st := { st with isBool := st.isBool.set! did true }; changed := true
+        let (f1, le1) := insertLeEdge leEdges bid sid
+        let (f2, le2) := insertLeEdge le1 did sid
+        leEdges := le2; changed := changed || f1 || f2
+        if !st.prodSet.contains (bid, did) then
+          st := { st with prodSet := st.prodSet.insert (bid, did), prodPairs := st.prodPairs.push (bid, did) }
+          changed := true
+        if !st.prodSet.contains (did, bid) then
+          st := { st with prodSet := st.prodSet.insert (did, bid), prodPairs := st.prodPairs.push (did, bid) }
+          changed := true
+
+  -- Build disjointness adjacency list among `isBool` IDs.
+  let mut disjAdj : Array (Array Nat) := Array.replicate st.affs.size #[]
+  for (pi, qi) in st.prodPairs do
+    let pAff := st.affs[pi]!
+    let qAff := st.affs[qi]!
+    if pAff.c == 0 && qAff.c == 0 && !pAff.terms.isEmpty && !qAff.terms.isEmpty then
+      let paId : Option Nat :=
+        if st.isBool[pi]! then some pi
+        else match st.internMap[pAff.neg]? with
+          | some id => if st.isBool[id]! then some id else none
+          | none => none
+      let qaId : Option Nat :=
+        if st.isBool[qi]! then some qi
+        else match st.internMap[qAff.neg]? with
+          | some id => if st.isBool[id]! then some id else none
+          | none => none
+      match paId, qaId with
+      | some pai, some qai =>
+        disjAdj := disjAdj.set! pai (disjAdj[pai]!.push qai)
+        disjAdj := disjAdj.set! qai (disjAdj[qai]!.push pai)
+      | _, _ => pure ()
+  -- Positive-sum zero rule (`exclusive_zero`): if `p * (b_1 + ... + b_m) = 0`
+  -- (up to sign, `m < p`) where `p ∈ isBool` and every `b_j ∈ isBool` (single boolean
+  -- variable with uniform sign `+1` or `-1`), then `p * b_j = 0` for every `j`.
+  for (pi, qi) in st.prodPairs do
+    let pAff := st.affs[pi]!
+    let qAff := st.affs[qi]!
+    if pAff.c == 0 && qAff.c == 0 && qAff.terms.size ≥ 2 then
+      let paId : Option Nat :=
+        if st.isBool[pi]! then some pi
+        else match st.internMap[pAff.neg]? with
+          | some id => if st.isBool[id]! then some id else none
+          | none => none
+      if let some pai := paId then
+        let firstC := qAff.terms[0]!.2
+        if firstC == 1 || firstC == GOLDILOCKS_P_MINUS_1 then
+          let mut termIds : Array Nat := #[]
+          let mut allBoolVars := true
+          for (k, coeff) in qAff.terms do
+            if k % 2 != 0 || coeff != firstC then
+              allBoolVars := false; break
+            match st.internMap[Affine.mainCur (k / 2)]? with
+            | some bid =>
+              if st.isBool[bid]! then termIds := termIds.push bid
+              else allBoolVars := false; break
+            | none => allBoolVars := false; break
+          if allBoolVars then
+            for bid in termIds do
+              if bid != pai then
+                disjAdj := disjAdj.set! pai (disjAdj[pai]!.push bid)
+                disjAdj := disjAdj.set! bid (disjAdj[bid]!.push pai)
+  -- Match-tag disjointness rule: if `p * (x_k - v_1) = 0` and
+  -- `q * (x_k - v_2) = 0` with `v_1 ≠ v_2 (mod p)`, then `p * q = 0`.
+  let mut tagEqs : Std.HashMap Nat (Array (Nat × Nat)) := {}
+  for (pi, qi) in st.prodPairs do
+    let pAff := st.affs[pi]!
+    let qAff := st.affs[qi]!
+    if pAff.c == 0 && !pAff.terms.isEmpty && qAff.terms.size == 1 then
+      let (k, coeff) := qAff.terms[0]!
+      let valOpt : Option Nat :=
+        if coeff == 1 then some (if qAff.c == 0 then 0 else GOLDILOCKS_P_NAT - qAff.c)
+        else if coeff == GOLDILOCKS_P_MINUS_1 then some qAff.c
+        else none
+      if let some val := valOpt then
+        let paId : Option Nat :=
+          if st.isBool[pi]! then some pi
+          else match st.internMap[pAff.neg]? with
+            | some id => if st.isBool[id]! then some id else none
+            | none => none
+        if let some pai := paId then
+          tagEqs := tagEqs.insert k ((tagEqs.getD k #[]).push (pai, val))
+  for (_, rawEntries) in tagEqs do
+    let sorted := rawEntries.qsort fun a b => a.1 < b.1 || (a.1 == b.1 && a.2 < b.2)
+    let mut entries : Array (Nat × Nat) := #[]
+    for e in sorted do
+      if entries.back? != some e then
+        entries := entries.push e
+    if entries.size ≤ 512 then
+      for i in [0:entries.size] do
+        let (id1, v1) := entries[i]!
+        for j in [(i + 1):entries.size] do
+          let (id2, v2) := entries[j]!
+          if id1 != id2 && v1 != v2 then
+            disjAdj := disjAdj.set! id1 (disjAdj[id1]!.push id2)
+            disjAdj := disjAdj.set! id2 (disjAdj[id2]!.push id1)
+  disjAdj := disjAdj.map sortedDedup
+
+  let mut varBool : Std.HashSet Nat := {}
+  let mut multiBoolIds : Array Nat := #[]
+  for id in [0:st.affs.size] do
+    if !st.isBool[id]! then continue
+    let a := st.affs[id]!
+    if a.c == 0 && a.terms.size == 1 then
+      let (k, v) := a.terms[0]!
+      if k % 2 == 0 && v == 1 then
+        varBool := varBool.insert (k / 2)
+    if a.c == 0 && a.terms.size ≥ 2 && a.terms.all (fun (k, _) => k % 2 == 0) then
+      multiBoolIds := multiBoolIds.push id
+  multiBoolIds := multiBoolIds.qsort fun a b => st.affs[b]!.terms.size < st.affs[a]!.terms.size
+
+  let mut gateSet : Std.HashSet Nat := {}
+  if assumedOne.isNone then
+    for (i0, i1, i2) in tripleZeros do
+      for idx in #[i0, i1, i2] do
+        if let some s := isSingleVar? st.affs[idx]! then
+          if varBool.contains s then
+            gateSet := gateSet.insert s
+  let gateVars := sortedDedup gateSet.toArray
+
+  let mut varLe : Std.HashMap Nat (Std.HashSet Nat) := {}
+  for (s, cols) in zwoCols do
+    if varBool.contains s then
+      for c in cols do
+        if varBool.contains c then
+          let cur := varLe.getD c {}
+          varLe := varLe.insert c (cur.insert s)
+
+  -- Include 1-variable `zwoCols` (`(1 - s) * c = 0` for boolean `s, c`, i.e. `c ≤ s`)
+  -- in `leEdges` BEFORE BFS so `varAnc` and `varLe` capture full transitive dominance
+  -- `u ≤ p ≤ s_m` across nested branch hierarchies.
+  for (s, cols) in zwoCols do
+    if let some sid := st.internMap[Affine.mainCur s]? then
+      if st.isBool[sid]! then
+        for c in cols do
+          if c != s then
+            if let some cid := st.internMap[Affine.mainCur c]? then
+              if st.isBool[cid]! then
+                let cur := leEdges.getD cid {}
+                leEdges := leEdges.insert cid (cur.insert sid)
+
+  let mut leEdgesVec : Std.HashMap Nat (Array Nat) := {}
+  for (k, vs) in leEdges do
+    leEdgesVec := leEdgesVec.insert k (sortedDedup vs.toArray)
+
+  let mut varAnc : Std.HashMap Nat (Array Nat) := {}
+  for v in varBool do
+    if let some vid := st.internMap[Affine.mainCur v]? then
+      let mut visited : Std.HashSet Nat := ({} : Std.HashSet Nat).insert vid
+      let mut queue : Array Nat := #[vid]
+      let mut head := 0
+      while head < queue.size do
+        let cur := queue[head]!
+        head := head + 1
+        if let some nexts := leEdgesVec[cur]? then
+          for nxt in nexts do
+            if !visited.contains nxt then
+              visited := visited.insert nxt
+              queue := queue.push nxt
+      let ancVec := sortedDedup visited.toArray
+      for aid in ancVec do
+        let a := st.affs[aid]!
+        if a.c == 0 && a.terms.size == 1 then
+          let (k, coeff) := a.terms[0]!
+          if k % 2 == 0 && coeff == 1 then
+            let col := k / 2
+            if col != v then
+              let cur := varLe.getD v {}
+              varLe := varLe.insert v (cur.insert col)
+      varAnc := varAnc.insert v ancVec
+
+  let mut varPosSums : Std.HashMap Nat (Array Nat) := {}
+  for id in [0:st.affs.size] do
+    if !st.isBool[id]! then continue
+    let a := st.affs[id]!
+    if a.c != 0 || a.terms.size < 2 then continue
+    let allPosBool := a.terms.all fun (k, coeff) =>
+      k % 2 == 0 && coeff == 1 && varBool.contains (k / 2)
+    if allPosBool then
+      for (k, _) in a.terms do
+        let col := k / 2
+        varPosSums := varPosSums.insert col ((varPosSums.getD col #[]).push id)
+  let mut varPosSumsSorted : Std.HashMap Nat (Array Nat) := {}
+  for (col, ids) in varPosSums do
+    varPosSumsSorted := varPosSumsSorted.insert col (sortedDedup ids)
+
+  return {
+    internMap := st.internMap
+    affs := st.affs
+    isBool := st.isBool
+    multiBoolIds := multiBoolIds
+    zeroVars := st.zeroVars
+    varBool := varBool
+    varLe := varLe
+    zwoCols := zwoCols
+    varAnc := varAnc
+    leEdges := leEdgesVec
+    varPosSums := varPosSumsSorted
+    disjAdj := disjAdj
+    prodSet := st.prodSet
+    gateVars := gateVars
+  }
+
+def build (nodes : Array NodeView) (zeros : Array Nat) (nodeAffs : Array (Option Affine)) :
+    BoolAnalysis :=
+  buildInner nodes zeros nodeAffs none
+
+def dropZeroVars (ba : BoolAnalysis) (a : Affine) : Affine :=
+  if ba.zeroVars.isEmpty then a
+  else { c := a.c, terms := a.terms.filter fun (k, _) => !(k % 2 == 0 && ba.zeroVars.contains (k / 2)) }
+
+def containsBool (ba : BoolAnalysis) (a : Affine) : Bool :=
+  match ba.internMap[a]? with
+  | some id => ba.isBool[id]!
+  | none => false
+
+def containsProdUpToSign (ba : BoolAnalysis) (p q : Affine) : Bool := Id.run do
+  let pIds := #[ba.internMap[p]?, ba.internMap[p.neg]?]
+  let qIds := #[ba.internMap[q]?, ba.internMap[q.neg]?]
+  for piOpt in pIds do
+    if let some pi := piOpt then
+      for qiOpt in qIds do
+        if let some qi := qiOpt then
+          if ba.prodSet.contains (pi, qi) then
+            return true
+  return false
+
+def varsDisjoint (ba : BoolAnalysis) (u v : Nat) : Bool := Id.run do
+  if u == v then return false
+  match ba.varPosSums[u]?, ba.varPosSums[v]? with
+  | some su, some sv =>
+    if sortedHasCommon su sv then return true
+  | _, _ => pure ()
+  -- Ancestor disjointness through `varPosSums`: if `u ≤ a`, `v ≤ b`, and `a ≠ b`
+  -- appear together in a proven boolean sum `S = ... + a + ... + b + ... ∈ {0, 1}`,
+  -- then `a * b = 0 => u * v ≤ a * b = 0`.
+  let uUps : Array Nat := (#[u] ++ (ba.varLe.getD u {}).toArray)
+  let vUps : Array Nat := (#[v] ++ (ba.varLe.getD v {}).toArray)
+  for a in uUps do
+    if let some sa := ba.varPosSums[a]? then
+      for b in vUps do
+        if a != b then
+          if let some sb := ba.varPosSums[b]? then
+            if sortedHasCommon sa sb then return true
+  let some au := ba.varAnc[u]? | return false
+  let some av := ba.varAnc[v]? | return false
+  for s in au do
+    let adj := ba.disjAdj[s]!
+    if adj.isEmpty then continue
+    for t in av do
+      if sortedContains adj t then
+        return true
+  return false
+
+def idAncestors (ba : BoolAnalysis) (start : Nat) : Array Nat := Id.run do
+  let mut visited : Std.HashSet Nat := ({} : Std.HashSet Nat).insert start
+  let mut queue : Array Nat := #[start]
+  let mut head := 0
+  while head < queue.size do
+    let cur := queue[head]!
+    head := head + 1
+    if let some nexts := ba.leEdges[cur]? then
+      for nxt in nexts do
+        if !visited.contains nxt then
+          visited := visited.insert nxt
+          queue := queue.push nxt
+  return sortedDedup visited.toArray
+
+def idsDisjoint (ba : BoolAnalysis) (id1 id2 : Nat) : Bool := Id.run do
+  if id1 == id2 then return false
+  let a1 := ba.idAncestors id1
+  let a2 := ba.idAncestors id2
+  for s in a1 do
+    let adj := ba.disjAdj[s]!
+    if adj.isEmpty then continue
+    for t in a2 do
+      if sortedContains adj t then
+        return true
+  return false
+
+def allPairsDisjoint (ba : BoolAnalysis) (xs : Array Nat) : Bool := Id.run do
+  for i in [0:xs.size] do
+    for j in [(i + 1):xs.size] do
+      if !ba.varsDisjoint xs[i]! xs[j]! then
+        return false
+  return true
+
+/-- True iff `raw` is mathematically proven to evaluate in `{0, 1}` on every row
+satisfying `zeros`. -/
+def isProvenBoolAff (ba : BoolAnalysis) (raw : Affine) : Bool := Id.run do
+  let a := ba.dropZeroVars raw
+  if ba.containsBool a then return true
+  let one := Affine.constant 1
+  if a.c == 0 then
+    let mut pos : Array Nat := #[]
+    let mut neg : Array Nat := #[]
+    for (k, coeff) in a.terms do
+      if k % 2 != 0 then return false
+      let col := k / 2
+      if coeff == 1 then pos := pos.push col
+      else if coeff == GOLDILOCKS_P_MINUS_1 then neg := neg.push col
+      else return false
+    if pos.size == 1 && !neg.isEmpty then
+      let s := pos[0]!
+      if !ba.varBool.contains s || !neg.all (ba.varBool.contains ·) then
+        return false
+      let oneMinusS := one.sub (Affine.mainCur s)
+      let silent := ba.containsProdUpToSign oneMinusS a ||
+        neg.all fun u => u == s || (ba.varLe.getD u {}).contains s
+      if !silent then return false
+      return allPairsDisjoint ba neg
+    if neg.isEmpty && !pos.isEmpty then
+      if !pos.all (ba.varBool.contains ·) then return false
+      return allPairsDisjoint ba pos
+  if a.c == 1 && !a.terms.isEmpty &&
+      a.terms.all (fun (k, coeff) => k % 2 == 0 && coeff == GOLDILOCKS_P_MINUS_1) then
+    let neg := a.terms.map fun (k, _) => k / 2
+    if !neg.all (ba.varBool.contains ·) then return false
+    return allPairsDisjoint ba neg
+  return false
+
+/-- Check if `a` equals `s - (b_1 + ... + b_k)` where `s ∈ varBool`, `r = s - a`
+vanishes at `s = 0`, and `r` decomposes into pairwise-disjoint `isBool` IDs. -/
+def isComplementOfDisjointBools (ba : BoolAnalysis) (a : Affine) : Bool := Id.run do
+  if a.c != 0 then return false
+  let mut posSingle : Option Nat := none
+  for (k, coeff) in a.terms do
+    if k % 2 != 0 then return false
+    if coeff == 1 then
+      if posSingle.isSome then return false
+      posSingle := some (k / 2)
+  let some s := posSingle | return false
+  if !ba.varBool.contains s then return false
+  let r := (Affine.mainCur s).sub a
+  if r.c != 0 || r.terms.isEmpty then return false
+  let oneMinusS := (Affine.constant 1).sub (Affine.mainCur s)
+  let zset := ba.zwoCols.getD s {}
+  let vanishes := ba.containsProdUpToSign oneMinusS r || ba.containsProdUpToSign oneMinusS a ||
+    r.terms.all fun (k, _) =>
+      k % 2 == 0 && (let col := k / 2; col == s || zset.contains col || (ba.varLe.getD col {}).contains s)
+  if !vanishes then return false
+  let mut rem := r
+  let mut parts : Array Nat := #[]
+  let checkParts (ps : Array Nat) : Bool := Id.run do
+    for i in [0:ps.size] do
+      for j in [(i + 1):ps.size] do
+        if !ba.idsDisjoint ps[i]! ps[j]! then return false
+    return true
+  for _ in [0:8] do
+    if rem.terms.isEmpty then
+      return checkParts parts
+    if let some rid := ba.internMap[rem]? then
+      if ba.isBool[rid]! then
+        return checkParts (parts.push rid)
+    let mut foundId : Option Nat := none
+    for bid in ba.multiBoolIds do
+      let b := ba.affs[bid]!
+      if b.terms.size ≤ rem.terms.size &&
+          b.terms.all (fun (k, coeff) => rem.findCoeff? k == some coeff) then
+        foundId := some bid
+        break
+    if let some bid := foundId then
+      rem := rem.sub ba.affs[bid]!
+      parts := parts.push bid
+    else
+      for (k, coeff) in rem.terms do
+        if k % 2 != 0 || coeff != 1 then return false
+        let some vid := ba.internMap[Affine.mainCur (k / 2)]? | return false
+        if !ba.isBool[vid]! then return false
+        parts := parts.push vid
+      return checkParts parts
+  return false
+
+/-- Core unpeeled check returning a proven integer upper bound `M ≤ MAX_NONNEG_SEND_BOUND`. -/
+def nonnegBoolAffBoundUnpeeled (ba : BoolAnalysis) (a : Affine) : Option Nat := Id.run do
+  if ba.isProvenBoolAff a then return some 1
+  if a.c > 64 then return none
+  let mut pos : Array Nat := #[]
+  let mut neg : Array Nat := #[]
+  let mut posCols : Array Nat := #[]
+  let mut posCoeffSum : Nat := 0
+  let mut maxPosCoeff : Nat := 0
+  for (k, coeff) in a.terms do
+    if k % 2 != 0 then return none
+    let col := k / 2
+    if !ba.varBool.contains col then return none
+    if 1 ≤ coeff && coeff ≤ 64 then
+      posCoeffSum := posCoeffSum + coeff
+      posCols := posCols.push col
+      if coeff > maxPosCoeff then maxPosCoeff := coeff
+      for _ in [0:coeff] do
+        pos := pos.push col
+    else if coeff ≥ GOLDILOCKS_P_MINUS_1 - 63 then
+      let d := (GOLDILOCKS_P_MINUS_1 - coeff) + 1
+      for _ in [0:d] do
+        neg := neg.push col
+    else
+      return none
+  let termUb :=
+    if posCols.size ≥ 2 && allPairsDisjoint ba posCols then maxPosCoeff else posCoeffSum
+  let upper := a.c + termUb
+  if upper > MAX_NONNEG_SEND_BOUND then return none
+  if neg.isEmpty then return some upper
+  if a.c ≥ 1 && (neg.size ≤ a.c || allPairsDisjoint ba neg) then return some upper
+  let mut buckets : Array (Array Nat) := Array.replicate pos.size #[]
+  let mut allPlaced := true
+  for n in neg do
+    let mut placed := false
+    for pi in [0:pos.size] do
+      let p := pos[pi]!
+      let dom := n == p || (ba.varLe.getD n {}).contains p
+      if dom && buckets[pi]!.all (fun m => ba.varsDisjoint n m) then
+        buckets := buckets.set! pi (buckets[pi]!.push n)
+        placed := true
+        break
+    if !placed then
+      allPlaced := false
+      break
+  if allPlaced then return some upper
+  if a.c == 0 && pos.size == 1 then
+    let oneMinusS := (Affine.constant 1).sub (Affine.mainCur pos[0]!)
+    if ba.containsProdUpToSign oneMinusS a && allPairsDisjoint ba neg then
+      return some 1
+  -- Multi-bucket sum-ancestor dominance
+  if a.c == 0 && !pos.isEmpty then
+    let mut cliques : Array (Array Nat) := #[]
+    for n in neg do
+      let mut added := false
+      for ci in [0:cliques.size] do
+        if cliques[ci]!.all (fun m => ba.varsDisjoint n m) then
+          cliques := cliques.set! ci (cliques[ci]!.push n)
+          added := true
+          break
+      if !added then
+        cliques := cliques.push #[n]
+    let mut availPos : Std.HashSet Nat := {}
+    for p in pos do availPos := availPos.insert p
+    let mut allCliquesOk := true
+    for cl in cliques do
+      let mut usedInCl : Std.HashSet Nat := {}
+      for n in cl do
+        let ancs := ba.varAnc.getD n #[]
+        let found := ancs.find? fun aid =>
+          let sAff := ba.affs[aid]!
+          sAff.c == 0 && !sAff.terms.isEmpty &&
+            sAff.terms.all fun (k, coeff) =>
+              k % 2 == 0 && coeff == 1 &&
+                (let col := k / 2; availPos.contains col || ba.varsDisjoint n col)
+        if let some aid := found then
+          for (k, _) in ba.affs[aid]!.terms do
+            let col := k / 2
+            if availPos.contains col && !ba.varsDisjoint n col then
+              usedInCl := usedInCl.insert col
+        else
+          allCliquesOk := false
+          break
+      if !allCliquesOk then break
+      for col in usedInCl do
+        availPos := availPos.erase col
+    if allCliquesOk then return some upper
+  return none
+
+/-- Compute a mathematically sound tight upper bound on an affine expression `a` ALREADY
+proven non-negative (`a ≥ 0`): partition positive boolean terms into pairwise-disjoint cliques
+`C_1, ..., C_r` (`u * v = 0` within each clique) so `a ≤ a.c + Σ_j max_{(x, c) ∈ C_j} c`
+(dropping negative boolean terms `-d * y ≤ 0`). -/
+def tightCliqueUpperBound (ba : BoolAnalysis) (a : Affine) : Option Nat := Id.run do
+  if a.c > MAX_NONNEG_SEND_BOUND then return none
+  let mut posTerms : Array (Nat × Nat) := #[]
+  for (k, coeff) in a.terms do
+    if k % 2 != 0 then return none
+    let col := k / 2
+    if !ba.varBool.contains col then return none
+    if 1 ≤ coeff && coeff ≤ 64 then
+      posTerms := posTerms.push (col, coeff)
+    else if coeff ≥ GOLDILOCKS_P_MINUS_1 - 63 then
+      pure ()
+    else
+      return none
+  let sorted := posTerms.qsort fun x y =>
+    if x.2 != y.2 then x.2 > y.2 else x.1 < y.1
+  let mut cliques : Array (Array Nat × Nat) := #[]
+  for (col, coeff) in sorted do
+    let mut placed := false
+    for ci in [0:cliques.size] do
+      let (cols, maxC) := cliques[ci]!
+      if cols.all (fun m => ba.varsDisjoint col m) then
+        cliques := cliques.set! ci (cols.push col, max maxC coeff)
+        placed := true
+        break
+    if !placed then
+      cliques := cliques.push (#[col], coeff)
+  let mut sum := a.c
+  for (_, maxC) in cliques do
+    sum := sum + maxC
+    if sum > MAX_NONNEG_SEND_BOUND then return none
+  return some sum
+
+def nonnegBoolAffBoundCore (ba : BoolAnalysis) (base : Affine) : Option Nat := Id.run do
+  if let some m := ba.nonnegBoolAffBoundUnpeeled base then return some m
+  if ba.isComplementOfDisjointBools base then return some 1
+  if base.c > 64 || ba.multiBoolIds.isEmpty then return none
+  let mut a := base
+  let mut peeledCount : Nat := 0
+  for _ in [0:32] do
+    let mut best : Option (Nat × Nat × Nat × Nat) := none
+    for nbId in ba.multiBoolIds do
+      let nb := ba.affs[nbId]!
+      let mut negHits := 0
+      let mut unexpHits := 0
+      let mut exactHits := 0
+      let mut ok := true
+      for (k, coeff) in nb.terms do
+        let col := k / 2
+        let isUnexp (ac : Nat) : Bool := !(1 ≤ ac && ac ≤ 64) || !ba.varBool.contains col
+        match a.findCoeff? k with
+        | some ac =>
+          if ac == coeff then
+            exactHits := exactHits + 1
+            if ac == GOLDILOCKS_P_MINUS_1 then negHits := negHits + 1
+            if isUnexp ac then unexpHits := unexpHits + 1
+          else if 1 ≤ coeff && coeff ≤ 64 && ac ≥ coeff && ac ≤ 128 then
+            if isUnexp ac then unexpHits := unexpHits + 1
+          else if coeff == GOLDILOCKS_P_MINUS_1 && ac ≤ 63 then
+            if !ba.varBool.contains col then ok := false; break
+          else
+            ok := false; break
+        | none =>
+          if coeff == GOLDILOCKS_P_MINUS_1 then
+            if !ba.varBool.contains col then ok := false; break
+          else
+            ok := false; break
+      if ok && unexpHits > 0 then
+        let better := match best with
+          | none => true
+          | some (bn, bu, be, _) =>
+            (negHits > bn) || (negHits == bn && (unexpHits > bu || (unexpHits == bu && exactHits > be)))
+        if better then
+          best := some (negHits, unexpHits, exactHits, nbId)
+    let some (_, _, _, nbId) := best | break
+    a := a.sub ba.affs[nbId]!
+    peeledCount := peeledCount + 1
+    if let some rem := ba.nonnegBoolAffBoundUnpeeled a then
+      let tightRem := min rem ((ba.tightCliqueUpperBound a).getD rem)
+      let tot := peeledCount + tightRem
+      if tot ≤ MAX_NONNEG_SEND_BOUND then return some tot else return none
+  return none
+
+/-- Return `some M` with `M ≤ MAX_NONNEG_SEND_BOUND << p` iff affine expression `raw` is
+mathematically proven to evaluate in `[0, M]` on every row satisfying `zeros`. -/
+def nonnegBoolAffBound (ba : BoolAnalysis) (raw : Affine) : Option Nat :=
+  let base := ba.dropZeroVars raw
+  match ba.nonnegBoolAffBoundCore base with
+  | none => none
+  | some ub =>
+    let tight := (ba.tightCliqueUpperBound base).getD ub
+    some (min ub tight)
+
+/-- Check `a` under gated specialization `s = 1` when `(1 - s) * a = 0` holds in `zeros`. -/
+def nonnegUnderGateBound (ba : BoolAnalysis) (nodes : Array NodeView) (zeros : Array Nat)
+    (nodeAffs : Array (Option Affine)) (a : Affine)
+    (cache : Std.HashMap Nat BoolAnalysis) : Option Nat × Std.HashMap Nat BoolAnalysis := Id.run do
+  if ba.gateVars.isEmpty then return (none, cache)
+  let one := Affine.constant 1
+  let mut cache := cache
+  for s in ba.gateVars do
+    let oneMinusS := one.sub (Affine.mainCur s)
+    let zset := ba.zwoCols.getD s {}
+    let vanishes := ba.containsProdUpToSign oneMinusS a ||
+      (a.c == 0 && a.terms.all fun (k, _) =>
+        k % 2 == 0 && (let col := k / 2; col == s || zset.contains col || (ba.varLe.getD col {}).contains s))
+    if !vanishes then continue
+    let sub ← match cache[s]? with
+      | some sub => pure sub
+      | none =>
+        let built := buildInner nodes zeros nodeAffs (some s)
+        cache := cache.insert s built
+        pure built
+    if let some m := sub.nonnegBoolAffBound a then
+      return (some m, cache)
+  return (none, cache)
+
+/-- Memoized `O(nodes.size)` DAG evaluator returning `some M` with `M ≤ MAX_NONNEG_SEND_BOUND << p`
+iff `nodes[root]` is statically proven to evaluate in `[0, M]` on every row satisfying `zeros`. -/
+def provenNonnegUpperBound? (ba : BoolAnalysis) (nodes : Array NodeView) (zeros : Array Nat)
+    (root : Nat) (nodeAffs : Array (Option Affine))
+    (gatedCache : Std.HashMap Nat BoolAnalysis := {}) :
+    Option Nat × Std.HashMap Nat BoolAnalysis := Id.run do
+  if root ≥ nodes.size then return (none, gatedCache)
+  let mut cache := gatedCache
+  let mut memo : Array (Option (Option Nat)) := Array.replicate (root + 1) none
+  let mut stack : Array (Nat × Bool) := #[(root, false)]
+  while !stack.isEmpty do
+    let (id, expanded) := stack.back!
+    stack := stack.pop
+    if memo[id]!.isSome then continue
+    if !expanded then
+      let mut resolved : Option Nat := none
+      if let some (some a) := nodeAffs[id]? then
+        if let some m := ba.nonnegBoolAffBound a then
+          resolved := some m
+        else
+          let (mg, cache') := ba.nonnegUnderGateBound nodes zeros nodeAffs a cache
+          cache := cache'
+          resolved := mg
+      if let some m := resolved then
+        memo := memo.set! id (some (some m))
+        continue
+      match nodes[id]! with
+      | .add x y | .mul x y =>
+        if x < id && y < id then
+          stack := stack.push (id, true)
+          if memo[y]!.isNone then stack := stack.push (y, false)
+          if memo[x]!.isNone then stack := stack.push (x, false)
+        else
+          memo := memo.set! id (some none)
+      | _ =>
+        memo := memo.set! id (some none)
+    else
+      let res : Option Nat := match nodes[id]! with
+        | .add x y =>
+          match memo[x]!.join, memo[y]!.join with
+          | some a, some b =>
+            let m := a + b
+            if m ≤ MAX_NONNEG_SEND_BOUND then some m else none
+          | _, _ => none
+        | .mul x y =>
+          match memo[x]!.join, memo[y]!.join with
+          | some a, some b =>
+            let m := a * b
+            if m ≤ MAX_NONNEG_SEND_BOUND then some m else none
+          | _, _ => none
+        | _ => none
+      memo := memo.set! id (some res)
+  return (memo[root]!.join, cache)
+
+end BoolAnalysis
+
+/-! ## 5. Unified Circuit Admission Functions (`circuitRomWidth?`, `circuitHasUnsegmentedRomPull`, `circuitRowWeight`) -/
+
+/-- Bottom-up `O(nodes.size)` pass computing, for each node index `i`, whether the DAG rooted at
+`nodes[i]` transitively references any `Main` column. -/
+def nodesRefMain (nodes : Array NodeView) : Array Bool := Id.run do
+  let mut refs : Array Bool := Array.mkEmpty nodes.size
+  for node in nodes do
+    let r := match node with
+      | .var col => col.source == .main
+      | .add a b | .sub a b | .mul a b => refs.getD a false || refs.getD b false
+      | .neg a => refs.getD a false
+      | _ => false
+    refs := refs.push r
+  return refs
+
+/-- True iff `c` has `preprocessedHeight > 0` and at least one lookup whose `args` transitively
+reference a `Main` column (witness-valued fixed-address ROM / periodic circuit such as
+`WideStage`, `VectorRom`, `Periodic.Compact`, `SingleCircuit.pack`). Read-only fixed tables
+reference `Main` only in `multiplicity`, returning `false`. -/
+def circuitHasPrepMainArgLookup (c : CircuitView) : Bool :=
+  if c.preprocessedHeight == 0 || c.lookups.isEmpty then false
+  else
+    let refs := nodesRefMain c.nodes
+    c.lookups.any fun lk => lk.args.any fun a => refs.getD a false
+
+/-- Extract the ROM payload width from a `<ROM:w>` circuit, either canonical segmented
+(`circuitMemsegWidth?`) or unsegmented (`preprocessedHeight == 0`, non-empty lookups, every
+lookup is a `ROM = 2` receive pull with `w + 3` args for the same `w` — fail-closed against
+any non-zero multiplicity not statically proven a bounded non-negative send). -/
+def circuitRomWidth? (c : CircuitView) : Option Nat :=
+  match circuitMemsegWidth? c with
+  | some w => some w
+  | none =>
+    if c.preprocessedHeight != 0 || c.lookups.isEmpty then none
+    else Id.run do
+      let affs := computeAffines c.nodes false
+      let mut baOpt : Option BoolAnalysis := none
+      let mut gCache : Std.HashMap Nat BoolAnalysis := {}
+      let mut romWidth : Option Nat := none
+      for lk in c.lookups do
+        if lk.args.size < 3 then return none
+        let ch := (affs[lk.args[0]!]?.join).bind Affine.asConst?
+        let wOpt := (affs[lk.args[1]!]?.join).bind Affine.asConst?
+        if ch != some ROM_CHANNEL then return none
+        let some wVal := wOpt | return none
+        if wVal + 3 != lk.args.size then return none
+        let mConst := (affs[lk.multiplicity]?.join).bind Affine.asConst?
+        if mConst == some 0 || mConst == some 1 then return none
+        if (negMainCurCol? c.nodes lk.multiplicity).isNone then
+          let ba ← match baOpt with
+            | some ba => pure ba
+            | none =>
+              let built := BoolAnalysis.build c.nodes c.zeros affs
+              baOpt := some built
+              pure built
+          let (boundOpt, gc') := ba.provenNonnegUpperBound? c.nodes c.zeros lk.multiplicity affs gCache
+          gCache := gc'
+          if boundOpt.isSome then return none
+        match romWidth with
+        | none => romWidth := some wVal
+        | some prev => if prev != wVal then return none
+      return romWidth
+
+/-- True iff a non-canonical-`<ROM:w>` circuit (`circuitMemsegWidth? c = none`) emits any
+non-zero-multiplicity lookup with explicit `args[0] = MEMSEG (16)` or empty `args`
+(unconditionally forbidden on EVERY system, 1-shard or multi-shard; exact mirror of
+`batch.rs::circuit_has_explicit_forbidden_memseg`). -/
+def circuitHasExplicitForbiddenMemseg (c : CircuitView) : Bool :=
+  if (circuitMemsegWidth? c).isSome then false
+  else if c.lookups.isEmpty then false
+  else Id.run do
+    let affs := computeAffines c.nodes false
+    for lk in c.lookups do
+      let mConst := (affs[lk.multiplicity]?.join).bind Affine.asConst?
+      if mConst == some 0 then continue
+      if lk.args.isEmpty then return true
+      let chConst := (affs[lk.args[0]!]?.join).bind Affine.asConst?
+      if chConst == some MEMSEG_CHANNEL then return true
+    return false
+
+/-- True iff a non-canonical-`<ROM:w>` circuit (`circuitMemsegWidth? c = none`) emits any
+non-zero-multiplicity lookup that can hit `MEMSEG = 16` (explicit `Const(16)`, empty `args`,
+or a dynamic `args[0]` not statically proven `< 16`). Exact mirror of
+`batch.rs::circuit_has_forbidden_memseg`. -/
+def circuitHasForbiddenMemseg (c : CircuitView) : Bool :=
+  if (circuitMemsegWidth? c).isSome then false
+  else if c.lookups.isEmpty then false
+  else Id.run do
+    let affs := computeAffines c.nodes false
+    let mut baOpt : Option BoolAnalysis := none
+    let mut gCache : Std.HashMap Nat BoolAnalysis := {}
+    for lk in c.lookups do
+      let mConst := (affs[lk.multiplicity]?.join).bind Affine.asConst?
+      if mConst == some 0 then continue
+      if lk.args.isEmpty then return true
+      let chId := lk.args[0]!
+      let chAff := affs[chId]?.join
+      if let some chVal := chAff.bind Affine.asConst? then
+        if chVal == MEMSEG_CHANNEL then return true
+        else continue
+      let ba ← match baOpt with
+        | some ba => pure ba
+        | none =>
+          let built := BoolAnalysis.build c.nodes c.zeros affs
+          baOpt := some built
+          pure built
+      if let some ca := chAff then
+        if ba.isProvenBoolAff ca then continue
+      let (boundOpt, gc') := ba.provenNonnegUpperBound? c.nodes c.zeros chId affs gCache
+      gCache := gc'
+      match boundOpt with
+      | some ub => if ub < MEMSEG_CHANNEL then continue else return true
+      | none => return true
+    return false
+
+/-- True iff `circuits` contains a forbidden non-canonical `MEMSEG = 16` lookup:
+either ANY non-canonical circuit emits an explicit `Const(16)` lookup, OR the system contains
+a canonical `<ROM:w>` circuit AND any non-canonical circuit emits a non-zero-mult lookup whose
+dynamic `args[0]` is not statically proven `< 16` (exact 1-for-1 mirror of
+`batch.rs::has_forbidden_memseg`, closing Finding 58 V1 + Finding 59 V3b). -/
+def systemHasForbiddenMemseg (circuits : Array CircuitView) : Bool :=
+  if circuits.any (fun c => (circuitMemsegWidth? c).isSome) then
+    circuits.any circuitHasForbiddenMemseg
+  else
+    circuits.any circuitHasExplicitForbiddenMemseg
+
+/-- True iff `c` carries an unsegmented ROM / witness-valued preprocessed lookup, a forbidden
+non-canonical `MEMSEG = 16` lookup, or per-row `ROM` send multiplicities summing past
+`MAX_ROW_SEND_SUM = 2^24` (exact 1-for-1 mirror of
+`crates/aiur/src/trace/stark/batch.rs::circuit_has_unsegmented_rom_pull`). -/
+def circuitHasUnsegmentedRomPull (c : CircuitView) : Bool :=
+  if (circuitMemsegWidth? c).isSome then false
+  else if circuitHasPrepMainArgLookup c then true
+  else if circuitHasForbiddenMemseg c then true
+  else if c.lookups.isEmpty then false
+  else Id.run do
+    let affs := computeAffines c.nodes false
+    let mut baOpt : Option BoolAnalysis := none
+    let mut gCache : Std.HashMap Nat BoolAnalysis := {}
+    let mut romRowSendSum : Nat := 0
+    for lk in c.lookups do
+      if lk.args.isEmpty then return true
+      let mConst := (affs[lk.multiplicity]?.join).bind Affine.asConst?
+      if mConst == some 0 then continue
+      let chAff := affs[lk.args[0]!]?.join
+      let chConst := chAff.bind Affine.asConst?
+      if let some chVal := chConst then
+        if chVal != ROM_CHANNEL then continue
+      if mConst == some 1 then
+        romRowSendSum := romRowSendSum + 1
+        if romRowSendSum > MAX_ROW_SEND_SUM then return true
+        continue
+      let ba ← match baOpt with
+        | some ba => pure ba
+        | none =>
+          let built := BoolAnalysis.build c.nodes c.zeros affs
+          baOpt := some built
+          pure built
+      let chIsBool := match chAff with
+        | some ca => ba.isProvenBoolAff ca
+        | none => false
+      -- Honest function-group receive lookups have `args[0] = Σ sel_i ∈ {0, 1}`,
+      -- which can never equal `ROM = 2`.
+      if chConst.isNone && chIsBool then continue
+      let (boundOpt, gc') := ba.provenNonnegUpperBound? c.nodes c.zeros lk.multiplicity affs gCache
+      gCache := gc'
+      match boundOpt with
+      | some ub =>
+        romRowSendSum := romRowSendSum + ub
+        if romRowSendSum > MAX_ROW_SEND_SUM then return true
+      | none => return true
+    return false
+
+/-- True iff any circuit in `circuits` carries an unsegmented ROM / witness-valued preprocessed lookup. -/
+def systemHasUnsegmentedRom (circuits : Array CircuitView) : Bool :=
+  circuits.any circuitHasUnsegmentedRomPull
+
+/-- Collect all distinct canonical `MEMSEG = 16` ROM payload widths declared by `circuits`. -/
+def romWidthsOfCircuits (circuits : Array CircuitView) : Array Nat := Id.run do
+  let mut out : Array Nat := #[]
+  for c in circuits do
+    if let some w := circuitMemsegWidth? c then
+      if !out.contains w then
+        out := out.push w
+  return out
+
+/-- Logical entry weight per row of `c` for `MAX_BATCH_ROWS` / `row_cap` accounting
+(single canonical Lean implementation, exact 1-for-1 mirror of
+`crates/aiur/src/trace/stark/batch.rs::circuit_row_weight`):
+- conservatively counts every lookup whose multiplicity is NOT `Const(0)` and NOT a statically
+  proven non-negative send within the per-row `MAX_ROW_SEND_SUM = 2^24` budget, and whose channel
+  tag `args[0]` is NOT a constant outside `{CALL, ROM}` (covering `CALL = 1`, `ROM = 2`, and
+  dynamic channel tags, including multi-lane preprocessed `CALL` circuits);
+- `≥ K = romLanes w` for vectorized `<ROM:w>` circuits (canonical segmented or unsegmented). -/
+def circuitLanePullWeight (c : CircuitView) : Nat :=
+  let (lanePulls, rowSendSum) : Nat × Nat := Id.run do
+    let affs := computeAffines c.nodes false
+    let mut baOpt : Option BoolAnalysis := none
+    let mut gCache : Std.HashMap Nat BoolAnalysis := {}
+    let mut count : Nat := 0
+    let mut sendSum : Nat := 0
+    for lk in c.lookups do
+      let mConst := (affs[lk.multiplicity]?.join).bind Affine.asConst?
+      if mConst == some 0 then continue
+      let chConst := (lk.args[0]?.bind fun id => affs[id]?.join).bind Affine.asConst?
+      if let some tag := chConst then
+        if tag != CALL_CHANNEL && tag != ROM_CHANNEL then continue
+      if mConst == some 1 then
+        sendSum := sendSum + 1
+        continue
+      if (negMainCurCol? c.nodes lk.multiplicity).isSome then
+        count := count + 1
+      else
+        let ba ← match baOpt with
+          | some ba => pure ba
+          | none =>
+            let built := BoolAnalysis.build c.nodes c.zeros affs
+            baOpt := some built
+            pure built
+        let (boundOpt, gc') := ba.provenNonnegUpperBound? c.nodes c.zeros lk.multiplicity affs gCache
+        gCache := gc'
+        match boundOpt with
+        | some ub =>
+          sendSum := sendSum + ub
+        | none =>
+          count := count + 1
+    return (count, sendSum)
+  let overflowWeight :=
+    if rowSendSum > MAX_ROW_SEND_SUM then
+      (rowSendSum + MAX_ROW_SEND_SUM - 1) / MAX_ROW_SEND_SUM
+    else 0
+  max (lanePulls + overflowWeight) 1
+
+theorem one_le_circuitLanePullWeight (c : CircuitView) : 1 ≤ circuitLanePullWeight c := by
+  unfold circuitLanePullWeight
+  exact Nat.le_max_right _ 1
+
+def circuitRowWeight (c : CircuitView) : Nat :=
+  let wFn := circuitLanePullWeight c
+  match circuitRomWidth? c with
+  | some w =>
+    let k := romLanes w
+    let expectedLookups := if (circuitMemsegWidth? c).isSome then k + 2 else k
+    if decide (k > 1) && (c.lookups.size == expectedLookups) &&
+        (c.mainWidth == 1 + k * (w + 2)) then
+      max k wFn
+    else wFn
+  | none => wFn
+
+/-- Finding 61 Vector 1 & Finding 62 defense-in-depth for external `--dynamic-vk` admission
+(exact 1-for-1 mirror of `batch.rs::circuit_has_dynamic_vk_unsafe_weight`):
+returns `true` iff `c` carries any `CALL`/`ROM`/dynamic/inert-`MEMSEG` lookup shape whose
+true logical row weight exceeds or could hijack the legacy syntactic in-circuit
+`StarkVerifier` weight (before Stage 2 upgrades in-circuit `circuit_row_weight`):
+1. `preprocessedHeight > 0`: reject witness-valued preprocessed tables with `wt > 1`, OR
+   any preprocessed circuit with `wt > 16` or `(preprocessedHeight > 65536 && wt > 1)`
+   (allowing honest read-only fixed tables like `<table:byte_inputs>` `ph=256, wt=2` and
+   `<table:pair_inputs>` `ph=65536, wt=7`, while blocking oversized/witness-valued spoofs);
+2. canonical segmented `<ROM:w>` circuits must use literal `Node.const` for `args[0]` and
+   `args[1]` (blocking Finding 62 Vector 1C `Add(Const 0, Const 16)`/`Add(Const 0, Const 2)`);
+3. non-canonical circuits must not carry any lookup (even `mConst == some 0`) with
+   `args.size == 3` and literal `args[0] == Node.const 16` (blocking Finding 62 Vector 1D);
+4. `rowSendSum > MAX_ROW_SEND_SUM` (`2^24`);
+5. any `negMainCurCol?` pull on `CALL`/`ROM`/dynamic must have literal `Node.const` `args[0]`
+   (`CALL` or `ROM`) and total `negPulls ≤ 16` (blocking Finding 62 Vectors 1A & 1B);
+6. any non-zero, non-`Const(1)`, non-literal-`Neg(Var(Main, Cur, _))`, unproven multiplicity
+   on `CALL`/`ROM`/dynamic (e.g. `Sub(0, Var)` or `Mul(p-1, Var)`). -/
+def circuitHasDynamicVkUnsafeWeight (c : CircuitView) : Bool := Id.run do
+  let litConst (id : Nat) : Option Nat :=
+    match c.nodes[id]? with
+    | some (.const v) => some v
+    | _ => none
+  let isCanonRom := (circuitMemsegWidth? c).isSome
+  if isCanonRom then
+    for lk in c.lookups do
+      if (lk.args[0]?.bind litConst).isNone || (lk.args[1]?.bind litConst).isNone then
+        return true
+  if c.preprocessedHeight > 0 then
+    let wt := circuitRowWeight c
+    if circuitHasPrepMainArgLookup c && wt > 1 then
+      return true
+    if wt > 16 || (c.preprocessedHeight > 65536 && wt > 1) then
+      return true
+  let affs := computeAffines c.nodes false
+  let mut baOpt : Option BoolAnalysis := none
+  let mut gCache : Std.HashMap Nat BoolAnalysis := {}
+  let mut rowSendSum : Nat := 0
+  let mut negPulls : Nat := 0
+  let mut dynBoolNegPulls : Nat := 0
+  let wt := circuitRowWeight c
+  for lk in c.lookups do
+    if !isCanonRom && lk.args.size == 3 && (lk.args[0]?.bind litConst) == some MEMSEG_CHANNEL then
+      return true
+    let mConst := (affs[lk.multiplicity]?.join).bind Affine.asConst?
+    if mConst == some 0 then continue
+    let chConst := (lk.args[0]?.bind fun id => affs[id]?.join).bind Affine.asConst?
+    if let some tag := chConst then
+      if tag != CALL_CHANNEL && tag != ROM_CHANNEL then continue
+    if mConst == some 1 then
+      rowSendSum := rowSendSum + 1
+      if rowSendSum > MAX_ROW_SEND_SUM then return true
+      continue
+    if (negMainCurCol? c.nodes lk.multiplicity).isSome then
+      match lk.args[0]?.bind litConst with
+      | some tag =>
+        if tag != CALL_CHANNEL && tag != ROM_CHANNEL then return true
+        negPulls := negPulls + 1
+        if !isCanonRom && negPulls > 16 then return true
+        continue
+      | none =>
+        -- Honest grouped chips use a single boolean `sel` (`chConst = none`) receive pull with
+        -- `wt = 1`, which matches legacy in-circuit `wt = 1` with zero undercount. Reject any
+        -- non-literal constant (`Add(0, 1)`), any second dynamic pull, or any circuit with `wt > 1`.
+        if chConst.isNone && dynBoolNegPulls == 0 && wt == 1 then
+          dynBoolNegPulls := 1
+          continue
+        return true
+    let ba ← match baOpt with
+      | some ba => pure ba
+      | none =>
+        let built := BoolAnalysis.build c.nodes c.zeros affs
+        baOpt := some built
+        pure built
+    let (boundOpt, gc') := ba.provenNonnegUpperBound? c.nodes c.zeros lk.multiplicity affs gCache
+    gCache := gc'
+    match boundOpt with
+    | some ub =>
+      rowSendSum := rowSendSum + ub
+      if rowSendSum > MAX_ROW_SEND_SUM then return true
+    | none => return true
+  return false
+
+/-- True iff any circuit in `circuits` has an unsafe external dynamic VK weight shape
+(Finding 61 Vector 1). -/
+def systemHasDynamicVkUnsafeWeight (circuits : Array CircuitView) : Bool :=
+  circuits.any circuitHasDynamicVkUnsafeWeight
+
+/-! ## 6. Canonical `KeyAdmitted` & `PreambleAdmitted` Predicates -/
+
+/-- Canonical single-source key admission record summarizing the structural, security-floor,
+and CertiFRI admissibility obligations checked by all host verifiers. -/
+structure KeyAdmissionSummary where
+  stage1Pinning : Bool
+  securityFloorOk : Bool
+  vkDigestOk : Bool
+  preprocessedTrailerOk : Bool
+  constraintsPlainOk : Bool
+  lookupsPlainOk : Bool
+  mainWidthOk : Bool
+  systemAdmissibleOk : Bool
+  pinningBudgetOk : Bool
+  circuits : Array CircuitView
+  deriving Repr
+
+/-- **Canonical Single-Source Key Admission Predicate (`KeyAdmitted`)**: a Protocol `v6`
+key is admitted iff stage-1 pinning, security floor, `vk_digest`, preprocessed trailer,
+`constraintsPlainOk`, `lookupsPlainOk`, `mainWidthOk`, `System.admissible`, and
+`Admissible.pinningOk` all hold. -/
+def KeyAdmitted (k : KeyAdmissionSummary) : Bool :=
+  k.stage1Pinning && k.securityFloorOk && k.vkDigestOk && k.preprocessedTrailerOk &&
+  k.constraintsPlainOk && k.lookupsPlainOk && k.mainWidthOk &&
+  k.systemAdmissibleOk && k.pinningBudgetOk && !systemHasForbiddenMemseg k.circuits
+
+/-- **Canonical External Dynamic VK Admission (`ExternalDynamicKeyAdmitted`)**: `KeyAdmitted`
+plus absence of any unsegmented ROM / witness-valued fixed-address circuit AND absence of
+any unsafe external dynamic VK weight shape (Finding 61 Vector 1, required for multi-shard
+Shape-17 `aggr_dynamic_link`). -/
+def ExternalDynamicKeyAdmitted (k : KeyAdmissionSummary) : Bool :=
+  KeyAdmitted k && !systemHasUnsegmentedRom k.circuits && !systemHasDynamicVkUnsafeWeight k.circuits
+
+/-- Canonical single-source batch preamble admission record. -/
+structure PreambleAdmissionSummary where
+  shards : Nat
+  rowCap : Nat
+  weightedRows : Nat
+  closurePairsOk : Bool
+  numClosurePairs : Nat
+  closureWidthsInKey : Bool
+  maxLogDegreeCap : Option Nat
+  deriving Repr
+
+/-- **Canonical Single-Source Preamble Admission Predicate (`PreambleAdmitted`)**:
+- `KeyAdmitted key`
+- `shards > 0`
+- `rowCap ≤ MAX_BATCH_ROWS` and `weightedRows ≤ rowCap`
+- `closurePairsOk`, `numClosurePairs ≤ shards * (romWidthsOfCircuits key.circuits).size`,
+  `closureWidthsInKey`
+- Unsegmented-ROM single-shard restriction: `systemHasUnsegmentedRom key.circuits → shards = 1`
+- Optional QROM preprocessed height cap (`∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2^cap`). -/
+def PreambleAdmitted (k : KeyAdmissionSummary) (p : PreambleAdmissionSummary) : Bool :=
+  let widths := romWidthsOfCircuits k.circuits
+  let prepCapOk := match p.maxLogDegreeCap with
+    | none => true
+    | some cap => k.circuits.all fun c => c.preprocessedHeight ≤ 2 ^ cap
+  KeyAdmitted k &&
+  decide (0 < p.shards) &&
+  decide (p.rowCap ≤ MAX_BATCH_ROWS) &&
+  decide (p.weightedRows ≤ p.rowCap) &&
+  p.closurePairsOk &&
+  decide (p.numClosurePairs ≤ p.shards * widths.size) &&
+  p.closureWidthsInKey &&
+  (!systemHasUnsegmentedRom k.circuits || p.shards == 1) &&
+  prepCapOk
+
+/-! ## 7. Algebraic & Structural Soundness Theorems -/
+
+/-- Evaluate an `Affine` expression over Goldilocks `p` given `(cur, next)` column assignments. -/
+def evalAffine (cur next : Nat → Nat) (a : Affine) : Nat :=
+  (a.terms.foldl (init := a.c) fun acc (k, coeff) =>
+    let v := if k % 2 == 0 then cur (k / 2) else next (k / 2)
+    acc + coeff * v) % GOLDILOCKS_P_NAT
+
+theorem evalAffine_constant (cur next : Nat → Nat) (c : Nat) :
+    evalAffine cur next (Affine.constant c) = c % GOLDILOCKS_P_NAT := by
+  simp [evalAffine, Affine.constant, gfMod]
+
+theorem evalAffine_mainCur (cur next : Nat → Nat) (col : Nat) :
+    evalAffine cur next (Affine.mainCur col) = cur col % GOLDILOCKS_P_NAT := by
+  simp [evalAffine, Affine.mainCur]
+
+theorem evalAffine_mainNext (cur next : Nat → Nat) (col : Nat) :
+    evalAffine cur next (Affine.mainNext col) = next col % GOLDILOCKS_P_NAT := by
+  have hdiv : (2 * col + 1) / 2 = col := by omega
+  simp [evalAffine, Affine.mainNext, Nat.mul_add_mod_self_left, hdiv]
+
+/-- Goldilocks `p = 2^64 - 2^32 + 1` is strictly greater than `2`. -/
+theorem goldilocks_p_gt_two : 2 < GOLDILOCKS_P_NAT := by decide
+
+/-- `#437` anti-wraparound bound (addition): two bounded non-negative send multiplicities
+`≤ MAX_NONNEG_SEND_BOUND = 2^30` can NEVER wrap modulo Goldilocks `p`. -/
+theorem nonneg_add_no_wrap {m1 m2 : Nat}
+    (h1 : m1 ≤ MAX_NONNEG_SEND_BOUND) (h2 : m2 ≤ MAX_NONNEG_SEND_BOUND) :
+    m1 + m2 < GOLDILOCKS_P_NAT := by
+  have hbound : 2 * MAX_NONNEG_SEND_BOUND < GOLDILOCKS_P_NAT := by decide
+  omega
+
+/-- `#437` / Beta-31 anti-wraparound bound (multiplication): the product of two bounded
+non-negative send multiplicities `≤ MAX_NONNEG_SEND_BOUND = 2^24` is `≤ 2^48 < p`, so it can
+NEVER wrap modulo Goldilocks `p` to a negative pull (`p - count`). -/
+theorem nonneg_mul_no_wrap {m1 m2 : Nat}
+    (h1 : m1 ≤ MAX_NONNEG_SEND_BOUND) (h2 : m2 ≤ MAX_NONNEG_SEND_BOUND) :
+    m1 * m2 < GOLDILOCKS_P_NAT := by
+  have hsq : MAX_NONNEG_SEND_BOUND * MAX_NONNEG_SEND_BOUND < GOLDILOCKS_P_NAT := by decide
+  exact Nat.lt_of_le_of_lt (Nat.mul_le_mul h1 h2) hsq
+
+/-- Beta-31 Vector 2 cross-row / cross-lookup anti-wraparound bound: across ALL shards, circuits,
+rows (`≤ MAX_BATCH_ROWS = 2^39`), and per-row send-bound sums (`≤ MAX_ROW_SEND_SUM = 2^24`), the
+total positive multiplicity sum is `≤ 2^63 < 2^64 - 2^32 + 1 = GOLDILOCKS_P_NAT`, so cross-row /
+cross-lookup Goldilocks wraparound to a forged negative pull (`p - count`) is mathematically
+impossible. -/
+theorem batch_send_sum_no_wrap {rows rowSum : Nat}
+    (hr : rows ≤ MAX_BATCH_ROWS) (hs : rowSum ≤ MAX_ROW_SEND_SUM) :
+    rows * rowSum < GOLDILOCKS_P_NAT := by
+  have hprod : MAX_BATCH_ROWS * MAX_ROW_SEND_SUM < GOLDILOCKS_P_NAT := by decide
+  exact Nat.lt_of_le_of_lt (Nat.mul_le_mul hr hs) hprod
+
+/-- Finding 59 Vector 1 weighted anti-wraparound theorem: when `rowSum` exceeds
+`MAX_ROW_SEND_SUM` and `w ≥ ⌈rowSum / MAX_ROW_SEND_SUM⌉` (as enforced by `circuitRowWeight`),
+any batch with `rows * w ≤ MAX_BATCH_ROWS` satisfies `rows * rowSum < GOLDILOCKS_P_NAT`. -/
+theorem weighted_batch_send_sum_no_wrap {rows w rowSum : Nat}
+    (hcap : rows * w ≤ MAX_BATCH_ROWS)
+    (hw : rowSum ≤ w * MAX_ROW_SEND_SUM) :
+    rows * rowSum < GOLDILOCKS_P_NAT := by
+  have h1 : rows * rowSum ≤ (rows * w) * MAX_ROW_SEND_SUM := by
+    calc rows * rowSum ≤ rows * (w * MAX_ROW_SEND_SUM) := Nat.mul_le_mul_left rows hw
+    _ = (rows * w) * MAX_ROW_SEND_SUM := (Nat.mul_assoc rows w MAX_ROW_SEND_SUM).symm
+  have h2 : (rows * w) * MAX_ROW_SEND_SUM < GOLDILOCKS_P_NAT :=
+    batch_send_sum_no_wrap hcap (Nat.le_refl _)
+  exact Nat.lt_of_le_of_lt h1 h2
+
+/-- Disjoint boolean sum soundness: if `a, b ∈ {0, 1}` and `a * b ≡ 0 (mod p)`, then
+`(a + b) % p ∈ {0, 1}`. -/
+theorem disjoint_bool_add_bool {a b : Nat}
+    (ha : a = 0 ∨ a = 1) (hb : b = 0 ∨ b = 1)
+    (hprod : (a * b) % GOLDILOCKS_P_NAT = 0) :
+    (a + b) % GOLDILOCKS_P_NAT = 0 ∨ (a + b) % GOLDILOCKS_P_NAT = 1 := by
+  rcases ha with rfl | rfl <;> rcases hb with rfl | rfl
+  · left; decide
+  · right; decide
+  · right; decide
+  · exfalso; revert hprod; decide
+
+/-- Activated complement soundness: if `a, b ∈ {0, 1}` and `(1 - a) * b ≡ 0 (mod p)`, then
+`(a - b) mod p ∈ {0, 1}` (and `b ≤ a`). -/
+theorem activated_complement_bool {a b : Nat}
+    (ha : a = 0 ∨ a = 1) (hb : b = 0 ∨ b = 1)
+    (hprod : ((1 + GOLDILOCKS_P_NAT - a) * b) % GOLDILOCKS_P_NAT = 0) :
+    (a + GOLDILOCKS_P_NAT - b) % GOLDILOCKS_P_NAT = 0 ∨
+      (a + GOLDILOCKS_P_NAT - b) % GOLDILOCKS_P_NAT = 1 := by
+  rcases ha with rfl | rfl <;> rcases hb with rfl | rfl
+  · left; decide
+  · exfalso; revert hprod; decide
+  · right; decide
+  · left; decide
+
+/-- Exhaustive boolean sum soundness (`BoolAnalysis` Rule 2c): if every term `x_j ∈ {0, 1}`
+and `x_j * (S - 1) = 0` whenever `x_j = 1`, then the sum `S` satisfies `S ∈ {0, 1}`. -/
+theorem exhaustive_bool_sum_bool {xs : List Nat}
+    (hbool : ∀ x ∈ xs, x = 0 ∨ x = 1)
+    (hexh : ∀ x ∈ xs, x = 1 → xs.sum = 1) :
+    xs.sum = 0 ∨ xs.sum = 1 := by
+  by_cases h1 : ∃ x ∈ xs, x = 1
+  · rcases h1 with ⟨x, hmem, rfl⟩
+    right; exact hexh 1 hmem rfl
+  · left
+    have hall0 : ∀ x ∈ xs, x = 0 := by
+      intro x hmem
+      rcases hbool x hmem with h0 | h1'
+      · exact h0
+      · exact False.elim (h1 ⟨x, hmem, h1'⟩)
+    clear hbool hexh h1
+    induction xs with
+    | nil => rfl
+    | cons y ys ih =>
+      simp only [List.sum_cons]
+      have hy : y = 0 := hall0 y (by simp)
+      have hys : ys.sum = 0 := ih (fun z hz => hall0 z (by simp [hz]))
+      omega
+
+/-- Every circuit has logical per-row weight at least `1`. -/
+theorem one_le_circuitRowWeight (c : CircuitView) : 1 ≤ circuitRowWeight c := by
+  unfold circuitRowWeight
+  have hw := one_le_circuitLanePullWeight c
+  cases circuitRomWidth? c with
+  | none => exact hw
+  | some w =>
+    dsimp only
+    split <;> split <;> first | exact hw | exact Nat.le_trans hw (Nat.le_max_right _ _)
+
+/-- Any canonical segmented `<ROM:w>` circuit (`circuitMemsegWidth? c = some w`) is NOT flagged
+as an unsegmented ROM circuit. -/
+theorem circuitHasUnsegmentedRomPull_of_memseg_some {c : CircuitView} {w : Nat}
+    (h : circuitMemsegWidth? c = some w) :
+    circuitHasUnsegmentedRomPull c = false := by
+  unfold circuitHasUnsegmentedRomPull
+  simp [h]
+
+/-- Any batch accepted by `PreambleAdmitted` for a key with an unsegmented ROM circuit has
+strictly `1` shard (`p.shards = 1`). -/
+theorem PreambleAdmitted_unsegmentedRom_one_shard
+    {k : KeyAdmissionSummary} {p : PreambleAdmissionSummary}
+    (h : PreambleAdmitted k p = true)
+    (hu : systemHasUnsegmentedRom k.circuits = true) :
+    p.shards = 1 := by
+  simp only [PreambleAdmitted, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+    beq_iff_eq] at h
+  rcases h.1.2 with hfalse | hone
+  · rw [hu] at hfalse; cases hfalse
+  · exact hone
+
+/-- Any batch accepted by `PreambleAdmitted` respects `KeyAdmitted`, `weightedRows ≤ rowCap ≤ MAX_BATCH_ROWS`,
+and the optional QROM preprocessed height cap `∀ c ∈ k.circuits, c.preprocessedHeight ≤ 2^cap`. -/
+theorem PreambleAdmitted_spec
+    {k : KeyAdmissionSummary} {p : PreambleAdmissionSummary}
+    (h : PreambleAdmitted k p = true) :
+    KeyAdmitted k = true ∧
+    0 < p.shards ∧
+    p.rowCap ≤ MAX_BATCH_ROWS ∧
+    p.weightedRows ≤ p.rowCap ∧
+    (∀ cap, p.maxLogDegreeCap = some cap →
+      ∀ c ∈ k.circuits.toList, c.preprocessedHeight ≤ 2 ^ cap) := by
+  simp only [PreambleAdmitted, Bool.and_eq_true, decide_eq_true_eq] at h
+  refine ⟨h.1.1.1.1.1.1.1.1, h.1.1.1.1.1.1.1.2, h.1.1.1.1.1.1.2, h.1.1.1.1.1.2, ?_⟩
+  intro cap hcap c hc
+  have hprep := h.2
+  rw [hcap] at hprep
+  have hall := Array.all_eq_true.mp hprep
+  have ⟨i, hi, hci⟩ := List.getElem_of_mem hc
+  have hmem := hall i (by simpa using hi)
+  have hle : k.circuits[i].preprocessedHeight ≤ 2 ^ cap := by simpa using hmem
+  have hci' : k.circuits[i] = c := by simpa using hci
+  rw [← hci']
+  exact hle
+
+/-- Any `KeyAdmitted` key is unconditionally free of forbidden non-canonical `MEMSEG = 16`
+lookups (Beta-31 Vector 1, holding even on single-shard batches). -/
+theorem KeyAdmitted_no_forbidden_memseg {k : KeyAdmissionSummary}
+    (h : KeyAdmitted k = true) :
+    systemHasForbiddenMemseg k.circuits = false := by
+  simp only [KeyAdmitted, Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact h.2
+
+/-- Any `ExternalDynamicKeyAdmitted` key is `KeyAdmitted`, free of unsegmented ROMs, and free of
+unsafe external dynamic VK weight shapes (Finding 61 Vector 1). -/
+theorem ExternalDynamicKeyAdmitted_spec {k : KeyAdmissionSummary}
+    (h : ExternalDynamicKeyAdmitted k = true) :
+    KeyAdmitted k = true ∧
+    systemHasUnsegmentedRom k.circuits = false ∧
+    systemHasDynamicVkUnsafeWeight k.circuits = false := by
+  simp only [ExternalDynamicKeyAdmitted, Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+end Ix.Cert.MultiStark.AdmissionSpec
+
+/-! ## Axiom Fences -/
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.nonneg_add_no_wrap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.nonneg_add_no_wrap
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.nonneg_mul_no_wrap' does not depend on any axioms -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.nonneg_mul_no_wrap
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.batch_send_sum_no_wrap' does not depend on any axioms -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.batch_send_sum_no_wrap
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.weighted_batch_send_sum_no_wrap' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.weighted_batch_send_sum_no_wrap
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.KeyAdmitted_no_forbidden_memseg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in #print axioms Ix.Cert.MultiStark.AdmissionSpec.KeyAdmitted_no_forbidden_memseg
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.disjoint_bool_add_bool' does not depend on any axioms -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.disjoint_bool_add_bool
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.activated_complement_bool' does not depend on any axioms -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.activated_complement_bool
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.exhaustive_bool_sum_bool' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.exhaustive_bool_sum_bool
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.one_le_circuitRowWeight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.one_le_circuitRowWeight
+
+/--
+info: 'Ix.Cert.MultiStark.AdmissionSpec.circuitHasUnsegmentedRomPull_of_memseg_some' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.circuitHasUnsegmentedRomPull_of_memseg_some
+
+/--
+info: 'Ix.Cert.MultiStark.AdmissionSpec.PreambleAdmitted_unsegmentedRom_one_shard' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.PreambleAdmitted_unsegmentedRom_one_shard
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.PreambleAdmitted_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.PreambleAdmitted_spec

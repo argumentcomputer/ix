@@ -11,11 +11,12 @@
 //!
 //! A circuit is compiled only when every member reads nothing but its own
 //! query row, recorded callee outputs and heights, the record's ROM cells,
-//! maps with a verified closed form and hints covered by
+//! maps with a verified closed form, advice arena reads, and hints covered by
 //! [`aiur::trace::describe::WORD_HINT_CONTRACT`]. Others are reported with a
 //! reason and stay on their runtime fallback. Compiled writers fill the depth
 //! pass's columns; the range-table uses of gap limbs are counted by the
 //! interpreter's pass at record upload, for every device circuit alike.
+#[cfg(feature = "emit")]
 use aiur::{
   bytecode::CheckedProgram,
   field::FieldBackend,
@@ -26,13 +27,18 @@ use aiur::{
 };
 
 pub mod bundle;
+#[cfg(feature = "emit")]
 mod closed;
+#[cfg(feature = "emit")]
 pub mod cuda;
+#[cfg(feature = "emit")]
 mod hints;
 
+#[cfg(feature = "emit")]
 pub use closed::ClosedForm;
 
 /// A checked program with its population description.
+#[cfg(feature = "emit")]
 pub struct Described {
   pub program: aiur::Program,
   pub description: PopulationDescription,
@@ -43,6 +49,7 @@ pub struct Described {
 /// Describes the population plans of `program` under `trace`. A trace with
 /// depth circuits needs a program that records call heights
 /// ([`CheckedProgram::track_depth`]).
+#[cfg(feature = "emit")]
 pub fn describe<B: FieldBackend<Word = u64>>(
   program: &CheckedProgram<B>,
   trace: TraceArtifact,

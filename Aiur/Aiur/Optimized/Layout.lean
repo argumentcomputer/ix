@@ -31,9 +31,17 @@ def resolveAliases [Field F] [DecidableEq F] (chip : ScopedChip F) : Except Stri
 
 namespace Degree
 
+private def exprKey : Polynomial F → Nat
+  | .const _ => 0
+  | .var id => id + 1
+  | .add a b | .sub a b | .mul a b =>
+      let left := exprKey a
+      if left == 0 then exprKey b else left
+
 structure State (F : Type) where
   chip : ScopedChip F
   cache : List (ScopeId × Polynomial F × Witness) := []
+  cacheIndex : Std.HashMap (ScopeId × Nat) (List (Polynomial F × Witness)) := {}
 
 abbrev Build (F : Type) := StateT (State F) (Except String)
 
@@ -44,14 +52,16 @@ def emit [Field F] [DecidableEq F] (scope : ScopeId) (expr : Polynomial F) : Bui
 
 /-- Reuse only definitions of total expressions in the very same scope. -/
 def materialize [Field F] [DecidableEq F] (scope : ScopeId) (expr : Polynomial F) : Build F (Polynomial F) := do
-  if let some (_, _, id) := (← get).cache.find? (fun (owner, value, _) => owner == scope && value == expr) then
-    return .var id
   let state ← get
+  let key := (scope, exprKey expr)
+  if let some (_, id) := (state.cacheIndex.getD key []).find? (fun (value, _) => value == expr) then
+    return .var id
   let id := state.chip.roles.size
   set { state with
     chip.roles := state.chip.roles.push (.auxiliary scope)
     chip.aliases := state.chip.aliases.push none
-    cache := (scope, expr, id) :: state.cache }
+    cache := (scope, expr, id) :: state.cache
+    cacheIndex := state.cacheIndex.insert key ((expr, id) :: state.cacheIndex.getD key []) }
   emit scope (.sub (.var id) expr)
   return .var id
 
@@ -133,6 +143,31 @@ def ScopedChip.canShare (chip : ScopedChip F) (left right : Witness) : Bool :=
       | _, _ => false
   | _, _ => false
 
+private def findShareableCol (cols : Array (Nat × List Path)) (ownerPath : Path)
+    (idx : Nat) : Option Nat :=
+  if h : idx < cols.size then
+    if cols[idx].2.all (ownerPath.exclusive ·) then some idx
+    else findShareableCol cols ownerPath (idx + 1)
+  else none
+termination_by cols.size - idx
+
+private def findShareableColAll (cols : Array (Nat × List Path)) (newPaths : List Path)
+    (idx : Nat) : Option Nat :=
+  if h : idx < cols.size then
+    if newPaths.all (fun p => cols[idx].2.all (p.exclusive ·)) then some idx
+    else findShareableColAll cols newPaths (idx + 1)
+  else none
+termination_by cols.size - idx
+
+private structure ChannelSlot where
+  channel : String := ""
+  resultType : Ty := .field
+  argShapes : List (Ty × Nat) := []
+  callPaths : List Path := []
+  resultWords : Array (List Witness) := #[]
+  count : Nat := 0
+  deriving Inhabited
+
 def allocateColumns (config : Config) (chip : ScopedChip F) : ColumnLayout := Id.run do
   let mut layout : ColumnLayout := ⟨Array.replicate chip.roles.size none, #[]⟩
   -- Removing an equation can leave its private witnesses in the logical ID
@@ -155,20 +190,214 @@ def allocateColumns (config : Config) (chip : ScopedChip F) : ColumnLayout := Id
             columnOf := layout.columnOf.set! id (some layout.occupants.size)
             occupants := layout.occupants.push [id] }
       | none => pure ()
+  -- Track only shareable (non-root) auxiliary columns as `(colIdx, paths)` and a
+  -- monotone scan cursor per owner scope: columns only grow more restrictive, so
+  -- an incompatible column can never become compatible with the same owner later.
+  let mut shareableCols : Array (Nat × List Path) := #[]
+  let mut colToShareIdx : Std.HashMap Nat Nat := {}
+  let auxOwnerPath? (id : Witness) : Option Path :=
+    if !live.contains id then none
+    else match chip.roles[id]? with
+      | some (.auxiliary owner) =>
+          match chip.scopes[owner]? with
+          | some sc => if sc.path.isEmpty then none else some sc.path
+          | none => none
+      | _ => none
+  -- Channel-aware call-result pre-allocation (`U4b`): align mutually-exclusive
+  -- calls on the same channel so `LookupMerging.CallSlot.Compatible` (`left.result
+  -- = right.result`) fires without column-shift misses, while reusing `shareableCols`
+  -- so remaining branch auxiliaries share the same physical columns with zero W1 bloat.
+  if config.shareAuxiliaries && config.mergeLookups && !chip.choices.isEmpty && chip.calls.size ≥ 2 then
+    let mut slots : Array ChannelSlot := #[]
+    for call in chip.calls do
+      let cPath : Path := ((chip.scopes[call.scope]?).map Scope.path).getD []
+      let argShapes := call.args.map fun w => (w.type, w.words.length)
+      let resWords := call.result.words.toArray
+      let mut joined : Option Nat := none
+      if !cPath.isEmpty && resWords.size > 0 then
+        for sIdx in List.range slots.size do
+          let sl := slots[sIdx]!
+          if sl.channel == call.channel && sl.resultType == call.result.type &&
+              sl.argShapes == argShapes && sl.resultWords.size == resWords.size &&
+              sl.callPaths.all (cPath.exclusive ·) then
+            -- Mirror `LookupCalls.insertCall`'s gap-exclusivity check across later slots.
+            let mut gapOk := true
+            for j in [sIdx + 1 : slots.size] do
+              if !(slots[j]!.callPaths.all (cPath.exclusive ·)) then
+                gapOk := false
+                break
+            if gapOk then
+              -- Check every word position can share a column with all existing witnesses in `sl`.
+              let mut wordsOk := true
+              for w in List.range resWords.size do
+                let id := resWords[w]!
+                let existing := sl.resultWords[w]!
+                if !existing.contains id then
+                  match auxOwnerPath? id with
+                  | none =>
+                      wordsOk := false
+                      break
+                  | some pNew =>
+                      for prevId in existing do
+                        match auxOwnerPath? prevId with
+                        | none =>
+                            wordsOk := false
+                            break
+                        | some pPrev =>
+                            if !pNew.exclusive pPrev then
+                              wordsOk := false
+                              break
+                      if !wordsOk then break
+              if wordsOk then
+                joined := some sIdx
+                break
+      match joined with
+      | some sIdx =>
+          let sl := slots[sIdx]!
+          let mut nextRW := sl.resultWords
+          for w in List.range resWords.size do
+            let id := resWords[w]!
+            let existing := nextRW[w]!
+            if !existing.contains id then
+              nextRW := nextRW.set! w (id :: existing)
+          slots := slots.set! sIdx { sl with
+            callPaths := cPath :: sl.callPaths
+            resultWords := nextRW
+            count := sl.count + 1 }
+      | none =>
+          slots := slots.push {
+            channel := call.channel
+            resultType := call.result.type
+            argShapes
+            callPaths := [cPath]
+            resultWords := resWords.map fun id => [id]
+            count := 1 }
+    -- Prioritize `>= 3`-way merges, then wider call results.
+    let multiSlots := (slots.toList.filter fun sl => sl.count ≥ 2 && sl.resultWords.size > 0).mergeSort
+      fun a b =>
+        if a.count != b.count then a.count > b.count
+        else a.resultWords.size ≥ b.resultWords.size
+    for sl in multiSlots do
+      -- Validate atomically across all word positions of this slot before mutating `layout`.
+      let mut slotOk := true
+      let mut seenIds : Std.HashSet Witness := {}
+      let mut wordPlans : Array (Option Nat × List Witness × List Path) :=
+        Array.emptyWithCapacity sl.resultWords.size
+      for w in List.range sl.resultWords.size do
+        let ws := sl.resultWords[w]!
+        let mut fixedCol : Option Nat := none
+        let mut unassigned : List Witness := []
+        let mut unassignedPaths : List Path := []
+        for id in ws do
+          if seenIds.contains id then
+            slotOk := false
+            break
+          seenIds := seenIds.insert id
+          match layout.columnOf[id]?.getD none with
+          | some c =>
+              match fixedCol with
+              | none => fixedCol := some c
+              | some c0 =>
+                  if c != c0 then
+                    slotOk := false
+                    break
+          | none =>
+              match auxOwnerPath? id with
+              | some p =>
+                  unassigned := id :: unassigned
+                  unassignedPaths := p :: unassignedPaths
+              | none =>
+                  slotOk := false
+                  break
+        if !slotOk then break
+        if !unassigned.isEmpty then
+          if let some c := fixedCol then
+            match colToShareIdx[c]? with
+            | some sIdx =>
+                let existingPaths := shareableCols[sIdx]!.2
+                if !unassignedPaths.all (fun p => existingPaths.all (p.exclusive ·)) then
+                  slotOk := false
+                  break
+            | none =>
+                slotOk := false
+                break
+        wordPlans := wordPlans.push (fixedCol, unassigned, unassignedPaths)
+      if slotOk then
+        for (fixedCol, unassigned, unassignedPaths) in wordPlans do
+          if unassigned.isEmpty then continue
+          match fixedCol with
+          | some c =>
+              if let some sIdx := colToShareIdx[c]? then
+                let (colIdx, paths) := shareableCols[sIdx]!
+                for id in unassigned do
+                  layout := {
+                    columnOf := layout.columnOf.set! id (some colIdx)
+                    occupants := layout.occupants.modify colIdx (id :: ·) }
+                shareableCols := shareableCols.set! sIdx (colIdx, unassignedPaths ++ paths)
+          | none =>
+              match findShareableColAll shareableCols unassignedPaths 0 with
+              | some sIdx =>
+                  let (colIdx, paths) := shareableCols[sIdx]!
+                  for id in unassigned do
+                    layout := {
+                      columnOf := layout.columnOf.set! id (some colIdx)
+                      occupants := layout.occupants.modify colIdx (id :: ·) }
+                  shareableCols := shareableCols.set! sIdx (colIdx, unassignedPaths ++ paths)
+              | none =>
+                  let colIdx := layout.occupants.size
+                  let newIdx := shareableCols.size
+                  layout := { layout with occupants := layout.occupants.push [] }
+                  for id in unassigned do
+                    layout := {
+                      columnOf := layout.columnOf.set! id (some colIdx)
+                      occupants := layout.occupants.modify colIdx (id :: ·) }
+                  shareableCols := shareableCols.push (colIdx, unassignedPaths)
+                  colToShareIdx := colToShareIdx.insert colIdx newIdx
+  let mut nextScan : Std.HashMap ScopeId Nat := {}
   for id in List.range chip.roles.size do
-    if let some (.auxiliary _) := chip.roles[id]? then
+    if (layout.columnOf[id]?.getD none).isSome then continue
+    if let some (.auxiliary owner) := chip.roles[id]? then
       if !live.contains id then continue
-      let candidate := if config.shareAuxiliaries then
-        layout.occupants.toList.findIdx (fun occupants => occupants.all (chip.canShare id))
-        else layout.occupants.size
-      if candidate < layout.occupants.size then
-        layout := {
-          columnOf := layout.columnOf.set! id (some candidate)
-          occupants := layout.occupants.modify candidate (id :: ·) }
-      else
+      if !config.shareAuxiliaries then
         layout := {
           columnOf := layout.columnOf.set! id (some layout.occupants.size)
           occupants := layout.occupants.push [id] }
+      else
+        match chip.scopes[owner]? with
+        | some ownerScope =>
+            let ownerPath := ownerScope.path
+            if ownerPath.isEmpty then
+              layout := {
+                columnOf := layout.columnOf.set! id (some layout.occupants.size)
+                occupants := layout.occupants.push [id] }
+            else
+              let start := nextScan.getD owner 0
+              match findShareableCol shareableCols ownerPath start with
+              | some idx =>
+                  match shareableCols[idx]? with
+                  | some (colIdx, paths) =>
+                      layout := {
+                        columnOf := layout.columnOf.set! id (some colIdx)
+                        occupants := layout.occupants.modify colIdx (id :: ·) }
+                      shareableCols := shareableCols.set! idx (colIdx, ownerPath :: paths)
+                      nextScan := nextScan.insert owner (idx + 1)
+                  | none =>
+                      let colIdx := layout.occupants.size
+                      layout := {
+                        columnOf := layout.columnOf.set! id (some colIdx)
+                        occupants := layout.occupants.push [id] }
+              | none =>
+                  let colIdx := layout.occupants.size
+                  let newIdx := shareableCols.size
+                  layout := {
+                    columnOf := layout.columnOf.set! id (some colIdx)
+                    occupants := layout.occupants.push [id] }
+                  shareableCols := shareableCols.push (colIdx, [ownerPath])
+                  nextScan := nextScan.insert owner (newIdx + 1)
+        | none =>
+            layout := {
+              columnOf := layout.columnOf.set! id (some layout.occupants.size)
+              occupants := layout.occupants.push [id] }
   return layout
 
 def ColumnLayout.column (layout : ColumnLayout) (id : Witness) : Circuit.Var :=

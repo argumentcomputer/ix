@@ -15,7 +15,7 @@ namespace Tests.Ix.SpecDigestRendering
 
 open Ix.Kernel
 
-def renderedPath : System.FilePath := "IxVM/IxVM/Source/KernelRoleSpec.lean"
+def renderedPath : System.FilePath := "IxVM_A/IxVM_A/Source/KernelRoleSpec.lean"
 
 /-- `xs` with its first two entries swapped. -/
 def swapFirstTwo {α : Type} : List α → List α

@@ -72,7 +72,7 @@ Configuration and results cross the FFI as typed records
 
 ## In-process prover
 
-`ix` reaches the prover through Lean FFI (`Ix/FormalProver.lean`, adapter
+`ix` reaches the prover through Lean FFI (`Ix/Prover/FormalProver.lean`, adapter
 `crates/ffi/src/formal.rs`):
 
 | Call | Rust | Used by |
@@ -310,4 +310,4 @@ verification. On a single GPU, `--devices 0,0` runs two lanes on one device
 (the test opt-in `IX_PROVER_SHARED_DEVICES=1`, which `ix prove --lanes N`
 also honors by placing every lane on the starting device). `IX_TEST_CUDA=1`
 enables the one-device controller gate in `Scripts/CheckFormal.lean`. Hardware results
-are recorded in [GPU validation](formal-aiur-gpu-validation.md).
+are recorded in [GPU validation](archive/formal-aiur-gpu-validation.md).

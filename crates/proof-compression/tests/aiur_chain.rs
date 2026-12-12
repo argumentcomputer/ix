@@ -10,7 +10,7 @@ use ix_proof_compression::{
     kzg::VerifyingKey,
     kzg_advice as wire,
   },
-  pipeline::SetupConfig,
+  kzg::setup::SetupConfig,
 };
 use multi_stark::{
   batch::ShardInput,
@@ -33,7 +33,7 @@ fn root_input() -> Input {
   let mut message = vec![one.clone(), Expr::constant(Val::ZERO)];
   message.extend((0..16).map(Expr::main));
   let (system, key) = System::new(
-    GoldilocksBlake3V6Config::new(cp, fp),
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
     vec![CircuitInputs {
       main_width: 16,
       constraints: vec![Expr::main(0) * Expr::main(0) - Expr::main(1)],

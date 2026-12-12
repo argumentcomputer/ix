@@ -1,0 +1,1870 @@
+import IxCC.Exe.Cert.Proof
+import IxCC.Shape.Src.Hook
+import IxCC.Shape.Src.Produce
+import IxCC.Shape.Src.ProduceT
+import IxCC.Shape.Src.ByteCheckT
+import IxCC.Ground.Pipeline
+
+/-! # HOOK (a) Shape & HOOK (b) Grounding Enforcement for `.ix.cert` Executables (`IxCC.Exe.CertShaped`)
+
+Strengthens `IxCC.Exe.Cert.verifyExeBytes` with production HOOK (a) shape verification
+(`checkArtifactShape`, `checkAllRootsShape`, `verifyExeBytesShaped`) and production
+HOOK (b) kernel-meaning grounding verification (`checkArtifactGrounded`,
+`verifyExeBytesGrounded`, `verifyExeBytesCertified`) without modifying `verifyExeBytes` or
+introducing an import cycle with `IxCC.Shape.Progress`:
+
+- `checkArtifactShape` / `checkAllRootsShape`: verifies the untrusted shape producer's
+  certificate on the replayed `Recheck.Artifact` via `SrcShape.certOk` and `SrcShape.rootOk`
+  (zero-RC / immortal) or `SrcShape.natRootOk` (plain-RC).
+- `checkArtifactGrounded`: runs production `IxCC.Correct.groundShapeCheck` (zero-RC /
+  immortal) or `IxCC.Correct.groundShapeCheckRc` (plain-RC) on the exact replayed artifact
+  and shape certificate, failing closed on `--bignat`, `--opt`, and `--machine`.
+- `verifyExeBytesShaped` / `verifyExeBytesGrounded` / `verifyExeBytesCertified`: single-pass
+  `.ix.cert` Mode `0x01` / `0x02` verifiers with anti-downgrade `CertLevel` enforcement
+  (used by `ixcc verify-exe`), failing closed on BigNat and any check refusal.
+- `verifyExeBytesShaped_sound_at` / `verifyExeBytesGrounded_sound`: end-to-end soundness
+  parametric in arbitrary kernel `limits`. -/
+
+set_option autoImplicit false
+
+namespace IxCC.Exe.Cert
+
+open IxCC.Recheck
+open IxCC.X86.Exe.Cert
+
+/-! ## Definitions -/
+
+/-- **HOOK (a): production shape decision on a replayed `Recheck.Artifact`** at the
+executable's parameter count (`arity` for `.plain`, `2` for `.machine`). Checks the
+untrusted producer's shape certificate with `SrcShape.certOk` and `SrcShape.rootOk`
+(zero-RC / immortal) or `SrcShape.natRootOk` (plain-RC), eliminating the
+"source goes wrong" escape (`checkArtifactShape_immortal_notWrong`,
+`checkArtifactShape_plainRc_checks`). -/
+def checkArtifactShape (policy : CompilePolicy) (kind : ExeKind) (arity : Nat)
+    (a : Recheck.Artifact) : Except Err SrcShape.Cert :=
+  match kind with
+  | .bytes =>
+    .error { stage := .cert, code := "shape.kind",
+             message := "stdin executables use the byte-root shape verifier" }
+  | .plain | .machine =>
+  let n := match kind with | .plain => arity | .machine => 2 | .bytes => 1
+  let sc := SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))
+  if 4000 < sc.insts.length then
+    .error { stage := .cert, code := "shape.large",
+             message := s!"the shape producer proposed {sc.insts.length} instances (at most 4000)" }
+  else if SrcShape.certOk a.src sc then
+    match policy with
+    | .plainRc =>
+      if SrcShape.natRootOk a.src sc 0 n then .ok sc
+      else .error { stage := .cert, code := "shape.root",
+                    message := s!"root 0 is not a Nat root of the plain-RC shape certificate at {n} parameters" }
+    | .immortal | .zeroRc =>
+      if SrcShape.rootOk a.front sc 0 n then .ok sc
+      else .error { stage := .cert, code := "shape.root",
+                    message := s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters" }
+  else
+    .error { stage := .cert, code := "shape.cert",
+             message := "the shape certificate does not check" }
+
+/-- **HOOK (a) across EVERY exported root** of a replayed `Recheck.Artifact` (for multi-root
+`-o` objects under `--shape-only` / `--strict-shape`). -/
+def checkAllRootsShape (policy : CompilePolicy) (a : Recheck.Artifact) : Except Err SrcShape.Cert := do
+  if a.roots.isEmpty then
+    throw { stage := .cert, code := "shape.root", message := "artifact has no roots" }
+  let sc := SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))
+  if 4000 < sc.insts.length then
+    throw { stage := .cert, code := "shape.large",
+            message := s!"the shape producer proposed {sc.insts.length} instances (at most 4000)" }
+  unless SrcShape.certOk a.src sc do
+    throw { stage := .cert, code := "shape.cert", message := "the shape certificate does not check" }
+  for i in [:a.roots.length] do
+    let n := (a.roots[i]?.map (·.params)).getD 0
+    match policy with
+    | .plainRc =>
+      unless SrcShape.natRootOk a.src sc i n do
+        throw { stage := .cert, code := "shape.root",
+                message := s!"root {i} is not a Nat root of the plain-RC shape certificate at {n} parameters" }
+    | .immortal | .zeroRc =>
+      unless SrcShape.rootOk a.front sc i n do
+        throw { stage := .cert, code := "shape.root",
+                message := s!"root {i} is not a Nat or enumeration root of the shape certificate at {n} parameters" }
+  pure sc
+
+/-- **HOOK (b): production kernel-meaning grounding decision on a replayed artifact.**
+Runs `IxCC.Correct.groundShapeCheck` (zero-RC / immortal) or `groundShapeCheckRc` (plain-RC)
+against the exact shape certificate `sc` already verified by HOOK (a). Fails closed on
+machine executables, `--bignat`, and `--opt` (none of which have a Tier1 grounding theorem). -/
+def checkArtifactGrounded (cfg : Recheck.Config) (inp : Recheck.Input)
+    (policy : CompilePolicy) (target : Ixon.Address) (kind : ExeKind)
+    (certText : String) (a : Recheck.Artifact) (sc : SrcShape.Cert) :
+    Except Err IxCC.Correct.Abi := do
+  match kind with
+  | .machine =>
+    throw { stage := .cert, code := "ground.kind",
+            message := "HOOK (b) grounding covers plain executables only (use --shape-only for machines)" }
+  | .bytes =>
+    throw { stage := .cert, code := "ground.kind",
+            message := "stdin executables use the byte-root grounding verifier" }
+  | .plain =>
+    if BigNatReplay.isBigNatCertText certText then
+      throw (Exe.err "exe.cert.bignat"
+        "HOOK (b) grounding refuses BigNat certificates (use --uncertified / --replay-only)")
+    if OptReplay.isOptCertText certText || OptReplay.isRcOptCertText certText then
+      throw { stage := .cert, code := "ground.opt",
+              message := "HOOK (b) grounding does not yet cover --opt certificates (use --shape-only for escape-free shape)" }
+    match policy with
+    | .immortal | .zeroRc =>
+      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.ground" e.render
+      match IxCC.Correct.groundShapeCheck inp cert a sc target with
+      | .ok abi => pure abi
+      | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
+    | .plainRc =>
+      let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.ground" e
+      let rcArt ← Recheck.RcReplay.runUnified cfg inp.program cert
+      match IxCC.Correct.groundShapeCheckRc inp cert rcArt sc target with
+      | .ok abi => pure abi
+      | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
+
+/-- Summary of a certified executable that passed both full `.ix.cert` verification and
+HOOK (a) (`checkArtifactShape`), eliminating the "source goes wrong" escape. -/
+structure VerifiedExeShaped where
+  verified : VerifiedExe
+  shapeCert : SrcShape.Cert
+
+/-- Summary of a grounded certified executable that passed full `.ix.cert` verification,
+HOOK (a) (`checkArtifactShape`), AND HOOK (b) (`checkArtifactGrounded`), establishing
+kernel-meaning `Admits ∧ LayoutIs ∧ Tier1 ∧ Tier2`. -/
+structure VerifiedExeGrounded where
+  verified : VerifiedExe
+  shapeCert : SrcShape.Cert
+  abi : IxCC.Correct.Abi
+
+/-- Unified verification result returned by `verifyExeBytesCertified`, carrying the
+enforced certification level (`≥ minLevel` and `= embedded certLevel`). -/
+structure VerifiedExeCertified where
+  verified : VerifiedExe
+  enforcedLevel : CertLevel
+  shapeCert? : Option SrcShape.Cert := none
+  abi? : Option IxCC.Correct.Abi := none
+
+/-- **Strict single-pass `.ix.cert` verifier with HOOK (a) shape enforcement**
+(`ixcc verify-exe --certified` / `--strict-shape`). Runs the exact same Mode `0x01` /
+`0x02` checks as `verifyExeBytes` (with empty `BigNatTrust := {}` so unproved `--bignat`
+executables fail closed), then enforces `checkArtifactShape` on the replayed
+`Recheck.Artifact` before accepting. -/
+def verifyExeBytesShaped (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err VerifiedExeShaped := do
+  let (coreSz, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
+    Exe.err "exe.cert.trailer" e.render
+  let mode ← (payloadModeOf payloadBytes).mapError fun e =>
+    Exe.err "exe.cert.payload" e.render
+  if mode == modeRecheck then do
+    let payload ← (Payload.decode payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePass cfg inp claim certText limits {}
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let expectedCore ← rebuildExpectedCore a payload.exeKind layout
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let sc ← checkArtifactShape claim.policy payload.exeKind claim.abiArity a
+    let isBn := (claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText
+    let bnDig? :=
+      if isBn then
+        match BigNatReplay.BigNatReplayCert.ofText certText with
+        | .ok c => some c.bigNatLibDigest
+        | .error _ => none
+      else none
+    pure {
+      verified := {
+        claim
+        exeKind := payload.exeKind
+        layout
+        rootNames := payload.rootNames
+        coreSize := expectedCore.size
+        payloadSize := payloadBytes.size
+        objectSize := a.object.size
+        certMode := modeRecheck
+        certLevel := payload.certLevel
+        isBigNat := isBn
+        bigNatLibDigest? := bnDig?
+      }
+      shapeCert := sc
+    }
+  else if mode == modeSuccinct then do
+    let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let () ← requireBool (m02.certKind == .soundness)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 production certKind is not yet supported (fail closed)")
+    let () ← requireBool m02.proofBytes.isEmpty
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 non-empty proofBytes rejected until cryptographic proof verification is wired in")
+    let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
+    let () ← requireBool (m02.certLevel == payload.certLevel)
+      (Exe.err "exe.cert.level"
+        "mode 0x02 header certLevel disagrees with inner bundle certLevel")
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert mode 0x02 bundle")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let roleTableAddr ← optionToExcept
+      (Exe.err "exe.cert.env" "mode 0x02 claim must carry a roleTable address")
+      claim.roleTable
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePass cfg inp claim certText limits {}
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let expectedCore ← rebuildExpectedCore a payload.exeKind layout
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let metrics := IxCC.computeQualityMetrics a expectedCore (policyTierOf claim.policy)
+    let () ← requireBool
+      (IxCC.checkMode02Header m02 expectedCore claim.env roleTableAddr claim.target layout metrics)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 header (coreHash/claim/layout/metrics) does not match verified executable")
+    let sc ← checkArtifactShape claim.policy payload.exeKind claim.abiArity a
+    let isBn := (claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText
+    let bnDig? :=
+      if isBn then
+        match BigNatReplay.BigNatReplayCert.ofText certText with
+        | .ok c => some c.bigNatLibDigest
+        | .error _ => none
+      else none
+    pure {
+      verified := {
+        claim
+        exeKind := payload.exeKind
+        layout
+        rootNames := payload.rootNames
+        coreSize := expectedCore.size
+        payloadSize := payloadBytes.size
+        objectSize := a.object.size
+        certMode := modeSuccinct
+        certLevel := payload.certLevel
+        coreHash? := some m02.coreHash
+        metrics? := some metrics
+        mode02? := some m02
+        isBigNat := isBn
+        bigNatLibDigest? := bnDig?
+      }
+      shapeCert := sc
+    }
+  else
+    throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
+/-- **Strict single-pass `.ix.cert` verifier with HOOK (a) shape AND HOOK (b) grounding
+enforcement** (default `ixcc verify-exe` / `--certified`). Runs the exact same Mode `0x01` /
+`0x02` checks as `verifyExeBytesShaped` (with `BigNatTrust := {}`), then runs
+`checkArtifactGrounded` (`groundShapeCheck` / `groundShapeCheckRc`) on the exact replayed
+artifact and shape certificate. -/
+def verifyExeBytesGrounded (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err VerifiedExeGrounded := do
+  let (coreSz, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
+    Exe.err "exe.cert.trailer" e.render
+  let mode ← (payloadModeOf payloadBytes).mapError fun e =>
+    Exe.err "exe.cert.payload" e.render
+  if mode == modeRecheck then do
+    let payload ← (Payload.decode payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePass cfg inp claim certText limits {}
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let expectedCore ← rebuildExpectedCore a payload.exeKind layout
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let sc ← checkArtifactShape claim.policy payload.exeKind claim.abiArity a
+    let abi ← checkArtifactGrounded cfg inp claim.policy claim.target payload.exeKind certText a sc
+    let isBn := (claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText
+    let bnDig? :=
+      if isBn then
+        match BigNatReplay.BigNatReplayCert.ofText certText with
+        | .ok c => some c.bigNatLibDigest
+        | .error _ => none
+      else none
+    pure {
+      verified := {
+        claim
+        exeKind := payload.exeKind
+        layout
+        rootNames := payload.rootNames
+        coreSize := expectedCore.size
+        payloadSize := payloadBytes.size
+        objectSize := a.object.size
+        certMode := modeRecheck
+        certLevel := payload.certLevel
+        isBigNat := isBn
+        bigNatLibDigest? := bnDig?
+      }
+      shapeCert := sc
+      abi
+    }
+  else if mode == modeSuccinct then do
+    let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let () ← requireBool (m02.certKind == .soundness)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 production certKind is not yet supported (fail closed)")
+    let () ← requireBool m02.proofBytes.isEmpty
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 non-empty proofBytes rejected until cryptographic proof verification is wired in")
+    let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
+    let () ← requireBool (m02.certLevel == payload.certLevel)
+      (Exe.err "exe.cert.level"
+        "mode 0x02 header certLevel disagrees with inner bundle certLevel")
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert mode 0x02 bundle")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let roleTableAddr ← optionToExcept
+      (Exe.err "exe.cert.env" "mode 0x02 claim must carry a roleTable address")
+      claim.roleTable
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePass cfg inp claim certText limits {}
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let expectedCore ← rebuildExpectedCore a payload.exeKind layout
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let metrics := IxCC.computeQualityMetrics a expectedCore (policyTierOf claim.policy)
+    let () ← requireBool
+      (IxCC.checkMode02Header m02 expectedCore claim.env roleTableAddr claim.target layout metrics)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 header (coreHash/claim/layout/metrics) does not match verified executable")
+    let sc ← checkArtifactShape claim.policy payload.exeKind claim.abiArity a
+    let abi ← checkArtifactGrounded cfg inp claim.policy claim.target payload.exeKind certText a sc
+    let isBn := (claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText
+    let bnDig? :=
+      if isBn then
+        match BigNatReplay.BigNatReplayCert.ofText certText with
+        | .ok c => some c.bigNatLibDigest
+        | .error _ => none
+      else none
+    pure {
+      verified := {
+        claim
+        exeKind := payload.exeKind
+        layout
+        rootNames := payload.rootNames
+        coreSize := expectedCore.size
+        payloadSize := payloadBytes.size
+        objectSize := a.object.size
+        certMode := modeSuccinct
+        certLevel := payload.certLevel
+        coreHash? := some m02.coreHash
+        metrics? := some metrics
+        mode02? := some m02
+        isBigNat := isBn
+        bigNatLibDigest? := bnDig?
+      }
+      shapeCert := sc
+      abi
+    }
+  else
+    throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
+/-- Extract the certification level recorded in a `.ix.cert` trailer (Mode `0x01` or `0x02`),
+rejecting mismatches between a Mode `0x02` header and its inner bundle. -/
+def trailerCertLevel (exeBytes : ByteArray) : Except Err CertLevel := do
+  let (_, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
+    Exe.err "exe.cert.trailer" e.render
+  let mode ← (payloadModeOf payloadBytes).mapError fun e =>
+    Exe.err "exe.cert.payload" e.render
+  if mode == modeRecheck then
+    let payload ← (Payload.decode payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    pure payload.certLevel
+  else if mode == modeSuccinct then
+    let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
+    unless m02.certLevel == payload.certLevel do
+      throw (Exe.err "exe.cert.level"
+        "mode 0x02 header certLevel disagrees with inner bundle certLevel")
+    pure payload.certLevel
+  else
+    throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
+/-- **HOOK (a) for standard-input `ByteArray` executables (`checkArtifactShapeBytes`)**:
+runs the untrusted trap-allowing array shape producer `Produce.produceAllT` (falling back to
+`Produce.produceAll` for un-arrayified towers) and verifies `SrcShape.certOkT` +
+`SrcShape.byteRootOkT`, eliminating the stuck-source escape (`checkArtifactShapeBytes_notStuck`). -/
+def checkArtifactShapeBytes (a : Recheck.Artifact) : Except Err SrcShape.Cert := do
+  let r0 ← optionToExcept
+    (Exe.err "shape.root" "stdin artifact has no exported root")
+    a.roots.head?
+  let ids ← optionToExcept
+    (Exe.err "shape.root" "stdin artifact root 0 does not have a ByteArray parameter")
+    (Exe.rootByteArrayIds? a.src r0)
+  let scT := SrcShape.Produce.produceAllT a.src (a.src.roots.map (·.2))
+  if scT.insts.length ≤ 4000 && SrcShape.certOkT a.src scT && SrcShape.byteRootOkT a.front scT ids then
+    pure scT
+  else
+    let sc := SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))
+    if sc.insts.length ≤ 4000 && SrcShape.certOkT a.src sc && SrcShape.byteRootOkT a.front sc ids then
+      pure sc
+    else if 4000 < scT.insts.length then
+      throw { stage := .cert, code := "shape.large",
+              message := s!"the shape producer proposed {scT.insts.length} instances (at most 4000)" }
+    else if !SrcShape.certOkT a.src scT then
+      throw { stage := .cert, code := "shape.cert",
+              message := "the trap-allowing stdin shape certificate does not check" }
+    else
+      throw { stage := .cert, code := "shape.root",
+              message := "root 0 is not a ByteArray -> Nat | Enum root of the stdin shape certificate" }
+
+/-- Extract the relevance annotation from any non-BigNat certificate text (`ixcc/cert/1`,
+`ixcc/opt-cert/1`, `ixcc/rc-cert/2`, `ixcc/rc-opt-cert/1`). -/
+def relevanceOfCertText (policy : CompilePolicy) (certText : String) :
+    Except Err Src.Relevance.Ann :=
+  match policy with
+  | .immortal | .zeroRc =>
+    if OptReplay.isOptCertText certText then
+      (OptReplay.OptReplayCert.ofText certText).mapError (Exe.err "exe.cert.ground") |>.map
+        (·.base.relevance)
+    else
+      (Recheck.Cert.ofText certText).mapError (fun e => Exe.err "exe.cert.ground" e.render) |>.map
+        (·.relevance)
+  | .plainRc =>
+    if OptReplay.isRcOptCertText certText then
+      (OptReplay.RcOptReplayCert.ofText certText).mapError (Exe.err "exe.cert.ground") |>.map
+        (·.rc.base.relevance)
+    else
+      (Recheck.RcReplay.Cert.ofText certText).mapError (Exe.err "exe.cert.ground") |>.map
+        (·.base.relevance)
+
+/-- **HOOK (b) for standard-input `ByteArray` executables (`checkArtifactGroundedBytes`)**:
+runs production `IxCC.Correct.groundShapeCheckStdinA` (Route M `LetTyped` + F6a `Array`) across
+all four certified stdin paths (zero-RC / immortal, plain-RC, zero-RC `--opt`, plain-RC `--opt`),
+failing closed on BigNat and any grounding refusal. -/
+def checkArtifactGroundedBytes (inp : Recheck.Input) (policy : CompilePolicy)
+    (target : Ixon.Address) (certText : String) (a : Recheck.Artifact) (sc : SrcShape.Cert) :
+    Except Err IxCC.Correct.Abi := do
+  if BigNatReplay.isBigNatCertText certText then
+    throw (Exe.err "exe.cert.bignat"
+      "HOOK (b) stdin grounding refuses BigNat certificates")
+  let r0 ← optionToExcept
+    (Exe.err "ground.root" "stdin artifact has no exported root")
+    a.roots.head?
+  let ids ← optionToExcept
+    (Exe.err "ground.root" "stdin artifact root 0 does not have a ByteArray parameter")
+    (Exe.rootByteArrayIds? a.src r0)
+  let ann ← relevanceOfCertText policy certText
+  match IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0) ids sc target with
+  | .ok abi => pure abi
+  | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
+
+/-- **Strict single-pass `.ix.cert` verifier with HOOK (a) shape enforcement for standard-input
+`ByteArray` executables** (Mode `0x01` and Mode `0x02`). -/
+def verifyExeBytesShapedBytes (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err VerifiedExeShaped := do
+  let (coreSz, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
+    Exe.err "exe.cert.trailer" e.render
+  let mode ← (payloadModeOf payloadBytes).mapError fun e =>
+    Exe.err "exe.cert.payload" e.render
+  if mode == modeRecheck then do
+    let payload ← (Payload.decode payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let () ← requireBool (payload.exeKind == .bytes)
+      (Exe.err "exe.cert.kind" "not a standard-input executable")
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePassBytes cfg inp claim certText limits
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
+    let expectedCore := certExe.checked.bytes
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let sc ← checkArtifactShapeBytes a
+    pure {
+      verified := {
+        claim
+        exeKind := payload.exeKind
+        layout
+        rootNames := payload.rootNames
+        coreSize := expectedCore.size
+        payloadSize := payloadBytes.size
+        objectSize := a.object.size
+        certMode := modeRecheck
+        certLevel := payload.certLevel
+      }
+      shapeCert := sc
+    }
+  else if mode == modeSuccinct then do
+    let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let () ← requireBool (m02.certKind == .soundness)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 production certKind is not yet supported (fail closed)")
+    let () ← requireBool m02.proofBytes.isEmpty
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 non-empty proofBytes rejected until cryptographic proof verification is wired in")
+    let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
+    let () ← requireBool (payload.exeKind == .bytes)
+      (Exe.err "exe.cert.kind" "not a standard-input executable")
+    let () ← requireBool (m02.certLevel == payload.certLevel)
+      (Exe.err "exe.cert.level"
+        "mode 0x02 header certLevel disagrees with inner bundle certLevel")
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert mode 0x02 bundle")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let roleTableAddr ← optionToExcept
+      (Exe.err "exe.cert.env" "mode 0x02 claim must carry a roleTable address")
+      claim.roleTable
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePassBytes cfg inp claim certText limits
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
+    let expectedCore := certExe.checked.bytes
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let metrics := IxCC.computeQualityMetrics a expectedCore (policyTierOf claim.policy)
+    let () ← requireBool
+      (IxCC.checkMode02Header m02 expectedCore claim.env roleTableAddr claim.target layout metrics)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 header (coreHash/claim/layout/metrics) does not match verified executable")
+    let sc ← checkArtifactShapeBytes a
+    pure {
+      verified := {
+        claim
+        exeKind := payload.exeKind
+        layout
+        rootNames := payload.rootNames
+        coreSize := expectedCore.size
+        payloadSize := payloadBytes.size
+        objectSize := a.object.size
+        certMode := modeSuccinct
+        certLevel := payload.certLevel
+        coreHash? := some m02.coreHash
+        metrics? := some metrics
+        mode02? := some m02
+      }
+      shapeCert := sc
+    }
+  else
+    throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
+/-- **Strict single-pass `.ix.cert` verifier with HOOK (a) shape AND HOOK (b) Route M + Array
+grounding enforcement for standard-input `ByteArray` executables** (Mode `0x01` and Mode `0x02`). -/
+def verifyExeBytesGroundedBytes (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err VerifiedExeGrounded := do
+  let (coreSz, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
+    Exe.err "exe.cert.trailer" e.render
+  let mode ← (payloadModeOf payloadBytes).mapError fun e =>
+    Exe.err "exe.cert.payload" e.render
+  if mode == modeRecheck then do
+    let payload ← (Payload.decode payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let () ← requireBool (payload.exeKind == .bytes)
+      (Exe.err "exe.cert.kind" "not a standard-input executable")
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePassBytes cfg inp claim certText limits
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
+    let expectedCore := certExe.checked.bytes
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let sc ← checkArtifactShapeBytes a
+    let abi ← checkArtifactGroundedBytes inp claim.policy claim.target certText a sc
+    pure {
+      verified := {
+        claim
+        exeKind := payload.exeKind
+        layout
+        rootNames := payload.rootNames
+        coreSize := expectedCore.size
+        payloadSize := payloadBytes.size
+        objectSize := a.object.size
+        certMode := modeRecheck
+        certLevel := payload.certLevel
+      }
+      shapeCert := sc
+      abi
+    }
+  else if mode == modeSuccinct then do
+    let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let () ← requireBool (m02.certKind == .soundness)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 production certKind is not yet supported (fail closed)")
+    let () ← requireBool m02.proofBytes.isEmpty
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 non-empty proofBytes rejected until cryptographic proof verification is wired in")
+    let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
+    let () ← requireBool (payload.exeKind == .bytes)
+      (Exe.err "exe.cert.kind" "not a standard-input executable")
+    let () ← requireBool (m02.certLevel == payload.certLevel)
+      (Exe.err "exe.cert.level"
+        "mode 0x02 header certLevel disagrees with inner bundle certLevel")
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert mode 0x02 bundle")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let roleTableAddr ← optionToExcept
+      (Exe.err "exe.cert.env" "mode 0x02 claim must carry a roleTable address")
+      claim.roleTable
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePassBytes cfg inp claim certText limits
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
+    let expectedCore := certExe.checked.bytes
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let metrics := IxCC.computeQualityMetrics a expectedCore (policyTierOf claim.policy)
+    let () ← requireBool
+      (IxCC.checkMode02Header m02 expectedCore claim.env roleTableAddr claim.target layout metrics)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 header (coreHash/claim/layout/metrics) does not match verified executable")
+    let sc ← checkArtifactShapeBytes a
+    let abi ← checkArtifactGroundedBytes inp claim.policy claim.target certText a sc
+    pure {
+      verified := {
+        claim
+        exeKind := payload.exeKind
+        layout
+        rootNames := payload.rootNames
+        coreSize := expectedCore.size
+        payloadSize := payloadBytes.size
+        objectSize := a.object.size
+        certMode := modeSuccinct
+        certLevel := payload.certLevel
+        coreHash? := some m02.coreHash
+        metrics? := some metrics
+        mode02? := some m02
+      }
+      shapeCert := sc
+      abi
+    }
+  else
+    throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
+/-- **Anti-downgrade certification-level verifier used by `ixcc verify-exe`**:
+reads the embedded `certLevel` from the `.ix.cert` trailer, refuses fail-closed if
+`embeddedLevel < minLevel`, and verifies at `embeddedLevel` (never downgrading a
+`.grounded` or `.shaped` executable to a weaker check). Dispatches standard-input
+(`ExeKind.bytes`) executables to `verifyExeBytesGroundedBytes` / `verifyExeBytesShapedBytes`. -/
+def verifyExeBytesCertified (minLevel : CertLevel) (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (bigNatTrust : BigNatTrust := {}) : Except Err VerifiedExeCertified := do
+  let embedded ← trailerCertLevel exeBytes
+  if embedded.rank < minLevel.rank then
+    throw (Exe.err "exe.cert.level"
+      s!"executable carries certification level {embedded.render}, below required {minLevel.render} \
+        (pass --shape-only or --uncertified to accept a weaker level)")
+  let isBytes := isBytesExePayload exeBytes
+  match embedded with
+  | .grounded =>
+    let vg ← if isBytes then verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits
+             else verifyExeBytesGrounded exeBytes extEnv? extEq? limits
+    pure { verified := vg.verified, enforcedLevel := .grounded,
+           shapeCert? := some vg.shapeCert, abi? := some vg.abi }
+  | .shaped =>
+    let vs ← if isBytes then verifyExeBytesShapedBytes exeBytes extEnv? extEq? limits
+             else verifyExeBytesShaped exeBytes extEnv? extEq? limits
+    pure { verified := vs.verified, enforcedLevel := .shaped,
+           shapeCert? := some vs.shapeCert, abi? := none }
+  | .replayOnly =>
+    let v ← verifyExeBytesAny exeBytes extEnv? extEq? limits bigNatTrust
+    pure { verified := v, enforcedLevel := .replayOnly,
+           shapeCert? := none, abi? := none }
+
+/-! ## Proofs -/
+
+private theorem except_bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
+    (h : (x >>= f) = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
+  cases x with
+  | error e => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+private theorem except_mapError_ok {ε₁ ε₂ α : Type} {f : ε₁ → ε₂} {x : Except ε₁ α} {a : α}
+    (h : x.mapError f = .ok a) : x = .ok a := by
+  cases x with
+  | error e => cases h
+  | ok a' => cases h; rfl
+
+private theorem optionToExcept_ok {α : Type} {e : Err} {o : Option α} {a : α}
+    (h : optionToExcept e o = .ok a) : o = some a := by
+  cases o with
+  | none => cases h
+  | some a' => cases h; rfl
+
+private theorem requireBool_ok {c : Bool} {e : Err}
+    (h : requireBool c e = .ok ()) : c = true := by
+  cases c with
+  | false => cases h
+  | true => rfl
+
+private theorem except_bind_eq {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {a : α}
+    (hx : x = .ok a) : (x >>= f) = f a := by
+  rw [hx]; rfl
+
+/-- What `checkArtifactShape` checked for `.immortal` / `.zeroRc`: `SrcShape.certOk` and
+`SrcShape.rootOk` at the executable's parameter count. -/
+theorem checkArtifactShape_immortal_checks {policy : CompilePolicy} {kind : ExeKind}
+    {arity : Nat} {a : Recheck.Artifact} {sc : SrcShape.Cert}
+    (hpol : policy = .immortal ∨ policy = .zeroRc)
+    (h : checkArtifactShape policy kind arity a = .ok sc) :
+    SrcShape.certOk a.src sc = true ∧
+    SrcShape.rootOk a.front sc 0 (match kind with | .plain => arity | .machine => 2 | .bytes => 1) = true := by
+  cases kind with
+  | bytes => simp [checkArtifactShape] at h
+  | plain =>
+    unfold checkArtifactShape at h
+    dsimp only at h ⊢
+    by_cases hlen : 4000 < (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))).insts.length
+    · simp only [hlen, ↓reduceIte] at h; cases h
+    · simp only [hlen, ↓reduceIte] at h
+      cases hc : SrcShape.certOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) with
+      | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
+      | true =>
+        simp only [hc, ↓reduceIte] at h
+        rcases hpol with rfl | rfl <;>
+        · dsimp only at h
+          cases hr : SrcShape.rootOk a.front (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) 0 arity with
+          | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
+          | true =>
+            simp only [hr, ↓reduceIte, Except.ok.injEq] at h
+            subst h
+            exact ⟨hc, hr⟩
+  | machine =>
+    unfold checkArtifactShape at h
+    dsimp only at h ⊢
+    by_cases hlen : 4000 < (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))).insts.length
+    · simp only [hlen, ↓reduceIte] at h; cases h
+    · simp only [hlen, ↓reduceIte] at h
+      cases hc : SrcShape.certOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) with
+      | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
+      | true =>
+        simp only [hc, ↓reduceIte] at h
+        rcases hpol with rfl | rfl <;>
+        · dsimp only at h
+          cases hr : SrcShape.rootOk a.front (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) 0 2 with
+          | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
+          | true =>
+            simp only [hr, ↓reduceIte, Except.ok.injEq] at h
+            subst h
+            exact ⟨hc, hr⟩
+
+/-- What `checkArtifactShape` checked for `.plainRc`: `SrcShape.certOk` and
+`SrcShape.natRootOk` at the executable's parameter count. -/
+theorem checkArtifactShape_plainRc_checks {kind : ExeKind}
+    {arity : Nat} {a : Recheck.Artifact} {sc : SrcShape.Cert}
+    (h : checkArtifactShape .plainRc kind arity a = .ok sc) :
+    SrcShape.certOk a.src sc = true ∧
+    SrcShape.natRootOk a.src sc 0 (match kind with | .plain => arity | .machine => 2 | .bytes => 1) = true := by
+  cases kind with
+  | bytes => simp [checkArtifactShape] at h
+  | plain =>
+    unfold checkArtifactShape at h
+    dsimp only at h ⊢
+    by_cases hlen : 4000 < (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))).insts.length
+    · simp only [hlen, ↓reduceIte] at h; cases h
+    · simp only [hlen, ↓reduceIte] at h
+      cases hc : SrcShape.certOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) with
+      | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
+      | true =>
+        simp only [hc, ↓reduceIte] at h
+        cases hr : SrcShape.natRootOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) 0 arity with
+        | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
+        | true =>
+          simp only [hr, ↓reduceIte, Except.ok.injEq] at h
+          subst h
+          exact ⟨hc, hr⟩
+  | machine =>
+    unfold checkArtifactShape at h
+    dsimp only at h ⊢
+    by_cases hlen : 4000 < (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))).insts.length
+    · simp only [hlen, ↓reduceIte] at h; cases h
+    · simp only [hlen, ↓reduceIte] at h
+      cases hc : SrcShape.certOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) with
+      | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
+      | true =>
+        simp only [hc, ↓reduceIte] at h
+        cases hr : SrcShape.natRootOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) 0 2 with
+        | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
+        | true =>
+          simp only [hr, ↓reduceIte, Except.ok.injEq] at h
+          subst h
+          exact ⟨hc, hr⟩
+
+/-- **No input of the executable's arity goes wrong** (immortal / zero-RC): acceptance by
+`checkArtifactShape` empties `a.front.GoesWrong` at root 0. -/
+theorem checkArtifactShape_immortal_notWrong {policy : CompilePolicy} {kind : ExeKind}
+    {arity : Nat} {a : Recheck.Artifact} {sc : SrcShape.Cert}
+    (hpol : policy = .immortal ∨ policy = .zeroRc)
+    (h : checkArtifactShape policy kind arity a = .ok sc)
+    (ns : List Nat) (hns : ns.length = match kind with | .plain => arity | .machine => 2 | .bytes => 1) :
+    ¬ a.front.GoesWrong (0, ns) := by
+  obtain ⟨hc, hr⟩ := checkArtifactShape_immortal_checks hpol h
+  rw [← hns] at hr
+  apply IxCC.Progress.not_goesWrong_iff.2
+  unfold SrcShape.rootOk at hr
+  simp only [Bool.or_eq_true] at hr
+  rcases hr with hn | hn
+  · exact SrcShape.neverWrong_of_check (f := a.front) hc ns hn
+  · exact SrcShape.neverWrong_of_enumRoot (f := a.front) hc ns hn
+
+private theorem checkImmortalClaimFields_arity {prog : Src.Program} {claim : CompileClaim}
+    {a : Recheck.Artifact} (h : checkImmortalClaimFields prog claim a = true) :
+    ∃ r, a.roots.head? = some r ∧ r.params = claim.abiArity := by
+  unfold checkImmortalClaimFields at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
+  cases hp : prog.roots.head? with
+  | none => simp [hp] at h
+  | some pr =>
+    simp only [hp] at h
+    split at h
+    · cases hr : a.roots.head? with
+      | none => simp [hr] at h
+      | some r =>
+        simp only [hr, Bool.and_eq_true, beq_iff_eq] at h
+        exact ⟨r, rfl, h.1.2⟩
+    · cases h
+
+private theorem checkOptImmortalClaimFields_arity {prog : Src.Program} {claim : CompileClaim}
+    {a : OptReplay.OptArtifact} (h : checkOptImmortalClaimFields prog claim a = true) :
+    ∃ r, a.roots.head? = some r ∧ r.params = claim.abiArity := by
+  unfold checkOptImmortalClaimFields at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
+  cases hp : prog.roots.head? with
+  | none => simp [hp] at h
+  | some pr =>
+    simp only [hp] at h
+    split at h
+    · cases hr : a.roots.head? with
+      | none => simp [hr] at h
+      | some r =>
+        simp only [hr, Bool.and_eq_true, beq_iff_eq] at h
+        exact ⟨r, rfl, h.1.2⟩
+    · cases h
+
+private theorem checkPlainRcClaimFields_arity {prog : Src.Program} {claim : CompileClaim}
+    {a : Recheck.RcReplay.Artifact} (h : checkPlainRcClaimFields prog claim a = true) :
+    ∃ r, a.roots.head? = some r ∧ r.params = claim.abiArity := by
+  unfold checkPlainRcClaimFields at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
+  cases hp : prog.roots.head? with
+  | none => simp [hp] at h
+  | some pr =>
+    simp only [hp] at h
+    split at h
+    · cases hr : a.roots.head? with
+      | none => simp [hr] at h
+      | some r =>
+        simp only [hr, Bool.and_eq_true, beq_iff_eq] at h
+        exact ⟨r, rfl, h.1.2⟩
+    · cases h
+
+private theorem checkRcOptClaimFields_arity {prog : Src.Program} {claim : CompileClaim}
+    {a : OptReplay.RcOptArtifact} (h : checkRcOptClaimFields prog claim a = true) :
+    ∃ r, a.roots.head? = some r ∧ r.params = claim.abiArity := by
+  unfold checkRcOptClaimFields at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
+  cases hp : prog.roots.head? with
+  | none => simp [hp] at h
+  | some pr =>
+    simp only [hp] at h
+    split at h
+    · cases hr : a.roots.head? with
+      | none => simp [hr] at h
+      | some r =>
+        simp only [hr, Bool.and_eq_true, beq_iff_eq] at h
+        exact ⟨r, rfl, h.1.2⟩
+    · cases h
+
+private theorem checkBigNatClaimFields_arity {prog : Src.Program} {claim : CompileClaim}
+    {a : BigNatReplay.BigNatArtifact} (h : checkBigNatClaimFields prog claim a = true) :
+    ∃ r, a.roots.head? = some r ∧ r.params = claim.abiArity := by
+  unfold checkBigNatClaimFields at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
+  cases hp : prog.roots.head? with
+  | none => simp [hp] at h
+  | some pr =>
+    simp only [hp] at h
+    split at h
+    · cases hr : a.roots.head? with
+      | none => simp [hr] at h
+      | some r =>
+        simp only [hr, Bool.and_eq_true, beq_iff_eq] at h
+        exact ⟨r, rfl, h.1.2⟩
+    · cases h
+
+private theorem rcToRecheck_roots {rc : Recheck.RcReplay.Artifact}
+    {c : Recheck.RcReplay.Cert} {a : Recheck.Artifact}
+    (hto : rc.toRecheckArtifact c = .ok a) : a.roots = rc.roots := by
+  unfold Recheck.RcReplay.Artifact.toRecheckArtifact at hto
+  simp only [Except.mapError, bind, Except.bind, pure, Except.pure] at hto
+  cases hsel : Xv.Select.select rc.front.lowered.program with
+  | error e => simp [hsel] at hto
+  | ok xv' =>
+    simp only [hsel] at hto
+    cases happ : Xv.Alloc.applyProgram xv' c.base.alloc with
+    | error e => simp [happ] at hto
+    | ok xl' =>
+      simp only [happ, Except.ok.injEq] at hto
+      subst hto
+      rfl
+
+/-- Every artifact accepted by `verifyCertSinglePass` has root 0's parameter count
+equal to `claim.abiArity`. -/
+theorem verifyCertSinglePass_arity {cfg : Recheck.Config} {inp : Recheck.Input}
+    {claim : CompileClaim} {certText : String} {limits : Ix.Kernel.Admission.Limits}
+    {bigNatTrust : BigNatTrust} {a : Recheck.Artifact}
+    (h : verifyCertSinglePass cfg inp claim certText limits bigNatTrust = .ok a) :
+    ∃ r, a.roots.head? = some r ∧ r.params = claim.abiArity := by
+  unfold verifyCertSinglePass at h
+  cases hpol : claim.policy with
+  | immortal =>
+    simp only [hpol] at h
+    split at h
+    · obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨bnArt, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, hcl, h⟩ := except_bind_ok h
+      cases h
+      exact checkBigNatClaimFields_arity (requireBool_ok hcl)
+    · split at h
+      · obtain ⟨_, -, h⟩ := except_bind_ok h
+        obtain ⟨_, -, h⟩ := except_bind_ok h
+        obtain ⟨_, -, h⟩ := except_bind_ok h
+        obtain ⟨optArt, -, h⟩ := except_bind_ok h
+        obtain ⟨_, -, h⟩ := except_bind_ok h
+        obtain ⟨_, hcl, h⟩ := except_bind_ok h
+        cases h
+        exact checkOptImmortalClaimFields_arity (requireBool_ok hcl)
+      · obtain ⟨_, -, h⟩ := except_bind_ok h
+        obtain ⟨_, -, h⟩ := except_bind_ok h
+        obtain ⟨_, -, h⟩ := except_bind_ok h
+        obtain ⟨a', -, h⟩ := except_bind_ok h
+        obtain ⟨_, -, h⟩ := except_bind_ok h
+        obtain ⟨_, hcl, h⟩ := except_bind_ok h
+        cases h
+        exact checkImmortalClaimFields_arity (requireBool_ok hcl)
+  | zeroRc =>
+    simp only [hpol] at h
+    split at h
+    · obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨optArt, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, hcl, h⟩ := except_bind_ok h
+      cases h
+      exact checkOptImmortalClaimFields_arity (requireBool_ok hcl)
+    · obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨a', -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, hcl, h⟩ := except_bind_ok h
+      cases h
+      exact checkImmortalClaimFields_arity (requireBool_ok hcl)
+  | plainRc =>
+    simp only [hpol] at h
+    split at h
+    · obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨rcOptArt, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, hcl, h⟩ := except_bind_ok h
+      cases h
+      exact checkRcOptClaimFields_arity (requireBool_ok hcl)
+    · obtain ⟨cert, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨rcArt, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨a', hto, h⟩ := except_bind_ok h
+      obtain ⟨_, hcl, h⟩ := except_bind_ok h
+      cases h
+      rw [rcToRecheck_roots hto]
+      exact checkPlainRcClaimFields_arity (requireBool_ok hcl)
+
+/-- **`verifyExeBytesShaped` refines `verifyExeBytes`**: it only refuses more (adding
+HOOK (a) shape enforcement and failing closed on `--bignat`). -/
+theorem verifyExeBytesShaped_refines {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {vs : VerifiedExeShaped}
+    (h : verifyExeBytesShaped exeBytes extEnv? extEq? limits = .ok vs) :
+    verifyExeBytes exeBytes extEnv? extEq? limits {} = .ok vs.verified := by
+  unfold verifyExeBytesShaped at h
+  unfold verifyExeBytes
+  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
+  rw [except_bind_eq hextM]
+  dsimp only at h ⊢
+  obtain ⟨mode, hmodeM, h⟩ := except_bind_ok h
+  rw [except_bind_eq hmodeM]
+  cases hm1 : (mode == modeRecheck) with
+  | true =>
+    simp only [hm1, ↓reduceIte] at h ⊢
+    obtain ⟨payload, h1, h⟩ := except_bind_ok h
+    obtain ⟨claim, h2, h⟩ := except_bind_ok h
+    obtain ⟨envBytes, h3, h⟩ := except_bind_ok h
+    obtain ⟨eqRaw, h4, h⟩ := except_bind_ok h
+    obtain ⟨certText, h5, h⟩ := except_bind_ok h
+    obtain ⟨equations, h6, h⟩ := except_bind_ok h
+    obtain ⟨inp, h7, h⟩ := except_bind_ok h
+    obtain ⟨_, h8, h⟩ := except_bind_ok h
+    obtain ⟨a, h9, h⟩ := except_bind_ok h
+    obtain ⟨expectedCore, h10, h⟩ := except_bind_ok h
+    obtain ⟨_, h11, h⟩ := except_bind_ok h
+    obtain ⟨sc, -, h⟩ := except_bind_ok h
+    cases h
+    simp only [bind, Except.bind, pure, Except.pure,
+      h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11]
+    rfl
+  | false =>
+    simp only [hm1, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    cases hm2 : (mode == modeSuccinct) with
+    | true =>
+      simp only [hm2, ↓reduceIte] at h ⊢
+      obtain ⟨m02, h1, h⟩ := except_bind_ok h
+      obtain ⟨_, h2, h⟩ := except_bind_ok h
+      obtain ⟨_, h3, h⟩ := except_bind_ok h
+      obtain ⟨payload, h4, h⟩ := except_bind_ok h
+      obtain ⟨_, h4b, h⟩ := except_bind_ok h
+      obtain ⟨claim, h5, h⟩ := except_bind_ok h
+      obtain ⟨roleTableAddr, h6, h⟩ := except_bind_ok h
+      obtain ⟨envBytes, h7, h⟩ := except_bind_ok h
+      obtain ⟨eqRaw, h8, h⟩ := except_bind_ok h
+      obtain ⟨certText, h9, h⟩ := except_bind_ok h
+      obtain ⟨equations, h10, h⟩ := except_bind_ok h
+      obtain ⟨inp, h11, h⟩ := except_bind_ok h
+      obtain ⟨_, h12, h⟩ := except_bind_ok h
+      obtain ⟨a, h13, h⟩ := except_bind_ok h
+      obtain ⟨expectedCore, h14, h⟩ := except_bind_ok h
+      obtain ⟨_, h15, h⟩ := except_bind_ok h
+      obtain ⟨_, h16, h⟩ := except_bind_ok h
+      obtain ⟨sc, -, h⟩ := except_bind_ok h
+      cases h
+      simp only [bind, Except.bind, pure, Except.pure,
+        h1, h2, h3, h4, h4b, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16]
+      rfl
+    | false =>
+      simp only [hm2, Bool.false_eq_true, ↓reduceIte] at h
+      cases h
+
+/-- `verifyExeBytesShaped` fails closed on every `--bignat` executable. -/
+theorem verifyExeBytesShaped_noBigNat {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {vs : VerifiedExeShaped}
+    (h : verifyExeBytesShaped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok vs) :
+    vs.verified.isBigNat = false :=
+  verifyExeBytes_default_noBigNat (verifyExeBytesShaped_refines h)
+
+/-- **End-to-end soundness of `verifyExeBytesShaped` at arbitrary kernel `limits`**:
+gives every guarantee of `verifyExeBytes_sound` at `limits`, PLUS `vs.verified.isBigNat = false`,
+exact root-0 arity equality, and `checkArtifactShape` acceptance on the exact replayed artifact `a`. -/
+theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {vs : VerifiedExeShaped}
+    (h : verifyExeBytesShaped exeBytes extEnv? extEq? limits = .ok vs) :
+    vs.verified.isBigNat = false ∧
+    ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
+      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (tc : Src.Table.TableCert)
+      (cl : CompileClaim.ClosureAccepted inp vs.verified.claim.target tc limits)
+      (a : Recheck.Artifact) (expectedCore : ByteArray),
+      let v := vs.verified
+      let selCfg : Recheck.Config := { names := v.rootNames }
+      let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+      extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
+      ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
+       (v.certMode = modeSuccinct ∧ ∃ m02,
+          decodeMode02Payload payloadBytes = .ok m02 ∧
+          m02.certKind = .soundness ∧
+          m02.proofBytes.isEmpty = true ∧
+          Payload.decode m02.bundleBytes = .ok payload ∧
+          m02.certLevel = payload.certLevel ∧
+          v.mode02? = some m02 ∧
+          v.coreHash? = some m02.coreHash ∧
+          v.metrics? = some m02.metrics ∧
+          v.claim.roleTable = some m02.roleTableAddr ∧
+          IxCC.checkMode02Header m02 expectedCore v.claim.env m02.roleTableAddr v.claim.target v.layout
+            (IxCC.computeQualityMetrics a expectedCore (policyTierOf v.claim.policy)) = true)) ∧
+      CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
+      Recheck.ingress envBytes equations
+        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+        limits = .ok inp ∧
+      inp.env.root = v.claim.env ∧
+      inp.env.bindingAddress = v.claim.roleTable ∧
+      checkCertSeedClosure inp v.claim.target v.claim.policy certText
+        limits = .ok ⟨tc, cl⟩ ∧
+      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+        limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      checkCertCanonicalRelevance cfg inp v.claim.policy certText = true ∧
+      checkCertDefAsserts cfg inp v.claim.policy certText {} = true ∧
+      verifyProgramAny cfg inp.program v.claim certText {} = true ∧
+      checkTrailer expectedCore payloadBytes exeBytes = true ∧
+      checkArtifactShape v.claim.policy v.exeKind v.claim.abiArity a = .ok vs.shapeCert ∧
+      (∃ r, a.roots.head? = some r ∧ r.params = v.claim.abiArity) ∧
+      ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
+        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+          optArt.toRecheckArtifact = a)) ∧
+      (v.claim.policy = .plainRc →
+        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+          Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+          rcArt.toRecheckArtifact cert = .ok a) ∨
+        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
+          rcOptArt.toRecheckArtifact = a)) ∧
+      (v.exeKind = .plain →
+        ∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
+          Exe.build a v.layout = .ok ⟨i, ce⟩ ∧ ce.bytes = expectedCore) ∧
+      (v.exeKind = .machine →
+        let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
+        ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
+          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) := by
+  unfold verifyExeBytesShaped at h
+  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
+  have hext := except_mapError_ok hextM
+  obtain ⟨mode, hmodeM, h⟩ := except_bind_ok h
+  split at h
+  · -- Mode 0x01 (`modeRecheck`)
+    obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
+    have hdec := except_mapError_ok hdecM
+    obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+    have hclm := optionToExcept_ok hclmE
+    obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+    obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
+    obtain ⟨certText, -, h⟩ := except_bind_ok h
+    obtain ⟨equations, -, h⟩ := except_bind_ok h
+    obtain ⟨inp, hing, h⟩ := except_bind_ok h
+    obtain ⟨_, hIdU, h⟩ := except_bind_ok h
+    have hIdCheck := requireBool_ok hIdU
+    simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
+    obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
+    obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+    obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
+    obtain ⟨_, htrU, h⟩ := except_bind_ok h
+    have htr := requireBool_ok htrU
+    simp only [Bool.and_eq_true, beq_iff_eq] at htr
+    obtain ⟨hcoreEq, hchk⟩ := htr
+    obtain ⟨sc, hshape, h⟩ := except_bind_ok h
+    cases h
+    have har := verifyCertSinglePass_arity hsingle
+    obtain ⟨tc, cl, hkf4, hacc, hrest, hmod, hrel, hass, hvp, hImmRun, hBigNatRun, hRcRun, hPlain, hMachine⟩ :=
+      verifyExePayload_body_sound_at hsingle hcore
+    have hnoBn : ((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) = false := by
+      cases hb : ((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) with
+      | false => rfl
+      | true =>
+        obtain ⟨-, cert, lib, _, -, hres, -⟩ := hBigNatRun hb
+        obtain ⟨e, herr⟩ := resolveBigNatLib_empty_error cert
+        rw [herr] at hres; cases hres
+    rw [hcoreEq] at hext
+    exact ⟨hnoBn, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+      hext, .inl ⟨rfl, hdec⟩, hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
+      hrel, hass, hvp, hchk, hshape, har, hImmRun hnoBn, hRcRun, hPlain, hMachine⟩
+  · split at h
+    · -- Mode 0x02 (`modeSuccinct`)
+      obtain ⟨m02, hm02M, h⟩ := except_bind_ok h
+      have hm02 := except_mapError_ok hm02M
+      obtain ⟨_, hkindU, h⟩ := except_bind_ok h
+      have hkindEq : m02.certKind = .soundness := by
+        have hk := requireBool_ok hkindU
+        cases hm : m02.certKind with
+        | soundness => rfl
+        | production => rw [hm] at hk; cases hk
+      obtain ⟨_, hproofU, h⟩ := except_bind_ok h
+      have hproofEmpty : m02.proofBytes.isEmpty = true := requireBool_ok hproofU
+      obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
+      have hdec := except_mapError_ok hdecM
+      obtain ⟨_, hlvU, h⟩ := except_bind_ok h
+      have hlvEq : m02.certLevel = payload.certLevel := by
+        have hlv := requireBool_ok hlvU
+        cases h1 : m02.certLevel <;> cases h2 : payload.certLevel <;>
+          rw [h1, h2] at hlv <;> first | rfl | cases hlv
+      obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+      have hclm := optionToExcept_ok hclmE
+      obtain ⟨roleTableAddr, hroleE, h⟩ := except_bind_ok h
+      have hroleSome := optionToExcept_ok hroleE
+      obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+      obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
+      obtain ⟨certText, -, h⟩ := except_bind_ok h
+      obtain ⟨equations, -, h⟩ := except_bind_ok h
+      obtain ⟨inp, hing, h⟩ := except_bind_ok h
+      obtain ⟨_, hIdU, h⟩ := except_bind_ok h
+      have hIdCheck := requireBool_ok hIdU
+      simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
+      obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
+      obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+      obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
+      obtain ⟨_, htrU, h⟩ := except_bind_ok h
+      have htr := requireBool_ok htrU
+      simp only [Bool.and_eq_true, beq_iff_eq] at htr
+      obtain ⟨hcoreEq, hchk⟩ := htr
+      obtain ⟨_, hm02HdrU, h⟩ := except_bind_ok h
+      have hm02Hdr := requireBool_ok hm02HdrU
+      have hm02Parts := IxCC.checkMode02Header_ok hm02Hdr
+      obtain ⟨sc, hshape, h⟩ := except_bind_ok h
+      cases h
+      have har := verifyCertSinglePass_arity hsingle
+      obtain ⟨tc, cl, hkf4, hacc, hrest, hmod, hrel, hass, hvp, hImmRun, hBigNatRun, hRcRun, hPlain, hMachine⟩ :=
+        verifyExePayload_body_sound_at hsingle hcore
+      have hnoBn : ((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) = false := by
+        cases hb : ((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) with
+        | false => rfl
+        | true =>
+          obtain ⟨-, cert, lib, _, -, hres, -⟩ := hBigNatRun hb
+          obtain ⟨e, herr⟩ := resolveBigNatLib_empty_error cert
+          rw [herr] at hres; cases hres
+      rw [hcoreEq] at hext
+      have hmetEq : m02.metrics =
+          IxCC.computeQualityMetrics a expectedCore (policyTierOf claim.policy) := hm02Parts.2.2.2.2.2
+      have hroleEq : roleTableAddr = m02.roleTableAddr := hm02Parts.2.2.1.symm
+      rw [hroleEq] at hroleSome hm02Hdr
+      exact ⟨hnoBn, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+        hext,
+        .inr ⟨rfl, m02, hm02, hkindEq, hproofEmpty, hdec, hlvEq, rfl, rfl, congrArg some hmetEq.symm, hroleSome, hm02Hdr⟩,
+        hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
+        hrel, hass, hvp, hchk, hshape, har, hImmRun hnoBn, hRcRun, hPlain, hMachine⟩
+    · cases h
+
+/-- Specialization of `verifyExeBytesShaped_sound_at` at `defaultLimits`. -/
+theorem verifyExeBytesShaped_sound {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {vs : VerifiedExeShaped}
+    (h : verifyExeBytesShaped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok vs) :
+    vs.verified.isBigNat = false ∧
+    ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
+      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (tc : Src.Table.TableCert)
+      (cl : CompileClaim.ClosureAccepted inp vs.verified.claim.target tc Src.KernelFront.defaultLimits)
+      (a : Recheck.Artifact) (expectedCore : ByteArray),
+      let v := vs.verified
+      let selCfg : Recheck.Config := { names := v.rootNames }
+      let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+      extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
+      ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
+       (v.certMode = modeSuccinct ∧ ∃ m02,
+          decodeMode02Payload payloadBytes = .ok m02 ∧
+          m02.certKind = .soundness ∧
+          m02.proofBytes.isEmpty = true ∧
+          Payload.decode m02.bundleBytes = .ok payload ∧
+          m02.certLevel = payload.certLevel ∧
+          v.mode02? = some m02 ∧
+          v.coreHash? = some m02.coreHash ∧
+          v.metrics? = some m02.metrics ∧
+          v.claim.roleTable = some m02.roleTableAddr ∧
+          IxCC.checkMode02Header m02 expectedCore v.claim.env m02.roleTableAddr v.claim.target v.layout
+            (IxCC.computeQualityMetrics a expectedCore (policyTierOf v.claim.policy)) = true)) ∧
+      CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
+      Recheck.ingress envBytes equations
+        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+        Src.KernelFront.defaultLimits = .ok inp ∧
+      inp.env.root = v.claim.env ∧
+      inp.env.bindingAddress = v.claim.roleTable ∧
+      checkCertSeedClosure inp v.claim.target v.claim.policy certText
+        Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+        Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      checkCertCanonicalRelevance cfg inp v.claim.policy certText = true ∧
+      checkCertDefAsserts cfg inp v.claim.policy certText {} = true ∧
+      verifyProgramAny cfg inp.program v.claim certText {} = true ∧
+      checkTrailer expectedCore payloadBytes exeBytes = true ∧
+      checkArtifactShape v.claim.policy v.exeKind v.claim.abiArity a = .ok vs.shapeCert ∧
+      (∃ r, a.roots.head? = some r ∧ r.params = v.claim.abiArity) ∧
+      ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
+        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+          optArt.toRecheckArtifact = a)) ∧
+      (v.claim.policy = .plainRc →
+        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+          Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+          rcArt.toRecheckArtifact cert = .ok a) ∨
+        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
+          rcOptArt.toRecheckArtifact = a)) ∧
+      (v.exeKind = .plain →
+        ∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
+          Exe.build a v.layout = .ok ⟨i, ce⟩ ∧ ce.bytes = expectedCore) ∧
+      (v.exeKind = .machine →
+        let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
+        ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
+          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) :=
+  verifyExeBytesShaped_sound_at h
+
+private theorem checkArtifactGrounded_spec {cfg : Recheck.Config} {inp : Recheck.Input}
+    {policy : CompilePolicy} {target : Ixon.Address} {kind : ExeKind}
+    {certText : String} {a : Recheck.Artifact} {sc : SrcShape.Cert} {abi : IxCC.Correct.Abi}
+    (hg : checkArtifactGrounded cfg inp policy target kind certText a sc = .ok abi) :
+    kind = .plain ∧
+    BigNatReplay.isBigNatCertText certText = false ∧
+    OptReplay.isOptCertText certText = false ∧
+    OptReplay.isRcOptCertText certText = false ∧
+    ((policy = .immortal ∨ policy = .zeroRc) →
+      ∃ cert, Recheck.Cert.ofText certText = .ok cert ∧
+        IxCC.Correct.groundShapeCheck inp cert a sc target = .ok abi) ∧
+    (policy = .plainRc →
+      ∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+        Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+        IxCC.Correct.groundShapeCheckRc inp cert rcArt sc target = .ok abi) := by
+  unfold checkArtifactGrounded at hg
+  cases kind with
+  | machine => cases hg
+  | bytes => cases hg
+  | plain =>
+    dsimp only at hg
+    cases hbn : BigNatReplay.isBigNatCertText certText with
+    | true => simp [hbn, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hg
+    | false =>
+      simp only [hbn, Bool.false_eq_true, ↓reduceIte] at hg
+      cases hopt1 : OptReplay.isOptCertText certText with
+      | true => simp [hopt1, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hg
+      | false =>
+        cases hopt2 : OptReplay.isRcOptCertText certText with
+        | true => simp [hopt1, hopt2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hg
+        | false =>
+          simp only [hopt1, hopt2, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at hg
+          refine ⟨rfl, rfl, rfl, rfl, ?_, ?_⟩
+          · intro hpol
+            cases policy with
+            | plainRc => rcases hpol with h | h <;> cases h
+            | immortal | zeroRc =>
+              obtain ⟨cert, hcertM, hg⟩ := except_bind_ok hg
+              have hcert := except_mapError_ok hcertM
+              cases hgs : IxCC.Correct.groundShapeCheck inp cert a sc target with
+              | error e => rw [hgs] at hg; cases hg
+              | ok abi' =>
+                rw [hgs] at hg
+                cases hg
+                exact ⟨cert, hcert, hgs⟩
+          · intro hpol
+            subst hpol
+            obtain ⟨cert, hcertM, hg⟩ := except_bind_ok hg
+            have hcert := except_mapError_ok hcertM
+            obtain ⟨rcArt, hrun, hg⟩ := except_bind_ok hg
+            cases hgs : IxCC.Correct.groundShapeCheckRc inp cert rcArt sc target with
+            | error e => rw [hgs] at hg; cases hg
+            | ok abi' =>
+              rw [hgs] at hg
+              cases hg
+              exact ⟨cert, rcArt, hcert, hrun, hgs⟩
+
+private theorem verifyCertSinglePass_nonOpt_immortal
+    {cfg : Recheck.Config} {inp : Recheck.Input} {claim : CompileClaim}
+    {certText : String} {limits : Ix.Kernel.Admission.Limits} {a : Recheck.Artifact}
+    (hsingle : verifyCertSinglePass cfg inp claim certText limits {} = .ok a)
+    (hpol : claim.policy = .immortal ∨ claim.policy = .zeroRc)
+    (hnoBn : BigNatReplay.isBigNatCertText certText = false)
+    (hnoOpt : OptReplay.isOptCertText certText = false) :
+    ∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a := by
+  unfold verifyCertSinglePass at hsingle
+  rcases hpol with hp | hp
+  · rw [hp] at hsingle
+    simp only [hnoBn, hnoOpt, Bool.false_eq_true, ↓reduceIte] at hsingle
+    obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨a', hrun, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    cases hsingle
+    exact ⟨cert, except_mapError_ok hcertM, hrun⟩
+  · rw [hp] at hsingle
+    simp only [hnoOpt, Bool.false_eq_true, ↓reduceIte] at hsingle
+    obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨a', hrunW, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+    cases hsingle
+    exact ⟨cert, except_mapError_ok hcertM, (Recheck.runWithContracts_parts hrunW).1⟩
+
+private theorem verifyCertSinglePass_nonOpt_plainRc
+    {cfg : Recheck.Config} {inp : Recheck.Input} {claim : CompileClaim}
+    {certText : String} {limits : Ix.Kernel.Admission.Limits} {a : Recheck.Artifact}
+    (hsingle : verifyCertSinglePass cfg inp claim certText limits {} = .ok a)
+    (hpol : claim.policy = .plainRc)
+    (hnoOpt : OptReplay.isRcOptCertText certText = false) :
+    ∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+      Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+      rcArt.toRecheckArtifact cert = .ok a := by
+  unfold verifyCertSinglePass at hsingle
+  rw [hpol] at hsingle
+  simp only [hnoOpt, Bool.false_eq_true, ↓reduceIte] at hsingle
+  obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+  obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+  obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+  obtain ⟨rcArt, hrun, hsingle⟩ := except_bind_ok hsingle
+  obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+  obtain ⟨a', hto, hsingle⟩ := except_bind_ok hsingle
+  obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+  cases hsingle
+  exact ⟨cert, rcArt, except_mapError_ok hcertM, hrun, hto⟩
+
+/-- **End-to-end soundness of `verifyExeBytesGrounded` at arbitrary kernel `limits`**:
+gives a plain, non-BigNat, non-opt certified executable with exact trailer verification,
+HOOK (a) `checkArtifactShape`, AND HOOK (b) `groundShapeCheck` (zero-RC / immortal) or
+`groundShapeCheckRc` (plain-RC) on the exact replayed artifact and shape certificate. -/
+theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {vg : VerifiedExeGrounded}
+    (h : verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg) :
+    vg.verified.isBigNat = false ∧
+    vg.verified.exeKind = .plain ∧
+    ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
+      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (tc : Src.Table.TableCert)
+      (_ : CompileClaim.ClosureAccepted inp vg.verified.claim.target tc limits)
+      (a : Recheck.Artifact) (expectedCore : ByteArray),
+      let v := vg.verified
+      let selCfg : Recheck.Config := { names := v.rootNames }
+      let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+      extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
+      CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
+      Recheck.ingress envBytes equations
+        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+        limits = .ok inp ∧
+      inp.env.root = v.claim.env ∧
+      inp.env.bindingAddress = v.claim.roleTable ∧
+      checkTrailer expectedCore payloadBytes exeBytes = true ∧
+      checkArtifactShape v.claim.policy .plain v.claim.abiArity a = .ok vg.shapeCert ∧
+      (∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
+        Exe.build a v.layout = .ok ⟨i, ce⟩ ∧ ce.bytes = expectedCore) ∧
+      (((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) ∧
+          ∃ cert, Recheck.Cert.ofText certText = .ok cert ∧
+            Recheck.run cfg inp.program cert = .ok a ∧
+            IxCC.Correct.groundShapeCheck inp cert a vg.shapeCert v.claim.target = .ok vg.abi) ∨
+       (v.claim.policy = .plainRc ∧
+          ∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+            Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+            rcArt.toRecheckArtifact cert = .ok a ∧
+            IxCC.Correct.groundShapeCheckRc inp cert rcArt vg.shapeCert v.claim.target = .ok vg.abi)) := by
+  unfold verifyExeBytesGrounded at h
+  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
+  have hext := except_mapError_ok hextM
+  obtain ⟨mode, -, h⟩ := except_bind_ok h
+  split at h
+  · -- Mode 0x01
+    obtain ⟨payload, -, h⟩ := except_bind_ok h
+    obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+    have hclm := optionToExcept_ok hclmE
+    obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+    obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
+    obtain ⟨certText, -, h⟩ := except_bind_ok h
+    obtain ⟨equations, -, h⟩ := except_bind_ok h
+    obtain ⟨inp, hing, h⟩ := except_bind_ok h
+    obtain ⟨_, hIdU, h⟩ := except_bind_ok h
+    have hIdCheck := requireBool_ok hIdU
+    simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
+    obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
+    obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+    obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
+    obtain ⟨_, htrU, h⟩ := except_bind_ok h
+    have htr := requireBool_ok htrU
+    simp only [Bool.and_eq_true, beq_iff_eq] at htr
+    obtain ⟨hcoreEq, hchk⟩ := htr
+    obtain ⟨sc, hshape, h⟩ := except_bind_ok h
+    obtain ⟨abi, hground, h⟩ := except_bind_ok h
+    cases h
+    obtain ⟨hkind, hnoBnText, hnoOpt1, hnoOpt2, hGImm, hGRc⟩ := checkArtifactGrounded_spec hground
+    have hnoBn : ((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) = false := by
+      rw [hnoBnText, Bool.and_false]
+    obtain ⟨tc, cl, -, -, -, -, -, -, -, -, -, -, hPlain, -⟩ :=
+      verifyExePayload_body_sound_at hsingle hcore
+    rw [hcoreEq] at hext
+    rw [hkind] at hshape
+    refine ⟨hnoBn, hkind, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+      hext, hclm, hing, henvRoot, hroleAddr, hchk, hshape, hPlain hkind, ?_⟩
+    cases hpol : claim.policy with
+    | immortal =>
+      obtain ⟨cert, hcert, hgs⟩ := hGImm (.inl hpol)
+      obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inl hpol) hnoBnText hnoOpt1
+      rw [hcert] at hcert'; cases hcert'
+      exact .inl ⟨.inl rfl, cert, hcert, hrun, hgs⟩
+    | zeroRc =>
+      obtain ⟨cert, hcert, hgs⟩ := hGImm (.inr hpol)
+      obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inr hpol) hnoBnText hnoOpt1
+      rw [hcert] at hcert'; cases hcert'
+      exact .inl ⟨.inr rfl, cert, hcert, hrun, hgs⟩
+    | plainRc =>
+      obtain ⟨cert, rcArt, hcert, hrun, hgs⟩ := hGRc hpol
+      obtain ⟨cert', rcArt', hcert', hrun', hto⟩ := verifyCertSinglePass_nonOpt_plainRc hsingle hpol hnoOpt2
+      rw [hcert] at hcert'; cases hcert'
+      rw [hrun] at hrun'; cases hrun'
+      exact .inr ⟨rfl, cert, rcArt, hcert, hrun, hto, hgs⟩
+  · split at h
+    · -- Mode 0x02
+      obtain ⟨m02, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨payload, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+      have hclm := optionToExcept_ok hclmE
+      obtain ⟨roleTableAddr, -, h⟩ := except_bind_ok h
+      obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+      obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
+      obtain ⟨certText, -, h⟩ := except_bind_ok h
+      obtain ⟨equations, -, h⟩ := except_bind_ok h
+      obtain ⟨inp, hing, h⟩ := except_bind_ok h
+      obtain ⟨_, hIdU, h⟩ := except_bind_ok h
+      have hIdCheck := requireBool_ok hIdU
+      simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
+      obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
+      obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+      obtain ⟨expectedCore, hcore, h⟩ := except_bind_ok h
+      obtain ⟨_, htrU, h⟩ := except_bind_ok h
+      have htr := requireBool_ok htrU
+      simp only [Bool.and_eq_true, beq_iff_eq] at htr
+      obtain ⟨hcoreEq, hchk⟩ := htr
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨sc, hshape, h⟩ := except_bind_ok h
+      obtain ⟨abi, hground, h⟩ := except_bind_ok h
+      cases h
+      obtain ⟨hkind, hnoBnText, hnoOpt1, hnoOpt2, hGImm, hGRc⟩ := checkArtifactGrounded_spec hground
+      have hnoBn : ((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) = false := by
+        rw [hnoBnText, Bool.and_false]
+      obtain ⟨tc, cl, -, -, -, -, -, -, -, -, -, -, hPlain, -⟩ :=
+        verifyExePayload_body_sound_at hsingle hcore
+      rw [hcoreEq] at hext
+      rw [hkind] at hshape
+      refine ⟨hnoBn, hkind, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+        hext, hclm, hing, henvRoot, hroleAddr, hchk, hshape, hPlain hkind, ?_⟩
+      cases hpol : claim.policy with
+      | immortal =>
+        obtain ⟨cert, hcert, hgs⟩ := hGImm (.inl hpol)
+        obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inl hpol) hnoBnText hnoOpt1
+        rw [hcert] at hcert'; cases hcert'
+        exact .inl ⟨.inl rfl, cert, hcert, hrun, hgs⟩
+      | zeroRc =>
+        obtain ⟨cert, hcert, hgs⟩ := hGImm (.inr hpol)
+        obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inr hpol) hnoBnText hnoOpt1
+        rw [hcert] at hcert'; cases hcert'
+        exact .inl ⟨.inr rfl, cert, hcert, hrun, hgs⟩
+      | plainRc =>
+        obtain ⟨cert, rcArt, hcert, hrun, hgs⟩ := hGRc hpol
+        obtain ⟨cert', rcArt', hcert', hrun', hto⟩ := verifyCertSinglePass_nonOpt_plainRc hsingle hpol hnoOpt2
+        rw [hcert] at hcert'; cases hcert'
+        rw [hrun] at hrun'; cases hrun'
+        exact .inr ⟨rfl, cert, rcArt, hcert, hrun, hto, hgs⟩
+    · cases h
+
+/-- **`checkArtifactShapeBytes` eliminates the stuck-source escape**: whenever
+`checkArtifactShapeBytes a = .ok sc`, `a.front` passes `SrcShape.certOkT` and `byteRootOkT`, so
+`¬ ByteSourceStuck` holds for every input byte list `bs`. -/
+theorem checkArtifactShapeBytes_notStuck {a : Recheck.Artifact} {sc : SrcShape.Cert}
+    (h : checkArtifactShapeBytes a = .ok sc) :
+    ∃ (r0 : Recheck.Root) (ids : Exe.ByteArrayIds),
+      a.roots.head? = some r0 ∧
+      Exe.rootByteArrayIds? a.src r0 = some ids ∧
+      SrcShape.certOkT a.src sc = true ∧
+      SrcShape.byteRootOkT a.front sc ids = true ∧
+      ∀ pArr pList bs, ¬ Exe.Bytes.ByteSourceStuck a.front.src a.front.checked a.front.view ids pArr pList bs := by
+  unfold checkArtifactShapeBytes at h
+  obtain ⟨r0, hr0E, h⟩ := except_bind_ok h
+  have hr0 := optionToExcept_ok hr0E
+  obtain ⟨ids, hidsE, h⟩ := except_bind_ok h
+  have hids := optionToExcept_ok hidsE
+  dsimp only at h
+  split at h
+  · rename_i hcT
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    simp only [Bool.and_eq_true] at hcT
+    exact ⟨r0, ids, hr0, hids, hcT.1.2, hcT.2,
+      SrcShape.byteNotStuck_of_byteRootOkT hcT.1.2 hcT.2⟩
+  · split at h
+    · rename_i hc
+      simp only [pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      simp only [Bool.and_eq_true] at hc
+      exact ⟨r0, ids, hr0, hids, hc.1.2, hc.2,
+        SrcShape.byteNotStuck_of_byteRootOkT hc.1.2 hc.2⟩
+    · split at h
+      · cases h
+      · split at h <;> cases h
+
+/-- Unpacks a successful `checkArtifactGroundedBytes` check into non-BigNat, root 0 `ByteArrayIds`,
+extracted relevance annotation, and `IxCC.Correct.groundShapeCheckStdinA = .ok abi`. -/
+theorem checkArtifactGroundedBytes_spec {inp : Recheck.Input} {policy : CompilePolicy}
+    {target : Ixon.Address} {certText : String} {a : Recheck.Artifact} {sc : SrcShape.Cert}
+    {abi : IxCC.Correct.Abi}
+    (h : checkArtifactGroundedBytes inp policy target certText a sc = .ok abi) :
+    BigNatReplay.isBigNatCertText certText = false ∧
+    ∃ (r0 : Recheck.Root) (ids : Exe.ByteArrayIds) (ann : Src.Relevance.Ann),
+      a.roots.head? = some r0 ∧
+      Exe.rootByteArrayIds? a.src r0 = some ids ∧
+      relevanceOfCertText policy certText = .ok ann ∧
+      IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0) ids sc target =
+        .ok abi := by
+  unfold checkArtifactGroundedBytes at h
+  cases hbn : BigNatReplay.isBigNatCertText certText with
+  | true =>
+    simp only [hbn, ↓reduceIte] at h
+    cases h
+  | false =>
+    simp only [hbn, Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨r0, hr0E, h⟩ := except_bind_ok h
+    have hr0 := optionToExcept_ok hr0E
+    obtain ⟨ids, hidsE, h⟩ := except_bind_ok h
+    have hids := optionToExcept_ok hidsE
+    obtain ⟨ann, hann, h⟩ := except_bind_ok h
+    cases hgs : IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0) ids sc target with
+    | error _ => rw [hgs] at h; cases h
+    | ok abi' =>
+      rw [hgs] at h
+      cases h
+      exact ⟨rfl, r0, ids, ann, hr0, hids, hann, hgs⟩
+
+/-- **End-to-end soundness of `verifyExeBytesGroundedBytes` at arbitrary kernel `limits`**
+(Mode `0x01` and Mode `0x02`, across all four certified `--stdin` replay paths: zero-RC/immortal,
+plain-RC, zero-RC `--opt`, and plain-RC `--opt`, both cons-list and native-array layouts):
+matching `verifyExeBytesGrounded_sound`, gives exact trailer verification (`checkTrailer`),
+`StdinReplayAccepted` (`KF-4` seed-closure, canonical relevance, replay), `Exe.buildBytesFor`,
+HOOK (a) `checkArtifactShapeBytes`, AND HOOK (b) `groundShapeCheckStdinA`. -/
+theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {vg : VerifiedExeGrounded}
+    (h : verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits = .ok vg) :
+    vg.verified.isBigNat = false ∧
+    vg.verified.exeKind = .bytes ∧
+    ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
+      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (a : Recheck.Artifact) (r0 : Recheck.Root) (ids : Exe.ByteArrayIds)
+      (ann : Src.Relevance.Ann) (inpExe : X86.Exe.Input)
+      (ce : X86.Exe.Bytes.Certified inpExe),
+      let v := vg.verified
+      let selCfg : Recheck.Config := { names := v.rootNames }
+      let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+      extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
+      v.coreSize = ce.checked.bytes.size ∧
+      CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
+      Recheck.ingress envBytes equations
+        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+        limits = .ok inp ∧
+      inp.env.root = v.claim.env ∧
+      inp.env.bindingAddress = v.claim.roleTable ∧
+      StdinReplayAccepted cfg inp v.claim certText a limits ∧
+      Exe.buildBytesFor a v.layout (allowArr := v.claim.policy == .plainRc) = .ok ⟨inpExe, ce⟩ ∧
+      checkTrailer ce.checked.bytes payloadBytes exeBytes = true ∧
+      checkArtifactShapeBytes a = .ok vg.shapeCert ∧
+      a.roots.head? = some r0 ∧
+      Exe.rootByteArrayIds? a.src r0 = some ids ∧
+      relevanceOfCertText v.claim.policy certText = .ok ann ∧
+      IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0)
+        ids vg.shapeCert v.claim.target = .ok vg.abi := by
+  unfold verifyExeBytesGroundedBytes at h
+  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
+  have hext := except_mapError_ok hextM
+  obtain ⟨mode, -, h⟩ := except_bind_ok h
+  cases hm1 : (mode == modeRecheck) with
+  | true =>
+    simp only [hm1, ↓reduceIte] at h
+    obtain ⟨payload, -, h⟩ := except_bind_ok h
+    obtain ⟨_, hkindU, h⟩ := except_bind_ok h
+    have hkind : payload.exeKind = .bytes := by
+      have hk := requireBool_ok hkindU
+      cases hk' : payload.exeKind with
+      | bytes => rfl
+      | plain => rw [hk'] at hk; cases hk
+      | machine => rw [hk'] at hk; cases hk
+    obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+    have hclm := optionToExcept_ok hclmE
+    obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+    obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
+    obtain ⟨certText, -, h⟩ := except_bind_ok h
+    obtain ⟨equations, -, h⟩ := except_bind_ok h
+    obtain ⟨inp, hing, h⟩ := except_bind_ok h
+    obtain ⟨_, hIdU, h⟩ := except_bind_ok h
+    have hIdCheck := requireBool_ok hIdU
+    simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
+    obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
+    obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+    obtain ⟨⟨inpExe, ce⟩, hbuild, h⟩ := except_bind_ok h
+    obtain ⟨_, htrU, h⟩ := except_bind_ok h
+    have htr := requireBool_ok htrU
+    simp only [Bool.and_eq_true, beq_iff_eq] at htr
+    obtain ⟨hcoreEq, hchk⟩ := htr
+    obtain ⟨sc, hshape, h⟩ := except_bind_ok h
+    obtain ⟨abi, hground, h⟩ := except_bind_ok h
+    cases h
+    obtain ⟨-, r0, ids, ann, hr0, hids, hann, hgs⟩ := checkArtifactGroundedBytes_spec hground
+    rw [hcoreEq] at hext
+    exact ⟨rfl, hkind, payloadBytes, payload, envBytes, equations, certText, inp, a, r0, ids, ann,
+      inpExe, ce, hext, rfl, hclm, hing, henvRoot, hroleAddr,
+      verifyCertSinglePassBytes_sound hsingle, hbuild, hchk, hshape, hr0, hids, hann, hgs⟩
+  | false =>
+    simp only [hm1, Bool.false_eq_true, ↓reduceIte] at h
+    cases hm2 : (mode == modeSuccinct) with
+    | true =>
+      simp only [hm2, ↓reduceIte] at h
+      obtain ⟨m02, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨payload, -, h⟩ := except_bind_ok h
+      obtain ⟨_, hkindU, h⟩ := except_bind_ok h
+      have hkind : payload.exeKind = .bytes := by
+        have hk := requireBool_ok hkindU
+        cases hk' : payload.exeKind with
+        | bytes => rfl
+        | plain => rw [hk'] at hk; cases hk
+        | machine => rw [hk'] at hk; cases hk
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+      have hclm := optionToExcept_ok hclmE
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+      obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
+      obtain ⟨certText, -, h⟩ := except_bind_ok h
+      obtain ⟨equations, -, h⟩ := except_bind_ok h
+      obtain ⟨inp, hing, h⟩ := except_bind_ok h
+      obtain ⟨_, hIdU, h⟩ := except_bind_ok h
+      have hIdCheck := requireBool_ok hIdU
+      simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
+      obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
+      obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+      obtain ⟨⟨inpExe, ce⟩, hbuild, h⟩ := except_bind_ok h
+      obtain ⟨_, htrU, h⟩ := except_bind_ok h
+      have htr := requireBool_ok htrU
+      simp only [Bool.and_eq_true, beq_iff_eq] at htr
+      obtain ⟨hcoreEq, hchk⟩ := htr
+      obtain ⟨_, -, h⟩ := except_bind_ok h
+      obtain ⟨sc, hshape, h⟩ := except_bind_ok h
+      obtain ⟨abi, hground, h⟩ := except_bind_ok h
+      cases h
+      obtain ⟨-, r0, ids, ann, hr0, hids, hann, hgs⟩ := checkArtifactGroundedBytes_spec hground
+      rw [hcoreEq] at hext
+      exact ⟨rfl, hkind, payloadBytes, payload, envBytes, equations, certText, inp, a, r0, ids, ann,
+        inpExe, ce, hext, rfl, hclm, hing, henvRoot, hroleAddr,
+        verifyCertSinglePassBytes_sound hsingle, hbuild, hchk, hshape, hr0, hids, hann, hgs⟩
+    | false =>
+      simp only [hm2, Bool.false_eq_true, ↓reduceIte] at h
+      cases h
+
+end IxCC.Exe.Cert

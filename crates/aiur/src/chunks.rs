@@ -32,6 +32,11 @@ pub(crate) struct Chunks<T> {
   stride: usize,
   // Rows per full chunk.
   rows: usize,
+  // When `rows` is a power of two (including 1), `locate` computes
+  // `(row >> shift, row & mask)` with zero multiplication. Otherwise `shift`
+  // is `u32::MAX` and `locate` falls back to Lemire's 128-bit fast division.
+  shift: u32,
+  mask: usize,
   // `2^64 / rows` rounded up: a row below `fast_below` divides by `rows`
   // as a multiply. `fast_below` is `2^32`, or zero when `rows` is 1 or not
   // below `2^32`.
@@ -48,6 +53,8 @@ impl<T: Clone> Clone for Chunks<T> {
       chunks: self.chunks.clone(),
       stride: self.stride,
       rows: self.rows,
+      shift: self.shift,
+      mask: self.mask,
       magic: self.magic,
       fast_below: self.fast_below,
       len: self.len,
@@ -69,18 +76,37 @@ impl<T: Copy> Chunks<T> {
       let bytes = 1 << chunk_bytes.max(1).ilog2();
       (bytes / row_bytes).max(1)
     };
-    let (magic, fast_below) = if (2..1 << 32).contains(&rows) {
-      (u64::MAX / rows as u64 + 1, 1 << 32)
+    let (shift, mask) = if rows.is_power_of_two() {
+      (rows.trailing_zeros(), rows - 1)
     } else {
-      (0, 0)
+      (u32::MAX, 0)
     };
-    Self { chunks: vec![], stride, rows, magic, fast_below, len: 0, next: None }
+    let (magic, fast_below) =
+      if shift == u32::MAX && (2..1 << 32).contains(&rows) {
+        (u64::MAX / rows as u64 + 1, 1 << 32)
+      } else {
+        (0, 0)
+      };
+    Self {
+      chunks: vec![],
+      stride,
+      rows,
+      shift,
+      mask,
+      magic,
+      fast_below,
+      len: 0,
+      next: None,
+    }
   }
 
   /// A row's chunk and its place there.
   #[inline(always)]
   #[allow(clippy::cast_possible_truncation)] // the quotient is below `2^32`
   fn locate(&self, row: usize) -> (usize, usize) {
+    if self.shift != u32::MAX {
+      return (row >> self.shift, row & self.mask);
+    }
     let chunk = if row < self.fast_below {
       // Exact for a row and a divisor both below `2^32` (Lemire, Kaser and
       // Kurz, "Faster remainder by direct computation", 2019).
@@ -193,6 +219,16 @@ impl<T: Copy> Chunks<T> {
       drop(next);
       budget.release(bytes);
     }
+  }
+
+  /// Free every allocated chunk and any pending prefetch, releasing their
+  /// exact charged bytes back to `budget`.
+  pub(crate) fn clear_and_release(&mut self, budget: &Budget) {
+    let bytes = self.capacity_bytes();
+    self.next = None;
+    self.chunks = Vec::new();
+    self.len = 0;
+    budget.release(bytes);
   }
 
   /// Append one row of `stride` values into room made by [`Self::reserve`].

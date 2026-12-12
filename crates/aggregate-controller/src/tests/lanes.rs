@@ -6,9 +6,10 @@ use std::{
   fs,
   path::{Path, PathBuf},
   sync::{
-    Arc, Mutex,
+    Arc, Condvar, Mutex,
     atomic::{AtomicU64, Ordering},
   },
+  time::Duration,
 };
 
 use ix_common::address::Address;
@@ -19,8 +20,8 @@ use rustc_hash::FxHashSet;
 
 use super::{shard, store_axiom};
 use crate::{
-  Backend, BackendSlot, ExtraNode, Identity, PrepareFailure, ProvenClaim, Run,
-  aggregate,
+  Backend, BackendSlot, ExtraNode, Identity, PrepareFailure, ProvenAggregate,
+  ProvenClaim, Run, aggregate,
   discharge::{BindingSource, binding_claim},
   lanes::{self, Config},
   plan::PlanOp,
@@ -66,6 +67,52 @@ enum Staged {
   Executed,
 }
 
+struct BackfillState {
+  join_started: bool,
+  claims_at_first_join: Option<usize>,
+}
+
+/// Holds selected claim executions until the first aggregation join executes
+/// (or a safety timeout expires), verifying joins backfill alongside in-flight
+/// claims without deadlock.
+struct BackfillGate {
+  hold_claims: FxHashSet<Address>,
+  state: Mutex<BackfillState>,
+  cvar: Condvar,
+}
+
+impl BackfillGate {
+  fn new(hold_claims: FxHashSet<Address>) -> Self {
+    Self {
+      hold_claims,
+      state: Mutex::new(BackfillState {
+        join_started: false,
+        claims_at_first_join: None,
+      }),
+      cvar: Condvar::new(),
+    }
+  }
+
+  fn wait_if_held(&self, first: &Address) {
+    if !self.hold_claims.contains(first) {
+      return;
+    }
+    let state = self.state.lock().unwrap();
+    let _ = self
+      .cvar
+      .wait_timeout_while(state, Duration::from_secs(5), |s| !s.join_started);
+  }
+
+  fn note_join(&self, claims_so_far: usize) {
+    let mut state = self.state.lock().unwrap();
+    if !state.join_started {
+      state.join_started = true;
+      state.claims_at_first_join = Some(claims_so_far);
+      self.cvar.notify_all();
+    }
+  }
+}
+
 /// Proves by naming the outer claim. Every execution is logged; a claim's
 /// execution over `oversized` or more constants exceeds the record ceiling,
 /// and the first execution of a claim whose first constant is in `contend`
@@ -74,24 +121,36 @@ enum Staged {
 /// again; `single_shard` gives the backend a one-shard final wrap.
 struct Fake {
   log: Mutex<Vec<String>>,
+  claim_order: Mutex<Vec<Address>>,
   decoded: Mutex<Vec<Vec<u8>>>,
   contend: Mutex<FxHashSet<Address>>,
+  tamper_claim: Mutex<FxHashSet<Address>>,
+  tamper_join: Mutex<FxHashSet<usize>>,
+  tampered_keys: Mutex<Vec<Address>>,
+  backfill_gate: Option<Arc<BackfillGate>>,
   oversized: usize,
   root_shards: usize,
   stuck_at_two: bool,
   single_shard: bool,
+  single_shard_max_shards: usize,
 }
 
 impl Fake {
   fn new() -> Self {
     Self {
       log: Mutex::new(Vec::new()),
+      claim_order: Mutex::new(Vec::new()),
       decoded: Mutex::new(Vec::new()),
       contend: Mutex::new(FxHashSet::default()),
+      tamper_claim: Mutex::new(FxHashSet::default()),
+      tamper_join: Mutex::new(FxHashSet::default()),
+      tampered_keys: Mutex::new(Vec::new()),
+      backfill_gate: None,
       oversized: usize::MAX,
       root_shards: 1,
       stuck_at_two: false,
       single_shard: false,
+      single_shard_max_shards: usize::MAX,
     }
   }
 
@@ -105,7 +164,9 @@ impl Fake {
 
   fn clear(&self) {
     self.log.lock().unwrap().clear();
+    self.claim_order.lock().unwrap().clear();
     self.decoded.lock().unwrap().clear();
+    self.tampered_keys.lock().unwrap().clear();
   }
 }
 
@@ -138,7 +199,7 @@ impl Identity for Fake {
 impl Backend for Fake {
   type Lane = usize;
   type Proof = FakeProof;
-  type ClaimRecord = (ixon::Claim, Vec<u8>);
+  type ClaimRecord = (ixon::Claim, Vec<u8>, Address);
   type Staged = Staged;
   type Binding = ();
 
@@ -167,11 +228,15 @@ impl Backend for Fake {
     _reservation: &RecordReservation,
   ) -> Result<Self::ClaimRecord, PrepareFailure> {
     self.record(format!("claim {}", owned.len()));
+    self.claim_order.lock().unwrap().push(owned[0].clone());
     if owned.len() >= self.oversized {
       return Err(PrepareFailure::OverRecordCap { bytes: 2, cap: 1 });
     }
     if self.contend.lock().unwrap().remove(&owned[0]) {
       return Err(PrepareFailure::MemoryContention);
+    }
+    if let Some(gate) = &self.backfill_gate {
+      gate.wait_if_held(&owned[0]);
     }
     let subjects =
       SubjectTree::canonical(owned.to_vec(), ShardSet::singleton(0, 1))?;
@@ -180,7 +245,11 @@ impl Backend for Fake {
     if &statement.claim != expected {
       return Err("the claim differs from the controller's statement".into());
     }
-    Ok((statement.claim.clone(), statement.claim_bytes.clone()))
+    Ok((
+      statement.claim.clone(),
+      statement.claim_bytes.clone(),
+      owned[0].clone(),
+    ))
   }
 
   fn execute_aggregate(
@@ -216,6 +285,10 @@ impl Backend for Fake {
     {
       return Ok(Staged::Cached(proof, address));
     }
+    if let Some(gate) = &self.backfill_gate {
+      let claims = self.entries("claim");
+      gate.note_join(claims);
+    }
     self.record(format!("aggregate {slot} shape {}", spec.shape.unwrap()));
     Ok(Staged::Executed)
   }
@@ -223,9 +296,14 @@ impl Backend for Fake {
   fn prove_claim(
     &self,
     _lane: &usize,
-    (claim, claim_bytes): Self::ClaimRecord,
+    (claim, claim_bytes, first_block): Self::ClaimRecord,
   ) -> Result<ProvenClaim<FakeProof>, String> {
-    let outer = self.outer_claim(ChildKind::Ixvm, &claim_bytes);
+    let outer = if self.tamper_claim.lock().unwrap().contains(&first_block) {
+      self.tampered_keys.lock().unwrap().push(Address::hash(&claim_bytes));
+      vec![0xdead_beef]
+    } else {
+      self.outer_claim(ChildKind::Ixvm, &claim_bytes)
+    };
     Ok(ProvenClaim {
       claim,
       claim_bytes,
@@ -268,6 +346,32 @@ impl Backend for Fake {
     }))
   }
 
+  fn prove_aggregate_unverified(
+    &self,
+    _lane: &usize,
+    run: Run<'_, Vec<u64>>,
+    slot: usize,
+    staged: Staged,
+  ) -> Result<ProvenAggregate<FakeProof>, String> {
+    let spec = &run.specs[slot];
+    match staged {
+      Staged::Cached(proof, address) => {
+        Ok(ProvenAggregate::Cached { proof, address })
+      },
+      Staged::Executed => {
+        let shards =
+          if slot + 1 == run.specs.len() { self.root_shards } else { 1 };
+        let outer = if self.tamper_join.lock().unwrap().contains(&slot) {
+          self.tampered_keys.lock().unwrap().push(spec.cache_key.clone());
+          vec![0xdead_beef]
+        } else {
+          spec.outer_claim.clone()
+        };
+        Ok(ProvenAggregate::Unverified(FakeProof { outer, shards }))
+      },
+    }
+  }
+
   fn wrap_root(
     &self,
     _lane: &usize,
@@ -294,6 +398,12 @@ impl Backend for Fake {
       return Ok(None);
     }
     self.record(format!("single {}", proof.shards));
+    if proof.shards > self.single_shard_max_shards {
+      return Err(format!(
+        "single-shard wrap of {} shards exceeds budget",
+        proof.shards
+      ));
+    }
     Ok(Some(FakeProof { outer: root.outer_claim.clone(), shards: 1 }))
   }
 
@@ -337,6 +447,10 @@ impl Backend for Fake {
     proof: &FakeProof,
   ) -> Result<(), String> {
     self.verify(kind, outer, proof)
+  }
+
+  fn release_device_memory(&self, _lane: &usize) {
+    self.record("release_device_memory".into());
   }
 
   fn trace_shards(&self, proof: &FakeProof) -> usize {
@@ -436,6 +550,29 @@ fn the_root_ends_in_one_shard_when_the_ordinary_wrap_stalls() {
   lanes::run(&config(&dir.0), &backend, &env, &manifest).unwrap();
   assert_eq!(backend.entries("wrap"), 2);
   assert_eq!(backend.entries("single"), 0);
+
+  // A three-shard root goes straight to one shard via `wrap_root_single`,
+  // avoiding an intermediate 3 -> 2 ordinary wrap.
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 1, 1, 1], &dir.0);
+  let mut backend = Fake::new();
+  backend.root_shards = 3;
+  backend.single_shard = true;
+  lanes::run(&config(&dir.0), &backend, &env, &manifest).unwrap();
+  assert_eq!(backend.entries("wrap"), 0);
+  assert_eq!(backend.entries("single 3"), 1);
+
+  // When a three-shard root does not fit in a single shard, the loop falls
+  // back to an ordinary wrap and finishes cleanly.
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 1, 1, 1], &dir.0);
+  let mut backend = Fake::new();
+  backend.root_shards = 3;
+  backend.single_shard = true;
+  backend.single_shard_max_shards = 2;
+  lanes::run(&config(&dir.0), &backend, &env, &manifest).unwrap();
+  assert_eq!(backend.entries("single 3"), 1);
+  assert_eq!(backend.entries("wrap 3"), 1);
 }
 
 #[test]
@@ -683,6 +820,29 @@ fn aggregate_config(dir: &Path) -> aggregate::Config {
   }
 }
 
+#[test]
+fn explicit_wrap_requires_a_single_shard_even_for_a_cached_root() {
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 1], &dir.0);
+  let mut backend = Fake::new();
+  backend.root_shards = 4;
+  backend.stuck_at_two = true;
+  backend.single_shard = true;
+  let root = lanes::run(&config(&dir.0), &backend, &env, &manifest).unwrap();
+  let cfg = aggregate::Config { wrap_root: true, ..aggregate_config(&dir.0) };
+  backend.clear();
+  let output =
+    aggregate::run(&cfg, &backend, &env, &manifest, "").unwrap().unwrap();
+  assert_eq!(output.address.hex(), root);
+  assert_eq!(backend.entries("wrap 4"), 1);
+  assert_eq!(backend.entries("single 2"), 1);
+
+  backend.single_shard = false;
+  let error =
+    aggregate::run(&cfg, &backend, &env, &manifest, "").err().unwrap();
+  assert!(error.contains("below 2 trace shards"), "{error}");
+}
+
 /// The aggregate cache's entries: cache key file and the proof it names.
 fn cache_entries(dir: &Path) -> Vec<(PathBuf, String)> {
   fs::read_dir(dir.join("cache").join("aggregate"))
@@ -823,4 +983,174 @@ fn a_binding_proof_in_memory_discharges_without_writing() {
   let error =
     aggregate::run(&stored, &backend, &env, &manifest, "").err().unwrap();
   assert!(error.contains("read"), "{error}");
+}
+
+#[test]
+fn joins_backfill_alongside_in_flight_claims_without_deadlock() {
+  // Multi-threaded fresh runs on 1 and 2 lanes: hold slow leaf claims until
+  // a ready join executes alongside them, verifying joins run without waiting
+  // for every claim to finish and never deadlock.
+  for (lanes_count, hold_ids) in
+    [(1usize, [2usize, 3].as_slice()), (2usize, [2, 3, 6, 7].as_slice())]
+  {
+    let dir = TempDir::new();
+    let (env, manifest) = environment(&[1; 8], &dir.0);
+    let parsed =
+      ShardManifest::from_bytes(&fs::read(&manifest).unwrap()).unwrap();
+    let hold: FxHashSet<Address> =
+      hold_ids.iter().map(|&i| parsed.shards[i].blocks[0].clone()).collect();
+    let gate = Arc::new(BackfillGate::new(hold));
+    let mut backend = Fake::new();
+    backend.backfill_gate = Some(Arc::clone(&gate));
+    let cfg = Config {
+      lanes: lanes_count,
+      exec_jobs: 4,
+      fresh: true,
+      ..config(&dir.0)
+    };
+    let root = lanes::run(&cfg, &backend, &env, &manifest).unwrap();
+    assert!(!root.is_empty());
+    let state = gate.state.lock().unwrap();
+    assert!(
+      state.join_started,
+      "lanes={lanes_count}: expected ready join to backfill before timeout"
+    );
+    drop(state);
+    assert_eq!(backend.entries("claim"), 8);
+    assert_eq!(backend.entries("aggregate"), 7);
+
+    // Warm rerun verifies multi-lane background post-prove persisted every
+    // claim and aggregate cleanly.
+    backend.clear();
+    backend.backfill_gate = None;
+    let warm = Config { lanes: lanes_count, exec_jobs: 4, ..config(&dir.0) };
+    assert_eq!(lanes::run(&warm, &backend, &env, &manifest).unwrap(), root);
+    assert_eq!(backend.entries("claim"), 0);
+    assert_eq!(backend.entries("aggregate"), 0);
+  }
+
+  // Deterministic leaf-phase backfill: with leaves 0 and 1 already indexed and
+  // claims 2..8 queued (`next_claim.is_some()`), the ready (0, 1) join must
+  // dispatch ahead of queued claims 3..8 when the GPU prepared queue is empty.
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1; 8], &dir.0);
+  let parsed =
+    ShardManifest::from_bytes(&fs::read(&manifest).unwrap()).unwrap();
+  let mut backend = Fake::new();
+  let pre =
+    Config { claims_only: true, select: Some(vec![0, 1]), ..config(&dir.0) };
+  lanes::run(&pre, &backend, &env, &manifest).unwrap();
+  backend.clear();
+
+  let hold: FxHashSet<Address> =
+    [parsed.shards[2].blocks[0].clone()].into_iter().collect();
+  let gate = Arc::new(BackfillGate::new(hold));
+  backend.backfill_gate = Some(Arc::clone(&gate));
+  let cfg = Config { lanes: 1, exec_jobs: 2, ..config(&dir.0) };
+  let root = lanes::run(&cfg, &backend, &env, &manifest).unwrap();
+  assert!(!root.is_empty());
+  let state = gate.state.lock().unwrap();
+  assert!(
+    state.join_started,
+    "expected ready join to backfill ahead of queued claims"
+  );
+  assert!(
+    state.claims_at_first_join.is_some_and(|n| n <= 1),
+    "expected ready join before queued claims 3..8, saw {:?} claims",
+    state.claims_at_first_join
+  );
+  drop(state);
+  assert_eq!(backend.entries("claim"), 6);
+  assert_eq!(backend.entries("aggregate"), 7);
+}
+
+#[test]
+fn smallest_claim_dispatches_first_and_background_post_prove_persists() {
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1; 8], &dir.0);
+  let mut parsed =
+    ShardManifest::from_bytes(&fs::read(&manifest).unwrap()).unwrap();
+  // Distinct predicted record sizes across 4 sibling pairs:
+  // (0,1)=35k, (2,3)=90k (heaviest), (4,5)=300 (lightest leaf 5), (6,7)=9k.
+  let sizes = [20_000, 15_000, 50_000, 40_000, 200, 100, 5_000, 4_000];
+  for (shard, bytes) in parsed.shards.iter_mut().zip(sizes) {
+    shard.measured_record_bytes = bytes;
+  }
+  fs::write(&manifest, parsed.to_bytes()).unwrap();
+  let blocks: Vec<Address> =
+    parsed.shards.iter().map(|s| s.blocks[0].clone()).collect();
+
+  let backend = Fake::new();
+  let cfg = Config { lanes: 1, exec_jobs: 1, fresh: true, ..config(&dir.0) };
+  let root = lanes::run(&cfg, &backend, &env, &manifest).unwrap();
+  assert_eq!(backend.entries("claim"), 8);
+  assert_eq!(backend.entries("aggregate"), 7);
+  // Lightest sibling pair (5, 4) dispatches first for fastest cold start,
+  // followed by remaining pairs in LPT descending order: (3, 2), (1, 0),
+  // (7, 6).
+  let expected_order: Vec<Address> =
+    [5, 4, 3, 2, 1, 0, 7, 6].into_iter().map(|i| blocks[i].clone()).collect();
+  assert_eq!(*backend.claim_order.lock().unwrap(), expected_order);
+
+  // Warm rerun reuses all 8 background-persisted claims and 7 aggregates.
+  backend.clear();
+  let warm = Config { lanes: 1, exec_jobs: 1, ..config(&dir.0) };
+  assert_eq!(lanes::run(&warm, &backend, &env, &manifest).unwrap(), root);
+  assert_eq!(backend.entries("claim"), 0);
+  assert_eq!(backend.entries("aggregate"), 0);
+}
+
+#[test]
+fn tampered_claim_proof_fails_closed_before_persisting_or_joining() {
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 1], &dir.0);
+  let parsed =
+    ShardManifest::from_bytes(&fs::read(&manifest).unwrap()).unwrap();
+  let backend = Fake::new();
+  let block = parsed.shards[0].blocks[0].clone();
+  backend.tamper_claim.lock().unwrap().insert(block);
+  let cfg = Config { lanes: 2, exec_jobs: 2, fresh: true, ..config(&dir.0) };
+  let error = lanes::run(&cfg, &backend, &env, &manifest).unwrap_err();
+  assert!(error.contains("failed verification"), "{error}");
+  // Tampered leaf proof must NEVER unlock its parent join or reach the shard
+  // proof index.
+  assert_eq!(backend.entries("aggregate"), 0);
+  let tampered = backend.tampered_keys.lock().unwrap().clone();
+  assert_eq!(tampered.len(), 1);
+  let index_entry =
+    dir.0.join("cache").join("formal-shard-proofs").join(tampered[0].hex());
+  assert!(!index_entry.exists());
+}
+
+#[test]
+fn tampered_join_proof_fails_closed_before_caching_or_root() {
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 1, 1, 1], &dir.0);
+  let backend = Fake::new();
+  // Post-order 4-leaf plan: leaves 0, 1 -> join 2; leaves 3, 4 -> join 5;
+  // root join(2, 5) -> slot 6.
+  backend.tamper_join.lock().unwrap().insert(2);
+  let cfg = Config { lanes: 2, exec_jobs: 2, fresh: true, ..config(&dir.0) };
+  let error = lanes::run(&cfg, &backend, &env, &manifest).unwrap_err();
+  assert!(error.contains("failed verification"), "{error}");
+  // Tampered join proof must NEVER be persisted to the aggregate cache or
+  // consumed by the root join.
+  assert_eq!(backend.entries("aggregate 6"), 0);
+  assert_eq!(backend.entries("wrap"), 0);
+  let tampered = backend.tampered_keys.lock().unwrap().clone();
+  assert_eq!(tampered.len(), 1);
+  let cache_entry =
+    dir.0.join("cache").join("aggregate").join(tampered[0].hex());
+  assert!(!cache_entry.exists());
+}
+
+#[test]
+fn prover_switch_releases_device_memory_on_lane() {
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 1], &dir.0);
+  let backend = Fake::new();
+  let cfg = Config { lanes: 1, exec_jobs: 1, fresh: true, ..config(&dir.0) };
+  lanes::run(&cfg, &backend, &env, &manifest).unwrap();
+  // Single lane proves 2 claims (Ixvm) then 1 root (Aggr): exactly 1 switch.
+  assert_eq!(backend.entries("release_device_memory"), 1);
 }

@@ -20,13 +20,12 @@ Covers Workstreams `1B` and `5A`/`5B` + `A7`:
 3. **Uniform Security Envelope Refinement (`securityEnvelopeOk_iff`):**
    Refines `Aggregation::aggr_assert_security_envelope` (Shape 17) onto
    `Ix.Cert.MultiStark.checkParams p = true ∧ Ix.Aiur.meetsSecurityFloor ... = true`.
-4. **Real-Valued Multi-Node ROM Tree Error Union Bound (`tree_rom_error_bound`):**
-   Bounds the cumulative soundness failure probability across an `M`-node aggregation tree
-   by `(M : ℝ) * ε_node`.
+4. **Sum of Per-Node Bounds (`tree_rom_error_bound`):**
+   The arithmetic `∑ p_i ≤ M ε` for `M` reals each at most `ε`.
 5. **19-Shape Recursive Aggregation Tree Refinement (`acceptedAggrTree_refines_derivation19`):**
-   Inductively refines an `AcceptedAggrTree` across ALL 19 shapes (`0..18`) — composing
-   `Ix.Cert.MultiStarkRefinement.recursion_obs_refines_verifyBatch` at every recursive child
-   verification step — into `Aggr.AggrDerivation19` (up to a concrete BLAKE3 collision).
+   Inductively refines an `AcceptedAggrTree` across ALL 19 shapes (`0..18`) into
+   `Aggr.AggrDerivation19`. The probabilistic composition over child proofs is
+   `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`.
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 -/
@@ -150,11 +149,11 @@ theorem aggregateSource_bridge_cert_exact_arms :
   decide
 
 /-- Kernel-checked pin: `Aggregation::aggr_parse_eval_assumed` admits only validators
-`[10, 11, 12, 13]` (never validators `3`, `4`, or `5`). -/
+`[10, 11, 12, 13, 16, 17]` (never validators `3`, `4`, `5`, `14`, or `15`). -/
 theorem aggregateSource_eval_assumed_exact_arms :
     (match findModuleFunction? MultiStark.aggregateSource "Aggregation" "aggr_parse_eval_assumed" with
      | some fdecl => exprMatchLitArms fdecl.body
-     | none => []) = [10, 11, 12, 13] := by
+     | none => []) = [10, 11, 12, 13, 16, 17] := by
   decide
 
 /-- Kernel-checked pin: dead `Aggregation::aggr_parse_eval` is absent from `MultiStark.aggregateSource`. -/
@@ -184,7 +183,7 @@ theorem aggregateSource_core_helpers_present :
 Any edit to any module in `MultiStark.aggregateSource` changes this digest and forces an
 explicit audit review. -/
 def pinnedAggregateDigest : String :=
-  "b1969c2a5a4c1c459f2e9325b4c90e300eaa59e0a1c8127a7ebb77dd152d1403"
+  "566b513f293987a2f3e6ba5855fa6c0ec0a3463bad018c9a02f5526d0cb2c203"
 
 theorem aggregateDigest_eq : MultiStark.aggregateDigest = pinnedAggregateDigest := rfl
 
@@ -196,7 +195,7 @@ private theorem hasModuleFunction_map {α β : Type} (f : α → β) (prog : Mod
   cases findModuleFunction? prog modName fnName <;> rfl
 
 /-- AST pin predicate on any MultiStark aggregator program: pins `MultiStark::ix_aggr`,
-`Aggregation::aggr_parse_range` (`gl_lt_p`), `Aggregation::aggr_range_root` (`assert_closure_widths_ok`),
+`Aggregation::aggr_parse_range` (`gl_lt_p`), `Aggregation::aggr_range_root` (`assert_row_budget`, `assert_closure_widths_ok`),
 `Aggregation::aggr_assert_security_envelope`, `Aggregation::aggr_assert_codec_arity`,
 `Aggregation::aggr_verify_bridge_cert`, `Aggregation::aggr_dynamic_link` (Shape 17),
 `Aggregation::aggr_parse_eval_discharge_out`, `Aggregation::aggr_discharge_eval` (Shape 18,
@@ -208,8 +207,13 @@ def AggregateProgramAstPinned {α : Type} (prog : Modules.Program α) : Bool :=
     ["Goldilocks::gl_lt_p"] 6 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_range_root"
     ["StarkVerifier::assert_shard_count_ok", "StarkVerifier::assert_batch_bounds",
+     "StarkVerifier::assert_row_budget",
      "StarkVerifier::assert_closure_pairs", "StarkVerifier::assert_closure_widths_ok",
-     "StarkVerifier::ext_is_zero"] 10 &&
+     "StarkVerifier::assert_no_forbidden_memseg",
+     "StarkVerifier::assert_unsegmented_rom_shards_ok",
+     "StarkVerifier::ext_is_zero"] 13 &&
+  fnHasCallsAndAsserts prog "Aggregation" "aggr_cross_binding"
+    ["aggr_node_hash", "aggr_opt_address_eq", "aggr_assert_axioms_merge"] 7 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_security_envelope"
     ["UInt32::less_than_fields"] 11 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_codec_arity"
@@ -220,14 +224,16 @@ def AggregateProgramAstPinned {α : Type} (prog : Modules.Program α) : Bool :=
     ["aggr_assert_security_envelope", "aggr_verify_child", "aggr_parse_dynamic_link",
      "aggr_assert_codec_arity", "aggr_verify_bridge_cert"] 3 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_parse_eval_discharge_out"
-    ["Fields::is_zero"] 4 &&
+    ["Fields::is_zero"] 5 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_discharge_eval"
     ["aggr_parse_eval_assumed", "aggr_parse_eval_discharge_out", "aggr_extract_removed_leaf",
      "aggr_parse_eval_assumption", "aggr_assert_axioms_merge", "aggr_verify_eq_check_record",
-     "aggr_assert_packed_addr_u64s", "aggr_linked_entry_addr", "aggr_assert_linked_merge"] 18 &&
+     "aggr_assert_packed_addr_u64s", "aggr_linked_entry_addr", "aggr_assert_linked_merge"] 20 &&
   !hasModuleFunction prog "Aggregation" "aggr_parse_eval" &&
-  fnHasCallsAndAsserts prog "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 6 &&
-  fnHasCallsAndAsserts prog "StarkVerifier" "verify_shard" verifyShardRequiredCalls 17
+  fnHasCallsAndAsserts prog "SystemDeserialize" "read_sys_circuit" readSysCircuitRequiredCalls 8 &&
+  fnHasCallsAndAsserts prog "SystemDeserialize" "read_system" ["assert_circuits_qd_ok", "assert_pinning_budget"] 8 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 10 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "verify_shard" verifyShardRequiredCalls 32
 
 /-- Kernel-checked AST pin of the deployed `MultiStark.aggregateSource`. -/
 theorem aggregateSource_ast_pinned :
@@ -281,6 +287,9 @@ theorem aggregateProgram_ast_pinned :
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
+  rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
+  rw [findModuleFunction?_append_right _ _ "SystemDeserialize" _ libraries_disjoint_multistark.2.1]
+  rw [findModuleFunction?_append_right _ _ "SystemDeserialize" _ libraries_disjoint_multistark.2.1]
   rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2]
   rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2]
   have hsrc := aggregateSource_ast_pinned
@@ -292,8 +301,14 @@ theorem aggregateProgram_ast_pinned :
   have h3 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_range_root"
     ["StarkVerifier::assert_shard_count_ok", "StarkVerifier::assert_batch_bounds",
+     "StarkVerifier::assert_row_budget",
      "StarkVerifier::assert_closure_pairs", "StarkVerifier::assert_closure_widths_ok",
-     "StarkVerifier::ext_is_zero"] 10
+     "StarkVerifier::assert_no_forbidden_memseg",
+     "StarkVerifier::assert_unsegmented_rom_shards_ok",
+     "StarkVerifier::ext_is_zero"] 13
+  have h3cb := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
+    "Aggregation" "aggr_cross_binding"
+    ["aggr_node_hash", "aggr_opt_address_eq", "aggr_assert_axioms_merge"] 7
   have h4 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_assert_security_envelope" ["UInt32::less_than_fields"] 11
   have h5 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
@@ -306,22 +321,26 @@ theorem aggregateProgram_ast_pinned :
     ["aggr_assert_security_envelope", "aggr_verify_child", "aggr_parse_dynamic_link",
      "aggr_assert_codec_arity", "aggr_verify_bridge_cert"] 3
   have h8 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
-    "Aggregation" "aggr_parse_eval_discharge_out" ["Fields::is_zero"] 4
+    "Aggregation" "aggr_parse_eval_discharge_out" ["Fields::is_zero"] 5
   have h9 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_discharge_eval"
     ["aggr_parse_eval_assumed", "aggr_parse_eval_discharge_out", "aggr_extract_removed_leaf",
      "aggr_parse_eval_assumption", "aggr_assert_axioms_merge", "aggr_verify_eq_check_record",
-     "aggr_assert_packed_addr_u64s", "aggr_linked_entry_addr", "aggr_assert_linked_merge"] 18
+     "aggr_assert_packed_addr_u64s", "aggr_linked_entry_addr", "aggr_assert_linked_merge"] 20
   have h10 := hasModuleFunction_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_parse_eval"
+  have h10a := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
+    "SystemDeserialize" "read_sys_circuit" readSysCircuitRequiredCalls 8
+  have h10b := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
+    "SystemDeserialize" "read_system" ["assert_circuits_qd_ok", "assert_pinning_budget"] 8
   have h11 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
-    "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 6
+    "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 10
   have h12 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
-    "StarkVerifier" "verify_shard" verifyShardRequiredCalls 17
-  unfold fnHasCallsAndAsserts at h1 h2 h3 h4 h5 h6 h7 h8 h9 h11 h12
+    "StarkVerifier" "verify_shard" verifyShardRequiredCalls 32
+  unfold fnHasCallsAndAsserts at h1 h2 h3 h3cb h4 h5 h6 h7 h8 h9 h10a h10b h11 h12
   unfold hasModuleFunction at h10
   unfold Modules.Program.toField
-  rw [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12]
+  rw [h1, h2, h3, h3cb, h4, h5, h6, h7, h8, h9, h10, h10a, h10b, h11, h12]
   exact hsrc
 
 /-! ## 2. Concrete Goldilocks-Extension Range Telescoping (Shapes `10–12`) -/
@@ -402,22 +421,24 @@ def toAiurParams (p : StarkParams) : Aiur.CommitmentParameters × Aiur.FriParame
    ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩)
 
 /-- **Uniform Security Envelope Equivalence (`securityEnvelopeOk_iff`):**
-`SecurityEnvelopeOk p` holds iff `Ix.Cert.MultiStark.checkParams p = true`,
+`SecurityEnvelopeOk p` holds iff `Ix.Cert.MultiStark.checkParamsStructural p = true`,
 `Aiur.meetsSecurityFloor (toAiurParams p).1 (toAiurParams p).2 = true`, AND
-provable unique-decoding (80-bit) + finite-`m` Johnson (128-bit) query floors hold! -/
+provable unique-decoding (80-bit) + finite-`m` Johnson (128-bit) query floors hold!
+Production `Ix.Cert.MultiStark.checkParams` additionally requires `Aiur.meetsInnerProvedPreset`
+(`checkParams_iff_securityEnvelopeOk_and_preset`). -/
 theorem securityEnvelopeOk_iff (p : StarkParams) :
     SecurityEnvelopeOk p ↔
-      Ix.Cert.MultiStark.checkParams p = true ∧
+      Ix.Cert.MultiStark.checkParamsStructural p = true ∧
       Aiur.meetsSecurityFloor (toAiurParams p).1 (toAiurParams p).2 = true ∧
       minProvableUdMillibits ≤ udQueryMillibits p.logBlowup p.numQueries p.queryPowBits ∧
       minJohnson128Millibits ≤ johnsonQueryMillibits p.logBlowup p.numQueries p.queryPowBits := by
-  unfold SecurityEnvelopeOk Ix.Cert.MultiStark.checkParams Ix.Cert.MultiStark.checkParamsWithFloor
-    Ix.Cert.MultiStark.checkParamsStructural Aiur.meetsSecurityFloor Aiur.conjecturedSecurityBits
+  unfold SecurityEnvelopeOk Ix.Cert.MultiStark.checkParamsStructural
+    Aiur.meetsSecurityFloor Aiur.conjecturedSecurityBits
     toAiurParams Aiur.maxProofOfWorkBits Aiur.minConjecturedSecurityBits Aiur.minProvableUdBits
     Aiur.minJohnsonBits Aiur.johnsonMillibits Aiur.johnsonSlackMillibitsPerQuery
     Aiur.provableUdMillibits minProvableUdMillibits udQueryMillibits
     minJohnson128Millibits johnsonQueryMillibits
-  simp only [Bool.false_or, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, and_assoc]
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, and_assoc]
   constructor
   · rintro ⟨hc, hfl, hma, hlb1, hlb4, hnq, hcp, hqp, hsec, hud, hj⟩
     have hlbCases : p.logBlowup = 1 ∨ p.logBlowup = 2 ∨ p.logBlowup = 3 ∨ p.logBlowup = 4 := by
@@ -437,20 +458,74 @@ theorem securityEnvelopeOk_iff (p : StarkParams) :
         (rw [hlb] at hj ⊢; omega)
     exact ⟨hc, hfl, hma, hlb1, hnq,
       hc, hfl, hma, hlb1, hlb4, by omega, hcp, hqp, hmq, hsec, hud', hj',
-      hc, hfl, hma, hlb1, hlb4, by omega, hcp, hqp, hmq, hsec, hud', hj',
       hud, hj⟩
   · rintro ⟨hc, hfl, hma, hlb1, hnq,
       _, _, _, _, hlb4, _, hcp, hqp, _, hsec, _, _,
-      _, _, _, _, _, _, _, _, _, _, _, _,
       hud, hj⟩
     exact ⟨hc, hfl, hma, hlb1, hlb4, hnq, hcp, hqp, hsec, hud, hj⟩
 
-/-! ## 4. Real-Valued Multi-Node ROM Tree Soundness Union Bound -/
+/-- Production `Ix.Cert.MultiStark.checkParams` holds iff `SecurityEnvelopeOk` AND the proved
+inner binary preset (`Aiur.meetsInnerProvedPreset`) both hold. -/
+theorem checkParams_iff_securityEnvelopeOk_and_preset (p : StarkParams) :
+    Ix.Cert.MultiStark.checkParams p = true ↔
+      SecurityEnvelopeOk p ∧
+        Aiur.meetsInnerProvedPreset (toAiurParams p).1 (toAiurParams p).2 = true := by
+  rw [securityEnvelopeOk_iff]
+  unfold Ix.Cert.MultiStark.checkParams Ix.Cert.MultiStark.checkParamsWithFloor toAiurParams
+  simp only [Bool.false_or, Bool.and_eq_true]
+  constructor
+  · rintro ⟨hs, hf, hp⟩
+    have h1 := (securityEnvelopeOk_iff p).mpr ⟨hs, hf, ?_, ?_⟩
+    · exact ⟨(securityEnvelopeOk_iff p).mp h1, hp⟩
+    · unfold Aiur.meetsSecurityFloor Aiur.minProvableUdBits Aiur.provableUdMillibits at hf
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, and_assoc] at hf
+      have hlb1 : 1 ≤ p.logBlowup := hf.2.2.2.1
+      have hlb4 : p.logBlowup ≤ 4 := hf.2.2.2.2.1
+      have hud := hf.2.2.2.2.2.2.2.2.2.2.1
+      have hlbCases : p.logBlowup = 1 ∨ p.logBlowup = 2 ∨ p.logBlowup = 3 ∨ p.logBlowup = 4 := by omega
+      unfold minProvableUdMillibits udQueryMillibits
+      rcases hlbCases with hlb | hlb | hlb | hlb <;>
+        (rw [hlb] at hud ⊢; simp [Aiur.udMillibitsPerQuery, udMillibitsPerQuery] at hud ⊢; omega)
+    · unfold Aiur.meetsSecurityFloor Aiur.minJohnsonBits Aiur.johnsonMillibits
+        Aiur.johnsonSlackMillibitsPerQuery at hf
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, and_assoc] at hf
+      have hlb1 : 1 ≤ p.logBlowup := hf.2.2.2.1
+      have hlb4 : p.logBlowup ≤ 4 := hf.2.2.2.2.1
+      have hj := hf.2.2.2.2.2.2.2.2.2.2.2
+      have hlbCases : p.logBlowup = 1 ∨ p.logBlowup = 2 ∨ p.logBlowup = 3 ∨ p.logBlowup = 4 := by omega
+      unfold minJohnson128Millibits johnsonQueryMillibits
+      rcases hlbCases with hlb | hlb | hlb | hlb <;>
+        (rw [hlb] at hj ⊢; omega)
+  · rintro ⟨⟨hs, hf, _, _⟩, hp⟩
+    exact ⟨hs, hf, hp⟩
 
-/-- **Union Bound over an `M`-Node Aggregation Tree (`tree_rom_error_bound`):**
-Given a finite list of `M` recursive verification nodes whose individual ROM soundness failure
-probabilities `p_i` each satisfy `p_i ≤ ε` (with `0 ≤ ε`), the union bound `∑_{i} p_i` is at
-most `(M : ℝ) * ε`! -/
+/-- Exact Shape `17` security envelope predicate enforced by `Aggregation::aggr_assert_security_envelope`
+(`MultiStark/Modules/Aggregation.lean:1353-1357`) and `Ix.Cert.MultiStark.checkParams`:
+the generic multi-blowup floor `SecurityEnvelopeOk` TOGETHER with the CertiFRI proved inner binary
+preset (`Aiur.meetsInnerProvedPreset`: `logBlowup = 2 ∧ numQueries ≥ 128 ∧ queryPowBits = 20`). -/
+def Shape17SecurityEnvelopeOk (p : StarkParams) : Prop :=
+  SecurityEnvelopeOk p ∧
+    Aiur.meetsInnerProvedPreset (toAiurParams p).1 (toAiurParams p).2 = true
+
+theorem shape17SecurityEnvelopeOk_iff_checkParams (p : StarkParams) :
+    Shape17SecurityEnvelopeOk p ↔ Ix.Cert.MultiStark.checkParams p = true :=
+  (checkParams_iff_securityEnvelopeOk_and_preset p).symm
+
+theorem shape17SecurityEnvelopeOk_implies_envelope {p : StarkParams}
+    (h : Shape17SecurityEnvelopeOk p) : SecurityEnvelopeOk p :=
+  h.1
+
+theorem shape17SecurityEnvelopeOk_implies_innerPreset {p : StarkParams}
+    (h : Shape17SecurityEnvelopeOk p) :
+    Aiur.meetsInnerProvedPreset (toAiurParams p).1 (toAiurParams p).2 = true :=
+  h.2
+
+/-! ## 4. Sum of a List of Per-Node Bounds -/
+
+/-- **Sum of `M` reals each at most `ε` (`tree_rom_error_bound`):** `∑ p_i ≤ M ε`. This is the
+arithmetic step of a union bound; the `p_i` are not tied to any experiment here. The
+probabilistic composition over an aggregation tree is
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`. -/
 theorem tree_rom_error_bound (probs : List ℝ) {ε : ℝ} (hbound : ∀ p ∈ probs, p ≤ ε) :
     probs.sum ≤ (probs.length : ℝ) * ε := by
   induction probs with
@@ -474,8 +549,8 @@ theorem tree_rom_error_merge (M₁ M₂ : Nat) (ε : ℝ) :
 the 19 shapes of `MultiStark::ix_aggr` together with `VerifiedChildProof` child verifications;
 mechanical extraction of an `AcceptedAggrTree` from `prepared.ObsFn ixAggrEntry` is tracked
 separately. Within this stage-isolated model:
-- Mode 2 (`dischargeEvalStep`, `dischargeEvalAll`, `dischargeEvalLinkedFinal`) discharges an
-  `EvalAssumption` leaf via a kernel `@Eq` `Claim.check`, transitioning `10 → 3` / `11 → 4`
+- Mode 2 (`dischargeEvalStep`, `dischargeEvalAll`) discharges an
+  `EvalAssumption` leaf via a kernel `@Eq` `Claim.check`, transitioning `10`/`16 → 14` / `11`/`17 → 15`
   ONLY when `EvalA = ∅` AND `Linked = ∅`.
 - Mode 3a (`dischargeEvalViaDynamicLink`) discharges an `EvalAssumption` leaf via a Shape 17
   `DynamicLinkStatement` ONLY by recording its `LinkedCircuitEntry` in `LinkedAfter` under
@@ -549,9 +624,12 @@ inductive AcceptedAggrTree
       StructuralJoinRel SL AL SR AR Sout Aout →
       AxiomMergeRel AxL AxR AxOut →
       AcceptedAggrTree sem batchClaim (.checkEnv mode Sout Aout AxOut (fun _ => False) (fun _ => False))
-  /-- Shape `10` (`aggr_range_leaf`): verifies shards `[lo, hi)` of `batchId`. -/
+  /-- Shape `10` (`aggr_range_leaf`): verifies the `hi - lo` shard proofs covering `[lo, hi)` of
+  `batchId`, each witnessed by a `VerifiedChildProof`. -/
   | rangeLeaf {batchId lo hi : Nat} :
+      (shardProofs : List VerifiedChildProof) →
       lo ≤ hi →
+      shardProofs.length = hi - lo →
       AcceptedAggrTree sem batchClaim
         (.rangeStmt batchId lo hi (rangeSum sem.residualMonoid (sem.shardResidual batchId) lo hi))
   /-- Shape `11` (`aggr_range_join`): adds residuals of adjacent shard ranges `[lo, mid)` and `[mid, hi)`. -/
@@ -576,20 +654,21 @@ inductive AcceptedAggrTree
       AcceptedAggrTree sem batchClaim (.checkEnv (.assumedBinding b) S A Ax (fun _ => False) (fun _ => False)) →
       AcceptedAggrTree sem batchClaim (.bindingStmt b) →
       AcceptedAggrTree sem batchClaim (.checkEnv (.validated b) S A Ax (fun _ => False) (fun _ => False))
-  /-- Shape `15` (`aggr_cross_binding`): cross-binding structural join under 13-role class `k`
-  (`validator ∈ {3, 5} → 5`) + `A7` axiom merge. -/
+  /-- Shape `15` (`aggr_cross_binding`, F55/F57): cross-binding join under 13-role class `k`
+  (`validator ∈ {3, 5} → 5`) requiring CLOSED typing assumptions (`fun _ => False`) on left, right,
+  and output (`Sout = SL ∪ SR`), plus `A7` axiom merge. -/
   | crossBinding {modeL modeR : ValidatorMode Address} {k : Address}
-      {SL AL AxL SR AR AxR Sout Aout AxOut} :
+      {SL AxL SR AxR Sout AxOut} :
       VerifiedChildProof → VerifiedChildProof →
-      AcceptedAggrTree sem batchClaim (.checkEnv modeL SL AL AxL (fun _ => False) (fun _ => False)) →
-      AcceptedAggrTree sem batchClaim (.checkEnv modeR SR AR AxR (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTree sem batchClaim (.checkEnv modeL SL (fun _ => False) AxL (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTree sem batchClaim (.checkEnv modeR SR (fun _ => False) AxR (fun _ => False) (fun _ => False)) →
       modeL.isBindingDischarged = true →
       modeR.isBindingDischarged = true →
       (modeL = .literalClass k ∨ sem.LiteralClassOf modeL.bindingOf k) →
       (modeR = .literalClass k ∨ sem.LiteralClassOf modeR.bindingOf k) →
-      StructuralJoinRel SL AL SR AR Sout Aout →
+      (∀ x, Sout x ↔ SL x ∨ SR x) →
       AxiomMergeRel AxL AxR AxOut →
-      AcceptedAggrTree sem batchClaim (.checkEnv (.literalClass k) Sout Aout AxOut (fun _ => False) (fun _ => False))
+      AcceptedAggrTree sem batchClaim (.checkEnv (.literalClass k) Sout (fun _ => False) AxOut (fun _ => False) (fun _ => False))
   /-- Shape `16` (`aggr_catalog_join`): catalog union of unconditional, unlinked `CheckEnv`/`Catalog` children. -/
   | catalogJoin {membersL membersR membersOut : (Address × (Address → Prop) × (Address → Prop)) → Prop}
       {stmtL stmtR : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry} :
@@ -607,30 +686,34 @@ inductive AcceptedAggrTree
       (∀ m, membersOut m ↔ membersL m ∨ membersR m) →
       AcceptedAggrTree sem batchClaim (.catalogStmt membersOut)
   /-- Shape `17` (`aggr_dynamic_link`, `0xE8 0x0D`): verifies external Multi-STARK proof under
-  `SecurityEnvelopeOk` (and optional bridge cert proof on slot 1 binding `(spec, binding)`). -/
+  `Shape17SecurityEnvelopeOk` (`SecurityEnvelopeOk ∧ Aiur.meetsInnerProvedPreset`, matching
+  `Aggregation::aggr_assert_security_envelope` and `Ix.Cert.MultiStark.checkParams`) and optional
+  bridge cert proof on slot 1 binding `(spec, binding)`. -/
   | dynamicLink {stmt : DynamicLinkStatement} :
       (extProof : VerifiedChildProof) →
       (extSys : StarkSystem) →
       StarkSystem.fromBytes extProof.vkBytes = .ok extSys →
-      SecurityEnvelopeOk extSys.params →
+      Shape17SecurityEnvelopeOk extSys.params →
       Address.blake3Pure extProof.vkBytes = stmt.circuit.vkDigest →
       (bridgeCert? : Option VerifiedChildProof) →
       (stmt.bridge?.isSome → bridgeCert?.isSome) →
       sem.DynamicLinkValid stmt →
       AcceptedAggrTree sem batchClaim (.dynamicLinkStmt stmt)
-  /-- Shape `18` Mode 2 partial step (`aggr_discharge_eval`): discharges one `EvalAssumption` leaf
-  `e₀` via an `@Eq` `Claim.check`, preserving `mode ∈ {10, 11, 12, 13}` and `Linked`, with `A7` merge. -/
-  | dischargeEvalStep {mode : ValidatorMode Address} {S A Ax₀ Ax₁ AxOut EvalBefore EvalAfter Linked e₀} :
+  /-- Shape `18` Mode 2 partial step (`aggr_discharge_eval`, F46 Option A): discharges one
+  `EvalAssumption` leaf `e₀` via an `@Eq` `Claim.check` on an unlinked claim (`10`/`11`/`16`/`17`),
+  ALWAYS transitioning to Mode 2 partial validator `16`/`17` (`toMode2Partial`) with `Linked = ∅`
+  and `A7` axiom merge. Strictly forbids linked inputs (`12`/`13`) and forbids subsequent Mode 3a! -/
+  | dischargeEvalStep {mode outMode : ValidatorMode Address} {S A Ax₀ Ax₁ AxOut EvalBefore EvalAfter e₀} :
       VerifiedChildProof → VerifiedChildProof →
-      mode.canDischargeEval = true →
-      AcceptedAggrTree sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore Linked) →
+      mode.toMode2Partial = some outMode →
+      AcceptedAggrTree sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore (fun _ => False)) →
       AcceptedAggrTree sem batchClaim (.evalDischargerStmt mode.bindingOf Ax₁ e₀) →
       EvalRemoveRel EvalBefore EvalAfter e₀ →
       AxiomMergeRel Ax₀ Ax₁ AxOut →
-      AcceptedAggrTree sem batchClaim (.checkEnv mode S A AxOut EvalAfter Linked)
+      AcceptedAggrTree sem batchClaim (.checkEnv outMode S A AxOut EvalAfter (fun _ => False))
   /-- Shape `18` Mode 2 final unlinked step (`aggr_discharge_eval`): discharges the final
   `EvalAssumption` leaf `e₀` via an `@Eq` `Claim.check` when `Linked = ∅`, transitioning
-  validator `10 → 3` or `11 → 4` with `EvalA = ∅`, `Linked = ∅`, and `A7` axiom merge. -/
+  validator `10`/`16 → 14` or `11`/`17 → 15` with `EvalA = ∅`, `Linked = ∅`, and `A7` axiom merge. -/
   | dischargeEvalAll {mode outMode : ValidatorMode Address} {S A Ax₀ Ax₁ AxOut EvalBefore e₀} :
       VerifiedChildProof → VerifiedChildProof →
       mode.dischargeAllEvals = some outMode →
@@ -639,17 +722,6 @@ inductive AcceptedAggrTree
       EvalRemoveRel EvalBefore (fun _ => False) e₀ →
       AxiomMergeRel Ax₀ Ax₁ AxOut →
       AcceptedAggrTree sem batchClaim (.checkEnv outMode S A AxOut (fun _ => False) (fun _ => False))
-  /-- Shape `18` Mode 2 final linked step (`aggr_discharge_eval`): discharges the final
-  `EvalAssumption` leaf `e₀` via an `@Eq` `Claim.check` on an already-linked claim (`12`/`13`),
-  staying in linked mode `12`/`13` with `Linked` preserved (NEVER `3`/`4`). -/
-  | dischargeEvalLinkedFinal {mode : ValidatorMode Address} {S A Ax₀ Ax₁ AxOut EvalBefore Linked e₀} :
-      VerifiedChildProof → VerifiedChildProof →
-      mode.isLinked = true →
-      AcceptedAggrTree sem batchClaim (.checkEnv mode S A Ax₀ EvalBefore Linked) →
-      AcceptedAggrTree sem batchClaim (.evalDischargerStmt mode.bindingOf Ax₁ e₀) →
-      EvalRemoveRel EvalBefore (fun _ => False) e₀ →
-      AxiomMergeRel Ax₀ Ax₁ AxOut →
-      AcceptedAggrTree sem batchClaim (.checkEnv mode S A AxOut (fun _ => False) Linked)
   /-- Shape `18` Mode 3a (`aggr_discharge_eval`, tag `232`): discharges `e₀` via a Shape `17`
   `DynamicLinkStatement`, ALWAYS transitioning to linked mode (`10 → 12`, `11 → 13`, `12 → 12`,
   `13 → 13`) and recording `entry : LinkedCircuitEntry` into `LinkedAfter` via `LinkedMergeRel`. -/
@@ -677,7 +749,7 @@ def AcceptedAggrTree.childProofs
   | .wrap _ vp t => vp :: t.childProofs
   | .pairFlat _ _ _ vpL vpR tL tR _ _ => vpL :: vpR :: tL.childProofs ++ tR.childProofs
   | .pairStructural _ _ _ vpL vpR tL tR _ _ => vpL :: vpR :: tL.childProofs ++ tR.childProofs
-  | .rangeLeaf _ => []
+  | .rangeLeaf shardProofs _ _ => shardProofs
   | .rangeJoin vpL vpR tL tR => vpL :: vpR :: tL.childProofs ++ tR.childProofs
   | .rangeRoot _ vp t _ _ => vp :: t.childProofs
   | .dischargeBinding _ vpC vpB tC tB => vpC :: vpB :: tC.childProofs ++ tB.childProofs
@@ -689,7 +761,6 @@ def AcceptedAggrTree.childProofs
       | none => [extP]
   | .dischargeEvalStep vpC vpD _ tC tD _ _ => vpC :: vpD :: tC.childProofs ++ tD.childProofs
   | .dischargeEvalAll vpC vpD _ tC tD _ _ => vpC :: vpD :: tC.childProofs ++ tD.childProofs
-  | .dischargeEvalLinkedFinal vpC vpD _ tC tD _ _ => vpC :: vpD :: tC.childProofs ++ tD.childProofs
   | .dischargeEvalViaDynamicLink vpC vpDL _ tC tDL _ _ _ => vpC :: vpDL :: tC.childProofs ++ tDL.childProofs
 
 /-- Count of Shape 18 Mode 3a (`DynamicLinkStatement`) external-circuit discharge steps
@@ -706,7 +777,7 @@ def AcceptedAggrTree.dynamicLinkDischarges
   | .wrap _ _ t => t.dynamicLinkDischarges
   | .pairFlat _ _ _ _ _ tL tR _ _ => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
   | .pairStructural _ _ _ _ _ tL tR _ _ => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
-  | .rangeLeaf _ => 0
+  | .rangeLeaf _ _ _ => 0
   | .rangeJoin _ _ tL tR => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
   | .rangeRoot _ _ t _ _ => t.dynamicLinkDischarges
   | .dischargeBinding _ _ _ tC tB => tC.dynamicLinkDischarges + tB.dynamicLinkDischarges
@@ -715,7 +786,6 @@ def AcceptedAggrTree.dynamicLinkDischarges
   | .dynamicLink _ _ _ _ _ _ _ _ => 0
   | .dischargeEvalStep _ _ _ tC tD _ _ => tC.dynamicLinkDischarges + tD.dynamicLinkDischarges
   | .dischargeEvalAll _ _ _ tC tD _ _ => tC.dynamicLinkDischarges + tD.dynamicLinkDischarges
-  | .dischargeEvalLinkedFinal _ _ _ tC tD _ _ => tC.dynamicLinkDischarges + tD.dynamicLinkDischarges
   | .dischargeEvalViaDynamicLink _ _ _ tC tDL _ _ _ =>
       1 + tC.dynamicLinkDischarges + tDL.dynamicLinkDischarges
 
@@ -749,7 +819,7 @@ private theorem acceptedAggrTree_stmtIsUnlinked_zero
     simp [AcceptedAggrTree.dynamicLinkDischarges, ihL hUnl, ihR hUnl]
   | pairStructural _ _ hUnl _ _ _ _ _ _ ihL ihR =>
     simp [AcceptedAggrTree.dynamicLinkDischarges, ihL hUnl, ihR hUnl]
-  | rangeLeaf _ => rfl
+  | rangeLeaf _ _ _ => rfl
   | rangeJoin _ _ _ _ ihL ihR =>
     simp [AcceptedAggrTree.dynamicLinkDischarges, ihL trivial, ihR trivial]
   | rangeRoot _ _ _ _ _ ih => exact ih trivial
@@ -770,13 +840,12 @@ private theorem acceptedAggrTree_stmtIsUnlinked_zero
       · rw [hEq]; exact isLinked_false_of_isBindingDischarged hDis
       · rw [hEq]; trivial)]
   | dynamicLink _ _ _ _ _ _ _ _ => rfl
-  | dischargeEvalStep _ _ _ _ _ _ _ ihC ihD =>
-    simp [AcceptedAggrTree.dynamicLinkDischarges, ihC hunl, ihD trivial]
+  | dischargeEvalStep _ _ hStep _ _ _ _ ihC ihD =>
+    have hUnl := (validatorMode_toMode2Partial_props hStep).1
+    simp [AcceptedAggrTree.dynamicLinkDischarges, ihC hUnl, ihD trivial]
   | dischargeEvalAll _ _ hTrans _ _ _ _ ihC ihD =>
     have hUnl := (validatorMode_dischargeAllEvals_unlinked hTrans).1
     simp [AcceptedAggrTree.dynamicLinkDischarges, ihC hUnl, ihD trivial]
-  | dischargeEvalLinkedFinal _ _ hLnk _ _ _ _ _ _ =>
-    simp [stmtIsUnlinked, hLnk] at hunl
   | dischargeEvalViaDynamicLink _ _ hToLnk _ _ _ _ _ _ _ =>
     have hLnk := (validatorMode_toLinkedMode_props hToLnk).1
     simp [stmtIsUnlinked, hLnk] at hunl
@@ -805,59 +874,61 @@ def AcceptedAggrTree.verificationCount
     (t : AcceptedAggrTree sem batchClaim stmt) : Nat :=
   t.childProofs.length
 
-/-- Whether ANY recursive Multi-STARK child verification in `t` exhibited a concrete BLAKE3
-collision against its anchored `(vkBytes, claimsBytes)`. -/
-def AcceptedAggrTree.HasTreeCollision
+/-- Shape 10 range leaves expose every shard proof they verify in `childProofs`. -/
+theorem rangeLeaf_childProofs
     {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
-    {stmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim stmt) : Prop :=
-  ∃ vp ∈ t.childProofs, MultiStarkCollision [vp.vkBytes, vp.claimsBytes] vp.calls
+    {batchId lo hi : Nat} (shardProofs : List VerifiedChildProof)
+    (hle : lo ≤ hi) (hlen : shardProofs.length = hi - lo) :
+    (AcceptedAggrTree.rangeLeaf (sem := sem) (batchClaim := batchClaim)
+      (batchId := batchId) (lo := lo) (hi := hi) shardProofs hle hlen).childProofs = shardProofs :=
+  rfl
+
+/-- Shape 10 range leaves contribute `hi - lo` verifications to `verificationCount`. -/
+theorem rangeLeaf_verificationCount
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {batchId lo hi : Nat} (shardProofs : List VerifiedChildProof)
+    (hle : lo ≤ hi) (hlen : shardProofs.length = hi - lo) :
+    (AcceptedAggrTree.rangeLeaf (sem := sem) (batchClaim := batchClaim)
+      (batchId := batchId) (lo := lo) (hi := hi) shardProofs hle hlen).verificationCount =
+      hi - lo :=
+  hlen
 
 /-- **Stage-Isolated 19-Shape Recursive Aggregation Tree Refinement (`acceptedAggrTree_refines_derivation19`):**
-For ANY accepted aggregation tree `t` across all 19 shapes (`0..18`):
-1. Every node's statement refines cleanly into `Aggr.AggrDerivation19 sem batchClaim stmt`, AND
-2. EITHER some child verification in `t` hashed a concrete BLAKE3 collision (`t.HasTreeCollision`),
-   OR EVERY child verification `vp ∈ t.childProofs` is accepted by the certified out-of-circuit
-   Multi-STARK verifier `Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true`! -/
+For ANY accepted aggregation tree `t` across all 19 shapes (`0..18`), the root statement refines
+into `Aggr.AggrDerivation19 sem batchClaim stmt`. This is a deterministic consequence of the
+tree's shape constraints. That every child proof accepted by the verifier carries a true child
+statement is a probabilistic property of the recursive proof system, composed in
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`, under the
+recursive-composition assumption (`docs/recursion-soundness.md`). -/
 theorem acceptedAggrTree_refines_derivation19
     {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {stmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
     (t : AcceptedAggrTree sem batchClaim stmt) :
-    AggrDerivation19 sem batchClaim stmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
-  constructor
-  · induction t with
-    | leaf _ hL => exact .leaf hL
-    | bindingLeaf _ hB => exact .bindingLeaf hB
-    | evalDischargerLeaf _ hE => exact .evalDischargerLeaf hE
-    | wrap _ _ _ ih => exact .wrap ih
-    | pairFlat _ _ hUnl _ _ _ _ hJ hA ihL ihR => exact .pairFlat hUnl ihL ihR hJ hA
-    | pairStructural _ _ hUnl _ _ _ _ hJ hA ihL ihR => exact .pairStructural hUnl ihL ihR hJ hA
-    | rangeLeaf hle => exact .rangeLeaf hle
-    | rangeJoin _ _ _ _ ihL ihR => exact .rangeJoin ihL ihR
-    | rangeRoot hUnl _ _ hZ hC ih => exact .rangeRoot hUnl ih hZ hC
-    | dischargeBinding _ _ _ _ _ ihC ihB => exact .dischargeBinding ihC ihB
-    | crossBinding _ _ _ _ hDL hDR hCL hCR hJ hA ihL ihR =>
-        exact .crossBinding ihL ihR hDL hDR hCL hCR hJ hA
-    | catalogJoin _ _ _ _ hSL hSR hU ihL ihR => exact .catalogJoin ihL ihR hSL hSR hU
-    | dynamicLink _ _ _ _ _ _ _ hDL => exact .dynamicLink hDL
-    | dischargeEvalStep _ _ hM _ _ hR hA ihC ihD => exact .dischargeEvalStep hM ihC ihD hR hA
-    | dischargeEvalAll _ _ hM _ _ hR hA ihC ihD => exact .dischargeEvalAll hM ihC ihD hR hA
-    | dischargeEvalLinkedFinal _ _ hLnk _ _ hR hA ihC ihD =>
-        exact .dischargeEvalLinkedFinal hLnk ihC ihD hR hA
-    | dischargeEvalViaDynamicLink _ _ hToLnk _ _ hR hRec hMerge ihC ihDL =>
-        exact .dischargeEvalViaDynamicLink hToLnk ihC ihDL hR hRec hMerge
-  · by_cases hCol : t.HasTreeCollision
-    · exact Or.inl hCol
-    · refine Or.inr fun vp hvp => ?_
-      rcases recursion_obs_refines_verifyBatch vp.refines with hvpCol | ⟨pb, _, _, _, _, _, _, _, hvbb, _⟩
-      · exact absurd ⟨vp, hvp, hvpCol⟩ hCol
-      · exact ⟨pb, hvbb⟩
+    AggrDerivation19 sem batchClaim stmt := by
+  induction t with
+  | leaf _ hL => exact .leaf hL
+  | bindingLeaf _ hB => exact .bindingLeaf hB
+  | evalDischargerLeaf _ hE => exact .evalDischargerLeaf hE
+  | wrap _ _ _ ih => exact .wrap ih
+  | pairFlat _ _ hUnl _ _ _ _ hJ hA ihL ihR => exact .pairFlat hUnl ihL ihR hJ hA
+  | pairStructural _ _ hUnl _ _ _ _ hJ hA ihL ihR => exact .pairStructural hUnl ihL ihR hJ hA
+  | rangeLeaf _ hle _ => exact .rangeLeaf hle
+  | rangeJoin _ _ _ _ ihL ihR => exact .rangeJoin ihL ihR
+  | rangeRoot hUnl _ _ hZ hC ih => exact .rangeRoot hUnl ih hZ hC
+  | dischargeBinding _ _ _ _ _ ihC ihB => exact .dischargeBinding ihC ihB
+  | crossBinding _ _ _ _ hDL hDR hCL hCR hJ hA ihL ihR =>
+      exact .crossBinding ihL ihR hDL hDR hCL hCR hJ hA
+  | catalogJoin _ _ _ _ hSL hSR hU ihL ihR => exact .catalogJoin ihL ihR hSL hSR hU
+  | dynamicLink _ _ _ _ _ _ _ hDL => exact .dynamicLink hDL
+  | dischargeEvalStep _ _ hM _ _ hR hA ihC ihD => exact .dischargeEvalStep hM ihC ihD hR hA
+  | dischargeEvalAll _ _ hM _ _ hR hA ihC ihD => exact .dischargeEvalAll hM ihC ihD hR hA
+  | dischargeEvalViaDynamicLink _ _ hToLnk _ _ hR hRec hMerge ihC ihDL =>
+      exact .dischargeEvalViaDynamicLink hToLnk ihC ihDL hR hRec hMerge
 
 end Ix.Cert.Aggr

@@ -1,0 +1,82 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `rbmap_fbip`, rung K3.
+
+   Ports Color, Tree, fold, Tree.Zipper, rebuild, balance, ins, insert,
+   mkMapAux, mkMap and `entry` from
+   IxCC/benchmarks/fixtures/rbmap_fbip/RbmapFbip.lean (Lean
+   tests/compile_bench/rbmap_fbip.lean, the zipper insertion of Lorenzen
+   and Leijen, unchanged above `entry`), clause for clause: ins walks down
+   building the zipper, then balance / rebuild walk back up, all
+   tail-recursive, as in Lean.
+
+   Numbers: Lean `Nat` keys are CakeML `int` (exact); `Bool` is `bool`.
+
+   Deviations: none. The program is written for in-place reuse of the
+   consumed zipper and tree cells ("frame-limited reuse"), which Lean's
+   reference counting performs; CakeML allocates fresh cells instead.
+
+   I/O: ./rbmap_fbip N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/rbmap_fbip/rbmap_fbip.cml > rbmap_fbip.S
+     $BENCH_GCC -O2 -o rbmap_fbip rbmap_fbip.S $BENCH_CAKE_FFI -lm *)
+
+datatype color = Red | Black;
+
+datatype tree = Leaf | Node color tree int bool tree;
+
+datatype zipper =
+    NodeR color tree int bool zipper
+  | NodeL color zipper int bool tree
+  | Done;
+
+fun fold f t b =
+  case t of
+    Leaf => b
+  | Node _ l k v r => fold f r (f k v (fold f l b));
+
+fun rebuild t z =
+  case z of
+    NodeR c l k v z => rebuild (Node c l k v t) z
+  | NodeL c z k v r => rebuild (Node c t k v r) z
+  | Done => t;
+
+fun balance l k v r z =
+  case z of
+    NodeR Black l1 k1 v1 z1 => rebuild (Node Black l1 k1 v1 (Node Red l k v r)) z1
+  | NodeL Black z1 k1 v1 r1 => rebuild (Node Black (Node Red l k v r) k1 v1 r1) z1
+  | NodeR Red l1 k1 v1 z1 =>
+      (case z1 of
+         NodeR _ l2 k2 v2 z2 => balance (Node Black l2 k2 v2 l1) k1 v1 (Node Black l k v r) z2
+       | NodeL _ z2 k2 v2 r2 => balance (Node Black l1 k1 v1 l) k v (Node Black r k2 v2 r2) z2
+       | Done => Node Black l1 k1 v1 (Node Red l k v r))
+  | NodeL Red z1 k1 v1 r1 =>
+      (case z1 of
+         NodeR _ l2 k2 v2 z2 => balance (Node Black l2 k2 v2 l) k v (Node Black r k1 v1 r1) z2
+       | NodeL _ z2 k2 v2 r2 => balance (Node Black l k v r) k1 v1 (Node Black r1 k2 v2 r2) z2
+       | Done => Node Black (Node Red l k v r) k1 v1 r1)
+  | Done => Node Black l k v r;
+
+fun ins kx vx z t =
+  case t of
+    Leaf => balance Leaf kx vx Leaf z
+  | Node c a ky vy b =>
+      if kx < ky then ins kx vx (NodeL c z ky vy b) a
+      else if kx > ky then ins kx vx (NodeR c a ky vy z) b
+      else rebuild (Node c a kx vx b) z;
+
+fun insert k v t = ins k v Done t;
+
+fun mk_map_aux n m =
+  if n = 0 then m
+  else mk_map_aux (n - 1) (insert (n - 1) ((n - 1) mod 10 = 0) m);
+
+fun mk_map n = mk_map_aux n Leaf;
+
+fun entry n = fold (fn _ => fn v => fn r => if v then r + 1 else r) (mk_map n) 0;
+
+val _ =
+  case CommandLine.arguments () of
+    s :: _ =>
+      (case Int.fromNatString s of
+         Some n => let val r = entry n in TextIO.print (Int.toString r ^ "\n") end
+       | None => (TextIO.print_err "usage: rbmap_fbip N\n"; Runtime.exit 1))
+  | [] => (TextIO.print_err "usage: rbmap_fbip N\n"; Runtime.exit 1);

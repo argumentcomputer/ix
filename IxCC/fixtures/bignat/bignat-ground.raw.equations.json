@@ -1,0 +1,587 @@
+{
+  "theorems": [
+    {
+      "theorem": "IxWordEquations.UInt32_ofNat",
+      "subject": "UInt32.ofNat",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt32_toNat",
+      "subject": "UInt32.toNat",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt64_add",
+      "subject": "UInt64.add",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt64_div",
+      "subject": "UInt64.div",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt64_land",
+      "subject": "UInt64.land",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt64_lor",
+      "subject": "UInt64.lor",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt64_mod",
+      "subject": "UInt64.mod",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt64_mul",
+      "subject": "UInt64.mul",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt64_ofNat",
+      "subject": "UInt64.ofNat",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt64_shiftLeft",
+      "subject": "UInt64.shiftLeft",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt64_shiftRight",
+      "subject": "UInt64.shiftRight",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt64_sub",
+      "subject": "UInt64.sub",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt64_toNat",
+      "subject": "UInt64.toNat",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt64_xor",
+      "subject": "UInt64.xor",
+      "kind": "word"
+    },
+    {
+      "theorem": "IxWordEquations.UInt8_ofNat",
+      "subject": "UInt8.ofNat",
+      "kind": "word"
+    },
+    {
+      "kind": "array",
+      "subject": "Array.emptyWithCapacity",
+      "theorem": "IxCC.BigNat.Bootstrap.array_emptyWithCapacity_eqn"
+    },
+    {
+      "kind": "array",
+      "subject": "Array.size",
+      "theorem": "IxCC.BigNat.Bootstrap.array_size_eqn"
+    },
+    {
+      "kind": "array",
+      "subject": "Array.push",
+      "theorem": "IxCC.BigNat.Bootstrap.array_push_eqn"
+    },
+    {
+      "kind": "array",
+      "subject": "Array.pop",
+      "theorem": "IxCC.BigNat.Bootstrap.array_pop_eqn"
+    },
+    {
+      "kind": "array",
+      "subject": "Array.setIfInBounds",
+      "theorem": "IxCC.BigNat.Bootstrap.array_setIfInBounds_eqn"
+    },
+    {
+      "kind": "array",
+      "subject": "Array.getD",
+      "theorem": "IxCC.BigNat.Bootstrap.array_getD_eqn"
+    },
+    {
+      "kind": "array",
+      "subject": "Array.set",
+      "theorem": "IxCC.BigNat.Bootstrap.array_set_eqn"
+    },
+    {
+      "kind": "limb",
+      "subject": "IxCC.BigNat.clz64",
+      "theorem": "IxCC.BigNat.Bootstrap.clz64_eqn"
+    },
+    {
+      "kind": "limb",
+      "subject": "IxCC.BigNat.mulWide64",
+      "theorem": "IxCC.BigNat.Bootstrap.mulWide64_eqn"
+    },
+    {
+      "kind": "limb",
+      "subject": "IxCC.BigNat.divWide64",
+      "theorem": "IxCC.BigNat.Bootstrap.divWide64_eqn"
+    },
+    {
+      "kind": "limb",
+      "subject": "IxCC.BigNat.addCarry64",
+      "theorem": "IxCC.BigNat.Bootstrap.addCarry64_eqn"
+    },
+    {
+      "kind": "limb",
+      "subject": "IxCC.BigNat.subBorrow64",
+      "theorem": "IxCC.BigNat.Bootstrap.subBorrow64_eqn"
+    }
+  ],
+  "format": "ix/compile-equations/2",
+  "failures": [],
+  "equations": [
+    {
+      "equation": "Array.isEqvAux.eq_def",
+      "definition": "Array.isEqvAux"
+    },
+    {
+      "equation": "Char.utf8Size.eq_def",
+      "definition": "Char.utf8Size"
+    },
+    {
+      "equation": "Int.natAbs.eq_def",
+      "definition": "Int.natAbs"
+    },
+    {
+      "equation": "IxCC.BigNat.addAtLoop.eq_def",
+      "definition": "IxCC.BigNat.addAtLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.addCarryAtLoop.eq_def",
+      "definition": "IxCC.BigNat.addCarryAtLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.addLoop.eq_def",
+      "definition": "IxCC.BigNat.addLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.addLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.addLoop._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.addMul1AtLoop.eq_def",
+      "definition": "IxCC.BigNat.addMul1AtLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.addShiftLoop.eq_def",
+      "definition": "IxCC.BigNat.addShiftLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.addShiftLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.addShiftLoop._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.cmpLoop.eq_def",
+      "definition": "IxCC.BigNat.cmpLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.copyAppendLoop.eq_def",
+      "definition": "IxCC.BigNat.copyAppendLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.copyAppendLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.copyAppendLoop._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.divExact3Loop.eq_def",
+      "definition": "IxCC.BigNat.divExact3Loop"
+    },
+    {
+      "equation": "IxCC.BigNat.divMod1NormLoop.eq_def",
+      "definition": "IxCC.BigNat.divMod1NormLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.divMod1ShiftLoop.eq_def",
+      "definition": "IxCC.BigNat.divMod1ShiftLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.doubleInPlaceLoop.eq_def",
+      "definition": "IxCC.BigNat.doubleInPlaceLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.doubleInPlaceLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.doubleInPlaceLoop._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.knuthLoop.eq_def",
+      "definition": "IxCC.BigNat.knuthLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.knuthLoopInv.eq_def",
+      "definition": "IxCC.BigNat.knuthLoopInv"
+    },
+    {
+      "equation": "IxCC.BigNat.landLoop.eq_def",
+      "definition": "IxCC.BigNat.landLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.landLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.landLoop._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.lorLoop.eq_def",
+      "definition": "IxCC.BigNat.lorLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.lorLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.lorLoop._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.mkZerosLoop.eq_def",
+      "definition": "IxCC.BigNat.mkZerosLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.mulAdd1Loop.eq_def",
+      "definition": "IxCC.BigNat.mulAdd1Loop"
+    },
+    {
+      "equation": "IxCC.BigNat.mulAddRow.eq_def",
+      "definition": "IxCC.BigNat.mulAddRow"
+    },
+    {
+      "equation": "IxCC.BigNat.mulAddRow._unary.eq_def",
+      "definition": "IxCC.BigNat.mulAddRow._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.mulKaratsubaLoop.eq_def",
+      "definition": "IxCC.BigNat.mulKaratsubaLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.mulOuterLoop.eq_def",
+      "definition": "IxCC.BigNat.mulOuterLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.mulOuterLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.mulOuterLoop._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.mulToom3Loop.eq_def",
+      "definition": "IxCC.BigNat.mulToom3Loop"
+    },
+    {
+      "equation": "IxCC.BigNat.normalize.eq_def",
+      "definition": "IxCC.BigNat.normalize"
+    },
+    {
+      "equation": "IxCC.BigNat.padZerosLoop.eq_def",
+      "definition": "IxCC.BigNat.padZerosLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.predLoop.eq_def",
+      "definition": "IxCC.BigNat.predLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.predLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.predLoop._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.shiftLeft1Loop.eq_def",
+      "definition": "IxCC.BigNat.shiftLeft1Loop"
+    },
+    {
+      "equation": "IxCC.BigNat.shiftLeftBitLoop.eq_def",
+      "definition": "IxCC.BigNat.shiftLeftBitLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.shiftLeftBitLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.shiftLeftBitLoop._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.shiftRight1Loop.eq_def",
+      "definition": "IxCC.BigNat.shiftRight1Loop"
+    },
+    {
+      "equation": "IxCC.BigNat.shiftRightBitLoop.eq_def",
+      "definition": "IxCC.BigNat.shiftRightBitLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.shiftRightBitLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.shiftRightBitLoop._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.sliceLoop.eq_def",
+      "definition": "IxCC.BigNat.sliceLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.sqrAddDiagLoop.eq_def",
+      "definition": "IxCC.BigNat.sqrAddDiagLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.sqrAddDiagLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.sqrAddDiagLoop._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.sqrKaratsubaLoop.eq_def",
+      "definition": "IxCC.BigNat.sqrKaratsubaLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.sqrOffOuter.eq_def",
+      "definition": "IxCC.BigNat.sqrOffOuter"
+    },
+    {
+      "equation": "IxCC.BigNat.sqrOffOuter._unary.eq_def",
+      "definition": "IxCC.BigNat.sqrOffOuter._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.sqrOffRow.eq_def",
+      "definition": "IxCC.BigNat.sqrOffRow"
+    },
+    {
+      "equation": "IxCC.BigNat.sqrOffRow._unary.eq_def",
+      "definition": "IxCC.BigNat.sqrOffRow._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.sqrToom3Loop.eq_def",
+      "definition": "IxCC.BigNat.sqrToom3Loop"
+    },
+    {
+      "equation": "IxCC.BigNat.subAtLoop.eq_def",
+      "definition": "IxCC.BigNat.subAtLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.subBorrowAtLoop.eq_def",
+      "definition": "IxCC.BigNat.subBorrowAtLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.subLoop.eq_def",
+      "definition": "IxCC.BigNat.subLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.subLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.subLoop._unary"
+    },
+    {
+      "equation": "IxCC.BigNat.subMul1AtLoop.eq_def",
+      "definition": "IxCC.BigNat.subMul1AtLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.subMul3Loop.eq_def",
+      "definition": "IxCC.BigNat.subMul3Loop"
+    },
+    {
+      "equation": "IxCC.BigNat.subMulCarryLoop.eq_def",
+      "definition": "IxCC.BigNat.subMulCarryLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.toNatPrefix.eq_def",
+      "definition": "IxCC.BigNat.toNatPrefix"
+    },
+    {
+      "equation": "IxCC.BigNat.toom3CombineLoop.eq_def",
+      "definition": "IxCC.BigNat.toom3CombineLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.toom3EvalLoop.eq_def",
+      "definition": "IxCC.BigNat.toom3EvalLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.xorLoop.eq_def",
+      "definition": "IxCC.BigNat.xorLoop"
+    },
+    {
+      "equation": "IxCC.BigNat.xorLoop._unary.eq_def",
+      "definition": "IxCC.BigNat.xorLoop._unary"
+    },
+    {
+      "equation": "Lean.Name.sizeOf.eq_def",
+      "definition": "Lean.Name.sizeOf"
+    },
+    {
+      "equation": "Lean.Omega.IntList.set.eq_def",
+      "definition": "Lean.Omega.IntList.set"
+    },
+    {
+      "equation": "List.append.eq_def",
+      "definition": "List.append"
+    },
+    {
+      "equation": "List.concat.eq_def",
+      "definition": "List.concat"
+    },
+    {
+      "equation": "List.decidableBAll.eq_def",
+      "definition": "List.decidableBAll"
+    },
+    {
+      "equation": "List.dropLast.eq_def",
+      "definition": "List.dropLast"
+    },
+    {
+      "equation": "List.filter.eq_def",
+      "definition": "List.filter"
+    },
+    {
+      "equation": "List.find?.eq_def",
+      "definition": "List.find?"
+    },
+    {
+      "equation": "List.flatten.eq_def",
+      "definition": "List.flatten"
+    },
+    {
+      "equation": "List.foldl.eq_def",
+      "definition": "List.foldl"
+    },
+    {
+      "equation": "List.foldr.eq_def",
+      "definition": "List.foldr"
+    },
+    {
+      "equation": "List.get.eq_def",
+      "definition": "List.get"
+    },
+    {
+      "equation": "List.get!Internal.eq_def",
+      "definition": "List.get!Internal"
+    },
+    {
+      "equation": "List.get?Internal.eq_def",
+      "definition": "List.get?Internal"
+    },
+    {
+      "equation": "List.getLast.eq_def",
+      "definition": "List.getLast"
+    },
+    {
+      "equation": "List.hasDecEq.eq_def",
+      "definition": "List.hasDecEq"
+    },
+    {
+      "equation": "List.length.eq_def",
+      "definition": "List.length"
+    },
+    {
+      "equation": "List.map.eq_def",
+      "definition": "List.map"
+    },
+    {
+      "equation": "List.reverseAux.eq_def",
+      "definition": "List.reverseAux"
+    },
+    {
+      "equation": "List.set.eq_def",
+      "definition": "List.set"
+    },
+    {
+      "equation": "List.toByteArray.loop.eq_def",
+      "definition": "List.toByteArray.loop"
+    },
+    {
+      "equation": "List.zipWith.eq_def",
+      "definition": "List.zipWith"
+    },
+    {
+      "equation": "List.zipWithAll.eq_def",
+      "definition": "List.zipWithAll"
+    },
+    {
+      "equation": "Nat.Internal.Linear.Expr.denote.eq_def",
+      "definition": "Nat.Internal.Linear.Expr.denote"
+    },
+    {
+      "equation": "Nat.Internal.Linear.Expr.toPoly.go.eq_def",
+      "definition": "Nat.Internal.Linear.Expr.toPoly.go"
+    },
+    {
+      "equation": "Nat.Internal.Linear.Poly.cancelAux.eq_def",
+      "definition": "Nat.Internal.Linear.Poly.cancelAux"
+    },
+    {
+      "equation": "Nat.Internal.Linear.Poly.denote.eq_def",
+      "definition": "Nat.Internal.Linear.Poly.denote"
+    },
+    {
+      "equation": "Nat.Internal.Linear.Poly.insert.eq_def",
+      "definition": "Nat.Internal.Linear.Poly.insert"
+    },
+    {
+      "equation": "Nat.Internal.Linear.Poly.norm.go.eq_def",
+      "definition": "Nat.Internal.Linear.Poly.norm.go"
+    },
+    {
+      "equation": "Nat.add.eq_def",
+      "definition": "Nat.add"
+    },
+    {
+      "equation": "Nat.beq.eq_def",
+      "definition": "Nat.beq"
+    },
+    {
+      "equation": "Nat.bitwise.eq_def",
+      "definition": "Nat.bitwise"
+    },
+    {
+      "equation": "Nat.bitwise._unary.eq_def",
+      "definition": "Nat.bitwise._unary"
+    },
+    {
+      "equation": "Nat.ble.eq_def",
+      "definition": "Nat.ble"
+    },
+    {
+      "equation": "Nat.div.go.eq_def",
+      "definition": "Nat.div.go"
+    },
+    {
+      "equation": "Nat.div.inductionOn.eq_def",
+      "definition": "Nat.div.inductionOn"
+    },
+    {
+      "equation": "Nat.div.inductionOn._unary.eq_def",
+      "definition": "Nat.div.inductionOn._unary"
+    },
+    {
+      "equation": "Nat.gcd.eq_def",
+      "definition": "Nat.gcd"
+    },
+    {
+      "equation": "Nat.gcd._unary.eq_def",
+      "definition": "Nat.gcd._unary"
+    },
+    {
+      "equation": "Nat.modCore.go.eq_def",
+      "definition": "Nat.modCore.go"
+    },
+    {
+      "equation": "Nat.mul.eq_def",
+      "definition": "Nat.mul"
+    },
+    {
+      "equation": "Nat.pow.eq_def",
+      "definition": "Nat.pow"
+    },
+    {
+      "equation": "Nat.shiftLeft.eq_def",
+      "definition": "Nat.shiftLeft"
+    },
+    {
+      "equation": "Nat.shiftRight.eq_def",
+      "definition": "Nat.shiftRight"
+    },
+    {
+      "equation": "Nat.sub.eq_def",
+      "definition": "Nat.sub"
+    },
+    {
+      "equation": "Nat.toDigitsCore.eq_def",
+      "definition": "Nat.toDigitsCore"
+    },
+    {
+      "equation": "Option.map.eq_def",
+      "definition": "Option.map"
+    },
+    {
+      "equation": "String.utf8EncodeChar.eq_def",
+      "definition": "String.utf8EncodeChar"
+    }
+  ]
+}

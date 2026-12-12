@@ -1,10 +1,11 @@
 import Aiur.Library.Field.BN254
+import Aiur.Library.Field.BLS12381.Prime
 import Aiur.Library.Field.Goldilocks.Signature
 import Aiur.Library.Field
 import Aiur.Library.Frontend
 
-/-! Canonical Goldilocks residues in BN254 Fr. Multiplication checks
-`a * b = q * p + r` with canonical operands and remainder and a UInt64
+/-! Canonical Goldilocks residues in a large prime field (BN254 Fr or BLS12-381 Fr).
+Multiplication checks `a * b = q * p + r` with canonical operands and remainder and a UInt64
 quotient. Both sides are below `2^128`, so the ambient field equation cannot
 wrap. Byte decompositions and carries are checked by ordinary Aiur constraints.
 The cubic extension uses $\mathbb{F}_p[X]/(X^3 - X - 1)$, matching the native library. -/
@@ -16,6 +17,9 @@ abbrev F := BN254.F
 
 theorem product_bound : (modulus - 1) ^ 2 < BN254.modulus := by decide
 theorem reduction_bound : (2^64 - 1) * modulus + (modulus - 1) < BN254.modulus := by decide
+
+theorem product_bound_bls12381 : (modulus - 1) ^ 2 < BLS12381.modulus := by decide
+theorem reduction_bound_bls12381 : (2^64 - 1) * modulus + (modulus - 1) < BLS12381.modulus := by decide
 
 def dependencies : Modules.Program Nat :=
   U8.templates.append Library.Field.declarations |>.append Goldilocks.signature
@@ -174,5 +178,7 @@ module Goldilocks: GoldilocksSignature {
 def declarations : Modules.Program Nat := Goldilocks.signature.append implementation
 
 def program : Modules.Program F := declarations.toField F
+
+def programBLS12381 : Modules.Program BLS12381.F := declarations.toField BLS12381.F
 
 end Aiur.Library.Field.Goldilocks.Emulated

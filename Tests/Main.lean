@@ -4,6 +4,7 @@ import Tests.Ix.IxonRustParity
 import Tests.Ix.IxonSyntax
 import Tests.Ix.Claim
 import Tests.Ix.Merkle
+import Tests.Ix.Margin
 import Tests.Ix.AssumptionTree
 import Tests.Ix.Commit
 import Tests.Ix.RoleCompile
@@ -23,6 +24,9 @@ import Tests.Ix.CollectDependencies
 import Tests.Ix.Compile.ClosureWhole
 import Tests.Ix.Compile.CheckerSupport
 import Tests.Ix.Compile.PackUnits
+import Tests.Ix.Compile.Equations
+import Tests.Ix.Compile.WordEquations
+import Tests.Ix.Compile.ArrayEquations
 import Tests.Ix.Decompile
 import Tests.Ix.Kernel.BuildPrimitives
 import Tests.Ix.Kernel.Tutorial
@@ -46,6 +50,8 @@ import Tests.RoleTableWire
 import Tests.Ix.ResourceHints
 import Tests.Ix.ResourceModes
 import Tests.Ix.Kernel.RecordCheck
+import Tests.Ix.Kernel.LevelSharing
+import Tests.Ix.Kernel.Depth
 import Tests.Ix.Kernel.CheckLeanTargets
 import Tests.Ix.Kernel.CheckLeanCli
 import Tests.Ix.Kernel.ValidateReaderCli
@@ -66,16 +72,22 @@ import Tests.AggrBindingReuse
 import Tests.AggrSemantics
 import Tests.Cli
 import Tests.CompressionCli
+import Tests.Ix.CliSurface
 import Tests.Ix.Ixes
 import Tests.Ix.EnvBody
 import Tests.Ix.MetaEnv
 import Tests.Ix.Catalog
 import Tests.Ix.ClaimPolicy
 import Tests.Ix.ClaimPolicyCli
+import Tests.Ix.FormalEntryPin
+import Tests.Ix.PureVerifyCli
+import Tests.Ix.Kernel.NatLiteralMemo
 import Tests.Ix.CatalogDedup
 import Tests.Ix.ImportIxe
 import Tests.Ix.TruthMinesRecords
 import Tests.Registry
+import Tests.Ix.LeanBatchVerifier
+import Tests.Ix.KeyCheckCache
 import Ix.Common
 import Ix.Meta
 
@@ -101,22 +113,31 @@ def registry : List Entry := [
   .suite "meta-env" .primary Tests.Ix.MetaEnv.suite,
   .suite "catalog" .primary Tests.Ix.Catalog.suite,
   .suiteIO "claim-policy" .primary Tests.ClaimPolicy.suite,
+  .runner "formal-entry-pin" .primary Tests.Ix.FormalEntryPin.run,
+  -- the Lean batch verifier `ix verify` decides with, compiled, on the pinned fixtures
+  .runner "lean-batch-verifier" .primary Tests.Ix.LeanBatchVerifier.run,
+  -- the cache of passed key checks: keyed on every input of the check, corrupt entries ignored
+  .runner "key-check-cache" .primary Tests.Ix.KeyCheckCache.run,
+  -- the pure-Lean production verifier (`ix verify --ixvm-vk`, `--aggr-vk`), on the committed fixtures
+  .runner "pure-verify-cli" .primary Tests.Ix.PureVerifyCli.run,
+  .runner "pure-verify-live" (.manual "live Protocol v6 ix prove and default, Rust and pure-Lean verification with tamper controls") Tests.Ix.PureVerifyCli.runLive,
+  .runner "nat-literal-memo" .primary Tests.Ix.Kernel.NatLiteralMemo.run,
   .suite "import-ixe" .primary Tests.Ix.ImportIxe.suite,
   .suite "lean-export" .primary Tests.Ix.LeanExport.suite,
   .suite "truthmines-spec" .primary Tests.Ix.TruthMinesRecords.suite,
-  -- `concurrently`: the long role and admission checks run at once
-  .suiteIO "ixon" .primary (concurrently (Tests.Ixon.suite ++ Tests.Ix.IxonUniverse.suite)),
+  .suite "ixon" .primary (do Tests.Ixon.suite; Tests.Ix.IxonUniverse.suite),
   .suiteIO "ixon-reject-parity" .primary Tests.Ix.IxonRejectParity.suite,
   .suiteIO "ixon-rust-parity" .primary Tests.Ix.IxonRustParity.suite,
   .suite "role-equations" .primary Tests.Ix.RoleEquations.suite,
   .suite "ixon-syntax" .primary Tests.IxonSyntax.suite,
   .suite "claim" .primary Tests.Claim.suite,
   .suite "merkle" .primary Tests.Merkle.suite,
+  .suite "margin" .primary Tests.Ix.Margin.suite,
   .suite "assumption-tree" .primary Tests.AssumptionTree.suite,
   .suite "commit" .primary Tests.Commit.suite,
-  .suiteIO "exact-sharing" .primary (concurrently (Tests.SharingExact.suite ++ Tests.SharingUniform.suite ++ Tests.SharingTiered.suite)),
+  .suite "exact-sharing" .primary (do Tests.SharingExact.suite; Tests.SharingUniform.suite; Tests.SharingTiered.suite),
   .suite "sharing-components" .primary Tests.SharingComponents.suite,
-  .suite "source-contract" .primary (Tests.Ix.SourceContract.suite ++ Tests.Ix.SourceContract.Driver.suite),
+  .suite "source-contract" .primary (do Tests.Ix.SourceContract.suite; Tests.Ix.SourceContract.Driver.suite),
   .suite "aiur-statistics" .primary Tests.Ix.AiurStatistics.suite,
   .suite "bench-measures" .primary Tests.Ix.BenchMeasures.suite,
   -- the compile's named refusal of ungrounded input (the IO pipeline and the pure compile)
@@ -127,6 +148,12 @@ def registry : List Entry := [
   -- selected closures (`collectSelectedDeps`): whole logical units, a
   -- matcher's unit, mutual siblings, checker support from `Role.deps`
   .suite "compiler-selected-closure" .primary Tests.Ix.Compile.SelectedClosure.suite,
+  -- `ix compile --equations`: the unfolding theorems it realizes, against Lean's own
+  .suiteIO "compile-equations" .primary Tests.Ix.Compile.Equations.suite,
+  -- and the fixed-width words' stored equations it adds as seeds
+  .suiteIO "compile-word-equations" .primary Tests.Ix.Compile.WordEquations.suite,
+  -- and the pinned `Array` operations' equations with the `List` helpers (none without arrays)
+  .suiteIO "compile-array-equations" .primary Tests.Ix.Compile.ArrayEquations.suite,
   -- the raw dependency collector (`Lean.collectDependenciesMany`) lists a mutual family once
   .suite "collect-dependencies" .primary Tests.Ix.CollectDependencies.suite,
   -- the formal IxVM program holds no address literal but its specification digest
@@ -134,7 +161,7 @@ def registry : List Entry := [
   -- every IO byte the IxVM and multi-stark programs read is range-checked
   .suite "io-ingress" .primary Tests.IOIngress.suite,
   -- the role table's wire vectors (Tests/Fixtures/ixon/role-table.tsv), which
-  -- Rust's codec is tested against, are IxC's codec's
+  -- Rust's codec is tested against, are IxCK's codec's
   .runner "role-table-wire" .primary Tests.RoleTableWire.run,
   -- the Ixon reader against a direct translation of compiled Lean constants
   .suite "kernel-reader-roundtrip" .primary Tests.Ix.Kernel.ReaderRoundtrip.suite,
@@ -156,16 +183,20 @@ def registry : List Entry := [
   -- the per-root hypotheses and conclusion
   .suite "cert-statement" .primary Tests.Ix.Cert.Statement.suite,
   .suite "kernel-record-check" .primary Tests.Ix.Kernel.RecordCheck.suite,
+  -- levels the ∀ rule shares, memoised level walks, and the level-comparison budget
+  .runner "kernel-level-sharing" .primary Tests.LevelSharing.run,
+  -- stack-safe reduction/record loops, 64-bit Expr hash, and stored/expanded depth limits
+  .runner "kernel-depth" .primary Tests.Ix.Kernel.Depth.run,
   -- the fold and the role table's admission under each axiom policy (user axioms)
   .suite "kernel-user-axioms" .primary Tests.Ix.Kernel.UserAxioms.suite,
   .suite "kernel-check-lean-targets" .primary Tests.Ix.Kernel.CheckLeanTargets.suite,
   .suite "primitive-address-parity" .primary Tests.Ix.Kernel.BuildPrimitives.paritySuite,
   .suite "decompile-unit" .primary Tests.Decompile.unitSuite,
   -- getFileEnv body-inclusion regression guard (IO: loads a fixture file)
-  .suiteIO "getfileenv-body" .primary (do return [← Tests.Ix.EnvBody.suite]),
+  .suiteIO "getfileenv-body" .primary Tests.Ix.EnvBody.suite,
   -- Reductions no kernel may make beyond Lean's (class methods reduced
   -- without their instance, `numBits ≡ 64`, the `Fin.val` commute): every
-  -- probe's closure through IxC.
+  -- probe's closure through IxCK.
   .runner "kernel-fast-paths" .primary Tests.Ix.Kernel.FastPaths.run,
   -- Aggregate driver/cache/manifest semantics.
   .runner "ix-aggr" .primary Tests.Aggr.convergedSuite,
@@ -197,11 +228,12 @@ def registry : List Entry := [
   -- `ix verify` and `ix compress` refuse, through the `ix` binary, each claim the claim
   -- policy refuses by default (`Ix.Cli.ClaimPolicy`), and accept it under its flag
   .runner "claim-policy-cli" (.ci .cli) Tests.ClaimPolicyCli.run,
-  -- Compression CLI setup and proof-rejection checks, and the bundled release
-  -- keys' acceptance of the formal backends.
+  .runner "margin-cli" (.ci .cli) Tests.Ix.Margin.runCli,
+  -- Host-only compression CLI setup and proof-rejection checks.
   .runner "compression-cli" (.ci .cli) (do
     Tests.CompressionCli.run
     return 0),
+  .runner "cli-surface" (.ci .cli) Tests.Ix.CliSurface.run,
 
   -- `ix prove-binding`, shard proofs that assume the binding, and their
   -- composition with the binding proof file and refusals without it, through
@@ -223,11 +255,13 @@ def registry : List Entry := [
   -- `ix validate-lean` on Init+Std: compile, serde, projection, reader and
   -- decompile fidelity (reusing `.lake/build/initstd-reference.ixe`)
   .runner "fidelity-initstd" (.ci .landingInitStdCli) Tests.Ix.InitStd.fidelity,
+  -- `kernel-check-ixe --entry user` on Init+Std with every thread on an 8 MiB stack
+  .runner "initstd-stack" (.ci .landingInitStdCli) Tests.Ix.InitStd.stack,
   -- The trusted reader (`prepareWith`) accepts the logical records of the closures
   -- the IxVM suites check (`IxVM.consistent`'s `ReadIn`).
   .env "ixvm-reader-coverage" (.ci .landingInitStdCli) Tests.Ix.Kernel.ReaderCoverage.run,
 
-  -- Compiler closures & IxC pins (`host-test-closures`)
+  -- Compiler closures & IxCK pins (`host-test-closures`)
   -- auxiliary addresses do not depend on the compile set (closure vs whole env)
   .suite "canon-closure-aux" (.ci .compilerClosures) Tests.Ix.Compile.AuxiliaryClosureCanon.suite,
   .suite "cert-evidence-agreement" (.ci .compilerClosures) Tests.Ix.Cert.Statement.evidenceSuite,
@@ -237,7 +271,7 @@ def registry : List Entry := [
   .runner "compile-closure-whole" (.ci .compilerClosures) Tests.Ix.Compile.ClosureWhole.run,
   .runner "checker-support-regression" (.ci .compilerClosures) Tests.Ix.Compile.CheckerSupport.run,
   .runner "pack-units" (.ci .compilerClosures) Tests.Ix.Compile.PackUnits.run,
-  -- The existing eight IxC selected-producer pins and their subject budgets.
+  -- The existing eight IxCK selected-producer pins and their subject budgets.
   .runner "tc-pins" (.ci .compilerClosures) Tests.Tc.Pins.run,
   -- Exact retained acceleration inputs, value/head witnesses and full closures.
   .runner "kernel-accel-semantics" (.ci .compilerClosures) Tests.Ix.Kernel.AccelSemantics.run,
@@ -249,8 +283,8 @@ def registry : List Entry := [
   .runner "admission-hash-diff-initstd" (.ci .nightly) Tests.Ix.Kernel.AdmissionHashDiff.runInitStd,
   -- Full brute-force exact-sharing oracle (`witness2` 3M-candidate sweep,
   -- 13.7k tied-minima tables, and 400/600-input uniform search sweeps).
-  .suiteIO "exact-sharing-full" (.ci .nightly)
-    (concurrently (Tests.SharingExact.nightlySuite ++ Tests.SharingUniform.nightlySuite))
+  .suite "exact-sharing-full" (.ci .nightly)
+    (do Tests.SharingExact.nightlySuite; Tests.SharingUniform.nightlySuite)
 ]
 
 /-- The host entries that must stay registered once, in their tier
@@ -272,6 +306,8 @@ def required : List (String × String) := [
   ("ground-unit", "primary"),
   ("prim-addrs", "primary"),
   ("io-ingress", "primary"),
+  ("lean-batch-verifier", "primary"),
+  ("key-check-cache", "primary"),
   ("role-table-wire", "primary"),
   ("exact-sharing", "primary"),
   ("ixon-reject-parity", "primary"),
@@ -279,6 +315,8 @@ def required : List (String × String) := [
   ("role-equations", "primary"),
   ("ixes-manifest", "primary"),
   ("kernel-record-check", "primary"),
+  ("kernel-level-sharing", "primary"),
+  ("kernel-depth", "primary"),
   ("compile-ind-flags", "primary"),
   ("admission-hash-diff", "primary"),
   ("spec-digest-rendering", "primary"),
@@ -290,8 +328,11 @@ def required : List (String × String) := [
   ("artifact-compile-cli", "ci:cli"),
   ("host-admission-cli", "ci:cli"),
   ("compression-cli", "ci:cli"),
+  ("cli-surface", "ci:cli"),
   ("claim-policy", "primary"),
+  ("margin", "primary"),
   ("claim-policy-cli", "ci:cli"),
+  ("margin-cli", "ci:cli"),
   ("binding-proof-cli", "ci:binding-proof"),
   ("cert-evidence-agreement", "ci:compiler-closures"),
   ("canon-closure-aux", "ci:compiler-closures"),
@@ -302,6 +343,7 @@ def required : List (String × String) := [
   ("kernel-tutorial", "ci:misc"),
   ("initstd-reference", "ci:landing-initstd-cli"),
   ("fidelity-initstd", "ci:landing-initstd-cli"),
+  ("initstd-stack", "ci:landing-initstd-cli"),
   ("ixvm-reader-coverage", "ci:landing-initstd-cli"),
   ("admission-hash-diff-initstd", "ci:nightly"),
   ("exact-sharing-full", "ci:nightly")]

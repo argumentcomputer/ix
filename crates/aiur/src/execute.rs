@@ -3,13 +3,16 @@
 use crate::bytecode::{Binary as BinOp, CheckedProgram, Instruction, Type};
 use crate::field::{FieldBackend, PrimeField};
 use crate::hints::{BoundHints, HintEntry, HintSite, PreparedHints};
-use crate::memory::Memory;
+use crate::memory::{InternBumpError, LoadError, Memory};
 use crate::query::QueryMap;
 use crate::value::Value;
 use serde::Serialize;
 use std::fmt;
 
+pub(crate) mod demand;
 pub(crate) mod dispatch;
+
+pub use demand::{DemandExecution, DemandPlan, DemandStats};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct QueryInput<F = u64> {
@@ -52,6 +55,34 @@ pub struct Execution<B: FieldBackend = PrimeField> {
   pub(crate) host_population: HostPopulation,
 }
 
+/// How a device record is uploaded for a multi-shard proof.
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum ShardedMode {
+  /// Upload the whole device record once.
+  #[default]
+  Off = 0,
+  /// Upload one shard image at a time, prefetching the next shard's image
+  /// while the current shard proves (up to two shard images resident at once).
+  Prefetch = 1,
+  /// Upload one shard image at a time without prefetching (at most one shard
+  /// image resident at once; reuses unchanged tables across shards after
+  /// freeing stale ones first).
+  SingleImage = 2,
+}
+
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+impl ShardedMode {
+  fn from_u8(value: u8) -> Self {
+    match value {
+      1 => Self::Prefetch,
+      2 => Self::SingleImage,
+      _ => Self::Off,
+    }
+  }
+}
+
 /// A record's population override, kept by value through clones: whether
 /// the whole trace stays on the host, and otherwise, when set, which
 /// function circuits the device may populate.
@@ -63,9 +94,10 @@ pub(crate) struct HostPopulation {
   /// the planning inputs it searched under, so that planning the record
   /// again under the same inputs reuses it.
   admitted: std::sync::Mutex<Option<(String, std::sync::Arc<Admission>)>>,
-  /// Whether the device record is uploaded one shard image at a time,
-  /// which the planner chooses only when the whole record does not fit.
-  sharded: std::sync::atomic::AtomicBool,
+  /// How the device record is uploaded for multi-shard proofs
+  /// ([`ShardedMode`]), which the planner upgrades only when the whole
+  /// record does not fit.
+  sharded: std::sync::atomic::AtomicU8,
 }
 
 /// What a planner's population search decided.
@@ -73,6 +105,9 @@ pub(crate) struct HostPopulation {
 pub(crate) struct Admission {
   /// The device circuits admitted.
   pub(crate) circuits: Vec<bool>,
+  /// Upload mode chosen for the admitted circuits.
+  #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+  pub(crate) sharded: ShardedMode,
 }
 
 #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
@@ -105,11 +140,24 @@ impl HostPopulation {
     *self.admitted.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
       Some((key, std::sync::Arc::new(admission)));
   }
-  pub(crate) fn sharded(&self) -> bool {
-    self.sharded.load(std::sync::atomic::Ordering::Acquire)
+  pub(crate) fn sharded_mode(&self) -> ShardedMode {
+    ShardedMode::from_u8(
+      self.sharded.load(std::sync::atomic::Ordering::Acquire),
+    )
   }
+  pub(crate) fn set_sharded_mode(&self, mode: ShardedMode) {
+    self.sharded.store(mode as u8, std::sync::atomic::Ordering::Release);
+  }
+  pub(crate) fn sharded(&self) -> bool {
+    self.sharded_mode() != ShardedMode::Off
+  }
+  #[cfg(all(test, feature = "cuda"))]
   pub(crate) fn set_sharded(&self, sharded: bool) {
-    self.sharded.store(sharded, std::sync::atomic::Ordering::Release);
+    self.set_sharded_mode(if sharded {
+      ShardedMode::Prefetch
+    } else {
+      ShardedMode::Off
+    });
   }
   /// Whether the device may populate function circuit `ci`.
   pub(crate) fn admits(&self, ci: usize) -> bool {
@@ -129,7 +177,7 @@ impl Clone for HostPopulation {
           .unwrap_or_else(std::sync::PoisonError::into_inner)
           .clone(),
       ),
-      sharded: std::sync::atomic::AtomicBool::new(self.sharded()),
+      sharded: std::sync::atomic::AtomicU8::new(self.sharded_mode() as u8),
     }
   }
 }
@@ -163,9 +211,9 @@ impl<B: FieldBackend> Execution<B> {
     table.lookup(args).1.map(|row| table.depth(row))
   }
 
-  /// Rows of each query table (zero for fixed tables), then ROM cells, as
-  /// whitespace-separated text: the `AIUR_INDEX_SIZES` file that sizes a
-  /// later execution's indexes.
+  /// Rows of each query table (zero for fixed tables), then ROM cells per
+  /// width bucket, as whitespace-separated text: the `AIUR_INDEX_SIZES` file
+  /// that sizes a later execution's indexes.
   pub fn index_sizes(&self) -> String {
     let rows = self
       .queries
@@ -173,7 +221,7 @@ impl<B: FieldBackend> Execution<B> {
       .iter()
       .map(|table| if table.static_map.is_some() { 0 } else { table.len() });
     rows
-      .chain([self.memory.len()])
+      .chain(self.memory.width_counts().map(|(_, n)| n))
       .map(|n| n.to_string())
       .collect::<Vec<_>>()
       .join(" ")
@@ -233,10 +281,11 @@ enum FrameDest<'a> {
   Wide(&'a [usize]),
 }
 
-struct Frame<'a, F> {
+struct Frame<'a> {
   function: usize,
   query: usize,
-  registers: Vec<F>,
+  reg_base: usize,
+  reg_end: usize,
   pc: usize,
   cursor: usize,
   destination: FrameDest<'a>,
@@ -252,8 +301,8 @@ struct Machine<'a, 'p, B: FieldBackend> {
   profile: Option<&'p mut crate::function_profile::FunctionProfiler>,
   _profile_lifetime: std::marker::PhantomData<&'p ()>,
   program: &'a CheckedProgram<B>,
-  frames: Vec<Frame<'a, B::Element>>,
-  spare_registers: Vec<Vec<B::Element>>,
+  frames: Vec<Frame<'a>>,
+  reg_stack: Vec<B::Element>,
   arguments: Vec<B::Element>,
   output_buffer: Vec<B::Element>,
   record: Execution<B>,
@@ -270,37 +319,63 @@ enum Request {
   Started,
   Cached(usize),
 }
-impl<F: Copy> Frame<'_, F> {
-  #[inline]
-  fn write(&mut self, dest: &[usize], values: &[F]) {
-    debug_assert_eq!(dest.len(), values.len());
-    if let ([reg], [value]) = (dest, values) {
-      self.registers[*reg] = *value;
-      return;
-    }
-    for (reg, value) in dest.iter().zip(values) {
-      self.registers[*reg] = *value;
-    }
-  }
 
-  #[inline]
-  fn write_compact(&mut self, dest: &[u32], values: &[F]) {
-    debug_assert_eq!(dest.len(), values.len());
-    if let ([reg], [value]) = (dest, values) {
-      self.registers[*reg as usize] = *value;
-      return;
-    }
-    for (&reg, &value) in dest.iter().zip(values) {
-      self.registers[reg as usize] = value;
-    }
+#[inline(always)]
+fn write_wide<F: Copy>(regs: &mut [F], dest: &[usize], values: &[F]) {
+  debug_assert_eq!(dest.len(), values.len());
+  if let ([reg], [value]) = (dest, values) {
+    regs[*reg] = *value;
+    return;
   }
+  for (reg, value) in dest.iter().zip(values) {
+    regs[*reg] = *value;
+  }
+}
 
-  #[inline]
-  fn write_dest(&mut self, dest: FrameDest<'_>, values: &[F]) {
-    match dest {
-      FrameDest::Compact(regs) => self.write_compact(regs, values),
-      FrameDest::Wide(regs) => self.write(regs, values),
-    }
+#[inline(always)]
+fn write_compact<F: Copy>(regs: &mut [F], dest: &[u32], values: &[F]) {
+  debug_assert_eq!(dest.len(), values.len());
+  if let ([reg], [value]) = (dest, values) {
+    regs[*reg as usize] = *value;
+    return;
+  }
+  for (&reg, &value) in dest.iter().zip(values) {
+    regs[reg as usize] = value;
+  }
+}
+
+#[inline(always)]
+fn write_dest<F: Copy>(regs: &mut [F], dest: FrameDest<'_>, values: &[F]) {
+  match dest {
+    FrameDest::Compact(dest) => write_compact(regs, dest, values),
+    FrameDest::Wide(dest) => write_wide(regs, dest, values),
+  }
+}
+
+fn format_field_value<B: FieldBackend>(field: B, value: B::Element) -> String {
+  if let Ok(n) = field.try_to_u64(value) {
+    format!("0x{n:x} ({n})")
+  } else {
+    field.to_word(value).to_string()
+  }
+}
+
+#[cold]
+#[inline(never)]
+fn format_assert_eq_mismatch<B: FieldBackend>(
+  field: B,
+  message: &str,
+  left: B::Element,
+  right: B::Element,
+  word_index: Option<usize>,
+) -> String {
+  let got = format_field_value(field, left);
+  let expected = format_field_value(field, right);
+  match word_index {
+    None => format!("{message} (got={got}, expected={expected})"),
+    Some(index) => {
+      format!("{message} (word {index}: got={got}, expected={expected})")
+    },
   }
 }
 impl<B: FieldBackend> CheckedProgram<B> {
@@ -413,6 +488,34 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     )
   }
 
+  /// Untrusted Pass-1 demand-extraction execution.
+  ///
+  /// Uses native BLAKE3 / IO byte-stream fast paths, omits proving metadata
+  /// (depths, row references, static-map and ROM multiplicity counts), and
+  /// elides / evicts non-locator query tables while preserving exact
+  /// memoization and multiplicities for every function in `plan`'s retained
+  /// closure. Returns [`DemandExecution`], which cannot be passed to STARK
+  /// proving.
+  pub fn execute_demand(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+    plan: &DemandPlan,
+  ) -> Result<DemandExecution<B>, ExecutionError> {
+    demand::execute_demand_inner(self, entry, args, plan, None)
+  }
+
+  /// Like [`Self::execute_demand`], charging live storage to `reservation`.
+  pub fn execute_demand_reserved(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+    plan: &DemandPlan,
+    reservation: &crate::budget::RecordReservation,
+  ) -> Result<DemandExecution<B>, ExecutionError> {
+    demand::execute_demand_inner(self, entry, args, plan, Some(reservation))
+  }
+
   #[cfg(feature = "function-profile")]
   pub fn execute_profiled(
     &self,
@@ -423,25 +526,66 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     self.execute_inner(entry, args, None, Some(profile))
   }
 
+  /// Execute for pure host-advice evaluation, returning only the output words.
+  /// Skips allocating static-map multiplicity buffers (`~5 MiB` across all U8
+  /// maps), depth tracking, row-reference recording, and index-size hints.
+  pub fn execute_advice_only(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+  ) -> Result<Vec<B::Element>, ExecutionError> {
+    let error = |message| ExecutionError {
+      function: entry.into(),
+      instruction: 0,
+      resource: None,
+      message,
+    };
+    let selected = self.program.entry(entry).map_err(error)?;
+    self.program.inputs[selected.function]
+      .validate(&args, self.program.field)
+      .map_err(error)?;
+    let root = QueryInput { function: selected.function, args };
+    let mut queries = QueryMap::from_templates(
+      &self.program.query_templates,
+      self.program.field,
+    );
+    queries.bind_maps_uncounted(&self.maps);
+    let memory = Memory::from_layout(self.program.memory_layout.clone());
+    let mut machine = Machine {
+      #[cfg(feature = "function-profile")]
+      profile: None,
+      _profile_lifetime: std::marker::PhantomData,
+      program: self.program,
+      frames: vec![],
+      reg_stack: vec![],
+      arguments: vec![],
+      output_buffer: vec![],
+      hints: &self.bindings.sites,
+      dispatch: self.dispatch(),
+      sccs: None,
+      refs: None,
+      pending: crate::refs::Pending::default(),
+      record: Execution {
+        hints: self.bindings.clone(),
+        output: vec![],
+        queries,
+        memory,
+        instructions: 0,
+        native_stack_bytes: 0,
+        host_population: Default::default(),
+      },
+    };
+    machine.run_query(root).inspect_err(|e| machine.print_backtrace(e))?;
+    Ok(machine.record.output)
+  }
+
   /// Empty query tables and ROM for one session, charged to `reservation`.
   pub(crate) fn fresh_storage(
     &self,
     reservation: Option<&crate::budget::RecordReservation>,
   ) -> Result<(QueryMap<B>, Memory<B::Element>), ExecutionError> {
-    let columns: Vec<(usize, Vec<bool>)> = self
-      .program
-      .inputs
-      .iter()
-      .zip(&self.program.outputs)
-      .map(|(inputs, outputs)| {
-        let mut narrow = vec![];
-        inputs.narrow_words(&mut narrow);
-        outputs.narrow_words(&mut narrow);
-        (inputs.width(), narrow)
-      })
-      .collect();
-    let mut queries = QueryMap::new(
-      columns.iter().map(|(inputs, narrow)| (*inputs, &narrow[..])),
+    let mut queries = QueryMap::from_templates(
+      &self.program.query_templates,
       self.program.field,
     );
     queries.reserve_with(reservation);
@@ -455,13 +599,7 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
       queries.budget.reserve(map.rows().saturating_mul(size_of::<u64>()))?;
     }
     queries.bind_maps(&self.maps);
-    let mut memory = Memory::new(
-      self
-        .program
-        .memory_types
-        .iter()
-        .map(|(ty, layout)| (ty.clone(), layout.width())),
-    );
+    let mut memory = Memory::from_layout(self.program.memory_layout.clone());
     memory.budget = queries.budget.clone();
     // Index sizes of an earlier record of the same claim
     // ([`Execution::index_sizes`]): sizing every index up front avoids the
@@ -473,8 +611,15 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
           .map(str::parse)
           .collect::<Result<Vec<usize>, _>>()
       }) {
+        Ok(Ok(sizes))
+          if sizes.len() == queries.tables.len() + memory.bucket_count() =>
+        {
+          memory.reserve_bucket_indexes(&sizes[queries.tables.len()..])?;
+          for (table, &rows) in queries.tables.iter_mut().zip(&sizes) {
+            table.reserve_index(rows)?;
+          }
+        },
         Ok(Ok(sizes)) if sizes.len() == queries.tables.len() + 1 => {
-          memory.reserve_index(sizes[queries.tables.len()])?;
           for (table, &rows) in queries.tables.iter_mut().zip(&sizes) {
             table.reserve_index(rows)?;
           }
@@ -515,11 +660,11 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
       _profile_lifetime: std::marker::PhantomData,
       program: self.program,
       frames: vec![],
-      spare_registers: vec![],
+      reg_stack: vec![],
       arguments: vec![],
       output_buffer: vec![],
       hints: &self.bindings.sites,
-      dispatch: &self.dispatch,
+      dispatch: self.dispatch(),
       sccs: self.program.depth.as_deref(),
       refs: self.program.refs.as_deref(),
       pending: crate::refs::Pending::default(),
@@ -533,10 +678,12 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
         host_population: Default::default(),
       },
     };
-    machine.run_query(root)?;
+    machine.run_query(root).inspect_err(|e| machine.print_backtrace(e))?;
     machine.record.queries.drop_prefetched();
     machine.record.memory.drop_prefetched();
-    machine.record.queries.compact_refs()?;
+    if self.program.refs.is_some() {
+      machine.record.queries.compact_refs()?;
+    }
     Ok(machine.record)
   }
 }
@@ -544,16 +691,22 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
   #[inline(always)]
   fn finish_return(&mut self) -> Result<(), ExecutionError> {
     let frame = self.frames.last().unwrap();
-    self.program.outputs[frame.function]
-      .validate_registers(&self.arguments, self.program.field)
-      .map_err(|e| self.error(e))?;
+    if self.program.output_needs_check[frame.function] {
+      self.program.outputs[frame.function]
+        .validate_registers(&self.arguments, self.program.field)
+        .map_err(|e| self.error(e))?;
+    }
     let frame = self.frames.pop().unwrap();
     let intra = self
       .frames
       .last()
       .is_some_and(|parent| self.intra(parent.function, frame.function));
     if let Some(parent) = self.frames.last_mut() {
-      parent.write_dest(frame.destination, &self.arguments);
+      write_dest(
+        &mut self.reg_stack[parent.reg_base..parent.reg_end],
+        frame.destination,
+        &self.arguments,
+      );
       if intra {
         parent.depth = parent.depth.max(frame.depth.saturating_add(1));
       }
@@ -571,7 +724,6 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
         refs.finish(frame.query, pending, budget)
       })?;
     }
-    self.spare_registers.push(frame.registers);
     #[cfg(feature = "function-profile")]
     if let Some(profile) = &mut self.profile {
       profile.exit(false);
@@ -589,21 +741,28 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
     }
   }
 
-  fn error(&self, message: impl Into<String>) -> ExecutionError {
-    if std::env::var_os("AIUR_BACKTRACE").is_some() {
-      for frame in self.frames.iter().rev() {
-        let name = self.program.callable_name(frame.function).unwrap_or("?");
-        let inputs = self.program.inputs[frame.function].width();
-        let args: Vec<_> = frame.registers[..inputs.min(frame.registers.len())]
-          .iter()
-          .map(|v| self.program.field.to_word(*v))
-          .collect();
-        eprintln!(
-          "  at {name} pc {} query {} args {args:?}",
-          frame.pc, frame.query
-        );
-      }
+  #[cold]
+  fn print_backtrace(&self, error: &ExecutionError) {
+    if std::env::var_os("AIUR_BACKTRACE").is_none() {
+      return;
     }
+    for (index, frame) in self.frames.iter().rev().enumerate() {
+      let name = self.program.callable_name(frame.function).unwrap_or("?");
+      let pc = if index == 0 && name == error.function {
+        error.instruction
+      } else {
+        frame.pc.saturating_sub(1)
+      };
+      let args: Vec<_> = self.record.queries.tables[frame.function]
+        .input(frame.query)
+        .iter()
+        .map(|v| self.program.field.to_word(*v))
+        .collect();
+      eprintln!("  at {name} pc {pc} query {} args {args:?}", frame.query);
+    }
+  }
+
+  fn error(&self, message: impl Into<String>) -> ExecutionError {
     let (function, instruction) =
       self.frames.last().map_or(("<entry>".into(), 0), |f| {
         (
@@ -684,16 +843,18 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
   ) -> Result<(), ExecutionError> {
     let budget = &self.record.queries.budget;
     let table = &mut self.record.queries.tables[function_id];
-    let function = &self.program.program.functions[function_id];
-    let mut registers = self.spare_registers.pop().unwrap_or_default();
+    let num_regs = self.program.function_registers[function_id];
+    let reg_base = self.frames.last().map_or(0, |f| f.reg_end);
+    let reg_end = reg_base + num_regs;
     // The checked bytecode initializes every register before reading it.
-    // Keep already initialized spare slots when reusing a larger buffer.
+    // Keep already initialized high-water slots across nested calls.
     // Static definite-assignment checking prevents stale slots being read.
-    if registers.len() < function.registers {
-      let extra = function.registers - registers.len();
-      budget.vector(&mut registers, extra)?;
-      registers.resize(function.registers, self.program.field.zero());
+    if reg_end > self.reg_stack.len() {
+      let extra = reg_end - self.reg_stack.len();
+      budget.vector(&mut self.reg_stack, extra)?;
+      self.reg_stack.resize(reg_end, self.program.field.zero());
     }
+    let registers = &mut self.reg_stack[reg_base..reg_end];
     for &(reg, value) in &self.program.initial_registers[function_id] {
       registers[reg] = value;
     }
@@ -707,7 +868,8 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
     self.frames.push(Frame {
       function: function_id,
       query,
-      registers,
+      reg_base,
+      reg_end,
       pc: 0,
       cursor: 0,
       destination,
@@ -783,12 +945,18 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
     let simple_memo = !recording;
     let program = self.program;
     let field = program.field;
+    let dispatch_fns = &self.dispatch.functions;
     let reg_lists = &self.dispatch.reg_lists;
+    let tests_arena = &self.dispatch.tests;
+    let initial_registers = &program.initial_registers;
+    let function_registers = &program.function_registers;
+    let output_needs_check = &program.output_needs_check;
+    let memory_needs_check = &program.memory_needs_check;
     let sccs = self.sccs;
 
     enum StepExit<'a> {
+      Done,
       Return,
-      CallMiss { callee: usize, hash: u64, dest: &'a [u32] },
       CallFull { callee: usize, dest: &'a [u32], pc: usize, next: usize },
       Bytecode { pc: usize, next: usize, memory_type: usize, branch: usize },
     }
@@ -812,19 +980,24 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
     }
 
     while !self.frames.is_empty() {
-      let frame_idx = self.frames.len() - 1;
-      let cur_fn = self.frames[frame_idx].function;
-      let code = &self.dispatch.functions[cur_fn];
       let exit = {
-        let frame = &mut self.frames[frame_idx];
-        let mut cursor = frame.cursor;
-        let regs = frame.registers.as_mut_slice();
+        let frames = &mut self.frames;
+        let reg_stack = &mut self.reg_stack;
         let tables = &mut self.record.queries.tables;
+        let budget = &self.record.queries.budget;
         let memory = &mut self.record.memory;
         let instructions = &mut self.record.instructions;
         let arguments = &mut self.arguments;
+        let record_output = &mut self.record.output;
         #[cfg(feature = "function-profile")]
         let profile = &mut self.profile;
+
+        let mut frame_idx = frames.len() - 1;
+        let mut cur_fn = frames[frame_idx].function;
+        let mut cur_reg_base = frames[frame_idx].reg_base;
+        let mut cur_reg_end = frames[frame_idx].reg_end;
+        let mut cursor = frames[frame_idx].cursor;
+        let mut code = dispatch_fns[cur_fn].as_slice();
 
         loop {
           let step = &code[cursor];
@@ -838,6 +1011,7 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
             ));
           };
           *instructions = next_ins;
+          let regs = &mut reg_stack[cur_reg_base..cur_reg_end];
           match &step.action {
             dispatch::Action::Literal { dest, value } => {
               #[cfg(feature = "function-profile-ops")]
@@ -949,6 +1123,118 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                 cursor = *otherwise_cursor as usize;
               }
             },
+            dispatch::Action::BranchEqN {
+              tests_off,
+              tests_len,
+              otherwise_cursor,
+            } => {
+              #[cfg(feature = "function-profile-ops")]
+              if let Some(profile) = profile.as_deref_mut() {
+                profile.operation("branch");
+              }
+              let slice = &tests_arena[*tests_off as usize
+                ..*tests_off as usize + *tests_len as usize];
+              if slice.iter().all(|&(reg, value)| regs[reg as usize] == value) {
+                cursor = step.next;
+              } else {
+                cursor = *otherwise_cursor as usize;
+              }
+            },
+            dispatch::Action::GuardEq1 { reg, value } => {
+              #[cfg(feature = "function-profile-ops")]
+              if let Some(profile) = profile.as_deref_mut() {
+                profile.operation("guard");
+              }
+              if regs[*reg as usize] != *value {
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::Guard { message, .. } => message.as_str(),
+                    _ => "guard failed",
+                  };
+                return Err(site_error(program, cur_fn, step.pc, message));
+              }
+              cursor = step.next;
+            },
+            dispatch::Action::GuardEqN { tests_off, tests_len } => {
+              #[cfg(feature = "function-profile-ops")]
+              if let Some(profile) = profile.as_deref_mut() {
+                profile.operation("guard");
+              }
+              let slice = &tests_arena[*tests_off as usize
+                ..*tests_off as usize + *tests_len as usize];
+              if !slice.iter().all(|&(reg, value)| regs[reg as usize] == value)
+              {
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::Guard { message, .. } => message.as_str(),
+                    _ => "guard failed",
+                  };
+                return Err(site_error(program, cur_fn, step.pc, message));
+              }
+              cursor = step.next;
+            },
+            dispatch::Action::AssertEq1 { left, right } => {
+              #[cfg(feature = "function-profile-ops")]
+              if let Some(profile) = profile.as_deref_mut() {
+                profile.operation("assert_eq");
+              }
+              let lhs = regs[*left as usize];
+              let rhs = regs[*right as usize];
+              if lhs != rhs {
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::AssertEq { message, .. } => {
+                      message.as_deref().unwrap_or("equality assertion failed")
+                    },
+                    _ => "equality assertion failed",
+                  };
+                return Err(site_error(
+                  program,
+                  cur_fn,
+                  step.pc,
+                  format_assert_eq_mismatch(field, message, lhs, rhs, None),
+                ));
+              }
+              cursor = step.next;
+            },
+            dispatch::Action::AssertEqSlice { left_off, right_off, len } => {
+              #[cfg(feature = "function-profile-ops")]
+              if let Some(profile) = profile.as_deref_mut() {
+                profile.operation("assert_eq");
+              }
+              let len = *len as usize;
+              let lhs =
+                &reg_lists[*left_off as usize..*left_off as usize + len];
+              let rhs =
+                &reg_lists[*right_off as usize..*right_off as usize + len];
+              if let Some((idx, (&l, &r))) = lhs
+                .iter()
+                .zip(rhs)
+                .enumerate()
+                .find(|&(_, (&l, &r))| regs[l as usize] != regs[r as usize])
+              {
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::AssertEq { message, .. } => {
+                      message.as_deref().unwrap_or("equality assertion failed")
+                    },
+                    _ => "equality assertion failed",
+                  };
+                return Err(site_error(
+                  program,
+                  cur_fn,
+                  step.pc,
+                  format_assert_eq_mismatch(
+                    field,
+                    message,
+                    regs[l as usize],
+                    regs[r as usize],
+                    (len > 1).then_some(idx),
+                  ),
+                ));
+              }
+              cursor = step.next;
+            },
             dispatch::Action::Jump { target_cursor } => {
               #[cfg(feature = "function-profile-ops")]
               if let Some(profile) = profile.as_deref_mut() {
@@ -963,8 +1249,8 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               dest_len,
             } => {
               if recording {
-                frame.pc = step.pc;
-                frame.cursor = cursor;
+                frames[frame_idx].pc = step.pc;
+                frames[frame_idx].cursor = cursor;
                 break StepExit::Bytecode {
                   pc: step.pc,
                   next: step.next,
@@ -988,35 +1274,29 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                   "ROM address overflow",
                 ));
               };
-              let Some(cell) = memory.cell(*memory_type as usize, address)
-              else {
-                return Err(site_error(
-                  program,
-                  cur_fn,
-                  step.pc,
-                  "dangling pointer",
-                ));
-              };
-              let count = memory.count_mut(cell);
-              let Some(next_count) = count.checked_add(1) else {
-                return Err(ExecutionError {
-                  function: "<ROM>".into(),
-                  instruction: 0,
-                  resource: None,
-                  message: "ROM multiplicity overflow".into(),
-                });
-              };
-              *count = next_count;
-              let value = memory.words(cell);
+              let value =
+                match memory.load_and_bump(*memory_type as usize, address) {
+                  Ok(value) => value,
+                  Err(LoadError::Dangling) => {
+                    return Err(site_error(
+                      program,
+                      cur_fn,
+                      step.pc,
+                      "dangling pointer",
+                    ));
+                  },
+                  Err(LoadError::MultiplicityOverflow) => {
+                    return Err(ExecutionError {
+                      function: "<ROM>".into(),
+                      instruction: 0,
+                      resource: None,
+                      message: "ROM multiplicity overflow".into(),
+                    });
+                  },
+                };
               let dest_regs = &reg_lists
                 [*dest_off as usize..*dest_off as usize + *dest_len as usize];
-              if let ([reg], [val]) = (dest_regs, value) {
-                regs[*reg as usize] = *val;
-              } else {
-                for (&reg, &val) in dest_regs.iter().zip(value) {
-                  regs[reg as usize] = val;
-                }
-              }
+              write_compact(regs, dest_regs, value);
               cursor = step.next;
             },
             dispatch::Action::Store {
@@ -1027,8 +1307,8 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
             } => {
               let memory_type = *memory_type as usize;
               if recording {
-                frame.pc = step.pc;
-                frame.cursor = cursor;
+                frames[frame_idx].pc = step.pc;
+                frames[frame_idx].cursor = cursor;
                 break StepExit::Bytecode {
                   pc: step.pc,
                   next: step.next,
@@ -1040,39 +1320,54 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               if let Some(profile) = profile.as_deref_mut() {
                 profile.operation("store");
               }
-              arguments.clear();
-              for &r in &reg_lists
-                [*value_off as usize..*value_off as usize + *value_len as usize]
-              {
-                arguments.push(regs[r as usize]);
-              }
-              if let Err(e) = program.memory_types[memory_type]
-                .1
-                .validate_registers(arguments, field)
+              let value_off = *value_off as usize;
+              let value_len = *value_len as usize;
+              let mut stack_vals = [field.zero(); 8];
+              let store_vals: &[B::Element] = if value_len <= 8 {
+                let src = &reg_lists[value_off..value_off + value_len];
+                for (dst, &r) in stack_vals[..value_len].iter_mut().zip(src) {
+                  *dst = regs[r as usize];
+                }
+                &stack_vals[..value_len]
+              } else {
+                arguments.clear();
+                for &r in &reg_lists[value_off..value_off + value_len] {
+                  arguments.push(regs[r as usize]);
+                }
+                arguments.as_slice()
+              };
+              if memory_needs_check[memory_type]
+                && let Err(e) = program.memory_types[memory_type]
+                  .1
+                  .validate_registers(store_vals, field)
               {
                 return Err(site_error(program, cur_fn, step.pc, e));
               }
-              let cell =
-                match memory.intern(memory_type, arguments, field.modulus()) {
-                  Ok(cell) => cell,
-                  Err(crate::budget::StorageError::Resource(e)) => {
-                    return Err(ExecutionError::from(e));
-                  },
-                  Err(crate::budget::StorageError::Invalid(e)) => {
-                    return Err(site_error(program, cur_fn, step.pc, e));
-                  },
-                };
-              let address = cell.address as u64;
-              let count = memory.count_mut(cell);
-              let Some(next_count) = count.checked_add(1) else {
-                return Err(ExecutionError {
-                  function: "<ROM>".into(),
-                  instruction: 0,
-                  resource: None,
-                  message: "ROM multiplicity overflow".into(),
-                });
+              let address = match memory.intern_and_bump(
+                memory_type,
+                store_vals,
+                field.modulus(),
+              ) {
+                Ok(address) => address,
+                Err(InternBumpError::Storage(
+                  crate::budget::StorageError::Resource(e),
+                )) => {
+                  return Err(ExecutionError::from(e));
+                },
+                Err(InternBumpError::Storage(
+                  crate::budget::StorageError::Invalid(e),
+                )) => {
+                  return Err(site_error(program, cur_fn, step.pc, e));
+                },
+                Err(InternBumpError::MultiplicityOverflow) => {
+                  return Err(ExecutionError {
+                    function: "<ROM>".into(),
+                    instruction: 0,
+                    resource: None,
+                    message: "ROM multiplicity overflow".into(),
+                  });
+                },
               };
-              *count = next_count;
               regs[*dest as usize] = field.from_u64(address);
               cursor = step.next;
             },
@@ -1083,7 +1378,7 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               }
               let map = tables[*function as usize].static_map.as_mut().unwrap();
               if let Err(message) =
-                op.eval(field, regs, reg_lists, &mut map.counts)
+                op.eval(field, regs, reg_lists, map.counts_mut())
               {
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
@@ -1110,7 +1405,7 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                 profile.operation("table");
               }
               let map = tables[*function].static_map.as_mut().unwrap();
-              if let Err(message) = call(regs, &mut map.counts) {
+              if let Err(message) = call(regs, map.counts_mut()) {
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
               cursor = step.next;
@@ -1146,19 +1441,22 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                 if let Some(profile) = profile.as_deref_mut() {
                   profile.enter(callee);
                 }
-                let table = &mut tables[callee];
-                let (hash, found, unary_arg) = if args_len == 1 {
-                  let arg = regs[reg_lists[args_off] as usize];
-                  let (hash, found) = table.lookup(&[arg]);
-                  (hash, found, Some(arg))
+                let mut stack_args = [field.zero(); 8];
+                let call_args: &[B::Element] = if args_len <= 8 {
+                  let src = &reg_lists[args_off..args_off + args_len];
+                  for (dst, &r) in stack_args[..args_len].iter_mut().zip(src) {
+                    *dst = regs[r as usize];
+                  }
+                  &stack_args[..args_len]
                 } else {
                   arguments.clear();
                   for &r in &reg_lists[args_off..args_off + args_len] {
                     arguments.push(regs[r as usize]);
                   }
-                  let (hash, found) = table.lookup(arguments);
-                  (hash, found, None)
+                  arguments.as_slice()
                 };
+                let table = &mut tables[callee];
+                let (hash, found) = table.lookup(call_args);
                 if let Some(id) = found {
                   if table.count(id) == 0 {
                     return Err(site_error(
@@ -1185,16 +1483,10 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                       && s.get(cur_fn) == Some(&scc)
                   }) {
                     let height = table.depth(id);
-                    frame.depth = frame.depth.max(height.saturating_add(1));
+                    frames[frame_idx].depth =
+                      frames[frame_idx].depth.max(height.saturating_add(1));
                   }
-                  let output = table.output_in(id, arguments);
-                  if let ([reg], [val]) = (dest_regs, output) {
-                    regs[*reg as usize] = *val;
-                  } else {
-                    for (&reg, &val) in dest_regs.iter().zip(output) {
-                      regs[reg as usize] = val;
-                    }
-                  }
+                  table.write_output_to_regs(id, dest_regs, regs);
                   #[cfg(feature = "function-profile")]
                   if let Some(profile) = profile.as_deref_mut() {
                     profile.exit(true);
@@ -1202,20 +1494,58 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                   cursor = step.next;
                   continue;
                 }
-                if let Some(arg) = unary_arg {
-                  arguments.clear();
-                  arguments.push(arg);
+                let outputs = table.widths().1;
+                let query = match table.start(call_args, outputs, hash) {
+                  Ok(query) => query,
+                  Err(crate::budget::StorageError::Resource(e)) => {
+                    return Err(ExecutionError::from(e));
+                  },
+                  Err(crate::budget::StorageError::Invalid(e)) => {
+                    return Err(site_error(program, cur_fn, step.pc, e));
+                  },
+                };
+                frames[frame_idx].pc = step.pc + 1;
+                frames[frame_idx].cursor = step.next;
+                let callee_regs = function_registers[callee];
+                let callee_base = cur_reg_end;
+                let callee_end = callee_base + callee_regs;
+                if callee_end > reg_stack.len() {
+                  let extra = callee_end - reg_stack.len();
+                  budget.vector(reg_stack, extra)?;
+                  reg_stack.resize(callee_end, field.zero());
                 }
-                frame.pc = step.pc + 1;
-                frame.cursor = step.next;
-                break StepExit::CallMiss { callee, hash, dest: dest_regs };
+                let child_regs = &mut reg_stack[callee_base..callee_end];
+                for &(reg, value) in &initial_registers[callee] {
+                  child_regs[reg] = value;
+                }
+                child_regs[..call_args.len()].copy_from_slice(call_args);
+                budget.vector(frames, 1)?;
+                frames.push(Frame {
+                  function: callee,
+                  query,
+                  reg_base: callee_base,
+                  reg_end: callee_end,
+                  pc: 0,
+                  cursor: 0,
+                  destination: FrameDest::Compact(dest_regs),
+                  depth: 0,
+                  refs: 0,
+                  records: None,
+                });
+                frame_idx += 1;
+                cur_fn = callee;
+                cur_reg_base = callee_base;
+                cur_reg_end = callee_end;
+                cursor = 0;
+                code = dispatch_fns[callee].as_slice();
+                continue;
               }
               arguments.clear();
               for &r in &reg_lists[args_off..args_off + args_len] {
                 arguments.push(regs[r as usize]);
               }
-              frame.pc = step.pc;
-              frame.cursor = cursor;
+              frames[frame_idx].pc = step.pc;
+              frames[frame_idx].cursor = cursor;
               break StepExit::CallFull {
                 callee,
                 dest: dest_regs,
@@ -1228,14 +1558,78 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               if let Some(profile) = profile.as_deref_mut() {
                 profile.operation("return");
               }
+              let vals_off = *vals_off as usize;
+              let vals_len = *vals_len as usize;
+              if simple_memo {
+                let mut stack_rets = [field.zero(); 8];
+                let ret_vals: &[B::Element] = if vals_len <= 8 {
+                  let src = &reg_lists[vals_off..vals_off + vals_len];
+                  for (dst, &r) in stack_rets[..vals_len].iter_mut().zip(src) {
+                    *dst = regs[r as usize];
+                  }
+                  &stack_rets[..vals_len]
+                } else {
+                  arguments.clear();
+                  for &r in &reg_lists[vals_off..vals_off + vals_len] {
+                    arguments.push(regs[r as usize]);
+                  }
+                  arguments.as_slice()
+                };
+                if output_needs_check[cur_fn]
+                  && let Err(e) =
+                    program.outputs[cur_fn].validate_registers(ret_vals, field)
+                {
+                  return Err(site_error(program, cur_fn, step.pc, e));
+                }
+                let frame = frames.pop().unwrap();
+                let table = &mut tables[cur_fn];
+                match table.finish(frame.query, ret_vals) {
+                  Ok(()) => {},
+                  Err(crate::budget::StorageError::Resource(e)) => {
+                    return Err(ExecutionError::from(e));
+                  },
+                  Err(crate::budget::StorageError::Invalid(e)) => {
+                    return Err(site_error(program, cur_fn, step.pc, e));
+                  },
+                }
+                table.set_depth(frame.query, frame.depth);
+                #[cfg(feature = "function-profile")]
+                if let Some(profile) = profile.as_deref_mut() {
+                  profile.exit(false);
+                }
+                if let Some(parent) = frames.last_mut() {
+                  let parent_regs =
+                    &mut reg_stack[parent.reg_base..parent.reg_end];
+                  write_dest(parent_regs, frame.destination, ret_vals);
+                  if sccs.is_some_and(|s| {
+                    let scc = s
+                      .get(cur_fn)
+                      .copied()
+                      .unwrap_or(crate::trace::depth::NO_SCC);
+                    scc != crate::trace::depth::NO_SCC
+                      && s.get(parent.function) == Some(&scc)
+                  }) {
+                    parent.depth =
+                      parent.depth.max(frame.depth.saturating_add(1));
+                  }
+                  frame_idx -= 1;
+                  cur_fn = parent.function;
+                  cur_reg_base = parent.reg_base;
+                  cur_reg_end = parent.reg_end;
+                  cursor = parent.cursor;
+                  code = dispatch_fns[cur_fn].as_slice();
+                  continue;
+                }
+                record_output.clear();
+                record_output.extend_from_slice(ret_vals);
+                break StepExit::Done;
+              }
               arguments.clear();
-              for &r in &reg_lists
-                [*vals_off as usize..*vals_off as usize + *vals_len as usize]
-              {
+              for &r in &reg_lists[vals_off..vals_off + vals_len] {
                 arguments.push(regs[r as usize]);
               }
-              frame.pc = step.pc;
-              frame.cursor = cursor;
+              frames[frame_idx].pc = step.pc;
+              frames[frame_idx].cursor = cursor;
               break StepExit::Return;
             },
             dispatch::Action::ReturnPlan { plan } => {
@@ -1246,13 +1640,13 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               let ret = program.returns[cur_fn][*plan].as_ref().unwrap();
               arguments.clear();
               arguments.extend(ret.values.iter().map(|r| regs[*r]));
-              frame.pc = step.pc;
-              frame.cursor = cursor;
+              frames[frame_idx].pc = step.pc;
+              frames[frame_idx].cursor = cursor;
               break StepExit::Return;
             },
             dispatch::Action::Bytecode { memory_type, branch } => {
-              frame.pc = step.pc;
-              frame.cursor = cursor;
+              frames[frame_idx].pc = step.pc;
+              frames[frame_idx].cursor = cursor;
               break StepExit::Bytecode {
                 pc: step.pc,
                 next: step.next,
@@ -1265,13 +1659,12 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
       };
 
       match exit {
+        StepExit::Done => break,
         StepExit::Return => {
           self.finish_return()?;
         },
-        StepExit::CallMiss { callee, hash, dest } => {
-          self.start_frame(callee, hash, FrameDest::Compact(dest))?;
-        },
         StepExit::CallFull { callee, dest, pc, next } => {
+          let frame_idx = self.frames.len() - 1;
           let output = self.request(callee, FrameDest::Compact(dest))?;
           self.frames[frame_idx].pc = pc + 1;
           self.frames[frame_idx].cursor = next;
@@ -1279,7 +1672,12 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
             if let Request::Cached(id) = output {
               let output = self.record.queries.tables[callee]
                 .output_in(id, &mut self.arguments);
-              self.frames[frame_idx].write_compact(dest, output);
+              let frame = &self.frames[frame_idx];
+              write_compact(
+                &mut self.reg_stack[frame.reg_base..frame.reg_end],
+                dest,
+                output,
+              );
             }
             #[cfg(feature = "function-profile")]
             if let Some(profile) = &mut self.profile {
@@ -1288,6 +1686,10 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
           }
         },
         StepExit::Bytecode { pc, next, memory_type, branch } => {
+          let frame_idx = self.frames.len() - 1;
+          let cur_fn = self.frames[frame_idx].function;
+          let reg_base = self.frames[frame_idx].reg_base;
+          let reg_end = self.frames[frame_idx].reg_end;
           let instruction = &program.execution_functions[cur_fn].code[pc];
           use Instruction::{
             AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint, Jump,
@@ -1323,19 +1725,25 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               PtrEq { .. } => "ptr_eq",
             });
           }
-          let frame = &mut self.frames[frame_idx];
           match instruction {
-            Literal { dest, value } => frame.registers[*dest] = *value,
+            Literal { dest, value } => {
+              self.reg_stack[reg_base + *dest] = *value;
+            },
             Copy { dest, source } => {
+              let regs = &mut self.reg_stack[reg_base..reg_end];
               self.arguments.clear();
-              self.arguments.extend(source.iter().map(|r| frame.registers[*r]));
-              frame.write(dest, &self.arguments);
+              self.arguments.extend(source.iter().map(|r| regs[*r]));
+              write_wide(regs, dest, &self.arguments);
             },
             Neg { dest, source } => {
-              frame.registers[*dest] = field.neg(frame.registers[*source])
+              let regs = &mut self.reg_stack[reg_base..reg_end];
+              regs[*dest] = field.neg(regs[*source]);
             },
             Binary { dest, operator, left, right } => {
-              let (a, b) = (frame.registers[*left], frame.registers[*right]);
+              let (a, b) = (
+                self.reg_stack[reg_base + *left],
+                self.reg_stack[reg_base + *right],
+              );
               let result = match operator {
                 BinOp::Add => field.add(a, b),
                 BinOp::Sub => field.sub(a, b),
@@ -1347,52 +1755,50 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                   None => return Err(self.error("division by zero")),
                 },
               };
-              frame.registers[*dest] = result;
+              self.reg_stack[reg_base + *dest] = result;
             },
             Guard { tests, message } => {
-              if !tests
-                .iter()
-                .all(|(reg, value)| frame.registers[*reg] == *value)
-              {
+              let regs = &self.reg_stack[reg_base..reg_end];
+              if !tests.iter().all(|(reg, value)| regs[*reg] == *value) {
                 return Err(self.error(message));
               }
             },
             Branch { tests, otherwise } => {
-              if !tests
-                .iter()
-                .all(|(reg, value)| frame.registers[*reg] == *value)
-              {
-                frame.pc = *otherwise;
-                frame.cursor = branch;
+              let regs = &self.reg_stack[reg_base..reg_end];
+              if !tests.iter().all(|(reg, value)| regs[*reg] == *value) {
+                self.frames[frame_idx].pc = *otherwise;
+                self.frames[frame_idx].cursor = branch;
                 continue;
               }
             },
             Jump { target } => {
-              frame.pc = *target;
-              frame.cursor = branch;
+              self.frames[frame_idx].pc = *target;
+              self.frames[frame_idx].cursor = branch;
               continue;
             },
             Call { function, args, dest } => {
               if let Some(map) =
                 &mut self.record.queries.tables[*function].static_map
               {
+                let regs = &mut self.reg_stack[reg_base..reg_end];
                 self.arguments.clear();
-                self.arguments.extend(args.iter().map(|r| frame.registers[*r]));
+                self.arguments.extend(args.iter().map(|r| regs[*r]));
                 self.output_buffer.resize(dest.len(), field.zero());
                 let result = map
                   .call(&self.arguments, &mut self.output_buffer)
                   .map(|()| {
-                    frame.write(dest, &self.output_buffer);
+                    write_wide(regs, dest, &self.output_buffer);
                   });
                 result.map_err(|message| {
                   site_error(program, cur_fn, pc, message)
                 })?;
-                frame.pc = pc + 1;
-                frame.cursor = next;
+                self.frames[frame_idx].pc = pc + 1;
+                self.frames[frame_idx].cursor = next;
                 continue;
               }
+              let regs = &self.reg_stack[reg_base..reg_end];
               self.arguments.clear();
-              self.arguments.extend(args.iter().map(|r| frame.registers[*r]));
+              self.arguments.extend(args.iter().map(|r| regs[*r]));
               let output = self.request(*function, FrameDest::Wide(dest))?;
               self.frames[frame_idx].pc = pc + 1;
               self.frames[frame_idx].cursor = next;
@@ -1400,7 +1806,11 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                 if let Request::Cached(id) = output {
                   let output = self.record.queries.tables[*function]
                     .output_in(id, &mut self.arguments);
-                  self.frames[frame_idx].write(dest, output);
+                  write_wide(
+                    &mut self.reg_stack[reg_base..reg_end],
+                    dest,
+                    output,
+                  );
                 }
                 #[cfg(feature = "function-profile")]
                 if let Some(profile) = &mut self.profile {
@@ -1410,92 +1820,114 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               continue;
             },
             Store { value, dest, .. } => {
+              let regs = &self.reg_stack[reg_base..reg_end];
               self.arguments.clear();
-              self.arguments.extend(value.iter().map(|r| frame.registers[*r]));
-              program.memory_types[memory_type]
-                .1
-                .validate_registers(&self.arguments, field)
-                .map_err(|e| self.error(e))?;
-              let cell = self
-                .record
-                .memory
-                .intern(memory_type, &self.arguments, field.modulus())
-                .map_err(|e| match e {
-                  crate::budget::StorageError::Resource(e) => {
-                    ExecutionError::from(e)
-                  },
-                  crate::budget::StorageError::Invalid(e) => self.error(e),
-                })?;
-              let address = cell.address as u64;
-              self.note(cell.address)?;
-              let count = self.record.memory.count_mut(cell);
-              *count = count.checked_add(1).ok_or_else(|| ExecutionError {
-                function: "<ROM>".into(),
-                instruction: 0,
-                resource: None,
-                message: "ROM multiplicity overflow".into(),
-              })?;
-              self.frames[frame_idx].registers[*dest] = field.from_u64(address);
+              self.arguments.extend(value.iter().map(|r| regs[*r]));
+              if memory_needs_check[memory_type] {
+                program.memory_types[memory_type]
+                  .1
+                  .validate_registers(&self.arguments, field)
+                  .map_err(|e| self.error(e))?;
+              }
+              let address = match self.record.memory.intern_and_bump(
+                memory_type,
+                &self.arguments,
+                field.modulus(),
+              ) {
+                Ok(address) => address,
+                Err(InternBumpError::Storage(
+                  crate::budget::StorageError::Resource(e),
+                )) => return Err(ExecutionError::from(e)),
+                Err(InternBumpError::Storage(
+                  crate::budget::StorageError::Invalid(e),
+                )) => return Err(self.error(e)),
+                Err(InternBumpError::MultiplicityOverflow) => {
+                  return Err(ExecutionError {
+                    function: "<ROM>".into(),
+                    instruction: 0,
+                    resource: None,
+                    message: "ROM multiplicity overflow".into(),
+                  });
+                },
+              };
+              let address_usize = usize::try_from(address)
+                .map_err(|_err| self.error("ROM address overflow"))?;
+              self.note(address_usize)?;
+              self.reg_stack[reg_base + *dest] = field.from_u64(address);
             },
             Load { pointer, dest, .. } => {
               let address = usize::try_from(
-                field.try_to_u64(frame.registers[*pointer]).map_err(
+                field.try_to_u64(self.reg_stack[reg_base + *pointer]).map_err(
                   |error| self.error(format!("ROM address overflow: {error}")),
                 )?,
               )
               .ok()
               .ok_or_else(|| self.error("ROM address overflow"))?;
-              let Some(cell) = self.record.memory.cell(memory_type, address)
-              else {
-                return Err(self.error("dangling pointer"));
-              };
+              let value =
+                match self.record.memory.load_and_bump(memory_type, address) {
+                  Ok(value) => value,
+                  Err(LoadError::Dangling) => {
+                    return Err(self.error("dangling pointer"));
+                  },
+                  Err(LoadError::MultiplicityOverflow) => {
+                    return Err(ExecutionError {
+                      function: "<ROM>".into(),
+                      instruction: 0,
+                      resource: None,
+                      message: "ROM multiplicity overflow".into(),
+                    });
+                  },
+                };
+              write_wide(&mut self.reg_stack[reg_base..reg_end], dest, value);
               self.note(address)?;
-              let count = self.record.memory.count_mut(cell);
-              *count = count.checked_add(1).ok_or_else(|| ExecutionError {
-                function: "<ROM>".into(),
-                instruction: 0,
-                resource: None,
-                message: "ROM multiplicity overflow".into(),
-              })?;
-              let value = self.record.memory.words(cell);
-              self.frames[frame_idx].write(dest, value);
             },
             Hint { key, dest, .. } => {
               let site = self.hints[cur_fn][pc].as_ref().unwrap();
+              let regs = &mut self.reg_stack[reg_base..reg_end];
               self.arguments.clear();
-              self.arguments.extend(key.iter().map(|r| frame.registers[*r]));
+              self.arguments.extend(key.iter().map(|r| regs[*r]));
               self.output_buffer.resize(dest.len(), field.zero());
               let result = site
                 .evaluate(&self.arguments, &mut self.output_buffer, field)
                 .map(|()| {
-                  frame.write(dest, &self.output_buffer);
+                  write_wide(regs, dest, &self.output_buffer);
                 });
               result
                 .map_err(|message| site_error(program, cur_fn, pc, message))?;
             },
             AssertEq { left, right, message, runtime_check } => {
+              let regs = &self.reg_stack[reg_base..reg_end];
               if *runtime_check
-                && left
+                && let Some((idx, (&a, &b))) = left
                   .iter()
                   .zip(right)
-                  .any(|(a, b)| frame.registers[*a] != frame.registers[*b])
+                  .enumerate()
+                  .find(|&(_, (&a, &b))| regs[a] != regs[b])
               {
-                return Err(self.error(
-                  message.as_deref().unwrap_or("equality assertion failed"),
-                ));
+                let base =
+                  message.as_deref().unwrap_or("equality assertion failed");
+                let detail = format_assert_eq_mismatch(
+                  field,
+                  base,
+                  regs[a],
+                  regs[b],
+                  (left.len() > 1).then_some(idx),
+                );
+                return Err(self.error(detail));
               }
             },
             Ret { value } => {
+              let regs = &self.reg_stack[reg_base..reg_end];
               self.arguments.clear();
-              self.arguments.extend(value.iter().map(|r| frame.registers[*r]));
+              self.arguments.extend(value.iter().map(|r| regs[*r]));
               self.finish_return()?;
               continue;
             },
             Fail { message } => return Err(self.error(message)),
             PtrEq { dest, left, right } => {
-              frame.registers[*dest] = field.from_u64(u64::from(
-                frame.registers[*left] == frame.registers[*right],
-              ));
+              let regs = &mut self.reg_stack[reg_base..reg_end];
+              regs[*dest] =
+                field.from_u64(u64::from(regs[*left] == regs[*right]));
             },
           }
           self.frames[frame_idx].pc = pc + 1;
@@ -1504,5 +1936,129 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
       }
     }
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::{
+    bytecode::{Entry, Function, Program, VERSION},
+    value::IoType,
+  };
+
+  const GOLDILOCKS: u64 = 0xffff_ffff_0000_0001;
+
+  #[test]
+  fn assert_eq_single_word_mismatch_reports_hex_and_decimal_values() {
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![
+        Function {
+          name: "check_code".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 2,
+          code: vec![
+            Instruction::AssertEq {
+              left: vec![0],
+              right: vec![1],
+              message: Some("verifier returned non-1".into()),
+              runtime_check: true,
+            },
+            Instruction::Ret { value: vec![0] },
+          ],
+        },
+        Function {
+          name: "check_default".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 2,
+          code: vec![
+            Instruction::AssertEq {
+              left: vec![0],
+              right: vec![1],
+              message: None,
+              runtime_check: true,
+            },
+            Instruction::Ret { value: vec![0] },
+          ],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![
+        Entry {
+          name: "check_code".into(),
+          function: 0,
+          inputs: vec![IoType::Field, IoType::Field],
+          output: Some(IoType::Field),
+        },
+        Entry {
+          name: "check_default".into(),
+          function: 1,
+          inputs: vec![IoType::Field, IoType::Field],
+          output: Some(IoType::Field),
+        },
+      ],
+    }
+    .check()
+    .unwrap();
+
+    let err = prog.execute("check_code", vec![0x1020_0042, 1]).unwrap_err();
+    assert_eq!(
+      err.message,
+      "verifier returned non-1 (got=0x10200042 (270532674), expected=0x1 (1))"
+    );
+
+    let err = prog.execute("check_default", vec![42, 7]).unwrap_err();
+    assert_eq!(
+      err.message,
+      "equality assertion failed (got=0x2a (42), expected=0x7 (7))"
+    );
+  }
+
+  #[test]
+  fn assert_eq_slice_mismatch_reports_first_differing_word() {
+    let pair = Type::Tuple { items: vec![Type::Field; 2] };
+    let io_pair = IoType::Tuple { items: vec![IoType::Field; 2] };
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![Function {
+        name: "check_pair".into(),
+        params: vec![pair.clone(), pair],
+        result: Type::Field,
+        registers: 4,
+        code: vec![
+          Instruction::AssertEq {
+            left: vec![0, 1],
+            right: vec![2, 3],
+            message: Some("pair mismatch".into()),
+            runtime_check: true,
+          },
+          Instruction::Ret { value: vec![0] },
+        ],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "check_pair".into(),
+        function: 0,
+        inputs: vec![io_pair.clone(), io_pair],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let err = prog.execute("check_pair", vec![7, 0x1a, 7, 0x2b]).unwrap_err();
+    assert_eq!(
+      err.message,
+      "pair mismatch (word 1: got=0x1a (26), expected=0x2b (43))"
+    );
   }
 }

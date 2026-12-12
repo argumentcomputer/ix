@@ -1,3 +1,11 @@
+//! Standalone CPU-only CLI for the Aiur recursive STARK verifier (zero CUDA or
+//! `ix-prover` linkage under default features; Protocol `v6` / `v6-zk` wrapper
+//! and statistics tooling).
+//!
+//! Supports `invocation`, `fixture`, `key`, `statistics`, `execute`/`test`/
+//! `prove`/`verify`, `aggr-envelope`, and `wrap-*` (`compress_wrap_cli`)
+//! subcommands.
+
 use aiur::{
   artifact::Package,
   field::FieldBackend,
@@ -78,7 +86,10 @@ fn fixture(
     lookups: vec![Lookup::pull(one, message)],
     ..Default::default()
   }];
-  let (system, pk) = System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+  let (system, pk) = System::new(
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+    inputs,
+  );
   let x = Val::from_u64(3) * multiplier;
   let y = Val::from_u64(9) * multiplier;
   let mut claim = vec![Val::ONE, Val::ZERO, x, y];
@@ -120,7 +131,32 @@ fn fixture(
 
 fn main() -> Result<(), Box<dyn Error>> {
   let cli: Vec<_> = std::env::args().collect();
-  let mode = cli.get(1).ok_or("usage: stark-verifier fixture DIR [CLAIM_WORDS [FIXED_MULTIPLIER]] | key PACKAGE DIR | statistics KEY PROOF | execute|test|prove|verify PACKAGE INPUT [OUTPUT] [SHARD_ROWS] [RETENTION] | wrap-input|wrap-plan|wrap-prove|wrap-verify ...")?;
+  let mode = cli.get(1).ok_or("usage: stark-verifier invocation KEY CLAIMS PROOF OUTPUT.ixi | fixture DIR [CLAIM_WORDS [FIXED_MULTIPLIER]] | key PACKAGE DIR | statistics KEY PROOF | execute|test|prove|verify PACKAGE INPUT [OUTPUT] [SHARD_ROWS] [RETENTION] | wrap-input|wrap-plan|wrap-prove|wrap-verify ...")?;
+  if mode == "invocation" {
+    let [key, claims, proof, output] = &cli[2..] else {
+      return Err(
+        "usage: stark-verifier invocation KEY CLAIMS PROOF OUTPUT.ixi".into(),
+      );
+    };
+    let destination = Path::new(output);
+    if destination.exists() {
+      let destination = destination.canonicalize()?;
+      for input in [key, claims, proof] {
+        if Path::new(input).canonicalize()? == destination {
+          return Err(
+            "invocation output must be separate from the source bytes".into(),
+          );
+        }
+      }
+    }
+    stark_verifier::invocation(
+      &std::fs::read(key)?,
+      &std::fs::read(claims)?,
+      &std::fs::read(proof)?,
+    )
+    .store(destination)?;
+    return Ok(());
+  }
   if mode == "fixture" {
     let claim_words = cli.get(3).map(|s| s.parse()).transpose()?.unwrap_or(4);
     let multiplier = cli.get(4).map(|s| s.parse()).transpose()?.unwrap_or(1);
@@ -132,6 +168,61 @@ fn main() -> Result<(), Box<dyn Error>> {
   }
   if mode.starts_with("wrap-") {
     return compress_wrap_cli::run(&cli);
+  }
+  if mode == "aggr-envelope" {
+    let [_, _, input, output] = cli.as_slice() else {
+      return Err(
+        "usage: stark-verifier aggr-envelope ORDINARY.ixi ENVELOPE.ixi".into(),
+      );
+    };
+    let source = Path::new(input);
+    let destination = Path::new(output);
+    if destination.exists()
+      && source.canonicalize()? == destination.canonicalize()?
+    {
+      return Err(
+        "ordinary invocation and envelope output must be separate files".into(),
+      );
+    }
+    let ordinary = stark_verifier::Invocation::load(source)?;
+    stark_verifier::aggregation::envelope::project(&ordinary)?
+      .store(destination)?;
+    return Ok(());
+  }
+  if mode == "aggr-wrap-invocation" {
+    let [_, _, kind, allowed, key, output, claims, proof, destination] =
+      cli.as_slice()
+    else {
+      return Err("usage: stark-verifier aggr-wrap-invocation ixvm|aggregate ALLOWED KEY OUTPUT_PREIMAGE CLAIMS CHILD_PROOF OUT.ixi".into());
+    };
+    let kind = stark_verifier::aggregation::WrappedChild::parse(kind)
+      .ok_or("expected wrapped child kind ixvm or aggregate")?;
+    stark_verifier::aggregation::child_wrap_invocation(
+      kind,
+      &std::fs::read(allowed)?,
+      &std::fs::read(key)?,
+      &std::fs::read(output)?,
+      &std::fs::read(claims)?,
+      &std::fs::read(proof)?,
+    )
+    .store(Path::new(destination))?;
+    return Ok(());
+  }
+  if mode == "range-invocation" {
+    let [_, _, allowed, key, output, preamble, proofs, destination] =
+      cli.as_slice()
+    else {
+      return Err("usage: stark-verifier range-invocation ALLOWED KEY OUTPUT PREAMBLE SHARD_PROOFS OUT.ixi".into());
+    };
+    stark_verifier::aggregation::range_leaf_invocation(
+      &std::fs::read(allowed)?,
+      &std::fs::read(key)?,
+      &std::fs::read(output)?,
+      &std::fs::read(preamble)?,
+      &std::fs::read(proofs)?,
+    )
+    .store(Path::new(destination))?;
+    return Ok(());
   }
   if mode == "ranges" || mode == "inspect" {
     return ranges(&cli);
@@ -216,6 +307,9 @@ fn main() -> Result<(), Box<dyn Error>> {
   if ![
     "MultiStark::verify_multi_stark_proof",
     "MultiStark::ix_aggr",
+    stark_verifier::aggregation::RANGE_LEAF_ENTRY,
+    stark_verifier::aggregation::WRAP_IXVM_ENTRY,
+    stark_verifier::aggregation::WRAP_AGGREGATE_ENTRY,
     stark_verifier::compress_wrap::ENTRY,
   ]
   .contains(&invocation.entry.as_str())

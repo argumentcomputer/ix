@@ -1,8 +1,8 @@
 import MultiStark.BN.KzgPackedTerminal
 import MultiStark.CompressFinal
-import Blake3.Rust
+import Blake3.Pure
 
-/-! Terminal Aiur relation over the narrow last BN stage of a packed-SHPLONK
+/-! Terminal Aiur relations over the narrow last BN stage of a packed-SHPLONK
 chain (`IXAUKG01` policy), with two 128-bit public statement limbs.
 
 The predecessor is one fixed stage: the fixed-key narrow stage
@@ -20,13 +20,17 @@ chunk's value count, are fixed per chunk in `claim_headers`. The chunk values,
 in order, are the call's policy digest, stage and original statement and its
 carried accumulator.
 
-The entry authenticates the chain policy against the configured digest and
-binds its anchors to the key's and the configured pairing anchors, checks the
+Both entries authenticate the chain policy against the configured digest and
+bind its anchors to the key's and the configured pairing anchors, check the
 claim against the configured policy, stage and the public statement,
-verifies the narrow proof under the embedded key, and folds the carried
-accumulator with the transcript-derived weight (`CompressBNPacked::fold`). It
-returns the folded pair as eighteen affine words for the terminal PLONK
-backend's constrained pairing assertion. -/
+verify the narrow proof under the embedded key, and fold the carried
+accumulator with the transcript-derived weight (`CompressBNPacked::fold`).
+
+`verify_v1` discharges the pairing of the folded pair against the prepared
+lines of the configured anchors, so its acceptance is the whole relation.
+`verify_accumulator_v1` instead returns the folded pair as eighteen affine
+words; it is complete only together with a consumer that asserts the pairing
+on those words. -/
 namespace MultiStark.FinalNarrow
 open Aiur
 
@@ -94,14 +98,16 @@ module CompressFinalNarrow {
     KzgAccumulator::unpack([a0,a1,b0,b1])
   }
 
-  fn verify_accumulator_v1(statement_low:Field,statement_high:Field)->[Field;18] {
+  -- The folded accumulator of the narrow proof and its carried predecessor.
+  fn folded(statement_low:Field,statement_high:Field)->[Field;4] {
     let statement=statement(statement_low,statement_high);
     let (policy_digest,expected_anchors,stage,_last_stage)=configuration();
     let (policy_bytes,policy_length)=KzgIO::sized_channel(4);
     assert_eq!(Blake3::pack_digest(KzgBlake3::hash_input(policy_bytes,policy_length)),policy_digest,"compression policy digest mismatch");
     let policy=KzgPackedDeserialize::chain_policy(policy_bytes);
-    let KzgDeserialize::Policy::Mk(anchors,_gl_key,_gl_entry,_bn_key,_bn_entry)=policy;
+    let KzgDeserialize::Policy::Mk(anchors,_gl_key,_gl_entry,bn_key,_bn_entry)=policy;
     let key_digest=key_digest();
+    assert_eq!(key_digest,bn_key,"unauthorized narrow compression predecessor key");
     let key=KzgPackedTerminal::key();
     let KzgPackedDeserialize::Key::Mk(_seed,_max_log,_budget,_generator,key_anchors,_circuits,_fixed)=key;
     KzgIO::equal_bytes(anchors,key_anchors);
@@ -110,7 +116,15 @@ module CompressFinalNarrow {
     let (previous_a,previous_b)=previous(values(claims,0),policy_digest,stage,statement);
     let (transcript,current_a,current_b)=KzgPackedTerminal::verify_key(key,KzgPackedDeserialize::proof(KzgIO::channel(3)),claims);
     let (a,b)=CompressBNPacked::fold(transcript,policy_digest,statement,stage,key_digest,previous_a,previous_b,current_a,current_b);
-    let points=BN254G1Encoding::from_chunks(KzgAccumulator::pack(a,b));
+    KzgAccumulator::pack(a,b)
+  }
+
+  fn verify_v1(statement_low:Field,statement_high:Field)->() {
+    BN254Pairing::check_chunks(folded(statement_low,statement_high))
+  }
+
+  fn verify_accumulator_v1(statement_low:Field,statement_high:Field)->[Field;18] {
+    let points=BN254G1Encoding::from_chunks(folded(statement_low,statement_high));
     let a=BN254G1::to_raw(points.0);
     let b=BN254G1::to_raw(points.1);
     [a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],
@@ -120,9 +134,18 @@ module CompressFinalNarrow {
 ⟧
 
 #aiur_check MultiStark.BN.libraries.append MultiStark.BN.source |>.append MultiStark.BN.Packed.source
-  |>.append MultiStark.Source.kzgPackedTerminal |>.append template
+  |>.append MultiStark.Source.kzgPackedTerminal
+  |>.append Library.Field.BN254.Pairing.FqProducts.declarations
+  |>.append Library.Field.BN254.Pairing.Fp2.declarations
+  |>.append Library.Field.BN254.Pairing.Fp6.declarations
+  |>.append Library.Field.BN254.Pairing.Fp12.declarations
+  |>.append Library.Field.BN254.Pairing.signature |>.append template
 
-def entry : String := "CompressFinalNarrow::verify_accumulator_v1"
+def entry : String := "CompressFinalNarrow::verify_v1"
+
+/-- This entry returns a deferred accumulator. Complete acceptance requires a
+consumer's constrained pairing assertion on these output words. -/
+def accumulatorEntry : String := "CompressFinalNarrow::verify_accumulator_v1"
 
 /-- Claim chunk header: tag, instance key and value count. -/
 structure Header where
@@ -146,7 +169,7 @@ def source (configuration : Final.Configuration) (headers : List Header) (key : 
     throw "invalid narrow claim headers"
   unless (headers.map (·.values)).sum == 21 do
     throw "narrow claim headers must cover the step_v1 call"
-  let keyDigest := BN.PackedTerminal.digestWords (Blake3.Rust.hash key).val
+  let keyDigest := BN.PackedTerminal.digestWords (Blake3.Pure.hash key).val
   let row : Generic.Expr Nat := .tuple [
     .array (configuration.policyDigest.map .literal),
     .array (configuration.anchors.map .literal),
@@ -173,13 +196,21 @@ def program (configuration : Final.Configuration) (lines : List (List Nat)) (hea
     (key : ByteArray) : Except String (Modules.Program BN.F) := do
   Library.Field.BN254.Pairing.Preparation.validate configuration.anchorCoordinates configuration.anchors lines
   let verifier ← BN.PackedTerminal.program key
+  let pairing ← Library.Field.BN254.Pairing.declarations lines
   let terminal ← source configuration headers key
-  return verifier.append (terminal.toField BN.F)
+  return verifier
+    |>.append (Library.Field.BN254.Pairing.FqProducts.declarations.toField BN.F)
+    |>.append (Library.Field.BN254.Pairing.Fp2.declarations.toField BN.F)
+    |>.append (Library.Field.BN254.Pairing.Fp6.declarations.toField BN.F)
+    |>.append (Library.Field.BN254.Pairing.Fp12.declarations.toField BN.F)
+    |>.append (pairing.toField BN.F)
+    |>.append (terminal.toField BN.F)
 
 def compilePackage (configuration : Final.Configuration) (lines : List (List Nat))
-    (headers : List Header) (key : ByteArray) : IO ByteArray := do
+    (headers : List Header) (key : ByteArray) (accumulatorOnly : Bool := false) : IO ByteArray := do
   let program ← IO.ofExcept (program configuration lines headers key)
-  let prepared ← IO.ofExcept (Modules.prepare program [entry])
+  let prepared ← IO.ofExcept (Modules.prepare program
+    [if accumulatorOnly then accumulatorEntry else entry])
   let exported ← IO.ofExcept prepared.exportExecution
   let (exported, circuits) ← Trace.exportPlanParallelWide BN.modulus ZMod.val
     prepared.environment.source prepared.entries exported

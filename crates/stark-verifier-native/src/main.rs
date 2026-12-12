@@ -159,7 +159,10 @@ fn fixture(
     )],
     ..Default::default()
   }];
-  let (system, pk) = System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+  let (system, pk) = System::new(
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+    inputs,
+  );
   let rows = 1usize << log_rows;
   let mut values = Vec::with_capacity(rows * columns);
   for row in 0..rows {

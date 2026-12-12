@@ -119,6 +119,13 @@ elab "origin_step" : tactic => withMainContext do
     let e := t.getAppArgs.back!.consumeMData
     if e.isAppOf ``ForIn.forIn then evalTactic (← `(tactic| first | apply ex_forIn_mem | apply ex_forIn_array_mem))
     else if e.isAppOf ``List.mapM then evalTactic (← `(tactic| apply ex_mapM_mem))
+    else if e.isApp && e.getAppFn.isFVar then
+      let decl ← e.getAppFn.fvarId!.getDecl
+      if let some val := decl.value? then
+        let e' := (Lean.mkAppN val e.getAppArgs).headBeta
+        let newGoalType := Lean.mkAppN t.getAppFn (t.getAppArgs.set! (t.getAppArgs.size - 1) e')
+        replaceMainGoal [← (← getMainGoal).change newGoalType]
+      else throwError "not a let-bound local function"
     else throwError "not a membership-aware producer step"
   else if t.isAppOf ``Safe.holds then
     let e := t.getAppArgs.back!.consumeMData
@@ -136,15 +143,14 @@ theorem classifyCtor_origin (T : Key md) (members : List (Key md × Nat × Nat))
     (m j : Nat) (c : IndCtorRec md) (hc : Safe.holds c) :
     ExSafe (classifyCtor T members lps nP k J minor m j c) := by
   unfold classifyCtor
-  simp only [← Bool.cond_eq_ite]
   name_repeat 2000 first
     | name_all
     | origin_step
     | name_step
     | assumption
     | rfl
-    | solve | simp [Safe.holds]
-    | (split)
+    | name_leaf
+    | name_split
 
 open Lean Elab Tactic in
 elab "origin_ctor" : tactic => withMainContext do
@@ -165,7 +171,6 @@ theorem genMutual_origin (ctx : Ix.Kernel.Frontend.InModel.Ctx md) (b : BlockRec
     (hb : BlockOrigin b) : ExSafe (genMutual ctx b) := by
   obtain ⟨ht, hc, hr⟩ := hb
   unfold genMutual
-  simp only [← Bool.cond_eq_ite]
   name_repeat 4000 first
     | name_all
     | origin_ctor
@@ -173,14 +178,15 @@ theorem genMutual_origin (ctx : Ix.Kernel.Frontend.InModel.Ctx md) (b : BlockRec
     | name_step
     | assumption
     | rfl
-    | solve | exact safe_getD ht (by assumption) _
-    | solve | exact safe_find hc (by assumption)
-    | solve | exact safe_getElem hr (by assumption)
-    | solve | exact safe_head ht (by assumption)
-    | solve | exact mctor_mem (by assumption) (by assumption)
-    | solve | apply_assumption
+    | (origin_leaf; first
+      | solve | exact safe_getD ht (by assumption) _
+      | solve | exact safe_find hc (by assumption)
+      | solve | exact safe_getElem hr (by assumption)
+      | solve | exact safe_head ht (by assumption)
+      | solve | exact mctor_mem (by assumption) (by assumption)
+      | solve | apply_assumption)
     | (origin_leaf; solve | simp [Safe.holds])
-    | (split)
+    | name_split
 
 set_option linter.unusedSimpArgs false in
 set_option maxHeartbeats 800000 in
@@ -189,7 +195,6 @@ theorem genNested_origin (ctx : Ix.Kernel.Frontend.InModel.Ctx md) (b : BlockRec
     (hb : BlockOrigin b) : ExSafe (genNested ctx b) := by
   obtain ⟨ht, hc, hr⟩ := hb
   unfold genNested
-  simp only [← Bool.cond_eq_ite]
   name_repeat 12000 first
     | name_all
     | origin_step
@@ -204,7 +209,7 @@ theorem genNested_origin (ctx : Ix.Kernel.Frontend.InModel.Ctx md) (b : BlockRec
       | solve | simpa only [Named, modelName, auxKey, Key.base] using (named_find hc (by assumption))
       | solve | apply_assumption)
     | (origin_leaf; solve | simp [Safe.holds])
-    | (split)
+    | name_split
 
 end Origin
 

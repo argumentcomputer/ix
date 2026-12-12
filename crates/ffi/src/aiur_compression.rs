@@ -1,10 +1,18 @@
-//! Statement-bound Aiur Goldilocks compression for the CLI.
+//! Legacy statement-bound Aiur Goldilocks-over-BN254 KZG compression FFI.
+//!
+//! **Legacy pairing disclaimer (unsupported in production):** BN254 provides
+//! only `~100` bits classical security (exTNFS; `~113.5`b Cheon on Aztec
+//! Ignition) and `0` bits post-quantum security (Shor). Grouped under
+//! `ix legacy` and refused by `ix verify` without `--allow-legacy`; production
+//! compression uses transparent Endpoint 1 STARK shrinking
+//! (`ix compress --stark` / `--stark-zk`). See `docs/legacy-pairing.md`.
 use ix_proof_compression::{
   aiur_backend::{
     compress_gl::{Capacity, Wrapper},
     kzg::VerifyingKey,
   },
-  pipeline::{self, SetupClass, SetupConfig},
+  kzg::setup::{SetupClass, SetupConfig},
+  statement::check_claim,
 };
 use lean_ffi::object::{
   LeanBorrowed, LeanByteArray, LeanIOResult, LeanOwned, LeanString,
@@ -42,7 +50,7 @@ extern "C" fn rs_aiur_compression_reset_output(
 }
 
 #[cfg_attr(not(feature = "cuda"), allow(clippy::unnecessary_wraps))]
-pub(super) fn configure_prover(development: bool) -> Result<(), String> {
+pub(super) fn configure_prover() -> Result<(), String> {
   let _ = tracing_subscriber::fmt()
     .with_env_filter(
       tracing_subscriber::EnvFilter::try_from_default_env()
@@ -52,13 +60,7 @@ pub(super) fn configure_prover(development: bool) -> Result<(), String> {
     .try_init();
   #[cfg(feature = "cuda")]
   {
-    let config = pipeline::CompressConfig::from_env(
-      Path::new("."),
-      development,
-      pipeline::FinalOptions::default(),
-    )
-    .map_err(|e| e.to_string())?;
-    let settings = config.cuda;
+    let settings = ix_proof_compression::kzg::cuda::Settings::from_env()?;
     if !ix_proof_compression::kzg::cuda::configure(settings.clone())
       && ix_proof_compression::kzg::cuda::settings() != &settings
     {
@@ -69,8 +71,6 @@ pub(super) fn configure_prover(development: bool) -> Result<(), String> {
     }
     eprintln!("[compress] Aiur KZG CUDA settings: {settings:?}");
   }
-  #[cfg(not(feature = "cuda"))]
-  let _ = development;
   Ok(())
 }
 
@@ -85,7 +85,7 @@ extern "C" fn rs_aiur_compression_preflight(
   development: bool,
 ) -> LeanIOResult<LeanOwned> {
   let result = (|| -> Result<&'static str, String> {
-    configure_prover(development)?;
+    configure_prover()?;
     let wrapper =
       artifact(&artifact_path.to_string(), &artifact_pin.to_string())?;
     let (key, _, class) =
@@ -141,7 +141,7 @@ pub(super) fn expected(
   claim: &[u8],
   rows: &[u8],
 ) -> Result<Statement, String> {
-  pipeline::check_claim(claim, rows).map_err(|e| e.to_string())?;
+  check_claim(claim, rows).map_err(|e| e.to_string())?;
   let rows = decode_claims(rows)?;
   if rows.len() != 1 {
     return Err("expected exactly one aggregate root claim".into());
@@ -165,7 +165,7 @@ extern "C" fn rs_aiur_compression_prepare_key(
   development: bool,
 ) -> LeanIOResult<LeanOwned> {
   let result = (|| -> Result<String, String> {
-    configure_prover(development)?;
+    configure_prover()?;
     let wrapper =
       artifact(&artifact_path.to_string(), &artifact_pin.to_string())?;
     let setup =
@@ -211,7 +211,7 @@ extern "C" fn rs_aiur_compression_run(
     if fresh {
       reset_output(out)?;
     }
-    configure_prover(development)?;
+    configure_prover()?;
     let expected = expected(vk.as_bytes(), claim.as_bytes(), rows.as_bytes())?;
     let wrapper =
       artifact(&artifact_path.to_string(), &artifact_pin.to_string())?;

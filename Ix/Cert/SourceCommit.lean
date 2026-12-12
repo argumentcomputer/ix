@@ -10,9 +10,9 @@ boundary needed to recover the index-dependent commit folds.
 The generic endpoint keeps its internal owner, basis, stability and raw
 classification premises explicit. A concrete quotient-conversion wrapper
 supplies classification; extraction from the production scheduled trace and
-that trace's StableOwned invariant remain follow-ups. No counter or raw/kept
-declaration-array equality, final acceptance or new final premise is claimed.
--/
+that trace's `StableOwned` invariant are discharged downstream in
+`Ix.Cert.SourceTrace`. No counter or raw/kept declaration-array equality,
+final acceptance or new final premise is claimed. -/
 
 namespace Ix.Cert.SourceCommit
 

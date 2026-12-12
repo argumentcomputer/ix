@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 use ix_common::address::Address;
 use ix_common::env::{Name, ReducibilityHints};
 
+use super::circuit_meta::CircuitMeta;
 use super::comm::Comm;
 use super::constant::{
   Constant, ConstantInfo, MutConst, ctor_proj_address, defn_proj_address,
@@ -428,6 +429,8 @@ pub struct LazyIndex {
   /// entries can be re-parsed standalone (`get_named_indexed`) without
   /// re-walking §4. ~32 B per name.
   pub name_reverse_index: NameReverseIndex,
+  /// Optional unhashed §7 circuit metadata trailer (`0xE8 0x10`).
+  pub circuit_meta: Option<CircuitMeta>,
 }
 
 /// Exact artifact role-binding bytes and their claimed address.
@@ -516,6 +519,10 @@ pub struct Env {
   pub assumptions: FxHashSet<Address>,
   /// Anonymous binding, preserved independently of named metadata.
   pub role_binding: Option<RoleBinding>,
+  /// Optional unhashed §7 circuit metadata trailer (`0xE8 0x10`): operational
+  /// `Ix.Circuit` scheduling directives and Tier-2 `guess` specs, never
+  /// entering constant bytes or the constant Merkle root.
+  pub circuit_meta: Option<CircuitMeta>,
   /// IxVM model advice ([`ModelAdvice`]): prover-side witness, never
   /// serialized and never part of a claim or of the claimed environment.
   pub models: Arc<ModelAdvice>,
@@ -533,6 +540,7 @@ impl Env {
       main: None,
       assumptions: FxHashSet::default(),
       role_binding: None,
+      circuit_meta: None,
       models: Arc::default(),
     }
   }
@@ -731,6 +739,7 @@ impl Env {
     }
     env.main = index.main.clone();
     env.assumptions = index.assumptions.iter().cloned().collect();
+    env.circuit_meta = index.circuit_meta.clone();
     env
   }
 
@@ -1048,6 +1057,10 @@ impl Env {
     if let Some(support) = support {
       support.finish(self, &out)?;
     }
+    out.circuit_meta = self
+      .circuit_meta
+      .as_ref()
+      .and_then(|cm| cm.prune_to_consts(|a| out.consts.contains_key(a)));
     Ok(out)
   }
 

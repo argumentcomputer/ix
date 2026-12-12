@@ -1,0 +1,20 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `sum-loop`, rung K1.
+
+   Ports K1.sumLoop and `entry` from
+   IxCC/benchmarks/fixtures/sum-loop/SumLoop.lean: the Lean
+   `for i in [0:n] do s := s + i` loop is a tail-recursive loop over
+   i = 0 .. n - 1 with the accumulator s.
+
+   Numbers: Lean `Nat` is CakeML `int` (exact; the bench result
+   4999999950000000 is a small int).
+
+   Deviations: none. Not standalone: compile as
+   `cat ../cakeml/bench_entry.cml sum_loop.cml` (see bench_entry.cml). *)
+
+fun sum_loop_go i n s = if i < n then sum_loop_go (i + 1) n (s + i) else s;
+
+fun sum_loop n = sum_loop_go 0 n 0;
+
+fun entry n = sum_loop n;
+
+val _ = bench_main1 "sum-loop N" entry;

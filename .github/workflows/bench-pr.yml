@@ -188,28 +188,32 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - id: bins
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/bin
           key: ${{ env.BENCH_CACHE }}-bench-bins-${{ steps.target.outputs.revision }}
-      # A cache miss builds `ix` here, before the command can be parsed.
-      - if: steps.bins.outputs.cache-hit != 'true'
-        uses: $/.github/actions/setup-rust-toolchain
+      - uses: $/.github/actions/setup-rust-toolchain
         with:
           use-github-cache: "false"
       # A persistent hit still needs the matching toolchain for libleanshared.
       - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
         with:
           auto-config: false
-          build: ${{ steps.bins.outputs.cache-hit != 'true' }}
-          build-args: ix bench-ixvm
+          build: false
           use-github-cache: false
-          use-mathlib-cache: false
-      - if: steps.bins.outputs.cache-hit != 'true'
+          use-mathlib-cache: true
+      - name: Ensure certified IxVM-C artifact
+        uses: $/.github/actions/ensure-ixvm-c
+        with:
+          stage-dir: ${{ env.IX_AIUR_CACHE }}
+      # A cache miss builds `ix` here, before the command can be parsed.
+      - name: Build benchmark binaries (cache miss)
+        if: steps.bins.outputs.cache-hit != 'true'
         run: |
+          lake build ix bench-ixvm
           mkdir -p ~/.local/bin
           cp .lake/build/bin/ix .lake/build/bin/bench-ixvm ~/.local/bin/
           chmod +x ~/.local/bin/ix ~/.local/bin/bench-ixvm
@@ -221,16 +225,12 @@ jobs:
         env:
           COMMENT_BODY: ${{ inputs.comment-body }}
         run: ix bench ci parse
-      # A fresh run can use cached `ix` for parsing only; measured jobs
-      # receive the binaries built from this checkout below.
-      - if: steps.parse.outputs.fresh == '1' && steps.bins.outputs.cache-hit == 'true'
-        uses: $/.github/actions/setup-rust-toolchain
-        with:
-          use-github-cache: "false"
       - name: Log build CPU
         uses: $/.github/actions/log-cpu
         with:
           label: Benchmark binary build CPU
+      # A fresh run can use cached `ix` for parsing only; measured jobs
+      # receive the binaries built from this checkout below.
       - name: Build fresh benchmark binaries
         if: steps.parse.outputs.fresh == '1'
         run: |
@@ -437,7 +437,7 @@ jobs:
         working-directory: Benchmarks/Compile
         env:
           COMPILE_ENV: ${{ matrix.env }}
-        run: lake build "Compile$COMPILE_ENV" IxC.Kernel.PinGen.Certs
+        run: lake build "Compile$COMPILE_ENV" IxCK.Kernel.PinGen.Certs
       - name: Compile ${{ matrix.env }}.ixe
         if: steps.compile-source.outputs.rebuild == 'true'
         env:

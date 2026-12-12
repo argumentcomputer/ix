@@ -7,8 +7,9 @@ import MultiStark.Export.TilingExport2
 /-!
 # Compression stages in one process
 
-`ix compress run-stages` runs the compression stages of a manifest
-(`ix-aiur-stages-v1`, `docs/aiur-compression-architecture.md` §8): every
+`ix compress run-stages` runs the legacy pairing compression stages of a manifest
+(`ix-aiur-stages-v1`, see `docs/legacy-pairing.md` and
+`docs/archive/aiur-compression-architecture.md` §8): every
 stage proves in this process, through `rs_stages_*`. The Lean exporters the
 stages need (`wide_export`, `tiling_export2`) run here as well: a task polls
 the stages for export requests and runs the exporter of each in its own dedicated task,
@@ -44,6 +45,12 @@ private opaque StagesNonempty : NonemptyType
 export cache. -/
 def Stages : Type := StagesNonempty.type
 instance : Nonempty Stages := StagesNonempty.property
+
+/-- Validates the manifest BLAKE3 pin, format, curve, and stage graph before
+any output directory is created or modified. Returns the manifest's curve
+(`"bn254"` or `"bls12-381"`). -/
+@[extern "rs_stages_check_manifest"]
+opaque Stages.checkManifest (manifest pin : @& String) : IO String
 
 /-- The manifest at `manifest` checked against `pin` (BLAKE3), with
 `options` a JSON object: `root_dir`, `out`, optional `memory_gb`,
@@ -95,6 +102,48 @@ partial def serve (stages : Stages) : IO Unit := do
       stages.completeExport id (toString e)
   serve stages
 
+/-- Notice printed to stderr before running Aiur compression stages: there is no
+bundled release L3 verifying key yet, so verification requires an independently
+pinned `ix-l3-verifier-v1` bundle or deployed `IxL3PlonkVerifier.sol`. -/
+def l3VerificationNotice : String :=
+  "Manifests ending in terminal PLONK can produce an IXL3BN1/IXL3BL1 proof. \
+  For independent verification use `ix verify --l3-verifier <bundle> \
+  --l3-verifier-blake3 <trusted pin>`. This release requires an external L3 verifier bundle."
+
+/-- Run the single-process Aiur compression stages on an unpacked `rootDir`
+(`root-vk.bin`, `root-claims.bin`, `root-proof.bin`) and return the JSON summary. -/
+def runStages (manifest pin rootDir out : String)
+    (memoryGb? : Option Nat := none) (cache? : Option String := none)
+    (gpuLock : Bool := true) : IO String := do
+  IO.eprintln l3VerificationNotice
+  let mut options : List (String × Lean.Json) :=
+    [("root_dir", .str rootDir), ("out", .str out), ("gpu_lock", .bool gpuLock)]
+  if let some gb := memoryGb? then
+    options := options ++ [("memory_gb", .num gb)]
+  if let some cache := cache? then
+    options := options ++ [("cache", .str cache)]
+  if exporterTrace.all (!·.2.isEmpty) then
+    options := options ++
+      [("exporter_trace", Lean.Json.mkObj (exporterTrace.map fun (k, h) => (k, .str h)))]
+  let stages ← Stages.open manifest pin (Lean.Json.mkObj options).compress
+  let server ← IO.asTask (prio := .dedicated) (serve stages)
+  let result ← stages.run.toBaseIO
+  match ← IO.wait server with
+  | .error e => IO.eprintln s!"compress run-stages: export server: {e}"
+  | .ok () => pure ()
+  match result with
+  | .ok summary => return summary
+  | .error e => throw e
+
+/-- `ix compress` publishes the terminal proof, so its manifest must end in a
+PLONK stage; partial manifests belong to `ix compress run-stages`. -/
+private def requireTerminalStage (manifestPath : String) : IO Unit := do
+  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile manifestPath))
+  let stages ← IO.ofExcept (json.getObjValAs? (Array Lean.Json) "stages")
+  let lastKind := stages.back?.bind fun stage => (stage.getObjValAs? String "kind").toOption
+  unless lastKind == some "plonk" do
+    throw (IO.userError "compression requires a final plonk stage; use ix compress run-stages for a partial manifest")
+
 def runCmd (p : Cli.Parsed) : IO UInt32 := do
   try
     let flag (name : String) : IO String := do
@@ -102,36 +151,92 @@ def runCmd (p : Cli.Parsed) : IO UInt32 := do
       return f.as! String
     let manifest ← flag "stages"
     let pin ← flag "stages-blake3"
-    let mut options : List (String × Lean.Json) :=
-      [("root_dir", .str (← flag "root-dir")), ("out", .str (← flag "out")),
-       ("gpu_lock", .bool !(p.hasFlag "no-gpu-lock"))]
-    if let some gb := p.flag? "memory-gb" then
-      options := options ++ [("memory_gb", .num (gb.as! Nat))]
-    if let some cache := p.flag? "cache" then
-      options := options ++ [("cache", .str (cache.as! String))]
-    if exporterTrace.all (!·.2.isEmpty) then
-      options := options ++
-        [("exporter_trace", Lean.Json.mkObj (exporterTrace.map fun (k, h) => (k, .str h)))]
-    let stages ← Stages.open manifest pin (Lean.Json.mkObj options).compress
-    let server ← IO.asTask (prio := .dedicated) (serve stages)
-    let result ← stages.run.toBaseIO
-    match ← IO.wait server with
-    | .error e => IO.eprintln s!"compress run-stages: export server: {e}"
-    | .ok () => pure ()
-    match result with
-    | .ok summary =>
-        IO.println summary
-        return 0
-    | .error e =>
-        IO.eprintln s!"compress run-stages: {e}"
-        return 1
+    let summary ← runStages manifest pin (← flag "root-dir") (← flag "out")
+      ((p.flag? "memory-gb").map (·.as! Nat))
+      ((p.flag? "cache").map (·.as! String))
+      (!(p.hasFlag "no-gpu-lock"))
+    IO.println summary
+    return 0
   catch e =>
     IO.eprintln s!"compress run-stages: {e}"
     return 1
 
+/-- Compress a stored or file-backed aggregate `Ixon.Proof` using the single-process
+Aiur compression stages manifest (`--aiur-stages` / `--aiur-stages-blake3`), validating
+the manifest BLAKE3 pin and running full `ClaimPolicy.admit` kernel admission before
+writing the raw inputs to `<out>/aiur-root/` and proving. -/
+def runOnProof (p : Cli.Parsed) : IO UInt32 := do
+  try
+    Ix.Cli.FormalAiur.rejectIxvmACompiledConflict p
+    if Ix.Cli.FormalAiur.compiledIxvmSelected p then
+      throw (IO.userError "legacy pairing flag --aiur-stages cannot be combined with the default \
+        compiled IxVM (IxVM-C) backend; pass --ixvm-a for legacy pairing compression")
+    let req (name : String) : IO String := do
+      let some f := p.flag? name | throw (IO.userError s!"--aiur-stages requires --{name}")
+      return f.as! String
+    let manifest ← req "aiur-stages"
+    let pin ← req "aiur-stages-blake3"
+    for flag in #["stark", "stark-zk", "stark-128", "stark-128-zk", "compact", "aiur-shrinker",
+        "dev-kzg-srs"] do
+      if p.hasFlag flag then
+        throw (IO.userError s!"--{flag} cannot be combined with --aiur-stages")
+    if Ix.Cli.AiurCompression.selected p then
+      throw (IO.userError "--aiur-stages cannot be combined with --aiur-gl or --aiur-chain")
+    let curve ← Stages.checkManifest manifest pin
+    requireTerminalStage manifest
+    if p.hasFlag "curve" || p.hasFlag "bn254" || p.hasFlag "bls12-381" then
+      let requested ← IO.ofExcept (Ix.Cli.CompressCmd.resolveCurve p)
+      if requested != curve then
+        throw (IO.userError s!"requested curve {requested} differs from --aiur-stages manifest curve {curve}")
+    let input := p.positionalArg! "proof" |>.as! String
+    let (addr, wrapper) ← Ix.Cli.Compression.readProofInput input
+    Ix.Cli.CompressCmd.checkInput wrapper false
+    unless Ix.Cli.FormalCompress.isFormalRoot wrapper.proof do
+      throw (IO.userError "compression requires a formal aggregate root (IXAGGR2); legacy Aiur roots are retired")
+    let statementText ← Ix.Cli.ClaimPolicy.admit p wrapper.claim (route := .aggregate)
+    IO.eprintln s!"Compressing a proof of claim {Address.blake3 (Ix.Claim.ser wrapper.claim)} with Aiur stages ({curve}):\n{statementText}"
+    let ctx ← Ix.Cli.FormalAggregate.context p
+    let statement := Ix.Cli.FormalAggregate.statementBytes ctx.toKeys wrapper.claim
+    let vk ← match (p.flag? "root-vk").map (·.as! String) with
+      | some path => IO.FS.readBinFile path
+      | none => pure ctx.aggr.key
+    let raw ← Ix.Cli.FormalAggregate.rawProof .aggr wrapper.proof
+    Ix.Cli.Compression.checkClaim (Ix.Claim.ser wrapper.claim) statement
+    let out ← Ix.Cli.CompressCmd.outputDirectory
+      { out := (p.flag? "out").map (·.as! String) } addr
+    if p.hasFlag "fresh" then
+      Ix.Cli.AiurCompression.resetOutput out
+    let rootDir : System.FilePath := System.FilePath.mk out / "aiur-root"
+    IO.FS.createDirAll rootDir
+    IO.FS.writeBinFile (rootDir / "root-vk.bin") vk
+    IO.FS.writeBinFile (rootDir / "root-claims.bin") statement
+    IO.FS.writeBinFile (rootDir / "root-proof.bin") raw
+    Ix.Cli.Compression.releaseGpuMemory
+    let summary ← runStages manifest pin rootDir.toString out
+      ((p.flag? "memory-gb").map (·.as! Nat))
+      ((p.flag? "cache").map (·.as! String))
+      (!(p.hasFlag "no-gpu-lock"))
+    let (l3, l3ProofBytes) ← Ix.Cli.CompressCmd.readStageEnvelope summary out curve
+    let compressed : Ixon.Proof := { claim := wrapper.claim, proof := l3ProofBytes }
+    let serialized := Ixon.Proof.ser compressed
+    let artifactPath := System.FilePath.mk out / "proof.ixon-proof"
+    IO.FS.writeBinFile artifactPath serialized
+    let proofAddr ← StoreIO.toIO (Store.write serialized)
+    IO.eprintln s!"Wrote verifiable L3 Ixon.Proof to {artifactPath} (store address {proofAddr})."
+    if let (.ok bPath, .ok bPin) :=
+        (l3.getObjValAs? String "verifier_bundle_path",
+         l3.getObjValAs? String "verifier_bundle_blake3") then
+      IO.eprintln s!"Verifier bundle from this run: {bPath} (BLAKE3 {bPin})."
+    IO.eprintln Ix.Cli.AiurCompression.legacyPairingNotice
+    IO.println (toString proofAddr)
+    return 0
+  catch e =>
+    IO.eprintln s!"compress: {e}"
+    return 1
+
 def runStagesCmd : Cli.Cmd := `[Cli|
   "run-stages" VIA runCmd;
-  "Run the compression stages of a manifest (ix-aiur-stages-v1) on a raw root in this process: every stage proves and verifies here, the Lean exporters run here, and intermediate proofs pass in memory."
+  "Legacy pairing endpoint (BN254 or BLS12-381, not supported in production): run the compression stages of a manifest (ix-aiur-stages-v1) on a raw root in this process: every stage proves and verifies here, the Lean exporters run here, intermediate proofs pass in memory, and the terminal PLONK stage emits a self-checked IXL3BN1/IXL3BL1 envelope and ix-l3-verifier-v1 bundle."
   FLAGS:
     "stages" : String; "Stages manifest (ix-aiur-stages-v1)."
     "stages-blake3" : String; "Independent BLAKE3 pin for the exact manifest bytes."
@@ -142,9 +247,15 @@ def runStagesCmd : Cli.Cmd := `[Cli|
     "no-gpu-lock"; "Let stages use the GPU concurrently instead of serializing GPU sections."
 ]
 
-/-- `compress` with the `run-stages` subcommand. -/
+private def runCompressOrStages (p : Cli.Parsed) : IO UInt32 :=
+  if p.hasFlag "aiur-stages" || p.hasFlag "aiur-stages-blake3" then
+    runOnProof p
+  else
+    Ix.Cli.CompressCmd.runCompressCmd p
+
+/-- `compress` with `--aiur-stages` support and the `run-stages` subcommand. -/
 def compressCmd : Cli.Cmd :=
   let c := _root_.compressCmd
-  .init c.meta c.run (c.subCmds.push runStagesCmd) c.extension?
+  .init c.meta runCompressOrStages (c.subCmds.push runStagesCmd) c.extension?
 
 end Ix.Cli.AiurStages

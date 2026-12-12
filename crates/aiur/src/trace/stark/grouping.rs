@@ -14,6 +14,22 @@ impl Placement {
     }
     *row.last_mut().unwrap() = Val::from_u64(count);
   }
+
+  /// Finalize lane `lane` (`0..self.lanes`) of a `K`-lane horizontally
+  /// vectorized ungrouped chip row (`main_width = K * (lane_width + 1)`):
+  /// sets the lane's activation column to `1` and writes its multiplicity to
+  /// `K * lane_width + lane`.
+  pub(crate) fn finish_lane(
+    &self,
+    row: &mut [Val],
+    lane: usize,
+    lane_width: usize,
+    count: u64,
+  ) {
+    debug_assert!(!self.grouped && self.writes.is_empty());
+    row[lane * lane_width + self.selector] = Val::ONE;
+    row[self.lanes * lane_width + lane] = Val::from_u64(count);
+  }
 }
 
 pub(super) fn build<B: WitnessField>(
@@ -63,33 +79,56 @@ pub(super) fn build<B: WitnessField>(
       },
       FunctionCircuit::Chip(ci) => {
         let chip = &plan.artifact.chips[ci];
-        let mut args =
-          vec![constant(CALL), constant(plan.callables[&chip.name] as u64)];
-        args.extend(chip.inputs.iter().map(|&i| main_var(i)));
-        args.extend(chip.output.iter().map(lower));
-        let mut lookups = vec![Lookup::pull(main_var(chip.width), args)];
-        for send in &chip.sends {
-          let mut args = vec![
-            constant(CALL),
-            constant(plan.callables[&send.channel] as u64),
-          ];
-          args.extend(send.args.iter().map(lower));
-          args.extend(send.result.iter().map(|&i| main_var(i)));
-          lookups.push(Lookup::push(lower(&send.enable), args));
+        let lanes = layout.placements[ci].lanes;
+        let lane_width = chip.width;
+        let mult_base = lanes * lane_width;
+        let chip_callable = plan.callables[&chip.name] as u64;
+        let mut constraints =
+          Vec::with_capacity(lanes * (chip.constraints.len() + 1));
+        for lane in 0..lanes {
+          let offset = lane * lane_width;
+          constraints
+            .extend(chip.constraints.iter().map(|p| lower_shifted(p, offset)));
         }
-        for cell in &chip.memory {
-          lookups.push(rom.access(cell)?);
+        for lane in 0..lanes {
+          let offset = lane * lane_width;
+          constraints.push(
+            (constant(1) - main_var(offset + chip.activation))
+              * main_var(mult_base + lane),
+          );
+        }
+        let mut lookups = Vec::with_capacity(
+          lanes * (1 + chip.sends.len() + chip.memory.len()),
+        );
+        for lane in 0..lanes {
+          let offset = lane * lane_width;
+          let mut args = vec![constant(CALL), constant(chip_callable)];
+          args.extend(chip.inputs.iter().map(|&i| main_var(offset + i)));
+          args.extend(chip.output.iter().map(|p| lower_shifted(p, offset)));
+          lookups.push(Lookup::pull(main_var(mult_base + lane), args));
+        }
+        for lane in 0..lanes {
+          let offset = lane * lane_width;
+          for send in &chip.sends {
+            let mut args = vec![
+              constant(CALL),
+              constant(plan.callables[&send.channel] as u64),
+            ];
+            args.extend(send.args.iter().map(|p| lower_shifted(p, offset)));
+            args.extend(send.result.iter().map(|&i| main_var(offset + i)));
+            lookups
+              .push(Lookup::push(lower_shifted(&send.enable, offset), args));
+          }
+        }
+        for lane in 0..lanes {
+          let offset = lane * lane_width;
+          for cell in &chip.memory {
+            lookups.push(rom.access_shifted(cell, offset)?);
+          }
         }
         inputs.push(CircuitInputs {
-          main_width: chip.width + 1,
-          constraints: chip
-            .constraints
-            .iter()
-            .map(lower)
-            .chain([
-              (constant(1) - main_var(chip.activation)) * main_var(chip.width)
-            ])
-            .collect(),
+          main_width: lanes * (lane_width + 1),
+          constraints,
           lookups,
           ..Default::default()
         });

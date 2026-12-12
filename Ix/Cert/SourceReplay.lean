@@ -13,10 +13,9 @@ retain earlier entries; repeated keys within one indDecl need no all-entry
 equality. Successful individual steps preserve exact owners, basis-freedom
 and stable replay. Counters and raw/kept arrays are not equated.
 
-This primitive layer does not yet assemble the actual read-loop invariant,
-convert its replay fold to index-dependent commits, or discharge production
-Trace stability. Those remain follow-up obligations, not final assumptions.
--/
+This primitive layer establishes the step-level invariants; `Ix.Cert.SourceCommit`
+assembles the actual read-loop invariant and converts its replay fold to index-dependent
+commits, and `Ix.Cert.SourceTrace` discharges production `Trace` stability. -/
 
 namespace Ix.Cert.SourceReplay
 

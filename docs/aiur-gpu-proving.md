@@ -1,7 +1,7 @@
 # Proving on GPUs: multi-GPU scheduling, device traces, and how to benchmark them
 
 Everything in this document builds on prover-level trace sharding
-([aiur-trace-sharding.md](aiur-trace-sharding.md)): one execution of a
+([archive/aiur-trace-sharding.md](archive/aiur-trace-sharding.md)): one execution of a
 claim is proven as a batch of trace shards that each fit a device, and the
 aggregation tree joins the claims' proofs into one root. This document
 covers what the CUDA build adds: proving several claims at once on several
@@ -135,19 +135,39 @@ one-process equivalent.
 (`crates/aggregate-controller/src/lanes.rs`):
 
 - **One execution pool.** Claims and ready joins execute on the host
-  through one bounded queue, joins first, on executor threads that share
-  the cores (`--exec-jobs` optionally caps them per GPU). A prepared record
-  goes to whichever device is free, so no packing is decided ahead of time.
-- **Admission by predicted record.** An execution starts only when the
-  record pool admits it. Up to three per GPU (the count shards are sized
-  for) are admitted as before, whenever one record share `s` is free.
-  Beyond that, each is charged its predicted record (the `ix shard` record
-  model over its owned and frontier bytes, corrected by the records
-  measured so far in the run, or the size a previous run measured), and is
-  admitted only while the running executions' charges, the records waiting
-  for or in proof, its charge and one share kept free for overshoot fit
-  the pool. Light claims therefore run many at once and heavy ones no more
-  than fit; the controller never runs fewer than the fixed three per GPU.
+  through one bounded queue, joins first, on executor threads capped by
+  default to `min(max(cores / lanes, 1), EXECUTIONS_PER_GPU)` per GPU lane
+  (`EXECUTIONS_PER_GPU = 3`, `crates/ixon/src/shard.rs`,
+  `default_exec_jobs_per_lane` in `crates/aggregate-controller/src/lanes.rs`)
+  so many-core hosts do not spawn excessive simultaneous executions whose
+  allocator overhead exceeds host RAM; `--exec-jobs N` explicitly overrides
+  the per-lane cap. A prepared record goes to whichever device is free, so
+  no packing is decided ahead of time.
+- **Admission by predicted record and live `VmRSS` guard.** An execution
+  starts only when the record pool admits it. Up to `EXECUTIONS_PER_GPU = 3`
+  per GPU (the count shards are sized for) are admitted as before, whenever
+  one record share `s` is free. Beyond that, each is charged its predicted
+  record (the `ix shard` record model over its owned and frontier bytes,
+  corrected by the records measured so far in the run, or the size a
+  previous run measured), and is admitted only while the running executions'
+  charges, the records waiting for or in proof, its charge and one share
+  kept free for overshoot fit the pool. Before admitting an additional
+  concurrent execution beyond the first active executor (`busy_executors > 0`
+  on budgets `≥ 1 GiB`), a live OS `VmRSS` safety guard (`rss_admits` in
+  `crates/aggregate-controller/src/lanes.rs`, reading `/proc/self/status`)
+  also checks that `VmRSS + predicted_record ≤ host_limit`, deferring
+  admission until an active execution/proof drains and releases host memory
+  (at `busy_executors == 0` admission always proceeds so the pipeline cannot
+  deadlock). Light claims therefore run many at once and heavy ones no more
+  than fit; the controller never runs fewer than the fixed three per GPU
+  when live RSS allows.
+- **GPU arena switching (`Ixvm` ↔ `Aggr`).** On CUDA lanes,
+  `crates/ix-prover/src/aggregate.rs` serializes lazy GPU prover setup
+  against active GPU proving (`gpu_use`), skips background warming of the
+  second prover while the first is active (preventing concurrent
+  default-pool allocations from fragmenting VRAM), and tracks `last_prover`
+  so `prepare_for_prover` calls `multi_stark::cuda::release_device_memory()`
+  cleanly whenever a lane switches between `Ixvm` and `Aggr`.
 - **Overshoot.** An execution that outgrows its charge grows into the free
   share without stopping anything. Past one share over its charge it waits
   behind the oldest waiting execution and never takes memory promised to
@@ -259,7 +279,12 @@ incremental witness API) the first release copies the record to host
 memory. Multi-stark asks only when a phase's admission is short of device
 memory, so the planner does not reserve the record beside the proving
 peak. `AIUR_GPU_TRACE_RELEASE=0` pins the record instead and has the
-planner charge it on the device.
+planner charge it on the device. Under tight VRAM pressure, host-fallback
+downloads in `DeviceTrace::write_rows` (`crates/aiur/src/trace/stark/gpu.rs`)
+are bounded to **64 MiB** scratch tiles (`WRITE_ROWS_TILE_BYTES = 64 << 20`)
+avoiding multi-GiB temporary device allocations, and device `Buffer::new`
+retries once after calling `multi_stark::cuda::release_device_memory()` on
+`cudaErrorMemoryAllocation`.
 
 `lake env lean --run Scripts/CheckFormal.lean` with `IX_TEST_CUDA=1` is the hardware gate:
 it compares CPU and CUDA proofs and keys byte for byte across retention
@@ -271,7 +296,7 @@ gives the commands.
 
 | Variable or flag | Meaning |
 |---|---|
-| `AIUR_TRACE_SHARD_MAX_CELLS` | Committed cells per trace shard the planner cuts to on CUDA, default `1500000000`. That fits a 96 GB device at `log_blowup = 2`; the sizing rule is §7.1 of the trace-sharding document. |
+| `AIUR_TRACE_SHARD_MAX_CELLS` | Committed cells per trace shard the planner cuts to on CUDA, default `1500000000` (`1.5e9`, `planning.rs:23`, `lanes.rs:1495`) for conservative 96 GiB VRAM headroom at `log_blowup = 2`. `2000000000` (`2.0e9`) is a validated opt-in on 96 GiB Blackwell GPUs (~84.4 GiB peak); use `600000000`–`750000000` on 48 GiB devices (see [hardware.md](hardware.md)). |
 | `--shard-rows N` | Maximum rows per circuit per trace shard (power of two). The default 0 lets the planner choose the largest shards that fit. Small caps multiply recursive verification work. |
 | `AIUR_GPU_TRACE` | Main-trace population (§4). |
 | `AIUR_TRACE_ONLY_LOOKUPS=0` | Host lookup buffers instead of device-derived lookups. |
@@ -281,11 +306,12 @@ gives the commands.
 | `--structural-above N` | Structural joins above N subject leaves, default 0 (every join). Verify with the same value. |
 | `MULTI_STARK_CUDA_DEVICE` | Device for a single proof when `--gpu-device` is not given. |
 | `--texray` or `IX_TEXRAY=1` | Per-phase wall and RSS lines on stderr, as on the CPU. The environment switch also enables TeXRay output for compression. |
+| `--spill-dir DIR` / `IX_SHRINK_SPILL_DIR` | For subsequent `ix compress --stark` / `--stark-zk` proving: directory for disk-backed Stage-1 LDE matrix spilling (defaults to `~/.ix/cache/stark-spill` for `log_blowup >= 4`; set `IX_SHRINK_SPILL_DIR=0`/`off`/`none` to disable auto-spilling; byte-identical proofs). |
 
-Every proof uses the production STARK parameters: `log_blowup` 2, 100 FRI
+Every proof uses the production Protocol `v6` (`Fp^3`) STARK parameters: `log_blowup` 2, 128 FRI
 queries and 20-bit query proof of work (`Parameters::DEFAULT` in
-`crates/aiur/src/trace/stark.rs`), which meet the enforced security floor
-([stark-parameters.md](stark-parameters.md)). The aggregate cache key includes
+`crates/aiur/src/trace/stark.rs`), which meet the enforced Protocol `v6` security floor
+([security.md](security.md), [stark-parameters.md](stark-parameters.md)). The aggregate cache key includes
 them, so a parameter change never reuses a cached proof.
 
 ## 6. Benchmarking a multi-GPU run
@@ -296,9 +322,10 @@ provenance, samples the devices, runs the one command under the cap, and
 keeps the exit status.
 
 Set `RUNS_DIR` to fast local storage for this script's outputs and proof cache.
-For subsequent KZG compression, see
-[the compression guide](../crates/proof-compression/README.md#proving-and-verification)
-for output and cache placement. `RUNS_DIR` does not configure KZG cache paths.
+For subsequent transparent Endpoint 1 STARK shrinking, use `ix compress --stark`
+or `--stark-zk` (see [quickstart.md](quickstart.md)); legacy KZG/PLONK compression
+is unsupported in production ([legacy-pairing.md](legacy-pairing.md)). `RUNS_DIR`
+does not configure legacy KZG cache paths.
 
 ```sh
 #!/bin/bash

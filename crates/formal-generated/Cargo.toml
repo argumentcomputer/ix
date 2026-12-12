@@ -11,7 +11,7 @@ description = "Generated native executors and CUDA trace writers of the formal A
 
 [features]
 # The native executors, from `.lake/build/formal-generated/native`.
-executors = []
+executors = ["dep:record-pool"]
 # Also the compiled CUDA trace writers, from
 # `.lake/build/formal-generated/cuda`, compiled with nvcc.
 cuda = ["executors", "aiur/cuda", "multi-stark/cuda", "dep:aiur-tracegen"]
@@ -19,9 +19,10 @@ cuda = ["executors", "aiur/cuda", "multi-stark/cuda", "dep:aiur-tracegen"]
 [dependencies]
 aiur = { path = "../aiur", features = ["native"] }
 multi-stark = { workspace = true }
+record-pool = { path = "../record-pool", optional = true }
 
 [build-dependencies]
-aiur-tracegen = { path = "../aiur-tracegen", optional = true }
+aiur-tracegen = { path = "../aiur-tracegen", default-features = false, optional = true }
 
 [lints]
 workspace = true

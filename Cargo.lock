@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "aggregate-controller"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "ix-common",
@@ -73,10 +73,11 @@ dependencies = [
 
 [[package]]
 name = "aiur"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "hashbrown 0.17.0",
+ "libc",
  "multi-stark",
  "rayon",
  "record-pool",
@@ -89,14 +90,14 @@ dependencies = [
 
 [[package]]
 name = "aiur-codegen"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aiur",
 ]
 
 [[package]]
 name = "aiur-codegen-tests"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aiur",
  "aiur-codegen",
@@ -106,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "aiur-tracegen"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aiur",
  "blake3",
@@ -115,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "aiur-tracegen-tests"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aiur",
  "aiur-tracegen",
@@ -381,7 +382,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 [[package]]
 name = "bignat"
 version = "0.1.0"
-source = "git+https://github.com/argumentcomputer/lean-ffi.git?rev=18d03379aa14986d16640eaa2400b9164dbd1ead#18d03379aa14986d16640eaa2400b9164dbd1ead"
+source = "git+https://github.com/argumentcomputer/lean-ffi.git?rev=4c31ba55e5c32c467cc9ecc887659f3db86fc00f#4c31ba55e5c32c467cc9ecc887659f3db86fc00f"
 dependencies = [
  "num-bigint 0.4.6",
 ]
@@ -750,9 +751,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
@@ -1092,11 +1093,12 @@ dependencies = [
 
 [[package]]
 name = "formal-generated"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aiur",
  "aiur-tracegen",
  "multi-stark",
+ "record-pool",
 ]
 
 [[package]]
@@ -1896,7 +1898,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "ix-common"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "bignat",
  "blake3",
@@ -1906,7 +1908,7 @@ dependencies = [
 
 [[package]]
 name = "ix-ffi"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aggregate-controller",
  "aiur",
@@ -1940,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "ix-proof-compression"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aiur",
  "ark-bls12-381",
@@ -1950,22 +1952,17 @@ dependencies = [
  "ark-poly",
  "ark-serialize",
  "bincode",
- "bindgen",
  "blake2b_simd",
  "blake3",
  "blst",
  "multi-stark",
  "num-bigint 0.4.6",
- "p3-blake3",
- "p3-challenger",
- "p3-commit",
  "p3-field",
- "p3-goldilocks",
  "p3-matrix",
  "p3-maybe-rayon",
- "p3-symmetric",
  "p3-util",
  "rayon",
+ "record-pool",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1975,12 +1972,11 @@ dependencies = [
  "tiny-keccak",
  "tracing",
  "tracing-subscriber",
- "tracing-texray",
 ]
 
 [[package]]
 name = "ix-prover"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aggregate-controller",
  "aiur",
@@ -2006,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "ixon"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "bignat",
  "blake3",
@@ -2023,7 +2019,7 @@ dependencies = [
 
 [[package]]
 name = "ixvm"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aiur",
  "blake3",
@@ -2036,7 +2032,7 @@ dependencies = [
 
 [[package]]
 name = "ixvm-native"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aiur",
  "formal-generated",
@@ -2141,7 +2137,7 @@ checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 [[package]]
 name = "lean-ffi"
 version = "0.1.0"
-source = "git+https://github.com/argumentcomputer/lean-ffi.git?rev=18d03379aa14986d16640eaa2400b9164dbd1ead#18d03379aa14986d16640eaa2400b9164dbd1ead"
+source = "git+https://github.com/argumentcomputer/lean-ffi.git?rev=4c31ba55e5c32c467cc9ecc887659f3db86fc00f#4c31ba55e5c32c467cc9ecc887659f3db86fc00f"
 dependencies = [
  "bignat",
  "bindgen",
@@ -2305,9 +2301,10 @@ dependencies = [
 [[package]]
 name = "multi-stark"
 version = "0.1.0"
-source = "git+https://github.com/argumentcomputer/multi-stark.git?rev=48e6e06a33173ef880039257354080b2b1f2b6d6#48e6e06a33173ef880039257354080b2b1f2b6d6"
+source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=d2ea2677e0fbeb3a2954b6945539c57264c8f726#d2ea2677e0fbeb3a2954b6945539c57264c8f726"
 dependencies = [
  "bincode",
+ "blake2b_simd",
  "blake3",
  "getrandom 0.4.2",
  "itertools 0.14.0",
@@ -3198,9 +3195,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkcs8"
@@ -3487,7 +3484,7 @@ dependencies = [
 
 [[package]]
 name = "record-pool"
-version = "0.1.0"
+version = "0.5.0"
 
 [[package]]
 name = "redox_syscall"
@@ -3603,7 +3600,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3823,9 +3820,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.149"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83fc039473c5595ace860d8c4fafa220ff474b3fc6bfdb4293327f1a37e94d86"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -4034,7 +4031,7 @@ dependencies = [
 
 [[package]]
 name = "stark-key"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "bincode",
  "multi-stark",
@@ -4042,26 +4039,27 @@ dependencies = [
 
 [[package]]
 name = "stark-shrinker"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aiur",
- "bincode",
  "blake3",
- "ix-proof-compression",
  "multi-stark",
  "p3-fri",
  "p3-merkle-tree",
- "serde",
+ "rayon",
+ "rustc-hash",
+ "serde_json",
  "stark-key",
  "stark-verifier",
 ]
 
 [[package]]
 name = "stark-verifier"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aiur",
  "blake3",
+ "ixon",
  "ixvm",
  "libc",
  "multi-stark",
@@ -4072,7 +4070,7 @@ dependencies = [
 
 [[package]]
 name = "stark-verifier-native"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "aiur",
  "formal-generated",
@@ -4989,15 +4987,6 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets 0.52.6",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets 0.52.6",
 ]

@@ -34,7 +34,7 @@ pub mod streams;
 
 pub use backend::{
   Backend, BackendSlot, ChildProof, ExtraNode, Identity, PrepareFailure,
-  ProvenClaim, Run, Slot,
+  ProvenAggregate, ProvenClaim, Run, Slot,
 };
 
 pub const MIB: usize = 1024 * 1024;

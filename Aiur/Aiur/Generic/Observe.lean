@@ -87,7 +87,12 @@ mutual
         (sliced : sliceValue input start stop = .ok result) :
         ObsExpr world types locals (.slice expr start stop) before result after calls
     | builtin (items : ObsArgs world types locals exprs before values after calls)
-        (applied : operation.apply values = .ok result) :
+        (applied : Builtin.rec (motive := fun _ => Prop)
+          (fun t => (Builtin.ascribe t).apply values = .ok result)
+          (fun l => (Builtin.debug l).apply values = .ok result)
+          (fun a => (Builtin.assertEq a).apply values = .ok result)
+          (Builtin.ptrEqEval after values result)
+          operation) :
         ObsExpr world types locals (.builtin operation exprs) before result after calls
     | update (items : ObsArgs world types locals exprs before values after calls)
         (updated : Update.value types paths values = .ok result) :
@@ -529,20 +534,20 @@ theorem Represented.member {value result : SourceValue F} {types : Types} {field
 
 theorem Represented.builtin {op : Builtin} {values : List (SourceValue F)}
     {result : SourceValue F} (all : ∀ v ∈ values, Represented rom heap v)
-    (applied : op.apply values = .ok result) : Represented rom heap result := by
+    (applied : op.eval heap values result) : Represented rom heap result := by
   cases op with
   | ascribe =>
-      simp only [Builtin.apply] at applied
+      simp only [Builtin.eval, Builtin.apply] at applied
       split at applied
       · cases applied
         exact all _ (by simp)
       · cases applied
   | debug =>
-      simp only [Builtin.apply, Except.ok.injEq] at applied
+      simp only [Builtin.eval, Builtin.apply, Except.ok.injEq] at applied
       subst applied
       exact Represented.unit
   | assertEq message =>
-      simp only [Builtin.apply] at applied
+      simp only [Builtin.eval, Builtin.apply] at applied
       split at applied
       · simp only [evalAssertEq] at applied
         split at applied
@@ -552,6 +557,19 @@ theorem Represented.builtin {op : Builtin} {values : List (SourceValue F)}
           · cases applied
         · cases applied
       · cases applied
+  | ptrEq =>
+      cases values with
+      | nil => simp [Builtin.eval, Builtin.ptrEqEval] at applied
+      | cons l rest =>
+          cases rest with
+          | nil => simp [Builtin.eval, Builtin.ptrEqEval] at applied
+          | cons r rest =>
+              cases rest with
+              | cons _ _ => simp [Builtin.eval, Builtin.ptrEqEval] at applied
+              | nil =>
+                  cases l <;> cases r <;> simp only [Builtin.eval, Builtin.ptrEqEval] at applied
+                  obtain ⟨_, _, _, _, rfl, _⟩ := applied
+                  exact Represented.field _
 
 theorem Represented.neg {value result : SourceValue F}
     (operation : evalNeg value = .ok result) : Represented rom heap result := by

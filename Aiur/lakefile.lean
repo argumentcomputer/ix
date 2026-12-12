@@ -2,7 +2,7 @@ import Lake
 open System Lake DSL
 
 package aiur where
-  version := v!"0.1.0"
+  version := v!"0.5.0"
   -- Preserve the elaboration of the verified 4.29 monadic definitions.
   leanOptions := #[
     ⟨`backward.do.legacy, true⟩,
@@ -122,6 +122,10 @@ lean_exe bn254_fq_products_fixture where
   root := `Examples.BN254FqProducts
 lean_exe bn254_pairing_fixture where
   root := `Examples.BN254Pairing
+lean_exe bls12_381_fq_products_fixture where
+  root := `Examples.BLS12381FqProducts
+lean_exe bls12_381_pairing_fixture where
+  root := `Examples.BLS12381Pairing
 lean_exe bn254_preparation_check where
   root := `Examples.BN254Preparation
 lean_exe emulated_goldilocks_fixture where

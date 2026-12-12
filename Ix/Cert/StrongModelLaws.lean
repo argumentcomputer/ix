@@ -1,6 +1,6 @@
 import Ix.Cert.Composition
 import Ix.Cert.ConversionValues
-import IxC.Kernel.Verify.Rules.Defs
+import IxCK.Kernel.Verify.Rules.Defs
 
 /-! # Strong models satisfy the Source laws
 
@@ -56,6 +56,10 @@ theorem infer_reads {env : Env md} (hproj : Ix.Kernel.ProjOkT env)
     obtain ⟨ba, hba⟩ := infer_reads hproj acval φ hbs hg
     exact ⟨_, by rw [denoteMeta, hta, hba]; rfl⟩
   | _, _, _, _, .lam hs _ hbt _ _ _ _, hg => by
+    obtain ⟨ta, hta⟩ := infer_reads hproj acval φ (hs hg) rfl
+    obtain ⟨ba, hba⟩ := infer_reads hproj acval φ hbt hg
+    exact ⟨_, by rw [denoteMeta, hta, hba]; rfl⟩
+  | _, _, _, _, .lamPW hs _ hbt _ _, hg => by
     obtain ⟨ta, hta⟩ := infer_reads hproj acval φ (hs hg) rfl
     obtain ⟨ba, hba⟩ := infer_reads hproj acval φ hbt hg
     exact ⟨_, by rw [denoteMeta, hta, hba]; rfl⟩

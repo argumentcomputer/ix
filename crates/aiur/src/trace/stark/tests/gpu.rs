@@ -38,6 +38,10 @@ fn device_circuits(plans: &DevicePlans) -> Vec<usize> {
 /// padding rows the device zeroes, is compared before any field conversion.
 const GARBAGE: u64 = 0xdead_beef_dead_beef;
 
+/// Serializes GPU tests that read or mutate the process-global
+/// `reserved_device_bytes(0)` counter during sharded prefetching.
+static RESERVED_BYTES_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn device_tiles_match_host_words_across_pooled_tiles() {
   let (program, artifact) = grouped();
@@ -239,7 +243,7 @@ fn allowlist_selects_circuits_and_reports_causes() {
   if fixed < host.len() {
     assert!(matches!(
       host[fixed].host_causes[..],
-      [HostCause::FixedTable] | [HostCause::Rom]
+      [HostCause::FixedTable | HostCause::Rom]
     ));
   }
 
@@ -478,13 +482,15 @@ fn planned_scratch_covers_concurrent_writers() {
   );
   let traces: Vec<_> = device_circuits(&plans)
     .into_iter()
-    .map(|ci| DeviceTrace {
-      record: std::sync::Arc::clone(&device),
-      circuit: ci,
-      base: 0,
-      height: device.height(ci).unwrap(),
-      real_rows: rows[ci],
-      rows: None,
+    .map(|ci| {
+      DeviceTrace::new(
+        std::sync::Arc::clone(&device),
+        ci,
+        0,
+        device.height(ci).unwrap(),
+        rows[ci],
+        None,
+      )
     })
     .collect();
   assert!(!traces.is_empty());
@@ -835,6 +841,9 @@ fn record_model_matches_record_bytes() {
 #[test]
 fn shard_images_match_host_words_and_proofs() {
   use multi_stark::batch::Retention;
+  let _reserved_guard = RESERVED_BYTES_LOCK
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
   let mixed = mixed_memory();
   let mixed = (mixed.0, activate(mixed.1));
   for ((mut program, artifact), entry, args) in [
@@ -1122,6 +1131,9 @@ fn arena_reads_without_device_data_stay_on_the_host() {
 #[test]
 fn prefetch_reserves_the_next_shard_image() {
   use multi_stark::{batch::Retention, cuda::reserved_device_bytes};
+  let _reserved_guard = RESERVED_BYTES_LOCK
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
   let (mut program, artifact) = depth::depth_fixture();
   program.record_refs(|_| true, &crate::trace::lookup_aliases(&artifact));
   let plan = TracePlan::new(&program, artifact).unwrap();
@@ -1186,4 +1198,612 @@ fn prefetch_reserves_the_next_shard_image() {
   assert_eq!(prove(&backend, true), host);
   record.host_population.set_sharded(false);
   assert_eq!(reserved_device_bytes(0), baseline);
+}
+
+/// Without recorded row references, active-circuit shard images upload only
+/// active callee tables (whole, with no ROM `ids` buffer) and contiguous
+/// member slices (with no callee hash index for non-callee members): every
+/// shard's tiles, depth range counts, and proofs match the host bit-for-bit
+/// in both prefetched and single-image modes (with zero reservations in
+/// single-image mode and incremental table reuse across shards).
+#[test]
+fn active_shard_images_match_host_words_and_proofs() {
+  use crate::execute::ShardedMode;
+  use multi_stark::{batch::Retention, cuda::reserved_device_bytes};
+  let _reserved_guard = RESERVED_BYTES_LOCK
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  let mixed = mixed_memory();
+  let mixed = (mixed.0, activate(mixed.1));
+  for ((program, artifact), entry, args) in [
+    (mixed, "root", vec![3, 0, 7]),
+    (grouped(), ENTRY, vec![3]),
+    (depth::depth_fixture(), "Depth::run", vec![depth::at(12)]),
+  ] {
+    let plan = TracePlan::new(&program, artifact).unwrap();
+    let mut backend =
+      Backend::build_with_lookup_policy(&plan, parameters(), true, None, true)
+        .unwrap();
+    let record = program.execute(entry, args.clone()).unwrap();
+    let expected: Vec<Vec<u64>> = backend
+      .generate_stage_1(&record, entry, &args)
+      .unwrap()
+      .into_iter()
+      .map(|m| m.values.iter().map(|v| v.as_canonical_u64()).collect())
+      .collect();
+    let plans = DevicePlans::new(&backend);
+    let whole = DeviceRecord::upload(&backend, &plans, &record, 0).unwrap();
+    for rows in [1, 2, 4] {
+      let layout = backend.uniform_layout(&record, rows).unwrap();
+      backend.device_plans = Some(DevicePlans::new(&backend));
+      let report = backend.shard_image_report(&record, &layout).unwrap();
+      for shard in report["shards"].as_array().unwrap() {
+        assert_eq!(
+          shard["gathered_bytes"].as_u64(),
+          shard["bound_bytes"].as_u64(),
+          "{entry}: active shard bound must match image bytes: {shard}"
+        );
+      }
+      // Exercise single-image mode directly: no reservations, incremental reuse
+      // across shard transitions, and clean rebuild after release.
+      record.host_population.set_sharded_mode(ShardedMode::SingleImage);
+      let baseline = reserved_device_bytes(0);
+      let device = std::sync::Arc::new(
+        DeviceRecord::upload_sharded(&backend, &plans, &record, 0, &layout)
+          .unwrap(),
+      );
+      assert_eq!(
+        device.ranges(),
+        whole.ranges(),
+        "{entry} active range counts"
+      );
+      if layout.shards.len() >= 2 {
+        device.reserve_next(1);
+        assert_eq!(device.reserved_bytes(), 0);
+        assert_eq!(reserved_device_bytes(0), baseline);
+      }
+      let attached = unsafe { device.attach(&record) }.unwrap();
+      for pass in 0..2 {
+        if pass == 1 {
+          device.release(0);
+        }
+        for shard in &layout.shards {
+          let image = device.shard_rows(&record, shard).unwrap();
+          assert!(image.is_some(), "{entry}: no active shard image");
+          for ci in device_circuits(&plans) {
+            let slice = shard.circuits[ci];
+            if slice.height == 0 {
+              continue;
+            }
+            let width = backend.system.circuits[ci].main_width;
+            let tile = device
+              .tile_words(
+                ci,
+                image.as_ref(),
+                slice.first,
+                0,
+                slice.height,
+                slice.height,
+                slice.rows,
+                GARBAGE,
+              )
+              .unwrap();
+            let mut want = expected[ci]
+              [slice.first * width..(slice.first + slice.rows) * width]
+              .to_vec();
+            want.resize(slice.height * width, 0);
+            assert_eq!(
+              tile, want,
+              "{entry}: {} at {slice:?} (pass {pass})",
+              backend.names[ci]
+            );
+          }
+        }
+      }
+      drop(attached);
+      drop(device);
+      record.host_population.set_sharded_mode(ShardedMode::Off);
+
+      let prove = |backend: &Backend<'_, '_, _>, pipeline| {
+        backend
+          .prove_incremental_timed(
+            &record,
+            entry,
+            &args,
+            &record.output,
+            &layout,
+            Retention::Regenerate,
+            pipeline,
+          )
+          .unwrap()
+          .proof
+          .to_bytes()
+          .unwrap()
+      };
+      backend.device_plans = None;
+      let host = prove(&backend, false);
+      backend.device_plans = Some(DevicePlans::new(&backend));
+      for mode in [ShardedMode::Prefetch, ShardedMode::SingleImage] {
+        record.host_population.set_sharded_mode(mode);
+        assert_eq!(
+          prove(&backend, true),
+          host,
+          "{entry} with {rows}-row shards ({mode:?})"
+        );
+      }
+      record.host_population.set_sharded_mode(ShardedMode::Off);
+      assert_eq!(reserved_device_bytes(0), baseline);
+    }
+  }
+}
+
+/// On a multi-shard layout where the whole device record misses the device
+/// budget, planning upgrades to per-shard device images (without requiring
+/// row references) before evicting any device circuits to the host.
+#[test]
+fn plan_population_prefers_sharded_before_evicting() {
+  use crate::execute::ShardedMode;
+  use multi_stark::batch::Retention;
+  let _reserved_guard = RESERVED_BYTES_LOCK
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  let (program, artifact) = depth::depth_fixture();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let mut backend =
+    Backend::build_with_lookup_policy(&plan, parameters(), true, None, true)
+      .unwrap();
+  let (entry, args) = ("Depth::run", vec![depth::at(12)]);
+  let record = program.execute(entry, args.clone()).unwrap();
+  let options = |max_device_bytes| planning::Options {
+    max_rows: Some(2),
+    max_device_bytes: Some(max_device_bytes),
+    ..Default::default()
+  };
+  let generated = |plan: &planning::BatchPlan| {
+    plan.population.iter().filter(|c| c.generated).count()
+  };
+  let host = backend.plan_record(&record, &options(1 << 40), 0).unwrap();
+  assert!(host.fits && host.shards > 1);
+  backend.device_plans = Some(DevicePlans::new(&backend));
+  let whole = backend.plan_record(&record, &options(1 << 40), 0).unwrap();
+  assert!(whole.fits);
+  let all = generated(&whole);
+  assert!(all > 1);
+  assert_eq!(record.host_population.sharded_mode(), ShardedMode::Off);
+
+  // Measure the single-image active-sharded peak on the same multi-shard
+  // layout: if it is strictly smaller than whole-record, a budget between
+  // the two must keep all circuits on the device via sharded residency.
+  let layout = host.layout.clone().unwrap();
+  record.host_population.set_sharded_mode(ShardedMode::SingleImage);
+  let single =
+    backend.plan_forced(&record, layout.clone(), &options(1 << 40), 0).unwrap();
+  record.host_population.set_sharded_mode(ShardedMode::Off);
+  if single.device_peak_bytes < whole.device_peak_bytes {
+    let tight = backend
+      .plan_record(&record, &options(whole.device_peak_bytes - 1), 0)
+      .unwrap();
+    assert!(tight.fits);
+    assert_eq!(tight.layout, host.layout);
+    assert_eq!(generated(&tight), all);
+    assert_eq!(tight.host_stage1_cells, whole.host_stage1_cells);
+    assert!(record.host_population.sharded());
+    assert!(record.host_population.circuits().is_none());
+
+    let device_proof = backend
+      .prove_incremental(
+        &record,
+        entry,
+        &args,
+        &record.output,
+        &layout,
+        Retention::Regenerate,
+      )
+      .unwrap()
+      .to_bytes()
+      .unwrap();
+    backend.device_plans = None;
+    let host_proof = backend
+      .prove_incremental(
+        &record,
+        entry,
+        &args,
+        &record.output,
+        &layout,
+        Retention::Regenerate,
+      )
+      .unwrap()
+      .to_bytes()
+      .unwrap();
+    assert_eq!(device_proof, host_proof);
+  }
+}
+
+/// Prefetching a later shard while an earlier prefetched shard has not yet been
+/// consumed must never clobber `state.next`, and `release` must shed the
+/// speculative `state.next` image first while keeping the active shard's
+/// resident image intact.
+#[test]
+fn prefetch_preserves_unconsumed_next_and_release_sheds_next_first() {
+  use super::super::gpu::DeviceTrace;
+  use crate::execute::ShardedMode;
+  use multi_stark::{cuda::reserved_device_bytes, witness::TraceGenerator};
+  let _reserved_guard = RESERVED_BYTES_LOCK
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  let (mut program, artifact) = depth::depth_fixture();
+  program.record_refs(|_| true, &crate::trace::lookup_aliases(&artifact));
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let mut backend =
+    Backend::build_with_lookup_policy(&plan, parameters(), true, None, true)
+      .unwrap();
+  let (entry, args) = ("Depth::run", vec![depth::at(12)]);
+  let record = program.execute(entry, args).unwrap();
+  let layout = backend.uniform_layout(&record, 1).unwrap();
+  assert!(layout.shards.len() >= 2);
+  let plans = DevicePlans::new(&backend);
+  backend.device_plans = Some(DevicePlans::new(&backend));
+  record.host_population.set_sharded_mode(ShardedMode::Prefetch);
+  let device = std::sync::Arc::new(
+    DeviceRecord::upload_sharded(&backend, &plans, &record, 0, &layout)
+      .unwrap(),
+  );
+  let _attached = unsafe { device.attach(&record) }.unwrap();
+  let rows0 = device.shard_rows(&record, &layout.shards[0]).unwrap().unwrap();
+  let rows1 = device.shard_rows(&record, &layout.shards[1]).unwrap().unwrap();
+
+  // Prefetch shard 0 and wait for it to land in `state.next`.
+  device.prefetch(&rows0);
+  let start = std::time::Instant::now();
+  while !device.prefetched_shard_matches(&rows0) {
+    assert!(
+      start.elapsed() < std::time::Duration::from_secs(30),
+      "shard 0 prefetch did not populate state.next"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(5));
+  }
+  let probe_ci = device_circuits(&plans)
+    .into_iter()
+    .find(|&ci| layout.shards[0].circuits[ci].height > 0)
+    .expect("shard 0 has an active device circuit");
+  let probe_trace_0 = DeviceTrace {
+    record: std::sync::Arc::clone(&device),
+    circuit: probe_ci,
+    base: layout.shards[0].circuits[probe_ci].first,
+    height: layout.shards[0].circuits[probe_ci].height,
+    real_rows: layout.shards[0].circuits[probe_ci].rows,
+    rows: Some(std::sync::Arc::clone(&rows0)),
+  };
+  let probe_trace_1 = DeviceTrace {
+    record: std::sync::Arc::clone(&device),
+    circuit: probe_ci,
+    base: layout.shards[0].circuits[probe_ci].first,
+    height: layout.shards[0].circuits[probe_ci].height,
+    real_rows: layout.shards[0].circuits[probe_ci].rows,
+    rows: Some(std::sync::Arc::clone(&rows1)),
+  };
+  assert!(
+    probe_trace_0.device_state_resident(),
+    "matching prefetched shard in state.next must report device_state_resident() == true"
+  );
+  assert!(
+    !probe_trace_1.device_state_resident(),
+    "different shard when state.next holds shard 0 must report device_state_resident() == false"
+  );
+
+  // Prefetching shard 1 before shard 0 is consumed must NOT overwrite shard 0
+  // and must release its reservation cleanly when returning early.
+  let baseline = reserved_device_bytes(0);
+  device.reserve_next(1);
+  device.prefetch(&rows1);
+  let start = std::time::Instant::now();
+  while reserved_device_bytes(0) != baseline {
+    assert!(
+      start.elapsed() < std::time::Duration::from_secs(30),
+      "skipped shard 1 prefetch did not release its reservation"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(5));
+  }
+  assert!(
+    device.prefetched_shard_matches(&rows0),
+    "prefetching shard 1 overwrote unconsumed shard 0 in state.next"
+  );
+
+  // Consuming shard 0 via a tile promotes `rows0` into `state.resident` and
+  // empties `state.next`.
+  let ci = device_circuits(&plans)
+    .into_iter()
+    .find(|&ci| layout.shards[0].circuits[ci].height > 0)
+    .expect("shard 0 has an active device circuit");
+  let slice = layout.shards[0].circuits[ci];
+  device
+    .tile_words(
+      ci,
+      Some(&rows0),
+      slice.first,
+      0,
+      slice.height,
+      slice.height,
+      slice.rows,
+      GARBAGE,
+    )
+    .unwrap();
+  assert!(device.is_resident());
+  assert!(!device.has_prefetched());
+
+  // Now prefetch shard 1 alongside active shard 0.
+  device.prefetch(&rows1);
+  let start = std::time::Instant::now();
+  while !device.prefetched_shard_matches(&rows1) {
+    assert!(
+      start.elapsed() < std::time::Duration::from_secs(30),
+      "shard 1 prefetch did not populate state.next"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(5));
+  }
+  assert!(device.is_resident());
+
+  // First `release` must shed only speculative `state.next`, preserving active
+  // shard 0's resident image.
+  device.release(0);
+  assert!(!device.has_prefetched(), "first release should shed state.next");
+  assert!(
+    device.is_resident(),
+    "first release evicted the active shard instead of shedding state.next"
+  );
+
+  // Second `release` (with `state.next` empty) releases the resident image.
+  device.release(0);
+  assert!(!device.is_resident());
+  assert!(
+    !probe_trace_0.device_state_resident(),
+    "released device record must report device_state_resident() == false"
+  );
+  assert!(
+    !probe_trace_1.device_state_resident(),
+    "released device record must report device_state_resident() == false"
+  );
+}
+
+/// Host-only metadata and witness channels with a two-field key shape
+/// (`ixvm.params.{key,span,tagkey}`, `ixcc.guess.*`, `stark.io.info`,
+/// `kzg.io.div`) must never be classified as device arena reads.
+#[test]
+fn host_only_two_field_hints_are_not_classified_as_arena_reads() {
+  use super::{step, v, writes};
+  let pair = json!({"kind":"tuple","items":[f(),f()]});
+  for channel in [
+    "ixvm.params.key",
+    "ixvm.params.span",
+    "ixvm.params.tagkey",
+    "ixcc.guess.split",
+    "stark.io.info",
+    "kzg.io.div",
+  ] {
+    let program: Program = serde_json::from_value(json!({
+      "version":1,"modulus":Val::ORDER_U64,"enums":[],"maps":[],"tables":[],
+      "functions":[{"name":"root","params":[f(),f()],"result":f(),"registers":3,"code":[
+        {"op":"hint","channel":channel,"type":f(),"key_type":pair,"key":[0,1],"dest":[2]},
+        {"op":"ret","value":[0]}]}],
+      "entries":[{"name":"root","function":0,"inputs":[f(),f()],"output":f()}]
+    }))
+    .unwrap();
+    let artifact = activate(raw_artifact(json!({
+      "version":1,"modulus":Val::ORDER_U64,
+      "functions":[{"name":"root","chip":"root","witnesses":3,"inputs":[0,1],"output":[0],
+        "steps":[step(json!({"op":"hint","channel":channel,"instruction":0,
+          "type":f(),"key_type":pair,"key":[v(0),v(1)],"dest":[2]}))],
+        "writes":writes(3)}],
+      "chips":[{"name":"root","width":3,"inputs":[0,1],"output":[v(0)],
+        "constraints":[],"sends":[],"memory":[]}]
+    })));
+    let checked = program.check().unwrap();
+    let plan = TracePlan::new(&checked, artifact).unwrap();
+    let backend =
+      Backend::build_with_lookup_policy(&plan, parameters(), true, None, true)
+        .unwrap();
+    let plans = DevicePlans::new(&backend);
+    let root = backend.names.iter().position(|n| n == "root").unwrap();
+    assert!(
+      !plans.circuits[root],
+      "{channel} must not be encoded as a device arena read"
+    );
+    let (causes, reason) = plans.host_cause(&backend, root);
+    assert_eq!(causes, [HostCause::UnsupportedHint], "{channel}: {reason}");
+  }
+}
+
+/// `prefetch_peak_has_headroom` rejects tight VRAM plans (such as ~1 GiB free
+/// on a 102 GiB GPU) so the planner stays in `SingleImage` instead of starving
+/// multi-stark's resident LDEs.
+#[test]
+fn prefetch_headroom_rejects_tight_vram_budgets() {
+  let gib = 1u64 << 30;
+  assert!(!planning::prefetch_peak_has_headroom(101 * gib, Some(102 * gib)));
+  assert!(!planning::prefetch_peak_has_headroom(85 * gib, Some(102 * gib)));
+  assert!(planning::prefetch_peak_has_headroom(78 * gib, Some(102 * gib)));
+  assert!(planning::prefetch_peak_has_headroom(101 * gib, None));
+}
+
+/// Horizontally vectorized chips (`K = 2` and `K = 4`, with odd logical row
+/// counts exercising tail padding and depth gap slots) populate on the GPU to
+/// bit-exact host words across whole traces, truncated slices, wrapped lookup
+/// halos, and multi-shard streaming proofs (both `Active` and `Refs` sharding).
+#[test]
+fn vectorized_device_tiles_and_sharded_proofs_match_host() {
+  use crate::{execute::ShardedMode, trace::VectorizedChip};
+  use multi_stark::batch::Retention;
+
+  for use_refs in [false, true] {
+    let (mut program, mut artifact) = depth::depth_fixture();
+    artifact.version = 4;
+    artifact.vectorized = vec![
+      VectorizedChip { chip: "Depth::fib".into(), lanes: 4 },
+      VectorizedChip { chip: "Depth::even".into(), lanes: 2 },
+      VectorizedChip { chip: "Depth::odd".into(), lanes: 2 },
+    ];
+    if use_refs {
+      program.record_refs(|_| true, &crate::trace::lookup_aliases(&artifact));
+    }
+    let plan = TracePlan::new(&program, artifact).unwrap();
+    let mut backend =
+      Backend::build_with_lookup_policy(&plan, parameters(), true, None, true)
+        .unwrap();
+    let entry = "Depth::run";
+    let args = vec![depth::at(12)];
+    let record = program.execute(entry, args.clone()).unwrap();
+    let expected: Vec<Vec<u64>> = backend
+      .generate_stage_1(&record, entry, &args)
+      .unwrap()
+      .into_iter()
+      .map(|m| m.values.iter().map(|v| v.as_canonical_u64()).collect())
+      .collect();
+    let rows = backend.record_rows(&record).unwrap();
+    let plans = DevicePlans::new(&backend);
+    let device = DeviceRecord::upload(&backend, &plans, &record, 0).unwrap();
+
+    for name in ["Depth::fib", "Depth::even", "Depth::odd"] {
+      let ci = backend.names.iter().position(|n| n == name).unwrap();
+      assert!(plans.circuits[ci], "{name} must run on GPU interpreter");
+      let height = device.height(ci).unwrap();
+      let width = backend.system.circuits[ci].main_width;
+      assert_eq!(height, expected[ci].len() / width, "{name} height");
+      let whole = device
+        .tile_words(ci, None, 0, 0, height, height, rows[ci], GARBAGE)
+        .unwrap();
+      assert_eq!(whole, expected[ci], "{name} whole trace (refs={use_refs})");
+
+      // Truncating by one physical row zeroes that row and all trailing rows.
+      let short_rows = rows[ci] - 1;
+      let short = device
+        .tile_words(ci, None, 0, 0, height, height, short_rows, GARBAGE)
+        .unwrap();
+      let mut expected_short = expected[ci].clone();
+      expected_short[short_rows * width..].fill(0);
+      assert_eq!(short, expected_short, "{name} truncated slice");
+
+      // 1-row tiles and wrapped lookup halo (`height + 1`).
+      for first in 0..height {
+        let tile = device
+          .tile_words(ci, None, 0, first, 1, height, rows[ci], GARBAGE)
+          .unwrap();
+        assert_eq!(
+          tile,
+          expected[ci][first * width..(first + 1) * width],
+          "{name} row {first}"
+        );
+      }
+      let halo = device
+        .tile_words(ci, None, 0, 1, height + 1, height, rows[ci], GARBAGE)
+        .unwrap();
+      let wrapped: Vec<u64> = (0..=height)
+        .flat_map(|r| {
+          let row = (1 + r) % height;
+          expected[ci][row * width..(row + 1) * width].iter().copied()
+        })
+        .collect();
+      assert_eq!(halo, wrapped, "{name} wrapped halo");
+    }
+    drop(device);
+
+    // Multi-shard streaming GPU proof (`SingleImage`, max 2 physical rows per
+    // shard) must produce byte-for-byte identical proof to CPU host population.
+    let layout = backend.uniform_layout(&record, 2).unwrap();
+    assert!(layout.shards.len() >= 2);
+    backend.device_plans = Some(plans);
+    record.host_population.set_sharded_mode(ShardedMode::SingleImage);
+    let device_proof = backend
+      .prove_incremental(
+        &record,
+        entry,
+        &args,
+        &record.output,
+        &layout,
+        Retention::Regenerate,
+      )
+      .unwrap();
+    backend.verify_batch(entry, &args, &record.output, &device_proof).unwrap();
+    let device_bytes = device_proof.to_bytes().unwrap();
+    backend.device_plans = None;
+    let host_bytes = backend
+      .prove_incremental(
+        &record,
+        entry,
+        &args,
+        &record.output,
+        &layout,
+        Retention::Regenerate,
+      )
+      .unwrap()
+      .to_bytes()
+      .unwrap();
+    assert_eq!(
+      device_bytes, host_bytes,
+      "sharded GPU vs host vectorized proof parity (refs={use_refs})"
+    );
+  }
+}
+
+#[test]
+fn unset_gpu_trace_mode_requires_gpu_and_device_lookups() {
+  assert_eq!(DevicePlans::default_mode_when_unset(false, true, true), None);
+  assert_eq!(DevicePlans::default_mode_when_unset(false, true, false), None);
+  assert_eq!(DevicePlans::default_mode_when_unset(true, false, true), None);
+  assert_eq!(DevicePlans::default_mode_when_unset(true, false, false), None);
+  assert_eq!(
+    DevicePlans::default_mode_when_unset(true, true, false),
+    Some("generated")
+  );
+  assert_eq!(
+    DevicePlans::default_mode_when_unset(true, true, true),
+    Some("compiled-or-cpu")
+  );
+}
+
+#[test]
+fn write_rows_chunk_cache_handles_boundaries_wrap_and_eviction() {
+  use super::super::gpu::{HostChunkCache, write_rows_chunk_window};
+  use std::sync::Arc;
+
+  // Non-multiple height = 10, chunk_rows = 4 -> chunks [0..4), [4..8), [8..10).
+  let height = 10usize;
+  let chunk_rows = 4usize;
+  // Straddling boundary (rows 3..9: 1 row in chunk 0, 4 in 1, 1 in 2).
+  let mut spans = Vec::new();
+  let (first, total) = (3usize, 6usize);
+  let mut done = 0usize;
+  while done < total {
+    let row = (first + done) % height;
+    let w = write_rows_chunk_window(row, height, chunk_rows, total - done);
+    spans.push(w);
+    done += w.4;
+  }
+  assert_eq!(spans, vec![(0, 0, 4, 3, 1), (1, 4, 4, 0, 4), (2, 8, 2, 0, 1)]);
+
+  // Wrap-around halo across end of trace (rows 9, 0, 1).
+  let mut wrap_spans = Vec::new();
+  let mut done = 0usize;
+  while done < 3 {
+    let row = (9 + done) % height;
+    let w = write_rows_chunk_window(row, height, chunk_rows, 3 - done);
+    wrap_spans.push(w);
+    done += w.4;
+  }
+  assert_eq!(wrap_spans, vec![(2, 8, 2, 1, 1), (0, 0, 4, 0, 2)]);
+
+  // Bounded FIFO cache evicts oldest slot once limit is reached and recycles
+  // uniquely-owned evicted buffers through the spare pool.
+  let mut cache = HostChunkCache::default();
+  cache.insert(0, Arc::new(vec![Val::from_u64(10); 4]), 2);
+  cache.insert(1, Arc::new(vec![Val::from_u64(11); 4]), 2);
+  assert!(cache.get(0).is_some() && cache.get(1).is_some());
+  cache.insert(2, Arc::new(vec![Val::from_u64(12); 4]), 2);
+  assert!(cache.get(0).is_none());
+  assert_eq!(cache.get(1).unwrap()[0], Val::from_u64(11));
+  assert_eq!(cache.get(2).unwrap()[0], Val::from_u64(12));
+  let recycled = cache.take_spare(4).expect("evicted buffer recycled");
+  assert!(recycled.capacity() >= 4 && recycled.is_empty());
+  assert!(cache.take_spare(4).is_none());
+  cache.clear();
+  assert!(cache.get(1).is_none() && cache.get(2).is_none());
 }
