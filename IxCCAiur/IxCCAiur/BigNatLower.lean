@@ -246,11 +246,11 @@ private def dataCanReachFast (adj : Array (Array Nat)) (start target : Nat) : Bo
           stack := next :: stack
   return false
 
-private def dataWordWidthAuxFast (env : FastRepEnv) :
+private def dataWordWidthAuxFast (env : FastRepEnv) (ptrDataArr : Array Bool) :
     Nat → Std.HashSet Nat → Nat → Nat
   | 0, _, _ => 1
   | fuel + 1, seen, d =>
-    if seen.contains d then 1
+    if seen.contains d || ptrDataArr.getD d false then 1
     else match env.datasArr[d]? with
     | none => 1
     | some D =>
@@ -268,7 +268,7 @@ private def dataWordWidthAuxFast (env : FastRepEnv) :
                 | .obj => 13
                 | .w32 => 4
                 | .w64 => 8
-                | .data d' => dataWordWidthAuxFast env fuel seen' d'
+                | .data d' => dataWordWidthAuxFast env ptrDataArr fuel seen' d'
               s + fw
           max acc armW
       tagW + maxArm
@@ -423,7 +423,7 @@ def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRep
         let need :=
           dataCanReachFast dataAdj d' owner ||
           (thresh > 0 &&
-            dataWordWidthAuxFast baseEnv 4 (({} : Std.HashSet Nat).insert owner) d' > thresh)
+            dataWordWidthAuxFast baseEnv ptrDataArr 4 (({} : Std.HashSet Nat).insert owner) d' > thresh)
         if need then
           ptrNeeds := ptrNeeds.insert (owner, d')
   return { baseEnv with ptrDataArr, ptrNeeds, datasHasW32 }

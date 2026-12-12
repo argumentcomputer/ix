@@ -341,6 +341,8 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.IxonWire.annotateWExprSlotAppFuel
   IxCCAiur.IxVM.IxonWire.annotateWExprSlotBinderFuel
   IxCCAiur.IxVM.IxonWire.annotateWExprSlotColdFuel
+  IxCCAiur.IxVM.Wire.prependWordLEU8
+  IxCCAiur.IxVM.Wire.addressOfDigestWordsDirect
   IxCCAiur.IxVM.IxonWire.keyOfAddr
   IxCCAiur.IxVM.IxonWire.keyOfAddrWith
   IxCCAiur.IxVM.IxonWire.annotShareVariants
