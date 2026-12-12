@@ -715,6 +715,41 @@ def ConstCanon (p : Program) (c : CId) (cr : ConstRel) : Prop :=
     (∀ w op thm, p.table.resolveOf c = some (.word w op thm) →
       cr.result = .rel ∧ cr.params = List.replicate op.arity .rel)
 
+/-- `c` is a constructor of two fields whose record drops field 1 at every instance
+(`dropsProofB`). -/
+def DropsProof (p : Program) (ch : Checked) (c : CId) : Prop :=
+  (∃ sf lv ind cidx np ty, p.decl? c = some (.ctor sf lv ind cidx np 2 ty)) ∧
+    ∃ kr cls, ch.ctorRel? c = some kr ∧ kr.fields[1]? = some cls ∧ cls.dropWhen = .always
+
+theorem dropsProof_of_dropsProofB {p : Program} {ch : Checked} {c : CId}
+    (h : dropsProofB p ch c = true) : DropsProof p ch c := by
+  unfold dropsProofB at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨hn, hk⟩ := h
+  refine ⟨?_, ?_⟩
+  rotate_left
+  · cases hkr : ch.ctorRel? c with
+    | none => rw [hkr] at hk; cases hk
+    | some kr =>
+      rw [hkr] at hk
+      dsimp only at hk
+      cases hcls : kr.fields[1]? with
+      | none => rw [hcls] at hk; cases hk
+      | some cls =>
+        rw [hcls] at hk
+        exact ⟨kr, cls, rfl, hcls, of_decide_eq_true hk⟩
+  unfold ctorFieldsIs at hn
+  cases hD : p.decl? c with
+  | none => rw [hD] at hn; cases hn
+  | some d =>
+    rw [hD] at hn
+    cases d with
+    | ctor sf lv ind cidx np nf ty =>
+      have : nf = 2 := beq_iff_eq.1 hn
+      subst this
+      exact ⟨sf, lv, ind, cidx, np, ty, rfl⟩
+    | _ => cases hn
+
 /-- The canonical constructor record of `c` (`okCtors`). -/
 def CtorCanon (p : Program) (ann : Ann) (c : CId) (kr : CtorRel) : Prop :=
   ∃ sf lv ind cidx np nf ty, p.decl? c = some (.ctor sf lv ind cidx np nf ty) ∧
@@ -794,6 +829,11 @@ structure Canonical (p : Program) (ann : Ann) (ch : Checked) : Prop where
     ∀ lc, p.known.listCons = some lc →
       (∃ sf lv ind cidx np ty, p.decl? lc = some (.ctor sf lv ind cidx np 2 ty)) ∧
         (∀ ls, ch.keeps lc ls 0 = true)
+  /-- Where `String.ofByteArray` is pinned, it and a pinned `Fin.mk` are constructors of two fields
+  that drop field 1 at the empty profile: E9's form of a string literal (`Program.strExpand?`)
+  holds `irr` there and nowhere else. -/
+  strProof : ∀ cs, p.known.stringOfByteArray = some cs →
+    DropsProof p ch cs ∧ ∀ fin, p.known.finMk = some fin → DropsProof p ch fin
   /-- At every reached instance of a special head that forces and applies an argument (a `case`
   key's minor, `Quot.lift`'s function: `appliedAt`), that argument's class is relevant: a marker
   there would be applied, or returned by F5 on a constructor with no fields. -/
@@ -925,8 +965,8 @@ theorem checkCanonical_sound {p : Program} {ann : Ann} {ch : Checked}
   unfold checkCanonical at h
   dsimp only at h
   simp only [List.append_eq_nil_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hread, hfwd⟩, hred⟩, hhdr⟩, hdenseE⟩, hruleE⟩, hunivE⟩, hrecE⟩, hsrcsE⟩, hfinE⟩,
-    harrE⟩, happE⟩, hsubE⟩, hokE⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hread, hfwd⟩, hred⟩, hhdr⟩, hdenseE⟩, hruleE⟩, hunivE⟩, hrecE⟩, hsrcsE⟩,
+    hfinE⟩, harrE⟩, hstrE⟩, happE⟩, hsubE⟩, hokE⟩ := h
   split at hokE
   · rename_i hall
     simp only [Bool.and_eq_true, List.all_eq_true] at hall
@@ -943,7 +983,7 @@ theorem checkCanonical_sound {p : Program} {ann : Ann} {ch : Checked}
     have harrE' := List.filterMap_eq_nil_iff.1 harrE
     have happE' := List.filterMap_eq_nil_iff.1 happE
     have hsubE' := List.filterMap_eq_nil_iff.1 hsubE
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     -- the constant records
     · intro c cr hcr
       have hx := hconsts (c, cr) (NatMap.mem_toList hcr)
@@ -1261,6 +1301,17 @@ theorem checkCanonical_sound {p : Program} {ann : Ann} {ch : Checked}
               | keep => rfl
               | type => simp at h1
               | proof _ => simp at h1
+    -- `String.ofByteArray`'s and `Fin.mk`'s proof fields where both are pinned
+    · intro cs hcs
+      rw [hcs] at hstrE
+      dsimp only at hstrE
+      cases hb : (dropsProofB p ch cs && (p.known.finMk.all fun fin => dropsProofB p ch fin)) with
+      | false => rw [hb] at hstrE; simp at hstrE
+      | true =>
+        simp only [Bool.and_eq_true] at hb
+        refine ⟨dropsProof_of_dropsProofB hb.1, fun fin hfin => ?_⟩
+        rw [hfin] at hb
+        exact dropsProof_of_dropsProofB hb.2
     -- the arguments a special head forces and applies are relevant at its instances
     · intro inst hi cr hcr pos r hap hr
       obtain ⟨c, q⟩ := inst

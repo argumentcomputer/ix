@@ -1800,7 +1800,8 @@ theorem canonical_modeEq (hme : Program.ModeEq p₀ p) {ann : Ann} {ch : Checked
     (h : Canonical p₀ ann ch) : Canonical p ann ch := by
   have hme' := hme.symm
   refine ⟨?consts, ?ctors, ?bodies, ?csimp, ?reads, ?forwards, ?redirects, h.reachedRecord, ?tags,
-    ?dense, ?rules, ?univs, ?ctorRecords, ?subsingletonFields, ?finProof, ?arrListCons, ?minorsRead, ?subRecords⟩
+    ?dense, ?rules, ?univs, ?ctorRecords, ?subsingletonFields, ?finProof, ?arrListCons, ?strProof,
+    ?minorsRead, ?subRecords⟩
   case dense =>
     intro c hc
     obtain ⟨h1, h2⟩ := h.dense c (by rw [hme.size]; exact hc)
@@ -1847,6 +1848,13 @@ theorem canonical_modeEq (hme : Program.ModeEq p₀ p) {ann : Ann} {ch : Checked
       h.arrListCons c hc op thm (resolve_back hme hres fun _ _ he => by cases he) lc
         (by rw [hme.known]; exact hlc)
     exact ⟨⟨sf, lv, ind, cidx, np, ty, ctor_back hme' hd⟩, hk⟩
+  case strProof =>
+    intro cs hcs
+    obtain ⟨⟨⟨sf, lv, ind, cidx, np, ty, hd⟩, hk⟩, hfin⟩ :=
+      h.strProof cs (by rw [hme.known]; exact hcs)
+    refine ⟨⟨⟨sf, lv, ind, cidx, np, ty, ctor_back hme' hd⟩, hk⟩, fun fin hf => ?_⟩
+    obtain ⟨⟨sf', lv', ind', cidx', np', ty', hd'⟩, hk'⟩ := hfin fin (by rw [hme.known]; exact hf)
+    exact ⟨⟨sf', lv', ind', cidx', np', ty', ctor_back hme' hd'⟩, hk'⟩
   case reads =>
     intro c hc hh d hsh hd i hi
     obtain ⟨d₀, hd₀, hty, -⟩ := decl?_back hme hd

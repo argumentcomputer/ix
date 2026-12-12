@@ -65,4 +65,93 @@ def run : IO Bool := do
   IO.println s!"tests-grounding strings: {fails} failure(s)"
   return fails == 0
 
+/-- Whether a relevance error is `checkCanonical`'s string-literal clause (`dropsProofB` at
+`String.ofByteArray` and `Fin.mk`). -/
+def strClauseErr (e : Relevance.RelError) : Bool :=
+  e.message.startsWith "a string literal's constructor form"
+
+/-- **The string-literal clause's coverage**, per root of every committed closure
+(`GROUND_ONLY=<family>` runs one): the front end the default route runs (table with `autoArrays`,
+the kernel annotator, `install`, `check`), then `checkCanonical` with and without that clause's
+error. It prints every root the clause alone refuses, every root the annotator or `check` refuses,
+and the totals; it asserts nothing. -/
+def canonProbe : IO Unit := do
+  let only ← IO.getEnv "GROUND_ONLY"
+  let mut total := 0
+  let mut accepted := 0
+  let mut lost : List String := []
+  let mut other := 0
+  for (family, dir) in families do
+    if only.isSome && only != some family then continue
+    for (stem, ixe, eqs) in ← closuresOf dir do
+      let label := s!"{family} {stem}"
+      let k? ← try
+          let bytes ← IO.FS.readBinFile ixe
+          let json ← readEquations bytes eqs (sidecarRoots family)
+          pure (Recheck.ingress bytes json []).toOption
+        catch _ => pure none
+      let some k := k? | IO.println s!"{label}: not loaded"; continue
+      let cfg : Recheck.Config := ({} : Recheck.Config).forInput k
+      for (name, r) in k.names.zip k.program.roots do
+        total := total + 1
+        let P := { k.program with roots := [r] }
+        let (table, _, _) := Src.Table.build { cfg.table with autoArrays := true } P k.hints.proposals
+        let p0 := { P with table }
+        match k.kernel.annotateChecked p0 with
+        | .error e =>
+          other := other + 1
+          IO.println s!"{label} {name}: annotator refuses: {e.take 200}"
+        | .ok ann =>
+          match Relevance.install p0 ann with
+          | .error e =>
+            other := other + 1
+            IO.println s!"{label} {name}: install refuses: {e.take 200}"
+          | .ok p1 =>
+            match Relevance.check p1 ann with
+            | .error _ => other := other + 1
+            | .ok ch =>
+              let errs := Relevance.checkCanonical p1 ann ch
+              if errs.isEmpty then accepted := accepted + 1
+              else if errs.all strClauseErr then
+                lost := lost ++ [s!"{label} {name}"]
+                IO.println s!"{label} {name}: LOST to the string-literal clause"
+              else other := other + 1
+  IO.println s!"canonical (string-literal clause): {total} roots, {accepted} pass, \
+    {lost.length} refused by the clause alone, {other} refused elsewhere; lost: {lost}"
+/-- **The literal part's own cost**, per closure of every committed family (`GROUND_ONLY=<family>`
+runs one): for each root whose check closure holds a literal, the time of `strLitsB` alone on the
+closure and environment `groundCheckA` gives it, with the closure's literal count and UTF-8 bytes.
+The clock brackets `strLitsB` alone; closure and environment are formed before. -/
+def cost : IO Unit := do
+  let only ← IO.getEnv "GROUND_ONLY"
+  for (family, dir) in families do
+    if only.isSome && only != some family then continue
+    for (stem, ixe, eqs) in ← closuresOf dir do
+      let ld ← try pure (some (← load ixe eqs (sidecarRoots family)))
+        catch e => do
+          IO.println s!"{family} {stem}: not loaded: {(toString e).take 200}"
+          pure none
+      let some ld := ld | continue
+      let κ := keyMap ld.kernel.rd
+      let lpsOf := lpsMap ld.kernel.acc.env κ
+      let mut worst := 0
+      let mut timed := 0
+      for (name, i) in ld.names.zipIdx do
+        let some r := ld.src.roots[i]? | continue
+        let srcI := { ld.src with roots := [r] }
+        let Sl := IxCC.Grounding.slWithArraysP srcI (closureOf srcI r.2)
+        let lits := IxCC.Grounding.closureStrs srcI Sl
+        if lits.isEmpty then continue
+        let env' := IxCC.Grounding.selEnv srcI ld.kernel.acc.env κ Sl
+        let t0 ← IO.monoNanosNow
+        let ok ← IO.lazyPure fun _ => IxCC.Grounding.strLitsB srcI env' κ lpsOf Sl
+        let t1 ← IO.monoNanosNow
+        let ms := (t1 - t0) / 1000000
+        worst := max worst ms
+        timed := timed + 1
+        IO.println s!"{family} {stem} {name}: strLits {ok}, {lits.length} literals, \
+          {(lits.map (·.utf8ByteSize)).sum} bytes, {ms} ms"
+      if timed > 0 then
+        IO.println s!"{family} {stem}: {timed} literal roots, worst strLits {worst} ms"
+
 end IxCCTests.Grounding.Strings

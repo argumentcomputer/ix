@@ -27,6 +27,12 @@ with its controls (`IxCCTests.Grounding.Words`), and the Pc family (step Pc: `PU
 ordinary instances) on the corpus and `closures`, with its controls (`IxCCTests.Grounding.Pc`), and
 string literals on `strings05` with a mismatched-pin control (`IxCCTests.Grounding.Strings`).
 
+`tests-grounding canonical-str` reports, per root, whether `checkCanonical`'s string-literal clause
+alone refuses it (`IxCCTests.Grounding.Strings.canonProbe`); it asserts nothing.
+
+`tests-grounding strings-cost` reports the literal part's own time per closure
+(`IxCCTests.Grounding.Strings.cost`); it asserts nothing.
+
 `tests-grounding pipeline` runs instead the report of the pipeline's grounding check
 (`IxCC.Correct.groundCheck`) on every committed root (`IxCCTests.Grounding.Pipeline`); it asserts
 nothing. -/
@@ -43,6 +49,12 @@ def main (args : List String) : IO UInt32 := do
   if args == ["strings"] then
     let ok ← IxCCTests.Grounding.Strings.run
     return if ok then 0 else 1
+  if args == ["canonical-str"] then
+    IxCCTests.Grounding.Strings.canonProbe
+    return 0
+  if args == ["strings-cost"] then
+    IxCCTests.Grounding.Strings.cost
+    return 0
   if args == ["statement-words"] then
     let ok ← IxCCTests.Grounding.StatementWords.run
     return if ok then 0 else 1

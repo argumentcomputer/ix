@@ -330,7 +330,12 @@ theorem fields_F5 (hf : Facts p ann ch) (hs : ShapeOk p) {k : Nat} {c r : CId} {
         rw [hsel] at hch
         simp only [Sem.Result.ok.injEq] at hch
         subst hch
-        cases major with
+        -- the major as `selectRule` reads it: a literal as its constructor form (E9)
+        obtain ⟨major', hcf⟩ : ∃ m, p.ctorForm major = m := ⟨_, rfl⟩
+        rw [← Program.selectRule_ctorForm, hcf] at hsel
+        have hmj : (major'.isIrr = false → Live p ann ch major') ∧ Whole p major' :=
+          hcf ▸ ctorForm_live hf (hmajor rfl _ hfm)
+        cases major' with
         | lit n =>
           -- a literal major's fields are literals
           have hlits : ∀ s ∈ fields, ∃ n', s = .val (.lit n') := by
@@ -352,7 +357,7 @@ theorem fields_F5 (hf : Facts p ann ch) (hs : ShapeOk p) {k : Nat} {c r : CId} {
             obtain ⟨_, _, _, h⟩ := hms
             cases h
         | con c' lsv ps fs =>
-          have hlive : Live p ann ch (.con c' lsv ps fs) := (hmajor rfl _ hfm).1 rfl
+          have hlive : Live p ann ch (.con c' lsv ps fs) := hmj.1 rfl
           obtain ⟨sf', lv', np', nf', ty', hdc, rfl⟩ : ∃ sf' lv' np' nf' ty',
               p.decl? c' = some (.ctor sf' lv' ind j np' nf' ty') ∧ fields = fs.map .val := by
             simp only [Program.selectRule] at hsel
@@ -428,6 +433,7 @@ theorem fields_F5 (hf : Facts p ann ch) (hs : ShapeOk p) {k : Nat} {c r : CId} {
                       omega
                     exact hminor rule kr m hrule hkr hmlt hwe'
                 · cases hkd
+        | str t => simp [Program.selectRule, Program.ctorForm_str hcf] at hsel
         | _ => simp [Program.selectRule] at hsel
     | _ => rw [hfm] at hch; cases hch
   | subsingleton w srcs =>
