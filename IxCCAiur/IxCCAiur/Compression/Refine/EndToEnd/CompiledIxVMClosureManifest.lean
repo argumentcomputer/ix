@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.Refine.Aggr.FixedLeafExecution
+import IxCCAiur.Compression.Refine.Aggr.FixedParentRisk
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveChoice
@@ -225,6 +225,30 @@ def roots : Array Lean.Name := #[
   ``Refine.Aggr.FixedVerifier.ood,
   ``Refine.Aggr.FixedVerifier.extract,
   ``Refine.Aggr.FixedVerifier.gates,
+  ``Refine.Aggr.FixedAllowed.entry_blob,
+  ``Refine.Aggr.FixedEntry.result,
+  ``Refine.Aggr.FixedSamples.bound,
+  ``Refine.Aggr.FixedSamples.failure,
+  ``Refine.Aggr.FixedSamples.twoRejected,
+  ``Refine.Aggr.FixedSamples.covered_failure_le,
+  ``Refine.Aggr.FixedParent.child,
+  ``Refine.Aggr.FixedPair.wrap,
+  ``Refine.Aggr.FixedPair.pair,
+  ``Refine.Aggr.FixedPair.structural,
+  ``Refine.Aggr.FixedBinding.discharge,
+  ``Refine.Aggr.FixedBinding.cross,
+  ``Refine.Aggr.FixedBinding.catalog,
+  ``Refine.Aggr.FixedBinding.bridge,
+  ``Refine.Aggr.FixedBinding.dynamic,
+  ``Refine.Aggr.FixedBinding.eval,
+  ``Refine.Aggr.FixedRangeEntry.output,
+  ``Refine.Aggr.FixedRangeEntry.child,
+  ``Refine.Aggr.FixedRangeEntry.leaf,
+  ``Refine.Aggr.FixedRangeEntry.join,
+  ``Refine.Aggr.FixedRangeEntry.root,
+  ``Refine.Aggr.FixedParent.extract,
+  ``Refine.Aggr.FixedParent.of_replay,
+  ``Refine.Aggr.FixedParent.covered_miss_le,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom_eight,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.noChild_le,
@@ -505,6 +529,7 @@ def roots : Array Lean.Name := #[
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_stream_and_extraction_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_child_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_shard_controls,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_parent_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_sq8Coherence_bidirectionalClaim_and_row11
 ]
 
@@ -512,7 +537,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "893931c909515ab17ae1aafe60de7b6f8755a450bdf2f2938ffcbb25083816b5"
+def pinnedDigest : String := "6ea4011b1d2a8495dd70230a086ee8a27d643b66e96ce8d811d2317ec30b5e98"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

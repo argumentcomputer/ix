@@ -1,6 +1,6 @@
 import Ix.Cert.Aggr.FixedIxvmKey
 import IxCCAiur.Compression.WireBridge.FixedChild
-import IxCCAiur.Compression.Refine.Aggr.FixedLeafExecution
+import IxCCAiur.Compression.Refine.Aggr.FixedShapes
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
 import Ix.Cli.FormalKeys
 
@@ -176,6 +176,23 @@ private def checkController (s : Source MultiStark.F) : Bool :=
   Refine.Aggr.FixedDispatch.check s && Refine.Aggr.FixedDispatch.checkLeaf s &&
     Refine.Aggr.FixedClaims.check s
 
+private def checkParent (s : Source MultiStark.F) : IO Unit := do
+  unless Refine.Aggr.FixedParent.check s do
+    throw (IO.userError "fixed parent shape or shared argument reader mismatch")
+  for name in ["MultiStark::ix_aggr", "UInt64::to_field", "Aggregation::aggr_wrap",
+      "Aggregation::aggr_pair", "Aggregation::aggr_pair_structural",
+      "Aggregation::aggr_load_preimage", "Aggregation::aggr_child_range",
+      "Aggregation::aggr_output_range", "Aggregation::aggr_range_leaf",
+      "Aggregation::aggr_range_join", "Aggregation::aggr_range_root",
+      "Aggregation::aggr_discharge_binding", "Aggregation::aggr_cross_binding",
+      "Aggregation::aggr_catalog_join", "Aggregation::aggr_dynamic_link",
+      "Aggregation::aggr_verify_bridge_cert", "Aggregation::aggr_discharge_eval"] do
+    let rest := s.program.functions.filter (·.name != name)
+    let missing := { s with program := { s.program with functions := rest } }
+    if Refine.Aggr.FixedParent.check missing then
+      throw (IO.userError s!"fixed parent accepted a missing {name}")
+  IO.println "prepared parent passed all 19 dispatch cases and missing-function controls"
+
 /-- Check the table consumed by the fixed child model, including the ROM
 charge. Comparing lists also checks the circuit count and order. -/
 private def checkFixed (raw : ByteArray) : IO Unit := do
@@ -192,6 +209,7 @@ private def checkFixed (raw : ByteArray) : IO Unit := do
   let prog ← IO.ofExcept (MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure raw)
   let prepared ← IO.ofExcept (Aiur.Modules.prepareWithKey ZMod.val prog ["MultiStark::ix_aggr"])
   let src := prepared.environment.source
+  checkParent src
   unless raw.size < 2 ^ 40 && tbl.digestWords.size == 8 do
     throw (IO.userError "invalid fixed key length or digest width")
   let expected := Refine.Aggr.FixedBatch.tableDigest tbl

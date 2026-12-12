@@ -224,8 +224,40 @@ kind-0 dispatch under the program, key and trace checks, including
 bytes. The returned digest occurs in the decoded claim and pinned preamble.
 With the imported key check, `FixedVerifier.gates` supplies the weak family
 gate. The strong gate still requires the quotient-domain check or a
-sufficient degree bound on that proof. Deriving every dispatch and its
-bounds from an accepted parent, and extracting the tree, remain open.
+sufficient degree bound on that proof.
+
+**Observed parent.** [`FixedParent.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShapes.lean)
+starts with a trace of the prepared `ix_aggr` program. It recovers the
+80-byte allowed identity, both key digests, both canonical entry indices
+and the actual controller selected by the shape byte. Its result depends
+on the controller.
+
+| Shape | What the trace establishes |
+|---|---|
+| 0–1 | The wrap child returns the parent output digest. |
+| 2–9 | Two children return the digests of the parsed preimages. Their context bases agree with the output context base. |
+| 10–12 | A range leaf runs the fixed interval verifier. A join checks two recursive children and a root checks one. The range proofs record the preamble, boundary, residual and policy calls made in each branch. |
+| 13–16, 18 | The binding, catalog and evaluation paths recover both children and the hashed preimages in the selected slots. |
+| 17 | The dynamic path records the external verifier call and the parsed bridge choice. A requested bridge supplies a child in slot one. |
+
+For whole-batch children, [`FixedParent.child`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedParent.lean)
+binds the public claim to the digest used by the parent. Weak pinned
+verification still needs the recovered bytes to fit and, for recursion,
+the recovered key to pass the width-18 check. A call to an interval or
+external verifier alone does not prove the child statement. Full tree
+extraction still requires recovering local executions from accepted
+proofs, completing those checks and linking the recursive witnesses.
+
+**Sampling.** [`FixedParent.of_replay`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedParentRisk.lean)
+uses a replay check on the recorded challenger streams. A failed semantic
+bound exposes at least 64 rejected words. For a byte oracle with query
+bound `Q`, `FixedParent.covered_miss_le` bounds the joint event of a
+covered local execution and missing controller evidence by `Q² / 2^257`.
+[Coverage](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedSamplesRisk.lean)
+requires at most 448 buffered output bytes and matching logged BLAKE3
+responses for represented field draws with empty output. Establishing
+coverage for deployed executions remains open. The estimate applies to
+local extraction and leaves the recursive knowledge problem open.
 
 To evaluate the [child-key check](../Scripts/CheckIxvmChildKeys.lean) on Linux,
 build `formal-keys`, `Ix.Cert.Aggr.FixedIxvmKey`, the compiled closure manifest
@@ -234,7 +266,7 @@ artifacts in `$vm` and `$fixed`, run from the repository root
 
 ```bash
 keys=$(mktemp -d)
-lake -d IxCCAiur build IxCCAiur.Compression.Refine.Aggr.FixedLeafExecution \
+lake -d IxCCAiur build IxCCAiur.Compression.Refine.Aggr.FixedShapes \
   IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 lake env .lake/build/bin/formal-keys --export "$keys" --ixvm-c "$vm" --aggr-c "$fixed"
 lib=.lake/packages/Blake3/.lake/build/lib
@@ -246,7 +278,7 @@ lake -d IxCCAiur env lean --load-dynlib="$lib/libBlake3_Blake3.so" \
 The diagnostic compares both key digests with the embedded pins before
 evaluating the key checks at widths 10 and 18. With `--fixed` it checks
 the fixed IxVM-C key, prepares the fixed program and checks the generic
-aggregation key. It checks the controller and batch function bodies and
+aggregation key. It checks the entry and shape functions, controller and batch function bodies and
 parameters, the populated digest constants, circuit and lookup tables,
 IDs, nodes, transcript words, optional commitment, pin widths, system
 reader, budget metadata and shared helpers. `checkProgram_eq`
@@ -1024,7 +1056,7 @@ completes direct end-to-end source refinement of all three `MultiStark.StarkShri
 `Refine.Lenient.verifyMultiStarkProofPureF` / `CompressWrapPure.verifyRootBytes` (both lenient and
 strict fuel-64) in `IxCCAiur/IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
 and composes them with the production handwritten aggregators (`MultiStark.aggregateProgram` and
-`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 363-root
+`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 388-root
 `CompiledIxVMClosureManifest`.
 
 Further gaps:

@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMGuarded
-import IxCCAiur.Compression.Refine.Aggr.FixedLeafExecution
+import IxCCAiur.Compression.Refine.Aggr.FixedParentRisk
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
@@ -1086,6 +1086,63 @@ theorem nonempty_fixed_shard_controls :
 /-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_shard_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms nonempty_fixed_shard_controls
+
+/-- Check that entry, pair, binding and range controllers reject missing
+functions. Decode distinct little-endian indices in an 80-byte identity
+and distinguish an empty trace from a malformed field draw. -/
+theorem nonempty_fixed_parent_controls :
+    Nonempty (
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "MultiStark::ix_aggr" = none →
+        Refine.Aggr.FixedParent.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "Aggregation::aggr_pair" = none →
+        Refine.Aggr.FixedParent.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "Aggregation::aggr_discharge_binding" = none →
+        Refine.Aggr.FixedParent.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "Aggregation::aggr_child_range" = none →
+        Refine.Aggr.FixedParent.check s ≠ true) ∧
+      (let blob : List UInt8 := List.replicate 32 0 ++ [7, 1] ++ List.replicate 38 0 ++
+        [11, 2] ++ List.replicate 6 0
+       blob.length = 80 ∧ (Refine.Aggr.FixedAllowed.params blob).verifyIdx = 263 ∧
+         (Refine.Aggr.FixedAllowed.params blob).aggrIdx = 523) ∧
+      Refine.Aggr.FixedSamples.check [] = true ∧
+      Refine.Aggr.FixedSamples.check [⟨"Transcript::ch_sample_field", [], []⟩] = false) := by
+  refine ⟨?_, ?_, ?_, ?_, ⟨rfl, rfl, rfl⟩, rfl, rfl⟩
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true, and_assoc] at checked
+    have body := checked.1
+    simp only [Refine.Aggr.FixedEntry.check, Bool.and_eq_true] at body
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match body.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true, and_assoc] at checked
+    have body := checked.2.1
+    simp only [Refine.Aggr.FixedPair.check, Bool.and_eq_true, and_assoc] at body
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match body.2.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true, and_assoc] at checked
+    have body := checked.2.2.1
+    simp only [Refine.Aggr.FixedBinding.check, Bool.and_eq_true, and_assoc] at body
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match body.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true, and_assoc] at checked
+    have body := checked.2.2.2
+    simp only [Refine.Aggr.FixedRangeEntry.check, Bool.and_eq_true, and_assoc] at body
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match body.1
+    rw [missing] at present
+    contradiction
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_parent_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_fixed_parent_controls
 
 end FixedControls
 
