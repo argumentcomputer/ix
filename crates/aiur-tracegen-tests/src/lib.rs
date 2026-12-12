@@ -18,6 +18,12 @@ pub mod depth {
 
 #[cfg(feature = "cuda")]
 #[allow(warnings, clippy::all, clippy::pedantic)]
+pub mod depth_vectorized {
+  include!(concat!(env!("OUT_DIR"), "/depth_vectorized/bundle.rs"));
+}
+
+#[cfg(feature = "cuda")]
+#[allow(warnings, clippy::all, clippy::pedantic)]
 pub mod memory {
   include!(concat!(env!("OUT_DIR"), "/memory/bundle.rs"));
 }

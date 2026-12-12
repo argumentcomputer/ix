@@ -209,3 +209,81 @@ fn compiled_arena_read_circuit_matches_host_population() {
     }
   }
 }
+
+/// Vectorized (`planVersion=4`, K=4 and K=2 with tail-padded active rows and
+/// depth slots) circuits bind compiled CUDA writers, match host population and
+/// `population.cu` byte-for-byte across tiles, and produce valid identical
+/// proofs.
+#[test]
+fn compiled_vectorized_depth_circuits_match_host_and_interpreter() {
+  use aiur::trace::VectorizedChip;
+  aiur::trace::stark::compiled::register(
+    &aiur_tracegen_tests::depth_vectorized::BUNDLE,
+  );
+  let (program, mut trace) = fixture("depth", true);
+  trace.version = 4;
+  trace.vectorized = vec![
+    VectorizedChip { chip: "Depth::fib".into(), lanes: 4 },
+    VectorizedChip { chip: "Depth::even".into(), lanes: 2 },
+    VectorizedChip { chip: "Depth::odd".into(), lanes: 2 },
+  ];
+  let plan = TracePlan::new(&program, trace).unwrap();
+  // `Depth::run(1)` records 13 `fib` rows (K=4 -> 4 phys rows, 3 tail lanes),
+  // 7 `even` rows (K=2 -> 4 phys rows, 1 tail lane), and 6 `odd` rows (K=2 ->
+  // 3 exact phys rows).
+  let entry = "Depth::run";
+  let args = [1u64];
+  let record = program.execute(entry, args.to_vec()).unwrap();
+  let compiled = backend(&plan, "compiled");
+  let (_, tiles, _) = compiled.check_device_tiles(&record).unwrap();
+  for circuit in ["Depth::fib", "Depth::even", "Depth::odd", "Depth::run"] {
+    assert!(
+      tiles
+        .iter()
+        .any(|t| t.circuit == circuit && t.provider == "gpu_codegen"),
+      "{circuit} has no compiled writer"
+    );
+    assert!(
+      tiles
+        .iter()
+        .any(|t| t.circuit == circuit && t.provider == "gpu_interpreter"),
+      "{circuit} has no interpreter comparison"
+    );
+  }
+  for tile in &tiles {
+    assert_eq!((tile.mismatches, tile.noncanonical), (0, 0), "{tile:?}");
+  }
+  let host = backend(&plan, "cpu");
+  let interpreted = backend(&plan, "generated");
+  for rows in [2, 4, 64] {
+    let layout = host.uniform_layout(&record, rows).unwrap();
+    let prove = |b: &Backend<'_, '_>, retention| {
+      b.prove_incremental(
+        &record,
+        entry,
+        &args,
+        &record.output,
+        &layout,
+        retention,
+      )
+      .unwrap()
+    };
+    let expected = prove(&host, Retention::Retain);
+    let expected_bytes = expected.to_bytes().unwrap();
+    host.verify_batch(entry, &args, &record.output, &expected).unwrap();
+    assert_eq!(
+      prove(&interpreted, Retention::Regenerate).to_bytes().unwrap(),
+      expected_bytes,
+      "vectorized depth interpreter mismatch with {rows} rows"
+    );
+    for retention in [Retention::Retain, Retention::Regenerate] {
+      let proof = prove(&compiled, retention);
+      host.verify_batch(entry, &args, &record.output, &proof).unwrap();
+      assert_eq!(
+        proof.to_bytes().unwrap(),
+        expected_bytes,
+        "vectorized depth compiled mismatch with {rows} rows, {retention:?}"
+      );
+    }
+  }
+}

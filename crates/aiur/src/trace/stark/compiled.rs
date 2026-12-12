@@ -289,7 +289,7 @@ pub(super) fn select<B: WitnessField>(
         compiled.name
       ));
     }
-    if circuits[ci] && backend.circuit_lanes[ci] == 1 {
+    if circuits[ci] {
       chosen[ci] = Some(compiled);
     }
   }
@@ -471,15 +471,18 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     rows: usize,
   ) -> Result<Vec<u64>, String> {
     let width = self.system.circuits[ci].main_width;
+    let lanes = self.circuit_lanes[ci];
     let mut starts = vec![];
     let mut first = 0usize;
     for &f in &self.members[ci] {
       starts.push((first, f));
       first += record.queries.tables[f].len();
     }
+    let total_logical = first;
     let mut values = vec![Val::ZERO; rows * width];
-    let fill = |(offset, row): (usize, &mut [Val])| -> Result<(), String> {
-      let index = base + offset;
+    let fill_one = |index: usize,
+                    lane_row: &mut [Val]|
+     -> Result<(&grouping::Placement, u64), String> {
       let (start, function) =
         starts[starts.partition_point(|&(s, _)| s <= index) - 1];
       let query = index - start;
@@ -493,7 +496,9 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           (table, query),
           &mut Vec::new(),
           &mut Vec::new(),
-          |column, value| row[placement.columns[column]] = B::into_stark(value),
+          |column, value| {
+            lane_row[placement.columns[column]] = B::into_stark(value)
+          },
         )
       } else {
         let mut source = Vec::new();
@@ -508,7 +513,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           )
           .map(|()| {
             for (&column, &value) in placement.columns.iter().zip(&source) {
-              row[column] = B::into_stark(value);
+              lane_row[column] = B::into_stark(value);
             }
           })
       };
@@ -518,7 +523,26 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           self.plan.artifact.functions[function].name
         )
       })?;
-      placement.finish(row, multiplicity);
+      Ok((placement, multiplicity))
+    };
+    let fill = |(offset, row): (usize, &mut [Val])| -> Result<(), String> {
+      let phys_index = base + offset;
+      if lanes == 1 {
+        let (placement, multiplicity) = fill_one(phys_index, row)?;
+        placement.finish(row, multiplicity);
+      } else {
+        let lane_width = width / lanes - 1;
+        let logical_base = phys_index * lanes;
+        let logical_end = (logical_base + lanes).min(total_logical);
+        for lane in 0..(logical_end.saturating_sub(logical_base)) {
+          let lane_offset = lane * lane_width;
+          let (placement, multiplicity) = fill_one(
+            logical_base + lane,
+            &mut row[lane_offset..lane_offset + lane_width],
+          )?;
+          placement.finish_lane(row, lane, lane_width, multiplicity);
+        }
+      }
       Ok(())
     };
     #[cfg(feature = "parallel")]
