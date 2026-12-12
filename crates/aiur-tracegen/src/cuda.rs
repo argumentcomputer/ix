@@ -1,19 +1,21 @@
 //! CUDA source for compiled row writers.
 //!
 //! Each compiled circuit becomes one compilation unit with a kernel and an
-//! `extern "C"` launcher. A kernel thread fills whole rows, exactly as the
-//! interpreter's `populate_kernel` does: output row `r` is circuit row
-//! `base + (first + r) % height`, left zero (the launcher clears the tile
-//! first) at or beyond the record's real rows; otherwise the member owning that row is selected by
-//! its `first` row and its function's straight-line body runs over its
-//! recorded query. Slots are local variables; a guarded kernel defines its
-//! slots as zero and assigns them only when its guard is one. Writes go
-//! through the member's placement, followed by the selector, the depth
-//! section (as `fill_depth` in `population.cu` interprets it), the group
-//! writes in order and the multiplicity. Gap limbs' range-table uses are not
-//! counted here: the device record's upload counts them for every device
-//! circuit. A member's query `q` is row `q - offset` of its tables, which a
-//! shard image holds for only some queries.
+//! `extern "C"` launcher. A kernel thread fills whole physical rows, exactly as
+//! the interpreter's `populate_kernel` does: output row `r` is physical circuit
+//! row `base + (first + r) % height`, packing `lanes` consecutive logical rows
+//! (`1` for scalar chips and groups, `K >= 2` for vectorized ungrouped chips),
+//! left zero (the launcher clears the tile first) at or beyond the record's
+//! real rows; otherwise each active lane's owning member is selected by its
+//! `first` row and its function's straight-line body runs over its recorded
+//! query. Slots are local variables; a guarded kernel defines its slots as zero
+//! and assigns them only when its guard is one. Writes go through the member's
+//! placement into the lane's `lane_width` slice, followed by the selector, the
+//! depth section (as `fill_depth` in `population.cu` interprets it), the group
+//! writes in order and the multiplicity at `lanes * lane_width + lane`. Gap
+//! limbs' range-table uses are not counted here: the device record's upload
+//! counts them for every device circuit. A member's query `q` is row
+//! `q - offset` of its tables, which a shard image holds for only some queries.
 //!
 //! The launcher's arguments are those of `aiur_gpu_populate` with the
 //! interpreter's scratch replaced by the circuit's callee slots, and it
@@ -140,7 +142,7 @@ const PRELUDE: &str = r#"#include <cuda_runtime.h>
 using namespace multi_stark_cuda;
 
 // Layouts shared with `crates/aiur/src/trace/stark/gpu.rs` and
-// `crates/aiur/cuda/population.cu` (compiled ABI version 6).
+// `crates/aiur/cuda/population.cu` (compiled ABI version 7).
 struct AiurFunction {
     const uint32_t* code;
     const uint64_t* constants;
@@ -176,7 +178,7 @@ struct AiurCircuit {
     uint32_t member_count;
     uint32_t width;
     uint32_t scratch;
-    uint32_t pad;
+    uint32_t lanes;
 };
 struct AiurPopulationError {
     int32_t code;
@@ -298,10 +300,11 @@ fn bounded(p: &Polynomial, width: usize, modulus: u64) -> bool {
 
 fn depth_bounded(depth: &DepthDescription, width: usize, modulus: u64) -> bool {
   let column = |c: usize| c + 1 < width;
+  let value_width = width.saturating_sub(1);
   depth.column.is_none_or(column)
     && depth.slots.iter().all(|slot| {
-      bounded(&slot.enable, width, modulus)
-        && slot.args.iter().all(|a| bounded(a, width, modulus))
+      bounded(&slot.enable, value_width, modulus)
+        && slot.args.iter().all(|a| bounded(a, value_width, modulus))
         && match &slot.kind {
           DepthSlotKind::Exact => true,
           DepthSlotKind::Gap { limbs } => {
@@ -323,17 +326,28 @@ impl Unit<'_> {
     if circuit.members.is_empty() {
       return Err("no members".into());
     }
+    let lanes = circuit.lanes;
+    if lanes == 0 {
+      return Err("invalid lane count".into());
+    }
+    let width = circuit.width;
+    if !width.is_multiple_of(lanes) || width / lanes < 2 {
+      return Err("circuit width incompatible with lane count".into());
+    }
+    let lane_stride = width / lanes;
+    let lane_width = lane_stride - 1;
+    let mult_base = lanes * lane_width;
     let mut unit =
       Unit { d, closed, callees: vec![], roms: vec![], s: String::new() };
-    let width = circuit.width;
     for (m, member) in circuit.members.iter().enumerate() {
       let function = &d.functions[member.function];
-      if member.columns.iter().any(|&c| c + 1 >= width)
-        || member.selector + 1 >= width
+      if member.columns.iter().any(|&c| c + 1 >= lane_stride)
+        || member.selector + 1 >= lane_stride
         || member.writes.iter().any(|w| {
-          w.column + 1 >= width || !bounded(&w.value, width, d.modulus)
+          w.column + 1 >= lane_stride
+            || !bounded(&w.value, lane_width, d.modulus)
         })
-        || !depth_bounded(&member.depth, width, d.modulus)
+        || !depth_bounded(&member.depth, lane_stride, d.modulus)
       {
         return Err("placement outside the circuit".into());
       }
@@ -349,7 +363,7 @@ impl Unit<'_> {
           return Err("depth slot callee is not a function".into());
         }
       }
-      unit.function(m, function, member, width)?;
+      unit.function(m, function, member)?;
     }
     let slot_count = unit.callees.len() + unit.roms.len();
     if slot_count > MAX_SLOTS {
@@ -379,8 +393,12 @@ impl Unit<'_> {
        const uint64_t threads = uint64_t(gridDim.x) * blockDim.x;\n\
        for (uint64_t r = uint64_t(blockIdx.x) * blockDim.x + threadIdx.x; r < rows; r += threads) {{\n\
        uint64_t* row = output + r * {width}u;\n\
-       const uint64_t index = base + (first + r) % height;\n\
-       if (index >= circuit.real) continue;\n\
+       const uint64_t phys_index = base + (first + r) % height;\n\
+       const uint64_t logical_base = phys_index * {lanes}ull;\n\
+       if (logical_base >= circuit.real) continue;\n\
+       for (uint32_t lane = 0; lane < {lanes}u; ++lane) {{\n\
+       const uint64_t index = logical_base + uint64_t(lane);\n\
+       if (index >= circuit.real) break;\n\
        uint32_t lo = 0, hi = circuit.member_count;\n\
        while (lo + 1 < hi) {{\n\
        const uint32_t mid = lo + (hi - lo) / 2;\n\
@@ -389,17 +407,20 @@ impl Unit<'_> {
        }}\n\
        const uint32_t member = lo;\n\
        const AiurFunction& f = circuit.members[member];\n\
+       uint64_t* lane_row = row + uint64_t(lane) * {lane_width}ull;\n\
+       uint64_t* lane_mult = row + {mult_base}ull + uint64_t(lane);\n\
+       bool ok = false;\n\
        switch (member) {{"
     );
     for m in 0..circuit.members.len() {
       let _ = writeln!(
         s,
-        "case {m}: fill_{m}(f, circuit.callees, arenas, slots, index - f.first - f.offset, index, row, error); break;"
+        "case {m}: ok = fill_{m}(f, circuit.callees, arenas, slots, index - f.first - f.offset, index, lane_row, lane_mult, error); break;"
       );
     }
     let _ = writeln!(
       s,
-      "default: fail(error, ERROR_ENCODING, 0, index); break;\n}}\n}}\n}}\n\n}}  // namespace\n"
+      "default: fail(error, ERROR_ENCODING, 0, index); break;\n}}\nif (!ok) break;\n}}\n}}\n}}\n\n}}  // namespace\n"
     );
     let _ = writeln!(
       s,
@@ -409,7 +430,8 @@ impl Unit<'_> {
        AiurPopulationError* status) {{\n\
        *status = AiurPopulationError{{}};\n\
        if (callee_count != {count}u || circuit->width != {width}u\n\
-           || circuit->member_count != {members}u || height == 0)\n\
+           || circuit->member_count != {members}u\n\
+           || (circuit->lanes > 1u ? circuit->lanes : 1u) != {lanes}u || height == 0)\n\
            return int(cudaErrorInvalidValue);\n\
        cudaError_t result = cudaSetDevice(device);\n\
        if (result != cudaSuccess || rows == 0) return int(result);\n\
@@ -464,8 +486,9 @@ impl Unit<'_> {
     if depth.is_empty() {
       return;
     }
-    let fail =
-      |code: &str| format!("fail(error, {code}, 0u, row_index); return;");
+    let fail = |code: &str| {
+      format!("fail(error, {code}, 0u, row_index); return false;")
+    };
     let _ =
       writeln!(b, "const uint64_t depth = f.depths ? f.depths[query] : 0;");
     if let Some(column) = depth.column {
@@ -559,21 +582,22 @@ impl Unit<'_> {
     self.callees.len() - 1
   }
 
-  /// `fill_{m}`: one member's row. Kernel indices in errors are the
+  /// `fill_{m}`: one member's logical row into `row[0..lane_width]` and its
+  /// multiplicity into `*multiplicity`. Kernel indices in errors are the
   /// function's kernel positions, as in the interpreter.
   fn function(
     &mut self,
     m: usize,
     f: &FunctionDescription,
     member: &aiur::trace::describe::MemberDescription,
-    width: usize,
   ) -> Result<(), String> {
     let mut b = String::new();
     let _ = writeln!(
       b,
-      "// {}\n__device__ __noinline__ void fill_{m}(const AiurFunction& f, const AiurCallee* callees,\n\
+      "// {}\n__device__ __noinline__ bool fill_{m}(const AiurFunction& f, const AiurCallee* callees,\n\
        AiurArenas arenas, const Slots& slots, uint64_t query, uint64_t row_index,\n\
-       uint64_t* __restrict__ row, AiurPopulationError* error) {{\n\
+       uint64_t* __restrict__ row, uint64_t* __restrict__ multiplicity,\n\
+       AiurPopulationError* error) {{\n\
        const uint64_t* __restrict__ recorded = f.rows + query * f.stride;",
       sanitize_comment(&f.name)
     );
@@ -631,8 +655,9 @@ impl Unit<'_> {
       let slots: Vec<String> = (kernel.start..kernel.start + kernel.width)
         .map(|i| format!("s{i}"))
         .collect();
-      let fail =
-        |code: &str| format!("fail(error, {code}, {k}u, row_index); return;");
+      let fail = |code: &str| {
+        format!("fail(error, {code}, {k}u, row_index); return false;")
+      };
       for slot in &slots {
         let _ = writeln!(b, "uint64_t {slot} = 0;");
       }
@@ -842,7 +867,10 @@ impl Unit<'_> {
     for w in &member.writes {
       let _ = writeln!(b, "row[{}] = {};", w.column, polynomial(&w.value));
     }
-    let _ = writeln!(b, "row[{}] = f.multiplicities[query];\n}}\n", width - 1);
+    let _ = writeln!(
+      b,
+      "*multiplicity = f.multiplicities[query];\nreturn true;\n}}\n"
+    );
     self.s.push_str(&b);
     Ok(())
   }

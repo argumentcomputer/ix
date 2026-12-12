@@ -45,6 +45,16 @@ fn main() {
       if depth {
         program.track_depth(&trace).expect("the fixture tracks depth");
       }
+      if tag == "depth" {
+        let mut vectorized = trace.clone();
+        vectorized.version = 4;
+        vectorized.vectorized = vec![
+          aiur::trace::VectorizedChip { chip: "Depth::fib".into(), lanes: 4 },
+          aiur::trace::VectorizedChip { chip: "Depth::even".into(), lanes: 2 },
+          aiur::trace::VectorizedChip { chip: "Depth::odd".into(), lanes: 2 },
+        ];
+        build_bundle("depth_vectorized", &program, vectorized);
+      }
       build_bundle(tag, &program, trace);
     }
     let (arena_program, arena_trace) = arena_fixture::build();
