@@ -1,3 +1,7 @@
+import IxCCAiur.Compression.Refine.Aggr.FixedBudget
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveChoice
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrWitness
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrLocal
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverChecked
@@ -36,13 +40,16 @@ import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.MultiStarkAggrPcd
 
-/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (282 roots)
+/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (334 roots)
 
 Pins the full definitional closure (every definition, inductive, constructor, recursor, and
-statement type — excluding theorem proofs) of the 282 compiled-IxVM end-to-end headline roots across:
+statement type — excluding theorem proofs) of the 334 compiled-IxVM end-to-end headline roots across:
 * `StreamBindings` and `StreamDriver` (per-chip driver bounds from linked FIR evidence),
-* `CompiledIxVMAggrExtract`, `CompiledIxVMOuterAggrExtract`, `CompiledIxVMAggrChecks`, `CompiledIxVMAggrLocal` and `CompiledIxVMAggrWitness` (whole-batch witness trees),
-* `CompiledIxVMRecursiveQrom` (single-output shared-QRO composition under child knowledge),
+* `CompiledIxVMAggrExtract`, `CompiledIxVMOuterAggrExtract`, `CompiledIxVMAggrChecks`, `CompiledIxVMAggrLocal`, `CompiledIxVMAggrWitness` and `CompiledIxVMAggrExecution` (whole-batch witness trees),
+* `CompiledIxVMGuarded` (guarded field soundness through the compiled driver),
+* `FixedChild`, `CompiledIxVMFixedGate`, `FixedSource`, `FixedRecursive`, `FixedClaims`, `FixedDispatch`, `FixedKeyDigest`, `FixedBatch`, `FixedPolicy` and `FixedBudget` (fixed leaf model,
+  source call transfer and recursive child recovery from observed calls),
+* `CompiledIxVMRecursiveQrom` and `CompiledIxVMRecursiveChoice` (single-output shared-QRO composition and measured-output decoding),
 * `Refine.EndToEnd.CompiledIxVM128` (124-bit single-run and 123-bit two-run compiled IxVM `VSet`
   soundness & `no-False` headlines, default `2^39` and parametric `rowCap ≤ 2^39`),
 * `Refine.EndToEnd.CompiledIxVMAggrE2E` (123-bit depth-`d` compiled-IxVM-in-aggregation PCD
@@ -97,7 +104,7 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CompiledIxVMClosureManifest
 
-/-- All 282 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
+/-- All 334 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
 3-stage outer STARK/EP1/constructive `LeanTiling2V1`, narrow `CompressWrap`/`FixedHop` refinements
 with kernel-checked table typing, multi-hop up to 8-hop including concrete `NarrowCW`/`NarrowFixedHop`
 wired shipped capstones, single-final-proof outer-to-inner recursive extraction, 4-stage Frontend
@@ -142,12 +149,63 @@ def roots : Array Lean.Name := #[
   ``Refine.EndToEnd.CompiledIxVMAggrChecks.outer_of_frontier,
   ``Refine.EndToEnd.CompiledIxVMAggrChecks.graph_of_visits,
   ``Refine.EndToEnd.CompiledIxVMAggrChecks.extract_of_observations,
+  ``Refine.EndToEnd.CompiledIxVMAggrExecution.ChildResult.family,
+  ``Refine.EndToEnd.CompiledIxVMAggrExecution.checkEntry_spec,
+  ``Refine.EndToEnd.CompiledIxVMAggrExecution.checkedBatch_of_verified,
+  ``Refine.EndToEnd.CompiledIxVMAggrExecution.children_of_execution,
+  ``Refine.EndToEnd.CompiledIxVMAggrExecution.execution_of_verified,
+  ``Refine.EndToEnd.CompiledIxVMAggrExecution.observations_of_deployed,
+  ``Refine.EndToEnd.CompiledIxVMGuarded.compiledIxVM_guarded_withCap_133,
+  ``WireBridge.FixedChild.pinnedWeak_of_accepts,
+  ``WireBridge.FixedChild.pinned_of_domain,
+  ``WireBridge.FixedChild.pinned_of_log23,
+  ``WireBridge.FixedChild.reject_claim_change,
+  ``Refine.EndToEnd.CompiledIxVMFixedGate.gates_of_imported,
+  ``Refine.StarkVerifier.FixedSource.transfer,
+  ``Refine.StarkVerifier.FixedSource.rows,
+  ``Refine.StarkVerifier.FixedSource.count,
+  ``Refine.StarkVerifier.FixedSource.pairs,
+  ``Refine.Aggr.FixedLoader.load_sys_one,
+  ``Refine.Aggr.ChildObserved.single,
+  ``Refine.Aggr.FixedRecursive.extract_lenient,
+  ``Refine.Aggr.FixedRecursive.extract_pinned,
+  ``Refine.Aggr.FixedRecursive.result,
+  ``Refine.Aggr.FixedClaims.leaf,
+  ``Refine.Aggr.FixedClaims.recursive,
+  ``Refine.Aggr.FixedDispatch.leaf,
+  ``Refine.Aggr.FixedDispatch.recursive,
+  ``Refine.Aggr.FixedKeyDigest.eq_of_obs,
+  ``Refine.Aggr.FixedBatch.entry,
+  ``Refine.Aggr.FixedBatch.body,
+  ``Refine.Aggr.FixedBatch.canonical_size,
+  ``Refine.Aggr.FixedBatch.canonical,
+  ``Refine.Aggr.FixedBatch.pinned,
+  ``Refine.Aggr.FixedBatch.tableDigest_eq,
+  ``Refine.Aggr.FixedBatch.extract,
+  ``Refine.Aggr.FixedBatch.calculations,
+  ``Refine.Aggr.FixedMaps.circuit,
+  ``Refine.Aggr.FixedLookup.lookup,
+  ``Refine.Aggr.FixedRomPull.result,
+  ``Refine.Aggr.FixedInputs.pull,
+  ``Refine.Aggr.FixedWeights.weights,
+  ``Refine.Aggr.FixedPolicy.widths,
+  ``Refine.Aggr.FixedPolicy.tableFacts,
+  ``Refine.Aggr.FixedPolicy.extract,
+  ``Refine.Aggr.FixedBudget.result,
+  ``Refine.Aggr.FixedBudget.extract,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom_eight,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.noChild_le,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.public_decoder,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.iff_of_public,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.UniformChain.step_of_public,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.of_noChild,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine.exact_decoder,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine.minimum_cover,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.menuSize_one_iff,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ambiguityFactor_bounds,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.iff_of_feasible_choice,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.UniformChain.step_of_minimum_cover,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.eight_hop_sub_one,
   -- Compiled IxVM 124b/123b leaf & two-run headlines
   ``Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124,
@@ -413,6 +471,7 @@ def roots : Array Lean.Name := #[
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_outerExtract_finding49_keyAndPinBinding,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_qrom_stack_and_batchLogDeg23,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_stream_and_extraction_controls,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_child_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_sq8Coherence_bidirectionalClaim_and_row11
 ]
 
@@ -420,7 +479,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "17f4815dee4f337074c7efbbe98d1b53b40fd4a46ff1d522970641d4e715057e"
+def pinnedDigest : String := "3880fbcb99db8370388f0b8151c397e6682399f9c178287537876950ce3f754b"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

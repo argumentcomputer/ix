@@ -5,7 +5,7 @@ import Ix.RoleBinding.ArtifactAudit
 import Ix.SpecDigest.Audit
 
 /-! This host boundary retains the existing exact BLAKE3 and proved TagN
-runtime rulings. No new runtime assumption or partial-code allowance. The
+runtime rulings. V2 additionally checks the K16 compiler cache selector. The
 additional closure derives canonical roots and the current specification,
 encodes/decodes the separate host envelope, and compares replayed identities.
 The current specification's frozen-value guards are imported here
@@ -79,18 +79,39 @@ helpers or their specializations; every execution allowance is unchanged. -/
 -- and 1 ruled csimp (`42 -> 43`).
 -- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
 -- add 30 compiled functions, 1 inherited csimp (`9 -> 10`), and 6 ruled csimps (`43 -> 49`).
--- Add the opt-in v2 issuance and replay roots. The 130 additional compiled
--- functions include the framing, binder completeness and sharing checks.
--- The inherited and ruled execution counts and allowances are unchanged.
+-- Keep v1 under its original rulings. Only v2 reaches the compiler's
+-- K16 sharing pass. Its csimp replacements must pass the same axiom check.
 /-- info: runtime closure of [Ix.HostAdmission.certify,
- Ix.HostAdmission.verifyAddressed,
- Ix.HostAdmission.V2.issue,
- Ix.HostAdmission.V2.verifyAddressed]: 9422 compiled functions; inherited externs 130, implemented_by 0, unsafe 43, csimp 10; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
+ Ix.HostAdmission.verifyAddressed]: 9292 compiled functions; inherited externs 130, implemented_by 0, unsafe 43, csimp 10; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
-  Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.certify, ``Ix.HostAdmission.verifyAddressed,
-    ``Ix.HostAdmission.V2.issue, ``Ix.HostAdmission.V2.verifyAddressed]
+  Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.certify, ``Ix.HostAdmission.verifyAddressed]
     #[`Init, `Std] Ix.RoleBinding.Artifact.Audit.rulings
+
+-- Pin the exact generated implementation pair of the sharing interner's
+-- pointer hint. The hint selects a bucket. A hit also requires structural
+-- equality of the retained expression (Ix.Sharing.Exact.ExprCache.get?).
+-- Check the implementing body itself, including the argument and result,
+-- so this exception cannot cover any other code under the same name.
+open Lean in
+/-- info: runtime closure of [Ix.HostAdmission.V2.issue,
+ Ix.HostAdmission.V2.verifyAddressed]: 10682 compiled functions; inherited externs 136, implemented_by 0, unsafe 44, csimp 17; ruled assumed 6, computed_field 31, implemented_by 2, csimp 73 -/
+#guard_msgs (whitespace := lax) in
+run_cmd do
+  let env ← getEnv
+  let base := mkPrivateNameCore `Ix.Sharing.Exact.Basic ``Ix.Sharing.Exact.exprPtr
+  let source := base.str "unsafe_impl_2"
+  let target := base.str "unsafe_1"
+  let ty := mkConst ``Ixon.Expr
+  let body := mkLambda `e .default ty (mkApp2 (mkConst ``ptrAddrUnsafe [.zero]) ty (mkBVar 0))
+  unless Compiler.getImplementedBy? env source == some target &&
+      ((env.find? target).bind (·.value?)) == some body do
+    throwError "sharing cache selector differs from the audited pointer hint"
+  let r := Ix.RoleBinding.Artifact.Audit.rulings
+  Ix.Kernel.Audit.checkRuntimeWith
+    #[``Ix.HostAdmission.V2.issue, ``Ix.HostAdmission.V2.verifyAddressed] #[`Init, `Std]
+    { r with csimpModules := r.csimpModules.push `Ix.Sharing
+             implementations := r.implementations.push (source, target) }
 
 #guard_kernel_axioms Ix.HostAdmission.Merkle.next_length_lt [propext, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Merkle.tree_some_of_nonempty [propext, Quot.sound]

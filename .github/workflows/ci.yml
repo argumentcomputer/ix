@@ -336,6 +336,7 @@ jobs:
               - '.github/actions/**'
             ixcc-aiur:
               - 'Scripts/CheckClaimTheorems.lean'
+              - 'Scripts/CheckIxvmChildKeys.lean'
               - 'docs/claims.md'
               - 'docs/claim-binders.md'
               - 'Ix/Cli/CatalogAggregate.lean'
@@ -1291,7 +1292,7 @@ jobs:
       - name: Build formal packages, exporters and check drivers
         run: |
           lake build --wfail \
-            ix formal-keys fri-security verify-multistark formal-aiur-tests formal-aggregate-tests formal-checks formal-package-tests \
+            ix formal-keys +Ix.Cert.Security.LookupWidths:o.export fri-security verify-multistark formal-aiur-tests formal-aggregate-tests formal-checks formal-package-tests \
             aiur/Aiur ixvm_a/IxVM_A multiStark/MultiStark \
             aiur/aiur_tests aiur/execution_tests aiur/trace_tests \
             aiur/u32_tests aiur/library_tests aiur/grouping_example aiur/depth_example \
@@ -1854,8 +1855,14 @@ jobs:
           lake -d IxCCAiur build IxCCAiur IxCCAiur.BigNatWord32Shift IxCCAiur.RawVerifierBody IxCCAiur.CompressionIntrinsicsStarkWireProof IxCCAiur.Frontend.Schedule IxCCAiur.IxVM.PureVerify IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.EvalSound IxCCAiur.IxVM.PrimEqnsBridge IxCCAiur.IxVM.WireLift IxCCAiur.IxVM.VerifySemantics IxCCAiur.IxVM.AxiomsTreeSemantics IxCCAiur.IxVM.ConsistencyCorollary IxCCAiur.IxVM.ConditionalSound IxCCAiur.IxVM.PartitionGlue IxCCAiur.IxVM.RuntimeAudit IxCCAiur.IxVM.Schedule IxCCAiur.InlineFuseDriverBridge IxCCAiur.BoundSound IxCCAiur.CodecBytesBoundSound IxCCAiur.CertifiedBindings23 IxCCAiur.BigNatWholeProof IxCCAiur.BigNatChainBridge IxCCAiur.ParamsEntrySound IxCCAiur.IxVMCertChain IxCCAiur.LinkPasses IxCCAiur.CertifiedBuild IxCCAiur.ClosureManifest IxCCAiur.Translate.PureVerifyBridge IxCCAiur.Translate.Slice.Root ixcc-aiur ixvm-translate ixvm-translate-check IxCCAiurCompression IxCCAiurExamples IxCCAiurRefine IxCCAiur.IxVM.CompiledEndToEnd IxCCAiur.IxVM.CompiledDriverBridge IxCCAiur.GeneralDriverSound IxCCAiur.Compression.PipelineClosureManifest IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest IxCCAiur.Compression.Refine.EndToEnd.NonVacuityWitnesses IxCCAiur.Compression.Refine.EndToEnd.Together
       - name: Check CLI theorem citations and the claim binder inventory
         run: |
-          lake -d IxCCAiur build IxVM_A_Refinement.Endpoint.ConditionalShards IxVM_A_Refinement.Endpoint.EvalSound Ix.Cert.MultiStark.BatchLogDeg23 Ix.Cert.MultiStark.OuterZkSound Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.EndToEnd Ix.HostAdmission.Theorems Ix.Cert.CompileCorrectProof Ix.Cert.Security.GuardedField Ix.Cert.Security.GuardedCounts Ix.Cert.ProgramBridge.OuterTiling2Sound IxCCCorrect.Ep1Bridge.Shipped
+          lake -d IxCCAiur build IxVM_A_Refinement.Endpoint.ConditionalShards IxVM_A_Refinement.Endpoint.EvalSound Ix.Cert.MultiStark.BatchLogDeg23 Ix.Cert.MultiStark.OuterZkSound Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.EndToEnd Ix.HostAdmission.Theorems Ix.Cert.CompileCorrectProof Ix.Cert.Security.GuardedField Ix.Cert.Security.GuardedCounts Ix.Cert.Security.GuardedArity Ix.Cert.ProgramBridge.OuterTiling2Sound IxCCCorrect.Ep1Bridge.Shipped
           lake -d IxCCAiur env lean Scripts/CheckClaimTheorems.lean
+      - name: Check fixed child proofs, the child-key diagnostic and zero-weight refusal
+        run: |
+          lake -d IxCCAiur build Ix.Cli.FormalKeys Ix.Cert.Aggr.FixedIxvmKey \
+            IxCCAiur.Compression.Refine.Aggr.FixedBudget \
+            IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
+          lake -d IxCCAiur env lean -DwarningAsError=true Scripts/CheckIxvmChildKeys.lean
       - name: Exercise the general certified-build gate
         run: bash IxCCAiur/tests/general-certified-gate.sh
       - name: Exercise the certified compiled-IxVM gate

@@ -1,3 +1,4 @@
+import IxCCAiur.IxVM.PinChecks
 import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.VerifySemantics
 import IxCCAiur.IxVM.ConditionalSound
@@ -1074,41 +1075,6 @@ open Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
 open Aiur.Tiling (trimZeros)
 open Aiur.Tiling.Bridge (encode Shaped)
 open Aiur.Tiling.Grouped (allChips)
-
-/-- The eight scalar `.field` wire arguments for an 8-word `--params-entry` entry
-`IxVM::verify_claim(d0..d7 : G) -> ()`. -/
-def digestFieldWires (d : Digest8) : List (Aiur.WireValue Fp) :=
-  (List.ofFn d).map fun x => ⟨.field, [x]⟩
-
-/-- Source message of an 8-scalar-field entry `entry(d0..d7 : G) -> ()`. -/
-def fields8EntryMessage (entry : String) (d : Digest8) : Aiur.Circuit.Message Fp :=
-  ⟨entry, digestFieldWires d, unitWireFp⟩
-
-/-- Root message of an 8-scalar-field entry in `cert.compiled.system`. -/
-def fields8RootMessage {source : Generic.Source Fp} {entry : String}
-    {id : String → Except String Nat} (cert : CompiledCertOf source entry id) (d : Digest8) :
-    Aiur.Circuit.Message Fp :=
-  Erasure.message cert.compiled.system (fields8EntryMessage entry d)
-
-/-- Runnable root-message check for an 8-scalar-field `--params-entry` entry
-`entry(d0..d7 : G) -> ()` evaluated at the zero digest. -/
-def rootChecksFields8B {source : Generic.Source Fp} {entry : String}
-    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
-    (callableId : String → Nat) (idx : ℕ) : Bool :=
-  !cert.cfg.recursive entry &&
-    !cert.cfg.names.contains entry &&
-    (match cert.compiled.system.findChip? entry with
-      | some target =>
-        decide (Erasure.messageShape (fields8EntryMessage entry zeroDigest) =
-          Erasure.signature target)
-      | none => true) &&
-    shapedCheckFast (Depth.system cert.cfg cert.prepared.system) (allChips cert.plan) callableId
-      (fields8RootMessage cert zeroDigest) (2 ^ 63) &&
-    (match (Depth.system cert.cfg cert.prepared.system).checkContext
-        (Erasure.rawROM ⟨[]⟩) (fields8RootMessage cert zeroDigest) with
-      | .ok () => true
-      | .error _ => false) &&
-    callableId entry == idx
 
 private theorem layout_field (decls : Aiur.Declarations) :
     decls.layout .field = .ok .field := by

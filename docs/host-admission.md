@@ -85,19 +85,28 @@ this identity. Referenced blob identities are committed by their record
 bytes, and admission authenticates all provided blobs.
 
 Both versions bind the kernel reading of the exact records. V1 does not
-check binder completeness. V2 additionally requires complete, locally
-canonical binder data, canonical mode bytes and distinct sharing entries
-that each denote a repeated subterm of the expression roots. Missing binder
-blocks or unrelated sharing entries cause v2 issuance and replay to fail
-(exit 3). These checks concern data layout. They do not prove that an
-annotation is true.
+check binder completeness. V2 also requires complete, locally canonical
+binder data and canonical mode bytes. These checks concern data layout.
+They do not establish the truth of an annotation.
 
-The v2 sharing check interns nodes by structure and counts occurrences on
-the DAG, saturating counts at two. A compiler may allocate a slot and still
-inline every occurrence. A repeated subterm qualifies even when the slot
-has no references in the final encoding. Neither version enforces a unique
-sharing layout or establishes compiler provenance. Two records with the
-same kernel reading can still have different addresses. See [Ixon](Ixon.md).
+V2 recomputes sharing from the decoded expression roots with the compiler's
+frozen K16 rule. It compares the whole record, including slot order and each
+inline or referenced occurrence. This permits unused slots only where the
+compiler produces them. It refuses an altered layout on issuance and replay
+(exit 3).
+
+The closed-proof writer uses its own layout for role evidence. When the
+authenticated role table designates a record as evidence, V2 looks up its
+normalized body in the local committed evidence set. A match requires the
+exact committed bytes, including the binder section. Ordinary declarations
+with the same roots still require K16. The remaining evidence records also
+use K16. The check does not establish compiler provenance or a unique address
+for every kernel reading. See [Ixon](Ixon.md).
+
+The [runtime audit](../Ix/HostAdmission/Audit.lean) checks V1 separately.
+For V2 it checks the K16 optimization theorems and the exact implementation
+of the sharing cache's pointer hint. The hint selects a bucket. The cache
+requires structural equality with the stored expression before using a hit.
 
 The default host envelope is `IXHC` version 1. It does not change shared
 Claim/Proof format 4, the `.ixe` envelope, or IxVM public inputs.

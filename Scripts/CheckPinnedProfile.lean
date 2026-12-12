@@ -1,14 +1,16 @@
 import Ix.Cli.FormalKeys
 import Ix.Cert.MultiStark.BatchLogDeg23
+import Ix.Cert.Security.LookupWidths
 
 /-! Reproduce the IX-20 key-only checks. Both pinned keys have fixed traces,
 pass the field and weight gates, and fail the single-arity channel test.
+The template-key families have a separated top width of 140 words.
 Neither proof degrees nor statement multiplicities can be inferred from keys. -/
 
 open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark CertiFri.Stark.Model
   CertiFri.Qrom CertiFri.Exec.Stark CertiFri.P3.GoldilocksExt3
   Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
-  Ix.Cli.FormalKeys
+  Ix.Cli.FormalKeys Ix.Cert.Security
 
 private def readPinned (name pkgPath vkPath : String) : IO ByteArray := do
   let p ← pinned name
@@ -22,18 +24,33 @@ private def readPinned (name pkgPath vkPath : String) : IO ByteArray := do
   IO.println s!"{name} package {identity}, key {digest}"
   return vk
 
-private def checkProfile (name : String) (vk : ByteArray) : IO Unit := do
+private def checkProfile (name : String) (vk : ByteArray) (cut : Nat) : IO Unit := do
   let some k := decodeKey vk | throw (IO.userError s!"{name} decoding failed")
   let some sys := k.toPinnedSystem | throw (IO.userError s!"{name} has no pinned system")
+  let some fam := (templateKey k).toPinnedSystem
+    | throw (IO.userError s!"{name} has no template-key system")
+  let wide := fam.circuits.foldl (fun n c =>
+    n + (c.graph.lookups.filter fun l => l.args.size == 140).size) 0
+  IO.println s!"{name} template family has {wide} lookup sites of width 140, cutoff {cut}"
   let B := ixVmC2p23Bounds k
   let profile := (aiurProfile k).bounds
+  -- Each pair from the Johnson list contributes once to the pinning term.
+  let pinOk (bits listSize rows : Nat) :=
+    decide (4 * 2 ^ bits * (listSize.choose 2 * rows) ≤ 3 * Goldilocks.order ^ 3)
   let tests := [
     ("keyOk", keyOk k, true),
     ("keyedBaseOk", keyedBaseOk k, true),
     ("keyedPlainOk", keyedPlainOk k, true),
     ("keyedWeightOk", keyedWeightOk k, true),
+    ("statementChecks", (aiurProfile k).statementChecks, false),
+    ("hpin(aiurProfile,128,L=5)", pinOk 128 5 profile.rows, true),
+    ("hpin(aiurProfile,133,L=7)", pinOk 133 7 profile.rows, false),
+    ("hpin(ixVmC2p23Bounds,133,L=7)", pinOk 133 7 B.rows, true),
     ("noFixedOk", noFixedOk k, false),
     ("keyIxVmC2p23ShapeOkB", keyIxVmC2p23ShapeOkB k, true),
+    (s!"lookupWidthsOk({cut},140)", lookupWidthsOk fam cut 140, true),
+    (s!"lookupWidthsOk({cut - 1},140)", lookupWidthsOk fam (cut - 1) 140, false),
+    ("nine width-140 lookup sites", wide == 9, true),
     ("systemArityOk", systemArityOk (keyChans sys) sys, false),
     ("keyedBalanceOk", keyedBalanceOk k, false),
     ("balanceKeyOk(aiurProfile)", balanceKeyOk Goldilocks.order profile sys, false),
@@ -52,6 +69,6 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "rebuild ix and formal-keys after changing tools/formal-aiur.keys")
   let x ← readPinned compiledIxvmProgram vm vmKey
   let y ← readPinned compiledAggrProgram aggr aggrKey
-  checkProfile compiledIxvmProgram x
-  checkProfile compiledAggrProgram y
+  checkProfile compiledIxvmProgram x 70
+  checkProfile compiledAggrProgram y 79
   IO.println "Pinned profile reproduced. Both keys fail the integer channel check."

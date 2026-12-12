@@ -3,6 +3,7 @@ import IxCK.Kernel.Audit.ClosureManifest
 import Ix.Cert.Security.SecurityAudit
 import Ix.Cert.Security.GuardedField
 import Ix.Cert.Security.GuardedCounts
+import Ix.Cert.Security.GuardedArity
 
 /-! # Definitional Closure Manifest of the Ix Release `0.5` Security Audit Stack
 
@@ -13,12 +14,13 @@ discharged directly from `Pinned.keyOk`), pre-adversary honest classical keygen 
 1-shard transparent & hiding outer compact QROM (`OuterCompact.outerKeyCheck{,PinnedVk}` /
 `OuterCompact.outerZkKeyCheck{,PinnedVk}`),
 tightened `≤ 2^23` concrete-bridge standard-QRO (`64.0b`, `BatchLogDegLE 23` + `hpreH`), concrete
-Ix shape-ceiling discharge, guarded field, trimmed integer and memo byte-ROM reductions and
-constructive negative controls.
+Ix shape-ceiling discharge, guarded field, trimmed integer and memo byte-ROM reductions,
+exact raw integer counts for separated widths and constructive negative controls.
 
 Also verifies via `#guard_module_axioms` that every safe declaration in
-`Ix.Cert.Security.SecurityAudit`, `Ix.Cert.Security.GuardedField` and
-`Ix.Cert.Security.GuardedCounts` depends solely on `[propext, Classical.choice, Quot.sound]`.
+`Ix.Cert.Security.SecurityAudit`, `Ix.Cert.Security.GuardedField`,
+`Ix.Cert.Security.GuardedCounts`, `Ix.Cert.Security.LookupWidths` and
+`Ix.Cert.Security.GuardedArity` depends solely on `[propext, Classical.choice, Quot.sound]`.
 
 Updating (only with a reviewed change to Release `0.5` security statements): build with
 `IX_RELEASE05_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-05-closure-manifest.txt`,
@@ -29,6 +31,8 @@ update `pinnedDigest` below with the reported SHA-256 digest, and commit both.
   Ix.Cert.Security.SecurityAudit
   Ix.Cert.Security.GuardedField
   Ix.Cert.Security.GuardedCounts
+  Ix.Cert.Security.LookupWidths
+  Ix.Cert.Security.GuardedArity
 
 namespace Ix.Cert.Security.ClosureManifest
 
@@ -42,6 +46,10 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Security.guarded_balance_iff,
   ``Ix.Cert.Security.guarded_weight_le_of_keyedWeight,
   ``Ix.Cert.Security.guardedTrimmed_soundness_133,
+  ``Ix.Cert.Security.mem_aboveCut,
+  ``Ix.Cert.Security.aboveCut_tableBalance,
+  ``Ix.Cert.Security.guardedArity_soundness_133,
+  ``Ix.Cert.Security.publicWidthsOk_of_accepts,
   ``Ix.Cert.Security.release05_inner_default_ok,
   ``Ix.Cert.Security.release05_ep1_balanced_ok,
   ``Ix.Cert.Security.negControl_release05_rejects_unpinned,
@@ -138,7 +146,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/release-05-closure-manifes
 
 /-- The SHA-256 digest of the manifest's text (populated on first build with
 `IX_RELEASE05_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-05-closure-manifest.txt`). -/
-def pinnedDigest : String := "3d323f5a442369097aab4d2e67fab61db71e003622557a3702e535af9dbae4ae"
+def pinnedDigest : String := "b00e75bacea6a94ef8c0f91b896c9f77dbcf57412aa510619c5add5151620f74"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

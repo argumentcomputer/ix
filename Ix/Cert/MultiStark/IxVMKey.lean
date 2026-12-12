@@ -1,4 +1,4 @@
-import Ix.Cert.MultiStark.KeyOfPlan
+import Ix.Cert.MultiStark.CallableId
 import IxVM_A.CompiledCert
 
 /-! # The IxVM verifying key computed from a compiled certificate
@@ -24,12 +24,6 @@ open CertiFri.P3.Wire (Key)
 
 /-- The callable number of `IxVM_A.entry` in the pinned IxVM key. -/
 def entryIndex : Nat := 0
-
-/-- The callable numbering a certificate groups by: positions among the callables of `bc`,
-failing for an unknown name. -/
-def buildIdOf (bc : Bytecode IxVM_A.F) (name : String) : Except String Nat :=
-  if (callableNamesOf bc).contains name then pure ((callableNamesOf bc).idxOf name)
-  else throw s!"unknown grouped callable {name}"
 
 /-- **A certificate of `IxVM_A.source` with the exporter's grouping plan**, failing closed unless
 the plan certificate and the depth plan checks pass. -/

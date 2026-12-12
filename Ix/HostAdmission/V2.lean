@@ -1,6 +1,7 @@
 module
 
 public import Ix.HostAdmission
+public import Ix.Sharing.Exact
 
 /-! Optional IXHC v2 envelope. The replay caller supplies the trusted checker
 identity, limits and pin mode independently. Untrusted bytes never select a
@@ -53,84 +54,56 @@ def header (checker : Address) (limits : Limits) (pins : RolePins) :
     | none => putU8 0
     | some n => putU8 1 *> putU64LE n.toUInt64
 
-/-- An interned expression. Children precede parents and are represented by
-indices, so equality of node keys never unfolds a shared expression. -/
-inductive Node where
-  | leaf (e : Ixon.Expr)
-  | app (f a : Nat)
-  | lam (t b : Nat)
-  | all (t b : Nat)
-  | letE (nonDep : Bool) (mode : Ixon.LetMode) (t v b : Nat)
-  | prj (i j : UInt64) (v : Nat)
-  deriving BEq, Hashable
+/-- The frozen compiler rule works on the expression roots and clears
+binder sections, which are indexed by the old table. -/
+def normalizedBody (c : Ixon.Constant) (limits : Ix.Sharing.Exact.Limits) :
+    Except Error Ixon.Constant :=
+  (Ix.Sharing.Exact.normalizeConstantSharingTiered .tagN c limits).mapError fun e =>
+    .identity s!"v2 sharing normalization failed ({e})"
 
-structure Dag where
-  ids : Std.HashMap Node Nat := {}
-  nodes : Array Node := #[]
+/-- Role evidence is written by the separate closed-proof writer. Index
+the committed records by their normalized bodies so *only* the committed
+encoding can serve as evidence for each such body. An ordinary theorem
+with the same expression roots still uses the compiler layout. Never take this table from input. -/
+def evidenceEncodings : Except Error (Std.HashMap ByteArray ByteArray) := do
+  let mut encodings : Std.HashMap ByteArray ByteArray := {}
+  for (_, c) in ← Ix.Kernel.Reader.evidenceRecords.mapError Error.encoding do
+    let key := Ixon.serConstant (← normalizedBody c {})
+    let raw := Ixon.serConstant c
+    if let some old := encodings[key]? then
+      unless old == raw do throw (.identity "conflicting committed evidence encodings")
+    encodings := encodings.insert key raw
+  return encodings
 
-def intern (key : Node) : StateT Dag Option Nat := do
-  if let some n := (← get).ids[key]? then return n
-  let n := (← get).nodes.size
-  modify fun d => { ids := d.ids.insert key n, nodes := d.nodes.push key }
-  return n
+/-- Match the complete wire encoding, including table order and the exact
+positions of references. Ordinary records retain their binder data. -/
+def checkSharing (limits : Limits) (isProof : Bool) (c : Ixon.Constant) (raw : ByteArray) :
+    Except Error Bool := do
+  let normalized ← normalizedBody c {
+    maxDepth := limits.maxDepth, maxOutputBytes := limits.maxRecordBytes }
+  if isProof then
+    if let some committed := (← evidenceEncodings)[Ixon.serConstant normalized]? then
+      return raw == committed
+  return raw == Ixon.serConstant { normalized with binders := c.binders }
 
-/-- Resolve references only to already processed table entries. -/
-def indexExpr (table : Array Nat) : Ixon.Expr → StateT Dag Option Nat
-  | .app f a => do intern (.app (← indexExpr table f) (← indexExpr table a))
-  | .lam t b => do intern (.lam (← indexExpr table t) (← indexExpr table b))
-  | .all t b => do intern (.all (← indexExpr table t) (← indexExpr table b))
-  | .letE n m t v b => do
-    intern (.letE n m (← indexExpr table t) (← indexExpr table v) (← indexExpr table b))
-  | .prj i j v => do intern (.prj i j (← indexExpr table v))
-  | .share n => do liftM table[n.toNat]?
-  | e => intern (.leaf e)
-
-def buildDag (c : Ixon.Constant) : StateT Dag Option (Array Nat × Array Nat) := do
-  let mut table := #[]
-  let mut seen : Std.HashSet Nat := {}
-  for e in c.sharing do
-    let n ← indexExpr table e
-    guard (!seen.contains n)
-    seen := seen.insert n
-    table := table.push n
-  return (table, ← c.info.binderRoots.mapM (indexExpr table))
-
-def bump (counts : Array Nat) (amount id : Nat) : Array Nat :=
-  counts.modify id fun n => min 2 (n + amount)
-
-/-- Every sharing entry must denote a distinct repeated subterm of the
-expanded roots. The compiler can inline every occurrence despite allocating
-a slot. Count occurrences on the DAG, saturating at two, without expansion.
-This condition does not prescribe a unique sharing layout. -/
-def validSharing (c : Ixon.Constant) : Bool := Id.run do
-  if c.sharing.isEmpty then return true
-  let some ((table, roots), dag) := buildDag c {} | return false
-  let mut counts := roots.foldl (fun acc n => bump acc 1 n) (Array.replicate dag.nodes.size 0)
-  for k in [:dag.nodes.size] do
-    let i := dag.nodes.size - k - 1
-    let amount := counts[i]?.getD 0
-    if let some node := dag.nodes[i]? then
-      match node with
-      | .leaf _ => pure ()
-      | .prj _ _ v => counts := bump counts amount v
-      | .app x y | .lam x y | .all x y =>
-        counts := bump (bump counts amount x) amount y
-      | .letE _ _ t v b =>
-        counts := bump (bump (bump counts amount t) amount v) amount b
-  return table.all (fun n => counts[n]? == some 2)
-
-/-- Additional v2 record policy. This checks annotation shape and sharing
-reachability. It gives no semantic interpretation to annotations and does
-not require the compiler's particular choice of sharing. Admission already
-authenticated and bounded each record. Ignore any materialized cache. -/
+/-- V2 checks the authenticated bytes again independently of the materialized
+cache. It checks annotation shape without assigning meaning to annotations. -/
 def checkRecords (artifact : Ixon.Env) (limits : Limits) : Except Error Unit := do
+  -- The authenticated binding section determines a record's use. The
+  -- expected bytes always come from local policy, never from this table.
+  let some table := artifact.roleBinding.bind (Ix.Kernel.RoleTable.ofBytes ·.bytes)
+    | throw (.identity "v2 requires a canonical role binding")
+  let mut proofs : Std.HashSet Address := {}
+  for (_, entries) in table.evidence do
+    for entry in entries do
+      if let .proof addr := entry then proofs := proofs.insert addr
   for (a, record) in artifact.consts do
     let c ← (Ixon.Canonical.deConstant limits.maxRecordBytes limits.maxRecordUnivNodes
       record.rawBytes).mapError .encoding
     unless c.bindersCanonical && c.bindersComplete && c.modesCanonical do
       throw (.identity s!"v2 requires complete canonical binder and mode data at {a}")
-    unless validSharing c do
-      throw (.identity s!"v2 requires distinct repeated sharing candidates at {a}")
+    unless ← checkSharing limits (proofs.contains a) c record.rawBytes do
+      throw (.identity s!"v2 requires canonical sharing at {a}")
 
 /-- Canonical framing for a completed v1 check. The CLI has already
 computed the main's partition while deriving the tier notices. Replay

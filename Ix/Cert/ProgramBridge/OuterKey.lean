@@ -20,7 +20,7 @@ polynomial of `2 ^ 8` coefficients) without stage-1 pinning.
   to the root of the padded fixed traces of the bytecode under the key's own (unpinned) system,
   the static plan facts hold (`outerPlanKeyCheck`), and the fixed tables pass
   `fixedTablesCheck`.
-* `outerShrinkerVkDigest`: the `shrinker_vk_digest` the shrinker derives from such a key
+* `outerShrinkerVkDigest` in `Ix.Cert.ProgramBridge.ShrinkerVk` derives the digest of such a key
   (`compute_aiur_shrinker_vk_digest`), for the pinned configuration: one hop,
   `compiled-trace-v1`, pinned key policy.
 
@@ -189,31 +189,5 @@ def ProgramSpec.buildOuter (s : ProgramSpec) (fri : FriParams) :
   let ex ← s.source.exportExecution [s.entry]
   let key ← outerKeyOfCertOf fri built.2 ex s.entryIndex
   pure (built, ex, key)
-
-/-! ## The shrinker key digest -/
-
-/-- The `derive_key` context of the shrinker key digest (`AIUR_SHRINKER_VK_CONTEXT`). -/
-def shrinkerVkContext : String := "ix/stark-shrinker/aiur-wide/v3/vk"
-
-/-- **The preimage of the `shrinker_vk_digest` of a transparent outer key** in the pinned
-configuration (`compute_aiur_shrinker_vk_digest`): envelope version `3`, mode `--stark-128`
-(tag `1`), protocol `6`, extension degree `3`, tensor batching, the `compact-v1` codec, one hop,
-`compiled-trace-v1` (tag `2`), the pinned key policy (tag `0`); the commitment and FRI
-parameters, randomizer width `0` and least log degree `0` as `u16`; the entry's claim words `0`
-and `1` (`CALL` channel `1`, the entry index) as `u64`; no hop-1 pin; the key's digest and its
-fixed-trace roots. -/
-def outerShrinkerVkPreimage (k : Key) (entryIdx : Nat) : List UInt8 :=
-  encU16 3 ++ encU8 1 ++ encU16 6 ++ encU16 3 ++ encU8 1 ++ encU8 1 ++ encU8 1 ++ encU8 2 ++
-    encU8 0 ++
-    ([k.params.logBlowup, k.params.capHeight, k.params.logFinalPolyLen, k.params.maxLogArity,
-      k.params.numQueries, k.params.commitPowBits, k.params.queryPowBits, 0, 0].flatMap encU16) ++
-    encU64 1 ++ encU64 entryIdx ++ encU8 0 ++ encDigest k.vkDigest ++
-    (match k.preprocessedCommit with
-      | none => encU8 0
-      | some roots => encU8 1 ++ encU16 roots.size ++ roots.toList.flatMap encDigest)
-
-/-- **The `shrinker_vk_digest` of a transparent outer key** in the pinned configuration. -/
-def outerShrinkerVkDigest (k : Key) (entryIdx : Nat) : Digest :=
-  Blake3.deriveKey shrinkerVkContext ⟨(outerShrinkerVkPreimage k entryIdx).toArray⟩
 
 end Ix.Cert.ProgramBridge

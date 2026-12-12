@@ -2,9 +2,8 @@ import IxCCAiur.Driver
 import IxCCAiur.CertifiedBuild
 import IxCCAiur.ScheduleJson
 import IxCCAiur.IxonSchedule
-import IxCCAiur.IxVM.CompiledChain
-import IxCCAiur.IxVM.CompiledVerifyBridge
-import Ix.Cert.ProgramBridge.CompiledPackage
+import IxCCAiur.IxVM.PinChecks
+import Ix.Cert.ProgramBridge.CompiledPackageChecks
 
 /-! # `ixcc-aiur`
 

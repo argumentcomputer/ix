@@ -521,14 +521,15 @@ lean_lib IxFormalKeyLean where
     `Ix.Cert.MultiStark.ConsumerKeyCheck,
     `Ix.Cert.MultiStark.FormalKey,
     `Ix.Cert.MultiStark.KeyInputs, `Ix.Cert.MultiStark.KeyOfPlan,
-    `Ix.Cert.MultiStark.IxVMKey,
+    `Ix.Cert.MultiStark.CallableId, `Ix.Cert.MultiStark.IxVMKey,
     `Ix.Cert.MultiStark.KeyGraph, `Ix.Cert.MultiStark.ExprOps,
     `Ix.Cert.MultiStark.LookupsPlain, `Ix.Cert.MultiStark.PinnedVerifier,
     `Ix.Cert.MultiStark.Preamble, `Ix.Cert.MultiStark.Types,
     `Ix.Cert.MultiStark.Wire, `Ix.Cert.MultiStark.KeyBoundsCore, `Ix.Cert.MultiStark.KeyBounds,
     `Ix.Cert.MultiStarkSource.Elab, `Ix.Cert.MultiStarkSource.Program,
     `Ix.Cert.MultiStarkSource.RecursionProgram, `Ix.Cert.MultiStarkSource.Source,
-    `Ix.Cert.IxVMBridge.RootCheck, `Ix.Cert.ProgramBridge.Cert,
+    `Ix.Cert.IxVMBridge.RootCheckCommon, `Ix.Cert.IxVMBridge.RootCheck,
+    `Ix.Cert.ProgramBridge.Cert, `Ix.Cert.ProgramBridge.ShrinkerVk,
     `Ix.Cert.ProgramBridge.RootCheck, `Ix.Cert.ProgramBridge.MultiStarkKeys,
     `Ix.Cert.ProgramBridge.Retained].map .one
 

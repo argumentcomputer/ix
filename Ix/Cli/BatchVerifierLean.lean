@@ -1,4 +1,4 @@
-import Ix.Cert.ProgramBridge.OuterZkKey
+import Ix.Cert.ProgramBridge.ShrinkerVk
 import Ix.Cli.StarkShrinker
 import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.MultiStark.ConsumerChecks
@@ -28,8 +28,8 @@ structural outer key checker for `fixed.isEmpty` `LeanTiling2V1` envelopes,
 
 namespace Ix.Cli.BatchVerifierLean
 
-/-- Derive the one-hop shrinker digest and entry from Lean's recursion
-program and checked key decoder, independently of the Rust report. -/
+/-- Derive the one-hop shrinker digest from the checked key decoder
+and the pinned recursive entry index, independently of the Rust report. -/
 def deriveWideKey (zk : Bool) (key : ByteArray) : Option (ByteArray × Nat) := do
   let entry := Ix.Cert.ProgramBridge.recursionEntryIndex
   let digest ← if zk then do

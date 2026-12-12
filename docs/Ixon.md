@@ -9,8 +9,9 @@ read by the kernel. Binder metadata can affect a commitment even where the
 host checker ignores it. A host receipt alone cannot establish that an
 artifact came from the normalizing compiler. The optional
 [IXHC v2 host receipt](host-admission.md) requires complete binder data,
-canonical mode bytes and distinct sharing candidates that occur at least
-twice in the expanded roots. It still permits different sharing layouts.
+canonical mode bytes and the compiler's K16 sharing layout. For proofs
+designated by the role table whose normalized bodies match committed
+role evidence, it requires the proof writer's exact committed bytes.
 
 ## Design Goals
 

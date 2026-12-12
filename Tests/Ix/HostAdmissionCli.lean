@@ -170,19 +170,33 @@ private def checks : IO Nat := do
   let some falseAddress := generated.table.addressOf? .false | throw (IO.userError "fixture has no False")
   let unsafeAxiom : Ixon.Constant := {
     info := .axio ⟨true, 0, .ref 0 #[]⟩, sharing := #[], refs := #[falseAddress], univs := #[] }
-  -- Test the candidate walk on expression fragments only. A repeated
-  -- subterm can be inlined in both positions despite an allocated slot.
+  -- A repeated subterm alone does not justify a slot. Only one of the
+  -- three layouts below can be the production normalization.
   let repeated := { unsafeAxiom with
-    info := .axio ⟨true, 0, .app (.ref 0 #[]) (.ref 0 #[])⟩
-    sharing := #[.ref 0 #[]] }
-  let valid := _root_.Ix.HostAdmission.V2.validSharing
-  ensure (valid repeated) "repeated inline candidate refused"
-  ensure (!valid { repeated with sharing := #[.ref 0 #[], .ref 0 #[]] })
+    info := .axio ⟨true, 0, .app (.ref 0 #[]) (.ref 0 #[])⟩ }
+  let redundant := { repeated with sharing := #[.ref 0 #[]] }
+  let referenced := { redundant with
+    info := .axio ⟨true, 0, .app (.share 0) (.share 0)⟩ }
+  let valid := fun (c : Ixon.Constant) (proof : Bool) =>
+    IO.ofExcept ((_root_.Ix.HostAdmission.V2.checkSharing
+      _root_.Ix.Cli.CheckLeanCmd.artifactLimits proof c (Ixon.serConstant c)).mapError toString)
+  let layouts ← #[repeated, redundant, referenced].filterM (valid · false)
+  ensure (layouts.size == 1) "sharing policy must select exactly one representation"
+  ensure (!(← valid redundant false)) "unused repeated sharing candidate accepted"
+  ensure (!(← valid { repeated with sharing := #[.ref 0 #[], .ref 0 #[]] } false))
     "duplicate sharing candidate accepted"
-  ensure (!valid { unsafeAxiom with sharing := #[.ref 0 #[]] })
-    "single-use candidate accepted"
-  ensure (!valid { repeated with sharing := #[.var 0] })
-    "unrelated sharing candidate accepted"
+  -- The proof writer and ordinary compiler can publish the same theorem
+  -- body in different layouts. Only the matching role may use each layout.
+  let evidence ← IO.ofExcept _root_.Ix.Kernel.Reader.evidenceRecords
+  ensure (!evidence.isEmpty) "missing role evidence"
+  for (_, c) in evidence do
+    let n ← IO.ofExcept ((_root_.Ix.HostAdmission.V2.normalizedBody c {}).mapError toString)
+    ensure (← valid c true) "pinned proof encoding rejected"
+    ensure (← valid n false) "normalized theorem body rejected"
+    if Ixon.serConstant c != Ixon.serConstant n then
+      ensure (!(← valid n true)) "re-encoded evidence accepted"
+    if Ixon.serConstant c != Ixon.serConstant { n with binders := c.binders } then
+      ensure (!(← valid c false)) "evidence layout accepted for an ordinary record"
   let unsafeAddress := Address.admissionHash (Ixon.serConstant unsafeAxiom)
   let tierArtifact := { artifact with
     consts := artifact.consts.insert unsafeAddress (Ixon.LazyConstant.ofConstant unsafeAxiom)
@@ -313,6 +327,25 @@ private def checks : IO Nat := do
       return output
     let ixckHelp ← callIxck #["--help"] 0 "verify-host"
     ensure (ixckHelp.stdout.contains "check") s!"ixck --help omitted `check`:\n{ixckHelp.stdout}"
+    -- These changes preserve the kernel reading but change the address.
+    -- V1 accepts both records. V2 must decline issuance for separate reasons.
+    let extraSlot := { unsafeAxiom with sharing := #[.ref 0 #[]] }
+    let noBinders := { unsafeAxiom with info := .axio ⟨true, 0, .all (.ref 0 #[]) (.ref 0 #[])⟩ }
+    ensure (noBinders.bindersCanonical && !noBinders.bindersComplete)
+      "expected a canonical but incomplete binder section"
+    for (twin, reason) in [(extraSlot, "requires canonical sharing"),
+        (noBinders, "requires complete canonical binder and mode data")] do
+      let twinAddress := Address.admissionHash (Ixon.serConstant twin)
+      let twinEnv := { artifact with
+        consts := artifact.consts.insert twinAddress (Ixon.LazyConstant.ofConstant twin)
+        main := some twinAddress }
+      let twinPath := dir / s!"{twinAddress}.ixe"
+      IO.FS.writeBinFile twinPath (← IO.ofExcept (Ixon.serEnv twinEnv))
+      let _ ← callIxck #["check", twinPath.toString, "--host-out", statement.toString]
+        _root_.Ix.Cli.CheckLeanCmd.exitTier "host admission statement:"
+      let _ ← callIxck #["check", twinPath.toString, "--host-out", unused.toString,
+        "--host-v2"] 3 reason
+      ensure (!(← unused.pathExists)) s!"v2 issued a receipt despite {reason}"
     let ixckStmt := dir / "ixck-statement.ixhc"
     let ixckChecked ← callIxck #["check", logical.toString, "--host-out", ixckStmt.toString] 0
       "host admission statement:"

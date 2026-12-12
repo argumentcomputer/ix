@@ -877,10 +877,18 @@ def compiledAggrTests : IO Spec := do
       "--aggregate", "--aggr-vk", "a.vk", "--ixvm-vk", "i.vk",
       "--ixvm-compiled-pin", "p.json", "--fixed-ixvm-vk", zeroHex]))
     "cannot be combined with --fixed-ixvm-vk"
-  let vcModifierWithoutSource ← failsSaying
-    (Ix.Cli.FormalAggregate.verifyContext (← parseVerify [
-      "--aggregate", "--ixvm-compiled-pin", "p.json", zeroHex]))
-    "requires --ixvm-compiled"
+  -- The formal CI environment can already supply an artifact. In that
+  -- case the modifier has a source, so require digest validation instead.
+  let envSource ← #["IX_IXVM_COMPILED_ARTIFACT", "IX_AIUR_ARTIFACT"].anyM fun name => do
+    return ((← IO.getEnv name).getD "") != ""
+  let vcModifierRefused ← if envSource then
+      failsSaying (Ix.Cli.FormalAggregate.verifyContext (← parseVerify [
+        "--aggregate", "--ixvm-compiled-pin", "p.json", "--ixvm-compiled-digest", "bad", zeroHex]))
+        "invalid --ixvm-compiled-digest 'bad': expected 64 hex characters"
+    else
+      failsSaying (Ix.Cli.FormalAggregate.verifyContext (← parseVerify [
+        "--aggregate", "--ixvm-compiled-pin", "p.json", zeroHex]))
+        "requires --ixvm-compiled"
   let vcUnpinnedRefused ←
     if noCommittedCompiled then
       failsSaying
@@ -1559,7 +1567,7 @@ def compiledAggrTests : IO Spec := do
       (verifyIncompatibleRefused && compressRefusesLegacy && compressRefusesNoStark)
     itBool "FormalAggregate.verifyContext fails closed on invalid compiled-IxVM flag combinations"
       (vcAggrVkNeedsIxvmVk && vcAggrVkRejectsIxa && vcAggrVkRejectsFixed &&
-       vcModifierWithoutSource && vcUnpinnedRefused)
+       vcModifierRefused && vcUnpinnedRefused)
     itBool "FormalAggregate.checkAggregatorRowCapHfuel refuses pins < 2^39 invalid at 2^39 unless --allow-uncertified-ixvm"
       p01Ok
     itBool "CatalogAggregate.catalogTheoremLine cites Track 5A Catalog E2E theorems across raw/shrunk/ZK/fixed-VK routes and withholds for uncertified"

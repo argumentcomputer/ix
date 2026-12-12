@@ -2214,15 +2214,26 @@ private theorem verifyShardsF_accept {fuel : Nat} {S : SysKey} {inp : ByteList} 
             exact .inr (by simp [OpenedRound.toL, hm])
       exact .cons ⟨shard, nextPins N, hnp, by simpa using hne⟩ (hrest.imp hmono)
 
-/-- **Every batch accepted by `verifyBatchWithFloorF fuel 1`** (on a key with `SysOk` and
-`stage2Width < 2 ^ 18`, and short claims) satisfies `ProofDes.BatchProofWf (2 ^ 32)`. -/
-theorem batchProofWf_of_acceptF {fuel : Nat} {S : SysKey} {B : BatchProof}
-    (hacc : (verifyBatchWithFloorF fuel 1 S B).ok = 1) (hS : SysOk S)
+/-- The count bound for canonical encoding follows from the shard and
+transcript checks. These also apply to fixed keys whose row checks run
+on a table instead of the generic system. -/
+theorem batchProofWf_of_shardsF {fuel : Nat} {S : SysKey} {B : BatchProof}
+    (hn : shardHeaderListLen B.headers ≤ 65536)
+    (hpl : shardProofListLen B.proofs = shardHeaderListLen B.headers)
+    (hpr : assertClosurePairs B.messages u64Zero u64Zero 0 ≠ 0)
+    (hch : (batchChallengesF fuel S B.headers B.messages B.pinned).ok ≠ 0)
+    (hsh : (verifyShardsWithFloorF fuel 1 S B.headers B.proofs B.pinned 0
+        (batchChallengesF fuel S B.headers B.messages B.pinned).input
+        (batchChallengesF fuel S B.headers B.messages B.pinned).lch
+        (batchChallengesF fuel S B.headers B.messages B.pinned).fch
+        (batchChallengesF fuel S B.headers B.messages B.pinned).z0
+        (messagesAcc extZero B.messages (batchChallengesF fuel S B.headers B.messages B.pinned).lch
+          (batchChallengesF fuel S B.headers B.messages B.pinned).fch).lastAcc).ok ≠ 0)
+    (hS : SysOk S)
     (hS2w : ∀ c ∈ S.circuits.toL, c.stage2Width < 2 ^ 18)
     (hcl : ClaimsShort (batchClaims B.headers))
     (wf : ProofDes.BatchProofOk S.params.pinning B) :
     ProofDes.BatchProofWf (2 ^ 32) S.params.pinning B := by
-  obtain ⟨hn, hpl, hpr, hch, hsh⟩ := verifyBatchF_accept hacc
   obtain ⟨wfH, wfM, wfP, wfN⟩ := wf
   have fa := verifyShardsF_accept _ _ _ _ _ hsh
   rw [shardHeaderListLen_eq] at hn
@@ -2273,6 +2284,17 @@ theorem batchProofWf_of_acceptF {fuel : Nat} {S : SysKey} {B : BatchProof}
       have hw := hS.widths c hcm
       rw [extGlListLen_eq_pins] at e
       rw [e]; unfold pinnedWidth; split <;> omega
+
+/-- **Every batch accepted by `verifyBatchWithFloorF fuel 1`** (on a key with `SysOk` and
+`stage2Width < 2 ^ 18`, and short claims) satisfies `ProofDes.BatchProofWf (2 ^ 32)`. -/
+theorem batchProofWf_of_acceptF {fuel : Nat} {S : SysKey} {B : BatchProof}
+    (hacc : (verifyBatchWithFloorF fuel 1 S B).ok = 1) (hS : SysOk S)
+    (hS2w : ∀ c ∈ S.circuits.toL, c.stage2Width < 2 ^ 18)
+    (hcl : ClaimsShort (batchClaims B.headers))
+    (wf : ProofDes.BatchProofOk S.params.pinning B) :
+    ProofDes.BatchProofWf (2 ^ 32) S.params.pinning B := by
+  obtain ⟨hn, hpl, hpr, hch, hsh⟩ := verifyBatchF_accept hacc
+  exact batchProofWf_of_shardsF hn hpl hpr hch hsh hS hS2w hcl wf
 
 /-! ## `ValidBytes` of `encodeBatchProof` and `verifyBatchBytesCoreF` -/
 

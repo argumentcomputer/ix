@@ -154,6 +154,12 @@ list fails just as loudly as one in a bare file.
       NAME ONLY: matches `Lean.DefinitionSafety.unsafe` when hashing a
       definition's safety tag into the SHA-256 closure manifest.
 
+  Ix/HostAdmission/Audit.lean  ptrAddrUnsafe
+      NAME ONLY: the v2 runtime audit constructs a Lean expression quoting
+      the primitive to check the exact implementation of the sharing cache
+      hint. This audit never calls the primitive. The compiler cache checks
+      structural equality on every hit.
+
   IxCK/Kernel/Audit/Roots.lean  ptrAddrUnsafe
       NAME ONLY: enumerates Lean's audited runtime primitives
       (`withPtrAddrUnsafe`, `ptrEq`, `ptrAddrUnsafe`, `isExclusiveUnsafe`) in
@@ -350,6 +356,7 @@ def allow : List (String × List String) := [
   ("IxCK/Kernel/Audit/Axioms.lean", ["sorryAx"]),
   ("IxCK/Kernel/Audit/ClosureManifest.lean", ["unsafe"]),
   ("IxCK/Kernel/Audit/Roots.lean", ["ptrAddrUnsafe"]),
+  ("Ix/HostAdmission/Audit.lean", ["ptrAddrUnsafe"]),
   ("IxCK/Kernel/Audit/Runtime.lean", ["unsafe", "implemented_by", "computed_field", "extern", "csimp"]),
   ("Ix/Cert/Compile.lean", ["ofReduceBool", "sorryAx", "trustCompiler", "csimp"]),
   ("Ix/Cert/LayoutExtra.lean", ["sorryAx"]),

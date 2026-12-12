@@ -49,7 +49,7 @@ distinct key templates and exact key encodings, and requires IxVM leaves at the
 depth limit. `outer_of_frontier` applies that last check to the single-outer-proof
 result, including the IxVM leaf conclusions. These are checks on an extracted
 graph. The public root digest alone does not identify the shape or depth.
-The knowledge assumptions still need to supply local executions. Range batches
+The recursive argument still needs evidence for each visited node. Range batches
 and external proofs remain outside this result.
 
 [`extract_of_observations`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMAggrLocal.lean)
@@ -62,6 +62,170 @@ two digests of the **same** step that supplies the child slots.
 `twoKeyGood` survive replacement of the claims by empty bytes, which
 precludes a local execution. This observation concerns those two predicates
 only. The full verifier also checks the claims.
+
+[`execution_of_verified`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMAggrExecution.lean)
+uses the deployed verifier's acceptance, the `twoKeyGood` event, the batch
+policy and a checked public preamble row. Under the pinned key checks and
+compiled entry and digest links, the same decoded step supplies both public
+digests and the child slots. For whole batches, child-key checks give the weak
+pinned verifier result. `observations_of_deployed` selects these executions
+mathematically. Its tree conclusion still requires finite graph checks.
+Deriving the good event recursively for adaptive children, establishing
+graph completeness, and meeting the strong verifier's quotient-domain guard
+remain open.
+
+**The current IxVM-C key fails this test.** At zero-based circuit index
+134 of 275 the pinned weight is 1 and the mirror weight is 0. The ROM width
+test passes. The zero weight is a refusal in the generic mirror's
+`circuitCallPullsOk`. The theorem `ChildKeyDiagnostic.no_result_of_zero_weight`
+in the diagnostic below proves that a decoded key containing such a circuit
+admits no `ChildResult`, independently of the claim, proof and kind. The
+comparison uses native evaluation on authenticated bytes. The theorem
+takes decoding, membership and the zero value as premises.
+
+All 154 circuits of the compiled aggregation key passed the comparison.
+These measurements concern the generic mirror. The
+[fixed-key controller](../MultiStark/MultiStark/Modules/FixedIxvmKey.lean)
+computes pulls separately for IxVM leaves. The
+[fixed table model](../Ix/Cert/Aggr/FixedIxvmKey.lean) agrees with the
+pinned verifier on all 275 circuit weights, including weight 1 at index
+134. The row charges including the extra ROM lanes also agree at every
+index. This comparison uses the decoded key and the generated tables.
+
+**What the fixed child proof covers.** In the
+[fixed child model](../IxCCAiur/IxCCAiur/Compression/WireBridge/FixedChild.lean),
+`pinnedWeak_of_accepts` derives weak pinned verification from the static
+key check and the executable child checks on the same bytes. The proof
+uses the fixed table for row charges and closure widths. The exact
+quotient-domain test or the log-degree test at 23 upgrades this to the
+shipped pinned verifier. The latter test also appears in security bounds.
+The exact domain test alone does not supply a log-degree bound of 23.
+For an imported key and checked claim fields,
+[`gates_of_imported`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMFixedGate.lean)
+binds the digest to the public claim and the proof preamble and obtains
+the weak family gate and batch policy.
+
+The [source comparison](../IxCCAiur/IxCCAiur/Compression/Refine/StarkVerifier/FixedSource.lean)
+checks shared helper bodies, instantiated callees, global constants and
+the static maps they use. It transfers observed calls with their actual
+arguments, heaps and call traces. For example, the row theorem uses
+the weights returned by the fixed program on the same headers.
+
+**Claim reads.** The [claim proofs](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedClaims.lean)
+transfer the single-claim check, length, field and digest reads from the
+prepared fixed program. The byte-stream bound excludes a length that
+wraps in the field. For kind 0, `FixedClaims.leaf` starts with the
+bounded claim reader's result and the observed calls. It derives exactly
+96 bytes, the ten-word shape, the channel and entry check used by
+`gates_of_imported`, and the digest returned from offset two. This
+does not yet recover the fixed verifier's batch execution.
+
+**Recursive slots.** For kind 1, the fixed program calls the ordinary
+system loader followed by the child verifier. The
+[recursive extraction proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedRecursive.lean)
+starts with observations of those two calls, the shared source check,
+the call bounds and a single 18-word return value. It binds the loaded
+key to the aggregation digest, recovers exactly 160 claim bytes and
+reconstructs a canonical encoding of the batch read from advice.
+`extract_lenient` uses sampler fuel derived from the trace length.
+At the strict sampler bound of 64, `result` uses the checked channel,
+entry and allowed-program digest to recover the public claim. Under
+the 40-bit key and proof buffer limits it gives `ChildResult`, including
+weak pinned verification under the child key policy.
+`FixedClaims.recursive` derives the single 18-word row, its checked
+fields and the digest at offset ten from the corresponding calls in
+the same execution. It requires canonical public parameters, both
+source checks and the trace bounds.
+
+**Fixed controller.** The [dispatch proofs](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedDispatch.lean)
+start from one observed `Aggregation::aggr_child_check_env_digest` call.
+The source checks compare the two overridden functions and both fixed
+batch functions with the prepared template. The path proofs keep the
+actual program's tables and heap.
+For kind 1, `FixedDispatch.recursive` derives the loader, verification
+and claim calls and restricts the trace bounds to the calls made by
+that child. For kind 0, `FixedDispatch.leaf` recovers the 96-byte
+claim and its public digest. It also identifies the key digest assertion
+and the successful `verify_batch_at_fixed` call on the same claims.
+
+**Fixed leaf batch.** Given the source checks, canonical public digest
+and index, and trace bounds,
+[`FixedBatch.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedBatchExtract.lean)
+uses that same kind 0 dispatch to recover the parsed batch. The digest
+assertion checks all eight words against the key. For keys shorter than
+2^64 bytes, `tableDigest_eq` proves that the populated words used by the
+diagnostic equal the verifier model's BLAKE3 digest. There are 1 to 65,536
+headers, one proof per header, and the headers give exactly the single
+public claim read by the controller. The theorem also recovers the calls
+that check the rows, transcript, messages, shards and final accumulator.
+
+The [byte reconstruction proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedBatchBytes.lean)
+derives the 32-bit list bounds and canonical proof length given the key
+and system checks and the results of the batch calculations. Weak pinned
+verification additionally requires the fixed table charges and closure
+width checks and 40-bit buffer limits.
+[`FixedBatch.calculations`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedBatchCalls.lean)
+uses the observed message accumulation and final zero test to reduce the
+calculations to the fixed row budget, transcript and shard calls.
+
+**Populated tables.** [`FixedPolicy.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedPolicy.lean)
+derives the weighted row check and the closure widths and pair-count
+bound from the observed dispatch, the checked key, its table and the
+prepared program checks. [Map lookup](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedMaps.lean)
+compares each circuit, lookup, ID and node row at its field index and
+rules out a function shadowing the map. The proofs follow the recursive
+scans for segmented widths, call pulls and unsegmented ROM charges.
+The count is read from the populated program.
+
+**Integer budget.** [`FixedBudget.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedBudget.lean)
+uses the decoded system and the prepared program. It compares each
+lookup count with column six of the circuit table and checks the circuit
+count, maximum message length and zero word used at runtime. The
+per-shard and batch loops accumulate the row and lookup totals with
+checked 64-bit arithmetic. Only the header shapes transfer between the
+two weight models. This proof of `rowBudgetOk` requires pinning and
+`logBlowup = 2`, both tested by the program check.
+
+The transcript and shard calls still need refinement. Weak pinned
+verification also requires the serialized proof size to fit in 40 bits.
+The parent must supply every required dispatch and range check.
+
+To evaluate the [child-key check](../Scripts/CheckIxvmChildKeys.lean) on Linux,
+build `formal-keys`, `Ix.Cert.Aggr.FixedIxvmKey`, the compiled closure manifest
+and the two proof modules below. With the two compiled
+artifacts in `$vm` and `$fixed`, run from the repository root
+
+```bash
+keys=$(mktemp -d)
+lake -d IxCCAiur build IxCCAiur.Compression.Refine.Aggr.FixedBudget \
+  IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
+lake env .lake/build/bin/formal-keys --export "$keys" --ixvm-c "$vm" --aggr-c "$fixed"
+lib=.lake/packages/Blake3/.lake/build/lib
+lake -d IxCCAiur env lean --load-dynlib="$lib/libBlake3_Blake3.so" \
+  --load-dynlib="$lib/libBlake3_Blake3Rust.so" --run Scripts/CheckIxvmChildKeys.lean \
+  --fixed "$keys/ixvm-c.rust.key.bin" "$keys/aggregation-c.rust.key.bin"
+```
+
+The diagnostic compares both key digests with the embedded pins before
+evaluating the key checks at widths 10 and 18. With `--fixed` it checks
+the fixed IxVM-C key, prepares the fixed program and checks the generic
+aggregation key. It checks the controller and batch function bodies and
+parameters, the populated digest constants, the four maps, the system
+reader, the budget metadata and the shared helpers. `checkProgram_eq`
+proves that converting the key bytes with a tail-recursive fold preserves
+the program check. Negative controls substitute the generic dispatch, remove
+selected helpers, change a digest word, add the field modulus to another
+word and change the circuit count and one row of each map in turn.
+This diagnostic does not run an accepted proof.
+For generic keys the diagnostic checks circuit weights in parallel.
+The Lean theorem `parallelCheck_eq` proves equivalence to `checkChildKey`
+for every byte string and width.
+
+Omit `--fixed` to test the generic path for both roles. With the current
+pins this mode exits unsuccessfully with
+`ixvm-c circuit 134: mirror weight 0, pinned weight 1`. It checks that index
+first to reproduce the refusal without evaluating every other circuit.
+If that comparison passes, both keys still have to pass the full predicate.
 
 **Single outer proof in the typed shared QRO (IX-8).** In
 `CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom`, the adversary supplies one outer
@@ -90,6 +254,16 @@ bound. Its error is bounded by the sum of two event probabilities.
 
 `UniformChain.step_of_public` composes these bounds. Neither probability has a
 numerical bound for the deployed verifier, so the recursive claim remains conditional.
+
+[CompiledIxVMRecursiveChoice.lean](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMRecursiveChoice.lean)
+chooses a decoder from a finite set of alternatives for each public
+observation. Let `m` be the smallest uniform number of alternatives that
+cover all feasible cases. With missing-child probability at most `δ` and
+ambiguity probability at most `ε`, the per-hop bound improves to
+`δ + (1 − 1/m) ε`. With only the missing-child bound, it is
+`1 − (1 − δ)/m`. This can approach one. The decoder makes no further
+oracle queries, but the proof gives no efficient algorithm or numerical
+security level for a deployed single outer proof.
 
 For eight hops with the degree guard `BatchLogDegLE 23`,
 `single_outer_ixvm_qrom_eight` in `CompiledIxVMRecursiveLevel.lean` bounds the error by
@@ -810,7 +984,7 @@ completes direct end-to-end source refinement of all three `MultiStark.StarkShri
 `Refine.Lenient.verifyMultiStarkProofPureF` / `CompressWrapPure.verifyRootBytes` (both lenient and
 strict fuel-64) in `IxCCAiur/IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
 and composes them with the production handwritten aggregators (`MultiStark.aggregateProgram` and
-`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 282-root
+`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 334-root
 `CompiledIxVMClosureManifest`.
 
 Further gaps:

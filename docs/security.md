@@ -32,7 +32,7 @@ All supported production proofs in Ix 0.5.0 are transparent (or, with `--stark-z
 - **Extension field:** Cubic extension $F_p^3 = F_p[X]/(X^3 - X - 1)$, $|F_p^3| \approx 2^{192.00}$.
 - **Hash / Merkle / Transcript:** 32-byte `BLAKE3-256` with domain-separated `derive_key`.
 - **FRI batching:** Multilinear tensor batching (`FriBatching::Tensor`).
-- **Multi-shard LogUp.** Stage-1 pinning gives lookup balance in the extension field. The linked Aiur program recovers integer memo counts using the executed lookup-row budget below `2^63`. The raw-message integer theorems require `balanceKeyOk`, which grouped keys fail even under honest QRO key generation.
+- **Multi-shard LogUp.** Stage-1 pinning gives lookup balance in the extension field. The linked Aiur program recovers integer memo counts using the executed lookup-row budget below `2^63`. The uniform raw-message integer theorems require `balanceKeyOk`, which grouped keys fail even under honest QRO key generation.
 
 | Layer | FRI parameters `(lb, q, cpow, qpow, mla, lfp, cap)` | Full-cap CertiFRI RBR (`Pinned.keyOk`, `logMaxHeight ≤ 32`) | Additional bounds under separate shape checks |
 |---|---|---|---|
@@ -43,6 +43,15 @@ All supported production proofs in Ix 0.5.0 are transparent (or, with `--stark-z
 
 The full inner profile disables statement checks and exceeds the 133-bit pinning budget (`aiurProfile_excludes_integer_133`). For fixed-trace keys, [GuardedField.lean](../Ix/Cert/Security/GuardedField.lean) proves the tighter byte-ROM round term using the executable `verifyBatchBytesPinnedWithLogDeg23` guards on key shape, preprocessed heights, 4,096-shard limit, row budgets and active log degrees. Its `guardedMemo_soundness_133` applies the same bound to the linked program's integer `checkMemo` under Ix's batch policy. Collision and transcript simulation terms remain separate. Compact EP1 is a single-shard verifier with stage-1 pinning disabled.
 
+The [compiled driver theorem](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMGuarded.lean)
+applies the guarded byte-ROM reduction to `IxVMCompiledConclusion`. It
+checks the degree and row budget on the same proof and requires
+`batchPolicyOkWithCap` at the execution cap used by the driver. The
+field-balance proof supplies the linked program's memo facts without
+assuming `keyedWeightOk` or equality of untrimmed lookup counts. The
+theorem retains the driver, translation, linking, resource, key and
+package conditions. The 133-bit denominator belongs to the round term.
+
 [GuardedCounts.lean](../Ix/Cert/Security/GuardedCounts.lean) proves that the
 same guarded round bound covers equality of the sent and received integer
 multisets **after trailing zeroes are removed**. The runtime batch policy
@@ -51,7 +60,18 @@ ensures unit message multiplicities. The key check in
 required sender weight limit of 32,768 under the guarded shape. Trimming
 identifies a message ending in zero with its shorter prefix. Neither
 compiled key passes the uniform channel arity check needed for the
-separate result on untrimmed messages.
+separate result for all untrimmed messages.
+
+[GuardedArity.lean](../Ix/Cert/Security/GuardedArity.lean) recovers **exact
+integer counts before trimming** for a subset of messages in the same
+guarded witness. Both pinned key families have nine 140-word lookup sites.
+Every other lookup has width at most 70 for `ixvm-c` and 79 for
+`aggregation-c`. When the public rows satisfy the same width restriction,
+a nonzero word beyond that cutoff identifies the original width as 140.
+Padding back to 140 then recovers the unique raw message. Messages whose
+trimmed length is at or below the cutoff retain the trimmed-count guarantee.
+`Scripts/CheckPinnedProfile.sh` checks the key widths and verifies that
+lowering each cutoff by one would fail. Public widths depend on the batch.
 
 ## 2. Security Summary Table
 
@@ -69,7 +89,7 @@ See [legacy-pairing.md](legacy-pairing.md) for the complete inventory of legacy 
 
 ## 3. Honest Ceilings and Negative Controls
 
-`Ix/Cert/Security/SecurityAudit.lean` (pinned in the **98-root**, `11,311`-constant `Ix/Cert/Security/ClosureManifest.lean`, SHA-256 `3d323f5a...`, `A = 2` standard Lean axioms only) proves explicit **negative controls** so Ix never overclaims beyond what its primitives support:
+`Ix/Cert/Security/SecurityAudit.lean` (pinned in the **102-root**, `11,320`-constant `Ix/Cert/Security/ClosureManifest.lean`, SHA-256 `b00e75ba...`, `A = 2` standard Lean axioms only) proves explicit **negative controls** so Ix never overclaims beyond what its primitives support:
 
 - **32-byte BLAKE3-256 cannot clear `128.0` bits classical:** $3 \cdot (2^{128})^2 / (2 \cdot 2^{256}) = 3/2 > 1$ (`negControl_release05_blake3_256_below_128_classical`). The exact ideal-sponge ceiling is **127.71 bits of hashing work**; the shipped byte-level verifier proves **124 bits** (1 proof) / **123 bits** (2 runs) of hashing work.
 - **32-byte BLAKE3-256 cannot clear `128` bits QROM:** BHT quantum collision resistance is ~85 bits (~83–84 bits under conservative CMS19 constants, `negControl_release05_blake3_256_below_128_qrom`).
@@ -89,10 +109,10 @@ See [legacy-pairing.md](legacy-pairing.md) for the complete inventory of legacy 
     - **40** 2-circuit (`IxVM + EP1`) and 3-circuit (`Frontend + IxVM + EP1`, `Aggr + IxVM + {Frontend, EP1}`) theorems across `Catalog`, `DynamicLink`, and `LinkedCheckEnv` (`CompiledIxVMOuterQrom`), and
     - Full-stack 4-circuit (`Frontend + IxVM + Aggr + Constructive EP1 LeanTiling2V1` across all 4 shapes including zero-loss `(m + 1)`-leaf `ShardedTopo` via `*_shared_many`), explicit `no-False` corollaries across all multi-circuit QRO families, and explicit-chain `k`-hop / `4`-hop / `8`-hop EP1 QRO (`CompiledIxVMFullQrom`: ~60.0b full-cap / ~62.5b concrete for 8-hop union).
     - The explicit-chain bounds above charge each proof supplied by the adversary. [Single-outer composition](recursion-soundness.md) for the typed narrow recursion model uses a separate `ChildKnowledge` assumption at each edge. With eight hops and at most `n` total queries per layer, including extractor overhead, the bound is `(63/64) n² / 2^125 + 8δ` for local error at most `δ`. The concrete byte-level verifier and a construction of the quantum extractor remain outside this result.
-  - *`IxCC` certified x86-64 ELF, encoder/clock proofs, & `RootUse` instantiation:* `IxCC/IxCCTranslate/Tools/box/RootUse.lean.in` covers `Refine.EndToEnd.CompiledIxVMClosureManifest` (`253` roots, `Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`, `58,386` constants, SHA-256 `17f4815d...`, standard Lean axioms only) with compile-time completeness, binder-discharge, parametric `checkStaticHfuelParametric`, and standard-axiom guards (`0` native externs in `IxCC/docs/trusted-externs.json`, verified via `Scripts/VerifyIxvmTranslateClosure.sh`), backed by `IxCC.X86.EncodeSound` and `IxCC.Recheck.Proof.ClockedFrontBounds` (wired into `CertifiedBindings23Concrete`). The [Route D checker](../IxCC/docs/ep1-bridge.md) connects grounded standard-input ELF verification to a theorem in an independently pinned IxCK environment. [The EP1 check](../Scripts/VerifyEp1Elf.sh) pins the executable target, environment root, theorem digest and theorem address. The balanced Lean verifier reads its key from the frame and requires independent key and claim checks.
+  - *`IxCC` certified x86-64 ELF, encoder/clock proofs, & `RootUse` instantiation:* `IxCC/IxCCTranslate/Tools/box/RootUse.lean.in` covers `Refine.EndToEnd.CompiledIxVMClosureManifest` (`253` roots, `Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`, `59,047` constants, SHA-256 `3880fbcb...`, standard Lean axioms only) with compile-time completeness, binder-discharge, parametric `checkStaticHfuelParametric`, and standard-axiom guards (`0` native externs in `IxCC/docs/trusted-externs.json`, verified via `Scripts/VerifyIxvmTranslateClosure.sh`), backed by `IxCC.X86.EncodeSound` and `IxCC.Recheck.Proof.ClockedFrontBounds` (wired into `CertifiedBindings23Concrete`). The [Route D checker](../IxCC/docs/ep1-bridge.md) connects grounded standard-input ELF verification to a theorem in an independently pinned IxCK environment. [The EP1 check](../Scripts/VerifyEp1Elf.sh) pins the executable target, environment root, theorem digest and theorem address. The balanced Lean verifier reads its key from the frame and requires independent key and claim checks.
   - *Legacy `AiurCompression` exact-AST pins (`Ix/Cert/AiurCompression/{ProgramPins,Audit}.lean`, `Ix/Cert/AiurCompressionClosureManifest.lean`):* TCB Gap #3 is closed across both Goldilocks and BLS12-381 — all 5 key-embedding `MultiStark` templates use pure-Lean `Blake3.Pure.hash` and are exact-AST pinned strictly within `[propext, Classical.choice, Quot.sound]` in the 46-root `AiurCompressionClosureManifest` (`9,440` constants, SHA-256 `b1f5275f...`).
   - *Multi-shard unsegmented-ROM guard & Wave 15–16 scope notes:* Both Rust (`crates/aiur`, `crates/ffi`) and Lean (`PinnedVerifier`, `PinnedProductionVerifier`, `Preamble`, `StarkKey`, `ClaimPolicy`) reject multi-shard proofs on unsegmented-ROM / witness-valued fixed-address keys (including `WideStage`, `VectorRom`, `Periodic.Compact`, `SingleCircuit`, and Shape-17 external dynamic VKs), while `WireBridge`/`Refine` thread `keyHasUnsegmentedRom = false` explicitly (in-circuit verification does not yet inspect `keyHasUnsegmentedRom` itself). `IxCK.Resource.Proof.CanonBridge` proves `f4_strong` / `checkSound_strong` unconditionally and `checkSound_canon` / `checkSound_canon_strong` conditionally on `OracleCanonBridgeOn`. `IxCCAiur/IxCCAiur/Compression/WireBridge/StrictGap.lean` proves an adaptive ROM rejection-sampling bound absorbed inside `work / 2^123`, and `IxCCAiur/IxCCAiur/Compression/WireBridge/Row11BufferBound.lean` discharges all 4 Row-11 challenger buffer bounds from wire limits.
-  - *Honest remaining scope boundaries (outside `CompiledIxVMClosureManifest` & the 98-root `Ix/Cert/Security/ClosureManifest.lean`):*
+  - *Honest remaining scope boundaries (outside `CompiledIxVMClosureManifest` & the 102-root `Ix/Cert/Security/ClosureManifest.lean`):*
     1. **Recursive-composition & QRO extraction boundaries:** Classical ROM multi-level aggregation and outer shrinker hops remain conditional on `ChildKnowledgeAfter` ([recursion-soundness.md](recursion-soundness.md)); the separate single-outer QRO result assumes local `ChildKnowledge`. The multi-circuit and multi-hop standard-QRO theorems (`Refine.EndToEnd.CompiledIxVMOuterQrom`, `Refine.EndToEnd.CompiledIxVMFullQrom`) verify explicit witnesses / explicit per-hop proofs against one shared QRO with no quantum-rewinding extraction of hidden inner proofs.
     2. **Ideal-sponge + Merkle QRO vs byte-level BLAKE3 QROM & hiding multi-circuit QRO:** QROM soundness holds in the concrete finite ideal-sponge + Merkle standard QRO under pre-adversary honest classical keygen (not yet lifted to multi-block byte-level BLAKE3 squeezing in the QROM); multi-circuit QRO composition (`CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`) covers transparent EP1, while hiding `--stark-zk` QRO is proved at the single-proof 1-shard outer compact layer (`Ix.Cert.Security.SecurityAudit`) and explicit-witness `CompiledIxVMShippedOuterQrom`.
     3. **Outer-mirror to CertiFRI `Pinned.verifyBatchBytesPinned` boundary:** Discharging the lenient outer/inner mirror into CertiFRI's `Pinned.verifyBatchBytesPinned` retains `SampleBound 64` / `SampleBound 256` (per-draw failure `≤ 2^-2048` / `2^-8192` in the ROM), `verifyBatchBytesPinnedWeak` (quotient-domain completeness check), and `< 2^40` stream buffer bounds ([deployed-verifier-gaps.md](deployed-verifier-gaps.md)).
@@ -113,6 +133,14 @@ See [legacy-pairing.md](legacy-pairing.md) for the complete inventory of legacy 
 
 ### Verifier Isolation
 
+- [The import check](../Scripts/CheckTcbDisjointness.lean) rejects paths from
+  `IxCCAiur.Main` and `Ix.Cli.BatchVerifierLean` to `IxVM_A` or
+  `IxVM_A_Refinement`. The compiler and its proofs share the
+  [package checks](../Ix/Cert/ProgramBridge/CompiledPackageChecks.lean) and
+  [root and depth checks](../IxCCAiur/IxCCAiur/IxVM/PinChecks.lean).
+  The CLI derives the one-hop wide key digest using the
+  [same entry index and encoding as the key builders](../Ix/Cert/ProgramBridge/ShrinkerVk.lean).
+  This check covers Lean imports. The binary linkage checks below cover native dependencies.
 - `ixck` links neither CUDA, nor `ix-prover`, nor `stark-verifier`, nor the networking stack (`iroh`/`tokio`).
 - The standalone `stark-verifier` Rust crate links neither CUDA nor `ix-prover` by default.
 - CPU builds of `ix` dynamically link only standard libc/pthreads/libm (zero `libcuda` / `libcudart`). Because `ix` is a combined prover+verifier CLI, it statically links prover code for `ix prove`, while verification paths remain CPU-only and refuse unpinned keys (`--dev-keys` prints a warning and marks proofs non-production).

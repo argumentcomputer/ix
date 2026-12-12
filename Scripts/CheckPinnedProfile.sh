@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Reproduce the IX-20 key diagnostics from the two pinned compiled programs.
-# Prerequisites: lake build ix formal-keys and the corresponding .ixa files.
+# Prerequisites: lake build ix formal-keys +Ix.Cert.Security.LookupWidths:o.export
+# and the corresponding .ixa files.
 # Pass both paths explicitly to use a cache outside .lake/aiur.
 set -euo pipefail
 if (( $# != 0 && $# != 2 )); then
@@ -25,7 +26,7 @@ rsp=.lake/build/bin/ix.rsp
 grep -q '/Main.c.o.export"$' < <(head -1 "$rsp")
 tail -n +2 "$rsp" >"$work/link.rsp"
 lake env lean -c "$work/check.c" Scripts/CheckPinnedProfile.lean
-lake env leanc -O2 -o "$work/check" "$work/check.c" "@$work/link.rsp"
+lake env leanc -O2 -o "$work/check" "$work/check.c" .lake/build/ir/Ix/Cert/Security/LookupWidths.c.o.export "@$work/link.rsp"
 lake env .lake/build/bin/formal-keys --export "$work" --ixvm-c "$vm" --aggr-c "$aggr"
 x=$work/ixvm-c.rust.key.bin
 y=$work/aggregation-c.rust.key.bin

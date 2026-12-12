@@ -1,0 +1,265 @@
+import Ix.Cert.Aggr.FixedIxvmKey
+import IxCCAiur.Compression.WireBridge.FixedChild
+import IxCCAiur.Compression.Refine.Aggr.FixedBudget
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
+import Ix.Cli.FormalKeys
+
+/-! Evaluate the executable IX-5 child-key premise against the key bytes
+from `formal-keys --export`. This makes no assumptions about a proof,
+the completeness of an extracted graph, or its query log. -/
+
+open Ix.Cli.FormalKeys Refine.EndToEnd.CompiledIxVMAggrExecution
+
+example : childWidth 0 = 10 ∧ childWidth 1 = 18 := by decide
+
+open CertiFri.P3.Wire Ix.Cert.MultiStark.Pinned
+
+/-- Each circuit can be checked independently. Queue every circuit before
+joining the results so one costly weight calculation cannot block the rest. -/
+private def parallelRows (k : Key) : Bool :=
+  let tasks := k.circuits.toList.map fun c =>
+    Task.spawn fun _ => WireBridge.keyRowWeightsMirrorOk { k with circuits := #[c] }
+  tasks.all Task.get
+
+private theorem parallelRows_eq (k : Key) :
+    parallelRows k = WireBridge.keyRowWeightsMirrorOk k := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [parallelRows, List.all_eq_true, List.forall_mem_map, Task.spawn,
+    WireBridge.keyRowWeightsMirrorOk, WireBridge.keyRomWidthsMirrorOk, Bool.and_eq_true,
+    List.forall_mem_singleton, forall_and]
+
+private def parallelCheck (vk : ByteArray) (width : Nat) : Bool :=
+  match decodeKey vk with
+  | none => false
+  | some k => keyOk k && !keyHasUnsegmentedRom k &&
+      parallelRows k && Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk vk &&
+      Ix.Cert.MultiStark.KeyBounds.claimLenOk k width
+
+theorem parallelCheck_eq (vk : ByteArray) (width : Nat) :
+    parallelCheck vk width = checkChildKey vk width := by
+  cases he : decodeKey vk <;> simp [parallelCheck, checkChildKey, he, parallelRows_eq]
+
+namespace ChildKeyDiagnostic
+
+open WireBridge StarkWire CompressWrapPure CompressWrapSpec AggregatePure RecursionEntryPure
+
+private theorem lanes_pos (n : Nat) : romLanesOf n ≠ 0 := by
+  unfold romLanesOf
+  split_ifs <;> decide
+
+private theorem head_weight (c : SysCircuit) (cs : SysCircuitList)
+    (h : circuitCallPullsOk (.cons c cs) ≠ 0) :
+    mirrorCircuitRowWeight c ≠ 0 ∧ circuitCallPullsOk cs ≠ 0 := by
+  simp only [circuitCallPullsOk, mirrorCircuitRowWeight] at h ⊢
+  cases hl : c.lookups <;> simp only [hl] at h ⊢
+  · exact ⟨by decide, h⟩
+  split at h
+  · rename_i hm
+    simp only [hm, ↓reduceIte]
+    exact ⟨by split <;> first | exact lanes_pos _ | decide, h⟩
+  · rename_i hm
+    split at h
+    · contradiction
+    · rename_i hn
+      simp only [beq_iff_eq] at hn
+      simp only [hm]
+      refine ⟨?_, h⟩
+      split_ifs <;> first | exact hn | exact lanes_pos _ | decide
+
+private theorem all_weights : ∀ (cs : SysCircuitList) (kcs : List KeyCircuit),
+    LRel CircuitRel (sysCircuitListToList cs) kcs → circuitCallPullsOk cs ≠ 0 →
+    ∀ c ∈ kcs, mirrorKeyCircuitRowWeight c ≠ 0
+  | _, [], _, _, _, h => by contradiction
+  | .nil, _ :: _, hr, _, _, _ => absurd hr id
+  | .cons c cs, kc :: kcs, ⟨hc, hr⟩, ok, x, hx => by
+    obtain ⟨hw, ht⟩ := head_weight c cs ok
+    rcases List.mem_cons.mp hx with rfl | hx
+    · rw [sysCircuit_eq_of_circuitRel hc] at hw
+      exact hw
+    · exact all_weights cs kcs hr ht x hx
+
+/-- A zero row weight rules out acceptance in the generic child mirror,
+even without assuming that the key passes the row-dominance check. -/
+theorem no_child_of_zero_weight {kb cb pb : ByteArray} {k : Key} {c : KeyCircuit}
+    (hk : decodeKey kb = some k) (hc : c ∈ k.circuits.toList)
+    (hz : mirrorKeyCircuitRowWeight c = 0) (kind : Nat) (dV dA : Digest32Words) :
+    aggrVerifyChildBytes kind dV dA (ofBytes kb.data.toList) (ofBytes cb.data.toList)
+      (ofBytes pb.data.toList) ≠ 1 := by
+  intro h
+  have hroot := (aggrVerifyChildBytes_mirrorAccepts h).2
+  obtain ⟨hrel, -⟩ := verifyRootBytesWithFloor_decoders hroot hk
+  apply all_weights _ _ hrel.2.1 _ c hc hz
+  intro bad
+  have fail : (verifyBatchWithFloor 1 (readSystem (ofBytes kb.data.toList)).val
+      (readBatchProof (readSystem (ofBytes kb.data.toList)).val.params.pinning
+        (ofBytes pb.data.toList)).val).ok = 0 := by simp [verifyBatchWithFloor, bad]
+  simp [verifyRootBytesWithFloor, fail] at hroot
+
+theorem no_result_of_zero_weight {n : Ix.Cert.Aggr.Recursion.ByteNode}
+    {k : Key} {c : KeyCircuit} (hk : decodeKey n.1 = some k) (hc : c ∈ k.circuits.toList)
+    (hz : mirrorKeyCircuitRowWeight c = 0) : ∀ ap ad, ¬ ChildResult ap ad n := by
+  rintro ap ad ⟨kind, _, _, hm, _⟩
+  simp only [← ofBytes_eq_ofUInt8List] at hm
+  exact no_child_of_zero_weight hk hc hz kind _ _ hm
+
+end ChildKeyDiagnostic
+
+/-- info: 'ChildKeyDiagnostic.no_result_of_zero_weight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ChildKeyDiagnostic.no_result_of_zero_weight
+/-- info: 'parallelCheck_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parallelCheck_eq
+
+/-- Compare the fixed-key table model and the pinned row charge on the
+same authenticated key. This does not execute the compiled controller. -/
+private def compareFixed (raw : ByteArray) : IO Unit := do
+  let pk ← IO.ofExcept (MultiStark.FixedIxvmKey.parseIxvmKey raw)
+  let tbl := MultiStark.FixedIxvmKey.FlatIxvmTables.ofParsed pk (Address.blake3 raw).hash
+  let some k := decodeKey raw | throw (IO.userError "IxVM-C key decoding failed")
+  unless pk.circuits.size == k.circuits.size do
+    throw (IO.userError "fixed and pinned key circuit counts differ")
+  let mut mismatches := 0
+  for i in [:k.circuits.size] do
+    let fixed := Ix.Cert.Aggr.circuitRowWeightFixedModel tbl i
+    let weight := keyCircuitRowWeight k.circuits[i]!
+    if fixed != some weight then mismatches := mismatches + 1
+    if i == 134 || fixed != some weight then
+      IO.println s!"ixvm-c circuit {i}: fixed model {fixed}, pinned {weight}"
+  IO.println s!"ixvm-c fixed model: {mismatches} differences across {k.circuits.size} circuits"
+  (← IO.getStdout).flush
+  unless mismatches == 0 do throw (IO.userError "fixed model row weights differ")
+
+
+/-- Fast rejection witness for the current pinned IxVM-C key. A successful
+probe never bypasses the full check, including on a future key rotation. -/
+private def checkKnownMismatch (raw : ByteArray) : IO Unit := do
+  let some k := decodeKey raw | throw (IO.userError "IxVM-C key decoding failed")
+  let some c := k.circuits[134]? | return
+  let mirror := WireBridge.mirrorKeyCircuitRowWeight c
+  let pinnedWeight := keyCircuitRowWeight c
+  if mirror < pinnedWeight then
+    throw (IO.userError s!"ixvm-c circuit 134: mirror weight {mirror}, pinned weight {pinnedWeight}")
+
+open Aiur.Generic
+
+/-- Read the multi-megabyte key without one pending constructor per byte
+on the interpreter stack. -/
+private def keyBytes (xs : List UInt8) : StarkWire.ByteList :=
+  xs.reverse.foldl (fun acc b => .cons b.toNat acc) .nil
+
+private theorem keyBytes_eq (xs : List UInt8) : keyBytes xs = WireBridge.ofBytes xs := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [keyBytes, List.reverse_cons, List.foldl_append, List.foldl_cons,
+      List.foldl_nil, WireBridge.ofBytes] at *
+    rw [ih]
+
+private def checkProgram (s : Source MultiStark.F) (raw : ByteArray)
+    (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) : Bool :=
+  let parsed := StarkWire.readSystem (keyBytes raw.data.toList)
+  parsed.ok == 1 && Refine.Aggr.FixedBudget.check s tbl parsed.val &&
+    Refine.Aggr.FixedPolicy.programChecks s tbl
+
+theorem checkProgram_eq (s : Source MultiStark.F) (raw : ByteArray)
+    (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) :
+    checkProgram s raw tbl = Refine.Aggr.FixedBudget.programChecks s raw tbl := by
+  unfold checkProgram Refine.Aggr.FixedBudget.programChecks
+  rw [keyBytes_eq]
+
+/-- Compare both fixed function bodies and their actual parameter lists
+with the definitions used by the path proofs. The remaining shared
+readers are checked on their full call closures. -/
+private def checkController (s : Source MultiStark.F) : Bool :=
+  Refine.Aggr.FixedDispatch.check s && Refine.Aggr.FixedDispatch.checkLeaf s &&
+    Refine.Aggr.FixedClaims.check s
+
+/-- Check the table consumed by the fixed child model, including the ROM
+charge. Comparing lists also checks the circuit count and order. -/
+private def checkFixed (raw : ByteArray) : IO Unit := do
+  let some k := decodeKey raw | throw (IO.userError "IxVM-C key decoding failed")
+  let some tbl := WireBridge.FixedChild.tableFor raw | throw (IO.userError "table decoding failed")
+  let some ws := WireBridge.fixedRowWeightsWithRom tbl | throw (IO.userError "invalid row charge")
+  unless WireBridge.natListToList ws == k.circuits.toList.map keyCircuitRowWeight do
+    throw (IO.userError "fixed ROM row charges differ from pinned charges")
+  unless WireBridge.FixedChild.checkKey raw do throw (IO.userError "fixed child key rejected")
+  if WireBridge.FixedChild.checkEntry tbl raw ByteArray.empty ByteArray.empty then
+    throw (IO.userError "fixed child accepted empty claims and proof")
+  IO.println s!"ixvm-c fixed child key passed, including {k.circuits.size} ROM-aware row charges"
+  (← IO.getStdout).flush
+  let prog ← IO.ofExcept (MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure raw)
+  let prepared ← IO.ofExcept (Aiur.Modules.prepareWithKey ZMod.val prog ["MultiStark::ix_aggr"])
+  let src := prepared.environment.source
+  unless raw.size < 2 ^ 40 && tbl.digestWords.size == 8 do
+    throw (IO.userError "invalid fixed key length or digest width")
+  let expected := Refine.Aggr.FixedBatch.tableDigest tbl
+  unless checkProgram src raw tbl do
+    throw (IO.userError "fixed controller, batch, key, budget or shared helper check failed")
+  -- Check that the comparisons use the populated tables and count. The
+  -- control changes the data while retaining the original prepared source.
+  let some row := tbl.circuits[0]? | throw (IO.userError "no circuits")
+  let some lk := tbl.lookups[0]? | throw (IO.userError "no lookups")
+  let some id := tbl.ids[0]? | throw (IO.userError "no IDs")
+  let some nd := tbl.nodes[0]? | throw (IO.userError "no nodes")
+  let nd' : MultiStark.FixedIxvmKey.SysNodeData := if nd == .const 0 then .const 1 else .const 0
+  let altered := { tbl with circuits := tbl.circuits.set! 0 (row.set! 6 (row.getD 6 0 + 1)) }
+  if Refine.Aggr.FixedRows.check src (tbl.circuits.size + 1) ||
+      Refine.Aggr.FixedWidths.check src (tbl.circuits.size + 1) ||
+      Refine.Aggr.FixedMaps.checkMap src "FixedIxvmKey::key_circuit"
+        altered.circuits Refine.Aggr.FixedMaps.circuitV ||
+      Refine.Aggr.FixedMaps.checkMap src "FixedIxvmKey::key_lookup"
+        (tbl.lookups.set! 0 { lk with argBase := lk.argBase + 1 }) Refine.Aggr.FixedMaps.lookupV ||
+      Refine.Aggr.FixedMaps.checkMap src "FixedIxvmKey::key_id" (tbl.ids.set! 0 (id + 1)) Refine.natV ||
+      Refine.Aggr.FixedMaps.checkMap src "FixedIxvmKey::key_node" (tbl.nodes.set! 0 nd')
+        (Refine.sysNodeV ∘ Refine.Aggr.FixedNode.ofNode) then
+    throw (IO.userError "fixed table comparison accepted a changed count or row")
+  if Refine.Aggr.FixedKeyDigest.check src { expected with w7 := (expected.w7 + 1) % 2 ^ 32 } ||
+      Refine.Aggr.FixedKeyDigest.check src { expected with w0 := expected.w0 + Refine.p } then
+    throw (IO.userError "key assertion accepted a changed or noncanonical word")
+  for name in ["FixedIxvmKey::verify_batch_at_fixed", "FixedIxvmKey::verify_batch_fixed",
+      "FixedIxvmKey::assert_vk_digest"] do
+    let rest := src.program.functions.filter (·.name != name)
+    let missing := { src with program := { src.program with functions := rest } }
+    if Refine.Aggr.FixedBatch.check missing && Refine.Aggr.FixedKeyDigest.check missing expected then
+      throw (IO.userError s!"source comparison accepted a missing {name}")
+  let kept := src.program.functions.filter (·.name != "StarkVerifier::batch_rows")
+  let missing := { src with program := { src.program with functions := kept } }
+  if Refine.StarkVerifier.FixedSource.check missing then
+    throw (IO.userError "shared call comparison accepted a missing row checker")
+  if checkController MultiStarkSource.Aggregate.source then
+    throw (IO.userError "generic controller accepted in place of the fixed controller")
+  let name := "Aggregation::aggr_child_check_env_digest"
+  let some generic := MultiStarkSource.Aggregate.program.findFunction? name
+    | throw (IO.userError "missing reference controller")
+  let replaced := src.program.functions.map fun f => if f.name == name then generic else f
+  if checkController { src with program := { src.program with functions := replaced } } then
+    throw (IO.userError "generic dispatch accepted with fixed helpers")
+  for helper in ["Aggregation::aggr_verify_child_fixed", "Aggregation::aggr_claim_digest",
+      "StarkVerifier::read_claims"] do
+    let rest := src.program.functions.filter (·.name != helper)
+    if checkController { src with program := { src.program with functions := rest } } then
+      throw (IO.userError s!"controller check accepted a missing {helper}")
+  IO.println "prepared fixed aggregator passed the controller, batch, digest, table, row budget and shared helper checks"
+  (← IO.getStdout).flush
+
+def main (args : List String) : IO Unit := do
+  let (fixed, vm, aggr) ← match args with
+    | [vm, aggr] => pure (false, vm, aggr)
+    | ["--fixed", vm, aggr] => pure (true, vm, aggr)
+    | _ => throw (IO.userError "expected [--fixed] IXVM_C_KEY AGGREGATION_C_KEY")
+  let keys ← [(compiledIxvmProgram, vm, 0), (compiledAggrProgram, aggr, 1)].mapM
+    fun (name, path, kind) => do
+      let p ← pinned name
+      let raw ← IO.FS.readBinFile path
+      unless p.key == keyDigest raw do throw (IO.userError s!"{name} key digest mismatch")
+      return (name, raw, childWidth kind)
+  for (name, raw, width) in keys do
+    if name == compiledIxvmProgram then
+      if fixed then
+        checkFixed raw
+        continue
+      compareFixed raw
+      checkKnownMismatch raw
+    unless parallelCheck raw width do throw (IO.userError s!"{name} failed checkChildKey")
+    IO.println s!"{name} child verifier key conditions passed at width {width}"

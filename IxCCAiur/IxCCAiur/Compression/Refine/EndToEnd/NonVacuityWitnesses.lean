@@ -1,3 +1,9 @@
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMGuarded
+import IxCCAiur.Compression.Refine.Aggr.FixedBudget
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
+
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveChoice
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrLocal
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverChecked
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterAggrExtract
@@ -36,7 +42,7 @@ import Ix.Cert.Aggr.MultiStarkAggrPcd
 /-! # Kernel-Checked Non-Vacuity & Live-Pin Inhabitation Witnesses (`Refine.EndToEnd.NonVacuityWitnesses`)
 
 Provides concrete, kernel-checked `Nonempty` inhabitation witnesses and tamper-sensitivity controls
-covering all 36 closure-manifest headline families in `Refine.EndToEnd.CompiledIxVMClosureManifest`
+covering all closure-manifest headline families in `Refine.EndToEnd.CompiledIxVMClosureManifest`
 together with live rotated Stage 2 artifact pin parity against `tools/ixvm-c.pin.json`,
 `tools/ixvm-c.certified-bindings.json` (31 entries, no `blake3.hash`), and `tools/formal-aiur.keys`:
 
@@ -49,7 +55,7 @@ together with live rotated Stage 2 artifact pin parity against `tools/ixvm-c.pin
    `Translate.s6PureVerifyCertManifest`, `ConcreteArtifactWitness.s6ConcretePin_blake3Slope63`,
    `ConcreteArtifactWitness.s6ConcretePin_fusedPreset`, `matchesRawPinJson`, `matchesKeysPin`,
    and `CompiledDriverBridge.shipped_ixvm_c_driver_opt_ok` / `shipped_ixvm_c_driver_fused_ok`.
-2. **Section 2 — Concrete `Nonempty` Inhabitation & Anti-Vacuity Witnesses (All 36 Manifest Families):**
+2. **Section 2 — Concrete `Nonempty` Inhabitation & Anti-Vacuity Witnesses (All Manifest Families):**
    - Stream driver dimensions, claim uniqueness, missing-child rejection and the eight-hop query budget;
    - Live pin, `ConcreteArtifactWitness`, and `IxVMCert` (zero `ptrSlope = 0` requirement);
    - Shipped 22-binding (`shipped22CertifiedBindings`) and Stage B 31-binding
@@ -261,7 +267,7 @@ theorem liveIxvmCPinConstants_parity_ok :
 
 #guard Translate.s6PureVerifyCertManifest.checkRawPinJson liveRawPinJson == true
 
-/-! ## Section 2: Concrete `Nonempty` Inhabitation Witnesses Across All 36 Manifest Families -/
+/-! ## Section 2: Concrete `Nonempty` Inhabitation Witnesses Across All Manifest Families -/
 
 /-- **Witness 1 (`IxCC.AiurBackend.ConcreteArtifactWitness`, `IxCC.AiurBackend.IxVMCert`):**
 Inhabits the live rotated Stage 2 concrete artifact pin (`inlineFuse = true`, `u32D = 16`,
@@ -671,7 +677,8 @@ theorem nonempty_sq8Coherence_bidirectionalClaim_and_row11 :
 
 /-- Local controls for the new conditional results. Use the pinned driver
 dimensions, reject a missing primitive library, forbid a second claim at the
-same index and a missing outer child, and check a concrete eight-hop budget.
+same index and a missing outer child, reject empty child claims even under a
+pinned key, and check the decoder loss and a concrete eight-hop budget.
 These controls do not instantiate a linked artifact or a knowledge extractor. -/
 theorem nonempty_stream_and_extraction_controls :
     Nonempty
@@ -698,6 +705,21 @@ theorem nonempty_stream_and_extraction_controls :
        (∀ hΩ pre kA kV i j valid ko cp d l,
          ¬ Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.{0} hΩ pre kA kV i j valid
            (fun _ _ => []) ko cp d l) ∧
+       (∀ ap ad vk proof, ¬ Refine.EndToEnd.CompiledIxVMAggrExecution.ChildResult ap ad
+         (vk, ByteArray.empty, proof)) ∧
+       (∀ ap ad n (k : Key) root, Refine.EndToEnd.CompiledIxVMAggrExecution.ChildResult ap ad n →
+         n.1 = CertiFri.P3.Wire.encodeKey k → CertiFri.P3.Wire.decodeKey n.1 = some k →
+         k.preprocessedCommit = some #[root] →
+         ∃ kind dig, Refine.EndToEnd.CompiledIxVMAggrExecution.ChildClaim ap ad n kind dig ∧
+           (Refine.EndToEnd.CompiledIxVMAggrExecution.checkChildKey n.1
+             (Refine.EndToEnd.CompiledIxVMAggrExecution.childWidth kind) = true →
+             kind = 1 → Refine.EndToEnd.CompiledIxVMAggrExecution.checkEntry ap.aggrIdx n = true)) ∧
+       (∀ (G : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Domain) (q : ℕ)
+            (A : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine G q) parent child,
+          ∃ read, A.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.DecodeMiss parent child read) ≤
+            A.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.NoChild parent child) +
+            Refine.EndToEnd.CompiledIxVMRecursiveQrom.ambiguityFactor parent child *
+              A.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.Conflict parent child)) ∧
        (63 / 64 : ℝ) * (((2 ^ 62 : ℕ) : ℝ) ^ 2 / 2 ^ 125) + 8 * (1 / 1024) < 1) := by
   let _ := @IxCC.AiurBackend.StreamBindings.Implementations.sound
   let _ := @IxCC.AiurBackend.StreamBindings.Linked.sound
@@ -711,7 +733,8 @@ theorem nonempty_stream_and_extraction_controls :
   refine ⟨⟨by decide, by decide, ?_, fun _ => IxCC.AiurBackend.StreamBindings.guardedLinked_of_check,
     ?_, fun _ _ _ _ _ _ _ _ _ _ _ _ h => h.1, fun _ _ _ _ _ _ h h' => h.unique h', ?_,
     fun _ _ _ _ _ _ => Refine.EndToEnd.CompiledIxVMAggrChecks.absent_root _ _ _ _ _ _ _ _ rfl,
-    Refine.EndToEnd.CompiledIxVMAggrChecks.zero_depth, ?_,
+    Refine.EndToEnd.CompiledIxVMAggrChecks.zero_depth, ?_, ?_, ?_,
+    fun _ _ A => Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine.minimum_cover A,
     Refine.EndToEnd.CompiledIxVMRecursiveQrom.eight_hop_sub_one (n := 2 ^ 62)
       (by decide) (by norm_num)⟩⟩
   · intro l h linked
@@ -726,6 +749,15 @@ theorem nonempty_stream_and_extraction_controls :
   · intro _ _ _ _ _ _ _ _ _ _ _ h
     obtain ⟨_, he, _⟩ := h
     cases he
+  · intro ap ad vk proof h
+    obtain ⟨_, _, hc, _, _⟩ := h
+    have he : CertiFri.P3.Wire.decodeClaims ByteArray.empty = none := rfl
+    rcases hc with ⟨_, _, ⟨_, hd, _⟩, _⟩ | ⟨_, _, _, ⟨_, hd, _⟩, _, _⟩ <;>
+      cases he.symm.trans hd
+  · intro ap ad n k root h hk hd hr
+    obtain ⟨kind, dig, hc, hw⟩ :=
+      Refine.EndToEnd.CompiledIxVMAggrExecution.ChildResult.family h hk hd hr
+    exact ⟨kind, dig, hc, fun ok => (hw ok).2.2⟩
 
 /-! ## Section 3: Mechanical Axiom Hygiene Locks (`#guard_msgs in #print axioms`) -/
 
@@ -780,5 +812,135 @@ theorem nonempty_stream_and_extraction_controls :
 /-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_stream_and_extraction_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms nonempty_stream_and_extraction_controls
+
+section FixedControls
+
+open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
+open StarkWire CompressWrapPure WireBridge
+open Refine.Aggr Refine.SysDes
+
+/-- One ten-word claim on channel 1 at entry 7, with an all-zero digest. -/
+private def fixedClaimBytes : ByteArray :=
+  let word (n : UInt8) := n :: List.replicate 7 (0 : UInt8)
+  ⟨(word 1 ++ word 10 ++ word 1 ++ word 7 ++ List.replicate 64 0).toArray⟩
+
+/-- A one-row test table. The varied fields exercise the offset and
+field-element bounds independently of the key decoder. -/
+private def sampleTable (offset width : Nat) : _root_.MultiStark.FixedIxvmKey.FlatIxvmTables :=
+  { (default : _root_.MultiStark.FixedIxvmKey.FlatIxvmTables) with
+    lookups := #[⟨offset, 0, 3⟩]
+    circuits := #[#[0, 0, 0, 0, 0, 0, 1, 0, width, 0, 0, 0, 0]]
+    nodes := #[.const 16, .const 4, .neg 0] }
+
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 1200000 in
+/-- Control the claim parser, entry binding, key-digest shape and the
+recursive 18-word branch. An actual parent trace is still required to
+supply the controller observations. -/
+theorem nonempty_fixed_child_controls :
+    Nonempty (
+      (readClaims (ofBytes fixedClaimBytes.data.toList)).ok = 1 ∧
+      Refine.EndToEnd.CompiledIxVMFixedGate.checkClaim 7 fixedClaimBytes = true ∧
+      Refine.EndToEnd.CompiledIxVMFixedGate.checkClaim 8 fixedClaimBytes = false ∧
+      (∀ (key : Key) cap m p, Pinned.batchPolicyOkWithCap cap key m p = true →
+        Pinned.batchRowsOkWithCap cap key
+          (CertiFri.P3.ByteLinkPinned.pinnedBatchOf p).batch.preamble = true) ∧
+      (∀ (key : Key) cap, Pinned.batchPolicyOkWithCap cap key ByteArray.empty ByteArray.empty = false) ∧
+      (∀ tbl kb pb, WireBridge.FixedChild.checkEntry tbl kb ByteArray.empty pb = false) ∧
+      (∀ (dv r : SourceValue _root_.MultiStark.F) h h' cs, FieldArgsBounded cs callBound →
+        ¬ ObsFn MultiStarkSource.Aggregate.W "Aggregation::aggr_load_sys"
+          [.field 1, dv, .field 0] h r h' cs) ∧
+      (∀ (s : Source _root_.MultiStark.F) h r v m cs,
+        Refine.Aggr.FixedClaims.check s = true → RepU64ListList h .nil r →
+        ¬ ObsFn s.world "Aggregation::aggr_only_claim" [r] h v m cs) ∧
+      (∀ s : Source _root_.MultiStark.F,
+        s.program.sourceFunction? "Aggregation::aggr_verify_child_fixed" = none →
+        Refine.Aggr.FixedDispatch.check s ≠ true) ∧
+      (∀ s : Source _root_.MultiStark.F,
+        s.program.sourceFunction? "FixedIxvmKey::verify_batch_fixed" = none →
+        Refine.Aggr.FixedBatch.check s ≠ true) ∧
+      Refine.Aggr.FixedBudget.countCheck (sampleTable 0 4) 0 .nil = true ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl sys,
+        s.program.sourceFunction? "FixedIxvmKey::assert_row_budget_fixed" = none →
+        Refine.Aggr.FixedBudget.check s tbl sys ≠ true) ∧
+      Refine.Aggr.FixedLookup.payload (.const 16) = some 16 ∧
+      Refine.Aggr.FixedLookup.payload (.neg 16) = none ∧
+      Refine.Aggr.FixedRomPull.bounds (sampleTable 0 4) = true ∧
+      Refine.Aggr.FixedRomPull.bounds (sampleTable (2 ^ 32) 4) = false ∧
+      Refine.Aggr.FixedInputs.nodeOk (.var 1 0 0) = true ∧
+      Refine.Aggr.FixedInputs.nodeOk (.var 1 Refine.p 0) = false ∧
+      Refine.Aggr.FixedWeights.bounds (sampleTable 0 4) = true ∧
+      Refine.Aggr.FixedWeights.bounds (sampleTable 0 Refine.p) = false ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl,
+        s.program.sourceFunction? "FixedIxvmKey::verify_batch_fixed" = none →
+        Refine.Aggr.FixedPolicy.programChecks s tbl ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) (xs : Array Nat),
+        (s.program.sourceFunction? "FixedIxvmKey::key_id").isSome = true →
+        Refine.Aggr.FixedMaps.checkMap s "FixedIxvmKey::key_id" xs natV ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) d expected h r m cs,
+        Refine.Aggr.FixedKeyDigest.check s expected = true → WordsCanon d → d ≠ expected →
+        ¬ ObsFn s.world "FixedIxvmKey::assert_vk_digest" [wordsV d] h r m cs) ∧
+      (∀ fuel kb h r, Refine.Aggr.ChildObserved fuel kb h r →
+        ∃ cb : ByteArray, RepU64ListList h (readClaimsLax (ofBytes cb.data.toList)).val r ∧
+          ∀ c, (readClaimsLax (ofBytes cb.data.toList)).val = .cons c .nil →
+            u64ListLen c = 18 → cb.size = 160) ∧
+      (∀ (s : Source _root_.MultiStark.F) (da : Digest32Words) (dv sys key r : SourceValue _root_.MultiStark.F)
+          h mid h' cs₁ cs₂ c,
+        Refine.StarkVerifier.FixedSource.check s = true → WordsCanon da →
+        ObsFn s.world "Aggregation::aggr_load_sys" [.field 1, dv, wordsV da] h sys mid cs₁ →
+        ObsFn s.world "Aggregation::aggr_verify_child" [sys, key] mid r h' cs₂ →
+        FieldArgsBounded cs₁ callBound → FieldArgsBounded cs₂ callBound →
+        RepU64ListList h' (.cons c .nil) r → u64ListLen c = 18 →
+        ∃ kb cb : ByteArray, keyDigest kb.data.toList = da ∧ cb.size = 160 ∧
+          ChildBatch (cs₂.length + 1) kb cb h' r)) := by
+  refine ⟨by decide +kernel, by decide +kernel, by decide +kernel,
+    fun _ _ _ _ ok => Refine.EndToEnd.CompiledIxVMGuarded.capRows ok, fun _ _ => rfl,
+    WireBridge.FixedChild.reject_empty_claims, ?_, ?_, ?_, ?_, rfl, ?_,
+    rfl, rfl, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+    by decide +kernel, by decide +kernel, ?_, ?_, ?_, ?_, ?_⟩
+  · intro dv r h h' cs bound ob
+    obtain ⟨_, kb, _, _, _, pin⟩ := Refine.Aggr.FixedLoader.load_sys_one ob bound
+    have bad := pin 0 (by decide)
+    simp [projectValue, wordsV, pure, Except.pure] at bad
+  · intro s h r v m cs checked empty
+    exact Refine.Aggr.FixedClaims.reject_empty checked empty
+  · intro s missing checked
+    have present := (Refine.Aggr.FixedDispatch.lookups checked).2
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    have present := (Refine.Aggr.FixedBatch.lookups checked).2
+    rw [missing] at present
+    contradiction
+  · intro s tbl sys missing checked
+    simp only [Refine.Aggr.FixedBudget.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.2.2.2.2.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl missing checked
+    have body := (Bool.and_eq_true_iff.mp checked).1
+    simp only [Refine.Aggr.FixedBatch.sourceChecks, Bool.and_eq_true] at body
+    have present := (Refine.Aggr.FixedBatch.lookups body.1.1.2).2
+    rw [missing] at present
+    contradiction
+  · intro s xs shadowed checked
+    have nf := Option.isNone_iff_eq_none.mp (Bool.and_eq_true_iff.mp checked).1
+    simp [nf] at shadowed
+  · intro s d expected h r m cs checked canon wrong obs
+    exact wrong (Refine.Aggr.FixedKeyDigest.eq_of_obs checked canon obs)
+  · intro fuel kb h r observed
+    obtain ⟨cb, _, _, _, rep, single⟩ := Refine.Aggr.ChildObserved.single observed
+    refine ⟨cb, rep, fun c one width => ?_⟩
+    rw [(single c one width.le).1, width]
+  · intro s da dv sys key r h mid h' cs₁ cs₂ c shared canon load verify loads calls rep width
+    obtain ⟨_, kb, cb, pin, size, _, batch⟩ :=
+      Refine.Aggr.FixedRecursive.extract_lenient shared canon load verify loads calls rep width
+    exact ⟨kb, cb, pin, size, batch⟩
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_child_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_fixed_child_controls
+
+end FixedControls
 
 end Refine.EndToEnd.NonVacuityWitnesses
