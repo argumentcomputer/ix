@@ -45,20 +45,23 @@ Two families of configurations are pinnable (`PINNED_CONFIGS`, `is_pinned_config
   over the recursive verifier artifact whose identity the `verifier` line pins (the six lines
   currently committed in `tools/formal-aiur.keys`: `{stark, stark-zk} × {balanced, fast, compact}`).
 - **`1..=8 lean-tiling2-v1`** (`PINNED_TILING2_LOWERING = LeanTiling2V1`, `PINNED_TILING2_HOPS = 4`,
-  any hop count in `1..=MAX_AIUR_HOPS = 8`): multi-hop `LeanTiling2V1` pinned-VK CLI pipelines
-  supporting `<500 KiB` 4-hop and up to 8-hop chains (`OuterCompact.outerClaimOkTiling2Checked`
-  and `outerKeyChecksPinnedVk` wired in `Ix/Cli/BatchVerifierLean.lean`).
+  any hop count in `1..=MAX_AIUR_HOPS = 8`). Lean provides
+  `OuterCompact.outerClaimOkTiling2Checked` and `outerKeyChecksPinnedVk`, but no
+  tiling2 shrinker pin or bundled outer VK is committed. This route needs an
+  explicit development setup until the bundle and pins are provided.
 
 `lean-wide-v1` remains development-only (`--dev-keys`), as it depends on a separately built
 Lean `wide_export` binary and its writable cache.
 
 Without `--dev-keys`:
 
-- `ix compress --stark-128[-zk]` on a `CheckEnv` root shrinks in the pinned
-  configuration and compares the derived key with its pin before proving.
+- `ix compress --stark` or `ix compress --stark-zk` on a `CheckEnv` root shrinks in the pinned
+  one-hop `compiled-trace-v1` configuration by default and compares the derived key with its pin before proving.
 - `ix verify` requires a v3 envelope to be a pinned-key proof of the pinned
   configuration whose header key equals the pin, and the key derived from the
-  local verifier artifact to equal it too.
+  local verifier artifact to equal it too. For wide proofs, Lean also derives
+  the shrinker digest from the returned key using the recursion program's
+  entry index. The returned proof bytes must match the envelope payload.
 - A configuration without a pin fails closed. A mismatch names the
   configuration and both digests.
 - `IX_STARK_SHRINK_ARTIFACT`, `IX_COMPRESS_WRAP_ARTIFACT`,
@@ -84,7 +87,7 @@ proving).
 `tools/formal-aiur.keys` pins the six `shrinker` configurations and the IxVM,
 verifier and aggregation keys of the current sources (the keys Lean computes from
 the sources and the keys the Rust build exports are byte-equal). Until the pins
-were regenerated, every pinned-key `ix compress --stark-128[-zk]` and `ix verify`
+were regenerated, every pinned-key `ix compress --stark` or `ix compress --stark-zk` and `ix verify`
 of an `IXSTARK6` proof was refused; the refusal names the missing configuration
 and this section. Regenerate them whenever a program changes. The update
 rebuilds the formal programs (a cold build of the IxVM, recursive verifier and

@@ -10805,20 +10805,8 @@ variable
        .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
       .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
   {bindSlope bindSlack maxDepth : Nat}
-  (hBound : ∀ lpOrig lpRun desc,
-    l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-    l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-      l.prepared.environment.source lpOrig lpRun.program.functions
-      desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-      l.lowered.cert l.bigNatPlan
-      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-          l.prepared.environment.source.world lpRun.program.functions)
-        lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-        w.2.2.2.2.1 w.2.2.2.2.2)
-      l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+  (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+  (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
   {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
   {pCfg : PerChipConfig} {idV : String → Except String Nat}
   {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
@@ -10852,7 +10840,7 @@ variable
   (s₀ : Digest)
 
 include hP hpre LO hret hsysO hckO hwO hrootO hkcO
-  hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+  hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
   hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
 
 /-- **Shipped Per-Chip 3-Stage Transparent `OuterCompact` → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Fused + Stream-Eliminated `IxVM-C` (Full Single + Two-Run `VSet.{u}`, 122–123 bits).** -/
@@ -10930,7 +10918,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_full_vset_e2e_bits_123_with
   have hOuter124 := outerCompact_outer124Bound hP hpre LO hret hsysO hckO hwO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_handwritten_aggr_full_VSet_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_transparent124_of_handwrittenPcd hOuter124 hvA hvV hpcd⟩
@@ -11011,7 +10999,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_full_vset_e2e_bits_123_withC
   have hOuter124 := outerCompact_outer124Bound hP hpre LO hret hsysO hckO hwO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_full_VSet_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_transparent124_of_handwrittenPcd hOuter124 hvA hvV hpcd⟩
@@ -11096,7 +11084,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2
   have hOuter124 := outerCompact_outer124Bound hP hpre LO hret hsysO hckO hwO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ cfg view hashedBlobs refs b₀ entries Dep
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_transparent124_of_handwrittenPcd hOuter124 hvA hvV hpcd⟩
@@ -11182,7 +11170,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
   have hOuter124 := outerCompact_outer124Bound hP hpre LO hret hsysO hckO hwO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ cfg view hashedBlobs refs b₀ entries Dep
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_transparent124_of_handwrittenPcd hOuter124 hvA hvV hpcd⟩
@@ -11267,7 +11255,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_w
   have hOuter124 := outerCompact_outer124Bound hP hpre LO hret hsysO hckO hwO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem)
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_transparent124_of_handwrittenPcd hOuter124 hvA hvV hpcd⟩
@@ -11353,7 +11341,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_wi
   have hOuter124 := outerCompact_outer124Bound hP hpre LO hret hsysO hckO hwO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem)
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_transparent124_of_handwrittenPcd hOuter124 hvA hvV hpcd⟩
@@ -11438,7 +11426,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_dynamicLink_e2e_bits_123_wi
   have hOuter124 := outerCompact_outer124Bound hP hpre LO hret hsysO hckO hwO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (accepts := accepts) (sem := sem) (batchClaim := batchClaim)
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_transparent124_of_handwrittenPcd hOuter124 hvA hvV hpcd⟩
@@ -11524,7 +11512,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_dynamicLink_e2e_bits_123_wit
   have hOuter124 := outerCompact_outer124Bound hP hpre LO hret hsysO hckO hwO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (accepts := accepts) (sem := sem) (batchClaim := batchClaim)
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_transparent124_of_handwrittenPcd hOuter124 hvA hvV hpcd⟩
@@ -11610,7 +11598,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_linkedCheckEnv_e2e_bits_123
   have hOuter124 := outerCompact_outer124Bound hP hpre LO hret hsysO hckO hwO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked)
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_transparent124_of_handwrittenPcd hOuter124 hvA hvV hpcd⟩
@@ -11697,7 +11685,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_linkedCheckEnv_e2e_bits_123_
   have hOuter124 := outerCompact_outer124Bound hP hpre LO hret hsysO hckO hwO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked)
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_transparent124_of_handwrittenPcd hOuter124 hvA hvV hpcd⟩
@@ -11744,20 +11732,8 @@ variable
        .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
       .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
   {bindSlope bindSlack maxDepth : Nat}
-  (hBound : ∀ lpOrig lpRun desc,
-    l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-    l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-      l.prepared.environment.source lpOrig lpRun.program.functions
-      desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-      l.lowered.cert l.bigNatPlan
-      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-          l.prepared.environment.source.world lpRun.program.functions)
-        lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-        w.2.2.2.2.1 w.2.2.2.2.2)
-      l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+  (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+  (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
   {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
   {pCfg : PerChipConfig} {idV : String → Except String Nat}
   {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
@@ -11791,7 +11767,7 @@ variable
   (s₀ : Digest)
 
 include hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
-  hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+  hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
   hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
 
 /-- **Shipped Per-Chip 3-Stage Hiding / ZK `OuterZkCompact` (`--stark-zk`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Fused + Stream-Eliminated `IxVM-C` (Full Single + Two-Run `VSet.{u}`, 122–123 bits).** -/
@@ -11868,7 +11844,7 @@ theorem compiled_ixvm_outer_zk_handwritten_aggr_full_vset_e2e_bits_123_withCap_f
     outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_handwritten_aggr_full_VSet_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_zk1237_of_handwrittenPcd hOuter hvA hvV hpcd⟩
@@ -11948,7 +11924,7 @@ theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_full_vset_e2e_bits_123_withCap_fu
     outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_full_VSet_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_zk1237_of_handwrittenPcd hOuter hvA hvV hpcd⟩
@@ -12032,7 +12008,7 @@ theorem compiled_ixvm_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bit
     outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ cfg view hashedBlobs refs b₀ entries Dep
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_zk1237_of_handwrittenPcd hOuter hvA hvV hpcd⟩
@@ -12117,7 +12093,7 @@ theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits
     outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ cfg view hashedBlobs refs b₀ entries Dep
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_zk1237_of_handwrittenPcd hOuter hvA hvV hpcd⟩
@@ -12201,7 +12177,7 @@ theorem compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_withCa
     outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem)
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_zk1237_of_handwrittenPcd hOuter hvA hvV hpcd⟩
@@ -12286,7 +12262,7 @@ theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap
     outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem)
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_zk1237_of_handwrittenPcd hOuter hvA hvV hpcd⟩
@@ -12370,7 +12346,7 @@ theorem compiled_ixvm_outer_zk_handwritten_aggr_dynamicLink_e2e_bits_123_withCap
     outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (accepts := accepts) (sem := sem) (batchClaim := batchClaim)
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_zk1237_of_handwrittenPcd hOuter hvA hvV hpcd⟩
@@ -12455,7 +12431,7 @@ theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_dynamicLink_e2e_bits_123_withCap_
     outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (accepts := accepts) (sem := sem) (batchClaim := batchClaim)
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_zk1237_of_handwrittenPcd hOuter hvA hvV hpcd⟩
@@ -12540,7 +12516,7 @@ theorem compiled_ixvm_outer_zk_handwritten_aggr_linkedCheckEnv_e2e_bits_123_with
     outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked)
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_zk1237_of_handwrittenPcd hOuter hvA hvV hpcd⟩
@@ -12626,7 +12602,7 @@ theorem compiled_ixvm_outer_zk_fixed_ixvm_aggr_linkedCheckEnv_e2e_bits_123_withC
     outerVerify_zk_source_sound_bits_123_7_closed hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
   obtain ⟨hMod, hAstA, hAstRec, hpinF, -, -, -, -, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_withCap_fused_stream_fromExport_perChip hΩ
-      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked)
   exact ⟨hMod, hAstA, hAstRec, hpinF,
     threeStage_zk1237_of_handwrittenPcd hOuter hvA hvV hpcd⟩
@@ -12674,20 +12650,8 @@ variable
        .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
       .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
   {bindSlope bindSlack maxDepth : Nat}
-  (hBound : ∀ lpOrig lpRun desc,
-    l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-    l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-      l.prepared.environment.source lpOrig lpRun.program.functions
-      desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-      l.lowered.cert l.bigNatPlan
-      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-          l.prepared.environment.source.world lpRun.program.functions)
-        lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-        w.2.2.2.2.1 w.2.2.2.2.2)
-      l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+  (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+  (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
   {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
   {pCfg : PerChipConfig} {idV : String → Except String Nat}
   {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
@@ -12721,7 +12685,7 @@ variable
   (s₀ : Digest)
 
 include LO hret hacc hkO hdecO hsysO hTO hRootO
-  hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+  hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
   hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
 
 /-- **Shipped Per-Chip Pinned-VK 3-Stage Hiding / ZK `OuterZkCompact` (`--stark-zk`, `IXSTARK6` v3 with `fixed.isEmpty`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Fused + Stream-Eliminated `IxVM-C` (Full Single + Two-Run `VSet.{u}`, 122–123 bits).** -/
@@ -12802,7 +12766,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_full_vset_e2e_bits_123_
   exact ⟨Pf, hP, hv, hbits,
     compiled_ixvm_outer_zk_handwritten_aggr_full_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hRootO hkcEnc
-      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀⟩
 
 include hprog in
@@ -12884,7 +12848,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_full_vset_e2e_bits_123_w
   exact ⟨Pf, hP, hv, hbits,
     compiled_ixvm_outer_zk_fixed_ixvm_aggr_full_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hRootO hkcEnc
-      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀⟩
 
 /-- **Shipped Per-Chip Pinned-VK 3-Stage Hiding / ZK `OuterZkCompact` (`--stark-zk`, `IXSTARK6` v3 with `fixed.isEmpty`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Fused + Stream-Eliminated `IxVM-C` (`CheckEnv` `TopoShardOrdered` Sharded Gluing `VSet.{u}`, 122–123 bits).** -/
@@ -12970,7 +12934,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vse
   exact ⟨Pf, hP, hv, hbits,
     compiled_ixvm_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hRootO hkcEnc
-      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ cfg view hashedBlobs refs b₀ entries Dep⟩
 
 include hprog in
@@ -13057,7 +13021,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset
   exact ⟨Pf, hP, hv, hbits,
     compiled_ixvm_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hRootO hkcEnc
-      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ cfg view hashedBlobs refs b₀ entries Dep⟩
 
 /-- **Shipped Per-Chip Pinned-VK 3-Stage Hiding / ZK `OuterZkCompact` (`--stark-zk`, `IXSTARK6` v3 with `fixed.isEmpty`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Fused + Stream-Eliminated `IxVM-C` (Shape-16 `Catalog` (`.ixc`) + `TopoShardOrdered` `VSet.{u}`, 122–123 bits).** -/
@@ -13143,7 +13107,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_1
   exact ⟨Pf, hP, hv, hbits,
     compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hRootO hkcEnc
-      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem)⟩
 
 include hprog in
@@ -13230,7 +13194,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_12
   exact ⟨Pf, hP, hv, hbits,
     compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hRootO hkcEnc
-      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (sem := sem) (batchClaim := batchClaim) (ValidElem := ValidElem)⟩
 
 /-- **Shipped Per-Chip Pinned-VK 3-Stage Hiding / ZK `OuterZkCompact` (`--stark-zk`, `IXSTARK6` v3 with `fixed.isEmpty`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Fused + Stream-Eliminated `IxVM-C` (Shape-17 `DynamicLink` + `TopoShardOrdered` `VSet.{u}`, 122–123 bits).** -/
@@ -13316,7 +13280,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_dynamicLink_e2e_bits_12
   exact ⟨Pf, hP, hv, hbits,
     compiled_ixvm_outer_zk_handwritten_aggr_dynamicLink_e2e_bits_123_withCap_fused_stream_fromExport_perChip
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hRootO hkcEnc
-      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (accepts := accepts) (sem := sem) (batchClaim := batchClaim)⟩
 
 include hprog in
@@ -13403,7 +13367,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_dynamicLink_e2e_bits_123
   exact ⟨Pf, hP, hv, hbits,
     compiled_ixvm_outer_zk_fixed_ixvm_aggr_dynamicLink_e2e_bits_123_withCap_fused_stream_fromExport_perChip
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hRootO hkcEnc
-      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (accepts := accepts) (sem := sem) (batchClaim := batchClaim)⟩
 
 /-- **Shipped Per-Chip Pinned-VK 3-Stage Hiding / ZK `OuterZkCompact` (`--stark-zk`, `IXSTARK6` v3 with `fixed.isEmpty`) → Production Handwritten Aggregator (`MultiStark.aggregateProgram`) → Fused + Stream-Eliminated `IxVM-C` (Shape-18 Mode 3a Linked `CheckEnv` + `TopoShardOrdered` `VSet.{u}`, 122–123 bits).** -/
@@ -13490,7 +13454,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_linkedCheckEnv_e2e_bits
   exact ⟨Pf, hP, hv, hbits,
     compiled_ixvm_outer_zk_handwritten_aggr_linkedCheckEnv_e2e_bits_123_withCap_fused_stream_fromExport_perChip
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hRootO hkcEnc
-      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked)⟩
 
 include hprog in
@@ -13578,7 +13542,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_linkedCheckEnv_e2e_bits_
   exact ⟨Pf, hP, hv, hbits,
     compiled_ixvm_outer_zk_fixed_ixvm_aggr_linkedCheckEnv_e2e_bits_123_withCap_fused_stream_fromExport_perChip
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hRootO hkcEnc
-      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hprog
+      hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock hprog
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀ (sem := sem) (batchClaim := batchClaim) (ValidLinked := ValidLinked)⟩
 
 end ZkPinnedVkPerChipOuter

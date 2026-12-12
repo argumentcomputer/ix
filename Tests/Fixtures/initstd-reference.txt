@@ -11,7 +11,7 @@
 # nothing into the logical environment, and still decline if any declaration
 # uses them), pass all `lean-kernel-passed` of `lean-kernel-checked` constants
 # with zero refused, accept the whole artifact, emit a non-conditional host
-# admission statement, and exit 0.
+# admission statement, and report six tier axiom warnings (exit 9).
 #
 # A change that moves the compiler's bytes, or the kernel's verdicts on
 # this artifact, updates these lines in the same commit and says why.

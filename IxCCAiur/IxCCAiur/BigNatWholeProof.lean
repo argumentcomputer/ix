@@ -19265,7 +19265,7 @@ private theorem tAltsBigE_find_sound {cx : BigCx} {fid : FunId} {retR : BigRep}
       tAltsBigE cx fid retR vm jenv nz offs loaded scrut scrutR alts st = .ok (altEs, st1) →
       (∀ p, altEs.find? (·.1 == k) = some p →
         ∃ b stA stB,
-          b.size ≤ Code.altsSize alts ∧
+          Alt.mk k b ∈ alts ∧ b.size ≤ Code.altsSize alts ∧
           tCodeBigE cx fid retR vm jenv
             (if (scrutR == .bigNat || scrutR.isFieldNat) && cx.base.P.known.natSucc == some k then
               if nz.contains scrut then nz else scrut :: nz
@@ -19305,7 +19305,7 @@ private theorem tAltsBigE_find_sound {cx : BigCx} {fid : FunId} {retR : BigRep}
       · have hbeq : (k' == k) = true := beq_iff_eq.mpr hk
         simp only [hbeq, Option.some.injEq] at hp
         subst hp; subst hk
-        refine ⟨b, st, sMid, by simp [Code.altsSize], hb, Nat.le_refl _,
+        refine ⟨b, st, sMid, List.mem_cons_self, by simp [Code.altsSize], hb, Nat.le_refl _,
           fun g hg => hle2.base.lifted g hg, hle2.base.demand, hle2.flags,
           fun hok => by cases hok with | cons hbOk _ => exact hbOk,
           fun hpn => by simp only [TypedBackward.altsParamsNodup, Bool.and_eq_true] at hpn; exact hpn.1,
@@ -19313,9 +19313,9 @@ private theorem tAltsBigE_find_sound {cx : BigCx} {fid : FunId} {retR : BigRep}
           fun kc ρ J d => by rw [Fir.evalAlts_cons]; simp⟩
       · have hbeq : (k' == k) = false := beq_false_of_ne hk
         simp only [hbeq] at hp
-        obtain ⟨b', stA, stB, hsz, hcode, hleA, hlifB, hdemB, hflB, hokB, hpnB, hbigB, hev⟩ :=
+        obtain ⟨b', stA, stB, hmem, hsz, hcode, hleA, hlifB, hdemB, hflB, hokB, hpnB, hbigB, hev⟩ :=
           ihSome p hp
-        refine ⟨b', stA, stB, by simp only [Code.altsSize]; omega, hcode,
+        refine ⟨b', stA, stB, List.mem_cons_of_mem _ hmem, by simp only [Code.altsSize]; omega, hcode,
           Nat.le_trans hle1.base.nextLocal hleA, hlifB, hdemB, hflB,
           fun hok => hokB (by cases hok with | cons _ hrOk => exact hrOk),
           fun hpn => hpnB (by simp only [TypedBackward.altsParamsNodup, Bool.and_eq_true] at hpn; exact hpn.2),
@@ -19641,6 +19641,130 @@ def BCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     (c : Code) (st st' : BState) (e : Lower.Expr)
     (ρ : Env) (J : List Fir.JEntry) (locals : Environment F Nat)
     (h : Heap F) (r : SourceValue F) (h' : Heap F),
+    let feat := scanFeatures P
+    let fast := bigFast P cert
+    retR = retBigRep cert plan fast fid →
+    fast.repOf (cert.fn fid).ret = repOf P cert feat (cert.fn fid).ret →
+    isBigCoreRep retR = true →
+    Fir.Shape.CodeOk P cert (cert.fn fid) c →
+    TypedBackward.codeParamsNodup c = true →
+    codeBigOk P cert feat fast (cert.fn fid) c = true →
+    (∀ p ∈ vm, isBigCoreRep p.2.2 = true) →
+    (∀ y ny ry, vm.lookup y = some (ny, ry) →
+      ry = varBigRep cert plan fast fid y ∧
+      fast.repOf ((cert.fn fid).var y) = repOf P cert feat ((cert.fn fid).var y)) →
+    (∀ ji ∈ jenv, ∀ pr ∈ ji.paramReps, isBigCoreRep pr = true) →
+    tCodeBigE { base := { P, cert, feat, sched }, bigPlan := plan, fast }
+      fid retR vm jenv nz offs loaded c st = .ok (e, st') →
+    DemandLe st'.base.demand lp.demand →
+    BFlagsLe st' ps.stFinal →
+    AllLocalLt st.base.nextLocal (vm.map fun p => p.2.1) →
+    AllLocalLt st.base.nextLocal (jenv.flatMap fun je => je.capVars.map Prod.fst) →
+    AllLocalLt st.base.nextLocal (offs.map fun p => p.2.1) →
+    AllLocalLt st.base.nextLocal (loaded.map fun p => p.2.1) →
+    (∀ g ∈ st'.base.lifted,
+      isCleanNoU32 g.body = true ∧
+      WorldHasFn world (qualified g.name) (g.params.map Prod.fst)
+        (qualifyExprF F (Peephole.rewriteExpr g.body))) →
+    EnvOk cert dummyEnc (cert.fn fid) ρ →
+    BEnvRel P cert plan fast h vm ρ locals →
+    BJEnvRel P cert plan fast world oH oB d h fid jenv J locals →
+    NzRel ρ nz →
+    OffsRel ρ locals offs →
+    BLoadedRel P cert plan fast h ρ vm locals loaded →
+    EvalExprN world d [] locals (qualifyExprF F e) h r h' →
+    HeapBelow oH h' →
+    ∃ k v, RelClockBound oB d k ∧ Fir.eval P k ρ J c = .ok v ∧
+      BTVR P cert plan fast h' retR v r
+
+/-- A local invariant for FIR calls in backward simulation. Obligations at calls
+are checked on the actual evaluated arguments. Join entries must be safe for
+arbitrary arguments, and a call must preserve safety for arbitrary returns. -/
+structure CallGuard (P : Program) where
+  allowed : FunId → List Fir.Val → Prop
+  safe : Env → Code → Prop
+  start : ∀ {f fd}, P.fun? f = some fd → f < P.size → ∀ ρ, safe ρ fd.body
+  call : ∀ {ρ x g as k vs}, safe ρ (.bind x (.call g as) k) →
+    evalArgs ρ as = some vs → allowed g vs
+  afterCall : ∀ {ρ x g as k}, safe ρ (.bind x (.call g as) k) → ∀ v, safe (ρ.insert x v) k
+  bind : ∀ {ρ x rhs k v}, safe ρ (.bind x rhs k) →
+    evalRhs P ρ rhs = .ok v → safe (ρ.insert x v) k
+  join : ∀ {ρ j ps recFlag body k}, safe ρ (.jp j ps recFlag body k) →
+    (∀ vs, safe (Fir.bindAll ρ ps vs) body) ∧ safe ρ k
+  branch : ∀ {ρ x alts d v key fs body}, safe ρ (.case x alts d) →
+    ρ.get? x = some v → v.asCtor P.known = some (key, fs) →
+    Alt.mk key body ∈ alts → safe ρ body
+  fallback : ∀ {ρ x alts body}, safe ρ (.case x alts (some body)) → safe ρ body
+  tail : ∀ {ρ g as vs}, safe ρ (.tcall g as) → evalArgs ρ as = some vs → allowed g vs
+
+def CallGuard.unrestricted (P : Program) : CallGuard P where
+  allowed _ _ := True
+  safe _ _ := True
+  start := by intros; trivial
+  call := by intros; trivial
+  afterCall := by intros; trivial
+  bind := by intros; trivial
+  join := by intros; exact ⟨fun _ => trivial, trivial⟩
+  branch := by intros; trivial
+  fallback := by intros; trivial
+  tail := by intros; trivial
+
+/-- The depth-capped hook needs to cover only calls allowed by the invariant. -/
+def GuardedBoundHookCap (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
+    (boundFids : List FunId) (oB : Option (Nat × Nat)) (maxDepth : Nat) (guard : CallGuard P) : Prop :=
+  ∀ f ∈ boundFids, ∀ (fd : Fun),
+    P.fun? f = some fd → f < P.size →
+    ∀ (d' : Nat), d' < maxDepth →
+    ∀ (vs : List Fir.Val) (ws : List (SourceValue F))
+      (h : Heap F) (r : SourceValue F) (h' : Heap F),
+      BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) f fd) vs ws →
+      ValsOk cert dummyEnc (cert.fn f).params vs →
+      EvalFnN world d' (qualified (funName f)) ws h r h' →
+      guard.allowed f vs →
+      ∃ k v, RelClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
+        BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) f) v r
+
+/-- The guarded hook must be available at every unbound entry. Its invariant
+is discharged internally for calls made by the generated FIR code. -/
+def GuardedHookBelow (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
+    (ids : List FunId) (oB : Option (Nat × Nat)) (cap : Nat) : Prop :=
+  ∃ guard : CallGuard P, (∀ f, f ∉ ids → ∀ vs, guard.allowed f vs) ∧
+    GuardedBoundHookCap P cert plan world ids oB cap guard
+
+theorem GuardedHookBelow.of_unrestricted {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {world : World F} {ids : List FunId} {oB : Option (Nat × Nat)} {cap : Nat}
+    (full : BigBoundHookCap P cert plan world ids oB cap) :
+    GuardedHookBelow P cert plan world ids oB cap :=
+  ⟨.unrestricted P, fun _ _ _ => trivial,
+    fun f hf fd hfun hsz n hn vs ws h r h' reps ok ev _ =>
+      full f hf fd hfun hsz n hn vs ws h r h' reps ok ev⟩
+
+/-- Function soundness at calls permitted by the invariant. -/
+def GuardedBFunSoundN (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast : FastRepEnv)
+    (world : World F) (oH : Option (Heap F)) (oB : Option (Nat × Nat)) (d : Nat) (guard : CallGuard P) : Prop :=
+  ∀ d' < d, ∀ (f : FunId) (fd : Fun),
+    P.fun? f = some fd → f < P.size →
+    ∀ (vs : List Fir.Val) (ws : List (SourceValue F)) (h : Heap F) (r : SourceValue F) (h' : Heap F),
+      BTVRs P cert plan fast h (paramBigReps cert plan fast f fd) vs ws →
+      ValsOk cert dummyEnc (cert.fn f).params vs →
+      EvalFnN world d' (qualified (funName f)) ws h r h' →
+      HeapBelow oH h' →
+      guard.allowed f vs →
+      ∃ k v, RelClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
+        BTVR P cert plan fast h' (retBigRep cert plan fast f) v r
+
+/-- Depth-indexed inductive invariant for BigNat-lowered `Fir.Code` backward simulation with
+optional ambient heap `oH` and relative Fir clock bound `oB`. -/
+def GuardedBCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
+    (lp : LoweredProgram) (plan : BigNatPlan) (world : World F)
+    (ps : BigProgramState P cert sched lp plan) (oH : Option (Heap F))
+    (oB : Option (Nat × Nat)) (d : Nat) (guard : CallGuard P) : Prop :=
+  ∀ (fid : FunId) (retR : BigRep)
+    (vm : BVarMap) (jenv : List BJEntry) (nz : List Var) (offs : OffMap) (loaded : LoadedMap)
+    (c : Code) (st st' : BState) (e : Lower.Expr)
+    (ρ : Env) (J : List Fir.JEntry) (locals : Environment F Nat)
+    (h : Heap F) (r : SourceValue F) (h' : Heap F),
+    guard.safe ρ c →
     let feat := scanFeatures P
     let fast := bigFast P cert
     retR = retBigRep cert plan fast fid →
@@ -20152,22 +20276,23 @@ theorem evalFn_bigPtrEqWrapper_fwd
       hbtvr1 hbtvr2 hvsOk hcall hSlow
   exact ⟨r, h', hext, .intro hprep evBody, hbtvr⟩
 
-/-- Depth-capped counterpart of `bFunSoundN_of_bCodeSound` (`S5-02`): derives `BFunSoundN`
-at any depth `d ≤ maxDepth` from `BigBoundHookCap ... maxDepth` and `∀ d' < d, BCodeSoundAt ... d'`. -/
-theorem bFunSoundN_of_bCodeSound_cap {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+/-- Derive function soundness for calls admitted by the FIR invariant at depths
+up to the cap. Each function starts in a safe state for every argument environment. -/
+theorem bFunSoundN_of_bCodeSound_guarded {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
     (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true)
     {oH : Option (Heap F)} {oB : Option (Nat × Nat)} {maxDepth : Nat}
     (hbud : BigPtrEqClockBudgetOn P cert sched plan oH oB)
-    (hBound : BigBoundHookCap P cert plan world boundFids oB maxDepth) {d : Nat}
+    (guard : CallGuard P)
+    (hBound : GuardedBoundHookCap P cert plan world boundFids oB maxDepth guard) {d : Nat}
     (hd : d ≤ maxDepth)
-    (hCode : ∀ d' < d, BCodeSoundAt P cert sched lp plan world ps oH oB d') :
-    BFunSoundN P cert plan (bigFast P cert) world oH oB d := by
-  intro d' hd' f fd hfun hsz vs ws h r h' hbtvrs hvsOk evFn hBelow
+    (hCode : ∀ d' < d, GuardedBCodeSoundAt P cert sched lp plan world ps oH oB d' guard) :
+    GuardedBFunSoundN P cert plan (bigFast P cert) world oH oB d guard := by
+  intro d' hd' f fd hfun hsz vs ws h r h' hbtvrs hvsOk evFn hBelow hAllow
   by_cases hb : f ∈ boundFids
-  · exact hBound f hb fd hfun hsz d' (Nat.lt_of_lt_of_le hd' hd) vs ws h r h' hbtvrs hvsOk evFn
+  · exact hBound f hb fd hfun hsz d' (Nat.lt_of_lt_of_le hd' hd) vs ws h r h' hbtvrs hvsOk evFn hAllow
   · have hchk := bigCoreProgram_checked hbc
     have hfok := bigCoreProgram_fastOk hbc
     have hdn := fastRepEnvOk_dataCtorsNodup hfok
@@ -20244,7 +20369,7 @@ theorem bFunSoundN_of_bCodeSound_cap {P : Program} {cert : ShapeCert} {sched : C
       intro dBody hdBody evBody hBelowBody
       obtain ⟨k, v, hk, heval, hbtvr⟩ := hCode dBody hdBody f (retBigRep cert plan fast f)
         (bBindVmPub [] psNames (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
-        (Fir.bindAll .leaf psNames vs) [] (pns.zip ws) h r h'
+        (Fir.bindAll .leaf psNames vs) [] (pns.zip ws) h r h' (guard.start hfun hsz _)
         rfl hrepRet hretCore hbodyOk hcodeNd hcodeBigOk hvmCore hvmRep (fun _ hm => by cases hm)
         hcode hdemLp hflLp hlocVm hlocJ hlocOffs hlocLoaded hwfLifted hEnvOk henv .nil hnz hoffs .nil evBody hBelowBody
       refine ⟨k + 1, v, hk.succ, ?_, hbtvr⟩
@@ -20319,6 +20444,25 @@ theorem bFunSoundN_of_bCodeSound_cap {P : Program} {cert : ShapeCert} {sched : C
             obtain ⟨k, v, hk, hcall, hbtvrRet⟩ := hRunBody d'' (Nat.lt_trans hd'' hd') evBody hBelow
             exact ⟨k, v, hk.mono_bound (by omega), hcall, hbtvrRet⟩
 
+theorem bFunSoundN_of_bCodeSound_cap {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
+    (ps : BigProgramState P cert sched lp plan)
+    (hbc : bigCoreProgram P cert plan = true)
+    {oH : Option (Heap F)} {oB : Option (Nat × Nat)} {maxDepth : Nat}
+    (hbud : BigPtrEqClockBudgetOn P cert sched plan oH oB)
+    (hBound : BigBoundHookCap P cert plan world boundFids oB maxDepth) {d : Nat}
+    (hd : d ≤ maxDepth)
+    (hCode : ∀ d' < d, BCodeSoundAt P cert sched lp plan world ps oH oB d') :
+    BFunSoundN P cert plan (bigFast P cert) world oH oB d := by
+  intro d' hd' f fd hfun hsz vs ws h r h' hbtvrs hvsOk evFn hBelow
+  refine bFunSoundN_of_bCodeSound_guarded fc lw ps hbc hbud (.unrestricted P) ?_ hd ?_
+    d' hd' f fd hfun hsz vs ws h r h' hbtvrs hvsOk evFn hBelow trivial
+  · exact fun g hg gd gf gs n hn xs ys a b c rep valid ev _ =>
+      hBound g hg gd gf gs n hn xs ys a b c rep valid ev
+  · intro n hn fid rr vm je nz offs ld c st st' e ρ J loc a b c' _
+    exact hCode n hn fid rr vm je nz offs ld c st st' e ρ J loc a b c'
+
 /-- Derive `BFunSoundN` at depth `d` from `∀ d' < d, BCodeSoundAt ... oH oB d'`, supporting
 ambient heap `oH`, relative Fir clock bounds `oB`, and external bound precompiles `boundFids` via `hBound`. -/
 theorem bFunSoundN_of_bCodeSound {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
@@ -20334,17 +20478,18 @@ theorem bFunSoundN_of_bCodeSound {P : Program} {cert : ShapeCert} {sched : Circu
   bFunSoundN_of_bCodeSound_cap fc lw ps hbc hbud
     (fun f hf fd hfun hsz d' _ => hBound f hf fd hfun hsz d') (Nat.le_refl d) hCode
 
-/-- Depth-capped master backward simulation theorem for `BigNatLower.tCodeBigE` (`S5-02`):
-holds for every call depth `d ≤ maxDepth` assuming only `BigBoundHookCap ... maxDepth`. -/
-theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+/-- Backward simulation for safe code at each depth up to the cap. At bound calls
+the FIR invariant supplies the argument condition required by the guarded hook. -/
+theorem eval_tCodeBigE_sound_N_guarded {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
     (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true)
     {oH : Option (Heap F)} {oB : Option (Nat × Nat)} {maxDepth : Nat}
     (hbud : BigPtrEqClockBudgetOn P cert sched plan oH oB)
-    (hBound : BigBoundHookCap P cert plan world boundFids oB maxDepth) :
-    ∀ d ≤ maxDepth, BCodeSoundAt P cert sched lp plan world ps oH oB d := by
+    (guard : CallGuard P)
+    (hBound : GuardedBoundHookCap P cert plan world boundFids oB maxDepth guard) :
+    ∀ d ≤ maxDepth, GuardedBCodeSoundAt P cert sched lp plan world ps oH oB d guard := by
   have hchk := bigCoreProgram_checked hbc
   have hwf := hchk.wf
   set feat := scanFeatures P
@@ -20354,10 +20499,10 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
   induction d using Nat.strongRecOn with
   | _ d ihD0 =>
     intro hd
-    have ihD : ∀ d' < d, BCodeSoundAt P cert sched lp plan world ps oH oB d' :=
+    have ihD : ∀ d' < d, GuardedBCodeSoundAt P cert sched lp plan world ps oH oB d' guard :=
       fun d' hd' => ihD0 d' hd' (Nat.le_trans (Nat.le_of_lt hd') hd)
-    have hFunSound : BFunSoundN P cert plan fast world oH oB d :=
-      bFunSoundN_of_bCodeSound_cap fc lw ps hbc hbud hBound hd ihD
+    have hFunSound : GuardedBFunSoundN P cert plan fast world oH oB d guard :=
+      bFunSoundN_of_bCodeSound_guarded fc lw ps hbc hbud guard hBound hd ihD
     have bySize : ∀ (n : Nat) (c : Code), c.size = n →
         ∀ fid retR vm jenv nz offs loaded st st' e ρ J locals h r h',
           retR = retBigRep cert plan fast fid →
@@ -20390,6 +20535,7 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
           BLoadedRel P cert plan fast h ρ vm locals loaded →
           EvalExprN world d [] locals (qualifyExprF F e) h r h' →
           HeapBelow oH h' →
+          guard.safe ρ c →
           ∃ k v, RelClockBound oB d k ∧ Fir.eval P k ρ J c = .ok v ∧
             BTVR P cert plan fast h' retR v r := by
       intro n
@@ -20397,7 +20543,7 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
       | _ n ihS =>
         intro c hcsz fid retR vm jenv nz offs loaded st st' e ρ J locals h r h'
           hretEq hrepRet hretCore hCodeOk hcpNd hbigOk hvmCore hvmRep hjCore hcode hdemLp hflLp
-          hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev hBelow
+          hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev hBelow hSafe
         cases c with
         | bind x rhs k =>
           cases hCodeOk with
@@ -20552,7 +20698,7 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
                                 (hleCo.base.demand.trans hdemS2) (hleCo.flags.trans hflS2) henv0 hargsEv'
                             obtain ⟨k1, v1, hk1, hcall1, hbtvr1⟩ :=
                               hFunSound d' hd' g gd hfun hsz vs ws hm1 w0 hm0 hbtvrs hvsOk hcal
-                                (hBelow.of_extends (extHm0.trans evK.heap_extends))
+                                (hBelow.of_extends (extHm0.trans evK.heap_extends)) (guard.call hSafe hvs)
                             have hv1Ok := hRetImp v1 (evalCall_valOk_b hchk hsz hvsOk hcall1)
                             exact ⟨v1, ⟨vs, hvs, k1, hk1.mono_bound hd', hcall1, hv1Ok⟩,
                               hbtvr1, ext1.trans hcal.heap_extends⟩)
@@ -20572,6 +20718,7 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
                           (ρ.insert x v1) J ((localName s2b.base.nextLocal, w1) :: loc0) hm r h'
                           hretEq hrepRet hretCore hkOk hcpNd hkBigOk hvmCore' hvmRep' hjCore hk hdemLp hflLp
                           hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK hBelow
+                          (guard.afterCall hSafe v1)
                       refine ⟨max k1 k2, v2, hk1.max hk2, ?_, hbtvr2⟩
                       rw [Fir.eval_bindCall, hvs]
                       simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
@@ -20611,7 +20758,8 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
                     ihS k.size hkSize k rfl fid retR _ jenv _ _ _ _ s4 ke
                       (ρ.insert x v1) J ((localName s2.base.nextLocal, w1) :: loc0) hm r h'
                       hretEq hrepRet hretCore hkOk hcpNd hkBigOk hvmCore' hvmRep' hjCore hk hdemLp hflLp
-                      hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK hBelow;
+                      hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK hBelow
+                      (guard.bind hSafe hEvalRhs);
                    refine ⟨k2, v2, hk2, ?_, hbtvr2⟩;
                    rw [Fir.eval_bindRhs P k2 ρ J x rhs k hnotCall, hEvalRhs];
                    exact heval2)
@@ -20925,7 +21073,7 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
                     intro s hs; simp at hs
                   obtain ⟨k', v', hk', hevB, hbtvrB⟩ := ihD m hmLt fid retR bodyVm bodyJenv bodyNz bodyOffs []
                     body _ s6 bodyExpr (Fir.bindAll ρ psVars vs) (je.after J)
-                    ((capVars.map Prod.fst).zip capWs ++ pns0.zip ws) h1 r1 h2
+                    ((capVars.map Prod.fst).zip capWs ++ pns0.zip ws) h1 r1 h2 ((guard.join hSafe).1 vs)
                     hretEq hrepRet hretCore hbodyOk hcpNd.1.2 hbodyBigOk hbodyVmCore hbodyVmRep hjCoreBody
                     hbody' hdem6 hfl6 hlocVmBody hlocJBody hlocOffsBody hlocLoadedBody hwfLiftedBody
                     hEnvOkBody henvBody hjenvBody hnzBody hoffsBody .nil evBody hBelow2
@@ -20948,7 +21096,7 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
               obtain ⟨kOut, vOut, hkOut, hevalK, hbtvrOut⟩ := ihS k.size hkSize k rfl fid retR vm
                 (ji :: jenv) nz offs loaded _ st' e ρ (je :: J) locals h r h'
                 hretEq hrepRet hretCore hkOk hcpNd.2 hkBigOk hvmCore hvmRep hjCoreCons
-                hk' hdemLp hflLp hlocVmK hlocJK hlocOffsK hlocLoadedK hLifted hEnvOk henv hjenvK hnz hoffs hloaded ev hBelow
+                hk' hdemLp hflLp hlocVmK hlocJK hlocOffsK hlocLoadedK hLifted hEnvOk henv hjenvK hnz hoffs hloaded ev hBelow (guard.join hSafe).2
               exact ⟨kOut, vOut, hkOut, by rw [Fir.eval_jp]; exact hevalK, hbtvrOut⟩
             exact hCapSpec hbody hemit hk
               (collectBigJpCaptures_poly _ (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => ⟨_, rfl⟩))
@@ -21089,7 +21237,7 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
                 obtain ⟨henv', hjenv', hoffs', hloaded'⟩ := hLocPres
                 obtain ⟨hSome, hNone⟩ := tAltsBigE_find_sound (k := ck) hAltsBigOk halts
                 rcases hbranch with hfindSome | ⟨hfindNone, hdEq⟩
-                · obtain ⟨b, stA, stB, hbSz, hbCode, hleA, hlifB, hdemB, hflB, hbOk, hbNd, hbBig, hevAlts⟩ :=
+                · obtain ⟨b, stA, stB, hbMem, hbSz, hbCode, hleA, hlifB, hdemB, hflB, hbOk, hbNd, hbBig, hevAlts⟩ :=
                     hSome (ck, be) hfindSome
                   have hnzB : NzRel ρ (if (rx == .bigNat || rx.isFieldNat) && P.known.natSucc == some ck then
                       if nz.contains x then nz else x :: nz else nz) := by
@@ -21135,6 +21283,7 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
                     hbCode (hdemB.trans hdemS1) (hflB.trans hflS1) (hlocVm0.mono hleA) (hlocJ0.mono hleA)
                     (hlocOffs0.mono hleA) (hlocLoaded0.mono hleA) (fun g hg => hlifS1 g (hlifB g hg))
                     hEnvOk henv' hjenv' hnzB hoffs' hloaded' evBe hBelow
+                    (guard.branch hSafe hρx hasCtor hbMem)
                   refine ⟨k1, v1, hk1, ?_, hbtvr1⟩
                   rw [Fir.eval_case, hρx]
                   simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasCtor]
@@ -21157,7 +21306,7 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
                         hcodeD hdemS2 hflS2
                         (hlocVm0.mono hleAlts.base.nextLocal) (hlocJ0.mono hleAlts.base.nextLocal)
                         (hlocOffs0.mono hleAlts.base.nextLocal) (hlocLoaded0.mono hleAlts.base.nextLocal) hlifS2
-                        hEnvOk henv' hjenv' hnz hoffs' hloaded' evBe hBelow
+                        hEnvOk henv' hjenv' hnz hoffs' hloaded' evBe hBelow (guard.fallback hSafe)
                       refine ⟨k1, v1, hk1, ?_, hbtvr1⟩
                       rw [Fir.eval_case, hρx]
                       simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasCtor]
@@ -21302,7 +21451,7 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
                             (hleCo.base.demand.trans hdemLp) (hleCo.flags.trans hflLp) henv hargsEv'
                         obtain ⟨k1, v1, hk1, hcall1, hbtvr1⟩ :=
                           hFunSound d' hd' g gd hfun hsz vs ws hm1 w0 hm0 hbtvrs hvsOk hcal
-                            (hBelow.of_extends extHm0)
+                            (hBelow.of_extends extHm0) (guard.tail hSafe hvs)
                         have hv1Ok := Fir.Proof.Shape.leSound dummyEnc cert _ _ _ hRetLe
                           (evalCall_valOk_b hchk hsz hvsOk hcall1)
                         exact ⟨v1, ⟨vs, hvs, k1, hk1.mono_bound hd', hcall1, hv1Ok⟩,
@@ -21323,8 +21472,27 @@ theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : Cir
           have htrp := (bTrapE_poly_isTrap hcode (fun _ _ _ => rfl)
             (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)).1
           exact False.elim (evalExprN_of_isTrapExpr htrp ev)
-    intro fid retR vm jenv nz offs loaded c st st' e ρ J locals h r h'
+    intro fid retR vm jenv nz offs loaded c st st' e ρ J locals h r h' hSafe
+      _ _ hretEq hrepRet hretCore hCodeOk hcpNd hbigOk hvmCore hvmRep hjCore hcode hdemLp hflLp
+      hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev hBelow
     exact bySize c.size c rfl fid retR vm jenv nz offs loaded st st' e ρ J locals h r h'
+      hretEq hrepRet hretCore hCodeOk hcpNd hbigOk hvmCore hvmRep hjCore hcode hdemLp hflLp
+      hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev hBelow hSafe
+
+theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
+    (ps : BigProgramState P cert sched lp plan)
+    (hbc : bigCoreProgram P cert plan = true)
+    {oH : Option (Heap F)} {oB : Option (Nat × Nat)} {maxDepth : Nat}
+    (hbud : BigPtrEqClockBudgetOn P cert sched plan oH oB)
+    (hBound : BigBoundHookCap P cert plan world boundFids oB maxDepth) :
+    ∀ d ≤ maxDepth, BCodeSoundAt P cert sched lp plan world ps oH oB d := by
+  intro d hd fid rr vm je nz offs ld c st st' e ρ J loc a b c'
+  exact eval_tCodeBigE_sound_N_guarded fc lw ps hbc hbud (.unrestricted P)
+    (fun g hg gd gf gs n hn xs ys a b c rep valid ev _ =>
+      hBound g hg gd gf gs n hn xs ys a b c rep valid ev)
+    d hd fid rr vm je nz offs ld c st st' e ρ J loc a b c' trivial
 
 /-- **Master Backward Simulation Theorem for `BigNatLower.tCodeBigE`** across all call depths `d`,
 parameterized by ambient heap `oH`, relative Fir clock bound `oB`, and external bound precompiles

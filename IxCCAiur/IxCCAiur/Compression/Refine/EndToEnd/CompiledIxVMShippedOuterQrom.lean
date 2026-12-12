@@ -15761,20 +15761,8 @@ variable
        .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
       .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
   {bindSlopeV bindSlackV maxDepthV : Nat}
-  (hBoundV : ∀ lpOrig lpRun desc,
-    lV.loweredRaw? = some lpOrig → lV.loweredPreFuse? = some lpRun →
-    lV.paramsDesc? = some desc → lV.bigNatPlan.isEmpty = false →
-    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-      lV.prepared.environment.source lpOrig lpRun.program.functions
-      desc.byteListDesc (lV.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly lV.firWork)
-      lV.lowered.cert lV.bigNatPlan
-      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [lV.entry]
-          lV.prepared.environment.source.world lpRun.program.functions)
-        lpOrig desc.byteListDesc (lV.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-        w.2.2.2.2.1 w.2.2.2.2.2)
-      lV.boundFunIds (some (bindSlopeV, bindSlackV)) maxDepthV)
+  (hLinkedV : IxCC.AiurBackend.StreamBindings.checkLinked lV = true)
+  (hClockV : 63 ≤ bindSlopeV ∧ 139 ≤ bindSlackV ∧ maxDepthV ≤ IxCC.AiurBackend.Lower.natLimit)
   {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
   {pCfgV : PerChipConfig}
   {idV : String → Except String Nat}
@@ -15811,7 +15799,7 @@ variable
   (hTV : fixedTraceOk sysV
     (FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables) = true)
 
-include hΩ hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+include hΩ hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
   hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
 
 /-- **Shipped Per-Chip (`IxVM-C`) Single-Hop Tightened `64.0b`/`63.5b` (`IxVm2p23` +
@@ -15916,7 +15904,7 @@ theorem compiled_ixvm_shippedOuterCompact_single_qrom63_5_ixvm2p23_withCap_fused
   classical
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetupPerChipFull hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV
-    hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
+    hLinkedV hClockV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvV NvO hQV hQO hNvV hNvO attemptV outputO _ => ?_⟩
@@ -16073,7 +16061,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_withCap_fus
   classical
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetupPerChipFull hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV
-    hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
+    hLinkedV hClockV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvV NvO hQV hQO hNvV hNvO attemptV outputO _ => ?_⟩
@@ -16135,7 +16123,7 @@ theorem compiled_ixvm_multihop_shippedOuter_heterogeneous_qrom64_ixvm2p23_withCa
   classical
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetupPerChipFull hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV
-    hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
+    hLinkedV hClockV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvV NvO hQV hQO hNvV hNvO attemptV outputO _ => ?_⟩
@@ -16205,7 +16193,7 @@ theorem compiled_ixvm_multihop_shippedOuter_pinnedPrefix_finalUnpinned_qrom64_ix
     by simp [Fin.snoc_last, hFinalUnp],
     fun i => by simp [Fin.snoc_castSucc, hVkBind i],
     compiled_ixvm_multihop_shippedOuter_heterogeneous_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip hΩ
-      hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+      hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
       hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
       hshapeV m (Fin.snoc pinnedPrefix finalHop)⟩
 
@@ -16218,7 +16206,7 @@ theorem compiled_ixvm_4hop_shippedOuter_heterogeneous_qrom64_ixvm2p23_withCap_fu
       pcV exV entryIdxV keyV sysV BV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV 3 hops :=
   compiled_ixvm_multihop_shippedOuter_heterogeneous_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+    hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
     hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
     hshapeV 3 hops
 
@@ -16231,7 +16219,7 @@ theorem compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom64_ixvm2p23_withCap_fu
       pcV exV entryIdxV keyV sysV BV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV 7 hops :=
   compiled_ixvm_multihop_shippedOuter_heterogeneous_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+    hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
     hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
     hshapeV 7 hops
 
@@ -16327,7 +16315,7 @@ theorem compiled_ixvm_multihop_shippedOuter_heterogeneous_checkEnv_no_False_VSet
   classical
   obtain ⟨hMod, hPin, hCl, hImp, hBound⟩ :=
     compiled_ixvm_multihop_shippedOuter_heterogeneous_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip hΩ
-      hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+      hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
       hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
       hshapeV m hops
   refine ⟨hMod, hPin, hCl, hImp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU

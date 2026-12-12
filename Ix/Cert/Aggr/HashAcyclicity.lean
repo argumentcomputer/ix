@@ -6,8 +6,8 @@ import CertiFriProofs.P3.DigestCard
 
 /-! # Deterministic DAG Acyclicity, BLAKE3 Log Acyclicity & Shard Topological Ordering (`Ix.Cert.Aggr.HashAcyclicity`)
 
-Discharges the well-foundedness (`WellFounded Dep`) and DAG-ordering (`ClosedShardPartition.dagClosed`)
-assumptions of sharded aggregation:
+Reduces aggregate well-foundedness to local hypotheses and relates shard ordering to
+`ClosedShardPartition.dagClosed`.
 
 1. **Deterministic DAG acyclicity (`aggrDerivation19_wellFounded_of_leafAcyclic`,
    `aggrDerivation19_checkEnv_sound_deterministic`):**
@@ -15,9 +15,10 @@ assumptions of sharded aggregation:
    unidirectional left-to-right assumption discharge (`AL ⊆ Aout`, `AR \ Aout ⊆ SL`, and closed
    cross-binding assumptions `AL = AR = Aout = ∅`), structural induction on `AggrDerivation19`
    proves that every derived `.checkEnv` node satisfies well-foundedness of `Dep` on its proved
-   subjects assuming ONLY leaf-local acyclicity — with ZERO global `WellFounded sem.Dep` hypothesis
-   and ZERO `hDepEq` oracle-log coupling assumption. Consequently,
-   `prob_aggrDerivation19_checkEnv_unsound_le` establishes unsoundness probability `0`.
+   subjects under leaf-local well-foundedness for individual and batch claims
+   (`hLeafWf`, `hBatchWf`). The semantic conclusion also needs the kernel induction step
+   (`hStep`). Under those hypotheses the bound of zero in
+   `prob_aggrDerivation19_checkEnv_unsound_le` is a deterministic consequence.
 2. **Deterministic log acyclicity & ROM 256-bit security bound (`wellFounded_logDep_of_not_hasBad`,
    `prob_not_wellFounded_logDep_digest_le`):**
    Over any hash-oracle query log `l`, if no fresh query outputs a digest already referenced by

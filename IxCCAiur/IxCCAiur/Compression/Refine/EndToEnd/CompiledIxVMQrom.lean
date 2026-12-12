@@ -1,3 +1,4 @@
+import IxCCAiur.Compression.Refine.EndToEnd.StreamLinkedSound
 import IxCCAiur.IxVM.CompiledDriverBridge
 import IxCCAiur.Frontend.CompiledEndToEnd
 import Ix.Cert.Security.SecurityAudit
@@ -2458,20 +2459,8 @@ private theorem exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -2527,8 +2516,10 @@ private theorem exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
     compiled_package_sound_fromExport_per_chip hb hk hsys hdec hfixed
       (rootFactsFields8_of_checks hroot') hpin
   have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields8_of_checks_result hroot')
-  let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream
-    hFrontDrv hLinkDrv hGate hBind hRunTrans hBound
+  let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
+    hFrontDrv hLinkDrv hGate hBind hRunTrans
+    ((IxCC.AiurBackend.StreamBindings.guardedLinked_of_check hLinked).sound
+      hCut hClock.1 hClock.2.1 hClock.2.2)
   have hProgC : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
       l.entry pc.cert :=
     verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused c pc.cert
@@ -5358,20 +5349,8 @@ variable
        .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
       .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
   {bindSlope bindSlack maxDepth : Nat}
-  (hBound : ∀ lpOrig lpRun desc,
-    l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-    l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-      l.prepared.environment.source lpOrig lpRun.program.functions
-      desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-      l.lowered.cert l.bigNatPlan
-      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-          l.prepared.environment.source.world lpRun.program.functions)
-        lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-        w.2.2.2.2.1 w.2.2.2.2.2)
-      l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+  (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+  (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
   {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
   {pCfg : PerChipConfig}
   {id : String → Except String Nat}
@@ -5414,7 +5393,7 @@ variable
         rowCap)
       IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true)
 
-include hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+include hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
   hb hk hsys hdec hkey hplain hfixed hroot hpin hT hDepthCap hHfuel
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Full-Cap `61.5`-Bit Standard-QRO Single-Run
@@ -5466,7 +5445,7 @@ theorem compiled_ixvm_driver_single_run_qrom61_5_withCap_fused_stream_fromExport
         (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
   classical
   obtain ⟨S⟩ := exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hb hk hsys hdec hkey hplain hfixed hroot hpin hDepthCap hHfuel
   refine ⟨S.hPinFacts, S.hClaimLen, S.hImported, fun s₀ fslots slots width hfslots hslots hwidth
     W_aux _ advU hAdvU ψ0 hψ0 Q Nv hQ hNv attempt _ => ?_⟩
@@ -5531,7 +5510,7 @@ theorem compiled_ixvm_driver_two_run_qrom61_5_withCap_fused_stream_fromExport_pe
         (7 / 4 : ℝ) * (((Q + Nv + 2 * NT : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
   classical
   obtain ⟨S⟩ := exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hb hk hsys hdec hkey hplain hfixed hroot hpin hDepthCap hHfuel
   refine ⟨S.hMod, S.hPinFacts, S.hClaimLen, S.hImported, fun s₀ fslots slots width hfslots hslots
     hwidth W_aux _ advU hAdvU ψ0 hψ0 Q Nv hQ hNv attemptB attemptA _ => ?_⟩
@@ -5586,7 +5565,7 @@ variable
         rowCap)
       IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true)
 
-include hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+include hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
   hb hk hsys hdec hkey hplain hfixed hroot hpin hT hshape hDepthCap hHfuel
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Tightened `64.0`-Bit `ixvm-2p23` Standard-QRO
@@ -5639,7 +5618,7 @@ theorem compiled_ixvm_driver_single_run_qrom64_ixvm2p23_withCap_fused_stream_fro
         (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
   classical
   obtain ⟨S⟩ := exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hb hk hsys hdec hkey hplain hfixed hroot hpin hDepthCap hHfuel
   refine ⟨S.hPinFacts, S.hClaimLen, S.hImported, fun s₀ fslots slots width hfslots hslots hwidth
     W_aux _ advU hAdvU ψ0 hψ0 Q Nv hQ hNv attempt _ => ?_⟩
@@ -5708,7 +5687,7 @@ theorem compiled_ixvm_driver_two_run_qrom64_ixvm2p23_withCap_fused_stream_fromEx
         (7 / 4 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
   classical
   obtain ⟨S⟩ := exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hb hk hsys hdec hkey hplain hfixed hroot hpin hDepthCap hHfuel
   refine ⟨S.hMod, S.hPinFacts, S.hClaimLen, S.hImported, fun s₀ fslots slots width hfslots hslots
     hwidth W_aux _ advU hAdvU ψ0 hψ0 Q Nv hQ hNv attemptB attemptA _ => ?_⟩
@@ -5754,20 +5733,8 @@ variable
        .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
       .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
   {bindSlope bindSlack maxDepth : Nat}
-  (hBound : ∀ lpOrig lpRun desc,
-    l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-    l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-      l.prepared.environment.source lpOrig lpRun.program.functions
-      desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-      l.lowered.cert l.bigNatPlan
-      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-          l.prepared.environment.source.world lpRun.program.functions)
-        lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-        w.2.2.2.2.1 w.2.2.2.2.2)
-      l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+  (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+  (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
   {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
   {pCfg : PerChipConfig}
   {id : String → Except String Nat}
@@ -5810,7 +5777,7 @@ variable
         rowCap)
       IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true)
 
-include hΩ hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+include hΩ hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
   hb hk hsys hdec hkey hplain hfixed hroot hpin hT hDepthCap hHfuel
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Full-Cap `61.5`-Bit Standard-QRO `Check` `no-False`
@@ -5867,7 +5834,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_withCap_fused_stream_f
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hfacts, hcl, himp, hbound⟩ :=
     compiled_ixvm_driver_single_run_qrom61_5_withCap_fused_stream_fromExport_perChip.{u + 1}
-      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hb hk hsys hdec hkey hplain hfixed hroot hpin hT hDepthCap hHfuel
   refine ⟨hfacts, hcl, himp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU
     ψ0 hψ0 Q Nv hQ hNv attempt _ => ?_⟩
@@ -5932,7 +5899,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_withCap_fused_strea
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hfacts, hcl, himp, hbound⟩ :=
     compiled_ixvm_driver_single_run_qrom61_5_withCap_fused_stream_fromExport_perChip.{u + 1}
-      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hb hk hsys hdec hkey hplain hfixed hroot hpin hT hDepthCap hHfuel
   refine ⟨hfacts, hcl, himp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU
     ψ0 hψ0 Q Nv hQ hNv attempt _ => ?_⟩
@@ -6012,7 +5979,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_withCa
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hMod, hfacts, hcl, himp, hbound⟩ :=
     compiled_ixvm_driver_two_run_qrom61_5_withCap_fused_stream_fromExport_perChip.{u + 1}
-      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hb hk hsys hdec hkey hplain hfixed hroot hpin hT hDepthCap hHfuel
   refine ⟨hMod, hfacts, hcl, himp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU
     hAdvU ψ0 hψ0 Q Nv hQ hNv attemptB attemptA _ => ?_⟩
@@ -6091,7 +6058,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_wit
   classical
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨S⟩ := exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hb hk hsys hdec hkey hplain hfixed hroot hpin hDepthCap hHfuel
   refine ⟨S.hMod, S.hPinFacts, S.hClaimLen, S.hImported, fun s₀ fslots slots width hfslots hslots
     hwidth W_aux _ advU hAdvU ψ0 hψ0 Q Nv hQ hNv attemptB attemptA _ => ?_⟩
@@ -6153,7 +6120,7 @@ variable
         rowCap)
       IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true)
 
-include hΩ hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+include hΩ hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
   hb hk hsys hdec hkey hplain hfixed hroot hpin hT hshape hDepthCap hHfuel
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Tightened `64.0`-Bit `ixvm-2p23` Standard-QRO
@@ -6211,7 +6178,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_withCap_fused_s
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hfacts, hcl, himp, hbound⟩ :=
     compiled_ixvm_driver_single_run_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip.{u + 1}
-      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hb hk hsys hdec hkey hplain hfixed hroot hpin hT hshape hDepthCap hHfuel
   refine ⟨hfacts, hcl, himp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU
     ψ0 hψ0 Q Nv hQ hNv attempt _ => ?_⟩
@@ -6277,7 +6244,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fuse
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hfacts, hcl, himp, hbound⟩ :=
     compiled_ixvm_driver_single_run_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip.{u + 1}
-      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hb hk hsys hdec hkey hplain hfixed hroot hpin hT hshape hDepthCap hHfuel
   refine ⟨hfacts, hcl, himp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU
     ψ0 hψ0 Q Nv hQ hNv attempt _ => ?_⟩
@@ -6361,7 +6328,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hMod, hfacts, hcl, himp, hbound⟩ :=
     compiled_ixvm_driver_two_run_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip.{u + 1}
-      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hb hk hsys hdec hkey hplain hfixed hroot hpin hT hshape hDepthCap hHfuel
   refine ⟨hMod, hfacts, hcl, himp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU
     hAdvU ψ0 hψ0 Q Nv hQ hNv attemptB attemptA _ => ?_⟩
@@ -6444,7 +6411,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
   classical
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨S⟩ := exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hb hk hsys hdec hkey hplain hfixed hroot hpin hDepthCap hHfuel
   refine ⟨S.hMod, S.hPinFacts, S.hClaimLen, S.hImported, fun s₀ fslots slots width hfslots hslots
     hwidth W_aux _ advU hAdvU ψ0 hψ0 Q Nv hQ hNv attemptB attemptA _ => ?_⟩

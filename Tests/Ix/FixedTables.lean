@@ -191,7 +191,7 @@ def checkOuterProofs (dir : System.FilePath) : IO (Array String) := do
 /-- `n` as eight little-endian bytes. -/
 def u64le (n : Nat) : ByteArray := ⟨(List.range 8).toArray.map fun i => UInt8.ofNat (n >>> (8 * i))⟩
 
-/-- The outer claim checks (`OuterCompact.outerClaimOk`, `BatchVerifierLean.outerClaimOkCompat`,
+/-- The outer claim checks (`OuterCompact.outerClaimOk`, `BatchVerifierLean.outerClaimOkWideCompatWithEntry`,
 and `BatchVerifierLean.outerClaimOkTiling2CheckedAdapter`) accept valid 1-hop direct, 1-hop wide
 and chunked `CompressWrap`, and 8-hop `LeanTiling2V1` chained claims, and reject tampered
 statement digests or hop pins. -/
@@ -202,14 +202,14 @@ def checkOuterClaim : IO (Array String) := do
   let claims := words.foldl (fun b w => b ++ u64le w) (u64le 1 ++ u64le words.length)
   let ok := OuterCompact.outerClaimOk claims innerVk stmt
   let other := OuterCompact.outerClaimOk claims innerVk (stmt.set! 0 0)
-  let okCompatDirect := Ix.Cli.BatchVerifierLean.outerClaimOkCompat claims innerVk stmt
+  let badPinnedEntry := Ix.Cli.BatchVerifierLean.outerClaimOkWideCompatWithEntry
+    Ix.Cert.ProgramBridge.recursionEntryIndex claims innerVk stmt
   let okEntryDirect := Ix.Cli.BatchVerifierLean.outerClaimOkWideCompatWithEntry 7 claims innerVk stmt
   let badEntryDirect := Ix.Cli.BatchVerifierLean.outerClaimOkWideCompatWithEntry 8 claims innerVk stmt
   -- 1-hop wide `CompressWrap::verify_root`
   let cwWords := [1, 9] ++ OuterCompact.compressWrapStatementArgs innerVk stmt
   let cwClaims := cwWords.foldl (fun b w => b ++ u64le w) (u64le 1 ++ u64le cwWords.length)
-  let okCwWide := Ix.Cli.BatchVerifierLean.outerClaimOkCompat cwClaims innerVk stmt
-  let badCwWide := Ix.Cli.BatchVerifierLean.outerClaimOkCompat cwClaims innerVk (stmt.set! 0 0)
+  let badCwWide := Ix.Cli.BatchVerifierLean.outerClaimOkWideCompatWithEntry 9 cwClaims innerVk (stmt.set! 0 0)
   let okEntryCw := Ix.Cli.BatchVerifierLean.outerClaimOkWideCompatWithEntry 9 cwClaims innerVk stmt
   let badEntryCw := Ix.Cli.BatchVerifierLean.outerClaimOkWideCompatWithEntry 10 cwClaims innerVk stmt
   -- 1-hop chunked W=8 `CompressWrap::verify_root`
@@ -226,8 +226,12 @@ def checkOuterClaim : IO (Array String) := do
   let cwChunkRows := (OuterCompact.tiling2EncodeClaims specW8
     (OuterCompact.compressWrapStatementArgs innerVk stmt)).getD #[]
   let cwChunkClaims := serRows cwChunkRows
-  let okCwChunk := Ix.Cli.BatchVerifierLean.outerClaimOkCompat cwChunkClaims innerVk stmt
-  let badCwChunk := Ix.Cli.BatchVerifierLean.outerClaimOkCompat cwChunkClaims innerVk (stmt.set! 0 0)
+  let bvMeta : Ix.Cli.BatchVerifier.OuterTiling2ClaimCheck := {
+    spec := { shardWidth := specW8.shardWidth, requestTemplate := specW8.requestTemplate }
+    statementRoot := true
+  }
+  let okCwChunk := Ix.Cli.BatchVerifierLean.outerClaimOkTiling2CheckedAdapter bvMeta cwChunkClaims innerVk stmt
+  let badCwChunk := Ix.Cli.BatchVerifierLean.outerClaimOkTiling2CheckedAdapter bvMeta cwChunkClaims innerVk (stmt.set! 0 0)
   -- 8-hop `LeanTiling2V1` checked adapter (`outerClaimOkTiling2Checked`)
   let hopPins8 : List OuterCompact.OuterHopPin :=
     (List.range 7).map fun i =>
@@ -247,10 +251,10 @@ def checkOuterClaim : IO (Array String) := do
   }
   let ok8Hop := Ix.Cli.BatchVerifierLean.outerClaimOkTiling2CheckedAdapter bvMeta8 claims8 innerVk stmt
   let bad8Hop := Ix.Cli.BatchVerifierLean.outerClaimOkTiling2CheckedAdapter bvMeta8 claims8 innerVk (stmt.set! 0 0)
-  IO.println s!"[fixed-tables] outer claim check: direct {ok}/{!other}/{okCompatDirect}, \
-    cwWide {okCwWide}/{!badCwWide}, cwChunk {okCwChunk}/{!badCwChunk}, 8hop {ok8Hop}/{!bad8Hop}"
-  return if ok && !other && okCompatDirect && okEntryDirect && !badEntryDirect &&
-      okCwWide && !badCwWide && okEntryCw && !badEntryCw && okCwChunk && !badCwChunk &&
+  IO.println s!"[fixed-tables] outer claim check: direct {ok}/{!other}/{!badPinnedEntry}, \
+    cwWide {okEntryCw}/{!badCwWide}, cwChunk {okCwChunk}/{!badCwChunk}, 8hop {ok8Hop}/{!bad8Hop}"
+  return if ok && !other && !badPinnedEntry && okEntryDirect && !badEntryDirect &&
+      !badCwWide && okEntryCw && !badEntryCw && okCwChunk && !badCwChunk &&
       ok8Hop && !bad8Hop then #[]
     else #["the outer claim check does not bind the digests"]
 
@@ -261,8 +265,14 @@ def checkOuterKeys (dir : System.FilePath) : IO (Array String) := do
   let mut failures := #[]
   let keys := [false, true].flatMap fun zk => ["balanced", "fast", "compact"].map (zk, ·)
   for (zk, profile) in keys do
-    let stem := s!"stark-128{if zk then "-zk" else ""}-{profile}"
+    let stem := s!"stark{if zk then "-zk" else ""}-{profile}"
     let key ← IO.FS.readBinFile (dir / s!"{stem}.key.bin")
+    let some (digest, entry) ← IO.lazyPure fun _ => Ix.Cli.BatchVerifierLean.deriveWideKey zk key
+      | failures := failures.push s!"{stem}: Lean did not decode the exported outer key"
+        continue
+    let pin ← IO.ofExcept (Ix.Cli.StarkShrinker.widePin Ix.Cli.StarkShrinker.pinText zk profile)
+    unless entry == Ix.Cert.ProgramBridge.recursionEntryIndex && digest == pin do
+      failures := failures.push s!"{stem}: wrong wide outer key digest or entry"
     let fixed ← IO.FS.readBinFile (dir / s!"{stem}.fixed.bin")
     let t0 ← IO.monoMsNow
     let ok ← IO.lazyPure fun _ => OuterCompact.outerKeyChecks zk profile key fixed
@@ -272,12 +282,13 @@ def checkOuterKeys (dir : System.FilePath) : IO (Array String) := do
     -- without the key check, are refused before anything is accepted.
     Ix.Cli.BatchVerifier.modeRef.set .lean
     Ix.Cli.BatchVerifier.installOuter fun _ _ _ _ _ => true
-    Ix.Cli.BatchVerifier.installOuterClaim fun _ _ _ => true
+    Ix.Cli.BatchVerifier.installOuterClaimWide fun _ _ _ _ => true
     Ix.Cli.BatchVerifier.installOuterKey OuterCompact.outerKeyChecks
     let mid := 4 + (fixed.size - 4) / 2
     let tampered := fixed.set! mid (fixed.get! mid ^^^ 1)
     let refused ← try
         Ix.Cli.BatchVerifier.checkOuter stem zk profile key .empty .empty tampered .empty .empty
+          (expectedWideEntry? := some 0)
         pure false
       catch _ => pure true
     IO.println s!"[fixed-tables] {stem}: ix verify refuses changed fixed traces {refused}"
@@ -285,6 +296,7 @@ def checkOuterKeys (dir : System.FilePath) : IO (Array String) := do
     Ix.Cli.BatchVerifier.outerKeyCheckerRef.set none
     let refusedNone ← try
         Ix.Cli.BatchVerifier.checkOuter stem zk profile key .empty .empty fixed .empty .empty
+          (expectedWideEntry? := some 0)
         pure false
       catch _ => pure true
     IO.println s!"[fixed-tables] {stem}: ix verify refuses without a key check {refusedNone}"

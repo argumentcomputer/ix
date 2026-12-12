@@ -411,7 +411,14 @@ def runShards (leanEnv : Lean.Environment) : IO UInt32 := do
   let mut leaves : Array Lean.Json := #[]
   for path in reportPath.splitOn "," do
     let report ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile path))
-    leaves := leaves ++ (← IO.ofExcept (report.getObjValAs? (Array Lean.Json) "leaves"))
+    let batch ← IO.ofExcept (report.getObjValAs? (Array Lean.Json) "leaves")
+    for leaf in batch do
+      for part in ← IO.ofExcept (leaf.getObjValAs? (Array Lean.Json) "parts") do
+        if (← IO.ofExcept (part.getObjValAs? Nat "status")) == 0 then
+          let run ← IO.ofExcept (part.getObjVal? "report")
+          unless (run.getObjValAs? Nat "deferred_checks").isOk do
+            throw (IO.userError s!"{path}: successful part lacks a circuit verdict acknowledgement")
+    leaves := leaves ++ batch
   let parts ← IO.ofExcept (reportParts leaves)
   let seen : Std.HashSet Nat := parts.foldl (fun s (k, _) => s.insert k) {}
   let missing := (List.range view.shards.size).filter (!seen.contains ·)

@@ -5,6 +5,7 @@ import Tests.Ix.IxVM
 import Tests.Ix.IxVM.Eval
 import Tests.Ix.IxVM.Exploits
 import Tests.Ix.IxVM.MustReject
+import Tests.Ix.IxVM.PrimitiveChips
 import Tests.Ix.IxVM.DefinitionDependencies
 import Tests.Ix.IxVM.BindingAnchors
 import Tests.Ix.IxVM.BindingFrontier
@@ -45,6 +46,8 @@ def registry : List Entry := [
   -- FFT cost pins, and Rust-host/FFI/circuit-verdict boundary checks.
   -- Kernel verdicts and exact FFT costs for constants, the binding claim and a shard.
   .env "ixvm-kernel-checks" (.ci .ixvm) Tests.Ix.IxVM.kernelChecks,
+  -- Always runs on the pinned compiled IxVM-C package and checks actual function rows.
+  .env "ixvm-primitive-chips" (.ci .ixvm) Tests.Ix.IxVM.PrimitiveChips.run,
   -- Prover-authored malformed Ixon, each exploit with its controls (PR subset
   -- focused on unproved boundaries, positive controls, and host smokes).
   .env "ixvm-exploits" (.ci .ixvm) Tests.Ix.IxVM.Exploits.run,
@@ -133,6 +136,7 @@ def registry : List Entry := [
 /-- The IxVM entries that must stay registered once, in their tier. -/
 def required : List (String × String) := [
   ("ixvm-kernel-checks", "ci:ixvm"),
+  ("ixvm-primitive-chips", "ci:ixvm"),
   ("ixvm-exploits", "ci:ixvm"),
   ("ixvm-exploits-full", "ci:nightly-ixvm"),
   ("ixvm-must-reject", "ci:ixvm"),

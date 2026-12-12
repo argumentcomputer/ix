@@ -1,3 +1,4 @@
+import IxCCAiur.Compression.Refine.EndToEnd.StreamLinkedSound
 import IxCCAiur.IxVM.CompiledDriverBridge
 import CertiFriProofs.P3.BitsDischarge
 
@@ -1957,6 +1958,75 @@ theorem compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bi
 
 /-! ## Track 4: Shipped Per-Chip Fused + Stream-Eliminated 124-Bit & 123-Bit Capstones -/
 
+/-- The executable linked-program check proves the implementation obligation
+at the checked cutover. Only the arithmetic clock limits depend on the caller's
+choice of row and depth bounds. -/
+theorem verifiedFields8_of_checkLinked
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      true false false compression fuelErase fuelEraseMin deadFieldErase
+      constFold partialEvalTargeted true true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
+    {idV : String → Except String Nat}
+    (pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV)
+    (hDepthCap :
+      IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
+        IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
+        (groupedCallDepth rowCap
+          pcV.cert.compiled.inlined.program.functions.length
+          pcV.cert.compiled.inlined.maxExpandDepth) ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric true rowCap fuelEraseMin
+        pcV.cert.compiled.inlined.program.functions.length
+        pcV.cert.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound pcV.cert.compiled.system pcV.cert.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true) :
+    l.prepared.entries = [l.entry] ∧
+    VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source l.entry pcV.cert := by
+  have hElim : l.byteListElimFired = true :=
+    (IxCC.AiurBackend.Driver.linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
+  have hGate := (IxCCAiur.IxVM.CompiledDriverBridge.strictOk_parts_fusedStream_cdb hStrict).1
+  have hPtrEq := (IxCCAiur.IxVM.CompiledDriverBridge.strictOk_parts_fusedStream_cdb hStrict).2
+  have hCut := IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_fusedStream_implies_hyps
+    l fuelEraseMin rootIdx (some fr) constFold hElim hGate
+  obtain ⟨_, _, _, sel, hfind, hname⟩ := hCut.aliasSelected
+  have hentries : l.prepared.entries = [l.entry] :=
+    IxCCAiur.IxVM.CompiledDriverBridge.linkTypedWithEnv_stream_prepared_entries_eq hLinkDrv
+      ⟨sel, hfind, hname⟩
+  let c := IxCCAiur.IxVM.CompiledDriverBridge.certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
+    hFrontDrv hLinkDrv hGate hBind hRunTrans
+    ((IxCC.AiurBackend.StreamBindings.guardedLinked_of_check hLinked).sound
+      hCut hClock.1 hClock.2.1 hClock.2.2)
+  exact ⟨hentries,
+    IxCCAiur.IxVM.CompiledDriverBridge.verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused
+      c pcV.cert
+      (IxCCAiur.IxVM.CompiledDriverBridge.bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq
+        hElim hGate hPtrEq)
+      hDepthCap hHfuel⟩
+
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Single-Run 124-Bit Soundness
 (`buildFromExportPerChip`, `CertifiedIxVMLinkedBelowStream`, `AcceptedBatchInWithCap rowCap`):**
 Matches the shipped `IxVM-C` artifact (`inlineFuse = true`, `streamElim = true`, `constFold = true`,
@@ -1986,20 +2056,8 @@ theorem compiled_ixvm_driver_certified_single_run_bits_124_withCap_fused_stream_
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -2065,10 +2123,11 @@ theorem compiled_ixvm_driver_certified_single_run_bits_124_withCap_fused_stream_
           p ≤ work / 2 ^ 124 ∧
           (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
           (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44) := by
+  obtain ⟨_, hprog⟩ := verifiedFields8_of_checkLinked
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pc hDepthCap hHfuel
   obtain ⟨hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
-    compiled_ixvm_driver_fields8_withCap_fused_stream_fromExport_perChip V hFrontDrv hLinkDrv
-      hStrict hBind hRunTrans hBound hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT
-      hDepthCap hHfuel hbl hqn hqpow s₀
+    compiled_ixvm_package_fields8_single_run_soundness_bounded_withCap_fromExport_perChip V
+      hprog hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
   refine ⟨hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW out => ?_⟩
   have h124 := (hbound A adv Q W hQ hW out).trans (single_run_tight_le_bits_124 hsys hkey hT Q W)
   exact ⟨h124, budget_60_of_bits_124 h124, budget_80_of_bits_124 h124⟩
@@ -2098,20 +2157,8 @@ theorem compiled_ixvm_driver_certified_single_run_bits_124_withCap_fused_stream_
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -2179,7 +2226,7 @@ theorem compiled_ixvm_driver_certified_single_run_bits_124_withCap_fused_stream_
           (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
           (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44) :=
   compiled_ixvm_driver_certified_single_run_bits_124_withCap_fused_stream_fromExport_perChip V
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     (buildFromExportPerChip_of_buildExportedOfPerChip hb hex) hk hsys hdec hkey hbase hplain
     hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
 
@@ -2210,20 +2257,8 @@ theorem compiled_ixvm_driver_certified_two_run_bits_123_withCap_fused_stream_fro
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -2293,10 +2328,11 @@ theorem compiled_ixvm_driver_certified_two_run_bits_123_withCap_fused_stream_fro
           p ≤ work2 / 2 ^ 123 ∧
           (work2 ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 63) ∧
           (work2 ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 43) := by
+  obtain ⟨hentries, hprog⟩ := verifiedFields8_of_checkLinked
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pc hDepthCap hHfuel
   obtain ⟨hMod, hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
-    compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_fromExport_perChip V hFrontDrv
-      hLinkDrv hStrict hBind hRunTrans hBound hb hk hsys hdec hkey hbase hplain hfixed hroot
-      hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+    compiled_ixvm_modules_fields8_two_run_soundness_bounded_withCap_fromExport_perChip V
+      l.prepared hentries hprog hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
   refine ⟨hMod, hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW outB outA => ?_⟩
   have h123 :=
     (hbound A adv Q W hQ hW outB outA).trans (two_run_tight_le_bits_123 hsys hkey hT Q W)
@@ -2327,20 +2363,8 @@ theorem compiled_ixvm_driver_certified_two_run_bits_123_withCap_fused_stream_per
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -2412,7 +2436,7 @@ theorem compiled_ixvm_driver_certified_two_run_bits_123_withCap_fused_stream_per
           (work2 ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 63) ∧
           (work2 ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 43) :=
   compiled_ixvm_driver_certified_two_run_bits_123_withCap_fused_stream_fromExport_perChip V
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     (buildFromExportPerChip_of_buildExportedOfPerChip hb hex) hk hsys hdec hkey hbase hplain
     hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
 
@@ -2441,20 +2465,8 @@ theorem compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_withCap_fuse
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -2523,10 +2535,11 @@ theorem compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_withCap_fuse
           p ≤ work / 2 ^ 124 ∧
           (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
           (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44) := by
+  obtain ⟨_, hprog⟩ := verifiedFields8_of_checkLinked
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pc hDepthCap hHfuel
   obtain ⟨hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
-    compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_fromExport_perChip hΩ
-      hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hb hk hsys hdec hkey hbase hplain hfixed
-      hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+    compiled_ixvm_fields8_single_run_no_False_prob_withCap_fromExport_perChip hΩ
+      hprog hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
   refine ⟨hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW out => ?_⟩
   have h124 := (hbound A adv Q W hQ hW out).trans (single_run_tight_le_bits_124 hsys hkey hT Q W)
   exact ⟨h124, budget_60_of_bits_124 h124, budget_80_of_bits_124 h124⟩
@@ -2556,20 +2569,8 @@ theorem compiled_ixvm_driver_certified_checkEnv_no_False_VSet_bits_124_withCap_f
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -2638,10 +2639,11 @@ theorem compiled_ixvm_driver_certified_checkEnv_no_False_VSet_bits_124_withCap_f
           p ≤ work / 2 ^ 124 ∧
           (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
           (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44) := by
+  obtain ⟨_, hprog⟩ := verifiedFields8_of_checkLinked
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pc hDepthCap hHfuel
   obtain ⟨hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
-    compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_stream_fromExport_perChip hΩ
-      hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hb hk hsys hdec hkey hbase hplain hfixed
-      hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+    compiled_ixvm_fields8_single_run_checkEnv_no_False_prob_withCap_fromExport_perChip hΩ
+      hprog hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
   refine ⟨hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW out => ?_⟩
   have h124 := (hbound A adv Q W hQ hW out).trans (single_run_tight_le_bits_124 hsys hkey hT Q W)
   exact ⟨h124, budget_60_of_bits_124 h124, budget_80_of_bits_124 h124⟩
@@ -2671,20 +2673,8 @@ theorem compiled_ixvm_driver_certified_two_run_binding_check_no_False_VSet_bits_
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -2761,10 +2751,13 @@ theorem compiled_ixvm_driver_certified_two_run_binding_check_no_False_VSet_bits_
           p ≤ work2 / 2 ^ 123 ∧
           (work2 ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 63) ∧
           (work2 ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 43) := by
-  obtain ⟨hMod, hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
-    compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_stream_fromExport_perChip
-      hΩ hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hb hk hsys hdec hkey hbase hplain hfixed
-      hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+  obtain ⟨hentries, hprog⟩ := verifiedFields8_of_checkLinked
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pc hDepthCap hHfuel
+  have hMod : Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) :=
+    ⟨pc.cert.toModulesArtifact l.prepared hentries⟩
+  obtain ⟨hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
+    compiled_ixvm_fields8_two_run_binding_check_no_False_prob_withCap_fromExport_perChip hΩ
+      hprog hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
   refine ⟨hMod, hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW outB outA => ?_⟩
   have h123 :=
     (hbound A adv Q W hQ hW outB outA).trans (two_run_tight_le_bits_123 hsys hkey hT Q W)
@@ -2795,20 +2788,8 @@ theorem compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bi
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -2885,10 +2866,13 @@ theorem compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bi
           p ≤ work2 / 2 ^ 123 ∧
           (work2 ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 63) ∧
           (work2 ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 43) := by
-  obtain ⟨hMod, hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
-    compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fused_stream_fromExport_perChip
-      hΩ hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound hb hk hsys hdec hkey hbase hplain hfixed
-      hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+  obtain ⟨hentries, hprog⟩ := verifiedFields8_of_checkLinked
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pc hDepthCap hHfuel
+  have hMod : Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) :=
+    ⟨pc.cert.toModulesArtifact l.prepared hentries⟩
+  obtain ⟨hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
+    compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fromExport_perChip hΩ
+      hprog hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
   refine ⟨hMod, hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW outB outA => ?_⟩
   have h123 :=
     (hbound A adv Q W hQ hW outB outA).trans (two_run_tight_le_bits_123 hsys hkey hT Q W)

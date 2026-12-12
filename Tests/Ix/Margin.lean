@@ -10,6 +10,8 @@ module
 public import Ix.Margin
 public import Ix.Claim
 public import Ix.Cli.ClaimCmd
+import Ix.SpecDigest
+import IxCK.Kernel.Ixon.Prelude
 public import LSpec
 
 public section
@@ -272,6 +274,26 @@ public def runCli : IO UInt32 := do
       "--leaf", toString target, hexOfBytes raw]
     ensure (verHex.exitCode == 0)
       s!"margin verify hex failed:\n{verHex.stdout}\n{verHex.stderr}"
+    ensure (ver.stderr.contains "unverified root") "root-only verification omitted its trust boundary"
+    let tableOnly ← runIx #["margin", "verify", "--table", tablePath.toString,
+      "--leaf", toString target, proofPath.toString]
+    ensure (tableOnly.exitCode == 0 && tableOnly.stderr.contains "unverified root")
+      "table-only verification omitted its trust boundary"
+
+    -- The wrapper and inclusion agree on the genuine root. An invalid
+    -- backing proof must still fail, even with a matching table or root.
+    let spec ← IO.ofExcept Ix.SpecDigest.specDigest
+    let binding ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
+    let backing := dir / "backing.bin"
+    let claim : Ix.Claim := .checkEnv { spec, binding, axioms := none } tbl.root none
+    for magic in #["IXAGGR2\x00", "IXSTARK6\x00", "IXAIUR2\x00"] do
+      let wrapper : Ixon.Proof := { claim, proof := magic.toUTF8 }
+      IO.FS.writeBinFile backing (Ixon.Proof.ser wrapper)
+      for extra in #[#[], #["--table", tablePath.toString], #["--root", toString tbl.root]] do
+        let bad ← runIx (#["margin", "verify", "--proof", backing.toString] ++ extra ++
+          #["--leaf", toString target, proofPath.toString])
+        ensure (bad.exitCode != 0 && !(bad.stdout.contains "ok: verified"))
+          s!"invalid backing proof accepted with {extra}: {bad.stdout}"
 
     -- 4. Negative tamper controls through the CLI
     let badIdxPath := dir / "bad-idx.bin"

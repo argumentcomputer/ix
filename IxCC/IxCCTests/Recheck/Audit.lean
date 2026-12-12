@@ -7,6 +7,7 @@ import IxCC.CompileClaim
 import IxCC.Exe.Cert
 import IxCC.Exe.CertShaped
 import IxCC.Compile
+import IxCC.Cli
 import IxCC.Anf.Semantics
 import Lean
 import Lean.Elab.ComputedFields
@@ -404,6 +405,7 @@ structure RuntimeRulings where
   implementations : Array (Name × Name) := #[]
   elaborationModules : Array Name := #[]
   partialModules : Array Name := #[]
+  partialNames : Array Name := #[]
 
 inductive Finding where
   | extern (name : Name)
@@ -433,14 +435,14 @@ def computedFieldOverride (env : Environment) (types : Array Name) (name : Name)
     owner.any types.contains && Compiler.getImplementedBy? env source == some name
   | _ => false
 
-def partialIn (env : Environment) (modules : Array Name) (name : Name) : Bool :=
+def partialIn (env : Environment) (modules names : Array Name) (name : Name) : Bool :=
   let definition := match name with
     | .str source "_unsafe_rec" => source
     | _ => name
   let isPartial := match env.find? definition with
     | some (.opaqueInfo _) => env.contains (definition.str "_unsafe_rec")
     | _ => false
-  isPartial && (moduleOf env definition).any (underAny modules)
+  isPartial && (names.contains definition || (moduleOf env definition).any (underAny modules))
 
 def RuntimeRulings.admits (env : Environment) (rulings : RuntimeRulings) (finding : Finding) :
     Option String :=
@@ -453,7 +455,7 @@ def RuntimeRulings.admits (env : Environment) (rulings : RuntimeRulings) (findin
         (collectAxioms env thm).all rulings.csimpAxioms.contains then
       some "csimp"
     else none
-  | .opaqueCode _ => if partialIn env rulings.partialModules name then some "partial" else none
+  | .opaqueCode _ => if partialIn env rulings.partialModules rulings.partialNames name then some "partial" else none
   | .implementedBy _ target =>
     if computedFieldOverride env rulings.computedFieldTypes target then some "computed_field"
     else if rulings.implementations.contains (name, target) then some "implemented_by"
@@ -467,7 +469,7 @@ def RuntimeRulings.admits (env : Environment) (rulings : RuntimeRulings) (findin
       some "implemented_by"
     else if isMarkedMeta env name && (moduleOf env name).any rulings.elaborationModules.contains then
       some "elaboration"
-    else if partialIn env rulings.partialModules name then some "partial"
+    else if partialIn env rulings.partialModules rulings.partialNames name then some "partial"
     else none
 
 /-- Fail if `roots` is empty, if any required root is missing, has no compiled
@@ -540,6 +542,17 @@ def kernelRulings : RuntimeRulings where
   implementations := #[(`Ix.Kernel.withExclusive, `Ix.Kernel.withExclusiveUnsafe)]
   elaborationModules := #[`IxCK.Kernel.BasisGen]
   partialModules := #[`IxCC.Key]
+  -- The compiler's recursive JSON parser handles untrusted certificate text.
+  -- countDigits and compress are used when replaying canonical JSON.
+  -- Admit these partial definitions only, never externs or a module prefix.
+  -- render prints signatures. The generated Lam.Term printers are only
+  -- reached for --dump-ir and diagnostics.
+  partialNames := #[`Lean.Json.render, `IxCC.Lam.instReprTerm.repr_1,
+    `IxCC.Lam.instReprTerm.repr_2, `Lean.Json.Parser.anyCore, `Lean.Json.Parser.arrayCore,
+    `Lean.Json.Parser.natCore, `Lean.Json.Parser.natCoreNumDigits,
+    `Lean.Json.Parser.objectCore, `Lean.Json.Parser.strCore,
+    Lean.mkPrivateNameCore `Lean.Data.Json.Basic `Lean.JsonNumber.countDigits.loop,
+    Lean.mkPrivateNameCore `Lean.Data.Json.Printer `Lean.Json.compress.go]
 
 /- Pure-Lean replay closures (`Recheck`, `RcReplay`, `BytesReplay`, `OptReplay`,
 `BigNatReplay`): strictly `Init` and `Std`, only the 6 proved `@[csimp]`s and
@@ -565,7 +578,8 @@ zero `Blake3` `extern`/`implemented_by`/`unsafe`, zero `Blake3.Rust.*`/`Blake3.C
 equations/certificate JSON. -/
 run_cmd do
   checkRuntimeWith
-    #[``IxCC.CompileClaim.verifyBytes,
+    #[``IxCC.Cli.main, ``IxCC.Cli.checkText, ``IxCC.Cli.checkTextBytes,
+      ``IxCC.CompileClaim.verifyBytes,
       ``IxCC.Exe.Cert.verifyExeBytes,
       ``IxCC.Exe.Cert.verifyExeBytesShaped,
       ``IxCC.Exe.Cert.verifyExeBytesGrounded,
@@ -576,7 +590,7 @@ run_cmd do
       ``IxCC.Compile.build,
       ``IxCC.Compile.compile,
       ``IxCC.Compile.compileCertifiedGrounded]
-    #[`Init, `Std, `Lean]
+    #[`Init, `Std]
     kernelRulings
 
 /-! ### Negative sanity controls for `checkRuntimeWith` -/

@@ -1,14 +1,13 @@
-import IxCCAiur.Compression.Refine.EndToEnd.StreamUtf8Caller
-import IxCCAiur.Compression.Refine.EndToEnd.StreamBindings
+import IxCCAiur.Compression.Refine.EndToEnd.StreamGuarded
 
 /-! # Per-chip driver soundness with the fused stream simulation derived
 
 These are conditional on linked implementation evidence for the artifact.
 They use the clock and row cap recorded in `tools/ixvm-c.pin.json`. The depth
 and fuel inequalities are proved from the linked dimensions. Translator,
-export, key and trace obligations remain explicit. In particular the
-universal character adapter cannot be obtained from the pinned raw field
-wrapper. See `StreamUtf8Caller` for the checked-call result and obstruction.
+export, key and trace obligations remain explicit. The scalar guard establishes
+the encoder's input precondition at the FIR call sites. Existing unconditional
+implementations can be supplied via `Linked.guarded`.
 -/
 
 set_option autoImplicit false
@@ -87,7 +86,7 @@ theorem compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_implementat
         [encVerifyParams transCIds p,
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
-    (impl : Linked l)
+    (impl : GuardedLinked l)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -164,14 +163,20 @@ theorem compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_implementat
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true := by
     rw [hFuel, hCount, hExpand, hPtrSlope, hPtrSlack, hRom, hFold]
     decide
+  have hElim : l.byteListElimFired = true := (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
+  have hGate := (strictOk_parts_fusedStream_cdb hStrict).1
+  have hPtrEq := (strictOk_parts_fusedStream_cdb hStrict).2
   have cut := certifiedCutoverChecks_fusedStream_implies_hyps l fuelEraseMin rootIdx (some fr)
-    constFold (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
-    (strictOk_parts_fusedStream_cdb hStrict).1
-  exact compiled_ixvm_driver_fields8_withCap_fused_stream_fromExport_perChip V hFrontDrv hLinkDrv
-    hStrict hBind hRunTrans
+    constFold hElim hGate
+  let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
+    hFrontDrv hLinkDrv hGate hBind hRunTrans
     (impl.sound cut (le_refl 63) (show 139 ≤ 256 by decide) (le_refl IxCC.AiurBackend.Lower.natLimit))
+  exact CompiledChain.compiled_ixvm_package_fields8_single_run_soundness_bounded_withCap_fromExport_perChip V
+    (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused c pc.cert
+      (bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq hElim hGate hPtrEq)
+      hDepthCap hHfuel)
     (buildFromExportPerChip_of_buildExportedOfPerChip hb hex)
-    hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+    hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_implementations (V : Type w)
     [Ix.Kernel.SetTheory V]
@@ -194,7 +199,7 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_i
         [encVerifyParams transCIds p,
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
-    (impl : Linked l)
+    (impl : GuardedLinked l)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -276,14 +281,24 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_i
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true := by
     rw [hFuel, hCount, hExpand, hPtrSlope, hPtrSlack, hRom, hFold]
     decide
+  have hElim : l.byteListElimFired = true := (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
+  have hGate := (strictOk_parts_fusedStream_cdb hStrict).1
+  have hPtrEq := (strictOk_parts_fusedStream_cdb hStrict).2
   have cut := certifiedCutoverChecks_fusedStream_implies_hyps l fuelEraseMin rootIdx (some fr)
-    constFold (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
-    (strictOk_parts_fusedStream_cdb hStrict).1
-  exact compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_fromExport_perChip V hFrontDrv
-    hLinkDrv hStrict hBind hRunTrans
+    constFold hElim hGate
+  obtain ⟨_, _, _, sel, hfind, hname⟩ := cut.aliasSelected
+  have hentries : l.prepared.entries = [l.entry] :=
+    linkTypedWithEnv_stream_prepared_entries_eq hLinkDrv ⟨sel, hfind, hname⟩
+  let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
+    hFrontDrv hLinkDrv hGate hBind hRunTrans
     (impl.sound cut (le_refl 63) (show 139 ≤ 256 by decide) (le_refl IxCC.AiurBackend.Lower.natLimit))
+  exact CompiledChain.compiled_ixvm_modules_fields8_two_run_soundness_bounded_withCap_fromExport_perChip V
+    c.linked.prepared hentries
+    (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused c pc.cert
+      (bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq hElim hGate hPtrEq)
+      hDepthCap hHfuel)
     (buildFromExportPerChip_of_buildExportedOfPerChip hb hex)
-    hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+    hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 universe u
 
@@ -308,7 +323,7 @@ theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perCh
         [encVerifyParams transCIds p,
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
-    (impl : Linked l)
+    (impl : GuardedLinked l)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -388,15 +403,20 @@ theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perCh
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true := by
     rw [hFuel, hCount, hExpand, hPtrSlope, hPtrSlack, hRom, hFold]
     decide
+  have hElim : l.byteListElimFired = true := (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
+  have hGate := (strictOk_parts_fusedStream_cdb hStrict).1
+  have hPtrEq := (strictOk_parts_fusedStream_cdb hStrict).2
   have cut := certifiedCutoverChecks_fusedStream_implies_hyps l fuelEraseMin rootIdx (some fr)
-    constFold (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
-    (strictOk_parts_fusedStream_cdb hStrict).1
-  exact compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_fromExport_perChip
-    hΩ hFrontDrv hLinkDrv
-    hStrict hBind hRunTrans
+    constFold hElim hGate
+  let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
+    hFrontDrv hLinkDrv hGate hBind hRunTrans
     (impl.sound cut (le_refl 63) (show 139 ≤ 256 by decide) (le_refl IxCC.AiurBackend.Lower.natLimit))
+  exact CompiledChain.compiled_ixvm_fields8_single_run_no_False_prob_withCap_fromExport_perChip hΩ
+    (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused c pc.cert
+      (bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq hElim hGate hPtrEq)
+      hDepthCap hHfuel)
     (buildFromExportPerChip_of_buildExportedOfPerChip hb hex)
-    hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+    hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_implementations
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -419,7 +439,7 @@ theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_str
         [encVerifyParams transCIds p,
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
-    (impl : Linked l)
+    (impl : GuardedLinked l)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -499,15 +519,20 @@ theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_str
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true := by
     rw [hFuel, hCount, hExpand, hPtrSlope, hPtrSlack, hRom, hFold]
     decide
+  have hElim : l.byteListElimFired = true := (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
+  have hGate := (strictOk_parts_fusedStream_cdb hStrict).1
+  have hPtrEq := (strictOk_parts_fusedStream_cdb hStrict).2
   have cut := certifiedCutoverChecks_fusedStream_implies_hyps l fuelEraseMin rootIdx (some fr)
-    constFold (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
-    (strictOk_parts_fusedStream_cdb hStrict).1
-  exact compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_stream_fromExport_perChip
-    hΩ hFrontDrv hLinkDrv
-    hStrict hBind hRunTrans
+    constFold hElim hGate
+  let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
+    hFrontDrv hLinkDrv hGate hBind hRunTrans
     (impl.sound cut (le_refl 63) (show 139 ≤ 256 by decide) (le_refl IxCC.AiurBackend.Lower.natLimit))
+  exact CompiledChain.compiled_ixvm_fields8_single_run_checkEnv_no_False_prob_withCap_fromExport_perChip hΩ
+    (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused c pc.cert
+      (bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq hElim hGate hPtrEq)
+      hDepthCap hHfuel)
     (buildFromExportPerChip_of_buildExportedOfPerChip hb hex)
-    hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+    hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_stream_perChip_of_implementations
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -530,7 +555,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_s
         [encVerifyParams transCIds p,
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
-    (impl : Linked l)
+    (impl : GuardedLinked l)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -619,15 +644,24 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_s
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true := by
     rw [hFuel, hCount, hExpand, hPtrSlope, hPtrSlack, hRom, hFold]
     decide
+  have hElim : l.byteListElimFired = true := (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
+  have hGate := (strictOk_parts_fusedStream_cdb hStrict).1
+  have hPtrEq := (strictOk_parts_fusedStream_cdb hStrict).2
   have cut := certifiedCutoverChecks_fusedStream_implies_hyps l fuelEraseMin rootIdx (some fr)
-    constFold (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
-    (strictOk_parts_fusedStream_cdb hStrict).1
-  exact compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_stream_fromExport_perChip
-    hΩ hFrontDrv hLinkDrv
-    hStrict hBind hRunTrans
+    constFold hElim hGate
+  obtain ⟨_, _, _, sel, hfind, hname⟩ := cut.aliasSelected
+  have hentries : l.prepared.entries = [l.entry] :=
+    linkTypedWithEnv_stream_prepared_entries_eq hLinkDrv ⟨sel, hfind, hname⟩
+  let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
+    hFrontDrv hLinkDrv hGate hBind hRunTrans
     (impl.sound cut (le_refl 63) (show 139 ≤ 256 by decide) (le_refl IxCC.AiurBackend.Lower.natLimit))
-    (buildFromExportPerChip_of_buildExportedOfPerChip hb hex)
-    hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+  exact ⟨⟨pc.cert.toModulesArtifact l.prepared hentries⟩,
+    CompiledChain.compiled_ixvm_fields8_two_run_binding_check_no_False_prob_withCap_fromExport_perChip hΩ
+      (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused c pc.cert
+        (bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq hElim hGate hPtrEq)
+        hDepthCap hHfuel)
+      (buildFromExportPerChip_of_buildExportedOfPerChip hb hex)
+    hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_implementations
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
@@ -650,7 +684,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fuse
         [encVerifyParams transCIds p,
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
-    (impl : Linked l)
+    (impl : GuardedLinked l)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -739,14 +773,23 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fuse
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true := by
     rw [hFuel, hCount, hExpand, hPtrSlope, hPtrSlack, hRom, hFold]
     decide
+  have hElim : l.byteListElimFired = true := (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
+  have hGate := (strictOk_parts_fusedStream_cdb hStrict).1
+  have hPtrEq := (strictOk_parts_fusedStream_cdb hStrict).2
   have cut := certifiedCutoverChecks_fusedStream_implies_hyps l fuelEraseMin rootIdx (some fr)
-    constFold (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
-    (strictOk_parts_fusedStream_cdb hStrict).1
-  exact compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fused_stream_fromExport_perChip
-    hΩ hFrontDrv hLinkDrv
-    hStrict hBind hRunTrans
+    constFold hElim hGate
+  obtain ⟨_, _, _, sel, hfind, hname⟩ := cut.aliasSelected
+  have hentries : l.prepared.entries = [l.entry] :=
+    linkTypedWithEnv_stream_prepared_entries_eq hLinkDrv ⟨sel, hfind, hname⟩
+  let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
+    hFrontDrv hLinkDrv hGate hBind hRunTrans
     (impl.sound cut (le_refl 63) (show 139 ≤ 256 by decide) (le_refl IxCC.AiurBackend.Lower.natLimit))
-    (buildFromExportPerChip_of_buildExportedOfPerChip hb hex)
-    hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
+  exact ⟨⟨pc.cert.toModulesArtifact l.prepared hentries⟩,
+    CompiledChain.compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fromExport_perChip hΩ
+      (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused c pc.cert
+        (bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq hElim hGate hPtrEq)
+        hDepthCap hHfuel)
+      (buildFromExportPerChip_of_buildExportedOfPerChip hb hex)
+    hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 end IxCCAiur.IxVM.CompiledDriverBridge

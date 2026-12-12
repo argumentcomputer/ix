@@ -84,8 +84,7 @@ binding and handed to the Rust prover as an environment handle, so Lean and
 Rust check the same bytes without a normalized copy on disk.
 
 No sizing flags are needed. Both commands derive the same numbers from the
-machine (`prover-resource-defaults.md`): a host budget of `MemTotal` less
-20%, one lane per visible GPU, and shards sized so that three executions
+machine (`prover-resource-defaults.md`): a host budget of 80% of `min(MemTotal, static cgroup limit)`, one lane per visible GPU, and shards sized so that three executions
 per GPU plus each lane's queued and proving records fit in that budget.
 
 ```sh
@@ -104,7 +103,7 @@ ix verify --aggregate --ixe mathlib.ixe \
   --ixes mathlib-proven.ixes "$(tail -1 prove.out)"
 ```
 
-The prover reads neither free memory nor cgroup limits. To prove under a
+The prover honours static cgroup limits. To prove under a
 memory cap, such as a benchmark harness's cgroup, set the cap outside the
 process and pass the same budget to both commands (`--max-ram G`, the
 whole process's budget in GiB) so the partition and the run agree.
@@ -333,7 +332,7 @@ does not configure legacy KZG cache paths.
 set -u
 LABEL=$1; shift
 # MAX_RAM (GiB) and MEM_MAX: set both to run under a cap; unset, the prover
-# plans for MemTotal less 20% and no cgroup cap is applied.
+# uses 80% of the effective RAM limit.
 MAX_RAM=${MAX_RAM:-}; MEM_MAX=${MEM_MAX:-}
 IXE=${IXE:-mathlib.ixe}; IXES=${IXES:-mathlib.ixes}
 BIN=${BIN:-$HOME/repos/ix/.lake/build/bin/ix}

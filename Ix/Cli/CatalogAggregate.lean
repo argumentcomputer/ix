@@ -178,8 +178,11 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
     | none => false
   let anyMemberOpenCondition := memberClaims.any fun c =>
     match c with
-    | .checkEnv ctx _ asm => ctx.literalClass || ctx.bindingAssumed || asm.isSome
+    | .checkEnv ctx _ asm => ctx.literalClass || ctx.bindingAssumed || asm.isSome ||
+      some ctx.binding != Ix.Kernel.Reader.defaultTableAddress.toOption
     | _ => true
+  let conditionalIntro := "theorem: none; catalog root acceptance alone does not supply an accepted witness tree. \
+    Compiled leaves require checkLinked and clock checks for the same program. Conditional result: "
   if compressed && devKeysOuter then
     if vctx.uncertified then
       "theorem: none; WARNING: unpinned --dev-keys outer shrinker key (and verified under \
@@ -206,17 +209,17 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
       "theorem: none; catalog root is not a Catalog claim; see each member's statement above"
   else if anyMemberHasAxioms then
     "theorem: none; one or more catalog members depend on user axioms (--allow-axioms), whereas \
-      unconditional catalog VSet soundness requires axiom-free members (Ax = empty); see each \
+      catalog VSet soundness requires axiom-free members (Ax = empty); see each \
       member's statement above"
   else if anyMemberOpenCondition then
-    "theorem: none; one or more catalog members carry open conditions (literal class, assumed \
-      binding, or undischarged typing assumptions) outside the unconditional catalog soundness \
+    "theorem: none; one or more catalog members carry open conditions (literal class, custom or assumed \
+      binding, or undischarged typing assumptions) outside the supported catalog soundness \
       envelope; see each member's statement above"
   else if vctx.compiledIxvm then
     if compressed then
       if zk then
         if vctx.fixedIxvmVk then
-          "theorem: Refine.EndToEnd.CompiledIxVMOuterE2E \
+          conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
             (compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
             and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
             for single-final-proof --1hop; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
@@ -225,7 +228,7 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
             classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
             WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
         else
-          "theorem: Refine.EndToEnd.CompiledIxVMOuterE2E \
+          conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
             (compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
             and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
             for single-final-proof --1hop; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
@@ -234,32 +237,32 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
             classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
             WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
       else if vctx.fixedIxvmVk then
-        "theorem: Refine.EndToEnd.CompiledIxVMOuterE2E \
+        conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
           (compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
           and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
           for single-final-proof --1hop; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
           Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, 123-bit classical byte-ROM, \
           WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
       else
-        "theorem: Refine.EndToEnd.CompiledIxVMOuterE2E \
+        conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
           (compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
           and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
           for single-final-proof --1hop; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
           Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, 123-bit classical byte-ROM, \
           WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
     else if vctx.fixedIxvmVk then
-      "theorem: Refine.EndToEnd.CompiledIxVMAggrE2E \
+      conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMAggrE2E \
         (compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip, over \
         Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk), \
         123-bit classical byte-ROM, WellFounded Dep, ChildKnowledgeAfter); see each member's \
         statement above"
     else
-      "theorem: Refine.EndToEnd.CompiledIxVMAggrE2E \
+      conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMAggrE2E \
         (compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip, over \
         Ix.Cert.Aggr.MultiStarkAggrPcd, 123-bit classical byte-ROM, WellFounded Dep, \
         ChildKnowledgeAfter); see each member's statement above"
   else
-    "theorem: Ix.Cert.Aggr.aggregated_root_catalog_sound (under dependency acyclicity \
+    "theorem: none; an accepted witness tree is required for Ix.Cert.Aggr.aggregated_root_catalog_sound (under dependency acyclicity \
       WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption)" ++
     (if compressed then
       "; shrunk outer STARK wraps the aggregation root through " ++
@@ -272,6 +275,9 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
 root claim from its manifest and pieces, check that each proof states it, and
 verify each proof. -/
 def verifyCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
+  if p.hasFlag "require-theorem" then
+    IO.eprintln "refused: --require-theorem requires a proof from catalog verifier acceptance"
+    return 1
   try
     FormalAiur.rejectIxvmACompiledConflict p
   catch e =>

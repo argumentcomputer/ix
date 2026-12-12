@@ -101,7 +101,7 @@ picks what to prove next:
 `rayon`, `rustc-hash` and `blake3`. No prover is in its dependency graph.
 Shard types (`ShardManifest`, `static_block_profile`, `bisect_leaves`) come
 from `ixon::shard` (`crates/ixon/src/shard.rs`); the default host budget
-(`MemTotal` less 20%) comes from `record_pool::host`.
+(80% of `min(MemTotal, static cgroup limit)`) comes from `record_pool::host`.
 
 | Module (`crates/aggregate-controller/src/`) | Contents |
 |---|---|
@@ -309,8 +309,8 @@ therefore serialize a run.
 | Advice charge | Advice and hint maps, charged before allocation |
 
 `--max-ram` is the whole process's budget across all lanes. When it is
-omitted, the budget is `MemTotal` less 20%, the only margin; the controller
-reads neither free memory nor cgroup limits. Lanes default to one per
+omitted, the budget is 80% of `min(MemTotal, static cgroup limit)`, the only margin; the controller
+reads the static cgroup limit. Lanes default to one per
 visible GPU. `--exec-jobs` is per lane, and 0 divides the cores among the
 lanes. Each lane plans within its
 fixed workspace share, with no borrowing between lanes.

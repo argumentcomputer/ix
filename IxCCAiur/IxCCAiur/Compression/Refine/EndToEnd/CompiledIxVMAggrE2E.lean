@@ -10084,20 +10084,8 @@ private theorem driver_strict_fused_stream_to_certified_and_artifact_perChip
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {idV : String → Except String Nat}
     (pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV)
     (hDepthCap :
@@ -10119,24 +10107,9 @@ private theorem driver_strict_fused_stream_to_certified_and_artifact_perChip
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source l.entry pcV.cert := by
-  have hElim : l.byteListElimFired = true :=
-    (IxCC.AiurBackend.Driver.linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
-  have hGate := (IxCCAiur.IxVM.CompiledDriverBridge.strictOk_parts_fusedStream_cdb hStrict).1
-  have hPtrEq := (IxCCAiur.IxVM.CompiledDriverBridge.strictOk_parts_fusedStream_cdb hStrict).2
-  have hCut := IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_fusedStream_implies_hyps
-    l fuelEraseMin rootIdx (some fr) constFold hElim hGate
-  obtain ⟨_, _, _, sel, hfind, hname⟩ := hCut.aliasSelected
-  have hentries : l.prepared.entries = [l.entry] :=
-    IxCCAiur.IxVM.CompiledDriverBridge.linkTypedWithEnv_stream_prepared_entries_eq hLinkDrv
-      ⟨sel, hfind, hname⟩
-  let c := IxCCAiur.IxVM.CompiledDriverBridge.certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream
-    hFrontDrv hLinkDrv hGate hBind hRunTrans hBound
-  exact ⟨⟨pcV.cert.toModulesArtifact l.prepared hentries⟩,
-    IxCCAiur.IxVM.CompiledDriverBridge.verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused
-      c pcV.cert
-      (IxCCAiur.IxVM.CompiledDriverBridge.bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq
-        hElim hGate hPtrEq)
-      hDepthCap hHfuel⟩
+  obtain ⟨hentries, hprog⟩ := Refine.EndToEnd.CompiledIxVM128.verifiedFields8_of_checkLinked
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel
+  exact ⟨⟨pcV.cert.toModulesArtifact l.prepared hentries⟩, hprog⟩
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Driver-Certified Leaf Soundness:**
 Direct `CertifiedIxVMLinkedBelowStream` + `buildFromExportPerChip` + `checkCompiledIxVMKeyPinPerChip`
@@ -10164,20 +10137,8 @@ theorem compiled_ixvm_leaf_sound_driver_withCap_fused_stream_fromExport_perChip
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
     {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
@@ -10216,7 +10177,7 @@ theorem compiled_ixvm_leaf_sound_driver_withCap_fused_stream_fromExport_perChip
       LeafFactsWithCap rowCap kV sysV TV idxV d pre → IxVMCompiledConclusion V d) := by
   obtain ⟨hMod, hProgV⟩ :=
     driver_strict_fused_stream_to_certified_and_artifact_perChip
-      hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel
+      hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel
   exact ⟨hMod,
     compiled_ixvm_leaf_sound_withCap_fromExport_perChip V hProgV
       hbV hkV hsV hdecV hfixedV hrootV hpinV⟩
@@ -10426,20 +10387,8 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
        .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
       .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
   {bindSlope bindSlack maxDepth : Nat}
-  (hBound : ∀ lpOrig lpRun desc,
-    l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-    l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-      l.prepared.environment.source lpOrig lpRun.program.functions
-      desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-      l.lowered.cert l.bigNatPlan
-      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-          l.prepared.environment.source.world lpRun.program.functions)
-        lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-        w.2.2.2.2.1 w.2.2.2.2.2)
-      l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+  (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+  (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
   {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
   {pCfg : PerChipConfig} {idV : String → Except String Nat}
   {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
@@ -10471,7 +10420,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
         rowCap)
       IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true)
   (s₀ : Digest)
-include hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+include hΩ hdecA hchkA hsA hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
   hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel s₀
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated `IxVM-C` × Production Handwritten Aggregator (`MultiStark.aggregateProgram`) Direct `VSet.{u}` Leaf 123-Bit Depth-`d` PCD Capstone (`CompiledIxVMVSetConsumerFails`).** -/
@@ -10533,7 +10482,7 @@ theorem compiled_ixvm_driver_handwritten_aggr_VSet_bits_123_withCap_fused_stream
   handwritten_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hdecV hsV s₀
     (leaf_fullVSet_setup_of_prog_perChip hΩ
       (driver_strict_fused_stream_to_certified_and_artifact_perChip
-        hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel)
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
       hbV hkV hsV hdecV hfixedV hrootV hpinV)
     (fun _ _ _ _ _ hall hleaf hBad =>
       not_compiledIxVMVSetFullConsumerFails_of_valid hΩ hall hleaf
@@ -10599,7 +10548,7 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_VSet_bits_123_withCap_fused_stream_
   fixed_ixvm_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hprog hdecV hsV s₀
     (leaf_fullVSet_setup_of_prog_perChip hΩ
       (driver_strict_fused_stream_to_certified_and_artifact_perChip
-        hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel)
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
       hbV hkV hsV hdecV hfixedV hrootV hpinV)
     (fun _ _ _ _ _ hall hleaf hBad =>
       not_compiledIxVMVSetFullConsumerFails_of_valid hΩ hall hleaf
@@ -10664,7 +10613,7 @@ theorem compiled_ixvm_driver_handwritten_aggr_full_VSet_bits_123_withCap_fused_s
   handwritten_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hdecV hsV s₀
     (leaf_fullVSet_setup_of_prog_perChip hΩ
       (driver_strict_fused_stream_to_certified_and_artifact_perChip
-        hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel)
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
       hbV hkV hsV hdecV hfixedV hrootV hpinV)
     (fun _ _ _ _ _ hall hleaf =>
       not_compiledIxVMVSetFullConsumerFails_of_valid hΩ hall hleaf)
@@ -10729,7 +10678,7 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_full_VSet_bits_123_withCap_fused_st
   fixed_ixvm_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hprog hdecV hsV s₀
     (leaf_fullVSet_setup_of_prog_perChip hΩ
       (driver_strict_fused_stream_to_certified_and_artifact_perChip
-        hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel)
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
       hbV hkV hsV hdecV hfixedV hrootV hpinV)
     (fun _ _ _ _ _ hall hleaf =>
       not_compiledIxVMVSetFullConsumerFails_of_valid hΩ hall hleaf)
@@ -10797,7 +10746,7 @@ theorem compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_
   handwritten_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hdecV hsV s₀
     (leaf_fullVSet_setup_of_prog_perChip hΩ
       (driver_strict_fused_stream_to_certified_and_artifact_perChip
-        hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel)
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
       hbV hkV hsV hdecV hfixedV hrootV hpinV)
     (fun _ _ _ _ _ hall hleaf =>
       not_pcdCompiledLeafShardedTopoFails_of_valid hΩ hall hleaf)
@@ -10866,7 +10815,7 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_w
   fixed_ixvm_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hprog hdecV hsV s₀
     (leaf_fullVSet_setup_of_prog_perChip hΩ
       (driver_strict_fused_stream_to_certified_and_artifact_perChip
-        hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel)
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
       hbV hkV hsV hdecV hfixedV hrootV hpinV)
     (fun _ _ _ _ _ hall hleaf =>
       not_pcdCompiledLeafShardedTopoFails_of_valid hΩ hall hleaf)
@@ -10937,7 +10886,7 @@ theorem compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fuse
   handwritten_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hdecV hsV s₀
     (leaf_fullVSet_setup_of_prog_perChip hΩ
       (driver_strict_fused_stream_to_certified_and_artifact_perChip
-        hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel)
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
       hbV hkV hsV hdecV hfixedV hrootV hpinV)
     (fun _ _ _ _ _ hall hleaf hBad => by
       have hNotFails := not_compiledIxVMVSetFullConsumerFails_of_valid hΩ hall hleaf
@@ -11012,7 +10961,7 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused
   fixed_ixvm_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hprog hdecV hsV s₀
     (leaf_fullVSet_setup_of_prog_perChip hΩ
       (driver_strict_fused_stream_to_certified_and_artifact_perChip
-        hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel)
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
       hbV hkV hsV hdecV hfixedV hrootV hpinV)
     (fun _ _ _ _ _ hall hleaf hBad => by
       have hNotFails := not_compiledIxVMVSetFullConsumerFails_of_valid hΩ hall hleaf
@@ -11086,7 +11035,7 @@ theorem compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_withCap_fused
   handwritten_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hdecV hsV s₀
     (leaf_fullVSet_setup_of_prog_perChip hΩ
       (driver_strict_fused_stream_to_certified_and_artifact_perChip
-        hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel)
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
       hbV hkV hsV hdecV hfixedV hrootV hpinV)
     (fun _ _ _ _ _ hall hleaf hBad => by
       have hNotFails := not_compiledIxVMVSetFullConsumerFails_of_valid hΩ hall hleaf
@@ -11161,7 +11110,7 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_withCap_fused_
   fixed_ixvm_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hprog hdecV hsV s₀
     (leaf_fullVSet_setup_of_prog_perChip hΩ
       (driver_strict_fused_stream_to_certified_and_artifact_perChip
-        hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel)
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
       hbV hkV hsV hdecV hfixedV hrootV hpinV)
     (fun _ _ _ _ _ hall hleaf hBad => by
       have hNotFails := not_compiledIxVMVSetFullConsumerFails_of_valid hΩ hall hleaf
@@ -11236,7 +11185,7 @@ theorem compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_withCap_fu
   handwritten_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hdecV hsV s₀
     (leaf_fullVSet_setup_of_prog_perChip hΩ
       (driver_strict_fused_stream_to_certified_and_artifact_perChip
-        hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel)
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
       hbV hkV hsV hdecV hfixedV hrootV hpinV)
     (fun _ _ _ _ _ hall hleaf hBad => by
       have hNotFails := not_compiledIxVMVSetFullConsumerFails_of_valid hΩ hall hleaf
@@ -11312,7 +11261,7 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_withCap_fus
   fixed_ixvm_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hprog hdecV hsV s₀
     (leaf_fullVSet_setup_of_prog_perChip hΩ
       (driver_strict_fused_stream_to_certified_and_artifact_perChip
-        hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound pcV hDepthCap hHfuel)
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
       hbV hkV hsV hdecV hfixedV hrootV hpinV)
     (fun _ _ _ _ _ hall hleaf hBad => by
       have hNotFails := not_compiledIxVMVSetFullConsumerFails_of_valid hΩ hall hleaf

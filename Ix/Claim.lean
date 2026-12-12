@@ -662,6 +662,7 @@ def get : GetM RevealConstantInfo := do
   | 8 => do -- Muts
     let components ← if mask &&& 1 != 0 then do
       let count ← getTagN0Value
+      if count == 0 then throw "RevealConstantInfo.get: empty Muts requires mask 0"
       let mut comps : Array (UInt64 × RevealMutConstInfo) := #[]
       for _ in [:count.toNat] do
         let idx ← getTagN0Value
@@ -2056,6 +2057,12 @@ private theorem revealConst_roundTrips (info : RevealConstantInfo) (h : info.WF)
       refine (RoundTrips.tag0 1).seq ?_
       refine RoundTrips.seq_right (requireMask_reads (by decide)) ?_
       refine (RoundTrips.tag0 components.size.toUInt64).seq ?_
+      have hne : components.size.toUInt64 ≠ 0 := by
+        intro hz
+        have hs := nat_toUInt64_toNat_of_lt (n := components.size) h.1
+        rw [hz] at hs
+        exact hemp (by simp [Array.isEmpty, ← hs])
+      simp only [beq_eq_false_iff_ne.mpr hne, Bool.false_eq_true, ↓reduceIte]
       obtain ⟨bs, hw, hr⟩ := roundTrips_pair_array components h.1 h.2 RoundTrips.tag0 (fun _ info hw => revealMut_roundTrips info hw)
       exact ⟨bs, hw, by simpa using hr.bind (k := fun cs => pure (RevealConstantInfo.muts cs)) (Reads.pure (RevealConstantInfo.muts components))⟩
 

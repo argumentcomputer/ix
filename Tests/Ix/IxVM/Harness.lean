@@ -1,6 +1,7 @@
 module
 
 public import Ix.Cli.FormalAiur
+public import Ix.Cli.ClaimPolicy
 public import Ix.IxVM.ClaimHarness
 public import Ix.Aiur.Statistics
 public import Ix.Aiur.Invocation
@@ -125,6 +126,37 @@ structure Case where
   /-- Upper-bound rounded FFT-work budget of the accepted execution. -/
   maxFftCost : Option Nat := none
   witness : ClaimWitness
+
+/-- For a compiled-only acceptance under assumptions, test the precise
+claim bytes submitted to the circuit against the CLI's default policy.
+No relaxation of the policy may turn that case into a theorem claim. -/
+def Case.checkConditional (c : Case) : Except String Unit := do
+  let w := c.witness
+  let some info := w.inputIOBuffer.map[((0 : Aiur.G), w.input)]?
+    | throw s!"{c.label}: no claim stream"
+  let words := (w.inputIOBuffer.data.getD 0 #[]).extract info.idx (info.idx + info.len)
+  unless words.all (·.n < 256) do throw s!"{c.label}: expected byte-valued claim"
+  let bytes := ByteArray.mk (words.map fun w => w.n.toUInt8)
+  unless (← Ix.Cli.ClaimPolicy.refusalDynamicBytes {} bytes).isSome do
+    throw s!"{c.label}: default policy admitted a conditional claim"
+  match Ix.Claim.de bytes with
+  | .ok claim =>
+    let defaultTable ← Ix.Kernel.Reader.defaultTableAddress
+    for paired in [false, true] do
+      let some line := Ix.Cli.ClaimPolicy.theoremLine claim paired true (.compiledDirect true)
+          (defaultTable? := some defaultTable)
+        | throw s!"{c.label}: missing theorem scope"
+      unless line.startsWith "theorem: none" do throw s!"{c.label}: {line}"
+      if (Ix.Cli.ClaimPolicy.assumptionsOf claim).isSome then
+        unless (← Ix.Cli.ClaimPolicy.refusal {} claim paired false).isSome do
+          throw s!"{c.label}: binding proof discharged a typing assumption"
+  | .error _ =>
+    let _ ← Ix.DynamicLink.deEvalAssumedClaim bytes
+    let permissive : Ix.Cli.ClaimPolicy.Policy :=
+      { eval := true, assumedBinding := true, assumptions := true, customBinding := true }
+    unless (← Ix.Cli.ClaimPolicy.refusalDynamicBytes permissive bytes
+        (bindingDischarged := true) (assumptionsDischarged := true)).isSome do
+      throw s!"{c.label}: CLI admitted an intermediate eval claim"
 
 /-! ## Binder data for hand-built records
 
@@ -486,9 +518,14 @@ def Runner.add (r : Runner) (c : Case) : IO Unit := do
       handle.write Ix.AiurInvocation.casesHeader
       pure { path, handle, cases := 0, size := 0 }
   let c := if r.ixvmC then
-      -- Under compiled IxVM-C (`IX-42`), preserve exact accept/reject verdicts while stripping
-      -- IxVM-A-specific assertion messages, function names, and IxVM-A FFT cost pins.
-      { c with rejectsWith := none, exercises := none, expectedFftCost := none, maxFftCost := none }
+      -- IxVM-C collapses kernel failures to one assertion. Require that verdict
+      -- so that an unrelated execution error cannot satisfy a negative case.
+      -- The ingress suite deliberately fails the byte-range lookup before
+      -- claim verification. Pin that earlier rejection separately.
+      let reason := if c.accept then none
+        else if r.suite == "ixvm-io-ingress" then some "no table entry for map input"
+        else some "IxVM::verify_claim rejected"
+      { c with rejectsWith := reason, exercises := none, expectedFftCost := none, maxFftCost := none }
     else c
   file.handle.write c.encode
   let fftPins := match c.expectedFftCost with

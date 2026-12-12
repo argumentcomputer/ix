@@ -511,7 +511,8 @@ def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
       "Ix/Cert/Security/ClosureManifest.lean",
       #[
         ("Ix.Cert.Security.SecurityAudit", "Ix/Cert/Security/SecurityAudit.lean"),
-        ("Ix.Cert.Security.GuardedField", "Ix/Cert/Security/GuardedField.lean")
+        ("Ix.Cert.Security.GuardedField", "Ix/Cert/Security/GuardedField.lean"),
+        ("Ix.Cert.Security.GuardedCounts", "Ix/Cert/Security/GuardedCounts.lean")
       ]),
     ("PipelineClosureManifest",
       "IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean",
@@ -922,8 +923,12 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
     "--recursion-artifact", recArt,
     "--aggregate-artifact", aggrArt
   ]
+  -- The compiled release uses the committed aggregation-c verifier. Keep
+  -- the dynamic artifact for the IxVM-A and independent verifier checks.
+  let controllerArgs := if cfg.compiledIxvmArtifact.isSome then
+      artifactArgs.push "--pinned-aggregation-c" else artifactArgs
   steps := push ".lake/build/bin/formal-checks"
-    (#["controller", formalTmp.toString] ++ artifactArgs) env steps
+    (#["controller", formalTmp.toString] ++ controllerArgs) env steps
   steps := push ".lake/build/bin/formal-checks" checkingArgs env steps
 
   -- Optional hardware gate: prove with CUDA and independently verify with CPU
@@ -937,7 +942,7 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
       "--bin", "ixvm-proof", "--bin", "stark-verifier", "--bin", "ix-prover"
     ] env steps
     steps := push ".lake/build/bin/formal-checks"
-      (#["controller", formalTmp.toString] ++ artifactArgs ++ #["--devices", cfg.cudaDevice])
+      (#["controller", formalTmp.toString] ++ controllerArgs ++ #["--devices", cfg.cudaDevice])
       env steps
     cudaCheckArgs := #[]
   steps := push ".lake/build/bin/formal-checks"
@@ -1215,7 +1220,7 @@ def selfTest : IO Unit := do
     "compiledIxvmArtifact propagates IX_IXVM_COMPILED_ARTIFACT into child env"
   ensure (hasSubcmd compiledPlan fun cmd args =>
       cmd == ".lake/build/bin/formal-checks" && args.contains "controller" &&
-      args.contains "/a/ixvm-c.ixa" && !args.contains "--ixvm-a")
+      args.contains "/a/ixvm-c.ixa" && args.contains "--pinned-aggregation-c" && !args.contains "--ixvm-a")
     "compiledIxvmArtifact runs controller on default compiled IxVM-C"
   ensure (hasSubcmd compiledPlan fun cmd args =>
       cmd == ".lake/build/bin/formal-checks" && args.contains "checking" &&
@@ -1223,10 +1228,11 @@ def selfTest : IO Unit := do
     "compiledIxvmArtifact runs checking on compiled IxVM-C with --ixvm-a-artifact"
   ensure (hasSubcmd compiledPlan fun cmd args =>
       cmd == ".lake/build/bin/formal-checks" && args.contains "cuda" &&
-      args.contains "/a/ixvm-c.ixa" && !args.contains "--ixvm-a")
+      args.contains "/a/ixvm-c.ixa" && !args.contains "--pinned-aggregation-c" && !args.contains "--ixvm-a")
     "compiledIxvmArtifact runs cuda parity on default compiled IxVM-C"
   ensure (hasSubcmd cpuPlan fun cmd args =>
-      cmd == ".lake/build/bin/formal-checks" && args.contains "controller" && args.contains "--ixvm-a")
+      cmd == ".lake/build/bin/formal-checks" && args.contains "controller" && args.contains "--ixvm-a" &&
+      !args.contains "--pinned-aggregation-c")
     "default plan without compiledIxvmArtifact passes --ixvm-a to controller"
   ensure (hasSubcmd cpuPlan fun cmd args =>
       cmd == ".lake/build/bin/formal-checks" && args.contains "cuda" && args.contains "--ixvm-a")

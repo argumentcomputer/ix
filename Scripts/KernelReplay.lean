@@ -31,7 +31,7 @@ roots first (CI does, in the same job). A root or closure module without an
 
 Usage (from the workspace root, inside `lake env`):
 
-  lean --run Scripts/KernelReplay.lean [--jobs N] [--batch N] [--include-deps]
+  lean --run Scripts/KernelReplay.lean [--jobs N] [--batch N] [--include-deps] [--hash-oleans]
       [--tree DIR:PREFIX]... [--list] [--self PATH] ROOT...
   lean --run Scripts/KernelReplay.lean --worker MODULE...
 
@@ -39,6 +39,7 @@ Usage (from the workspace root, inside `lake env`):
   --tree DIR:PREFIX every `.lean` file under DIR (skipping `.lake` and
                     `lakefile.lean`) is a root, named PREFIX plus its path
                     below DIR (`--tree IxCK/Kernel:IxCK.Kernel`).
+  --hash-oleans     emit SHA-256 for each selected object and its module sidecars.
   --list            print the selected modules and exit without replaying.
   --self PATH       this script's path, for the workers (default
                     `Scripts/KernelReplay.lean`).
@@ -166,12 +167,14 @@ structure Options where
   jobs : Nat := 4
   batch : Nat := 12
   includeDeps : Bool := false
+  hashOleans : Bool := false
   list : Bool := false
   self : String := "Scripts/KernelReplay.lean"
 
 def parse : List String → Options → Except String Options
   | [], o => .ok o
   | "--include-deps" :: rest, o => parse rest { o with includeDeps := true }
+  | "--hash-oleans" :: rest, o => parse rest { o with hashOleans := true }
   | "--list" :: rest, o => parse rest { o with list := true }
   | "--jobs" :: v :: rest, o =>
     match v.toNat? with
@@ -228,6 +231,21 @@ unsafe def main (o : Options) : IO UInt32 := do
   IO.println s!"[kernel-replay] {roots.size} roots; import closure {all.size} modules; \
     replaying {selected.size} ({skipped} toolchain/third-party modules not replayed: \
     {dependencyRoots})"
+  if o.hashOleans then
+    -- Use the same search path and module resolution as the replay workers.
+    -- Include private and server regions when present, and bound argv size.
+    let mut paths := #[]
+    for m in selected do
+      let path ← findOLean m
+      paths := paths.push path.toString
+      for ext in ["private", "server"] do
+        let sidecar := path.addExtension ext
+        if ← sidecar.pathExists then paths := paths.push sidecar.toString
+      if paths.size ≥ 128 then
+        IO.print (← IO.Process.run { cmd := "sha256sum", args := #["--"] ++ paths })
+        paths := #[]
+    if !paths.isEmpty then
+      IO.print (← IO.Process.run { cmd := "sha256sum", args := #["--"] ++ paths })
   if o.list then
     for m in selected do
       IO.println s!"{if rootsSet.contains m then "root " else "      "}{m}"
@@ -273,16 +291,19 @@ unsafe def main (o : Options) : IO UInt32 := do
     for l in r.lines do
       match l.splitOn " " with
       | _ :: m :: "OK" :: c :: _ =>
+        if ok.contains m.toName || !(r.mods.contains m.toName) then
+          failed := failed.push s!"unexpected or repeated success for {m}"
         ok := ok.insert m.toName
         consts := consts + ((c.dropPrefix? "consts=").bind (·.toString.toNat?)).getD 0
       | _ :: m :: _ => failed := failed.push s!"{m}: {l}"
       | _ => pure ()
-    if r.exitCode != 0 && !r.stderr.isEmpty then
+    if r.exitCode != 0 then
+      failed := failed.push s!"worker for {r.mods.size} modules exited {r.exitCode}"
       IO.eprintln s!"[kernel-replay] worker for {r.mods.size} modules exited {r.exitCode}: \
         {String.ofList (r.stderr.toList.take 2000)}"
   let missing := selected.filter (!ok.contains ·)
   let secs := ((← IO.monoMsNow) - t0) / 1000
-  if missing.isEmpty then
+  if missing.isEmpty && failed.isEmpty then
     IO.println s!"[kernel-replay] OK: {selected.size} modules, {consts} constants replayed \
       in {secs}s ({o.jobs} workers)"
     return 0

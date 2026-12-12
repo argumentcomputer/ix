@@ -4112,6 +4112,142 @@ theorem linkTypedWithEnv_stream_prepared_entries_eq
 Mirror of `CompiledVerifyBridge.paramsEntry_backward_big_bound_constFold_firChain_below` for
 Stage-A zero-copy `Bytes::Stream` entry (`paramsEntryStreamBody` on `wOpt` lifted to `wOrig`
 via `StreamElimBridge.evalFnN_root_paramsStream_backward_N`). -/
+theorem paramsEntryStream_backward_big_bound_constFold_firChain_below_guarded {F : Type}
+    [Field F] [DecidableEq F]
+    {P0 P1 P2 P3 PSplit PBase P4 : Program}
+    {fplan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel firMinFuel : Nat}
+    {isDead : IxCC.Key.CtorKey → Nat → Bool} {origOf : Array FunId}
+    (hc : IxCC.AiurBackend.FirPassCompose.FirChain P0 P1 P2 P3 PSplit fplan firMinFuel isDead origOf)
+    (hdj : IxCC.AiurBackend.FirPassCompose.DeadJpStep PSplit PBase)
+    {cert : IxCC.Fir.Shape.ShapeCert} {cf : Bool}
+    (hcf : IxCC.AiurBackend.ConstFoldProof.ConstFoldStep PBase P4 cert cf)
+    (hslack : minFuel + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf ≤ firMinFuel)
+    {sched : CircuitSchedule} {lp : LoweredProgram} {bigPlan : IxCC.AiurBackend.BigNatLower.BigNatPlan}
+    {boundFids : List FunId} {closed extSet : List String}
+    {wOpt wOrig : World F}
+    (fc : IxCC.AiurBackend.TypedGadgets.FieldCompatible64 F)
+    (lw : BigLoweredWorld (functionsOnly P4) cert sched lp bigPlan wOrig boundFids)
+    (hbc : IxCC.AiurBackend.BigNatWholeProof.bigCoreProgram (functionsOnly P4) cert bigPlan = true)
+    (hix : IxCC.AiurBackend.WitnessIO.IxVMIOWorld wOpt)
+    {root : FunId} {fd : Fun}
+    (hfun : (functionsOnly P4).fun? root = some fd)
+    (hsz : root < (functionsOnly P4).size)
+    (hplan : fplan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc)
+    (hdesc : desc.matches (functionsOnly P4) cert root = true)
+    (hclean : IxCC.AiurBackend.IxVMCertChain.paramsBigRepClean (functionsOnly P4) cert bigPlan desc root = true)
+    (hBridge : IxCC.AiurBackend.StreamElimBridge.StreamWorldBridgeN lp.program desc.byteListDesc
+      closed (boundFids.map funName) extSet wOpt wOrig)
+    (hDescEnums : IxCC.AiurBackend.StreamElimBridge.checkParamsDescEnums lp.program.enums desc = true)
+    (hRootSig : IxCC.AiurBackend.StreamElimBridge.checkRootStreamSig lp desc
+      (boundFids.map funName) (funName root) = true)
+    {entryName : String}
+    (hentry : IxCC.AiurBackend.Gadgets.WorldHasFn wOpt entryName paramsEntryParamNames
+      (IxCC.AiurBackend.Lower.qualifyExprF F
+        (IxCC.AiurBackend.ParamsEntry.paramsEntryStreamBody desc (funName root))))
+    (hreaders : IxCC.AiurBackend.ParamsEntry.ParamsStreamReadersWorld wOpt desc)
+    {depth bindSlope bindSlack ptrSlope ptrSlack valCap maxDepth : Nat} {ds : List F}
+    {h' : Heap F}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly P4) cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false →
+      IxCC.AiurBackend.BigNatWholeProof.GuardedHookBelow (functionsOnly P4) cert bigPlan wOrig
+        boundFids (some (bindSlope, bindSlack)) maxDepth)
+    (hEmpty : bigPlan.isEmpty = true → boundFids = [])
+    (hDepthCap : depth ≤ maxDepth)
+    (hcap : ∀ (hOrig' : Heap F),
+      IxCC.AiurBackend.StreamElimBridge.ShadowHeap desc.byteListDesc h' hOrig' →
+      ∀ (dId : Nat) (v : IxCC.Fir.Val) (w : SourceValue F),
+        (IxCC.AiurBackend.BigNatWholeProof.bigFast (functionsOnly P4) cert).isPtrData dId = true →
+        IxCC.AiurBackend.BigNatWholeProof.BTVR (functionsOnly P4) cert bigPlan
+          (IxCC.AiurBackend.BigNatWholeProof.bigFast (functionsOnly P4) cert) hOrig'
+          (.base (.data dId)) v w →
+        IxCC.AiurBackend.BigNatWholeProof.firValCtorDepth v ≤ valCap)
+    (ev : IxCC.AiurBackend.Backward.EvalFnN wOpt depth entryName
+      (ds.map .field) [] (.tuple []) h')
+    (hfuel :
+      (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
+    ∃ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams)
+      (d : IxCCAiur.IxVM.Wire.DigestWords) (k : Nat),
+      k ≤ firMinFuel ∧
+      ds = IxCC.AiurBackend.ParamsEntry.digestToFields d ∧
+      IxCC.AiurBackend.ParamsEntry.digestAllLt32 d ∧
+      p.allKeysLt32 ∧
+      p.allHintsLt56 ∧
+      IxCC.Fir.run P0 k root
+        (IxCC.AiurBackend.ParamsEntry.firEncParams (functionsOnly P4) desc p ::
+         IxCC.AiurBackend.ParamsEntry.firEncDigestArgs d) =
+        .ok (.lit (.nat 1)) := by
+  obtain ⟨p, d, vpOpt, hOpt1, dRoot, hlt, hds, hdLt, hKeys, hHints, hStreamRel, evRootOpt⟩ :=
+    IxCC.AiurBackend.ParamsEntry.paramsEntry_stream_eval_root_N hix hreaders hentry ev
+  obtain ⟨hOrig1, hOrig', vpOrig, hPRel, hsh', evRootOrig⟩ :=
+    IxCC.AiurBackend.StreamElimBridge.evalFnN_root_paramsStream_backward_N
+      hBridge hDescEnums hRootSig hStreamRel evRootOpt
+  have hStep : ∃ k : Nat,
+      k ≤ (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
+      IxCC.Fir.Shape.ValsOk cert IxCC.Fir.Shape.arrEnc (cert.fn root).params
+        (IxCC.AiurBackend.ParamsEntry.firEncParams (functionsOnly P4) desc p ::
+         IxCC.AiurBackend.ParamsEntry.firEncDigestArgs d) ∧
+      IxCC.Fir.run (functionsOnly P4) k root
+        (IxCC.AiurBackend.ParamsEntry.firEncParams (functionsOnly P4) desc p ::
+         IxCC.AiurBackend.ParamsEntry.firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+    cases hemp : bigPlan.isEmpty with
+    | false =>
+      obtain ⟨hbtvrs, hvalsOk, hRetEq, hRetFn⟩ :=
+        IxCC.AiurBackend.IxVMCertChain.paramsAndDigest_to_btvrs_valsOk
+          hfun hdesc hclean hKeys hHints hPRel hdLt
+      have hUnbound : root ∉ boundFids := by
+        obtain ⟨_, _, hName, hNot, _⟩ :=
+          IxCC.AiurBackend.StreamElimBridge.checkRootStreamSig_sound hRootSig
+        exact fun hm => hNot (hName.symm ▸ List.mem_map_of_mem hm)
+      obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
+        IxCC.AiurBackend.BoundHookBelow.typed_backward_sound_big_bound_nonempty_relative_below_guarded
+          fc lw hemp hbc hbud (hcap hOrig' hsh') (hBound hemp) (Nat.le_trans hlt hDepthCap)
+          hfun hsz hUnbound (Heap.Extends.refl hOrig') hbtvrs hvalsOk evRootOrig
+      rw [hRetEq] at hbtvr
+      have hv1 : v = .lit (.nat 1) :=
+        IxCC.AiurBackend.IxVMCertChain.btvr_fieldNat_eq_one fc hRetFn hbtvr
+      subst hv1
+      have hmul : (bindSlope + 1) * (dRoot + 1) ≤ (bindSlope + 1) * depth :=
+        Nat.mul_le_mul_left (bindSlope + 1) hlt
+      exact ⟨k, by omega, hvalsOk, hrun4⟩
+    | true =>
+      have hbindNil : boundFids = [] := hEmpty hemp
+      subst hbindNil
+      obtain ⟨htvrs, hvalsOk, hRetFn⟩ :=
+        IxCC.AiurBackend.ParamsEntry.paramsAndDigest_to_tvrs_valsOk
+          hfun hdesc hKeys hHints hPRel hdLt
+      have hcore := IxCC.AiurBackend.BigNatWholeProof.coreProgram_of_bigCoreProgram_empty hbc hemp
+      obtain ⟨k, v, hk, hrun4, htvr⟩ :=
+        IxCC.AiurBackend.TypedBackward.typed_backward_sound_bounded fc
+          (lw.toTypedLoweredWorld hemp) hcore hfun hsz
+          (IxCC.AiurBackend.BigNatChainBridge.bigPtrEqClockBudgetRelative_to_ptrEqClockBudget
+            hbc hemp hbud (hcap hOrig' hsh'))
+          htvrs hvalsOk evRootOrig
+      have hv1 : v = .lit (.nat 1) :=
+        IxCC.AiurBackend.IxVMCertChain.tvr_fieldNat_eq_one_cc fc hRetFn htvr
+      subst hv1
+      have hdLe : depth ≤ (bindSlope + 1) * depth :=
+        Nat.le_mul_of_pos_left depth (Nat.succ_pos bindSlope)
+      have hmaxR : ptrSlope * valCap + ptrSlack ≤ Nat.max bindSlack (ptrSlope * valCap + ptrSlack) :=
+        Nat.le_max_right _ _
+      exact ⟨k, by omega, hvalsOk, hrun4⟩
+  obtain ⟨k, hk, hvalsOk, hrun4⟩ := hStep
+  have hrunBase := hcf.run_backward hvalsOk hrun4
+  have hevalBase : IxCC.Fir.evalCall PBase
+      (k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf) root
+      (IxCC.AiurBackend.ParamsEntry.firEncParams (functionsOnly P4) desc p ::
+       IxCC.AiurBackend.ParamsEntry.firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+    rw [IxCC.AiurBackend.StructuredEntry.functionsOnly,
+      IxCC.AiurBackend.StructuredEntry.run_withExports] at hrunBase
+    rwa [IxCC.Fir.run_eq] at hrunBase
+  have hkBase : k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf ≤ firMinFuel :=
+    Nat.le_trans (Nat.add_le_add_right (hk.trans hfuel) _) hslack
+  have h0 := IxCC.AiurBackend.FirPassCompose.evalCall_firChain_deadJp_lit
+    hc hdj hkBase hplan hexp0 hevalBase
+  exact ⟨p, d, k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf, hkBase,
+    hds, hdLt, hKeys, hHints, by rw [IxCC.Fir.run_eq]; exact h0⟩
+
+/-- Specialization for bindings covering all inputs. -/
 theorem paramsEntryStream_backward_big_bound_constFold_firChain_below {F : Type}
     [Field F] [DecidableEq F]
     {P0 P1 P2 P3 PSplit PBase P4 : Program}
@@ -4176,72 +4312,11 @@ theorem paramsEntryStream_backward_big_bound_constFold_firChain_below {F : Type}
       IxCC.Fir.run P0 k root
         (IxCC.AiurBackend.ParamsEntry.firEncParams (functionsOnly P4) desc p ::
          IxCC.AiurBackend.ParamsEntry.firEncDigestArgs d) =
-        .ok (.lit (.nat 1)) := by
-  obtain ⟨p, d, vpOpt, hOpt1, dRoot, hlt, hds, hdLt, hKeys, hHints, hStreamRel, evRootOpt⟩ :=
-    IxCC.AiurBackend.ParamsEntry.paramsEntry_stream_eval_root_N hix hreaders hentry ev
-  obtain ⟨hOrig1, hOrig', vpOrig, hPRel, hsh', evRootOrig⟩ :=
-    IxCC.AiurBackend.StreamElimBridge.evalFnN_root_paramsStream_backward_N
-      hBridge hDescEnums hRootSig hStreamRel evRootOpt
-  have hStep : ∃ k : Nat,
-      k ≤ (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
-      IxCC.Fir.Shape.ValsOk cert IxCC.Fir.Shape.arrEnc (cert.fn root).params
-        (IxCC.AiurBackend.ParamsEntry.firEncParams (functionsOnly P4) desc p ::
-         IxCC.AiurBackend.ParamsEntry.firEncDigestArgs d) ∧
-      IxCC.Fir.run (functionsOnly P4) k root
-        (IxCC.AiurBackend.ParamsEntry.firEncParams (functionsOnly P4) desc p ::
-         IxCC.AiurBackend.ParamsEntry.firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
-    cases hemp : bigPlan.isEmpty with
-    | false =>
-      obtain ⟨hbtvrs, hvalsOk, hRetEq, hRetFn⟩ :=
-        IxCC.AiurBackend.IxVMCertChain.paramsAndDigest_to_btvrs_valsOk
-          hfun hdesc hclean hKeys hHints hPRel hdLt
-      obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
-        IxCC.AiurBackend.BoundHookBelow.typed_backward_sound_big_bound_nonempty_relative_below
-          fc lw hemp hbc hbud (hcap hOrig' hsh') (hBound hemp) (Nat.le_trans hlt hDepthCap)
-          hfun hsz (Heap.Extends.refl hOrig') hbtvrs hvalsOk evRootOrig
-      rw [hRetEq] at hbtvr
-      have hv1 : v = .lit (.nat 1) :=
-        IxCC.AiurBackend.IxVMCertChain.btvr_fieldNat_eq_one fc hRetFn hbtvr
-      subst hv1
-      have hmul : (bindSlope + 1) * (dRoot + 1) ≤ (bindSlope + 1) * depth :=
-        Nat.mul_le_mul_left (bindSlope + 1) hlt
-      exact ⟨k, by omega, hvalsOk, hrun4⟩
-    | true =>
-      have hbindNil : boundFids = [] := hEmpty hemp
-      subst hbindNil
-      obtain ⟨htvrs, hvalsOk, hRetFn⟩ :=
-        IxCC.AiurBackend.ParamsEntry.paramsAndDigest_to_tvrs_valsOk
-          hfun hdesc hKeys hHints hPRel hdLt
-      have hcore := IxCC.AiurBackend.BigNatWholeProof.coreProgram_of_bigCoreProgram_empty hbc hemp
-      obtain ⟨k, v, hk, hrun4, htvr⟩ :=
-        IxCC.AiurBackend.TypedBackward.typed_backward_sound_bounded fc
-          (lw.toTypedLoweredWorld hemp) hcore hfun hsz
-          (IxCC.AiurBackend.BigNatChainBridge.bigPtrEqClockBudgetRelative_to_ptrEqClockBudget
-            hbc hemp hbud (hcap hOrig' hsh'))
-          htvrs hvalsOk evRootOrig
-      have hv1 : v = .lit (.nat 1) :=
-        IxCC.AiurBackend.IxVMCertChain.tvr_fieldNat_eq_one_cc fc hRetFn htvr
-      subst hv1
-      have hdLe : depth ≤ (bindSlope + 1) * depth :=
-        Nat.le_mul_of_pos_left depth (Nat.succ_pos bindSlope)
-      have hmaxR : ptrSlope * valCap + ptrSlack ≤ Nat.max bindSlack (ptrSlope * valCap + ptrSlack) :=
-        Nat.le_max_right _ _
-      exact ⟨k, by omega, hvalsOk, hrun4⟩
-  obtain ⟨k, hk, hvalsOk, hrun4⟩ := hStep
-  have hrunBase := hcf.run_backward hvalsOk hrun4
-  have hevalBase : IxCC.Fir.evalCall PBase
-      (k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf) root
-      (IxCC.AiurBackend.ParamsEntry.firEncParams (functionsOnly P4) desc p ::
-       IxCC.AiurBackend.ParamsEntry.firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
-    rw [IxCC.AiurBackend.StructuredEntry.functionsOnly,
-      IxCC.AiurBackend.StructuredEntry.run_withExports] at hrunBase
-    rwa [IxCC.Fir.run_eq] at hrunBase
-  have hkBase : k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf ≤ firMinFuel :=
-    Nat.le_trans (Nat.add_le_add_right (hk.trans hfuel) _) hslack
-  have h0 := IxCC.AiurBackend.FirPassCompose.evalCall_firChain_deadJp_lit
-    hc hdj hkBase hplan hexp0 hevalBase
-  exact ⟨p, d, k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf, hkBase,
-    hds, hdLt, hKeys, hHints, by rw [IxCC.Fir.run_eq]; exact h0⟩
+        .ok (.lit (.nat 1)) :=
+  paramsEntryStream_backward_big_bound_constFold_firChain_below_guarded hc hdj hcf hslack fc lw hbc hix
+    hfun hsz hplan hexp0 desc hdesc hclean hBridge hDescEnums hRootSig hentry hreaders hbud
+    (fun hne => IxCC.AiurBackend.BigNatWholeProof.GuardedHookBelow.of_unrestricted (hBound hne))
+    hEmpty hDepthCap hcap ev hfuel
 
 /-- **Stage-A Zero-Copy `Bytes::Stream` Linked Certificate (`CertifiedIxVMLinkedBelowStream`):**
 Mirror of `CompiledVerifyBridge.CertifiedIxVMLinkedBelow` for Stage-A certified stream-entry
@@ -4291,7 +4366,7 @@ structure CertifiedIxVMLinkedBelowStream (front : IxCC.AiurBackend.Driver.Front)
   hBigCore : IxCC.AiurBackend.BigNatWholeProof.bigCoreProgram (functionsOnly P4) shape linked.bigNatPlan = true
   hLow : BigLoweredWorld (functionsOnly P4) shape sched lp linked.bigNatPlan wOrig boundFids
   hBound : linked.bigNatPlan.isEmpty = false →
-    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly P4) shape linked.bigNatPlan
+    IxCC.AiurBackend.BigNatWholeProof.GuardedHookBelow (functionsOnly P4) shape linked.bigNatPlan
       wOrig boundFids (some (bindSlope, bindSlack)) maxDepth
   hEmpty : linked.bigNatPlan.isEmpty = true → boundFids = []
   fd : Fun
@@ -4392,7 +4467,7 @@ theorem CertifiedIxVMLinkedBelowStream.verify_eq_one_of_evalFnBounded_opt
     omega
   have hexp0 : c.root ∈ c.levels.fir.exports := List.mem_of_getElem? c.hFirExport
   obtain ⟨p, d, _, _, hds, hdLt, hKeys, hHints, hrun0⟩ :=
-    paramsEntryStream_backward_big_bound_constFold_firChain_below c.firChain c.deadJpStep
+    paramsEntryStream_backward_big_bound_constFold_firChain_below_guarded c.firChain c.deadJpStep
       c.constFoldStep hSlack fieldCompatible64_goldilocks c.hLow c.hBigCore c.hIxIO
       c.hFun c.hSz c.hRetained hexp0 c.desc c.hDesc c.hClean c.hBridge c.hDescEnums c.hRootSig
       c.hParamsEntry c.hReaders hbud c.hBound c.hEmpty hdBigCap hcap evBig (Nat.le_refl kBudget)
@@ -4555,7 +4630,7 @@ private theorem cd3RootAgreement_of_certifiedCutoverFusedStreamHyps_translator
 /-- **Stage-A Cutover-to-`CertifiedIxVMLinkedBelowStream` Constructor:**
 Builds `CertifiedIxVMLinkedBelowStream fr rootIdx _ 8 (15 * u32SpecDepth + 22)` directly from
 `CertifiedCutoverFusedStreamHyps` (identical `8` slope & `15 * u32SpecDepth + 22` slack!). -/
-def certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream
+def certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream_guarded
     (l : TypedLinked) (fr : Front) (fuelEraseMin rootIdx : Nat) (constFold : Bool)
     (hCut : CertifiedCutoverFusedStreamHyps l fuelEraseMin rootIdx (some fr) constFold)
     {lpOrig lpRun : LoweredProgram}
@@ -4577,7 +4652,7 @@ def certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream
       let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
         l.prepared.environment.source lpOrig lpRun.program.functions
         desc.byteListDesc (l.boundFunIds.map funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
+      IxCC.AiurBackend.BigNatWholeProof.GuardedHookBelow (functionsOnly l.firWork)
         l.lowered.cert l.bigNatPlan
         (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
           (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
@@ -4806,10 +4881,102 @@ def certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream
     exact CompiledVerifyBridge.FrontRootAgreement.ofCD3RootAgreement
       (cd3RootAgreement_of_certifiedCutoverFusedStreamHyps_translator hCut hDescEq hBind hRunTrans)
 
+/-- Cutover constructor for bindings covering all inputs. -/
+def certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream
+    (l : TypedLinked) (fr : Front) (fuelEraseMin rootIdx : Nat) (constFold : Bool)
+    (hCut : CertifiedCutoverFusedStreamHyps l fuelEraseMin rootIdx (some fr) constFold)
+    {lpOrig lpRun : LoweredProgram}
+    (hRaw : l.loweredRaw? = some lpOrig)
+    (hPre : l.loweredPreFuse? = some lpRun)
+    (hlow : lowerProgramWithBigNat (functionsOnly l.firWork) l.lowered.cert l.resolvedSched =
+      .ok (lpOrig, l.bigNatPlan))
+    (hFront : IxCC.Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (hBound : l.bigNatPlan.isEmpty = false →
+      let desc := l.paramsDesc?.get (desc_isSome_of_cutFusedStream hCut)
+      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
+        l.prepared.environment.source lpOrig lpRun.program.functions
+        desc.byteListDesc (l.boundFunIds.map funName)
+      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
+        l.lowered.cert l.bigNatPlan
+        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
+          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
+            l.prepared.environment.source.world lpRun.program.functions)
+          lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2.1 w.2.2.2.2.2)
+        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth) :
+    CertifiedIxVMLinkedBelowStream fr rootIdx (fun d => (List.ofFn d).map .field)
+      8 (15 * IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth + 22) :=
+  certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream_guarded l fr fuelEraseMin rootIdx constFold
+    hCut hRaw hPre hlow hFront hBind hRunTrans
+    (fun hne => IxCC.AiurBackend.BigNatWholeProof.GuardedHookBelow.of_unrestricted (hBound hne))
+
 /-- **Stage-A Driver-to-`CertifiedIxVMLinkedBelowStream` Constructor:**
 Builds `CertifiedIxVMLinkedBelowStream fr rootIdx _ 8 (15 * u32SpecDepth + 22)` directly from
 `Driver.frontCertified`, `Driver.linkTypedWithEnv` (`inlineFuse := true`, `streamElim := true`),
 and `(evaluateCertifiedCutoverChecks ... constFold true true true).mandatoryOk = true`. -/
+def certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      true false false compression fuelErase fuelEraseMin deadFieldErase
+      constFold partialEvalTargeted true true true = .ok l)
+    (hGate : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).mandatoryOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (hBound : ∀ lpOrig lpRun desc,
+      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
+      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
+      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
+        l.prepared.environment.source lpOrig lpRun.program.functions
+        desc.byteListDesc (l.boundFunIds.map funName)
+      IxCC.AiurBackend.BigNatWholeProof.GuardedHookBelow (functionsOnly l.firWork)
+        l.lowered.cert l.bigNatPlan
+        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
+          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
+            l.prepared.environment.source.world lpRun.program.functions)
+          lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2.1 w.2.2.2.2.2)
+        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth) :
+    CertifiedIxVMLinkedBelowStream fr rootIdx (fun d => (List.ofFn d).map .field)
+      8 (15 * IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth + 22) :=
+  let hElim : l.byteListElimFired = true := (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
+  let hCut := certifiedCutoverChecks_fusedStream_implies_hyps l fuelEraseMin rootIdx (some fr)
+    constFold hElim hGate
+  let hRaw : l.loweredRaw? = some (l.loweredRaw?.get (loweredRaw_isSome_of_cutFusedStream hCut)) :=
+    option_get_eq_some_cdb (loweredRaw_isSome_of_cutFusedStream hCut)
+  let hPre : l.loweredPreFuse? = some (l.loweredPreFuse?.get (loweredPreFuse_isSome_of_cutFusedStream hCut)) :=
+    option_get_eq_some_cdb (loweredPreFuse_isSome_of_cutFusedStream hCut)
+  let hDesc : l.paramsDesc? = some (l.paramsDesc?.get (desc_isSome_of_cutFusedStream hCut)) :=
+    option_get_eq_some_cdb (desc_isSome_of_cutFusedStream hCut)
+  let hlow : lowerProgramWithBigNat (functionsOnly l.firWork) l.lowered.cert l.resolvedSched =
+      .ok (l.loweredRaw?.get (loweredRaw_isSome_of_cutFusedStream hCut), l.bigNatPlan) := by
+    obtain ⟨_, _, lpOrig, hRaw', hlow'⟩ := linkTypedWithEnv_certified_low_stream hLinkDrv
+    rw [hRaw, Option.some.injEq] at hRaw'
+    subst hRaw'
+    exact hlow'
+  certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream_guarded l fr fuelEraseMin rootIdx constFold
+    hCut hRaw hPre hlow (frontCertified_runFir hFrontDrv) hBind hRunTrans
+    (hBound _ _ _ hRaw hPre hDesc)
+
+/-- Driver constructor for bindings covering all inputs. -/
 def certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
@@ -4846,24 +5013,10 @@ def certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream
         l.boundFunIds (some (bindSlope, bindSlack)) maxDepth) :
     CertifiedIxVMLinkedBelowStream fr rootIdx (fun d => (List.ofFn d).map .field)
       8 (15 * IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth + 22) :=
-  let hElim : l.byteListElimFired = true := (linkTypedWithEnv_certified_low_stream hLinkDrv).2.1
-  let hCut := certifiedCutoverChecks_fusedStream_implies_hyps l fuelEraseMin rootIdx (some fr)
-    constFold hElim hGate
-  let hRaw : l.loweredRaw? = some (l.loweredRaw?.get (loweredRaw_isSome_of_cutFusedStream hCut)) :=
-    option_get_eq_some_cdb (loweredRaw_isSome_of_cutFusedStream hCut)
-  let hPre : l.loweredPreFuse? = some (l.loweredPreFuse?.get (loweredPreFuse_isSome_of_cutFusedStream hCut)) :=
-    option_get_eq_some_cdb (loweredPreFuse_isSome_of_cutFusedStream hCut)
-  let hDesc : l.paramsDesc? = some (l.paramsDesc?.get (desc_isSome_of_cutFusedStream hCut)) :=
-    option_get_eq_some_cdb (desc_isSome_of_cutFusedStream hCut)
-  let hlow : lowerProgramWithBigNat (functionsOnly l.firWork) l.lowered.cert l.resolvedSched =
-      .ok (l.loweredRaw?.get (loweredRaw_isSome_of_cutFusedStream hCut), l.bigNatPlan) := by
-    obtain ⟨_, _, lpOrig, hRaw', hlow'⟩ := linkTypedWithEnv_certified_low_stream hLinkDrv
-    rw [hRaw, Option.some.injEq] at hRaw'
-    subst hRaw'
-    exact hlow'
-  certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream l fr fuelEraseMin rootIdx constFold
-    hCut hRaw hPre hlow (frontCertified_runFir hFrontDrv) hBind hRunTrans
-    (hBound _ _ _ hRaw hPre hDesc)
+  certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded hFrontDrv hLinkDrv hGate hBind hRunTrans
+    (fun lpOrig lpRun desc hRaw hPre hDesc hne =>
+      IxCC.AiurBackend.BigNatWholeProof.GuardedHookBelow.of_unrestricted
+        (hBound lpOrig lpRun desc hRaw hPre hDesc hne))
 
 theorem bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq
     {l : TypedLinked} {fuelEraseMin rootIdx : Nat} {fr : Front} {constFold : Bool}

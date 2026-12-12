@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Prerequisites: build ix, ixcc-aiur, IxCCAiur.IxVM.Schedule and
+# Build ix, ixcc-aiur and IxCCAiur.IxVM.Schedule first. The native checker
+# also needs IxCCAiur.Compression.Refine.EndToEnd.StreamLinkedCheck and
 # IxCCAiur.Compression.Refine.EndToEnd.StreamBindings.
 set -euo pipefail
 if (( $# != 0 && $# != 2 )); then
@@ -26,8 +27,33 @@ fi
 rsp=.lake/build/bin/ixcc-aiur.rsp
 grep -q '/IxCCAiur/Main.c.o.export"$' < <(head -1 "$rsp")
 tail -n +2 "$rsp" >"$work/link.rsp"
+# Link the checkers and their FIR templates, which are outside the production
+# driver. A module already in the driver response file needs no second copy.
+ir=.lake/build/ir/IxCCAiur
+support=()
+add_module() {
+  local mod=$1
+  if ! grep -Fq "/IxCCAiur/$mod.c.o.export" "$work/link.rsp"; then
+    if [[ ! -f "$ir/$mod.c" ]]; then
+      echo "missing $ir/$mod.c, build IxCCAiur.${mod//\//.} first" >&2
+      exit 1
+    fi
+    support+=("$ir/$mod.c")
+  fi
+}
+add_module ScalarGuard
+for mod in StreamSlotCheck StreamSlice StreamStrings StreamUtf8 StreamScalarCheck \
+  StreamWrites StreamWriterCalls StreamSliceCalls StreamTagBase StreamTagCalls \
+  StreamTagWord StreamAddrCalls StreamTagEight StreamTagWide StreamCodec \
+  StreamCodecCheck StreamBitVecCheck StreamBytes StreamByteCheck StreamWriterCheck \
+  StreamHashCallerCheck StreamBlake StreamBlakeStack StreamBlakeWord StreamBlakeBlock \
+  StreamBlakeLoop StreamBlakeRound StreamBlakeCompress StreamHashWords StreamHashChecks \
+  StreamIntCalls StreamIntMore StreamIntDivision StreamIntCheck StreamSliceCheck \
+  StreamTagCheck StreamCodecs StreamStringCheck StreamLinkedCheck; do
+  add_module "Compression/Refine/EndToEnd/$mod"
+done
 lake env lean -R .. -DwarningAsError=true -c "$work/dump.c" ../Scripts/CheckIxvmFir.lean
-lake env leanc -O2 -o "$work/dump" "$work/dump.c" "@$work/link.rsp"
+lake env leanc -O1 -o "$work/dump" "$work/dump.c" "${support[@]}" "@$work/link.rsp"
 "$work/dump" "$closure" "$equations" ../tools/ixvm-c.pin.json \
   ../Scripts/CheckIxvmFir.lean.in "$work/Verify.lean"
 lake env lean -DwarningAsError=true "$work/Verify.lean"

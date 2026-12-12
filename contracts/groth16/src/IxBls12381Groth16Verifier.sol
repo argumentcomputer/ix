@@ -3,7 +3,10 @@ pragma solidity ^0.8.28;
 
 import {IGroth16Verifier} from "./IxGroth16Verifier.sol";
 
-/// EIP-2537 BLS12-381 Groth16 adapter. The verifier address and code hash fix
+/// @notice Legacy demonstration only. Do not deploy in production.
+/// Classical security is capped at about 113 bits for BLS12-381.
+/// These pairing proofs offer zero bits of post-quantum security.
+/// @dev EIP-2537 BLS12-381 Groth16 adapter. The verifier address and code hash fix
 /// the circuit, setup and aggregation program.
 contract IxBls12381Groth16Verifier {
     // Malformed pairing inputs can consume all gas forwarded to a precompile.

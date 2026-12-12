@@ -141,7 +141,7 @@ def bundledTiling2Pin (hops : Nat) (isZk : Bool) (profile : String) :
   if pinnedHops == 0 then
     throw "no bundled lean-tiling2-v1 outer VK manifest is committed yet \
       (tools/ep1-tiling2/manifest.json has hops=0); pass --outer-vk and --outer-meta \
-      explicitly or populate tools/ep1-tiling2/ via \
+      with --dev-keys for development, or populate tools/ep1-tiling2/ via \
       `lake env lean --run Scripts/CheckFormalKeys.lean --update-tiling2 <BUNDLE_DIR>`"
   unless pinnedHops == hops do
     throw s!"tools/ep1-tiling2/manifest.json pins {pinnedHops}-hop lean-tiling2-v1, \
@@ -253,6 +253,55 @@ def noteIgnoredDevVariables : IO Unit := do
 
 /-- The text the shrinker pins are read from (`tools/formal-aiur.keys`). -/
 def pinText : String := Ix.FormalAiurKeys.text
+
+/-- The exact v3 header has 38 parameter bytes, three 32-byte digests, the key
+policy byte and a little-endian 64-bit payload length. -/
+def envelopeHeaderSize : Nat := 143
+
+/-- Check the bytes received back over the verifier interface against the original
+envelope, including the length before slicing. -/
+def checkPayload (envelope payload : ByteArray) : Except String Unit := do
+  unless envelopeVersion envelope == some 3 && envelope.size > envelopeHeaderSize do
+    throw "expected an IXSTARK6 v3 header and a non-empty payload"
+  let len := (List.range 8).foldr (fun i acc => acc * 256 + envelope[135 + i]!.toNat) 0
+  unless len == payload.size && envelope.size == envelopeHeaderSize + len &&
+      payload == envelope.extract envelopeHeaderSize envelope.size do
+    throw "outer verifier proof differs from the IXSTARK6 envelope payload"
+
+/-- The runtime implementation in `BatchVerifierLean` decodes the key, derives
+its shrinker digest and returns the recursion program's entry number. -/
+abbrev WideKeyDerivation := Bool → ByteArray → Option (ByteArray × Nat)
+
+initialize wideKeyDerivationRef : IO.Ref (Option WideKeyDerivation) ← IO.mkRef none
+
+/-- Exactly one release pin must match this configuration. -/
+def widePin (pins : String) (zk : Bool) (profile : String) : Except String ByteArray := do
+  let mode := if zk then "stark-zk" else "stark"
+  let prefix_ := s!"shrinker {mode} {profile} 1 compiled-trace-v1 "
+  match (pins.splitOn "\n").map (·.trimAscii.toString) |>.filter (·.startsWith prefix_) with
+  | [line] =>
+    let digest := (line.drop prefix_.length).toString
+    let some pin := Address.fromString digest
+      | throw s!"invalid shrinker digest for {mode} {profile}"
+    return pin.hash
+  | _ => throw s!"expected one shrinker pin for {mode} {profile} 1 compiled-trace-v1"
+
+/-- Check the one-hop release configuration independently of the Rust banner.
+The header digest and the digest derived from the returned key must each match
+the release pin. The entry number comes from Lean's recursion program. -/
+def pinnedWideEntry (derive : WideKeyDerivation) (envelope key : ByteArray) : Except String Nat := do
+  unless envelope.size > envelopeHeaderSize && aiurEnvelopeHops envelope == some 1 &&
+      aiurEnvelopeLowering envelope == some .compiledTraceV1 && envelope[134]! == 0 do
+    throw "wide proofs require the pinned one-hop compiled-trace-v1 configuration"
+  let some zk := aiurEnvelopeIsZk envelope | throw "invalid wide proof mode"
+  let some profile := aiurEnvelopeProfile envelope | throw "invalid wide proof profile"
+  let pin ← widePin pinText zk profile
+  unless envelope.extract 38 70 == pin do
+    throw "wide envelope key digest differs from tools/formal-aiur.keys"
+  let some (digest, entry) := derive zk key | throw "cannot decode the returned wide verifying key"
+  unless digest == pin do
+    throw "returned wide verifying key differs from tools/formal-aiur.keys"
+  return entry
 
 /-- Shrink an inner Protocol `v6` proof (`CheckEnv` or `Catalog`) into a
 self-verified `IXSTARK6\0` v3 envelope with the Lean-compiled Aiur shrinker,

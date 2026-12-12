@@ -4,14 +4,15 @@ public import IxCK.Resource.Oracle
 public import IxCK.Resource.Statement
 
 /-!
-# The mode checker (uncertified)
+# The mode checker
 
 `check lim env s` decides, for the run program of a subject, whether every
 seed's run can reach none of `runR`'s four violations: it **accepts**,
 **refuses** with a witness (the constant and the event it could not exclude), or
 **declines** when a limit (its steps, its depth, the class oracle's kernel fuel)
-runs out. Nothing about it is proved: its soundness, `CheckSound` (accept gives
-`ModeSafe`), is left to prove.
+runs out. `IxCK.Resource.Proof.checkSound` proves `CheckSound` under its
+reading hypotheses. The resulting `ModeSafe` property concerns executions
+of `runR` and gives no guarantee for compiled code.
 
 * **Reading.** Every record of the closure is well formed (`recordWellFormed`: a
   complete binder-data section, canonical modes)
@@ -927,7 +928,7 @@ def checkDefAssertsPlacement (s : Subject) (walk : Nat := closureFuel) : Except 
           throw "an annotated constant with no run body is not in the extern set: its modes are promises nothing checks"
   return hasAsserts
 
-/-- **The mode checker** (uncertified): the subject's closure, its records' modes,
+/-- **The mode checker**: the subject's closure, its records' modes,
 the kernel environment `env` its typing installed (for the class oracle). -/
 def check (lim : Limits) (env : Ix.Kernel.Env .anon) (s : Subject) : Verdict := Id.run do
   unless rolesDisjointOk s do

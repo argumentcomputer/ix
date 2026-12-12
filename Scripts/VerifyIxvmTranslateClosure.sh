@@ -375,6 +375,7 @@ if [ -f "${WORKDIR}/lib/lean/IxCCAiur/Translate/All.olean" ]; then
     > "${WORKDIR}/logs/rootuse.out" 2>&1
   RC_USE=$?
   set -e
+  if (( RC_USE != 0 )); then tail -60 "${WORKDIR}/logs/rootuse.out" >&2; fi
 fi
 T6="$(date +%s)"
 echo "      RootUse.lean rc=${RC_USE} in $((T6 - T5))s"

@@ -1103,8 +1103,8 @@ def parseWideHop1PinFromBanner (banner : String) : Except String (ByteArray × N
 
 /-- Parse the derived wide outer entry line (`  Outer Ent : chan=1 fn=<u64>`)
 emitted by `AiurShrinkVerifyReport::banner` for wide (`compiled-trace-v1` / `lean-wide-v1`)
-outer proofs so Lean's `BatchVerifier.checkOuter` verifies `c[1] == expectedEntry` via
-`OuterCompact.outerClaimOkWideWithEntry`. Fails closed if missing, duplicated, or malformed. -/
+development proofs only. The banner is diagnostic metadata from Rust, so this comparison
+cannot authenticate an entry number. Release proofs use the entry in Lean's recursion spec. -/
 def parseWideOuterEntryFromBanner (banner : String) : Except String Nat := do
   let pfx := "  Outer Ent : "
   let matches_ := (banner.splitOn "\n").filter (·.startsWith pfx)
@@ -1164,9 +1164,10 @@ def validateOuterInputs (label : String) (lowering : StarkShrinker.AiurLowering)
   unless some outer.zk == envelopeIsZk do
     throw s!"{label}: outer verifier returned zk={outer.zk}, which disagrees with envelope \
       header mode ({repr envelopeIsZk})"
-  if let some expectedProfile := envelopeProfile? then
-    unless outer.profile == expectedProfile do
-      throw s!"{label}: outer verifier returned profile '{outer.profile}', which disagrees with \
+  let some expectedProfile := envelopeProfile?
+    | throw s!"{label}: malformed envelope profile"
+  unless outer.profile == expectedProfile do
+    throw s!"{label}: outer verifier returned profile '{outer.profile}', which disagrees with \
         envelope header profile '{expectedProfile}'"
   if outer.proof.isEmpty then
     throw s!"{label}: outer verifier returned empty outer proof bytes"
@@ -1314,6 +1315,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
   IO.ofExcept (validateOuterInputs s!"shrunk STARK proof {label}" lowering
     (StarkShrinker.aiurEnvelopeIsZk proofBytes) outerVkBytes? outer
     (StarkShrinker.aiurEnvelopeProfile proofBytes))
+  IO.ofExcept (StarkShrinker.checkPayload proofBytes outer.proof)
   let (checkInnerVk, checkClaim) ←
     if hops == 2 && (lowering == .compiledTraceV1 || lowering == .leanWideV1) then do
       unless devKeys do
@@ -1325,7 +1327,12 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       pure (expectedInnerVk, expectedClaim)
   let expectedWideEntry? ←
     if lowering == .compiledTraceV1 || lowering == .leanWideV1 then
-      some <$> IO.ofExcept (parseWideOuterEntryFromBanner banner)
+      if devKeys then
+        some <$> IO.ofExcept (parseWideOuterEntryFromBanner banner)
+      else do
+        let some derive ← StarkShrinker.wideKeyDerivationRef.get
+          | throw (IO.userError "the Lean wide key derivation is not installed")
+        some <$> IO.ofExcept (StarkShrinker.pinnedWideEntry derive proofBytes outer.key)
     else
       pure none
   BatchVerifier.checkOuter s!"shrunk STARK proof {label}" outer.zk outer.profile outer.key

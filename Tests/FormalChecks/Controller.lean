@@ -29,7 +29,7 @@ namespace Tests.FormalChecks.Controller
 open Lean System Tests.FormalChecks
 
 def usage : String :=
-  "usage: formal-checks controller [--devices DEVICES] [--pipeline] [--pipeline-ram-gib N] [--ixvm-a] \
+  "usage: formal-checks controller [--devices DEVICES] [--pipeline] [--pipeline-ram-gib N] [--ixvm-a | --pinned-aggregation-c] \
     [--ixvm-artifact A] --recursion-artifact A --aggregate-artifact A fixtures"
 
 /-- The run's fixed context. -/
@@ -84,11 +84,13 @@ def executedClaim (text : String) : Bool :=
   (logLines text).any fun line => mentions line "claim" && mentions line "execution started"
 
 def main (argv : List String) : IO UInt32 := do
-  let args ← match Args.parse ["pipeline", "ixvm-a"] argv with
+  let args ← match Args.parse ["pipeline", "ixvm-a", "pinned-aggregation-c"] argv with
     | .ok a => pure a
     | .error e => return ← usageError usage e
   let some fixtures := args.positional[0]? | return ← usageError usage "missing fixtures"
   let ixvmA := args.has "ixvm-a"
+  let pinned := args.has "pinned-aggregation-c"
+  if pinned && ixvmA then return ← usageError usage "aggregation-c requires compiled IxVM"
   let ixvmArtifact? ← match args.flag? "ixvm-artifact" with
     | some p => pure (some p)
     | none => if ixvmA then pure none else IO.getEnv "IX_IXVM_COMPILED_ARTIFACT"
@@ -128,15 +130,23 @@ def main (argv : List String) : IO UInt32 := do
   let oppositeBackendFlags : Array String := if ixvmA then #[] else #["--ixvm-a"]
   let aggrPathStr := artifacts[2]!.toString
   let isFixedAggr := mentions aggrPathStr "fixed-ixvm" || mentions aggrPathStr "aggregation-c"
-  let aggrFlags : Array String := if !ixvmA && !isFixedAggr then #["--dynamic-aggr"] else #[]
+  let aggrFlags : Array String := if !ixvmA && !isFixedAggr && !pinned then #["--dynamic-aggr"] else #[]
+  -- Keep the dynamic artifact for the independent key checks. Resolve
+  -- the compiled release verifier by its committed identity through the
+  -- production CLI, including on a cache miss.
+  let legacyEnv : Array (String × Option String) := #[
+    ("IX_AGGR_ARTIFACT", some aggrPathStr),
+    ("IX_AGGR_FIXED_IXVM_VK", some "0")]
+  let pinnedEnv : Array (String × Option String) := #[
+    ("IX_AGGR_ARTIFACT", none), ("IX_AGGR_ARTIFACT_DIGEST", none),
+    ("IX_AGGR_FIXED_IXVM_VK", some "1")]
   let mut env : Array (String × Option String) := #[("IX_CUDA", some "0"),
-    ("AIUR_TRACE_ONLY_LOOKUPS", some "0"),
-    ("IX_AGGR_ARTIFACT", some aggrPathStr)] ++ ixvmEnv
-  if !ixvmA && !isFixedAggr then
-    env := env.push ("IX_AGGR_FIXED_IXVM_VK", some "0")
+    ("AIUR_TRACE_ONLY_LOOKUPS", some "0")] ++ ixvmEnv ++
+      (if pinned then pinnedEnv else if !ixvmA && !isFixedAggr then legacyEnv
+       else #[("IX_AGGR_ARTIFACT", some aggrPathStr)])
   if shared then env := env.push ("IX_PROVER_SHARED_DEVICES", some "1")
   let report ← Report.new out [("success", false), ("devices", toJson devices),
-    ("ixvm_a", toJson ixvmA),
+    ("ixvm_a", toJson ixvmA), ("pinned_aggregation_c", toJson pinned),
     ("commands", Json.arr #[]), ("revision", toJson (← revision)),
     ("binary_sha256", toJson (← sha256 ixBinary)),
     ("artifact_sha256", toJson (← artifacts.mapM sha256))]
@@ -173,9 +183,8 @@ def main (argv : List String) : IO UInt32 := do
     let structural := #[ix, "prove"] ++ backendFlags ++ aggrFlags ++ #["--aggregate", "--structural-above", "0", "--ixe", tiny,
       "--ixes", manifest, "--trace-shards", "--jobs", "2", "--exec-jobs", "2", "--max-ram", "64",
       "--out-ixes", structuralManifest]
-    -- With hardened MultiStark::ix_aggr, two CPU lanes of 16 GiB
-    -- workspace keep the structural join at 16 trace shards and leave ~23.7 GiB
-    -- for shared records within a 64 GiB host budget (matching the 128 GiB CI runner).
+    -- Keep the fixed-key compiled controller inside the same 64 GiB
+    -- budget as the handwritten path, with two 16 GiB proof workspaces.
     let cpuEnv := #[("AIUR_HOST_WORKSPACE_BYTES", some (toString (16 * 2 ^ 30))),
       ("AIUR_LANES_CACHE_DIR", some (out / "cache").toString)]
     let text ← run c "structural" structural cpuEnv
@@ -183,13 +192,20 @@ def main (argv : List String) : IO UInt32 := do
     unless mentions text "composed verdict OK" do fail "the controller skipped the composed verdict"
     let _ ← run c "structural-verify" (#[ix, "verify"] ++ backendFlags ++ aggrFlags ++ #["--aggregate", "--structural-above", "0",
       "--ixe", tiny, "--ixes", structuralManifest, root])
-    let _ ← run c "structural-cross-backend-reject" (#[ix, "verify"] ++ oppositeBackendFlags ++ aggrFlags ++
+    let legacy := if pinned then
+        { c with env := legacyEnv ++ #[("IX_IXVM_COMPILED_ARTIFACT", some artifacts[0]!.toString),
+          ("IX_CUDA", some "0"), ("AIUR_TRACE_ONLY_LOOKUPS", some "0")] }
+      else c
+    let _ ← run legacy "structural-cross-backend-reject" (#[ix, "verify"] ++ oppositeBackendFlags ++ aggrFlags ++
       #["--aggregate", "--structural-above", "0", "--ixe", tiny, "--ixes", structuralManifest, root])
       #[] (succeeds := false)
     -- Exercise the identity-blob half of `formal-aiur-tests pins ROOT` on the
     -- already-proved `IXAGGR2` aggregate root (zero extra proving time).
+    if pinned then
+      let _ ← run legacy "dynamic-key-pins" #["lake", "env", formalAiurTests.toString, "pins"]
+    let pinsMode := if pinned then "pins-fixed" else "pins"
     let pinsText ← run c "structural-pins"
-      #["lake", "env", formalAiurTests.toString, "pins", root]
+      #["lake", "env", formalAiurTests.toString, pinsMode, root]
     unless mentions pinsText "the root verifies under the pinned identity blob"
         && mentions pinsText "rejected under a forged aggregation entry index" do
       fail "formal-aiur-tests pins did not complete the aggregate root identity-blob checks"

@@ -88,4 +88,44 @@ theorem Checked.tierTyped (V : Type u) [Ix.Kernel.SetTheory V]
     obtain ⟨_, _, _, _, _, _, tds, _, _, _, _, typed⟩ := receipt.typed V
     exact ⟨tds.toList.map Prod.snd, typed⟩
 
+/-- A logical constant's stored type has nonempty denotation in the receipt's
+model. The claim excludes the separately typed tier. -/
+theorem Checked.no_empty_type (V : Type u) [Ix.Kernel.SetTheory V]
+    {statement : Statement} {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
+    (checked : Checked statement artifact limits) :
+    ∃ M : Ix.Kernel.Model V checked.run.logicalEnv,
+      ∀ ci ∈ checked.run.logicalEnv.consts, ∀ (φ : Ix.Kernel.LevelParam → Nat)
+        (ρ : Ix.Kernel.BVarIdx → V) (T : V),
+        Ix.Kernel.Denotes M.cval checked.run.logicalEnv φ ρ ci.toConstantVal.type T →
+          T ≠ Ix.Kernel.SetTheory.empty := by
+  obtain ⟨M⟩ := checked.logicalModel V
+  refine ⟨M.model, fun ci hci φ ρ T hden hEmpty => ?_⟩
+  obtain ⟨T', hden', hmem⟩ := M.model.mem ci hci φ ρ
+  have hEq := Ix.Kernel.Denotes_functional hden' hden
+  rw [hEq, hEmpty] at hmem
+  exact Ix.Kernel.SetTheory.not_mem_empty _ hmem
+
+/-- For a tiered run the typing judgment uses the exact declarations read
+from the authenticated partition. A logical run has no typed tier. -/
+theorem Checked.tierTyped_readTier (V : Type u) [Ix.Kernel.SetTheory V]
+    {statement : Statement} {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
+    (checked : Checked statement artifact limits) :
+    match checked.run with
+    | .logical _ => checked.run.typed = []
+    | .tiered receipt =>
+      ∃ t pre constants tds,
+        Ix.Kernel.Admission.admitBinding Address.admissionHash receipt.prepared.binding = .ok t ∧
+        receipt.prepared.preludeFor t = .ok pre ∧
+        Ix.Kernel.Admission.decodeRecords limits receipt.prepared.records = .ok constants ∧
+        Ix.Kernel.Admission.readTier
+          (Ix.Kernel.Admission.streamContext Address.admissionHash t pre constants
+            receipt.prepared.blobs receipt.prepared.hints.lookup)
+          (Ix.Kernel.Admission.partitionTier constants).2 = .ok tds ∧
+        ∀ c ∈ receipt.tier,
+          Ix.Kernel.Tier.TypedIn receipt.logical (tds.toList.map (·.2)) receipt.tier c := by
+  rcases checked with ⟨run, _⟩
+  cases run with
+  | logical _ => rfl
+  | tiered receipt => exact (receipt.typed V).2.2.2
+
 end Ix.HostAdmission

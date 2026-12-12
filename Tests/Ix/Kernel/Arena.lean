@@ -82,7 +82,7 @@ def nativeDeclines : Array Lean.Name := #[
   `reduceCtorParamRefl, `reduceCtorParamRefl.mk, `reduceCtorParamRefl.rec,
   `reduceCtorParamRefl2, `reduceCtorParamRefl2.mk, `reduceCtorParamRefl2.rec]
 
-private def collectChecks (env : Lean.Environment) : Array ArenaCheck := Id.run do
+private def collectChecks (env : Lean.Environment) (compiled : Bool) : Array ArenaCheck := Id.run do
   let skipSet : Std.HashSet Lean.Name :=
     knownIncompatible.foldl (init := {}) (fun s (n, _) => s.insert n)
   let rawNames : Std.HashSet Lean.Name :=
@@ -97,8 +97,14 @@ private def collectChecks (env : Lean.Environment) : Array ArenaCheck := Id.run 
       seen := seen.insert n
       if !env.constants.contains n && !rawNames.contains n then continue
       if skipSet.contains n then continue
+      -- All of these are positive fixtures. The compiled checker accepts the
+      -- reduceCtorParam family, but declines the two R8Box abbreviations.
+      -- Never turn a bad declaration into an expected acceptance.
+      let decline := if compiled then
+          n == `Tests.Ix.Kernel.TutorialDefs.R8A || n == `Tests.Ix.Kernel.TutorialDefs.R8B
+        else nativeDeclines.contains n
       let expectPass := pass && !nativeEvaluationFixtures.contains n &&
-        !modeledDeclines.contains n && !nativeDeclines.contains n
+        !modeledDeclines.contains n && !decline
       out := out.push { name := n, expectPass := expectPass }
   return out
 
@@ -146,7 +152,8 @@ private def subjectClaim (env : Ixon.Env) (graph : EnvGraph)
 filtered (no Ixon address) is reported and skipped. -/
 def arenaCases (env : Lean.Environment) (includeAllBad : Bool := true) :
     IO (Array Tests.Ix.IxVM.Builder) := do
-  let checks := collectChecks env
+  let compiled ← Tests.Ix.IxVM.useIxvmC
+  let checks := collectChecks env compiled
   let rawConsts := getRawConsts env
   let rawMap : Std.HashMap Lean.Name Lean.ConstantInfo :=
     rawConsts.foldl (fun m ci => m.insert ci.name ci)
@@ -186,7 +193,9 @@ def arenaCases (env : Lean.Environment) (includeAllBad : Bool := true) :
       else
         out := out.push fun _ => do
           let (claim, trees) ← subjectClaim ixonEnv graph blockMap ctx addr
-          Tests.Ix.IxVM.Case.ofClaim label ixonEnv claim trees c.expectPass
+          let result ← Tests.Ix.IxVM.Case.ofClaim label ixonEnv claim trees c.expectPass
+          if compiled && nativeDeclines.contains c.name then result.checkConditional
+          return result
   return out
 
 /-- PR fast suite: all `good_*` completeness fixtures, `native_decide` checks,

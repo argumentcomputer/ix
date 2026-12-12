@@ -75,6 +75,7 @@
 //! ([`admission::row_budget`]) so the batch verifier rejects an oversized batch.
 
 pub mod admission;
+pub mod batch;
 pub mod range;
 pub mod security;
 

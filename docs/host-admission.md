@@ -5,7 +5,10 @@ is a one-release deprecated alias) derives an `Ix.HostAdmission.Statement` for e
 successful bound whole-artifact admission and reports its content address.
 The statement commits to the actual admitted binding, current host
 specification, complete record set, optional main, and admission kind.
-Selected, capped and legacy unbound checks issue no host statement.
+Selected, capped, `--allow-declined` and legacy unbound checks issue no host statement.
+The host reads the artifact prelude and checks it against the committed
+addresses and records (`Ix.RoleBinding.Artifact.checkPreludePinned`).
+This check remains in force with `--allow-custom-literal-support`.
 
 Both `ixck check` and `ixck verify-host` (deprecated alias `ix verify-host`) print
 the binding's address and compare each bound role with the default role table. A
@@ -31,13 +34,39 @@ ixck verify-host <reported-address> complete.ixe --statement-file result.ixhc
 
 `--host-store` instead writes the checked statement to the ordinary content
 store. Without `--statement-file`, `verify-host` reads that store. Both read
-paths rehash the bytes at the requested address, decode exactly one canonical
-statement, admit the complete supplied artifact again, and require exact
-statement equality. Persisted bytes contain no trusted success marker.
+paths rehash the bytes at the requested address. Successful replay requires
+exactly one canonical statement, fresh admission of the complete supplied
+artifact and exact statement equality. Persisted bytes contain no trusted success marker.
+
+Version 1 omits the checker build, limits and pin settings. A verifier must
+replay with its own trusted build and policy. In particular, the binding
+digest commits to the table but does not say whether the issuer allowed
+custom literal support. Names-kept `ixck check` compares published role names
+against the binding. Replay checks anonymous records and skips that comparison.
+
+To bind the checker executable and local admission policy, opt in on both commands.
+
+```sh
+ixck check complete.ixe --workers 2 --host-v2 --host-out result-v2.ixhc
+ixck verify-host <reported-address> complete.ixe --workers 2 --v2 --statement-file result-v2.ixhc
+```
+
+Use the same executable bytes and resolved limits, including the worker limit.
+For example, a v2 receipt issued by `ix` ordinarily cannot be replayed by the
+separately linked `ixck`. Replay compares the checker digest with the local
+executable and the policy with local settings before repeating admission.
+It never adopts limits or custom literal support from the receipt. A mismatched
+policy, build or version fails with exit 3. Resource exhaustion while loading
+can still give exit 6. Neither version attests who ran the checker or authenticates
+dynamic libraries. The verifier must choose a trusted installation.
 
 The logical kind supplies the existing standard-three logical model. The
 tiered kind additionally supplies typing over the opaque tier scope; permitted
-unsafe tier axioms have no logical model. External artifact assumptions are
+unsafe tier axioms have no logical model. Both commands print the addresses
+of tier axioms and of a main in the tier. Either condition gives exit 9 on
+successful admission. The receipt can still be written and replayed.
+`Checked.tierTyped_readTier` ties the typing judgment to the declarations
+read from the tier partition. External artifact assumptions are
 unsupported in both kinds. An unresolved thin bundle is refused rather than
 completed from a store or assigned a closed statement.
 
@@ -55,7 +84,22 @@ has a specified value or theorem type. Names and display metadata are outside
 this identity. Referenced blob identities are committed by their record
 bytes, and admission authenticates all provided blobs.
 
-The separate host envelope is `IXHC`, version 1. It does not change shared
+Both versions bind the kernel reading of the exact records. V1 does not
+check binder completeness. V2 additionally requires complete, locally
+canonical binder data, canonical mode bytes and distinct sharing entries
+that each denote a repeated subterm of the expression roots. Missing binder
+blocks or unrelated sharing entries cause v2 issuance and replay to fail
+(exit 3). These checks concern data layout. They do not prove that an
+annotation is true.
+
+The v2 sharing check interns nodes by structure and counts occurrences on
+the DAG, saturating counts at two. A compiler may allocate a slot and still
+inline every occurrence. A repeated subterm qualifies even when the slot
+has no references in the final encoding. Neither version enforces a unique
+sharing layout or establishes compiler provenance. Two records with the
+same kernel reading can still have different addresses. See [Ixon](Ixon.md).
+
+The default host envelope is `IXHC` version 1. It does not change shared
 Claim/Proof format 4, the `.ixe` envelope, or IxVM public inputs.
 
 | Field | Encoding |
@@ -66,6 +110,26 @@ Claim/Proof format 4, the `.ixe` envelope, or IxVM public inputs.
 | Host specification, binding, content root | Three fixed 32-byte addresses |
 | Main | `00` absent; `01` followed by a 32-byte address |
 | Logical and tier roots | Tiered kind only; two options in the same encoding |
+
+The optional v2 format adds the following fields in order. The checker
+reconstructs all bytes on replay. There is no fallback between versions.
+
+| Field | Encoding |
+| --- | --- |
+| Magic and version | ASCII `IXHC` and byte `02` |
+| Pin mode | `00` committed pins or `01` trust anchors only (`--allow-custom-literal-support`) |
+| Checker and pin reference | BLAKE3 of executable bytes, then the committed default role table address, each 32 bytes |
+| Limits | Seven unsigned 64-bit little-endian integers in order of records, blobs, total bytes, record bytes, record universe nodes, depth and level budget |
+| Worker limit | `00` unset or `01` followed by an unsigned 64-bit little-endian count |
+| Main partition | `00` absent, `01` in the logical partition, `02` in the typing tier |
+| Statement | Complete canonical v1 statement above, including its magic and version |
+
+The main marker records membership only. A logical partition can contain
+inert records that are never installed. The CLI obtains the executable
+identity from `IO.appPath`. The pure `Ix.HostAdmission.V2.verifyAddressed`
+entry requires an independently trusted checker digest and returns the same
+`Checked` evidence as v1. Pin mode `asBound` and out-of-range integers are
+unrepresentable and refused by the encoder.
 
 Unknown tags, versions, object formats, truncations and trailing bytes refuse.
 The statement address is BLAKE3 of all canonical envelope bytes. Verification

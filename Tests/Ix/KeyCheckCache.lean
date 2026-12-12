@@ -42,14 +42,19 @@ def run : IO UInt32 := do
     let key : ByteArray := ⟨#[1, 2, 3]⟩
     let fixed : ByteArray := ⟨#[4, 5, 6]⟩
     let outer (zk : Bool) (profile : String) : IO Bool :=
-      passes (checkOuter "outer" zk profile key .empty .empty fixed .empty .empty)
-    installOuterClaim fun _ _ _ => true
+      passes (checkOuter "outer" zk profile key .empty .empty fixed .empty .empty
+        (expectedWideEntry? := some 7))
+    installOuterClaimWide fun entry _ _ _ => entry == 7
     installOuter fun _ _ _ _ _ => true
     -- a pass of the transparent `balanced` check is recorded
     installOuterKey fun zk profile _ _ => !zk && profile == "balanced"
     expect (← outer false "balanced") "the accepted outer check failed"
     installOuterKey fun _ _ _ _ => false
     expect (← outer false "balanced") "a repeated outer check is not answered from the cache"
+    expectNot (← passes (checkOuter "outer" false "balanced" key .empty .empty fixed .empty .empty))
+      "a cache hit bypassed the requirement for an authenticated outer entry"
+    expectNot (← passes (checkOuter "outer" false "balanced" key .empty .empty fixed .empty .empty
+      (expectedWideEntry? := some 8))) "a cache hit bypassed the outer entry check"
     expectNot (← outer false "fast") "a cached pass for profile balanced satisfied profile fast"
     expectNot (← outer true "balanced") "a cached transparent pass satisfied the hiding mode"
     let entry := (outerRecord false "balanced" key fixed).path (root / "outer-key-checks")

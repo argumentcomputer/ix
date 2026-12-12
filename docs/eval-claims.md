@@ -54,10 +54,11 @@ inputs terminate or impose an execution-time bound.
 
 ## Verification policy and soundness status
 
-No machine-checked soundness theorem states an `eval` claim:
-`IxVM.Refinement.Endpoint.circuitComposed` covers only unconditional `check` and
-`checkEnv` claims (paired with an accepted `binding` claim), and no theorem
-states that an accepted `eval` claim's output is its input's normal form.
+For handwritten `--ixvm-a`, `IxVM.Refinement.Endpoint.circuitComposed_eval_sound`
+requires an accepted binding run alongside the evaluation run. Subject to
+its scope and collision alternative, it gives a model and definitional
+equality. It does not prove that the output is the input's normal form.
+The compiled route has no corresponding evaluation theorem.
 Accordingly, `ix verify` and `ix compress` **refuse `eval` claims by default**
 (`Ix/Cli/ClaimPolicy.lean`); accepting one on `ix verify` requires passing
 `--allow-eval-claim` explicitly (`ix compress` accepts only aggregate `checkEnv`

@@ -108,7 +108,8 @@ pub fn identity(system: &System, kind: Kind) -> Result<Identity, String> {
 }
 
 fn decode_proof(bytes: &[u8]) -> Result<BatchProof, String> {
-  let proof = BatchProof::from_bytes(bytes).map_err(|e| e.to_string())?;
+  let proof =
+    aiur::trace::stark::decode_batch_proof(bytes).map_err(|e| e.to_string())?;
   if proof.to_bytes().map_err(|e| e.to_string())? != bytes
     || proof.proofs.is_empty()
   {
@@ -809,11 +810,16 @@ pub fn execute(system: &System, request: &Request) -> Result<Outcome, String> {
   }
   let seconds = start.elapsed().as_secs_f64();
   println!(
-    "executed claim in {seconds:.3}s ({} queries, {} instructions; runtime_check: false assertions skipped)",
+    "executed claim in {seconds:.3}s ({} queries, {} instructions; {})",
     result.queries.len(),
-    result.instructions
+    result.instructions,
+    if program.deferred_checks().is_some() {
+      "deferred assertions enforced"
+    } else {
+      "runtime_check: false assertions skipped"
+    }
   );
-  let mut report = json!({"execution_seconds":seconds, "queries":result.queries.len(),
+  let mut report = json!({"deferred_checks":program.deferred_checks(), "execution_seconds":seconds, "queries":result.queries.len(),
     "instructions":result.instructions, "executor":ran,
     "execution_statistics":system.verifier().execution_statistics(&result)});
   for (key, value) in bound_report {
@@ -864,7 +870,7 @@ pub fn plan(
       backend.shard_image_report(&record, layout)?
     );
   }
-  let mut report = json!({"plan":batch, "execution_seconds":execute,
+  let mut report = json!({"deferred_checks":program.deferred_checks(), "plan":batch, "execution_seconds":execute,
     "storage":record.storage_usage(),
     "execution_statistics":backend.execution_statistics(&record),
     "queries":record.queries.len(), "instructions":record.instructions,

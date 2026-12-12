@@ -1,3 +1,5 @@
+import Ix.HostAdmission
+import Ix.HostAdmission.V2
 import Ix.HostAdmission.Theorems
 import Ix.RoleBinding.ArtifactAudit
 import Ix.SpecDigest.Audit
@@ -77,11 +79,17 @@ helpers or their specializations; every execution allowance is unchanged. -/
 -- and 1 ruled csimp (`42 -> 43`).
 -- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
 -- add 30 compiled functions, 1 inherited csimp (`9 -> 10`), and 6 ruled csimps (`43 -> 49`).
+-- Add the opt-in v2 issuance and replay roots. The 130 additional compiled
+-- functions include the framing, binder completeness and sharing checks.
+-- The inherited and ruled execution counts and allowances are unchanged.
 /-- info: runtime closure of [Ix.HostAdmission.certify,
- Ix.HostAdmission.verifyAddressed]: 9292 compiled functions; inherited externs 130, implemented_by 0, unsafe 43, csimp 10; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
+ Ix.HostAdmission.verifyAddressed,
+ Ix.HostAdmission.V2.issue,
+ Ix.HostAdmission.V2.verifyAddressed]: 9422 compiled functions; inherited externs 130, implemented_by 0, unsafe 43, csimp 10; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
-  Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.certify, ``Ix.HostAdmission.verifyAddressed]
+  Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.certify, ``Ix.HostAdmission.verifyAddressed,
+    ``Ix.HostAdmission.V2.issue, ``Ix.HostAdmission.V2.verifyAddressed]
     #[`Init, `Std] Ix.RoleBinding.Artifact.Audit.rulings
 
 #guard_kernel_axioms Ix.HostAdmission.Merkle.next_length_lt [propext, Quot.sound]
@@ -95,3 +103,7 @@ run_cmd do
 #guard_kernel_axioms Ix.HostAdmission.Checked.closed [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.mainMember [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.kindAgreement [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.HostAdmission.Checked.no_empty_type [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.HostAdmission.Checked.tierTyped_readTier [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesWith_no_empty_type [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesTiered_typed_readTier [propext, Classical.choice, Quot.sound]

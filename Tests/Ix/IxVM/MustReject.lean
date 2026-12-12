@@ -2,6 +2,7 @@ import Ix.IxVM.ClaimHarness
 import Ix.ClaimContext
 import Ix.AssumptionTree
 import Tests.Ix.IxVM.Harness
+import Tests.Ix.Kernel.SourceIngressCompare
 
 /-!
 # Must-reject gate
@@ -27,8 +28,8 @@ Each case has a required verdict and the reason for it:
   or safety differ (one `inductDecl` has one level list and one safety flag),
   or a closure that contains such a record.
 
-Known divergences (`knownDivergences`) are cases the program decides against the
-requirement by design: every one is a refusal of something Lean accepts. The gate:
+Known divergences (`knownDivergences`) include conservative refusals and,
+on IxVM-C, the `eta/iPos` equality accepted after projection rewriting. The gate
 - reports every case on the list, and does not fail for it;
 - fails when a listed case stops diverging;
 - fails when any case not on the list diverges.
@@ -628,6 +629,10 @@ def shapes (b : Base) (ctx : Ix.ClaimContext) (twoRecA twoA twoAA : Address) :
   let some (.indc ind) := ms[p.idx.toNat]? | throw "Two's member is not an inductive"
   let ctors := ind.ctors.mapIdx fun i k => { k with cidx := (ind.ctors.size - 1 - i).toUInt64 }
   let (env, fb) := st b.env { blk with info := .muts (ms.set! p.idx.toNat (.indc { ind with ctors })) }
+  -- Give the synthetic record a name for IxCK's per-record verdicts. This
+  -- leaves its address and the two circuit claims unchanged.
+  let env := env.registerName (Ix.Name.fromLeanName `MustRejectFx.swappedBlock)
+    { addr := fb, constMeta := .empty, hints := none }
   let (env, fi) := st env (prj (.iPrj ⟨p.idx, fb⟩))
   let (env, fc0) := st env (prj (.cPrj ⟨p.idx, 0, fb⟩))
   let (env, _) := st env (prj (.cPrj ⟨p.idx, 1, fb⟩))
@@ -766,11 +771,29 @@ def cases (leanEnv : Lean.Environment) : IO (Array MRCase) := do
   out := out ++ (← eta leanEnv)
   return out
 
+/-- Pin the certified checker's verdict on both constructor-index cases and
+the projection equality. Testing the individual record matters because the
+eta environment also contains declarations the checker must reject. -/
+private def checkIxck (cases : Array MRCase) : IO Unit := do
+  let malformed := ("reject", "reader: constructor index differs from its position")
+  for (label, name, expected) in [
+      ("shapes/ctor-index-assumed-block", `MustRejectFx.swappedBlock, malformed),
+      ("shapes/ctor-index-walked-block", `MustRejectFx.swappedBlock, malformed),
+      ("eta/iPos", `MustRejectFx.Eta.iPos, ("accept", ""))] do
+    let some c := cases.find? (·.name == label)
+      | throw (IO.userError s!"missing IxCK regression {label}")
+    let verdicts ← Tests.Ix.Kernel.SourceIngressCompare.ixonVerdicts c.env 4
+    let row := verdicts[Ix.LeanIngress.ingressKey (Ix.Name.fromLeanName name)]?
+    unless row == some expected do
+      throw (IO.userError s!"IxCK on {label}: expected {repr expected}, got {repr row}")
+    IO.println s!"[ixvm-must-reject] IxCK on {label}: {repr expected}"
+
 /-- The gate. -/
 def run (leanEnv : Lean.Environment) : IO UInt32 := do
   let ixvmC ← Tests.Ix.IxVM.useIxvmC
   let divs := knownDivergences ixvmC
   let cases ← cases leanEnv
+  if ixvmC then checkIxck cases
   let mut problems := 0
   -- Every listed name must be a case; every case name must be unique.
   for (n, _) in divs do

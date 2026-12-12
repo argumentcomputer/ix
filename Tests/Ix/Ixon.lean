@@ -322,11 +322,8 @@ def exprMetaArenaUnits : LSpec.Spec := do
       .leaf, .app 0 0, .letBinder a 0 1 0, .prj b 1, .mdata #[] 3] }
     expect (arenaVector dag #[0x05, 0x00, 0x0A, 0x00, 0x32, 0x00, 0x01, 0x01, 0x40,
       0x01, 0x01, 0x49, 0x00])
-  it "arena: a forward reference wraps" do
-    let (a, _, _, _) := arenaVecNames ()
-    -- A forward reference wraps.
-    let forward : ExprMetaArena := { nodes := #[.leaf, .leaf, .leaf, .prj a 7] }
-    expect (arenaVector forward #[0x04, 0x00, 0x00, 0x00,
+  itBool "arena: rejects a wrapped forward reference"
+    (arenaRejects #[0x04, 0x00, 0x00, 0x00,
       0x40, 0x00, 0xC3, 0x7B, 0xBF, 0xFE, 0xFE, 0xFE, 0xFF, 0xFF, 0xFF])
   itBool "arena: rejects the retired call-site kinds 10 and 11"
     (arenaRejects #[0x01, 0x50, 0x00, 0x00, 0x00, 0x00, 0x00] &&

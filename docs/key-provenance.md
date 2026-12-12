@@ -105,10 +105,10 @@ the digest of the Lean key. A Rust key that differs from the Lean key in any byt
   `tools/formal-aiur.keys` yet (`tools/ep1-tiling2/manifest.json` currently has `"hops": 0`), so
   proving/verifying `lean-tiling2-v1` ladders requires `--dev-keys` or explicit
   `--outer-vk-digest` / `--outer-meta-digest` flags until the final ladder is frozen and pinned.
-- **Compiled IxVM (`ixvm-c`):** No `ixvm-c` line is committed in `tools/formal-aiur.keys` yet;
-  production callers verifying compiled IxVM artifacts pass explicit `--ixvm-compiled-digest` /
-  `--ixvm-compiled-vk-digest` (plus `--ixvm-compiled-pin` and `--ixvm-compiled-entry` on pure-Lean
-  `--aggregate` verification) unless `--dev-keys` is given.
+- **Compiled IxVM** uses `ixvm-c` for the artifact digest, key digest and entry index,
+  and `ixvm-c-pin` for the sidecar digest. The fixed-key aggregator has its own
+  `aggregation-c` entry. These commitments authenticate the selected bytes. They
+  do not supply proofs of the hand-bound chip specifications.
 
 ## Consuming the predicate
 

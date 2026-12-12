@@ -219,6 +219,8 @@ jobs:
           cp .lake/build/bin/ix .lake/build/bin/bench-ixvm ~/.local/bin/
           chmod +x ~/.local/bin/ix ~/.local/bin/bench-ixvm
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Measure CLI startup
+        run: /usr/bin/time -f 'ix --version wall time %e s, peak RSS %M KiB' ix --version
       # Parse the !benchmark command from an env var (never
       # inline-interpolated); unknown tokens fall off the allowlist.
       - name: Parse command

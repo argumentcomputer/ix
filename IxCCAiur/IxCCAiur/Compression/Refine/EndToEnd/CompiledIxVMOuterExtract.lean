@@ -2674,20 +2674,8 @@ theorem outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fr
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
     {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
@@ -2730,7 +2718,7 @@ theorem outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fr
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hMod, hpinF, hclV, hchkV, hLeafFn⟩ :=
     compiled_ixvm_leaf_sound_driver_withCap_fused_stream_fromExport_perChip.{u + 1} Ix.Kernel.VSet.{u}
-      hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
   exact ⟨hMod, hpinF, hclV, hchkV,
     outerCompact_transparent_extract_innerFails_of_leaf hΩ hP hpre LO hret hsysO hckO hwO hrootO hkcO
@@ -2775,20 +2763,8 @@ theorem outerCompact_zk_extract_innerFails_core_withCap_fused_stream_fromExport_
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
     {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
@@ -2831,7 +2807,7 @@ theorem outerCompact_zk_extract_innerFails_core_withCap_fused_stream_fromExport_
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hMod, hpinF, hclV, hchkV, hLeafFn⟩ :=
     compiled_ixvm_leaf_sound_driver_withCap_fused_stream_fromExport_perChip.{u + 1} Ix.Kernel.VSet.{u}
-      hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
   exact ⟨hMod, hpinF, hclV, hchkV,
     outerCompact_zk_extract_innerFails_of_leaf hΩ hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
@@ -2879,20 +2855,8 @@ theorem outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fr
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
     {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
@@ -2940,7 +2904,7 @@ theorem outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fr
   exact ⟨Pf, hP, hv, hbits,
     outerCompact_zk_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hRootO hkcEnc
-      hAggrKey hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hAggrKey hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel InnerFails hImp⟩
 
 section SingleHopOuterCompactPerChipCapstones
@@ -2968,20 +2932,8 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
        .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
       .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
   {bindSlope bindSlack maxDepth : Nat}
-  (hBound : ∀ lpOrig lpRun desc,
-    l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-    l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-      l.prepared.environment.source lpOrig lpRun.program.functions
-      desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-      l.lowered.cert l.bigNatPlan
-      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-          l.prepared.environment.source.world lpRun.program.functions)
-        lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-        w.2.2.2.2.1 w.2.2.2.2.2)
-      l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+  (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+  (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
   {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
   {pCfg : PerChipConfig} {idV : String → Except String Nat}
   {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
@@ -3012,7 +2964,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
         rowCap)
       IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true)
 
-include hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+include hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
   hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
 
 section CompactPerChipExtract
@@ -3044,7 +2996,7 @@ theorem compiled_ixvm_outer_compact_extract_handwritten_aggr_vset_no_False_e2e_w
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      hP hpre LO hret hsysO hckO hwO hrootO hkcO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) (fun _ _ _ _ h => h)⟩
 
@@ -3066,7 +3018,7 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e_wi
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      hP hpre LO hret hsysO hckO hwO hrootO hkcO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) (fun _ _ _ _ h => h)⟩
 
@@ -3091,7 +3043,7 @@ theorem compiled_ixvm_outer_compact_extract_handwritten_aggr_sharded_topoOrdered
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      hP hpre LO hret hsysO hckO hwO hrootO hkcO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV)
      (fun _ _ _ _ h => not_pcdCompiledLeafShardedTopoFails_of_not_fullFails hΩ h)⟩
@@ -3119,7 +3071,7 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_sharded_topoOrdered_
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      hP hpre LO hret hsysO hckO hwO hrootO hkcO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV)
      (fun _ _ _ _ h => not_pcdCompiledLeafShardedTopoFails_of_not_fullFails hΩ h)⟩
@@ -3150,7 +3102,7 @@ theorem compiled_ixvm_outer_compact_extract_handwritten_aggr_catalog_vset_e2e_wi
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      hP hpre LO hret hsysO hckO hwO hrootO hkcO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV)
      (fun _ _ _ _ h => not_pcdCatalogVSetFails_of_not_fullFails hΩ hWf hStep h)⟩
@@ -3183,7 +3135,7 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_catalog_vset_e2e_wit
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      hP hpre LO hret hsysO hckO hwO hrootO hkcO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV)
      (fun _ _ _ _ h => not_pcdCatalogVSetFails_of_not_fullFails hΩ hWf hStep h)⟩
@@ -3214,7 +3166,7 @@ theorem compiled_ixvm_outer_compact_extract_handwritten_aggr_dynamicLink_vset_e2
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      hP hpre LO hret hsysO hckO hwO hrootO hkcO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV)
      (fun _ _ _ _ h => not_pcdDynamicLinkVSetFails_of_not_fullFails hΩ hDLTrace h)⟩
@@ -3247,7 +3199,7 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_dynamicLink_vset_e2e
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      hP hpre LO hret hsysO hckO hwO hrootO hkcO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV)
      (fun _ _ _ _ h => not_pcdDynamicLinkVSetFails_of_not_fullFails hΩ hDLTrace h)⟩
@@ -3279,7 +3231,7 @@ theorem compiled_ixvm_outer_compact_extract_handwritten_aggr_linkedCheckEnv_vset
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      hP hpre LO hret hsysO hckO hwO hrootO hkcO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV)
      (fun _ _ _ _ h => not_pcdLinkedCheckEnvVSetFails_of_not_fullFails hΩ hWf hStep h)⟩
@@ -3313,7 +3265,7 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      hP hpre LO hret hsysO hckO hwO hrootO hkcO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV)
      (fun _ _ _ _ h => not_pcdLinkedCheckEnvVSetFails_of_not_fullFails hΩ hWf hStep h)⟩
@@ -3354,7 +3306,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_extract_handwritten_aggr_vset_no_False_e
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      LO hret hacc hkO hdecO hsysO hTO hRootO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) (fun _ _ _ _ h => h)⟩
 
@@ -3379,7 +3331,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_vset_no_False_e2
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      LO hret hacc hkO hdecO hsysO hTO hRootO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) (fun _ _ _ _ h => h)⟩
 
@@ -3407,7 +3359,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_extract_handwritten_aggr_sharded_topoOrd
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      LO hret hacc hkO hdecO hsysO hTO hRootO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV)
      (fun _ _ _ _ h => not_pcdCompiledLeafShardedTopoFails_of_not_fullFails hΩ h)⟩
@@ -3438,7 +3390,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_sharded_topoOrde
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      LO hret hacc hkO hdecO hsysO hTO hRootO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV)
      (fun _ _ _ _ h => not_pcdCompiledLeafShardedTopoFails_of_not_fullFails hΩ h)⟩
@@ -3472,7 +3424,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_extract_handwritten_aggr_catalog_vset_e2
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      LO hret hacc hkO hdecO hsysO hTO hRootO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV)
      (fun _ _ _ _ h => not_pcdCatalogVSetFails_of_not_fullFails hΩ hWf hStep h)⟩
@@ -3508,7 +3460,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_catalog_vset_e2e
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      LO hret hacc hkO hdecO hsysO hTO hRootO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV)
      (fun _ _ _ _ h => not_pcdCatalogVSetFails_of_not_fullFails hΩ hWf hStep h)⟩
@@ -3542,7 +3494,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_extract_handwritten_aggr_dynamicLink_vse
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      LO hret hacc hkO hdecO hsysO hTO hRootO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV)
      (fun _ _ _ _ h => not_pcdDynamicLinkVSetFails_of_not_fullFails hΩ hDLTrace h)⟩
@@ -3578,7 +3530,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_dynamicLink_vset
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      LO hret hacc hkO hdecO hsysO hTO hRootO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV)
      (fun _ _ _ _ h => not_pcdDynamicLinkVSetFails_of_not_fullFails hΩ hDLTrace h)⟩
@@ -3613,7 +3565,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_extract_handwritten_aggr_linkedCheckEnv_
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      LO hret hacc hkO hdecO hsysO hTO hRootO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV)
      (fun _ _ _ _ h => not_pcdLinkedCheckEnvVSetFails_of_not_fullFails hΩ hWf hStep h)⟩
@@ -3650,7 +3602,7 @@ theorem compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_linkedCheckEnv_v
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
      LO hret hacc hkO hdecO hsysO hTO hRootO hAggrKey
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV)
      (fun _ _ _ _ h => not_pcdLinkedCheckEnvVSetFails_of_not_fullFails hΩ hWf hStep h)⟩
@@ -4524,20 +4476,8 @@ theorem shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
     {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
@@ -4580,7 +4520,7 @@ theorem shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hMod, hpinF, hclV, hchkV, hLeafFn⟩ :=
     compiled_ixvm_leaf_sound_driver_withCap_fused_stream_fromExport_perChip.{u + 1} Ix.Kernel.VSet.{u}
-      hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+      hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
       hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
   exact ⟨hMod, hpinF, hclV, hchkV,
     shipped_multihop_extract_innerFails_of_leaf hΩ hops pins hAggrKey hHopsPins
@@ -4613,20 +4553,8 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
        .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
       .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
   {bindSlope bindSlack maxDepth : Nat}
-  (hBound : ∀ lpOrig lpRun desc,
-    l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-    l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-      l.prepared.environment.source lpOrig lpRun.program.functions
-      desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-      l.lowered.cert l.bigNatPlan
-      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-          l.prepared.environment.source.world lpRun.program.functions)
-        lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-        w.2.2.2.2.1 w.2.2.2.2.2)
-      l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+  (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+  (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
   {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
   {pCfg : PerChipConfig} {idV : String → Except String Nat}
   {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
@@ -4657,7 +4585,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
         rowCap)
       IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true)
 
-include hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+include hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
   hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
 
 /-- **Shipped Per-Chip Arbitrary-`(m + 1)`-Hop Single-Final-Proof Extraction → Handwritten Aggr → `VSet.{u}` `no-False`.** -/
@@ -4678,7 +4606,7 @@ theorem compiled_ixvm_shipped_multihop_extract_handwritten_aggr_vset_no_False_e2
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ hops pins
      (progA := _root_.MultiStark.aggregateProgram) (kA := kA) hAggrKey hHopsPins
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) (fun _ _ _ _ h => h)⟩
 
@@ -4702,7 +4630,7 @@ theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_vset_no_False_e2e
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ hops pins
      (progA := progA) (kA := kA) hAggrKey hHopsPins
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) (fun _ _ _ _ h => h)⟩
 
@@ -4729,7 +4657,7 @@ theorem compiled_ixvm_shipped_multihop_extract_handwritten_aggr_sharded_topoOrde
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ hops pins
      (progA := _root_.MultiStark.aggregateProgram) (kA := kA) hAggrKey hHopsPins
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV)
      (fun _ _ _ _ h => not_pcdCompiledLeafShardedTopoFails_of_not_fullFails hΩ h)⟩
@@ -4759,7 +4687,7 @@ theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_sharded_topoOrder
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ hops pins
      (progA := progA) (kA := kA) hAggrKey hHopsPins
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV)
      (fun _ _ _ _ h => not_pcdCompiledLeafShardedTopoFails_of_not_fullFails hΩ h)⟩
@@ -4792,7 +4720,7 @@ theorem compiled_ixvm_shipped_multihop_extract_handwritten_aggr_catalog_vset_e2e
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ hops pins
      (progA := _root_.MultiStark.aggregateProgram) (kA := kA) hAggrKey hHopsPins
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV)
      (fun _ _ _ _ h => not_pcdCatalogVSetFails_of_not_fullFails hΩ hWf hStep h)⟩
@@ -4827,7 +4755,7 @@ theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_catalog_vset_e2e_
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ hops pins
      (progA := progA) (kA := kA) hAggrKey hHopsPins
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV)
      (fun _ _ _ _ h => not_pcdCatalogVSetFails_of_not_fullFails hΩ hWf hStep h)⟩
@@ -4860,7 +4788,7 @@ theorem compiled_ixvm_shipped_multihop_extract_handwritten_aggr_dynamicLink_vset
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ hops pins
      (progA := _root_.MultiStark.aggregateProgram) (kA := kA) hAggrKey hHopsPins
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV)
      (fun _ _ _ _ h => not_pcdDynamicLinkVSetFails_of_not_fullFails hΩ hDLTrace h)⟩
@@ -4895,7 +4823,7 @@ theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_dynamicLink_vset_
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ hops pins
      (progA := progA) (kA := kA) hAggrKey hHopsPins
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV)
      (fun _ _ _ _ h => not_pcdDynamicLinkVSetFails_of_not_fullFails hΩ hDLTrace h)⟩
@@ -4929,7 +4857,7 @@ theorem compiled_ixvm_shipped_multihop_extract_handwritten_aggr_linkedCheckEnv_v
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ hops pins
      (progA := _root_.MultiStark.aggregateProgram) (kA := kA) hAggrKey hHopsPins
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV)
      (fun _ _ _ _ h => not_pcdLinkedCheckEnvVSetFails_of_not_fullFails hΩ hWf hStep h)⟩
@@ -4965,7 +4893,7 @@ theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vs
    Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
    shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ hops pins
      (progA := progA) (kA := kA) hAggrKey hHopsPins
-     hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
      hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel
      (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV)
      (fun _ _ _ _ h => not_pcdLinkedCheckEnvVSetFails_of_not_fullFails hΩ hWf hStep h)⟩
@@ -4985,7 +4913,7 @@ theorem compiled_ixvm_shipped_1hop_extract_handwritten_aggr_vset_no_False_e2e_wi
     MultiHopExtractConclusion hops pins _root_.MultiStark.aggregateProgram
       kA kV sysV TV idxV rowCap (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_handwritten_aggr_vset_no_False_e2e_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel hAggrKey hops pins hHopsPins
 
 /-- **Shipped Per-Chip `--1hop` Single-Final-Proof Extraction → `fixed_ixvm_aggr` → `VSet.{u}` `no-False`.** -/
@@ -5005,7 +4933,7 @@ theorem compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_wit
     MultiHopExtractConclusion hops pins progA
       kA kV sysV TV idxV rowCap (CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_vset_no_False_e2e_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel hprog hAggrKey hops pins hHopsPins
 
 /-- **Shipped Per-Chip `--1hop` Single-Final-Proof Extraction → Handwritten Aggr → `TopoShardOrdered` Sharded `CheckEnv`.** -/
@@ -5028,7 +4956,7 @@ theorem compiled_ixvm_shipped_1hop_extract_handwritten_aggr_sharded_topoOrdered_
       kA kV sysV TV idxV rowCap
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_handwritten_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel hAggrKey hops pins hHopsPins
 
 /-- **Shipped Per-Chip `--1hop` Single-Final-Proof Extraction → `fixed_ixvm_aggr` → `TopoShardOrdered` Sharded `CheckEnv`.** -/
@@ -5053,7 +4981,7 @@ theorem compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_sharded_topoOrdered_v
       kA kV sysV TV idxV rowCap
       (PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel hprog hAggrKey hops pins hHopsPins
 
 /-- **Shipped Per-Chip `--1hop` Single-Final-Proof Extraction → Handwritten Aggr → Shape-16 `Catalog`.** -/
@@ -5081,7 +5009,7 @@ theorem compiled_ixvm_shipped_1hop_extract_handwritten_aggr_catalog_vset_e2e_wit
     MultiHopExtractConclusion hops pins _root_.MultiStark.aggregateProgram
       kA kV sysV TV idxV rowCap (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel hWf hStep hAggrKey hops pins hHopsPins
 
 /-- **Shipped Per-Chip `--1hop` Single-Final-Proof Extraction → `fixed_ixvm_aggr` → Shape-16 `Catalog`.** -/
@@ -5111,7 +5039,7 @@ theorem compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_catalog_vset_e2e_with
     MultiHopExtractConclusion hops pins progA
       kA kV sysV TV idxV rowCap (PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel hWf hStep hprog hAggrKey hops pins hHopsPins
 
 /-- **Shipped Per-Chip `--1hop` Single-Final-Proof Extraction → Handwritten Aggr → Shape-17 `DynamicLink`.** -/
@@ -5139,7 +5067,7 @@ theorem compiled_ixvm_shipped_1hop_extract_handwritten_aggr_dynamicLink_vset_e2e
     MultiHopExtractConclusion hops pins _root_.MultiStark.aggregateProgram
       kA kV sysV TV idxV rowCap (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_handwritten_aggr_dynamicLink_vset_e2e_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel hDLTrace hAggrKey hops pins hHopsPins
 
 /-- **Shipped Per-Chip `--1hop` Single-Final-Proof Extraction → `fixed_ixvm_aggr` → Shape-17 `DynamicLink`.** -/
@@ -5169,7 +5097,7 @@ theorem compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_dynamicLink_vset_e2e_
     MultiHopExtractConclusion hops pins progA
       kA kV sysV TV idxV rowCap (PcdDynamicLinkVSetFails hΩ accepts sem batchClaim kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_dynamicLink_vset_e2e_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel hDLTrace hprog hAggrKey hops pins hHopsPins
 
 /-- **Shipped Per-Chip `--1hop` Single-Final-Proof Extraction → Handwritten Aggr → Shape-18 `LinkedCheckEnv`.** -/
@@ -5198,7 +5126,7 @@ theorem compiled_ixvm_shipped_1hop_extract_handwritten_aggr_linkedCheckEnv_vset_
     MultiHopExtractConclusion hops pins _root_.MultiStark.aggregateProgram
       kA kV sysV TV idxV rowCap (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_handwritten_aggr_linkedCheckEnv_vset_e2e_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel hWf hStep hAggrKey hops pins hHopsPins
 
 /-- **Shipped Per-Chip `--1hop` Single-Final-Proof Extraction → `fixed_ixvm_aggr` → Shape-18 `LinkedCheckEnv`.** -/
@@ -5229,7 +5157,7 @@ theorem compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e
     MultiHopExtractConclusion hops pins progA
       kA kV sysV TV idxV rowCap (PcdLinkedCheckEnvVSetFails hΩ sem batchClaim ValidLinked kA kV idxV) :=
   compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrv hLinkDrv hStrict hBind hRunTrans hBound
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
     hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel hWf hStep hprog hAggrKey hops pins hHopsPins
 
 end MultiHopPerChipCapstones

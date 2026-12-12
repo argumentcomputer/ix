@@ -751,7 +751,7 @@
       "IxCCTests/Recheck/Shape.lean": "387665170ab94c814c51366847b81fc5afd40ecd75f373609a0a4aae4cd39b9a",
       "IxCC/Cfg/Rc/Proof/Physical/Publish.lean": "8daee185fbf946530b3e5ec1527c3912fcb7ade051c0612c182bbd64a3b510c1",
       "IxCC/Anf/Proof/Convert/Env.lean": "66573f1fd6a74f06d463adeb5484a645bb011afeaeb7846148ba09903b1f596d",
-      "IxCCTests/Recheck/Hostile.lean": "d0db5c91601db9ce89d1e12d44257bc05a34f80ce089a53e40362f77b7d43fbc",
+      "IxCCTests/Recheck/Hostile.lean": "c710135e8341929b433c949e1409cd25905dd3244492610f47d02f28e88e9dc7",
       "fixtures/rc/budget/anonymous.ixe": "34b0bd84250d21df440afc3d78ef1ac06714a289d9733e87751b134bbefbc550",
       "IxCC/Rt/Rc/Proof/Pending.lean": "b1eb76c62498bdf1003c52b9b3a57388d6206a067ff70bbc12dbb4ae55288e73",
       "IxCCTests/Own/Owned/KeyIndex.lean": "8e14dc3b897c5145134a900be479389123109a37bfaaf36df117413b92d11ca0",
@@ -831,7 +831,7 @@
       "IxCC/IxIR/Bounded.lean": "0844fb5bf70c158e3deffc5d874bbd3098682ad0b95ae3ea629c94cb358e0429",
       "IxCC/Cfg/Semantics.lean": "b7378fef4579da4bb3a8cb6ce0b1e73fb436160f06b11de120f7445c64a761bb",
       "fixtures/ixon-v4/text.tsv": "c1a8d429661a0a0f229d6f09451008ee44e8be67106cb592eafc9b1c18c2e9c7",
-      "IxCC/Recheck/Cert.lean": "1f9fb7062748a0c37d8218860aefe58ec942f8eb5f90c078993a423a9cd85c1d",
+      "IxCC/Recheck/Cert.lean": "ebbea6da6b52574f4fbb0c0a0f9a43a023211f3c9074e9ebf3ed59c3f60bf6c0",
       "IxCC/Sem/Entry.lean": "11c3be85695305d0c97be104b5d92bb203decb55b6874a308840613b3b78b599",
       "IxCC/Rt/Rc/Array/Proof/UnifiedOpsHelpers.lean": "62dc9075c90038ac13ec21c69647f6c8cb38cd7c38157a6a8a085cfcbe58e3e9",
       "IxCC/Cfg/Rc/Proof/Physical/Bridge/ProjectionOutcomes.lean": "ae498800d72d4c2568830d93a63725f33e8e88ad2b5d74d9a65e591cbc2029f7",
@@ -1388,7 +1388,7 @@
       "IxCC/Cfg/Rc/Layout.lean": "f364b360e11522a0963fdb50e1610836e69e75da4d4de8cf52bc15e48efad4f0",
       "IxCCTests/Fences/RcPromotion/IxCC_Cfg_Rc_Proof_Physical_Bridge_FusedCompletion.lean": "b32fefb9ad39ba5f960eeedefa5e032548203189925a0311c7ab4915e48dd91b",
       "IxCCTests/Recheck/ErasedBlocks.lean": "4974ea7b2069a5fb354ba6b71fd185b1073a3d90ce05259e3a296b6243dd28e2",
-      "IxCCTests/Recheck/Audit.lean": "fb208527350d2368cae19e2d5066e1f801451d72b426552a7995a36d25c3ceb0",
+      "IxCCTests/Recheck/Audit.lean": "5a25b732aef3e334b1a45bd29fafdaa7547b5d119c190a972dc2e96de4a68f72",
       "IxCC/Own/Plain/Proof/Retained.lean": "64a0846275473d0b96f02923555487e47c81376718563190e8cbf02d076eae96",
       "IxCC/X86/ObjectRunSafe.lean": "a1608e7b3f9ee17ead71a264312041f9b1bae0b22349cda761905e5de53d6b7e",
       "IxCCTests/Array/Main.lean": "fb78a84e87de2039058087cc4caf2e796210fffa7dce9c84aacb1b044a7cbd1c",
@@ -2910,7 +2910,7 @@
       "IxCC/Cfg/Rc/Proof/InlineSites.lean": "df3e1e357b787b259f54a3e81a7eba4185c44229ce83c747e9d6c27715e1304f",
       "IxCCTests/Fences/RcPromotion/IxCC_Cfg_Rc_Proof_Physical_PublicationInvariant.lean": "9906705b337d5a86b28fa81ea3120aff504d13fd8470bde575b4043c9cfe073a",
       "IxCC/Rt/Rc/Proof/FramePointShared.lean": "3bae191adbfd5123693e081227d88a585ac13ee7e12345fcec8c39587a7b77a1",
-      "IxCCTests/Exe/Cert.lean": "2939d4478adc2fb0b100ffac556a970d8b385608a3adfe4802a38e071ab7d235",
+      "IxCCTests/Exe/Cert.lean": "657844d815d3dff9b524c266736ecd99243fd6069bce50e09d88df5b17dd57c3",
       "IxCC/X86/EncodeWord.lean": "4d72aed38cf8945acee1b0151dbbfc051b0bfba49fadc22cf10669d5893f9ae6",
       "IxCC/Cfg/Rc/Proof/Physical/ReuseResult.lean": "7d60a9d77964f0afab7f7ad3637ffbb536d9e731f241601d9df9bb2be89b36dd",
       "IxCC/X86/Table/Exec.lean": "5d0c84bd7065c647611e17569df4be03c6de6898ef3af99d73ff22618f9768c5",
@@ -3071,7 +3071,7 @@
       "IxCC/Rt/Rc/Proof/ProcsArithmetic.lean": "36a240fd972f9c67d76d0deb6ee434ef16cee04b4c80e4b3bb073c5971b98a67",
       "IxCCTests/Fences/RcPromotion/IxCC_Rt_Rc_Proof_PartitionRecycle.lean": "c02f537041fac025e72a5b3635cf30abfddd3be389ef783e5b6859ac508457c6",
       "IxCC/Sem/ValModel.lean": "c3fa1f0a0793fed4ea16fc3cb0088efae592234b7852567079c8361928157644",
-      "IxCC/Cli.lean": "854c5d7bc4df1d88ba5c03635e3e705c98059e788c52a64c220ceebcf4a7ed89",
+      "IxCC/Cli.lean": "521ba5c6658979c93b59dac265d50073e448f7f300f87be1b13bab754ce18fc6",
       "IxCCCorrect/Shape1Check.lean": "54608552de15ee8060c06c338e2115757c0addb23c6315ae727011229b66ffdc",
       "fixtures/ownership/OS14-annotated.census.json": "6e3cb9d769cbd221bd8221811c13f2368da8df384645d5e9b07212f11be62f55",
       "IxCC/Rt/Rc/Proof/CountPreserve.lean": "251ceab672ec26aebc50635ffa9879827ca6bc03ead8dfc8bf522d1badbc95a0",
@@ -3679,7 +3679,7 @@
         "the grounding library (IxCCGrounding) and the target statements (IxCCCorrect), not the production library or any program of the shared build (check-build-graph refuses either importing them or the model), import the kernel's model, the statement half only: IxCK.Kernel.Denotes and its imports (the set theory interface IxCK/Kernel/SetTheory/*, IxCK/Kernel/SetModel/Ops.lean, IxCK/Kernel/Verify/Level.lean and LevelGeran.lean), 16 files hashed here like the rest, so a change to the model the grounding theorems are stated over fails this audit until reviewed"
       ],
       "closure": {
-        "IxCK/Kernel/Rules/Rel.lean": "4411ea0c8816eefc033d988699d0b8ed497100be8798bacf6f7c782836917180",
+        "IxCK/Kernel/Rules/Rel.lean": "e737137d9e2d13cdad623bf1cef33b281654a594cddcbb7c9f20eafbf530fb0f",
         "IxCK/Kernel/Frontend/ProjRec.lean": "8e54daf05b73293e5ed30ebc9342a90760ed5abbee6e8c4a27adc03afa400917",
         "IxCK/Ixon/Bounded/Universe.lean": "8dcd5eb729b413544b55ed527765dbbc15eace6d5796e54deefe29a6f3b5bf67",
         "IxCK/Kernel/SetTheory/Derive/Graphs.lean": "21f0a25ef5d81c829338a245ad6b7c488d0ef222eada97428745545a30189324",
@@ -3752,7 +3752,7 @@
         "IxCK/Kernel/CheckerSplit.lean": "91d2c4bad651cf1f511800ab6eb5a43a4f24661453829f81b78fb5d57618ce46",
         "IxCK/Kernel/Cached/ExprNodes.lean": "fb11747f8373800a93ebdf63159a150dcd69a4d93e39d707a312a010cfc9ab5d",
         "IxCK/Kernel/Cached/CheckerC.lean": "d2fbf3959c11142d00b60c30dce30bc093495e2f7954ed65f5c9a846dc6c7cc7",
-        "IxCK/Resource/Check.lean": "b088735b6297855f7c2ba92d681de7646d74e2602d47276443f860617aa3fe77",
+        "IxCK/Resource/Check.lean": "fe88bd622dc58f1f8e3dad04ff634f1e1729a26b9c9d9dd317011aeb6afcb04f",
         "IxCK/Kernel/Expr.lean": "d3b98907d568465c894958994d5530757181df561e796c7678becf943591bcd3",
         "IxCK/Kernel/Ixon/Reader.lean": "3b7cbabd4d7fb2b87833f2cdfb13f1922cdc6146bacce0b83fb865a63b7b7a45",
         "IxCK/Resource/Oracle.lean": "4da38256b3da44f5defb1f40773b90937218f10e65bbd3d3cf4eb08ea4c91ca5",
@@ -3767,7 +3767,7 @@
         "IxCK/Ixon/Canonical.lean": "7609bff4348f76fccc71ac8ba611340c250e5e2a88cf72408d1517954e47dc82",
         "IxCK/Kernel/CoreDefs.lean": "938bb6a651aeba62dd96c2a05e4412cb237ef6c490a6915f086781d9eac6d37d",
         "IxCK/Kernel/SetTheory/Basic.lean": "dc7582b03f266ea93ddcd03c44909ef7ce4586ea15a052916a809a19b35b3c18",
-        "IxCK/Kernel/Denotes.lean": "68a44d64dd2732f16552253b696bd8983f7e0d4fb15565139c284cfa3ab37bc4",
+        "IxCK/Kernel/Denotes.lean": "18b3227315b99563fe675785b03c3bb4f80c00083250302fe3d6988622e86242",
         "IxCK/Kernel/Inductives/Scope.lean": "a306949ef80edfddf85cb8b34f7c22f68dca942a2391c89c09442e6d313a0243",
         "IxCK/Resource/Statement.lean": "e3509dd1a7c5f10033a21e5d072817771ebf9b5dc311ce4a729cabb01c7c22bf",
         "IxCK/Ixon/Types/Modes.lean": "bab137d5c4f9620130cc3fa53b6ed2caa0fd71c842d44cd57e8b48f33a5872a2",
@@ -4530,28 +4530,30 @@
       "scope": "Recheck.sound's model of how a compiled object is loaded and called: IxCC.X86.Driver (IxCC/X86/Driver.lean), IxCC.X86.Linked and IxCC.X86.LinkedAt (IxCC/X86/Linked.lean), IxCC.X86.ByteAgree (IxCC/X86/ByteAgree.lean), ObjectEval.call with ELF.symbol? (IxCC/X86/ObjectCall.lean) and Recheck.Artifact.linked (IxCC/Recheck/Linked.lean), against the callers that run compiled objects natively since X1: the native gates' test executables, written by X86.Exe.writeFor with the test shell IxCCTests/Exe/TestShell.lean as their frame and driven by the Lean host (IxCCTests/Exe/Session.lean, IxCCTests/Rt/Native.lean, IxCCTests/Backend/Native.lean, IxCCTests/Rt/Rc/NativeControls.lean, IxCCTests/Rt/Rc/ReuseSupport.lean), and the standalone executable's shell (x86-linux-exe-shell covers its own code); the promoted IxCC.Recheck.RcReplay accepted-object path and its raw-word cx_drop export (IxCC/Recheck/Rc/Linked.lean, IxCC/Cfg/Rc/Public.lean), and the distinct one-initialization IxCC.X86.DriverSession protocol exercised by the reuse session of IxCCTests/Rt/Rc/ReuseSupport.lean"
     },
     {
-      "scope": "Standalone executables (ixcc compile --exe and ixcc compile --exe --embed-cert / ixcc verify-exe): the plain shell unified onto the dedicated 256-byte shell-stack/scratch layout (IxCC/X86/Exe/Shell.lean, IxCC/X86/Exe/Code.lean: 48 blocks, ~1,010 bytes encoded); the static layout and the driver it gives (IxCC/X86/Exe/Layout.lean); the executable writer, reader and check (IxCC/X86/Exe/Write.lean, Read.lean, Validate.lean); the plain shell and end-to-end process proofs (IxCC/X86/Exe/Plain/Proof/{Spec,Blocks,Report,Parse,Shell}.lean, IxCC/Exe/Plain/Exe.lean); the hardened .ix.cert v1 ELF64 trailer and verify-exe verifier and proofs (IxCC/X86/Exe/Cert.lean, IxCC/Exe/Cert.lean, IxCC/Exe/Cert/Proof.lean); the fragment and refusals (IxCC/Exe.lean); against the Linux x86-64 kernel's ELF loader and the prctl, seccomp, write and exit system calls. Test executables of the native suites (IxCCTests/Exe/TestShell.lean) are untrusted test code covered by x86-phase1-runtime-driver-model.",
+      "scope": "Platform assumptions for plain and standard-input executables (ixcc compile --exe with or without --stdin and --embed-cert, ixcc verify-exe). See IxCC/X86/Exe/Process/{Loaded,Syscall,Step}.lean.",
       "trust_basis": [
         "the plain shell's realisation of PlainShows is a fenced theorem (X86.Exe.Plain.plain_shell_sound) composed end-to-end with Recheck.sound_at / RcReplay.sound_at (Exe.Plain.plain_exe_sound, Exe.Plain.Rc.plain_exe_sound) and Exe.Cert.verifyExeBytes_sound (Exe.Plain.verifyExeBytes_plain_sound); what remains is the exact same platform specification as x86-linux-machine-shell",
+        "IxCC.X86.Exe.Bytes.byte_shell_sound establishes ByteShows for the stdin shell under the same process model and checked root conditions.",
         "the shell's bytes in every written file are read back by the independent byte decoder before acceptance (Shell.check, fail closed), and X86.Exe.check reads the written file back with an independent reader and refuses any mutated header byte, sampled part byte, truncation or appended byte",
         "certified .ix.cert v1 trailers are verified fail-closed by X86.Exe.Cert.checkTrailer and Exe.Cert.verifyExeBytes (verbatim core under zeroShdr, strict 0xCC int3 RX page-tail sled, non-alloc page-aligned .ix.cert, flush 3-entry SHT, KF-4/SP-0/N5 pure logical seed-closure kernel check)",
-        "the confinement leaves the process only write to standard output and error and exit",
+        "The plain shell confines writes to stdout/stderr and permits exit. The stdin shell also reads fd 0.",
         "the shell, proofs, writer, check, trailer verifier and this entry are integrity-pinned"
       ],
       "discharged": [
         "one Driver for both calls: X86.LinkedAt and Recheck.sound_at, RcReplay.sound_at (X0-P, first part)",
         "a run the model shows non-faulting touches only modelled memory: X86.ByteAgree (X0-P, first part)",
-        "the plain --exe shell is trusted code: X86.Exe.Plain.plain_shell_sound and plain_shell_unspecified prove confinement, decimal argument parsing, two-call lifting, error reporting, and decimal/enum rendering from Process.{Loaded, Syscall, Step}, composed end-to-end in Exe.Plain.plain_exe_sound and Exe.Plain.Rc.plain_exe_sound (Wave 3 exe-cert-v1)",
-        "hardened .ix.cert v1 ELF64 trailer and verify-exe soundness: X86.Exe.Cert.checkTrailer_* and Exe.Cert.verifyExeBytes_sound composed with plain and machine shell theorems in Exe.Plain.verifyExeBytes_{plain,machine}_sound under KF-4/SP-0/N5 pure logical seed-closure checking (Wave 3 exe-cert-v1)"
+        "X86.Exe.Plain.plain_shell_sound and plain_shell_unspecified prove confinement, decimal argument parsing, two-call lifting, error reporting, and decimal/enum rendering from Process.{Loaded, Syscall, Step}, composed end-to-end in Exe.Plain.plain_exe_sound and Exe.Plain.Rc.plain_exe_sound (Wave 3 exe-cert-v1)",
+        "hardened .ix.cert v1 ELF64 trailer and verify-exe soundness: X86.Exe.Cert.checkTrailer_* and Exe.Cert.verifyExeBytes_sound composed with plain and machine shell theorems in Exe.Plain.verifyExeBytes_{plain,machine}_sound under KF-4/SP-0/N5 pure logical seed-closure checking (Wave 3 exe-cert-v1)",
+        "The stdin shell realizes ByteShows over callBytes, including input capacity and reporting, under Process.{Loaded, Syscall, Step}."
       ],
-      "status": "discharged-for-plain-shell",
-      "proof_effect": "X86.Exe.Plain.plain_shell_sound and plain_shell_unspecified (IxCC/X86/Exe/Plain/Proof/Shell.lean): for every file X86.Exe.writeChecked accepts, started from Process.Loaded under Process.{Loaded, Syscall, Step}, every finite system-call trace satisfies PlainShows (and Unspecified states are reached only past a stuck object call). Exe.Plain.plain_exe_sound, plain_exe_unspecified, Rc.plain_exe_sound, and Rc.plain_exe_unspecified (IxCC/Exe/Plain/Exe.lean) compose plain_shell_sound with Recheck.sound_at and RcReplay.sound_at. X86.Exe.Cert.checkTrailer_{attachTrailer,core_eq,sled_int3,payload_eq,flush_eof} and Exe.Cert.verifyExeBytes_sound (IxCC/Exe/Cert/Proof.lean) prove that ixcc verify-exe deterministically re-assembles the checked core from a KF-4/SP-0/N5 logically-accepted CompileClaim and verifies the verbatim core, strict 0xCC RX page-tail sled, page-aligned .ix.cert payload, and flush EOF SHT; Exe.Plain.verifyExeBytes_plain_sound and verifyExeBytes_machine_sound lift verifyExeBytes all the way to x86-64 process execution across immortal, zero-RC, and plain-RC policies. All theorems are fenced strictly within [propext, Classical.choice, Quot.sound] with zero Lean axioms, native symbols, or C code.",
+      "status": "active-specification",
+      "proof_effect": "X86.Exe.Plain.plain_shell_sound and plain_shell_unspecified (IxCC/X86/Exe/Plain/Proof/Shell.lean): for every file X86.Exe.writeChecked accepts, started from Process.Loaded under Process.{Loaded, Syscall, Step}, every finite system-call trace satisfies PlainShows (and Unspecified states are reached only past a stuck object call). Exe.Plain.plain_exe_sound, plain_exe_unspecified, Rc.plain_exe_sound, and Rc.plain_exe_unspecified (IxCC/Exe/Plain/Exe.lean) compose plain_shell_sound with Recheck.sound_at and RcReplay.sound_at. X86.Exe.Cert.checkTrailer_{attachTrailer,core_eq,sled_int3,payload_eq,flush_eof} and Exe.Cert.verifyExeBytes_sound (IxCC/Exe/Cert/Proof.lean) prove that ixcc verify-exe deterministically re-assembles the checked core from a KF-4/SP-0/N5 logically-accepted CompileClaim and verifies the verbatim core, strict 0xCC RX page-tail sled, page-aligned .ix.cert payload, and flush EOF SHT; Exe.Plain.verifyExeBytes_plain_sound and verifyExeBytes_machine_sound lift verifyExeBytes all the way to x86-64 process execution across immortal, zero-RC, and plain-RC policies. All theorems are fenced strictly within [propext, Classical.choice, Quot.sound] with zero Lean axioms, native symbols, or C code. X86.Exe.Bytes.byte_shell_sound proves ByteShows over callBytes for finite traces of a checked stdin executable with matching root and ABI.",
       "retirement": {
         "exit_criteria": [
           "from every state where the byte machine decodes an instruction and does not stop on an undefined condition, every step of a faithful x86-64 processor model is the byte machine's step, a memory fault or a divide error (x86-v0-local-semantics retired for the rows the shell and the object use); elsewhere Process.Step already allows every behaviour",
-          "the loader's post-state, the four system calls, and the end of the process at a memory fault or a divide error are theorems of a kernel model rather than hypotheses of plain_shell_sound"
+          "The loader post-state, prctl, seccomp, read, write, exit and process termination on memory faults or divide errors follow from a kernel model."
         ],
-        "milestone": "Plain shell proved and discharged; only verified models of the Linux kernel and x86-64 processor (outside IxCC, matching x86-linux-machine-shell) remain",
+        "milestone": "Plain and stdin shells proved relative to the platform. Linux and processor fidelity remain external.",
         "replacement": "Process.Loaded, Process.Syscall and Process.Step proved to allow every behaviour of a verified model of the Linux kernel running a faithful model of the x86-64 processor, for an untampered single-threaded process"
       },
       "id": "x86-linux-exe-shell",
@@ -4567,6 +4569,7 @@
         "IxCC.X86.ByteAgree.run_frame",
         "IxCC.X86.Exe.Plain.plain_shell_sound",
         "IxCC.X86.Exe.Plain.plain_shell_unspecified",
+        "IxCC.X86.Exe.Bytes.byte_shell_sound",
         "IxCC.Exe.Plain.plain_exe_sound",
         "IxCC.Exe.Plain.plain_exe_unspecified",
         "IxCC.Exe.Plain.Rc.plain_exe_sound",
@@ -4580,7 +4583,7 @@
         "IxCC.Exe.Plain.verifyExeBytes_plain_sound",
         "IxCC.Exe.Plain.verifyExeBytes_machine_sound"
       ],
-      "assumption": "The plain --exe shell's code is no longer assumed: X86.Exe.Plain.plain_shell_sound proves, for every file X86.Exe.writeChecked accepts, that the plain shell realises PlainShows (prctl/seccomp confinement, argument count check, decimal argument parsing, two-call lifting of cx_init and root via X86.LinkedAt, rsp/status error reporting, and decimal/enum rendering). Exe.Plain.plain_exe_sound, Exe.Plain.Rc.plain_exe_sound, and Exe.Plain.verifyExeBytes_plain_sound compose it end-to-end with Recheck.sound_at, RcReplay.sound_at, and Exe.Cert.verifyExeBytes_sound. What remains assumed is the exact same platform as x86-linux-machine-shell: the three specification modules Process.Loaded (ELF loader and System V initial stack), Process.Syscall (prctl, seccomp, write, exit), and Process.Step (byte machine on the read-execute mapped file plus 0F 05 syscall, with Unspecified states allowing arbitrary continuations), hardware fault signal delivery (SIGSEGV/SIGBUS/SIGFPE ending the process with no further system call), and the untampered single-threaded process environment (no ptrace tracer, no inherited seccomp filter/supervisor altering the four calls, no outside memory/file writer, one thread). For certified .ix.cert v1 executables, the loader maps only the PT_LOAD core [0..alignUp(coreSz,4096)) where the RX page tail [coreSz..alignUp(coreSz,4096)) is proved strictly 0xCC (int3) and the non-alloc .ix.cert section + flush 3-entry SHT sit outside PT_LOAD."
+      "assumption": "Process.Loaded models ELF loading and the System V initial stack. Process.Syscall models prctl, seccomp, write, exit and read(2) for --stdin. On a successful read, data.length equals the returned count up to the requested length, including zero for EOF. Errors return no data. Process.Step models byte execution, system calls and arbitrary continuation from unspecified states. Fault signals end the process without further system calls. Execution is single-threaded and untampered, with no ptrace tracer, inherited syscall interposition or outside modification of memory or file. For certified .ix.cert v1 executables, the loader maps only the PT_LOAD core [0..alignUp(coreSz,4096)) where the RX page tail [coreSz..alignUp(coreSz,4096)) is proved strictly 0xCC (int3) and the non-alloc .ix.cert section + flush 3-entry SHT sit outside PT_LOAD."
     },
     {
       "status": "active-specification",
@@ -4646,7 +4649,6 @@
       "id": "x86-linux-machine-shell"
     }
   ],
-  "last_reviewed": "2026-12-11",
   "ci_actions": [
     {
       "commit": "3d3c42e5aac5ba805825da76410c181273ba90b1",

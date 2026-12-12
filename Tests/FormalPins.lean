@@ -108,20 +108,30 @@ aggregate proof commits to. A direct IxVM proof (`IXAIUR2`, as `ix prove` withou
 `--aggregate` writes) commits to none; `ix verify` checks it against the pinned
 key, and `formal-aiur-tests pins` without `ROOT` runs the acceptance checks. The
 root is read before the acceptance checks, which derive both verifying keys. -/
-def run (root : String) : IO Unit := do
+def run (root : String) (fixed := false) : IO Unit := do
   let wrapper ← readProofFileOrStore root
   let raw ← do
     try FormalAggregate.rawProof .aggr wrapper.proof
     catch e => throw (IO.userError s!"formal-aiur-tests pins ROOT takes an aggregate root proof \
       (IXAGGR2); {root}: {e}. For a direct IxVM proof run `formal-aiur-tests pins` without ROOT")
-  let (aggrSystem, allowedA, allowedC?) ← checkAcceptanceBoth
-  let aggr ← FormalAggregate.identity aggrSystem true
-  let allowed : ByteArray := match allowedC? with
-    | none => allowedA
-    | some allowedC =>
-      let embedded? := FormalAggregate.extractAggrEmbeddedAllowedWords raw
-      let wordsA := (MultiStark.digestGs allowedA).map (·.val.toNat)
-      if embedded? == some wordsA then allowedA else allowedC
+  let (aggr, allowed) ← if fixed then do
+      let some pin ← FormalKeys.pinned? FormalKeys.compiledAggrProgram
+        | throw (IO.userError "missing aggregation-c pin")
+      let ctx ← FormalAggregate.verifyContext default
+      unless ctx.compiledIxvm && ctx.fixedIxvmVk && !ctx.uncertified do
+        throw (IO.userError "expected the pinned compiled fixed-key verifier")
+      FormalKeys.checkCompiledAggrPin pin ctx.aggr.key ctx.aggr.index
+      pure (ctx.aggr, ctx.allowed)
+    else do
+      let (aggrSystem, allowedA, allowedC?) ← checkAcceptanceBoth
+      let aggr ← FormalAggregate.identity aggrSystem true
+      let allowed : ByteArray := match allowedC? with
+        | none => allowedA
+        | some allowedC =>
+          let embedded? := FormalAggregate.extractAggrEmbeddedAllowedWords raw
+          let wordsA := (MultiStark.digestGs allowedA).map (·.val.toNat)
+          if embedded? == some wordsA then allowedA else allowedC
+      pure (aggr, allowed)
   let claim := Ix.Claim.ser wrapper.claim
   let verifies (blob : ByteArray) : IO Bool := do
     match ← (Ix.Cli.PureStarkVerifier.verifyAggrRawProof aggr.key blob aggr.index claim raw).toBaseIO with

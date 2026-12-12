@@ -10,12 +10,12 @@ import CertiFriProofs.P3.GoldilocksExt5JohnsonPinnedMulti
 /-! # 128-Bit Post-Quantum (QROM-Q1) Protocol `v7` / `v7-zk` Security Audit Surface (`Ix.Cert.Security.Security128PqAudit`)
 
 Mechanically pins (via `#guard_msgs` on `#print axioms`) the end-to-end **128-bit Post-Quantum**
-unbounded-depth QROM (Model Q1) security theorems for **Protocol `v7` / `v7-zk`**, and discharges
+conditional QROM (Model Q1) security theorems for **Protocol `v7` / `v7-zk`**, and discharges
 every concrete system-size hypothesis (`hC`, `hZ`, `hβ`, `hγ`, `hpin`, `hdeg`, and LogUp integer
 balance `< p`) on Ix's concrete production shapes (`ixvm-2p23` at 64 and 4,096 shards,
 `aggr-2p22` at 16 shards, `rec-2p22` at 1 shard, and Endpoint 1 `ep1-v7-hop4` at 1 shard).
 
-### Shipped Protocol `v7` / `v7-zk` Cryptographic Specification
+### Experimental Protocol `v7` / `v7-zk` Cryptographic Specification
 - **Base field:** Goldilocks `Fp`, `p = 2^64 - 2^32 + 1` (2-adicity `32`).
 - **Extension field:** `Goldilocks^5 = Fp[X] / (X^5 - 3)` (`|Fp5Model| = p^5 ≈ 2^320`,
   kernel-certified irreducible via Kummer criterion `Fp5Model.quinticBinomial_irreducible`).
@@ -45,7 +45,13 @@ balance `< p`) on Ix's concrete production shapes (`ixvm-2p23` at 64 and 4,096 s
    composed with `GoldilocksExt5` Stage-1-pinned `RbrSound` (`qrom_soundness_v7_inner_128`,
    `qrom_soundness_v7_ep1_128`).
 
-### Honest Scope Boundary
+### Scope
+
+The numeric bounds below require the stated shapes and query budgets. Applying
+the compressed-oracle bound to a forgery requires `hForge`, a reduction from
+the specified forgery event to a flip. The model theorem takes a lifting
+model as an argument. Protocol v7 is outside the 0.5 release suite.
+
 - These theorems apply to `CertiFRI`'s Lean `GoldilocksExt5` + `Digest64` Stage-1-pinned STARK
   verifiers under Zhandry's compressed-oracle QROM (and any CMS19-bounded `QromBcsLiftingModel`),
   and apply exclusively to the transparent STARK layers (Endpoints 2 & 3 KZG/pairings have 0 bits
@@ -175,7 +181,7 @@ Each structure below records the exact concrete upper bounds from Ix's productio
 For every shape, all five exact-integer `GoldilocksExt5` Johnson-pinned soundness inequalities
 (`hC`, `hZ`, `hβ`, `hγ`, `hpin`), the degree bound (`hdeg`), and the LogUp integer-balance ceiling
 (`rowItemBound B < Goldilocks.order`) are **discharged by pure Lean kernel arithmetic** (zero
-`native_decide`), yielding concrete unconditional Tier-2 Zhandry compressed-oracle 128-bit PQ
+`native_decide`), yielding concrete conditional Tier-2 Zhandry compressed-oracle 128-bit PQ
 soundness theorems (`measProb Forge ≤ ((Q + Nv) / 2^128)^2` and `< 1` at `Q + Nv = 2^128`). -/
 
 /-- Generic concrete inner-layer shape ceiling (Protocol `v7` binary FRI, `L = 10`, `C(10,2) = 45`).
@@ -448,12 +454,12 @@ theorem ep1V7Hop4_hypotheses {sys : System Goldilocks Digest64} {B : Bounds}
     (v7_nat_bound_of_le_pow56 (by decide))
     (v7_nat_bound_of_le_pow56 (by decide))
 
-/-! ### 2.3 Concrete Unconditional Tier-2 Zhandry Compressed-Oracle 128-Bit PQ Soundness on Ix Shapes -/
+/-! ### 2.3 Concrete Conditional Tier-2 Zhandry Compressed-Oracle 128-Bit PQ Soundness on Ix Shapes -/
 
-/-- **Unconditional 128-Bit PQ QROM-Q1 Soundness for `ixvm-2p23` (64 shards, Protocol `v7` inner):**
+/-- **Conditional 128-Bit PQ QROM-Q1 Soundness for `ixvm-2p23` (64 shards, Protocol `v7` inner):**
 zero remaining numeric/system-size hypotheses; directly instantiates `qrom_soundness_v7_inner_128`
 over Zhandry's compressed oracle (`GoldilocksExt5` + `Digest64` + Stage-1 pinning). -/
-theorem ixVm2p23_64sh_qrom_128_pq
+theorem ixVm2p23_64sh_qrom_128_pq_of_forge_implies_flip
     {fslots slots width : ℕ}
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
     (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
@@ -490,7 +496,7 @@ theorem ixVm2p23_64sh_qrom_128_pq
     decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
 
 /-- Sub-unit corollary for `ixvm-2p23` (64 shards): `measProb Forge < 1` at `Q + Nv ≤ 2 ^ 128`. -/
-theorem ixVm2p23_64sh_qrom_128_pq_sub_one
+theorem ixVm2p23_64sh_qrom_128_pq_sub_one_of_forge_implies_flip
     {fslots slots width : ℕ}
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
     (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
@@ -526,8 +532,8 @@ theorem ixVm2p23_64sh_qrom_128_pq_sub_one
     hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth
     decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
 
-/-- **Unconditional 128-Bit PQ QROM-Q1 Soundness for `ixvm-2p23` up to 4,096 shards.** -/
-theorem ixVm2p23_4096sh_qrom_128_pq
+/-- **Conditional 128-Bit PQ QROM-Q1 Soundness for `ixvm-2p23` up to 4,096 shards.** -/
+theorem ixVm2p23_4096sh_qrom_128_pq_of_forge_implies_flip
     {fslots slots width : ℕ}
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
     (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
@@ -563,11 +569,11 @@ theorem ixVm2p23_4096sh_qrom_128_pq
     hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth
     decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
 
-/-- **Unconditional 128-Bit PQ QROM-Q1 Soundness for compiled `ixvm-c-2p23` (64 shards, Protocol
+/-- **Conditional 128-Bit PQ QROM-Q1 Soundness for compiled `ixvm-c-2p23` (64 shards, Protocol
 `v7` inner):** zero remaining numeric/system-size hypotheses; directly instantiates
 `qrom_soundness_v7_inner_128` over Zhandry's compressed oracle (`GoldilocksExt5` + `Digest64` +
 Stage-1 pinning). -/
-theorem ixVmC2p23_64sh_qrom_128_pq
+theorem ixVmC2p23_64sh_qrom_128_pq_of_forge_implies_flip
     {fslots slots width : ℕ}
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
     (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
@@ -605,7 +611,7 @@ theorem ixVmC2p23_64sh_qrom_128_pq
 
 /-- Sub-unit corollary for compiled `ixvm-c-2p23` (64 shards): `measProb Forge < 1` at
 `Q + Nv ≤ 2 ^ 128`. -/
-theorem ixVmC2p23_64sh_qrom_128_pq_sub_one
+theorem ixVmC2p23_64sh_qrom_128_pq_sub_one_of_forge_implies_flip
     {fslots slots width : ℕ}
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
     (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
@@ -641,8 +647,8 @@ theorem ixVmC2p23_64sh_qrom_128_pq_sub_one
     hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth
     decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
 
-/-- **Unconditional 128-Bit PQ QROM-Q1 Soundness for compiled `ixvm-c-2p23` up to 4,096 shards.** -/
-theorem ixVmC2p23_4096sh_qrom_128_pq
+/-- **Conditional 128-Bit PQ QROM-Q1 Soundness for compiled `ixvm-c-2p23` up to 4,096 shards.** -/
+theorem ixVmC2p23_4096sh_qrom_128_pq_of_forge_implies_flip
     {fslots slots width : ℕ}
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
     (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
@@ -680,7 +686,7 @@ theorem ixVmC2p23_4096sh_qrom_128_pq
 
 /-- Sub-unit corollary for compiled `ixvm-c-2p23` up to 4,096 shards: `measProb Forge < 1` at
 `Q + Nv ≤ 2 ^ 128`. -/
-theorem ixVmC2p23_4096sh_qrom_128_pq_sub_one
+theorem ixVmC2p23_4096sh_qrom_128_pq_sub_one_of_forge_implies_flip
     {fslots slots width : ℕ}
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
     (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
@@ -716,8 +722,8 @@ theorem ixVmC2p23_4096sh_qrom_128_pq_sub_one
     hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth
     decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
 
-/-- **Unconditional 128-Bit PQ QROM-Q1 Soundness for `aggr-2p22` (16 shards, Protocol `v7` inner).** -/
-theorem aggr2p22_16sh_qrom_128_pq
+/-- **Conditional 128-Bit PQ QROM-Q1 Soundness for `aggr-2p22` (16 shards, Protocol `v7` inner).** -/
+theorem aggr2p22_16sh_qrom_128_pq_of_forge_implies_flip
     {fslots slots width : ℕ}
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
     (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
@@ -753,8 +759,8 @@ theorem aggr2p22_16sh_qrom_128_pq
     hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth
     decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
 
-/-- **Unconditional 128-Bit PQ QROM-Q1 Soundness for `rec-2p22` (1 shard, Protocol `v7` inner).** -/
-theorem rec2p22_1sh_qrom_128_pq
+/-- **Conditional 128-Bit PQ QROM-Q1 Soundness for `rec-2p22` (1 shard, Protocol `v7` inner).** -/
+theorem rec2p22_1sh_qrom_128_pq_of_forge_implies_flip
     {fslots slots width : ℕ}
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
     (sys : System Goldilocks Digest64) (V_var : Variant Goldilocks GoldilocksExt5 Digest64)
@@ -790,11 +796,11 @@ theorem rec2p22_1sh_qrom_128_pq
     hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth
     decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
 
-/-- **Unconditional 128-Bit PQ QROM-Q1 Soundness for Endpoint 1 `ep1-v7-hop4`**
+/-- **Conditional 128-Bit PQ QROM-Q1 Soundness for Endpoint 1 `ep1-v7-hop4`**
 (8-ary `v7Ep1FriParams`, `lb = 4`, `q = 130`, `qpow = 28`, `θ = 287/1024`, `L = 14`):
 zero remaining numeric/system-size hypotheses; directly instantiates
 `qrom_soundness_v7_ep1_128` over Zhandry's compressed oracle. -/
-theorem ep1V7Hop4_qrom_128_pq
+theorem ep1V7Hop4_qrom_128_pq_of_forge_implies_flip
     {fslots slots width : ℕ}
     (sys : System Goldilocks Digest64)
     (V : Variant Goldilocks GoldilocksExt5 Digest64) (B : Bounds)
@@ -827,7 +833,7 @@ theorem ep1V7Hop4_qrom_128_pq
     decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
 
 /-- Sub-unit corollary for Endpoint 1 `ep1-v7-hop4`: `measProb Forge < 1` at `Q + Nv ≤ 2 ^ 128`. -/
-theorem ep1V7Hop4_qrom_128_pq_sub_one
+theorem ep1V7Hop4_qrom_128_pq_sub_one_of_forge_implies_flip
     {fslots slots width : ℕ}
     (sys : System Goldilocks Digest64)
     (V : Variant Goldilocks GoldilocksExt5 Digest64) (B : Bounds)
@@ -968,53 +974,53 @@ section AxiomAudit
 #guard_msgs in
 #print axioms Ix.Cert.Security.Pq128.ixVm2p23_4096sh_balance_lt_p
 
-/-- info: 'Ix.Cert.Security.Pq128.ixVm2p23_64sh_qrom_128_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Ix.Cert.Security.Pq128.ixVm2p23_64sh_qrom_128_pq
+/-- info: 'Ix.Cert.Security.Pq128.ixVm2p23_64sh_qrom_128_pq_of_forge_implies_flip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.ixVm2p23_64sh_qrom_128_pq_of_forge_implies_flip
 
-/-- info: 'Ix.Cert.Security.Pq128.ixVm2p23_64sh_qrom_128_pq_sub_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Ix.Cert.Security.Pq128.ixVm2p23_64sh_qrom_128_pq_sub_one
+/-- info: 'Ix.Cert.Security.Pq128.ixVm2p23_64sh_qrom_128_pq_sub_one_of_forge_implies_flip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.ixVm2p23_64sh_qrom_128_pq_sub_one_of_forge_implies_flip
 
-/-- info: 'Ix.Cert.Security.Pq128.ixVm2p23_4096sh_qrom_128_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Ix.Cert.Security.Pq128.ixVm2p23_4096sh_qrom_128_pq
+/-- info: 'Ix.Cert.Security.Pq128.ixVm2p23_4096sh_qrom_128_pq_of_forge_implies_flip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.ixVm2p23_4096sh_qrom_128_pq_of_forge_implies_flip
 
 /-- info: 'Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_balance_lt_p' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_balance_lt_p
 
-/-- info: 'Ix.Cert.Security.Pq128.ixVmC2p23_64sh_qrom_128_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Ix.Cert.Security.Pq128.ixVmC2p23_64sh_qrom_128_pq
+/-- info: 'Ix.Cert.Security.Pq128.ixVmC2p23_64sh_qrom_128_pq_of_forge_implies_flip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.ixVmC2p23_64sh_qrom_128_pq_of_forge_implies_flip
 
-/-- info: 'Ix.Cert.Security.Pq128.ixVmC2p23_64sh_qrom_128_pq_sub_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Ix.Cert.Security.Pq128.ixVmC2p23_64sh_qrom_128_pq_sub_one
+/-- info: 'Ix.Cert.Security.Pq128.ixVmC2p23_64sh_qrom_128_pq_sub_one_of_forge_implies_flip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.ixVmC2p23_64sh_qrom_128_pq_sub_one_of_forge_implies_flip
 
-/-- info: 'Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_qrom_128_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_qrom_128_pq
+/-- info: 'Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_qrom_128_pq_of_forge_implies_flip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_qrom_128_pq_of_forge_implies_flip
 
-/-- info: 'Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_qrom_128_pq_sub_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_qrom_128_pq_sub_one
+/-- info: 'Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_qrom_128_pq_sub_one_of_forge_implies_flip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_qrom_128_pq_sub_one_of_forge_implies_flip
 
-/-- info: 'Ix.Cert.Security.Pq128.aggr2p22_16sh_qrom_128_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Ix.Cert.Security.Pq128.aggr2p22_16sh_qrom_128_pq
+/-- info: 'Ix.Cert.Security.Pq128.aggr2p22_16sh_qrom_128_pq_of_forge_implies_flip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.aggr2p22_16sh_qrom_128_pq_of_forge_implies_flip
 
-/-- info: 'Ix.Cert.Security.Pq128.rec2p22_1sh_qrom_128_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Ix.Cert.Security.Pq128.rec2p22_1sh_qrom_128_pq
+/-- info: 'Ix.Cert.Security.Pq128.rec2p22_1sh_qrom_128_pq_of_forge_implies_flip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.rec2p22_1sh_qrom_128_pq_of_forge_implies_flip
 
-/-- info: 'Ix.Cert.Security.Pq128.ep1V7Hop4_qrom_128_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Ix.Cert.Security.Pq128.ep1V7Hop4_qrom_128_pq
+/-- info: 'Ix.Cert.Security.Pq128.ep1V7Hop4_qrom_128_pq_of_forge_implies_flip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.ep1V7Hop4_qrom_128_pq_of_forge_implies_flip
 
-/-- info: 'Ix.Cert.Security.Pq128.ep1V7Hop4_qrom_128_pq_sub_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Ix.Cert.Security.Pq128.ep1V7Hop4_qrom_128_pq_sub_one
+/-- info: 'Ix.Cert.Security.Pq128.ep1V7Hop4_qrom_128_pq_sub_one_of_forge_implies_flip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.ep1V7Hop4_qrom_128_pq_sub_one_of_forge_implies_flip
 
 /-- info: 'Ix.Cert.Security.Pq128.ixVm2p23_4096sh_qrom_128_of_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

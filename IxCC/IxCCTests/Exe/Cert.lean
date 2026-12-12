@@ -202,7 +202,14 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
     ["check-cert", s!"{stdinDir}/xor.ixe",
      "--root", s!"entry={xorTarget}", "--stdin", "--cert", xorCertFile.toString])
   expectEq a ccXor 0 s!"ixcc check-cert --stdin on emitted zero-RC stdin cert (XorZero): {ccXorOut}"
+  expect a (ccXorOut.contains "certification: replay-only" && ccXorOut.contains "No executable was checked")
+    "check-cert reports its scope without --stats"
   let xorBytes ← IO.FS.readBinFile xorExe
+  let (_, noExe) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["check-cert", s!"{stdinDir}/xor.ixe", "--root", s!"entry={xorTarget}",
+     "--stdin", "--cert", xorCertFile.toString, "--exe", xorExe.toString])
+  expectEq a noExe 2 "check-cert refuses --exe"
+  expect a ((← IO.FS.readBinFile xorExe) == xorBytes) "check-cert preserved the existing executable"
   let vgXor ← match verifyExeBytesGroundedBytes xorBytes with
     | .ok vg => pure vg
     | .error e => throw (IO.userError s!"verifyExeBytesGroundedBytes (XorZero): {e.render}")
@@ -227,6 +234,14 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
   checkHardenedLayout a "xor_stdin_cert" xorBytes vXor.coreSize
   let (vcXorOut, vcXor) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", xorExe.toString])
   expectEq a vcXor 0 s!"default grounded ixcc verify-exe (XorZero --stdin): {vcXorOut}"
+  expect a (vcXorOut.contains "ABI: stdin bytes" && vcXorOut.contains "#0 = " &&
+    vcXorOut.contains "#1 = " && vcXorOut.contains "no expected target" &&
+    vcXorOut.contains "no expected environment") "verify-exe reports grounded enum mapping and unpinned identities"
+  let (pinnedOut, pinnedCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["verify-exe", xorExe.toString, "--expect-target", xorTarget, "--expect-env", vXor.claim.env.toHex, "--stats"])
+  expectEq a pinnedCode 0 "pinned stdin verification"
+  expect a (pinnedOut.contains "unauthenticated root names" && !pinnedOut.contains "no expected")
+    "pinned verification distinguishes root labels from authenticated addresses"
   let nXorTamper ← tamperControls a "xor_stdin_cert" xorBytes vXor
   if o.run then
     runCheckedStdin a "xor_stdin_cert empty" xorExe [] ByteArray.empty 0 "#1\n" ""
@@ -515,8 +530,17 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let bnTrustLib : BigNatTrust := { trustedLib? := some bnTestLib }
   -- 8a. Mode `0x01` `--bignat --uncertified`: fails closed without trust anchor, succeeds with pinned digest / lib
   let fibBnExe := work / "fib_bignat_cert"
-  let cBn1 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--bignat", "--uncertified", "--bignat-lib", bnLibPath.toString, "--exe", fibBnExe.toString, "--embed-cert"]
+  let bnCert := work / "fib_bignat.cert.json"
+  let (bnOut, cBn1) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["compile", "--emit-cert", bnCert.toString, s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--bignat", "--uncertified", "--bignat-lib", bnLibPath.toString, "--exe", fibBnExe.toString, "--embed-cert"])
+  expect a (bnOut.contains "No source-to-object theorem" && !bnOut.contains "stuck-source")
+    "BigNat compile reports partial replay"
+  let (bnCheck, bnCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+     "--cert", bnCert.toString, "--uncertified", "--bignat-lib", bnLibPath.toString])
+  expectEq a bnCode 0 "BigNat check-cert with explicit library pin"
+  expect a (bnCheck.contains "No source-to-object theorem" && !bnCheck.contains "stuck-source")
+    "BigNat check-cert reports partial replay"
   expectEq a cBn1 0 "ixcc compile --bignat --uncertified --exe --embed-cert (fib)"
   let fibBnBytes ← IO.FS.readBinFile fibBnExe
   -- C-1 fail-closed default: without verifier-supplied trust anchor, verifyExeBytes & verify-exe MUST reject!
@@ -534,7 +558,9 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     | .ok v => pure v
     | .error e => throw (IO.userError s!"verifyExeBytes pinned-lib (fib --bignat): {e.render}")
   checkHardenedLayout a "fib_bignat_cert" fibBnBytes vFibBn.coreSize
-  let vcBn1Dig ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--uncertified", "--expect-bignat-digest", bnDig.toHex]
+  let (bnVerified, vcBn1Dig) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--uncertified", "--expect-bignat-digest", bnDig.toHex])
+  expect a (bnVerified.contains "No source-to-object theorem" && !bnVerified.contains "stuck-source")
+    "BigNat verify-exe reports partial replay"
   expectEq a vcBn1Dig 0 "ixcc verify-exe --uncertified --expect-bignat-digest (fib --bignat)"
   let vcBn1Lib ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
   expectEq a vcBn1Lib 0 "ixcc verify-exe --uncertified --bignat-lib (fib --bignat)"

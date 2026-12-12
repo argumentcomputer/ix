@@ -53,8 +53,36 @@ def refuse (addr : Address) (proof : ByteArray) : IO Unit :=
       only with `ix verify --aggregate --allow-legacy` and the --aiur-gl or --aiur-chain flags \
       it was produced with"
 
+/-- Limit proof input before parsing. Operators with larger proofs can raise
+the default explicitly. Invalid settings fail closed. -/
+def proofByteLimit : IO Nat := do
+  let some raw ← IO.getEnv "IX_MAX_PROOF_BYTES" | return 192 * 1024 * 1024
+  let some n := raw.toNat? | throw (IO.userError "IX_MAX_PROOF_BYTES must be a positive integer")
+  if n == 0 then throw (IO.userError "IX_MAX_PROOF_BYTES must be positive")
+  return n
+
+/-- Check size before allocation and bound every read on the open handle,
+including short reads, input streams and files that grow after the stat. -/
+def readProofFile (path : System.FilePath) (limit? : Option Nat := none) : IO ByteArray := do
+  let limit ← match limit? with
+    | some n => pure n
+    | none => proofByteLimit
+  let tooLarge := IO.userError s!"{path} exceeds the proof input limit of {limit} bytes (IX_MAX_PROOF_BYTES)"
+  if (← path.metadata).byteSize.toNat > limit then throw tooLarge
+  IO.FS.withFile path .read fun handle => do
+    let mut data := ByteArray.empty
+    repeat
+      let chunk ← handle.read (min (1024 * 1024) (limit - data.size + 1)).toUSize
+      if chunk.isEmpty then break
+      if data.size + chunk.size > limit then throw tooLarge
+      data := data ++ chunk
+    return data
+
+def readProofBytesAt (addr : Address) : IO ByteArray := do
+  readProofFile (← StoreIO.toIO (Store.storePath addr))
+
 def readProof (addr : Address) : IO Ixon.Proof := do
-  let bytes ← StoreIO.toIO (Store.read addr)
+  let bytes ← readProofBytesAt addr
   IO.ofExcept (Aggr.decodeAggregateWrapperAt addr bytes)
 
 /-- A 64-character content address loads from the store; other inputs are
@@ -63,7 +91,7 @@ select it as a path. File inputs do not require a store entry. -/
 def readProofInput (input : String) : IO (Address × Ixon.Proof) := do
   if let some addr := Address.fromString input then
     return (addr, ← readProof addr)
-  let bytes ← IO.FS.readBinFile input
+  let bytes ← readProofFile input
   let addr := Address.blake3 bytes
   let wrapper ← IO.ofExcept (Aggr.decodeAggregateWrapperAt addr bytes)
   return (addr, wrapper)

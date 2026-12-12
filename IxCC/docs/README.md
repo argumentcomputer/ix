@@ -3,8 +3,9 @@
 This guide indexes current contracts, plans and evidence. At Release 0.5.0
 (Lean `4.34.1`, `0` native externs, `4` required Nix checks, `9,446` proof +
 `641` grounding + `342` target-statement axiom fences, `94/94` `RootUse`
-capstones), the scalar, general plain-RC, `--opt`, `--bignat`, and `--stdin`
-recheck pipelines (`ixcc check-cert --stdin`, `ixcc verify-exe`), closed-world
+capstones), the scalar, general plain-RC, `--opt`, partial `--bignat`, and `--stdin`
+recheck pipelines (`ixcc check-cert --stdin` for object replay and
+`ixcc verify-exe` for executable bytes), closed-world
 defunctionalisation (P8), Phase B `IxMP` (`mulFast`), the Route D checker
 `IxCCCorrect.Ep1Bridge.Shipped`,
 certified-kernel front end, and `IxCCGrounding` are implemented. Documents for

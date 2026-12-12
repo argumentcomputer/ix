@@ -6665,6 +6665,19 @@ private def checkStarkKeyV6WireLimits {FieldTy : Type} [Field FieldTy] [Decidabl
   if !bad.isEmpty then
     throw s!"stark-key v6 wire format overflow (u16 limit {u16Max}): {bad.size} circuit(s) exceed limit: {", ".intercalate (bad.toList.take 8)}"
 
+/-- Certified IxVM grouping accepts logical chip names, including aliases.
+Check before folding onto physical representatives, so an obsolete profile
+cannot silently assign zero rows across a renamed program. -/
+def checkIxvmProfile (names : List String) (rows : Std.HashMap String Nat) :
+    Except String Unit := do
+  let chips := Std.HashSet.ofList names
+  let stale := rows.toList.filter (fun (name, _) => !chips.contains name)
+  unless stale.isEmpty do
+    throw s!"IxVM-C profile has {stale.length} stale names out of {rows.size}, including {stale.head?.map Prod.fst}. Refresh --profile-rows."
+
+#guard (checkIxvmProfile ["a", "b"] (Std.HashMap.ofList [("b", 12)])).isOk
+#guard !(checkIxvmProfile ["a"] (Std.HashMap.ofList [("b", 12)])).isOk
+
 /-- Shared deterministic chip-grouping resolver for certified per-chip builds
 (`compileTypedPackageCertifiedIO` and `--verify-pin`). Produces the exact `groups` list passed to
 `Aiur.Trace.exportPreparedPlanWithEncoding` and `Ix.Cert.ProgramBridge.buildFromExportPerChip`. -/
@@ -6680,6 +6693,9 @@ def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule
     IO (List (String × List String) × Option (Std.HashMap String ChipGroupMetrics)) := do
   let chips := artifact.system.chips.map fun c =>
     (c.name, c.numVars, c.sends.length, c.memory.length)
+  if l.entry == "IxVM::verify_claim" then
+    if let some rows := autoGroupProfile.rows? then
+      IO.ofExcept (checkIxvmProfile (artifact.unmerged.chips.map (·.name)) rows)
   let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
   let physChipList := physical.system.chips
   let physChips := physChipList.map fun c =>

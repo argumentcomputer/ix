@@ -1470,12 +1470,21 @@ def fixedIxvmExpectedDigest? (p : Cli.Parsed) (allowExternalOverride : Bool) : I
   else
     pure none
 
+/-- The fixed verifier skips the dynamic MEMSEG policy check because its key
+is constant. Apply the same predicate before resolving or exporting that key,
+including the cache-hit path used by `formal-keys --with-aggr-c`. -/
+def checkFixedIxvmMemseg (ixvmKey : ByteArray) : Except String Unit := do
+  let sys ← Ix.Cert.MultiStark.StarkKey.decodeRaw ixvmKey
+  if Ix.Cert.MultiStark.StarkKey.systemHasForbiddenMemseg sys then
+    throw "fixed IxVM verifying key contains a forbidden MEMSEG lookup"
+
 /-- The fixed-`kind = 0` `IxVM` verifying-key aggregation package specialized to
 `ixvmKey`, admitted from `--aggr-artifact` (with mandatory digest pin, when
 `allowExternalOverride = true`) or compiled and cached under `.lake/aiur` via
 `MultiStark.FixedIxvmKey`. -/
 def fixedIxvmAggregationArtifactPath (p : Cli.Parsed) (ixvmKey : ByteArray)
     (allowExternalOverride : Bool := true) : IO String := do
+  IO.ofExcept (checkFixedIxvmMemseg ixvmKey)
   if allowExternalOverride then
     if let some path ← fixedIxvmExternalArtifactPath? p then
       return path
@@ -1541,6 +1550,12 @@ def generatedName : FormalProver.Target → String
 `"aggregation"`, or `"aggregation-fixed"`), checking that any linked native executor was
 generated from exactly the selected program. -/
 def checkExecutorByName (name : String) (s : Selected) : IO Unit := do
+  if (← IO.getEnv "IX_AIUR_CIRCUIT_VERDICT") == some "1" then
+    let (executor, _, _) ← s.program.executor
+    unless executor == "interpreter" do
+      throw (IO.userError s!"{name} circuit verdict requires the interpreter, got {executor}")
+    IO.eprintln s!"[aiur] {name} executor interpreter (IX_AIUR_CIRCUIT_VERDICT)"
+    return
   if (← IO.getEnv "IX_PROVER_EXECUTOR") == some "interpreter" then
     IO.eprintln s!"[aiur] {name} executor interpreter (IX_PROVER_EXECUTOR)"
     return
@@ -2027,7 +2042,7 @@ def loadPinnedFixedCompiledAggrVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat
 /-- Read a persisted proof wrapper from the store at `addr`, checking that its
 bytes hash to `addr` before decoding. -/
 def readProofAt (addr : Address) : IO Ixon.Proof := do
-  let bytes ← StoreIO.toIO (Store.read addr)
+  let bytes ← Compression.readProofBytesAt addr
   let actual := Address.blake3 bytes
   if actual != addr then
     throw (IO.userError s!"proof store object {addr} hashes to {actual}")
@@ -2035,7 +2050,7 @@ def readProofAt (addr : Address) : IO Ixon.Proof := do
 
 def readProofFileOrStore (pathOrHex : String) : IO Ixon.Proof := do
   if ← System.FilePath.pathExists pathOrHex then
-    IO.ofExcept (Ixon.Proof.de (← IO.FS.readBinFile pathOrHex))
+    IO.ofExcept (Ixon.Proof.de (← Compression.readProofFile pathOrHex))
   else if let some addr := Address.fromString pathOrHex then
     readProofAt addr
   else
@@ -2225,7 +2240,11 @@ def one (p : Cli.Parsed) (selected : Selected) (options : HostOptions)
       let code := outcome.status
       let plan := outcome.plan
       let report ← if wants then IO.ofExcept (Json.parse outcome.report) else pure Json.null
-      if wants && code == 0 && (report.getObjVal? "execution_statistics").toOption.isNone then
+      if let some planned := plan then
+        if !planned.fits then
+          let estimate := max planned.generationPeakBytes planned.provingPeakBytes
+          IO.eprintln s!"{label}: plan exceeds the available budget. Estimated peak {estimate} bytes, host budget {options.ram} bytes. Check --max-ram and --jobs."
+      if wants && code == 0 && (plan.map (·.fits)).getD true && (report.getObjVal? "execution_statistics").toOption.isNone then
         throw (IO.userError "successful execution returned no circuit statistics")
       let report ← if wants then IO.ofExcept (Aiur.enrichExecutionReport report) else pure report
       if let some flag := p.flag? "stats-out" then
@@ -2433,6 +2452,11 @@ def run (p : Cli.Parsed) (prove : Bool) : IO UInt32 := do
     checkCompiledProvingIdentity p selected
   let mode := if prove && !p.hasFlag "exec-only" then "prove"
     else if prove || p.hasFlag "ram-budget" then "plan" else "execute"
+  if mode != "prove" && !p.hasFlag "plan-only" then
+    if (← IO.getEnv "IX_AIUR_CIRCUIT_VERDICT") == some "1" then
+      IO.eprintln "Execution only. Deferred assertion checks requested. No proof is verified."
+    else
+      IO.eprintln "Execution only. Circuit-only assertions are skipped. Set IX_AIUR_CIRCUIT_VERDICT=1 to enforce them. No proof is verified."
   match ixe, manifest with
   | some ixe, some manifest =>
     match selected with
@@ -2485,14 +2509,14 @@ def verifyPinnedDefaultBinding {Sys : Type} (ixvmKey : ByteArray)
   let bytes ← match source? with
     | some path =>
       if ← System.FilePath.pathExists path then
-        IO.FS.readBinFile path
+        Compression.readProofFile path
       else if let some addr := Address.fromString path then
-        StoreIO.toIO (Store.read addr)
+        Compression.readProofBytesAt addr
       else
         throw (IO.userError s!"pinned default-table binding proof not found: {path}")
     | none =>
       try
-        StoreIO.toIO (Store.read pinnedDigest)
+        Compression.readProofBytesAt pinnedDigest
       catch _ =>
         throw (IO.userError s!"tools/formal-aiur.keys pins default-table binding proof \
           {pinnedDigest}, but it was not found in ~/.ix/store/ (supply --binding-proof \
@@ -2526,6 +2550,13 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
   let manifest := (p.flag? "ixes").map (·.as! String)
   let shard := (p.flag? "shard").map (·.as! Nat)
   let bindingProof? := (p.flag? "binding-proof").map (·.as! String)
+  let partitionOnly := p.hasFlag "partition-only"
+  if partitionOnly && (!proofs.isEmpty || ixe.isNone || manifest.isNone || bindingProof?.isSome) then
+    IO.eprintln "--partition-only requires --ixe and --ixes without proof arguments or --binding-proof"
+    return 1
+  if proofs.isEmpty && !partitionOnly then
+    IO.eprintln "expected a proof address (use --partition-only for an off-circuit partition check)"
+    return 1
   let assumeBinding := bindingProof?.isSome
   let mut expected : Array Ix.Claim := #[]
   let mut envCtx? : Option Ix.ClaimContext := none
@@ -2554,7 +2585,8 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
       throw (IO.userError "--shard/--record requires --ixe and --ixes")
   | _, _ => throw (IO.userError "formal partition verification requires both --ixe and --ixes")
   if proofs.isEmpty then
-    if expected.isEmpty then IO.eprintln "expected a proof address"; return 1
+    if expected.isEmpty then IO.eprintln "the manifest selects no nonempty shard"; return 1
+    IO.println "Partition coverage checked off circuit. No proof was verified."
     for claim in expected do IO.println s!"CheckEnv claim digest: {Address.blake3 (Ix.Claim.ser claim)}"
     return 0
   -- a partition with no claim binds no proof to a shard: refuse rather than accept any proof

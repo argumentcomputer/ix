@@ -851,7 +851,8 @@ def retryLaterEnv (env0 : Env) : Env × Addr := Id.run do
 The first inline round lists `main` (callees `k`, `pi` and every `bᵢ`, each over
 2,100 nodes, which `main`'s walk copies past the walk's copy budget) and each
 `bᵢ` (callee `h`, 53 nodes). The re-run refuses the round, so without the retry
-the rounds end and nothing is inlined. Dropping `main` (`r'`) passes `Step.run`
+that phase ends without inlining. Specialization in the next phase enables
+a different round. Dropping `main` (`r'`) passes `Step.run`
 within `Anf.maxBackWork`, while shrinking `r'` β-reduces each `bᵢ`'s 61-node
 local function at the 32 applications the four inlined calls to `h` brought in,
 taking the whole program past `Anf.maxBackWork`, which `checkGlobalNodes`
@@ -881,11 +882,16 @@ def retryLater (a : Assert) : IO String := do
   -- the mechanism, step by step on the program the first round is proposed on
   let p := cfg.budgets.shrink.params
   if let some t0 := t0 then
-    expect a (t0.cert.steps.all fun | .inline _ => false | _ => true)
-      "retryLater: without the retry an inline round was taken"
+    let initial := t0.cert.steps.takeWhile fun | .specialize _ => false | _ => true
+    expect a (initial.all fun | .inline _ => false | _ => true)
+      "retryLater: without the retry an inline round was taken before specialization"
+    expect a (t0.cert.steps.any fun | .inline _ => true | _ => false)
+      "retryLater: specialization did not enable later inlining"
     let P0 ← IO.ofExcept (Anf.Pipeline.run { t0.cert with steps := t0.cert.steps.take 2 } lam)
     let r := Anf.Inline.produce cfg.budgets.inline P0
     expect a (!(Anf.Pipeline.Step.run p (.inline r) P0).isOk) "retryLater: the re-run accepts the first round"
+    expect a (Anf.Pipeline.takeRound { cfg.budgets with retryInline := false } P0 r).isNone
+      "retryLater: takeRound salvaged the rejected round with retry disabled"
     let r' := r.filter fun e => (Anf.Pipeline.Step.run p (.inline [e]) P0).isOk
     expect a (r'.length + 1 == r.length) s!"retryLater: the re-run refuses {r.length - r'.length} callers alone, expected one"
     match Anf.Pipeline.Step.run p (.inline r') P0 with

@@ -23,6 +23,11 @@ The shard proofs alone compose only with the proof file (`ix verify --ixes
 claim in its place, or with the proof file corrupted, and without it the
 aggregate refuses them.
 
+The proof fixtures contain the non-string synthesized primitives and no
+string literals. A separate execution-only comparison keeps the original
+closures with String and String.ofList under test on both backends. IxVM-C
+rejects the last shard of each expanded closure. IxVM-A executes every shard.
+
 The two aggregates take minutes of recursion and about 190 GB, so `run`
 (`aggregate-binding-reuse`) is a manual runner. `cli` (`binding-proof-cli`)
 is the same flow without the two aggregates and their verification: the
@@ -44,13 +49,15 @@ open LSpec
     data, which IxVM refuses, over a block it could not install), compiled,
     with the default role binding's section and nothing else: no role records
     or evidence, which a claim that assumes its binding never reads. -/
-private def boundClosure (leanEnv : Lean.Environment) (names : Array Lean.Name) :
+private def boundClosure (leanEnv : Lean.Environment) (names : Array Lean.Name)
+    (includeStrings : Bool) :
     IO Ixon.Env := do
   for n in names do
     unless leanEnv.constants.contains n do
       throw (IO.userError s!"{n} is not in the test environment")
-  let closure := IxVM.ClaimHarness.collectCertifiedClosure
-    (names ++ IxVM.ClaimHarness.synthesizedPrimNames) leanEnv
+  let prims := IxVM.ClaimHarness.synthesizedPrimNames.filter fun n =>
+    includeStrings || (n != `String && n != `String.ofList)
+  let closure := IxVM.ClaimHarness.collectCertifiedClosure (names ++ prims) leanEnv
   let out ← IO.ofExcept (← Ix.CompileM.compileCertified leanEnv closure)
   let bytes ← IO.ofExcept Ix.Kernel.Reader.defaultTableBytes
   let address ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
@@ -148,15 +155,46 @@ private def claimSet (exe : String) (home dir : System.FilePath) (label : String
     (s!"{label}: the default IxVM-C root is refused when verified under --ixvm-a",
       crossBackendRejected)]
 
-/-- Build the role-bearing environment and the two bound-closure claim
-    environments from `Init` alone, so `leanEnv` is released before any `ix`
-    prover subprocess runs. -/
-private def prepareEnvs : IO (Ixon.Env × Ixon.Env × Ixon.Env) := do
+/-- Successful shard executions print one claim digest each. Compare the
+successful prefix and require the specific verifier rejection on the last
+shard. A failure to load either artifact must fail the control. -/
+private def stringControl (exe : String) (home dir : System.FilePath)
+    (label : String) (env : Ixon.Env) (shards : Nat) : IO (Array (String × Bool)) := do
+  let ixe := dir / s!"{label}.ixe"
+  let ixes := dir / s!"{label}.ixes"
+  IO.FS.writeBinFile ixe (← IO.ofExcept (Ixon.serEnv env))
+  let sharded ← ix exe home #["shard", ixe.toString, "--shards", toString shards,
+    "--out", ixes.toString]
+  if sharded.exitCode != 0 then return #[(s!"{label}: ix shard", false)]
+  let args := #["prove", "--ixe", ixe.toString, "--ixes", ixes.toString,
+    "--assume-binding", "--exec-only"]
+  let compiled ← ix exe home args
+  let handwritten ← ix exe home (args.push "--ixvm-a")
+  let digests := fun (out : IO.Process.Output) => (lines out.stdout).filterMap fun line => do
+    let json ← (Lean.Json.parse line).toOption
+    let digest ← (json.getObjVal? "claim_digest" >>= Lean.Json.getStr?).toOption
+    guard (isAddressHex digest)
+    return digest
+  let expected := digests handwritten
+  return #[
+    (s!"{label}: IxVM-A executes every shard",
+      handwritten.exitCode == 0 && expected.length == shards),
+    (s!"{label}: IxVM-C rejects the last shard of the full string closure",
+      compiled.exitCode == 1 && digests compiled == expected.take (shards - 1) &&
+      compiled.stderr.contains s!"shard {shards - 1} (" &&
+      compiled.stderr.contains "IxVM::verify_claim rejected (got=0x0 (0), expected=0x1 (1))")]
+
+/-- Build the role-bearing environment and the bound closures from Init
+before starting any prover subprocess. The two proof sets differ exactly
+by id and Nat.add_zero. Neither declaration uses a string literal. -/
+private def prepareEnvs : IO (Ixon.Env × Ixon.Env × Ixon.Env × Ixon.Env × Ixon.Env) := do
   let leanEnv ← getCompileEnv #[`Init]
   let roles ← IxVM.ClaimHarness.loadSharedIxonEnv #[] leanEnv
-  let leftEnv ← boundClosure leanEnv #[``id]
-  let rightEnv ← boundClosure leanEnv #[``Nat.add_zero]
-  pure (roles, leftEnv, rightEnv)
+  let leftEnv ← boundClosure leanEnv #[``id] false
+  let rightEnv ← boundClosure leanEnv #[``Nat.add_zero] false
+  let fullLeft ← boundClosure leanEnv #[``id] true
+  let fullRight ← boundClosure leanEnv #[``Nat.add_zero] true
+  pure (roles, leftEnv, rightEnv, fullLeft, fullRight)
 
 /-- The flow, with the two aggregates and their verification when `aggregate`;
     `name` labels the report. -/
@@ -166,10 +204,12 @@ def runWith (name : String) (aggregate : Bool) : IO UInt32 := do
     IO.eprintln s!"{ixExe} missing — run `lake build ix` first"
     return 1
   let exe := (← IO.FS.realPath ixExe).toString
-  let (roles, leftEnv, rightEnv) ← prepareEnvs
+  let (roles, leftEnv, rightEnv, fullLeft, fullRight) ← prepareEnvs
   let home ← IO.FS.createTempDir
   let dir ← IO.FS.createTempDir
   try
+    let controlLeft ← stringControl exe home dir "left-string" fullLeft 1
+    let controlRight ← stringControl exe home dir "right-string" fullRight 2
     -- The binding proof, from an environment that carries the roles and the
     -- records they are validated against.
     let rolesIxe := dir / "roles.ixe"
@@ -188,7 +228,7 @@ def runWith (name : String) (aggregate : Bool) : IO UInt32 := do
     let right ← claimSet exe home dir "right"
       rightEnv 2 bindingProof aggregate (traceShards := true)
     LSpec.lspecMain (describe name do
-      for (label, ok) in left ++ right do
+      for (label, ok) in controlLeft ++ controlRight ++ left ++ right do
         itBool label ok) []
   finally
     IO.FS.removeDirAll home

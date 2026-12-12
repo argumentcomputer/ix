@@ -7,9 +7,13 @@
 
 ## Role in the Architecture
 
-1. **Independent Non-Circular Soundness Proof:** `IxVMRefinement/` proves end-to-end
-   soundness of `IxVM::verify_claim` (`IxVMRefinement.Endpoint.{ComposedResidual,ConditionalShards}`)
-   directly against `IxCK` and `Aiur`, with zero dependency on `IxCC` or `IxCCAiur`.
+1. **Handwritten circuit scope.** `IxVM.Refinement.Endpoint.circuitComposed` requires two
+   accepted circuit runs, one for the typing claim and one for the same table's binding
+   claim. It gives a model of the claimed records' environment in every set theory or
+   a BLAKE3 collision. It establishes neither Lean kernel typing nor acceptance by IxCK.
+   A single `ix verify --ixvm-a` typing proof leaves the binding premise open unless a
+   corresponding binding proof is also verified. Applying the circuit theorem to
+   verifier acceptance also requires the verifier-to-circuit link.
 2. **Machine-Checked TCB Disjointness (`Scripts/CheckTcbDisjointness.lean`):**
    - **Fence 1 (Forward):** **0** direct and **0** transitive imports from `IxVM/` or
      `IxVMRefinement/` into `IxCC*` or `IxCCAiur*`.

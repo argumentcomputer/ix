@@ -126,8 +126,8 @@ private def verifyCheckEnvBackingProof (input : String) : IO (Address × Address
   unless isShrunk || isAggr || isDirect do
     throw <| IO.userError s!"proof {proofAddr} has an unsupported envelope for `ix margin verify --proof` \
       (expected IXAIUR2, IXAGGR2, or IXSTARK6)"
-  -- Ensure the wrapper is persisted at its content address in the store only if already stored,
-  -- or verify directly in-process via `VerifyCmd` / `FormalAggregate` without mutating the store.
+  -- Aggregate and compact files are verified from the already decoded bytes.
+  -- The direct verifier rechecks the content address in the store.
   let cliArgs : List String :=
     if isAggr then ["--aggregate", toString proofAddr]
     else [toString proofAddr]
@@ -135,6 +135,13 @@ private def verifyCheckEnvBackingProof (input : String) : IO (Address × Address
     | .ok (_, p) => pure p
     | .error _ => throw <| IO.userError "internal verify parse error for backing CheckEnv proof"
   BatchVerifier.select parsed
+  if isShrunk || isAggr then
+    -- Match FormalAggregate.verify's policy check before loading any proving
+    -- artifact. Recheck with the selected key and route below.
+    let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
+    let route : ClaimPolicy.Route := if isShrunk then .compiledCompressed (zk := isZk)
+      else .compiledAggregated
+    let _ ← ClaimPolicy.admit parsed wrapper.claim (route := route)
   if isShrunk then
     let vctx ← FormalAggregate.verifyContext parsed
     let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
@@ -143,6 +150,7 @@ private def verifyCheckEnvBackingProof (input : String) : IO (Address × Address
     unless rc == 0 do
       throw <| IO.userError s!"backing shrunk STARK proof {proofAddr} failed verification"
   else if isAggr then
+    FormalAiur.checkDevKeysIxvmGuard parsed
     let vctx ← FormalAggregate.verifyContext parsed
     let _ ← ClaimPolicy.admit parsed wrapper.claim (route := vctx.route false)
     FormalAggregate.verifyAggrWrapper vctx wrapper
@@ -368,7 +376,7 @@ def marginVerifyCmd : Cli.Cmd := `[Cli|
 
   FLAGS:
     root : String; "Trusted 64-hex canonical Merkle root."
-    proof : String; "Committed CheckEnv proof (64-hex store address or proof file) supplying the root (verify the shared STARK once with `ix verify`)."
+    proof : String; "Verify the backing CheckEnv proof and use its root. Accepts a store address or an aggregate or compact proof file. Direct proofs must be stored."
     table : String; "Validated margin export table JSON (supplies root if --root omitted, and resolves --const)."
     leaf : String; "64-hex constant address being proved included (required unless --const or --embed-leaf is given)."
     const : String; "Lean constant name to resolve to a 64-hex leaf via --table or --ixe."

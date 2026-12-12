@@ -92,7 +92,8 @@ open IxCC.AiurBackend.TypedBackward
 open IxCC.AiurBackend.BigNatLower
   (BigNatPlan BigRep BLowerM coerceBigE lowerProgramWithBigNat)
 open IxCC.AiurBackend.BigNatWholeProof
-  (BigLoweredWorld BigBoundHook BigBoundHookCap BigPtrEqClockBudgetOn BigPtrEqClockBudgetRelative
+  (GuardedBoundHookCap GuardedHookBelow bFunSoundN_of_bCodeSound_guarded eval_tCodeBigE_sound_N_guarded
+   BigLoweredWorld BigBoundHook BigBoundHookCap BigPtrEqClockBudgetOn BigPtrEqClockBudgetRelative
    RelClockBound HeapBelow BTVR BTVRs bigFast paramBigReps retBigRep varBigRep bigCoreProgram
    firValCtorDepth bigProgramState_of_lowered bFunSoundN_of_bCodeSound_cap
    eval_tCodeBigE_sound_N_cap typed_backward_sound_big_bound_cap
@@ -342,6 +343,53 @@ theorem typed_backward_sound_big_bound_nonempty_relative_below {P : Program} {ce
     bFunSoundN_of_bCodeSound_cap fc lw ps hbc hbudOn hHookCap (Nat.le_refl maxDepth)
       (fun d' hd' => eval_tCodeBigE_sound_N_cap fc lw ps hbc hbudOn hHookCap d' (Nat.le_of_lt hd'))
       d hd f fd hfun hsz vs ws h r h' hbtvrs hvsOk evN hBelow
+  exact ⟨k, v, hk, by rw [IxCC.Fir.run_eq]; exact hcall, hbtvr⟩
+
+/-- The guarded hook suffices at an unbound entry. The backward simulation
+establishes the call invariant for internal invocations of bound functions. -/
+theorem typed_backward_sound_big_bound_nonempty_relative_below_guarded {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {lp : LoweredProgram} {plan : BigNatPlan}
+    {boundFids : List FunId} {world : World F}
+    (fc : FieldCompatible64 F)
+    (lw : BigLoweredWorld P cert sched lp plan world boundFids)
+    (hne : plan.isEmpty = false)
+    (hbc : bigCoreProgram P cert plan = true)
+    {d bindSlope bindSlack ptrSlope ptrSlack valCap maxDepth : Nat} {H : Heap F}
+    (hbud : BigPtrEqClockBudgetRelative P cert sched plan ptrSlope ptrSlack)
+    (hcap : ∀ (dId : Nat) (v : Fir.Val) (w : SourceValue F),
+      (bigFast P cert).isPtrData dId = true →
+      BTVR P cert plan (bigFast P cert) H (.base (.data dId)) v w →
+      firValCtorDepth v ≤ valCap)
+    (hBound : GuardedHookBelow P cert plan world boundFids (some (bindSlope, bindSlack)) maxDepth)
+    (hd : d + 1 ≤ maxDepth)
+    {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size)
+    {vs : List Fir.Val} {ws : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hUnbound : f ∉ boundFids)
+    (hBelow : Heap.Extends h' H)
+    (hbtvrs : BTVRs P cert plan (bigFast P cert) h
+      (paramBigReps cert plan (bigFast P cert) f fd) vs ws)
+    (hvsOk : ValsOk cert dummyEnc (cert.fn f).params vs)
+    (evN : EvalFnN world d (qualified (funName f)) ws h r h') :
+    ∃ k v,
+      k ≤ (bindSlope + 1) * (d + 1) + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
+      Fir.run P k f vs = .ok v ∧
+      BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) f) v r := by
+  obtain ⟨ps⟩ := bigProgramState_of_lowered lw.lowered hne
+  set slack : Nat := Nat.max bindSlack (ptrSlope * valCap + ptrSlack)
+  have hbudOn : BigPtrEqClockBudgetOn P cert sched plan (some H) (some (bindSlope, slack)) :=
+    bigPtrEqClockBudgetOn_of_relative hne hbud hcap (Nat.le_max_right _ _)
+  obtain ⟨guard, hAllowed, hHook⟩ := hBound
+  have hHookCap : GuardedBoundHookCap P cert plan world boundFids (some (bindSlope, slack))
+      maxDepth guard := by
+    intro g hg gd hfd hgSz d' hdLt args ws' h1 r1 h2 reps ok ev allowed
+    obtain ⟨k, v, hk, hcall, hres⟩ :=
+      hHook g hg gd hfd hgSz d' hdLt args ws' h1 r1 h2 reps ok ev allowed
+    exact ⟨k, v, RelClockBound.mono_params (Nat.le_refl _) (Nat.le_max_left _ _) hk, hcall, hres⟩
+  obtain ⟨k, v, hk, hcall, hbtvr⟩ :=
+    bFunSoundN_of_bCodeSound_guarded fc lw ps hbc hbudOn guard hHookCap (Nat.le_refl maxDepth)
+      (fun d' hd' => eval_tCodeBigE_sound_N_guarded fc lw ps hbc hbudOn guard hHookCap d'
+        (Nat.le_of_lt hd'))
+      d hd f fd hfun hsz vs ws h r h' hbtvrs hvsOk evN hBelow (hAllowed f hUnbound vs)
   exact ⟨k, v, hk, by rw [IxCC.Fir.run_eq]; exact hcall, hbtvr⟩
 
 /-- Private helper mirroring `BigNatChainBridge.unpack_entryBig_nonempty` for arbitrary `boundFids`. -/

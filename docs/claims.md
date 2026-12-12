@@ -1,6 +1,9 @@
 # Claims, Proved Theorems, and Named Assumptions
 
-Every proof accepted by `ix verify` prints its claim kind, subject, the theorem (if any) that covers it, and the assumptions under which that theorem applies. This page documents the claim catalog, default fail-closed verification policy, proved theorems, and explicit trust boundaries for Ix 0.5.
+`ix verify` reports the claim kind, subject and the scope of the check it ran.
+A related theorem can require additional evidence. A `theorem: none` line
+means the verification run does not establish those preconditions.
+Section 2 links the declarations and their binder inventory.
 
 ## 1. Claim Kinds and Default Policy
 
@@ -14,23 +17,36 @@ All other claim classes and relaxations require an explicit flag and print a war
 
 | Claim / Condition | What it asserts | Default `ix verify` | Opt-in flag |
 |---|---|---|---|
-| `Check` / `CheckEnv` (unconditional, default table) | Constant or Merkle-rooted env type-checks under Ix kernel rules | **Accepted** | — |
+| `Check` / `CheckEnv` (unconditional, default table) | Constant or Merkle-rooted environment checked under Ix rules. Full two-run validity also needs an accepted binding proof. | **Accepted by policy** | — |
 | `Binding` (`ix prove-binding`) | Role table meets this build's `Ix.SpecDigest` | Refused standalone; accepted via `--binding-proof` | `--allow-binding-claim` |
 | `Catalog` (`ix aggregate --ixc`) | Multi-toolchain bundle of member claims | Accepted with `--aggregate --ixc` (member policies enforced) | per-member `--allow-*` |
 | Custom role binding (without `--binding-proof`) | Non-default role table or custom literal class | **Refused** | `--allow-custom-binding` |
 | Extra axioms beyond standard three | Environment relies on additional axioms | **Refused** | `--allow-axioms` |
 | Assumed binding (`--assume-binding`) | Binding checked separately, not discharged here | **Refused** | `--allow-assumed-binding` |
 | Conditional typing assumptions (`--asm`) | Typing modulo an undischarged assumption tree | **Refused** | `--allow-assumptions` |
-| `Eval` (`ix claim eval`) | Reduction / normal-form equality (no typing theorem) | **Refused** | `--allow-eval-claim` |
+| `Eval` (`ix claim eval`) | Definitional equality on the handwritten route with an accepted binding run. No normal-form guarantee. | **Refused** | `--allow-eval-claim` |
 | `Contains` (`ix claim contains`) | Leaf membership in a Merkle tree (no typing theorem) | **Refused** | `--allow-contains-claim` |
 | `Reveal` (`ix claim reveal`) | Field projection of a committed constant (no typing theorem) | **Refused** | `--allow-reveal-claim` |
 | Dynamic linking (Tier-1 `DynamicLinkStatement` `0xE8 0x0D` / Mode-3a `LinkedClaim` validators `12`/`13`) | External circuit execution or Mode-3a eval bridge (host-validated `--dynamic-vk` required) | **Refused** | `--allow-dynamic-circuit` / `--allow-linked-circuit` + `--dynamic-vk` |
 | Legacy pairing proofs (`IXL3BN1`/`IXL3BL1`, `--aiur-gl`, `--aiur-chain`; grouped under `ix legacy`) | BN254 (~100b exTNFS) / BLS12-381 (~113.4b Cheon) KZG/PLONK demonstrations (0b PQ) | **Refused** | `--allow-legacy` |
 
+The compiler's role table is untrusted input. `roleBindingError` checks
+internal agreement with the published names. A partial table gets its own
+binding digest even if every included role agrees with the default. IxCK
+checks the binding, prelude pins, literal-support pins and role evidence in
+artifact admission. For circuit claims, `ix verify` compares the context
+digest to the default or checks an explicit binding proof for a custom table
+under the selected policy.
+
+The release key list contains no `binding` or `binding-c` proof digest. Default
+digest equality alone does not establish the second run. For full two-run
+coverage, supply a matching `--binding-proof` and confirm the verifier reports
+that it discharged the binding. A binding environment alone cannot do so.
+
 Separate non-STARK or auxiliary claim tools in Ix 0.5:
 
-- **Host admission receipts (`IXHC` v1):** produced by standalone `ixck check --host-out` and replayed by `ixck verify-host` (`ix check-lean` / `ix verify-host` remain one-release deprecated aliases); see [host-admission.md](host-admission.md).
-- **Frontend elaboration claims (`ix elab`, `ElabClaim` `0xE8 0x0B | 04 03`):** deterministic parsing/elaboration commitments across four kinds (`parseOnly`, `alphaEnv`, `ixonEnv`, `singleConst`), backed by 4/4 certified `VerifyParams` frontend circuits (`IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean`); logical soundness of elaborated terms comes from composing `outputAddr` into `IxVM` / `IxCK`.
+- **Host admission receipts (`IXHC` v1 by default, v2 with explicit opt-in):** produced by standalone `ixck check --host-out` and replayed by `ixck verify-host` (`ix check-lean` / `ix verify-host` remain one-release deprecated aliases); see [host-admission.md](host-admission.md).
+- **Frontend elaboration commitments** use `Ixon.ElabClaim` (`0xE8 0x0B`). `ix elab --verify-claim` reruns Ix's native frontend for `parseOnly`, `alphaEnv`, `ixonEnv` or `singleConst`. A match establishes no typing judgment or agreement with Lean. The four certified frontend circuits in `IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean` are separate. No shipped verifier accepts an elaboration STARK, and `ix verify` reserves that tag.
 - **Margin inclusion proofs (`ix margin <export|prove|verify>`):** 257-byte BLAKE3 Merkle inclusion proofs over curated 256-constant export tables (≤ 262 bytes) anchored to a verified `CheckEnv` STARK root.
 
 ## 2. Machine-Checked Theorems
@@ -39,18 +55,87 @@ Every theorem listed below is checked by Lean 4 using **only** the standard thre
 
 | Layer | Headline Theorem(s) | Module | What it proves |
 |---|---|---|---|
-| **Certified Kernel (`IxCK`)** | `Ix.Kernel.model_exists`, `Ix.Kernel.model_exists_cfg`, `Ix.Kernel.Admission.checkBytes_has_model`, `Ix.Kernel.Admission.checkBytes_no_proof_of_False`, `Ix.Kernel.Admission.checkBytesTiered_has_model` | `IxCK/Kernel/MainTheorem.lean`, `IxCK/Kernel/Admission/Theorems.lean`, `IxCK/Kernel/Admission/TierTheorems.lean` | Every Ixon environment accepted by `checkBytes` has a set-theoretic model in every `Ix.Kernel.SetTheory V` and contains no constant of `False`'s role key. |
+| **Certified Kernel (`IxCK`)** | `Ix.Kernel.model_exists`, `Ix.Kernel.model_exists_cfg`, `Ix.Kernel.Admission.checkBytesWith_no_empty_type`, `Ix.HostAdmission.Checked.no_empty_type`, `Ix.HostAdmission.Checked.tierTyped_readTier` | `IxCK/Kernel/MainTheorem.lean`, `IxCK/Kernel/Admission/Theorems.lean`, `Ix/HostAdmission/Theorems.lean` | For each `Ix.Kernel.SetTheory V` the logical environment has a model in which every denoted stored type is nonempty. `Consistent` alone excludes the literal `False` type. The separate tier is typed against its decoded declarations. |
 | **Lean-to-Ixon Compiler** | `Ix.Cert.ReaderStreamsTrace.compileCorrect` (`Ix.Cert.CompileCorrect`) | `Ix/Cert/CompileCorrect.lean`, `Ix/Cert/CompileCorrectProof.lean` | Partial correctness of pure `Ix.Cert.compileReport`: quotient-Source acceptance and clean compile imply reference Ixon acceptance (`IxonAcceptsRef`), injective name renaming (`RenamesSource`), and value-model preservation (`CommutesStrong`). |
 | **IxVM-A (Independent-TCB Aiur-Authored, `--ixvm-a`)** | `IxVM.Refinement.Endpoint.circuitComposed` | `IxVM_A_Refinement/Endpoint/ComposedResidual.lean` | End-to-end refinement from an accepted IxVM-A circuit trace to `Ix.Kernel.model_exists` (for unconditional `Check` / `CheckEnv` claims paired with a `Binding` claim). |
-| **IxVM-C (Default Certified Compiled) & 4/4 Frontend E2E** | `Refine.EndToEnd.CompiledIxVMClosureManifest` (**260 roots**, `57,896` constants, SHA-256 `0147d93f...`, across `Refine.EndToEnd.CompiledIxVM128`, `Refine.EndToEnd.CompiledIxVMAggrE2E`, `Refine.EndToEnd.CompiledIxVMOuterE2E`, `Refine.EndToEnd.CompiledIxVMOuterExtract`, `Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E`, `Refine.EndToEnd.FrontendMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMDlcOuterE2E`, `Refine.EndToEnd.CompiledIxVMDlcWitness`, `Refine.EndToEnd.CompressWrapMultiHopE2E`, `Refine.EndToEnd.ShippedCompressWrapMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMOuterQrom`, `Refine.EndToEnd.CompiledIxVMFullQrom`, `Refine.EndToEnd.CompiledIxVMShippedOuterQrom`, `IxCCAiur.Frontend.CompiledEndToEnd`) | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean`, `IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean` | Zero-`hDepth` 124b/123b classical byte-ROM (bits of hashing work) and ideal-sponge standard-QRO (~61.5b full-cap / 64.0b concrete `ixvm-2p23` single-proof; ~60.0b/62.5b 8-hop explicit-chain union, in quantum oracle queries) soundness across all 4/4 Frontend circuits, compiled `IxVM-C`, both production aggregators, concrete `FibCert` Shape-17 DLC witness, and 1..8-hop (`MAX_AIUR_HOPS = 8`) constructive `LeanTiling2V1` / `CompressWrap` / `FixedHop` outer STARKs (`VSet.{u}` `no-False`). |
-| **Multi-STARK Batch (Inner `v6`)** | `Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight`, `Ix.Cert.Security.guardedField_soundness_133`, `Ix.Cert.Security.guardedMemo_soundness_133` | `Ix/Cert/MultiStark/PinnedSoundness.lean`, `Ix/Cert/Security/GuardedField.lean` | Full-cap field balance has $\varepsilon_{\text{rbr}} \le \tfrac{3}{4}\cdot 2^{-128}$ ($\theta = 569/1024, L=5$). Under the fixed-trace inner shape, degree, shard and row gates the round term tightens to $\tfrac{3}{4}\cdot 2^{-133}$ ($\theta = 553/1024, L=7$). The linked program's integer memo check follows under Ix's message and row policy. |
-| **Outer STARK (`IXSTARK6` v3, 1..8 hops)** | `Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict`, `Ix.Cert.MultiStark.OuterCompact.outerVerify_sound`, `Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7`, `Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7`, `Ix.Cert.ProgramBridge.outerVerify_tiling2Single_sound_of_outerVerify`, `Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_sound_of_outerCompactStrict`, `Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124_ep1` | `Ix/Cert/MultiStark/OuterCompact.lean`, `Ix/Cert/MultiStark/OuterSound.lean`, `Ix/Cert/MultiStark/OuterZkSound.lean`, `Ix/Cert/MultiStark/OuterCompiledSound.lean`, `Ix/Cert/ProgramBridge/OuterTiling2Sound.lean` | Strict native Lean verification and classical byte-ROM soundness (bits of hashing work) for transparent `--stark` (124b; defaults to `ULTRA_COMPACT_400KB_ZK` + 1-hop `compiled-trace-v1`; pass `--balanced` for `COMPACT_400KB_BALANCED` and `--multihop` for `lean-tiling2-v1`), hiding `--stark-zk` (123.7b/123b, including pinned-VK `fixed.isEmpty`), 1..8-hop `LeanTiling2V1` (`outerClaimOkTiling2Checked`), and compiled EP1 verifier spec `verifyEp1BalancedCompiled` (ELF instantiation absent). |
-| **Post-Quantum QROM** | `Ix.Cert.Security.innerV6_keyOk_stdQro61_5`, `Ix.Cert.Security.ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond`, `CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorPinned_v6_concrete_uncond_checked`, `CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_concrete_uncond_checked`, `Refine.EndToEnd.CompiledIxVMOuterQrom`, `Refine.EndToEnd.CompiledIxVMFullQrom` | `Ix/Cert/Security/SecurityAudit.lean`, `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMOuterQrom.lean`, `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMFullQrom.lean` | Unconditional compressed-oracle and Zhandry standard-QRO bounds (in quantum oracle queries) in the ideal-sponge model: **~61.5b** full-cap / **64.0b** concrete (`ixvm-2p23`, `aggr-2p22`, `rec-2p22`, `Ep1V6Hop4`) single-proof, and **~60.0b** full-cap / **~62.5b** concrete for 8-hop explicit-chain union (`Frontend + IxVM + Aggr + EP1`, zero-loss `ShardedTopo`). **Single-outer QRO composition for narrow recursion assumes local `ChildKnowledge`**. |
+| **IxVM-C (Default Certified Compiled) & 4/4 Frontend E2E** | `Refine.EndToEnd.CompiledIxVMClosureManifest` (**282 roots**, `58,386` constants, SHA-256 `17f4815d...`, across `Refine.EndToEnd.CompiledIxVM128`, `Refine.EndToEnd.CompiledIxVMAggrE2E`, `Refine.EndToEnd.CompiledIxVMOuterE2E`, `Refine.EndToEnd.CompiledIxVMOuterExtract`, `Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E`, `Refine.EndToEnd.FrontendMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMDlcOuterE2E`, `Refine.EndToEnd.CompiledIxVMDlcWitness`, `Refine.EndToEnd.CompressWrapMultiHopE2E`, `Refine.EndToEnd.ShippedCompressWrapMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMOuterQrom`, `Refine.EndToEnd.CompiledIxVMFullQrom`, `Refine.EndToEnd.CompiledIxVMShippedOuterQrom`, `IxCCAiur.Frontend.CompiledEndToEnd`) | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean`, `IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean` | Conditional 124b/123b classical byte-ROM (bits of hashing work) and ideal-sponge standard-QRO (~61.5b full-cap / 64.0b concrete `ixvm-2p23` single-proof; ~60.0b/62.5b 8-hop explicit-chain union, in quantum oracle queries) soundness across all 4/4 Frontend circuits, compiled `IxVM-C`, both production aggregators, concrete `FibCert` Shape-17 DLC witness, and 1..8-hop (`MAX_AIUR_HOPS = 8`) constructive `LeanTiling2V1` / `CompressWrap` / `FixedHop` outer STARKs (`VSet.{u}` `no-False`). |
+| **Multi-STARK Batch (Inner `v6`)** | `Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight`, `Ix.Cert.Security.guardedField_soundness_133`, `Ix.Cert.Security.guardedMemo_soundness_133`, `Ix.Cert.Security.guardedTrimmed_soundness_133` | `Ix/Cert/MultiStark/PinnedSoundness.lean`, `Ix/Cert/Security/GuardedField.lean`, `Ix/Cert/Security/GuardedCounts.lean` | Full-cap field balance has $\varepsilon_{\text{rbr}} \le \tfrac{3}{4}\cdot 2^{-128}$ ($\theta = 569/1024, L=5$). Under the fixed-trace inner shape, degree, shard and row gates the round term tightens to $\tfrac{3}{4}\cdot 2^{-133}$ ($\theta = 553/1024, L=7$). Ix's message and row policy yields the integer memo check. Under the guarded sender weight cap the same witness balances integer counts after trimming trailing zeroes. |
+| **Outer STARK (`IXSTARK6` v3, 1..8 hops)** | `Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict`, `Ix.Cert.MultiStark.OuterCompact.outerVerify_sound`, `Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7`, `Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7`, `Ix.Cert.ProgramBridge.outerVerify_tiling2Single_sound_of_outerVerify`, `Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_sound_of_outerCompactStrict`, `Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124_ep1` | `Ix/Cert/MultiStark/OuterCompact.lean`, `Ix/Cert/MultiStark/OuterSound.lean`, `Ix/Cert/MultiStark/OuterZkSound.lean`, `Ix/Cert/MultiStark/OuterCompiledSound.lean`, `Ix/Cert/ProgramBridge/OuterTiling2Sound.lean` | Strict native Lean verification and classical byte-ROM soundness (bits of hashing work) for transparent `--stark` (124b; defaults to `ULTRA_COMPACT_400KB_ZK` + 1-hop `compiled-trace-v1`; pass `--balanced` for `COMPACT_400KB_BALANCED` and `--multihop` for `lean-tiling2-v1`), hiding `--stark-zk` (123.7b/123b, including pinned-VK `fixed.isEmpty`), 1..8-hop `LeanTiling2V1` (`outerClaimOkTiling2Checked`), and compiled EP1 verifier spec `verifyEp1BalancedCompiled` (balanced ELF checked separately by Route D). |
+| **Post-Quantum QROM** | `Ix.Cert.Security.innerV6_keyOk_stdQro61_5`, `Ix.Cert.Security.ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond`, `CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorPinned_v6_concrete_uncond_checked`, `CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_concrete_uncond_checked`, `Refine.EndToEnd.CompiledIxVMOuterQrom`, `Refine.EndToEnd.CompiledIxVMFullQrom` | `Ix/Cert/Security/SecurityAudit.lean`, `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMOuterQrom.lean`, `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMFullQrom.lean` | Single-verifier compressed-oracle and Zhandry standard-QRO bounds (in quantum oracle queries) in the ideal-sponge model: **~61.5b** full-cap / **64.0b** concrete (`ixvm-2p23`, `aggr-2p22`, `rec-2p22`, `Ep1V6Hop4`) single-proof, and **~60.0b** full-cap / **~62.5b** concrete for 8-hop explicit-chain union (`Frontend + IxVM + Aggr + EP1`, zero-loss `ShardedTopo`). **Single-outer QRO composition for narrow recursion assumes local `ChildKnowledge`**. |
 | **Aggregation (19 Shapes `0..18`)** | `Ix.Cert.Aggr.aggregated_root_sound`, `Ix.Cert.Aggr.aggregated_root_checkEnv_sound`, `Ix.Cert.Aggr.aggregated_root_linked_checkEnv_sound`, `Ix.Cert.Aggr.aggregated_root_catalog_sound`, `Ix.Cert.Aggr.aggregated_root_dynamicLink_sound` | `Ix/Cert/Aggr/EndToEnd.lean` | Stage-isolated deterministic composition across all 19 aggregation shapes (`0..18`), Mode 2 (`10→14`/`11→15`) vs Mode 3a (`12`/`13`) isolation, and `A7` axiom preservation. |
 | **Probabilistic Recursive Composition** | `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth` | `Ix/Cert/Aggr/RecursionPcdDepth.lean` | Probabilistic classical byte-ROM composition over arbitrary-depth aggregation trees down to leaf consumer statements, explicitly parameterized by `ChildKnowledgeAfter`. |
-| **Certified x86-64 Compiler (`IxCC`)** | `IxCC.Correct.Ep1Bridge` (`ixcc verify-exe`, `ixcc check-cert [--stdin]`, `IxMP` `mulFast`) | `IxCC/IxCCCorrect/Ep1Bridge.lean`, `IxCC/IxCCGrounding/`, `IxCC/IxMP/` | Verified compilation from Lean IR to x86-64 ELF / object files with embedded certificates and **0** native externs (`IxCC/docs/trusted-externs.json`, `check-build-graph`). The [Route D checker](../IxCC/docs/ep1-bridge.md) applies a stored theorem to grounded stdin traces. The [EP1 check](../Scripts/VerifyEp1Elf.sh) pins the expected program and theorem. |
+| **Certified x86-64 Compiler (`IxCC`)** | `IxCC.Correct.Ep1Bridge.verify_sound` (`ixcc verify-exe`, `ixcc check-cert [--stdin]`, `IxMP` `mulFast`) | `IxCC/IxCCCorrect/Ep1Bridge.lean`, `IxCC/IxCCGrounding/`, `IxCC/IxMP/` | Verified compilation from Lean IR to x86-64 ELF / object files with embedded certificates and **0** native externs (`IxCC/docs/trusted-externs.json`, `check-build-graph`). The [Route D checker](../IxCC/docs/ep1-bridge.md) applies a stored theorem to grounded stdin traces. The [EP1 check](../Scripts/VerifyEp1Elf.sh) pins the expected program and theorem. |
+
+### Theorem inputs
+
+The [binder inventory](claim-binders.md) gives the inputs and status for
+each theorem in this table, each CLI theorem citation, and each theorem
+in the compiled IxVM manifest. The inventory includes conditions inside
+quantified results. CI compares the index with the built Lean declarations.
+
+### Applying these results to a proof
+
+Classical byte-ROM levels count bits of hashing work, including transcript payload words.
+Counting oracle queries instead gives about 111.5 bits for one inner proof at
+2^16 shards and 122.4–123.8 bits for Endpoint 1, depending on the preset.
+Post-quantum levels count quantum queries to the typed ideal sponge.
+A single verifier call for an aggregate or compact proof covers its circuit
+statement. Deriving the root claim requires separate recursion hypotheses.
+The eight-hop explicit-chain bounds (~60.0 bits full cap, ~62.5 bits under
+the tighter caps) require all proofs to be output and checked. Extraction
+from a single narrow outer proof assumes local `ChildKnowledge` and incurs
+the additional extractor error.
+
+The default full-cap bound is about 61.5–61.7 bits per proof.
+`ix verify --qrom64` accepts only direct, nonrecursive batches meeting the
+key shape, 4,096-shard limit, weighted row budget and 2^23 active and
+preprocessed height caps. The compiled key has 275 circuits and passes
+the updated key-shape test. The tighter theorem still requires the other
+checks on each proof. The flag refuses aggregate and compact proofs.
+
+The following preconditions matter even for proofs that pass policy.
+
+| Route | Evidence checked or supplied | Remaining assumptions |
+|---|---|---|
+| Direct handwritten typing | Accepted check and matching binding claim with default literal support | The singleton refinement needs the specified axiom-free, assumption-free claim form. The two-run bound requires the same binding and hash agreement. Shards require a closed, ordered partition and `NoBlockAssumedRef`. |
+| Direct compiled typing | CI replays the per-chip compiler, package and key digests, fixed trace, eight-field root, depth and fuel checks. The consumer must pin those same artifacts. | The fused stream driver derives the binding simulation from `checkLinked`, the matching cutover and clock limits. The theorem still needs `hFrontDrv`, `hLinkDrv`, `hStrict`, `hBind` and `hRunTrans` for that same program. Standalone verification does not replay the compiler and translation evidence. The CLI reports `theorem: none`. |
+| Aggregate | The CLI checks the proof, public claim and pinned key. With a manifest it also checks coverage and the dependency graph. | Deterministic composition takes an `AcceptedAggrTree`. The extraction result needs a checked execution graph, local root and child knowledge, `hLeafWf`, `hBatchWf`, `hStep`, the allowed shape and batch restrictions, and the collision exclusions. The CLI does not reconstruct that graph. In joint compiled bounds the witness tree `tW` and semantic context `ctxNL` occur inside the event. A bound on that event does not extract them. |
+| Compact | Strict outer verification checks the selected public statement. Independent key and metadata pins are required for a trusted tiling chain. | Inner validity requires local extraction or explicit witnesses, the matching child keys, statement linkage and the applicable direct and aggregate assumptions above. Where the statement takes `LO : OuterLink`, the caller must connect the actual outer key to the modeled circuit. |
+| Inner field and memo | Stage-1 pinning and key checks give field balance. The 133-bit per-round result requires the guarded shape, row, shard, fixed-trace and degree checks. | Integer memo counts use the demand-slot budget. Neither deployed compiled key passes the generic raw-message `balanceKeyOk` check. The separate unit-weight result also requires unit messages. |
+
+**Backend coverage.** The two backends can disagree on the same input.
+[Binding reuse](../Tests/AggrBindingReuse.lean) exercises `id` and
+`Nat.add_zero` with an assumed role binding. Adding `String` and
+`String.ofList` to their synthesized dependency lists makes IxVM-C reject
+the final shard of each fixture. IxVM-A executes all shards. The proof
+reuse tests omit those two additional roots and retain the expanded
+fixtures as execution controls. A rejection alone does not establish
+that a declaration is ill-typed.
+
+Aiur execution is existential over well-typed hint values and `ptr_eq`
+results. Pointer equality may return zero for equal values. Returning one
+requires equal heap values. Program assertions must suffice for every
+permitted choice.
+
+The honest-verifier zero-knowledge result uses fixed challenges and the
+Lean-model prover. The Rust prover derives salts with keyed BLAKE3 from
+a 32-byte seed and has no proved hiding guarantee.
 
 ## 3. Consumer Trust Boundary & 5-Step Self-Compile / Audit Guide
+
+The handwritten two-run bound
+[`ixvm_two_run_soundness_displayed`](../Ix/Cert/IxVMBridge/Displayed.lean)
+uses `Ix.Claim.de_ser` on well-formed claims. It assumes
+`Ix.Cert.IxVMBridge.ClaimHashAgreement`, agreement between Rust and pure Lean
+BLAKE3 on those serializations, and retains the key checks, random-oracle
+model and collision alternative. `CircuitComposedLiftToConditionalAxioms`
+covers axiom-free claims only. For evaluation, see the
+[handwritten definitional equality theorem](eval-claims.md#verification-policy-and-soundness-status).
+
+Concrete no-`False` statements over `VSet` assume `VSet.OmegaUniverses`.
+`carneiro_implies_vset_omegaUniverses` derives it from
+`OmegaInaccessibles`, an additional assumption stronger than Lean's standard
+axioms. The bridge proves only this direction.
 
 A verifier consumer must be clear about what cryptographic proofs authenticate and what remains unauthenticated metadata:
 
@@ -58,6 +143,11 @@ A verifier consumer must be clear about what cryptographic proofs authenticate a
 - **User-axiom listings collapse to the axiom tree root digest:** In `Ix.ClaimContext`, `axioms = none` proves strictly the standard three Lean axioms (`propext`, `Classical.choice`, `Quot.sound`). When `--allow-axioms` is passed, `Ix.ClaimContext.axioms = some root` binds only the single 32-byte `Ix.AssumptionTree` root digest of the axiom set — the proof itself does not enumerate human-readable axiom names, so an auditor must open and inspect the committed preimage leaves against that root digest.
 
 ### 5-Step Self-Compile & Audit Workflow
+
+If you require end-to-end theorem coverage, use `--require-theorem`.
+Expect this to reject the default compiled route, aggregates, compact
+proofs, and handwritten typing without binding evidence. A binding proof
+does not establish that a custom table assigns the intended literal meaning.
 
 ```sh
 # 1. Self-compile the Lean source to canonical content-addressed Ixon and record the anonymous address
@@ -69,10 +159,11 @@ ixck check mymod.ixe
 
 # 3. Create a Check or CheckEnv claim and generate its Multi-STARK proof
 CLAIM=$(ix claim check "$ADDR")
-PROOF=$(ix prove "$CLAIM" --ixe mymod.ixe)
+ix prove --claim "$CLAIM" --ixe mymod.ixe > proof.log
+PROOF=$(tail -n 1 proof.log)
 
-# 4. Verify fail-closed, refusing any route with `theorem: none` (add --ixvm-vk / --aggr-vk for pure-Lean zero-FFI)
-ix verify --require-theorem "$PROOF"
+# 4. Check the proof and read the printed scope. The compiled route has open assumptions.
+ix verify "$PROOF"
 
 # 5. Cross-check environment closure and confirm the committed CheckEnv root matches the self-compiled .ixe
 ix check --ixe mymod.ixe MyModule.myTheorem
@@ -81,11 +172,21 @@ ix check --ixe mymod.ixe MyModule.myTheorem
 
 ## 4. Explicit Named Assumptions and Scope Boundaries
 
-No security claim extends past these explicit boundaries:
+These notes explain selected assumptions from the [binder inventory](claim-binders.md).
 
-1. **Recursive-composition assumption (`ChildKnowledgeAfter` + blowup factor `κ`):** CertiFRI's random-oracle theorems apply to a verifier querying a random oracle, whereas a recursive STARK circuit evaluates concrete BLAKE3 over its witness. Crossing every recursion hop in the classical byte-ROM (inner aggregation trees in `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth` and the outer STARK shrinker in `Ix.Cert.MultiStark.OuterCompact.outerVerify_sound` / `outerVerify_zk_sound_bits_123_7`) relies on the explicit `ChildKnowledgeAfter` heuristic assumption. See [recursion-soundness.md](recursion-soundness.md).
+1. **Recursive composition.** The depth bound
+   `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`
+   takes `L : IxVMLink` and conditions the probability bound on
+   `ChildKnowledgeAfter` for the stated adversary class and loss `κ`.
+   The execution-specific bridge separately needs `ChildArgsDecode` and
+   `AggregateExecution`. The transparent and hiding `outerVerify` theorems
+   bound one outer verifier. The single-final-proof crossing, for example
+   `Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip`,
+   requires outer-level child knowledge to recover the inner statement.
+   See [recursion soundness](recursion-soundness.md) for the precise class,
+   witness and key requirements.
 2. **Post-quantum QROM explicit-witness & ideal-sponge boundaries:** The machine-checked post-quantum bounds model BLAKE3-256 as a concrete finite ideal sponge + Merkle standard QRO (not multi-block byte-level BLAKE3 squeezing, which is post-0.5) and report **quantum oracle queries** (~61.5b full-cap / 64.0b concrete `ixvm-2p23` single-proof; ~60.0b full-cap / ~62.5b concrete for 8-hop explicit-chain union). [Single-outer QRO composition](recursion-soundness.md) for narrow recursion assumes local `ChildKnowledge` and adds the extractor losses. The explicit-chain theorems prove claim-chained parallel shared-oracle verification where every hop/subtree proof is explicitly output and checked against one shared QRO (no quantum rewinding or hidden-inner `ChildKnowledgeAfter` extraction).
-3. **Integer counts and security units.** The linked program obtains integer memo counts from field balance and the checked demand-slot budget. The separate raw-message integer statement requires `Model.balanceKeyOk` and statement checks, while the trailing-zero counting corollary requires `keyedWeightOk` and unit messages. Neither route supplies the memo theorem. Throughout Ix documentation, **bits of hashing work** (classical ROM: 124b/123b byte-ROM, 127.71b ideal-sponge ceiling), **quantum oracle queries** (standard QRO: ~61.5b/64.0b single-proof, ~60.0b/62.5b 8-hop union), and **Johnson query-phase estimates** (FRI query term alone, e.g., 142.24b classical) are distinct units and are never conflated.
+3. **Integer counts and security units.** The linked program obtains integer memo counts from field balance and the checked demand-slot budget. The separate raw-message integer statement requires `Model.balanceKeyOk` and statement checks, while the guarded trailing-zero counting corollary uses a sender weight at most 32,768 and unit messages. The CI key and shape checks imply the weight cap by `guarded_weight_le_of_keyedWeight`. Neither route supplies the memo theorem. Throughout Ix documentation, **bits of hashing work** (classical ROM: 124b/123b byte-ROM, 127.71b ideal-sponge ceiling), **quantum oracle queries** (standard QRO: ~61.5b/64.0b single-proof, ~60.0b/62.5b 8-hop union), and **Johnson query-phase estimates** (FRI query term alone, e.g., 142.24b classical) are distinct units and are never conflated.
 4. **Acyclicity of conditional assumption discharge:** Composing conditional shards (`CheckEnv(S, A)`) across an aggregation DAG assumes acyclicity of the assumption-discharge dependency relation (`WellFounded Dep` / DAG-closed graph).
 5. **Set-theoretic universes (`ZF⁻ + ω` / Grothendieck universes):** `Ix.Kernel.model_exists` produces a model in any `Ix.Kernel.SetTheory V`, i.e., a set theory supplying an infinite hierarchy of Grothendieck universes (matching standard type-theoretic consistency assumptions for Lean 4).
 6. **Offline pinned-VK `FixedKeygen.fixedRoot`:** Verifying keys and fixed-trace commitments for deployed programs (IxVM, recursion, aggregation, and shrinker profiles) are generated offline and pinned in [`tools/formal-aiur.keys`](../tools/formal-aiur.keys), audited by `Scripts/CheckFormalKeys.lean`. No `lean-tiling2-v1` multi-hop ladder is pinned in `tools/formal-aiur.keys` yet (`tools/ep1-tiling2/manifest.json` has `"hops": 0`), so `ix compress --stark` / `--stark-zk` defaults to 1-hop `compiled-trace-v1` with `ULTRA_COMPACT_400KB_ZK` (pass `--balanced` for `COMPACT_400KB_BALANCED` and `--multihop` / `--tiling2-bundle` for `lean-tiling2-v1`, which requires explicit `--outer-vk-digest` / `--outer-meta-digest` pins or `--dev-keys`). Passing `--dev-keys` disables key pinning and is not production-secure.
@@ -93,7 +194,7 @@ No security claim extends past these explicit boundaries:
 8. **Stage-isolated proofs, compiler finalization, hand-bound chips, and Rust prover:**
    - `Ix.Cert.CompileCorrect` covers the pure `Ix.Cert.compileReport` function; `Ix.RoleBinding.Compile.finalize` additions, display metadata, and mutual-block `DeclMatches` alignment are stage-isolated / outside the theorem in 0.5.
    - `Ix.Cert.Aggr.aggregated_root_sound` is stage-isolated: `AcceptedAggrTree` is an explicit witness parameter rather than mechanically extracted from `ObsFn ixAggrEntry`.
-   - The [clocked FIR simulations](ixcc-aiur-compiler.md#clocked-simulation-for-the-31-bindings) require linked layout and adapter evidence. The raw UTF-8 wrapper needs a caller-side scalar invariant before the driver result can apply to the pinned build.
+   - The [clocked FIR simulations](ixcc-aiur-compiler.md#clocked-simulation-for-the-31-bindings) cover all 31 linked functions under the executable program check, including the UTF-8 caller invariant. CI evaluates the check on the pinned closure.
    - The 31 hand-bound Rust/AIR chip specifications in `crates/aiur` / `multi-stark` are covered by CI differential and mirror-parity tests in 0.5 rather than extracted mechanically from Lean.
    - Zero-knowledge hiding (`--stark-zk`) is proved as an ROM HVZK theorem on CertiFRI's Lean `v6-zk` model; **no hiding property is proved for the shipped Rust prover**.
    - On default `ix verify`, the Lean verifier and Rust verifier must agree; passing `--ixvm-vk` / `--aggr-vk` removes the Rust verifier from batch verification entirely, leaving only Lean 4's compiler/runtime and OS/hardware in the verifier TCB.

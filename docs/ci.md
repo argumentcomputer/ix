@@ -45,12 +45,38 @@ Sticky disks restore with provisioned snapshot initialization; `lazy-init`
 makes first reads of cached binaries and oleans slow enough to dominate jobs
 that only run them.
 
+## Review and dependency gates
+
+The release and integration branches (`release/**`, `ap/ixcc`, `jcb/ixcc`)
+use the ready-PR job plan. Root and shared-package manifests must agree
+about checkouts, and the CertiFRI revision must agree with Cargo. The
+IxVM-C cache key comes from `.github/actions/ensure-ixvm-c/cache-hash.sh`
+for CI, nightly and the standalone action.
+
+The PR job lists changed trust anchors, prints the changed key lines and
+shows the old and new root lists for changed closure fixtures. The repository
+administrator must make code-owner review mandatory in branch protection
+and grant the team in `.github/CODEOWNERS` write access. A pattern in that
+file alone requests review and cannot prevent a merge.
+
 ## Test tiers
 
-`lake run check-source-docs` rejects retired compiler API names, numbered
-private work-queue labels and references to internal plan files in Lean,
-Rust and Markdown sources. It runs scanner controls on every invocation and
-uses no grandfather baseline. `lake run check-ci-filters` verifies that
+`lake run check-source-docs` checks Lean, Rust and Markdown sources for
+retired compiler API names, internal plan references and a fixed denylist
+in [SourceHygiene.lean](../Scripts/SourceHygiene.lean). The queue-label
+pattern matches the letters C then Q followed by a digit, or by an uppercase
+letter followed by a dot or digit. Other tracker labels are checked only
+against the explicit list. The scanner runs controls on every invocation.
+A separate [change check](../Scripts/CheckNewTaskLabels.py) rejects new
+numbered task references on added Lean, Rust and Markdown lines in pull
+requests and merge groups. Older unchanged references can remain.
+
+The host CLI job runs a [Lean and IxCK comparison](../Scripts/CheckIxckDifferential.py)
+on a small source corpus with recorded agreement, unsupported declarations
+and typing-tier warnings. The kernel job checks [literal arithmetic
+guards](../Scripts/CheckLiteralGuards.lean) on both executable checker paths.
+
+`lake run check-ci-filters` verifies that
 `.github/workflows/ci.yml`'s `refinement:`, `kernel:`, and `ixcc-aiur:` path
 filters cover every project module in **all ten** SHA-256 transitive
 definitional closure manifests:
@@ -92,14 +118,68 @@ The tier says where each entry runs:
 | --- | --- | --- |
 | `primary` | `IxTests` (`lake test`): `ci.yml`'s `host-test-primary` | the quick host suites (including pure-host `ixvm-pw-hints`, `ixvm-binder-data`, and `ixvm-differential-attribution`) |
 | `ci:cli` | `IxTests`: `ci.yml`'s `host-test-cli` | the command-line integration tests |
-| `ci:ixvm` | `IxVMTests`: `ci.yml`'s `ixvm-tier-tests`, on the S3-cached `ixvm.ixa` artifact | PR completeness, FFT cost pins, out-of-scope claims (`eval`, `reveal`, `user-axioms`, `assumed`), the must-reject fixtures of historical `False` acceptances (`ixvm-must-reject`), and Rust-host circuit-verdict smokes (`IX_AIUR_CIRCUIT_VERDICT`; `=0` for plain execution) |
+| `ci:ixvm` | `IxVMTests`: `ci.yml`'s `ixvm-tier-tests`, on cached IxVM-A and pinned IxVM-C artifacts | PR completeness, FFT cost pins, out-of-scope claims (`eval`, `reveal`, `user-axioms`, `assumed`), the must-reject fixtures of historical `False` acceptances (`ixvm-must-reject`), and Rust-host circuit-verdict smokes (`IX_AIUR_CIRCUIT_VERDICT`; `=0` for plain execution) |
 | `ci:compiler-closures` | `IxTests`: `ci.yml`'s `host-test-closures` | selected closures against the whole environment, auxiliary closure addresses, checker-support grounding, packing, `cert-evidence-agreement`, and the certified checker's pinned subjects and acceleration inputs |
 | `ci:binding-proof` | `IxTests`: `ci.yml`'s `binding-proof-cli`, on the cached `ixvm.ixa` and prebuilt Rust hosts | `ix prove-binding`, shard proofs assuming the binding, and composition/refusal checks (64 GiB budget) |
 | `ci:misc` | `IxTests`: `ci.yml`'s `host-test-misc`, with the ZK voting prover | the tutorial, catalog and commit I/O |
 | `ci:landing-initstd-cli` | `IxTests`: `ci.yml`'s `host-test-landing` | Init+Std through `ix` / `ixck`: `ix compile-lean` with its report checks and reference digest pin (`Tests/Fixtures/initstd-reference.txt`), `ixck check` (and deprecated `ix check-lean` alias) with bound roles admitted, `ix validate-lean` fidelity reusing that artifact (avoiding a second full Init+Std compile), and `ixvm-reader-coverage` |
 | `ci:nightly` | `IxTests`: `nightly.yml` (scheduled daily on `main`) | whole-Init+Std pure-Lean BLAKE3 sweep (`admission-hash-diff-initstd`) and brute-force exact-sharing sweeps (`exact-sharing-full`) |
-| `ci:nightly-ixvm` | `IxVMTests`: `nightly.yml` (scheduled daily on `main`) | full 24-term generated arithmetic `Claim.eval` suite (`ixvm-eval-full`; `Claim.eval` has no soundness proof yet) and the full exploit sweep (`ixvm-exploits-full`) |
-| `manual` | `IxVMTests` / `IxManualTests` by hand only | entries that need inputs outside the repository, take minutes or hours, diagnostics, or opt-in adversarial sweeps (`ixvm-safe-references-full`, `ixvm-tagn-sweep`, `ixvm-arena-full`), which `circuitComposed` covers only for in-scope claims (an accepted closure has a model; it does not show that IxVM refuses what Lean refuses); each states its reason |
+| `ci:nightly-ixvm` | `IxVMTests`: `nightly.yml` (scheduled daily on `main`) | full 24-term generated arithmetic `Claim.eval` suite (`ixvm-eval-full`, without a normal-form guarantee) and the full handwritten exploit sweep (`ixvm-exploits-full`) |
+| `manual` | `IxVMTests` / `IxManualTests` by hand only | entries that need inputs outside the repository, take minutes or hours, diagnostics, or opt-in adversarial sweeps (`ixvm-safe-references-full`, `ixvm-tagn-sweep`, handwritten `ixvm-arena-full`), which `circuitComposed` covers only for in-scope claims (an accepted closure has a model; it does not show that IxVM refuses what Lean refuses); each states its reason |
+
+### Compiled aggregation checks
+
+With a compiled IxVM artifact, `CheckFormal` runs the two-claim controller
+test with `--pinned-aggregation-c`. The CLI resolves the fixed verifier by
+its committed identity. The test checks the root independently, rejects
+four altered identity fields and the opposite backend, and exercises cache
+reuse. The dynamic artifact remains an input to the separate key and
+verifier checks and to the handwritten controller.
+
+The dynamic verifier with **compiled** children is a separate configuration.
+The two-claim structural join exceeded the executor's 32-bit row index
+capacity in a local CPU run. Raising the memory limit cannot extend that
+index. The fixed-key gate does not establish that the dynamic join succeeds.
+
+### Compiled circuit regressions
+
+The `ixvm-tier-tests` job runs the ordinary tier on IxVM-A except for its compiled primitive test. The
+`ixvm-primitive-chips` entry always uses the pinned IxVM-C package. Lean's
+kernel checks literal equations, IxCK checks their Ixon records, and the
+compiled circuit checks a separate shard for each family. The test requires
+positive execution rows for each of the 17 hand-bound primitive operations.
+Two additional checks use multi-chunk string and natural-number literals.
+
+With `IX_IXVM_HARNESS_BACKEND=ixvm-c`, the job then runs
+`ixvm-must-reject`, `ixvm-exploits-full`, `ixvm-arena-full`,
+`ixvm-decision-roles`, `ixvm-io-ingress`, `ixvm-claim-safety` and
+`ixvm-codec`. The compiled checker reports a common claim rejection.
+The harness requires this assertion, except for the deliberate byte-range
+failure in the ingress test, which must reach its table lookup.
+
+The tests pin differences between the two programs in both directions.
+
+- [MustReject](../Tests/Ix/IxVM/MustReject.lean) checks the IxCK verdict on
+  both swapped-constructor fixtures and on `eta/iPos`. The first two must
+  fail. Projection rewriting lets IxCK and IxVM-C accept the last equality,
+  while IxVM-A and Lean refuse that particular proof by reflexivity.
+- [Exploits](../Tests/Ix/IxVM/Exploits.lean) lists twelve positive controls
+  declined by IxVM-C and six conditional acceptances. The latter require
+  refusal by the default CLI policy. In the assumed-constructor case,
+  ownership of the leaves and a check of the closed subject must fail,
+  even though the default binding succeeds. In the custom operation case
+  the binding itself must fail. For the remaining four cases the compiled
+  checker authenticates an intermediate eval tree without enforcing the
+  handwritten endpoint checks. The CLI refuses these intermediate claims
+  even with relaxation flags.
+- [Arena](../Tests/Ix/Kernel/Arena.lean) keeps the `reduceCtorParam`
+  families as positive fixtures for the compiled checker. The handwritten
+  checker declines them. The compiled checker declines the `R8A` and
+  `R8B` abbreviation cases.
+- [Codec](../Tests/Ix/IxVM/Codec.lean) tests truncated and noncanonical
+  inputs. The compiled checker declines six well-formed expressions with
+  indices above the 32-bit range and permits two extra user-axiom entries
+  in an authenticated tree. The default CLI policy refuses both claims.
 
 The manual runner that proves through the production `ix_aggr` circuit,
 `aggregate-binding-reuse`, takes minutes of recursion and about 190 GB, three
@@ -229,6 +309,12 @@ separate `IxCCGrounding` library—the kernel's model statement) and Blake3
 its trust ledger hashes, and (for the ledger check) `flake.lock`,
 `.github/actions`, and `.github/workflows/ixcc.yml`. The host's source sets
 leave `IxCC/` out, so a change on one side rebuilds nothing of the other.
+
+The native x86 differential in `check-x86-hardware` covers 288 instruction
+rows across 34 mnemonics. It compares concrete cases with hardware and
+`llvm-mc`. [The instruction table](../IxCC/docs/x86-encoded-instructions.md)
+describes the separate encoder and decoder theorems and the remaining
+hardware fidelity assumption.
 
 The reusable workflow `.github/workflows/ixcc.yml` builds every `ixcc-*`
 check, within a 60-minute job timeout. It first requires the flake's

@@ -68,8 +68,7 @@ use aiur::{
   trace::{
     TracePlan,
     stark::{
-      Backend, BatchProof, CircuitStatistics, Parameters, RomLayout,
-      VerifyingKey,
+      Backend, CircuitStatistics, Parameters, RomLayout, VerifyingKey,
       wide::{Export, WideOuterBackend, WideOuterConfig, WideOuterProof},
     },
   },
@@ -339,7 +338,7 @@ impl AiurPins {
     }
     if !is_pinned_configuration(pin.hops, pin.lowering) {
       return Err(format!(
-        "shrinker configuration {} is not pinnable: only {PINNED_HOPS}-hop {} or 1..={MAX_AIUR_HOPS}-hop {} keys are pinned",
+        "shrinker configuration {} is not pinnable: only {PINNED_HOPS}-hop {} or 1..={MAX_AIUR_HOPS}-hop {} keys are eligible for pinning",
         configuration_label_for(pin.mode, pin.params, pin.hops, pin.lowering),
         PINNED_LOWERING.as_str(),
         PINNED_TILING2_LOWERING.as_str(),
@@ -436,7 +435,7 @@ impl AiurPins {
       };
       if !is_pinned_configuration(hops, lowering) {
         return Err(format!(
-          "`{line}` pins a {hops}-hop {} shrinker; only {PINNED_HOPS}-hop {} or 1..={MAX_AIUR_HOPS}-hop {} keys are pinned",
+          "`{line}` pins a {hops}-hop {} shrinker; only {PINNED_HOPS}-hop {} or 1..={MAX_AIUR_HOPS}-hop {} keys are eligible for pinning",
           lowering.as_str(),
           PINNED_LOWERING.as_str(),
           PINNED_TILING2_LOWERING.as_str()
@@ -504,7 +503,7 @@ impl AiurKeys<'_> {
       && !is_pinned_configuration(hops, lowering)
     {
       return Err(format!(
-        "a {hops}-hop {} shrinker has no pinned verifying key: only {PINNED_HOPS}-hop {} or 1..={MAX_AIUR_HOPS}-hop {} keys are pinned in tools/formal-aiur.keys. Pass --dev-keys to use unpinned development keys",
+        "a {hops}-hop {} shrinker has no pinned verifying key: only {PINNED_HOPS}-hop {} or 1..={MAX_AIUR_HOPS}-hop {} keys are eligible for pinning in tools/formal-aiur.keys. Pass --dev-keys to use unpinned development keys",
         lowering.as_str(),
         PINNED_LOWERING.as_str(),
         PINNED_TILING2_LOWERING.as_str()
@@ -628,7 +627,7 @@ pub const AIUR_WIDE_HEADER_LEN: usize = 9 // magic "IXSTARK6\0"
   + 1 // mode_tag (1=v6, 2=v6-zk)
   + 1 // fri_batching = 1 (Tensor)
   + 1 // payload_codec (1=compact-v1; any other tag is rejected)
-  + 1 // hops (1 or 2)
+  + 1 // hops (1..=8 for lean-tiling2-v1, 1 or 2 for wide)
   + 1 // lowering (1=lean-wide-v1, 2=compiled-trace-v1, 3=lean-tiling2-v1)
   + 2 * 9 // lb, cap, lfp, mla, q, cpow, qpow, zk_randomizer_width, min_log_degree
   + 32 * 3 // shrinker_vk_digest, inner_vk_digest, claim_digest
@@ -2112,7 +2111,7 @@ fn validate_inner_v6_proof_with_shape(
   if claims.is_empty() {
     return Err("inner claims list is empty".into());
   }
-  let proof = BatchProof::from_bytes(inner.proof)
+  let proof = aiur::trace::stark::decode_batch_proof(inner.proof)
     .map_err(|e| format!("invalid inner v6 batch proof: {e}"))?;
   if proof
     .to_bytes()

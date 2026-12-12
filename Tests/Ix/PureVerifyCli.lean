@@ -322,22 +322,29 @@ def run : IO UInt32 := do
       -- Build a valid single-shard `.ixes` manifest covering `constAddr`
       let ixesBytes := buildSingleShardIxes #[constAddr]
       IO.FS.writeBinFile ixesPath ixesBytes
+      let pNoProof ← parseVerify ["--ixe", ixePath.toString, "--ixes", ixesPath.toString]
+      if (← FormalAiur.verify pNoProof) == 0 then
+        throw (IO.userError "pure-verify-cli: verification succeeded without a proof")
+      let limited ← Ix.Cli.Compression.readProofFile ixePath (some ixeBytes.size)
+      unless limited == ixeBytes do throw (IO.userError "proof reader changed bytes at limit")
+      if (← (Ix.Cli.Compression.readProofFile ixePath (some (ixeBytes.size - 1))).toBaseIO).isOk then
+        throw (IO.userError "proof reader accepted an oversized input")
       -- Positive: valid `.ixe` + `.ixes` partition audit succeeds
-      let pOk ← parseVerify ["--ixe", ixePath.toString, "--ixes", ixesPath.toString]
+      let pOk ← parseVerify ["--partition-only", "--ixe", ixePath.toString, "--ixes", ixesPath.toString]
       let rcOk ← FormalAiur.verify pOk
       unless rcOk == 0 do
         throw (IO.userError s!"pure-verify-cli: valid --ixe/--ixes partition audit exited {rcOk}")
       -- Negative 1: 1-bit flip inside `.ixe` (caught by `Ixon.deEnvVerifiedLazy` merkle/serde check)
       let badBitPath := dir / "bad-bit.ixe"
       IO.FS.writeBinFile badBitPath (flipByte ixeBytes (ixeBytes.size - 1))
-      let pBadBit ← parseVerify ["--ixe", badBitPath.toString, "--ixes", ixesPath.toString]
+      let pBadBit ← parseVerify ["--partition-only", "--ixe", badBitPath.toString, "--ixes", ixesPath.toString]
       match ← (FormalAiur.verify pBadBit).toBaseIO with
       | .ok 0 => throw (IO.userError "pure-verify-cli: accepted 1-bit corrupted .ixe")
       | _ => pure ()
       -- Negative 2: trailing byte on `.ixe` (caught by `Ixon.deEnvVerifiedLazy` exact EOF check)
       let trailingPath := dir / "trailing.ixe"
       IO.FS.writeBinFile trailingPath (ixeBytes.push 0)
-      let pTrail ← parseVerify ["--ixe", trailingPath.toString, "--ixes", ixesPath.toString]
+      let pTrail ← parseVerify ["--partition-only", "--ixe", trailingPath.toString, "--ixes", ixesPath.toString]
       match ← (FormalAiur.verify pTrail).toBaseIO with
       | .ok 0 => throw (IO.userError "pure-verify-cli: accepted .ixe with trailing byte")
       | _ => pure ()

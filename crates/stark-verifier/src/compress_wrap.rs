@@ -260,8 +260,8 @@ impl Input {
       return Err("compression wrapper needs an expected root claim".into());
     }
     let verifying_key = VerifyingKey::from_bytes_with_shape(key, shape)?;
-    let decoded =
-      BatchProof::from_bytes(proof).map_err(|error| error.to_string())?;
+    let decoded = aiur::trace::stark::decode_batch_proof(proof)
+      .map_err(|error| error.to_string())?;
     if decoded.to_bytes().map_err(|error| error.to_string())? != proof {
       return Err("noncanonical or trailing root proof bytes".into());
     }
@@ -1797,8 +1797,8 @@ impl Wrapper {
 }
 
 fn decode_proof(bytes: &[u8]) -> Result<BatchProof, String> {
-  let proof =
-    BatchProof::from_bytes(bytes).map_err(|error| error.to_string())?;
+  let proof = aiur::trace::stark::decode_batch_proof(bytes)
+    .map_err(|error| error.to_string())?;
   if proof.to_bytes().map_err(|error| error.to_string())? != bytes {
     return Err("noncanonical or trailing wrapper proof bytes".into());
   }

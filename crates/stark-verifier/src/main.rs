@@ -321,12 +321,11 @@ fn main() -> Result<(), Box<dyn Error>> {
   }
   let args = program.field().decode(&invocation.args)?;
   if mode == "verify" {
-    use aiur::trace::stark::BatchProof;
     let plan = TracePlan::new(&program, trace)?;
     let backend =
       Backend::for_batch_verification(&plan, Parameters::default())?;
     let bytes = std::fs::read(cli.get(4).ok_or("missing proof")?)?;
-    let proof = BatchProof::from_bytes(&bytes)?;
+    let proof = aiur::trace::stark::decode_batch_proof(&bytes)?;
     if proof.to_bytes()? != bytes {
       return Err("noncanonical or trailing proof bytes".into());
     }
@@ -441,7 +440,7 @@ fn main() -> Result<(), Box<dyn Error>> {
       .iter()
       .map(|&v| u8::try_from(v).unwrap())
       .collect();
-    let base_proof = aiur::trace::stark::BatchProof::from_bytes(&proof_bytes)?;
+    let base_proof = aiur::trace::stark::decode_batch_proof(&proof_bytes)?;
     let mut corrupted_opening = base_proof.clone();
     corrupted_opening.proofs[0].stage_1_opened_values[0][0][0] +=
       multi_stark::types::ExtVal3::ONE;
@@ -601,12 +600,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// Produce range advice, never a verification result. The controller verifies
 /// the source proof before calling this; the Aiur range circuit checks it again.
 fn ranges(cli: &[String]) -> Result<(), Box<dyn Error>> {
-  use aiur::trace::stark::BatchProof;
   use stark_key::range::{
     preamble_bytes, proofs_slice_bytes, range_residual, range_statement,
   };
   let bytes = std::fs::read(cli.get(2).ok_or("missing proof")?)?;
-  let proof = BatchProof::from_bytes(&bytes)?;
+  let proof = aiur::trace::stark::decode_batch_proof(&bytes)?;
   if proof.to_bytes()? != bytes || proof.proofs.is_empty() {
     return Err("noncanonical, empty or trailing proof bytes".into());
   }
@@ -678,13 +676,13 @@ fn ranges(cli: &[String]) -> Result<(), Box<dyn Error>> {
 /// the soundness bounds need. Shards are separate FRI instances, so listing
 /// each one's circuits also charges the union bound over shards.
 fn statistics(cli: &[String]) -> Result<(), Box<dyn Error>> {
-  use aiur::trace::stark::{BatchProof, VerifyingKey};
+  use aiur::trace::stark::VerifyingKey;
   // Reports on any key, including weak ones, and trusts none.
   let key = VerifyingKey::from_bytes_below_floor(&std::fs::read(
     cli.get(2).ok_or("usage: stark-verifier statistics KEY PROOF")?,
   )?)?;
   let bytes = std::fs::read(cli.get(3).ok_or("missing proof")?)?;
-  let proof = BatchProof::from_bytes(&bytes)?;
+  let proof = aiur::trace::stark::decode_batch_proof(&bytes)?;
   if proof.to_bytes()? != bytes {
     return Err("noncanonical or trailing proof bytes".into());
   }

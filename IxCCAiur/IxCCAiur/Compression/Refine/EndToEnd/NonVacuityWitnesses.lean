@@ -1,7 +1,7 @@
-import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrChecks
-import IxCCAiur.Compression.Refine.EndToEnd.StreamDriver
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrLocal
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverChecked
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterAggrExtract
-import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveLevel
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveDecode
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVM128
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterE2E
@@ -680,22 +680,47 @@ theorem nonempty_stream_and_extraction_controls :
        CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1)
          2624 5 63 256 1 54 50552795866071040 InlineFuseDriverBridge.u32SpecDepth true = true ∧
        (∀ l : Driver.TypedLinked, BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = false →
-         ¬ IxCC.AiurBackend.StreamBindings.Linked l) ∧
+         ¬ IxCC.AiurBackend.StreamBindings.GuardedLinked l) ∧
+       (∀ l, IxCC.AiurBackend.StreamBindings.checkLinked l = true →
+         IxCC.AiurBackend.StreamBindings.GuardedLinked l) ∧
+       (∀ P cert plan w g, IxCC.AiurBackend.StreamBindings.ScalarEncoder
+          (F := Driver.F) P cert plan w g → (P.fun? g).isSome = true) ∧
+       (∀ g P cert plan s skip lp fns d ids spec codecs,
+         IxCC.AiurBackend.StreamBindings.GuardedImplementations (F := Driver.F)
+           g P cert plan s skip lp fns d ids spec codecs → g ∈ ids) ∧
        (∀ i n a b a' b', Refine.EndToEnd.CompiledIxVMAggrExtract.BoundClaim i n a b →
          Refine.EndToEnd.CompiledIxVMAggrExtract.BoundClaim i n a' b' → a = a' ∧ b = b') ∧
        (∀ k, Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys k k = false) ∧
+       (∀ kA kV i j blob n, Refine.EndToEnd.CompiledIxVMAggrChecks.checkObserved
+         kA kV i j blob (fun _ => none) 1 n = false) ∧
+       (∀ kA kV i j blob raw n, Refine.EndToEnd.CompiledIxVMAggrChecks.checkObserved
+         kA kV i j blob raw 0 n = false) ∧
        (∀ hΩ pre kA kV i j valid ko cp d l,
          ¬ Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.{0} hΩ pre kA kV i j valid
            (fun _ _ => []) ko cp d l) ∧
        (63 / 64 : ℝ) * (((2 ^ 62 : ℕ) : ℝ) ^ 2 / 2 ^ 125) + 8 * (1 / 1024) < 1) := by
   let _ := @IxCC.AiurBackend.StreamBindings.Implementations.sound
   let _ := @IxCC.AiurBackend.StreamBindings.Linked.sound
+  let _ := @IxCC.AiurBackend.StreamBindings.GuardedLinked.sound
+  let _ := @IxCC.AiurBackend.StreamBindings.GuardedImplementations.sound
+  let _ := @IxCC.AiurBackend.StreamBindings.ScalarEncoder.sound
+  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.noChild_le
+  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.iff_of_public
+  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.UniformChain.step_of_public
   let _ := @Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.known_target.{0}
-  refine ⟨⟨by decide, by decide, ?_, fun _ _ _ _ _ _ h h' => h.unique h', ?_, ?_,
+  refine ⟨⟨by decide, by decide, ?_, fun _ => IxCC.AiurBackend.StreamBindings.guardedLinked_of_check,
+    ?_, fun _ _ _ _ _ _ _ _ _ _ _ _ h => h.1, fun _ _ _ _ _ _ h h' => h.unique h', ?_,
+    fun _ _ _ _ _ _ => Refine.EndToEnd.CompiledIxVMAggrChecks.absent_root _ _ _ _ _ _ _ _ rfl,
+    Refine.EndToEnd.CompiledIxVMAggrChecks.zero_depth, ?_,
     Refine.EndToEnd.CompiledIxVMRecursiveQrom.eight_hop_sub_one (n := 2 ^ 62)
       (by decide) (by norm_num)⟩⟩
   · intro l h linked
-    cases h.symm.trans linked.1
+    rcases linked with old | ⟨_, _, _, _, _, used, _⟩
+    · cases h.symm.trans old.1
+    · cases h.symm.trans used
+  · intro P cert plan w g he
+    cases he with
+    | mk _ _ hfun => simp [hfun]
   · intro k
     simp [Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys]
   · intro _ _ _ _ _ _ _ _ _ _ _ h

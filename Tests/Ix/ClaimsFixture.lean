@@ -18,6 +18,7 @@ def fixtures : Array (String × Ix.Claim) :=
   let klass := { ctx with literalClass := true }
   #[ ("eval", .eval ctx a b asm), ("check", .check ctx a none),
      ("check_env", .checkEnv ctx a asm), ("reveal", .reveal a (.axio none none none) none),
+     ("reveal_empty_muts", .reveal a (.muts #[]) none),
      ("contains", .contains a b), ("catalog", .catalog a),
      ("check_assumed", .check assumed a none),
      ("check_env_assumed", .checkEnv assumed a asm),
@@ -71,6 +72,11 @@ def run : IO Unit := do
       `lake exe ixon-tests --export-fixtures`"
   for (_, claim) in fixtures.push compileFixture do
     let bytes := Ix.Claim.ser claim
+    if let .reveal _ (.muts #[]) none := claim then
+      -- Replace the canonical zero mask with mask 1 and a zero count.
+      let alt := bytes.extract 0 (bytes.size - 2) ++ ByteArray.mk #[1, 0, 0]
+      unless (Ix.Claim.de alt).toOption.isNone do
+        throw <| IO.userError "alternate empty Muts encoding accepted"
     unless (Ix.Claim.de bytes).toOption == some claim do throw <| IO.userError "claim roundtrip"
     for n in [:bytes.size] do
       unless (Ix.Claim.de (bytes.extract 0 n)).toOption.isNone do

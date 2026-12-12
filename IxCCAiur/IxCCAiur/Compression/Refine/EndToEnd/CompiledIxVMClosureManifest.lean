@@ -1,7 +1,8 @@
-import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrChecks
-import IxCCAiur.Compression.Refine.EndToEnd.StreamDriver
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrWitness
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrLocal
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverChecked
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterAggrExtract
-import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveLevel
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveDecode
 import IxCK.Kernel.Audit.ClosureManifest
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVM128
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E
@@ -35,12 +36,12 @@ import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.MultiStarkAggrPcd
 
-/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (260 roots)
+/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (282 roots)
 
 Pins the full definitional closure (every definition, inductive, constructor, recursor, and
-statement type — excluding theorem proofs) of the 260 compiled-IxVM end-to-end headline roots across:
+statement type — excluding theorem proofs) of the 282 compiled-IxVM end-to-end headline roots across:
 * `StreamBindings` and `StreamDriver` (per-chip driver bounds from linked FIR evidence),
-* `CompiledIxVMAggrExtract`, `CompiledIxVMOuterAggrExtract` and `CompiledIxVMAggrChecks` (whole-batch witness trees),
+* `CompiledIxVMAggrExtract`, `CompiledIxVMOuterAggrExtract`, `CompiledIxVMAggrChecks`, `CompiledIxVMAggrLocal` and `CompiledIxVMAggrWitness` (whole-batch witness trees),
 * `CompiledIxVMRecursiveQrom` (single-output shared-QRO composition under child knowledge),
 * `Refine.EndToEnd.CompiledIxVM128` (124-bit single-run and 123-bit two-run compiled IxVM `VSet`
   soundness & `no-False` headlines, default `2^39` and parametric `rowCap ≤ 2^39`),
@@ -96,7 +97,7 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CompiledIxVMClosureManifest
 
-/-- All 260 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
+/-- All 282 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
 3-stage outer STARK/EP1/constructive `LeanTiling2V1`, narrow `CompressWrap`/`FixedHop` refinements
 with kernel-checked table typing, multi-hop up to 8-hop including concrete `NarrowCW`/`NarrowFixedHop`
 wired shipped capstones, single-final-proof outer-to-inner recursive extraction, 4-stage Frontend
@@ -108,6 +109,18 @@ def roots : Array Lean.Name := #[
   -- Clocked FIR implementations, whole-batch trees, and single-output QRO composition
   ``IxCC.AiurBackend.StreamBindings.Implementations.sound,
   ``IxCC.AiurBackend.StreamBindings.Linked.sound,
+  ``IxCC.AiurBackend.StreamBindings.Linked.guarded,
+  ``IxCC.AiurBackend.StreamBindings.ScalarEncoder.sound,
+  ``IxCC.AiurBackend.StreamBindings.GuardedImplementations.sound,
+  ``IxCC.AiurBackend.StreamBindings.GuardedLinked.sound,
+  ``IxCC.AiurBackend.StreamBindings.guardedLinked_of_check,
+  ``Refine.EndToEnd.CompiledIxVM128.verifiedFields8_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_implementations,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_implementations,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perChip_of_implementations,
@@ -116,6 +129,10 @@ def roots : Array Lean.Name := #[
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_implementations,
   ``Refine.EndToEnd.CompiledIxVMAggrExtract.extract,
   ``Refine.EndToEnd.CompiledIxVMAggrExtract.extract_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrExtract.aggregateStepAccepted_iff,
+  ``Refine.EndToEnd.CompiledIxVMAggrExtract.localExecution_iff,
+  ``Refine.EndToEnd.CompiledIxVMAggrExtract.witnessedRel_obstruction,
+  ``Refine.EndToEnd.CompiledIxVMAggrExtract.witnessedRel_good_obstruction,
   ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.localExecution_of_checkedBatch,
   ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.layout_of_accepted,
   ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.known_target,
@@ -123,8 +140,14 @@ def roots : Array Lean.Name := #[
   ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.zk_perChip,
   ``Refine.EndToEnd.CompiledIxVMAggrChecks.extract_of_checks,
   ``Refine.EndToEnd.CompiledIxVMAggrChecks.outer_of_frontier,
+  ``Refine.EndToEnd.CompiledIxVMAggrChecks.graph_of_visits,
+  ``Refine.EndToEnd.CompiledIxVMAggrChecks.extract_of_observations,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom_eight,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.noChild_le,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.public_decoder,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.iff_of_public,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.UniformChain.step_of_public,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.eight_hop_sub_one,
   -- Compiled IxVM 124b/123b leaf & two-run headlines
   ``Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124,
@@ -397,7 +420,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "0147d93fd3393eb71962fff90d349b910978480eb594444919bf2e154af4d1a6"
+def pinnedDigest : String := "17f4815dee4f337074c7efbbe98d1b53b40fd4a46ff1d522970641d4e715057e"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

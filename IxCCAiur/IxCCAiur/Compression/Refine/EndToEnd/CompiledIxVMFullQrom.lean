@@ -8693,20 +8693,8 @@ theorem exists_driverIxVMSetupPerChipFull
          .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
     {bindSlope bindSlack maxDepth : Nat}
-    (hBound : ∀ lpOrig lpRun desc,
-      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
-      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
-      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-        l.prepared.environment.source lpOrig lpRun.program.functions
-        desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
-        l.lowered.cert l.bigNatPlan
-        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
-            l.prepared.environment.source.world lpRun.program.functions)
-          lpOrig desc.byteListDesc (l.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-          w.2.2.2.2.1 w.2.2.2.2.2)
-        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth)
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
     {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -8760,8 +8748,10 @@ theorem exists_driverIxVMSetupPerChipFull
     compiled_package_sound_fromExport_per_chip hb hk hsys hdec hfixed
       (rootFactsFields8_of_checks hroot') hpin
   have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields8_of_checks_result hroot')
-  let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream
-    hFrontDrv hLinkDrv hGate hBind hRunTrans hBound
+  let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
+    hFrontDrv hLinkDrv hGate hBind hRunTrans
+    ((IxCC.AiurBackend.StreamBindings.guardedLinked_of_check hLinked).sound
+      hCut hClock.1 hClock.2.1 hClock.2.2)
   have hProgC : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
       l.entry pc.cert :=
     verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused c pc.cert
@@ -9046,20 +9036,8 @@ variable
        .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
       .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
   {bindSlopeV bindSlackV maxDepthV : Nat}
-  (hBoundV : ∀ lpOrig lpRun desc,
-    lV.loweredRaw? = some lpOrig → lV.loweredPreFuse? = some lpRun →
-    lV.paramsDesc? = some desc → lV.bigNatPlan.isEmpty = false →
-    let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
-      lV.prepared.environment.source lpOrig lpRun.program.functions
-      desc.byteListDesc (lV.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly lV.firWork)
-      lV.lowered.cert lV.bigNatPlan
-      (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
-        (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [lV.entry]
-          lV.prepared.environment.source.world lpRun.program.functions)
-        lpOrig desc.byteListDesc (lV.boundFunIds.map IxCC.AiurBackend.Lower.funName)
-        w.2.2.2.2.1 w.2.2.2.2.2)
-      lV.boundFunIds (some (bindSlopeV, bindSlackV)) maxDepthV)
+  (hLinkedV : IxCC.AiurBackend.StreamBindings.checkLinked lV = true)
+  (hClockV : 63 ≤ bindSlopeV ∧ 139 ≤ bindSlackV ∧ maxDepthV ≤ IxCC.AiurBackend.Lower.natLimit)
   {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
   {pCfgV : PerChipConfig}
   {idV : String → Except String Nat}
@@ -9096,7 +9074,7 @@ variable
   (hTV : fixedTraceOk sysV
     (FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables) = true)
 
-include hΩ hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+include hΩ hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
   hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
 
 /-- **Shipped Per-Chip (`IxVM-C`) Single-Circuit Zero-Loss `ShardedTopo` Standard-QRO Concrete
@@ -9206,7 +9184,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_withCap_fused_str
   classical
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetupPerChipFull hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV
-    hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
+    hLinkedV hClockV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvV m hQV hNvV attemptBind attemptShard _ => ?_⟩
@@ -9423,7 +9401,7 @@ theorem compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_withCap
   classical
   obtain ⟨hMod, hPin, hCl, hImp, hBound⟩ :=
     compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_withCap_fused_stream_fromExport_perChip hΩ
-      hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+      hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
       hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
       LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO hshapeV
   refine ⟨hMod, hPin, hCl, hImp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU
@@ -9554,7 +9532,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hMod, hPin, hCl, hImp, hBound⟩ :=
     compiled_ixvm_two_run_ep1_tiling2_single_narrow_qrom63_5_withCap_fused_stream_fromExport_perChip hΩ
-      hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+      hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
       hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
       LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO hshapeV
   refine ⟨hMod, hPin, hCl, hImp, fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU
@@ -9593,7 +9571,7 @@ theorem compiled_ixvm_multihop_ep1_tiling2_single_qrom64_withCap_fused_stream_fr
   classical
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetupPerChipFull hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV
-    hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
+    hLinkedV hClockV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
   have hfixedO : ∀ j : Fin k, (sysO j).FixedOk := fun j =>
     (CertiFri.Stark.System.admissible_sound (hshapeO j).hadm).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
@@ -9691,7 +9669,7 @@ theorem compiled_ixvm_8hop_ep1_tiling2_single_qrom64_withCap_fused_stream_fromEx
       pcV exV entryIdxV keyV sysV BV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV maxAiurHops sysO TO BO (fun j => (LO j).base) :=
   compiled_ixvm_multihop_ep1_tiling2_single_qrom64_withCap_fused_stream_fromExport_perChip hΩ
-    hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+    hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
     hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
     hshapeV maxAiurHops LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO
 
@@ -9875,7 +9853,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_wi
   classical
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetupPerChipFull hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV
-    hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
+    hLinkedV hClockV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
   obtain ⟨_, _, _, hcpowA, hadmA, _, _⟩ := keyOk_to_innerV6_checked hkeyA hsysA
   have hfixedA : sysA.FixedOk := (CertiFri.Stark.System.admissible_sound hadmA).1
   have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
@@ -10090,7 +10068,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_checkEnv_no_False_VSet
   classical
   obtain ⟨hMod, hPin, hBound⟩ :=
     compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom64_withCap_fused_stream_fromExport_perChip hΩ
-      hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+      hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
       hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
       linkA unitA hEntryA hsysA hkeyA hplainCA hTA
       LO prepO hmO hsrcO hfindO hresO hretO hplainCO hTO hshapeA hshapeV hshapeO hDLTrace
@@ -10133,7 +10111,7 @@ private theorem multihop_aggr_ixvm_qrom64_core_perChip
   classical
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetupPerChipFull hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV
-    hBoundV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
+    hLinkedV hClockV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
   obtain ⟨_, _, _, hcpowA, hadmA, _, _⟩ := keyOk_to_innerV6_checked hkeyA hsysA
   have hfixedA : sysA.FixedOk := (CertiFri.Stark.System.admissible_sound hadmA).1
   have hfixedO : ∀ j : Fin k, (sysO j).FixedOk := fun j =>
@@ -10274,7 +10252,7 @@ theorem compiled_ixvm_aggr_8hop_ep1_tiling2_single_catalog_vset_qrom64_withCap_f
       pinnedPkgDigestV pinnedVkDigestV kA sysA TA BA idxA maxAiurHops sysO TO BO
       (fun j => (LO j).base)
       (QromAggrCatalogConclusion sem batchClaim ValidElem sourceA entryA) :=
-  multihop_aggr_ixvm_qrom64_core_perChip hΩ hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+  multihop_aggr_ixvm_qrom64_core_perChip hΩ hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
     hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
     linkA unitA hEntryA hsysA hkeyA hplainCA hTA hshapeA hshapeV
     maxAiurHops LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO
@@ -10317,7 +10295,7 @@ theorem compiled_ixvm_aggr_8hop_ep1_tiling2_single_dynamicLink_vset_qrom64_withC
       pinnedPkgDigestV pinnedVkDigestV kA sysA TA BA idxA maxAiurHops sysO TO BO
       (fun j => (LO j).base)
       (QromAggrDynamicLinkConclusion accepts sem batchClaim sourceA entryA) :=
-  multihop_aggr_ixvm_qrom64_core_perChip hΩ hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+  multihop_aggr_ixvm_qrom64_core_perChip hΩ hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
     hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
     linkA unitA hEntryA hsysA hkeyA hplainCA hTA hshapeA hshapeV
     maxAiurHops LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO
@@ -10361,7 +10339,7 @@ theorem compiled_ixvm_aggr_8hop_ep1_tiling2_single_linkedCheckEnv_vset_qrom64_wi
       pinnedPkgDigestV pinnedVkDigestV kA sysA TA BA idxA maxAiurHops sysO TO BO
       (fun j => (LO j).base)
       (QromAggrLinkedCheckEnvConclusion sem batchClaim ValidLinked sourceA entryA) :=
-  multihop_aggr_ixvm_qrom64_core_perChip hΩ hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hBoundV
+  multihop_aggr_ixvm_qrom64_core_perChip hΩ hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV hLinkedV hClockV
     hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV hTV
     linkA unitA hEntryA hsysA hkeyA hplainCA hTA hshapeA hshapeV
     maxAiurHops LO prepO hmO hsrcO hfindO hresO hretO hshapeO hplainCO hTO

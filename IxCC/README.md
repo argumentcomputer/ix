@@ -38,7 +38,7 @@ Karatsuba/Toom-3 `mulFast`), standalone executables (`--exe`, `--machine`,
 and the certified-kernel front end (`Src.KernelFront`) are implemented, from Src
 through register allocation and the Lir RC runtime to ELF (`--rc auto|on|off`).
 `Recheck.sound`, `Recheck.RcReplay.soundUnified`, `Recheck.OptReplay.runOpt_sound`,
-`Recheck.BigNatReplay.run_sound`, `Compiler.compile_sound`, `CompileClaim`,
+`Compiler.compile_sound`, `CompileClaim`,
 `Ring0` (`verifyRing0Sip_sound`), and `IxCCCorrect.Ep1Bridge.endToEnd_bytes_of*`
 prove the accepted recheck, replay, and claim-verification paths correct
 relative to the source evaluator (and grounded in `IxCK.Kernel.Model` via
@@ -77,32 +77,35 @@ machine instead, run by a generic shell that parses and renders nothing: the
 program parses its arguments and renders its output in Lean compiled with it
 (`lib/IxccExe.lean`). `ixcc compile --exe --stdin` compiles a `ByteArray → …` root reading all of
 standard input (`X86.Exe.Bytes.shell`), covered across all four certified replay
-paths (zero-RC/immortal, plain-RC, and `--opt` twins) and verifiable via
-`ixcc check-cert --stdin --cert FILE` as well as `ixcc verify-exe`. The
+paths (zero-RC/immortal, plain-RC, and `--opt` twins). Use `ixcc verify-exe`
+to check an executable with an embedded certificate. The
 [Route D checker](docs/ep1-bridge.md) connects the grounded stdin verifier to an
 IxCK-accepted theorem in a pinned environment. [VerifyEp1Elf.sh](../Scripts/VerifyEp1Elf.sh)
 builds and checks the balanced EP1 verifier ELF against the pinned 124-bit
 theorem. Consumers must independently check the key and claims in the frame.
-The production shells are trusted code until they are proved,
-and effects are planned in stages
-([standalone executables](docs/standalone-executables-design.md)).
+The plain and stdin shell theorems (`plain_shell_sound` and `byte_shell_sound`)
+assume the [platform models](docs/trusted-extern-ledger.md) for the ELF loader,
+system calls and x86 execution.
 
-**What the command line covers.** `ixcc compile` writes only what its
-certificate replay has verified, all outputs together or none (a failed run
-removes the files it would have replaced), and exits 1 for a declined program,
-2 for a usage error, 3 for a certificate or artifact that failed a check and
-4 for an internal error. `--exe --embed-cert` writes an executable only once
-`verify-exe`'s verifier accepts it; `ixcc verify-exe FILE --expect-target ADDR
---expect-env ADDR` checks that the claim is for that target and environment.
-All compilation modes are now covered by certificate replay (`--uncertified`
-has been retired): `--rc on|auto` replays unified 12/12 RC array semantics
-(`Recheck.RcReplay.runUnified`), `--opt` replays validated `Lir` SSA
-optimization (`Recheck.OptReplay`, `"ixcc/opt-cert/1"` and `"ixcc/rc-opt-cert/1"`),
-and `--bignat` (with or without `--opt`) replays certified arbitrary-precision
-`Nat` compilation (`Recheck.BigNatReplay`, `"ixcc/bignat-cert/1"`), all with
-certified provenance notes, `--emit-cert`/`check-cert`, `--exe --embed-cert`
-(Mode `0x01` and `0x02`), and `verify-exe`
-([the command line](docs/compiler-design.md#the-command-line-fails-closed)).
+**What the command line covers.** `ixcc compile` and `ixcc verify-exe` default
+to grounded certification. `--shape-only` requires replay and shape checking.
+`--uncertified` (alias `--replay-only`) still requires certificate replay.
+`check-cert` replays an object certificate. It rejects `--exe` and does
+not inspect an executable or establish grounding.
+
+For a standalone file, use `compile --exe FILE --embed-cert`, then
+`ixcc verify-exe FILE --expect-target ADDR --expect-env ADDR` with independent
+pins. Omitting either pin leaves that identity unchecked. Read the printed ABI
+and identify enum constructors by address in the pinned environment. Display
+names from the payload or sidecar are unauthenticated.
+
+`--rc on|auto` uses unified RC replay (`Recheck.RcReplay.runUnified`).
+`--opt` validates Lir SSA optimization (`Recheck.OptReplay`). `--bignat`
+requires explicit replay-only mode, including on `check-cert`. To verify,
+also supply `--bignat-lib FILE` or `--expect-bignat-digest ADDR`.
+`Recheck.BigNatReplay.run_sound` establishes partial replay with a pinned
+library. The lowering through `Rt.BigNat.lowerRepBig` lacks a source-to-object
+soundness theorem. See [compiler design](docs/compiler-design.md#the-command-line-fails-closed).
 
 The [roadmap](docs/roadmap.md) states the fragment exactly, plans the way to
 end-to-end certification for both back ends, and keeps the decision register.

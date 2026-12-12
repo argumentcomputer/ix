@@ -1,5 +1,5 @@
 import Tests.Ix.RoleGeneration
-import Ix.HostAdmission
+import Ix.HostAdmission.V2
 import Ix.Cli.CheckLeanCmd
 import LSpec
 
@@ -122,6 +122,45 @@ private def gateAgreesWithKernel : IO Nat := do
     count := count + 1
   return count
 
+open _root_.Ix.HostAdmission in
+private def exercise (checker : Address) (artifact : Ixon.Env) (expectedPartition : UInt8) :
+    IO Unit := do
+  let limits := { _root_.Ix.Cli.CheckLeanCmd.artifactLimits with workers := some 2 }
+  let (raw, ⟨statement, checked⟩) ← IO.ofExcept ((V2.issue checker artifact limits).mapError toString)
+  let v1 ← IO.ofExcept statement.bytes
+  let tag ← IO.ofExcept ((V2.mainTag artifact limits checked).mapError toString)
+  ensure (tag == expectedPartition) "incorrect main partition"
+  -- The process controls cover logical v1/v2 replay as well. Run the
+  -- larger matrix of direct refusal controls on the tiered fixture once.
+  if expectedPartition != 2 then return
+  ensure ((verifyAddressed (Address.admissionHash v1) v1 artifact limits).isOk)
+    "existing v1 replay failed"
+  ensure (!(verifyAddressed (Address.admissionHash raw) raw artifact limits).isOk)
+    "v1 replay accepted a v2 envelope"
+  let replay := fun bytes => V2.verifyAddressed checker (Address.admissionHash bytes) bytes artifact limits
+  ensure (replay raw).isOk "v2 replay failed"
+  ensure (!(replay v1).isOk) "v2 accepted a v1 envelope"
+  ensure (!(V2.verifyAddressed checker (Address.admissionHash v1) raw artifact limits).isOk)
+    "v2 accepted the wrong storage key"
+  let changed := Address.admissionHash "another build".toUTF8
+  ensure (!(V2.verifyAddressed changed (Address.admissionHash raw) raw artifact limits).isOk)
+    "checker identity was ignored"
+  ensure (!(V2.verifyAddressed checker (Address.admissionHash raw) raw artifact limits .trustAnchors).isOk)
+    "pin policy was ignored"
+  ensure (!(V2.verifyAddressed checker (Address.admissionHash raw) raw artifact
+      {limits with workers := some 3}).isOk) "limits were ignored"
+  ensure (!(V2.header checker {limits with maxDepth := 2^64} .committed).isOk)
+    "limits were truncated"
+  ensure (!(V2.header checker limits .asBound).isOk) "released trust anchors"
+  let pos := raw.size - v1.size - 1
+  ensure (!(replay (raw.set! pos (tag + 1))).isOk) "main partition was ignored"
+  ensure (!(replay (raw.push 0)).isOk) "trailing bytes were ignored"
+  ensure (!(replay (raw.extract 0 (raw.size - 1))).isOk) "truncation was ignored"
+  let (custom, _) ← IO.ofExcept ((V2.issue checker artifact limits .trustAnchors).mapError toString)
+  ensure (!(replay custom).isOk) "v2 adopted the issuer's weaker policy"
+  ensure (V2.verifyAddressed checker (Address.admissionHash custom) custom artifact limits .trustAnchors).isOk
+    "v2 replay failed under matching explicit custom policy"
+
 private def checks : IO Nat := do
   let agreeing ← gateAgreesWithKernel
   IO.println s!"binding gate and kernel pins agree on {agreeing} role tables"
@@ -131,8 +170,27 @@ private def checks : IO Nat := do
   let some falseAddress := generated.table.addressOf? .false | throw (IO.userError "fixture has no False")
   let unsafeAxiom : Ixon.Constant := {
     info := .axio ⟨true, 0, .ref 0 #[]⟩, sharing := #[], refs := #[falseAddress], univs := #[] }
+  -- Test the candidate walk on expression fragments only. A repeated
+  -- subterm can be inlined in both positions despite an allocated slot.
+  let repeated := { unsafeAxiom with
+    info := .axio ⟨true, 0, .app (.ref 0 #[]) (.ref 0 #[])⟩
+    sharing := #[.ref 0 #[]] }
+  let valid := _root_.Ix.HostAdmission.V2.validSharing
+  ensure (valid repeated) "repeated inline candidate refused"
+  ensure (!valid { repeated with sharing := #[.ref 0 #[], .ref 0 #[]] })
+    "duplicate sharing candidate accepted"
+  ensure (!valid { unsafeAxiom with sharing := #[.ref 0 #[]] })
+    "single-use candidate accepted"
+  ensure (!valid { repeated with sharing := #[.var 0] })
+    "unrelated sharing candidate accepted"
   let unsafeAddress := Address.admissionHash (Ixon.serConstant unsafeAxiom)
-  let tierArtifact := { artifact with consts := artifact.consts.insert unsafeAddress (Ixon.LazyConstant.ofConstant unsafeAxiom) }
+  let tierArtifact := { artifact with
+    consts := artifact.consts.insert unsafeAddress (Ixon.LazyConstant.ofConstant unsafeAxiom)
+    main := some unsafeAddress }
+  let checker := Address.admissionHash "test checker".toUTF8
+  exercise checker { artifact with main := none } 0
+  exercise checker { artifact with main := some falseAddress } 1
+  exercise checker tierArtifact 2
   let ix ← IO.FS.realPath ".lake/build/bin/ix"
   let dir ← IO.FS.createTempDir
   try
@@ -160,8 +218,9 @@ private def checks : IO Nat := do
       return output
     for (path, flags, accepted) in [(logical, #[], "logical admission replayed"),
         (tier, #["--anon"], "tier constants typed only")] do
+      let expected := if path == tier then _root_.Ix.Cli.CheckLeanCmd.exitTier else 0
       let output ← call (#["check-lean", path.toString, "--host-out", statement.toString] ++ flags)
-        0 "host admission statement:"
+        expected "host admission statement:"
       let raw ← IO.FS.readBinFile statement
       let address := Address.admissionHash raw
       ensure (output.stdout.contains (toString address)) "reported host address differs from persisted bytes"
@@ -169,7 +228,12 @@ private def checks : IO Nat := do
       ensure (match parsed.kind with | .logical => path == logical | .tiered .. => path == tier)
         "whole CLI statement kind disagrees with actual input"
       let verify := #["verify-host", toString address, path.toString, "--statement-file", statement.toString]
-      let _ ← call verify 0 accepted
+      let replay ← call verify expected accepted
+      ensure (replay.stdout.contains "published names not compared") "replay omitted its name policy"
+      if path == tier then
+        let line := s!"tier axiom {unsafeAddress}"
+        ensure (output.stdout.contains line && replay.stdout.contains line)
+          "tier admission or replay omitted the unsafe axiom address"
       let _ ← call (verify.set! 1 (toString (Address.admissionHash "wrong address".toUTF8)))
         3 "stored bytes do not match their address"
       -- Readdress the changed expected statement so replay/equality, rather
@@ -258,6 +322,24 @@ private def checks : IO Nat := do
     let ixckAddr := Address.admissionHash ixckRaw
     let _ ← callIxck #["verify-host", toString ixckAddr, logical.toString,
       "--statement-file", ixckStmt.toString] 0 "logical admission replayed"
+    let _ ← callIxck #["verify-host", toString ixckAddr, logical.toString,
+      "--statement-file", ixckStmt.toString, "--v2"] 3 "v2 version"
+    for (path, expected) in [(logical, (0 : UInt32)), (tier, 9)] do
+      let v2Check ← callIxck #["check", path.toString, "--host-out", ixckStmt.toString,
+        "--host-v2", "--workers", "2"] expected "IXHC v2, checker build"
+      let raw ← IO.FS.readBinFile ixckStmt
+      let addr := Address.admissionHash raw
+      ensure (v2Check.stdout.contains (toString addr)) "v2 address differs from bytes"
+      let verify := #["verify-host", toString addr, path.toString, "--statement-file", ixckStmt.toString]
+      let _ ← callIxck verify 3 "unsupported version"
+      let v2Replay ← callIxck (verify ++ #["--v2", "--workers", "2"]) expected "admission replayed"
+      if path == tier then
+        let warning := s!"WARNING main {unsafeAddress} belongs to the typing tier"
+        ensure (v2Check.stdout.contains warning && v2Replay.stdout.contains warning)
+          "v2 omitted the main partition warning"
+      let _ ← callIxck (verify ++ #["--v2", "--workers", "3"]) 3 "limits or pin policy differs"
+      discard <| callIxck (verify ++ #["--v2", "--workers", "2", "--allow-custom-literal-support"])
+        3 "limits or pin policy differs"
     let count ← calls.get
     IO.println s!"host admission CLI: {count} process controls passed"
     return count

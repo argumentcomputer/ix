@@ -24,10 +24,11 @@ The resource-mode model and the mode checker.
   `ModeSafe`, and the statements left to prove, as definitions.
 * `IxCK.Resource.Oracle`: the checker's class oracle, the kernel's fueled
   answers.
-* `IxCK.Resource.Check`: the uncertified mode checker `check`, its verdicts,
+* `IxCK.Resource.Check`: the mode checker `check`, its verdicts,
   and its soundness statement `CheckSound` (a definition).
 
 Nothing in this library is imported by the kernel (`IxCK.Kernel`) or by the
-claim verifier, and nothing here is proved about the checker: `ModeSafe` is a
-definition, and the checker is uncertified.
+claim verifier. `IxCK.Resource.Proof.checkSound` proves `CheckSound` under
+its reading hypotheses. `ModeSafe` concerns the reference evaluator `runR`
+and gives no guarantee for compiled code.
 -/

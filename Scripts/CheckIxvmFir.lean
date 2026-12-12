@@ -1,10 +1,12 @@
+import IxCCAiur.Compression.Refine.EndToEnd.StreamLinkedCheck
 import IxCCAiur.Driver
 import IxCCAiur.IxonSchedule
 
 /-! Recreate the linked FIR used by the IxVM stream preset. Emit body literals
 for kernel reduction against the simulation templates in CheckIxvmFir.lean.in.
-This diagnostic tests code identities only. It does not prove the import,
-linker, layouts, wrappers or the full artifact certificate. -/
+Run the executable implementation checks, including every FIR caller of the
+UTF-8 encoder. Runtime results are diagnostics. Kernel reduction here covers
+the emitted FIR examples, leaving the import and linker certificate separate. -/
 
 open IxCC IxCC.AiurBackend
 
@@ -37,12 +39,44 @@ def main (args : List String) : IO Unit := do
   unless linked.boundFunIds.length == 31 do
     throw <| IO.userError s!"unexpected number of bindings {linked.boundFunIds.length}"
   let some pre := linked.loweredPreFuse? | throw <| IO.userError "missing pre-fusion program"
-  let some encoder := pre.program.functions.find? (·.name == Lower.funName 910)
-    | throw <| IO.userError "missing UTF-8 wrapper"
-  let cp := BigNatLower.varBigRep (StructuredEntry.functionsOnly linked.firWork)
-    linked.lowered.cert linked.bigNatPlan 910 0
-  IO.println s!"UTF-8 argument {repr cp}, wrapper {repr encoder.body}"
-  IO.println "Body checks alone do not establish the Unicode scalar precondition."
+  let fir := StructuredEntry.functionsOnly linked.firWork
+  let some orig := linked.loweredRaw? | throw <| IO.userError "missing raw program"
+  let some params := linked.paramsDesc? | throw <| IO.userError "missing witness descriptors"
+  let cert := linked.lowered.cert
+  let plan := linked.bigNatPlan
+  let fns := pre.program.functions
+  let source := linked.prepared.environment.source
+  let w := StreamElimStageB.computeStageABWitnesses source orig fns params.byteListDesc
+    (linked.boundFunIds.map Lower.funName)
+  let some spec := w.2.2.2.2.1 | throw <| IO.userError "missing Stage A substitution"
+  let checkHash := StreamHashWords.check fir cert plan params.byteListDesc spec 13
+  let candidate := StreamHashWords.pinned
+  unless StreamBindings.checkLinked linked do
+    let checks : List (String × Bool) := [
+      ("bound ids", linked.boundFunIds == StreamBindings.pinnedIds),
+      ("bound definitions", linked.boundFunIds.all fun g =>
+         orig.program.functions.any (fun f => f.name == Lower.funName g)),
+      ("bytes library", BytesPrimLink.usesBytesPrimLibrary linked.lowered.program.functions),
+      ("Unicode caller guard", ScalarGuard.checkProgram fir 910 (.src 9351)),
+      ("string implementations", StreamBindings.StringCheck.checkSource source [linked.entry] fir cert plan fns),
+      ("Stage A BLAKE3", linked.boundFunIds.contains 13 && checkHash candidate),
+      ("Stage B codecs", StreamBindings.CodecCheck.checkAll fir cert plan params.byteListDesc w.2.2.2.2.2),
+      ("integer implementations", StreamBindings.IntCheck.check fir cert plan fns),
+      ("bitvec_to_nat", StreamBindings.BitVecCheck.check774 fir cert plan fns),
+      ("bitvec_ult", StreamBindings.BitVecCheck.check775 fir cert plan fns),
+      ("digest_words_eq", StreamBindings.ByteCheck.check fir cert plan fns 12),
+      ("byte_crumbs4", StreamBindings.ByteCheck.check fir cert plan fns 219),
+      ("hash_leaf33", StreamBindings.HashCallerCheck.check fir cert plan fns 135),
+      ("hash_node65", StreamBindings.HashCallerCheck.check fir cert plan fns 136)]
+    for (name, ok) in checks do
+      unless ok do IO.eprintln s!"Failed {name}"
+    throw <| IO.userError "linked implementation check failed"
+  if StreamBindings.checkLinked { linked with boundFunIds := linked.boundFunIds.tail } then
+    throw <| IO.userError "binding check accepted a missing function"
+  if checkHash { candidate with round := 13 } ||
+      checkHash { candidate with idxCons := candidate.idxNil } then
+    throw <| IO.userError "BLAKE3 check accepted a mismatched callee or constructor"
+  IO.println s!"Checked all 31 implementations and the scalar guard on {fir.funList.length} FIR functions"
   let mut generated := ""
   let mut checked : List Nat := []
   for line in (← IO.FS.readFile template).splitOn "\n" do
@@ -51,9 +85,10 @@ def main (args : List String) : IO Unit := do
         | throw <| IO.userError s!"bad directive {line}"
       let some id := sid.toNat? | throw <| IO.userError line
       let some fd := linked.firWork.fun? id | throw <| IO.userError s!"missing {line}"
-      unless fd.params.map Prod.fst == List.range fd.params.length &&
-          some fd.params.length == arity.toNat? do
-        throw <| IO.userError s!"parameter mismatch in {line}"
+      let expected := if arity.contains ',' then (arity.splitOn ",").mapM String.toNat?
+        else arity.toNat?.map List.range
+      unless some (fd.params.map Prod.fst) == expected do
+        throw <| IO.userError s!"parameter mismatch in {line} {repr (fd.params.map Prod.fst)}"
       let fs := linked.resolvedSched.forFun id (Driver.funAddress? front.levels.src fd)
       if name == "helper" then
         unless !linked.boundFunIds.contains id do throw <| IO.userError line

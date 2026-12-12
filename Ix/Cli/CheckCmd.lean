@@ -38,7 +38,7 @@ end Ix.Cli.CheckCmd
 open Ix.Cli.CheckCmd in
 def checkCmd : Cli.Cmd := `[Cli|
   check VIA runCheckCmd;
-  "Typecheck Lean / `.ixe` constants through IxVM"
+  "Execute IxVM on Lean or .ixe constants. No proof is verified. Circuit-only assertions are skipped unless IX_AIUR_CIRCUIT_VERDICT=1."
 
   FLAGS:
     "gpu-device" : Nat; "Use this CUDA device with the Aiur host (requires a CUDA build)."

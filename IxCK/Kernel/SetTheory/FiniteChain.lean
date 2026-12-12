@@ -1350,7 +1350,7 @@ noncomputable def finiteSetTheory4 : FiniteSetTheory 4 VSet.{u + 4} :=
 /-! ## Conditional ω-chain `Ix.Kernel.SetTheory` instance on `VSet` -/
 
 /-- **Existence of a strictly increasing ω-chain of Grothendieck universes in `VSet.{u}`**:
-the exact set-theoretic hypothesis equivalent to Carneiro's `OmegaInaccessibles`
+a set-theoretic hypothesis implied by Carneiro's `OmegaInaccessibles`
 (cf. `Models/SetTheory/IxSetTheoryModel/Carneiro.lean`), stated directly over
 pure-Lean `VSet.{u}` without Mathlib. -/
 def OmegaUniverses : Prop :=

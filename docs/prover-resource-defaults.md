@@ -36,9 +36,7 @@ indistinguishable from a regression.
 
 1. **Detect, then derive.** The machine reports its total host memory,
    cores, GPUs and device memory. Every budget is a function of those
-   numbers, so the same machine always derives the same budgets. Limits
-   imposed from outside (cgroups) are the harness's concern, not the
-   prover's (§3.1).
+   numbers, so the same machine always derives the same budgets. The host total includes static cgroup limits (§3.1).
 2. **One owner per decision.** Trace sharding is decided per proof by the
    planner. Env sharding is decided once, by the controller. Both read the
    same joint sizing (§4); no command needs another command's flags.
@@ -61,7 +59,7 @@ indistinguishable from a regression.
 
 | Symbol | Meaning | Source |
 |---|---|---|
-| H | host memory: `MemTotal` | §3.1 |
+| H | effective host memory, including any static cgroup limit | §3.1 |
 | C | usable cores | `sched_getaffinity` |
 | G | GPUs | devices visible to CUDA (`CUDA_VISIBLE_DEVICES`) with a compatible kernel image; 0 in a CPU build or on a host without one |
 | D | device memory per GPU | `cudaMemGetInfo` free memory of each device at start |
@@ -71,20 +69,12 @@ GPUs use the smallest D.
 
 ### 3.1 Host memory
 
-H is the machine's capacity, `MemTotal`, and nothing else. The prover reads
-neither `MemAvailable` nor any cgroup limit:
-
-- **Reproducible sizing.** `MemAvailable` changes with page cache, tmpfs and
-  whatever else is resident at that moment, so sizing from it gives a
-  different partition for the same environment on the same machine from run
-  to run.
-- **A cap is the caller's decision.** A benchmark harness or CI job that
-  wants to bound the prover sets a cgroup limit outside the process and
-  passes the matching `--max-ram`. The cgroup then turns an overrun into a
-  reported OOM of that process, not a host hang.
-
-So the defaults assume the prover has the machine to itself.
-`--max-ram` is the only way to plan for less.
+H is the smaller of `MemTotal` and the finite static cgroup limit, if present.
+The host reader in `crates/record-pool/src/host.rs` walks the hierarchy and
+uses the tightest limit it finds (`memory.max` on v2 or
+`memory.limit_in_bytes` on v1). The default budget is 80% of H.
+The reader ignores `MemAvailable`, which changes with the page cache and other
+processes. On shared hosts, set `--max-ram` to the memory allocated to this run.
 
 ## 4. Joint sizing
 
@@ -454,8 +444,7 @@ other.
 
 Each step is independently useful and keeps the current flags working.
 
-**Done.** The host budget is `0.8 · MemTotal` with no other reservation and
-no cgroup or `MemAvailable` read (§3.1, §4 step 1); `--max-ram` is the
+**Done.** The host budget is `0.8 · H` (§3.1, §4 step 1). `--max-ram` is the
 whole-process budget in every command; `ix shard` needs no flags and seeds
 from the same budget, GPU count and records held as `ix prove` (§4 steps 2
 and 5, without the record model of §5.1); `ix prove --aggregate` and
@@ -529,7 +518,7 @@ it.
 | `ix shard` | Needs no flags: it derives the partition `ix prove` would, so its output can be inspected or pinned. `--shards N` fixes the count. |
 | `ix shard --exec-jobs` | Removed: the records held are derived from the GPU count (§4, step 5). |
 | `RAM_USABLE_FRAC` (0.85 of `MemAvailable`) | Removed, with the controller's separate 10% headroom: the single reservation of §4 replaces both. |
-| `cgroup_memory_limit` in the controller | Removed: the prover does not read cgroup limits (§3.1). |
+| `cgroup_memory_limit` in the controller | Honoured by the shared host reader in record-pool (§3.1). |
 | `AIUR_TRACE_SHARD_MAX_CELLS` | Override for `c`. |
 | `AIUR_HOST_WORKSPACE_BYTES` | Override for `W`. |
 | `AIUR_RECORD_MAX_BYTES` | Override for the ordinary ceiling. |

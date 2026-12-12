@@ -65,7 +65,7 @@ pub use lookup_groups::{
   DEFAULT_FRI_OP_WEIGHT, LookupGroupPolicy, fri_opening_bytes,
 };
 pub use rom::{RomLayout, rom_lanes};
-pub use stark_key::CircuitWireStats;
+pub use stark_key::{CircuitWireStats, batch::decode_batch_proof};
 pub use statistics::{CircuitMeasurements, ExecutionStatistics};
 pub use v7::{
   V7Backend, V7BatchProof, V7Parameters, V7ZkBackend, V7ZkBatchProof,

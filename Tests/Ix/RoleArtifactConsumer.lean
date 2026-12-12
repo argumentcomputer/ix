@@ -267,6 +267,9 @@ private def inProcessWholeCheck (fx : Fixture) (anon : Bool) : IO Unit := do
   ensure (tr.hostStatement.any (fun s => match s.kind with | .tiered .. => true | _ => false))
     "bound tier check omitted its receipt-derived partition commitments"
   let thin := { fx.env with assumptions := ({} : Std.HashSet Address).insert fx.tierAddress }
+  let projection ← IO.ofExcept (tierNotice { fx.tierEnv with main := some fx.tierAddress })
+  ensure (projection.main == some fx.tierAddress && projection.axioms.isEmpty)
+    "the tier projection named as main lacked a tier warning"
   let thin ← IO.ofExcept (serEnv thin)
   let thin ← checked (← prepareInput thin anon)
   ensure (match checkWhole thin .all none with
@@ -278,7 +281,7 @@ private def inProcessUserAxiomCheck (fx : Fixture) (anon : Bool) : IO Unit := do
   let strict ← checked (← prepareInput fx.cheatBytes anon)
   let r ← checked (← runPrepared strict cfg .all)
   ensure (!r.failures.isEmpty && r.artifactAdmission.isNone && r.conditionalOn.isEmpty &&
-    runExit r true == _root_.Ix.Benchmark.Results.exitRejected)
+    runExit r true == exitUnsupported)
     "strict checking admitted a user axiom"
   let p ← checked (← prepareInput fx.cheatBytes anon (allowUserAxioms := true))
   let r ← checked (← runPrepared p cfg .all)
@@ -400,8 +403,8 @@ public def units : LSpec.Spec :=
         if let some earlier := previous then ensure (earlier == sorted) "stream/eager bound diagnostic rows differ"
         previous := some sorted
     for (label, pickFile, args, code, mkTexts) in [
-        ("strict meta", (fun (fx : Fixture) => fx.cheatPath), #[], 3, fun (_ : Fixture) => #[]),
-        ("strict anon", (fun (fx : Fixture) => fx.cheatPath), #["--anon"], 3, fun (_ : Fixture) => #[]),
+        ("strict meta", (fun (fx : Fixture) => fx.cheatPath), #[], exitUnsupported, fun (_ : Fixture) => #[]),
+        ("strict anon", (fun (fx : Fixture) => fx.cheatPath), #["--anon"], exitUnsupported, fun (_ : Fixture) => #[]),
         ("conditional meta", (fun (fx : Fixture) => fx.cheatPath), #["--allow-user-axioms"], exitConditional,
           fun (fx : Fixture) => #["whole artifact: CONDITIONAL on 1 user axioms:", s!"[check-lean]   {fx.cheatAddress} cheat", "no host statement"]),
         ("conditional anon", (fun (fx : Fixture) => fx.cheatPath), #["--anon", "--allow-user-axioms"], exitConditional,

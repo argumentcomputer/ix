@@ -1,3 +1,5 @@
+import IxCCAiur.Compression.Refine.EndToEnd.StreamHashChecks
+import IxCCAiur.ScalarGuard
 import IxCCAiur.Compression.Refine.EndToEnd.StreamBindings
 import IxCCAiur.Compression.Refine.EndToEnd.StreamBlakeRound
 import IxCCAiur.Compression.Refine.EndToEnd.StreamBlakeLoop
@@ -86,6 +88,9 @@ example : f857 = StreamIntCalls.emodCode cm cf ct := by rfl
 example : f859 = StreamIntCalls.bmodCode cm cf ct := by rfl
 -- check 860 ixvm.prim.int_bdiv 2
 example : f860 = StreamIntCalls.bdivCode cm cf ct 853 := by rfl
+-- The linked caller has four sites. Each must preserve the scalar range.
+-- check 769 helper 0,2,3,4
+example : ScalarGuard.check 910 (.src 9351) f769.size .clear f769 = true := by decide
 -- check 910 ixvm.prim.str_utf8_encode 2
 example : f910 = StreamStrings.encodeCode sc cf ct := by rfl
 -- check 911 helper 2
@@ -121,6 +126,8 @@ example : f222 = StreamBlake.compressCode cd cb 398 := by rfl
 private def b3 : StreamBlake.Layout :=
   ⟨cn, cc, cf, ct, sn, sc, cd, cb, ctor 8525 0 3, .src 3047, .src 3048, 13, 77, 606, 222, 223, 397, 221⟩
 -- check 223 helper 3
+example : b3 = StreamHashWords.pinned.layout := by rfl
+example : StreamHashWords.pinned.round = 398 := by rfl
 example : f223 = StreamBlake.mergeCode b3 := by rfl
 -- check 397 helper 3
 example : f397 = StreamBlake.finalizeCode b3 := by rfl

@@ -27,6 +27,19 @@ member rather than across a whole stream), under which assumptions (an
 with which outcomes (accept, reject, decline; only an accept carries the
 theorems).
 
+**Admission and conversion.** The standalone `ixck check` host prepares
+the artifact's own prelude and checks its addresses and records against
+the committed prelude. Whole-artifact receipts use `checkBytesWith` or
+its tiered counterpart through [host admission](host-admission.md).
+An IxCK acceptance gives a model under the Ix rules. Lean kernel acceptance
+is a separate question. `DefEq.proofIrrel` can relate two proofs without
+comparing their propositions, `DefEq.proofFast` relies on head information,
+and `DefEq.unitLike` can compare unit-like inhabitants without comparing
+universe levels. Conversely, theorems, opaque constants and typing-tier
+declarations do not unfold in IxCK. The [CI comparison](../Scripts/CheckIxckDifferential.py)
+runs Lean and the standalone checker on a small corpus with recorded
+verdicts. It checks examples and gives no general equivalence result.
+
 This entry does not by itself certify the Lean-to-Ixon compiler or IxVM.
 An accepted environment has a model; that it is the
 environment the original Lean source meant is outside this entry's claim;
@@ -275,7 +288,14 @@ All public theorems are in `IxCK/Kernel/Admission/Theorems.lean` (namespace
 at every content hash `hash` and for every role table `binding`, and follows
 from the corresponding theorem at `checkBytesWith`, where it holds for every
 prelude as well, so no theorem depends on which hash executes, which table
-is supplied, or how the committed prelude was generated. Every public and fidelity
+is supplied, or how the committed prelude was generated. The host corollary
+`Ix.HostAdmission.Checked.no_empty_type` and
+`Ix.Kernel.Admission.checkBytesWith_no_empty_type` provide a model in which
+each logical constant's stored type has nonempty denotation whenever it
+denotes. The narrower predicate `Consistent` excludes only the literal
+stored type `.const (roleKey .false) []`. Tier declarations lie outside that
+model. `Checked.tierTyped_readTier` relates their typing to the declarations
+read from the decoded partition. Every public and fidelity
 root depends on exactly `propext`, `Classical.choice` and `Quot.sound`.
 
 | Theorem (`Ix.Kernel.Admission.`) | Statement, for `h : checkBytes hash binding limits records blobs hint = .ok env` |
@@ -486,7 +506,7 @@ the cached core's two simulation steps at the ∀ sites, `inferPisOutC_sim` and
 `inferBodyIOC_sim`. `IxCK/Kernel/Rules/`, `IxCK/Kernel/Model/`,
 `IxCK/Kernel/Core.lean`, `IxCK/Kernel/Denotes.lean` and
 `IxCK/Kernel/Verify/{BinderLoop,InferLemmas,InferIOLemmas,Level,PropWhen}.lean`
-are byte-identical to upstream, checked by `git diff`. Levels stay shared as
+were unchanged by the level-interning change. See “Origin and attribution” for upstream differences. Levels stay shared as
 DAGs whose trees double per step: the ∀ chains above, two chains at two
 parameters, each step mentioning the other's (`A (j+1) = A j → B j`,
 `B (j+1) = B j → A j`), and the levels unfolding builds when each of a chain
@@ -1204,6 +1224,9 @@ have no model (`sorryAx`'s type has none), so it is tolerated only as a
 declaration no accepted constant uses. Nothing reduces natively:
 `Lean.reduceBool` and `Lean.reduceNat` are opaques that never reduce, and they
 use `Lean.trustCompiler`, so a claim that uses them is refused.
+
+### Claimable records
+
 As IxCK's logical tier checks only safe declarations, a `check` or `checkEnv`
 claim certifies only constants in Lean's logic: IxVM refuses a seed (the
 target, an owned leaf) whose record, or the block it projects from, is unsafe
@@ -1212,6 +1235,20 @@ safe constant references an unsafe one (`assert_safety`). The claim builders
 leave such constants out of their seed and owned lists, and with them every
 constant that uses an inert axiom (`IxVM.ClaimHarness.inertUsers`); see the
 claim formats in [Ixon](Ixon.md).
+
+To reproduce the [Init + Std reference](../Tests/Fixtures/initstd-reference.txt)
+counts, load the compiled artifact with `Ixon.deEnvVerifiedLazy` and use its
+`env` field. The following steps count disjoint groups of stored records.
+
+1. Of `env.consts.size` (100,402), `env.inLogicConsts` retains 99,471.
+   This excludes 931 unsafe or partial records and projections from their blocks.
+2. Among those 99,471 addresses, 4 are in `IxVM.ClaimHarness.inertRoots env`
+   and another 2 belong to `IxVM.ClaimHarness.inertUsers env` outside that root set.
+3. `IxVM.ClaimHarness.claimableConstsWithInert env (IxVM.ClaimHarness.inertUsers env)`
+   retains 99,465. The 922 constants checked for typing only in the host's
+   tier are a separate diagnostic. A block, its projections and its members
+   need not contribute the same counts.
+
 A `check` or `checkEnv` claim may instead assume its binding (validator
 `4`, `ClaimContext.bindingAssumed`): it reads roles through the same table
 but validates no group, and a walk leaves a bound basis member or operation
@@ -1552,9 +1589,11 @@ present are identical and 402 differ, and 221 modules are Ix's own. Among the
 unlisted changes, `Model` (`IxCK/Kernel/Denotes.lean`) has fourteen laws to
 upstream's three, and the rules tier (`IxCK/Kernel/Rules/Rel.lean`) gained
 constructors that are IxVM's moves rather than the checker's, among them
-equality reflection (`Red.eqProof`, `DefEq.eqProof`: closed terms are
-convertible given a closed proof of their equality) and a closed transitivity
-(`DefEq.transClosed`). Each has a soundness case in the model, but a `Rules`
+equality reflection and a closed transitivity
+(`DefEq.transClosed`). `Red.eqProof` can rewrite an open constant application
+when the proof has no loose bound variables and every free variable in the
+proof occurs in that application. `DefEq.eqProof` requires closed terms and
+a closed proof. Each has a soundness case in the model, but a `Rules`
 derivation is not evidence that the checker, or Lean, accepts a term. These
 files carry further changes:
 
@@ -1665,24 +1704,28 @@ and how to raise it. A limit only turns an answer into a decline: an input
 accepted under some limits is accepted under any larger ones with the same
 result, so an artifact, object or certificate made under raised limits is the
 one the defaults give, and a verifier run under lower limits than its producer
-declines (exit 6); it does not reject. A host statement (`docs/host-admission.md`)
-does not record the limits it was issued under. The fixed bounds ("Five bounds
+can decline (exit 6). A default v1 host statement omits the limits. An
+[opt-in v2 statement](host-admission.md) binds all resolved limits, so replay
+rejects a policy mismatch (exit 3) independently of any kernel decline.
+The fixed bounds ("Five bounds
 are fixed" above: the reference core's loop fuels, `Level.defaultFuel`,
-`checkFuel`) are not settings; their exhaustion is a fixed decline, exit 3.
+`checkFuel`) are not settings; their exhaustion is a fixed decline. See exits 3 and 8 below.
 
 **Exit codes** of the hosts that run the kernel (the one table; the sections
 below refer to it):
 
 | exit | meaning |
 | --- | --- |
-| 0 | `ixck check` (`ix check-lean`): everything asked for passed; for a whole bound run, through the certified entry. `ixck verify-host` (`ix verify-host`): the statement replayed. `ix compile`: the output written. `kernel-check-ixe`: the run completed; its rows carry each record's outcome, a rejection included |
+| 0 | `ixck check` succeeded within the requested scope. A whole bound run passed certified admission. A selected or capped run gives an uncertified per-record verdict. `ixck verify-host` replayed the statement. `ix compile` wrote output. `kernel-check-ixe` completed and reports individual outcomes. |
 | 1 | an infrastructure failure: an unreadable file, an artifact the loader refuses; `ix compile`: also a failure of the compile or of its typing; `kernel-check-ixe`: also a check that raises an error other than a decline by a limit |
 | 2 | a usage error: a bad flag or selector, a malformed limit setting (`0` included), a run that certainly cannot fit the address-space limit ("Under an address-space limit" below); `ixck check`: also a selected name that resolves to no declaration, or a host statement the run cannot issue (a selected, capped, unbound, `--allow-declined` or conditional run); `kernel-check-ixe --allow-user-axioms`: an artifact whose binding does not bind every axiom role in `Admission.userAxiomRoles` (`propext`, `Classical.choice`, `sorryAx`, `Lean.trustCompiler`, `Lean.ofReduceBool`, `Lean.ofReduceNat`) |
-| 3 | `ixck check`: a declaration failed (or, under `--allow-declined`, a declaration or dependency record was rejected), or the artifact was refused. `ixck verify-host`: the replay rejected or failed. Both: a fixed decline (a fixed bound's exhaustion, above) |
-| 4 | `ixck check`, partial: every declaration passed, but the whole artifact asked for carries no role binding, so its admission did not run |
+| 3 | `ixck check` rejected a declaration or support record, or refused the artifact. `ixck verify-host` refused replay. Both may refuse a whole artifact on a fixed bound. |
+| 4 | `ixck check` passed its record checks but the requested whole admission did not run because the binding was absent or `--allow-declined` was set. |
 | 5 | `ixck check`, conditional: everything passed, but only with the listed user axioms admitted |
 | 6 | declined by a limit a setting raises (every host): the message names the limit, its value and source, and the flag and variable that raise it |
 | 7 | `kernel-check-ixe`'s watchdog (`CHECK_IXE_WATCH_MS`, `CHECK_IXE_WATCH_MB`, "Environment check" below); `--guarded` reruns on it |
+| 8 | `ixck check` encountered unsupported declarations or blocked dependents without any kernel or reader rejection. |
+| 9 | `ixck check` or `ixck verify-host` admitted the artifact but found a tier axiom or a main in the typing tier. The command prints those addresses. |
 
 **Threads.** `ixck check`, `ixck verify-host` and `ix compile` set the stack of
 every thread started afterwards to `Limits.stackFor` (16 KiB per level of
@@ -1819,7 +1862,8 @@ the `ixvm-ooc` benchmark. It authenticates the bytes and checks every declaratio
 or a selection (`--consts`, `--consts-file`, `--max`), with the same incremental
 step as the environment check. When a whole run of a bound artifact passes, it
 runs the certified entry (`Ix.HostAdmission.certify`, behind the strict admission's
-refusals above) and reports the `IXHC` v1 host statement, which `--host-out` and
+refusals above) and reports an `IXHC` host statement (v1 by default, v2 with
+`--host-v2`), which `--host-out` and
 `--host-store` persist and `ixck verify-host` replays (`docs/host-admission.md`). A
 whole bound run prints `bound roles: N admitted, M refused`: a role is refused
 when the run refused its record. In meta mode, the default, an artifact whose
@@ -1850,15 +1894,14 @@ one line per axiom, the name in meta mode only, and never the `accepted all`
 line of a certified run. A selected run whose declaration checks read a user
 axiom prints the same list under `selected checking:`.
 
-Its exit codes, 0 to 6, are in the table of "Limits at the command line, and
+Its exit codes are in the table of "Limits at the command line, and
 exit codes" above.
 
-`--allow-declined` runs the record-by-record check (as the `ooc` whole-env
-benchmark uses it on upstream libraries that contain `Lean.trustCompiler` or
-`unsafe inductive` declarations): declarations outside `IxCK`'s fragment
-(`decline`) and their dependents (`blocked`) are tolerated, whole-artifact
-admission does not run and no host statement can be issued, and the run exits 3
-only when a checked declaration or support record has outcome `reject`.
+`--allow-declined` runs only the uncertified per-record check. Whole-artifact
+admission does not run and no host statement can be issued. Declines and
+blocked dependents without a rejection give exit 8. A clean whole run gives
+exit 4 because no whole-artifact receipt was obtained. A clean selected or
+capped run still gives exit 0 for the requested subset.
 
 `--json <file>` writes benchmark results rows (`Ix.Benchmark.Results`). A run
 writes one row, keyed by `--json-name` (default `env`). With a selection it
@@ -1867,7 +1910,12 @@ runs each name's full closure on its own and writes one row per name, keyed
 declaration is reported, and the other names still run. In every row,
 `constants` is the number of records the run checked or read, and `throughput`
 is that number per second; `status` names the run's verdict as its exit does:
-`ok` (0), `rejected` (3), `partial` (4) or `conditional` (5). A host statement
+`ok` (0), `rejected` (3), `partial` (4), `conditional` (5), `unsupported` (8) or
+`tier-warning` (9). Whole-run `check-time` measures command entry through
+verdict, including file I/O, authentication and preparation. `input-time`
+measures authentication and input preparation. `run-time` includes the
+selection and setup work in `prepare-time`. Individual selected names share
+input loading and their `check-time` measures each closure run. A host statement
 the run cannot issue (exit 2) leaves `status` at the verdict.
 `--per-const <file>` writes one CSV row per record for the same run or runs. A
 run exits with the same status with `--json` as without.

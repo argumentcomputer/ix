@@ -1,4 +1,5 @@
 import Ix.Cert.IxVMBridge.EndToEnd
+import Ix.Cert.IxVMBridge.Displayed
 import Ix.Cert.IxVMBridge.RootFacts
 
 set_option autoImplicit false
@@ -188,3 +189,11 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks : ∀ {groups : List 
 -/
 #guard_msgs in
 #check @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks
+
+/-- info: 'Ix.Claim.de_ser' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Claim.de_ser
+
+/-- info: 'Ix.Cert.IxVMBridge.ixvm_two_run_soundness_displayed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Cert.IxVMBridge.ixvm_two_run_soundness_displayed

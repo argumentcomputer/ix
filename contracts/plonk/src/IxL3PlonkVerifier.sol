@@ -3,7 +3,10 @@ pragma solidity ^0.8.28;
 
 import {IPlonkVerifier} from "./IxPlonkVerifier.sol";
 
-/// On-chain verifier adapter for Aiur L3 (`--aiur-stages`) terminal PLONK proofs.
+/// @notice Legacy demonstration only. Do not deploy in production.
+/// Classical security is capped at about 100 bits for BN254 and 113 bits for BLS12-381.
+/// These pairing proofs offer zero bits of post-quantum security.
+/// @dev On-chain verifier adapter for Aiur L3 (`--aiur-stages`) terminal PLONK proofs.
 ///
 /// Both L3 (`CompressGL`) and L4 (`CompressGLFixed`) prove a two-layer
 /// `CompressWrap` statement over the root `ix_aggr` claim row:
