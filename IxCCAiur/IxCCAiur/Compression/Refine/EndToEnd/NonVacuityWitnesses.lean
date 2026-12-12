@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMGuarded
-import IxCCAiur.Compression.Refine.Aggr.FixedExecution
+import IxCCAiur.Compression.Refine.Aggr.FixedLeafExecution
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
@@ -989,6 +989,103 @@ theorem nonempty_fixed_child_controls :
 /-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_child_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms nonempty_fixed_child_controls
+
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 1600000 in
+/-- Negative controls for the prepared shard. Missing helpers and a
+self-referential node fail their checks. The ordered node slice passes. -/
+theorem nonempty_fixed_shard_controls :
+    Nonempty (
+      (∀ (s : Source _root_.MultiStark.F) tbl C I,
+        s.program.sourceFunction? "FixedIxvmKey::select_active_fixed" = none →
+        Refine.Aggr.FixedActive.check s tbl C I ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl C,
+        s.program.sourceFunction? "FixedIxvmKey::split_shard_pins_fixed" = none →
+        Refine.Aggr.FixedSplit.check s tbl C ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl sys,
+        s.program.sourceFunction? "FixedIxvmKey::verify_shard_fixed" = none →
+        Refine.Aggr.FixedShard.check s tbl sys ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::eval_at_fixed" = none →
+        Refine.Aggr.FixedEval.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::fold_roots_fixed" = none →
+        Refine.Aggr.FixedRoots.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::logup_fingerprint_fixed" = none →
+        Refine.Aggr.FixedFingerprint.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::logup_steps_fold_fixed" = none →
+        Refine.Aggr.FixedLogup.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::ood_composition_fixed" = none →
+        Refine.Aggr.FixedComp.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::ood_loop_fixed" = none →
+        Refine.Aggr.FixedOodLoop.check s ≠ true) ∧
+      Refine.Aggr.FixedNode.checkNodes (sampleTable 0 4) 2 (.cons (.neg 0) .nil) = false ∧
+      Refine.Aggr.FixedNode.checkNodes (sampleTable 0 4) 0
+        (.cons (.const 16) (.cons (.const 4) (.cons (.neg 0) .nil))) = true ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl C,
+        Refine.Aggr.FixedMeta.check s tbl C = true →
+        Refine.Aggr.FixedNode.checkCircuits s tbl C = true) ∧
+      (∀ (s : Source _root_.MultiStark.F) kb tbl,
+        Refine.Aggr.FixedVerifier.programChecks s kb tbl = true →
+        Refine.Aggr.FixedShard.check s tbl (WireBridge.FixedChild.sys kb) = true)) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide +kernel, by decide +kernel, ?_, ?_⟩
+  · intro s tbl C I missing checked
+    simp only [Refine.Aggr.FixedActive.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl C missing checked
+    simp only [Refine.Aggr.FixedSplit.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl sys missing checked
+    simp only [Refine.Aggr.FixedShard.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedEval.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedRoots.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedFingerprint.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedLogup.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedComp.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedOodLoop.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl C ok
+    exact (Bool.and_eq_true_iff.mp ok).1
+  · intro s kb tbl ok
+    exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).2
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_shard_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_fixed_shard_controls
 
 end FixedControls
 

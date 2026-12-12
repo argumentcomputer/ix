@@ -199,11 +199,33 @@ recovers all three Fiat–Shamir challenges and the 56-byte shard input.
 
 **Shard loop.** [The loop proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShardLoop.lean)
 follows the observed shard calls at consecutive indices and accumulates
-their results. [`FixedExecution.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedExecution.lean)
-combines these steps. Weak pinned verification still requires
-`SampleBound 64` on the batch trace, the individual `verify_shard_fixed`
-refinement for the observed calls and a serialized proof size below
-`2^40` bytes. The parent must supply every required dispatch and range check.
+their results. The [input bounds](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShardInputs.lean)
+use the observed transcript and pin checks on that same batch.
+[Active selection](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedActive.lean)
+associates each selected ID with its decoded circuit.
+[Pin splitting](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedSplit.lean)
+uses the corresponding main and preprocessed widths.
+
+**Individual shards.** [The shard proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShard.lean)
+checks the populated parameters, binds the header to the proof and
+uses the shared transcript and polynomial commitment verifier. In the
+[out-of-domain loop](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedOodLoop.lean),
+each circuit's offsets select its own nodes, roots and lookups.
+[A global lookup can succeed outside that circuit](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedNode.lean).
+The proof checks the starting indices against the local count and
+requires recursive operands to refer to earlier nodes. This lets the
+[composition proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedComp.lean)
+use the same expressions as the decoded verifier.
+
+**Fixed leaf result.** [`FixedVerifier.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedLeafExecution.lean)
+derives the fixed child check and weak pinned verification from an observed
+kind-0 dispatch under the program, key and trace checks, including
+`SampleBound 64` on the batch trace and a canonical proof below `2^40`
+bytes. The returned digest occurs in the decoded claim and pinned preamble.
+With the imported key check, `FixedVerifier.gates` supplies the weak family
+gate. The strong gate still requires the quotient-domain check or a
+sufficient degree bound on that proof. Deriving every dispatch and its
+bounds from an accepted parent, and extracting the tree, remain open.
 
 To evaluate the [child-key check](../Scripts/CheckIxvmChildKeys.lean) on Linux,
 build `formal-keys`, `Ix.Cert.Aggr.FixedIxvmKey`, the compiled closure manifest
@@ -212,7 +234,7 @@ artifacts in `$vm` and `$fixed`, run from the repository root
 
 ```bash
 keys=$(mktemp -d)
-lake -d IxCCAiur build IxCCAiur.Compression.Refine.Aggr.FixedExecution \
+lake -d IxCCAiur build IxCCAiur.Compression.Refine.Aggr.FixedLeafExecution \
   IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 lake env .lake/build/bin/formal-keys --export "$keys" --ixvm-c "$vm" --aggr-c "$fixed"
 lib=.lake/packages/Blake3/.lake/build/lib
@@ -232,7 +254,8 @@ proves that converting the key bytes with a tail-recursive fold preserves
 the program check. Negative controls substitute the generic dispatch, remove
 selected helpers, change a digest word, add the field modulus to another
 word, change the circuit count and table rows, alter or drop a transcript
-word and change the commitment.
+word, change the commitment and alter the query count, preprocessing
+height, main width and node count.
 This diagnostic does not run an accepted proof.
 For generic keys the diagnostic checks circuit weights in parallel.
 The Lean theorem `parallelCheck_eq` proves equivalence to `checkChildKey`
@@ -1001,7 +1024,7 @@ completes direct end-to-end source refinement of all three `MultiStark.StarkShri
 `Refine.Lenient.verifyMultiStarkProofPureF` / `CompressWrapPure.verifyRootBytes` (both lenient and
 strict fuel-64) in `IxCCAiur/IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
 and composes them with the production handwritten aggregators (`MultiStark.aggregateProgram` and
-`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 342-root
+`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 363-root
 `CompiledIxVMClosureManifest`.
 
 Further gaps:

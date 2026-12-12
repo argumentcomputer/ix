@@ -61,7 +61,7 @@ def Leaf (s : Source F) (kb : ByteArray) (B : BatchProof) (cs : List (Call F)) :
   ∀ {hd : ShardHeader} {i : Nat} {q : ShardProof} {pins : ExtGlListList}
     {hv pv iv zv lv fv nv r : SourceValue F} {h t : Heap F} {calls : List (Call F)},
     (⟨"FixedIxvmKey::verify_shard_fixed", [hv, natV i, pv, iv, zv, lv, fv, nv], h⟩ : Call F) ∈ cs →
-    calls ⊆ cs → i < 65536 →
+    calls ⊆ cs → i < 65536 → pins ∈ roundL B.pinned →
     Refine.RepShardHeader h hd hv → ProofDes.ShardHeaderWf countBound hd →
     Refine.RepProof h q pv → ProofDes.ShardProofWf countBound q →
     RepBytes h (challenge (sys kb) B).input iv →
@@ -81,6 +81,7 @@ theorem loop (hs : check s = true) (leaf : Leaf s kb B cs)
     {H : ShardHeaderList} {P : ShardProofList} {N : OpenedRound} {i : Nat}
     {acc : ExtGl} {h t : Heap F} {hv pv nv iv zv lv fv av out : SourceValue F}
     {calls : List (Call F)} (sub : calls ⊆ cs)
+    (part : roundL N ⊆ roundL B.pinned)
     (cap : i + (headersL H).length ≤ 65536)
     (hh : Refine.RepShardHeaderList h H hv)
     (wh : ∀ hd ∈ headersL H, ProofDes.ShardHeaderWf countBound hd)
@@ -128,7 +129,7 @@ theorem loop (hs : check s = true) (leaf : Leaf s kb B cs)
     obtain ⟨Nr, rfl, eNr⟩ := round_eq_cons eN
     simp only [headersL, List.length_cons] at cap
     obtain ⟨ok, last⟩ := leaf (i := i) (by apply sub; rw [eq]; exact List.mem_cons_self)
-      (fun c hc => sub (by rw [eq]; simp [hc])) (by omega)
+      (fun c hc => sub (by rw [eq]; simp [hc])) (by omega) (part (by simp [roundL]))
       hhd (wh hd (by simp [headersL])) hq (wp q (by simp [proofsL])) hi hz hl hf
       (repExtListList_iff_rep.1 hsp) (wn pins (by simp [roundL])) eVS
     have eidx := natV_add_one plus
@@ -145,7 +146,8 @@ theorem loop (hs : check s = true) (leaf : Leaf s kb B cs)
       show Aiur.Library.List.RepList roundNodeEnum StarkVerifier.RepExtListList _ (roundL Nr) _
       rw [eNr]
       exact htail
-    have tailOk := ih (fun c hc => sub (by rw [eq]; simp [hc])) (i := i+1) (by omega)
+    have tailOk := ih (fun c hc => sub (by rw [eq]; simp [hc])) (i := i+1)
+      (fun _ hm => part (by simp [roundL, hm])) (by omega)
       (Aiur.Library.List.repList_heapMono₂ _ repShardHeader_mono ext hrest)
       (fun hd' hm => wh hd' (by simp [headersL, hm])) rp
       (fun q' hm => wp q' (by simp [proofsL, hm])) rn
@@ -174,7 +176,7 @@ theorem shards (hs : check s = true) (read : FixedBatch.ReadFacts cb B)
   obtain ⟨wh, _, wp, wn⟩ := read.batch
   rcases wn with ⟨bad, _⟩ | ⟨_, wf⟩
   · cases bad
-  exact loop hs leaf (i := 0) sub (by simpa using cap) hh wh.2 hp wp.2
+  exact loop hs leaf (i := 0) sub (fun _ h => h) (by simpa using cap) hh wh.2 hp wp.2
     (repRound_iff_rep.2 hn) wf.2 hi hz hl hf ha (by simpa [natV] using ob)
 
 /-- info: 'Refine.Aggr.FixedShardLoop.shards' depends on axioms: [propext, Classical.choice, Quot.sound] -/

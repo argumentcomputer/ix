@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.Refine.Aggr.FixedExecution
+import IxCCAiur.Compression.Refine.Aggr.FixedLeafExecution
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveChoice
@@ -40,10 +40,10 @@ import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.MultiStarkAggrPcd
 
-/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (342 roots)
+/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (362 roots)
 
 Pins the full definitional closure (every definition, inductive, constructor, recursor, and
-statement type — excluding theorem proofs) of the 342 compiled-IxVM end-to-end headline roots across:
+statement type — excluding theorem proofs) of the 362 compiled-IxVM end-to-end headline roots across:
 * `StreamBindings` and `StreamDriver` (per-chip driver bounds from linked FIR evidence),
 * `CompiledIxVMAggrExtract`, `CompiledIxVMOuterAggrExtract`, `CompiledIxVMAggrChecks`, `CompiledIxVMAggrLocal`, `CompiledIxVMAggrWitness` and `CompiledIxVMAggrExecution` (whole-batch witness trees),
 * `CompiledIxVMGuarded` (guarded field soundness through the compiled driver),
@@ -51,6 +51,8 @@ statement type — excluding theorem proofs) of the 342 compiled-IxVM end-to-end
   source call transfer and recursive child recovery from observed calls),
 * `FixedLimbs`, `FixedPrep`, `FixedPinRows`, `FixedPinLoop`, `FixedChallenge`, `FixedShardLoop` and
   `FixedExecution` (the fixed transcript and traversal of the observed shards),
+* `FixedShard`, `FixedVerifier` and their circuit, pin and out-of-domain refinements
+  (a fixed child dispatch to the decoded public output and pinned family gates),
 * `CompiledIxVMRecursiveQrom` and `CompiledIxVMRecursiveChoice` (single-output shared-QRO composition and measured-output decoding),
 * `Refine.EndToEnd.CompiledIxVM128` (124-bit single-run and 123-bit two-run compiled IxVM `VSet`
   soundness & `no-False` headlines, default `2^39` and parametric `rowCap ≤ 2^39`),
@@ -106,7 +108,7 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CompiledIxVMClosureManifest
 
-/-- All 342 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
+/-- All 362 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
 3-stage outer STARK/EP1/constructive `LeanTiling2V1`, narrow `CompressWrap`/`FixedHop` refinements
 with kernel-checked table typing, multi-hop up to 8-hop including concrete `NarrowCW`/`NarrowFixedHop`
 wired shipped capstones, single-final-proof outer-to-inner recursive extraction, 4-stage Frontend
@@ -203,6 +205,26 @@ def roots : Array Lean.Name := #[
   ``Refine.Aggr.FixedShardLoop.shards,
   ``Refine.Aggr.FixedExecution.calls,
   ``Refine.Aggr.FixedExecution.extract,
+  ``Refine.Aggr.FixedPrep.merkle,
+  ``Refine.Aggr.FixedActive.result,
+  ``Refine.Aggr.FixedSplit.result,
+  ``Refine.Aggr.FixedNode.reads,
+  ``Refine.Aggr.FixedNode.circuit,
+  ``Refine.Aggr.FixedMeta.read,
+  ``Refine.Aggr.FixedEval.result,
+  ``Refine.Aggr.FixedRoots.facts,
+  ``Refine.Aggr.FixedRoots.result,
+  ``Refine.Aggr.FixedFingerprint.result,
+  ``Refine.Aggr.FixedLogup.result,
+  ``Refine.Aggr.FixedComp.result,
+  ``Refine.Aggr.FixedOodLoop.result,
+  ``Refine.Aggr.FixedShard.result,
+  ``Refine.Aggr.FixedVerifier.shards,
+  ``Refine.Aggr.FixedVerifier.acceptance,
+  ``Refine.Aggr.FixedVerifier.output,
+  ``Refine.Aggr.FixedVerifier.ood,
+  ``Refine.Aggr.FixedVerifier.extract,
+  ``Refine.Aggr.FixedVerifier.gates,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom_eight,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.noChild_le,
@@ -482,6 +504,7 @@ def roots : Array Lean.Name := #[
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_qrom_stack_and_batchLogDeg23,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_stream_and_extraction_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_child_controls,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_shard_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_sq8Coherence_bidirectionalClaim_and_row11
 ]
 
@@ -489,7 +512,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "34e66ecef983e65c91fffd4a91e813a9881f5dd550fde1e6168fddd413c35c17"
+def pinnedDigest : String := "893931c909515ab17ae1aafe60de7b6f8755a450bdf2f2938ffcbb25083816b5"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

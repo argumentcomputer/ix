@@ -1,6 +1,6 @@
 import Ix.Cert.Aggr.FixedIxvmKey
 import IxCCAiur.Compression.WireBridge.FixedChild
-import IxCCAiur.Compression.Refine.Aggr.FixedExecution
+import IxCCAiur.Compression.Refine.Aggr.FixedLeafExecution
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
 import Ix.Cli.FormalKeys
 
@@ -159,13 +159,14 @@ private theorem keyBytes_eq (xs : List UInt8) : keyBytes xs = WireBridge.ofBytes
 private def checkProgram (s : Source MultiStark.F) (raw : ByteArray)
     (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) : Bool :=
   let parsed := StarkWire.readSystem (keyBytes raw.data.toList)
-  parsed.ok == 1 && Refine.Aggr.FixedBudget.check s tbl parsed.val &&
-    Refine.Aggr.FixedPolicy.programChecks s tbl && Refine.Aggr.FixedExecution.check s tbl parsed.val
+  (parsed.ok == 1 && Refine.Aggr.FixedBudget.check s tbl parsed.val &&
+    Refine.Aggr.FixedPolicy.programChecks s tbl && Refine.Aggr.FixedExecution.check s tbl parsed.val) &&
+    Refine.Aggr.FixedShard.check s tbl parsed.val && Refine.Aggr.FixedVerifier.oodChecks s tbl parsed.val.circuits
 
 theorem checkProgram_eq (s : Source MultiStark.F) (raw : ByteArray)
     (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) :
-    checkProgram s raw tbl = Refine.Aggr.FixedExecution.programChecks s raw tbl := by
-  unfold checkProgram Refine.Aggr.FixedExecution.programChecks
+    checkProgram s raw tbl = Refine.Aggr.FixedVerifier.programChecks s raw tbl := by
+  unfold checkProgram Refine.Aggr.FixedVerifier.programChecks Refine.Aggr.FixedExecution.programChecks
   rw [keyBytes_eq]
 
 /-- Compare both fixed function bodies and their actual parameter lists
@@ -195,8 +196,16 @@ private def checkFixed (raw : ByteArray) : IO Unit := do
     throw (IO.userError "invalid fixed key length or digest width")
   let expected := Refine.Aggr.FixedBatch.tableDigest tbl
   unless checkProgram src raw tbl do
-    throw (IO.userError "fixed controller, batch, key, budget, transcript or shard loop check failed")
+    throw (IO.userError "fixed controller, batch, key, budget, transcript or shard verification check failed")
   let system := (StarkWire.readSystem (keyBytes raw.data.toList)).val
+  let .cons c tail := system.circuits | throw (IO.userError "missing circuits")
+  let alteredParams := { system.params with numQueries := system.params.numQueries + 1 }
+  if Refine.Aggr.FixedShardPath.constants src { system with params := alteredParams } ||
+      Refine.Aggr.FixedActive.check src tbl
+        (.cons { c with prepHeight := c.prepHeight + 1 } tail) system.prepIndices ||
+      Refine.Aggr.FixedSplit.check src tbl (.cons { c with mainWidth := c.mainWidth + 1 } tail) ||
+      Refine.Aggr.FixedNode.checkCircuits src tbl (.cons { c with nodeCount := c.nodeCount + 1 } tail) then
+    throw (IO.userError "fixed shard checks accepted altered parameters or circuit metadata")
   let .cons word rest := system.transcriptLimbs | throw (IO.userError "missing transcript limbs")
   let alteredWord := { word with b0 := (word.b0 + 1) % 256 }
   if Refine.Aggr.FixedLimbs.check src (.cons alteredWord rest) ||
@@ -214,6 +223,14 @@ private def checkFixed (raw : ByteArray) : IO Unit := do
     let missing := { src with program := { src.program with functions := rest } }
     if Refine.Aggr.FixedExecution.check missing tbl system then
       throw (IO.userError s!"fixed program accepted a missing {name}")
+  for name in ["verify_shard_fixed", "select_active_fixed", "split_shard_pins_fixed",
+      "ood_loop_fixed", "ood_composition_fixed", "logup_steps_fold_fixed",
+      "logup_fingerprint_fixed", "fold_roots_fixed", "eval_at_fixed"] do
+    let rest := src.program.functions.filter (·.name != ("FixedIxvmKey::" ++ name))
+    let missing := { src with program := { src.program with functions := rest } }
+    if Refine.Aggr.FixedShard.check missing tbl system &&
+        Refine.Aggr.FixedVerifier.oodChecks missing tbl system.circuits then
+      throw (IO.userError s!"fixed shard accepted a missing {name}")
   -- Check that the comparisons use the populated tables and count. The
   -- control changes the data while retaining the original prepared source.
   let some row := tbl.circuits[0]? | throw (IO.userError "no circuits")
@@ -258,7 +275,7 @@ private def checkFixed (raw : ByteArray) : IO Unit := do
     let rest := src.program.functions.filter (·.name != helper)
     if checkController { src with program := { src.program with functions := rest } } then
       throw (IO.userError s!"controller check accepted a missing {helper}")
-  IO.println "prepared fixed aggregator passed the controller, batch, digest, table, row budget, transcript and shard loop checks"
+  IO.println "prepared fixed aggregator passed the controller, batch, digest, table, row budget, transcript and shard checks including out-of-domain evaluations"
   (← IO.getStdout).flush
 
 def main (args : List String) : IO Unit := do

@@ -37,12 +37,13 @@ def check (s : Source F) (c : DigestBytesList) : Bool :=
 
 variable {s : Source F} {h t : Heap F} {v : SourceValue F} {cs : List (Call F)}
 
-theorem result {c : DigestBytesList} (ok : check s c = true)
+/-- The returned cap is a list of pointers to cells with the PCS digest type. -/
+theorem merkle {c : DigestBytesList} (ok : check s c = true)
     (ob : ObsFn s.world "FixedIxvmKey::fixed_prep_cap" [] h v t cs) :
-    StarkVerifier.RepDigestList t c v := by
+    Refine.RepMerkleCap t c v := by
   obtain ⟨code, ck⟩ := Bool.and_eq_true_iff.mp ok
-  unfold StarkVerifier.RepDigestList
-  rw [digNodeEnum_eq]
+  unfold Refine.RepMerkleCap
+  rw [digestPNodeEnum_eq]
   cases c with
   | nil =>
     cases FixedChallenge.Paths.«FixedIxvmKey::fixed_prep_cap».obs
@@ -80,9 +81,22 @@ theorem result {c : DigestBytesList} (ok : check s c = true)
         subst w3
         obtain ⟨rfl, rfl⟩ := FixedLimbs.u64_from_fields conv conv3
         rw [hr, ht, hn, hd]
-        refine SysDes.repList_cons_snoc StarkVerifier.repDigestP_mono ?_
+        refine SysDes.repList_cons_snoc Refine.repDigestP_mono ?_
           (SysDes.repList_nil_snoc _ _ _)
-        exact ⟨⟨b0, b1, b2, b3⟩, _, _, rfl, by simp [digestV]⟩
+        have typed : Aiur.Ty.tuple [(u64V d.d0 : SourceValue F).type, (u64V d.d1 : SourceValue F).type,
+            (u64V d.d2 : SourceValue F).type, (u64V d.d3 : SourceValue F).type] = digestValTy := by
+          simpa [digestV, Value.type] using digestV_type d
+        rw [typed]
+        exact ⟨_, rfl, by simp [digestV], b0, b1, b2, b3⟩
+
+theorem result {c : DigestBytesList} (ok : check s c = true)
+    (ob : ObsFn s.world "FixedIxvmKey::fixed_prep_cap" [] h v t cs) :
+    StarkVerifier.RepDigestList t c v :=
+  repDigestList_of_rep (merkle ok ob)
+
+/-- info: 'Refine.Aggr.FixedPrep.merkle' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms merkle
 
 /-- info: 'Refine.Aggr.FixedPrep.result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
