@@ -1171,11 +1171,181 @@ impl BoolAnalysis {
     prod_pairs
       .sort_by_key(|&(pi, qi)| affs[pi].terms.len() + affs[qi].terms.len());
 
+    let drop_zero_vars_cow =
+      |a: &Affine, zvars: &HashSet<u32>| -> Option<Affine> {
+        if zvars.is_empty()
+          || !a.terms.iter().any(|&(k, _)| {
+            k % 2 == 0
+              && u32::try_from(k / 2).is_ok_and(|col| zvars.contains(&col))
+          })
+        {
+          return None;
+        }
+        Some(Affine {
+          c: a.c,
+          terms: a
+            .terms
+            .iter()
+            .copied()
+            .filter(|&(k, _)| {
+              !(k % 2 == 0
+                && u32::try_from(k / 2).is_ok_and(|col| zvars.contains(&col)))
+            })
+            .collect(),
+        })
+      };
+    let extract_zero_vars = |d: &Affine,
+                             intern_map: &HashMap<Affine, usize>,
+                             is_bool: &[bool],
+                             zero_vars: &mut HashSet<u32>|
+     -> bool {
+      if d.c != 0
+        || d.terms.is_empty()
+        || (d.terms.len() as u64) >= GOLDILOCKS_P
+      {
+        return false;
+      }
+      if let Some(v) = is_single_var(d) {
+        return zero_vars.insert(v);
+      }
+      let c0 = d.terms[0].1;
+      if c0 != 1 && c0 != GOLDILOCKS_P_MINUS_1 {
+        return false;
+      }
+      let mut cols = Vec::with_capacity(d.terms.len());
+      for &(k, coeff) in &d.terms {
+        if k % 2 != 0 || coeff != c0 {
+          return false;
+        }
+        let Ok(col) = u32::try_from(k / 2) else {
+          return false;
+        };
+        if !intern_map
+          .get(&Affine::main_cur(col))
+          .is_some_and(|&id| is_bool[id])
+        {
+          return false;
+        }
+        cols.push(col);
+      }
+      let mut added = false;
+      for col in cols {
+        added |= zero_vars.insert(col);
+      }
+      added
+    };
+
+    let base_prod_len = prod_pairs.len();
+    let base_aff_len = affs.len();
+    let mut prev_zero_len = 0usize;
+    let mut prev_bool_count = 0usize;
     let mut changed = true;
     let mut iters = 0usize;
     while changed && iters < 128 {
       changed = false;
       iters += 1;
+
+      // 0. Discover zero-forced variables from self-annihilating boolean sums
+      //    `±(x_1 + ... + x_m) * (x_1 + ... + x_m) = 0` and uniform-sign boolean
+      //    linear zeros `±(x_1 + ... + x_m) = 0` (top-level analysis only; under
+      //    `assumed_one = Some(s)` inactive sibling selectors already vanish via
+      //    `zwo_cols` without re-projecting the whole group's `prod_pairs`).
+      let cur_bool_count = is_bool.iter().filter(|&&b| b).count();
+      if assumed_one.is_none()
+        && (iters == 1
+          || cur_bool_count > prev_bool_count
+          || zero_vars.len() > prev_zero_len)
+      {
+        prev_bool_count = cur_bool_count;
+        let mut z_changed = true;
+        while z_changed {
+          z_changed = false;
+          for &(pi, qi) in &prod_pairs[..base_prod_len] {
+            if pi > qi {
+              continue;
+            }
+            let da_opt = drop_zero_vars_cow(&affs[pi], &zero_vars);
+            let db_opt = drop_zero_vars_cow(&affs[qi], &zero_vars);
+            let da = da_opt.as_ref().unwrap_or(&affs[pi]);
+            let db = db_opt.as_ref().unwrap_or(&affs[qi]);
+            if da.eq_up_to_sign(db)
+              && extract_zero_vars(da, &intern_map, &is_bool, &mut zero_vars)
+            {
+              z_changed = true;
+              changed = true;
+            }
+          }
+          for lz in &linear_zeros {
+            let dlz_opt = drop_zero_vars_cow(lz, &zero_vars);
+            let dlz = dlz_opt.as_ref().unwrap_or(lz);
+            if extract_zero_vars(dlz, &intern_map, &is_bool, &mut zero_vars) {
+              z_changed = true;
+              changed = true;
+            }
+          }
+        }
+      }
+
+      // 0b. Project original `prod_pairs` and `is_bool` through newly discovered
+      //     `zero_vars` (top-level only, when `zero_vars` actually grew).
+      if assumed_one.is_none() && zero_vars.len() > prev_zero_len {
+        prev_zero_len = zero_vars.len();
+        let mut dropped_pairs: Vec<(Affine, Affine)> = Vec::new();
+        for &(pi, qi) in &prod_pairs[..base_prod_len] {
+          if pi > qi {
+            continue;
+          }
+          let da_opt = drop_zero_vars_cow(&affs[pi], &zero_vars);
+          let db_opt = drop_zero_vars_cow(&affs[qi], &zero_vars);
+          if da_opt.is_none() && db_opt.is_none() {
+            continue;
+          }
+          let da = da_opt.as_ref().unwrap_or(&affs[pi]);
+          let db = db_opt.as_ref().unwrap_or(&affs[qi]);
+          if da.terms.is_empty() || db.terms.is_empty() {
+            continue;
+          }
+          let already = intern_map
+            .get(da)
+            .zip(intern_map.get(db))
+            .is_some_and(|(&aid, &bid)| prod_set.contains(&(aid, bid)));
+          if !already {
+            dropped_pairs.push((da.clone(), db.clone()));
+          }
+        }
+        if !dropped_pairs.is_empty() {
+          for (a, b) in dropped_pairs {
+            changed |= record_pair(
+              &a,
+              &b,
+              &mut intern_map,
+              &mut affs,
+              &mut is_bool,
+              &mut zero_vars,
+              &mut prod_pairs,
+              &mut prod_set,
+            );
+          }
+        }
+        let mut dropped_bools: Vec<Affine> = Vec::new();
+        for id in 0..base_aff_len {
+          if !is_bool[id] {
+            continue;
+          }
+          if let Some(da) = drop_zero_vars_cow(&affs[id], &zero_vars)
+            && !intern_map.get(&da).is_some_and(|&did| is_bool[did])
+          {
+            dropped_bools.push(da);
+          }
+        }
+        for da in dropped_bools {
+          let did = intern(da, &mut intern_map, &mut affs, &mut is_bool);
+          if !is_bool[did] {
+            is_bool[did] = true;
+            changed = true;
+          }
+        }
+      }
 
       for &(pi, qi) in &prod_pairs {
         if let (Some(s), Some(c)) =
@@ -1218,7 +1388,9 @@ impl BoolAnalysis {
                   && e.terms.iter().all(|&(k, _)| {
                     k % 2 == 0
                       && u32::try_from(k / 2).is_ok_and(|col| {
-                        col == s || zset.is_some_and(|zs| zs.contains(&col))
+                        col == s
+                          || zero_vars.contains(&col)
+                          || zset.is_some_and(|zs| zs.contains(&col))
                       })
                   })
               };
@@ -1235,7 +1407,9 @@ impl BoolAnalysis {
       //     - `s - Σ b_i = 0` (`s ∈ bools`, all `b_i ∈ bools`) => `Σ b_i = s ∈ bools`
       //       (all `b_i` pairwise disjoint AND `b_i ≤ s`).
       for lz in &linear_zeros {
-        for cand in [lz.clone(), lz.neg()] {
+        let dlz_opt = drop_zero_vars_cow(lz, &zero_vars);
+        let dlz = dlz_opt.as_ref().unwrap_or(lz);
+        for cand in [dlz.clone(), dlz.neg()] {
           if cand.c == 1
             && cand.terms.len() >= 2
             && cand.terms.iter().all(|&(k, coeff)| {
@@ -2128,6 +2302,7 @@ impl BoolAnalysis {
         }
         let one_minus_s = one.sub(&Affine::main_cur(s));
         let silent = self.contains_prod_up_to_sign(&one_minus_s, &a)
+          || self.contains_prod_up_to_sign(&one_minus_s, raw)
           || neg.iter().all(|&u| {
             u == s || self.var_le.get(&u).is_some_and(|ls| ls.contains(&s))
           });
@@ -2676,12 +2851,14 @@ impl BoolAnalysis {
       return None;
     }
     let one = Affine::constant(1);
+    let base = self.drop_zero_vars(a);
     for &s in &self.gate_vars {
       let one_minus_s = one.sub(&Affine::main_cur(s));
       let zset = self.zwo_cols.get(&s);
-      let vanishes_at_zero = self.contains_prod_up_to_sign(&one_minus_s, a)
-        || (a.c == 0
-          && a.terms.iter().all(|&(k, _)| {
+      let vanishes_at_zero = self.contains_prod_up_to_sign(&one_minus_s, &base)
+        || self.contains_prod_up_to_sign(&one_minus_s, a)
+        || (base.c == 0
+          && base.terms.iter().all(|&(k, _)| {
             k % 2 == 0
               && u32::try_from(k / 2).is_ok_and(|col| {
                 col == s
@@ -8116,6 +8293,211 @@ mod tests {
       ),
       None,
       "(-sel_0) * v_0 must return None"
+    );
+  }
+
+  #[test]
+  fn self_annihilating_boolean_sums_cascade_zero_vars_and_preserve_gate() {
+    use multi_stark::{
+      expr::Expr,
+      lookup::Lookup,
+      p3_adapter::fri_batching::FriBatching,
+      p3_field::PrimeCharacteristicRing,
+      system::{CircuitInputs, System},
+      types::{CommitmentParameters, FriParameters},
+    };
+
+    let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
+    let fp = FriParameters {
+      num_queries: 8,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      max_log_arity: 1,
+      log_final_poly_len: 0,
+    };
+    let build_one = |ci: CircuitInputs<Val>| {
+      let (sys, _) = System::new(
+        GoldilocksBlake3V6Config::with_device(
+          cp,
+          fp,
+          FriBatching::Tensor,
+          None,
+        )
+        .with_stage_1_pinning(true),
+        vec![ci],
+      );
+      sys.circuits.into_iter().next().unwrap()
+    };
+    let one = || Expr::constant(Val::ONE);
+    let zero = || Expr::constant(Val::ZERO);
+
+    // Columns:
+    //  0 = s (gate bool)
+    //  1 = u, 2 = v (disjoint bools, no direct `(1 - s) * u` or `(1 - s) * v`)
+    //  3 = x1, 4 = x2 (bools forced zero by `-(x1 + x2) * (x1 + x2) = 0`)
+    //  5 = y1, 6 = y2 (bools forced zero by cascade `-(y1 + y2 + x1 + x2) * (y1 + y2) = 0`)
+    //  7 = z1, 8 = z2 (bools forced zero by linear zero `z1 + z2 + y1 = 0`)
+    //  9 = recv_mult (CALL pull)
+    // Lookup multiplicity: `raw = s - u - v - y1 - y2 - z1`, silenced only by
+    // `(1 - s) * raw = 0` (so `drop_zero_vars(raw) = s - u - v` must still see
+    // `(1 - s) * (s - u - v) = 0`).
+    let raw_expr = || {
+      Expr::main(0)
+        - Expr::main(1)
+        - Expr::main(2)
+        - Expr::main(5)
+        - Expr::main(6)
+        - Expr::main(7)
+    };
+    let sum_x = || Expr::main(3) + Expr::main(4);
+    let sum_y = || Expr::main(5) + Expr::main(6);
+    let pos_circuit = build_one(CircuitInputs {
+      main_width: 10,
+      constraints: vec![
+        // Booleanity of cols 0..=8
+        Expr::main(0) * (Expr::main(0) - one()),
+        Expr::main(1) * (Expr::main(1) - one()),
+        Expr::main(2) * (Expr::main(2) - one()),
+        Expr::main(3) * (Expr::main(3) - one()),
+        Expr::main(4) * (Expr::main(4) - one()),
+        Expr::main(5) * (Expr::main(5) - one()),
+        Expr::main(6) * (Expr::main(6) - one()),
+        Expr::main(7) * (Expr::main(7) - one()),
+        Expr::main(8) * (Expr::main(8) - one()),
+        // Disjointness of u and v
+        Expr::main(1) * Expr::main(2),
+        // Multi-term self-annihilating boolean sum: -(x1 + x2) * (x1 + x2) = 0
+        (zero() - sum_x()) * sum_x(),
+        // Cascading self-annihilating boolean sum once x1, x2 are zero-forced
+        (zero() - (sum_y() + sum_x())) * sum_y(),
+        // Linear zero uniform-sign boolean sum once y1 is zero-forced
+        Expr::main(7) + Expr::main(8) + Expr::main(5),
+        // Gate silencing on the un-dropped expression `(1 - s) * raw = 0`
+        (one() - Expr::main(0)) * raw_expr(),
+      ],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(9),
+          vec![Expr::constant(Val::from_u64(CALL)), Expr::main(0)],
+        ),
+        Lookup::push(
+          raw_expr(),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(1),
+            Expr::main(2),
+          ],
+        ),
+      ],
+      ..Default::default()
+    });
+    let affs = compute_affines(&pos_circuit.graph.nodes, false);
+    let ba = BoolAnalysis::build(
+      &pos_circuit.graph.nodes,
+      &pos_circuit.graph.zeros,
+      &affs,
+    );
+    for col in [3u32, 4, 5, 6, 7, 8] {
+      assert!(
+        ba.zero_vars.contains(&col),
+        "column {col} must be discovered in zero_vars"
+      );
+    }
+    for col in [0u32, 1, 2] {
+      assert!(
+        !ba.zero_vars.contains(&col),
+        "live column {col} must NOT be in zero_vars"
+      );
+    }
+    let mult_id = pos_circuit.graph.lookups[1].multiplicity.0 as usize;
+    let raw_aff = affs[mult_id].as_ref().expect("raw multiplicity is affine");
+    assert!(
+      ba.is_proven_bool_aff(raw_aff),
+      "raw = s - u - v - y1 - y2 - z1 must be proven boolean after zero-var drop"
+    );
+    assert_eq!(
+      ba.proven_nonneg_upper_bound(
+        &pos_circuit.graph.nodes,
+        &pos_circuit.graph.zeros,
+        mult_id,
+        &affs,
+      ),
+      Some(1),
+      "raw multiplicity must have exact nonneg bound Some(1)"
+    );
+    assert!(
+      !circuit_has_unsegmented_rom_pull(&pos_circuit),
+      "circuit with cascading zero-forced boolean sums must pass unsegmented-ROM check"
+    );
+
+    // Negative control 1: mixed signs `(a - b) * (a - b) = 0` and linear `a - b = 0`
+    // over booleans `a, b` must NOT force `a = b = 0` (since `a = b = 1` satisfies both).
+    let mixed_sign_circuit = build_one(CircuitInputs {
+      main_width: 3,
+      constraints: vec![
+        Expr::main(0) * (Expr::main(0) - one()),
+        Expr::main(1) * (Expr::main(1) - one()),
+        (Expr::main(0) - Expr::main(1)) * (Expr::main(0) - Expr::main(1)),
+        Expr::main(0) - Expr::main(1),
+      ],
+      lookups: vec![Lookup::push(
+        Expr::main(0) - Expr::main(1) - Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(2),
+        ],
+      )],
+      ..Default::default()
+    });
+    let affs_m = compute_affines(&mixed_sign_circuit.graph.nodes, false);
+    let ba_m = BoolAnalysis::build(
+      &mixed_sign_circuit.graph.nodes,
+      &mixed_sign_circuit.graph.zeros,
+      &affs_m,
+    );
+    assert!(
+      !ba_m.zero_vars.contains(&0) && !ba_m.zero_vars.contains(&1),
+      "mixed-sign (a - b) * (a - b) = 0 must NOT force a or b into zero_vars"
+    );
+    assert!(
+      circuit_has_unsegmented_rom_pull(&mixed_sign_circuit),
+      "negative multiplicity -b must still be rejected as unsegmented ROM pull"
+    );
+
+    // Negative control 2: non-boolean sum `(u + v) * (u + v) = 0` must NOT force
+    // `u` or `v` into `zero_vars` (since `u = 1, v = p - 1` satisfies it).
+    let nonbool_sum_circuit = build_one(CircuitInputs {
+      main_width: 2,
+      constraints: vec![
+        (Expr::main(0) + Expr::main(1)) * (Expr::main(0) + Expr::main(1)),
+      ],
+      lookups: vec![Lookup::push(
+        Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(0),
+          Expr::main(1),
+        ],
+      )],
+      ..Default::default()
+    });
+    let affs_nb = compute_affines(&nonbool_sum_circuit.graph.nodes, false);
+    let ba_nb = BoolAnalysis::build(
+      &nonbool_sum_circuit.graph.nodes,
+      &nonbool_sum_circuit.graph.zeros,
+      &affs_nb,
+    );
+    assert!(
+      ba_nb.zero_vars.is_empty(),
+      "non-boolean (u + v)^2 = 0 must NOT force u or v into zero_vars"
+    );
+    assert!(
+      circuit_has_unsegmented_rom_pull(&nonbool_sum_circuit),
+      "unconstrained u as ROM multiplicity must still be rejected"
     );
   }
 }
