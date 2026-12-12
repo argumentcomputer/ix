@@ -7161,9 +7161,10 @@ private def checkStarkKeyV6WireLimits {FieldTy : Type} [Field FieldTy] [Decidabl
 * With `maxDegree? = some d`, compiles every chip at one uniform `maxDegree = d`
   via `Aiur.Trace.compileParallel` (equal to `Aiur.Optimized.compile` by
   `Aiur.Trace.compileParallel_eq`, certified by `Aiur.Optimized.compile_valid`).
-* For all certified non-vectorized builds (`S8-06`), invokes the pure, formally specified
-  **`Aiur.Trace.exportPreparedPlanWithEncoding`** directly via `IO.ofExcept` rather than
-  the unverified `exportPreparedPlanTimedIO` IO mirror. -/
+* For all certified builds (`S8-06`), invokes the pure, formally specified
+  **`Aiur.Trace.exportPreparedPlanWithVectorize`** (when `vectorize.isActive`, `lanes ≤ 16`)
+  or **`Aiur.Trace.exportPreparedPlanWithEncoding`** (when non-vectorized) directly via
+  `IO.ofExcept` rather than an unverified timed `IO` mirror. -/
 def compileTypedPackageCertifiedIO (l : TypedLinked)
     (sched : Schedule.CircuitSchedule := {})
     (kind : CompiledCert.ArtifactKind := .program)
@@ -7291,9 +7292,17 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           if vectorize.auto && vectorize.explicit.isEmpty then
             some (vectorize.toConfig logBlowup)
           else none
-        let (ex, tr, _, specs) ← Aiur.Trace.exportPreparedPlanTimedWithVectorizeIO .narrow modulus ZMod.val
-          inlinedProg artifact physical execution finalGroups vectorize.explicit autoCfg?
-          (rowCounts := vectorize.rowCountFn) (replays := some replays)
+        let (ex, tr, decs) ← IO.ofExcept <|
+          Aiur.Trace.exportPreparedPlanWithVectorize .narrow modulus ZMod.val
+            inlinedProg artifact physical execution finalGroups vectorize.explicit autoCfg?
+            (rowCounts := vectorize.rowCountFn) (replays := some replays)
+        let specs :=
+          if !vectorize.explicit.isEmpty then
+            vectorize.explicit.map fun (nm, k) => (physical.representative nm, k)
+          else
+            decs.filterMap fun d => if d.chosenLanes ≥ 2 then some (d.name, d.chosenLanes) else none
+        IO.println s!"export-plan[vectorize, certified-pure]: selected={specs.length} \
+          (planVersion={if specs.isEmpty then 3 else 4})"
         pure (ex, tr, specs)
       else
         let (ex, tr) ← IO.ofExcept <|
@@ -7444,9 +7453,17 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           if vectorize.auto && vectorize.explicit.isEmpty then
             some (vectorize.toConfig logBlowup)
           else none
-        let (ex, tr, _, specs) ← Aiur.Trace.exportPreparedPlanTimedWithVectorizeIO .narrow modulus ZMod.val
-          program artifact physical execution finalGroups vectorize.explicit autoCfg?
-          (rowCounts := vectorize.rowCountFn) (replays := some replays)
+        let (ex, tr, decs) ← IO.ofExcept <|
+          Aiur.Trace.exportPreparedPlanWithVectorize .narrow modulus ZMod.val
+            program artifact physical execution finalGroups vectorize.explicit autoCfg?
+            (rowCounts := vectorize.rowCountFn) (replays := some replays)
+        let specs :=
+          if !vectorize.explicit.isEmpty then
+            vectorize.explicit.map fun (nm, k) => (physical.representative nm, k)
+          else
+            decs.filterMap fun d => if d.chosenLanes ≥ 2 then some (d.name, d.chosenLanes) else none
+        IO.println s!"export-plan[vectorize, certified-pure]: selected={specs.length} \
+          (planVersion={if specs.isEmpty then 3 else 4})"
         pure (ex, tr, specs)
       else
         let (ex, tr) ← IO.ofExcept <|
