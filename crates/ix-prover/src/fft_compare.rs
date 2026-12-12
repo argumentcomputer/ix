@@ -22,7 +22,8 @@ use aiur::{
     TraceArtifact, TracePlan,
     stark::{
       Backend, CircuitWireStats, LookupGroupPolicy, Parameters, VerifyingKey,
-      fri_opening_bytes, planning::Options,
+      fri_opening_bytes,
+      planning::{Options, PopulationProvider, PopulationStatistics},
     },
   },
 };
@@ -702,6 +703,93 @@ fn vk_side_audit_json(audit: &VkSideAudit) -> Value {
   })
 }
 
+#[derive(Clone, Debug, Default)]
+struct GpuTraceSummary {
+  active_circuits: usize,
+  cpu_circuits: usize,
+  gpu_interpreter_circuits: usize,
+  gpu_codegen_circuits: usize,
+  cpu_stage1_cells: u64,
+  gpu_interpreter_stage1_cells: u64,
+  gpu_codegen_stage1_cells: u64,
+  /// Active circuits populated on CPU: `(circuit, stage1_cells, reason)`,
+  /// sorted descending by `stage1_cells`.
+  cpu_fallback_circuits: Vec<(String, u64, String)>,
+}
+
+impl GpuTraceSummary {
+  fn from_population(pop: &[PopulationStatistics]) -> Self {
+    let mut out = Self::default();
+    for p in pop {
+      if p.real_rows == 0 {
+        continue;
+      }
+      out.active_circuits += 1;
+      match p.provider {
+        PopulationProvider::Cpu => {
+          out.cpu_circuits += 1;
+          out.cpu_stage1_cells =
+            out.cpu_stage1_cells.saturating_add(p.stage1_cells);
+          out.cpu_fallback_circuits.push((
+            p.circuit.clone(),
+            p.stage1_cells,
+            p.reason.clone(),
+          ));
+        },
+        PopulationProvider::GpuInterpreter => {
+          out.gpu_interpreter_circuits += 1;
+          out.gpu_interpreter_stage1_cells =
+            out.gpu_interpreter_stage1_cells.saturating_add(p.stage1_cells);
+        },
+        PopulationProvider::GpuCodegen => {
+          out.gpu_codegen_circuits += 1;
+          out.gpu_codegen_stage1_cells =
+            out.gpu_codegen_stage1_cells.saturating_add(p.stage1_cells);
+        },
+      }
+    }
+    out.cpu_fallback_circuits.sort_by(|a, b| {
+      b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0))
+    });
+    out
+  }
+
+  fn gpu_circuits(&self) -> usize {
+    self.gpu_codegen_circuits + self.gpu_interpreter_circuits
+  }
+
+  fn gpu_stage1_cells(&self) -> u64 {
+    self
+      .gpu_codegen_stage1_cells
+      .saturating_add(self.gpu_interpreter_stage1_cells)
+  }
+
+  fn total_stage1_cells(&self) -> u64 {
+    self.cpu_stage1_cells.saturating_add(self.gpu_stage1_cells())
+  }
+
+  fn gpu_stage1_cells_pct(&self) -> f64 {
+    pct(
+      u128::from(self.gpu_stage1_cells()),
+      u128::from(self.total_stage1_cells()),
+    )
+  }
+
+  fn short_label(&self) -> String {
+    if self.gpu_circuits() == 0 {
+      format!("cpu({})", self.cpu_circuits)
+    } else {
+      format!(
+        "{}cg/{}int/{}cpu ({:.0}%)",
+        self.gpu_codegen_circuits,
+        self.gpu_interpreter_circuits,
+        self.cpu_circuits,
+        self.gpu_stage1_cells_pct(),
+      )
+    }
+  }
+}
+
 struct ProveSideSample {
   fft: FftSummary,
   demand_exec_ms: f64,
@@ -709,9 +797,11 @@ struct ProveSideSample {
   exec_ms: f64,
   trace_ms: f64,
   prove_ms: f64,
+  stall_ms: f64,
   verify_ms: f64,
   proof_bytes: usize,
   trace_shards: usize,
+  gpu_trace: GpuTraceSummary,
 }
 
 struct ShardProveSample {
@@ -1875,6 +1965,11 @@ fn run_drill_shard(
   })
 }
 
+fn texray_enabled() -> bool {
+  std::env::var_os("IX_TEXRAY").is_some_and(|v| v == "1")
+    || std::env::var_os("IX_TEXRAY_JSON").is_some_and(|v| !v.is_empty())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prove_side(
   label: &str,
@@ -1918,17 +2013,33 @@ fn prove_side(
     batch.layout.as_ref().ok_or("proving plan has no incremental layout")?;
   let stats = backend.execution_statistics(&record);
   let fft = FftSummary::from_layout(&stats, layout);
-  let run = backend.prove_incremental_timed(
-    &record,
-    IXVM_ENTRY,
-    args,
-    &[],
-    layout,
-    batch.retention(),
-    batch.pipelined,
-  )?;
+  let gpu_trace = GpuTraceSummary::from_population(&batch.population);
+  let prove = || {
+    backend.prove_incremental_timed(
+      &record,
+      IXVM_ENTRY,
+      args,
+      &[],
+      layout,
+      batch.retention(),
+      batch.pipelined,
+    )
+  };
+  let run = if texray_enabled() {
+    crate::init_tracing(true);
+    tracing_texray::examine(tracing::info_span!(
+      "aiur/prove",
+      label,
+      shard_id
+    ))
+    .in_scope(prove)?
+  } else {
+    prove()?
+  };
   drop(record);
   release_host_memory();
+  #[cfg(feature = "cuda")]
+  multi_stark::cuda::release_device_memory();
   let raw_proof = run
     .proof
     .to_bytes()
@@ -1939,16 +2050,47 @@ fn prove_side(
   let v0 = Instant::now();
   vk.verify(std::slice::from_ref(&claim), &run.proof)?;
   let verify_ms = v0.elapsed().as_secs_f64() * 1_000.0;
+  let trace_ms = run.trace_seconds * 1_000.0;
+  let inline_verify_ms = run.verify_seconds * 1_000.0;
+  let prove_ms = (run.proving_seconds - run.verify_seconds).max(0.0) * 1_000.0;
+  let stall_ms = run.population.stall_seconds * 1_000.0;
+  eprintln!(
+    "[fft-compare] shard {shard_id} ({label}): {} trace shard(s), \
+     trace {trace_ms:.1} ms, prove {prove_ms:.1} ms (stall {stall_ms:.1} ms, \
+     inline_verify {inline_verify_ms:.1} ms), verify {verify_ms:.2} ms, \
+     gpu_trace: {}",
+    run.proof.proofs.len(),
+    gpu_trace.short_label(),
+  );
+  if gpu_trace.gpu_circuits() > 0 && !gpu_trace.cpu_fallback_circuits.is_empty()
+  {
+    let top_cpu: Vec<String> = gpu_trace
+      .cpu_fallback_circuits
+      .iter()
+      .take(5)
+      .map(|(name, cells, reason)| {
+        format!("{name} ({:.2} M-cells: {reason})", mega(u128::from(*cells)))
+      })
+      .collect();
+    eprintln!(
+      "[fft-compare] shard {shard_id} ({label}) CPU-fallback circuits ({} of {} active): {}",
+      gpu_trace.cpu_circuits,
+      gpu_trace.active_circuits,
+      top_cpu.join("; "),
+    );
+  }
   Ok(ProveSideSample {
     fft,
     demand_exec_ms,
     lean_exec_ms,
     exec_ms,
-    trace_ms: run.trace_seconds * 1_000.0,
-    prove_ms: run.proving_seconds * 1_000.0,
+    trace_ms,
+    prove_ms,
+    stall_ms,
     verify_ms,
     proof_bytes: raw_proof.len(),
     trace_shards: run.proof.proofs.len(),
+    gpu_trace,
   })
 }
 
@@ -2389,6 +2531,19 @@ fn drill_report_json(rep: &ShardDrillReport, drill_top: usize) -> Value {
 }
 
 fn prove_side_json(side: &ProveSideSample, top: usize) -> Value {
+  let top_cpu_fallback: Vec<Value> = side
+    .gpu_trace
+    .cpu_fallback_circuits
+    .iter()
+    .take(top)
+    .map(|(circuit, stage1_cells, reason)| {
+      json!({
+        "circuit": circuit,
+        "stage1_cells": stage1_cells,
+        "reason": reason,
+      })
+    })
+    .collect();
   json!({
     "trace_shards": side.trace_shards,
     "demand_exec_ms": side.demand_exec_ms,
@@ -2396,9 +2551,21 @@ fn prove_side_json(side: &ProveSideSample, top: usize) -> Value {
     "exec_ms": side.exec_ms,
     "trace_ms": side.trace_ms,
     "prove_ms": side.prove_ms,
+    "stall_ms": side.stall_ms,
     "verify_ms": side.verify_ms,
     "proof_bytes": side.proof_bytes,
     "ms_per_gbfly": ms_per_gbfly(side.prove_ms, side.fft.total_fft_butterflies),
+    "gpu_trace": {
+      "active_circuits": side.gpu_trace.active_circuits,
+      "cpu_circuits": side.gpu_trace.cpu_circuits,
+      "gpu_interpreter_circuits": side.gpu_trace.gpu_interpreter_circuits,
+      "gpu_codegen_circuits": side.gpu_trace.gpu_codegen_circuits,
+      "cpu_stage1_cells": side.gpu_trace.cpu_stage1_cells,
+      "gpu_interpreter_stage1_cells": side.gpu_trace.gpu_interpreter_stage1_cells,
+      "gpu_codegen_stage1_cells": side.gpu_trace.gpu_codegen_stage1_cells,
+      "gpu_stage1_cells_pct": side.gpu_trace.gpu_stage1_cells_pct(),
+      "top_cpu_fallback_circuits": top_cpu_fallback,
+    },
     "fft": side.fft.to_json_top(top),
   })
 }
@@ -3158,11 +3325,11 @@ fn render_markdown(
     );
     let _ = writeln!(
       md,
-      "| Shard ID | Owned | Impl | Trace Shards | Exact FFT (M-bfly) | Exec (ms) | Trace (ms) | Prove (ms) | ms/G-bfly | Verify (ms) | Proof (MB) |"
+      "| Shard ID | Owned | Impl | Trace Shards | Exact FFT (M-bfly) | Exec (ms) | Trace (ms) | GPU Trace | Prove (ms) | ms/G-bfly | Verify (ms) | Proof (MB) |"
     );
     let _ = writeln!(
       md,
-      "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+      "| ---: | ---: | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |"
     );
     for s in &cal.samples {
       for (label, side) in
@@ -3178,7 +3345,7 @@ fn render_markdown(
         };
         let _ = writeln!(
           md,
-          "| {} | {} | {} | {} | {:.2} | {} | {:.1} | {:.1} | {:.1} | {:.2} | {:.2} |",
+          "| {} | {} | {} | {} | {:.2} | {} | {:.1} | {} | {:.1} | {:.1} | {:.2} | {:.2} |",
           s.shard_id,
           s.owned_constants,
           label,
@@ -3186,11 +3353,42 @@ fn render_markdown(
           mega(side.fft.total_fft_butterflies),
           exec_str,
           side.trace_ms,
+          side.gpu_trace.short_label(),
           side.prove_ms,
           ms_per_gbfly(side.prove_ms, side.fft.total_fft_butterflies),
           side.verify_ms,
           mb(side.proof_bytes),
         );
+      }
+    }
+    for s in &cal.samples {
+      for (label, side) in
+        [("Compiled (IxCK)", &s.compiled), ("Hand-written", &s.handwritten)]
+      {
+        if side.gpu_trace.gpu_circuits() > 0
+          && !side.gpu_trace.cpu_fallback_circuits.is_empty()
+        {
+          let top_cpu: Vec<String> = side
+            .gpu_trace
+            .cpu_fallback_circuits
+            .iter()
+            .take(5)
+            .map(|(name, cells, reason)| {
+              format!(
+                "`{name}` ({:.2} M-cells: {reason})",
+                mega(u128::from(*cells))
+              )
+            })
+            .collect();
+          let _ = writeln!(
+            md,
+            "- **Shard {} ({label}) CPU-fallback circuits ({} of {} active):** {}",
+            s.shard_id,
+            side.gpu_trace.cpu_circuits,
+            side.gpu_trace.active_circuits,
+            top_cpu.join("; "),
+          );
+        }
       }
     }
     let proj_ratio = if cal.handwritten_projected_seconds > 0.0 {
@@ -3913,8 +4111,17 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
       pick_representative_indices(&ranked, cfg.prove_sample);
 
     let options = Options::read(None, None, None)?;
+    #[cfg(feature = "cuda")]
+    let effective_device = Some(options.device.unwrap_or_else(|| {
+      std::env::var("MULTI_STARK_CUDA_DEVICE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+    }));
+    #[cfg(not(feature = "cuda"))]
+    let effective_device = options.device;
     eprintln!(
-      "[fft-compare] building proving backends for {} sample shard(s)...",
+      "[fft-compare] building Compiled (IxCK) proving backend for {} sample shard(s)...",
       sample_positions.len()
     );
     let comp_prove_backend =
@@ -3924,6 +4131,10 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         options.device,
         cfg.lookup_group_policy,
       )?;
+    eprintln!(
+      "[fft-compare] building Hand-written proving backend for {} sample shard(s)...",
+      sample_positions.len()
+    );
     let hand_prove_backend =
       Backend::for_batch_on_device_with_lookup_group_policy(
         &hand_plan,
@@ -4133,7 +4344,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
       * (handwritten_ms_per_gbfly / 1_000.0);
 
     Some(CalibrationReport {
-      device: options.device,
+      device: effective_device,
       security_bits: comp_prove_backend.parameters().conjectured_bits(),
       samples,
       compiled_ms_per_gbfly,
