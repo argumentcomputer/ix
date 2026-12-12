@@ -6,7 +6,7 @@ Ix 0.5.0 (Lean `4.34.1`, CertiFRI `927cad7`) ships three primary executables:
 |---|---|---:|---|
 | `ixck` | Standalone certified Lean kernel checker and host admission verifier (`check`, `verify-host`; `--version` reports `ixck [4.34.1\|0.5.0]`) | ~148 MB | Neither (CPU-only) |
 | `ix` | Compiler, `.ix` frontend (`ix elab`), sharder, prover, aggregator, transparent STARK shrinker, verifier, and `ix margin` CLI (`--version` reports `4.34.1\|0.5.0`) | ~653 MB | CPU default; CUDA opt-in via `IX_CUDA=1` |
-| `ixcc` | Certified Lean-to-x86-64 compiler (`IxCC/`, `0` native externs; compiles standalone certified Endpoint 1 STARK verifier ELF: `983 KiB` core, `34.76 ms` median live Linux `stdin` verification) | — | CPU-only |
+| `ixcc` | Certified Lean-to-x86-64 compiler (`IxCC/`, `0` native externs, supports grounded standard-input executables) | — | CPU-only |
 
 ## 1. Prerequisites
 
@@ -95,7 +95,7 @@ lake -d IxCC build ixcc
 lake -d IxCC exe ixcc --help
 ```
 
-`ixcc` links zero native externs (`native_interfaces: []` in [`IxCC/docs/trusted-externs.json`](../IxCC/docs/trusted-externs.json)) and supports `ixcc compile --exe --stdin`, `ixcc check-cert --stdin`, and `ixcc verify-exe` for standalone certified x86-64 ELF binaries (including the `983 KiB` Endpoint 1 STARK verifier ELF).
+`ixcc` links zero native externs (`native_interfaces: []` in [`IxCC/docs/trusted-externs.json`](../IxCC/docs/trusted-externs.json)) and supports `ixcc compile --exe --stdin`, `ixcc check-cert --stdin`, and `ixcc verify-exe` for standalone certified x86-64 ELF binaries.
 
 ## 5. Sanity Check
 

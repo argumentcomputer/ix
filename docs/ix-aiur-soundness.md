@@ -13,6 +13,45 @@ An 8-square audit of `jcb/ixcc` @ `57baa8ce6` (74 Critical/High/Medium findings 
 2. **Provably vacuous (`→ False`) published proof families:** unsatisfiable hypotheses silently vacated fused `IxVMCertChain` headlines (`S5-03`, `S5-04`), `PartialEvalProof` (`S5-07`), `BigNatChainBridge.typed_entry_backward_sound_bound` (`S5-08`), `BoundSound.body_spec_of_front_fir_*` (`S2-2`), and `PureVerifyBridge`'s `hStatic55` under any `bindSlope ≥ 1` (`S8-04`).
 3. **Live compiler/verifier soundness bugs & broken composition seams:** default `constFold` miscompiling unbounded `Shape.nat` (`S3-1`), `PolyFunSpecialize.trapConstCtorCaseArms` trapping live arms (`S3-2`), `Main.lean` auto-loading unauthenticated `.ixe` §7 `CircuitMeta` under `--certified-build` (`S8-02`), missing K-lane row weighting in in-circuit STARK verifiers and Rust `WideOuter` (`S7-01`, `S7-02`), `FieldLower` miscompiling `a ≤ b` as `a == b` (`S5-05`), uncomposed `IxCCGrounding` (`S1-01`), and `BigBoundHookBelow` accepted by zero downstream `IxVMCertChain` theorems (`S5-02`/`S8-03`).
 
+### Wave 4 scope of aggregation extraction (IX-5)
+
+For a **compiled envelope verifier**, the new results construct a witness tree
+and establish the IxVM conclusions for its whole-batch leaves. The root's own
+semantic claim remains open. The distinction matters even when every leaf is
+valid, since an aggregation rule could still derive the wrong parent statement.
+
+1. In [CompiledIxVMAggrExtract](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMAggrExtract.lean),
+   `extract` constructs `t` with `verifyAggregateRoot ad od t = 1` and locates
+   each kind-0 child on a path in the extracted tree. The two digests must
+   match the root's claims bytes at the specified entry index. Each inner node
+   supplies an accepting local execution, the decoded child slots, and
+   `Layout`, which checks the child key families and binds their claims.
+   `Complete` requires every node at depth `d` to be an IxVM leaf.
+   `extract_perChip` bounds the probability of accepting a complete aggregation
+   tree without this witness and its leaf conclusions by the root knowledge
+   error plus the sum of the child knowledge errors through depth `d`.
+2. In [CompiledIxVMOuterAggrExtract](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMOuterAggrExtract.lean),
+   `transparent_perChip` and `zk_perChip` start from one compact proof in the
+   classical random oracle model. They charge `workO / 2^124` and
+   `workO / 2^123.7`, respectively, plus the knowledge errors for `1 + d`
+   levels. They retain the actual inner node and obtain the same conclusion
+   when it is a complete aggregation tree. For a specified target key and
+   claim, `Result.known_target` either recovers those bytes or exhibits a
+   second preimage for one of their BLAKE3 digests.
+
+Both bounds assume `ChildKnowledgeAfter` for the local relation and the
+per-chip IxVM program and pin hypotheses. Given a checked compiled STARK
+batch, a link to the compiled program and entry soundness,
+`localExecution_of_checkedBatch` supplies a decoded execution. On the compact
+route, `layout_of_accepted` recovers the child claims and their exact digest
+words from the step verifier. This requires the allowed entry indices and
+the key families of the active slots to agree with the selected programs.
+The child knowledge assumption still connects the decoded slots to the
+extracted nodes. These results exclude
+range shapes 10–12 and external shape 17. They do not establish the decoder
+and execution correspondence for the handwritten `ix_aggr` programs with
+dynamic or fixed IxVM keys, or the semantic soundness of non-leaf rules.
+
 ### 8-Square Commutation Diagram & Branch Status
 
 ```mermaid
@@ -255,12 +294,12 @@ Building directly on Squares 1–8 (preserving every Square 1–8 signature and 
 - **Full-Stack Post-Quantum Standard-QRO E2E (`CompiledIxVMQrom`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`, & `Ix.Cert.Security.SecurityAudit`):**
   - [`CompiledIxVMQrom.lean`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMQrom.lean): single-run, two-run `no-False`, and 2-circuit `Frontend → IxVM` standard-QRO headlines (`~61.5b`/`~61.0b`/`~61.10b` full-cap and `64.0b`/`~63.5b`/`~63.60b` `ixvm-2p23`, in quantum oracle queries).
   - [`CompiledIxVMOuterQrom.lean`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMOuterQrom.lean): **40** single-shared-QRO multi-circuit theorems (`IxVM + EP1`, `Frontend + IxVM + EP1`, and `Aggr + IxVM (+ Frontend / + EP1)` across `Catalog`, `DynamicLink`, and `LinkedCheckEnv`, with honest shipped `Ep1V6Tiling2{Single,Mixed}Shape`/`Ep1V6OuterRecShape` shapes, explicit `AggrTreeWitness`, ZERO `balanceKeyOk`/`statementOk`/`hAcc`/`ChildKnowledgeAfter` overclaiming).
-  - [`CompiledIxVMFullQrom.lean`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMFullQrom.lean): zero-loss `(m + 1)`-leaf `ShardedTopo` QRO (`*_shared_many`), 4-circuit `Frontend + IxVM + Aggr + Constructive EP1 LeanTiling2V1` across all 4 shapes (`~61.5b`-per-term full-cap / `~64.0b`-per-term concrete), explicit `no-False` corollaries across multi-circuit QRO families, and explicit-chain `k`-hop / `4`-hop / `8`-hop EP1 QRO (~60.0b full-cap / ~62.5b concrete 8-hop union; honest explicit-witness boundary: every hop proof is explicitly output & verified against ONE shared QRO; single-outermost-proof QROM recursive extraction is NOT proved in 0.5 and deferred to Wave 4).
-  - [`Ix/Cert/Security/SecurityAudit.lean`](../Ix/Cert/Security/SecurityAudit.lean): pinned-VK transparent & hiding 1-shard outer compact standard-QRO (`outerCompact_outerKeyCheckPinnedVk_stdQro{Full,61_5}`, `outerCompactZk_outerZkKeyCheckPinnedVk_stdQro{Full,61_5}`), pinned in the **86-root** `Tests/Fixtures/release-05-closure-manifest.txt` (`6,474` constants, SHA-256 `c078c1d9...`, `A = 2`).
+  - [`CompiledIxVMFullQrom.lean`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMFullQrom.lean): zero-loss `(m + 1)`-leaf `ShardedTopo` QRO (`*_shared_many`), 4-circuit `Frontend + IxVM + Aggr + Constructive EP1 LeanTiling2V1` across all 4 shapes (`~61.5b`-per-term full-cap / `~64.0b`-per-term concrete), explicit `no-False` corollaries across multi-circuit QRO families, and explicit-chain `k`-hop / `4`-hop / `8`-hop EP1 QRO (~60.0b full-cap / ~62.5b concrete 8-hop union; honest explicit-witness boundary: every hop proof is explicitly output & verified against ONE shared QRO; single-outer narrow recursion additionally requires local `ChildKnowledge`).
+  - [`Ix/Cert/Security/SecurityAudit.lean`](../Ix/Cert/Security/SecurityAudit.lean): pinned-VK transparent & hiding 1-shard outer compact standard-QRO (`outerCompact_outerKeyCheckPinnedVk_stdQro{Full,61_5}`, `outerCompactZk_outerZkKeyCheckPinnedVk_stdQro{Full,61_5}`), pinned in the **95-root** `Tests/Fixtures/release-05-closure-manifest.txt` (`11,300` constants, SHA-256 `d9d6ca43...`, `A = 2`).
 - **Linear Pure BLAKE3, `2^61` IxVM Fuel Alignment, Live Strict Outer Verifier CLI, `CompiledIxVMClosureManifest`, & `RootUse.lean.in`:**
   - Added [`IxCCAiur/IxCCAiur/IxVM/Blake3Linear.lean`](../IxCCAiur/IxCCAiur/IxVM/Blake3Linear.lean) (pure, total, Mathlib-free O(n) single-pass BLAKE3 wired into `PureVerify.lean`, proved unconditionally extensionally equal to `Blake3.Pure.digest`, with `ClockedFrontBounds`-backed zero-`hBody` `IxCC.Fir.run` bridges in `CertifiedBindings23Concrete.lean` and concrete `s6PureVerifyCertManifest` pin witnesses in `ConcreteArtifactWitness.lean`), aligned `claimKernelFuel`/`claimWalkFuel`/`wireParseFuel`/`wExprDepthFuel` to `2^61`, gated `ixcc-aiur --certified-build` on `cut.strictOk`, and migrated `RootUse.lean.in` onto `checkStaticHfuelParametric`.
   - Wired `OuterCompact.outerAcceptsStrict`, `outerClaimOkWideWithEntry`, & `1..=8`-hop `LeanTiling2V1` pinned-VK verification (`--outer-vk`, `--outer-vk-digest`, `--outer-meta`, `--outer-meta-digest` + Rust↔Lean `LeanTiling2V1` VK binding + `FormalAggregate.validateOuterInputs` + unconditional `decode_outer_proof` checks), enforced `--ixvm-compiled-entry` and `--ixvm-compiled-pin-digest` across all 8 CLI commands (with fail-closed S8-04 clock fields under `PinPolicy::CertifiedIxvm`), unblocked `--ixvm-compiled --dynamic-claim` and `IXSTARK6` shrunk dynamic-claim verification, fixed `--dev-keys` & Shape-18 Mode-3a attribution, and closed the `--aggr-vk` + `--dynamic-vk` zero-FFI leak.
-  - [`CompiledIxVMClosureManifest.lean`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean) pins all **214** compiled-IxVM E2E headline roots (`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`, `57,121` constants, SHA-256 `b9baa4df...`, with `#check_roots_axioms`, honest shipped QROM shapes, kernel-checked `NarrowFixedHop.tablesChecked`, concrete `NarrowCW`/`NarrowFixedHop` + `ShippedCompressWrapMultiHopE2E`, `CompiledIxVMShippedOuterQrom`, `CompiledIxVMOuterExtract`, `BatchLogDeg23`, `Row11BufferBound`, `IxCCAiur/IxCCAiur/Compression/WireBridge/StrictGap.lean`, `ConcreteArtifactWitness`, `CompositionalPrim` in `PartitionGlue` §7, `ClockedFrontBounds` in `CertifiedBindings23Concrete`, and live `[CERTIFIED]` `ixvm.ixa` E2E), and [`IxCC/IxCCTranslate/Tools/box/RootUse.lean.in`](../IxCC/IxCCTranslate/Tools/box/RootUse.lean.in) instantiates the compiled-IxVM closure roots with compile-time completeness, binder-discharge, parametric `hfuel`, and standard-axiom guards (`0` native externs in [`IxCC/docs/trusted-externs.json`](../IxCC/docs/trusted-externs.json), verified end-to-end by `Scripts/VerifyIxvmTranslateClosure.sh`).
+  - [`CompiledIxVMClosureManifest.lean`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean) pins all **260** compiled-IxVM E2E headline roots (`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`, `57,896` constants, SHA-256 `0147d93f...`, with `#check_roots_axioms`, honest shipped QROM shapes, kernel-checked `NarrowFixedHop.tablesChecked`, concrete `NarrowCW`/`NarrowFixedHop` + `ShippedCompressWrapMultiHopE2E`, `CompiledIxVMShippedOuterQrom`, `CompiledIxVMOuterExtract`, `BatchLogDeg23`, `Row11BufferBound`, `IxCCAiur/IxCCAiur/Compression/WireBridge/StrictGap.lean`, `ConcreteArtifactWitness`, `CompositionalPrim` in `PartitionGlue` §7, `ClockedFrontBounds` in `CertifiedBindings23Concrete`, and live `[CERTIFIED]` `ixvm.ixa` E2E), and [`IxCC/IxCCTranslate/Tools/box/RootUse.lean.in`](../IxCC/IxCCTranslate/Tools/box/RootUse.lean.in) instantiates the compiled-IxVM closure roots with compile-time completeness, binder-discharge, parametric `hfuel`, and standard-axiom guards (`0` native externs in [`IxCC/docs/trusted-externs.json`](../IxCC/docs/trusted-externs.json), verified end-to-end by `Scripts/VerifyIxvmTranslateClosure.sh`).
 
 ---
 
@@ -270,7 +309,7 @@ All 8 squares of the **Ix Kernel ↔ Formal Aiur / Multi-STARK** commutation dia
 
 1. **Cryptographic & Proof-System Assumptions (Plonky3 / Multi-STARK / FRI / LogUp / BLAKE3):**
    - Machine-checked classical byte-ROM soundness (`124`b single-run / `123`b two-run & aggregation / `122–123`b 3-stage & 4-stage transparent multi-hop / `123.7`b–`121`b `--stark-zk`, in bits of hashing work) and concrete ideal-sponge standard-QRO soundness (`~61.5`b–`61.0`b full-cap / `64.0`b–`63.5`b concrete `ixvm-2p23` / `ep1-v6-hop4` single-proof, ~60.0b/62.5b 8-hop union, in quantum oracle queries) are formalized over CertiFRI's Lean verifiers (`Ix.Cert.MultiStark`, `Ix.Cert.Security.SecurityAudit`, `CompiledIxVM128`, `CompiledIxVMAggrE2E`, `CompiledIxVMOuterE2E`, `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`, `FrontendOuterE2E`, `FrontendTiling2E2E`, `FrontendMultiHopE2E`, `CompiledIxVMDlcOuterE2E`, `CompressWrapMultiHopE2E`, `ShippedCompressWrapMultiHopE2E`, `CompiledIxVMDlcWitness`, `CompiledIxVMQrom`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`, `StarkShrinkNarrow{,CompressWrap,FixedHop}Refines`, plus LogUp algebraic soundness and Schwartz-Zippel bounds in [`MultiStarkBridgeExt.lean`](../Aiur/Aiur/MultiStarkBridgeExt.lean)). Remaining cryptographic boundaries:
-     * Classical ROM recursive hops rest on `ChildKnowledgeAfter`; **single-outermost-proof QROM recursive extraction is NOT proved in 0.5** (deferred to Wave 4) — multi-circuit and multi-hop standard-QRO theorems (`CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`) verify explicit witnesses and explicit per-hop proofs against one shared standard QRO (no quantum rewinding or hidden-inner `ChildKnowledgeAfter` extraction is claimed).
+     * Classical ROM recursive hops rest on `ChildKnowledgeAfter`; **Single-outer QRO composition for narrow recursion assumes local `ChildKnowledge`** — multi-circuit and multi-hop standard-QRO theorems (`CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`) verify explicit witnesses and explicit per-hop proofs against one shared standard QRO (no quantum rewinding or hidden-inner `ChildKnowledgeAfter` extraction is claimed).
      * Outer-mirror discharge into CertiFRI's `Pinned.verifyBatchBytesPinned` retains `SampleBound 64` / `SampleBound 256` (per-draw failure `≤ 2^-2048` / `2^-8192` in the ROM), `verifyBatchBytesPinnedWeak`, and `< 2^40` challenger-buffer stream bounds (`OuterTiling2{Single,Mixed}MirrorBridge` is constructively eliminated across all 3-stage, 4-stage `Frontend`, all-shapes, `CompressWrap`/`FixedHop`, and `k`/4/8-hop E2E matrices).
      * Standard-QRO bounds treat BLAKE3-256 as a finite ideal sponge + Merkle QRO under pre-adversary honest classical keygen (not yet lifted to multi-block byte-level BLAKE3 squeezing in the QROM); multi-circuit QRO composition covers transparent EP1, while hiding `--stark-zk` QRO is proved at the single-proof 1-shard outer compact layer (`Ix.Cert.Security.SecurityAudit`).
      * `--stark-zk` hiding is proved only as ROM HVZK on CertiFRI's Lean model (not on the shipped Rust prover, and not quantum HVZK).

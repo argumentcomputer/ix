@@ -1765,6 +1765,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       v.coreSize = ce.checked.bytes.size ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
+      resolveEnvBytes payload extEnv? = .ok envBytes ∧
       Recheck.ingress envBytes equations
         (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
         limits = .ok inp ∧
@@ -1796,7 +1797,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
       | machine => rw [hk'] at hk; cases hk
     obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
     have hclm := optionToExcept_ok hclmE
-    obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+    obtain ⟨envBytes, hresolve, h⟩ := except_bind_ok h
     obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
     obtain ⟨certText, -, h⟩ := except_bind_ok h
     obtain ⟨equations, -, h⟩ := except_bind_ok h
@@ -1817,7 +1818,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
     obtain ⟨-, r0, ids, ann, hr0, hids, hann, hgs⟩ := checkArtifactGroundedBytes_spec hground
     rw [hcoreEq] at hext
     exact ⟨rfl, hkind, payloadBytes, payload, envBytes, equations, certText, inp, a, r0, ids, ann,
-      inpExe, ce, hext, rfl, hclm, hing, henvRoot, hroleAddr,
+      inpExe, ce, hext, rfl, hclm, hresolve, hing, henvRoot, hroleAddr,
       verifyCertSinglePassBytes_sound hsingle, hbuild, hchk, hshape, hr0, hids, hann, hgs⟩
   | false =>
     simp only [hm1, Bool.false_eq_true, ↓reduceIte] at h
@@ -1839,7 +1840,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
       obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
       have hclm := optionToExcept_ok hclmE
       obtain ⟨_, -, h⟩ := except_bind_ok h
-      obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+      obtain ⟨envBytes, hresolve, h⟩ := except_bind_ok h
       obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
       obtain ⟨certText, -, h⟩ := except_bind_ok h
       obtain ⟨equations, -, h⟩ := except_bind_ok h
@@ -1861,7 +1862,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
       obtain ⟨-, r0, ids, ann, hr0, hids, hann, hgs⟩ := checkArtifactGroundedBytes_spec hground
       rw [hcoreEq] at hext
       exact ⟨rfl, hkind, payloadBytes, payload, envBytes, equations, certText, inp, a, r0, ids, ann,
-        inpExe, ce, hext, rfl, hclm, hing, henvRoot, hroleAddr,
+        inpExe, ce, hext, rfl, hclm, hresolve, hing, henvRoot, hroleAddr,
         verifyCertSinglePassBytes_sound hsingle, hbuild, hchk, hshape, hr0, hids, hann, hgs⟩
     | false =>
       simp only [hm2, Bool.false_eq_true, ↓reduceIte] at h

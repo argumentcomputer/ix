@@ -100,7 +100,7 @@ Developer-facing commands are grouped under `ix dev` (top-level aliases remain f
 
 ## 7. Certified x86-64 Compiler: `ixcc`
 
-`ixcc` (`lake -d IxCC exe ixcc`, `0` native externs) compiles Ixon closures to certified static Linux x86-64 ELFs (including a standalone `983 KiB` Endpoint 1 STARK verifier ELF, `34.76 ms` median live Linux `stdin` verification; byte-ABI EP1 ELF grounding G8 is deferred to Wave 4):
+`ixcc` (`lake -d IxCC exe ixcc`, `0` native externs) compiles Ixon closures to certified static Linux x86-64 ELFs:
 
 | Command | Summary |
 |---|---|

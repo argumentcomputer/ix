@@ -24,18 +24,18 @@ from **tightened `≤ 2^23` batch-degree (`64.0`-bit)** guarantees on concrete I
   (`Fintype.card CertiFri.P3.Digest = 2^256`).
 - **FRI batching:** `FriBatching::Tensor` (multilinear tensor batching).
 - **Multi-shard LogUp:** Mandatory **Stage-1 pinning** (`stage_1_pinning = 1`), closing
-  Johnson-regime multi-shard integer LogUp balance without `L^(#circuits * S)` blowup.
+  Johnson-regime lookup balance in the extension field. Ix derives integer memo counts
+  separately using the checked lookup-row budget and the linked Aiur circuits.
 - **Shipped FRI parameters:**
   - **Inner layers (IxVM, Recursion, Aggregation):** `(lb=2, q=128, cpow=0, qpow=20,
     maxLogArity=1, logFinalPolyLen=0, capHeight=0)`:
     - Full-cap (`logMaxHeight ≤ 32`, `sys.maxLogDegree ≤ 30`): `θ = 569 / 1024`, `L = 5`,
       `ε_rbr ≤ (3/4) / 2^128` (exact match to `Pinned.keyOk` / `Pinned.keyAdmissionOk`).
-    - Tightened `≤ 2^23` batch trace degree (`BatchLogDegLE 23` + `hpreH`): `θ = 553 / 1024`,
+    - Tightened `≤ 2^23` batch trace degree (full `IxVmC2p23_4096ShShape` and batch gate): `θ = 553 / 1024`,
       `L = 7`, `C(7, 2) = 21`, `ε_rbr ≤ (3/4) / 2^133`.
-  - **Transparent Endpoint 1 (`--stark-128`):**
+  - **Transparent Endpoint 1 (`--stark`, default `ultraCompact400KBZk`):**
     - `compact400KBBalanced` `(lb=4, q=58, cpow=0, qpow=28, maxLogArity=3, lfp=8)`:
-      full-cap `θ = 77 / 256`, `L = 8`, `ε_rbr ≤ (3/4) / 2^128`; tightened `BatchLogDegLE 23`
-      `θ = 289 / 1024`, `L = 13`, `C(13, 2) = 78`, `ε_rbr ≤ (3/4) / 2^133`.
+      full-cap `θ = 77 / 256`, `L = 8`, `ε_rbr ≤ (3/4) / 2^128`.
     - `compact400KBFast` `(lb=4, q=62, cpow=0, qpow=24, maxLogArity=3, lfp=8)`:
       full-cap `θ = 79 / 256`, `L = 7`, `ε_rbr ≤ (3/4) / 2^128`.
     - `ultraCompact400KBZk` `(lb=4, q=55, cpow=0, qpow=30, maxLogArity=3, lfp=8)`:
@@ -56,7 +56,7 @@ from **tightened `≤ 2^23` batch-degree (`64.0`-bit)** guarantees on concrete I
      full Goldilocks capacity (`2^30`).
    - **Inner `v6` pre-adversary honest classical keygen (`innerV6_keyOk_fixedKeygenBase_stdQroFull`,
      `_stdQro61_5`, `_stdQro61_5_sub_one`, and `stdQro61_5_verifyBatchTensorPinned_v6_fixedKeygenBase_keyChecksPinnedImported`):**
-     honest classical keygen computes `d_H = pinnedFixedRootH s₀ sys T B H` (`≤ NT` classical hash
+     under the additional `balanceKeyOk` check, honest classical keygen computes `d_H = pinnedFixedRootH s₀ sys T B H` (`≤ NT` classical hash
      queries) BEFORE adversary query 0, binding **`BatchStatementHoldsBase starkModel sys T B`**
      (full fixed-trace agreement `w = fixedInterp starkModel T ci i`, integer `IntBalancedBy`,
      AND base-field `TuplesBase` coefficients!).
@@ -72,7 +72,7 @@ from **tightened `≤ 2^23` batch-degree (`64.0`-bit)** guarantees on concrete I
      outer presets (`balanced`, `fast`, `compact`), yielding `OneShardStatementHoldsFieldPlain`
      (transparent, pre-adversary fixed-keygen & no-fixed) and
      `OneShardStatementHoldsFieldPlainFixedZk` (hiding, pre-adversary fixed-keygen).
-   - **Transparent Multi-Shard EP1 (`ep1Balanced_checked_stdQro*`, `ep1Fast_checked_stdQro*`,
+   - **Separate pinned multi-shard EP1 model (`ep1Balanced_checked_stdQro*`, `ep1Fast_checked_stdQro*`,
      `ep1Compact_checked_stdQro*`):** full-cap (`2^28`) unconditional standard-QRO theorems
      discharged directly from `sys.admissible`, `Admissible.pinningOk`, and `Admissible.mainWidthOk`.
 2. **Tightened `≤ 2^23` Batch-Degree Post-Quantum Standard-QRO (`64.0` bits;
@@ -84,16 +84,20 @@ from **tightened `≤ 2^23` batch-degree (`64.0`-bit)** guarantees on concrete I
      concrete shape ceilings (`ixvm-2p23` 64sh/4096sh, `aggr-2p22`, `rec-2p22`, `ep1-v6-hop4`) by
      pure Lean kernel arithmetic.
    - Includes both unkeyed (`ixVm2p23_*_stdQro64_uncond`) and pre-adversary honest classical keygen
-     binding `BatchStatementHoldsBase` (`ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond`), PLUS
+     binding `BatchStatementHoldsBase` under `balanceKeyOk` (`ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond`), PLUS
      1-shard outer compact `64.0`-bit theorems (`stdQro64_verifySingleMulti_*` for `sys.maxLogDegree
      ≤ 22/24/19` transparent and `stdQro64_verifySingleMultiZk_*` for `≤ 21/23/18` hiding, zero `hk`).
 3. **Classical ROM (`127.71` bits ideal sponge; keyed byte-level verifier):**
    - Full-cap inner `v6` ideal sponge (`innerV6_keyOk_classical_rom_569`, `≤ N / 2^128` for
      `6 N ≤ 2^128`, discharged directly from `Pinned.keyOk key = true`).
-   - Keyed byte-level verifier (`Profile.verifyBytesPinned`, directly executed by `ix verify` and
-     `verify-multistark`): `verifyBytesPinned_soundness_v6_553_keyed_133_bounded`,
-     `verifyBytesPinned_soundness_ep1Balanced_keyed_checked`,
-     `verifyBytesPinned_soundness_ep1{Balanced,Fast,Compact}_keyed_133_bounded`.
+   - The full-cap keyed byte verifier uses
+     `Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight` at 128 bits per round.
+     The downstream audit `Ix.Cert.Security.GuardedField` proves the 133-bit round term
+     for fixed-trace inner keys under the executable shape, shard, row and degree guards.
+     `guardedMemo_soundness_133` lifts that statement to the linked program's integer memo check.
+   - The pinned `*_keyed_133_bounded` integer theorems below are conditional references.
+     The full Aiur profile has `statementChecks = false` and violates the 133-bit pin bound.
+     The single-shard compact EP1 verifier disables stage-1 pinning.
 
 ### Honest Scope Boundaries
 - **Exact predicate scope (`BatchHasWitness` vs keyed `BatchStatementHoldsBase`):**
@@ -103,7 +107,8 @@ from **tightened `≤ 2^23` batch-degree (`64.0`-bit)** guarantees on concrete I
     field-level `Balanced` in `K` (without integer `IntBalancedBy`).
   - Pre-adversary honest classical keygen theorems (`innerV6_keyOk_fixedKeygenBase_stdQro*`,
     `ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond`, `stdQro61_5_*_keyChecksPinnedImported`)
-    close all three gaps by proving **`BatchStatementHoldsBase starkModel sys T B`** (fixed-trace
+    require `hbal : balanceKeyOk … = true` in addition to honest key generation.
+    Grouped Aiur keys fail this channel check. Where the check holds, these theorems prove **`BatchStatementHoldsBase starkModel sys T B`** (fixed-trace
     agreement `w = fixedInterp starkModel T ci i`, integer `IntBalancedBy`, and base-field
     `TuplesBase`), under the explicit classical pre-adversary keygen assumption that `d_H` is
     computed honestly before adversary query 0.
@@ -241,7 +246,7 @@ theorem negControl_release05_rejects_deceptive_4_55_0
   simp [Ix.Cert.MultiStark.Pinned.keyOk, hkfl]
 
 /-- Real negative control (`IX-71` / `IX-21`): the unguarded full-cap `Pinned.rowsBudget`
-(`13835058045618487300`, sized for `L = 5, 2^128`) strictly VIOLATES the tightened `64.0`-bit
+(`1383505804561848730`, sized for `L = 5, 2^128`) strictly VIOLATES the tightened `64.0`-bit
 QROM (`L = 7, C(7, 2) = 21, 2^133`) pinning round inequality, demonstrating why
 `verifyBatchBytesPinnedLogDeg23` must enforce tightened `IxVmC2p23_4096ShShape` bounds. -/
 theorem negControl_release05_fullCap_rowsBudget_exceeds_qrom64 :
@@ -903,7 +908,7 @@ abbrev Ep1V6Hop4Shape (sys : System Goldilocks Digest) (B : BatchBounds) : Prop 
 
 /-! ### 3.2 Pure-Kernel Integer Discharges (`hpreH`, `hk`, `hC`, `hZ`, `hβ`, `hγ`, `hpin`, `< p`) -/
 
-/-- LogUp integer-balance ceiling: even at **4,096 shards** of `ixvm-2p23`, `rowItemBound B`
+/-- LogUp row-item ceiling: even at **4,096 shards** of `ixvm-2p23`, `rowItemBound B`
 stays strictly below Goldilocks `p = 2^64 - 2^32 + 1` (by `> 17` bits). -/
 theorem ixVm2p23_4096sh_balance_lt_p {sys : System Goldilocks Digest} {B : BatchBounds}
     (h : IxVm2p23_4096ShShape sys B) : rowItemBound B.toBounds < Goldilocks.order := by
@@ -948,7 +953,7 @@ theorem ixVm2p23_64sh_hypotheses {sys : System Goldilocks Digest} {B : BatchBoun
       hrows := h.hrows.trans (by decide)
       hrowItem := h.hrowItem.trans (by decide) }
 
-/-- LogUp integer-balance ceiling: even at **4,096 shards** of compiled `ixvm-c-2p23`,
+/-- LogUp row-item ceiling: even at **4,096 shards** of compiled `ixvm-c-2p23`,
 `rowItemBound B` (`≤ 2^49`) stays strictly below Goldilocks `p = 2^64 - 2^32 + 1` (by `> 14` bits). -/
 theorem ixVmC2p23_4096sh_balance_lt_p {sys : System Goldilocks Digest} {B : BatchBounds}
     (h : IxVmC2p23_4096ShShape sys B) : rowItemBound B.toBounds < Goldilocks.order := by
@@ -1549,8 +1554,8 @@ section PreKeygenAndOuterCompact
 
 variable {fslots slots width : ℕ} {W_aux : Type} [Fintype W_aux]
 
-/-- **Unconditional full-cap (`~61.7`-bit) pre-adversary honest classical keygen standard-QRO
-soundness for ANY inner `v6` key passing `Pinned.keyOk`** (up to `2^30` trace rows, ZERO
+/-- **Full-cap (`~61.7`-bit) pre-adversary honest classical keygen standard-QRO
+soundness for keys passing both `Pinned.keyOk` and `balanceKeyOk`** (up to `2^30` trace rows, ZERO
 `BatchLogDegLE`, ZERO `hk`, ZERO `hpreH`, ZERO `hAcc`): yields **`BatchStatementHoldsBase
 starkModel sys T B`** (full fixed-trace agreement `T` + integer `IntBalancedBy` + base-field
 `TuplesBase`!). -/
@@ -1623,7 +1628,7 @@ theorem innerV6_keyOk_fixedKeygenBase_stdQroFull
     hbal hT hfslots hslots (hcpow.trans hwidth) (by omega) hwidth hAdvU hψ0 Q Nv hNv attempt
 
 /-- **Clean `61.5`-bit corollary (`≤ (7 / 8) * ((Q + Nv + 2 * NT)^2 / 2^123)`) for ANY inner
-`v6` key passing `Pinned.keyOk`** binding `BatchStatementHoldsBase` (fixed-trace `T` +
+`v6` key passing `Pinned.keyOk` and `balanceKeyOk`** binding `BatchStatementHoldsBase` (fixed-trace `T` +
 integer `IntBalancedBy` + base-field `TuplesBase`). -/
 theorem innerV6_keyOk_fixedKeygenBase_stdQro61_5
     (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
@@ -1692,7 +1697,7 @@ theorem innerV6_keyOk_fixedKeygenBase_stdQro61_5
     hbal hT hfslots hslots (hcpow.trans hwidth) (by omega) hwidth hAdvU hψ0 hQ hNv attempt
 
 /-- Strict sub-unit (`< 1`) full-cap pre-adversary honest classical keygen corollary for ANY
-inner `v6` key passing `Pinned.keyOk` binding `BatchStatementHoldsBase`. -/
+inner `v6` key passing `Pinned.keyOk` and `balanceKeyOk` binding `BatchStatementHoldsBase`. -/
 theorem innerV6_keyOk_fixedKeygenBase_stdQro61_5_sub_one
     (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
     (T : FixedKeygen.FixedTrace Goldilocks)
@@ -1758,7 +1763,7 @@ theorem innerV6_keyOk_fixedKeygenBase_stdQro61_5_sub_one
     (sub_one_of_61_5_fixed hQ)
 
 /-- **Concrete `ixvm-2p23` (4,096 shards, `BatchLogDegLE 23`) `64.0`-bit pre-adversary honest
-classical keygen standard-QRO soundness binding `BatchStatementHoldsBase`** (fixed-trace `T` +
+classical keygen standard-QRO soundness under `balanceKeyOk` binding `BatchStatementHoldsBase`** (fixed-trace `T` +
 integer `IntBalancedBy` + base-field `TuplesBase`, `Q + Nv + 2 * NT ≤ 2^64`). -/
 theorem ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond
     (s₀ : Digest) (sys : System Goldilocks Digest) (T : FixedKeygen.FixedTrace Goldilocks)
@@ -1812,7 +1817,7 @@ theorem ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond
     hAdvU hψ0 hQ hNv attempt
 
 /-- **Concrete compiled `ixvm-c-2p23` (4,096 shards, `BatchLogDegLE 23`) `64.0`-bit pre-adversary
-honest classical keygen standard-QRO soundness binding `BatchStatementHoldsBase`** (fixed-trace `T`
+honest classical keygen standard-QRO soundness under `balanceKeyOk` binding `BatchStatementHoldsBase`** (fixed-trace `T`
 + integer `IntBalancedBy` + base-field `TuplesBase`, `Q + Nv + 2 * NT ≤ 2^64`). -/
 theorem ixVmC2p23_4096sh_fixedKeygenBase_stdQro64_uncond
     (s₀ : Digest) (sys : System Goldilocks Digest) (T : FixedKeygen.FixedTrace Goldilocks)

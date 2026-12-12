@@ -21,7 +21,7 @@ pairing-wrapped pipeline, §12).
 at `927cad7` (`927cad76872db0ee2c67ec04f678a1ea327e5920`, tree-identical to Release 0.5
 `0afd393`; earlier sections below were originally tested against local checkpoint `23b90ca`).
 
-**Release `0.5.0` status note (214-root `CompiledIxVMClosureManifest`):** Building directly on
+**Release `0.5.0` status note (260-root `CompiledIxVMClosureManifest`):** Building directly on
 the recursion model and `ChildKnowledgeAfter` boundary documented here, Release `0.5.0` closes:
 - Direct source refinements of all three shipped narrow outer shrinker circuits
   (`MultiStark.StarkShrinkNarrow.recursionProgram`, `compressWrapProgram`, and
@@ -38,19 +38,50 @@ the recursion model and `ChildKnowledgeAfter` boundary documented here, Release 
   `CompiledIxVMOuterE2E`, `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`,
   `FrontendTiling2E2E`, `FrontendMultiHopE2E`, `CompiledIxVMDlcOuterE2E`, and
   `CompressWrapMultiHopE2E`, `ShippedCompressWrapMultiHopE2E`, and `CompiledIxVMOuterExtract`
-  (all pinned in the 214-root, `57,121`-constant `CompiledIxVMClosureManifest`, `b9baa4df...`,
+  (all pinned in the 260-root, `57,896`-constant `CompiledIxVMClosureManifest`, `0147d93f...`,
   standard Lean axioms only);
-- Single-shared-QRO multi-circuit and full-stack post-quantum theorems (`CompiledIxVMOuterQrom`,
-  `CompiledIxVMFullQrom`, plus 1-shard transparent & hiding outer compact QRO in the 86-root
-  `Ix.Cert.Security.ClosureManifest`).
-- **Preserved honest boundaries:** Classical ROM recursive hops remain conditional on
-  `ChildKnowledgeAfter` (§3a); **single-outermost-proof QROM recursive extraction is NOT proved in 0.5**
-  (deferred to Wave 4) — multi-circuit and multi-hop standard-QRO theorems verify explicit
-  witnesses / explicit per-hop proofs against one shared QRO (no quantum rewinding or hidden-inner
-  `ChildKnowledgeAfter`); and discharging the lenient mirror into CertiFRI's
-  `Pinned.verifyBatchBytesPinned` retains `SampleBound 64` / `SampleBound 256`,
-  `verifyBatchBytesPinnedWeak`, and `< 2^40` stream buffer bounds (§8,
-  [deployed-verifier-gaps.md](deployed-verifier-gaps.md)).
+- The explicit-chain results in `CompiledIxVMOuterQrom` and `CompiledIxVMFullQrom` combine
+  per-proof bounds by a union bound. The adversary supplies every proof. The security audit
+  also covers single-shard transparent and hiding compact verifiers.
+
+**Whole-batch tree extraction (IX-5).** Given decoded local executions,
+[`CompiledIxVMAggrChecks.extract_of_checks`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMAggrChecks.lean)
+constructs a tree accepted by `verifyAggregateRoot` and binds it to the decoded
+claim. Its graph check reads children from the witnessed slots, checks the two
+distinct key templates and exact key encodings, and requires IxVM leaves at the
+depth limit. `outer_of_frontier` applies that last check to the single-outer-proof
+result, including the IxVM leaf conclusions. These are checks on an extracted
+graph. The public root digest alone does not identify the shape or depth.
+The knowledge assumptions still need to supply local executions. Range batches
+and external proofs remain outside this result.
+
+**Single outer proof in the typed shared QRO (IX-8).** In
+`CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom`, the adversary supplies one outer
+attempt. Each narrow recursion hop binds the digests of the preceding key and claim rows
+to its public input. These targets can depend on the shared key-generation output,
+including the fixed commitment. The leaf claim is for a fixed IxVM digest. The bad event is outer
+acceptance for this linked target when the IxVM conclusion is false.
+
+The proof assumes `ChildKnowledge` at each hop. It requires a joint quantum machine
+that preserves the joint distribution of the oracle and the parent's output.
+The error bounds the probability that the parent accepts, the lenient mirror holds,
+and the extracted child fails its acceptance check. It includes hash binding and the change from in-circuit
+BLAKE3 to the typed oracle. Constructing such a machine and proving its error remain open.
+
+For eight hops with the degree guard `BatchLogDegLE 23`,
+`single_outer_ixvm_qrom_eight` in `CompiledIxVMRecursiveLevel.lean` bounds the error by
+`(63/64) · n² / 2^125 + 8δ`. Here `n ≤ 2^64` bounds each of nine query totals,
+including the machine's accumulated extraction queries, verifier queries and key
+generation charges. Each extraction error is at most `δ`. At `n² ≤ 2^125`
+(a 62.5-bit query ceiling), the bound is below one if `δ < 1/512`
+(`eight_hop_sub_one`). This is conditional on the knowledge assumption and the model
+guards. The byte transcript, encoding, domain separation and challenge sampling in
+`ix verify` still lack a reduction under superposition queries.
+
+Classical ROM recursive hops remain conditional on `ChildKnowledgeAfter` (§3a).
+Discharging the lenient mirror into CertiFRI's `Pinned.verifyBatchBytesPinned` retains
+`SampleBound 64` / `SampleBound 256`, `verifyBatchBytesPinnedWeak`, and `< 2^40`
+stream buffer bounds (§8, [deployed-verifier-gaps.md](deployed-verifier-gaps.md)).
 
 ## 1. The statement the pipeline accepts
 
@@ -743,7 +774,7 @@ completes direct end-to-end source refinement of all three `MultiStark.StarkShri
 `Refine.Lenient.verifyMultiStarkProofPureF` / `CompressWrapPure.verifyRootBytes` (both lenient and
 strict fuel-64) in `IxCCAiur/IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
 and composes them with the production handwritten aggregators (`MultiStark.aggregateProgram` and
-`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 214-root
+`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 260-root
 `CompiledIxVMClosureManifest`.
 
 Further gaps:

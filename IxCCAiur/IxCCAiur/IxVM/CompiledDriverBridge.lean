@@ -6,9 +6,9 @@ import IxCCAiur.CertifiedBuild
 
 /-! # Certified Driver-to-CompiledEndToEnd Bridge (`IxCCAiur.IxVM.CompiledDriverBridge`)
 
-Closes the compiler-driver-to-cryptographic-soundness seam end-to-end with **ZERO open**
-`hGate`, `hLow`, `hDesc`, `hClean`, `hIxIO`, `hReaders`, `hParamsEntry`, `hEntryTransfer`,
-`hBound`, `hEmpty`, `hbud`, `hentries`, or `hDepth` hypotheses:
+These driver theorems are conditional. The stream-eliminating per-chip route
+requires a clocked simulation for the actual linked functions (`hBound`).
+The library checks alone do not instantiate the theorems for a pinned package.
 
 1. **Automatic Single-Entry & Certificate Construction:**
    - `linkTypedWithEnv_prepared_entries_eq`: proves `l.prepared.entries = [l.entry]` directly

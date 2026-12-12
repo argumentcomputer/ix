@@ -4604,15 +4604,15 @@ theorem bigBoundHook_none_of_callRel_list {P : Program} {cert : ShapeCert} {plan
 
 /-- `BigBoundCallRel` for `ixvm.bytes.digest_words_eq` (`BytesPrim::digest_words_eq`). -/
 theorem bytesPrim_digest_words_eq_bigBoundCallRel {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
-    {s : Generic.Source F} {g : FunId} {chip aNm bNm : String} {budget : Nat → Nat} {rBool : Rep}
+    {world : World F} {g : FunId} {chip aNm bNm : String} {budget : Nat → Nat} {rBool : Rep}
     {dIn idx b : Nat} {cIn : CtorInfo} {entry : IxCC.Lam.CtorInfo}
-    (fc : FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (fc : FieldCompatible F) (hbp : BytesPrimContracts world)
     (hslots : BigSlotBridge (F := F) P cert plan g)
     (hlay : DigestWordsInLayout P cert dIn cIn idx entry b)
     (LBool : BoolOutLayout P cert rBool)
     (hab : aNm ≠ bNm)
     (hbFresh : bNm ∉ (List.range 8).map fun i => s!"_bp_{"a"}_{i}")
-    (hwf : WorldHasFn s.world chip [aNm, bNm]
+    (hwf : WorldHasFn world chip [aNm, bNm]
       (bytesDigestWordsEqBody (F := F) LBool dIn (ctorNameOf idx cIn.key)
         (dataIsPtr P cert (scanFeatures P) dIn) aNm bNm))
     (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [.data dIn, .data dIn])
@@ -4623,11 +4623,11 @@ theorem bytesPrim_digest_words_eq_bigBoundCallRel {P : Program} {cert : ShapeCer
       ∃ k, k ≤ budget d' ∧
         IxCC.Fir.evalCall P k g [firDigestWordsNat cA nsA, firDigestWordsNat cB nsB] =
           .ok (LBool.firBool (decide (nsA = nsB))))
-    (hRed : ∀ d' ws h r h', EvalFnN s.world d' (qualified (funName g)) ws h r h' →
-      ∃ d'', d'' ≤ d' ∧ EvalFnN s.world d'' chip ws h r h') :
-    BigBoundCallRel P cert plan s.world g chip budget :=
+    (hRed : ∀ d' ws h r h', EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    BigBoundCallRel P cert plan world g chip budget :=
   BigBoundCallRel.ofChipSpec
-    (bytesPrim_digest_words_eq_chipSpec fc (BytesPrimContracts.ofCheck fc hchk)
+    (bytesPrim_digest_words_eq_chipSpec fc hbp
       hlay LBool hab hbFresh hwf hParam hRet)
     hslots
     (fun d' _ _ ⟨cA, cB, nsA, nsB, hkA, hkB, hlenA, hlenB, hltA, hltB, hvs, hv⟩ => by
@@ -4636,13 +4636,13 @@ theorem bytesPrim_digest_words_eq_bigBoundCallRel {P : Program} {cert : ShapeCer
 
 /-- `BigBoundCallRel` for `ixvm.bytes.byte_crumbs4` (`BytesPrim::byte_crumbs4`). -/
 theorem bytesPrim_byte_crumbs4_bigBoundCallRel {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
-    {s : Generic.Source F} {g : FunId} {chip argNm : String} {budget : Nat → Nat} {rIn : Rep}
+    {world : World F} {g : FunId} {chip argNm : String} {budget : Nat → Nat} {rIn : Rep}
     {dOut idx b : Nat} {cOut : CtorInfo} {entry : IxCC.Lam.CtorInfo}
-    (fc : FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (fc : FieldCompatible F) (hbp : BytesPrimContracts world)
     (hslots : BigSlotBridge (F := F) P cert plan g)
     (hlay : QuadFieldLayout P cert dOut cOut idx entry b)
     (hIn : rIn = .w8 ∨ ∃ bIn, rIn = .nat bIn)
-    (hwf : WorldHasFn s.world chip [argNm]
+    (hwf : WorldHasFn world chip [argNm]
       (wrapQuadBody (F := F) dOut (ctorNameOf idx cOut.key)
         (dataIsPtr P cert (scanFeatures P) dOut)
         (.call "BytesPrim::byte_crumbs4" (some []) [.var argNm])))
@@ -4652,11 +4652,11 @@ theorem bytesPrim_byte_crumbs4_bigBoundCallRel {P : Program} {cert : ShapeCert} 
       ∃ k, k ≤ budget d' ∧
         IxCC.Fir.evalCall P k g [.lit (.nat n)] =
           .ok (firQuad4 cOut (n % 4) ((n / 4) % 4) ((n / 16) % 4) ((n / 64) % 4)))
-    (hRed : ∀ d' ws h r h', EvalFnN s.world d' (qualified (funName g)) ws h r h' →
-      ∃ d'', d'' ≤ d' ∧ EvalFnN s.world d'' chip ws h r h') :
-    BigBoundCallRel P cert plan s.world g chip budget :=
+    (hRed : ∀ d' ws h r h', EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    BigBoundCallRel P cert plan world g chip budget :=
   BigBoundCallRel.ofChipSpec
-    (bytesPrim_byte_crumbs4_chipSpec fc (BytesPrimContracts.ofCheck fc hchk)
+    (bytesPrim_byte_crumbs4_chipSpec fc hbp
       hlay hIn hwf hParam hRet)
     hslots
     (fun d' _ _ ⟨n, hn, hvs, hv⟩ => by subst hvs; subst hv; exact hBody d' n hn)
@@ -4727,14 +4727,14 @@ theorem bytesPrim_prepend_digest_bigBoundCallRel {P : Program} {cert : ShapeCert
 
 /-- `BigBoundCallRel` for `blake3.hash_leaf33` (`BytesPrim::blake3_hash_leaf33`). -/
 theorem bytesPrim_blake3_hash_leaf33_bigBoundCallRel {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
-    {s : Generic.Source F} {g : FunId} {chip dNm : String} {budget : Nat → Nat}
+    {world : World F} {g : FunId} {chip dNm : String} {budget : Nat → Nat}
     {dIn idxIn bIn dOut idxOut bOut : Nat}
     {cIn cOut : CtorInfo} {eIn eOut : IxCC.Lam.CtorInfo}
-    (fc : FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (fc : FieldCompatible F) (hbp : BytesPrimContracts world)
     (hslots : BigSlotBridge (F := F) P cert plan g)
     (hIn : DigestWordsInLayout P cert dIn cIn idxIn eIn bIn)
     (hOut : DigestWordsLayout P cert dOut cOut idxOut eOut bOut)
-    (hwf : WorldHasFn s.world chip [dNm]
+    (hwf : WorldHasFn world chip [dNm]
       (unpackDigestWordsBody dIn (ctorNameOf idxIn cIn.key)
         (dataIsPtr P cert (scanFeatures P) dIn) "d" (.var dNm) fun ed =>
        packDigestWordsBody dOut (ctorNameOf idxOut cOut.key)
@@ -4746,11 +4746,11 @@ theorem bytesPrim_blake3_hash_leaf33_bigBoundCallRel {P : Program} {cert : Shape
       ∃ k, k ≤ budget d' ∧
         IxCC.Fir.evalCall P k g [firDigestWordsNat c' (ws.toList.map UInt32.toNat)] =
           .ok (firDigestWords cOut (Aiur.Library.Blake3.hashModel ((0 : UInt8) :: (Blake3.Pure.cvBytes ws).toList))))
-    (hRed : ∀ d' ws h r h', EvalFnN s.world d' (qualified (funName g)) ws h r h' →
-      ∃ d'', d'' ≤ d' ∧ EvalFnN s.world d'' chip ws h r h') :
-    BigBoundCallRel P cert plan s.world g chip budget :=
+    (hRed : ∀ d' ws h r h', EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    BigBoundCallRel P cert plan world g chip budget :=
   BigBoundCallRel.ofChipSpec
-    (bytesPrim_blake3_hash_leaf33_chipSpec fc (BytesPrimContracts.ofCheck fc hchk)
+    (bytesPrim_blake3_hash_leaf33_chipSpec fc hbp
       hIn hOut hwf hParam hRet)
     hslots
     (fun d' _ _ ⟨c', ws, hk, hvs, hv, _⟩ => by subst hvs; subst hv; exact hBody d' c' ws hk)
@@ -4758,17 +4758,17 @@ theorem bytesPrim_blake3_hash_leaf33_bigBoundCallRel {P : Program} {cert : Shape
 
 /-- `BigBoundCallRel` for `blake3.hash_node65` (`BytesPrim::blake3_hash_node65`). -/
 theorem bytesPrim_blake3_hash_node65_bigBoundCallRel {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
-    {s : Generic.Source F} {g : FunId} {chip lNm rNm : String} {budget : Nat → Nat}
+    {world : World F} {g : FunId} {chip lNm rNm : String} {budget : Nat → Nat}
     {dL idxL bL dR idxR bR dOut idxOut bOut : Nat}
     {cL cR cOut : CtorInfo} {eL eR eOut : IxCC.Lam.CtorInfo}
-    (fc : FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (fc : FieldCompatible F) (hbp : BytesPrimContracts world)
     (hslots : BigSlotBridge (F := F) P cert plan g)
     (hL : DigestWordsInLayout P cert dL cL idxL eL bL)
     (hR : DigestWordsInLayout P cert dR cR idxR eR bR)
     (hOut : DigestWordsLayout P cert dOut cOut idxOut eOut bOut)
     (hlr : lNm ≠ rNm)
     (hrFresh : rNm ∉ (List.range 8).map fun i => s!"_bp_{"l"}_{i}")
-    (hwf : WorldHasFn s.world chip [lNm, rNm]
+    (hwf : WorldHasFn world chip [lNm, rNm]
       (unpackDigestWordsBody dL (ctorNameOf idxL cL.key)
         (dataIsPtr P cert (scanFeatures P) dL) "l" (.var lNm) fun el =>
        unpackDigestWordsBody dR (ctorNameOf idxR cR.key)
@@ -4786,11 +4786,11 @@ theorem bytesPrim_blake3_hash_node65_bigBoundCallRel {P : Program} {cert : Shape
            firDigestWordsNat cR' (wsR.toList.map UInt32.toNat)] =
           .ok (firDigestWords cOut (Aiur.Library.Blake3.hashModel
             ((1 : UInt8) :: ((Blake3.Pure.cvBytes wsL).toList ++ (Blake3.Pure.cvBytes wsR).toList)))))
-    (hRed : ∀ d' ws h r h', EvalFnN s.world d' (qualified (funName g)) ws h r h' →
-      ∃ d'', d'' ≤ d' ∧ EvalFnN s.world d'' chip ws h r h') :
-    BigBoundCallRel P cert plan s.world g chip budget :=
+    (hRed : ∀ d' ws h r h', EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    BigBoundCallRel P cert plan world g chip budget :=
   BigBoundCallRel.ofChipSpec
-    (bytesPrim_blake3_hash_node65_chipSpec fc (BytesPrimContracts.ofCheck fc hchk)
+    (bytesPrim_blake3_hash_node65_chipSpec fc hbp
       hL hR hOut hlr hrFresh hwf hParam hRet)
     hslots
     (fun d' _ _ ⟨cL', cR', wsL, wsR, hkL, hkR, hvs, hv, _⟩ => by
@@ -7684,15 +7684,15 @@ theorem eval_addr_insert_N_bound {α : Type*} (fc : FieldCompatible F) {world : 
 
 /-- 1. `BigBoundSoundRelative` for `ixvm.bytes.digest_words_eq` (`BytesPrim::digest_words_eq`, O(1)). -/
 theorem bytesPrim_digest_words_eq_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {chip aNm bNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {chip aNm bNm : String}
     {slope slack : Nat} {rBool : Rep} {dIn idx b : Nat} {cIn : CtorInfo} {entry : IxCC.Lam.CtorInfo}
-    (fc : FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (fc : FieldCompatible F) (hbp : BytesPrimContracts world)
     (hslots : BigSlotBridge (F := F) P cert plan g)
     (hlay : DigestWordsInLayout P cert dIn cIn idx entry b)
     (LBool : BoolOutLayout P cert rBool)
     (hab : aNm ≠ bNm)
     (hbFresh : bNm ∉ (List.range 8).map fun i => s!"_bp_{"a"}_{i}")
-    (hwf : WorldHasFn s.world chip [aNm, bNm]
+    (hwf : WorldHasFn world chip [aNm, bNm]
       (bytesDigestWordsEqBody (F := F) LBool dIn (ctorNameOf idx cIn.key)
         (dataIsPtr P cert (scanFeatures P) dIn) aNm bNm))
     (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [.data dIn, .data dIn])
@@ -7703,23 +7703,23 @@ theorem bytesPrim_digest_words_eq_bigBoundSoundRelative {P : Program} {cert : Sh
       ∃ k, k ≤ slack ∧
         IxCC.Fir.run P k g [firDigestWordsNat cA nsA, firDigestWordsNat cB nsB] =
           .ok (LBool.firBool (decide (nsA = nsB))))
-    (hRed : ∀ d' ws h r h', EvalFnN s.world d' (qualified (funName g)) ws h r h' →
-      ∃ d'', d'' ≤ d' ∧ EvalFnN s.world d'' chip ws h r h') :
-    BigBoundSoundRelative P cert plan s.world g chip slope slack :=
-  (bytesPrim_digest_words_eq_bigBoundCallRel fc hchk hslots hlay LBool hab hbFresh hwf hParam hRet
+    (hRed : ∀ d' ws h r h', EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    BigBoundSoundRelative P cert plan world g chip slope slack :=
+  (bytesPrim_digest_words_eq_bigBoundCallRel fc hbp hslots hlay LBool hab hbFresh hwf hParam hRet
     (fun _ cA cB nsA nsB hA hB hlA hlB hbA hbB =>
       let ⟨k, hk, hrun⟩ := hBody cA cB nsA nsB hA hB hlA hlB hbA hbB
       ⟨k, by omega, hrun⟩) hRed).toBigBoundSoundRelative
 
 /-- 2. `BigBoundSoundRelative` for `ixvm.bytes.byte_crumbs4` (`BytesPrim::byte_crumbs4`, O(1)). -/
 theorem bytesPrim_byte_crumbs4_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {chip argNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {chip argNm : String}
     {slope slack : Nat} {rIn : Rep} {dOut idx b : Nat} {cOut : CtorInfo} {entry : IxCC.Lam.CtorInfo}
-    (fc : FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (fc : FieldCompatible F) (hbp : BytesPrimContracts world)
     (hslots : BigSlotBridge (F := F) P cert plan g)
     (hlay : QuadFieldLayout P cert dOut cOut idx entry b)
     (hIn : rIn = .w8 ∨ ∃ bIn, rIn = .nat bIn)
-    (hwf : WorldHasFn s.world chip [argNm]
+    (hwf : WorldHasFn world chip [argNm]
       (wrapQuadBody (F := F) dOut (ctorNameOf idx cOut.key)
         (dataIsPtr P cert (scanFeatures P) dOut)
         (.call "BytesPrim::byte_crumbs4" (some []) [.var argNm])))
@@ -7729,10 +7729,10 @@ theorem bytesPrim_byte_crumbs4_bigBoundSoundRelative {P : Program} {cert : Shape
       ∃ k, k ≤ slack ∧
         IxCC.Fir.run P k g [.lit (.nat n)] =
           .ok (firQuad4 cOut (n % 4) ((n / 4) % 4) ((n / 16) % 4) ((n / 64) % 4)))
-    (hRed : ∀ d' ws h r h', EvalFnN s.world d' (qualified (funName g)) ws h r h' →
-      ∃ d'', d'' ≤ d' ∧ EvalFnN s.world d'' chip ws h r h') :
-    BigBoundSoundRelative P cert plan s.world g chip slope slack :=
-  (bytesPrim_byte_crumbs4_bigBoundCallRel fc hchk hslots hlay hIn hwf hParam hRet
+    (hRed : ∀ d' ws h r h', EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    BigBoundSoundRelative P cert plan world g chip slope slack :=
+  (bytesPrim_byte_crumbs4_bigBoundCallRel fc hbp hslots hlay hIn hwf hParam hRet
     (fun _ n hn => let ⟨k, hk, hrun⟩ := hBody n hn; ⟨k, by omega, hrun⟩) hRed).toBigBoundSoundRelative
 
 /-- 3. `BigBoundSoundRelative` for `ixvm.bytes.digest_to_stream` (`BytesPrim::digest_to_stream`, O(1)). -/
@@ -7793,14 +7793,14 @@ theorem bytesPrim_prepend_digest_bigBoundSoundRelative {P : Program} {cert : Sha
 
 /-- 5. `BigBoundSoundRelative` for `blake3.hash_leaf33` (`BytesPrim::blake3_hash_leaf33`, O(1)). -/
 theorem bytesPrim_blake3_hash_leaf33_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {chip dNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {chip dNm : String}
     {slope slack : Nat} {dIn idxIn bIn dOut idxOut bOut : Nat}
     {cIn cOut : CtorInfo} {eIn eOut : IxCC.Lam.CtorInfo}
-    (fc : FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (fc : FieldCompatible F) (hbp : BytesPrimContracts world)
     (hslots : BigSlotBridge (F := F) P cert plan g)
     (hIn : DigestWordsInLayout P cert dIn cIn idxIn eIn bIn)
     (hOut : DigestWordsLayout P cert dOut cOut idxOut eOut bOut)
-    (hwf : WorldHasFn s.world chip [dNm]
+    (hwf : WorldHasFn world chip [dNm]
       (unpackDigestWordsBody dIn (ctorNameOf idxIn cIn.key)
         (dataIsPtr P cert (scanFeatures P) dIn) "d" (.var dNm) fun ed =>
        packDigestWordsBody dOut (ctorNameOf idxOut cOut.key)
@@ -7812,25 +7812,25 @@ theorem bytesPrim_blake3_hash_leaf33_bigBoundSoundRelative {P : Program} {cert :
       ∃ k, k ≤ slack ∧
         IxCC.Fir.run P k g [firDigestWordsNat c' (ws.toList.map UInt32.toNat)] =
           .ok (firDigestWords cOut (Aiur.Library.Blake3.hashModel ((0 : UInt8) :: (Blake3.Pure.cvBytes ws).toList))))
-    (hRed : ∀ d' ws h r h', EvalFnN s.world d' (qualified (funName g)) ws h r h' →
-      ∃ d'', d'' ≤ d' ∧ EvalFnN s.world d'' chip ws h r h') :
-    BigBoundSoundRelative P cert plan s.world g chip slope slack :=
-  (bytesPrim_blake3_hash_leaf33_bigBoundCallRel fc hchk hslots hIn hOut hwf hParam hRet
+    (hRed : ∀ d' ws h r h', EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    BigBoundSoundRelative P cert plan world g chip slope slack :=
+  (bytesPrim_blake3_hash_leaf33_bigBoundCallRel fc hbp hslots hIn hOut hwf hParam hRet
     (fun _ c' ws hk => let ⟨k, hkl, hrun⟩ := hBody c' ws hk; ⟨k, by omega, hrun⟩) hRed).toBigBoundSoundRelative
 
 /-- 6. `BigBoundSoundRelative` for `blake3.hash_node65` (`BytesPrim::blake3_hash_node65`, O(1)). -/
 theorem bytesPrim_blake3_hash_node65_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {chip lNm rNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {chip lNm rNm : String}
     {slope slack : Nat} {dL idxL bL dR idxR bR dOut idxOut bOut : Nat}
     {cL cR cOut : CtorInfo} {eL eR eOut : IxCC.Lam.CtorInfo}
-    (fc : FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
+    (fc : FieldCompatible F) (hbp : BytesPrimContracts world)
     (hslots : BigSlotBridge (F := F) P cert plan g)
     (hL : DigestWordsInLayout P cert dL cL idxL eL bL)
     (hR : DigestWordsInLayout P cert dR cR idxR eR bR)
     (hOut : DigestWordsLayout P cert dOut cOut idxOut eOut bOut)
     (hlr : lNm ≠ rNm)
     (hrFresh : rNm ∉ (List.range 8).map fun i => s!"_bp_{"l"}_{i}")
-    (hwf : WorldHasFn s.world chip [lNm, rNm]
+    (hwf : WorldHasFn world chip [lNm, rNm]
       (unpackDigestWordsBody dL (ctorNameOf idxL cL.key)
         (dataIsPtr P cert (scanFeatures P) dL) "l" (.var lNm) fun el =>
        unpackDigestWordsBody dR (ctorNameOf idxR cR.key)
@@ -7848,10 +7848,10 @@ theorem bytesPrim_blake3_hash_node65_bigBoundSoundRelative {P : Program} {cert :
            firDigestWordsNat cR' (wsR.toList.map UInt32.toNat)] =
           .ok (firDigestWords cOut (Aiur.Library.Blake3.hashModel
             ((1 : UInt8) :: ((Blake3.Pure.cvBytes wsL).toList ++ (Blake3.Pure.cvBytes wsR).toList)))))
-    (hRed : ∀ d' ws h r h', EvalFnN s.world d' (qualified (funName g)) ws h r h' →
-      ∃ d'', d'' ≤ d' ∧ EvalFnN s.world d'' chip ws h r h') :
-    BigBoundSoundRelative P cert plan s.world g chip slope slack :=
-  (bytesPrim_blake3_hash_node65_bigBoundCallRel fc hchk hslots hL hR hOut hlr hrFresh hwf hParam hRet
+    (hRed : ∀ d' ws h r h', EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    BigBoundSoundRelative P cert plan world g chip slope slack :=
+  (bytesPrim_blake3_hash_node65_bigBoundCallRel fc hbp hslots hL hR hOut hlr hrFresh hwf hParam hRet
     (fun _ cL' cR' wsL wsR hkL hkR =>
       let ⟨k, hkl, hrun⟩ := hBody cL' cR' wsL wsR hkL hkR; ⟨k, by omega, hrun⟩) hRed).toBigBoundSoundRelative
 
@@ -10788,18 +10788,18 @@ private theorem find?_append_of_not_mem {env1 env2 : Environment F Nat} {x : Str
 
 /-- 1. Adapted `ixvm.prim.int_neg` (`KernelPrim::int_neg`, `C3d-6`). -/
 theorem kernelPrim_int_neg_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm : String}
     {slope slack : Nat} {rInt : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm]
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (iA : SignedNatBigAdapter (F := F) P cert plan world rInt)
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm]
       (iA.unwrapWrap aNm (iA.wrapResultExpr (.call "KernelPrim::int_neg" (some []) [iA.argExpr aNm]))))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt])
     (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
     (hBody : ∀ vA a, iA.firSignedNat vA a →
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA] = .ok (iA.firOut (Ix.Kernel.primIntNeg a))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
-  have kc := KernelPrimIxCKContractsRaw.ofCheck fc hchk
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack := by
+  have kc := KernelPrimIxCKContractsRaw.ofWorld fc hkw
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun _ vs v =>
       ∃ vA a, vs = [vA] ∧ iA.firSignedNat vA a ∧ v = iA.firOut (Ix.Kernel.primIntNeg a))
     ⟨fun fd hfun d' vs ws h r h' hbtvrs _ evN => ?_⟩
@@ -10828,19 +10828,19 @@ theorem kernelPrim_int_neg_adapted_bigBoundSoundRelative {P : Program} {cert : S
 
 /-- 2. Adapted `ixvm.prim.int_nat_abs` (`KernelPrim::int_nat_abs`, `C3d-6`). -/
 theorem kernelPrim_int_nat_abs_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm : String}
     {slope slack : Nat} {rInt rOut : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
-    (lOut : LimbsBigOutAdapter (F := F) P cert plan s.world rOut)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm]
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (iA : SignedNatBigAdapter (F := F) P cert plan world rInt)
+    (lOut : LimbsBigOutAdapter (F := F) P cert plan world rOut)
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm]
       (iA.unwrapWrap aNm (lOut.wrapExpr (.call "KernelPrim::int_nat_abs" (some []) [iA.argExpr aNm]))))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt])
     (hRet : retBigRep cert plan (bigFast P cert) g = rOut)
     (hBody : ∀ vA a, iA.firSignedNat vA a →
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primIntNatAbs a)))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
-  have kc := KernelPrimIxCKContractsRaw.ofCheck fc hchk
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack := by
+  have kc := KernelPrimIxCKContractsRaw.ofWorld fc hkw
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun _ vs v =>
       ∃ vA a, vs = [vA] ∧ iA.firSignedNat vA a ∧ v = .lit (.nat (Ix.Kernel.primIntNatAbs a)))
     ⟨fun fd hfun d' vs ws h r h' hbtvrs _ evN => ?_⟩
@@ -10870,25 +10870,25 @@ theorem kernelPrim_int_nat_abs_adapted_bigBoundSoundRelative {P : Program} {cert
 /-- Generic binary `SignedNat × SignedNat → SignedNat` adapted certifier (`int_add`, `int_sub`,
 `int_mul`, `int_ediv`, `int_emod`, `C3d-6`). -/
 theorem kernelPrim_int_binop_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId}
+    {plan : BigNatPlan} {world : World F} {g : FunId}
     {chipOp aNm bNm : String} {slope slack : Nat} {rInt : BigRep}
     {opFn : Ix.Kernel.SignedNat → Ix.Kernel.SignedNat → Ix.Kernel.SignedNat}
-    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (iA : SignedNatBigAdapter (F := F) P cert plan world rInt)
     (hab : aNm ≠ bNm)
     (hFreshB : bNm ∉ iA.boundNames aNm)
     (hDisjAB : ∀ x ∈ iA.boundNames aNm, x ∉ iA.boundNames bNm)
     (hFreshA : aNm ∉ iA.boundNames bNm)
     (hOpContract : ∀ a b va vb h r h', RepSignedNatRaw h a va → RepSignedNatRaw h b vb →
-      EvalFn s.world chipOp [va, vb] h r h' →
+      EvalFn world chipOp [va, vb] h r h' →
       Heap.Extends h h' ∧ RepSignedNat h' (opFn a b) r)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm, bNm]
       (iA.unwrapWrap aNm (iA.unwrapWrap bNm
         (iA.wrapResultExpr (.call chipOp (some []) [iA.argExpr aNm, iA.argExpr bNm])))))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rInt])
     (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
     (hBody : ∀ vA vB a b, iA.firSignedNat vA a → iA.firSignedNat vB b →
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (opFn a b))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack := by
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun _ vs v =>
       ∃ vA vB a b, vs = [vA, vB] ∧ iA.firSignedNat vA a ∧ iA.firSignedNat vB b ∧
         v = iA.firOut (opFn a b))
@@ -10937,123 +10937,123 @@ theorem kernelPrim_int_binop_adapted_bigBoundSoundRelative {P : Program} {cert :
 
 /-- 3. Adapted `ixvm.prim.int_add` (`C3d-6`). -/
 theorem kernelPrim_int_add_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm bNm : String}
     {slope slack : Nat} {rInt : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (iA : SignedNatBigAdapter (F := F) P cert plan world rInt)
     (hab : aNm ≠ bNm) (hFreshB : bNm ∉ iA.boundNames aNm)
     (hDisjAB : ∀ x ∈ iA.boundNames aNm, x ∉ iA.boundNames bNm)
     (hFreshA : aNm ∉ iA.boundNames bNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm, bNm]
       (iA.unwrapWrap aNm (iA.unwrapWrap bNm
         (iA.wrapResultExpr (.call "KernelPrim::int_add" (some []) [iA.argExpr aNm, iA.argExpr bNm])))))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rInt])
     (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
     (hBody : ∀ vA vB a b, iA.firSignedNat vA a → iA.firSignedNat vB b →
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntAdd a b))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack :=
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack :=
   kernelPrim_int_binop_adapted_bigBoundSoundRelative iA hab hFreshB hDisjAB hFreshA
-    (KernelPrimIxCKContractsRaw.ofCheck fc hchk).primIntAdd_raw hwf hParam hRet hBody
+    (KernelPrimIxCKContractsRaw.ofWorld fc hkw).primIntAdd_raw hwf hParam hRet hBody
 
 /-- 4. Adapted `ixvm.prim.int_sub` (`C3d-6`). -/
 theorem kernelPrim_int_sub_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm bNm : String}
     {slope slack : Nat} {rInt : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (iA : SignedNatBigAdapter (F := F) P cert plan world rInt)
     (hab : aNm ≠ bNm) (hFreshB : bNm ∉ iA.boundNames aNm)
     (hDisjAB : ∀ x ∈ iA.boundNames aNm, x ∉ iA.boundNames bNm)
     (hFreshA : aNm ∉ iA.boundNames bNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm, bNm]
       (iA.unwrapWrap aNm (iA.unwrapWrap bNm
         (iA.wrapResultExpr (.call "KernelPrim::int_sub" (some []) [iA.argExpr aNm, iA.argExpr bNm])))))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rInt])
     (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
     (hBody : ∀ vA vB a b, iA.firSignedNat vA a → iA.firSignedNat vB b →
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntSub a b))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack :=
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack :=
   kernelPrim_int_binop_adapted_bigBoundSoundRelative iA hab hFreshB hDisjAB hFreshA
-    (KernelPrimIxCKContractsRaw.ofCheck fc hchk).primIntSub_raw hwf hParam hRet hBody
+    (KernelPrimIxCKContractsRaw.ofWorld fc hkw).primIntSub_raw hwf hParam hRet hBody
 
 /-- 5. Adapted `ixvm.prim.int_mul` (`C3d-6`). -/
 theorem kernelPrim_int_mul_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm bNm : String}
     {slope slack : Nat} {rInt : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (iA : SignedNatBigAdapter (F := F) P cert plan world rInt)
     (hab : aNm ≠ bNm) (hFreshB : bNm ∉ iA.boundNames aNm)
     (hDisjAB : ∀ x ∈ iA.boundNames aNm, x ∉ iA.boundNames bNm)
     (hFreshA : aNm ∉ iA.boundNames bNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm, bNm]
       (iA.unwrapWrap aNm (iA.unwrapWrap bNm
         (iA.wrapResultExpr (.call "KernelPrim::int_mul" (some []) [iA.argExpr aNm, iA.argExpr bNm])))))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rInt])
     (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
     (hBody : ∀ vA vB a b, iA.firSignedNat vA a → iA.firSignedNat vB b →
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntMul a b))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack :=
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack :=
   kernelPrim_int_binop_adapted_bigBoundSoundRelative iA hab hFreshB hDisjAB hFreshA
-    (KernelPrimIxCKContractsRaw.ofCheck fc hchk).primIntMul_raw hwf hParam hRet hBody
+    (KernelPrimIxCKContractsRaw.ofWorld fc hkw).primIntMul_raw hwf hParam hRet hBody
 
 /-- 6. Adapted `ixvm.prim.int_ediv` (`C3d-6`). -/
 theorem kernelPrim_int_ediv_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm bNm : String}
     {slope slack : Nat} {rInt : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (iA : SignedNatBigAdapter (F := F) P cert plan world rInt)
     (hab : aNm ≠ bNm) (hFreshB : bNm ∉ iA.boundNames aNm)
     (hDisjAB : ∀ x ∈ iA.boundNames aNm, x ∉ iA.boundNames bNm)
     (hFreshA : aNm ∉ iA.boundNames bNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm, bNm]
       (iA.unwrapWrap aNm (iA.unwrapWrap bNm
         (iA.wrapResultExpr (.call "KernelPrim::int_ediv" (some []) [iA.argExpr aNm, iA.argExpr bNm])))))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rInt])
     (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
     (hBody : ∀ vA vB a b, iA.firSignedNat vA a → iA.firSignedNat vB b →
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntEdiv a b))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack :=
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack :=
   kernelPrim_int_binop_adapted_bigBoundSoundRelative iA hab hFreshB hDisjAB hFreshA
-    (KernelPrimIxCKContractsRaw.ofCheck fc hchk).primIntEdiv_raw hwf hParam hRet hBody
+    (KernelPrimIxCKContractsRaw.ofWorld fc hkw).primIntEdiv_raw hwf hParam hRet hBody
 
 /-- 7. Adapted `ixvm.prim.int_emod` (`C3d-6`). -/
 theorem kernelPrim_int_emod_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm bNm : String}
     {slope slack : Nat} {rInt : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (iA : SignedNatBigAdapter (F := F) P cert plan world rInt)
     (hab : aNm ≠ bNm) (hFreshB : bNm ∉ iA.boundNames aNm)
     (hDisjAB : ∀ x ∈ iA.boundNames aNm, x ∉ iA.boundNames bNm)
     (hFreshA : aNm ∉ iA.boundNames bNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm, bNm]
       (iA.unwrapWrap aNm (iA.unwrapWrap bNm
         (iA.wrapResultExpr (.call "KernelPrim::int_emod" (some []) [iA.argExpr aNm, iA.argExpr bNm])))))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rInt])
     (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
     (hBody : ∀ vA vB a b, iA.firSignedNat vA a → iA.firSignedNat vB b →
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntEmod a b))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack :=
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack :=
   kernelPrim_int_binop_adapted_bigBoundSoundRelative iA hab hFreshB hDisjAB hFreshA
-    (KernelPrimIxCKContractsRaw.ofCheck fc hchk).primIntEmod_raw hwf hParam hRet hBody
+    (KernelPrimIxCKContractsRaw.ofWorld fc hkw).primIntEmod_raw hwf hParam hRet hBody
 
 /-- Generic `SignedNat × Limbs → SignedNat` adapted certifier (`int_bdiv`, `int_bmod`, `int_pow`, `C3d-6`). -/
 theorem kernelPrim_int_limbs_binop_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId}
+    {plan : BigNatPlan} {world : World F} {g : FunId}
     {chipOp aNm mNm : String} {slope slack : Nat} {rInt rLimb : BigRep}
     {opFn : Ix.Kernel.SignedNat → Nat → Ix.Kernel.SignedNat}
-    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
-    (lIn : LimbsBigInAdapter (F := F) P cert plan s.world rLimb)
+    (iA : SignedNatBigAdapter (F := F) P cert plan world rInt)
+    (lIn : LimbsBigInAdapter (F := F) P cert plan world rLimb)
     (ham : aNm ≠ mNm) (hFreshM : mNm ∉ iA.boundNames aNm)
     (hOpContract : ∀ a m va pm h r h', RepSignedNatRaw h a va → RepLimbs h m pm →
-      EvalFn s.world chipOp [va, pm] h r h' →
+      EvalFn world chipOp [va, pm] h r h' →
       Heap.Extends h h' ∧ RepSignedNat h' (opFn a m) r)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, mNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm, mNm]
       (iA.unwrapWrap aNm
         (iA.wrapResultExpr (.call chipOp (some []) [iA.argExpr aNm, lIn.unwrapExpr mNm]))))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rLimb])
     (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
     (hBody : ∀ vA a m, iA.firSignedNat vA a →
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat m)] = .ok (iA.firOut (opFn a m))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack := by
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun _ vs v =>
       ∃ vA a m, vs = [vA, .lit (.nat m)] ∧ iA.firSignedNat vA a ∧ v = iA.firOut (opFn a m))
     ⟨fun fd hfun d' vs ws h r h' hbtvrs _ evN => ?_⟩
@@ -11095,76 +11095,76 @@ theorem kernelPrim_int_limbs_binop_adapted_bigBoundSoundRelative {P : Program} {
 
 /-- 8. Adapted `ixvm.prim.int_bdiv` (`C3d-6`). -/
 theorem kernelPrim_int_bdiv_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm mNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm mNm : String}
     {slope slack : Nat} {rInt rLimb : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
-    (lIn : LimbsBigInAdapter (F := F) P cert plan s.world rLimb)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (iA : SignedNatBigAdapter (F := F) P cert plan world rInt)
+    (lIn : LimbsBigInAdapter (F := F) P cert plan world rLimb)
     (ham : aNm ≠ mNm) (hFreshM : mNm ∉ iA.boundNames aNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, mNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm, mNm]
       (iA.unwrapWrap aNm (iA.wrapResultExpr (.call "KernelPrim::int_bdiv" (some []) [iA.argExpr aNm, lIn.unwrapExpr mNm]))))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rLimb])
     (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
     (hBody : ∀ vA a m, iA.firSignedNat vA a →
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat m)] = .ok (iA.firOut (Ix.Kernel.primIntBdiv a m))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack :=
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack :=
   kernelPrim_int_limbs_binop_adapted_bigBoundSoundRelative iA lIn ham hFreshM
-    (KernelPrimIxCKContractsRaw.ofCheck fc hchk).primIntBdiv_raw hwf hParam hRet hBody
+    (KernelPrimIxCKContractsRaw.ofWorld fc hkw).primIntBdiv_raw hwf hParam hRet hBody
 
 /-- 9. Adapted `ixvm.prim.int_bmod` (`C3d-6`). -/
 theorem kernelPrim_int_bmod_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm mNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm mNm : String}
     {slope slack : Nat} {rInt rLimb : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
-    (lIn : LimbsBigInAdapter (F := F) P cert plan s.world rLimb)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (iA : SignedNatBigAdapter (F := F) P cert plan world rInt)
+    (lIn : LimbsBigInAdapter (F := F) P cert plan world rLimb)
     (ham : aNm ≠ mNm) (hFreshM : mNm ∉ iA.boundNames aNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, mNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm, mNm]
       (iA.unwrapWrap aNm (iA.wrapResultExpr (.call "KernelPrim::int_bmod" (some []) [iA.argExpr aNm, lIn.unwrapExpr mNm]))))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rLimb])
     (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
     (hBody : ∀ vA a m, iA.firSignedNat vA a →
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat m)] = .ok (iA.firOut (Ix.Kernel.primIntBmod a m))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack :=
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack :=
   kernelPrim_int_limbs_binop_adapted_bigBoundSoundRelative iA lIn ham hFreshM
-    (KernelPrimIxCKContractsRaw.ofCheck fc hchk).primIntBmod_raw hwf hParam hRet hBody
+    (KernelPrimIxCKContractsRaw.ofWorld fc hkw).primIntBmod_raw hwf hParam hRet hBody
 
 /-- 10. Adapted `ixvm.prim.int_pow` (`C3d-6`). -/
 theorem kernelPrim_int_pow_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm eNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm eNm : String}
     {slope slack : Nat} {rInt rLimb : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (iA : SignedNatBigAdapter (F := F) P cert plan s.world rInt)
-    (lIn : LimbsBigInAdapter (F := F) P cert plan s.world rLimb)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (iA : SignedNatBigAdapter (F := F) P cert plan world rInt)
+    (lIn : LimbsBigInAdapter (F := F) P cert plan world rLimb)
     (hae : aNm ≠ eNm) (hFreshE : eNm ∉ iA.boundNames aNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, eNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm, eNm]
       (iA.unwrapWrap aNm (iA.wrapResultExpr (.call "KernelPrim::int_pow" (some []) [iA.argExpr aNm, lIn.unwrapExpr eNm]))))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rInt, rLimb])
     (hRet : retBigRep cert plan (bigFast P cert) g = rInt)
     (hBody : ∀ vA a e, iA.firSignedNat vA a →
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat e)] = .ok (iA.firOut (Ix.Kernel.primIntPow a e))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack :=
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack :=
   kernelPrim_int_limbs_binop_adapted_bigBoundSoundRelative iA lIn hae hFreshE
-    (KernelPrimIxCKContractsRaw.ofCheck fc hchk).primIntPow_raw hwf hParam hRet hBody
+    (KernelPrimIxCKContractsRaw.ofWorld fc hkw).primIntPow_raw hwf hParam hRet hBody
 
 /-- 11. Adapted `ixvm.prim.bitvec_to_nat` (`C3d-6`). -/
 theorem kernelPrim_bitvec_to_nat_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {wNm nNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {wNm nNm : String}
     {slope slack : Nat} {rW rN rOut : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (lW : LimbsBigInAdapter (F := F) P cert plan s.world rW)
-    (lN : LimbsBigInAdapter (F := F) P cert plan s.world rN)
-    (lOut : LimbsBigOutAdapter (F := F) P cert plan s.world rOut)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (lW : LimbsBigInAdapter (F := F) P cert plan world rW)
+    (lN : LimbsBigInAdapter (F := F) P cert plan world rN)
+    (lOut : LimbsBigOutAdapter (F := F) P cert plan world rOut)
     (hwn : wNm ≠ nNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [wNm, nNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [wNm, nNm]
       (lOut.wrapExpr (.call "KernelPrim::bitvec_to_nat" (some []) [lW.unwrapExpr wNm, lN.unwrapExpr nNm])))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rW, rN])
     (hRet : retBigRep cert plan (bigFast P cert) g = rOut)
     (hBody : ∀ w n,
       ∃ k, k ≤ slack ∧
         IxCC.Fir.run P k g [.lit (.nat w), .lit (.nat n)] = .ok (.lit (.nat (Ix.Kernel.primBitVecToNat w n)))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
-  have kc := KernelPrimIxCKContractsRaw.ofCheck fc hchk
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack := by
+  have kc := KernelPrimIxCKContractsRaw.ofWorld fc hkw
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun _ vs v =>
       ∃ w n, vs = [.lit (.nat w), .lit (.nat n)] ∧ v = .lit (.nat (Ix.Kernel.primBitVecToNat w n)))
     ⟨fun fd hfun d' vs ws h r h' hbtvrs _ evN => ?_⟩
@@ -11190,15 +11190,15 @@ theorem kernelPrim_bitvec_to_nat_adapted_bigBoundSoundRelative {P : Program} {ce
 
 /-- 12. Adapted `ixvm.prim.bitvec_ult` (`C3d-6`). -/
 theorem kernelPrim_bitvec_ult_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {wNm lNm rNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {wNm lNm rNm : String}
     {slope slack : Nat} {rW rL rR rOut : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (lW : LimbsBigInAdapter (F := F) P cert plan s.world rW)
-    (lL : LimbsBigInAdapter (F := F) P cert plan s.world rL)
-    (lR : LimbsBigInAdapter (F := F) P cert plan s.world rR)
-    (bOut : BoolBigOutAdapter (F := F) P cert plan s.world rOut)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (lW : LimbsBigInAdapter (F := F) P cert plan world rW)
+    (lL : LimbsBigInAdapter (F := F) P cert plan world rL)
+    (lR : LimbsBigInAdapter (F := F) P cert plan world rR)
+    (bOut : BoolBigOutAdapter (F := F) P cert plan world rOut)
     (hwl : wNm ≠ lNm) (hwr : wNm ≠ rNm) (hlr : lNm ≠ rNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [wNm, lNm, rNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [wNm, lNm, rNm]
       (bOut.wrapExpr (.call "KernelPrim::bitvec_ult" (some [])
         [lW.unwrapExpr wNm, lL.unwrapExpr lNm, lR.unwrapExpr rNm])))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rW, rL, rR])
@@ -11207,8 +11207,8 @@ theorem kernelPrim_bitvec_ult_adapted_bigBoundSoundRelative {P : Program} {cert 
       ∃ k, k ≤ slack ∧
         IxCC.Fir.run P k g [.lit (.nat w), .lit (.nat l), .lit (.nat r_)] =
           .ok (bOut.firBool (Ix.Kernel.primBitVecUlt w l r_))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
-  have kc := KernelPrimIxCKContractsRaw.ofCheck fc hchk
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack := by
+  have kc := KernelPrimIxCKContractsRaw.ofWorld fc hkw
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun _ vs v =>
       ∃ w l r_, vs = [.lit (.nat w), .lit (.nat l), .lit (.nat r_)] ∧
         v = bOut.firBool (Ix.Kernel.primBitVecUlt w l r_))
@@ -11241,13 +11241,13 @@ theorem kernelPrim_bitvec_ult_adapted_bigBoundSoundRelative {P : Program} {cert 
 /-- 13. Adapted `ixvm.prim.str_eq` (`KernelPrim::bytestream_eq`, `C3d-6`), exposing
 `bytesCommonPrefixLen sa sb ≤ d'` directly inside `hBody`. -/
 theorem kernelPrim_str_eq_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm bNm : String}
     {slope slack : Nat} {rStream rOut : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
-    (bOut : BoolBigOutAdapter (F := F) P cert plan s.world rOut)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan world rStream)
+    (bOut : BoolBigOutAdapter (F := F) P cert plan world rOut)
     (hab : aNm ≠ bNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm, bNm]
       (bOut.wrapExpr (.call "KernelPrim::bytestream_eq" (some []) [sA.unwrapExpr aNm, sA.unwrapExpr bNm])))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rStream, rStream])
     (hRet : retBigRep cert plan (bigFast P cert) g = rOut)
@@ -11255,8 +11255,8 @@ theorem kernelPrim_str_eq_adapted_bigBoundSoundRelative {P : Program} {cert : Sh
       bytesCommonPrefixLen sa sb ≤ d' →
       ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
         IxCC.Fir.run P k g [vA, vB] = .ok (bOut.firBool (Ix.Kernel.primBytesEq sa sb))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
-  have kc := KernelPrimIxCKContractsRaw.ofCheck fc hchk
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack := by
+  have kc := KernelPrimIxCKContractsRaw.ofWorld fc hkw
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun d' vs v =>
       ∃ vA vB sa sb, vs = [vA, vB] ∧ sA.firBytes vA sa ∧ sA.firBytes vB sb ∧
         bytesCommonPrefixLen sa sb ≤ d' ∧ v = bOut.firBool (Ix.Kernel.primBytesEq sa sb))
@@ -11285,12 +11285,12 @@ theorem kernelPrim_str_eq_adapted_bigBoundSoundRelative {P : Program} {cert : Sh
 /-- 14. Adapted `ixvm.prim.str_append` (`KernelPrim::bytestream_concat`, `C3d-6`), exposing
 `sa.length ≤ d'` directly inside `hBody`. -/
 theorem kernelPrim_str_append_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm bNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm bNm : String}
     {slope slack : Nat} {rStream : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan world rStream)
     (hab : aNm ≠ bNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm, bNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm, bNm]
       (sA.wrapExpr (.call "KernelPrim::bytestream_concat" (some []) [sA.unwrapExpr aNm, sA.unwrapExpr bNm])))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rStream, rStream])
     (hRet : retBigRep cert plan (bigFast P cert) g = rStream)
@@ -11298,8 +11298,8 @@ theorem kernelPrim_str_append_adapted_bigBoundSoundRelative {P : Program} {cert 
       sa.length ≤ d' →
       ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
         IxCC.Fir.run P k g [vA, vB] = .ok (sA.firOut (Ix.Kernel.primBytesAppend sa sb))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
-  have kc := KernelPrimIxCKContractsRaw.ofCheck fc hchk
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack := by
+  have kc := KernelPrimIxCKContractsRaw.ofWorld fc hkw
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun d' vs v =>
       ∃ vA vB sa sb, vs = [vA, vB] ∧ sA.firBytes vA sa ∧ sA.firBytes vB sb ∧
         sa.length ≤ d' ∧ v = sA.firOut (Ix.Kernel.primBytesAppend sa sb))
@@ -11330,12 +11330,12 @@ matches `KernelPrimLink.lean:1103-1104` (`KernelPrim::klimbs_of_field (KernelPri
 For any `maxDepth ≤ natLimit` (`= 2^56`, satisfied by every finite proof trace with `rows.length ≤ 2^39`),
 `sa.length ≤ dOp < d' < maxDepth ≤ natLimit` is derived directly from `EvalFnN` depth — ZERO false `hLenBound`! -/
 theorem kernelPrim_str_byte_size_bigNat_adapted_bigBoundSoundRelativeBelow
-    {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {s : Generic.Source F}
+    {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {world : World F}
     {g : FunId} {aNm : String} {slope slack maxDepth : Nat} {rStream : BigRep}
     (hMax : maxDepth ≤ natLimit)
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm]
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan world rStream)
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm]
       (.call "KernelPrim::klimbs_of_field" (some [])
         [.call "KernelPrim::bytestream_len" (some []) [sA.unwrapExpr aNm]]))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rStream])
@@ -11343,8 +11343,8 @@ theorem kernelPrim_str_byte_size_bigNat_adapted_bigBoundSoundRelativeBelow
     (hBody : ∀ d' vA sa, sA.firBytes vA sa → sa.length ≤ d' →
       ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
         IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primBytesLen sa)))) :
-    BigBoundSoundRelativeBelow P cert plan s.world g (qualified (funName g)) slope slack maxDepth := by
-  have kc := KernelPrimIxCKContractsRaw.ofCheck fc hchk
+    BigBoundSoundRelativeBelow P cert plan world g (qualified (funName g)) slope slack maxDepth := by
+  have kc := KernelPrimIxCKContractsRaw.ofWorld fc hkw
   refine ⟨fun d' vs v =>
       ∃ vA sa, vs = [vA] ∧ sA.firBytes vA sa ∧ sa.length ≤ d' ∧
         v = .lit (.nat (Ix.Kernel.primBytesLen sa)),
@@ -11372,20 +11372,20 @@ matches `KernelPrimLink.lean:1098` (`KernelPrim::bytestream_len (sA.unwrapExpr a
 For any `maxDepth ≤ min bOut natLimit`, `sa.length ≤ dOp < d' < maxDepth ≤ min bOut natLimit`
 is derived directly from `EvalFnN` depth — ZERO false `hLenBound`! -/
 theorem kernelPrim_str_byte_size_field_adapted_bigBoundSoundRelativeBelow
-    {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {s : Generic.Source F}
+    {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {world : World F}
     {g : FunId} {aNm : String} {slope slack maxDepth bOut : Nat} {rStream : BigRep}
     (hMax : maxDepth ≤ min bOut natLimit)
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm]
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan world rStream)
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm]
       (.call "KernelPrim::bytestream_len" (some []) [sA.unwrapExpr aNm]))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rStream])
     (hRet : retBigRep cert plan (bigFast P cert) g = .base (.nat bOut))
     (hBody : ∀ d' vA sa, sA.firBytes vA sa → sa.length ≤ d' →
       ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
         IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primBytesLen sa)))) :
-    BigBoundSoundRelativeBelow P cert plan s.world g (qualified (funName g)) slope slack maxDepth := by
-  have kc := KernelPrimIxCKContractsRaw.ofCheck fc hchk
+    BigBoundSoundRelativeBelow P cert plan world g (qualified (funName g)) slope slack maxDepth := by
+  have kc := KernelPrimIxCKContractsRaw.ofWorld fc hkw
   refine ⟨fun d' vs v =>
       ∃ vA sa, vs = [vA] ∧ sA.firBytes vA sa ∧ sa.length ≤ d' ∧
         v = .lit (.nat (Ix.Kernel.primBytesLen sa)),
@@ -11409,12 +11409,12 @@ theorem kernelPrim_str_byte_size_field_adapted_bigBoundSoundRelativeBelow
 /-- 16a. Adapted `ixvm.prim.str_last_char` (`.base (.nat bOut)` with `1114112 ≤ bOut`, `C3d-6`),
 exposing `∃ cs, cs.flatMap String.utf8EncodeChar = bs ∧ cs.length ≤ d' ∧ bs.length ≤ 4 * d'`. -/
 theorem kernelPrim_str_last_char_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm : String}
     {slope slack bOut : Nat} {rStream : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan world rStream)
     (hbOut : 1114112 ≤ bOut)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm]
       (.call "KernelPrim::utf8_last_codepoint" (some []) [sA.unwrapExpr aNm]))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rStream])
     (hRet : retBigRep cert plan (bigFast P cert) g = .base (.nat bOut))
@@ -11422,8 +11422,8 @@ theorem kernelPrim_str_last_char_adapted_bigBoundSoundRelative {P : Program} {ce
       (∃ cs : List Char, cs.flatMap String.utf8EncodeChar = bs ∧ cs.length ≤ d' ∧ bs.length ≤ 4 * d') →
       ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
         IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primUtf8LastChar bs)))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
-  have kc := KernelPrimIxCKContractsRaw.ofCheck fc hchk
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack := by
+  have kc := KernelPrimIxCKContractsRaw.ofWorld fc hkw
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun d' vs v =>
       ∃ vA bs, vs = [vA] ∧ sA.firBytes vA bs ∧
         (∃ cs : List Char, cs.flatMap String.utf8EncodeChar = bs ∧ cs.length ≤ d' ∧ bs.length ≤ 4 * d') ∧
@@ -11458,11 +11458,11 @@ theorem kernelPrim_str_last_char_adapted_bigBoundSoundRelative {P : Program} {ce
 matching `KernelPrimLink.lean:1103-1104`). Note: because `primUtf8LastChar bs < 1114112 < natLimit`
 always holds unconditionally, this template requires NO `maxDepth` cap! -/
 theorem kernelPrim_str_last_char_bigNat_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {aNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {aNm : String}
     {slope slack : Nat} {rStream : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [aNm]
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan world rStream)
+    (hwf : WorldHasFn world (qualified (funName g)) [aNm]
       (.call "KernelPrim::klimbs_of_field" (some [])
         [.call "KernelPrim::utf8_last_codepoint" (some []) [sA.unwrapExpr aNm]]))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rStream])
@@ -11471,9 +11471,9 @@ theorem kernelPrim_str_last_char_bigNat_adapted_bigBoundSoundRelative {P : Progr
       (∃ cs : List Char, cs.flatMap String.utf8EncodeChar = bs ∧ cs.length ≤ d' ∧ bs.length ≤ 4 * d') →
       ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
         IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primUtf8LastChar bs)))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
-  have kc := KernelPrimIxCKContractsRaw.ofCheck fc hchk
-  have kbase := KernelPrimContracts.ofCheck fc hchk
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack := by
+  have kc := KernelPrimIxCKContractsRaw.ofWorld fc hkw
+  have kbase := KernelPrimContracts.ofWorld fc hkw
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun d' vs v =>
       ∃ vA bs, vs = [vA] ∧ sA.firBytes vA bs ∧
         (∃ cs : List Char, cs.flatMap String.utf8EncodeChar = bs ∧ cs.length ≤ d' ∧ bs.length ≤ 4 * d') ∧
@@ -11506,21 +11506,21 @@ theorem kernelPrim_str_last_char_bigNat_adapted_bigBoundSoundRelative {P : Progr
 
 /-- 17. Adapted `ixvm.prim.str_utf8_encode` (`KernelPrim::utf8_encode_prepend`, `C3d-6`, O(1)). -/
 theorem kernelPrim_str_utf8_encode_adapted_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
-    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {cpNm tlNm : String}
+    {plan : BigNatPlan} {world : World F} {g : FunId} {cpNm tlNm : String}
     {slope slack : Nat} {rCh rStream : BigRep}
-    (fc : FieldCompatible F) (hchk : checkKernelPrimWorld s = true)
-    (cA : CharBigInAdapter (F := F) P cert plan s.world rCh)
-    (sA : ByteStreamBigAdapter (F := F) P cert plan s.world rStream)
+    (fc : FieldCompatible F) (hkw : KernelPrimSpec.KernelPrimWorld world)
+    (cA : CharBigInAdapter (F := F) P cert plan world rCh)
+    (sA : ByteStreamBigAdapter (F := F) P cert plan world rStream)
     (hct : cpNm ≠ tlNm)
-    (hwf : WorldHasFn s.world (qualified (funName g)) [cpNm, tlNm]
+    (hwf : WorldHasFn world (qualified (funName g)) [cpNm, tlNm]
       (sA.wrapExpr (.call "KernelPrim::utf8_encode_prepend" (some []) [cA.unwrapExpr cpNm, sA.unwrapExpr tlNm])))
     (hParam : ∀ fd, P.fun? g = some fd → paramBigReps cert plan (bigFast P cert) g fd = [rCh, rStream])
     (hRet : retBigRep cert plan (bigFast P cert) g = rStream)
     (hBody : ∀ vCh vTl (ch : Char) bs, cA.firChar vCh ch → sA.firBytes vTl bs →
       ∃ k, k ≤ slack ∧
         IxCC.Fir.run P k g [vCh, vTl] = .ok (sA.firOut (Ix.Kernel.primUtf8EncodePrepend ch.toNat bs))) :
-    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
-  have kc := KernelPrimIxCKContractsRaw.ofCheck fc hchk
+    BigBoundSoundRelative P cert plan world g (qualified (funName g)) slope slack := by
+  have kc := KernelPrimIxCKContractsRaw.ofWorld fc hkw
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun _ vs v =>
       ∃ (vCh vTl : IxCC.Fir.Val) (ch : Char) (bs : List UInt8), vs = [vCh, vTl] ∧ cA.firChar vCh ch ∧ sA.firBytes vTl bs ∧
         v = sA.firOut (Ix.Kernel.primUtf8EncodePrepend ch.toNat bs))

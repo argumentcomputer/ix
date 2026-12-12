@@ -1245,7 +1245,7 @@ theorem unicodeChar_str_utf8_encode_bigBoundSoundRelative {P : Program} {cert : 
     BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
   have kw := KernelPrimSpec.kernelPrimWorld_of_check fc hchk
   exact CodecBytesBoundSound.kernelPrim_str_utf8_encode_adapted_bigBoundSoundRelative
-    fc hchk (unicodeChar_bigInAdapter fc kw.base) sA hct hwf hParam hRet
+    fc kw (unicodeChar_bigInAdapter fc kw.base) sA hct hwf hParam hRet
     (fun _ vTl ch bs hfc hfb => by subst hfc; exact hBody vTl ch bs hfb)
 
 /-- **`S5-09` Part 2 `ixvm.prim.str_utf8_encode` Corollary (Full Unicode Scalar `.bigNat`)**:
@@ -1270,7 +1270,7 @@ theorem unicodeChar_bigNat_str_utf8_encode_bigBoundSoundRelative {P : Program} {
   have kw := KernelPrimSpec.kernelPrimWorld_of_check fc hchk
   have kc := KernelPrimContracts.ofCheck fc hchk
   exact CodecBytesBoundSound.kernelPrim_str_utf8_encode_adapted_bigBoundSoundRelative
-    fc hchk (unicodeChar_bigInAdapter_bigNat fc kw.base kc) sA hct hwf hParam hRet
+    fc kw (unicodeChar_bigInAdapter_bigNat fc kw.base kc) sA hct hwf hParam hRet
     (fun _ vTl ch bs hfc hfb => by subst hfc; exact hBody vTl ch bs hfb)
 
 /-- Concrete UTF-8 encoding witnesses across all 4 UTF-8 byte lengths (1-byte ASCII, 2-byte Latin,

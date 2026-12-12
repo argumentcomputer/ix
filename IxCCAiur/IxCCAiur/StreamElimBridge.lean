@@ -7078,20 +7078,20 @@ theorem blake3_hash_words_certified_bigBoundSoundRelativeBelow_world {P : Progra
     (hParam : ∀ fd, P.fun? g = some fd → BoundLink.funParamReps P cert g fd = [rIn])
     (hRet : BoundLink.funRetRep P cert g = .data dOut)
     (hBody : ∀ d' v0 bytes, sIn.firBytes v0 bytes →
-      bytes.length ≤ 64 * (d' + 1) → Blake3.Pure.NativeInput bytes →
+      d' < maxDepth → bytes.length < 64 * d' → Blake3.Pure.NativeInput bytes →
       Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes) = Blake3.Pure.digest bytes →
       ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
         IxCC.Fir.run P k g [v0] = .ok (firDigestWords cOut (Aiur.Library.Blake3.hashModel bytes))) :
     BigBoundSoundRelativeBelow P cert plan world g (qualified (funName g)) slope slack maxDepth := by
   let dDesc : WitnessIO.DigestWordsDesc := { enumName := dataName dOut, mkCtor := ctorNameOf idx cOut.key }
   refine ⟨fun d' vs v =>
-      ∃ v0 bytes, vs = [v0] ∧ sIn.firBytes v0 bytes ∧ bytes.length ≤ 64 * (d' + 1) ∧
+      ∃ v0 bytes, vs = [v0] ∧ sIn.firBytes v0 bytes ∧ d' < maxDepth ∧ bytes.length < 64 * d' ∧
         Blake3.Pure.NativeInput bytes ∧
         Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes) = Blake3.Pure.digest bytes ∧
         v = firDigestWords cOut (Aiur.Library.Blake3.hashModel bytes),
     fun fd hfun d' hdLt vs ws h r h' hbtvrs _ evN => ?_,
-    fun d' _ _ ⟨v0, bytes, hvs, hfb, hlen, hnat, hdig, hv⟩ => by
-      subst hvs; subst hv; exact hBody d' v0 bytes hfb hlen hnat hdig,
+    fun d' _ _ ⟨v0, bytes, hvs, hfb, hdepth, hlen, hnat, hdig, hv⟩ => by
+      subst hvs; subst hv; exact hBody d' v0 bytes hfb hdepth hlen hnat hdig,
     fun _ _ _ _ _ _ ev => ev⟩
   have htvrs := hslots.params_to_tvr fd hfun h vs ws hbtvrs
   rw [hParam fd hfun] at htvrs
@@ -7110,7 +7110,7 @@ theorem blake3_hash_words_certified_bigBoundSoundRelativeBelow_world {P : Progra
   obtain ⟨_, vHash, _, _, evHash, calPack⟩ := KernelPrimSpec.evalExprN_call1_inv evCall
   obtain ⟨dHash, vStream, _, hltHash, evUnwrap, calHash⟩ := KernelPrimSpec.evalExprN_call1_inv evHash
   obtain ⟨_, bytes, hfb, hStream⟩ := sIn.eval_unwrap argNm [(argNm, _)] (by simp) htvr0 evUnwrap.toEvalExpr
-  have hLenBound : bytes.length ≤ 64 * (d' + 1) := by
+  have hLenBound : bytes.length < 64 * d' := by
     have hB := CodecBytesBoundSound.eval_blake3_hash_N_bound lib hStream calHash
     omega
   have hNat : Blake3.Pure.NativeInput bytes := by show bytes.length < 2 ^ 64; omega
@@ -7138,7 +7138,7 @@ theorem blake3_hash_words_certified_bigBoundSoundRelativeBelow_world {P : Progra
     rw [hRet]
     exact BoundLink.TVR_firDigestWords_unboxed hlay hUnboxed h' (Aiur.Library.Blake3.hashModel bytes)
   exact ⟨firDigestWords cOut (Aiur.Library.Blake3.hashModel bytes),
-    ⟨_, bytes, rfl, hfb, hLenBound, hNat, hdig, rfl⟩, hslots.ret_to_btvr h' _ _ htvrOut⟩
+    ⟨_, bytes, rfl, hfb, hdLt, hLenBound, hNat, hdig, rfl⟩, hslots.ret_to_btvr h' _ _ htvrOut⟩
 
 private theorem evalArgsN_index_rel_se {d : DataByteListDesc} {w1 w2 : World F} {depth : Nat}
     {loc1 loc2 : Environment F Nat} {nm : String} {v1 v2 : SourceValue F} {h1 h2 : Heap F}

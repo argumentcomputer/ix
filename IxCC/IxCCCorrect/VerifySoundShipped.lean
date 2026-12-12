@@ -1774,49 +1774,9 @@ private theorem finishStdinShippedPath {claim : Claim} {envBytes exe payloadByte
         · exact hk addr hout
         · exact (hnoStuck bs hst).elim
 
-/-- **End-to-end kernel-meaning soundness of shipped `ixcc verify-exe` on `--stdin` executables
-(`verifyExeBytesGroundedBytes`) at ANY kernel `limits`** (Mode `0x01` and Mode `0x02`, across
-ALL four certified replay paths: zero-RC/immortal, plain-RC, zero-RC `--opt`, and plain-RC `--opt`,
-both cons-list and native-array `ByteArray` layouts): whenever
-`IxCC.Exe.Cert.verifyExeBytesGroundedBytes exe extEnv? extEq? limits = .ok vg` and the verified
-claim names a role table `roleTable`, there exist committed environment bytes `envBytes` and
-`BytesAddrs` `addrs` such that `vg.abi.convention = .stdinBytes addrs` and, for the corresponding
-public `Claim`, **`LayoutIs claim exe ∧ Tier1Stdin claim addrs envBytes exe ∧ Tier2 claim exe`**
-hold directly on the shipped `.ix.cert` file `exe` (zero `SrcEval`, zero `goesWrong`, full
-trailered `SysAllowedStdin ∧ ¬ Unspecified ∧ Kept`). -/
-theorem correctGroundedShipped_of_verifyExeBytesGroundedBytes {exe : ByteArray}
-    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {vg : IxCC.Exe.Cert.VerifiedExeGrounded} {roleTable : Ixon.Address}
-    (h : IxCC.Exe.Cert.verifyExeBytesGroundedBytes exe extEnv? extEq? limits = .ok vg)
-    (hroleSome : vg.verified.claim.roleTable = some roleTable) :
-    ∃ (envBytes : ByteArray) (addrs : BytesAddrs),
-      vg.abi.convention = .stdinBytes addrs ∧
-      let v := vg.verified
-      let claim : Claim := {
-        env := v.claim.env
-        roleTable
-        target := v.claim.target
-        exeCore := Ixon.Address.replicate 0
-        platform := .x86_64Linux
-        abi := vg.abi
-        policy := v.claim.policy
-        resources := {
-          stack := v.layout.stack
-          region := v.layout.region
-          stackBound := none
-          heapBound := none
-        }
-        kernelLimits := limits
-        checker := Ixon.Address.replicate 0
-        tiers := { functional := true, safety := true, total := false }
-      }
-      LayoutIs claim exe ∧ Tier1Stdin.{u} claim addrs envBytes exe ∧ Tier2 claim exe := by
-  obtain ⟨-, -, payloadBytes, payload, envBytes, equations, certText, inp, a, r0, ids, ann,
-    inpExe, ce, -, -, -, hing, henv, hrole, hrep, hbuild, hchk, -, hhead, hids, -, hgs⟩ :=
-    IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound h
-  obtain ⟨addrs, dBa, root, res, hconv, hok, hcertOk, hroot, hres, hshape⟩ :=
-    groundShapeCheckStdinA_sound hgs
-  let claim : Claim := {
+/-- Public claim reconstructed by the grounded stdin verifier, including the resource limits. -/
+def shippedStdinClaim (vg : IxCC.Exe.Cert.VerifiedExeGrounded) (roleTable : Ixon.Address)
+    (limits : Ix.Kernel.Admission.Limits) : Claim := {
     env := vg.verified.claim.env
     roleTable
     target := vg.verified.claim.target
@@ -1834,6 +1794,26 @@ theorem correctGroundedShipped_of_verifyExeBytesGroundedBytes {exe : ByteArray}
     checker := Ixon.Address.replicate 0
     tiers := { functional := true, safety := true, total := false }
   }
+
+/-- The shipped stdin proof records the closure bytes actually read, and their kernel reading.
+Supplying an external closure forces those exact bytes in both certificate modes. -/
+theorem correctGroundedShippedStdin_reading {exe : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {vg : IxCC.Exe.Cert.VerifiedExeGrounded} {roleTable : Ixon.Address}
+    (h : IxCC.Exe.Cert.verifyExeBytesGroundedBytes exe extEnv? extEq? limits = .ok vg)
+    (hroleSome : vg.verified.claim.roleTable = some roleTable) :
+    ∃ (envBytes : ByteArray) (addrs : BytesAddrs) (r : EnvReading),
+      (∀ b, extEnv? = some b → envBytes = b) ∧
+      vg.abi.convention = .stdinBytes addrs ∧
+      let claim := shippedStdinClaim vg roleTable limits
+      ReadsClaim claim envBytes r ∧ LayoutIs claim exe ∧
+      Tier1Stdin.{u} claim addrs envBytes exe ∧ Tier2 claim exe := by
+  obtain ⟨-, -, payloadBytes, payload, envBytes, equations, certText, inp, a, r0, ids, ann,
+    inpExe, ce, -, -, -, hresolve, hing, henv, hrole, hrep, hbuild, hchk, -, hhead, hids, -, hgs⟩ :=
+    IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound h
+  obtain ⟨addrs, dBa, root, res, hconv, hok, hcertOk, hroot, hres, hshape⟩ :=
+    groundShapeCheckStdinA_sound hgs
+  let claim := shippedStdinClaim vg roleTable limits
   have hbuild' := hbuild
   unfold Exe.buildBytesFor at hbuild'
   have hlay : inpExe.layout = claim.layout := by
@@ -1850,12 +1830,21 @@ theorem correctGroundedShipped_of_verifyExeBytesGroundedBytes {exe : ByteArray}
   have hlayShipped : LayoutIs claim exe := layoutIs_trailer_bytes hlay ce hchk
   have hag := execAgree_trailer hchk
   have hroleEq : inp.env.bindingAddress = some claim.roleTable := by
-    dsimp only [claim]; rw [hrole]; exact hroleSome
+    dsimp only [claim, shippedStdinClaim]; rw [hrole]; exact hroleSome
   have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
     admits_of_ingress.{u} hing henv hroleEq hok.target_key
   have hsysConv : claim.abi.sysAllowed = SysAllowedStdin := by
-    unfold Abi.sysAllowed; dsimp only [claim]; rw [hconv]
-  refine ⟨envBytes, addrs, hconv, hlayShipped, ?_⟩
+    unfold Abi.sysAllowed; dsimp only [claim, shippedStdinClaim]; rw [hconv]
+  have hread : ReadsClaim claim envBytes inp.kernel.acc := by
+    obtain ⟨env, hd, hr, hb, hrE, -⟩ := hadm
+    exact ⟨env, hd, hr, hb, hrE⟩
+  have hpin : ∀ b, extEnv? = some b → envBytes = b := by
+    intro b hb
+    subst extEnv?
+    simp only [Exe.Cert.resolveEnvBytes] at hresolve
+    split at hresolve <;> cases hresolve
+    rfl
+  refine ⟨envBytes, addrs, inp.kernel.acc, hpin, hconv, hread, hlayShipped, ?_⟩
   cases hrep with
   | immortalZero cert cl hpol hcert hacc hrest hmod hrel hrun hfld =>
     have hnotPlain : (vg.verified.claim.policy == .plainRc) = false := by
@@ -1948,6 +1937,31 @@ theorem correctGroundedShipped_of_verifyExeBytesGroundedBytes {exe : ByteArray}
         simp [Recheck.RcReplay.Front.tys, hroot0, Recheck.rootTy, hrt']))
       (fun pArr pList {_ _ _} hload habNH heq =>
         IxCC.Exe.Bytes.RcOpt.byte_exe_trailer_allT hrun hbuildRc hhead hids pArr pList hag hload habNH heq)
+
+/-- **End-to-end kernel-meaning soundness of shipped `ixcc verify-exe` on `--stdin` executables
+(`verifyExeBytesGroundedBytes`) at ANY kernel `limits`** (Mode `0x01` and Mode `0x02`, across
+ALL four certified replay paths: zero-RC/immortal, plain-RC, zero-RC `--opt`, and plain-RC `--opt`,
+both cons-list and native-array `ByteArray` layouts): whenever
+`IxCC.Exe.Cert.verifyExeBytesGroundedBytes exe extEnv? extEq? limits = .ok vg` and the verified
+claim names a role table `roleTable`, there exist committed environment bytes `envBytes` and
+`BytesAddrs` `addrs` such that `vg.abi.convention = .stdinBytes addrs` and, for the corresponding
+public `Claim`, **`LayoutIs claim exe ∧ Tier1Stdin claim addrs envBytes exe ∧ Tier2 claim exe`**
+hold directly on the shipped `.ix.cert` file `exe` (zero `SrcEval`, zero `goesWrong`, full
+trailered `SysAllowedStdin ∧ ¬ Unspecified ∧ Kept`). -/
+theorem correctGroundedShipped_of_verifyExeBytesGroundedBytes {exe : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {vg : IxCC.Exe.Cert.VerifiedExeGrounded} {roleTable : Ixon.Address}
+    (h : IxCC.Exe.Cert.verifyExeBytesGroundedBytes exe extEnv? extEq? limits = .ok vg)
+    (hroleSome : vg.verified.claim.roleTable = some roleTable) :
+    ∃ (envBytes : ByteArray) (addrs : BytesAddrs),
+      vg.abi.convention = .stdinBytes addrs ∧
+      let claim := shippedStdinClaim vg roleTable limits
+      LayoutIs claim exe ∧ Tier1Stdin.{u} claim addrs envBytes exe ∧ Tier2 claim exe := by
+  obtain ⟨envBytes, addrs, _, _, hconv, _, ht⟩ := correctGroundedShippedStdin_reading.{u} h hroleSome
+  exact ⟨envBytes, addrs, hconv, ht⟩
+
+/-- info: 'IxCC.Correct.correctGroundedShippedStdin_reading' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctGroundedShippedStdin_reading
 
 /-- info: 'IxCC.Correct.layoutIs_trailer_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.layoutIs_trailer_bytes

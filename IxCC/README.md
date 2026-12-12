@@ -27,15 +27,14 @@ The design combines three ideas:
 ## Status
 
 Release 0.5.0 (Lean `4.34.1`, `0` native externs in `docs/trusted-externs.json`,
-`9,437` proof + `641` grounding + `339` target-statement exact axiom fences in
+`9,446` proof + `641` grounding + `342` target-statement exact axiom fences in
 `nix/ci-coverage.json`, `202/202` `RootUse` capstones in
 `IxCCTranslate/Tools/box/RootUse.lean.in`). The Phase 1 scalar pipeline, general
 plain-RC compiler (`Rt.Rc.Gen` + proved ownership checker `Own.Plain.checkOwned`),
 closed-world defunctionalisation (P8), monomorphic unboxed scalar arrays, Phase B
 `IxMP` certified numeric library (with `IxMP.Natural.mul` dispatched to
 Karatsuba/Toom-3 `mulFast`), standalone executables (`--exe`, `--machine`,
-`--stdin`), Route D `IxCCCorrect.Ep1Bridge` + standalone certified EP1 STARK
-verifier ELF (`34.76 ms` median verification via `OuterCompiled.verifyEp1BalancedCompiled`),
+`--stdin`), the Route D checker `IxCCCorrect.Ep1Bridge.Shipped`,
 and the certified-kernel front end (`Src.KernelFront`) are implemented, from Src
 through register allocation and the Lir RC runtime to ELF (`--rc auto|on|off`).
 `Recheck.sound`, `Recheck.RcReplay.soundUnified`, `Recheck.OptReplay.runOpt_sound`,
@@ -80,11 +79,10 @@ program parses its arguments and renders its output in Lean compiled with it
 standard input (`X86.Exe.Bytes.shell`), covered across all four certified replay
 paths (zero-RC/immortal, plain-RC, and `--opt` twins) and verifiable via
 `ixcc check-cert --stdin --cert FILE` as well as `ixcc verify-exe`. The
-standalone certified Endpoint 1 STARK verifier ELF
-(`Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled`) compiles via
-`--exe --stdin --rc on --opt --embed-cert` (`34.76 ms` median verification) and
-connects to CertiFRI's 124-bit soundness theorem through Route D
-`IxCCCorrect.Ep1Bridge` ([EP1 bridge](docs/ep1-bridge.md)).
+[Route D checker](docs/ep1-bridge.md) connects the grounded stdin verifier to an
+IxCK-accepted theorem in a pinned environment. [VerifyEp1Elf.sh](../Scripts/VerifyEp1Elf.sh)
+builds and checks the balanced EP1 verifier ELF against the pinned 124-bit
+theorem. Consumers must independently check the key and claims in the frame.
 The production shells are trusted code until they are proved,
 and effects are planned in stages
 ([standalone executables](docs/standalone-executables-design.md)).

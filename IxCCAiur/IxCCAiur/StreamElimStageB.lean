@@ -6635,6 +6635,35 @@ def decodeTagNTailNat (q h : Nat) (ns : List Nat) : Option (Nat × List Nat) :=
   else
     decodeTagNWideNat (q - h) h ns
 
+/-- Bounds for complete reads only. The eight-byte case needs both the low
+word and the total, even when adding the rung overflows. -/
+def TagWordBounds (k : Nat) (ns : List Nat) : Prop :=
+  ∀ x r, decodeU64LENat k ns = some (x,r) → x < 4294967296
+
+def TagWideBounds (c : Nat) (ns : List Nat) : Prop :=
+  match c with
+  | 0 => TagWordBounds 2 ns
+  | 1 => TagWordBounds 3 ns
+  | 2 => TagWordBounds 4 ns
+  | 3 => ∀ x r, decodeU64LENat 8 ns = some (x,r) →
+    x < 18446744073709551616 ∧ TagWordBounds 4 ns
+  | _ => True
+
+def TagTailBounds (q h : Nat) (ns : List Nat) : Prop :=
+  if q < h then ∀ b t, ns = b :: t → b < 256 else TagWideBounds (q - h) ns
+
+def TagN0Bounds : List Nat → Prop
+  | [] => True
+  | b :: rest => b < 256 ∧ (¬ b < 128 → TagTailBounds (b - 128) 64 rest)
+
+def TagN2Bounds : List Nat → Prop
+  | [] => True
+  | b :: rest => b < 256 ∧ (¬ b % 64 < 32 → TagTailBounds (b % 64 - 32) 16 rest)
+
+def TagN4Bounds : List Nat → Prop
+  | [] => True
+  | b :: rest => b < 256 ∧ (¬ b % 16 < 8 → TagTailBounds (b % 16 - 8) 4 rest)
+
 def decodeTagN0Nat : List Nat → Option (Nat × List Nat)
   | [] => none
   | b :: rest =>
@@ -7623,7 +7652,7 @@ theorem vCodec_read_tag_u64_add_bwd_tvr (fc : FieldCompatible F) {P : Program} {
     (hNL : FirNatListVal cNil.key cCons.key ns fv)
     (htvr : TypedBackward.TVR P cert (scanFeatures P) hD (.data dByte) fv wIn)
     (ev : EvalFnN wD dSub (vCodecQual d "read_tag_u64_add") [.field (hVal : F), wIn] hD r hD') :
-    hD' = hD ∧
+    TagWideBounds 3 ns ∧ hD' = hD ∧
     match decodeTagNWideNat 3 hVal ns with
     | some (v, restNs) =>
       v < CodecPrimSpec.u64Limit ∧
@@ -7646,7 +7675,10 @@ theorem vCodec_read_tag_u64_add_bwd_tvr (fc : FieldCompatible F) {P : Program} {
       rw [hpresF "s" (by decide) (by decide) (by decide) (by decide)]; simp
     obtain ⟨rfl, rfl⟩ := fail4_bwd_sb hfS evF
     rw [decodeTagNWideNat_3_short (by simpa using hlt)]
-    exact ⟨rfl, rfl⟩
+    refine ⟨?_, rfl, rfl⟩
+    rcases ns with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩⟩⟩⟩⟩
+    all_goals try simp [TagWideBounds, decodeU64LENat]
+    simp at hlt; omega
   · rcases pop with _ | ⟨n0, _ | ⟨n1, _ | ⟨n2, _ | ⟨n3, _ | ⟨n4, _ | ⟨n5, _ | ⟨n6, _ | ⟨n7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩
     all_goals try (have hlen := hBinds.length_eq; simp at hlen)
     rcases hBinds with _ | ⟨⟨h0, _, hf0⟩, _ | ⟨⟨h1, _, hf1⟩, _ | ⟨⟨h2, _, hf2⟩, _ | ⟨⟨h3, _, hf3⟩,
@@ -7671,7 +7703,9 @@ theorem vCodec_read_tag_u64_add_bwd_tvr (fc : FieldCompatible F) {P : Program} {
         hRF (fun x hxNV hxB hxR hxRest => by simpa [List.zip] using hpresC x hxNV hxB hxR hxRest) evC
     have hSpec := CodecPrimSpec.eval_read_tag_u64_add fc hCodecS hh hBSOrig evS.toEvalFn
     rw [decodeTagNWide_3_cons8_sb, hbt0, hbt1, hbt2, hbt3, hbt4, hbt5, hbt6, hbt7] at hSpec
-    refine ⟨rfl, ?_⟩
+    refine ⟨?_, rfl, ?_⟩
+    · simp [TagWideBounds, TagWordBounds, decodeU64LENat, natLimit]
+      omega
     rw [decodeTagNWideNat_3_cons8]
     by_cases hlt64 : CodecPrimSpec.tagR5 hVal +
         (n0 + 256 * n1 + 65536 * n2 + 16777216 * n3 +
@@ -7724,7 +7758,7 @@ private theorem vCodec_read_tag_wide_arm_bwd_tvr (fc : FieldCompatible F) {P : P
         (.matchValue (.var "ok")
           [ (.literal 1, .tuple [.literal 1, .binary .add rKExpr (.var "lo"), .literal 0, .var "rest"])
           , (.wildcard, .tuple [.literal 0, .literal 0, .literal 0, .var "s"]) ])) hD r hD') :
-    hD' = hD ∧
+    TagWordBounds k ns ∧ hD' = hD ∧
     match (decodeU64LENat k ns).map (fun (x, rs) => (rung + x, rs)) with
     | some (v, restNs) =>
       v < CodecPrimSpec.u64Limit ∧
@@ -7755,7 +7789,7 @@ private theorem vCodec_read_tag_wide_arm_bwd_tvr (fc : FieldCompatible F) {P : P
             [("c", Value.field (cVal : F)), ("h", Value.field (hVal : F)), ("s", wIn)]).find?
             (·.1 == "s")) = some ("s", wIn) := by simp
         obtain ⟨rfl, rfl⟩ := fail4_bwd_sb hfS evArm
-        exact ⟨rfl, rfl⟩
+        exact ⟨by simp [TagWordBounds, hdec], rfl, rfl⟩
     | some p =>
       rcases p with ⟨x, restNs⟩
       rw [hdec] at hRes
@@ -7779,7 +7813,7 @@ private theorem vCodec_read_tag_wide_arm_bwd_tvr (fc : FieldCompatible F) {P : P
         obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eR (by simp; rfl)
         have hvLtNat : rung + x < natLimit := by omega
         have hvU64 : rung + x < CodecPrimSpec.u64Limit := by unfold natLimit CodecPrimSpec.u64Limit at *; omega
-        refine ⟨rfl, ?_⟩
+        refine ⟨by simp [TagWordBounds, hdec, hxSmall], rfl, ?_⟩
         simp only [Option.map_some, CodecPrimSpec.split56_of_lt hvLtNat]
         exact ⟨hvU64, vRest, wRest, hRNL, hRTVR, by congr 1; simp [Nat.cast_add]⟩
       · exact False.elim (hne1 rfl)
@@ -7803,7 +7837,7 @@ theorem vCodec_read_tag_wide_bwd_tvr (fc : FieldCompatible F) {P : Program} {cer
     (htvr : TypedBackward.TVR P cert (scanFeatures P) hD (.data dByte) fv wIn)
     (ev : EvalFnN wD dSub (vCodecQual d "read_tag_wide")
       [.field (cVal : F), .field (hVal : F), wIn] hD r hD') :
-    hD' = hD ∧
+    TagWideBounds cVal ns ∧ hD' = hD ∧
     match decodeTagNWideNat cVal hVal ns with
     | some (v, restNs) =>
       v < CodecPrimSpec.u64Limit ∧
@@ -7900,7 +7934,10 @@ theorem vCodec_read_tag_wide_bwd_tvr (fc : FieldCompatible F) {P : Program} {cer
        fun h => hne2 (by simp [h]), fun h => hne3 (by simp [h])⟩
     have hnone : decodeTagNWideNat cVal hVal ns = none := by
       unfold decodeTagNWideNat; split <;> simp_all
-    rw [hnone]; exact ⟨rfl, rfl⟩
+    rw [hnone]
+    refine ⟨?_, rfl, rfl⟩
+    unfold TagWideBounds
+    split <;> simp_all
 
 /-- 4. Backward `TVR` soundness of `vCodecQual d "read_tag_tail"`. -/
 theorem vCodec_read_tag_tail_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : ShapeCert}
@@ -7921,7 +7958,7 @@ theorem vCodec_read_tag_tail_bwd_tvr (fc : FieldCompatible F) {P : Program} {cer
     (htvr : TypedBackward.TVR P cert (scanFeatures P) hD (.data dByte) fv wIn)
     (ev : EvalFnN wD dSub (vCodecQual d "read_tag_tail")
       [.field (qVal : F), .field (hVal : F), wIn] hD r hD') :
-    hD' = hD ∧
+    TagTailBounds qVal hVal ns ∧ hD' = hD ∧
     match decodeTagNTailNat qVal hVal ns with
     | some (v, restNs) =>
       v < CodecPrimSpec.u64Limit ∧
@@ -7950,7 +7987,7 @@ theorem vCodec_read_tag_tail_bwd_tvr (fc : FieldCompatible F) {P : Program} {cer
         | nil _ =>
           have hfS : [("q", Value.field (qVal : F)), ("h", Value.field (hVal : F)), ("s", wIn)].find? (·.1 == "s") = some ("s", wIn) := by simp
           obtain ⟨rfl, rfl⟩ := fail4_bwd_sb hfS evF
-          simp [decodeTagNTailNat, hltQH]
+          simp [TagTailBounds, decodeTagNTailNat, hltQH]
       · cases hNL with
         | cons _ htlNL =>
           obtain ⟨_, _, _, _, _, _, _, rfl, e1, eAdd, eZ, eR⟩ := evalExprN_tuple4_inv_sb evC
@@ -7973,7 +8010,7 @@ theorem vCodec_read_tag_tail_bwd_tvr (fc : FieldCompatible F) {P : Program} {cer
             unfold CodecPrimSpec.tagR1 natLimit; omega
           have hvU64 : CodecPrimSpec.tagR1 hVal + 256 * qVal + n < CodecPrimSpec.u64Limit := by
             unfold natLimit CodecPrimSpec.u64Limit at *; omega
-          refine ⟨rfl, ?_⟩
+          refine ⟨by simp [TagTailBounds, hltQH, hbn], rfl, ?_⟩
           simp only [decodeTagNTailNat, hltQH, ↓reduceIte, CodecPrimSpec.split56_of_lt hvLt]
           exact ⟨hvU64, vTl, wTl, htlNL, htlTVR, by
             congr 1; simp [CodecPrimSpec.tagR1]⟩
@@ -8003,7 +8040,7 @@ theorem vCodec_read_tag_tail_bwd_tvr (fc : FieldCompatible F) {P : Program} {cer
               rw [hsub] at calW
               have hRes := vCodec_read_tag_wide_bwd_tvr fc L hqD hnilD hconsD hCodecS hBaseD hHFBwd
                 hPrepAddS hu8 hVC (by unfold natLimit; omega) hh hNL htvr calW
-              simpa [decodeTagNTailNat, hltQH] using hRes
+              simpa [TagTailBounds, decodeTagNTailNat, hltQH] using hRes
 
 omit [Field F] in
 private theorem matchPattern_tuple4_inv_sb {wD : World F} {hD : Heap F}
@@ -8101,7 +8138,7 @@ theorem vCodec_read_tag0_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
     (hNL : FirNatListVal cNil.key cCons.key ns fv)
     (htvr : TypedBackward.TVR P cert (scanFeatures P) hD (.data dByte) fv wIn)
     (ev : EvalFnN wD dSub (vCodecQual d "read_tag0") [wIn] hD r hD') :
-    hD' = hD ∧
+    TagN0Bounds ns ∧ hD' = hD ∧
     match decodeTagN0Nat ns with
     | some (v, restNs) =>
       v < CodecPrimSpec.u64Limit ∧
@@ -8118,7 +8155,7 @@ theorem vCodec_read_tag0_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
     | nil _ =>
       have hfS : [("s", wIn)].find? (·.1 == "s") = some ("s", wIn) := by simp
       obtain ⟨rfl, rfl⟩ := fail4_bwd_sb hfS evF
-      exact ⟨rfl, rfl⟩
+      exact ⟨trivial, rfl, rfl⟩
   · cases hNL with
     | cons _ htlNL =>
       obtain ⟨vbf, _, evBf, evM1⟩ := Backward.evalExprN_let_bind_inv evC
@@ -8144,7 +8181,7 @@ theorem vCodec_read_tag0_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
           obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eR (by simp; rfl)
           have hvLt : n < natLimit := by unfold natLimit; omega
           have hvU64 : n < CodecPrimSpec.u64Limit := by unfold CodecPrimSpec.u64Limit; omega
-          refine ⟨rfl, ?_⟩
+          refine ⟨⟨by omega, fun h => (h hlt128).elim⟩, rfl, ?_⟩
           simp only [decodeTagN0Nat, hlt128, ↓reduceIte, CodecPrimSpec.split56_of_lt hvLt]
           exact ⟨hvU64, vTl, wTl, htlNL, htlTVR, by simp⟩
         · exact False.elim (hne1 (by simp))
@@ -8158,9 +8195,10 @@ theorem vCodec_read_tag0_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
           obtain ⟨rfl, rfl⟩ := evalExprN_sub128_inv_sb (Nat.le_of_not_lt hlt128) (by simp) eSub
           obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e64
           obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eR (by simp; rfl)
-          obtain ⟨rfl, hTailRes⟩ := vCodec_read_tag_tail_bwd_tvr fc L hqD hnilD hconsD hCodecS
+          obtain ⟨hBounds, rfl, hTailRes⟩ := vCodec_read_tag_tail_bwd_tvr fc L hqD hnilD hconsD hCodecS
             hBaseD hHFBwd hPrepAddS hu8 hVC (qVal := n - 128) (hVal := 64)
             (by omega) (Nat.le_refl 64) htlNL htlTVR calTail
+          refine ⟨⟨by omega, fun _ => hBounds⟩, ?_⟩
           simp only [decodeTagN0Nat, hlt128, ↓reduceIte]
           cases hdec : decodeTagNTailNat (n - 128) 64 _ with
           | none =>
@@ -8194,7 +8232,7 @@ theorem vCodec_read_tag2_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
     (hNL : FirNatListVal cNil.key cCons.key ns fv)
     (htvr : TypedBackward.TVR P cert (scanFeatures P) hD (.data dByte) fv wIn)
     (ev : EvalFnN wD dSub (vCodecQual d "read_tag2") [wIn] hD r hD') :
-    hD' = hD ∧
+    TagN2Bounds ns ∧ hD' = hD ∧
     match decodeTagN2Nat ns with
     | some (flag, v, restNs) =>
       flag < 4 ∧ v < CodecPrimSpec.u64Limit ∧
@@ -8211,7 +8249,7 @@ theorem vCodec_read_tag2_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
     | nil _ =>
       have hfS : [("s", wIn)].find? (·.1 == "s") = some ("s", wIn) := by simp
       obtain ⟨rfl, rfl⟩ := fail5_bwd_sb hfS evF
-      exact ⟨rfl, rfl⟩
+      exact ⟨trivial, rfl, rfl⟩
   · cases hNL with
     | cons _ htlNL =>
       cases evC with
@@ -8293,7 +8331,7 @@ theorem vCodec_read_tag2_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
             have hpay : n % 64 = n % 32 := by omega
             have hvLt : n % 64 < natLimit := by unfold natLimit; omega
             have hvU64 : n % 64 < CodecPrimSpec.u64Limit := by unfold CodecPrimSpec.u64Limit; omega
-            refine ⟨rfl, ?_⟩
+            refine ⟨⟨by omega, fun h => (h hlt32).elim⟩, rfl, ?_⟩
             simp only [decodeTagN2Nat, hlt32, ↓reduceIte, CodecPrimSpec.split56_of_lt hvLt]
             rw [hpay]
             exact ⟨by omega, by omega, vTl, wTl, htlNL, htlTVR, by simp⟩
@@ -8311,9 +8349,10 @@ theorem vCodec_read_tag2_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
               obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e16'
               obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eR (by simp; rfl)
               have hpaySub : n % 64 - 32 = n % 32 := by omega
-              obtain ⟨rfl, hTailRes⟩ := vCodec_read_tag_tail_bwd_tvr fc L hqD hnilD hconsD hCodecS
+              obtain ⟨hBounds, rfl, hTailRes⟩ := vCodec_read_tag_tail_bwd_tvr fc L hqD hnilD hconsD hCodecS
                 hBaseD hHFBwd hPrepAddS hu8 hVC (qVal := n % 32) (hVal := 16) (by omega) (by omega) htlNL htlTVR
                 (by simpa using calTail)
+              refine ⟨⟨by omega, fun _ => by rw [hpaySub]; exact hBounds⟩, ?_⟩
               simp only [decodeTagN2Nat, hlt32, ↓reduceIte, hpaySub]
               cases hdec : decodeTagNTailNat (n % 32) 16 _ with
               | none =>
@@ -8361,7 +8400,7 @@ theorem vCodec_read_tag4_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
     (hNL : FirNatListVal cNil.key cCons.key ns fv)
     (htvr : TypedBackward.TVR P cert (scanFeatures P) hD (.data dByte) fv wIn)
     (ev : EvalFnN wD dSub (vCodecQual d "read_tag4") [wIn] hD r hD') :
-    hD' = hD ∧
+    TagN4Bounds ns ∧ hD' = hD ∧
     match decodeTagN4Nat ns with
     | some (flag, v, restNs) =>
       flag < 16 ∧ v < CodecPrimSpec.u64Limit ∧
@@ -8378,7 +8417,7 @@ theorem vCodec_read_tag4_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
     | nil _ =>
       have hfS : [("s", wIn)].find? (·.1 == "s") = some ("s", wIn) := by simp
       obtain ⟨rfl, rfl⟩ := fail5_bwd_sb hfS evF
-      exact ⟨rfl, rfl⟩
+      exact ⟨trivial, rfl, rfl⟩
   · cases hNL with
     | cons _ htlNL =>
       cases evC with
@@ -8459,7 +8498,7 @@ theorem vCodec_read_tag4_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
             have hpay : n % 16 = n % 8 := by omega
             have hvLt : n % 16 < natLimit := by unfold natLimit; omega
             have hvU64 : n % 16 < CodecPrimSpec.u64Limit := by unfold CodecPrimSpec.u64Limit; omega
-            refine ⟨rfl, ?_⟩
+            refine ⟨⟨by omega, fun h => (h hlt8).elim⟩, rfl, ?_⟩
             simp only [decodeTagN4Nat, hlt8, ↓reduceIte, CodecPrimSpec.split56_of_lt hvLt]
             rw [hpay]
             exact ⟨by omega, by omega, vTl, wTl, htlNL, htlTVR, by simp⟩
@@ -8477,9 +8516,10 @@ theorem vCodec_read_tag4_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
               obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e4''
               obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eR (by simp; rfl)
               have hpaySub : n % 16 - 8 = n % 8 := by omega
-              obtain ⟨rfl, hTailRes⟩ := vCodec_read_tag_tail_bwd_tvr fc L hqD hnilD hconsD hCodecS
+              obtain ⟨hBounds, rfl, hTailRes⟩ := vCodec_read_tag_tail_bwd_tvr fc L hqD hnilD hconsD hCodecS
                 hBaseD hHFBwd hPrepAddS hu8 hVC (qVal := n % 8) (hVal := 4) (by omega) (by omega) htlNL htlTVR
                 (by simpa using calTail)
+              refine ⟨⟨by omega, fun _ => by rw [hpaySub]; exact hBounds⟩, ?_⟩
               simp only [decodeTagN4Nat, hlt8, ↓reduceIte, hpaySub]
               cases hdec : decodeTagNTailNat (n % 8) 4 _ with
               | none =>

@@ -1,12 +1,12 @@
 # Documentation guide
 
 This guide indexes current contracts, plans and evidence. At Release 0.5.0
-(Lean `4.34.1`, `0` native externs, `4` required Nix checks, `9,437` proof +
-`641` grounding + `339` target-statement axiom fences, `94/94` `RootUse`
+(Lean `4.34.1`, `0` native externs, `4` required Nix checks, `9,446` proof +
+`641` grounding + `342` target-statement axiom fences, `94/94` `RootUse`
 capstones), the scalar, general plain-RC, `--opt`, `--bignat`, and `--stdin`
 recheck pipelines (`ixcc check-cert --stdin`, `ixcc verify-exe`), closed-world
-defunctionalisation (P8), Phase B `IxMP` (`mulFast`), standalone certified EP1
-STARK verifier ELF (`34.76 ms` median) with Route D `IxCCCorrect.Ep1Bridge`,
+defunctionalisation (P8), Phase B `IxMP` (`mulFast`), the Route D checker
+`IxCCCorrect.Ep1Bridge.Shipped`,
 certified-kernel front end, and `IxCCGrounding` are implemented. Documents for
 the retired pipeline, the Ixby backend and the Stage2 fixture are on branch
 `jcb/ixby-archive` of the pre-merge `argumentcomputer/Compilatr.ix` repository.
@@ -43,8 +43,8 @@ unless a line says so.
 - [Certification](certification-design.md): grounding IxCC in Ixon and IxCK:
   the chain link by link, the premises discharged by proofs, the spine's
   milestones, the first grounded fragment, and the earlier items CD1–CD4.
-- [EP1 bridge](ep1-bridge.md): Route D design and theorems from the certified
-  EP1 verifier binary to CertiFRI soundness (`IxCCCorrect.Ep1Bridge`).
+- [EP1 bridge](ep1-bridge.md): Grounded stdin theorem checker, balanced verifier recipe,
+  and external key and claim checks.
 - [Evaluator interface](evaluator-interface.md): SrcEval as a versioned
   contract and the Src image, what the Aiur evaluator route needs first.
 - [Hardening](hardening-design.md): resource bounds for the verifier against
