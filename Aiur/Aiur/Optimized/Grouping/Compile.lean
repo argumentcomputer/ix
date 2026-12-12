@@ -321,24 +321,33 @@ private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privSet : St
       singletonsRev := [k] :: singletonsRev
   let eligible := eligibleRev.reverse
   if eligible.length < 2 then return (List.range n).map fun k => [k]
-  -- Pack deg-2 and wider lookups first so compatible partners join them.
+  -- Pack live deg-2 and wider lookups first so compatible partners join them,
+  -- and place identically-zero (`origEn = 0`) sends last so they are absorbed
+  -- into same-or-wider live buckets for free rather than spawning all-zero slots.
+  let isDead (k : Nat) : Bool := (origArr[k]?.getD emptyLk).enable.simplify == .const 0
   let sortedElig := eligible.mergeSort fun a b =>
-    if a.2.1 != b.2.1 then a.2.1 > b.2.1
+    let da := isDead a.1
+    let db := isDead b.1
+    if da != db then !da
+    else if a.2.1 != b.2.1 then a.2.1 > b.2.1
     else if a.2.2.2 != b.2.2.2 then a.2.2.2 > b.2.2.2
     else a.1 ≤ b.1
   let mut buckets : Array (List (Nat × Nat × Nat × Nat)) := #[]
   for item in sortedElig do
     let k := item.1
     let ek := (origArr[k]?.getD emptyLk).enable
+    let deadK := isDead k
     let mut bestIdx : Option Nat := none
     let mut bestScore : Nat × Nat := (0, 0)
     for bIdx in List.range buckets.size do
       let b := buckets[bIdx]?.getD []
-      let compat := b.all fun prev =>
-        let ep := (origArr[prev.1]?.getD emptyLk).enable
-        ctx.isExcl ep ek && ctx.isExcl ek ep
+      let curMaxW := b.foldl (fun acc x => max acc x.2.2.2) 0
+      let compat :=
+        (!deadK || item.2.2.2 ≤ curMaxW) &&
+        b.all fun prev =>
+          let ep := (origArr[prev.1]?.getD emptyLk).enable
+          ctx.isExcl ep ek && ctx.isExcl ek ep
       if compat then
-        let curMaxW := b.foldl (fun acc x => max acc x.2.2.2) 0
         let newMaxW := max curMaxW item.2.2.2
         let extraW := newMaxW - curMaxW
         let hasDeg2 := if b.any (fun x => x.2.1 ≥ 2) then 0 else 1
@@ -362,10 +371,11 @@ private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privSet : St
     if ks.length ≤ 1 then
       finalBucketsRev := ks :: finalBucketsRev
     else
+      let hasLive := b.any fun x => !isDead x.1
       let hadDeg2 := b.any fun x => x.2.1 ≥ 2
       let mergedDeg := b.foldl (fun acc x => max acc x.2.2.1) 0
       let profitable := hadDeg2 || mergedDeg ≤ 1 || ks.length ≥ 3
-      let certOK := profitable &&
+      let certOK := hasLive && profitable &&
         ctx.allPairwiseExcl (ks.map fun k => (origArr[k]?.getD emptyLk).enable)
       if certOK then
         finalBucketsRev := ks :: finalBucketsRev

@@ -783,17 +783,17 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
       let is_grouped = group.members.len() > 1;
       group_lookups.push((is_grouped, group.receive.as_slice()));
       for send in &group.sends {
-        if let Some(Polynomial::Const(tag)) = send.args.first()
-          && send.enable != Polynomial::Const(zero_word)
-        {
-          let tag = field
-            .try_to_u64(field.from_word(*tag))
-            .map_err(|err| format!("invalid group send channel tag: {err}"))?;
-          if tag != CALL_CHANNEL_TAG && tag != ROM_CHANNEL_TAG {
-            return Err("group send has invalid channel tag".into());
+        if send.enable != Polynomial::Const(zero_word) {
+          if let Some(Polynomial::Const(tag)) = send.args.first() {
+            let tag = field
+              .try_to_u64(field.from_word(*tag))
+              .map_err(|err| format!("invalid group send channel tag: {err}"))?;
+            if tag != CALL_CHANNEL_TAG && tag != ROM_CHANNEL_TAG {
+              return Err("group send has invalid channel tag".into());
+            }
           }
+          group_lookups.push((is_grouped, send.args.as_slice()));
         }
-        group_lookups.push((is_grouped, send.args.as_slice()));
       }
     }
     check_constant_prefix_lookup_arities(
