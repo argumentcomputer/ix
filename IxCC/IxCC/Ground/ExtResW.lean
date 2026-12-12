@@ -72,7 +72,7 @@ def groundCheckExtResW (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.R
       else
         .error "resultCanon: the environment does not store the result type's canonical facts"
     | none, _ => .error "resultType: the root's declared result is not a first-order data type"
-    | _, none => .error "resultType: the program has neither a Prod constructor nor a ByteArray or Array result"
+    | _, none => .error "resultType: the program has no Nat, Prod, ByteArray or Array constant to build the result schema from"
 
 /-- `groundCheckExtResW` with the reading facts at the result type it returns and erasure's
 unboxing check at every listed width. -/
