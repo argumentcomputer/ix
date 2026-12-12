@@ -249,7 +249,6 @@ private theorem ctorInfo_ofKey_fields {table : List Lam.CtorInfo} {c : Key.CtorK
 namespace RcReplay
 
 open IxCC.Cfg.Rc.Proof.Array (arr_accepted_init)
-open IxCC.Cfg.Rc.Public.Spec (accepted_init)
 open IxCC.Rt.Rc.Array (ListLayout)
 open IxCC.Rt.Rc (maxClass)
 
@@ -1077,6 +1076,8 @@ theorem soundUnified_bytes_at {cfg : Config} {P : Src.Program} {c : Cert} {ll : 
       bytesListEntry_sim_fir hf harr hw hlow0 hsf hsf1
         (hNilKey.symm ▸ hNilK) hNilNN hNilTag hNilAr hNilFl
         (hConsKey.symm ▸ hConsK) hConsNN hConsTag hConsAr hConsFl hConsNobj hConsNsc hConsFk
+        (by rw [hNilKey]; exact fun h => Key.CtorKey.noConfusion h)
+        (by rw [hConsKey]; exact fun h => Key.CtorKey.noConfusion h)
         rfl hctxLo hready0 hextent hlayBs
     have hFirX86 : Behaviour.Refines (ViewedArrFirRel a.front 0)
         (behaviour fun k => Fir.run a.front.fir k fn [firByteList nilInfo consInfo bs])
@@ -2037,6 +2038,8 @@ theorem soundOptRc_bytes_at {cfg : Config} {P : Src.Program} {cert : RcOptReplay
       bytesListEntry_sim_fir hf harr hw hlow0 hsf hsf1
         (hNilKey.symm ▸ hNilK) hNilNN hNilTag hNilAr hNilFl
         (hConsKey.symm ▸ hConsK) hConsNN hConsTag hConsAr hConsFl hConsNobj hConsNsc hConsFk
+        (by rw [hNilKey]; exact fun h => Key.CtorKey.noConfusion h)
+        (by rw [hConsKey]; exact fun h => Key.CtorKey.noConfusion h)
         rfl hctxLo hready0 hextent hlayBs
     have hFirX86 : Behaviour.Refines (RcReplay.ViewedArrFirRel a.front 0)
         (behaviour fun k => Fir.run a.front.fir k fn [firByteList nilInfo consInfo bs])

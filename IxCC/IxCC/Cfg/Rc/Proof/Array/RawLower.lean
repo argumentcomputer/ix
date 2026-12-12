@@ -3970,6 +3970,7 @@ private theorem liveArrKind_of_arrCell_body {H : Own.Heap} {addresses : AddressM
   | ctor hne _ _ => exact absurd harr hne
   | arr hctorEq _ k _ _ _ hac _ =>
     exact ⟨hctorEq, k, LiveArrKind.of_arrCell ha hac⟩
+  | nat _ _ _ _ _ hnc => cases hnc
 
 /-- **`ValRepOk_liveArrKind`**: a non-empty array location `.loc l` satisfying `ValRepOk` at
 `.arr e len` has physical header kind `Cfg.Rc.Raw.shapeElemKindToRt e.elemKind`! -/

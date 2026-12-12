@@ -13,21 +13,6 @@ def sourceStageRel (config : Rt.Config) (P : Program) (pairs : List (Nat × Cfg.
   ∃ pruned, Lir.StateRel (sourcePruneLabels P pairs) source pruned ∧
     Lir.StateRel (sourceSplitLabels config P pairs) pruned target
 
-theorem accepted_source_stages {config : Rt.Config} {F : Fir.Program}
-    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (accepted : Public.lower config F bodies P borrows uniqs = .ok lowered) :
-    ∃ main pairs funcs,
-      consumeAll P = .ok pairs ∧
-      Rt.Lower.functions (tablesOf P pairs) (consumed P pairs) (rootsOf config P)
-        (List.range P.base.size) = .ok funcs ∧
-      funcs.length = P.base.size ∧
-      Sem.LockStep (Lir.semStep (sourceStage P (rawSource config P pairs) main))
-        (Lir.semStep (rawPublicProgram (layoutOf P) funcs main)) (sourceStageRel config P pairs funcs main) := by
-  obtain ⟨main, pairs, funcs, consuming, lowering, length, _, _⟩ := accepted_split accepted
-  refine ⟨main, pairs, funcs, consuming, lowering, length, ?_⟩
-  exact (source_raw_pruned lowering main).lockStep.comp (source_pruned_split lowering main).lockStep
-
 theorem sourceStageRel_memory {config : Rt.Config} {P : Program}
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func} {main : Nat}
     {source target : Lir.State} (related : sourceStageRel config P pairs funcs main source target) :

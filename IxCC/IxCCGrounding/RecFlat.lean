@@ -64,7 +64,7 @@ theorem getAppArgs_inst (ks : List LevelParam) (us : List Level) : ∀ e : KExpr
 
 section Sem
 
-variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv}
+variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {strict : Bool}
 
 /-- **β through a `λ`-telescope whose domains are a `∀`-telescope's** (the binder data may
 differ: β does not read them). -/
@@ -250,15 +250,15 @@ variable {M : Model V env} {p : IxCC.Src.Program} {κ : CId → KKey} {lpsOf : C
   {Ok : CId → IxCC.Src.Levels → Prop}
 
 theorem relSlots_append : ∀ {a b : List IxCC.Src.Slot} {A B : List V},
-    RelSlots M p κ lpsOf S Ok a A → RelSlots M p κ lpsOf S Ok b B →
-      RelSlots M p κ lpsOf S Ok (a ++ b) (A ++ B)
+    RelSlotsS strict M p κ lpsOf S Ok a A → RelSlotsS strict M p κ lpsOf S Ok b B →
+      RelSlotsS strict M p κ lpsOf S Ok (a ++ b) (A ++ B)
   | [], _, _, _, ha, hb => by cases ha; exact hb
   | _ :: _, _, _, _, ha, hb => by
     cases ha with
     | cons hs h' => exact .cons hs (relSlots_append h' hb)
 
 theorem relSlots_reverse : ∀ {ss : List IxCC.Src.Slot} {Xs : List V},
-    RelSlots M p κ lpsOf S Ok ss Xs → RelSlots M p κ lpsOf S Ok ss.reverse Xs.reverse
+    RelSlotsS strict M p κ lpsOf S Ok ss Xs → RelSlotsS strict M p κ lpsOf S Ok ss.reverse Xs.reverse
   | [], _, h => by cases h; exact .nil
   | _ :: _, _, h => by
     cases h with

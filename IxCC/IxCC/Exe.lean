@@ -81,6 +81,13 @@ def build (a : Artifact) (layout : X86.Exe.Layout := {}) :
   | .ok c => pure ⟨i, c⟩
   | .error e => throw (err "exe.write" e.render)
 
+/-- Build and check the executable of a plain-RC artifact's first root with `layout`: `build` on
+its projection (`RcReplay.Artifact.toRecheckArtifact`), which keeps the artifact's source, roots
+and object, the only fields `build` reads. -/
+def buildRc (c : RcReplay.Cert) (a : RcReplay.Artifact) (layout : X86.Exe.Layout := {}) :
+    Except Err ((i : X86.Exe.Input) × X86.Exe.Certified i) := do
+  build (← a.toRecheckArtifact c) layout
+
 
 /-! ## Numeric state machines (`--machine`) -/
 

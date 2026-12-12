@@ -27,7 +27,7 @@ import IxCC.Fir.Proof.Unfold
 /-! # Certified RC Array Control-Flow Step Lemmas (`ControlSteps.lean`)
 
 Proves all control-flow and terminal `ArrPhysicalCode` step lemmas for the certified RC array
-route (`ArrayNative.lower` / `ArrayPublic.lower`) with width-indexed raw scalars and static
+route (`ArrayPublic.lower`) with width-indexed raw scalars and static
 `ElemKind` arrays:
 * Section 0: Shape & representation helpers for args, params, returns, and join jumps.
 * Section 1: Terminals & join declaration (`arr_physical_return`, `arr_physical_trap`,
@@ -1007,9 +1007,10 @@ theorem arr_compatible_dispatches {T : Rt.Lower.Tables} {H : Own.Heap}
         · simp [ha] at hc
         · simp only [ha, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Own.Cell.live.injEq] at hc
           obtain ⟨rfl, rfl, rfl⟩ := hc
-          rcases (hheap l rc0 m0 b0 h0).1 with ⟨hcok, hfl⟩ | ⟨harr, _⟩
+          rcases (hheap l rc0 m0 b0 h0).1 with ⟨hcok, hfl⟩ | ⟨harr, _⟩ | ⟨nb, hnatB, _⟩
           · exact ⟨hcok, hfl, fun _ hu => nomatch hu⟩
           · exfalso; rw [harr] at ha; simp [Fir.arrInfo] at ha
+          · exfalso; rw [hnatB] at ha; simp [Own.natBody, Own.natInfo] at ha
   have hacMask : ∃ fs', v.asCtor T.known Hmask = some (key, fs') := by
     cases v with
     | lit l =>
@@ -1159,6 +1160,7 @@ theorem arr_dynamic_switch {T : Rt.Lower.Tables} {f : Fir.FunId} {lp : Lir.Progr
       obtain ⟨_, slot, _, _, placed, hlc⟩ := hready.idle.live_slot hcell'
       have equal : slot.address = wx := Option.some.inj (placed.symm.trans hrel)
       cases hlc with
+      | nat _ _ _ _ _ hnc => cases hnc
       | arr hctorArr _ _ _ _ _ =>
         exfalso; exact hneArr (by rw [hctorArr]; rfl)
       | ctor _ _ hcellAt =>

@@ -31,7 +31,7 @@ Proves:
 3. **Non-Vacuous Certified-Compilation Admission (`AdmittedRing0Sip` & `verifyRing0Sip_sound`)**:
    `AdmittedRing0Sip sip P` explicitly binds the parsed certificate `cert` and
    the rechecked artifact `a` (`Recheck.run` / `Recheck.runWithContracts` /
-   `Recheck.RcReplay.run`), `Recheck.front`, `CompileClaim.rootParamsAllNat`,
+   `Recheck.RcReplay.runUnified`), `Recheck.front`, `CompileClaim.rootParamsAllNat`,
    `root.ty = some (sig, ty)`, `sip.driver.CanonicalOk a.backend.encoded.text.size`,
    `Sem.Refines`, and `Ring0Safety`.
 4. **Admitted-SIP Absence of Faults**:
@@ -83,7 +83,7 @@ theorem step_rip_inText (D : X86.Driver) {text : ByteArray} {state next : X86.By
 3. Any `ByteEval.step` executes at `state.rip` inside `D.inText output.text.size`.
 Note: `ret` is an indirect control transfer that pops its return address
 from `[rsp]`; return-slot integrity is guaranteed by the backend frame simulation
-(`Recheck.sound` / `RcReplay.sound`). -/
+(`Recheck.sound` / `RcReplay.soundUnified`). -/
 theorem stream_check_cfi (D : X86.Driver) {program : X86.Program}
     {output : X86.Encode.Output} {externals : X86.Stream.ExternalTargets}
     (hcheck : X86.Stream.check program output externals = true)
@@ -1036,7 +1036,7 @@ structure Ring0Safety (sip : Ring0Sip) (Covered : (Nat × List Nat) → Prop) (c
 /-- **Strong Non-Vacuous Ring-0 Certified-Compilation Admission Proposition**:
 Explicitly binds the parsed certificate `cert` and the rechecked artifact `a`
 produced by `Recheck.run` (for `.immortal`), `Recheck.runWithContracts` (for `.zeroRc`),
-or `Recheck.RcReplay.run` (for `.plainRc`) on `P`, pinning `checkedProg`, `view`,
+or `Recheck.RcReplay.runUnified` (for `.plainRc`) on `P`, pinning `checkedProg`, `view`,
 `GoesWrong`, `program`, `encoded`, and `linked := a.linked sip.driver` directly
 to `a` and establishing `sip.driver.CanonicalOk a.backend.encoded.text.size`
 and `Sem.Refines a.front.source (a.linked sip.driver)`. -/

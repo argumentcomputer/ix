@@ -33,7 +33,7 @@ envBytes ─decode─→ ─kernel acceptance, N5 modes─→ ─hints derived, 
 ```
 
 **The certificate is an internal value.** `compile` is the deterministic producer
-followed by the certificate checker (`Recheck.run` or `RcReplay.run`, behind Stage A
+followed by the certificate checker (`Recheck.run` or `RcReplay.runUnified`, behind Stage A
 and the definition assertions: `checkZero`, `checkPlain`). The executable is built
 from the artifact the checker made, never from anything the producer computed, so
 `compile … = .ok out` implies that the checker accepted a certificate for the
@@ -259,7 +259,7 @@ def checkZero (cfg : Config) (inp : Input) (cert : Recheck.Cert) : Except Err Re
   DefAsserts.runWithReading cfg inp.program inp.kernel.rd cert
 
 /-- **The certificate checker on a plain-RC certificate**: Stage A, the replay
-(`RcReplay.run`), the definition assertions, and the artifact in the immortal
+(`RcReplay.runUnified`), the definition assertions, and the artifact in the immortal
 replay's shape. -/
 def checkPlain (cfg : Config) (inp : Input) (cert : RcReplay.Cert) :
     Except Err (RcReplay.Artifact × Recheck.Artifact) := do
@@ -546,7 +546,7 @@ def checkShapeZero (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert :
   else if SrcShape.certOk a.src sc then
     if SrcShape.rootOk a.front sc 0 n then .ok sc
     else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters")
+      s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc 0 n}")
   else
     .error (shapeErr "shape.cert" "the shape certificate does not check")
 
@@ -561,7 +561,7 @@ def checkShapeRc (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape
   else if SrcShape.certOk a.front.src sc then
     if SrcShape.rcDataRootOk a.front sc 0 n then .ok sc
     else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat or first-order data root of the plain-RC shape certificate at {n} parameters")
+      s!"root 0 is not a Nat or first-order data root of the plain-RC shape certificate at {n} parameters: {SrcShape.natRootMiss a.front.src sc 0 n}")
   else
     .error (shapeErr "shape.cert" "the shape certificate does not check")
 
@@ -588,7 +588,7 @@ def checkShapeZeroT (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert 
   else if SrcShape.certOkT a.src sc then
     if SrcShape.rootOk a.front sc 0 n then .ok sc
     else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat or enumeration root of the trap-allowing shape certificate at {n} parameters")
+      s!"root 0 is not a Nat or enumeration root of the trap-allowing shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc 0 n}")
   else
     .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
 
@@ -603,7 +603,7 @@ def checkShapeRcT (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShap
   else if SrcShape.certOkT a.front.src sc then
     if SrcShape.rcDataRootOk a.front sc 0 n then .ok sc
     else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat or first-order data root of the plain-RC trap-allowing shape certificate at {n} parameters")
+      s!"root 0 is not a Nat or first-order data root of the plain-RC trap-allowing shape certificate at {n} parameters: {SrcShape.natRootMiss a.front.src sc 0 n}")
   else
     .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
 

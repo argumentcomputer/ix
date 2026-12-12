@@ -1030,7 +1030,7 @@ private theorem unified_step_packed_leaf {P : Program} {fn : FunId} (hfn : P.fun
     {slot : Slot} {idx : Nat} (hidx : slots[idx]? = some slot) (hsk : slot.kind = .live l)
     (ha : addresses l = some slot.address)
     (hac : ArrCell mem slot.address 1 slot.cls cap (.packed w) xs)
-    (hwords : ListRel (arrElemRel addresses (.packed w)) body.fields xs) :
+    (hsc : ∀ k, refsIn k body.fields = 0) :
     ∃ mem' slots' lists',
       UnifiedReleaseInvariant (setCell heap l .dead) addresses mem' external none frames
         context base bump limit slots' lists' ∧
@@ -1061,7 +1061,6 @@ private theorem unified_step_packed_leaf {P : Program} {fn : FunId} (hfn : P.fun
       have := hac.shell.aligned; omega
     have hbit0 : (slot.address &&& 1) = 0 := UInt64.toNat_inj.mp (by simpa using hbit)
     simp [Cond.holds, Width.truncate, Width.mask, hbit0]
-  have hsc : ∀ k, refsIn k body.fields = 0 := arrElemRel_packed_refsIn hwords
   have hl : l < heap.size := (Array.getElem?_eq_some_iff.mp hc).1
   have hcb := h.context_before
   have hcf := h.context_fit
@@ -2674,11 +2673,37 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                             have : w' = firstW := Option.some.inj (hw'.symm.trans hfw)
                             subst this; exact ⟨he1', he2'⟩) (fun hc' => by cases hc')
                           exact ⟨e'', hs1.trans hs2⟩
+                    | nat n hbody cap limbs hlc _ =>
+                      obtain ⟨mem', slots', lists', hinv', hprot, htag1, hsc, hstep⟩ :=
+                        unified_step_packed_leaf hfn hinv hc hidx hsk ha hlc.cell
+                          (fun k => by simp [hbody, Own.natBody, refsIn])
+                      have hmlt : mass (setCell heap l .dead) < m :=
+                        Nat.lt_of_lt_of_le (mass_free_lt hc) hm
+                      obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=
+                        ihm _ hmlt _ _ mem' none frames slots' lists' (Nat.le_refl _)
+                          (Nat.le_refl _) hinv' (fun _ hc' => by cases hc')
+                      have hdropEq : dropAll (setCell heap l .dead) (body.fields ++ unifiedCursorTokens frames) =
+                          dropAll (setCell heap l .dead) (unifiedCursorTokens frames) := by
+                        apply dropAll_sameRefs (balance_free hc hinv.balance)
+                        intro k; simp [refsIn_append, hsc k]
+                      refine ⟨heap'', mem'', slots'', lists'', 1 + ch, ?_, hinv'',
+                        hprot.trans hprot',
+                        htag1.trans_drop (fun _ _ _ _ hc' => dropAll_live_of_live hdrop hc') htag2,
+                        fun rest e h1 _ => ?_⟩
+                      · have hrel : releaseOne heap (.loc l) (unifiedCursorTokens frames) =
+                            some (setCell heap l .dead, body.fields ++ unifiedCursorTokens frames) := by
+                          simp [releaseOne, hc]
+                        rw [Option.toList_some, List.cons_append, List.nil_append, dropAll, hrel]
+                        dsimp only; rw [hdropEq]; simpa using hdrop
+                      · obtain ⟨he1, he2⟩ := h1 _ slots[idx].address rfl ha
+                        obtain ⟨e', he8', hs1⟩ := hstep rest e he1 he2
+                        obtain ⟨e'', hs2⟩ := hrest rest e' (fun _ _ hc' => by cases hc') (fun _ => he8')
+                        exact ⟨e'', hs1.trans hs2⟩
                     | arr hctor hne k _ cap xs hac hwords =>
                       cases k with
                       | packed pw =>
                         obtain ⟨mem', slots', lists', hinv', hprot, htag1, hsc, hstep⟩ :=
-                          unified_step_packed_leaf hfn hinv hc hidx hsk ha hac hwords
+                          unified_step_packed_leaf hfn hinv hc hidx hsk ha hac (arrElemRel_packed_refsIn hwords)
                         have hmlt : mass (setCell heap l .dead) < m :=
                           Nat.lt_of_lt_of_le (mass_free_lt hc) hm
                         obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=

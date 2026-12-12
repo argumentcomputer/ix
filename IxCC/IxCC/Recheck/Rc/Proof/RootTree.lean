@@ -1,5 +1,4 @@
 import IxCC.Recheck.Proof.RootShape
-import IxCC.Recheck.Rc.Proof.Roots
 import IxCC.Recheck.Rc.Proof.SourceSound
 import IxCC.Recheck.Rc.Proof.Parts
 import IxCC.Recheck.Rc.Proof.UnifiedSound
@@ -341,49 +340,6 @@ theorem discover_treeView {p : Src.Program} {C : Cfg.Program} {c : Src.CId}
 
 namespace RcReplay
 
-theorem runFront_ctors {cfg : Config} {P : Src.Program} {cert : Cert} {f : Front}
-    (h : runFront cfg P cert = .ok f) : f.cfg.base.ctors = f.anf.ctors := by
-  obtain ⟨-, -, -, ⟨rawFir, hfir, hsink⟩, -, hgen, -⟩ := runFront_spec h
-  have ht : f.cfg.base.ctors = f.fir.ctors := congrArg Own.Tables.ctors (Cfg.Rc.generate_tables hgen)
-  rw [ht, ← hsink]
-  exact (Own.Plain.FirOpt.run_ctors rawFir).trans (Fir.Proof.lower_fields hfir).2.2.1
-
-theorem runFront_boolKnown {cfg : Config} {P : Src.Program} {cert : Cert} {f : Front}
-    (h : runFront cfg P cert = .ok f) :
-    f.cfg.base.known.boolFalse = f.src.known.boolFalse.map .src ∧
-      f.cfg.base.known.boolTrue = f.src.known.boolTrue.map .src := by
-  obtain ⟨-, ⟨st, her⟩, hanf, ⟨rawFir, hfir, hsink⟩, -, hgen, -⟩ := runFront_spec h
-  have hkn : f.cfg.base.known = f.fir.known := congrArg Own.Tables.known (Cfg.Rc.generate_tables hgen)
-  have hk : f.cfg.base.known = f.lam.known := by
-    rw [hkn, ← hsink]
-    exact (Own.Plain.FirOpt.run_known rawFir).trans
-      ((Fir.Proof.lower_fields hfir).2.2.2.trans (anfOf_known hanf))
-  rw [hk, erase_known her]
-  exact ⟨rfl, rfl⟩
-
-/-- A root returning the pinned `Bool` has rows for both pinned `Bool`
-constructors in the plain-RC front half's Cfg table. -/
-theorem Front.boolRows {cfg : Config} {P : Src.Program} {cert : Cert} {f : Front}
-    (h : runFront cfg P cert = .ok f) {r : Nat} {addr : Ixon.Address} {c : Src.CId}
-    (hr : f.src.roots[r]? = some (addr, c)) (hb : BoolResult f.src c) {k : Src.CId}
-    (hk : f.src.known.boolFalse = some k ∨ f.src.known.boolTrue = some k) :
-    BoolRows f.src f.cfg.base := by
-  obtain ⟨-, ⟨st, her⟩, hanf, -, -, -, -⟩ := runFront_spec h
-  obtain ⟨rs, hrs, hrk⟩ := anfOf_ctors hanf
-  have hct : f.cfg.base.ctors = f.lam.ctors ++ rs := (runFront_ctors h).trans hrs
-  have hroot : (addr, c) ∈ f.src.roots := List.mem_of_getElem? hr
-  have wf := Lam.Erase.Proof.erase_progWF her
-  obtain ⟨F, T, hF, hT⟩ : ∃ F T, f.src.known.boolFalse = some F ∧ f.src.known.boolTrue = some T := by
-    rcases hk with hk | hk
-    · obtain ⟨_, _, _, _, _, _, t, ht, _⟩ := wf.boolFalse hk
-      exact ⟨k, t, hk, ht⟩
-    · obtain ⟨_, _, _, _, _, _, f', hf', _⟩ := wf.boolTrue hk
-      exact ⟨f', k, hf', hk⟩
-  unfold BoolRows boolRows?
-  rw [hF, hT, hct]
-  simp only [Bool.and_eq_true, ofKey_append_src hrk]
-  exact ⟨erase_boolRow her hroot hb (.inl hF), erase_boolRow her hroot hb (.inr hT)⟩
-
 private theorem resultTy_ne_arr {p : Src.Program} {c : Src.CId} {t : Rt.FoTy} : resultTy p c ≠ some (.arr t) := by
   unfold resultTy
   split
@@ -429,109 +385,6 @@ theorem treeView_flat (T : List Lam.CtorInfo) (sig : Rt.Sig) (ty : Rt.FoTy) {o :
           | nil => simp [h, Rt.Rc.Procs.Readback.fieldsView]
           | cons t ts => simp [h, Rt.Rc.Procs.Readback.fieldsView]
 
-/-- **Totality at a plain-RC root, through the view.** At root `r` of the
-plain-RC front half, naming constant `c`, with a readback type, the view
-accepts every observation of `c`'s `PlainShape`. -/
-theorem Front.view_plainShape {cfg : Config} {P : Src.Program} {cert : Cert} {f : Front}
-    (h : runFront cfg P cert = .ok f) {r : Nat} {addr : Ixon.Address} {c : Src.CId}
-    (hr : f.src.roots[r]? = some (addr, c)) {sig : Rt.Sig} {ty : Rt.FoTy}
-    (hty : f.tys r = some (sig, ty)) {o : Obs} (hs : PlainShape f.src c o) :
-    ∃ w, f.view r (some o) = some (some w) := by
-  have hty' : rootTy f.src f.cfg.base c = some (sig, ty) := by
-    simpa [Front.tys, hr] using hty
-  have hct := runFront_ctors h
-  unfold PlainShape at hs
-  cases hrt : resultTy f.src c with
-  | none =>
-    rw [hrt] at hs
-    have hd : Readback.discover f.src f.cfg.base c = .ok (sig, ty) := by
-      simp only [rootTy, hrt] at hty'
-      cases hdisc : Readback.discover f.src f.cfg.base c with
-      | error e => rw [hdisc] at hty'; cases hty'
-      | ok v => rw [hdisc] at hty'; cases hty'; rfl
-    obtain ⟨w, hw⟩ := discover_treeView hd hs
-    refine ⟨w, ?_⟩
-    rw [hct] at hw
-    simp only [Front.view, treeViewOf, hty, Option.bind_some, hw, Option.map_some]
-  | some t =>
-    rw [hrt] at hs
-    -- the `Nat` and pinned-`Bool` routes: field-less, as on the immortal path
-    have hview : CompileClaim.isImmortalViewType sig ty = true := by
-      cases t with
-      | arr _ => exact absurd hrt resultTy_ne_arr
-      | nat =>
-        simp only [rootTy, hrt, Option.some.injEq, Prod.mk.injEq] at hty'
-        obtain ⟨rfl, rfl⟩ := hty'
-        rfl
-      | ind i =>
-        simp only [rootTy, hrt, Option.some.injEq, Prod.mk.injEq] at hty'
-        obtain ⟨rfl, rfl⟩ := hty'
-        have : i = 0 := by
-          unfold resultTy at hrt
-          split at hrt
-          · split at hrt
-            · split at hrt
-              · cases hrt
-              · split at hrt
-                · cases hrt; rfl
-                · cases hrt
-            · cases hrt
-          · cases hrt
-        subst this
-        exact isImmortalViewType_boolSig _
-    have hb : BoolResult f.src c → BoolRows f.src f.cfg.base := fun hB => by
-      cases hs with
-      | bool _ _ _ hk => exact Front.boolRows h hr hB hk
-      | nat n hN hres =>
-        obtain ⟨B, _, hBN, hres'⟩ := hB
-        rw [hres] at hres'
-        cases hres'
-        exact absurd hN hBN
-      | word _ hres hhead hIB _ _ =>
-        obtain ⟨B, hB, _, hres'⟩ := hB
-        rw [hres] at hres'
-        cases hres'
-        simp only [Src.Term.spine, Src.Term.spine.go, Src.Term.const.injEq] at hhead
-        obtain ⟨rfl, -⟩ := hhead
-        exact absurd hB hIB
-      | enum hres hhead hIN hIB _ _ _ =>
-        obtain ⟨B, hB, _, hres'⟩ := hB
-        rw [hres] at hres'
-        cases hres'
-        simp only [Src.Term.spine, Src.Term.spine.go, Src.Term.const.injEq] at hhead
-        obtain ⟨rfl, -⟩ := hhead
-        exact absurd hB hIB
-    obtain ⟨w, hw, -⟩ := tagify_resultShape hty' hview (runFront_boolKnown h) hs hb
-    have htree : Rt.Rc.Procs.Readback.treeView f.anf.ctors sig ty o =
-        Rt.tagify f.anf.ctors sig ty o :=
-      treeView_flat _ _ _ (by
-        cases hs with
-        | nat n _ _ => exact .inl ⟨n, rfl⟩
-        | word n _ _ _ _ _ => exact .inl ⟨n, rfl⟩
-        | bool _ _ _ _ => exact .inr ⟨_, rfl⟩
-        | enum _ _ _ _ _ _ => exact .inr ⟨_, rfl⟩)
-    refine ⟨w, ?_⟩
-    rw [hct] at hw
-    simp only [Front.view, treeViewOf, hty, Option.bind_some, htree, hw, Option.map_some]
-
-/-- **The plain-RC view rejects only results off the root's shape.** At such a
-root, the plain-RC `GoesWrong` holds only if SrcEval gets stuck or traps, or
-returns a result that is not of `c`'s `PlainShape`. -/
-theorem Front.goesWrong_plainShape {cfg : Config} {P : Src.Program} {cert : Cert} {f : Front}
-    (h : runFront cfg P cert = .ok f) {r : Nat} {addr : Ixon.Address} {c : Src.CId}
-    (hr : f.src.roots[r]? = some (addr, c)) {sig : Rt.Sig} {ty : Rt.FoTy}
-    (hty : f.tys r = some (sig, ty)) {ns : List Nat} (hgw : f.GoesWrong (r, ns)) :
-    (∃ k, (Lang.run (⟨f.src, f.checked⟩ : CheckedProgram) (r, ns) k).GoesWrong) ∨
-      ∃ k v, Lang.run (⟨f.src, f.checked⟩ : CheckedProgram) (r, ns) k = .ok v ∧
-        ¬ PlainShapeOpt f.src c (Lang.obs v) := by
-  obtain ⟨k, hk | ⟨v, hv, hnone⟩⟩ := hgw
-  · exact .inl ⟨k, hk⟩
-  · refine .inr ⟨k, v, hv, ?_⟩
-    rintro ⟨o, ho, hs⟩
-    obtain ⟨w, hw⟩ := Front.view_plainShape h hr hty hs
-    rw [ho, hw] at hnone
-    cases hnone
-
 /-- **At root 0 of plain-RC artifact `a` with root record `root`, the source
 goes wrong only off the root's shape**: SrcEval gets stuck or traps, or
 returns a result that is not of `root.const`'s `PlainShape`. -/
@@ -540,42 +393,6 @@ def RootWrongOffPlainShape (a : Artifact) (root : Root) : Prop :=
     (∃ k, (Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k).GoesWrong) ∨
       ∃ k v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k = .ok v ∧
         ¬ PlainShapeOpt a.front.src root.const (Lang.obs v)
-
-/-- **A plain-RC claim's inputs are covered** (`Recheck.covered_rootsOf_head`). -/
-theorem Artifact.covered_head {cfg : Config} {P : Src.Program} {cert : Cert}
-    {a : Artifact} (hrun : run cfg P cert = .ok a) {root : Root}
-    (hhead : a.roots.head? = some root) (hnat : CompileClaim.rootParamsAllNat a.front.src root = true)
-    {ns : List Nat} (hlen : ns.length = root.params) : a.front.Covered cert (0, ns) := by
-  rw [run_roots hrun] at hhead
-  exact Recheck.covered_rootsOf_head hhead hnat hlen
-
-/-- **The view's rejections at a plain-RC root.** For an artifact of
-`RcReplay.run` whose first root passes `checkPlainRcRoot`, the source goes
-wrong at that root only off the root's shape. -/
-theorem Artifact.goesWrong_plainRoot {cfg : Config} {P : Src.Program} {cert : Cert}
-    {a : Artifact} (hrun : run cfg P cert = .ok a) {root : Root}
-    (hhead : a.roots.head? = some root)
-    (hok : CompileClaim.checkPlainRcRoot a.front.src root = true) :
-    RootWrongOffPlainShape a root := by
-  intro ns hgw
-  have hf := (run_parts hrun).1
-  have hroots := run_roots hrun
-  rw [hroots, List.head?_eq_getElem?] at hhead
-  obtain ⟨j, addr, fx, fn, sym, hrow, hrty⟩ := rootsOf_get_const hhead
-  simp only [List.getElem?_zip_eq_some] at hrow
-  obtain ⟨-, hsrc0, -⟩ := hrow
-  simp only [CompileClaim.checkPlainRcRoot, Bool.and_eq_true] at hok
-  obtain ⟨-, hok⟩ := hok
-  cases hty : root.ty with
-  | none => rw [hty] at hok; cases hok
-  | some st =>
-    obtain ⟨sig, ty⟩ := st
-    have htys : a.front.tys 0 = some (sig, ty) := by
-      simp only [Front.tys, hsrc0, Option.bind_some]
-      rw [← hrty, hty]
-    exact Front.goesWrong_plainShape hf hsrc0 htys hgw
-
-/-! ## Unified plain-RC (`runFrontUnified` / `runUnified`) analogues -/
 
 theorem runFrontUnified_ctors {cfg : Config} {P : Src.Program} {cert : Cert}
     {ll : Rt.Rc.Array.ListLayout} {f : Front} (h : runFrontUnified cfg P cert ll = .ok f) :
@@ -750,6 +567,127 @@ theorem Artifact.goesWrong_plainRoot_unified {cfg : Config} {P : Src.Program} {c
       simp only [Front.tys, hsrc0, Option.bind_some]
       rw [← hrty, hty]
     exact Front.goesWrong_plainShape_unified hf hsrc0 htys hgw
+
+/-! ## The shape-restricted guarantees at a plain-RC root
+
+`Front.PlainShapeGoesWrong f c i`: the source goes wrong for the root's declared shape, that is it
+gets stuck or traps, returns a result off `c`'s `PlainShape`, or returns one the view rejects.
+At a root with a readback type the last case is contained in the second (the view accepts every
+result of the shape: `Front.view_plainShape_unified`), so going wrong for the shape is exactly
+getting stuck, trapping, or returning a result off the shape (`Front.plainShapeGoesWrong_iff`).
+`ShapeClaim` collects `soundUnified`'s first two clauses restated against it. -/
+
+/-- **The source goes wrong for root constant `c`'s shape** on input `i`. -/
+def Front.PlainShapeGoesWrong (f : Front) (c : Src.CId) (i : Nat × List Nat) : Prop :=
+  ∃ k, (Lang.run (⟨f.src, f.checked⟩ : CheckedProgram) i k).GoesWrong ∨
+    ∃ v, Lang.run (⟨f.src, f.checked⟩ : CheckedProgram) i k = .ok v ∧
+      (¬ PlainShapeOpt f.src c (Lang.obs v) ∨ f.view i.1 (Lang.obs v) = none)
+
+theorem Front.goesWrong_plainShapeGoesWrong {f : Front} {c : Src.CId} {i : Nat × List Nat}
+    (h : f.GoesWrong i) : f.PlainShapeGoesWrong c i := by
+  obtain ⟨k, hk | ⟨v, hv, hnone⟩⟩ := h
+  · exact ⟨k, .inl hk⟩
+  · exact ⟨k, .inr ⟨v, hv, .inr hnone⟩⟩
+
+/-- **Soundness on the root's shape**, from soundness on the view: a value the object returns is
+the view of a result of the shape that SrcEval returns, or the source goes wrong for the shape. -/
+theorem Front.sound_plainShape {f : Front} {c : Src.CId} {i : Nat × List Nat} {w : Option Obs}
+    (h : (∃ k' v, Lang.run (⟨f.src, f.checked⟩ : CheckedProgram) i k' = .ok v ∧
+      f.view i.1 (Lang.obs v) = some w) ∨ f.GoesWrong i) :
+    (∃ k' v, Lang.run (⟨f.src, f.checked⟩ : CheckedProgram) i k' = .ok v ∧
+      PlainShapeOpt f.src c (Lang.obs v) ∧ f.view i.1 (Lang.obs v) = some w) ∨
+      f.PlainShapeGoesWrong c i := by
+  rcases h with ⟨k', v, hv, hview⟩ | hg
+  · by_cases hs : PlainShapeOpt f.src c (Lang.obs v)
+    · exact .inl ⟨k', v, hv, hs, hview⟩
+    · exact .inr ⟨k', .inr ⟨v, hv, .inl hs⟩⟩
+  · exact .inr (Front.goesWrong_plainShapeGoesWrong hg)
+
+/-- **Safety on the root's shape**, from safety on the view. -/
+theorem Front.safe_plainShape {f : Front} {c : Src.CId} {i : Nat × List Nat} {Q : Prop}
+    (h : ¬ f.GoesWrong i → Q) (hs : ¬ f.PlainShapeGoesWrong c i) : Q :=
+  h fun hg => hs (Front.goesWrong_plainShapeGoesWrong hg)
+
+/-- **The source goes wrong for the shape exactly when SrcEval gets stuck or traps, or returns a
+result off the root's shape**, at a root of a `runFrontUnified` front with a readback type. -/
+theorem Front.plainShapeGoesWrong_iff {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : Rt.Rc.Array.ListLayout} {f : Front} (h : runFrontUnified cfg P cert ll = .ok f)
+    {r : Nat} {addr : Ixon.Address} {c : Src.CId}
+    (hr : f.src.roots[r]? = some (addr, c)) {sig : Rt.Sig} {ty : Rt.FoTy}
+    (hty : f.tys r = some (sig, ty)) (ns : List Nat) :
+    f.PlainShapeGoesWrong c (r, ns) ↔
+      (∃ k, (Lang.run (⟨f.src, f.checked⟩ : CheckedProgram) (r, ns) k).GoesWrong) ∨
+        ∃ k v, Lang.run (⟨f.src, f.checked⟩ : CheckedProgram) (r, ns) k = .ok v ∧
+          ¬ PlainShapeOpt f.src c (Lang.obs v) := by
+  constructor
+  · rintro ⟨k, hk | ⟨v, hv, hoff | hnone⟩⟩
+    · exact .inl ⟨k, hk⟩
+    · exact .inr ⟨k, v, hv, hoff⟩
+    · refine .inr ⟨k, v, hv, ?_⟩
+      rintro ⟨o, ho, hs⟩
+      obtain ⟨w, hw⟩ := Front.view_plainShape_unified h hr hty hs
+      rw [ho, hw] at hnone
+      cases hnone
+  · rintro (⟨k, hk⟩ | ⟨k, v, hv, hs⟩)
+    · exact ⟨k, .inl hk⟩
+    · exact ⟨k, .inr ⟨v, hv, .inl hs⟩⟩
+
+/-- The first root of a front whose roots are `Recheck.rootsOf` of its own tables, when it passes
+`checkPlainRcRoot`: the source root it names and its readback type. -/
+theorem Front.plainRoot_of_rootsOf {cfg : Config} {f : Front} {roots : List Root}
+    (hroots : roots = Recheck.rootsOf cfg f.src f.cfg.base f.lowered
+      ((List.range f.src.roots.length).zip
+        (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))))
+    {root : Root} (hhead : roots.head? = some root)
+    (hok : CompileClaim.checkPlainRcRoot f.src root = true) :
+    (∃ addr, f.src.roots[0]? = some (addr, root.const)) ∧
+      ∃ sig ty, f.tys 0 = some (sig, ty) := by
+  rw [hroots, List.head?_eq_getElem?] at hhead
+  obtain ⟨j, addr, fx, fn, sym, hrow, hrty⟩ := rootsOf_get_const hhead
+  simp only [List.getElem?_zip_eq_some] at hrow
+  obtain ⟨-, hsrc0, -⟩ := hrow
+  simp only [CompileClaim.checkPlainRcRoot, Bool.and_eq_true] at hok
+  obtain ⟨-, hok⟩ := hok
+  cases hty : root.ty with
+  | none => rw [hty] at hok; cases hok
+  | some st =>
+    obtain ⟨sig, ty⟩ := st
+    refine ⟨⟨addr, hsrc0⟩, sig, ty, ?_⟩
+    simp only [Front.tys, hsrc0, Option.bind_some]
+    rw [← hrty, hty]
+
+/-- **The guarantees at root 0 of plain-RC artifact `a`, on the root's shape**, for its object
+linked with driver `D`, on every input the end-to-end theorems cover: a value the object returns is
+the view of a result of `root.const`'s `PlainShape` that SrcEval returns, or the source goes wrong
+for the shape; if the source does not go wrong for the shape, the object goes wrong at no clock;
+and the source goes wrong for the shape exactly when SrcEval gets stuck or traps, or returns a
+result off the shape. -/
+def ShapeClaim (a : Artifact) (cert : Cert) (root : Root) (D : X86.Driver) : Prop :=
+  ∀ ns : List Nat, a.front.Covered cert (0, ns) →
+    (∀ k w, Lang.run (a.linked D) (0, ns) k = .ok w →
+      (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k' = .ok v ∧
+        PlainShapeOpt a.front.src root.const (Lang.obs v) ∧
+        a.front.view 0 (Lang.obs v) = some w) ∨
+        a.front.PlainShapeGoesWrong root.const (0, ns)) ∧
+    (¬ a.front.PlainShapeGoesWrong root.const (0, ns) →
+      ∀ k, ¬ (Lang.run (a.linked D) (0, ns) k).GoesWrong) ∧
+    (a.front.PlainShapeGoesWrong root.const (0, ns) ↔
+      (∃ k, (Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k).GoesWrong) ∨
+        ∃ k v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k = .ok v ∧
+          ¬ PlainShapeOpt a.front.src root.const (Lang.obs v))
+
+/-- **The shape guarantees at a unified plain-RC root**, from `soundUnified`. -/
+theorem Artifact.shapeClaim_unified {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : Rt.Rc.Array.ListLayout} {a : Artifact} (hrun : runUnified cfg P cert ll = .ok a)
+    {root : Root} (hhead : a.roots.head? = some root)
+    (hok : CompileClaim.checkPlainRcRoot a.front.src root = true)
+    (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size) : ShapeClaim a cert root D := by
+  obtain ⟨⟨addr, hsrc0⟩, sig, ty, htys⟩ :=
+    Front.plainRoot_of_rootsOf (runUnified_roots hrun) hhead hok
+  intro ns hcov
+  have hs := soundUnified hrun D hD (0, ns) hcov
+  exact ⟨fun k w hw => Front.sound_plainShape (hs.1 k w hw), Front.safe_plainShape hs.2.1,
+    Front.plainShapeGoesWrong_iff (runUnified_parts hrun).1 hsrc0 htys ns⟩
 
 end RcReplay
 

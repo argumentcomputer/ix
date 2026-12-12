@@ -16,6 +16,7 @@ pageEnd├───────────────────────�
        │ .ix.cert (non-alloc SHT_PROGBITS, sh_offset == pageEnd):   │
        │   magic "IXCERT\0\3" | mode 0x01 | kind | route | stack  │
        │   | region | rootNames | claim | cert | env | eqs | shape │
+       │   | [in-range theorem address, array-route trap-free only] │
 certEnd├────────────────────────────────────────────────────────────┤
        │ .shstrtab ("\x00.ix.cert\x00.shstrtab\x00", 20 bytes)      │
        │ zero pad to 8-byte alignment (0..7 bytes of 0x00)          │
@@ -415,6 +416,14 @@ theorem max_ne_replayOnly_iff (a b : CertLevel) :
 
 end CertLevel
 
+/-- A trap-free claim recorded in a `.ix.cert` payload (`ixcc compile --trap-free`): accepted on
+the scalar shape route, or on the array route with the address of the in-range theorem record
+that the trap-free decisions read. A verifier re-runs the decisions of the route named. -/
+inductive TrapFreeClaim where
+  | scalar
+  | array (ltThm : Ixon.Address)
+  deriving BEq, Repr, Inhabited
+
 /-- Structured contents of the `.ix.cert` v1 section (`mode = 0x01`, direct `Recheck` witness). -/
 structure Payload where
   exeKind : ExeKind
@@ -437,6 +446,8 @@ structure Payload where
   shapeBytes : ByteArray := ByteArray.empty
   /-- The replay route of `certBytes`: the verifier parses the certificate by this tag. -/
   route : Route
+  /-- A trap-free claim (`compile --trap-free`), which the verifier re-checks on the route named. -/
+  trapFree : Option TrapFreeClaim := none
   deriving BEq, Repr, Inhabited
 
 namespace Payload
@@ -460,15 +471,28 @@ private def putStrings : List String → ByteArray
   | [] => ByteArray.empty
   | s :: rest => putBytes s.toUTF8 ++ putStrings rest
 
+/-- Bits `0x04` (trap-free claimed) and `0x08` (array route) of byte `[9]`. -/
+def trapFreeBits : Option TrapFreeClaim → UInt8
+  | none => 0
+  | some .scalar => 4
+  | some (.array _) => 12
+
+/-- The in-range theorem address an array-route claim appends after the equations field. -/
+def trapFreeTail : Option TrapFreeClaim → ByteArray
+  | some (.array a) => a.hash
+  | _ => ByteArray.empty
+
 /-- Canonically serialize a `.ix.cert` v1 payload (`mode = 0x01`).
-Byte `[9]` packs `exeKind` in the low nibble (`0` = plain, `1` = machine, `2` = bytes) and, in the
-high nibble, `certLevel` in bits 0–1 (`0` = replayOnly, `1` = shaped, `2` = grounded),
-`trapAllowed` in bit 2 and `isaV3` in bit 3. Byte `[10]` is the replay route
-(`Route.toUInt8`). -/
+Byte `[9]` packs `exeKind` in bits 0–1 (`0` = plain, `1` = machine, `2` = bytes), the trap-free
+claim in bits 2–3 (`trapFreeBits`) and, in the high nibble, `certLevel` in bits 0–1 (`0` =
+replayOnly, `1` = shaped, `2` = grounded), `trapAllowed` in bit 2 and `isaV3` in bit 3. Byte `[10]`
+is the replay route (`Route.toUInt8`). An array-route trap-free claim ends the payload with the
+32-byte address of its in-range theorem. -/
 def encode (p : Payload) : ByteArray :=
   certMagic ++
     ByteArray.mk #[modeRecheck,
-      p.exeKind.toUInt8 + CertLevel.levelNibble p.certLevel p.trapAllowed p.isaV3 * 16,
+      p.exeKind.toUInt8 + trapFreeBits p.trapFree +
+        CertLevel.levelNibble p.certLevel p.trapAllowed p.isaV3 * 16,
       p.route.toUInt8] ++
     ByteArray.mk (le64 p.stack ++ le64 p.region ++ le32 p.rootNames.length).toArray ++
     putStrings p.rootNames ++
@@ -476,7 +500,8 @@ def encode (p : Payload) : ByteArray :=
     putBytes p.certBytes ++
     putBytes p.envBytes ++
     putBytes p.eqBytes ++
-    putBytes p.shapeBytes
+    putBytes p.shapeBytes ++
+    trapFreeTail p.trapFree
 
 private def getLenBytes (bs : ByteArray) (pos : Nat) : Except CertError (ByteArray × Nat) := do
   let some n := ELFRead.natural bs pos 4 | throw (.badPayload "truncated 32-bit length")
@@ -503,7 +528,9 @@ def decode (bs : ByteArray) : Except CertError Payload := do
   let some mode := bs[8]? | throw .badMagic
   unless mode == modeRecheck do throw (.unsupportedMode mode)
   let some kindByte := bs[9]? | throw (.badPayload "missing exeKind byte")
-  let some exeKind := ExeKind.ofUInt8? (kindByte % 16) | throw (.badPayload "invalid exeKind byte")
+  let some exeKind := ExeKind.ofUInt8? (kindByte % 4) | throw (.badPayload "invalid exeKind byte")
+  let tfBits := kindByte % 16 / 4
+  if tfBits == 2 then throw (.badPayload "array-route bit set without the trap-free bit")
   let some certLevel := CertLevel.ofUInt8? (kindByte / 16 % 4)
     | throw (.badPayload "invalid certLevel nibble in exeKind byte")
   let trapAllowed := kindByte / 16 % 8 ≥ 4
@@ -520,9 +547,17 @@ def decode (bs : ByteArray) : Except CertError Payload := do
   let (envBytes, p4) ← getLenBytes bs p3
   let (eqBytes, p5) ← getLenBytes bs p4
   let (shapeBytes, p6) ← getLenBytes bs p5
-  unless p6 == bs.size do throw (.badPayload "trailing bytes in .ix.cert payload")
+  let trapFree ← match tfBits with
+    | 1 => pure (some .scalar)
+    | 3 =>
+      let some a := Ixon.Address.ofBytes? (bs.extract p6 bs.size)
+        | throw (.badPayload "array-route trap-free claim without a 32-byte in-range theorem address")
+      pure (some (.array a))
+    | _ => pure none
+  let stop := p6 + (trapFreeTail trapFree).size
+  unless stop == bs.size do throw (.badPayload "trailing bytes in .ix.cert payload")
   pure { exeKind, stack, region, rootNames, claimBytes, certBytes, envBytes, eqBytes, certLevel,
-         trapAllowed, isaV3, shapeBytes, route }
+         trapAllowed, isaV3, shapeBytes, route, trapFree }
 
 end Payload
 

@@ -1,6 +1,5 @@
 import IxCC.Recheck.Rc.Replay
 import IxCC.Recheck.Rc.Produce
-import IxCC.Recheck.Rc.Proof.ObjectSound
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Own.Plain.Proof.Certificate
 import IxCC.Exe.Plain.Exe
@@ -15,7 +14,7 @@ on the execution path.
 Soundness (`runRaw_to_run`, `runRaw_sound`, `runRaw_sound_at`,
 `runRaw_plain_exe_sound`) is established by constructing a proof-only typed
 certificate `c.toCert` and proving that any `RcRawCert` accepted by `runRaw`
-produces the exact same `Artifact` as `RcReplay.run` on `c.toCert`, reusing all
+produces the exact same `Artifact` as `RcReplay.runUnified` on `c.toCert`, reusing all
 existing `RcReplay` refinement and standalone-executable theorems unchanged. -/
 
 set_option autoImplicit false
@@ -235,7 +234,7 @@ def decodeRawUniqs (items : List (Fir.FunId × List Bool × Bool)) :
 /-- Pure algebraic ownership admission: enforces parameter total, decodes algebraic
 bodies/borrows/uniqs, enforces captured-work budget, and runs `Own.Plain.checkOwned`. -/
 def admitRaw (F : Fir.Program) (c : RcRawCert)
-    (budget : Nat := Anf.maxCapturedWork) (params : Nat := Anf.maxParamTotal) :
+    (budget : Nat := Own.Plain.Certificate.capturedBudget F) (params : Nat := Anf.maxParamTotal) :
     Except RawReplayError Own.Plain.Program := do
   unless Own.Plain.Certificate.paramTotal F ≤ params do throw .paramLimit
   let bodies ← decodeRawBodyMap F.ctors Own.Plain.Certificate.maxDepth c.bodies F.funs
@@ -350,10 +349,10 @@ def runRawHonoured (cfg : Config) (P : Src.Program) (c : RcRawCert) :
     Except RawReplayError Artifact :=
   (runRawFullHonoured cfg P c).map RawFull.artifact
 
-/-! ## Proof-only typed witness and exact bridge to `RcReplay.run`
+/-! ## Proof-only typed witness and exact bridge to `RcReplay.runUnified`
 
 None of the definitions below are called by `runRaw` or `runRawFull`; they exist
-solely to discharge `RcReplay.run cfg P c.toCert = .ok a` so every existing
+solely to discharge `RcReplay.runUnified cfg P c.toCert = .ok a` so every existing
 `RcReplay` and `Exe.Plain.Rc` theorem applies immediately. -/
 
 open IxCC.Own.Plain.Certificate (Skel SkelMap Proposal)
@@ -943,7 +942,7 @@ theorem runRaw_sound_at {cfg : Config} {P : Src.Program} {c : RcRawCert} {a : Ar
 /-- Captured-work budget bound for pure algebraic plain-RC replay. -/
 theorem runRaw_budget {cfg : Config} {P : Src.Program} {c : RcRawCert} {f : Front}
     (accepted : runFrontRaw cfg P c = .ok f) :
-    Own.Plain.Certificate.capturedWork f.own.bodies ≤ Anf.maxCapturedWork :=
+    Own.Plain.Certificate.capturedWork f.own.bodies ≤ Own.Plain.Certificate.capturedBudget f.fir :=
   runFrontUnified_budget (runFrontRaw_to_runFront accepted)
 
 /-- Parameter total bound for pure algebraic plain-RC replay. -/

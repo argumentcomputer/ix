@@ -286,73 +286,22 @@ def Front.reps (f : Front) : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
 def Front.layout (f : Front) : Cfg.Rc.Native.Layout :=
   ⟨f.cfg.base.size, f.cfg.base.ctors.filter (fun c => c.arity > 0)⟩
 
-def Front.env (f : Front) (base : Xv.Xl.Env) : Xv.Xl.Env :=
-  f.layout.env base
-
 /-- The inputs the end-to-end theorems about a front half made under
 certificate `c` cover (`Recheck.Covered`, of `c.base`). -/
 def Front.Covered (f : Front) (c : Cert) : Nat × List Nat → Prop :=
   Recheck.Covered c.base.mid f.src f.lam f.anf
-
-def runFront (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Front := do
-  let (src, checked) ← Recheck.front cfg P c.base
-  let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
-  let anf ← Recheck.anfOf c.base src lam
-  let rawFir ← (Fir.lower anf).mapError Err.ofFir
-  let fir := Own.Plain.FirOpt.run rawFir
-  let own ← (Own.Plain.Certificate.admit fir c.own).mapError fun message =>
-    { stage := .cert, code := "own.plain", message }
-  let some candidate₀ := Cfg.Rc.generate fir own.bodies |
-    throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let candidate := Cfg.Rc.Raw.withLayout fir candidate₀
-  unless Cfg.Rc.checkScopedProgramAuto fir own.bodies candidate own.borrows own.uniqs do
-    throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
-  Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
-  let lowered ← (Cfg.Rc.Public.lowerAuto { names := cfg.names } fir own.bodies candidate own.borrows own.uniqs).mapError fun message =>
-    { stage := .rt, code := "rc.lower", message }
-  return {
-    src, checked, lam, anf, fir, own, cfg := candidate
-    lowered := lowered.runtime, drop := lowered.drop }
-
-/-- Existing backend validators with the single additional raw-word export
-representation. A returned pointer must never be tagged as a Nat argument. -/
-def backTyped (cfg : Config) (f : Front) (root : Ixon.Address) (c : Recheck.Cert) :
-    Except Err (Xv.VProgram × Xv.LProgram × Xv.Stacking.Stacked × X86.Program ×
-      List (String × X86.BlockId)) := do
-  let rcEnv := f.env (Recheck.replayEnv cfg c)
-  let xv ← (Xv.Select.select f.lowered.program).mapError Err.ofSelect
-  (Xv.Validate.program rcEnv xv c.alloc).mapError Err.ofValidate
-  let xl ← (Xv.Alloc.applyProgram xv c.alloc).mapError fun message =>
-    { stage := .alloc, code := "alloc.apply", message }
-  let backendCfg := { Recheck.backendConfig cfg f.lowered root c with reps := f.reps, env := rcEnv }
-  let (stacked, program, exports) ← (Backend.lay xl backendCfg).mapError Err.ofBackend
-  return (xv, xl, stacked, program, exports)
 
 structure Artifact where
   front : Front
   backend : Backend.Artifact
   roots : List Root
 
-/-- Use the existing allocation, frame, ordering, typed-x86, encoding and ELF
-validators directly, with every decision from the serialized certificate. -/
-def run (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Artifact := do
-  let f ← runFront cfg P c
-  let root := (f.src.roots.head?.map (·.1)).getD default
-  let provenance := cfg.provenance.getD (.ixir1Policy root 3 1)
-  let cfg := { cfg with provenance := some provenance }
-  let (_, xl, stacked, program, exports) ← backTyped cfg f root c.base
-  Recheck.checkSymbols stacked.exports
-  let backend ← (Backend.finish xl.main stacked program exports provenance).mapError Err.ofBackend
-  let rows := (List.range f.src.roots.length).zip
-    (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
-  return { front := f, backend, roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows }
-
 /-! ## Certified RC Array & Unified Replay
 
-Extends the plain-RC replay with array-aware dispatch (`Cfg.Rc.Public.lowerUnified`):
-* Array-free programs execute the exact unchanged `Cfg.Rc.Public.lower` + `Layout.env` path
-  (100% byte-identical);
-* Array-using programs lower through `Cfg.Rc.ArrayPublic.lower` (verified static `ElemKind` +
+The plain-RC replay with array-aware dispatch (`Cfg.Rc.Public.lowerUnifiedAuto`):
+* Array-free programs admitted with deep uniqueness execute `Cfg.Rc.Public.lowerAuto` +
+  `Layout.env`
+* Every other program lowers through `Cfg.Rc.ArrayPublic.lower` (verified static `ElemKind` +
   width-parametric raw scalar registers via `Cfg.Rc.ArrayNative.verifiedArrLayout` and
   `Rt.LowerRaw`, unified `Gen.decArr`, static boxed/packed array runtime procedures, and tight
   per-procedure clobbers `layout.arrEnv`). -/
@@ -378,10 +327,13 @@ def ArrFirFront.reps (f : ArrFirFront) : Lir.FunId → Option (List Xv.Stacking.
 def ArrFirFront.layout (f : ArrFirFront) : Cfg.Rc.Native.Layout :=
   ⟨f.cfg.base.size, f.cfg.base.ctors.filter (fun c => c.arity > 0)⟩
 
-/-- On the array route, `Gen.decArr` and the boxed array runtime procedures use the tight
-per-procedure clobber environment `layout.arrEnv base`; array-free programs retain `layout.env base`. -/
+/-- On the array lowering (`Cfg.Rc.Public.usesArrLowering`), `Gen.decArr` and the boxed array
+runtime procedures use the tight per-procedure clobber environment `layout.arrEnv base`; the deep
+static-free lowering uses `layout.env base`. -/
 def ArrFirFront.env (f : ArrFirFront) (base : Xv.Xl.Env) : Xv.Xl.Env :=
-  if f.fir.hasArrPrim then f.layout.arrEnv base else f.layout.env base
+  if Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs then
+    f.layout.arrEnv base
+  else f.layout.env base
 
 /-- Checked end-to-end artifact for FIR-level certified RC compilation. -/
 structure ArrFirArtifact where
@@ -430,13 +382,20 @@ def runArrFir (cfg : Config) (fir : Fir.Program) (c : ArrFirCert)
   let backend ← (Backend.finish xl.main stacked program exports provenance).mapError Err.ofBackend
   return { front := f, xv, xl, stacked, program, exports, backend }
 
-/-- Unified clobber environment for `Front`: uses tight per-proc `layout.arrEnv base` on
-array-using programs and preserves `layout.env base` identically on array-free programs. -/
-def Front.envUnified (f : Front) (base : Xv.Xl.Env) : Xv.Xl.Env :=
-  if f.fir.hasArrPrim then f.layout.arrEnv base else f.layout.env base
+/-- Whether `Cfg.Rc.Public.lowerUnifiedAuto` lowers this front through `ArrayPublic.lower`
+(`Cfg.Rc.Public.usesArrLowering` of its FIR and admitted ownership). Every consumer that must
+agree with the lowering on procedure numbering or clobber environments dispatches on this. -/
+def Front.usesArrLowering (f : Front) : Bool :=
+  Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs
 
-/-- Source-level unified plain-RC front replay (`Fir.lowerArr` + `Cfg.Rc.Public.lowerUnified`).
-Identical to `runFront` on all array-free programs (`Fir.Proof.lowerArr_eq_lower_of_arrFree`). -/
+/-- Clobber environment for `Front`: the tight per-procedure `layout.arrEnv base` on the array
+lowering (`Front.usesArrLowering`), `layout.env base` on the deep static-free one. -/
+def Front.envUnified (f : Front) (base : Xv.Xl.Env) : Xv.Xl.Env :=
+  if f.usesArrLowering then
+    f.layout.arrEnv base
+  else f.layout.env base
+
+/-- Source-level plain-RC front replay (`Fir.lowerArr` + `Cfg.Rc.Public.lowerUnifiedAuto`). -/
 def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Front := do
   let (src, checked) ← Recheck.front cfg P c.base
@@ -458,7 +417,8 @@ def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert)
     src, checked, lam, anf, fir, own, cfg := candidate
     lowered := lowered.runtime, drop := lowered.drop }
 
-/-- Source-level unified plain-RC replay. Identical to `run` on all array-free programs. -/
+/-- Source-level plain-RC replay: `runFrontUnified`, then the allocation, frame, ordering,
+typed-x86, encoding and ELF validators with every decision from the serialized certificate. -/
 def runUnified (cfg : Config) (P : Src.Program) (c : Cert)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Artifact := do
   let f ← runFrontUnified cfg P c ll

@@ -2140,6 +2140,41 @@ private theorem freeDeepArr_loop_aux {P : Program} {fn : FunId}
                   have : w' = firstW := Option.some.inj (hw'.symm.trans hfw)
                   subst this; exact ⟨he1', he2'⟩) (fun hc' => by cases hc')
                 exact ⟨e'', hs1.trans hs2⟩
+          | nat n hbody cap limbs hlc _ =>
+            have h24 : 24 ≤ classBytes slots[idx].cls := hlc.cell.shell.classBytes_ge_24
+            have hacc : ∀ j < 8, mem.readable (slots[idx].address + UInt64.ofNat j) = true ∧
+                mem.writable (slots[idx].address + UInt64.ofNat j) = true := fun j hj =>
+              hlc.cell.shell.access j (by omega)
+            have hsc : ∀ k, refsIn k body.fields = 0 := fun k => by simp [hbody, Own.natBody, refsIn]
+            obtain ⟨slots', lists', hinv', hprot, htag1, hhead, hw1, hw2⟩ :=
+              recycle_unique_leaf hinv hc hidx hsk ha hacc hsc
+            have hmlt : mass (setCell heap l .dead) < m :=
+              Nat.lt_of_lt_of_le (mass_free_lt hc) hm
+            have hpu' : PureUniqueTokens (setCell heap l .dead)
+                ((none : Option RVal).toList ++ unifiedCursorTokens frames) :=
+              pureUniqueTokens_subset hpuAfter (fun u hu => List.mem_append.mpr (Or.inr (by simpa using hu)))
+            obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=
+              ihm _ hmlt _ _ _ none frames slots' lists' (Nat.le_refl _) (Nat.le_refl _) hinv' hpu'
+                (fun _ hc' => by cases hc')
+            have hdropEq : dropAll (setCell heap l .dead) (body.fields ++ unifiedCursorTokens frames) =
+                dropAll (setCell heap l .dead) (unifiedCursorTokens frames) := by
+              apply dropAll_sameRefs (balance_free hc hinv.balance)
+              intro k; simp [refsIn_append, hsc k]
+            refine ⟨heap'', mem'', slots'', lists'', 1 + ch, ?_, hinv'',
+              hprot.trans hprot',
+              htag1.trans_drop (fun _ _ _ _ hc' => dropAll_live_of_live hdrop hc') htag2,
+              fun rest e h1 _ => ?_⟩
+            · have hrel : releaseOne heap (.loc l) (unifiedCursorTokens frames) =
+                  some (setCell heap l .dead, body.fields ++ unifiedCursorTokens frames) := by
+                simp [releaseOne, hc]
+              rw [Option.toList_some, List.cons_append, List.nil_append, dropAll, hrel]
+              dsimp only; rw [hdropEq]; simpa using hdrop
+            · obtain ⟨he1, he2⟩ := h1 _ slots[idx].address rfl ha
+              obtain ⟨e', he8', hs1⟩ :=
+                freeDeepArr_step_leaf hfn he1 he2 hlc.cell.shell.pointer_branch hlc.cell.shell.scan_load
+                  (by decide) hlc.cell.shell.class_load hhead hw1 hw2 rest
+              obtain ⟨e'', hs2⟩ := hrest rest e' (fun _ _ hc' => by cases hc') (fun _ => he8')
+              exact ⟨e'', hs1.trans hs2⟩
           | arr hctor hne k _ cap xs hac hwords =>
             cases k with
             | packed pw =>

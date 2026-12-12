@@ -3,6 +3,7 @@ import IxCC.Recheck.Proof.FrontAccepted
 import IxCC.Src.Relevance.Proof.P1.Facts
 import IxCC.Recheck.Proof.Live
 import IxCC.Recheck.Proof.LiveClosed
+import IxCC.Recheck.Rc.Proof.Live
 
 /-! Required axiom fences for parts of P1, relevance preservation (its definitions are
 `Src.Relevance.Proof.P1.Defs`, whose `live_not_irr` is fenced in `Fences/Erase.lean`, as are its 25
@@ -127,3 +128,50 @@ hypothesis `RunLiveStmt`. -/
 
 /-- info: 'IxCC.Recheck.sound_live_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.sound_live_closed
+
+/-! The narrowing on the plain-RC route (`Recheck.Rc.Proof.Live`). -/
+
+/-- info: 'IxCC.Recheck.shapeOk_of_erase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.shapeOk_of_erase
+
+/-- info: 'IxCC.Recheck.facts_of_front' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.facts_of_front
+
+/-- info: 'IxCC.Recheck.live_of_run' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.live_of_run
+
+/-- info: 'IxCC.Recheck.RcReplay.runFrontUnified_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFrontUnified_facts
+
+/-- info: 'IxCC.Recheck.RcReplay.runFrontUnified_shapeOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFrontUnified_shapeOk
+
+/-- info: 'IxCC.Recheck.RcReplay.Front.goesWrong_live' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.goesWrong_live
+
+/-- info: 'IxCC.Recheck.RcReplay.sound_live' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.sound_live
+
+/-- info: 'IxCC.Recheck.RcReplay.Front.goesWrong_live_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.goesWrong_live_closed
+
+/-- info: 'IxCC.Recheck.RcReplay.sound_live_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.sound_live_closed
+
+/-- info: 'IxCC.Recheck.RcReplay.Front.runSortAgree_of_sortClosed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.runSortAgree_of_sortClosed
+
+/-- info: 'IxCC.Recheck.RcReplay.Front.goesWrong_live_discharged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.goesWrong_live_discharged
+
+/-- info: 'IxCC.Recheck.RcReplay.sound_live_discharged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.sound_live_discharged
+
+/-- info: 'IxCC.Recheck.RcReplay.Front.runSortAgree_of_graded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.runSortAgree_of_graded
+
+/-- info: 'IxCC.Recheck.RcReplay.Front.goesWrong_live_of_graded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.goesWrong_live_of_graded
+
+/-- info: 'IxCC.Recheck.RcReplay.sound_live_of_graded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.sound_live_of_graded

@@ -34,62 +34,9 @@ def rawPublicProgram (l : Native.Layout) (funcs : List Lir.Func) (main : Nat) : 
   let p := rawProgram l funcs main
   { p with funcs := p.funcs.push (dropWrapper l.decProc) }
 
-def inlinedPublicProgram (l : Native.Layout) (funcs : List Lir.Func) (main : Nat) : Lir.Program :=
-  let p := inlinedProgram l funcs main
-  { p with funcs := p.funcs.push (dropWrapper l.decProc) }
-
-theorem assemble_split {original : Rt.Lowered} {l : Native.Layout}
-    {funcs : List Lir.Func} {main : Nat}
-    (hp : original.program = (inlinedProgram l funcs main).splitCriticalEdges) :
-    (assemble original l).runtime.program = (inlinedPublicProgram l funcs main).splitCriticalEdges := by
-  simp [assemble, inlinedPublicProgram, hp, Lir.Program.splitCriticalEdges_eq, Array.map_push, drop_split]
-
 def postDecPublicProgram (l : Native.Layout) (funcs : List Lir.Func) (main : Nat) : Lir.Program :=
   FastDec.install l (InlineWrappers.inlineProgram l
     (Prune.pruneUnusedReuse l (Inline.inlineProgram l (rawPublicProgram l funcs main))))
-
-theorem inlinedPublicProgram_eq_inline (l : Native.Layout) (funcs : List Lir.Func) (main : Nat)
-    (hlen : funcs.length = l.sourceCount) :
-    inlinedPublicProgram l funcs main =
-      Prune.pruneDeadRuntime l (postDecPublicProgram l funcs main) := by
-  have hge : ¬ (rawProgram l funcs main).funcs.size < l.sourceCount := by
-    simp only [rawProgram, List.size_toArray, List.length_append, hlen]
-    omega
-  have hsrc : l.sourceCount ≤ (Inline.inlineProgram l (rawProgram l funcs main)).funcs.size := by
-    simp only [Inline.inlineProgram, Array.size_mapIdx, rawProgram, List.size_toArray,
-      List.length_append, hlen]
-    omega
-  have hsize : l.init + 4 + 4 * l.ctors.length ≤
-      (Inline.inlineProgram l (rawProgram l funcs main)).funcs.size := by
-    simp only [Inline.inlineProgram, Array.size_mapIdx, rawProgram, List.size_toArray,
-      List.length_append, List.length_cons, List.length_nil, hlen, wrappers_length,
-      procedures_length, reuseProcs, resetWrappers, resetUWrappers, reuseWrappers, reuseUWrappers,
-      List.length_map, List.length_zipIdx]
-    simp only [Native.Layout.init, Native.Layout.incProc]
-    omega
-  have hsizePruned : l.init + 4 + 4 * l.ctors.length ≤
-      (Prune.pruneUnusedReuse l (Inline.inlineProgram l (rawProgram l funcs main))).funcs.size := by
-    simpa [Prune.pruneUnusedReuse] using hsize
-  have hdecLt : l.decProc <
-      (InlineWrappers.inlineProgram l
-        (Prune.pruneUnusedReuse l (Inline.inlineProgram l (rawProgram l funcs main)))).funcs.size := by
-    rw [InlineWrappers.inlineProgram_funcs_size]
-    simp only [Native.Layout.decProc, Native.Layout.init] at hsizePruned ⊢
-    omega
-  have hsizeDec : l.init + 4 + 4 * l.ctors.length ≤
-      (FastDec.install l (InlineWrappers.inlineProgram l
-        (Prune.pruneUnusedReuse l (Inline.inlineProgram l (rawProgram l funcs main))))).funcs.size := by
-    rw [FastDec.install_funcs_size, InlineWrappers.inlineProgram_funcs_size]
-    exact hsizePruned
-  have hinlPush : Inline.inlineProgram l (rawPublicProgram l funcs main) =
-      { Inline.inlineProgram l (rawProgram l funcs main) with
-        funcs := (Inline.inlineProgram l (rawProgram l funcs main)).funcs.push (dropWrapper l.decProc) } := by
-    simp only [rawPublicProgram, Inline.inlineProgram, Array.mapIdx_push, hge, ↓reduceIte]
-  unfold postDecPublicProgram
-  rw [hinlPush, Prune.pruneUnusedReuse_push hsrc hsize,
-    InlineWrappers.inlineProgram_push hsizePruned, FastDec.install_push _ _ _ hdecLt,
-    Prune.pruneDeadRuntime_push hsizeDec]
-  rfl
 
 private theorem isPrunable_of_le_isUnique (l : Native.Layout) {g : Nat} (h : g ≤ l.isUniqueProc) :
     Prune.isPrunableReuse l g = false := by
@@ -583,22 +530,5 @@ theorem postDecPublicProgram_deadRuntimeSizeBound {l : Native.Layout} {funcs : L
   · decide
   · decide
   · decide
-
-theorem accepted_split {config : Rt.Config} {F : Fir.Program}
-    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (accepted : Public.lower config F bodies P borrows uniqs = .ok lowered) :
-    ∃ main pairs funcs,
-      consumeAll P = .ok pairs ∧
-      Rt.Lower.functions (tablesOf P pairs) (consumed P pairs) (rootsOf config P)
-        (List.range P.base.size) = .ok funcs ∧
-      funcs.length = P.base.size ∧
-      lowered.runtime.program = (inlinedPublicProgram (layoutOf P) funcs main).splitCriticalEdges ∧
-      Lir.ProgSim (inlinedPublicProgram (layoutOf P) funcs main) lowered.runtime.program
-        (labels (inlinedPublicProgram (layoutOf P) funcs main)) := by
-  obtain ⟨original, hn, rfl, _⟩ := lower_parts accepted
-  obtain ⟨main, pairs, funcs, _, _, _, _, hc, _, hf, hlen, hp, _⟩ := Native.Spec.lower_parts hn
-  have he := assemble_split hp
-  exact ⟨main, pairs, funcs, hc, hf, hlen, he, he ▸ program_split _⟩
 
 end IxCC.Cfg.Rc.Public.Spec

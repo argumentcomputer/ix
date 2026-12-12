@@ -317,7 +317,42 @@ def evalPrim (T : Own.Tables) (H : Own.Heap nc) (p : Lam.Prim) (vs : List Own.RV
     | none => .stuck
   | none => .stuck
 
-/-- A right-hand side other than a call: an array primitive by `evalArr`; in the big-`Nat` mode
+/-- **An array primitive in either mode.** In the default mode, and for every primitive but
+`ofLimbs`, `evalArr`. In the big-`Nat` mode `ofLimbs`'s natural is placed by `placeNat` once the
+consumed arguments are released, so a result at or above `Own.natCellMin` is a fresh leaf cell
+(`evalArr`'s `.lit` would name no runtime word). -/
+def evalArrN : {nc : Bool} → Own.Heap nc → Src.ArrOp → List Own.RVal →
+    Option (Fir.CtorInfo × Fir.CtorInfo) → Result (Own.RVal × Own.Heap nc)
+  | false, H, op, vs, lc => evalArr H op vs lc
+  | true, H, .ofLimbs, vs, lc =>
+    match evalArr H .ofLimbs vs lc with
+    | .ok (.lit (.nat n), H₁) => .ok (placeNat H₁ n)
+    | r => r
+  | true, H, op, vs, lc => evalArr H op vs lc
+
+theorem evalArrN_false (H : Own.Heap false) (op : Src.ArrOp) (vs : List Own.RVal)
+    (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) : evalArrN H op vs lc = evalArr H op vs lc :=
+  rfl
+
+/-- Outside the big-`Nat` mode's `ofLimbs`, `evalArrN` is `evalArr`. -/
+theorem evalArrN_base {H : Own.Heap nc} {op : Src.ArrOp} (hbase : nc = false ∨ op ≠ .ofLimbs)
+    (vs : List Own.RVal) (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) :
+    evalArrN H op vs lc = evalArr H op vs lc := by
+  cases nc with
+  | false => rfl
+  | true =>
+    cases op <;> first | rfl | exact absurd rfl (hbase.resolve_left (by decide))
+
+/-- The big-`Nat` mode's `ofLimbs`: `evalArr`'s natural, placed by `placeNat`. -/
+theorem evalArrN_ofLimbs_true (H : Own.Heap true) (vs : List Own.RVal)
+    (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) :
+    evalArrN H .ofLimbs vs lc =
+      match evalArr H .ofLimbs vs lc with
+      | .ok (.lit (.nat n), H₁) => .ok (placeNat H₁ n)
+      | r => r :=
+  rfl
+
+/-- A right-hand side other than a call: an array primitive by `evalArrN`; in the big-`Nat` mode
 (`Heap true`) every other primitive by `evalPrim`; every other one by `Own.evalRhs` under the
 reference-counted policy (in the default mode a scalar primitive is `Own.primResult`'s, on
 literals). -/
@@ -325,7 +360,7 @@ def evalRhs (T : Own.Tables) (ρ : Own.Env) :
     {nc : Bool} → Own.Heap nc → Fir.Rhs → Result (Own.RVal × Own.Heap nc)
   | _, H, .prim (.arr op) args =>
     match Own.evalArgs ρ args with
-    | some vs => evalArr H op vs (Fir.listCtors T.ctors T.known)
+    | some vs => evalArrN H op vs (Fir.listCtors T.ctors T.known)
     | none => .stuck
   | true, H, .prim op args =>
     match Own.evalArgs ρ args with
@@ -348,13 +383,30 @@ theorem evalRhs_of_not_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) {r : F
   | prim op args => cases op <;> first | rfl | cases hr
   | _ => rfl
 
-theorem evalRhs_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap nc) (op : Src.ArrOp)
+theorem evalRhs_arrN (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap nc) (op : Src.ArrOp)
     (args : List Fir.Arg) :
     evalRhs T ρ H (.prim (.arr op) args) =
       (Result.ofOption (Own.evalArgs ρ args)).bind
-        (fun vs => evalArr H op vs (Fir.listCtors T.ctors T.known)) := by
+        (fun vs => evalArrN H op vs (Fir.listCtors T.ctors T.known)) := by
   simp only [evalRhs]
   cases Own.evalArgs ρ args <;> rfl
+
+/-- In the default mode an array primitive is `evalArr`'s. -/
+theorem evalRhs_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (op : Src.ArrOp)
+    (args : List Fir.Arg) :
+    evalRhs T ρ H (.prim (.arr op) args) =
+      (Result.ofOption (Own.evalArgs ρ args)).bind
+        (fun vs => evalArr H op vs (Fir.listCtors T.ctors T.known)) :=
+  evalRhs_arrN T ρ H op args
+
+/-- Outside the big-`Nat` mode's `ofLimbs`, an array primitive is `evalArr`'s. -/
+theorem evalRhs_arr_base (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap nc) {op : Src.ArrOp}
+    (hbase : nc = false ∨ op ≠ .ofLimbs) (args : List Fir.Arg) :
+    evalRhs T ρ H (.prim (.arr op) args) =
+      (Result.ofOption (Own.evalArgs ρ args)).bind
+        (fun vs => evalArr H op vs (Fir.listCtors T.ctors T.known)) := by
+  rw [evalRhs_arrN]
+  simp only [evalArrN_base hbase]
 
 /-- In either mode, every right-hand side that is not a primitive is `Own.evalRhs`'s, under the
 reference-counted policy. -/

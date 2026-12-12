@@ -467,7 +467,7 @@ soon as it passes one of these fixed budgets
 | `Anf.maxStepWork` | the walk work of one inline or shrink step, over all its walks | 45,000,000 | 17,054,513 | 2.6× |
 | `Specialize.maxWork` | the work charged for the call sites a specialisation step examines | 67,108,864 | 5,028,389 | 13× |
 | `Specialize.maxNodes` | the nodes of the specialisations those sites may build | 1,048,576 | 3,316 | 316× |
-| `Anf.maxCapturedWork` | the captured tokens a plain-RC ownership certificate makes the ownership checker take (`Own.Plain.Certificate.capturedWork`: at each jump the target join's captured list, at each join declaration its own), at certificate admission, before the checker runs | 1,048,576 | 1,925 (`Machines.fibMain`, canonical placement; heap stage 2's survey, not `tests-corpus`'s); the test input `fixtures/rc/budget` sits at the boundary: `fanUnder` 1,044,352 (admitted; its plain-RC certificate is within the text limits, nesting 410 and 51,379,451 bytes (54,727,677 before 2026-11-13's `succBle` rule), since its roots call the fan functions in parts of two: in four parts it nested 2,208 deep and `check-cert` refused it), `fanOver` 1,049,600 (refused) | 545× |
+| `Anf.maxCapturedWork` | the captured tokens a plain-RC ownership certificate makes the ownership checker take (`Own.Plain.Certificate.capturedWork`: at each jump the target join's captured list, at each join declaration its own), at certificate admission, before the checker runs | 1,048,576 | 1,925 (`Machines.fibMain`, canonical placement; heap stage 2's survey, not `tests-corpus`'s); the test input `fixtures/rc/budget` sits at the boundary: `fanUnder` 1,044,352 (admitted; its plain-RC certificate is within the text limits, nesting 410 and 51,379,451 bytes (54,727,677 before 2026-11-13's `succBle` rule), since its roots call the fan functions in parts of two: in four parts it nested 2,208 deep and `check-cert` refused it), `fanOver` 1,049,600 (past this base; admission allows the base plus `Anf.capturedWorkPerNode` = 256 per source node, `Own.Plain.Certificate.capturedBudget`, a bound linear in the program) | 545× |
 | `Anf.maxParamTotal` | the parameters of a program's functions and of the join points their bodies declare (`Own.Plain.Certificate.paramTotal`), which cost no Anf node, while the source-domain check and the ownership checker walk each one; checked first at plain-RC certificate admission, before the certificate is decoded, and in `Recheck.runWithContracts` before its domain check (one run of the check takes under a second at the limit, the plain-RC verifier's steps from Fir about 4.7 s). Past it, `--rc on`, and `check-cert` or `--cert` with a plain-RC certificate, refuse with `cert: own.plain: own.cert.params: …` (the total and the limit), no object (exit 1 for `--rc on`, a decline; exit 3 for a given certificate, a rejection); `--rc auto` compiles under the immortal policy and prints that reason on its `rc policy:` line; `--rc off` and a zero-RC certificate are not affected (the immortal route runs no domain check). The producer is not expected to reach it from an artifact (an argument from the code, not a proof: [roadmap, "Hardening"](roadmap.md#hardening)), so only a certificate made by hand, one that skips the `prune` step, gets past the other limits with more. It does not bound the relevance check against the canonical annotator (Stage A, which runs on the source first; linear in the parameters since 2026-11-13, about 2 s at the limit), the plain-RC back end's per-function term (`Xv.Validate`, no pass over the whole state at a call since 2026-11-13; its parameters' distinctness check and the per-edge binding stay superlinear), the layout's function-count term (`Backend.lay`, linear in the functions and call sites since 2026-11-13) or the RC policy selection (linear in the function count since 2026-11-13); each is measured in the roadmap | 1,048,576 | 240 (`Closures.stateLoop`; the benchmark closures 386, `const_fold`; heap stage 2's survey, not `tests-corpus`'s) | 4,369× (2,716× over the benchmark closures) |
 
 The committed values are `tests-corpus`'s survey of every committed program
@@ -543,8 +543,8 @@ back through that reader before the verifier runs on it (`Cert.readBack`), and
 limits apply to what the compiler writes exactly as to what it is given. A
 refusal names its limit and the value measured on the whole text. At any of
 them, under each mode: `--rc off` and `--rc on` decline the compile with the
-limit's reason (`ixcc: cert: cert.parse: JSON nesting depth 726 exceeds
-maximum 512`) and write no object and no certificate; `--rc auto` treats a
+limit's reason (`ixcc: cert: cert.parse: JSON text size … exceeds
+maximum 67108864`) and write no object and no certificate; `--rc auto` treats a
 plain-RC refusal as any other, compiling under the immortal policy and printing
 `rc policy: immortal (plain RC refused: cert: cert.parse: …)`, and declines
 when the immortal certificate is past a limit too. The largest values are those
@@ -555,7 +555,7 @@ comparison of the landing, not `tests-corpus`'s survey):
 | Limit | Bounds | Value | Largest committed value | Reached by the producer |
 | --- | --- | --- | --- | --- |
 | `Src.Hints.maxJsonTextBytes` | the text's size | 67,108,864 bytes (64 MiB) | 51,379,451 (`fanUnder`, `fixtures/rc/budget`, plain RC; 54,727,677 before 2026-11-13's `succBle` rule); on the manifests 1,056,740 (`Closures.stateLoop`, plain RC), 380,245 under `--rc off` | yes, in every mode: probes of 56 of `fixtures/rc/budget`'s fan functions under one root (a zero-RC certificate of 68,888,457 bytes, under `--rc off` and the `auto` fallback) and of 80 functions of 101 parameters each, a chain of 100 tests whose `k`-th leaf returns parameter `k` (a plain-RC certificate of 73,006,286 bytes) |
-| `Src.Hints.maxJsonDepth` | the nesting of `[` and `{` outside strings | 512 | 410 (`fanUnder`, plain RC); on the manifests 121 (`Natural.fibMain`, plain RC); every zero-RC certificate 8 | under plain RC only: its ownership code nests one level per binding, action and join and two per `case`, so a function whose canonical code nests past about 510 levels (a chain of 169 tests, `fixtures/rc/deep`'s `deep240` at 726; one `inc` per extra copy of a variable passed, so about 500 copies at one point) is past it; the zero-RC encoding nests at most 8 by its shapes |
+| `Src.Hints.maxJsonDepth` | the nesting of `[` and `{` outside strings | 512 | 410 (`fanUnder`, plain RC); on the manifests 121 (`Natural.fibMain`, plain RC); every zero-RC certificate 8 | no: the ownership code of a body nesting past `streamEncodeDepthThreshold` (200) is written as one flat token stream (`Own.Plain.Certificate.bodyMapStreamWith`), which nests at a constant depth whatever the code; before that form, plain RC reached it from a chain of about 169 tests (`fixtures/rc/deep`'s `deep240`, 726); the zero-RC encoding nests at most 8 by its shapes |
 | `Src.Hints.maxJsonDigits` | a number token's digits, outside strings; no exponent or fraction | 32 | 5 (26,836, `fixtures/rc/budget`); 4 on the manifests | not found: the numbers are indices, counts, offsets and bounds below the program-size budgets (at most 7 digits), and no source literal reaches the certificate (numerals of 40 to 60 digits tried) |
 | `CertJson.maxAllocSlots` | one allocation's frame slots | 4,096 | 240 (`Limits.fields254`, plain RC); 3 under `--rc off` | not found: linear scan reuses slots, so its count is the values spilled at once, bounded by the values in scope (Anf depth 2,048 and the parameters, which `ix`'s output holds to about 230); the all-slots fallback (a slot per value) ran for no function of the corpus or the probes |
 | `CertJson.maxNatMapKey` | a constant's or a global's id in the table, the annotation and the P3 and P4 steps | 1,000,000 | 1,540 (`Scalar.collatz`) | not found: ids are dense, so it takes a program of more than a million reached constants or Anf globals |
@@ -1032,7 +1032,7 @@ parameters, of its functions and of the join points their bodies declare
 check and the checker walk each one), and refuses past `Anf.maxParamTotal`
 (`own.cert.params`) before it decodes the certificate; then sums the work the
 ownership code would make the checker do (`capturedWork`, a linear walk) and
-refuses past `Anf.maxCapturedWork` (`own.cert.budget`), then runs the
+refuses past `capturedBudget` (`Anf.maxCapturedWork` plus 256 per source node; `own.cert.budget`), then runs the
 ownership checker `Own.Plain.checkOwned` (`checkContractOwned`), which judges
 any placement of `inc` and `dec` against the Fir body and refuses with its
 first reason (`own.cert.check: ownership proposal refused: <reason>`); the
@@ -1178,19 +1178,21 @@ fast paths, are in
 [DR1, "The general release's cost"](data-and-roots-design.md#the-general-releases-cost).
 
 A successful physical source completion carries one owned output token.
-`Returned.release_public` in
-[`PublicRelease`](../IxCC/Recheck/Rc/Proof/PublicRelease.lean) executes
-the actual exported `cx_drop` on that exact represented word and restores full
-allocator readiness. The caller observes the complete result before dropping
+On the array lowering (`Cfg.Rc.ArrayPublic.lower`, `Cfg.Rc.Proof.Array.Reentry`),
+`ArrReturned.release_public` executes the actual exported `cx_drop` on that exact represented word,
+restores the unified heap invariant `ArrHeapState` over no roots and changes no byte outside the
+occupied arena and the class-head table (`Gen.ProtectedFrame`). The caller observes the complete result before dropping
 it; the `.word` export representation passes the original word unchanged,
 including immediates. Ownership comes from the return invariant, never from
 successful readback or a header inspection. With no external owners, the
-ordered-heap invariant proves complete reclamation.
+ordered-heap invariant proves complete reclamation (`ArrHeapState.reclaimed`).
 
-[`recycled_entry`](../IxCC/Recheck/Rc/Proof/Reentry.lean) starts another
-numeric root from that reached heap without resetting the bump pointer or
-free lists. The emitted drop export also has its existing backend ABI
-simulation under `EntryBase`. These are operation-composition results, not an
+`arr_recycled_entry` starts another call, at any root with the boxed entry
+interface (`ArrBoxedEntry`: tagged result and `.any`-shaped tagged parameters,
+which every export has), on numeric arguments from that reached heap without
+resetting the bump pointer or free lists, and `arr_recycled_session` threads the arena through any finite
+sequence of calls and releases. The emitted drop export also has its backend ABI
+simulation under `EntryBase` (`RcReplay.drop_sim_linked_unified`). These are operation-composition results, not an
 unconditional theorem that every successful arbitrary `DriverSession` trace
 owns each returned word: source-stuck behavior retains `GoesWrong`, and general
 session iteration also needs the whole-call budget-word frame. The required

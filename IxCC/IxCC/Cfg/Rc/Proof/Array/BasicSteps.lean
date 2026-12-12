@@ -1701,7 +1701,7 @@ theorem ValRepOk_packed_noRefs {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
   · rename_i hctor
     have hctorEq : b.ctor = Fir.arrInfo b.fields.length := by simpa using hctor
     have hkey : b.ctor.key = .arr := by rw [hctorEq]; rfl
-    obtain ⟨_, slot, _, _, ha, _, _, k', cap, xs, _, hac, hwords⟩ := hready.idle.live_arr hc hkey
+    obtain ⟨_, slot, _, _, ha, _, _, k', cap, xs, _, hac, hwords⟩ := hready.idle.live_arr hc hctorEq
     have hk' : k' = Raw.shapeElemKindToRt e.elemKind := LiveArrKind.eq_of_arrCell ha hac hK
     cases hkk : Raw.shapeElemKindToRt e.elemKind with
     | boxed => rw [hkk] at hpk; cases hpk
@@ -4405,10 +4405,12 @@ theorem arr_projection_result
                   | live rc m bd =>
                     simp only [hcl, Option.some.injEq, Prod.mk.injEq] at hview
                     obtain ⟨rfl, _⟩ := hview
-                    rcases (heap.compatible ℓ rc m bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩
+                    rcases (heap.compatible ℓ rc m bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩ | ⟨nb, hnatBd, _⟩
                     · have hnn := hcok.notNat
                       simp [Rt.Lower.isNatKey, arrTablesOf_known, hknownEq, hns] at hnn
                     · rw [harrBd] at hns
+                      exact absurd ((congrArg Lam.Known.natSucc hknownEq).trans hns) admission.noArrNatSucc
+                    · rw [hnatBd] at hns
                       exact absurd ((congrArg Lam.Known.natSucc hknownEq).trans hns) admission.noArrNatSucc
             obtain ⟨n, rfl, rfl, rfl⟩ := hvyNat
             have hlogNat : logical = .lit (.nat n) :=
@@ -4516,6 +4518,7 @@ theorem arr_projection_result
             have heqW : wyW = slot.address := Option.some.inj (hvwY.symm.trans ha)
             subst heqW
             cases hlc with
+            | nat _ _ _ _ _ hnc => cases hnc
             | arr hctorArr _ _ _ _ _ =>
               exfalso; apply hkeyNeArr; rw [← hkeyBd, hctorArr]; rfl
             | ctor _ _ hliveCtor =>
@@ -4523,7 +4526,7 @@ theorem arr_projection_result
                 have := hliveCtor.arity
                 have := (List.getElem?_eq_some_iff.mp hget).1
                 have hsc0 : bd.ctor.nscalar = 0 := by
-                  rcases (heap.compatible ℓ rc .dyn bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩
+                  rcases (heap.compatible ℓ rc .dyn bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩ | ⟨nb, hnatBd, _⟩
                   · have hofBd := hcok.table
                     rw [arrTablesOf_ctors] at hofBd
                     unfold Fir.CtorInfo.ofKey at hofBd
@@ -4531,6 +4534,7 @@ theorem arr_projection_result
                     | none => simp [hf] at hofBd
                     | some c' => simp only [hf, Option.map_some, Option.some.injEq] at hofBd; rw [← hofBd]
                   · exact absurd (by rw [← hkeyBd, harrBd]; rfl) hkeyNeArr
+                  · exact absurd (by rw [← hkeyBd, hnatBd]; rfl) hkeyNeArr
                 omega
               obtain ⟨w', hrep', hbytes⟩ := hliveCtor.scanned hget hsc
               have hload : Lir.loadWord memory .w64 .zero (slot.address + UInt64.ofNat (8 + 8 * i)) = some w' := by
@@ -5680,6 +5684,7 @@ private theorem liveArrKind_of_valRepOk_eq {F : Fir.Program} {H : Own.Heap}
           obtain ⟨_, slot, _, _, _, hlc⟩ := hready.idle.live_slot hc
           cases hlc with
           | ctor hne _ _ => exact absurd hkey hne
+          | nat _ _ _ _ _ hnc => cases hnc
           | arr hctorEq _ _ _ _ _ _ _ => simp [arrRepModel, hc, hctorEq] at hNoArr
         · exact hasArr rfl
   | .inter a b, τ, v, hτ, .inter ha hb, hflow, hkEq, l, hv, hasArr => by
@@ -6240,6 +6245,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             obtain ⟨_, slot, _, _, _, hlc⟩ := hready.idle.live_slot hc
             cases hlc with
             | ctor hne _ _ => exact absurd hkey hne
+            | nat _ _ _ _ _ hnc => cases hnc
             | arr hctorEq _ _ _ _ _ _ _ =>
               have hA' : rep0.asArr (.loc l) = some (some (cellShapeElemKind addresses mem l), bd.fields) := by
                 simp [rep0, arrRepModel, hc, hctorEq]

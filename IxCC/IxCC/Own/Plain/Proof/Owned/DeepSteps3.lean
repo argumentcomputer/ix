@@ -152,7 +152,7 @@ private theorem takeArgsCheckDun_arg_prop' :
           have hle := hwkM.tokens z
           exact ⟨by omega, hbdF⟩
 
-private theorem takeConsumedDun_noConsume :
+theorem takeConsumedDun_noConsume :
     ∀ (Γ : DeepCtx) {us : List ArgUse} (args : List Arg),
       ArgUse.consume ∉ us → Γ.takeConsumedDun us args = .ok (Γ, true)
   | Γ, [], args, _ => by cases args <;> rfl
@@ -266,6 +266,163 @@ private theorem asCtor_field_avoid_iso {H : Heap nc} {K : Lam.Known} {iso : Nat 
     simp only [RVal.asCtor, Option.some.injEq, Prod.mk.injEq] at hc
     rw [← hc.2] at hm; cases hm
   | erased => simp [RVal.asCtor] at hc
+
+/-- **A read-only primitive's binding under `DeepCtx`**, from the flat state after it: nothing
+taken and nothing released, the result an immediate in the same heap or a fresh natural's leaf
+cell (`hPrimHeap`), bound as an immediate or as an owned, statically unique value. -/
+theorem deep_bind_readOnly {F : Fir.Program} {functions : Signatures} {H : Heap nc}
+    {external : Nat → Nat} {live : List Var} {Γ Γ' : DeepCtx} {ρf : Fir.Env} {ρo : Own.Env}
+    {owned : List RVal} {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {duns : DunSigs}
+    {retUniq retDun : Bool} {iso : Nat → Prop}
+    {slots : Src.NatMap RVal} {slotVals : List RVal}
+    {jUniqs : JUniq} {jDuns : JDun} {strictCtor0 : Bool}
+    (st : DeepOwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs duns retUniq retDun F.ctors F.known iso slots slotVals jUniqs jDuns strictCtor0)
+    {x : Var} (hx : x ∉ live) {r : Fir.Rhs} {args : List Arg} (s : PrimSig) {w : Fir.Val}
+    {v : RVal} {H' : Heap nc} {owned' : List RVal}
+    (hev : evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H'))
+    (flat' : OwnedState functions H' external (live ++ [x]) Γ'.ctx (ρf.insert x w) (ρo.insert x v)
+      owned' [] .leaf [] [] borrows uniqs retUniq F.ctors F.known (fun _ => False) slots slotVals
+      jUniqs strictCtor0)
+    (hreach : ReachablePreserved H H' external)
+    (hΓ'Eq : Γ' = match s.result with
+        | .imm => (Γ.markImmDun s.args args).setImmDun x
+        | .fresh true => (Γ.markImmDun s.args args).addUniqOwn x
+        | .fresh false => (Γ.markImmDun s.args args).addOwn x 1
+        | .borrowed _ => (Γ.markImmDun s.args args).setBorrow x)
+    (hresCase : s.result = .imm ∨ s.result = .fresh true)
+    (hPrimHeap : (H' = H ∧ ImmVal v) ∨ ∃ n, (v, H') = H.alloc .rc (Own.natBody n)) :
+    ∃ v H' owned',
+      evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
+      DeepOwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v)
+        owned' lex Δ Jf Jo borrows uniqs duns retUniq retDun F.ctors F.known iso slots slotVals
+        jUniqs jDuns strictCtor0 ∧
+      ReachablePreserved H H' external ∧ IsoPreserved H H' iso := by
+  let Γ₂ := Γ.markImmDun s.args args
+  let keepDun : Var → Prop := fun y => Γ.isDun y = true
+  have hisoAll : IsoPreserved H H' (st.localIso keepDun) ∧ IsoClosed H' iso ∧ (∀ k, iso k → v ≠ .loc k) := by
+    rcases hPrimHeap with ⟨hH'Eq, himmV⟩ | ⟨n, hEqA⟩
+    · subst H'
+      exact ⟨IsoPreserved.refl H _, st.isoClosed, fun k _ => himmV k⟩
+    · have hvEq : v = (H.alloc .rc (Own.natBody n)).1 := (Prod.mk.inj hEqA).1
+      have hHEq : H' = (H.alloc .rc (Own.natBody n)).2 := (Prod.mk.inj hEqA).2
+      subst hvEq; subst hHEq
+      have hbf0 : ∀ k, refsIn k (Own.natBody n).fields = 0 := fun _ => rfl
+      obtain ⟨hpA, _⟩ := IsoPreserved.alloc (st.localIso_closed keepDun) (b := Own.natBody n) (fun k _ => hbf0 k)
+      obtain ⟨_, hcl0'⟩ := IsoPreserved.alloc st.isoClosed (b := Own.natBody n) (fun k _ => hbf0 k)
+      refine ⟨hpA, hcl0', fun k hk hEq => ?_⟩
+      simp only [Heap.alloc, RVal.loc.injEq] at hEq
+      have hlt := st.isoClosed.1 k hk; simp only [Heap.size] at hlt; omega
+  have hiso : IsoPreserved H H' iso := hisoAll.1.mono (fun _ h => Or.inl h)
+  obtain ⟨himm2, hrset2, hpbrw2, hav2⟩ := markImmDun_props Γ s.args args
+  have hsub2 := markImmDun_dunSubUniq Γ s.args args st.dunSubUniq
+  have hdun2Sub := (DeepCtx.markImmDun_ctx Γ s.args args).2
+  have hsub' : ∀ y, Γ'.isDun y = true → Γ'.ctx.isUniq y = true := by
+    intro y hy
+    rcases hresCase with hres | hres
+    · rw [hΓ'Eq, hres] at hy ⊢
+      by_cases hyx : y = x
+      · subst y; simp [DeepCtx.setImmDun, Ctx.isUniq, Ctx.setImmUniq, Src.NatSet.insert,
+          Src.NatMap.contains, Src.NatMap.get?_insert]
+      · simp only [DeepCtx.isDun, DeepCtx.setImmDun, Src.NatSet.insert, Src.NatMap.contains,
+          Src.NatMap.get?_insert_ne _ _ hyx] at hy
+        simp only [DeepCtx.setImmDun, Ctx.isUniq, Ctx.setImmUniq, Src.NatSet.insert,
+          Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ hyx]
+        exact hsub2 y hy
+    · rw [hΓ'Eq, hres] at hy ⊢
+      by_cases hyx : y = x
+      · subst y; simp [DeepCtx.addUniqOwn, Ctx.isUniq, Ctx.addUniqOwn, Src.NatSet.insert,
+          Src.NatMap.contains, Src.NatMap.get?_insert]
+      · simp only [DeepCtx.addUniqOwn, Ctx.isUniq, Ctx.addUniqOwn, Src.NatSet.insert,
+          Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ hyx]
+        exact hsub2 y hy
+  have hdun' : ∀ y, Γ'.isDun y = true →
+      ∃ u, (ρo.insert x v).get? y = some u ∧
+        DeepUniqVal F.ctors H' external (owned' ++ slotVals) u strictCtor0 := by
+    apply st.transportDun keepDun flat' hisoAll.1 hsub'
+    intro y hyd hnim
+    have hyne : y ≠ x := by
+      intro he; subst y
+      rcases hresCase with hres | hres
+      · rw [hΓ'Eq, hres] at hnim
+        simp [DeepCtx.setImmDun, Ctx.isImm, Ctx.setImmUniq, Ctx.setImm, Src.NatSet.insert,
+          Src.NatMap.contains, Src.NatMap.get?_insert] at hnim
+      · rw [hΓ'Eq, hres] at hyd hnim
+        rcases hdun2Sub x hyd with hx0 | hximm
+        · have hkX : Γ.ctx.known x = true := by
+            have hu0 := st.dunSubUniq x hx0
+            obtain ⟨hmeta, _, _, _⟩ := st.flat.uniqOk x hu0
+            cases hi : Γ.ctx.isImm x with
+            | true => simp [Ctx.known_eq, hi]
+            | false =>
+              have ht1 := (hmeta hi).1
+              simp only [Ctx.known_eq, Ctx.tokens_eq] at ht1 ⊢
+              cases ho : Γ.ctx.own.get? x with
+              | none => simp [ho] at ht1
+              | some _ => simp [Src.NatMap.contains, ho]
+          exact absurd (st.flat.known x hkX) hx
+        · simp only [DeepCtx.addUniqOwn] at hnim
+          have hnim2x : Γ₂.ctx.isImm x = false := hnim
+          change Γ₂.ctx.isImm x = true at hximm
+          rw [hximm] at hnim2x; cases hnim2x
+    have hy2 : Γ₂.isDun y = true := by
+      rcases hresCase with hres | hres
+      · rw [hΓ'Eq, hres] at hyd
+        simpa [DeepCtx.isDun, DeepCtx.setImmDun, Src.NatSet.insert, Src.NatMap.contains,
+          Src.NatMap.get?_insert_ne _ _ hyne] using hyd
+      · rw [hΓ'Eq, hres] at hyd; exact hyd
+    have hnim2 : Γ₂.ctx.isImm y = false := by
+      rcases hresCase with hres | hres
+      · rw [hΓ'Eq, hres] at hnim
+        simpa [DeepCtx.setImmDun, Ctx.isImm, Ctx.setImmUniq, Ctx.setImm, Src.NatSet.insert,
+          Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ hyne] using hnim
+      · rw [hΓ'Eq, hres] at hnim; exact hnim
+    rcases hdun2Sub y hy2 with hyd0 | hyimm2
+    · exact Or.inl ⟨hyd0, hyd0, himm2 y hnim2, Src.NatMap.get?_insert_ne _ _ hyne⟩
+    · rw [hnim2] at hyimm2; cases hyimm2
+  have hrsetEq : Γ'.ctx.rset = Γ.ctx.rset := by
+    rcases hresCase with hres | hres <;> (rw [hΓ'Eq, hres]; exact hrset2)
+  have hpbrwEq : Γ'.ctx.pbrw = Γ.ctx.pbrw := by
+    rcases hresCase with hres | hres <;> (rw [hΓ'Eq, hres]; exact hpbrw2)
+  refine ⟨v, H', owned', hev,
+    ⟨flat', hisoAll.2.1,
+     fun k hk y hy => by
+       by_cases hyx : y = x
+       · subst y; rw [Src.NatMap.get?_insert_self]
+         exact fun h => hisoAll.2.2 k hk (Option.some.inj h)
+       · rw [Src.NatMap.get?_insert_ne _ _ hyx]
+         have havy2 : Γ₂.ctx.avail y = true := by
+           rcases hresCase with hres | hres
+           · rw [hΓ'Eq, hres] at hy
+             simp only [DeepCtx.setImmDun, Ctx.avail_eq, Ctx.isImm, Ctx.tokens_eq,
+               Ctx.borrowed_eq, Ctx.isPbrw, Ctx.setImmUniq, Ctx.setImm, Src.NatSet.insert,
+               Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ hyx, Src.NatMap.get?_erase, hyx] at hy ⊢
+             exact hy
+           · rw [hΓ'Eq, hres] at hy
+             simp only [DeepCtx.addUniqOwn, Ctx.avail_eq, Ctx.isImm, Ctx.tokens_eq,
+               Ctx.borrowed_eq, Ctx.isPbrw, Ctx.addUniqOwn, Ctx.addOwn,
+               Src.NatMap.get?_insert_ne _ _ hyx] at hy ⊢
+             exact hy
+         rcases hav2 y havy2 with hav0 | himm2Y
+         · exact st.isoNoVar k hk y hav0
+         · -- `y` became `imm` in `Γ₂`, so `flat'.immOk y` gives `ImmVal`!
+           have himm' : Γ'.ctx.isImm y = true := by
+             rcases hresCase with hres | hres
+             · rw [hΓ'Eq, hres]
+               simp only [DeepCtx.setImmDun, Ctx.isImm, Ctx.setImmUniq, Ctx.setImm,
+                 Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ hyx]
+               exact himm2Y
+             · rw [hΓ'Eq, hres]; exact himm2Y
+           obtain ⟨u', hu', himmU⟩ := flat'.immOk y himm'
+           rw [Src.NatMap.get?_insert_ne _ _ hyx] at hu'
+           intro hEq; have : u' = .loc k := Option.some.inj (hu'.symm.trans hEq)
+           subst this; exact himmU k rfl,
+     fun k hk s hs => st.isoNoSlot k hk s (by rw [← hrsetEq]; exact hs),
+     hsub', hdun',
+     by rw [hpbrwEq]; exact st.stack.bind x v w hx,
+     st.scope.bind x⟩,
+    hreach, hiso⟩
 
 /-! ## Section 2: `deep_rhs_step` -/
 
@@ -1260,128 +1417,7 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
       | true =>
         simp only [lamSig, PrimSig.bigNat]
         cases scalarImmResult op <;> simp
-    let keepDun : Var → Prop := fun y => Γ.isDun y = true
-    have hisoAll : IsoPreserved H H' (st.localIso keepDun) ∧ IsoClosed H' iso ∧ (∀ k, iso k → v ≠ .loc k) := by
-      rcases hPrimHeap with ⟨hH'Eq, himmV⟩ | ⟨n, hEqA⟩
-      · subst H'
-        exact ⟨IsoPreserved.refl H _, st.isoClosed, fun k _ => himmV k⟩
-      · have hvEq : v = (H.alloc .rc (Own.natBody n)).1 := (Prod.mk.inj hEqA).1
-        have hHEq : H' = (H.alloc .rc (Own.natBody n)).2 := (Prod.mk.inj hEqA).2
-        subst hvEq; subst hHEq
-        have hbf0 : ∀ k, refsIn k (Own.natBody n).fields = 0 := fun _ => rfl
-        obtain ⟨hpA, _⟩ := IsoPreserved.alloc (st.localIso_closed keepDun) (b := Own.natBody n) (fun k _ => hbf0 k)
-        obtain ⟨_, hcl0'⟩ := IsoPreserved.alloc st.isoClosed (b := Own.natBody n) (fun k _ => hbf0 k)
-        refine ⟨hpA, hcl0', fun k hk hEq => ?_⟩
-        simp only [Heap.alloc, RVal.loc.injEq] at hEq
-        have hlt := st.isoClosed.1 k hk; simp only [Heap.size] at hlt; omega
-    have hiso : IsoPreserved H H' iso := hisoAll.1.mono (fun _ h => Or.inl h)
-    obtain ⟨himm2, hrset2, hpbrw2, hav2⟩ := markImmDun_props Γ (lamSig op args.length nc).args args
-    have hsub2 := markImmDun_dunSubUniq Γ (lamSig op args.length nc).args args st.dunSubUniq
-    have hdun2Sub := (DeepCtx.markImmDun_ctx Γ (lamSig op args.length nc).args args).2
-    have hsub' : ∀ y, Γ'.isDun y = true → Γ'.ctx.isUniq y = true := by
-      intro y hy
-      rcases hresCase with hres | hres
-      · rw [hΓ'Eq, hres] at hy ⊢
-        by_cases hyx : y = x
-        · subst y; simp [DeepCtx.setImmDun, Ctx.isUniq, Ctx.setImmUniq, Src.NatSet.insert,
-            Src.NatMap.contains, Src.NatMap.get?_insert]
-        · simp only [DeepCtx.isDun, DeepCtx.setImmDun, Src.NatSet.insert, Src.NatMap.contains,
-            Src.NatMap.get?_insert_ne _ _ hyx] at hy
-          simp only [DeepCtx.setImmDun, Ctx.isUniq, Ctx.setImmUniq, Src.NatSet.insert,
-            Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ hyx]
-          exact hsub2 y hy
-      · rw [hΓ'Eq, hres] at hy ⊢
-        by_cases hyx : y = x
-        · subst y; simp [DeepCtx.addUniqOwn, Ctx.isUniq, Ctx.addUniqOwn, Src.NatSet.insert,
-            Src.NatMap.contains, Src.NatMap.get?_insert]
-        · simp only [DeepCtx.addUniqOwn, Ctx.isUniq, Ctx.addUniqOwn, Src.NatSet.insert,
-            Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ hyx]
-          exact hsub2 y hy
-    have hdun' : ∀ y, Γ'.isDun y = true →
-        ∃ u, (ρo.insert x v).get? y = some u ∧
-          DeepUniqVal F.ctors H' external (owned' ++ slotVals) u strictCtor0 := by
-      apply st.transportDun keepDun flat' hisoAll.1 hsub'
-      intro y hyd hnim
-      have hyne : y ≠ x := by
-        intro he; subst y
-        rcases hresCase with hres | hres
-        · rw [hΓ'Eq, hres] at hnim
-          simp [DeepCtx.setImmDun, Ctx.isImm, Ctx.setImmUniq, Ctx.setImm, Src.NatSet.insert,
-            Src.NatMap.contains, Src.NatMap.get?_insert] at hnim
-        · rw [hΓ'Eq, hres] at hyd hnim
-          rcases hdun2Sub x hyd with hx0 | hximm
-          · have hkX : Γ.ctx.known x = true := by
-              have hu0 := st.dunSubUniq x hx0
-              obtain ⟨hmeta, _, _, _⟩ := st.flat.uniqOk x hu0
-              cases hi : Γ.ctx.isImm x with
-              | true => simp [Ctx.known_eq, hi]
-              | false =>
-                have ht1 := (hmeta hi).1
-                simp only [Ctx.known_eq, Ctx.tokens_eq] at ht1 ⊢
-                cases ho : Γ.ctx.own.get? x with
-                | none => simp [ho] at ht1
-                | some _ => simp [Src.NatMap.contains, ho]
-            exact absurd (st.flat.known x hkX) hx
-          · simp only [DeepCtx.addUniqOwn] at hnim
-            have hnim2x : Γ₂.ctx.isImm x = false := hnim
-            change Γ₂.ctx.isImm x = true at hximm
-            rw [hximm] at hnim2x; cases hnim2x
-      have hy2 : Γ₂.isDun y = true := by
-        rcases hresCase with hres | hres
-        · rw [hΓ'Eq, hres] at hyd
-          simpa [DeepCtx.isDun, DeepCtx.setImmDun, Src.NatSet.insert, Src.NatMap.contains,
-            Src.NatMap.get?_insert_ne _ _ hyne] using hyd
-        · rw [hΓ'Eq, hres] at hyd; exact hyd
-      have hnim2 : Γ₂.ctx.isImm y = false := by
-        rcases hresCase with hres | hres
-        · rw [hΓ'Eq, hres] at hnim
-          simpa [DeepCtx.setImmDun, Ctx.isImm, Ctx.setImmUniq, Ctx.setImm, Src.NatSet.insert,
-            Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ hyne] using hnim
-        · rw [hΓ'Eq, hres] at hnim; exact hnim
-      rcases hdun2Sub y hy2 with hyd0 | hyimm2
-      · exact Or.inl ⟨hyd0, hyd0, himm2 y hnim2, Src.NatMap.get?_insert_ne _ _ hyne⟩
-      · rw [hnim2] at hyimm2; cases hyimm2
-    have hrsetEq : Γ'.ctx.rset = Γ.ctx.rset := by
-      rcases hresCase with hres | hres <;> (rw [hΓ'Eq, hres]; exact hrset2)
-    have hpbrwEq : Γ'.ctx.pbrw = Γ.ctx.pbrw := by
-      rcases hresCase with hres | hres <;> (rw [hΓ'Eq, hres]; exact hpbrw2)
-    refine ⟨v, H', owned', hev,
-      ⟨flat', hisoAll.2.1,
-       fun k hk y hy => by
-         by_cases hyx : y = x
-         · subst y; rw [Src.NatMap.get?_insert_self]
-           exact fun h => hisoAll.2.2 k hk (Option.some.inj h)
-         · rw [Src.NatMap.get?_insert_ne _ _ hyx]
-           have havy2 : Γ₂.ctx.avail y = true := by
-             rcases hresCase with hres | hres
-             · rw [hΓ'Eq, hres] at hy
-               simp only [DeepCtx.setImmDun, Ctx.avail_eq, Ctx.isImm, Ctx.tokens_eq,
-                 Ctx.borrowed_eq, Ctx.isPbrw, Ctx.setImmUniq, Ctx.setImm, Src.NatSet.insert,
-                 Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ hyx, Src.NatMap.get?_erase, hyx] at hy ⊢
-               exact hy
-             · rw [hΓ'Eq, hres] at hy
-               simp only [DeepCtx.addUniqOwn, Ctx.avail_eq, Ctx.isImm, Ctx.tokens_eq,
-                 Ctx.borrowed_eq, Ctx.isPbrw, Ctx.addUniqOwn, Ctx.addOwn,
-                 Src.NatMap.get?_insert_ne _ _ hyx] at hy ⊢
-               exact hy
-           rcases hav2 y havy2 with hav0 | himm2Y
-           · exact st.isoNoVar k hk y hav0
-           · -- `y` became `imm` in `Γ₂`, so `flat'.immOk y` gives `ImmVal`!
-             have himm' : Γ'.ctx.isImm y = true := by
-               rcases hresCase with hres | hres
-               · rw [hΓ'Eq, hres]
-                 simp only [DeepCtx.setImmDun, Ctx.isImm, Ctx.setImmUniq, Ctx.setImm,
-                   Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ hyx]
-                 exact himm2Y
-               · rw [hΓ'Eq, hres]; exact himm2Y
-             obtain ⟨u', hu', himmU⟩ := flat'.immOk y himm'
-             rw [Src.NatMap.get?_insert_ne _ _ hyx] at hu'
-             intro hEq; have : u' = .loc k := Option.some.inj (hu'.symm.trans hEq)
-             subst this; exact himmU k rfl,
-       fun k hk s hs => st.isoNoSlot k hk s (by rw [← hrsetEq]; exact hs),
-       hsub', hdun',
-       by rw [hpbrwEq]; exact st.stack.bind x v w hx,
-       st.scope.bind x⟩,
-      hreach, hiso⟩
+    exact deep_bind_readOnly st hx (lamSig op args.length nc) hev flat' hreach hΓ'Eq hresCase
+      hPrimHeap
 
 end IxCC.Own.Plain

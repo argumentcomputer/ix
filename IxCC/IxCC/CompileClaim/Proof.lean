@@ -1,7 +1,7 @@
 import IxCC.CompileClaim
 import IxCC.Compiler.Proof
 import IxCC.Recheck.Proof.Soundness
-import IxCC.Recheck.Rc.Proof.ObjectSound
+import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Recheck.Proof.RootShape
 import IxCC.Recheck.Rc.Proof.RootTree
 import IxCC.Recheck.OptReplay
@@ -775,6 +775,41 @@ theorem rcOptRun_goesWrong_plainRoot {cfg : Recheck.Config} {P : Src.Program}
       simp only [Recheck.RcReplay.Front.tys, hsrc0, Option.bind_some]
       rw [← hrty, hty]
     exact Recheck.RcReplay.Front.goesWrong_plainShape_unified hf hsrc0 htys hgw
+
+/-- Certified `--opt` plain-RC twin of `Recheck.RcReplay.ShapeClaim`. -/
+def RcOptShapeClaim (a : Recheck.OptReplay.RcOptArtifact)
+    (cert : Recheck.OptReplay.RcOptReplayCert) (root : Recheck.Root) (D : X86.Driver) : Prop :=
+  ∀ ns : List Nat, a.front.Covered cert.rc (0, ns) →
+    (∀ k w, Lang.run (a.linked D) (0, ns) k = .ok w →
+      (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k' = .ok v ∧
+        Recheck.PlainShapeOpt a.front.src root.const (Lang.obs v) ∧
+        a.front.view 0 (Lang.obs v) = some w) ∨
+        a.front.PlainShapeGoesWrong root.const (0, ns)) ∧
+    (¬ a.front.PlainShapeGoesWrong root.const (0, ns) →
+      ∀ k, ¬ (Lang.run (a.linked D) (0, ns) k).GoesWrong) ∧
+    (a.front.PlainShapeGoesWrong root.const (0, ns) ↔
+      (∃ k, (Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k).GoesWrong) ∨
+        ∃ k v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k = .ok v ∧
+          ¬ Recheck.PlainShapeOpt a.front.src root.const (Lang.obs v))
+
+theorem rcOptRun_shapeClaim {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (hrun : Recheck.OptReplay.runOptRc cfg P cert = .ok a) {root : Recheck.Root}
+    (hhead : a.roots.head? = some root) (hok : checkPlainRcRoot a.front.src root = true)
+    (D : X86.Driver)
+    (hview : ∀ ns : List Nat, a.front.Covered cert.rc (0, ns) →
+      (∀ k w, Lang.run (a.linked D) (0, ns) k = .ok w →
+        (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k' = .ok v ∧
+          a.front.view 0 (Lang.obs v) = some w) ∨ a.front.GoesWrong (0, ns)) ∧
+      (¬ a.front.GoesWrong (0, ns) → ∀ k, ¬ (Lang.run (a.linked D) (0, ns) k).GoesWrong)) :
+    RcOptShapeClaim a cert root D := by
+  obtain ⟨⟨_, hsrc0⟩, _, _, htys⟩ :=
+    Recheck.RcReplay.Front.plainRoot_of_rootsOf (rcOptRun_roots hrun) hhead hok
+  intro ns hcov
+  exact ⟨fun k w hw => Recheck.RcReplay.Front.sound_plainShape ((hview ns hcov).1 k w hw),
+    Recheck.RcReplay.Front.safe_plainShape (hview ns hcov).2,
+    Recheck.RcReplay.Front.plainShapeGoesWrong_iff (Recheck.OptReplay.runOptRc_parts hrun).1
+      hsrc0 htys ns⟩
 
 /-! ## Program-level soundness (`verifyProgramRc`: standard `"ixcc/cert/1"` / `"ixcc/rc-cert/2"`
 and certified `--opt` `"ixcc/opt-cert/1"` / `"ixcc/rc-opt-cert/1"`) -/
@@ -2044,7 +2079,7 @@ case of the plain-RC `GoesWrong` (the view rejects the result) happens there
 only when the result is not of the root's plain-RC shape: the constructor
 trees of its declared first-order type, or its `ResultShape` for a root
 returning the pinned `Nat` or `Bool` (`Recheck.RcReplay.RootWrongOffPlainShape`,
-`Recheck.RcReplay.Artifact.goesWrong_plainRoot`). -/
+`Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified`). -/
 
 /-- Under `.plainRc`, `verifyProgramRc`'s artifact (standard or certified `--opt`) goes wrong
 at the claim's root only off the root's plain-RC shape. -/
@@ -2102,6 +2137,69 @@ theorem verifyBytes_plainRc_rootShape {cfg : Recheck.Config} {envBytes : ByteArr
   | ok inp =>
     simp only [hing, Bool.and_eq_true] at hver
     exact ⟨inp, rfl, verifyProgramRc_plainRc_rootShape hpol hver.2⟩
+
+/-- Under `.plainRc`, `verifyProgramRc`'s artifact (standard or certified `--opt`) has the
+shape guarantees at the claim's root (`Recheck.RcReplay.ShapeClaim`), for every driver the
+object's text admits. -/
+theorem verifyProgramRc_plainRc_shape {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .plainRc)
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (root : Recheck.Root),
+      rc = .rc cert ∧
+      Recheck.RcReplay.runUnified cfg P cert = .ok a ∧
+      a.roots.head? = some root ∧
+      checkPlainRcRoot a.front.src root = true ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        Recheck.RcReplay.ShapeClaim a cert root D) ∨
+    (∃ (cert : Recheck.OptReplay.RcOptReplayCert) (a : Recheck.OptReplay.RcOptArtifact)
+      (root : Recheck.Root),
+      rc = .rcOpt cert ∧
+      Recheck.OptReplay.runOptRc cfg P cert = .ok a ∧
+      a.roots.head? = some root ∧
+      checkPlainRcRoot a.front.src root = true ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → RcOptShapeClaim a cert root D) := by
+  rcases verifyProgramRc_plainRc_sound hpol hver with
+    ⟨cert, a, _, root, sig, ty, _, _, hcert, hrun, _, hahead, hnat, hty, -⟩ |
+    ⟨cert, a, _, root, sig, ty, _, _, hoc, hrun, _, hahead, hnat, hty, -, -, -, -, hsem⟩
+  · have hok : checkPlainRcRoot a.front.src root = true := by
+      simp [checkPlainRcRoot, hnat, hty]
+    exact .inl ⟨cert, a, root, hcert, hrun, hahead, hok,
+      Recheck.RcReplay.Artifact.shapeClaim_unified hrun hahead hok⟩
+  · have hok : checkPlainRcRoot a.front.src root = true := by
+      simp [checkPlainRcRoot, hnat, hty]
+    exact .inr ⟨cert, a, root, hoc, hrun, hahead, hok, fun D hD =>
+      rcOptRun_shapeClaim hrun hahead hok D fun ns hcv =>
+        ⟨((hsem D hD).2 (0, ns) hcv).1, ((hsem D hD).2 (0, ns) hcv).2.1⟩⟩
+
+/-- Under `.plainRc`, `verifyBytesRc`'s artifact (on the ingested program) has the shape
+guarantees at the claim's root. -/
+theorem verifyBytesRc_plainRc_shape {cfg : Recheck.Config} {envBytes : ByteArray}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .plainRc)
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
+    ∃ (inp : Recheck.Input),
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      ((∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (root : Recheck.Root),
+        rc = .rc cert ∧
+        Recheck.RcReplay.runUnified cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkPlainRcRoot a.front.src root = true ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Recheck.RcReplay.ShapeClaim a cert root D) ∨
+       (∃ (cert : Recheck.OptReplay.RcOptReplayCert) (a : Recheck.OptReplay.RcOptArtifact)
+          (root : Recheck.Root),
+        rc = .rcOpt cert ∧
+        Recheck.OptReplay.runOptRc cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkPlainRcRoot a.front.src root = true ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → RcOptShapeClaim a cert root D)) := by
+  unfold verifyBytesRc at hver
+  cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
+  | error e => simp [hing] at hver
+  | ok inp =>
+    simp only [hing, Bool.and_eq_true] at hver
+    exact ⟨inp, rfl, verifyProgramRc_plainRc_shape hpol hver.2⟩
 
 /-! ## `KF-4` + `SP-0` Seed-Closure Logical Kernel Soundness & `FE-4` Checked Program Verification -/
 

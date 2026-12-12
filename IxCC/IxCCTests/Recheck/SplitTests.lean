@@ -383,10 +383,6 @@ example (cfg : Config) (P : Src.Program) (cert : OptReplay.RcOptReplayCert) :
   runOptRcSplit_eq cfg P cert
 
 example (cfg : Config) (P : Src.Program) (c : RcReplay.Cert) :
-    runRcSplit cfg P c = RcReplay.run cfg P c :=
-  runRcSplit_eq cfg P c
-
-example (cfg : Config) (P : Src.Program) (c : RcReplay.Cert) :
     runRcUnifiedSplit cfg P c = RcReplay.runUnified cfg P c :=
   runRcUnifiedSplit_eq cfg P c
 

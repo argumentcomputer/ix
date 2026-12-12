@@ -3040,7 +3040,8 @@ Counterpart to `Rt.readback_congr` extending exact readback congruence to arbitr
 theorem readbackBig_congr {m₁ m₂ : Memory} (h : SameReadable m₁ m₂) (sig : Sig)
     (fuel : Nat) (ty : FoTy) (w : Word) :
     Rt.readbackBig sig fuel m₁ ty w = Rt.readbackBig sig fuel m₂ ty w :=
-  Rt.readbackBig_congr_read64 (fun a => h.read? .w64 a) sig fuel ty w
+  Rt.readbackBig_congr_read64 (fun a => h.read? .w64 a) sig
+    (fun fuel t w => Rt.readback_congr h sig fuel (.arr t) w) fuel ty w
 
 /-- In Phase 4, the 1-instruction `natSwitch` test `w == 1` is exact for `n == 0` across ALL
 arbitrary-precision `Nat` values (small immediates `< 2^63` AND canonical `LimbArray` cells `≥ 2^63`). -/

@@ -422,11 +422,12 @@ theorem deepArr_projection_cursor {P : Program} {pairs : List (Nat × Cfg.Fun)} 
               | live rc mode bd =>
                 simp only [hcl, Option.some.injEq, Prod.mk.injEq] at view
                 obtain ⟨rfl, _⟩ := view
-                rcases (compatible ℓ rc mode bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩
+                rcases (compatible ℓ rc mode bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩ | ⟨nb, hnatBd, _⟩
                 · have hnn := hcok.notNat
                   simp only [Rt.Lower.isNatKey, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hnn
                   exact absurd hs hnn.2
                 · rw [harrBd] at hs; exact absurd hs noArrNatSucc
+                · rw [hnatBd] at hs; exact absurd hs noArrNatSucc
         obtain ⟨n, rfl, rfl⟩ := hval
         have hrel : ValRel T addresses (.lit (.nat (n + 1))) wy := ValRel.of_words hvwY trivial
         have hpred := Rt.Proof.natPred_word hrel
@@ -482,6 +483,7 @@ theorem deepArr_projection_cursor {P : Program} {pairs : List (Nat × Cfg.Fun)} 
         have heqW : wy = slot.address := Option.some.inj (hvwY.symm.trans ha)
         subst heqW
         cases hlc with
+        | nat _ _ _ _ _ hnc => cases hnc
         | arr hctorArr _ _ _ _ _ =>
           exfalso; apply hkeyNeArr; rw [← hkeyBd, hctorArr]; rfl
         | ctor _ _ hliveCtor =>
@@ -489,9 +491,10 @@ theorem deepArr_projection_cursor {P : Program} {pairs : List (Nat × Cfg.Fun)} 
             have := hliveCtor.arity
             have := (List.getElem?_eq_some_iff.mp field).1
             have hsc0 : bd.ctor.nscalar = 0 := by
-              rcases (compatible ℓ rc .dyn bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩
+              rcases (compatible ℓ rc .dyn bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩ | ⟨nb, hnatBd, _⟩
               · exact hcok.scanned
               · exact absurd (by rw [← hkeyBd, harrBd]; rfl) hkeyNeArr
+              · exact absurd (by rw [← hkeyBd, hnatBd]; rfl) hkeyNeArr
             omega
           obtain ⟨w', hrep', hbytes⟩ := hliveCtor.scanned field hsc
           have hload : Lir.Rhs.eval target.env mem context

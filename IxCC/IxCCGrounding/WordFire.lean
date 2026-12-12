@@ -127,13 +127,13 @@ theorem spec_arity_three {w : Width} {op : WordOp} (h : op.arity = 3) : spec w o
 
 section Fire
 
-variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {M : Model V env} {p : Program}
+variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {strict : Bool} {M : Model V env} {p : Program}
   {κ : CId → KKey} {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop}
 
 /-- **F6w's meaning from `WordFactsOnly` (admitting array/limb entries alongside words).** -/
 theorem wordFires_of_factsOnly (hL : LawsCore M) (hPL : ProjLaw M.cval env)
     (hgr : GradedLaw M.cval env) (hN : NatBasis env) (hWF : WordFactsOnly p env κ lpsOf S) :
-    WordFires M p κ lpsOf S Ok := by
+    WordFiresS strict M p κ lpsOf S Ok := by
   intro c w op thm hS hr
   obtain ⟨hhead, hE, tk, tk', hw, hw', hst⟩ := hWF c w op thm hS hr
   refine ⟨hhead, ?_⟩
@@ -147,7 +147,7 @@ theorem wordFires_of_factsOnly (hL : LawsCore M) (hPL : ProjLaw M.cval env)
     hst.resolve_right (fun h => h3 h.1)
   have hres : ∀ x y, op.arity ≠ 3 → (op = .ofNat ∨ x < w.size) → y < w.size →
       p.wordResult (op.eval w x y) = .ok v →
-      RelV M p κ lpsOf S Ok v ((wordArgs M tk w op φ x y).foldl app (M.cval (κ c) φ)) := by
+      RelVS strict M p κ lpsOf S Ok v ((wordArgs M tk w op φ x y).foldl app (M.cval (κ c) φ)) := by
     intro x y h3 hx hy hwr
     obtain ⟨hword, hnat⟩ :=
       wordAccel_of_eqns M hL.nat_accel hN hE hw.bridge hw'.bridge hkc (hst2 h3) φ hx hy
@@ -255,7 +255,7 @@ theorem wordFires_of_factsOnly (hL : LawsCore M) (hPL : ProjLaw M.cval env)
 /-- **F6w's meaning from the word clause.** -/
 theorem wordFires_of_facts (hL : LawsCore M) (hPL : ProjLaw M.cval env)
     (hgr : GradedLaw M.cval env) (hN : NatBasis env) (hWF : WordFacts p env κ lpsOf S) :
-    WordFires M p κ lpsOf S Ok :=
+    WordFiresS strict M p κ lpsOf S Ok :=
   wordFires_of_factsOnly hL hPL hgr hN hWF.1
 
 end Fire

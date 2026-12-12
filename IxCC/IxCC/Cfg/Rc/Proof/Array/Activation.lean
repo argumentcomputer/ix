@@ -1,4 +1,5 @@
 import IxCC.Cfg.Rc.ArrayPublic
+import IxCC.Cfg.Rc.Proof.FastDecArr
 import IxCC.Cfg.Rc.Proof.Array.ReuseInline
 import IxCC.Cfg.Rc.Proof.Array.RawLower
 import IxCC.Cfg.Rc.Proof.Native.Activation
@@ -42,11 +43,13 @@ def ArrValueCtorOk (tables : RTables) : RVal → Prop
   | .ctor0 c => (CtorOk tables c ∧ c.fieldless = true) ∨ c = Fir.arrInfo 0
   | _ => True
 
-/-- Cell body compatibility for the certified RC array route: either a table-bound
-non-fieldless user constructor or a non-empty boxed array (`Fir.arrInfo n`, `n > 0`). -/
+/-- Cell body compatibility for the certified RC array route: a table-bound non-fieldless user
+constructor, a non-empty array (`Fir.arrInfo n`, `n > 0`), or a natural's leaf cell
+(`Own.natBody n` with `n` canonical, `Own.natCellMin ≤ n`). -/
 def ArrBodyCtorOk (tables : RTables) (body : Body) : Prop :=
   ((CtorOk tables body.ctor ∧ body.ctor.fieldless = false) ∨
-    (body.ctor = Fir.arrInfo body.fields.length ∧ 0 < body.fields.length)) ∧
+    (body.ctor = Fir.arrInfo body.fields.length ∧ 0 < body.fields.length) ∨
+    (∃ n, body = Own.natBody n ∧ Own.natCellMin ≤ n)) ∧
   ∀ value ∈ body.fields, ArrValueCtorOk tables value
 
 /-- Heap compatibility for the certified RC array route. -/
@@ -77,9 +80,10 @@ theorem ArrValueCtorOk.nonArr_valueCtorOk {tables : RTables} {c : Fir.CtorInfo}
 theorem ArrBodyCtorOk.nonArr_ctorOk {tables : RTables} {body : Body}
     (hb : ArrBodyCtorOk tables body) (hne : body.ctor.key ≠ .arr) :
     CtorOk tables body.ctor ∧ body.ctor.fieldless = false := by
-  rcases hb.1 with h | ⟨hctor, _⟩
+  rcases hb.1 with h | ⟨hctor, _⟩ | ⟨n, hbody, _⟩
   · exact h
   · exfalso; rw [hctor] at hne; exact hne rfl
+  · exfalso; rw [hbody] at hne; exact hne rfl
 
 theorem ArrFusedCtorOk.empty (tables : RTables) (F : Nat → Prop) : ArrFusedCtorOk tables F .leaf :=
   fun _ _ h => by simp [Src.NatMap.get?] at h
@@ -458,7 +462,7 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap nc}
           exact ⟨before.dropAll H _ hd, ArrValueCtorOk.emptyArr tables⟩
       | cons u us' =>
         have hbodyOk : ArrBodyCtorOk tables (Own.Plain.arrBody (u :: us')) :=
-          ⟨Or.inr ⟨rfl, Nat.zero_lt_succ _⟩, fun z hz => horigOk z (husOrig z hz)⟩
+          ⟨Or.inr (Or.inl ⟨rfl, Nat.zero_lt_succ _⟩), fun z hz => horigOk z (husOrig z hz)⟩
         cases hin : Own.Plain.inPlace H op vs with
         | some p =>
           simp only [hin, Own.Plain.placeInPlace] at he
@@ -1275,7 +1279,7 @@ theorem rawPublicArrProgram_arrReuseRuntimeFuncs {l : Layout} {funcs : List Lir.
 /-! ## Section 4: `ArrayNative.consume`, `lower_parts`, and Stage Transfers -/
 
 /-- The array lowering's uniqueness facts (`DropUniq.collectAll`: unique `set` sites and unique
-releases), as `ArrayNative.lower` and `ArrayInline.lowerNative` compute them. -/
+releases), as `ArrayInline.lowerNative` computes them. -/
 abbrev arrUniqSetsOf (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (borrows : Own.Plain.BorrowSigs) (uniqs : Own.Plain.UniqSigs) : ArrayUniq.ProgramUniqSets :=
   DropUniq.collectAll F bodies borrows uniqs
@@ -1746,7 +1750,7 @@ theorem arrayInline_lowerNative_parts {config : Rt.Config} {F : Fir.Program}
         (List.range P.base.size) = .ok funcs ∧
       funcs.length = P.base.size ∧
       lowered.program =
-        (ArrayInline.inlineProgram (layoutOf P)
+        (ArrayInline.finishProgram (layoutOf P)
           (ArrayNative.rawProgram (layoutOf P) funcs main ll)).splitCriticalEdges ∧
       lowered.init = (layoutOf P).init ∧
       lowered.natPow = (layoutOf P).init + 1 ∧
@@ -1813,7 +1817,7 @@ theorem arrayInline_lowerNative_parts {config : Rt.Config} {F : Fir.Program}
                             cases u'
                             simp only [Except.ok.injEq] at accepted
                             subst lowered
-                            have hchk : (ArrayInline.inlineProgram (layoutOf P)
+                            have hchk : (ArrayInline.finishProgram (layoutOf P)
                                 (ArrayNative.rawProgram (layoutOf P) funcs main ll)).splitCriticalEdges.check = .ok () :=
                               hchk'
                             have hlen : funcs.length = P.base.size := by
@@ -1994,7 +1998,7 @@ theorem arr_raw_eval_transfer {config : Rt.Config} {F : Fir.Program} {P : Progra
   exact h2.trans h1
 
 /-- Program equality between `{ lowered.runtime.program with main := target }` and
-`(ArrayInline.inlineProgram (layoutOf P) (rawPublicArrProgram (layoutOf P) funcs target ll)).splitCriticalEdges`. -/
+`(ArrayInline.finishProgram (layoutOf P) (rawPublicArrProgram (layoutOf P) funcs target ll)).splitCriticalEdges`. -/
 theorem arr_inlined_program_eq {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
@@ -2005,7 +2009,7 @@ theorem arr_inlined_program_eq {config : Rt.Config} {F : Fir.Program}
       (List.range P.base.size) = .ok funcs)
     (target : Nat) :
     { lowered.runtime.program with main := target } =
-      (ArrayInline.inlineProgram (layoutOf P)
+      (ArrayInline.finishProgram (layoutOf P)
         (rawPublicArrProgram (layoutOf P) funcs target ll)).splitCriticalEdges := by
   obtain ⟨original, native, rfl, _⟩ := arrayPublic_lower_parts accepted
   obtain ⟨main', pairs', funcs', _, _, _, _, _, _, _, _, _, _, hca', hfn', hlen, hprog, _⟩ :=
@@ -2021,29 +2025,37 @@ theorem arr_inlined_program_eq {config : Rt.Config} {F : Fir.Program}
   have hdropSplit : (Public.dropWrapper (layoutOf P).decProc).splitCriticalEdges =
       Public.dropWrapper (layoutOf P).decProc := by
     rfl
+  have hdecLt : (layoutOf P).decProc <
+      (ArrayNative.rawProgram (layoutOf P) funcs target ll).funcs.size := by
+    simp only [layoutOf, Layout.decProc, Layout.incProc, ArrayNative.rawProgram, ArrayNative.wrappers,
+      ArrayNative.procedures, List.size_toArray, List.length_append, List.length_cons,
+      List.length_nil, List.length_map, List.length_zipIdx]
+    omega
   change ({ funcs := original.program.funcs.push (Public.dropWrapper (layoutOf P).decProc), main := target } : Lir.Program) = _
   rw [hprog]
   simp only [Lir.Program.splitCriticalEdges_eq]
   congr 1
   apply Array.ext
-  · simp [rawPublicArrProgram, ArrayInline.inlineProgram, hsz]
+  · simp [rawPublicArrProgram, hsz]
   · intro i hi1 hi2
     have hiSz : i < (ArrayNative.rawProgram (layoutOf P) funcs main' ll).funcs.size + 1 := by
-      simpa [ArrayInline.inlineProgram] using hi1
+      simpa using hi1
     by_cases hlt : i < (ArrayNative.rawProgram (layoutOf P) funcs main' ll).funcs.size
-    · have hlt' : i < ((ArrayInline.inlineProgram (layoutOf P)
+    · have hlt' : i < ((ArrayInline.finishProgram (layoutOf P)
           (ArrayNative.rawProgram (layoutOf P) funcs main' ll)).funcs.map Lir.Func.splitCriticalEdges).size := by
-        simpa [ArrayInline.inlineProgram_funcs_size] using hlt
+        simpa using hlt
       rw [Array.getElem_push_lt hlt', Array.getElem_map, Array.getElem_map]
-      simp only [ArrayInline.inlineProgram_eq_mapIdx, Array.getElem_mapIdx, rawPublicArrProgram,
-        Array.getElem_push_lt (hsz ▸ hlt)]
+      simp only [ArrayInline.finishProgram, FastDecArr.install, ArrayInline.inlineProgram_eq_mapIdx,
+        Array.getElem_mapIdx, rawPublicArrProgram, Array.getElem_push_lt (hsz ▸ hlt)]
       rfl
     · have heq : i = (ArrayNative.rawProgram (layoutOf P) funcs main' ll).funcs.size := by omega
       subst heq
       have hgeT : ¬ (ArrayNative.rawProgram (layoutOf P) funcs target ll).funcs.size <
           (layoutOf P).sourceCount := Nat.not_lt.mpr hgeDrop
-      simp [ArrayInline.inlineProgram_eq_mapIdx, rawPublicArrProgram, Array.getElem_push, hsz,
-        hgeT, hdropSplit]
+      have hneDec : (ArrayNative.rawProgram (layoutOf P) funcs target ll).funcs.size ≠
+          (layoutOf P).decProc := by omega
+      simp [ArrayInline.finishProgram, FastDecArr.install, ArrayInline.inlineProgram_eq_mapIdx,
+        rawPublicArrProgram, Array.getElem_push, hsz, hgeT, hneDec] <;> exact hdropSplit.symm
 
 private theorem result_refines_refl {α : Type} (r : Sem.Result α) : Sem.Result.Refines Eq r r := by
   cases r with
@@ -2054,8 +2066,8 @@ private theorem result_refines_refl {α : Type} (r : Sem.Result α) : Sem.Result
   | stuck => exact .stuck
 
 /-- Full simulation from `arrSourceStage` to `{ lowered.runtime.program with main := root }`
-(composing pruning, source critical-edge split, `ArrayInline.inlineProgram_sim_clock`, and
-final critical-edge split). -/
+(composing pruning, source critical-edge split, `ArrayInline.inlineProgram_sim_clock`,
+`FastDecArr.install_sim_clock`, and final critical-edge split). -/
 theorem arr_inlined_eval_sim {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
@@ -2065,7 +2077,7 @@ theorem arr_inlined_eval_sim {config : Rt.Config} {F : Fir.Program}
     (hfn : Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
       (List.range P.base.size) = .ok funcs)
     (root : Nat) (words : List Lir.Word) (memory : X86.Memory) (context : Lir.Word) :
-    Sem.Sim Eq (ArrayInline.arrInlineClock lowered.runtime.program)
+    Sem.Sim Eq (ArrayInline.arrLoweredClock lowered.runtime.program)
       (fun clock => Lir.eval (arrSourceStage P (arrRawSource config F P pairs) root ll)
         clock words memory context)
       (fun clock => Lir.eval { lowered.runtime.program with main := root }
@@ -2074,21 +2086,29 @@ theorem arr_inlined_eval_sim {config : Rt.Config} {F : Fir.Program}
     simpa [layoutOf] using (functionsRaw_spec hfn).1
   let raw := rawPublicArrProgram (layoutOf P) funcs root ll
   let inl := ArrayInline.inlineProgram (layoutOf P) raw
+  let inst := ArrayInline.finishProgram (layoutOf P) raw
   have hrt : ArrayInline.ArrRuntimeFuncs (layoutOf P) raw :=
     rawPublicArrProgram_arrRuntimeFuncs hlen root ll
   have hrtReuse : ArrayInline.ArrReuseRuntimeFuncs (layoutOf P) raw :=
     rawPublicArrProgram_arrReuseRuntimeFuncs hlen root ll
-  have hsplitEq : { lowered.runtime.program with main := root } = inl.splitCriticalEdges :=
+  have hdecGe : (layoutOf P).sourceCount ≤ (layoutOf P).decProc := by
+    simp only [Layout.decProc, Layout.incProc]; omega
+  have hdecInl : inl.funcs[(layoutOf P).decProc]? = some Rt.Rc.Gen.decArr := by
+    rw [ArrayInline.inlineProgram_get_ge (layoutOf P) raw hdecGe]
+    exact hrt.decProc
+  have hsplitEq : { lowered.runtime.program with main := root } = inst.splitCriticalEdges :=
     arr_inlined_program_eq accepted hca hfn root
+  have hleInst : ∀ n, Lir.fuelFor inst n ≤ Lir.fuelFor lowered.runtime.program n := fun n => by
+    have h1 := Inline.fuelFor_le_split inst n
+    have hsame : Lir.fuelFor inst.splitCriticalEdges n = Lir.fuelFor lowered.runtime.program n := by
+      rw [← hsplitEq]; rfl
+    omega
+  have hle : ∀ n, Lir.fuelFor inl n ≤ Lir.fuelFor lowered.runtime.program n := fun n =>
+    Nat.le_trans (FastDecArr.fuelFor_le_install hdecInl n) (hleInst n)
+  have hmono : ∀ {a b}, a ≤ b → Lir.fuelFor lowered.runtime.program a ≤ Lir.fuelFor lowered.runtime.program b :=
+    fun hab => by unfold Lir.fuelFor; exact Nat.mul_le_mul_right _ (by omega)
   have hfuel : ∀ k, ArrayInline.arrInlineClock inl k ≤ ArrayInline.arrInlineClock lowered.runtime.program k := by
     intro k
-    have hle : ∀ n, Lir.fuelFor inl n ≤ Lir.fuelFor lowered.runtime.program n := fun n => by
-      have h1 := Inline.fuelFor_le_split inl n
-      have hsame : Lir.fuelFor inl.splitCriticalEdges n = Lir.fuelFor lowered.runtime.program n := by
-        rw [← hsplitEq]; rfl
-      omega
-    have hmono : ∀ {a b}, a ≤ b → Lir.fuelFor lowered.runtime.program a ≤ Lir.fuelFor lowered.runtime.program b :=
-      fun hab => by unfold Lir.fuelFor; exact Nat.mul_le_mul_right _ (by omega)
     unfold ArrayInline.arrInlineClock
     dsimp only
     have h0 := hle k
@@ -2096,6 +2116,13 @@ theorem arr_inlined_eval_sim {config : Rt.Config} {F : Fir.Program}
     have h1 := Nat.le_trans (hle (k + 4 * Lir.fuelFor inl k)) (hmono hk1)
     omega
   have hsimInl := ArrayInline.inlineProgram_sim_clock hrt hrtReuse words memory context hfuel
+  have hsimInst : Sem.Sim Eq (fun k => k + 3 * Lir.fuelFor lowered.runtime.program k)
+      (fun clock => Lir.eval inl clock words memory context)
+      (fun clock => Lir.eval inst clock words memory context) :=
+    FastDecArr.install_sim_clock hdecInl words memory context (fun k => by
+      have := hleInst k
+      change k + 3 * Lir.fuelFor inst k ≤ k + 3 * Lir.fuelFor lowered.runtime.program k
+      omega)
   have hsim1 : Sem.Sim Eq id
       (fun clock => Lir.eval (arrSourceStage P (arrRawSource config F P pairs) root ll)
         clock words memory context)
@@ -2109,20 +2136,21 @@ theorem arr_inlined_eval_sim {config : Rt.Config} {F : Fir.Program}
         intro h; cases h.symm.trans hto
       exact .inl ((arr_raw_eval_transfer hfn root words memory context k hst).trans hto) }
   have hsim2 : Sem.Sim Eq id
-      (fun clock => Lir.eval inl clock words memory context)
+      (fun clock => Lir.eval inst clock words memory context)
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory context) := {
     forward := fun k _ => by
-      by_cases hst : Lir.eval inl k words memory context = .stuck
+      by_cases hst : Lir.eval inst k words memory context = .stuck
       · exact ⟨k, by rw [hst]; exact .stuck⟩
-      · have htr := program_eval_transfer (hsplitEq ▸ Public.Spec.program_split inl) k words memory context hst
+      · have htr := program_eval_transfer (hsplitEq ▸ Public.Spec.program_split inst) k words memory context hst
         exact ⟨k, by rw [htr]; exact result_refines_refl _⟩
     timeout := fun k hto => by
-      have hst : Lir.eval inl k words memory context ≠ .stuck := by
+      have hst : Lir.eval inst k words memory context ≠ .stuck := by
         intro h; cases h.symm.trans hto
-      exact .inl ((program_eval_transfer (hsplitEq ▸ Public.Spec.program_split inl) k words memory context hst).trans hto) }
+      exact .inl ((program_eval_transfer (hsplitEq ▸ Public.Spec.program_split inst) k words memory context hst).trans hto) }
   have hcomp12 := Sem.Sim.comp (Lir.eval_mono inl words memory context) hsim1 hsimInl
-  have hcomp := Sem.Sim.comp (Lir.eval_mono { lowered.runtime.program with main := root } words memory context) hcomp12 hsim2
-  exact hcomp.mono (by rintro _ _ ⟨_, ⟨_, rfl, rfl⟩, rfl⟩; rfl)
+  have hcomp123 := Sem.Sim.comp (Lir.eval_mono inst words memory context) hcomp12 hsimInst
+  have hcomp := Sem.Sim.comp (Lir.eval_mono { lowered.runtime.program with main := root } words memory context) hcomp123 hsim2
+  exact hcomp.mono (by rintro _ _ ⟨_, ⟨_, ⟨_, rfl, rfl⟩, rfl⟩, rfl⟩; rfl)
 
 /-! ## Section 5: Heap Live-Back, Shape State, Cursor, Frame, Activation, and Result Relations -/
 

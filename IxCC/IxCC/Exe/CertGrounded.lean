@@ -116,6 +116,25 @@ theorem verifyExeBytesCertified_enforced_grounded {minLevel : CertLevel} {exeByt
     · exact .inl (hS rfl)
     · exact .inr (.inl (hT hk rfl))
 
+/-- A grounded acceptance by `verifyExeBytesCertified` whose trailer records no trap-allowing
+route is the scalar grounded verifier's (`verifyExeBytesGrounded`), with the same verified
+record. -/
+theorem verifyExeBytesCertified_grounded_scalar {minLevel : CertLevel} {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {noTrap : Bool} {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits noTrap = .ok vc)
+    (he : vc.enforcedLevel = .grounded) (ht : vc.trapAllowed = false) :
+    ∃ vg : VerifiedExeGrounded, vg.verified = vc.verified ∧
+      verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg := by
+  obtain ⟨p, -, -, -, hrun⟩ := verifyExeBytesCertified_run h
+  obtain ⟨hel, htr⟩ := Check.run_enforced hrun
+  obtain ⟨level, trap, kind, isa⟩ := p
+  dsimp only at hel htr
+  subst hel
+  rw [he] at hrun
+  obtain ⟨vg, hvg, -, -, -, -, hS⟩ := Check.run_grounded hrun
+  exact ⟨vg, hvg, hS (htr.symm.trans ht)⟩
+
 /-- An acceptance by `verifyExeBytesCertified` of a file whose trailer records the shaped level
 is one of the three shaped verifiers': `verifyExeBytesShaped` (scalar shape),
 `verifyExeBytesShapedT` (trap-allowing array shape) or `verifyExeBytesShapedBytes` (standard

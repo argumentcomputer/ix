@@ -7,7 +7,7 @@ import IxCCCorrect.AdmitsKernel
 # The compiled object computes the kernel meaning (`IxCCCorrect.Compose`)
 
 The compiler's chain ends in "a value the object returns is the view of a value SrcEval returns"
-(`Recheck.sound`, `RcReplay.sound`); the grounding library's ends in "a value SrcEval returns
+(`Recheck.sound`, `RcReplay.soundUnified`); the grounding library's ends in "a value SrcEval returns
 denotes what the root applied to its arguments denotes". This module joins them, for a program the
 certificate checker accepted and `groundCheck` accepted:
 

@@ -38,7 +38,7 @@ def compile (name : String) : IO Compiled := do
   let cfg : Recheck.Config := { names := [name] }
   let (written, produced) ← IO.ofExcept ((Recheck.RcReplay.produce cfg input).mapError (·.message))
   let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofText written.toText)
-  let artifact ← IO.ofExcept ((Recheck.RcReplay.run cfg input.program cert).mapError (·.message))
+  let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg input.program cert).mapError (·.message))
   check (name ++ ": serialized replay ELF differs") (produced.backend.object == artifact.backend.object)
   let f := artifact.front
   let p1 ← IO.ofExcept (Anf.convert f.lam)
@@ -49,11 +49,18 @@ def compile (name : String) : IO Compiled := do
   check (name ++ ": certificate Anf replay endpoint differs") (last.beq f.anf)
   let root := (f.src.roots.head?.map (·.1)).getD default
   let cfg := { cfg with provenance := some (cfg.provenance.getD (.ixir1Policy root 3 1)) }
-  let (xv, xl, _, program, exports) ← IO.ofExcept
-    ((Recheck.RcReplay.backTyped cfg f root cert.base).mapError (·.message))
+  let rcEnv := f.envUnified (Recheck.replayEnv cfg cert.base)
+  let laid : Except Recheck.Err (Xv.VProgram × Xv.LProgram × List (String × X86.BlockId)) := do
+    let xv ← (Xv.Select.select f.lowered.program).mapError Recheck.Err.ofSelect
+    (Xv.Validate.program rcEnv xv cert.base.alloc).mapError Recheck.Err.ofValidate
+    let xl ← (Xv.Alloc.applyProgram xv cert.base.alloc).mapError fun message =>
+      { stage := .alloc, code := "alloc.apply", message }
+    let backendCfg :=
+      { Recheck.backendConfig cfg f.lowered root cert.base with reps := f.reps, env := rcEnv }
+    let (_, _, exports) ← (Backend.lay xl backendCfg).mapError Recheck.Err.ofBackend
+    return (xv, xl, exports)
+  let (xv, xl, exports) ← IO.ofExcept (laid.mapError (·.message))
   check (name ++ ": backend replay exports differ") (exports == artifact.backend.exports)
-  -- The same backTyped receipt determines both models; no allocation rerun.
-  let _ := program
   return {
     name, cert, artifact, anf
     machine := { lir := f.lowered, xv, xl, artifact := artifact.backend } }

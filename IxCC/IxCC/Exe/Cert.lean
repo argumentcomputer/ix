@@ -176,7 +176,7 @@ def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
     (exeKind : ExeKind) (layout : X86.Exe.Layout)
     (envBytes eqBytes : ByteArray)
     (certLevel : CertLevel := .replayOnly) (trapAllowed : Bool := false)
-    (shapeBytes : ByteArray := ByteArray.empty) :
+    (shapeBytes : ByteArray := ByteArray.empty) (trapFree : Option TrapFreeClaim := none) :
     Except Err BuiltCertifiedExe := do
   let some (target, _) := inp.program.roots.head?
     | throw (Exe.err "exe.cert.root" "ingested program has no root")
@@ -214,6 +214,7 @@ def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
     trapAllowed := trapAllowed || exeKind == .bytes
     shapeBytes
     route
+    trapFree
   }
   let payloadBytes := payload.encode
   let bytes ← (attachTrailer core payloadBytes).mapError fun e =>
@@ -268,7 +269,7 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     (proofProtocol : ProofProtocol := .goldilocksIxAggr2)
     (proofBytes : ByteArray := ByteArray.empty)
     (certLevel : CertLevel := .replayOnly) (trapAllowed : Bool := false)
-    (shapeBytes : ByteArray := ByteArray.empty) :
+    (shapeBytes : ByteArray := ByteArray.empty) (trapFree : Option TrapFreeClaim := none) :
     Except Err BuiltCertifiedExe := do
   let some (target, _) := inp.program.roots.head?
     | throw (Exe.err "exe.cert.root" "ingested program has no root")
@@ -306,6 +307,7 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     trapAllowed := trapAllowed || exeKind == .bytes
     shapeBytes
     route
+    trapFree
   }
   let (bytes, payloadSize, coreHash, metrics) ←
     buildMode02FromCore core claim a layout innerPayload certKind proofProtocol proofBytes
@@ -724,6 +726,11 @@ def trailerPayload (exeBytes : ByteArray) : Except Err Payload := do
 /-- Whether the trailer records the trap-allowing route (byte `[9]` high-nibble bit 2). -/
 def trailerTrapAllowed (exeBytes : ByteArray) : Except Err Bool :=
   (trailerPayload exeBytes).map (·.trapAllowed)
+
+/-- The trap-free claim the trailer records (byte `[9]` bits 2–3 and, on the array route, the
+in-range theorem address at the payload's end). -/
+def trailerTrapFree (exeBytes : ByteArray) : Except Err (Option TrapFreeClaim) :=
+  (trailerPayload exeBytes).map (·.trapFree)
 
 end IxCC.Exe.Cert
 

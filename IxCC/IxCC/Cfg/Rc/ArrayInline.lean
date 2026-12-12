@@ -1,6 +1,7 @@
 import IxCC.Cfg.Rc.ArrayNative
 import IxCC.Cfg.Rc.Inline
 import IxCC.Cfg.Rc.Public
+import IxCC.Cfg.Rc.FastDecArr
 
 /-! # Certified Static-Kind Inline Fast Paths for RC Arrays (`IxCC.Cfg.Rc.ArrayInline`)
 
@@ -976,8 +977,33 @@ theorem inlineProgram_eq_mapIdx (l : Layout) (p : Lir.Program) :
     (inlineProgram l p).funcs.size = p.funcs.size := by
   simp [inlineProgram]
 
+/-- The program `lowerNative` splits: the source-function fast paths (`inlineProgram`), then the
+specialised release (`FastDecArr.install`, which replaces `Gen.decArr` at `l.decProc`). -/
+def finishProgram (l : Layout) (p : Lir.Program) : Lir.Program :=
+  FastDecArr.install l (inlineProgram l p)
+
+@[simp] theorem finishProgram_funcs_size (l : Layout) (p : Lir.Program) :
+    (finishProgram l p).funcs.size = p.funcs.size := by
+  simp [finishProgram, FastDecArr.install]
+
+@[simp] theorem finishProgram_main (l : Layout) (p : Lir.Program) :
+    (finishProgram l p).main = p.main := rfl
+
+/-- Away from `l.decProc`, `finishProgram` is `inlineProgram`. -/
+theorem finishProgram_get_ne (l : Layout) (p : Lir.Program) {f : Lir.FunId} (hf : f ≠ l.decProc) :
+    (finishProgram l p).funcs[f]? = (inlineProgram l p).funcs[f]? := by
+  simp only [finishProgram, FastDecArr.install, Array.getElem?_mapIdx]
+  cases (inlineProgram l p).funcs[f]? with
+  | none => rfl
+  | some F => simp [hf]
+
+theorem finishProgram_main_upd (l : Layout) (p : Lir.Program) (m : Lir.FunId) :
+    finishProgram l { p with main := m } = { finishProgram l p with main := m } := rfl
+
 /-- Certified RC array native lowering with static `ElemKind` specialization, unboxed fixed-width
-scalars (`Rt.LowerRaw`), and inline RC & array fast paths applied right before `splitCriticalEdges`. -/
+scalars (`Rt.LowerRaw`), inline RC & array fast paths, and the specialised release
+(`FastDecArr.install`, `Gen.decArr` at `l.decProc` replaced by `fastDecArr`) applied right before
+`splitCriticalEdges`. -/
 def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)
@@ -1010,7 +1036,8 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
   let rtables := rawTables l arrL consumed
   let funcs ← (Rt.LowerRaw.functions rtables consumed roots (List.range P.base.size)).mapError
     Rt.Error.render
-  let program : Lir.Program := (inlineProgram l (rawProgram l funcs main ll)).splitCriticalEdges
+  let program : Lir.Program :=
+    (finishProgram l (rawProgram l funcs main ll)).splitCriticalEdges
   program.check
   return {
     program

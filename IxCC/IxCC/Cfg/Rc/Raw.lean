@@ -17,7 +17,7 @@ certificate: `infer` proposes the registers whose shape's native slot is the 64-
 (`Shape.slot σ = .raw .w64`) and demotes, until `rawOk` holds, every one that meets a position
 that reads a tagged word. Nothing in it is trusted.
 
-**What the native lowering relies on is `rawOk`**, which `Cfg.Rc.Native.lower` checks: a raw
+**What the native lowering relies on is `rawOk`**, which `Cfg.Rc.Native.lowerAuto` checks: a raw
 register is read only by a 64-bit word operation, by a copy into a raw register, as the
 argument of a raw parameter (of a block, a callee or a tail callee) and by the return of a
 function whose result is raw; it is written only by those, by a call of a function whose result

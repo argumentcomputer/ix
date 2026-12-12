@@ -1043,6 +1043,80 @@ structure DeepArrHeapState (P : Program) (pairs : List (Nat × Cfg.Fun))
 
 /-! ## Section 3: Count-Free `freeDeepArr` & Dynamic `decArr` Marker Steps -/
 
+/-- Execute `freeDeepArrWrapperFunc` + `Rt.Rc.Gen.freeDeepArr` in any program holding both at
+`(layoutOf P)`'s indices, when the value being dropped satisfies `PureUniqueTokens H [value]`.
+Needs only `ArrHeapState`: packed arrays have no children and are freed as leaves, so no heap-wide
+array-kind assumption is involved. Live array cells keep their header tags (`LiveTagPreserved`). -/
+theorem freeDeepArr_wrapper_step_local {P : Program} {pairs : List (Nat × Cfg.Fun)}
+    {lp : Lir.Program} {H : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+    {external : Nat → Nat} {value : Own.RVal} {rest : List Own.RVal}
+    {word context base bump limit : Lir.Word} {regionBytes : Nat}
+    {slots : List Slot} {lists : Nat → List Lir.Word}
+    {dst : Lir.VReg} {caller : Lir.Frame} {callers : List Lir.Frame}
+    (hwf : lp.funcs[(layoutOf P).freeDeepArrWrapper]? =
+      some (freeDeepArrWrapperFunc (layoutOf P).freeDeepArrProc))
+    (hpf : lp.funcs[(layoutOf P).freeDeepArrProc]? = some Rt.Rc.Gen.freeDeepArr)
+    (hstate : ArrHeapState P pairs H addresses mem external (value :: rest)
+      context base bump limit regionBytes slots lists)
+    (hw : valueWord addresses value = some word)
+    (hpu : Rt.Rc.Gen.PureUniqueTokens H [value])
+    (hdst : caller.dsts = [dst]) :
+    ∃ H' mem' slots' lists' charges,
+      Own.Rc.dropAll H [value] = some H' ∧
+      ArrHeapState P pairs H' addresses mem' external rest
+        context base bump limit regionBytes slots' lists' ∧
+      LiveTagPreserved H' addresses mem mem' ∧
+      Sem.Star (Lir.semStep lp)
+        { mem, ctx := context,
+          stack := ({ fn := (layoutOf P).freeDeepArrWrapper, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 word } : Lir.Frame) :: caller :: callers }
+        charges
+        { mem := mem', ctx := context,
+          stack := { caller with env := caller.env.insert dst 1, dsts := [] } :: callers } := by
+  have hreadyEq : UnifiedAllocatorReady H addresses mem
+      (fun l => Own.Rc.holdRoots external rest l + refsIn l [value])
+      context base bump limit slots lists := by
+    have hr := hstate.ready
+    have hext : Own.Rc.holdRoots external (value :: rest) =
+        fun l => Own.Rc.holdRoots external rest l + refsIn l [value] := by
+      funext l; simp [Own.Rc.holdRoots, refsIn]; omega
+    rwa [hext] at hr
+  let wrapEnv : Lir.Env := ({} : Lir.Env).insert 0 word
+  let wrapFr0 : Lir.Frame := { fn := (layoutOf P).freeDeepArrWrapper, label := 0, pos := 0, env := wrapEnv }
+  let wrapFr1 : Lir.Frame := { fn := (layoutOf P).freeDeepArrWrapper, label := 0, pos := 1, env := wrapEnv, dsts := [] }
+  let procFr0 : Lir.Frame := { fn := (layoutOf P).freeDeepArrProc, label := 0, pos := 0, env := decArrEnv word }
+  have hwb0 : (freeDeepArrWrapperFunc (layoutOf P).freeDeepArrProc).blocks[0]? =
+      some { body := #[.call [] (layoutOf P).freeDeepArrProc [.v 0]], term := .ret [.imm 1] } := rfl
+  have hcall : Lir.semStep lp { mem, ctx := context, stack := wrapFr0 :: caller :: callers } =
+      .next { mem, ctx := context, stack := procFr0 :: wrapFr1 :: caller :: callers } true := by
+    apply Lir.semStep_next.mpr
+    have hpar : Rt.Rc.Gen.freeDeepArr.params = [0] := rfl
+    exact Lir.step_call (vs := [word]) hwf hwb0 (by simp [wrapFr0]) rfl
+      (by simp [Lir.evalArgs, Lir.Arg.eval, wrapFr0, wrapEnv])
+      (by simp [Lir.enter, hpf, hpar, Lir.bindParams, procFr0, decArrEnv])
+  obtain ⟨H', mem', slots', lists', charges, hdrop, hready', hstar, _, htag⟩ :=
+    Rt.Rc.Gen.freeDeepArr_caller_complete_frame hreadyEq word hw hpu
+      lp (layoutOf P).freeDeepArrProc hpf wrapFr1 (caller :: callers) rfl
+  let caller' : Lir.Frame := { caller with env := caller.env.insert dst 1, dsts := [] }
+  have hret : Lir.semStep lp { mem := mem', ctx := context, stack := wrapFr1 :: caller :: callers } =
+      .next { mem := mem', ctx := context, stack := caller' :: callers } false := by
+    apply Lir.semStep_next.mpr
+    rw [Lir.step_term hwf hwb0 rfl]
+    simp [Lir.evalArgs, Lir.Arg.eval, hdst, Lir.bindParams, caller']
+  have hbalVal : Balance H (Own.Rc.holdRoots external rest) [value] := fun l => by
+    have := hreadyEq.idle.balance l
+    simp only [unifiedCursorTokens, List.map_nil, List.flatten_nil, List.append_nil,
+      Option.toList_none, refsIn, Nat.add_zero] at this ⊢
+    omega
+  obtain ⟨H'', hdrop'', _, hHok''⟩ := Own.Rc.dropAll_heapOk H [value] hbalVal hstate.ordered
+  have hHok' : Own.Rc.HeapOk H' := by
+    have heq : H'' = H' := Option.some.inj (hdrop''.symm.trans hdrop)
+    exact heq ▸ hHok''
+  have hcomp' : ArrHeapCtorOk (arrTablesOf P pairs) H' := hstate.compatible.dropAll H [value] hdrop
+  refine ⟨H', mem', slots', lists', 1 + charges, hdrop,
+    ⟨hready', hHok', hcomp', hstate.extent⟩, htag, ?_⟩
+  have htotal := (Sem.Star.charge hcall hstar).trans (Sem.Star.free hret (.refl _))
+  simpa [Nat.add_comm] using htotal
+
 /-- Execute `freeDeepArrWrapperFunc` + `Rt.Rc.Gen.freeDeepArr` on `deepArrStage` when the
 value being dropped satisfies `PureUniqueTokens H [value]` (from `Own.Plain.DeepUniqVal`). -/
 theorem freeDeepArr_wrapper_step {P : Program} {pairs : List (Nat × Cfg.Fun)}
@@ -1067,60 +1141,12 @@ theorem freeDeepArr_wrapper_step {P : Program} {pairs : List (Nat × Cfg.Fun)}
         charges
         { mem := mem', ctx := context,
           stack := { caller with env := caller.env.insert dst 1, dsts := [] } :: callers } := by
-  let lp := deepArrStage P sites source main ll
-  have hwf : lp.funcs[(layoutOf P).freeDeepArrWrapper]? =
-      some (freeDeepArrWrapperFunc (layoutOf P).freeDeepArrProc) :=
-    deepArrStage_freeDeepArrWrapper P sites source main ll
-  have hpf : lp.funcs[(layoutOf P).freeDeepArrProc]? = some Rt.Rc.Gen.freeDeepArr :=
-    deepArrStage_freeDeepArrProc P sites source main ll
-  have hreadyEq : UnifiedAllocatorReady H addresses mem
-      (fun l => Own.Rc.holdRoots external rest l + refsIn l [value])
-      context base bump limit slots lists := by
-    have hr := hstate.arr.ready
-    have hext : Own.Rc.holdRoots external (value :: rest) =
-        fun l => Own.Rc.holdRoots external rest l + refsIn l [value] := by
-      funext l; simp [Own.Rc.holdRoots, refsIn]; omega
-    rwa [hext] at hr
-  let wrapEnv : Lir.Env := ({} : Lir.Env).insert 0 word
-  let wrapFr0 : Lir.Frame := { fn := (layoutOf P).freeDeepArrWrapper, label := 0, pos := 0, env := wrapEnv }
-  let wrapFr1 : Lir.Frame := { fn := (layoutOf P).freeDeepArrWrapper, label := 0, pos := 1, env := wrapEnv, dsts := [] }
-  let procFr0 : Lir.Frame := { fn := (layoutOf P).freeDeepArrProc, label := 0, pos := 0, env := decArrEnv word }
-  have hcall : Lir.semStep lp { mem, ctx := context, stack := wrapFr0 :: caller :: callers } =
-      .next { mem, ctx := context, stack := procFr0 :: wrapFr1 :: caller :: callers } true := by
-    apply Lir.semStep_next.mpr
-    have hwb0 : (freeDeepArrWrapperFunc (layoutOf P).freeDeepArrProc).blocks[0]? =
-        some { body := #[.call [] (layoutOf P).freeDeepArrProc [.v 0]], term := .ret [.imm 1] } := rfl
-    have hpar : Rt.Rc.Gen.freeDeepArr.params = [0] := rfl
-    exact Lir.step_call (vs := [word]) hwf hwb0 (by simp [wrapFr0]) rfl
-      (by simp [Lir.evalArgs, Lir.Arg.eval, wrapFr0, wrapEnv])
-      (by simp [Lir.enter, hpf, hpar, Lir.bindParams, procFr0, decArrEnv])
-  obtain ⟨H', mem', slots', lists', charges, hdrop, hready', hstar, _, htag⟩ :=
-    Rt.Rc.Gen.freeDeepArr_caller_complete_frame hreadyEq word hw hpu
-      lp (layoutOf P).freeDeepArrProc hpf wrapFr1 (caller :: callers) rfl
-  let caller' : Lir.Frame := { caller with env := caller.env.insert dst 1, dsts := [] }
-  have hret : Lir.semStep lp { mem := mem', ctx := context, stack := wrapFr1 :: caller :: callers } =
-      .next { mem := mem', ctx := context, stack := caller' :: callers } false := by
-    apply Lir.semStep_next.mpr
-    have hwb0 : (freeDeepArrWrapperFunc (layoutOf P).freeDeepArrProc).blocks[0]? =
-        some { body := #[.call [] (layoutOf P).freeDeepArrProc [.v 0]], term := .ret [.imm 1] } := rfl
-    rw [Lir.step_term hwf hwb0 rfl]
-    simp [Lir.evalArgs, Lir.Arg.eval, hdst, Lir.bindParams, caller']
-  have hbalVal : Balance H (Own.Rc.holdRoots external rest) [value] := fun l => by
-    have := hreadyEq.idle.balance l
-    simp only [unifiedCursorTokens, List.map_nil, List.flatten_nil, List.append_nil,
-      Option.toList_none, refsIn, Nat.add_zero] at this ⊢
-    omega
-  obtain ⟨H'', hdrop'', _, hHok''⟩ := Own.Rc.dropAll_heapOk H [value] hbalVal hstate.arr.ordered
-  have hHok' : Own.Rc.HeapOk H' := by
-    have heq : H'' = H' := Option.some.inj (hdrop''.symm.trans hdrop)
-    exact heq ▸ hHok''
-  have hcomp' : ArrHeapCtorOk (arrTablesOf P pairs) H' := hstate.arr.compatible.dropAll H [value] hdrop
+  obtain ⟨H', mem', slots', lists', charges, hdrop, harr', htag, hstar⟩ :=
+    freeDeepArr_wrapper_step_local (deepArrStage_freeDeepArrWrapper P sites source main ll)
+      (deepArrStage_freeDeepArrProc P sites source main ll) hstate.arr hw hpu hdst
   have hbox' : AllBoxedHeap H' addresses mem' :=
     hstate.boxed.of_liveTagPreserved (dropAll_size hdrop) (LiveBack.of_dropAll H [value] hdrop) htag
-  refine ⟨H', mem', slots', lists', 1 + charges, hdrop,
-    ⟨⟨hready', hHok', hcomp', hstate.arr.extent⟩, hbox'⟩, ?_⟩
-  have htotal := (Sem.Star.charge hcall hstar).trans (Sem.Star.free hret (.refl _))
-  simpa [Nat.add_comm] using htotal
+  exact ⟨H', mem', slots', lists', charges, hdrop, ⟨harr', hbox'⟩, hstar⟩
 
 /-- Execute `decrementWrapper` + `Rt.Rc.Gen.decArr` on `deepArrStage` for any dynamic drop site. -/
 theorem decArr_wrapper_step {P : Program} {pairs : List (Nat × Cfg.Fun)}

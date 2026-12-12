@@ -6,7 +6,7 @@ import IxCC.X86.Exe.Plain.Proof.Shell
 
 Composes the plain `--exe` shell theorem (`X86.Exe.Plain.plain_shell_sound` /
 `plain_shell_unspecified`) with the per-call compiler refinement theorems
-(`Recheck.sound_at` for immortal & zero-RC, `Recheck.RcReplay.sound_at` for
+(`Recheck.sound_at` for immortal & zero-RC, `Recheck.RcReplay.soundUnified_at` for
 plain RC), and lifts `Exe.Cert.verifyExeBytes_sound` all the way to x86-64
 process execution for BOTH plain `--exe` (`verifyExeBytes_plain_sound`) and
 `--exe --machine` (`verifyExeBytes_machine_sound`):
@@ -268,7 +268,7 @@ theorem PlainExeOutcome.goesWrong_of_other {srcEval : List Nat → Option Obs �
         · exact ⟨hlen, ns, rfl, hgw, hstPre⟩
 
 /-- Lift `PlainShows` over `objPlainCall` to `PlainExeOutcome` via any per-call
-two-site refinement theorem (`Recheck.sound_at` or `RcReplay.sound_at`). -/
+two-site refinement theorem (`Recheck.sound_at` or `RcReplay.soundUnified_at`). -/
 theorem PlainShows.refines_exe
     {obj : ByteArray} {roots : List Linked.Root} {r0 : Linked.Root}
     {textSize arity : Nat} {result : ResultKind} {D : Nat}

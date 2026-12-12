@@ -40,6 +40,9 @@ import IxCCCorrect.VerifySoundStdinA
 import IxCCCorrect.Ep1Bridge
 import IxCCCorrect.GroundExtDirectW
 import IxCCCorrect.GroundExtDirectArtW
+import IxCCCorrect.GroundArrayLT
+import IxCCCorrect.ScalarNoTrap
+import IxCCCorrect.TrapFreeB
 
 /-! # The target statements' axiom fence: every theorem `IxCCCorrect` proves uses at most the
 three standard axioms. Building the library checks it (`#guard_msgs`), in the required check
@@ -1356,3 +1359,29 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.checkArtifactGroundedExtW_rcOpt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExtW_rcOpt_direct
+/-- info: 'IxCC.Correct.GroundedNatAL.noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundedNatAL.noTrap
+
+/-- info: 'IxCC.Correct.groundShapeCheckSrcAT_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckSrcAT_sound
+
+/-- info: 'IxCC.Correct.groundShapeCheckSrcAT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckSrcAT_noTrap
+
+/-- info: 'IxCC.Correct.checkShapeZero_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkShapeZero_noTrap
+
+/-- info: 'IxCC.Correct.checkShapeRc_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkShapeRc_noTrap
+
+/-- info: 'IxCC.Correct.groundShapeCheckSrcATB_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckSrcATB_sound
+
+/-- info: 'IxCC.Correct.verifyExeBytesGroundedAT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyExeBytesGroundedAT_noTrap
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesTrapFree_array' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesTrapFree_array
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesTrapFree_scalar' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesTrapFree_scalar

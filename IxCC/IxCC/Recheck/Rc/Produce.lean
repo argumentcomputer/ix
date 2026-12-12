@@ -230,8 +230,8 @@ structure ProducedFir where
   /-- Pre-normalization optimized FIR (`FirOpt.runRaw rawFir`), preserving written
   `contracts`/`result`/`letContracts` on the exact `fir` function IDs. -/
   firRawOpt : Fir.Program := fir
-  /-- Whether any source constant carries `@[no_rc]` (used to engage deep-uniqueness
-  ownership synthesis even when `preferDeepOverFull` ties with standard FBIP). -/
+  /-- Whether any source constant carries `@[no_rc]`, which makes the producer propose
+  deep-uniqueness ownership. -/
   hasNoRc : Bool := false
   /-- Whether the table was built for a route that lowers `Array` natively
   (`Table.Config.nativeArrays`). -/
@@ -331,7 +331,7 @@ def ownJsonFitsLimits (ownJson : Lean.Json) : Bool :=
 
 /-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate from an already-produced
 `ProducedFir` and a proposed `Own.Plain.Program`, passing through `Certificate.admit`
-(`checkOwnedAuto`, `capturedWork ≤ Anf.maxCapturedWork`, `paramTotal ≤ Anf.maxParamTotal`),
+(`checkOwnedAuto`, `capturedWork ≤ capturedBudget`, `paramTotal ≤ Anf.maxParamTotal`),
 written-contract verification (`writtenHonouredE`, DO-25), RC lowering, backend
 allocation/layout, and `Cert.readBack`. -/
 def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Program)
@@ -351,13 +351,16 @@ def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Prog
   if !(Rt.lowerStrs candidate.base).isEmpty then
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the Phase 1 RC path requires DR3/DR4 Rt.lowerRep" }
-  let lowered ← (Cfg.Rc.Public.lowerAuto { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs).mapError
+  let lowered ← (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs).mapError
     fun message => { stage := .rt, code := "rc.lower", message }
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout :=
     ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let rcEnv := layout.env cfg.env
+  let rcEnv :=
+    if Cfg.Rc.Public.usesArrLowering front.fir admittedOwn.bodies admittedOwn.borrows
+        admittedOwn.uniqs then layout.arrEnv cfg.env
+    else layout.env cfg.env
   let (xv, _) ← (Xv.Select.run lowered.runtime.program).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
@@ -539,7 +542,7 @@ end ArrLive
 private def finishPlainRcArrayWith (cfg : Config) (front : ProducedFir)
     (own : Own.Plain.Program) (ownJson : Lean.Json)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Produced := do
-  (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork own.bodies).mapError fun message =>
+  (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) own.bodies).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   checkOwnJsonLimits ownJson
   let ownP ← RcReplay.ownProposal ownJson
@@ -552,7 +555,7 @@ private def finishPlainRcArrayWith (cfg : Config) (front : ProducedFir)
   unless Cfg.Rc.checkScopedProgram front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
-  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs ll).mapError
+  let lowered ← (Cfg.Rc.ArrayPublic.lower { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs ll).mapError
     fun message => { stage := .rt, code := "rc.lower", message }
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
@@ -572,67 +575,6 @@ private def finishPlainRcArrayWith (cfg : Config) (front : ProducedFir)
   let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownP }
   pure { cert, text, read, front, own, alloc := allocated.outcomes }
 
-/-- Static RC operation counts across an ownership-annotated program, used by
-`preferDeepOverFull` to gate deep-uniqueness ownership against standard FBIP. -/
-structure RcOpCounts where
-  incs : Nat := 0
-  decs : Nat := 0
-  dynResets : Nat := 0
-  uniqResets : Nat := 0
-  dynReuses : Nat := 0
-  uniqReuses : Nat := 0
-  deriving Repr, DecidableEq
-
-def RcOpCounts.add (a b : RcOpCounts) : RcOpCounts :=
-  { incs := a.incs + b.incs
-    decs := a.decs + b.decs
-    dynResets := a.dynResets + b.dynResets
-    uniqResets := a.uniqResets + b.uniqResets
-    dynReuses := a.dynReuses + b.dynReuses
-    uniqReuses := a.uniqReuses + b.uniqReuses }
-
-mutual
-def countCodeRcOps : Own.Plain.Code → RcOpCounts
-  | .act (.inc _ n) k => RcOpCounts.add { incs := n } (countCodeRcOps k)
-  | .act (.dec _) k => RcOpCounts.add { decs := 1 } (countCodeRcOps k)
-  | .bind _ _ k | .dropSlot _ k | .ensureUnique _ _ k => countCodeRcOps k
-  | .reset _ _ _ _ u k =>
-    RcOpCounts.add (if u then { uniqResets := 1 } else { dynResets := 1 }) (countCodeRcOps k)
-  | .reuse _ _ _ _ u k =>
-    RcOpCounts.add (if u then { uniqReuses := 1 } else { dynReuses := 1 }) (countCodeRcOps k)
-  | .jp _ _ _ _ b k => RcOpCounts.add (countCodeRcOps b) (countCodeRcOps k)
-  | .case _ alts d =>
-    RcOpCounts.add (countAltsRcOps alts) (match d with | some c => countCodeRcOps c | none => {})
-  | .jmp .. | .ret .. | .tcall .. | .trap => {}
-
-def countAltsRcOps : List Own.Plain.Alt → RcOpCounts
-  | [] => {}
-  | .mk _ b :: rest => RcOpCounts.add (countCodeRcOps b) (countAltsRcOps rest)
-end
-
-def RcOpCounts.ofMap : Src.NatMap Own.Plain.Code → RcOpCounts
-  | .leaf => {}
-  | .node v z o =>
-    let mv := match v with | some c => countCodeRcOps c | none => {}
-    RcOpCounts.add mv (RcOpCounts.add (ofMap z) (ofMap o))
-
-/-- Cost gate choosing between the deep-uniqueness ownership proposal (`deepBodies`) and
-the standard borrow/FBIP proposal (`fullBodies`). Picks `deep` only when it Pareto-dominates
-`full` on static RC operations: no increase in `inc`, `dec`, or dynamic `reset`/`reuse`
-counts, and at least one strict reduction in dynamic RC ops or strict increase in
-statically-unique `reset`/`reuse` ops. -/
-def preferDeepOverFull (deepBodies fullBodies : Src.NatMap Own.Plain.Code) : Bool :=
-  let d := RcOpCounts.ofMap deepBodies
-  let f := RcOpCounts.ofMap fullBodies
-  let dDyn := d.dynResets + d.dynReuses
-  let fDyn := f.dynResets + f.dynReuses
-  let dUniq := d.uniqResets + d.uniqReuses
-  let fUniq := f.uniqResets + f.uniqReuses
-  d.incs ≤ f.incs &&
-    d.decs ≤ f.decs &&
-    dDyn ≤ fDyn &&
-    (dDyn < fDyn || d.incs < f.incs || d.decs < f.decs || dUniq > fUniq)
-
 /-- Shared plain-RC ownership-proposal selection cascade (array-aware or array-free),
 invoking `finish own ownJson` on each candidate in priority order after enforcing
 `checkBudget` and `checkOwnJsonLimits`. Shared by `finishPlainRcCert` (`--rc on`) and
@@ -648,7 +590,7 @@ def withPlainRcProposal {α : Type} (front : ProducedFir)
     throw { stage := .cert, code := failCode,
             message := "own.cert.check: ownership proposal or source domain refused" }
   let tryProp (own : Own.Plain.Program) (ownJson : Lean.Json) : Except Err α := do
-    (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork own.bodies).mapError fun message =>
+    (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) own.bodies).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
     checkOwnJsonLimits ownJson
     finish own ownJson
@@ -672,13 +614,13 @@ def withPlainRcProposal {α : Type} (front : ProducedFir)
         let arrOwn : Own.Plain.Program := { source := enriched, bodies }
         tryProp arrOwn (Own.Plain.Certificate.encode bodies)
   else
-    let (deepBodies, deepBorrows, deepUniqs, _, _, _) := Own.Plain.Live.liveMapDeep enriched
     let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull enriched
     let needDeep := front.hasNoRc || !Own.Plain.writtenHonoured enriched fbipBorrows fbipUniqs
     let deepAttempt : Except Err α := do
-      unless needDeep || preferDeepOverFull deepBodies fbipBodies do
+      unless needDeep do
         throw { stage := .cert, code := "own.plain",
-                message := "deep-unique FBIP did not improve static RC cost over standard FBIP" }
+                message := "deep-unique ownership is proposed only for @[no_rc] code and unhonoured written contracts" }
+      let (deepBodies, deepBorrows, deepUniqs, _, _, _) := Own.Plain.Live.liveMapDeep enriched
       let deepOwn : Own.Plain.Program :=
         { source := enriched, bodies := deepBodies, borrows := deepBorrows, uniqs := deepUniqs }
       tryProp deepOwn (Own.Plain.Certificate.encodeFull front.fir deepBodies deepBorrows deepUniqs)
@@ -754,7 +696,7 @@ def finishZeroRcCert (cfg : Config) (front : ProducedFir) : Except Err Recheck.P
 
 /-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate directly from an already-produced
 `ProducedFir` (unified 12/12 array-aware dispatch: array-using programs lower through
-`Own.Plain.Live.liveMapArr` + `Cfg.Rc.Public.lowerUnified`, while array-free programs follow
+`Own.Plain.Live.liveMapArr` + `Cfg.Rc.Public.lowerUnifiedAuto`, while array-free programs follow
 the exact byte-identical liveness/FBIP path). -/
 def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced :=
   withPlainRcProposal front fun own ownJson =>
@@ -815,7 +757,7 @@ def plainFront (cfg : Config) (input : Recheck.Input) (front : ProducedFir) :
   else produceFir cfg input (nativeArrays := true)
 
 /-- The plain-RC certificate for an already-produced front end (`plainFront`), its replay
-(`RcReplay.run`), and decoded Ixon v5 `DefAsserts` enforcement. -/
+(`RcReplay.runUnified`), and decoded Ixon v5 `DefAsserts` enforcement. -/
 def producePlain (cfg : Config) (input : Recheck.Input) (front : ProducedFir) :
     Except Err (Produced × Artifact) := do
   let front ← plainFront cfg input front
@@ -880,7 +822,7 @@ def Artifact.toRecheckArtifact (c : Cert) (a : Artifact) : Except Err Recheck.Ar
 
 /-- Produce and independently recheck a certified RC certificate and ELF artifact directly from
 a `Fir.Program` (handling both array-using and array-free FIR programs via
-`Cfg.Rc.Public.lowerUnified`). -/
+`Cfg.Rc.Public.lowerUnifiedAuto`). -/
 def produceArrFir (cfg : Config) (fir : Fir.Program)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err (ArrFirCert × ArrFirArtifact) := do
   let ownJson :=
@@ -918,7 +860,7 @@ def produceFirUnified (cfg : Config) (inp : Recheck.Input) : Except Err Produced
 
 /-- Unified plain-RC certificate finisher: dispatches array-free programs identically to
 `finishPlainRcCert` (100% byte-identical), and uses `ArrLive.placeArrMap` +
-`Cfg.Rc.Public.lowerUnified` on array-using programs. -/
+`Cfg.Rc.Public.lowerUnifiedAuto` on array-using programs. -/
 def finishPlainRcUnifiedCert (cfg : Config) (front : ProducedFir)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Produced :=
   withPlainRcProposal front fun own ownJson =>

@@ -458,7 +458,7 @@ def rcEndToEnd (label ixe eqs : String) : IO (Bool × Nat) := do
         entries, entry maps {ms} ({(← IO.monoMsNow) - t0} ms)"
       return (true, trees)
     | .error (.recheck e) =>
-      IO.println s!"rcRunShaped: RcReplay.run declines: {(e.render).take 160}"
+      IO.println s!"rcRunShaped: RcReplay.runUnified declines: {(e.render).take 160}"
       return (false, 0)
     | .error .shape =>
       let bad := (List.range roots.length).filter fun r =>

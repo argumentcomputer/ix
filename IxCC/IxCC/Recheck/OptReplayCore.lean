@@ -959,7 +959,9 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
   let layout : Cfg.Rc.Native.Layout :=
     ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
   let rcEnv0 : Xv.Xl.Env :=
-    if front.fir.hasArrPrim then { layout.arrEnv cfg.env with allowRbp := cfg.env.allowRbp }
+    if Cfg.Rc.Public.usesArrLowering front.fir admittedOwn.bodies admittedOwn.borrows
+        admittedOwn.uniqs then
+      { layout.arrEnv cfg.env with allowRbp := cfg.env.allowRbp }
     else { layout.env cfg.env with allowRbp := cfg.env.allowRbp }
   let rcEnv := remapXlEnv gcMap rcEnv0
   let (xv, _) ← (Xv.Select.runFor cfg.isa compactLir).mapError Err.ofSelect

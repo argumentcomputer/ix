@@ -74,47 +74,6 @@ def code : Code → Json := codeWith []
 def alternatives : List Alt → List Json := alternativesWith []
 def optional : Option Code → Json := optionalWith []
 
-/-- Emit a flat straight-line sequence prefix `["seq", [...steps...], tail]` when non-empty. -/
-def emitSeq (revSteps : List Json) (tail : Json) : Json :=
-  match revSteps with
-  | [] => tail
-  | _ => arr [str "seq", arr revSteps.reverse, tail]
-
-mutual
-/-- Flat straight-line JSON encoder: collapses chains of `.act`/`.bind`/`.reset`/`.reuse`/`.dropSlot`
-into one flat `["seq", [...], tail]` array so JSON nesting depth is bounded by control-flow nesting
-(`case`/`jp`) rather than straight-line function length. -/
-def codeFlatAcc (ctors : List Lam.CtorInfo) (revSteps : List Json) : Code → Json
-  | .act a k => codeFlatAcc ctors (arr [str "act", action a] :: revSteps) k
-  | .bind _ _ k => codeFlatAcc ctors (str "bind" :: revSteps) k
-  | .reset s x ctor fields uniq k =>
-    let step := arr [str "reset", nat s, nat x, nat (ctorIndexOf ctors ctor.key),
-      arr (fields.map optVar), nat (if uniq then 1 else 0)]
-    codeFlatAcc ctors (step :: revSteps) k
-  | .reuse _ s _ _ uniq k =>
-    codeFlatAcc ctors (arr [str "reuse", nat s, nat (if uniq then 1 else 0)] :: revSteps) k
-  | .dropSlot s k =>
-    codeFlatAcc ctors (arr [str "dropSlot", nat s] :: revSteps) k
-  | .ensureUnique _ _ k =>
-    codeFlatAcc ctors (str "ensureUnique" :: revSteps) k
-  | .jp _ _ captured _ b k =>
-    emitSeq revSteps (arr [str "join", toJson captured, codeFlatAcc ctors [] b, codeFlatAcc ctors [] k])
-  | .jmp .. => emitSeq revSteps (arr [str "jump"])
-  | .case _ alts dflt =>
-    emitSeq revSteps (arr [str "case", arr (altsFlatWith ctors alts), optFlatWith ctors dflt])
-  | .ret .. => emitSeq revSteps (arr [str "return"])
-  | .tcall .. => emitSeq revSteps (arr [str "tail"])
-  | .trap => emitSeq revSteps (arr [str "trap"])
-
-def altsFlatWith (ctors : List Lam.CtorInfo) : List Alt → List Json
-  | [] => []
-  | .mk _ b :: bs => codeFlatAcc ctors [] b :: altsFlatWith ctors bs
-
-def optFlatWith (ctors : List Lam.CtorInfo) : Option Code → Json
-  | none => .null
-  | some c => codeFlatAcc ctors [] c
-end
-
 /-! ## The typed certificate
 
 `Proposal` is the ownership certificate as data, read without the program it annotates: one
@@ -270,15 +229,60 @@ def optional? (ctors : List Lam.CtorInfo := []) : Nat → Option Skel → Option
   | _, _, _ => throw "own.cert.default: mismatched default branch"
 end
 
+/-! ## Token-stream encoding
+
+A body is written as one flat JSON array of tokens in prefix order (`["stream", tokens]`), so the
+certificate text nests at a constant depth whatever the nesting of the code. Straight-line steps
+are `"bind"`, `"ensureUnique"`, `["act", a]`, `["reset", …]`, `["reuse", s, u]` and
+`["dropSlot", s]`; control tokens are `["case", n, d]` (followed by the streams of the `n`
+alternatives and, when `d` is `1`, of the default), `["join", captured]` (followed by the join
+body's stream and the continuation's), and the leaves `"jump"`, `"return"`, `"tail"`, `"trap"`.
+The counts make the stream readable without the program (`streamSkel?`). -/
+
+mutual
+def codeStreamAcc (ctors : List Lam.CtorInfo) : Code → Array Json → Array Json
+  | .act a k, acc => codeStreamAcc ctors k (acc.push (arr [str "act", action a]))
+  | .bind _ _ k, acc => codeStreamAcc ctors k (acc.push (str "bind"))
+  | .reset s x ctor fields uniq k, acc =>
+    codeStreamAcc ctors k (acc.push (arr [str "reset", nat s, nat x,
+      nat (ctorIndexOf ctors ctor.key), arr (fields.map optVar), nat (if uniq then 1 else 0)]))
+  | .reuse _ s _ _ uniq k, acc =>
+    codeStreamAcc ctors k (acc.push (arr [str "reuse", nat s, nat (if uniq then 1 else 0)]))
+  | .dropSlot s k, acc => codeStreamAcc ctors k (acc.push (arr [str "dropSlot", nat s]))
+  | .ensureUnique _ _ k, acc => codeStreamAcc ctors k (acc.push (str "ensureUnique"))
+  | .jp _ _ captured _ b k, acc =>
+    codeStreamAcc ctors k (codeStreamAcc ctors b (acc.push (arr [str "join", toJson captured])))
+  | .jmp .., acc => acc.push (str "jump")
+  | .case _ alts dflt, acc =>
+    let tok := arr [str "case", nat alts.length, nat (if dflt.isSome then 1 else 0)]
+    optStreamAcc ctors dflt (altsStreamAcc ctors alts (acc.push tok))
+  | .ret .., acc => acc.push (str "return")
+  | .tcall .., acc => acc.push (str "tail")
+  | .trap, acc => acc.push (str "trap")
+
+def altsStreamAcc (ctors : List Lam.CtorInfo) : List Alt → Array Json → Array Json
+  | [], acc => acc
+  | .mk _ b :: bs, acc => altsStreamAcc ctors bs (codeStreamAcc ctors b acc)
+
+def optStreamAcc (ctors : List Lam.CtorInfo) : Option Code → Array Json → Array Json
+  | none, acc => acc
+  | some c, acc => codeStreamAcc ctors c acc
+end
+
+/-- The `["stream", tokens]` form of one body. -/
+def streamBody (ctors : List Lam.CtorInfo) (c : Code) : Json :=
+  arr [str "stream", Json.arr (codeStreamAcc ctors c #[])]
+
+def bodyMapStreamWith (ctors : List Lam.CtorInfo) : Src.NatMap Code → Json
+  | .leaf => arr [str "leaf"]
+  | .node value zero one =>
+    arr [str "node", (match value with | none => .null | some c => streamBody ctors c),
+      bodyMapStreamWith ctors zero, bodyMapStreamWith ctors one]
+
 def bodyMapWith (ctors : List Lam.CtorInfo) : Src.NatMap Code → Json
   | .leaf => arr [str "leaf"]
   | .node value zero one =>
     arr [str "node", optionalWith ctors value, bodyMapWith ctors zero, bodyMapWith ctors one]
-
-def bodyMapFlatWith (ctors : List Lam.CtorInfo) : Src.NatMap Code → Json
-  | .leaf => arr [str "leaf"]
-  | .node value zero one =>
-    arr [str "node", optFlatWith ctors value, bodyMapFlatWith ctors zero, bodyMapFlatWith ctors one]
 
 mutual
 /-- Fast depth-cutoff check: whether nested JSON encoding of `c` exceeds `b` levels.
@@ -316,15 +320,14 @@ def bodyMapExceedsDepth (b : Nat) : Src.NatMap Code → Bool
       | .node v z o =>
         optExceedsDepth b' v || bodyMapExceedsDepth b' z || bodyMapExceedsDepth b' o
 
-/-- Depth threshold above which `bodyMapAutoWith` switches from per-node nesting to flat `"seq"`
-arrays so certificates always stay well under `Src.Hints.maxJsonDepth` (512). -/
-def flatEncodeDepthThreshold : Nat := 200
+/-- Nesting depth above which `bodyMapAutoWith` writes the token-stream form. Only a choice of
+form: the stream form nests at a constant depth, so no program is refused by it. -/
+def streamEncodeDepthThreshold : Nat := 200
 
-/-- Encode a `Code` body map: identical to `bodyMapWith` when within `flatEncodeDepthThreshold`,
-and automatically uses flat `"seq"` arrays when deeper (e.g., long straight-line functions like
-`blake3`/`aes`). -/
+/-- Encode a `Code` body map: the nested form of `bodyMapWith` when it nests within
+`streamEncodeDepthThreshold`, the token-stream form (`bodyMapStreamWith`) otherwise. -/
 def bodyMapAutoWith (ctors : List Lam.CtorInfo) (m : Src.NatMap Code) : Json :=
-  if bodyMapExceedsDepth flatEncodeDepthThreshold m then bodyMapFlatWith ctors m
+  if bodyMapExceedsDepth streamEncodeDepthThreshold m then bodyMapStreamWith ctors m
   else bodyMapWith ctors m
 
 def bodyMap : Src.NatMap Code → Json := bodyMapWith []
@@ -408,8 +411,10 @@ def toText (bodies : Src.NatMap Code) : String := (encode bodies).compress
 /-! ## The certificate's text form
 
 `Proposal.ofJson` reads the text form once, at the certificate boundary; nothing is proved about it.
-It spends depth fuel exactly as `code?` does, so it refuses no certificate on depth that the check
-would admit. `Proposal.toJson` writes the form back node for node (flat `"seq"` blocks included). -/
+It spends depth fuel at most as `code?` does, so it refuses no certificate on depth that the check
+would admit. A body map is written as `bodyMapAutoWith` writes one: nested (`skel`, a `.seq` block
+step by step), or past `streamEncodeDepthThreshold` as token streams (`skelStreamAcc`), whose runs
+of steps read back as `.seq` blocks. -/
 
 def flag? (what : String) (j : Json) : Except String Bool := do
   match ← j.getNat? with
@@ -441,12 +446,20 @@ def step : Step → Json
   | .dropSlot s => arr [str "dropSlot", nat s]
   | .ensureUnique => str "ensureUnique"
 
+/-- The nested form of a step followed by `k`. -/
+def stepNode : Step → Json → Json
+  | .act a, k => arr [str "act", action a, k]
+  | .bind, k => arr [str "bind", k]
+  | .reset s x ci fs u, k => arr [str "reset", nat s, nat x, nat ci, arr (fs.map optVar), flag u, k]
+  | .reuse s u, k => arr [str "reuse", nat s, flag u, k]
+  | .dropSlot s, k => arr [str "dropSlot", nat s, k]
+  | .ensureUnique, k => arr [str "ensureUnique", k]
+
 mutual
 def skel? : Nat → Json → Except String Skel
   | 0, _ => throw "own.cert.depth: decoding depth exhausted"
   | fuel + 1, j => do
     match ← getArr j with
-    | [.str "seq", stepsJ, tailJ] => return .seq (← (← getArr stepsJ).mapM step?) (← skel? fuel tailJ)
     | [.str "act", a, k] => return .act (← action? a) (← skel? fuel k)
     | [.str "bind", k] => return .bind (← skel? fuel k)
     | [.str "reset", sJ, xJ, ciJ, fsJ, uJ, kJ] =>
@@ -474,15 +487,82 @@ def optSkel? : Nat → Json → Except String (Option Skel)
   | fuel + 1, j => return some (← skel? fuel j)
 end
 
+/-- A straight-line step token of a stream, or `none` for a control token. -/
+def streamStep? (tok : Json) : Except String (Option Step) :=
+  match tok with
+  | .str "bind" | .str "ensureUnique" => return some (← step? tok)
+  | .arr a =>
+    match a.toList with
+    | .str "act" :: _ | .str "reset" :: _ | .str "reuse" :: _ | .str "dropSlot" :: _ =>
+      return some (← step? tok)
+    | _ => pure none
+  | _ => pure none
+
+/-- The longest run of step tokens at the head of `toks` (tail-recursive): the steps in reverse
+and the tokens after them. -/
+def streamSteps : List Json → List Step → Except String (List Step × List Json)
+  | [], acc => pure (acc, [])
+  | tok :: rest, acc => do
+    match ← streamStep? tok with
+    | some st => streamSteps rest (st :: acc)
+    | none => pure (acc, tok :: rest)
+
+mutual
+/-- Read one body from the head of a token stream: a run of steps (a `.seq` block when non-empty)
+and the control node that ends it, and the tokens after the body. -/
+def streamSkel? : Nat → List Json → Except String (Skel × List Json)
+  | 0, _ => throw "own.cert.depth: decoding depth exhausted"
+  | fuel + 1, toks => do
+    let (revSteps, toks) ← streamSteps toks []
+    let (tl, rest) ← match toks with
+      | .str "jump" :: rest => pure (Skel.jump, rest)
+      | .str "return" :: rest => pure (Skel.ret, rest)
+      | .str "tail" :: rest => pure (Skel.tail, rest)
+      | .str "trap" :: rest => pure (Skel.trap, rest)
+      | tok :: rest => do
+        match ← getArr tok with
+        | [.str "case", nJ, dJ] =>
+          let (alts, rest) ← streamSkels? fuel (← nJ.getNat?) rest
+          match ← dJ.getNat? with
+          | 0 => pure (Skel.case alts none, rest)
+          | 1 =>
+            let (d, rest) ← streamSkel? fuel rest
+            pure (Skel.case alts (some d), rest)
+          | _ => throw "own.cert.case: expected 0 or 1 default flag"
+        | [.str "join", captured] =>
+          let (b, rest) ← streamSkel? fuel rest
+          let (k, rest) ← streamSkel? fuel rest
+          pure (Skel.join (← nats captured) b k, rest)
+        | _ => throw "own.cert.shape: unknown ownership token"
+      | [] => throw "own.cert.stream: the stream ends inside a body"
+    return (if revSteps.isEmpty then tl else .seq revSteps.reverse tl, rest)
+def streamSkels? : Nat → Nat → List Json → Except String (List Skel × List Json)
+  | _, 0, toks => pure ([], toks)
+  | 0, _ + 1, _ => throw "own.cert.depth: alternative decoding depth exhausted"
+  | fuel + 1, n + 1, toks => do
+    let (sk, toks) ← streamSkel? fuel toks
+    let (sks, toks) ← streamSkels? fuel n toks
+    return (sk :: sks, toks)
+end
+
+/-- One body-map value: a `["stream", tokens]` body, `null`, or a nested body. -/
+def bodySkel? (fuel : Nat) (value : Json) : Except String (Option Skel) :=
+  match getArr value with
+  | .ok [.str "stream", .arr toks] => do
+    let (sk, rest) ← streamSkel? fuel toks.toList
+    unless rest.isEmpty do throw "own.cert.stream: tokens after the body"
+    return some sk
+  | _ => optSkel? fuel value
+
 mutual
 def skel : Skel → Json
-  | .seq steps tl => arr [str "seq", arr (steps.map step), skel tl]
-  | .act a k => arr [str "act", action a, skel k]
-  | .bind k => arr [str "bind", skel k]
-  | .reset s x ci fs u k => arr [str "reset", nat s, nat x, nat ci, arr (fs.map optVar), flag u, skel k]
-  | .reuse s u k => arr [str "reuse", nat s, flag u, skel k]
-  | .dropSlot s k => arr [str "dropSlot", nat s, skel k]
-  | .ensureUnique k => arr [str "ensureUnique", skel k]
+  | .seq steps tl => steps.foldr stepNode (skel tl)
+  | .act a k => stepNode (.act a) (skel k)
+  | .bind k => stepNode .bind (skel k)
+  | .reset s x ci fs u k => stepNode (.reset s x ci fs u) (skel k)
+  | .reuse s u k => stepNode (.reuse s u) (skel k)
+  | .dropSlot s k => stepNode (.dropSlot s) (skel k)
+  | .ensureUnique k => stepNode .ensureUnique (skel k)
   | .join captured b k => arr [str "join", toJson captured, skel b, skel k]
   | .jump => arr [str "jump"]
   | .case alts dflt => arr [str "case", arr (skels alts), optSkel dflt]
@@ -497,18 +577,83 @@ def optSkel : Option Skel → Json
   | some sk => skel sk
 end
 
+mutual
+def skelStreamAcc : Skel → Array Json → Array Json
+  | .seq steps tl, acc => skelStreamAcc tl (steps.foldl (fun acc st => acc.push (step st)) acc)
+  | .act a k, acc => skelStreamAcc k (acc.push (step (.act a)))
+  | .bind k, acc => skelStreamAcc k (acc.push (step .bind))
+  | .reset s x ci fs u k, acc => skelStreamAcc k (acc.push (step (.reset s x ci fs u)))
+  | .reuse s u k, acc => skelStreamAcc k (acc.push (step (.reuse s u)))
+  | .dropSlot s k, acc => skelStreamAcc k (acc.push (step (.dropSlot s)))
+  | .ensureUnique k, acc => skelStreamAcc k (acc.push (step .ensureUnique))
+  | .join captured b k, acc =>
+    skelStreamAcc k (skelStreamAcc b (acc.push (arr [str "join", toJson captured])))
+  | .jump, acc => acc.push (str "jump")
+  | .case alts dflt, acc =>
+    optSkelStreamAcc dflt (skelsStreamAcc alts (acc.push (arr [str "case", nat alts.length,
+      flag dflt.isSome])))
+  | .ret, acc => acc.push (str "return")
+  | .tail, acc => acc.push (str "tail")
+  | .trap, acc => acc.push (str "trap")
+def skelsStreamAcc : List Skel → Array Json → Array Json
+  | [], acc => acc
+  | sk :: sks, acc => skelsStreamAcc sks (skelStreamAcc sk acc)
+def optSkelStreamAcc : Option Skel → Array Json → Array Json
+  | none, acc => acc
+  | some sk, acc => skelStreamAcc sk acc
+end
+
+mutual
+/-- Whether the nested form of `sk` (`skel`) exceeds `b` levels, as `codeExceedsDepth` counts. -/
+def skelExceedsDepth (b : Nat) : Skel → Bool
+  | .seq steps tl => b ≤ steps.length || skelExceedsDepth (b - steps.length) tl
+  | .act _ k | .bind k | .reset _ _ _ _ _ k | .reuse _ _ k | .dropSlot _ k | .ensureUnique k =>
+    b == 0 || skelExceedsDepth (b - 1) k
+  | .join _ body k => b == 0 || skelExceedsDepth (b - 1) body || skelExceedsDepth (b - 1) k
+  | .case alts dflt => b == 0 || skelsExceedDepth (b - 1) alts || optSkelExceedsDepth (b - 1) dflt
+  | .jump | .ret | .tail | .trap => b == 0
+def skelsExceedDepth (b : Nat) : List Skel → Bool
+  | [] => false
+  | sk :: sks => skelExceedsDepth b sk || skelsExceedDepth b sks
+def optSkelExceedsDepth (b : Nat) : Option Skel → Bool
+  | none => false
+  | some sk => skelExceedsDepth b sk
+end
+
+/-- Whether the nested form of `m` exceeds `b` levels, as `bodyMapExceedsDepth` counts. -/
+def skelMapExceedsDepth (b : Nat) : SkelMap → Bool
+  | m =>
+    match b with
+    | 0 => true
+    | b' + 1 =>
+      match m with
+      | .leaf => false
+      | .node v z o => optSkelExceedsDepth b' v || skelMapExceedsDepth b' z || skelMapExceedsDepth b' o
+
 def skelMap? : Nat → Json → Except String SkelMap
   | 0, _ => throw "own.cert.depth: function-map decoding depth exhausted"
   | fuel + 1, j => do
     match ← getArr j with
     | [.str "leaf"] => return .leaf
     | [.str "node", value, zero, one] =>
-      return .node (← optSkel? fuel value) (← skelMap? fuel zero) (← skelMap? fuel one)
+      return .node (← bodySkel? fuel value) (← skelMap? fuel zero) (← skelMap? fuel one)
     | _ => throw "own.cert.functions: expected a leaf or node of the function map"
 
-def skelMap : SkelMap → Json
+def skelMapNested : SkelMap → Json
   | .leaf => arr [str "leaf"]
-  | .node value zero one => arr [str "node", optSkel value, skelMap zero, skelMap one]
+  | .node value zero one => arr [str "node", optSkel value, skelMapNested zero, skelMapNested one]
+
+def skelMapStream : SkelMap → Json
+  | .leaf => arr [str "leaf"]
+  | .node value zero one =>
+    arr [str "node", (match value with
+        | none => .null
+        | some sk => arr [str "stream", Json.arr (skelStreamAcc sk #[])]),
+      skelMapStream zero, skelMapStream one]
+
+/-- A body map in the form `bodyMapAutoWith` writes for the same code. -/
+def skelMap (m : SkelMap) : Json :=
+  if skelMapExceedsDepth streamEncodeDepthThreshold m then skelMapStream m else skelMapNested m
 
 def Proposal.ofJson (j : Json) : Except String Proposal := do
   match ← getArr j with
@@ -569,11 +714,11 @@ The ownership checker takes, at each jump, one token of every variable the targe
 and at each declaration walks the captured list; a join may capture its whole lexical scope and be
 jumped to from every branch, so its work is not linear in the certificate. Admission first sums
 that work over the decoded map (a linear walk; `capturedCode` resolves a jump's target as the
-checker's `Δ` does) and refuses a certificate past `budget` (by default `Anf.maxCapturedWork`)
+checker's `Δ` does) and refuses a certificate past `budget` (by default `capturedBudget F`)
 before the checker runs. A refusal is policy, not soundness: acceptance is monotone in the budget
-(`admit_mono`). `RcReplay.runFront` runs the checker twice more on the admitted map
-(`checkScopedProgram`, `Public.lower`); their bound rests on `admit` having run first on the same
-certificate (`RcReplay.runFront_budget`). -/
+(`admit_mono`). `RcReplay.runFrontUnified` runs the checker twice more on the admitted map
+(`checkScopedProgramAuto`, `Public.lowerUnifiedAuto`); their bound rests on `admit` having run first on the same
+certificate (`RcReplay.runFrontUnified_budget`). -/
 
 mutual
 /-- Captured work of one body, accumulated in `acc`; `Δ` maps the joins in scope to the length of
@@ -608,12 +753,23 @@ def capturedWork (bodies : Src.NatMap Code) : Nat :=
 def checkBudget (budget : Nat) (bodies : Src.NatMap Code) : Except String Unit :=
   let work := capturedWork bodies
   if work ≤ budget then .ok ()
-  else .error s!"own.cert.budget: the ownership certificate makes the checker take {work} captured tokens (jumps and join declarations), past the limit {budget} (Anf.maxCapturedWork)"
+  else .error s!"own.cert.budget: the ownership certificate makes the checker take {work} captured tokens (jumps and join declarations), past the limit {budget} (capturedBudget)"
 
 theorem checkBudget_ok {budget : Nat} {bodies : Src.NatMap Code} :
     checkBudget budget bodies = .ok () ↔ capturedWork bodies ≤ budget := by
   simp only [checkBudget]
   split <;> simp_all
+
+/-- The source program's nodes: the sum of its function bodies' sizes. -/
+def sourceNodes (F : Fir.Program) : Nat :=
+  F.funs.toList.foldl (fun acc (_, fd) => acc + fd.body.size) 0
+
+/-- **The captured-work budget of a certificate for `F`**: `Anf.maxCapturedWork` plus
+`Anf.capturedWorkPerNode` for each source node. The bound is linear in the program checked, not a
+constant, so the checker's time on an admitted certificate grows with the program (at most the
+captured tokens per node above, times the nodes). -/
+def capturedBudget (F : Fir.Program) : Nat :=
+  Anf.maxCapturedWork + Anf.capturedWorkPerNode * sourceNodes F
 
 /-! ## The parameter total
 
@@ -675,7 +831,7 @@ def checkRefusal (domain : Bool) (F : Fir.Program) (bodies : Src.NatMap Code)
 the program alone), the decoded map within the captured-work budget (linear), and the map accepted
 by the ownership checker, which judges any placement of `inc`/`dec`, `@[borrowed]`, `reset`/`reuse`,
 and `@[unique]` signatures (`Own.Plain.checkOwned`). -/
-def admit (F : Fir.Program) (p : Proposal) (budget : Nat := Anf.maxCapturedWork)
+def admit (F : Fir.Program) (p : Proposal) (budget : Nat := capturedBudget F)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   checkParamTotal params F
   let (bodies, borrows, uniqs) ← decodeFull F p
@@ -686,7 +842,7 @@ def admit (F : Fir.Program) (p : Proposal) (budget : Nat := Anf.maxCapturedWork)
 /-- Contract-aware certificate admission: the same, with the checker's contract-aware domain
 (`checkContractOwnedAuto`), admitting all frontend binder and let contract annotations (`0`, `1`,
 `&`, `*`, `!`, `~`, `let borrow`) and array-free deep uniqueness. -/
-def admitContract (F : Fir.Program) (p : Proposal) (budget : Nat := Anf.maxCapturedWork)
+def admitContract (F : Fir.Program) (p : Proposal) (budget : Nat := capturedBudget F)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   checkParamTotal params F
   let (bodies, borrows, uniqs) ← decodeFull F p
@@ -709,7 +865,7 @@ def checkContractHonouredRefusal (F : Fir.Program) (bodies : Src.NatMap Code)
 /-- Contract-aware certificate admission enforcing written `@borrowed`/`@unique` lower bounds
 (`checkContractOwnedHonoured`, O1 / DO-25): refuses with a named contract diagnostic whenever a
 written annotation is not satisfied by the verified `(borrows, uniqs)` signatures. -/
-def admitContractHonoured (F : Fir.Program) (p : Proposal) (budget : Nat := Anf.maxCapturedWork)
+def admitContractHonoured (F : Fir.Program) (p : Proposal) (budget : Nat := capturedBudget F)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   checkParamTotal params F
   let (bodies, borrows, uniqs) ← decodeFull F p

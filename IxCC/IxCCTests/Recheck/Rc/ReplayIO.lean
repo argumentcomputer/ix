@@ -28,7 +28,7 @@ def write (bundle : FilePath) : IO Unit := do
 
 def refused (cfg : Recheck.Config) (P : Src.Program) (c : Recheck.RcReplay.Cert)
     (label : String) (stage : Recheck.Stage) : IO Unit := do
-  match Recheck.RcReplay.run cfg P c with
+  match Recheck.RcReplay.runUnified cfg P c with
   | .ok _ => throw (IO.userError s!"corrupt RC certificate accepted: {label}")
   | .error err =>
     unless err.stage == stage do
@@ -53,7 +53,7 @@ def read (bundle logs : FilePath) : IO Unit := do
     let input ← source root
     let cfg := config root
     let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofText (← IO.FS.readFile (bundle / s!"{root}.rc.json")))
-    let artifact ← IO.ofExcept ((Recheck.RcReplay.run cfg input.program cert).mapError (·.message))
+    let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg input.program cert).mapError (·.message))
     let some drop := artifact.front.lowered.program.funcs[artifact.front.drop]? |
       throw (IO.userError "public release entry is absent")
     unless drop.name == "cx_drop" && drop.conv == .sysvExport "cx_drop" &&

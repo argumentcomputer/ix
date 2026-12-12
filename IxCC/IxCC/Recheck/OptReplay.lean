@@ -1,8 +1,6 @@
 import IxCC.Recheck.OptReplayCore
 import IxCC.Recheck.Proof.Object
 import IxCC.Recheck.Proof.Soundness
-import IxCC.Recheck.Rc.Proof.ObjectSound
-import IxCC.Recheck.Rc.Proof.FrontParts
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Lir.Proof.Opt.Backend
 import IxCC.Lir.Proof.Opt.Trace
@@ -15,7 +13,8 @@ import IxCC.Backend.Proof.Funcs
 # Certified `--opt` Replay (`Recheck.OptReplay`)
 
 Brings the checked optimisation trace (`Lir.Opt.replayTrace`) onto the certified replay path for
-both the immortal (zero-RC) route (`Recheck.runLir`) and the plain-RC route (`RcReplay.runFront`).
+both the immortal (zero-RC) route (`Recheck.runLir`) and the plain-RC route
+(`RcReplay.runFrontUnified`).
 
 - **`OptReplayCert`** carries a front-half + post-opt backend certificate (`Recheck.Cert`) and the
   optimisation trace (`trace`); **`RcOptReplayCert`** carries the plain-RC certificate
@@ -1020,7 +1019,7 @@ theorem runOptRc_back_refines {cfg : Config} {P : Src.Program} {cert : RcOptRepl
   runOptRc_back_refines_at h hD (s := D.site) hD
 
 /-- **End-to-end refinement for plain-RC certified `--opt` replay**:
-composes `RcReplay.front_refines_lir` with validated Lir optimization and the
+composes `RcReplay.front_refines_lir_unified` with validated Lir optimization and the
 verified backend. -/
 theorem runOpt_rc_refines {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
     {a : RcOptArtifact} (h : runOptRc cfg P cert = .ok a) (D : Driver)
@@ -1066,7 +1065,7 @@ theorem runOpt_rc_refines_at {cfg : Config} {P : Src.Program} {cert : RcOptRepla
     (runOptRc_back_refines_at h hD hs)
 
 /-- **Plain-RC companion end-to-end stage-S soundness (`runOpt_rc_sound`)**,
-matching `RcReplay.sound` for optimized plain-RC executables. -/
+matching `RcReplay.soundUnified` for optimized plain-RC executables. -/
 theorem runOpt_rc_sound {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
     {a : RcOptArtifact} (h : runOptRc cfg P cert = .ok a) (D : Driver)
     (hD : D.Ok a.backend.encoded.text.size) (i : Nat × List Nat)

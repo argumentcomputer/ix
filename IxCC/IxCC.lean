@@ -341,6 +341,8 @@ import IxCC.Rt.Proof.Readback
 import IxCC.Rt.Proof.CxInit
 import IxCC.Rt.Proof.Publish
 import IxCC.Rt.Proof.Lang
+import IxCC.Rt.Proof.LangBig
+import IxCC.Rt.Proof.LangBigReady
 import IxCC.Rt.Proof.ReadbackCongr
 import IxCC.Rt.Proof.Roots
 import IxCC.Lam.Proof.Unfold
@@ -569,6 +571,7 @@ import IxCC.Rt.Rc.Array.Proof.OpsShared
 import IxCC.Rt.Rc.Array.Proof.OpsGrow
 import IxCC.Rt.Rc.Array.Proof.OpsCopying
 import IxCC.Rt.Rc.Array.Proof.OpsExtract
+import IxCC.Rt.Rc.Array.Proof.OpsLimbs
 import IxCC.Rt.Rc.Array.Proof.OpsIncs
 import IxCC.Rt.Rc.Array.Proof.OpsBoxed
 import IxCC.Rt.Rc.Array.Proof.OpsRefuse
@@ -583,6 +586,7 @@ import IxCC.Rt.Rc.Array.Proof.OpsListBoxed
 import IxCC.Rt.Readback.Array
 import IxCC.Cfg.Rc.Layout
 import IxCC.Cfg.Rc.Inline
+import IxCC.Cfg.Rc.FastDecArr
 import IxCC.Cfg.Rc.Prune
 import IxCC.BigNat.Entry
 import IxCC.BigNat.Bootstrap
@@ -619,6 +623,10 @@ import IxCC.Ground.WordCheck
 import IxCC.Ground.ExtraCheck
 import IxCC.Ground.LetTyped
 import IxCC.Ground.ArrayCheck
+import IxCC.Ground.ArrayLtCheck
+import IxCC.Ground.EmptyRecCheck
+import IxCC.Ground.TrapFreeCheck
+import IxCC.Ground.PipelineT
 import IxCC.Ground.Claim
 import IxCC.Ground.Pipeline
 import IxCC.Exe.CertShaped
@@ -658,7 +666,10 @@ import IxCC.Exe.Plain.Kept
 import IxCC.Exe.Plain.Trap
 import IxCC.Exe.Plain.OptTrap
 import IxCC.Recheck.Rc.RawOptReplay
+import IxCC.Cfg.Rc.Proof.FastDecArr
 import IxCC.Cfg.Rc.Proof.Array.Sound
+import IxCC.Cfg.Rc.Proof.Array.Reentry
+import IxCC.Recheck.Rc.Proof.UnifiedDrop
 import IxCC.Recheck.OptReplay
 import IxCC.Recheck.BigNatReplay
 import IxCC.Fir.PolyShape

@@ -96,7 +96,7 @@ def tinyRegions (bundle logs : FilePath) : IO Unit := do
     let input ← Fixtures.source root
     let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofText
       (← IO.FS.readFile (bundle / (root ++ ".rc.json"))))
-    let artifact ← IO.ofExcept ((Recheck.RcReplay.run (ReplayIO.config root) input.program cert).mapError (·.message))
+    let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified (ReplayIO.config root) input.program cert).mapError (·.message))
     check "tiny-region replay ELF differs from persisted producer artifact"
       (artifact.backend.object == (← IO.FS.readBinFile (bundle / (root ++ ".producer.o"))))
     let some entry := artifact.roots.head? | throw (IO.userError "no actual root")

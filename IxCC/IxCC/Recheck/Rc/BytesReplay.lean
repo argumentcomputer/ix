@@ -225,7 +225,7 @@ def finishPlainRcCertBytes (cfg : Config) (front : ProducedFir)
     let fbipOwn : Own.Plain.Program :=
       { source := enriched, bodies := fbipBodies, borrows := fbipBorrows, uniqs := fbipUniqs }
     let fbipAttempt : Except Err Produced := do
-      (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork fbipOwn.bodies).mapError fun message =>
+      (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) fbipOwn.bodies).mapError fun message =>
         { stage := .cert, code := "own.plain", message }
       let ownJson := Own.Plain.Certificate.encodeFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
       unless ownJsonFitsLimits ownJson do
@@ -238,7 +238,7 @@ def finishPlainRcCertBytes (cfg : Config) (front : ProducedFir)
       let (borrowBodies, borrows) := Own.Plain.Live.liveMapWith front.fir
       let borrowOwn : Own.Plain.Program := { source := enriched, bodies := borrowBodies, borrows }
       let borrowAttempt : Except Err Produced := do
-        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork borrowOwn.bodies).mapError fun message =>
+        (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) borrowOwn.bodies).mapError fun message =>
           { stage := .cert, code := "own.plain", message }
         let ownJson := Own.Plain.Certificate.encodeWith borrowOwn.bodies borrowOwn.borrows
         unless ownJsonFitsLimits ownJson do
@@ -251,7 +251,7 @@ def finishPlainRcCertBytes (cfg : Config) (front : ProducedFir)
         let liveOwn : Own.Plain.Program :=
           { source := enriched, bodies := Own.Plain.Live.liveMap front.fir }
         let liveAttempt : Except Err Produced := do
-          (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork liveOwn.bodies).mapError fun message =>
+          (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) liveOwn.bodies).mapError fun message =>
             { stage := .cert, code := "own.plain", message }
           let ownJson := Own.Plain.Certificate.encode liveOwn.bodies
           unless ownJsonFitsLimits ownJson do
@@ -264,7 +264,7 @@ def finishPlainRcCertBytes (cfg : Config) (front : ProducedFir)
           let canonicalOwn : Own.Plain.Program :=
             { source := enriched
               bodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body }
-          (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork canonicalOwn.bodies).mapError fun message =>
+          (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) canonicalOwn.bodies).mapError fun message =>
             { stage := .cert, code := "own.plain", message }
           let ownJson := Own.Plain.Certificate.encode canonicalOwn.bodies
           unless ownJsonFitsLimits ownJson do
@@ -443,7 +443,7 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
   if front.fir.hasArrPrim then
     let (bodies, borrows, uniqs, ownJson) := RcReplay.ArrLive.proposeArrOwn front.fir
     let arrOwn : Own.Plain.Program := { source := enriched, bodies, borrows, uniqs }
-    (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork bodies).mapError fun message =>
+    (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) bodies).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
     unless RcReplay.ownJsonFitsLimits ownJson do
       throw { stage := .cert, code := "cert.parse",
@@ -454,7 +454,7 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
     let fbipOwn : Own.Plain.Program :=
       { source := enriched, bodies := fbipBodies, borrows := fbipBorrows, uniqs := fbipUniqs }
     let fbipAttempt : Except Err ProducedOptRc := do
-      (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork fbipOwn.bodies).mapError fun message =>
+      (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) fbipOwn.bodies).mapError fun message =>
         { stage := .cert, code := "own.plain", message }
       let ownJson := Own.Plain.Certificate.encodeFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
       unless RcReplay.ownJsonFitsLimits ownJson do
@@ -467,7 +467,7 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
       let (borrowBodies, borrows) := Own.Plain.Live.liveMapWith front.fir
       let borrowOwn : Own.Plain.Program := { source := enriched, bodies := borrowBodies, borrows }
       let borrowAttempt : Except Err ProducedOptRc := do
-        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork borrowOwn.bodies).mapError fun message =>
+        (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) borrowOwn.bodies).mapError fun message =>
           { stage := .cert, code := "own.plain", message }
         let ownJson := Own.Plain.Certificate.encodeWith borrowOwn.bodies borrowOwn.borrows
         unless RcReplay.ownJsonFitsLimits ownJson do
@@ -480,7 +480,7 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
         let liveOwn : Own.Plain.Program :=
           { source := enriched, bodies := Own.Plain.Live.liveMap front.fir }
         let liveAttempt : Except Err ProducedOptRc := do
-          (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork liveOwn.bodies).mapError fun message =>
+          (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) liveOwn.bodies).mapError fun message =>
             { stage := .cert, code := "own.plain", message }
           let ownJson := Own.Plain.Certificate.encode liveOwn.bodies
           unless RcReplay.ownJsonFitsLimits ownJson do
@@ -493,7 +493,7 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
           let canonicalOwn : Own.Plain.Program :=
             { source := enriched
               bodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body }
-          (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork canonicalOwn.bodies).mapError fun message =>
+          (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) canonicalOwn.bodies).mapError fun message =>
             { stage := .cert, code := "own.plain", message }
           let ownJson := Own.Plain.Certificate.encode canonicalOwn.bodies
           unless RcReplay.ownJsonFitsLimits ownJson do

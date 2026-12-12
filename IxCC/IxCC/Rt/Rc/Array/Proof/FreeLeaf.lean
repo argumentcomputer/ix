@@ -80,6 +80,10 @@ theorem freeLeaf_release_unified {P : Program} {fn : FunId} (hfn : P.funcs[fn]? 
       | arr hctor hne k _ cap xs hac hwords =>
         have h24 : 24 ≤ classBytes slots[idx].cls := hac.shell.classBytes_ge_24
         exact ⟨fun j hj => hac.shell.access j (by omega), hac.shell.class_load, hac.shell.aligned⟩
+      | nat _ _ _ _ hlc _ =>
+        have h24 : 24 ≤ classBytes slots[idx].cls := hlc.cell.shell.classBytes_ge_24
+        exact ⟨fun j hj => hlc.cell.shell.access j (by omega), hlc.cell.shell.class_load,
+          hlc.cell.shell.aligned⟩
     obtain ⟨hacc, hclsLoad, hal⟩ := hparts
     obtain ⟨slots', lists', hinv, hprot, htag, hhead, hw1, hw2⟩ :=
       recycle_unique_leaf hstart hc hidx hsk ha hacc hsc

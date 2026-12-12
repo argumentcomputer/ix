@@ -76,11 +76,11 @@ def checkArtifactShape (policy : CompilePolicy) (kind : ExeKind) (arity : Nat)
     | .plainRc =>
       if SrcShape.artDataRootOk a sc 0 n then .ok sc
       else .error { stage := .cert, code := "shape.root",
-                    message := s!"root 0 is not a Nat or first-order data root of the plain-RC shape certificate at {n} parameters" }
+                    message := s!"root 0 is not a Nat or first-order data root of the plain-RC shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc 0 n}" }
     | .immortal | .zeroRc =>
       if SrcShape.rootOk a.front sc 0 n then .ok sc
       else .error { stage := .cert, code := "shape.root",
-                    message := s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters" }
+                    message := s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc 0 n}" }
   else
     .error { stage := .cert, code := "shape.cert",
              message := "the shape certificate does not check" }
@@ -107,11 +107,11 @@ def checkArtifactShapeT (policy : CompilePolicy) (kind : ExeKind) (arity : Nat)
     | .plainRc =>
       if SrcShape.artDataRootOk a sc 0 arity then .ok sc
       else .error { stage := .cert, code := "shape.root",
-                    message := s!"root 0 is not a Nat or first-order data root of the plain-RC trap-allowing shape certificate at {arity} parameters" }
+                    message := s!"root 0 is not a Nat or first-order data root of the plain-RC trap-allowing shape certificate at {arity} parameters: {SrcShape.natRootMiss a.src sc 0 arity}" }
     | .immortal | .zeroRc =>
       if SrcShape.rootOk a.front sc 0 arity then .ok sc
       else .error { stage := .cert, code := "shape.root",
-                    message := s!"root 0 is not a Nat or enumeration root of the trap-allowing shape certificate at {arity} parameters" }
+                    message := s!"root 0 is not a Nat or enumeration root of the trap-allowing shape certificate at {arity} parameters: {SrcShape.natRootMiss a.src sc 0 arity}" }
   else
     .error { stage := .cert, code := "shape.cert",
              message := "the trap-allowing shape certificate does not check" }
@@ -133,11 +133,11 @@ def checkAllRootsShape (policy : CompilePolicy) (a : Recheck.Artifact) : Except 
     | .plainRc =>
       unless SrcShape.artDataRootOk a sc i n do
         throw { stage := .cert, code := "shape.root",
-                message := s!"root {i} is not a Nat or first-order data root of the plain-RC shape certificate at {n} parameters" }
+                message := s!"root {i} is not a Nat or first-order data root of the plain-RC shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc i n}" }
     | .immortal | .zeroRc =>
       unless SrcShape.rootOk a.front sc i n do
         throw { stage := .cert, code := "shape.root",
-                message := s!"root {i} is not a Nat or enumeration root of the shape certificate at {n} parameters" }
+                message := s!"root {i} is not a Nat or enumeration root of the shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc i n}" }
   pure sc
 
 /-- **HOOK (b): production kernel-meaning grounding decision on a replayed artifact.**
@@ -219,6 +219,9 @@ structure VerifiedExeCertified where
   /-- The shape check accepted under the trap-allowing discipline (`checkArtifactShapeT`):
   the source may trap, and the executable reports it. -/
   trapAllowed : Bool := false
+  /-- The trailer's trap-free claim, set only once its decisions were re-run and accepted
+  (`Exe.Cert.verifyExeBytesTrapFree`). -/
+  trapFree : Option TrapFreeClaim := none
 
 /-- **Single-pass `.ix.cert` verifier with a HOOK (a) shape decision `shape`**: runs the exact
 same Mode `0x01` / `0x02` checks as `verifyExeBytes` (the certificate parsed as the trailer's route

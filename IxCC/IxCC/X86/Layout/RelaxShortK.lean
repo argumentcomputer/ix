@@ -6,7 +6,7 @@ import IxCC.X86.Layout.RelaxShort
 
 Pure `List` / `OffsetTree` / `NatMap` structural-and-fuel-recursive twin of
 `X86.Layout.RelaxShort.{planCompact, planForProgram, planForLayout, runWith}`
-for use on the kernel-audited `Recheck.run` / `RcReplay.run` / `Backend` path
+for use on the kernel-audited `Recheck.run` / `RcReplay.runUnified` / `Backend` path
 (zero `Array` loops, zero `ByteArray` copies, zero `WellFounded.fix`, zero
 `Std.HashMap`).
 -/

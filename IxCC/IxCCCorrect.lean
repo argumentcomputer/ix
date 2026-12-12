@@ -33,6 +33,7 @@ import IxCCCorrect.SpineIota
 import IxCCCorrect.Unique
 import IxCCCorrect.ReadClosure
 import IxCCCorrect.VerifySound
+import IxCCCorrect.GroundShapeRc
 import IxCCCorrect.Fence
 import IxCCCorrect.Trailer
 import IxCCCorrect.VerifySoundShipped
@@ -47,6 +48,9 @@ import IxCCCorrect.ExtShape
 import IxCCCorrect.GroundExtDirect
 import IxCCCorrect.GroundObject
 import IxCCCorrect.GroundObjectT
+import IxCCCorrect.GroundArrayLT
+import IxCCCorrect.ScalarNoTrap
+import IxCCCorrect.TrapFreeB
 import IxCCCorrect.OptTiers
 import IxCCCorrect.GroundShapeT
 import IxCCCorrect.VerifySoundStdin

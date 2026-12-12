@@ -277,7 +277,7 @@ theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel
     have hlt : b.toNat < Width.w8.size := b.toBitVec.isLt
     have hRelB : RelV M p κ lpsOf S Ok' vb
         (app (M.cval (κ (sch.word .w8).ofNat) φ) (litSet M φ b.toNat)) := by
-      have htw := relV_mkWord (M := M) (Ok := Ok') hacc hNat.1 hgr hB hT hW8.pins hW8.inS
+      have htw := relV_mkWord (strict := false) (M := M) (Ok := Ok') hacc hNat.1 hgr hB hT hW8.pins hW8.inS
         hlt hvb φ
       have hof := ofNat_tow M hacc hNat.1 hC.eqBasis hB φ b.toNat
       rw [Nat.mod_eq_of_lt hlt, hOfNatKey] at hof

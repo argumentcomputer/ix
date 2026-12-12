@@ -1182,7 +1182,7 @@ theorem Artifact.immortalRoot {cfg : Config} {P : Src.Program} {cert : Cert}
 whose declared parameters are its `params` `Nat`s (`rootParamsAllNat`), every
 input of exactly `params` arguments is of the declared count, so the
 end-to-end theorems cover it (`Artifact.covered_head` on the immortal path,
-`RcReplay.Artifact.covered_head` on the plain-RC path). -/
+`RcReplay.Artifact.covered_head_unified` on the plain-RC path). -/
 theorem covered_rootsOf_head {cfg : Config} {src : Src.Program} {C : Cfg.Program} {l : Rt.Lowered}
     {mid : Anf.Pipeline.Cert} {lam : Lam.Program} {anf : Anf.Program} {root : Root}
     (hhead : (rootsOf cfg src C l ((List.range src.roots.length).zip

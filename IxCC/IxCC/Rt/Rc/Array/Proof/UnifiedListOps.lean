@@ -1071,7 +1071,7 @@ private theorem toList_loop_unified
       h hHok ⟨refsA, hcA⟩ haA haTag hlist haccW haccBnd haccLive h0 h2 h3
     have hjx : j < bodyA.fields.length := by omega
     obtain ⟨_, slotA, hsmA, hskA, haA', _, _, k0, capA, xs, hk0, hacA, hrelA⟩ :=
-      h.idle.live_arr hcA (by rw [hctorA]; rfl)
+      h.idle.live_arr hcA hctorA
     have haEq : a = slotA.address := Option.some.inj (haA.symm.trans haA')
     subst haEq
     have hkBox : k0 = .boxed := LiveArrKind.eq_of_arrCell haA' hacA ⟨slotA.address, haA', haTag⟩
@@ -1209,7 +1209,7 @@ private theorem toList_loop_unified
               simp [consBody, refsIn]
             simp only [hk, ↓reduceIte, hne', hrC, refsIn, Nat.add_zero] at hb1 ⊢; omega
         have hclsEq := (ListLayout.cons_layout_ok hll ⟨hcons.2.1, hcons.2.2.1, hcons.2.2.2.1⟩).2.1
-        have hucell : UnifiedLiveCell addrs₂ ((mA.write .w64 (c + 8) xs[j]).write .w64 (c + 16) accW)
+        have hucell : UnifiedLiveCell (nc := nc) addrs₂ ((mA.write .w64 (c + 8) xs[j]).write .w64 (c + 16) accW)
             c 1 ListLayout.consCls consBody :=
           .ctor hcons.1 hclsEq.symm hliveCons
         obtain ⟨slots2, hready2⟩ := h1.install_fresh_cell hHok1 hD.step
@@ -1473,7 +1473,7 @@ private theorem toList_packed_loop_unified
       h hHok ⟨refsA, hcA⟩ haA haTag hlist haccW haccBnd haccLive h0 h2 h3
     have hjx : j < bodyA.fields.length := by omega
     obtain ⟨_, slotA, hsmA, hskA, haA', _, _, k0, capA, xs, _, hacA, hrelA⟩ :=
-      h.idle.live_arr hcA (by rw [hctorA]; rfl)
+      h.idle.live_arr hcA hctorA
     have haEq : a = slotA.address := Option.some.inj (haA.symm.trans haA')
     subst haEq
     have hkEq : k0 = .packed pw := LiveArrKind.eq_of_arrCell haA' hacA ⟨slotA.address, haA', haTag⟩
@@ -1594,7 +1594,7 @@ private theorem toList_packed_loop_unified
               simp only [consBody, refsIn] at hrJ ⊢; omega
             simp only [hk, ↓reduceIte, hne', hrC, refsIn, Nat.add_zero] at hb0 ⊢; omega
         have hclsEq := (ListLayout.cons_layout_ok hll ⟨hcons.2.1, hcons.2.2.1, hcons.2.2.2.1⟩).2.1
-        have hucell : UnifiedLiveCell addrs₂ ((mA.write .w64 (c + 8) wTag).write .w64 (c + 16) accW)
+        have hucell : UnifiedLiveCell (nc := nc) addrs₂ ((mA.write .w64 (c + 8) wTag).write .w64 (c + 16) accW)
             c 1 ListLayout.consCls consBody :=
           .ctor hcons.1 hclsEq.symm hliveCons
         obtain ⟨slots2, hready2⟩ := h.install_fresh_cell hHok hD.step

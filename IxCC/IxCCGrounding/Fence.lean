@@ -17,6 +17,11 @@ import IxCCGrounding.BigNatBridge
 import IxCCGrounding.BigNatRoot
 import IxCCGrounding.ArrayTheoremFree
 import IxCCGrounding.Guess
+import IxCCGrounding.ArrayLt
+import IxCCGrounding.EmptyRec
+import IxCCGrounding.NoTrap
+import IxCCGrounding.StrictRuns
+import IxCCGrounding.NoTrapL
 
 /-! # The grounding library's axiom fence: every theorem presented as proved uses at most
 the three standard axioms. Building the library checks it (`#guard_msgs`). -/
@@ -2501,3 +2506,79 @@ example : ∀ {env ak lo kc kThm},
 
 /-- info: 'IxCC.Grounding.recShapeNoParamsRec_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.recShapeNoParamsRec_of
+
+/-! Trap-free arrays: the in-range statement of `Array.getInternal` (`ArrayLt`). -/
+
+/-- info: 'IxCC.Grounding.arrayLtStmtOk_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayLtStmtOk_of_check
+
+/-- info: 'IxCC.Grounding.getInternal_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.getInternal_lt
+
+/-- info: 'IxCC.Grounding.arrayNoTrap_of_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayNoTrap_of_facts
+
+/-! Trap-free empty eliminators: F4 is unreachable from fitting arguments (`EmptyRec`). -/
+
+/-- info: 'IxCC.Grounding.emptyShapeAt_unfit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.emptyShapeAt_unfit
+
+/-- info: 'IxCC.Grounding.emptyRec_unfit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.emptyRec_unfit
+
+/-- info: 'IxCC.Grounding.emptyCases_unfit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.emptyCases_unfit
+
+/-- info: 'IxCC.Grounding.fire_noParamsNT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.fire_noParamsNT
+
+/-- info: 'IxCC.Grounding.fire_ordinaryGNT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.fire_ordinaryGNT
+
+/-- info: 'IxCC.Grounding.fire_stepNT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.fire_stepNT
+
+/-- info: 'IxCC.Grounding.eval_stepNT_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.eval_stepNT_of
+
+/-- info: 'IxCC.Grounding.noTrapK_of_lets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.noTrapK_of_lets
+
+/-- info: 'IxCC.Grounding.RunsS.lax' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.RunsS.lax
+
+/-- info: 'IxCC.Grounding.RelVS.lax' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.RelVS.lax
+
+/-- info: 'IxCC.Grounding.runs_of_corrS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.runs_of_corrS
+
+/-- info: 'IxCC.Grounding.eval_inert_ne_trap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.eval_inert_ne_trap
+
+/-- info: 'IxCC.Grounding.eval_stepNTS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.eval_stepNTS
+
+/-- info: 'IxCC.Grounding.noTrapK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.noTrapK
+
+/-- info: 'IxCC.Grounding.noTrap_term' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.noTrap_term
+
+/-- info: 'IxCC.Grounding.noTrap_const' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.noTrap_const
+
+/-- info: 'IxCC.Grounding.strictLets_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.strictLets_of_check
+
+/-- info: 'IxCC.Grounding.strictLetsL_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.strictLetsL_of_check
+
+/-- info: 'IxCC.Grounding.strictLetsOk_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.strictLetsOk_of_check
+
+/-- info: 'IxCC.Grounding.runs_of_sitesS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.runs_of_sitesS
+
+/-- info: 'IxCC.Grounding.trapOrigins_of_checkArrL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.trapOrigins_of_checkArrL

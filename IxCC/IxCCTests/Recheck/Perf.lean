@@ -23,7 +23,7 @@ where the time goes.
 
 `stages` mirrors `Recheck.produceWith` (and, for `--rc on` and `auto`, the
 plain-RC producer and the policy choice of `RcReplay.produceAuto`) and then
-the checker (`Recheck.run`, `RcReplay.run`), timing each step and counting
+the checker (`Recheck.run`, `RcReplay.runUnified`), timing each step and counting
 its allocations (the runtime's heartbeats); with `PERF_DETAIL` set it also
 times the allocator's and `Backend.finish`'s parts. `anfStages` does the same
 from an Anf program (`anfProgram`: the loop shapes `loop` and `loop0`, or one
@@ -226,8 +226,8 @@ def zeroCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.Cert 
            allowRbp := cfg.env.allowRbp }
 
 /-- The plain-RC certificate from a front half (`RcReplay.finishPlainRcWith` on the canonical
-map). It lowers as the replay (`RcReplay.runFront`) does, through `Raw.withLayout` and
-`Cfg.Rc.Public.lowerAuto`: the certificate's allocation outcomes are checked against that
+map). It lowers as the replay (`RcReplay.runFrontUnified`) does, through `Raw.withLayout` and
+`Cfg.Rc.Public.lowerUnifiedAuto`: the certificate's allocation outcomes are checked against that
 lowering's program, so any other lowering is refused at `alloc.shape`. -/
 def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcReplay.Cert := do
   let own ← stage rows "own.canonical" fun _ => .ok (Own.Plain.Program.canonicalForSrc f.src f.fir)
@@ -247,12 +247,16 @@ def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcRe
   stage rows "checkParams" fun _ =>
     Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (g, i) => (i, g))
   let lowered ← stage rows "rc.lower" fun _ =>
-    (Cfg.Rc.Public.lowerAuto { names := cfg.names } f.fir admitted.bodies candidate admitted.borrows
+    (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } f.fir admitted.bodies candidate admitted.borrows
       admitted.uniqs).mapError (errOf .rt "rc.lower")
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout := ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let (alloc, frames, order) ← back rows (layout.env cfg.env) lowered.runtime.program reps
+  let rcEnv :=
+    if Cfg.Rc.Public.usesArrLowering f.fir admitted.bodies admitted.borrows admitted.uniqs then
+      layout.arrEnv cfg.env
+    else layout.env cfg.env
+  let (alloc, frames, order) ← back rows rcEnv lowered.runtime.program reps
   let base : Recheck.Cert :=
     { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order,
       allowRbp := cfg.env.allowRbp }
@@ -360,7 +364,7 @@ def stages (file eqs : System.FilePath) (mode : String) (roots : List String) : 
       pure s!"zero-rc, certificate {c.toText.utf8ByteSize} bytes, object {size} bytes"
     let plain : IO String := do
       let c ← plainCert rows cfg f
-      let a ← stage rows "check (plain-RC replay)" fun _ => Recheck.RcReplay.run cfg inp.program c
+      let a ← stage rows "check (plain-RC replay)" fun _ => Recheck.RcReplay.runUnified cfg inp.program c
       pure s!"plain-rc, certificate {c.toText.utf8ByteSize} bytes, object {a.backend.object.size} bytes"
     match policy with
     | .zeroRc => zero

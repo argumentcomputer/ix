@@ -56,11 +56,11 @@ def verifyContractsAndPolicy : IO Unit := do
       s!"canonicalForSrc PSigs mismatch: got {repr (contractOwn.funParamSigs rootFun)}")
   unless Own.Plain.bodyMapEq contractOwn.bodies canonicalOwn.bodies do
     throw (IO.userError "canonicalForSrc bodies differ from canonical bodies")
-  let (wantBodies, wantBorrows, wantUniqs, _, _, _) := Own.Plain.Live.liveMapDeep p.front.fir
+  let (wantBodies, wantBorrows, wantUniqs) := Own.Plain.Live.liveMapFull p.front.fir
   unless Own.Plain.bodyMapEq p.own.bodies wantBodies do
-    throw (IO.userError "produceWith did not emit deep-unique liveness/FBIP ownership bodies")
-  unless Own.Plain.checkOwnedAuto p.front.fir p.own.bodies wantBorrows wantUniqs do
-    throw (IO.userError "produceWith deep-unique liveness/FBIP bodies failed checkOwnedAuto")
+    throw (IO.userError "produceWith did not emit FBIP liveness ownership bodies")
+  unless Own.Plain.checkOwned p.front.fir p.own.bodies wantBorrows wantUniqs do
+    throw (IO.userError "produceWith FBIP liveness bodies failed checkOwned")
   let pol ← IO.ofExcept ((Recheck.RcReplay.selectPolicy cfg input).mapError (·.message))
   unless pol == .plainRc do
     throw (IO.userError s!"reverseList selectPolicy expected .plainRc, got {repr pol}")
@@ -89,16 +89,13 @@ def verifyContractsAndPolicy : IO Unit := do
   IO.println "PASS contract-aware canonicalForSrc (.borrow/.unique), selectPolicy, and single-pass produceAuto"
 
   -- M-4 regression: plain-RC cert produced with `allowRbp := true` MUST replay under
-  -- both `RcReplay.run` and `RcReplay.runUnified` even when verifier passes `allowRbp := false`
+  -- `RcReplay.runUnified` even when verifier passes `allowRbp := false`
   -- (and vice versa for `allowRbp := false` cert under `allowRbp := true` verifier)!
   let cfg14 : Recheck.Config := { cfg with env := { allowRbp := true } }
   let cfg13 : Recheck.Config := { cfg with env := { allowRbp := false } }
   let (cert14, art14) ← IO.ofExcept ((Recheck.RcReplay.produce cfg14 input).mapError (·.message))
   unless cert14.base.allowRbp == true do
     throw (IO.userError "M-4: expected produce with allowRbp=true to record cert.base.allowRbp=true")
-  let art14From13 ← IO.ofExcept ((Recheck.RcReplay.run cfg13 input.program cert14).mapError (·.message))
-  unless art14From13.backend.object == art14.backend.object do
-    throw (IO.userError "M-4: RcReplay.run under cfg.env.allowRbp=false diverged on allowRbp=true cert")
   let art14UniFrom13 ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg13 input.program cert14).mapError (·.message))
   unless art14UniFrom13.backend.object == art14.backend.object do
     throw (IO.userError "M-4: RcReplay.runUnified under cfg.env.allowRbp=false diverged on allowRbp=true cert")
@@ -108,7 +105,7 @@ def verifyContractsAndPolicy : IO Unit := do
   let art13From14 ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg14 input.program cert13).mapError (·.message))
   unless art13From14.backend.object == art13.backend.object do
     throw (IO.userError "M-4: RcReplay.runUnified under cfg.env.allowRbp=true diverged on allowRbp=false cert")
-  IO.println "PASS M-4: RcReplay.run and runUnified honor cert.base.allowRbp across cfg.env.allowRbp"
+  IO.println "PASS M-4: RcReplay.runUnified honours cert.base.allowRbp across cfg.env.allowRbp"
 
   -- M-1 regression: `DefAsserts.rcProcIds` branches on `front.fir.hasArrPrim` so read-only
   -- array helpers (`classFor`/`classWords`/`copy`/`size`/`get`/`wrapEmpty`/`wrapSize`/`wrapGet`)
@@ -159,6 +156,36 @@ def verifyContractsAndPolicy : IO Unit := do
     unless got == want do
       throw (IO.userError s!"M-1: arrBase+{off} (FunId {pid}) classified as {got}, expected {want}")
   IO.println s!"PASS M-1: DefAsserts.rcProcIds exhaustively verified across all {nArrProcs} ArrayNative FunIds (+0..{nArrProcs - 1})"
+
+  -- `DefAsserts.rcProcIds` follows the lowering, not `hasArrPrim`: reverseList has no array
+  -- primitive and is lowered by `ArrayPublic.lower`, so its RC/allocation procedures are the
+  -- array numbering's (`isUniqueProc` there is the read-only `arrBase + 0`, the real
+  -- `isUnique`/`reset`/`reuse` sit at `arrReuseBase`), and `@[no_rc]`/`@[no_alloc]` on its root
+  -- are refused on the plain `--rc on` route.
+  let revFront := art14.front
+  unless !revFront.fir.hasArrPrim && revFront.usesArrLowering do
+    throw (IO.userError "dispatch setup: reverseList must be array-free and array-lowered")
+  unless Recheck.DefAsserts.rcProcIds revFront ==
+      Recheck.DefAsserts.arrayRcProcIds revFront.layout revFront.drop do
+    throw (IO.userError "dispatch: rcProcIds of an array-lowered array-free front is not the array numbering")
+  let (revRc, revAlloc) := Recheck.DefAsserts.rcProcIds revFront
+  let revLay := revFront.layout
+  unless revRc.contains (Cfg.Rc.ArrayNative.arrIsUniqueProc revLay) &&
+      !revRc.contains (Cfg.Rc.ArrayNative.arrBase revLay) &&
+      !revAlloc.contains (Cfg.Rc.ArrayNative.arrBase revLay) do
+    throw (IO.userError "dispatch: array-lowered isUnique/classFor misclassified")
+  let ctx14 := Recheck.DefAsserts.ctxOfRcArtifact art14 cert14.base.frames
+  unless ctx14.countCfg.isSome do
+    throw (IO.userError "dispatch: array-lowered front must be checked against the elided count view")
+  let rootOnly (a : _root_.Ixon.DefAsserts) : Src.NatMap _root_.Ixon.DefAsserts :=
+    Src.NatMap.insert .leaf rootCId a
+  match Recheck.DefAsserts.check ctx14 (rootOnly { alloc := .noRc, boundedStack := false }) none,
+      Recheck.DefAsserts.check ctx14 (rootOnly { alloc := .noAlloc, boundedStack := false }) none with
+  | .error e1, .error e2 =>
+    unless e1.code == "assert.no_rc" && e2.code == "assert.no_alloc" do
+      throw (IO.userError s!"dispatch: expected assert.no_rc / assert.no_alloc, got {e1.code} / {e2.code}")
+  | _, _ => throw (IO.userError "dispatch: @[no_rc]/@[no_alloc] on reverseList accepted on --rc on")
+  IO.println "PASS DefAsserts dispatch follows usesArrLowering on an array-free array-lowered program"
 
   -- P0 #2 regression: `@[no_rc]` under `--rc on --opt` (`OptReplay.checkRcOptWithReading`) MUST
   -- reject both (a) a real plain-RC `--opt` root carrying `@[no_rc]` and (b) an `@[no_rc]` caller

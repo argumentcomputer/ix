@@ -128,7 +128,7 @@ all prior `addresses`/`LiveArrKind` and giving the result array kind `k`, OR hal
 runtime resource stop (`.heap` or `.natOverflow`). -/
 def ArrCallOutcomeK (P : Program) (fn : FunId) (entryEnv : Env) (k : ElemKind) (op : Src.ArrOp)
     (H H' : Heap nc) (res : RVal) (addresses : AddressMap) (mem : Memory)
-    (external' : Nat → Nat) (context base bump limit : Word) : Prop :=
+    (external' : Nat → Nat) (context base _bump limit : Word) : Prop :=
   (∃ (resW : Word) (mem' : Memory) (bump' : Word) (addresses' : AddressMap) (slots' : List Slot)
       (lists' : Nat → List Word) (charges : Nat),
     Returns1 P fn entryEnv mem context charges resW mem' ∧
@@ -241,7 +241,7 @@ either it returns a word representing `res` in an updated `UnifiedAllocatorReady
 (capacity overflow, arena OOM, or refcount saturation). -/
 def ArrCallOutcome (P : Program) (fn : FunId) (entryEnv : Env)
     (H H' : Heap nc) (res : RVal) (addresses : AddressMap) (mem : Memory)
-    (external' : Nat → Nat) (context base bump limit : Word) : Prop :=
+    (external' : Nat → Nat) (context base _bump limit : Word) : Prop :=
   (∃ (resW : Word) (mem' : Memory) (bump' : Word) (addresses' : AddressMap) (slots' : List Slot)
       (lists' : Nat → List Word) (charges : Nat),
     Returns1 P fn entryEnv mem context charges resW mem' ∧
@@ -380,6 +380,10 @@ theorem arrCell_of_asArr
         have hweq : w = slot.address := Option.some.inj (hw.symm.trans ha)
         cases hcell with
         | ctor hne _ _ => exact absurd hctor.1 hne
+        | nat n hb _ _ hlc hnc =>
+          subst hb hnc
+          have hge := hlc.ge
+          simp [Own.natCellAt, Own.natCell?, Own.natBody, hge] at hctor
         | arr hctorEq hne k hk cap xs hac hrel =>
           have heven : Cond.holds .tnz .w64 slot.address 1 = false := by
             have h0 : slot.address &&& 1 = 0 := by
@@ -564,7 +568,7 @@ theorem inc1_cell_exact {H H' : Heap nc} {v : RVal} (h : Own.Rc.inc H v 1 = some
     · next rc b hc =>
       split at h
       · cases h
-      · simp only [bind, Option.bind, Option.some.injEq] at h
+      · simp only [bind, Option.bind] at h
         have hlt : l < H.size := Own.Proof.cell?_some hc
         split at h
         · cases h
@@ -1138,7 +1142,7 @@ theorem set_shared_heap_eq {H H₁ H₂ H₃ : Heap nc} {l refs j : Nat} {bodyA 
                           | live r0 m0 b0 =>
                             cases m0 with
                             | static => simp [h0] at hdupm
-                            | dyn => simp [h0]; exact (hok lk r0 .dyn b0 h0).2.1
+                            | dyn => simp; exact (hok lk r0 .dyn b0 h0).2.1
               exact haux bodyA.fields H H₁ hi1 hHok (.loc lo) hmem
             cases hclo : H.cell? lo with
             | none => simp [CanDup, dynCount, hclo] at hcd
@@ -1301,7 +1305,7 @@ theorem set_shared_heap_eq {H H₁ H₂ H₃ : Heap nc} {l refs j : Nat} {bodyA 
                         | live r0 m0 b0 =>
                           cases m0 with
                           | static => simp [h0] at hdupm
-                          | dyn => simp [h0]; exact (hok lk r0 .dyn b0 h0).2.1
+                          | dyn => simp; exact (hok lk r0 .dyn b0 h0).2.1
             have hcd := haux _ H HP hiP hHok (.loc lv) hmemV
             cases hclv : H.cell? lv with
             | none => simp [CanDup, dynCount, hclv] at hcd
@@ -1828,7 +1832,7 @@ theorem UnifiedAllocatorReady.extract_boxed_unified
     (hHok : HeapOk H)
     {l refs cap : Nat} {bodyA : Body} {slotA : Slot} {xs : List Word}
     (hcA : H.cell? l = some (.live refs .dyn bodyA))
-    (hsmA : slotA ∈ slots) (hskA : slotA.kind = .live l) (haA : addresses l = some slotA.address)
+    (hsmA : slotA ∈ slots) (hskA : slotA.kind = .live l) (_haA : addresses l = some slotA.address)
     (hacA : ArrCell mem slotA.address refs slotA.cls cap .boxed xs)
     (hrelA : ListRel (fun v u => valueWord addresses v = some u) bodyA.fields xs)
     {start stop : Nat} (hs64 : start < 2 ^ 64) (ht64 : stop < 2 ^ 64)
@@ -1979,7 +1983,7 @@ theorem UnifiedAllocatorReady.copySlice_boxed_unified
     (hHok : HeapOk H)
     {lS refsS capS : Nat} {bodyS : Body} {slotS : Slot} {ys : List Word}
     (hcS : H.cell? lS = some (.live refsS .dyn bodyS))
-    (hsmS : slotS ∈ slots) (hskS : slotS.kind = .live lS) (haS : addresses lS = some slotS.address)
+    (hsmS : slotS ∈ slots) (hskS : slotS.kind = .live lS) (_haS : addresses lS = some slotS.address)
     (hacS : ArrCell mem slotS.address refsS slotS.cls capS .boxed ys)
     (hrelS : ListRel (fun v u => valueWord addresses v = some u) bodyS.fields ys)
     {lD refsD capD : Nat} {bodyD : Body} {slotD : Slot} {zs : List Word}
@@ -2193,7 +2197,7 @@ theorem UnifiedAllocatorReady.extract_packed_unified
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H)
     {l refs cap : Nat} {bodyA : Body} {slotA : Slot} {xs : List Word}
-    (hcA : H.cell? l = some (.live refs .dyn bodyA))
+    (_hcA : H.cell? l = some (.live refs .dyn bodyA))
     (hsmA : slotA ∈ slots) (hskA : slotA.kind = .live l)
     (hacA : ArrCell mem slotA.address refs slotA.cls cap (.packed pw) xs)
     (hrelA : ListRel (arrElemRel addresses (.packed pw)) bodyA.fields xs)
@@ -2287,7 +2291,7 @@ theorem UnifiedAllocatorReady.copySlice_packed_unified
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H)
     {lS refsS capS : Nat} {bodyS : Body} {slotS : Slot} {ys : List Word}
-    (hcS : H.cell? lS = some (.live refsS .dyn bodyS))
+    (_hcS : H.cell? lS = some (.live refsS .dyn bodyS))
     (hsmS : slotS ∈ slots) (hskS : slotS.kind = .live lS)
     (hacS : ArrCell mem slotS.address refsS slotS.cls capS (.packed pw) ys)
     (hrelS : ListRel (arrElemRel addresses (.packed pw)) bodyS.fields ys)

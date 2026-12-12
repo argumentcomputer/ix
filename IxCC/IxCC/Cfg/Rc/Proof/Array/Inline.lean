@@ -4904,8 +4904,13 @@ def arrInlineClock (p : Lir.Program) (k : Nat) : Nat :=
   let k1 := k + 4 * Lir.fuelFor p k
   k1 + 4 * Lir.fuelFor p k1
 
-/-- Entry clock map composing `Nat.succ` with `arrInlineClock`. -/
-def arrInlineEntryClock (p : Lir.Program) (k : Nat) : Nat := Nat.succ (arrInlineClock p k)
+/-- Clock scaling function for the lowered array program: `arrInlineClock` after the clock
+`FastDecArr.install_sim_clock` needs for the specialised release. -/
+def arrLoweredClock (p : Lir.Program) (k : Nat) : Nat :=
+  arrInlineClock p (k + 3 * Lir.fuelFor p k)
+
+/-- Entry clock map composing `Nat.succ` with `arrLoweredClock`. -/
+def arrInlineEntryClock (p : Lir.Program) (k : Nat) : Nat := Nat.succ (arrLoweredClock p k)
 
 /-- **Main simulation theorem for `inlineCoreProgram l`**. -/
 theorem inlineCoreProgram_sim {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFuncs l raw)

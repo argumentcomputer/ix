@@ -13,11 +13,10 @@ the replay) on that text before it writes anything. Two parts:
   `on` and `auto`: what `compile` computes (`Cli.compileText`) either declines, so nothing is
   written, or gives the text it writes; `check-cert`'s verifier, run again on that text, accepts it
   and gives the same object;
-* **the depth limit** (`fixtures/rc/deep`): `deep240`'s plain-RC certificate nests 726 deep, past
-  the certificate text's 512, so `ixcc compile --rc on` declines with the limit's reason and writes
-  no object and no certificate, and `--rc auto` falls back to the immortal policy naming that
-  reason and writes a certificate `check-cert` accepts; `deep168`'s nests 509 and compiles under
-  every mode, and `check-cert` accepts each certificate written, through the command line;
+* **certificate depth** (`fixtures/rc/deep`): both roots compile under every mode, plain RC under
+  `on` and `auto`; the ownership code of the 240-test chain is written as a token stream, so its
+  certificate nests no deeper than the 168-test one's; `check-cert` accepts each certificate
+  written, through the command line;
 * **data roots at the shaped level** (`dataRoots`, also run alone by `--data-roots`): a pair root
   and a pair-of-lists root compile under `--rc on --shape-only`, `--grounded` refuses a data root
   on its result type (the default level likewise, naming `--shape-only`), and the plain-RC shape check refuses the pair root at another parameter
@@ -120,53 +119,37 @@ def everyRoot (r : IO.Ref Nat) : IO Counts := do
 /-- `ixcc` in process: the exit code. -/
 def ixcc (args : List String) : IO UInt32 := IxCC.Cli.main args
 
-/-- **The depth limit**, through the command line (in process) and `Cli`'s pure functions. -/
+/-- **Certificate depth**, through the command line (in process): every root of `rc/deep`
+compiles under every mode, plain RC under `on` and `auto`, and its certificate nests no deeper for
+the 240-test chain than for the 168-test one (the token-stream form of the ownership code). -/
 def depthLimit (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
   let dir : FilePath := "fixtures/rc/deep"
   let base := [(dir / "anonymous.ixe").toString, "--equations", (dir / "consumer.equations.json").toString]
   let mut out := #[]
-  let reason := "JSON nesting depth 728 exceeds maximum 512"
-  -- deep240 under --rc on: declined with the limit's reason, nothing written
-  let obj := work / "deep240.on.o"
-  let cert := work / "deep240.on.cert"
-  let code ← ixcc (["compile"] ++ base ++ ["--root", "IxCCTests.Cert.Deep.deep240", "--rc", "on",
-    "--uncertified", "-o", obj.toString, "--emit-cert", cert.toString])
-  expect r (code == 1) s!"deep240 --rc on: exit {code}, expected 1"
-  expect r (!(← obj.pathExists) && !(← cert.pathExists)) "deep240 --rc on: an object or a certificate was written"
-  let case240 : Case := { label := "deep240", closure := dir / "anonymous.ixe"
-                          equations := dir / "consumer.equations.json", roots := ["IxCCTests.Cert.Deep.deep240"] }
-  let .ok inp ← ingressOf case240 | do fail r "deep240: ingress refused"; return out
-  let cfg := Config.forInput {} inp
-  match Cli.compileText .on cfg inp with
-  | .ok _ => fail r "deep240 --rc on: compiled"
-  | .error e =>
-    expect r (e.stage == .cert && e.code == "cert.parse" && e.message == reason)
-      s!"deep240 --rc on: declined for another reason: {e.render}"
-  out := out.push s!"deep240 --rc on: declined (exit 1, cert: cert.parse: {reason}), no object, no certificate"
-  -- deep240 under --rc auto: the immortal fallback, naming the reason; its certificate accepted
-  match Cli.produceText .auto cfg inp with
-  | .ok (_, _, policy, _) =>
-    expect r (policy == some s!"immortal (plain RC refused: cert: cert.parse: {reason})")
-      s!"deep240 --rc auto: policy {policy}"
-  | .error e => fail r s!"deep240 --rc auto: declined: {e.render}"
+  let mut depths : List (String × Nat) := []
   let rows : List (String × String × String) :=
-    [("deep240", "auto", "immortal"), ("deep240", "off", "zero RC"),
+    [("deep240", "on", "plain RC"), ("deep240", "auto", "plain RC"), ("deep240", "off", "zero RC"),
      ("deep168", "on", "plain RC"), ("deep168", "auto", "plain RC"), ("deep168", "off", "zero RC")]
   for (root, mode, what) in rows do
     let obj := work / s!"{root}.{mode}.o"
     let cert := work / s!"{root}.{mode}.cert"
     let rootArgs := ["--root", s!"IxCCTests.Cert.Deep.{root}"]
-    let code ← ixcc (["compile"] ++ base ++ rootArgs ++ ["--no-opt", "--rc", mode, "--uncertified", "-o", obj.toString,
-      "--emit-cert", cert.toString])
+    let (text, code) ← IO.FS.withIsolatedStreams (ixcc (["compile"] ++ base ++ rootArgs ++
+      ["--no-opt", "--rc", mode, "--uncertified", "--stats", "-o", obj.toString, "--emit-cert", cert.toString]))
     expect r (code == 0) s!"{root} --rc {mode}: compile exit {code}"
     if code != 0 then continue
-    let text ← IO.FS.readFile cert
-    let depth := (Src.Hints.scanJson text).maxDepth
-    let want := if root == "deep168" && mode != "off" then 509 else 8
-    expect r (depth == want) s!"{root} --rc {mode}: the certificate nests {depth}, expected {want}"
+    if mode == "auto" then
+      expect r ((text.splitOn "rc policy: plain-rc").length > 1)
+        s!"{root} --rc auto: not compiled under plain RC"
+    let depth := (Src.Hints.scanJson (← IO.FS.readFile cert)).maxDepth
+    depths := depths ++ [(s!"{root} {mode}", depth)]
     let code ← ixcc (["check-cert"] ++ base ++ rootArgs ++ ["--cert", cert.toString])
     expect r (code == 0) s!"{root} --rc {mode}: check-cert exit {code} on the certificate compile wrote"
     out := out.push s!"{root} --rc {mode}: {what}, certificate nesting {depth}, check-cert accepts it"
+  for mode in ["on", "auto"] do
+    let d240 := (depths.lookup s!"deep240 {mode}").getD 0
+    let d168 := (depths.lookup s!"deep168 {mode}").getD 0
+    expect r (d240 == d168) s!"--rc {mode}: deep240 nests {d240}, deep168 {d168}"
   return out
 
 /-- `ixcc` in process: the exit code and everything written to standard output and error. -/
@@ -364,11 +347,12 @@ def run (args : List String) : IO UInt32 := do
     let failures ← r.get
     IO.println s!"tests-cert-text --default-level: {if failures == 0 then "ok" else s!"{failures} failures"}"
     return if failures == 0 then 0 else 1
-  if args == ["--data-roots"] then
-    let lines ← IO.FS.withTempDir fun work => dataRoots r work
+  if args == ["--data-roots"] || args == ["--depth"] then
+    let lines ← IO.FS.withTempDir fun work =>
+      if args == ["--depth"] then depthLimit r work else dataRoots r work
     for l in lines do IO.println s!"  {l}"
     let failures ← r.get
-    IO.println s!"tests-cert-text --data-roots: {if failures == 0 then "ok" else s!"{failures} failures"}"
+    IO.println s!"tests-cert-text {" ".intercalate args}: {if failures == 0 then "ok" else s!"{failures} failures"}"
     return if failures == 0 then 0 else 1
   let lines ← IO.FS.withTempDir fun work =>
     return (← depthLimit r work) ++ (← dataRoots r work) ++ (← defaultLevel (← defaultSample) r work)

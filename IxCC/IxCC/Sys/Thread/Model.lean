@@ -25,7 +25,7 @@ memory regions) and **C2** (pure fork-join over shared read-only memory):
 4. `forkJoin_eq_seq` & `forkJoin_deterministic`: ANY completing parallel schedule produces
    the exact same final state as sequential execution `runSeqCounts`.
 5. `forkJoin_reduce_eq` & `forkJoin_lift_soundness`: directly lifts per-thread sequential
-   compiler soundness theorems (`VerifySoundShipped`, `RcReplay.sound`, `X86.LinkedAt`) to
+   compiler soundness theorems (`VerifySoundShipped`, `RcReplay.soundUnified`, `X86.LinkedAt`) to
    N-core parallel execution without modifying `Own.Plain`, `Cfg.Rc`, `Lir`, or `Xv`.
 -/
 
