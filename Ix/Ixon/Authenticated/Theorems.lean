@@ -147,8 +147,17 @@ theorem checkBytesTiered_typed (V : Type w) [Ix.Kernel.SetTheory V] {binding : A
     (h : checkBytesTiered binding limits records blobs hint = .ok (env, ts)) :
     Admission.Authentic Address.blake3Pure records blobs ∧ Nonempty (Ix.Kernel.Model V env) ∧
       Ix.Kernel.EnvWF env ∧ (∀ c ∈ ts, env.find? c.cv.name = none) ∧
-      ∃ tds : List (Ix.Kernel.Tier.TierDecl .anon), ∀ c ∈ ts, Ix.Kernel.Tier.TypedIn env tds ts c :=
-  ⟨(Admission.checkBytesTiered_ok h).1, Admission.checkBytesTiered_has_model V h,
-    Admission.checkBytesTiered_typed V h⟩
+      Ix.Kernel.EnvWF (env.extendOpaque ts) ∧
+      ∃ t pre constants tds,
+        Admission.admitBinding Address.blake3Pure binding = .ok t ∧
+        Reader.preludeFor t = .ok pre ∧
+        Admission.decodeRecords limits records = .ok constants ∧
+        Admission.readTier (Admission.streamContext Address.blake3Pure t pre constants blobs hint)
+          (Admission.partitionTier constants).2 = .ok tds ∧
+        ∀ c ∈ ts, Ix.Kernel.Tier.TypedIn env (tds.toList.map (·.2)) ts c := by
+  obtain ⟨hauth, t, pre, constants, ht, hpre, hdec, hc⟩ := Admission.checkBytesTiered_ok h
+  obtain ⟨hlog, hwf, hfresh, hwfT, tds, hread, htyped⟩ := Admission.checkConstantsTiered_ok V hc
+  exact ⟨hauth, Admission.checkConstantsWith_has_model V hlog, hwf, hfresh, hwfT,
+    t, pre, constants, tds, ht, hpre, hdec, hread, htyped⟩
 
 end Ixon.Authenticated

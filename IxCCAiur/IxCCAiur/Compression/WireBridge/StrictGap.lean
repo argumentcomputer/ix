@@ -1810,7 +1810,7 @@ theorem parametric_aggr_pcd_depth_weak_strictGap_bits_123 {prog : Aiur.Modules.P
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ (TreeFails ch (root r.1) d l ∨ SampleRomBad l))
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -1837,7 +1837,7 @@ theorem parametric_aggr_pcd_depth_weak_strictGap_bits_123 {prog : Aiur.Modules.P
   obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := hK A adv Q hQ root hcl
   refine ⟨Valid, pruneLeaves (IsVmNode kA kV) ch,
     fun l n hv hL => by rw [pruneLeaves_of_not_leaf hL]; exact hwit l n hv hL,
-    fun l n hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hG).2,
+    fun l n hAcc hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hAcc hG).2,
     fun l n hL => pruneLeaves_of_leaf hL, ?_⟩
   set expComp := experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
     (sysV.withFixedCommit default) TV) adv) root
@@ -1872,13 +1872,15 @@ theorem parametric_aggr_pcd_depth_weak_strictGap_bits_123 {prog : Aiur.Modules.P
       (∀ p : List ℕ, p.length ≤ k.1 → ∀ m, nodeAt ch l (root r.1) p = some m → Valid l m) ∧
       ∃ p : List ℕ, p.length = k.1 + 1 ∧ ∃ m, nodeAt ch l (root r.1) p = some m ∧
         ¬ Valid l m)
-    fun r l _ ⟨hacc, hEv⟩ => ?_).trans
+    fun r l hout ⟨hacc, hEv⟩ => ?_).trans
       (add_le_add hB1 (prob_exists_key_le _ _ _ fun k => hlev k.1))
   rcases hEv with hF | hBad
   · by_cases hG : R.Good l (root r.1)
     · refine Or.inr ?_
       by_contra hno
-      have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hG).1
+      have hAcc : Accepts R.verifier l (root r.1) :=
+        accepts_of_outcome (root_stays_after hout hacc)
+      have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hAcc hG).1
         (d := d) fun k hk hk' => hno ⟨⟨k, hk⟩, hacc, hG, hk'⟩
       exact hNotFails Valid (pruneLeaves (IsVmNode kA kV) ch) l (root r.1)
         (fun p n hp hm => hall p hp n (nodeAt_pruneLeaves hm))
@@ -2115,7 +2117,7 @@ theorem handwritten_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRel preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧
                 (CompiledIxVMTreeFails V kA kV idxV ch (root r.1) d l ∨ SampleRomBad l))
@@ -2221,7 +2223,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel.
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧
                 (CompiledIxVMTreeFails V kA kV idxV ch (root r.1) d l ∨ SampleRomBad l))
@@ -2437,7 +2439,7 @@ theorem handwritten_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRel preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧
                 (CompiledIxVMTreeFails V kA kV idxV ch (root r.1) d l ∨ SampleRomBad l))
@@ -2569,7 +2571,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix.
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧
                 (CompiledIxVMTreeFails V kA kV idxV ch (root r.1) d l ∨ SampleRomBad l))
@@ -2614,8 +2616,9 @@ theorem strictGap_nonvacuous_closed_weak {prog : Aiur.Modules.Program Fp}
         ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode)
           (Holds LeafValid : ByteNode → Prop),
         AggregateExecutionRelFor preparedA (IsAggrNode kA kV) R argsOf execChildren →
-        (∀ l n, R.Good l n → IsVmNode kA kV n → Holds n) →
-        (∀ l n, R.Good l n → ∀ c ∈ children l n, R.Good l c) →
+        (∀ l n, Accepts R.verifier l n → R.Good l n → IsVmNode kA kV n → Holds n) →
+        (∀ l n, Accepts R.verifier l n → R.Good l n →
+          ∀ c ∈ children l n, Accepts R.verifier l c ∧ R.Good l c) →
         (∀ n, IsVmNode kA kV n → Holds n → LeafValid n) →
         ∀ (TreeFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
           (d : ℕ),
@@ -2637,7 +2640,7 @@ theorem strictGap_nonvacuous_closed_weak {prog : Aiur.Modules.Program Fp}
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ (TreeFails ch (root r.1) d l ∨ SampleRomBad l))
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA

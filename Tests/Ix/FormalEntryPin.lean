@@ -369,6 +369,9 @@ def run : IO UInt32 := do
         ("null certified_bindings_allowlist_count", mkPinJson [("certified_bindings_allowlist_count", .null)], "certified_bindings_allowlist_count=none"),
         ("tampered certified_bindings_allowlist_count=21", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson (21 : Nat))], "certified_bindings_allowlist_count=21"),
         ("tampered certified_bindings_allowlist_count=23", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson (23 : Nat))], "certified_bindings_allowlist_count=23"),
+        ("tampered certified_bindings_allowlist_count=22", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson (22 : Nat))], "certified_bindings_allowlist_count=22"),
+        ("tampered certified_bindings_allowlist_count=30", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson (30 : Nat))], "certified_bindings_allowlist_count=30"),
+        ("tampered certified_bindings_allowlist_count=32", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson (32 : Nat))], "certified_bindings_allowlist_count=32"),
         ("omitted certified_bindings_allowlist_blake3", mkPinJsonWithout "certified_bindings_allowlist_blake3", "certified_bindings_allowlist_blake3=none"),
         ("null certified_bindings_allowlist_blake3", mkPinJson [("certified_bindings_allowlist_blake3", .null)], "certified_bindings_allowlist_blake3=none"),
         ("tampered certified_bindings_allowlist_blake3", mkPinJson [("certified_bindings_allowlist_blake3", Lean.toJson tamperedHex)], "certified_bindings_allowlist_blake3=")

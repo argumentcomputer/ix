@@ -2,6 +2,9 @@ import IxCCAiur.Driver
 import IxCCAiur.CertifiedBuild
 import IxCCAiur.ScheduleJson
 import IxCCAiur.IxonSchedule
+import IxCCAiur.IxVM.CompiledChain
+import IxCCAiur.IxVM.CompiledVerifyBridge
+import Ix.Cert.ProgramBridge.CompiledPackage
 
 /-! # `ixcc-aiur`
 
@@ -127,6 +130,10 @@ structure Options where
   vecProfile : Option String := none
   vectorizePlan : Option String := none
   vecOut : Option String := none
+  verifyPin : Option String := none
+  pinJson : Option String := none
+  vkFile : Option String := none
+  vkBlake3 : Option IxCC.Ixon.Address := none
 
 def Options.compression (o : Options) : Driver.CompressionOptions :=
   { fastGoldilocksLimbs := o.fastGoldilocksLimbs
@@ -139,8 +146,9 @@ def Options.compression (o : Options) : Driver.CompressionOptions :=
     witnessIO := o.witnessIO }
 
 def usage : String :=
-  "usage: ixcc-aiur CLOSURE.ixe [--equations EQUATIONS.json | EQUATIONS.json] \
+  "usage: ixcc-aiur [verify-ixvm-pin] CLOSURE.ixe [--equations EQUATIONS.json | EQUATIONS.json] \
 [--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
+[--verify-pin PACKAGE.ixa] [--pin-json PIN.json] [--vk-file VK.bin] [--vk-blake3 64-HEX] \
 [--exec] [--typed] [--inline-fuse] [--no-inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] [--bignat-proof-fragment] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--require-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink] [--profile-rows PROFILE.json] [--hot-row-threshold N] [--cold-row-threshold N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
@@ -511,6 +519,18 @@ def parse : List String → Options → Except String Options
     parse rest { o with vectorizePlan := some path }
   | "--vec-out" :: path :: rest, o =>
     parse rest { o with vecOut := some path }
+  | "verify-ixvm-pin" :: rest, o =>
+    let o' := if o.preset?.isNone then { o with preset? := some "ixvm" } else o
+    parse rest o'
+  | "--verify-pin" :: path :: rest, o =>
+    parse rest { o with verifyPin := some path }
+  | "--pin-json" :: path :: rest, o =>
+    parse rest { o with pinJson := some path }
+  | "--vk-file" :: path :: rest, o =>
+    parse rest { o with vkFile := some path }
+  | "--vk-blake3" :: hex :: rest, o => do
+    let d ← CertifiedBuild.parseHexDigest64 "--vk-blake3" hex
+    parse rest { o with vkBlake3 := some d }
   | arg :: rest, o =>
     if arg.startsWith "-" then .error s!"unknown option {arg}"
     else if o.closure.isNone then parse rest { o with closure := some arg }
@@ -1000,6 +1020,230 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
     printChipStats chips elapsed
   return 0
 
+/-- Push a little-endian `u64` onto `b` (inverse of `Ix.Cert.MultiStark.FixedTables.readU64`). -/
+private def pushU64LE (b : ByteArray) (n : Nat) : ByteArray :=
+  (List.range 8).foldl (init := b) fun acc i =>
+    acc.push (UInt8.ofNat ((n >>> (8 * i)) % 256))
+
+/-- Serialize an `Ix.Cert.MultiStark.FixedTables.Source` into the canonical little-endian `u64`
+byte layout expected by `Ix.Cert.MultiStark.FixedTables.Source.ofBytes`. -/
+def encodeFixedSource (s : Ix.Cert.MultiStark.FixedTables.Source) : ByteArray := Id.run do
+  let mut b := pushU64LE ByteArray.empty s.tables.size
+  for t in s.tables do
+    let rows := t.size
+    let width := (t.getD 0 #[]).size
+    b := pushU64LE b rows
+    b := pushU64LE b width
+    for row in t do
+      for cell in row do
+        b := pushU64LE b cell
+  b := pushU64LE b s.maps.size
+  for (i, o) in s.maps do
+    b := pushU64LE b i
+    b := pushU64LE b o
+  return b
+
+#guard
+  let sample : Ix.Cert.MultiStark.FixedTables.Source :=
+    { tables := #[#[#[1, 2], #[3, 4]], #[#[5]]], maps := #[(0, 1)] }
+  match Ix.Cert.MultiStark.FixedTables.Source.ofBytes (encodeFixedSource sample) with
+  | some decoded => decoded.tables == sample.tables && decoded.maps == sample.maps
+  | none => false
+
+private def parsePinDigest32? (j : Lean.Json) (field : String) : Option ByteArray :=
+  match j.getObjValAs? String field with
+  | .ok hex =>
+    match CertifiedBuild.parseHexDigest64 field hex with
+    | .ok addr => some addr.hash
+    | .error _ => none
+  | .error _ => none
+
+private def digestBytesToHex (b : ByteArray) : String :=
+  if h : b.size = 32 then (Ixon.Address.mk b h).toHex
+  else s!"<len={b.size}>"
+
+/-- **`IX-3` Per-Artifact Theorem-Hypothesis Evaluator (`--verify-pin` / `verify-ixvm-pin`)**:
+Loads the compiled `.ixa` package and `.pin.json` (plus optional `--vk-file` / `--vk-blake3`),
+constructs the certified per-chip `ProgramBridge.CompiledCertOfPerChip` over the linked program
+with `Driver.resolveCertifiedGroupsIO` + `l.prepared.exportExecutionFromInlined`, derives the
+verifying key via `formalKeyOfCertPerChip`, evaluates EVERY per-artifact hypothesis of the shipped
+per-chip `IxVM-C` theorems, prints `true`/`false` for each check, and returns exit code `0` iff
+ALL checks pass. -/
+def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
+    (sched : Schedule.CircuitSchedule) (pkgPath : String) : IO UInt32 := do
+  let pinPath := o.pinJson.getD s!"{pkgPath}.pin.json"
+  let packageBytes ← IO.FS.readBinFile pkgPath
+  let pinText ← IO.FS.readFile pinPath
+  let pinJson ← IO.ofExcept (Lean.Json.parse pinText)
+  let pinnedPkgDigest? := parsePinDigest32? pinJson "package_blake3"
+  let pinnedVkDigest? :=
+    match o.vkBlake3 with
+    | some a => some a.hash
+    | none => parsePinDigest32? pinJson "vk_blake3"
+  let entry := (pinJson.getObjValAs? String "entry").toOption.getD linked.entry
+  let entryIdx := (pinJson.getObjValAs? Nat "entry_index").toOption.getD 0
+  let inlineFuse := (pinJson.getObjValAs? Bool "inline_fuse").toOption.getD o.inlineFuse
+  let constFold := (pinJson.getObjValAs? Bool "const_fold").toOption.getD o.constFold
+  let fuelEraseMin := (pinJson.getObjValAs? Nat "fuel_erase_min").toOption.getD o.fuelEraseMin
+  let rowCap := (pinJson.getObjValAs? Nat "row_cap").toOption.getD
+    (o.rowCap.getD CertifiedBuild.goldilocksMaxRowCap)
+  let bindSlope := (pinJson.getObjValAs? Nat "bind_slope").toOption.getD 63
+  let bindSlack := (pinJson.getObjValAs? Nat "bind_slack").toOption.getD 256
+  let firLow : IxCC.Fir.Program :=
+    if o.paramsEntry then { linked.firWork with exports := [] } else linked.firWork
+  let ptrSlope := (pinJson.getObjValAs? Nat "ptr_slope").toOption.getD
+    (CertifiedBuild.activePtrEqSlope firLow linked.lowered.cert linked.resolvedSched linked.bigNatPlan)
+  let ptrSlack := (pinJson.getObjValAs? Nat "ptr_slack").toOption.getD
+    (CertifiedBuild.activePtrEqSlack firLow linked.lowered.cert linked.resolvedSched linked.bigNatPlan)
+  let u32D := (pinJson.getObjValAs? Nat "u32_d").toOption.getD
+    (if inlineFuse then InlineFuseDriverBridge.u32SpecDepth else 0)
+  let entryMatchesLinked := entry == linked.entry && linked.prepared.entries == [linked.entry]
+  let pCfg : Ix.Cert.ProgramBridge.PerChipConfig := {
+    config := sched.aiurConfig
+    perChipDegreeBudget := true
+    logBlowup := o.logBlowup
+    extDegree := Aiur.Optimized.DegreeBudget.v6ExtDegree
+    isZk := false
+  }
+  let source := linked.prepared.environment.source
+  let specialized ← IO.ofExcept (Aiur.Generic.specialize source [entry])
+  let inlined ← IO.ofExcept
+    (Aiur.Inlining.prepareChecked specialized.program specialized.valid.1
+      specialized.inlineNames [entry])
+  let hcpRes := Aiur.Trace.compileAndReplayParProgram inlined.program inlined.valid.1 [entry]
+    pCfg.config pCfg.perChipDegreeBudget pCfg.logBlowup pCfg.extDegree pCfg.isZk
+  match hcp : hcpRes with
+  | .error err =>
+    IO.eprintln s!"ixcc-aiur: verify-pin per-chip compile failed: {err}"
+    return 1
+  | .ok cp =>
+    let hvalid := (Aiur.Trace.compileAndReplayParProgram_valid hcp).2
+    let compiled : Aiur.Optimized.GenericArtifact specialized :=
+      ⟨inlined, cp.artifact, cp.artifact.config, hvalid⟩
+    let ex ← IO.ofExcept (linked.prepared.exportExecutionFromInlined inlined.program inlined.valid.1)
+    let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare cp.artifact)
+    let groupPlan? ← loadGroupPlan? o.groupPlan
+    let autoGroupProfile ← loadAutoGroupProfile o
+    let (finalGroups, _) ← Driver.resolveCertifiedGroupsIO linked sched cp.artifact physical
+      o.autoGroup o.autoGroupMaxMembers groupPlan? {} o.autoGroupDense o.autoGroupColdRows
+      o.autoGroupPolicy autoGroupProfile (quiet := true)
+    let ⟨id, cert⟩ ← IO.ofExcept
+      (Ix.Cert.ProgramBridge.buildFromCompiled specialized compiled finalGroups ex)
+    let pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip source entry id :=
+      { cert, replays := cp.replays, maxChosenDegree := cp.maxChosenDegree }
+    let bc := Ix.Cert.ProgramBridge.certBytecodeOf pc.cert ex
+    let actualPkgDigest := (Blake3.Pure.hash packageBytes).val
+    let pkgDigestMatchesPin :=
+      match pinnedPkgDigest? with
+      | some d => actualPkgDigest.data == d.data
+      | none => false
+    let packageBytesPerChipOk :=
+      Ix.Cert.ProgramBridge.checkCompiledIxVMPackageBytesPerChip pc ex packageBytes
+    let rootChecksFields8Ok :=
+      IxCCAiur.IxVM.CompiledChain.rootChecksFields8B pc.cert
+        (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx
+    let fnCount := pc.cert.compiled.inlined.program.functions.length
+    let maxExpand := pc.cert.compiled.inlined.maxExpandDepth
+    let hDepthCapOk :=
+      CertifiedBuild.checkGroupedCallDepthCap rowCap fnCount maxExpand inlineFuse u32D
+    let effRomDepth :=
+      IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound
+        pc.cert.compiled.system pc.cert.specialized.program.enums ptrSlope rowCap
+    let hHfuelOk :=
+      CertifiedBuild.checkStaticHfuelParametric inlineFuse rowCap fuelEraseMin
+        fnCount maxExpand bindSlope bindSlack ptrSlope ptrSlack effRomDepth u32D constFold
+    match Ix.Cert.ProgramBridge.formalKeyOfCertPerChip pc ex entryIdx with
+    | .error err =>
+      IO.println s!"entry_matches_linked: {entryMatchesLinked}"
+      IO.println s!"package_bytes_per_chip_ok: {packageBytesPerChipOk}"
+      IO.println s!"pkg_blake3_matches_pin: {pkgDigestMatchesPin}"
+      IO.println s!"root_checks_fields8_ok: {rootChecksFields8Ok}"
+      IO.println s!"h_depth_cap_ok: {hDepthCapOk}"
+      IO.println s!"h_hfuel_ok: {hHfuelOk}"
+      IO.println s!"formal_key_ok: false ({err})"
+      IO.println "verify_ixvm_pin_all_ok: false"
+      return 1
+    | .ok key =>
+      let vkBytesLean := CertiFri.P3.Wire.encodeKey key
+      let vkBytes ←
+        match o.vkFile with
+        | some vkPath => IO.FS.readBinFile vkPath
+        | none => pure vkBytesLean
+      let leanVkDigest := (Blake3.Pure.hash vkBytesLean).val
+      let actualVkDigest := (Blake3.Pure.hash vkBytes).val
+      let vkDigestMatchesPin :=
+        match pinnedVkDigest? with
+        | some d => leanVkDigest.data == d.data && actualVkDigest.data == d.data
+        | none => false
+      let decodeKeyOk :=
+        match CertiFri.P3.Wire.decodeKey vkBytes with
+        | some decoded => (CertiFri.P3.Wire.encodeKey decoded).data == vkBytesLean.data
+        | none => false
+      let fixedSrc := Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val bc
+      let sourceBytes := encodeFixedSource fixedSrc
+      let keyPinPerChipOk :=
+        match pinnedPkgDigest?, pinnedVkDigest? with
+        | some dp, some dv =>
+          Ix.Cert.ProgramBridge.checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes
+            sourceBytes dp dv
+        | _, _ => false
+      let toPinnedSystemOk := key.toPinnedSystem.isSome
+      let pinnedKeyOk := Ix.Cert.MultiStark.Pinned.keyOk key
+      let keyedBaseOk := Ix.Cert.MultiStark.Pinned.keyedBaseOk key
+      let keyedPlainOk := Ix.Cert.MultiStark.Pinned.keyedPlainOk key
+      let noFixedOkFalse := !Ix.Cert.MultiStark.Pinned.noFixedOk key
+      let fixedTraceOkBool :=
+        match key.toPinnedSystem with
+        | some sys =>
+          Ix.Cert.MultiStark.FixedTables.fixedTraceOkExec sys
+            (Ix.Cert.MultiStark.FixedTables.fixedTrace sys fixedSrc.fixedTables)
+        | none => false
+      let logBlowupEq2 := key.params.logBlowup == 2
+      let numQueriesGe128 := decide (128 ≤ key.params.numQueries)
+      let queryPowBitsEq20 := key.params.queryPowBits == 20
+      let allOk :=
+        entryMatchesLinked &&
+        pkgDigestMatchesPin &&
+        vkDigestMatchesPin &&
+        decodeKeyOk &&
+        toPinnedSystemOk &&
+        packageBytesPerChipOk &&
+        keyPinPerChipOk &&
+        rootChecksFields8Ok &&
+        pinnedKeyOk &&
+        keyedBaseOk &&
+        keyedPlainOk &&
+        noFixedOkFalse &&
+        fixedTraceOkBool &&
+        logBlowupEq2 &&
+        numQueriesGe128 &&
+        queryPowBitsEq20 &&
+        hDepthCapOk &&
+        hHfuelOk
+      IO.println s!"actual_pkg_blake3: {digestBytesToHex actualPkgDigest}"
+      IO.println s!"lean_vk_blake3: {digestBytesToHex leanVkDigest}"
+      IO.println s!"entry_matches_linked: {entryMatchesLinked}"
+      IO.println s!"formal_key_ok: true"
+      IO.println s!"vk_blake3_matches_pin: {vkDigestMatchesPin}"
+      IO.println s!"pkg_blake3_matches_pin: {pkgDigestMatchesPin}"
+      IO.println s!"decode_key_ok: {decodeKeyOk}"
+      IO.println s!"to_pinned_system_ok: {toPinnedSystemOk}"
+      IO.println s!"package_bytes_per_chip_ok: {packageBytesPerChipOk}"
+      IO.println s!"check_compiled_ixvm_key_pin_per_chip: {keyPinPerChipOk}"
+      IO.println s!"root_checks_fields8_ok: {rootChecksFields8Ok}"
+      IO.println s!"pinned_key_ok: {pinnedKeyOk}"
+      IO.println s!"pinned_keyed_base_ok: {keyedBaseOk}"
+      IO.println s!"pinned_keyed_plain_ok: {keyedPlainOk}"
+      IO.println s!"pinned_no_fixed_ok_false: {noFixedOkFalse}"
+      IO.println s!"fixed_trace_ok: {fixedTraceOkBool}"
+      IO.println s!"log_blowup_eq_2: {logBlowupEq2}"
+      IO.println s!"num_queries_ge_128: {numQueriesGe128}"
+      IO.println s!"query_pow_bits_eq_20: {queryPowBitsEq20}"
+      IO.println s!"h_depth_cap_ok: {hDepthCapOk}"
+      IO.println s!"h_hfuel_ok: {hHfuelOk}"
+      IO.println s!"verify_ixvm_pin_all_ok: {allOk}"
+      return if allOk then 0 else 1
+
 def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
     (closureBytes : ByteArray) (equationsBytes? : Option ByteArray)
     (groundCheckOk? : Option Bool := none)
@@ -1182,6 +1426,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       if o.certifiedBuild then
         IO.eprintln s!"ixcc-aiur: --certified-build failed closed on strictOk ({strictGates}; failedStrict={cut.failedStrict}); no package written"
         return 1
+  if let some pkgPath := o.verifyPin then
+    return ← verifyIxvmPinIO o linked sched pkgPath
   let arity := match o.args with
     | some ns => ns.length
     | none =>
@@ -1801,6 +2047,25 @@ private def testAllowlistDigestHex : String :=
 #guard parseSummary ["a.ixe", "--uncertified", "--assert-ok", "--entry-name", "Foo::bar",
     "--bignat-proof-fragment", "--emulate-goldilocks"] ==
     some (false, false, false, false, true, false, false, false)
+
+-- Compile-time `--verify-pin` / `verify-ixvm-pin` CLI parsing & policy checks (`IX-3`).
+#guard match parse ["verify-ixvm-pin", "a.ixe", "--verify-pin", "ixvm-c.ixa",
+    "--pin-json", "ixvm-c.pin.json", "--vk-file", "ixvm-c.vk",
+    "--vk-blake3", testAllowlistDigestHex] {} with
+  | .ok o =>
+    o.preset? == some "ixvm" &&
+    o.certifiedBuild == true &&
+    o.paramsEntry == true &&
+    o.inlineFuse == true &&
+    o.streamElim == true &&
+    o.constFold == true &&
+    o.verifyPin == some "ixvm-c.ixa" &&
+    o.pinJson == some "ixvm-c.pin.json" &&
+    o.vkFile == some "ixvm-c.vk" &&
+    o.vkBlake3.isSome &&
+    (certifiedPolicyError? o).isNone
+  | .error _ => false
+#guard (parse ["a.ixe", "--vk-blake3", "not-64-hex"] {}).isOk == false
 
 end IxCC.AiurBackend.Main
 

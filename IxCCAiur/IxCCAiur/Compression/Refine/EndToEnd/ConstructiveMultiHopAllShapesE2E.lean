@@ -181,7 +181,7 @@ def MultiHopTransparentOuterPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               (∀ i : Fin (m + 1),
@@ -273,7 +273,7 @@ def MultiHopHeterogeneousOuterPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               (∀ i : Fin (m + 1),

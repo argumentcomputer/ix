@@ -40,9 +40,11 @@ structure Options where
   proving (`--spill-dir`, or `IX_SHRINK_SPILL_DIR`; production `lb=4` proving
   spills automatically to NVMe or `~/.ix/cache/stark-spill` unless disabled). -/
   spillDir : Option String := none
-  /-- Explicit opt-out from the default multi-hop `lean-tiling2-v1` (~400 KiB)
-  shrinker to the 1-hop wide `compiled-trace-v1` (~5 MiB) shrinker (`--1hop`). -/
-  oneHop : Bool := false
+  /-- Use the 1-hop wide `compiled-trace-v1` (~5 MiB) shrinker (default in 0.5, IX-26);
+  pass `--multihop` (or `--tiling2-bundle`) to select multi-hop `lean-tiling2-v1` (~400 KiB). -/
+  oneHop : Bool := true
+  /-- Explicit opt-in to multi-hop `lean-tiling2-v1` (~400 KiB) shrinking (`--multihop`). -/
+  multiHop : Bool := false
   /-- Optional directory containing a `lean-tiling2-v1` multi-hop bundle
   (`bundle.json`, default `IX_TILING2_BUNDLE_DIR` or `.lake/aiur/tiling2-4hop`). -/
   tiling2Bundle : Option String := none
@@ -134,8 +136,8 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
       throw <| IO.userError "--curve, --bn254 and --bls12-381 are not used with --stark / --stark-zk"
     if opts.devKzgSrs || opts.fresh || opts.out.isSome then
       throw <| IO.userError "--dev-kzg-srs, --fresh and --out are not used with --stark / --stark-zk"
-    if opts.oneHop && opts.tiling2Bundle.isSome then
-      throw <| IO.userError "--tiling2-bundle cannot be combined with --1hop"
+    if p.hasFlag "1hop" && (opts.multiHop || opts.tiling2Bundle.isSome) then
+      throw <| IO.userError "--1hop cannot be combined with --multihop or --tiling2-bundle"
     -- The Johnson figures are classical query-phase estimates, not theorems about the shipped
     -- verifier; 32-byte BLAKE3 gives about 85-bit post-quantum collision resistance.
     let loweringDesc := if opts.oneHop then
@@ -156,8 +158,10 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
     throw <| IO.userError "--balanced requires --stark or --stark-zk"
   if opts.spillDir.isSome then
     throw <| IO.userError "--spill-dir requires --stark or --stark-zk"
-  if opts.oneHop then
+  if p.hasFlag "1hop" then
     throw <| IO.userError "--1hop requires --stark or --stark-zk"
+  if opts.multiHop then
+    throw <| IO.userError "--multihop requires --stark or --stark-zk"
   if opts.tiling2Bundle.isSome then
     throw <| IO.userError "--tiling2-bundle requires --stark or --stark-zk"
   let some aiur := opts.aiur | throw (IO.userError Compression.stagesRequired)
@@ -521,7 +525,9 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
     let curve ← IO.ofExcept (resolveCurve p)
     let aiur ← if AiurCompression.selected p then some <$> AiurCompression.options p else pure none
     let compact ← resolveCompact p
-    let opts : Options := {
+      let tiling2Bundle := (p.flag? "tiling2-bundle").map (·.as! String)
+      let multiHop := p.hasFlag "multihop" || tiling2Bundle.isSome
+      let opts : Options := {
       curve
       stark
       compact
@@ -531,8 +537,9 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
       aiur
       devKeys := p.hasFlag "dev-keys"
       spillDir := (p.flag? "spill-dir").map (·.as! String)
-      oneHop := p.hasFlag "1hop"
-      tiling2Bundle := (p.flag? "tiling2-bundle").map (·.as! String) }
+      oneHop := !multiHop
+      multiHop
+      tiling2Bundle }
     let input := p.positionalArg! "proof" |>.as! String
     -- Without Aiur artifacts the options are checked before the input is read;
     -- the Aiur preflight, which loads the pinned artifacts and keys, runs only
@@ -616,12 +623,14 @@ def compressCmd : Cli.Cmd := `[Cli|
     "stark-128-zk"; "Alias of --stark-zk (an older name: up to 123.7 / 123 bits classical ROM soundness are proved, not 128)."
     "compact"; "With --stark or --stark-zk: use ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8), the default; overrides IX_AIUR_SHRINK_FAST_POW."
     "balanced"; "With --stark or --stark-zk: use COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST lb=4, q=62, qpow=24) instead of the default ULTRA_COMPACT_400KB_ZK."
-    "1hop"; "With --stark or --stark-zk: use the 1-hop wide compiled-trace-v1 shrinker (~5 MiB) instead of the default multi-hop lean-tiling2-v1 shrinker (~400 KiB)."
+    "1hop"; "With --stark or --stark-zk: use the 1-hop wide compiled-trace-v1 shrinker (~5 MiB, the 0.5 default)."
+    "multihop"; "With --stark or --stark-zk: opt in to the multi-hop lean-tiling2-v1 shrinker (~400 KiB; requires a bundle via --tiling2-bundle or tools/ep1-tiling2)."
     "tiling2-bundle" : String; "With --stark or --stark-zk: directory containing the lean-tiling2-v1 multi-hop bundle (`bundle.json`; overrides IX_TILING2_BUNDLE_DIR, .lake/aiur/tiling2-4hop, and tools/ep1-tiling2)."
     "dev-keys"; "With --stark / --stark-zk on a CheckEnv root: do not check the outer shrinker key against tools/formal-aiur.keys, honour IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT (wide 1 or 2 hops) and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE or the checkout's MultiStark wide_export, and mark the proof as a development proof accepted only by `ix verify --dev-keys` (`theorem: none`). Also allows an explicit custom compiled IxVM-C override (bare --dev-keys never bypasses the committed ixvm-c pin; unsupported for inner --ixvm-a)."
     "aiur-shrinker"; "Deprecated and ignored: --stark / --stark-zk always use the Aiur shrinker."
     "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: runs kernel diagnostic table admission over them (cache off by default; opt in via IX_TABLE_ADMISSION_CACHE=1; does not waive --allow-custom-binding)."
     "allow-custom-binding"; "Compress a claim relative to a role binding other than the default role table, or to a literal class (which no theorem covers)."
+    "allow-custom-literal-support"; "Accept custom literal-support role bindings on a custom role table (checked by type only, while keeping True and True.intro pinned, matching ixck check --allow-custom-literal-support)."
     "allow-axioms"; "Compress a claim that depends on axioms beyond the standard three."
     "allow-assumed-binding"; "Compress a claim that assumes its role binding meets the specifications."
     "allow-assumptions"; "Compress a claim conditional on typing assumptions (assumed leaves)."

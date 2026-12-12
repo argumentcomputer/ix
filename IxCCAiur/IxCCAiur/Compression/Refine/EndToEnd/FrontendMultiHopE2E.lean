@@ -1023,7 +1023,7 @@ def FourStageMultiHopTransparentPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               AcceptedBatchInWithCap rowCapF keyF l out.1.2.1.1.1 (outF (out.1.1, out.1.2.1.2)) ∧
@@ -1132,7 +1132,7 @@ def FourStageMultiHopHeterogeneousPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               AcceptedBatchInWithCap rowCapF keyF l out.1.2.1.1.1 (outF (out.1.1, out.1.2.1.2)) ∧

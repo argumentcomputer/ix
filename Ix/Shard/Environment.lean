@@ -268,10 +268,14 @@ def coveredOwnersWithGraph (ixonEnv : Ixon.Env) (shards : Array (Array Address))
   if unparsed != 0 then
     IO.eprintln s!"[shards] FAIL: {unparsed} const(s) whose bytes do not parse \
       (cannot be assigned to a shard)"
-  let ok := dup == 0 && unowned == 0 && unparsed == 0
+  let coverOk := dup == 0 && unowned == 0 && unparsed == 0
+  let dagOk := if coverOk then shardPartitionDagOk shards.size owned closureMap else false
+  if coverOk && !dagOk then
+    IO.eprintln "[shards] FAIL: shard partition dependency graph has a cycle (not DAG-closed)"
+  let ok := coverOk && dagOk
   if ok then
     IO.println s!"[shards] OK: partition covers all \
-      {ixonEnv.consts.size - setAside - inertAside} claimable consts, disjoint"
+      {ixonEnv.consts.size - setAside - inertAside} claimable consts, disjoint, DAG-closed"
   return if ok then some (owned, { walkEdges := walkMap, closureRefs := closureMap }) else none
 
 def coveredOwners (ixonEnv : Ixon.Env) (shards : Array (Array Address)) :

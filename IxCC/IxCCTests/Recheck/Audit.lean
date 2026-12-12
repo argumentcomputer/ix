@@ -1,6 +1,12 @@
 import IxCC.Recheck.Run
+import IxCC.Recheck.Bytes
+import IxCC.Recheck.Rc.BytesReplay
+import IxCC.Recheck.OptReplayCore
+import IxCC.Recheck.BigNatReplayCore
 import IxCC.CompileClaim
 import IxCC.Exe.Cert
+import IxCC.Exe.CertShaped
+import IxCC.Compile
 import IxCC.Anf.Semantics
 import Lean
 import Lean.Elab.ComputedFields
@@ -464,11 +470,15 @@ def RuntimeRulings.admits (env : Environment) (rulings : RuntimeRulings) (findin
     else if partialIn env rulings.partialModules name then some "partial"
     else none
 
-/-- Fail if any replaced or unchecked constant reached from `roots` lives outside
-`prefixes` (covering `IxCC.*`, `IxCK.*`, `Blake3.*`, etc.) and no ruling admits it,
-or if any Rust BLAKE3 symbol is reached, or if any root has no compiled code. -/
+/-- Fail if `roots` is empty, if any required root is missing, has no compiled
+code, or is not visited in the runtime closure, if any replaced or unchecked
+constant reached from `roots` lives outside `prefixes` (covering `IxCC.*`,
+`IxCK.*`, `Blake3.*`, etc.) and no ruling admits it, or if any native Rust/C
+BLAKE3 symbol is reached. -/
 def checkRuntimeWith (roots : Array Name) (prefixes : Array Name) (rulings : RuntimeRulings) :
     CommandElabM Unit := do
+  if roots.isEmpty then
+    throwError m!"checkRuntimeWith requires at least one root"
   let env ← getEnv
   for root in roots do
     unless env.contains root do throwError m!"required root is missing: {root}"
@@ -476,12 +486,19 @@ def checkRuntimeWith (roots : Array Name) (prefixes : Array Name) (rulings : Run
       throwError m!"root has no compiled code: {root}"
   let inherited (name : Name) : Bool := (moduleOf env name).any (underAny prefixes)
   let report := runtimeClosure env roots inherited
-  -- Unconditionally reject any native/Rust BLAKE3 FFI in the closure.
+  for root in roots do
+    let implVisited := match Compiler.getImplementedBy? env root with
+      | some target => report.visited.contains target
+      | none => false
+    unless report.visited.contains root || implVisited do
+      throwError m!"required root was not visited in compiled runtime closure: {root}"
+  -- Unconditionally reject any native Rust or C BLAKE3 FFI in the closure.
   let blake3RustNs : Name := Name.str (Name.mkSimple "Blake3") "Rust"
+  let blake3CNs : Name := Name.str (Name.mkSimple "Blake3") "C"
   for n in report.visited ++ report.externs ++ report.unsafes ++
       report.implementedBy.map (·.2) ++ report.implementationsReached.map (·.2) do
-    if blake3RustNs.isPrefixOf n then
-      throwError m!"Rust BLAKE3 FFI symbol reached from {roots}: {n}"
+    if blake3RustNs.isPrefixOf n || blake3CNs.isPrefixOf n then
+      throwError m!"native BLAKE3 FFI symbol reached from {roots}: {n}"
   let csimpSources := csimpBySource env
   let findings := report.externs.map Finding.extern ++
     report.implementedBy.map (fun (name, target) => Finding.implementedBy name target) ++
@@ -524,30 +541,51 @@ def kernelRulings : RuntimeRulings where
   elaborationModules := #[`IxCK.Kernel.BasisGen]
   partialModules := #[`IxCC.Key]
 
-/- Pure-Lean `Recheck.run` and `Recheck.RcReplay.run` closures: strictly `Init`
-and `Std`, only the 6 proved `@[csimp]`s and `IxCC.Key`'s `deriving Repr` (no
-`unsafe`, `extern`, or `implemented_by` anywhere in `IxCC.*`, `IxCK.*`, or
-`Blake3.*`). -/
-run_cmd checkRuntimeWith #[``IxCC.Recheck.run] #[`Init, `Std] recheckRulings
-
-run_cmd checkRuntimeWith #[``IxCC.Recheck.RcReplay.run] #[`Init, `Std] recheckRulings
-
-run_cmd checkRuntimeWith #[``IxCC.Recheck.RcReplay.runUnified] #[`Init, `Std] recheckRulings
-
-/- Full `CompileClaim.verifyBytes` & `Exe.Cert.verifyExeBytes` transitive
-closures across `IxCC.*`, `IxCK.*`, and `Blake3.*`: only the audited `IxCK` +
-`IxCC` rulings above are permitted (strictly pure `Blake3.Pure`, zero `Blake3`
-`extern`/`implemented_by`/`unsafe`, zero `Blake3.Rust.*`). `Lean.Data.Json`
-and `Lean.Data.Parsec` enter only for parsing the untrusted equations JSON. -/
+/- Pure-Lean replay closures (`Recheck`, `RcReplay`, `BytesReplay`, `OptReplay`,
+`BigNatReplay`): strictly `Init` and `Std`, only the 6 proved `@[csimp]`s and
+`IxCC.Key`'s `deriving Repr` (no `unsafe`, `extern`, or `implemented_by`
+anywhere in `IxCC.*`, `IxCK.*`, or `Blake3.*`). -/
 run_cmd do
   checkRuntimeWith
-    #[``IxCC.CompileClaim.verifyBytes, ``IxCC.Exe.Cert.verifyExeBytes]
+    #[``IxCC.Recheck.run, ``IxCC.Recheck.runBytes,
+      ``IxCC.Recheck.RcReplay.run, ``IxCC.Recheck.RcReplay.runUnified,
+      ``IxCC.Recheck.RcReplay.runUnifiedBytes,
+      ``IxCC.Recheck.OptReplay.runOpt, ``IxCC.Recheck.OptReplay.runOptRc,
+      ``IxCC.Recheck.OptReplay.runOptBytes, ``IxCC.Recheck.OptReplay.runOptRcBytes,
+      ``IxCC.Recheck.BigNatReplay.run]
+    #[`Init, `Std]
+    recheckRulings
+
+/- Full certified verifier & pure compiler transitive closures across `IxCC.*`,
+`IxCK.*`, and `Blake3.*`: every public verification & compilation entrypoint
+(`CompileClaim.verifyBytes`, `Exe.Cert.verifyExeBytes*`, and `Compile.*`) must
+stay within the audited `IxCK` + `IxCC` rulings (strictly pure `Blake3.Pure`,
+zero `Blake3` `extern`/`implemented_by`/`unsafe`, zero `Blake3.Rust.*`/`Blake3.C.*`).
+`Lean.Data.Json` and `Lean.Data.Parsec` enter only for parsing the untrusted
+equations/certificate JSON. -/
+run_cmd do
+  checkRuntimeWith
+    #[``IxCC.CompileClaim.verifyBytes,
+      ``IxCC.Exe.Cert.verifyExeBytes,
+      ``IxCC.Exe.Cert.verifyExeBytesShaped,
+      ``IxCC.Exe.Cert.verifyExeBytesGrounded,
+      ``IxCC.Exe.Cert.verifyExeBytesShapedBytes,
+      ``IxCC.Exe.Cert.verifyExeBytesGroundedBytes,
+      ``IxCC.Exe.Cert.verifyExeBytesCertified,
+      ``IxCC.Compile.check,
+      ``IxCC.Compile.build,
+      ``IxCC.Compile.compile,
+      ``IxCC.Compile.compileCertifiedGrounded]
     #[`Init, `Std, `Lean]
     kernelRulings
 
 /-! ### Negative sanity controls for `checkRuntimeWith` -/
 
 namespace Controls
+
+/-- error: checkRuntimeWith requires at least one root -/
+#guard_msgs (whitespace := lax) in
+run_cmd checkRuntimeWith #[] #[`Init, `Std] {}
 
 def plainSquare (n : Nat) : Nat := n * n
 

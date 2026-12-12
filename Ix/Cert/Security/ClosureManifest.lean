@@ -1,6 +1,7 @@
 import IxCK.Kernel.Audit.Axioms
 import IxCK.Kernel.Audit.ClosureManifest
 import Ix.Cert.Security.SecurityAudit
+import Ix.Cert.Security.GuardedField
 
 /-! # Definitional Closure Manifest of the Ix Release `0.5` Security Audit Stack
 
@@ -11,11 +12,11 @@ discharged directly from `Pinned.keyOk`), pre-adversary honest classical keygen 
 1-shard transparent & hiding outer compact QROM (`OuterCompact.outerKeyCheck{,PinnedVk}` /
 `OuterCompact.outerZkKeyCheck{,PinnedVk}`),
 tightened `≤ 2^23` concrete-bridge standard-QRO (`64.0b`, `BatchLogDegLE 23` + `hpreH`), concrete
-Ix shape-ceiling discharge, and honest constructive negative control in
-`Ix.Cert.Security.SecurityAudit`.
+Ix shape-ceiling discharge, guarded field and memo byte-ROM reductions and
+constructive negative controls.
 
 Also verifies via `#guard_module_axioms` that every safe declaration in
-`Ix.Cert.Security.SecurityAudit` depends solely on `[propext, Classical.choice, Quot.sound]`.
+`Ix.Cert.Security.SecurityAudit` and `Ix.Cert.Security.GuardedField` depends solely on `[propext, Classical.choice, Quot.sound]`.
 
 Updating (only with a reviewed change to Release `0.5` security statements): build with
 `IX_RELEASE05_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-05-closure-manifest.txt`,
@@ -24,10 +25,17 @@ update `pinnedDigest` below with the reported SHA-256 digest, and commit both.
 
 #guard_module_axioms
   Ix.Cert.Security.SecurityAudit
+  Ix.Cert.Security.GuardedField
 
 namespace Ix.Cert.Security.ClosureManifest
 
 def roots : Array Lean.Name := #[
+  ``Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight,
+  ``Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field_tight,
+  ``Ix.Cert.Security.aiurProfile_excludes_integer_133,
+  ``Ix.Cert.Security.guardedFieldAccepts_of_verify,
+  ``Ix.Cert.Security.guardedField_soundness_133,
+  ``Ix.Cert.Security.guardedMemo_soundness_133,
   ``Ix.Cert.Security.release05_inner_default_ok,
   ``Ix.Cert.Security.release05_ep1_balanced_ok,
   ``Ix.Cert.Security.negControl_release05_rejects_unpinned,
@@ -39,6 +47,7 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Security.negControl_release05_blake3_256_below_128_qrom,
   ``Ix.Cert.Security.negControl_release05_fp3_below_100_qrom,
   ``Ix.Cert.Security.posControl_release05_blake3_256_qrom64_headroom,
+  ``Ix.Cert.Security.negControl_release05_fullCap_rowsBudget_exceeds_qrom64,
   ``Ix.Cert.Security.keyOk_to_innerV6_checked,
   ``Ix.Cert.Security.innerV6_keyOk_stdQroFull,
   ``Ix.Cert.Security.innerV6_keyOk_stdQro61_5,
@@ -67,6 +76,8 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Security.ixVmC2p23_64sh_stdQro64_uncond_sub_one,
   ``Ix.Cert.Security.ixVmC2p23_4096sh_stdQro64_uncond,
   ``Ix.Cert.Security.ixVmC2p23_4096sh_stdQro64_uncond_sub_one,
+  ``Ix.Cert.Security.ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond,
+  ``Ix.Cert.Security.ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond_sub_one,
   ``Ix.Cert.Security.aggr2p22_16sh_stdQro64_uncond,
   ``Ix.Cert.Security.rec2p22_1sh_stdQro64_uncond,
   ``Ix.Cert.Security.ep1V6Hop4_stdQro64_uncond,
@@ -121,7 +132,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/release-05-closure-manifes
 
 /-- The SHA-256 digest of the manifest's text (populated on first build with
 `IX_RELEASE05_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-05-closure-manifest.txt`). -/
-def pinnedDigest : String := "c078c1d92c343d6569604278f334de67bcfa59edc7330294389189bc45de7176"
+def pinnedDigest : String := "d9d6ca434640880f6a8218c7a63c7af8d98634f6f80de14c634a22992fc82bbc"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

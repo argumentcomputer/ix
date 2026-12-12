@@ -92,7 +92,7 @@ aggregation artifacts, then the outer systems of the six shrinker profiles on
 the CPU) and is the maintainer's to start. Checklist:
 
 1. Start from a clean checkout of the commit to pin (`git status` shows no
-   changes to `IxVM/`, `MultiStark/`, `Aiur/` or `crates/`).
+   changes to `IxVM_A/`, `MultiStark/`, `Aiur/` or `crates/`).
 2. Run `lake env lean --run Scripts/CheckFormalKeys.lean --update`. It
    rewrites every line of `tools/formal-aiur.keys`: the `parameters` line, the
    `ixvm`, `verifier` and `aggregation` identities and keys, and one `shrinker`
@@ -269,9 +269,9 @@ outer system is derived from the matching constant, not from the envelope.
 
 | Profile | `lb` | `q` | `qpow` | `mla` | `lfp` | Selection |
 |---|---:|---:|---:|---:|---:|---|
-| `COMPACT_400KB_BALANCED` | 4 | 58 | 28 | 3 | 8 | default |
+| `ULTRA_COMPACT_400KB_ZK` | 4 | 55 | 30 | 3 | 8 | **default** (explicitly `--compact`) |
+| `COMPACT_400KB_BALANCED` | 4 | 58 | 28 | 3 | 8 | `--balanced` |
 | `COMPACT_400KB_FAST` | 4 | 62 | 24 | 3 | 8 | `IX_AIUR_SHRINK_FAST_POW=1` |
-| `ULTRA_COMPACT_400KB_ZK` | 4 | 55 | 30 | 3 | 8 | `--compact` |
 
 Security figures for these profiles are the classical query-phase estimates in
 `OuterFriParams` (`crates/stark-shrinker/src/params.rs`).

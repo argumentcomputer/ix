@@ -2371,12 +2371,15 @@ private theorem f55_stuck_zero_succ :
 
 theorem negControl_f55_site1_whnf_bogusAdd_unfolds_zero :
     whnfFinal 10 f55AddCtx 0 f55AppAdd11 = .ok (.const natZeroName []) := by
-  have h1 : whnfCoreFinal 9 f55AddCtx 0 f55AppAdd11 = .ok f55AppAdd11 := by
+  -- Keep the unused fuel symbolic so conversion checks only the three unfolding steps.
+  suffices ∀ n : Nat, whnfFinal (n + 3) f55AddCtx 0 f55AppAdd11 = .ok (.const natZeroName []) from this 7
+  intro n
+  have h1 : whnfCoreFinal (n + 2) f55AddCtx 0 f55AppAdd11 = .ok f55AppAdd11 := by
     unfold whnfCoreFinal; rfl
-  have h2 : reduceNatFinal 9 f55AddCtx 0 f55AppAdd11 = .ok none := by
+  have h2 : reduceNatFinal (n + 2) f55AddCtx 0 f55AppAdd11 = .ok none := by
     unfold reduceNatFinal; rfl
-  have hb := f55_whnfCore_beta0 7 (.lit (.natVal 1)) (.lit (.natVal 1)) rfl rfl rfl
-  have h4 : whnfFinal 9 f55AddCtx 0 (.app (.app f55ZeroBody (.lit (.natVal 1))) (.lit (.natVal 1))) =
+  have hb := f55_whnfCore_beta0 n (.lit (.natVal 1)) (.lit (.natVal 1)) rfl rfl rfl
+  have h4 : whnfFinal (n + 2) f55AddCtx 0 (.app (.app f55ZeroBody (.lit (.natVal 1))) (.lit (.natVal 1))) =
       .ok (.const natZeroName []) := by
     unfold whnfFinal
     simp only [classifyWhnfKind, clampDepthFO, Nat.blt, hb]

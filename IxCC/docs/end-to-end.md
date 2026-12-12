@@ -4,10 +4,8 @@ Written 2026-11-10; the premises restated 2026-11-11 (below). **Release 0.5.0
 update (Lean `4.34.1`, `0` native externs):** below the source evaluator, the
 x86 route (including `--rc on`, `--opt`, `--exe --stdin`, `ixcc check-cert --stdin`,
 and Phase B `IxMP` with Karatsuba/Toom-3 `mulFast`) is implemented and proved;
-`IxCCGrounding` + `IxCCCorrect.Ep1Bridge` (Route D: `endToEnd_bytes_of*`,
-connecting the standalone certified EP1 STARK verifier ELF — `34.76 ms` median
-verification — to `OuterCompiledSound.verifyEp1BalancedCompiled_sound_bits_124_ep1`)
-has landed; and the per-program `Fir → Formal Aiur` compiler (Form (ii) below) is
+`IxCCCorrect.Ep1Bridge.verify_sound` connects grounded stdin traces to an
+IxCK-accepted theorem. The [EP1 recipe](../../Scripts/VerifyEp1Elf.sh) checks the balanced verifier instance. The per-program `Fir → Formal Aiur` compiler (Form (ii) below) is
 now implemented and certified in the separate [`IxCCAiur`](../../IxCCAiur/README.md)
 package (`160`-root `CompiledIxVMClosureManifest`, `94/94` `RootUse` capstones in
 `IxCCTranslate/Tools/box/RootUse.lean.in`). The historical design rationale below

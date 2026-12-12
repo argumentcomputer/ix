@@ -75,7 +75,7 @@ ix verify --aggregate --ixe mymod.ixe --ixes mymod-proven.ixes "$ROOT_PROOF"
 
 What `ix verify` enforces by default:
 - **Pinned keys:** Verifying keys must match [`tools/formal-aiur.keys`](../tools/formal-aiur.keys).
-- **Multi-verifier agreement:** On IxVM and aggregation batch proofs, the Lean verifier (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`), pure-Lean production verifier (`PinnedVerifier.verifyBytesPinnedProduction`), and Rust verifier must all accept. To run the **pure-Lean production path with zero Rust verifier**, pass `--ixvm-vk <vk>` or `--aggr-vk <vk>`.
+- **Multi-verifier agreement:** On IxVM and aggregation batch proofs, the Lean verifier (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`), pure-Lean production verifier (`Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction`), and Rust verifier must all accept. To run the **pure-Lean production path with zero Rust verifier**, pass `--ixvm-vk <vk>` or `--aggr-vk <vk>`.
 - **Fail-closed claim policy:** Only unconditional `Check` / `CheckEnv` claims under the default role table (or a table backed by `--binding-proof`) and the standard three Lean axioms are accepted without explicit `--allow-*` flags. See [claims.md](claims.md).
 
 ## 6. Compress to a Transparent Endpoint 1 STARK
@@ -101,7 +101,7 @@ ix verify "$SHRUNK" \
   --outer-meta outer.meta.json --outer-meta-digest <64-hex-blake3>
 ```
 
-Pass `--compact` with `--stark` or `--stark-zk` to select the smaller `ULTRA_COMPACT_400KB_ZK` FRI profile (`q = 55, qpow = 30`). Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) live under `ix legacy` and are refused by `ix verify` unless `--allow-legacy` is explicitly passed; see [legacy-pairing.md](legacy-pairing.md).
+`ix compress --stark` and `--stark-zk` default to the `ULTRA_COMPACT_400KB_ZK` FRI profile (`q = 55, qpow = 30`) and 1-hop `compiled-trace-v1` (~5 MiB); pass `--balanced` for `COMPACT_400KB_BALANCED` (`q = 58, qpow = 28`), `IX_AIUR_SHRINK_FAST_POW=1` for `COMPACT_400KB_FAST` (`q = 62, qpow = 24`), and `--multihop` / `--tiling2-bundle <DIR>` for multi-hop `lean-tiling2-v1` (~400 KiB). Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) live under `ix legacy` and are refused by `ix verify` unless `--allow-legacy` is explicitly passed; see [legacy-pairing.md](legacy-pairing.md).
 
 ## 7. Amortized 257-Byte Margin Proofs (`ix margin`)
 

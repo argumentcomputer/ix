@@ -738,7 +738,9 @@ def isIntNatRole (r : Role) : Bool :=
 /-- Non-mutual evaluator for the 3 `(Int, Nat) → Int` native ops. -/
 def evalIntNatPrim (r : Role) (sa : SignedNat) (n : Nat) : Option (Expr md) :=
   if roleEqFO r .intPow then
-    if Nat.ble n primCapMax then some (mkIntExpr (primIntPow sa n))
+    if Nat.ble n primCapMax &&
+       (Nat.ble sa.mag 2 || Nat.ble n 1 || Nat.beq (Nat.shiftRight sa.mag (primCapMax / n)) 0) then
+      some (mkIntExpr (primIntPow sa n))
     else none
   else if roleEqFO r .intBmod then some (mkIntExpr (primIntBmod sa n))
   else some (mkIntExpr (primIntBdiv sa n))

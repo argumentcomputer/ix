@@ -5,10 +5,11 @@
 //! lowered AIR the enable is the lookup's LogUp multiplicity
 //! (`trace/stark/grouping.rs`, `rom.rs`). The two agree only if every enable
 //! is 0 or 1 on every row that satisfies the chip's constraints: an enable of
-//! -1 would provide the message it should demand. No theorem states this for
-//! the final chips, so this check decides it for an artifact, and CI runs it on
-//! the exported IxVM, recursion and aggregation artifacts. It exits non-zero
-//! unless every enable is proved boolean.
+//! -1 would provide the message it should demand. The Lean exporter checks
+//! every chip with its proved checker `Aiur.Tiling.Enables.checkChipEnables`
+//! (`boolean_of_checkChipEnables`); this independent Rust gate decides the same
+//! property on the lowered Rust circuits for every pinned artifact, and exits
+//! non-zero unless every enable is proved boolean.
 //!
 //! Every chip is lowered as its own circuit (groups cleared): the Lean packet
 //! certificate makes a group slot's enable the selected member's enable and 0
@@ -20,14 +21,20 @@
 //! Sound, incomplete static check:
 //!  * a column is boolean if a constraint whose only column it is forces it
 //!    into {0, 1} (degree at most 3 in it, by finite differences at 0..3);
+//!  * any affine form `E` forced into {0, 1} by a factored constraint
+//!    `k·E·(E − 1) = 0` is proved boolean directly; non-boolean columns defined
+//!    by linear constraints or appearing in composite direct-boolean forms are
+//!    soundly eliminated in favor of fresh virtual boolean variables;
 //!  * pairwise exclusions, forced zeros and disjunctive covers (`x → ⋁_B y`)
 //!    are read off affine constraints `k·(Σ_A − Σ_B) + c = 0` and factored
 //!    constraints `(k·(Σ_A − Σ_B) + c)(k'·(Σ_C − Σ_D) + c') = 0` over boolean
-//!    columns whose integer sums stay below p, then closed to a fixpoint;
-//!  * an enable is proved boolean when, after closing its support under the
-//!    boolean-only constraints touching it (at most `CAP` columns), every
-//!    assignment in {0, 1} satisfying the constraints and covers within that
-//!    set (and the exclusions and forced zeros) gives the enable 0 or 1.
+//!    (real and virtual) columns whose integer sums stay below p, then closed
+//!    to a fixpoint;
+//!  * an enable is proved boolean when it is directly boolean, or when after
+//!    closing its support under the boolean-only constraints touching it (up to
+//!    increasing caps up to `MAX_CAP` columns under `BUDGET`), every assignment
+//!    in {0, 1} satisfying the constraints and covers within that set (and the
+//!    exclusions and forced zeros) gives the enable 0 or 1.
 //!
 //! Usage: `check_enables [--self-test] ARTIFACT.ixa...`
 use aiur::{
@@ -45,10 +52,98 @@ use multi_stark::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-const CAP: usize = 18;
+const CAPS: &[usize] = &[18, 28, 40, 64];
 const BUDGET: u64 = 1 << 22;
 
 type Affine = (BTreeMap<u32, Val>, Val);
+
+fn aff_add(a: &Affine, b: &Affine, sign: Val) -> Affine {
+  let mut m = a.0.clone();
+  for (&k, &v) in &b.0 {
+    let e = m.entry(k).or_insert(Val::ZERO);
+    *e += sign * v;
+  }
+  m.retain(|_, v| *v != Val::ZERO);
+  (m, a.1 + sign * b.1)
+}
+
+fn aff_scale(a: &Affine, k: Val) -> Affine {
+  if k == Val::ZERO {
+    return (BTreeMap::new(), Val::ZERO);
+  }
+  let m = a
+    .0
+    .iter()
+    .filter_map(|(&col, &v)| {
+      let nv = v * k;
+      (nv != Val::ZERO).then_some((col, nv))
+    })
+    .collect();
+  (m, a.1 * k)
+}
+
+fn aff_one_minus(a: &Affine) -> Affine {
+  let m = a.0.iter().map(|(&col, &v)| (col, -v)).collect();
+  (m, Val::ONE - a.1)
+}
+
+fn aff_subst(a: &Affine, pivot: u32, replacement: &Affine) -> Affine {
+  let Some(&coeff) = a.0.get(&pivot) else {
+    return a.clone();
+  };
+  let mut m = a.0.clone();
+  m.remove(&pivot);
+  aff_add(&(m, a.1), replacement, coeff)
+}
+
+fn eval_aff(a: &Affine, col: &dyn Fn(u32) -> Val) -> Val {
+  let mut acc = a.1;
+  for (&c, &k) in &a.0 {
+    acc += k * col(c);
+  }
+  acc
+}
+
+/// If `fa · fb = 0` has proportional non-empty linear parts (`fb = s·(fa − r)`
+/// with `s ≠ 0`), then:
+///  * if `r = 0`, `fa = 0` holds on every satisfying row (`Ok(None)`);
+///  * if `r ≠ 0`, `fa / r ∈ {0, 1}` on every satisfying row (`Ok(Some(fa / r))`).
+/// Returns `Err(())` when `fa` and `fb` do not have proportional linear parts.
+fn direct_bool_from_pair(
+  fa: &Affine,
+  fb: &Affine,
+) -> Result<Option<Affine>, ()> {
+  if fa.0.is_empty() || fb.0.is_empty() || fa.0.len() != fb.0.len() {
+    return Err(());
+  }
+  let (&k0, &va0) = fa.0.iter().next().ok_or(())?;
+  let &vb0 = fb.0.get(&k0).ok_or(())?;
+  let s = vb0 * va0.inverse();
+  if s == Val::ZERO {
+    return Err(());
+  }
+  for (&k, &va) in &fa.0 {
+    if fb.0.get(&k) != Some(&(s * va)) {
+      return Err(());
+    }
+  }
+  let r = fa.1 - fb.1 * s.inverse();
+  if r == Val::ZERO { Ok(None) } else { Ok(Some(aff_scale(fa, r.inverse()))) }
+}
+
+/// A constraint evaluated during boolean DFS.
+#[derive(Clone)]
+enum BoolZero {
+  Graph(usize),
+  Lin(Affine),
+  Mul(Affine, Affine),
+}
+
+/// An enable target evaluated during boolean DFS.
+enum EnableTarget {
+  Graph(usize),
+  Aff(Affine),
+}
 
 fn supports(g: &ConstraintGraph<Val>) -> Vec<Option<Vec<u32>>> {
   let mut out: Vec<Option<Vec<u32>>> = Vec::with_capacity(g.nodes.len());
@@ -308,12 +403,12 @@ fn add_excl_clique(excl: &mut HashSet<(u32, u32)>, set: &BTreeSet<u32>) {
 }
 
 /// Extract exclusions, forced zeros and disjunctive covers from affine and
-/// factored constraints over boolean columns, then close to a fixpoint.
-/// Integer sums of booleans stay below p (`|pos| + |neg| + 2 < p`), so all
-/// deductions over `F` match `Z`.
+/// factored constraints over boolean (real and virtual) columns, then close to
+/// a fixpoint. Integer sums of booleans stay below p (`|pos| + |neg| + 2 < p`),
+/// so all deductions over `F` match `Z`.
 fn boolean_facts(
-  g: &ConstraintGraph<Val>,
-  zeros: &[usize],
+  lin_zeros: &[Affine],
+  mul_zeros: &[(Affine, Affine)],
   boolean: &BTreeSet<u32>,
 ) -> BooleanFacts {
   let mut excl = HashSet::new();
@@ -321,7 +416,6 @@ fn boolean_facts(
   let mut covers: Vec<(u32, Vec<u32>)> = vec![];
   let mut clique_if: Vec<(Vec<u32>, Vec<u32>)> = vec![];
   let mut pair_if: Vec<(u32, Vec<u32>, Vec<u32>)> = vec![];
-  let mut memo = HashMap::new();
 
   let mut add_cover = |a: u32, bs: &BTreeSet<u32>| {
     if !bs.contains(&a) {
@@ -329,12 +423,9 @@ fn boolean_facts(
     }
   };
 
-  for &raw_z in zeros {
-    let z = strip_scale(g, raw_z);
-    // 1. Single affine constraint `Σ_A − Σ_B = r`.
-    if let Some(form) = affine(g, z, &mut memo)
-      && let Some(su) = signed_uniform(&form, boolean)
-    {
+  // 1. Single affine constraints `Σ_A − Σ_B = r`.
+  for form in lin_zeros {
+    if let Some(su) = signed_uniform(form, boolean) {
       for (a, b, r) in su.orientations() {
         if b.is_empty() {
           if r == Val::ZERO {
@@ -353,21 +444,13 @@ fn boolean_facts(
           forced.extend(b);
         }
       }
-      continue;
     }
+  }
 
-    // 2. Factored constraint `fa · fb = 0` over boolean columns.
-    let Node::Mul(ma, mb) = g.nodes[z] else { continue };
-    let Some(fa) = affine(g, ma.0 as usize, &mut memo)
-      .and_then(|f| signed_uniform(&f, boolean))
-    else {
-      continue;
-    };
-    let Some(fb) = affine(g, mb.0 as usize, &mut memo)
-      .and_then(|f| signed_uniform(&f, boolean))
-    else {
-      continue;
-    };
+  // 2. Factored constraints `fa · fb = 0` over boolean columns.
+  for (raw_fa, raw_fb) in mul_zeros {
+    let Some(fa) = signed_uniform(raw_fa, boolean) else { continue };
+    let Some(fb) = signed_uniform(raw_fb, boolean) else { continue };
 
     if fa.neg.is_empty() && fb.neg.is_empty() {
       // Both uniform: `(Σ_A = ra) ∨ (Σ_B = rb)`.
@@ -529,13 +612,13 @@ fn boolean_facts(
 
 struct Search<'g> {
   g: &'g ConstraintGraph<Val>,
-  at: Vec<Vec<usize>>,
+  at: Vec<Vec<BoolZero>>,
   at_covers: Vec<Vec<(usize, Vec<usize>)>>,
   cols: Vec<u32>,
   idx: HashMap<u32, usize>,
   excl: &'g HashSet<(u32, u32)>,
   forced: &'g BTreeSet<u32>,
-  e: usize,
+  e: EnableTarget,
   budget: std::cell::Cell<u64>,
 }
 
@@ -545,9 +628,23 @@ enum Outcome {
 }
 
 impl Search<'_> {
-  fn val(&self, node: usize, assign: &[u8]) -> Val {
+  fn eval_zero(&self, z: &BoolZero, assign: &[u8]) -> Val {
     let col = |c: u32| Val::from_u64(u64::from(assign[self.idx[&c]]));
-    eval(self.g, node, &col, &mut HashMap::new())
+    match z {
+      BoolZero::Graph(node) => eval(self.g, *node, &col, &mut HashMap::new()),
+      BoolZero::Lin(a) => eval_aff(a, &col),
+      BoolZero::Mul(a, b) => eval_aff(a, &col) * eval_aff(b, &col),
+    }
+  }
+
+  fn eval_enable(&self, assign: &[u8]) -> Val {
+    let col = |c: u32| Val::from_u64(u64::from(assign[self.idx[&c]]));
+    match &self.e {
+      EnableTarget::Graph(node) => {
+        eval(self.g, *node, &col, &mut HashMap::new())
+      },
+      EnableTarget::Aff(a) => eval_aff(a, &col),
+    }
   }
 
   /// A counterexample (or an exhausted budget) below `depth`, if any.
@@ -561,11 +658,11 @@ impl Search<'_> {
     }) {
       return None;
     }
-    if self.at[depth].iter().any(|&z| self.val(z, assign) != Val::ZERO) {
+    if self.at[depth].iter().any(|z| self.eval_zero(z, assign) != Val::ZERO) {
       return None;
     }
     if depth == self.cols.len() {
-      let x = self.val(self.e, assign);
+      let x = self.eval_enable(assign);
       return (x != Val::ZERO && x != Val::ONE)
         .then(|| Outcome::Counter(assign.clone(), x));
     }
@@ -626,15 +723,185 @@ fn check_circuit(
       }
     }
   }
-  let bool_zeros: Vec<(usize, BTreeSet<u32>)> = zeros
+  let mut aff_memo = HashMap::new();
+  let mut lin_zeros: Vec<Affine> = vec![];
+  let mut mul_zeros: Vec<(Affine, Affine)> = vec![];
+  let mut direct_bool_affs: BTreeSet<Affine> = BTreeSet::new();
+  direct_bool_affs.insert((BTreeMap::new(), Val::ZERO));
+  direct_bool_affs.insert((BTreeMap::new(), Val::ONE));
+  for &b in &boolean {
+    let f = ([(b, Val::ONE)].into(), Val::ZERO);
+    direct_bool_affs.insert(aff_one_minus(&f));
+    direct_bool_affs.insert(f);
+  }
+  for &raw_z in &zeros {
+    let z = strip_scale(g, raw_z);
+    if let Some(form) = affine(g, z, &mut aff_memo) {
+      if !form.0.is_empty() {
+        lin_zeros.push(form);
+      }
+      continue;
+    }
+    if let Node::Mul(ma, mb) = g.nodes[z]
+      && let Some(fa) = affine(g, ma.0 as usize, &mut aff_memo)
+      && let Some(fb) = affine(g, mb.0 as usize, &mut aff_memo)
+    {
+      match direct_bool_from_pair(&fa, &fb) {
+        Ok(None) => {
+          if !fa.0.is_empty() {
+            lin_zeros.push(fa);
+          }
+          continue;
+        },
+        Ok(Some(e_bool)) => {
+          direct_bool_affs.insert(aff_one_minus(&e_bool));
+          direct_bool_affs.insert(e_bool);
+        },
+        Err(()) => {},
+      }
+      mul_zeros.push((fa, fb));
+    }
+  }
+
+  // Soundly eliminate non-boolean columns via:
+  //  (a) linear zero constraints `L = 0` that contain a non-boolean column;
+  //  (b) composite direct-boolean constraints `E·(E − 1) = 0` containing a
+  //      non-boolean column, introducing a fresh virtual boolean variable `v = E`.
+  let mut substs: Vec<(u32, Affine)> = vec![];
+  let mut next_virt: u32 = u32::try_from(main_width).unwrap_or(u32::MAX / 2);
+  let apply_subst =
+    |pivot: u32,
+     repl: &Affine,
+     lin_zeros: &mut Vec<Affine>,
+     mul_zeros: &mut Vec<(Affine, Affine)>,
+     direct_bool_affs: &mut BTreeSet<Affine>| {
+      for l in lin_zeros.iter_mut() {
+        *l = aff_subst(l, pivot, repl);
+      }
+      lin_zeros.retain(|l| !l.0.is_empty());
+      for (fa, fb) in mul_zeros.iter_mut() {
+        *fa = aff_subst(fa, pivot, repl);
+        *fb = aff_subst(fb, pivot, repl);
+      }
+      let updated: BTreeSet<Affine> =
+        direct_bool_affs.iter().map(|a| aff_subst(a, pivot, repl)).collect();
+      *direct_bool_affs = updated;
+    };
+  for _ in 0..64 {
+    let mut progressed = false;
+    // (a) Single-column linear elimination of a non-boolean column.
+    if let Some((pivot, repl)) = lin_zeros.iter().find_map(|l| {
+      let mut non_bools = l.0.iter().filter(|(c, _)| !boolean.contains(c));
+      let (&pivot, &coeff) = non_bools.next()?;
+      // Prefer equations with only one non-boolean column so we don't churn.
+      if non_bools.next().is_some() {
+        return None;
+      }
+      let mut m = l.0.clone();
+      m.remove(&pivot);
+      let inv = -coeff.inverse();
+      Some((pivot, aff_scale(&(m, l.1), inv)))
+    }) {
+      apply_subst(
+        pivot,
+        &repl,
+        &mut lin_zeros,
+        &mut mul_zeros,
+        &mut direct_bool_affs,
+      );
+      substs.push((pivot, repl));
+      progressed = true;
+    }
+    // Check if any transformed factored constraint is now `k·E·(E − 1) = 0`.
+    let mut newly_lin = vec![];
+    for (fa, fb) in &mul_zeros {
+      match direct_bool_from_pair(fa, fb) {
+        Ok(None) if !fa.0.is_empty() => newly_lin.push(fa.clone()),
+        Ok(Some(e_bool)) => {
+          if e_bool.0.len() == 1
+            && let Some((&c, &k)) = e_bool.0.iter().next()
+            && !boolean.contains(&c)
+            && (k == Val::ONE || k == -Val::ONE)
+            && ((k == Val::ONE && e_bool.1 == Val::ZERO)
+              || (k == -Val::ONE && e_bool.1 == Val::ONE))
+          {
+            boolean.insert(c);
+            progressed = true;
+          }
+          direct_bool_affs.insert(aff_one_minus(&e_bool));
+          direct_bool_affs.insert(e_bool);
+        },
+        _ => {},
+      }
+    }
+    if !newly_lin.is_empty() {
+      lin_zeros.extend(newly_lin);
+      progressed = true;
+    }
+    // (b) Lift a composite direct-boolean affine form containing a non-boolean
+    //     column into a fresh virtual boolean variable `v = E`.
+    if !progressed {
+      if let Some((pivot, repl, virt)) = direct_bool_affs.iter().find_map(|e| {
+        let (&pivot, &coeff) =
+          e.0.iter().find(|(c, _)| !boolean.contains(c))?;
+        let virt = next_virt;
+        // `E = virt` => `coeff * pivot + rest + c = virt`
+        // => `pivot = coeff⁻¹ * (virt - rest - c)`.
+        let mut m: BTreeMap<u32, Val> = e
+          .0
+          .iter()
+          .filter(|&(&c, _)| c != pivot)
+          .map(|(&c, &v)| (c, -v))
+          .collect();
+        m.insert(virt, Val::ONE);
+        let repl = aff_scale(&(m, -e.1), coeff.inverse());
+        Some((pivot, repl, virt))
+      }) {
+        next_virt += 1;
+        boolean.insert(virt);
+        apply_subst(
+          pivot,
+          &repl,
+          &mut lin_zeros,
+          &mut mul_zeros,
+          &mut direct_bool_affs,
+        );
+        let vf = ([(virt, Val::ONE)].into(), Val::ZERO);
+        direct_bool_affs.insert(aff_one_minus(&vf));
+        direct_bool_affs.insert(vf);
+        substs.push((pivot, repl));
+        progressed = true;
+      }
+    }
+    if !progressed {
+      break;
+    }
+  }
+
+  let mut bool_zeros: Vec<(BoolZero, BTreeSet<u32>)> = zeros
     .iter()
     .filter_map(|&z| {
       let s = sup[z].as_ref()?;
       (!s.is_empty() && s.iter().all(|v| boolean.contains(v)))
-        .then(|| (z, s.iter().copied().collect()))
+        .then(|| (BoolZero::Graph(z), s.iter().copied().collect()))
     })
     .collect();
-  let facts = boolean_facts(g, &zeros, &boolean);
+  if !substs.is_empty() {
+    for l in &lin_zeros {
+      if !l.0.is_empty() && l.0.keys().all(|v| boolean.contains(v)) {
+        bool_zeros
+          .push((BoolZero::Lin(l.clone()), l.0.keys().copied().collect()));
+      }
+    }
+    for (fa, fb) in &mul_zeros {
+      let mut s: BTreeSet<u32> = fa.0.keys().copied().collect();
+      s.extend(fb.0.keys().copied());
+      if !s.is_empty() && s.iter().all(|v| boolean.contains(v)) {
+        bool_zeros.push((BoolZero::Mul(fa.clone(), fb.clone()), s));
+      }
+    }
+  }
+  let facts = boolean_facts(&lin_zeros, &mul_zeros, &boolean);
   let mut failures = vec![];
   let mut proven = 0usize;
   let receives = g
@@ -653,116 +920,158 @@ fn check_circuit(
       continue;
     }
     let fail = |why: String| format!("{name}: enable of lookup {li}: {why}");
-    let s0 = match &sup[mi] {
-      None => {
-        failures.push(fail("reads more than the current row".into()));
-        continue;
+    let mut e_aff = affine(g, mi, &mut aff_memo);
+    if let Some(ref mut a) = e_aff {
+      for (pivot, repl) in &substs {
+        *a = aff_subst(a, *pivot, repl);
+      }
+    }
+    if let Some(ref a) = e_aff
+      && (direct_bool_affs.contains(a)
+        || direct_bool_affs.contains(&aff_one_minus(a)))
+    {
+      proven += 1;
+      continue;
+    }
+    let (s0, target): (Vec<u32>, EnableTarget) = match e_aff {
+      Some(a) => {
+        let cols: Vec<u32> = a.0.keys().copied().collect();
+        (cols, EnableTarget::Aff(a))
       },
-      Some(s0) => s0,
+      None => match &sup[mi] {
+        None => {
+          failures.push(fail("reads more than the current row".into()));
+          continue;
+        },
+        Some(s0) => (s0.clone(), EnableTarget::Graph(mi)),
+      },
     };
     if let Some(v) = s0.iter().find(|v| !boolean.contains(v)) {
       failures.push(fail(format!("column x{v} is not proved boolean")));
       continue;
     }
-    let mut s: BTreeSet<u32> = s0.iter().copied().collect();
-    loop {
-      let mut grew = false;
-      let mut cands: Vec<&BTreeSet<u32>> = bool_zeros
-        .iter()
-        .map(|(_, zs)| zs)
-        .filter(|zs| zs.iter().any(|v| s.contains(v)) && !zs.is_subset(&s))
-        .collect();
-      cands.sort_by_key(|zs| zs.len());
-      for zs in cands {
-        let union: BTreeSet<u32> = s.union(zs).copied().collect();
-        if union.len() <= CAP {
-          s = union;
-          grew = true;
+    let mut final_err: Option<String> = None;
+    let mut prev_len: usize = 0;
+    let mut proved_this = false;
+    for &cap in CAPS {
+      let mut s: BTreeSet<u32> = s0.iter().copied().collect();
+      loop {
+        let mut grew = false;
+        let mut cands: Vec<&BTreeSet<u32>> = bool_zeros
+          .iter()
+          .map(|(_, zs)| zs)
+          .filter(|zs| zs.iter().any(|v| s.contains(v)) && !zs.is_subset(&s))
+          .collect();
+        cands.sort_by_key(|zs| zs.len());
+        for zs in cands {
+          let union: BTreeSet<u32> = s.union(zs).copied().collect();
+          if union.len() <= cap {
+            s = union;
+            grew = true;
+          }
+        }
+        if !grew {
+          break;
         }
       }
-      if !grew {
+      if prev_len > 0 && s.len() <= prev_len {
         break;
       }
-    }
-    // Column order: next, the column that completes the most local
-    // constraints (ties: most incident constraints), so the search prunes early.
-    let local: Vec<&BTreeSet<u32>> = bool_zeros
-      .iter()
-      .map(|(_, zs)| zs)
-      .filter(|zs| zs.is_subset(&s))
-      .collect();
-    let mut cols: Vec<u32> = vec![];
-    let mut done: BTreeSet<u32> = BTreeSet::new();
-    while cols.len() < s.len() {
-      let best = s
+      prev_len = s.len();
+      // Column order: next, the column that completes the most local
+      // constraints (ties: most incident constraints), so the search prunes early.
+      let local: Vec<&BTreeSet<u32>> = bool_zeros
         .iter()
-        .filter(|c| !done.contains(c))
-        .max_by_key(|&&c| {
-          let complete = local
-            .iter()
-            .filter(|zs| {
-              zs.contains(&c) && zs.iter().all(|v| *v == c || done.contains(v))
-            })
-            .count();
-          let incident = local.iter().filter(|zs| zs.contains(&c)).count();
-          (complete, incident, std::cmp::Reverse(c))
-        })
-        .copied()
-        .expect("a remaining column");
-      done.insert(best);
-      cols.push(best);
-    }
-    let idx: HashMap<u32, usize> =
-      cols.iter().enumerate().map(|(k, &c)| (c, k)).collect();
-    let mut at = vec![vec![]; cols.len() + 1];
-    for (z, zs) in &bool_zeros {
-      if zs.is_subset(&s) {
-        let last = zs.iter().map(|v| idx[v] + 1).max().unwrap_or(0);
-        at[last].push(*z);
-      }
-    }
-    let mut at_covers = vec![vec![]; cols.len() + 1];
-    for (a, bs) in &facts.covers {
-      if let Some(&ia) = idx.get(a)
-        && bs.iter().all(|b| idx.contains_key(b))
-      {
-        let ibs: Vec<usize> = bs.iter().map(|b| idx[b]).collect();
-        let last =
-          ibs.iter().copied().chain(std::iter::once(ia)).max().unwrap() + 1;
-        at_covers[last].push((ia, ibs));
-      }
-    }
-    let search = Search {
-      g,
-      at,
-      at_covers,
-      cols: cols.clone(),
-      idx,
-      excl: &facts.excl,
-      forced: &facts.forced,
-      e: mi,
-      budget: std::cell::Cell::new(BUDGET),
-    };
-    let mut assign = vec![0u8; cols.len()];
-    match search.dfs(0, &mut assign) {
-      None => proven += 1,
-      Some(Outcome::Budget) => {
-        failures.push(fail("search budget exhausted".into()))
-      },
-      Some(Outcome::Counter(bits, x)) => {
-        let ones: Vec<String> = cols
+        .map(|(_, zs)| zs)
+        .filter(|zs| zs.is_subset(&s))
+        .collect();
+      let mut cols: Vec<u32> = vec![];
+      let mut done: BTreeSet<u32> = BTreeSet::new();
+      while cols.len() < s.len() {
+        let best = s
           .iter()
-          .zip(&bits)
-          .filter(|(_, b)| **b == 1)
-          .map(|(c, _)| format!("x{c}=1"))
-          .collect();
-        failures.push(fail(format!(
-          "value {} at {} (support {} columns)",
-          x.as_canonical_u64(),
-          if ones.is_empty() { "all zero".into() } else { ones.join(",") },
-          cols.len()
-        )));
-      },
+          .filter(|c| !done.contains(c))
+          .max_by_key(|&&c| {
+            let complete = local
+              .iter()
+              .filter(|zs| {
+                zs.contains(&c)
+                  && zs.iter().all(|v| *v == c || done.contains(v))
+              })
+              .count();
+            let incident = local.iter().filter(|zs| zs.contains(&c)).count();
+            (complete, incident, std::cmp::Reverse(c))
+          })
+          .copied()
+          .expect("a remaining column");
+        done.insert(best);
+        cols.push(best);
+      }
+      let idx: HashMap<u32, usize> =
+        cols.iter().enumerate().map(|(k, &c)| (c, k)).collect();
+      let mut at: Vec<Vec<BoolZero>> = vec![vec![]; cols.len() + 1];
+      for (z, zs) in &bool_zeros {
+        if zs.is_subset(&s) {
+          let last = zs.iter().map(|v| idx[v] + 1).max().unwrap_or(0);
+          at[last].push(z.clone());
+        }
+      }
+      let mut at_covers = vec![vec![]; cols.len() + 1];
+      for (a, bs) in &facts.covers {
+        if let Some(&ia) = idx.get(a)
+          && bs.iter().all(|b| idx.contains_key(b))
+        {
+          let ibs: Vec<usize> = bs.iter().map(|b| idx[b]).collect();
+          let last =
+            ibs.iter().copied().chain(std::iter::once(ia)).max().unwrap() + 1;
+          at_covers[last].push((ia, ibs));
+        }
+      }
+      let target_for_search = match &target {
+        EnableTarget::Graph(n) => EnableTarget::Graph(*n),
+        EnableTarget::Aff(a) => EnableTarget::Aff(a.clone()),
+      };
+      let search = Search {
+        g,
+        at,
+        at_covers,
+        cols: cols.clone(),
+        idx,
+        excl: &facts.excl,
+        forced: &facts.forced,
+        e: target_for_search,
+        budget: std::cell::Cell::new(BUDGET),
+      };
+      let mut assign = vec![0u8; cols.len()];
+      match search.dfs(0, &mut assign) {
+        None => {
+          proved_this = true;
+          break;
+        },
+        Some(Outcome::Budget) => {
+          final_err = Some(fail("search budget exhausted".into()));
+          break;
+        },
+        Some(Outcome::Counter(bits, x)) => {
+          let ones: Vec<String> = cols
+            .iter()
+            .zip(&bits)
+            .filter(|(_, b)| **b == 1)
+            .map(|(c, _)| format!("x{c}=1"))
+            .collect();
+          final_err = Some(fail(format!(
+            "value {} at {} (support {} columns)",
+            x.as_canonical_u64(),
+            if ones.is_empty() { "all zero".into() } else { ones.join(",") },
+            cols.len()
+          )));
+        },
+      }
+    }
+    if proved_this {
+      proven += 1;
+    } else if let Some(err) = final_err {
+      failures.push(err);
     }
   }
   if failures.is_empty() { Ok(proven) } else { Err(failures) }
@@ -1040,6 +1349,71 @@ fn self_test() -> Result<(), String> {
       6,
       vec![boolean(1), boolean(2), boolean(3), (one() - x(3)) * (x(3) - x(1))],
       vec![x(1) + x(2)],
+      false,
+    ),
+    // IX-28 pattern 1: linear form over non-boolean columns forced boolean by E·(E - 1) = 0
+    (
+      "direct boolean linear form E·(E - 1) = 0 over non-boolean columns",
+      6,
+      vec![(x(1) - x(2)) * (x(1) - x(2) - one())],
+      vec![x(1) - x(2)],
+      true,
+    ),
+    (
+      "linear form over non-boolean columns without E·(E - 1) = 0",
+      6,
+      vec![],
+      vec![x(1) - x(2)],
+      false,
+    ),
+    // IX-28 pattern 2: sum of two exclusive composite boolean selectors (scan_vbool_lite pattern)
+    (
+      "sum of two exclusive composite boolean selectors",
+      8,
+      vec![
+        (x(1) - x(2)) * (x(1) - x(2) - one()),
+        (x(3) - x(4)) * (x(3) - x(4) - one()),
+        (x(1) - x(2)) * (x(3) - x(4)),
+      ],
+      vec![(x(1) - x(2)) + (x(3) - x(4))],
+      true,
+    ),
+    (
+      "sum of two non-exclusive composite boolean selectors",
+      8,
+      vec![
+        (x(1) - x(2)) * (x(1) - x(2) - one()),
+        (x(3) - x(4)) * (x(3) - x(4) - one()),
+      ],
+      vec![(x(1) - x(2)) + (x(3) - x(4))],
+      false,
+    ),
+    // IX-28 pattern 3: nested one-hot exclusion spanning >18 boolean columns (j182_437 pattern)
+    (
+      "nested one-hot exclusion spanning 22 boolean columns (>CAP 18)",
+      24,
+      {
+        let mut cs: Vec<_> = (1u32..=22).map(boolean).collect();
+        // Split 1..=20 into 4 exclusive groups of 5, each gated by parent x21 or x22;
+        // x21 + x22 = 1 and each group's sum equals its parent's share.
+        cs.push(x(21) * x(22));
+        cs.push(sum_range(1, 10) - x(21));
+        cs.push(sum_range(11, 20) - x(22));
+        cs
+      },
+      vec![x(1) + x(11)],
+      true,
+    ),
+    (
+      "nested one-hot spanning 22 boolean columns without parent exclusion",
+      24,
+      {
+        let mut cs: Vec<_> = (1u32..=22).map(boolean).collect();
+        cs.push(sum_range(1, 10) - x(21));
+        cs.push(sum_range(11, 20) - x(22));
+        cs
+      },
+      vec![x(1) + x(11)],
       false,
     ),
   ];

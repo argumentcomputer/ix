@@ -74,7 +74,7 @@ pub const CANONICAL_IXVM_ALLOWLIST_BLAKE3: &str =
 /// Fallback canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
 /// (Wave 18 Finding 47).
 pub const CANONICAL_IXVM_ROOT_ADDRESS: &str =
-  "72002fa00e6ea121f1b1bae99b301e5a65314f76db06e25e3ef5f55215dc9990";
+  "f03b38245cd784ff72e73909642c76ead990da8d5700b536b5ae8d40c26259b8";
 
 /// Committed `tools/ixvm-c.pin.json` embedded at compile time so Stage 2 key
 /// rotation updates `tools/ixvm-c.pin.json` and auto-syncs `pin.rs`.
@@ -2346,6 +2346,33 @@ mod tests {
         {
           let mut v = base.clone();
           v["certified_bindings_allowlist_count"] = json!(23u64);
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "tampered certified_bindings_allowlist_count=22",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!(22u64);
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "tampered certified_bindings_allowlist_count=30",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!(30u64);
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "tampered certified_bindings_allowlist_count=32",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!(32u64);
           v
         },
         "certified_bindings_allowlist_count",

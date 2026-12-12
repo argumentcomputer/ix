@@ -176,6 +176,7 @@ structure IntPrimEqns (env : Env md) : Prop where
     Red env d (.app (.app (.const intEmodName []) (intLitExpr x)) (intLitExpr y))
       (intLitExpr (x.emod y))
   intPow : ∀ d (x : Int) (n : Nat), n ≤ 16777216 →
+    (x.natAbs > 2 → n > 1 → Nat.shiftRight x.natAbs (16777216 / n) = 0) →
     (env.find? intPowName).isSome = true →
     Red env d (.app (.app (.const intPowName []) (intLitExpr x)) (.lit (.natVal n)))
       (intLitExpr (x ^ n))
@@ -256,7 +257,7 @@ theorem IntPrimEqns.empty : IntPrimEqns (Env.empty : Env md) where
   intMul := fun _ _ _ h => nomatch h
   intEdiv := fun _ _ _ h => nomatch h
   intEmod := fun _ _ _ h => nomatch h
-  intPow := fun _ _ _ _ h => nomatch h
+  intPow := fun _ _ _ _ _ h => nomatch h
   intBmod := fun _ _ _ h => nomatch h
   intBdiv := fun _ _ _ h => nomatch h
 
@@ -295,8 +296,8 @@ theorem IntPrimEqns.weaken {env env' : Env md} (hext : EnvExt env env')
     Red.weaken hext (h.intEdiv d x y (hno intEdivName (by simp [intPrimOpNames]) ▸ hf))
   intEmod := fun d x y hf =>
     Red.weaken hext (h.intEmod d x y (hno intEmodName (by simp [intPrimOpNames]) ▸ hf))
-  intPow := fun d x n hn hf =>
-    Red.weaken hext (h.intPow d x n hn (hno intPowName (by simp [intPrimOpNames]) ▸ hf))
+  intPow := fun d x n hn hbit hf =>
+    Red.weaken hext (h.intPow d x n hn hbit (hno intPowName (by simp [intPrimOpNames]) ▸ hf))
   intBmod := fun d x m hf =>
     Red.weaken hext (h.intBmod d x m (hno intBmodName (by simp [intPrimOpNames]) ▸ hf))
   intBdiv := fun d x m hf =>

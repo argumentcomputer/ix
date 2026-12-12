@@ -225,6 +225,83 @@ theorem decodeWithinPar_eq (limits : Limits) (records : Records) :
 
 end DecodePar
 
+/-- Every prelude role (`Ix.Kernel.preludeShape.flatten`) is pinned to the
+committed default table's address and every selected prelude record matches a
+committed prelude record (`Ix.Kernel.Reader.preludeRecords`), not merely typed
+by shape (`IX-12`). -/
+def checkPreludePinned (table : Ix.Kernel.RoleTable)
+    (preRecords : Array (Address × Ixon.Constant)) : Except Error Unit := do
+  let committedTable ← Ix.Kernel.Reader.defaultTable.mapError .prelude
+  let committedRecords ← Ix.Kernel.Reader.preludeRecords.mapError .prelude
+  if let some role := Ix.Kernel.preludeShape.flatten.find?
+      (fun r => table.addressOf? r != committedTable.addressOf? r) then
+    throw (.prelude s!"prelude role {repr role} is not pinned to the committed default table")
+  let committedMap : RecordStore :=
+    committedRecords.foldl (fun m (a, c) => m.insert a c) {}
+  if let some (address, _) := preRecords.find?
+      (fun (a, c) => committedMap[a]? != some c) then
+    throw (.prelude s!"prelude record {address} does not match the committed prelude records")
+
+/-- Soundness of `checkPreludePinned`: every prelude role binds to the exact
+committed default table address (hence `table.PinnedRoles Ix.Kernel.preludeShape.flatten
+committedTable`), and every selected prelude record matches the committed
+prelude records (`IX-12`). -/
+theorem checkPreludePinned_sound {table : Ix.Kernel.RoleTable}
+    {preRecords : Array (Address × Ixon.Constant)}
+    (h : checkPreludePinned table preRecords = .ok ()) :
+    ∃ committedTable committedRecords,
+      Ix.Kernel.Reader.defaultTable = .ok committedTable ∧
+      Ix.Kernel.Reader.preludeRecords = .ok committedRecords ∧
+      (∀ r ∈ Ix.Kernel.preludeShape.flatten,
+        table.addressOf? r = committedTable.addressOf? r) ∧
+      (∀ p ∈ preRecords.toList,
+        ∃ expected,
+          (committedRecords.foldl (fun (m : RecordStore) (a, c) => m.insert a c) {})[p.1]? = some expected ∧
+          (expected == p.2) = true) := by
+  unfold checkPreludePinned at h
+  cases hd : (Ix.Kernel.Reader.defaultTable : Except String Ix.Kernel.RoleTable) with
+  | error e =>
+    rw [hd] at h
+    simp [Except.mapError, bind, Except.bind] at h
+  | ok committedTable =>
+    rw [hd] at h
+    simp only [Except.mapError, bind, Except.bind] at h
+    cases hp : (Ix.Kernel.Reader.preludeRecords : Except String (Array (Address × Ixon.Constant))) with
+    | error e =>
+      rw [hp] at h
+      simp at h
+    | ok committedRecords =>
+      rw [hp] at h
+      cases hfr : Ix.Kernel.preludeShape.flatten.find?
+          (fun r => table.addressOf? r != committedTable.addressOf? r) with
+      | some role =>
+        rw [hfr] at h
+        simp [throw, throwThe, MonadExceptOf.throw] at h
+      | none =>
+        rw [hfr] at h
+        dsimp only at h
+        let committedMap : RecordStore :=
+          committedRecords.foldl (fun m (a, c) => m.insert a c) {}
+        cases hfp : preRecords.find? (fun (a, c) => committedMap[a]? != some c) with
+        | some entry =>
+          rw [hfp] at h
+          simp [throw, throwThe, MonadExceptOf.throw] at h
+        | none =>
+          refine ⟨committedTable, committedRecords, rfl, rfl, ?_, ?_⟩
+          · intro r hr
+            have hfalse := List.find?_eq_none.mp hfr r hr
+            simpa [bne_iff_ne] using hfalse
+          · intro p hpMem
+            have hfalse := Array.find?_eq_none.mp hfp p (Array.mem_toList_iff.mp hpMem)
+            rcases p with ⟨a, c⟩
+            dsimp only at hfalse
+            cases hm : committedMap[a]? with
+            | none => simp [hm, bne] at hfalse
+            | some expected =>
+              refine ⟨expected, rfl, ?_⟩
+              simp [hm, bne] at hfalse
+              exact hfalse
+
 /-- The order is selected before reading/checking, then subjected to the same
 complete artifact coverage, ownership and uniqueness guards. -/
 def prepareRecordsFor (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
@@ -248,6 +325,7 @@ def prepareRecordsFor (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits
   let pre : Prelude .anon ← (readPrelude table preRecords #[] blobs).mapError .prelude
   (checkPreludeShape pre).mapError .prelude
   (checkFallbackRecursors pre).mapError .prelude
+  checkPreludePinned table preRecords
   let order := match requested with
     | none => Ixon.CheckOrder.wholeEnv table pre constants.toArray
     | some order => order
@@ -289,6 +367,7 @@ def prepareRecordsForPar (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Lim
   let pre : Prelude .anon ← (readPrelude table preRecords #[] blobs).mapError .prelude
   (checkPreludeShape pre).mapError .prelude
   (checkFallbackRecursors pre).mapError .prelude
+  checkPreludePinned table preRecords
   let order := match requested with
     | none => Ixon.CheckOrder.wholeEnv table pre constants.toArray
     | some order => order

@@ -1579,9 +1579,9 @@ private theorem natOpResult_hasFvar_false {c : Key md} {n₁ n₂ : Nat} {out : 
   rw [if_neg h4] at h
   by_cases h5 : c = natPowName
   · rw [if_pos h5] at h
-    by_cases hgt : n₂ > 16777216
-    · rw [if_pos hgt] at h; exact nomatch h
-    · rw [if_neg hgt] at h; obtain rfl := Option.some.inj h; rfl
+    split at h
+    · exact nomatch h
+    · obtain rfl := Option.some.inj h; rfl
   rw [if_neg h5] at h
   by_cases h6 : c = natDivName
   · rw [if_pos h6] at h; obtain rfl := Option.some.inj h; rfl
@@ -1951,8 +1951,8 @@ private theorem reduceNatFastP_closed {prim : PrimEnable} {fuel : Nat} {final : 
               | none => simp only [hrb] at h; exact nomatch h
               | some n₂ =>
                 simp only [hrb] at h
-                have hres : natOpResult c n₁ n₂ = some out := by
-                  rw [← natOpResultFO_eq]; exact SilentM.ok.inj h
+                have hres : natOpResult c n₁ n₂ = some out :=
+                  natOpResultFO_sound (SilentM.ok.inj h)
                 exact natOpResult_hasFvar_false hres
           | none =>
             simp only [hra] at h
@@ -3009,7 +3009,7 @@ private theorem step_reduceNat (hag : EnvAgree final limit env)
             | some n₂ =>
               simp only [hrb] at h
               exact .natOp (isNatBinOp_mem hmem) hst (ih.whnf d a wa hwa) hra
-                (ih.whnf d arg wb hwb) hrb (SilentM.ok.inj h)
+                (ih.whnf d arg wb hwb) hrb (natOpResultExec_sound (SilentM.ok.inj h))
         | none =>
           simp only [hra] at h
           by_cases hadd : ((c == natAddName) && natLitSupportedIdx final limit &&
@@ -3721,12 +3721,26 @@ private theorem step_reducePrimBin2 (hag : EnvAgree final limit env)
               by_cases hb1 : roleEqFO r .intPow = true
               · rw [if_pos hb1] at h
                 obtain rfl : r = .intPow := by rw [roleEqFO_eq, beq_iff_eq] at hb1; exact hb1
-                by_cases hcap : Nat.ble n primCapMax = true
+                by_cases hcap : (Nat.ble n primCapMax &&
+                    (Nat.ble sa.mag 2 || Nat.ble n 1 || Nat.beq (Nat.shiftRight sa.mag (primCapMax / n)) 0)) = true
                 · rw [if_pos hcap] at h
                   obtain rfl := Option.some.inj (SilentM.ok.inj h)
                   rw [mkIntExpr_eq, primIntPow_toInt]
+                  simp only [Bool.and_eq_true, Bool.or_eq_true] at hcap
+                  have hmag : sa.toInt.natAbs = sa.mag := by
+                    unfold SignedNat.toInt
+                    by_cases h0 : sa.mag = 0
+                    · simp [h0]
+                    · cases sa.neg <;> simp [h0]
+                  have hbit : sa.toInt.natAbs > 2 → n > 1 → Nat.shiftRight sa.toInt.natAbs (16777216 / n) = 0 := by
+                    rw [hmag]
+                    intro hm hn
+                    rcases hcap.2 with (h1 | h2) | h3
+                    · exact absurd (Nat.le_of_ble_eq_true h1) (by omega)
+                    · exact absurd (Nat.le_of_ble_eq_true h2) (by omega)
+                    · exact Nat.eq_of_beq_eq_true h3
                   exact .trans hargs
-                    ((hprim.1 hrole).intPow d sa.toInt n (Nat.le_of_ble_eq_true hcap) hfind)
+                    ((hprim.1 hrole).intPow d sa.toInt n (Nat.le_of_ble_eq_true hcap.1) hbit hfind)
                 · rw [if_neg hcap] at h; exact nomatch h
               rw [if_neg hb1] at h
               by_cases hb2 : roleEqFO r .intBmod = true

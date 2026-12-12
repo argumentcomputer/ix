@@ -2990,13 +2990,13 @@ theorem reduceNat_inv {env : Env md} {fuel d : Nat} {e e₂ : Expr md}
         | some n₂ =>
           intro h
           dsimp only at h
-          cases hres : natOpResult c n₁ n₂ with
+          cases hres : natOpResultExec c n₁ n₂ with
           | none => rw [hres] at h; simp [pure, Except.pure] at h
           | some r =>
             rw [hres] at h
             simp only [pure, Except.pure, Except.ok.injEq,
               Option.some.injEq] at h
-            exact h ▸ natOpResult_shape hres
+            exact h ▸ natOpResult_shape (natOpResultExec_sound hres)
         | none => intro h; simp [pure, Except.pure] at h
     · -- the WF-op decline branch never returns a reduct
       split

@@ -9,9 +9,10 @@ committed `fib` closure (`fixtures/ixon-v4/bench-k1`):
 * each kernel limit lowered by its flag and by its variable declines (exit 6) with the message
   naming the limit, its value and source and how to raise it; raised, the object is the default's;
   a malformed value is a usage error (exit 2);
-* the exit statuses through the binary: a decline by a limit removes the stale output it would
-  have replaced (exit 6), `--root` naming nothing and retired `--uncertified` flags are usage
-  errors (exit 2), and certified `--opt` compiles cleanly;
+* the exit statuses through the binary: a decline by a limit preserves any pre-existing output
+  file (never deleting it on failure) and creates no fresh output (exit 6), `--root` naming
+  nothing and conflicting level flags are usage errors (exit 2), and `--opt --shape-only`
+  compiles cleanly;
 * the re-execution is invisible: a success, a decline, a refusal of IxCC's own and a usage error
   give the same exit status, standard output and standard error with it (the default) and without
   it (`IXCC_REEXEC=0` with `LEAN_STACK_SIZE_KB` set by hand), and the closure read from standard
@@ -258,13 +259,16 @@ def suite (dir : FilePath) : IO (Nat × Nat) := do
     check (a.exitCode == b.exitCode && a.stdout == b.stdout && a.stderr == b.stderr)
       s!"{label}: differs with and without the re-execution ({a.exitCode}/{b.exitCode})\n{a.stderr}\n{b.stderr}"
     n := n + 1
-  -- the exit statuses through the binary, and a failure removing the stale output it would have
-  -- replaced, with the re-execution (the first process passes the second's status through)
+  -- the exit statuses through the binary: a failure preserves any pre-existing output file
+  -- (never deleting it) and leaves no newly created output, with the re-execution
   IO.FS.writeFile (dir / "stale.o") "stale"
   let r ← run (compile "stale.o" #["--max-depth", "2"]) plain
-  let left ← (dir / "stale.o").pathExists
-  check (r.exitCode == 6 && !left) s!"a decline by a limit: exit {r.exitCode}, stale output left {left}"
-  n := n + 1
+  let kept ← if ← (dir / "stale.o").pathExists then pure ((← IO.FS.readBinFile (dir / "stale.o")) == "stale".toUTF8) else pure false
+  check (r.exitCode == 6 && kept) s!"a decline by a limit: exit {r.exitCode}, pre-existing output preserved {kept}"
+  let rFresh ← run (compile "fresh-declined.o" #["--max-depth", "2"]) plain
+  let created ← (dir / "fresh-declined.o").pathExists
+  check (rFresh.exitCode == 6 && !created) s!"a decline by a limit (fresh): exit {rFresh.exitCode}, fresh output created {created}"
+  n := n + 2
   let statuses : List (String × Array String × UInt32 × String) :=
     [("--root naming nothing", #["--root", "nosuch"], 2, "cli.root"),
      ("--opt --shape-only certified", #["--opt", "--shape-only", "--stats"], 0, "lir.opt: enabled"),

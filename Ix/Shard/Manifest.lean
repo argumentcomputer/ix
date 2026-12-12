@@ -1,5 +1,7 @@
 module
 public import Ix.Address
+public import Std.Data.HashMap
+public import Std.Data.HashSet
 
 /-! Checked `.ixes` parsing and aggregation-tree planning. -/
 
@@ -229,6 +231,181 @@ do not yet consume the aggregation order. -/
 def parseIxesAllShards (bytes : ByteArray) : Except String (Array (Array Address)) :=
   (parseIxesManifest bytes).map (·.shards)
 
+/-! ## Executable DAG-closure checker & soundness proofs (`IX-18`) -/
+
+/-- Inter-shard dependency adjacency list: for each shard `k < numShards`,
+    the deduplicated list of distinct shards `j ≠ k` owning a constant
+    referenced by `edges` from some constant owned by shard `k`. -/
+def shardDepsOf (numShards : Nat) (owned : Array (Array Address))
+    (edges : Std.HashMap Address (Array Address)) : Array (Array Nat) := Id.run do
+  let mut addrToShard : Std.HashMap Address Nat := {}
+  for k in [:min numShards owned.size] do
+    for a in owned[k]! do
+      addrToShard := addrToShard.insert a k
+  let mut out : Array (Array Nat) := Array.replicate numShards #[]
+  for k in [:min numShards owned.size] do
+    let mut seen : Std.HashSet Nat := {}
+    let mut deps : Array Nat := #[]
+    for a in owned[k]! do
+      for e in edges.getD a #[] do
+        match addrToShard.get? e with
+        | some j =>
+          if j != k && j < numShards && !seen.contains j then
+            seen := seen.insert j
+            deps := deps.push j
+        | none => pure ()
+    out := out.set! k deps
+  return out
+
+/-- Shard-level dependency relation induced by an adjacency list `deps`:
+    shard `i` depends on shard `j` when both are in bounds and `j ∈ deps[i]!.toList`. -/
+def ShardDepRel (deps : Array (Array Nat)) (i j : Nat) : Prop :=
+  i < deps.size ∧ j < deps.size ∧ j ∈ deps[i]!.toList
+
+/-- Non-empty directed path in the shard dependency graph `deps`. -/
+inductive ShardDepPath (deps : Array (Array Nat)) : Nat → Nat → Prop
+  | single {i j : Nat} : ShardDepRel deps i j → ShardDepPath deps i j
+  | step {i j k : Nat} : ShardDepRel deps i j → ShardDepPath deps j k → ShardDepPath deps i k
+
+/-- Decidable rank-certificate check for a shard dependency graph:
+    `rank` has one entry per shard and every inter-shard edge `i → j`
+    (`j ∈ deps[i]`) points to a valid shard with strictly smaller rank
+    (`rank[j]! < rank[i]!`). -/
+def isValidShardRank (deps : Array (Array Nat)) (rank : Array Nat) : Bool :=
+  decide (rank.size = deps.size) &&
+    (List.range deps.size).all fun i =>
+      (deps[i]!).toList.all fun j =>
+        decide (j < deps.size) && decide (rank[j]! < rank[i]!)
+
+theorem isValidShardRank_sound {deps : Array (Array Nat)} {rank : Array Nat}
+    (h : isValidShardRank deps rank = true) :
+    rank.size = deps.size ∧
+      ∀ i j, ShardDepRel deps i j → rank[j]! < rank[i]! := by
+  unfold isValidShardRank at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range] at h
+  refine ⟨h.1, fun i j ⟨hi, _, hmem⟩ => ?_⟩
+  exact (h.2 i hi j hmem).2
+
+theorem shardDepPath_rank_lt {deps : Array (Array Nat)} {rank : Array Nat}
+    (h : isValidShardRank deps rank = true) {i j : Nat}
+    (hpath : ShardDepPath deps i j) : rank[j]! < rank[i]! := by
+  have hlt := (isValidShardRank_sound h).2
+  induction hpath with
+  | single hedge => exact hlt _ _ hedge
+  | step hedge _ ih => exact Nat.lt_trans ih (hlt _ _ hedge)
+
+theorem shardDepRel_acyclic_of_validRank {deps : Array (Array Nat)} {rank : Array Nat}
+    (h : isValidShardRank deps rank = true) (i : Nat) :
+    ¬ ShardDepPath deps i i :=
+  fun hpath => Nat.lt_irrefl _ (shardDepPath_rank_lt h hpath)
+
+theorem shardDepRel_wellFounded_of_validRank {deps : Array (Array Nat)} {rank : Array Nat}
+    (h : isValidShardRank deps rank = true) :
+    WellFounded (fun j i => ShardDepRel deps i j) :=
+  Subrelation.wf (fun hedge => (isValidShardRank_sound h).2 _ _ hedge)
+    (InvImage.wf (fun k => rank[k]!) Nat.lt_wfRel.wf)
+
+/-- Compute the position (rank) of each shard in a topological ordering `order`
+    (dependencies before dependents). -/
+def shardRanksOfOrder (numShards : Nat) (order : Array Nat) : Array Nat := Id.run do
+  let mut rank : Array Nat := Array.replicate numShards numShards
+  for pos in [:order.size] do
+    let k := order[pos]!
+    if k < numShards then
+      rank := rank.set! k pos
+  return rank
+
+/-- Verify that `order` is a valid topological ordering of `deps`:
+    every shard `0 .. deps.size - 1` appears once and every dependency `j` of `i`
+    has strictly smaller rank than `i`. -/
+def isValidShardTopoOrder (deps : Array (Array Nat)) (order : Array Nat) : Bool :=
+  if order.size != deps.size then false
+  else
+    let seen := order.foldl (init := Array.replicate deps.size false) fun s k =>
+      if k < deps.size then s.set! k true else s
+    seen.all id && isValidShardRank deps (shardRanksOfOrder deps.size order)
+
+theorem isValidShardTopoOrder_validRank {deps : Array (Array Nat)} {order : Array Nat}
+    (h : isValidShardTopoOrder deps order = true) :
+    isValidShardRank deps (shardRanksOfOrder deps.size order) = true := by
+  unfold isValidShardTopoOrder at h
+  split at h
+  · cases h
+  · exact (Bool.and_eq_true _ _ |>.mp h).2
+
+/-- Total Kahn topological sort over the shard dependency graph `deps` (where
+    `deps[i]` lists the shards that shard `i` depends on). Returns `some order`
+    (dependencies before dependents) verified by `isValidShardTopoOrder`, or
+    `none` when the inter-shard dependency graph contains a cycle. -/
+def findShardTopoOrder (deps : Array (Array Nat)) : Option (Array Nat) :=
+  let order := Id.run do
+    let n := deps.size
+    let mut indeg : Array Nat := Array.replicate n 0
+    let mut revAdj : Array (Array Nat) := Array.replicate n #[]
+    for i in [:n] do
+      let mut deg := 0
+      for j in deps[i]! do
+        if j < n then
+          deg := deg + 1
+          revAdj := revAdj.modify j (·.push i)
+      indeg := indeg.set! i deg
+    let mut queue : Array Nat := #[]
+    for i in [:n] do
+      if indeg[i]! == 0 then
+        queue := queue.push i
+    let mut out : Array Nat := Array.mkEmpty n
+    let mut head : Nat := 0
+    for _ in [:n] do
+      if head < queue.size then
+        let u := queue[head]!
+        head := head + 1
+        out := out.push u
+        for v in revAdj[u]! do
+          let d := indeg[v]! - 1
+          indeg := indeg.set! v d
+          if d == 0 then
+            queue := queue.push v
+    return out
+  if isValidShardTopoOrder deps order then some order else none
+
+theorem findShardTopoOrder_valid {deps : Array (Array Nat)} {order : Array Nat}
+    (h : findShardTopoOrder deps = some order) :
+    isValidShardTopoOrder deps order = true := by
+  unfold findShardTopoOrder at h
+  dsimp only at h
+  split at h
+  · rename_i hok
+    cases h
+    exact hok
+  · cases h
+
+theorem findShardTopoOrder_acyclic {deps : Array (Array Nat)} {order : Array Nat}
+    (h : findShardTopoOrder deps = some order) (i : Nat) :
+    ¬ ShardDepPath deps i i :=
+  shardDepRel_acyclic_of_validRank
+    (isValidShardTopoOrder_validRank (findShardTopoOrder_valid h)) i
+
+theorem findShardTopoOrder_wellFounded {deps : Array (Array Nat)} {order : Array Nat}
+    (h : findShardTopoOrder deps = some order) :
+    WellFounded (fun j i => ShardDepRel deps i j) :=
+  shardDepRel_wellFounded_of_validRank
+    (isValidShardTopoOrder_validRank (findShardTopoOrder_valid h))
+
+/-- Executable DAG-closure gate for a shard partition given its `owned` constant
+    lists and environment closure edge map: succeeds iff `findShardTopoOrder`
+    produces a verified topological ordering of the inter-shard dependency graph. -/
+def shardPartitionDagOk (numShards : Nat) (owned : Array (Array Address))
+    (edges : Std.HashMap Address (Array Address)) : Bool :=
+  (findShardTopoOrder (shardDepsOf numShards owned edges)).isSome
+
+theorem shardPartitionDagOk_acyclic {numShards : Nat} {owned : Array (Array Address)}
+    {edges : Std.HashMap Address (Array Address)}
+    (h : shardPartitionDagOk numShards owned edges = true) (i : Nat) :
+    ¬ ShardDepPath (shardDepsOf numShards owned edges) i i := by
+  unfold shardPartitionDagOk at h
+  cases hf : findShardTopoOrder (shardDepsOf numShards owned edges) with
+  | none => rw [hf] at h; cases h
+  | some order => exact findShardTopoOrder_acyclic hf i
 
 end Ix.Shard
 end

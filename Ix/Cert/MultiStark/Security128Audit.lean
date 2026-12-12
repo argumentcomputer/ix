@@ -935,7 +935,7 @@ within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log 
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.keyOk_cases
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages
 
@@ -943,7 +943,7 @@ within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log 
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.verifyBatchBytes_pinnedOf
 
-/-- info: 'Ix.Cert.MultiStark.verifyBatchBytes_of_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.verifyBatchBytes_of_pinned' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.verifyBatchBytes_of_pinned
 
@@ -951,7 +951,7 @@ within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log 
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.decodeKey_rawKeyFlagWord
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget
 
@@ -967,6 +967,6 @@ within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log 
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.rowRounds_aiurBoundsOf
 
-/-- info: 'Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true

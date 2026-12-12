@@ -79,6 +79,76 @@ theorem not_consumerFails_of_statements {kA kV : Key} {sysV : System Goldilocks 
   · exact hnot (consumer2_of_leafFacts L (facts pB nB dB hneB hpB hnB hVB hclB)
       (facts pA nA dA hneA hpA hnA hVA hclA))
 
+/-- **Deriving `VmChildStatement` from acceptance, batch policy, and `VmChildHolds` (IX-79).**
+On a deployed IxVM key (`hdecV`, `hchkV`, `hsV`), if an IxVM node `c` is accepted by
+`twoKeyVerifier`, satisfies Ix's batch policy `batchPolicyOk`, and satisfies the base-field
+statement `VmChildHolds`, then all seven conjuncts of `LeafFacts` (`VmChildStatement`) follow
+from acceptance (`leafFacts_of_accepted`) rather than being assumed separately. -/
+theorem vmChildStatement_of_accepted {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {idx : ℕ} (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV) {l : Log ByteAns} {c : ByteNode}
+    (hacc : Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l c)
+    (hpol : batchPolicyOk kV (proofMessagesBytes c.2.2) c.2.2 = true)
+    (hH : VmChildHolds kA kV sysV TV c) :
+    VmChildStatement kA kV sysV TV idx c := by
+  obtain ⟨hrootV, hdecK, hfixed⟩ := vm_key_facts hdecV hchkV hsV
+  intro hV d hcl
+  obtain ⟨G, -, hv⟩ := hacc
+  have hV' : familyIdx kA kV c = some false := hV
+  simp only [twoKeyVerifier, RomVerifier.dispatch, hV', Option.elim, twoKeyVerifiers,
+    Bool.cond_false, fixedNodeVerifier, Bool.and_eq_true, familyGate, decide_eq_true_eq] at hv
+  exact leafFacts_of_accepted hsV hrootV hdecK hfixed hv.2.1 hv.2.2 hpol hcl (hH hV)
+
+/-- **Deriving `ChildSoundAfter` for `VmChildStatement` from `ChildSoundAfter` for
+`VmChildHolds` plus child acceptance and batch policy (IX-79).** When every IxVM child of an
+accepted valid witness is accepted by the verifier and passes `batchPolicyOk`, the soundness
+assumption needs only the base-field statement `VmChildHolds`; the policy and claim conjuncts of
+`LeafFacts` are derived from acceptance via `vmChildStatement_of_accepted`. -/
+theorem childSound_vmChildStatement_of_holds {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx : ℕ}
+    {K : Type} {setup : OracleComp ByteAns K} {Class : AdversaryClass ByteAns K ByteNode}
+    {κ : ℕ → ℝ}
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hC : ChildSoundAfter setup
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
+      Class (VmChildHolds kA kV sysV TV) κ)
+    (hchildAcc : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l n → ∀ c ∈ children l n, IsVmNode kA kV c →
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l c ∧
+      batchPolicyOk kV (proofMessagesBytes c.2.2) c.2.2 = true) :
+    ChildSoundAfter setup
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
+      Class (VmChildStatement kA kV sysV TV idx) κ := by
+  intro A adv Q hQ root hcl
+  refine (prob_mono_of_outcome
+    (E' := fun r l => r.2 = true ∧
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l (root r.1) ∧
+      ∃ c ∈ children l (root r.1), ¬ VmChildHolds kA kV sysV TV c)
+    fun r l hr ⟨hacc, hG, c, hc, hn⟩ => ?_).trans (hC A adv Q hQ root hcl)
+  have hAcc : Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV)
+      l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
+  refine ⟨hacc, hG, c, hc, fun hH => hn ?_⟩
+  intro hV
+  have ⟨hcAcc, hcPol⟩ := hchildAcc l (root r.1) hAcc hG c hc hV
+  exact vmChildStatement_of_accepted hdecV hchkV hsV hcAcc hcPol hH hV
+
 /-- **Depth one from the root's error and the soundness form.** For any recursive system `R`
 whose root has knowledge error `κ₀` and whose children satisfy the soundness form with
 `Holds := VmChildStatement`, Pr[root accepted ∧ `ConsumerFails` at depth one] ≤ `κ₀ Q + κ Q`. -/
@@ -96,6 +166,53 @@ theorem prob_consumerFails_one_le {K : Type} {setup : OracleComp ByteAns K}
       simp only [not_exists, not_and, not_not] at hall
       exact not_consumerFails_of_statements L hall hE⟩) _ _).trans
     (prob_children_not_holds_le h₀ hC adv hQ root hcl)
+
+/-- **Depth one with root `ix_aggr` execution extraction (IX-24).** Genuinely uses both
+`AggregateExecution.execution` (acceptance-bound) and `ChildArgsDecode`: on an accepted
+aggregation root, either the root fails knowledge soundness (`κ₀ Q`), or an accepting
+`MultiStark::ix_aggr` execution witnesses `R.children l (root r.1) = decodedChildren dec cs` and
+every IxVM child satisfies the consumer statement (outside error `κ Q`). -/
+theorem prob_exec_consumerFails_one_le {K : Type} {setup : OracleComp ByteAns K}
+    {R : RecSystem ByteAns ByteNode} {Class : AdversaryClass ByteAns K ByteNode}
+    {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
+    {preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram}
+    {argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp)}
+    {dec : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → ℕ → ByteNode}
+    {childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
+      List ByteNode}
+    (L : IxVMLink kV sysV TV idx)
+    (hDec : ChildArgsDecode preparedA dec childrenOf)
+    (hAgg : AggregateExecution preparedA (IsAggrNode kA kV) R argsOf childrenOf)
+    {κ₀ κ : ℕ → ℝ} (h₀ : RootKnowledgeAfter setup R κ₀)
+    (hC : ChildSoundAfter setup R Class (VmChildStatement kA kV sysV TV idx) κ) {A : Type}
+    (adv : K → OracleComp ByteAns A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → ByteNode) (hcl : Class A adv root) :
+    prob (fun r l => r.2 = true ∧
+        ((IsAggrNode kA kV (root r.1) ∧
+          ¬ ∃ (value : Aiur.SourceValue Ix.Cert.MultiStark.Fp)
+              (heap : Aiur.Heap Ix.Cert.MultiStark.Fp)
+              (cs : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp)),
+              preparedA.ObsFn ixAggrEntry (argsOf (root r.1).2.1) value heap cs ∧
+              R.children l (root r.1) = decodedChildren dec cs) ∨
+         ConsumerFails kA kV idx R.children (root r.1) 1 l))
+      (experiment R.verifier (afterSetup setup adv) root) [] ≤ κ₀ Q + κ Q := by
+  refine (prob_le_add_of_outcome
+    (E₁ := fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
+    (E₂ := fun r l => r.2 = true ∧ R.Good l (root r.1) ∧
+      ∃ c ∈ R.children l (root r.1), ¬ VmChildStatement kA kV sysV TV idx c)
+    fun r l hr ⟨hacc, hbad⟩ => ?_).trans
+      (add_le_add (h₀ A adv Q hQ root) (hC A adv Q hQ root hcl))
+  by_cases hG : R.Good l (root r.1)
+  · rcases hbad with ⟨hAggr, hno⟩ | hF
+    · have hAcc : Accepts R.verifier l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
+      obtain ⟨value, heap, cs, hobs, hch⟩ := hAgg.execution l (root r.1) hAggr hAcc hG
+      rw [hDec _ _ _ _ hobs] at hch
+      exact absurd ⟨value, heap, cs, hobs, hch⟩ hno
+    · refine Or.inr ⟨hacc, hG, ?_⟩
+      by_contra hall
+      simp only [not_exists, not_and, not_not] at hall
+      exact not_consumerFails_of_statements L hall hF
+  · exact Or.inl ⟨hacc, hG⟩
 
 /-- **Soundness of Ix aggregation for the IxVM consumer statement, one aggregation step, under the
 recursive-composition assumption.**
@@ -141,17 +258,10 @@ theorem ix_aggregation_consumer_sound_pcd {vkA vkV : ByteArray} {kA kV : Key}
       (hvV : ComputesByteVerifier
         (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
         (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
-      ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-        (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
-        (dec : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → ℕ → ByteNode)
-        (childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-          List ByteNode)
-        (children : Log ByteAns → ByteNode → List ByteNode)
+      ∀ (children : Log ByteAns → ByteNode → List ByteNode)
         (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
         let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
           hvA hvV children calls
-        ChildArgsDecode preparedA dec childrenOf →
-        AggregateExecution preparedA (IsAggrNode kA kV) R argsOf childrenOf →
         ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℝ),
         ChildSoundAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
@@ -185,7 +295,7 @@ theorem ix_aggregation_consumer_sound_pcd {vkA vkV : ByteArray} {kA kV : Key}
     hcpowA hadmA hpinOkA hmainOkA hplainCA s₀ hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV
     hpinOkV hmainOkV hplainCV
   refine ⟨vA, hvA, vV, hvV, ?_⟩
-  intro preparedA argsOf dec childrenOf children calls R _ _ Class κ hC A adv Q hQ root hcl _
+  intro children calls R Class κ hC A adv Q hQ root hcl _
   have hS : (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default)
       TV).QueryBound (fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
         fixedRootQueries starkModel (sysV.withFixedCommit default) TV) :=
@@ -233,17 +343,10 @@ theorem ix_aggregation_consumer_sound_pcd_formal {vkA vkV : ByteArray} {kA kV : 
       (hvV : ComputesByteVerifier
         (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
         (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
-      ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-        (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
-        (dec : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → ℕ → ByteNode)
-        (childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-          List ByteNode)
-        (children : Log ByteAns → ByteNode → List ByteNode)
+      ∀ (children : Log ByteAns → ByteNode → List ByteNode)
         (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
         let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
           hvA hvV children calls
-        ChildArgsDecode preparedA dec childrenOf →
-        AggregateExecution preparedA (IsAggrNode kA kV) R argsOf childrenOf →
         ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℝ),
         ChildSoundAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R

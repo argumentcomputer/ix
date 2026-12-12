@@ -147,23 +147,35 @@ structure MRCase where
   /-- For a required rejection: text the error must contain, once pinned. -/
   rejectsWith : Option String := none
 
-/-- Cases the program decides against the requirement, by design. Each is a refusal of
+/-- Cases the program decides against the requirement, by design. On IxVM-A each is a refusal of
 something Lean's kernel accepts:
 * `peer-negative/inductive-BadH-honest`: the hand-built block carries no recursor records,
   and the modeled route checks a nested block only with its recursor family
   ("no model advice"; a compiled block always carries them);
 * `eta/control-{eLone,iLone,uLU,loneEta}`: `Lone` and `LU` are members of mutual blocks,
-  where the program grants no structure eta, eta-iota, unit-like conversion or projection,
+  where IxVM-A grants no structure eta, eta-iota, unit-like conversion or projection,
   and refuses the recursors their statements name;
 * `shapes/control-zero-ctor-safety-flip`: an unsafe inductive as the seed, which a typing
-  claim refuses. -/
-def knownDivergences : List (String × String) := [
-  ("peer-negative/inductive-BadH-honest", "a nested block without recursor records has no model"),
-  ("eta/control-eLone", "no structure eta at a mutual block"),
-  ("eta/control-iLone", "no structure eta at a mutual block"),
-  ("eta/control-uLU", "no unit-like conversion at a mutual block"),
-  ("eta/control-loneEta", "no structure eta at a mutual block"),
-  ("shapes/control-zero-ctor-safety-flip", "an unsafe seed")]
+  claim refuses.
+
+On IxVM-C (`useIxvmC = true`), the verified `ProjRec` frontend rewrite (`IxCK/Kernel/Frontend/ProjRec.lean`)
+elaborates projection definitions of modeled 1-constructor structures (`Lone.a`, `Pos.line`) as
+kernel-checked recursor applications:
+* `eta/control-iLone` is no longer a divergence (IxVM-C accepts it, matching Lean's kernel);
+* `eta/iPos` is accepted by delta-unfolding `Pos.line` to the exact same `Pos.rec` application as
+  `match p with | ⟨a, _⟩ => a` (sound in the set-theoretic model; Lean proves the same theorem via
+  `cases p; rfl` rather than `rfl`, while `eta/{ePos,uTag,eAttr}` remain rejected). -/
+def knownDivergences (ixvmC : Bool := false) : List (String × String) :=
+  let base := [
+    ("peer-negative/inductive-BadH-honest", "a nested block without recursor records has no model"),
+    ("eta/control-eLone", "no structure eta at a mutual block"),
+    ("eta/control-uLU", "no unit-like conversion at a mutual block"),
+    ("eta/control-loneEta", "no structure eta at a mutual block"),
+    ("shapes/control-zero-ctor-safety-flip", "an unsafe seed")]
+  if ixvmC then
+    base ++ [("eta/iPos", "ProjRec rewrites Pos.line to Pos.rec (sound; matches IxCK)")]
+  else
+    base ++ [("eta/control-iLone", "no structure eta at a mutual block")]
 
 private def noModel : String := "no model advice for a mutual or nested block"
 private def twoMotives : String := "a recursor of a native block with more than one motive"
@@ -719,8 +731,8 @@ def leanVerdict (leanEnv : Lean.Environment) (decls : List Lean.Declaration) :
     | .error e => return some (← (e.toMessageData {}).toString)
   return none
 
-def MRCase.toCase (c : MRCase) : Except String Tests.Ix.IxVM.Case :=
-  match knownDivergences.lookup c.name with
+def MRCase.toCase (c : MRCase) (ixvmC : Bool := false) : Except String Tests.Ix.IxVM.Case :=
+  match (knownDivergences ixvmC).lookup c.name with
   | some finding =>
     -- Submitted with the program's verdict: the host fails it once that changes.
     Tests.Ix.IxVM.Case.ofClaim
@@ -756,10 +768,12 @@ def cases (leanEnv : Lean.Environment) : IO (Array MRCase) := do
 
 /-- The gate. -/
 def run (leanEnv : Lean.Environment) : IO UInt32 := do
+  let ixvmC ← Tests.Ix.IxVM.useIxvmC
+  let divs := knownDivergences ixvmC
   let cases ← cases leanEnv
   let mut problems := 0
   -- Every listed name must be a case; every case name must be unique.
-  for (n, _) in knownDivergences do
+  for (n, _) in divs do
     unless cases.any (·.name == n) do
       IO.eprintln s!"[ixvm-must-reject] known divergence {n} is not a case"
       problems := problems + 1
@@ -777,12 +791,12 @@ def run (leanEnv : Lean.Environment) : IO UInt32 := do
           {if c.mustAccept then "acceptance" else "rejection"}, but Lean's kernel disagrees"
         problems := problems + 1
   let code ← Tests.Ix.IxVM.runCases "ixvm-must-reject" (circuit := some true)
-    (cases.map fun c _ => c.toCase)
-  let known := cases.filter fun c => knownDivergences.lookup c.name |>.isSome
+    (cases.map fun c _ => c.toCase ixvmC)
+  let known := cases.filter fun c => divs.lookup c.name |>.isSome
   IO.println s!"[ixvm-must-reject] {cases.size} cases; {known.size} known divergences \
     (reported, not failing):"
   for c in known do
-    IO.println s!"  - {c.name} [{(knownDivergences.lookup c.name).getD ""}]: required \
+    IO.println s!"  - {c.name} [{(divs.lookup c.name).getD ""}]: required \
       {if c.mustAccept then "accept" else "reject"} ({c.oracle})"
   return if code == 0 && problems == 0 then 0 else 1
 

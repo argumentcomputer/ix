@@ -1,3 +1,7 @@
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrChecks
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriver
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterAggrExtract
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveLevel
 import IxCK.Kernel.Audit.ClosureManifest
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVM128
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E
@@ -31,10 +35,13 @@ import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.MultiStarkAggrPcd
 
-/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (214 roots)
+/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (260 roots)
 
 Pins the full definitional closure (every definition, inductive, constructor, recursor, and
-statement type — excluding theorem proofs) of the 214 compiled-IxVM end-to-end headline roots across:
+statement type — excluding theorem proofs) of the 260 compiled-IxVM end-to-end headline roots across:
+* `StreamBindings` and `StreamDriver` (per-chip driver bounds from linked FIR evidence),
+* `CompiledIxVMAggrExtract`, `CompiledIxVMOuterAggrExtract` and `CompiledIxVMAggrChecks` (whole-batch witness trees),
+* `CompiledIxVMRecursiveQrom` (single-output shared-QRO composition under child knowledge),
 * `Refine.EndToEnd.CompiledIxVM128` (124-bit single-run and 123-bit two-run compiled IxVM `VSet`
   soundness & `no-False` headlines, default `2^39` and parametric `rowCap ≤ 2^39`),
 * `Refine.EndToEnd.CompiledIxVMAggrE2E` (123-bit depth-`d` compiled-IxVM-in-aggregation PCD
@@ -67,7 +74,7 @@ statement type — excluding theorem proofs) of the 214 compiled-IxVM end-to-end
 * `Refine.EndToEnd.CompiledIxVMOuterExtract` (single-final-proof outer-to-inner recursive knowledge
   extraction for single-hop transparent & `--stark-zk` and shipped 8-hop / all-shapes),
 * `Refine.EndToEnd.NonVacuityWitnesses` (live rotated Stage 2 pin parity & kernel-checked `Nonempty`
-  inhabitation / anti-vacuity witnesses covering all 28 manifest families),
+  inhabitation / anti-vacuity witnesses covering all 35 manifest families),
 * `IxCC.AiurBackend.{PartitionCoherence,BidirectionalClaim,IxVMCert,ConcreteArtifactWitness}`
   (including concrete `by decide` `s6PureVerifyCertManifest` pin witnesses for `s6Slope63` and
   `s6Blake3Linear`),
@@ -89,15 +96,36 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CompiledIxVMClosureManifest
 
-/-- All 214 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
+/-- All 260 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
 3-stage outer STARK/EP1/constructive `LeanTiling2V1`, narrow `CompressWrap`/`FixedHop` refinements
 with kernel-checked table typing, multi-hop up to 8-hop including concrete `NarrowCW`/`NarrowFixedHop`
 wired shipped capstones, single-final-proof outer-to-inner recursive extraction, 4-stage Frontend
 E2E, concrete `FibCert` DLC & `s6PureVerifyCertManifest` pin capstones, Row-11 challenger-buffer
-bounds, `PinnedWeak` 123-bit PCD, unconditional `BatchLogDegLE 23` 64.0b QROM, and post-quantum
+bounds, `PinnedWeak` 123-bit PCD, degree-guarded `BatchLogDegLE 23` 64.0b QROM, and post-quantum
 standard-QRO stack with shipped 1-shard transparent `OuterCompact`, hiding `--stark-zk`
 `OuterZkCompact`, and `Ep1V6Tiling2{Single,Mixed}` / `Ep1V6OuterRec` shapes). -/
 def roots : Array Lean.Name := #[
+  -- Clocked FIR implementations, whole-batch trees, and single-output QRO composition
+  ``IxCC.AiurBackend.StreamBindings.Implementations.sound,
+  ``IxCC.AiurBackend.StreamBindings.Linked.sound,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_implementations,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_implementations,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perChip_of_implementations,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_implementations,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_stream_perChip_of_implementations,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_implementations,
+  ``Refine.EndToEnd.CompiledIxVMAggrExtract.extract,
+  ``Refine.EndToEnd.CompiledIxVMAggrExtract.extract_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.localExecution_of_checkedBatch,
+  ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.layout_of_accepted,
+  ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.known_target,
+  ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.transparent_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.zk_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrChecks.extract_of_checks,
+  ``Refine.EndToEnd.CompiledIxVMAggrChecks.outer_of_frontier,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom_eight,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.eight_hop_sub_one,
   -- Compiled IxVM 124b/123b leaf & two-run headlines
   ``Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124,
   ``Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124_withCap,
@@ -323,7 +351,33 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.MultiStark.BatchLogDeg23.ixVm2p23_4096sh_logDeg23_fixedKeygenBase_stdQro64_uncond,
   ``Ix.Cert.ProgramBridge.outerVerify_tiling2Single_sound_of_outerVerify,
   ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_sound_of_outerCompactStrict,
-  -- Live Rotated Stage 2 Pin Parity & Kernel-Checked Non-Vacuity Witnesses (All 28 Families)
+  -- Shipped Per-Chip IxVM-C End-to-End Capstones (`IX-1` / `IX-6` / `IX-2` / `IX-4` / `IX-5`)
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_handwritten_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMFullQrom.compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMShippedOuterQrom.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip,
+  -- Live Rotated Stage 2 Pin Parity & Kernel-Checked Non-Vacuity Witnesses (All 35 Families)
   ``Refine.EndToEnd.NonVacuityWitnesses.liveIxvmCPinConstants_parity_ok,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_livePinParity_and_sq8ConcreteArtifactWitness,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_certifiedBindings22_subset_and_compiledIxVM128,
@@ -335,6 +389,7 @@ def roots : Array Lean.Name := #[
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_dlcOuterE2E_and_fibDlcWitness,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_outerExtract_finding49_keyAndPinBinding,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_qrom_stack_and_batchLogDeg23,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_stream_and_extraction_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_sq8Coherence_bidirectionalClaim_and_row11
 ]
 
@@ -342,7 +397,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "be2c4eecc9adf0fb07e39f0b3c75892aa6c7d87e0996b60502654e83ae84234e"
+def pinnedDigest : String := "0147d93fd3393eb71962fff90d349b910978480eb594444919bf2e154af4d1a6"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

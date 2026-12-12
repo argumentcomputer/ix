@@ -98,7 +98,7 @@ cargo run --release --locked -p ixvm -- /tmp/ixvm-execution.ixa all
 
 lake -d IxVM exe ixvm export-trace /tmp/ixvm-trace.ixa
 cargo run --release --locked -p ixvm --features parallel --example ixvm_bench -- \
-  /tmp/ixvm-trace.ixa IxVM/IxVM/fixtures/nat-add-comm.ixf witness 1
+  /tmp/ixvm-trace.ixa IxVM_A/IxVM_A/fixtures/nat-add-comm.ixf witness 1
 ```
 
 The last command executes bytecode, generates traces, and proves and verifies
@@ -107,7 +107,7 @@ also work from the root Lake workspace as `lake exe ixvm/ixvm ...`.
 
 ## Current port and CLI integration
 
-The IxVM application is Lean source (`IxVM/IxVM/Source/*.lean`), ported from
+The IxVM application is Lean source (`IxVM_A/IxVM_A/Source/*.lean`), ported from
 Ix revisions `05cc396fc` (the application) and `827550579` (the shared
 libraries); the port generators are retired. The application covers the claim dispatcher, evaluation,
 environment checking, reveal, membership and role-binding claims. Every

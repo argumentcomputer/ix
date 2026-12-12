@@ -52,10 +52,24 @@ namespace Tests.Ix.IxVM
 
 open IxVM.ClaimHarness
 
-/-- The Aiur-authored IxVM-A claim artifact the suites execute: `$IX_AIUR_ARTIFACT`,
-or the checkout's cached IxVM-A export. -/
-def programArtifact : IO String :=
-  return (← Ix.Cli.FormalAiur.targetPathWithPin default .ixvm (forceIxvmA := true)).1
+/-- Environment variable selecting the IxVM backend exercised by the test harness:
+`"ixvm-a"` (default, handwritten Aiur IxVM-A) or `"ixvm-c"` (certified compiled IxVM-C, `IX-42`). -/
+def harnessBackendVar : String := "IX_IXVM_HARNESS_BACKEND"
+
+/-- True when `$IX_IXVM_HARNESS_BACKEND=ixvm-c` selects the shipped compiled IxVM-C artifact. -/
+def useIxvmC : IO Bool := do
+  match (← IO.getEnv harnessBackendVar).map (·.trimAscii.toString) with
+  | none | some "" | some "ixvm-a" => return false
+  | some "ixvm-c" => return true
+  | some other =>
+    throw (IO.userError s!"{harnessBackendVar}: unsupported backend '{other}' (expected 'ixvm-a' or 'ixvm-c')")
+
+/-- The IxVM claim artifact the suites execute: when `$IX_IXVM_HARNESS_BACKEND=ixvm-c`, the
+certified compiled IxVM-C artifact; otherwise `$IX_AIUR_ARTIFACT` or the checkout's cached IxVM-A
+export. -/
+def programArtifact : IO String := do
+  let ixvmC ← useIxvmC
+  return (← Ix.Cli.FormalAiur.targetPathWithPin default .ixvm (forceIxvmA := !ixvmC)).1
 
 /-- The Rust host that executes the cases (`ixvm-proof test`):
 `$IX_AIUR_HOST`, or the checkout's release build, built when missing. -/
@@ -412,6 +426,8 @@ structure Runner where
   dir : System.FilePath
   artifact : String
   host : String
+  /-- True when running against the compiled IxVM-C backend (`IX_IXVM_HARNESS_BACKEND=ixvm-c`). -/
+  ixvmC : Bool := false
   /-- Circuit-verdict mode: the host checks every assertion. -/
   circuit : Bool := false
   jobs : Nat
@@ -469,6 +485,11 @@ def Runner.add (r : Runner) (c : Case) : IO Unit := do
       let handle ← IO.FS.Handle.mk path .write
       handle.write Ix.AiurInvocation.casesHeader
       pure { path, handle, cases := 0, size := 0 }
+  let c := if r.ixvmC then
+      -- Under compiled IxVM-C (`IX-42`), preserve exact accept/reject verdicts while stripping
+      -- IxVM-A-specific assertion messages, function names, and IxVM-A FFT cost pins.
+      { c with rejectsWith := none, exercises := none, expectedFftCost := none, maxFftCost := none }
+    else c
   file.handle.write c.encode
   let fftPins := match c.expectedFftCost with
     | some cost => file.fftPins.push (c.label, cost, true)
@@ -496,6 +517,7 @@ peak memory for giant suites. -/
 def withRunner (suite : String) (body : Runner → IO Unit) (jobs : Nat := 2)
     (limit : Nat := 64_000_000) (maxCases : Nat := 10_000) (circuit : Option Bool := none) :
     IO UInt32 := do
+  let ixvmC ← useIxvmC
   let artifact ← programArtifact
   let host ← programHost
   -- The circuit verdict unless the environment asks for plain execution.
@@ -510,9 +532,9 @@ def withRunner (suite : String) (body : Runner → IO Unit) (jobs : Nat := 2)
     let labels ← IO.mkRef {}
     let broken ← IO.mkRef 0
     let r : Runner := {
-      suite := suite, dir := dir, artifact := artifact, host := host, circuit := circuit,
-      jobs := jobs, limit := limit, maxCases := maxCases, current := current, tasks := tasks,
-      labels := labels, broken := broken }
+      suite := suite, dir := dir, artifact := artifact, host := host, ixvmC := ixvmC,
+      circuit := circuit, jobs := jobs, limit := limit, maxCases := maxCases, current := current,
+      tasks := tasks, labels := labels, broken := broken }
     try body r catch e => r.fail s!"building the cases failed: {e}"
     r.flush
     let mut failed := 0
@@ -525,8 +547,9 @@ def withRunner (suite : String) (body : Runner → IO Unit) (jobs : Nat := 2)
       if circuit then
         match circuitAcknowledgement out.stdout with
         | some 0 =>
-          failed := failed + 1
-          IO.eprintln s!"[{suite}] {path}: the host enabled no deferred assertion"
+          if !ixvmC then
+            failed := failed + 1
+            IO.eprintln s!"[{suite}] {path}: the host enabled no deferred assertion"
         | some _ => pure ()
         | none =>
           failed := failed + 1

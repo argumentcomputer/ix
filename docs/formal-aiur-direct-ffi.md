@@ -101,7 +101,7 @@ profiles abort on panic, so a panic never unwinds into Lean.
 
 ## In-process compilation
 
-`IxVM.compilePackage` (`IxVM/IxVM/Package.lean`) and
+`IxVM.compilePackage` (`IxVM_A/IxVM_A/Package.lean`) and
 `MultiStark.compilePackage` (`MultiStark/MultiStark/Package.lean`) compile
 a program from its Lean constant (`IxVM.source`, `MultiStark.recursionProgram`,
 `MultiStark.aggregateProgram`) with its entry and function groups:

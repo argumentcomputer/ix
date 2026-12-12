@@ -510,7 +510,8 @@ def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
     ("Release05ClosureManifest",
       "Ix/Cert/Security/ClosureManifest.lean",
       #[
-        ("Ix.Cert.Security.SecurityAudit", "Ix/Cert/Security/SecurityAudit.lean")
+        ("Ix.Cert.Security.SecurityAudit", "Ix/Cert/Security/SecurityAudit.lean"),
+        ("Ix.Cert.Security.GuardedField", "Ix/Cert/Security/GuardedField.lean")
       ]),
     ("PipelineClosureManifest",
       "IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean",

@@ -179,6 +179,7 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit)
           verifier rejects the proof ({e}), which the Lean and Rust verifiers accept")
       if ← qrom64Ref.get then
         checkBatchQrom64 label key claims proof
+        IO.println "  note: --qrom64 verified active trace log-degree and preprocessed-height caps (≤ 2^23) in Lean"
     | false, some e =>
       throw (IO.userError s!"{label}: the Lean verifier rejects the proof (the Rust verifier: {e})")
     | false, none =>
@@ -219,6 +220,7 @@ def checkProduction (label : String) (key claims proof : ByteArray) (production 
       proof, which the pure-Lean production verifier accepts")
   if ← qrom64Ref.get then
     checkBatchQrom64 label key claims proof
+    IO.println "  note: --qrom64 verified active trace log-degree and preprocessed-height caps (≤ 2^23) in Lean"
   IO.println productionNotice
 
 
@@ -443,14 +445,6 @@ initialize outerCheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
 /-- Install the outer verifier this program runs. -/
 def installOuter (c : OuterChecker) : IO Unit := outerCheckerRef.set (some c)
 
-/-- The Lean `64.0`-bit QROM outer verifier this program runs under `--qrom64`, installed at
-startup (`installOuterQrom64`, `Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64`). -/
-initialize outerQrom64CheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
-
-/-- Install the Lean `64.0`-bit QROM outer verifier (per-preset active trace log-degree caps:
-`balanced ≤ 2^22/2^21`, `fast ≤ 2^24/2^23`, `compact ≤ 2^19/2^18`). -/
-def installOuterQrom64 (c : OuterChecker) : IO Unit := outerQrom64CheckerRef.set (some c)
-
 /-- The Lean key check of an outer key: hiding or not, the outer FRI profile's name, the key
 and the outer system's fixed traces (`Ix.Cert.MultiStark.OuterCompact.outerKeyChecks`). -/
 abbrev OuterKeyChecker := Bool → String → ByteArray → ByteArray → Bool
@@ -578,12 +572,8 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
         throw (IO.userError s!"{label}: the wide outer claim does not match expected entry index \
           {expectedEntry} and the inner key and statement digests ix verify computed")
     | none =>
-      let some claimCheck ← outerClaimCheckerRef.get
-        | throw (IO.userError s!"{label}: this program has no Lean outer claim check; \
-            pass --{rustFlag} to verify with the Rust verifier alone")
-      unless claimCheck claims innerVk stmt do
-        throw (IO.userError s!"{label}: the outer claim does not carry the inner key and statement \
-          digests ix verify computed")
+      throw (IO.userError s!"{label}: refusing outer proof without pinned lean-tiling2-v1 metadata \
+        or expected wide entry index (legacy unpinned outerClaimOkCompat fallback removed, IX-81)")
   let some check ← outerCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean outer verifier; \
         pass --{rustFlag} to verify with the Rust verifier alone")

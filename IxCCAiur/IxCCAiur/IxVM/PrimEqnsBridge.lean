@@ -1882,9 +1882,9 @@ theorem intPrimEqns_of_primEqnEnv {env : Env .anon} (h : PrimEqnEnv env) :
     rw [intLitExpr_eq x, intLitExpr_eq y, intLitExpr_eq (x.ediv y)]; exact h.intEdiv d x y
   intEmod := fun d x y _ => by
     rw [intLitExpr_eq x, intLitExpr_eq y, intLitExpr_eq (x.emod y)]; exact h.intEmod d x y
-  intPow := fun d x n hn _ => by
+  intPow := fun d x n hn hbit _ => by
     rw [intLitExpr_eq x, intLitExpr_eq (x ^ n)]
-    exact h.intPow d x n (Nat.le_trans hn (by decide))
+    exact h.intPow d x n (Nat.le_trans hn (by decide)) hbit
   intBmod := fun d x m _ => by
     rw [intLitExpr_eq x, intLitExpr_eq (x.bmod m)]; exact h.intBmod d x m
   intBdiv := fun d x m _ => by
@@ -1951,7 +1951,7 @@ theorem primEqnEnv_lift_thmBlind {env env' : Env .anon}
   intMul := fun d x y => Rules.redND_to_red hx (h.intMul d x y)
   intEdiv := fun d x y => Rules.redND_to_red hx (h.intEdiv d x y)
   intEmod := fun d x y => Rules.redND_to_red hx (h.intEmod d x y)
-  intPow := fun d x n hn => Rules.redND_to_red hx (h.intPow d x n hn)
+  intPow := fun d x n hn hbit => Rules.redND_to_red hx (h.intPow d x n hn hbit)
   intBmod := fun d x m => Rules.redND_to_red hx (h.intBmod d x m)
   intBdiv := fun d x m => Rules.redND_to_red hx (h.intBdiv d x m)
   strOpStored := fun r hr =>

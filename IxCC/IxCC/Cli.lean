@@ -26,7 +26,8 @@ ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -
     [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]
     [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine|--stdin] [--stack BYTES] [--region BYTES]]
 ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE
-    [--stdin] [--bignat-lib FILE] [-o OUT.o] [--signatures FILE] [--stats]
+    [--stdin] [--uncertified|--replay-only] [--bignat-lib FILE] [--expect-bignat-digest ADDR]
+    [-o OUT.o] [--signatures FILE] [--stats]
 ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]
     [--expect-target ADDR] [--expect-env ADDR] [--stats]
 ```
@@ -43,7 +44,8 @@ so the command line and `compile` agree byte for byte by construction (`tests-pu
 The hints are derived inside `compile`, the seed-closure check runs on every compile, and a
 program that selects zero RC and whose contract recheck refuses is rejected (exit 3), never
 compiled as immortal. Without `--exe` only `check` runs. Several `--root`s, a sidecar, a given
-certificate, `--opt`, or `--bignat` take the certified paths below, which are not `compile`.
+certificate, `--opt`, `--stdin`, or `--bignat` take the general CLI paths below, which are not
+`Compile.compile` (with `--bignat` requiring explicit `--uncertified` / `--replay-only`).
 
 `compile` runs ingress, `produce` and `Recheck.run` and writes the ELF
 object: `cx_<root>` for each root (the sidecar's names; every sidecar root
@@ -142,27 +144,41 @@ decline: an object and certificate made under raised limits are the ones the def
 give, and a verifier under lower ones declines (exit 6), it does not reject. IxCC's own limits
 (its decoder's caps, its consumer budget) are not settings yet.
 
-**All or nothing.** A run computes everything first (the object, the executable, the
-certificate text, the signatures, what it prints), then writes each file to a temporary file
-beside it and renames them all into place (`commit`). A run that fails at any point after its
-command line parsed writes none of its files and removes the ones it would have replaced (`-o`,
-`--exe`, `--emit-cert`, `--signatures`; `removeOutputs`: regular files and symbolic links only),
-so no stale or partial output survives a failure; so does a run whose second process
+**All or nothing (preserving pre-existing files on failure).** A run computes everything first
+(the object, the executable, the certificate text, the signatures, what it prints), then writes
+each file to a temporary file beside it and renames them all into place (`commit`). A run that
+fails at any point writes none of its files and removes only temporary files or outputs newly
+created by this run (`removeOutputs`, given `existingOutputs` snapshotted before execution;
+regular files and symbolic links only): pre-existing files at `-o`, `--exe`, `--emit-cert`, or
+`--signatures` are **never deleted on failure**. The same applies when the second process
 (`IxCC.Cli.Main`) dies by a signal. A malformed command line or kernel-limit setting (exit 2
 before anything runs) touches no file. No two outputs may name the same file, and no output may
 name an input (a usage error).
 
-**Certified `--opt` and lib-pinned `--bignat` modes.** `--uncertified` has been retired
-and is refused as a usage error:
-- `--opt` validates `Lir` SSA optimization via `OptReplay` (`"ixcc/opt-cert/1"` or
-  `"ixcc/rc-opt-cert/1"`, lowering `1` or `3`, pass policy `2`, zero `uncertifiedPolicyBit`).
-- `--bignat` (with or without `--opt`) compiles Phase 4 arbitrary-precision `Nat` via
-  `BigNatReplay` (`"ixcc/bignat-cert/1"`, lowering `4`, pass policy `1 | uncertifiedPolicyBit`
-  or `2 | uncertifiedPolicyBit` until end-to-end `Fir/Cfg → Lir` refinement through
-  `Rt.BigNat.lowerRepBig` is formally proved). `check-cert` and `verify-exe` **fail closed
-  by default** on `"ixcc/bignat-cert/1"` unless the verifier explicitly supplies a trusted
-  `--bignat-lib FILE` or `--expect-bignat-digest ADDR` (64 hex digits), blocking untrusted
-  self-referential embedded-library forgery. `--bignat-lib FILE` loads a pre-frozen
+**Certification levels, `--opt`, `--stdin`, and lib-pinned `--bignat` modes.** `compile` and
+`verify-exe` default to `--certified` / `--grounded` (fail-closed); conflicting level flags
+(e.g. `--certified --uncertified`) are rejected as usage errors:
+- `--certified` / `--grounded` (default): replay + HOOK (a) shape + HOOK (b) kernel-meaning
+  grounding. Covers single-root plain executables (zero-RC / plain-RC without `--opt`,
+  `--bignat`, or `--machine`) and single-root `--stdin` `ByteArray` executables (zero-RC /
+  plain-RC, with or without `--opt`, via Route M + Array `checkArtifactGroundedBytes`; note
+  that full EP1 cryptographic-verifier soundness still requires the consumer-side `E_thm`
+  statement/bridge outside the standalone ELF). Refuses `--bignat`, `--machine`, plain `--opt`,
+  multi-root compiles, and any ungrounded program.
+- `--shape-only` / `--strict-shape`: replay + HOOK (a) shape only (eliminates the stuck-source
+  escape; HOOK (b) grounding is NOT run — kernel meaning is not established). Covers plain
+  `--opt` (`OptReplay`, `"ixcc/opt-cert/1"` or `"ixcc/rc-opt-cert/1"`, lowering `1` or `3`,
+  pass policy `2`, zero `uncertifiedPolicyBit`), `--machine`, and multi-root builds; refuses
+  `--bignat`.
+- `--uncertified` / `--replay-only`: mandatory certificate replay only (neither HOOK (a) shape
+  nor HOOK (b) grounding is enforced; stuck-source escape present). Required for `--bignat`
+  (with or without `--opt`), which compiles Phase 4 arbitrary-precision `Nat` via `BigNatReplay`
+  (`"ixcc/bignat-cert/1"`, lowering `4`, pass policy `1 | uncertifiedPolicyBit` or
+  `2 | uncertifiedPolicyBit`, where end-to-end `Fir/Cfg → Lir` refinement through
+  `Rt.BigNat.lowerRepBig` is unproved). `check-cert` and `verify-exe` **fail closed by default**
+  on `"ixcc/bignat-cert/1"` and require both explicit `--uncertified` / `--replay-only` and a
+  trusted `--bignat-lib FILE` or `--expect-bignat-digest ADDR` (64 hex digits), blocking
+  untrusted self-referential embedded-library forgery. `--bignat-lib FILE` loads a pre-frozen
   `"ixcc/bignat-bootstrap/1"` or pre-compiled `"ixcc/bignat-compiled/1"` library JSON
   (under `compile --bignat`, falling back to `IX_BIGNAT_LIB` or on-demand freezing via `ix`).
 
@@ -234,7 +250,7 @@ structure Options where
   /-- `--embed-cert`: package a hardened `.ix.cert` trailer into `--exe`. -/
   embedCert : Bool := false
   /-- `--cert-mode 01|02`: `.ix.cert` packaging mode (`0x01` replay, default;
-  `0x02` succinct envelope with `CertMode02Payload`). -/
+  `0x02` replay-backed envelope with `CertMode02Payload`, no succinct proof yet). -/
   certMode : UInt8 := X86.Exe.Cert.modeRecheck
   certModeExplicit : Bool := false
   /-- Executable path for `ixcc verify-exe FILE`. -/
@@ -268,7 +284,8 @@ def usage : String :=
     "      [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
     "      [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine|--stdin] [--stack BYTES] [--region BYTES]]",
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
-    "      [--stdin] [--bignat-lib FILE] [--expect-bignat-digest ADDR] [-o OUT.o] [--signatures FILE] [--stats]",
+    "      [--stdin] [--uncertified|--replay-only] [--bignat-lib FILE] [--expect-bignat-digest ADDR]",
+    "      [-o OUT.o] [--signatures FILE] [--stats]",
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
     "      [--expect-target ADDR] [--expect-env ADDR]",
@@ -276,7 +293,8 @@ def usage : String :=
     "dump levels: lam anf fir cfg lir xv xl all",
     "certification levels (compile and verify-exe; recorded in .ix.cert trailers):",
     "  --certified / --grounded (DEFAULT): replay + HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2",
-    "      grounding (fail-closed; refuses --bignat, --opt, --machine, and ungrounded programs);",
+    "      grounding (fail-closed; refuses --bignat, plain --opt, --machine, multi-root, and ungrounded",
+    "      programs; covers single-root plain and --stdin ByteArray executables);",
     "  --shape-only / --strict-shape: replay + HOOK (a) shape only (eliminates the stuck-source escape;",
     "      grounding not run — kernel meaning not established; refuses --bignat);",
     "  --uncertified / --replay-only: mandatory certificate replay only (neither shape nor grounding",
@@ -284,13 +302,14 @@ def usage : String :=
     "--opt runs certified validated Lir SSA optimization (OptReplay, ixcc/opt-cert/1 or ixcc/rc-opt-cert/1);",
     "--bignat runs lib-pinned partial-replay arbitrary-precision Nat compilation (BigNatReplay,",
     "      ixcc/bignat-cert/1; front+back replayed, lowerRepBig refinement unproved; requires",
-    "      --uncertified / --replay-only; check-cert and verify-exe fail closed without --bignat-lib or",
-    "      --expect-bignat-digest);",
+    "      --uncertified / --replay-only on compile, check-cert, and verify-exe; check-cert and",
+    "      verify-exe also fail closed without --bignat-lib or --expect-bignat-digest);",
     "--embed-cert records the certification level in .ix.cert and writes the executable only once",
     "      verify-exe's verifier accepts its bytes at that level; verify-exe refuses downgrades below",
     "      the requested or embedded level; --expect-target/--expect-env ADDR (64 hex digits) reject another",
     "outputs (-o, --exe, --emit-cert, --signatures) are written together once everything is computed;",
-    "      a failed run writes none and removes the files they name",
+    "      a failed run writes none and preserves pre-existing files (removing only files newly created",
+    "      by the failed run)",
     "kernel limits (compile, check-cert, verify-exe): --max-records N --max-blobs N --max-total-bytes N",
     "      --max-record-bytes N --max-record-univ-nodes N --max-depth N --workers N --level-budget N",
     "      (else IX_KERNEL_MAX_RECORDS, ..., IX_KERNEL_LEVEL_BUDGET); a decline by one exits 6",
@@ -423,10 +442,13 @@ def parse : List String → Except String Options
       if o.certModeExplicit && !o.embedCert then throw "--cert-mode applies to --embed-cert"
       if o.opt && cmd == "check-cert" then throw "--opt applies only to compile"
       if o.opt && o.cert.isSome then throw "cannot combine --opt with --cert"
-      if o.certLevelExplicit && cmd == "check-cert" then
-        throw "--certified, --shape-only, and --uncertified apply to compile and verify-exe"
+      if o.certLevelExplicit && o.certLevel != .replayOnly && cmd == "check-cert" then
+        throw "--certified and --shape-only apply to compile and verify-exe (check-cert accepts only --uncertified / --replay-only for BigNat replay)"
       if cmd == "compile" && o.certLevel != .replayOnly && o.bignat then
         throw s!"{o.certLevel.render} mode refuses --bignat (BigNat lowering lacks a source-to-object soundness proof; pass --uncertified / --replay-only)"
+      if o.certLevel != .replayOnly && (o.bignatLib.isSome || o.expectBigNatDigest.isSome) then
+        throw s!"{o.certLevel.render} mode refuses --bignat-lib or --expect-bignat-digest \
+          (BigNat lowering lacks a source-to-object soundness proof; pass --uncertified / --replay-only)"
       if cmd == "compile" && o.certLevel == .grounded && o.opt && !o.stdin then
         throw "default --certified (grounded) refuses --opt on plain executables (pass --shape-only or --uncertified)"
       if cmd == "compile" && o.certLevel == .grounded && o.machine then
@@ -544,10 +566,10 @@ def readInputs (o : Options) : ExceptT Err IO (ByteArray × Lean.Json × ByteArr
     | .error e => throw { stage := .ingress, code := "hints", message := s!"{eqs}: {e}" }
   pure (bytes, json, text.toUTF8)
 
-/-- A certified CLI certificate: zero-RC (`ixcc/cert/1`), plain-RC (`ixcc/rc-cert/2`),
-certified `--opt` zero-RC (`ixcc/opt-cert/1`), certified `--opt` plain-RC
-(`ixcc/rc-opt-cert/1`), or certified `--bignat` (`ixcc/bignat-cert/1`, with or
-without `--opt`). -/
+/-- A CLI certificate: zero-RC (`ixcc/cert/1`), plain-RC (`ixcc/rc-cert/2`),
+validated `--opt` zero-RC (`ixcc/opt-cert/1`), validated `--opt` plain-RC
+(`ixcc/rc-opt-cert/1`), or lib-pinned partial-replay `--bignat` (`ixcc/bignat-cert/1`,
+with or without `--opt`; requires `--uncertified` / `--replay-only`). -/
 inductive CliCert where
   | zeroRc (cert : Cert)
   | plainRc (cert : RcReplay.Cert)
@@ -975,10 +997,23 @@ def removeFileIfAny (f : FilePath) : IO Unit := do
       try IO.FS.removeFile f catch _ => pure ()
   | .error _ => pure ()
 
-/-- Remove the files a run of `o` would have written (`Options.outputs`): a failed run leaves none
-of them, stale or partial. -/
-def removeOutputs (o : Options) : IO Unit := do
-  for f in o.outputs do removeFileIfAny f
+/-- Return the subset of `o.outputs` that already exist on disk (including regular files and
+symbolic links) before a run begins. -/
+def existingOutputs (o : Options) : IO (List FilePath) := do
+  let mut found : List FilePath := []
+  for f in o.outputs do
+    match ← f.symlinkMetadata.toBaseIO with
+    | .ok _ => found := f :: found
+    | .error _ => pure ()
+  return found.reverse
+
+/-- Remove only the files in `o.outputs` that did not already exist before the run
+(`preExisting`). Pre-existing files are never deleted when a run fails or is interrupted. -/
+def removeOutputs (o : Options) (preExisting : List FilePath) : IO Unit := do
+  let preserveKeys := preExisting.map pathKey
+  for f in o.outputs do
+    unless preserveKeys.contains (pathKey f) do
+      removeFileIfAny f
 
 def writeOutput (f : FilePath) (out : Output) : IO Unit := do
   IO.FS.writeBinFile f out.bytes
@@ -988,25 +1023,33 @@ def writeOutput (f : FilePath) (out : Output) : IO Unit := do
                            other := { read := true, execution := true } }
 
 /-- Write `outs` all or nothing: each to a temporary file beside it, then each renamed into
-place; if any write or rename fails, every temporary file and every one of `outs` is removed
-(`cli.write`, a usage error). -/
-def commit (outs : List Output) : ExceptT Failure IO Unit := do
+place; if any write or rename fails, every temporary file and every newly created output (not
+in `preExisting`) is removed (`cli.write`, a usage error). Pre-existing files are never deleted
+on failure. -/
+def commit (outs : List Output) (preExisting : List FilePath := []) : ExceptT Failure IO Unit := do
   if outs.isEmpty then return
+  let preserveKeys := preExisting.map pathKey
   let pid ← IO.Process.getPID
   let stamp ← IO.monoNanosNow
   let tmp := fun (out : Output) => FilePath.mk s!"{out.path}.tmp.{pid}.{stamp}"
-  let fail : FilePath → IO.Error → ExceptT Failure IO Unit := fun f e => do
+  let cleanupTmp : IO Unit := do
     for out in outs do removeFileIfAny (tmp out)
-    for out in outs do removeFileIfAny out.path
-    failure .usage (cliErr "cli.write" s!"{f}: {e}")
   for out in outs do
     match ← (writeOutput (tmp out) out).toBaseIO with
     | .ok () => pure ()
-    | .error e => fail out.path e
+    | .error e =>
+      cleanupTmp
+      failure .usage (cliErr "cli.write" s!"{out.path}: {e}")
+  let mut renamed : List FilePath := []
   for out in outs do
     match ← (IO.FS.rename (tmp out) out.path).toBaseIO with
-    | .ok () => pure ()
-    | .error e => fail out.path e
+    | .ok () => renamed := out.path :: renamed
+    | .error e =>
+      cleanupTmp
+      for f in renamed do
+        unless preserveKeys.contains (pathKey f) do
+          removeFileIfAny f
+      failure .usage (cliErr "cli.write" s!"{out.path}: {e}")
 
 /-- What a run writes and prints on standard output, computed before anything is written. -/
 structure Plan where
@@ -1366,6 +1409,9 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
   if let some l := Src.Table.wordHintLine hints then IO.eprintln l
   let mut outputs : Array Output := #[]
   let mut stdout : Array String := #[]
+  if o.command == "check-cert" && o.certLevel != .replayOnly && (cliCert matches .bigNat _) then
+    failure .rejected (Exe.err "exe.cert.bignat"
+      "check-cert refuses BigNat certificates without explicit --uncertified / --replay-only")
   if o.command == "compile" then
     match o.certLevel with
     | .grounded =>
@@ -1487,12 +1533,14 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
 
 /-- `compile`, `check-cert`, and `verify-exe`, the kernel under `limits`: everything computed
 (`compilePlan`, `verifyPlan`), then written all or nothing (`commit`) and printed. A failure
-writes nothing and removes the files the run would have written (`removeOutputs`). -/
+writes nothing and removes only outputs newly created by this run (`removeOutputs`), preserving
+any pre-existing files. -/
 def executeWith (o : Options) (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     ExceptT Failure IO Unit := do
+  let preExisting ← existingOutputs o
   let plan ← tryCatch (if o.command == "verify-exe" then verifyPlan o limits else compilePlan o limits)
-    fun f => do removeOutputs o; throw f
-  commit plan.outputs.toList
+    fun f => do removeOutputs o preExisting; throw f
+  commit plan.outputs.toList preExisting
   for l in plan.stdout do IO.println l
 
 /-- `executeWith`, its failure as its error alone. -/
@@ -1525,6 +1573,7 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln s!"ixcc: {e}\n{usage}"
     return Outcome.usage.exitCode
   | .ok o =>
+    let preExisting ← existingOutputs o
     try
       let settings ← match ← settingsOf o with
         | .ok s => pure s
@@ -1541,7 +1590,7 @@ def main (args : List String) : IO UInt32 := do
         | none => return f.outcome.exitCode
     catch e =>
       try IO.eprintln s!"ixcc: internal error: {e}" catch _ => pure ()
-      removeOutputs o
+      removeOutputs o preExisting
       return Outcome.internal.exitCode
 
 end IxCC.Cli

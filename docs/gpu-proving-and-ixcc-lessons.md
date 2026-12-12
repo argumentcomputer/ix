@@ -68,13 +68,13 @@ This document records hard-won performance, memory-safety, build-time, and sound
 - **Impact:** Fixing these dropped `PolyFunSpecialize` (`polySpec`) **62.6×** (`99.9s → 1.60s`), `DeadFieldErase` **15.1×** (`30.8s → 2.0s`), `SplitFastpath` to `42ms`, and total `link-env` lowering **15.9×** (`135s → 8.5s`).
 
 ### 3.2 Always Use Parallel 32-Core `exportPreparedPlanTimedIO`
-- Both `IxCCAiur/Driver.lean` (`compileTypedPackageCertifiedIO`) and `Aiur/Aiur/Trace/Export.lean` (`exportPlanParallelWithEncoding`) must delegate to `Aiur.Trace.exportPreparedPlanTimedIO` (parallel `Grouping.compile` + largest-first `IO.asTask` `checkChipEnables` + `Array`-backed `replays`) rather than single-threaded `exportPreparedPlanWithEncoding`.
+- Both `IxCCAiur/IxCCAiur/Driver.lean` (`compileTypedPackageCertifiedIO`) and `Aiur/Aiur/Trace/Export.lean` (`exportPlanParallelWithEncoding`) must delegate to `Aiur.Trace.exportPreparedPlanTimedIO` (parallel `Grouping.compile` + largest-first `IO.asTask` `checkChipEnables` + `Array`-backed `replays`) rather than single-threaded `exportPreparedPlanWithEncoding`.
 
 ### 3.3 Preventing False-Positive `BigNat` Taint (`PolyShapeInfer`)
 - Exclude bounded-small `Nat` primitives (`0 < m && m <= natLimit56` for `.natMod`, `m < natLimit56` for `.natLand`) and dead non-field intrinsic bodies (e.g. `Blake3Linear`) when inferring polymorphic `BigNat` datatypes in `inferBigPolyDatas`. Otherwise a single `Option Nat` carrying `BigNat` welds onto small `Option Nat`s and propagates `BigNat` across `ByteList` and `DigestWords` (`blake3.hash_words` arity failure + `18.4×` variable bloat).
 
 ### 3.4 Cross-Repo Fail-Closed Pin Parity (`CertifiedBuild.lean` ↔ `Ix/Cli/FormalAiur.lean`)
-- Whenever a new certified pass flag (`const_fold`, `join_point_inline`, `inline_fuse`) is added to `IxCCAiur/CertifiedBuild.lean` and `.ixa.pin.json`, `Ix/Cli/FormalAiur.lean` (`parseCompiledIxvmPinJson` and `checkStaticHfuelParametric`) **must** be updated in lockstep to:
+- Whenever a new certified pass flag (`const_fold`, `join_point_inline`, `inline_fuse`) is added to `IxCCAiur/IxCCAiur/CertifiedBuild.lean` and `.ixa.pin.json`, `Ix/Cli/FormalAiur.lean` (`parseCompiledIxvmPinJson` and `checkStaticHfuelParametric`) **must** be updated in lockstep to:
   1. Parse the boolean key fail-closed (rejecting `null` or non-boolean values when present),
   2. Include its exact fuel/depth multiplier in `checkStaticHfuelParametric`, and
   3. Reject `true` under `allowUncertified = false` until every downstream end-to-end soundness theorem bridges the pass.

@@ -346,7 +346,7 @@ def validateIxPreamble (key : Key) (pb : PinnedBatch) (allowBelowFloor : Bool :=
   else if !key.circuits.all (fun c => decide (c.graph.lookups.size < MAX_CIRCUIT_LOOKUPS)) then false
   else if headers.size == 0 || headers.size > MAX_BATCH_SHARDS then false
   else if keyHasForbiddenMemseg key then false
-  else if keyHasUnsegmentedRom key && headers.size != 1 then false
+  else if headers.size != 1 && keyHasUnsegmentedRom key then false
   else if pb.batch.proofs.size != headers.size then false
   else if !checkClosurePairs messages then false
   else if !powWitnessesAdmissible key.params pb then false
@@ -413,26 +413,202 @@ def shardTensorChallengeCapOkPinned (key : Key) (sp : CertiFri.P3.Wire.ShardProo
     let kOpen := Fri.tensorNumChallenges (Fri.maxOpeningsPerHeight sys.fri.logBlowup shape)
     decide (kCol + kOpen ≤ 32)
 
-/-- **End-to-end pure-Lean pinned Protocol `v6` byte verifier** built directly on
-`CertiFri.Stark.Profile.verifyBytesPinned` with full fail-closed key admission
-(`keyAdmissionOkRuntime`: `System.admissible`, `Admissible.pinningOk` at exact preset
-`L ∈ {5, 8, 10}` and key-derived `runtimeBoundsOf`, `Admissible.mainWidthOk`,
-`Admissible.constraintsPlainOk`, `Key.wireOk`) plus Ix's `validateIxPreamble` policy on
-`CertiFri.P3.Wire.pinnedBatchMessagesOf`. Supports inner binary `v6` (`L = 5`) and pinned
-multi-arity 8-ary EP1 (`balanced` `L = 8`, `compact`/`ultraZk` `L = 10`; rejects pinned
-`ep1Fast`) with zero Mathlib and zero Rust FFI. -/
-def verifyBytesPinnedIx (vkBytes claimsBytes proofBytes : ByteArray)
+/-- Maximum admitted serialized proof byte length (`256 MiB`, DoS ceiling guard `IX-22`). -/
+def MAX_PROOF_BYTES : Nat := 256 * 1024 * 1024
+
+/-- Decode-once core verifier operating directly on already-decoded `(key, sys, expected, pb)`
+without re-decoding `vkBytes`, `claimsBytes`, `proofBytes`, or round-tripping `messagesBytes`. -/
+def verifyDecodedPinnedIx (key : Key) (sys : System Goldilocks Digest)
+    (expected : Array (Array Goldilocks)) (pb : PinnedBatch)
     (allowBelowFloor : Bool := false) (allowInactivePrep : Bool := false) : Bool :=
-  match decodeKey vkBytes, decodeBatchPinned proofBytes, pinnedBatchMessagesOf proofBytes with
-  | some key, some pb, some msgs =>
-    if !keyAdmissionOkRuntime key allowBelowFloor then false
-    else if !validateIxPreamble key pb allowBelowFloor then false
-    else if !pb.batch.proofs.all (shardTensorChallengeCapOkPinned key) then false
+  if !keyAdmissionOkRuntime key allowBelowFloor then false
+  else if !validateIxPreamble key pb allowBelowFloor then false
+  else if !pb.batch.proofs.all (shardTensorChallengeCapOkPinned key) then false
+  else
+    let profile := runtimeProfile key allowInactivePrep allowBelowFloor
+    if sys.fri ≠ profile.fri then false
     else
-      let profile := runtimeProfile key allowInactivePrep allowBelowFloor
-      let messagesBytes := encodeMessages msgs
-      profile.verifyBytesPinned vkBytes claimsBytes messagesBytes proofBytes
-  | _, _, _ => false
+      profile.pinnedPreambleChecks sys pb.batch
+        && profile.verifyBatchPinned (v6BatchInit key) sys pb
+        && carriesStatement pb.batch expected pb.batch.preamble.messages
+        && profile.statementAdmitted sys expected pb.batch.preamble.messages
+
+/-- **Decode-once byte-level pinned Protocol `v6` verifier with explicit `maxProofBytes` ceiling
+(`IX-22`)**: rejects any `proofBytes` exceeding `maxProofBytes` before decoding, decodes
+`vkBytes`, `claimsBytes`, and `proofBytes` strictly once each, and runs `verifyDecodedPinnedIx`. -/
+def verifyBytesPinnedIxWithCap (maxProofBytes : Nat := MAX_PROOF_BYTES)
+    (vkBytes claimsBytes proofBytes : ByteArray)
+    (allowBelowFloor : Bool := false) (allowInactivePrep : Bool := false) : Bool :=
+  if proofBytes.size > maxProofBytes then false
+  else
+    match decodeKey vkBytes, Wire.decodeClaims claimsBytes, decodeBatchPinned proofBytes with
+    | some key, some expected, some pb =>
+      match key.toPinnedSystem with
+      | some sys => verifyDecodedPinnedIx key sys expected pb allowBelowFloor allowInactivePrep
+      | none => false
+    | _, _, _ => false
+
+/-- **End-to-end pure-Lean pinned Protocol `v6` byte verifier** with default `MAX_PROOF_BYTES`
+(`256 MiB`) ceiling and decode-once execution (`verifyBytesPinnedIxWithCap`), equivalent to full
+fail-closed key admission (`keyAdmissionOkRuntime`: `System.admissible`, `Admissible.pinningOk` at
+exact preset `L ∈ {5, 8, 10}` and key-derived `runtimeBoundsOf`, `Admissible.mainWidthOk`,
+`Admissible.constraintsPlainOk`, `Key.wireOk`), Ix's `validateIxPreamble` policy,
+`shardTensorChallengeCapOkPinned`, and `CertiFri.Stark.Profile.verifyBytesPinned`. Supports inner
+binary `v6` (`L = 5`) and pinned multi-arity 8-ary EP1 (`balanced` `L = 8`, `compact`/`ultraZk`
+`L = 10`; rejects pinned `ep1Fast`) with zero Mathlib and zero Rust FFI. -/
+def verifyBytesPinnedIx (vkBytes claimsBytes proofBytes : ByteArray)
+    (allowBelowFloor : Bool := false) (allowInactivePrep : Bool := false)
+    (maxProofBytes : Nat := MAX_PROOF_BYTES) : Bool :=
+  verifyBytesPinnedIxWithCap maxProofBytes vkBytes claimsBytes proofBytes
+    allowBelowFloor allowInactivePrep
+
+/-- Any proof exceeding `maxProofBytes` is rejected fail-closed before decoding. -/
+theorem verifyBytesPinnedIxWithCap_rejects_oversize
+    {maxProofBytes : Nat} {vkBytes claimsBytes proofBytes : ByteArray}
+    {allowBelowFloor allowInactivePrep : Bool}
+    (hgt : proofBytes.size > maxProofBytes) :
+    verifyBytesPinnedIxWithCap maxProofBytes vkBytes claimsBytes proofBytes
+      allowBelowFloor allowInactivePrep = false := by
+  simp [verifyBytesPinnedIxWithCap, hgt]
+
+/-- **Decode-once equivalence (`IX-22`)**: whenever `proofBytes.size ≤ maxProofBytes` and the
+batch's messages round-trip through `encodeMessages`/`decodeMessages`, `verifyBytesPinnedIxWithCap`
+agrees bit-for-bit with the multi-decode composition calling `Profile.verifyBytesPinned` on
+`encodeMessages msgs`. -/
+theorem verifyBytesPinnedIxWithCap_eq_profile
+    {maxProofBytes : Nat} {vkBytes claimsBytes proofBytes : ByteArray}
+    {allowBelowFloor allowInactivePrep : Bool}
+    (hcap : proofBytes.size ≤ maxProofBytes)
+    (hmsgRT : ∀ pb, decodeBatchPinned proofBytes = some pb →
+      decodeMessages (encodeMessages pb.batch.preamble.messages) =
+        some pb.batch.preamble.messages) :
+    verifyBytesPinnedIxWithCap maxProofBytes vkBytes claimsBytes proofBytes
+      allowBelowFloor allowInactivePrep =
+    (match decodeKey vkBytes, decodeBatchPinned proofBytes, pinnedBatchMessagesOf proofBytes with
+     | some key, some pb, some msgs =>
+       if !keyAdmissionOkRuntime key allowBelowFloor then false
+       else if !validateIxPreamble key pb allowBelowFloor then false
+       else if !pb.batch.proofs.all (shardTensorChallengeCapOkPinned key) then false
+       else
+         let profile := runtimeProfile key allowInactivePrep allowBelowFloor
+         profile.verifyBytesPinned vkBytes claimsBytes (encodeMessages msgs) proofBytes
+     | _, _, _ => false) := by
+  have hnotgt : ¬ (proofBytes.size > maxProofBytes) := Nat.not_lt.mpr hcap
+  unfold verifyBytesPinnedIxWithCap pinnedBatchMessagesOf
+  simp only [hnotgt, ↓reduceIte]
+  cases hk : decodeKey vkBytes with
+  | none => rfl
+  | some key =>
+    cases hpb : decodeBatchPinned proofBytes with
+    | none =>
+      cases Wire.decodeClaims claimsBytes <;> rfl
+    | some pb =>
+      simp only [Option.map_some]
+      by_cases hka : keyAdmissionOkRuntime key allowBelowFloor = true
+      · by_cases hpre : validateIxPreamble key pb allowBelowFloor = true
+        · by_cases htens : pb.batch.proofs.all (shardTensorChallengeCapOkPinned key) = true
+          · simp only [hka, hpre, htens, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+            have hm : decodeMessages (encodeMessages pb.batch.preamble.messages) =
+                some pb.batch.preamble.messages := hmsgRT pb hpb
+            have hzk : (runtimeProfile key allowInactivePrep allowBelowFloor).zk = false := rfl
+            have hpin : (runtimeProfile key allowInactivePrep allowBelowFloor).stage1Pinning = true := rfl
+            unfold Profile.verifyBytesPinned
+            simp only [hzk, hpin, Bool.not_true, Bool.or_false, Bool.false_eq_true, ↓reduceIte,
+              hk, hm, hpb]
+            cases hc : Wire.decodeClaims claimsBytes with
+            | none =>
+              cases hsys : key.toPinnedSystem with
+              | none => rfl
+              | some sys =>
+                by_cases hfri : sys.fri = (runtimeProfile key allowInactivePrep allowBelowFloor).fri <;>
+                  simp [hfri]
+            | some expected =>
+              cases hsys : key.toPinnedSystem with
+              | none => simp [hsys]
+              | some sys =>
+                unfold verifyDecodedPinnedIx
+                simp only [hsys, hka, hpre, htens, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+          · have htensf : pb.batch.proofs.all (shardTensorChallengeCapOkPinned key) = false :=
+              Bool.eq_false_iff.mpr htens
+            simp only [hka, hpre, htensf, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
+            cases Wire.decodeClaims claimsBytes with
+            | none => rfl
+            | some expected =>
+              cases hsys : key.toPinnedSystem <;>
+                simp [hsys, verifyDecodedPinnedIx, hka, hpre, htensf]
+        · have hpref : validateIxPreamble key pb allowBelowFloor = false :=
+            Bool.eq_false_iff.mpr hpre
+          simp only [hka, hpref, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
+          cases Wire.decodeClaims claimsBytes with
+          | none => rfl
+          | some expected =>
+            cases hsys : key.toPinnedSystem <;>
+              simp [hsys, verifyDecodedPinnedIx, hka, hpref]
+      · have hkaf : keyAdmissionOkRuntime key allowBelowFloor = false :=
+          Bool.eq_false_iff.mpr hka
+        simp only [hkaf, Bool.not_false, ↓reduceIte]
+        cases Wire.decodeClaims claimsBytes with
+        | none => rfl
+        | some expected =>
+          cases hsys : key.toPinnedSystem <;>
+            simp [hsys, verifyDecodedPinnedIx, hkaf]
+
+/-- Acceptance of `verifyBytesPinnedIxWithCap` yields the unique decoded `(key, sys, expected, pb)`
+with `proofBytes.size ≤ maxProofBytes` and every admission, preamble, tensor-cap, and STARK check
+satisfied. -/
+theorem verifyBytesPinnedIxWithCap_eq_true
+    {maxProofBytes : Nat} {vkBytes claimsBytes proofBytes : ByteArray}
+    {allowBelowFloor allowInactivePrep : Bool}
+    (h : verifyBytesPinnedIxWithCap maxProofBytes vkBytes claimsBytes proofBytes
+           allowBelowFloor allowInactivePrep = true) :
+    proofBytes.size ≤ maxProofBytes ∧
+    ∃ key sys expected pb,
+      decodeKey vkBytes = some key ∧
+      key.toPinnedSystem = some sys ∧
+      Wire.decodeClaims claimsBytes = some expected ∧
+      decodeBatchPinned proofBytes = some pb ∧
+      keyAdmissionOkRuntime key allowBelowFloor = true ∧
+      validateIxPreamble key pb allowBelowFloor = true ∧
+      pb.batch.proofs.all (shardTensorChallengeCapOkPinned key) = true ∧
+      verifyDecodedPinnedIx key sys expected pb allowBelowFloor allowInactivePrep = true ∧
+      (runtimeProfile key allowInactivePrep allowBelowFloor).pinnedPreambleChecks sys pb.batch = true ∧
+      (runtimeProfile key allowInactivePrep allowBelowFloor).verifyBatchPinned (v6BatchInit key) sys pb = true ∧
+      batchClaims pb.batch = expected := by
+  unfold verifyBytesPinnedIxWithCap at h
+  by_cases hgt : proofBytes.size > maxProofBytes
+  · simp [hgt] at h
+  · have hle : proofBytes.size ≤ maxProofBytes := Nat.le_of_not_lt hgt
+    simp only [hgt, ↓reduceIte] at h
+    cases hk : decodeKey vkBytes with
+    | none => simp [hk] at h
+    | some key =>
+      cases hc : Wire.decodeClaims claimsBytes with
+      | none => simp [hk, hc] at h
+      | some expected =>
+        cases hpb : decodeBatchPinned proofBytes with
+        | none => simp [hk, hc, hpb] at h
+        | some pb =>
+          cases hsys : key.toPinnedSystem with
+          | none => simp [hk, hc, hpb, hsys] at h
+          | some sys =>
+            simp only [hk, hc, hpb, hsys] at h
+            refine ⟨hle, key, sys, expected, pb, rfl, hsys, rfl, rfl, ?_⟩
+            have hdec := h
+            unfold verifyDecodedPinnedIx at h
+            by_cases hka : keyAdmissionOkRuntime key allowBelowFloor = true
+            · simp only [hka, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+              by_cases hpre : validateIxPreamble key pb allowBelowFloor = true
+              · simp only [hpre, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                by_cases htens : pb.batch.proofs.all (shardTensorChallengeCapOkPinned key) = true
+                · simp only [htens, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                  by_cases hfri : sys.fri = (runtimeProfile key allowInactivePrep allowBelowFloor).fri
+                  · simp only [hfri, ne_eq, not_true_eq_false, ↓reduceIte, carriesStatement,
+                      Bool.and_eq_true, decide_eq_true_eq] at h
+                    exact ⟨hka, hpre, htens, hdec, h.1.1.1, h.1.1.2, h.1.2.1⟩
+                  · simp [hfri] at h
+                · have htensf := Bool.eq_false_iff.mpr htens; simp [htensf] at h
+              · have hpref := Bool.eq_false_iff.mpr hpre; simp [hpref] at h
+            · have hkaf := Bool.eq_false_iff.mpr hka; simp [hkaf] at h
 
 /-- Production byte-level pinned Protocol `v6` verifier (strictly enforcing the Release 0.5
 pinned preset floor, `stage_1_pinning = 1`, `keyAdmissionOkRuntime` at exact `L ∈ {5, 8, 10}`,

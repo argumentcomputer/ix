@@ -31,7 +31,7 @@ can make it accept a false statement through any of them, by the evidence in the
   the lenient (`verifyMultiStarkProofPureF`) and strict fuel-64 (`verifyMultiStarkProofPure` /
   `CompressWrapPure.verifyRootBytes`) mirrors are proved in
   `IxCCAiur/IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean` and
-  pinned in the 202-root `CompiledIxVMClosureManifest` (`aa927aaf...`).
+  pinned in the 260-root `CompiledIxVMClosureManifest` (`0147d93f...`).
 - Rows 7, 8, and 10 below (`proofLayoutOk`, `pcsLayoutOk`, `inputLayoutOk`) are closed as derived
   facts of mirror acceptance and key checks (see [Rows 7, 8 and 10 closed](#rows-7-8-and-10-closed)).
 

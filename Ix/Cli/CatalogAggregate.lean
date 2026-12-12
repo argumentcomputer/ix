@@ -217,45 +217,49 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
       if zk then
         if vctx.fixedIxvmVk then
           "theorem: Refine.EndToEnd.CompiledIxVMOuterE2E \
-            (compiled_ixvm_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap, \
-            over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
+            (compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
+            and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
+            for single-final-proof --1hop; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, 123-bit \
             classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
             WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
         else
           "theorem: Refine.EndToEnd.CompiledIxVMOuterE2E \
-            (compiled_ixvm_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap, \
-            over Ix.Cert.Aggr.MultiStarkAggrPcd + \
+            (compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
+            and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
+            for single-final-proof --1hop; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, 123-bit \
             classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
             WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
       else if vctx.fixedIxvmVk then
         "theorem: Refine.EndToEnd.CompiledIxVMOuterE2E \
-          (compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap, \
-          over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
+          (compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
+          and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
+          for single-final-proof --1hop; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
           Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, 123-bit classical byte-ROM, \
           WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
       else
         "theorem: Refine.EndToEnd.CompiledIxVMOuterE2E \
-          (compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_strict_withCap, \
-          over Ix.Cert.Aggr.MultiStarkAggrPcd + \
+          (compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
+          and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
+          for single-final-proof --1hop; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
           Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, 123-bit classical byte-ROM, \
           WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
     else if vctx.fixedIxvmVk then
       "theorem: Refine.EndToEnd.CompiledIxVMAggrE2E \
-        (compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCap, over \
+        (compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip, over \
         Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk), \
         123-bit classical byte-ROM, WellFounded Dep, ChildKnowledgeAfter); see each member's \
         statement above"
     else
       "theorem: Refine.EndToEnd.CompiledIxVMAggrE2E \
-        (compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withCap, over \
+        (compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip, over \
         Ix.Cert.Aggr.MultiStarkAggrPcd, 123-bit classical byte-ROM, WellFounded Dep, \
         ChildKnowledgeAfter); see each member's statement above"
   else
-    "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_catalog_sound (under dependency acyclicity \
+    "theorem: Ix.Cert.Aggr.aggregated_root_catalog_sound (under dependency acyclicity \
       WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption)" ++
     (if compressed then
       "; shrunk outer STARK wraps the aggregation root through " ++

@@ -325,7 +325,7 @@ constant rows that ran it. `ix bench compare` renders a single cell with the
 same tables.
 
 ```
-## `!benchmark` — main [`1a2b3c4`](…) ← PR [`5d6e7f8`](…)
+## `!benchmark` — main [`1a2b3c4`](https://example.com/commit/1a2b3c4) ← PR [`5d6e7f8`](https://example.com/commit/5d6e7f8)
 
 machine `r8i.8xlarge` · base: bencher @ 1a2b3c4 · backends `ixvm` · constants `all` · env rows `InitStd`
 

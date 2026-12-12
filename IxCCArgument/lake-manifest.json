@@ -70,10 +70,10 @@
       "type": "git",
       "subDir": null,
       "scope": "",
-      "rev": "d8eb3e0d9a8e33fc116e6700df0418a1d8114508",
+      "rev": "b12338b60c87cc2d2dfeeeaa16d859100ec038c8",
       "name": "LSpec",
       "manifestFile": "lake-manifest.json",
-      "inputRev": "d8eb3e0d9a8e33fc116e6700df0418a1d8114508",
+      "inputRev": "b12338b60c87cc2d2dfeeeaa16d859100ec038c8",
       "inherited": true,
       "configFile": "lakefile.toml"
     },

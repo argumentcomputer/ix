@@ -90,7 +90,7 @@ existential escape such as "there is a collision" or "there is an accepting proo
 * **No output words in the public claim.** `ixvmClaimsBytes` serializes
   `buildClaim idx d #[]`: channel, entry index, eight digest words, no output words. The lowered
   root message includes the output words and the LogUp balance matches messages only up to
-  trailing zeros. `verify_claim` returns `()` (`IxVM/IxVM/Source/IxVM.lean`), so its output has
+  trailing zeros. `verify_claim` returns `()` (`IxVM_A/IxVM_A/Source/IxVM.lean`), so its output has
   no words; the link field `rootEncode` states the trimmed equality and `decoded` that the
   output decodes.
 * **Several shards.** A circuit has one trace per shard where it is active; ROM circuits have
@@ -149,7 +149,7 @@ Lean-computed key is an evaluated fact (see `docs/key-provenance.md`), not a ker
   covers hand-written `IxVM` batch proofs only. For Endpoint 1 outer STARK compression
   (`OuterCompact.outerAcceptsStrict`, `OuterSound`, `OuterZkSound`, `OuterTiling2Sound`) and
   the compiled `IxVM` / 4-stage Frontend multi-hop end-to-end stacks (`CompiledIxVMClosureManifest`,
-  202 roots across `CompiledIxVMOuterE2E`, `CompiledIxVMOuterExtract`,
+  260 roots across `CompiledIxVMOuterE2E`, `CompiledIxVMOuterExtract`,
   `ConstructiveMultiHopAllShapesE2E`, `FrontendMultiHopE2E`, `CompressWrapMultiHopE2E`,
   `ShippedCompressWrapMultiHopE2E`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`, and
   `CompiledIxVMShippedOuterQrom`, up to `MAX_AIUR_HOPS = 8`), see

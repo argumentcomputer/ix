@@ -970,7 +970,8 @@ def ShippedLiveOuterClaimHolds {m : ℕ}
 terminal unpinned/ZK hop + explicit `Address.blake3Pure (hops i.castSucc).vkBytes = vkDig i.succ`
 VK-hash binding + `HopChainValid` + `chainHopStatementsChecked` + `tiling2ExpectedArgs true` +
 concrete per-hop `verifyMultiStarkProofPureF = 1` witness bytes with exact BLAKE3 digests down to
-`(vkDig 0, cb 0)` (up to a concrete 256-bit BLAKE3 collision). -/
+`(vkDig 0, cb 0)` (up to a target-scoped 256-bit BLAKE3 second-preimage collision
+`CompressWrapStatementSecondPreimage (vkDig i) (cb i)`). -/
 def ShippedLiveOuterClaimUnchained {m : ℕ}
     (hops : Fin (m + 1) → ShippedMultiHop)
     (pins : Fin m → OuterHopPin)
@@ -994,7 +995,7 @@ def ShippedLiveOuterClaimUnchained {m : ℕ}
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes (cb i).data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1) ∨
-  (∃ x y : ByteArray, x ≠ y ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure y))
+  (∃ i : Fin (m + 1), CompressWrapStatementSecondPreimage (vkDig i) (cb i)))
 
 /-- **Complete live `outerClaimOkTiling2Checked` → shipped multi-hop unchaining soundness
 (Finding 18B: pinned intermediate hops `0..m-1` + terminal unpinned/ZK hop `m` + explicit
@@ -1118,7 +1119,7 @@ theorem shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             let p := prob (fun out l =>
                 let x := (out.1.1, out.1.2.1.2)
@@ -1269,7 +1270,7 @@ theorem shipped_liveOuterClaim_of_fourStage_heterogeneous_conclusion
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             let p := prob (fun out l =>
                 let x := (out.1.1, out.1.2.1.2)

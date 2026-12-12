@@ -1246,14 +1246,16 @@ def natOpResultFO (c : Key md) (a b : Nat) : Option (Expr md) :=
   else if keyEqFO c natSubName then some (.lit (.natVal (a - b)))
   else if keyEqFO c natMulName then some (.lit (.natVal (a * b)))
   else if keyEqFO c natPowName then
-    if b > 16777216 then none else some (.lit (.natVal (a ^ b)))
+    if b > 16777216 || (a > 2 && b > 1 && Nat.shiftRight a (16777216 / b) > 0) then none
+    else some (.lit (.natVal (a ^ b)))
   else if keyEqFO c natDivName then some (.lit (.natVal (a / b)))
   else if keyEqFO c natModName then some (.lit (.natVal (a % b)))
   else if keyEqFO c natGcdName then some (.lit (.natVal (Nat.gcd a b)))
   else if keyEqFO c natLandName then some (.lit (.natVal (Nat.land a b)))
   else if keyEqFO c natLorName then some (.lit (.natVal (Nat.lor a b)))
   else if keyEqFO c natXorName then some (.lit (.natVal (Nat.xor a b)))
-  else if keyEqFO c natShiftLeftName then some (.lit (.natVal (Nat.shiftLeft a b)))
+  else if keyEqFO c natShiftLeftName then
+    if b > 16777216 then none else some (.lit (.natVal (Nat.shiftLeft a b)))
   else if keyEqFO c natShiftRightName then some (.lit (.natVal (Nat.shiftRight a b)))
   else if keyEqFO c natBeqName then
     some (.const (if Nat.beq a b then boolTrueName else boolFalseName) [])

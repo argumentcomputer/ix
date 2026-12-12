@@ -164,9 +164,9 @@ structure AggregateExecution
     (childrenOf : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode) : Prop where
   /-- A node not under the aggregation key has no children. -/
   leaf : ∀ l n, ¬ isAggr n → R.children l n = []
-  /-- A valid aggregation witness is an accepting execution of `MultiStark::ix_aggr` that
-  determines the node's children. -/
-  execution : ∀ l n, isAggr n → R.Good l n →
+  /-- A valid aggregation witness on an accepted node is an accepting execution of
+  `MultiStark::ix_aggr` that determines the node's children. -/
+  execution : ∀ l n, isAggr n → Accepts R.verifier l n → R.Good l n →
     ∃ (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
       (cs : List (Aiur.Generic.SourceSemantics.Call Fp)),
       preparedA.ObsFn ixAggrEntry (argsOf n.2.1) value heap cs ∧ R.children l n = childrenOf cs

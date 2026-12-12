@@ -9,10 +9,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, fmt};
 
-use crate::iroh::common::{READ_SIZE_LIMIT, Request, Response};
-
-// An example ALPN that we are using to communicate over the `Endpoint`
-const EXAMPLE_ALPN: &[u8] = b"n0/iroh/examples/magic/0";
+use crate::iroh::common::{IX_STORE_ALPN, READ_SIZE_LIMIT, Request, Response};
 
 // Largely taken from https://github.com/n0-computer/iroh/blob/main/iroh/examples/connect.rs
 pub async fn connect(
@@ -39,7 +36,7 @@ pub async fn connect(
         // The secret key is used to authenticate with other nodes. The PublicKey portion of this secret key is how we identify nodes, often referred to as the `node_id` in our codebase.
         .secret_key(secret_key)
         // Set the ALPN protocols this endpoint will accept on incoming connections
-        .alpns(vec![EXAMPLE_ALPN.to_vec()])
+        .alpns(vec![IX_STORE_ALPN.to_vec()])
         // `RelayMode::Default` means that we will use the default relay servers to holepunch and relay.
         // Use `RelayMode::Custom` to pass in a `RelayMap` with custom relay urls.
         // Use `RelayMode::Disable` to disable holepunching and relaying over HTTPS
@@ -77,7 +74,7 @@ pub async fn connect(
 
   // Attempt to connect, over the given ALPN.
   // Returns a Quinn connection.
-  let conn = endpoint.connect(addr, EXAMPLE_ALPN).await?;
+  let conn = endpoint.connect(addr, IX_STORE_ALPN).await?;
   info!("connected");
 
   // Use the Quinn API to send and recv content.

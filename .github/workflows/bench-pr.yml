@@ -209,6 +209,7 @@ jobs:
         uses: $/.github/actions/ensure-ixvm-c
         with:
           stage-dir: ${{ env.IX_AIUR_CACHE }}
+          save-cache: "false"
       # A cache miss builds `ix` here, before the command can be parsed.
       - name: Build benchmark binaries (cache miss)
         if: steps.bins.outputs.cache-hit != 'true'
@@ -763,6 +764,7 @@ jobs:
         if: steps.decide.outputs.run-base == 'true' && steps.base-src.outputs.cached != 'true'
         uses: $/.github/actions/setup-rust-toolchain
         with:
+          use-github-cache: "false"
           cache-key: ${{ env.BENCH_CACHE }}
           cache-workspaces: base
       - name: Install the base tree's Rust toolchain

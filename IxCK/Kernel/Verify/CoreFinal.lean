@@ -1827,8 +1827,8 @@ private theorem step_sim_reduceNat {env : Env md} {ctx : FinalEnv md}
             | some n₂ =>
               try dsimp only
               try simp only [hnb] at hr
-              have hres : natOpResult c n₁ n₂ = some r := by
-                rw [← natOpResultFO_eq]; exact SilentM.ok.inj hr
+              have hres : natOpResult c n₁ n₂ = some r :=
+                natOpResultFO_sound (SilentM.ok.inj hr)
               have hstored : natOpStored env c = true := by
                 rw [← natOpStoredIdx_eq hag c]
                 exact (Bool.and_eq_true _ _ |>.mp hbin).2

@@ -65,6 +65,43 @@ on inner pinned `v6` batches (`BatchLogDegLE 23`, matching `QROM64_MAX_LOG_DEGRE
 `outerCompact64MaxLogDegree` (`balanced`: `22`/`21`, `fast`: `24`/`23`, `compact`: `19`/`18`). -/
 def qrom64MaxLogDegree : Nat := 23
 
+/-- Canonical maximum shard count enforced for `64.0`-bit post-quantum QROM soundness on inner
+pinned `v6` batches (`IxVmC2p23_4096ShShape`, `shards ≤ 4096`). -/
+def qrom64MaxShards : Nat := 4096
+
+/-- Concrete `IxVmC2p23_4096ShShape` ceilings matching `Ix.Cert.Security.IxVmC2p23_4096ShShape`. -/
+def ixVmC2p23MaxCircuits : Nat := 910
+def ixVmC2p23MaxWidth : Nat := 4096
+def ixVmC2p23MaxConstraint : Nat := 32768
+def ixVmC2p23MaxZeta : Nat := 42949672960
+def ixVmC2p23MaxCoset : Nat := 31267361914880
+def ixVmC2p23MaxRows : Nat := 31267361914880
+def ixVmC2p23MaxRowItems : Nat := 562949953421312
+def ixVmC2p23MaxLen : Nat := 256
+
+/-- Tightened `BatchBounds` for compiled `IxVM-C` (`IxVmC2p23_4096ShShape`): `shards = 4096`,
+`claims = 1`, `messages = 2 * MAX_CLOSURE_PAIRS`, `len = max 3 (maxLookupLen key)`,
+`rows = 31267361914880`, and `lookupRows` sized so `rowItemBound = 562949953421312`. -/
+def ixVmC2p23Bounds (key : Key) : BatchBounds where
+  shards := qrom64MaxShards
+  claims := Pinned.MAX_SHARD_CLAIMS
+  messages := 2 * MAX_CLOSURE_PAIRS
+  len := max 3 (Pinned.maxLookupLen key)
+  rows := ixVmC2p23MaxRows
+  lookupRows :=
+    ixVmC2p23MaxRowItems - (qrom64MaxShards * Pinned.MAX_SHARD_CLAIMS + 2 * MAX_CLOSURE_PAIRS)
+
+/-- Check that a decoded pinned batch has at most `maxShards` shard headers and shard proofs. -/
+def pinnedBatchShardsLeB (maxShards : Nat) (pb : PinnedBatch) : Bool :=
+  decide (pb.batch.preamble.headers.size ≤ maxShards) &&
+    decide (pb.batch.proofs.size ≤ maxShards)
+
+/-- Byte-level shard-count cap check on `proofBytes`. -/
+def batchShardsLeB (maxShards : Nat) (proofBytes : ByteArray) : Bool :=
+  match decodeBatchPinned proofBytes with
+  | some pb => pinnedBatchShardsLeB maxShards pb
+  | none => false
+
 /-- Per-preset `64.0`-bit post-quantum QROM active trace log-degree cap keyed by `(zk, fri)`
 (matching CertiFRI's 133-bit joint multi-arity PCS RBR bounds in `GoldilocksExt3QromCompact` and
 `outer_qrom64_max_log_degree_for_fri` in `crates/stark-shrinker/src/compact_codec.rs`):
@@ -309,6 +346,73 @@ theorem batchKeyPreprocessedHeightLeB_implies_hpreH {cap : Nat} {vkBytes : ByteA
   rw [hk] at h
   exact keyPreprocessedHeightLeB_implies_hpreH h hsys
 
+/-- Runtime check of EVERY key-level ceiling required by `Ix.Cert.Security.IxVmC2p23_4096ShShape`
+at `ixVmC2p23Bounds key`: preprocessed heights `≤ 2^23`, circuits `≤ 910`, `maxWidthBound ≤ 4096`,
+`constraintBound ≤ 32768`, `zetaBound ≤ 42949672960`, `cosetBound ≤ 31267361914880`,
+`lenBound ≤ 256`, and `Admissible.boundsMax < Goldilocks.order`. -/
+def keyIxVmC2p23ShapeOkB (key : Key) : Bool :=
+  keyPreprocessedHeightLeB qrom64MaxLogDegree key &&
+    match key.toPinnedSystem with
+    | none => false
+    | some sys =>
+      let B := ixVmC2p23Bounds key
+      decide (sys.circuits.size ≤ ixVmC2p23MaxCircuits) &&
+        decide (maxWidthBound sys 3 ≤ ixVmC2p23MaxWidth) &&
+        decide (constraintBound sys 3 ≤ ixVmC2p23MaxConstraint) &&
+        decide (zetaBound sys ≤ ixVmC2p23MaxZeta) &&
+        decide (cosetBound sys ≤ ixVmC2p23MaxCoset) &&
+        decide (lenBound sys B.toBounds ≤ ixVmC2p23MaxLen) &&
+        decide (Admissible.boundsMax sys B < Goldilocks.order)
+
+/-- Byte-level `IxVmC2p23_4096ShShape` key check on `vkBytes`. -/
+def batchKeyIxVmC2p23ShapeOkB (vkBytes : ByteArray) : Bool :=
+  match decodeKey vkBytes with
+  | some key => keyIxVmC2p23ShapeOkB key
+  | none => false
+
+/-- Byte-level `IxVmC2p23_4096ShShape` batch shard-cap (`≤ 4096`) and row-budget check on
+`(vkBytes, proofBytes)`. -/
+def batchIxVmC2p23RowBudgetOkB (vkBytes proofBytes : ByteArray) : Bool :=
+  match decodeKey vkBytes, decodeBatchPinned proofBytes with
+  | some key, some pb =>
+    match key.toPinnedSystem with
+    | some sys =>
+      pinnedBatchShardsLeB qrom64MaxShards pb &&
+        Admissible.rowBudgetOk sys (ixVmC2p23Bounds key) pb.batch.preamble
+    | none => false
+  | _, _ => false
+
+/-- `Pinned.keyOk key = true` together with `keyIxVmC2p23ShapeOkB key = true` directly discharges
+the ENTIRE `Ix.Cert.Security.IxVmC2p23_4096ShShape sys (ixVmC2p23Bounds key)` structure! -/
+theorem keyIxVmC2p23ShapeOkB_implies_shape {key : Key} {sys : System Goldilocks Digest}
+    (hkey : Pinned.keyOk key = true)
+    (hsys : key.toPinnedSystem = some sys)
+    (hsh : keyIxVmC2p23ShapeOkB key = true) :
+    IxVmC2p23_4096ShShape sys (ixVmC2p23Bounds key) := by
+  obtain ⟨hbl, hqn, hqpow, _, hadm, _, hmainOk⟩ := keyOk_to_innerV6_checked hkey hsys
+  unfold keyIxVmC2p23ShapeOkB at hsh
+  simp only [hsys, Bool.and_eq_true, decide_eq_true_eq] at hsh
+  obtain ⟨hpre, ⟨⟨⟨⟨⟨⟨hcircs, hmaxW⟩, hC⟩, hZ⟩, hcoset⟩, hlen⟩, hNp⟩⟩ := hsh
+  refine
+    { hlogBlowup := hbl
+      hnumQueries := hqn
+      hqueryPow := hqpow
+      hadm := hadm
+      hmainOk := hmainOk
+      hpreH := keyPreprocessedHeightLeB_implies_hpreH hpre hsys
+      hcircs := hcircs
+      hmaxWidth := hmaxW
+      hconstraint := hC
+      hzeta := hZ
+      hcoset := hcoset
+      hrows := Nat.le_refl _
+      hrowItem := by
+        dsimp only [rowItemBound, BatchBounds.toBounds, ixVmC2p23Bounds,
+          qrom64MaxShards, Pinned.MAX_SHARD_CLAIMS, MAX_CLOSURE_PAIRS, ixVmC2p23MaxRowItems]
+        decide
+      hlen := hlen
+      hNp := hNp }
+
 /-- Lightweight `compact-v1` header decoder reading ONLY `(version, active, logDegrees)` off the
 front of a compact proof byte stream (exact Lean mirror of `check_compact_log_degree_cap` in
 `crates/stark-shrinker/src/compact_codec.rs`). -/
@@ -490,15 +594,22 @@ def verifyBatchBytesPinnedLogDegCap (cap : Nat)
     batchLogDegLeB cap proofBytes &&
     Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes
 
-/-- **Fail-closed 64.0-bit PQ pinned batch verifier for a statement (`BatchLogDegLE 23`)**. -/
+/-- **Fail-closed 64.0-bit PQ pinned batch verifier for a statement (`IX-21`)**: enforces the
+full `IxVmC2p23_4096ShShape` key ceilings (`preprocessedHeight ≤ 2^23`, `circuits ≤ 910`, width,
+constraint/zeta/coset/len/boundsMax), shard cap (`≤ 4096`), tightened `ixVmC2p23Bounds` row budget,
+active trace `BatchLogDegLE 23`, and `Pinned.verifyBatchBytesPinnedWith`. -/
 def verifyBatchBytesPinnedWithLogDeg23
     (vkBytes claimsBytes messagesBytes proofBytes : ByteArray) : Bool :=
-  verifyBatchBytesPinnedWithLogDegCap qrom64MaxLogDegree vkBytes claimsBytes messagesBytes proofBytes
+  batchKeyIxVmC2p23ShapeOkB vkBytes &&
+    batchIxVmC2p23RowBudgetOkB vkBytes proofBytes &&
+    verifyBatchBytesPinnedWithLogDegCap qrom64MaxLogDegree vkBytes claimsBytes messagesBytes proofBytes
 
-/-- **Fail-closed 64.0-bit PQ pinned batch verifier (`BatchLogDegLE 23`)**. -/
+/-- **Fail-closed 64.0-bit PQ pinned batch verifier (`IX-21`)**: `verifyBatchBytesPinnedWithLogDeg23`
+at the proof's own `MEMSEG` closure messages (`Pinned.proofMessagesBytes`). -/
 def verifyBatchBytesPinnedLogDeg23
     (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
-  verifyBatchBytesPinnedLogDegCap qrom64MaxLogDegree vkBytes claimsBytes proofBytes
+  verifyBatchBytesPinnedWithLogDeg23 vkBytes claimsBytes
+    (Pinned.proofMessagesBytes proofBytes) proofBytes
 
 /-- **Fail-closed outer compact verifier with explicit log-degree cap `cap` (non-strict)**. -/
 def outerAcceptsLogDegCap (cap : Nat) (zk : Bool) (profile : String)
@@ -565,7 +676,7 @@ theorem verifyBatchBytesPinnedWithLogDeg23_sound
   unfold verifyBatchBytesPinnedWithLogDeg23 verifyBatchBytesPinnedWithLogDegCap
     qrom64MaxLogDegree at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨_hpreB, hdegB⟩, hver⟩ := h
+  obtain ⟨⟨_hshB, _hbudB⟩, ⟨_hpreB, hdegB⟩, hver⟩ := h
   refine ⟨hver, ?_⟩
   obtain ⟨key, hk, -, -, hvp⟩ := Pinned.verifyBatchBytesPinnedWith_eq_true hver
   obtain ⟨-, -, key', sys, -, -, pb, hk', -, hsys, -, -, -, hdec, -⟩ :=
@@ -610,7 +721,7 @@ theorem verifyBatchBytesPinnedWithLogDeg23_hpreH
   unfold verifyBatchBytesPinnedWithLogDeg23 verifyBatchBytesPinnedWithLogDegCap
     qrom64MaxLogDegree at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨hpreB, -⟩, -⟩ := h
+  obtain ⟨⟨_, _⟩, ⟨hpreB, -⟩, -⟩ := h
   obtain ⟨key', hk', hraw⟩ := batchKeyPreprocessedHeightLeB_spec hpreB
   rw [hk] at hk'
   cases hk'
@@ -651,6 +762,62 @@ theorem verifyBatchBytesPinnedLogDeg23_sound_hpreH
     verifyBatchBytesPinnedLogDeg23_sound h
   obtain ⟨hraw, hpreH⟩ := verifyBatchBytesPinnedLogDeg23_hpreH h hk hsys
   exact ⟨hver, key, sys, pb, hk, hsys, hdec, hdeg, hraw, hpreH, hhdr, hpr⟩
+
+/-- **Full `IxVmC2p23_4096ShShape` soundness bridge (`IX-21`) for
+`verifyBatchBytesPinnedWithLogDeg23`**: acceptance directly discharges EVERY hypothesis required by
+`ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond` — `Pinned.keyOk`, `IxVmC2p23_4096ShShape`,
+`BatchLogDegLE 23`, `shards ≤ 4096`, `Admissible.rowBudgetOk` at `ixVmC2p23Bounds`, and
+`preprocessedHeight ≤ 2^23`. -/
+theorem verifyBatchBytesPinnedWithLogDeg23_ixVmC2p23_sound
+    {vkBytes claimsBytes messagesBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinnedWithLogDeg23 vkBytes claimsBytes messagesBytes proofBytes = true) :
+    Pinned.verifyBatchBytesPinnedWith vkBytes claimsBytes messagesBytes proofBytes = true ∧
+      ∃ key sys pb,
+        decodeKey vkBytes = some key ∧
+        Pinned.keyOk key = true ∧
+        key.toPinnedSystem = some sys ∧
+        decodeBatchPinned proofBytes = some pb ∧
+        IxVmC2p23_4096ShShape sys (ixVmC2p23Bounds key) ∧
+        BatchLogDegLE 23 pb ∧
+        pb.batch.preamble.headers.size ≤ qrom64MaxShards ∧
+        pb.batch.proofs.size ≤ qrom64MaxShards ∧
+        Admissible.rowBudgetOk sys (ixVmC2p23Bounds key) pb.batch.preamble = true ∧
+        (∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ 23) := by
+  have h' := h
+  unfold verifyBatchBytesPinnedWithLogDeg23 at h'
+  simp only [Bool.and_eq_true] at h'
+  obtain ⟨⟨hshB, hbudB⟩, _⟩ := h'
+  obtain ⟨hver, key, sys, pb, hk, hsys, hdec, hdeg, _, _⟩ :=
+    verifyBatchBytesPinnedWithLogDeg23_sound h
+  obtain ⟨hraw, _⟩ := verifyBatchBytesPinnedWithLogDeg23_hpreH h hk hsys
+  obtain ⟨key', hk', hkeyOk, _, _⟩ := Pinned.verifyBatchBytesPinnedWith_eq_true hver
+  rw [hk] at hk'; cases hk'
+  unfold batchKeyIxVmC2p23ShapeOkB at hshB
+  rw [hk] at hshB
+  have hshape : IxVmC2p23_4096ShShape sys (ixVmC2p23Bounds key) :=
+    keyIxVmC2p23ShapeOkB_implies_shape hkeyOk hsys hshB
+  unfold batchIxVmC2p23RowBudgetOkB at hbudB
+  simp only [hk, hdec, hsys, pinnedBatchShardsLeB, Bool.and_eq_true, decide_eq_true_eq] at hbudB
+  exact ⟨hver, key, sys, pb, hk, hkeyOk, hsys, hdec, hshape, hdeg,
+    hbudB.1.1, hbudB.1.2, hbudB.2, hraw⟩
+
+/-- **Full `IxVmC2p23_4096ShShape` soundness bridge (`IX-21`) for `verifyBatchBytesPinnedLogDeg23`**. -/
+theorem verifyBatchBytesPinnedLogDeg23_ixVmC2p23_sound
+    {vkBytes claimsBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinnedLogDeg23 vkBytes claimsBytes proofBytes = true) :
+    Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true ∧
+      ∃ key sys pb,
+        decodeKey vkBytes = some key ∧
+        Pinned.keyOk key = true ∧
+        key.toPinnedSystem = some sys ∧
+        decodeBatchPinned proofBytes = some pb ∧
+        IxVmC2p23_4096ShShape sys (ixVmC2p23Bounds key) ∧
+        BatchLogDegLE 23 pb ∧
+        pb.batch.preamble.headers.size ≤ qrom64MaxShards ∧
+        pb.batch.proofs.size ≤ qrom64MaxShards ∧
+        Admissible.rowBudgetOk sys (ixVmC2p23Bounds key) pb.batch.preamble = true ∧
+        (∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ 23) :=
+  verifyBatchBytesPinnedWithLogDeg23_ixVmC2p23_sound h
 
 private theorem verifyCompactSingleBytes_eq_true {P : Profile}
     {vkBytes claimsBytes compactBytes : ByteArray}
@@ -1080,6 +1247,89 @@ theorem ixVm2p23_4096sh_logDeg23_fixedKeygenBase_stdQro64_uncond
     (ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond s₀ sys T B hshape hbal hT
       hfslots hslots hcommit hquery hwidth hAdvU hψ0 hQ hNv attempt)
 
+/-- **Unconditional `64.0`-bit keyed field-plain-base QROM soundness for compiled `IxVM-C`
+(`IxVmC2p23_4096ShShape`, `Pinned.keyOk key = true`, 4,096 shards) with the runtime `LogDeg23`
+verifier gate (`IX-21`)** — binding `BatchStatementHoldsFieldPlainBase starkModel sys T
+Goldilocks.toZMod B` with ZERO external `BatchLogDegLE 23`, ZERO `balanceKeyOk`, and ZERO
+`statementOk`! -/
+theorem ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond
+    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (T : FixedKeygen.FixedTrace Goldilocks) (B : BatchBounds)
+    (hkey : Pinned.keyOk key = true)
+    (hsys : key.toPinnedSystem = some sys)
+    (hshape : IxVmC2p23_4096ShShape sys B)
+    (hT : fixedTraceOk sys T = true)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hwidth : 32 ≤ width)
+    {advU : Digest → ℕ →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
+      QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hAdvU : ∀ d k, IsUnitary (advU d k))
+    {ψ0 : QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux))}
+    (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hQ : Q + Nv + 2 * fixedRootQueries starkModel sys T ≤ 2 ^ 64)
+    (hNv : B.toBounds.shards * shardQueriesPinnedSponge sys B.toBounds 32 ≤ Nv)
+    (attempt : Digest →
+      PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
+      PAttemptPruned Goldilocks GoldilocksExt3 Digest)
+    [∀ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+      DecidablePred (fun a =>
+        let d := pinnedFixedRootH s₀ sys T B.toBounds H
+        batchPinnedPrunedSpongeAcceptsLogDeg23 s₀ (sys.withFixedCommit d) false
+          (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+        BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+        ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+            (attempt d a).batch.preamble)] :
+    let NT := fixedRootQueries starkModel sys T
+    (1 / (Fintype.card (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ)) *
+      ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          batchPinnedPrunedSpongeAcceptsLogDeg23 s₀ (sys.withFixedCommit d) false
+            (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+          BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+          ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+              (attempt d a).batch.preamble)
+          (runWithOracle H (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+            (permOracleV pinnedOpY) ψ0 Q) ≤
+      (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) / 2 ^ 64) ^ 2) := by
+  classical
+  have hsum :
+      ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          batchPinnedPrunedSpongeAcceptsLogDeg23 s₀ (sys.withFixedCommit d) false
+            (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+          BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+          ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+              (attempt d a).batch.preamble)
+          (runWithOracle H (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+            (permOracleV pinnedOpY) ψ0 Q) ≤
+      ∑ H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width,
+        measProb (fun a =>
+          let d := pinnedFixedRootH s₀ sys T B.toBounds H
+          batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) false
+            (pinnedSpongeOracle sys B.toBounds H) (attempt d a) = true ∧
+          BatchCoveredPinned (sys.withFixedCommit d) B.toBounds (attempt d a) ∧
+          BatchLogDegLE 23 (attempt d a) ∧
+          ¬ BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B
+              (attempt d a).batch.preamble)
+          (runWithOracle H (advU (pinnedFixedRootH s₀ sys T B.toBounds H))
+            (permOracleV pinnedOpY) ψ0 Q) := by
+    apply Finset.sum_le_sum
+    intro H _
+    apply measProb_mono
+    rintro a ⟨hacc, hcov, hnowit⟩
+    obtain ⟨hacc', hdeg⟩ := batchPinnedPrunedSpongeAcceptsLogDeg23_spec hacc
+    exact ⟨hacc', hcov, hdeg, hnowit⟩
+  have hnonneg :
+      (0 : ℝ) ≤ 1 / (Fintype.card
+        (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) : ℝ) := by
+    positivity
+  exact (mul_le_mul_of_nonneg_left hsum hnonneg).trans
+    (ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond s₀ key sys T B hkey hsys hshape hT
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv attempt)
+
 /-- **Unconditional `64.0`-bit concrete-bridge standard-QRO soundness for transparent Endpoint 1
 `ep1-v6-hop4` with the runtime `LogDeg23` verifier gate** — ZERO external `BatchLogDegLE 23`
 assumption on the adversary's attempt! -/
@@ -1240,6 +1490,23 @@ theorem negControl_verifyBatchBytesPinnedLogDeg23_rejects_preH_gt2p23
     have hle := hraw c hc
     omega
 
+/-- Negative control (`IX-21`): any pinned batch proof exceeding the `4096`-shard cap
+(`qrom64MaxShards`) is rejected fail-closed by `verifyBatchBytesPinnedLogDeg23`. -/
+theorem negControl_verifyBatchBytesPinnedLogDeg23_rejects_shards_gt4096
+    {vkBytes claimsBytes proofBytes : ByteArray} {pb : PinnedBatch}
+    (hdec : decodeBatchPinned proofBytes = some pb)
+    (hgt : qrom64MaxShards < pb.batch.preamble.headers.size) :
+    verifyBatchBytesPinnedLogDeg23 vkBytes claimsBytes proofBytes = false := by
+  cases h : verifyBatchBytesPinnedLogDeg23 vkBytes claimsBytes proofBytes with
+  | false => rfl
+  | true =>
+    exfalso
+    obtain ⟨-, _, _, pb', -, -, -, hdec', -, -, hsh, -, -, -⟩ :=
+      verifyBatchBytesPinnedLogDeg23_ixVmC2p23_sound h
+    rw [hdec] at hdec'
+    cases hdec'
+    omega
+
 /-- Negative control: any pinned batch proof whose header contains a log-degree `> 23` is rejected
 fail-closed by `verifyBatchBytesPinnedLogDeg23`. -/
 theorem negControl_verifyBatchBytesPinnedLogDeg23_rejects_gt23
@@ -1355,29 +1622,37 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.compactHeaderLogDegLeB_eq_of_decodeCompactWith
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_sound
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_hpreH' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_hpreH' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedWithLogDeg23_hpreH
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_hpreH' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_hpreH' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_hpreH
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound_hpreH' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound_hpreH' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound_hpreH
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_preH_gt2p23' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_ixVmC2p23_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_ixVmC2p23_sound
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_preH_gt2p23' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_preH_gt2p23
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_shards_gt4096' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_shards_gt4096
 
 /-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictLogDeg23_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
@@ -1399,11 +1674,15 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.ixVm2p23_4096sh_logDeg23_fixedKeygenBase_stdQro64_uncond
 
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond
+
 /-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.ep1V6Hop4_logDeg23_stdQro64_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.ep1V6Hop4_logDeg23_stdQro64_uncond
 
-/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_gt23' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_gt23' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.BatchLogDeg23.negControl_verifyBatchBytesPinnedLogDeg23_rejects_gt23
 
