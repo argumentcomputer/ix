@@ -73,6 +73,7 @@ structure Options where
   profileRows : Option String := none
   hotRowThreshold : Nat := 256
   coldRowThreshold : Nat := 64
+  autoGroupBudgetBps : Nat := 500
   groupPlan : Option String := none
   schedule : Option String := none
   noInline : Bool := false
@@ -145,7 +146,7 @@ def usage : String :=
 [--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
 [--exec] [--typed] [--inline-fuse] [--no-inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] [--bignat-proof-fragment] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
-[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--require-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink] [--profile-rows PROFILE.json] [--hot-row-threshold N] [--cold-row-threshold N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
+[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--require-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink|gpu] [--auto-group-budget-bps N] [--profile-rows PROFILE.json] [--hot-row-threshold N] [--cold-row-threshold N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
 [--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-aggr-col-ops N] [--vec-allow-q4] [--vec-ungroup-narrow] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
@@ -378,7 +379,11 @@ def parse : List String → Options → Except String Options
   | "--auto-group-policy" :: pol :: rest, o =>
     match Driver.AutoGroupPolicy.ofString? pol with
     | some p => parse rest { o with autoGroup := true, autoGroupPolicy := p, autoGroupPolicyExplicit := true }
-    | none => .error s!"invalid --auto-group-policy '{pol}' (expected conservative, balanced, or shrink)"
+    | none => .error s!"invalid --auto-group-policy '{pol}' (expected conservative, balanced, shrink, or gpu)"
+  | "--auto-group-budget-bps" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with autoGroup := true, autoGroupBudgetBps := n }
+    | none => .error s!"invalid --auto-group-budget-bps '{nStr}' (expected natural number)"
   | "--profile-rows" :: path :: rest, o =>
     let policy := if o.autoGroupPolicyExplicit then o.autoGroupPolicy else .balanced
     parse rest { o with autoGroup := true, autoGroupPolicy := policy, profileRows := some path }
@@ -854,9 +859,15 @@ def loadAutoGroupProfile (o : Options) : IO Driver.AutoGroupProfile := do
       numShards
       hotRowThreshold := o.hotRowThreshold
       coldRowThreshold := o.coldRowThreshold
+      gpuBudgetBps := o.autoGroupBudgetBps
     }
   | none =>
-    pure { rows? := none, hotRowThreshold := o.hotRowThreshold, coldRowThreshold := o.coldRowThreshold }
+    pure {
+      rows? := none
+      hotRowThreshold := o.hotRowThreshold
+      coldRowThreshold := o.coldRowThreshold
+      gpuBudgetBps := o.autoGroupBudgetBps
+    }
 
 #guard
   match parse ["--profile-rows", "prof.json"] {} with

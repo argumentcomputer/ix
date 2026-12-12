@@ -389,12 +389,14 @@ def Rep.aiurTyOf (P : Program) (cert : ShapeCert) (feat : Features) : Rep → Ty
     else .named (dataName d) []
   | r => r.aiurTy
 
-/-- Bounded, cycle-safe unboxed word width of `DataDecl` `d`, short-circuiting above `12`. -/
+/-- Bounded, cycle-safe unboxed word width of `DataDecl` `d`, short-circuiting above `12`.
+Pointer-boxed data types (`dataIsPtr = true`) occupy 1 column (`&D<d>`), so they never
+inflate a wrapper struct's width into spurious `<ROM:1>` double-boxing. -/
 private def dataWordWidthAux (cert : ShapeCert) (P : Program) (feat : Features) :
     Nat → IxCC.Src.NatSet → Nat → Nat
   | 0, _, _ => 1
   | fuel + 1, seen, d =>
-    if seen.contains d then 1
+    if seen.contains d || dataIsPtr P cert feat d then 1
     else match cert.data? d with
     | none => 1
     | some D =>
