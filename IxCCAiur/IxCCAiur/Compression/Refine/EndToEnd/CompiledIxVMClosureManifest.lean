@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.Refine.Aggr.FixedParentRisk
+import IxCCAiur.Compression.Refine.Aggr.FixedRangeTree
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveChoice
@@ -249,6 +249,15 @@ def roots : Array Lean.Name := #[
   ``Refine.Aggr.FixedParent.extract,
   ``Refine.Aggr.FixedParent.of_replay,
   ``Refine.Aggr.FixedParent.covered_miss_le,
+  ``Refine.Aggr.FixedRangeLeaf.verify,
+  ``Refine.Aggr.FixedRangeExecution.extract,
+  ``Refine.Aggr.FixedRangeExecution.of_replay,
+  ``Refine.Aggr.FixedRangeExecution.covered_miss_le,
+  ``Refine.Aggr.FixedRangeTree.leaf,
+  ``Refine.Aggr.FixedRangeTree.join,
+  ``Refine.Aggr.FixedRangeTree.reconstruct,
+  ``Refine.Aggr.FixedRangeTree.result,
+  ``Refine.Aggr.FixedVerifiedNode.extract,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom_eight,
   ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.noChild_le,
@@ -530,6 +539,7 @@ def roots : Array Lean.Name := #[
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_child_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_shard_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_parent_controls,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_range_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_sq8Coherence_bidirectionalClaim_and_row11
 ]
 
@@ -537,7 +547,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "6ea4011b1d2a8495dd70230a086ee8a27d643b66e96ce8d811d2317ec30b5e98"
+def pinnedDigest : String := "b451a29b31b2eeb428179815da401c86f9d9f679a7dc6481c0de4c4fa3a4b37f"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

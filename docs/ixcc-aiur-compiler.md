@@ -98,7 +98,7 @@ CI job.
 | Certified optimizers | `InlineFuseProof` (sharing-aware inlining, let-flattening, peephole, dead-fn pruning), `PartialEvalProof` (heap-dereferencing partial evaluation), `FieldLowerProof` (native `Field` intrinsic lowering across Goldilocks / BN254 / BLS12-381), `GuessLowerProof` (Tier-2 non-deterministic witnesses) |
 | Compression & IxVM I/O / ABI | `Blake3Spec` (24 standalone `EvalFn` contracts), `WitnessIO.{starkIo_read_channel_sound,kzgIo_read_stream_sound,ixvmIOWorld_of_check,ixvmIOWorld_of_blake3,ixvmIo_read_claim_sound,ixvmIo_read_info_sound,ixvmIo_read_tag_sound,ixvmIo_read_stream_sound,streamToDataByteList_sound,dataByteListToStream_sound,witness_stream_exists,witness_wrapper_sound,witness_wrapper_assertOk_sound}`, `CompressionIntrinsics.{bls12381_emulated_product_bound,bls12381_emulated_reduction_bound,lowerCompressionOps_plain,aliasEntry_sound,aliasEntry_sound_of_check}` |
 | Artifact certificates | `CompiledCert.{Cert,TypedCert,AliasedTypedCert}` (`AliasedTypedCert.{evalFn_alias_of_checkMemo,accepted_assertOk_nat}`) composing `IxCCAiur` with `Aiur.Audit` |
-| Single-source `IxCK` → `IxVM` & 4/4 Frontend E2E | `IxCCAiur.IxVM.{PureVerify,VerifySemantics,AxiomsTreeSemantics,PartitionGlue,CompiledVerifyBridge,CompiledChain,CompiledDriverBridge,CompiledEndToEnd}`, `IxCCAiur.Frontend.CompiledEndToEnd` (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`), and the 388-root `Refine.EndToEnd.CompiledIxVMClosureManifest` (`CompiledIxVM128`, `CompiledIxVMAggrE2E`, `CompiledIxVMOuterE2E`, `CompiledIxVMOuterExtract`, `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`, `FrontendOuterE2E`, `FrontendTiling2E2E`, `FrontendMultiHopE2E`, `CompiledIxVMDlcOuterE2E`, `CompiledIxVMDlcWitness`, `CompressWrapMultiHopE2E`, `ShippedCompressWrapMultiHopE2E`, `CompiledIxVMQrom`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`, `CompiledIxVMShippedOuterQrom`, up to `MAX_AIUR_HOPS = 8` — see §6) |
+| Single-source `IxCK` → `IxVM` & 4/4 Frontend E2E | `IxCCAiur.IxVM.{PureVerify,VerifySemantics,AxiomsTreeSemantics,PartitionGlue,CompiledVerifyBridge,CompiledChain,CompiledDriverBridge,CompiledEndToEnd}`, `IxCCAiur.Frontend.CompiledEndToEnd` (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`), and the 398-root `Refine.EndToEnd.CompiledIxVMClosureManifest` (`CompiledIxVM128`, `CompiledIxVMAggrE2E`, `CompiledIxVMOuterE2E`, `CompiledIxVMOuterExtract`, `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`, `FrontendOuterE2E`, `FrontendTiling2E2E`, `FrontendMultiHopE2E`, `CompiledIxVMDlcOuterE2E`, `CompiledIxVMDlcWitness`, `CompressWrapMultiHopE2E`, `ShippedCompressWrapMultiHopE2E`, `CompiledIxVMQrom`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`, `CompiledIxVMShippedOuterQrom`, up to `MAX_AIUR_HOPS = 8` — see §6) |
 | Circuit-level passes | `Aiur.Optimized.{DegreeBudget,Split,Vectorize}`, `Aiur.Tiling.{SingleCircuit,VectorRom,BLS12381}`, `Aiur.Plonk.BLS12381` |
 
 ### Certified-by-default `ixcc-aiur` CLI (`B-3`, `B-5`)
@@ -492,8 +492,8 @@ unless `--dev-keys`).
     `verifyElabStxPure`, `verifyElabIxonLitePure`) have zero-`hDepth` 124-bit single-run
     certified soundness, and `verifyElabIxonLitePure` composes into 123-bit
     `Frontend → IxonLite → Compiled IxVM → VSet.{u}` and 4-stage outer STARK E2E theorems.
-  - *388-root `CompiledIxVMClosureManifest` (`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`,
-    `59,462` lines / `59,459` constants, SHA-256 `6ea4011b...`, `[propext, Classical.choice, Quot.sound]` only):*
+  - *398-root `CompiledIxVMClosureManifest` (`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`,
+    `59,569` lines / `59,566` constants, SHA-256 `b451a29b...`, `[propext, Classical.choice, Quot.sound]` only):*
     - **Leaf & Aggregation (`CompiledIxVM128`, `CompiledIxVMAggrE2E`):** 124b single-run / 123b
       two-run `VSet.{u}` `no-False` and 123b arbitrary-depth aggregation PCD (both dynamic-VK
       `handwritten_aggr` and `fixed_ixvm_aggr`) across `sharded_topoOrdered`, Shape-16 `Catalog`,
@@ -515,8 +515,8 @@ unless `--dev-keys`).
       `FrontendMultiHopE2E`):** `72` constructive bridge-free 4-stage multi-hop capstones in
       `FrontendMultiHopE2E` across all 4 production root shapes up to `MAX_AIUR_HOPS = 8`
       (`122–123`b transparent, `123`b sum / `121`b max `--stark-zk`), plus `RootUse`
-      coverage in `IxCC/IxCCTranslate/Tools/box/RootUse.lean.in` (over the `388`-root
-      `CompiledIxVMClosureManifest`, `59,459` constants, SHA-256 `6ea4011b...`).
+      coverage in `IxCC/IxCCTranslate/Tools/box/RootUse.lean.in` (over the `398`-root
+      `CompiledIxVMClosureManifest`, `59,566` constants, SHA-256 `b451a29b...`).
     - **Post-Quantum Standard-QRO (`CompiledIxVMQrom`, `CompiledIxVMOuterQrom`,
       `CompiledIxVMFullQrom`):** `40` multi-circuit single-shared-QRO headlines in
       `CompiledIxVMOuterQrom` plus full-stack 4-circuit `Frontend + IxVM + Aggr + EP1`,

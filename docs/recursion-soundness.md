@@ -243,15 +243,44 @@ on the controller.
 For whole-batch children, [`FixedParent.child`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedParent.lean)
 binds the public claim to the digest used by the parent. Weak pinned
 verification still needs the recovered bytes to fit and, for recursion,
-the recovered key to pass the width-18 check. A call to an interval or
-external verifier alone does not prove the child statement. Full tree
-extraction still requires recovering local executions from accepted
-proofs, completing those checks and linking the recursive witnesses.
+the recovered key to pass the width-18 check. The dynamic link's external
+verifier remains a separate obligation.
+
+**From a verified node.** [`FixedVerifiedNode.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedVerifiedNode.lean)
+starts from the two-key verifier's accepted aggregate node, its `Good`
+condition, batch policy, public row and the compiled entry link. It
+recovers the two public digests and the actual source call trace.
+The compiler's memo table has at most `2^39` entries. For each function
+used in the field-argument bound, either its trace has at most that many
+calls or the certificate must show that the compiler retained it. The
+latter check is empty for any trace of at most `2^39` calls. The sampling
+replay check applies to this same trace.
+
+**Fixed range trees.** [`FixedRangeExecution.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedRangeExecution.lean)
+also checks the shared readers and interval verifier. For shape 10 it
+recovers the preamble and the two endpoints. The leaf can recover its
+ordered shard proofs once it has the root's transcript inputs and a
+bound on the upper endpoint. Shape 11 binds both recursive digests to
+the adjacent ranges and checks the sum of their residuals. Shape 12
+binds one recursive digest to the whole batch, checks the fixed table
+charges, balances the messages and compares the sole ten-word claim
+with the public output.
+
+[`FixedRangeTree.result`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedRangeTree.lean)
+takes that root and a finite tree of linked leaf and join observations.
+It derives interval order from the leaves, then propagates the root's
+65,536-header bound down the tree. Either two different byte strings
+among these statements, keys and preambles hash to the same digest, or
+the concatenated proofs give the whole-batch child result. The latter
+still requires the encoded proof to fit below `2^40` bytes for weak
+pinned acceptance. Recovering the linked executions from one accepted
+outer proof and bounding the collision event remain open.
 
 **Sampling.** [`FixedParent.of_replay`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedParentRisk.lean)
-uses a replay check on the recorded challenger streams. A failed semantic
-bound exposes at least 64 rejected words. For a byte oracle with query
-bound `Q`, `FixedParent.covered_miss_le` bounds the joint event of a
+and `FixedRangeExecution.of_replay` use a replay check on the recorded
+challenger streams. A failed semantic bound exposes at least 64 rejected words. For a byte oracle with query
+bound `Q`, `FixedParent.covered_miss_le` and
+`FixedRangeExecution.covered_miss_le` bound the joint event of a
 covered local execution and missing controller evidence by `Q² / 2^257`.
 [Coverage](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedSamplesRisk.lean)
 requires at most 448 buffered output bytes and matching logged BLAKE3
@@ -266,7 +295,7 @@ artifacts in `$vm` and `$fixed`, run from the repository root
 
 ```bash
 keys=$(mktemp -d)
-lake -d IxCCAiur build IxCCAiur.Compression.Refine.Aggr.FixedShapes \
+lake -d IxCCAiur build IxCCAiur.Compression.Refine.Aggr.FixedRangeExecution \
   IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 lake env .lake/build/bin/formal-keys --export "$keys" --ixvm-c "$vm" --aggr-c "$fixed"
 lib=.lake/packages/Blake3/.lake/build/lib
@@ -1056,7 +1085,7 @@ completes direct end-to-end source refinement of all three `MultiStark.StarkShri
 `Refine.Lenient.verifyMultiStarkProofPureF` / `CompressWrapPure.verifyRootBytes` (both lenient and
 strict fuel-64) in `IxCCAiur/IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
 and composes them with the production handwritten aggregators (`MultiStark.aggregateProgram` and
-`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 388-root
+`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 398-root
 `CompiledIxVMClosureManifest`.
 
 Further gaps:

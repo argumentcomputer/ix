@@ -172,7 +172,7 @@ outer endpoints, the internal boundary and the sum of the residuals. -/
 def Join (s : Source F) (ap : AllowedParams) (ad : Digest32Words) (od : SourceValue F)
     (h : Heap F) (r : SourceValue F) (t : Heap F) (cs : List (Call F)) : Prop :=
     r = .tuple [] ∧ ∃ a b c lc rc ld llo lhi lr rd rlo rhi rr d lo hi residual,
-    lc ⊆ cs ∧ rc ⊆ cs ∧
+    Heap.Extends a b ∧ Heap.Extends b c ∧ lc ⊆ cs ∧ rc ⊆ cs ∧
     Child s ap ad (.field 0) h a (.tuple [ld, llo, lhi, lr]) lc ∧
     Child s ap ad (.field 1) a b (.tuple [rd, rlo, rhi, rr]) rc ∧
     Statement od c (.tuple [d, lo, hi, residual]) ∧
@@ -207,7 +207,7 @@ theorem join (ok : check s = true)
   rw [a6] at e5
   rw [a8] at e7
   rw [a10, ← fin] at e10
-  refine ⟨ret, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ?_, ?_,
+  refine ⟨ret, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, right.heap_extends, parent.heap_extends, ?_, ?_,
     child ok canon idx adOk left (args.mono ?_) (sample.mono ?_),
     child ok canon idx adOk right (args.mono ?_) (sample.mono ?_),
     output ok parent (args.mono ?_), _, _, _, _, _, _, _, _, _, _, _, _, _,

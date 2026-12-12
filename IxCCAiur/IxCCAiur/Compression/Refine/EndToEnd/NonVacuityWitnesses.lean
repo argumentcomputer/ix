@@ -1,5 +1,6 @@
+import IxCCAiur.Compression.Refine.Aggr.FixedVerifiedNode
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMGuarded
-import IxCCAiur.Compression.Refine.Aggr.FixedParentRisk
+import IxCCAiur.Compression.Refine.Aggr.FixedRangeTree
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
@@ -1143,6 +1144,32 @@ theorem nonempty_fixed_parent_controls :
 /-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_parent_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms nonempty_fixed_parent_controls
+
+/-- Reject a missing fixed verifier and incomplete range inputs. Even
+an empty list of shard proofs needs the eight-byte count. -/
+theorem nonempty_fixed_range_controls :
+    Nonempty (
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "Aggregation::aggr_verify_range_fixed" = none →
+        Refine.Aggr.FixedRangeExecution.check s ≠ true) ∧
+      (∀ kb tbl ap ad out, ¬ Refine.Aggr.FixedRangeTree.Linked kb tbl ap ad out []) ∧
+      (∀ cs : List (Aiur.Generic.SourceSemantics.Call _root_.MultiStark.F),
+        cs.length ≤ Refine.callBound → Refine.Aggr.FixedVerifiedNode.frequent cs = []) ∧
+      Refine.Range.readPreambleLax 1 .nil = none ∧
+      StarkWire.byteListLen (Refine.Aggr.FixedRangeLeaf.proofBytes .nil) = 8) := by
+  refine ⟨?_, ?_, fun _ h => Refine.Aggr.FixedVerifiedNode.frequent_nil h, rfl, rfl⟩
+  · intro s missing checked
+    have leaf := (Bool.and_eq_true_iff.mp checked).2
+    have interval := (Bool.and_eq_true_iff.mp leaf).2
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match (Bool.and_eq_true_iff.mp interval).1
+    rw [missing] at present
+    contradiction
+  · intro kb tbl ap ad out linked
+    cases linked
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_range_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_fixed_range_controls
 
 end FixedControls
 

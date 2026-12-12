@@ -1860,7 +1860,7 @@ jobs:
       - name: Check fixed child proofs, the child-key diagnostic and zero-weight refusal
         run: |
           lake -d IxCCAiur build Ix.Cli.FormalKeys Ix.Cert.Aggr.FixedIxvmKey \
-            IxCCAiur.Compression.Refine.Aggr.FixedShapes \
+            IxCCAiur.Compression.Refine.Aggr.FixedRangeExecution \
             IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
           lake -d IxCCAiur env lean -DwarningAsError=true Scripts/CheckIxvmChildKeys.lean
       - name: Exercise the general certified-build gate
