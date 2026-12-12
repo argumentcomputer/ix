@@ -649,7 +649,9 @@ fn bind_and_run(
       let closed_count = lean_consts.len();
       let prune_base = extracted.installed_count;
       if prune_base > 0
-        && closed_count.saturating_mul(100) < prune_base.saturating_mul(75)
+        && closed_count.saturating_mul(100)
+          < prune_base
+            .saturating_mul(crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT)
       {
         let demanded_raw = extracted.demanded_raw;
         let installed_count = extracted.installed_count;

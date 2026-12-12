@@ -20,6 +20,7 @@ use std::{
   sync::{
     Arc, Mutex, OnceLock, PoisonError,
     atomic::{AtomicUsize, Ordering},
+    mpsc,
   },
   thread::{self, JoinHandle},
   time::Instant,
@@ -1149,6 +1150,57 @@ pub(crate) fn is_ixvm_a_program<B: FieldBackend>(
     && ixvm::resolve_entry(program).ok() == Some(ixvm::IXVM_ENTRY)
 }
 
+/// Dedicated background thread for dropping large [`HostPrepared`] execution
+/// records (20–50 GiB) off the GPU proving worker thread.
+///
+/// Each record retains its `RecordReservation` until dropped on the background
+/// thread, keeping pool admission and OS RSS accounting exact while letting the
+/// GPU worker advance immediately to the next prepared item.
+struct BackgroundDropper {
+  tx: Mutex<Option<mpsc::Sender<HostPrepared<Field>>>>,
+  handle: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl BackgroundDropper {
+  fn new() -> Self {
+    let (tx, rx) = mpsc::channel::<HostPrepared<Field>>();
+    let handle = thread::Builder::new()
+      .name("ix-record-dropper".into())
+      .spawn(move || {
+        while let Ok(prepared) = rx.recv() {
+          drop(prepared);
+          ix_common::release_host_memory();
+        }
+      })
+      .ok();
+    let tx = handle.as_ref().map(|_| tx);
+    Self { tx: Mutex::new(tx), handle: Mutex::new(handle) }
+  }
+
+  fn defer(&self, prepared: HostPrepared<Field>) {
+    let guard = self.tx.lock().unwrap_or_else(PoisonError::into_inner);
+    match guard.as_ref() {
+      Some(tx) => {
+        if let Err(err) = tx.send(prepared) {
+          drop(err.0);
+        }
+      },
+      None => drop(prepared),
+    }
+  }
+}
+
+impl Drop for BackgroundDropper {
+  fn drop(&mut self) {
+    let _ = self.tx.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(handle) =
+      self.handle.lock().unwrap_or_else(PoisonError::into_inner).take()
+    {
+      let _ = handle.join();
+    }
+  }
+}
+
 /// The formal backend over the IxVM and aggregation systems the command
 /// selected, together with an LRU-bounded dynamic circuit registry for
 /// `ixcc-aiur` accelerator packages. Verification and keys come from the
@@ -1181,6 +1233,9 @@ pub struct Formal {
     Mutex<Option<(Option<Address>, Arc<crate::lazy_assumed::RoleMaps>)>>,
   /// Trace shards of every claim proof this backend made.
   claim_trace_shards: AtomicUsize,
+  /// Background dropper keeping 20–50 GiB record deallocation off the GPU
+  /// proving worker thread.
+  dropper: BackgroundDropper,
 }
 
 impl Formal {
@@ -1308,6 +1363,7 @@ impl Formal {
       lazy_assumed_cache,
       role_maps_cache: Mutex::new(None),
       claim_trace_shards: AtomicUsize::new(0),
+      dropper: BackgroundDropper::new(),
     })
   }
 
@@ -2666,8 +2722,9 @@ impl Backend for Formal {
           owned,
           &eager_record,
         );
-        // Avoid full re-execution on coarse claims pruning <15%, keeping full
-        // lazy-assumed pruning on fine/Mathlib shards.
+        // Only discard a completed sound eager execution and pay a second full
+        // native pass when Channel-8 pruning removes more than half of
+        // installed constants.
         let (lean_consts, lean_blobs) = if uses_params {
           let (c, b) =
             crate::lazy_assumed::expand_params_filter(env, extracted.needed);
@@ -2678,7 +2735,9 @@ impl Backend for Formal {
         let closed_count = lean_consts.len();
         let prune_base = extracted.installed_count;
         if prune_base > 0
-          && closed_count.saturating_mul(100) < prune_base.saturating_mul(75)
+          && closed_count.saturating_mul(100)
+            < prune_base
+              .saturating_mul(crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT)
         {
           let demanded_raw = extracted.demanded_raw;
           let installed_count = extracted.installed_count;
@@ -2866,7 +2925,7 @@ impl Backend for Formal {
     let ClaimRecord { claim, claim_bytes, prepared } = record;
     let _ = lane.ensure_ixvm_and_warm_aggr()?;
     let proof = self.prove(lane, ChildKind::Ixvm, &prepared)?;
-    drop(prepared);
+    self.dropper.defer(prepared);
     Ok(ProvenClaim { claim, claim_bytes, proof })
   }
 
@@ -2878,7 +2937,7 @@ impl Backend for Formal {
     let ClaimRecord { claim, claim_bytes, prepared } = record;
     let _ = lane.ensure_ixvm_and_warm_aggr()?;
     let proof = self.prove_unverified(lane, ChildKind::Ixvm, &prepared)?;
-    drop(prepared);
+    self.dropper.defer(prepared);
     Ok(ProvenClaim { claim, claim_bytes, proof })
   }
 
@@ -2895,7 +2954,7 @@ impl Backend for Formal {
       Staged::Executed(prepared) => {
         let proof = self.prove(lane, ChildKind::Aggr, &prepared)?;
         let args = prepared.args().to_vec();
-        drop(prepared);
+        self.dropper.defer(*prepared);
         let outer: Vec<u64> = lane
           .prover(ChildKind::Aggr)?
           .claim(AGGR_ENTRY, &args, &[])?
@@ -2943,7 +3002,7 @@ impl Backend for Formal {
       Staged::Executed(prepared) => {
         let proof = self.prove_unverified(lane, ChildKind::Aggr, &prepared)?;
         let args = prepared.args().to_vec();
-        drop(prepared);
+        self.dropper.defer(*prepared);
         let outer: Vec<u64> = lane
           .prover(ChildKind::Aggr)?
           .claim(AGGR_ENTRY, &args, &[])?

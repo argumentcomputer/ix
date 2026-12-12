@@ -77,13 +77,31 @@ pub const FAST_DEMAND_ENV: &str = "IX_FAST_DEMAND";
 /// [`FastDemandMode::Auto`] selects 2-pass untrusted fast-demand + sound
 /// re-execution over 1-pass sound eager execution.
 ///
-/// Empirically calibrated against Blackwell `Init+Std` A/B runs:
-/// - `1..=9` shards: `owned / scope ≈ 24%..100%` (`85.5%..100%` closed after
-///   structural closure), where 1-pass sound eager beats 2-pass fast-demand by
-///   `-38s` to `-131s` (`6sh`: `8m 25s` vs `9m 09s`, `9sh`: `8m 30s` vs `9m 08s`);
-/// - `20..=153+` shards / Mathlib: `owned / scope ≈ 1%..18%`, where fast demand
-///   cuts Pass-1 RAM ~45% and prunes substantial assumed-constant overhead.
-pub const AUTO_FAST_DEMAND_MAX_OWNED_PCT: usize = 20;
+/// Empirically calibrated against Blackwell `Init+Std` and 31-shard `Mathlib`
+/// A/B runs after native executor optimizations:
+/// - `1..=9` shard `Init+Std` (`owned / scope ≈ 24%..100%`) and `24..=31` shard
+///   `Mathlib` (`owned / scope ≈ 12%..94%`, where `72%..97%` of installed
+///   constants remain closed after structural closure): 1-pass sound eager
+///   avoids paying a second full native execution pass (`-28 CPU-m` and
+///   `-5m 52s` wall clock on 31-shard `Mathlib` for only `+5%` GPU cells);
+/// - ultra-sparse `50..=153+` shards (`owned / scope ≈ 1%..9%`): 2-pass fast
+///   demand cuts Pass-1 RAM ~45% and prunes substantial assumed-constant
+///   overhead.
+pub const AUTO_FAST_DEMAND_MAX_OWNED_PCT: usize = 10;
+
+/// Maximum `closed / installed` percentage (exclusive) below which a completed
+/// 1-pass sound eager execution is discarded and re-executed with the pruned
+/// Channel-8 assumed set.
+///
+/// Re-executing from scratch after a sound eager pass has already finished
+/// doubles CPU execution time and holds an executor slot for another full pass.
+/// On 31-shard `Mathlib`, claims closing `72%..75%` of installed constants
+/// spent `+450s` re-executing (causing `3.2 min` of downstream GPU starvation)
+/// to prune `< 8%` of trace cells. Only discarding the completed eager record
+/// when pruning removes more than half of installed constants (`< 50%` closed)
+/// preserves aggressive pruning on ultra-sparse shards without double-executing
+/// medium-density claims.
+pub const EAGER_REEXEC_MAX_CLOSED_PCT: usize = 50;
 
 /// Parsed [`FAST_DEMAND_ENV`] mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -6226,19 +6244,21 @@ mod tests {
 
   #[test]
   fn fast_demand_auto_density_gate_splits_dense_vs_sparse_claims() {
-    // 1..=9 shard Init+Std claims (100%, 63.5%, 36%, 24%, exact 20% boundary):
-    // Auto stays on 1-pass sound eager; Force overrides; Disabled stays off.
+    // Dense and medium-density claims (1..=9 shard Init+Std, 24..=31 shard
+    // Mathlib at 12..94%, exact 10% boundary): Auto stays on 1-pass sound
+    // eager; Force overrides; Disabled stays off.
     assert!(!FastDemandMode::Auto.enabled_for_claim(true, 75_000, 75_000));
     assert!(!FastDemandMode::Auto.enabled_for_claim(true, 25_000, 39_378));
     assert!(!FastDemandMode::Auto.enabled_for_claim(true, 9_239, 25_129));
     assert!(!FastDemandMode::Auto.enabled_for_claim(true, 8_300, 34_000));
-    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 20, 100));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 15, 100));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 10, 100));
     assert!(FastDemandMode::Force.enabled_for_claim(true, 9_239, 25_129));
     assert!(!FastDemandMode::Disabled.enabled_for_claim(true, 500, 20_000));
 
-    // Genuinely sparse claims (50-shard ~8%, 153-shard ~2.5%, exact 19%
-    // boundary, Mathlib): Auto selects 2-pass fast-demand.
-    assert!(FastDemandMode::Auto.enabled_for_claim(true, 19, 100));
+    // Ultra-sparse claims (50-shard ~8%, 153-shard ~2.5%, exact 9% boundary):
+    // Auto selects 2-pass fast-demand.
+    assert!(FastDemandMode::Auto.enabled_for_claim(true, 9, 100));
     assert!(FastDemandMode::Auto.enabled_for_claim(true, 2_000, 25_000));
     assert!(FastDemandMode::Auto.enabled_for_claim(true, 500, 20_000));
     assert!(FastDemandMode::Auto.enabled_for_claim(false, 500, 20_000));

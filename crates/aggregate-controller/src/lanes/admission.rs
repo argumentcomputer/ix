@@ -238,9 +238,14 @@ pub(crate) struct AdmissionStats {
   pub model: Vec<(usize, usize)>,
   /// Per executed aggregation: predicted and measured record bytes.
   pub aggregations: Vec<(usize, usize)>,
-  /// Per executed input-predicted aggregation: uncorrected `max(left, right)`
-  /// input record bytes and the measured aggregation record bytes.
+  /// Per executed input-predicted internal aggregation (both inputs are joins):
+  /// uncorrected `max(left, right)` input record bytes and the measured
+  /// aggregation record bytes.
   pub aggr_inputs: Vec<(usize, usize)>,
+  /// Per executed input-predicted leaf-bearing aggregation (at least one input
+  /// is a leaf claim): kept separate from internal joins because leaf records
+  /// (25–50 GiB) are much larger than aggregation records (12–16 GiB).
+  pub leaf_aggr_inputs: Vec<(usize, usize)>,
   /// Executions cancelled for memory contention, and the executor-seconds
   /// they had run.
   pub cancellations: usize,
@@ -287,12 +292,18 @@ impl AdmissionStats {
     live_calibration_factor(&self.model, 0.25, 4.0)
   }
 
-  /// Live multiplier for remaining `Basis::Inputs` aggregation charges once
-  /// enough input-predicted joins have completed, preventing joins from
-  /// overcharging and displacing leaf executions when join records are smaller
-  /// than their leaf inputs.
+  /// Live multiplier for remaining `Basis::Inputs` internal aggregation
+  /// charges once enough internal joins have completed.
   pub(crate) fn aggr_input_calibration_factor(&self) -> Option<f64> {
     live_calibration_factor(&self.aggr_inputs, 0.45, 1.25)
+  }
+
+  /// Live multiplier for remaining `Basis::Inputs` leaf-bearing aggregation
+  /// charges once enough leaf-joins have completed, preventing leaf-joins from
+  /// charging full leaf record size (~40–50 GiB) when aggregation records stay
+  /// compact (~12–16 GiB).
+  pub(crate) fn leaf_aggr_input_calibration_factor(&self) -> Option<f64> {
+    live_calibration_factor(&self.leaf_aggr_inputs, 0.30, 1.25)
   }
 
   pub(crate) fn merge(&mut self, other: Self) {
@@ -302,6 +313,7 @@ impl AdmissionStats {
     self.model.extend(other.model);
     self.aggregations.extend(other.aggregations);
     self.aggr_inputs.extend(other.aggr_inputs);
+    self.leaf_aggr_inputs.extend(other.leaf_aggr_inputs);
     self.cancellations += other.cancellations;
     self.discarded_secs += other.discarded_secs;
     self.peak_executing = self.peak_executing.max(other.peak_executing);
@@ -406,11 +418,17 @@ mod tests {
     assert_eq!(scaled.basis, Basis::Model);
     assert!(scaled.bytes < 20 * GIB && scaled.bytes > 15 * GIB);
 
-    // Aggregations much smaller than leaf inputs calibrate down to floor 0.45.
+    // Aggregations much smaller than leaf inputs calibrate down to floor 0.45
+    // (internal) and 0.30 (leaf-bearing) independently so internal joins at
+    // ~1.0x do not inflate leaf-join charges.
     stats.aggr_inputs =
       vec![(20 * GIB, 6 * GIB), (20 * GIB, 7 * GIB), (20 * GIB, 7 * GIB)];
     let aggr_factor = stats.aggr_input_calibration_factor().unwrap();
     assert!((aggr_factor - 0.45).abs() < 1e-6, "got {aggr_factor}");
+    stats.leaf_aggr_inputs =
+      vec![(40 * GIB, 14 * GIB), (40 * GIB, 14 * GIB), (40 * GIB, 15 * GIB)];
+    let leaf_factor = stats.leaf_aggr_input_calibration_factor().unwrap();
+    assert!((leaf_factor - (0.375 * 1.10)).abs() < 1e-6, "got {leaf_factor}");
 
     // Model calibration widens to [0.25, 4.0] for low/high-ratio workloads.
     stats.model = vec![(20 * GIB, GIB), (20 * GIB, GIB), (20 * GIB, GIB)];

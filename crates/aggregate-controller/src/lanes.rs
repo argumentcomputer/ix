@@ -1566,8 +1566,8 @@ fn reshape_top_tree_levels_from_env() -> Result<Option<usize>, String> {
 
 /// Env-var capping concurrent CPU claim executions before the first prepared
 /// item reaches the GPU prover queue (`"0"` / `"off"` disables the cap; unset
-/// defaults to `3 * lanes` so early claims avoid excessive L3/DRAM contention
-/// before proving starts while keeping the GPU fed with zero bubble).
+/// defaults to `4 * lanes` so early claims avoid excessive L3/DRAM contention
+/// before proving starts while keeping the GPU fed with zero startup bubble).
 pub const STARTUP_EXEC_JOBS_ENV: &str = "IX_STARTUP_EXEC_JOBS";
 
 fn parse_startup_exec_jobs(
@@ -1576,7 +1576,7 @@ fn parse_startup_exec_jobs(
   executions: usize,
 ) -> Result<Option<usize>, String> {
   match raw.map(str::trim).filter(|s| !s.is_empty()) {
-    None => Ok(Some(lanes.saturating_mul(3).clamp(1, executions.max(1)))),
+    None => Ok(Some(lanes.saturating_mul(4).clamp(1, executions.max(1)))),
     Some(value)
       if value == "0"
         || value.eq_ignore_ascii_case("off")
@@ -2268,6 +2268,15 @@ impl<'a, B: Backend> Scheduler<'a, B> {
     vec![self.slots[l].clone().unwrap(), self.slots[r].clone().unwrap()]
   }
 
+  /// Whether `work` is an aggregation with at least one leaf claim input.
+  fn has_leaf_input(&self, work: Work) -> bool {
+    let Some((l, r)) = self.inputs(work) else {
+      return false;
+    };
+    matches!(self.pass.specs[l].op, PlanOp::Leaf(_))
+      || matches!(self.pass.specs[r].op, PlanOp::Leaf(_))
+  }
+
   /// The record `work` is admitted by, scaled by live actual/predicted
   /// calibration once enough samples have completed.
   fn predict(&self, work: Work) -> Prediction {
@@ -2286,7 +2295,12 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           [self.slot_record[l], self.slot_record[r]],
         );
         if base.basis == Basis::Inputs {
-          scale_prediction(base, self.admission.aggr_input_calibration_factor())
+          let factor = if self.has_leaf_input(work) {
+            self.admission.leaf_aggr_input_calibration_factor()
+          } else {
+            self.admission.aggr_input_calibration_factor()
+          };
+          scale_prediction(base, factor)
         } else {
           base
         }
@@ -2511,7 +2525,12 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           && let (Some(lb), Some(rb)) =
             (self.slot_record[l], self.slot_record[r])
         {
-          self.admission.aggr_inputs.push((lb.max(rb), bytes));
+          let pair = (lb.max(rb), bytes);
+          if self.has_leaf_input(work) {
+            self.admission.leaf_aggr_inputs.push(pair);
+          } else {
+            self.admission.aggr_inputs.push(pair);
+          }
         }
         self.slot_record[slot] = Some(bytes);
         self.largest_aggregation =
@@ -3046,8 +3065,8 @@ mod tests {
 
   #[test]
   fn startup_exec_jobs_parser_defaults_and_overrides() {
-    assert_eq!(parse_startup_exec_jobs(None, 1, 8).unwrap(), Some(3));
-    assert_eq!(parse_startup_exec_jobs(Some(""), 2, 16).unwrap(), Some(6));
+    assert_eq!(parse_startup_exec_jobs(None, 1, 8).unwrap(), Some(4));
+    assert_eq!(parse_startup_exec_jobs(Some(""), 2, 16).unwrap(), Some(8));
     assert_eq!(parse_startup_exec_jobs(None, 2, 4).unwrap(), Some(4));
     assert_eq!(parse_startup_exec_jobs(None, 2, 1).unwrap(), Some(1));
     assert_eq!(parse_startup_exec_jobs(Some("1"), 1, 8).unwrap(), Some(1));
