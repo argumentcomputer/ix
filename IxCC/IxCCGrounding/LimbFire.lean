@@ -112,18 +112,6 @@ def boolSortB : Bool :=
   | some (.indInfo cv _) => cv.levelParams.isEmpty && cv.type == .sort (.succ .zero)
   | _ => false
 
-def uint64BasisB (tk : TowKeys) : Bool :=
-  (match env.find? tk.ty with
-    | some ci => ci.toConstantVal.levelParams.isEmpty &&
-        ci.toConstantVal.type == .sort (.succ .zero)
-    | none => false) &&
-  (match env.find? tk.ofNat with
-    | some ci =>
-      ci.toConstantVal.levelParams.isEmpty &&
-      match ci.toConstantVal.type with
-      | .forallE (.const kN []) (.const kU []) _ => kN == natName && kU == tk.ty
-      | _ => false
-    | none => false)
 
 def prodCtorTyB (lk : LimbKeys) : Bool :=
   match env.find? lk.prodMk with

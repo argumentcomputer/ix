@@ -233,6 +233,55 @@ def arrayEqnType (p : Program) (pins : ArrayPins) (op : ArrayOp) : Option Term :
       | _ => none
   | .mk | .extract | .copySlice | .swap | .toLimbs | .ofLimbs => none
 
+/-- **The statement a representation primitive's entry theorem must have** (level-monomorphic,
+over the program's pinned constants; `M` is `2^64` as a raw literal):
+
+* `toLimbs`: `∀ n : Nat, @Array.toList.{0} UInt64 (toLimbs (Nat.succ n)) =
+  @List.cons.{0} UInt64 (UInt64.ofNat (Nat.mod (Nat.succ n) M))
+    (@Array.toList.{0} UInt64 (toLimbs (Nat.div (Nat.succ n) M)))` (`NatRep.toLimbs_succ_eqn`);
+* `ofLimbs`: `∀ (x : Nat) (ls : List.{0} UInt64),
+  ofLimbs (@Array.mk.{0} UInt64 (@List.cons.{0} UInt64 (UInt64.ofNat x) ls)) =
+    Nat.add (Nat.mod x M) (Nat.mul M (ofLimbs (@Array.mk.{0} UInt64 ls)))`
+  (`NatRep.ofLimbs_cons_eqn`).
+
+The table reads one theorem per entry; the grounding reads the remaining two canonical equations
+(`toLimbs_zero_eqn`, `ofLimbs_nil_eqn`) from the kernel's environment
+(`IxCC.Grounding.natRepStoredB`). -/
+def natRepEqnType (p : Program) (pins : ArrayPins) (op : ArrayOp) : Option Term := do
+  let natC ← p.known.nat
+  let eqC ← p.known.eq
+  let succC ← p.known.natSucc
+  let toListC ← resolvePin p pins.arrayToList
+  let mkC ← resolvePin p pins.arrayMk
+  let listC ← resolvePin p pins.listType
+  let consC ← resolvePin p pins.listCons
+  let u64C ← resolvePin p pins.uint64Type
+  let ofNatC ← resolvePin p (p.known.pins.wordOp? .w64 .ofNat)
+  let opC ← resolvePin p (pins.arrayOp? op)
+  let nop := fun (o : PrimOp) (a b : Term) => do
+    let c ← resolvePin p (p.known.pins.prim? o)
+    pure (app2S (.const c []) a b)
+  let natT : Term := .const natC []
+  let u64T : Term := .const u64C []
+  let listU64 : Term := appS (.const listC [.zero]) u64T
+  let radix : Term := .natLit 18446744073709551616
+  let ofNat (x : Term) : Term := appS (.const ofNatC []) x
+  let cons (h t : Term) : Term := app3S (.const consC [.zero]) u64T h t
+  let toList (a : Term) : Term := app2S (.const toListC [.zero]) u64T a
+  let mkArr (l : Term) : Term := app2S (.const mkC [.zero]) u64T l
+  let prim (a : Term) : Term := appS (.const opC []) a
+  match op with
+  | .toLimbs =>
+      let sn := appS (.const succC []) (.var 0)
+      let lhs := toList (prim sn)
+      let rhs := cons (ofNat (← nop .mod sn radix)) (toList (prim (← nop .div sn radix)))
+      pure (.pi {} natT (eqTerm eqC .zero listU64 lhs rhs))
+  | .ofLimbs =>
+      let lhs := prim (mkArr (cons (ofNat (.var 1)) (.var 0)))
+      let rhs ← nop .add (← nop .mod (.var 1) radix) (← nop .mul radix (prim (mkArr (.var 0))))
+      pure (.pi {} natT (.pi {} listU64 (eqTerm eqC .zero natT lhs rhs)))
+  | _ => none
+
 /-- Canonical `ByteArray` equation statement over `ByteArray.data` (monomorphic). -/
 def byteArrayEqnType (p : Program) (pins : ArrayPins) (op : ByteArrayOp) : Option Term := do
   let natC ← p.known.nat
@@ -387,12 +436,36 @@ def checkArrayOp (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm 
     throw s!"array: theorem does not state {op.leanName}'s reference-body equation"
   checkAxiomClosure p thm
 
+/-- Check a representation primitive's entry `op` (`toLimbs`, `ofLimbs`) justified by stored
+theorem `thm`: `checkArrayOp` for a level-monomorphic theorem whose statement is
+`natRepEqnType`. -/
+def checkNatRepOp (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm : CId) :
+    Except String Unit := do
+  unless some (Pinned.addrNat (p.addr f)) == pins.arrayOp? op do
+    throw s!"array: {op.leanName} address is not the pinned one"
+  let some expected := natRepEqnType p pins op
+    | throw s!"array: missing pinned constants or unsupported equation for {op.leanName}"
+  let some (.defn .thm .safe 0 ty _) := p.decl? thm
+    | throw s!"array: equation for {op.leanName} is not a safe level-monomorphic theorem"
+  if p.byStatement.contains thm then
+    throw s!"array: equation for {op.leanName} was read by statement without its proof"
+  unless ty.nodesLe maxTermNodes do
+    throw s!"array: equation for {op.leanName} exceeds node budget"
+  unless ty.eqv expected do
+    throw s!"array: theorem does not state {op.leanName}'s canonical equation"
+  checkAxiomClosure p thm
+
+/-- Check an `Array` entry `op` justified by stored theorem `thm`: `checkNatRepOp` for the
+representation primitives, `checkArrayOp` otherwise. -/
+def checkArrayThm (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm : CId) :
+    Except String Unit :=
+  if op.isNatRep then checkNatRepOp pins p f op thm else checkArrayOp pins p f op thm
+
 /-- Check an `Array` table entry: when `thm == f`, validate as a pinned array primitive
-(`checkArrayPrim`); otherwise validate against its stored `Array.toList` equation theorem
-(`checkArrayOp`). -/
+(`checkArrayPrim`); otherwise validate against its stored equation theorem (`checkArrayThm`). -/
 def checkArrayEntry (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm : CId) :
     Except String Unit :=
-  if thm == f then checkArrayPrim pins p f op else checkArrayOp pins p f op thm
+  if thm == f then checkArrayPrim pins p f op else checkArrayThm pins p f op thm
 
 /-- Check a `ByteArray` primitive entry `op` justified by stored theorem `thm`. -/
 def checkByteArrayOp (pins : ArrayPins) (p : Program) (f : CId) (op : ByteArrayOp) (thm : CId) :

@@ -460,13 +460,136 @@ def arrayStmtOkB (ak : ArrayKeys) (lo : ListOpsKeys) (kc kThm : KKey) (op : Arra
     | _, _ => false
   | _, _ => false
 
+/-- An `Array` primitive's head: one level parameter (none for the representation primitives,
+`ArrayOp.isNatRep`), a binder for every argument. -/
 def arrayHeadB (k : KKey) (op : ArrayOp) : Bool :=
   match env.find? k with
   | some ci =>
-    decide (ci.toConstantVal.levelParams.length = 1 ∧ op.srcArity ≤ kPis ci.toConstantVal.type)
+    decide (ci.toConstantVal.levelParams.length = (if op.isNatRep then 0 else 1) ∧
+      op.srcArity ≤ kPis ci.toConstantVal.type)
   | none => false
 
 end ArrayCheckEnv
+
+/-! ## The representation primitives' stored equations (`toLimbs`, `ofLimbs`)
+
+The statements a closure's theorems must have for `IxCC.NatRep.toLimbs` (key `kTo`) and
+`IxCC.NatRep.ofLimbs` (key `kOf`) to have a meaning in every model of the environment
+(`IxCCGrounding.NatRepModel`): the four canonical equations of `IxCC.Nat.Rep`
+(`toLimbs_zero_eqn`, `toLimbs_succ_eqn`, `ofLimbs_nil_eqn`, `ofLimbs_cons_eqn`) in kernel syntax,
+over `UInt64`'s tower keys, the `Array` keys, `List`'s constructors and `Nat`'s operations.
+`18446744073709551616` is `2^64`. -/
+
+/-- The keys of the two primitives and of their four canonical equations. -/
+structure NatRepKeys where
+  toLimbs : KKey
+  ofLimbs : KKey
+  thmToZero : KKey
+  thmToSucc : KKey
+  thmOfNil : KKey
+  thmOfCons : KKey
+  deriving DecidableEq
+
+/-- The radix `2^64` as a raw literal. -/
+def limbRadix : Nat := 18446744073709551616
+
+section Stmt
+
+variable (tk : TowKeys) (ak : ArrayKeys)
+
+/-- `UInt64`. -/
+def u64K : KExpr := .const tk.ty []
+
+/-- `List.{0} UInt64`. -/
+def listU64K : KExpr := .app (.const listName [.zero]) (u64K tk)
+
+/-- `@Array.toList.{0} UInt64 a`. -/
+def toListU64K (a : KExpr) : KExpr := Expr.mkAppN (.const ak.toList [.zero]) [u64K tk, a]
+
+/-- `@Array.mk.{0} UInt64 l`. -/
+def mkU64K (l : KExpr) : KExpr := Expr.mkAppN (.const ak.arrayMk [.zero]) [u64K tk, l]
+
+/-- `toLimbs_zero_eqn`: `Array.toList (toLimbs 0) = []`. -/
+def toZeroK (kTo : KKey) : KExpr :=
+  eqE (.succ .zero) (listU64K tk) (toListU64K tk ak (.app (.const kTo []) (litE 0)))
+    (.app (.const listNilName [.zero]) (u64K tk))
+
+/-- `toLimbs_succ_eqn`'s body (`n` is `#0`): `Array.toList (toLimbs (succ n)) =
+ofNat (succ n % 2^64) :: Array.toList (toLimbs (succ n / 2^64))`. -/
+def toSuccBodyK (kTo : KKey) : KExpr :=
+  let sn : KExpr := .app succK (.bvar 0)
+  eqE (.succ .zero) (listU64K tk) (toListU64K tk ak (.app (.const kTo []) sn))
+    (Expr.mkAppN (.const listConsName [.zero])
+      [u64K tk, .app (.const tk.ofNat []) (Expr.mkAppN (.const (primKey .mod) []) [sn, litE limbRadix]),
+       toListU64K tk ak (.app (.const kTo [])
+         (Expr.mkAppN (.const (primKey .div) []) [sn, litE limbRadix]))])
+
+/-- `toLimbs_succ_eqn`. -/
+def toSuccK (kTo : KKey) (ms : List BinderMeta) : KExpr :=
+  .forallE natK (toSuccBodyK tk ak kTo) (bmAt ms 0)
+
+/-- `ofLimbs_nil_eqn`: `ofLimbs (Array.mk []) = 0`. -/
+def ofNilK (kOf : KKey) : KExpr :=
+  eqE (.succ .zero) natK (.app (.const kOf []) (mkU64K tk ak (.app (.const listNilName [.zero]) (u64K tk))))
+    (litE 0)
+
+/-- `ofLimbs_cons_eqn`'s body (`x` is `#1`, `ls` is `#0`): `ofLimbs (Array.mk (ofNat x :: ls)) =
+x % 2^64 + 2^64 * ofLimbs (Array.mk ls)`. -/
+def ofConsBodyK (kOf : KKey) : KExpr :=
+  eqE (.succ .zero) natK
+    (.app (.const kOf []) (mkU64K tk ak (Expr.mkAppN (.const listConsName [.zero])
+      [u64K tk, .app (.const tk.ofNat []) (.bvar 1), .bvar 0])))
+    (Expr.mkAppN (.const (primKey .add) [])
+      [Expr.mkAppN (.const (primKey .mod) []) [.bvar 1, litE limbRadix],
+       Expr.mkAppN (.const (primKey .mul) [])
+         [litE limbRadix, .app (.const kOf []) (mkU64K tk ak (.bvar 0))]])
+
+/-- `ofLimbs_cons_eqn`. -/
+def ofConsK (kOf : KKey) (ms : List BinderMeta) : KExpr :=
+  .forallE natK (.forallE (listU64K tk) (ofConsBodyK tk ak kOf) (bmAt ms 1)) (bmAt ms 0)
+
+/-- `toLimbs`'s stored type: `Nat → Array.{0} UInt64`. -/
+def toTyK (ms : List BinderMeta) : KExpr :=
+  .forallE natK (.app (.const ak.array [.zero]) (u64K tk)) (bmAt ms 0)
+
+/-- `ofLimbs`'s stored type: `Array.{0} UInt64 → Nat`. -/
+def ofTyK (ms : List BinderMeta) : KExpr :=
+  .forallE (.app (.const ak.array [.zero]) (u64K tk)) natK (bmAt ms 0)
+
+end Stmt
+
+/-- A level-monomorphic constant stored with a type built from its binder metas. -/
+def const0TyB (env : KEnv) (k : KKey) (n : Nat) (mk : List BinderMeta → KExpr) : Bool :=
+  match env.find? k with
+  | some ci =>
+    ci.toConstantVal.levelParams.isEmpty &&
+      decide (ci.toConstantVal.type = mk (piMetas n ci.toConstantVal.type))
+  | none => false
+
+/-- **The two primitives and their four equations stored** (decided): the primitives at their
+types, the theorems at their canonical statements, and `Nat`'s operations the statements name. -/
+def natRepStoredB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (nk : NatRepKeys) : Bool :=
+  const0TyB env nk.toLimbs 1 (toTyK tk ak) &&
+  const0TyB env nk.ofLimbs 1 (ofTyK tk ak) &&
+  thm0B env nk.thmToZero 0 (fun _ => toZeroK tk ak nk.toLimbs) &&
+  thm0B env nk.thmToSucc 1 (toSuccK tk ak nk.toLimbs) &&
+  thm0B env nk.thmOfNil 0 (fun _ => ofNilK tk ak nk.ofLimbs) &&
+  thm0B env nk.thmOfCons 2 (ofConsK tk ak nk.ofLimbs) &&
+  [IxCC.Src.PrimOp.add, .mul, .mod, .div].all (fun o => keyStoredB env (primKey o))
+
+/-- `UInt64 : Type` and `UInt64.ofNat : Nat → UInt64` stored without level parameters. -/
+def uint64BasisB (env : KEnv) (tk : TowKeys) : Bool :=
+  (match env.find? tk.ty with
+    | some ci => ci.toConstantVal.levelParams.isEmpty &&
+        ci.toConstantVal.type == .sort (.succ .zero)
+    | none => false) &&
+  (match env.find? tk.ofNat with
+    | some ci =>
+      ci.toConstantVal.levelParams.isEmpty &&
+      match ci.toConstantVal.type with
+      | .forallE (.const kN []) (.const kU []) _ => kN == natName && kU == tk.ty
+      | _ => false
+    | none => false)
 
 section ArrayCheckProgram
 
@@ -502,9 +625,48 @@ theorem hasArrayEntry_of_mem {p : Program} {Sl : List CId} {c : CId} {op : Array
     hasArrayEntry p Sl = true :=
   List.any_eq_true.mpr ⟨c, hc, by simp [hr]⟩
 
+/-- The `.array` entry of `Sl` for operation `op`, with its theorem. Untrusted. -/
+def natRepEntryP (op : ArrayOp) : Option (CId × CId) :=
+  Sl.findSome? fun c =>
+    match p.table.resolveOf c with
+    | some (.array op' thm) => if op' == op then some (c, thm) else none
+    | _ => none
+
+/-- A level-monomorphic theorem of `env` stated as `mk` (`thm0B`). Untrusted. -/
+def findThm0EnvP (n : Nat) (mk : List BinderMeta → KExpr) : Option KKey :=
+  (env.consts.find? fun ci => thm0B env ci.name n mk).map (·.name)
+
+/-- Untrusted search for `NatRepKeys`: the two primitives and their table theorems (the successor
+and `cons` equations) from `Sl`'s entries, the zero and `nil` equations from `env`. Checked by
+`natRepStoredB`. -/
+def natRepKeysP (tk : TowKeys) (ak : ArrayKeys) : Option NatRepKeys := do
+  let (cT, thT) ← natRepEntryP p Sl .toLimbs
+  let (cO, thO) ← natRepEntryP p Sl .ofLimbs
+  let thmToZero ← findThm0EnvP env 0 fun _ => toZeroK tk ak (κ cT)
+  let thmOfNil ← findThm0EnvP env 0 fun _ => ofNilK tk ak (κ cO)
+  pure { toLimbs := κ cT, ofLimbs := κ cO, thmToZero, thmToSucc := κ thT, thmOfNil,
+         thmOfCons := κ thO }
+
+/-- **A representation primitive's entry** (`NatRepEntryOk`): the 64-bit width's facts, `UInt64`'s
+basis, the two primitives and their four canonical equations stored (`natRepStoredB`, keys found by
+`natRepKeysP`), the entry's constant the primitive and its theorem the table's equation. -/
+def natRepB (aux : ArrayAuxKeys) (c : CId) (op : ArrayOp) (thm : CId) : Bool :=
+  widthB p env κ lpsOf Sl .w64 &&
+  match towKeys? p κ .w64 with
+  | some tk =>
+    uint64BasisB env tk &&
+    match natRepKeysP p env κ Sl tk aux.ak with
+    | some nk =>
+      natRepStoredB env tk aux.ak nk &&
+      decide ((op = .toLimbs ∧ κ c = nk.toLimbs ∧ κ thm = nk.thmToSucc) ∨
+        (op = .ofLimbs ∧ κ c = nk.ofLimbs ∧ κ thm = nk.thmOfCons))
+    | none => false
+  | none => false
+
 /-- **The `Array` primitive check** (`ArrayFacts`, fail-closed): every `.array` entry of `Sl`
 satisfies `ArrayBasis`, `ListBasis`, `ListCanonStored`, `ListOpsStored`, and its stored equation
-(or, at `Array.mk`'s entry, is the constructor itself: `arrayMkOkB`, IxMP lane R). -/
+(or, at `Array.mk`'s entry, is the constructor itself: `arrayMkOkB`, IxMP lane R; at a
+representation primitive's entry, `natRepB`). -/
 def arrayB (aux : ArrayAuxKeys) : Bool :=
   if !hasArrayEntry p Sl then true
   else
@@ -515,7 +677,8 @@ def arrayB (aux : ArrayAuxKeys) : Bool :=
       match p.table.resolveOf c with
       | some (.array op thm) =>
         arrayHeadB env (κ c) op &&
-          (arrayStmtOkB env aux.ak aux.lo (κ c) (κ thm) op || arrayMkOkB aux.ak (κ c) op)
+          (if op.isNatRep then natRepB p env κ lpsOf Sl aux c op thm
+           else arrayStmtOkB env aux.ak aux.lo (κ c) (κ thm) op || arrayMkOkB aux.ak (κ c) op)
       | _ => true
 
 end ArrayCheckProgram

@@ -88,7 +88,8 @@ def wordProposal (cfg : Config) (p : Program) (index : AddrMap CId)
   return (f, .word w op thm)
 
 /-- An `array` proposal: its subject is a pinned `Array` operation, its theorem the operation's
-stored `Array.toList` equation (`checkArrayOp`). -/
+stored equation (`checkArrayThm`: the `Array.toList` equation, or a representation primitive's
+canonical equation). -/
 def arrayProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
     Except String (CId × Resolve) := do
   let f ← resolveHint index prop.subject "subject"
@@ -97,7 +98,7 @@ def arrayProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
   let n := Pinned.addrNat (p.addr f)
   let some (op, _) := ArrayPins.fixed.arrayOps.find? (·.2 == n)
     | throw "array: the subject is not a pinned Array operation"
-  checkArrayOp ArrayPins.fixed p f op thm
+  checkArrayThm ArrayPins.fixed p f op thm
   return (f, .array op thm)
 
 /-- A `limb` proposal: its subject is a pinned `IxCC.BigNat.LimbOps` primitive, its theorem
@@ -167,7 +168,8 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
           resolve := resolve.insert f entry
           stats := { stats with wordAccepted := stats.wordAccepted.push f }
       | .error msg => diags := diags.push (hintDiag prop msg)
-  -- array: pinned `Array` operation proposals (`checkArrayOp`), on the routes that lower arrays.
+  -- array: pinned `Array` operation proposals (`checkArrayThm`), on the routes that lower arrays;
+  -- before the theorem-free entries below, so a checked proposal is the operation's entry.
   if cfg.autoArrays || cfg.arrayHints then
     for prop in hints do
       if prop.kind != .array then continue

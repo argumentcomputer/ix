@@ -11,6 +11,7 @@ import IxCCTests.Grounding.BigNat
 import IxCCTests.Grounding.Pipeline
 import IxCCTests.Grounding.StatementWords
 import IxCCTests.Grounding.LetTyped
+import IxCCTests.Grounding.NatRep
 
 /-- `tests-grounding` runs the grounding check on the committed closures, with its negative
 controls (`IxCCTests.Grounding.Run`), the canonicity-free family's decided fact on the
@@ -25,6 +26,9 @@ shape) on the corpus, `closures` and `src-words`, with its controls
 with its controls (`IxCCTests.Grounding.Words`), and the Pc family (step Pc: `PUnit.casesOn` at its
 ordinary instances) on the corpus and `closures`, with its controls (`IxCCTests.Grounding.Pc`).
 
+`tests-grounding natrep CLOSURE EQUATIONS NOZERO` runs instead the representation primitives'
+gate on a closure carrying their canonical equations and one without the zero equation (`IxCCTests.Grounding.NatRep`).
+
 `tests-grounding pipeline` runs instead the report of the pipeline's grounding check
 (`IxCC.Correct.groundCheck`) on every committed root (`IxCCTests.Grounding.Pipeline`); it asserts
 nothing. -/
@@ -37,6 +41,9 @@ def main (args : List String) : IO UInt32 := do
     return 0
   if args == ["bignat"] then
     let ok ← IxCCTests.Grounding.BigNat.run
+    return if ok then 0 else 1
+  if let ["natrep", closure, eqs, noZero] := args then
+    let ok ← IxCCTests.Grounding.NatRep.run closure eqs noZero
     return if ok then 0 else 1
   if args == ["statement-words"] then
     let ok ← IxCCTests.Grounding.StatementWords.run
