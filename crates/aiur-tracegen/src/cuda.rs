@@ -263,7 +263,14 @@ struct Unit<'a> {
   callees: Vec<String>,
   roms: Vec<usize>,
   s: String,
+  /// Words of the function-wide lookup key buffer the current `fill_{m}`
+  /// needs: its widest key.
+  key_words: usize,
 }
+
+/// Placeholder for the key buffer's length in a `fill_{m}` header, replaced
+/// once the body is emitted.
+const KEY_WORDS: &str = "@KEY_WORDS@";
 
 fn operand(v: Operand) -> String {
   match v {
@@ -337,8 +344,14 @@ impl Unit<'_> {
     let lane_stride = width / lanes;
     let lane_width = lane_stride - 1;
     let mult_base = lanes * lane_width;
-    let mut unit =
-      Unit { d, closed, callees: vec![], roms: vec![], s: String::new() };
+    let mut unit = Unit {
+      d,
+      closed,
+      callees: vec![],
+      roms: vec![],
+      s: String::new(),
+      key_words: 0,
+    };
     for (m, member) in circuit.members.iter().enumerate() {
       let function = &d.functions[member.function];
       if member.columns.iter().any(|&c| c + 1 >= lane_stride)
@@ -503,12 +516,11 @@ impl Unit<'_> {
       let _ = writeln!(
         b,
         "if ({} == 1u) {{\n\
-         const uint64_t key[{n}] = {{{keys}}};\n\
+         {}\n\
          const AiurCallee* callee = nullptr;\n\
          int64_t found = -1;",
         polynomial(&slot.enable),
-        n = key.len().max(1),
-        keys = if key.is_empty() { "0".to_owned() } else { key.join(", ") },
+        self.key(&key),
       );
       for name in &slot.callees {
         let index = self.callee_slot(name);
@@ -564,6 +576,23 @@ impl Unit<'_> {
     }
   }
 
+  /// Points `key` at the function's key buffer and fills it with `keys`.
+  /// One buffer per function, rather than an array per lookup, keeps the
+  /// writer's stack frame at the widest key: `nvcc` gives every array its
+  /// own stack slot, and a frame of tens of KiB per thread makes the driver
+  /// reserve that much local memory for every thread the device can hold.
+  fn key(&mut self, keys: &[String]) -> String {
+    self.key_words = self.key_words.max(keys.len()).max(1);
+    let mut out = String::from("uint64_t* const key = key_words;");
+    if keys.is_empty() {
+      out.push_str(" key[0] = 0;");
+    }
+    for (i, k) in keys.iter().enumerate() {
+      let _ = write!(out, " key[{i}] = {k};");
+    }
+    out
+  }
+
   /// The index of ROM width `width` among the ROM slots, which follow the
   /// callee slots (at `ROMS`).
   fn rom_slot(&mut self, width: usize) -> usize {
@@ -598,9 +627,11 @@ impl Unit<'_> {
        AiurArenas arenas, const Slots& slots, uint64_t query, uint64_t row_index,\n\
        uint64_t* __restrict__ row, uint64_t* __restrict__ multiplicity,\n\
        AiurPopulationError* error) {{\n\
-       const uint64_t* __restrict__ recorded = f.rows + query * f.stride;",
+       const uint64_t* __restrict__ recorded = f.rows + query * f.stride;\n\
+       uint64_t key_words[{KEY_WORDS}];",
       sanitize_comment(&f.name)
     );
+    self.key_words = 0;
     for i in 0..f.inputs + f.outputs {
       let _ = writeln!(b, "const uint64_t s{i} = recorded[{i}];");
     }
@@ -749,13 +780,12 @@ impl Unit<'_> {
           let key: Vec<String> = args.iter().map(|v| operand(*v)).collect();
           let _ = writeln!(
             body,
-            "const uint64_t key[{n}] = {{{keys}}};\n\
+            "{fill}\n\
              const AiurCallee& callee = callees[slots.v[{slot}]];\n\
              const int64_t found = find_query(callee, key, {inputs}u);\n\
              if (found < 0 || callee.outputs != {width}u) {{ {missing} }}\n\
              const uint64_t* values = callee.rows + uint64_t(found) * callee.stride + callee.inputs;",
-            n = key.len().max(1),
-            keys = if key.is_empty() { "0".to_owned() } else { key.join(", ") },
+            fill = self.key(&key),
             inputs = key.len(),
             width = kernel.width,
             missing = fail("ERROR_MISSING_CALLEE"),
@@ -819,13 +849,12 @@ impl Unit<'_> {
           let key: Vec<String> = values.iter().map(|v| operand(*v)).collect();
           let _ = writeln!(
             body,
-            "const uint64_t key[{n}] = {{{keys}}};\n\
+            "{fill}\n\
              const AiurCallee& rom = callees[slots.v[ROMS + {slot}u]];\n\
              const int64_t found = find_query(rom, key, {width}u);\n\
              if (found < 0 || rom.outputs != 0u) {{ {missing} }}\n\
              {target} = rom.ids ? rom.ids[found] : uint64_t(found);",
-            n = key.len().max(1),
-            keys = if key.is_empty() { "0".to_owned() } else { key.join(", ") },
+            fill = self.key(&key),
             missing = fail("ERROR_MISSING_STORE"),
             target = slots[0],
           );
@@ -871,6 +900,7 @@ impl Unit<'_> {
       b,
       "*multiplicity = f.multiplicities[query];\nreturn true;\n}}\n"
     );
+    let b = b.replacen(KEY_WORDS, &self.key_words.max(1).to_string(), 1);
     self.s.push_str(&b);
     Ok(())
   }

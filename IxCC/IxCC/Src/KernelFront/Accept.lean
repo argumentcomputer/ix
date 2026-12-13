@@ -517,6 +517,28 @@ def checkTierRecordDefault (a : KAddr) (c : KConstant) : Except Refusal Unit :=
     throw { stage := .modeCheck, outcome := some .rejected,
             message := s!"malformed modes: {e}", record := some a }
 
+/-- Where the mode check's reading declines: the first closure member whose reading fails and the
+class-oracle question it failed on (truncated). Only formats a message after `IxCK.Resource.check`
+has declined, so it never changes a verdict. -/
+def readingDeclineSite (env : Ix.Kernel.Env .anon) (s : IxCK.Resource.Subject) : String := Id.run do
+  let rd := IxCK.Resource.Reading.make s modeCheckLimits.walk
+  let base := IxCK.Resource.oracleClassifier env (IxCK.Resource.ctorShapes rd) modeCheckLimits.oracle
+  let showE (e : IxCK.Resource.KExpr) : String :=
+    let p := (repr e).pretty
+    if p.length > 4000 then String.ofList (p.toList.take 4000) ++ " …" else p
+  let cl : IxCK.Resource.Classifier :=
+    { type := fun d T => (base.type d T).mapError fun m => s!"{m}; type question: {showE T}"
+      node := fun d e => (base.node d e).mapError fun m => s!"{m}; node question: {showE e}" }
+  let rt ← match rd.runTable cl with
+    | .ok rt => pure rt
+    | .error e => return s!" [run table: {e}]"
+  for a in rd.closure do
+    let some c := s.store a | continue
+    for r in IxCK.Resource.refsOf a c do
+      if let .error e := rd.readDef cl rt true r then
+        return s!" [at {IxCK.Resource.refName r}: {e}]"
+  return " [no single member's reading declines]"
+
 /-- Core N5 resource-mode checking gate backed by `IxCK.Resource.check` (Finding 45 Fixes 1–3):
 1. Every decoded record `(a, c) ∈ constants` (logical and Tier-2) is `recordWellFormed`.
 2. Every Tier-2 (`partial`/`unsafe`) record carries only default modes and empty `DefAsserts`
@@ -556,8 +578,9 @@ def resourceModeCheckCore (table : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .an
     throw { stage := .modeCheck, outcome := some .rejected,
             message := s!"{at_}: {w}" }
   | .decline r =>
+    let site := if r.startsWith "the reading" then readingDeclineSite env subject else ""
     throw { stage := .modeCheck, outcome := some .declined,
-            message := r }
+            message := r ++ site }
 
 /-- N5 resource-mode checking gate backed by `IxCK.Resource.check` (Finding 45 Fixes 1–3). -/
 def resourceModeCheck (acc : Accepted) : Except Refusal Unit :=

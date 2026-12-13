@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Use the primary worktree's built packages with an isolated Lane overlay.
+# From a linked worktree: ixlane new, ixlane stage ID FILE..., ixlane check ID PATH.
+set -euo pipefail
+
+worktree=$(git rev-parse --show-toplevel)
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+export IX_ROOT
+IX_ROOT=$(dirname "$common")
+export LANE_BIN=${LANE_BIN:-$(dirname "$IX_ROOT")/lane/.lake/build/bin/lane}
+if [[ ! -x $LANE_BIN ]]; then
+  echo "Set LANE_BIN to the patched Lane executable built from the local ix-fixes branch." >&2
+  exit 1
+fi
+if [[ -r $IX_ROOT/.lane/lean-path ]]; then
+  base_path=$(<"$IX_ROOT/.lane/lean-path")
+else
+  base_path=$(cd "$IX_ROOT" && lake env printenv LEAN_PATH)
+fi
+export LEAN_PATH="$IX_ROOT/IxCCAiur/.lake/build/lib/lean:$IX_ROOT/IxCC/.lake/build/lib/lean:$base_path"
+if [[ -z ${LANE_LEAN_SYSROOT:-} ]]; then
+  libdir=${base_path##*:}
+  if [[ $libdir == */lib/lean && -x ${libdir%/lib/lean}/bin/lean ]]; then
+    LANE_LEAN_SYSROOT=${libdir%/lib/lean}
+  else
+    LANE_LEAN_SYSROOT=$(lean --print-prefix)
+  fi
+fi
+export LANE_LEAN_SYSROOT PATH="$LANE_LEAN_SYSROOT/bin:$PATH"
+export LANE_JOBS=${LANE_JOBS:-$(nproc)}
+
+if [[ ${1:-} == stage ]]; then
+  if (( $# < 3 )); then
+    echo "usage: ixlane stage LANE FILE..." >&2
+    exit 2
+  fi
+  lane=$2
+  shift 2
+  for file in "$@"; do
+    absolute=$(realpath -- "$file")
+    case "$absolute" in
+      "$worktree"/*.lean) ;;
+      *) echo "expected a Lean source in $worktree: $file" >&2; exit 2 ;;
+    esac
+    relative=${absolute#"$worktree"/}
+    "$LANE_BIN" -C "$IX_ROOT" write "$lane" "$relative" "$absolute" --unchecked
+  done
+elif [[ ${1:-} == exe ]]; then
+  shift
+  lane_tools=${IX_LANE_TOOLS:-/opt/dlami/nvme/ix-bench/bin}
+  if [[ -z ${IX_LANE_TOOLS:-} && ! -x $lane_tools/ixlane-exe ]]; then
+    lane_tools=$(dirname "$IX_ROOT")/ix-bench-snapshot/bin
+  fi
+  if [[ ! -x $lane_tools/ixlane-exe ]]; then
+    echo "Set IX_LANE_TOOLS to the directory containing the patched ixlane-exe helper." >&2
+    exit 1
+  fi
+  export IXLANE_BUSY=${IXLANE_BUSY:-$lane_tools/shared-build-busy}
+  exec "$lane_tools/ixlane-exe" "$@"
+else
+  for arg in "$@"; do
+    if [[ $arg == --session-file ]]; then exec "$LANE_BIN" "$@"; fi
+  done
+  exec "$LANE_BIN" -C "$IX_ROOT" "$@"
+fi

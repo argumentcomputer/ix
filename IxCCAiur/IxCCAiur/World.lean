@@ -693,7 +693,7 @@ private def ctrlAlteredEnumSource : Generic.Source ctrlF :=
 with `Lower.lowerProgram`, links it against `Aiur.Library.U64.templates`, runs
 `Aiur.Modules.prepare`, and checks `checkU64FunctionsTyped`, `checkEnumDecls`, and
 `checkTypedFunctions` on the real elaborated source. -/
-private def smokeCheckLoweredTypedBase : String :=
+private def smokeCheckLoweredTypedBase (_ : Unit) : String :=
   let firProg : IxCC.Fir.Program :=
     { funs := IxCC.Src.NatMap.ofList
         [(0, { key := .const 1 []
@@ -734,7 +734,7 @@ private def smokeCheckLoweredTypedBase : String :=
       else if checkU64FunctionsTyped sTamperU64Ret then "fail: tamper U64 ret passed typed"
       else "ok"
 
-#guard smokeCheckLoweredTypedBase == "ok"
+#guard smokeCheckLoweredTypedBase () == "ok"
 
 end S604Controls
 

@@ -49,7 +49,7 @@ with zero TCB expansion, zero Ixon AST logic, and zero `IxCK` logic:
      Goldilocks / BN254 `Fr` / BLS12-381 `Fr`), and end-to-end `Claim.Accepted` /
      `CodecPrimCert` composition.
 6. **Goldilocks Dual-Mode Elaboration Smoke Check & Kernel-Checked Axiom Fences**:
-   - `#guard smokeCheckCodecPrimLink == "ok"` verifying BOTH `Bytes::Stream` zero-copy AND
+   - `#guard smokeCheckCodecPrimLink () == "ok"` verifying BOTH `Bytes::Stream` zero-copy AND
      `DataByteList` pre-elim lowering + `Aiur.Modules.prepare`,
    - `#guard_msgs in #print axioms` strictly `[propext, Classical.choice, Quot.sound]`.
 
@@ -2965,7 +2965,7 @@ end EndToEndCodecPrim
    `ParseTag4S`, `ParseAddrS`, `ParseBytesS`, `SkipResS`) with `splitTagToU32 := true`
    and demand-synthesized `_codec_D0_to_stream` / `_codec_stream_to_D0` adapters,
 while verifying `Rep.obj` (`Lower.objTy`) is rejected fail-closed! -/
-def smokeCheckCodecPrimLink : String :=
+def smokeCheckCodecPrimLink (_ : Unit) : String :=
   -- Fail-closed check: Rep.obj (`Lower.objTy`) must be rejected by `codecPrimOpBody`
   let objRejected :=
     (codecPrimOpBody .readTag0 [("s", Lower.objTy)] Lower.objTy []).isNone &&
@@ -3084,7 +3084,7 @@ def smokeCheckCodecPrimLink : String :=
               !checkPreparedFunction changed enumsMono f then "ok"
           else "fail: codec adapter bodies"
 
-#guard smokeCheckCodecPrimLink == "ok"
+#guard smokeCheckCodecPrimLink () == "ok"
 
 section AxiomFences
 

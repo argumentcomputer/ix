@@ -5603,7 +5603,7 @@ end OpaqueContainerBackward
   `Bytes::AddressRef`, `&[UInt8::U8; 32]`),
 verified end-to-end through `Aiur.Modules.prepare`, `World.checkFunctions`, and
 `checkContainerPrimBaseFns` / `Functions`. -/
-def smokeCheckContainerPrimLink : String :=
+def smokeCheckContainerPrimLink (_ : Unit) : String :=
   if isMonoValTy (.named "Obj" []) || isMonoValTy (.ptr (.named "Obj" [])) ||
       isMonoValTy (.ptr (.named "Prog::Obj" [])) then
     "fail: Obj not rejected"
@@ -5762,7 +5762,7 @@ def smokeCheckContainerPrimLink : String :=
             ContainerPrimSpec.checkContainerPrimFunctions prep.environment.source then "ok"
         else "fail: world check"
 
-#guard smokeCheckContainerPrimLink == "ok"
+#guard smokeCheckContainerPrimLink () == "ok"
 
 /-! ### Negative Controls for Opaque Container Safety (`S5-12`) -/
 

@@ -106,11 +106,11 @@ def emitPrepared (ns : Name) (program : Generic.Program F)
   emitPreparedWith ns program shared sharedNs
 
 /-- The prepared aggregator, and the tables its assembly carries. -/
-def aggregate : Except String (Generic.Source F × List (Generic.Table F)) :=
+def aggregate (_ : Unit) : Except String (Generic.Source F × List (Generic.Table F)) :=
   prepareProgram MultiStark.aggregateProgram "MultiStark::ix_aggr"
 
 /-- The prepared recursive verifier, and the tables its assembly carries. -/
-def recursion : Except String (Generic.Source F × List (Generic.Table F)) :=
+def recursion (_ : Unit) : Except String (Generic.Source F × List (Generic.Table F)) :=
   prepareProgram MultiStark.recursionProgram "MultiStark::verify_multi_stark_proof"
 
 /-- A table's rows as static preparation makes them constants (`Generic.constantOfSource`). -/
@@ -140,13 +140,13 @@ elab_rules : command
   | `(#multistark_program $which:ident) => Modules.Frontend.uncounted do
     match which.getId with
     | `aggregate =>
-      let (source, tables) ← ofExcept aggregate
+      let (source, tables) ← ofExcept (aggregate ())
       ofExcept (checkTables source.program.tables tables)
       emitPrepared `MultiStarkSource.Aggregate source.program [] .anonymous
     | `recursion =>
-      let (source, tables) ← ofExcept recursion
+      let (source, tables) ← ofExcept (recursion ())
       ofExcept (checkTables source.program.tables tables)
-      let (aggr, _) ← ofExcept aggregate
+      let (aggr, _) ← ofExcept (aggregate ())
       emitPrepared `MultiStarkSource.Recursion source.program aggr.program.functions
         `MultiStarkSource.Aggregate
     | other => throwError "no MultiStark program '{other}': expected aggregate or recursion"

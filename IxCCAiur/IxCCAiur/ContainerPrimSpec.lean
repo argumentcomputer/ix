@@ -40,7 +40,7 @@ This module provides:
 4. **Complete operational `EvalFn` contracts (`ContainerPrimContracts`)**:
    - Discharged directly from `checkContainerPrimWorld` (`ContainerPrimContracts.ofCheck`,
      `ofCheckGoldilocks`, `ofCheckBN254`, `ofCheckBLS12381`), verified by Goldilocks elaboration
-     smoke test (`#guard smokeCheckContainerPrimElab == "ok"`) and kernel-checked axiom fences
+     smoke test (`#guard smokeCheckContainerPrimElab () == "ok"`) and kernel-checked axiom fences
      (`[propext, Classical.choice, Quot.sound]` only).
 
 Strictly pure Lean 4, total (zero `partial`), zero `sorry`, zero `admit`, zero `axiom`,
@@ -5409,7 +5409,7 @@ end BundledContracts
 monomorphic instantiations across `idx_*`, `idx16_*`, and `addr_*`, and verifying
 `Aiur.Modules.prepare`, `checkContainerPrimBaseFns`, and all 31 functions in
 `checkContainerPrimFunctions`. -/
-def smokeCheckContainerPrimElab : String :=
+def smokeCheckContainerPrimElab (_ : Unit) : String :=
   let boxPtrTy : Lower.Ty := .ptr (.named "Box" [])
   let smokeEntryMod : Aiur.Modules.Program Nat :=
     { modules := [{
@@ -5498,7 +5498,7 @@ def smokeCheckContainerPrimElab : String :=
           if checkContainerPrimBaseFns s && checkContainerPrimFunctions s then "ok"
           else "fail: aggregate check"
 
-#guard smokeCheckContainerPrimElab == "ok"
+#guard smokeCheckContainerPrimElab () == "ok"
 
 /-- info: 'IxCC.AiurBackend.ContainerPrimSpec.ContainerPrimContracts.ofCheck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

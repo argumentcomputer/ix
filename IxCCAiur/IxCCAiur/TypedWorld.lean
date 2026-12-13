@@ -1475,7 +1475,7 @@ private def tamperSourceFn (s : Generic.Source F) (name : String)
    both `checkU32Functions` and the strengthened `checkU64Functions` return `true`.
 2. Verifies that tampering with `"UInt64::add"`, `"UInt64::from_fields"`, or `"UInt64::eq"`
    causes BOTH `checkU64Functions` AND `checkTypedWorld` (at tier `.u64`) to return `false`. -/
-def smokeCheckU64Pinning : String :=
+def smokeCheckU64Pinning (_ : Unit) : String :=
   let smokeEntryMod : Aiur.Modules.Program Nat :=
     { modules := [{
         name := "Prog"
@@ -1520,7 +1520,7 @@ def smokeCheckU64Pinning : String :=
     else if checkTypedWorld sTamperEq dummyU64Lp then "fail: tamper UInt64::eq passed checkTypedWorld"
     else "ok"
 
-#guard smokeCheckU64Pinning == "ok"
+#guard smokeCheckU64Pinning () == "ok"
 
 /-! ## Axiom Fences -/
 
@@ -1874,7 +1874,7 @@ private abbrev goldF := Aiur.Library.U32.Goldilocks.F
 2. Proves tampering a parameter type of `UInt32::add`, a return type of
    `UInt32::compact`, or a parameter type of `UInt8::join4` still passes legacy
    `checkU32Functions = true` yet FAILS `checkU32FunctionsTyped = false`. -/
-private def smokeCheckU32U64Typed : String :=
+private def smokeCheckU32U64Typed (_ : Unit) : String :=
   let entryMod : Aiur.Modules.Program Nat :=
     { modules := [{
         name := "Prog"
@@ -1924,13 +1924,13 @@ private def smokeCheckU32U64Typed : String :=
     else if checkU32FunctionsTyped sTamperU8Join4Param then "fail: tamper U8::join4 passed typed"
     else "ok"
 
-#guard smokeCheckU32U64Typed == "ok"
+#guard smokeCheckU32U64Typed () == "ok"
 
 /-- Real `TypedLower.lowerProgram` → `TypedLower.linkedProgram` →
 `Aiur.Modules.prepare` positive + negative controls for `checkTypedWorldFull`
 at both tier `.none` (with dedicated enum `E0`) and tier `.byte256` (256-row
 `U8Byte::check` table). -/
-private def smokeCheckTypedWorldFull : String :=
+private def smokeCheckTypedWorldFull (_ : Unit) : String :=
   -- Tier `.none` with dedicated enum `E0` (Bool)
   let firEnum : IxCC.Fir.Program :=
     { funs := IxCC.Src.NatMap.ofList
@@ -1993,7 +1993,7 @@ private def smokeCheckTypedWorldFull : String :=
       else if checkTypedWorldFull sTamperRet lpEnum then "fail: tamper ret passed full"
       else "ok"
 
-#guard smokeCheckTypedWorldFull == "ok"
+#guard smokeCheckTypedWorldFull () == "ok"
 
 end S604TypedControls
 

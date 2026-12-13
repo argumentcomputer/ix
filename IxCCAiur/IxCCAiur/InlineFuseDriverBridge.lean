@@ -11318,7 +11318,7 @@ example : U32WorldSpecBounded
 + all 12 `Prog::` arithmetic & `UInt32` helpers, confirming that every elaborated parameter core
 type and body checked by `checkU32Functions`, `checkU32LibTyped`, and `checkU32ProgHelpers`
 matches `Aiur.Modules.prepare` verbatim. -/
-private def smokeCheckU32SpecPrepare : String :=
+private def smokeCheckU32SpecPrepare (_ : Unit) : String :=
   let dummyEntry : Fn :=
     { name := "main0"
       params := [("x", .field)]
@@ -11368,7 +11368,7 @@ private def smokeCheckU32SpecPrepare : String :=
     else if !checkHelpersSelfContained progFns then "fail: checkHelpersSelfContained"
     else "ok"
 
-#guard smokeCheckU32SpecPrepare == "ok"
+#guard smokeCheckU32SpecPrepare () == "ok"
 
 end NonVacuityWitness
 

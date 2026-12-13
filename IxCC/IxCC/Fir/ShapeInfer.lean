@@ -81,11 +81,17 @@ def emptyElem : Shape := .inter .any .any
 def isWordBound (b : Nat) : Bool :=
   b == 2 ^ 8 || b == 2 ^ 16 || b == 2 ^ 32 || b == 2 ^ 64
 
-/-- Least fixed word-width bound at or above `n`, if `n ≤ 2^64`. -/
+/-- The Goldilocks prime `2^64 - 2^32 + 1`. -/
+def goldilocksPrime : Nat := 2 ^ 64 - 2 ^ 32 + 1
+
+/-- Least widening step at or above `n`, if `n ≤ 2^64`: a fixed word width, or the Goldilocks
+prime, so that a field element whose bound is still settling when widening starts stays below
+the field modulus instead of being widened to `2^64`. -/
 def wordCap? (n : Nat) : Option Nat :=
   if n ≤ 2 ^ 8 then some (2 ^ 8)
   else if n ≤ 2 ^ 16 then some (2 ^ 16)
   else if n ≤ 2 ^ 32 then some (2 ^ 32)
+  else if n ≤ goldilocksPrime then some goldilocksPrime
   else if n ≤ 2 ^ 64 then some (2 ^ 64)
   else none
 

@@ -48,7 +48,7 @@ This module provides:
 3. **Decidably checkable world verification (`checkBytesPrimWorld`) & contracts (`BytesPrimContracts`)**:
    - Discharged directly from `checkBytesPrimWorld` over ANY `Gadgets.FieldCompatible F`
      field (Goldilocks, BN254 `Fr`, BLS12-381 `Fr`), with Goldilocks compile-time elaboration
-     smoke test `#guard smokeCheckBytesPrimElab == "ok"` and `#guard_msgs #print axioms`.
+     smoke test `#guard smokeCheckBytesPrimElab () == "ok"` and `#guard_msgs #print axioms`.
 
 Strictly pure Lean 4, total (zero `partial`), zero `sorry`, zero `admit`, zero `axiom`,
 zero `native_decide`, zero `bv_decide`. -/
@@ -3355,7 +3355,7 @@ private def u8SmokeTemplates : Aiur.Modules.Program Nat :=
 with a field-typed `BytesPrimSmoke::roundtrip` entry shim calling every `BytesPrim` chip on
 Goldilocks, and verifies `checkU8BitDecompTable`, `checkU32Functions`, `checkU64Functions`,
 `checkBlake3Functions`, `checkIxvmIOFunctions`, and all 23 functions in `checkBytesPrimFunctions`. -/
-def smokeCheckBytesPrimElab : String :=
+def smokeCheckBytesPrimElab (_ : Unit) : String :=
   let smokeEntryMod : Aiur.Modules.Program Nat :=
     { modules := [{
         name := "BytesPrimSmoke"
@@ -3415,7 +3415,7 @@ def smokeCheckBytesPrimElab : String :=
       s!"fail: checkBytesPrimFunctions {reprStr failing}"
     else "ok"
 
-#guard smokeCheckBytesPrimElab == "ok"
+#guard smokeCheckBytesPrimElab () == "ok"
 
 /-! ## Section 7: Axiom Fences -/
 

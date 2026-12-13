@@ -7970,7 +7970,7 @@ end BundledContracts
 /-- Smoke-test helper assembling `UInt8` (templates) + `UInt32` + `UInt64` + `Lists` + `Bytes`
 + `KernelPrim` + a field-typed entry shim and verifying `Aiur.Modules.prepare` succeeds and matches
 both `checkKernelPrimBaseFns` and all 62 functions in `checkKernelPrimFunctions`. -/
-def smokeCheckKernelPrimElab : String :=
+def smokeCheckKernelPrimElab (_ : Unit) : String :=
   let smokeEntryMod : Aiur.Modules.Program Nat :=
     { modules := [{
         name := "KernelPrimSmoke"
@@ -8011,7 +8011,7 @@ def smokeCheckKernelPrimElab : String :=
         if checkKernelPrimBaseFns s && checkKernelPrimFunctions s then "ok"
         else "fail: aggregate check"
 
-#guard smokeCheckKernelPrimElab == "ok"
+#guard smokeCheckKernelPrimElab () == "ok"
 
 /-- info: 'IxCC.AiurBackend.KernelPrimSpec.KernelPrimContracts.ofCheck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -203,6 +203,102 @@ private def trimSmallCallees (P : Program) (cap : Nat) (r : Inline.Round) : Inli
       | none => false
     if cs'.isEmpty then none else some (f, cs')
 
+/-- The measures `Step.run`'s check of an inline round takes of each global of `P`
+(ids `0 … P.size - 1`), so that a round with one caller is checked by measuring only the
+caller's new body. -/
+private structure InlineBase where
+  /-- `body.nodesUpTo maxProgramNodes`: `Inline.round`'s and `checkSizes`' node count. -/
+  nodes : Array Nat
+  total : Nat
+  /-- The global is within `checkSizes`' per-global node and depth budgets. -/
+  fits : Array Bool
+  unfit : Nat
+  /-- The global's term of `backWork`. -/
+  work : Array Nat
+  refs : Array (List GlobalId)
+  refTotal : Nat
+  present : Array Bool
+
+private def bodyNodes (e : Exp) : Nat := e.nodesUpTo maxProgramNodes
+
+private def bodyFits (e : Exp) : Bool :=
+  e.nodesLe maxGlobalNodes && decide (e.depthUpTo maxDepth maxGlobalNodes ≤ maxDepth)
+
+/-- `backWork`'s term for one global, `nctors` the length of the constructor table. -/
+private def bodyWork (nctors : Nat) (e : Exp) : Nat :=
+  let n := e.nodesUpTo maxGlobalNodes
+  n * n + (n + Exp.caseWorkGo (n + 1) [e] 0) * (nctors + 1)
+
+private def InlineBase.ofProgram (P : Program) : InlineBase :=
+  let gs := (List.range P.size).toArray.map P.global?
+  let k := P.ctors.length
+  let nodes := gs.map fun g? => match g? with | some gd => bodyNodes gd.body | none => 0
+  let fits := gs.map fun g? => match g? with | some gd => bodyFits gd.body | none => true
+  { nodes, total := nodes.foldl (· + ·) 0, fits, unfit := (fits.filter (!·)).size,
+    work := gs.map fun g? => match g? with | some gd => bodyWork k gd.body | none => 0
+    refs := gs.map fun g? => match g? with | some gd => gd.body.refs | none => []
+    refTotal := gs.foldl (fun n g? => n + match g? with | some gd => gd.body.refs.length | none => 0) 0
+    present := gs.map (·.isSome) }
+
+/-- `backWork` of `Prune.run` of the program whose globals are those of `b`, with global `f`'s
+refs and work replaced by `fRefs` and `fWork`: the work of the globals the roots reach. -/
+private def InlineBase.reachedWork (b : InlineBase) (roots : List GlobalId) (f : GlobalId)
+    (fRefs : List GlobalId) (fWork : Nat) : Nat := Id.run do
+  let n := b.present.size
+  let mut seen : Array Bool := Array.replicate n false
+  let mut todo : Array GlobalId := roots.toArray
+  let mut acc := 0
+  -- every iteration pops one entry, and at most the roots and each global's refs once are
+  -- ever pushed
+  for _ in [0:roots.length + b.refTotal + fRefs.length + 1] do
+    let some g := todo.back? | break
+    todo := todo.pop
+    if g < n && b.present[g]! && !seen[g]! then
+      seen := seen.set! g true
+      let (rs, w) := if g == f then (fRefs, fWork) else (b.refs[g]!, b.work[g]!)
+      acc := acc + w
+      for r in rs do todo := todo.push r
+  return acc
+
+/-- `(Step.run p (.inline [(f, cs)]) P).isOk` (`Inline.round`, then `checkReachable`), from
+`b = InlineBase.ofProgram P` and a walk of `f` alone: the round walks only `f`, so every other
+global keeps its body and its measures in `b`, and pruning renames references without
+changing any global's nodes, depth or `case`s. -/
+private def InlineBase.stepOk (b : InlineBase) (P : Program) (e : GlobalId × List GlobalId) :
+    Bool :=
+  let (f, cs) := e
+  if P.size < 1 then false
+  else
+    let walked : Option (Option (Exp × Nat)) :=
+      match cs, P.global? f with
+      | _ :: _, some gd =>
+        if f < P.size then
+          match ((Walk.global { prog := P, inline := cs } gd).run {}) with
+          | .ok (gd', fi) => some (some (gd'.body, fi.work))
+          | .error _ => none
+        else some none
+      | _, _ => some none
+    match walked with
+    | none => false
+    | some none =>
+      decide (b.total ≤ maxProgramNodes) && b.unfit == 0 &&
+        decide (b.reachedWork P.roots P.size [] 0 ≤ maxBackWork)
+    | some (some (body, work)) =>
+      let total := b.total - b.nodes[f]! + bodyNodes body
+      let unfit := b.unfit - (if b.fits[f]! then 0 else 1) + (if bodyFits body then 0 else 1)
+      decide (total ≤ maxProgramNodes) && decide (work ≤ maxStepWork) && unfit == 0 &&
+        decide (b.reachedWork P.roots f body.refs (bodyWork P.ctors.length body) ≤ maxBackWork)
+
+/-- `xs.filter p`, each `p x` evaluated on a task of its own (the verdicts read back in
+order, so the result is `xs.filter p`). -/
+private def parFilter {α : Type} (p : α → Bool) (xs : List α) : List α :=
+  ((xs.map fun x => (x, Task.spawn fun _ => p x)).filter fun (_, t) => t.get).map (·.1)
+
+/-- `xs.filterMap f`, each `f x` evaluated on a task of its own (read back in order, so the
+result is `xs.filterMap f`). -/
+private def parFilterMap {α β : Type} (f : α → Option β) (xs : List α) : List β :=
+  (xs.map fun x => Task.spawn fun _ => f x).filterMap Task.get
+
 /-- Halve `r` until `run` accepts a non-empty prefix (each element of `r` is assumed
 individually accepted when called from `fitCandidate`, so a size-1 prefix succeeds). -/
 private def fitPrefix (run : Inline.Round → Except String Program) :
@@ -216,36 +312,35 @@ private def fitPrefix (run : Inline.Round → Except String Program) :
       let k := r.length / 2
       if k == 0 then none else fitPrefix run fuel (r.take k)
 
-private def fitCandidate (run : Inline.Round → Except String Program) (r : Inline.Round) :
+private def fitCandidate (run : Inline.Round → Except String Program)
+    (ok1 : GlobalId × List GlobalId → Bool) (r : Inline.Round) :
     Option (Inline.Round × Program) :=
   if r.isEmpty then none
   else match run r with
     | .ok P3 => some (r, P3)
     | .error _ =>
-      let solo := r.filter fun e => (run [e]).isOk
+      let solo := parFilter ok1 r
       if solo.isEmpty then none
       else fitPrefix run (solo.length + 1) solo
 
 /-- Halve a single caller's callee list until `run [(f, cs)]` accepts a non-empty prefix. -/
-private def fitCalleePrefix (run : Inline.Round → Except String Program) (f : GlobalId) :
+private def fitCalleePrefix (ok1 : GlobalId × List GlobalId → Bool) (f : GlobalId) :
     Nat → List GlobalId → Option (List GlobalId)
   | 0, _ => none
   | _, [] => none
   | fuel + 1, cs =>
-    match run [(f, cs)] with
-    | .ok _ => some cs
-    | .error _ =>
+    if ok1 (f, cs) then some cs
+    else
       let k := cs.length / 2
-      if k == 0 then none else fitCalleePrefix run f fuel (cs.take k)
+      if k == 0 then none else fitCalleePrefix ok1 f fuel (cs.take k)
 
 /-- Salvage a caller `(f, cs)` that exceeded a single-walk budget (`maxCopy` / `maxWalkWork`)
 when inlining all `cs` at once, by keeping a fitting prefix of individually-accepted callees
 ordered smallest-first (so tiny `byName`/wrapper thunks inline before large helpers inflate depth). -/
-private def fitCaller (P : Program) (run : Inline.Round → Except String Program)
+private def fitCaller (P : Program) (ok1 : GlobalId × List GlobalId → Bool)
     (e : GlobalId × List GlobalId) : Option (GlobalId × List GlobalId) :=
-  match run [e] with
-  | .ok _ => some e
-  | .error _ =>
+  if ok1 e then some e
+  else
     let (f, cs) := e
     if cs.length ≤ 1 then none
     else
@@ -258,9 +353,9 @@ private def fitCaller (P : Program) (run : Inline.Round → Except String Progra
           | _ => 2000 + n
         | none => 4000
       let csOrdered := (cs.toArray.qsort fun a b => costOf a < costOf b).toList
-      let csSolo := csOrdered.filter fun c => (run [(f, [c])]).isOk
+      let csSolo := parFilter (fun c => ok1 (f, [c])) csOrdered
       if csSolo.isEmpty then none
-      else (fitCalleePrefix run f (csSolo.length + 1) csSolo).map (f, ·)
+      else (fitCalleePrefix ok1 f (csSolo.length + 1) csSolo).map (f, ·)
 
 /-- Fit an inline round into the re-run's budgets (`Step.run` or `PostStep.run`).
 Preserves the original behavior identically whenever the full round `r` or its
@@ -268,18 +363,19 @@ individually-accepted subset `solo` succeeds as a whole. Only when both fail
 (e.g. combined `backWork` overflows before shrink), tries restricting to small
 callees (≤ 48 nodes, so wrappers, `Fin.val`, `BitVec.toFin`, and `Nat.decLe`
 still inline into large callers and fold `natAdd + natBle → natBlt`), then
-falls back to halving `solo` to fit within the whole-program budget. -/
+falls back to halving `solo` to fit within the whole-program budget. `ok1 e` is
+`(run [e]).isOk`, possibly computed without running the whole round. -/
 private def fitInlineRound (P : Program) (run : Inline.Round → Except String Program)
-    (r : Inline.Round) : Option (Inline.Round × Program) :=
+    (ok1 : GlobalId × List GlobalId → Bool) (r : Inline.Round) : Option (Inline.Round × Program) :=
   match run r with
   | .ok P3 => some (r, P3)
   | .error _ =>
-    let solo := r.filterMap (fitCaller P run)
+    let solo := parFilterMap (fitCaller P ok1) r
     let wholeSolo :=
       if solo.isEmpty then none
       else (run solo).toOption.map (solo, ·)
     wholeSolo.orElse fun _ =>
-      (fitCandidate run (trimSmallCallees P 48 r)).orElse fun _ =>
+      (fitCandidate run ok1 (trimSmallCallees P 48 r)).orElse fun _ =>
         if solo.isEmpty then none else fitPrefix run (solo.length + 1) solo
 
 /-- Halve a specialization decision list until `run` accepts a non-empty prefix. -/
@@ -329,7 +425,8 @@ private def refinePostExtraLoop (B : Budgets) :
       let r := producePostExtraRound P B.inline
       if r.isEmpty || !Inline.checkCert r then (P, revSteps)
       else
-        let res := fitInlineRound P (fun rnd => PostStep.run B.shrink.params (.inline rnd) P) r
+        let res := fitInlineRound P (fun rnd => PostStep.run B.shrink.params (.inline rnd) P)
+          (fun e => (PostStep.run B.shrink.params (.inline [e]) P).isOk) r
         match res with
         | none => (P, revSteps)
         | some (r', P3) =>
@@ -398,7 +495,8 @@ def takeRound (B : Budgets) (P : Program) (r : Inline.Round) : Option (Inline.Ro
   | .ok P3 => some (r, P3)
   | .error _ =>
     if !B.retryInline then none else
-    fitInlineRound P (fun rnd => Step.run B.shrink.params (.inline rnd) P) r
+    let base := InlineBase.ofProgram P
+    fitInlineRound P (fun rnd => Step.run B.shrink.params (.inline rnd) P) (base.stepOk P) r
 
 /-- The part of round `r` that removes closures: per caller, the callees of `r`
 that the closure round `rc` lists for it (`Inline.produceClosureRound`), in

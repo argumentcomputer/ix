@@ -40,7 +40,7 @@ programs to the verified chips in `IxCCAiur.BytesPrimSpec` — with zero TCB exp
    - `BytesPrimIntrinsicWorld`, `lowerBytesPrimOpsCore_backward`, `lowerBytesPrimOps_backward`,
      and concrete 3-field corollaries (Goldilocks, BN254 `Fr`, BLS12-381 `Fr`).
 5. **Compile-Time Goldilocks Smoke Check & Axiom Fences**:
-   - `#guard smokeCheckBytesPrimLink == "ok"` verifying end-to-end lowering + linking +
+   - `#guard smokeCheckBytesPrimLink () == "ok"` verifying end-to-end lowering + linking +
      `Aiur.Modules.prepare` + `checkBytesPrimWorld` + `World.checkFunctions`.
    - `#guard_msgs #print axioms` pinning `[propext, Classical.choice, Quot.sound]`.
 
@@ -2316,7 +2316,7 @@ private def u8SmokeTemplatesLink : Aiur.Modules.Program Nat :=
 struct/enum adapters, plus fail-closed `Prog::Obj` rejection), linking with `bytesPrimModule`,
 running `Aiur.Modules.prepare`, and checking `World.checkFunctions`, `checkU8BitDecompTable`,
 `checkBlake3Functions`, `checkIxvmIOFunctions`, and `checkBytesPrimFunctions`. -/
-def smokeCheckBytesPrimLink : String :=
+def smokeCheckBytesPrimLink (_ : Unit) : String :=
   let dwTy : Lower.Ty := .named "DW" []
   let boolTy : Lower.Ty := .named "MyBool" []
   let quadTy : Lower.Ty := .named "Quad4" []
@@ -2459,7 +2459,7 @@ def smokeCheckBytesPrimLink : String :=
         else if !checkBytesPrimFunctions s then "fail: checkBytesPrimFunctions"
         else "ok"
 
-#guard smokeCheckBytesPrimLink == "ok"
+#guard smokeCheckBytesPrimLink () == "ok"
 
 /-! ## Section 7: Kernel-Checked Axiom Fences (`⊆ [propext, Classical.choice, Quot.sound]`) -/
 

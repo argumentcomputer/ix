@@ -621,6 +621,17 @@ def logupMaxDegreeForOrder (degs : List (Nat × Nat)) (order : List Nat) (groupS
   let ordered := order.map fun i => degs.getD i (0, 0)
   logupMaxDegreeForDegs ordered groupSize
 
+private def logupMaxDegreeForOrderIndexed (degs : List (Nat × Nat)) (order : List Nat)
+    (groupSize : Nat) : Nat :=
+  let degrees := degs.toArray
+  logupMaxDegreeForDegs (order.map fun i => degrees.getD i (0, 0)) groupSize
+
+@[csimp] theorem logupMaxDegreeForOrder_eq_indexed :
+    @logupMaxDegreeForOrder = @logupMaxDegreeForOrderIndexed := by
+  funext degs order groupSize
+  simp only [logupMaxDegreeForOrder, logupMaxDegreeForOrderIndexed, Array.getD_eq_getD_getElem?,
+    List.getElem?_toArray, List.getD_eq_getElem?_getD]
+
 def quotientDegreeFromMax (maxDeg : Nat) : Nat :=
   nextPow2 (max maxDeg 2 - 1)
 
@@ -691,25 +702,34 @@ theorem flatten_insertAtBucket (n : Nat) (x : α) (bs : List (List α)) :
               exact h1.trans List.perm_middle
 
 /-- Comparator for `sorted` in `balanced_lookup_order` (`lookup_groups.rs:111-113`). -/
-def sortKeyLe (degs : List (Nat × Nat)) (a b : Nat) : Bool :=
-  let (ma, pa) := degs.getD a (0, 0)
-  let (mb, pb) := degs.getD b (0, 0)
+private def sortKeyLeOf (degreeAt : Nat → Nat × Nat) (a b : Nat) : Bool :=
+  let (ma, pa) := degreeAt a
+  let (mb, pb) := degreeAt b
   if pa != pb then pa > pb
   else if ma != mb then ma > mb
   else a ≤ b
 
+def sortKeyLe (degs : List (Nat × Nat)) : Nat → Nat → Bool :=
+  sortKeyLeOf fun i => degs.getD i (0, 0)
+
+private abbrev BucketScore := Nat × Nat × Nat × Nat
+
 /-- Bucket key `(maxDeg, newSum, cap, bucketIdx)` matching `lookup_groups.rs:120-129`. -/
-def bucketKey (degs : List (Nat × Nat)) (caps : List Nat) (buckets : List (List Nat))
-    (idx b : Nat) : Nat × Nat × Nat × Nat :=
-  let (multD, payloadD) := degs.getD idx (0, 0)
-  let bucket := buckets.getD b []
-  let prevSum := (bucket.map fun prev => (degs.getD prev (0, 0)).2).sum
+private def scoreBucket (degreeAt : Nat → Nat × Nat) (item : Nat × Nat)
+    (bucket : List Nat) (cap b : Nat) : BucketScore :=
+  let (multD, payloadD) := item
+  let prevSum := (bucket.map fun prev => (degreeAt prev).2).sum
   let newSum := prevSum + payloadD
   let prod := newSum + 1
   let worstMult := bucket.foldl (fun acc prev =>
-    let (pm, pp) := degs.getD prev (0, 0)
+    let (pm, pp) := degreeAt prev
     max acc (pm + newSum - pp)) (multD + newSum - payloadD)
-  (max prod worstMult, newSum, caps.getD b 0, b)
+  (max prod worstMult, newSum, cap, b)
+
+def bucketKey (degs : List (Nat × Nat)) (caps : List Nat) (buckets : List (List Nat))
+    (idx b : Nat) : Nat × Nat × Nat × Nat :=
+  scoreBucket (fun i => degs.getD i (0, 0)) (degs.getD idx (0, 0)) (buckets.getD b [])
+    (caps.getD b 0) b
 
 def tuple4Lt (x y : Nat × Nat × Nat × Nat) : Bool :=
   x.1 < y.1 ||
@@ -763,6 +783,79 @@ def balancedLookupOrder (degs : List (Nat × Nat)) (group : Nat) : List Nat :=
     let sorted := (List.range n).mergeSort (sortKeyLe degs)
     let buckets := packBuckets degs caps sorted (List.replicate numChunks [])
     buckets.flatten
+
+private def leastScored (key : Nat → BucketScore) (first : Nat) (rest : List Nat) : Nat :=
+  (rest.foldl (fun best b =>
+    let score := key b
+    if tuple4Lt score best.2 then (b, score) else best) (first, key first)).1
+
+private theorem leastScored_eq (key : Nat → BucketScore) (first : Nat) (rest : List Nat) :
+    leastScored key first rest =
+      rest.foldl (fun best b => if tuple4Lt (key b) (key best) then b else best) first := by
+  induction rest generalizing first with
+  | nil => rfl
+  | cons b rest ih =>
+    unfold leastScored
+    simp only [List.foldl_cons]
+    split
+    · exact ih b
+    · exact ih first
+
+private def pickBucketIndexed (degs : Array (Nat × Nat)) (caps : Array Nat) (indices : List Nat)
+    (buckets : Array (List Nat)) (idx : Nat) : Nat :=
+  let candidates := indices.filter fun b => (buckets.getD b []).length < caps.getD b 0
+  match candidates with
+  | [] => 0
+  | first :: rest =>
+    let item := degs.getD idx (0, 0)
+    leastScored (fun b => scoreBucket (fun i => degs.getD i (0, 0)) item
+      (buckets.getD b []) (caps.getD b 0) b) first rest
+
+private theorem pickBucketIndexed_eq (degs : List (Nat × Nat)) (caps : List Nat)
+    (buckets : List (List Nat)) (idx : Nat) :
+    pickBucketIndexed degs.toArray caps.toArray (List.range caps.length) buckets.toArray idx =
+      pickBestBucket degs caps buckets idx := by
+  simp only [pickBucketIndexed, pickBestBucket, bucketKey, Array.getD_eq_getD_getElem?,
+    List.getElem?_toArray, List.getD_eq_getElem?_getD]
+  split
+  · rfl
+  · exact leastScored_eq _ _ _
+
+private def packBucketsIndexed (degs : Array (Nat × Nat)) (caps : Array Nat) (indices : List Nat) :
+    List Nat → List (List Nat) → List (List Nat)
+  | [], buckets => buckets
+  | idx :: rest, buckets =>
+    let best := pickBucketIndexed degs caps indices buckets.toArray idx
+    packBucketsIndexed degs caps indices rest (insertAtBucket best idx buckets)
+
+private theorem packBucketsIndexed_eq (degs : List (Nat × Nat)) (caps : List Nat)
+    (order : List Nat) (buckets : List (List Nat)) :
+    packBucketsIndexed degs.toArray caps.toArray (List.range caps.length) order buckets =
+      packBuckets degs caps order buckets := by
+  induction order generalizing buckets with
+  | nil => rfl
+  | cons idx rest ih => simp only [packBucketsIndexed, packBuckets, pickBucketIndexed_eq, ih]
+
+/-- Score each candidate once per placement. Lookups of degrees, capacities, and bucket members
+must be constant time inside the scan because every placement can visit every open bucket. -/
+private def balancedLookupOrderIndexed (degs : List (Nat × Nat)) (group : Nat) : List Nat :=
+  let n := degs.length
+  if n ≤ 1 || group ≤ 1 then List.range n
+  else
+    let numChunks := divCeil n group
+    let rem := n % group
+    let caps := if rem == 0 then List.replicate numChunks group
+      else List.replicate (numChunks - 1) group ++ [rem]
+    let degrees := degs.toArray
+    let sorted := (List.range n).mergeSort (sortKeyLeOf fun i => degrees.getD i (0, 0))
+    (packBucketsIndexed degrees caps.toArray (List.range caps.length) sorted
+      (List.replicate numChunks [])).flatten
+
+@[csimp] theorem balancedLookupOrder_eq_indexed :
+    @balancedLookupOrder = @balancedLookupOrderIndexed := by
+  funext degs group
+  simp only [balancedLookupOrder, balancedLookupOrderIndexed, packBucketsIndexed_eq, sortKeyLe,
+    Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getD_eq_getElem?_getD]
 
 /-- **Permutation soundness of `balancedLookupOrder`:**
 for every degree profile and group size, `balancedLookupOrder` produces a genuine
@@ -1992,7 +2085,7 @@ theorem samePackets_logup_sum_eq (embed : F →+* K) (β γ : K)
     generalize hB : bucketOf slotMap required.length s = B at hslot hnd ⊢
     cases B with
     | nil =>
-        simp [slotTerm, evalGroupingLookup, hslot.1, map_zero]
+        simp [slotTerm, evalGroupingLookup, hslot, map_zero]
     | cons k1 rest =>
         cases rest with
         | nil =>

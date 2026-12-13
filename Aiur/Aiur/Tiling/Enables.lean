@@ -123,8 +123,191 @@ def boolEnum (cs : List (ArithExpr F)) (e : ArithExpr F) : Bool :=
       !(C.all fun c => decide (c.denote (indicator S) = 0)) ||
         decide (e.denote (indicator S) = 0) || decide (e.denote (indicator S) = 1)
 
+/-- `boolEnum` over the certified-boolean variables of an explicit list `V0` instead of
+every certified-boolean variable near `e`. -/
+def boolEnumOn (cs : List (ArithExpr F)) (V0 : List Var) (e : ArithExpr F) : Bool :=
+  let V := V0.dedup.filter fun v => boolDirect cs (.var v)
+  let C := cs.filter fun c => (varsOf c).all (· ∈ V)
+  decide (V.length ≤ 12) && (varsOf e).all (· ∈ V) &&
+    V.sublists.all fun S =>
+      !(C.all fun c => decide (c.denote (indicator S) = 0)) ||
+        decide (e.denote (indicator S) = 0) || decide (e.denote (indicator S) = 1)
+
+/-- The variables that are the only variable outside `E` of some constraint. -/
+def boolOneOut (cs : List (ArithExpr F)) (E : List Var) : List Var :=
+  (cs.filterMap fun c =>
+    match (varsOf c).dedup.filter (· ∉ E) with
+    | [v] => some v
+    | _ => none).dedup
+
+/-- `boolEnum` over the variables of `e` alone, or together with one variable that
+completes a constraint over them. A default arm nested in a multi-arm parent has the
+enable `Σ I − Σ J` (parent arms minus sibling arms); `boolEnum` gives up on it when the
+parent's selector group pulls more than 12 variables in, although the constraints relating
+`I`, `J` and the single nested-match selector already decide it. -/
+def boolEnumNear (cs : List (ArithExpr F)) (e : ArithExpr F) : Bool :=
+  let E := (varsOf e).dedup
+  boolEnumOn cs E e || (boolOneOut cs E).any fun v => boolEnumOn cs (E ++ [v]) e
+
+/-- `boolEnumOn` with `lim` in place of the bound `12` on the enumerated variables. -/
+def boolEnumOnUpTo (cs : List (ArithExpr F)) (lim : Nat) (V0 : List Var) (e : ArithExpr F) :
+    Bool :=
+  let V := V0.dedup.filter fun v => boolDirect cs (.var v)
+  let C := cs.filter fun c => (varsOf c).all (· ∈ V)
+  decide (V.length ≤ lim) && (varsOf e).all (· ∈ V) &&
+    V.sublists.all fun S =>
+      !(C.all fun c => decide (c.denote (indicator S) = 0)) ||
+        decide (e.denote (indicator S) = 0) || decide (e.denote (indicator S) = 1)
+
+/-- The variables of `e`, followed by those of every constraint over certified-boolean
+variables that shares a variable with `e` and has at least `minOut` variables outside `e`'s
+and at least `minVars` variables in all. -/
+def boolCloseVars (cs : List (ArithExpr F)) (minOut minVars : Nat) (e : ArithExpr F) :
+    List Var :=
+  let E := (varsOf e).dedup
+  let near := cs.filter fun c =>
+    (varsOf c).any (· ∈ E) && decide (minOut ≤ ((varsOf c).dedup.filter (· ∉ E)).length) &&
+      decide (minVars ≤ (varsOf c).dedup.length) &&
+      (varsOf c).all fun v => boolDirect cs (.var v)
+  E ++ ((near.flatMap varsOf).dedup.filter (· ∉ E))
+
+/-- Case analysis over at most `2^18` assignments of the variables of `e` and of nearby
+selector constraints. A merged default-arm enable `1 − Σ I + Σ J` relates selectors at several
+nesting levels: their parent groups and the constraint placing `J` under its parent arm are
+needed, while the chains of single default selectors below an arm are not. The candidates are
+every nearby constraint with two outside variables, then only the wide ones (six or more
+variables: whole selector groups). -/
+def boolEnumClose (cs : List (ArithExpr F)) (e : ArithExpr F) : Bool :=
+  boolEnumOnUpTo cs 18 (boolCloseVars cs 2 0 e) e ||
+    boolEnumOnUpTo cs 18 (boolCloseVars cs 1 6 e) e
+
+/-! ### Hierarchical one-hot groups
+
+A merged lookup enable is a sum of selectors of mutually exclusive match arms
+nested at different depths. Each nesting level only relates a child group `T` to
+the parent arms `U` it refines (`Σ T·(Σ U − Σ T) = 0`), so no single constraint
+covers the whole sum. `boolHier` starts from a one-hot group `J` (`boolSum`'s
+premise) and repeatedly replaces parent arms `U` by a child group `T`; every
+list reached has at most one variable set, so a sum of distinct variables among
+them is `0` or `1`. -/
+
+/-- `T` is a certified one-hot group: distinct variables, each one and their sum
+certified boolean, and fewer than `bound` of them. -/
+def hierGroup (cs : List (ArithExpr F)) (bound : Nat) (T : List Var) : Bool :=
+  decide T.Nodup && decide (T.length < bound) && T.all (fun j => boolDirect cs (.var j)) &&
+    boolDirect cs (sumExpr T)
+
+/-- Search heuristic for a refinement of `S` by the child group `T` of the parent
+arms `U`: it brings in a new variable and keeps the target variables `I`. -/
+def hierUseful (I S T U : List Var) : Bool :=
+  !U.isEmpty && !(T.all (· ∈ S)) && !(U.any (· ∈ I))
+
+/-- The refinement of the at-most-one list `S` by a constraint `x·y` with
+`x = Σ T` a one-hot group and `y ≡ Σ U − Σ T` for parent arms `U ⊆ S`: if a
+variable of `T` is set then so is one of `U`, so the variables of `S` outside `U`
+are clear. -/
+def hierRefine (cs : List (ArithExpr F)) (bound : Nat) (I S : List Var) (x y : ArithExpr F) :
+    Option (List Var) :=
+  match addVars x with
+  | none => none
+  | some T =>
+    let U := (varsOf y).dedup.filter (· ∉ T)
+    if (hierUseful I S T U && U.all (· ∈ S) &&
+        Poly.Identical (Poly.ofExpr y) (Poly.ofExpr (.sub (sumExpr U) (sumExpr T))) &&
+        hierGroup cs bound T) = true then
+      some (S.filter (· ∉ U) ++ T)
+    else none
+
+/-- `hierRefine` by the constraint `c`, read as `x·y` or as `y·x`. -/
+def hierAt (cs : List (ArithExpr F)) (bound : Nat) (I S : List Var) :
+    ArithExpr F → Option (List Var)
+  | .mul x y =>
+    match hierRefine cs bound I S x y with
+    | some S' => some S'
+    | none => hierRefine cs bound I S y x
+  | _ => none
+
+/-- The first refinement of `S` by a constraint of `ds`. -/
+def hierStep (cs : List (ArithExpr F)) (bound : Nat) (I S : List Var) :
+    List (ArithExpr F) → Option (List Var)
+  | [] => none
+  | c :: ds =>
+    match hierAt cs bound I S c with
+    | some S' => some S'
+    | none => hierStep cs bound I S ds
+
+/-- Refine `S` until it covers `I`, no refinement applies, or `fuel` runs out. -/
+def hierSat (cs : List (ArithExpr F)) (bound : Nat) (I : List Var) :
+    Nat → List Var → List Var
+  | 0, S => S
+  | fuel + 1, S =>
+    if (I.all (· ∈ S)) = true then S
+    else
+      match hierStep cs bound I S cs with
+      | some S' => hierSat cs bound I fuel S'
+      | none => S
+
+/-- `e` is `d` or `1 − d` for `d = Σ U − Σ T`, where the constraint `x·y` with `x = Σ T`
+and `y ≡ d` relates a one-hot child group `T` to parent arms `U ⊆ S`. This is the
+selector of a default arm: the parent arms minus the sibling arms. -/
+def hierSplitAt (cs : List (ArithExpr F)) (bound : Nat) (S : List Var) (e : ArithExpr F) :
+    ArithExpr F → Bool
+  | .mul x y =>
+    match addVars x with
+    | none => false
+    | some T =>
+      let U := (varsOf y).dedup.filter (· ∉ T)
+      let d : ArithExpr F := .sub (sumExpr U) (sumExpr T)
+      U.all (· ∈ S) &&
+        (Poly.Identical (Poly.ofExpr e) (Poly.ofExpr d) ||
+          Poly.Identical (Poly.ofExpr e) (Poly.ofExpr (.sub (.const 1) d))) &&
+        Poly.Identical (Poly.ofExpr y) (Poly.ofExpr d) && hierGroup cs bound T
+  | _ => false
+
+/-- `e` is `0` or `1` given that `S` has at most one variable set: either `I ⊆ S` and
+`shape` says that `e` is `Σ I` or `1 − Σ I`, or `hierSplitAt` applies. -/
+def hierCover (cs : List (ArithExpr F)) (bound : Nat) (I S : List Var) (shape : Bool)
+    (e : ArithExpr F) : Bool :=
+  (shape && I.all fun v => v ∈ S) || cs.any (hierSplitAt cs bound S e)
+
+/-- Some one-hot group `J`, refined by `hierSat` towards the distinct variables `I` of `e`,
+passes `hierCover`. -/
+def boolHierOn (cs : List (ArithExpr F)) (bound : Nat) (e : ArithExpr F) : Bool :=
+  let I := (varsOf e).dedup
+  let shape := Poly.Identical (Poly.ofExpr e) (Poly.ofExpr (sumExpr I)) ||
+    Poly.Identical (Poly.ofExpr e) (Poly.ofExpr (.sub (.const 1) (sumExpr I)))
+  !I.isEmpty &&
+    cs.any fun c =>
+      let J := (varsOf c).dedup
+      hierGroup cs bound J && hierCover cs bound I (hierSat cs bound I cs.length J) shape e
+
+/-- The variables of a one-hot group `T`, meeting `E`, that a constraint `Σ T·(0 − Σ T)`
+forces to `0`. This is the shape of a merged arm whose parent arms are all statically
+unreachable. -/
+def hierZeroAt (cs : List (ArithExpr F)) (bound : Nat) (E : List Var) :
+    ArithExpr F → List Var
+  | .mul x y =>
+    match addVars x with
+    | none => []
+    | some T =>
+      if (T.any (· ∈ E) &&
+          Poly.Identical (Poly.ofExpr y) (Poly.ofExpr (.sub (.const 0) (sumExpr T))) &&
+          hierGroup cs bound T) = true then T
+      else []
+  | _ => []
+
+/-- `e` with every variable in `Z` replaced by `0`. -/
+def zeroSubst (Z : List Var) (e : ArithExpr F) : ArithExpr F :=
+  Z.foldr (fun z e => substVar z 0 e) e
+
+/-- `boolHierOn` for `e` with its variables forced to `0` by `hierZeroAt` removed. -/
+def boolHier (cs : List (ArithExpr F)) (bound : Nat) (e : ArithExpr F) : Bool :=
+  let E := (varsOf e).dedup
+  boolHierOn cs bound (zeroSubst (cs.flatMap (hierZeroAt cs bound E)) e)
+
 def boolAny (cs : List (ArithExpr F)) (bound : Nat) (e : ArithExpr F) : Bool :=
-  boolCert cs e || boolSum cs bound e || boolLinear cs bound e || boolEnum cs e
+  boolCert cs e || boolSum cs bound e || boolLinear cs bound e || boolEnum cs e ||
+    boolEnumNear cs e || boolHier cs bound e || boolEnumClose cs e
 
 /-- `boolAny`, or a split on the row selector `sel`: some constraint is
 identical to `(1 − sel)·e`, so `e = 0` unless `sel = 1`, and `e` with `sel := 1`
@@ -351,15 +534,409 @@ theorem boolEnum_sound {cs : List (ArithExpr F)} {e : ArithExpr F} {w : Var → 
   · exact Or.inl h0
   · exact Or.inr h1
 
+theorem boolEnumOn_sound {cs : List (ArithExpr F)} {V0 : List Var} {e : ArithExpr F}
+    {w : Var → F} (h : boolEnumOn cs V0 e = true) (sat : Scalar.Circuit.Satisfies cs w) :
+    e.denote w = 0 ∨ e.denote w = 1 := by
+  change Scalar.Circuit.ArithExpr.denote w e = 0 ∨ Scalar.Circuit.ArithExpr.denote w e = 1
+  simp only [boolEnumOn, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨_, inV⟩, cases⟩ := h
+  set V := V0.dedup.filter fun v => boolDirect cs (.var v)
+  have bits : ∀ v ∈ V, w v = 0 ∨ w v = 1 := by
+    intro v hv
+    have hb : boolDirect cs (.var v) = true := (List.mem_filter.mp hv).2
+    simpa [Scalar.Circuit.ArithExpr.denote] using boolDirect_sound hb sat
+  set S := V.filter fun v => decide (w v = 1)
+  have agree : ∀ v ∈ V, w v = indicator S v := by
+    intro v hv
+    simp only [indicator, S, List.mem_filter, decide_eq_true_eq]
+    rcases bits v hv with h0 | h1
+    · have : ¬ w v = 1 := by rw [h0]; exact zero_ne_one
+      simp [h0]
+    · simp [hv, h1]
+  have hS := cases S (List.mem_sublists.mpr (List.filter_sublist))
+  have congrE := denote_congr_vars e fun v hv => agree v (inV v hv)
+  rw [congrE]
+  simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hS
+  rcases hS with (hC | h0) | h1
+  · exfalso
+    have : (cs.filter fun c => (varsOf c).all (· ∈ V)).all
+        (fun c => decide (Scalar.Circuit.ArithExpr.denote (indicator S) c = 0)) = true := by
+      apply List.all_eq_true.mpr
+      intro c hc
+      have hc' := List.mem_filter.mp hc
+      have allV : ∀ v ∈ varsOf c, v ∈ V := by
+        simpa [List.all_eq_true] using hc'.2
+      rw [decide_eq_true_eq, ← denote_congr_vars c fun v hv => agree v (allV v hv)]
+      exact sat c hc'.1
+    rw [this] at hC
+    exact Bool.false_ne_true hC.symm
+  · exact Or.inl h0
+  · exact Or.inr h1
+
+theorem boolEnumNear_sound {cs : List (ArithExpr F)} {e : ArithExpr F} {w : Var → F}
+    (h : boolEnumNear cs e = true) (sat : Scalar.Circuit.Satisfies cs w) :
+    e.denote w = 0 ∨ e.denote w = 1 := by
+  simp only [boolEnumNear, Bool.or_eq_true, List.any_eq_true] at h
+  rcases h with h | ⟨_, _, h⟩
+  · exact boolEnumOn_sound h sat
+  · exact boolEnumOn_sound h sat
+
+theorem boolEnumOnUpTo_sound {cs : List (ArithExpr F)} {lim : Nat} {V0 : List Var}
+    {e : ArithExpr F} {w : Var → F} (h : boolEnumOnUpTo cs lim V0 e = true)
+    (sat : Scalar.Circuit.Satisfies cs w) :
+    e.denote w = 0 ∨ e.denote w = 1 := by
+  change Scalar.Circuit.ArithExpr.denote w e = 0 ∨ Scalar.Circuit.ArithExpr.denote w e = 1
+  simp only [boolEnumOnUpTo, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨_, inV⟩, cases⟩ := h
+  set V := V0.dedup.filter fun v => boolDirect cs (.var v)
+  have bits : ∀ v ∈ V, w v = 0 ∨ w v = 1 := by
+    intro v hv
+    have hb : boolDirect cs (.var v) = true := (List.mem_filter.mp hv).2
+    simpa [Scalar.Circuit.ArithExpr.denote] using boolDirect_sound hb sat
+  set S := V.filter fun v => decide (w v = 1)
+  have agree : ∀ v ∈ V, w v = indicator S v := by
+    intro v hv
+    simp only [indicator, S, List.mem_filter, decide_eq_true_eq]
+    rcases bits v hv with h0 | h1
+    · have : ¬ w v = 1 := by rw [h0]; exact zero_ne_one
+      simp [h0]
+    · simp [hv, h1]
+  have hS := cases S (List.mem_sublists.mpr (List.filter_sublist))
+  have congrE := denote_congr_vars e fun v hv => agree v (inV v hv)
+  rw [congrE]
+  simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hS
+  rcases hS with (hC | h0) | h1
+  · exfalso
+    have : (cs.filter fun c => (varsOf c).all (· ∈ V)).all
+        (fun c => decide (Scalar.Circuit.ArithExpr.denote (indicator S) c = 0)) = true := by
+      apply List.all_eq_true.mpr
+      intro c hc
+      have hc' := List.mem_filter.mp hc
+      have allV : ∀ v ∈ varsOf c, v ∈ V := by
+        simpa [List.all_eq_true] using hc'.2
+      rw [decide_eq_true_eq, ← denote_congr_vars c fun v hv => agree v (allV v hv)]
+      exact sat c hc'.1
+    rw [this] at hC
+    exact Bool.false_ne_true hC.symm
+  · exact Or.inl h0
+  · exact Or.inr h1
+
+theorem boolEnumClose_sound {cs : List (ArithExpr F)} {e : ArithExpr F} {w : Var → F}
+    (h : boolEnumClose cs e = true) (sat : Scalar.Circuit.Satisfies cs w) :
+    e.denote w = 0 ∨ e.denote w = 1 := by
+  simp only [boolEnumClose, Bool.or_eq_true] at h
+  rcases h with h | h
+  · exact boolEnumOnUpTo_sound h sat
+  · exact boolEnumOnUpTo_sound h sat
+
+/-- Every variable of `S` is `0` or `1`, and at most one of them is `1`. -/
+def AtMostOne (w : Var → F) (S : List Var) : Prop :=
+  (∀ v ∈ S, w v = 0 ∨ w v = 1) ∧ ∀ a ∈ S, ∀ b ∈ S, w a = 1 → w b = 1 → a = b
+
+omit [DecidableEq F] in
+theorem AtMostOne.mono {w : Var → F} {S S' : List Var} (h : AtMostOne w S)
+    (sub : ∀ v ∈ S', v ∈ S) : AtMostOne w S' :=
+  ⟨fun v hv => h.1 v (sub v hv), fun a ha b hb => h.2 a (sub a ha) b (sub b hb)⟩
+
+omit [DecidableEq F] in
+theorem sum_eq_zero_of_clear {w : Var → F} {L : List Var}
+    (bits : ∀ v ∈ L, w v = 0 ∨ w v = 1) (clear : ∀ v ∈ L, w v ≠ 1) : (L.map w).sum = 0 := by
+  apply List.sum_eq_zero
+  intro x hx
+  obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hx
+  exact (bits v hv).resolve_right (clear v hv)
+
+omit [DecidableEq F] in
+theorem AtMostOne.sum_eq_one {w : Var → F} :
+    ∀ {L : List Var}, AtMostOne w L → L.Nodup → ∀ t ∈ L, w t = 1 → (L.map w).sum = 1
+  | [], _, _, t, ht, _ => by simp at ht
+  | x :: xs, h, nd, t, ht, wt => by
+    have tail : AtMostOne w xs := h.mono fun v hv => List.mem_cons_of_mem x hv
+    have xNot : x ∉ xs := (List.nodup_cons.mp nd).1
+    rw [List.map_cons, List.sum_cons]
+    rcases List.mem_cons.mp ht with rfl | ht'
+    · have clear : ∀ v ∈ xs, w v ≠ 1 := fun v hv wv =>
+        xNot (h.2 v (List.mem_cons_of_mem _ hv) t List.mem_cons_self wv wt ▸ hv)
+      rw [sum_eq_zero_of_clear tail.1 clear, wt, add_zero]
+    · have wx : w x = 0 := (h.1 x List.mem_cons_self).resolve_right fun wx =>
+        xNot (h.2 x List.mem_cons_self t ht wx wt ▸ ht')
+      rw [wx, zero_add]
+      exact AtMostOne.sum_eq_one tail (List.nodup_cons.mp nd).2 t ht' wt
+
+theorem AtMostOne.sum_bool {w : Var → F} {L : List Var} (h : AtMostOne w L) (nd : L.Nodup) :
+    (L.map w).sum = 0 ∨ (L.map w).sum = 1 := by
+  by_cases some : ∃ t ∈ L, w t = 1
+  · obtain ⟨t, ht, wt⟩ := some
+    exact Or.inr (h.sum_eq_one nd t ht wt)
+  · simp only [not_exists, not_and] at some
+    exact Or.inl (sum_eq_zero_of_clear h.1 some)
+
+theorem atMostOne_of_hierGroup {cs : List (ArithExpr F)} {bound : Nat} {T : List Var}
+    {w : Var → F} (small : SmallCast F bound) (h : hierGroup cs bound T = true)
+    (sat : Scalar.Circuit.Satisfies cs w) : AtMostOne w T := by
+  simp only [hierGroup, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  obtain ⟨⟨⟨nodupT, short⟩, bitsT⟩, sumT⟩ := h
+  have bits : ∀ j ∈ T, w j = 0 ∨ w j = 1 := fun j hj => by
+    simpa [Scalar.Circuit.ArithExpr.denote] using boolDirect_sound (bitsT j hj) sat
+  refine ⟨bits, ?_⟩
+  have bitsF : ∀ j ∈ T.toFinset, w j = 0 ∨ w j = 1 := fun j hj =>
+    bits j (List.mem_toFinset.mp hj)
+  have total := boolDirect_sound sumT sat
+  rw [sumExpr_denote, ← List.sum_toFinset _ nodupT, finset_sum_bits bitsF] at total
+  have kle : (T.toFinset.filter fun j => w j = 1).card ≤ T.length :=
+    (Finset.card_filter_le _ _).trans (List.toFinset_card_le T)
+  have kOne : (T.toFinset.filter fun j => w j = 1).card ≤ 1 := by
+    generalize (T.toFinset.filter fun j => w j = 1).card = k at total kle
+    rcases total with t | t
+    · have := small k (by omega) t; omega
+    · by_contra big
+      have : ((k - 1 : Nat) : F) = 0 := by
+        rw [Nat.cast_sub (by omega), t]; simp
+      have := small (k - 1) (by omega) this
+      omega
+  intro a ha b hb wa wb
+  exact Finset.card_le_one.mp kOne a (by simp [ha, wa]) b (by simp [hb, wb])
+
+theorem hierRefine_sound {cs : List (ArithExpr F)} {bound : Nat} {I S S' : List Var}
+    {x y : ArithExpr F} {w : Var → F} (small : SmallCast F bound)
+    (sat : Scalar.Circuit.Satisfies cs w) (amo : AtMostOne w S)
+    (h : hierRefine cs bound I S x y = some S')
+    (zero : Scalar.Circuit.ArithExpr.denote w x * Scalar.Circuit.ArithExpr.denote w y = 0) :
+    AtMostOne w S' := by
+  unfold hierRefine at h
+  cases hT : addVars x with
+  | none => simp [hT] at h
+  | some T =>
+    simp only [hT] at h
+    split at h
+    · rename_i cond
+      cases h
+      simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at cond
+      obtain ⟨⟨⟨_, Usub⟩, ident⟩, grp⟩ := cond
+      have amoT := atMostOne_of_hierGroup small grp sat
+      have nodupT : T.Nodup := by
+        simp only [hierGroup, Bool.and_eq_true, decide_eq_true_eq] at grp
+        exact grp.1.1.1
+      set U := (varsOf y).dedup.filter (· ∉ T)
+      have hx : Scalar.Circuit.ArithExpr.denote w x = (T.map w).sum := addVars_denote hT
+      have hy : Scalar.Circuit.ArithExpr.denote w y = (U.map w).sum - (T.map w).sum := by
+        have := Poly.Identical.denote (a := w) ident
+        rw [Poly.denote_ofExpr, Poly.denote_ofExpr] at this
+        rw [this]
+        have hU : Scalar.Circuit.ArithExpr.denote w (sumExpr U) = (U.map w).sum :=
+          sumExpr_denote w U
+        have hT' : Scalar.Circuit.ArithExpr.denote w (sumExpr T) = (T.map w).sum :=
+          sumExpr_denote w T
+        simp only [Scalar.Circuit.ArithExpr.denote]
+        rw [hU, hT']
+      have key : ∀ b ∈ T, w b = 1 → ∀ a ∈ S, w a = 1 → a ∈ U := by
+        intro b hb wb a ha wa
+        have sT := amoT.sum_eq_one nodupT b hb wb
+        rw [hx, hy, sT, one_mul] at zero
+        have sU : (U.map w).sum = 1 := sub_eq_zero.mp zero
+        by_contra aU
+        apply (one_ne_zero : (1 : F) ≠ 0)
+        rw [← sU]
+        apply sum_eq_zero_of_clear (fun v hv => amo.1 v (Usub v hv))
+        intro u hu wu
+        exact aU (amo.2 a ha u (Usub u hu) wa wu ▸ hu)
+      refine ⟨fun v hv => ?_, fun a ha b hb wa wb => ?_⟩
+      · rcases List.mem_append.mp hv with hv | hv
+        · exact amo.1 v (List.mem_filter.mp hv).1
+        · exact amoT.1 v hv
+      · rcases List.mem_append.mp ha with ha | ha <;>
+          rcases List.mem_append.mp hb with hb | hb
+        · exact amo.2 a (List.mem_filter.mp ha).1 b (List.mem_filter.mp hb).1 wa wb
+        · have aS := List.mem_filter.mp ha
+          exact absurd (key b hb wb a aS.1 wa) (by simpa using aS.2)
+        · have bS := List.mem_filter.mp hb
+          exact absurd (key a ha wa b bS.1 wb) (by simpa using bS.2)
+        · exact amoT.2 a ha b hb wa wb
+    · cases h
+
+theorem hierAt_sound {cs : List (ArithExpr F)} {bound : Nat} {I S S' : List Var}
+    {c : ArithExpr F} {w : Var → F} (small : SmallCast F bound)
+    (sat : Scalar.Circuit.Satisfies cs w) (amo : AtMostOne w S)
+    (h : hierAt cs bound I S c = some S') (zero : Scalar.Circuit.ArithExpr.denote w c = 0) :
+    AtMostOne w S' := by
+  cases c with
+  | mul x y =>
+    simp only [Scalar.Circuit.ArithExpr.denote] at zero
+    simp only [hierAt] at h
+    split at h
+    · rename_i hr
+      cases h
+      exact hierRefine_sound small sat amo hr zero
+    · exact hierRefine_sound small sat amo h (by rw [mul_comm]; exact zero)
+  | _ => simp [hierAt] at h
+
+theorem hierStep_sound {cs : List (ArithExpr F)} {bound : Nat} {I : List Var} {w : Var → F}
+    (small : SmallCast F bound) (sat : Scalar.Circuit.Satisfies cs w) :
+    ∀ {ds : List (ArithExpr F)} {S S' : List Var}, (∀ c ∈ ds, c ∈ cs) → AtMostOne w S →
+      hierStep cs bound I S ds = some S' → AtMostOne w S'
+  | [], _, _, _, _, h => by simp [hierStep] at h
+  | c :: ds, S, S', sub, amo, h => by
+    simp only [hierStep] at h
+    split at h
+    · rename_i hr
+      cases h
+      exact hierAt_sound small sat amo hr (sat c (sub c List.mem_cons_self))
+    · exact hierStep_sound small sat (fun d hd => sub d (List.mem_cons_of_mem _ hd)) amo h
+
+theorem hierSat_sound {cs : List (ArithExpr F)} {bound : Nat} {I : List Var} {w : Var → F}
+    (small : SmallCast F bound) (sat : Scalar.Circuit.Satisfies cs w) :
+    ∀ (fuel : Nat) {S : List Var}, AtMostOne w S → AtMostOne w (hierSat cs bound I fuel S)
+  | 0, _, amo => amo
+  | fuel + 1, S, amo => by
+    simp only [hierSat]
+    split
+    · exact amo
+    · split
+      · rename_i hs
+        exact hierSat_sound small sat fuel (hierStep_sound small sat (fun _ h => h) amo hs)
+      · exact amo
+
+theorem hierSplitAt_sound {cs : List (ArithExpr F)} {bound : Nat} {S : List Var}
+    {e c : ArithExpr F} {w : Var → F} (small : SmallCast F bound)
+    (sat : Scalar.Circuit.Satisfies cs w) (amo : AtMostOne w S)
+    (h : hierSplitAt cs bound S e c = true) (zero : Scalar.Circuit.ArithExpr.denote w c = 0) :
+    Scalar.Circuit.ArithExpr.denote w e = 0 ∨ Scalar.Circuit.ArithExpr.denote w e = 1 := by
+  cases c with
+  | mul x y =>
+    simp only [hierSplitAt] at h
+    cases hT : addVars x with
+    | none => simp [hT] at h
+    | some T =>
+      simp only [hT, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true,
+        decide_eq_true_eq] at h
+      obtain ⟨⟨⟨Usub, shape⟩, ident⟩, grp⟩ := h
+      set U := (varsOf y).dedup.filter (· ∉ T)
+      have amoT := atMostOne_of_hierGroup small grp sat
+      have nodupT : T.Nodup := by
+        simp only [hierGroup, Bool.and_eq_true, decide_eq_true_eq] at grp
+        exact grp.1.1.1
+      have amoU : AtMostOne w U := amo.mono Usub
+      have nodupU : U.Nodup := (List.nodup_dedup _).filter _
+      have hU : Scalar.Circuit.ArithExpr.denote w (sumExpr U) = (U.map w).sum :=
+        sumExpr_denote w U
+      have hT' : Scalar.Circuit.ArithExpr.denote w (sumExpr T) = (T.map w).sum :=
+        sumExpr_denote w T
+      have hx : Scalar.Circuit.ArithExpr.denote w x = (T.map w).sum := addVars_denote hT
+      have hy := Poly.Identical.denote (a := w) ident
+      rw [Poly.denote_ofExpr, Poly.denote_ofExpr] at hy
+      simp only [Scalar.Circuit.ArithExpr.denote] at zero hy
+      rw [hU, hT'] at hy
+      rw [hx, hy] at zero
+      have d01 : (U.map w).sum - (T.map w).sum = 0 ∨ (U.map w).sum - (T.map w).sum = 1 := by
+        rcases amoT.sum_bool nodupT with t | t
+        · rw [t, sub_zero]; exact amoU.sum_bool nodupU
+        · rw [t, one_mul] at zero; rw [t]; exact Or.inl zero
+      rcases shape with same | compl
+      · have := Poly.Identical.denote (a := w) same
+        rw [Poly.denote_ofExpr, Poly.denote_ofExpr] at this
+        simp only [Scalar.Circuit.ArithExpr.denote] at this
+        rw [this, hU, hT']; exact d01
+      · have := Poly.Identical.denote (a := w) compl
+        rw [Poly.denote_ofExpr, Poly.denote_ofExpr] at this
+        simp only [Scalar.Circuit.ArithExpr.denote] at this
+        rw [this, hU, hT']
+        rcases d01 with b | b <;> simp [b]
+  | _ => simp [hierSplitAt] at h
+
+theorem boolHierOn_sound {cs : List (ArithExpr F)} {bound : Nat} {e : ArithExpr F}
+    {w : Var → F} (small : SmallCast F bound) (h : boolHierOn cs bound e = true)
+    (sat : Scalar.Circuit.Satisfies cs w) :
+    Scalar.Circuit.ArithExpr.denote w e = 0 ∨ Scalar.Circuit.ArithExpr.denote w e = 1 := by
+  simp only [boolHierOn, hierCover, Bool.and_eq_true, Bool.or_eq_true, List.any_eq_true,
+    List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨_, c, _, grp, cover⟩ := h
+  have amoJ := atMostOne_of_hierGroup small grp sat
+  have amoS := hierSat_sound small sat cs.length (I := (varsOf e).dedup) amoJ
+  rcases cover with ⟨shape, cover⟩ | ⟨d, hd, split⟩
+  · have amoI : AtMostOne w (varsOf e).dedup := amoS.mono cover
+    have s01 := amoI.sum_bool (List.nodup_dedup _)
+    have hs : Scalar.Circuit.ArithExpr.denote w (sumExpr (varsOf e).dedup) =
+        ((varsOf e).dedup.map w).sum := sumExpr_denote w _
+    rcases shape with same | compl
+    · have := Poly.Identical.denote (a := w) same
+      rw [Poly.denote_ofExpr, Poly.denote_ofExpr, hs] at this
+      rw [this]; exact s01
+    · have := Poly.Identical.denote (a := w) compl
+      rw [Poly.denote_ofExpr, Poly.denote_ofExpr] at this
+      rw [this]
+      simp only [Scalar.Circuit.ArithExpr.denote]
+      rw [hs]
+      rcases s01 with b | b <;> simp [b]
+  · exact hierSplitAt_sound small sat amoS split (sat d hd)
+
+theorem hierZeroAt_sound {cs : List (ArithExpr F)} {bound : Nat} {E : List Var}
+    {c : ArithExpr F} {v : Var} {w : Var → F} (small : SmallCast F bound)
+    (sat : Scalar.Circuit.Satisfies cs w) (hv : v ∈ hierZeroAt cs bound E c)
+    (zero : Scalar.Circuit.ArithExpr.denote w c = 0) : w v = 0 := by
+  cases c with
+  | mul x y =>
+    simp only [hierZeroAt] at hv
+    cases hT : addVars x with
+    | none => simp [hT] at hv
+    | some T =>
+      simp only [hT] at hv
+      split at hv
+      · rename_i cond
+        simp only [Bool.and_eq_true] at cond
+        obtain ⟨⟨_, ident⟩, grp⟩ := cond
+        have amoT := atMostOne_of_hierGroup small grp sat
+        have nodupT : T.Nodup := by
+          simp only [hierGroup, Bool.and_eq_true, decide_eq_true_eq] at grp
+          exact grp.1.1.1
+        have hx : Scalar.Circuit.ArithExpr.denote w x = (T.map w).sum := addVars_denote hT
+        have hs : Scalar.Circuit.ArithExpr.denote w (sumExpr T) = (T.map w).sum :=
+          sumExpr_denote w T
+        have hy := Poly.Identical.denote (a := w) ident
+        rw [Poly.denote_ofExpr, Poly.denote_ofExpr] at hy
+        simp only [Scalar.Circuit.ArithExpr.denote] at zero hy
+        rw [hs] at hy
+        rw [hx, hy, zero_sub, mul_neg, neg_eq_zero, mul_self_eq_zero] at zero
+        refine (amoT.1 v hv).resolve_right fun wv => ?_
+        rw [amoT.sum_eq_one nodupT v hv wv] at zero
+        exact one_ne_zero zero
+      · simp at hv
+  | _ => simp [hierZeroAt] at hv
+
+theorem zeroSubst_denote {w : Var → F} {Z : List Var} (zero : ∀ z ∈ Z, w z = 0)
+    (e : ArithExpr F) :
+    Scalar.Circuit.ArithExpr.denote w (zeroSubst Z e) = Scalar.Circuit.ArithExpr.denote w e := by
+  induction Z with
+  | nil => rfl
+  | cons z Z ih =>
+    have step : Scalar.Circuit.ArithExpr.denote w (substVar z 0 (zeroSubst Z e)) =
+        Scalar.Circuit.ArithExpr.denote w (zeroSubst Z e) :=
+      substVar_denote z 0 w (zero z List.mem_cons_self) _
+    exact step.trans (ih fun u hu => zero u (List.mem_cons_of_mem _ hu))
+
+theorem boolHier_sound {cs : List (ArithExpr F)} {bound : Nat} {e : ArithExpr F} {w : Var → F}
+    (small : SmallCast F bound) (h : boolHier cs bound e = true)
+    (sat : Scalar.Circuit.Satisfies cs w) :
+    e.denote w = 0 ∨ e.denote w = 1 := by
+  change Scalar.Circuit.ArithExpr.denote w e = 0 ∨ Scalar.Circuit.ArithExpr.denote w e = 1
+  have zero : ∀ z ∈ cs.flatMap (hierZeroAt cs bound (varsOf e).dedup), w z = 0 := by
+    intro z hz
+    obtain ⟨c, hc, hz⟩ := List.mem_flatMap.mp hz
+    exact hierZeroAt_sound small sat hz (sat c hc)
+  rw [← zeroSubst_denote zero e]
+  exact boolHierOn_sound small h sat
+
 theorem boolAny_sound {cs : List (ArithExpr F)} {bound : Nat} {e : ArithExpr F} {w : Var → F}
     (small : SmallCast F bound) (h : boolAny cs bound e = true) (sat : Scalar.Circuit.Satisfies cs w) :
     e.denote w = 0 ∨ e.denote w = 1 := by
   simp only [boolAny, Bool.or_eq_true] at h
-  rcases h with ((h | h) | h) | h
+  rcases h with (((((h | h) | h) | h) | h) | h) | h
   · exact boolCert_sound sat h
   · exact boolSum_sound small h sat
   · exact boolLinear_sound small h sat
   · exact boolEnum_sound h sat
+  · exact boolEnumNear_sound h sat
+  · exact boolHier_sound small h sat
+  · exact boolEnumClose_sound h sat
 
 theorem boolCertAt_sound {cs : List (ArithExpr F)} {bound : Nat} {sel : Var} {e : ArithExpr F}
     {w : Var → F} (small : SmallCast F bound) (h : boolCertAt cs bound sel e = true)

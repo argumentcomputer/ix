@@ -5117,7 +5117,7 @@ end IxVMWorldAndSoundness
 /-- Self-contained Goldilocks elaboration smoke check for `ixvmIOModule` (including 16-byte
 `read_chunks16`, `read_chunks4`, `read_tail4`, `read_byte_stream`, `address_to_stream`,
 and `stream_to_addr32`) and `checkIxvmIOFunctions`. -/
-def smokeCheckIxvmIOElab : String :=
+def smokeCheckIxvmIOElab (_ : Unit) : String :=
   let smokeEntryMod : Aiur.Modules.Program Nat :=
     { modules := [{
         name := "IxvmIOSmoke"
@@ -5142,7 +5142,7 @@ def smokeCheckIxvmIOElab : String :=
     if checkIxvmIOFunctions prep.environment.source then "ok"
     else "fail: checkIxvmIOFunctions"
 
-#guard smokeCheckIxvmIOElab == "ok"
+#guard smokeCheckIxvmIOElab () == "ok"
 
 /--
 info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_read_byte_stream_sound' depends on axioms: [propext, Classical.choice, Quot.sound]

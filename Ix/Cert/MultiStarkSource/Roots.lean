@@ -30,14 +30,14 @@ def closureOf (name : String) : List String :=
   (Aiur.Generic.Derive.closure Aggregate.program [name]).1
 
 /-- The functions whose closures avoid `heavy`. -/
-def lightFunctions : List String :=
+def lightFunctions (_ : Unit) : List String :=
   (Aggregate.program.functions.map (·.name)).filter fun n => !((closureOf n).any heavy.contains)
 
 /-- The functions of `lightFunctions` the deriver gives a mirror when it derives all of them
 in one pass, as its report states them. -/
-def mirrored : List String :=
+def mirrored (_ : Unit) : List String :=
   letI := Derive.aggregateTarget
-  let (_, report) := Aiur.Generic.Derive.mirrors Aggregate.source [] lightFunctions
+  let (_, report) := Aiur.Generic.Derive.mirrors Aggregate.source [] (lightFunctions ())
   report.filterMap fun line =>
     match line.splitOn ": " with
     | [name, status] => if status.startsWith "mirror" then some name else none
@@ -46,8 +46,8 @@ def mirrored : List String :=
 /-- `multistark_derivable%` is the list of the functions of `lightFunctions` every function
 of whose closure is `mirrored`, computed once where it is elaborated. -/
 elab "multistark_derivable%" : term => do
-  let ok := mirrored
-  let names := lightFunctions.filter fun n => (closureOf n).all ok.contains
+  let ok := mirrored ()
+  let names := (lightFunctions ()).filter fun n => (closureOf n).all ok.contains
   return toExpr names
 
 /-- The functions whose mirrors the mirror modules derive. -/

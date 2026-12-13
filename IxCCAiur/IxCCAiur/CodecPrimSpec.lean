@@ -43,7 +43,7 @@ representing `val = lo56 + 2^56 * hi8 < 2^64`) rather than multi-column `UInt64`
      (`checkCodecPrimFunctions`) over any prime field satisfying `Gadgets.FieldCompatible F`.
 4. **Complete Operational `EvalFn` Contracts (`CodecPrimContracts`)**:
    - Discharged directly from `checkCodecPrimWorld` (`ofCheck`, `ofCheckGoldilocks`,
-     `ofCheckBN254`, `ofCheckBLS12381`), verified with `#guard smokeCheckCodecPrimElab == "ok"`
+     `ofCheckBN254`, `ofCheckBLS12381`), verified with `#guard smokeCheckCodecPrimElab () == "ok"`
      and kernel-checked `#print axioms` fences.
 
 Strictly pure Lean 4, total (zero `partial`), zero `sorry`, zero `admit`, zero `axiom`,
@@ -5645,7 +5645,7 @@ end BundledContracts
 /-- Self-contained Goldilocks elaboration smoke check assembling `UInt8` (templates) + `Lists`
 + `Bytes` + `IxCodec` + a roundtrip smoke entry and verifying `Aiur.Modules.prepare` succeeds
 and passes both `checkCodecPrimBaseFns` and all 17 functions in `checkCodecPrimFunctions`. -/
-def smokeCheckCodecPrimElab : String :=
+def smokeCheckCodecPrimElab (_ : Unit) : String :=
   let smokeEntryMod : Aiur.Modules.Program Nat :=
     { modules := [{
         name := "CodecPrimSmoke"
@@ -5689,7 +5689,7 @@ def smokeCheckCodecPrimElab : String :=
         if checkCodecPrimBaseFns s && checkCodecPrimFunctions s then "ok"
         else "fail: aggregate check"
 
-#guard smokeCheckCodecPrimElab == "ok"
+#guard smokeCheckCodecPrimElab () == "ok"
 
 /-- info: 'IxCC.AiurBackend.CodecPrimSpec.CodecPrimContracts.ofCheck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
