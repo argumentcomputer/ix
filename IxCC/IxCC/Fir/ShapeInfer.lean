@@ -18,7 +18,8 @@ value seen" for every variable, parameter, result and constructor field:
   word of its width);
 * a constructor application is `enum I`, `data d` or a closure (`fn any any`), by the table
   below, and joins its arguments' shapes into the fields of its entry; a projection out of a
-  `data d` reads the field's shape; the predecessor a `Nat` peels to is `nat`;
+  `data d` reads the field's shape (none yet out of a single-payload sum of which only the
+  payload-less constructor has been seen); the predecessor a `Nat` peels to is `nat`;
 * a call joins its arguments into the callee's parameters and reads the callee's result; a jump
   joins its arguments into the join point's parameters; `ret` and a tail call join into the
   function's result.
@@ -654,7 +655,10 @@ def rhsShape (cx : Cx) (w : W) : Rhs → Option Shape × W
         else (some .any, w)
       | none =>
         match isOptBot cx.t d with
-        | some _ => (some .any, w)
+        -- So far only the payload-less constructor reaches `y`: the payload is unseen, not
+        -- `any`. An `any` here would be final (`any` absorbs every join) and would spread from
+        -- the arm into every loop and structure its value reaches.
+        | some _ => (none, w)
         | none =>
           let db := dynBase cx.t
           if db ≤ d then
@@ -750,10 +754,12 @@ def goAltsBound (cx : Cx) (fact : NatBoundFact) : List Alt → W → W
           else σ
         | none => .natLt fact.bound
       let wAfter := goCode cx b { w with vm := w.vm.insert fact.var refined }
+      -- An unseen variable stays unseen after the arm: `any` here would be final (`any` absorbs
+      -- every join), as for a join point's parameter whose body comes before its jumps.
       let vmRestored :=
         match saved with
         | some σ => wAfter.vm.insert fact.var σ
-        | none => wAfter.vm.insert fact.var .any
+        | none => wAfter.vm.erase fact.var
       goAltsBound cx fact rest { wAfter with vm := vmRestored }
     else
       goAltsBound cx fact rest (goCode cx b w)

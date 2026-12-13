@@ -46,7 +46,7 @@ def cellTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program) (slow :
 The slow edge of a program's `Nat` primitive calls the primitive's library entry
 (`IxCC.BigNat.NatEntry.<op>`, a root of the program). The library's own functions take no slow
 edge: lowered with `Rt.NatCells.NatSlow.library`, each of their `Nat` overflows is the resource
-stop `.heap`. Two checks, both by function, keep this sound and keep that stop to operands that
+stop `.heap`. Three checks, all by function, keep this sound and keep that stop to operands that
 cannot be in memory:
 * `librarySharing`: no function is reached both from the entries and from the program's other
   roots, so no function of the program is lowered as the library's;
@@ -55,7 +55,12 @@ cannot be in memory:
   `2^64`. A limb's natural is below `2^64` but not below `2^63`, so such arithmetic would stop
   for ordinary operands; the library computes it with the word-only limb primitives of
   `IxCC.BigNat.LimbOps` instead. What is left is index arithmetic (sizes, positions, bit counts
-  and fuels), whose values are at most a limb count times 64 plus a constant. -/
+  and fuels), whose values are at most a limb count times 64 plus a constant;
+* `libraryCellRefusal`: no library function applies a `Nat` primitive that is lowered tagged to
+  an operand that may be a limb cell: a word not bounded below `2^63` (a cell from `2^63` on,
+  whether its register is tagged or a raw 64-bit one delivered tagged) or a literal from `2^63`
+  on. Such a primitive, a comparison of two limbs included, would take its slow edge for ordinary
+  operands; lowered raw (`rawLowered`) it is a plain machine operation. -/
 
 /-- The functions reachable by calls from `roots`, the roots included (breadth first, one round
 per call depth). -/
@@ -191,6 +196,75 @@ def libraryWordRefusal (F : Fir.Program) (cert : Fir.Shape.ShapeCert) (lib : Lis
       s!"natRep.libraryOverflow: {funLabel F f}: x{x} := {op.name} of a limb read as a natural \
         (UInt64.toNat), with a result not bounded below 2^64"
 
+/-- Whether operand `a` of a `Nat` primitive in `f` is a raw register of the layout `L`. -/
+def rawOperand (L : Raw.ArrLayout) (f : Fir.FunId) : Fir.Arg → Bool
+  | .var y => ((L.vars.getD f .leaf).get? y).isSome
+  | _ => false
+
+/-- The certified shape of each register of `fd`, the function `f`: its parameters and variables,
+and its join points' parameters by position (`FunShapes.var` lists no join parameter). -/
+def regShapes (L : Raw.ArrLayout) (f : Fir.FunId) (fd : Fir.Fun) : Src.NatMap IxCC.Shape.Shape :=
+  let fs := L.cert.fn f
+  (Raw.joinParams fd.body).foldl (init := fs.vars) fun m (j, xs) =>
+    (xs.zip (fs.join j)).foldl (init := m) fun m (x, σ) => m.insert x σ
+
+/-- Whether an operand, passed tagged, may be a limb cell: a register whose certified shape (in
+`shapes`) is a word's range, below `2^64` but not below `2^63` (tagged, its value is a cell from
+`2^63` on; raw at width 64, `checked64Cells` puts it in one), or a literal from `2^63` on. -/
+def cellOperand (shapes : Src.NatMap IxCC.Shape.Shape) : Fir.Arg → Bool
+  | .var y =>
+    let σ := shapes.getD y .any
+    σ.le (.natLt (2 ^ 64)) && !σ.le (.natLt (2 ^ 63))
+  | .lit (.nat n) => 2 ^ 63 ≤ n
+  | _ => false
+
+/-- Whether `Rt.NatCells.instrRaw` lowers `x := op as` of `f` as a raw machine operation: a
+comparison of two operands one of which is a raw register, or a `Nat.*` operation of
+`isNatRaw64` into a raw register. Its operands are then raw words (`toRaw`: a one-limb cell gives
+its limb), and no cell reaches it. -/
+def rawLowered (L : Raw.ArrLayout) (f : Fir.FunId) (x : Fir.Var) (op : Lam.Prim)
+    (as : List Fir.Arg) : Bool :=
+  match Rt.Lower.compareOf op, as with
+  | some _, [a, b] => rawOperand L f a || rawOperand L f b
+  | _, _ => ((L.vars.getD f .leaf).get? x).isSome && Rt.LowerRaw.isNatRaw64 op as
+
+/-- Whether the `Nat` primitive `x := op as` of `f` may meet a limb cell: lowered tagged
+(`rawLowered` fails) with an operand that may be a cell (`cellOperand`). In a library function
+such a primitive's slow edge is a stop. -/
+def cellRefused (L : Raw.ArrLayout) (shapes : Src.NatMap IxCC.Shape.Shape) (f : Fir.FunId)
+    (x : Fir.Var) (op : Lam.Prim) (as : List Fir.Arg) : Bool :=
+  Rt.NatCells.natPrims.contains op && !rawLowered L f x op as && as.any (cellOperand shapes)
+
+mutual
+/-- The first binding of a body of `f` (register shapes `S`) that `libraryCellRefusal` refuses. -/
+def cellRefusedCode (L : Raw.ArrLayout) (S : Src.NatMap IxCC.Shape.Shape) (f : Fir.FunId) :
+    Fir.Code → Option (Fir.Var × Lam.Prim)
+  | .bind x (.prim op as) k =>
+    if cellRefused L S f x op as then some (x, op) else cellRefusedCode L S f k
+  | .bind _ _ k => cellRefusedCode L S f k
+  | .jp _ _ _ b k => (cellRefusedCode L S f b).orElse fun _ => cellRefusedCode L S f k
+  | .case _ alts d => (cellRefusedAlts L S f alts).orElse fun _ => cellRefusedOpt L S f d
+  | .jmp .. | .ret _ | .tcall .. | .trap => none
+def cellRefusedAlts (L : Raw.ArrLayout) (S : Src.NatMap IxCC.Shape.Shape) (f : Fir.FunId) :
+    List Fir.Alt → Option (Fir.Var × Lam.Prim)
+  | [] => none
+  | .mk _ b :: rest => (cellRefusedCode L S f b).orElse fun _ => cellRefusedAlts L S f rest
+def cellRefusedOpt (L : Raw.ArrLayout) (S : Src.NatMap IxCC.Shape.Shape) (f : Fir.FunId) :
+    Option Fir.Code → Option (Fir.Var × Lam.Prim)
+  | none => none
+  | some c => cellRefusedCode L S f c
+end
+
+/-- The refusal of a library function with a `Nat` primitive that may meet a limb cell
+(`cellRefused`) under the cells layout `L`. Such a primitive would take its slow edge, the stop
+`.heap`, on ordinary operands. -/
+def libraryCellRefusal (F : Fir.Program) (L : Raw.ArrLayout) (lib : List Fir.FunId) :
+    Option String :=
+  lib.findSome? fun f => (F.fun? f).bind fun fd =>
+    (cellRefusedCode L (regShapes L f fd) f fd.body).map fun (x, op) =>
+      s!"natRep.libraryOverflow: {funLabel F f}: x{x} := {op.name} lowered tagged on an operand \
+        that may be a limb cell (a word not bounded below 2^63, or a literal from 2^63 on)"
+
 /-- `ArrayInline.lowerNative` with cells. -/
 def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
@@ -221,6 +295,8 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
   if !entries.isEmpty then
     if let some why := librarySharing F lib entries then throw why
     if let some why := libraryWordRefusal F arrL.cert (lib.toList.map (·.1)) then throw why
+    if let some why := libraryCellRefusal F (cellsLayout arrL) (lib.toList.map (·.1)) then
+      throw why
   let slow := { slow with library := lib.contains }
   let uniqSets := DropUniq.collectAll F bodies borrows uniqs
   let pairs ← consumeAll P arrL uniqSets true true
