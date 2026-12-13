@@ -934,9 +934,30 @@ theorem clz_toNat (x : UInt64) :
       show ¬ x.toNat < (1 : UInt64).toNat
       rw [UInt64.toNat_one]
       omega
+    clear a1 b1 c1 d1 a2 b2 c2 d2 a3 b3 c3 d3 a4 b4 c4 d4 a5 b5 c5 d5 hL1 hL2
     simp only [clz]
     rw [ite_eq_right hnot, UInt64.toNat_add, UInt64.toNat_add, UInt64.toNat_add,
       UInt64.toNat_add, UInt64.toNat_add, UInt64.toNat_add, UInt64.toNat_zero]
+    generalize (clzAmt x 4294967296 32).toNat = s1 at e1 c6 d6 ⊢
+    generalize (clzAmt (clzShift x 4294967296 4294967296) 281474976710656 16).toNat = s2
+      at e2 c6 d6 ⊢
+    generalize (clzAmt (clzShift (clzShift x 4294967296 4294967296) 281474976710656 65536)
+      72057594037927936 8).toNat = s3 at e3 c6 d6 ⊢
+    generalize (clzAmt (clzShift (clzShift (clzShift x 4294967296 4294967296) 281474976710656
+      65536) 72057594037927936 256) 1152921504606846976 4).toNat = s4 at e4 c6 d6 ⊢
+    generalize (clzAmt (clzShift (clzShift (clzShift (clzShift x 4294967296 4294967296)
+      281474976710656 65536) 72057594037927936 256) 1152921504606846976 16)
+      4611686018427387904 2).toNat = s5 at e5 c6 d6 ⊢
+    generalize (clzAmt (clzShift (clzShift (clzShift (clzShift (clzShift x 4294967296
+      4294967296) 281474976710656 65536) 72057594037927936 256) 1152921504606846976 16)
+      4611686018427387904 4) topBit 1).toNat = s6 at e6 c6 d6 ⊢
+    rw [Nat.mod_eq_of_lt (show s1 + s2 < 2 ^ 64 by omega),
+      Nat.mod_eq_of_lt (show s1 + s2 + s3 < 2 ^ 64 by omega),
+      Nat.mod_eq_of_lt (show s1 + s2 + s3 + s4 < 2 ^ 64 by omega),
+      Nat.mod_eq_of_lt (show s1 + s2 + s3 + s4 + s5 < 2 ^ 64 by omega),
+      Nat.mod_eq_of_lt (show s1 + s2 + s3 + s4 + s5 + s6 < 2 ^ 64 by omega),
+      Nat.mod_eq_of_lt (show s1 + s2 + s3 + s4 + s5 + s6 + 0 < 2 ^ 64 by omega)]
+    clear e1 e2 e3 e4 e5 e6 hL
     omega
 
 theorem clz_sem (x : UInt64) : WordFn.clz.sem [x.toNat] = some (clz x).toNat := by
