@@ -29,9 +29,15 @@ open IxCC.Rt.LowerRaw (RawTables lirWidth aluWidth isRawVar hasRawVar divModRawW
 /-! ## Tables -/
 
 /-- The library entry the slow edge of each `Nat` primitive calls (tagged words in and out), or
-`none`: the slow edge fails with `natOverflow`. -/
+`none`: the slow edge fails with `natOverflow`. A function of the library itself (`library`:
+every function an entry reaches, the entries included) calls no entry, and each of its `Nat`
+overflows is the resource stop `.heap` (`function`). Inside the library such an overflow is index
+arithmetic leaving the tagged range, which needs an operand of about `2^57` limbs or more: an
+allocation that cannot succeed. So the slow path never re-enters the slow path, and the stop is
+told apart from a program's own `natOverflow`. -/
 structure NatSlow where
   entry : Lam.Prim → Option FunId := fun _ => none
+  library : FunId → Bool := fun _ => false
 
 /-- `LowerRaw`'s tables with the slow-path entries and the tagged registers statically known to
 hold an immediate (`immVarsOf`). -/
@@ -84,6 +90,11 @@ path). Words and array operations do not. -/
 def isNatPrim : Lam.Prim → Bool
   | .word .. | .arr _ => false
   | _ => true
+
+/-- The sixteen `Nat` primitives (`isNatPrim`). -/
+def natPrims : List Lam.Prim :=
+  [.natAdd, .natSub, .natMul, .natDiv, .natMod, .natPow, .natGcd, .natBeq, .natBle, .natLand,
+   .natLor, .natXor, .natShl, .natShr, .natPred, .natBlt]
 
 /-- The operands whose tag `op` must test: those not known to be immediates. `natBeq` needs none
 once one operand is an immediate (a cell is never equal to an immediate, and two immediates are
@@ -180,6 +191,19 @@ def slowBlock (S : NatSlow) (op : Lam.Prim) (as : List Lir.Arg) (join : Nat) : M
     put done { term := .jump ⟨.loc join, [.v r]⟩, cold := true }
     pure l
 
+/-- Run `m` and send every `fail natOverflow` block it adds (its overflow edges) to `slow`. -/
+def overflowTo (slow : Nat) (m : M Unit) : M Unit := do
+  let start := (← get).next
+  m
+  modify fun st =>
+    let redirect (d : Src.NatMap PBlock) (l : Nat) : Src.NatMap PBlock :=
+      match d.get? l with
+      | some b => match b.term with
+        | .fail .natOverflow => d.insert l { b with term := .jump (loc slow) }
+        | _ => d
+      | none => d
+    { st with done := (List.range' start (st.next - start)).foldl redirect st.done }
+
 /-- Close the open block with the tag test of `ts` (an even word among them goes to `slow`) and
 continue in a new block; nothing for `[]`. Two operands share one test of `a &&& b`. -/
 def tagTest (ts : List Lir.Arg) (slow : Nat) : M Unit := do
@@ -211,11 +235,17 @@ def guarded (S : NatSlow) (bad : M Nat) (op : Lam.Prim) (as ts : List Lir.Arg) (
     close (.jump ⟨.loc join, [.v r]⟩)
     openAt join [x]
 
-/-- A tagged primitive with cells (`known`: the operands known to be immediates). `natAdd`'s
-carry goes to the slow edge when there is an entry; every other fast path is `Lower.primitive`'s. -/
+/-- A tagged primitive with cells (`known`: the operands known to be immediates). With an entry,
+every overflow edge of the fast path (`Lower.primitive`'s, `natAdd`'s carry) goes to the slow edge,
+and `natPow`, whose fast path is a runtime call that fails on overflow, always calls its entry. -/
 def primCells (f : FunId) (T : Tables) (S : NatSlow) (bad : M Nat) (x : VReg) (op : Lam.Prim)
     (as : List Lir.Arg) (known : List Bool) : M Unit :=
   if !isNatPrim op then Lower.primitive f T x op as
+  else if op == .natPow && (S.entry op).isSome then do
+    let join ← newLabel
+    let slow ← slowBlock S op as join
+    close (.jump (loc slow))
+    openAt join [x]
   else guarded S bad op as (untested op as known) x fun slow? r =>
     match op, as, slow? with
     | .natAdd, [a, b], some slow => do
@@ -226,7 +256,8 @@ def primCells (f : FunId) (T : Tables) (S : NatSlow) (bad : M Nat) (x : VReg) (o
       let ok ← newLabel
       close (.brOvf .addC r a' b' (loc ok) (loc slow))
       openAt ok
-    | _, _, _ => Lower.primitive f T r op as
+    | _, _, some slow => overflowTo slow (Lower.primitive f T r op as)
+    | _, _, none => Lower.primitive f T r op as
 
 /-- `Lower.proj` with the `natSucc` peel of a possibly-cell tagged `y` guarded as `natPred`. -/
 def projCells (f : FunId) (R : CellTables) (x y : VReg) (c : Key.CtorKey) (i : Nat) : M Unit :=
@@ -594,9 +625,23 @@ def functionRaw' (R : CellTables) (f : FunId) (fd : Cfg.Fun) :
     if merged then [] else [{ term := .jump { target := starts.getD 0 1, args := params.map .v } }]
   pure (params, entry ++ body)
 
+/-- A library function's stops: every `natOverflow` failure becomes `.heap` (`NatSlow`). Inside the
+library such a stop fires only when an internal size or index would leave the tagged range, and a
+number of that many limbs cannot be allocated, so it is reported as heap exhaustion. -/
+def libraryStops (bs : List Lir.Block) : List Lir.Block :=
+  bs.map fun b =>
+    match b.term with
+    | .fail .natOverflow => { b with term := .fail .heap }
+    | _ => b
+
+/-- Lower `fd`. A function of the library (`R.slow.library f`) is lowered with no slow entry, and
+its `natOverflow` stops become `.heap`. -/
 def function (R : CellTables) (f : FunId) (fd : Cfg.Fun) (conv : Lir.Conv) :
     Except Error Lir.Func := do
-  let (params, raw) ← functionRaw' R f fd
+  let lib := R.slow.library f
+  let R := if lib then { R with slow := { library := R.slow.library } } else R
+  let (params, raw₀) ← functionRaw' R f fd
+  let raw := if lib then libraryStops raw₀ else raw₀
   let seen := reachable raw
   unless reachClosed raw seen do throw (.internal f "a reached block has an unreached successor")
   pure (Lir.Func.splitCriticalEdges

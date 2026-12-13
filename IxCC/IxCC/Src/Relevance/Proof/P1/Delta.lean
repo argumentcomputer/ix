@@ -216,6 +216,16 @@ theorem arrayForceSlots_live {op : ArrayOp} {ls : Levels} {args : List Slot}
           | nil => simp [Program.arrayForceSlots] at hfs
         | nil => simp [Program.arrayForceSlots] at hfs
       | nil => simp [Program.arrayForceSlots] at hfs
+    | toLimbs | ofLimbs =>
+      cases rest with
+      | nil =>
+        simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at hfs
+        obtain ⟨-, rfl⟩ := hfs
+        intro s hs
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+        subst hs
+        exact hfire.live 0 s rfl (by simp [HeadIgnores, headReadsWith])
+      | cons _ _ => simp [Program.arrayForceSlots] at hfs
     | mk | emptyWithCapacity | size | getD | setIfInBounds | push | pop | extract | copySlice | swap =>
       simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at hfs
       obtain ⟨-, rfl⟩ := hfs
@@ -374,8 +384,7 @@ theorem mkProd_live {cA cB : CId} {va vb v : Value}
 
 /-- Building a word tower yields a `Live` and `Whole` value whenever `finProof` holds. -/
 theorem mkWord_live (hf : Facts p ann ch) {c : CId} (hc : c ∈ ch.reached)
-    (hwl : (∃ w op thm, p.table.resolveOf c = some (.word w op thm)) ∨
-           (∃ op thm, p.table.resolveOf c = some (.limb op thm)))
+    (hwl : BuildsWords p c)
     {w' : Width} {n : Nat} {t : Value} (hm : p.mkWord? w' n = some t) :
     Live p ann ch t ∧ Whole p t := by
   cases h1 : p.wordCtor? w' with
@@ -763,9 +772,9 @@ private theorem asList_eq_nil_of_listCons_none (hlc : p.known.listCons = none) :
 
 /-- What `arrayValue` returns when it succeeds: a literal, an element of a forced input array,
 a forced input value, or `mkArray?` built solely from forced input values and elements of forced
-input arrays. -/
-theorem arrayValue_ok {op : ArrayOp} {ls : Levels} {sα : Slot} {vs : List Value} {v : Value}
-    (h : p.arrayValue op ls sα vs = .ok v) :
+input arrays (every operation but the representation primitives). -/
+theorem arrayValue_ok_arr {op : ArrayOp} {ls : Levels} {sα : Slot} {vs : List Value} {v : Value}
+    (hnr : op.isNatRep = false) (h : p.arrayValue op ls sα vs = .ok v) :
     (∃ n, v = .lit n) ∨
     (∃ a xs, a ∈ vs ∧ p.asArray? a = some xs ∧ v ∈ xs) ∨
     v ∈ vs ∨
@@ -773,6 +782,7 @@ theorem arrayValue_ok {op : ArrayOp} {ls : Levels} {sα : Slot} {vs : List Value
       ∀ x ∈ xs, x ∈ vs ∨ (∃ a ys, a ∈ vs ∧ p.asArray? a = some ys ∧ x ∈ ys) ∨
         (∃ l ys, l ∈ vs ∧ p.asList? l = some ys ∧ x ∈ ys)) := by
   unfold Program.arrayValue at h
+  rw [ite_eq_right (show ¬ (op.isNatRep = true) by rw [hnr]; decide)] at h
   split at h
   · cases h
   · cases op with
@@ -951,6 +961,85 @@ theorem arrayValue_ok {op : ArrayOp} {ls : Levels} {sα : Slot} {vs : List Value
         | nil => cases h
       | nil => cases h
     | extract | copySlice | swap => cases h
+    | toLimbs | ofLimbs => simp at hnr
+
+theorem mapM_mkWord_mem : ∀ {ns : List Nat} {ws : List Value},
+    ns.mapM (p.mkWord? .w64) = some ws → ∀ x ∈ ws, ∃ n, p.mkWord? .w64 n = some x
+  | [], ws, h, x, hx => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    simp at hx
+  | n :: ns, ws, h, x, hx => by
+    cases hw : p.mkWord? .w64 n with
+    | none => simp [List.mapM_cons, hw] at h
+    | some w =>
+      cases hws : ns.mapM (p.mkWord? .w64) with
+      | none => simp [List.mapM_cons, hw, hws] at h
+      | some ws' =>
+        simp only [List.mapM_cons, hw, hws, Option.bind_eq_bind, Option.bind_some,
+          Option.pure_def, Option.some.injEq] at h
+        subst h
+        rcases List.mem_cons.1 hx with rfl | hx
+        · exact ⟨n, hw⟩
+        · exact mapM_mkWord_mem hws x hx
+
+/-- What the representation primitives return when they succeed: a literal (`ofLimbs`), or an
+array of `UInt64` word towers with an `irr` type slot (`toLimbs`). -/
+theorem natRepValue_ok {op : ArrayOp} {ls : Levels} {vs : List Value} {v : Value}
+    (h : p.natRepValue op ls vs = .ok v) :
+    (∃ n, v = .lit n) ∨
+    (op = .toLimbs ∧ ∃ cU ws, p.mkArray? (.val (.irr (some (.const cU [])) [] [])) ws = some v ∧
+      ∀ x ∈ ws, ∃ n, p.mkWord? .w64 n = some x) := by
+  unfold Program.natRepValue at h
+  split at h
+  · cases h
+  · split at h
+    · next n cU _ =>
+      cases hws : (NatRep.limbsOf n).mapM (p.mkWord? .w64) with
+      | none => simp [hws] at h
+      | some ws =>
+        cases hm : p.mkArray? (.val (.irr (some (.const cU [])) [] [])) ws with
+        | none => simp [hws, hm, Sem.Result.ofOption] at h
+        | some a =>
+          simp only [hws, hm, Sem.Result.ofOption, Sem.Result.ok.injEq] at h
+          subst h
+          exact Or.inr ⟨rfl, cU, ws, hm, mapM_mkWord_mem hws⟩
+    · next _ a =>
+      cases has : p.asArray? a with
+      | none => simp [has] at h
+      | some xs =>
+        cases hns : xs.mapM (p.asWord? .w64) with
+        | none => simp [has, hns] at h
+        | some ns =>
+          simp only [has, hns, Sem.Result.ok.injEq] at h
+          exact Or.inl ⟨_, h.symm⟩
+    · cases h
+
+/-- What `arrayValue` returns when it succeeds: `arrayValue_ok_arr`'s four cases, or an array of
+`UInt64` word towers with an `irr` type slot (`toLimbs`). -/
+theorem arrayValue_ok {op : ArrayOp} {ls : Levels} {sα : Slot} {vs : List Value} {v : Value}
+    (h : p.arrayValue op ls sα vs = .ok v) :
+    (∃ n, v = .lit n) ∨
+    (∃ a xs, a ∈ vs ∧ p.asArray? a = some xs ∧ v ∈ xs) ∨
+    v ∈ vs ∨
+    (∃ xs, p.mkArray? sα xs = some v ∧
+      ∀ x ∈ xs, x ∈ vs ∨ (∃ a ys, a ∈ vs ∧ p.asArray? a = some ys ∧ x ∈ ys) ∨
+        (∃ l ys, l ∈ vs ∧ p.asList? l = some ys ∧ x ∈ ys)) ∨
+    (op = .toLimbs ∧ ∃ cU ws, p.mkArray? (.val (.irr (some (.const cU [])) [] [])) ws = some v ∧
+      ∀ x ∈ ws, ∃ n, p.mkWord? .w64 n = some x) := by
+  cases hnr : op.isNatRep with
+  | true =>
+    have h' : p.natRepValue op ls vs = .ok v := by
+      unfold Program.arrayValue at h; rwa [ite_eq_left hnr] at h
+    rcases natRepValue_ok h' with h1 | h2
+    · exact Or.inl h1
+    · exact Or.inr (Or.inr (Or.inr (Or.inr h2)))
+  | false =>
+    rcases arrayValue_ok_arr hnr h with h1 | h2 | h3 | h4
+    · exact Or.inl h1
+    · exact Or.inr (Or.inl h2)
+    · exact Or.inr (Or.inr (Or.inl h3))
+    · exact Or.inr (Or.inr (Or.inr (Or.inl h4)))
 
 /-- What `limbValue` returns when it succeeds: a `UInt64` word tower, a `Prod.mk` of two
 `UInt64` word towers, or a `Prod.mk` of a `UInt64` word tower and a fieldless `Bool` constructor. -/
@@ -1157,7 +1246,8 @@ theorem case_array : CaseArray p ann ch := by
             | cons _ _ => simp [Program.asArray?] at ha
           | nil => simp [Program.asArray?] at ha
         | _ => simp [Program.asArray?] at ha
-      rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩
+      rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩ |
+        ⟨rfl, cU, ws, hm, hws⟩
       · exact ⟨.lit n, whole_lit⟩
       · exact hasArr a xs (hvs a ha).1 has v hx
       · exact hvs v hvmem
@@ -1166,6 +1256,9 @@ theorem case_array : CaseArray p ann ch := by
         · exact hvs y h1
         · exact hasArr a ys (hvs a ha).1 has y hy'
         · exact hasList lv ys (hvs lv hlv).1 has y hy'
+      · exact mkArray_live (fun y hy => by
+          obtain ⟨n, hn⟩ := hws y hy
+          exact mkWord_live hf hc (Or.inr (Or.inr ⟨thm, hres⟩)) hn) hm
   · cases hst with
     | arrayArgs hfs => exact fun s hs' => Or.inl (hstep _ _ hfs s hs')
 
@@ -1178,7 +1271,7 @@ theorem case_limb : CaseLimb p ann ch := by
   have hstep : ∀ toForce, Program.limbForceSlots op args = some toForce →
       ∀ s ∈ toForce, LiveSlot p ann ch s := fun toForce hfs => limbForceSlots_live hfire hfs
   have hword : ∀ n t, p.mkWord? .w64 n = some t → Live p ann ch t ∧ Whole p t :=
-    fun n t hm => mkWord_live hf hc (Or.inr ⟨op, thm, hres⟩) hm
+    fun n t hm => mkWord_live hf hc (Or.inr (Or.inl ⟨op, thm, hres⟩)) hm
   refine ⟨fun v hv => ?_, fun c' hst _ => ?_⟩
   · rw [fire_limb] at hv
     cases hfs : Program.limbForceSlots op args with

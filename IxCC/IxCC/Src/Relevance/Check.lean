@@ -1037,6 +1037,7 @@ def headReadsWith (decl? : CId → Option Decl) (resolve? : CId → Option Resol
   | .word .., _ => true
   | .array .set, i => i != 0 && i != 4
   | .array .getInternal, i => i != 0 && i != 3
+  | .array .toLimbs, _ | .array .ofLimbs, _ => true
   | .array _, i => i != 0
   | .limb .divWide64, i => i != 3
   | .limb _, _ => true
@@ -1433,12 +1434,12 @@ def checkCanonical (p : Program) (ann : Ann) (ch : Checked) : List RelError :=
     | some shape =>
       (subsingletonSrcs? p shape.recr).map fun msg => RelError.of "S1" msg (some shape.recr)
     | none => none
-  -- F6w builds a word's tower with `irr` as `Fin.mk`'s proof field and with two fields: the
-  -- pinned `Fin.mk` is a constructor of two fields and drops the proof field at the empty profile
-  -- wherever a word entry is reached.
+  -- F6w, F6l and `toLimbs` build a word's tower with `irr` as `Fin.mk`'s proof field and with two
+  -- fields: the pinned `Fin.mk` is a constructor of two fields and drops the proof field at the
+  -- empty profile wherever a word, limb or `toLimbs` entry is reached.
   let finErrs : List RelError := ch.reached.filterMap fun c =>
     match p.table.resolveOf c, p.known.finMk with
-    | some (.word ..), some fin | some (.limb ..), some fin =>
+    | some (.word ..), some fin | some (.limb ..), some fin | some (.array .toLimbs _), some fin =>
       if !Check.Canonical.ctorFieldsIs p fin 2 then
         some (RelError.of "S1" "a word operation builds Fin.mk's value with two fields, but the \
           pinned Fin.mk is not a constructor of two fields" (some fin))

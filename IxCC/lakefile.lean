@@ -91,9 +91,9 @@ lean_lib IxCCTranslate where
 nothing beyond Lean's `Init` so that every backend can state its representation through it
 (checked at build time by `IxCCTests.Fences.IxMPGuards`); the word layer `IxMP.Word`; the kernel
 layer and the operations; and the bridge theorems to the compiler's existing limb readings
-(`IxMP.Bridge`). A library of this package, not a package of its own, because the word layer and
-the bridges import the compiler and the compiler's link step will import the library. Nothing in
-the production library (`IxCC`) imports it yet. Every module under `IxMP/` is built with it. -/
+(`IxMP.Bridge`). A library of this package, not a package of its own, because the bridges import
+the compiler and the compiler imports the library: the production library (`IxCC`) imports
+`IxMP.Word` through `IxCC.BigNat.LimbOps`. Every module under `IxMP/` is built with it. -/
 lean_lib IxMP where
   roots := #[`IxMP]
   globs := #[.andSubmodules `IxMP]

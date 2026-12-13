@@ -47,7 +47,7 @@ theorem clz64_eqn (x : Nat) :
           (Nat.beq (Nat.mod x (nat_lit 18446744073709551616)) (nat_lit 0))
           (nat_lit 64)
           (Nat.sub (nat_lit 63) (Nat.log2 (Nat.mod x (nat_lit 18446744073709551616))))) := by
-  unfold IxCC.BigNat.clz64
+  rw [IxCC.BigNat.clz64_eq_nat]
   have hmod : (UInt64.ofNat x).toNat = x % 18446744073709551616 := UInt64.toNat_ofNat'
   by_cases hz : x % 18446744073709551616 = 0
   · have hu : UInt64.ofNat x = 0 := UInt64.toNat_inj.mp (by rw [hmod, hz]; rfl)
@@ -76,7 +76,7 @@ theorem mulWide64_eqn (x y : Nat) :
           (Nat.mod y (nat_lit 18446744073709551616))) (nat_lit 18446744073709551616)))
         (UInt64.ofNat (Nat.div (Nat.mul (Nat.mod x (nat_lit 18446744073709551616))
           (Nat.mod y (nat_lit 18446744073709551616))) (nat_lit 18446744073709551616))) := by
-  unfold IxCC.BigNat.mulWide64
+  rw [IxCC.BigNat.mulWide64_eq_nat]
   simp only [UInt64.toNat_ofNat']
   rfl
 
@@ -92,7 +92,7 @@ theorem divWide64_eqn (hi lo d : Nat)
         (UInt64.ofNat (Nat.mod (Nat.add (Nat.mul (Nat.mod hi (nat_lit 18446744073709551616))
           (nat_lit 18446744073709551616)) (Nat.mod lo (nat_lit 18446744073709551616)))
           (Nat.mod d (nat_lit 18446744073709551616)))) := by
-  unfold IxCC.BigNat.divWide64
+  refine (IxCC.BigNat.divWide64_eq_nat _ _ _ h).trans ?_
   simp only [UInt64.toNat_ofNat']
   rfl
 
@@ -105,7 +105,7 @@ theorem addCarry64_eqn (x y : Nat) (c : Bool) :
         (Nat.ble (nat_lit 18446744073709551616)
           (Nat.add (Nat.add (Nat.mod x (nat_lit 18446744073709551616))
             (Nat.mod y (nat_lit 18446744073709551616))) (Bool.toNat c))) := by
-  unfold IxCC.BigNat.addCarry64
+  rw [IxCC.BigNat.addCarry64_eq_nat]
   simp only [UInt64.toNat_ofNat']
   congr 1
   by_cases h : (2 ^ 64 : Nat) ≤ x % 18446744073709551616 + y % 18446744073709551616 + c.toNat
@@ -140,7 +140,7 @@ theorem subBorrow64_eqn (x y : Nat) (c : Bool) :
               (Nat.add (Nat.mod y (nat_lit 18446744073709551616)) (Bool.toNat c)))))
         (Nat.ble (Nat.succ (Nat.mod x (nat_lit 18446744073709551616)))
           (Nat.add (Nat.mod y (nat_lit 18446744073709551616)) (Bool.toNat c))) := by
-  unfold IxCC.BigNat.subBorrow64
+  rw [IxCC.BigNat.subBorrow64_eq_nat]
   simp only [UInt64.toNat_ofNat']
   by_cases h : x % 18446744073709551616 < y % 18446744073709551616 + c.toNat
   · have hble : Nat.ble (Nat.succ (Nat.mod x (nat_lit 18446744073709551616)))

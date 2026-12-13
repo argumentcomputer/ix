@@ -634,7 +634,7 @@ theorem arrayOpTyOk_of_check {ak : ArrayKeys} {p : LevelParam} {op : ArrayOp} {T
         | _ => cases h
       | _ => cases h
     | _ => cases h
-  | mk | extract | copySlice | swap => simp [arrayOpTyOkB] at h
+  | mk | extract | copySlice | swap | toLimbs | ofLimbs => simp [arrayOpTyOkB] at h
 
 theorem arrayStmtOk_of_check {ak : ArrayKeys} {lo : ListOpsKeys} {kc kThm : KKey} {op : ArrayOp}
     (h : arrayStmtOkB env ak lo kc kThm op = true) : arrayStmtOk env ak lo kc kThm op := by
@@ -662,7 +662,7 @@ theorem arrayStmtOk_of_check {ak : ArrayKeys} {lo : ListOpsKeys} {kc kThm : KKey
         obtain ⟨D3, m1, m2, m3, m4, hDef, hCiTy⟩ := hTy
         rw [hCiTy] at hEqB
         exact ⟨D3, m1, m2, m3, m4, _, _, _, _, _, hDef, hCiTy, of_decide_eq_true hEqB⟩
-      | mk | extract | copySlice | swap => simp at hEqB
+      | mk | extract | copySlice | swap | toLimbs | ofLimbs => simp at hEqB
     · cases h
   · cases h
 
@@ -1809,15 +1809,21 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
   refine ⟨hHead, ?_⟩
   intro ls φ ci ρ σ R args As sα toForce A toForceAs vs v hlv hfC hlps hOk hFit hRelSlots hfs
     hsα hRelVs hAs hav
+  -- the representation primitives have no `Array` statement (`arrayOpTyOk`) and are not `mk`
+  have hnr : op.isNatRep = false := by
+    refine hStmt.elim (fun hS => ?_) (fun hMk => ?_)
+    · obtain ⟨_, _, _, _, _, _, _, hTyOk, _, _, _⟩ := hS
+      cases op <;> first | rfl | exact absurd hTyOk (by simp [arrayOpTyOk])
+    · obtain ⟨rfl, -⟩ := hMk; rfl
+  simp only [Program.arrayValue, hnr, Bool.false_eq_true, ↓reduceIte] at hav
   -- `arrayValue` requires `ls = [0]`
   have hls0 : ls = [0] := by
-    unfold Program.arrayValue at hav
     by_cases h0 : ls = [0]
     · exact h0
     · have hb : (ls != [0]) = true := bne_iff_ne.mpr h0
       simp [hb] at hav
   subst hls0
-  simp only [Program.arrayValue, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hav
+  simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hav
   refine hStmt.elim (fun hStmt => ?main) (fun hMk => ?mk)
   case mk =>
     -- `Array.mk`'s entry (IxMP lane R, E1): the constructor applied to the argument list's set,
@@ -2550,7 +2556,7 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
                         exact hRelX
       | _ => simp at hav
     · simp at hav
-  | mk | extract | copySlice | swap => exact absurd hTyOk (by simp [arrayOpTyOk])
+  | mk | extract | copySlice | swap | toLimbs | ofLimbs => exact absurd hTyOk (by simp [arrayOpTyOk])
 
 end Fire
 

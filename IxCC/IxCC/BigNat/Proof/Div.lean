@@ -1305,12 +1305,12 @@ private theorem divQuick1_bracket {U V Utop Vtop P qh rh : Nat}
     have h3 : (qh + 1) * (Vtop * P) ≤ (qh + 1) * V := Nat.mul_le_mul_left _ hVlo
     omega
 
-theorem divQuick1_spec (u v q : Array UInt64) (hq : divQuick1 u v = some q) :
+theorem divQuick1_spec (u v q : Array UInt64) (hq : divQuick1 u v = q) (hne : q.size ≠ 0) :
     WF q ∧ toNat q = toNat u / toNat v := by
   unfold divQuick1 at hq
   dsimp only at hq
   split at hq
-  · cases hq
+  · subst hq; exact absurd rfl hne
   · rename_i hguard
     have hbounds : 2 ≤ v.size ∧ v.size ≤ u.size ∧ u.size ≤ v.size + 1 := by
       have h1 : ¬ v.size < 2 := fun h => hguard (by simp [h])
@@ -1320,7 +1320,7 @@ theorem divQuick1_spec (u v q : Array UInt64) (hq : divQuick1 u v = some q) :
     let n := v.size
     let vTop := getLimb v (n - 1)
     split at hq
-    · cases hq
+    · subst hq; exact absurd rfl hne
     · rename_i hvTop0
       have hvTop_ne : vTop ≠ 0 := fun h => hvTop0 (by simp [vTop, n, h])
       have hvTop_pos : 0 < vTop.toNat := by
@@ -1348,7 +1348,7 @@ theorem divQuick1_spec (u v q : Array UInt64) (hq : divQuick1 u v = some q) :
         conv => lhs; rw [show v.size = (n - 1) + 1 from hn1]
         rw [toNatPrefix_succ, Nat.add_comm]
       split at hq
-      · cases hq
+      · subst hq; exact absurd rfl hne
       · rename_i hnoOv
         by_cases hs0 : (clz64 (getLimb v (v.size - 1)) == 0) = true
         · -- s == 0: already normalized
@@ -1367,8 +1367,8 @@ theorem divQuick1_spec (u v q : Array UInt64) (hq : divQuick1 u v = some q) :
                 (by omega) (by rw [Nat.add_mul, Nat.one_mul]; omega)
                 (by omega) (by rw [Nat.add_mul, Nat.one_mul]; omega)
                 hdm hrh (UInt64.le_iff_toNat_le.mp hqle)).symm
-            · cases hq
-          · cases hq
+            · subst hq; exact absurd rfl hne
+          · subst hq; exact absurd rfl hne
         · -- s > 0: shift top 3 limbs of u and top 2 limbs of v by s in O(1)
           have hs0f : (clz64 (getLimb v (v.size - 1)) == 0) = false := Bool.eq_false_iff.mpr hs0
           simp only [hs0f, Bool.false_eq_true, ↓reduceIte] at hq
@@ -1542,8 +1542,8 @@ theorem divQuick1_spec (u v q : Array UInt64) (hq : divQuick1 u v = some q) :
               rw [Nat.mul_div_mul_right _ _ (Nat.two_pow_pos _)] at hdivS
               refine ⟨wf_ofUInt64 _, ?_⟩
               rw [toNat_ofUInt64, hdivS]
-            · cases hq
-          · cases hq
+            · subst hq; exact absurd rfl hne
+          · subst hq; exact absurd rfl hne
 
 theorem div_eq_divMod_fst (u v : Array UInt64) :
     WF (div u v) ∧ toNat (div u v) = toNat u / toNat v := by
@@ -1585,12 +1585,8 @@ theorem div_eq_divMod_fst (u v : Array UInt64) :
         rw [htu, ← htv1] at hdiv1
         exact ⟨hwf1, hdiv1⟩
       · rename_i hvne1
-        match hq : divQuick1 (normalize u) (normalize v) with
-        | some q =>
-          have ⟨hwf, hdiv⟩ := divQuick1_spec (normalize u) (normalize v) q hq
-          rw [htu, htv] at hdiv
-          exact ⟨hwf, hdiv⟩
-        | none =>
+        split
+        · rename_i hq0
           have hge2 : 2 ≤ (normalize v).size := by
             have h0 : (normalize v).size ≠ 0 := fun h => hvne0 (by simp [h])
             have h1 : (normalize v).size ≠ 1 := fun h => hvne1 (by simp [h])
@@ -1613,6 +1609,11 @@ theorem div_eq_divMod_fst (u v : Array UInt64) :
           dsimp only at h1 h3
           rw [htu, htv] at h3
           exact ⟨h1, h3⟩
+        · rename_i hq0
+          have hne : (divQuick1 (normalize u) (normalize v)).size ≠ 0 := fun h => hq0 (by simp [h])
+          have ⟨hwf, hdiv⟩ := divQuick1_spec (normalize u) (normalize v) _ rfl hne
+          rw [htu, htv] at hdiv
+          exact ⟨hwf, hdiv⟩
 
 theorem wf_div (u v : Array UInt64) : WF (div u v) := (div_eq_divMod_fst u v).1
 

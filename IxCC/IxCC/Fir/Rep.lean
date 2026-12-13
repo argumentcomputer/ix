@@ -826,6 +826,7 @@ def mkArrayPrimSpec (arrKind : Src.ArrayRepKind) (op : Lam.Erase.Array.PinnedOp)
     (get5 1 2 3 4 5).map fun ps => { op := .copySlice, kind := arrKind, argIdx := ps }
   | .arr .swap | .arrSwapIfInBounds =>
     (get3 1 2 3).map fun ps => { op := .swap, kind := arrKind, argIdx := ps }
+  | .arr .toLimbs | .arr .ofLimbs => none
   -- ByteArray ops (monomorphic, no α param)
   | .ba .emptyWithCapacity =>
     some { op := .emptyCap, kind := .bytes, argIdx := (findPos? positions 0).toList }

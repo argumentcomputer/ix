@@ -1129,7 +1129,7 @@ theorem arrOp_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
     all_goals omega
   | packed pw =>
     cases op with
-    | ofLimbs => simp [ArrayNative.arrStaticOpId, packedOpIndex] at hcid
+    | ofLimbs => simp [ArrayNative.arrStaticOpId] at hcid
     | toLimbs =>
       cases pw <;> simp [ArrayNative.arrStaticOpId, ArrayNative.toLimbsId] at hcid
       subst callee
@@ -6284,14 +6284,92 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                 | ctor hNoA _ _ => rw [hA'] at hNoA; cases hNoA
                 | atom hNoA _ => rw [hA'] at hNoA; cases hNoA
           · cases hasA
-  -- Helper: shape of `dst` from `RhsOk` for any array-producing op (`op ≠ .size, .get, .toList`)
-  have hdstArrShape : op ≠ .size → op ≠ .get → op ≠ .toList → dst = .any ∨ ∃ e len, dst = .arr e len :=
-    fun h1 h2 h3 => hdstArrBase h1 h2 h3 (by
-      rintro rfl; rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC)
+  -- Helper: shape of `dst` from `RhsOk` for any array-producing op (`op ≠ .size, .get, .toList, .ofLimbs`)
+  have hdstArrShape : op ≠ .size → op ≠ .get → op ≠ .toList → op ≠ .ofLimbs →
+      dst = .any ∨ ∃ e len, dst = .arr e len := hdstArrBase
   -- Now dispatch cleanly on all 12 `Src.ArrOp`s (the representation primitives have no wrapper)!
   cases op with
-  | toLimbs | ofLimbs =>
+  | toLimbs =>
     rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
+    rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
+    unfold Own.Plain.evalArr at heval; dsimp only [List.map] at heval
+    cases hn : (Own.pmodel H (Fir.listCtors F.ctors F.known)).asNat (.val v0) with
+    | none => simp [Src.ArrOp.eval, hn] at heval
+    | some n =>
+      simp only [Src.ArrOp.eval, hn] at heval
+      simp only [Own.pmodel, show (NatRep.limbsOf n).map (fun k => Own.PVal.val (.lit (.nat k))) =
+        ((NatRep.limbsOf n).map (fun k => Own.RVal.lit (.nat k))).map .val by simp,
+        pvals_map_val] at heval
+      have hfl := hflows.1; dsimp only at hfl
+      have hlimbRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ → r = .prim (.arr .toLimbs) [a0] →
+          ∀ e len, τ = .arr e len → ShapeLeRep (.natLt (2 ^ 64)) e := by
+        intro r τ hr hEq
+        induction hr with
+        | prim _ hprim => cases hEq; cases hprim with | natAny _ => intro _ _ h; cases h
+        | primBool hb _ _ _ _ _ => cases hEq; simp [Fir.Shape.isBoolPrim] at hb
+        | primAny => cases hEq; intro _ _ h; cases h
+        | arr _ harr =>
+          cases hEq
+          cases harr with
+          | toLimbs => intro e len hEq2; cases hEq2; exact ShapeLeRep.refl _
+          | arrAny _ _ _ => intro e len hEq2; cases hEq2; exact ShapeLeRep.to_any _
+          | any => intro _ _ h; cases h
+        | @weaken _ σ' _ _ hle ih =>
+          intro e len hEq2; subst hEq2
+          cases σ' with
+          | arr e0 len0 =>
+            simp only [Shape.Shape.le, Bool.and_eq_true] at hle
+            exact ShapeLeRep.trans (ih hEq e0 len0 rfl) (ShapeLeRep.of_le hle.1)
+          | _ => simp [Shape.Shape.le] at hle
+        | _ => cases hEq
+      refine hfinishArr heval
+        (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
+        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
+      · intro e len hdst u hu _
+        obtain ⟨k, _, rfl⟩ := List.mem_map.1 hu
+        dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
+        exact flowOkRep_sound_rep hparts.allBoxedOk
+          (hlimbRule hrhsOk rfl e len ((href.var_arr_iff x e len).mpr hdst)) hfl (.natLt (.atom rfl rfl))
+      · intro _ u hu _
+        obtain ⟨k, _, rfl⟩ := List.mem_map.1 hu
+        exact .atom rfl rfl
+  | ofLimbs =>
+    rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
+    rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
+    unfold Own.Plain.evalArr at heval; dsimp only [List.map] at heval
+    cases ha : (Own.pmodel H (Fir.listCtors F.ctors F.known)).asArr (.val v0) with
+    | none => simp [Src.ArrOp.eval, ha] at heval
+    | some xs =>
+      cases hl : Src.ArrOp.limbVals (Own.pmodel H (Fir.listCtors F.ctors F.known)).asNat xs with
+      | none => simp [Src.ArrOp.eval, ha, hl] at heval
+      | some ls =>
+        simp only [Src.ArrOp.eval, ha, hl] at heval
+        cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig .ofLimbs).args [v0]) with
+        | none => simp [hd, Own.pmodel, Sem.Result.ofOption] at heval
+        | some H₁ =>
+          simp only [hd, Option.map_some, Own.Plain.placeVal, Sem.Result.ofOption] at heval
+          obtain ⟨rfl, -⟩ := heval
+          have hfl := hflows.1; dsimp only at hfl
+          have hnatRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ →
+              r = .prim (.arr .ofLimbs) [a0] → ShapeLeRep .nat τ := by
+            intro r τ hr hEq
+            induction hr with
+            | prim _ hprim => cases hEq; cases hprim with | natAny _ => exact ShapeLeRep.to_any _
+            | primBool hb _ _ _ _ _ => cases hEq; simp [Fir.Shape.isBoolPrim] at hb
+            | primAny => cases hEq; exact ShapeLeRep.to_any _
+            | arr _ harr =>
+              cases hEq
+              cases harr with
+              | ofLimbs => exact ShapeLeRep.refl _
+              | arrAny _ _ _ h4 => exact absurd rfl h4
+              | any => exact ShapeLeRep.to_any _
+            | @weaken _ σ' _ _ hle ih => exact ShapeLeRep.trans (ih hEq) (ShapeLeRep.of_le hle)
+            | _ => cases hEq
+          have hle0 := hnatRule hrhsOk rfl
+          have hnot : ∀ k, fsA.var x ≠ .natLt k := fun k h => by
+            rw [h] at hle0; simp [ShapeLeRep] at hle0
+          rw [href.var_eq_of_not_natLt x hnot] at hle0
+          exact flowOkRep_sound_rep hparts.allBoxedOk hle0 hfl (.nat (.atom rfl rfl))
   | empty =>
     rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
@@ -6307,7 +6385,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
           · rw [h0] at hl; cases hl
           · exact absurd rfl hne)
         (fun _ _ _ _ hm => nomatch hm)
-        (fun _ _ hm => nomatch hm) (hdstArrShape (by decide) (by decide) (by decide))
+        (fun _ _ hm => nomatch hm) (hdstArrShape (by decide) (by decide) (by decide) (by decide))
   | size =>
     rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
@@ -6456,7 +6534,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         | _ => cases hEq
       refine hfinishArr heval
         (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
       · intro e len hdst u hu hdenU
         have rflU : u = v1 := List.eq_of_mem_replicate hu; subst rflU
         dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
@@ -6527,7 +6605,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             | _ => cases hEq
           refine hfinishArr heval
             (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-            ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+            ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
           · intro e' len' hdst u hu hdenU
             have huCase : u ∈ fs0 ∨ u = v2 := by
               obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hu
@@ -6634,7 +6712,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         | _ => cases hEq
       refine hfinishArr heval
         (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
       · intro e' len' hdst u hu hdenU
         have huCase : u ∈ fs0 ∨ u = v1 := by simpa using hu
         rcases hpushRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
@@ -6725,7 +6803,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         | _ => cases hEq
       refine hfinishArr heval
         (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
       · intro e' len' hdst u hu hdenU
         have hu0 : u ∈ fs0 := List.dropLast_subset fs0 hu
         rcases hpopRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
@@ -6800,7 +6878,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             | _ => cases hEq
           refine hfinishArr heval
             (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-            ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+            ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
           · intro e' len' hdst u hu hdenU
             have hu0 : u ∈ fs0 := Fir.Proof.Shape.mem_extractList hu
             rcases hexRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
@@ -6881,7 +6959,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
           | _ => cases hEq
         refine hfinishArr heval
           (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-          ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+          ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
         · intro e' len' hdst u hu hdenU
           rcases List.mem_append.mp hu with hua | hub
           · rcases happRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
@@ -6989,7 +7067,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                 | _ => cases hEq
               refine hfinishArr heval
                 (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-                ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+                ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
               · intro e' len' hdst u hu hdenU
                 rcases Fir.Proof.Shape.mem_copySliceList hu with hua | hub
                 · rcases hcsRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
@@ -7126,7 +7204,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
           | _ => cases hEq
         refine hfinishArr heval
           (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-          ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+          ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
         · intro e len hdst u hu hdenU
           have huBnd := hListElemBnd (H.size + 1) v0 fs0 hal u hu
           rcases hofRule hrhsOk rfl e len ((href.var_arr_iff x e len).mpr hdst) with

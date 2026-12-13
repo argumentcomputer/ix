@@ -37,7 +37,11 @@ def carryOf (c : Nat) : Nat := if c = 0 then 0 else 1
 
 theorem carryOf_le_one (c : Nat) : carryOf c ≤ 1 := by
   unfold carryOf
-  split <;> omega
+  by_cases h : c = 0
+  · rw [ite_eq_left h]
+    exact Nat.zero_le _
+  · rw [ite_eq_right h]
+    exact Nat.le_refl _
 
 theorem carryOf_of_le_one {c : Nat} (h : c ≤ 1) : carryOf c = c := by
   unfold carryOf

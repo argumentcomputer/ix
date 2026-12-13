@@ -360,6 +360,8 @@ def arrayPrimTerm (bt bf : CId) (op : ArrayOp) (v1 v2 v3 : Term) : Option Term :
     some (.case (.prim .natBlt [v2, .prim (.arr .size) [v1]])
       [.mk (.src bt) 0 (.prim (.arr .set) [v1, v2, v3]),
        .mk (.src bf) 0 v1] none)
+  | .toLimbs => some (.prim (.arr .toLimbs) [v1])
+  | .ofLimbs => some (.prim (.arr .ofLimbs) [v1])
   | .extract | .copySlice | .swap => none
 
 end
@@ -391,9 +393,11 @@ def arrayForm (cx : Cx) (op : ArrayOp) (args : List Src.Term.Arg) : M Term := do
     decline "erase-array" s!"{op.leanName}: array/list/bool pins are incomplete"
   let some bf := I.known.boolFalse | decline "erase-array" "missing Bool.false pin"
   let some bt := I.known.boolTrue | decline "erase-array" "missing Bool.true pin"
+  unless !op.isNatRep || I.wordUnboxAtB .w64 do
+    decline "erase-array" s!"{op.leanName}: the UInt64 constructors do not unbox to their number"
   registerArrayPins I
   let (lets, refs, cx') ← bindArgs rec cx (args.map (·, false))
-  let v1 ← refTerm rec cx' (refs.getD 1 .box)
+  let v1 ← refTerm rec cx' (refs.getD op.firstArg .box)
   let v2 ← refTerm rec cx' (refs.getD 2 .box)
   let v3 ← refTerm rec cx' (refs.getD 3 .box)
   let some body := arrayPrimTerm bt bf op v1 v2 v3
@@ -584,6 +588,7 @@ def headReads : Head → Nat → Bool
   | .word .., _ => true
   | .array .set, i => i != 0 && i != 4
   | .array .getInternal, i => i != 0 && i != 3
+  | .array .toLimbs, _ | .array .ofLimbs, _ => true
   | .array _, i => i != 0
   | .limb .divWide64, i => i != 3
   | .limb _, _ => true

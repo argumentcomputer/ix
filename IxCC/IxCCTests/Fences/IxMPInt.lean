@@ -192,7 +192,7 @@ verbatim. -/
 /-- info: 'IxMP.Integer.add_two_limbs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Integer.add_two_limbs
 
-/-- info: 'IxMP.Integer.mul_two_limbs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Integer.mul_two_limbs' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Integer.mul_two_limbs
 
 /-- info: 'IxMP.Integer.flipIf_false' does not depend on any axioms -/

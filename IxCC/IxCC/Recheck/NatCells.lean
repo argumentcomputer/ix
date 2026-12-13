@@ -16,7 +16,8 @@ Known gaps of this staging route, each recorded in the design:
 * the ownership candidate is the default mode's (no `natCells` producer exists), which takes no
   token for a `Nat` result; a cell a library entry returns is therefore made static
   (`Rt.NatCells.markStatic`): it is never released;
-* with no library entry linked (`slow` empty) every slow edge fails with `natOverflow`. -/
+* a primitive whose library entry the program does not export as a root (`slowOf`) keeps a slow
+  edge that fails with `natOverflow`. -/
 
 set_option autoImplicit false
 
@@ -54,9 +55,33 @@ def buildExe (p : Produced) (layout : X86.Exe.Layout) : Except Err ByteArray := 
   | .ok c => pure c.bytes
   | .error e => throw { stage := .exe, code := "exe.write", message := e.render }
 
+/-- The library entry (`IxCC.BigNat.NatEntry`) that is the slow path of each `Nat` primitive. -/
+def entryName : Lam.Prim → Option String
+  | .natAdd => some "IxCC.BigNat.NatEntry.add"
+  | .natSub => some "IxCC.BigNat.NatEntry.sub"
+  | .natMul => some "IxCC.BigNat.NatEntry.mul"
+  | .natDiv => some "IxCC.BigNat.NatEntry.div"
+  | .natMod => some "IxCC.BigNat.NatEntry.mod"
+  | .natPow => some "IxCC.BigNat.NatEntry.pow"
+  | .natGcd => some "IxCC.BigNat.NatEntry.gcd"
+  | .natBeq => some "IxCC.BigNat.NatEntry.beq"
+  | .natBle => some "IxCC.BigNat.NatEntry.ble"
+  | .natBlt => some "IxCC.BigNat.NatEntry.blt"
+  | .natLand => some "IxCC.BigNat.NatEntry.land"
+  | .natLor => some "IxCC.BigNat.NatEntry.lor"
+  | .natXor => some "IxCC.BigNat.NatEntry.xor"
+  | .natShl => some "IxCC.BigNat.NatEntry.shiftLeft"
+  | .natShr => some "IxCC.BigNat.NatEntry.shiftRight"
+  | .natPred => some "IxCC.BigNat.NatEntry.pred"
+  | _ => none
+
+/-- The slow entries of a program whose roots `names` are the exports `exports`: a primitive's
+entry is the export of the root named by `entryName`, if any. -/
+def slowOf (names : List String) (exports : List Fir.FunId) : Rt.NatCells.NatSlow where
+  entry op := (entryName op).bind fun n => ((exports.zip names).find? (·.2 == n)).map (·.1)
+
 /-- Produce the object of `inp` with naturals' leaf cells (no certificate, no replay). -/
-def produceObject (cfg : Config) (inp : Recheck.Input) (slow : Rt.NatCells.NatSlow := {}) :
-    Except Err Produced := do
+def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := do
   let cfg := cfg.forInput inp
   let front ← RcReplay.produceFir cfg inp
   RcReplay.withPlainRcProposal front fun _ ownJson => do
@@ -73,7 +98,8 @@ def produceObject (cfg : Config) (inp : Recheck.Input) (slow : Rt.NatCells.NatSl
       throw { stage := .rt, code := "rt.string",
               message := "surviving string literal on the plain-RC path" }
     let lowered ← (Cfg.Rc.NatCells.lowerPublic { names := cfg.names } front.fir admittedOwn.bodies
-        candidate admittedOwn.borrows admittedOwn.uniqs {} slow).mapError fun message =>
+        candidate admittedOwn.borrows admittedOwn.uniqs {} (slowOf cfg.names candidate.base.exports)).mapError
+        fun message =>
       { stage := .rt, code := "rc.lower", message }
     let (compactLir, gcMap) := Lir.Gc.compactExports (Lir.Opt.run lowered.runtime.program)
     let layout : Cfg.Rc.Native.Layout :=

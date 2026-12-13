@@ -111,7 +111,7 @@ def arrayOk (p : Program) (cert : Cert) (op : ArrayOp) (σ : Shape) : Bool :=
   | .mk =>
     arrKnownB p && listEntryB p cert (dataIdx (argAt 1 σ)) (elemOf (resAfter 2 σ)) &&
       decide (σ = arrows [argAt 0 σ, .data (dataIdx (argAt 1 σ))] (.arr (elemOf (resAfter 2 σ)) none))
-  | .extract | .copySlice | .swap => false
+  | .extract | .copySlice | .swap | .toLimbs | .ofLimbs => false
 
 theorem arrayOk_sound {p : Program} {cert : Cert} {op : ArrayOp} {σ : Shape}
     (h : arrayOk p cert op σ = true) :

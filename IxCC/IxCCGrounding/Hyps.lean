@@ -77,10 +77,12 @@ theorem wordFires_of_noWord {M : Model V env} {p : Program} {κ : CId → KKey}
   fun c w op thm hS hr => absurd hr (h.1 c w op thm hS)
 
 /-- Shape relating `As` to `A` and `toForceAs` for an `ArrayOp` (`set` and `getInternal` have an
-unforced trailing proof arg). -/
+unforced trailing proof arg). The representation primitives `toLimbs` and `ofLimbs` take no type
+parameter: every argument is forced, and `A` (their `irr none` slot) is not among `As`. -/
 def ArrayForceAs (op : IxCC.Src.ArrayOp) (A : V) (As toForceAs : List V) : Prop :=
   match op with
   | .set | .getInternal => ∃ Xh, As = A :: toForceAs ++ [Xh]
+  | .toLimbs | .ofLimbs => As = toForceAs
   | _ => As = A :: toForceAs
 
 /-- **F6a at the `Array` primitive entries of `S`** (`Resolve.array`): the stored constant is a

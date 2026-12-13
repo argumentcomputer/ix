@@ -23,22 +23,22 @@ Expected messages are preserved verbatim. -/
 
 /-! ### LimbOps (10 fences) -/
 
-/-- info: 'IxCC.BigNat.addCarry64_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.BigNat.addCarry64_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.BigNat.addCarry64_spec
 
-/-- info: 'IxCC.BigNat.subBorrow64_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.BigNat.subBorrow64_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.BigNat.subBorrow64_spec
 
-/-- info: 'IxCC.BigNat.mulWide64_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.BigNat.mulWide64_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.BigNat.mulWide64_spec
 
-/-- info: 'IxCC.BigNat.divWide64_fst' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.BigNat.divWide64_fst' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.BigNat.divWide64_fst
 
-/-- info: 'IxCC.BigNat.divWide64_snd' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.BigNat.divWide64_snd' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.BigNat.divWide64_snd
 
-/-- info: 'IxCC.BigNat.divWide64_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.BigNat.divWide64_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.BigNat.divWide64_spec
 
 /-- info: 'IxCC.BigNat.clz64_zero' does not depend on any axioms -/

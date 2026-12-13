@@ -186,7 +186,7 @@ theorem reg_arrayPrimTerm {T : CTab} {bt bf : CId} {op : Src.ArrayOp} {v1 v2 v3 
     (hbt : T (.src bt) 0) (hbf : T (.src bf) 0)
     (h1 : RegT T v1) (h2 : RegT T v2) (h3 : RegT T v3) : RegT T body := by
   cases op with
-  | mk | emptyWithCapacity | size | pop =>
+  | mk | emptyWithCapacity | size | pop | toLimbs | ofLimbs =>
     simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
     exact .prim fun a ha => by simp at ha; subst ha; exact h1
   | push | getInternal =>
@@ -232,6 +232,7 @@ theorem reg_arrayForm (wf : ProgWF I) (cx : Cx) (op : Src.ArrayOp) (args : List 
       have hbfEq : bf = hp.bf := by rw [hp.hBf] at hbf; cases hbf; rfl
       have hbtEq : bt = hp.bt := by rw [hp.hBt] at hbt; cases hbt; rfl
       subst hbfEq; subst hbtEq
+      refine CSound.ite (fun _ => ?_) fun _ => CSound.decline_bind
       refine CSound.bind (csound_registerArrayPins I wf hp) fun _ =>
         CSound.bind (reg_bindArgs hrec cx _) fun ⟨lets, refs, cx'⟩ =>
           CSound.bind (reg_refTerm hrec cx' _) fun v1 =>

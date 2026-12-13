@@ -436,6 +436,8 @@ def arrPrimConsistent (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Sha
         | none => false
       | _ => false
   | .toList, [_] => true
+  | .toLimbs, [_] => kx == .packed .w64
+  | .ofLimbs, [a] => ArrLayout.shapeArrKind (Fir.Shape.argShape fs a) == .packed .w64
   | _, _ => false
 
 mutual
@@ -458,6 +460,48 @@ def arrOptConsistent (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Shap
   | none => true
   | some c => arrCodeConsistent F sc fs c
 end
+
+mutual
+/-- The first binding of a body to `toLimbs` or `ofLimbs` whose limb array the certificate does
+not give packed 64-bit words (`arrPrimConsistent` refuses it), as `(x, op)`. -/
+def natRepRefusedCode (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Shape.FunShapes) :
+    Fir.Code → Option (Fir.Var × Src.ArrOp)
+  | .bind x (.prim (.arr op) as) k =>
+    match op with
+    | .toLimbs | .ofLimbs =>
+      if arrPrimConsistent F sc fs x op as then natRepRefusedCode F sc fs k else some (x, op)
+    | _ => natRepRefusedCode F sc fs k
+  | .bind _ _ k => natRepRefusedCode F sc fs k
+  | .jp _ _ _ b k => (natRepRefusedCode F sc fs b).orElse fun _ => natRepRefusedCode F sc fs k
+  | .case _ alts d =>
+    (natRepRefusedAlts F sc fs alts).orElse fun _ => natRepRefusedOpt F sc fs d
+  | .jmp .. | .ret _ | .tcall .. | .trap => none
+
+def natRepRefusedAlts (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Shape.FunShapes) :
+    List Fir.Alt → Option (Fir.Var × Src.ArrOp)
+  | [] => none
+  | .mk _ b :: rest =>
+    (natRepRefusedCode F sc fs b).orElse fun _ => natRepRefusedAlts F sc fs rest
+
+def natRepRefusedOpt (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Shape.FunShapes) :
+    Option Fir.Code → Option (Fir.Var × Src.ArrOp)
+  | none => none
+  | some c => natRepRefusedCode F sc fs c
+end
+
+/-- Why `arrLayoutOk F L` fails, when the cause is a `Nat` representation binding: the trivial
+layout boxes every array, so it never passes on a program that uses `toLimbs` or `ofLimbs`. -/
+def natRepRefusal (F : Fir.Program) (L : ArrLayout) : Option String :=
+  F.funs.toList.findSome? fun (f, fd) =>
+    (natRepRefusedCode F L.cert (L.cert.fn f) fd.body).map fun (x, op) =>
+      s!"the natRep binding x{x} := {op.name} of f{f} is not a packed 64-bit limb array"
+
+/-- The refusal of a layout that `arrLayoutOk` declines, naming the `Nat` representation binding
+when there is one. -/
+def arrLayoutRefusal (F : Fir.Program) (L : ArrLayout) : String :=
+  match natRepRefusal F L with
+  | some why => s!"verified array layout check declined: {why}"
+  | none => "verified array layout check declined"
 
 /-- Whether a value of shape `σ` may live in a raw register of width `w`: a natural below
 `w.size`, or (at width 64 only) any natural. A 64-bit register's natural is below `2^64` by
@@ -507,8 +551,10 @@ def arrLayoutOk (F : Fir.Program) (L : ArrLayout) : Bool :=
       (L.retWidth f).isNone &&
         fd.params.all fun p => (L.varWidth f p.1).isNone && exportParamShapeOk tbl (fs.var p.1)
 
-/-- Empty/boxed fallback `ArrLayout` (every register tagged, every array `.boxed`). Always passes
-`arrLayoutOk` on any program `F`. -/
+/-- Empty/boxed fallback `ArrLayout` (every register tagged, every array `.boxed`). It passes
+`arrLayoutOk` on a program without `toLimbs`/`ofLimbs`; on one with them it never does, since
+their limb arrays must be packed 64-bit words (`arrPrimConsistent`), and the lowering then
+refuses with the binding named (`arrLayoutRefusal`). -/
 def trivialArrLayout (F : Fir.Program) : ArrLayout :=
   { cert := Fir.ShapeInfer.trivial F }
 

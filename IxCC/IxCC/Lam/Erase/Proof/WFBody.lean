@@ -165,7 +165,7 @@ theorem wrapR_wf {h : Head} {q : Profile} {t : Term} (hw : WrapR I G h q t) (hr 
     refine ⟨by simp [headArity, Prim.arity], (wfList_iff).2 fun a ha => ?_⟩
     obtain ⟨i, hi, rfl⟩ := List.mem_map.1 ha
     exact wf_lvl (cx := wrapCx q _) (List.mem_range.1 hi)
-  | array e _ hp hbf hbt hbody =>
+  | array e _ hp hbf hbt _ hbody =>
     subst e
     refine wf_lams ?_
     rw [Nat.zero_add, List.length_replicate]
@@ -175,7 +175,7 @@ theorem wrapR_wf {h : Head} {q : Profile} {t : Term} (hw : WrapR I G h q t) (hr 
       split
       · next hi => exact wf_lvl (cx := wrapCx q a) hi
       · trivial
-    exact arrayPrimTerm_wf E hp hbf hbt hbody (hwfLvl _ 1) (hwfLvl _ 2) (hwfLvl _ 3) (RegT.lams_inv hr)
+    exact arrayPrimTerm_wf E hp hbf hbt hbody (hwfLvl _ _) (hwfLvl _ 2) (hwfLvl _ 3) (RegT.lams_inv hr)
   | other _ _ hs =>
     refine wf_lams ?_
     rw [Nat.zero_add, List.length_replicate]

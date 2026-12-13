@@ -1008,7 +1008,7 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
     throw "constructor table has a layout the counted heap does not allocate"
   let arrL := verifiedArrLayout F
   unless Raw.arrLayoutOk F arrL do
-    throw "verified array layout check declined"
+    throw (Raw.arrLayoutRefusal F arrL)
   let uniqSets := DropUniq.collectAll F bodies borrows uniqs
   let pairs ← consumeAll P arrL uniqSets true natCells
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }

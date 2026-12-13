@@ -125,6 +125,7 @@ theorem reg_wrapperBody (h : Head) (q : Profile) :
         have hbfEq : bf = hp.bf := by rw [hp.hBf] at hbf; cases hbf; rfl
         have hbtEq : bt = hp.bt := by rw [hp.hBt] at hbt; cases hbt; rfl
         subst hbfEq; subst hbtEq
+        refine CSound.ite (fun _ => ?_) fun _ => CSound.decline_bind
         refine CSound.bind (csound_registerArrayPins I wf hp) fun _ => ?_
         split
         · next body hbody =>

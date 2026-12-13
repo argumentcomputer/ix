@@ -97,7 +97,9 @@ def ArrayPins.fixed : ArrayPins where
       (.push,              0xb5dab32a8c14b54dab8d779860c45f90f4a7198980d5e1dbdd53ba8174641fe1),
       (.pop,               0xd0a0c0846201ca3b44f228dc60964fdaecfde5553149dd72f15330779e6cddbe),
       (.extract,           0xcae6f7dd5032e386f05d11a61292de91835e0eb7d357e66b5b29aba9eeed537a),
-      (.swap,              0x814193a95739618f8281423f7870fae2837893bbb653c4ad1aa171db68513220) ]
+      (.swap,              0x814193a95739618f8281423f7870fae2837893bbb653c4ad1aa171db68513220),
+      (.toLimbs,           0xe17b98a9f929049e7ac89bf145df322046ae638a3379128e4f2cfa78399122d5),
+      (.ofLimbs,           0x1ccd6c726e75dcc90d6a7f57c6aa5cb17b5108f9f8e5736e7dfaa077de19387f) ]
   byteArrayOps :=
     [ (.emptyWithCapacity, 0x15d22788c97d2dba8589b1b22152c5bbdd4b6e9571d684677f65e851be0a16c6),
       (.size,              0xbbae44fa0a44e824e6dc66bb671a62d8b9f893471978e831f7a0bfe3a6c3c1bb),
@@ -229,7 +231,7 @@ def arrayEqnType (p : Program) (pins : ArrayPins) (op : ArrayOp) : Option Term :
           pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} d3 (.pi {} (.var 3)
             (eqTerm eqC u (.var 4) lhs rhs))))))
       | _ => none
-  | .mk | .extract | .copySlice | .swap => none
+  | .mk | .extract | .copySlice | .swap | .toLimbs | .ofLimbs => none
 
 /-- Canonical `ByteArray` equation statement over `ByteArray.data` (monomorphic). -/
 def byteArrayEqnType (p : Program) (pins : ArrayPins) (op : ByteArrayOp) : Option Term := do
@@ -325,6 +327,12 @@ def arrayPrimType (p : Program) (pins : ArrayPins) (f : CId) (op : ArrayOp) : Op
       pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} d3 (.var 3)))))
     | _ => none
   | .extract | .copySlice | .swap => none
+  | .toLimbs =>
+    let u64T : Term := .const (← resolvePin p pins.uint64Type) []
+    pure (.pi {} natT (appS (.const arrC [.zero]) u64T))
+  | .ofLimbs =>
+    let u64T : Term := .const (← resolvePin p pins.uint64Type) []
+    pure (.pi {} (appS (.const arrC [.zero]) u64T) natT)
 
 /-- Check a theorem-free pinned `Array` primitive entry `op`: exact 256-bit Ixon v5 address, safe
 1-level-polymorphic declaration, exact Lean 4.34.1 type, and presence of pinned
@@ -349,6 +357,10 @@ def checkArrayPrim (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) :
     | throw s!"array: unsupported or missing pinned types for {op.leanName}"
   let ty ← match op, p.decl? f with
     | .mk, some (.ctor true 1 _ 0 1 1 ty) => pure ty
+    | .toLimbs, some (.defn .defn .safe 0 ty _)
+    | .ofLimbs, some (.defn .defn .safe 0 ty _) => pure ty
+    | .toLimbs, _ | .ofLimbs, _ =>
+      throw s!"array: {op.leanName} is not a safe level-monomorphic declaration"
     | _, some (.defn .defn .safe 1 ty _) => pure ty
     | _, _ => throw s!"array: {op.leanName} is not a safe 1-level-polymorphic declaration"
   if p.byStatement.contains f then

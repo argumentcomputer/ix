@@ -192,6 +192,16 @@ private theorem arrayForceSlots_mem {op : ArrayOp} {args : List Slot} {sα : Slo
       simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨-, rfl⟩ := h
       intro s hs; exact List.mem_cons_of_mem _ hs
+    | toLimbs | ofLimbs =>
+      cases rest with
+      | nil =>
+        simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        intro s hs
+        simp only [List.mem_singleton] at hs
+        subst hs
+        exact List.mem_cons_self ..
+      | cons _ _ => simp [Program.arrayForceSlots] at h
 
 private theorem limbForceSlots_mem {op : LimbOp} {args toForce : List Slot}
     (h : Program.limbForceSlots op args = some toForce) : ∀ s ∈ toForce, s ∈ args := by
@@ -968,7 +978,8 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             obtain ⟨vs, hfa, hv⟩ := bind_ok_inv hv
             have hvs : ∀ x ∈ vs, SafeVal p ann ch x :=
               ihStep (Step.arrayArgs hfs) (hStep _ (Step.arrayArgs hfs)) vs hfa
-            rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩
+            rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩ |
+              ⟨_, cU, ws, hm, hws⟩
             · exact .lit n
             · exact safeVal_asArray (hvs a ha) has v hx
             · exact hvs v hvmem
@@ -977,6 +988,9 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
               · exact hvs y h1
               · exact safeVal_asArray (hvs a ha) has y hy'
               · exact safeVal_asList (hvs lv hlv) has y hy'
+            · exact safeVal_mkArray (fun y hy => by
+                obtain ⟨n, hn⟩ := hws y hy
+                exact safeVal_mkWord hn) hm
         | limb op =>
           have hStep : ∀ c', Step p (.fire k (.limb op) ls args) c' → SafeState p ann ch c' := by
             intro c' hstep
@@ -2147,8 +2161,7 @@ private theorem goodFrame_arg {p : Program} {ann : Relevance.Ann} {ch : Relevanc
 
 private theorem good_mkWord {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
     (hf : Facts p ann ch) {c : CId} (hc : c ∈ ch.reached)
-    (hwl : (∃ w op thm, p.table.resolveOf c = some (.word w op thm)) ∨
-           (∃ op thm, p.table.resolveOf c = some (.limb op thm)))
+    (hwl : BuildsWords p c)
     {w' : Width} {n : Nat} {v : Value}
     (hm : p.mkWord? w' n = some v) :
     GoodVal p ann ch v ∧ SortWhole p ann v := by
@@ -3334,7 +3347,8 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
           obtain ⟨vs, hfa, hv⟩ := bind_ok_inv hv
           have hvs : ∀ x ∈ vs, GoodVal p ann ch x ∧ SortWhole p ann x :=
             ihStep (Step.arrayArgs hfs) (hStep _ (Step.arrayArgs hfs)) vs hfa
-          rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩
+          rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩ |
+            ⟨rfl, cU, ws, hm, hws⟩
           · exact ⟨.lit n, sortWhole_lit⟩
           · exact good_asArray (hvs a ha).1 has v hx
           · exact hvs v hvmem
@@ -3343,6 +3357,9 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             · exact hvs y h1
             · exact good_asArray (hvs a ha).1 has y hy'
             · exact good_asList (hvs lv hlv).1 has y hy'
+          · exact good_mkArray hf hc0 hres (fun y hy => by
+              obtain ⟨n, hn⟩ := hws y hy
+              exact good_mkWord hf hc0 (Or.inr (Or.inr ⟨thm, hres⟩)) hn) hm
       | limb op =>
         obtain ⟨c0, hc0, thm, hres⟩ := hseen.2.2.2 op rfl
         have hStep : ∀ c', Step p (.fire k (.limb op) ls args) c' → GoodCall p ann ch c' := by
@@ -3350,7 +3367,7 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
           cases hstep with
           | limbArgs hfs => exact fun s hs => hargs s (limbForceSlots_mem hfs s hs)
         have hword : ∀ n t, p.mkWord? .w64 n = some t → GoodVal p ann ch t ∧ SortWhole p ann t :=
-          fun n t hm => good_mkWord hf hc0 (Or.inr ⟨op, thm, hres⟩) hm
+          fun n t hm => good_mkWord hf hc0 (Or.inr (Or.inl ⟨op, thm, hres⟩)) hm
         refine ⟨fun v hv => ?_, hStep⟩
         rw [fire_limb] at hv
         cases hfs : Program.limbForceSlots op args with

@@ -1833,11 +1833,11 @@ theorem canonical_modeEq (hme : Program.ModeEq p₀ p) {ann : Ann} {ch : Checked
       (by rw [elimShape?_eq hme]; exact hs)
   case finProof =>
     intro c hc hwl fin hfin
-    have hwl₀ : (∃ w op thm, p₀.table.resolveOf c = some (.word w op thm)) ∨
-        (∃ op thm, p₀.table.resolveOf c = some (.limb op thm)) := by
-      rcases hwl with ⟨w, op, thm, hres⟩ | ⟨op, thm, hres⟩
+    have hwl₀ : BuildsWords p₀ c := by
+      rcases (hwl : BuildsWords p c) with ⟨w, op, thm, hres⟩ | ⟨op, thm, hres⟩ | ⟨thm, hres⟩
       · exact Or.inl ⟨w, op, thm, resolve_back hme hres fun _ _ he => by cases he⟩
-      · exact Or.inr ⟨op, thm, resolve_back hme hres fun _ _ he => by cases he⟩
+      · exact Or.inr (Or.inl ⟨op, thm, resolve_back hme hres fun _ _ he => by cases he⟩)
+      · exact Or.inr (Or.inr ⟨thm, resolve_back hme hres fun _ _ he => by cases he⟩)
     obtain ⟨⟨sf, lv, ind, cidx, np, ty, hd⟩, hk⟩ :=
       h.finProof c hc hwl₀ fin (by rw [hme.known]; exact hfin)
     exact ⟨⟨sf, lv, ind, cidx, np, ty, ctor_back hme' hd⟩, hk⟩

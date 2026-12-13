@@ -269,10 +269,14 @@ theorem sound_wrapperBody (h : Head) (q : Profile) :
     · next bf hbf =>
       split
       · next bt hbt =>
+        refine Sound.ite (fun hw => ?_) fun _ => Sound.decline_bind
+        have hw' : op.isNatRep = true → I.wordUnboxAtB .w64 = true := fun h => by
+          rw [h] at hw
+          simpa using hw
         refine Sound.bind (sound_registerArrayPins I) fun _ => ?_
         split
         · next body hbody =>
-          exact Sound.pure fun _ _ => .array rfl ha hp hbf hbt hbody
+          exact Sound.pure fun _ _ => .array rfl ha hp hbf hbt hw' hbody
         · exact Sound.decline
       · exact Sound.decline
     · exact Sound.decline
