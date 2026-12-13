@@ -466,6 +466,7 @@ theorem rootSound_678G {p : Program}
     {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
     {root : CId} {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFactsRead p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
     (hH : HeadRegimeRes p env κ lpsOf ann (· ∈ Sl))
@@ -476,7 +477,7 @@ theorem rootSound_678G {p : Program}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_678A hG hC hNC hLD hI hU hroot hR (sitesOkRes_of_graded M.graded hH) hA hrun hrb hRT
+  rootSound_678A hG hC hStr hNC hLD hI hU hroot hR (sitesOkRes_of_graded M.graded hH) hA hrun hrb hRT
     hO φ ρ X hX
 
 /-- **The same from the Boolean checks**: `groundCheck`, `noCanonAB`, `litDefsB`, `instCheckB` with

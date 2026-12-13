@@ -198,6 +198,37 @@ theorem sound_projForm (cx : Cx) (s i : Nat) (e : Src.Term) :
 
 end Spines
 
+theorem Sound.check {c : Prop} [Decidable c] {code message : String} {k : Option CId} :
+    Sound (if c then Pure.pure () else Erase.decline code message k : M Unit) fun _ _ => True :=
+  Sound.ite (fun _ => Sound.pure fun _ => trivial) fun _ => Sound.decline
+
+mutual
+
+theorem sound_registerForm (I : Input) : ∀ v : Src.Value, Sound (registerForm I v) fun _ _ => True
+  | .con c ls _ fs => by
+    unfold registerForm
+    split
+    · refine Sound.bind (sound_registerFormFields I c _ 0 fs) fun _ => ?_
+      refine Sound.ite (fun _ => ?_) fun _ => ?_
+      · exact Sound.bind Sound.check fun _ =>
+          (sound_registerArrayPins I).imp fun _ _ _ _ _ => trivial
+      · split
+        · exact Sound.check.imp fun _ _ _ _ => trivial
+        · exact (sound_registerCtor _ _ _).imp fun _ _ _ _ => trivial
+    · exact Sound.decline
+  | .lit _ | .str _ | .irr .. | .clo .. | .pap .. => Sound.pure fun _ => trivial
+
+theorem sound_registerFormFields (I : Input) (c : CId) (q : Profile) :
+    ∀ (j : Nat) (fs : List Src.Value), Sound (registerFormFields I c q j fs) fun _ _ => True
+  | _, [] => Sound.pure fun _ => trivial
+  | j, f :: fs => by
+    unfold registerFormFields
+    refine Sound.bind (Q₁ := fun _ _ => True) ?_ fun _ =>
+      (sound_registerFormFields I c q (j + 1) fs).imp fun _ _ _ _ => trivial
+    exact Sound.ite (fun _ => sound_registerForm I f) fun _ => Sound.check
+
+end
+
 /-- Erasure of terms is sound at every fuel. -/
 theorem sound_term (I : Input) : ∀ n : Nat, RecSound I (term I n)
   | 0 => fun cx t => by
@@ -217,7 +248,22 @@ theorem sound_term (I : Input) : ∀ n : Nat, RecSound I (term I n)
     | sort u => exact Sound.pure fun _ => .sort
     | pi b d c => exact Sound.pure fun _ => .pi
     | natLit k => exact Sound.pure fun _ => .natLit
-    | strLit s => exact Sound.pure fun _ => .strLit
+    | strLit s =>
+      dsimp only
+      unfold strForm
+      split
+      · next h => exact Sound.pure fun _ => .strLit h
+      · next v h =>
+        refine Sound.ite (fun hc => ?_) fun hc => ?_
+        · exact Sound.bind (sound_registerArrayPins I) fun _ => Sound.pure fun _ _ => .strE9 h hc
+        · have hc' : I.strArrB = false := by simpa using hc
+          unfold strFormBoxed
+          refine Sound.bind (Q₁ := fun _ _ => True) (sound_registerForm I v) fun _ => ?_
+          refine Sound.bind (Sound.ite (Q := fun _ _ => formOkB I v = true)
+            (fun hok => Sound.pure fun _ => hok) fun _ => Sound.decline) fun _ => ?_
+          split
+          · next w hw => exact Sound.pure fun _ hok _ => .strForm h hc' hok hw
+          · exact Sound.decline
     | lam b d body =>
       exact Sound.bind (ih cx.bind body) fun t => Sound.pure fun _ h => .lam .strict h
     | letE nd m r ty v b =>

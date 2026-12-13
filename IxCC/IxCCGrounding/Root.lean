@@ -161,10 +161,11 @@ end Args
 theorem allP_of_facts (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hT : SitesOkRes M p κ lpsOf ann (· ∈ Sl)) : ∀ k, AllP M p κ lpsOf (· ∈ Sl) (Ok p ann) k :=
-  allP (fundHyps_of hL hG (sitesOk_of_res (lawsCore_of_laws hL) hG hT) fun c r hc hr hk => by
+  allP (fundHyps_of hL hG (sitesOk_of_res (lawsCore_of_laws hL) hG hT) (fun c r hc hr hk => by
     obtain ⟨sh, hst, hpr⟩ := hC c r hc hr hk
-    exact caseFires_of_shape hL hG.faith hG.natBasis hc hr hst hpr)
+    exact caseFires_of_shape hL hG.faith hG.natBasis hc hr hst hpr) hStr)
 
 /-- `rootSound_core` over any recursor and word clauses and any `case` kinds (steps W, Pc: the
 Pc family calls it). -/
@@ -313,6 +314,7 @@ theorem rootSound_core (hL : LawsCore M) {p : Program} {κ : CId → KKey}
 theorem rootSound (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId} {args : List FoTy} {res : FoTy}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
     (hT : SitesOkRes M p κ lpsOf ann (· ∈ Sl))
     {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
@@ -321,7 +323,7 @@ theorem rootSound (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : CId �
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_core (lawsCore_of_laws hL) hG hR (allP_of_facts hL hG hC hT) hR.ok hA hrun hrb hRT hO φ
+  rootSound_core (lawsCore_of_laws hL) hG hR (allP_of_facts hL hG hC hStr hT) hR.ok hA hrun hrb hRT hO φ
     ρ X hX
 
 /-- The landed form of `rootSound`, under `SitesOk`. -/
@@ -329,6 +331,7 @@ theorem rootSound_of_sitesOk (hL : Laws M) {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTy} {res : FoTy}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res) (hT : SitesOk M p κ lpsOf ann (· ∈ Sl))
     {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
     (hA : FoArgs p κ args xs es) (hrun : IxCC.Src.run p k root xs = .ok v)
@@ -336,32 +339,34 @@ theorem rootSound_of_sitesOk (hL : Laws M) {p : Program} {κ : CId → KKey}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound hL hG hC hR (sitesOkRes_of_sitesOk hT) hA hrun hrb hRT hO φ ρ X hX
+  rootSound hL hG hC hStr hR (sitesOkRes_of_sitesOk hT) hA hrun hrb hRT hO φ ρ X hX
 
 /-- **`fib`, as an instance, with no typing hypothesis**: a root `Nat → Nat`, the direct route
 refusing no site (`DirectFacts`, decided by `sitesDirectB`). -/
 theorem fibRoot (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hR : RootFacts p env κ ann (· ∈ Sl) root [.nat] .nat)
     (hD : DirectFacts p env κ lpsOf ann (· ∈ Sl))
     {k n : Nat} {v : Value} {w : Nat} (hrun : IxCC.Src.run p k root [.lit n] = .ok v)
     (hrb : IxCC.Src.readbackAll p v = some (.nat w)) (φ : LevelParam → Nat) (ρ : BVarIdx → V)
     (X : V) (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (litE n)) X) :
     Denotes M.cval env φ ρ (litE w) X :=
-  rootSound hL hG hC hR (sitesOkRes_of_direct hD) (.cons (.nat n) .nil) hrun hrb trivial (.nat w)
+  rootSound hL hG hC hStr hR (sitesOkRes_of_direct hD) (.cons (.nat n) .nil) hrun hrb trivial (.nat w)
     φ ρ X hX
 
 /-- The landed form of `fibRoot`, under `SitesOk`. -/
 theorem fibRoot_of_sitesOk (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hR : RootFacts p env κ ann (· ∈ Sl) root [.nat] .nat) (hT : SitesOk M p κ lpsOf ann (· ∈ Sl))
     {k n : Nat} {v : Value} {w : Nat} (hrun : IxCC.Src.run p k root [.lit n] = .ok v)
     (hrb : IxCC.Src.readbackAll p v = some (.nat w)) (φ : LevelParam → Nat) (ρ : BVarIdx → V)
     (X : V) (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (litE n)) X) :
     Denotes M.cval env φ ρ (litE w) X :=
-  rootSound hL hG hC hR (sitesOkRes_of_sitesOk hT) (.cons (.nat n) .nil) hrun hrb trivial (.nat w)
+  rootSound hL hG hC hStr hR (sitesOkRes_of_sitesOk hT) (.cons (.nat n) .nil) hrun hrb trivial (.nat w)
     φ ρ X hX
 
 /-- **`decide (fib 10 = 55)`, as an instance, with no typing hypothesis**: a root `Bool` read
@@ -370,6 +375,7 @@ theorem decideRoot (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : CId 
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root boolD : CId}
     (_hb : p.known.bool = some boolD) (hBL : BoolListed p boolD)
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hR : RootFacts p env κ ann (· ∈ Sl) root [] (.enum boolD))
     (hD : DirectFacts p env κ lpsOf ann (· ∈ Sl))
     (hRT : ResultTag p env κ (· ∈ Sl) (.enum boolD) (.ctor 1 []))
@@ -381,7 +387,7 @@ theorem decideRoot (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : CId 
   obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp hsome
   rw [ht] at h1
   obtain ⟨_, hkt, _⟩ := hG.faith.bool true t (by simpa using ht)
-  have h := rootSound hL hG hC hR (sitesOkRes_of_direct hD) .nil hrun hrb hRT (.enum hd h1) φ ρ X hX
+  have h := rootSound hL hG hC hStr hR (sitesOkRes_of_direct hD) .nil hrun hrb hRT (.enum hd h1) φ ρ X hX
   simpa [hkt] using h
 
 /-- The landed form of `decideRoot`, under `SitesOk`. -/
@@ -389,6 +395,7 @@ theorem decideRoot_of_sitesOk (hL : Laws M) {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root boolD : CId}
     (_hb : p.known.bool = some boolD) (hBL : BoolListed p boolD)
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hR : RootFacts p env κ ann (· ∈ Sl) root [] (.enum boolD))
     (hT : SitesOk M p κ lpsOf ann (· ∈ Sl))
     (hRT : ResultTag p env κ (· ∈ Sl) (.enum boolD) (.ctor 1 []))
@@ -400,7 +407,7 @@ theorem decideRoot_of_sitesOk (hL : Laws M) {p : Program} {κ : CId → KKey}
   obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp hsome
   rw [ht] at h1
   obtain ⟨_, hkt, _⟩ := hG.faith.bool true t (by simpa using ht)
-  have h := rootSound hL hG hC hR (sitesOkRes_of_sitesOk hT) .nil hrun hrb hRT (.enum hd h1) φ ρ X
+  have h := rootSound hL hG hC hStr hR (sitesOkRes_of_sitesOk hT) .nil hrun hrb hRT (.enum hd h1) φ ρ X
     hX
   simpa [hkt] using h
 
@@ -413,6 +420,7 @@ one (`groundFacts_of_noRecr`), so each root theorem implies its landed statement
 theorem rootSound_noRecr (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId} {args : List FoTy} {res : FoTy}
     (hG : GroundFactsNoRecr p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
     (hT : SitesOkRes M p κ lpsOf ann (· ∈ Sl))
     {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
@@ -421,23 +429,25 @@ theorem rootSound_noRecr (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf 
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound hL (groundFacts_of_noRecr hG) hC hR hT hA hrun hrb hRT hO φ ρ X hX
+  rootSound hL (groundFacts_of_noRecr hG) hC hStr hR hT hA hrun hrb hRT hO φ ρ X hX
 
 theorem fibRoot_noRecr (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     (hG : GroundFactsNoRecr p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hR : RootFacts p env κ ann (· ∈ Sl) root [.nat] .nat)
     (hD : DirectFacts p env κ lpsOf ann (· ∈ Sl))
     {k n : Nat} {v : Value} {w : Nat} (hrun : IxCC.Src.run p k root [.lit n] = .ok v)
     (hrb : IxCC.Src.readbackAll p v = some (.nat w)) (φ : LevelParam → Nat) (ρ : BVarIdx → V)
     (X : V) (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (litE n)) X) :
     Denotes M.cval env φ ρ (litE w) X :=
-  fibRoot hL (groundFacts_of_noRecr hG) hC hR hD hrun hrb φ ρ X hX
+  fibRoot hL (groundFacts_of_noRecr hG) hC hStr hR hD hrun hrb φ ρ X hX
 
 theorem decideRoot_noRecr (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root boolD : CId}
     (hb : p.known.bool = some boolD) (hBL : BoolListed p boolD)
     (hG : GroundFactsNoRecr p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hR : RootFacts p env κ ann (· ∈ Sl) root [] (.enum boolD))
     (hD : DirectFacts p env κ lpsOf ann (· ∈ Sl))
     (hRT : ResultTag p env κ (· ∈ Sl) (.enum boolD) (.ctor 1 []))
@@ -445,7 +455,7 @@ theorem decideRoot_noRecr (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf
     (hrb : IxCC.Src.readbackAll p v = some (.ctor 1 [])) (φ : LevelParam → Nat)
     (ρ : BVarIdx → V) (X : V) (hX : Denotes M.cval env φ ρ (.const (κ root) []) X) :
     Denotes M.cval env φ ρ (.const boolTrueName []) X :=
-  decideRoot hL hb hBL (groundFacts_of_noRecr hG) hC hR hD hRT hrun hrb φ ρ X hX
+  decideRoot hL hb hBL (groundFacts_of_noRecr hG) hC hStr hR hD hRT hrun hrb φ ρ X hX
 
 /-! ## The canonicity-free family: the same conclusions over `LawsNoCanon`, with `NoCanon` -/
 
@@ -455,6 +465,7 @@ theorem rootSound_noCanon (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTy} {res : FoTy}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hNC : NoCanon p env κ (· ∈ Sl))
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
     (hT : SitesOkRes M p κ lpsOf ann (· ∈ Sl))
@@ -465,13 +476,14 @@ theorem rootSound_noCanon (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey}
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
   rootSound_core hL.core hG hR
-    (allP (fundHyps_of_noCanon hL hG hC hNC (sitesOk_of_res hL.core hG hT))) hR.ok hA hrun hrb hRT
+    (allP (fundHyps_of_noCanon hL hG hC hNC (sitesOk_of_res hL.core hG hT) hStr)) hR.ok hA hrun hrb hRT
     hO φ ρ X hX
 
 /-- **`fib`, without canonicity and with no typing hypothesis.** -/
 theorem fibRoot_noCanon (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hNC : NoCanon p env κ (· ∈ Sl))
     (hR : RootFacts p env κ ann (· ∈ Sl) root [.nat] .nat)
     (hD : DirectFacts p env κ lpsOf ann (· ∈ Sl))
@@ -479,7 +491,7 @@ theorem fibRoot_noCanon (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey}
     (hrb : IxCC.Src.readbackAll p v = some (.nat w)) (φ : LevelParam → Nat) (ρ : BVarIdx → V)
     (X : V) (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (litE n)) X) :
     Denotes M.cval env φ ρ (litE w) X :=
-  rootSound_noCanon hL hG hC hNC hR (sitesOkRes_of_direct hD) (.cons (.nat n) .nil) hrun hrb
+  rootSound_noCanon hL hG hC hStr hNC hR (sitesOkRes_of_direct hD) (.cons (.nat n) .nil) hrun hrb
     trivial (.nat w) φ ρ X hX
 
 /-- **`decide (fib 10 = 55)`, without canonicity and with no typing hypothesis.** -/
@@ -487,6 +499,7 @@ theorem decideRoot_noCanon (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root boolD : CId}
     (_hb : p.known.bool = some boolD) (hBL : BoolListed p boolD)
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hNC : NoCanon p env κ (· ∈ Sl))
     (hR : RootFacts p env κ ann (· ∈ Sl) root [] (.enum boolD))
     (hD : DirectFacts p env κ lpsOf ann (· ∈ Sl))
@@ -499,7 +512,7 @@ theorem decideRoot_noCanon (hL : LawsNoCanon M) {p : Program} {κ : CId → KKey
   obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp hsome
   rw [ht] at h1
   obtain ⟨_, hkt, _⟩ := hG.faith.bool true t (by simpa using ht)
-  have h := rootSound_noCanon hL hG hC hNC hR (sitesOkRes_of_direct hD) .nil hrun hrb hRT
+  have h := rootSound_noCanon hL hG hC hStr hNC hR (sitesOkRes_of_direct hD) .nil hrun hrb hRT
     (.enum hd h1) φ ρ X hX
   simpa [hkt] using h
 
@@ -512,6 +525,7 @@ theorem rootSound_678 {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTy} {res : FoTy}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hNC : NoCanon p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
     (hT : SitesOkRes M p κ lpsOf ann (· ∈ Sl))
@@ -521,12 +535,13 @@ theorem rootSound_678 {p : Program} {κ : CId → KKey}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_noCanon (lawsNoCanon_of_model M hLD) hG hC hNC hR hT hA hrun hrb hRT hO φ ρ X hX
+  rootSound_noCanon (lawsNoCanon_of_model M hLD) hG hC hStr hNC hR hT hA hrun hrb hRT hO φ ρ X hX
 
 /-- **`fib`, directly over `Ix.Kernel.Model`, with no typing hypothesis.** -/
 theorem fibRoot_678 {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hNC : NoCanon p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hR : RootFacts p env κ ann (· ∈ Sl) root [.nat] .nat)
     (hD : DirectFacts p env κ lpsOf ann (· ∈ Sl))
@@ -534,13 +549,14 @@ theorem fibRoot_678 {p : Program} {κ : CId → KKey}
     (hrb : IxCC.Src.readbackAll p v = some (.nat w)) (φ : LevelParam → Nat) (ρ : BVarIdx → V)
     (X : V) (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (litE n)) X) :
     Denotes M.cval env φ ρ (litE w) X :=
-  fibRoot_noCanon (lawsNoCanon_of_model M hLD) hG hC hNC hR hD hrun hrb φ ρ X hX
+  fibRoot_noCanon (lawsNoCanon_of_model M hLD) hG hC hStr hNC hR hD hrun hrb φ ρ X hX
 
 /-- **`decide (fib 10 = 55)`, directly over `Ix.Kernel.Model`, with no typing hypothesis.** -/
 theorem decideRoot_678 {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root boolD : CId}
     (hb : p.known.bool = some boolD) (hBL : BoolListed p boolD)
     (hG : GroundFacts p env κ lpsOf ann (· ∈ Sl)) (hC : CaseFacts p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (Ok p ann) s)
     (hNC : NoCanon p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hR : RootFacts p env κ ann (· ∈ Sl) root [] (.enum boolD))
     (hD : DirectFacts p env κ lpsOf ann (· ∈ Sl))
@@ -549,6 +565,6 @@ theorem decideRoot_678 {p : Program} {κ : CId → KKey}
     (hrb : IxCC.Src.readbackAll p v = some (.ctor 1 [])) (φ : LevelParam → Nat)
     (ρ : BVarIdx → V) (X : V) (hX : Denotes M.cval env φ ρ (.const (κ root) []) X) :
     Denotes M.cval env φ ρ (.const boolTrueName []) X :=
-  decideRoot_noCanon (lawsNoCanon_of_model M hLD) hb hBL hG hC hNC hR hD hRT hrun hrb φ ρ X hX
+  decideRoot_noCanon (lawsNoCanon_of_model M hLD) hb hBL hG hC hStr hNC hR hD hRT hrun hrb φ ρ X hX
 
 end IxCC.Grounding

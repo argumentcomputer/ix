@@ -74,25 +74,31 @@ theorem eraseVal_con (c : CId) (ls : Levels) (ps : List Src.Slot) (fs : List Src
             | _ :: _ :: _ => none
           else (eraseKept I c (Profile.normalize (Src.profileOf ls) (I.lvls c)) 0 fs).map
               (.con (I.ctorKey c))
-      | _ => none := by
-  cases fs with
-  | nil => rw [eraseVal]; rfl
-  | cons a rest =>
-    cases rest with
-    | nil => rw [eraseVal]; rfl
-    | cons b rest' => rw [eraseVal]; rfl
+      | _ => none :=
+  eraseVal_eq_con I c ls ps fs
+
+/-- A string literal's related Lam value is its erasure. -/
+theorem eraseVal_str_of_vr {s : String} {v' : Val} (h : VR I G (.str s) v') :
+    eraseVal I (.str s) = some v' := by
+  rw [eraseVal_eq_str]
+  cases h with
+  | str h => simp only [Input.strImage, h]
+  | strE9 h hs => simp only [Input.strImage, h, hs, ite_true]
+  | strForm _ _ hw _ => exact hw
 
 mutual
 
 /-- On first-order values the related Lam value is the erasure. -/
 theorem vr_eraseVal : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → ∀ {w : Val},
     eraseVal I v = some w → w = v'
-  | _, _, .lit, _, h => by rw [eraseVal] at h; cases h; rfl
-  | _, _, .str, _, h => by rw [eraseVal] at h; cases h; rfl
-  | _, _, .irr, _, h => by rw [eraseVal] at h; cases h; rfl
+  | _, _, .lit, _, h => by rw [eraseVal_eq_lit] at h; cases h; rfl
+  | _, _, hv@(.str _), _, he | _, _, hv@(.strE9 _ _), _, he
+  | _, _, hv@(.strForm _ _ _ _), _, he => by
+    rw [eraseVal_str_of_vr hv, Option.some.injEq] at he; exact he.symm
+  | _, _, .irr, _, h => by rw [eraseVal_eq_irr] at h; cases h; rfl
   | _, _, .quot hd ha, w, h => by
     rw [eraseVal_con, hd] at h
-    exact vr_eraseVal ha (by simpa [eraseNth] using h)
+    exact vr_eraseVal ha (by simpa [eraseNth_eq_zero] using h)
   | _, _, .unboxed hd _ hu hj ha _, w, h => by
     rw [eraseVal_con, hd] at h
     dsimp only at h
@@ -141,15 +147,15 @@ theorem vr_eraseVal : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → ∀ {w : V
       subst hlEq
       simp only [Option.bind_some, has, Option.map_some, Option.some.injEq] at h
       exact h.symm
-  | _, _, .clo .., _, h => by rw [eraseVal] at h; cases h
-  | _, _, .pap .., _, h => by rw [eraseVal] at h; cases h
+  | _, _, .clo .., _, h => by rw [eraseVal_eq_clo] at h; cases h
+  | _, _, .pap .., _, h => by rw [eraseVal_eq_pap] at h; cases h
 
 theorem keptR_eraseKept : ∀ {c : CId} {i : Nat} {fs : List Src.Value} {fs' : List Val},
     KeptR I G c i fs fs' → ∀ {q : Profile} {ws : List Val}, eraseKept I c q i fs = some ws →
       ws = fs'
-  | _, _, _, _, .nil, _, _, h => by rw [eraseKept] at h; cases h; rfl
+  | _, _, _, _, .nil, _, _, h => by rw [eraseKept_eq_nil] at h; cases h; rfl
   | c, i, _, _, .kept hk hv hr, q, ws, h => by
-    rw [eraseKept] at h
+    rw [eraseKept_eq_cons] at h
     have hk' : I.kept c q i = true := by rw [Input.kept_prof]; exact hk
     cases hrest : eraseKept I c q (i + 1) _ with
     | none => rw [hrest] at h; cases h
@@ -164,7 +170,7 @@ theorem keptR_eraseKept : ∀ {c : CId} {i : Nat} {fs : List Src.Value} {fs' : L
         subst h
         rw [vr_eraseVal hv hf, keptR_eraseKept hr hrest]
   | c, i, _, _, .drop hk _ hr, q, ws, h => by
-    rw [eraseKept] at h
+    rw [eraseKept_eq_cons] at h
     have hk' : I.kept c q i = false := by rw [Input.kept_prof]; exact hk
     cases hrest : eraseKept I c q (i + 1) _ with
     | none => rw [hrest] at h; cases h
@@ -338,9 +344,10 @@ mutual
 
 /-- Related values observe the same, the Src one through erasure. -/
 theorem vr_obs : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → (eraseVal I v).bind obsV = obsV v'
-  | _, _, .lit => by rw [eraseVal]; rfl
-  | _, _, .str => by rw [eraseVal]; rfl
-  | _, _, .irr => by rw [eraseVal]; rfl
+  | _, _, .lit => by rw [eraseVal_eq_lit]; rfl
+  | _, _, hv@(.str _) | _, _, hv@(.strE9 _ _) | _, _, hv@(.strForm _ _ _ _) => by
+    rw [eraseVal_str_of_vr hv]; rfl
+  | _, _, .irr => by rw [eraseVal_eq_irr]; rfl
   | _, _, .quot hd ha => by
     rw [eraseVal_con, hd]
     exact vr_obs ha
@@ -404,14 +411,14 @@ theorem vr_obs : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → (eraseVal I v).
       have h2 := asList_bind_obsList hp.cNil hp.cCons l''
       simp only [Option.bind_some, ← h2]
       cases Val.asList (.src hp.cNil) (.src hp.cCons) l'' <;> simp [obsV]
-  | _, _, .clo .. => by rw [eraseVal]; rfl
-  | _, _, .pap .. => by rw [eraseVal]; rfl
+  | _, _, .clo .. => by rw [eraseVal_eq_clo]; rfl
+  | _, _, .pap .. => by rw [eraseVal_eq_pap]; rfl
 
 theorem keptR_obs : ∀ {c : CId} {i : Nat} {fs : List Src.Value} {fs' : List Val},
     KeptR I G c i fs fs' → ∀ {q : Profile}, (eraseKept I c q i fs).bind obsList = obsList fs'
-  | _, _, _, _, .nil, _ => by rw [eraseKept]; rfl
+  | _, _, _, _, .nil, _ => by rw [eraseKept_eq_nil]; rfl
   | c, i, _, _, .kept hk hv hr, q => by
-    rw [eraseKept]
+    rw [eraseKept_eq_cons]
     have hk' : I.kept c q i = true := by rw [Input.kept_prof]; exact hk
     have ih := keptR_obs hr (q := q)
     have hvo := vr_obs hv
@@ -437,7 +444,7 @@ theorem keptR_obs : ∀ {c : CId} {i : Nat} {fs : List Src.Value} {fs' : List Va
         rw [← hvo, ← ih]
         simp [obsList]
   | c, i, _, _, .drop hk _ hr, q => by
-    rw [eraseKept]
+    rw [eraseKept_eq_cons]
     have hk' : I.kept c q i = false := by rw [Input.kept_prof]; exact hk
     have ih := keptR_obs hr (q := q)
     cases hrest : eraseKept I c q (i + 1) _ with

@@ -238,12 +238,29 @@
           "oracles": [
             "lean-run"
           ],
-          "decline": {
-            "stage": "rt",
-            "code": "rt.string"
-          },
-          "note": "`String.length` reaches the `String` library; string literals are admitted at Src/Lam (DR4) and compiled natively via `Rt.lowerRep` (`WireTests`), while surviving string literals on the Phase 1 `Recheck`/`Rt.lower` path decline cleanly at `rt: rt.string` until `Rt.lowerRep` is wired into `Recheck`.",
-          "cases": []
+          "decline": null,
+          "note": "`String.length` of a literal (compiled: the literal erases as its constructor form, E9, and `String.length` reads its UTF-8 bytes)",
+          "cases": [
+            {
+              "args": [
+                0
+              ],
+              "value": "3",
+              "machine": true
+            },
+            {
+              "args": [
+                10
+              ],
+              "value": "13"
+            },
+            {
+              "args": [
+                100
+              ],
+              "value": "103"
+            }
+          ]
         }
       ]
     },

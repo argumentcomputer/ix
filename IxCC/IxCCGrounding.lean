@@ -58,6 +58,8 @@ import IxCCGrounding.BigNatBridge
 import IxCCGrounding.Guess
 import IxCCGrounding.Fence
 import IxCCGrounding.RootCheckExt
+import IxCCGrounding.StrRoot
+import IxCCGrounding.StrUtf8
 import IxCCGrounding.Forward
 import IxCCGrounding.CsimpQuot
 import IxCCGrounding.ByteRoot

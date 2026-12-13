@@ -757,7 +757,10 @@ theorem recr_form {r : CId} {sf kb : Bool} {lv np nmot nmin ni : Nat} {ind : CId
     | some jf =>
       obtain ⟨jr, flds⟩ := jf
       have hsel0 := hsel
-      cases v with
+      rw [← Src.Program.selectRule_ctorForm] at hsel
+      replace hvv := S.vr_ctorForm hvv
+      generalize hw : S.p.ctorForm v = w at hvv hsel
+      cases w with
       | lit n =>
         simp only [Src.Program.selectRule] at hsel
         split at hsel
@@ -816,6 +819,7 @@ theorem recr_form {r : CId} {sf kb : Bool} {lv np nmot nmin ni : Nat} {ind : CId
                   rfl
           · cases hsel
         · cases hsel
+      | str t => simp [Src.Program.selectRule, Src.Program.ctorForm_str hw] at hsel
       | _ => simp [Src.Program.selectRule] at hsel
   | ord hd' hk hu hna halts =>
     rename_i alts

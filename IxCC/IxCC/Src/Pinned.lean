@@ -461,7 +461,9 @@ def known (p : Program) : Known :=
     wordCtors := pins.wordCtors.filterMap fun (w, n) => (p.lookup (addrOfNat n)).map (w, ·)
     bitVecOfFin := at_ pins.bitVecOfFin, finMk := at_ pins.finMk
     arrayMk := at_ pins.arrayMk, listNil := at_ pins.listNil, listCons := at_ pins.listCons
-    prodMk := at_ pins.prodMk, uint64 := at_ (pins.wordTypes.lookup .w64), pins }
+    prodMk := at_ pins.prodMk, uint64 := at_ (pins.wordTypes.lookup .w64)
+    stringOfByteArray := at_ pins.stringOfByteArray, byteArrayMk := at_ pins.byteArrayMk
+    uint8 := at_ (pins.wordTypes.lookup .w8), pins }
 
 theorem known_pins (p : Program) : (known p).pins = p.known.pins := rfl
 
@@ -488,6 +490,8 @@ def knownOk (p : Program) : Bool :=
   knownAt p pins.arrayMk k.arrayMk && knownAt p pins.listNil k.listNil &&
   knownAt p pins.listCons k.listCons && knownAt p pins.prodMk k.prodMk &&
   knownAt p (pins.wordTypes.lookup .w64) k.uint64 &&
+  knownAt p pins.stringOfByteArray k.stringOfByteArray && knownAt p pins.byteArrayMk k.byteArrayMk &&
+  knownAt p (pins.wordTypes.lookup .w8) k.uint8 &&
   k.wordCtors.all (fun (w, c) => knownAt p (pins.wordCtors.lookup w) (some c))
 
 /-! ## Hardware 64-bit limb primitive pins (`IxCC.BigNat.LimbOps`)

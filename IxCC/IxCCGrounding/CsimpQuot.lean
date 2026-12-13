@@ -734,7 +734,7 @@ structure PinsVerifiedWPP (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf 
   words : WordFacts p env κ lpsOf (· ∈ Sl)
 
 /-- Helper: extract `PinsVerifiedBase` from any `CheckSansKS` (shared across `groundCheck`,
-`groundCheckW`, `groundCheckWP`, `groundCheckWPP`, `groundCheckStrWPP`, `groundCheckBigNat`). -/
+`groundCheckW`, `groundCheckWP`, `groundCheckWPP`, `groundCheckBigNat`). -/
 theorem pinsVerifiedBase_of_sansKS {p : Program} {env : KEnv} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
     (h : CheckSansKS p env κ lpsOf ann Sl) :

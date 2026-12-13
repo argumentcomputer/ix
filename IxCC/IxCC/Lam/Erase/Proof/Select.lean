@@ -1,4 +1,4 @@
-import IxCC.Lam.Erase.Proof.Forms
+import IxCC.Lam.Erase.Proof.Str
 
 /-! # Choosing an alternative
 
@@ -262,7 +262,10 @@ theorem select_alt {Body : Nat → Src.Rule → List (Option Nat) → Nat → Te
       (∀ l, some l ∈ fields → base ≤ l) := by
   subst hbase
   have hK : S.L.known = S.I.lamKnown := S.known
-  cases v with
+  rw [← Src.Program.selectRule_ctorForm] at hsel
+  replace hv := S.vr_ctorForm hv
+  generalize hw : S.p.ctorForm v = w at hv hsel
+  cases w with
   | lit n =>
     simp only [Src.Program.selectRule] at hsel
     split at hsel
@@ -358,6 +361,7 @@ theorem select_alt {Body : Nat → Src.Rule → List (Option Nat) → Nat → Te
           exact absurd ⟨ha, his⟩ hna
       · cases hsel
     · cases hsel
+  | str t => simp [Src.Program.selectRule, Src.Program.ctorForm_str hw] at hsel
   | _ => simp [Src.Program.selectRule] at hsel
 
 end

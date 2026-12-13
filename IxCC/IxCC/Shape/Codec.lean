@@ -9,7 +9,12 @@ is checked as that. `decode_encode` is the completeness half: what the compiler 
 verifier reads back.
 
 Naturals are LEB128, a list is its length then its elements, a shape is a tag byte then its
-fields. Decoding is structural on the input (naturals, lists) or on a fuel bounded by the input
+fields. A certificate is its instances, enumerations, data entries, `let` shapes and word
+entries, then a tail: with no array lists, the `String` entry (absent, no bytes, when the
+certificate has none, else its index); with array lists, the `String` entry as a natural (`0` for
+none, `d + 1` for `d`) followed by the list of array lists. The two tails never read alike: an array
+list adds bytes after the natural.
+Decoding is structural on the input (naturals, lists) or on a fuel bounded by the input
 length (shapes, each of whose encodings takes at least one byte). -/
 
 set_option autoImplicit false
@@ -60,9 +65,29 @@ def putEnum (e : CId × List CId) : List UInt8 := putNat e.1 ++ putList putNat e
 def putWord (e : Width × Nat × Nat × Nat) : List UInt8 :=
   [putWidth e.1] ++ (putNat e.2.1 ++ (putNat e.2.2.1 ++ putNat e.2.2.2))
 
+/-- The `String` entry, the format's last field: no bytes where there is none, its index otherwise
+(`getStr` reads an empty remainder as none). -/
+def putStr : Option Nat → List UInt8
+  | none => []
+  | some d => putNat d
+
+def putArrList (e : CId × Shape × Nat) : List UInt8 :=
+  putNat e.1 ++ (putShape e.2.1 ++ putNat e.2.2)
+
+/-- The `String` entry as a natural: `0` for none, `d + 1` for `d`. -/
+def strCode : Option Nat → Nat
+  | none => 0
+  | some d => d + 1
+
+/-- The tail after the word entries: the `String` entry alone (`putStr`) where there is no array
+list, else the `String` entry as a natural (`strCode`) and the array lists. -/
+def putTail (str : Option Nat) : List (CId × Shape × Nat) → List UInt8
+  | [] => putStr str
+  | a :: as => putNat (strCode str) ++ putList putArrList (a :: as)
+
 def encodeList (c : SrcCert) : List UInt8 :=
   putList putInst c.insts ++ (putList putEnum c.enums ++ (putList putData c.datas ++
-    (putShapes c.lets ++ putList putWord c.words)))
+    (putShapes c.lets ++ (putList putWord c.words ++ putTail c.str c.arrLists))))
 
 /-- The trailer's shape-certificate bytes. -/
 def encode (c : SrcCert) : ByteArray := ⟨(encodeList c).toArray⟩
@@ -151,10 +176,35 @@ def getEnum : Dec (CId × List CId) := getPair getNat (getList getNat)
 def getWord : Dec (Width × Nat × Nat × Nat) :=
   getPair getWidth (getPair getNat (getPair getNat getNat))
 
+/-- The `String` entry from the bytes after the word entries: none from no bytes, an index from
+exactly its bytes. -/
+def getStr (bs : List UInt8) : Option (Option Nat) :=
+  if bs.isEmpty then some none
+  else
+    match getNat bs with
+    | some (d, []) => some (some d)
+    | _ => none
+
+def getArrList : Dec (CId × Shape × Nat) := getPair getNat (getPair getShape getNat)
+
+/-- The tail after the word entries (`putTail`): the `String` entry alone (`getStr`), or a natural
+followed by a non-empty list of array lists and nothing else. -/
+def getTail (bs : List UInt8) : Option (Option Nat × List (CId × Shape × Nat)) :=
+  match getStr bs with
+  | some str => some (str, [])
+  | none =>
+    match getNat bs with
+    | some (k, rest) =>
+      match getList getArrList rest with
+      | some (a :: as, []) => some ((if k = 0 then none else some (k - 1)), a :: as)
+      | _ => none
+    | none => none
+
 def decodeList (bs : List UInt8) : Option SrcCert :=
   match getPair (getList getInst) (getPair (getList getEnum) (getPair (getList getData)
       (getPair getShapes (getList getWord)))) bs with
-  | some ((insts, enums, datas, lets, words), []) => some { insts, enums, datas, lets, words }
+  | some ((insts, enums, datas, lets, words), rest) =>
+    (getTail rest).map fun t => { insts, enums, datas, lets, words, str := t.1, arrLists := t.2 }
   | _ => none
 
 /-- Decode the trailer's shape-certificate bytes, refusing trailing bytes. -/
@@ -271,6 +321,41 @@ theorem enc_data (d : DataDecl CId) : Enc getData d (putData d) := by
   simp only [putData] at hr ⊢
   simp only [hr]
 
+theorem putNat_ne_nil (n : Nat) : putNat n ≠ [] := by
+  rw [putNat]
+  split <;> simp
+
+theorem getStr_putStr : ∀ str : Option Nat, getStr (putStr str) = some str
+  | none => rfl
+  | some d => by
+    have hn := getNat_putNat d []
+    rw [List.append_nil] at hn
+    have hne : (putNat d).isEmpty = false := by
+      cases he : putNat d with
+      | nil => exact absurd he (putNat_ne_nil d)
+      | cons _ _ => rfl
+    simp only [putStr, getStr, hne, hn, Bool.false_eq_true, ↓reduceIte]
+
+theorem getTail_putTail (str : Option Nat) :
+    ∀ arrs : List (CId × Shape × Nat), getTail (putTail str arrs) = some (str, arrs)
+  | [] => by simp only [putTail, getTail, getStr_putStr]
+  | a :: as => by
+    have hl := enc_list (g := getArrList) (f := putArrList) (xs := a :: as)
+      (fun e _ => enc_pair (enc_nat e.1) (enc_pair (enc_shape e.2.1) (enc_nat e.2.2))) []
+    rw [List.append_nil] at hl
+    obtain ⟨b, bs, hL⟩ : ∃ b bs, putList putArrList (a :: as) = b :: bs := by
+      cases h : putList putArrList (a :: as) with
+      | nil =>
+        simp only [putList, List.append_eq_nil_iff] at h
+        exact absurd h.1 (putNat_ne_nil _)
+      | cons b bs => exact ⟨b, bs, rfl⟩
+    have hk := getNat_putNat (strCode str) (b :: bs)
+    rw [hL] at hl
+    have hs : getStr (putNat (strCode str) ++ b :: bs) = none := by
+      simp [getStr, hk]
+    simp only [putTail, hL, getTail, hs, hk, hl]
+    cases str <;> simp [strCode]
+
 theorem decodeList_encodeList (c : SrcCert) : decodeList (encodeList c) = some c := by
   have h := enc_pair (enc_list (g := getInst) (f := putInst) (xs := c.insts)
       fun i _ => enc_pair (enc_nat i.1) (enc_pair (enc_list fun n _ => enc_nat n) (enc_shape i.2.2)))
@@ -281,10 +366,11 @@ theorem decodeList_encodeList (c : SrcCert) : decodeList (encodeList c) = some c
       (enc_list (g := getWord) (f := putWord) (xs := c.words)
         fun w _ => enc_pair (enc_width w.1)
           (enc_pair (enc_nat w.2.1) (enc_pair (enc_nat w.2.2.1) (enc_nat w.2.2.2)))))))
-  have hr := h []
-  rw [List.append_nil] at hr
+  have hr := h (putTail c.str c.arrLists)
+  simp only [List.append_assoc] at hr
   unfold decodeList encodeList
   rw [hr]
+  simp only [getTail_putTail, Option.map_some]
 
 /-- What the compiler encodes, the verifier decodes. -/
 theorem decode_encode (c : SrcCert) : decode (encode c) = some c := by

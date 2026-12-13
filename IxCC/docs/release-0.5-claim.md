@@ -221,7 +221,8 @@ it returns was accepted by the grounded verifier and meets the shipped-file conc
 **What the shape check types.** HOOK (a) types root 0's result with `SrcShape.rcDataRootOk` /
 `artDataRootOk` on the plain-RC route (`IxCC/Shape/Src/Tree.lean`): a `Nat`, or a first-order
 constructor tree of `Nat`s that the root's reference-counted tree view reads at its readback
-type. On the zero-RC route it uses `SrcShape.rootOk` (`Nat` or an enumeration). The scalar grounding
+type, or a `String` result, read through its byte field (`SrcShape.strReads`, at `.arr .nat`).
+On the zero-RC route it uses `SrcShape.rootOk` (`Nat` or an enumeration). The scalar grounding
 check (HOOK (b), `Ground.Pipeline.resTy`) types `Nat` and enumeration results only. It needs a
 declared type ending in a constant, and refuses a pair or a list with `ground.tier1:
 resultType: …`.
@@ -265,6 +266,32 @@ shape check's decision above.
 
   A data root has no executable (`exe.result`), so there is no trailer for it and `verify-exe`
   never reports this level.
+- **`String` result, grounded by the `String`-result gate.** For `-o` builds on the plain-RC
+  route, under the trap-allowing shape check with the trap-free decisions, a root whose declared result is the `String` of
+  the pinned `String.ofByteArray` is grounded by the `String`-result gate instead of the
+  data-result gate (`Compile.checkGroundReplayAStr` on `--no-opt`,
+  `Exe.Cert.checkArtifactGroundedAStr` on `--opt`; both call
+  `IxCC.Correct.trapFreeAStr` in `IxCC/Exe/CertTrapFree.lean`: `IxCC.Correct.groundCheckAStrRes` (`IxCC/Ground/StrRes.lean`) and the trap-free decisions `trapFreeOn` on the same closure). The result is read through
+  its byte field: the gate decides the array check on the root's closure, the root stored at
+  `Nat → … → String`, the `String` structure (`String.ofByteArray`, two fields, the first the
+  `ByteArray`, projection 0 its field 0) and the `ByteArray` facts. The root is accepted only
+  where `strResShapeB` also holds of the shape certificate: root 0's result shape is a data
+  entry whose constructor is `String.ofByteArray` with a field 0 that `resShapeB` accepts at
+  `ByteArray` (as `dataResShapeB` for a data result). Its theorems
+  (`IxCCCorrect/GroundStrRes.lean`: `checkGroundReplayAStr_direct`,
+  `checkArtifactGroundedAStr_rc_direct`, `checkArtifactGroundedAStr_rcOpt_direct`) say: a value
+  the object returns is the view of SrcEval's value `sv`, `sv` is `String.ofByteArray b …`, `b`
+  has a kernel reading `eBA` at `ByteArray` (`strRes_readsT`), and in every kernel model field
+  0 (`.proj String 0`) of the kernel application of the root to the arguments denotes what
+  `eBA` denotes; the source never traps on the input (`trapFreeAStr_noTrap`); the object is
+  stuck at no clock. The line is `certification: grounded, data result: String result, read
+  through its byte field (…)`. The validity-proof field is not read: the theorem is about the
+  byte field, not about the `String` as a whole, and it relates the object's value to the
+  reading through SrcEval's value, not through a reading of the returned observation itself. A
+  refusal is `ground.strResult` naming the decision that failed (`strResIds`,
+  `rootCheckStrRes`, `strResStored`, `byteArrayStored`, `byteArrayCanon`, `checkArrL: <parts>`,
+  …, `trapFree.lets`, `trapFree.arrayLt`, `trapFree.emptyRec`, `trapFree.emptyCases`,
+  `trapFree.blob`, or `strResShape`).
 - **Data root, shape check accepts, both grounding checks refuse.** The default level and
   `--grounded` refuse it with grounding's own `resultType` refusal, which also carries the
   data-result gate's (`ground.tier1: resultType: …; data-result grounding: …; pass --shape-only
@@ -479,6 +506,8 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 | At the default level (or `--grounded`), a program that grounding or the shape check rejects | Refused, exit 1, nothing written; the message names `--shape-only` after a grounding refusal and `--replay-only` after a shape refusal (§2). The default never lowers the level; the only route change is from the scalar shape check to the array route (§1), at the same level. |
 | A root the shape check types whose result type the scalar grounding check refuses (`resultType`: a first-order data result of `Nat`s on the plain-RC route), `-o` | Grounded if the data-result gate accepts and `dataResShapeB` holds (§2); if the gate accepts and `dataResShapeB` does not hold, refused at the default level and under `--grounded` (`level.data-unread`, naming `--shape-only` and `--replay-only`). Otherwise refused at the default level and under `--grounded` (`ground.tier1: resultType: …; data-result grounding: …; pass --shape-only …`). |
 | At the default level, `--grounded` or `--shape-only`, a root whose result the shape check does not type (anything but `Nat`, on the plain-RC route a first-order data tree of `Nat`s, and on the zero-RC route an enumeration) | Refused (`shape.root: …; pass --replay-only …`). |
+| A root with a `String` parameter | Refused by name: `shape.strParam` where the shape check refuses it, `ground.strParam` where grounding does. A caller's bytes need not be valid UTF-8, and no entry check decides that they are. |
+| A root with a `String` result, at the default level or under `--grounded` | `-o` on the plain-RC route: grounded by the `String`-result gate and `strResShapeB` (§2), status line `grounded, data result: String result, read through its byte field (…)`; a refusal of the gate is `ground.strResult` naming the failing decision, and a grounding refusal before the gate is reached is `ground.strResult: root 0 returns a String, read through its byte field; the String-result gate is not reached: …`. `--exe`: refused (the gate runs for objects only, so the grounded level refuses with `ground.strResult`; at `--replay-only` the executable writer refuses with `exe.result`). Under `--shape-only` it is shaped: String result, read through its byte field (`SrcShape.strReads`, at readback type `.arr .nat`). |
 | `--exe` on a root whose result is data (anything but a `Nat` or a constructor without fields) | Refused (`exe.result`) at every level; compile it with `-o` (§2). |
 | `--machine` or several roots at the default level or under `--grounded` | Refused, naming `--shape-only`. |
 | `verify-exe` on a file whose trailer records a level below the requested one | Refused. |

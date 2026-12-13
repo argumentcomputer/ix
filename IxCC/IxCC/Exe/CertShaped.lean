@@ -8,6 +8,7 @@ import IxCC.Shape.Codec
 import IxCC.Ground.Pipeline
 import IxCC.Ground.ExtRead
 import IxCC.Exe.CertTrapFree
+import IxCC.Ground.StrRead
 
 /-! # HOOK (a) Shape & HOOK (b) Grounding Enforcement for `.ix.cert` Executables (`IxCC.Exe.CertShaped`)
 
@@ -408,6 +409,23 @@ def checkArtifactGroundedAExt (inp : Recheck.Input) (policy : CompilePolicy)
   (IxCC.Correct.trapFreeAExt IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp a.src ann n
       target (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (SrcShape.artTys a 0)).mapError
     fun msg => { stage := .cert, code := "ground.ext", message := msg }
+
+/-- **HOOK (b) for a `String` result on the array route** (plain-RC objects under the
+trap-allowing shape check, with or without `--opt`): the `String`-result gate with the trap-free
+decisions (`IxCC.Correct.trapFreeAStr`) on the replayed artifact's source at `n` `Nat`
+parameters, under the relevance annotation of the typed certificate `rc`, with the object's
+observation read at `ByteArray` (`strReadOkB`, on the artifact's erasure input, Anf constructor
+table and root 0's readback type). Executables are refused, as for `checkArtifactGroundedExt`. -/
+def checkArtifactGroundedAStr (inp : Recheck.Input) (policy : CompilePolicy)
+    (target : Ixon.Address) (kind : ExeKind) (n : Nat) (rc : Recheck.RouteCert)
+    (a : Recheck.Artifact) : Except Err Unit := do
+  unless policy == .plainRc && kind == .plain do
+    throw { stage := .cert, code := "ground.strResult",
+            message := "String-result grounding covers plain-RC objects only" }
+  let ann ← relevanceOfRouteCert policy rc
+  (IxCC.Correct.trapFreeAStr IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp a.src ann n
+      target (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (SrcShape.artTys a 0)).mapError
+    fun msg => { stage := .cert, code := "ground.strResult", message := msg }
 
 /-- **HOOK (b) for standard-input `ByteArray` executables (`checkArtifactGroundedBytesRc`)**:
 runs production `IxCC.Correct.groundShapeCheckStdinA` (Route M `LetTyped` + F6a `Array`) with the

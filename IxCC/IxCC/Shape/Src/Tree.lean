@@ -21,9 +21,9 @@ each of them **at a data entry**, once per constructor, on the same inputs:
 * `readsOk p I datas m σ ty`: `nat` and a word at `.nat`; a data entry at an inductive of
   the signature it is paired with in `m` (a finite map, part of the certificate,
   untrusted); an array at `.arr t` when its element shape is read at `t`; a data entry
-  erasure unboxes (`ByteArray`) as its field's shape. The program `p` and the erasure
-  input `I` are read for their pinned array and word constructors, `datas` for the
-  unboxed entry's field.
+  erasure unboxes (`ByteArray`) as its field's shape; the `String` entry at `.arr .nat`, read
+  through its byte field (`strReads`). The program `p` and the erasure input `I` are read for
+  their pinned array, word and string constructors, `datas` for the unboxed entry's field.
 * `ctorReads`: for one constructor of an entry paired with inductive `i`: it is a
   constructor declaration whose inductive is not unboxed at the entry's levels, its
   alias has a table tag, the signature lists field types at that tag, and the kept
@@ -52,7 +52,7 @@ namespace IxCC.SrcShape
 
 open IxCC.Src
 open IxCC.Sem (Lang Obs Result)
-open IxCC.Lam.Erase (eraseVal eraseKept)
+open IxCC.Lam.Erase (eraseVal eraseKept eraseVal_eq_lit eraseVal_eq_str eraseKept_eq_nil eraseKept_eq_cons)
 open IxCC.Lam.Erase.Proof (CheckedProgram obsV obsList)
 open IxCC.Rt.Rc.Procs.Readback (treeView fieldsView)
 open IxCC.Progress
@@ -83,33 +83,72 @@ def readsOkBase (p : Program) (I : IxCC.Lam.Erase.Input) (m : List (Nat × Nat))
   | .arr e _, .arr t => arrPinsOk p I && readsOkBase p I m e t
   | _, _ => false
 
+/-- Not the pinned `String.ofByteArray`: a string literal's value (E9) is read as that
+constructor but erases to the literal's own image, so no entry of it is read. -/
+def notStrCtor (p : Program) (c : CId) : Bool := !(p.known.stringOfByteArray == some c)
+
 /-- The field shape a data entry erases to: the entry has one constructor, whose inductive
-erasure unboxes at field `j`, and the constructor's field `j` has this shape. -/
-def wrapperField? (I : IxCC.Lam.Erase.Input) (datas : List DataDecl) (d : Nat) : Option Shape :=
+erasure unboxes at field `j`, and the constructor's field `j` has this shape. Not the `String` entry (`notStrCtor`). -/
+def wrapperField? (p : Program) (I : IxCC.Lam.Erase.Input) (datas : List DataDecl) (d : Nat) :
+    Option Shape :=
   match datas[d]? with
   | some D =>
     match D.ctors with
     | [k] =>
-      match I.decl? k.1 with
-      | some (.ctor _ _ ind _ _ _ _) => (I.unbox? ind []).bind fun j => k.2[j]?
-      | _ => none
+      if notStrCtor p k.1 then
+        match I.decl? k.1 with
+        | some (.ctor _ _ ind _ _ _ _) => (I.unbox? ind []).bind fun j => k.2[j]?
+        | _ => none
+      else none
     | _ => none
   | none => none
 
+/-- The string pins the source reads (`Program.strExpand?`: `String.ofByteArray`, `ByteArray.mk`,
+`UInt8`, the word tower, `Array.mk` and the list spine) are the ones erasure reads, and erasure
+reads a string through its byte field (`Input.strArrB`): `String.ofByteArray` and `ByteArray.mk`
+unbox at field 0, and a string literal erases to the native array of its UTF-8 bytes. -/
+def strPinsOk (p : Program) (I : IxCC.Lam.Erase.Input) : Bool :=
+  I.strArrB && p.known.stringOfByteArray == I.known.stringOfByteArray &&
+    p.known.byteArrayMk == I.known.byteArrayMk && p.known.uint8 == I.known.uint8 &&
+    decide (p.known.wordCtors = I.known.wordCtors) &&
+    p.known.bitVecOfFin == I.known.bitVecOfFin && p.known.finMk == I.known.finMk &&
+    p.known.arrayMk == I.known.arrayMk && p.known.listNil == I.known.listNil &&
+    p.known.listCons == I.known.listCons
+
+/-- **The `String` entry `d` read at `ty`, through its byte field.** The entry's only
+constructor is the pinned `String.ofByteArray`; its field 0 is a data entry erasure unboxes
+(`ByteArray`), whose field is read at `ty` structurally; `ty` is an array of numbers. A `String`'s
+only data field is `bytes`: the other field is the validity proof, which has no image. A built
+`String` erases to its byte field (the constructor unboxes at field 0) and a string literal to
+the array of its UTF-8 bytes (`Input.strImage`), so both are read as their bytes. -/
+def strReads (p : Program) (I : IxCC.Lam.Erase.Input) (datas : List DataDecl)
+    (m : List (Nat × Nat)) (d : Nat) (ty : Rt.FoTy) : Bool :=
+  strPinsOk p I && decide (ty = .arr .nat) &&
+    match datas[d]? with
+    | some D =>
+      match D.ctors with
+      | [(c, .data d' :: _)] =>
+        p.known.stringOfByteArray == some c &&
+          match wrapperField? p I datas d' with
+          | some σ' => readsOkBase p I m σ' ty
+          | none => false
+      | _ => false
+    | none => false
+
 /-- **A shape read at a readback type**, under a map from data entries to the signature's
-inductives (a finite map, part of the certificate, untrusted): structurally (`readsOkBase`), or
-a data entry that erasure unboxes (`wrapperField?`, such as `ByteArray` around its
-`Array UInt8`) read as its field's shape is read structurally. One wrapper level per position:
-the field's shape comes from the table, not from the shape, so it is not read through a
-further wrapper. -/
+inductives (a finite map, part of the certificate, untrusted): structurally (`readsOkBase`), a
+data entry that erasure unboxes (`wrapperField?`, such as `ByteArray` around its `Array UInt8`)
+read as its field's shape is read structurally, or the `String` entry read through its byte field
+(`strReads`). One wrapper level per position besides the `String` entry's: the field's shape
+comes from the table, not from the shape, so it is not read through a further wrapper. -/
 def readsOk (p : Program) (I : IxCC.Lam.Erase.Input) (datas : List DataDecl)
     (m : List (Nat × Nat)) (σ : Shape) (ty : Rt.FoTy) : Bool :=
   readsOkBase p I m σ ty ||
     match σ with
     | .data d =>
-      match wrapperField? I datas d with
-      | some σ' => readsOkBase p I m σ' ty
-      | none => false
+      (match wrapperField? p I datas d with
+        | some σ' => readsOkBase p I m σ' ty
+        | none => false) || strReads p I datas m d ty
     | _ => false
 
 /-- The kept fields' shapes, from field `i` on, are read at the field types in order. -/
@@ -148,7 +187,7 @@ def mapReads (p : Program) (I : IxCC.Lam.Erase.Input) (T : List Lam.CtorInfo) (G
     (datas : List DataDecl) (m : List (Nat × Nat)) : Bool :=
   m.all fun e =>
     match datas[e.1]? with
-    | some D => D.ctors.all fun k => ctorReads p I T G datas m D.ls e.2 k.1 k.2
+    | some D => D.ctors.all fun k => notStrCtor p k.1 && ctorReads p I T G datas m D.ls e.2 k.1 k.2
     | none => false
 
 /-! ## What "read" means -/
@@ -229,7 +268,7 @@ theorem eraseVal_word {p : Program} {I : IxCC.Lam.Erase.Input} {w : Width} {x : 
   obtain ⟨_, _, _, _, _, _, d₂, v₂⟩ := u₂
   obtain ⟨_, _, _, _, _, _, d₃, v₃⟩ := u₃
   rw [eraseVal_unboxed d₁ v₁ rfl, eraseVal_unboxed d₂ v₂ rfl, eraseVal_unboxed d₃ v₃ rfl]
-  simp [eraseVal]
+  simp [eraseVal_eq_lit]
 
 theorem asList?_inv {p : Program} {l : Value} {xs : List Value} (h : p.asList? l = some xs) :
     (∃ c s, l = .con c [0] [s] [] ∧ p.known.listNil = some c ∧ xs = []) ∨
@@ -308,7 +347,7 @@ theorem reads_asList {p : Program} {I : IxCC.Lam.Erase.Input} {T : List Lam.Ctor
       refine ⟨.con (.src (I.known.listNil.getD 0)) [], [], [], ?_, ?_, rfl, by simp [fieldsView]⟩
       · rw [eraseVal_con hdN (by rw [IxCC.Lam.Erase.Input.unbox?_prof]; exact huL)
           (hna _ (Ne.symm hp.neMkNil))]
-        simp [eraseKept, IxCC.Lam.Erase.Input.ctorKey, hp.aliasNil]
+        simp [eraseKept_eq_nil, IxCC.Lam.Erase.Input.ctorKey, hp.aliasNil]
       · simp [IxCC.Lam.Val.asList]
     · cases he
   | cons y ys ih =>
@@ -325,7 +364,7 @@ theorem reads_asList {p : Program} {I : IxCC.Lam.Erase.Input} {T : List Lam.Ctor
       refine ⟨.con (.src (I.known.listCons.getD 0)) [w, L], w :: ws, o :: os, ?_, ?_, ?_, ?_⟩
       · rw [eraseVal_con hdC (by rw [IxCC.Lam.Erase.Input.unbox?_prof]; exact huL)
           (hna _ (Ne.symm hp.neMkCons))]
-        simp [eraseKept, IxCC.Lam.Erase.Input.ctorKey, hp.aliasCons,
+        simp [eraseKept_eq_nil, eraseKept_eq_cons, IxCC.Lam.Erase.Input.ctorKey, hp.aliasCons,
           IxCC.Lam.Erase.Input.kept_prof, hp.keptCons0, hp.keptCons1, hw, hL]
       · simp [IxCC.Lam.Val.asList, hws]
       · simp [obsList, ho, hos]
@@ -353,28 +392,40 @@ theorem reads_asArray {p : Program} {I : IxCC.Lam.Erase.Input} {T : List Lam.Cto
     rw [hp.hNil, hp.hCons]
     have hm : (I.known.arrayMk == some (I.known.arrayMk.getD 0)) = true := by
       rw [hp.hMk]; simp
-    simp [ha, hm, IxCC.Lam.Erase.eraseNth, hL, hws]
+    simp [ha, hm, IxCC.Lam.Erase.eraseNth_eq_zero, hL, hws]
   · obtain ⟨vals, hvals⟩ := Option.isSome_iff_exists.1 hfv
     simp [treeView, hvals]
 
 /-- The field shape `wrapperField?` returns, and where it comes from. -/
-theorem wrapperField?_some {I : IxCC.Lam.Erase.Input} {datas : List DataDecl} {d : Nat}
-    {σ : Shape} (h : wrapperField? I datas d = some σ) :
+theorem wrapperField?_some {p : Program} {I : IxCC.Lam.Erase.Input} {datas : List DataDecl}
+    {d : Nat} {σ : Shape} (h : wrapperField? p I datas d = some σ) :
     ∃ D c fl s lv ind cidx np nf ty j, datas[d]? = some D ∧ D.ctors = [(c, fl)] ∧
       I.decl? c = some (.ctor s lv ind cidx np nf ty) ∧ I.unbox? ind [] = some j ∧
-      fl[j]? = some σ := by
+      fl[j]? = some σ ∧ notStrCtor p c = true := by
   unfold wrapperField? at h
   split at h
   · rename_i D hD
     split at h
     · rename_i k hk
       split at h
-      · rename_i s lv ind cidx np nf ty hd
-        obtain ⟨j, hj, hσ⟩ := Option.bind_eq_some_iff.1 h
-        exact ⟨D, k.1, k.2, s, lv, ind, cidx, np, nf, ty, j, hD, hk, hd, hj, hσ⟩
+      · rename_i hns
+        split at h
+        · rename_i s lv ind cidx np nf ty hd
+          obtain ⟨j, hj, hσ⟩ := Option.bind_eq_some_iff.1 h
+          exact ⟨D, k.1, k.2, s, lv, ind, cidx, np, nf, ty, j, hD, hk, hd, hj, hσ, hns⟩
+        · cases h
       · cases h
     · cases h
   · cases h
+
+/-- A value read as a constructor other than the pinned `String.ofByteArray` is that constructor. -/
+theorem con_of_notStr {p : Program} {v : Value} {c : CId} {ls : Levels} {ps : List Slot}
+    {fs : List Value} (h : p.ctorForm v = .con c ls ps fs) (hn : notStrCtor p c = true) :
+    v = .con c ls ps fs := by
+  rcases ctorForm_eq_con h with h | ⟨t, -, ht⟩
+  · exact h
+  · have hs := (strExpand?_form ht).1
+    simp [notStrCtor, hs] at hn
 
 /-! ## The lemma
 
@@ -397,7 +448,7 @@ theorem reads_fieldsT {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
     cases hfs
     simp only [fieldsRead, List.isEmpty_iff] at hr
     subst hr
-    exact ⟨[], [], by simp [eraseKept], by simp [obsList], by simp [fieldsView]⟩
+    exact ⟨[], [], by simp [eraseKept_eq_nil], by simp [obsList], by simp [fieldsView]⟩
   | v :: vs, fl, i, tys, hn, hfs, hr => by
     cases hfs with
     | cons hv hvs =>
@@ -414,11 +465,11 @@ theorem reads_fieldsT {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
           obtain ⟨w, o, hw, ho, ht⟩ := ih v _ ty hn'.1 hv hr.1
           obtain ⟨ws, os, hks, hos, hfv⟩ :=
             reads_fieldsT n ih c q vs _ (i + 1) tys' hn'.2 hvs hr.2
-          exact ⟨w :: ws, o :: os, by simp [eraseKept, hks, hk, hw],
+          exact ⟨w :: ws, o :: os, by simp [eraseKept_eq_cons, hks, hk, hw],
             by simp [obsList, ho, hos], fieldsView_cons ht hfv⟩
       · simp only [hk, Bool.false_eq_true, ↓reduceIte] at hr
         obtain ⟨ws, os, hks, hos, hfv⟩ := reads_fieldsT n ih c q vs _ (i + 1) tys hn'.2 hvs hr
-        exact ⟨ws, os, by simp [eraseKept, hks, hk], hos, hfv⟩
+        exact ⟨ws, os, by simp [eraseKept_eq_cons, hks, hk], hos, hfv⟩
 
 theorem readsOk_of_base {p : Program} {I : IxCC.Lam.Erase.Input} {datas : List DataDecl}
     {m : List (Nat × Nat)} {σ : Shape} {ty : Rt.FoTy} (h : readsOkBase p I m σ ty = true) :
@@ -438,7 +489,7 @@ theorem reads_baseT {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
     cases ty with
     | nat =>
       obtain ⟨k, rfl⟩ := hv.nat_inv
-      exact ⟨.lit (.nat k), .nat k, by simp [eraseVal], by simp [obsV], by simp [treeView]⟩
+      exact ⟨.lit (.nat k), .nat k, by simp [eraseVal_eq_lit], by simp [obsV], by simp [treeView]⟩
     | ind _ | arr _ => simp [readsOkBase] at hr
   | word w =>
     cases ty with
@@ -463,14 +514,17 @@ theorem reads_baseT {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
     | arr _ => simp [readsOkBase] at hr
     | ind i =>
       simp only [readsOkBase, decide_eq_true_eq] at hr
-      obtain ⟨c, ls, ps, fs, D, j, fl, rfl, hD, hc, -, hls, hfs⟩ := hv.data_inv_all
-      have hfn : sizeOf fs < n := by
-        simp only [Value.con.sizeOf_spec] at hn
-        omega
+      obtain ⟨c, ls, ps, fs, D, j, fl, hcf, hD, hc, -, hls, hfs⟩ := hv.data_inv_all
       have he := List.all_eq_true.1 hm (d, i) hr
       have hD' : cert.datas[d]? = some D := hD
       simp only [hD'] at he
-      have hcr := List.all_eq_true.1 he (c, fl) (List.mem_of_getElem? hc)
+      have hcr0 := List.all_eq_true.1 he (c, fl) (List.mem_of_getElem? hc)
+      simp only [Bool.and_eq_true] at hcr0
+      obtain ⟨hns, hcr⟩ := hcr0
+      obtain rfl := con_of_notStr hcf hns
+      have hfn : sizeOf fs < n := by
+        simp only [Value.con.sizeOf_spec] at hn
+        omega
       have hcr' : ctorReads p I T G cert.datas m D.ls i c fl = true := hcr
       unfold ctorReads at hcr'
       cases hd : I.decl? c with
@@ -503,6 +557,132 @@ theorem reads_baseT {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
   | any => cases ty <;> simp [readsOkBase] at hr
   | natLt _ => cases ty <;> simp [readsOkBase] at hr
 
+/-- One step of `reads_ltT` at a data entry that erasure unboxes, read as its field. -/
+theorem reads_wrapT {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
+    {T : List Lam.CtorInfo} {G : Rt.Sig} {m : List (Nat × Nat)}
+    (hm : mapReads p I T G cert.datas m = true) (n : Nat)
+    (ih : ∀ (v : Value) (σ : Shape) (ty : Rt.FoTy), sizeOf v < n →
+      ValOkT p cert.sig v σ → readsOk p I cert.datas m σ ty = true → Reads I T G v ty)
+    (v : Value) (d : Nat) (σ' : Shape) (ty : Rt.FoTy) (hn : sizeOf v < n + 1)
+    (hv : ValOkT p cert.sig v (.data d)) (hf : wrapperField? p I cert.datas d = some σ')
+    (hw : readsOkBase p I m σ' ty = true) : Reads I T G v ty := by
+  obtain ⟨D, c, fl, s, lv, ind, cidx, np, nf, ty', j, hD, hct, hd, hu, hσ, hns⟩ :=
+    wrapperField?_some hf
+  obtain ⟨c', ls, ps, fs, D', j', fl', hcf, hD', hc', -, -, hfs⟩ := hv.data_inv_all
+  have hD'' : cert.datas[d]? = some D' := hD'
+  rw [hD] at hD''
+  cases hD''
+  rw [hct] at hc'
+  cases j' with
+  | succ _ => simp at hc'
+  | zero =>
+    simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hc'
+    obtain ⟨rfl, rfl⟩ := hc'
+    obtain rfl := con_of_notStr hcf hns
+    obtain ⟨a, ha, hva⟩ := hfs.get _ _ j σ' hσ
+    have hsz : sizeOf a < n := by
+      have := List.sizeOf_lt_of_mem (List.mem_of_getElem? ha)
+      simp only [Value.con.sizeOf_spec] at hn
+      omega
+    obtain ⟨w, o, hw', ho, ht⟩ :=
+      reads_baseT hm n ih a σ' ty (Nat.lt_succ_of_lt hsz) hva hw
+    exact ⟨w, o, by rw [eraseVal_unboxed hd hu ha]; exact hw', ho, ht⟩
+
+theorem strPinsOk_spec {p : Program} {I : IxCC.Lam.Erase.Input} (h : strPinsOk p I = true) :
+    I.strArrB = true ∧ p.known.stringOfByteArray = I.known.stringOfByteArray ∧
+      ∀ s, I.pinProg.strExpand? s = p.strExpand? s := by
+  simp only [strPinsOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hA, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩ := h
+  refine ⟨hA, h1, fun s => ?_⟩
+  unfold Program.strExpand? Program.strBytes?
+  rw [Program.mkWord?_congr (p := I.pinProg) (q := p) h4.symm h5.symm h6.symm,
+    Program.mkArray?_congr (p := I.pinProg) (q := p) h7.symm h8.symm h9.symm]
+  dsimp only [IxCC.Lam.Erase.Input.pinProg]
+  rw [← h1, ← h2, ← h3]
+
+/-- The bytes of a string as numbers have observations, one number each. -/
+theorem obsList_bytes : ∀ (l : List UInt8),
+    obsList (l.map fun b => IxCC.Lam.Val.lit (.nat b.toNat)) = some (l.map fun b => .nat b.toNat)
+  | [] => by simp [obsList]
+  | b :: l => by simp [obsList, obsV, obsList_bytes l]
+
+/-- The view accepts numbers at `nat`, one per position. -/
+theorem fieldsView_bytes {T : List Lam.CtorInfo} {G : Rt.Sig} : ∀ (l : List UInt8),
+    (fieldsView T G (List.replicate l.length .nat) (l.map fun b => Obs.nat b.toNat)).isSome = true
+  | [] => by simp [fieldsView]
+  | b :: l => by
+    rw [List.length_cons, List.replicate_succ, List.map_cons]
+    exact fieldsView_cons (by simp [treeView]) (fieldsView_bytes l)
+
+/-- **A string literal is read at `.arr .nat`**, as the array of its UTF-8 bytes, where its
+constructor form exists and erasure reads it through its byte field. -/
+theorem reads_strLit {p : Program} {I : IxCC.Lam.Erase.Input} {T : List Lam.CtorInfo}
+    {G : Rt.Sig} (hk : strPinsOk p I = true) {t : String} (ht : (p.strExpand? t).isSome = true) :
+    Reads I T G (.str t) (.arr .nat) := by
+  obtain ⟨hA, -, hE⟩ := strPinsOk_spec hk
+  obtain ⟨e, he⟩ := Option.isSome_iff_exists.1 ht
+  obtain ⟨vals, hvals⟩ := Option.isSome_iff_exists.1 (fieldsView_bytes (T := T) (G := G)
+    t.toUTF8.toList)
+  refine ⟨.con .arr (t.toUTF8.toList.map fun b => .lit (.nat b.toNat)),
+    .arr (t.toUTF8.toList.map fun b => .nat b.toNat), ?_, ?_, ?_⟩
+  · simp [eraseVal_eq_str, IxCC.Lam.Erase.Input.strImage, hE, he, hA]
+  · simp [obsV, obsList_bytes]
+  · rw [String.toUTF8_eq_toByteArray] at hvals
+    simp [treeView, hvals]
+
+/-- One step of `reads_ltT` at the `String` entry, read through its byte field (`strReads`). -/
+theorem reads_strT {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
+    {T : List Lam.CtorInfo} {G : Rt.Sig} {m : List (Nat × Nat)}
+    (hm : mapReads p I T G cert.datas m = true) (n : Nat)
+    (ih : ∀ (v : Value) (σ : Shape) (ty : Rt.FoTy), sizeOf v < n →
+      ValOkT p cert.sig v σ → readsOk p I cert.datas m σ ty = true → Reads I T G v ty)
+    (v : Value) (d : Nat) (ty : Rt.FoTy) (hn : sizeOf v < n + 1)
+    (hv : ValOkT p cert.sig v (.data d)) (hs : strReads p I cert.datas m d ty = true) :
+    Reads I T G v ty := by
+  unfold strReads at hs
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hs
+  obtain ⟨⟨hk, rfl⟩, hs⟩ := hs
+  split at hs
+  · rename_i D hD
+    split at hs
+    · rename_i c d' rest hct
+      simp only [Bool.and_eq_true, beq_iff_eq] at hs
+      obtain ⟨hc, hw⟩ := hs
+      obtain ⟨c', ls, ps, fs, D', j', fl', hcf, hD', hc', -, -, hfs⟩ := hv.data_inv_all
+      have hD'' : cert.datas[d]? = some D' := hD'
+      rw [hD] at hD''
+      cases hD''
+      rw [hct] at hc'
+      cases j' with
+      | succ _ => simp at hc'
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hc'
+        obtain ⟨hcc, rfl⟩ := hc'
+        subst hcc
+        rcases ctorForm_eq_con hcf with rfl | ⟨t, rfl, ht⟩
+        · obtain ⟨hA, h1, -⟩ := strPinsOk_spec hk
+          have hub : I.unboxesAt0B c 2 = true := by
+            simp only [IxCC.Lam.Erase.Input.strArrB, Bool.and_eq_true] at hA
+            have hs := hA.1.2
+            rw [← h1, hc] at hs
+            simpa using hs
+          obtain ⟨sf, lv, ind, cidx, np, tyc, hdc, hu⟩ :=
+            IxCC.Lam.Erase.Proof.unboxesAt0_of_B hub
+          cases hf : wrapperField? p I cert.datas d' with
+          | none => simp [hf] at hw
+          | some σ' =>
+            simp only [hf] at hw
+            obtain ⟨b, hb0, hb⟩ := hfs.get _ _ 0 (.data d') (by simp)
+            have hsz : sizeOf b < n + 1 := by
+              have := List.sizeOf_lt_of_mem (List.mem_of_getElem? hb0)
+              simp only [Value.con.sizeOf_spec] at hn
+              omega
+            obtain ⟨w, o, hw', ho, ht⟩ := reads_wrapT hm n ih b d' σ' (.arr .nat) hsz hb hf hw
+            exact ⟨w, o, by rw [eraseVal_unboxed hdc hu hb0]; exact hw', ho, ht⟩
+        · exact reads_strLit hk (by rw [ht]; rfl)
+    · simp at hs
+  · simp at hs
+
 /-- `reads_val` below a size bound, under the trap-allowing judgment. -/
 theorem reads_ltT {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
     {T : List Lam.CtorInfo} {G : Rt.Sig} {m : List (Nat × Nat)}
@@ -512,35 +692,20 @@ theorem reads_ltT {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
   | 0, _, _, _, h, _, _ => absurd h (Nat.not_lt_zero _)
   | n + 1, v, σ, ty, hn, hv, hr => by
     have ih := fun v σ ty h hv hr => reads_ltT hm n v σ ty h hv hr
-    simp only [readsOk, Bool.or_eq_true] at hr
+    unfold readsOk at hr
+    simp only [Bool.or_eq_true] at hr
     rcases hr with hb | hw
     · exact reads_baseT hm n ih v σ ty hn hv hb
     · cases σ with
       | data d =>
-        cases hf : wrapperField? I cert.datas d with
-        | none => simp [hf] at hw
-        | some σ' =>
-          simp only [hf] at hw
-          obtain ⟨D, c, fl, s, lv, ind, cidx, np, nf, ty', j, hD, hct, hd, hu, hσ⟩ :=
-            wrapperField?_some hf
-          obtain ⟨c', ls, ps, fs, D', j', fl', rfl, hD', hc', -, -, hfs⟩ := hv.data_inv_all
-          have hD'' : cert.datas[d]? = some D' := hD'
-          rw [hD] at hD''
-          cases hD''
-          rw [hct] at hc'
-          cases j' with
-          | succ _ => simp at hc'
-          | zero =>
-            simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hc'
-            obtain ⟨rfl, rfl⟩ := hc'
-            obtain ⟨a, ha, hva⟩ := hfs.get _ _ j σ' hσ
-            have hsz : sizeOf a < n := by
-              have := List.sizeOf_lt_of_mem (List.mem_of_getElem? ha)
-              simp only [Value.con.sizeOf_spec] at hn
-              omega
-            obtain ⟨w, o, hw', ho, ht⟩ :=
-              reads_baseT hm n ih a σ' ty (Nat.lt_succ_of_lt hsz) hva hw
-            exact ⟨w, o, by rw [eraseVal_unboxed hd hu ha]; exact hw', ho, ht⟩
+        simp only [Bool.or_eq_true] at hw
+        rcases hw with hw | hs
+        · cases hf : wrapperField? p I cert.datas d with
+          | none => simp [hf] at hw
+          | some σ' =>
+            simp only [hf] at hw
+            exact reads_wrapT hm n ih v d σ' ty hn hv hf hw
+        · exact reads_strT hm n ih v d ty hn hv hs
       | _ => simp at hw
 
 /-- The fields of a constructor value, from field `i` on, are read at the field types
@@ -557,7 +722,7 @@ theorem reads_fields {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
     cases hfs
     simp only [fieldsRead, List.isEmpty_iff] at hr
     subst hr
-    exact ⟨[], [], by simp [eraseKept], by simp [obsList], by simp [fieldsView]⟩
+    exact ⟨[], [], by simp [eraseKept_eq_nil], by simp [obsList], by simp [fieldsView]⟩
   | v :: vs, fl, i, tys, hn, hfs, hr => by
     cases hfs with
     | cons hv hvs =>
@@ -574,11 +739,11 @@ theorem reads_fields {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
           obtain ⟨w, o, hw, ho, ht⟩ := ih v _ ty hn'.1 hv hr.1
           obtain ⟨ws, os, hks, hos, hfv⟩ :=
             reads_fields n ih c q vs _ (i + 1) tys' hn'.2 hvs hr.2
-          exact ⟨w :: ws, o :: os, by simp [eraseKept, hks, hk, hw],
+          exact ⟨w :: ws, o :: os, by simp [eraseKept_eq_cons, hks, hk, hw],
             by simp [obsList, ho, hos], fieldsView_cons ht hfv⟩
       · simp only [hk, Bool.false_eq_true, ↓reduceIte] at hr
         obtain ⟨ws, os, hks, hos, hfv⟩ := reads_fields n ih c q vs _ (i + 1) tys hn'.2 hvs hr
-        exact ⟨ws, os, by simp [eraseKept, hks, hk], hos, hfv⟩
+        exact ⟨ws, os, by simp [eraseKept_eq_cons, hks, hk], hos, hfv⟩
 
 
 /-- `reads_val` below a size bound. -/

@@ -279,6 +279,136 @@ theorem entryOkT_sound {p : Program} {cert : Cert} {c : CId} {ls : Levels} {σ :
           | _ => simp [hd] at h
       | _ => simp [hres] at h
 
+/-! ## The `String` entry, with arrays -/
+
+/-- **A `String` entry over an array of bytes** `(d, dB)`: the pinned `String.ofByteArray` the one
+constructor of entry `d`, with no parameter and fields of entry `dB` and `irr`; `ByteArray.mk`
+that of `dB`, no parameter, a field of the array shape of `UInt8` words; the pins E9 reads present
+and the width of `UInt8` with entries. -/
+def strEntryArrAt (p : Program) (cert : Cert) (d dB : Nat) : Bool :=
+  match p.known.stringOfByteArray, p.known.byteArrayMk, p.known.uint8, cert.datas[d]?,
+      cert.datas[dB]? with
+  | some cs, some cb, some _, some D, some B =>
+    decide (D.ctors = [(cs, [.data dB, .irr])]) && decide (D.params.length = 0) &&
+      decide (D.ls = []) && decide (B.ctors = [(cb, [.arr (.word .w8) none])]) &&
+      decide (B.params.length = 0) && decide (B.ls = []) && arrKnownB p &&
+      (cert.words.lookup .w8).isSome
+  | _, _, _, _, _ => false
+
+/-- **The certificate's `String` entry**, where it names one: a `String` entry over a `List` of
+bytes (`strEntryAt`) or over an array of bytes (`strEntryArrAt`). -/
+def strEntryOkT (p : Program) (cert : Cert) : Bool :=
+  match cert.str with
+  | some d =>
+    strEntryAt p cert d (strIdx cert d).1 (strIdx cert d).2.1 (strIdx cert d).2.2 ||
+      strEntryArrAt p cert d (strIdx cert d).1
+  | none => true
+
+theorem strEntryOkT_of_strEntryOk {p : Program} {cert : Cert} (h : strEntryOk p cert = true) :
+    strEntryOkT p cert = true := by
+  unfold strEntryOk at h
+  unfold strEntryOkT
+  cases hs : cert.str with
+  | none => rfl
+  | some d => rw [hs] at h; simp [h]
+
+theorem strEntryArrAt_sound {p : Program} {cert : Cert} {d dB : Nat}
+    (hw : cert.words.all (wordEntryOk p cert) = true)
+    (h : strEntryArrAt p cert d dB = true) (s : String) :
+    ∃ e, p.strExpand? s = some e ∧ ValOkT p cert.sig e (.data d) := by
+  unfold strEntryArrAt at h
+  cases hcs : p.known.stringOfByteArray with
+  | none => simp [hcs] at h
+  | some cs =>
+  cases hcb : p.known.byteArrayMk with
+  | none => simp [hcs, hcb] at h
+  | some cb =>
+  cases hu : p.known.uint8 with
+  | none => simp [hcs, hcb, hu] at h
+  | some u8 =>
+  cases hD : cert.datas[d]? with
+  | none => simp [hcs, hcb, hu, hD] at h
+  | some D =>
+  cases hB : cert.datas[dB]? with
+  | none => simp [hcs, hcb, hu, hD, hB] at h
+  | some B =>
+  simp only [hcs, hcb, hu, hD, hB, Bool.and_eq_true, decide_eq_true_eq,
+    Option.isSome_iff_exists] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨hDc, hDp⟩, hDl⟩, hBc⟩, hBp⟩, hBl⟩, hk⟩, e8, he8⟩ := h
+  let sα : Slot := .val (.irr (some (.const u8 [])) [] [])
+  obtain ⟨xs, hxs, hall⟩ := mapM_mkWord (words_w8 hw he8) s.toUTF8.toList
+  obtain ⟨a, ha, haa⟩ := mkArray_ok (arrKnown_of hk) sα xs
+  have hav : ValOkT p cert.sig a (.arr (.word .w8) none) :=
+    .arr haa fun x hx => (hall x hx).toT
+  have hBv : ValOkT p cert.sig (.con cb [] [] [a]) (.data dB) :=
+    .data (j := 0) hB (by simp [hBc]) (by simp [hBp]) (.cons hav .nil) hBl.symm
+  refine ⟨.con cs [] [] [.con cb [] [] [a], .irr none [] []], ?_, ?_⟩
+  · simp only [Program.strExpand?, Program.strBytes?, hcs, hcb, hu, hxs]
+    simp [ha, sα]
+  · exact .data (j := 0) hD (by simp [hDc]) (by simp [hDp]) (.cons hBv (.cons .irr .nil))
+      hDl.symm
+
+theorem strEntryOkT_sound {p : Program} {cert : Cert}
+    (hw : cert.words.all (wordEntryOk p cert) = true) (h : strEntryOkT p cert = true) :
+    ∀ d, cert.sig.str = some d → ∀ s,
+      ∃ e, p.strExpand? s = some e ∧ ValOkT p cert.sig e (.data d) := by
+  intro d hd s
+  have hd' : cert.str = some d := hd
+  unfold strEntryOkT at h
+  rw [hd', Bool.or_eq_true] at h
+  rcases h with h | h
+  · obtain ⟨e, he, hv⟩ := strEntryAt_sound hw h s
+    exact ⟨e, he, hv.toT⟩
+  · exact strEntryArrAt_sound hw h s
+
+/-! ## Array lists -/
+
+/-- **An array list**: `s` is the structure whose one constructor is the pinned `Array.mk`, and `d`
+is a `List` entry of elements of shape `e` (`listEntryB`). -/
+def arrListOk (p : Program) (cert : Cert) (a : CId × Shape × Nat) : Bool :=
+  match p.decl? a.1, p.known.arrayMk with
+  | some (.induct _ _ _ _ _ [m]), some am => m == am && listEntryB p cert a.2.2 a.2.1
+  | _, _ => false
+
+/-- Field 0 of an array read through an accepted array list is the array's list, a value of the
+list entry. -/
+theorem arrListOk_sound {p : Program} {cert : Cert} {s : CId} {e : Shape} {d : Nat}
+    (h : arrListOk p cert (s, e, d) = true) (v : Value) (xs : List Value)
+    (hv : p.asArray? v = some xs) (hall : ∀ x, x ∈ xs → ValOkT p cert.sig x e) :
+    ∃ l, p.projectField s 0 v = .ok l ∧ ValOkT p cert.sig l (.data d) := by
+  unfold arrListOk at h
+  cases hd : p.decl? s with
+  | none => simp [hd] at h
+  | some D =>
+  cases ham : p.known.arrayMk with
+  | none => cases D <;> simp_all
+  | some am =>
+  obtain ⟨sf, lv, np, ni, ty, rfl, hL⟩ : ∃ sf lv np ni ty, D = .induct sf lv np ni ty [am] ∧
+      listEntryB p cert d e = true := by
+    cases D with
+    | induct sf lv np ni ty cs =>
+      match cs, h with
+      | [m], h =>
+        simp only [hd, ham, Bool.and_eq_true, beq_iff_eq] at h
+        obtain ⟨rfl, hL⟩ := h
+        exact ⟨sf, lv, np, ni, ty, rfl, hL⟩
+      | [], h => simp [hd, ham] at h
+      | _ :: _ :: _, h => simp [hd, ham] at h
+    | _ => simp [hd, ham] at h
+  unfold Program.asArray? at hv
+  split at hv
+  · rename_i c ls sl l
+    split at hv
+    · rename_i hc
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      obtain ⟨hc, rfl⟩ := hc
+      rw [ham] at hc
+      cases hc
+      refine ⟨l, ?_, valOkT_of_asList (listEntry_of hL) xs l hv hall⟩
+      simp [Program.projectField, hd, Result.ofOption]
+    · cases hv
+  · cases hv
+
 /-! ## The certificate -/
 
 /-- `entryOkT` on every instance, through the index of the instances (`entryOkTIdx_eq`). -/
@@ -291,12 +421,14 @@ theorem instsOkT_eq (p : Program) (cert : Cert) :
     instsOkT p cert = cert.insts.all fun e => entryOkT p cert e.1 e.2.1 e.2.2 := by
   simp only [instsOkT, entryOkTIdx_eq]
 
-/-- **The check**: `certOk` with every instance checked by `entryOkT`. -/
+/-- **The check**: `certOk` with every instance checked by `entryOkT`, and every array list checked
+by `arrListOk`. -/
 def certOkT (p : Program) (cert : Cert) : Bool :=
   instsOkT p cert &&
     (cert.enums.all fun e => enumOk p e.1 0 e.2) &&
     (cert.datas.all fun D => ctorsOk p D 0 D.ctors && structOk p D) &&
-    cert.words.all (wordEntryOk p cert)
+    cert.words.all (wordEntryOk p cert) &&
+    (strEntryOkT p cert && cert.arrLists.all (arrListOk p cert))
 
 /-- `certOk` implies `certOkT`. -/
 theorem certOkT_of_certOk {p : Program} {cert : Cert} (h : certOk p cert = true) :
@@ -305,8 +437,9 @@ theorem certOkT_of_certOk {p : Program} {cert : Cert} (h : certOk p cert = true)
   unfold certOkT
   rw [instsOkT_eq]
   simp only [Bool.and_eq_true] at h ⊢
-  obtain ⟨⟨⟨hi, he⟩, hdt⟩, hwd⟩ := h
-  refine ⟨⟨⟨?_, he⟩, hdt⟩, hwd⟩
+  obtain ⟨⟨⟨⟨hi, he⟩, hdt⟩, hwd⟩, hstr⟩ := h
+  refine ⟨⟨⟨⟨?_, he⟩, hdt⟩, hwd⟩, strEntryOkT_of_strEntryOk hstr.1,
+    by rw [List.isEmpty_iff.1 hstr.2]; rfl⟩
   rw [List.all_eq_true] at hi ⊢
   intro e he'
   simp [entryOkT, hi e he']
@@ -315,14 +448,15 @@ theorem certOkT_of_certOk {p : Program} {cert : Cert} (h : certOk p cert = true)
 theorem valOkT_single {p : Program} {cert : Cert} {d : Nat} {D : DataDecl} {c : CId}
     {fl : List Shape} {v : Value} (hD : cert.datas[d]? = some D) (hct : D.ctors = [(c, fl)])
     (hv : ValOkT p cert.sig v (.data d)) :
-    ∃ ls ps fs, v = .con c ls ps fs ∧ ps.length = D.params.length ∧ ValsOkT p cert.sig fs fl := by
-  obtain ⟨c1, ls1, ps1, fs1, D1, j1, fl1, rfl, hD1, hc1, hps1, hfs1⟩ := hv.data_inv
+    ∃ ls ps fs, p.ctorForm v = .con c ls ps fs ∧ ps.length = D.params.length ∧
+      ValsOkT p cert.sig fs fl := by
+  obtain ⟨c1, ls1, ps1, fs1, D1, j1, fl1, hcf, hD1, hc1, hps1, hfs1⟩ := hv.data_inv
   have e1 : some D1 = some D := hD1.symm.trans hD
   cases e1
   rw [hct] at hc1
   obtain ⟨-, he⟩ := getElem?_singleton_some hc1
   cases he
-  exact ⟨_, _, _, rfl, hps1, hfs1⟩
+  exact ⟨_, _, _, hcf, hps1, hfs1⟩
 
 /-- **Every value of a width's entry is a word of the width** (`wordEntryOk_range` at `ValOkT`). -/
 theorem wordEntryOk_rangeT {p : Program} {cert : Cert} {w : Width} {d dB dF : Nat}
@@ -349,16 +483,19 @@ theorem wordEntryOk_rangeT {p : Program} {cert : Cert} {w : Width} {d dB dF : Na
   | some DF =>
   simp only [hc, hb, hf, hD, hDB, hDF, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨hct, hp⟩, -⟩, hbt⟩, hpb⟩, -⟩, hft⟩, hpf⟩, -⟩ := h
-  obtain ⟨ls1, ps1, fs1, rfl, hps1, hfs1⟩ := valOkT_single hD hct hv
+  obtain ⟨ls1, ps1, fs1, hcf1, hps1, hfs1⟩ := valOkT_single hD hct hv
   obtain ⟨u, rfl, hu⟩ := hfs1.one_inv
-  obtain ⟨ls2, ps2, fs2, rfl, hps2, hfs2⟩ := valOkT_single hDB hbt hu
+  obtain rfl := con_of_ctorForm hcf1 (by simp)
+  obtain ⟨ls2, ps2, fs2, hcf2, hps2, hfs2⟩ := valOkT_single hDB hbt hu
   obtain ⟨x, rfl, hx⟩ := hfs2.one_inv
-  obtain ⟨ls3, ps3, fs3, rfl, hps3, hfs3⟩ := valOkT_single hDF hft hx
-  obtain ⟨a, b, rfl, ha, -⟩ := hfs3.two_inv
-  obtain ⟨n, rfl, hn⟩ := ha.natLt_inv
+  obtain rfl := con_of_ctorForm hcf2 (by simp)
+  obtain ⟨ls3, ps3, fs3, hcf3, hps3, hfs3⟩ := valOkT_single hDF hft hx
   rw [hp] at hps1
   rw [hpb] at hps2
   rw [hpf] at hps3
+  obtain rfl := con_of_ctorForm hcf3 (fun h => by rw [h.1] at hps3; simp at hps3)
+  obtain ⟨a, b, rfl, ha, -⟩ := hfs3.two_inv
+  obtain ⟨n, rfl, hn⟩ := ha.natLt_inv
   cases ps1 with
   | cons _ _ => simp at hps1
   | nil =>
@@ -382,7 +519,7 @@ theorem sigOkT_of_certT {p : Program} {cert : Cert} (h : certOkT p cert = true) 
   unfold certOkT at h
   rw [instsOkT_eq] at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hi, he⟩, hdt⟩, hwd⟩ := h
+  obtain ⟨⟨⟨⟨hi, he⟩, hdt⟩, hwd⟩, hstr⟩ := h
   have hW : ∀ w d, cert.sig.words w = some d → ∀ n, n < w.size →
       ∃ v, p.mkWord? w n = some v ∧ p.asWord? w v = some n ∧ ValOkT p cert.sig v (.data d) := by
     intro w d hw n hn
@@ -414,7 +551,9 @@ theorem sigOkT_of_certT {p : Program} {cert : Cert} (h : certOkT p cert = true) 
     simpa using this
   refine ⟨fun c ls σ hc => entryOkT_sound (List.all_eq_true.1 hi (c, ls, σ) hc),
     fun I cs hI i c hic => ?_, fun d D hd j c fl hj => ?_,
-    fun d D hd hst c fl hct => structOk_sound (hD d D hd).2 hst c fl hct, hW, hR⟩
+    fun d D hd hst c fl hct => structOk_sound (hD d D hd).2 hst c fl hct, hW, hR,
+    strEntryOkT_sound hwd hstr.1,
+    fun s e d hd => arrListOk_sound (List.all_eq_true.1 hstr.2 _ (mem_of_arrListOf hd))⟩
   · have hmem := mem_of_lookupEnum _ _ _ hI
     obtain ⟨s, lv, ty, hd, hz, hs⟩ :=
       enumOk_sound cs 0 (List.all_eq_true.1 he (I, cs) hmem) i c hic

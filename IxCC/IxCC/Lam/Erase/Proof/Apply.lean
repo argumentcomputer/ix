@@ -682,7 +682,7 @@ theorem apply_sim : S.ApplySim m := by
     fun hc hp => (SimUpTo.stuck _).congr (fun k => Src.apply_other S.p k f s hc hp) (fun _ => rfl)
   cases hf with
   | lit => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
-  | str => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
+  | str | strE9 | strForm => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
   | irr => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
   | quot => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
   | unboxed => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)

@@ -340,7 +340,7 @@ def erase (p : Src.Program) (c : Src.Relevance.Checked) : Except EraseError (Pro
     .error { code := "erase-progwf",
              message := "the declarations are not structurally well formed (ProgWF)" }
   else
-  match (run I).run {} with
+  match (Erase.run I).run {} with
   | .error e => .error e
   | .ok (roots, s) =>
     let ctors := s.ctorOrder.reverse.filterMap s.ctors.get?
@@ -365,7 +365,7 @@ def eraseWithNoUnbox (noUnbox : List Src.CId) (p : Src.Program) (c : Src.Relevan
     .error { code := "erase-progwf",
              message := "the declarations are not structurally well formed (ProgWF)" }
   else
-  match (run I).run {} with
+  match (Erase.run I).run {} with
   | .error e => .error e
   | .ok (roots, s) =>
     let ctors := s.ctorOrder.reverse.filterMap s.ctors.get?

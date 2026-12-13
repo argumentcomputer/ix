@@ -581,6 +581,10 @@ private structure EraseInputAgree (I₁ I₂ : Lam.Erase.Input) : Prop where
   known : I₁.known = I₂.known
   noUnbox : I₁.noUnbox = I₂.noUnbox
   hasArray : I₁.hasArray = I₂.hasArray
+  /-- The same constants resolve to `Array.mk` (what `Lam.Erase.Input.arrayPinsOkB` reads of the
+  table, and so how an E9 string literal erases). -/
+  arrMk : ∀ c k, I₁.resolve.get? c = some (.array .mk k) ↔
+    I₂.resolve.get? c = some (.array .mk k)
   lvls : ∀ c, I₁.lvls c = I₂.lvls c
   decl_type_eq : ∀ c,
     (match I₁.decl? c with
@@ -598,12 +602,15 @@ private structure EraseInputAgree (I₁ I₂ : Lam.Erase.Input) : Prop where
 
 private theorem eraseInputAgree_of_same_consts (p q : Src.Program) (ch : Src.Relevance.Checked)
     (hconsts : p.consts = q.consts) (hknown : p.known = q.known)
-    (hArr : (Lam.Erase.Input.ofProgram p ch).hasArray = (Lam.Erase.Input.ofProgram q ch).hasArray) :
+    (hArr : (Lam.Erase.Input.ofProgram p ch).hasArray = (Lam.Erase.Input.ofProgram q ch).hasArray)
+    (hArrMk : ∀ c k, p.table.resolve.get? c = some (.array .mk k) ↔
+      q.table.resolve.get? c = some (.array .mk k)) :
     EraseInputAgree (Lam.Erase.Input.ofProgram p ch) (Lam.Erase.Input.ofProgram q ch) where
   ctors := rfl
   known := hknown
   noUnbox := rfl
   hasArray := hArr
+  arrMk := hArrMk
   lvls c := by simp [Lam.Erase.Input.lvls, Lam.Erase.Input.decl?, Lam.Erase.Input.ofProgram, hconsts]
   decl_type_eq c := by simp [Lam.Erase.Input.decl?, Lam.Erase.Input.ofProgram, hconsts]
   decl_ctor c sf lv ind cidx np nf ty := by
@@ -619,6 +626,16 @@ private theorem eraseInputAgree_of_modeLazifies {p q : Src.Program} (hPQ : Src.P
   known := hPQ.known
   noUnbox := rfl
   hasArray := hArr
+  arrMk c k := by
+    change p.table.resolveOf c = _ ↔ q.table.resolveOf c = _
+    have hr := hPQ.resolve c
+    revert hr
+    generalize p.table.resolveOf c = a
+    generalize q.table.resolveOf c = b
+    intro hr
+    cases hr with
+    | refl => exact Iff.rfl
+    | eqn => simp
   lvls c := by
     have hd := hPQ.decl? c
     simp only [Lam.Erase.Input.lvls, Lam.Erase.Input.decl?, Lam.Erase.Input.ofProgram]
@@ -680,6 +697,16 @@ private theorem eraseInputAgree_of_relRefines {p q : Src.Program} (hPQ : Src.Pro
   known := hPQ.known
   noUnbox := rfl
   hasArray := hArr
+  arrMk c k := by
+    change p.table.resolveOf c = _ ↔ q.table.resolveOf c = _
+    have hr := hPQ.resolve c
+    revert hr
+    generalize p.table.resolveOf c = a
+    generalize q.table.resolveOf c = b
+    intro hr
+    cases hr with
+    | refl => exact Iff.rfl
+    | eqn => simp
   lvls c := by
     have hd := hPQ.decl? c
     simp only [Lam.Erase.Input.lvls, Lam.Erase.Input.decl?, Lam.Erase.Input.ofProgram]
@@ -846,17 +873,110 @@ private theorem eraseInputAgree_unbox? {I₁ I₂ : Lam.Erase.Input} (h : EraseI
             rw [h1] at h1'; cases h1'
           | _ => rfl
 
+private theorem eraseInputAgree_symm {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂) :
+    EraseInputAgree I₂ I₁ where
+  ctors := h.ctors.symm
+  known := h.known.symm
+  noUnbox := h.noUnbox.symm
+  hasArray := h.hasArray.symm
+  arrMk c k := (h.arrMk c k).symm
+  lvls c := (h.lvls c).symm
+  decl_type_eq c := (h.decl_type_eq c).symm
+  decl_ctor c sf lv ind cidx np nf ty := (h.decl_ctor c sf lv ind cidx np nf ty).symm
+  decl_induct c sf lv np ni ty cs := (h.decl_induct c sf lv np ni ty cs).symm
+
+private theorem eraseInputAgree_alias {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂)
+    (c : Src.CId) : I₁.alias c = I₂.alias c := by
+  simpa [Lam.Erase.Input.ctorKey] using eraseInputAgree_ctorKey h c
+
+private theorem unboxesAt0B_of_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂)
+    {c : Src.CId} {nf : Nat} (h1 : I₁.unboxesAt0B c nf = true) : I₂.unboxesAt0B c nf = true := by
+  unfold Lam.Erase.Input.unboxesAt0B at h1 ⊢
+  split at h1
+  · rename_i heq
+    rw [(h.decl_ctor _ _ _ _ _ _ _ _).1 heq]
+    dsimp only
+    rw [← eraseInputAgree_unbox? h]
+    exact h1
+  · cases h1
+
+private theorem eraseInputAgree_unboxesAt0B {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂)
+    (c : Src.CId) (nf : Nat) : I₁.unboxesAt0B c nf = I₂.unboxesAt0B c nf :=
+  Bool.eq_iff_iff.mpr
+    ⟨unboxesAt0B_of_agree h, unboxesAt0B_of_agree (eraseInputAgree_symm h)⟩
+
+private theorem arrayPinsOkB_of_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂)
+    (h1 : I₁.arrayPinsOkB = true) : I₂.arrayPinsOkB = true := by
+  unfold Lam.Erase.Input.arrayPinsOkB at h1 ⊢
+  rw [← h.known]
+  split at h1
+  · split at h1
+    · rename_i e1 e2 e3 e4 e5
+      rw [(h.decl_ctor _ _ _ _ _ _ _ _).1 e1, (h.decl_ctor _ _ _ _ _ _ _ _).1 e2,
+        (h.decl_ctor _ _ _ _ _ _ _ _).1 e3, (h.decl_ctor _ _ _ _ _ _ _ _).1 e4,
+        (h.decl_ctor _ _ _ _ _ _ _ _).1 e5]
+      try dsimp only
+      simp only [← eraseInputAgree_ctorsOf h, ← eraseInputAgree_unbox? h,
+        ← eraseInputAgree_kept h, ← eraseInputAgree_alias h, Bool.and_eq_true] at h1 ⊢
+      refine ⟨h1.1, ?_⟩
+      have hres := h1.2
+      split at hres
+      · rename_i er
+        rw [(h.arrMk _ _).1 er]
+      · cases hres
+    · cases h1
+  · cases h1
+
+private theorem eraseInputAgree_strArrB {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂) :
+    I₁.strArrB = I₂.strArrB := by
+  have hp : I₁.arrayPinsOkB = I₂.arrayPinsOkB := Bool.eq_iff_iff.mpr
+    ⟨arrayPinsOkB_of_agree h, arrayPinsOkB_of_agree (eraseInputAgree_symm h)⟩
+  simp only [Lam.Erase.Input.strArrB, Lam.Erase.Input.wordUnboxAtB, h.hasArray, h.known, hp,
+    eraseInputAgree_unboxesAt0B h]
+/-- `Lam.Erase.eraseValWith` on a constructor value, by the constructor's declaration. -/
+private theorem eraseValWith_con (I : Lam.Erase.Input) (str : String → Option Lam.Val)
+    (c : Src.CId) (ls : Src.Levels) (ps : List Src.Slot) (fs : List Src.Value) :
+    Lam.Erase.eraseValWith I str (.con c ls ps fs) =
+      match I.decl? c with
+      | some (.quot .ctor ..) => Lam.Erase.eraseNthWith I str 0 fs
+      | some (.ctor _ _ ind _ _ _ _) =>
+        match I.unbox? ind (Src.Profile.normalize (Src.profileOf ls) (I.lvls c)) with
+        | some j => Lam.Erase.eraseNthWith I str j fs
+        | none =>
+          if I.hasArray && I.known.arrayMk == some c then
+            match fs with
+            | [] => none
+            | [_] =>
+              if ls == [0] then
+                match I.known.listNil, I.known.listCons with
+                | some cNil, some cCons =>
+                  (Lam.Erase.eraseNthWith I str 0 fs).bind fun l' =>
+                    (Lam.Val.asList (.src cNil) (.src cCons) l').map (.con .arr)
+                | _, _ => none
+              else none
+            | _ :: _ :: _ => none
+          else (Lam.Erase.eraseKeptWith I str c
+              (Src.Profile.normalize (Src.profileOf ls) (I.lvls c)) 0 fs).map (.con (I.ctorKey c))
+      | _ => none := by
+  cases fs with
+  | nil => rfl
+  | cons a rest =>
+    cases rest with
+    | nil => rfl
+    | cons b rest' => rfl
+
 mutual
 
-private theorem eraseVal_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂) :
-    ∀ v : Src.Value, Lam.Erase.eraseVal I₁ v = Lam.Erase.eraseVal I₂ v
-  | .lit _ => by rw [Lam.Erase.eraseVal, Lam.Erase.eraseVal]
-  | .str _ => by rw [Lam.Erase.eraseVal, Lam.Erase.eraseVal]
-  | .irr .. => by rw [Lam.Erase.eraseVal, Lam.Erase.eraseVal]
-  | .clo .. => by rw [Lam.Erase.eraseVal, Lam.Erase.eraseVal]
-  | .pap .. => by rw [Lam.Erase.eraseVal, Lam.Erase.eraseVal]
+private theorem eraseValWith_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂)
+    (str : String → Option Lam.Val) :
+    ∀ v : Src.Value, Lam.Erase.eraseValWith I₁ str v = Lam.Erase.eraseValWith I₂ str v
+  | .lit _ => rfl
+  | .str _ => rfl
+  | .irr .. => rfl
+  | .clo .. => rfl
+  | .pap .. => rfl
   | .con c ls ps fs => by
-    rw [Lam.Erase.Proof.eraseVal_con, Lam.Erase.Proof.eraseVal_con, h.lvls c]
+    rw [eraseValWith_con, eraseValWith_con, h.lvls c]
     cases h1 : I₁.decl? c with
     | none =>
       cases h2 : I₂.decl? c with
@@ -880,9 +1000,9 @@ private theorem eraseVal_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgre
         dsimp only
         rw [eraseInputAgree_unbox? h ind]
         cases I₂.unbox? ind _ with
-        | some j => exact eraseNth_agree h j fs
+        | some j => exact eraseNthWith_agree h str j fs
         | none =>
-          have hN := eraseNth_agree h 0 fs
+          have hN := eraseNthWith_agree h str 0 fs
           dsimp only
           rw [h.hasArray, h.known]
           split
@@ -891,7 +1011,7 @@ private theorem eraseVal_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgre
             · dsimp only
               rw [hN]
             · rfl
-          · rw [eraseKept_agree h c _ 0 fs, eraseInputAgree_ctorKey h c]
+          · rw [eraseKeptWith_agree h str c _ 0 fs, eraseInputAgree_ctorKey h c]
       | quot k lv ty =>
         cases k with
         | ctor =>
@@ -904,7 +1024,7 @@ private theorem eraseVal_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgre
             cases d2 with
             | quot k2 _ _ =>
               cases k2 with
-              | ctor => exact eraseNth_agree h 0 fs
+              | ctor => exact eraseNthWith_agree h str 0 fs
               | _ => cases hq
             | _ => cases hq
         | _ =>
@@ -938,34 +1058,51 @@ private theorem eraseVal_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgre
             | _ => rfl
           | _ => rfl
 
-private theorem eraseKept_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂)
-    (c : Src.CId) (q : Src.Profile) :
+private theorem eraseKeptWith_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂)
+    (str : String → Option Lam.Val) (c : Src.CId) (q : Src.Profile) :
     ∀ (i : Nat) (fs : List Src.Value),
-      Lam.Erase.eraseKept I₁ c q i fs = Lam.Erase.eraseKept I₂ c q i fs
-  | _, [] => by rw [Lam.Erase.eraseKept, Lam.Erase.eraseKept]
+      Lam.Erase.eraseKeptWith I₁ str c q i fs = Lam.Erase.eraseKeptWith I₂ str c q i fs
+  | _, [] => rfl
   | i, v :: vs => by
-    rw [Lam.Erase.eraseKept, Lam.Erase.eraseKept, eraseKept_agree h c q (i + 1) vs,
-      eraseInputAgree_kept h c q i, eraseVal_agree h v]
+    rw [Lam.Erase.eraseKeptWith, Lam.Erase.eraseKeptWith, eraseKeptWith_agree h str c q (i + 1) vs,
+      eraseInputAgree_kept h c q i, eraseValWith_agree h str v]
 
-private theorem eraseNth_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂) :
+private theorem eraseNthWith_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂)
+    (str : String → Option Lam.Val) :
     ∀ (j : Nat) (fs : List Src.Value),
-      Lam.Erase.eraseNth I₁ j fs = Lam.Erase.eraseNth I₂ j fs
-  | _, [] => by rw [Lam.Erase.eraseNth, Lam.Erase.eraseNth]
-  | 0, v :: _ => by rw [Lam.Erase.eraseNth, Lam.Erase.eraseNth, eraseVal_agree h v]
-  | j + 1, _ :: vs => by rw [Lam.Erase.eraseNth, Lam.Erase.eraseNth, eraseNth_agree h j vs]
+      Lam.Erase.eraseNthWith I₁ str j fs = Lam.Erase.eraseNthWith I₂ str j fs
+  | _, [] => rfl
+  | 0, v :: _ => eraseValWith_agree h str v
+  | j + 1, _ :: vs => eraseNthWith_agree h str j vs
 
 end
 
+/-- Agreeing erasure inputs erase each string literal alike (`Lam.Erase.Input.strImage`). -/
+private theorem eraseInputAgree_strImage {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂)
+    (s : String) : I₁.strImage s = I₂.strImage s := by
+  simp only [Lam.Erase.Input.strImage, Lam.Erase.Input.pinProg, h.known,
+    eraseInputAgree_strArrB h, eraseValWith_agree h]
+
+private theorem eraseVal_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂)
+    (v : Src.Value) : Lam.Erase.eraseVal I₁ v = Lam.Erase.eraseVal I₂ v := by
+  have hs : I₁.strImage = I₂.strImage := funext (eraseInputAgree_strImage h)
+  show Lam.Erase.eraseValWith I₁ I₁.strImage v = Lam.Erase.eraseValWith I₂ I₂.strImage v
+  rw [hs]
+  exact eraseValWith_agree h _ v
+
 /-- Replacing `P.table` by a table with the same native-array flag (`hasArray`: whether the
-table holds an `.array` entry, which decides how `Array.mk` values erase) leaves
+table holds an `.array` entry, which decides how `Array.mk` values erase) and the same `Array.mk`
+resolutions (which, with the pins, decide how an E9 string literal erases) leaves
 `Lam.Erase.eraseVal` completely unchanged. -/
 theorem eraseVal_ofTable (P : Src.Program) (t : Src.Table) (ch : Src.Relevance.Checked)
     (hArr : (Lam.Erase.Input.ofProgram { P with table := t } ch).hasArray =
       (Lam.Erase.Input.ofProgram P ch).hasArray)
+    (hArrMk : ∀ c k, t.resolve.get? c = some (.array .mk k) ↔
+      P.table.resolve.get? c = some (.array .mk k))
     (v : Src.Value) :
     Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram { P with table := t } ch) v =
       Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram P ch) v :=
-  eraseVal_agree (eraseInputAgree_of_same_consts { P with table := t } P ch rfl rfl hArr) v
+  eraseVal_agree (eraseInputAgree_of_same_consts { P with table := t } P ch rfl rfl hArr hArrMk) v
 
 mutual
 
@@ -977,11 +1114,13 @@ theorem eraseVal_modeLazifies {p q : Src.Program} (hPQ : Src.Program.ModeLazifie
     ∀ {v v' : Src.Value}, Src.ValModeEq p q v v' →
       Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram p ch) v =
         Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram q ch) v'
-  | _, _, .lit _ => by rw [Lam.Erase.eraseVal, Lam.Erase.eraseVal]
-  | _, _, .str _ => by rw [Lam.Erase.eraseVal, Lam.Erase.eraseVal]
-  | _, _, .irr .. => by rw [Lam.Erase.eraseVal, Lam.Erase.eraseVal]
-  | _, _, .clo .. => by rw [Lam.Erase.eraseVal, Lam.Erase.eraseVal]
-  | _, _, .pap .. => by rw [Lam.Erase.eraseVal, Lam.Erase.eraseVal]
+  | _, _, .lit _ => by rw [Lam.Erase.eraseVal_eq_lit, Lam.Erase.eraseVal_eq_lit]
+  | _, _, .str s => by
+    rw [Lam.Erase.eraseVal_eq_str, Lam.Erase.eraseVal_eq_str]
+    exact eraseInputAgree_strImage (eraseInputAgree_of_modeLazifies hPQ ch hArr) s
+  | _, _, .irr .. => by rw [Lam.Erase.eraseVal_eq_irr, Lam.Erase.eraseVal_eq_irr]
+  | _, _, .clo .. => by rw [Lam.Erase.eraseVal_eq_clo, Lam.Erase.eraseVal_eq_clo]
+  | _, _, .pap .. => by rw [Lam.Erase.eraseVal_eq_pap, Lam.Erase.eraseVal_eq_pap]
   | _, _, .con c ls _ hfs => by
     rw [eraseVal_agree (eraseInputAgree_of_modeLazifies hPQ ch hArr)]
     rw [Lam.Erase.Proof.eraseVal_con, Lam.Erase.Proof.eraseVal_con]
@@ -1021,7 +1160,7 @@ private theorem eraseKept_modeLazifies {p q : Src.Program} (hPQ : Src.Program.Mo
         Lam.Erase.eraseKept (Lam.Erase.Input.ofProgram q ch) c prof i fs'
   | _, _, _, .nil => rfl
   | i, _, _, .cons hv hrest => by
-    rw [Lam.Erase.eraseKept, Lam.Erase.eraseKept,
+    rw [Lam.Erase.eraseKept_eq_cons, Lam.Erase.eraseKept_eq_cons,
       eraseKept_modeLazifies hPQ ch hArr c prof (i + 1) hrest]
     have hval : Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram q ch) _ =
         Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram q ch) _ :=
@@ -1037,11 +1176,11 @@ private theorem eraseNth_modeLazifies {p q : Src.Program} (hPQ : Src.Program.Mod
         Lam.Erase.eraseNth (Lam.Erase.Input.ofProgram q ch) j fs'
   | _, _, _, .nil => rfl
   | 0, _, _, .cons hv _ => by
-    rw [Lam.Erase.eraseNth, Lam.Erase.eraseNth]
+    rw [Lam.Erase.eraseNth_eq_zero, Lam.Erase.eraseNth_eq_zero]
     exact (eraseVal_agree (eraseInputAgree_of_modeLazifies hPQ ch hArr) _).symm.trans
       (eraseVal_modeLazifies hPQ ch hArr hv)
   | j + 1, _, _, .cons _ hrest => by
-    rw [Lam.Erase.eraseNth, Lam.Erase.eraseNth]
+    rw [Lam.Erase.eraseNth_eq_succ, Lam.Erase.eraseNth_eq_succ]
     exact eraseNth_modeLazifies hPQ ch hArr j hrest
 
 end
@@ -1083,11 +1222,14 @@ theorem srcInputObs_pullback_valIrrSim {p q : Src.Program} (hPQ : Src.Program.Re
       Src.ValIrrSim p q v v' →
       srcInputObs q ch v' = some o →
       srcInputObs p ch v = some o
-  | _, _, _, .irr_right .., h => by simp [srcInputObs, Lam.Erase.eraseVal, Lam.Erase.Proof.obsV] at h
+  | _, _, _, .irr_right .., h => by simp [srcInputObs, Lam.Erase.eraseVal_eq_irr, Lam.Erase.Proof.obsV] at h
   | _, _, _, .lit n, h => h
-  | _, _, _, .str s, h => h
-  | _, _, _, .clo .., h => by simp [srcInputObs, Lam.Erase.eraseVal] at h
-  | _, _, _, .pap .., h => by simp [srcInputObs, Lam.Erase.eraseVal] at h
+  | _, _, _, .str s, h => by
+    unfold srcInputObs at h ⊢
+    rw [eraseVal_agree (eraseInputAgree_of_relRefines hPQ ch hArr)]
+    exact h
+  | _, _, _, .clo .., h => by simp [srcInputObs, Lam.Erase.eraseVal_eq_clo] at h
+  | _, _, _, .pap .., h => by simp [srcInputObs, Lam.Erase.eraseVal_eq_pap] at h
   | .con c ls _ fs, .con _ _ _ fs', _, .con _ _ _ hfs, h => by
     unfold srcInputObs at h ⊢
     rw [eraseVal_agree (eraseInputAgree_of_relRefines hPQ ch hArr)]
@@ -1158,10 +1300,10 @@ private theorem eraseKept_obs_pullback_valIrrSim {p q : Src.Program}
       ∃ ws, Lam.Erase.eraseKept (Lam.Erase.Input.ofProgram q ch) c prof i fs = some ws ∧
         Lam.Erase.Proof.obsList ws = some os
   | _, _, _, ws', os, .nil, h, hos => by
-    rw [Lam.Erase.eraseKept] at h ⊢
+    rw [Lam.Erase.eraseKept_eq_nil] at h ⊢
     exact ⟨ws', h, hos⟩
   | i, v :: vs, v' :: vs', ws', os, .cons hv hrest, h, hos => by
-    rw [Lam.Erase.eraseKept] at h ⊢
+    rw [Lam.Erase.eraseKept_eq_cons] at h ⊢
     simp only [bind, Option.bind, pure] at h ⊢
     cases htail : Lam.Erase.eraseKept (Lam.Erase.Input.ofProgram q ch) c prof (i + 1) vs' with
     | none => rw [htail] at h; cases h
@@ -1212,14 +1354,14 @@ private theorem eraseNth_obs_pullback_valIrrSim {p q : Src.Program}
       Src.ValsIrrSim p q fs fs' →
       (Lam.Erase.eraseNth (Lam.Erase.Input.ofProgram q ch) j fs').bind Lam.Erase.Proof.obsV = some o →
       (Lam.Erase.eraseNth (Lam.Erase.Input.ofProgram q ch) j fs).bind Lam.Erase.Proof.obsV = some o
-  | _, _, _, _, .nil, h => by simp [Lam.Erase.eraseNth] at h
+  | _, _, _, _, .nil, h => by simp [Lam.Erase.eraseNth_eq_nil] at h
   | 0, _, _, _, .cons hv _, h => by
-    rw [Lam.Erase.eraseNth] at h ⊢
+    rw [Lam.Erase.eraseNth_eq_zero] at h ⊢
     have hp := srcInputObs_pullback_valIrrSim hPQ ch hArr hv h
     unfold srcInputObs at hp
     rwa [eraseVal_agree (eraseInputAgree_of_relRefines hPQ ch hArr)] at hp
   | j + 1, _, _, _, .cons _ hrest, h => by
-    rw [Lam.Erase.eraseNth] at h ⊢
+    rw [Lam.Erase.eraseNth_eq_succ] at h ⊢
     exact eraseNth_obs_pullback_valIrrSim hPQ ch hArr j hrest h
 
 end
@@ -1270,20 +1412,23 @@ end
 
 /-- **Grounded bridge hook for `Table.ofCert`**: whenever `{ P with table }` simulates every
 terminating `Src.run P` with the exact same `Src.Value`, and `table` has the same native-array
-flag as `P.table` (`hasArray`, which decides how `Array.mk` values erase),
+flag as `P.table` (`hasArray`, which decides how `Array.mk` values erase) and the same `Array.mk`
+resolutions (which, with the pins, decide how an E9 string literal erases),
 `TableRefines P { P with table }` holds automatically (`readback` ignores `table`, and
-`srcInputObs` reads it only through that flag). -/
+`srcInputObs` reads it only through those two). -/
 theorem tableRefines_of_run_eq {P : Src.Program} {table : Src.Table}
     (hrun : ∀ (root : Src.CId) (args : List Src.Value) (k : Nat) (v : Src.Value),
       Src.run P k root args = .ok v →
       ∃ k', Src.run { P with table } k' root args = .ok v)
     (hArr : ∀ ch, (Lam.Erase.Input.ofProgram { P with table } ch).hasArray =
-      (Lam.Erase.Input.ofProgram P ch).hasArray) :
+      (Lam.Erase.Input.ofProgram P ch).hasArray)
+    (hArrMk : ∀ c k, table.resolve.get? c = some (.array .mk k) ↔
+      P.table.resolve.get? c = some (.array .mk k)) :
     TableRefines P { P with table } where
   forward root args k v h := by
     obtain ⟨k', hk'⟩ := hrun root args k v h
     refine ⟨k', v, hk', fun keep => readback_ofTable P table keep v, fun ch => ?_⟩
-    simp only [srcInputObs, eraseVal_ofTable P table ch (hArr ch)]
+    simp only [srcInputObs, eraseVal_ofTable P table ch (hArr ch) hArrMk]
 
 /-- Non-stuckness of the post-install program on `(root, args)`. -/
 def InstalledNotStuck (cfg : Config) (P : Src.Program) (c : Cert)

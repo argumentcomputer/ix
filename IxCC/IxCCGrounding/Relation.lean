@@ -281,8 +281,11 @@ inductive RelVS (strict : Bool) (M : Model V env) (p : Program) (κ : CId → KK
     (S : CId → Prop) (Ok : CId → Levels → Prop) : Value → V → Prop
   | lit {n : Nat} {X : V} {φ : LevelParam → Nat} {ρ : BVarIdx → V} :
       Denotes M.cval env φ ρ (litE n) X → RelVS strict M p κ lpsOf S Ok (.lit n) X
+  /-- a string literal: its constructor form (E9), where it has one, is related to the same element -/
   | str {s : String} {X : V} {φ : LevelParam → Nat} {ρ : BVarIdx → V} :
-      Denotes M.cval env φ ρ (.lit (.strVal s)) X → RelVS strict M p κ lpsOf S Ok (.str s) X
+      Denotes M.cval env φ ρ (.lit (.strVal s)) X →
+      (∀ e, p.strExpand? s = some e → RelVS strict M p κ lpsOf S Ok e X) →
+      RelVS strict M p κ lpsOf S Ok (.str s) X
   | con {c : CId} {ls : Levels} {ps : List Slot} {fs : List Value} {φ : LevelParam → Nat}
       {cvC : ConstantVal .anon} {np nf : Nat} {Ps Fs : List V} {ρ σ : BVarIdx → V} {R : KExpr} :
       S c → LvAt φ (lpsOf c) ls → env.find? (κ c) = some (.ctorInfo cvC np nf) →
@@ -297,7 +300,7 @@ inductive RelVS (strict : Bool) (M : Model V env) (p : Program) (κ : CId → KK
       LvAt φ lps ls →
       (∀ (XA x : V), Denotes M.cval env φ ρk A XA → x ∈ˢ XA → RelEnvS strict M p κ lpsOf S Ok φ ρ σ ρk) →
       CtxSat M φ Γ ρk →
-      RunsS strict M κ Ok lps ls φ σ Γ (.lam b dom body) (.lam A B m) → ConstsIn S (.lam b dom body) →
+      RunsS strict M κ Ok lps ls φ σ Γ (.lam b dom body) (.lam A B m) → TermIn p S (.lam b dom body) →
       Denotes M.cval env φ ρk (.lam A B m) X → RelVS strict M p κ lpsOf S Ok (.clo b dom body ρ ls) X
   | pap {h : IxCC.Src.Head} {ls : Levels} {args : List Slot} {φ : LevelParam → Nat} {k : KKey}
       {T : KExpr} {As : List V} {ρ σ : BVarIdx → V} {R : KExpr} :
@@ -319,7 +322,7 @@ inductive RelSlotS (strict : Bool) (M : Model V env) (p : Program) (κ : CId →
   | name {t : Term} {ρ : IxCC.Src.Env} {ls : Levels} {φ : LevelParam → Nat} {lps : List Nat}
       {Γ : List KExpr} {σ : Sig} {ρk : BVarIdx → V} {e : KExpr} {X : V} :
       LvAt φ lps ls → RelEnvS strict M p κ lpsOf S Ok φ ρ σ ρk → CtxSat M φ Γ ρk →
-      RunsS strict M κ Ok lps ls φ σ Γ t e → ConstsIn S t → Denotes M.cval env φ ρk e X →
+      RunsS strict M κ Ok lps ls φ σ Γ t e → TermIn p S t → Denotes M.cval env φ ρk e X →
       RelSlotS strict M p κ lpsOf S Ok (.name t ρ ls) X
 
 /-- **The environment relation under a substitution**: a slot whose variable stands for a kernel
@@ -372,7 +375,7 @@ mutual
 theorem RelVS.lax {v : Value} {X : V} :
     RelVS md M p κ lpsOf S Ok v X → RelV M p κ lpsOf S Ok v X
   | .lit h => .lit h
-  | .str h => .str h
+  | .str h he => .str h (fun e hs => (he e hs).lax)
   | .con h1 h2 h3 h4 h5 hps hfs hf ho => .con h1 h2 h3 h4 h5 hps.lax hfs.lax hf ho
   | .clo hl he hc hr hcs hd => .clo hl (fun XA x hA hx => (he XA x hA hx).lax) hc hr.lax hcs hd
   | .pap hh hs hf => .pap hh hs.lax hf
@@ -404,6 +407,31 @@ theorem RelVsS.lax {vs : List Value} {Xs : List V} :
 end
 
 end Lax
+
+/-- **E9's meaning at a literal**, at strictness `strict`: its constructor form, where it has
+one, is related to what the literal denotes. -/
+def StrFactS (strict : Bool) (M : Model V env) (p : Program) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (S : CId → Prop) (Ok : CId → Levels → Prop) (s : String) : Prop :=
+  ∀ φ ρ X, Denotes M.cval env φ ρ (.lit (.strVal s)) X → ∀ e, p.strExpand? s = some e →
+    RelVS strict M p κ lpsOf S Ok e X
+
+/-- `StrFactS` at `strict = false`. -/
+abbrev StrFact (M : Model V env) := StrFactS false M
+
+/-- A related value's constructor form (E9), as projections and recursors read it, is related to the
+same element, at either strictness. -/
+theorem relV_ctorForm {md : Bool} {M : Model V env} {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop} {v : Value} {X : V}
+    (h : RelVS md M p κ lpsOf S Ok v X) : RelVS md M p κ lpsOf S Ok (p.ctorForm v) X := by
+  cases v with
+  | str s =>
+    cases h with
+    | str hd he =>
+      simp only [Program.ctorForm]
+      cases hs : p.strExpand? s with
+      | none => exact .str hd he
+      | some e => exact he e hs
+  | _ => exact h
 
 end Sem
 

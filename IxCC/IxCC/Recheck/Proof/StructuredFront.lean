@@ -602,9 +602,10 @@ mutual
 theorem lamEraseVR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalId → Prop} :
     ∀ {v : Src.Value} {v' : Lam.Val}, Lam.Erase.Proof.VR I G v v' →
       (Lam.Erase.eraseVal I v).bind lamBoxObs = lamBoxObs v'
-  | _, _, .lit => by rw [Lam.Erase.eraseVal]; rfl
-  | _, _, .str => by rw [Lam.Erase.eraseVal]; rfl
-  | _, _, .irr => by rw [Lam.Erase.eraseVal]; rfl
+  | _, _, .lit => by rw [Lam.Erase.eraseVal_eq_lit]; rfl
+  | _, _, hv@(.str _) | _, _, hv@(.strE9 _ _) | _, _, hv@(.strForm _ _ _ _) => by
+    rw [Lam.Erase.Proof.eraseVal_str_of_vr hv]; rfl
+  | _, _, .irr => by rw [Lam.Erase.eraseVal_eq_irr]; rfl
   | _, _, .quot hd ha => by
     rw [Lam.Erase.Proof.eraseVal_con, hd]
     exact lamEraseVR_boxObs ha
@@ -668,16 +669,16 @@ theorem lamEraseVR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalId �
       have h2 := asList_bind_lamBoxObsList hp.cNil hp.cCons l''
       simp only [Option.bind_some, ← h2]
       cases Lam.Val.asList (.src hp.cNil) (.src hp.cCons) l'' <;> simp [lamBoxObs]
-  | _, _, .clo .. => by rw [Lam.Erase.eraseVal]; rfl
-  | _, _, .pap .. => by rw [Lam.Erase.eraseVal]; rfl
+  | _, _, .clo .. => by rw [Lam.Erase.eraseVal_eq_clo]; rfl
+  | _, _, .pap .. => by rw [Lam.Erase.eraseVal_eq_pap]; rfl
 
 theorem lamEraseKeptR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalId → Prop} :
     ∀ {c : Src.CId} {i : Nat} {fs : List Src.Value} {fs' : List Lam.Val},
       Lam.Erase.Proof.KeptR I G c i fs fs' → ∀ {q : Src.Profile},
       (Lam.Erase.eraseKept I c q i fs).bind lamBoxObsList = lamBoxObsList fs'
-  | _, _, _, _, .nil, _ => by rw [Lam.Erase.eraseKept]; rfl
+  | _, _, _, _, .nil, _ => by rw [Lam.Erase.eraseKept_eq_nil]; rfl
   | c, i, _, _, .kept hk hv hr, q => by
-    rw [Lam.Erase.eraseKept]
+    rw [Lam.Erase.eraseKept_eq_cons]
     have hk' : I.kept c q i = true := by rw [Lam.Erase.Input.kept_prof]; exact hk
     have ih := lamEraseKeptR_boxObs hr (q := q)
     have hvo := lamEraseVR_boxObs hv
@@ -703,7 +704,7 @@ theorem lamEraseKeptR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalI
         rw [← hvo, ← ih]
         simp [lamBoxObsList]
   | c, i, _, _, .drop hk _ hr, q => by
-    rw [Lam.Erase.eraseKept]
+    rw [Lam.Erase.eraseKept_eq_cons]
     have hk' : I.kept c q i = false := by rw [Lam.Erase.Input.kept_prof]; exact hk
     have ih := lamEraseKeptR_boxObs hr (q := q)
     cases hrest : Lam.Erase.eraseKept I c q (i + 1) _ with
@@ -1510,10 +1511,16 @@ theorem srcObs_of_readbackAll_nat {f : FrontFir} {v : Src.Value} {n : Nat}
   rw [srcReadbackAll_eq_nat_iff.mp hrb]
   rfl
 
+/-- A `bytes` readback is a string literal; where E9 does not read that literal as its
+constructor form, its observation through erasure is the same bytes. -/
 theorem srcObs_of_readbackAll_bytes {f : FrontFir} {v : Src.Value} {bs : List UInt8}
-    (hrb : Src.readbackAll f.src v = some (.bytes bs)) : f.srcObs v = some (.bytes bs) := by
+    (hrb : Src.readbackAll f.src v = some (.bytes bs))
+    (hE9 : ∀ s, v = .str s →
+      (Lam.Erase.Input.ofProgram f.src f.checked).pinProg.strExpand? s = none) :
+    f.srcObs v = some (.bytes bs) := by
   obtain ⟨s, rfl, hs⟩ := srcReadbackAll_eq_bytes_iff.mp hrb
-  rw [← hs]
+  rw [← hs, FrontFir.srcObs,
+    Lam.Erase.Proof.eraseVal_str_of_vr (G := fun _ _ => True) (.str (hE9 s rfl))]
   rfl
 
 /-! ### Structured First-Order Argument Relation -/
@@ -1540,9 +1547,12 @@ theorem StructuredVal.nat (f : FrontFir) (n : Nat) :
     StructuredVal f (.lit n) (.lit (.nat n)) :=
   ⟨.lit (.nat n), by simp [Anf.isFirstOrderVal], fun _ => by simp only [Anf.lamOfFO]; exact .lit, .lit (.nat n)⟩
 
-theorem StructuredVal.str (f : FrontFir) (s : String) :
+/-- A string literal E9 does not read as its constructor form is aligned with itself. -/
+theorem StructuredVal.str (f : FrontFir) (s : String)
+    (hs : (Lam.Erase.Input.ofProgram f.src f.checked).pinProg.strExpand? s = none) :
     StructuredVal f (.str s) (.lit (.str s)) :=
-  ⟨.lit (.str s), by simp [Anf.isFirstOrderVal], fun _ => by simp only [Anf.lamOfFO]; exact .str, .lit (.str s)⟩
+  ⟨.lit (.str s), by simp [Anf.isFirstOrderVal], fun _ => by simp only [Anf.lamOfFO]; exact .str hs,
+    .lit (.str s)⟩
 
 /-- A structured first-order argument list aligned across `Src`, `Lam`, `Anf`, and `Fir`
 for a `FrontFir` artifact `f`. -/
@@ -1577,9 +1587,10 @@ theorem StructuredArgs.cons_nat {f : FrontFir} {srcArgs : List Src.Value} {firAr
   StructuredArgs.cons (.nat f n) hrest
 
 theorem StructuredArgs.cons_str {f : FrontFir} {srcArgs : List Src.Value} {firArgs : List Fir.Val}
-    (s : String) (hrest : StructuredArgs f srcArgs firArgs) :
+    (s : String) (hs : (Lam.Erase.Input.ofProgram f.src f.checked).pinProg.strExpand? s = none)
+    (hrest : StructuredArgs f srcArgs firArgs) :
     StructuredArgs f (.str s :: srcArgs) (.lit (.str s) :: firArgs) :=
-  StructuredArgs.cons (.str f s) hrest
+  StructuredArgs.cons (.str f s hs) hrest
 
 private theorem lamForall2_append {α β : Type} {R : α → β → Prop}
     {xs₁ xs₂ : List α} {ys₁ ys₂ : List β}

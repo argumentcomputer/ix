@@ -822,7 +822,7 @@ theorem eraseVal_enum_levels (I : IxCC.Lam.Erase.Input) {c : CId} (h : I.lvls c 
     (ls : Levels) :
     IxCC.Lam.Erase.eraseVal I (.con c ls [] []) = IxCC.Lam.Erase.eraseVal I (.con c [] [] []) := by
   have hq : ∀ prof : Profile, Profile.normalize prof 0 = [] := fun _ => rfl
-  simp only [IxCC.Lam.Erase.eraseVal, h, hq]
+  simp only [IxCC.Lam.Erase.eraseVal_eq_con, h, hq]
 
 /-- The view at a root read back as `Nat` (or not read back) accepts every value of
 shape `nat`. -/

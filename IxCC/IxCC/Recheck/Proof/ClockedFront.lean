@@ -632,7 +632,7 @@ theorem erase_spec_internal {p : Src.Program} {ch : Src.Relevance.Checked} {L : 
           · simp only [hpins, Bool.false_eq_true, ↓reduceIte] at e
             exact ((Lam.Erase.Proof.Sound.decline_bind (Q := fun _ _ => False) _ _ _ e).2
               (fun _ _ => True) fun _ _ _ => trivial).elim
-        · simp only [hha, Bool.false_eq_true, ↓reduceIte, pure_bind] at e
+        · simp only [hha, Bool.false_eq_true, ↓reduceIte] at e
           exact hbody {} (Lam.Erase.Proof.CtorsOnly.refl {}) e
       unfold Lam.Erase.run at hrun
       dsimp only at hrun

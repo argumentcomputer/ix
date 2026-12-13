@@ -1,5 +1,6 @@
 import IxCCTests.Src.Rules
 import IxCCTests.Src.Table
+import IxCCTests.Src.SharedTerms
 import IxCCTests.Src.Runs
 import IxCCTests.Src.Differential
 import IxCCTests.Src.Pins

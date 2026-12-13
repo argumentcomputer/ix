@@ -379,7 +379,7 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
   | .error e => expect a (e.code == "shape.decode") s!"format 2: a trailer without its shape certificate is refused (got {e.render})"
   | .ok _ => expect a false "format 2: a trailer without its shape certificate was accepted"
   let fibEmptyShape ← restampPayload fibCertBytes fun p =>
-    { p with shapeBytes := Shape.Codec.encode ⟨[], [], [], [], []⟩ }
+    { p with shapeBytes := Shape.Codec.encode { insts := [], enums := [], datas := [] } }
   expect a (!(Exe.Cert.verifyExeBytesCertified .grounded fibEmptyShape).isOk)
     "format 2: a tampered (empty) shape certificate is refused"
   expect a (!(Exe.Cert.verifyExeBytesCertified .shaped fibEmptyShape).isOk)

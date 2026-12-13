@@ -137,7 +137,8 @@ theorem allPK_of_checkArr {p : Program} {κ : CId → KKey} {lpsOf : CId → Lis
     (wordFires_of_factsOnly hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)
     (arrayFires_of_facts hLN.core hG.natBasis hAF
       (listCtors_of_check (listCtors_of_checkBigNat hchk)) hOkArr)
-    (limbFires_of_noLimb (noLimb_of_check hnl)))
+    (limbFires_of_noLimb (noLimb_of_check hnl))
+    (strLitsB_sound (strLits_of_checkBigNat hchk) fun _ => hOkArr))
 
 end AllPA
 

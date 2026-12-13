@@ -1,6 +1,7 @@
 import IxCC.Ground.PipelineT
 import IxCC.Ground.ArrayLtRecord
 import IxCC.Ground.ExtRead
+import IxCC.Ground.StrRead
 
 /-!
 # The trap-free grounding hooks (`IxCC.Exe.CertTrapFree`)
@@ -12,10 +13,11 @@ about the same source program and root. Acceptance gives the claim's grounding o
 the source never traps at root 0 (`IxCC.Correct.groundShapeCheckSrcATB_sound`,
 `IxCC.Correct.groundShapeCheckStdinATB_sound`). These are the grounded level's hooks on the array
 routes: `trapFreeZ` and `trapFreeRcF` (`Check.groundedFor`, `Compile.checkGroundReplayT`),
-`trapFreeStdin` (`Exe.Cert.checkArtifactGroundedBytesRc`) and `trapFreeAExt` (the array
-data-result gate). The scalar route needs none: its shape check already excludes a trap. What a
-hook accepts, the array grounding without the trap-free decisions accepts (`trapFreeZ_A`,
-`trapFreeRcF_A`, `trapFreeStdin_A`, `trapFreeAExt_R`).
+`trapFreeStdin` (`Exe.Cert.checkArtifactGroundedBytesRc`), `trapFreeAExt` (the array
+data-result gate) and `trapFreeAStr` (the `String`-result gate). The scalar route needs none: its
+shape check already excludes a trap. What a hook accepts, the array grounding without the
+trap-free decisions accepts (`trapFreeZ_A`, `trapFreeRcF_A`, `trapFreeStdin_A`, `trapFreeAExt_R`,
+`trapFreeAStr_R`).
 
 **The in-range record is untrusted data.** `k'` is the kernel's acceptance (`KernelFront.accept`)
 of the closure's environment with the records of an extra Ixon environment added
@@ -167,6 +169,47 @@ def trapFreeAExt (record : ByteArray) (thm : Ixon.Address) (inp : Recheck.Input)
   let k' ← trapFreeKernel inp.env inp.program record
   groundCheckAExtResRTB inp.kernel k' src ann n target I T ty0 thm
 
+/-- **The `String`-result grounding, trap-free**: `groundCheckAStrRes`, and `trapFreeOn` the
+closure it grounds (the root's closure seeded with `String.ofByteArray` and the constructors a
+`ByteArray` is built from, as `groundCheckAStrRes` builds it). -/
+def groundCheckAStrResT (k : Src.KernelFront.Kernel) (src : Src.Program)
+    (ann : Src.Relevance.Ann) (n : Nat) (target : Ixon.Address)
+    (ltKeys : List (Src.CId × Ixon.Address)) : Except String Unit :=
+  match groundCheckAStrRes k src ann n target with
+  | .error e => .error e
+  | .ok () =>
+    match src.roots.head? with
+    | none => .error "noRoot"
+    | some (_, root) =>
+      match strResIds? src root with
+      | none => .error "strResIds: root 0's declared result is not the String of the pinned \
+          String.ofByteArray"
+      | some (_, ofBA, baTy) =>
+        match extSchemaOf? src baTy with
+        | none => .error "strSchema: the program has no schema for String.ofByteArray's field 0"
+        | some sch =>
+          let Sl := IxCC.Grounding.slWithArraysP src
+            (closureOfExt src root (ofBA :: resultSeeds src sch .byteArray))
+          trapFreeOn k src ltKeys Sl
+
+/-- **The `String`-result grounding with its reading on `k`, trap-free on `k'`**, for the same
+source program and root: `groundCheckAStrResR` on `k`, then `groundCheckAStrResT` on `k'`. -/
+def groundCheckAStrResRTB (k k' : Src.KernelFront.Kernel) (src : Src.Program)
+    (ann : Src.Relevance.Ann) (n : Nat) (target : Ixon.Address) (I : Lam.Erase.Input)
+    (T : List Lam.CtorInfo) (ty0 : Option (Rt.Sig × Rt.FoTy)) (thm : Ixon.Address) :
+    Except String Unit :=
+  match groundCheckAStrResR k src ann n target I T ty0 with
+  | .error e => .error e
+  | .ok () => groundCheckAStrResT k' src ann n target (ltKeysOf src thm)
+
+/-- The `String`-result grounding hook with the trap-free decisions (`trapFreeZ`'s kernel). -/
+def trapFreeAStr (record : ByteArray) (thm : Ixon.Address) (inp : Recheck.Input)
+    (src : Src.Program) (ann : Src.Relevance.Ann) (n : Nat) (target : Ixon.Address)
+    (I : Lam.Erase.Input) (T : List Lam.CtorInfo) (ty0 : Option (Rt.Sig × Rt.FoTy)) :
+    Except String Unit := do
+  let k' ← trapFreeKernel inp.env inp.program record
+  groundCheckAStrResRTB inp.kernel k' src ann n target I T ty0 thm
+
 /-! ### The trap-free hooks accept only what the array hooks accept -/
 
 theorem groundShapeCheckSrcATB_A {k k' : Src.KernelFront.Kernel} {src : Src.Program}
@@ -263,5 +306,42 @@ theorem trapFreeAExt_R {record : ByteArray} {thm : Ixon.Address} {inp : Recheck.
       split at h
       · cases h; rfl
       · cases h
+
+/-- What `trapFreeAStr` accepts, `groundCheckAStrResR` accepts. -/
+theorem trapFreeAStr_R {record : ByteArray} {thm : Ixon.Address} {inp : Recheck.Input}
+    {src : Src.Program} {ann : Src.Relevance.Ann} {n : Nat} {target : Ixon.Address}
+    {I : Lam.Erase.Input} {T : List Lam.CtorInfo} {ty0 : Option (Rt.Sig × Rt.FoTy)}
+    (h : trapFreeAStr record thm inp src ann n target I T ty0 = .ok ()) :
+    groundCheckAStrResR inp.kernel src ann n target I T ty0 = .ok () := by
+  unfold trapFreeAStr at h
+  cases hk : trapFreeKernel inp.env inp.program record with
+  | error e => rw [hk] at h; cases h
+  | ok k' =>
+    rw [hk] at h
+    change groundCheckAStrResRTB inp.kernel k' src ann n target I T ty0 thm = .ok () at h
+    unfold groundCheckAStrResRTB at h
+    cases hR : groundCheckAStrResR inp.kernel src ann n target I T ty0 with
+    | error e => rw [hR] at h; cases h
+    | ok u => rfl
+
+/-- What `trapFreeAStr` accepts, `groundCheckAStrResT` accepts on the second kernel. -/
+theorem trapFreeAStr_T {record : ByteArray} {thm : Ixon.Address} {inp : Recheck.Input}
+    {src : Src.Program} {ann : Src.Relevance.Ann} {n : Nat} {target : Ixon.Address}
+    {I : Lam.Erase.Input} {T : List Lam.CtorInfo} {ty0 : Option (Rt.Sig × Rt.FoTy)}
+    (h : trapFreeAStr record thm inp src ann n target I T ty0 = .ok ()) :
+    ∃ k', groundCheckAStrResT k' src ann n target (ltKeysOf src thm) = .ok () := by
+  unfold trapFreeAStr at h
+  cases hk : trapFreeKernel inp.env inp.program record with
+  | error e => rw [hk] at h; cases h
+  | ok k' =>
+    rw [hk] at h
+    change groundCheckAStrResRTB inp.kernel k' src ann n target I T ty0 thm = .ok () at h
+    unfold groundCheckAStrResRTB at h
+    cases hR : groundCheckAStrResR inp.kernel src ann n target I T ty0 with
+    | error e => rw [hR] at h; cases h
+    | ok u =>
+      cases u
+      rw [hR] at h
+      exact ⟨k', h⟩
 
 end IxCC.Correct

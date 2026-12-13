@@ -749,6 +749,42 @@ def runTerms (p : Program) (c : CId) : List Term :=
   | some (.eqn _ body) => [body]
   | _ => []
 
+/-- The string literals of a Src term. -/
+def strLitsOf : Term → List String
+  | .strLit s => [s]
+  | .app f a _ _ => strLitsOf f ++ strLitsOf a
+  | .lam _ d b => strLitsOf d ++ strLitsOf b
+  | .pi _ d c => strLitsOf d ++ strLitsOf c
+  | .letE _ _ _ ty v b => strLitsOf ty ++ strLitsOf v ++ strLitsOf b
+  | .proj _ _ e => strLitsOf e
+  | .var _ | .sort _ | .const _ _ | .natLit _ => []
+
+/-- The terms SrcEval evaluates at `c`: its run terms (`runTerms`) and, at a recursor, its rules'
+right-hand sides. -/
+def litTerms (p : Program) (c : CId) : List Term :=
+  runTerms p c ++
+    match p.decl? c with
+    | some (.recr _ _ _ _ _ _ _ _ rules _) => rules.map (·.rhs)
+    | _ => []
+
+/-- A string literal of a term SrcEval evaluates at a constant of `S` (`litTerms`). -/
+def ClosureLit (p : Program) (S : CId → Prop) (s : String) : Prop :=
+  ∃ c, S c ∧ ∃ t ∈ litTerms p c, s ∈ strLitsOf t
+
+/-- Every constant a Src term names is in `S`, and every string literal it holds is one of a term
+SrcEval evaluates at a constant of `S`. -/
+def TermIn (p : Program) (S : CId → Prop) (t : Term) : Prop :=
+  ConstsIn S t ∧ ∀ s ∈ strLitsOf t, ClosureLit p S s
+
+/-- The distinct string literals of the terms SrcEval evaluates at `Sl`. -/
+def closureStrs (p : Program) (Sl : List CId) : List String :=
+  (Sl.flatMap fun c => (litTerms p c).flatMap strLitsOf).eraseDups
+
+/-- No string literal of the closure has a constructor form (E9): it has none, or the program has
+no `String.ofByteArray` to expand one to. -/
+def noE9StrsB (p : Program) (Sl : List CId) : Bool :=
+  (closureStrs p Sl).isEmpty || p.known.stringOfByteArray.isNone
+
 /-- The constant nodes at positions SrcEval may evaluate at `ls`: not under an argument
 irrelevant at `ls`, not inside a type; under λ bodies and projections; a `let`'s value where the
 `let` is relevant at `ls` (dead or not: SrcEval evaluates it), and its body. -/

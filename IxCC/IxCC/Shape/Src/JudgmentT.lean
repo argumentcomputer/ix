@@ -149,6 +149,9 @@ inductive ValOkT (p : Program) (sig : Sig) : Value → Shape → Prop
       {j : Nat} {fl : List Shape} :
       sig.datas d = some D → D.ctors[j]? = some (c, fl) → ps.length = D.params.length →
       ValsOkT p sig fs fl → ls = D.ls → ValOkT p sig (.con c ls ps fs) (.data d)
+  /-- a string literal, by its constructor form (E9, `Program.strExpand?`) -/
+  | str {t : String} {e : Value} {d : Nat} :
+      p.strExpand? t = some e → ValOkT p sig e (.data d) → ValOkT p sig (.str t) (.data d)
   | irr {t : Option Term} {ρ : List Slot} {ls : Levels} : ValOkT p sig (.irr t ρ ls) .irr
   | natLt {n b : Nat} : n < b → ValOkT p sig (.lit n) (.natLt b)
   | word {v : Value} {w : Width} {n d : Nat} :
@@ -229,6 +232,12 @@ structure SigOkT (p : Program) (sig : Sig) : Prop where
     ∃ v, p.mkWord? w n = some v ∧ p.asWord? w v = some n ∧ ValOkT p sig v (.data d)
   wordsRange : ∀ w d v, sig.words w = some d → ValOkT p sig v (.data d) →
     ∃ n, p.asWord? w v = some n
+  strs : ∀ d, sig.str = some d → ∀ s, ∃ e, p.strExpand? s = some e ∧ ValOkT p sig e (.data d)
+  /-- field 0 of a structure the signature reads from an array (`HasShape.projArr`) is the array's
+  list, a value of the entry the signature names -/
+  arrLists : ∀ s e d, sig.arrList s e = some d → ∀ v xs, p.asArray? v = some xs →
+    (∀ x, x ∈ xs → ValOkT p sig x e) →
+    ∃ l, p.projectField s 0 v = .ok l ∧ ValOkT p sig l (.data d)
 
 variable {p : Program} {sig : Sig}
 
@@ -240,6 +249,7 @@ theorem ValOk.toT {v : Value} {σ : Shape} : ValOk p sig v σ → ValOkT p sig v
   | .lit => .lit
   | .enum h1 h2 => .enum h1 h2
   | .data hD hc hps hfs hls => .data hD hc hps (ValsOk.toT hfs) hls
+  | .str hE he => .str hE (ValOk.toT he)
   | .irr => .irr
   | .natLt h => .natLt h
   | .word ha hw hd => .word ha hw (ValOk.toT hd)
@@ -527,14 +537,21 @@ theorem ValOkT.enum_inv {v : Value} {I : CId} (h : ValOkT p sig v (.enum I)) :
     | nil => exact absurd rfl hrest
     | cons a r => simp [arrows] at hσ
 
-/-- Canonical forms at a data entry, with everything the rule states. -/
+/-- Canonical forms at a data entry, with everything the rule states, read as a constructor
+(`Program.ctorForm`, which reads a string literal as its constructor form). -/
 theorem ValOkT.data_inv_all {v : Value} {d : Nat} (h : ValOkT p sig v (.data d)) :
     ∃ (c : CId) (ls : Levels) (ps : List Slot) (fs : List Value) (D : DataDecl) (j : Nat)
-      (fl : List Shape), v = .con c ls ps fs ∧ sig.datas d = some D ∧
+      (fl : List Shape), p.ctorForm v = .con c ls ps fs ∧ sig.datas d = some D ∧
       D.ctors[j]? = some (c, fl) ∧ ps.length = D.params.length ∧ ls = D.ls ∧
       ValsOkT p sig fs fl := by
   cases h with
   | data hD hc hps hfs hls => exact ⟨_, _, _, _, _, _, _, rfl, hD, hc, hps, hls, hfs⟩
+  | str hE he =>
+    obtain ⟨c, fs, rfl⟩ := Program.strExpand?_con hE
+    cases he with
+    | data hD hc hps hfs hls =>
+      refine ⟨_, _, _, _, _, _, _, ?_, hD, hc, hps, hls, hfs⟩
+      simp only [Program.ctorForm, hE, Option.getD_some]
   | pap h ls args σs done rest τ σ hh hσs hargs hrest hσ =>
     cases rest with
     | nil => exact absurd rfl hrest
@@ -542,7 +559,7 @@ theorem ValOkT.data_inv_all {v : Value} {d : Nat} (h : ValOkT p sig v (.data d))
 
 theorem ValOkT.data_inv {v : Value} {d : Nat} (h : ValOkT p sig v (.data d)) :
     ∃ (c : CId) (ls : Levels) (ps : List Slot) (fs : List Value) (D : DataDecl) (j : Nat)
-      (fl : List Shape), v = .con c ls ps fs ∧ sig.datas d = some D ∧
+      (fl : List Shape), p.ctorForm v = .con c ls ps fs ∧ sig.datas d = some D ∧
       D.ctors[j]? = some (c, fl) ∧ ps.length = D.params.length ∧ ValsOkT p sig fs fl := by
   obtain ⟨c, ls, ps, fs, D, j, fl, hv, hD, hc, hps, -, hfs⟩ := h.data_inv_all
   exact ⟨c, ls, ps, fs, D, j, fl, hv, hD, hc, hps, hfs⟩
@@ -590,12 +607,13 @@ theorem selectRuleT_data (hsig : SigOkT p sig) {d : Nat} {D : DataDecl} {v : Val
     (hD : sig.datas d = some D) (hv : ValOkT p sig v (.data d)) :
     ∃ j fs fl, p.selectRule D.ind D.params.length v = some (j, fs) ∧
       (D.ctors.map fun e => e.2)[j]? = some fl ∧ EnvOkT p sig fs fl := by
-  obtain ⟨c, ls, ps, fs, D', j, fl, rfl, hD', hc, hps, hfs⟩ := hv.data_inv
+  obtain ⟨c, ls, ps, fs, D', j, fl, hcf, hD', hc, hps, hfs⟩ := hv.data_inv
   rw [hD] at hD'
   cases hD'
   obtain ⟨s, lv, ty, hdecl, -, -⟩ := hsig.datas _ _ hD j c fl hc
   refine ⟨j, fs.map Slot.val, fl, ?_, ?_, ValsOkT.toEnv _ _ hfs⟩
-  · simp [Program.selectRule, hdecl, hps]
+  · rw [← Program.selectRule_ctorForm, hcf]
+    simp [Program.selectRule, hdecl, hps]
   · simp [hc]
 
 /-- **F2 and F5 select a rule** on a value of the scrutinised shape. -/
@@ -870,7 +888,7 @@ theorem asList_of_listEntry {d : Nat} {e : Shape} (hL : ListEntry p sig d e) :
   | n + 1, v, hn, hv => by
     have hL' := hL
     obtain ⟨D, nil, cons, hD, hpl, hls, hnil, hcons, hct⟩ := hL'
-    obtain ⟨c, ls, ps, fs, D', j, fl, rfl, hD', hc, hps, hls', hfs⟩ := hv.data_inv_all
+    obtain ⟨c, ls, ps, fs, D', j, fl, hcf, hD', hc, hps, hls', hfs⟩ := hv.data_inv_all
     rw [hD] at hD'
     cases hD'
     rw [hct] at hc
@@ -884,6 +902,7 @@ theorem asList_of_listEntry {d : Nat} {e : Shape} (hL : ListEntry p sig d e) :
         cases t with
         | nil => exact ⟨s, rfl⟩
         | cons _ _ => simp at hps
+    obtain rfl := con_of_ctorForm hcf (by simp)
     match j, hc with
     | 0, hc =>
       simp at hc
@@ -904,6 +923,54 @@ theorem asList_of_listEntry {d : Nat} {e : Shape} (hL : ListEntry p sig d e) :
       · exact hx
       · exact hall y hy
     | j + 2, hc => simp at hc
+
+/-- A spine `Program.asList?` reads, every element of shape `e`, is a value of a `List` entry of
+elements of shape `e` (the converse of `asList_of_listEntry`). -/
+theorem valOkT_of_asList {d : Nat} {e : Shape} (hL : ListEntry p sig d e) :
+    ∀ (xs : List Value) (l : Value), p.asList? l = some xs → (∀ x, x ∈ xs → ValOkT p sig x e) →
+      ValOkT p sig l (.data d) := by
+  obtain ⟨D, nil, cons, hD, hpl, hls, hnil, hcons, hct⟩ := hL
+  intro xs
+  induction xs with
+  | nil =>
+    intro l hl _
+    unfold Program.asList? at hl
+    split at hl
+    · split at hl
+      · rename_i hc
+        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        obtain ⟨hc, rfl⟩ := hc
+        rw [hnil] at hc
+        cases hc
+        exact .data (j := 0) hD (by simp [hct]) (by simp [hpl]) .nil hls.symm
+      · cases hl
+    · split at hl
+      · rename_i tl _
+        cases hp : p.asList? tl <;> simp [hp] at hl
+      · cases hl
+    · cases hl
+  | cons x xs ih =>
+    intro l hl hall
+    unfold Program.asList? at hl
+    split at hl
+    · split at hl <;> simp at hl
+    · rename_i y tl
+      split at hl
+      · rename_i hc
+        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        obtain ⟨hc, rfl⟩ := hc
+        rw [hcons] at hc
+        cases hc
+        cases htl : p.asList? tl with
+        | none => simp [htl] at hl
+        | some ys =>
+          simp only [htl, Option.map_some, Option.some.injEq, List.cons.injEq] at hl
+          obtain ⟨rfl, rfl⟩ := hl
+          exact .data (j := 1) hD (by simp [hct]) (by simp [hpl])
+            (.cons (hall _ (List.mem_cons_self ..))
+              (.cons (ih tl htl fun z hz => hall z (List.mem_cons_of_mem _ hz)) .nil)) hls.symm
+      · cases hl
+    · cases hl
 
 /-- The shapes of the slots F6a forces (`Program.arrayForceSlots`): all but the element type, and
 not the proof of `set` and `getInternal`. -/
@@ -1595,10 +1662,15 @@ theorem allOkT (hsig : SigOkT p sig) : ∀ k, AllOkT p sig k := by
       intro _
       rw [eval_natLit]
       exact .inr (.inr ⟨_, rfl, .lit⟩)
-    | strLit =>
+    | strLit _ =>
       intro _
       rw [eval_strLit]
       exact .inr (.inr ⟨_, rfl, .any⟩)
+    | strData hd =>
+      intro _
+      rw [eval_strLit]
+      obtain ⟨e, hE, he⟩ := hsig.strs _ hd _
+      exact .inr (.inr ⟨_, rfl, .str hE he⟩)
     | natLitLt hlt =>
       intro _
       rw [eval_natLit]
@@ -1675,7 +1747,9 @@ theorem allOkT (hsig : SigOkT p sig) : ∀ k, AllOkT p sig k := by
       rw [eval_proj]
       refine ResOkT.bind (ihe ρ hρ) fun v hv => ?_
       show ResOkT p sig σ (p.projectField s i v)
-      obtain ⟨c', ls', ps, fs, D', j, fl', rfl, hD', hc', hps, hfs⟩ := hv.data_inv
+      rw [← Program.projectField_ctorForm]
+      obtain ⟨c', ls', ps, fs, D', j, fl', hcf, hD', hc', hps, hfs⟩ := hv.data_inv
+      rw [hcf]
       rw [hD] at hD'
       cases hD'
       obtain ⟨s', lv, np', ni', ty', hdecl⟩ := hsig.structs _ _ hD hst c fl hctors
@@ -1733,6 +1807,15 @@ theorem allOkT (hsig : SigOkT p sig) : ∀ k, AllOkT p sig k := by
         rw [hw] at hw'
         cases hw'
         exact .inr (.inr ⟨v, h1, hvd⟩)
+    | @projArr Γ s e σ d he hd ihe =>
+      intro hρ
+      rw [eval_proj]
+      refine ResOkT.bind (ihe ρ hρ) fun v hv => ?_
+      obtain ⟨-, xs, hxs, hall⟩ := hv.arr_inv
+      obtain ⟨l, hl, hlv⟩ := hsig.arrLists s σ d hd v xs hxs hall
+      show ResOkT p sig (.data d) (p.projectField s 0 v)
+      rw [hl]
+      exact .inr (.inr ⟨l, rfl, hlv⟩)
   exact ⟨hterm, hconst, happ, hslot⟩
 
 /-- **A shaped root on shaped argument values times out, traps, or returns a value of its result

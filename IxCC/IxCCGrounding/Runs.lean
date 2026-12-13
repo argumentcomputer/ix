@@ -331,7 +331,8 @@ theorem fundHyps_of_core (hL : LawsCore M) {p : Program} {κ : CId → KKey}
         recClassB p env κ r = some .ordinary) → RecNoLevels env (κ r))
     (hG : GroundFacts p env κ lpsOf ann S) (hT : SitesOk M p κ lpsOf ann S)
     (hcases : ∀ c r, S c → p.table.resolveOf c = some (.case r) →
-      p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (Ok p ann) c) :
+      p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (Ok p ann) c)
+    (hStr : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S (Ok p ann) s) :
     FundHyps M p κ lpsOf S (Ok p ann) where
   laws := hL
   canon := hcanon.imp_right fun h r hr hk => h r hr (hk.elim .inl fun h => .inr (.inl h))
@@ -343,6 +344,7 @@ theorem fundHyps_of_core (hL : LawsCore M) {p : Program} {κ : CId → KKey}
   words := wordFires_of_noWord hG.faith.words
   arrays := arrayFires_of_noArray hG.faith.words.2.1
   limbs := limbFires_of_noLimb hG.faith.words.2.2
+  strs := hStr
   cases := hcases
   eqn := fun c thm body hS hr => by
     obtain ⟨⟨d, hsh⟩, _⟩ := hG.eqns c thm body hS hr
@@ -357,9 +359,10 @@ theorem fundHyps_of (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : CId
     {ann : IxCC.Src.Relevance.Ann} {S : CId → Prop} (hG : GroundFacts p env κ lpsOf ann S)
     (hT : SitesOk M p κ lpsOf ann S)
     (hcases : ∀ c r, S c → p.table.resolveOf c = some (.case r) →
-      p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (Ok p ann) c) :
+      p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (Ok p ann) c)
+    (hStr : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S (Ok p ann) s) :
     FundHyps M p κ lpsOf S (Ok p ann) :=
-  fundHyps_of_core (lawsCore_of_laws hL) (.inl hL.ctor_canon) hG hT hcases
+  fundHyps_of_core (lawsCore_of_laws hL) (.inl hL.ctor_canon) hG hT hcases hStr
 
 end Sem
 

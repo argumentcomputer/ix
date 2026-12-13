@@ -534,6 +534,7 @@ theorem rootSound_678ASWPP_byte {p : Program} {sch : ExtSchema}
     (hG : GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) (WordFacts p env κ lpsOf (· ∈ Sl))
       (KindsP p) p env κ lpsOf ann (· ∈ Sl))
     (hC : CaseFactsReadP p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hPU : PUnitPropFacts p env κ (· ∈ Sl))
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
@@ -554,7 +555,7 @@ theorem rootSound_678ASWPP_byte {p : Program} {sch : ExtSchema}
       (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
         hNC hU)
       (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
-      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)))
+      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words) hStr))
     ⟨hR.ok, hroot⟩ hCtors hBa hrun hrb hRT hO φ ρ X hX
 
 /-- `rootSound_678ASWPP_byte` with every site typed from `M.graded`. -/
@@ -564,6 +565,7 @@ theorem rootSound_678AGWPP_byte {p : Program} {sch : ExtSchema}
     (hG : GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) (WordFacts p env κ lpsOf (· ∈ Sl))
       (KindsP p) p env κ lpsOf ann (· ∈ Sl))
     (hC : CaseFactsReadP p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hPU : PUnitPropFacts p env κ (· ∈ Sl))
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
@@ -578,7 +580,7 @@ theorem rootSound_678AGWPP_byte {p : Program} {sch : ExtSchema}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (byteArrayE sch κ bs)) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_678ASWPP_byte hG hC hPU hNC hLD hI hU hroot hR hCtors
+  rootSound_678ASWPP_byte hG hC hStr hPU hNC hLD hI hU hroot hR hCtors
     (sitesOk_of_headRegime M.defn_value M.graded hH) hBa hrun hrb hRT hO φ ρ X hX
 
 /-- Checked Pc-Prop `ByteArray`-input root soundness (without `selEnv`). -/
@@ -601,6 +603,7 @@ theorem rootSound_678AGWPP_byte_of_check {p : Program} {sch : ExtSchema}
   obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check hinst
   have hwp := groundCheckWP_of_WPP hchk
   exact rootSound_678AGWPP_byte (groundFactsWP_of_check hwp) (caseFactsReadP_of_checkWP hwp)
+    (strFacts_of_noE9B (noE9_of_sansK (sansK_of_checkWP hwp)))
     (punitPropFacts_of_checkWPP hchk) (noCanonA_of_check hnc) (litDefs_of_check hld) hI hU
     (hseeds root (List.mem_singleton_self _))
     (headRegimeS_of_sansK (sansK_of_checkWP hwp) hhr) hR (byteArrayCtors_of_check hctors)

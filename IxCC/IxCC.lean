@@ -132,6 +132,7 @@ import IxCC.Src.Readback
 import IxCC.Src.Load
 import IxCC.Src.Proof.Unfold
 import IxCC.Src.Proof.Mono
+import IxCC.Src.Proof.E9
 import IxCC.Src.Proof.Spine
 import IxCC.Key
 import IxCC.Lam.Syntax
@@ -365,6 +366,7 @@ import IxCC.Lam.Erase.Proof.SimTerm
 import IxCC.Lam.Erase.Proof.Apply
 import IxCC.Lam.Erase.Proof.Main
 import IxCC.Src.Proof.NatMap
+import IxCC.Src.Proof.Shared
 import IxCC.Lam.Erase.Proof.Sound
 import IxCC.Lam.Erase.Proof.BuildArgs
 import IxCC.Lam.Erase.Proof.BuildForms

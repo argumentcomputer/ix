@@ -1,4 +1,5 @@
 import IxCC.Lam.Erase.Input
+import IxCC.Lam.Erase.Val
 
 /-! # Erasing terms
 
@@ -34,7 +35,7 @@ open IxCC.Src IxCC.Src.Relevance
 
 /-- A named decline. -/
 structure EraseError where
-  /-- `erase-const-kind`, `erase-string`, `erase-mode`, `erase-minor`,
+  /-- `erase-const-kind`, `erase-mode`, `erase-minor`,
   `erase-lazy`, `erase-proj`, `erase-ctor-layout`,
   `erase-C2`, `erase-C4`, `erase-S2`, `erase-scope`, `erase-recursor`, `erase-root`,
   `erase-record`, `erase-fuel`, `erase-budget`, `erase-progwf`, `erase-modes`. -/
@@ -361,6 +362,134 @@ def arrayPrimTerm (bt bf : CId) (op : ArrayOp) (v1 v2 v3 : Term) : Option Term :
       [.mk (.src bt) 0 (.prim (.arr .set) [v1, v2, v3]),
        .mk (.src bf) 0 v1] none)
   | .extract | .copySlice | .swap => none
+
+/-- The pinned `List` spine of byte literals. -/
+def byteList (cNil cCons : CId) : List Nat → Term
+  | [] => .con (.src cNil) []
+  | b :: bs => .con (.src cCons) [.lit (.nat b), byteList cNil cCons bs]
+
+/-- The native array of a string literal's UTF-8 bytes (`Input.strImage`), built by `ofList`. -/
+def strTerm (s : String) : Term :=
+  .prim (.arr .ofList)
+    [byteList (I.known.listNil.getD 0) (I.known.listCons.getD 0) (s.toUTF8.toList.map (·.toNat))]
+
+/-- A `List` spine over the pinned constructors. -/
+def listTerm (cNil cCons : CId) : List Term → Term
+  | [] => .con (.src cNil) []
+  | t :: ts => .con (.src cCons) [t, listTerm cNil cCons ts]
+
+mutual
+
+/-- A first-order erased value as the term that builds it: a native array by `ofList` over the
+pinned `List` spine of its elements. -/
+def valTerm : Val → Term
+  | .lit l => .lit l
+  | .box => .box
+  | .con .arr xs =>
+    .prim (.arr .ofList) [listTerm (I.known.listNil.getD 0) (I.known.listCons.getD 0) (valTerms xs)]
+  | .con k fs => .con k (valTerms fs)
+  | .clos .. => .trap
+
+def valTerms : List Val → List Term
+  | [] => []
+  | v :: vs => valTerm v :: valTerms vs
+
+end
+
+/-- The fields other than the `j`-th, from index `i`, are irrelevant. -/
+def irrExceptB (j : Nat) : Nat → List Src.Value → Bool
+  | _, [] => true
+  | i, f :: fs => (i == j || f.isIrr) && irrExceptB j (i + 1) fs
+
+mutual
+
+/-- A constructor value whose erasure (`eraseVal`) is related to it (`Proof.VR`): numbers, `irr`,
+and constructors of their declared field count whose dropped fields are `irr`, read as `eraseVal`
+reads them (unboxed, a native array with its pinned layout, or kept fields under the key). -/
+def formOkB : Src.Value → Bool
+  | .lit _ | .irr .. => true
+  | .con c _ ps fs =>
+    match I.decl? c with
+    | some (.ctor _ _ ind _ _ nf _) =>
+      fs.length == nf &&
+        match I.unbox? ind [] with
+        | some j => I.kept c [] j && formOkNthB j fs && irrExceptB j 0 fs
+        | none =>
+          if I.hasArray && I.known.arrayMk == some c then
+            I.arrayPinsOkB && ps.length == 1 && I.kept c [] 0 && formOkNthB 0 fs
+          else formOkKeptB c 0 fs
+    | _ => false
+  | .str _ | .clo .. | .pap .. => false
+
+def formOkKeptB (c : CId) : Nat → List Src.Value → Bool
+  | _, [] => true
+  | i, f :: fs => (if I.kept c [] i then formOkB f else f.isIrr) && formOkKeptB c (i + 1) fs
+
+def formOkNthB : Nat → List Src.Value → Bool
+  | _, [] => false
+  | 0, f :: _ => formOkB f
+  | j + 1, _ :: fs => formOkNthB j fs
+
+end
+
+mutual
+
+/-- What erasure checks and registers for a constructor value written out (`ctorForm`, and
+`arrayForm` for `Array.mk` where arrays are native), with the same declines: a constructor, its
+dropped fields irrelevant, an unboxed structure with one kept field, a native array with its pinned
+layout, and the constructor-table row of every constructor kept under its key. -/
+def registerForm : Src.Value → M Unit
+  | .con c ls _ fs =>
+    match I.decl? c with
+    | some (.ctor _ _ ind cidx _ nf _) =>
+      let q := Profile.normalize (Src.profileOf ls) (I.lvls c)
+      registerFormFields c q 0 fs >>= fun () =>
+        if I.hasArray && some c == I.known.arrayMk then
+          (if I.arrayPinsOkB then pure () else
+            decline "erase-array" s!"{ArrayOp.mk.leanName}: array/list/bool pins are incomplete") >>=
+            fun () => registerArrayPins I
+        else
+          match I.unbox? ind q with
+          | some _ =>
+            if I.keptCount c q nf == 1 then pure () else
+              decline "erase-S2" s!"unboxed {ind} with {I.keptCount c q nf} kept fields" c
+          | none => registerCtor (I.alias c) cidx (I.keptCount c q nf)
+    | _ => decline "erase-const-kind" "not a constructor" c
+  | _ => pure ()
+
+def registerFormFields (c : CId) (q : Profile) : Nat → List Src.Value → M Unit
+  | _, [] => pure ()
+  | j, f :: fs =>
+    (if I.kept c q j then registerForm f
+      else if f.isIrr then pure () else
+        decline "erase-S2" s!"field {j} of {c} is dropped but built from a relevant argument" c) >>=
+      fun () => registerFormFields c q (j + 1) fs
+
+end
+
+/-- A string literal E9 reads as its constructor form `v`, where `Input.strArrB` does not hold: the
+term of that form's erasure (`Input.strImage`), checked and registered as `v` written out would be
+(`registerForm`). -/
+def strFormBoxed (s : String) (v : Src.Value) : M Term :=
+  registerForm I v >>= fun () =>
+    (if formOkB I v then pure () else
+      decline "erase-const-kind" "a string literal's constructor form is not a constructor value") >>=
+      fun () =>
+        match I.strImage s with
+        | some w => pure (valTerm I w)
+        | none => decline "erase-const-kind" "a string literal's constructor form has no erasure"
+
+/-- A string literal: where E9 reads it as its constructor form, the native array of its bytes
+(`strTerm`) where that is the form's erasure (`Input.strArrB`), else the term of the form's erasure
+(`strFormBoxed`); elsewhere the literal. -/
+def strForm (s : String) : M Term :=
+  match I.pinProg.strExpand? s with
+  | none => pure (.lit (.str s))
+  | some v =>
+    if I.strArrB then do
+      registerArrayPins I
+      pure (strTerm I s)
+    else strFormBoxed I s v
 
 end
 
@@ -703,7 +832,7 @@ def term (I : Input) : Nat → Rec
       | none => decline "erase-scope" s!"variable #{i} out of scope"
     | .sort _ | .pi .. => pure .box
     | .natLit n => pure (.lit (.nat n))
-    | .strLit s => pure (.lit (.str s))
+    | .strLit s => strForm I s
     | .lam b _ body => return .lam .strict b.mode.input (← rec_ cx.bind body)
     | .letE _ m r _ v b => do
       let v' ← if r.irrP cx.prof then pure .box else rec_ cx v

@@ -336,7 +336,7 @@ theorem rc_view_nat_ok {f : Recheck.RcReplay.Front} {sig : Sig} {r : Nat}
       ((IxCC.Lam.Erase.Input.ofProgram f.src f.checked, Value.lit n) : Lang.Val CheckedProgram) =
       some (.nat n) := by
     show (IxCC.Lam.Erase.eraseVal _ (Value.lit n)).bind IxCC.Lam.Erase.Proof.obsV = some (.nat n)
-    simp [IxCC.Lam.Erase.eraseVal, IxCC.Lam.Erase.Proof.obsV]
+    simp [IxCC.Lam.Erase.eraseVal_eq_lit, IxCC.Lam.Erase.Proof.obsV]
   rw [ho]
   simp [Recheck.RcReplay.Front.view, Recheck.RcReplay.treeViewOf, hty,
     IxCC.Rt.Rc.Procs.Readback.treeView]

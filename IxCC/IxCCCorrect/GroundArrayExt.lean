@@ -107,51 +107,61 @@ theorem GroundedNatALExt.same {p : Program} {κ : CId → KKey} {lpsOf : CId →
   rw [hc, hden] at hApp' hRes'
   exact ⟨_, hApp', hRes'⟩
 
-/-- **The root on literals never traps**, at any clock, under the Route M array check at an
-extended result type and the trap-free decisions on the same closure, in any model of the
-environment. -/
-theorem GroundedNatALExt.noTrap {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+/-- **A root of `Nat` parameters on literals never traps**, at any clock, under the Route M array
+check with the trap-free decisions (`GroundedStrict`) on its closure, whatever the codomain `R`
+of the root's stored type, in any model of the environment. -/
+theorem noTrap_of_groundCheckArrL {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {Inst : List (CId × Levels)}
-    {aux : ArrayAuxKeys} {sch : ExtSchema} {root : CId} {res : FoTyExt} {ns : List Nat}
-    (h : GroundedNatALExt p env κ lpsOf ann Sl Inst aux sch root ns.length res)
+    {aux : ArrayAuxKeys} {sch : ExtSchema} {root : CId} {R : KExpr} {ns : List Nat}
+    (hcheck : groundCheckArrL p (selEnv p env κ Sl) κ lpsOf ann Sl aux = true)
+    (hnoCanon : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
+    (hlitDefs : litDefsB (selEnv p env κ Sl) = true)
+    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
+    (hheadRegime : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (harrOk : arrOkCtorPB p ann Inst = true) (hmem : root ∈ Sl) (hok : Ok p ann root [])
+    (hstored : ∃ ci : ConstantInfo .anon, (selEnv p env κ Sl).find? (κ root) = some ci ∧
+      ci.toConstantVal.levelParams = [] ∧
+      ci.toConstantVal.type =
+        piTele ((List.replicate ns.length FoTyExt.nat).map
+          fun t => (t.kexpr sch κ, { pw := PropWhen.never })) R)
     (hS : GroundedStrict p env κ Sl aux) (M : Model V env) :
     ∀ k, IxCC.Src.run p k root (ns.map Value.lit) ≠ .trap := by
   obtain ⟨M', -⟩ := model_selRetype M (selRetype_selEnv p env κ Sl)
-  obtain ⟨hseeds, -, -⟩ := instFacts_of_check h.inst
-  have hLN := lawsNoCanon_of_model M' (litDefs_of_check h.litDefs)
+  obtain ⟨hseeds, -, -⟩ := instFacts_of_check hinst
+  have hLN := lawsNoCanon_of_model M' (litDefs_of_check hlitDefs)
   let dummyLimb : LimbAuxKeys :=
     { lk := { prodTy := natName, prodMk := natName, natLog2 := natName, boolToNat := natName,
               cond := natName },
       kB2N_F := natName, kB2N_T := natName, kCond_T := natName, kCond_F := natName,
       kLog2Thm := natName }
-  obtain ⟨hbn, -⟩ := groundCheckArrL_implies_bigNatL dummyLimb h.check
+  obtain ⟨hbn, -⟩ := groundCheckArrL_implies_bigNatL dummyLimb hcheck
   have hsans := sansKS_of_checkBigNatL hbn
   obtain ⟨hfaith, hN, -, -⟩ :=
     coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hbn))
       (caseRecK_of_checkBigNatL hbn)
-  have H := fundHypsKS_of_groundCheckArrL_ctor (M := M') (strict := true) h.check h.noCanon
-    h.litDefs h.inst h.headRegime h.arrOk (fun _ => hS.lets)
-  have hO := trapOrigins_of_checkArrL (M := M') (Ok := OkInCtor p ann Inst) hLN.core h.check
+  have H := fundHypsKS_of_groundCheckArrL_ctor (M := M') (strict := true) hcheck hnoCanon
+    hlitDefs hinst hheadRegime harrOk (fun _ => hS.lets)
+  have hO := trapOrigins_of_checkArrL (M := M') (Ok := OkInCtor p ann Inst) hLN.core hcheck
     hS.arrayLt hS.emptyRecs hS.emptyCases
   have hroot : (root, ([] : Levels)) ∈ Inst := hseeds root (List.mem_singleton_self _)
-  have hOkR : OkInCtor p ann Inst root [] := ⟨h.root.ok.1, .inl h.root.ok, hroot⟩
+  have hOkR : OkInCtor p ann Inst root [] := ⟨hok.1, .inl hok, hroot⟩
   let φ : LevelParam → Nat := fun _ => 0
   let ρ : BVarIdx → V := fun _ => empty
-  obtain ⟨ci, hfr, hlr, htr⟩ := h.root.stored
-  obtain ⟨ci2, hf2, hlps⟩ := hfaith.stored root h.root.mem
+  obtain ⟨ci, hfr, hlr, htr⟩ := hstored
+  obtain ⟨ci2, hf2, hlps⟩ := hfaith.stored root hmem
   rw [hfr] at hf2
   cases hf2
   have hlv : LvAt φ (lpsOf root) [] := by rw [← hlps, hlr]; intro i q h; simp at h
   have hF0 := natFacts M' hN φ
   have htr' : ci.toConstantVal.type =
       piTele ((List.replicate ns.length FoTy.nat).map
-        fun t => (t.kexpr κ, { pw := PropWhen.never })) (res.kexpr sch κ) := by
+        fun t => (t.kexpr κ, { pw := PropWhen.never })) R := by
     rw [htr, List.map_replicate, List.map_replicate]
     rfl
   have hchain : AppChain (M'.cval (κ root) φ) (ns.map (litSet M' φ)) := by
-    obtain ⟨TT, hTT, hmem⟩ := mem_key M' hfr φ ρ
+    obtain ⟨TT, hTT, hmem'⟩ := mem_key M' hfr φ ρ
     rw [htr'] at hTT
-    exact appChain_of_fits _ _ hTT hmem (fits_nats M' hF0 κ _ ns ρ) (by simp)
+    exact appChain_of_fits _ _ hTT hmem' (fits_nats M' hF0 κ _ ns ρ) (by simp)
       (fun b hb => by
         simp only [List.mem_map] at hb
         obtain ⟨_, _, rfl⟩ := hb
@@ -160,12 +170,24 @@ theorem GroundedNatALExt.noTrap {p : Program} {κ : CId → KKey} {lpsOf : CId �
   unfold IxCC.Src.run
   cases hec : IxCC.Src.evalConst p k [] root with
   | ok f =>
-    have hrelf := (allPK H k).evalConst [] root f φ hec h.root.mem hOkR hlv
+    have hrelf := (allPK H k).evalConst [] root f φ hec hmem hOkR hlv
     exact (noTrapK H hO k).applyAll f _ _ _ hrelf (relSlots_lits hN φ ns) hchain
-  | trap => exact absurd hec (noTrap_const H hO h.root.mem hOkR hlv k)
+  | trap => exact absurd hec (noTrap_const H hO hmem hOkR hlv k)
   | timeout => simp
   | resource _ => simp
   | stuck => simp
+
+/-- **The root on literals never traps**, at any clock, under the Route M array check at an
+extended result type and the trap-free decisions on the same closure, in any model of the
+environment. -/
+theorem GroundedNatALExt.noTrap {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {Inst : List (CId × Levels)}
+    {aux : ArrayAuxKeys} {sch : ExtSchema} {root : CId} {res : FoTyExt} {ns : List Nat}
+    (h : GroundedNatALExt p env κ lpsOf ann Sl Inst aux sch root ns.length res)
+    (hS : GroundedStrict p env κ Sl aux) (M : Model V env) :
+    ∀ k, IxCC.Src.run p k root (ns.map Value.lit) ≠ .trap :=
+  noTrap_of_groundCheckArrL h.check h.noCanon h.litDefs h.inst h.headRegime h.arrOk h.root.mem
+    h.root.ok h.root.stored hS M
 
 end Sem
 

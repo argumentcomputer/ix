@@ -890,7 +890,8 @@ def checkPartsWith (adm : List RecClass) (p : Program) (env : KEnv) (κ : CId �
    ("letWit", Sl.all (letWitB p env κ)),
    ("okClosed", okClosedB p ann Sl),
    ("caseShape", Sl.all (caseShapeB p env κ)),
-   ("caseProg", Sl.all (caseProgOkB p env κ Sl))]
+   ("caseProg", Sl.all (caseProgOkB p env κ Sl)),
+   ("strs", noE9StrsB p Sl)]
 
 /-- **The check with the recursor classes `adm` admitted.** -/
 def groundCheckWith (adm : List RecClass) (p : Program) (env : KEnv) (κ : CId → KKey)
@@ -955,10 +956,10 @@ theorem groundCheckWith_mono {adm adm' : List RecClass} (hsub : ∀ k ∈ adm, k
   unfold groundCheckWith checkPartsWith at h ⊢
   simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at h ⊢
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19,
-    h20, h21, h22, h23, h24, h25, h26⟩ := h
+    h20, h21, h22, h23, h24, h25, h26, h27⟩ := h
   exact ⟨h1, h2, h3, h4, h5, List.all_eq_true.mpr fun c hc => hd c (List.all_eq_true.mp h6 c hc),
     h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22, h23, h24, h25,
-    h26⟩
+    h26, h27⟩
 
 /-! ## Soundness -/
 
@@ -970,6 +971,10 @@ theorem part_of {ann : IxCC.Src.Relevance.Ann} {name : String} {b : Bool}
     (h : groundCheck p env κ lpsOf ann Sl = true) (hm : (name, b) ∈ checkParts p env κ lpsOf ann Sl) :
     b = true :=
   List.all_eq_true.mp h _ hm
+
+theorem noE9_of_check {ann : IxCC.Src.Relevance.Ann} (h : groundCheck p env κ lpsOf ann Sl = true) :
+    noE9StrsB p Sl = true :=
+  part_of (name := "strs") h (by simp [checkParts, checkPartsWith])
 
 theorem stored_of {c : CId} (h : storedB env κ lpsOf c = true) :
     ∃ ci, env.find? (κ c) = some ci ∧ ci.toConstantVal.levelParams = lpsOf c := by
@@ -1467,6 +1472,10 @@ theorem sansK_of_sans {ann : IxCC.Src.Relevance.Ann} (h : CheckSans p env κ lps
     CheckSansK p env κ lpsOf ann Sl :=
   fun name b hm hn => h name b hm hn.1
 
+theorem noE9_of_sansK {ann : IxCC.Src.Relevance.Ann} (h : CheckSansK p env κ lpsOf ann Sl) :
+    noE9StrsB p Sl = true :=
+  h "strs" _ (by simp [checkParts, checkPartsWith]) (by decide)
+
 /-- **`FaithWithK`'s `case` clause at the kinds `K`** (step Pc): each `case` entry's recursor is of
 a kind in `K`, and the stored constant has a binder for every argument. -/
 def CaseRecK (K : CId → Prop) (p : Program) (env : KEnv) (κ : CId → KKey) (S : CId → Prop) : Prop :=
@@ -1480,14 +1489,14 @@ theorem caseRecK_of_sans {ann : IxCC.Src.Relevance.Ann} (h : CheckSans p env κ 
   fun c r hc hr => caseRec_of (List.all_eq_true.mp (h "caseRec" (Sl.all (caseRecB p env κ))
     (by simp [checkParts, checkPartsWith]) (by decide)) c hc) r hr
 
-/-- **Every conjunct of the check but `noWord`, `caseRec`, `caseShape`, `eqnCorr` and `valueCorr`**
-(step G4: the string-literal widening replaces `eqnCorr` and `valueCorr` with string-admitting
-checks). -/
+/-- **Every conjunct of the check but `noWord`, `caseRec`, `caseShape`, `eqnCorr`, `valueCorr` and
+`strs`** (step G4: the string-literal widening replaces `eqnCorr` and `valueCorr` with
+string-admitting checks, and the literal routes check the closure's literals in place of `strs`). -/
 def CheckSansKS (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Prop :=
   ∀ name b, (name, b) ∈ checkParts p env κ lpsOf ann Sl →
     (name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧ name ≠ "caseProg" ∧
-      name ≠ "eqnCorr" ∧ name ≠ "valueCorr") → b = true
+      name ≠ "eqnCorr" ∧ name ≠ "valueCorr" ∧ name ≠ "strs") → b = true
 
 theorem sansKS_of_sansK {ann : IxCC.Src.Relevance.Ann} (h : CheckSansK p env κ lpsOf ann Sl) :
     CheckSansKS p env κ lpsOf ann Sl :=
@@ -1504,10 +1513,10 @@ theorem coreFacts_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K : CId 
     OkClosed p ann (· ∈ Sl) := by
   have P : ∀ name b, (name, b) ∈ checkParts p env κ lpsOf ann Sl →
       (name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧ name ≠ "caseProg" ∧
-        name ≠ "eqnCorr" ∧ name ≠ "valueCorr") → b = true := h
+        name ≠ "eqnCorr" ∧ name ≠ "valueCorr" ∧ name ≠ "strs") → b = true := h
   have all : ∀ {f : CId → Bool} (name : String), (name, Sl.all f) ∈ checkParts p env κ lpsOf ann Sl →
       (name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧ name ≠ "caseProg" ∧
-        name ≠ "eqnCorr" ∧ name ≠ "valueCorr") → ∀ c, c ∈ Sl → f c = true :=
+        name ≠ "eqnCorr" ∧ name ≠ "valueCorr" ∧ name ≠ "strs") → ∀ c, c ∈ Sl → f c = true :=
     fun name hm hn c hc => List.all_eq_true.mp (P name _ hm hn) c hc
   have hE : EqBasis env := eqBasis_of_check (P "eqBasis" (eqBasisB env) (by simp [checkParts, checkPartsWith]) (by decide))
   have hpins := P "pins" (pinsB p env κ Sl) (by simp [checkParts, checkPartsWith]) (by decide)
@@ -1600,7 +1609,7 @@ theorem groundFactsWKS_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K :
   obtain ⟨hfaith, hnat, heqn, hok⟩ := coreFacts_of_sansKS h hW hK
   have all : ∀ {f : CId → Bool} (name : String), (name, Sl.all f) ∈ checkParts p env κ lpsOf ann Sl →
       (name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧ name ≠ "caseProg" ∧
-        name ≠ "eqnCorr" ∧ name ≠ "valueCorr") → ∀ c, c ∈ Sl → f c = true :=
+        name ≠ "eqnCorr" ∧ name ≠ "valueCorr" ∧ name ≠ "strs") → ∀ c, c ∈ Sl → f c = true :=
     fun name hm hn c hc => List.all_eq_true.mp (h name _ hm hn) c hc
   refine ⟨hfaith, hnat, ?_, ?_, ?_, ?_, hok⟩
   · intro c thm body hc hr

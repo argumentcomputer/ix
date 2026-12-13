@@ -1385,10 +1385,31 @@ theorem ValModeEq.readbackAll_eq (hPQ : Program.ModeLazifies p q) {v v' : Value}
     (h : ValModeEq p q v v') : readbackAll p v = readbackAll q v' :=
   h.readback_eq hPQ (fun _ _ _ => true)
 
+/-- Related values have related constructor forms (E9): a string literal's is the same on both
+sides, as the pins are. -/
+theorem valModeEq_ctorForm (hPQ : Program.ModeLazifies p q) {v v' : Value}
+    (hv : ValModeEq p q v v') : ValModeEq p q (p.ctorForm v) (q.ctorForm v') := by
+  by_cases hs : ∃ t, v = .str t
+  · obtain ⟨t, rfl⟩ := hs
+    cases hv
+    simp only [Program.ctorForm, Program.strExpand?_congr hPQ.known]
+    exact ValModeEq.refl p q _
+  · have h1 : p.ctorForm v = v := by
+      cases v <;> first | rfl | exact absurd ⟨_, rfl⟩ hs
+    have h2 : q.ctorForm v' = v' := by
+      cases hv <;> first | rfl | exact absurd ⟨_, rfl⟩ hs
+    rw [h1, h2]
+    exact hv
+
 theorem projectField_modeLazifies (hPQ : Program.ModeLazifies p q) {s i : Nat}
     {v v' w : Value} (hv : ValModeEq p q v v') (hp : p.projectField s i v = .ok w) :
     ∃ w', q.projectField s i v' = .ok w' ∧ ValModeEq p q w w' := by
-  cases hv with
+  rw [← Program.projectField_ctorForm] at hp
+  rw [← Program.projectField_ctorForm]
+  have hv2 := valModeEq_ctorForm hPQ hv
+  generalize hw : p.ctorForm v = u at hp hv2
+  generalize q.ctorForm v' = u' at hv2 ⊢
+  cases hv2 with
   | @con c ls _ _ fs fs' _ hfs =>
     have hd := hPQ.decl? s
     simp only [Program.projectField] at hp ⊢
@@ -1417,13 +1438,19 @@ theorem projectField_modeLazifies (hPQ : Program.ModeLazifies p q) {s i : Nat}
           | _ => cases hp
         | defn _ _ _ _ _ => cases hp
         | recr _ _ _ _ _ _ _ _ _ _ => cases hp
+  | str t => simp [Program.projectField, Program.ctorForm_str hw] at hp
   | _ => simp [Program.projectField] at hp
 
 theorem selectRule_modeLazifies (hPQ : Program.ModeLazifies p q) {ind np : CId}
     {v v' : Value} {j : Nat} {fs : List Slot}
     (hv : ValModeEq p q v v') (hs : p.selectRule ind np v = some (j, fs)) :
     ∃ fs', q.selectRule ind np v' = some (j, fs') ∧ SlotsModeEq p q fs fs' := by
-  cases hv with
+  rw [← Program.selectRule_ctorForm] at hs
+  rw [← Program.selectRule_ctorForm]
+  have hv2 := valModeEq_ctorForm hPQ hv
+  generalize hw : p.ctorForm v = u at hs hv2
+  generalize q.ctorForm v' = u' at hv2 ⊢
+  cases hv2 with
   | lit n =>
     simp only [Program.selectRule, hPQ.known] at hs ⊢
     exact ⟨fs, hs, SlotsModeEq.refl p q fs⟩
@@ -1450,6 +1477,7 @@ theorem selectRule_modeLazifies (hPQ : Program.ModeLazifies p q) {ind np : CId}
           | _ => cases hs
         | defn _ _ _ _ _ => cases hs
         | recr _ _ _ _ _ _ _ _ _ _ => cases hs
+  | str t => simp [Program.selectRule, Program.ctorForm_str hw] at hs
   | _ => simp [Program.selectRule] at hs
 
 theorem litArgs_modeLazifies : ∀ {vs vs' : List Value} {ns : List Nat},
@@ -2954,13 +2982,8 @@ private theorem boolValue_ne_resource (p : Program) (b : Bool) (fl : Resource) :
 private theorem projectField_ne_resource (p : Program) (s i : Nat) (v : Value) (fl : Resource) :
     p.projectField s i v ≠ .resource fl := by
   unfold Program.projectField
-  split
-  · split
-    · split
-      · exact result_ofOption_ne_resource _ fl
-      · simp
-    · simp
-  · simp
+  repeat' split
+  all_goals first | exact result_ofOption_ne_resource _ fl | simp
 
 private theorem ctorResult_ne_resource (p : Program) (c : CId) (ls : Levels) (ps : List Slot)
     (fs : List Value) (fl : Resource) : ctorResult p c ls ps fs ≠ .resource fl := by

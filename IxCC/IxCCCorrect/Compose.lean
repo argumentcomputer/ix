@@ -85,7 +85,7 @@ theorem admits_of_ingressHints {claim : Claim} {envBytes : ByteArray} {hints : S
 /-- The compiler observes a literal as its number. -/
 theorem obsOf_lit (I : Lam.Erase.Input) (n : Nat) : obsOf I (Value.lit n) = some (.nat n) := by
   show (IxCC.Lam.Erase.eraseVal I (Value.lit n)).bind IxCC.Lam.Erase.Proof.obsV = some (.nat n)
-  simp [IxCC.Lam.Erase.eraseVal, IxCC.Lam.Erase.Proof.obsV]
+  simp [IxCC.Lam.Erase.eraseVal_eq_lit, IxCC.Lam.Erase.Proof.obsV]
 
 /-- The compiler's observation of a field-less value of a level-monomorphic constructor depends
 neither on the levels nor on the parameters the value carries. -/
@@ -94,7 +94,7 @@ theorem obsOf_con {I : Lam.Erase.Input} {c : CId} (h : I.lvls c = 0) (ls : Level
   show (IxCC.Lam.Erase.eraseVal I (Value.con c ls ps [])).bind IxCC.Lam.Erase.Proof.obsV =
     (IxCC.Lam.Erase.eraseVal I (Value.con c [] [] [])).bind IxCC.Lam.Erase.Proof.obsV
   have hq : ∀ prof : IxCC.Src.Profile, IxCC.Src.Profile.normalize prof 0 = [] := fun _ => rfl
-  simp only [IxCC.Lam.Erase.eraseVal, h, hq]
+  simp only [IxCC.Lam.Erase.eraseVal_eq_con, h, hq]
 
 /-- **A view reports a number only as itself.** -/
 def ViewNat (view : View) : Prop :=

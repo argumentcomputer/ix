@@ -112,12 +112,12 @@ theorem arrayCtorB_spec {c nil cons : CId} (h : arrayCtorB I c nil cons = true)
       simp only [hmk', ↓reduceIte] at hv
       simp only [beq_self_eq_true, ↓reduceIte, hnil', hcons'] at hv
       cases hl : Lam.Erase.eraseVal I l with
-      | none => simp [Lam.Erase.eraseNth, hl] at hv
+      | none => simp [Lam.Erase.eraseNth_eq_zero, hl] at hv
       | some l' =>
         cases hx : Lam.Val.asList (.src nil) (.src cons) l' with
-        | none => simp [Lam.Erase.eraseNth, hl, hx] at hv
+        | none => simp [Lam.Erase.eraseNth_eq_zero, hl, hx] at hv
         | some xs =>
-          simp [Lam.Erase.eraseNth, hl, hx] at hv
+          simp [Lam.Erase.eraseNth_eq_zero, hl, hx] at hv
           exact ⟨l', xs, rfl, hx, by first | exact hv | exact hv.symm⟩
     | _ => simp at hc
 
@@ -126,12 +126,12 @@ theorem eraseKept_two {c : CId} {q : Src.Profile} {x y : Value} {ws : List Lam.V
     (h : Lam.Erase.eraseKept I c q 0 [x, y] = some ws) :
     ∃ a b, Lam.Erase.eraseVal I x = some a ∧ Lam.Erase.eraseVal I y = some b ∧ ws = [a, b] := by
   cases hx : Lam.Erase.eraseVal I x with
-  | none => simp [Lam.Erase.eraseKept, h0, h1, hx] at h
+  | none => simp [Lam.Erase.eraseKept_eq_cons, Lam.Erase.eraseKept_eq_nil, h0, h1, hx] at h
   | some a =>
     cases hy : Lam.Erase.eraseVal I y with
-    | none => simp [Lam.Erase.eraseKept, h0, h1, hy] at h
+    | none => simp [Lam.Erase.eraseKept_eq_cons, Lam.Erase.eraseKept_eq_nil, h0, h1, hy] at h
     | some b =>
-      simp [Lam.Erase.eraseKept, h0, h1, hx, hy] at h
+      simp [Lam.Erase.eraseKept_eq_cons, Lam.Erase.eraseKept_eq_nil, h0, h1, hx, hy] at h
       exact ⟨a, b, rfl, rfl, h.symm⟩
 
 /-- A field-less constructor value erases, when it erases, to a node of its own key. -/
@@ -139,12 +139,12 @@ theorem eraseVal_nullary {c : CId} {ls : Levels} {ps : List Src.Slot} {v : Lam.V
     (h : Lam.Erase.eraseVal I (.con c ls ps []) = some v) : v = .con (I.ctorKey c) [] := by
   rw [Lam.Erase.Proof.eraseVal_con] at h
   split at h
-  · simp [Lam.Erase.eraseNth] at h
+  · simp [Lam.Erase.eraseNth_eq_nil] at h
   · split at h
-    · simp [Lam.Erase.eraseNth] at h
+    · simp [Lam.Erase.eraseNth_eq_nil] at h
     · split at h
       · simp at h
-      · simp [Lam.Erase.eraseKept] at h
+      · simp [Lam.Erase.eraseKept_eq_nil] at h
         exact h.symm
   · cases h
 
@@ -313,7 +313,7 @@ theorem kreadBytes_of_view
       obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hO
       rw [(plainCtorB_spec hnil).1] at hE
       obtain ⟨ws0, hk, hv⟩ := map_some_inv hE
-      simp only [Lam.Erase.eraseKept, Option.some.injEq] at hk
+      simp only [Lam.Erase.eraseKept_eq_nil, Option.some.injEq] at hk
       subst hk hv
       rw [hkn] at hL
       simp [Lam.Val.asList] at hL
@@ -339,7 +339,7 @@ theorem kreadBytes_of_view
         subst hL
         obtain ⟨m, rfl, hw⟩ := foValExtRPB_word hOh
         rw [eraseVal_word hR hw] at hxh
-        simp [Lam.Erase.eraseVal] at hxh
+        simp [Lam.Erase.eraseVal_eq_lit] at hxh
         subst hxh
         obtain ⟨oh, os', hoh, hos', rfl⟩ := obsList_cons hX
         simp [Lam.Erase.Proof.obsV] at hoh
@@ -382,7 +382,7 @@ theorem kreadElems_of_view {t : FoTyExtP} {N : Nat}
       obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hO
       rw [(plainCtorB_spec hnil).1] at hE
       obtain ⟨ws0, hk, hv⟩ := map_some_inv hE
-      simp only [Lam.Erase.eraseKept, Option.some.injEq] at hk
+      simp only [Lam.Erase.eraseKept_eq_nil, Option.some.injEq] at hk
       subst hk hv
       rw [hkn] at hL
       simp [Lam.Val.asList] at hL
@@ -434,7 +434,7 @@ theorem kreadExt_lt :
     · -- `Nat`
       have he := of_decide_eq_true hO
       subst he
-      simp [Lam.Erase.eraseVal, Lam.Erase.Proof.obsV] at hE
+      simp [Lam.Erase.eraseVal_eq_lit, Lam.Erase.Proof.obsV] at hE
       subst hE
       rw [treeView_nat hW]
       simp [kreadExt]
@@ -464,7 +464,7 @@ theorem kreadExt_lt :
       obtain ⟨rfl, hw⟩ := hO
       simp only [extReadFactsB] at hF
       rw [eraseVal_word hF hw] at hE
-      simp [Lam.Erase.eraseVal, Lam.Erase.Proof.obsV] at hE
+      simp [Lam.Erase.eraseVal_eq_lit, Lam.Erase.Proof.obsV] at hE
       subst hE
       rw [treeView_nat hW]
       simp [kreadExt]
@@ -504,7 +504,7 @@ theorem kreadExt_lt :
       rw [(plainCtorB_spec hN).1] at hE
       obtain ⟨v, hv, hov⟩ := bind_obs hE
       obtain ⟨ws0, hk, rfl⟩ := map_some_inv hv
-      simp only [Lam.Erase.eraseKept, Option.some.injEq] at hk
+      simp only [Lam.Erase.eraseKept_eq_nil, Option.some.injEq] at hk
       subst hk
       simp only [Lam.Erase.Input.ctorKey] at hov
       obtain ⟨os, hos, rfl⟩ := obsV_src hov

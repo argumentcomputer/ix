@@ -162,12 +162,24 @@ def isWord (p : Src.Program) : Shape → Bool
 def elemShape (p : Src.Program) (e : Shape) : Shape :=
   if isWord p e then .nat else e
 
+/-- Whether a shape is the pinned `String`: an inductive without levels or parameters whose only
+constructor is the pinned `String.ofByteArray`. Its only data field is `bytes` (the other is the
+validity proof), and erasure reads a string through that field (`Lam.Erase.Input.strArrB`), so its
+values are observed as the array of their UTF-8 bytes. -/
+def isStr (p : Src.Program) : Shape → Bool
+  | .ind A [] [] =>
+    match p.known.stringOfByteArray, p.decl? A with
+    | some k, some (.induct true _ _ 0 _ [k']) => k == k'
+    | _, _ => false
+  | _ => false
+
 /-- Whether a shape is a one-constructor, one-field wrapper of an array of
-numbers or words (`ByteArray`): erasure unboxes such an inductive, so its
-values are observed as the array. -/
+numbers or words (`ByteArray`), or the pinned `String` (`isStr`): erasure unboxes such an
+inductive, so its values are observed as the array. -/
 def isLeafWrapper (p : Src.Program) : Shape → Bool
   | .nat => false
   | s@(.ind A _ _) =>
+    isStr p s ||
     match p.decl? A with
     | some (.induct true _ _ 0 _ [k]) =>
       match fieldShapes p s k with

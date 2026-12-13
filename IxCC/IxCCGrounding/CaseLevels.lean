@@ -172,6 +172,9 @@ theorem caseFires_of_agreeWK (hδ : DefnValue M) (hι : IotaLaw M.cval env) (hcv
   have hTm' : As[sh.nP + 1]? = some Tm := by simpa using hTm
   have hidx : ∀ j', sh.nP + 1 + 0 + 1 + j' = sh.nP + 2 + j' := fun j' => by omega
   simp only [hidx]
+  rw [← Program.selectRule_ctorForm] at hsel
+  replace hrelM := relV_ctorForm hrelM
+  generalize hw : p.ctorForm mv = mv at hsel hrelM
   unfold Program.selectRule at hsel
   cases mv with
   | lit n =>
@@ -300,6 +303,7 @@ theorem caseFires_of_agreeWK (hδ : DefnValue M) (hι : IotaLaw M.cval env) (hcv
           exact ⟨Mn, Fs, hMn, relSlots_of_relVs hfs', heq, hch⟩
         · simp at hsel
       | _ => simp [hd'] at hsel
+  | str t => simp [Program.ctorForm_str hw] at hsel
   | _ => simp at hsel
 
 /-- **The canonicity-free `case` lemma with level parameters** over any word clause (step W):

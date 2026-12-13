@@ -10,8 +10,10 @@ leaves them to their bodies) projects `x.toBitVec` out of a word. The decision's
 `synth` (`IxCC.Shape.Src.Check`) never applies that rule, so no body that compares two words checks
 (the old fragment leaves the decisions out). `synthT` is `synth` with every shape's parts
 (`partsT`) also giving, for a word of a width with entries, the width's `UIntN` entry; `synthT_sound`
-is `synth_sound` with `wordData` for the new part. With it, the checks that read a body
-(`rulesOkT`, `recrOkAtT`, `recrSubOkAtT`) are restated. Nothing in `IxCC.Shape.Src.Check` changes.
+is `synth_sound` with `wordData` for the new part. A projection of field 0 out of an array also
+gives the entry the certificate names for the structure and the element shape (`projArrRes`,
+`HasShape.projArr`): the array's list. With it, the checks that read a body (`rulesOkT`,
+`recrOkAtT`, `recrSubOkAtT`) are restated.
 -/
 
 set_option autoImplicit false
@@ -87,54 +89,79 @@ def wantsT (words : List (Width × Nat × Nat × Nat)) : Exp → Shape → Bool
     appRes irrArg (fun σ => if readsE then chkWith full lamA σ else chkWith (fun _ => asN) false σ)
       s).flatMap (partsT words)
 
+/-- `proj s i` of an array of elements of shape `e`: at field 0, the entry the certificate's array
+lists name for `(s, e)`. -/
+def projArrRes (arrs : List (CId × Shape × Nat)) (s : CId) (i : Nat) : Shape → List Shape
+  | .arr e none => if i = 0 then ((arrListOf arrs s e).map Shape.data).toList else []
+  | _ => []
+
+theorem mem_projArrRes {cert : Cert} {s : CId} {i : Nat} {σ τ : Shape}
+    (h : τ ∈ projArrRes cert.arrLists s i σ) :
+    ∃ e d, σ = .arr e none ∧ i = 0 ∧ τ = .data d ∧ cert.sig.arrList s e = some d := by
+  match σ, h with
+  | .arr e none, h =>
+    simp only [projArrRes] at h
+    split at h
+    · rename_i hi
+      cases hl : arrListOf cert.arrLists s e with
+      | none => simp [hl] at h
+      | some d =>
+        simp only [hl, Option.map_some, Option.toList_some, List.mem_singleton] at h
+        exact ⟨e, d, rfl, hi, h, hl⟩
+    · simp at h
+
 /-- **Shape synthesis with words read as their tower entries**: `synth` over `partsT`. -/
 def synthT (insts : List (CId × Levels × Shape)) (datas : List DataDecl) (lets : List Shape)
-    (words : List (Width × Nat × Nat × Nat)) (ls : Levels) :
+    (words : List (Width × Nat × Nat × Nat)) (str : Option Nat)
+    (arrs : List (CId × Shape × Nat)) (ls : Levels) :
     List Shape → Term → Exp → List Shape
   | Γ, .var i, _ => ((Γ[i]?).toList).flatMap (partsT words)
   | _, .natLit n, e =>
     .nat :: (match e with
       | .full (.natLt b) => if n < b then [.natLt b] else []
       | _ => [])
-  | _, .strLit _, _ => [.any]
+  | _, .strLit _, _ => .any :: str.toList.map .data
   | _, .sort _, _ => [.irr]
   | _, .pi _ _ _, _ => [.irr]
   | _, .const c us, _ => (instsOf insts c (us.map (evalUniv ls))).flatMap (partsT words)
   | Γ, .app f a _ r, e =>
-    let asN := synthT insts datas lets words ls Γ a .none
+    let asN := synthT insts datas lets words str arrs ls Γ a .none
     appStepT words (r.irrAt ls) (readsExp a) (isLam a)
-      (fun e => synthT insts datas lets words ls Γ a e) asN e
+      (fun e => synthT insts datas lets words str arrs ls Γ a e) asN e
       (match f with
       | .lam _ _ _ =>
         (if r.irrAt ls then [Shape.irr] else asN).flatMap fun σ =>
-          synthT insts datas lets words ls Γ f (.dom σ)
-      | _ => synthT insts datas lets words ls Γ f (fnExp e))
+          synthT insts datas lets words str arrs ls Γ f (.dom σ)
+      | _ => synthT insts datas lets words str arrs ls Γ f (fnExp e))
   | Γ, .lam b _ body, e =>
     match e with
     | .full (.fn σ τ) =>
       if b.propWhen.allowsBeta ls then
-        if chkWith (fun e => synthT insts datas lets words ls (σ :: Γ) body e) (isLam body) τ then
+        if chkWith (fun e => synthT insts datas lets words str arrs ls (σ :: Γ) body e) (isLam body)
+            τ then
           [.fn σ τ]
         else []
       else []
     | .dom σ =>
       if b.propWhen.allowsBeta ls then
-        (synthT insts datas lets words ls (σ :: Γ) body .none).map fun τ => .fn σ τ
+        (synthT insts datas lets words str arrs ls (σ :: Γ) body .none).map fun τ => .fn σ τ
       else []
     | _ => []
   | Γ, .letE _ _ r _ v body, e =>
-    if r.irrAt ls then synthT insts datas lets words ls (.irr :: Γ) body e
-    else (synthT insts datas lets words ls Γ v .none ++
+    if r.irrAt ls then synthT insts datas lets words str arrs ls (.irr :: Γ) body e
+    else (synthT insts datas lets words str arrs ls Γ v .none ++
         (if isLam v then
-          lets.filter fun σ => chkWith (fun e => synthT insts datas lets words ls Γ v e) true σ
-        else [])).flatMap fun σ => synthT insts datas lets words ls (σ :: Γ) body e
+          lets.filter fun σ =>
+            chkWith (fun e => synthT insts datas lets words str arrs ls Γ v e) true σ
+        else [])).flatMap fun σ => synthT insts datas lets words str arrs ls (σ :: Γ) body e
   | Γ, .proj s i e', _ =>
-    ((synthT insts datas lets words ls Γ e' .none).flatMap fun σ => projRes datas s i σ).flatMap
-      (partsT words)
+    ((synthT insts datas lets words str arrs ls Γ e' .none).flatMap fun σ =>
+      projRes datas s i σ ++ projArrRes arrs s i σ).flatMap (partsT words)
 
 /-- A shape `synthT` gives is a derivation. -/
 theorem synthT_sound (cert : Cert) (ls : Levels) : ∀ (t : Term) (Γ : List Shape) (e : Exp)
-    (σ : Shape), σ ∈ synthT cert.insts cert.datas cert.lets cert.words ls Γ t e →
+    (σ : Shape),
+      σ ∈ synthT cert.insts cert.datas cert.lets cert.words cert.str cert.arrLists ls Γ t e →
       HasShape cert.sig ls Γ t σ := by
   intro t
   induction t with
@@ -242,8 +269,11 @@ theorem synthT_sound (cert : Cert) (ls : Levels) : ∀ (t : Term) (Γ : List Sha
     obtain ⟨τ₀, h, hp⟩ := List.mem_flatMap.1 h
     refine hasShape_partsT _ _ hp ?_
     obtain ⟨σ', hs, hτ⟩ := List.mem_flatMap.1 h
-    obtain ⟨d, D, c, fl, rfl, hD, hst, hind, hct, hi⟩ := mem_projRes hτ
-    exact .proj (ihe _ _ _ hs) hD hst hind hct hi
+    rcases List.mem_append.1 hτ with hτ | hτ
+    · obtain ⟨d, D, c, fl, rfl, hD, hst, hind, hct, hi⟩ := mem_projRes hτ
+      exact .proj (ihe _ _ _ hs) hD hst hind hct hi
+    · obtain ⟨e'', d, rfl, rfl, rfl, hd⟩ := mem_projArrRes hτ
+      exact .projArr (ihe _ _ _ hs) hd
   | natLit n =>
     intro Γ e σ h
     simp only [synthT, List.mem_cons] at h
@@ -261,13 +291,17 @@ theorem synthT_sound (cert : Cert) (ls : Levels) : ∀ (t : Term) (Γ : List Sha
       · simp at h
   | strLit s =>
     intro Γ e σ h
-    simp [synthT] at h
-    subst h
-    exact .strLit
+    simp only [synthT, List.mem_cons, List.mem_map, Option.mem_toList] at h
+    rcases h with rfl | ⟨d, hd, rfl⟩
+    · cases hc : cert.str with
+      | none => exact .strLit hc
+      | some d => exact .toAny (.strData hc)
+    · exact .strData hd
 
 /-- The check of a term against a shape with `synthT`. -/
 def chkT (cert : Cert) (ls : Levels) (Γ : List Shape) (t : Term) (σ : Shape) : Bool :=
-  chkWith (fun e => synthT cert.insts cert.datas cert.lets cert.words ls Γ t e) (isLam t) σ
+  chkWith (fun e => synthT cert.insts cert.datas cert.lets cert.words cert.str cert.arrLists ls Γ t e)
+    (isLam t) σ
 
 theorem chkT_sound {cert : Cert} {ls : Levels} {Γ : List Shape} {t : Term} {σ : Shape}
     (h : chkT cert ls Γ t σ = true) : HasShape cert.sig ls Γ t σ :=
@@ -284,7 +318,7 @@ def rulesOkT (cert : Cert) (ls : Levels) (rules : List Rule) (pre : List Shape) 
       | some rule =>
         match peelLams (pre.length + fl.length) rule.rhs with
         | some body =>
-          decide (τ ∈ synthT cert.insts cert.datas cert.lets cert.words ls
+          decide (τ ∈ synthT cert.insts cert.datas cert.lets cert.words cert.str cert.arrLists ls
             (fl.reverse ++ pre.reverse) body (.full τ))
         | none => false
       | none => false) && rulesOkT cert ls rules pre τ (j + 1) rest

@@ -351,7 +351,8 @@ theorem fundHypsK_of_instBigNat (hL : LawsCore M) {p : Program} {κ : CId → KK
       CaseSubFires M p κ lpsOf S (OkIn p ann Inst) c)
     (hW : WordFires M p κ lpsOf S (OkIn p ann Inst))
     (hA : ArrayFires M p κ lpsOf S (OkIn p ann Inst))
-    (hLm : LimbFires M p κ lpsOf S (OkIn p ann Inst)) :
+    (hLm : LimbFires M p κ lpsOf S (OkIn p ann Inst))
+    (hStr : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S (OkIn p ann Inst) s) :
     FundHypsK M p κ lpsOf S (OkIn p ann Inst) where
   laws := hL
   canon := hcanon
@@ -363,6 +364,7 @@ theorem fundHypsK_of_instBigNat (hL : LawsCore M) {p : Program} {κ : CId → KK
   words := hW
   arrays := hA
   limbs := hLm
+  strs := hStr
   kindAt := fun c r ls hS hr _ => by
     rcases (hG.faith.caseRec c r hS hr).1 with hk | hk | ⟨w, hk⟩
     · exact .inl (by rw [hk]; rfl)
@@ -405,12 +407,13 @@ theorem fundHypsK_of_instWPP (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     (hsub : ∀ c r w, S c → p.table.resolveOf c = some (.case r) →
       p.table.recKindOf r = some (.subsingleton w []) →
       CaseSubFires M p κ lpsOf S (OkIn p ann Inst) c)
-    (hW : WordFires M p κ lpsOf S (OkIn p ann Inst)) :
+    (hW : WordFires M p κ lpsOf S (OkIn p ann Inst))
+    (hStr : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S (OkIn p ann Inst) s) :
     FundHypsK M p κ lpsOf S (OkIn p ann Inst) :=
   fundHypsK_of_instBigNat hL hcanon hG hT hI hU
     (fun c r hS _ hr hk => hcases c r hS hr hk)
     (fun c r w hS _ hr hk => hsub c r w hS hr hk) hW
-    (arrayFires_of_noArray hG.faith.words.2.1) (limbFires_of_noLimb hG.faith.words.2.2)
+    (arrayFires_of_noArray hG.faith.words.2.1) (limbFires_of_noLimb hG.faith.words.2.2) hStr
 
 /-- `rootSound_678ASWP` without `PcInst`, directly over `Ix.Kernel.Model`. -/
 theorem rootSound_678ASWPP {p : Program}
@@ -419,6 +422,7 @@ theorem rootSound_678ASWPP {p : Program}
     (hG : GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) (WordFacts p env κ lpsOf (· ∈ Sl))
       (KindsP p) p env κ lpsOf ann (· ∈ Sl))
     (hC : CaseFactsReadP p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hPU : PUnitPropFacts p env κ (· ∈ Sl))
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
@@ -436,7 +440,7 @@ theorem rootSound_678ASWPP {p : Program}
       (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
         hNC hU)
       (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
-      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)))
+      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words) hStr))
     ⟨hR.ok, hroot⟩ hA hrun hrb hRT hO φ ρ X hX
 
 /-- `rootSound_678ASWPP` with every site typed from `M.graded`. -/
@@ -446,6 +450,7 @@ theorem rootSound_678AGWPP {p : Program}
     (hG : GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) (WordFacts p env κ lpsOf (· ∈ Sl))
       (KindsP p) p env κ lpsOf ann (· ∈ Sl))
     (hC : CaseFactsReadP p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hPU : PUnitPropFacts p env κ (· ∈ Sl))
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
@@ -457,7 +462,7 @@ theorem rootSound_678AGWPP {p : Program}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_678ASWPP hG hC hPU hNC hLD hI hU hroot hR
+  rootSound_678ASWPP hG hC hStr hPU hNC hLD hI hU hroot hR
     (sitesOk_of_headRegime M.defn_value M.graded hH) hA hrun hrb hRT hO φ ρ X hX
 
 /-- `rootSound_678AGWP_of_check` with `groundCheckWPP` and **without `pcInstB`**. -/
@@ -477,6 +482,7 @@ theorem rootSound_678AGWPP_of_check {p : Program}
   obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check hinst
   have hwp := groundCheckWP_of_WPP hchk
   exact rootSound_678AGWPP (groundFactsWP_of_check hwp) (caseFactsReadP_of_checkWP hwp)
+    (strFacts_of_noE9B (noE9_of_sansK (sansK_of_checkWP hwp)))
     (punitPropFacts_of_checkWPP hchk) (noCanonA_of_check hnc) (litDefs_of_check hld) hI hU
     (hseeds root (List.mem_singleton_self _))
     (headRegimeS_of_sansK (sansK_of_checkWP hwp) hhr) hR hA hrun hrb hRT hO φ ρ X hX

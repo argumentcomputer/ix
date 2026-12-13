@@ -59,10 +59,18 @@ def resultCtors (p : Program) (root : CId) : List CId :=
     | _ => []
   | none => []
 
-/-- **The closure the check runs on**, for one root. -/
+/-- The constants of a string literal's constructor form (`strPinsB` checks them in the closure). -/
+def strLitPins (p : Program) : List CId :=
+  [p.known.stringOfByteArray, p.known.byteArrayMk, p.wordCtor? .w8, p.known.bitVecOfFin,
+    p.known.finMk, p.known.arrayMk, p.known.listNil, p.known.listCons].filterMap id
+
+/-- **The closure the check runs on**, for one root: what the root and the enumeration pins reach,
+and, where that holds a string literal, what the literal's constructor form reaches. -/
 def closureOf (p : Program) (root : CId) : List CId :=
   let pins := [p.known.boolTrue, p.known.boolFalse].filterMap id ++ resultCtors p root
-  let sl := reach p (root :: pins.filter (· != root))
+  let sl0 := reach p (root :: pins.filter (· != root))
+  let sl := if (closureStrs p sl0).isEmpty then sl0
+    else reach p (sl0 ++ (strLitPins p).filter (!sl0.contains ·))
   let refs := (sl.flatMap fun c => match p.table.resolveOf c with
     | some (.word ..) => (p.runtimeRefs c).map (·.1)
     | _ => []).eraseDups
@@ -427,8 +435,6 @@ Production `Denotes`-free extended grounding dispatchers unifying:
 - **`FoTyExtP` / `ExtSchemaP` / `groundCheckExt` / `groundCheckExtRecheck` / `groundCheckExtFir`**:
   extended first-order root ABIs (`Nat`, `Enum`, `Word`, `Option`, `Prod`, `List`, `ByteArray`),
   mirroring `IxCCGrounding.RootCheckExt`'s decidable checks.
-- **`FoTyStrP` / `groundCheckStrWPP`**: string-literal-widened Pc-Prop grounding check, mirroring
-  `IxCCGrounding.StrLit`'s decidable checks.
 - **`groundCheckBigNat`**: `BigNat` (`Array UInt64` + 64-bit hardware limb ops) pipeline
   grounding dispatcher, mirroring `IxCCGrounding.BigNatRoot`'s core checks.
 - **`groundCheckCsimpQuot`**: `.csimp` + `Quot` widened Pc-Prop pipeline dispatcher.
@@ -928,78 +934,20 @@ def groundCheckExtFir (inp : Recheck.Input) (c : Recheck.Cert) (a : Recheck.Arti
         if fn.params.length == args.length then .ok sig
         else .error "groundCheckExtFir: FIR root arity mismatch"
 
-/-! ### String-widened pipeline dispatcher (`groundCheckStrWPP`) -/
-
-/-- Production first-order types widened with `String` (mirror of `IxCC.Grounding.FoTyStr`). -/
-inductive FoTyStrP where
-  | nat
-  | str
-  | enum (ind : CId)
-  deriving DecidableEq, Repr
-
-def FoTyStrP.kexpr (κ : CId → KKey) : FoTyStrP → KExpr
-  | .nat => .const Ix.Kernel.natName []
-  | .str => .const Ix.Kernel.stringName []
-  | .enum D => .const (κ D) []
-
-/-- Production root check for `FoTyStrP` (deciding `IxCC.Grounding.RootFactsStr`). -/
-def rootCheckStrPB (p : Program) (env : KEnv) (κ : CId → KKey) (Sl : List CId)
-    (ann : Src.Relevance.Ann) (root : CId) (args : List FoTyStrP) (res : FoTyStrP) : Bool :=
-  decide (root ∈ Sl) &&
-  (lvlsOf p root == 0 &&
-    match constClass ann root with
-    | some r => r.irrAt [] == false
-    | none => false) &&
-  (match env.find? (κ root) with
-   | some ci => ci.toConstantVal.levelParams == [] &&
-       decide (ci.toConstantVal.type =
-         piTele (args.map fun t => (t.kexpr κ, { pw := Ix.Kernel.PropWhen.never })) (res.kexpr κ))
-   | none => false) &&
-  (args ++ [res]).all fun t =>
-    match t with
-    | .enum D => enumStoredB p env κ Sl D
-    | _ => true
-
-/-- Production string-widened grounding decision. -/
-def groundOkStrProdB (src : Program) (ann : Src.Relevance.Ann)
-    (key : Ixon.Address → Option KKey) (target addr : Ixon.Address) (root : CId)
-    (args : List FoTyStrP) (res : FoTyStrP)
-    (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
-    (Inst : List (CId × Levels)) : Bool :=
-  rootCheckStrPB src env' κ Sl ann root args res &&
-  groundCheckStrWPPB src env' κ lpsOf ann Sl &&
-  noCanonAB src env' κ Sl &&
-  litDefsB env' &&
-  strBasisPB env' &&
-  instCheckB src env' κ lpsOf [root] Inst &&
-  headRegimeSB src env' κ lpsOf ann Sl &&
-  decide (addr = target) &&
-  decide (key target = some (κ root))
-
-/-- **Production string-widened Pc-Prop pipeline dispatcher (`groundCheckStrWPP`)**. -/
-def groundCheckStrWPP (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Relevance.Ann)
-    (args : List FoTyStrP) (res : FoTyStrP) (target : Ixon.Address)
-    (extraSeeds : List CId := []) : Except String (List FoTyStrP × FoTyStrP) :=
-  match src.roots.head? with
-  | none => .error "noRoot"
-  | some (addr, root) =>
-    let κ := keyMap k.rd
-    let Sl := closureOfExt src root extraSeeds
-    if budgetB src k.acc.env κ Sl then
-      let lpsOf := lpsMap k.acc.env κ
-      let env' := selEnv src k.acc.env κ Sl
-      let Inst := (instWalk src [root] instFuel).getD []
-      let cx := k.acc.ctx
-      let key : Ixon.Address → Option KKey :=
-        fun a => (cx.keyAt (Src.KernelFront.kaddr a)).toOption
-      if groundOkStrProdB src ann key target addr root args res κ lpsOf Sl env' Inst then
-        .ok (args, res)
-      else
-        .error "groundCheckStrWPP: string-widened grounding check refused"
-    else
-      .error "budget: the kernel's stored terms of the root's closure exceed 2^24 tree nodes"
-
 /-! ### BigNat pipeline dispatcher (`groundCheckBigNat`) -/
+
+/-- No binder domain of the pi telescope is `String`. -/
+def piDomsNoStrB : KExpr → Bool
+  | .forallE A b _ => !decide (A = .const Ix.Kernel.stringName []) && piDomsNoStrB b
+  | _ => true
+
+/-- A root's `String` arguments have no constructor form: either `String.ofByteArray` is not
+pinned (so `Program.strExpand?` is `none`), or the root's stored type takes no `String`. -/
+def rootStrArgsB (src : Program) (env : KEnv) (κ : CId → KKey) (root : CId) : Bool :=
+  src.known.stringOfByteArray.isNone ||
+    match env.find? (κ root) with
+    | some ci => piDomsNoStrB ci.toConstantVal.type
+    | none => true
 
 /-- Production BigNat grounding decision (parameterized by an array/limb check callback so
 production stays `Denotes`-free). -/
@@ -1040,7 +988,10 @@ def groundCheckBigNat (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Re
       let cx := k.acc.ctx
       let key : Ixon.Address → Option KKey :=
         fun a => (cx.keyAt (Src.KernelFront.kaddr a)).toOption
-      if groundOkBigNatProdB src ann key target addr root κ lpsOf Sl k.acc.env Inst arrLimbCheck then
+      if !rootStrArgsB src k.acc.env κ root then
+        .error "groundCheckBigNat: String argument with String.ofByteArray pinned"
+      else if groundOkBigNatProdB src ann key target addr root κ lpsOf Sl k.acc.env Inst
+          arrLimbCheck then
         .ok root
       else
         .error "groundCheckBigNat: BigNat grounding check refused"

@@ -3244,7 +3244,8 @@ theorem rootSoundExtR_678AGWPP_of_check {M : Model V env}
       (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
         hNC hU)
       (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
-      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)))
+      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)
+      (strFacts_of_noE9B (noE9_of_sansK (sansK_of_checkWP hwp)))))
     ⟨hR.ok, hseeds root (List.mem_singleton_self _)⟩
     hArgC hResC (foArgsExt_of_check hA) hPS hrun hO φ ρ X hX
 

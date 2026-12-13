@@ -77,6 +77,7 @@ theorem rootSound_678ASW {p : Program}
     {root : CId} {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
     (hG : GroundFactsW (WordFacts p env κ lpsOf (· ∈ Sl)) p env κ lpsOf ann (· ∈ Sl))
     (hC : CaseFactsRead p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
@@ -94,7 +95,7 @@ theorem rootSound_678ASW {p : Program}
         hU)
       (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)
       (arrayFires_of_noArray hG.faith.words.2.1)
-      (limbFires_of_noLimb hG.faith.words.2.2)))
+      (limbFires_of_noLimb hG.faith.words.2.2) hStr))
     ⟨hR.ok, hroot⟩ hA hrun hrb hRT hO φ ρ X hX
 
 /-- `rootSound_678AG` over the word clause: every site typed from `M.graded`. -/
@@ -103,6 +104,7 @@ theorem rootSound_678AGW {p : Program}
     {root : CId} {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
     (hG : GroundFactsW (WordFacts p env κ lpsOf (· ∈ Sl)) p env κ lpsOf ann (· ∈ Sl))
     (hC : CaseFactsRead p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
     (hH : HeadRegime p env κ lpsOf ann (· ∈ Sl))
@@ -113,7 +115,7 @@ theorem rootSound_678AGW {p : Program}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_678ASW hG hC hNC hLD hI hU hroot hR
+  rootSound_678ASW hG hC hStr hNC hLD hI hU hroot hR
     (sitesOk_of_headRegime M.defn_value M.graded hH) hA hrun hrb hRT hO φ ρ X hX
 
 /-- `rootSound_678AG_of_check` with the word family's check `groundCheckW` for `groundCheck`. -/
@@ -132,7 +134,9 @@ theorem rootSound_678AGW_of_check {p : Program}
     Denotes M.cval env φ ρ eo X := by
   obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check hinst
   exact rootSound_678AGW (groundFactsW_of_check hchk)
-    (caseFactsRead_of_sans (sans_of_checkW hchk)) (noCanonA_of_check hnc) (litDefs_of_check hld)
+    (caseFactsRead_of_sans (sans_of_checkW hchk))
+    (strFacts_of_noE9B (noE9_of_sansK (sansK_of_sans (sans_of_checkW hchk))))
+    (noCanonA_of_check hnc) (litDefs_of_check hld)
     hI hU (hseeds root (List.mem_singleton_self _)) (headRegimeS_of_sans (sans_of_checkW hchk) hhr)
     hR hA hrun hrb hRT hO φ ρ X hX
 

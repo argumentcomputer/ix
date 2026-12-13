@@ -1007,7 +1007,7 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let err := fun (code : String) => ({ stage := .cli, code, message := "" } : Err)
   let cases : List (Cli.Outcome × String × Cli.Outcome) := [(.declined, "rt.internal", .internal),
     (.rejected, "cli.read", .usage), (.rejected, "assert.no_alloc", .declined),
-    (.rejected, "table.entry", .rejected), (.declined, "erase-string", .declined)]
+    (.rejected, "table.entry", .rejected), (.declined, "erase-const-kind", .declined)]
   for (k, code, want) in cases do
     expect a (Cli.classify k (err code) == want) s!"classify {repr k} {code}"
   let outcomes : List Cli.Outcome := [.declined, .usage, .rejected, .internal]
@@ -1192,7 +1192,7 @@ def reports (a : Assert) : IO (Array String) := do
       ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--rc", "auto"]] do
     expect a (!(IxCC.Cli.parse bad).toBool) s!"parse accepted {bad}"
   -- every erasure decline renders with its own code
-  let eraseCodes := ["erase-const-kind", "erase-string", "erase-mode", "erase-minor", "erase-lazy",
+  let eraseCodes := ["erase-const-kind", "erase-mode", "erase-minor", "erase-lazy",
     "erase-proj", "erase-ctor-layout", "erase-C2", "erase-C4", "erase-S2", "erase-scope", "erase-recursor",
     "erase-root", "erase-record", "erase-fuel", "erase-budget", "erase-univs", "erase-unbox-elim",
     "erase-pin", "erase-key", "erase-progwf", "erase-modes"]
