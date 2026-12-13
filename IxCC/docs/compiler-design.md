@@ -1332,15 +1332,17 @@ rest).
 `ixcc` (`IxCC/IxCC/Cli.lean`, whose module comment is the reference) tells its
 modes apart and writes nothing it has not checked:
 
-- **Certified compilation modes (`--uncertified` retired).** Every compilation
-  mode is covered by certificate replay, and `--uncertified` has been retired
-  (passing `--uncertified` fails closed with exit 2):
+- **Certification levels.** Compile and `verify-exe` default to grounded
+  certification. `--shape-only` requires shape and replay. `--uncertified`
+  (alias `--replay-only`) requires replay alone. `check-cert` replays an
+  object certificate and rejects `--exe`. Use `verify-exe` on the executable
+  itself with `--expect-target` and `--expect-env` from independent sources.
   - `ixcc compile --rc on` / `--rc auto` uses unified 12/12 RC array replay
     (`RcReplay.runUnified`, `"ixcc/rc-cert/2"`).
   - `ixcc compile --opt` validates `Lir` SSA optimization via `OptReplay`
     (`"ixcc/opt-cert/1"` for zero-RC/immortal, `"ixcc/rc-opt-cert/1"` for
     plain-RC).
-  - `ixcc compile --bignat [--bignat-lib FILE] [--opt]` compiles Phase 4
+  - `ixcc compile --uncertified --bignat [--bignat-lib FILE] [--opt]` compiles Phase 4
     arbitrary-precision `Nat` via `BigNatReplay` (`"ixcc/bignat-cert/1"`),
     pinning the compiled `IxCC.BigNat.Entry` library by BLAKE3 digest
     (`bigNatLibDigest`), embedding it in self-contained certificates for
@@ -1351,7 +1353,8 @@ modes apart and writes nothing it has not checked:
     **lib-pinned partial replay**: its provenance sets `uncertifiedPolicyBit`
     (`0x80000000`, `provenanceCovered = false`), and `check-cert` /
     `verify-exe` refuse `"ixcc/bignat-cert/1"` by default unless the verifier
-    explicitly supplies a trusted `--bignat-lib` or `--bignat-lib-digest`.
+    explicitly requests replay only and supplies a trusted `--bignat-lib`
+    or `--expect-bignat-digest`.
 
   The four zero-RC and plain-RC modes carry a covered provenance note
   (`provenanceCovered = true`, zero `uncertifiedPolicyBit`); `--bignat` modes

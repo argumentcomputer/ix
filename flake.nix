@@ -270,7 +270,7 @@
               substituteInPlace lakefile.lean \
                 --replace-fail 'def nativeExecutors : Bool := true' 'def nativeExecutors : Bool := false'
               substituteInPlace Main.lean \
-                --replace-fail 'import Ix.FormalCompiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)' \
+                --replace-fail 'import Ix.Prover.Compiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)' \
                 --replace-fail 'import Ix.Cli.AiurStages' '-- omitted in Mathlib-free Nix build (legacy pairing stage exporters need Mathlib)' \
                 --replace-fail 'Ix.Cli.AiurStages.compressCmd;' 'compressCmd;'
               substituteInPlace Ix/Cli/LegacyCmd.lean \
@@ -298,7 +298,7 @@
               if [ -d .lake/build/bin ]; then
                 cp -R .lake/build/bin $out
               fi
-              for pkg in Aiur IxVM MultiStark; do
+              for pkg in Aiur IxVM_A MultiStark; do
                 if [ -d "$pkg/.lake" ]; then
                   mkdir -p "$out/$pkg"
                   cp -rP "$pkg/.lake" "$out/$pkg/.lake"
@@ -324,7 +324,7 @@
           );
           localPkgLeanPaths = drv: [
             "${drv}/Aiur/.lake/build/lib/lean"
-            "${drv}/IxVM/.lake/build/lib/lean"
+            "${drv}/IxVM_A/.lake/build/lib/lean"
             "${drv}/MultiStark/.lake/build/lib/lean"
           ];
           leanPath = pkgs.lib.concatStringsSep ":" (
@@ -375,6 +375,11 @@
           # Lean + Rust shell for host development (`cargo build`, `lake build`).
           devShell = pkgs.mkShell {
             LIBCLANG_PATH = libclangPath;
+            hardeningDisable = [
+              "zerocallusedregs"
+              "strictoverflow"
+              "stackclashprotection"
+            ];
             packages = with pkgs; [
               pkg-config
               openssl

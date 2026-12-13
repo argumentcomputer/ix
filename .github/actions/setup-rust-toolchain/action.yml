@@ -116,10 +116,8 @@ runs:
     - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
       with:
         # Warnings are denied by the action's build.warnings default
-        # (CARGO_BUILD_WARNINGS=deny), not through RUSTFLAGS. Every branch
-        # must still set RUSTFLAGS: an unset value lets the
-        # `-Ctarget-cpu=native` in .cargo/config.toml through, which would
-        # hand `generic` AVX-512 code that Valgrind cannot decode.
+        # (CARGO_BUILD_WARNINGS=deny). Explicit codegen keeps each CI cache
+        # tied to one CPU baseline. The generic target runs under Valgrind.
         rustflags: ${{ inputs.codegen == 'native' && '-Ctarget-cpu=native' || (inputs.codegen == 'portable' && '-Ctarget-cpu=x86-64-v4 -Ctarget-feature=+avx512vbmi2,+gfni' || '-Ctarget-cpu=x86-64') }}
         cache: ${{ inputs.use-github-cache }}
         cache-key: ${{ inputs.codegen == 'native' && 'r8i-native' || (inputs.codegen == 'portable' && 'x86-64-v4' || 'x64-generic') }}-${{ inputs.cache-key }}

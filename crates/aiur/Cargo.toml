@@ -21,6 +21,9 @@ serde_json = { workspace = true }
 blake3 = { workspace = true }
 stacker = { version = "0.1", optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
+
 [lints]
 workspace = true
 

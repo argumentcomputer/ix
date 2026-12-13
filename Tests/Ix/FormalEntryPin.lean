@@ -8,7 +8,7 @@ import IxCK.Kernel.Ixon.Prelude
 /-! # IX-54: Entry-index pinning on direct `IXAIUR2` & `--binding-proof` paths
 
 Unit and negative-control checks ensuring `Ix.Cli.FormalAiur.verify` enforces
-`FormalKeys.checkEntry "ixvm"` (alongside `FormalKeys.check` and the call
+`FormalKeys.checkEntry FormalKeys.ixvmAProgram` (alongside `FormalKeys.check` and the call
 namespace check) on BOTH:
 1. the direct IxVM proof path (`ix verify <proof>`), and
 2. the binding-proof path (`ix verify --binding-proof <binding> <proof>`),
@@ -37,16 +37,16 @@ private def parseVerify (args : List String) : IO Cli.Parsed := do
 
 def run : IO UInt32 := do
   try
-    let pin ← FormalKeys.pinned "ixvm"
+    let pin ← FormalKeys.pinned FormalKeys.ixvmAProgram
     let some pinnedEntry := pin.entry
-      | throw (IO.userError "formal-entry-pin: tools/formal-aiur.keys pins no ixvm entry index")
+      | throw (IO.userError "formal-entry-pin: tools/formal-aiur.keys pins no ixvm-a entry index")
 
     -- 1. Direct `FormalKeys.checkEntry` checks.
-    FormalKeys.checkEntry "ixvm" pinnedEntry
+    FormalKeys.checkEntry FormalKeys.ixvmAProgram pinnedEntry
     expectFail "checkEntry mismatched +1" "entry function index is not the pinned one"
-      (FormalKeys.checkEntry "ixvm" (pinnedEntry + 1))
+      (FormalKeys.checkEntry FormalKeys.ixvmAProgram (pinnedEntry + 1))
     expectFail "checkEntry mismatched +7" "entry function index is not the pinned one"
-      (FormalKeys.checkEntry "ixvm" (pinnedEntry + 7))
+      (FormalKeys.checkEntry FormalKeys.ixvmAProgram (pinnedEntry + 7))
 
     -- 2. Direct `checkPinnedIxvmIdentity` negative controls (entry index, channel, key).
     let dummyKey := "not-the-pinned-ixvm-key".toUTF8
@@ -297,6 +297,9 @@ def run : IO UInt32 := do
       ("ptr_slack", Lean.toJson (0 : Nat)),
       ("rom_depth", Lean.toJson (0 : Nat)),
       ("u32_d", Lean.toJson (0 : Nat)),
+      ("root_address", Lean.toJson compiledIxvmPinnedRootAddressHex),
+      ("certified_bindings_allowlist_count", Lean.toJson compiledIxvmCanonicalAllowlistCount),
+      ("certified_bindings_allowlist_blake3", Lean.toJson compiledIxvmPinnedAllowlistBlake3Hex),
       ("vectorized", Lean.toJson false),
       ("vectorized_count", Lean.toJson (0 : Nat))
     ]
@@ -311,8 +314,11 @@ def run : IO UInt32 := do
     -- Positive: valid certified package + pin passes `checkCompiledIxvmPinBytes`.
     match checkCompiledIxvmPinBytes "good.pin.json" validPinStr goodPkg false with
     | .ok p =>
-      unless p.certifiedOk && p.rowCap? == some (2 ^ 30) && p.staticHfuelOk do
-        throw (IO.userError "formal-entry-pin: valid compiled IxVM pin did not record clock-bound fields")
+      unless p.certifiedOk && p.rowCap? == some (2 ^ 30) && p.staticHfuelOk &&
+          p.rootAddress?.map toString == some compiledIxvmPinnedRootAddressHex &&
+          p.certifiedBindingsAllowlistCount? == some compiledIxvmCanonicalAllowlistCount &&
+          p.certifiedBindingsAllowlistBlake3?.map toString == some compiledIxvmPinnedAllowlistBlake3Hex do
+        throw (IO.userError "formal-entry-pin: valid compiled IxVM pin did not record clock-bound and Finding 47 fields")
     | .error e => throw (IO.userError s!"formal-entry-pin: valid compiled IxVM pin failed: {e}")
 
     -- Negative controls on `parseCompiledIxvmPinJson` / `checkCompiledIxvmPinBytes`:
@@ -349,6 +355,50 @@ def run : IO UInt32 := do
         throw (IO.userError s!"formal-entry-pin: omitted {clockField} under allowUncertified unexpectedly threw: {e}")
     expectPinErr "aggregation_pair_shape" "aggregation_pair_shape" (mkPinJson [("aggregation_pair_shape", Lean.toJson (1 : Nat))])
     expectPinErr "bignat_proof_fragment" "bignat_proof_fragment" (mkPinJson [("bignat_proof_fragment", Lean.toJson true)])
+
+    -- Wave 18 Finding 47: `root_address`, `certified_bindings_allowlist_count`, and
+    -- `certified_bindings_allowlist_blake3` MUST be parsed unconditionally (malformed throws
+    -- even with allowUncertified = true) and enforced under certified policy (omitted, null, or
+    -- tampered rejected under certified policy and clears `certifiedOk` under allowUncertified).
+    let tamperedHex := String.ofList (List.replicate 64 'e')
+    for (label, pinStr, needle) in #[
+        ("omitted root_address", mkPinJsonWithout "root_address", "root_address=none"),
+        ("null root_address", mkPinJson [("root_address", .null)], "root_address=none"),
+        ("tampered root_address", mkPinJson [("root_address", Lean.toJson tamperedHex)], "root_address="),
+        ("omitted certified_bindings_allowlist_count", mkPinJsonWithout "certified_bindings_allowlist_count", "certified_bindings_allowlist_count=none"),
+        ("null certified_bindings_allowlist_count", mkPinJson [("certified_bindings_allowlist_count", .null)], "certified_bindings_allowlist_count=none"),
+        ("tampered certified_bindings_allowlist_count=21", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson (21 : Nat))], "certified_bindings_allowlist_count=21"),
+        ("tampered certified_bindings_allowlist_count=23", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson (23 : Nat))], "certified_bindings_allowlist_count=23"),
+        ("tampered certified_bindings_allowlist_count=22", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson (22 : Nat))], "certified_bindings_allowlist_count=22"),
+        ("tampered certified_bindings_allowlist_count=30", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson (30 : Nat))], "certified_bindings_allowlist_count=30"),
+        ("tampered certified_bindings_allowlist_count=32", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson (32 : Nat))], "certified_bindings_allowlist_count=32"),
+        ("omitted certified_bindings_allowlist_blake3", mkPinJsonWithout "certified_bindings_allowlist_blake3", "certified_bindings_allowlist_blake3=none"),
+        ("null certified_bindings_allowlist_blake3", mkPinJson [("certified_bindings_allowlist_blake3", .null)], "certified_bindings_allowlist_blake3=none"),
+        ("tampered certified_bindings_allowlist_blake3", mkPinJson [("certified_bindings_allowlist_blake3", Lean.toJson tamperedHex)], "certified_bindings_allowlist_blake3=")
+      ] do
+      expectPinErr label needle pinStr
+      match parseCompiledIxvmPinJson s!"{label}.pin.json" pinStr true with
+      | .ok p =>
+        if p.certifiedOk then
+          throw (IO.userError s!"formal-entry-pin: {label} under allowUncertified must set certifiedOk=false")
+      | .error e =>
+        throw (IO.userError s!"formal-entry-pin: {label} under allowUncertified unexpectedly threw: {e}")
+
+    for (label, pinStr, needle) in #[
+        ("malformed root_address short hex", mkPinJson [("root_address", Lean.toJson "deadbeef")], "invalid 64-hex digest in 'root_address'"),
+        ("malformed root_address wrong type", mkPinJson [("root_address", Lean.toJson (42 : Nat))], "invalid digest field 'root_address'"),
+        ("malformed allowlist_count string", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson "22")], "invalid natural number field 'certified_bindings_allowlist_count'"),
+        ("malformed allowlist_count bool", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson true)], "invalid natural number field 'certified_bindings_allowlist_count'"),
+        ("malformed allowlist_blake3 short hex", mkPinJson [("certified_bindings_allowlist_blake3", Lean.toJson "not-hex")], "invalid 64-hex digest in 'certified_bindings_allowlist_blake3'"),
+        ("malformed allowlist_blake3 wrong type", mkPinJson [("certified_bindings_allowlist_blake3", Lean.toJson (7 : Nat))], "invalid digest field 'certified_bindings_allowlist_blake3'")
+      ] do
+      expectPinErr label needle pinStr
+      match parseCompiledIxvmPinJson s!"{label}.pin.json" pinStr true with
+      | .ok _ =>
+        throw (IO.userError s!"formal-entry-pin: {label} unexpectedly succeeded under allowUncertified=true")
+      | .error e =>
+        unless mentions e needle do
+          throw (IO.userError s!"formal-entry-pin: {label} under allowUncertified: expected `{needle}`, got `{e}`")
 
     -- groupedCallDepth + 1 > 2^56 (`natLimit`) must be REJECTED
     -- even when `checkStaticHfuelParametric` passes (e.g. `fuel_erase_min = 2^63`).
@@ -397,6 +447,58 @@ def run : IO UInt32 := do
         throw (IO.userError "formal-entry-pin: const_fold=true inline_fuse=true pin failed certifiedOk/staticHfuelAt2_39Ok")
     | .error e =>
       throw (IO.userError s!"formal-entry-pin: const_fold=true inline_fuse=true pin failed: {e}")
+    -- Certified Stage A stream-entry pin (`params_stream_entry=true` + `byte_list_elim=true`
+    -- + `inline_fuse=true`) is accepted; legacy `params_stream_entry=true` alone and
+    -- mismatched `byte_list_elim=true` fail closed.
+    let stageAPin := mkPinJson [
+      ("const_fold", Lean.toJson true),
+      ("inline_fuse", Lean.toJson true),
+      ("params_stream_entry", Lean.toJson true),
+      ("byte_list_elim", Lean.toJson true),
+      ("inlined_fn_count", Lean.toJson (1 : Nat)),
+      ("max_expand_depth", Lean.toJson (5 : Nat)),
+      ("row_cap", Lean.toJson (137438953472 : Nat)),
+      ("fuel_erase_min", Lean.toJson (2305843009213693952 : Nat)),
+      ("u32_d", Lean.toJson (16 : Nat))
+    ]
+    match checkCompiledIxvmPinBytes "stage-a-stream.pin.json" stageAPin goodPkg false with
+    | .ok p =>
+      unless p.certifiedOk && p.staticHfuelAt2_39Ok do
+        throw (IO.userError "formal-entry-pin: Stage-A stream-entry pin failed certifiedOk/staticHfuelAt2_39Ok")
+    | .error e =>
+      throw (IO.userError s!"formal-entry-pin: Stage-A stream-entry pin failed: {e}")
+    expectPinErr "legacy params_stream_entry=true without byte_list_elim"
+      "params_stream_entry=true requires byte_list_elim=true"
+      (mkPinJson [
+        ("const_fold", Lean.toJson true),
+        ("inline_fuse", Lean.toJson true),
+        ("params_stream_entry", Lean.toJson true),
+        ("inlined_fn_count", Lean.toJson (1 : Nat)),
+        ("max_expand_depth", Lean.toJson (5 : Nat)),
+        ("row_cap", Lean.toJson (137438953472 : Nat)),
+        ("fuel_erase_min", Lean.toJson (2305843009213693952 : Nat)),
+        ("u32_d", Lean.toJson (16 : Nat))
+      ])
+    expectPinErr "byte_list_elim=true without params_stream_entry"
+      "byte_list_elim=true requires params_stream_entry=true"
+      (mkPinJson [
+        ("const_fold", Lean.toJson true),
+        ("inline_fuse", Lean.toJson true),
+        ("byte_list_elim", Lean.toJson true),
+        ("inlined_fn_count", Lean.toJson (1 : Nat)),
+        ("max_expand_depth", Lean.toJson (5 : Nat)),
+        ("row_cap", Lean.toJson (137438953472 : Nat)),
+        ("fuel_erase_min", Lean.toJson (2305843009213693952 : Nat)),
+        ("u32_d", Lean.toJson (16 : Nat))
+      ])
+    expectPinErr "byte_list_elim=true without inline_fuse"
+      "byte_list_elim=true requires inline_fuse=true"
+      (mkPinJson [
+        ("const_fold", Lean.toJson false),
+        ("inline_fuse", Lean.toJson false),
+        ("params_stream_entry", Lean.toJson true),
+        ("byte_list_elim", Lean.toJson true)
+      ])
     -- inline_fuse=true requires u32_d >= 16 (`compiledIxvmU32SpecDepth`).
     if checkGroupedCallDepthCap true (2 ^ 10) 1 5 0 then
       throw (IO.userError "formal-entry-pin: inline_fuse=true with u32_d=0 unexpectedly passed checkGroupedCallDepthCap")
@@ -539,6 +641,38 @@ def run : IO UInt32 := do
       ("fuel_erase_min", Lean.toJson (2 ^ 62 : Nat))
     ]
     expectPinErr "inconsistent rom_depth_per_row" "rom_depth_per_row" inconsistentRdprPin
+    -- Post-rebase strict parity with Rust `check_rom_depth_per_row` & `Driver.lean`:
+    -- when `ptr_slope = 0` and `rom_depth = 0`, `rom_depth_per_row > 0` must be rejected and `0` accepted.
+    let zeroPtrSlopeNonzeroRdprPin := mkPinJson [
+      ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
+      ("inlined_fn_count", Lean.toJson (100 : Nat)),
+      ("max_expand_depth", Lean.toJson (5 : Nat)),
+      ("ptr_slope", Lean.toJson (0 : Nat)),
+      ("ptr_slack", Lean.toJson (0 : Nat)),
+      ("rom_depth", Lean.toJson (0 : Nat)),
+      ("rom_depth_per_row", Lean.toJson (100000 : Nat)),
+      ("u32_d", Lean.toJson (0 : Nat)),
+      ("fuel_erase_min", Lean.toJson (2 ^ 61 : Nat))
+    ]
+    expectPinErr "ptr_slope=0 with rom_depth=0 and rom_depth_per_row>0" "rom_depth_per_row"
+      zeroPtrSlopeNonzeroRdprPin
+    let zeroPtrSlopeZeroRdprPin := mkPinJson [
+      ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
+      ("inlined_fn_count", Lean.toJson (100 : Nat)),
+      ("max_expand_depth", Lean.toJson (5 : Nat)),
+      ("ptr_slope", Lean.toJson (0 : Nat)),
+      ("ptr_slack", Lean.toJson (0 : Nat)),
+      ("rom_depth", Lean.toJson (0 : Nat)),
+      ("rom_depth_per_row", Lean.toJson (0 : Nat)),
+      ("u32_d", Lean.toJson (0 : Nat)),
+      ("fuel_erase_min", Lean.toJson (2 ^ 61 : Nat))
+    ]
+    match checkCompiledIxvmPinBytes "ptr-slope-zero-rdpr0.pin.json" zeroPtrSlopeZeroRdprPin goodPkg false with
+    | .ok p =>
+      unless p.certifiedOk do
+        throw (IO.userError "formal-entry-pin: ptr_slope=0 with rom_depth=0 and rom_depth_per_row=0 must set certifiedOk=true")
+    | .error e =>
+      throw (IO.userError s!"formal-entry-pin: ptr_slope=0 with rom_depth=0 and rom_depth_per_row=0 unexpectedly failed: {e}")
 
     -- P1 #3 negative controls: wrong program_blake3, missing params channel, guess channel, bad ABI, bad entry_index
     let fakeHex := String.ofList (List.replicate 64 'f')
@@ -672,6 +806,42 @@ def run : IO UInt32 := do
       { claim := directClaim, proof := ixvmProofMagic ++ mkRawProof [1, 1] [3, 2] }
     expectFail "active circuit count mismatch vs VK" "active circuit count 2 != key circuit count 3"
       (checkCompiledProofRowCap synthVkBytes badActiveWrapper (some 24))
+
+    -- Wave 18 F40 + F59 Vector 4 delegation regression:
+    -- `sysCircuitRowWeightFull` delegates directly to `AdmissionSpec.circuitRowWeight`, so a
+    -- circuit with non-zero `preprocessedHeight = 256` and 4 `CALL = 1` pulls using
+    -- `Sub(Const 0, Main)` (or `Neg(Main)`) MUST report weight `4`, NOT `1`!
+    let prepSubCallsCircuit : Ix.Cert.MultiStark.StarkKey.SysCircuit := {
+      mainWidth := 2
+      preprocessedWidth := 1
+      preprocessedHeight := 256
+      maxConstraintDegree := 2
+      lookupGroupSize := 1
+      lookupPrefixLen := 4
+      nodes := #[
+        .const 0,
+        .var .main .current 0,
+        .sub 0 1,
+        .const 1
+      ]
+      zeros := #[]
+      lookups := Array.replicate 4 { multiplicity := 2, args := #[3, 1] }
+    }
+    let wPrepSub := sysCircuitRowWeightFull prepSubCallsCircuit
+    unless wPrepSub == 4 do
+      throw (IO.userError s!"formal-entry-pin: F40/F59-V4 regression: expected weight 4 for preprocessed Sub(0, Main) 4-CALL circuit, got {wPrepSub}")
+    let prepNegCallsCircuit : Ix.Cert.MultiStark.StarkKey.SysCircuit := {
+      prepSubCallsCircuit with
+      nodes := #[
+        .const 0,
+        .var .main .current 0,
+        .neg 1,
+        .const 1
+      ]
+    }
+    let wPrepNeg := sysCircuitRowWeightFull prepNegCallsCircuit
+    unless wPrepNeg == 4 do
+      throw (IO.userError s!"formal-entry-pin: F40/F59-V4 regression: expected weight 4 for preprocessed Neg(Main) 4-CALL circuit, got {wPrepNeg}")
 
     -- P0 #2 fail-closed compiled IxVM trust-anchor controls (run unconditionally via
     -- `committedPinOverride? := some none` so they cover unpinned behavior both before and after
@@ -905,6 +1075,100 @@ def run : IO UInt32 := do
       unless cAuthCert && cAuthEntry == 0 && (cAuthPin?.bind (·.rowCap?)) == some (2 ^ 30) do
         throw (IO.userError s!"formal-entry-pin: committed ixvm-c + authenticated pin failed to mark certified=true")
 
+      -- Wave 17 Finding 22 (1): Pin-to-VK detachment on `--ixvm-vk` (`loadCompiledIxvmVkWithPin`)
+      -- A valid certified pin JSON missing `"vk_blake3"` (omitted OR `null`) + valid
+      -- `--ixvm-compiled-pin-digest` MUST fail closed (never stamping `certified = true`)!
+      let noVkPinPath := dir / "no-vk.ixa.pin.json"
+      IO.FS.writeFile noVkPinPath (mkPinJsonWithout "vk_blake3")
+      let noVkPinDigest := toString (Address.blake3 (← IO.FS.readBinFile noVkPinPath))
+      let nullVkPinPath := dir / "null-vk.ixa.pin.json"
+      IO.FS.writeFile nullVkPinPath (mkPinJson [("vk_blake3", .null)])
+      let nullVkPinDigest := toString (Address.blake3 (← IO.FS.readBinFile nullVkPinPath))
+      let pNoVkExplicit ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", validV6VkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--ixvm-compiled-pin", noVkPinPath.toString,
+        "--ixvm-compiled-pin-digest", noVkPinDigest
+      ]
+      expectFail "Finding 22 omitted vk_blake3 on --ixvm-vk (explicit) fails closed" "omits required 'vk_blake3'"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pNoVkExplicit (some none))
+      let pNullVkExplicit ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", validV6VkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--ixvm-compiled-pin", nullVkPinPath.toString,
+        "--ixvm-compiled-pin-digest", nullVkPinDigest
+      ]
+      expectFail "Finding 22 null vk_blake3 on --ixvm-vk (explicit) fails closed" "omits required 'vk_blake3'"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pNullVkExplicit (some none))
+      let pNoVkCommitted ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-pin", noVkPinPath.toString,
+        "--ixvm-compiled-pin-digest", noVkPinDigest
+      ]
+      expectFail "Finding 22 omitted vk_blake3 on --ixvm-vk (committed ixvm-c) fails closed" "omits required 'vk_blake3'"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pNoVkCommitted (some (some fakeCommittedPin)))
+      let pNoVkDevKeys ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", validV6VkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--ixvm-compiled-pin", noVkPinPath.toString,
+        "--ixvm-compiled-pin-digest", noVkPinDigest,
+        "--dev-keys"
+      ]
+      expectFail "Finding 22 omitted vk_blake3 with --dev-keys alone still fails closed" "omits required 'vk_blake3'"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pNoVkDevKeys (some none))
+      let pNoVkAllowUncert ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", validV6VkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--ixvm-compiled-pin", noVkPinPath.toString,
+        "--ixvm-compiled-pin-digest", noVkPinDigest,
+        "--allow-uncertified-ixvm"
+      ]
+      let (_, _, _, noVkCert, _) ← FormalAiur.loadCompiledIxvmVkWithPin pNoVkAllowUncert (some none)
+      if noVkCert then
+        throw (IO.userError "formal-entry-pin: Finding 22 omitted vk_blake3 with --allow-uncertified-ixvm must mark certified=false")
+      let wrongVkPinPath := dir / "wrong-vk.ixa.pin.json"
+      IO.FS.writeFile wrongVkPinPath (mkPinJson [("vk_blake3", Lean.toJson fakeHex)])
+      let wrongVkPinDigest := toString (Address.blake3 (← IO.FS.readBinFile wrongVkPinPath))
+      let pWrongVkAllow ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", validV6VkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--ixvm-compiled-pin", wrongVkPinPath.toString,
+        "--ixvm-compiled-pin-digest", wrongVkPinDigest,
+        "--allow-uncertified-ixvm"
+      ]
+      expectFail "Finding 22 mismatched vk_blake3 fails closed even under --allow-uncertified-ixvm" "disagrees with pin vk_blake3"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pWrongVkAllow (some none))
+
+      -- Wave 17 Finding 22 (2): Committed `ixvm-c` pin MUST enforce `pin.entry_index == cp.entry`
+      -- (even when `--ixvm-compiled-entry` is omitted) AND `pin.package_blake3 == cp.identity`!
+      let pCommittedEvilEntry ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-pin", evilEntryPinPath.toString,
+        "--ixvm-compiled-pin-digest", evilEntryPinDigest
+      ]
+      expectFail "Finding 22 committed ixvm-c pin rejects evilEntryPin (entry_index=7 != cp.entry=0)" "disagrees with pin entry_index"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pCommittedEvilEntry (some (some fakeCommittedPin)))
+      let wrongPkgPinPath := dir / "wrong-pkg.ixa.pin.json"
+      IO.FS.writeFile wrongPkgPinPath (mkPinJson [
+        ("package_blake3", Lean.toJson fakeHex),
+        ("vk_blake3", Lean.toJson validV6VkDigest)
+      ])
+      let wrongPkgPinDigest := toString (Address.blake3 (← IO.FS.readBinFile wrongPkgPinPath))
+      let pCommittedWrongPkg ← parseVerify [
+        "--ixvm-vk", validV6VkPath.toString,
+        "--ixvm-compiled-pin", wrongPkgPinPath.toString,
+        "--ixvm-compiled-pin-digest", wrongPkgPinDigest
+      ]
+      expectFail "Finding 22 committed ixvm-c pin rejects mismatched package_blake3 != cp.identity" "does not match committed ixvm-c pin identity"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pCommittedWrongPkg (some (some fakeCommittedPin)))
+      expectFail "Finding 22 checkCompiledIxvmVk rejects mismatched pinEntry?" "does not match pin entry_index"
+        (discard <| FormalKeys.checkCompiledIxvmVk validV6Vk 0 (some validV6VkDigest) (some validV6VkDigest) (some 0) false false (committedPinOverride? := some none) (pinEntry? := some 7))
+
       -- `IX_IXVM_COMPILED_ARTIFACT` env pointing to committed release `ixvm-c.ixa` must NOT
       -- trigger `hasExplicitCustomIxvm`, while a non-pinned file, an unpinned checkout, or an
       -- explicit `--ixvm-compiled` CLI flag MUST return `true`.
@@ -1003,10 +1267,17 @@ def run : IO UInt32 := do
     --    route propagates into the printed `ClaimPolicy.statement`.
     let shrunkV3Bytes : ByteArray :=
       "IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 1]⟩ ++ "shrunk-route-test".toUTF8
+    let shrunkCheckEnvClaim : Ix.Claim :=
+      .checkEnv { spec, binding := defaultTable, axioms := none }
+        (Address.blake3 "wave4-shrunk-env-root".toUTF8) none
     let shrunkWrapper : Ixon.Proof :=
+      { claim := shrunkCheckEnvClaim, proof := shrunkV3Bytes }
+    let shrunkCheckWrapper : Ixon.Proof :=
       { claim := directClaim, proof := shrunkV3Bytes }
     let shrunkAddr ← StoreIO.toIO (Store.write (Ixon.Proof.ser shrunkWrapper))
     let shrunkStorePath ← StoreIO.toIO (Store.storePath shrunkAddr)
+    let shrunkCheckAddr ← StoreIO.toIO (Store.write (Ixon.Proof.ser shrunkCheckWrapper))
+    let shrunkCheckStorePath ← StoreIO.toIO (Store.storePath shrunkCheckAddr)
     try
       let shrunkParsed ← parseVerify [toString shrunkAddr]
       -- (a) Fail-closed refusal in `shrunkRoute?` aborts before `verifyShrunk` is ever called.
@@ -1042,8 +1313,8 @@ def run : IO UInt32 := do
           mentions uncertStmt "UNCERTIFIED" && mentions uncertStmt "outside the proved theorem envelope" do
         throw (IO.userError s!"formal-entry-pin: shrunkRoute? uncertified statement missing warning:\n{uncertStmt}")
 
-      -- (c) Certified ZK `--fixed-ixvm-vk` route propagates `HandwrittenAggrPcd` + `FixedIxvmKey`
-      --     + `outerVerify_zk_sound_bits_123_7` (and not `outerVerify_sound` or `theorem: none`).
+      -- (c) Certified ZK `--fixed-ixvm-vk` route on `.checkEnv` propagates `MultiStarkAggrPcd` +
+      --     `FixedIxvmKey` + `outerVerify_zk_sound_bits_123_7` (and not `outerVerify_sound` or `theorem: none`).
       let capturedZkFixedStmt ← IO.mkRef ""
       let rcZkFixed ← verifyWith (Sys := Unit) shrunkParsed
         (fun _ _ stmt => do capturedZkFixedStmt.set stmt; pure 0)
@@ -1055,19 +1326,67 @@ def run : IO UInt32 := do
       unless rcZkFixed == 0 do
         throw (IO.userError s!"formal-entry-pin: shrunkRoute? zk-fixed expected exit 0, got {rcZkFixed}")
       let zkFixedStmt ← capturedZkFixedStmt.get
-      unless mentions zkFixedStmt "Ix.Cert.Aggr.HandwrittenAggrPcd" &&
+      unless mentions zkFixedStmt "Ix.Cert.Aggr.MultiStarkAggrPcd" &&
           mentions zkFixedStmt "Ix.Cert.Aggr.FixedIxvmKey" &&
           mentions zkFixedStmt "outerVerify_zk_sound_bits_123_7" &&
           !mentions zkFixedStmt "theorem: none" &&
           !mentions zkFixedStmt "outerVerify_sound" do
         throw (IO.userError s!"formal-entry-pin: shrunkRoute? zk-fixed statement mismatch:\n{zkFixedStmt}")
+
+      -- (d) Finding 36 negative control: certified ZK `--fixed-ixvm-vk` route on a single-constant
+      --     `.check` claim emits `theorem: none` explaining `CheckEnv` coverage (never citing
+      --     `MultiStarkAggrPcd`, `FixedIxvmKey`, or `CompiledIxVMOuterE2E`).
+      let shrunkCheckParsed ← parseVerify [toString shrunkCheckAddr]
+      let capturedCheckStmt ← IO.mkRef ""
+      let rcCheck ← verifyWith (Sys := Unit) shrunkCheckParsed
+        (fun _ _ stmt => do capturedCheckStmt.set stmt; pure 0)
+        (fun _ => throw (IO.userError "unexpected loadKey on shrunk check proof"))
+        (fun _ _ => throw (IO.userError "unexpected verifyOne on shrunk check proof"))
+        (directRoute := .compiledDirect true)
+        (shrunkRoute? := some fun _ =>
+          pure (.compiledCompressed (uncertified := false) (zk := true) (fixedIxvmVk := true)))
+      unless rcCheck == 0 do
+        throw (IO.userError s!"formal-entry-pin: shrunkRoute? check negative control expected exit 0, got {rcCheck}")
+      let checkStmt ← capturedCheckStmt.get
+      unless mentions checkStmt "theorem: none" &&
+          mentions checkStmt "CheckEnv" &&
+          !mentions checkStmt "MultiStarkAggrPcd" &&
+          !mentions checkStmt "FixedIxvmKey" &&
+          !mentions checkStmt "CompiledIxVMOuterE2E" do
+        throw (IO.userError s!"formal-entry-pin: shrunkRoute? check negative control mismatch:\n{checkStmt}")
     finally
       if ← shrunkStorePath.pathExists then IO.FS.removeFile shrunkStorePath
+      if ← shrunkCheckStorePath.pathExists then IO.FS.removeFile shrunkCheckStorePath
 
     IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, dual pinned default binding, compiled-IxVM pin/env, and shrunkRoute? controls verified)"
     return 0
   catch e =>
     IO.eprintln s!"formal-entry-pin: {e}"
     return 1
+
+-- Compile-time `#guard` checks verifying Wave 18 F47 embedded-pin validation and
+-- Wave 18 F40/F59-V4 `sysCircuitRowWeightFull` delegation at elaboration time.
+#guard
+  match parseCompiledIxvmPinJson "tools/ixvm-c.pin.json" FormalKeys.compiledIxvmPinText false with
+  | .ok p =>
+    p.certifiedOk &&
+    p.rootAddress?.map toString == some compiledIxvmPinnedRootAddressHex &&
+    p.certifiedBindingsAllowlistCount? == some compiledIxvmCanonicalAllowlistCount &&
+    p.certifiedBindingsAllowlistBlake3?.map toString == some compiledIxvmPinnedAllowlistBlake3Hex
+  | .error _ => false
+
+#guard
+  let c : Ix.Cert.MultiStark.StarkKey.SysCircuit := {
+    mainWidth := 2
+    preprocessedWidth := 1
+    preprocessedHeight := 256
+    maxConstraintDegree := 2
+    lookupGroupSize := 1
+    lookupPrefixLen := 4
+    nodes := #[.const 0, .var .main .current 0, .sub 0 1, .const 1]
+    zeros := #[]
+    lookups := Array.replicate 4 { multiplicity := 2, args := #[3, 1] }
+  }
+  sysCircuitRowWeightFull c == 4
 
 end Tests.Ix.FormalEntryPin

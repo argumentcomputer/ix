@@ -162,11 +162,14 @@ lowering, codec, vectorization, segmentation, and forward-completeness specifica
 
 ## What remains in the trusted boundary
 
-Trusted and unproved:
-1. **Multi-STARK cryptographic soundness**: multi-stark's STARK, FRI, Fiat-Shamir, and
-   LogUp soundness (that an accepting STARK proof yields trace rows satisfying
-   `CircuitAirSatisfied`, `CircuitStage2Satisfied`, and the global LogUp sum closure
-   with non-degenerate verifier challenges).
+The following limits apply to the standalone Aiur package.
+1. **Proof-to-trace link.** Aiur consumes trace constraints, global LogUp closure
+   and good-challenge hypotheses. The parent project connects CertiFRI to lowered
+   systems in `Ix/Cert/MultiStark/GraphAirBridge.lean`
+   (`loweredSystemSatisfied_of_certifri_stark`) and to sharded systems in
+   `Ix/Cert/IxVMBridge/Adapt.lean`
+   (`loweredSystemSatisfiedSharded_of_fieldPlainBase`). These statements have
+   their own key, graph and budget hypotheses.
 2. **Rust `.ixa` lowering and runtime**: the Rust implementation that parses `.ixa`
    artifacts into `multi-stark` circuit descriptions and runs the prover/verifier (the
    Lean specification of this lowering is proved in `MultiStarkSpec`/`MultiStarkBridge`/
@@ -186,9 +189,11 @@ Trusted and unproved:
    specifications such as `Blake3.Pure.digest`; `Blake3.hash_model_spec` proves the model
    of `Blake3::hash` (its block loop, byte loop and level-by-level tree) equal to
    `Blake3.Pure.digest`, through the tree lemma `Blake3.Pure.mergeLevels_chunkOutputs`.
-   No theorem evaluates the library's Aiur source directly, so standalone Aiur programs
-   rely on those models (while `IxCCAiur` checks its lowered/linked source against its
-   own verified contracts).
+   The parent project also proves source-level results for particular programs.
+   For example, `pack_hash_spec` in
+   `IxCCAiur/IxCCAiur/Compression/Refine/Aggr/ShapesHash.lean` relates evaluations of
+   `Blake3::hash` and `Blake3::pack_digest` on a bounded stream to a packed digest.
+   Other clients need their own source-to-model arguments.
 -/
 
 namespace Aiur.Audit

@@ -40,6 +40,7 @@ pub struct ZkBackend<'p, 'a, B: WitnessField = PrimeField> {
   members: Vec<Vec<usize>>,
   placements: Vec<grouping::Placement>,
   parameters: Parameters,
+  admission: std::sync::OnceLock<batch::SystemAdmission>,
 }
 
 impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
@@ -215,6 +216,7 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
       members,
       placements,
       parameters,
+      admission: std::sync::OnceLock::new(),
     })
   }
 
@@ -266,9 +268,16 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
     build_claim(&self.plan, entry, args, output)
   }
 
+  fn admission(&self) -> &batch::SystemAdmission {
+    self
+      .admission
+      .get_or_init(|| batch::analyze_system_admission(&self.system.circuits))
+  }
+
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
-    check_shape_for(
+    check_shape_for_with_weights(
       &self.system.circuits,
+      Some(&self.admission().row_weights),
       zk_max_log_degree(self.parameters.log_blowup)?,
       self.min_log_degree(),
       active,

@@ -5,7 +5,7 @@
     <img src="docs/assets/ix-logo-light.svg" alt="Ix" width="168">
   </picture>
 
-  <h1>Ix — A post-quantum certified compiler and zkVM for Lean</h1>
+  <h1>Ix — A certified compiler and proof system for Lean</h1>
 
   <p>
     <strong>Release 0.5.0</strong> &middot; Lean <code>4.34.1</code> (<code>ix --version</code> = <code>4.34.1|0.5.0</code>) &middot;
@@ -19,10 +19,12 @@
 
 **Ix** compiles [Lean 4](https://github.com/leanprover/lean4) environments into
 **Ixon** — an alpha-invariant, content-addressed binary wire format — typechecks
-them with a formally verified Lean kernel (**IxCK**), compiles them to certified
-native x86-64 binaries (**IxCC**) or formal **Aiur** arithmetic circuits
-(**IxCCAiur**), and produces transparent, post-quantum **CertiFRI** multi-STARK
-proofs of Ixon typechecking and evaluation (**IxVM**).
+them under the formally verified rules of **IxCK**, and compiles programs to
+x86-64 binaries (**IxCC**) or **Aiur** arithmetic circuits (**IxCCAiur**).
+**IxVM** produces transparent **CertiFRI** multi-STARK proofs for these circuits.
+The [post-quantum bounds](#cryptographic-endpoints--security-claims) apply to
+verifier calls in the typed ideal-sponge model. For the default compiled circuit,
+the proof connecting every hand-bound operation to IxCK remains open.
 
 For the release walkthrough and interactive browser verifier, see the
 [Release 0.5 announcement](https://argument.xyz/blog/ix-0-5). For the full
@@ -81,9 +83,9 @@ the Margin!"* (preprint).
 | **Ixon & Certified Compiler** | `Ix/CompileM.lean`, `Ix/Cert/`, [docs/Ixon.md](docs/Ixon.md) | Alpha-invariant content-addressed wire format (v5) and certified Lean-to-Ixon compiler (`Ix.Cert.compileReport`, proved by `Ix.Cert.CompileCorrect`). |
 | **IxCK** | `IxCK/Kernel/`, [docs/kernel.md](docs/kernel.md) | Certified Ixon typechecker derived from [con-leche](https://github.com/leanprover/con-leche). `Ix.Kernel.Admission.checkBytes_has_model` proves every accepted environment has a model in any set theory with an $\omega$-chain of Grothendieck universes (`checkBytes_no_proof_of_False`). |
 | **IxVM & Formal Aiur** | `Aiur/`, `IxVM/`, `MultiStark/`, `crates/aiur/`, `crates/ixvm/`, `crates/ix-prover/` | First-order zkDSL and formal Aiur circuit implementation of Ixon typechecking and evaluation with recursive multi-STARK aggregation (`ix shard`, `ix prove`, `ix verify`) and optional CUDA acceleration. |
-| **Post-Quantum CertiFRI STARKs** | `Ix/Cert/MultiStark/`, `crates/stark-key/`, `crates/stark-shrinker/` | Pure-Lean and Rust Protocol `v6` STARK verifiers backed by [CertiFRI](https://github.com/argumentcomputer/CertiFRI) (`927cad7`). Supported compact output is the transparent Endpoint 1 STARK shrinker (`ix compress --stark` / `--stark-zk`, `IXSTARK6` v3, 1–8 hops, zero trusted setup), verified live in Lean by `OuterCompact.outerAcceptsStrict`. |
-| **IxCC (Certified x86-64)** | `IxCC/`, [IxCC/README.md](IxCC/README.md) | Certified Ixon-to-x86-64 native compiler (`ixcc compile`, `check-cert [--stdin]`, `verify-exe`) with `0` native externs and `202/202` `RootUse` capstones, compiling a standalone certified Endpoint 1 STARK verifier x86-64 ELF (`OuterCompiled`, `983 KiB` core, `34.76 ms` median live Linux `stdin` verification). Zero-RC and plain-RC routes carry covered provenance (`provenanceCovered = true`); arbitrary-precision `--bignat` uses lib-pinned partial replay (`uncertifiedPolicyBit` set while `lowerRepBig` refinement remains unproved). |
-| **IxCCAiur & Certified Frontend** | `IxCCAiur/`, [IxCCAiur/README.md](IxCCAiur/README.md) | Certified Lean-to-Formal-Aiur circuit compiler (`open scoped Ix.Circuit`) targeting Goldilocks, BN254 `Fr`, and BLS12-381 `Fr`, with a 202-root `CompiledIxVMClosureManifest` (`54,515` constants, standard Lean axioms only) and all 4 `IxCCAiur.Frontend.*` circuits (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`) 100% `[CERTIFIED]` backing `ix elab`. |
+| **Post-Quantum CertiFRI STARKs** | `Ix/Cert/MultiStark/`, `crates/stark-key/`, `crates/stark-shrinker/` | The soundness theorems cover the Lean Protocol `v6` STARK verifier. Tests compare the Rust verifier with Lean. Both use [CertiFRI](https://github.com/argumentcomputer/CertiFRI) (`d2ea2677`). Supported compact output is the transparent Endpoint 1 STARK shrinker (`ix compress --stark` / `--stark-zk`, `IXSTARK6` v3, 1–8 hops, zero trusted setup), verified live in Lean by `OuterCompact.outerAcceptsStrict`. |
+| **IxCC (Certified x86-64)** | `IxCC/`, [IxCC/README.md](IxCC/README.md) | Certified Ixon-to-x86-64 native compiler (`ixcc compile`, `check-cert [--stdin]`, `verify-exe`) with `0` native externs and `202/202` `RootUse` capstones, including a [Route D checker](IxCC/docs/ep1-bridge.md) for grounded standard-input binaries. Zero-RC and plain-RC routes carry covered provenance (`provenanceCovered = true`); arbitrary-precision `--bignat` uses lib-pinned partial replay (`uncertifiedPolicyBit` set while `lowerRepBig` refinement remains unproved). |
+| **IxCCAiur & Certified Frontend** | `IxCCAiur/`, [IxCCAiur/README.md](IxCCAiur/README.md) | Certified Lean-to-Formal-Aiur circuit compiler (`open scoped Ix.Circuit`) targeting Goldilocks, BN254 `Fr`, and BLS12-381 `Fr`, with a 202-root `CompiledIxVMClosureManifest` (`54,515` constants, standard Lean axioms only) and all 4 `IxCCAiur.Frontend.*` circuits (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`) certified separately. `ix elab --verify-claim` replays native elaboration and gives no typing judgment. |
 | **P2P Artifact Sharing** | `Ix/Cli/ServeCmd.lean`, `Ix/Cli/ConnectCmd.lean` | Content-addressed Ixon exchange over [iroh](https://www.iroh.computer/) (`ix serve`, `ix connect`). |
 
 **Documentation guides:** [docs/README.md](docs/README.md) (index),
@@ -98,46 +100,43 @@ the Margin!"* (preprint).
 
 ## Cryptographic Endpoints & Security Claims
 
-- **Default proofs (`ix prove` / `ix prove --aggregate`):** Transparent (not
-  zero-knowledge) Goldilocks $F_p^3$ + 32-byte BLAKE3-256 Protocol `v6`
-  multi-STARKs with mandatory stage-1 out-of-domain pinning
-  (`stage_1_pinning = 1`). `ix verify` decides acceptance with the pure-Lean
-  CertiFRI batch verifier and bundled key checks
-  (`Ix.Cert.MultiStark.ConsumerChecks`, `ConsumerKeyCheck`; **124-bit**
-  single-proof / **123-bit** two-run byte-ROM, **~61.7-bit** full-cap /
-  **64.0-bit** `≤ 2^23` ideal-sponge standard-QRO). Pass `--ixvm-vk` /
-  `--aggr-vk` for the zero-Rust-FFI pure-Lean production verification path.
-- **Supported compact output — Endpoint 1 STARK (`ix compress --stark`):**
-  Shrinks an aggregate `CheckEnv` or `Catalog` root into a compact transparent
-  `IXSTARK6` v3 STARK (1–8 hops, zero trusted setup; ~361–405 KiB at 1–4 hops,
-  ~495–498 KiB at 8 hops on full `Init+Std` / `Mathlib`). `ix verify` checks the
-  outer proof with CertiFRI's strict compact verifier
-  (`OuterCompact.outerAcceptsStrict`, with `--outer-vk` / `--outer-vk-digest` /
-  `--outer-meta` / `--outer-meta-digest` for `1..=8`-hop `lean-tiling2-v1`
-  chains), proved sound up to **124 bits** classical byte-ROM on the outer proof
-  (`OuterCompact.outerVerify_sound`), composed constructively across 1–8-hop
-  `LeanTiling2V1` / `CompressWrap` / `FixedHop` chains at **123 bits** classical
-  byte-ROM (`CompiledIxVMOuterE2E`, `ConstructiveMultiHopAllShapesE2E`,
-  `FrontendMultiHopE2E`, `CompressWrapMultiHopE2E`, under
-  `ChildKnowledgeAfter`), plus **~61.7-bit** full-cap (default) / **64.0-bit**
-  per-preset outer caps (`balanced ≤ 2^22`, `fast ≤ 2^24`, `compact ≤ 2^19`; ZK
-  `≤ 2^21/2^23/2^18`, enforced at runtime via `ix verify --qrom64`; `2^23` EP1
-  requires `fast` via `IX_AIUR_SHRINK_FAST_POW=1`) ideal-sponge standard-QRO
-  (`Release05.SecurityAudit`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`,
-  `CompiledIxVMShippedOuterQrom`; about 85-bit BHT post-quantum collision
-  resistance on 32-byte BLAKE3).
-- **Optional blinded STARK (`ix compress --stark-zk`):** Protocol `v6-zk`,
-  blinded by design. `OuterCompact.outerVerify_zk_sound_bits_123_7` /
-  `outerVerify_zk_sound_pinnedVk_bits_123_7` / `outerVerify_zk_sound_bits_123`
-  prove **123.7-bit / 123-bit** classical byte-ROM soundness on the outer
-  circuit (composed constructively across 1–8-hop chains under
-  `ChildKnowledgeAfter`), and `Ix.Cert.Release05.SecurityAudit` proves
-  **~61.7-bit / 61.5-bit** full-cap and **64.0-bit** (`≤ 2^21/23/18`)
-  ideal-sponge standard-QRO soundness for the 1-shard hiding outer compact
-  verifier (`outerCompactZk_outerZkKeyCheck{,PinnedVk}_stdQro*`,
-  `stdQro64_verifySingleMultiZk_*`). CertiFRI (`927cad7`) proves an
-  honest-verifier zero-knowledge (HVZK) theorem in the ROM for a Lean model of
-  `v6-zk`, while **no hiding property is proved for the shipped Rust prover**.
+The following are verifier bounds. The default compiled path still requires
+a proof connecting the hand-bound chips to their callers. In particular,
+a successful `ix verify` alone does not establish the end-to-end typing
+theorem. See [claims and assumptions](docs/claims.md).
+
+- **Inner batch proofs** use Protocol `v6`, Goldilocks cubic extension arithmetic,
+  BLAKE3-256 and mandatory Stage-1 pinning. The byte-ROM results give 124 bits
+  for one proof and 123 bits for two runs with the required binding evidence.
+  Pass `--ixvm-vk` or `--aggr-vk` for pure Lean batch verification.
+- **Endpoint 1** uses the strict Lean verifier `OuterCompact.outerAcceptsStrict`.
+  The outer byte-ROM levels are 124 bits for `--stark` and 123.7 bits for
+  `--stark-zk`. The 123-bit classical composition results assume
+  `ChildKnowledgeAfter`, matching keys and a valid chain. The default is a
+  single compiled-trace hop. A tiling chain requires independent pins.
+
+Classical byte-ROM levels count bits of hashing work, including transcript payload words.
+Counting oracle queries instead gives about 111.5 bits for one inner proof at
+2^16 shards and 122.4–123.8 bits for Endpoint 1, depending on the preset.
+Post-quantum levels count quantum queries to the typed ideal sponge.
+A single verifier call for an aggregate or compact proof covers its circuit
+statement. Deriving the root claim requires separate recursion hypotheses.
+The eight-hop explicit-chain bounds (~60.0 bits full cap, ~62.5 bits under
+the tighter caps) require all proofs to be output and checked. Extraction
+from a single narrow outer proof assumes local `ChildKnowledge` and incurs
+the additional extractor error.
+
+The default full-cap bound is about 61.5–61.7 bits per proof.
+`ix verify --qrom64` accepts only direct, nonrecursive batches meeting the
+key shape, 4,096-shard limit, weighted row budget and 2^23 active and
+preprocessed height caps. The compiled key has 275 circuits and passes
+the updated key-shape test. The tighter theorem still requires the other
+checks on each proof. The flag refuses aggregate and compact proofs.
+
+The honest-verifier zero-knowledge result uses fixed challenges and the
+Lean-model prover. The Rust prover derives salts with keyed BLAKE3 from
+a 32-byte seed and has no proved hiding guarantee.
+
 - **Legacy pairing demonstrations (not supported in production):** BN254
   (~100b classical exTNFS, 0b PQ) and BLS12-381 (~113.4b classical Cheon on
   Filecoin `challenge_19`, 0b PQ) KZG/PLONK compression (`ix legacy`,
@@ -146,17 +145,23 @@ the Margin!"* (preprint).
   `ix verify` unless `--allow-legacy` is passed. No release verifying key or
   stage manifest is bundled for them.
 
-## Reference End-to-End GPU Benchmarks (NVIDIA H200)
+## Performance
 
-| Workload | Constants (Total → Claimable) | Prove + Aggregate | Root → 8-Hop Shrunk STARK | Pure-Lean Verify | Tamper Suite |
-| --- | --- | --- | --- | --- | --- |
-| **`Init + Std`** | `117,694` → `99,465` | `10m 09s` | `11.91 MiB` → `498.28 KiB` | `69.44 ms` | `12/12` rejected |
-| **Full `Mathlib`** (`1.47T` cells) | `783,115` → `684,691` | `77m 05s` | `11.90 MiB` → `494.62 KiB` | `58.57 ms` | `12/12` rejected |
+[Benchmark records](Benchmarks/v05_manifest.json) distinguish historical
+handwritten-circuit runs from compiled IxVM-C. The [Init + Std reference
+artifact](Tests/Fixtures/initstd-reference.txt) contains 100,402 Ixon records,
+of which 99,465 are [claimable](docs/kernel.md#claimable-records). The builder
+excludes 931 outside Lean's logic, 4 inert roots and 2 records that depend
+on those roots.
 
 ## Certified Ixon Kernel (`IxCK`)
 
-`IxCK/Kernel` is Ix's standalone typechecker for canonical `ixon` bytes. Its
-entry point `Ix.Kernel.Admission.checkBytes` is proved sound by
+`IxCK/Kernel` checks Ixon bytes. The `ixck` host uses the artifact prelude
+after checking its addresses and records against the committed prelude.
+`Ix.HostAdmission.Checked.no_empty_type` gives a model in which each logical
+constant's stored type has nonempty denotation whenever it denotes.
+Typing-tier declarations lie outside that model. The standalone API
+`Ix.Kernel.Admission.checkBytes` is proved sound by
 `Ix.Kernel.Admission.checkBytes_has_model` (any accepted environment has a model
 in every set theory with an $\omega$-chain of Grothendieck universes,
 `Ix.Kernel.SetTheory`), yielding `checkBytes_no_proof_of_False`. The proofs use
@@ -205,7 +210,7 @@ checkout via `IX_ROOT`, or accepts prebuilt artifacts via `--aiur-artifact` /
 # Compile a Lean file to a content-addressed Ixon environment (.ixe)
 lake exe ix compile <file>.lean --out <file>.ixe
 
-# Parse, elaborate, and emit/verify a certified .ix frontend ElabClaim
+# Parse and elaborate .ix source and emit a native replay commitment
 lake exe ix elab <source>.ix --out <file>.ixe --claim-out <file>.claim
 
 # Check a compiled .ixe with the standalone certified IxCK kernel (`ixck`)

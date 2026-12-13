@@ -175,7 +175,7 @@ externs, `implemented_by`, `unsafe`, csimp and their rulings are unchanged. -/
  Ix.Kernel.Admission.uniqueKeys,
  Ix.Kernel.Admission.authenticate,
  Ix.Kernel.Admission.decodeRecords,
- Ix.Kernel.Admission.checkBytes]: 8376 compiled functions; inherited externs 115, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
+ Ix.Kernel.Admission.checkBytes]: 8377 compiled functions; inherited externs 115, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Admission.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 
@@ -575,6 +575,6 @@ theorems reduce to `checkBytes`'s, and its runtime closure is fenced here. -/
 #eval Ix.Kernel.Admission.maxRecordLevelParams
 
 -- The strict entry reaches no extern, unsafe or ruled replacement beyond `checkBytes`'s.
-/-- info: runtime closure of [Ix.Kernel.Admission.checkBytesStrict]: 8417 compiled functions; inherited externs 115, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
+/-- info: runtime closure of [Ix.Kernel.Admission.checkBytesStrict]: 8418 compiled functions; inherited externs 115, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Kernel.Admission.checkBytesStrict] #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings

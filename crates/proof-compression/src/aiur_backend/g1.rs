@@ -4,7 +4,7 @@
 //! For BLS12-381 (`HAS_COFACTOR = true`), `bls12_381.g1.subgroup_inv` supplies
 //! the denominator-inverse witness `(([|x|]P).x - P.x)^-1` for the Bowe
 //! endomorphism subgroup criterion `[x^2]P = -phi(P)` (matching
-//! `IxCCAiur/Compression/PairingPure.lean::g1InSubgroupL7`; BN254 G1 has
+//! `IxCCAiur/IxCCAiur/Compression/PairingPure.lean::g1InSubgroupL7`; BN254 G1 has
 //! cofactor one, so its curve equation suffices).
 
 use super::{AiurCurve, fq, fq_relation};

@@ -714,7 +714,9 @@ def run (cfg : Config) (lib : Rt.BigNat.CompiledBigNatLib) (P : Src.Program)
 `BigNatArtifact` against **both** pre-`Lir.Opt` `art.front.lowered.program`
 (preserving pre-inlining call-graph reachability so an externally supplied
 `cert.optLir` cannot erase a call edge to an allocating/RC helper) **and**
-post-`Lir.Opt` `art.finalLir` (with frame layouts `cert.base.frames`). -/
+post-`Lir.Opt` `art.finalLir` (with frame layouts `cert.base.frames`). On both,
+`@[no_rc]` / `@[no_alloc]` are refused when they reach a runtime procedure or a count-word store
+(`DefAsserts.checkBigNatNoRuntime`): this route does not inspect either. -/
 def checkBigNatWithReading (rd : Src.KernelFront.Reading) (art : BigNatArtifact)
     (cert : BigNatReplayCert) (witness? : Option DefAsserts.StackWitness := none) :
     Except Err Unit := do
@@ -726,11 +728,13 @@ def checkBigNatWithReading (rd : Src.KernelFront.Reading) (art : BigNatArtifact)
     { cfg := art.front.cfg, lir := art.front.lowered.program,
       frames := cert.base.frames, lam := some art.front.lam,
       writtenFir := some wFir, writtenOrigins := wOrigins }
+  DefAsserts.checkBigNatNoRuntime preCtx asserts
   DefAsserts.check preCtx asserts none
   let postCtx : DefAsserts.CheckCtx :=
     { cfg := art.front.cfg, lir := art.finalLir,
       frames := cert.base.frames, lam := some art.front.lam,
       writtenFir := some wFir, writtenOrigins := wOrigins }
+  DefAsserts.checkBigNatNoRuntime postCtx asserts
   DefAsserts.check postCtx asserts witness?
 
 /-! ## Untrusted Producers (`produceWith`, `produce`, `compile`) -/

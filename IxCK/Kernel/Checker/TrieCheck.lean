@@ -175,10 +175,14 @@ def checkDivModEvidenceTrie (fuel : Nat) (preAnnotated : Bool) (ev : Evidences m
           | false => checkDivModRetryIndexed fuel preAnnotated trie 0 c annVal stmts proofs
 
 /-- **Growing-trie single-declaration checker (`3.2` + `3.3` + `3.4` + `3.5`)**:
-zero `planned` oracle, persistent `KeyTrie` updates at constant `limit = 0`. -/
+zero `planned` oracle, persistent `KeyTrie` updates at constant `limit = 0`.
+Enforces `declAnchorOkFO` (`Declaration.anchorMismatch?` + never-installed role
+guards) before dispatch. -/
 def checkDeclTrie (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (st : FinalTrie md × Env md) (d : Declaration md) :
     SilentM md (FinalTrie md × Env md) :=
+  if !declAnchorOkFO d then .error ()
+  else
   let (trie, env) := st
   match d with
   | .defnDecl cv value hint =>

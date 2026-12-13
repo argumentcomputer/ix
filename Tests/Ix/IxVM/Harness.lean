@@ -1,9 +1,10 @@
 module
 
 public import Ix.Cli.FormalAiur
+public import Ix.Cli.ClaimPolicy
 public import Ix.IxVM.ClaimHarness
 public import Ix.Aiur.Statistics
-public import Ix.AiurInvocation
+public import Ix.Aiur.Invocation
 public import Ix.IxVM.RecordSections
 
 /-!
@@ -52,10 +53,24 @@ namespace Tests.Ix.IxVM
 
 open IxVM.ClaimHarness
 
-/-- The Aiur-authored IxVM-A claim artifact the suites execute: `$IX_AIUR_ARTIFACT`,
-or the checkout's cached IxVM-A export. -/
-def programArtifact : IO String :=
-  return (← Ix.Cli.FormalAiur.targetPathWithPin default .ixvm (forceIxvmA := true)).1
+/-- Environment variable selecting the IxVM backend exercised by the test harness:
+`"ixvm-a"` (default, handwritten Aiur IxVM-A) or `"ixvm-c"` (certified compiled IxVM-C, `IX-42`). -/
+def harnessBackendVar : String := "IX_IXVM_HARNESS_BACKEND"
+
+/-- True when `$IX_IXVM_HARNESS_BACKEND=ixvm-c` selects the shipped compiled IxVM-C artifact. -/
+def useIxvmC : IO Bool := do
+  match (← IO.getEnv harnessBackendVar).map (·.trimAscii.toString) with
+  | none | some "" | some "ixvm-a" => return false
+  | some "ixvm-c" => return true
+  | some other =>
+    throw (IO.userError s!"{harnessBackendVar}: unsupported backend '{other}' (expected 'ixvm-a' or 'ixvm-c')")
+
+/-- The IxVM claim artifact the suites execute: when `$IX_IXVM_HARNESS_BACKEND=ixvm-c`, the
+certified compiled IxVM-C artifact; otherwise `$IX_AIUR_ARTIFACT` or the checkout's cached IxVM-A
+export. -/
+def programArtifact : IO String := do
+  let ixvmC ← useIxvmC
+  return (← Ix.Cli.FormalAiur.targetPathWithPin default .ixvm (forceIxvmA := !ixvmC)).1
 
 /-- The Rust host that executes the cases (`ixvm-proof test`):
 `$IX_AIUR_HOST`, or the checkout's release build, built when missing. -/
@@ -74,7 +89,7 @@ order: the body of the `aiur⟦ … ⟧` block of each `.lean` file in `dir`, by
 default the IxVM program's modules, without `--` comment lines. Named DSL
 modules retain all function quotations; legacy module quotations (used by
 MultiStark) retain their whole block. Missing declarations fail the guard. -/
-def programSources (dir : System.FilePath := "IxVM/IxVM/Source") :
+def programSources (dir : System.FilePath := "IxVM_A/IxVM_A/Source") :
     IO (Array (System.FilePath × String)) := do
   let dir := (← Ix.Cli.FormalAiur.repoRoot) / dir
   let files := ((← dir.readDir).map (·.path)).filter (·.extension == some "lean")
@@ -111,6 +126,37 @@ structure Case where
   /-- Upper-bound rounded FFT-work budget of the accepted execution. -/
   maxFftCost : Option Nat := none
   witness : ClaimWitness
+
+/-- For a compiled-only acceptance under assumptions, test the precise
+claim bytes submitted to the circuit against the CLI's default policy.
+No relaxation of the policy may turn that case into a theorem claim. -/
+def Case.checkConditional (c : Case) : Except String Unit := do
+  let w := c.witness
+  let some info := w.inputIOBuffer.map[((0 : Aiur.G), w.input)]?
+    | throw s!"{c.label}: no claim stream"
+  let words := (w.inputIOBuffer.data.getD 0 #[]).extract info.idx (info.idx + info.len)
+  unless words.all (·.n < 256) do throw s!"{c.label}: expected byte-valued claim"
+  let bytes := ByteArray.mk (words.map fun w => w.n.toUInt8)
+  unless (← Ix.Cli.ClaimPolicy.refusalDynamicBytes {} bytes).isSome do
+    throw s!"{c.label}: default policy admitted a conditional claim"
+  match Ix.Claim.de bytes with
+  | .ok claim =>
+    let defaultTable ← Ix.Kernel.Reader.defaultTableAddress
+    for paired in [false, true] do
+      let some line := Ix.Cli.ClaimPolicy.theoremLine claim paired true (.compiledDirect true)
+          (defaultTable? := some defaultTable)
+        | throw s!"{c.label}: missing theorem scope"
+      unless line.startsWith "theorem: none" do throw s!"{c.label}: {line}"
+      if (Ix.Cli.ClaimPolicy.assumptionsOf claim).isSome then
+        unless (← Ix.Cli.ClaimPolicy.refusal {} claim paired false).isSome do
+          throw s!"{c.label}: binding proof discharged a typing assumption"
+  | .error _ =>
+    let _ ← Ix.DynamicLink.deEvalAssumedClaim bytes
+    let permissive : Ix.Cli.ClaimPolicy.Policy :=
+      { eval := true, assumedBinding := true, assumptions := true, customBinding := true }
+    unless (← Ix.Cli.ClaimPolicy.refusalDynamicBytes permissive bytes
+        (bindingDischarged := true) (assumptionsDischarged := true)).isSome do
+      throw s!"{c.label}: CLI admitted an intermediate eval claim"
 
 /-! ## Binder data for hand-built records
 
@@ -412,6 +458,8 @@ structure Runner where
   dir : System.FilePath
   artifact : String
   host : String
+  /-- True when running against the compiled IxVM-C backend (`IX_IXVM_HARNESS_BACKEND=ixvm-c`). -/
+  ixvmC : Bool := false
   /-- Circuit-verdict mode: the host checks every assertion. -/
   circuit : Bool := false
   jobs : Nat
@@ -469,6 +517,16 @@ def Runner.add (r : Runner) (c : Case) : IO Unit := do
       let handle ← IO.FS.Handle.mk path .write
       handle.write Ix.AiurInvocation.casesHeader
       pure { path, handle, cases := 0, size := 0 }
+  let c := if r.ixvmC then
+      -- IxVM-C collapses kernel failures to one assertion. Require that verdict
+      -- so that an unrelated execution error cannot satisfy a negative case.
+      -- The ingress suite deliberately fails the byte-range lookup before
+      -- claim verification. Pin that earlier rejection separately.
+      let reason := if c.accept then none
+        else if r.suite == "ixvm-io-ingress" then some "no table entry for map input"
+        else some "IxVM::verify_claim rejected"
+      { c with rejectsWith := reason, exercises := none, expectedFftCost := none, maxFftCost := none }
+    else c
   file.handle.write c.encode
   let fftPins := match c.expectedFftCost with
     | some cost => file.fftPins.push (c.label, cost, true)
@@ -496,6 +554,7 @@ peak memory for giant suites. -/
 def withRunner (suite : String) (body : Runner → IO Unit) (jobs : Nat := 2)
     (limit : Nat := 64_000_000) (maxCases : Nat := 10_000) (circuit : Option Bool := none) :
     IO UInt32 := do
+  let ixvmC ← useIxvmC
   let artifact ← programArtifact
   let host ← programHost
   -- The circuit verdict unless the environment asks for plain execution.
@@ -510,9 +569,9 @@ def withRunner (suite : String) (body : Runner → IO Unit) (jobs : Nat := 2)
     let labels ← IO.mkRef {}
     let broken ← IO.mkRef 0
     let r : Runner := {
-      suite := suite, dir := dir, artifact := artifact, host := host, circuit := circuit,
-      jobs := jobs, limit := limit, maxCases := maxCases, current := current, tasks := tasks,
-      labels := labels, broken := broken }
+      suite := suite, dir := dir, artifact := artifact, host := host, ixvmC := ixvmC,
+      circuit := circuit, jobs := jobs, limit := limit, maxCases := maxCases, current := current,
+      tasks := tasks, labels := labels, broken := broken }
     try body r catch e => r.fail s!"building the cases failed: {e}"
     r.flush
     let mut failed := 0
@@ -525,8 +584,9 @@ def withRunner (suite : String) (body : Runner → IO Unit) (jobs : Nat := 2)
       if circuit then
         match circuitAcknowledgement out.stdout with
         | some 0 =>
-          failed := failed + 1
-          IO.eprintln s!"[{suite}] {path}: the host enabled no deferred assertion"
+          if !ixvmC then
+            failed := failed + 1
+            IO.eprintln s!"[{suite}] {path}: the host enabled no deferred assertion"
         | some _ => pure ()
         | none =>
           failed := failed + 1

@@ -182,17 +182,19 @@ def acceptedChanges (changes : List (String × Bool)) : List String :=
       twoShard.system twoShard.claims (Pinned.proofMessagesBytes twoShard.proof) twoShard.proof
   | none => false
 
--- `unpinned_two_shard` (like `two_shard`, its second shard leaves the fixed table inactive):
--- with inactive fixed tables waived Ix's verifier returns the expected claims, and the shard
--- rule still rejects.
+-- `unpinned_two_shard` (like `two_shard`, its second shard leaves the fixed table inactive, and
+-- its toy preprocessed table pulls on channel `2 = ROM_CHANNEL` without canonical `<ROM:w>`
+-- segmentation): Wave 18 F34/F40 rejects multi-shard unsegmented `ROM = 2` pulls even when
+-- inactive fixed tables are waived, in addition to the unpinned shard rule (`!unpinnedShardsOk`).
 #guard !verify unpinnedTwoShard
 #guard !verifyBatchBytesWithFloor unpinnedTwoShard.system unpinnedTwoShard.claims
   unpinnedTwoShard.proof none false true
 #guard match StarkSystem.fromBytes unpinnedTwoShard.system, decodeClaims unpinnedTwoShard.claims,
     BatchProof.fromBytes unpinnedTwoShard.proof with
-  | .ok sys, .ok expected, .ok batch =>
+  | .ok sys, .ok _, .ok batch =>
     batch.preamble.headers.size == 2 && !unpinnedShardsOk sys 2 &&
-      verifyBatchWithFloor sys batch (32 - sys.params.logBlowup) false true == some expected
+      systemHasUnsegmentedRom sys &&
+      verifyBatchWithFloor sys batch (32 - sys.params.logBlowup) false true == none
   | _, _, _ => false
 
 /-! ## Rejection -/

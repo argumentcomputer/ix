@@ -18,7 +18,7 @@ What the statements in this module are about: the outer system alone (the circui
 verifier program). `OneShardStatementHoldsFieldPlainBase` says that the outer trace satisfies that
 circuit; downstream single-shared-oracle byte-ROM 3-stage composition linking the outer circuit's
 execution to inner aggregation and IxVM lives in `Ix.Cert.ProgramBridge.OuterTiling2Sound` and
-`IxCCAiur.Compression.Refine.H3.*` (see also `docs/recursion-soundness.md`). The key bytes and the
+`IxCCAiur.Compression.Refine.EndToEnd.*` (see also `docs/recursion-soundness.md`). The key bytes and the
 fixed traces' content come from the Rust shrinker and the claim's header words from the outer
 program, as `OuterChecks` describes. -/
 

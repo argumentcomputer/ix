@@ -57,10 +57,10 @@ inductive Reaches (decls : Declarations) (rom : ROM F) (calls : CallRelation F) 
   | matchScrutinee {env : Environment F} {scrutinee : Expr F} {arms : List (Pattern F × Expr F)} :
       Reaches decls rom calls env (.matchValue scrutinee arms) env scrutinee
   | matchArm {env bindings : Environment F} {scrutinee : Expr F}
-      {arms : List (Pattern F × Expr F)} {arm : Pattern F × Expr F} {input : Value F}
-      (evaluated : ROMEvalExprWith decls rom calls env scrutinee input) (member : arm ∈ arms)
-      (matched : arm.1.bindings input = some bindings) :
-      Reaches decls rom calls env (.matchValue scrutinee arms) (bindings ++ env) arm.2
+      {arms : List (Pattern F × Expr F)} {body : Expr F} {input : Value F}
+      (evaluated : ROMEvalExprWith decls rom calls env scrutinee input)
+      (selected : selectArm input arms = some (bindings, body)) :
+      Reaches decls rom calls env (.matchValue scrutinee arms) (bindings ++ env) body
 
 /-- A predicate on (environment, expression) that evaluations preserve, with the calls it
 allows. -/

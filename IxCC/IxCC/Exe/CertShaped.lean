@@ -917,7 +917,8 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
       rc.route = payload.route ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
@@ -1025,7 +1026,8 @@ theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
       rc.route = payload.route ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
@@ -1091,7 +1093,8 @@ theorem verifyExeBytesShaped_sound {exeBytes : ByteArray}
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
       rc.route = payload.route ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
@@ -1160,7 +1163,8 @@ theorem verifyExeBytesShapedT_sound_at {exeBytes : ByteArray}
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
       rc.route = payload.route ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
@@ -1646,6 +1650,22 @@ theorem checkArtifactGroundedBytesRc_spec {inp : Recheck.Input} {policy : Compil
     cases h
     exact ⟨r0, ids, ann, hr0, hids, hann, hgs, IxCC.Correct.trapFreeStdin_A hgs⟩
 
+/-- The closure bytes `Check.textInputs` returns are the ones `resolveEnvBytes` chose: the
+payload's own, or the external closure when one is given. -/
+private theorem textInputs_resolve {ev : Check.Envelope} {extEnv? extEq? : Option ByteArray}
+    {envBytes : ByteArray} {hints : Src.Hints} {rc : RouteCert}
+    (h : Check.textInputs ev extEnv? extEq? = .ok (envBytes, hints, rc)) :
+    resolveEnvBytes ev.payload extEnv? = .ok envBytes := by
+  unfold Check.textInputs at h
+  obtain ⟨e, he, h⟩ := except_bind_ok h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  obtain ⟨_, -, h⟩ := except_bind_ok h
+  cases h
+  exact he
+
 /-- **End-to-end soundness of `verifyExeBytesGroundedBytes` at arbitrary kernel `limits`**
 (Mode `0x01` and Mode `0x02`, across all four certified `--stdin` replay paths: zero-RC/immortal,
 plain-RC, zero-RC `--opt`, and plain-RC `--opt`, both cons-list and native-array layouts):
@@ -1670,6 +1690,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       v.coreSize = ce.checked.bytes.size ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
+      resolveEnvBytes payload extEnv? = .ok envBytes ∧
       Recheck.ingressHints envBytes hints
         (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         limits = .ok inp ∧
@@ -1688,7 +1709,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
         ids vg.shapeCert v.claim.target = .ok vg.abi := by
   unfold verifyExeBytesGroundedBytes at h
   obtain ⟨ev, hev, h⟩ := except_bind_ok h
-  obtain ⟨⟨envBytes, hints, rc⟩, -, h⟩ := except_bind_ok h
+  obtain ⟨⟨envBytes, hints, rc⟩, htext, h⟩ := except_bind_ok h
   obtain ⟨o, ho, h⟩ := except_bind_ok h
   obtain ⟨sc, hshape, h⟩ := except_bind_ok h
   obtain ⟨abi, hgroundRc, h⟩ := except_bind_ok h
@@ -1709,7 +1730,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
   dsimp only
   rw [hvc, hvk, hvl, hvr, hvs, hvb]
   exact ⟨rfl, hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, o.inp, o.art,
-    r0, ids, ann, o.exe.1, o.exe.2, hext, rfl, hclm, hing, henvRoot, hroleAddr,
+    r0, ids, ann, o.exe.1, o.exe.2, hext, rfl, hclm, textInputs_resolve htext, hing, henvRoot, hroleAddr,
     replayRouteCertBytes_sound hrep, hbuild, hchk, hshape, hr0, hids, hann, htf, hgs⟩
 
 end IxCC.Exe.Cert

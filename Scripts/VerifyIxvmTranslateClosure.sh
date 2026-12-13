@@ -23,7 +23,7 @@
 #   - `.lake/build/bin/ix`
 #   - `IxCCAiur/.lake/build/lib/lean/IxCCAiur/IxVM/PureVerify.olean`
 #   - `IxCCAiur/.lake/build/lib/lean/IxCCAiur/Translate/PureVerifyBridge.olean`
-#   - `IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.olean`
+#   - `IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.olean`
 #   - `IxCC/.lake/build/lib/lean/IxCCTranslate/{Core,Gen}.olean`
 #
 # Usage:
@@ -101,7 +101,7 @@ for req in \
   "${REPO_ROOT}/IxCC/.lake/build/lib/lean/IxCCTranslate/Gen.olean" \
   "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/IxVM/PureVerify.olean" \
   "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Translate/PureVerifyBridge.olean" \
-  "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.olean" \
+  "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.olean" \
   "${BOX_DIR}/Root.lean.in" \
   "${BOX_DIR}/RootUse.lean.in" \
   "${BOX_DIR}/CheckAll.lean.in"
@@ -375,6 +375,7 @@ if [ -f "${WORKDIR}/lib/lean/IxCCAiur/Translate/All.olean" ]; then
     > "${WORKDIR}/logs/rootuse.out" 2>&1
   RC_USE=$?
   set -e
+  if (( RC_USE != 0 )); then tail -60 "${WORKDIR}/logs/rootuse.out" >&2; fi
 fi
 T6="$(date +%s)"
 echo "      RootUse.lean rc=${RC_USE} in $((T6 - T5))s"
@@ -401,7 +402,7 @@ roots = [
     os.path.join(repo, "Aiur", ".lake", "build", "ir"),
     os.path.join(repo, ".lake", "build", "ir"),
     os.path.join(repo, ".lake", "kernel", "ir"),
-    os.path.join(repo, "IxVM", ".lake", "build", "ir"),
+    os.path.join(repo, "IxVM_A", ".lake", "build", "ir"),
     os.path.join(repo, "MultiStark", ".lake", "build", "ir"),
     os.path.join(repo, ".lake", "packages"),
     os.path.join(workdir, "ir"),

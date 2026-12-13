@@ -20,9 +20,10 @@ The untrusted half of the compiler (D17) and the whole compiler:
   `ixcc/k1-equations/1` sidecar (the roots chosen by name, and the
   table proposals), the certified kernel's acceptance of the whole
   role-bound environment (`Src.KernelFront.accept`, the kernel's tiered
-  entry: not optional, and an unbound environment is refused), the N5
-  mode-checker hook (`Src.KernelFront.ModeCheckHook`), ingress of
-  the records the seeds reach (`Src.Ingress.reach`) into a `Src.Program`
+  entry: not optional, and an unbound environment is refused), the
+  records the seeds reach (`Src.Ingress.reach`, each within the consumer
+  budget), the N5 mode-checker hook (`Src.KernelFront.ModeCheckHook`),
+  ingress of those records into a `Src.Program`
   with the pinned identities of the kernel's admitted role table, and the
   program read against the kernel's reading
   (`Src.KernelFront.Reading.build`);
@@ -96,11 +97,11 @@ def modeCheckEqns (h : Src.Hints) : List (Src.KernelFront.KAddr × Src.KernelFro
 /-- **Ingress**: decode the envelope, choose the roots, the certified kernel's
 acceptance of the whole environment (refused with the kernel's reason and
 classification, code `kernel`, or `kernelLimitCode` for a decline by a limit; only role-bound environments
-are accepted; the kernel runs under `limits`, IxCC's decoder caps by default), the N5
-mode-checker hook (`modeCheck`, defaulting to `Src.KernelFront.defaultModeCheck`, which runs
-`IxCK.Resource.check`), the records the seeds reach (`Src.Ingress.reach` from the
-seeds of the whole sidecar and the kernel's admitted role table, `Seeds.of`; a reached record
-over IxCC's consumer budget is refused with code `decode`), IxCC's reading of
+are accepted; the kernel runs under `limits`, IxCC's decoder caps by default), the records the
+seeds reach (`Src.Ingress.reach` from the seeds of the whole sidecar and the kernel's admitted
+role table, `Seeds.of`; a reached record over IxCC's consumer budget is refused with code
+`decode`, before the mode check reads it), the N5 mode-checker hook (`modeCheck`, defaulting to
+`Src.KernelFront.defaultModeCheck`, which runs `IxCK.Resource.check`), IxCC's reading of
 them into the table-free `Src.Program` for the chosen roots with the pinned
 identities of the kernel's admitted role table (`pinsOfTable`), and the program
 read against the kernel's reading (`Reading.build`, code `faithful`). The sidecar is the typed
@@ -116,11 +117,11 @@ def ingressHints (bytes : ByteArray) (sidecar : Src.Hints) (roots : List String 
   let hints := { sidecar with roots := chosen }
   let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
     { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
-  (modeCheck { acc with eqns := modeCheckEqns sidecar }).mapError fun r =>
-    { stage := .ingress, code := "mode-check", message := r.report }
   let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of sidecar
       (Src.KernelFront.pinsOfTable acc.table))).mapError fun m =>
     { stage := .ingress, code := "decode", message := m }
+  (modeCheck { acc with eqns := modeCheckEqns sidecar }).mapError fun r =>
+    { stage := .ingress, code := "mode-check", message := r.report }
   let p ← (Src.Ingress.readConsts env records (chosen.map (·.1))).mapError fun m =>
     { stage := .ingress, code := "ingress", message := m }
   let p := { p with known := { pins := Src.KernelFront.pinsOfTable acc.table } }

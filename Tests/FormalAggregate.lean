@@ -1,5 +1,5 @@
 import Tests.FormalAdvice
-import Ix.AiurInvocation
+import Ix.Aiur.Invocation
 
 /-! Execute every aggregation shape, 0 to 16 (wraps, flat and structural pairs,
 range sums, binding discharge, cross-binding joins and catalog joins), and the

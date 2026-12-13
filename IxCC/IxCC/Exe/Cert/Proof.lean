@@ -584,7 +584,8 @@ theorem replayRouteCert_body_sound
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
       RouteReplayValid cfg inp claim rc rep ∧
       (∃ rootId, inp.program.roots.head? = some (claim.target, rootId)) ∧
@@ -778,7 +779,8 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
       rc.route = payload.route ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
@@ -895,7 +897,8 @@ theorem verifyExeBytesTyped_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
       rc.route = payload.route ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
@@ -968,7 +971,8 @@ theorem verifyExeBytesCore_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Opt
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
       rc.route = payload.route ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
@@ -1048,7 +1052,8 @@ theorem verifyExeBytesCore_sound {exeBytes : ByteArray} {extEnv? extEq? : Option
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
       rc.route = payload.route ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
@@ -1130,7 +1135,8 @@ theorem verifyExeBytes_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Option 
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
       rc.route = payload.route ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
@@ -1219,7 +1225,8 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
       rc.route = payload.route ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
@@ -1380,7 +1387,8 @@ inductive StdinReplayAccepted (cfg : Recheck.Config) (inp : Recheck.Input)
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding limits
         cl.records cl.blobs cl.hints.lookup = .ok cl.env →
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true →
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () →
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () →
       Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance = true →
       Recheck.runBytes cfg inp.program cert = .ok a →
       checkBytesClaimFields inp.program claim a.src a.roots a.object = true →
@@ -1393,7 +1401,8 @@ inductive StdinReplayAccepted (cfg : Recheck.Config) (inp : Recheck.Input)
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding limits
         cl.records cl.blobs cl.hints.lookup = .ok cl.env →
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true →
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () →
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () →
       Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance = true →
       Recheck.RcReplay.runUnifiedBytes cfg inp.program cert = .ok rcArt →
       rcArt.toRecheckArtifactBytes cert = .ok a →
@@ -1407,7 +1416,8 @@ inductive StdinReplayAccepted (cfg : Recheck.Config) (inp : Recheck.Input)
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding limits
         cl.records cl.blobs cl.hints.lookup = .ok cl.env →
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true →
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () →
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () →
       Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance = true →
       Recheck.OptReplay.runOptBytes cfg inp.program cert = .ok optArt →
       a = optArt.toRecheckArtifact →
@@ -1421,7 +1431,8 @@ inductive StdinReplayAccepted (cfg : Recheck.Config) (inp : Recheck.Input)
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding limits
         cl.records cl.blobs cl.hints.lookup = .ok cl.env →
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true →
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () →
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () →
       Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance = true →
       Recheck.OptReplay.runOptRcBytes cfg inp.program cert = .ok rcOptArt →
       a = rcOptArt.toRecheckArtifact →

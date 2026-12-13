@@ -115,6 +115,17 @@ list fails just as loudly as one in a bare file.
       NAME ONLY: case-splits on `cv.name = roleKey .trustCompiler` in the
       simulation proof of `checkDeclC`'s inert compiler-trust branch.
 
+  IxCK/Kernel/Verify/FinalCheck.lean sorryAx, trustCompiler
+      NAMES ONLY: `Finding43Controls` kernel-checked `rfl` negative/positive
+      controls referencing `Role.sorryAx` and `Role.trustCompiler` constructors
+      to prove `checkDeclTrieFinal` and `checkDeclIndexed` reject forged role
+      anchor declarations.
+
+  IxCK/Kernel/Verify/TrieCheck.lean sorryAx, trustCompiler
+      NAMES ONLY: `Finding43Controls` kernel-checked `rfl` negative controls
+      referencing `Role.sorryAx` and `Role.trustCompiler` constructors to prove
+      `checkDeclTrie` rejects forged role anchor declarations.
+
   IxCK/Kernel/Admission.lean    sorryAx
       NAME ONLY: lists `Role.sorryAx` in `userAxiomRoles`.
 
@@ -142,6 +153,12 @@ list fails just as loudly as one in a bare file.
   IxCK/Kernel/Audit/ClosureManifest.lean unsafe
       NAME ONLY: matches `Lean.DefinitionSafety.unsafe` when hashing a
       definition's safety tag into the SHA-256 closure manifest.
+
+  Ix/HostAdmission/Audit.lean  ptrAddrUnsafe
+      NAME ONLY: the v2 runtime audit constructs a Lean expression quoting
+      the primitive to check the exact implementation of the sharing cache
+      hint. This audit never calls the primitive. The compiler cache checks
+      structural equality on every hit.
 
   IxCK/Kernel/Audit/Roots.lean  ptrAddrUnsafe
       NAME ONLY: enumerates Lean's audited runtime primitives
@@ -270,7 +287,7 @@ def bypassTokens : List String := ["skipKernelTC", "addDeclWithoutChecking", "ad
 
 /-- The certified libraries the kernel-bypass scan covers. -/
 def bypassDirs : Array System.FilePath :=
-  #["IxCK", "Ix", "IxVMRefinement", "IxSharingVerify", "Aiur/Aiur", "IxVM/IxVM",
+  #["IxCK", "Ix", "IxVM_A_Refinement", "IxSharingVerify", "Aiur/Aiur", "IxVM_A/IxVM_A",
     "MultiStark/MultiStark", "Models/SetTheory/IxSetTheoryModel",
     "IxCC/IxCC", "IxCC/IxCCGrounding", "IxCC/IxCCCorrect",
     "IxCCAiur", "Models/KernelBridge"]
@@ -278,7 +295,7 @@ def bypassDirs : Array System.FilePath :=
 /-- Library root files the kernel-bypass scan covers besides `bypassDirs`. -/
 def bypassRootFiles : Array String :=
   #["Ix.lean", "IxSharingVerify.lean", "FormalAiurKeys.lean", "FormalCodegen.lean",
-    "Aiur/Aiur.lean", "IxVM/IxVM.lean", "MultiStark/MultiStark.lean",
+    "Aiur/Aiur.lean", "IxVM_A/IxVM_A.lean", "MultiStark/MultiStark.lean",
     "Models/SetTheory/IxSetTheoryModel.lean",
     "IxCC/IxCC.lean", "IxCC/IxCCGrounding.lean", "IxCC/IxCCCorrect.lean",
     "IxCCAiur/IxCCAiur.lean", "Models/KernelBridge/IxKernelBridge.lean"]
@@ -286,7 +303,7 @@ def bypassRootFiles : Array String :=
 /-- Every workspace's lakefile: an option set there applies to a whole package.
 These are searched as plain text (a TOML file is not Lean). -/
 def bypassLakefiles : Array String :=
-  #["lakefile.lean", "IxCK/lakefile.lean", "Aiur/lakefile.lean", "IxVM/lakefile.lean",
+  #["lakefile.lean", "IxCK/lakefile.lean", "Aiur/lakefile.lean", "IxVM_A/lakefile.lean",
     "MultiStark/lakefile.lean", "Models/SetTheory/lakefile.toml",
     "IxCC/lakefile.lean", "IxCCAiur/lakefile.toml", "Models/KernelBridge/lakefile.toml"]
 
@@ -331,12 +348,15 @@ def allow : List (String × List String) := [
   ("IxCK/Kernel/Semantics/Bridge/DeclRun.lean", ["trustCompiler"]),
   ("IxCK/Kernel/Verify/BridgeDecl.lean", ["trustCompiler"]),
   ("IxCK/Kernel/Verify/Cached/BridgeC.lean", ["trustCompiler"]),
+  ("IxCK/Kernel/Verify/FinalCheck.lean", ["sorryAx", "trustCompiler"]),
+  ("IxCK/Kernel/Verify/TrieCheck.lean", ["sorryAx", "trustCompiler"]),
   ("IxCK/Kernel/Admission.lean", ["sorryAx"]),
   ("IxCK/Kernel/BasisGen.lean", ["unsafe", "implemented_by", "addDecl"]),
   ("IxCK/Kernel/Exclusive.lean", ["unsafe", "implemented_by"]),
   ("IxCK/Kernel/Audit/Axioms.lean", ["sorryAx"]),
   ("IxCK/Kernel/Audit/ClosureManifest.lean", ["unsafe"]),
   ("IxCK/Kernel/Audit/Roots.lean", ["ptrAddrUnsafe"]),
+  ("Ix/HostAdmission/Audit.lean", ["ptrAddrUnsafe"]),
   ("IxCK/Kernel/Audit/Runtime.lean", ["unsafe", "implemented_by", "computed_field", "extern", "csimp"]),
   ("Ix/Cert/Compile.lean", ["ofReduceBool", "sorryAx", "trustCompiler", "csimp"]),
   ("Ix/Cert/LayoutExtra.lean", ["sorryAx"]),

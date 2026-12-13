@@ -97,10 +97,10 @@ end Paths
 /-- **The consumer statement of one IxVM claim**: for every source statement the IxVM circuit is
 sound for, some observed derivation of `verify_claim(d)` has calls satisfying it. -/
 def ConsumerHolds (d : Digest8) : Prop :=
-  ∀ P : List (Aiur.Generic.SourceSemantics.Call IxVM.F) → Digest8 → Prop, CircuitSound P →
-    ∃ (value : Aiur.SourceValue IxVM.F) (heap : Aiur.Heap IxVM.F)
-      (calls : List (Aiur.Generic.SourceSemantics.Call IxVM.F)),
-      Aiur.Generic.SourceSemantics.ObsFn IxVM.source.world verifyClaim [digestValue d] [] value
+  ∀ P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Digest8 → Prop, CircuitSound P →
+    ∃ (value : Aiur.SourceValue IxVM_A.F) (heap : Aiur.Heap IxVM_A.F)
+      (calls : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)),
+      Aiur.Generic.SourceSemantics.ObsFn IxVM_A.source.world verifyClaim [digestValue d] [] value
         heap calls ∧ P calls d
 
 /-- What the deterministic step of the bridge needs of one batch preamble: the base-field

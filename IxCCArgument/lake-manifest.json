@@ -70,10 +70,10 @@
       "type": "git",
       "subDir": null,
       "scope": "",
-      "rev": "d8eb3e0d9a8e33fc116e6700df0418a1d8114508",
+      "rev": "b12338b60c87cc2d2dfeeeaa16d859100ec038c8",
       "name": "LSpec",
       "manifestFile": "lake-manifest.json",
-      "inputRev": "d8eb3e0d9a8e33fc116e6700df0418a1d8114508",
+      "inputRev": "b12338b60c87cc2d2dfeeeaa16d859100ec038c8",
       "inherited": true,
       "configFile": "lakefile.toml"
     },
@@ -82,10 +82,10 @@
       "type": "git",
       "subDir": "Proofs",
       "scope": "",
-      "rev": "927cad76872db0ee2c67ec04f678a1ea327e5920",
+      "rev": "d2ea2677e0fbeb3a2954b6945539c57264c8f726",
       "name": "«certifri-proofs»",
       "manifestFile": "lake-manifest.json",
-      "inputRev": "927cad76872db0ee2c67ec04f678a1ea327e5920",
+      "inputRev": "d2ea2677e0fbeb3a2954b6945539c57264c8f726",
       "inherited": true,
       "configFile": "lakefile.toml"
     },
@@ -94,10 +94,10 @@
       "type": "git",
       "subDir": null,
       "scope": "",
-      "rev": "927cad76872db0ee2c67ec04f678a1ea327e5920",
+      "rev": "d2ea2677e0fbeb3a2954b6945539c57264c8f726",
       "name": "certifri",
       "manifestFile": "lake-manifest.json",
-      "inputRev": "927cad76872db0ee2c67ec04f678a1ea327e5920",
+      "inputRev": "d2ea2677e0fbeb3a2954b6945539c57264c8f726",
       "inherited": true,
       "configFile": "lakefile.toml"
     },
@@ -113,10 +113,10 @@
     {
       "type": "path",
       "scope": "",
-      "name": "ixvm",
+      "name": "ixvm_a",
       "manifestFile": "lake-manifest.json",
       "inherited": true,
-      "dir": "../IxVM",
+      "dir": "../IxVM_A",
       "configFile": "lakefile.lean"
     },
     {

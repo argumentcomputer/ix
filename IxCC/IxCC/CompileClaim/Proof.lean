@@ -2232,7 +2232,8 @@ theorem verifyBytes_kf4_closure {cfg : Recheck.Config} {envBytes : ByteArray}
       cl.seeds[0]? = some (Src.KernelFront.kaddr c.target) ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
-      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () := by
+      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () := by
   unfold verifyBytesRc at hver
   cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
   | error e => simp [hing] at hver
@@ -2296,7 +2297,7 @@ theorem verifyProgramChecked_sound {cfg : Recheck.Config} {P : Src.Program}
       hk.closure.hints.lookup = .ok hk.closure.env ∧
     tableRestrictsDefault hk.inp.kernel.acc.table hk.closure.defTable = true ∧
     checkClosureModes hk.closure.defTable hk.closure.pre hk.closure.env
-      hk.closure.constants hk.closure.blobs = .ok () ∧
+      hk.closure.constants hk.closure.blobs (Recheck.modeCheckEqns hk.inp.hints) = .ok () ∧
     verifyBytesRc cfg hk.envBytes hk.hints c rc = true := by
   refine ⟨hk.closure.accepted, hk.closure.tableRestricted, hk.closure.modesOk, ?_⟩
   unfold verifyBytesRc
@@ -2324,7 +2325,8 @@ theorem verifyBytes_kf4_immortal_sound {cfg : Recheck.Config} {envBytes : ByteAr
       Ix.Kernel.Reader.preludeFor cl.defTable = .ok cl.pre ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
-      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok ()) ∧
+      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok ()) ∧
     (∃ (inp : Recheck.Input),
       Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
       ((∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
@@ -2373,7 +2375,8 @@ theorem verifyBytes_kf4_zeroRc_sound {cfg : Recheck.Config} {envBytes : ByteArra
       Ix.Kernel.Reader.preludeFor cl.defTable = .ok cl.pre ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
-      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok ()) ∧
+      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok ()) ∧
     (∃ (inp : Recheck.Input),
       Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
       ((∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
@@ -2422,7 +2425,8 @@ theorem verifyBytes_kf4_plainRc_sound {cfg : Recheck.Config} {envBytes : ByteArr
       Ix.Kernel.Reader.preludeFor cl.defTable = .ok cl.pre ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
-      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok ()) ∧
+      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok ()) ∧
     (∃ (inp : Recheck.Input),
       Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
       ((∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (root : Recheck.Root),

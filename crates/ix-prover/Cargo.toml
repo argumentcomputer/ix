@@ -30,10 +30,10 @@ formal-generated = { path = "../formal-generated", optional = true }
 default = ["parallel"]
 parallel = ["aiur/parallel", "ixvm/parallel", "stark-verifier/parallel"]
 cuda = ["aiur/cuda", "ixvm/cuda", "stark-verifier/cuda", "multi-stark/cuda"]
-# The compiled CUDA trace writers for IxVM (crates/formal-generated),
-# selected at run time with AIUR_GPU_TRACE=compiled. Programs without a
-# bundle stay on their other population providers.
-compiled-trace = ["cuda", "native", "ixvm/compiled-trace"]
+# The compiled CUDA trace writers for IxVM and aggregation
+# (crates/formal-generated), selected at run time with AIUR_GPU_TRACE=compiled.
+# Programs without a bundle stay on their other population providers.
+compiled-trace = ["cuda", "native", "formal-generated/cuda", "ixvm/compiled-trace"]
 # The native executors for IxVM, the recursive verifier and aggregation
 # that `lake build ix` generates from the certified programs
 # (crates/formal-generated). An executor runs jobs only for a program with

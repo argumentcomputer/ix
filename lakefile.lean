@@ -12,14 +12,14 @@ package ix where
     #["-Wl,--allow-shlib-undefined", "-Wl,-rpath,$ORIGIN/../lib"] else #[]
 
 require aiur from "Aiur"
-require ixvm from "IxVM"
+require ixvm_a from "IxVM_A"
 require multiStark from "MultiStark"
 
 require certifri from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "927cad76872db0ee2c67ec04f678a1ea327e5920"
+  "https://github.com/argumentcomputer/CertiFRI" @ "d2ea2677e0fbeb3a2954b6945539c57264c8f726"
 
 require «certifri-proofs» from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "927cad76872db0ee2c67ec04f678a1ea327e5920" / "Proofs"
+  "https://github.com/argumentcomputer/CertiFRI" @ "d2ea2677e0fbeb3a2954b6945539c57264c8f726" / "Proofs"
 
 require LSpec from git
   "https://github.com/argumentcomputer/LSpec" @ "b12338b60c87cc2d2dfeeeaa16d859100ec038c8"
@@ -80,10 +80,14 @@ section FFI
 def enabled (name : String) : IO Bool :=
   return (← IO.getEnv name) matches some "1" | some "true" | some "yes"
 
-/-- Whether compiled formal CUDA trace writers are enabled
-(`IX_FORMAL_COMPILED_TRACE=1`). -/
-def formalCompiledTraceEnabled : IO Bool :=
-  return (← IO.getEnv "IX_FORMAL_COMPILED_TRACE") == some "1"
+/-- Whether compiled formal CUDA trace writers are enabled: explicit
+`IX_FORMAL_COMPILED_TRACE=1`, or implied by `IX_CUDA=1` unless
+`IX_FORMAL_COMPILED_TRACE=0`. -/
+def formalCompiledTraceEnabled : IO Bool := do
+  match ← IO.getEnv "IX_FORMAL_COMPILED_TRACE" with
+  | some "0" | some "false" | some "no" => return false
+  | some "1" | some "true" | some "yes" => return true
+  | _ => enabled "IX_CUDA"
 
 /-- Whether the Rust archives are built with CUDA: IX_CUDA, or
 IX_FORMAL_COMPILED_TRACE=1, which implies it. -/
@@ -125,7 +129,7 @@ def cargoArgs (testFfi : Bool := false) (net : Bool := false) (native : Bool := 
     IO (Array String) := do
   let features ← cargoFeatures testFfi net native
   IO.println s!"Ix Rust features: {if features.isEmpty then "none" else ",".intercalate features.toList}"
-  let buildArgs := #["build", "--release", "-p", "ix-ffi"]
+  let buildArgs := #["build", "--locked", "--release", "-p", "ix-ffi"]
   if features.isEmpty then return buildArgs
   else return buildArgs ++ #["--features", ",".intercalate features.toList]
 
@@ -214,7 +218,7 @@ def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) 
   let deps := crates.zipWith (fun _ _ => ()) manifests
   let envVars := #["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "MULTI_STARK_CUDA_ARCHS",
     "LEAN_SYSROOT", "LIBCLANG_PATH", "CLANG_PATH", "IX_CUDA", "IX_NO_PAR",
-    "IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS"]
+    "IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS", "IX_AGGR_FIXED_IXVM_VK"]
   let envVals ← envVars.mapM fun k => do return s!"{k}={(← IO.getEnv k).getD ""}"
   let envKey := s!"features={",".intercalate features.toList};target={System.Platform.target};" ++
     ";".intercalate envVals.toList
@@ -348,17 +352,36 @@ target formal_generated pkg : FilePath := do
       env := #[("IX_ROOT", some pkg.dir.toString)]
     }
     let inputsPath := directory / "inputs"
+    let inputsHashPath := inputsPath.addExtension "hash"
+    let inputsTracePath := inputsPath.addExtension "trace"
+    let inputsTmpPath := inputsPath.addExtension "tmp"
     let mut files : Array FilePath := #[]
     if ← directory.pathExists then
       for entry in ← directory.walkDir do
-        if entry != inputsPath && !(← entry.isDir) then
+        let isInputsSidecar :=
+          entry == inputsPath ||
+          entry == inputsHashPath ||
+          entry == inputsTracePath ||
+          entry == inputsTmpPath ||
+          (entry.parent == some directory &&
+            match entry.fileName with
+            | some name => name.startsWith "inputs."
+            | none => false)
+        if !isInputsSidecar && !(← entry.isDir) then
           files := files.push entry
     files := files.qsort (·.toString < ·.toString)
     let mut manifest := s!"cuda {genCuda}\nixvm-a {ixvmA}\n"
     for f in files do
       let h := Hash.ofByteArray (← IO.FS.readBinFile f)
       manifest := manifest ++ s!"{f.toString} {h}\n"
-    IO.FS.writeFile inputsPath manifest
+    let existing ← if ← inputsPath.pathExists then
+      some <$> IO.FS.readFile inputsPath
+    else
+      pure none
+    unless existing == some manifest do
+      if let some parent := inputsPath.parent then IO.FS.createDirAll parent
+      IO.FS.writeFile inputsTmpPath manifest
+      IO.FS.rename inputsTmpPath inputsPath
 
 /-- Build the Rust static lib with `net` for the `ix` CLI, with the native
 executors generated from the certified programs (unless disabled by
@@ -395,6 +418,16 @@ input_file ixvmCPin where
 whenever either pin file changes. -/
 lean_lib FormalAiurKeys where
   needs := #[formalAiurKeys, ixvmCPin]
+
+/-- The committed outer-VK and metadata digest manifest for pinned multi-hop
+`lean-tiling2-v1` verification (`Scripts/CheckFormalKeys.lean --update-tiling2`). -/
+input_file formalTiling2Keys where
+  path := "tools/ep1-tiling2/manifest.json"
+  text := true
+
+/-- The `lean-tiling2-v1` outer manifest, embedded in `FormalTiling2Keys`. -/
+lean_lib FormalTiling2Keys where
+  needs := #[formalTiling2Keys]
 
 /-- The main library, with Lake's default root: the module `Ix` (`Ix.lean`) and
 its imports, not every module under `Ix/`. A module that `Ix.lean` does not
@@ -481,21 +514,22 @@ The IxVM and MultiStark program modules import `Blake3.Rust` to compute source
 identities, so their BLAKE3 archive is also linked. Key construction, key
 comparison and the retained-function checks use their Lean implementations. -/
 lean_lib IxFormalKeyLean where
-  roots := #[`Ix.FormalKeyLean]
-  globs := #[`Ix.FormalKeyLean, `Ix.Address.Pure, `Ix.Aiur.Parameters,
+  roots := #[`Ix.Prover.KeyLean]
+  globs := #[`Ix.Prover.KeyLean, `Ix.Address.Pure, `Ix.Aiur.Parameters,
     `Ix.Cert.MultiStark.Air, `Ix.Cert.MultiStark.FieldModel,
     `Ix.Cert.MultiStark.FixedTables, `Ix.Cert.MultiStark.FixedTablesCore,
     `Ix.Cert.MultiStark.ConsumerKeyCheck,
     `Ix.Cert.MultiStark.FormalKey,
     `Ix.Cert.MultiStark.KeyInputs, `Ix.Cert.MultiStark.KeyOfPlan,
-    `Ix.Cert.MultiStark.IxVMKey,
+    `Ix.Cert.MultiStark.CallableId, `Ix.Cert.MultiStark.IxVMKey,
     `Ix.Cert.MultiStark.KeyGraph, `Ix.Cert.MultiStark.ExprOps,
     `Ix.Cert.MultiStark.LookupsPlain, `Ix.Cert.MultiStark.PinnedVerifier,
     `Ix.Cert.MultiStark.Preamble, `Ix.Cert.MultiStark.Types,
     `Ix.Cert.MultiStark.Wire, `Ix.Cert.MultiStark.KeyBoundsCore, `Ix.Cert.MultiStark.KeyBounds,
     `Ix.Cert.MultiStarkSource.Elab, `Ix.Cert.MultiStarkSource.Program,
     `Ix.Cert.MultiStarkSource.RecursionProgram, `Ix.Cert.MultiStarkSource.Source,
-    `Ix.Cert.IxVMBridge.RootCheck, `Ix.Cert.ProgramBridge.Cert,
+    `Ix.Cert.IxVMBridge.RootCheckCommon, `Ix.Cert.IxVMBridge.RootCheck,
+    `Ix.Cert.ProgramBridge.Cert, `Ix.Cert.ProgramBridge.ShrinkerVk,
     `Ix.Cert.ProgramBridge.RootCheck, `Ix.Cert.ProgramBridge.MultiStarkKeys,
     `Ix.Cert.ProgramBridge.Retained].map .one
 
@@ -723,7 +757,7 @@ def moduleExclusions : Array ModuleExclusion := #[
     reason := "the toolchain fixtures' regeneration recipe, run with `lean --run`"
     kind := .script },
   { module := `Tests.Ix.TogetherCompat
-    reason := "cross-TCB environment compatibility check importing `IxCCAiur.Compression.Refine.H3.Together`; built from `IxCCAiur` (`lake -d IxCCAiur build TogetherCompat`)"
+    reason := "cross-TCB environment compatibility check importing `IxCCAiur.Compression.Refine.EndToEnd.Together`; built from `IxCCAiur` (`lake -d IxCCAiur build TogetherCompat`)"
     kind := .nestedPackage "IxCCAiur" }]
 
 /-- The directories whose modules `check-modules` builds, with the root files.
@@ -774,18 +808,13 @@ host CI builds require no Mathlib cache, while `check-formal-modules` builds
 this exact complement in the formal CI job. -/
 def isFormalOnlyModule (m : Lean.Name) : Bool :=
   let s := m.toString
-  (s.startsWith "Ix.IxVM.Refinement." && m != `Ix.IxVM.Refinement.Claim) ||
-  (s.startsWith "Ix.IxVM.Consistency." &&
-    m != `Ix.IxVM.Consistency.ReaderAdmission &&
-    m != `Ix.IxVM.Consistency.ReaderFootprint) ||
-  m == `Ix.IxVM.ConsistencyAudit ||
+  s.startsWith "Ix.IxVM_A." ||
   s.startsWith "Ix.Cert.MultiStark." ||
   s.startsWith "Ix.Cert.MultiStarkRefinement." ||
   s.startsWith "Ix.Cert.Aggr." ||
   s.startsWith "Ix.Cert.Compression." ||
   s.startsWith "Ix.Cert.AiurCompression." ||
-  s.startsWith "Ix.Cert.Release05." ||
-  s.startsWith "Ix.Cert.Pq." ||
+  s.startsWith "Ix.Cert.Security." ||
   m == `Ix.Cert.Security128ClosureManifest ||
   m == `Ix.Cert.StatementClosureManifest ||
   m == `Ix.Cert.AiurCompressionClosureManifest ||
@@ -892,7 +921,7 @@ script "get-exe-targets" := do
   return 0
 
 /-- Libraries `build-all` leaves to their own step (see each library's comment). -/
-def separateLibs : List String := ["IxVMRefinement"]
+def separateLibs : List String := ["IxVM_A_Refinement"]
 
 @[lint_driver]
 script "build-all" (args) := do
@@ -1008,19 +1037,19 @@ lean_lib IxSharingVerify where
 
 end IxSharingVerify
 
-section IxVMRefinement
+section IxVM_A_Refinement
 
-/-- **The IxVM refinement proofs**: every module under `IxVMRefinement/`. They are
-written against the path lemmas of the IxVM functions, which the modules `IxVM.Obs.*` of
-the IxVM package derive from `IxVM.source` when they are elaborated
+/-- **The IxVM-A refinement proofs**: every module under `IxVM_A_Refinement/`. They are
+written against the path lemmas of the IxVM-A functions, which the modules `IxVM_A.Obs.*` of
+the IxVM_A package derive from `IxVM_A.source` when they are elaborated
 (`Aiur.Generic.Derive`): building this library builds those too, at the cost of checking
 every derived proof. Built only by the refinement step,
-`lake build --wfail IxVMRefinement`: it is not a default target, its directory is not
+`lake build --wfail IxVM_A_Refinement`: it is not a default target, its directory is not
 one of `coveredDirs`, and `build-all` (the lint driver) skips it (`separateLibs`). -/
-lean_lib IxVMRefinement where
-  globs := #[.submodules `IxVMRefinement]
+lean_lib IxVM_A_Refinement where
+  globs := #[.submodules `IxVM_A_Refinement]
 
-end IxVMRefinement
+end IxVM_A_Refinement
 
 section IxCK
 

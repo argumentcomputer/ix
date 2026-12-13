@@ -2529,3 +2529,221 @@ fn fri_aware_policy_roundtrips_through_verification_planning_and_compact_fri_bac
   let compact_claim = compact_verifier.claim("root", &[3], &[9]).unwrap();
   compact_vk.verify(&[compact_claim], &compact_proof).unwrap();
 }
+
+/// Finding 18A regression: Aiur pinned batch builders (`stage_1_pinning = true`)
+/// MUST reject `COMPACT_400KB_FAST` `(4, 8, 3, 62, 0, 24)` and accept
+/// `COMPACT_400KB_BALANCED` `(4, 8, 3, 58, 0, 28)` (`L = 8`, `C(8,2) = 28`) and
+/// `ULTRA_COMPACT_400KB_ZK` `(4, 8, 3, 55, 0, 30)` (`L = 10`, `C(10,2) = 45`),
+/// while unpinned (`stage_1_pinning = false`) accepts `COMPACT_400KB_FAST`.
+#[test]
+fn ep1_pinned_builders_reject_fast_and_accept_balanced_ultra() {
+  let (program, artifact) = eleven_lookup_fixture();
+  let plan = TracePlan::new(&program, activate(artifact)).unwrap();
+  let wide = stark_key::security::ShapeLimits {
+    max_log_arity: 3,
+    max_log_final_poly_len: 8,
+  };
+  let mk = |(lb, lfp, mla, q, cpow, qpow)| {
+    (
+      CommitmentParameters { log_blowup: lb, cap_height: 0 },
+      FriParameters {
+        log_final_poly_len: lfp,
+        max_log_arity: mla,
+        num_queries: q,
+        commit_proof_of_work_bits: cpow,
+        query_proof_of_work_bits: qpow,
+      },
+    )
+  };
+  let (fast_cp, fast_fp) = mk(stark_key::security::EP1_FAST_PRESET);
+  let (bal_cp, bal_fp) = mk(stark_key::security::EP1_BALANCED_PRESET);
+  let (ult_cp, ult_fp) = mk(stark_key::security::EP1_ULTRA_ZK_PRESET);
+
+  // Pinned batch constructors MUST reject COMPACT_400KB_FAST.
+  for err in [
+    Backend::for_batch_verification_with_fri(&plan, fast_cp, fast_fp, wide)
+      .err()
+      .expect("for_batch_verification_with_fri accepted pinned fast"),
+    Backend::for_batch_on_device_with_fri(&plan, fast_cp, fast_fp, wide, None)
+      .err()
+      .expect("for_batch_on_device_with_fri accepted pinned fast"),
+  ] {
+    assert!(err.contains("compact400KBFast"), "{err}");
+  }
+
+  // Unpinned assembly MUST accept COMPACT_400KB_FAST.
+  let unpinned_fast = Backend::assemble_with_fri_and_pinning(
+    &plan,
+    fast_cp,
+    fast_fp,
+    false,
+    false,
+    RomLayout::Vectorized,
+    None,
+    false,
+    Some(wide),
+    false,
+    LookupGroupPolicy::FriAware,
+  )
+  .expect("unpinned assembly must accept COMPACT_400KB_FAST");
+  assert!(!unpinned_fast.system().config.stage_1_pinning());
+
+  // Pinned balanced (L=8) and ultraZk (L=10) MUST be accepted with exact preset budgets.
+  let bal = Backend::for_batch_verification_with_fri_and_policy(
+    &plan,
+    bal_cp,
+    bal_fp,
+    wide,
+    LookupGroupPolicy::FriAware,
+  )
+  .expect("pinned balanced must succeed");
+  assert!(bal.system().config.stage_1_pinning());
+  assert_eq!(
+    bal.row_budget().expect("balanced row budget").rows,
+    stark_key::admission::ROUND_BUDGET / 28
+  );
+
+  // Re-deriving or re-encoding a pinned lb=4 backend with fast MUST fail;
+  // switching to ultraZk MUST succeed and recompute the L=10 (C(10,2)=45) budget.
+  let err_prover = bal
+    .to_prover_on_device_with_fri(fast_fp, Some(wide), None)
+    .err()
+    .expect("to_prover_on_device_with_fri accepted pinned fast");
+  assert!(err_prover.contains("compact400KBFast"), "{err_prover}");
+  let err_vk = bal
+    .verifying_key_bytes_with_fri(fast_fp, wide)
+    .expect_err("verifying_key_bytes_with_fri accepted pinned fast");
+  assert!(err_vk.contains("compact400KBFast"), "{err_vk}");
+
+  let ult_derived = bal
+    .to_prover_on_device_with_fri(ult_fp, Some(wide), None)
+    .expect("pinned ultraZk derive must succeed");
+  assert_eq!(
+    ult_derived.row_budget().expect("ultraZk row budget").rows,
+    stark_key::admission::ROUND_BUDGET / 45
+  );
+  let ult_vk_bytes = bal
+    .verifying_key_bytes_with_fri(ult_fp, wide)
+    .expect("pinned ultraZk vk export must succeed");
+  let ult_vk = VerifyingKey::from_bytes_with_shape(&ult_vk_bytes, wide)
+    .expect("decode pinned ultraZk vk");
+  assert_eq!(
+    ult_vk.system().config.batch_row_budget().unwrap().rows,
+    stark_key::admission::ROUND_BUDGET / 45
+  );
+  let _ = ult_cp;
+}
+
+#[test]
+fn admission_spec_zero_false_positives_on_honest_programs() {
+  let mut fixtures: Vec<std::path::PathBuf> = vec![
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/grouping.ixa").into(),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/memory.ixa").into(),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/depth.ixa").into(),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fixed-tables.ixa")
+      .into(),
+  ];
+  for optional in [
+    concat!(
+      env!("CARGO_MANIFEST_DIR"),
+      "/../../.lake/aiur/ixvm-d3e932a73b0f3d1cabdba511bd5e313bbfcaa2f502dd4a17856bf70c1de18790.ixa"
+    ),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../../.lake/aiur/ixvm-c.ixa"),
+    concat!(
+      env!("CARGO_MANIFEST_DIR"),
+      "/../../.lake/aiur/stark-export-3d4e35421223ed3d5d2148af69b86265a1c41d5936b785ca160a8e82dd932462.ixa"
+    ),
+  ] {
+    let path = std::path::PathBuf::from(optional);
+    if path.exists() {
+      fixtures.push(path);
+    }
+  }
+
+  let mut total_circuits = 0usize;
+  let mut rom_circuits = 0usize;
+  let mut bad: Vec<String> = Vec::new();
+  for path in &fixtures {
+    let bytes = std::fs::read(path).expect("read fixture .ixa");
+    let (program, trace) = crate::artifact::Package::decode(&bytes)
+      .and_then(crate::artifact::Package::traced)
+      .expect("decode fixture .ixa");
+    let mut program = program.check().expect("check fixture");
+    let _ = program.track_depth(&trace);
+    let plan = TracePlan::new(&program, trace).expect("trace plan");
+    let layouts = if path.ends_with("memory.ixa") {
+      vec![RomLayout::Scalar, RomLayout::Vectorized]
+    } else {
+      vec![RomLayout::Vectorized]
+    };
+    for layout in layouts {
+      let backend = if path.ends_with("memory.ixa") {
+        Backend::for_batch_with_rom_layout(&plan, parameters(), layout)
+      } else {
+        Backend::for_statistics(&plan, parameters())
+      }
+      .expect("build backend");
+      for (ci, c) in backend.system.circuits.iter().enumerate() {
+        total_circuits += 1;
+        let name = &backend.names[ci];
+        let is_rom = name.starts_with("<ROM:");
+        if is_rom {
+          rom_circuits += 1;
+          let memseg_w = batch::circuit_memseg_width(c);
+          let rom_w = batch::circuit_rom_width(c);
+          assert!(
+            memseg_w.is_some() && memseg_w == rom_w,
+            "{} ({layout:?}): canonical segmented ROM {name} rejected: memseg={memseg_w:?} rom={rom_w:?}",
+            path.display()
+          );
+          let expected_weight = match layout {
+            RomLayout::Scalar => 1,
+            RomLayout::Vectorized => {
+              rom_lanes(usize::try_from(memseg_w.unwrap()).unwrap()) as u64
+            },
+          };
+          let actual_weight = batch::circuit_row_weight(c);
+          assert_eq!(
+            actual_weight,
+            expected_weight,
+            "{} ({layout:?}): ROM {name} row weight mismatch",
+            path.display()
+          );
+        }
+        if batch::circuit_has_unsegmented_rom_pull(c) {
+          bad.push(format!(
+            "{} ({layout:?}) [{ci}] {name}: flagged unsegmented ROM",
+            path.display()
+          ));
+        }
+        if batch::circuit_has_dynamic_vk_unsafe_weight(c) {
+          bad.push(format!(
+            "{} ({layout:?}) [{ci}] {name}: flagged dynamic_vk_unsafe_weight (Finding 62)",
+            path.display()
+          ));
+        }
+        if !is_rom {
+          let w = batch::circuit_row_weight(c);
+          let expected_max = if c.preprocessed_height > 0 {
+            (c.graph.lookups.len() as u64).max(1)
+          } else {
+            1
+          };
+          if w == 0 || w > expected_max {
+            bad.push(format!(
+              "{} ({layout:?}) [{ci}] {name}: unexpected row_weight={w} (expected 1..={expected_max})",
+              path.display()
+            ));
+          }
+        }
+      }
+    }
+  }
+  assert!(
+    bad.is_empty(),
+    "honest circuits false-positived ({}/{total_circuits}):\n{}",
+    bad.len(),
+    bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+  );
+  assert!(total_circuits > 0 && rom_circuits > 0);
+}

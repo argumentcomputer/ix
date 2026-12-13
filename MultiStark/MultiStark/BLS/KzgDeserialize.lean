@@ -119,7 +119,165 @@ module KzgDeserialize {
     }
   }
 
-  fn circuits(input: KzgIO::Input, count: Field, budget: Field) -> (Lists::List<Circuit>, KzgIO::Input) {
+  inline fn field_max(a: Field, b: Field) -> Field {
+    a + UInt32::less_than_fields(a, b) * (b - a)
+  }
+
+  inline fn prior_field(xs_rev: Lists::List<Field>, n: Field, child: Field) -> Field {
+    Lists::lookup(xs_rev, n - 1 - child)
+  }
+
+  fn node_deg(nd: Node, ds: Lists::List<Field>, idx: Field) -> Field {
+    match nd {
+      Node::Const(_v) => 0,
+      Node::Var(_s, _o, _c) => 1,
+      Node::Public(_i) => 0,
+      Node::First => 1,
+      Node::Last => 1,
+      Node::Transition => 0,
+      Node::Add(a, b) => field_max(prior_field(ds, idx, a), prior_field(ds, idx, b)),
+      Node::Sub(a, b) => field_max(prior_field(ds, idx, a), prior_field(ds, idx, b)),
+      Node::Mul(a, b) => {
+        let d = prior_field(ds, idx, a) + prior_field(ds, idx, b);
+        UInt32::from_field(d);
+        d
+      },
+      Node::Neg(a) => prior_field(ds, idx, a),
+    }
+  }
+
+  fn build_degs(ns: Lists::List<Node>, ds: Lists::List<Field>, idx: Field) -> Lists::List<Field> {
+    match *ns {
+      Lists::Node::Nil => ds,
+      Lists::Node::Cons(nd, rest) => {
+        let d = node_deg(nd, ds, idx);
+        build_degs(rest, &(Lists::Node::Cons(d, ds)), idx + 1)
+      },
+    }
+  }
+
+  fn node_tdeg(nd: Node, ts: Lists::List<Field>, idx: Field) -> Field {
+    match nd {
+      Node::Transition => 1,
+      Node::Add(a, b) => field_max(prior_field(ts, idx, a), prior_field(ts, idx, b)),
+      Node::Sub(a, b) => field_max(prior_field(ts, idx, a), prior_field(ts, idx, b)),
+      Node::Mul(a, b) => {
+        let d = prior_field(ts, idx, a) + prior_field(ts, idx, b);
+        UInt32::from_field(d);
+        d
+      },
+      Node::Neg(a) => prior_field(ts, idx, a),
+      _ => 0,
+    }
+  }
+
+  fn build_tdegs(ns: Lists::List<Node>, ts: Lists::List<Field>, idx: Field) -> Lists::List<Field> {
+    match *ns {
+      Lists::Node::Nil => ts,
+      Lists::Node::Cons(nd, rest) => {
+        let d = node_tdeg(nd, ts, idx);
+        build_tdegs(rest, &(Lists::Node::Cons(d, ts)), idx + 1)
+      },
+    }
+  }
+
+  fn plain_prefix_len(ns: Lists::List<Node>, idx: Field) -> Field {
+    match *ns {
+      Lists::Node::Nil => idx,
+      Lists::Node::Cons(nd, rest) => match nd {
+        Node::Var(src, _o, _c) => match Fields::is_zero(src - 2) {
+          1 => idx,
+          0 => plain_prefix_len(rest, idx + 1),
+        },
+        Node::Public(_i) => idx,
+        _ => plain_prefix_len(rest, idx + 1),
+      },
+    }
+  }
+
+  fn lookup_prefix_len(ns: Lists::List<Node>, idx: Field) -> Field {
+    match *ns {
+      Lists::Node::Nil => idx,
+      Lists::Node::Cons(nd, rest) => match nd {
+        Node::Var(src, _o, _c) => match Fields::is_zero(src - 2) {
+          1 => idx,
+          0 => lookup_prefix_len(rest, idx + 1),
+        },
+        Node::Public(_i) => idx,
+        Node::First => idx,
+        Node::Last => idx,
+        Node::Transition => idx,
+        _ => lookup_prefix_len(rest, idx + 1),
+      },
+    }
+  }
+
+  fn check_roots(roots: Lists::List<Field>, degs: Lists::List<Field>, tdegs: Lists::List<Field>,
+      n: Field, cap: Field, acc: Field) -> Field {
+    match *roots {
+      Lists::Node::Nil => acc,
+      Lists::Node::Cons(r, rest) => {
+        assert_eq!(UInt32::less_than_fields(prior_field(tdegs, n, r), cap), 1,
+          "KZG constraint exceeds quotient degree");
+        check_roots(rest, degs, tdegs, n, cap, field_max(acc, prior_field(degs, n, r)))
+      },
+    }
+  }
+
+  fn args_max_deg(args: Lists::List<Field>, degs: Lists::List<Field>, n: Field, acc: Field) -> Field {
+    match *args {
+      Lists::Node::Nil => acc,
+      Lists::Node::Cons(a, rest) => args_max_deg(rest, degs, n, field_max(acc, prior_field(degs, n, a))),
+    }
+  }
+
+  fn lkp_group_p1(lks: Lists::List<Lookup>, rem: Field, degs: Lists::List<Field>, n: Field, sum: Field)
+      -> (Lists::List<Lookup>, Lists::List<Field>, Field) {
+    match rem {
+      0 => (lks, &(Lists::Node::Nil), sum),
+      _ => match *lks {
+        Lists::Node::Nil => (lks, &(Lists::Node::Nil), sum),
+        Lists::Node::Cons(lk, rest) => {
+          let Lookup::Mk(_m, args) = lk;
+          let md_l = args_max_deg(args, degs, n, 0);
+          let s1 = sum + md_l;
+          UInt32::from_field(s1);
+          let (after, mds, total) = lkp_group_p1(rest, rem - 1, degs, n, s1);
+          (after, &(Lists::Node::Cons(md_l, mds)), total)
+        },
+      },
+    }
+  }
+
+  fn lkp_group_p2(lks: Lists::List<Lookup>, mds: Lists::List<Field>, degs: Lists::List<Field>,
+      n: Field, total: Field, best: Field) -> Field {
+    match *mds {
+      Lists::Node::Nil => best,
+      Lists::Node::Cons(md_l, mrest) => {
+        let Lists::Node::Cons(lk, lrest) = *lks;
+        let Lookup::Mk(m, _args) = lk;
+        let term = prior_field(degs, n, m) + (total - md_l);
+        UInt32::from_field(term);
+        lkp_group_p2(lrest, mrest, degs, n, total, field_max(best, term))
+      },
+    }
+  }
+
+  fn derive_lookup_deg(lks: Lists::List<Lookup>, k: Field, degs: Lists::List<Field>, n: Field, best: Field) -> Field {
+    match *lks {
+      Lists::Node::Nil => best,
+      Lists::Node::Cons(_lk, _rest) => {
+        let (after, mds, total) = lkp_group_p1(lks, k, degs, n, 0);
+        let prod = total + 1;
+        UInt32::from_field(prod);
+        let b1 = field_max(best, prod);
+        let b2 = lkp_group_p2(lks, mds, degs, n, total, b1);
+        derive_lookup_deg(after, k, degs, n, b2)
+      },
+    }
+  }
+
+  fn circuits(input: KzgIO::Input, count: Field, budget: Field, max_log: Field) -> (Lists::List<Circuit>, KzgIO::Input) {
     match count {
       0 => (&(Lists::Node::Nil), input),
       _ => {
@@ -132,22 +290,31 @@ module KzgDeserialize {
         let (m6, input) = KzgIO::u32(input);
         let (m7, input) = KzgIO::u32(input);
         let shape = [m0,m1,m2,m3,m4,m5,m6,m7];
+        assert_eq!(Fields::is_zero(m4), 0, "KZG zero main width");
         assert_eq!(UInt32::less_than_fields(0, m6), 1, "zero KZG lookup group size");
         assert_eq!(UInt32::less_than_fields(m6, 9), 1, "KZG lookup group too large");
         assert_eq!(UInt32::less_than_fields(m1, budget + 2), 1, "KZG quotient budget exceeded");
         assert_eq!(m7, quotient_degree(m1, 1), "KZG quotient degree metadata");
         assert_eq!(Fields::is_zero(m2), Fields::is_zero(m3), "KZG fixed shape metadata");
+        match m2 { 0 => (), _ => supported_power(m2, 1, max_log) };
         let (node_count, input) = KzgIO::u32(input);
         let (nodes, input, main_next, fixed_next) = nodes(input, node_count, 0, shape);
+        let plain_len = plain_prefix_len(nodes, 0);
+        let lkp_len = lookup_prefix_len(nodes, 0);
         let (root_count, input) = KzgIO::u32(input);
-        let (roots, input) = ids(input, root_count, node_count);
+        let (roots, input) = ids(input, root_count, plain_len);
         let (lookup_count, input) = KzgIO::u32(input);
-        let (lookups, input) = lookups(input, lookup_count, node_count);
+        let (lookups, input) = lookups(input, lookup_count, lkp_len);
         let groups = group_count(lookup_count, m6);
         let groups = groups + Fields::is_zero(groups);
         assert_eq!(m5, groups, "KZG stage-two width metadata");
         assert_eq!(m0, root_count + groups, "KZG constraint count metadata");
-        let (tail, input) = circuits(input, count - 1, budget);
+        let degs = build_degs(nodes, &(Lists::Node::Nil), 0);
+        let tdegs = build_tdegs(nodes, &(Lists::Node::Nil), 0);
+        let user_md = check_roots(roots, degs, tdegs, node_count, m7 + 1, 0);
+        let lkp_md = derive_lookup_deg(lookups, m6, degs, node_count, 1);
+        assert_eq!(m1, field_max(user_md, lkp_md), "KZG max constraint degree metadata");
+        let (tail, input) = circuits(input, count - 1, budget, max_log);
         (&(Lists::Node::Cons(Circuit::Mk(shape, nodes, roots, lookups, main_next, fixed_next), tail)), input)
       },
     }
@@ -284,10 +451,12 @@ module KzgDeserialize {
     let (budget, input) = KzgIO::u32(input);
     supported_power(budget, 1, 32);
     let (generator, input) = KzgIO::point(input);
+    let (_gx, _gy, g_inf) = BLS12381G1::coordinates(generator);
+    assert_eq!(g_inf, 0, "KZG infinity generator");
     let (anchors, input) = KzgIO::read_bytes(input, 192);
     let (count, input) = KzgIO::u32(input);
     assert_eq!(Fields::is_zero(count), 0, "empty KZG system");
-    let (circuits, input) = circuits(input, count, budget);
+    let (circuits, input) = circuits(input, count, budget, max_log);
     Key::Mk(seed, max_log, budget, generator, anchors, circuits, fixed(input))
   }
 

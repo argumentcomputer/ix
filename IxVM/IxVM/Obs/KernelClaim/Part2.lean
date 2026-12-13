@@ -1,5 +1,0 @@
-import IxVM.Obs.Names
-
-/-! The path lemmas of the `KernelClaim` functions, part 2 of 2. -/
-
-#ixvm_obs KernelClaim (2/2)

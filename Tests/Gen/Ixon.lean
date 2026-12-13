@@ -556,7 +556,8 @@ def genExprMetaArena (genAddr : Gen Address := genAddress) : Gen ExprMetaArena :
   let numNodes ← Gen.chooseNat 0 6
   let mut arena : ExprMetaArena := {}
   for _ in [:numNodes] do
-    let node ← genExprMetaData arena.nodes.size genAddr
+    let node ← if arena.nodes.isEmpty then pure .leaf
+      else genExprMetaData arena.nodes.size genAddr
     arena := { nodes := arena.nodes.push node }
   pure arena
 

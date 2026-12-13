@@ -1,10 +1,11 @@
+import IxCCAiur.IxVM.PinChecks
 import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.WireLift
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.BigNatBoundChain
 import IxCCAiur.Driver
 import IxCCAiur.Blake3Spec
-import IxCCAiur.Sq5BoundHookBelow
+import IxCCAiur.BoundHookBelow
 import IxCCAiur.CertifiedBuild
 import IxCCAiur.ConstFoldProof
 import IxCCAiur.BigNatGlAddProof
@@ -14,7 +15,7 @@ import Ix.Cert.ProgramBridge.ModulesBridge
 /-! # Compiler-to-PureVerify Bridge for Compiled IxVM (`IxCCAiur.IxVM.CompiledVerifyBridge`)
 
 Bridges the IxCC-to-Aiur compiler backend (`ParamsEntrySound`, `BigNatBoundChain`,
-`Sq5BoundHookBelow`, `CertifiedBuild`, `Driver`, `IxCC.Recheck.Proof.StructuredFront`) directly
+`BoundHookBelow`, `CertifiedBuild`, `Driver`, `IxCC.Recheck.Proof.StructuredFront`) directly
 to the pure certified IxVM verifier `IxCCAiur.IxVM.verify`:
 
 1. **Parameter & Digest Bridges:**
@@ -23,7 +24,7 @@ to the pure certified IxVM verifier `IxCCAiur.IxVM.verify`:
      `toPureVerifyParams p`, matching `PartitionGlue.ParamsByteListOk` definitionally).
    - `digestWordsOfFields8` and `digestWords_eq_of_digestToFields` (decoding 8 Goldilocks
      public input words into `Wire.DigestWords`).
-2. **`ParamsEntry` + `BigNatBoundChain` / `Sq5BoundHookBelow` + `FirChain` Backward Bridges:**
+2. **`ParamsEntry` + `BigNatBoundChain` / `BoundHookBelow` + `FirChain` Backward Bridges:**
    - `paramsDataIds`, `dataIdsBigClean`, `paramsBigRepClean`, `btvr_of_tvr_closed`,
      `paramsAndDigest_to_btvrs_valsOk`, `paramsEntry_backward_big_bound_firChain`, and
      `paramsEntry_backward_big_bound_firChain_below` (accepting `BigBoundHookBelow ... maxDepth`,
@@ -169,7 +170,7 @@ theorem digestWords_eq_of_digestToFields {d8 : Fields8} {d : DigestWords}
     · have e := hget 6; dsimp [digestToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h6).symm
     · have e := hget 7; dsimp [digestToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h7).symm
 
-/-! ## Section 2: `ParamsEntry` + `BigNatBoundChain` / `Sq5BoundHookBelow` + `FirChain` Bridges -/
+/-! ## Section 2: `ParamsEntry` + `BigNatBoundChain` / `BoundHookBelow` + `FirChain` Bridges -/
 
 /-- Closed list of the 7 `VerifyParams` data IDs in a `ParamsDesc`. -/
 def paramsDataIds (desc : ParamsDesc) : List Nat :=
@@ -640,7 +641,7 @@ theorem paramsEntry_backward_big_bound_firChain_below [DecidableEq F]
         IxCC.AiurBackend.IxVMCertChain.paramsAndDigest_to_btvrs_valsOk
           hfun hdesc hclean hKeys hHints hPRel hdLt
       obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
-        IxCC.AiurBackend.Sq5BoundHookBelow.typed_backward_sound_big_bound_nonempty_relative_below
+        IxCC.AiurBackend.BoundHookBelow.typed_backward_sound_big_bound_nonempty_relative_below
           fc lw hemp hbc hbud hcap (hBound hemp) (Nat.le_trans hlt hDepthCap)
           hfun hsz hBelow hbtvrs hvalsOk evRoot
       rw [hRetEq] at hbtvr
@@ -834,7 +835,7 @@ theorem paramsEntry_backward_big_bound_constFold_firChain_below [DecidableEq F]
         IxCC.AiurBackend.IxVMCertChain.paramsAndDigest_to_btvrs_valsOk
           hfun hdesc hclean hKeys hHints hPRel hdLt
       obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
-        IxCC.AiurBackend.Sq5BoundHookBelow.typed_backward_sound_big_bound_nonempty_relative_below
+        IxCC.AiurBackend.BoundHookBelow.typed_backward_sound_big_bound_nonempty_relative_below
           fc lw hemp hbc hbud hcap (hBound hemp) (Nat.le_trans hlt hDepthCap)
           hfun hsz hBelow hbtvrs hvalsOk evRoot
       rw [hRetEq] at hbtvr
@@ -889,55 +890,6 @@ end BigParamsBridge
 /-! ## Section 2b: Static Trace-ROM Depth & `hfuel` Discharge -/
 
 section StaticTraceROMBound
-
-mutual
-
-/-- Static upper bound on the inline `.construct` nesting depth of any `Aiur.Value` decoded
-from a given `Aiur.Layout`. -/
-def layoutInlineDepth : Aiur.Layout → Nat
-  | .field => 0
-  | .ptr _ => 0
-  | .tuple ls => layoutListInlineDepth ls
-  | .enum _ ctors => 1 + layoutCtorListInlineDepth ctors
-termination_by l => sizeOf l
-
-/-- Maximum `layoutInlineDepth` across a tuple's component layouts. -/
-def layoutListInlineDepth : List Aiur.Layout → Nat
-  | [] => 0
-  | l :: ls => Nat.max (layoutInlineDepth l) (layoutListInlineDepth ls)
-termination_by ls => sizeOf ls
-
-/-- Maximum `layoutInlineDepth` across an enum's constructor payload layouts. -/
-def layoutCtorListInlineDepth : List (String × Aiur.Layout) → Nat
-  | [] => 0
-  | (_, l) :: rest => Nat.max (layoutInlineDepth l) (layoutCtorListInlineDepth rest)
-termination_by cs => sizeOf cs
-
-end
-
-/-- Static inline constructor depth bound for a single `Aiur.Ty` under `decls`. -/
-def tyInlineDepth (decls : Aiur.Declarations) (ty : Aiur.Ty) : Nat :=
-  match (decls.layout ty).toOption with
-  | some layout => layoutInlineDepth layout
-  | none => 0
-
-/-- Maximum `tyInlineDepth` across all circuit memory types `tys`. -/
-def maxMemoryInlineDepth (decls : Aiur.Declarations) (tys : List Aiur.Ty) : Nat :=
-  tys.foldl (fun acc ty => Nat.max acc (tyInlineDepth decls ty)) 0
-
-/-- Static upper bound on `BigNatChainBridge.romValDepthBound` for any `WidthROM` of length
-`≤ romCap` decoded through `(Erasure.typedROM sys rom).decode decls`. -/
-def staticRomValDepthBound {F : Type} (sys : Aiur.Circuit.System F)
-    (decls : Aiur.Declarations) (romCap : Nat) : Nat :=
-  (romCap * (Aiur.Circuit.Erasure.memoryTypes sys).length) *
-    maxMemoryInlineDepth decls (Aiur.Circuit.Erasure.memoryTypes sys)
-
-/-- Effective static `romDepth` parameter for `checkStaticHfuelParametric` / `checkStaticHfuel55`:
-`0` whenever `ptrSlope = 0` (no pointer-equality recursion overhead), otherwise
-`staticRomValDepthBound sys decls romCap`. -/
-def effectiveRomDepthBound {F : Type} (sys : Aiur.Circuit.System F)
-    (decls : Aiur.Declarations) (ptrSlope romCap : Nat) : Nat :=
-  if ptrSlope == 0 then 0 else staticRomValDepthBound sys decls romCap
 
 private theorem foldl_max_ge_init_cvb {α : Type} (f : α → Nat) :
     ∀ (xs : List α) (init : Nat), init ≤ xs.foldl (fun acc x => Nat.max acc (f x)) init
@@ -1145,12 +1097,12 @@ theorem ptrSlope_mul_romValDepthBound_traceROM_le
       (romValDepthBound_traceROM_le cert.compiled.system cert.specialized.program.enums hrom)
 
 /-- `ProgramBridge.depthCallBound cert numRows` is definitionally identical to
-`Sq5BoundHookBelow.groupedCallDepth`. -/
+`BoundHookBelow.groupedCallDepth`. -/
 theorem depthCallBound_eq_groupedCallDepth
     {source : Generic.Source Fp} {entry : String} {id : String → Except String Nat}
     (cert : Ix.Cert.ProgramBridge.CompiledCertOf source entry id) (numRows : Nat) :
     Ix.Cert.ProgramBridge.depthCallBound cert numRows =
-      IxCC.AiurBackend.Sq5BoundHookBelow.groupedCallDepth numRows
+      IxCC.AiurBackend.BoundHookBelow.groupedCallDepth numRows
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth :=
   rfl
@@ -1161,11 +1113,11 @@ theorem depthCallBound_le_groupedCallDepth
     (cert : Ix.Cert.ProgramBridge.CompiledCertOf source entry id) {numRows rowCap : Nat}
     (hrows : numRows ≤ rowCap) :
     Ix.Cert.ProgramBridge.depthCallBound cert numRows ≤
-      IxCC.AiurBackend.Sq5BoundHookBelow.groupedCallDepth rowCap
+      IxCC.AiurBackend.BoundHookBelow.groupedCallDepth rowCap
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth := by
   rw [depthCallBound_eq_groupedCallDepth]
-  unfold IxCC.AiurBackend.Sq5BoundHookBelow.groupedCallDepth
+  unfold IxCC.AiurBackend.BoundHookBelow.groupedCallDepth
   have h1 : numRows * cert.compiled.inlined.program.functions.length ≤
       rowCap * cert.compiled.inlined.program.functions.length :=
     Nat.mul_le_mul_right _ hrows
@@ -1603,7 +1555,7 @@ theorem CertifiedIxVMLinked.verify_eq_one_bounded
 /-- **Depth-Capped Whole-Entry Certified IxVM Certificate (`CertifiedIxVMLinkedBelow`):**
 Generalizes `CertifiedIxVMLinked` to:
 - accept `CodecBytesBoundSound.BigBoundHookBelow ... maxDepth` (including `CertifiedBindings23Cert`
-  across all 23 certified bindings via `Sq5BoundHookBelow`),
+  across all 23 certified bindings via `BoundHookBelow`),
 - support both non-empty and empty `BigNatPlan`,
 - support arbitrary public entry argument ABI `argsOf` (both the `[Field; 8]` tuple ABI and the
   8-scalar-field `--params-entry` ABI `fun d => (List.ofFn d).map .field`), and
@@ -1728,8 +1680,8 @@ def CertifiedIxVMLinked.toBelow
   hBigCore := (checkIxVMCertifiedLinked_spec c.hGate).2.2.2.1
   hLow := c.hLow
   hBound := fun _ =>
-    IxCC.AiurBackend.Sq5BoundHookBelow.bigBoundHookBelow_of_bigBoundHookCap
-      (IxCC.AiurBackend.Sq5BoundHookBelow.bigBoundHookCap_of_bigBoundHook maxDepth
+    IxCC.AiurBackend.BoundHookBelow.bigBoundHookBelow_of_bigBoundHookCap
+      (IxCC.AiurBackend.BoundHookBelow.bigBoundHookCap_of_bigBoundHook maxDepth
         (bigBoundHook_of_relative (Nat.le_refl c.bindSlack) c.hBound))
   hEmpty := fun h => absurd h (by rw [(checkIxVMCertifiedLinked_spec c.hGate).2.2.1]; decide)
   fd := c.fd
@@ -1893,7 +1845,7 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
       c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
     (hDepthCap :
-      IxCC.AiurBackend.Sq5BoundHookBelow.groupedCallDepth (2 ^ 39)
+      IxCC.AiurBackend.BoundHookBelow.groupedCallDepth (2 ^ 39)
         cert.compiled.inlined.program.functions.length
         cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
     (hHfuel :
@@ -1929,6 +1881,61 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric
     ((depthCallBound_le_groupedCallDepth cert hrowsLen).trans hDepthCap)
     (groupedClockBoundVal_le_of_checkStaticHfuelParametric_traceROM cert hHfuel hromLen hrowsLen)
 
+/-- **Static Parametric `hfuel` Discharge (Unfused + Certified `DeadJpErase` + `--const-fold`):**
+Discharges ALL depth, ROM-depth, and fuel (`+ constFoldFuelSlack c.constFoldFlag`) hypotheses
+at `rowCap = 2^39` directly from `checkStaticHfuelParametric false (2^39) c.firMinFuel ... 0 c.constFoldFlag = true`,
+supporting both `c.constFoldFlag = false` and `c.constFoldFlag = true` (Interface I2). -/
+theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_constFold
+    {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    {argsOf : Fields8 → List (SourceValue Fp)}
+    (c : CertifiedIxVMLinkedBelow front idx argsOf)
+    {id : String → Except String Nat}
+    (cert : Ix.Cert.ProgramBridge.CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    (hDepthCap :
+      IxCC.AiurBackend.BoundHookBelow.groupedCallDepth (2 ^ 39)
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
+    (hHfuel :
+      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false (2 ^ 39) c.firMinFuel
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
+        0 c.constFoldFlag = true)
+    {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
+    {h' : Heap Fp}
+    (hromLen : rom.entries.length ≤ 2 ^ 39)
+    (hrowsLen : rows.length ≤ 2 ^ 39)
+    (hcells : Aiur.HeapInROM (cert.compiled.traceROM rom) h')
+    (hromValid : (cert.compiled.traceROM rom).Valid)
+    (evB : Aiur.Generic.OpenSource.EvalFnBounded c.linked.prepared.environment.source.world
+      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d8) []
+      (.tuple []) h') :
+    ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
+      let d := digestWordsOfFields8 d8
+      let p' := toPureVerifyParams p
+      digestAllLt32 d ∧
+      p.allKeysLt32 ∧
+      p.allHintsLt56 ∧
+      (WireLift.ByteListOk p'.claim ∧
+        (∀ kv ∈ p'.consts, WireLift.ByteListOk kv.2) ∧
+        (∀ kv ∈ p'.blobs,  WireLift.ByteListOk kv.2) ∧
+        (∀ kv ∈ p'.roles,  WireLift.ByteListOk kv.2) ∧
+        (∀ kv ∈ p'.trees,  WireLift.ByteListOk kv.2) ∧
+        (∀ kv ∈ p'.advice, WireLift.ByteListOk kv.2)) ∧
+      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+  c.verify_eq_one_of_evalFnBounded_opt cert hbud hcells hromValid evB
+    (by
+      simpa only [Nat.one_mul, Nat.add_zero] using
+        (depthCallBound_le_groupedCallDepth cert hrowsLen).trans hDepthCap)
+    (by
+      simpa only [Nat.one_mul, Nat.add_zero] using
+        groupedClockBoundVal_le_of_checkStaticHfuelParametric_constFold_traceROM
+          cert hHfuel hromLen hrowsLen)
+
 /-- **Static Parametric `hfuel` Discharge (`InlineFuse` + optional `--const-fold`):**
 Discharges ALL `8×`-amplified depth (`8 * d + 15 * u32D + 22 ≤ c.maxDepth`), ROM-depth, and
 fuel (`+ constFoldFuelSlack c.constFoldFlag`) hypotheses from two purely static checks at
@@ -1946,7 +1953,7 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_fus
       c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
     (hDepthCap :
       IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound u32D
-        (IxCC.AiurBackend.Sq5BoundHookBelow.groupedCallDepth rowCap
+        (IxCC.AiurBackend.BoundHookBelow.groupedCallDepth rowCap
           cert.compiled.inlined.program.functions.length
           cert.compiled.inlined.maxExpandDepth) ≤ c.maxDepth)
     (hHfuel :
@@ -2085,6 +2092,10 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuel55
 /-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric
+
+/-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_constFold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_constFold
 
 /-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

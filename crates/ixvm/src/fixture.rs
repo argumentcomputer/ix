@@ -201,7 +201,7 @@ mod tests {
   fn committed_fixture_is_well_formed() {
     let path = concat!(
       env!("CARGO_MANIFEST_DIR"),
-      "/../../IxVM/IxVM/fixtures/nat-add-comm.ixf"
+      "/../../IxVM_A/IxVM_A/fixtures/nat-add-comm.ixf"
     );
     let fixture = Fixture::load(Path::new(path)).unwrap();
     assert_eq!(fixture.format, "ixon-v5");

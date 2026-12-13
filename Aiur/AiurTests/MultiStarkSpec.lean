@@ -354,10 +354,20 @@ private def testC7AndC2 : IO Unit := do
   let d3Compact ← IO.ofExcept (Grouping.compile "d3_compact" c2Id [d3Chip] true true)
   unless d3NoCompact.layout.sends.length == 3 && d3Compact.layout.sends.length == 1 do
     throw (IO.userError s!"C2 dispatch3: expected sends 3 → 1, got {d3NoCompact.layout.sends.length} → {d3Compact.layout.sends.length}")
+  -- U4c: 1-member group skips dummy `s_0` arg multiplication on receive, uncompacted sends, and C2 buckets.
+  let maxPolyDeg (ps : List (Optimized.Polynomial GF)) : Nat :=
+    ps.foldl (fun acc p => max acc p.degree) 0
+  unless maxPolyDeg d3Compact.layout.receive ≤ 1 &&
+      d3Compact.layout.sends.all (fun s => maxPolyDeg s.args ≤ 2) &&
+      d3Compact.layout.width == d3Chip.numVars + 1 do
+    throw (IO.userError s!"U4c dispatch3: unexpected singleton deg/width (recvDeg={maxPolyDeg d3Compact.layout.receive}, width={d3Compact.layout.width}, srcVars={d3Chip.numVars})")
 
   let d2Compact ← IO.ofExcept (Grouping.compile "d2_compact" c2Id [d2Chip] true true)
   unless d2Compact.layout.sends.length == 2 do
     throw (IO.userError s!"C2 dispatch2 retune guard: expected 2 deg-1 slots preserved, got {d2Compact.layout.sends.length}")
+  unless maxPolyDeg d2Compact.layout.receive ≤ 1 &&
+      d2Compact.layout.sends.all (fun s => maxPolyDeg s.args ≤ 1) do
+    throw (IO.userError s!"U4c dispatch2: singleton uncompacted sends/receive poisoned above degree 1")
 
   let d2qNoCompact ← IO.ofExcept (Grouping.compile "d2q_plain" c2Id [d2qChip] true false)
   let d2qCompact ← IO.ofExcept (Grouping.compile "d2q_compact" c2Id [d2qChip] true true)

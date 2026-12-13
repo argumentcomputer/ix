@@ -4,10 +4,11 @@ import IxCCAiur.FirPassCompose
 import IxCCAiur.ConstFoldProof
 import IxCCAiur.BigNatWholeProof
 import IxCCAiur.InlineFuseDriverBridge
-import IxCCAiur.Sq5InlineFuseNonVac
+import IxCCAiur.InlineFuseNonVac
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.KernelPrimSpec
 import IxCCAiur.CertifiedBindings23
+import IxCCAiur.StreamElimStageBBridge
 import IxCC.Recheck.Declared
 
 /-! # Certified Build Gate, Exact `hfuel` Bounds, Diagnostics & Implication Theorems
@@ -183,6 +184,123 @@ theorem checkParamsFnsMem_sound {lpRun : TypedLower.LoweredProgram}
   exact ⟨LinkPasses.mem_of_fnMemB hE, LinkPasses.mem_of_fnMemB hR1, LinkPasses.mem_of_fnMemB hR2,
     LinkPasses.mem_of_fnMemB hR3, LinkPasses.mem_of_fnMemB hR4, LinkPasses.mem_of_fnMemB hR5,
     LinkPasses.mem_of_fnMemB hR6⟩
+
+/-- Decidable check that the 6 Stage-A stream `ParamsEntry` functions appear in `lpRun`. -/
+def checkParamsStreamFnsMem (lpRun : TypedLower.LoweredProgram) (desc : ParamsEntry.ParamsDesc)
+    (entryLocal : String) (root : FunId) : Bool :=
+  LinkPasses.fnMemB (ParamsEntry.paramsEntryStreamFn desc entryLocal (funName root))
+    lpRun.program.functions &&
+  LinkPasses.fnMemB ParamsEntry.checkU32Fn lpRun.program.functions &&
+  LinkPasses.fnMemB (ParamsEntry.readDigestFn desc) lpRun.program.functions &&
+  LinkPasses.fnMemB (ParamsEntry.readKeyedBytesStreamFn desc) lpRun.program.functions &&
+  LinkPasses.fnMemB (ParamsEntry.readKeyedTagsFn desc) lpRun.program.functions &&
+  LinkPasses.fnMemB (ParamsEntry.readParamsStreamFn desc) lpRun.program.functions
+
+theorem checkParamsStreamFnsMem_sound {lpRun : TypedLower.LoweredProgram}
+    {desc : ParamsEntry.ParamsDesc} {entryLocal : String} {root : FunId}
+    (h : checkParamsStreamFnsMem lpRun desc entryLocal root = true) :
+    ParamsEntry.paramsEntryStreamFn desc entryLocal (funName root) ∈ lpRun.program.functions ∧
+    ParamsEntry.checkU32Fn ∈ lpRun.program.functions ∧
+    ParamsEntry.readDigestFn desc ∈ lpRun.program.functions ∧
+    ParamsEntry.readKeyedBytesStreamFn desc ∈ lpRun.program.functions ∧
+    ParamsEntry.readKeyedTagsFn desc ∈ lpRun.program.functions ∧
+    ParamsEntry.readParamsStreamFn desc ∈ lpRun.program.functions := by
+  simp only [checkParamsStreamFnsMem, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨hE, hR2⟩, hR3⟩, hR4⟩, hR5⟩, hR6⟩ := h
+  exact ⟨LinkPasses.mem_of_fnMemB hE, LinkPasses.mem_of_fnMemB hR2, LinkPasses.mem_of_fnMemB hR3,
+    LinkPasses.mem_of_fnMemB hR4, LinkPasses.mem_of_fnMemB hR5, LinkPasses.mem_of_fnMemB hR6⟩
+
+/-- Decidable Stage-A × Stage-B `ByteList → Bytes::Stream` certified bridge gate: computes witnesses
+via `StreamElimStageB.computeStageABWitnesses` and verifies `checkParamsDescEnums`,
+`checkRootStreamSig`, and `StreamElimStageB.checkStreamElimStageABBridge`. -/
+def checkStreamElimStageAGate (s : Aiur.Generic.Source Driver.F) (skip : List String)
+    (lpOrig lpRun : TypedLower.LoweredProgram) (desc : ParamsEntry.ParamsDesc)
+    (boundFids : List FunId) (root : FunId) : Bool :=
+  let boundNames := boundFids.map funName
+  let w := StreamElimStageB.computeStageABWitnesses s lpOrig lpRun.program.functions
+    desc.byteListDesc boundNames
+  StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc &&
+  StreamElimBridge.checkRootStreamSig lpOrig desc boundNames (funName root) &&
+  StreamElimStageB.checkStreamElimStageABBridge s skip lpOrig lpRun.program.functions
+    desc.byteListDesc boundNames w.1 w.2.1 w.2.2.1 w.2.2.2.1 w.2.2.2.2.1 w.2.2.2.2.2
+
+theorem checkStreamElimStageAGate_sound {s : Aiur.Generic.Source Driver.F} {skip : List String}
+    {lpOrig lpRun : TypedLower.LoweredProgram} {desc : ParamsEntry.ParamsDesc}
+    {boundFids : List FunId} {root : FunId}
+    (h : checkStreamElimStageAGate s skip lpOrig lpRun desc boundFids root = true) :
+    let boundNames := boundFids.map funName
+    let w := StreamElimStageB.computeStageABWitnesses s lpOrig lpRun.program.functions
+      desc.byteListDesc boundNames
+    StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc = true ∧
+    StreamElimBridge.checkRootStreamSig lpOrig desc boundNames (funName root) = true ∧
+    StreamElimStageB.checkStreamElimStageABBridge s skip lpOrig lpRun.program.functions
+      desc.byteListDesc boundNames w.1 w.2.1 w.2.2.1 w.2.2.2.1 w.2.2.2.2.1 w.2.2.2.2.2 = true := by
+  unfold checkStreamElimStageAGate at h
+  dsimp only at h
+  simp only [Bool.and_eq_true] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+/-- Diagnostic breakdown for `checkStreamElimStageAGate` failures in CLI output. -/
+def diagnoseStreamElimStageAGate (s : Aiur.Generic.Source Driver.F) (skip : List String)
+    (lpOrig lpRun : TypedLower.LoweredProgram) (desc : ParamsEntry.ParamsDesc)
+    (boundFids : List FunId) (root : FunId) : List String :=
+  Id.run do
+    let boundNames := boundFids.map funName
+    let d := desc.byteListDesc
+    let fnsRun := lpRun.program.functions
+    let (closed, extSet, subNames, cert, f13Spec?, stageBSpecs) :=
+      StreamElimStageB.computeStageABWitnesses s lpOrig fnsRun d boundNames
+    let mut out : List String :=
+      [s!"stageAB: closed={closed.length}, extSet={extSet.length}, subNames={subNames.length}, cert={cert.length}, f13={f13Spec?.map (·.fnName)}, stageB={stageBSpecs.length} ({stageBSpecs.map (·.fnName)})"]
+    if !StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc then
+      out := out ++ ["checkParamsDescEnums=false"]
+    if !StreamElimBridge.checkRootStreamSig lpOrig desc boundNames (funName root) then
+      out := out ++ ["checkRootStreamSig=false"]
+    if !CompressionIntrinsics.canElimByteList d lpOrig.program then
+      out := out ++ ["canElimByteList=false"]
+    if !StreamElimBridge.enumClosureNoD d lpOrig.program.enums closed then
+      out := out ++ ["enumClosureNoD=false"]
+    if !lpOrig.program.functions.all (fun f => boundNames.contains f.name || StreamElimBridge.exprHintsFieldOnly extSet f.body) then
+      let bad := lpOrig.program.functions.filter fun f =>
+        !(boundNames.contains f.name || StreamElimBridge.exprHintsFieldOnly extSet f.body)
+      out := out ++ [s!"exprHintsFieldOnly=false ({bad.length}): {(bad.map (·.name)).take 10}"]
+    if !extSet.all (fun nm => StreamElimBridge.retCertGuaranteesNoD cert nm) then
+      let bad := extSet.filter fun nm => !StreamElimBridge.retCertGuaranteesNoD cert nm
+      out := out ++ [s!"extRetCert=false ({bad.length}): {bad.take 10}"]
+    if !StreamElimBridge.checkCombinedRetSafetyMap s fnsRun d cert then
+      out := out ++ ["checkCombinedRetSafetyMap=false"]
+    if !StreamElimStageB.checkProgSubClosedAB lpOrig fnsRun d boundNames f13Spec? stageBSpecs subNames then
+      out := out ++ ["checkProgSubClosedAB=false"]
+    if !StreamElimStageB.checkBoundNonSpecialStageAB lpOrig d closed boundNames subNames cert f13Spec? stageBSpecs then
+      let bad := lpOrig.program.functions.filter fun f =>
+        boundNames.contains f.name &&
+        !(match f13Spec? with | some spec => f.name == spec.fnName | none => false) &&
+        !(stageBSpecs.any (·.fnName == f.name)) &&
+        !(StreamElimBridge.absTyNoDClosedList d closed
+            (CompressionIntrinsics.absTyOfLowerList lpOrig.program.enums (f.params.map Prod.snd)) &&
+          StreamElimBridge.absTyNoDClosed d closed
+            (CompressionIntrinsics.absTyOfLower lpOrig.program.enums f.result) &&
+          subNames.contains (Lower.qualified f.name) &&
+          StreamElimBridge.retCertGuaranteesNoD cert (Lower.qualified f.name))
+      out := out ++ [s!"checkBoundNonSpecialStageAB=false ({bad.length}): {(bad.map (·.name)).take 10}"]
+    if let some spec := f13Spec? then
+      if !StreamElimBridge.checkF13StageA lpOrig fnsRun d closed boundNames cert spec then
+        out := out ++ [s!"checkF13StageA({spec.fnName})=false"]
+    let badSB := stageBSpecs.filter fun sp =>
+      !StreamElimStageB.checkStageBSpec lpOrig fnsRun d boundNames f13Spec? sp
+    if !badSB.isEmpty then
+      out := out ++ [s!"checkStageBSpec=false ({badSB.length}): {badSB.map (·.fnName)}"]
+    if !StreamElimBridge.checkU8FromFieldMap s then
+      out := out ++ ["checkU8FromFieldMap=false"]
+    if skip.contains "UInt8::from_field" then
+      out := out ++ ["skipContainsU8FromField=true"]
+    if stageBSpecs.any (fun sp => sp.kind.needsBytesPrim) && !BytesPrimSpec.checkBytesPrimWorld s then
+      out := out ++ ["checkBytesPrimWorld=false"]
+    if stageBSpecs.any (fun sp => sp.kind.needsCodecPrim) && !CodecPrimSpec.checkCodecPrimWorld s then
+      out := out ++ ["checkCodecPrimWorld=false"]
+    if !stageBSpecs.isEmpty && !StreamElimStageB.checkSkipNoStageBLib skip then
+      out := out ++ ["checkSkipNoStageBLib=false"]
+    return out
 
 /-- Source constructor CIds for the 7 data constructors forming `IxCCAiur.IxVM.VerifyParams`
 (lightweight mirror of `Translate.PureVerifyCIds` without importing `Ix.Cert.*`). -/
@@ -438,7 +556,7 @@ def checkU32WorldSpecUnfusedExceptOk {F : Type} [Field F] [DecidableEq F]
 
 /-- Decidable certified-build flag guard (`S4-07`): refuses all four legacy uncertified pass flags
 (`fieldLower`, `partialEval`, `enableGuesses`, `constFold`). Retained verbatim for
-`Sq4Bridge.checkNoUncertifiedPasses_sound`; for builds allowing certified `--const-fold`
+`CertifiedBuildBridges.checkNoUncertifiedPasses_sound`; for builds allowing certified `--const-fold`
 (verified by `ConstFoldProof.checkConstFold`), use `checkNoUncertifiedPassesOpt`. -/
 def checkNoUncertifiedPasses (fieldLower partialEval enableGuesses constFold : Bool) : Bool :=
   !fieldLower && !partialEval && !enableGuesses && !constFold
@@ -834,11 +952,11 @@ theorem checkStaticHfuelParametric_ixvm_blake3_ok :
 def goldilocksMaxRowCap : Nat := 2 ^ 39
 
 /-- Goldilocks `natLimit` depth ceiling (`2^56`), matching `CertifiedBindings23.natLimit` and
-`Sq8IxVMCert.checkStaticHfuelParametric_ptrZero_implies_bounds` (`hDepthCap`). -/
+`IxVMCert.checkStaticHfuelParametric_ptrZero_implies_bounds` (`hDepthCap`). -/
 def groupedCallDepthLimit : Nat := 2 ^ 56
 
 /-- Exact grouped call-depth bound `(rowCap * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth`,
-matching `Sq8IxVMCert.groupedCallDepth` and `IxVMCertChain.ixvmGroupedClockBound`. -/
+matching `IxVMCert.groupedCallDepth` and `IxVMCertChain.ixvmGroupedClockBound`. -/
 def groupedCallDepthVal (rowCap inlinedFnCount maxExpandDepth : Nat) : Nat :=
   (rowCap * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth
 
@@ -848,7 +966,7 @@ def groupedCallDepthVal (rowCap inlinedFnCount maxExpandDepth : Nat) : Nat :=
   `inlineFuseDepthBound u32D (groupedCallDepthVal rowCap inlinedFnCount maxExpandDepth) + 1 ≤ 2^56`
   (accounting for the `8×` `InlineFuse` depth amplification `8 * d + 15 * u32D + 22`).
 Required alongside `checkStaticHfuelParametric` across all certified gates so `hMaxDepth`
-(`CertifiedBindings23`) and `hDepthCap` (`Sq8IxVMCert` / `CompiledVerifyBridge`) hold without
+(`CertifiedBindings23`) and `hDepthCap` (`IxVMCert` / `CompiledVerifyBridge`) hold without
 relying on an unchecked `fuelEraseMin < (bindSlope + 1) * 2^56` assumption. -/
 def checkGroupedCallDepthCap (rowCap inlinedFnCount maxExpandDepth : Nat)
     (inlineFuse : Bool := false) (u32D : Nat := 0) : Bool :=
@@ -1459,7 +1577,10 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
     (rootIdx : Nat := 0)
     (constFoldEnabled : Bool := false)
     (deadJpEraseEnabled : Bool := false)
-    (allowCertifiedInlineFuse : Bool := false) : CertifiedChecksReport :=
+    (allowCertifiedInlineFuse : Bool := false)
+    (allowByteListElim : Bool := false) : CertifiedChecksReport :=
+  let useStreamElim :=
+    allowByteListElim && allowCertifiedInlineFuse && inlineFuseEnabled && l.byteListElimFired
   let s := l.prepared.environment.source
   let entryLocal := l.paramsEntryName?.getD (entryName 0)
   let roots := [entryLocal]
@@ -1505,7 +1626,13 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
     | some lpOrig => lpRun.tier == lpOrig.tier
     | none => false
   let runSubOk := match l.loweredRaw? with
-    | some lpOrig => LinkPasses.checkRunSub lpOrig lpRun l.boundFunIds
+    | some lpOrig =>
+      match useStreamElim with
+      | false => LinkPasses.checkRunSub lpOrig lpRun l.boundFunIds
+      | true =>
+        match l.paramsDesc? with
+        | some desc => LinkPasses.checkRunSubStream lpOrig lpRun desc.byteListDesc l.boundFunIds
+        | none => false
     | none => false
   let kernelPrimWorldOk := l.bigNatPlan.isEmpty || KernelPrimSpec.checkKernelPrimWorld s
   let emptyBindingsOk := !l.bigNatPlan.isEmpty || l.boundFunIds.isEmpty
@@ -1516,9 +1643,9 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
   let typedTierPreFuseOk := checkTypedTier s lpRun.tier
   let inlineFuseSideCondOk := match allowCertifiedInlineFuse with
     | false => checkInlineFuseSideCond lpRun.program.enums lpRun.program.functions
-    | true => Sq5InlineFuseNonVac.checkInlineFuseDriverExceptDynamic entryWrappers s roots lpRun
-  let prunedFnsOk := checkPrunedFunctions s roots lpRun.program.functions
-  let onlyPrunedOk := checkOnlyPruned s roots lpRun.program.functions
+    | true => InlineFuseNonVac.checkInlineFuseDriverExceptDynamic entryWrappers s roots lpRun l.profileRows
+  let prunedFnsOk := checkPrunedFunctions s roots lpRun.program.functions l.profileRows
+  let onlyPrunedOk := checkOnlyPruned s roots lpRun.program.functions l.profileRows
   let noDollarCallsOk := checkNoDollarCalls s
   let progNonGenericOk := checkProgNonGeneric s
   let noDollarMapsOk := checkNoDollarMaps s
@@ -1528,7 +1655,7 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
     | false => checkHelpersSelfContained lpRun.program.functions
     | true =>
       checkU32WorldSpecUnfusedExceptOk entryWrappers s
-        (Sq5InlineFuseNonVac.coreFnsAug lpRun.program.functions)
+        (InlineFuseNonVac.coreFnsAug lpRun.program.functions l.profileRows)
   let paramsEntryActive := l.paramsDesc?.isSome
   let paramsDescMatchesOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
     | some desc, some root => desc.matches l.firWork l.lowered.cert root
@@ -1540,7 +1667,10 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
     | some _, none => false
   let paramsFnsOrReadersOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
     | some desc, some root =>
-      if inlineFuseEnabled then checkParamsFnsMem lpRun desc entryLocal root
+      if inlineFuseEnabled then
+        match useStreamElim with
+        | false => checkParamsFnsMem lpRun desc entryLocal root
+        | true => checkParamsStreamFnsMem lpRun desc entryLocal root
       else ParamsEntry.checkParamsReadersWorld s desc
     | none, _ => true
     | some _, none => false
@@ -1646,18 +1776,18 @@ private def collectUnknownCalls (sigs : InlineFuseProof.FnSigs) : Lower.Expr →
   | .binary _ x y | .letValue _ x y => collectUnknownCalls sigs x ++ collectUnknownCalls sigs y
   | .matchValue s arms => collectUnknownCalls sigs s ++ collectUnknownCallsArms sigs arms
   | .literal _ | .var _ | .global _ _ => []
-termination_by e => sizeOf e
+termination_by structural e => e
 
 private def collectUnknownCallsList (sigs : InlineFuseProof.FnSigs) : List Lower.Expr → List String
   | [] => []
   | x :: xs => collectUnknownCalls sigs x ++ collectUnknownCallsList sigs xs
-termination_by xs => sizeOf xs
+termination_by structural xs => xs
 
 private def collectUnknownCallsArms (sigs : InlineFuseProof.FnSigs) :
     List (Lower.Pat × Lower.Expr) → List String
   | [] => []
   | (_, b) :: rest => collectUnknownCalls sigs b ++ collectUnknownCallsArms sigs rest
-termination_by arms => sizeOf arms
+termination_by structural arms => arms
 
 end
 
@@ -1698,6 +1828,60 @@ def diagnoseInlineFuseSideCond (enums : List Aiur.Generic.EnumDecl) (fns : List 
     if !litFails.isEmpty then out := out ++ [s!"literalsBounded fails ({litFails.length}): {litFails.take 10}"]
     if !boundedFails.isEmpty then out := out ++ [s!"noInlinableInBoundedCalls fails ({boundedFails.length}): {boundedFails.take 10}"]
     return out
+
+/-- Pinpoint the exact failing conjunct(s) of `InlineFuseNonVac.checkInlineFuseDriverExceptDynamic`. -/
+def diagnoseInlineFuseDriverExceptDynamic
+    (skip : List String) (sPruned : Aiur.Generic.Source Driver.F)
+    (roots : List String) (lpOrig : TypedLower.LoweredProgram)
+    (profileRows : Std.HashMap String Nat := {}) : List String :=
+  Id.run do
+    let enums := lpOrig.program.enums
+    let fns := lpOrig.program.functions
+    let extraSigs := InlineFuseProof.fnSigsOfSource sPruned
+    let extraTrivial := extraSigs.filter fun e => !skip.contains e.1 && InlineFuseProof.isValOkTrivial enums e.2.2
+    let fnsCore := InlineFuseNonVac.coreFns fns profileRows
+    let fnsCoreAug := InlineFuseNonVac.coreFnsAug fns profileRows
+    let coreNames := fnsCore.map (·.name)
+    let vcNames := (InlineFuseNonVac.verbatimClosedFns fns profileRows).map (·.name)
+    let inlNames := (InlineFuse.buildInlineMap fns (profileRows := profileRows)).map Prod.fst
+    let optFull := InlineFuse.optimizeFns fns profileRows
+    let sigsWith := InlineFuseProof.fnSigsOfWith extraTrivial fns
+    let mut out : List String := [s!"counts: fns={fns.length}, fnsCore={fnsCore.length}, fnsCoreAug={fnsCoreAug.length}, vc={vcNames.length}, extraSigs={extraSigs.length}, extraTrivial={extraTrivial.length}"]
+    if !skip.all (fun nm => !InlineFuseProof.isProgQName nm) then out := out ++ ["skipNonProg=false"]
+    if !InlineFuseProof.checkInlineFuseSideCondExceptDynamic skip extraSigs enums fns then
+      let extraFiltered := extraSigs.filter fun e => !skip.contains e.1
+      let badDyn := fns.filter fun f => !InlineFuseProof.fnSideCondOkDynamic extraFiltered (InlineFuseProof.fnSigsOf fns) enums f
+      out := out ++ [s!"dynSideCond=false ({badDyn.length}): {(badDyn.map (·.name)).take 10}"]
+    if !checkTypedTier sPruned lpOrig.tier then out := out ++ ["checkTypedTier=false"]
+    if !checkPrunedFunctions sPruned roots fns profileRows then out := out ++ ["checkPrunedFunctions=false"]
+    if !checkOnlyPruned sPruned roots fns profileRows then out := out ++ ["checkOnlyPruned=false"]
+    if !checkNoDollarCalls sPruned then out := out ++ ["checkNoDollarCalls=false"]
+    if !checkNoCallsTo skip sPruned then out := out ++ ["checkNoCallsTo=false"]
+    if !checkProgNonGeneric sPruned then out := out ++ ["checkProgNonGeneric=false"]
+    if !checkNoDollarMaps sPruned then out := out ++ ["checkNoDollarMaps=false"]
+    if !checkLibNoProgCallsExcept skip sPruned then out := out ++ ["checkLibNoProgCallsExcept=false"]
+    if !InlineFuseProof.checkEmittedHelpersSelfContained sPruned fns then out := out ++ ["checkEmittedHelpersSelfContained=false"]
+    if !InlineFuseProof.checkInlineFuseSideCondExt extraTrivial enums fnsCoreAug then
+      let sigsExt := InlineFuseProof.fnSigsOfExt enums extraTrivial fnsCoreAug
+      let badCore := fnsCoreAug.filter fun f => !InlineFuseProof.fnSideCondOk sigsExt enums f
+      out := out ++ [s!"coreSideCondExt=false ({badCore.length}): {(badCore.map (·.name)).take 10}"]
+    if !checkHelpersSelfContained fnsCoreAug then out := out ++ ["coreHelpersSelfContained=false"]
+    if !InlineFuseNonVac.checkCoreClosed fns fnsCore profileRows then out := out ++ ["checkCoreClosed=false"]
+    if !InlineFuseNonVac.checkCoreOptAgrees fns fnsCore fnsCoreAug profileRows then out := out ++ ["checkCoreOptAgrees=false"]
+    if !InlineFuseNonVac.checkVerbatimClosedOk fns profileRows then out := out ++ ["checkVerbatimClosedOk=false"]
+    let badPass := fns.filter fun f =>
+      !(coreNames.contains f.name ||
+        (InlineFuseNonVac.isVerbatimUnderOptimizePre inlNames optFull f &&
+          (InlineFuseProof.tcCheck sigsWith enums f.params f.body f.result ||
+           (vcNames.contains f.name && InlineFuseProof.isValOkTrivial enums f.result))))
+    if !badPass.isEmpty then
+      out := out ++ [s!"passThrough=false ({badPass.length}): {(badPass.map (·.name)).take 10}"]
+    return out
+
+/-- Fail-closed FuelErase rejection gate: true iff Phase-1/Phase-2 pruning recorded zero
+`extRejects` and zero `memRejects` (ensuring no fuel-erased SCC was silently aborted back to `BigNat`). -/
+def checkFuelEraseNoExtRejects (l : Driver.TypedLinked) : Bool :=
+  l.fuelErase.extRejects.isEmpty && l.fuelErase.memRejects.isEmpty
 
 end CertifiedChecks
 
@@ -1752,7 +1936,7 @@ structure CertifiedDecidableHyps (l : Driver.TypedLinked)
       lpRun.tier = lpOrig.tier ∧
       (∀ g ∈ lpOrig.program.functions,
         isUnboundFnName l.boundFunIds g.name → g ∈ lpRun.program.functions) ∧
-      checkInlineFuseDriverExcept skip l.prepared.environment.source roots lpRun = true
+      checkInlineFuseDriverExcept skip l.prepared.environment.source roots lpRun l.profileRows = true
   /-- Unfused-pipeline raw world check (`TypedWorld.checkTypedWorld s lpRaw`). -/
   unfusedHyps :
     inlineFuseEnabled = false →
@@ -2052,6 +2236,91 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
       rw [hSel] at hFind
       exact ⟨spec, rfl, hEqEntry, entry, rfl, beq_iff_eq.mp hFind⟩
 
+/-- Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify` (combining IX-10/IX-11 hardening and `addressOfDigestWordsDirect` in `IxonWire.keyOfAddr`). -/
+def canonicalIxvmVerifyRootAddressHex : String :=
+  "449cce25f84ac74679452cdecac4b323314c87c23047f6bd251cc59978523a6c"
+
+/-- Parsed canonical content-addressed Ixon `Address` of `IxCCAiur.IxVM.verify`. -/
+def canonicalIxvmVerifyRootAddress : IxCC.Ixon.Address :=
+  (IxCC.Ixon.Address.fromString canonicalIxvmVerifyRootAddressHex).getD default
+
+/-- Canonical count of audited certified bindings in `tools/ixvm-c.certified-bindings.json`. -/
+def canonicalIxvmAllowlistCount : Nat := 31
+
+/-- Canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`. -/
+def canonicalIxvmAllowlistDigestHex : String :=
+  "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
+
+/-- Canonical content-addressed Ixon hash for each audited certified binding (Wave 18 Finding 47,
+exact 31 hashes from `tools/ixvm-c.certified-bindings.json`). `.blake3Hash` is intentionally
+unpinned (`none`) and fails closed under `--certified-build`. -/
+def certifiedBindingCanonicalAddressHex? : CertifiedBindings23.CertifiedBindingKind → Option String
+  | .blake3Hash          => none
+  | .blake3HashWords     => some "b4b52dbaac350b19bde96f063e5db693c454fc177aa0c121d1c4cfc9c817df9e"
+  | .blake3HashLeaf33    => some "1841984ff9e8b04f831a330cee7af21731ff607646c606489ee191ef4c8610c0"
+  | .blake3HashNode65    => some "2ad04122e8fd5de2cd1682de705b871fc82aa4b090407db9111f54f7d2c85377"
+  | .bytesDigestWordsEq  => some "76e516b5a598daba43239e87122f1a34f2a9d42fdda8bf69a2f9a68a0fd0d14f"
+  | .bytesByteCrumbs4    => some "50cb811a285d38efdb2cf73e6fb9e91d205d5208bd6d7846c55fe4d22a7c86ab"
+  | .primIntNeg          => some "8c788fdd1bb9e29520311343726ec7b5cae347e0f00159db63dc3e0a33ace1ca"
+  | .primIntNatAbs       => some "994ccbe261697a5fa89b9c78be93afc5ad6f85614753300bdbfb03dc4ab50956"
+  | .primIntAdd          => some "82adb391210fe7892d00dcd1ed98e2e2b4fe4c445823c7ae8293f57d10d993d3"
+  | .primIntSub          => some "dfe52681f413561558b7f673ffc8b42474ebd0d44a2cdafb6978c4df9faa6d04"
+  | .primIntMul          => some "a0d2315f03510c778f104505995331f6d0402db698d87884b26b06149b6215e6"
+  | .primIntEdiv         => some "137c80fbdec2bbd789dde1b045df71e7f483731f3fee08b156dc4b9494ce8b72"
+  | .primIntEmod         => some "8b0d359d17b85384960eeaf33a7f2b2576ce13897066e29ada054ab82cf3e628"
+  | .primIntBdiv         => some "46a34a3d9c5d2c1787761421d41db6a5aa5e9e866c7d722e0c59254961b2254f"
+  | .primIntBmod         => some "15bd2535d400b3dca6c6a47c1ebc4b183812506ab5298bc455ac6cb6f5b1d2de"
+  | .primIntPow          => some "fab74f2496ff47d0ef50ea242d8573ea7dc1b5ee1d7b20d907f289ed08c8d1b8"
+  | .primBitVecToNat     => some "5733c336c05f44e730885a816dc50a8faf61d83dd60e7a212bbf399ca98e2171"
+  | .primBitVecUlt       => some "2df34489c1ee0a0e7156d98fc074403f0ce2f4473077e7930424da3351c486f3"
+  | .primStrEq           => some "dcec91c1fb9a8afda66196e0e92ffe37fcfc8a18b01226962cbd242e645f5fa1"
+  | .primStrAppend       => some "98c76bbd658c193db885eac64ca5549b84d7fa6d29cd1f26e29f68dd87b24a1e"
+  | .primStrByteSize     => some "6db74bd4ff524b2cbed4cbd3096f6fb101357bc2b06ab35120a0f9f0c0a884cd"
+  | .primStrLastChar     => some "839933eff4c78ef72b57418ec48ee6b664b8366f809607b80ee6ac643b11e9a0"
+  | .primStrUtf8Encode   => some "98d2ce5e734e03c559da00244706d21f2cdf136623b8846742c7817af725ef8d"
+  | .bytesDigestToStream => some "cbcaaafd9e5636d531401a40836731ac7f5a0f9ee54bfc8aa646374a912828f2"
+  | .bytesPrependDigest  => some "e59dd145561bf1e54a557a7d63255ba6b68c965e2692145b50fad7228654a864"
+  | .codecReadTag0       => some "21750f1a6176a519d96d4ec5b13d6890732e5b88fb2777ce7a20f635c8e092f8"
+  | .codecReadTag2       => some "f7d202f3df9ac13a7f019cb6675b1d45029e685a74fed8cd70e0242df0f580a0"
+  | .codecReadTag4       => some "57ea1ce5f8b2854d44c7953a23984e448b032d6f4c56cad45144e15ba3e14e83"
+  | .codecReadAddr32     => some "222664b61c4fb3816e1520fdc898a0e5a8e8f260774c796bf25d6d805113b126"
+  | .codecReadBytesSlice => some "c5b78d180680b0b17967f9d39ccf603f0bbba69ce60a657d44087cfc017206a2"
+  | .codecSkipBytesN     => some "d23b24bcc4993dc039bcf9423faa1bfaf58c2eef9f79dc25f34e7552b2c2a1c0"
+  | .codecWriteU32Le     => some "1a56ca46100046ce843b64d7575493232a11c08afd89d8cdaa9564495f81b03c"
+
+/-- Parsed canonical content-addressed Ixon `Address` for each audited certified binding
+(`none` for unpinned `.blake3Hash`). -/
+def certifiedBindingCanonicalAddress?
+    (k : CertifiedBindings23.CertifiedBindingKind) : Option IxCC.Ixon.Address :=
+  (certifiedBindingCanonicalAddressHex? k).bind IxCC.Ixon.Address.fromString
+
+/-- True iff `addr` equals the canonical compiled-in content-addressed Ixon hash of `k`
+(fail-closed `false` for unpinned `.blake3Hash`). -/
+def isCanonicalCertifiedBindingPin (addr : IxCC.Ixon.Address)
+    (k : CertifiedBindings23.CertifiedBindingKind) : Bool :=
+  certifiedBindingCanonicalAddress? k == some addr
+
+theorem isCanonicalCertifiedBindingPin_iff (addr : IxCC.Ixon.Address)
+    (k : CertifiedBindings23.CertifiedBindingKind) :
+    isCanonicalCertifiedBindingPin addr k = true ↔
+      certifiedBindingCanonicalAddress? k = some addr := by
+  unfold isCanonicalCertifiedBindingPin
+  exact beq_iff_eq
+
+#guard (IxCC.Ixon.Address.fromString canonicalIxvmVerifyRootAddressHex).isSome
+#guard canonicalIxvmVerifyRootAddress.toHex == canonicalIxvmVerifyRootAddressHex
+#guard (IxCC.Ixon.Address.fromString canonicalIxvmAllowlistDigestHex).isSome
+#guard certifiedBindingCanonicalAddress? .blake3Hash == none
+#guard
+  let parsed := CertifiedBindings23.all32CertifiedBindings.filterMap certifiedBindingCanonicalAddress?
+  parsed.length == canonicalIxvmAllowlistCount &&
+  parsed.eraseDups.length == canonicalIxvmAllowlistCount &&
+  CertifiedBindings23.all32CertifiedBindings.all fun k =>
+    match certifiedBindingCanonicalAddressHex? k, certifiedBindingCanonicalAddress? k with
+    | none, none => true
+    | some hex, some a => a.toHex == hex
+    | _, _ => false
+
 /-- Expected canonical certified verifier root name. -/
 def expectedCertifiedRootName : String := "IxCCAiur.IxVM.verify"
 
@@ -2076,19 +2345,115 @@ def resolveCertifiedCutoverRoot (rootFlag? : Option String) : String :=
     else expectedCertifiedRootName
   | none => expectedCertifiedRootName
 
-/-- Check that root `rootIdx` of `fr` is labeled `expectedRootName` (defaulting to
-`"IxCCAiur.IxVM.verify"`) AND its Ixon address matches the `.ixe` §4 name table entry for
-`expectedRootName` (refusing any other root or arbitrary `--root NAME=ADDR` alias). -/
-def checkFrontPureVerifyRootName (fr : Driver.Front) (rootIdx : Nat)
-    (expectedRootName : String := expectedCertifiedRootName) : Bool :=
-  (fr.input.names[rootIdx]? == some expectedRootName) &&
-  match (IxCC.Src.AutoHints.extractNamedMap fr.input.env).toOption with
+/-- Resolve the expected content-addressed Ixon root address for cutover verification
+(Wave 18 Finding 47):
+- If an explicit `--expected-root-address` (`some expAddr`) is supplied, require `expAddr`;
+- Otherwise default `IxCCAiur.IxVM.verify` to `some canonicalIxvmVerifyRootAddress`;
+- Otherwise (any non-default cutover root without an explicit `--expected-root-address`) return
+  `none` so `checkFrontPureVerifyRootAddress` fails closed. -/
+def resolveExpectedCutoverRootAddress (expectedRootName : String)
+    (expectedRootAddr? : Option IxCC.Ixon.Address := none) : Option IxCC.Ixon.Address :=
+  match expectedRootAddr? with
+  | some expAddr => some expAddr
+  | none =>
+    if expectedRootName == expectedCertifiedRootName then
+      some canonicalIxvmVerifyRootAddress
+    else
+      none
+
+/-- Primary content-addressed root identity check on `(env, src)` (Wave 18 Finding 47):
+fails closed on `expectedRootAddr? = none`; otherwise verifies `src.roots[rootIdx]? = some (rootAddr, srcRoot)`,
+`rootAddr == expAddr`, `src.lookup expAddr == some srcRoot`, and `env.consts.contains expAddr`. -/
+def checkSrcEnvRootAddress (env : IxCC.Ixon.V3.Env) (src : IxCC.Src.Program) (rootIdx : Nat)
+    (expectedRootAddr? : Option IxCC.Ixon.Address) : Bool :=
+  match expectedRootAddr? with
+  | none => false
+  | some expAddr =>
+    match src.roots[rootIdx]? with
+    | some (rootAddr, srcRoot) =>
+      (rootAddr == expAddr) &&
+      (src.lookup expAddr == some srcRoot) &&
+      env.consts.contains expAddr
+    | none => false
+
+/-- Primary content-addressed root identity check on `Driver.Front` (Wave 18 Finding 47):
+fails closed on `expectedRootAddr? = none`, never relying on unauthenticated `.ixe` §4/§5
+name metadata. -/
+def checkFrontPureVerifyRootAddress (fr : Driver.Front) (rootIdx : Nat)
+    (expectedRootAddr? : Option IxCC.Ixon.Address) : Bool :=
+  checkSrcEnvRootAddress fr.input.env fr.levels.src rootIdx expectedRootAddr?
+
+theorem checkFrontPureVerifyRootAddress_sound {fr : Driver.Front} {rootIdx : Nat}
+    {expectedRootAddr? : Option IxCC.Ixon.Address}
+    (h : checkFrontPureVerifyRootAddress fr rootIdx expectedRootAddr? = true) :
+    ∃ expAddr srcRoot,
+      expectedRootAddr? = some expAddr ∧
+      fr.levels.src.roots[rootIdx]? = some (expAddr, srcRoot) ∧
+      fr.levels.src.lookup expAddr = some srcRoot ∧
+      fr.input.env.consts.contains expAddr = true := by
+  unfold checkFrontPureVerifyRootAddress checkSrcEnvRootAddress at h
+  cases expectedRootAddr? with
+  | none => cases h
+  | some expAddr =>
+    dsimp only at h
+    cases hRoot : fr.levels.src.roots[rootIdx]? with
+    | none => rw [hRoot] at h; cases h
+    | some rs =>
+      rcases rs with ⟨rootAddr, srcRoot⟩
+      rw [hRoot] at h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨hAddr, hLook⟩, hConst⟩ := h
+      subst hAddr
+      exact ⟨rootAddr, srcRoot, rfl, rfl, hLook, hConst⟩
+
+/-- Full root identity check on `(env, names, src)` (Wave 18 Finding 47):
+enforces content-addressed `checkSrcEnvRootAddress` FIRST (against
+`resolveExpectedCutoverRootAddress expectedRootName expectedRootAddr?`), keeping `.ixe` §4/§5
+name metadata matching as secondary defense-in-depth only. -/
+def checkSrcEnvRootIdentity (env : IxCC.Ixon.V3.Env) (names : List String) (src : IxCC.Src.Program)
+    (rootIdx : Nat) (expectedRootName : String := expectedCertifiedRootName)
+    (expectedRootAddr? : Option IxCC.Ixon.Address := none) : Bool :=
+  let effExpectedAddr? := resolveExpectedCutoverRootAddress expectedRootName expectedRootAddr?
+  checkSrcEnvRootAddress env src rootIdx effExpectedAddr? &&
+  (names[rootIdx]? == some expectedRootName) &&
+  match (IxCC.Src.AutoHints.extractNamedMap env).toOption with
   | none => false
   | some named =>
-    match named[expectedRootName]?, fr.levels.src.roots[rootIdx]? with
+    match named[expectedRootName]?, src.roots[rootIdx]? with
     | some verifyAddr, some (rootAddr, srcRoot) =>
-      (rootAddr == verifyAddr) && (fr.levels.src.lookup verifyAddr == some srcRoot)
+      (rootAddr == verifyAddr) && (src.lookup verifyAddr == some srcRoot)
     | _, _ => false
+
+/-- Check that root `rootIdx` of `fr` matches its canonical content-addressed Ixon root hash
+(`checkFrontPureVerifyRootAddress`, defaulting `"IxCCAiur.IxVM.verify"` to
+`canonicalIxvmVerifyRootAddress` and failing closed on non-default roots without
+`expectedRootAddr?`), with `.ixe` §4/§5 name matching as secondary defense-in-depth. -/
+def checkFrontPureVerifyRootName (fr : Driver.Front) (rootIdx : Nat)
+    (expectedRootName : String := expectedCertifiedRootName)
+    (expectedRootAddr? : Option IxCC.Ixon.Address := none) : Bool :=
+  checkSrcEnvRootIdentity fr.input.env fr.input.names fr.levels.src rootIdx
+    expectedRootName expectedRootAddr?
+
+theorem checkFrontPureVerifyRootName_sound {fr : Driver.Front} {rootIdx : Nat}
+    {expectedRootName : String} {expectedRootAddr? : Option IxCC.Ixon.Address}
+    (h : checkFrontPureVerifyRootName fr rootIdx expectedRootName expectedRootAddr? = true) :
+    ∃ expAddr srcRoot,
+      resolveExpectedCutoverRootAddress expectedRootName expectedRootAddr? = some expAddr ∧
+      fr.levels.src.roots[rootIdx]? = some (expAddr, srcRoot) ∧
+      fr.levels.src.lookup expAddr = some srcRoot ∧
+      fr.input.env.consts.contains expAddr = true := by
+  unfold checkFrontPureVerifyRootName checkSrcEnvRootIdentity at h
+  simp only [Bool.and_eq_true] at h
+  exact checkFrontPureVerifyRootAddress_sound h.1.1
+
+theorem checkFrontPureVerifyRootName_nonDefault_none_false {fr : Driver.Front} {rootIdx : Nat}
+    {expectedRootName : String} (hne : expectedRootName ≠ expectedCertifiedRootName) :
+    checkFrontPureVerifyRootName fr rootIdx expectedRootName none = false := by
+  unfold checkFrontPureVerifyRootName checkSrcEnvRootIdentity resolveExpectedCutoverRootAddress
+    checkSrcEnvRootAddress
+  have hbeq : (expectedRootName == expectedCertifiedRootName) = false :=
+    beq_false_of_ne hne
+  simp [hbeq]
 
 /-- Automatically extract the 7 `VerifyParams` source constructor CIds directly from `(env, src)`
 via the `.ixe` §4 name table (`IxCC.Src.AutoHints.extractNamedMap`). -/
@@ -2184,33 +2549,52 @@ def checkTypedLinkedBindingsAllowlist (l : Driver.TypedLinked)
     match fs.intrinsic with
     | none => true
     | some sym =>
-      match allowlist? with
-      | none => CertifiedBindings23.isCertifiedBinding23Symbol sym
-      | some al => CertifiedBindings23.allowlistMatches al addr sym) &&
+      match CertifiedBindings23.CertifiedBindingKind.ofSymbol? sym with
+      | none => false
+      | some k =>
+        isCanonicalCertifiedBindingPin addr k &&
+        match allowlist? with
+        | none => true
+        | some al => CertifiedBindings23.allowlistMatches al addr sym) &&
   (l.resolvedSched.byFun.all fun (_, fs) =>
     match fs.intrinsic with
     | none => true
     | some sym =>
+      match CertifiedBindings23.CertifiedBindingKind.ofSymbol? sym with
+      | none => false
+      | some k =>
+        (certifiedBindingCanonicalAddress? k).isSome &&
+        match allowlist? with
+        | none => true
+        | some al => al.any fun p => decide (p.kind = k) && isCanonicalCertifiedBindingPin p.addr k) &&
+  (l.linkedBindings.all fun (_, sym, _) =>
+    match CertifiedBindings23.CertifiedBindingKind.ofSymbol? sym with
+    | none => false
+    | some k =>
+      (certifiedBindingCanonicalAddress? k).isSome &&
       match allowlist? with
-      | none => CertifiedBindings23.isCertifiedBinding23Symbol sym
-      | some al => al.any fun p => p.kind.symbol == sym) &&
-  (match allowlist? with
-   | none => true
-   | some al => l.linkedBindings.all fun (_, sym, _) => al.any fun p => p.kind.symbol == sym)
+      | none => true
+      | some al => al.any fun p => decide (p.kind = k) && isCanonicalCertifiedBindingPin p.addr k)
 
-/-- Formal `S8-02` certified-bindings allowlist invariant discharged by
-`checkTypedLinkedBindingsAllowlist l allowlist? = true`. -/
+/-- Formal `S8-02` + Wave 18 Finding 47 certified-bindings allowlist invariant discharged by
+`checkTypedLinkedBindingsAllowlist l allowlist? = true`, enforcing canonical content-addressed
+Ixon pins (`isCanonicalCertifiedBindingPin`) on all scheduled and linked bindings. -/
 def CertifiedBindingsAllowlistProp (l : Driver.TypedLinked)
     (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist) : Prop :=
-  (∀ b ∈ l.linkedBindings, ∃ k : CertifiedBindings23.CertifiedBindingKind, k.symbol = b.2.1) ∧
+  (∀ b ∈ l.linkedBindings, ∃ k : CertifiedBindings23.CertifiedBindingKind,
+    k.symbol = b.2.1 ∧ (certifiedBindingCanonicalAddress? k).isSome = true) ∧
   (∀ p ∈ l.resolvedSched.byAddress, ∀ sym, p.2.intrinsic = some sym →
     ∃ k : CertifiedBindings23.CertifiedBindingKind, k.symbol = sym ∧
+      isCanonicalCertifiedBindingPin p.1 k = true ∧
       (∀ al, allowlist? = some al → { addr := p.1, kind := k } ∈ al)) ∧
   (∀ p ∈ l.resolvedSched.byFun, ∀ sym, p.2.intrinsic = some sym →
     ∃ k : CertifiedBindings23.CertifiedBindingKind, k.symbol = sym ∧
-      (∀ al, allowlist? = some al → ∃ a, { addr := a, kind := k } ∈ al)) ∧
+      (certifiedBindingCanonicalAddress? k).isSome = true ∧
+      (∀ al, allowlist? = some al →
+        ∃ a, { addr := a, kind := k } ∈ al ∧ isCanonicalCertifiedBindingPin a k = true)) ∧
   (∀ al, allowlist? = some al →
-    ∀ b ∈ l.linkedBindings, ∃ a k, { addr := a, kind := k } ∈ al ∧ k.symbol = b.2.1)
+    ∀ b ∈ l.linkedBindings, ∃ a k,
+      { addr := a, kind := k } ∈ al ∧ k.symbol = b.2.1 ∧ isCanonicalCertifiedBindingPin a k = true)
 
 theorem certifiedBindingsAllowlistProp_weaken_none {l : Driver.TypedLinked}
     {allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist}
@@ -2218,10 +2602,10 @@ theorem certifiedBindingsAllowlistProp_weaken_none {l : Driver.TypedLinked}
     CertifiedBindingsAllowlistProp l none := by
   obtain ⟨h1, h2, h3, _⟩ := h
   refine ⟨h1, fun p hp sym hsym => ?_, fun p hp sym hsym => ?_, fun _ hnone => by cases hnone⟩
-  · obtain ⟨k, hks, _⟩ := h2 p hp sym hsym
-    exact ⟨k, hks, fun _ hnone => by cases hnone⟩
-  · obtain ⟨k, hks, _⟩ := h3 p hp sym hsym
-    exact ⟨k, hks, fun _ hnone => by cases hnone⟩
+  · obtain ⟨k, hks, hcan, _⟩ := h2 p hp sym hsym
+    exact ⟨k, hks, hcan, fun _ hnone => by cases hnone⟩
+  · obtain ⟨k, hks, hcan, _⟩ := h3 p hp sym hsym
+    exact ⟨k, hks, hcan, fun _ hnone => by cases hnone⟩
 
 theorem checkTypedLinkedBindingsAllowlist_sound {l : Driver.TypedLinked}
     {allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist}
@@ -2229,41 +2613,81 @@ theorem checkTypedLinkedBindingsAllowlist_sound {l : Driver.TypedLinked}
     CertifiedBindingsAllowlistProp l allowlist? := by
   unfold checkTypedLinkedBindingsAllowlist at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hLinked, hByAddr⟩, hByFun⟩, hLinkedAl⟩ := h
-  rw [List.all_eq_true] at hByAddr hByFun
-  refine ⟨CertifiedBindings23.checkLinkedBindingsOnly23_sound hLinked, ?_, ?_, ?_⟩
+  obtain ⟨⟨⟨_hLinked, hByAddr⟩, hByFun⟩, hLinkedAl⟩ := h
+  rw [List.all_eq_true] at hByAddr hByFun hLinkedAl
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro b hb
+    have hOk := hLinkedAl b hb
+    cases hk : CertifiedBindings23.CertifiedBindingKind.ofSymbol? b.2.1 with
+    | none => rw [hk] at hOk; cases hOk
+    | some k =>
+      rw [hk] at hOk
+      simp only [Bool.and_eq_true] at hOk
+      exact ⟨k, ((CertifiedBindings23.CertifiedBindingKind.ofSymbol?_eq_some_iff b.2.1 k).mp hk).symm,
+        hOk.1⟩
   · intro p hp sym hsym
     have hOk := hByAddr p hp
     rw [hsym] at hOk
-    cases allowlist? with
-    | none =>
-      obtain ⟨k, hks⟩ := (CertifiedBindings23.isCertifiedBinding23Symbol_iff sym).mp hOk
-      exact ⟨k, hks, fun _ hnone => by cases hnone⟩
-    | some al =>
-      obtain ⟨k, hmem, hks⟩ := (CertifiedBindings23.allowlistMatches_iff al p.1 sym).mp hOk
-      exact ⟨k, hks, fun al' hal' => by cases hal'; exact hmem⟩
+    dsimp only at hOk
+    cases hk : CertifiedBindings23.CertifiedBindingKind.ofSymbol? sym with
+    | none => rw [hk] at hOk; cases hOk
+    | some k =>
+      rw [hk] at hOk
+      simp only [Bool.and_eq_true] at hOk
+      have hks : k.symbol = sym :=
+        ((CertifiedBindings23.CertifiedBindingKind.ofSymbol?_eq_some_iff sym k).mp hk).symm
+      refine ⟨k, hks, hOk.1, fun al hal => ?_⟩
+      rw [hal] at hOk
+      obtain ⟨k', hmem, hks'⟩ := (CertifiedBindings23.allowlistMatches_iff al p.1 sym).mp hOk.2
+      have hkEq : k' = k := by
+        have h1 := CertifiedBindings23.CertifiedBindingKind.ofSymbol?_symbol k'
+        rw [hks', hk] at h1
+        exact Option.some.inj h1.symm
+      subst hkEq
+      exact hmem
   · intro p hp sym hsym
     have hOk := hByFun p hp
     rw [hsym] at hOk
-    cases allowlist? with
-    | none =>
-      obtain ⟨k, hks⟩ := (CertifiedBindings23.isCertifiedBinding23Symbol_iff sym).mp hOk
-      exact ⟨k, hks, fun _ hnone => by cases hnone⟩
-    | some al =>
-      rw [List.any_eq_true] at hOk
-      obtain ⟨pin, hpin, hsymEq⟩ := hOk
-      have hks : pin.kind.symbol = sym := beq_iff_eq.mp hsymEq
+    dsimp only at hOk
+    cases hk : CertifiedBindings23.CertifiedBindingKind.ofSymbol? sym with
+    | none => rw [hk] at hOk; cases hOk
+    | some k =>
+      rw [hk] at hOk
+      simp only [Bool.and_eq_true] at hOk
+      have hks : k.symbol = sym :=
+        ((CertifiedBindings23.CertifiedBindingKind.ofSymbol?_eq_some_iff sym k).mp hk).symm
+      refine ⟨k, hks, hOk.1, fun al hal => ?_⟩
+      rw [hal] at hOk
+      have hAny := hOk.2
+      rw [List.any_eq_true] at hAny
+      obtain ⟨pin, hpin, hcond⟩ := hAny
+      obtain ⟨hpkB, hcan⟩ := (Bool.and_eq_true _ _).mp hcond
+      have hpk : pin.kind = k := of_decide_eq_true hpkB
       cases pin with
       | mk pa pk =>
-        exact ⟨pk, hks, fun al' hal' => by cases hal'; exact ⟨pa, hpin⟩⟩
+        dsimp only at hpk hcan
+        subst hpk
+        exact ⟨pa, hpin, hcan⟩
   · intro al hal b hb
-    rw [hal] at hLinkedAl
-    have hOk := List.all_eq_true.mp hLinkedAl b hb
-    rw [List.any_eq_true] at hOk
-    obtain ⟨pin, hpin, hsymEq⟩ := hOk
-    cases pin with
-    | mk pa pk =>
-      exact ⟨pa, pk, hpin, beq_iff_eq.mp hsymEq⟩
+    have hOk := hLinkedAl b hb
+    rw [hal] at hOk
+    cases hk : CertifiedBindings23.CertifiedBindingKind.ofSymbol? b.2.1 with
+    | none => rw [hk] at hOk; cases hOk
+    | some k =>
+      rw [hk] at hOk
+      simp only [Bool.and_eq_true] at hOk
+      have hks : k.symbol = b.2.1 :=
+        ((CertifiedBindings23.CertifiedBindingKind.ofSymbol?_eq_some_iff b.2.1 k).mp hk).symm
+      have hAny := hOk.2
+      rw [List.any_eq_true] at hAny
+      obtain ⟨pin, hpin, hcond⟩ := hAny
+      obtain ⟨hpkB, hcan⟩ := (Bool.and_eq_true _ _).mp hcond
+      have hpk : pin.kind = k := of_decide_eq_true hpkB
+      cases pin with
+      | mk pa pk =>
+        dsimp only at hpk hcan
+        subst hpk
+        exact ⟨pa, pk, hpin, hks, hcan⟩
 
 /-- Certified-cutover report extending `CertifiedChecksReport` with mandatory:
 - Inline-fusion mode enforcement (`unfusedOnlyOk`: refuses `inlineFuseEnabled = true` when
@@ -2329,6 +2753,9 @@ structure CertifiedCutoverReport where
   /-- Decidable `S5-11` gate: true iff `!BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions ||
   BytesPrimSpec.checkBytesPrimWorld s`. -/
   bytesPrimWorldOk : Bool := true
+  /-- Decidable Stage B gate: true iff `!CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions ||
+  CodecPrimSpec.checkCodecPrimWorld s`. -/
+  codecPrimWorldOk : Bool := true
   /-- Decidable `S5-11` gate: true iff `!anyPtrEqWrapRecursive || ptrEqCtorBoundedOk` (no recursive
   `ptrEq` wrappers exist, OR every candidate satisfies `checkPtrEqCtorBounded` +
   `checkActivePtrEqCtorBounded`). -/
@@ -2337,6 +2764,8 @@ structure CertifiedCutoverReport where
   intrinsic and every scheduled `byAddress`/`byFun` intrinsic matches the 23 audited certified
   bindings (and, when an explicit content-address allowlist is provided, matches it exactly). -/
   certifiedBindingsAllowlistOk : Bool := true
+  /-- Fail-closed FuelErase regression gate: true iff `l.fuelErase.extRejects = []`. -/
+  fuelEraseNoExtRejectsOk : Bool := true
 
 /-- Fail-closed certified-cutover gate: refuses uncertified `inlineFuse = true` (unless
 `allowCertifiedInlineFuse = true` and the dynamic `InlineFuse` + `U32WorldSpecBounded` checks pass),
@@ -2391,6 +2820,7 @@ def CertifiedCutoverReport.mandatoryOk (r : CertifiedCutoverReport) : Bool :=
   r.frontPureVerifyDescOk &&
   r.frontPureVerifyP4Ok &&
   r.bytesPrimWorldOk &&
+  r.codecPrimWorldOk &&
   r.noRecursivePtrEqWrapsOk &&
   r.certifiedBindingsAllowlistOk
 
@@ -2441,6 +2871,7 @@ def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List S
      ("h3:frontDescOk", r.frontPureVerifyDescOk),
      ("h3:p4CtorsMatch", r.frontPureVerifyP4Ok),
      ("checkBytesPrimWorld", r.bytesPrimWorldOk),
+     ("checkCodecPrimWorld", r.codecPrimWorldOk),
      ("noRecursivePtrEqWraps", r.noRecursivePtrEqWrapsOk),
      ("certifiedBindingsAllowlist", r.certifiedBindingsAllowlistOk)]
   (checks.filter (!·.2)).map Prod.fst
@@ -2462,10 +2893,14 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     (expectedRootName : String := expectedCertifiedRootName)
     (constFoldEnabled : Bool := false)
     (deadJpEraseEnabled : Bool := false)
-    (allowCertifiedInlineFuse : Bool := false) :
+    (allowCertifiedInlineFuse : Bool := false)
+    (allowByteListElim : Bool := false)
+    (expectedRootAddr? : Option IxCC.Ixon.Address := none) :
     CertifiedCutoverReport :=
   let base := evaluateCertifiedChecks l fuelEraseMin inlineFuseEnabled rootIdx
-    constFoldEnabled deadJpEraseEnabled allowCertifiedInlineFuse
+    constFoldEnabled deadJpEraseEnabled allowCertifiedInlineFuse allowByteListElim
+  let useStreamElim :=
+    allowByteListElim && allowCertifiedInlineFuse && inlineFuseEnabled && l.byteListElimFired
   let s := l.prepared.environment.source
   let entryLocal := l.paramsEntryName?.getD (entryName 0)
   let firLow : Program := { l.firWork with exports := [] }
@@ -2477,11 +2912,8 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
       | true =>
         match l.loweredPreFuse? with
         | none => false
-        | some lpRun =>
-          let entryWrappers := match l.aliasSpec? with | some spec => [spec.entry] | none => []
-          Sq5InlineFuseNonVac.checkInlineFuseDriverExceptDynamic entryWrappers s [entryLocal] lpRun &&
-          checkU32WorldSpecUnfusedExceptOk entryWrappers s
-            (Sq5InlineFuseNonVac.coreFnsAug lpRun.program.functions)
+        | some _ =>
+          base.inlineFuseSideCondOk && base.helpersSelfContainedOk
   let fuelFloor55Ok := decide (FuelErase.minFuel55Bound ≤ fuelEraseMin)
   let unfusedBigLoweredWorldOk := match allowCertifiedInlineFuse with
     | false =>
@@ -2500,7 +2932,15 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
           lpRun.tier == lpOrig.tier &&
           checkTypedTier s lpOrig.tier &&
           (l.bigNatPlan.isEmpty || KernelPrimSpec.checkKernelPrimWorld s) &&
-          LinkPasses.checkRunSub lpOrig lpRun l.boundFunIds
+          (match useStreamElim with
+           | false => LinkPasses.checkRunSub lpOrig lpRun l.boundFunIds
+           | true =>
+             match l.paramsDesc?, l.firInput.exports[rootIdx]? with
+             | some desc, some root =>
+               let entryWrappers := match l.aliasSpec? with | some spec => [spec.entry] | none => []
+               LinkPasses.checkRunSubStream lpOrig lpRun desc.byteListDesc l.boundFunIds &&
+               checkStreamElimStageAGate s entryWrappers lpOrig lpRun desc l.boundFunIds root
+             | _, _ => false)
         | _, _ => false
   let blake3WorldOk := Blake3Spec.checkBlake3World s
   let ixvmIOWorldOk := WitnessIO.checkIxvmIOFunctions s
@@ -2522,8 +2962,13 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
         | true =>
           match l.loweredPreFuse? with
           | some lpRun =>
-            LinkPasses.fnMemB (ParamsEntry.paramsEntryFn desc entryLocal (funName root))
-              lpRun.program.functions
+            match useStreamElim with
+            | false =>
+              LinkPasses.fnMemB (ParamsEntry.paramsEntryFn desc entryLocal (funName root))
+                lpRun.program.functions
+            | true =>
+              LinkPasses.fnMemB (ParamsEntry.paramsEntryStreamFn desc entryLocal (funName root))
+                lpRun.program.functions
           | none => false
     | _, _ => false
   let paramsAliasOk := match l.paramsDesc? with
@@ -2535,7 +2980,7 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     | some fr => Driver.firProgramEq fr.levels.fir l.firInput
   let frontPureVerifyRootNameOk := match front? with
     | none => false
-    | some fr => checkFrontPureVerifyRootName fr rootIdx expectedRootName
+    | some fr => checkFrontPureVerifyRootName fr rootIdx expectedRootName expectedRootAddr?
   let frontCids? : Option FrontPureVerifyCIds := match front? with
     | none => none
     | some fr => FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src
@@ -2564,8 +3009,12 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
   let bytesPrimWorldOk :=
     !BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions ||
       BytesPrimSpec.checkBytesPrimWorld s
+  let codecPrimWorldOk :=
+    !CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions ||
+      CodecPrimSpec.checkCodecPrimWorld s
   let noRecursivePtrEqWrapsOk := !base.anyPtrEqWrapRecursive || ptrEqCtorBoundedOk
   let certifiedBindingsAllowlistOk := checkTypedLinkedBindingsAllowlist l allowlist?
+  let fuelEraseNoExtRejectsOk := checkFuelEraseNoExtRejects l
   { base
     unfusedOnlyOk
     fuelFloor55Ok
@@ -2589,8 +3038,10 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     ptrEqCtorBoundedOk
     guessesCompleteOk
     bytesPrimWorldOk
+    codecPrimWorldOk
     noRecursivePtrEqWrapsOk
-    certifiedBindingsAllowlistOk }
+    certifiedBindingsAllowlistOk
+    fuelEraseNoExtRejectsOk }
 
 /-- Complete bundle of decidable S7 certified-cutover theorem hypotheses discharged whenever
 `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`. -/
@@ -2671,6 +3122,16 @@ structure CertifiedCutoverHyps (l : Driver.TypedLinked)
   bytesPrimContracts :
     BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
     BytesPrimSpec.BytesPrimContracts l.prepared.environment.source.world
+  /-- Demand-gated `CodecPrim` world check (Stage B): whenever the linked program invokes any
+  `IxCodec::*` chip, `CodecPrimSpec.checkCodecPrimWorld` holds on the prepared source. -/
+  codecPrimWorld :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.checkCodecPrimWorld l.prepared.environment.source = true
+  /-- Demand-gated `CodecPrimContracts` (Stage B): formally discharged via
+  `CodecPrimSpec.CodecPrimContracts.ofCheckGoldilocks` whenever `IxCodec::*` is used. -/
+  codecPrimContracts :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.CodecPrimContracts l.prepared.environment.source.world
   /-- Recursive `ptrEq` wrapper guard (`S5-11`): either no active `ptrEq` wrapper is recursive
   (`∀ w ∈ l.ptrEqWrapFns, w.2.2 = false`), OR `checkPtrEqCtorBounded` holds AND
   `BigNatWholeProof.BigPtrEqClockBudgetRelative` is discharged on `{ l.firWork with exports := [] }`. -/
@@ -2698,12 +3159,12 @@ private theorem certifiedCutoverChecks_implies_hyps_aux
   unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩,
     _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, _hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
     _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, _hLibExc⟩, hUnfOnly⟩, hFloor55⟩, hUnfBig⟩,
     hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
     hCleanLow⟩, hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
-    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hCodecPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
   have hAllowProp : CertifiedBindingsAllowlistProp l allowlist? :=
     checkTypedLinkedBindingsAllowlist_sound hAllowlist
   have hNIF : inlineFuseEnabled = false := by
@@ -2816,6 +3277,12 @@ private theorem certifiedCutoverChecks_implies_hyps_aux
       bytesPrimContracts := fun hUses => by
         rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
         exact BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks hBytesPrim
+      codecPrimWorld := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact hCodecPrim
+      codecPrimContracts := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact CodecPrimSpec.CodecPrimContracts.ofCheckGoldilocks hCodecPrim
       noRecursivePtrEqWraps := by
         rcases (Bool.or_eq_true _ _).mp hNoRecPtr with hNotRec | hCtorBoth
         · left
@@ -3007,6 +3474,12 @@ structure CertifiedCutoverOptHyps (l : Driver.TypedLinked)
   bytesPrimContracts :
     BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
     BytesPrimSpec.BytesPrimContracts l.prepared.environment.source.world
+  codecPrimWorld :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.checkCodecPrimWorld l.prepared.environment.source = true
+  codecPrimContracts :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.CodecPrimContracts l.prepared.environment.source.world
   noRecursivePtrEqWraps :
     (∀ w ∈ l.ptrEqWrapFns, w.2.2 = false) ∨
     ((l.ptrEqWrapFns = [] ∨
@@ -3031,12 +3504,12 @@ private theorem certifiedCutoverChecks_opt_implies_hyps_aux
   unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
     _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, _hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
     _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, _hLibExc⟩, hUnfOnly⟩, hFloor55⟩, hUnfBig⟩,
     hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
     hCleanLow⟩, hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
-    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hCodecPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
   have hAllowProp : CertifiedBindingsAllowlistProp l allowlist? :=
     checkTypedLinkedBindingsAllowlist_sound hAllowlist
   have hNIF : inlineFuseEnabled = false := by
@@ -3163,6 +3636,12 @@ private theorem certifiedCutoverChecks_opt_implies_hyps_aux
       bytesPrimContracts := fun hUses => by
         rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
         exact BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks hBytesPrim
+      codecPrimWorld := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact hCodecPrim
+      codecPrimContracts := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact CodecPrimSpec.CodecPrimContracts.ofCheckGoldilocks hCodecPrim
       noRecursivePtrEqWraps := by
         rcases (Bool.or_eq_true _ _).mp hNoRecPtr with hNotRec | hCtorBoth
         · left
@@ -3247,16 +3726,16 @@ structure CertifiedCutoverFusedHyps (l : Driver.TypedLinked)
       (lpRun.program.functions.map (·.name)).Nodup ∧
       (∀ g ∈ lpOrig.program.functions,
         isUnboundFnName l.boundFunIds g.name → g ∈ lpRun.program.functions) ∧
-      Sq5InlineFuseNonVac.checkInlineFuseDriverExceptDynamic
+      InlineFuseNonVac.checkInlineFuseDriverExceptDynamic
         (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
         l.prepared.environment.source
         [l.paramsEntryName?.getD (entryName 0)]
-        lpRun = true ∧
+        lpRun l.profileRows = true ∧
       InlineFuseDriverBridge.U32WorldSpecBounded
         (InlineFuseDriverBridge.unfusedWorldExcept
           (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
           l.prepared.environment.source.world
-          (Sq5InlineFuseNonVac.coreFnsAug lpRun.program.functions))
+          (InlineFuseNonVac.coreFnsAug lpRun.program.functions l.profileRows))
         InlineFuseDriverBridge.u32SpecDepth
   paramsActive : ∃ desc, l.paramsDesc? = some desc
   paramsHyps :
@@ -3301,6 +3780,12 @@ structure CertifiedCutoverFusedHyps (l : Driver.TypedLinked)
   bytesPrimContracts :
     BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
     BytesPrimSpec.BytesPrimContracts l.prepared.environment.source.world
+  codecPrimWorld :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.checkCodecPrimWorld l.prepared.environment.source = true
+  codecPrimContracts :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.CodecPrimContracts l.prepared.environment.source.world
   noRecursivePtrEqWraps :
     (∀ w ∈ l.ptrEqWrapFns, w.2.2 = false) ∨
     ((l.ptrEqWrapFns = [] ∨
@@ -3325,12 +3810,12 @@ private theorem certifiedCutoverChecks_fused_implies_hyps_aux
   unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
     _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
     _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, hLibExc⟩, hFusedGate⟩, hFloor55⟩, hFusedBig⟩,
     hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
     hCleanLow⟩, _hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
-    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hCodecPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
   have hAllowProp : CertifiedBindingsAllowlistProp l allowlist? :=
     checkTypedLinkedBindingsAllowlist_sound hAllowlist
   have hFloor : FuelErase.minFuel55Bound ≤ fuelEraseMin := of_decide_eq_true hFloor55
@@ -3406,7 +3891,7 @@ private theorem certifiedCutoverChecks_fused_implies_hyps_aux
         | some lpRun =>
           rw [hPre] at hFusedGate hFusedBig
           dsimp only at hFusedGate hFusedBig
-          simp only [Bool.and_eq_true] at hFusedGate
+          simp only [Option.getD_some, Bool.and_eq_true] at hFusedGate
           obtain ⟨hDynDrv, hU32Chk⟩ := hFusedGate
           cases hRaw : l.loweredRaw? with
           | none => rw [hRaw] at hFusedBig; cases hFusedBig
@@ -3417,7 +3902,7 @@ private theorem certifiedCutoverChecks_fused_implies_hyps_aux
             obtain ⟨⟨⟨hTierEq, hTierOrig⟩, _hKpBig⟩, hRunSubB⟩ := hFusedBig
             have hNdRun : (lpRun.program.functions.map (·.name)).Nodup := by
               have hCopy := hDynDrv
-              unfold Sq5InlineFuseNonVac.checkInlineFuseDriverExceptDynamic at hCopy
+              unfold InlineFuseNonVac.checkInlineFuseDriverExceptDynamic at hCopy
               dsimp only at hCopy
               simp only [Bool.and_eq_true, and_assoc] at hCopy
               exact (InlineFuseProof.checkInlineFuseSideCondExceptDynamic_sound hCopy.2.1).nodup
@@ -3425,7 +3910,7 @@ private theorem certifiedCutoverChecks_fused_implies_hyps_aux
                 (InlineFuseDriverBridge.unfusedWorldExcept
                   (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
                   l.prepared.environment.source.world
-                  (Sq5InlineFuseNonVac.coreFnsAug lpRun.program.functions))
+                  (InlineFuseNonVac.coreFnsAug lpRun.program.functions l.profileRows))
                 InlineFuseDriverBridge.u32SpecDepth := by
               unfold checkU32WorldSpecUnfusedExceptOk at hU32Chk
               simp only [Bool.and_eq_true, decide_eq_true_eq] at hU32Chk
@@ -3483,6 +3968,12 @@ private theorem certifiedCutoverChecks_fused_implies_hyps_aux
       bytesPrimContracts := fun hUses => by
         rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
         exact BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks hBytesPrim
+      codecPrimWorld := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact hCodecPrim
+      codecPrimContracts := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact CodecPrimSpec.CodecPrimContracts.ofCheckGoldilocks hCodecPrim
       noRecursivePtrEqWraps := by
         rcases (Bool.or_eq_true _ _).mp hNoRecPtr with hNotRec | hCtorBoth
         · left
@@ -3517,6 +4008,363 @@ theorem certifiedCutoverChecks_fused_implies_hyps
       constFoldEnabled expectedRootName :=
   (certifiedCutoverChecks_fused_implies_hyps_aux l fuelEraseMin rootIdx
     front? none constFoldEnabled h).1
+
+/-- Certified-cutover hypothesis bundle for Stage-A zero-copy stream-entry fused builds
+(`inlineFuseEnabled = true`, `l.byteListElimFired = true`, certified `DeadJpErase`, optional
+certified `--const-fold`, dynamic `InlineFuse` + `U32WorldSpecBounded`, `Blake3` world,
+`hRunSubStream`, `checkParamsDescEnums`, `checkRootStreamSig`, and `checkStreamElimStageABridge`). -/
+structure CertifiedCutoverFusedStreamHyps (l : Driver.TypedLinked)
+    (fuelEraseMin : Nat) (rootIdx : Nat) (front? : Option Driver.Front)
+    (constFoldEnabled : Bool)
+    (expectedRootName : String := expectedCertifiedRootName) : Prop where
+  byteListElimFired : l.byteListElimFired = true
+  fuelFloor55 : FuelErase.minFuel55Bound ≤ fuelEraseMin
+  firChain :
+    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firSplit
+      l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf
+  deadJpStep : FirPassCompose.DeadJpStep l.firSplit l.firBase
+  constFoldStep : ConstFoldProof.ConstFoldStep l.firBase l.firWork l.lowered.cert constFoldEnabled
+  bigCore : bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan = true
+  typedWorldFinal : TypedWorld.checkTypedWorld l.prepared.environment.source l.lowered = true
+  kernelPrimWorld :
+    l.bigNatPlan.isEmpty = false →
+    KernelPrimSpec.checkKernelPrimWorld l.prepared.environment.source = true
+  emptyBindings : l.bigNatPlan.isEmpty = true → l.boundFunIds = []
+  skipNonProg :
+    (match l.aliasSpec? with | some spec => [spec.entry] | none => []).all
+      (fun nm => !isProgQName nm) = true
+  skipNonIxVMIO :
+    (match l.aliasSpec? with | some spec => [spec.entry] | none => []).all
+      (fun nm => !isIxVMIOQName nm) = true
+  libNoProgExcept :
+    checkLibNoProgCallsExcept
+      (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
+      l.prepared.environment.source = true
+  blake3World : Blake3Spec.checkBlake3World l.prepared.environment.source = true
+  ixvmIOWorld : WitnessIO.IxVMIOWorld l.prepared.environment.source.world
+  aliasSelected :
+    ∃ spec, l.aliasSpec? = some spec ∧ spec.entry = l.entry ∧
+      ∃ entry, l.prepared.find? l.entry = some entry ∧ entry.resolved.name = l.entry
+  rootInfo :
+    ∃ root fd,
+      l.firInput.exports[rootIdx]? = some root ∧
+      root ∈ l.firInput.exports ∧
+      l.firWork.fun? root = some fd ∧
+      root < l.firWork.size ∧
+      l.fuelErase.plan.get? root = none
+  fusedStreamHyps :
+    ∃ lpOrig lpRun,
+      l.loweredRaw? = some lpOrig ∧
+      l.loweredPreFuse? = some lpRun ∧
+      lpRun.tier = lpOrig.tier ∧
+      checkTypedTier l.prepared.environment.source lpOrig.tier = true ∧
+      (lpRun.program.functions.map (·.name)).Nodup ∧
+      (∀ desc, l.paramsDesc? = some desc →
+        ∀ root, l.firInput.exports[rootIdx]? = some root →
+          (∀ g ∈ lpOrig.program.functions,
+            g.name ∉ l.boundFunIds.map funName →
+            CompressionIntrinsics.rewriteByteListFn desc.byteListDesc g ∈ lpRun.program.functions) ∧
+          let skip := match l.aliasSpec? with | some spec => [spec.entry] | none => []
+          let boundNames := l.boundFunIds.map funName
+          let w := StreamElimStageB.computeStageABWitnesses l.prepared.environment.source lpOrig
+            lpRun.program.functions desc.byteListDesc boundNames
+          StreamElimBridge.checkParamsDescEnums lpOrig.program.enums desc = true ∧
+          StreamElimBridge.checkRootStreamSig lpOrig desc boundNames (funName root) = true ∧
+          StreamElimStageB.checkStreamElimStageABBridge l.prepared.environment.source skip
+            lpOrig lpRun.program.functions desc.byteListDesc boundNames
+            w.1 w.2.1 w.2.2.1 w.2.2.2.1 w.2.2.2.2.1 w.2.2.2.2.2 = true) ∧
+      InlineFuseNonVac.checkInlineFuseDriverExceptDynamic
+        (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
+        l.prepared.environment.source
+        [l.paramsEntryName?.getD (entryName 0)]
+        lpRun l.profileRows = true ∧
+      InlineFuseDriverBridge.U32WorldSpecBounded
+        (InlineFuseDriverBridge.unfusedWorldExcept
+          (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
+          l.prepared.environment.source.world
+          (InlineFuseNonVac.coreFnsAug lpRun.program.functions l.profileRows))
+        InlineFuseDriverBridge.u32SpecDepth
+  paramsActive : ∃ desc, l.paramsDesc? = some desc
+  paramsStreamHyps :
+    ∀ desc, l.paramsDesc? = some desc →
+    ∀ root, l.firInput.exports[rootIdx]? = some root →
+    ∀ lpRun, l.loweredPreFuse? = some lpRun →
+      let entryLocal := l.paramsEntryName?.getD (entryName 0)
+      let firLow : Program := { l.firWork with exports := [] }
+      desc.matches l.firWork l.lowered.cert root = true ∧
+      paramsBigRepClean l.firWork l.lowered.cert l.bigNatPlan desc root = true ∧
+      bigCoreProgram firLow l.lowered.cert l.bigNatPlan = true ∧
+      desc.matches firLow l.lowered.cert root = true ∧
+      paramsBigRepClean firLow l.lowered.cert l.bigNatPlan desc root = true ∧
+      ParamsEntry.paramsEntryStreamFn desc entryLocal (funName root) ∈ lpRun.program.functions ∧
+      ParamsEntry.checkU32Fn ∈ lpRun.program.functions ∧
+      ParamsEntry.readDigestFn desc ∈ lpRun.program.functions ∧
+      ParamsEntry.readKeyedBytesStreamFn desc ∈ lpRun.program.functions ∧
+      ParamsEntry.readKeyedTagsFn desc ∈ lpRun.program.functions ∧
+      ParamsEntry.readParamsStreamFn desc ∈ lpRun.program.functions ∧
+      (∀ spec, l.aliasSpec? = some spec →
+        Gadgets.WorldHasFn l.prepared.environment.source.world spec.entry
+          ParamsEntry.paramsEntryParamNames
+          (.call (qualified entryLocal) (some [])
+            (ParamsEntry.paramsEntryParamNames.map (Aiur.Generic.Expr.var (α := Driver.F)))))
+  frontPresent : ∃ fr, front? = some fr
+  frontHyps :
+    ∀ fr, front? = some fr →
+    ∀ desc, l.paramsDesc? = some desc →
+      fr.levels.fir = l.firInput ∧
+      checkFrontPureVerifyRootName fr rootIdx expectedRootName = true ∧
+      ∃ rootAddr srcRoot cids,
+        fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot) ∧
+        FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids ∧
+        checkFrontPureVerifyArity fr.levels rootIdx srcRoot = true ∧
+        checkFrontPureVerifyCtors fr.levels cids = true ∧
+        checkFrontPureVerifyDesc fr.levels desc cids = true ∧
+        checkFrontPureVerifyP4 fr.levels l.firWork desc cids = true
+  bytesPrimWorld :
+    BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
+    BytesPrimSpec.checkBytesPrimWorld l.prepared.environment.source = true
+  bytesPrimContracts :
+    BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
+    BytesPrimSpec.BytesPrimContracts l.prepared.environment.source.world
+  codecPrimWorld :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.checkCodecPrimWorld l.prepared.environment.source = true
+  codecPrimContracts :
+    CodecPrimLink.usesCodecPrimLibrary l.lowered.program.functions = true →
+    CodecPrimSpec.CodecPrimContracts l.prepared.environment.source.world
+  noRecursivePtrEqWraps :
+    (∀ w ∈ l.ptrEqWrapFns, w.2.2 = false) ∨
+    ((l.ptrEqWrapFns = [] ∨
+      PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
+        (PtrEqReflect.discoverPtrEqCands l.firWork l.lowered.cert) = true) ∧
+     let firLow : Program := { l.firWork with exports := [] }
+     BigNatWholeProof.BigPtrEqClockBudgetRelative firLow l.lowered.cert l.resolvedSched l.bigNatPlan
+       (activePtrEqSlope firLow l.lowered.cert l.resolvedSched l.bigNatPlan)
+       (activePtrEqSlack firLow l.lowered.cert l.resolvedSched l.bigNatPlan))
+  certifiedBindingsAllowlist : CertifiedBindingsAllowlistProp l none
+
+private theorem certifiedCutoverChecks_fusedStream_implies_hyps_aux
+    (l : Driver.TypedLinked) (fuelEraseMin : Nat)
+    (rootIdx : Nat) (front? : Option Driver.Front)
+    (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist)
+    {expectedRootName : String} (constFoldEnabled : Bool)
+    (hElim : l.byteListElimFired = true)
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx front?
+      allowlist? expectedRootName constFoldEnabled true true true).mandatoryOk = true) :
+    CertifiedCutoverFusedStreamHyps l fuelEraseMin rootIdx front?
+        constFoldEnabled expectedRootName ∧
+      CertifiedBindingsAllowlistProp l allowlist? := by
+  unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
+  dsimp only at h
+  rw [hElim] at h
+  simp only [Bool.and_true, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, ⟨hSplit, hDeadJp⟩⟩, hBC⟩,
+    _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
+    _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, hLibExc⟩, hFusedGate⟩, hFloor55⟩, hFusedBig⟩,
+    hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
+    hCleanLow⟩, _hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hCodecPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
+  have hAllowProp : CertifiedBindingsAllowlistProp l allowlist? :=
+    checkTypedLinkedBindingsAllowlist_sound hAllowlist
+  have hFloor : FuelErase.minFuel55Bound ≤ fuelEraseMin := of_decide_eq_true hFloor55
+  have hCFStep : ConstFoldProof.ConstFoldStep l.firBase l.firWork l.lowered.cert constFoldEnabled := by
+    cases constFoldEnabled with
+    | false =>
+      exact .refl (Driver.firProgramEq_eq hNoCF).symm
+    | true =>
+      dsimp only at hNoCF
+      rcases (Bool.or_eq_true _ _).mp hNoCF with hEq | hFold
+      · exact .foldUnchanged (Driver.firProgramEq_eq hEq).symm
+      · simp only [Bool.and_eq_true] at hFold
+        exact .fold (Driver.firProgramEq_eq hFold.1).symm hFold.2
+  have hFuelChain :
+      l.fuelErase.program = l.firInput ∨
+      FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false =
+        some l.fuelErase.program := by
+    rcases (Bool.or_eq_true _ _).mp hFuel with hEq | hOpt
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · cases hfe : FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false with
+      | none => rw [hfe] at hOpt; cases hOpt
+      | some P1 =>
+        rw [hfe] at hOpt
+        exact Or.inr (congrArg some (Driver.firProgramEq_eq hOpt))
+  have hDeadChain :
+      l.firDead = l.fuelErase.program ∨
+      DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead = some l.firDead := by
+    rcases (Bool.or_eq_true _ _).mp hDead with hEq | hOpt
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · cases hde : DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead with
+      | none => rw [hde] at hOpt; cases hOpt
+      | some P2 =>
+        rw [hde] at hOpt
+        exact Or.inr (congrArg some (Driver.firProgramEq_eq hOpt))
+  have hPolyChain :
+      l.firPoly = l.firDead ∨
+      PolyFunSpecialize.checkCloneProgram l.firDead l.firPoly l.polyOrigOf = true := by
+    rcases (Bool.or_eq_true _ _).mp hPoly with hEq | hChk
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr hChk
+  have hSplitChain :
+      l.firSplit = l.firPoly ∨
+      SplitFastpath.checkSplitProgram l.firPoly l.firSplit = true := by
+    rcases (Bool.or_eq_true _ _).mp hSplit with hEq | hChk
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr hChk
+  have hDeadJpStep : FirPassCompose.DeadJpStep l.firSplit l.firBase := by
+    rcases (Bool.or_eq_true _ _).mp hDeadJp with hEq | hErase
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr (Driver.firProgramEq_eq hErase).symm
+  refine ⟨
+    { byteListElimFired := hElim
+      fuelFloor55 := hFloor
+      firChain := ⟨hFuelChain, hDeadChain, hPolyChain, hSplitChain⟩
+      deadJpStep := hDeadJpStep
+      constFoldStep := hCFStep
+      bigCore := hBC
+      typedWorldFinal := hTWFinal
+      kernelPrimWorld := fun hne => by
+        rw [hne, Bool.false_or] at hKpB
+        exact hKpB
+      emptyBindings := fun he => by
+        rw [he, Bool.not_true, Bool.false_or] at hEmptyB
+        exact List.isEmpty_iff.mp hEmptyB
+      skipNonProg := hSkipNP
+      skipNonIxVMIO := hSkipIO
+      libNoProgExcept := hLibExc
+      blake3World := hB3W
+      ixvmIOWorld := WitnessIO.ixvmIOWorld_of_blake3 (Blake3Spec.blake3LibraryWorld_of_check hB3W) hIxIO
+      aliasSelected := aliasSelected_of_check hAliasSel
+      rootInfo := checkP4Root_sound hP4Root
+      fusedStreamHyps := by
+        cases hPre : l.loweredPreFuse? with
+        | none => rw [hPre] at hFusedGate; cases hFusedGate
+        | some lpRun =>
+          rw [hPre] at hFusedGate hFusedBig
+          dsimp only at hFusedGate hFusedBig
+          simp only [Option.getD_some, Bool.and_eq_true] at hFusedGate
+          obtain ⟨hDynDrv, hU32Chk⟩ := hFusedGate
+          cases hRaw : l.loweredRaw? with
+          | none => rw [hRaw] at hFusedBig; cases hFusedBig
+          | some lpOrig =>
+            rw [hRaw] at hFusedBig
+            dsimp only at hFusedBig
+            simp only [Bool.and_eq_true, beq_iff_eq] at hFusedBig
+            obtain ⟨⟨⟨hTierEq, hTierOrig⟩, _hKpBig⟩, hStageAB⟩ := hFusedBig
+            have hNdRun : (lpRun.program.functions.map (·.name)).Nodup := by
+              have hCopy := hDynDrv
+              unfold InlineFuseNonVac.checkInlineFuseDriverExceptDynamic at hCopy
+              dsimp only at hCopy
+              simp only [Bool.and_eq_true, and_assoc] at hCopy
+              exact (InlineFuseProof.checkInlineFuseSideCondExceptDynamic_sound hCopy.2.1).nodup
+            have hU32Spec : InlineFuseDriverBridge.U32WorldSpecBounded
+                (InlineFuseDriverBridge.unfusedWorldExcept
+                  (match l.aliasSpec? with | some spec => [spec.entry] | none => [])
+                  l.prepared.environment.source.world
+                  (InlineFuseNonVac.coreFnsAug lpRun.program.functions l.profileRows))
+                InlineFuseDriverBridge.u32SpecDepth := by
+              unfold checkU32WorldSpecUnfusedExceptOk at hU32Chk
+              simp only [Bool.and_eq_true, decide_eq_true_eq] at hU32Chk
+              obtain ⟨⟨⟨⟨⟨⟨hSkipU32, hTier32⟩, hExtra⟩, hLibT⟩, hLibNP⟩, hNdAug⟩, hHelpAug⟩ := hU32Chk
+              exact InlineFuseDriverBridge.u32WorldSpecBounded_unfusedWorldExcept_of_check
+                TypedGadgets.fieldCompatible64_goldilocks hSkipU32 hTier32 hExtra hLibT hLibNP
+                hNdAug hHelpAug
+            refine ⟨lpOrig, lpRun, rfl, rfl, hTierEq, hTierOrig, hNdRun, ?_, hDynDrv, hU32Spec⟩
+            intro desc hDesc root hRoot
+            rw [hDesc, hRoot] at hStageAB
+            dsimp only at hStageAB
+            simp only [Bool.and_eq_true] at hStageAB
+            obtain ⟨hDescEn, hRootSig, hBridge⟩ := checkStreamElimStageAGate_sound hStageAB.2
+            exact ⟨LinkPasses.runSubStream_of_checkRunSubStream hStageAB.1, hDescEn, hRootSig, hBridge⟩
+      paramsActive := by
+        cases hD : l.paramsDesc? with
+        | none => rw [hD] at hParamsAct; cases hParamsAct
+        | some desc => exact ⟨desc, rfl⟩
+      paramsStreamHyps := fun desc hDesc root hRoot lpRun hPre => by
+        rw [hDesc, hRoot] at hMatch hClean hFnsOrR hMatchLow hCleanLow
+        rw [hDesc] at hAliasW
+        dsimp only at hMatch hClean hFnsOrR hMatchLow hCleanLow hAliasW
+        rw [hPre] at hFnsOrR
+        simp only [Option.getD_some, ↓reduceIte] at hFnsOrR
+        obtain ⟨hEntryMem, hR2, hR3, hR4, hR5, hR6⟩ := checkParamsStreamFnsMem_sound hFnsOrR
+        refine ⟨hMatch, hClean, hBCLow, hMatchLow, hCleanLow,
+          hEntryMem, hR2, hR3, hR4, hR5, hR6, fun spec hSpec => ?_⟩
+        obtain ⟨spec', hSpec', hW⟩ := paramsAliasWorldStrict_of_check hAliasW
+        rw [hSpec, Option.some.injEq] at hSpec'
+        subst hSpec'
+        exact hW
+      frontPresent := by
+        cases hF : front? with
+        | none => rw [hF] at hFrontProv; cases hFrontProv
+        | some fr => exact ⟨fr, rfl⟩
+      frontHyps := fun fr hFr desc hDesc => by
+        rw [hFr] at hFirEq hRootNm hCIdsFound hArity hCtors hDescOk hP4Ok
+        rw [hDesc] at hDescOk hP4Ok
+        dsimp only at hFirEq hRootNm hCIdsFound hArity hCtors hDescOk hP4Ok
+        refine ⟨Driver.firProgramEq_eq hFirEq, hRootNm, ?_⟩
+        cases hCIds : FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src with
+        | none =>
+          rw [hCIds] at hCIdsFound
+          cases hCIdsFound
+        | some cids =>
+          rw [hCIds] at hCtors hDescOk hP4Ok
+          dsimp only at hCtors hDescOk hP4Ok
+          cases hRoot : fr.levels.src.roots[rootIdx]? with
+          | none =>
+            rw [hRoot] at hArity
+            cases hArity
+          | some rs =>
+            rcases rs with ⟨rootAddr, srcRoot⟩
+            rw [hRoot] at hArity
+            dsimp only at hArity
+            exact ⟨rootAddr, srcRoot, cids, rfl, rfl, hArity, hCtors, hDescOk, hP4Ok⟩
+      bytesPrimWorld := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
+        exact hBytesPrim
+      bytesPrimContracts := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
+        exact BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks hBytesPrim
+      codecPrimWorld := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact hCodecPrim
+      codecPrimContracts := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hCodecPrim
+        exact CodecPrimSpec.CodecPrimContracts.ofCheckGoldilocks hCodecPrim
+      noRecursivePtrEqWraps := by
+        rcases (Bool.or_eq_true _ _).mp hNoRecPtr with hNotRec | hCtorBoth
+        · left
+          cases hAny : l.ptrEqWrapFns.any (·.2.2) with
+          | true => rw [hAny] at hNotRec; cases hNotRec
+          | false =>
+            intro w hw
+            cases hw2 : w.2.2 with
+            | false => rfl
+            | true =>
+              have hTrue : l.ptrEqWrapFns.any (·.2.2) = true := List.any_eq_true.mpr ⟨w, hw, hw2⟩
+              rw [hAny] at hTrue
+              cases hTrue
+        · right
+          simp only [Bool.and_eq_true] at hCtorBoth
+          have hChkLow : IxCC.Fir.Shape.Checked { l.firWork with exports := [] } l.lowered.cert :=
+            BigNatWholeProof.bigCoreProgram_checked hBCLow
+          exact ⟨checkPtrEqCtorBounded_sound hCtorBoth.1,
+            bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded hChkLow hCtorBoth.2⟩
+      certifiedBindingsAllowlist := certifiedBindingsAllowlistProp_weaken_none hAllowProp },
+    hAllowProp⟩
+
+/-- Soundness of `evaluateCertifiedCutoverChecks` for Stage-A zero-copy stream-entry fused builds
+(`inlineFuse = true`, `l.byteListElimFired = true`, certified `DeadJpErase`, optional certified
+`--const-fold`). -/
+theorem certifiedCutoverChecks_fusedStream_implies_hyps
+    (l : Driver.TypedLinked) (fuelEraseMin : Nat)
+    (rootIdx : Nat) (front? : Option Driver.Front)
+    (constFoldEnabled : Bool) {expectedRootName : String}
+    (hElim : l.byteListElimFired = true)
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx front?
+      none expectedRootName constFoldEnabled true true true).mandatoryOk = true) :
+    CertifiedCutoverFusedStreamHyps l fuelEraseMin rootIdx front?
+      constFoldEnabled expectedRootName :=
+  (certifiedCutoverChecks_fusedStream_implies_hyps_aux l fuelEraseMin rootIdx
+    front? none constFoldEnabled hElim h).1
 
 end S6CutoverGate
 
@@ -4149,62 +4997,81 @@ end GeneralCertifiedGate
 
 /-! ## Section 11: `--certified-bindings-allowlist` Canonical Identity, Arity & Digest Validation (`P1-2`) -/
 
-/-- Exact expected parameter arity of each of the 23 certified bindings in Lean / `Src` / `Fir`
-(`P1-2`, matching `IxVM/PureVerify.lean`, `IxVM/Wire.lean`, `IxCK/Kernel/Checker/PrimOps.lean`,
-`Blake3Link`, `BytesPrimLink`, and `KernelPrimLink`). -/
+/-- Exact expected parameter arity of each of the 32 certified bindings in Lean / `Src` / `Fir`
+(`P1-2` + Stage B, matching `IxVM/PureVerify.lean`, `IxVM/Wire.lean`,
+`IxCK/Kernel/Checker/PrimOps.lean`, `Blake3Link`, `BytesPrimLink`, `CodecPrimLink`, and
+`KernelPrimLink`). -/
 def certifiedBindingExpectedArity : CertifiedBindings23.CertifiedBindingKind → Nat
-  | .blake3Hash         => 1
-  | .blake3HashWords    => 1
-  | .blake3HashLeaf33   => 1
-  | .blake3HashNode65   => 2
-  | .bytesDigestWordsEq => 2
-  | .bytesByteCrumbs4   => 1
-  | .primIntNeg         => 1
-  | .primIntNatAbs      => 1
-  | .primIntAdd         => 2
-  | .primIntSub         => 2
-  | .primIntMul         => 2
-  | .primIntEdiv        => 2
-  | .primIntEmod        => 2
-  | .primIntBdiv        => 2
-  | .primIntBmod        => 2
-  | .primIntPow         => 2
-  | .primBitVecToNat    => 2
-  | .primBitVecUlt      => 3
-  | .primStrEq          => 2
-  | .primStrAppend      => 2
-  | .primStrByteSize    => 1
-  | .primStrLastChar    => 1
-  | .primStrUtf8Encode  => 2
+  | .blake3Hash          => 1
+  | .blake3HashWords     => 1
+  | .blake3HashLeaf33    => 1
+  | .blake3HashNode65    => 2
+  | .bytesDigestWordsEq  => 2
+  | .bytesByteCrumbs4    => 1
+  | .primIntNeg          => 1
+  | .primIntNatAbs       => 1
+  | .primIntAdd          => 2
+  | .primIntSub          => 2
+  | .primIntMul          => 2
+  | .primIntEdiv         => 2
+  | .primIntEmod         => 2
+  | .primIntBdiv         => 2
+  | .primIntBmod         => 2
+  | .primIntPow          => 2
+  | .primBitVecToNat     => 2
+  | .primBitVecUlt       => 3
+  | .primStrEq           => 2
+  | .primStrAppend       => 2
+  | .primStrByteSize     => 1
+  | .primStrLastChar     => 1
+  | .primStrUtf8Encode   => 2
+  | .bytesDigestToStream => 1
+  | .bytesPrependDigest  => 2
+  | .codecReadTag0       => 1
+  | .codecReadTag2       => 1
+  | .codecReadTag4       => 1
+  | .codecReadAddr32     => 1
+  | .codecReadBytesSlice => 2
+  | .codecSkipBytesN     => 2
+  | .codecWriteU32Le     => 2
 
-/-- Canonical pure Lean specification declaration name for each of the 23 certified bindings
-under `--certified-build` (`P1-2`). Strictly excludes placeholder circuit stubs
+/-- Canonical pure Lean specification declaration name for each of the 32 certified bindings
+under `--certified-build` (`P1-2` + Stage B). Strictly excludes placeholder circuit stubs
 (`Wire.blake3Hash`, `Wire.blake3HashWords`, `ClaimVerify.hashLeaf33Circuit`,
 `ClaimVerify.hashNode65Circuit`). -/
 def certifiedBindingCanonicalLeanName : CertifiedBindings23.CertifiedBindingKind → String
-  | .blake3Hash         => "IxCCAiur.IxVM.blake3PureBytes"
-  | .blake3HashWords    => "IxCCAiur.IxVM.blake3PureWords"
-  | .blake3HashLeaf33   => "IxCCAiur.IxVM.hashLeaf33Pure"
-  | .blake3HashNode65   => "IxCCAiur.IxVM.hashNode65Pure"
-  | .bytesDigestWordsEq => "IxCCAiur.IxVM.Wire.digestWordsEq"
-  | .bytesByteCrumbs4   => "Ix.Kernel.byteCrumbs4"
-  | .primIntNeg         => "Ix.Kernel.primIntNeg"
-  | .primIntNatAbs      => "Ix.Kernel.primIntNatAbs"
-  | .primIntAdd         => "Ix.Kernel.primIntAdd"
-  | .primIntSub         => "Ix.Kernel.primIntSub"
-  | .primIntMul         => "Ix.Kernel.primIntMul"
-  | .primIntEdiv        => "Ix.Kernel.primIntEdiv"
-  | .primIntEmod        => "Ix.Kernel.primIntEmod"
-  | .primIntBdiv        => "Ix.Kernel.primIntBdiv"
-  | .primIntBmod        => "Ix.Kernel.primIntBmod"
-  | .primIntPow         => "Ix.Kernel.primIntPow"
-  | .primBitVecToNat    => "Ix.Kernel.primBitVecToNat"
-  | .primBitVecUlt      => "Ix.Kernel.primBitVecUlt"
-  | .primStrEq          => "Ix.Kernel.primBytesEq"
-  | .primStrAppend      => "Ix.Kernel.primBytesAppend"
-  | .primStrByteSize    => "Ix.Kernel.primBytesLen"
-  | .primStrLastChar    => "Ix.Kernel.primUtf8LastChar"
-  | .primStrUtf8Encode  => "Ix.Kernel.primUtf8EncodePrepend"
+  | .blake3Hash          => "IxCCAiur.IxVM.blake3PureBytes"
+  | .blake3HashWords     => "IxCCAiur.IxVM.blake3PureWords"
+  | .blake3HashLeaf33    => "IxCCAiur.IxVM.hashLeaf33Pure"
+  | .blake3HashNode65    => "IxCCAiur.IxVM.hashNode65Pure"
+  | .bytesDigestWordsEq  => "IxCCAiur.IxVM.Wire.digestWordsEq"
+  | .bytesByteCrumbs4    => "Ix.Kernel.byteCrumbs4"
+  | .primIntNeg          => "Ix.Kernel.primIntNeg"
+  | .primIntNatAbs       => "Ix.Kernel.primIntNatAbs"
+  | .primIntAdd          => "Ix.Kernel.primIntAdd"
+  | .primIntSub          => "Ix.Kernel.primIntSub"
+  | .primIntMul          => "Ix.Kernel.primIntMul"
+  | .primIntEdiv         => "Ix.Kernel.primIntEdiv"
+  | .primIntEmod         => "Ix.Kernel.primIntEmod"
+  | .primIntBdiv         => "Ix.Kernel.primIntBdiv"
+  | .primIntBmod         => "Ix.Kernel.primIntBmod"
+  | .primIntPow          => "Ix.Kernel.primIntPow"
+  | .primBitVecToNat     => "Ix.Kernel.primBitVecToNat"
+  | .primBitVecUlt       => "Ix.Kernel.primBitVecUlt"
+  | .primStrEq           => "Ix.Kernel.primBytesEq"
+  | .primStrAppend       => "Ix.Kernel.primBytesAppend"
+  | .primStrByteSize     => "Ix.Kernel.primBytesLen"
+  | .primStrLastChar     => "Ix.Kernel.primUtf8LastChar"
+  | .primStrUtf8Encode   => "Ix.Kernel.primUtf8EncodePrepend"
+  | .bytesDigestToStream => "IxCCAiur.IxVM.Wire.digestWordsToByteList"
+  | .bytesPrependDigest  => "IxCCAiur.IxVM.Wire.prependDigestWords"
+  | .codecReadTag0       => "IxCCAiur.IxVM.Wire.parseTagN0"
+  | .codecReadTag2       => "IxCCAiur.IxVM.Wire.parseTagN2"
+  | .codecReadTag4       => "IxCCAiur.IxVM.Wire.parseTagN4"
+  | .codecReadAddr32     => "IxCCAiur.IxVM.Wire.parseAddrWords"
+  | .codecReadBytesSlice => "IxCCAiur.IxVM.Wire.parseBytesN"
+  | .codecSkipBytesN     => "IxCCAiur.IxVM.Wire.skipBytesN"
+  | .codecWriteU32Le     => "IxCCAiur.IxVM.Wire.prependWordLE"
 
 theorem certifiedBindingCanonicalLeanName_mem_leanNames
     (k : CertifiedBindings23.CertifiedBindingKind) :
@@ -4212,7 +5079,7 @@ theorem certifiedBindingCanonicalLeanName_mem_leanNames
   cases k <;> simp [certifiedBindingCanonicalLeanName, CertifiedBindings23.CertifiedBindingKind.leanNames]
 
 theorem certifiedBindingCanonicalLeanNames_nodup :
-    (CertifiedBindings23.all23CertifiedBindings.map certifiedBindingCanonicalLeanName).Nodup := by
+    (CertifiedBindings23.all32CertifiedBindings.map certifiedBindingCanonicalLeanName).Nodup := by
   decide
 
 /-- Parse a strict 64-hex BLAKE3 digest pin (e.g. `--certified-bindings-allowlist-digest`). -/
@@ -4381,9 +5248,12 @@ private theorem checkFirMatchesArity_sound {addr : IxCC.Ixon.Address} {sym : Str
       | tail _ htl => exact checkFirMatchesArity_sound h p htl
     · cases h
 
-/-- Validate a single allowlisted binding pin `{ addr, kind }` against `(src, fir)` and mandatory
-`.ixe` Lean declaration name metadata (`P1-2`, Wave 16 Finding 5A fail-closed). -/
+/-- Validate a single allowlisted binding pin `{ addr, kind }` against `(env, src, fir)` and
+mandatory `.ixe` Lean declaration name metadata (`P1-2`, Wave 16 Finding 5A, Wave 18 Finding 47):
+enforces canonical content-addressed Ixon hash `isCanonicalCertifiedBindingPin addr kind` AND
+`env.consts.contains addr` FIRST before checking `src`/`fir` arity and §4/§5 name metadata. -/
 def validateAllowlistPinAgainstFront
+    (env : IxCC.Ixon.V3.Env)
     (src : IxCC.Src.Program) (fir : IxCC.Fir.Program)
     (namedMap : Std.HashMap String IxCC.Ixon.Address)
     (addrToNames : Std.HashMap IxCC.Ixon.Address (List String))
@@ -4393,41 +5263,52 @@ def validateAllowlistPinAgainstFront
   let kind := pin.kind
   let sym := kind.symbol
   let expectedArity := certifiedBindingExpectedArity kind
-  match src.lookup addr with
-  | none =>
-    .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') does not exist in translated Src program"
-  | some cid =>
-    match IxCC.Recheck.declaredParams src cid with
+  if !isCanonicalCertifiedBindingPin addr kind then
+    match certifiedBindingCanonicalAddressHex? kind with
+    | some expectedHex =>
+      .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') does not match canonical content-addressed Ixon hash {expectedHex}"
     | none =>
-      .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}', cid {cid}) has no Src declaration"
-    | some srcArity =>
-      if srcArity != expectedArity then
-        .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') has Src declared arity {srcArity}, expected {expectedArity}"
-      else
-        let firMatches := fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some addr
-        if firMatches.isEmpty then
-          .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') does not exist in translated Fir program"
+      .error s!"certified-bindings-allowlist: intrinsic '{sym}' ({addr.toHex}) has no canonical content-addressed Ixon pin (refused under --certified-build)"
+  else if !env.consts.contains addr then
+    .error s!"certified-bindings-allowlist: canonical address {addr.toHex} ('{sym}') is absent from content-addressed Ixon env.consts"
+  else
+    match src.lookup addr with
+    | none =>
+      .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') does not exist in translated Src program"
+    | some cid =>
+      match IxCC.Recheck.declaredParams src cid with
+      | none =>
+        .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}', cid {cid}) has no Src declaration"
+      | some srcArity =>
+        if srcArity != expectedArity then
+          .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') has Src declared arity {srcArity}, expected {expectedArity}"
         else
-          match checkFirMatchesArity addr sym expectedArity firMatches with
-          | .error e => .error e
-          | .ok () =>
-            let canonName := certifiedBindingCanonicalLeanName kind
-            if !hasNameMeta then
-              .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') cannot verify canonical Lean identity '{canonName}': .ixe carries no §4/§5 name metadata (anonymous closure refused under --certified-build)"
-            else
-              let namesAtAddr := addrToNames.getD addr []
-              match namedMap[canonName]? with
-              | some canonAddr =>
-                if canonAddr == addr && namesAtAddr.contains canonName then .ok ()
-                else
+          let firMatches := fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some addr
+          if firMatches.isEmpty then
+            .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') does not exist in translated Fir program"
+          else
+            match checkFirMatchesArity addr sym expectedArity firMatches with
+            | .error e => .error e
+            | .ok () =>
+              let canonName := certifiedBindingCanonicalLeanName kind
+              if !hasNameMeta then
+                .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') cannot verify canonical Lean identity '{canonName}': .ixe carries no §4/§5 name metadata (anonymous closure refused under --certified-build)"
+              else
+                let namesAtAddr := addrToNames.getD addr []
+                match namedMap[canonName]? with
+                | some canonAddr =>
+                  if canonAddr == addr && namesAtAddr.contains canonName then .ok ()
+                  else
+                    let foundDesc := if namesAtAddr.isEmpty then "<unnamed>" else ", ".intercalate namesAtAddr
+                    .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') resolves to Lean name(s) [{foundDesc}], expected canonical spec '{canonName}' (at {canonAddr.toHex})"
+                | none =>
                   let foundDesc := if namesAtAddr.isEmpty then "<unnamed>" else ", ".intercalate namesAtAddr
-                  .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') resolves to Lean name(s) [{foundDesc}], expected canonical spec '{canonName}' (at {canonAddr.toHex})"
-              | none =>
-                let foundDesc := if namesAtAddr.isEmpty then "<unnamed>" else ", ".intercalate namesAtAddr
-                .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') resolves to Lean name(s) [{foundDesc}], but canonical spec '{canonName}' is absent from .ixe name metadata"
+                  .error s!"certified-bindings-allowlist: address {addr.toHex} ('{sym}') resolves to Lean name(s) [{foundDesc}], but canonical spec '{canonName}' is absent from .ixe name metadata"
 
-/-- Validate a list of allowlisted pins against `(src, fir)` and `.ixe` name metadata (`P1-2`). -/
+/-- Validate a list of allowlisted pins against `(env, src, fir)` and `.ixe` name metadata
+(`P1-2`, Wave 18 Finding 47). -/
 def validateAllowlistPinsAgainstFront
+    (env : IxCC.Ixon.V3.Env)
     (src : IxCC.Src.Program) (fir : IxCC.Fir.Program)
     (namedMap : Std.HashMap String IxCC.Ixon.Address)
     (addrToNames : Std.HashMap IxCC.Ixon.Address (List String))
@@ -4435,21 +5316,23 @@ def validateAllowlistPinsAgainstFront
     CertifiedBindings23.CertifiedBindingAllowlist → Except String Unit
   | [] => .ok ()
   | pin :: rest =>
-    match validateAllowlistPinAgainstFront src fir namedMap addrToNames hasNameMeta pin with
+    match validateAllowlistPinAgainstFront env src fir namedMap addrToNames hasNameMeta pin with
     | .error e => .error e
-    | .ok () => validateAllowlistPinsAgainstFront src fir namedMap addrToNames hasNameMeta rest
+    | .ok () => validateAllowlistPinsAgainstFront env src fir namedMap addrToNames hasNameMeta rest
 
 /-- Fail-closed program-level validation of `--certified-bindings-allowlist` under
-`--certified-build` (`P1-2`, Wave 16 Finding 5A):
+`--certified-build` (`P1-2`, Wave 16 Finding 5A, Wave 18 Finding 47):
 1. Enforces pairwise distinct addresses and pairwise distinct intrinsic symbols (`checkAllowlistUnique`);
-2. Verifies EVERY allowlisted `addr` exists in `src` (`src.lookup addr = some cid`) with exact
+2. Verifies FIRST that EVERY allowlisted `(addr, kind)` matches its canonical compiled-in
+   content-addressed Ixon hash (`isCanonicalCertifiedBindingPin addr kind = true`, failing closed
+   on wrong-bodied spoofs and on unpinned `.blake3Hash`) AND is present in `env.consts`;
+3. Verifies EVERY allowlisted `addr` exists in `src` (`src.lookup addr = some cid`) with exact
    `declaredParams src cid = some (certifiedBindingExpectedArity kind)`;
-3. Verifies EVERY allowlisted `addr` exists in `fir` (`fir.funList` has ≥ 1 matching function) and
+4. Verifies EVERY allowlisted `addr` exists in `fir` (`fir.funList` has ≥ 1 matching function) and
    EVERY matching `Fir` function has exact parameter arity `certifiedBindingExpectedArity kind`;
-4. Requires non-empty `.ixe` §4/§5 Lean declaration name metadata (`extractNamedMap env = .ok namedMap`
-   with `!namedMap.isEmpty`) and verifies fail-closed that EVERY allowlisted `addr` resolves to its
-   exact canonical pure Lean spec name `certifiedBindingCanonicalLeanName kind` (failing closed on
-   anonymous/empty or corrupt name metadata). -/
+5. Requires non-empty `.ixe` §4/§5 Lean declaration name metadata (`extractNamedMap env = .ok namedMap`
+   with `!namedMap.isEmpty`) and verifies as secondary defense-in-depth that EVERY allowlisted
+   `addr` resolves to its exact canonical pure Lean spec name `certifiedBindingCanonicalLeanName kind`. -/
 def validateAllowlistAgainstFront (allowlist : CertifiedBindings23.CertifiedBindingAllowlist)
     (env : IxCC.Ixon.V3.Env) (src : IxCC.Src.Program) (fir : IxCC.Fir.Program) :
     Except String Unit :=
@@ -4468,14 +5351,16 @@ def validateAllowlistAgainstFront (allowlist : CertifiedBindings23.CertifiedBind
           namedMap.fold (init := {}) fun m nm a =>
             m.insert a (nm :: m.getD a [])
         else {}
-      validateAllowlistPinsAgainstFront src fir namedMap addrToNames hasNameMeta allowlist
+      validateAllowlistPinsAgainstFront env src fir namedMap addrToNames hasNameMeta allowlist
 
 private theorem validateAllowlistPinAgainstFront_sound
-    {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
+    {env : IxCC.Ixon.V3.Env} {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
     {namedMap : Std.HashMap String IxCC.Ixon.Address}
     {addrToNames : Std.HashMap IxCC.Ixon.Address (List String)}
     {hasNameMeta : Bool} {pin : CertifiedBindings23.CertifiedBindingPin}
-    (h : validateAllowlistPinAgainstFront src fir namedMap addrToNames hasNameMeta pin = .ok ()) :
+    (h : validateAllowlistPinAgainstFront env src fir namedMap addrToNames hasNameMeta pin = .ok ()) :
+    isCanonicalCertifiedBindingPin pin.addr pin.kind = true ∧
+    env.consts.contains pin.addr = true ∧
     (∃ cid, src.lookup pin.addr = some cid ∧
       IxCC.Recheck.declaredParams src cid = some (certifiedBindingExpectedArity pin.kind)) ∧
     (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] ∧
@@ -4485,66 +5370,84 @@ private theorem validateAllowlistPinAgainstFront_sound
     namedMap[certifiedBindingCanonicalLeanName pin.kind]? = some pin.addr := by
   unfold validateAllowlistPinAgainstFront at h
   dsimp only at h
-  cases hLook : src.lookup pin.addr with
-  | none => rw [hLook] at h; cases h
-  | some cid =>
-    rw [hLook] at h; dsimp only at h
-    cases hDecl : IxCC.Recheck.declaredParams src cid with
-    | none => rw [hDecl] at h; cases h
-    | some srcArity =>
-      rw [hDecl] at h; dsimp only at h
-      split at h
-      · cases h
-      · rename_i hArityNe
-        have hArityEq : srcArity = certifiedBindingExpectedArity pin.kind := by
-          simpa using hArityNe
-        split at h
-        · cases h
-        · rename_i hNonEmpty
-          have hFilterNe :
-              (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] := by
-            intro hNil
-            rw [hNil] at hNonEmpty
-            exact hNonEmpty rfl
-          cases hChk : checkFirMatchesArity pin.addr pin.kind.symbol
-              (certifiedBindingExpectedArity pin.kind)
-              (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) with
-          | error e => rw [hChk] at h; cases h
-          | ok u =>
-            rw [hChk] at h; dsimp only at h
-            have hArities := checkFirMatchesArity_sound hChk
-            cases hMeta : hasNameMeta with
-            | false =>
-              rw [hMeta] at h
-              simp only [Bool.not_false, ↓reduceIte] at h
-              cases h
-            | true =>
-              rw [hMeta] at h
-              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-              cases hNm : namedMap[certifiedBindingCanonicalLeanName pin.kind]? with
-              | none => rw [hNm] at h; cases h
-              | some canonAddr =>
-                rw [hNm] at h; dsimp only at h
-                split at h
-                · rename_i hCond
-                  simp only [Bool.and_eq_true, beq_iff_eq] at hCond
-                  refine ⟨⟨cid, rfl, by rw [hDecl, hArityEq]⟩, hFilterNe, ?_, rfl, ?_⟩
-                  · intro fid fd hMem hAddr
-                    have hInFilter :
-                        (fid, fd) ∈ fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr :=
-                      List.mem_filter.mpr ⟨hMem, beq_iff_eq.mpr hAddr⟩
-                    exact hArities (fid, fd) hInFilter
-                  · rw [hCond.1]
-                · cases h
+  cases hCan : isCanonicalCertifiedBindingPin pin.addr pin.kind with
+  | false =>
+    rw [hCan] at h
+    simp only [Bool.not_false, ↓reduceIte] at h
+    split at h <;> cases h
+  | true =>
+    rw [hCan] at h
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    cases hInEnv : env.consts.contains pin.addr with
+    | false =>
+      rw [hInEnv] at h
+      simp only [Bool.not_false, ↓reduceIte] at h
+      cases h
+    | true =>
+      rw [hInEnv] at h
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      cases hLook : src.lookup pin.addr with
+      | none => rw [hLook] at h; cases h
+      | some cid =>
+        rw [hLook] at h; dsimp only at h
+        cases hDecl : IxCC.Recheck.declaredParams src cid with
+        | none => rw [hDecl] at h; cases h
+        | some srcArity =>
+          rw [hDecl] at h; dsimp only at h
+          split at h
+          · cases h
+          · rename_i hArityNe
+            have hArityEq : srcArity = certifiedBindingExpectedArity pin.kind := by
+              simpa using hArityNe
+            split at h
+            · cases h
+            · rename_i hNonEmpty
+              have hFilterNe :
+                  (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] := by
+                intro hNil
+                rw [hNil] at hNonEmpty
+                exact hNonEmpty rfl
+              cases hChk : checkFirMatchesArity pin.addr pin.kind.symbol
+                  (certifiedBindingExpectedArity pin.kind)
+                  (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) with
+              | error e => rw [hChk] at h; cases h
+              | ok u =>
+                rw [hChk] at h; dsimp only at h
+                have hArities := checkFirMatchesArity_sound hChk
+                cases hMeta : hasNameMeta with
+                | false =>
+                  rw [hMeta] at h
+                  simp only [Bool.not_false, ↓reduceIte] at h
+                  cases h
+                | true =>
+                  rw [hMeta] at h
+                  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                  cases hNm : namedMap[certifiedBindingCanonicalLeanName pin.kind]? with
+                  | none => rw [hNm] at h; cases h
+                  | some canonAddr =>
+                    rw [hNm] at h; dsimp only at h
+                    split at h
+                    · rename_i hCond
+                      simp only [Bool.and_eq_true, beq_iff_eq] at hCond
+                      refine ⟨rfl, rfl, ⟨cid, rfl, by rw [hDecl, hArityEq]⟩, hFilterNe, ?_, rfl, ?_⟩
+                      · intro fid fd hMem hAddr
+                        have hInFilter :
+                            (fid, fd) ∈ fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr :=
+                          List.mem_filter.mpr ⟨hMem, beq_iff_eq.mpr hAddr⟩
+                        exact hArities (fid, fd) hInFilter
+                      · rw [hCond.1]
+                    · cases h
 
 private theorem validateAllowlistPinsAgainstFront_sound
-    {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
+    {env : IxCC.Ixon.V3.Env} {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
     {namedMap : Std.HashMap String IxCC.Ixon.Address}
     {addrToNames : Std.HashMap IxCC.Ixon.Address (List String)}
     {hasNameMeta : Bool} :
     ∀ {al : CertifiedBindings23.CertifiedBindingAllowlist},
-      validateAllowlistPinsAgainstFront src fir namedMap addrToNames hasNameMeta al = .ok () →
+      validateAllowlistPinsAgainstFront env src fir namedMap addrToNames hasNameMeta al = .ok () →
       ∀ pin ∈ al,
+        isCanonicalCertifiedBindingPin pin.addr pin.kind = true ∧
+        env.consts.contains pin.addr = true ∧
         (∃ cid, src.lookup pin.addr = some cid ∧
           IxCC.Recheck.declaredParams src cid = some (certifiedBindingExpectedArity pin.kind)) ∧
         (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] ∧
@@ -4555,7 +5458,7 @@ private theorem validateAllowlistPinsAgainstFront_sound
   | [], _, _, hMem => nomatch hMem
   | p :: rest, h, pin, hMem => by
     unfold validateAllowlistPinsAgainstFront at h
-    cases h1 : validateAllowlistPinAgainstFront src fir namedMap addrToNames hasNameMeta p with
+    cases h1 : validateAllowlistPinAgainstFront env src fir namedMap addrToNames hasNameMeta p with
     | error e => rw [h1] at h; cases h
     | ok u =>
       rw [h1] at h
@@ -4563,10 +5466,12 @@ private theorem validateAllowlistPinsAgainstFront_sound
       | head => exact validateAllowlistPinAgainstFront_sound h1
       | tail _ htl => exact validateAllowlistPinsAgainstFront_sound h pin htl
 
-/-- **Soundness of `validateAllowlistAgainstFront` (`P1-2`, Wave 16 Finding 5A):** acceptance
-formally guarantees pairwise-unique addresses and symbols, `Src` existence + exact declared arity,
-`Fir` existence + exact parameter arity for every matching `Fir` function, AND non-empty `.ixe`
-§4/§5 name metadata resolving every allowlisted binding to its exact canonical Lean spec name. -/
+/-- **Soundness of `validateAllowlistAgainstFront` (`P1-2`, Wave 16 Finding 5A, Wave 18 Finding 47):**
+acceptance formally guarantees pairwise-unique addresses and symbols, canonical compiled-in
+content-addressed Ixon hash pinning (`isCanonicalCertifiedBindingPin`), membership in
+`env.consts`, `Src` existence + exact declared arity, `Fir` existence + exact parameter arity for
+every matching `Fir` function, AND non-empty `.ixe` §4/§5 name metadata resolving every allowlisted
+binding to its exact canonical Lean spec name. -/
 theorem validateAllowlistAgainstFront_sound
     {al : CertifiedBindings23.CertifiedBindingAllowlist}
     {env : IxCC.Ixon.V3.Env} {src : IxCC.Src.Program} {fir : IxCC.Fir.Program}
@@ -4575,6 +5480,8 @@ theorem validateAllowlistAgainstFront_sound
     (al.map (·.kind)).Nodup ∧
     (al.map fun p => p.kind.symbol).Nodup ∧
     ∀ pin ∈ al,
+      isCanonicalCertifiedBindingPin pin.addr pin.kind = true ∧
+      env.consts.contains pin.addr = true ∧
       (∃ cid, src.lookup pin.addr = some cid ∧
         IxCC.Recheck.declaredParams src cid = some (certifiedBindingExpectedArity pin.kind)) ∧
       (fir.funList.filter fun (_, fd) => Driver.funAddress? src fd == some pin.addr) ≠ [] ∧
@@ -4602,17 +5509,18 @@ theorem validateAllowlistAgainstFront_sound
         dsimp only at h
         have hPins := validateAllowlistPinsAgainstFront_sound h
         refine ⟨hAddrNd, hKindNd, hSymNd, fun pin hMem => ?_⟩
-        obtain ⟨hSrc, hFirNe, hFirAr, hNotEmptyB, hCanon⟩ := hPins pin hMem
+        obtain ⟨hCan, hInEnv, hSrc, hFirNe, hFirAr, hNotEmptyB, hCanon⟩ := hPins pin hMem
         have hNotEmpty : namedMap.isEmpty = false := by
           simpa using hNotEmptyB
-        exact ⟨hSrc, hFirNe, hFirAr, ⟨namedMap, rfl, hNotEmpty, hCanon⟩⟩
+        exact ⟨hCan, hInEnv, hSrc, hFirNe, hFirAr, ⟨namedMap, rfl, hNotEmpty, hCanon⟩⟩
 
 section AllowlistHardeningTests
 
 private def p12AddrA : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "p12-addr-a".toUTF8
 private def p12AddrB : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "p12-addr-b".toUTF8
 
--- Valid allowlist with canonical lean_name passes strict parser
+-- Valid allowlist with canonical lean_name passes strict parser (Hazard B: canonical hash check
+-- lives in `validateAllowlistAgainstFront` and `checkTypedLinkedBindingsAllowlist`, not JSON parse).
 #guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
   ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
   ("bindings", Lean.Json.arr #[
@@ -4683,16 +5591,44 @@ private def p12AddrB : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "p12-ad
 #guard (parseHexDigest64 "--certified-bindings-allowlist-digest" p12AddrA.toHex).isOk == true
 #guard (parseHexDigest64 "--certified-bindings-allowlist-digest" "deadbeef").isOk == false
 
--- Wave 16 Finding 5A: `!hasNameMeta` (empty/anonymous `.ixe` metadata) MUST fail closed
--- on allowlisted bindings even when Src/Fir existence and arity match!
-private def f5aSrc : IxCC.Src.Program :=
-  IxCC.Src.Program.ofConsts [
-    { ref := default
-      addr := p12AddrA
-      decl := .axio true 0 (.pi {} (.sort .zero) (.sort .zero)) }
-  ]
+-- Helper: encode minimal §4/§5 metadata tagging constant rank 0 with `nm` (`nm.toUTF8.size < 128`).
+private def mkSingleNameMeta (nm : String) : ByteArray :=
+  let z32 : ByteArray := ByteArray.mk (Array.replicate 32 0)
+  let sBytes := nm.toUTF8
+  ByteArray.mk #[1] ++ z32 ++ ByteArray.mk #[1] ++ z32 ++
+    ByteArray.mk #[UInt8.ofNat sBytes.size] ++ sBytes ++
+    ByteArray.mk #[1, 0, 0, 0, 0]
 
-private def f5aFir : IxCC.Fir.Program :=
+private def mkSingleConstEnv (addr : IxCC.Ixon.Address) (nm? : Option String) : IxCC.Ixon.V3.Env :=
+  { consts := ({} : IxCC.Src.AddrMap ByteArray).insert addr ByteArray.empty
+    metadata := match nm? with | some nm => mkSingleNameMeta nm | none => ByteArray.empty }
+
+private def mkArity2Src (addr : IxCC.Ixon.Address) : IxCC.Src.Program :=
+  { IxCC.Src.Program.ofConsts [
+      { ref := default
+        addr := addr
+        decl := .axio true 0 (.pi {} (.sort .zero) (.pi {} (.sort .zero) (.sort .zero))) }
+    ] with roots := [(addr, 0)] }
+
+private def mkArity2Fir : IxCC.Fir.Program :=
+  { funs := IxCC.Src.NatMap.ofDense [
+      { key := .const 0 []
+        params := [(0, default), (1, default)]
+        body := .ret .erased }
+    ]
+    size := 1
+    exports := [0]
+    ctors := []
+    known := default }
+
+private def mkArity1Src (addr : IxCC.Ixon.Address) : IxCC.Src.Program :=
+  { IxCC.Src.Program.ofConsts [
+      { ref := default
+        addr := addr
+        decl := .axio true 0 (.pi {} (.sort .zero) (.sort .zero)) }
+    ] with roots := [(addr, 0)] }
+
+private def mkArity1Fir : IxCC.Fir.Program :=
   { funs := IxCC.Src.NatMap.ofDense [
       { key := .const 0 []
         params := [(0, default)]
@@ -4703,31 +5639,194 @@ private def f5aFir : IxCC.Fir.Program :=
     ctors := []
     known := default }
 
-private def f5aPin : CertifiedBindings23.CertifiedBindingPin :=
+-- Wave 18 Finding 47 + Wave 16 Finding 5A controls on certified bindings:
+private def f47CanonPrimIntAddAddr : IxCC.Ixon.Address :=
+  (certifiedBindingCanonicalAddress? .primIntAdd).getD default
+
+private def f47CanonPrimIntAddPin : CertifiedBindings23.CertifiedBindingPin :=
+  { addr := f47CanonPrimIntAddAddr, kind := .primIntAdd }
+
+private def f47EvilAddAddr : IxCC.Ixon.Address :=
+  IxCC.Ixon.Address.blake3Pure "f47-evil-add-body".toUTF8
+
+private def f47EvilAddPin : CertifiedBindings23.CertifiedBindingPin :=
+  { addr := f47EvilAddAddr, kind := .primIntAdd }
+
+private def f47UnpinnedBlake3Pin : CertifiedBindings23.CertifiedBindingPin :=
   { addr := p12AddrA, kind := .blake3Hash }
 
-private def f5aGoodNamedMap : Std.HashMap String IxCC.Ixon.Address :=
-  (({} : Std.HashMap String IxCC.Ixon.Address).insert
-    (certifiedBindingCanonicalLeanName .blake3Hash) p12AddrA)
+private def f47CanonAddEnvNamed : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47CanonPrimIntAddAddr (some "Ix.Kernel.primIntAdd")
 
-private def f5aGoodAddrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
-  (({} : Std.HashMap IxCC.Ixon.Address (List String)).insert
-    p12AddrA [certifiedBindingCanonicalLeanName .blake3Hash])
+private def f47CanonAddEnvAnon : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47CanonPrimIntAddAddr none
 
-private def f5aEvilNamedMap : Std.HashMap String IxCC.Ixon.Address :=
-  (({} : Std.HashMap String IxCC.Ixon.Address).insert "Evil.spoofed" p12AddrA)
+private def f47EvilAddEnvSpoofed : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47EvilAddAddr (some "Ix.Kernel.primIntAdd")
 
-private def f5aEvilAddrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
-  (({} : Std.HashMap IxCC.Ixon.Address (List String)).insert p12AddrA ["Evil.spoofed"])
+private def f47UnpinnedBlake3EnvSpoofed : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv p12AddrA (some "IxCCAiur.IxVM.blake3PureBytes")
 
--- Negative: `!hasNameMeta` fails closed in `validateAllowlistPinAgainstFront`
-#guard (validateAllowlistPinAgainstFront f5aSrc f5aFir {} {} false f5aPin).isOk == false
--- Negative: anonymous `V3.Env` (empty metadata) fails closed in `validateAllowlistAgainstFront`
-#guard (validateAllowlistAgainstFront [f5aPin] {} f5aSrc f5aFir).isOk == false
--- Negative: non-canonical Lean name fails closed
-#guard (validateAllowlistPinAgainstFront f5aSrc f5aFir f5aEvilNamedMap f5aEvilAddrToNames true f5aPin).isOk == false
--- Positive: exact canonical Lean name with `hasNameMeta = true` succeeds
-#guard (validateAllowlistPinAgainstFront f5aSrc f5aFir f5aGoodNamedMap f5aGoodAddrToNames true f5aPin).isOk == true
+private def f47CanonAddNamedMap : Std.HashMap String IxCC.Ixon.Address :=
+  (({} : Std.HashMap String IxCC.Ixon.Address).insert "Ix.Kernel.primIntAdd" f47CanonPrimIntAddAddr)
+
+private def f47CanonAddAddrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
+  (({} : Std.HashMap IxCC.Ixon.Address (List String)).insert f47CanonPrimIntAddAddr ["Ix.Kernel.primIntAdd"])
+
+private def f47EvilNameNamedMap : Std.HashMap String IxCC.Ixon.Address :=
+  (({} : Std.HashMap String IxCC.Ixon.Address).insert "Evil.spoofed" f47CanonPrimIntAddAddr)
+
+private def f47EvilNameAddrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
+  (({} : Std.HashMap IxCC.Ixon.Address (List String)).insert f47CanonPrimIntAddAddr ["Evil.spoofed"])
+
+-- Sanity: synthetic §4/§5 metadata decodes cleanly
+#guard ((IxCC.Src.AutoHints.extractNamedMap f47CanonAddEnvNamed).toOption.bind (·["Ix.Kernel.primIntAdd"]?)) ==
+  some f47CanonPrimIntAddAddr
+#guard ((IxCC.Src.AutoHints.extractNamedMap f47EvilAddEnvSpoofed).toOption.bind (·["Ix.Kernel.primIntAdd"]?)) ==
+  some f47EvilAddAddr
+
+-- (a) Negative: wrong-bodied `evilAdd` tagged `"Ix.Kernel.primIntAdd"` in §4/§5 is REJECTED!
+#guard (validateAllowlistAgainstFront [f47EvilAddPin] f47EvilAddEnvSpoofed
+  (mkArity2Src f47EvilAddAddr) mkArity2Fir).isOk == false
+#guard (isCanonicalCertifiedBindingPin f47EvilAddAddr .primIntAdd) == false
+
+-- (a') Negative: unpinned `.blake3Hash` is REJECTED even when tagged `"IxCCAiur.IxVM.blake3PureBytes"` in §4/§5!
+#guard (validateAllowlistAgainstFront [f47UnpinnedBlake3Pin] f47UnpinnedBlake3EnvSpoofed
+  (mkArity1Src p12AddrA) mkArity1Fir).isOk == false
+#guard (isCanonicalCertifiedBindingPin p12AddrA .blake3Hash) == false
+
+-- (a'') Positive: canonical `primIntAdd` with present `env.consts`, Src/Fir arity 2, and canonical §4/§5 name ACCEPTED!
+#guard (validateAllowlistAgainstFront [f47CanonPrimIntAddPin] f47CanonAddEnvNamed
+  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir).isOk == true
+#guard (validateAllowlistPinAgainstFront f47CanonAddEnvNamed
+  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir f47CanonAddNamedMap f47CanonAddAddrToNames true
+  f47CanonPrimIntAddPin).isOk == true
+-- (a'') Negative: canonical `primIntAdd` REJECTED when absent from `env.consts`!
+#guard (validateAllowlistPinAgainstFront {} (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir
+  f47CanonAddNamedMap f47CanonAddAddrToNames true f47CanonPrimIntAddPin).isOk == false
+
+-- (a''') Stage B canonical pin controls (`codecReadAddr32` / `IxCCAiur.IxVM.Wire.parseAddrWords`):
+private def f47CanonCodecAddr32Addr : IxCC.Ixon.Address :=
+  (certifiedBindingCanonicalAddress? .codecReadAddr32).getD default
+
+private def f47CanonCodecAddr32Pin : CertifiedBindings23.CertifiedBindingPin :=
+  { addr := f47CanonCodecAddr32Addr, kind := .codecReadAddr32 }
+
+private def f47CanonCodecAddr32EnvNamed : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47CanonCodecAddr32Addr (some "IxCCAiur.IxVM.Wire.parseAddrWords")
+
+private def f47EvilCodecAddr32EnvSpoofed : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47EvilAddAddr (some "IxCCAiur.IxVM.Wire.parseAddrWords")
+
+#guard (validateAllowlistAgainstFront [f47CanonCodecAddr32Pin] f47CanonCodecAddr32EnvNamed
+  (mkArity1Src f47CanonCodecAddr32Addr) mkArity1Fir).isOk == true
+#guard (validateAllowlistAgainstFront [{ addr := f47EvilAddAddr, kind := .codecReadAddr32 }]
+  f47EvilCodecAddr32EnvSpoofed (mkArity1Src f47EvilAddAddr) mkArity1Fir).isOk == false
+
+-- Wave 16 Finding 5A secondary defense-in-depth checks still hold on canonical pin:
+#guard (validateAllowlistPinAgainstFront f47CanonAddEnvAnon
+  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir {} {} false f47CanonPrimIntAddPin).isOk == false
+#guard (validateAllowlistAgainstFront [f47CanonPrimIntAddPin] f47CanonAddEnvAnon
+  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir).isOk == false
+#guard (validateAllowlistPinAgainstFront f47CanonAddEnvNamed
+  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir f47EvilNameNamedMap f47EvilNameAddrToNames true
+  f47CanonPrimIntAddPin).isOk == false
+
+-- Wave 18 Finding 47 controls on root authentication (`resolveExpectedCutoverRootAddress`,
+-- `checkSrcEnvRootAddress`, `checkSrcEnvRootIdentity`):
+private def f47AcceptAllAddr : IxCC.Ixon.Address :=
+  IxCC.Ixon.Address.blake3Pure "f47-trivial-acceptAll".toUTF8
+
+private def f47FrontendParseAddr : IxCC.Ixon.Address :=
+  IxCC.Ixon.Address.blake3Pure "f47-frontend-verifyParsePure".toUTF8
+
+private def f47CanonVerifyEnv : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv canonicalIxvmVerifyRootAddress (some expectedCertifiedRootName)
+
+private def f47AcceptAllSpoofedEnv : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47AcceptAllAddr (some expectedCertifiedRootName)
+
+private def f47FrontendParseEnv : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47FrontendParseAddr (some "IxCCAiur.Frontend.verifyParsePure")
+
+-- (b) Negative: trivial `acceptAll` tagged `"IxCCAiur.IxVM.verify"` in §4/§5 is REJECTED!
+#guard checkSrcEnvRootAddress f47AcceptAllSpoofedEnv (mkArity1Src f47AcceptAllAddr) 0
+  (some canonicalIxvmVerifyRootAddress) == false
+#guard checkSrcEnvRootIdentity f47AcceptAllSpoofedEnv [expectedCertifiedRootName]
+  (mkArity1Src f47AcceptAllAddr) 0 expectedCertifiedRootName none == false
+
+-- (b') Negative: non-default cutover root without explicit `--expected-root-address` is REJECTED!
+#guard resolveExpectedCutoverRootAddress "IxCCAiur.Frontend.verifyParsePure" none == none
+#guard checkSrcEnvRootIdentity f47FrontendParseEnv ["IxCCAiur.Frontend.verifyParsePure"]
+  (mkArity1Src f47FrontendParseAddr) 0 "IxCCAiur.Frontend.verifyParsePure" none == false
+#guard checkSrcEnvRootAddress f47CanonVerifyEnv (mkArity1Src canonicalIxvmVerifyRootAddress) 0 none == false
+
+-- (b'') Positive: canonical `IxCCAiur.IxVM.verify` root accepted by default AND with matching explicit override;
+-- non-default root accepted with matching explicit override; mismatching override & missing `env.consts` REJECTED!
+#guard resolveExpectedCutoverRootAddress expectedCertifiedRootName none == some canonicalIxvmVerifyRootAddress
+#guard checkSrcEnvRootAddress f47CanonVerifyEnv (mkArity1Src canonicalIxvmVerifyRootAddress) 0
+  (some canonicalIxvmVerifyRootAddress) == true
+#guard checkSrcEnvRootIdentity f47CanonVerifyEnv [expectedCertifiedRootName]
+  (mkArity1Src canonicalIxvmVerifyRootAddress) 0 expectedCertifiedRootName none == true
+#guard checkSrcEnvRootIdentity f47CanonVerifyEnv [expectedCertifiedRootName]
+  (mkArity1Src canonicalIxvmVerifyRootAddress) 0 expectedCertifiedRootName
+  (some canonicalIxvmVerifyRootAddress) == true
+#guard checkSrcEnvRootIdentity f47FrontendParseEnv ["IxCCAiur.Frontend.verifyParsePure"]
+  (mkArity1Src f47FrontendParseAddr) 0 "IxCCAiur.Frontend.verifyParsePure"
+  (some f47FrontendParseAddr) == true
+-- Negative: mismatching explicit override rejected
+#guard checkSrcEnvRootIdentity f47CanonVerifyEnv [expectedCertifiedRootName]
+  (mkArity1Src canonicalIxvmVerifyRootAddress) 0 expectedCertifiedRootName
+  (some f47AcceptAllAddr) == false
+#guard checkSrcEnvRootIdentity f47FrontendParseEnv ["IxCCAiur.Frontend.verifyParsePure"]
+  (mkArity1Src f47FrontendParseAddr) 0 "IxCCAiur.Frontend.verifyParsePure"
+  (some f47AcceptAllAddr) == false
+-- Negative: canonical root absent from `env.consts` rejected
+#guard checkSrcEnvRootAddress {} (mkArity1Src canonicalIxvmVerifyRootAddress) 0
+  (some canonicalIxvmVerifyRootAddress) == false
+#guard checkSrcEnvRootIdentity { metadata := mkSingleNameMeta expectedCertifiedRootName }
+  [expectedCertifiedRootName] (mkArity1Src canonicalIxvmVerifyRootAddress) 0
+  expectedCertifiedRootName none == false
+
+-- Universal negative controls on `checkTypedLinkedBindingsAllowlist` (Wave 18 Finding 47):
+theorem checkTypedLinkedBindingsAllowlist_rejects_nonCanonical_byAddress
+    (l : Driver.TypedLinked) (al? : Option CertifiedBindings23.CertifiedBindingAllowlist)
+    (addr : IxCC.Ixon.Address) (fs : Schedule.FnSchedule)
+    (hMem : (addr, fs) ∈ l.resolvedSched.byAddress)
+    (hIntr : fs.intrinsic = some "ixvm.prim.int_add")
+    (hNonCan : isCanonicalCertifiedBindingPin addr .primIntAdd = false) :
+    checkTypedLinkedBindingsAllowlist l al? = false := by
+  cases h : checkTypedLinkedBindingsAllowlist l al? with
+  | false => rfl
+  | true =>
+    have hp := checkTypedLinkedBindingsAllowlist_sound h
+    obtain ⟨k, hks, hcan, _⟩ := hp.2.1 (addr, fs) hMem "ixvm.prim.int_add" hIntr
+    have hk : k = .primIntAdd := by
+      have h1 := CertifiedBindings23.CertifiedBindingKind.ofSymbol?_symbol k
+      rw [hks] at h1
+      exact Option.some.inj h1.symm
+    subst hk
+    rw [hNonCan] at hcan
+    cases hcan
+
+theorem checkTypedLinkedBindingsAllowlist_rejects_unpinned_blake3Hash
+    (l : Driver.TypedLinked) (al? : Option CertifiedBindings23.CertifiedBindingAllowlist)
+    (addr : IxCC.Ixon.Address) (fs : Schedule.FnSchedule)
+    (hMem : (addr, fs) ∈ l.resolvedSched.byAddress)
+    (hIntr : fs.intrinsic = some "blake3.hash") :
+    checkTypedLinkedBindingsAllowlist l al? = false := by
+  cases h : checkTypedLinkedBindingsAllowlist l al? with
+  | false => rfl
+  | true =>
+    have hp := checkTypedLinkedBindingsAllowlist_sound h
+    obtain ⟨k, hks, hcan, _⟩ := hp.2.1 (addr, fs) hMem "blake3.hash" hIntr
+    have hk : k = .blake3Hash := by
+      have h1 := CertifiedBindings23.CertifiedBindingKind.ofSymbol?_symbol k
+      rw [hks] at h1
+      exact Option.some.inj h1.symm
+    subst hk
+    simp [isCanonicalCertifiedBindingPin, certifiedBindingCanonicalAddress?,
+      certifiedBindingCanonicalAddressHex?] at hcan
 
 -- Wave 16 Finding 5B: `GeneralCertifiedReport.mandatoryOk` enforces `fuelFloor55Ok`
 private def f5bPassingGeneral : GeneralCertifiedReport :=
@@ -4764,5 +5863,17 @@ end AllowlistHardeningTests
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.validateAllowlistAgainstFront_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms validateAllowlistAgainstFront_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_fusedStream_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedCutoverChecks_fusedStream_implies_hyps
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkFrontPureVerifyRootAddress_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkFrontPureVerifyRootAddress_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkFrontPureVerifyRootName_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkFrontPureVerifyRootName_sound
 
 end IxCC.AiurBackend.CertifiedBuild

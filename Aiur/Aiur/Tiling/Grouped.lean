@@ -819,9 +819,7 @@ theorem group_row (idOf : String → Nat) (idOk : ∀ x n, id x = .ok n → n = 
     | succ i =>
         simp only [groupPairs, List.getD_cons_succ]
         rw [getD_map_default _ _ ⟨.const 0, []⟩ i (by simp [Scalar.Circuit.ArithExpr.denote])]
-        have h := packets.2.2 i
-        simp only [Grouping.bucketOf, List.range_zero, List.filter_nil] at h
-        simpa [Grouping.Layout.slot, Scalar.Circuit.ArithExpr.denote] using h.1
+        simpa [Grouping.Layout.slot, Scalar.Circuit.ArithExpr.denote] using packets i
   · right
     obtain ⟨n, hn, active, _⟩ := g.select checked.certificate.shapes a valid on
     refine ⟨n, hn, valid, on, active, ?_⟩

@@ -25,7 +25,7 @@ explicit `AcceptedAggrTree` witness tree down to:
   (never erasing into validators `3`/`4`),
 - Conditional shards `CheckEnv(S, A)` with `A7` axiom merging and Shape 18 eval discharge.
   (The handwritten-`IxVM` set-theoretic model corollaries live in
-  `Ix.Cert.Aggr.HandwrittenIxvmBridge`, and the compiled-leaf set-theoretic model theorems live in
+  `Ix.Cert.Aggr.IxVMABridge`, and the compiled-leaf set-theoretic model theorems live in
   `Ix.Cert.Aggr.CompiledLeaf`.)
 
 **Scope Honesty Note:** `aggregated_root_sound` is a **stage-isolated** composition theorem:
@@ -491,5 +491,19 @@ theorem negative_control_mode3a_cannot_erase_linked
   ⟨linkedMergeRel_rejects_erasure, fun _ _ h =>
     let ⟨h1, h2, h3, _, _⟩ := validatorMode_toLinkedMode_props h
     ⟨h1, h2, h3⟩⟩
+
+/-- **Negative Control 6 (F46 Pure Mode 2 / Mode 3a Segregation — Both Orderings):**
+1. Linked claims (`12`/`13`) cannot transition via Mode 2 (`toMode2Partial = none`,
+   `dischargeAllEvals = none`), closing `Mode 3a → Mode 2`;
+2. Mode 2 partial claims (`16`/`17`) cannot transition via Mode 3a (`toLinkedMode = none`),
+   closing `Mode 2 → Mode 3a`! -/
+theorem negative_control_f46_mode2_mode3a_segregation (b : Address) :
+    (ValidatorMode.linked b).toMode2Partial = none ∧
+    (ValidatorMode.bindingLinked b).toMode2Partial = none ∧
+    (ValidatorMode.linked b).dischargeAllEvals = none ∧
+    (ValidatorMode.bindingLinked b).dischargeAllEvals = none ∧
+    (ValidatorMode.evalMode2Partial b).toLinkedMode = none ∧
+    (ValidatorMode.bindingEvalMode2Partial b).toLinkedMode = none := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end Ix.Cert.Aggr

@@ -1,6 +1,6 @@
 import Ix.Cli.FormalAiur
 import Ix.IxVM.ClaimHarness
-import Ix.AiurInvocation
+import Ix.Aiur.Invocation
 import Tests.FormalPins
 import Tests.Ix.IxVMFixtures
 import Batteries.Data.Char.Basic
@@ -253,6 +253,7 @@ private def checkCase (leanEnv : Lean.Environment) (name : Lean.Name) : IO Ix.Ai
   return claimCase s!"Check {name}" witness
 
 def main (args : List String) : IO Unit := do
+  if let ["pins-fixed", root] := args then return ← FormalPins.run root true
   if let ["pins", root] := args then return ← FormalPins.run root
   if let ["pins"] := args then
     let _ ← FormalPins.checkAcceptance

@@ -1665,9 +1665,22 @@ pub(crate) fn validate_window(
 /// Address-valued and file-independent. Streaming keeps resident
 /// metadata O(1) instead of the full reader's everything-at-once.
 pub struct NamedMetaCursor<'a> {
+  previous: Option<Address>,
   buf: &'a [u8],
   remaining: u64,
   index: &'a LazyIndex,
+}
+
+// §5 is ordered by the hash, independently of the §4 topological index.
+fn check_named_order(
+  previous: &mut Option<Address>,
+  current: &Address,
+) -> Result<(), String> {
+  if previous.as_ref().is_some_and(|p| p >= current) {
+    return Err("§5 names must be strictly ascending by hash".into());
+  }
+  *previous = Some(current.clone());
+  Ok(())
 }
 
 impl<'a> NamedMetaCursor<'a> {
@@ -1692,7 +1705,7 @@ impl<'a> NamedMetaCursor<'a> {
         index.named.len()
       ));
     }
-    Ok(NamedMetaCursor { buf, remaining, index })
+    Ok(NamedMetaCursor { previous: None, buf, remaining, index })
   }
 
   /// Parse the next entry: `(name-component hash, Named)`; `None` once
@@ -1713,6 +1726,7 @@ impl<'a> NamedMetaCursor<'a> {
           )
         },
       )?;
+    check_named_order(&mut self.previous, &name_addr)?;
     let named = get_named_indexed(
       &mut self.buf,
       &self.index.name_reverse_index,
@@ -2581,6 +2595,7 @@ impl Env {
     let num_named = get_u64(buf)?;
     let name_reverse_index: Arc<NameReverseIndex> =
       Arc::new(name_reverse_index);
+    let mut previous = None;
     if demote_named {
       let mut arena: Vec<u8> = Vec::new();
       let mut pending: Vec<(
@@ -2601,6 +2616,7 @@ impl Env {
               name_reverse_index.len()
             )
           })?;
+        check_named_order(&mut previous, &name_addr)?;
         // Entry header (outside the framed window), mirroring
         // `get_named_indexed`; the window is validated here without
         // retaining decoded metadata ASTs, then stored in the shared arena.
@@ -2654,6 +2670,7 @@ impl Env {
               name_reverse_index.len()
             )
           })?;
+        check_named_order(&mut previous, &name_addr)?;
         let named = get_named_indexed(
           buf,
           &name_reverse_index,
@@ -2858,6 +2875,7 @@ impl Env {
     // offset is recorded so a [`NamedMetaCursor`] can re-walk it
     // without re-parsing the earlier sections.
     index.named_section_offset = data.len() - buf.len();
+    let mut previous = None;
     let num_named = get_u64(&mut buf)?;
     for _ in 0..num_named {
       let name_idx = get_u64(&mut buf)? as usize;
@@ -2869,6 +2887,7 @@ impl Env {
             index.name_reverse_index.len()
           )
         })?;
+      check_named_order(&mut previous, &name_addr)?;
       // Entry header: const rank + per-name hint + metadata blob
       // length. The blob is SKIPPED — this is the payoff of the
       // length-prefixed layout: the lazy index never parses metadata
@@ -3199,7 +3218,7 @@ impl Env {
     })?;
     // Capture the file size at open so we can validate the mapping
     // covers the bytes we believe we're parsing. The kernel will
-    // happily map MAP_PRIVATE with a smaller size than we expect (if
+    // happily map a file with a smaller size than we expect (if
     // the file was truncated between `open` and `mmap`); without
     // this check our cursor-vs-len bounds tests in the section
     // parsers would still catch most mismatches, but anyone reading
@@ -3216,7 +3235,7 @@ impl Env {
     // .ixe underneath a running check) and document it.
     let expected_len = file.metadata().ok().map(|m| m.len() as usize);
     // SAFETY: We treat the mapping as read-only and never alias it
-    // mutably. Other processes truncating or replacing the file while
+    // mutably. Other processes truncating or writing to the inode while
     // it is mapped would invalidate our slices; that is a contract
     // the caller is expected to honor (don't modify the .ixe
     // underfoot). See the `expected_len` check below for the
@@ -5308,6 +5327,39 @@ mod tests {
     swapped.extend_from_slice(&buf[first_start..second_start]);
     swapped.extend_from_slice(&buf[second_end..]);
     assert_all_readers_reject(&swapped, &["strictly ascending"]);
+  }
+
+  #[test]
+  fn named_order_is_strict_and_canonical() {
+    let env = Env::new();
+    let a = store_canonical(&env, defn_const(vec![]));
+    for name in [n_test("Left"), n_test("Right")] {
+      env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+      env.register_name(name, Named::with_addr(a.clone()));
+    }
+    let mut bytes = Vec::new();
+    env.put(&mut bytes).unwrap();
+    let mut encoded = Vec::new();
+    Env::get(&mut bytes.as_slice()).unwrap().put(&mut encoded).unwrap();
+    assert_eq!(bytes, encoded);
+    let index = Env::parse_lazy_index(&bytes).unwrap();
+    let mut cursor = NamedMetaCursor::open(&bytes, &index).unwrap();
+    let start = bytes.len() - cursor.buf.len();
+    cursor.next_entry().unwrap().unwrap();
+    let middle = bytes.len() - cursor.buf.len();
+    cursor.next_entry().unwrap().unwrap();
+    let end = bytes.len() - cursor.buf.len();
+    let first = &bytes[start..middle];
+    let second = &bytes[middle..end];
+    for entry in [first, second] {
+      let bad = [&bytes[..start], entry, first, &bytes[end..]].concat();
+      assert!(Env::get(&mut bad.as_slice()).is_err());
+      assert!(Env::get_demoted_named(&mut bad.as_slice()).is_err());
+      assert!(Env::parse_lazy_index(&bad).is_err());
+      let mut c = NamedMetaCursor::open(&bad, &index).unwrap();
+      c.next_entry().unwrap().unwrap();
+      assert!(c.next_entry().is_err());
+    }
   }
 
   #[test]

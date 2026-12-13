@@ -51,6 +51,41 @@ impl<T> WorkQueue<T> {
     self.pop_matching(|_| true)
   }
 
+  /// Pop the item minimizing `key` from the priority queue when non-empty,
+  /// otherwise from the ordinary queue. Ties preserve FIFO arrival order.
+  pub fn pop_best_by_key<K: Ord>(
+    &self,
+    mut key: impl FnMut(&T) -> K,
+  ) -> Option<T> {
+    let mut state = self.state.lock().unwrap();
+    loop {
+      if state.closed {
+        return None;
+      }
+      let best_idx = |queue: &VecDeque<T>, key: &mut dyn FnMut(&T) -> K| {
+        let mut best: Option<(usize, K)> = None;
+        for (idx, item) in queue.iter().enumerate() {
+          let k = key(item);
+          if best.as_ref().is_none_or(|(_, prev)| k < *prev) {
+            best = Some((idx, k));
+          }
+        }
+        best.map(|(idx, _)| idx)
+      };
+      if let Some(item) = best_idx(&state.priority, &mut key)
+        .and_then(|i| state.priority.remove(i))
+        .or_else(|| {
+          best_idx(&state.ordinary, &mut key)
+            .and_then(|i| state.ordinary.remove(i))
+        })
+      {
+        self.changed.notify_all();
+        return Some(item);
+      }
+      state = self.changed.wait(state).unwrap();
+    }
+  }
+
   pub fn pop_matching(&self, mut accept: impl FnMut(&T) -> bool) -> Option<T> {
     let mut state = self.state.lock().unwrap();
     loop {
@@ -159,5 +194,22 @@ mod tests {
     empty.close();
     assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), None);
     consumer.join().unwrap();
+  }
+
+  #[test]
+  fn pop_best_by_key_orders_within_tier_and_preserves_fifo_ties() {
+    let queue = WorkQueue::new(6);
+    // Priority tier: (id, rank) — rank 0 beats rank 1; ties keep FIFO order.
+    queue.push((10, 1u8), true).unwrap();
+    queue.push((20, 0u8), true).unwrap();
+    queue.push((30, 0u8), true).unwrap();
+    queue.push((40, 1u8), true).unwrap();
+    // Ordinary tier: never overtakes priority tier, even with rank 0.
+    queue.push((50, 0u8), false).unwrap();
+    queue.push((60, 1u8), false).unwrap();
+    let order: Vec<_> = (0..6)
+      .map(|_| queue.pop_best_by_key(|&(_, rank)| rank).unwrap().0)
+      .collect();
+    assert_eq!(order, vec![20, 30, 10, 40, 50, 60]);
   }
 }

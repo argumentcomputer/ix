@@ -25,7 +25,7 @@ pub const DEFAULT_FRI_OP_WEIGHT: u128 = 1_000;
 
 /// Policy controlling how [`retune_with_policy`] trades higher quotient degree
 /// against narrower Stage-2 LogUp accumulator columns.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LookupGroupPolicy {
   /// Require pure leaf-FFT dominance at every integer height `h >= 1`
   /// (exact legacy behavior matching `Aiur.MultiStarkSpec.retune`).

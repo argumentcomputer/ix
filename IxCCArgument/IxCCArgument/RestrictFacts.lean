@@ -1,5 +1,5 @@
 import IxCCArgument.ReadingBridge
-import Ix.IxVM.Consistency.Restrict
+import Ix.IxVM_A.Consistency.Restrict
 
 /-!
 # A restriction from three facts, and the closure of IxCK's reading (`IxCCArgument.RestrictFacts`)

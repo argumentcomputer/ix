@@ -1,4 +1,4 @@
-import Ix.IxVM.Consistency.TableValid
+import Ix.IxVM_A.Consistency.TableValid
 import Ix.IxVM.ClaimSeeds
 import IxCCCorrect.Tiers
 
@@ -81,7 +81,7 @@ open IxCC.Correct (Claim EnvReading HasModel readEnv Admits)
 universe u
 
 /-- IxVM's source-level call records (what the circuit's hashing and loading are stated over). -/
-abbrev Calls := List (Aiur.Generic.SourceSemantics.Call IxVM.F)
+abbrev Calls := List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)
 
 /-! ## The committed environment as IxVM sees it -/
 
@@ -539,23 +539,23 @@ def IxVMAccepts (d : IxVM.Refinement.Digest) : Prop :=
 `IxVM.Refinement.CircuitSound`, which `Ix/IxVM/Refinement/Audit.lean` freezes) gives
 `IxVMAccepts d`. -/
 theorem ixvmAccepts_of_run {id : String → Except String Nat}
-    {specialized : Aiur.Generic.Specialized IxVM.source [IxVM.Refinement.verifyClaim]}
+    {specialized : Aiur.Generic.Specialized IxVM_A.source [IxVM.Refinement.verifyClaim]}
     (compiled : Aiur.Optimized.GenericArtifact specialized)
     (physical : Aiur.Optimized.Physical.Prepared compiled.artifact)
     {cfg : Aiur.Optimized.Depth.Config}
     (hdepth : Aiur.Optimized.Physical.Prepared.DepthCertified compiled physical cfg)
     (hbits : cfg.bits ≤ 24)
     (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
-    (hplan : plan.WellFormedActivation) {rom : Aiur.WidthROM IxVM.F} (hrom : rom.Valid)
+    (hplan : plan.WellFormedActivation) {rom : Aiur.WidthROM IxVM_A.F} (hrom : rom.Valid)
     (hromLen : rom.entries.length ≤ 2 ^ 39) (d : IxVM.Refinement.Digest)
-    {wires : List (Aiur.WireValue IxVM.F)} {output : Aiur.WireValue IxVM.F}
-    {result : Aiur.Value IxVM.F}
+    {wires : List (Aiur.WireValue IxVM_A.F)} {output : Aiur.WireValue IxVM_A.F}
+    {result : Aiur.Value IxVM_A.F}
     (hsigned : Aiur.Circuit.Erasure.Signed compiled.system
       { channel := IxVM.Refinement.verifyClaim, args := wires, result := output })
-    {root : Aiur.Circuit.Message IxVM.F}
+    {root : Aiur.Circuit.Message IxVM_A.F}
     (herase : Aiur.Optimized.Depth.erase cfg root = Aiur.Circuit.Erasure.message compiled.system
       { channel := IxVM.Refinement.verifyClaim, args := wires, result := output })
-    (hnames : root.channel ∉ cfg.names) {rows : List (Aiur.Circuit.WeightedRow IxVM.F)}
+    (hnames : root.channel ∉ cfg.names) {rows : List (Aiur.Circuit.WeightedRow IxVM_A.F)}
     (hrows : rows.length ≤ 2 ^ 39)
     (hmemo : plan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = Except.ok ())
     (hdec : Aiur.DecodesValues specialized.program.enums wires

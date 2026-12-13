@@ -195,7 +195,7 @@ theorem zeros_matches :
 theorem natCast_ne_zero {k : Nat} (hk : k < 1024) (h0 : k ≠ 0) : (0 : F) ≠ (k : F) := by
   intro e
   apply h0
-  exact IxVM.natCast_inj hk (by omega) (by simpa using e.symm)
+  exact IxVM_A.natCast_inj hk (by omega) (by simpa using e.symm)
 
 theorem kFlags_field (s e r : Bool) :
     (((kFlags s e r).toNat : Nat) : F) =

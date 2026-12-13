@@ -195,6 +195,7 @@ pub struct VerifyingKey {
   system: System<GoldilocksBlake3V6Config>,
   cp: CommitmentParameters,
   fp: FriParameters,
+  admission: std::sync::Arc<std::sync::OnceLock<SystemAdmission>>,
 }
 impl Clone for VerifyingKey {
   fn clone(&self) -> Self {
@@ -271,7 +272,12 @@ impl VerifyingKey {
     {
       return Err("unsupported Aiur proving parameters".into());
     }
-    Ok(Self { system, cp, fp })
+    Ok(Self {
+      system,
+      cp,
+      fp,
+      admission: std::sync::Arc::new(std::sync::OnceLock::new()),
+    })
   }
   pub fn to_bytes(&self) -> Vec<u8> {
     stark_key::to_bytes(&self.system, self.cp, self.fp)
@@ -288,12 +294,24 @@ impl VerifyingKey {
   pub fn num_circuits(&self) -> usize {
     self.system.circuits.len()
   }
+  pub fn admission(&self) -> &SystemAdmission {
+    self
+      .admission
+      .get_or_init(|| analyze_system_admission(&self.system.circuits))
+  }
   pub fn validate_preamble(
     &self,
     claim: &[Val],
     preamble: &multi_stark::batch::BatchPreamble<GoldilocksBlake3V6Config>,
   ) -> Result<(), String> {
-    validate_preamble(&self.system, self.cp.log_blowup, &[claim], preamble)
+    validate_preamble_with_admission(
+      &self.system,
+      self.admission(),
+      self.cp.log_blowup,
+      &[claim],
+      preamble,
+      false,
+    )
   }
   /// Validate a single-shard normalized root preamble (`FixedRoot`), where
   /// each ROM width in `system` has exactly one `[0, end)` closure pair
@@ -303,8 +321,9 @@ impl VerifyingKey {
     claim: &[Val],
     preamble: &multi_stark::batch::BatchPreamble<GoldilocksBlake3V6Config>,
   ) -> Result<(), String> {
-    validate_preamble_with(
+    validate_preamble_with_admission(
       &self.system,
+      self.admission(),
       self.cp.log_blowup,
       &[claim],
       preamble,
@@ -316,7 +335,15 @@ impl VerifyingKey {
     claims: &[Vec<Val>],
     proof: &BatchProof,
   ) -> Result<(), String> {
-    verify(&self.system, self.cp.log_blowup, claims, proof)
+    verify_with_admission_and_htensor_cap(
+      &self.system,
+      Some(self.admission()),
+      self.cp.log_blowup,
+      claims,
+      proof,
+      false,
+      stark_key::security::DEFAULT_HTENSOR_CAP,
+    )
   }
   /// Verify a batch proof while enforcing that every active circuit's trace
   /// `log_degree` in every shard header and shard proof is `<= max_log_degree`.
@@ -345,7 +372,15 @@ impl VerifyingKey {
     claims: &[Vec<Val>],
     proof: &BatchProof,
   ) -> Result<(), String> {
-    verify_with(&self.system, self.cp.log_blowup, claims, proof, true)
+    verify_with_admission_and_htensor_cap(
+      &self.system,
+      Some(self.admission()),
+      self.cp.log_blowup,
+      claims,
+      proof,
+      true,
+      stark_key::security::DEFAULT_HTENSOR_CAP,
+    )
   }
 }
 
@@ -418,59 +453,2628 @@ pub fn check_batch_max_log_degree(
 /// `Ix.Cert.MultiStark.Preamble`.
 pub const MAX_CLOSURE_PAIRS: usize = 65536;
 
-/// Extract the ROM payload width from a segmented `<ROM:w>` circuit's
-/// `MEMSEG = 16` lookup (`args = [Const(16), Const(w), ...]`).
-pub fn circuit_memseg_width(circuit: &Circuit<Val>) -> Option<u64> {
-  use multi_stark::graph::Node;
-  for lookup in &circuit.graph.lookups {
-    if lookup.args.len() == 3 {
-      let ch = circuit.graph.nodes.get(lookup.args[0].0 as usize);
-      let w = circuit.graph.nodes.get(lookup.args[1].0 as usize);
-      if let (Some(Node::Const(c)), Some(Node::Const(width))) = (ch, w)
-        && *c == Val::from_u64(MEMSEG)
+/// Canonical Goldilocks prime `p = 2^64 - 2^32 + 1`.
+const GOLDILOCKS_P: u64 = Val::ORDER_U64;
+const GOLDILOCKS_P_MINUS_1: u64 = GOLDILOCKS_P - 1;
+
+#[inline]
+fn gf_add(a: u64, b: u64) -> u64 {
+  (Val::from_u64(a) + Val::from_u64(b)).as_canonical_u64()
+}
+
+#[inline]
+fn gf_mul(a: u64, b: u64) -> u64 {
+  (Val::from_u64(a) * Val::from_u64(b)).as_canonical_u64()
+}
+
+#[inline]
+fn gf_neg(a: u64) -> u64 {
+  if a == 0 { 0 } else { GOLDILOCKS_P - a }
+}
+
+/// Canonical affine linear form `c + Σ coeff * var(key)` over `Main` variables,
+/// where `key = col * 2 + (offset == Next)`. Sorted by `key` with nonzero
+/// canonical coefficients `< p`. Exact mirror of
+/// `Ix.Cert.MultiStark.AdmissionSpec.Affine`.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+struct Affine {
+  c: u64,
+  terms: Vec<(u64, u64)>,
+}
+
+impl Affine {
+  fn constant(c: u64) -> Self {
+    Self { c: c % GOLDILOCKS_P, terms: Vec::new() }
+  }
+
+  fn main_cur(col: u32) -> Self {
+    Self { c: 0, terms: vec![(u64::from(col) * 2, 1)] }
+  }
+
+  fn main_next(col: u32) -> Self {
+    Self { c: 0, terms: vec![(u64::from(col) * 2 + 1, 1)] }
+  }
+
+  fn neg(&self) -> Self {
+    Self {
+      c: gf_neg(self.c),
+      terms: self.terms.iter().map(|&(k, v)| (k, gf_neg(v))).collect(),
+    }
+  }
+
+  fn scale(&self, s: u64) -> Self {
+    if s == 0 {
+      return Self::constant(0);
+    }
+    if s == 1 {
+      return self.clone();
+    }
+    Self {
+      c: gf_mul(self.c, s),
+      terms: self.terms.iter().map(|&(k, v)| (k, gf_mul(v, s))).collect(),
+    }
+  }
+
+  fn add(&self, other: &Self) -> Self {
+    let mut terms = Vec::with_capacity(self.terms.len() + other.terms.len());
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < self.terms.len() && j < other.terms.len() {
+      let (ka, va) = self.terms[i];
+      let (kb, vb) = other.terms[j];
+      if ka < kb {
+        terms.push((ka, va));
+        i += 1;
+      } else if kb < ka {
+        terms.push((kb, vb));
+        j += 1;
+      } else {
+        let s = gf_add(va, vb);
+        if s != 0 {
+          terms.push((ka, s));
+        }
+        i += 1;
+        j += 1;
+      }
+    }
+    terms.extend_from_slice(&self.terms[i..]);
+    terms.extend_from_slice(&other.terms[j..]);
+    Self { c: gf_add(self.c, other.c), terms }
+  }
+
+  fn sub(&self, other: &Self) -> Self {
+    let mut terms = Vec::with_capacity(self.terms.len() + other.terms.len());
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < self.terms.len() && j < other.terms.len() {
+      let (ka, va) = self.terms[i];
+      let (kb, vb) = other.terms[j];
+      if ka < kb {
+        terms.push((ka, va));
+        i += 1;
+      } else if kb < ka {
+        terms.push((kb, gf_neg(vb)));
+        j += 1;
+      } else {
+        let s = gf_add(va, gf_neg(vb));
+        if s != 0 {
+          terms.push((ka, s));
+        }
+        i += 1;
+        j += 1;
+      }
+    }
+    terms.extend_from_slice(&self.terms[i..]);
+    for &(kb, vb) in &other.terms[j..] {
+      terms.push((kb, gf_neg(vb)));
+    }
+    Self { c: gf_add(self.c, gf_neg(other.c)), terms }
+  }
+
+  #[inline]
+  fn as_const(&self) -> Option<u64> {
+    if self.terms.is_empty() { Some(self.c) } else { None }
+  }
+
+  #[inline]
+  fn is_cur_only(&self) -> bool {
+    self.terms.iter().all(|&(k, _)| k % 2 == 0)
+  }
+
+  /// Check `self == target` or `self == -target`.
+  fn eq_up_to_sign(&self, target: &Self) -> bool {
+    self == target || *self == target.neg()
+  }
+}
+
+/// Extract `col.index` if `nodes[idx]` is `Node::Neg(Node::Var(Main, Current, col))`.
+fn neg_main_cur_col(
+  nodes: &[multi_stark::graph::Node<Val>],
+  idx: usize,
+) -> Option<u32> {
+  use multi_stark::{
+    expr::{RowOffset, Source as Column},
+    graph::Node,
+  };
+  match nodes.get(idx) {
+    Some(Node::Neg(inner)) => match nodes.get(inner.0 as usize) {
+      Some(Node::Var(col))
+        if col.source == Column::Main && col.offset == RowOffset::Current =>
       {
-        return Some(width.as_canonical_u64());
+        Some(col.index)
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// Compute `Option<Affine>` for every node in topological order.
+/// When `allow_next == false`, only `Var(Main, Current, _)` is affine;
+/// when `allow_next == true`, `Var(Main, Next, _)` is also affine.
+fn compute_affines(
+  nodes: &[multi_stark::graph::Node<Val>],
+  allow_next: bool,
+) -> Vec<Option<Affine>> {
+  use multi_stark::{
+    expr::{RowOffset, Source as Column},
+    graph::Node,
+  };
+  let mut out: Vec<Option<Affine>> = Vec::with_capacity(nodes.len());
+  for (i, node) in nodes.iter().enumerate() {
+    let a = match *node {
+      Node::Const(c) => Some(Affine::constant(c.as_canonical_u64())),
+      Node::Var(col) if col.source == Column::Main => match col.offset {
+        RowOffset::Current => Some(Affine::main_cur(col.index)),
+        RowOffset::Next if allow_next => Some(Affine::main_next(col.index)),
+        _ => None,
+      },
+      Node::Neg(x) if (x.0 as usize) < i => {
+        out[x.0 as usize].as_ref().map(Affine::neg)
+      },
+      Node::Add(x, y) if (x.0 as usize) < i && (y.0 as usize) < i => out
+        [x.0 as usize]
+        .as_ref()
+        .zip(out[y.0 as usize].as_ref())
+        .map(|(l, r)| l.add(r)),
+      Node::Sub(x, y) if (x.0 as usize) < i && (y.0 as usize) < i => out
+        [x.0 as usize]
+        .as_ref()
+        .zip(out[y.0 as usize].as_ref())
+        .map(|(l, r)| l.sub(r)),
+      Node::Mul(x, y) if (x.0 as usize) < i && (y.0 as usize) < i => {
+        match (out[x.0 as usize].as_ref(), out[y.0 as usize].as_ref()) {
+          (Some(l), Some(r)) => {
+            if let Some(c) = l.as_const() {
+              Some(r.scale(c))
+            } else {
+              r.as_const().map(|c| l.scale(c))
+            }
+          },
+          _ => None,
+        }
+      },
+      _ => None,
+    };
+    out.push(a);
+  }
+  out
+}
+
+/// Decompose `nodes[id]` along `Node::Mul` into `(is_transition_count, affine_factors)`.
+/// Returns `false` if any leaf factor is neither `Node::IsTransition` nor affine.
+fn collect_mul_factors_ext(
+  nodes: &[multi_stark::graph::Node<Val>],
+  id: usize,
+  affs: &[Option<Affine>],
+  trans_count: &mut usize,
+  factors: &mut Vec<Affine>,
+) -> bool {
+  use multi_stark::graph::Node;
+  if let Some(Some(a)) = affs.get(id) {
+    factors.push(a.clone());
+    return true;
+  }
+  match nodes.get(id) {
+    Some(Node::IsTransition) => {
+      *trans_count += 1;
+      true
+    },
+    Some(Node::Mul(x, y)) => {
+      let (xi, yi) = (x.0 as usize, y.0 as usize);
+      if xi >= id || yi >= id {
+        return false;
+      }
+      collect_mul_factors_ext(nodes, xi, affs, trans_count, factors)
+        && collect_mul_factors_ext(nodes, yi, affs, trans_count, factors)
+    },
+    Some(Node::Neg(x)) => {
+      let xi = x.0 as usize;
+      if xi >= id {
+        return false;
+      }
+      collect_mul_factors_ext(nodes, xi, affs, trans_count, factors)
+    },
+    _ => false,
+  }
+}
+
+/// Check whether `zero_factors` contains an equation matching
+/// `(req_trans, [±req_a, ±req_b])`.
+fn has_zero_eq(
+  zero_factors: &[(usize, Vec<Affine>)],
+  req_trans: usize,
+  req_a: &Affine,
+  req_b: &Affine,
+) -> bool {
+  zero_factors.iter().any(|(tc, fs)| {
+    *tc == req_trans
+      && fs.len() == 2
+      && ((fs[0].eq_up_to_sign(req_a) && fs[1].eq_up_to_sign(req_b))
+        || (fs[0].eq_up_to_sign(req_b) && fs[1].eq_up_to_sign(req_a)))
+  })
+}
+
+/// Extract the ROM payload width from a **strictly canonical segmented `<ROM:w>`**
+/// circuit matching `crates/aiur/src/trace/stark/rom.rs:143-290` AND
+/// `Ix.Cert.MultiStark.AdmissionSpec.circuitMemsegWidth?` EXACTLY:
+/// - `preprocessed_height == 0` and `preprocessed_width == 0`,
+/// - `lanes ∈ {1, rom_lanes(w)}`, `main_width == 1 + lanes * (w + 2)` (`3 + w`
+///   for scalar `lanes == 1`), `lookups.len() == lanes + 2`,
+/// - exact `lanes` `ROM = 2` pulls (`mult = -count_l`,
+///   `args = [2, w, addr + l, payload_l...]`),
+/// - exact paired `MEMSEG = 16` push (`mult = active_0`, `args = [16, w, addr]`)
+///   and pull (`mult = -active_0`, `args = [16, w, addr + 1]` for scalar or
+///   `[16, w, base_addr + Σ active_l]` for vectorized — rejecting self-cancelling
+///   `addr` vs `addr`!),
+/// - exact AIR `zeros`:
+///   - `active_l * (active_l - 1) = 0` for every lane `l`,
+///   - `count_l * (1 - active_l) = 0` for every lane `l`,
+///   - intra-row prefix `active_{l+1} * (1 - active_l) = 0` for `l < lanes - 1`,
+///   - inter-row prefix `IsTransition * active_0' * (active_{lanes-1} - 1) = 0`,
+///   - inter-row address step `IsTransition * active_0' * (addr' - addr - lanes) = 0`.
+pub fn circuit_memseg_width(circuit: &Circuit<Val>) -> Option<u64> {
+  if circuit.preprocessed_height != 0
+    || circuit.preprocessed_width != 0
+    || circuit.graph.lookups.len() < 3
+  {
+    return None;
+  }
+  let nodes = &circuit.graph.nodes;
+  let affs = compute_affines(nodes, true);
+
+  // Find candidate payload width `w` from a `MEMSEG = 16` lookup.
+  let mut candidate_w: Option<u64> = None;
+  for lk in &circuit.graph.lookups {
+    if lk.args.len() == 3 {
+      let ch = affs
+        .get(lk.args[0].0 as usize)
+        .and_then(|o| o.as_ref())
+        .and_then(Affine::as_const);
+      let w = affs
+        .get(lk.args[1].0 as usize)
+        .and_then(|o| o.as_ref())
+        .and_then(Affine::as_const);
+      if ch == Some(MEMSEG)
+        && let Some(wv) = w
+      {
+        candidate_w = Some(wv);
+        break;
       }
     }
   }
-  None
+  let w_val = candidate_w?;
+  let w_usize = usize::try_from(w_val).ok()?;
+  let num_lookups = circuit.graph.lookups.len();
+  let lanes = num_lookups.checked_sub(2)?;
+  if lanes != 1 && lanes != rom_lanes(w_usize) {
+    return None;
+  }
+  let stride = w_usize.checked_add(2)?;
+  let expected_main_width =
+    lanes.checked_mul(stride).and_then(|n| n.checked_add(1))?;
+  if circuit.main_width != expected_main_width {
+    return None;
+  }
+
+  let one = Affine::constant(1);
+  let rom_ch = Affine::constant(ROM);
+  let memseg_ch = Affine::constant(MEMSEG);
+  let w_aff = Affine::constant(w_val);
+
+  // Helper to check a lookup's (mult, args) against expected affines.
+  let lookup_matches = |lk: &Lookup<multi_stark::graph::NodeId>,
+                        exp_mult: &Affine,
+                        exp_args: &[Affine]|
+   -> bool {
+    if lk.args.len() != exp_args.len() {
+      return false;
+    }
+    if affs.get(lk.multiplicity.0 as usize).and_then(|o| o.as_ref())
+      != Some(exp_mult)
+    {
+      return false;
+    }
+    lk.args.iter().zip(exp_args).all(|(id, exp)| {
+      affs.get(id.0 as usize).and_then(|o| o.as_ref()) == Some(exp)
+    })
+  };
+
+  // Decompose `zeros` once for AIR constraint matching.
+  let mut zero_factors: Vec<(usize, Vec<Affine>)> =
+    Vec::with_capacity(circuit.graph.zeros.len());
+  for z in &circuit.graph.zeros {
+    let mut tc = 0usize;
+    let mut fs = Vec::new();
+    if collect_mul_factors_ext(nodes, z.0 as usize, &affs, &mut tc, &mut fs) {
+      zero_factors.push((tc, fs));
+    }
+  }
+
+  let mut matched_lookups = vec![false; num_lookups];
+  let mut match_one = |exp_mult: &Affine, exp_args: &[Affine]| -> bool {
+    for (i, lk) in circuit.graph.lookups.iter().enumerate() {
+      if !matched_lookups[i] && lookup_matches(lk, exp_mult, exp_args) {
+        matched_lookups[i] = true;
+        return true;
+      }
+    }
+    false
+  };
+
+  if lanes == 1 {
+    // Scalar layout: col 0 = count, col 1 = active, col 2 = addr, cols 3..3+w = payload.
+    let count = Affine::main_cur(0);
+    let active = Affine::main_cur(1);
+    let addr = Affine::main_cur(2);
+    let active_next = Affine::main_next(1);
+    let addr_next = Affine::main_next(2);
+
+    // 1. ROM pull
+    let mut rom_args = Vec::with_capacity(3 + w_usize);
+    rom_args.push(rom_ch);
+    rom_args.push(w_aff.clone());
+    rom_args.push(addr.clone());
+    for j in 0..w_usize {
+      rom_args.push(Affine::main_cur(u32::try_from(3 + j).ok()?));
+    }
+    if !match_one(&count.neg(), &rom_args) {
+      return None;
+    }
+    // 2. MEMSEG push (+active, [16, w, addr]) & pull (-active, [16, w, addr + 1])
+    if !match_one(&active, &[memseg_ch.clone(), w_aff.clone(), addr.clone()]) {
+      return None;
+    }
+    if !match_one(&active.neg(), &[memseg_ch, w_aff, addr.add(&one)]) {
+      return None;
+    }
+    // 3. Exact 4 scalar AIR constraints (`rom.rs:159-164`)
+    if !has_zero_eq(&zero_factors, 0, &active, &active.sub(&one)) {
+      return None;
+    }
+    if !has_zero_eq(&zero_factors, 0, &count, &one.sub(&active)) {
+      return None;
+    }
+    if !has_zero_eq(&zero_factors, 1, &active_next, &active.sub(&one)) {
+      return None;
+    }
+    let addr_step = addr_next.sub(&addr).sub(&one);
+    if !has_zero_eq(&zero_factors, 1, &active_next, &addr_step) {
+      return None;
+    }
+    return Some(w_val);
+  }
+
+  // Vectorized K-lane layout (`rom.rs:198-277`):
+  // col 0 = base_addr, lane l has count = 1 + l*stride, active = 1 + l*stride + 1,
+  // payload = 1 + l*stride + 2 .. + w.
+  let base_addr = Affine::main_cur(0);
+  let base_addr_next = Affine::main_next(0);
+  let count_col = |l: usize| u32::try_from(1 + l * stride).ok();
+  let active_col = |l: usize| u32::try_from(1 + l * stride + 1).ok();
+
+  // 1. K ROM pulls
+  for l in 0..lanes {
+    let c_col = count_col(l)?;
+    let lane_addr = if l == 0 {
+      base_addr.clone()
+    } else {
+      base_addr.add(&Affine::constant(l as u64))
+    };
+    let mut rom_args = Vec::with_capacity(3 + w_usize);
+    rom_args.push(rom_ch.clone());
+    rom_args.push(w_aff.clone());
+    rom_args.push(lane_addr);
+    for j in 0..w_usize {
+      let p_col = u32::try_from(1 + l * stride + 2 + j).ok()?;
+      rom_args.push(Affine::main_cur(p_col));
+    }
+    if !match_one(&Affine::main_cur(c_col).neg(), &rom_args) {
+      return None;
+    }
+  }
+
+  // 2. MEMSEG push (+active_0, [16, w, base_addr]) &
+  //    MEMSEG pull (-active_0, [16, w, base_addr + Σ active_l])
+  let active_0_col = active_col(0)?;
+  let active_0 = Affine::main_cur(active_0_col);
+  let active_0_next = Affine::main_next(active_0_col);
+  let mut end_addr = base_addr.clone();
+  for l in 0..lanes {
+    end_addr = end_addr.add(&Affine::main_cur(active_col(l)?));
+  }
+  if !match_one(
+    &active_0,
+    &[memseg_ch.clone(), w_aff.clone(), base_addr.clone()],
+  ) {
+    return None;
+  }
+  if !match_one(&active_0.neg(), &[memseg_ch, w_aff, end_addr]) {
+    return None;
+  }
+
+  // 3. Exact 3*K + 1 vectorized AIR constraints (`rom.rs:215-238`)
+  for l in 0..lanes {
+    let c_aff = Affine::main_cur(count_col(l)?);
+    let a_aff = Affine::main_cur(active_col(l)?);
+    if !has_zero_eq(&zero_factors, 0, &a_aff, &a_aff.sub(&one)) {
+      return None;
+    }
+    if !has_zero_eq(&zero_factors, 0, &c_aff, &one.sub(&a_aff)) {
+      return None;
+    }
+  }
+  for l in 0..(lanes - 1) {
+    let cur = Affine::main_cur(active_col(l)?);
+    let nxt = Affine::main_cur(active_col(l + 1)?);
+    if !has_zero_eq(&zero_factors, 0, &nxt, &one.sub(&cur)) {
+      return None;
+    }
+  }
+  let last_active = Affine::main_cur(active_col(lanes - 1)?);
+  if !has_zero_eq(&zero_factors, 1, &active_0_next, &last_active.sub(&one)) {
+    return None;
+  }
+  let base_step =
+    base_addr_next.sub(&base_addr).sub(&Affine::constant(lanes as u64));
+  if !has_zero_eq(&zero_factors, 1, &active_0_next, &base_step) {
+    return None;
+  }
+  Some(w_val)
 }
 
-/// Extract the ROM payload width from a `<ROM:w>` circuit, either segmented
-/// (via its `MEMSEG = 16` lookup) or unsegmented (no preprocessed table,
-/// non-empty lookups, and every lookup is a `ROM = 2` pull with `3 + w`
-/// arguments for the same width `w`).
-pub(crate) fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
-  if let Some(w) = circuit_memseg_width(circuit) {
+/// Fast interned boolean/non-negative affine prover over a circuit's `zeros`
+/// (exact mirror of `Ix.Cert.MultiStark.AdmissionSpec.BoolAnalysis`).
+///
+/// Every expression proven by `is_proven_bool_aff` is mathematically guaranteed
+/// to evaluate in `{0, 1}` on every row satisfying `circuit.graph.zeros`;
+/// every expression proven by `is_proven_nonneg_send` is guaranteed to evaluate
+/// in `[0, M]` for `M <= nodes.len() + main_width << p` (never negative / never
+/// `p - count`).
+struct BoolAnalysis {
+  intern_map: rustc_hash::FxHashMap<Affine, usize>,
+  affs: Vec<Affine>,
+  is_bool: Vec<bool>,
+  multi_bool_ids: Vec<usize>,
+  zero_vars: rustc_hash::FxHashSet<u32>,
+  var_bool: rustc_hash::FxHashSet<u32>,
+  var_le: rustc_hash::FxHashMap<u32, rustc_hash::FxHashSet<u32>>,
+  zwo_cols: rustc_hash::FxHashMap<u32, rustc_hash::FxHashSet<u32>>,
+  var_anc: rustc_hash::FxHashMap<u32, Vec<usize>>,
+  le_edges: rustc_hash::FxHashMap<usize, Vec<usize>>,
+  var_pos_sums: rustc_hash::FxHashMap<u32, Vec<usize>>,
+  disj_adj: Vec<Vec<usize>>,
+  prod_set: rustc_hash::FxHashSet<(usize, usize)>,
+  gate_vars: Vec<u32>,
+  gated_cache: std::cell::RefCell<rustc_hash::FxHashMap<u32, BoolAnalysis>>,
+  nonneg_bound_cache:
+    std::cell::RefCell<rustc_hash::FxHashMap<usize, Option<u64>>>,
+}
+
+impl BoolAnalysis {
+  fn build(
+    nodes: &[multi_stark::graph::Node<Val>],
+    zeros: &[multi_stark::graph::NodeId],
+    node_affs: &[Option<Affine>],
+  ) -> Self {
+    Self::build_inner(nodes, zeros, node_affs, None)
+  }
+
+  fn build_inner(
+    nodes: &[multi_stark::graph::Node<Val>],
+    zeros: &[multi_stark::graph::NodeId],
+    node_affs: &[Option<Affine>],
+    assumed_one: Option<u32>,
+  ) -> Self {
+    use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+    use std::collections::VecDeque;
+
+    let mut intern_map: HashMap<Affine, usize> = HashMap::default();
+    let mut affs: Vec<Affine> = Vec::new();
+    let mut is_bool: Vec<bool> = Vec::new();
+    let intern = |a: Affine,
+                  map: &mut HashMap<Affine, usize>,
+                  vec: &mut Vec<Affine>,
+                  ib: &mut Vec<bool>|
+     -> usize {
+      if let Some(&id) = map.get(&a) {
+        return id;
+      }
+      let id = vec.len();
+      map.insert(a.clone(), id);
+      vec.push(a);
+      ib.push(false);
+      id
+    };
+
+    let zero_id =
+      intern(Affine::constant(0), &mut intern_map, &mut affs, &mut is_bool);
+    let one = Affine::constant(1);
+    let one_id = intern(one.clone(), &mut intern_map, &mut affs, &mut is_bool);
+    is_bool[zero_id] = true;
+    is_bool[one_id] = true;
+
+    let is_single_var = |a: &Affine| -> Option<u32> {
+      if a.c == 0
+        && a.terms.len() == 1
+        && a.terms[0].0.is_multiple_of(2)
+        && (a.terms[0].1 == 1 || a.terms[0].1 == GOLDILOCKS_P_MINUS_1)
+      {
+        u32::try_from(a.terms[0].0 / 2).ok()
+      } else {
+        None
+      }
+    };
+    let is_one_minus_var = |a: &Affine| -> Option<u32> {
+      if a.terms.len() == 1
+        && a.terms[0].0.is_multiple_of(2)
+        && ((a.c == 1 && a.terms[0].1 == GOLDILOCKS_P_MINUS_1)
+          || (a.c == GOLDILOCKS_P_MINUS_1 && a.terms[0].1 == 1))
+      {
+        u32::try_from(a.terms[0].0 / 2).ok()
+      } else {
+        None
+      }
+    };
+
+    let mut zero_vars: HashSet<u32> = HashSet::default();
+    let mut prod_pairs: Vec<(usize, usize)> = Vec::new();
+    let mut prod_set: HashSet<(usize, usize)> = HashSet::default();
+    let mut triple_zeros: Vec<(usize, usize, usize)> = Vec::new();
+    let mut linear_zeros: Vec<Affine> = Vec::new();
+
+    let record_pair = |a: &Affine,
+                       b: &Affine,
+                       intern_map: &mut HashMap<Affine, usize>,
+                       affs: &mut Vec<Affine>,
+                       is_bool: &mut Vec<bool>,
+                       zero_vars: &mut HashSet<u32>,
+                       prod_pairs: &mut Vec<(usize, usize)>,
+                       prod_set: &mut HashSet<(usize, usize)>|
+     -> bool {
+      let mut added = false;
+      if (a == b || *a == b.neg())
+        && let Some(v) = is_single_var(a)
+      {
+        added |= zero_vars.insert(v);
+      }
+      // Check boolean patterns `a * (a - 1) = 0`, `a * (1 - a) = 0`, etc.
+      let mut mark_bool = |x: Affine| {
+        let id = intern(x, intern_map, affs, is_bool);
+        if !is_bool[id] {
+          is_bool[id] = true;
+          added = true;
+        }
+      };
+      if *b == a.sub(&one) {
+        mark_bool(a.clone());
+        mark_bool(one.sub(a));
+      } else if *a == b.sub(&one) {
+        mark_bool(b.clone());
+        mark_bool(one.sub(b));
+      } else if a.add(b) == one {
+        mark_bool(a.clone());
+        mark_bool(b.clone());
+      } else if *b == a.add(&one) {
+        let na = a.neg();
+        mark_bool(na.clone());
+        mark_bool(one.sub(&na));
+      } else if *a == b.add(&one) {
+        let nb = b.neg();
+        mark_bool(nb.clone());
+        mark_bool(one.sub(&nb));
+      } else if a.add(b) == one.neg() {
+        mark_bool(a.neg());
+        mark_bool(b.neg());
+      }
+      let aid = intern(a.clone(), intern_map, affs, is_bool);
+      let bid = intern(b.clone(), intern_map, affs, is_bool);
+      if prod_set.insert((aid, bid)) {
+        prod_pairs.push((aid, bid));
+        added = true;
+      }
+      if prod_set.insert((bid, aid)) {
+        prod_pairs.push((bid, aid));
+        added = true;
+      }
+      added
+    };
+
+    for z in zeros {
+      let mut tc = 0usize;
+      let mut fs = Vec::new();
+      if collect_mul_factors_ext(
+        nodes,
+        z.0 as usize,
+        node_affs,
+        &mut tc,
+        &mut fs,
+      ) && tc == 0
+        && fs.iter().all(Affine::is_cur_only)
+      {
+        if fs.len() == 1 {
+          if let Some(v) = is_single_var(&fs[0]) {
+            zero_vars.insert(v);
+          } else if !fs[0].terms.is_empty() {
+            linear_zeros.push(fs[0].clone());
+          }
+        } else if fs.len() == 2 {
+          record_pair(
+            &fs[0],
+            &fs[1],
+            &mut intern_map,
+            &mut affs,
+            &mut is_bool,
+            &mut zero_vars,
+            &mut prod_pairs,
+            &mut prod_set,
+          );
+        } else if fs.len() == 3 {
+          let mut lifted = false;
+          if let Some(s) = assumed_one {
+            for (sf, af, bf) in [
+              (&fs[0], &fs[1], &fs[2]),
+              (&fs[1], &fs[0], &fs[2]),
+              (&fs[2], &fs[0], &fs[1]),
+            ] {
+              if is_single_var(sf) == Some(s) {
+                record_pair(
+                  af,
+                  bf,
+                  &mut intern_map,
+                  &mut affs,
+                  &mut is_bool,
+                  &mut zero_vars,
+                  &mut prod_pairs,
+                  &mut prod_set,
+                );
+                lifted = true;
+                break;
+              }
+            }
+          }
+          if !lifted {
+            let i0 =
+              intern(fs[0].clone(), &mut intern_map, &mut affs, &mut is_bool);
+            let i1 =
+              intern(fs[1].clone(), &mut intern_map, &mut affs, &mut is_bool);
+            let i2 =
+              intern(fs[2].clone(), &mut intern_map, &mut affs, &mut is_bool);
+            triple_zeros.push((i0, i1, i2));
+          }
+        }
+      }
+    }
+
+    // Track `le_edges`: `u -> {v}` meaning `u = 1 => v = 1` (for boolean `u, v`).
+    let mut le_edges: HashMap<usize, HashSet<usize>> = HashMap::default();
+    let mut zwo_cols: HashMap<u32, HashSet<u32>> = HashMap::default();
+
+    prod_pairs
+      .sort_by_key(|&(pi, qi)| affs[pi].terms.len() + affs[qi].terms.len());
+
+    let drop_zero_vars_cow =
+      |a: &Affine, zvars: &HashSet<u32>| -> Option<Affine> {
+        if zvars.is_empty()
+          || !a.terms.iter().any(|&(k, _)| {
+            k % 2 == 0
+              && u32::try_from(k / 2).is_ok_and(|col| zvars.contains(&col))
+          })
+        {
+          return None;
+        }
+        Some(Affine {
+          c: a.c,
+          terms: a
+            .terms
+            .iter()
+            .copied()
+            .filter(|&(k, _)| {
+              !(k % 2 == 0
+                && u32::try_from(k / 2).is_ok_and(|col| zvars.contains(&col)))
+            })
+            .collect(),
+        })
+      };
+    let extract_zero_vars = |d: &Affine,
+                             intern_map: &HashMap<Affine, usize>,
+                             is_bool: &[bool],
+                             zero_vars: &mut HashSet<u32>|
+     -> bool {
+      if d.c != 0
+        || d.terms.is_empty()
+        || (d.terms.len() as u64) >= GOLDILOCKS_P
+      {
+        return false;
+      }
+      if let Some(v) = is_single_var(d) {
+        return zero_vars.insert(v);
+      }
+      let c0 = d.terms[0].1;
+      if c0 != 1 && c0 != GOLDILOCKS_P_MINUS_1 {
+        return false;
+      }
+      let mut cols = Vec::with_capacity(d.terms.len());
+      for &(k, coeff) in &d.terms {
+        if k % 2 != 0 || coeff != c0 {
+          return false;
+        }
+        let Ok(col) = u32::try_from(k / 2) else {
+          return false;
+        };
+        if !intern_map
+          .get(&Affine::main_cur(col))
+          .is_some_and(|&id| is_bool[id])
+        {
+          return false;
+        }
+        cols.push(col);
+      }
+      let mut added = false;
+      for col in cols {
+        added |= zero_vars.insert(col);
+      }
+      added
+    };
+
+    let base_prod_len = prod_pairs.len();
+    let base_aff_len = affs.len();
+    let mut prev_zero_len = 0usize;
+    let mut prev_bool_count = 0usize;
+    let mut changed = true;
+    let mut iters = 0usize;
+    while changed && iters < 128 {
+      changed = false;
+      iters += 1;
+
+      // 0. Discover zero-forced variables from self-annihilating boolean sums
+      //    `±(x_1 + ... + x_m) * (x_1 + ... + x_m) = 0` and uniform-sign boolean
+      //    linear zeros `±(x_1 + ... + x_m) = 0` (top-level analysis only; under
+      //    `assumed_one = Some(s)` inactive sibling selectors already vanish via
+      //    `zwo_cols` without re-projecting the whole group's `prod_pairs`).
+      let cur_bool_count = is_bool.iter().filter(|&&b| b).count();
+      if assumed_one.is_none()
+        && (iters == 1
+          || cur_bool_count > prev_bool_count
+          || zero_vars.len() > prev_zero_len)
+      {
+        prev_bool_count = cur_bool_count;
+        let mut z_changed = true;
+        while z_changed {
+          z_changed = false;
+          for &(pi, qi) in &prod_pairs[..base_prod_len] {
+            if pi > qi {
+              continue;
+            }
+            let da_opt = drop_zero_vars_cow(&affs[pi], &zero_vars);
+            let db_opt = drop_zero_vars_cow(&affs[qi], &zero_vars);
+            let da = da_opt.as_ref().unwrap_or(&affs[pi]);
+            let db = db_opt.as_ref().unwrap_or(&affs[qi]);
+            if da.eq_up_to_sign(db)
+              && extract_zero_vars(da, &intern_map, &is_bool, &mut zero_vars)
+            {
+              z_changed = true;
+              changed = true;
+            }
+          }
+          for lz in &linear_zeros {
+            let dlz_opt = drop_zero_vars_cow(lz, &zero_vars);
+            let dlz = dlz_opt.as_ref().unwrap_or(lz);
+            if extract_zero_vars(dlz, &intern_map, &is_bool, &mut zero_vars) {
+              z_changed = true;
+              changed = true;
+            }
+          }
+        }
+      }
+
+      // 0b. Project original `prod_pairs` and `is_bool` through newly discovered
+      //     `zero_vars` (top-level only, when `zero_vars` actually grew).
+      if assumed_one.is_none() && zero_vars.len() > prev_zero_len {
+        prev_zero_len = zero_vars.len();
+        let mut dropped_pairs: Vec<(Affine, Affine)> = Vec::new();
+        for &(pi, qi) in &prod_pairs[..base_prod_len] {
+          if pi > qi {
+            continue;
+          }
+          let da_opt = drop_zero_vars_cow(&affs[pi], &zero_vars);
+          let db_opt = drop_zero_vars_cow(&affs[qi], &zero_vars);
+          if da_opt.is_none() && db_opt.is_none() {
+            continue;
+          }
+          let da = da_opt.as_ref().unwrap_or(&affs[pi]);
+          let db = db_opt.as_ref().unwrap_or(&affs[qi]);
+          if da.terms.is_empty() || db.terms.is_empty() {
+            continue;
+          }
+          let already = intern_map
+            .get(da)
+            .zip(intern_map.get(db))
+            .is_some_and(|(&aid, &bid)| prod_set.contains(&(aid, bid)));
+          if !already {
+            dropped_pairs.push((da.clone(), db.clone()));
+          }
+        }
+        if !dropped_pairs.is_empty() {
+          for (a, b) in dropped_pairs {
+            changed |= record_pair(
+              &a,
+              &b,
+              &mut intern_map,
+              &mut affs,
+              &mut is_bool,
+              &mut zero_vars,
+              &mut prod_pairs,
+              &mut prod_set,
+            );
+          }
+        }
+        let mut dropped_bools: Vec<Affine> = Vec::new();
+        for id in 0..base_aff_len {
+          if !is_bool[id] {
+            continue;
+          }
+          if let Some(da) = drop_zero_vars_cow(&affs[id], &zero_vars)
+            && !intern_map.get(&da).is_some_and(|&did| is_bool[did])
+          {
+            dropped_bools.push(da);
+          }
+        }
+        for da in dropped_bools {
+          let did = intern(da, &mut intern_map, &mut affs, &mut is_bool);
+          if !is_bool[did] {
+            is_bool[did] = true;
+            changed = true;
+          }
+        }
+      }
+
+      for &(pi, qi) in &prod_pairs {
+        if let (Some(s), Some(c)) =
+          (is_one_minus_var(&affs[pi]), is_single_var(&affs[qi]))
+        {
+          zwo_cols.entry(s).or_default().insert(c);
+        }
+      }
+      // Transitive closure of `zwo_cols`: `(1 - s) * p = 0` and `(1 - p) * c = 0`
+      // imply `s = 0 => p = 0 => c = 0`, so `c` also vanishes at `s = 0`.
+      let zwo_snap: Vec<(u32, Vec<u32>)> = zwo_cols
+        .iter()
+        .map(|(&s, cs)| (s, cs.iter().copied().collect()))
+        .collect();
+      for (s, ps) in &zwo_snap {
+        for &p in ps {
+          if let Some(grandchildren) = zwo_cols.get(&p).cloned() {
+            let entry = zwo_cols.entry(*s).or_default();
+            for gc in grandchildren {
+              if entry.insert(gc) {
+                changed = true;
+              }
+            }
+          }
+        }
+      }
+
+      // 1. Lift gated 3-factor zeros `s * a * b = 0` when `a` or `b` vanishes at `s = 0`.
+      let mut new_pairs: Vec<(Affine, Affine)> = Vec::new();
+      for &(i0, i1, i2) in &triple_zeros {
+        for (si, ai, bi) in [(i0, i1, i2), (i1, i0, i2), (i2, i0, i1)] {
+          if let Some(s) = is_single_var(&affs[si]) {
+            let s_id_ok = intern_map
+              .get(&Affine::main_cur(s))
+              .is_some_and(|&sid| is_bool[sid]);
+            if s_id_ok && !prod_set.contains(&(ai, bi)) {
+              let zset = zwo_cols.get(&s);
+              let zwo = |e: &Affine| -> bool {
+                e.c == 0
+                  && e.terms.iter().all(|&(k, _)| {
+                    k % 2 == 0
+                      && u32::try_from(k / 2).is_ok_and(|col| {
+                        col == s
+                          || zero_vars.contains(&col)
+                          || zset.is_some_and(|zs| zs.contains(&col))
+                      })
+                  })
+              };
+              if zwo(&affs[ai]) || zwo(&affs[bi]) {
+                new_pairs.push((affs[ai].clone(), affs[bi].clone()));
+              }
+            }
+          }
+        }
+      }
+
+      // 1b. Lift linear branch-sum equalities `L = 0` (`fs.len() == 1`):
+      //     - `1 - Σ b_i = 0` (all `b_i ∈ bools`) => `Σ b_i = 1 ∈ bools` (pairwise disjoint).
+      //     - `s - Σ b_i = 0` (`s ∈ bools`, all `b_i ∈ bools`) => `Σ b_i = s ∈ bools`
+      //       (all `b_i` pairwise disjoint AND `b_i ≤ s`).
+      for lz in &linear_zeros {
+        let dlz_opt = drop_zero_vars_cow(lz, &zero_vars);
+        let dlz = dlz_opt.as_ref().unwrap_or(lz);
+        for cand in [dlz.clone(), dlz.neg()] {
+          if cand.c == 1
+            && cand.terms.len() >= 2
+            && cand.terms.iter().all(|&(k, coeff)| {
+              k % 2 == 0
+                && coeff == GOLDILOCKS_P_MINUS_1
+                && u32::try_from(k / 2).is_ok_and(|col| {
+                  intern_map
+                    .get(&Affine::main_cur(col))
+                    .is_some_and(|&id| is_bool[id])
+                })
+            })
+          {
+            let b = one.sub(&cand);
+            let bid = intern(b, &mut intern_map, &mut affs, &mut is_bool);
+            if !is_bool[bid] {
+              is_bool[bid] = true;
+              changed = true;
+            }
+          } else if cand.c == 0 && cand.terms.len() >= 2 {
+            let mut pos_single: Option<u32> = None;
+            let mut neg_cols: Vec<u32> = Vec::new();
+            let mut ok = true;
+            for &(k, coeff) in &cand.terms {
+              if k % 2 != 0 {
+                ok = false;
+                break;
+              }
+              let Ok(col) = u32::try_from(k / 2) else {
+                ok = false;
+                break;
+              };
+              if coeff == 1 {
+                if pos_single.is_some() {
+                  ok = false;
+                  break;
+                }
+                pos_single = Some(col);
+              } else if coeff == GOLDILOCKS_P_MINUS_1 {
+                neg_cols.push(col);
+              } else {
+                ok = false;
+                break;
+              }
+            }
+            if ok
+              && !neg_cols.is_empty()
+              && let Some(s) = pos_single
+            {
+              let sid_opt = intern_map
+                .get(&Affine::main_cur(s))
+                .copied()
+                .filter(|&id| is_bool[id]);
+              let all_neg_bool = neg_cols.iter().all(|&c| {
+                intern_map
+                  .get(&Affine::main_cur(c))
+                  .is_some_and(|&id| is_bool[id])
+              });
+              if let (Some(sid), true) = (sid_opt, all_neg_bool) {
+                let b = Affine::main_cur(s).sub(&cand);
+                let bid = intern(b, &mut intern_map, &mut affs, &mut is_bool);
+                if !is_bool[bid] {
+                  is_bool[bid] = true;
+                  changed = true;
+                }
+                if le_edges.entry(bid).or_default().insert(sid) {
+                  changed = true;
+                }
+                for &c in &neg_cols {
+                  if let Some(&cid) = intern_map.get(&Affine::main_cur(c))
+                    && le_edges.entry(cid).or_default().insert(sid)
+                  {
+                    changed = true;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 2. Boolean self-cancellation: `a * (±(1 - a) ± r) = 0 => a * r = 0`
+      //    when `a` has `c == 0`, `a ∈ bools`, and `r` strictly shrinks `q`.
+      for &(pi, qi) in &prod_pairs {
+        let qc = affs[qi].c;
+        if qc != 1 && qc != GOLDILOCKS_P_MINUS_1 {
+          continue;
+        }
+        let p_aff = &affs[pi];
+        if p_aff.c != 0 || p_aff.terms.is_empty() {
+          continue;
+        }
+        let p_pos = if is_bool[pi] {
+          Some(p_aff.clone())
+        } else {
+          let np = p_aff.neg();
+          if intern_map.get(&np).is_some_and(|&id| is_bool[id]) {
+            Some(np)
+          } else {
+            None
+          }
+        };
+        if let Some(pa) = p_pos {
+          let q_aff = &affs[qi];
+          let r = if qc == 1 {
+            one.sub(&pa).sub(q_aff)
+          } else {
+            one.sub(&pa).add(q_aff)
+          };
+          if r.c == 0
+            && !r.terms.is_empty()
+            && r.terms.len() < q_aff.terms.len()
+          {
+            let already = intern_map
+              .get(&pa)
+              .zip(intern_map.get(&r))
+              .is_some_and(|(&a_id, &r_id)| prod_set.contains(&(a_id, r_id)));
+            if !already {
+              new_pairs.push((pa, r));
+            }
+          }
+        }
+      }
+
+      // 2b. Product-zero term cancellation: if `p * q = 0` and `p * x_k = 0`
+      //     for one or more single-variable terms `x_k` of `q`, drop those
+      //     terms from `q` to obtain `p * q_red = 0`.
+      let mut zero_with_vars: HashMap<usize, HashSet<u32>> = HashMap::default();
+      for &(pi, qi) in &prod_pairs {
+        if let Some(col) = is_single_var(&affs[qi]) {
+          zero_with_vars.entry(pi).or_default().insert(col);
+        }
+      }
+      for &(pi, qi) in &prod_pairs {
+        if let Some(zcols) = zero_with_vars.get(&pi) {
+          let q_aff = &affs[qi];
+          let has_drop = q_aff.terms.iter().any(|&(k, _)| {
+            k % 2 == 0 && u32::try_from(k / 2).is_ok_and(|c| zcols.contains(&c))
+          });
+          if has_drop {
+            let terms: Vec<(u64, u64)> = q_aff
+              .terms
+              .iter()
+              .copied()
+              .filter(|&(k, _)| {
+                !(k % 2 == 0
+                  && u32::try_from(k / 2).is_ok_and(|c| zcols.contains(&c)))
+              })
+              .collect();
+            if !terms.is_empty() {
+              let q_red = Affine { c: q_aff.c, terms };
+              let already = intern_map
+                .get(&q_red)
+                .is_some_and(|&rid| prod_set.contains(&(pi, rid)));
+              if !already {
+                new_pairs.push((affs[pi].clone(), q_red));
+              }
+            }
+          }
+        }
+      }
+
+      // 2c. Exhaustive boolean sum rule: if `B = x_1 + ... + x_m` (`m >= 2`,
+      //     every `x_j` boolean) and `x_j * (B - 1) = 0` for every `x_j ∈ B`,
+      //     then `B ∈ {0, 1}` (if all `x_j = 0`, `B = 0`; if some `x_j = 1`,
+      //     `B - 1 = 0 => B = 1`).
+      let mut cand_sums: HashSet<usize> = HashSet::default();
+      for &(pi, qi) in &prod_pairs {
+        if is_single_var(&affs[pi]).is_some()
+          && (affs[qi].c == 1 || affs[qi].c == GOLDILOCKS_P_MINUS_1)
+          && affs[qi].terms.len() >= 2
+        {
+          cand_sums.insert(qi);
+        }
+      }
+      for qi in cand_sums {
+        let q_aff = &affs[qi];
+        let b_aff = if q_aff.c == GOLDILOCKS_P_MINUS_1 {
+          one.add(q_aff)
+        } else {
+          one.sub(q_aff)
+        };
+        if b_aff.c != 0
+          || b_aff.terms.len() < 2
+          || !b_aff.terms.iter().all(|&(k, coeff)| k % 2 == 0 && coeff == 1)
+        {
+          continue;
+        }
+        let already_bool =
+          intern_map.get(&b_aff).is_some_and(|&bid| is_bool[bid]);
+        if already_bool {
+          continue;
+        }
+        let all_ok = b_aff.terms.iter().all(|&(k, _)| {
+          u32::try_from(k / 2).is_ok_and(|col| {
+            let v_aff = Affine::main_cur(col);
+            let neg_v_aff = v_aff.neg();
+            let v_bool =
+              intern_map.get(&v_aff).is_some_and(|&vid| is_bool[vid]);
+            let hits_q = intern_map
+              .get(&v_aff)
+              .is_some_and(|&vid| prod_set.contains(&(vid, qi)))
+              || intern_map
+                .get(&neg_v_aff)
+                .is_some_and(|&vid| prod_set.contains(&(vid, qi)));
+            v_bool && hits_q
+          })
+        });
+        if all_ok {
+          let bid =
+            intern(b_aff.clone(), &mut intern_map, &mut affs, &mut is_bool);
+          if !is_bool[bid] {
+            is_bool[bid] = true;
+            changed = true;
+          }
+          for &(k, _) in &b_aff.terms {
+            if let Ok(col) = u32::try_from(k / 2)
+              && let Some(&vid) = intern_map.get(&Affine::main_cur(col))
+              && le_edges.entry(vid).or_default().insert(bid)
+            {
+              changed = true;
+            }
+          }
+        }
+      }
+
+      if !new_pairs.is_empty() {
+        for (a, b) in new_pairs {
+          changed |= record_pair(
+            &a,
+            &b,
+            &mut intern_map,
+            &mut affs,
+            &mut is_bool,
+            &mut zero_vars,
+            &mut prod_pairs,
+            &mut prod_set,
+          );
+        }
+        prod_pairs
+          .sort_by_key(|&(pi, qi)| affs[pi].terms.len() + affs[qi].terms.len());
+      }
+
+      // 3. Disjoint boolean sums (`a*b = 0 => a+b ∈ bools, a ≤ a+b, b ≤ a+b`)
+      //    and activated complements (`(1 - a)*q = 0`).
+      let snap_len = prod_pairs.len();
+      for idx in 0..snap_len {
+        let (pi, qi) = prod_pairs[idx];
+        let (pc, qc) = (affs[pi].c, affs[qi].c);
+        if pc == 0
+          && qc == 0
+          && !affs[pi].terms.is_empty()
+          && !affs[qi].terms.is_empty()
+        {
+          let pa_id = if is_bool[pi] {
+            Some(pi)
+          } else {
+            let np = affs[pi].neg();
+            intern_map.get(&np).copied().filter(|&id| is_bool[id])
+          };
+          let qa_id = if is_bool[qi] {
+            Some(qi)
+          } else {
+            let nq = affs[qi].neg();
+            intern_map.get(&nq).copied().filter(|&id| is_bool[id])
+          };
+          if let (Some(pai), Some(qai)) = (pa_id, qa_id) {
+            let s = affs[pai].add(&affs[qai]);
+            if s.c == 0 && !s.terms.is_empty() {
+              let sid = intern(s, &mut intern_map, &mut affs, &mut is_bool);
+              if !is_bool[sid] {
+                is_bool[sid] = true;
+                changed = true;
+              }
+              if le_edges.entry(pai).or_default().insert(sid) {
+                changed = true;
+              }
+              if le_edges.entry(qai).or_default().insert(sid) {
+                changed = true;
+              }
+            }
+          }
+          // Inverse split (`A * B = 0` and `A + B ∈ bools` => `A, B ∈ bools`,
+          // `A ≤ A+B`, `B ≤ A+B`, since over a field either `A = 0` or `B = 0`).
+          let sum_ab = affs[pi].add(&affs[qi]);
+          if sum_ab.c == 0
+            && !sum_ab.terms.is_empty()
+            && let Some(&sid) = intern_map.get(&sum_ab)
+            && is_bool[sid]
+          {
+            if !is_bool[pi] {
+              is_bool[pi] = true;
+              changed = true;
+            }
+            if !is_bool[qi] {
+              is_bool[qi] = true;
+              changed = true;
+            }
+            if le_edges.entry(pi).or_default().insert(sid) {
+              changed = true;
+            }
+            if le_edges.entry(qi).or_default().insert(sid) {
+              changed = true;
+            }
+          }
+          let diff_ab = affs[pi].sub(&affs[qi]);
+          if diff_ab.c == 0
+            && !diff_ab.terms.is_empty()
+            && let Some(&sid) = intern_map.get(&diff_ab)
+            && is_bool[sid]
+          {
+            let nq = affs[qi].neg();
+            let nqid = intern(nq, &mut intern_map, &mut affs, &mut is_bool);
+            if !is_bool[pi] {
+              is_bool[pi] = true;
+              changed = true;
+            }
+            if !is_bool[nqid] {
+              is_bool[nqid] = true;
+              changed = true;
+            }
+            if le_edges.entry(pi).or_default().insert(sid) {
+              changed = true;
+            }
+            if le_edges.entry(nqid).or_default().insert(sid) {
+              changed = true;
+            }
+          }
+        }
+        if (pc == 1 || pc == GOLDILOCKS_P_MINUS_1)
+          && qc == 0
+          && !affs[qi].terms.is_empty()
+        {
+          let a = if pc == 1 { one.sub(&affs[pi]) } else { one.add(&affs[pi]) };
+          if a.c == 0
+            && !a.terms.is_empty()
+            && let Some(&aid) = intern_map.get(&a)
+            && is_bool[aid]
+          {
+            let q_orig = affs[qi].clone();
+            let q_neg = q_orig.neg();
+            for q_cand in [q_orig, q_neg] {
+              let all_neg =
+                q_cand.terms.iter().all(|&(_, c)| c == GOLDILOCKS_P_MINUS_1);
+              if all_neg {
+                continue;
+              }
+              let b = a.sub(&q_cand);
+              if b.c == 0
+                && let Some(&bid) = intern_map.get(&b)
+                && is_bool[bid]
+              {
+                let qid = intern(
+                  q_cand.clone(),
+                  &mut intern_map,
+                  &mut affs,
+                  &mut is_bool,
+                );
+                if !is_bool[qid] {
+                  is_bool[qid] = true;
+                  changed = true;
+                }
+                if le_edges.entry(qid).or_default().insert(aid) {
+                  changed = true;
+                }
+                if le_edges.entry(bid).or_default().insert(aid) {
+                  changed = true;
+                }
+                if !affs[bid].terms.is_empty() {
+                  if prod_set.insert((qid, bid)) {
+                    prod_pairs.push((qid, bid));
+                    changed = true;
+                  }
+                  if prod_set.insert((bid, qid)) {
+                    prod_pairs.push((bid, qid));
+                    changed = true;
+                  }
+                }
+              }
+              if let Some(&qid) = intern_map.get(&q_cand)
+                && is_bool[qid]
+              {
+                let d = a.sub(&q_cand);
+                if d.c == 0 && !d.terms.is_empty() {
+                  let did = intern(d, &mut intern_map, &mut affs, &mut is_bool);
+                  if !is_bool[did] {
+                    is_bool[did] = true;
+                    changed = true;
+                  }
+                  if le_edges.entry(qid).or_default().insert(aid) {
+                    changed = true;
+                  }
+                  if le_edges.entry(did).or_default().insert(aid) {
+                    changed = true;
+                  }
+                  if prod_set.insert((qid, did)) {
+                    prod_pairs.push((qid, did));
+                    changed = true;
+                  }
+                  if prod_set.insert((did, qid)) {
+                    prod_pairs.push((did, qid));
+                    changed = true;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      // 3b. Lift `zwo_cols` (`(1 - s) * v = 0`) to any proven boolean `B` whose
+      //     terms are all silenced at `s = 0`: `(1 - s) * B = 0 => B ≤ s` and
+      //     `s - B ∈ bools` with `B * (s - B) = 0`.
+      let cur_len = affs.len();
+      let mut zwo_bools: Vec<(usize, usize)> = Vec::new();
+      for (&s, zset) in &zwo_cols {
+        let Some(&sid) = intern_map.get(&Affine::main_cur(s)) else {
+          continue;
+        };
+        if !is_bool[sid] {
+          continue;
+        }
+        for bid in 0..cur_len {
+          if !is_bool[bid] || bid == sid {
+            continue;
+          }
+          let b_aff = &affs[bid];
+          if b_aff.c != 0 || b_aff.terms.len() < 2 {
+            continue;
+          }
+          let all_zwo = b_aff.terms.iter().all(|&(k, _)| {
+            k % 2 == 0
+              && u32::try_from(k / 2)
+                .is_ok_and(|col| col == s || zset.contains(&col))
+          });
+          if all_zwo {
+            zwo_bools.push((sid, bid));
+          }
+        }
+      }
+      for (sid, bid) in zwo_bools {
+        let d = affs[sid].sub(&affs[bid]);
+        if d.c == 0 && !d.terms.is_empty() {
+          let did = intern(d, &mut intern_map, &mut affs, &mut is_bool);
+          if !is_bool[did] {
+            is_bool[did] = true;
+            changed = true;
+          }
+          if le_edges.entry(bid).or_default().insert(sid) {
+            changed = true;
+          }
+          if le_edges.entry(did).or_default().insert(sid) {
+            changed = true;
+          }
+          if prod_set.insert((bid, did)) {
+            prod_pairs.push((bid, did));
+            changed = true;
+          }
+          if prod_set.insert((did, bid)) {
+            prod_pairs.push((did, bid));
+            changed = true;
+          }
+        }
+      }
+    }
+
+    // Build integer-indexed disjointness adjacency list among `is_bool` IDs.
+    let mut disj_adj: Vec<Vec<usize>> = vec![Vec::new(); affs.len()];
+    for &(pi, qi) in &prod_pairs {
+      if affs[pi].c == 0
+        && affs[qi].c == 0
+        && !affs[pi].terms.is_empty()
+        && !affs[qi].terms.is_empty()
+      {
+        let pa_id = if is_bool[pi] {
+          Some(pi)
+        } else {
+          let np = affs[pi].neg();
+          intern_map.get(&np).copied().filter(|&id| is_bool[id])
+        };
+        let qa_id = if is_bool[qi] {
+          Some(qi)
+        } else {
+          let nq = affs[qi].neg();
+          intern_map.get(&nq).copied().filter(|&id| is_bool[id])
+        };
+        if let (Some(pai), Some(qai)) = (pa_id, qa_id) {
+          disj_adj[pai].push(qai);
+          disj_adj[qai].push(pai);
+        }
+      }
+    }
+    // Positive-sum zero rule (`exclusive_zero`): if `p * (b_1 + ... + b_m) = 0`
+    // (up to sign, `m < p`) where `p ∈ is_bool` and every `b_j ∈ is_bool` (single
+    // boolean variable with uniform sign `+1` or `-1`), then `p = 1 => Σ b_j = 0 =>
+    // ∀ j, b_j = 0`, so `p * b_j = 0` for every `j` in one direct O(m) pass!
+    for &(pi, qi) in &prod_pairs {
+      if affs[pi].c != 0 || affs[qi].c != 0 || affs[qi].terms.len() < 2 {
+        continue;
+      }
+      let pa_id = if is_bool[pi] {
+        Some(pi)
+      } else {
+        let np = affs[pi].neg();
+        intern_map.get(&np).copied().filter(|&id| is_bool[id])
+      };
+      let Some(pai) = pa_id else {
+        continue;
+      };
+      let q = &affs[qi];
+      let first_c = q.terms[0].1;
+      if first_c != 1 && first_c != GOLDILOCKS_P_MINUS_1 {
+        continue;
+      }
+      let mut term_ids: Vec<usize> = Vec::with_capacity(q.terms.len());
+      let mut all_bool_vars = true;
+      for &(k, coeff) in &q.terms {
+        if k % 2 != 0 || coeff != first_c {
+          all_bool_vars = false;
+          break;
+        }
+        let Ok(col) = u32::try_from(k / 2) else {
+          all_bool_vars = false;
+          break;
+        };
+        if let Some(&bid) = intern_map.get(&Affine::main_cur(col))
+          && is_bool[bid]
+        {
+          term_ids.push(bid);
+          continue;
+        }
+        all_bool_vars = false;
+        break;
+      }
+      if all_bool_vars {
+        for bid in term_ids {
+          if bid != pai {
+            disj_adj[pai].push(bid);
+            disj_adj[bid].push(pai);
+          }
+        }
+      }
+    }
+    // Match-tag disjointness rule: if `p * (x_k - v_1) = 0` and
+    // `q * (x_k - v_2) = 0` with `v_1 ≠ v_2 (mod p)`, then `p ≠ 0 ∧ q ≠ 0`
+    // implies `v_1 = x_k = v_2` (contradiction in `F_p`), so `p * q = 0`.
+    let mut tag_eqs: HashMap<u64, Vec<(usize, u64)>> = HashMap::default();
+    for &(pi, qi) in &prod_pairs {
+      if affs[pi].c != 0 || affs[pi].terms.is_empty() {
+        continue;
+      }
+      let q = &affs[qi];
+      if q.terms.len() != 1 {
+        continue;
+      }
+      let (k, coeff) = q.terms[0];
+      let val = if coeff == 1 {
+        if q.c == 0 { 0 } else { GOLDILOCKS_P - q.c }
+      } else if coeff == GOLDILOCKS_P_MINUS_1 {
+        q.c
+      } else {
+        continue;
+      };
+      let pa_id = if is_bool[pi] {
+        Some(pi)
+      } else {
+        let np = affs[pi].neg();
+        intern_map.get(&np).copied().filter(|&id| is_bool[id])
+      };
+      if let Some(pai) = pa_id {
+        tag_eqs.entry(k).or_default().push((pai, val));
+      }
+    }
+    for entries in tag_eqs.values_mut() {
+      entries.sort_unstable();
+      entries.dedup();
+      if entries.len() > 512 {
+        continue;
+      }
+      for i in 0..entries.len() {
+        let (id1, v1) = entries[i];
+        for &(id2, v2) in &entries[(i + 1)..] {
+          if id1 != id2 && v1 != v2 {
+            disj_adj[id1].push(id2);
+            disj_adj[id2].push(id1);
+          }
+        }
+      }
+    }
+    for adj in &mut disj_adj {
+      adj.sort_unstable();
+      adj.dedup();
+    }
+
+    let mut var_bool: HashSet<u32> = HashSet::default();
+    let mut multi_bool_ids: Vec<usize> = Vec::new();
+    for (id, a) in affs.iter().enumerate() {
+      if !is_bool[id] {
+        continue;
+      }
+      if a.c == 0
+        && a.terms.len() == 1
+        && a.terms[0].0.is_multiple_of(2)
+        && a.terms[0].1 == 1
+        && let Ok(col) = u32::try_from(a.terms[0].0 / 2)
+      {
+        var_bool.insert(col);
+      }
+      if a.c == 0
+        && a.terms.len() >= 2
+        && a.terms.iter().all(|&(k, _)| k % 2 == 0)
+      {
+        multi_bool_ids.push(id);
+      }
+    }
+    multi_bool_ids
+      .sort_by(|&a, &b| affs[b].terms.len().cmp(&affs[a].terms.len()));
+
+    let mut gate_set: HashSet<u32> = HashSet::default();
+    if assumed_one.is_none() {
+      for &(i0, i1, i2) in &triple_zeros {
+        for idx in [i0, i1, i2] {
+          if let Some(s) = is_single_var(&affs[idx])
+            && var_bool.contains(&s)
+          {
+            gate_set.insert(s);
+          }
+        }
+      }
+    }
+    let mut gate_vars: Vec<u32> = gate_set.into_iter().collect();
+    gate_vars.sort_unstable();
+
+    let mut var_le: HashMap<u32, HashSet<u32>> = HashMap::default();
+    for (&s, cols) in &zwo_cols {
+      if var_bool.contains(&s) {
+        for &c in cols {
+          if var_bool.contains(&c) {
+            var_le.entry(c).or_default().insert(s);
+          }
+        }
+      }
+    }
+
+    // Include 1-variable `zwo_cols` (`(1 - s) * c = 0` for boolean `s, c`,
+    // i.e. `c ≤ s`) in `le_edges` BEFORE BFS so `var_anc` and `var_le` capture
+    // full transitive dominance `u ≤ p ≤ s_m` across nested branch hierarchies.
+    for (&s, cols) in &zwo_cols {
+      let Some(&sid) = intern_map.get(&Affine::main_cur(s)) else {
+        continue;
+      };
+      if !is_bool[sid] {
+        continue;
+      }
+      for &c in cols {
+        if c == s {
+          continue;
+        }
+        if let Some(&cid) = intern_map.get(&Affine::main_cur(c))
+          && is_bool[cid]
+        {
+          le_edges.entry(cid).or_default().insert(sid);
+        }
+      }
+    }
+
+    let mut var_anc: HashMap<u32, Vec<usize>> = HashMap::default();
+    for &v in &var_bool {
+      let Some(&vid) = intern_map.get(&Affine::main_cur(v)) else {
+        continue;
+      };
+      let mut visited: HashSet<usize> = HashSet::default();
+      let mut queue: VecDeque<usize> = VecDeque::new();
+      visited.insert(vid);
+      queue.push_back(vid);
+      while let Some(cur) = queue.pop_front() {
+        if let Some(nexts) = le_edges.get(&cur) {
+          for &nxt in nexts {
+            if visited.insert(nxt) {
+              queue.push_back(nxt);
+            }
+          }
+        }
+      }
+      let mut anc_vec: Vec<usize> = visited.into_iter().collect();
+      anc_vec.sort_unstable();
+      for &aid in &anc_vec {
+        let a = &affs[aid];
+        if a.c == 0
+          && a.terms.len() == 1
+          && a.terms[0].0.is_multiple_of(2)
+          && a.terms[0].1 == 1
+          && let Ok(col) = u32::try_from(a.terms[0].0 / 2)
+          && col != v
+        {
+          var_le.entry(v).or_default().insert(col);
+        }
+      }
+      var_anc.insert(v, anc_vec);
+    }
+
+    // Build `var_pos_sums`: for every proven boolean sum `B = x_1 + ... + x_m`
+    // (`m >= 2`, `m < p`, all `x_j ∈ var_bool`), every pair `(x_i, x_j)` in `B`
+    // is mathematically guaranteed to be disjoint (`x_i * x_j = 0`).
+    let mut var_pos_sums: HashMap<u32, Vec<usize>> = HashMap::default();
+    for (id, a) in affs.iter().enumerate() {
+      if !is_bool[id] || a.c != 0 || a.terms.len() < 2 {
+        continue;
+      }
+      let all_pos_bool = a.terms.iter().all(|&(k, coeff)| {
+        k % 2 == 0
+          && coeff == 1
+          && u32::try_from(k / 2).is_ok_and(|col| var_bool.contains(&col))
+      });
+      if all_pos_bool {
+        for &(k, _) in &a.terms {
+          if let Ok(col) = u32::try_from(k / 2) {
+            var_pos_sums.entry(col).or_default().push(id);
+          }
+        }
+      }
+    }
+    for ids in var_pos_sums.values_mut() {
+      ids.sort_unstable();
+    }
+
+    let le_edges_vec: HashMap<usize, Vec<usize>> = le_edges
+      .into_iter()
+      .map(|(k, vs)| {
+        let mut v: Vec<usize> = vs.into_iter().collect();
+        v.sort_unstable();
+        (k, v)
+      })
+      .collect();
+
+    Self {
+      intern_map,
+      affs,
+      is_bool,
+      multi_bool_ids,
+      zero_vars,
+      var_bool,
+      var_le,
+      zwo_cols,
+      var_anc,
+      le_edges: le_edges_vec,
+      var_pos_sums,
+      disj_adj,
+      prod_set,
+      gate_vars,
+      gated_cache: std::cell::RefCell::new(HashMap::default()),
+      nonneg_bound_cache: std::cell::RefCell::new(HashMap::default()),
+    }
+  }
+
+  fn drop_zero_vars(&self, a: &Affine) -> Affine {
+    if self.zero_vars.is_empty() {
+      return a.clone();
+    }
+    Affine {
+      c: a.c,
+      terms: a
+        .terms
+        .iter()
+        .copied()
+        .filter(|&(k, _)| {
+          !(k % 2 == 0
+            && u32::try_from(k / 2)
+              .is_ok_and(|col| self.zero_vars.contains(&col)))
+        })
+        .collect(),
+    }
+  }
+
+  fn contains_bool(&self, a: &Affine) -> bool {
+    self.intern_map.get(a).is_some_and(|&id| self.is_bool[id])
+  }
+
+  fn contains_prod_up_to_sign(&self, p: &Affine, q: &Affine) -> bool {
+    let p_ids =
+      [self.intern_map.get(p).copied(), self.intern_map.get(&p.neg()).copied()];
+    let q_ids =
+      [self.intern_map.get(q).copied(), self.intern_map.get(&q.neg()).copied()];
+    for pi in p_ids.into_iter().flatten() {
+      for qi in q_ids.into_iter().flatten() {
+        if self.prod_set.contains(&(pi, qi)) {
+          return true;
+        }
+      }
+    }
+    false
+  }
+
+  fn vars_disjoint(&self, u: u32, v: u32) -> bool {
+    if u == v {
+      return false;
+    }
+    if let (Some(su), Some(sv)) =
+      (self.var_pos_sums.get(&u), self.var_pos_sums.get(&v))
+    {
+      let (mut i, mut j) = (0usize, 0usize);
+      while i < su.len() && j < sv.len() {
+        if su[i] == sv[j] {
+          return true;
+        } else if su[i] < sv[j] {
+          i += 1;
+        } else {
+          j += 1;
+        }
+      }
+    }
+    // Ancestor disjointness through `var_pos_sums`: if `u ≤ a`, `v ≤ b`, and
+    // `a ≠ b` appear together in a proven boolean sum `S = ... + a + ... + b + ... ∈ {0, 1}`,
+    // then `a * b = 0 => u * v ≤ a * b = 0`.
+    let u_ups = self.var_le.get(&u);
+    let v_ups = self.var_le.get(&v);
+    let u_iter = std::iter::once(&u).chain(u_ups.into_iter().flatten());
+    for &a in u_iter {
+      let Some(sa) = self.var_pos_sums.get(&a) else {
+        continue;
+      };
+      let v_iter = std::iter::once(&v).chain(v_ups.into_iter().flatten());
+      for &b in v_iter {
+        if a == b {
+          continue;
+        }
+        let Some(sb) = self.var_pos_sums.get(&b) else {
+          continue;
+        };
+        let (mut i, mut j) = (0usize, 0usize);
+        while i < sa.len() && j < sb.len() {
+          if sa[i] == sb[j] {
+            return true;
+          } else if sa[i] < sb[j] {
+            i += 1;
+          } else {
+            j += 1;
+          }
+        }
+      }
+    }
+    let (Some(au), Some(av)) = (self.var_anc.get(&u), self.var_anc.get(&v))
+    else {
+      return false;
+    };
+    for &s in au {
+      let adj = &self.disj_adj[s];
+      if adj.is_empty() {
+        continue;
+      }
+      for &t in av {
+        if adj.binary_search(&t).is_ok() {
+          return true;
+        }
+      }
+    }
+    false
+  }
+
+  /// True iff `a` is mathematically proven to evaluate in `{0, 1}` on every
+  /// row satisfying `circuit.graph.zeros`.
+  fn is_proven_bool_aff(&self, raw: &Affine) -> bool {
+    let a = self.drop_zero_vars(raw);
+    if self.contains_bool(&a) {
+      return true;
+    }
+    let one = Affine::constant(1);
+    if a.c == 0 {
+      let mut pos = Vec::new();
+      let mut neg = Vec::new();
+      for &(k, coeff) in &a.terms {
+        if k % 2 != 0 {
+          return false;
+        }
+        let Ok(col) = u32::try_from(k / 2) else {
+          return false;
+        };
+        if coeff == 1 {
+          pos.push(col);
+        } else if coeff == GOLDILOCKS_P_MINUS_1 {
+          neg.push(col);
+        } else {
+          return false;
+        }
+      }
+      if pos.len() == 1 && !neg.is_empty() {
+        let s = pos[0];
+        if !self.var_bool.contains(&s)
+          || !neg.iter().all(|u| self.var_bool.contains(u))
+        {
+          return false;
+        }
+        let one_minus_s = one.sub(&Affine::main_cur(s));
+        let silent = self.contains_prod_up_to_sign(&one_minus_s, &a)
+          || self.contains_prod_up_to_sign(&one_minus_s, raw)
+          || neg.iter().all(|&u| {
+            u == s || self.var_le.get(&u).is_some_and(|ls| ls.contains(&s))
+          });
+        if !silent {
+          return false;
+        }
+        return (0..neg.len()).all(|i| {
+          ((i + 1)..neg.len()).all(|j| self.vars_disjoint(neg[i], neg[j]))
+        });
+      }
+      if neg.is_empty() && !pos.is_empty() {
+        if !pos.iter().all(|u| self.var_bool.contains(u)) {
+          return false;
+        }
+        return (0..pos.len()).all(|i| {
+          ((i + 1)..pos.len()).all(|j| self.vars_disjoint(pos[i], pos[j]))
+        });
+      }
+    }
+    if a.c == 1
+      && !a.terms.is_empty()
+      && a
+        .terms
+        .iter()
+        .all(|&(k, coeff)| k % 2 == 0 && coeff == GOLDILOCKS_P_MINUS_1)
+    {
+      let Ok(neg): Result<Vec<u32>, _> =
+        a.terms.iter().map(|&(k, _)| u32::try_from(k / 2)).collect()
+      else {
+        return false;
+      };
+      if !neg.iter().all(|u| self.var_bool.contains(u)) {
+        return false;
+      }
+      return (0..neg.len()).all(|i| {
+        ((i + 1)..neg.len()).all(|j| self.vars_disjoint(neg[i], neg[j]))
+      });
+    }
+    false
+  }
+
+  /// Upper bound ceiling for `proven_nonneg_upper_bound`: `2^24`, matching
+  /// `MAX_ROW_SEND_SUM = 2^24` so single-lookup `m1 * m2 <= 2^48 < p` (`#437`)
+  /// AND global sum across all shards/rows (`<= 2^39`) and lookups per row
+  /// (`<= 2^24`) is `<= 2^63 < Goldilocks p` (Beta-31 Vector 2).
+  const MAX_NONNEG_SEND_BOUND: u64 = 1u64 << 24;
+  const MAX_ROW_SEND_SUM: u64 = 1u64 << 24;
+
+  /// Core unpeeled check returning a proven integer upper bound `M <= MAX_NONNEG_SEND_BOUND`
+  /// on `a` (guaranteed `a ∈ [0, M]` on every row satisfying `zeros`).
+  fn nonneg_bool_aff_bound_unpeeled(&self, a: &Affine) -> Option<u64> {
+    if self.is_proven_bool_aff(a) {
+      return Some(1);
+    }
+    if a.c > 64 {
+      return None;
+    }
+    let mut pos: Vec<u32> = Vec::new();
+    let mut neg: Vec<u32> = Vec::new();
+    let mut pos_cols: Vec<(u32, u64)> = Vec::new();
+    let mut pos_coeff_sum: u64 = 0;
+    let mut max_pos_coeff: u64 = 0;
+    for &(k, coeff) in &a.terms {
+      if k % 2 != 0 {
+        return None;
+      }
+      let col = u32::try_from(k / 2).ok()?;
+      if !self.var_bool.contains(&col) {
+        return None;
+      }
+      if (1..=64).contains(&coeff) {
+        pos_coeff_sum = pos_coeff_sum.checked_add(coeff)?;
+        pos_cols.push((col, coeff));
+        if coeff > max_pos_coeff {
+          max_pos_coeff = coeff;
+        }
+        if coeff == 1 {
+          pos.push(col);
+        } else {
+          for _ in 0..coeff {
+            pos.push(col);
+          }
+        }
+      } else if coeff >= GOLDILOCKS_P_MINUS_1 - 63 {
+        let d = (GOLDILOCKS_P_MINUS_1 - coeff) + 1;
+        for _ in 0..d {
+          neg.push(col);
+        }
+      } else {
+        return None;
+      }
+    }
+    let pairwise_disj_pos = pos_cols.len() >= 2
+      && (0..pos_cols.len()).all(|i| {
+        ((i + 1)..pos_cols.len())
+          .all(|j| self.vars_disjoint(pos_cols[i].0, pos_cols[j].0))
+      });
+    let term_ub = if pairwise_disj_pos { max_pos_coeff } else { pos_coeff_sum };
+    let upper = a.c.checked_add(term_ub)?;
+    if upper > Self::MAX_NONNEG_SEND_BOUND {
+      return None;
+    }
+    if neg.is_empty() {
+      return Some(upper);
+    }
+    if a.c >= 1
+      && ((neg.len() as u64) <= a.c
+        || (0..neg.len()).all(|i| {
+          ((i + 1)..neg.len()).all(|j| self.vars_disjoint(neg[i], neg[j]))
+        }))
+    {
+      return Some(upper);
+    }
+    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); pos.len()];
+    let mut all_placed = true;
+    for &n in &neg {
+      let mut placed = false;
+      for (pi, &p) in pos.iter().enumerate() {
+        let dom =
+          n == p || self.var_le.get(&n).is_some_and(|ls| ls.contains(&p));
+        if dom && buckets[pi].iter().all(|&m| self.vars_disjoint(n, m)) {
+          buckets[pi].push(n);
+          placed = true;
+          break;
+        }
+      }
+      if !placed {
+        all_placed = false;
+        break;
+      }
+    }
+    if all_placed {
+      return Some(upper);
+    }
+    if a.c == 0 && pos.len() == 1 {
+      let one_minus_s = Affine::constant(1).sub(&Affine::main_cur(pos[0]));
+      if self.contains_prod_up_to_sign(&one_minus_s, a)
+        && (0..neg.len()).all(|i| {
+          ((i + 1)..neg.len()).all(|j| self.vars_disjoint(neg[i], neg[j]))
+        })
+      {
+        return Some(1);
+      }
+    }
+    // Multi-bucket sum-ancestor dominance: partition `neg` into pairwise-disjoint
+    // cliques `B_1, ..., B_r`, and verify each clique `B_k` is dominated by a
+    // disjoint subset `P_k ⊆ pos` (`∀ n ∈ B_k, ∃ S ∈ var_anc[n]` with all terms
+    // in `P_k ∪ {s : n * s = 0}`). Then `∑_{p ∈ P_k} p - ∑_{n ∈ B_k} n >= 0`
+    // for every `k`, so the total sum lies in `[0, pos.len()]`.
+    if a.c == 0 && !pos.is_empty() {
+      let mut cliques: Vec<Vec<u32>> = Vec::new();
+      for &n in &neg {
+        let mut added = false;
+        for cl in &mut cliques {
+          if cl.iter().all(|&m| self.vars_disjoint(n, m)) {
+            cl.push(n);
+            added = true;
+            break;
+          }
+        }
+        if !added {
+          cliques.push(vec![n]);
+        }
+      }
+      let mut avail_pos: rustc_hash::FxHashSet<u32> =
+        pos.iter().copied().collect();
+      let mut all_cliques_ok = true;
+      for cl in &cliques {
+        let mut used_in_cl: rustc_hash::FxHashSet<u32> =
+          rustc_hash::FxHashSet::default();
+        for &n in cl {
+          let found = self.var_anc.get(&n).and_then(|ancs| {
+            ancs.iter().find(|&&aid| {
+              let s_aff = &self.affs[aid];
+              s_aff.c == 0
+                && !s_aff.terms.is_empty()
+                && s_aff.terms.iter().all(|&(k, coeff)| {
+                  k % 2 == 0
+                    && coeff == 1
+                    && u32::try_from(k / 2).is_ok_and(|col| {
+                      avail_pos.contains(&col) || self.vars_disjoint(n, col)
+                    })
+                })
+            })
+          });
+          if let Some(&aid) = found {
+            for &(k, _) in &self.affs[aid].terms {
+              if let Ok(col) = u32::try_from(k / 2)
+                && avail_pos.contains(&col)
+                && !self.vars_disjoint(n, col)
+              {
+                used_in_cl.insert(col);
+              }
+            }
+          } else {
+            all_cliques_ok = false;
+            break;
+          }
+        }
+        if !all_cliques_ok {
+          break;
+        }
+        for col in used_in_cl {
+          avail_pos.remove(&col);
+        }
+      }
+      if all_cliques_ok {
+        return Some(upper);
+      }
+    }
+    None
+  }
+
+  /// Return `Some(M)` with `M <= MAX_NONNEG_SEND_BOUND << p` when affine
+  /// expression `raw` is mathematically proven to evaluate in `[0, M]` on every
+  /// row satisfying `circuit.graph.zeros`, never wrapping to `p - count`.
+  fn id_ancestors(&self, start: usize) -> Vec<usize> {
+    use rustc_hash::FxHashSet as HashSet;
+    use std::collections::VecDeque;
+    let mut visited: HashSet<usize> = HashSet::default();
+    let mut queue: VecDeque<usize> = VecDeque::new();
+    visited.insert(start);
+    queue.push_back(start);
+    while let Some(cur) = queue.pop_front() {
+      if let Some(nexts) = self.le_edges.get(&cur) {
+        for &nxt in nexts {
+          if visited.insert(nxt) {
+            queue.push_back(nxt);
+          }
+        }
+      }
+    }
+    let mut out: Vec<usize> = visited.into_iter().collect();
+    out.sort_unstable();
+    out
+  }
+
+  fn ids_disjoint(&self, id1: usize, id2: usize) -> bool {
+    if id1 == id2 {
+      return false;
+    }
+    let a1 = self.id_ancestors(id1);
+    let a2 = self.id_ancestors(id2);
+    for &s in &a1 {
+      let adj = &self.disj_adj[s];
+      if adj.is_empty() {
+        continue;
+      }
+      for &t in &a2 {
+        if adj.binary_search(&t).is_ok() {
+          return true;
+        }
+      }
+    }
+    false
+  }
+
+  /// Check if `a` equals `s - (b_1 + b_2)` where `s ∈ var_bool`, all terms of
+  /// `r = s - a` vanish at `s = 0` (`(1 - s) * r = 0`), and `r = b_1 + ... + b_k`
+  /// is a sum of pairwise-disjoint proven booleans (`b_i ∈ is_bool`,
+  /// `ids_disjoint(b_i, b_j)`), proving `r ∈ {0, 1}` and hence `a = s - r ∈ {0, 1}`.
+  fn is_complement_of_disjoint_bools(&self, a: &Affine) -> bool {
+    if a.c != 0 {
+      return false;
+    }
+    let mut pos_single: Option<u32> = None;
+    for &(k, coeff) in &a.terms {
+      if k % 2 != 0 {
+        return false;
+      }
+      if coeff == 1 {
+        if pos_single.is_some() {
+          return false;
+        }
+        pos_single = u32::try_from(k / 2).ok();
+      }
+    }
+    let Some(s) = pos_single else {
+      return false;
+    };
+    if !self.var_bool.contains(&s) {
+      return false;
+    }
+    let r = Affine::main_cur(s).sub(a);
+    if r.c != 0 || r.terms.is_empty() {
+      return false;
+    }
+    let one_minus_s = Affine::constant(1).sub(&Affine::main_cur(s));
+    let zset = self.zwo_cols.get(&s);
+    let vanishes = self.contains_prod_up_to_sign(&one_minus_s, &r)
+      || self.contains_prod_up_to_sign(&one_minus_s, a)
+      || r.terms.iter().all(|&(k, _)| {
+        k % 2 == 0
+          && u32::try_from(k / 2).is_ok_and(|col| {
+            col == s
+              || zset.is_some_and(|zs| zs.contains(&col))
+              || self.var_le.get(&col).is_some_and(|ls| ls.contains(&s))
+          })
+      });
+    if !vanishes {
+      return false;
+    }
+    // Try decomposing `r` into pairwise-disjoint `is_bool` IDs (`multi_bool_ids`
+    // + single `var_bool`s).
+    let mut rem = r;
+    let mut parts: Vec<usize> = Vec::new();
+    for _ in 0..8 {
+      if rem.terms.is_empty() {
+        return (0..parts.len()).all(|i| {
+          ((i + 1)..parts.len()).all(|j| self.ids_disjoint(parts[i], parts[j]))
+        });
+      }
+      if let Some(&rid) = self.intern_map.get(&rem)
+        && self.is_bool[rid]
+      {
+        parts.push(rid);
+        return (0..parts.len()).all(|i| {
+          ((i + 1)..parts.len()).all(|j| self.ids_disjoint(parts[i], parts[j]))
+        });
+      }
+      // Peel the largest `multi_bool_ids` whose terms all match `rem`.
+      let mut found_id: Option<usize> = None;
+      for &bid in &self.multi_bool_ids {
+        let b = &self.affs[bid];
+        if b.terms.len() <= rem.terms.len()
+          && b.terms.iter().all(|&(k, coeff)| {
+            rem
+              .terms
+              .binary_search_by_key(&k, |&(ak, _)| ak)
+              .is_ok_and(|idx| rem.terms[idx].1 == coeff)
+          })
+        {
+          found_id = Some(bid);
+          break;
+        }
+      }
+      if let Some(bid) = found_id {
+        rem = rem.sub(&self.affs[bid]);
+        parts.push(bid);
+      } else {
+        // Check if all remaining terms are single `+1` `var_bool`s.
+        let mut ok = true;
+        for &(k, coeff) in &rem.terms {
+          if k % 2 != 0 || coeff != 1 {
+            ok = false;
+            break;
+          }
+          let Ok(col) = u32::try_from(k / 2) else {
+            ok = false;
+            break;
+          };
+          let Some(&vid) = self.intern_map.get(&Affine::main_cur(col)) else {
+            ok = false;
+            break;
+          };
+          if !self.is_bool[vid] {
+            ok = false;
+            break;
+          }
+          parts.push(vid);
+        }
+        if !ok {
+          return false;
+        }
+        return (0..parts.len()).all(|i| {
+          ((i + 1)..parts.len()).all(|j| self.ids_disjoint(parts[i], parts[j]))
+        });
+      }
+    }
+    false
+  }
+
+  /// Compute a mathematically sound tight upper bound on an affine expression
+  /// `a` ALREADY proven non-negative (`a >= 0`): partition positive boolean
+  /// terms into pairwise-disjoint cliques `C_1, ..., C_r` (`u * v = 0` within
+  /// each clique) so `a ≤ a.c + Σ_j max_{(x, c) ∈ C_j} c` (dropping negative
+  /// boolean terms `-d * y ≤ 0`).
+  fn tight_clique_upper_bound(&self, a: &Affine) -> Option<u64> {
+    if a.c > Self::MAX_NONNEG_SEND_BOUND {
+      return None;
+    }
+    let mut pos_terms: Vec<(u32, u64)> = Vec::new();
+    for &(k, coeff) in &a.terms {
+      if k % 2 != 0 {
+        return None;
+      }
+      let col = u32::try_from(k / 2).ok()?;
+      if !self.var_bool.contains(&col) {
+        return None;
+      }
+      if (1..=64).contains(&coeff) {
+        pos_terms.push((col, coeff));
+      } else if coeff >= GOLDILOCKS_P_MINUS_1 - 63 {
+        // Negative boolean term `-d * col <= 0` can only decrease `a`.
+      } else {
+        return None;
+      }
+    }
+    // Sort by descending coefficient so largest terms seed cliques first.
+    pos_terms.sort_by(|x, y| y.1.cmp(&x.1).then_with(|| x.0.cmp(&y.0)));
+    let mut cliques: Vec<(Vec<u32>, u64)> = Vec::new();
+    for (col, coeff) in pos_terms {
+      let mut placed = false;
+      for (cols, max_c) in &mut cliques {
+        if cols.iter().all(|&m| self.vars_disjoint(col, m)) {
+          cols.push(col);
+          if coeff > *max_c {
+            *max_c = coeff;
+          }
+          placed = true;
+          break;
+        }
+      }
+      if !placed {
+        cliques.push((vec![col], coeff));
+      }
+    }
+    let mut sum = a.c;
+    for (_, max_c) in cliques {
+      sum = sum.checked_add(max_c)?;
+      if sum > Self::MAX_NONNEG_SEND_BOUND {
+        return None;
+      }
+    }
+    Some(sum)
+  }
+
+  fn nonneg_bool_aff_bound(&self, raw: &Affine) -> Option<u64> {
+    let base = self.drop_zero_vars(raw);
+    let ub = self.nonneg_bool_aff_bound_core(&base)?;
+    let tight = self.tight_clique_upper_bound(&base).unwrap_or(ub);
+    Some(ub.min(tight))
+  }
+
+  fn nonneg_bool_aff_bound_core(&self, base: &Affine) -> Option<u64> {
+    if let Some(m) = self.nonneg_bool_aff_bound_unpeeled(base) {
+      return Some(m);
+    }
+    if self.is_complement_of_disjoint_bools(base) {
+      return Some(1);
+    }
+    if base.c > 64 || self.multi_bool_ids.is_empty() {
+      return None;
+    }
+    // Fallback: greedily peel proven multi-term boolean expressions `nb ∈ {0, 1}`
+    // (e.g. `a + b - c ∈ {0, 1}`, `x98 - x99 + 2*x101 ∈ {0, 1}`, or
+    // `x56 - (x49+...+x53) ∈ {0, 1}`), selecting at each step the matching `nb`
+    // that cancels the most unexplained terms (`col ∉ var_bool` or coeff outside
+    // `1..=64`).
+    // Soundness: `a = nb + (a - nb)` is an unconditional algebraic identity; if
+    // `nb ∈ {0, 1}` and `a - nb ∈ [0, m']`, then `a ∈ [0, 1 + m']`.
+    let mut a = base.clone();
+    let mut peeled_count = 0u64;
+    for _step in 0..32 {
+      let mut best: Option<(usize, usize, usize, usize)> = None; // (neg_hits, unexplained_hits, exact_hits, nb_id)
+      for &nb_id in &self.multi_bool_ids {
+        let nb = &self.affs[nb_id];
+        let mut neg_hits = 0usize;
+        let mut unexplained_hits = 0usize;
+        let mut exact_hits = 0usize;
+        let mut ok = true;
+        for &(k, coeff) in &nb.terms {
+          let found = a
+            .terms
+            .binary_search_by_key(&k, |&(ak, _)| ak)
+            .ok()
+            .map(|idx| a.terms[idx].1);
+          let is_unexplained_in_a = |ac: u64| -> bool {
+            !(1..=64).contains(&ac)
+              || !u32::try_from(k / 2)
+                .is_ok_and(|col| self.var_bool.contains(&col))
+          };
+          match found {
+            Some(ac) if ac == coeff => {
+              exact_hits += 1;
+              if ac == GOLDILOCKS_P_MINUS_1 {
+                neg_hits += 1;
+              }
+              if is_unexplained_in_a(ac) {
+                unexplained_hits += 1;
+              }
+            },
+            Some(ac)
+              if (1..=64).contains(&coeff) && ac >= coeff && ac <= 128 =>
+            {
+              if is_unexplained_in_a(ac) {
+                unexplained_hits += 1;
+              }
+            },
+            Some(ac) if coeff == GOLDILOCKS_P_MINUS_1 && ac <= 63 => {
+              if !u32::try_from(k / 2)
+                .is_ok_and(|col| self.var_bool.contains(&col))
+              {
+                ok = false;
+                break;
+              }
+            },
+            None if coeff == GOLDILOCKS_P_MINUS_1 => {
+              if !u32::try_from(k / 2)
+                .is_ok_and(|col| self.var_bool.contains(&col))
+              {
+                ok = false;
+                break;
+              }
+            },
+            _ => {
+              ok = false;
+              break;
+            },
+          }
+        }
+        if ok && unexplained_hits > 0 {
+          let key = (neg_hits, unexplained_hits, exact_hits, nb_id);
+          if best.is_none_or(|b| (key.0, key.1, key.2) > (b.0, b.1, b.2)) {
+            best = Some(key);
+          }
+        }
+      }
+      let Some((_, _, _, nb_id)) = best else {
+        break;
+      };
+      a = a.sub(&self.affs[nb_id]);
+      peeled_count = peeled_count.checked_add(1)?;
+      if let Some(rem) = self.nonneg_bool_aff_bound_unpeeled(&a) {
+        let tight_rem =
+          self.tight_clique_upper_bound(&a).unwrap_or(rem).min(rem);
+        return peeled_count
+          .checked_add(tight_rem)
+          .filter(|&m| m <= Self::MAX_NONNEG_SEND_BOUND);
+      }
+    }
+    None
+  }
+
+  /// Check `a` under gated specialization `s = 1` when `(1 - s) * a = 0` holds
+  /// in `zeros` (sound: at `s = 0` we have `a = 0`; at `s = 1` every `s * f * g = 0`
+  /// constraint reduces to `f * g = 0`).
+  fn nonneg_under_gate_bound(
+    &self,
+    nodes: &[multi_stark::graph::Node<Val>],
+    zeros: &[multi_stark::graph::NodeId],
+    node_affs: &[Option<Affine>],
+    a: &Affine,
+  ) -> Option<u64> {
+    if self.gate_vars.is_empty() {
+      return None;
+    }
+    let one = Affine::constant(1);
+    let base = self.drop_zero_vars(a);
+    for &s in &self.gate_vars {
+      let one_minus_s = one.sub(&Affine::main_cur(s));
+      let zset = self.zwo_cols.get(&s);
+      let vanishes_at_zero = self.contains_prod_up_to_sign(&one_minus_s, &base)
+        || self.contains_prod_up_to_sign(&one_minus_s, a)
+        || (base.c == 0
+          && base.terms.iter().all(|&(k, _)| {
+            k % 2 == 0
+              && u32::try_from(k / 2).is_ok_and(|col| {
+                col == s
+                  || zset.is_some_and(|zs| zs.contains(&col))
+                  || self.var_le.get(&col).is_some_and(|ls| ls.contains(&s))
+              })
+          }));
+      if !vanishes_at_zero {
+        continue;
+      }
+      let mut cache = self.gated_cache.borrow_mut();
+      let sub = cache
+        .entry(s)
+        .or_insert_with(|| Self::build_inner(nodes, zeros, node_affs, Some(s)));
+      if let Some(m) = sub.nonneg_bool_aff_bound(a) {
+        return Some(m);
+      }
+    }
+    None
+  }
+
+  /// Return `Some(M)` with `M <= MAX_NONNEG_SEND_BOUND << p` iff `nodes[id]` is
+  /// statically proven to evaluate in `[0, M]` on every row satisfying `zeros`,
+  /// tracking an explicit integer upper bound through `Add`/`Mul` so Goldilocks
+  /// wraparound to `p - count` is mathematically impossible.
+  ///
+  /// Uses a memoized DAG traversal (`O(nodes.len())`), avoiding both stack
+  /// blowup on deep right-associated `Add` chains (70+ grouped members) and
+  /// exponential re-traversal of shared DAG subexpressions.
+  fn proven_nonneg_upper_bound(
+    &self,
+    nodes: &[multi_stark::graph::Node<Val>],
+    zeros: &[multi_stark::graph::NodeId],
+    root: usize,
+    node_affs: &[Option<Affine>],
+  ) -> Option<u64> {
+    use multi_stark::graph::Node;
+    let is_pos_main_cur = |a: &Affine| -> Option<u32> {
+      if a.c == 0
+        && a.terms.len() == 1
+        && a.terms[0].0.is_multiple_of(2)
+        && a.terms[0].1 == 1
+      {
+        u32::try_from(a.terms[0].0 / 2).ok()
+      } else {
+        None
+      }
+    };
+    if root >= nodes.len() {
+      return None;
+    }
+    if let Some(&cached) = self.nonneg_bound_cache.borrow().get(&root) {
+      return cached;
+    }
+    let mut memo: Vec<Option<Option<u64>>> = vec![None; root + 1];
+    let mut stack: Vec<(usize, bool)> = vec![(root, false)];
+    while let Some((id, expanded)) = stack.pop() {
+      if memo[id].is_some() {
+        continue;
+      }
+      if !expanded {
+        if let Some(Some(a)) = node_affs.get(id) {
+          if let Some(m) = self.nonneg_bool_aff_bound(a) {
+            memo[id] = Some(Some(m));
+            continue;
+          }
+          if let Some(m) =
+            self.nonneg_under_gate_bound(nodes, zeros, node_affs, a)
+          {
+            memo[id] = Some(Some(m));
+            continue;
+          }
+        }
+        // Gated-factor specialization for `sel * aff` (or `aff * sel`) when
+        // `node_affs[id]` is `None`: if one operand is `1 * MainCur(s)` with
+        // `s ∈ gate_vars ∩ var_bool` and the other is affine `a`, then `s = 0`
+        // gives `0 ∈ [0, m]` and `s = 1` gives `a ∈ [0, m]` via `build_inner(..., Some(s))`.
+        if node_affs.get(id).is_none_or(Option::is_none)
+          && !self.gate_vars.is_empty()
+          && let Some(Node::Mul(x, y)) = nodes.get(id)
+        {
+          let (xi, yi) = (x.0 as usize, y.0 as usize);
+          if xi < id && yi < id {
+            let mut gated_bound: Option<u64> = None;
+            for (sel_i, aff_i) in [(xi, yi), (yi, xi)] {
+              if let (Some(Some(sa)), Some(Some(a))) =
+                (node_affs.get(sel_i), node_affs.get(aff_i))
+                && let Some(s) = is_pos_main_cur(sa)
+                && self.gate_vars.binary_search(&s).is_ok()
+                && self.var_bool.contains(&s)
+              {
+                let mut cache = self.gated_cache.borrow_mut();
+                let sub = cache.entry(s).or_insert_with(|| {
+                  Self::build_inner(nodes, zeros, node_affs, Some(s))
+                });
+                if let Some(m) = sub.nonneg_bool_aff_bound(a) {
+                  gated_bound = Some(m);
+                  break;
+                }
+              }
+            }
+            if let Some(m) = gated_bound {
+              memo[id] = Some(Some(m));
+              continue;
+            }
+          }
+        }
+        match nodes.get(id) {
+          Some(Node::Add(x, y) | Node::Mul(x, y)) => {
+            let (xi, yi) = (x.0 as usize, y.0 as usize);
+            if xi < id && yi < id {
+              stack.push((id, true));
+              if memo[yi].is_none() {
+                stack.push((yi, false));
+              }
+              if memo[xi].is_none() {
+                stack.push((xi, false));
+              }
+            } else {
+              memo[id] = Some(None);
+            }
+          },
+          _ => {
+            memo[id] = Some(None);
+          },
+        }
+      } else {
+        let res = match nodes.get(id) {
+          Some(Node::Add(x, y)) => {
+            let mx = memo[x.0 as usize].flatten();
+            let my = memo[y.0 as usize].flatten();
+            mx.zip(my).and_then(|(a, b)| {
+              a.checked_add(b).filter(|&m| m <= Self::MAX_NONNEG_SEND_BOUND)
+            })
+          },
+          Some(Node::Mul(x, y)) => {
+            let mx = memo[x.0 as usize].flatten();
+            let my = memo[y.0 as usize].flatten();
+            mx.zip(my).and_then(|(a, b)| {
+              a.checked_mul(b).filter(|&m| m <= Self::MAX_NONNEG_SEND_BOUND)
+            })
+          },
+          _ => None,
+        };
+        memo[id] = Some(res);
+      }
+    }
+    let result = memo[root].flatten();
+    self.nonneg_bound_cache.borrow_mut().insert(root, result);
+    result
+  }
+
+  fn is_proven_nonneg_send(
+    &self,
+    nodes: &[multi_stark::graph::Node<Val>],
+    zeros: &[multi_stark::graph::NodeId],
+    id: usize,
+    node_affs: &[Option<Affine>],
+  ) -> bool {
+    self.proven_nonneg_upper_bound(nodes, zeros, id, node_affs).is_some()
+  }
+}
+
+fn circuit_rom_width_with(
+  circuit: &Circuit<Val>,
+  memseg_width: Option<u64>,
+  affs: &[Option<Affine>],
+  ba: &mut Option<BoolAnalysis>,
+) -> Option<u64> {
+  if let Some(w) = memseg_width {
     return Some(w);
   }
-  use multi_stark::graph::Node;
   if circuit.preprocessed_height != 0 || circuit.graph.lookups.is_empty() {
     return None;
   }
   let mut rom_width: Option<u64> = None;
   for lookup in &circuit.graph.lookups {
-    let Some(Node::Neg(_)) =
-      circuit.graph.nodes.get(lookup.multiplicity.0 as usize)
-    else {
-      return None;
-    };
     if lookup.args.len() < 3 {
       return None;
     }
-    let ch = circuit.graph.nodes.get(lookup.args[0].0 as usize);
-    let w = circuit.graph.nodes.get(lookup.args[1].0 as usize);
-    let (Some(Node::Const(c)), Some(Node::Const(width))) = (ch, w) else {
-      return None;
-    };
-    if *c != Val::from_u64(ROM) {
+    let ch = affs
+      .get(lookup.args[0].0 as usize)
+      .and_then(|o| o.as_ref())
+      .and_then(Affine::as_const);
+    let w = affs
+      .get(lookup.args[1].0 as usize)
+      .and_then(|o| o.as_ref())
+      .and_then(Affine::as_const);
+    if ch != Some(ROM) {
       return None;
     }
-    let w_val = width.as_canonical_u64();
+    let w_val = w?;
     if usize::try_from(w_val).ok().and_then(|n| n.checked_add(3))
       != Some(lookup.args.len())
     {
       return None;
+    }
+    let m_id = lookup.multiplicity.0 as usize;
+    let m_const =
+      affs.get(m_id).and_then(|o| o.as_ref()).and_then(Affine::as_const);
+    if m_const == Some(0) || m_const == Some(1) {
+      return None;
+    }
+    let is_direct_neg = neg_main_cur_col(&circuit.graph.nodes, m_id).is_some();
+    if !is_direct_neg {
+      let analysis = ba.get_or_insert_with(|| {
+        BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, affs)
+      });
+      if analysis.is_proven_nonneg_send(
+        &circuit.graph.nodes,
+        &circuit.graph.zeros,
+        m_id,
+        affs,
+      ) {
+        return None;
+      }
     }
     match rom_width {
       None => rom_width = Some(w_val),
@@ -481,11 +3085,25 @@ pub(crate) fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
   rom_width
 }
 
+/// Extract the ROM payload width from a `<ROM:w>` circuit, either canonical
+/// segmented (via [`circuit_memseg_width`]) or unsegmented (no preprocessed
+/// table, non-empty lookups, and every lookup is a `ROM = 2` receive pull
+/// with `3 + w` arguments for the same width `w` — fail-closed against any
+/// non-zero multiplicity that is not a statically proven non-negative send).
+pub fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
+  if let Some(w) = circuit_memseg_width(circuit) {
+    return Some(w);
+  }
+  if circuit.preprocessed_height != 0 || circuit.graph.lookups.is_empty() {
+    return None;
+  }
+  let affs = compute_affines(&circuit.graph.nodes, false);
+  let mut ba: Option<BoolAnalysis> = None;
+  circuit_rom_width_with(circuit, None, &affs, &mut ba)
+}
+
 /// Return `true` iff any node reachable from `roots` in the circuit expression
 /// DAG `nodes` is `Node::Var(col)` with `col.source == Source::Main`.
-///
-/// Iterative with a shared `visited` bitset over `nodes`, so it runs in
-/// `O(nodes.len() + roots.len())` time without recursion or stack-overflow risk.
 fn any_node_references_main(
   nodes: &[multi_stark::graph::Node<Val>],
   roots: impl IntoIterator<Item = usize>,
@@ -541,95 +3159,450 @@ fn node_references_main(
   any_node_references_main(nodes, [idx])
 }
 
-/// Return `true` iff `circuit` carries an unsegmented ROM / witness-valued
-/// preprocessed lookup that cannot be safely split across multiple shards:
-/// no `MEMSEG = 16` boundary lookup, and EITHER:
-///
-/// 1. At least one lookup whose multiplicity is `Node::Neg(_)` or
-///    `Node::Sub(Const(0), _)` with `args = [Const(ROM), Const(w), ...]` and
-///    `args.len() == w + 3` (standalone `<ROM:w>`, `WideStage.romCircuit`,
-///    `VectorRom.vectorRomCircuit`); OR
-/// 2. `circuit.preprocessed_height > 0` and at least one lookup in
-///    `circuit.graph.lookups` has an `arg` whose expression DAG transitively
-///    references a `Column::Main` variable (`WideStage.romCircuit`,
-///    `VectorRom`, `Periodic.Compact.circuit`, `Periodic.narrowCircuit`,
-///    `SingleCircuit.pack`).
-///
-/// Read-only fixed map tables (`UInt8`, `FixedIxvmKey`, etc.) only reference
-/// `Column::Main` in `lookup.multiplicity` — never in `lookup.args` — so rule
-/// (2) has zero false positives on multi-shard `IxVM` / `Aggregation` keys.
-pub fn circuit_has_unsegmented_rom_pull(circuit: &Circuit<Val>) -> bool {
-  if circuit_memseg_width(circuit).is_some() {
+/// Return `true` iff `circuit` has `preprocessed_height > 0` and at least one
+/// lookup whose `args` transitively reference a `Column::Main` variable.
+fn circuit_has_prep_main_arg_lookup(circuit: &Circuit<Val>) -> bool {
+  if circuit.preprocessed_height == 0 || circuit.graph.lookups.is_empty() {
     return false;
   }
-  use multi_stark::graph::Node;
+  let arg_roots = circuit
+    .graph
+    .lookups
+    .iter()
+    .flat_map(|lookup| lookup.args.iter().map(|id| id.0 as usize));
+  any_node_references_main(&circuit.graph.nodes, arg_roots)
+}
+
+/// Return `true` iff `circuit` carries an unsegmented ROM / witness-valued
+/// preprocessed lookup that cannot be safely split across multiple shards
+/// (exact mirror of `Ix.Cert.MultiStark.AdmissionSpec.circuitHasUnsegmentedRomPull`):
+/// not a canonical segmented `<ROM:w>` circuit ([`circuit_memseg_width`]), and
+/// EITHER:
+///
+/// 1. `circuit.preprocessed_height > 0` and at least one lookup in
+///    `circuit.graph.lookups` has an `arg` whose expression DAG transitively
+///    references a `Column::Main` variable (`WideStage.romCircuit`,
+///    `VectorRom`, `Periodic.Compact`, `Periodic.narrowCircuit`,
+///    `SingleCircuit.pack`); OR
+/// 2. At least one lookup whose multiplicity is NOT statically proven to be a
+///    non-negative bounded send (`Const(0)`, `Const(1)`, or a `zeros`-proven
+///    boolean / non-negative boolean sum) AND whose channel tag `args[0]` is
+///    NOT statically proven `!= ROM` (i.e., `args[0]` is `Const(ROM)` OR is a
+///    non-constant expression not proven to lie in `{0, 1}` by `zeros`).
+///
+/// This blocks all Finding 31 / Finding 34 / Finding 40 bypass vectors:
+/// zero-multiplicity `MEMSEG = 16`, self-cancelling `MEMSEG = 16`, missing AIR
+/// `zeros`, dynamic channel tags (`Add(Const(2), Var(z))`, `Var(ch)`),
+/// algebraic negations (`Sub(Var(z), count)`, `Mul(p-1, count)`,
+/// `1 - (1 + count)`), and unconstrained positive-syntax `Var(Main, 0)`
+/// witnessed as `p - count`, while having zero false positives on honest
+/// `ixvm`, `ixvm-c`, `aggregation`, `verifier`, `shrinker`, grouped, and
+/// fixed-table circuits.
+/// Return `true` iff a non-canonical-`<ROM:w>` circuit (`circuit_memseg_width == None`)
+/// emits any non-zero-multiplicity lookup with explicit `args[0] = MEMSEG (16)`
+/// or empty `args` (unconditionally forbidden on EVERY system, 1-shard or multi-shard).
+fn circuit_has_explicit_forbidden_memseg_with(
+  circuit: &Circuit<Val>,
+  memseg_width: Option<u64>,
+  affs: &[Option<Affine>],
+) -> bool {
+  if memseg_width.is_some() || circuit.graph.lookups.is_empty() {
+    return false;
+  }
   for lookup in &circuit.graph.lookups {
-    let is_pull = match circuit.graph.nodes.get(lookup.multiplicity.0 as usize)
-    {
-      Some(Node::Neg(_)) => true,
-      Some(Node::Sub(z, _)) => matches!(
-        circuit.graph.nodes.get(z.0 as usize),
-        Some(Node::Const(c)) if *c == Val::ZERO
-      ),
-      _ => false,
-    };
-    if !is_pull || lookup.args.len() < 3 {
+    let m_id = lookup.multiplicity.0 as usize;
+    let m_const =
+      affs.get(m_id).and_then(|o| o.as_ref()).and_then(Affine::as_const);
+    if m_const == Some(0) {
       continue;
     }
-    let ch = circuit.graph.nodes.get(lookup.args[0].0 as usize);
-    let w = circuit.graph.nodes.get(lookup.args[1].0 as usize);
-    let (Some(Node::Const(c)), Some(Node::Const(width))) = (ch, w) else {
-      continue;
-    };
-    if *c != Val::from_u64(ROM) {
-      continue;
-    }
-    let w_val = width.as_canonical_u64();
-    if usize::try_from(w_val).ok().and_then(|n| n.checked_add(3))
-      == Some(lookup.args.len())
-    {
+    if lookup.args.is_empty() {
       return true;
     }
-  }
-  if circuit.preprocessed_height > 0 && !circuit.graph.lookups.is_empty() {
-    let arg_roots = circuit
-      .graph
-      .lookups
-      .iter()
-      .flat_map(|lookup| lookup.args.iter().map(|id| id.0 as usize));
-    if any_node_references_main(&circuit.graph.nodes, arg_roots) {
+    let ch_id = lookup.args[0].0 as usize;
+    let ch_const =
+      affs.get(ch_id).and_then(|o| o.as_ref()).and_then(Affine::as_const);
+    if ch_const == Some(MEMSEG) {
       return true;
     }
   }
   false
 }
 
+pub fn circuit_has_explicit_forbidden_memseg(circuit: &Circuit<Val>) -> bool {
+  if circuit_memseg_width(circuit).is_some() || circuit.graph.lookups.is_empty()
+  {
+    return false;
+  }
+  let affs = compute_affines(&circuit.graph.nodes, false);
+  circuit_has_explicit_forbidden_memseg_with(circuit, None, &affs)
+}
+
+fn circuit_has_forbidden_memseg_with(
+  circuit: &Circuit<Val>,
+  memseg_width: Option<u64>,
+  affs: &[Option<Affine>],
+  ba: &mut Option<BoolAnalysis>,
+) -> bool {
+  if memseg_width.is_some() || circuit.graph.lookups.is_empty() {
+    return false;
+  }
+  for lookup in &circuit.graph.lookups {
+    let m_id = lookup.multiplicity.0 as usize;
+    let m_const =
+      affs.get(m_id).and_then(|o| o.as_ref()).and_then(Affine::as_const);
+    if m_const == Some(0) {
+      continue;
+    }
+    if lookup.args.is_empty() {
+      return true;
+    }
+    let ch_id = lookup.args[0].0 as usize;
+    let ch_aff = affs.get(ch_id).and_then(|o| o.as_ref());
+    if let Some(ch_val) = ch_aff.and_then(Affine::as_const) {
+      if ch_val == MEMSEG {
+        return true;
+      }
+      continue;
+    }
+    let analysis = ba.get_or_insert_with(|| {
+      BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, affs)
+    });
+    if ch_aff.is_some_and(|a| analysis.is_proven_bool_aff(a)) {
+      continue;
+    }
+    match analysis.proven_nonneg_upper_bound(
+      &circuit.graph.nodes,
+      &circuit.graph.zeros,
+      ch_id,
+      affs,
+    ) {
+      Some(ub) if ub < MEMSEG => {},
+      _ => return true,
+    }
+  }
+  false
+}
+
+/// Return `true` iff a non-canonical-`<ROM:w>` circuit (`circuit_memseg_width == None`)
+/// emits any non-zero-multiplicity lookup that can hit `MEMSEG = 16` (explicit
+/// `Const(16)`, empty `args`, or a dynamic `args[0]` not statically proven `< 16`).
+/// Exact mirror of `Ix.Cert.MultiStark.AdmissionSpec.circuitHasForbiddenMemseg`.
+pub fn circuit_has_forbidden_memseg(circuit: &Circuit<Val>) -> bool {
+  if circuit_memseg_width(circuit).is_some() || circuit.graph.lookups.is_empty()
+  {
+    return false;
+  }
+  let affs = compute_affines(&circuit.graph.nodes, false);
+  let mut ba: Option<BoolAnalysis> = None;
+  circuit_has_forbidden_memseg_with(circuit, None, &affs, &mut ba)
+}
+
+/// Return `true` iff `circuits` contains a forbidden non-canonical `MEMSEG = 16`
+/// lookup: either ANY non-canonical circuit emits an explicit `Const(16)` lookup,
+/// OR the system contains a canonical `<ROM:w>` circuit AND any non-canonical
+/// circuit emits a non-zero-mult lookup whose dynamic `args[0]` is not statically
+/// proven `< 16` (Beta-31 Vector 1, unconditional even on 1-shard batches).
+pub fn has_forbidden_memseg(circuits: &[Circuit<Val>]) -> bool {
+  let has_canon_rom =
+    circuits.iter().any(|c| circuit_memseg_width(c).is_some());
+  if has_canon_rom {
+    circuits.iter().any(circuit_has_forbidden_memseg)
+  } else {
+    circuits.iter().any(circuit_has_explicit_forbidden_memseg)
+  }
+}
+
+fn circuit_has_unsegmented_rom_pull_with(
+  circuit: &Circuit<Val>,
+  memseg_width: Option<u64>,
+  forbidden_memseg: bool,
+  affs: &[Option<Affine>],
+  ba: &mut Option<BoolAnalysis>,
+) -> bool {
+  if memseg_width.is_some() {
+    return false;
+  }
+  if circuit_has_prep_main_arg_lookup(circuit) {
+    return true;
+  }
+  if forbidden_memseg {
+    return true;
+  }
+  if circuit.graph.lookups.is_empty() {
+    return false;
+  }
+  let mut rom_row_send_sum: u64 = 0;
+  for lookup in &circuit.graph.lookups {
+    if lookup.args.is_empty() {
+      return true;
+    }
+    let m_id = lookup.multiplicity.0 as usize;
+    let m_const =
+      affs.get(m_id).and_then(|o| o.as_ref()).and_then(Affine::as_const);
+    if m_const == Some(0) {
+      continue;
+    }
+    let ch_id = lookup.args[0].0 as usize;
+    let ch_aff = affs.get(ch_id).and_then(|o| o.as_ref());
+    let ch_const = ch_aff.and_then(Affine::as_const);
+    if let Some(ch_val) = ch_const
+      && ch_val != ROM
+    {
+      continue;
+    }
+    if m_const == Some(1) {
+      rom_row_send_sum = rom_row_send_sum.saturating_add(1);
+      if rom_row_send_sum > BoolAnalysis::MAX_ROW_SEND_SUM {
+        return true;
+      }
+      continue;
+    }
+    let analysis = ba.get_or_insert_with(|| {
+      BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, affs)
+    });
+    // Honest function-group receive lookups have `args[0] = Σ sel_i ∈ {0, 1}`,
+    // which can never equal `ROM = 2`.
+    if ch_const.is_none()
+      && ch_aff.is_some_and(|a| analysis.is_proven_bool_aff(a))
+    {
+      continue;
+    }
+    match analysis.proven_nonneg_upper_bound(
+      &circuit.graph.nodes,
+      &circuit.graph.zeros,
+      m_id,
+      affs,
+    ) {
+      Some(ub) => {
+        rom_row_send_sum = rom_row_send_sum.saturating_add(ub);
+        if rom_row_send_sum > BoolAnalysis::MAX_ROW_SEND_SUM {
+          return true;
+        }
+      },
+      None => return true,
+    }
+  }
+  false
+}
+
+/// Return `true` iff `circuit` carries an unsegmented ROM / witness-valued
+/// preprocessed lookup, a forbidden non-canonical `MEMSEG = 16` lookup, or
+/// per-row `ROM` send multiplicities whose proven upper bounds sum past
+/// `MAX_ROW_SEND_SUM = 2^24` (exact 1-for-1 mirror of
+/// `Ix.Cert.MultiStark.AdmissionSpec.circuitHasUnsegmentedRomPull`).
+pub fn circuit_has_unsegmented_rom_pull(circuit: &Circuit<Val>) -> bool {
+  if circuit_memseg_width(circuit).is_some() {
+    return false;
+  }
+  if circuit_has_prep_main_arg_lookup(circuit) {
+    return true;
+  }
+  if circuit.graph.lookups.is_empty() {
+    return false;
+  }
+  let affs = compute_affines(&circuit.graph.nodes, false);
+  let mut ba: Option<BoolAnalysis> = None;
+  let forbidden_memseg =
+    circuit_has_forbidden_memseg_with(circuit, None, &affs, &mut ba);
+  circuit_has_unsegmented_rom_pull_with(
+    circuit,
+    None,
+    forbidden_memseg,
+    &affs,
+    &mut ba,
+  )
+}
+
 /// Return `true` iff any circuit in `circuits` is an unsegmented `<ROM:w>` or
-/// witness-valued preprocessed circuit (`WideStage`/`VectorRom`/
-/// `Periodic.Compact`/`Periodic.narrowCircuit`/`SingleCircuit`).
+/// witness-valued preprocessed circuit.
 pub fn has_unsegmented_rom(circuits: &[Circuit<Val>]) -> bool {
   circuits.iter().any(circuit_has_unsegmented_rom_pull)
 }
 
-/// Logical entry weight per row of a circuit for `MAX_BATCH_ROWS` accounting:
-/// - `1` for preprocessed fixed-table circuits;
-/// - `K = rom_lanes(w)` for vectorized `<ROM:w>` circuits (both segmented
-///   and unsegmented, where `main_width == 1 + K * (w + 2)`);
-/// - the count of `CALL`-channel receive pulls (`>= 1`) for non-preprocessed,
-///   non-ROM function circuits (`1` for scalar chips and function groups, `K`
-///   for `K`-lane horizontally vectorized chips).
-pub(super) fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
-  if circuit.preprocessed_height != 0 {
-    return 1;
+/// Finding 61 Vector 1 defense-in-depth for external `--dynamic-vk` admission
+/// (exact 1-for-1 mirror of `AdmissionSpec.circuitHasDynamicVkUnsafeWeight`):
+/// returns `true` iff `circuit` carries any `CALL`/`ROM`/dynamic lookup shape
+/// Finding 61 Vector 1 & Finding 62 defense-in-depth for external `--dynamic-vk`
+/// admission (exact 1-for-1 mirror of `AdmissionSpec.circuitHasDynamicVkUnsafeWeight`).
+pub fn circuit_has_dynamic_vk_unsafe_weight(circuit: &Circuit<Val>) -> bool {
+  let lit_const = |id: usize| -> Option<u64> {
+    match circuit.graph.nodes.get(id) {
+      Some(multi_stark::graph::Node::Const(v)) => Some(v.as_canonical_u64()),
+      _ => None,
+    }
+  };
+  let is_canon_rom = circuit_memseg_width(circuit).is_some();
+  if is_canon_rom {
+    for lookup in &circuit.graph.lookups {
+      if lookup.args.first().and_then(|id| lit_const(id.0 as usize)).is_none()
+        || lookup.args.get(1).and_then(|id| lit_const(id.0 as usize)).is_none()
+      {
+        return true;
+      }
+    }
   }
-  if let Some(w) = circuit_rom_width(circuit) {
+  if circuit.preprocessed_height > 0 {
+    let wt = circuit_row_weight(circuit);
+    if circuit_has_prep_main_arg_lookup(circuit) && wt > 1 {
+      return true;
+    }
+    if wt > 16 || (circuit.preprocessed_height > 65_536 && wt > 1) {
+      return true;
+    }
+  }
+  let affs = compute_affines(&circuit.graph.nodes, false);
+  let mut ba: Option<BoolAnalysis> = None;
+  let mut row_send_sum = 0u64;
+  let mut neg_pulls = 0u64;
+  let mut dyn_bool_neg_pulls = 0u64;
+  let wt = circuit_row_weight(circuit);
+  for lookup in &circuit.graph.lookups {
+    if !is_canon_rom
+      && lookup.args.len() == 3
+      && lookup.args.first().and_then(|id| lit_const(id.0 as usize))
+        == Some(MEMSEG)
+    {
+      return true;
+    }
+    let m_id = lookup.multiplicity.0 as usize;
+    let m_const =
+      affs.get(m_id).and_then(|o| o.as_ref()).and_then(Affine::as_const);
+    if m_const == Some(0) {
+      continue;
+    }
+    let ch_const = lookup
+      .args
+      .first()
+      .and_then(|id| affs.get(id.0 as usize))
+      .and_then(|o| o.as_ref())
+      .and_then(Affine::as_const);
+    if let Some(tag) = ch_const
+      && tag != CALL
+      && tag != ROM
+    {
+      continue;
+    }
+    if m_const == Some(1) {
+      row_send_sum = row_send_sum.saturating_add(1);
+      if row_send_sum > BoolAnalysis::MAX_ROW_SEND_SUM {
+        return true;
+      }
+      continue;
+    }
+    if neg_main_cur_col(&circuit.graph.nodes, m_id).is_some() {
+      match lookup.args.first().and_then(|id| lit_const(id.0 as usize)) {
+        Some(tag) if tag == CALL || tag == ROM => {
+          neg_pulls = neg_pulls.saturating_add(1);
+          if !is_canon_rom && neg_pulls > 16 {
+            return true;
+          }
+          continue;
+        },
+        _ => {
+          // Honest grouped chips use a single boolean `sel` (`ch_const = None`) receive pull
+          // with `wt == 1`, matching legacy in-circuit `wt == 1` with zero undercount.
+          if ch_const.is_none() && dyn_bool_neg_pulls == 0 && wt == 1 {
+            dyn_bool_neg_pulls = 1;
+            continue;
+          }
+          return true;
+        },
+      }
+    }
+    let analysis = ba.get_or_insert_with(|| {
+      BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, &affs)
+    });
+    match analysis.proven_nonneg_upper_bound(
+      &circuit.graph.nodes,
+      &circuit.graph.zeros,
+      m_id,
+      &affs,
+    ) {
+      Some(ub) => {
+        row_send_sum = row_send_sum.saturating_add(ub);
+        if row_send_sum > BoolAnalysis::MAX_ROW_SEND_SUM {
+          return true;
+        }
+      },
+      None => return true,
+    }
+  }
+  false
+}
+
+/// Return `true` iff any circuit in `circuits` has an unsafe external dynamic
+/// VK weight shape (Finding 61 Vector 1).
+pub fn has_dynamic_vk_unsafe_weight(circuits: &[Circuit<Val>]) -> bool {
+  circuits.iter().any(circuit_has_dynamic_vk_unsafe_weight)
+}
+
+fn circuit_row_weight_with(
+  circuit: &Circuit<Val>,
+  memseg_width: Option<u64>,
+  affs: &[Option<Affine>],
+  ba: &mut Option<BoolAnalysis>,
+) -> u64 {
+  let mut lane_pulls = 0u64;
+  let mut row_send_sum = 0u64;
+  for lookup in &circuit.graph.lookups {
+    let m_id = lookup.multiplicity.0 as usize;
+    let m_const =
+      affs.get(m_id).and_then(|o| o.as_ref()).and_then(Affine::as_const);
+    if m_const == Some(0) {
+      continue;
+    }
+    let ch_const = lookup
+      .args
+      .first()
+      .and_then(|id| affs.get(id.0 as usize))
+      .and_then(|o| o.as_ref())
+      .and_then(Affine::as_const);
+    if let Some(tag) = ch_const
+      && tag != CALL
+      && tag != ROM
+    {
+      continue;
+    }
+    if m_const == Some(1) {
+      row_send_sum = row_send_sum.saturating_add(1);
+      continue;
+    }
+    let is_direct_neg = neg_main_cur_col(&circuit.graph.nodes, m_id).is_some();
+    if is_direct_neg {
+      lane_pulls += 1;
+    } else {
+      let analysis = ba.get_or_insert_with(|| {
+        BoolAnalysis::build(&circuit.graph.nodes, &circuit.graph.zeros, affs)
+      });
+      match analysis.proven_nonneg_upper_bound(
+        &circuit.graph.nodes,
+        &circuit.graph.zeros,
+        m_id,
+        affs,
+      ) {
+        Some(ub) => {
+          row_send_sum = row_send_sum.saturating_add(ub);
+        },
+        None => {
+          lane_pulls += 1;
+        },
+      }
+    }
+  }
+  let overflow_weight = if row_send_sum > BoolAnalysis::MAX_ROW_SEND_SUM {
+    row_send_sum.div_ceil(BoolAnalysis::MAX_ROW_SEND_SUM)
+  } else {
+    0
+  };
+  let w_fn = lane_pulls.saturating_add(overflow_weight).max(1);
+  if let Some(w) = circuit_rom_width_with(circuit, memseg_width, affs, ba) {
     let Ok(w_usize) = usize::try_from(w) else {
-      return 1;
+      return w_fn;
     };
     let k = rom_lanes(w_usize);
-    let expected_lookups =
-      if circuit_memseg_width(circuit).is_some() { k + 2 } else { k };
-    return if k > 1
+    let expected_lookups = if memseg_width.is_some() { k + 2 } else { k };
+    if k > 1
       && circuit.graph.lookups.len() == expected_lookups
       && w_usize
         .checked_add(2)
@@ -637,37 +3610,134 @@ pub(super) fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
         .and_then(|n| n.checked_add(1))
         == Some(circuit.main_width)
     {
-      k as u64
-    } else {
-      1
-    };
+      return (k as u64).max(w_fn);
+    }
   }
-  use multi_stark::{
-    expr::{RowOffset, Source as Column},
-    graph::Node,
-  };
-  let call_pulls = circuit
-    .graph
-    .lookups
-    .iter()
-    .filter(|lookup| {
-      matches!(
-        circuit.graph.nodes.get(lookup.multiplicity.0 as usize),
-        Some(Node::Neg(inner))
-          if matches!(
-            circuit.graph.nodes.get(inner.0 as usize),
-            Some(Node::Var(col))
-              if col.source == Column::Main && col.offset == RowOffset::Current
-          )
-      ) && matches!(
-        lookup.args.first().and_then(|id| circuit.graph.nodes.get(id.0 as usize)),
-        Some(Node::Const(tag)) if *tag == Val::from_u64(CALL)
-      )
-    })
-    .count();
-  (call_pulls as u64).max(1)
+  w_fn
 }
 
+/// Logical entry weight per row of a circuit for `MAX_BATCH_ROWS` / `row_cap`
+/// accounting (single canonical Rust implementation, exact mirror of
+/// `Ix.Cert.MultiStark.AdmissionSpec.circuitRowWeight`):
+/// - conservatively counts every lookup whose multiplicity is NOT `Const(0)`
+///   and NOT a statically proven non-negative send within the per-row
+///   `MAX_ROW_SEND_SUM = 2^24` budget, and whose channel `args[0]` is NOT a
+///   constant outside `{CALL, ROM}` (covering `CALL = 1`, `ROM = 2`, and any
+///   dynamic channel tag — including preprocessed multi-lane `CALL` circuits);
+/// - `>= K = rom_lanes(w)` for vectorized `<ROM:w>` circuits (both canonical
+///   segmented and unsegmented).
+pub fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
+  if circuit.graph.lookups.is_empty() {
+    return 1;
+  }
+  let memseg_width = circuit_memseg_width(circuit);
+  let affs = compute_affines(&circuit.graph.nodes, false);
+  let mut ba: Option<BoolAnalysis> = None;
+  circuit_row_weight_with(circuit, memseg_width, &affs, &mut ba)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CircuitAdmission {
+  row_weight: u64,
+  memseg_width: Option<u64>,
+  explicit_forbidden_memseg: bool,
+  forbidden_memseg: bool,
+  unsegmented_rom_pull: bool,
+}
+
+fn analyze_circuit_admission(circuit: &Circuit<Val>) -> CircuitAdmission {
+  if circuit.graph.lookups.is_empty() {
+    return CircuitAdmission {
+      row_weight: 1,
+      memseg_width: None,
+      explicit_forbidden_memseg: false,
+      forbidden_memseg: false,
+      unsegmented_rom_pull: false,
+    };
+  }
+  let memseg_width = circuit_memseg_width(circuit);
+  let affs = compute_affines(&circuit.graph.nodes, false);
+  let mut ba: Option<BoolAnalysis> = None;
+  let explicit_forbidden_memseg =
+    circuit_has_explicit_forbidden_memseg_with(circuit, memseg_width, &affs);
+  let forbidden_memseg =
+    circuit_has_forbidden_memseg_with(circuit, memseg_width, &affs, &mut ba);
+  let unsegmented_rom_pull = circuit_has_unsegmented_rom_pull_with(
+    circuit,
+    memseg_width,
+    forbidden_memseg,
+    &affs,
+    &mut ba,
+  );
+  let row_weight =
+    circuit_row_weight_with(circuit, memseg_width, &affs, &mut ba);
+  CircuitAdmission {
+    row_weight,
+    memseg_width,
+    explicit_forbidden_memseg,
+    forbidden_memseg,
+    unsegmented_rom_pull,
+  }
+}
+
+/// Precomputed static admission metrics for a [`System`]'s circuits.
+///
+/// Pure deterministic function of `system.circuits`, matching
+/// [`circuit_row_weight`], [`has_forbidden_memseg`], [`has_unsegmented_rom`],
+/// and [`circuit_memseg_width`] bit-for-bit. Computed once per [`System`]
+/// (in parallel when the `parallel` feature is enabled) sharing a single
+/// per-circuit [`Affine`] and [`BoolAnalysis`] pass, never keyed in a global
+/// cache by an unverified digest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SystemAdmission {
+  pub row_weights: Vec<u64>,
+  pub rom_widths: Vec<u64>,
+  pub has_forbidden_memseg: bool,
+  pub has_unsegmented_rom: bool,
+}
+
+impl SystemAdmission {
+  pub fn compute(circuits: &[Circuit<Val>]) -> Self {
+    #[cfg(feature = "parallel")]
+    let per_circuit: Vec<CircuitAdmission> =
+      circuits.par_iter().map(analyze_circuit_admission).collect();
+    #[cfg(not(feature = "parallel"))]
+    let per_circuit: Vec<CircuitAdmission> =
+      circuits.iter().map(analyze_circuit_admission).collect();
+
+    let mut row_weights = Vec::with_capacity(per_circuit.len());
+    let mut rom_widths = Vec::new();
+    let mut has_canon_rom = false;
+    let mut any_forbidden_memseg = false;
+    let mut any_explicit_forbidden_memseg = false;
+    let mut has_unsegmented_rom = false;
+    for item in per_circuit {
+      row_weights.push(item.row_weight);
+      if let Some(w) = item.memseg_width {
+        has_canon_rom = true;
+        rom_widths.push(w);
+      }
+      any_forbidden_memseg |= item.forbidden_memseg;
+      any_explicit_forbidden_memseg |= item.explicit_forbidden_memseg;
+      has_unsegmented_rom |= item.unsegmented_rom_pull;
+    }
+    rom_widths.sort_unstable();
+    rom_widths.dedup();
+    let has_forbidden_memseg = if has_canon_rom {
+      any_forbidden_memseg
+    } else {
+      any_explicit_forbidden_memseg
+    };
+    Self { row_weights, rom_widths, has_forbidden_memseg, has_unsegmented_rom }
+  }
+}
+
+/// Compute [`SystemAdmission`] for `circuits` in one parallel pass.
+pub fn analyze_system_admission(circuits: &[Circuit<Val>]) -> SystemAdmission {
+  SystemAdmission::compute(circuits)
+}
+
+#[cfg(test)]
 fn validate_preamble<C: AsRef<[Val]>>(
   system: &System<GoldilocksBlake3V6Config>,
   log_blowup: usize,
@@ -679,6 +3749,29 @@ fn validate_preamble<C: AsRef<[Val]>>(
 
 fn validate_preamble_with<C: AsRef<[Val]>>(
   system: &System<GoldilocksBlake3V6Config>,
+  log_blowup: usize,
+  claims: &[C],
+  preamble: &multi_stark::batch::BatchPreamble<GoldilocksBlake3V6Config>,
+  allow_normalized_empty: bool,
+) -> Result<(), String> {
+  let headers = &preamble.headers;
+  if headers.is_empty() || headers.len() > 65536 {
+    return Err("invalid batch shard count".into());
+  }
+  let admission = analyze_system_admission(&system.circuits);
+  validate_preamble_with_admission(
+    system,
+    &admission,
+    log_blowup,
+    claims,
+    preamble,
+    allow_normalized_empty,
+  )
+}
+
+fn validate_preamble_with_admission<C: AsRef<[Val]>>(
+  system: &System<GoldilocksBlake3V6Config>,
+  admission: &SystemAdmission,
   _log_blowup: usize,
   claims: &[C],
   preamble: &multi_stark::batch::BatchPreamble<GoldilocksBlake3V6Config>,
@@ -688,7 +3781,12 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
   if headers.is_empty() || headers.len() > 65536 {
     return Err("invalid batch shard count".into());
   }
-  if has_unsegmented_rom(&system.circuits) && headers.len() != 1 {
+  if admission.has_forbidden_memseg {
+    return Err(
+      "non-canonical circuit contains forbidden MEMSEG = 16 lookup".into(),
+    );
+  }
+  if admission.has_unsegmented_rom && headers.len() != 1 {
     return Err(
       "unsegmented ROM circuit requires a single-shard batch (headers.len() == 1)"
         .into(),
@@ -701,10 +3799,7 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
   {
     return Err("batch public claims mismatch".into());
   }
-  let mut rom_widths: Vec<u64> =
-    system.circuits.iter().filter_map(circuit_memseg_width).collect();
-  rom_widths.sort_unstable();
-  rom_widths.dedup();
+  let rom_widths = &admission.rom_widths;
   let mut budget = claims.len() as u128;
   let mut rows = 0u128;
   for header in headers {
@@ -714,7 +3809,9 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
       return Err("invalid circuit activation".into());
     }
     let mut degrees = header.log_degrees.iter();
-    for (circuit, &on) in system.circuits.iter().zip(&header.active) {
+    for (ci, (circuit, &on)) in
+      system.circuits.iter().zip(&header.active).enumerate()
+    {
       if !on {
         if circuit.preprocessed_height != 0 {
           return Err("inactive fixed table".into());
@@ -738,7 +3835,7 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
       // The depth pass's row bound, over every shard ([`MAX_BATCH_ROWS`]),
       // weighting vectorized `<ROM:w>` circuits by their lane count `K`
       // so `rom.entries.length <= 2^39` holds unconditionally.
-      let weight = u128::from(circuit_row_weight(circuit));
+      let weight = u128::from(admission.row_weights[ci]);
       rows += height * weight;
       if rows > u128::from(MAX_BATCH_ROWS) {
         return Err("batch rows exceed the row bound (2^39)".into());
@@ -813,28 +3910,20 @@ pub(super) fn verify(
   claims: &[Vec<Val>],
   proof: &BatchProof,
 ) -> Result<(), String> {
-  verify_with(system, log_blowup, claims, proof, false)
-}
-
-fn verify_with(
-  system: &System<GoldilocksBlake3V6Config>,
-  log_blowup: usize,
-  claims: &[Vec<Val>],
-  proof: &BatchProof,
-  allow_normalized_empty: bool,
-) -> Result<(), String> {
-  verify_with_htensor_cap(
+  verify_with_admission_and_htensor_cap(
     system,
+    None,
     log_blowup,
     claims,
     proof,
-    allow_normalized_empty,
+    false,
     stark_key::security::DEFAULT_HTENSOR_CAP,
   )
 }
 
-pub(super) fn verify_with_htensor_cap(
+fn verify_with_admission_and_htensor_cap(
   system: &System<GoldilocksBlake3V6Config>,
+  admission: Option<&SystemAdmission>,
   log_blowup: usize,
   claims: &[Vec<Val>],
   proof: &BatchProof,
@@ -844,13 +3933,23 @@ pub(super) fn verify_with_htensor_cap(
   if proof.preamble.headers.len() != proof.proofs.len() {
     return Err("invalid batch shard count".into());
   }
-  validate_preamble_with(
-    system,
-    log_blowup,
-    claims,
-    &proof.preamble,
-    allow_normalized_empty,
-  )?;
+  match admission {
+    Some(adm) => validate_preamble_with_admission(
+      system,
+      adm,
+      log_blowup,
+      claims,
+      &proof.preamble,
+      allow_normalized_empty,
+    )?,
+    None => validate_preamble_with(
+      system,
+      log_blowup,
+      claims,
+      &proof.preamble,
+      allow_normalized_empty,
+    )?,
+  }
   for (shard_idx, header) in proof.preamble.headers.iter().enumerate() {
     stark_key::security::check_shard_htensor_cap(
       system,
@@ -873,9 +3972,33 @@ pub(super) fn verify_with_htensor_cap(
 
 /// Default cap (24 GiB) on host RAM used to cache Round-1 host-populated 1×
 /// trace matrices across the challenge barrier (also capped to 25% of the
-/// process's default host RAM budget). Override with
-/// `AIUR_HOST_TRACE_CACHE_BYTES` (`0` disables).
+/// caller's host workspace budget when set, or 25% of the process's default
+/// host RAM budget). Override with `AIUR_HOST_TRACE_CACHE_BYTES` (`0`
+/// disables).
 const DEFAULT_HOST_TRACE_CACHE_CAP_BYTES: u64 = 24 << 30;
+
+/// Pressure-floor host-RAM cap (4 GiB) across all shards of a streamed batch
+/// for Stage-1 truncated Merkle trees retained across the challenge barrier
+/// when live host RSS is within the soft pressure margin (or when OS RSS is
+/// unavailable). Scaled down on smaller workspaces/budgets and still subject
+/// to the hard RSS safety margin below `host_limit`.
+const DEFAULT_STAGE1_TREE_FLOOR_CAP_BYTES: u64 = 4 << 30;
+
+/// Adaptive upper ceiling (24 GiB) across all shards of a streamed batch for
+/// Stage-1 truncated Merkle trees when live host RSS has headroom below the
+/// process host-RAM limit (`--max-ram` or default system budget). Holds up to
+/// ~48 × 512 MiB trees (all unretained shards of typical 30–40 shard claims)
+/// while preventing 121-shard claims from ballooning to 60.5 GiB.
+/// Override with `AIUR_STAGE1_TREE_TOTAL_CAP_BYTES` (`0` disables).
+const DEFAULT_STAGE1_TREE_MAX_CAP_BYTES: u64 = 24 << 30;
+
+/// Hard safety reserve below `host_limit` (`min(16 GiB, limit / 8)`) that
+/// adaptive Stage-1 tree retention will never cross, even for the 4 GiB floor.
+const DEFAULT_STAGE1_TREE_HARD_MARGIN_BYTES: u64 = 16 << 30;
+
+/// Default per-shard Stage-1 truncated Merkle tree cap in `multi-stark`
+/// (`512 MiB`), overridden by `MULTI_STARK_STAGE1_TREE_CAP_BYTES`.
+const DEFAULT_MULTI_STARK_STAGE1_TREE_CAP_BYTES: usize = 512 << 20;
 
 /// Default VRAM safety cushion (4 GiB) preserved above each shard's estimated
 /// Stage-1 commit and Round-2 proving peak when retaining evictable 1× device
@@ -903,7 +4026,27 @@ pub(super) enum Retain1xMode {
   Off,
 }
 
-pub(super) fn configured_retain_1x_mode() -> Result<Retain1xMode, String> {
+/// Default Stage-1 1× device-trace retention mode for a GPU with
+/// `total_vram_bytes` of memory. GPUs with at least
+/// [`planning::LARGE_VRAM_THRESHOLD_BYTES`] (`140 GiB`, e.g. H200 / B200)
+/// default to [`Retain1xMode::Auto`] so unretained shards keep host-1× and
+/// earliest full-1× traces in HBM across Round 1→2; smaller GPUs (`<= 128 GiB`,
+/// e.g. 96 GiB Blackwell) default to [`Retain1xMode::Off`] to preserve peak
+/// VRAM headroom alongside `HostTraceCache`.
+pub(super) const fn default_retain_1x_mode_for_vram(
+  total_vram_bytes: Option<u64>,
+) -> Retain1xMode {
+  match total_vram_bytes {
+    Some(bytes) if bytes >= planning::LARGE_VRAM_THRESHOLD_BYTES => {
+      Retain1xMode::Auto
+    },
+    _ => Retain1xMode::Off,
+  }
+}
+
+pub(super) fn configured_retain_1x_mode_for_vram(
+  total_vram_bytes: Option<u64>,
+) -> Result<Retain1xMode, String> {
   match std::env::var("MULTI_STARK_STAGE1_RETAIN_1X_MODE") {
     Ok(raw) => match raw.trim().to_ascii_lowercase().as_str() {
       "" | "off" | "0" | "false" | "none" => Ok(Retain1xMode::Off),
@@ -914,11 +4057,9 @@ pub(super) fn configured_retain_1x_mode() -> Result<Retain1xMode, String> {
         "MULTI_STARK_STAGE1_RETAIN_1X_MODE must be auto|full|host|off, got {other:?}"
       )),
     },
-    // Default `Off` on 96 GiB GPUs at 2.0B cells: `HostTraceCache` already
-    // delivers ~21 GB/s R2 host uploads with 0 VRAM overhead, preserving full
-    // headroom (84.4 GiB Init+Std / 87.3 GiB Mathlib). Opt in with
-    // `MULTI_STARK_STAGE1_RETAIN_1X_MODE=auto|host|full` on larger-VRAM GPUs.
-    Err(std::env::VarError::NotPresent) => Ok(Retain1xMode::Off),
+    Err(std::env::VarError::NotPresent) => {
+      Ok(default_retain_1x_mode_for_vram(total_vram_bytes))
+    },
     Err(e) => Err(format!("MULTI_STARK_STAGE1_RETAIN_1X_MODE: {e}")),
   }
 }
@@ -935,19 +4076,273 @@ pub(super) fn configured_retain_1x_reserve_bytes() -> Result<usize, String> {
   }
 }
 
-pub(super) fn configured_host_trace_cache_bytes() -> Result<usize, String> {
+pub(super) fn default_host_trace_cache_bytes(
+  host_workspace_bytes: Option<u64>,
+) -> usize {
+  let basis = host_workspace_bytes.or_else(planning::default_budget);
+  let cap = basis.map_or(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES, |b| {
+    (b / 4).min(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES)
+  });
+  usize::try_from(cap).unwrap_or(usize::MAX)
+}
+
+pub(super) fn configured_host_trace_cache_bytes(
+  host_workspace_bytes: Option<u64>,
+) -> Result<usize, String> {
   match std::env::var("AIUR_HOST_TRACE_CACHE_BYTES") {
     Ok(raw) => raw.trim().parse::<usize>().map_err(|e| {
       format!("AIUR_HOST_TRACE_CACHE_BYTES must be a non-negative integer: {e}")
     }),
     Err(std::env::VarError::NotPresent) => {
-      let cap = planning::default_budget()
-        .map_or(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES, |b| {
-          (b / 4).min(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES)
-        });
-      Ok(usize::try_from(cap).unwrap_or(usize::MAX))
+      Ok(default_host_trace_cache_bytes(host_workspace_bytes))
     },
     Err(e) => Err(format!("AIUR_HOST_TRACE_CACHE_BYTES: {e}")),
+  }
+}
+
+/// Pressure-floor Stage-1 retained-tree budget (bytes) applied when live RSS
+/// is within the soft pressure margin (or when OS RSS is unavailable).
+pub(super) fn default_stage1_tree_floor_cap_bytes(
+  host_workspace_bytes: Option<u64>,
+  host_ram_limit_bytes: Option<u64>,
+) -> usize {
+  let mut cap = DEFAULT_STAGE1_TREE_FLOOR_CAP_BYTES;
+  if let Some(ws) = host_workspace_bytes {
+    cap = cap.min(ws / 4);
+  }
+  if let Some(limit) = host_ram_limit_bytes.or_else(planning::default_budget) {
+    cap = cap.min(limit / 16);
+  }
+  usize::try_from(cap).unwrap_or(usize::MAX)
+}
+
+/// Adaptive ceiling for Stage-1 retained trees when live RSS has headroom
+/// below `host_ram_limit_bytes` (`min(24 GiB, host_limit / 4)`), never less
+/// than the pressure floor.
+pub(super) fn default_stage1_tree_max_cap_bytes(
+  host_workspace_bytes: Option<u64>,
+  host_ram_limit_bytes: Option<u64>,
+) -> usize {
+  let floor = default_stage1_tree_floor_cap_bytes(
+    host_workspace_bytes,
+    host_ram_limit_bytes,
+  );
+  let ceiling = match host_ram_limit_bytes.or_else(planning::default_budget) {
+    Some(limit) => (limit / 4).min(DEFAULT_STAGE1_TREE_MAX_CAP_BYTES),
+    None => host_workspace_bytes
+      .map_or(DEFAULT_STAGE1_TREE_FLOOR_CAP_BYTES, |ws| {
+        ws.min(DEFAULT_STAGE1_TREE_MAX_CAP_BYTES)
+      }),
+  };
+  usize::try_from(ceiling).unwrap_or(usize::MAX).max(floor)
+}
+
+fn configured_stage1_tree_budget(
+  host_workspace_bytes: Option<u64>,
+  host_ram_limit_bytes: Option<u64>,
+  per_shard_cap: usize,
+  log_blowup: usize,
+  cap_height: usize,
+) -> Result<Stage1TreeBudget, String> {
+  match std::env::var("AIUR_STAGE1_TREE_TOTAL_CAP_BYTES") {
+    Ok(raw) => {
+      let cap = raw.trim().parse::<usize>().map_err(|e| {
+        format!(
+          "AIUR_STAGE1_TREE_TOTAL_CAP_BYTES must be a non-negative integer: {e}"
+        )
+      })?;
+      Ok(Stage1TreeBudget::fixed(cap, per_shard_cap, log_blowup, cap_height))
+    },
+    Err(std::env::VarError::NotPresent) => {
+      let effective_limit =
+        host_ram_limit_bytes.or_else(planning::default_budget);
+      let floor_cap = default_stage1_tree_floor_cap_bytes(
+        host_workspace_bytes,
+        effective_limit,
+      );
+      let max_cap = default_stage1_tree_max_cap_bytes(
+        host_workspace_bytes,
+        effective_limit,
+      );
+      let host_limit =
+        effective_limit.map(|b| usize::try_from(b).unwrap_or(usize::MAX));
+      Ok(Stage1TreeBudget::adaptive(
+        floor_cap,
+        max_cap,
+        host_limit,
+        per_shard_cap,
+        log_blowup,
+        cap_height,
+      ))
+    },
+    Err(e) => Err(format!("AIUR_STAGE1_TREE_TOTAL_CAP_BYTES: {e}")),
+  }
+}
+
+fn live_rss_bytes() -> Option<usize> {
+  let rss = planning::resident_memory();
+  (rss > 0).then(|| usize::try_from(rss).unwrap_or(usize::MAX))
+}
+
+fn configured_multi_stark_stage1_tree_cap_bytes() -> Result<usize, String> {
+  match std::env::var("MULTI_STARK_STAGE1_TREE_CAP_BYTES") {
+    Ok(raw) => raw.trim().parse::<usize>().map_err(|e| {
+      format!(
+        "MULTI_STARK_STAGE1_TREE_CAP_BYTES must be a non-negative integer: {e}"
+      )
+    }),
+    Err(std::env::VarError::NotPresent) => {
+      Ok(DEFAULT_MULTI_STARK_STAGE1_TREE_CAP_BYTES)
+    },
+    Err(e) => Err(format!("MULTI_STARK_STAGE1_TREE_CAP_BYTES: {e}")),
+  }
+}
+
+/// Host-RAM bytes `multi-stark`'s `TruncatedMerkleTree` allocates for a shard
+/// whose tallest active trace has `tallest_trace_height` rows (mirroring
+/// `TruncatedMerkleTree::choose_drop_levels`).
+pub(super) fn estimated_stage1_tree_bytes(
+  tallest_trace_height: usize,
+  log_blowup: usize,
+  cap_height: usize,
+  per_shard_cap: usize,
+) -> usize {
+  if per_shard_cap == 0 || tallest_trace_height == 0 {
+    return 0;
+  }
+  let Ok(shift) = u32::try_from(log_blowup) else {
+    return per_shard_cap;
+  };
+  let Some(row_count) = tallest_trace_height.checked_shl(shift) else {
+    return per_shard_cap;
+  };
+  if !row_count.is_power_of_two() {
+    return per_shard_cap;
+  }
+  let levels = row_count.trailing_zeros() as usize;
+  let max_drop = levels.saturating_sub(cap_height);
+  for drop_levels in 0..=max_drop {
+    let base = row_count >> drop_levels;
+    let bytes = (2 * base - 1).saturating_mul(32);
+    if bytes <= per_shard_cap {
+      return bytes;
+    }
+  }
+  let base = row_count >> max_drop;
+  (2 * base - 1).saturating_mul(32)
+}
+
+/// Batch-wide adaptive host-RAM budget bounding the sum of retained Stage-1
+/// truncated Merkle trees across all unretained shards of a streamed proof.
+///
+/// In adaptive mode (no explicit `AIUR_STAGE1_TREE_TOTAL_CAP_BYTES`), expands
+/// up to `max_cap_bytes` while live OS `VmRSS` stays below the soft ceiling
+/// (`host_limit - host_limit / 4`), throttles down to `floor_cap_bytes` under
+/// memory pressure, and stops completely above the hard ceiling
+/// (`host_limit - min(16 GiB, host_limit / 8)`).
+pub(super) struct Stage1TreeBudget {
+  reserved_bytes: usize,
+  floor_cap_bytes: usize,
+  max_cap_bytes: usize,
+  host_limit_bytes: Option<usize>,
+  explicit_cap: bool,
+  per_shard_cap: usize,
+  log_blowup: usize,
+  cap_height: usize,
+}
+
+impl Stage1TreeBudget {
+  pub(super) fn fixed(
+    total_cap_bytes: usize,
+    per_shard_cap: usize,
+    log_blowup: usize,
+    cap_height: usize,
+  ) -> Self {
+    Self {
+      reserved_bytes: 0,
+      floor_cap_bytes: total_cap_bytes,
+      max_cap_bytes: total_cap_bytes,
+      host_limit_bytes: None,
+      explicit_cap: true,
+      per_shard_cap,
+      log_blowup,
+      cap_height,
+    }
+  }
+
+  pub(super) fn adaptive(
+    floor_cap_bytes: usize,
+    max_cap_bytes: usize,
+    host_limit_bytes: Option<usize>,
+    per_shard_cap: usize,
+    log_blowup: usize,
+    cap_height: usize,
+  ) -> Self {
+    Self {
+      reserved_bytes: 0,
+      floor_cap_bytes,
+      max_cap_bytes: max_cap_bytes.max(floor_cap_bytes),
+      host_limit_bytes,
+      explicit_cap: false,
+      per_shard_cap,
+      log_blowup,
+      cap_height,
+    }
+  }
+
+  pub(super) fn try_reserve(
+    &mut self,
+    tallest_trace_height: usize,
+    live_rss: Option<usize>,
+  ) -> Option<usize> {
+    let bytes = estimated_stage1_tree_bytes(
+      tallest_trace_height,
+      self.log_blowup,
+      self.cap_height,
+      self.per_shard_cap,
+    );
+    let next_reserved = self.reserved_bytes.saturating_add(bytes);
+    if bytes == 0 || next_reserved > self.max_cap_bytes {
+      return None;
+    }
+    if !self.explicit_cap {
+      match (self.host_limit_bytes, live_rss) {
+        (Some(limit), Some(rss)) => {
+          let soft_margin = limit / 4;
+          let hard_margin = (limit / 8).min(
+            usize::try_from(DEFAULT_STAGE1_TREE_HARD_MARGIN_BYTES)
+              .unwrap_or(usize::MAX),
+          );
+          let soft_ceiling = limit.saturating_sub(soft_margin);
+          let hard_ceiling = limit.saturating_sub(hard_margin);
+          let projected_rss = rss.saturating_add(bytes);
+          if projected_rss > hard_ceiling {
+            return None;
+          }
+          if projected_rss > soft_ceiling
+            && next_reserved > self.floor_cap_bytes
+          {
+            return None;
+          }
+        },
+        _ => {
+          if next_reserved > self.floor_cap_bytes {
+            return None;
+          }
+        },
+      }
+    }
+    self.reserved_bytes = next_reserved;
+    Some(bytes)
+  }
+
+  pub(super) fn refund(&mut self, bytes: usize) {
+    self.reserved_bytes = self.reserved_bytes.saturating_sub(bytes);
+  }
+
+  #[cfg(test)]
+  pub(super) const fn reserved_bytes(&self) -> usize {
+    self.reserved_bytes
   }
 }
 
@@ -1405,7 +4800,11 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
     let retain_1x_mode =
       if schedule.allow_1x_retention && shards_regenerated > 0 {
-        configured_retain_1x_mode()?
+        #[cfg(feature = "cuda")]
+        let total_vram = gpu::device_total_bytes(self.device);
+        #[cfg(not(feature = "cuda"))]
+        let total_vram = None;
+        configured_retain_1x_mode_for_vram(total_vram)?
       } else {
         Retain1xMode::Off
       };
@@ -1437,6 +4836,13 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     let mut retained_trees: Vec<
       Option<multi_stark::config::RetainedStage1Tree>,
     > = (0..plan.shards).map(|_| None).collect();
+    let mut stage1_tree_budget = configured_stage1_tree_budget(
+      self.host_workspace_bytes,
+      self.host_ram_limit_bytes,
+      configured_multi_stark_stage1_tree_cap_bytes()?,
+      self.parameters.log_blowup,
+      self.parameters.commitment().cap_height,
+    )?;
     let mut retained_1x: Vec<
       Option<multi_stark::config::RetainedStage1Traces>,
     > = (0..plan.shards).map(|_| None).collect();
@@ -1472,7 +4878,9 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     for shard in (0..plan.shards).rev() {
       let witness = supply(shard)?;
       self.check_prepared_shape(&witness)?;
+      let mut tallest_trace = 0usize;
       for (trace, circuit) in witness.traces.iter().zip(&self.system.circuits) {
+        tallest_trace = tallest_trace.max(trace.height());
         lookup_budget +=
           trace.height() as u128 * circuit.num_lookups.max(1) as u128;
       }
@@ -1507,7 +4915,14 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       if retained_flags[shard] {
         retained[shard] = Some(stage);
       } else {
-        retained_trees[shard] = self.system.extract_stage_1_tree(&stage);
+        if let Some(reserved_tree_bytes) =
+          stage1_tree_budget.try_reserve(tallest_trace, live_rss_bytes())
+        {
+          retained_trees[shard] = self.system.extract_stage_1_tree(&stage);
+          if retained_trees[shard].is_none() {
+            stage1_tree_budget.refund(reserved_tree_bytes);
+          }
+        }
         if want_all_1x || want_host_1x {
           retained_1x[shard] = self.system.take_stage_1_device_traces(
             &mut stage,
@@ -1992,7 +5407,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   /// Re-encode this committed batch backend's verifying key under alternate
   /// FRI parameters `fri` while keeping `self.parameters.commitment()`
-  /// unchanged, enforcing [`stark_key::security::check_with_shape`].
+  /// unchanged, enforcing [`stark_key::security::check_with_shape_for_pinning`].
   pub fn verifying_key_bytes_with_fri(
     &self,
     fri: FriParameters,
@@ -2003,7 +5418,12 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       return Err("export a batch backend key for recursion".into());
     }
     let commitment = self.parameters.commitment();
-    stark_key::security::check_with_shape(&commitment, &fri, shape)?;
+    stark_key::security::check_with_shape_for_pinning(
+      &commitment,
+      &fri,
+      shape,
+      self.system.config.stage_1_pinning(),
+    )?;
     stark_key::try_to_bytes_named(
       &self.system,
       commitment,
@@ -2214,14 +5634,15 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       .enumerate()
       .map(|(ci, matrix)| match device.height(ci) {
         Some(height) if begin < height => {
-          TraceSource::Generated(Arc::new(gpu::DeviceTrace {
-            record: Arc::clone(device),
-            circuit: ci,
-            base: begin,
-            height: max_rows.min(height - begin),
-            real_rows: max_rows.min(height - begin),
-            rows: None,
-          }))
+          let rows = max_rows.min(height - begin);
+          TraceSource::Generated(Arc::new(gpu::DeviceTrace::new(
+            Arc::clone(device),
+            ci,
+            begin,
+            rows,
+            rows,
+            None,
+          )))
         },
         _ => TraceSource::Host(matrix),
       })
@@ -2249,11 +5670,14 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     if !self.segmented_memory {
       return Err("batch verification requires Backend::for_batch".into());
     }
-    verify(
+    verify_with_admission_and_htensor_cap(
       &self.system,
+      Some(self.admission()),
       self.parameters.log_blowup,
       &[self.claim(entry, args, output)?],
       proof,
+      false,
+      stark_key::security::DEFAULT_HTENSOR_CAP,
     )
   }
 
@@ -2301,12 +5725,14 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     if !self.segmented_memory {
       return Err("batch verification requires Backend::for_batch".into());
     }
-    verify_with(
+    verify_with_admission_and_htensor_cap(
       &self.system,
+      Some(self.admission()),
       self.parameters.log_blowup,
       &[self.claim(entry, args, output)?],
       proof,
       true,
+      stark_key::security::DEFAULT_HTENSOR_CAP,
     )
   }
 
@@ -3300,5 +6726,1834 @@ mod tests {
     table_vk
       .verify(&empty_claims, &table_2)
       .expect("read-only fixed map table must still be accepted on 2 shards");
+  }
+
+  /// Regression test for Finding 31:
+  /// 1. Inert `Lookup { mult = Const(0), args = [Const(16), Const(1), Const(0)] }`
+  ///    spoof appended to unsegmented `<ROM:1>`, `Periodic.Compact`, or
+  ///    `SingleCircuit.pack` MUST fail `circuit_memseg_width` (`None`), remain
+  ///    flagged by `circuit_has_unsegmented_rom_pull` (`true`), and be REJECTED
+  ///    on 2-shard batches.
+  /// 2. Appending that inert `MEMSEG = 16` lookup to a `K`-lane `CALL`-pull
+  ///    chip MUST keep `circuit_row_weight == K` (never dropping to `1`).
+  /// 3. Algebraic negations (`Mul(Const(p-1), count)`, `Add(Neg(count), Const(0))`,
+  ///    `Sub(Neg(count), Const(0))`, `Mul(Sub(Const(1), Const(2)), count)`) on
+  ///    `ROM = 2` pulls MUST be detected as unsegmented ROM, while legitimate
+  ///    function-chip `ROM = 2` pushes (`Var`, `Const(1)`, `1 - cond`,
+  ///    `active * (1 - cond)`, `1 + (p-1)*cond`) MUST NOT false-positive.
+  /// 4. Unfolded `Node::Sub(Const(0), Var)` `K`-lane unsegmented `<ROM:1>`
+  ///    MUST get `circuit_rom_width == Some(1)` and `circuit_row_weight == K`.
+  /// 5. Canonical scalar & vectorized segmented `<ROM:w>` circuits pass
+  ///    `circuit_memseg_width` with exact weights and zero false positives,
+  ///    while any tampering of canonical structure flips back to `None`.
+  #[test]
+  #[allow(clippy::cast_possible_truncation)]
+  fn finding_31_memseg_spoof_algebraic_rom_pull_and_row_weight_controls() {
+    use multi_stark::{
+      batch::ShardInput,
+      expr::Expr,
+      graph::{Node, NodeId},
+      lookup::Lookup,
+      p3_adapter::fri_batching::FriBatching,
+      p3_field::PrimeCharacteristicRing,
+      p3_matrix::dense::RowMajorMatrix,
+      system::{CircuitInputs, System, SystemWitness},
+      types::{CommitmentParameters, FriParameters},
+    };
+
+    let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
+    let fp = FriParameters {
+      num_queries: 8,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      max_log_arity: 1,
+      log_final_poly_len: 0,
+    };
+    let build_sys = |circuits: Vec<CircuitInputs<Val>>| {
+      System::new(
+        GoldilocksBlake3V6Config::with_device(
+          cp,
+          fp,
+          FriBatching::Tensor,
+          None,
+        )
+        .with_stage_1_pinning(true),
+        circuits,
+      )
+    };
+    let inert_memseg = || {
+      Lookup::push(
+        Expr::constant(Val::ZERO),
+        vec![
+          Expr::constant(Val::from_u64(MEMSEG)),
+          Expr::constant(Val::ONE),
+          Expr::constant(Val::ZERO),
+        ],
+      )
+    };
+
+    // 1a. Unsegmented `<ROM:1>` + inert `MEMSEG = 16` spoof -> still unsegmented,
+    //     rejected on 2-shard batch.
+    let (unseg_spoof_sys, unseg_spoof_pk) = build_sys(vec![CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        inert_memseg(),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&unseg_spoof_sys.circuits[0]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&unseg_spoof_sys.circuits[0]));
+    assert!(has_unsegmented_rom(&unseg_spoof_sys.circuits));
+    let w4 = SystemWitness::from_stage_1(
+      vec![RowMajorMatrix::new(Val::zero_vec(4), 4)],
+      &unseg_spoof_sys,
+    );
+    let spoof_2 = unseg_spoof_sys.prove_batch(
+      &unseg_spoof_pk,
+      vec![
+        ShardInput { claims: vec![], witness: w4.clone() },
+        ShardInput { claims: vec![], witness: w4 },
+      ],
+      vec![],
+    );
+    let empty_claims: Vec<Vec<Val>> = vec![];
+    let err = validate_preamble(
+      &unseg_spoof_sys,
+      cp.log_blowup,
+      &empty_claims,
+      &spoof_2.preamble,
+    )
+    .expect_err("inert MEMSEG spoof on unsegmented ROM must fail on 2 shards");
+    assert!(
+      err.contains("unsegmented ROM circuit requires a single-shard batch"),
+      "unexpected err: {err}"
+    );
+
+    // 1b. `Periodic.Compact` + inert `MEMSEG = 16` spoof -> still unsegmented.
+    let mut compact_prep = Val::zero_vec(8 * 4);
+    for row in 0..8usize {
+      compact_prep[row * 4] = Val::ONE;
+      compact_prep[row * 4 + 2] = Val::from_u64(ROM);
+      compact_prep[row * 4 + 3] = Val::from_usize(row);
+    }
+    let (compact_spoof_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 2,
+      preprocessed: Some(RowMajorMatrix::new(compact_prep, 4)),
+      constraints: vec![],
+      lookups: vec![
+        Lookup::push(
+          Expr::constant(Val::ZERO) - Expr::preprocessed(0) * Expr::main(0),
+          vec![Expr::preprocessed(2), Expr::preprocessed(3), Expr::main(1)],
+        ),
+        inert_memseg(),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&compact_spoof_sys.circuits[0]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&compact_spoof_sys.circuits[0]));
+
+    // 1c. `SingleCircuit.pack` + inert `MEMSEG = 16` spoof -> still unsegmented.
+    let (single_spoof_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 3,
+      preprocessed: Some(RowMajorMatrix::new(vec![Val::ONE; 8], 1)),
+      constraints: vec![],
+      lookups: vec![
+        Lookup::push(
+          Expr::preprocessed(0) * Expr::main(0),
+          vec![Expr::preprocessed(0), Expr::constant(Val::ONE) + Expr::main(2)],
+        ),
+        inert_memseg(),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&single_spoof_sys.circuits[0]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&single_spoof_sys.circuits[0]));
+
+    // 2. `K`-lane `CALL`-pull chip + inert `MEMSEG = 16` lookup MUST keep
+    //    `circuit_row_weight == K` (never dropping to `1`).
+    for k in [4usize, 8] {
+      let mut lookups: Vec<_> = (0..k)
+        .map(|lane| {
+          Lookup::pull(
+            Expr::main(lane as u32),
+            vec![
+              Expr::constant(Val::from_u64(CALL)),
+              Expr::constant(Val::ZERO),
+              Expr::main((k + lane) as u32),
+            ],
+          )
+        })
+        .collect();
+      lookups.push(inert_memseg());
+      let (call_sys, _) = build_sys(vec![CircuitInputs {
+        main_width: 2 * k,
+        constraints: vec![],
+        lookups,
+        ..Default::default()
+      }]);
+      assert_eq!(circuit_memseg_width(&call_sys.circuits[0]), None);
+      assert_eq!(circuit_row_weight(&call_sys.circuits[0]), k as u64);
+    }
+
+    // 3. Algebraic negations on `ROM = 2` pulls MUST all be detected as
+    //    unsegmented ROM (including raw unfolded DAGs), while legitimate
+    //    function-chip `ROM = 2` pushes MUST NOT false-positive.
+    let neg_one = Val::ZERO - Val::ONE; // p - 1
+    let (mut alg_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![Lookup::push(
+        Expr::constant(neg_one) * Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    }]);
+    assert!(
+      circuit_has_unsegmented_rom_pull(&alg_sys.circuits[0]),
+      "Mul(Const(p-1), count) ROM pull must be detected"
+    );
+
+    // Raw unfolded `Add(Neg(Var(0)), Const(0))`, `Sub(Neg(Var(0)), Const(0))`,
+    // and `Mul(Sub(Const(1), Const(2)), Var(0))`.
+    let (var0, neg0, zero, add_neg_zero, sub_neg_zero, mul_neg1) = {
+      let g = &mut alg_sys.circuits[0].graph;
+      let var0 = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Var(multi_stark::expr::ColRef {
+        source: multi_stark::expr::Source::Main,
+        offset: multi_stark::expr::RowOffset::Current,
+        index: 0,
+      }));
+      let neg0 = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Neg(var0));
+      let zero = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Const(Val::ZERO));
+      let add_neg_zero = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Add(neg0, zero));
+      let sub_neg_zero = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Sub(neg0, zero));
+      let c1 = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Const(Val::ONE));
+      let c2 = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Const(Val::from_u64(2)));
+      let sub12 = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Sub(c1, c2));
+      let mul_neg1 = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Mul(sub12, var0));
+      (var0, neg0, zero, add_neg_zero, sub_neg_zero, mul_neg1)
+    };
+    let _ = (var0, neg0, zero);
+    alg_sys.circuits[0].graph.lookups[0].multiplicity = add_neg_zero;
+    assert!(
+      circuit_has_unsegmented_rom_pull(&alg_sys.circuits[0]),
+      "Add(Neg(count), Const(0)) ROM pull must be detected"
+    );
+    alg_sys.circuits[0].graph.lookups[0].multiplicity = sub_neg_zero;
+    assert!(
+      circuit_has_unsegmented_rom_pull(&alg_sys.circuits[0]),
+      "Sub(Neg(count), Const(0)) ROM pull must be detected"
+    );
+    alg_sys.circuits[0].graph.lookups[0].multiplicity = mul_neg1;
+    assert!(
+      circuit_has_unsegmented_rom_pull(&alg_sys.circuits[0]),
+      "Mul(Sub(Const(1), Const(2)), count) ROM pull must be detected"
+    );
+
+    // Positive controls: legitimate function-chip `ROM = 2` pushes (with
+    // boolean-constrained selectors `x0, x1`) MUST NOT be flagged as unsegmented ROM.
+    let (fn_chip_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 4,
+      constraints: vec![
+        Expr::main(0) * (Expr::main(0) - Expr::constant(Val::ONE)),
+        Expr::main(1) * (Expr::main(1) - Expr::constant(Val::ONE)),
+      ],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(CALL)),
+            Expr::constant(Val::ZERO),
+            Expr::main(1),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::constant(Val::ONE),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(0) * (Expr::constant(Val::ONE) - Expr::main(1)),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::constant(Val::ONE) + Expr::constant(neg_one) * Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+      ],
+      ..Default::default()
+    }]);
+    assert!(
+      !circuit_has_unsegmented_rom_pull(&fn_chip_sys.circuits[0]),
+      "legitimate function-chip ROM=2 pushes must not false-positive"
+    );
+    assert_eq!(circuit_row_weight(&fn_chip_sys.circuits[0]), 1);
+
+    // 4. Unfolded `Node::Sub(Const(0), Var)` `K`-lane unsegmented `<ROM:1>`
+    //    (`K = 8`, `main_width = 1 + 8 * 3 = 25`) MUST get
+    //    `circuit_rom_width == Some(1)` and `circuit_row_weight == 8`.
+    let k = rom_lanes(1);
+    assert_eq!(k, 8);
+    let stride = 1 + 2;
+    let rom_lookups: Vec<_> = (0..k)
+      .map(|lane| {
+        let count = Expr::main((1 + lane * stride) as u32);
+        let payload = Expr::main((1 + lane * stride + 2) as u32);
+        let addr = Expr::main(0) + Expr::constant(Val::from_usize(lane));
+        Lookup::pull(
+          count,
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            addr,
+            payload,
+          ],
+        )
+      })
+      .collect();
+    let (mut unseg_k_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 1 + k * stride,
+      constraints: vec![],
+      lookups: rom_lookups,
+      ..Default::default()
+    }]);
+    // Replace every `Neg(Var)` multiplicity with unfolded `Sub(Const(0), Var)`.
+    {
+      let g = &mut unseg_k_sys.circuits[0].graph;
+      let zero = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Const(Val::ZERO));
+      for lk in &mut g.lookups {
+        let inner = match g.nodes[lk.multiplicity.0 as usize] {
+          Node::Neg(a) => a,
+          other => panic!("expected Neg, got {other:?}"),
+        };
+        let sub_id = NodeId(g.nodes.len() as u32);
+        g.nodes.push(Node::Sub(zero, inner));
+        lk.multiplicity = sub_id;
+      }
+    }
+    assert_eq!(circuit_memseg_width(&unseg_k_sys.circuits[0]), None);
+    assert_eq!(circuit_rom_width(&unseg_k_sys.circuits[0]), Some(1));
+    assert!(circuit_has_unsegmented_rom_pull(&unseg_k_sys.circuits[0]));
+    assert_eq!(circuit_row_weight(&unseg_k_sys.circuits[0]), k as u64);
+
+    // 5. Canonical scalar segmented `<ROM:1>` positive (with exact 4 `rom.rs`
+    //    AIR `zeros`) & tamper controls.
+    let one_e = || Expr::constant(Val::ONE);
+    let canon_scalar_zeros = || {
+      vec![
+        Expr::main(1) * (Expr::main(1) - one_e()),
+        Expr::main(0) * (one_e() - Expr::main(1)),
+        Expr::IsTransition * Expr::main_next(1) * (Expr::main(1) - one_e()),
+        Expr::IsTransition
+          * Expr::main_next(1)
+          * (Expr::main_next(2) - Expr::main(2) - one_e()),
+      ]
+    };
+    let (canon_scalar_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 4, // 1 + 1 * (1 + 2)
+      constraints: canon_scalar_zeros(),
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+          ],
+        ),
+        Lookup::pull(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2) + Expr::constant(Val::ONE),
+          ],
+        ),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&canon_scalar_sys.circuits[0]), Some(1));
+    assert!(!circuit_has_unsegmented_rom_pull(&canon_scalar_sys.circuits[0]));
+    assert_eq!(circuit_row_weight(&canon_scalar_sys.circuits[0]), 1);
+
+    // Tamper: canonical lookups WITHOUT AIR `zeros` (Finding 34 Vector 1) -> rejected!
+    let (no_zeros_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+          ],
+        ),
+        Lookup::pull(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2) + Expr::constant(Val::ONE),
+          ],
+        ),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&no_zeros_sys.circuits[0]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&no_zeros_sys.circuits[0]));
+
+    // Tamper: MEMSEG push `args[2] = Const(0)` (instead of Main) -> rejected!
+    let (bad_ptr_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::constant(Val::ZERO),
+          ],
+        ),
+        Lookup::pull(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2) + Expr::constant(Val::ONE),
+          ],
+        ),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&bad_ptr_sys.circuits[0]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&bad_ptr_sys.circuits[0]));
+
+    // Tamper: MEMSEG push & pull on different active columns -> rejected!
+    let (bad_col_sys, _) = build_sys(vec![CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+          ],
+        ),
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2) + Expr::constant(Val::ONE),
+          ],
+        ),
+      ],
+      ..Default::default()
+    }]);
+    assert_eq!(circuit_memseg_width(&bad_col_sys.circuits[0]), None);
+    assert!(circuit_has_unsegmented_rom_pull(&bad_col_sys.circuits[0]));
+  }
+
+  /// Move 2 Rust↔Lean Differential Parity Suite (exact mirror of the Lean
+  /// `move2AdmissionParityVectors` suite in `Tests/Ix/PureVerifyCli.lean`):
+  /// tests ALL Finding 31 / Finding 34 / Finding 40 / `#437` adversarial
+  /// bypass vectors AND honest canonical scalar/vectorized `rom.rs` segmented
+  /// ROMs + grouped circuit + read-only fixed table.
+  #[test]
+  #[allow(clippy::cast_possible_truncation)]
+  fn move2_admission_differential_parity_vectors() {
+    use multi_stark::{
+      expr::{ColRef, Expr, RowOffset, Source},
+      graph::{Node, NodeId},
+      lookup::Lookup,
+      p3_adapter::fri_batching::FriBatching,
+      p3_field::PrimeCharacteristicRing,
+      p3_matrix::dense::RowMajorMatrix,
+      system::{CircuitInputs, System},
+      types::{CommitmentParameters, FriParameters},
+    };
+
+    let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
+    let fp = FriParameters {
+      num_queries: 8,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      max_log_arity: 1,
+      log_final_poly_len: 0,
+    };
+    let build_one = |ci: CircuitInputs<Val>| {
+      let (sys, _) = System::new(
+        GoldilocksBlake3V6Config::with_device(
+          cp,
+          fp,
+          FriBatching::Tensor,
+          None,
+        )
+        .with_stage_1_pinning(true),
+        vec![ci],
+      );
+      sys.circuits.into_iter().next().unwrap()
+    };
+    let one_e = || Expr::constant(Val::ONE);
+
+    // Helper: canonical scalar `<ROM:1>` lookups & 4 AIR zeros (`rom.rs:143-170`).
+    let scalar_rom1_lookups = || {
+      vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+          ],
+        ),
+        Lookup::pull(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2) + one_e(),
+          ],
+        ),
+      ]
+    };
+    let scalar_rom1_zeros = || {
+      vec![
+        Expr::main(1) * (Expr::main(1) - one_e()),
+        Expr::main(0) * (one_e() - Expr::main(1)),
+        Expr::IsTransition * Expr::main_next(1) * (Expr::main(1) - one_e()),
+        Expr::IsTransition
+          * Expr::main_next(1)
+          * (Expr::main_next(2) - Expr::main(2) - one_e()),
+      ]
+    };
+
+    // V1 (Positive): Honest canonical scalar segmented `<ROM:1>` -> ACCEPT.
+    let v1 = build_one(CircuitInputs {
+      main_width: 4,
+      constraints: scalar_rom1_zeros(),
+      lookups: scalar_rom1_lookups(),
+      ..Default::default()
+    });
+    assert_eq!(circuit_memseg_width(&v1), Some(1));
+    assert_eq!(circuit_rom_width(&v1), Some(1));
+    assert!(!circuit_has_unsegmented_rom_pull(&v1));
+    assert_eq!(circuit_row_weight(&v1), 1);
+
+    // V2 (Negative, F34 V1): Self-cancelling `MEMSEG` (`addr` vs `addr`, not `addr+1`) -> REJECT.
+    let v2 = build_one(CircuitInputs {
+      main_width: 4,
+      constraints: scalar_rom1_zeros(),
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+          ],
+        ),
+        Lookup::pull(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+          ],
+        ),
+      ],
+      ..Default::default()
+    });
+    assert_eq!(circuit_memseg_width(&v2), None);
+    assert!(circuit_has_unsegmented_rom_pull(&v2));
+
+    // V3a..V3d (Negative, F34 V1): Dropping ANY single canonical `rom.rs` zero -> REJECT.
+    for drop_idx in 0..4usize {
+      let mut zs = scalar_rom1_zeros();
+      zs.remove(drop_idx);
+      let c = build_one(CircuitInputs {
+        main_width: 4,
+        constraints: zs,
+        lookups: scalar_rom1_lookups(),
+        ..Default::default()
+      });
+      assert_eq!(
+        circuit_memseg_width(&c),
+        None,
+        "dropping scalar ROM zero #{drop_idx} must reject canonical MEMSEG"
+      );
+      assert!(circuit_has_unsegmented_rom_pull(&c));
+    }
+
+    // V4 (Positive): Honest canonical vectorized segmented `<ROM:1>` (`K=8`, 25 zeros) -> ACCEPT.
+    let k = rom_lanes(1);
+    assert_eq!(k, 8);
+    let stride = 3usize;
+    let mut vec_lookups = Vec::with_capacity(k + 2);
+    let mut end_addr = Expr::main(0);
+    for l in 0..k {
+      let c_col = (1 + l * stride) as u32;
+      let a_col = (1 + l * stride + 1) as u32;
+      let p_col = (1 + l * stride + 2) as u32;
+      vec_lookups.push(Lookup::pull(
+        Expr::main(c_col),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(0) + Expr::constant(Val::from_usize(l)),
+          Expr::main(p_col),
+        ],
+      ));
+      end_addr = end_addr + Expr::main(a_col);
+    }
+    vec_lookups.push(Lookup::push(
+      Expr::main(2),
+      vec![
+        Expr::constant(Val::from_u64(MEMSEG)),
+        Expr::constant(Val::ONE),
+        Expr::main(0),
+      ],
+    ));
+    vec_lookups.push(Lookup::pull(
+      Expr::main(2),
+      vec![
+        Expr::constant(Val::from_u64(MEMSEG)),
+        Expr::constant(Val::ONE),
+        end_addr,
+      ],
+    ));
+    let mut vec_zeros = Vec::new();
+    for l in 0..k {
+      let c_col = (1 + l * stride) as u32;
+      let a_col = (1 + l * stride + 1) as u32;
+      vec_zeros.push(Expr::main(a_col) * (Expr::main(a_col) - one_e()));
+      vec_zeros.push(Expr::main(c_col) * (one_e() - Expr::main(a_col)));
+    }
+    for l in 0..(k - 1) {
+      let cur_a = (1 + l * stride + 1) as u32;
+      let nxt_a = (1 + (l + 1) * stride + 1) as u32;
+      vec_zeros.push(Expr::main(nxt_a) * (one_e() - Expr::main(cur_a)));
+    }
+    let last_a = (1 + (k - 1) * stride + 1) as u32;
+    vec_zeros.push(
+      Expr::IsTransition * Expr::main_next(2) * (Expr::main(last_a) - one_e()),
+    );
+    vec_zeros.push(
+      Expr::IsTransition
+        * Expr::main_next(2)
+        * (Expr::main_next(0)
+          - Expr::main(0)
+          - Expr::constant(Val::from_usize(k))),
+    );
+    let v4 = build_one(CircuitInputs {
+      main_width: 1 + k * stride,
+      constraints: vec_zeros.clone(),
+      lookups: vec_lookups.clone(),
+      ..Default::default()
+    });
+    assert_eq!(circuit_memseg_width(&v4), Some(1));
+    assert_eq!(circuit_rom_width(&v4), Some(1));
+    assert!(!circuit_has_unsegmented_rom_pull(&v4));
+    assert_eq!(circuit_row_weight(&v4), 8);
+
+    // V4b (Negative): Vectorized `<ROM:1>` missing prefix-contiguity zero -> REJECT.
+    let mut vec_zeros_bad = vec_zeros;
+    vec_zeros_bad.remove(2 * k); // remove `active_1 * (1 - active_0)`
+    let v4b = build_one(CircuitInputs {
+      main_width: 1 + k * stride,
+      constraints: vec_zeros_bad,
+      lookups: vec_lookups,
+      ..Default::default()
+    });
+    assert_eq!(circuit_memseg_width(&v4b), None);
+    assert!(circuit_has_unsegmented_rom_pull(&v4b));
+    assert_eq!(circuit_row_weight(&v4b), 8);
+
+    // V5 (Negative, F34 V2): Dynamic channel tag `Add(Const(2), Var(z))` -> REJECT + counted in weight!
+    let v5 = build_one(CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![Lookup::pull(
+        Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)) + Expr::main(1),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    });
+    assert!(circuit_has_unsegmented_rom_pull(&v5));
+    assert_eq!(circuit_row_weight(&v5), 1);
+
+    // V5b (Negative, F34 V2 + F40): 4-lane dynamic-tag pulls -> weight MUST be 4!
+    let v5b = build_one(CircuitInputs {
+      main_width: 8,
+      constraints: vec![],
+      lookups: (0..4u32)
+        .map(|l| {
+          Lookup::pull(
+            Expr::main(l),
+            vec![
+              Expr::constant(Val::from_u64(CALL)) + Expr::main(4 + l),
+              Expr::constant(Val::ZERO),
+            ],
+          )
+        })
+        .collect(),
+      ..Default::default()
+    });
+    assert!(circuit_has_unsegmented_rom_pull(&v5b));
+    assert_eq!(circuit_row_weight(&v5b), 4);
+
+    // V6 (Negative, F34 V3a): `Sub(Var(z), Var(count))` on `ROM = 2` -> REJECT.
+    let v6 = build_one(CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![Lookup::push(
+        Expr::main(1) - Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    });
+    assert!(circuit_has_unsegmented_rom_pull(&v6));
+
+    // V7 (Negative, F34 V3a): `1 - (1 + count)` on `ROM = 2` -> REJECT.
+    let v7 = build_one(CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![Lookup::push(
+        one_e() - (one_e() + Expr::main(0)),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    });
+    assert!(circuit_has_unsegmented_rom_pull(&v7));
+
+    // V8 (Negative, F34 V3b): Positive-syntax unconstrained `Var(Main, 0)` on
+    // `ROM = 2` (witnessable as `p - count`) -> REJECT!
+    let v8 = build_one(CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![Lookup::push(
+        Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    });
+    assert!(circuit_has_unsegmented_rom_pull(&v8));
+
+    // V9 (Negative, #437 Exploit A): `Mul`-squaring `Const(1)` to `2^64 - 2^32 = p - 1`,
+    // then `Mul(neg_one, b)` with boolean `b` -> MUST REJECT (`M > 2^30`)!
+    let mut v9 = build_one(CircuitInputs {
+      main_width: 4,
+      constraints: vec![Expr::main(0) * (Expr::main(0) - one_e())],
+      lookups: vec![Lookup::push(
+        Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    });
+    {
+      let g = &mut v9.graph;
+      let mut push_n = |n: Node<Val>| -> NodeId {
+        let id = NodeId(g.nodes.len() as u32);
+        g.nodes.push(n);
+        id
+      };
+      let p0 = push_n(Node::Const(Val::ONE));
+      let p1 = push_n(Node::Add(p0, p0)); // 2
+      let p2 = push_n(Node::Mul(p1, p1)); // 4
+      let p4 = push_n(Node::Mul(p2, p2)); // 16
+      let p8 = push_n(Node::Mul(p4, p4)); // 256
+      let p16 = push_n(Node::Mul(p8, p8)); // 65536
+      let p32 = push_n(Node::Mul(p16, p16)); // 2^32
+      let a1 = push_n(Node::Add(p1, p0)); // 3
+      let a2 = push_n(Node::Add(p2, p0)); // 5
+      let a4 = push_n(Node::Add(p4, p0)); // 17
+      let a8 = push_n(Node::Add(p8, p0)); // 257
+      let a16 = push_n(Node::Add(p16, p0)); // 65537
+      let m1 = push_n(Node::Mul(a1, a2));
+      let m2 = push_n(Node::Mul(m1, a4));
+      let m3 = push_n(Node::Mul(m2, a8));
+      let m4 = push_n(Node::Mul(m3, a16)); // 2^32 - 1
+      let neg_one_node = push_n(Node::Mul(m4, p32)); // 2^64 - 2^32 = p - 1
+      let b_var = push_n(Node::Var(ColRef {
+        source: Source::Main,
+        offset: RowOffset::Current,
+        index: 0,
+      }));
+      let mult = push_n(Node::Mul(neg_one_node, b_var));
+      g.lookups[0].multiplicity = mult;
+    }
+    assert!(
+      circuit_has_unsegmented_rom_pull(&v9),
+      "#437 Exploit A (Mul-squaring to p-1) must be rejected"
+    );
+
+    // V10 (Negative, #437 Exploit B): Pure `Node::Add` doubling chain of boolean
+    // `b` to `2^31 * b` (exceeding `MAX_NONNEG_SEND_BOUND = 2^30`) -> MUST REJECT!
+    let mut v10 = build_one(CircuitInputs {
+      main_width: 4,
+      constraints: vec![Expr::main(0) * (Expr::main(0) - one_e())],
+      lookups: vec![Lookup::push(
+        Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    });
+    {
+      let g = &mut v10.graph;
+      let mut cur = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Var(ColRef {
+        source: Source::Main,
+        offset: RowOffset::Current,
+        index: 0,
+      }));
+      for _ in 0..31 {
+        let nxt = NodeId(g.nodes.len() as u32);
+        g.nodes.push(Node::Add(cur, cur));
+        cur = nxt;
+      }
+      g.lookups[0].multiplicity = cur;
+    }
+    assert!(
+      circuit_has_unsegmented_rom_pull(&v10),
+      "#437 Exploit B (Add doubling chain past 2^30) must be rejected"
+    );
+
+    // V11 (Negative, F40 Part C): Preprocessed witness-valued 4-lane `VectorRom`
+    // (`preprocessed_height > 0` AND `Main` in lookup `args`) -> `unseg=true`, `weight=4`!
+    let v11 = build_one(CircuitInputs {
+      main_width: 8,
+      preprocessed: Some(RowMajorMatrix::new(vec![Val::ONE; 8], 1)),
+      constraints: vec![],
+      lookups: (0..4u32)
+        .map(|l| {
+          Lookup::pull(
+            Expr::main(l),
+            vec![
+              Expr::constant(Val::from_u64(ROM)),
+              Expr::constant(Val::ONE),
+              Expr::preprocessed(0),
+              Expr::main(4 + l),
+            ],
+          )
+        })
+        .collect(),
+      ..Default::default()
+    });
+    assert!(circuit_has_unsegmented_rom_pull(&v11));
+    assert_eq!(circuit_row_weight(&v11), 4);
+
+    // V12 (Positive): Read-only preprocessed fixed table (`preprocessed_height > 0`,
+    // `args` only `Const`/`Preprocessed`, no `Main` in `args`) -> `unseg=false`, `weight=1`.
+    let v12 = build_one(CircuitInputs {
+      main_width: 1,
+      preprocessed: Some(RowMajorMatrix::new(vec![Val::ONE; 16], 2)),
+      constraints: vec![],
+      lookups: vec![Lookup::pull(
+        Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(3)), // fixed table channel
+          Expr::preprocessed(0),
+          Expr::preprocessed(1),
+        ],
+      )],
+      ..Default::default()
+    });
+    assert!(!circuit_has_unsegmented_rom_pull(&v12));
+    assert_eq!(circuit_row_weight(&v12), 1);
+
+    // V13 (Positive): Honest grouped function circuit with dynamic receive tag
+    // `args[0] = sel_1 + sel_2` (`sel_1, sel_2` disjoint bools) and boolean-constrained
+    // `ROM = 2` push -> `unseg=false`, `weight=1`.
+    let v13 = build_one(CircuitInputs {
+      main_width: 5,
+      constraints: vec![
+        Expr::main(1) * (Expr::main(1) - one_e()),
+        Expr::main(2) * (Expr::main(2) - one_e()),
+        Expr::main(1) * Expr::main(2),
+      ],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![Expr::main(1) + Expr::main(2), Expr::main(3)],
+        ),
+        Lookup::push(
+          Expr::main(1) + Expr::main(2),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(3),
+            Expr::main(4),
+          ],
+        ),
+      ],
+      ..Default::default()
+    });
+    assert!(!circuit_has_unsegmented_rom_pull(&v13));
+    assert_eq!(circuit_row_weight(&v13), 1);
+
+    // V14 (Negative, Beta-31 Vector 1): Non-canonical circuit emitting `MEMSEG = 16`
+    // lookups -> `circuit_has_forbidden_memseg = true` AND `circuit_has_unsegmented_rom_pull = true`,
+    // rejected UNCONDITIONALLY even on 1-shard batches!
+    let v14 = build_one(CircuitInputs {
+      main_width: 3,
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(1),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+          ],
+        ),
+      ],
+      ..Default::default()
+    });
+    assert!(
+      circuit_has_forbidden_memseg(&v14),
+      "Beta-31 Vector 1: non-canonical MEMSEG = 16 circuit must be unconditionally forbidden"
+    );
+    assert!(circuit_has_explicit_forbidden_memseg(&v14));
+    assert!(circuit_has_unsegmented_rom_pull(&v14));
+
+    // V14b (Negative, Beta-31 Vector 1 / #457): `mConst = 1` on `MEMSEG = 16` MUST also be rejected!
+    let v14b = build_one(CircuitInputs {
+      main_width: 2,
+      constraints: vec![],
+      lookups: vec![Lookup::push(
+        one_e(),
+        vec![
+          Expr::constant(Val::from_u64(MEMSEG)),
+          Expr::constant(Val::ONE),
+          Expr::main(0),
+        ],
+      )],
+      ..Default::default()
+    });
+    assert!(circuit_has_explicit_forbidden_memseg(&v14b));
+    assert!(circuit_has_forbidden_memseg(&v14b));
+    assert!(circuit_has_unsegmented_rom_pull(&v14b));
+
+    // V15a (Negative, Beta-31 Vector 2): Single lookup `2^30 * b` (> `2^24`) -> REJECT!
+    // V15b (Negative, Beta-31 Vector 2): Two lookups `2^24 * b` + `Const(1)` (sum `2^24 + 1 > 2^24`) -> REJECT!
+    let mut v15a = build_one(CircuitInputs {
+      main_width: 4,
+      constraints: vec![Expr::main(0) * (Expr::main(0) - one_e())],
+      lookups: vec![Lookup::push(
+        Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    });
+    {
+      let g = &mut v15a.graph;
+      let mut cur = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Var(ColRef {
+        source: Source::Main,
+        offset: RowOffset::Current,
+        index: 0,
+      }));
+      for _ in 0..30 {
+        let nxt = NodeId(g.nodes.len() as u32);
+        g.nodes.push(Node::Add(cur, cur));
+        cur = nxt;
+      }
+      g.lookups[0].multiplicity = cur;
+    }
+    assert!(
+      circuit_has_unsegmented_rom_pull(&v15a),
+      "Beta-31 Vector 2: 2^30 * b exceeds MAX_ROW_SEND_SUM = 2^24"
+    );
+    let mut v15b = build_one(CircuitInputs {
+      main_width: 4,
+      constraints: vec![Expr::main(0) * (Expr::main(0) - one_e())],
+      lookups: vec![
+        Lookup::push(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          one_e(),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+      ],
+      ..Default::default()
+    });
+    {
+      let g = &mut v15b.graph;
+      let mut cur = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Var(ColRef {
+        source: Source::Main,
+        offset: RowOffset::Current,
+        index: 0,
+      }));
+      for _ in 0..24 {
+        let nxt = NodeId(g.nodes.len() as u32);
+        g.nodes.push(Node::Add(cur, cur));
+        cur = nxt;
+      }
+      g.lookups[0].multiplicity = cur;
+    }
+    assert!(
+      circuit_has_unsegmented_rom_pull(&v15b),
+      "Beta-31 Vector 2: per-row sum 2^24 + 1 must exceed MAX_ROW_SEND_SUM = 2^24"
+    );
+
+    // V16 (Positive, Beta-31 Vector 3): Canonical scalar `<ROM:1>` with `Neg(...)` wrapped
+    // transition zero -> exact Rust↔Lean parity (`circuit_memseg_width == Some(1)`).
+    let mut v16_zeros = scalar_rom1_zeros();
+    v16_zeros[3] = -v16_zeros[3].clone();
+    let v16 = build_one(CircuitInputs {
+      main_width: 4,
+      constraints: v16_zeros,
+      lookups: scalar_rom1_lookups(),
+      ..Default::default()
+    });
+    assert_eq!(circuit_memseg_width(&v16), Some(1));
+    assert!(!circuit_has_forbidden_memseg(&v16));
+    assert!(!circuit_has_unsegmented_rom_pull(&v16));
+
+    // V17 (Negative, Beta-32 #1): Two `CALL = 1` lookups each with `2^24 * b`
+    // (`row_send_sum = 2^25 > 2^24`) MUST receive `circuit_row_weight >= 2`
+    // (blocking `CALL = 1` wraparound at weight 1)!
+    let mut v17 = build_one(CircuitInputs {
+      main_width: 2,
+      constraints: vec![Expr::main(0) * (Expr::main(0) - one_e())],
+      lookups: vec![
+        Lookup::push(
+          Expr::main(0),
+          vec![Expr::constant(Val::from_u64(CALL)), Expr::constant(Val::ZERO)],
+        ),
+        Lookup::push(
+          Expr::main(0),
+          vec![Expr::constant(Val::from_u64(CALL)), Expr::constant(Val::ZERO)],
+        ),
+      ],
+      ..Default::default()
+    });
+    {
+      let g = &mut v17.graph;
+      let mut cur = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Var(ColRef {
+        source: Source::Main,
+        offset: RowOffset::Current,
+        index: 0,
+      }));
+      for _ in 0..24 {
+        let nxt = NodeId(g.nodes.len() as u32);
+        g.nodes.push(Node::Add(cur, cur));
+        cur = nxt;
+      }
+      g.lookups[0].multiplicity = cur;
+      g.lookups[1].multiplicity = cur;
+    }
+    assert!(
+      circuit_row_weight(&v17) >= 2,
+      "Beta-32 #1: 2 * (2^24 * b) on CALL=1 must weight >= 2 (got {})",
+      circuit_row_weight(&v17)
+    );
+
+    // V18 (Negative, Beta-32 #2): Preprocessed circuit with 4 `CALL = 1` pulls
+    // (zero `Main` in `args`) MUST receive `circuit_row_weight == 4` (not 1)!
+    let v18 = build_one(CircuitInputs {
+      main_width: 2,
+      preprocessed: Some(RowMajorMatrix::new(vec![Val::ONE; 8], 2)),
+      constraints: vec![],
+      lookups: (0..4)
+        .map(|_| {
+          Lookup::pull(
+            Expr::main(1),
+            vec![
+              Expr::constant(Val::from_u64(CALL)),
+              Expr::constant(Val::ZERO),
+              Expr::preprocessed(0),
+              Expr::preprocessed(1),
+            ],
+          )
+        })
+        .collect(),
+      ..Default::default()
+    });
+    assert_eq!(
+      circuit_row_weight(&v18),
+      4,
+      "Beta-32 #2: 4-lane CALL-pull preprocessed circuit must weight 4"
+    );
+
+    // V19 (Negative, Finding 61 Vector 1): External `--dynamic-vk` defense-in-depth
+    // rejects V17 (row_send_sum > 2^24), V18 (preprocessed weight > 1), AND
+    // obfuscated `Sub(0, Var)` pull on `CALL = 1`, while accepting honest V1/V4!
+    assert!(
+      circuit_has_dynamic_vk_unsafe_weight(&v17),
+      "Finding 61 V1: 2 * 2^24 * b on CALL=1 must be rejected for --dynamic-vk"
+    );
+    // Finding 62: honest read-only fixed table (ph=4 <= 65536, wt=4 <= 16, zero Main args)
+    // is ADMITTED for --dynamic-vk, whereas a 17-lane preprocessed CALL table is REJECTED!
+    assert!(
+      !circuit_has_dynamic_vk_unsafe_weight(&v18),
+      "Finding 62: honest read-only 4-lane fixed table (ph=4, wt=4<=16) must pass --dynamic-vk"
+    );
+    let v18_over16 = build_one(CircuitInputs {
+      main_width: 2,
+      preprocessed: Some(RowMajorMatrix::new(vec![Val::ONE; 8], 2)),
+      constraints: vec![],
+      lookups: (0..17)
+        .map(|_| {
+          Lookup::pull(
+            Expr::main(1),
+            vec![
+              Expr::constant(Val::from_u64(CALL)),
+              Expr::constant(Val::ZERO),
+              Expr::preprocessed(0),
+              Expr::preprocessed(1),
+            ],
+          )
+        })
+        .collect(),
+      ..Default::default()
+    });
+    assert!(
+      circuit_has_dynamic_vk_unsafe_weight(&v18_over16),
+      "Finding 62: 17-lane preprocessed CALL table (> 16) must be rejected for --dynamic-vk"
+    );
+    let mut v19 = build_one(CircuitInputs {
+      main_width: 2,
+      constraints: vec![],
+      lookups: vec![Lookup::push(
+        Expr::main(0),
+        vec![Expr::constant(Val::from_u64(CALL)), Expr::constant(Val::ZERO)],
+      )],
+      ..Default::default()
+    });
+    {
+      let g = &mut v19.graph;
+      let z_id = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Const(Val::ZERO));
+      let v_id = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Var(ColRef {
+        source: Source::Main,
+        offset: RowOffset::Current,
+        index: 0,
+      }));
+      let sub_id = NodeId(g.nodes.len() as u32);
+      g.nodes.push(Node::Sub(z_id, v_id));
+      g.lookups[0].multiplicity = sub_id;
+    }
+    assert!(
+      circuit_has_dynamic_vk_unsafe_weight(&v19),
+      "Finding 61 V1: Sub(0, Var) on CALL=1 must be rejected for --dynamic-vk"
+    );
+    assert!(
+      !circuit_has_dynamic_vk_unsafe_weight(&v1),
+      "Honest canonical scalar ROM must pass --dynamic-vk weight check"
+    );
+    assert!(
+      !circuit_has_dynamic_vk_unsafe_weight(&v4),
+      "Honest canonical vectorized ROM must pass --dynamic-vk weight check"
+    );
+
+    // SystemAdmission bit-for-bit parity against direct per-circuit/system
+    // checks across every honest & adversarial vector, both with and without
+    // canonical segmented `<ROM:w>` circuits (exercising both branches of
+    // `has_forbidden_memseg`).
+    let assert_admission_parity = |label: &str, circuits: &[Circuit<Val>]| {
+      let cached = SystemAdmission::compute(circuits);
+      let direct_weights: Vec<u64> =
+        circuits.iter().map(circuit_row_weight).collect();
+      let mut direct_rom_widths: Vec<u64> =
+        circuits.iter().filter_map(circuit_memseg_width).collect();
+      direct_rom_widths.sort_unstable();
+      direct_rom_widths.dedup();
+      assert_eq!(
+        cached.row_weights, direct_weights,
+        "{label}: row_weights mismatch"
+      );
+      assert_eq!(
+        cached.rom_widths, direct_rom_widths,
+        "{label}: rom_widths mismatch"
+      );
+      assert_eq!(
+        cached.has_forbidden_memseg,
+        has_forbidden_memseg(circuits),
+        "{label}: has_forbidden_memseg mismatch"
+      );
+      assert_eq!(
+        cached.has_unsegmented_rom,
+        has_unsegmented_rom(circuits),
+        "{label}: has_unsegmented_rom mismatch"
+      );
+    };
+
+    let empty_lookups = build_one(CircuitInputs {
+      main_width: 2,
+      constraints: vec![],
+      lookups: vec![],
+      ..Default::default()
+    });
+    let all_vectors = vec![
+      empty_lookups,
+      v1,
+      v2,
+      v4,
+      v4b,
+      v5,
+      v5b,
+      v6,
+      v7,
+      v8,
+      v9,
+      v10,
+      v11,
+      v12,
+      v13,
+      v14,
+      v14b,
+      v15a,
+      v15b,
+      v16,
+      v17,
+      v18,
+      v18_over16,
+      v19,
+    ];
+    let clone_circuit = |c: &Circuit<Val>| Circuit {
+      graph: c.graph.clone(),
+      main_width: c.main_width,
+      preprocessed: c.preprocessed.clone(),
+      preprocessed_width: c.preprocessed_width,
+      preprocessed_height: c.preprocessed_height,
+      num_lookups: c.num_lookups,
+      stage_2_width: c.stage_2_width,
+      num_publics: c.num_publics,
+      lookup_group_size: c.lookup_group_size,
+      constraint_count: c.constraint_count,
+      max_constraint_degree: c.max_constraint_degree,
+    };
+    assert_admission_parity("all_vectors", &all_vectors);
+    for (idx, c) in all_vectors.iter().enumerate() {
+      assert_admission_parity(
+        &format!("singleton_{idx}"),
+        std::slice::from_ref(c),
+      );
+    }
+    // Non-canonical subset (no canonical ROM circuit -> explicit MEMSEG branch)
+    // paired with a dynamic-channel circuit (`v14b`) vs canonical ROM + `v14b`.
+    assert_admission_parity(
+      "no_canon_rom_with_v14b",
+      &[clone_circuit(&all_vectors[0]), clone_circuit(&all_vectors[16])],
+    );
+    assert_admission_parity(
+      "with_canon_rom_and_v14b",
+      &[clone_circuit(&all_vectors[1]), clone_circuit(&all_vectors[16])],
+    );
+    assert_admission_parity(
+      "honest_mixed",
+      &[
+        clone_circuit(&all_vectors[0]),
+        clone_circuit(&all_vectors[1]),
+        clone_circuit(&all_vectors[3]),
+        clone_circuit(&all_vectors[13]),
+        clone_circuit(&all_vectors[14]),
+        clone_circuit(&all_vectors[19]),
+      ],
+    );
+  }
+
+  #[test]
+  fn default_retain_1x_mode_scales_with_vram_threshold() {
+    use super::{Retain1xMode, default_retain_1x_mode_for_vram};
+    assert_eq!(default_retain_1x_mode_for_vram(None), Retain1xMode::Off);
+    assert_eq!(
+      default_retain_1x_mode_for_vram(Some(96 << 30)),
+      Retain1xMode::Off
+    );
+    assert_eq!(
+      default_retain_1x_mode_for_vram(Some(128 << 30)),
+      Retain1xMode::Off
+    );
+    assert_eq!(
+      default_retain_1x_mode_for_vram(Some(
+        planning::LARGE_VRAM_THRESHOLD_BYTES - 1
+      )),
+      Retain1xMode::Off
+    );
+    assert_eq!(
+      default_retain_1x_mode_for_vram(Some(
+        planning::LARGE_VRAM_THRESHOLD_BYTES
+      )),
+      Retain1xMode::Auto
+    );
+    assert_eq!(
+      default_retain_1x_mode_for_vram(Some(141 << 30)),
+      Retain1xMode::Auto
+    );
+  }
+
+  #[test]
+  fn proven_nonneg_upper_bound_gated_mul_factor() {
+    use multi_stark::{
+      expr::Expr,
+      lookup::Lookup,
+      p3_adapter::fri_batching::FriBatching,
+      p3_field::PrimeCharacteristicRing,
+      system::{CircuitInputs, System},
+      types::{CommitmentParameters, FriParameters},
+    };
+
+    let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
+    let fp = FriParameters {
+      num_queries: 8,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      max_log_arity: 1,
+      log_final_poly_len: 0,
+    };
+    let build_one = |ci: CircuitInputs<Val>| {
+      let (sys, _) = System::new(
+        GoldilocksBlake3V6Config::with_device(
+          cp,
+          fp,
+          FriBatching::Tensor,
+          None,
+        )
+        .with_stage_1_pinning(true),
+        vec![ci],
+      );
+      sys.circuits.into_iter().next().unwrap()
+    };
+    let one = || Expr::constant(Val::ONE);
+    // Columns: 0 = sel_0, 1 = sel_1, 2 = v_0, 3 = v_1, 4 = unconstrained_x, 5 = recv_mult.
+    // v_0 and v_1 are ONLY gated-boolean under sel_0 and sel_1 respectively.
+    let base_constraints = || {
+      vec![
+        Expr::main(0) * (Expr::main(0) - one()),
+        Expr::main(1) * (Expr::main(1) - one()),
+        Expr::main(0) * Expr::main(1),
+        Expr::main(0) * Expr::main(2) * (Expr::main(2) - one()),
+        Expr::main(1) * Expr::main(3) * (Expr::main(3) - one()),
+      ]
+    };
+
+    // Grouped lookup enable `sel_0 * v_0 + sel_1 * v_1` on ROM channel + 1 receive pull on CALL.
+    let grouped_ok = build_one(CircuitInputs {
+      main_width: 6,
+      constraints: base_constraints(),
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(5),
+          vec![Expr::constant(Val::from_u64(CALL)), Expr::main(0)],
+        ),
+        Lookup::push(
+          Expr::main(0) * Expr::main(2) + Expr::main(1) * Expr::main(3),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+      ],
+      ..Default::default()
+    });
+    let affs = compute_affines(&grouped_ok.graph.nodes, false);
+    let ba = BoolAnalysis::build(
+      &grouped_ok.graph.nodes,
+      &grouped_ok.graph.zeros,
+      &affs,
+    );
+    let enable_id = grouped_ok.graph.lookups[1].multiplicity.0 as usize;
+    assert_eq!(
+      ba.proven_nonneg_upper_bound(
+        &grouped_ok.graph.nodes,
+        &grouped_ok.graph.zeros,
+        enable_id,
+        &affs,
+      ),
+      Some(2),
+      "sel_0 * v_0 + sel_1 * v_1 with gated-boolean v_i must get exact bound Some(2)"
+    );
+    assert!(
+      !circuit_has_unsegmented_rom_pull(&grouped_ok),
+      "grouped gated-boolean ROM push must pass circuit_has_unsegmented_rom_pull"
+    );
+    assert_eq!(
+      circuit_row_weight(&grouped_ok),
+      1,
+      "grouped gated-boolean circuit must keep lane pull weight = 1"
+    );
+    assert!(
+      !circuit_has_dynamic_vk_unsafe_weight(&grouped_ok),
+      "grouped gated-boolean circuit must pass circuit_has_dynamic_vk_unsafe_weight"
+    );
+
+    // Commuted operand order `v_0 * sel_0 + (1 - v_1) * sel_1` also gets exact bound Some(2).
+    let commuted_ok = build_one(CircuitInputs {
+      main_width: 6,
+      constraints: base_constraints(),
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(5),
+          vec![Expr::constant(Val::from_u64(CALL)), Expr::main(0)],
+        ),
+        Lookup::push(
+          Expr::main(2) * Expr::main(0)
+            + (one() - Expr::main(3)) * Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+      ],
+      ..Default::default()
+    });
+    let affs_c = compute_affines(&commuted_ok.graph.nodes, false);
+    let ba_c = BoolAnalysis::build(
+      &commuted_ok.graph.nodes,
+      &commuted_ok.graph.zeros,
+      &affs_c,
+    );
+    let enable_c = commuted_ok.graph.lookups[1].multiplicity.0 as usize;
+    assert_eq!(
+      ba_c.proven_nonneg_upper_bound(
+        &commuted_ok.graph.nodes,
+        &commuted_ok.graph.zeros,
+        enable_c,
+        &affs_c,
+      ),
+      Some(2),
+    );
+
+    // Negative control 1: `sel_0 * unconstrained_x` must still return `None` and be rejected.
+    let ungated_bad = build_one(CircuitInputs {
+      main_width: 6,
+      constraints: base_constraints(),
+      lookups: vec![Lookup::push(
+        Expr::main(0) * Expr::main(4),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    });
+    let affs_u = compute_affines(&ungated_bad.graph.nodes, false);
+    let ba_u = BoolAnalysis::build(
+      &ungated_bad.graph.nodes,
+      &ungated_bad.graph.zeros,
+      &affs_u,
+    );
+    let enable_u = ungated_bad.graph.lookups[0].multiplicity.0 as usize;
+    assert_eq!(
+      ba_u.proven_nonneg_upper_bound(
+        &ungated_bad.graph.nodes,
+        &ungated_bad.graph.zeros,
+        enable_u,
+        &affs_u,
+      ),
+      None,
+      "sel_0 * unconstrained_x must return None"
+    );
+    assert!(circuit_has_unsegmented_rom_pull(&ungated_bad));
+    assert!(circuit_has_dynamic_vk_unsafe_weight(&ungated_bad));
+
+    // Negative control 2: negated gate selector `(-sel_0) * v_0` must NOT be accepted.
+    let neg_sel_bad = build_one(CircuitInputs {
+      main_width: 6,
+      constraints: base_constraints(),
+      lookups: vec![Lookup::push(
+        (Expr::constant(Val::ZERO) - Expr::main(0)) * Expr::main(2),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(3),
+        ],
+      )],
+      ..Default::default()
+    });
+    let affs_n = compute_affines(&neg_sel_bad.graph.nodes, false);
+    let ba_n = BoolAnalysis::build(
+      &neg_sel_bad.graph.nodes,
+      &neg_sel_bad.graph.zeros,
+      &affs_n,
+    );
+    let enable_n = neg_sel_bad.graph.lookups[0].multiplicity.0 as usize;
+    assert_eq!(
+      ba_n.proven_nonneg_upper_bound(
+        &neg_sel_bad.graph.nodes,
+        &neg_sel_bad.graph.zeros,
+        enable_n,
+        &affs_n,
+      ),
+      None,
+      "(-sel_0) * v_0 must return None"
+    );
+  }
+
+  #[test]
+  fn self_annihilating_boolean_sums_cascade_zero_vars_and_preserve_gate() {
+    use multi_stark::{
+      expr::Expr,
+      lookup::Lookup,
+      p3_adapter::fri_batching::FriBatching,
+      p3_field::PrimeCharacteristicRing,
+      system::{CircuitInputs, System},
+      types::{CommitmentParameters, FriParameters},
+    };
+
+    let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
+    let fp = FriParameters {
+      num_queries: 8,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      max_log_arity: 1,
+      log_final_poly_len: 0,
+    };
+    let build_one = |ci: CircuitInputs<Val>| {
+      let (sys, _) = System::new(
+        GoldilocksBlake3V6Config::with_device(
+          cp,
+          fp,
+          FriBatching::Tensor,
+          None,
+        )
+        .with_stage_1_pinning(true),
+        vec![ci],
+      );
+      sys.circuits.into_iter().next().unwrap()
+    };
+    let one = || Expr::constant(Val::ONE);
+    let zero = || Expr::constant(Val::ZERO);
+
+    // Columns:
+    //  0 = s (gate bool)
+    //  1 = u, 2 = v (disjoint bools, no direct `(1 - s) * u` or `(1 - s) * v`)
+    //  3 = x1, 4 = x2 (bools forced zero by `-(x1 + x2) * (x1 + x2) = 0`)
+    //  5 = y1, 6 = y2 (bools forced zero by cascade `-(y1 + y2 + x1 + x2) * (y1 + y2) = 0`)
+    //  7 = z1, 8 = z2 (bools forced zero by linear zero `z1 + z2 + y1 = 0`)
+    //  9 = recv_mult (CALL pull)
+    // Lookup multiplicity: `raw = s - u - v - y1 - y2 - z1`, silenced only by
+    // `(1 - s) * raw = 0` (so `drop_zero_vars(raw) = s - u - v` must still see
+    // `(1 - s) * (s - u - v) = 0`).
+    let raw_expr = || {
+      Expr::main(0)
+        - Expr::main(1)
+        - Expr::main(2)
+        - Expr::main(5)
+        - Expr::main(6)
+        - Expr::main(7)
+    };
+    let sum_x = || Expr::main(3) + Expr::main(4);
+    let sum_y = || Expr::main(5) + Expr::main(6);
+    let pos_circuit = build_one(CircuitInputs {
+      main_width: 10,
+      constraints: vec![
+        // Booleanity of cols 0..=8
+        Expr::main(0) * (Expr::main(0) - one()),
+        Expr::main(1) * (Expr::main(1) - one()),
+        Expr::main(2) * (Expr::main(2) - one()),
+        Expr::main(3) * (Expr::main(3) - one()),
+        Expr::main(4) * (Expr::main(4) - one()),
+        Expr::main(5) * (Expr::main(5) - one()),
+        Expr::main(6) * (Expr::main(6) - one()),
+        Expr::main(7) * (Expr::main(7) - one()),
+        Expr::main(8) * (Expr::main(8) - one()),
+        // Disjointness of u and v
+        Expr::main(1) * Expr::main(2),
+        // Multi-term self-annihilating boolean sum: -(x1 + x2) * (x1 + x2) = 0
+        (zero() - sum_x()) * sum_x(),
+        // Cascading self-annihilating boolean sum once x1, x2 are zero-forced
+        (zero() - (sum_y() + sum_x())) * sum_y(),
+        // Linear zero uniform-sign boolean sum once y1 is zero-forced
+        Expr::main(7) + Expr::main(8) + Expr::main(5),
+        // Gate silencing on the un-dropped expression `(1 - s) * raw = 0`
+        (one() - Expr::main(0)) * raw_expr(),
+      ],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(9),
+          vec![Expr::constant(Val::from_u64(CALL)), Expr::main(0)],
+        ),
+        Lookup::push(
+          raw_expr(),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(1),
+            Expr::main(2),
+          ],
+        ),
+      ],
+      ..Default::default()
+    });
+    let affs = compute_affines(&pos_circuit.graph.nodes, false);
+    let ba = BoolAnalysis::build(
+      &pos_circuit.graph.nodes,
+      &pos_circuit.graph.zeros,
+      &affs,
+    );
+    for col in [3u32, 4, 5, 6, 7, 8] {
+      assert!(
+        ba.zero_vars.contains(&col),
+        "column {col} must be discovered in zero_vars"
+      );
+    }
+    for col in [0u32, 1, 2] {
+      assert!(
+        !ba.zero_vars.contains(&col),
+        "live column {col} must NOT be in zero_vars"
+      );
+    }
+    let mult_id = pos_circuit.graph.lookups[1].multiplicity.0 as usize;
+    let raw_aff = affs[mult_id].as_ref().expect("raw multiplicity is affine");
+    assert!(
+      ba.is_proven_bool_aff(raw_aff),
+      "raw = s - u - v - y1 - y2 - z1 must be proven boolean after zero-var drop"
+    );
+    assert_eq!(
+      ba.proven_nonneg_upper_bound(
+        &pos_circuit.graph.nodes,
+        &pos_circuit.graph.zeros,
+        mult_id,
+        &affs,
+      ),
+      Some(1),
+      "raw multiplicity must have exact nonneg bound Some(1)"
+    );
+    assert!(
+      !circuit_has_unsegmented_rom_pull(&pos_circuit),
+      "circuit with cascading zero-forced boolean sums must pass unsegmented-ROM check"
+    );
+
+    // Negative control 1: mixed signs `(a - b) * (a - b) = 0` and linear `a - b = 0`
+    // over booleans `a, b` must NOT force `a = b = 0` (since `a = b = 1` satisfies both).
+    let mixed_sign_circuit = build_one(CircuitInputs {
+      main_width: 3,
+      constraints: vec![
+        Expr::main(0) * (Expr::main(0) - one()),
+        Expr::main(1) * (Expr::main(1) - one()),
+        (Expr::main(0) - Expr::main(1)) * (Expr::main(0) - Expr::main(1)),
+        Expr::main(0) - Expr::main(1),
+      ],
+      lookups: vec![Lookup::push(
+        Expr::main(0) - Expr::main(1) - Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(2),
+          Expr::main(2),
+        ],
+      )],
+      ..Default::default()
+    });
+    let affs_m = compute_affines(&mixed_sign_circuit.graph.nodes, false);
+    let ba_m = BoolAnalysis::build(
+      &mixed_sign_circuit.graph.nodes,
+      &mixed_sign_circuit.graph.zeros,
+      &affs_m,
+    );
+    assert!(
+      !ba_m.zero_vars.contains(&0) && !ba_m.zero_vars.contains(&1),
+      "mixed-sign (a - b) * (a - b) = 0 must NOT force a or b into zero_vars"
+    );
+    assert!(
+      circuit_has_unsegmented_rom_pull(&mixed_sign_circuit),
+      "negative multiplicity -b must still be rejected as unsegmented ROM pull"
+    );
+
+    // Negative control 2: non-boolean sum `(u + v) * (u + v) = 0` must NOT force
+    // `u` or `v` into `zero_vars` (since `u = 1, v = p - 1` satisfies it).
+    let nonbool_sum_circuit = build_one(CircuitInputs {
+      main_width: 2,
+      constraints: vec![
+        (Expr::main(0) + Expr::main(1)) * (Expr::main(0) + Expr::main(1)),
+      ],
+      lookups: vec![Lookup::push(
+        Expr::main(0),
+        vec![
+          Expr::constant(Val::from_u64(ROM)),
+          Expr::constant(Val::ONE),
+          Expr::main(0),
+          Expr::main(1),
+        ],
+      )],
+      ..Default::default()
+    });
+    let affs_nb = compute_affines(&nonbool_sum_circuit.graph.nodes, false);
+    let ba_nb = BoolAnalysis::build(
+      &nonbool_sum_circuit.graph.nodes,
+      &nonbool_sum_circuit.graph.zeros,
+      &affs_nb,
+    );
+    assert!(
+      ba_nb.zero_vars.is_empty(),
+      "non-boolean (u + v)^2 = 0 must NOT force u or v into zero_vars"
+    );
+    assert!(
+      circuit_has_unsegmented_rom_pull(&nonbool_sum_circuit),
+      "unconstrained u as ROM multiplicity must still be rejected"
+    );
   }
 }

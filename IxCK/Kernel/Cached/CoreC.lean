@@ -126,7 +126,7 @@ def reduceNatI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
               let w₂ ← r.whnf depth b
               match ← pure (rawNatLitC? w₂) with
               | some n₂ =>
-                match natOpResult cn n₁ n₂ with
+                match natOpResultExec cn n₁ n₂ with
                 | some x => do
                   let r ← pure x
                   pure (some r)

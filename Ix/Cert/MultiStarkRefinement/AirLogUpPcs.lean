@@ -350,7 +350,7 @@ def romLanesOfModel (w : Nat) : Nat :=
   | _ => 1
 
 theorem rom_lanes_of_refines (w : Nat) : romLanesOfModel w = romLanes w := by
-  unfold romLanesOfModel romLanes
+  unfold romLanesOfModel romLanes AdmissionSpec.romLanes
   match w with
   | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 => rfl
   | w + 13 =>

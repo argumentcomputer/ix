@@ -2,6 +2,7 @@ import Mathlib.SetTheory.Cardinal.Regular
 import Mathlib.SetTheory.ZFC.VonNeumann
 import Mathlib.SetTheory.ZFC.Cardinal
 import IxCK.Kernel.SetTheory.Core
+import IxCK.Kernel.SetTheory.FiniteChain
 
 /-!
 # A concrete model of the set-theory interface
@@ -174,5 +175,138 @@ checker's theorems are stated over, on Mathlib's `ZFSet.{u}`. -/
 theorem carneiro_implies_setTheory :
     OmegaInaccessibles.{u} → Nonempty (Σ V : Type (u + 1), Ix.Kernel.SetTheory V) :=
   fun h => ⟨⟨ZFSet.{u}, zfSetTheoryOfCarneiro h⟩⟩
+
+/-! ### Canonical `∈`-isomorphism `ZFSet.{u} ≃ Ix.Kernel.VSet.{u}` (`IX-15`) -/
+
+/-- Translate Mathlib's `PSet.{u}` to IxCK's pure-Lean `Ix.Kernel.PSet.{u}`. -/
+def psetToIx : _root_.PSet.{u} → Ix.Kernel.PSet.{u}
+  | .mk α A => .mk α (fun a => psetToIx (A a))
+
+/-- Translate IxCK's `Ix.Kernel.PSet.{u}` back to Mathlib's `PSet.{u}`. -/
+def ixToPSet : Ix.Kernel.PSet.{u} → _root_.PSet.{u}
+  | .mk α A => .mk α (fun a => ixToPSet (A a))
+
+theorem ixToPSet_psetToIx : ∀ x : _root_.PSet.{u}, ixToPSet (psetToIx x) = x
+  | .mk _ A => by simp [psetToIx, ixToPSet, funext (fun a => ixToPSet_psetToIx (A a))]
+
+theorem psetToIx_ixToPSet : ∀ x : Ix.Kernel.PSet.{u}, psetToIx (ixToPSet x) = x
+  | .mk _ A => by simp [psetToIx, ixToPSet, funext (fun a => psetToIx_ixToPSet (A a))]
+
+theorem psetToIx_equiv : ∀ {x y : _root_.PSet.{u}},
+    _root_.PSet.Equiv x y → Ix.Kernel.PSet.Equiv (psetToIx x) (psetToIx y)
+  | .mk _ A, .mk _ B, h => by
+    rw [_root_.PSet.Equiv.ext] at h
+    exact ⟨fun a => let ⟨b, hb⟩ := h.1 a; ⟨b, psetToIx_equiv hb⟩,
+           fun b => let ⟨a, ha⟩ := h.2 b; ⟨a, psetToIx_equiv (_root_.PSet.Equiv.symm ha)⟩⟩
+
+theorem ixToPSet_equiv : ∀ {x y : Ix.Kernel.PSet.{u}},
+    Ix.Kernel.PSet.Equiv x y → _root_.PSet.Equiv (ixToPSet x) (ixToPSet y)
+  | .mk _ A, .mk _ B, ⟨h1, h2⟩ => by
+    rw [_root_.PSet.Equiv.ext]
+    exact ⟨fun a => let ⟨b, hb⟩ := h1 a; ⟨b, ixToPSet_equiv hb⟩,
+           fun b => let ⟨a, ha⟩ := h2 b; ⟨a, _root_.PSet.Equiv.symm (ixToPSet_equiv ha)⟩⟩
+
+/-- Canonical map `ZFSet.{u} → Ix.Kernel.VSet.{u}`. -/
+def zfToVSet : ZFSet.{u} → Ix.Kernel.VSet.{u} :=
+  Quotient.lift (fun x => Quotient.mk Ix.Kernel.PSet.setoid (psetToIx x))
+    (fun _ _ h => Quotient.sound (psetToIx_equiv h))
+
+/-- Canonical inverse `Ix.Kernel.VSet.{u} → ZFSet.{u}`. -/
+def vsetToZF : Ix.Kernel.VSet.{u} → ZFSet.{u} :=
+  Quotient.lift (fun x => Quotient.mk _root_.PSet.setoid (ixToPSet x))
+    (fun _ _ h => Quotient.sound (ixToPSet_equiv h))
+
+theorem vsetToZF_zfToVSet (x : ZFSet.{u}) : vsetToZF (zfToVSet x) = x := by
+  induction x using Quotient.ind with
+  | _ p => exact Quotient.sound (by rw [ixToPSet_psetToIx])
+
+theorem zfToVSet_vsetToZF (x : Ix.Kernel.VSet.{u}) : zfToVSet (vsetToZF x) = x := by
+  induction x using Quotient.ind with
+  | _ p => exact Quotient.sound (by rw [psetToIx_ixToPSet])
+
+theorem zfToVSet_mem_iff (x y : ZFSet.{u}) :
+    Ix.Kernel.VSet.Mem (zfToVSet x) (zfToVSet y) ↔ x ∈ y := by
+  induction x using Quotient.ind with
+  | _ px =>
+    induction y using Quotient.ind with
+    | _ py =>
+      cases py with
+      | mk β B =>
+        constructor
+        · rintro ⟨b, hb⟩
+          exact ⟨b, by simpa [ixToPSet_psetToIx] using ixToPSet_equiv hb⟩
+        · rintro ⟨b, hb⟩
+          exact ⟨b, psetToIx_equiv hb⟩
+
+theorem isTGUniverse_zfToVSet {U : ZFSet.{u}}
+    (hU : Ix.Kernel.IsTGUniverse (· ∈ ·) U) :
+    Ix.Kernel.IsTGUniverse Ix.Kernel.VSet.Mem (zfToVSet U) := by
+  obtain ⟨htrans, hsub, hpow, htarski⟩ := hU
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro y z hy hz
+    rw [← zfToVSet_vsetToZF y, zfToVSet_mem_iff] at hy
+    rw [← zfToVSet_vsetToZF z, ← zfToVSet_vsetToZF y, zfToVSet_mem_iff] at hz
+    rw [← zfToVSet_vsetToZF z, zfToVSet_mem_iff]
+    exact htrans _ _ hy hz
+  · intro y z hy hzy
+    rw [← zfToVSet_vsetToZF y, zfToVSet_mem_iff] at hy
+    rw [← zfToVSet_vsetToZF z, zfToVSet_mem_iff]
+    refine hsub _ _ hy (fun w hw => ?_)
+    have hw' : Ix.Kernel.VSet.Mem (zfToVSet w) z := by
+      rw [← zfToVSet_vsetToZF z, zfToVSet_mem_iff]; exact hw
+    have := hzy _ hw'
+    rw [← zfToVSet_vsetToZF y, zfToVSet_mem_iff] at this
+    exact this
+  · intro y hy
+    rw [← zfToVSet_vsetToZF y, zfToVSet_mem_iff] at hy
+    obtain ⟨p, hpU, hpsub⟩ := hpow _ hy
+    refine ⟨zfToVSet p, (zfToVSet_mem_iff p U).mpr hpU, fun z hz => ?_⟩
+    rw [← zfToVSet_vsetToZF z, zfToVSet_mem_iff]
+    refine hpsub _ (fun w hw => ?_)
+    have hw' : Ix.Kernel.VSet.Mem (zfToVSet w) z := by
+      rw [← zfToVSet_vsetToZF z, zfToVSet_mem_iff]; exact hw
+    have := hz _ hw'
+    rw [← zfToVSet_vsetToZF y, zfToVSet_mem_iff] at this
+    exact this
+  · intro y hy
+    have hy' : ∀ w : ZFSet.{u}, w ∈ vsetToZF y → w ∈ U := fun w hw => by
+      have hw' : Ix.Kernel.VSet.Mem (zfToVSet w) y := by
+        rw [← zfToVSet_vsetToZF y, zfToVSet_mem_iff]; exact hw
+      have := hy _ hw'
+      exact (zfToVSet_mem_iff w U).mp this
+    rcases htarski (vsetToZF y) hy' with ⟨f, hmaps, hinj, hsurj⟩ | hmem
+    · refine Or.inl ⟨fun z => zfToVSet (f (vsetToZF z)), ?_, ?_, ?_⟩
+      · intro z hz
+        rw [← zfToVSet_vsetToZF y, ← zfToVSet_vsetToZF z, zfToVSet_mem_iff] at hz
+        exact (zfToVSet_mem_iff _ _).mpr (hmaps _ hz)
+      · intro z₁ z₂ hz₁ hz₂ heq
+        rw [← zfToVSet_vsetToZF y, ← zfToVSet_vsetToZF z₁, zfToVSet_mem_iff] at hz₁
+        rw [← zfToVSet_vsetToZF y, ← zfToVSet_vsetToZF z₂, zfToVSet_mem_iff] at hz₂
+        have hf : f (vsetToZF z₁) = f (vsetToZF z₂) := by
+          have := congrArg vsetToZF heq
+          simpa [vsetToZF_zfToVSet] using this
+        have hv : vsetToZF z₁ = vsetToZF z₂ := hinj _ _ hz₁ hz₂ hf
+        have := congrArg zfToVSet hv
+        simpa [zfToVSet_vsetToZF] using this
+      · intro w hw
+        rw [← zfToVSet_vsetToZF w, zfToVSet_mem_iff] at hw
+        obtain ⟨z, hz, hfz⟩ := hsurj _ hw
+        refine ⟨zfToVSet z, ?_, ?_⟩
+        · rw [← zfToVSet_vsetToZF y, zfToVSet_mem_iff]; exact hz
+        · dsimp only; rw [vsetToZF_zfToVSet, hfz, zfToVSet_vsetToZF]
+    · exact Or.inr (by rw [← zfToVSet_vsetToZF y, zfToVSet_mem_iff]; exact hmem)
+
+/-- **Bridge from Carneiro's `OmegaInaccessibles` to IxCK's pure-Lean `VSet.OmegaUniverses`** (`IX-15`):
+every strictly increasing `ω`-chain of strongly inaccessible cardinals in Mathlib yields an
+`ω`-chain of Grothendieck universes directly in `Ix.Kernel.VSet.{u}`. -/
+theorem carneiro_implies_vset_omegaUniverses :
+    OmegaInaccessibles.{u} → Ix.Kernel.VSet.OmegaUniverses.{u} := by
+  rintro ⟨κ, hmono, hinacc⟩
+  refine ⟨fun n => zfToVSet (V_ (κ n).ord), ?_, ?_⟩
+  · intro n
+    exact (zfToVSet_mem_iff _ _).mpr
+      (vonNeumann_mem_of_lt (ord_lt_ord.mpr (hmono (Nat.lt_succ_self n))))
+  · intro n
+    exact isTGUniverse_zfToVSet (isTGUniverse_vonNeumann (hinacc n))
 
 end IxSetTheoryModel

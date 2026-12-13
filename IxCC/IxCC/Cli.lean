@@ -325,7 +325,7 @@ structure Options where
   end-to-end claim. -/
   noEmbedCert : Bool := false
   /-- `--cert-mode 01|02`: `.ix.cert` packaging mode (`0x01` replay, default;
-  `0x02` succinct envelope with `CertMode02Payload`). -/
+  `0x02` replay-backed envelope with `CertMode02Payload`, no succinct proof yet). -/
   certMode : UInt8 := X86.Exe.Cert.modeRecheck
   certModeExplicit : Bool := false
   /-- Executable path for `ixcc verify-exe FILE`. -/
@@ -576,6 +576,8 @@ def outputClash (o : Options) : Option String :=
 /-- Shared validation for `compile` and `check-cert` options. -/
 def validateClosureOptions (cmd : Command) (o : Options) : Except String Options := do
   if o.closure.isNone then throw "no closure given"
+  if cmd == .checkCert && o.exe.isSome then
+    throw "check-cert does not read or write executables. Use verify-exe FILE --expect-target ADDR --expect-env ADDR"
   if cmd == .compile && o.out.isNone && o.exe.isNone then throw "no -o or --exe output given"
   if o.layoutGiven && o.exe.isNone then throw "--stack and --region apply to --exe"
   if o.machine && o.exe.isNone then throw "--machine applies to --exe"
@@ -1931,6 +1933,26 @@ def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false
         checkGroundReplayT_rc_object_sound, checkArtifactGroundedT_{zero,opt,rc,rcOpt}_object_sound)"
     else certStatusLineBacked lvl viaDefaultExe trapAllowed dataResult dataReads
   | _, _ => certStatusLineBacked lvl viaDefaultExe trapAllowed dataResult dataReads
+/-- The kernel uses addresses in this anonymous environment. Display tags in
+their verified order. Human-readable payload names do not authenticate them. -/
+def abiLines (abi : IxCC.Correct.Abi) : Array String := Id.run do
+  let conv := match abi.convention with
+    | .argvDecimal => "decimal argv"
+    | .stdinBytes _ => "stdin bytes (ByteArray)"
+  let kinds := abi.params.map fun p => match p with
+    | .nat => "Nat"
+    | .erased _ => "erased"
+  let mut lines := #[s!"ABI: {conv}, parameters [{String.intercalate ", " kinds}]"]
+  match abi.result with
+  | .nat => lines := lines.push "result: decimal Nat"
+  | .word bits addr => lines := lines.push s!"result: unsigned {bits}-bit word, ofNat {addr}"
+  | .data ty => lines := lines.push s!"result: data {repr ty}"
+  | .enum ctors =>
+    lines := lines.push "result: enum (kernel constructor addresses)"
+    for (addr, tag) in ctors.zipIdx do
+      lines := lines.push s!"  #{tag} = {addr}"
+  return lines
+
 
 /-- **The default path** (`Options.defaultPath`): read the closure, resolve `--root` to one
 address and name (`Src.AutoHints.resolveRoots`, a pure step; the name is an option of
@@ -2075,6 +2097,12 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
       arity {v.claim.abiArity}, core {v.coreSize} bytes, .ix.cert {v.payloadSize} bytes, \
       object {v.objectSize} bytes (blake3 {v.claim.elfHash})",
     s!"environment: root {v.claim.env}, role table {roleTable}"]
+  if o.expectTarget.isNone then
+    out := out.push "warning: no expected target supplied. Check --expect-target against an independent pin."
+  if o.expectEnv.isNone then
+    out := out.push "warning: no expected environment supplied. Check --expect-env against an independent pin."
+  if let some abi := vc.abi? then out := out ++ abiLines abi
+  else out := out.push "ABI: no grounded ABI established"
   if v.certMode == X86.Exe.Cert.modeSuccinct then
     if let some ch := v.coreHash? then
       out := out.push s!"cert-mode: 0x02 (replay-backed envelope, cert-level {v.certLevel.render}, no succinct proof), \
@@ -2085,7 +2113,7 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
   out := out.push (certStatusLine vc.enforcedLevel (trapAllowed := vc.trapAllowed))
   out := out.push s!"requires: {req.render}"
   if o.stats then
-    out := out.push s!"layout: stack {v.layout.stack} bytes, region {v.layout.region} bytes, roots {v.rootNames}"
+    out := out.push s!"layout: stack {v.layout.stack} bytes, region {v.layout.region} bytes, unauthenticated root names {repr v.rootNames}"
     out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
   pure { stdout := out }
 
@@ -2440,6 +2468,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     stdout := stdout.push s!"== {l} =="
     stdout := stdout.push (dump a l)
   if o.command == "check-cert" then
+    stdout := stdout.push "No executable was checked. Use verify-exe to check executable bytes."
     stdout := stdout.push s!"certificate accepted: object {a.object.size} bytes, text {a.backend.encoded.text.size} bytes, \
       exports {a.roots.map (·.symbol)}"
   if let some p := r.policy then stdout := stdout.push s!"rc policy: {p}"

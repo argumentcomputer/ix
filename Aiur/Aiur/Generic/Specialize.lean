@@ -525,7 +525,10 @@ private def checkRecursion (p : Aiur.Program F) : Except String Unit := do
         if key.name == start.name && key != start then
           throw s!"recursive path revisits '{key.name}' with different type arguments"
 
-def specialize [DecidableEq F] (s : Source F) (entries : List String) (limits : Limits := {}) :
+private def specializeWithTypecheck [DecidableEq F]
+    (check : Aiur.Program F → Except CheckError Unit)
+    (hcheck : ∀ p, check p = typecheck p)
+    (s : Source F) (entries : List String) (limits : Limits := {}) :
     Except String (Specialized s entries) := do
   for name in entries do s.checkEntry name
   let srcFnMap := keyedMap (·.name) s.program.functions
@@ -540,9 +543,10 @@ def specialize [DecidableEq F] (s : Source F) (entries : List String) (limits : 
   checkRecursion p
   -- Recheck after instantiation: enum layouts, pointer-free inputs, maps, and
   -- ordinary typing all belong to the existing core checker.
-  match htc : typecheck p with
+  match htc' : check p with
   | .error e => throw (toString e)
   | .ok () =>
+      have htc : typecheck p = .ok () := by rw [← hcheck p]; exact htc'
       let cNames := callableNames p
       let pFnMap := keyedMap (·.name) p.functions
       let nameSet := strSet cNames
@@ -591,6 +595,15 @@ def specialize [DecidableEq F] (s : Source F) (entries : List String) (limits : 
           else throw "specialization failed its structural certificate check"
         else throw "specialization failed its structural certificate check"
       else throw "specialization failed its structural certificate check"
+
+def specialize [DecidableEq F] (s : Source F) (entries : List String) (limits : Limits := {}) :
+    Except String (Specialized s entries) :=
+  specializeWithTypecheck typecheck (fun _ => rfl) s entries limits
+
+/-- `specialize` using an `O(N)` keyed table-row uniqueness check (`typecheckWithKey key`). -/
+def specializeWithKey [DecidableEq F] (key : F → Nat) (s : Source F) (entries : List String)
+    (limits : Limits := {}) : Except String (Specialized s entries) :=
+  specializeWithTypecheck (typecheckWithKey key) (typecheckWithKey_eq key) s entries limits
 
 def Specialized.checkEntry [DecidableEq F] {s : Source F} {entries : List String}
     (q : Specialized s entries) (name : String) : Except String Unit :=

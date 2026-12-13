@@ -71,7 +71,7 @@ def reduceNatFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Exp
           | none => .ok none
       else .ok none
     | .pred b =>
-      if natOpStoredIdx final limit natPredName then
+      if prim.natOps && natOpStoredIdx final limit natPredName then
         match whnfFastP prim fuel final limit depth b with
         | .error _ => .error ()
         | .ok wa =>
@@ -80,7 +80,7 @@ def reduceNatFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Exp
           | none => .ok none
       else .ok none
     | .bin c a b =>
-      if isNatBinOp c && natOpStoredIdx final limit c then
+      if prim.natOps && isNatBinOp c && natOpStoredIdx final limit c then
         match whnfFastP prim fuel final limit depth a with
         | .error _ => .error ()
         | .ok wa =>
@@ -94,12 +94,13 @@ def reduceNatFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Exp
               | none => .ok none
           | none =>
             if keyEqFO c natAddName && natLitSupportedIdx final limit &&
-                natAddTyOkIdx final limit then
+                prim.natOps && natAddTyOkIdx final limit then
               match rawNatLit?FO b with
               | some n₂ => if Nat.beq n₂ 0 then .ok (some a) else .ok none
               | none => .ok none
             else .ok none
       else .ok none
+termination_by structural _ fuel => fuel
 
 /-- Extract a `Nat` literal (or `Nat.zero`) directly or after `whnfFastP`. -/
 def extractNatFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md →
@@ -112,6 +113,7 @@ def extractNatFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Ex
       match whnfFastP prim fuel final limit depth e with
       | .error _ => .error ()
       | .ok w => .ok (rawNatLit?FO w)
+termination_by structural _ fuel => fuel
 
 /-- Extract a signed integer literal (`Int.ofNat n` or `Int.negSucc n`) directly
 or after `whnfFastP`, reducing the inner `Nat` via `extractNatFastP`. -/
@@ -154,6 +156,7 @@ def extractIntFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Ex
             | some n => .ok (some ⟨true, n + 1⟩)
             | none => .ok none
         | .none => .ok none
+termination_by structural _ fuel => fuel
 
 /-- Extract the underlying `Nat` value from a `BitVec.ofNat w n` expression
 (matching width `w`), using non-delta `whnfCoreFastP` plus guarded delta so
@@ -190,6 +193,7 @@ def extractBvOfNatFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat �
           match unfoldDefinitionIdx final limit w1 with
           | some w2 => extractBvOfNatFastP prim fuel final limit depth w w2
           | none => .ok none
+termination_by structural _ fuel => fuel
 
 /-- Extract a validated Unicode scalar codepoint from a `Char.ofNat n` expression,
 using non-delta `whnfCoreFastP` plus guarded prim/delta so `Char.ofNat` itself is
@@ -233,6 +237,7 @@ def extractCharFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → E
             match unfoldDefinitionIdx final limit w1 with
             | some w2 => extractCharFastP prim fuel final limit depth w2
             | none => .ok none
+termination_by structural _ fuel => fuel
 
 /-- Fold a `List Char` expression of `Char.ofNat` literals into a proof-carrying
 valid UTF-8 byte buffer (`Utf8Buf`) for `String.ofList` folding. -/
@@ -294,6 +299,7 @@ def foldCharListFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → 
                     match optTl with
                     | none => .ok none
                     | some tlBuf => .ok (some (Utf8Buf.prependChar cp hcp tlBuf))
+termination_by structural _ fuel => fuel
 
 /-- Arity-1 non-`Nat` primitive reduction (`String.ofList`, `Int.{neg,natAbs}`,
 `Char.utf8Size`, `String.{utf8ByteSize,back,toByteArray}`). -/
@@ -339,6 +345,7 @@ def reducePrimUn1FastP : PrimEnable → Nat → FinalTrie md → Nat → Nat →
           | none => .ok none
       else .ok none
     else .ok none
+termination_by structural _ fuel => fuel
 
 /-- Arity-2 non-`Nat` primitive reduction (`Int.{add,sub,mul,ediv,emod,pow,bmod,bdiv}`,
 `BitVec.toNat`, `String.{decEq,append}`). -/
@@ -409,6 +416,7 @@ def reducePrimBin2FastP : PrimEnable → Nat → FinalTrie md → Nat → Nat �
               | some s₂ => .ok (evalStrLitBin2Prim r s₁ s₂)
       else .ok none
     else .ok none
+termination_by structural _ fuel => fuel
 
 /-- Arity-3 non-`Nat` primitive reduction (`BitVec.ult`). -/
 def reducePrimTri3FastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Role →
@@ -440,6 +448,7 @@ def reducePrimTri3FastP : PrimEnable → Nat → FinalTrie md → Nat → Nat �
             else .ok none
       else .ok none
     else .ok none
+termination_by structural _ fuel => fuel
 
 /-- Top-level non-`Nat` primitive reduction dispatcher across all 19 ops. -/
 def reducePrimFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md →
@@ -460,6 +469,7 @@ def reducePrimFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Ex
       if (indexedFind? final limit (.role r)).isSome then
         reducePrimTri3FastP prim fuel final limit depth r a b c
       else .ok none
+termination_by structural _ fuel => fuel
 
 /-- First-order `iotaRec` (at `.verified`, taking pre-validated `IotaRecHead`,
 direct K-major without `whnf`, `slotsNeverFO` O(1) cert skip, single `ctorTyInst`,
@@ -482,7 +492,7 @@ def iotaRecFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → IotaR
               | some mr => .ok (some ⟨majorK, mr⟩)
               | none => .ok none
       else
-        match natAddSuccStepIdx final limit rawMajor with
+        match (if prim.natOps then natAddSuccStepIdx final limit rawMajor else none) with
         | some majorS =>
           match iotaMajorRuleIdx final limit h.rules majorS with
           | some mr => .ok (some ⟨majorS, mr⟩)
@@ -491,7 +501,7 @@ def iotaRecFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → IotaR
           match whnfFastP prim fuel final limit depth rawMajor with
           | .error _ => .error ()
           | .ok major₀ =>
-            match natAddSuccStepIdx final limit major₀ with
+            match (if prim.natOps then natAddSuccStepIdx final limit major₀ else none) with
             | some majorS =>
               match iotaMajorRuleIdx final limit h.rules majorS with
               | some mr => .ok (some ⟨majorS, mr⟩)
@@ -598,6 +608,7 @@ def iotaRecFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → IotaR
                           .ok (some (iotaApplyRhsFO
                             (exprInstLevelParamsFO h.cv.levelParams h.us mr.rule.rhs)
                             (h.args.take h.ruleParams ++ mr.margs.drop mr.rule.ctorParams)))
+termination_by structural _ fuel => fuel
 
 /-- First-order `majorToCtor` (K rescue, structure-η rescue, `And` rescue) with
 shared `inferIOFast`/`whnfFast`/`collectAppSpineAcc` header to stay shallow. -/
@@ -736,6 +747,7 @@ def majorToCtorFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → L
                             | false => .ok major
               else .ok major
             else .ok major
+termination_by structural _ fuel => fuel
 
 /-- First-order `structEtaCertWith` (at `.verified`, where `ttChecks = false`). -/
 def structEtaCertWithFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md → Expr md → Expr md →
@@ -778,6 +790,7 @@ def structEtaCertWithFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat
                       defEqListFastP prim fuel final limit depth
                         (h.aArgs.drop h.caps.etaParams)
                         (etaProjsIdx final limit h.T h.us' h.wArgs b h.caps.etaFields)
+termination_by structural _ fuel => fuel
 
 /-- First-order definitional equality core operating on ALREADY-`whnfCoreFast`'d
 `a'` and `b'`, using merged single-lookup `unfoldInfoIdx` + deferred `applyUnfoldInfo`. -/
@@ -838,15 +851,17 @@ def defeqCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Boo
                       | .none => .ok false
                       | .eq ba bb needsAdd =>
                         if natLitSupportedIdx final limit &&
-                            (!needsAdd || natAddTyOkIdx final limit) then
+                            (!needsAdd || (prim.natOps && natAddTyOkIdx final limit)) then
                           defeqFastP prim fuel final limit depth true ba bb
                         else .ok false
                       | .zeroL ba =>
-                        if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
+                        if natLitSupportedIdx final limit && prim.natOps &&
+                            natAddTyOkIdx final limit then
                           defeqFastP prim fuel final limit depth true ba b'
                         else .ok false
                       | .zeroR bb =>
-                        if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
+                        if natLitSupportedIdx final limit && prim.natOps &&
+                            natAddTyOkIdx final limit then
                           defeqFastP prim fuel final limit depth true a' bb
                         else .ok false
                     match offStep with
@@ -902,6 +917,7 @@ def defeqCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Boo
                             | .ok b₂' => defeqCoreFastP prim fuel final limit depth false a' b₂'
                           | none =>
                             defeqStuckFastP prim fuel final limit depth a' b'
+termination_by structural _ fuel => fuel
 
 /-- Spine-based `whnfCoreFast`: decomposes application spines once via
 `collectAppSpineAcc`, batches multi-λ β-reduction via `whnfBetaSpineFast`,
@@ -919,25 +935,26 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr
     | .lit _ => .ok e
     | .letE _ _ _ _ => .error ()
     | .bvar _ => .error ()
-    | .app f a =>
+    | .app _ _ =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
         match whnfCoreFastP prim fuel final limit k e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        let sp := collectAppSpineAcc f [a]
+        let sp := collectAppSpineRev e
         match sp.fn with
         | .lam _ _ _ =>
+          let args := listRevFast sp.argsRev
           if Nat.beq (bvarBoundFO e) 0 then
-            match runBetaPeelNeverFO sp.fn sp.args with
+            match runBetaPeelNeverFO sp.fn args with
             | .done e' => .ok e'
             | .cont e' =>
               if exprNeedsWhnfCoreFO e' then whnfCoreFastP prim fuel final limit depth e' else .ok e'
             | .cert lamFn subsRev rest => whnfBetaSpineFastP prim fuel final limit depth lamFn subsRev rest
-          else whnfBetaSpineFastP prim fuel final limit depth sp.fn [] sp.args
+          else whnfBetaSpineFastP prim fuel final limit depth sp.fn [] args
         | .const n us =>
-          match recHeadIdx final limit n us sp.args with
+          match recHeadIdx final limit n us sp.argsRev with
           | none => .ok e
           | some h =>
             match iotaRecFastP prim fuel final limit depth h with
@@ -947,15 +964,15 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr
               | none => .ok e
               | some r =>
                 let need := h.majorIdx + 1
-                if Nat.beq sp.args.length need then
+                if Nat.beq sp.argsRev.length need then
                   if exprNeedsWhnfCoreFO r then whnfCoreFastP prim fuel final limit depth r else .ok r
                 else
-                  whnfCoreFastP prim fuel final limit depth (Expr.mkAppN r (sp.args.drop need))
+                  whnfCoreFastP prim fuel final limit depth (Expr.mkAppN r ((listRevFast sp.argsRev).drop need))
         | .proj _ _ _ =>
           match whnfCoreFastP prim fuel final limit depth sp.fn with
           | .error _ => .error ()
           | .ok fn' =>
-            match classifyProjHeadFO fn' sp.args with
+            match classifyProjHeadFO fn' sp.argsRev with
             | .beta lamFn bArgs =>
               if Nat.beq (bvarBoundFO e) 0 then
                 match runBetaPeelNeverFO lamFn bArgs with
@@ -965,22 +982,22 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr
                 | .cert lamFn' subsRev rest =>
                   whnfBetaSpineFastP prim fuel final limit depth lamFn' subsRev rest
               else whnfBetaSpineFastP prim fuel final limit depth lamFn [] bArgs
-            | .constSpine n us cArgs =>
-              match recHeadIdx final limit n us cArgs with
-              | none => .ok (Expr.mkAppN fn' sp.args)
+            | .constSpine n us cArgsRev =>
+              match recHeadIdx final limit n us cArgsRev with
+              | none => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
               | some h =>
                 match iotaRecFastP prim fuel final limit depth h with
                 | .error _ => .error ()
                 | .ok opt =>
                   match opt with
-                  | none => .ok (Expr.mkAppN fn' sp.args)
+                  | none => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
                   | some r =>
                     let need := h.majorIdx + 1
-                    if Nat.beq cArgs.length need then
+                    if Nat.beq cArgsRev.length need then
                       if exprNeedsWhnfCoreFO r then whnfCoreFastP prim fuel final limit depth r else .ok r
                     else
-                      whnfCoreFastP prim fuel final limit depth (Expr.mkAppN r (cArgs.drop need))
-            | .stuck => .ok (Expr.mkAppN fn' sp.args)
+                      whnfCoreFastP prim fuel final limit depth (Expr.mkAppN r ((listRevFast cArgsRev).drop need))
+            | .stuck => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
         | .fvar _ _ => .ok e
         | .sort _ => .ok e
         | .forallE _ _ _ => .ok e
@@ -1011,12 +1028,12 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr
             match indexedFindProj? final limit sn i with
             | none => .ok (.proj sn i e₀)
             | some entry =>
-              let sp := collectAppSpineAcc e' []
+              let sp := collectAppSpineRev e'
               match exprAsConst? sp.fn with
               | none => .ok (.proj sn i e₀)
               | some hd =>
                 if keyEqFO hd.name entry.ctor && i < entry.numFields &&
-                    Nat.beq sp.args.length (entry.numParams + entry.numFields) &&
+                    Nat.beq sp.argsRev.length (entry.numParams + entry.numFields) &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
                     entry.fireOkPure hd.levels then
                   match indexedFind? final limit hd.name with
@@ -1033,18 +1050,20 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr
                             exprInstLevelParamsFO cp.cv.levelParams hd.levels cp.cv.type
                           if slotsNeverFO ctorTyInst ctorArity then .ok true
                           else
-                            iotaCertsSpineFastP prim fuel final limit depth true ctorTyInst [] sp.args
+                            iotaCertsSpineFastP prim fuel final limit depth true ctorTyInst []
+                              (listRevFast sp.argsRev)
                       match okicStep with
                       | .error _ => .error ()
                       | .ok okic =>
                         match okic with
                         | true =>
-                          let projOut := sp.args.getD (entry.numParams + i) (.bvar 0)
+                          let projOut := sp.argsRev.getD (entry.numFields - 1 - i) (.bvar 0)
                           if exprNeedsWhnfCoreFO projOut then
                             whnfCoreFastP prim fuel final limit depth projOut
                           else .ok projOut
                         | false => .ok (.proj sn i e₀)
                 else .ok (.proj sn i e₀)
+termination_by structural _ fuel => fuel
 
 /-- First-order io-grade type inference (`inferBodyIO` at `.verified`) with
 spine-batched `.app`, telescope-batched `.forallE`/`.lam`, guarded `SubstFast`,
@@ -1129,17 +1148,17 @@ def inferIOFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr 
                     if pwEqFO (Level.zeronessOf vb) mb.pw then
                       .ok (.forallE ty (abstract1FO bt depth 0) mb)
                     else .error ()
-    | .app f a =>
+    | .app _ _ =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
         match inferIOFastP prim fuel final limit k e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        let sp := collectAppSpineAcc f [a]
+        let sp := collectAppSpineRev e
         match inferIOFastP prim fuel final limit depth sp.fn with
         | .error _ => .error ()
-        | .ok tf => inferIOAppSpineFastP prim fuel final limit depth tf [] sp.args
+        | .ok tf => inferIOAppSpineFastP prim fuel final limit depth tf [] (listRevFast sp.argsRev)
     | .proj sn i pe =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
@@ -1153,18 +1172,19 @@ def inferIOFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr 
           match whnfFastP prim fuel final limit depth tpe with
           | .error _ => .error ()
           | .ok te =>
-            let sp := collectAppSpineAcc te []
+            let sp := collectAppSpineRev te
             match exprAsConst? sp.fn with
             | none => .error ()
             | some hd =>
               match indexedFindProj? final limit hd.name i with
               | some entry =>
-                if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams &&
+                if keyEqFO hd.name sn && Nat.beq sp.argsRev.length entry.numParams &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
                     entry.fireOkPure hd.levels then
-                  liftOptSilent (md := md) (projEntryTypeAtClosedFO? entry hd.levels sp.args pe)
+                  liftOptSilent (md := md) (projEntryTypeAtClosedRevFO? entry hd.levels sp.argsRev pe)
                 else .error ()
               | none => .error ()
+termination_by structural _ fuel => fuel
 
 /-- First-order `structUnitCert`. -/
 def structUnitCertFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md → Expr md → SilentM md Bool
@@ -1193,6 +1213,7 @@ def structUnitCertFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat �
                 | true =>
                   iotaCertsSpineFastP prim fuel final limit depth false
                     (exprInstLevelParamsFO h.cvT.levelParams h.us' h.cvT.type) [] h.wArgs
+termination_by structural _ fuel => fuel
 
 /-- First-order `proofIrrel` (unit-like + `Prop`). -/
 def proofIrrelFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md → Expr md → SilentM md Bool
@@ -1235,6 +1256,7 @@ def proofIrrelFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Ex
                         | none => .ok false
                         | some vT => .ok (Level.isAlwaysZero vT)
                 else .ok false
+termination_by structural _ fuel => fuel
 
 /-- First-order hoisted `propIrrel` with 1-pass `proofFastPairIdx`. -/
 def propIrrelFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md → Expr md → SilentM md Bool
@@ -1270,6 +1292,7 @@ def propIrrelFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Exp
                       | none => .ok false
                       | some vT => .ok (Level.isAlwaysZero vT)
               else .ok false
+termination_by structural _ fuel => fuel
 
 /-- First-order `stuckIrrel` (structEta both ways, structUnit, proofIrrel). -/
 def stuckIrrelFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md → Expr md → SilentM md Bool
@@ -1311,6 +1334,7 @@ def stuckIrrelFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Ex
               match okU with
               | true => .ok true
               | false => proofIrrelFastP prim fuel final limit depth a b
+termination_by structural _ fuel => fuel
 
 /-- First-order structural / stuck definitional equality step via non-mutual
 `classifyStuckFO` and telescope-batched `defeqTeleFast`. -/
@@ -1386,6 +1410,7 @@ def defeqStuckFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Ex
         | true => .ok true
         | false => stuckIrrelFastP prim fuel final limit depth a' b'
     | .irrel => stuckIrrelFastP prim fuel final limit depth a' b'
+termination_by structural _ fuel => fuel
 
 /-- First-order `whnf` loop with direct `.constHead` unfolding via
 `unfoldConstHeadIdx`, `isNatRedCandidate` filtering, and closed-subterm
@@ -1428,6 +1453,7 @@ def whnfFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md 
               match unfoldDefinitionIdx final limit e₁ with
               | some e₂ => whnfFastP prim fuel final limit depth e₂
               | none => .ok e₁
+termination_by structural _ fuel => fuel
 
 /-- Delayed-substitution first-order telescope spine certification (`iotaCerts`):
 skips all `instantiate1` work on `.never` slots when `lic = true`. -/
@@ -1457,6 +1483,7 @@ def iotaCertsSpineFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat �
                   iotaCertsSpineFastP prim fuel final limit depth lic p.body (arg :: subsRev) rest
                 | false => .ok false
         else .ok false
+termination_by structural _ fuel => fuel
 
 /-- First-order `structEtaProjCerts`. -/
 def structEtaProjCertsFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Key md → List Level →
@@ -1482,6 +1509,7 @@ def structEtaProjCertsFastP : PrimEnable → Nat → FinalTrie md → Nat → Na
               | true => structEtaProjCertsFastP prim fuel final limit depth T us' targs b lpsT rest
               | false => .ok false
           else .ok false
+termination_by structural _ fuel => fuel
 
 /-- First-order `etaCert` (at `.verified`, validating `pwEqFO m₁.pw m₂.pw`). -/
 def etaCertFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md → Expr md → BinderMeta →
@@ -1511,6 +1539,7 @@ def etaCertFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr 
                 | false => .ok false
                 | true =>
                   if pwEqFO m₁.pw p.bmeta.pw then .ok true else .error ()
+termination_by structural _ fuel => fuel
 
 /-- First-order pairwise definitional equality on expression lists (`defEqList`). -/
 def defEqListFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → List (Expr md) → List (Expr md) → SilentM md Bool
@@ -1531,6 +1560,7 @@ def defEqListFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Lis
           match ok1 with
           | true => defEqListFastP prim fuel final limit depth as' bs'
           | false => .ok false
+termination_by structural _ fuel => fuel
 
 /-- First-order definitional equality (`defeqBody` at `.verified`) with
 closed-subterm `depth := 0` rebasing, pre-`whnfCore` 1-pass `proofFastPairIdx`,
@@ -1588,6 +1618,7 @@ def defeqFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Bool �
               match stepB with
               | .error _ => .error ()
               | .ok b' => defeqCoreFastP prim fuel final limit depth pi' a' b'
+termination_by structural _ fuel => fuel
 
 /-- Batched multi-λ β-reduction over a spine: accumulates closed arguments into
 `subsRev` and performs a single `instantiateListClosedFO` once the λ-prefix ends. -/
@@ -1625,6 +1656,7 @@ def whnfBetaSpineFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat →
                   .ok (Expr.mkAppN (instantiateListClosedFO e subsRev 0) (arg :: rest))
         else
           .ok (Expr.mkAppN (instantiateListClosedFO e subsRev 0) (arg :: rest))
+termination_by structural _ fuel => fuel
 
 /-- Delayed-substitution io-grade application spine inference: skips `.never`
 binders with zero intermediate `instantiate1` or argument checks. -/
@@ -1673,6 +1705,7 @@ def inferIOAppSpineFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat �
                       inferIOAppSpineFastP prim fuel final limit depth p.body [arg] rest
                     | false => .error ()
       else .error ()
+termination_by structural _ fuel => fuel
 
 /-- Telescope-batched io-grade `∀` sort inference (zero intermediate `instantiate1`). -/
 def inferIOForallTeleFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md → List (Expr md) →
@@ -1707,6 +1740,7 @@ def inferIOForallTeleFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat
           match exprAsSort? wb with
           | none => .error ()
           | some v => .ok v
+termination_by structural _ fuel => fuel
 
 /-- Telescope-batched io-grade `λ` inference: zero domain `abstract1` calls and
 one bulk `abstractRangeFO` on the leaf body type. -/
@@ -1750,6 +1784,7 @@ def inferIOLamTeleFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat �
                   if pwEqFO (Level.zeronessOf vb) p.bmeta.pw then
                     .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
                   else .error ()
+termination_by structural _ fuel => fuel
 
 /-- Telescope-batched definitional equality for consecutive `∀` or `λ` binders
 (one bulk `instantiateListClosedFO` per domain and body). -/
@@ -1782,6 +1817,7 @@ def defeqTeleFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Boo
       defeqFastP prim fuel final limit depth true
         (instantiateListClosedFO a fvsRev 0)
         (instantiateListClosedFO b fvsRev 0)
+termination_by structural _ fuel => fuel
 
 end
 
@@ -1912,17 +1948,17 @@ def inferFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md
                           if pwEqFO (Level.zeronessOf vb) mb.pw then
                             .ok (.forallE ty (abstract1FO bt depth 0) mb)
                           else .error ()
-    | .app f a =>
+    | .app _ _ =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
         match inferFastP prim fuel final limit k e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        let sp := collectAppSpineAcc f [a]
+        let sp := collectAppSpineRev e
         match inferFastP prim fuel final limit depth sp.fn with
         | .error _ => .error ()
-        | .ok tf => inferAppSpineFastP prim fuel final limit depth tf [] sp.args
+        | .ok tf => inferAppSpineFastP prim fuel final limit depth tf [] (listRevFast sp.argsRev)
     | .proj sn i pe =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
@@ -1936,18 +1972,19 @@ def inferFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md
           match whnfFastP prim fuel final limit depth tpe with
           | .error _ => .error ()
           | .ok te =>
-            let sp := collectAppSpineAcc te []
+            let sp := collectAppSpineRev te
             match exprAsConst? sp.fn with
             | none => .error ()
             | some hd =>
               match indexedFindProj? final limit hd.name i with
               | some entry =>
-                if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams &&
+                if keyEqFO hd.name sn && Nat.beq sp.argsRev.length entry.numParams &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
                     entry.fireOkPure hd.levels then
-                  liftOptSilent (md := md) (projEntryTypeAtClosedFO? entry hd.levels sp.args pe)
+                  liftOptSilent (md := md) (projEntryTypeAtClosedRevFO? entry hd.levels sp.argsRev pe)
                 else .error ()
               | none => .error ()
+termination_by structural _ fuel => fuel
 
 /-- Delayed-substitution full-grade application spine inference. -/
 def inferAppSpineFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md → List (Expr md) →
@@ -1987,6 +2024,7 @@ def inferAppSpineFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat →
                   | true => inferAppSpineFastP prim fuel final limit depth p.body [arg] rest
                   | false => .error ()
       else .error ()
+termination_by structural _ fuel => fuel
 
 /-- Telescope-batched full-grade `∀` sort inference. -/
 def inferForallTeleFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md → List (Expr md) →
@@ -2021,6 +2059,7 @@ def inferForallTeleFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat �
           match exprAsSort? wb with
           | none => .error ()
           | some v => .ok v
+termination_by structural _ fuel => fuel
 
 /-- Telescope-batched full-grade `λ` inference: validates every domain sort,
 performs zero domain `abstract1` calls, and runs one bulk `abstractRangeFO` on
@@ -2074,6 +2113,7 @@ def inferLamTeleFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → 
                         if pwEqFO (Level.zeronessOf vb) p.bmeta.pw then
                           .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
                         else .error ()
+termination_by structural _ fuel => fuel
 
 end
 

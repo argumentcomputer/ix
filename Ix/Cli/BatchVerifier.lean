@@ -23,7 +23,7 @@
   does not run (`productionNotice`).
 
   For shrunk outer (`IXSTARK6\0` v3) proofs, `checkOuter` validates the outer
-  claim (`outerClaimOkCompat` for 1-hop wide / `CompressWrap`, or
+  claim (`outerClaimOkWideWithEntry` for 1-hop wide / `CompressWrap`, or
   `OuterCompact.outerClaimOkTiling2Checked` for `1..=8`-hop pinned
   `lean-tiling2-v1`), runs CertiFRI's strict compact verifier
   (`OuterCompact.outerAcceptsStrict`), and checks the outer key via
@@ -75,10 +75,24 @@ initialize modeRef : IO.Ref Mode ← IO.mkRef .internal
 `balanced`/`compact` EP1 outer proofs). -/
 initialize qrom64Ref : IO.Ref Bool ← IO.mkRef false
 
+/-- Whether `ix verify` was invoked in a recursive verification mode (`--aggregate` or
+`--dynamic-claim`), set by `select`. Used to fail closed under `--qrom64` until in-circuit
+log-degree caps are certified for recursive `IXAGGR2` / `IXSTARK6` proofs. -/
+initialize recursiveCliRef : IO.Ref Bool ← IO.mkRef false
+
+/-- The words of the claim an IxVM proof carries, as the aggregator accepts it
+(`Ix.Cert.MultiStark.ConsumerKeyCheck.ixvmClaimLength`). -/
+def ixvmClaimLength : Nat := 10
+
+/-- The words of the claim an aggregation proof carries, as the aggregator and the root accept it
+(`Ix.Cert.MultiStark.ConsumerKeyCheck.aggregationClaimLength`). -/
+def aggregationClaimLength : Nat := 18
+
 /-- Install the Lean verifier this program runs. -/
 def install (v : Verifier) : IO Unit := verifierRef.set (some v)
 
-/-- Install the Lean `64.0`-bit QROM batch verifier (`log_degree ≤ 23`). -/
+/-- Install the Lean `64.0`-bit QROM batch verifier (`log_degree ≤ 23` and
+`preprocessedHeight ≤ 2^23`). -/
 def installQrom64 (v : Verifier) : IO Unit := qrom64VerifierRef.set (some v)
 
 /-- What `ix verify` prints after an acceptance that only a Rust verifier decided. -/
@@ -88,16 +102,50 @@ def rustOnlyNotice : String :=
 /-- The flag that selects `Mode.rust` in `ix verify`. -/
 def rustFlag : String := "rust-verifier"
 
-/-- The opt-in flag that enforces `64.0`-bit QROM active trace log-degree caps in `ix verify`
-(`≤ 2^23` inner batches; per-preset outer caps `balanced ≤ 2^22/2^21`, `fast ≤ 2^24/2^23`,
-`compact ≤ 2^19/2^18`). -/
+/-- The opt-in flag that enforces `64.0`-bit QROM active trace log-degree and preprocessed-height
+caps in `ix verify` (`≤ 2^23` for direct non-recursive `IXAIUR2` batches; fails closed on
+recursive `IXAGGR2` / `IXSTARK6` proofs until in-circuit log-degree caps land). -/
 def qrom64Flag : String := "qrom64"
 
 /-- The mode `ix verify` runs in: `Mode.lean`, or `Mode.rust` under `--rust-verifier`, plus
-whether `--qrom64` active log-degree caps are enforced. -/
+whether `--qrom64` active log-degree caps are enforced and whether a recursive CLI mode was
+selected. -/
 def select (p : Cli.Parsed) : IO Unit := do
   modeRef.set (if p.hasFlag rustFlag then .rust else .lean)
   qrom64Ref.set (p.hasFlag qrom64Flag)
+  recursiveCliRef.set (p.hasFlag "aggregate" || p.hasFlag "dynamic-claim")
+
+private def readU64LE (bs : ByteArray) (off : Nat) : Option Nat :=
+  if off + 8 ≤ bs.size then
+    some <| (List.range 8).foldl
+      (fun acc i => acc + (bs[off + i]!.toNat <<< (8 * i))) 0
+  else
+    none
+
+/-- Whether serialized `claims` encode a single direct non-recursive `IxVM::verify_claim` claim
+(`1` claim of `ixvmClaimLength = 10` field words, `96` bytes total). Recursive `IXAGGR2`
+aggregation claims carry `aggregationClaimLength = 18` words (`160` bytes) and return `false`. -/
+def isDirectIxvmClaims (claims : ByteArray) : Bool :=
+  claims.size == (ixvmClaimLength + 2) * 8 &&
+    readU64LE claims 0 == some 1 &&
+    readU64LE claims 8 == some ixvmClaimLength
+
+private def rejectRecursiveBatchQrom64 (label : String) (claims : ByteArray) : IO Unit := do
+  if (← recursiveCliRef.get) || !isDirectIxvmClaims claims then
+    throw (IO.userError s!"{label}: --{qrom64Flag} is not yet supported for recursive IXAGGR2 \
+      aggregation proofs (inner/intermediate hop trace log-degree caps are not certified \
+      in-circuit yet; --{qrom64Flag} currently supports direct non-recursive IXAIUR2 batches \
+      only)")
+
+private def checkBatchQrom64 (label : String) (key claims proof : ByteArray) : IO Unit := do
+  rejectRecursiveBatchQrom64 label claims
+  let some verifyQrom64 ← qrom64VerifierRef.get
+    | throw (IO.userError s!"{label}: --{qrom64Flag} requires the Lean 64.0-bit QROM \
+        batch verifier (`≤ 2^23` inner trace and preprocessed-height cap), which is not \
+        installed in this program")
+  unless ← IO.lazyPure fun _ => verifyQrom64 key claims proof do
+    throw (IO.userError s!"{label}: --{qrom64Flag} rejects the proof (violates the \
+      QRO model key shape, shard count, row budget or degree/height cap)")
 
 /-- **Decide acceptance of a batch proof** of `claims` for `key`: in `Mode.lean`, the Lean
 verifier on `key`, `claims` and the raw proof `proof` decides, `rust` (the Rust verifier,
@@ -116,6 +164,8 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit)
     rust
     IO.println rustOnlyNotice
   | .lean =>
+    if ← qrom64Ref.get then
+      rejectRecursiveBatchQrom64 label claims
     let some verify ← verifierRef.get
       | throw (IO.userError s!"{label}: this program has no Lean batch verifier; \
           pass --{rustFlag} to verify with the Rust verifier alone")
@@ -128,12 +178,8 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit)
         throw (IO.userError s!"{label}: verifier disagreement: the pure-Lean production \
           verifier rejects the proof ({e}), which the Lean and Rust verifiers accept")
       if ← qrom64Ref.get then
-        let some verifyQrom64 ← qrom64VerifierRef.get
-          | throw (IO.userError s!"{label}: --{qrom64Flag} requires the Lean 64.0-bit QROM \
-              batch verifier (`≤ 2^23` inner trace cap), which is not installed in this program")
-        unless ← IO.lazyPure fun _ => verifyQrom64 key claims proof do
-          throw (IO.userError s!"{label}: --{qrom64Flag} rejects the proof (violates the \
-            64.0-bit QROM inner trace log-degree cap `≤ 2^23`)")
+        checkBatchQrom64 label key claims proof
+        IO.println "  --qrom64 passed BatchLogDeg23.verifyBatchBytesPinnedLogDeg23 (key shape, ≤4096 shards, row budget, degree and preprocessed height ≤2^23). The keyed field result ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond concerns 64 bits of quantum queries to the typed ideal sponge under its fixed-trace and oracle assumptions."
     | false, some e =>
       throw (IO.userError s!"{label}: the Lean verifier rejects the proof (the Rust verifier: {e})")
     | false, none =>
@@ -162,6 +208,8 @@ not load); `productionNotice` says so after an acceptance. Throws on rejection, 
 `label`. -/
 def checkProduction (label : String) (key claims proof : ByteArray) (production : IO Unit) :
     IO Unit := do
+  if ← qrom64Ref.get then
+    rejectRecursiveBatchQrom64 label claims
   try production
   catch e => throw (IO.userError s!"{label}: the pure-Lean production verifier rejects the \
     proof: {e}")
@@ -171,12 +219,8 @@ def checkProduction (label : String) (key claims proof : ByteArray) (production 
     throw (IO.userError s!"{label}: verifier disagreement: the Lean verifier rejects the \
       proof, which the pure-Lean production verifier accepts")
   if ← qrom64Ref.get then
-    let some verifyQrom64 ← qrom64VerifierRef.get
-      | throw (IO.userError s!"{label}: --{qrom64Flag} requires the Lean 64.0-bit QROM \
-          batch verifier (`≤ 2^23` inner trace cap), which is not installed in this program")
-    unless ← IO.lazyPure fun _ => verifyQrom64 key claims proof do
-      throw (IO.userError s!"{label}: --{qrom64Flag} rejects the proof (violates the \
-        64.0-bit QROM inner trace log-degree cap `≤ 2^23`)")
+    checkBatchQrom64 label key claims proof
+    IO.println "  --qrom64 passed BatchLogDeg23.verifyBatchBytesPinnedLogDeg23 (key shape, ≤4096 shards, row budget, degree and preprocessed height ≤2^23). The keyed field result ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond concerns 64 bits of quantum queries to the typed ideal sponge under its fixed-trace and oracle assumptions."
   IO.println productionNotice
 
 
@@ -185,14 +229,6 @@ key's program, the per-key bounds and the consumer's claim length): the number o
 the consumer accepts under the key, the key bytes, then the program's source
 (`Ix.FormalProver.System.fixedSource`). -/
 abbrev FixedChecker := Nat → ByteArray → ByteArray → Bool
-
-/-- The words of the claim an IxVM proof carries, as the aggregator accepts it
-(`Ix.Cert.MultiStark.ConsumerKeyCheck.ixvmClaimLength`). -/
-def ixvmClaimLength : Nat := 10
-
-/-- The words of the claim an aggregation proof carries, as the aggregator and the root accept it
-(`Ix.Cert.MultiStark.ConsumerKeyCheck.aggregationClaimLength`). -/
-def aggregationClaimLength : Nat := 18
 
 /-- The key check this program runs, installed at startup (`installFixed`). -/
 initialize fixedCheckerRef : IO.Ref (Option FixedChecker) ← IO.mkRef none
@@ -364,11 +400,6 @@ structure OuterTiling2ClaimCheck where
   hopPins : List OuterHopPin := []
   deriving BEq
 
-/-- The Lean claim check of an outer proof: the claims bytes, the inner aggregate key's digest and
-the statement digest (`Ix.Cert.MultiStark.OuterCompact.outerClaimOk` + 1-hop `CompressWrap`
-statement-root compatibility). -/
-abbrev OuterClaimChecker := ByteArray → ByteArray → ByteArray → Bool
-
 /-- The entry-index-pinned wide outer claim check
 (`Ix.Cert.MultiStark.OuterCompact.outerClaimOkWideWithEntry` +
 `outerClaimOkWideCompressWrapWithEntry`), binding `c.size == 18`, `c[0] == 1`,
@@ -380,12 +411,6 @@ abbrev OuterWideClaimChecker := Nat → ByteArray → ByteArray → ByteArray �
 hopPins, claims, innerVk, stmt)` across `1..=8` hops. -/
 abbrev OuterTiling2ClaimChecker :=
   OuterTiling2ClaimCheck → ByteArray → ByteArray → ByteArray → Bool
-
-/-- The outer claim check this program runs, installed at startup (`installOuterClaim`). -/
-initialize outerClaimCheckerRef : IO.Ref (Option OuterClaimChecker) ← IO.mkRef none
-
-/-- Install the outer claim check this program runs. -/
-def installOuterClaim (c : OuterClaimChecker) : IO Unit := outerClaimCheckerRef.set (some c)
 
 /-- The entry-index-pinned wide outer claim check this program runs, installed at startup
 (`installOuterClaimWide`). -/
@@ -409,14 +434,6 @@ initialize outerCheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
 /-- Install the outer verifier this program runs. -/
 def installOuter (c : OuterChecker) : IO Unit := outerCheckerRef.set (some c)
 
-/-- The Lean `64.0`-bit QROM outer verifier this program runs under `--qrom64`, installed at
-startup (`installOuterQrom64`, `Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64`). -/
-initialize outerQrom64CheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
-
-/-- Install the Lean `64.0`-bit QROM outer verifier (per-preset active trace log-degree caps:
-`balanced ≤ 2^22/2^21`, `fast ≤ 2^24/2^23`, `compact ≤ 2^19/2^18`). -/
-def installOuterQrom64 (c : OuterChecker) : IO Unit := outerQrom64CheckerRef.set (some c)
-
 /-- The Lean key check of an outer key: hiding or not, the outer FRI profile's name, the key
 and the outer system's fixed traces (`Ix.Cert.MultiStark.OuterCompact.outerKeyChecks`). -/
 abbrev OuterKeyChecker := Bool → String → ByteArray → ByteArray → Bool
@@ -430,35 +447,19 @@ def installOuterKey (c : OuterKeyChecker) : IO Unit := outerKeyCheckerRef.set (s
 /-- What `ix verify` prints after the Lean verifier and the Lean key check accepted a transparent
 outer proof that the Rust verifier accepted first. -/
 def outerLeanNotice : String :=
-  "  note: CertiFRI's strict Lean verifier `OuterCompact.outerAcceptsStrict` \
-  (`verifyCompactSingleBytes` with `rejectInactivePreprocessed := true`) accepted the outer \
-  proof, and its Lean key check validated the outer key (when fixed-trace bytes are omitted for \
-  a pinned outer VK, structural wire/bounds/preset/gate checks run live in Lean while the pinned \
-  VK's `FixedKeygen.fixedRoot` is certified offline against the pinned digest). Proved level \
-  (`--stark`): about 124 bits of hashing work in the random-oracle model for BLAKE3 for the outer \
-  proof (`OuterCompact.outerVerify_sound`; \
-  `CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1{Balanced,UltraZk,Fast}\
-  _checked_plain_field_base_bits_124`), composed constructively with compiled-IxVM aggregation at \
-  123 bits classical byte-ROM (`Refine.H3.CompiledIxVMOuterE2E`, \
-  `Refine.H3.ConstructiveMultiHopE2E`, `Refine.H3.CompiledIxVMDlcOuterE2E`, and \
-  `Refine.Outer.verify_multi_stark_proof_narrow_*` for 1..8-hop `LeanTiling2V1` Options B/C) \
-  under dependency acyclicity `WellFounded Dep` and `ChildKnowledgeAfter`"
+  "  note: OuterCompact.outerAcceptsStrict accepted the outer proof. \
+  OuterCompact.outerVerify_sound bounds this verifier at about 124 bits of hashing work. \
+  Refine.EndToEnd.CompiledIxVMOuterE2E also requires checkLinked, clock checks, an accepted inner \
+  witness tree, dependency acyclicity and ChildKnowledgeAfter. No inner tree was extracted."
 
-/-- What `ix verify` prints after the Lean verifier and the Lean key check accepted a hiding outer
-proof that the Rust verifier accepted first. -/
+/-- Scope of strict hiding outer verification. -/
 def outerZkNotice : String :=
-  "  note: CertiFRI's strict Lean verifier `OuterCompact.outerAcceptsStrict` \
-  (`verifyCompactZkBytes` with `rejectInactivePreprocessed := true`) accepted the hiding outer \
-  proof, and its Lean key check validated the hiding outer key (when fixed-trace bytes are \
-  omitted for a pinned outer VK, structural wire/bounds/preset/gate checks run live in Lean while \
-  the pinned VK's `KeygenZk.fixedRootZk` is certified offline against the pinned digest). Proved \
-  classical level (`--stark-zk`): up to 123.7 bits (123 bits simplified) in the random-oracle \
-  model for BLAKE3 (`OuterCompact.outerVerify_zk_sound_bits_123_7` / \
-  `outerVerify_zk_sound_pinnedVk_bits_123_7` / `outerVerify_zk_sound_bits_123`), composed \
-  constructively with compiled-IxVM aggregation at 123 bits classical byte-ROM \
-  (`Refine.H3.CompiledIxVMOuterE2E`, `Refine.H3.ConstructiveMultiHopE2E`, \
-  `Refine.H3.CompiledIxVMDlcOuterE2E`) under `WellFounded Dep` and `ChildKnowledgeAfter`; no \
-  hiding property is proved for the shipped Rust prover"
+  "  note: OuterCompact.outerAcceptsStrict accepted the hiding outer proof. \
+  OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7 bounds the pinned verifier at \
+  123.7 bits of hashing work under the fixed-root hypothesis. \
+  Refine.EndToEnd.CompiledIxVMOuterE2E also requires checkLinked, clock checks, an accepted inner \
+  witness tree, dependency acyclicity and ChildKnowledgeAfter. No inner tree was extracted. \
+  The Rust prover has no proved hiding guarantee."
 
 /-- What `ix verify --dev-keys` prints after the Lean verifier checked an outer proof under an
 unpinned development key, withholding the production 124/123.7-bit theorem notice. -/
@@ -510,8 +511,13 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
   unless (← modeRef.get) == .lean do
     if ← qrom64Ref.get then
       throw (IO.userError s!"{label}: --{qrom64Flag} cannot be combined with --{rustFlag} \
-        (--{qrom64Flag} requires Lean outer verifier 64.0-bit QROM per-preset log-degree caps)")
+        (--{qrom64Flag} requires Lean verifier 64.0-bit QROM log-degree caps)")
     return
+  if ← qrom64Ref.get then
+    throw (IO.userError s!"{label}: --{qrom64Flag} is not yet supported for recursive IXSTARK6 \
+      shrunk STARK proofs (inner/intermediate hop trace log-degree caps are not certified \
+      in-circuit yet; --{qrom64Flag} currently supports direct non-recursive IXAIUR2 batches \
+      only)")
   match tiling2Meta? with
   | some tilingMeta =>
     let some claimCheck ← outerClaimTiling2CheckerRef.get
@@ -530,12 +536,8 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
         throw (IO.userError s!"{label}: the wide outer claim does not match expected entry index \
           {expectedEntry} and the inner key and statement digests ix verify computed")
     | none =>
-      let some claimCheck ← outerClaimCheckerRef.get
-        | throw (IO.userError s!"{label}: this program has no Lean outer claim check; \
-            pass --{rustFlag} to verify with the Rust verifier alone")
-      unless claimCheck claims innerVk stmt do
-        throw (IO.userError s!"{label}: the outer claim does not carry the inner key and statement \
-          digests ix verify computed")
+      throw (IO.userError s!"{label}: refusing outer proof without pinned lean-tiling2-v1 metadata \
+        or expected wide entry index (legacy unpinned outerClaimOkCompat fallback removed, IX-81)")
   let some check ← outerCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean outer verifier; \
         pass --{rustFlag} to verify with the Rust verifier alone")
@@ -563,16 +565,10 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
     throw (IO.userError s!"{label}: the outer key fails CertiFRI's key checks for its \
       fixed traces")
   if ← qrom64Ref.get then
-    let some checkQrom64 ← outerQrom64CheckerRef.get
-      | throw (IO.userError s!"{label}: --{qrom64Flag} requires the Lean 64.0-bit QROM \
-          outer verifier (per-preset caps: balanced ≤ 2^22/2^21, fast ≤ 2^24/2^23, \
-          compact ≤ 2^19/2^18), which is not installed in this program")
-    unless ← IO.lazyPure fun _ => checkQrom64 zk profile key claims proof do
-      let modeStr := if zk then "v6-zk" else "v6"
-      throw (IO.userError s!"{label}: --{qrom64Flag} rejects the {modeStr} outer proof on \
-        profile `{profile}` (exceeds the proved 64.0-bit QROM per-preset outer trace \
-        log-degree cap: balanced ≤ 2^22/2^21, fast ≤ 2^24/2^23, compact ≤ 2^19/2^18; \
-        2^23 EP1 proofs require `fast`)")
+    throw (IO.userError s!"{label}: --{qrom64Flag} is not yet supported for recursive IXSTARK6 \
+      shrunk STARK proofs (inner/intermediate hop trace log-degree caps are not certified \
+      in-circuit yet; --{qrom64Flag} currently supports direct non-recursive IXAIUR2 batches \
+      only)")
 
 end Ix.Cli.BatchVerifier
 

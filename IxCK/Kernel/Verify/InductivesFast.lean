@@ -205,20 +205,25 @@ structure FastOpsPack (ops : CheckerOps md (SilentM md)) (J : Judgements md) : P
   sort : ∀ env d t u, StoreClosed env → ops.ensureSort env d t = .ok u → J.sort env d t u
   leq : ∀ l r, ops.leqLevel l r = .ok true → ∀ φ, Level.eval φ l ≤ Level.eval φ r
 
+/-- `fastOpsSilentNat natOps fuel pre` satisfies `FastOpsPack` for any `RulesPack J`. -/
+theorem fastOpsPackNat_of_rulesPack (natOps : Bool) {J : Judgements md} (hJ : RulesPack J)
+    (fuel : Nat) (pre : Bool) : FastOpsPack (fastOpsSilentNat (md := md) natOps fuel pre) J where
+  annot env d e e' hSC h :=
+    hJ.annot env d e e' (annotateFast_soundP (mkTrieOfEnv_agree env) hSC h)
+  annotClosed env _e _e' hSC h hfv :=
+    annot_hasFvar_false (annotateFast_soundP (mkTrieOfEnv_agree env) hSC h) hfv
+  infer env d e t hSC h :=
+    hJ.infer env d e t (inferFast_soundP (mkTrieOfEnv_agree env) hSC (by simp [PrimEnableValid]) h)
+  defeq env d a b hSC h :=
+    hJ.defeq env d a b (isDefEqFast_soundP (mkTrieOfEnv_agree env) hSC (by simp [PrimEnableValid]) h)
+  sort env d t u hSC h :=
+    hJ.sort env d t u (ensureSortFast_soundP (mkTrieOfEnv_agree env) hSC (by simp [PrimEnableValid]) h)
+  leq _l _r h := Level.leqPure_sound (liftOptSilent_ok' h)
+
 /-- `fastOpsSilent fuel pre` satisfies `FastOpsPack` for any `RulesPack J`. -/
 theorem fastOpsPack_of_rulesPack {J : Judgements md} (hJ : RulesPack J)
-    (fuel : Nat) (pre : Bool) : FastOpsPack (fastOpsSilent (md := md) fuel pre) J where
-  annot env d e e' hSC h :=
-    hJ.annot env d e e' (annotateFast_sound (mkTrieOfEnv_agree env) hSC h)
-  annotClosed env _e _e' hSC h hfv :=
-    annot_hasFvar_false (annotateFast_sound (mkTrieOfEnv_agree env) hSC h) hfv
-  infer env d e t hSC h :=
-    hJ.infer env d e t (inferFast_sound (mkTrieOfEnv_agree env) hSC h)
-  defeq env d a b hSC h :=
-    hJ.defeq env d a b (isDefEqFast_sound (mkTrieOfEnv_agree env) hSC h)
-  sort env d t u hSC h :=
-    hJ.sort env d t u (ensureSortFast_sound (mkTrieOfEnv_agree env) hSC h)
-  leq _l _r h := Level.leqPure_sound (liftOptSilent_ok' h)
+    (fuel : Nat) (pre : Bool) : FastOpsPack (fastOpsSilent (md := md) fuel pre) J :=
+  fastOpsPackNat_of_rulesPack true hJ fuel pre
 
 /-! ## Shared helper inversions under `FastOpsPack` -/
 

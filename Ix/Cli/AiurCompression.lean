@@ -126,6 +126,8 @@ def verifyProof (opts : Options) (addr : Address) (wrapper : Ixon.Proof)
         gl.maxLogHeight gl.quotientDegree development
     | .chain manifest pin => chainVerify wrapper.proof vk claim rows manifest pin development
   if setup == "development" then
+    unless development do
+      throw (IO.userError "development KZG proof accepted without --dev-srs")
     IO.println s!"development-only: algebraic checks passed for {opts.label} proof {addr}, claim {Address.blake3 claim}; the independently pinned KZG setup is not admitted for production verification"
   else
     IO.println s!"ok: {opts.label} proof {addr} verifies claim {Address.blake3 claim} under the independently pinned {setup} KZG verifier"

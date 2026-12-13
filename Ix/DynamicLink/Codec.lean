@@ -19,6 +19,8 @@ and validator space documented in `Ix/Claim.lean:586-612`:
 | validator | `13` | `erased-lean-v2-binding-linked` (`Check`/`CheckEnv` + assumed binding + optional `evalAssumptions` + `linkedCircuits`) |
 | validator | `14` | `erased-lean-v2-eval-discharged` (`Check`/`CheckEnv` discharged exclusively by Shape 18 Mode 2) |
 | validator | `15` | `erased-lean-v2-binding-eval-discharged` (`Check`/`CheckEnv` + assumed binding, discharged exclusively by Shape 18 Mode 2) |
+| validator | `16` | `erased-lean-v2-eval-mode2-partial` (`Check`/`CheckEnv` partially discharged by Mode 2 with remaining `evalAssumptions`; segregated from Mode 3a `12`/`13`) |
+| validator | `17` | `erased-lean-v2-binding-eval-mode2-partial` (`Check`/`CheckEnv` + assumed binding, partially discharged by Mode 2 with remaining `evalAssumptions`; segregated from Mode 3a `12`/`13`) |
 
 Every byte sequence produced by `serDynamicLink`, `serEvalAssumption`,
 `serLinkedCircuitEntry`, `serEvalAssumedClaim`, `serLinkedClaim`, or
@@ -41,8 +43,10 @@ def VALIDATOR_EVAL_ASSUMED            : UInt8 := 10
 def VALIDATOR_BINDING_EVAL_ASSUMED    : UInt8 := 11
 def VALIDATOR_LINKED                  : UInt8 := 12
 def VALIDATOR_BINDING_LINKED          : UInt8 := 13
-def VALIDATOR_EVAL_DISCHARGED         : UInt8 := 14
-def VALIDATOR_BINDING_EVAL_DISCHARGED : UInt8 := 15
+def VALIDATOR_EVAL_DISCHARGED              : UInt8 := 14
+def VALIDATOR_BINDING_EVAL_DISCHARGED      : UInt8 := 15
+def VALIDATOR_EVAL_MODE2_PARTIAL           : UInt8 := 16
+def VALIDATOR_BINDING_EVAL_MODE2_PARTIAL   : UInt8 := 17
 
 def putU32LE (n : UInt32) : PutM Unit := do
   putU8 (UInt8.ofNat (n.toNat % 256))
@@ -242,6 +246,62 @@ def serEvalAssumedClaim (c : EvalAssumedClaim) : ByteArray :=
 
 def deEvalAssumedClaim (bytes : ByteArray) : Except String EvalAssumedClaim :=
   runGet getEvalAssumedClaim bytes
+
+/-! ## Mode 2 Partial Discharge: validators `16` / `17` (F46 pure segregation) -/
+
+def EvalAssumedClaim.mode2PartialValidator (c : EvalAssumedClaim) : UInt8 :=
+  if c.ctx.bindingAssumed then VALIDATOR_BINDING_EVAL_MODE2_PARTIAL
+  else VALIDATOR_EVAL_MODE2_PARTIAL
+
+def putEvalMode2PartialClaim (c : EvalAssumedClaim) : PutM Unit := do
+  let variant := match c.kind with
+    | .check _ => Ix.Claim.VARIANT_CHECK_CLAIM
+    | .checkEnv _ => Ix.Claim.VARIANT_CHECK_ENV_CLAIM
+  putTagN 4 Ix.Claim.FLAG_CLAIM variant
+  Ix.Claim.putScope c.mode2PartialValidator
+  Serialize.put c.ctx.spec
+  Serialize.put c.ctx.binding
+  Ix.Claim.putOptAddr c.ctx.axioms
+  match c.kind with
+  | .check const => Serialize.put const
+  | .checkEnv root => Serialize.put root
+  Ix.Claim.putOptAddr c.assumptions
+  Serialize.put c.evalAssumptions
+
+def getEvalMode2PartialClaim : GetM EvalAssumedClaim := do
+  let tag ← getTagN 4
+  unless tag.flag == Ix.Claim.FLAG_CLAIM &&
+      (tag.value == Ix.Claim.VARIANT_CHECK_CLAIM || tag.value == Ix.Claim.VARIANT_CHECK_ENV_CLAIM) do
+    throw s!"getEvalMode2PartialClaim: expected check/checkEnv tag, got ({tag.flag}, {tag.value})"
+  let format ← getU8
+  unless format == Ixon.Env.OBJECT_FORMAT do
+    throw s!"getEvalMode2PartialClaim: unsupported object format {format}"
+  let validator ← getU8
+  let bindingAssumed ←
+    if validator == VALIDATOR_EVAL_MODE2_PARTIAL then pure false
+    else if validator == VALIDATOR_BINDING_EVAL_MODE2_PARTIAL then pure true
+    else throw s!"getEvalMode2PartialClaim: expected validator 16 or 17, got {validator}"
+  let spec ← Serialize.get
+  let binding ← Serialize.get
+  let axioms ← Ix.Claim.getOptAddr
+  let kind ←
+    if tag.value == Ix.Claim.VARIANT_CHECK_CLAIM then
+      EvalAssumedKind.check <$> Serialize.get
+    else
+      EvalAssumedKind.checkEnv <$> Serialize.get
+  let assumptions ← Ix.Claim.getOptAddr
+  let evalAssumptions ← Serialize.get
+  let st ← get
+  unless st.idx == st.bytes.size do
+    throw s!"getEvalMode2PartialClaim: trailing bytes ({st.bytes.size - st.idx})"
+  let ctx : Ix.ClaimContext := { spec, binding, axioms, bindingAssumed }
+  pure { ctx, kind, assumptions, evalAssumptions }
+
+def serEvalMode2PartialClaim (c : EvalAssumedClaim) : ByteArray :=
+  runPut (putEvalMode2PartialClaim c)
+
+def deEvalMode2PartialClaim (bytes : ByteArray) : Except String EvalAssumedClaim :=
+  runGet getEvalMode2PartialClaim bytes
 
 /-- When all `evalAssumptions` have been discharged EXCLUSIVELY by Mode 2 (`@Eq` `Claim.check`,
 zero external linked circuits), convert an `EvalAssumedClaim` (validator `10`/`11`) to its

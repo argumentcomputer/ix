@@ -58,6 +58,7 @@ import IxCCCorrect.GroundShapeT
 import IxCCCorrect.VerifySoundStdin
 import IxCCCorrect.VerifySoundStdinA
 import IxCCCorrect.Ep1Bridge
+import IxCCCorrect.Ep1Bridge.Shipped
 
 /-!
 # `IxCCCorrect`: the target statements of IxCC

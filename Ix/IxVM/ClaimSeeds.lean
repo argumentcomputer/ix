@@ -162,10 +162,14 @@ def dropUnclaimable (env : Ixon.Env) (addrs : Array Address)
     (inert : Std.HashSet Address := inertUsers env) : Array Address :=
   (env.dropOutsideLogic addrs).filter (!inert.contains ·)
 
+/-- Constants in Lean's logic that do not depend on an inert axiom, reusing a
+    precomputed `inertUsers env` set. -/
+def claimableConstsWithInert (env : Ixon.Env) (inert : Std.HashSet Address) : Array Address :=
+  env.inLogicConsts.filter (!inert.contains ·)
+
 /-- The constants of `env` a typing claim may name, in `env.consts` order: those
     in Lean's logic (`Ixon.Env.inLogicConsts`) that use no inert axiom. -/
 def claimableConsts (env : Ixon.Env) : Array Address :=
-  let inert := inertUsers env
-  env.inLogicConsts.filter (!inert.contains ·)
+  claimableConstsWithInert env (inertUsers env)
 
 end IxVM.ClaimHarness

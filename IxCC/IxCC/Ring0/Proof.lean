@@ -1394,7 +1394,8 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
         Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
           Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
         CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-        CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok ()) ∧
+        CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+          (Recheck.modeCheckEqns inp.hints) = .ok ()) ∧
       Recheck.checkCanonicalRelevance sip.cfg inp sip.rc.table sip.rc.relevance = true ∧
       CompileClaim.checkDefAssertsRc sip.cfg inp sip.rc = true ∧
       (match sip.claim.policy with
@@ -1425,7 +1426,8 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
           Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
             Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
           CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-          CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () := by
+          CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+            (Recheck.modeCheckEqns inp.hints) = .ok () := by
       cases hcl : CompileClaim.checkSeedClosure inp sip.claim.target sip.rc.table
           Src.KernelFront.defaultLimits with
       | error _ => rw [hcl] at hseed; cases hseed

@@ -418,35 +418,50 @@ def unpinnedSingleShardItems (sys : StarkSystem) : Nat :=
   1 + 2 ^ sys.unpinnedMaxLogDegree * lookupsTotal sys + 2 * MAX_CLOSURE_PAIRS
 
 /-- The `β`, `γ` lookup rounds, constraint-folding round, and OOD `ζ` round for a 1-shard
-unpinned batch at `Pinned.roundBudget`. -/
+unpinned batch at Johnson list size `L = 5` and `Pinned.roundBudget`
+(matching `CertiFri.Stark.Admissible.numericOk p 3 5 B sys`,
+`VerifyBytesUnpinnedNoFixed.lean:43-44, 114-115`, and Rust
+`stark_key::admission::numeric_ok`). -/
 def unpinnedSingleShardRoundsOk (sys : StarkSystem) : Bool :=
-  decide (2 * unpinnedSingleShardItems sys ≤ Pinned.roundBudget) &&
-    decide (2 * unpinnedSingleShardItems sys * messageLenMax sys ≤ Pinned.roundBudget) &&
+  decide (sys.unpinnedMaxLogDegree + sys.params.logBlowup ≤ 31) &&
+    decide (5 * (2 * unpinnedSingleShardItems sys) ≤ Pinned.roundBudget) &&
+    decide (5 * (2 * unpinnedSingleShardItems sys * messageLenMax sys) ≤ Pinned.roundBudget) &&
     unpinnedZetaAndConstraintsOk sys
 
 /-- The `β`, `γ` lookup rounds, constraint-folding round, and OOD `ζ` round of CertiFRI's
 `Admissible.numericOk` at the multi-shard Aiur bounds (`2^16` shards, one claim each, `2^17`
-messages, `messageLenMax`): `2 · items`, `2 · items · len`, `5 · (constraintBound - 1)`, and
-`5 · zetaBound + cosetBound`, each at most `Pinned.roundBudget`
+messages, `messageLenMax`, unique-decoding list size `L = 1`): `2 · items`, `2 · items · len`,
+`5 · (constraintBound - 1)`, and `5 · zetaBound + cosetBound`, each at most `Pinned.roundBudget`,
+with `unpinnedMaxLogDegree + logBlowup ≤ 31`
 (`StarkVerifier::assert_unpinned_shards`, `stark_key::admission::unpinned_lookup_rounds_ok`). -/
 def unpinnedRoundsOk (sys : StarkSystem) : Bool :=
-  decide (2 * unpinnedItems sys ≤ Pinned.roundBudget) &&
+  decide (sys.unpinnedMaxLogDegree + sys.params.logBlowup ≤ 31) &&
+    decide (2 * unpinnedItems sys ≤ Pinned.roundBudget) &&
     decide (2 * unpinnedItems sys * messageLenMax sys ≤ Pinned.roundBudget) &&
     unpinnedZetaAndConstraintsOk sys
 
 /-- **The rule for batches without stage-1 pinning**: either one shard whose 1-shard round
-budgets hold (`unpinnedSingleShardRoundsOk`: `ROUND_BUDGET`, `zetaBound`, constraint/lookup
-bounds), or several shards when the parameters reach `128` unique-decoding query bits and the
-key's `2^16`-shard round budgets hold (`unpinnedRoundsOk`). Beyond the unique-decoding radius a
-stage-1 matrix may be close to several codewords; without pinning a prover chooses, per shard and
-after the lookup challenges, which codeword each shard follows, so cross-shard lookup balance
-needs either one shard or the unique-decoding regime, where the list size is `1`. -/
+budgets hold (`unpinnedSingleShardRoundsOk`: `ROUND_BUDGET` at Johnson list size `L = 5`,
+`zetaBound`, constraint/lookup bounds), or several shards when the parameters reach `128`
+unique-decoding query bits and the key's `2^16`-shard round budgets hold (`unpinnedRoundsOk`).
+Beyond the unique-decoding radius a stage-1 matrix may be close to several codewords; without
+pinning a prover chooses, per shard and after the lookup challenges, which codeword each shard
+follows, so cross-shard lookup balance needs either one shard or the unique-decoding regime,
+where the list size is `1`. -/
 def unpinnedShardsOk (sys : StarkSystem) (shards : Nat) : Bool :=
   (shards == 1 && unpinnedSingleShardRoundsOk sys) ||
     (udBits128Ok sys.params && unpinnedRoundsOk sys)
 
+/-- Check that an optional caller-supplied `maxLogDeg?` does not exceed `sys.unpinnedMaxLogDegree`
+and satisfies `maxLog + sys.params.logBlowup ≤ 31` (`VerifyBytesUnpinnedNoFixed.lean:44`). -/
+def unpinnedMaxLogDegOk (sys : StarkSystem) (maxLogDeg? : Option Nat) : Bool :=
+  match maxLogDeg? with
+  | none => decide (sys.unpinnedMaxLogDegree + sys.params.logBlowup ≤ 31)
+  | some m => decide (m ≤ sys.unpinnedMaxLogDegree && m + sys.params.logBlowup ≤ 31)
+
 /-- Byte-level Multi-STARK batch verifier for keys without stage-1 pinning, with explicit
-test-harness waivers. A batch is accepted only under `unpinnedShardsOk`. -/
+test-harness waivers. A batch is accepted only under `unpinnedShardsOk`, and any caller-supplied
+`maxLogDeg? = some m` exceeding `sys.unpinnedMaxLogDegree` or `m + logBlowup > 31` is rejected. -/
 def verifyBatchBytesWithFloor (vkBytes claimsBytes proofBytes : ByteArray)
     (maxLogDeg? : Option Nat := none)
     (allowBelowFloor : Bool := false)
@@ -454,10 +469,17 @@ def verifyBatchBytesWithFloor (vkBytes claimsBytes proofBytes : ByteArray)
   match StarkSystem.fromBytes vkBytes, decodeClaims claimsBytes, BatchProof.fromBytes proofBytes with
   | .ok sys, .ok expectedClaims, .ok batch =>
     let maxLog := maxLogDeg?.getD sys.unpinnedMaxLogDegree
-    match verifyBatchWithFloor sys batch maxLog allowBelowFloor allowInactivePrep with
-    | some foundClaims =>
-      foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
+    match (match maxLogDeg? with
+      | none => some ()
+      | some m =>
+        if m ≤ sys.unpinnedMaxLogDegree && m + sys.params.logBlowup ≤ 31 then some ()
+        else none) with
     | none => false
+    | some () =>
+      match verifyBatchWithFloor sys batch maxLog allowBelowFloor allowInactivePrep with
+      | some foundClaims =>
+        foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
+      | none => false
   | _, _, _ => false
 
 /-- Production byte-level Multi-STARK batch verifier for keys without stage-1 pinning, strictly
@@ -524,17 +546,25 @@ def verifyBatchTensorCapped (sys : StarkSystem) (batch : BatchProof)
     none
 
 /-- Byte-level batch verifier for keys without stage-1 pinning with explicit Tier-2 tensor
-challenge cap enforcement (`kCol + kOpen ≤ 32` for every shard) and the unpinned shard rule
-(`unpinnedShardsOk`). -/
+challenge cap enforcement (`kCol + kOpen ≤ 32` for every shard), the unpinned shard rule
+(`unpinnedShardsOk`), and strict rejection of any caller-supplied `maxLogDeg? = some m`
+exceeding `sys.unpinnedMaxLogDegree` or `m + logBlowup > 31`. -/
 def verifyBatchBytesTensorCappedUnpinned (vkBytes claimsBytes proofBytes : ByteArray)
     (maxLogDeg? : Option Nat := none) : Bool :=
   match StarkSystem.fromBytes vkBytes, decodeClaims claimsBytes, BatchProof.fromBytes proofBytes with
   | .ok sys, .ok expectedClaims, .ok batch =>
     let maxLog := maxLogDeg?.getD sys.unpinnedMaxLogDegree
-    match verifyBatchTensorCapped sys batch maxLog with
-    | some foundClaims =>
-      foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
+    match (match maxLogDeg? with
+      | none => some ()
+      | some m =>
+        if m ≤ sys.unpinnedMaxLogDegree && m + sys.params.logBlowup ≤ 31 then some ()
+        else none) with
     | none => false
+    | some () =>
+      match verifyBatchTensorCapped sys batch maxLog with
+      | some foundClaims =>
+        foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
+      | none => false
   | _, _, _ => false
 
 /-- End-to-end production byte-level batch verifier with explicit Tier-2 tensor challenge cap
@@ -939,12 +969,143 @@ theorem verifyBatchBytesUnpinned_eq_true {vkBytes claimsBytes proofBytes : ByteA
   · rename_i sys expected batch hsys hcl hb
     dsimp only at h
     split at h
-    · rename_i found hfound
-      simp only [Bool.and_eq_true, unpinnedShardsOk, Bool.or_eq_true] at h
-      exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h.1,
-        h.2.imp (fun h1 => ⟨beq_iff_eq.mp h1.1, h1.2⟩) id⟩
     · cases h
+    · split at h
+      · rename_i found hfound
+        simp only [Bool.and_eq_true, unpinnedShardsOk, Bool.or_eq_true] at h
+        exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h.1,
+          h.2.imp (fun h1 => ⟨beq_iff_eq.mp h1.1, h1.2⟩) id⟩
+      · cases h
   · cases h
+
+private theorem unpinnedShardsOk_maxLog_add_le {sys : StarkSystem} {shards : Nat}
+    (h : unpinnedShardsOk sys shards = true) :
+    sys.unpinnedMaxLogDegree + sys.params.logBlowup ≤ 31 := by
+  simp only [unpinnedShardsOk, Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with ⟨_, h1⟩ | ⟨_, h2⟩
+  · simp only [unpinnedSingleShardRoundsOk, Bool.and_eq_true, decide_eq_true_eq] at h1
+    exact h1.1.1.1
+  · simp only [unpinnedRoundsOk, Bool.and_eq_true, decide_eq_true_eq] at h2
+    exact h2.1.1.1
+
+/-- **Finding 32 `maxLogDeg?` cap soundness (`verifyBatchBytesWithFloor`):**
+whenever `verifyBatchBytesWithFloor` accepts for a key decoding to `sys`, the effective
+`maxLogDeg` never exceeds `sys.unpinnedMaxLogDegree` and satisfies
+`maxLog + sys.params.logBlowup ≤ 31`. -/
+theorem verifyBatchBytesWithFloor_maxLogDeg_le
+    {vkBytes claimsBytes proofBytes : ByteArray} {sys : StarkSystem}
+    {maxLogDeg? : Option Nat} {allowBelowFloor allowInactivePrep : Bool}
+    (hsys : StarkSystem.fromBytes vkBytes = .ok sys)
+    (h : verifyBatchBytesWithFloor vkBytes claimsBytes proofBytes maxLogDeg?
+      allowBelowFloor allowInactivePrep = true) :
+    maxLogDeg?.getD sys.unpinnedMaxLogDegree ≤ sys.unpinnedMaxLogDegree ∧
+      maxLogDeg?.getD sys.unpinnedMaxLogDegree + sys.params.logBlowup ≤ 31 := by
+  unfold verifyBatchBytesWithFloor at h
+  rw [hsys] at h
+  cases hcl : decodeClaims claimsBytes with
+  | error _ => simp [hcl] at h
+  | ok expected =>
+    cases hb : BatchProof.fromBytes proofBytes with
+    | error _ => simp [hcl, hb] at h
+    | ok batch =>
+      simp only [hcl, hb] at h
+      cases maxLogDeg? with
+      | none =>
+        simp only [Option.getD_none] at h ⊢
+        cases hvb : verifyBatchWithFloor sys batch sys.unpinnedMaxLogDegree
+            allowBelowFloor allowInactivePrep with
+        | none => simp [hvb] at h
+        | some found =>
+          simp only [hvb, Bool.and_eq_true] at h
+          exact ⟨Nat.le_refl _, unpinnedShardsOk_maxLog_add_le h.2⟩
+      | some m =>
+        simp only [Option.getD_some] at h ⊢
+        by_cases hm : m ≤ sys.unpinnedMaxLogDegree ∧ m + sys.params.logBlowup ≤ 31
+        · exact hm
+        · have hbf : (decide (m ≤ sys.unpinnedMaxLogDegree) &&
+              decide (m + sys.params.logBlowup ≤ 31)) = false := by
+            cases h1 : decide (m ≤ sys.unpinnedMaxLogDegree) <;>
+            cases h2 : decide (m + sys.params.logBlowup ≤ 31)
+            · rfl
+            · rfl
+            · rfl
+            · exact absurd ⟨of_decide_eq_true h1, of_decide_eq_true h2⟩ hm
+          simp [hbf] at h
+
+/-- **Finding 32 `maxLogDeg?` cap soundness (`verifyBatchBytesUnpinned`):**
+any accepted call enforces `maxLog ≤ sys.unpinnedMaxLogDegree` and `maxLog + logBlowup ≤ 31`. -/
+theorem verifyBatchBytesUnpinned_maxLogDeg_le
+    {vkBytes claimsBytes proofBytes : ByteArray} {sys : StarkSystem} {maxLogDeg? : Option Nat}
+    (hsys : StarkSystem.fromBytes vkBytes = .ok sys)
+    (h : verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    maxLogDeg?.getD sys.unpinnedMaxLogDegree ≤ sys.unpinnedMaxLogDegree ∧
+      maxLogDeg?.getD sys.unpinnedMaxLogDegree + sys.params.logBlowup ≤ 31 :=
+  verifyBatchBytesWithFloor_maxLogDeg_le hsys h
+
+/-- **Finding 32 `maxLogDeg?` cap soundness (`verifyBatchBytesTensorCappedUnpinned`):**
+any accepted call enforces `maxLog ≤ sys.unpinnedMaxLogDegree` and `maxLog + logBlowup ≤ 31`. -/
+theorem verifyBatchBytesTensorCappedUnpinned_maxLogDeg_le
+    {vkBytes claimsBytes proofBytes : ByteArray} {sys : StarkSystem} {maxLogDeg? : Option Nat}
+    (hsys : StarkSystem.fromBytes vkBytes = .ok sys)
+    (h : verifyBatchBytesTensorCappedUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    maxLogDeg?.getD sys.unpinnedMaxLogDegree ≤ sys.unpinnedMaxLogDegree ∧
+      maxLogDeg?.getD sys.unpinnedMaxLogDegree + sys.params.logBlowup ≤ 31 := by
+  unfold verifyBatchBytesTensorCappedUnpinned at h
+  rw [hsys] at h
+  cases hcl : decodeClaims claimsBytes with
+  | error _ => simp [hcl] at h
+  | ok expected =>
+    cases hb : BatchProof.fromBytes proofBytes with
+    | error _ => simp [hcl, hb] at h
+    | ok batch =>
+      simp only [hcl, hb] at h
+      cases maxLogDeg? with
+      | none =>
+        simp only [Option.getD_none] at h ⊢
+        cases hvb : verifyBatchTensorCapped sys batch sys.unpinnedMaxLogDegree with
+        | none => simp [hvb] at h
+        | some found =>
+          simp only [hvb, Bool.and_eq_true] at h
+          exact ⟨Nat.le_refl _, unpinnedShardsOk_maxLog_add_le h.2⟩
+      | some m =>
+        simp only [Option.getD_some] at h ⊢
+        by_cases hm : m ≤ sys.unpinnedMaxLogDegree ∧ m + sys.params.logBlowup ≤ 31
+        · exact hm
+        · have hbf : (decide (m ≤ sys.unpinnedMaxLogDegree) &&
+              decide (m + sys.params.logBlowup ≤ 31)) = false := by
+            cases h1 : decide (m ≤ sys.unpinnedMaxLogDegree) <;>
+            cases h2 : decide (m + sys.params.logBlowup ≤ 31)
+            · rfl
+            · rfl
+            · rfl
+            · exact absurd ⟨of_decide_eq_true h1, of_decide_eq_true h2⟩ hm
+          simp [hbf] at h
+
+/-- **Finding 32 rejection theorem:** any caller-supplied `maxLogDeg? = some m` with
+`m > sys.unpinnedMaxLogDegree` is unconditionally rejected by `verifyBatchBytesUnpinned`. -/
+theorem verifyBatchBytesUnpinned_rejects_gt_maxLogDeg
+    {vkBytes claimsBytes proofBytes : ByteArray} {sys : StarkSystem} {m : Nat}
+    (hsys : StarkSystem.fromBytes vkBytes = .ok sys) (hgt : sys.unpinnedMaxLogDegree < m) :
+    verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes (some m) = false := by
+  cases h : verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes (some m) with
+  | false => rfl
+  | true =>
+    have hle := (verifyBatchBytesUnpinned_maxLogDeg_le hsys h).1
+    simp only [Option.getD_some] at hle
+    omega
+
+/-- **Finding 32 rejection theorem:** any caller-supplied `maxLogDeg? = some m` with
+`m > sys.unpinnedMaxLogDegree` is unconditionally rejected by `verifyBatchBytesTensorCappedUnpinned`. -/
+theorem verifyBatchBytesTensorCappedUnpinned_rejects_gt_maxLogDeg
+    {vkBytes claimsBytes proofBytes : ByteArray} {sys : StarkSystem} {m : Nat}
+    (hsys : StarkSystem.fromBytes vkBytes = .ok sys) (hgt : sys.unpinnedMaxLogDegree < m) :
+    verifyBatchBytesTensorCappedUnpinned vkBytes claimsBytes proofBytes (some m) = false := by
+  cases h : verifyBatchBytesTensorCappedUnpinned vkBytes claimsBytes proofBytes (some m) with
+  | false => rfl
+  | true =>
+    have hle := (verifyBatchBytesTensorCappedUnpinned_maxLogDeg_le hsys h).1
+    simp only [Option.getD_some] at hle
+    omega
 
 /-- **Acceptance with pinning**: on a key with the pinning flag set, `verifyBatchBytes` accepts
 exactly when Ix's key checks hold, the messages the proof carries (`Pinned.proofMessagesBytes`)
@@ -1016,5 +1177,65 @@ private def finding16LookupRoundOverflowSys : StarkSystem :=
 #guard unpinnedShardsOk finding16LookupRoundOverflowSys 1 == false
 
 end Finding16UnpinnedControls
+
+/-! ## Regression Controls: Wave 17 Finding 32 (Johnson `L = 5` Budget & `maxLogDeg?` Cap) -/
+
+section Finding32UnpinnedControls
+
+/-- Exact Finding 32 wire-valid 1-circuit counterexample: `logBlowup = 2`
+(`unpinnedMaxLogDegree = 29`), `65_535` lookups (`≤ u16::MAX`), `messageLenMax = 50_000`
+(`≤ u16::MAX`).
+- `items = 1 + 2^29 * 65_535 + 2^17 = 35_183_835_348_993`.
+- Without Johnson factor `L = 5`: `2 * items * 50_000 = 3_518_383_534_899_300_000 ≤ Pinned.roundBudget`.
+- With Johnson factor `L = 5`: `5 * (2 * items * 50_000) = 17_591_917_674_496_500_000 > Pinned.roundBudget`. -/
+private def finding32JohnsonCounterexampleSys : StarkSystem :=
+  let c : SysCircuit :=
+    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
+      nodes := #[.const Goldilocks.one], zeros := #[],
+      lookups := #[{ multiplicity := 0, args := Array.replicate 50000 0 }] ++
+        Array.replicate 65534 { multiplicity := 0, args := #[] } }
+  { vkDigest := default
+    params :=
+      { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1,
+        numQueries := 128, commitPowBits := 0, queryPowBits := 20 }
+    circuits := #[c]
+    preprocessedCommit := none
+    preprocessedIndices := #[none] }
+
+private def finding32Lb2Sys : StarkSystem :=
+  let c : SysCircuit :=
+    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
+      nodes := #[.const Goldilocks.one], zeros := #[], lookups := #[] }
+  { vkDigest := default
+    params :=
+      { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1,
+        numQueries := 128, commitPowBits := 0, queryPowBits := 20 }
+    circuits := #[c]
+    preprocessedCommit := none
+    preprocessedIndices := #[none] }
+
+-- Exact Finding 32 counterexample arithmetic & rejection:
+-- `2 * items * len ≤ roundBudget` (would have passed without `L = 5`),
+-- `5 * (2 * items * len) > roundBudget` (REJECTED with `L = 5`)!
+#guard lookupsTotal finding32JohnsonCounterexampleSys == 65535
+#guard messageLenMax finding32JohnsonCounterexampleSys == 50000
+#guard unpinnedSingleShardItems finding32JohnsonCounterexampleSys == 35183835348993
+#guard decide (2 * unpinnedSingleShardItems finding32JohnsonCounterexampleSys *
+    messageLenMax finding32JohnsonCounterexampleSys ≤ Pinned.roundBudget) == true
+#guard decide (5 * (2 * unpinnedSingleShardItems finding32JohnsonCounterexampleSys *
+    messageLenMax finding32JohnsonCounterexampleSys) ≤ Pinned.roundBudget) == false
+#guard unpinnedSingleShardRoundsOk finding32JohnsonCounterexampleSys == false
+#guard unpinnedShardsOk finding32JohnsonCounterexampleSys 1 == false
+
+-- Finding 32 `maxLogDeg? = some 30` at `lb = 2` (`unpinnedMaxLogDegree = 29`) must be REJECTED
+-- while `none` and `some 29` are permitted.
+#guard finding32Lb2Sys.unpinnedMaxLogDegree == 29
+#guard unpinnedMaxLogDegOk finding32Lb2Sys none == true
+#guard unpinnedMaxLogDegOk finding32Lb2Sys (some 29) == true
+#guard unpinnedMaxLogDegOk finding32Lb2Sys (some 30) == false
+
+end Finding32UnpinnedControls
 
 end Ix.Cert.MultiStark

@@ -27,8 +27,8 @@ typing and explicitly rejects resource-proof requests. The
 [v3 verification record](archive/ixon-v3-verification.md) lists the gates executed
 for the contract model.
 
-The IxVM program has its own codec (`IxVM/IxVM/Source/IxonDeserialize.lean`,
-`IxVM/IxVM/Source/IxonSerialize.lean`). It reads and writes TagN with the
+The IxVM program has its own codec (`IxVM_A/IxVM_A/Source/IxonDeserialize.lean`,
+`IxVM_A/IxVM_A/Source/IxonSerialize.lean`). It reads and writes TagN with the
 host codec's accept and reject rules. The suite `ixvm-tagn`
 (`Tests/Ix/IxVM/TagN.lean`) checks it against `Ixon.putTagN`/`getTagN` through
 the production claim entry point, with the TagN-coded fields of a constant

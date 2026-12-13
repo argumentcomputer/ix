@@ -41,7 +41,7 @@ use stark_key::{
 /// `⌊3 p⁵ / (4 · 2^261)⌋` for the Goldilocks prime `p`: a round of `x` points
 /// out of `p⁵` stays within the Protocol `v7` / `v7-zk` 128-bit QROM-Q1 RBR
 /// budget `(3/4) / 2^261` iff `x <= V7_ROUND_BUDGET`
-/// (`Ix.Cert.Pq.Security128PqAudit`).
+/// (`Ix.Cert.Security.Security128PqAudit`).
 const V7_ROUND_BUDGET: u128 = 432_345_563_724_251_136;
 
 /// Maximum number of shards permitted in a Protocol `v7` batch (`2^16`),
@@ -185,7 +185,7 @@ fn v7_row_budget(circuits: &[Circuit<Val>]) -> BatchRowBudget {
 
 /// Validate Protocol `v7` / `v7-zk` system-level admission invariants
 /// (mirroring `stark_key::admission::admitted_budget` and
-/// `Ix.Cert.Pq.Security128PqAudit`) and return its [`BatchRowBudget`].
+/// `Ix.Cert.Security.Security128PqAudit`) and return its [`BatchRowBudget`].
 fn check_v7_admission(
   circuits: &[Circuit<Val>],
   preprocessed_indices: &[Option<usize>],
@@ -244,6 +244,11 @@ fn check_v7_admission(
     }) {
       return Err(format!(
         "Protocol v7 circuit {ci} lookup references Stage2 or Public node"
+      ));
+    }
+    if !c.graph.zeros.iter().all(|z| z.index() < plain) {
+      return Err(format!(
+        "Protocol v7 circuit {ci} constraint zero root lies outside plain prefix {plain} (violates constraintsPlainOk)"
       ));
     }
   }
@@ -367,8 +372,35 @@ fn check_v7_inputs_before_system_new(
 /// - restricts `preamble.messages` strictly to valid, ordered, non-overlapping
 ///   `MEMSEG` closure pairs for the system's segmented ROM widths (so systems
 ///   without segmented ROM reject ANY non-empty `preamble.messages`).
+#[cfg(test)]
 fn validate_v7_preamble_with<SC, C>(
   system: &System<SC>,
+  min_log_degree: usize,
+  claims: &[C],
+  preamble: &BatchPreamble<SC>,
+  allow_normalized_empty: bool,
+  max_linear_tensor_cap: u128,
+) -> Result<(), String>
+where
+  SC: ProofConfig,
+  SC::Pcs: Pcs<F = Val>,
+  C: AsRef<[Val]>,
+{
+  let admission = batch::analyze_system_admission(&system.circuits);
+  validate_v7_preamble_with_admission(
+    system,
+    &admission,
+    min_log_degree,
+    claims,
+    preamble,
+    allow_normalized_empty,
+    max_linear_tensor_cap,
+  )
+}
+
+fn validate_v7_preamble_with_admission<SC, C>(
+  system: &System<SC>,
+  admission: &batch::SystemAdmission,
   min_log_degree: usize,
   claims: &[C],
   preamble: &BatchPreamble<SC>,
@@ -404,7 +436,12 @@ where
   if headers.is_empty() || headers.len() > MAX_V7_BATCH_SHARDS {
     return Err("invalid batch shard count".into());
   }
-  if batch::has_unsegmented_rom(&system.circuits) && headers.len() != 1 {
+  if admission.has_forbidden_memseg {
+    return Err(
+      "non-canonical circuit contains forbidden MEMSEG = 16 lookup".into(),
+    );
+  }
+  if admission.has_unsegmented_rom && headers.len() != 1 {
     return Err(
       "unsegmented ROM circuit requires a single-shard batch (headers.len() == 1)"
         .into(),
@@ -417,10 +454,7 @@ where
   {
     return Err("batch public claims mismatch".into());
   }
-  let mut rom_widths: Vec<u64> =
-    system.circuits.iter().filter_map(batch::circuit_memseg_width).collect();
-  rom_widths.sort_unstable();
-  rom_widths.dedup();
+  let rom_widths = &admission.rom_widths;
   let mut field_lookup_budget = claims
     .len()
     .checked_add(preamble.messages.len())
@@ -463,7 +497,7 @@ where
       {
         return Err("fixed table height mismatch".into());
       }
-      let weight = u128::from(batch::circuit_row_weight(circuit));
+      let weight = u128::from(admission.row_weights[ci]);
       weighted_rows = height
         .checked_mul(weight)
         .and_then(|w| weighted_rows.checked_add(w))
@@ -651,6 +685,7 @@ impl Default for V7Parameters {
 pub struct V7Backend<'p, 'a, B: WitnessField = PrimeField> {
   plan: Shared<'p, TracePlan<'a, B>>,
   system: System<GoldilocksBlake2b512V7Config>,
+  admission: std::sync::OnceLock<batch::SystemAdmission>,
   key: ProverKey<GoldilocksBlake2b512V7Config>,
   tables: Vec<tables::FixedTable>,
   rom: rom::Rom,
@@ -826,6 +861,7 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
     Ok(Self {
       plan,
       system,
+      admission: std::sync::OnceLock::new(),
       key,
       tables,
       rom,
@@ -837,6 +873,12 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
       placements,
       parameters,
     })
+  }
+
+  fn admission(&self) -> &batch::SystemAdmission {
+    self
+      .admission
+      .get_or_init(|| batch::analyze_system_admission(&self.system.circuits))
   }
 
   fn witness_view(&self) -> witness::WitnessView<'_, '_, B> {
@@ -885,8 +927,9 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
   }
 
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
-    check_shape_for(
+    check_shape_for_with_weights(
       &self.system.circuits,
+      Some(&self.admission().row_weights),
       self.max_log_degree(),
       self.system.config.min_log_degree(),
       active,
@@ -990,8 +1033,9 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
       );
     }
     let claim = self.claim(entry, args, output)?;
-    validate_v7_preamble_with(
+    validate_v7_preamble_with_admission(
       &self.system,
+      self.admission(),
       self.system.config.min_log_degree(),
       &[claim.as_slice()],
       &proof.preamble,
@@ -1051,8 +1095,9 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
     {
       return Err("invalid batch shard count".into());
     }
-    validate_v7_preamble_with(
+    validate_v7_preamble_with_admission(
       &self.system,
+      self.admission(),
       self.system.config.min_log_degree(),
       claims,
       &proof.preamble,
@@ -1073,6 +1118,7 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
 pub struct V7ZkBackend<'p, 'a, B: WitnessField = PrimeField> {
   plan: Shared<'p, TracePlan<'a, B>>,
   system: System<GoldilocksBlake2b512V7ZkConfig>,
+  admission: std::sync::OnceLock<batch::SystemAdmission>,
   key: ProverKey<GoldilocksBlake2b512V7ZkConfig>,
   tables: Vec<tables::FixedTable>,
   rom: rom::Rom,
@@ -1249,6 +1295,7 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
     Ok(Self {
       plan,
       system,
+      admission: std::sync::OnceLock::new(),
       key,
       tables,
       rom,
@@ -1260,6 +1307,12 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
       placements,
       parameters,
     })
+  }
+
+  fn admission(&self) -> &batch::SystemAdmission {
+    self
+      .admission
+      .get_or_init(|| batch::analyze_system_admission(&self.system.circuits))
   }
 
   fn witness_view(&self) -> witness::WitnessView<'_, '_, B> {
@@ -1310,8 +1363,9 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
   }
 
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
-    check_shape_for(
+    check_shape_for_with_weights(
       &self.system.circuits,
+      Some(&self.admission().row_weights),
       self.max_log_degree(),
       self.min_log_degree(),
       active,
@@ -1415,8 +1469,9 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
       );
     }
     let claim = self.claim(entry, args, output)?;
-    validate_v7_preamble_with(
+    validate_v7_preamble_with_admission(
       &self.system,
+      self.admission(),
       self.min_log_degree(),
       &[claim.as_slice()],
       &proof.preamble,
@@ -2185,19 +2240,48 @@ mod tests {
   fn v7_preamble_rejects_invalid_memseg_intervals_on_segmented_system() {
     use multi_stark::{batch::BatchMessage, expr::Expr, lookup::Lookup};
 
-    // Build a minimal v7 system containing a segmented `<ROM:1>` circuit
-    // (carries `MEMSEG = 16`, width `1`) to exercise strict MEMSEG pair rules.
+    // Build a minimal v7 system containing a canonical scalar segmented
+    // `<ROM:1>` circuit (`main_width = 4`, 1 ROM pull + 1 MEMSEG push +
+    // 1 MEMSEG pull, matching `rom.rs:145-193`) to exercise strict MEMSEG
+    // pair rules.
+    let one_e = || Expr::constant(Val::ONE);
     let rom_input = CircuitInputs {
-      main_width: 2,
-      constraints: vec![Expr::main(0) - Expr::main(0)],
-      lookups: vec![Lookup::push(
-        Expr::main(0),
-        vec![
-          Expr::constant(Val::from_u64(MEMSEG)),
-          Expr::constant(Val::from_u64(1)),
+      main_width: 4, // [count, active, addr, payload_0]
+      constraints: vec![
+        Expr::main(1) * (Expr::main(1) - one_e()),
+        Expr::main(0) * (one_e() - Expr::main(1)),
+        Expr::IsTransition * Expr::main_next(1) * (Expr::main(1) - one_e()),
+        Expr::IsTransition
+          * Expr::main_next(1)
+          * (Expr::main_next(2) - Expr::main(2) - one_e()),
+      ],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::from_u64(1)),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
           Expr::main(1),
-        ],
-      )],
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::from_u64(1)),
+            Expr::main(2),
+          ],
+        ),
+        Lookup::pull(
+          Expr::main(1),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::from_u64(1)),
+            Expr::main(2) + Expr::constant(Val::ONE),
+          ],
+        ),
+      ],
       ..Default::default()
     };
     let params = fast_v7_params();
@@ -2205,8 +2289,11 @@ mod tests {
       GoldilocksBlake2b512V7Config::new(params.commitment(), params.fri());
     let (system, key) = System::new(config, vec![rom_input]);
     let w = SystemWitness {
-      traces: vec![RowMajorMatrix::new(vec![Val::ZERO; 2], 2)],
-      lookups: vec![multi_stark::lookup::LookupValues::shape_only(1, &[3])],
+      traces: vec![RowMajorMatrix::new(vec![Val::ZERO; 4], 4)],
+      lookups: vec![multi_stark::lookup::LookupValues::shape_only(
+        1,
+        &[4, 3, 3],
+      )],
     };
     let base_proof = system.prove_batch(
       &key,
@@ -3017,5 +3104,163 @@ mod tests {
       V7_EP1_LINEAR_TENSOR_CAP,
     )
     .expect("EP1 K<=32 at H=27 fits 2^32 linear tensor-PCS budget");
+  }
+
+  /// Regression test for Findings 30 & 31 on Protocol `v7`:
+  /// - `check_v7_admission` enforces exact `constraintsPlainOk` (rejecting
+  ///   both `Public(_)` inside `zeros` and unused `Public(_)`/`Stage2` before
+  ///   a plain zero root);
+  /// - `validate_v7_preamble_with` rejects a 2-shard unsegmented ROM spoofed
+  ///   with an inert `Lookup { mult = Const(0), args = [Const(16), Const(1), Const(0)] }`.
+  #[test]
+  fn v7_enforces_constraints_plain_ok_and_rejects_memseg_spoof() {
+    use multi_stark::{
+      expr::{ColRef, Expr, RowOffset, Source},
+      graph::{ConstraintGraph, NodeId},
+      lookup::Lookup,
+    };
+
+    let make_circ =
+      |nodes: Vec<Node<Val>>, degrees: Vec<u32>, zeros: Vec<NodeId>| {
+        let user_max =
+          zeros.iter().map(|z| degrees[z.index()]).max().unwrap_or(0);
+        Circuit {
+          graph: ConstraintGraph {
+            nodes,
+            degrees,
+            zeros: zeros.clone(),
+            lookups: vec![],
+            lookup_prefix_len: 0,
+            max_constraint_degree: user_max,
+          },
+          main_width: 1,
+          preprocessed: None,
+          preprocessed_width: 0,
+          preprocessed_height: 0,
+          num_lookups: 0,
+          stage_2_width: 5,
+          num_publics: 20,
+          lookup_group_size: 1,
+          constraint_count: zeros.len() + 5,
+          max_constraint_degree: usize::try_from(user_max).unwrap().max(1),
+        }
+      };
+    let main0 = Node::Var(ColRef {
+      source: Source::Main,
+      offset: RowOffset::Current,
+      index: 0,
+    });
+    let stage2_0 = Node::Var(ColRef {
+      source: Source::Stage2,
+      offset: RowOffset::Current,
+      index: 0,
+    });
+
+    // Public(0) directly in zeros -> rejected.
+    let err = check_v7_admission(
+      &[make_circ(vec![Node::Public(0)], vec![0], vec![NodeId(0)])],
+      &[None],
+      25,
+      3,
+      false,
+      true,
+    )
+    .expect_err("v7 must reject Public(0) in zeros");
+    assert!(err.contains("constraintsPlainOk"), "{err}");
+
+    // Unused Public(0) before plain zero root -> rejected.
+    let err = check_v7_admission(
+      &[make_circ(vec![Node::Public(0), main0], vec![0, 1], vec![NodeId(1)])],
+      &[None],
+      25,
+      3,
+      false,
+      true,
+    )
+    .expect_err("v7 must reject unused Public(0) before zeros");
+    assert!(err.contains("constraintsPlainOk"), "{err}");
+
+    // Unused Stage2(0) before plain zero root -> rejected.
+    let err = check_v7_admission(
+      &[make_circ(vec![stage2_0, main0], vec![1, 1], vec![NodeId(1)])],
+      &[None],
+      25,
+      3,
+      false,
+      true,
+    )
+    .expect_err("v7 must reject unused Stage2(0) before zeros");
+    assert!(err.contains("constraintsPlainOk"), "{err}");
+
+    // Positive control: plain zero root before trailing Public(0) -> accepted.
+    check_v7_admission(
+      &[make_circ(vec![main0, Node::Public(0)], vec![1, 0], vec![NodeId(0)])],
+      &[None],
+      25,
+      3,
+      false,
+      true,
+    )
+    .expect("v7 must accept plain zero before trailing Public(0)");
+
+    // Finding 31 spoof on v7: unsegmented `<ROM:1>` + inert `MEMSEG = 16`
+    // lookup MUST be rejected on 2 shards.
+    let spoof_rom = CircuitInputs {
+      main_width: 4,
+      constraints: vec![],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Expr::constant(Val::from_u64(ROM)),
+            Expr::constant(Val::ONE),
+            Expr::main(2),
+            Expr::main(3),
+          ],
+        ),
+        Lookup::push(
+          Expr::constant(Val::ZERO),
+          vec![
+            Expr::constant(Val::from_u64(MEMSEG)),
+            Expr::constant(Val::ONE),
+            Expr::constant(Val::ZERO),
+          ],
+        ),
+      ],
+      ..Default::default()
+    };
+    let params = fast_v7_params();
+    let config =
+      GoldilocksBlake2b512V7Config::new(params.commitment(), params.fri());
+    let (sys, key) = System::new(config, vec![spoof_rom]);
+    assert!(batch::has_unsegmented_rom(&sys.circuits));
+    let w = SystemWitness {
+      traces: vec![RowMajorMatrix::new(vec![Val::ZERO; 4], 4)],
+      lookups: vec![multi_stark::lookup::LookupValues::shape_only(1, &[4, 3])],
+    };
+    let two_shard = sys.prove_batch(
+      &key,
+      vec![
+        ShardInput { claims: vec![], witness: w.clone() },
+        ShardInput { claims: vec![], witness: w },
+      ],
+      vec![],
+    );
+    let empty_claims: Vec<Vec<Val>> = vec![];
+    let err = validate_v7_preamble_with(
+      &sys,
+      0,
+      &empty_claims,
+      &two_shard.preamble,
+      false,
+      V7_INNER_LINEAR_TENSOR_CAP,
+    )
+    .expect_err(
+      "v7 must reject 2-shard unsegmented ROM spoofed with inert MEMSEG",
+    );
+    assert!(
+      err.contains("unsegmented ROM circuit requires a single-shard batch"),
+      "{err}"
+    );
   }
 }

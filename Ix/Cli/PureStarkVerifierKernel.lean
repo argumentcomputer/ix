@@ -37,38 +37,13 @@ def CALL_CHANNEL : Nat := 1
 /-- Aiur LogUp `ROM` channel tag (`crates/aiur/src/trace/stark.rs:118`). -/
 def ROM_CHANNEL : Nat := 2
 
-/-- Extract the ROM payload width from a `<ROM:w>` circuit, either segmented (via its
-`MEMSEG = 16` lookup) or unsegmented (non-preprocessed, non-empty lookups, every lookup
-is a negated-multiplicity `ROM = 2` pull with `w + 3` args for the same constant width `w`).
-Exact parity with `crates/aiur/src/trace/stark/batch.rs:circuit_rom_width`. -/
+/-- Extract the ROM payload width from a `<ROM:w>` circuit (delegated directly to
+`AdmissionSpec.circuitRomWidth?`, Finding 59 Vector 4). -/
 def circuitRomWidthFull? (c : SysCircuit) : Option Nat :=
-  match circuitMemsegWidth? c with
-  | some w => some w
-  | none =>
-    if c.preprocessedHeight != 0 || c.lookups.isEmpty then none
-    else Id.run do
-      let mut romWidth : Option Nat := none
-      for lk in c.lookups do
-        match c.nodes[lk.multiplicity]? with
-        | some (GraphNode.neg _) => pure ()
-        | _ => return none
-        if lk.args.size < 3 then return none
-        let some a0 := lk.args[0]? | return none
-        let some a1 := lk.args[1]? | return none
-        match c.nodes[a0]?, c.nodes[a1]? with
-        | some (GraphNode.const ch), some (GraphNode.const wVal) =>
-          if ch.toNat != ROM_CHANNEL then return none
-          let w := wVal.toNat
-          if w + 3 != lk.args.size then return none
-          match romWidth with
-          | none => romWidth := some w
-          | some prev => if prev != w then return none
-        | _, _ => return none
-      return romWidth
+  AdmissionSpec.circuitRomWidth? c.toAdmissionView
 
 /-- True iff `lk` is a `CALL`-channel receive pull: multiplicity is `Neg (Var Main Current _)`
-and `args[0]` is `Const CALL_CHANNEL`.
-Exact parity with `crates/aiur/src/trace/stark/batch.rs:401-419`. -/
+and `args[0]` is `Const CALL_CHANNEL`. -/
 def isCallPullLookup (c : SysCircuit) (lk : CompiledLookup) : Bool :=
   let multOk := match c.nodes[lk.multiplicity]? with
     | some (GraphNode.neg inner) =>
@@ -84,42 +59,13 @@ def isCallPullLookup (c : SysCircuit) (lk : CompiledLookup) : Bool :=
     | none => false
   multOk && chOk
 
-/-- Logical entry weight per row of `c` for `MAX_BATCH_ROWS` (`2^39`) accounting:
-- `1` for preprocessed fixed-table circuits;
-- `K = romLanes w` for vectorized `<ROM:w>` circuits (segmented or unsegmented);
-- `max callPulls 1` (`K` for `K`-lane vectorized chips, `1` for scalar chips and groups).
-Exact parity with `crates/aiur/src/trace/stark/batch.rs:circuit_row_weight`. -/
+/-- Logical entry weight per row of `c` for `MAX_BATCH_ROWS` (`2^39`) accounting
+(delegated directly to `AdmissionSpec.circuitRowWeight`, Finding 59 Vector 4). -/
 def circuitRowWeightFull (c : SysCircuit) : Nat :=
-  if c.preprocessedHeight != 0 then 1
-  else
-    match circuitRomWidthFull? c with
-    | some w =>
-      let k := romLanes w
-      let expectedLookups := if (circuitMemsegWidth? c).isSome then k + 2 else k
-      if decide (k > 1) && (c.lookups.size == expectedLookups) && (c.mainWidth == 1 + k * (w + 2)) then k
-      else 1
-    | none =>
-      let callPulls := c.lookups.foldl (init := 0) fun acc lk =>
-        if isCallPullLookup c lk then acc + 1 else acc
-      max callPulls 1
+  AdmissionSpec.circuitRowWeight c.toAdmissionView
 
-theorem circuitRowWeightFull_ge_one (c : SysCircuit) : 1 ≤ circuitRowWeightFull c := by
-  unfold circuitRowWeightFull
-  split
-  · exact Nat.le_refl 1
-  · split
-    · rename_i w _
-      dsimp only
-      by_cases hcond :
-          (decide (romLanes w > 1) &&
-            (c.lookups.size == if (circuitMemsegWidth? c).isSome then romLanes w + 2 else romLanes w) &&
-            (c.mainWidth == 1 + romLanes w * (w + 2))) = true
-      · simp only [hcond, ↓reduceIte]
-        simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
-        omega
-      · simp only [hcond]
-        exact Nat.le_refl 1
-    · exact Nat.le_max_right _ 1
+theorem circuitRowWeightFull_ge_one (c : SysCircuit) : 1 ≤ circuitRowWeightFull c :=
+  AdmissionSpec.one_le_circuitRowWeight c.toAdmissionView
 
 /-- Enforce the global `MAX_BATCH_ROWS` (`2^39`) bound weighted by `circuitRowWeightFull`
 across every shard header of `batch` (closing Audit Gap `D1-6`). -/
@@ -218,7 +164,7 @@ private def mkUnsegRomCircuit (w lanes : Nat) : SysCircuit :=
     zeros := #[]
     lookups }
 
-private def mkSegRomCircuit (w lanes : Nat) : SysCircuit :=
+private def mkSpoofSegRomCircuit (w lanes : Nat) : SysCircuit :=
   let nodes : Array GraphNode :=
     #[.const (Goldilocks.ofNat MEMSEG_CHANNEL),
       .const (Goldilocks.ofNat w),
@@ -234,6 +180,78 @@ private def mkSegRomCircuit (w lanes : Nat) : SysCircuit :=
     nodes
     zeros := #[]
     lookups }
+
+/-- Canonical `rom.rs` vectorized segmented `<ROM:w>` circuit (`lanes = romLanes w`), with exact
+`ROM = 2` pulls, paired `MEMSEG = 16` push/pull (`base_addr` vs `base_addr + sum_active`), and all
+canonical AIR `zeros`. -/
+private def mkSegRomCircuit (w lanes : Nat) : SysCircuit := Id.run do
+  let stride := w + 2
+  let mainW := 1 + lanes * stride
+  let mut nodes : Array GraphNode := #[
+    .const (Goldilocks.ofNat ROM_CHANNEL),     -- 0: ROM
+    .const (Goldilocks.ofNat w),               -- 1: w
+    .const (Goldilocks.ofNat MEMSEG_CHANNEL),  -- 2: MEMSEG
+    .const (Goldilocks.ofNat 1),               -- 3: 1
+    .const (Goldilocks.ofNat lanes),           -- 4: K
+    .var .main .current 0,                     -- 5: base_addr
+    .var .main .next 0,                        -- 6: base_addr'
+    .isTransition                              -- 7: IsTransition
+  ]
+  let mut lookups : Array CompiledLookup := #[]
+  let mut zeros : Array Nat := #[]
+  let mut activeIds : Array Nat := #[]
+  let mut endAddrId : Nat := 5
+  for l in [0:lanes] do
+    let cCol := 1 + l * stride
+    let aCol := cCol + 1
+    let cId := nodes.size; nodes := nodes.push (.var .main .current cCol)
+    let aId := nodes.size; nodes := nodes.push (.var .main .current aCol)
+    activeIds := activeIds.push aId
+    let ncId := nodes.size; nodes := nodes.push (.neg cId)
+    let laneAddrId ←
+      if l == 0 then pure 5
+      else
+        let lConst := nodes.size; nodes := nodes.push (.const (Goldilocks.ofNat l))
+        let la := nodes.size; nodes := nodes.push (.add 5 lConst)
+        pure la
+    let mut rArgs : Array Nat := #[0, 1, laneAddrId]
+    for j in [0:w] do
+      let pId := nodes.size; nodes := nodes.push (.var .main .current (aCol + 1 + j))
+      rArgs := rArgs.push pId
+    lookups := lookups.push { multiplicity := ncId, args := rArgs }
+    let nextEnd := nodes.size; nodes := nodes.push (.add endAddrId aId)
+    endAddrId := nextEnd
+    let aSub1 := nodes.size; nodes := nodes.push (.sub aId 3)
+    let zBool := nodes.size; nodes := nodes.push (.mul aId aSub1)
+    let oneSubA := nodes.size; nodes := nodes.push (.sub 3 aId)
+    let zCnt := nodes.size; nodes := nodes.push (.mul cId oneSubA)
+    zeros := zeros.push zBool |>.push zCnt
+  let a0 := activeIds[0]!
+  let na0 := nodes.size; nodes := nodes.push (.neg a0)
+  lookups := lookups.push { multiplicity := a0, args := #[2, 1, 5] }
+  lookups := lookups.push { multiplicity := na0, args := #[2, 1, endAddrId] }
+  for l in [0:(lanes - 1)] do
+    let oneSubCur := nodes.size; nodes := nodes.push (.sub 3 activeIds[l]!)
+    let zPref := nodes.size; nodes := nodes.push (.mul activeIds[l + 1]! oneSubCur)
+    zeros := zeros.push zPref
+  let a0Next := nodes.size; nodes := nodes.push (.var .main .next 2)
+  let trA0Next := nodes.size; nodes := nodes.push (.mul 7 a0Next)
+  let lastSub1 := nodes.size; nodes := nodes.push (.sub activeIds[lanes - 1]! 3)
+  let zCont := nodes.size; nodes := nodes.push (.mul trA0Next lastSub1)
+  let baseDiff := nodes.size; nodes := nodes.push (.sub 6 5)
+  let baseStep := nodes.size; nodes := nodes.push (.sub baseDiff 4)
+  let zStep := nodes.size; nodes := nodes.push (.mul trA0Next baseStep)
+  zeros := zeros.push zCont |>.push zStep
+  return {
+    mainWidth := mainW
+    preprocessedWidth := 0
+    preprocessedHeight := 0
+    maxConstraintDegree := 2
+    lookupGroupSize := 2
+    nodes
+    zeros
+    lookups
+  }
 
 private def mkMultiShardBatch (c : SysCircuit) (ld shards : Nat) : StarkSystem × BatchProof :=
   let sys : StarkSystem :=
@@ -254,8 +272,11 @@ private def mkMultiShardBatch (c : SysCircuit) (ld shards : Nat) : StarkSystem �
 #guard circuitRowWeightFull (mkCallPullCircuit 1) == 1
 #guard circuitRowWeightFull (mkCallPullCircuit 0) == 1
 #guard circuitRowWeightFull (mkCallPullCircuit 4) == 4
-#guard circuitRowWeightFull (mkCallPullCircuit 8 65536) == 1
+#guard circuitRowWeightFull (mkCallPullCircuit 8 65536) == 8
 #guard circuitRowWeightFull (mkSegRomCircuit 4 8) == 8
+-- F34 Vector 1 negative control: spoofed `MEMSEG`-only circuit with `zeros := #[]` is rejected!
+#guard circuitMemsegWidth? (mkSpoofSegRomCircuit 4 8) == none
+#guard circuitRowWeightFull (mkSpoofSegRomCircuit 4 8) == 1
 #guard circuitRowWeightFull (mkUnsegRomCircuit 8 4) == 4
 -- 4-lane vectorized chip across 512 shards at ld = 29: 512 * (4 * 2^29) = 2^40 > 2^39 rejected!
 #guard

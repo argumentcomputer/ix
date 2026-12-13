@@ -1,11 +1,13 @@
 import Ix.Cert.IxVMBridge.RootCheck
 import Ix.Cert.ProgramBridge.MultiStarkKeys
 import Ix.Cert.ProgramBridge.Retained
+import Ix.Cert.ProgramBridge.OuterLinkCheck
+import Ix.Cert.ProgramBridge.OuterZkLink
 import Ix.Address.Pure
 
 /-! # The root-message checks of the certified programs (`root-checks`)
 
-`root-checks` (or `root-checks ixvm`) builds the certified compilation of `IxVM.source` the IxVM
+`root-checks` (or `root-checks ixvm`) builds the certified compilation of `IxVM_A.source` the IxVM
 key is computed from (`FormalKey.buildExported`), exports its execution, and evaluates the
 root-message checks `Ix.Cert.IxVMBridge.rootChecksB` at the entry index, the runnable hypothesis
 of `Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks`.
@@ -49,13 +51,13 @@ def hexBytes (b : ByteArray) : String :=
 
 def ixvmMain : IO UInt32 := do
   let t0 ← IO.monoMsNow
-  match buildExported IxVM.functionGroups with
+  match buildExported IxVM_A.functionGroups with
   | .error e => IO.eprintln s!"buildExported failed: {e}"; return 1
   | .ok ⟨_, cert⟩ =>
     let t1 ← IO.monoMsNow
     IO.println s!"buildExported: {t1 - t0} ms"
     (← IO.getStdout).flush
-    match IxVM.source.exportExecution [IxVM.entry] with
+    match IxVM_A.source.exportExecution [IxVM_A.entry] with
     | .error e => IO.eprintln s!"exportExecution failed: {e}"; return 1
     | .ok ex =>
       let t2 ← IO.monoMsNow
@@ -75,10 +77,10 @@ def ixvmMain : IO UInt32 := do
       let _ ← stage "channels" fun _ => (Aiur.Tiling.Bridge.channels sys chips root).length
       let _ ← stage "channel id groups" fun _ =>
         (groupBy (K := Nat) idOf id (Aiur.Tiling.Bridge.channels sys chips root)).size
-      let _ ← stage "not recursive" fun _ => !cert.cfg.recursive IxVM.entry
-      let _ ← stage "not a range name" fun _ => !cert.cfg.names.contains IxVM.entry
+      let _ ← stage "not recursive" fun _ => !cert.cfg.recursive IxVM_A.entry
+      let _ ← stage "not a range name" fun _ => !cert.cfg.names.contains IxVM_A.entry
       let _ ← stage "entry signature" fun _ =>
-        match cert.compiled.system.findChip? IxVM.entry with
+        match cert.compiled.system.findChip? IxVM_A.entry with
         | some target => decide (Aiur.Circuit.Erasure.messageShape (entryMessage zeroDigest) =
             Aiur.Circuit.Erasure.signature target)
         | none => true
@@ -87,7 +89,7 @@ def ixvmMain : IO UInt32 := do
         match sys.checkContext (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root with
         | .ok () => true
         | .error _ => false
-      let _ ← stage "entry index" fun _ => idOf IxVM.entry == entryIndex
+      let _ ← stage "entry index" fun _ => idOf IxVM_A.entry == entryIndex
       let ok ← stage "rootChecksB" fun _ =>
         rootChecksB cert (callableIndexFast (certBytecode cert ex)) entryIndex
       return if ok then 0 else 1
@@ -159,12 +161,89 @@ def retainedNamesMain (s : ProgramSpec) (defName out : String) : IO UInt32 := do
       {inl.length} inlined; every specialized function inlined or listed: {covered}"
     return if covered then 0 else 1
 
+private def isLowerHex64 (s : String) : Bool :=
+  s.length == 64 && s.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
+
+private def parseShrinkerPins (text : String) :
+    Except String (List ((String × String × Nat × String) × String)) := do
+  let mut out : List ((String × String × Nat × String) × String) := []
+  for raw in text.splitOn "\n" do
+    let line := raw.trimAscii.toString
+    if !line.startsWith "shrinker " then continue
+    match line.splitOn " " with
+    | ["shrinker", mode, profile, hopsStr, lowering, digest] =>
+      unless mode == "stark" || mode == "stark-zk" do
+        throw s!"malformed shrinker pin mode in `{line}`"
+      unless profile == "balanced" || profile == "fast" || profile == "compact" do
+        throw s!"malformed shrinker pin profile in `{line}`"
+      let some hops := hopsStr.toNat?
+        | throw s!"malformed shrinker pin hop count in `{line}`"
+      unless isLowerHex64 digest do
+        throw s!"malformed shrinker pin digest in `{line}`"
+      let k := (mode, profile, hops, lowering)
+      if out.any fun (k', _) => k' == k then
+        throw s!"duplicate shrinker pin for {mode} {profile} {hops} {lowering}"
+      out := out ++ [(k, digest)]
+    | _ => throw s!"malformed shrinker pin line `{line}`"
+  return out
+
+open Ix.Cert.ProgramBridge in
+/-- Evaluate all 6 shrinker pins (`stark`/`stark-zk` × `balanced`/`fast`/`compact`), checking
+Lean-derived `shrinker_vk_digest` against `pinFile` AND evaluating `outerLinkChecksB` /
+`outerZkLinkChecksB` (`IX-3`). -/
+def shrinkerPinsMain (pinFile : String) : IO UInt32 := do
+  let text ← IO.FS.readFile pinFile
+  let shrinkerPins ← IO.ofExcept (parseShrinkerPins text)
+  let mut failed := false
+  let s := Ix.Cert.ProgramBridge.recursionSpec
+  let tBuild ← IO.monoMsNow
+  let built ← IO.ofExcept (← IO.lazyPure fun _ =>
+    buildExportedOf s.source s.entry MultiStark.functionGroups)
+  let ex ← IO.ofExcept (← IO.lazyPure fun _ => s.source.exportExecution [s.entry])
+  let bc := certBytecodeOf built.2 ex
+  let idOf := callableIndexFast bc
+  IO.println s!"shrinker buildExportedOf + exportExecution: {(← IO.monoMsNow) - tBuild} ms"
+  (← IO.getStdout).flush
+  for prof in Ix.Cert.ProgramBridge.OuterProfile.all do
+    let fri := prof.fri
+    let t0 ← IO.monoMsNow
+    let keyT ← IO.ofExcept (← IO.lazyPure fun _ =>
+      outerKeyOfCertOf fri built.2 ex s.entryIndex)
+    let linkOkT := outerLinkChecksB fri bc idOf built.2.plan keyT
+    let derivedT := hexBytes ⟨(CertiFri.P3.Wire.encDigest (outerShrinkerVkDigest keyT s.entryIndex)).toArray⟩
+    let some pinnedT := shrinkerPins.lookup ("stark", prof.name, 1, "compiled-trace-v1")
+      | IO.eprintln s!"{pinFile} pins no stark {prof.name} 1 compiled-trace-v1 shrinker key"; return 1
+    let matchT := derivedT == pinnedT
+    IO.println s!"shrinker stark {prof.name} 1 compiled-trace-v1: digest_match={matchT} \
+      outerLinkChecksB={linkOkT} ({(← IO.monoMsNow) - t0} ms)"
+    (← IO.getStdout).flush
+    unless matchT && linkOkT do
+      IO.eprintln s!"FAILED shrinker stark {prof.name}: derived={derivedT} pinned={pinnedT} outerLinkChecksB={linkOkT}"
+      failed := true
+    let t1 ← IO.monoMsNow
+    let keyZ ← IO.ofExcept (← IO.lazyPure fun _ =>
+      outerZkKeyOfCertOf fri built.2 ex s.entryIndex)
+    let linkOkZ := outerZkLinkChecksB fri keyT keyZ
+    let derivedZ := hexBytes ⟨(CertiFri.P3.Wire.encDigest (outerZkShrinkerVkDigest keyZ s.entryIndex)).toArray⟩
+    let some pinnedZ := shrinkerPins.lookup ("stark-zk", prof.name, 1, "compiled-trace-v1")
+      | IO.eprintln s!"{pinFile} pins no stark-zk {prof.name} 1 compiled-trace-v1 shrinker key"; return 1
+    let matchZ := derivedZ == pinnedZ
+    IO.println s!"shrinker stark-zk {prof.name} 1 compiled-trace-v1: digest_match={matchZ} \
+      outerZkLinkChecksB={linkOkZ} ({(← IO.monoMsNow) - t1} ms)"
+    (← IO.getStdout).flush
+    unless matchZ && linkOkZ do
+      IO.eprintln s!"FAILED shrinker stark-zk {prof.name}: derived={derivedZ} pinned={pinnedZ} outerZkLinkChecksB={linkOkZ}"
+      failed := true
+  return if failed then 1 else 0
+
 def main (args : List String) : IO UInt32 :=
   match args with
   | ["retained-names", "aggregation", out] =>
     retainedNamesMain Ix.Cert.ProgramBridge.aggrSpec "retainedNamesAggr" out
   | ["retained-names", "verifier", out] =>
     retainedNamesMain Ix.Cert.ProgramBridge.recursionSpec "retainedNamesRec" out
+  | ["shrinker-pins", pinFile] =>
+    shrinkerPinsMain pinFile
   | [] | ["ixvm"] => ixvmMain
   | ["aggregation"] =>
     programMain Ix.Cert.ProgramBridge.aggrSpec Ix.Cert.ProgramBridge.retainedNamesAggr
@@ -172,5 +251,5 @@ def main (args : List String) : IO UInt32 :=
     programMain Ix.Cert.ProgramBridge.recursionSpec Ix.Cert.ProgramBridge.retainedNamesRec
   | _ => do
     IO.eprintln "usage: root-checks [ixvm | aggregation | verifier | \
-      retained-names (aggregation | verifier) <out>]"
+      shrinker-pins <pin-file> | retained-names (aggregation | verifier) <out>]"
     return 2

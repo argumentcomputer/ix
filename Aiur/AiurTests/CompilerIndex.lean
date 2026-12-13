@@ -1,4 +1,5 @@
 import Aiur.Optimized.AllocationCertificate
+import Aiur.Optimized.DegreeCertificate
 import Mathlib.Algebra.Field.Rat
 
 namespace AiurCompilerIndexTests
@@ -21,7 +22,7 @@ set_option synthInstance.maxSize 4096 in
 private def referenceDegree (source target : ScopedChip Rat)
     (definitions : List (Degree.Definition Rat)) (values : Array (Polynomial Rat)) : Bool :=
   @decide (Degree.Certificate source target definitions values) (by
-    unfold Degree.Certificate
+    unfold Degree.Certificate Degree.CertificateWith
     dsimp only
     infer_instance)
 

@@ -57,8 +57,7 @@
     {
       "id": "A-WR1", "annotation": "@[unique] parameter of a recursive definition", "source": "WR1/Source.lean", "consts": ["entry"],
       "fixture": "WR1",
-      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
-      "known_failure": "ix and ixcc's ingress mode check now accept it (the precise case join, and the run table bound from the sidecar's `eqn` proposals); the certified seed-closure re-check (`CompileClaim.checkClosureModes`, KF-4) binds no run table, reads `accum` through its recursor and refuses: `KF-4 mode-check: … revokedUse: a value that may be shared, returned unique: the result`"
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
     },
     {
       "id": "A-WR2", "annotation": "@[unique] parameter of a recursive definition", "source": "WR2/Source.lean", "consts": ["accum"],

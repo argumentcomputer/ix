@@ -4,14 +4,15 @@ public import IxCK.Resource.Oracle
 public import IxCK.Resource.Statement
 
 /-!
-# The mode checker (uncertified)
+# The mode checker
 
 `check lim env s` decides, for the run program of a subject, whether every
 seed's run can reach none of `runR`'s four violations: it **accepts**,
 **refuses** with a witness (the constant and the event it could not exclude), or
 **declines** when a limit (its steps, its depth, the class oracle's kernel fuel)
-runs out. Nothing about it is proved: its soundness, `CheckSound` (accept gives
-`ModeSafe`), is left to prove.
+runs out. `IxCK.Resource.Proof.checkSound` proves `CheckSound` under its
+reading hypotheses. The resulting `ModeSafe` property concerns executions
+of `runR` and gives no guarantee for compiled code.
 
 * **Reading.** Every record of the closure is well formed (`recordWellFormed`: a
   complete binder-data section, canonical modes)
@@ -898,7 +899,46 @@ def rolesDisjointOk (s : Subject) : Bool :=
       | some r => (inductiveAt? s r).isNone
       | none => true
 
-/-- **The mode checker** (uncertified): the subject's closure, its records' modes,
+/-- Validate closure completeness, canonical modes, and `DefAsserts` placement across
+`s`'s full closure (Finding 45 Fix 3):
+* the closure walk completes and every record is `recordWellFormed` (`bindersComplete` +
+  `modesCanonical`),
+* no role-bound record carries non-default `DefAsserts`, and
+* no non-runnable definition (`.opaq`, `.thm`, `.part`, `.unsaf`) outside `s.externs`
+  carries non-default `DefAsserts`.
+Returns `true` iff at least one definition in the closure carries non-default `DefAsserts`. -/
+def checkDefAssertsPlacement (s : Subject) (walk : Nat := closureFuel) : Except String Bool := do
+  let rd := Reading.make s walk
+  rd.complete
+  let roleBlocks : Std.HashSet Address :=
+    s.table.bound.foldl (init := {}) fun acc (_, x) =>
+      let b := match Ix.Kernel.Reader.resolve s.store x with
+        | some r => r.block
+        | none => x
+      acc.insert b
+  let mut hasAsserts := false
+  for a in rd.closure do
+    let some c := s.store a | continue
+    unless c.modesCanonical do
+      throw s!"record {a}: a theorem carries definition assertions"
+    let defs : Array (Nat × Ixon.Definition) := match c.info with
+      | .defn d => #[(0, d)]
+      | .muts ms => ms.zipIdx.filterMap fun
+        | (.defn d, i) => some (i, d)
+        | _ => none
+      | _ => #[]
+    for (i, d) in defs do
+      if d.asserts != {} then
+        hasAsserts := true
+        if roleBlocks.contains a then
+          throw "a constant the role table binds sits in a record that carries modes"
+        let ref : Ref := .member a i
+        let runnable := d.kind == .defn && d.safety == .safe
+        unless runnable || isExtern s ref do
+          throw "an annotated constant with no run body is not in the extern set: its modes are promises nothing checks"
+  return hasAsserts
+
+/-- **The mode checker**: the subject's closure, its records' modes,
 the kernel environment `env` its typing installed (for the class oracle). -/
 def check (lim : Limits) (env : Ix.Kernel.Env .anon) (s : Subject) : Verdict := Id.run do
   unless rolesDisjointOk s do

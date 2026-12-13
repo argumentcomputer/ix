@@ -74,12 +74,13 @@ jobs:
               # The packaged `ix` compiles Aiur, IxVM and MultiStark modules and
               # embeds the pinned verifying keys.
               - 'Aiur/**'
-              - 'IxVM/**'
+              - 'IxVM_A/**'
               - 'MultiStark/**'
               - 'FormalAiurKeys.lean'
               - 'tools/formal-aiur.keys'
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
+              - 'tools/ixvm-c-pgo.json'
               - 'c/**'
               - 'crates/**'
               - 'contracts/plonk/**'

@@ -73,14 +73,6 @@ instance : Nonempty EnvHandle := EnvHandleNonempty.property
 
 namespace EnvHandle
 
-@[extern "rs_aiur_env_handle_from_ixe"]
-private opaque fromIxe' : @& ByteArray → @& ByteArray → Except String EnvHandle
-
-/-- Load an `EnvHandle` from a `.ixe` file path, with the encoded IxVM model
-advice `models` (`IxVM.ClaimHarness.modelAdviceBytes`; empty for none). -/
-def fromIxe (path : String) (models : ByteArray := .empty) : Except String EnvHandle :=
-  fromIxe' path.toUTF8 models
-
 @[extern "rs_aiur_env_handle_from_bytes"]
 private opaque fromBytes' : @& ByteArray → @& ByteArray → Except String EnvHandle
 

@@ -3824,201 +3824,29 @@ theorem grounded_driver_frontAutoGrounded_nat_VSet (hΩ : Ix.Kernel.VSet.OmegaUn
 
 section ResourceModeBridge
 
-private theorem allDefault_forIn_ok {s : IxCK.Resource.Subject}
-    (step : Address → Option Bool × Unit → Except String (ForInStep (Option Bool × Unit)))
-    (hstep : ∀ a st,
-      step a st = match s.store a with
-        | some c =>
-          match IxCK.Resource.recordWellFormed a c with
-          | Except.error err => Except.error err
-          | Except.ok _ =>
-            match IxCK.Resource.recordDefault c with
-            | Except.error err => Except.error err
-            | Except.ok v =>
-              if v = true then Except.ok (ForInStep.yield (none, ()))
-              else Except.ok (ForInStep.done (some false, ()))
-        | none => Except.ok (ForInStep.yield (none, ()))) :
-    ∀ (xs : List Address) (st res : Option Bool × Unit),
-      forIn (m := Except String) xs st step = Except.ok res →
-      st = (none, ()) →
-      res.1 ≠ some true ∧
-      (res.1 = none →
-        ∀ a ∈ xs, ∀ c, s.store a = some c →
-          IxCK.Resource.recordWellFormed a c = .ok () ∧ IxCK.Resource.recordDefault c = .ok true)
-  | [], st, res, h, hst => by
-    subst hst
-    simp only [List.forIn_nil, pure, Except.pure, Except.ok.injEq] at h
-    subst h
-    refine ⟨?_, ?_⟩
-    · intro hc; cases hc
-    · intro _ _ ha; cases ha
-  | x :: xs, st, res, h, hst => by
-    subst hst
-    rw [List.forIn_cons, hstep x (none, ())] at h
-    cases hx : s.store x with
-    | none =>
-      rw [hx] at h
-      dsimp only at h
-      simp only [bind, Except.bind] at h
-      obtain ⟨hne, hall⟩ := allDefault_forIn_ok step hstep xs (none, ()) res h rfl
-      refine ⟨hne, fun hr a ha c hsc => ?_⟩
-      rcases List.mem_cons.mp ha with rfl | htl
-      · rw [hx] at hsc; cases hsc
-      · exact hall hr a htl c hsc
-    | some cx =>
-      rw [hx] at h
-      dsimp only at h
-      cases hwf : IxCK.Resource.recordWellFormed x cx with
-      | error _ => rw [hwf] at h; simp [bind, Except.bind] at h
-      | ok u =>
-        cases u
-        rw [hwf] at h
-        dsimp only at h
-        cases hdef : IxCK.Resource.recordDefault cx with
-        | error _ => rw [hdef] at h; simp [bind, Except.bind] at h
-        | ok b =>
-          rw [hdef] at h
-          dsimp only at h
-          cases b with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure,
-              Except.ok.injEq] at h
-            subst h
-            refine ⟨?_, ?_⟩
-            · intro hc; cases hc
-            · intro hr; cases hr
-          | true =>
-            simp only [↓reduceIte, bind, Except.bind] at h
-            obtain ⟨hne, hall⟩ := allDefault_forIn_ok step hstep xs (none, ()) res h rfl
-            refine ⟨hne, fun hr a ha c hsc => ?_⟩
-            rcases List.mem_cons.mp ha with rfl | htl
-            · rw [hx] at hsc; injection hsc with hcEq; subst hcEq
-              exact ⟨hwf, hdef⟩
-            · exact hall hr a htl c hsc
-
-/-- Specification of `IxCK.Resource.allDefault s = .ok true`: the closure walk completed,
-the run table is empty, and every record in `(Reading.make s).closure` is both well-formed and
-all-default (`recordDefault c = .ok true`). -/
-theorem allDefault_spec {s : IxCK.Resource.Subject}
-    (h : IxCK.Resource.allDefault s = .ok true) :
-    (IxCK.Resource.Reading.make s).walked = true ∧
-      s.runTable.isEmpty = true ∧
-      ∀ a ∈ (IxCK.Resource.Reading.make s).closure.toList, ∀ c, s.store a = some c →
-        IxCK.Resource.recordWellFormed a c = .ok () ∧ IxCK.Resource.recordDefault c = .ok true := by
-  unfold IxCK.Resource.allDefault at h
-  dsimp only at h
-  generalize hcw : IxCK.Resource.closureOf s.store (s.seeds ++ s.runTable ++ s.externs)
-      IxCK.Resource.closureFuel = cw at h
-  cases hw : cw.2 with
-  | false =>
-    rw [hw] at h
-    simp [pure, Except.pure] at h
-  | true =>
-    rw [hw] at h
-    simp only [↓reduceIte, pure, Except.pure, bind, Except.bind] at h
-    rw [← Array.forIn_toList] at h
-    split at h
-    · cases h
-    · rename_i res hloop
-      obtain ⟨hne, hall⟩ := allDefault_forIn_ok (s := s) _
-        (fun a _ => by
-          cases s.store a with
-          | none => rfl
-          | some c =>
-            dsimp only
-            cases IxCK.Resource.recordWellFormed a c with
-            | error _ => rfl
-            | ok _ =>
-              dsimp only
-              cases IxCK.Resource.recordDefault c <;> rfl) cw.1.toList (none, ()) res hloop rfl
-      cases hr : res.1 with
-      | some b =>
-        rw [hr] at h
-        simp only [Except.ok.injEq] at h
-        subst h
-        exact absurd hr hne
-      | none =>
-        rw [hr] at h
-        simp only [Except.ok.injEq] at h
-        have hmakeCl : (IxCK.Resource.Reading.make s).closure = cw.1 := by
-          unfold IxCK.Resource.Reading.make; dsimp only; rw [hcw]
-        have hmakeWk : (IxCK.Resource.Reading.make s).walked = cw.2 := by
-          unfold IxCK.Resource.Reading.make; dsimp only; rw [hcw]
-        refine ⟨by rw [hmakeWk, hw], h, ?_⟩
-        rw [hmakeCl]
-        exact hall hr
-
-/-- Any subject passing `allDefault s = .ok true` with `rolesDisjointOk s = true` and a reading
-`Reads lim env s P` is `ModeSafe lim env s` (proved via `F5.unchecked_default_body_ok` + `F4.f4`). -/
-theorem allDefault_modeSafe_of_reads {lim : IxCK.Resource.OracleLimits}
-    {env : Ix.Kernel.Env .anon} {s : IxCK.Resource.Subject} {P : IxCK.Resource.Prog}
-    (hall : IxCK.Resource.allDefault s = .ok true)
-    (hrdj : IxCK.Resource.rolesDisjointOk s = true)
-    (hreads : IxCK.Resource.Reads lim env s P) :
-    IxCK.Resource.ModeSafe lim env s := by
-  obtain ⟨_, hrtEmpty, hdefAll⟩ := allDefault_spec hall
-  have hroles := IxCK.Resource.Proof.rolesDisjointFromInductives_of_ok hrdj
-  obtain ⟨_, rt, hrt, _, _, hfindElim, _, _, _⟩ := IxCK.Resource.Proof.readProg_elim hreads
-  have hctors := IxCK.Resource.Proof.readProg_ctorsIndexed hreads hroles
-  have hrtNil : rt = #[] := by
-    have h0 : (IxCK.Resource.Reading.make s).runTable
-        (IxCK.Resource.oracleClassifier env (IxCK.Resource.ctorShapes (IxCK.Resource.Reading.make s)) lim) =
-        .ok #[] := by
-      unfold IxCK.Resource.Reading.runTable
-      dsimp only [IxCK.Resource.Reading.make]
-      simp [hrtEmpty]
-    rw [h0] at hrt
-    exact (Except.ok.inj hrt).symm
-  have hModeOk : IxCK.Resource.Proof.ModeOk P := by
-    refine ⟨hctors, fun r params res rc rs body hfind => ?_⟩
-    obtain ⟨c, hmem, hst, _, hrd⟩ := hfindElim r _ hfind
-    refine ⟨(IxCK.Resource.Proof.readDef_body_struct hrt hrd).1,
-      (IxCK.Resource.Proof.readDef_body_struct hrt hrd).2, Or.inr ?_⟩
-    have hdefC : IxCK.Resource.recordDefault c = .ok true := (hdefAll r.block hmem c hst).2
-    have hrtNone : rt.find? (·.1 == r) = none := by rw [hrtNil]; rfl
-    have hmd := (IxCK.Resource.Proof.readDef_body_modesDefault hrt hrtNone hst hdefC hrd).2
-    exact IxCK.Resource.Proof.unchecked_default_body_ok (bad := #[]) hreads hrt hrtNone hst hdefC hrd
-      (fun a c' ha hst' _ => (hdefAll a ha c' hst').2)
-      (IxCK.Resource.Proof.termTouchesNonDefault_empty hmd)
-  refine ⟨⟨P, hreads⟩, fun P' hreads' _ _ r _ params res rc rs t hfind ext hext h args hinp fuel k => ?_⟩
-  have hEq : P' = P := by
-    unfold IxCK.Resource.Reads at hreads hreads'
-    rw [hreads] at hreads'
-    exact (Except.ok.inj hreads').symm
-  subst hEq
-  exact IxCK.Resource.Proof.f4 P' hModeOk r params res rc rs t hfind ext hext h args hinp fuel k
-
 /-- **Semantic soundness of `Src.KernelFront.resourceModeCheck` (`S1-10`)**:
-connects `KernelFront.Proof.resourceModeCheck_spec` directly to `IxCK.Resource.Proof.checkSound`,
-`IxCK.Resource.Proof.readsRespectErasure`, and `allDefault_modeSafe_of_reads`. On the slow path the
-checked subject has the run table bound: `runTableOf s acc.eqns`, the targets of the closure's
-equations whose source record is not all-default, which the reader takes as roots beside the
-seeds. -/
+connects `KernelFront.Proof.resourceModeCheck_spec` directly to `IxCK.Resource.Proof.checkSound`
+and `IxCK.Resource.Proof.readsRespectErasure`. The checker runs on every accepted closure, every
+logical record a seed, with the run table bound: `runTableOf s acc.eqns`, the targets of the
+closure's equations whose source record is not all-default, which the reader takes as roots
+beside the seeds. -/
 theorem resourceModeCheck_sound {acc : Src.KernelFront.Accepted}
     (h : Src.KernelFront.resourceModeCheck acc = .ok ()) :
     let s := Src.KernelFront.resourceSubject acc
     (∀ a c, (a, c) ∈ acc.constants → IxCK.Resource.recordWellFormed a c = .ok ()) ∧
     (∀ lim P, IxCK.Resource.Reads lim acc.env s P → IxCK.Resource.RespectsErasure s P) ∧
-    ((IxCK.Resource.allDefault s = .ok true ∧
-        ∀ lim P, IxCK.Resource.rolesDisjointOk s = true → IxCK.Resource.Reads lim acc.env s P →
-          IxCK.Resource.ModeSafe lim acc.env s) ∨
-      ∃ seeds, Src.KernelFront.modeCheckSeeds s = .ok seeds ∧
-        IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle acc.env
-          { s with seeds, runTable := Src.KernelFront.runTableOf s acc.eqns }) := by
-  obtain ⟨hwf, hbranch⟩ := Src.KernelFront.resourceModeCheck_spec h
-  refine ⟨hwf, fun lim P hr => IxCK.Resource.Proof.readsRespectErasure lim acc.env _ P hr, ?_⟩
-  rcases hbranch with hall | ⟨seeds, n, fp, hseeds, hchk⟩
-  · exact .inl ⟨hall, fun lim P hrdj hr => allDefault_modeSafe_of_reads hall hrdj hr⟩
-  · exact .inr ⟨seeds, hseeds, IxCK.Resource.Proof.checkSound (fun _ _ => True)
-      Src.KernelFront.modeCheckLimits acc.env
+    IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle acc.env
+      { s with runTable := Src.KernelFront.runTableOf s acc.eqns } := by
+  obtain ⟨hwf, n, fp, hchk⟩ := Src.KernelFront.resourceModeCheck_spec h
+  exact ⟨hwf, fun lim P hr => IxCK.Resource.Proof.readsRespectErasure lim acc.env _ P hr,
+    IxCK.Resource.Proof.checkSound (fun _ _ => True) Src.KernelFront.modeCheckLimits acc.env
       { Src.KernelFront.resourceSubject acc with
-        seeds := seeds
         runTable := Src.KernelFront.runTableOf (Src.KernelFront.resourceSubject acc) acc.eqns }
       n fp trivial hchk⟩
 
 /-- **End-to-end `Driver.frontCertified` resource-mode semantic bridge (`S1-10`)**:
 connects `Driver.frontCertified`'s `defaultModeCheck` (`resourceModeCheck_spec`) directly to
-`IxCK.Resource.Proof.checkSound` and `IxCK.Resource.Proof.readsRespectErasure`! -/
+`IxCK.Resource.Proof.checkSound` and `IxCK.Resource.Proof.readsRespectErasure`. -/
 theorem driver_frontCertified_resourceMode_sound {bytes : ByteArray} {equations : Lean.Json}
     {roots : List String} {noInlineAddrs : List Ixon.Address}
     {limits : Ix.Kernel.Admission.Limits} {opts : Driver.FrontOptions} {fr : Driver.Front}
@@ -4027,44 +3855,24 @@ theorem driver_frontCertified_resourceMode_sound {bytes : ByteArray} {equations 
     let s := Src.KernelFront.resourceSubject acc
     (∀ a c, (a, c) ∈ acc.constants → IxCK.Resource.recordWellFormed a c = .ok ()) ∧
     (∀ lim P, IxCK.Resource.Reads lim acc.env s P → IxCK.Resource.RespectsErasure s P) ∧
-    ((IxCK.Resource.allDefault s = .ok true ∧
-        ∀ lim P, IxCK.Resource.rolesDisjointOk s = true → IxCK.Resource.Reads lim acc.env s P →
-          IxCK.Resource.ModeSafe lim acc.env s) ∨
-      ∃ seeds, Src.KernelFront.modeCheckSeeds s = .ok seeds ∧
-        IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle acc.env
-          { s with seeds, runTable := Src.KernelFront.runTableOf s acc.eqns }) :=
+    IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle acc.env
+      { s with runTable := Src.KernelFront.runTableOf s acc.eqns } :=
   resourceModeCheck_sound (Driver.frontCertified_spec hfr).2.2.1
 
-/-- **Unified disjunction-free `ModeSafe` corollary for `Driver.frontCertified` (`S1-10`)**:
-collapses both the `allDefault` fast path and the `IxCK.Resource.check` slow path into a single
-`IxCK.Resource.ModeSafe` conclusion whenever the closure reads at `modeCheckLimits.oracle` with
-`rolesDisjointOk`. The subject is the one the gate decided: on the fast path the
-resource subject itself (no run table), on the slow path its checked seeds with the run table
-bound to `runTableOf s acc.eqns`, the targets of the closure's equations whose source record is
-not all-default, which the reader takes as roots beside the seeds. -/
+/-- **`ModeSafe` for `Driver.frontCertified` (`S1-10`)**: the subject the gate decided, the
+resource subject with the run table bound to `runTableOf s acc.eqns`, is `ModeSafe` at
+`modeCheckLimits.oracle`. The gate has no all-default short cut, so no reading or
+`rolesDisjointOk` premise is needed. -/
 theorem driver_frontCertified_resourceMode_modeSafe_of_reads {bytes : ByteArray}
     {equations : Lean.Json} {roots : List String} {noInlineAddrs : List Ixon.Address}
     {limits : Ix.Kernel.Admission.Limits} {opts : Driver.FrontOptions} {fr : Driver.Front}
-    (hfr : Driver.frontCertified bytes equations roots noInlineAddrs limits opts = .ok fr)
-    (hrdj : IxCK.Resource.rolesDisjointOk (Src.KernelFront.resourceSubject fr.input.kernel.acc) = true)
-    (hreads : ∃ P, IxCK.Resource.Reads Src.KernelFront.modeCheckLimits.oracle fr.input.kernel.acc.env
-      (Src.KernelFront.resourceSubject fr.input.kernel.acc) P) :
-    ∃ seeds rt,
-      ((seeds = (Src.KernelFront.resourceSubject fr.input.kernel.acc).seeds ∧
-          rt = (Src.KernelFront.resourceSubject fr.input.kernel.acc).runTable) ∨
-        (Src.KernelFront.modeCheckSeeds (Src.KernelFront.resourceSubject fr.input.kernel.acc) =
-            .ok seeds ∧
-          rt = Src.KernelFront.runTableOf (Src.KernelFront.resourceSubject fr.input.kernel.acc)
-            fr.input.kernel.acc.eqns)) ∧
-      IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle fr.input.kernel.acc.env
-        { Src.KernelFront.resourceSubject fr.input.kernel.acc with seeds, runTable := rt } := by
-  obtain ⟨-, -, hdisj⟩ := driver_frontCertified_resourceMode_sound hfr
-  rcases hdisj with ⟨_, hfast⟩ | ⟨seeds, hseeds, hsafe⟩
-  · obtain ⟨P, hP⟩ := hreads
-    exact ⟨(Src.KernelFront.resourceSubject fr.input.kernel.acc).seeds,
-      (Src.KernelFront.resourceSubject fr.input.kernel.acc).runTable, .inl ⟨rfl, rfl⟩,
-      hfast _ P hrdj hP⟩
-  · exact ⟨seeds, _, .inr ⟨hseeds, rfl⟩, hsafe⟩
+    (hfr : Driver.frontCertified bytes equations roots noInlineAddrs limits opts = .ok fr) :
+    IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle fr.input.kernel.acc.env
+      { Src.KernelFront.resourceSubject fr.input.kernel.acc with
+        runTable := Src.KernelFront.runTableOf (Src.KernelFront.resourceSubject fr.input.kernel.acc)
+          fr.input.kernel.acc.eqns } := by
+  obtain ⟨-, -, hsafe⟩ := driver_frontCertified_resourceMode_sound hfr
+  exact hsafe
 
 end ResourceModeBridge
 

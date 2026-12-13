@@ -814,9 +814,8 @@ def natOpResult (c : Key md) (a b : Nat) : Option (Expr md) :=
   else if c = natSubName then some (.lit (.natVal (a - b)))
   else if c = natMulName then some (.lit (.natVal (a * b)))
   else if c = natPowName then
-    -- official `reduce_pow` refuses exponents
-    -- above `ReducePowMaxExp = 1 << 24` (`type_checker.cpp:616-627`) and
-    -- lets `Nat.pow` unfold instead — the blow-up protection, mirrored
+    -- official `reduce_pow` refuses exponents above `ReducePowMaxExp = 1 << 24`
+    -- (`type_checker.cpp:616-627`)
     if b > 16777216 then none else some (.lit (.natVal (a ^ b)))
   else if c = natDivName then some (.lit (.natVal (a / b)))
   else if c = natModName then some (.lit (.natVal (a % b)))
@@ -833,6 +832,25 @@ def natOpResult (c : Key md) (a b : Nat) : Option (Expr md) :=
   else if c = natBleName then
     some (.const (if a <= b then boolTrueName else boolFalseName) [])
   else none
+
+/-- DoS-guarded executable `natOpResult` (`IX-11`): refuses large `Nat.pow` bases whose
+result would exceed `2^24` bits (`a > 2 ∧ b > 1 ∧ a >>> (16777216 / b) > 0`) and
+`Nat.shiftLeft` widths above `2^24`, returning `none` to fall back to fuel-bounded
+delta unfolding. Every `some r` returned is a valid `natOpResult` step
+(`natOpResultExec_sound`). -/
+def natOpResultExec (c : Key md) (a b : Nat) : Option (Expr md) :=
+  if c = natPowName && (b > 16777216 || (a > 2 && b > 1 && Nat.shiftRight a (16777216 / b) > 0)) then none
+  else if c = natShiftLeftName && b > 16777216 then none
+  else natOpResult c a b
+
+theorem natOpResultExec_sound {c : Key md} {a b : Nat} {r : Expr md}
+    (h : natOpResultExec c a b = some r) : natOpResult c a b = some r := by
+  unfold natOpResultExec at h
+  split at h
+  · exact nomatch h
+  · split at h
+    · exact nomatch h
+    · exact h
 
 /-- Stored-constant guards for op `c`: the `Nat` basis, every
 dependency stored as a definition, and (for the `Bool`-valued ops and

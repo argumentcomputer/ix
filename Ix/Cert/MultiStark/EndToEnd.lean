@@ -30,7 +30,7 @@ certification stack alongside the Mathlib-free executable verifier
    interval uniqueness → `Aiur.WidthROM.Valid` (including vectorized ROM
    `vectorized_rom_widthROM_valid`), and field-level LogUp balance → integer
    `Aiur.Optimized.Grouping.Plan.checkMemo`. (The handwritten-`IxVM` composition bridge
-   `ixvm_circuit_sound_of_extracted_trace` lives in `Ix.Cert.MultiStark.HandwrittenIxvmBridge`.)
+   `ixvm_circuit_sound_of_extracted_trace` lives in `Ix.Cert.MultiStark.IxVMABridge`.)
 
 ## Scope of This Component-Assembly Module
 The standalone `goldilocks_pruned_fri_soundness` theorem below instantiates CertiFRI's earlier
@@ -41,7 +41,7 @@ shipped tensor-batched (`FriBatching::Tensor`), cubic-extension (`Fp^3`), 32-byt
 `BLAKE3 derive_key` Protocol `v6` verifiers (`Pinned.verifyBatchBytesPinned` and compact outer
 `OuterCompact.outerAccepts{,Strict}`) are proved separately in `Ix.Cert.MultiStark.PinnedSoundness`,
 `Ix.Cert.MultiStark.{OuterSound, OuterZkSound, OuterCompiledSound}`,
-`Ix.Cert.ProgramBridge.OuterTiling2Sound`, and `Ix.Cert.Release05.SecurityAudit`.
+`Ix.Cert.ProgramBridge.OuterTiling2Sound`, and `Ix.Cert.Security.SecurityAudit`.
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 -/

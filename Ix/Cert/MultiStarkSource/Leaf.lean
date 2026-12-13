@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStarkSource.Mirrors.LibBase
-import Ix.IxVM.Refinement.Deserialize
+import Ix.IxVM_A.Refinement.Deserialize
 
 /-! # The aggregator's byte readers at source level
 

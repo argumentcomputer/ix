@@ -13,8 +13,9 @@
 //! that count, and beyond it by its predicted record in `admission`, keeping
 //! one record share free for executions that outgrow their predictions) and
 //! the live OS `VmRSS` admission guard (`rss_admits`) confirms `VmRSS +
-//! prediction <= host_limit` (always admitting the first active executor to
-//! prevent deadlock, and skipping synthetic sub-1 GiB test budgets). Record
+//! prediction <= host_limit` (bypassing only when zero records are in flight
+//! across executors, prepared queues, and prover lanes to prevent deadlock,
+//! and skipping synthetic sub-1 GiB test budgets). Record
 //! reservations follow their storage through both proving rounds. Under memory
 //! pressure executions wait for capacity; mutual blocking cancels the youngest
 //! waiter so the selected execution can finish.
@@ -26,7 +27,8 @@ mod memory_trace;
 mod queue;
 use admission::{
   AdmissionStats, Basis, Prediction, admission_buffer_ratio_from_env,
-  aggregation_prediction, claim_prediction, overshoot_buffer, scale_prediction,
+  aggregation_prediction, claim_prediction_with_factor, overshoot_buffer,
+  scale_prediction,
 };
 use limits::HostBudget;
 use queue::WorkQueue;
@@ -55,15 +57,18 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::backend::{
   Backend, BackendSlot, PrepareFailure, ProvenAggregate, ProvenClaim, Run,
 };
-use crate::discharge::{BindingProof, BindingSource, discharge, load_binding};
+use crate::discharge::{
+  BindingProof, BindingSource, DischargeOutcome, discharge_unverified,
+  load_binding, verify_and_persist_discharge,
+};
 use crate::plan::{
   FoldPolicy, PlanOp, SlotSpec, build_specs, reshape_top_levels_by_cost,
 };
 use crate::prepare::{PreparedRun, prepare_run, validate_root_statement};
 use crate::protocol::ChildKind;
 use crate::store::{
-  decode_wrapper, index_claim, load_cached, persist_cached, persist_wrapper,
-  read_store, write_store,
+  decode_wrapper, index_claim, load_cached, persist_cached,
+  persist_cached_claim, persist_wrapper, read_store, write_store,
 };
 use crate::{format_gib, panic_text};
 
@@ -220,6 +225,9 @@ enum Event<S> {
   Proving {
     worker: usize,
     work: Work,
+  },
+  ProveFinished {
+    worker: usize,
   },
   Proven {
     worker: usize,
@@ -634,9 +642,97 @@ fn post_prove_loop<B: Backend>(
   }
 }
 
+/// Proving-lane priority metadata derived from the aggregation tree.
+///
+/// When multiple prepared claims are waiting in `item_queue` for a GPU lane,
+/// preferring a claim whose direct sibling leaf is already proven or proving
+/// unlocks its parent join immediately so that join's CPU execution overlaps
+/// with proving unrelated tail leaves (e.g., on a 3-shard tree, proving the
+/// sibling pair `(claim 0, claim 1)` before `claim 2` overlaps `join 2` CPU
+/// execution with `claim 2` GPU proving even when `claim 2` finishes CPU
+/// execution slightly earlier than `claim 0`).
+struct ProvePriority {
+  leaf_slot: Vec<usize>,
+  sibling_slot: Vec<Option<usize>>,
+  parent_level: Vec<usize>,
+  slot_level: Vec<usize>,
+  started_or_done: Vec<AtomicBool>,
+}
+
+impl ProvePriority {
+  fn new(
+    ops: &[PlanOp],
+    leaf_slot: &[usize],
+    slot_level: &[usize],
+    initially_done: &[bool],
+  ) -> Self {
+    let count = ops.len();
+    let mut sibling_slot = vec![None; count];
+    let mut parent_level = vec![usize::MAX; count];
+    for (slot, op) in ops.iter().enumerate() {
+      if let PlanOp::Join(left, right) = *op {
+        sibling_slot[left] = Some(right);
+        sibling_slot[right] = Some(left);
+        parent_level[left] = slot_level[slot];
+        parent_level[right] = slot_level[slot];
+      }
+    }
+    let started_or_done =
+      initially_done.iter().map(|&done| AtomicBool::new(done)).collect();
+    Self {
+      leaf_slot: leaf_slot.to_vec(),
+      sibling_slot,
+      parent_level,
+      slot_level: slot_level.to_vec(),
+      started_or_done,
+    }
+  }
+
+  fn plan_slot(&self, work: Work) -> Option<usize> {
+    match work {
+      Work::Claim(shard) => self.leaf_slot.get(shard).copied(),
+      Work::Join(slot) => Some(slot),
+      Work::Root => None,
+    }
+  }
+
+  fn mark_started(&self, work: Work) {
+    if let Some(slot) = self.plan_slot(work)
+      && let Some(flag) = self.started_or_done.get(slot)
+    {
+      flag.store(true, Ordering::Release);
+    }
+  }
+
+  /// Lower key means higher proving priority within the item's queue tier
+  /// (`priority` for claims, `ordinary` for joins/root); ties keep FIFO order.
+  fn key_for(&self, work: Work) -> (u8, usize) {
+    match work {
+      Work::Claim(shard) => {
+        let Some(&slot) = self.leaf_slot.get(shard) else {
+          return (1, usize::MAX);
+        };
+        let sibling_ready = self.sibling_slot[slot]
+          .is_some_and(|sib| self.started_or_done[sib].load(Ordering::Acquire));
+        (u8::from(!sibling_ready), self.parent_level[slot])
+      },
+      Work::Join(slot) => {
+        let sibling_ready =
+          self.sibling_slot.get(slot).copied().flatten().is_some_and(|sib| {
+            self.started_or_done[sib].load(Ordering::Acquire)
+          });
+        let level = self.slot_level.get(slot).copied().unwrap_or(0);
+        (u8::from(!sibling_ready), usize::MAX - level)
+      },
+      Work::Root => (0, 0),
+    }
+  }
+}
+
 /// Each job's proving rounds stay on this device; completed proofs
 /// release records and hand off verification/persistence so dependent joins
 /// only unlock after native verification passes.
+#[allow(clippy::too_many_arguments)]
 fn prove_loop<B: Backend>(
   backend: &B,
   lane: &B::Lane,
@@ -645,13 +741,17 @@ fn prove_loop<B: Backend>(
   prepared_run: &PreparedRun,
   binding: Option<&BindingProof<B>>,
   items: &WorkQueue<Item<B>>,
+  priority: &ProvePriority,
   pool: &RecordPool,
   post_prove: &mpsc::Sender<PostProveJob<B>>,
   trimmer: &BackgroundTrimmer,
   events: &mpsc::Sender<BackendEvent<B>>,
 ) {
   let mut last_kind: Option<ChildKind> = None;
-  while let Some(item) = items.pop() {
+  while let Some(item) =
+    items.pop_best_by_key(|item| priority.key_for(item.work()))
+  {
+    priority.mark_started(item.work());
     let kind = match item {
       Item::Claim { .. } => ChildKind::Ixvm,
       Item::Join { .. } | Item::Root { .. } => ChildKind::Aggr,
@@ -669,6 +769,7 @@ fn prove_loop<B: Backend>(
         trimmer.request();
         match result {
           Ok(proven) => {
+            let _ = events.send(Event::ProveFinished { worker });
             let proven = Box::new(proven);
             let job = PostProveJob::Claim { worker, shard, proven, secs };
             let _ = post_prove.send(job);
@@ -680,6 +781,7 @@ fn prove_loop<B: Backend>(
               result: Err(error),
               secs,
             });
+            let _ = events.send(Event::ProveFinished { worker });
           },
         }
       },
@@ -691,6 +793,7 @@ fn prove_loop<B: Backend>(
         trimmer.request();
         match result {
           Ok(proven) => {
+            let _ = events.send(Event::ProveFinished { worker });
             let job = PostProveJob::Join { worker, slot, proven, secs };
             let _ = post_prove.send(job);
           },
@@ -701,19 +804,72 @@ fn prove_loop<B: Backend>(
               result: Err(error),
               secs,
             });
+            let _ = events.send(Event::ProveFinished { worker });
           },
         }
       },
       Item::Root { slot, staged } => {
-        let result = (|| -> Result<String, String> {
-          let root = backend.prove_aggregate(lane, run, slot, *staged)?;
-          let t_trim = Instant::now();
-          ix_common::release_host_memory();
-          let trim_s = t_trim.elapsed().as_secs_f64();
-          if trim_s >= 0.05 {
-            say(&format!("root post-prove trim: trim_s {trim_s:.3}s"));
+        let result = thread::scope(|root_scope| -> Result<String, String> {
+          let spec = run.specs.get(slot).ok_or("missing root slot spec")?;
+          let proven_root =
+            backend.prove_aggregate_unverified(lane, run, slot, *staged)?;
+          trimmer.request();
+          let (root_proof, root_cached_addr, root_needs_verify) =
+            match proven_root {
+              ProvenAggregate::Cached { proof, address } => {
+                (proof, Some(address), false)
+              },
+              ProvenAggregate::Unverified(proof) => (proof, None, true),
+            };
+          let raw_root = Arc::new(BackendSlot::<B> {
+            kind: ChildKind::Aggr,
+            statement: spec.statement.clone(),
+            outer_claim: spec.outer_claim.clone(),
+            proof: root_proof,
+            proof_address: root_cached_addr,
+            claims_bytes: backend.claims_bytes(&spec.outer_claim),
+          });
+          validate_root_statement(prepared_run, &raw_root.statement)?;
+
+          // Overlap raw-root native verification + cache persistence with
+          // binding discharge / root wraps whenever another root stage follows.
+          let root_has_followup =
+            binding.is_some() || backend.trace_shards(&raw_root.proof) > 1;
+          let mut root_bg: Option<
+            thread::ScopedJoinHandle<'_, Result<Option<Address>, String>>,
+          > = None;
+          let mut root_inline_persist = false;
+          if root_needs_verify {
+            if root_has_followup {
+              let raw_root_bg = Arc::clone(&raw_root);
+              root_bg = Some(root_scope.spawn(move || {
+                backend
+                  .verify(
+                    ChildKind::Aggr,
+                    &spec.outer_claim,
+                    &raw_root_bg.proof,
+                  )
+                  .map_err(|error| {
+                    format!("root proof failed verification: {error}")
+                  })?;
+                persist_cached(
+                  run.store_dir,
+                  run.cache_dir,
+                  run.write_outputs,
+                  slot,
+                  spec,
+                  || backend.encode_proof(&raw_root_bg.proof),
+                )
+              }));
+            } else {
+              root_inline_persist = true;
+            }
           }
-          validate_root_statement(prepared_run, &root.statement)?;
+
+          let mut discharge_bg: Option<
+            thread::ScopedJoinHandle<'_, Result<Option<Address>, String>>,
+          > = None;
+          let mut discharge_inline_pending = None;
           let root = match binding {
             Some(binding) => {
               let reservation = pool
@@ -723,22 +879,43 @@ fn prove_loop<B: Backend>(
                 })?
                 .ok_or("binding discharge cannot acquire record capacity")?;
               let bound = backend.bind(&reservation);
-              let discharged =
-                discharge(backend, lane, run, &root, binding, &reservation)?;
+              let DischargeOutcome { slot: discharged, pending } =
+                discharge_unverified(
+                  backend,
+                  lane,
+                  run,
+                  &raw_root,
+                  binding,
+                  &reservation,
+                )?;
               drop(bound);
               drop(reservation);
-              ix_common::release_host_memory();
+              trimmer.request();
+              if let Some(pending) = pending {
+                if backend.trace_shards(&discharged.proof) > 1 {
+                  let discharged_bg = Arc::clone(&discharged);
+                  discharge_bg = Some(root_scope.spawn(move || {
+                    verify_and_persist_discharge(
+                      backend,
+                      run,
+                      &discharged_bg,
+                      &pending,
+                    )
+                  }));
+                } else {
+                  discharge_inline_pending = Some(pending);
+                }
+              }
               discharged
             },
-            None => root,
+            None => raw_root,
           };
           // Wrap until the final proof is a single trace shard: ordinary
-          // wraps while the root has more than two shards and keeps
-          // shrinking, then one wrap planned as a single shard. The cell
-          // bound alone can leave the ordinary wrap of a two-shard root at
-          // two shards indefinitely; ending every root in one shard makes
-          // its shape, and the compression layout derived from it, depend on
-          // the aggregation program only.
+          // wraps while the root has more than three shards and keeps
+          // shrinking, then a single-shard wrap (falling back to an ordinary
+          // wrap if a 2- or 3-shard root does not fit in one shard). Ending
+          // every root in one shard makes its shape, and the compression
+          // layout derived from it, depend on the aggregation program only.
           let mut wrapped: Option<B::Proof> = None;
           loop {
             let current = wrapped.as_ref().unwrap_or(&root.proof);
@@ -751,13 +928,13 @@ fn prove_loop<B: Backend>(
               .map_err(|error| format!("root wrap admission: {error:?}"))?
               .ok_or("root wrap cannot acquire record capacity")?;
             let binding = backend.bind(&reservation);
-            if shards > 2 {
+            if shards > 3 {
               let next =
                 backend.wrap_root(lane, run, &root, current, &reservation)?;
               if backend.trace_shards(&next) < shards {
                 drop(binding);
                 drop(reservation);
-                ix_common::release_host_memory();
+                trimmer.request();
                 wrapped = Some(next);
                 continue;
               }
@@ -767,8 +944,8 @@ fn prove_loop<B: Backend>(
             let next = match single {
               Ok(Some(proof)) => Some(proof),
               // No single-shard plan: an ordinary wrap may still shrink a
-              // two-shard root.
-              Ok(None) if shards <= 2 => Some(backend.wrap_root(
+              // 2- or 3-shard root so a later pass can finish in one shard.
+              Ok(None) if shards <= 3 => Some(backend.wrap_root(
                 lane,
                 run,
                 &root,
@@ -776,6 +953,22 @@ fn prove_loop<B: Backend>(
                 &reservation,
               )?),
               Ok(None) => None,
+              // A 3-shard root that exceeds the single-shard memory budget can
+              // still shrink via an ordinary wrap before trying single-shard
+              // again at 2 shards.
+              Err(error) if shards == 3 => {
+                eprintln!(
+                  "[lanes] single-shard wrap of {shards} trace shards failed \
+                   ({error}); falling back to ordinary wrap"
+                );
+                Some(backend.wrap_root(
+                  lane,
+                  run,
+                  &root,
+                  current,
+                  &reservation,
+                )?)
+              },
               Err(error) => {
                 eprintln!(
                   "[lanes] root stays at {shards} trace shards: {error}"
@@ -785,10 +978,14 @@ fn prove_loop<B: Backend>(
             };
             drop(binding);
             drop(reservation);
-            ix_common::release_host_memory();
+            trimmer.request();
             match next {
               Some(proof) if backend.trace_shards(&proof) < shards => {
+                let next_shards = backend.trace_shards(&proof);
                 wrapped = Some(proof);
+                if next_shards > 1 {
+                  continue;
+                }
               },
               _ => eprintln!(
                 "[lanes] root stays at {shards} trace shards: no wrap \
@@ -808,7 +1005,52 @@ fn prove_loop<B: Backend>(
             "root verify: batch_verify_s {:.3}s",
             t_verify.elapsed().as_secs_f64()
           ));
-          let address = match (&wrapped, &root.proof_address) {
+          // Fail closed: join any background root / discharge verification and
+          // cache persistence before publishing the final root address.
+          let mut root_persisted_addr = root.proof_address.clone();
+          if let Some(handle) = root_bg {
+            let addr = handle.join().map_err(|payload| {
+              format!(
+                "root background verify thread panicked: {}",
+                panic_text(&payload)
+              )
+            })??;
+            if binding.is_none() && root_persisted_addr.is_none() {
+              root_persisted_addr = addr;
+            }
+          } else if root_inline_persist {
+            root_persisted_addr = persist_cached(
+              run.store_dir,
+              run.cache_dir,
+              run.write_outputs,
+              slot,
+              spec,
+              || backend.encode_proof(&root.proof),
+            )?;
+          }
+          if let Some(handle) = discharge_bg {
+            let addr = handle.join().map_err(|payload| {
+              format!(
+                "binding discharge background verify thread panicked: {}",
+                panic_text(&payload)
+              )
+            })??;
+            if root_persisted_addr.is_none() {
+              root_persisted_addr = addr;
+            }
+          } else if let Some(pending) = discharge_inline_pending {
+            root_persisted_addr = persist_cached_claim(
+              run.store_dir,
+              run.cache_dir,
+              run.write_outputs,
+              "binding discharge",
+              &pending.key,
+              &root.statement.claim,
+              &root.statement.claim_bytes,
+              || backend.encode_proof(&root.proof),
+            )?;
+          }
+          let address = match (&wrapped, &root_persisted_addr) {
             (None, Some(address)) => address.clone(),
             _ => persist_wrapper(
               run.store_dir,
@@ -817,7 +1059,7 @@ fn prove_loop<B: Backend>(
             )?,
           };
           Ok(address.hex())
-        })();
+        });
         let _ = events.send(Event::RootProven { worker, result });
       },
     }
@@ -959,12 +1201,15 @@ pub fn run<B: Backend>(
     && let Some(keep_levels) = reshape_top_levels
     && let Some(tree) = &manifest.tree
   {
+    let storage_factor = backend.record_storage_factor();
     let leaf_cost: FxHashMap<u32, u64> = manifest
       .shards
       .iter()
       .map(|shard| {
-        let pred =
-          u64::try_from(claim_prediction(shard).bytes).unwrap_or(u64::MAX);
+        let pred = u64::try_from(
+          claim_prediction_with_factor(shard, storage_factor).bytes,
+        )
+        .unwrap_or(u64::MAX);
         let cost = if pred > 0 { pred } else { shard.own_size.max(1) };
         (shard.id, cost)
       })
@@ -1321,8 +1566,8 @@ fn reshape_top_tree_levels_from_env() -> Result<Option<usize>, String> {
 
 /// Env-var capping concurrent CPU claim executions before the first prepared
 /// item reaches the GPU prover queue (`"0"` / `"off"` disables the cap; unset
-/// defaults to `3 * lanes` so early claims avoid excessive L3/DRAM contention
-/// before proving starts while keeping the GPU fed with zero bubble).
+/// defaults to `4 * lanes` so early claims avoid excessive L3/DRAM contention
+/// before proving starts while keeping the GPU fed with zero startup bubble).
 pub const STARTUP_EXEC_JOBS_ENV: &str = "IX_STARTUP_EXEC_JOBS";
 
 fn parse_startup_exec_jobs(
@@ -1331,7 +1576,7 @@ fn parse_startup_exec_jobs(
   executions: usize,
 ) -> Result<Option<usize>, String> {
   match raw.map(str::trim).filter(|s| !s.is_empty()) {
-    None => Ok(Some(lanes.saturating_mul(3).clamp(1, executions.max(1)))),
+    None => Ok(Some(lanes.saturating_mul(4).clamp(1, executions.max(1)))),
     Some(value)
       if value == "0"
         || value.eq_ignore_ascii_case("off")
@@ -1366,40 +1611,83 @@ fn startup_exec_jobs_from_env(
   }
 }
 
-/// Default per-lane CPU executor thread cap when `--exec-jobs` is omitted (`0`).
+/// Maximum default CPU executor threads per GPU lane when `--exec-jobs` is
+/// omitted (`0`).
 ///
-/// Caps concurrent executors per GPU to [`ixon::shard::EXECUTIONS_PER_GPU`]
-/// (matching the fixed record-share sizing) rather than spawning one executor
-/// per logical CPU core, preventing 24+-core / 235 GiB hosts from launching
-/// 5+ simultaneous claim/join executions whose combined transient/allocator
-/// overhead exceeds host RAM. Explicit `--exec-jobs N` overrides this cap.
+/// Actual concurrent executions remain strictly bounded by `RecordPool`
+/// predicted-record admission, the live OS `VmRSS` guard (`rss_admits`), and
+/// the startup cap (`3 * lanes` until the first prepared item reaches a lane).
+/// Allowing up to `6` executor threads per GPU lets smaller joins (~6 GiB) and
+/// pruned leaves overlap cleanly on 24+ core hosts to eliminate GPU idle gaps
+/// while never oversubscribing host RAM. Explicit `--exec-jobs N` overrides
+/// this cap.
+const DEFAULT_MAX_EXEC_JOBS_PER_LANE: usize = 6;
+
+/// Default per-lane CPU executor thread cap when `--exec-jobs` is omitted (`0`).
 fn default_exec_jobs_per_lane(cores: usize, lanes: usize) -> usize {
   let per_lane = (cores / lanes.max(1)).max(1);
-  per_lane.min(ixon::shard::EXECUTIONS_PER_GPU)
+  per_lane.min(DEFAULT_MAX_EXEC_JOBS_PER_LANE)
 }
 
 /// Minimum host budget (1 GiB) above which the live OS `VmRSS` admission guard
 /// activates (synthetic byte-sized mock budgets in unit tests skip it).
 const LIVE_RSS_GUARD_MIN_BUDGET: usize = 1usize << 30;
 
-/// Live OS `VmRSS` safety guard checked before admitting additional concurrent
-/// executions beyond the first active executor.
+/// Un-materialized prover host workspace to reserve for proving lanes that are
+/// currently idle.
 ///
-/// Always admits when `busy_executors == 0` so the pipeline can never deadlock,
-/// and skips synthetic sub-GiB test budgets. When real OS RSS plus the next
-/// execution's predicted record would exceed `host_limit`, defers admission
-/// until an active proof/execution drains and releases host memory.
+/// Lanes already actively proving hold their workspace inside live OS `VmRSS`;
+/// charging their workspace a second time against `host_limit` would shrink the
+/// effective budget by one lane workspace and block overlapping CPU execution
+/// during GPU proofs.
+fn idle_workspace_bytes(
+  total_workspace: usize,
+  lanes: usize,
+  proving_lanes: usize,
+) -> usize {
+  if lanes == 0 {
+    return 0;
+  }
+  let idle_lanes = lanes.saturating_sub(proving_lanes);
+  if idle_lanes == lanes {
+    total_workspace
+  } else {
+    let scaled =
+      (total_workspace as u128) * (idle_lanes as u128) / (lanes as u128);
+    usize::try_from(scaled).unwrap_or(usize::MAX)
+  }
+}
+
+/// Live OS `VmRSS` safety guard checked before admitting additional executions
+/// while other records are already in flight (executing, queued for proving,
+/// or proving on a lane).
+///
+/// Always admits when `in_flight == 0` so the pipeline can never deadlock,
+/// and skips synthetic sub-GiB test budgets. When real OS RSS plus already
+/// admitted but not-yet-materialized predictions (`pending_predicted_bytes`),
+/// the un-materialized host workspace of currently idle proving lanes
+/// (`idle_workspace_bytes`), and the next execution's predicted record
+/// (`prediction_bytes`) would exceed `host_limit`, defers admission until
+/// active work drains and releases host memory.
 fn rss_admits(
   current_rss: Option<usize>,
+  pending_predicted_bytes: usize,
+  idle_workspace_bytes: usize,
   prediction_bytes: usize,
   host_limit: usize,
-  busy_executors: usize,
+  in_flight: usize,
 ) -> bool {
-  if busy_executors == 0 || host_limit < LIVE_RSS_GUARD_MIN_BUDGET {
+  if in_flight == 0 || host_limit < LIVE_RSS_GUARD_MIN_BUDGET {
     return true;
   }
   match current_rss {
-    Some(rss) => rss.saturating_add(prediction_bytes) <= host_limit,
+    Some(rss) => {
+      rss
+        .saturating_add(pending_predicted_bytes)
+        .saturating_add(idle_workspace_bytes)
+        .saturating_add(prediction_bytes)
+        <= host_limit
+    },
     None => true,
   }
 }
@@ -1434,10 +1722,6 @@ struct Pass<B: Backend> {
   share: usize,
   /// Calibrated overshoot buffer kept free by predicted admission.
   buffer: usize,
-  /// Executor threads that are admitted as the fixed policy admitted them,
-  /// whatever their predictions: [`ixon::shard::EXECUTIONS_PER_GPU`] per
-  /// lane, at most the executor threads.
-  guaranteed: usize,
   /// Each shard's predicted record, by prepared shard index.
   claim_predictions: Vec<Prediction>,
   /// The process-wide host limit, the prover budget of every slot.
@@ -1550,7 +1834,7 @@ fn plan_pass<B: Backend>(
       .ok()
       .filter(|&n| n > 0)
       .ok_or("AIUR_TRACE_SHARD_MAX_CELLS must be a positive integer")?,
-    Err(std::env::VarError::NotPresent) => 1_500_000_000,
+    Err(std::env::VarError::NotPresent) => backend.default_trace_cells()?,
     Err(error) => return Err(format!("AIUR_TRACE_SHARD_MAX_CELLS: {error}")),
   };
   // The verifying keys must not depend on the device: every cache key and
@@ -1570,13 +1854,14 @@ fn plan_pass<B: Backend>(
   )?;
   let by_id: FxHashMap<u32, &ixon::shard::ShardInfo> =
     manifest.shards.iter().map(|shard| (shard.id, shard)).collect();
+  let storage_factor = backend.record_storage_factor();
   let claim_predictions = prepared
     .shards
     .iter()
     .map(|shard| {
       by_id
         .get(&shard.original_id)
-        .map(|info| claim_prediction(info))
+        .map(|info| claim_prediction_with_factor(info, storage_factor))
         .ok_or_else(|| {
           format!("claim {} is not in the manifest", shard.original_id)
         })
@@ -1598,8 +1883,6 @@ fn plan_pass<B: Backend>(
   )
   .with_record_limit(record_max_bytes)
   .with_buffer(buffer);
-  let guaranteed =
-    (ixon::shard::EXECUTIONS_PER_GPU * cfg.lanes).min(executions);
   let startup_note = match startup_exec_cap {
     Some(cap) if cap < executions => {
       format!(" (startup cap {cap} until first prepared)")
@@ -1607,7 +1890,7 @@ fn plan_pass<B: Backend>(
     _ => String::new(),
   };
   say(&format!(
-    "host budget {} GiB process-wide ({}): {} GiB shared records, {} GiB workspace per GPU{}; record share {} GiB ({held} records held: {} executing per GPU, one queued and one proving per lane); executions admitted as the fixed policy up to {} at once, beyond that by predicted record with {} GiB overshoot buffer, on up to {executions} executor threads{startup_note}; {} prepared queue slots; {cells} trace cells",
+    "host budget {} GiB process-wide ({}): {} GiB shared records, {} GiB workspace per GPU{}; record share {} GiB ({held} records held: {} executing per GPU, one queued and one proving per lane); concurrent executions admitted by predicted record with {} GiB overshoot buffer (deadlock escape only when idle), on up to {executions} executor threads{startup_note}; {} prepared queue slots; {cells} trace cells",
     format_gib(host.limit),
     if cfg.max_ram_bytes == 0 {
       format!("MemTotal less {}% reserved", record_pool::host::RESERVED_PERCENT)
@@ -1623,7 +1906,6 @@ fn plan_pass<B: Backend>(
     },
     format_gib(share),
     ixon::shard::EXECUTIONS_PER_GPU,
-    guaranteed,
     format_gib(buffer),
     prepared_queue_capacity(cfg.lanes),
   ));
@@ -1650,7 +1932,6 @@ fn plan_pass<B: Backend>(
     host_limit: host.limit,
     share,
     buffer,
-    guaranteed,
     claim_predictions,
     wrap_budget: Some(host.limit),
     claims_only: cfg.claims_only,
@@ -1780,6 +2061,9 @@ struct Scheduler<'a, B: Backend> {
   queued_claims: usize,
   /// Prepared joins waiting in `item_queue` for a GPU proving lane to pop.
   queued_joins: usize,
+  /// Whether each proving worker lane is currently executing a proof (whose
+  /// host workspace is already reflected in live OS RSS).
+  proving_workers: Vec<bool>,
   claim_prove_secs: f64,
   claim_prove_seeded: bool,
   join_prove_secs: f64,
@@ -1839,6 +2123,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       executing_joins: 0,
       queued_claims: 0,
       queued_joins: 0,
+      proving_workers: vec![false; pass.lanes.len()],
       claim_prove_secs: DEFAULT_CLAIM_PROVE_SECS,
       claim_prove_seeded: false,
       join_prove_secs: DEFAULT_JOIN_PROVE_SECS,
@@ -1885,6 +2170,12 @@ impl<'a, B: Backend> Scheduler<'a, B> {
 
   fn finished(&self) -> bool {
     self.failure.is_some() || self.root_address.is_some()
+  }
+
+  /// Proving lanes currently executing a proof (whose host workspace is
+  /// already materialized inside live process RSS).
+  fn proving_lanes(&self) -> usize {
+    self.proving_workers.iter().filter(|&&active| active).count()
   }
 
   fn prepared_waiting(&self) -> usize {
@@ -1977,6 +2268,15 @@ impl<'a, B: Backend> Scheduler<'a, B> {
     vec![self.slots[l].clone().unwrap(), self.slots[r].clone().unwrap()]
   }
 
+  /// Whether `work` is an aggregation with at least one leaf claim input.
+  fn has_leaf_input(&self, work: Work) -> bool {
+    let Some((l, r)) = self.inputs(work) else {
+      return false;
+    };
+    matches!(self.pass.specs[l].op, PlanOp::Leaf(_))
+      || matches!(self.pass.specs[r].op, PlanOp::Leaf(_))
+  }
+
   /// The record `work` is admitted by, scaled by live actual/predicted
   /// calibration once enough samples have completed.
   fn predict(&self, work: Work) -> Prediction {
@@ -1995,7 +2295,12 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           [self.slot_record[l], self.slot_record[r]],
         );
         if base.basis == Basis::Inputs {
-          scale_prediction(base, self.admission.aggr_input_calibration_factor())
+          let factor = if self.has_leaf_input(work) {
+            self.admission.leaf_aggr_input_calibration_factor()
+          } else {
+            self.admission.aggr_input_calibration_factor()
+          };
+          scale_prediction(base, factor)
         } else {
           base
         }
@@ -2113,6 +2418,9 @@ impl<'a, B: Backend> Scheduler<'a, B> {
         self.prep_failed(executor, work, failure);
       },
       Event::Proving { worker, work } => {
+        if let Some(active) = self.proving_workers.get_mut(worker) {
+          *active = true;
+        }
         match work {
           Work::Claim(_) => {
             self.queued_claims = self.queued_claims.saturating_sub(1);
@@ -2127,6 +2435,11 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           self.work_name(work),
           self.elapsed(),
         ));
+      },
+      Event::ProveFinished { worker } => {
+        if let Some(active) = self.proving_workers.get_mut(worker) {
+          *active = false;
+        }
       },
       Event::Proven { worker, work, result, secs } => {
         self.in_flight -= 1;
@@ -2166,12 +2479,20 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           },
         }
       },
-      Event::RootProven { worker, result } => match result {
-        Ok(address) => {
-          say(&format!("worker {worker}: root proven at +{}s", self.elapsed()));
-          self.root_address = Some(address);
-        },
-        Err(error) => self.failure = Some(format!("root: {error}")),
+      Event::RootProven { worker, result } => {
+        if let Some(active) = self.proving_workers.get_mut(worker) {
+          *active = false;
+        }
+        match result {
+          Ok(address) => {
+            say(&format!(
+              "worker {worker}: root proven at +{}s",
+              self.elapsed()
+            ));
+            self.root_address = Some(address);
+          },
+          Err(error) => self.failure = Some(format!("root: {error}")),
+        }
       },
     }
   }
@@ -2204,7 +2525,12 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           && let (Some(lb), Some(rb)) =
             (self.slot_record[l], self.slot_record[r])
         {
-          self.admission.aggr_inputs.push((lb.max(rb), bytes));
+          let pair = (lb.max(rb), bytes);
+          if self.has_leaf_input(work) {
+            self.admission.leaf_aggr_inputs.push(pair);
+          } else {
+            self.admission.aggr_inputs.push(pair);
+          }
         }
         self.slot_record[slot] = Some(bytes);
         self.largest_aggregation =
@@ -2299,6 +2625,15 @@ fn run_manifest<B: Backend>(
   let prep_queue = WorkQueue::<Prep<B>>::new(pass.executions);
   let item_queue =
     WorkQueue::<Item<B>>::new(prepared_queue_capacity(cfg.lanes));
+  let plan_ops: Vec<PlanOp> = pass.specs.iter().map(|spec| spec.op).collect();
+  let initially_done: Vec<bool> =
+    resumed.slots.iter().map(Option::is_some).collect();
+  let prove_priority = ProvePriority::new(
+    &plan_ops,
+    &pass.leaf_slot,
+    &pass.slot_level,
+    &initially_done,
+  );
   let outcome = thread::scope(|scope| -> Result<PassOutcome, String> {
     let _shutdown = ShutdownRun {
       pool: &pass.pool,
@@ -2351,7 +2686,8 @@ fn run_manifest<B: Backend>(
         });
       }
       let events = events_tx.clone();
-      let (pass, items, trimmer) = (&pass, &item_queue, &trimmer);
+      let (pass, items, priority, trimmer) =
+        (&pass, &item_queue, &prove_priority, &trimmer);
       scope.spawn(move || {
         prove_loop(
           backend,
@@ -2361,6 +2697,7 @@ fn run_manifest<B: Backend>(
           &pass.prepared,
           binding,
           items,
+          priority,
           &pass.pool,
           &post_prove_tx,
           trimmer,
@@ -2385,8 +2722,21 @@ fn run_manifest<B: Backend>(
         };
         let mut prediction = scheduler.predict(work);
         let live_rss = memory_trace::current_rss_bytes();
-        let busy = scheduler.busy_executors();
-        if !rss_admits(live_rss, prediction.bytes, pass.host_limit, busy) {
+        let pending_predicted = pass.pool.pending_predicted_bytes();
+        let idle_workspace = idle_workspace_bytes(
+          pass.accounted.workspace,
+          pass.lanes.len(),
+          scheduler.proving_lanes(),
+        );
+        let in_flight = scheduler.in_flight;
+        if !rss_admits(
+          live_rss,
+          pending_predicted,
+          idle_workspace,
+          prediction.bytes,
+          pass.host_limit,
+          in_flight,
+        ) {
           // If a heavy backfilled join would push OS RSS past `host_limit`,
           // fall back to checking whether the next queued claim fits.
           let fallback = matches!(work, Work::Join(_))
@@ -2396,9 +2746,11 @@ fn run_manifest<B: Backend>(
             .filter(|&claim_work| {
               rss_admits(
                 live_rss,
+                pending_predicted,
+                idle_workspace,
                 scheduler.predict(claim_work).bytes,
                 pass.host_limit,
-                busy,
+                in_flight,
               )
             });
           let Some(claim_work) = fallback else {
@@ -2407,10 +2759,11 @@ fn run_manifest<B: Backend>(
           work = claim_work;
           prediction = scheduler.predict(work);
         }
-        let guaranteed_limit =
-          pass.guaranteed.saturating_add(cfg.lanes.saturating_mul(2));
-        let guaranteed =
-          busy < pass.guaranteed && scheduler.in_flight < guaranteed_limit;
+        // Only allow the pool's floor bypass as a deadlock escape when nothing
+        // is in flight; concurrent work must obey the pool's committed +
+        // charge + buffer limit and freeze state so concurrent shards cannot
+        // push RSS above `--max-ram`.
+        let guaranteed = in_flight == 0;
         let reservation = match pass
           .pool
           .admit(prediction.bytes, guaranteed)
@@ -2419,7 +2772,8 @@ fn run_manifest<B: Backend>(
           Some(reservation) => reservation,
           None => {
             // If a backfilled join exceeds available pool capacity while
-            // claims are still queued, fall back to admitting the next claim.
+            // claims are still queued, fall back to admitting the next claim
+            // if both live RSS and pool capacity admit it.
             let Some(shard) = matches!(work, Work::Join(_))
               .then(|| scheduler.claim_queue.front().copied())
               .flatten()
@@ -2428,6 +2782,16 @@ fn run_manifest<B: Backend>(
             };
             work = Work::Claim(shard);
             prediction = scheduler.predict(work);
+            if !rss_admits(
+              live_rss,
+              pending_predicted,
+              idle_workspace,
+              prediction.bytes,
+              pass.host_limit,
+              in_flight,
+            ) {
+              break;
+            }
             let Some(reservation) = pass
               .pool
               .admit(prediction.bytes, guaranteed)
@@ -2530,16 +2894,16 @@ fn run_manifest<B: Backend>(
 #[cfg(test)]
 mod tests {
   use super::{
-    Basis, PlanOp, Prediction, ScheduleState, Work, WorkQueue,
-    default_exec_jobs_per_lane, order_claim_queue,
+    Basis, PlanOp, Prediction, ProvePriority, ScheduleState, Work, WorkQueue,
+    default_exec_jobs_per_lane, idle_workspace_bytes, order_claim_queue,
     parse_reshape_top_tree_levels, parse_startup_exec_jobs,
     prepared_queue_capacity, rss_admits, select_next_work, slot_levels,
   };
 
   #[test]
-  fn default_exec_jobs_caps_at_executions_per_gpu() {
-    assert_eq!(default_exec_jobs_per_lane(24, 1), 3);
-    assert_eq!(default_exec_jobs_per_lane(64, 2), 3);
+  fn default_exec_jobs_caps_at_six_per_lane() {
+    assert_eq!(default_exec_jobs_per_lane(24, 1), 6);
+    assert_eq!(default_exec_jobs_per_lane(64, 2), 6);
     assert_eq!(default_exec_jobs_per_lane(4, 2), 2);
     assert_eq!(default_exec_jobs_per_lane(1, 4), 1);
   }
@@ -2548,21 +2912,161 @@ mod tests {
   fn live_rss_guard_bounds_concurrency_without_deadlock() {
     let gib = 1usize << 30;
     let limit = 188 * gib;
-    // First executor is always admitted even if RSS already exceeds host_limit.
-    assert!(rss_admits(Some(200 * gib), 40 * gib, limit, 0));
-    // Subsequent executors are admitted only while RSS + prediction <= limit.
-    assert!(rss_admits(Some(120 * gib), 40 * gib, limit, 1));
-    assert!(!rss_admits(Some(155 * gib), 40 * gib, limit, 2));
+    let workspace = 24 * gib;
+    // With zero in-flight records, admission always proceeds to prevent deadlock.
+    assert!(rss_admits(
+      Some(200 * gib),
+      80 * gib,
+      workspace,
+      40 * gib,
+      limit,
+      0
+    ));
+    // While any record is in flight (executing, queued, or proving), admission
+    // requires live RSS + pending un-materialized predictions + workspace +
+    // next prediction <= host_limit.
+    assert!(rss_admits(Some(100 * gib), 0, workspace, 40 * gib, limit, 1));
+    assert!(!rss_admits(
+      Some(100 * gib),
+      30 * gib,
+      workspace,
+      40 * gib,
+      limit,
+      1
+    ));
+    assert!(!rss_admits(Some(130 * gib), 0, workspace, 40 * gib, limit, 1));
+    assert!(!rss_admits(Some(155 * gib), 0, 0, 40 * gib, limit, 2));
     // Synthetic sub-GiB test budgets bypass the live RSS guard.
-    assert!(rss_admits(Some(200 * gib), 512, 1024, 2));
+    assert!(rss_admits(Some(200 * gib), 100 * gib, workspace, 512, 1024, 2));
     // Hosts without /proc/self/status RSS data allow admission.
-    assert!(rss_admits(None, 40 * gib, limit, 2));
+    assert!(rss_admits(None, 80 * gib, workspace, 40 * gib, limit, 2));
+  }
+
+  #[test]
+  fn live_rss_guard_blocks_burst_with_pending_predictions_and_workspace() {
+    let gib = 1usize << 30;
+    let host_limit = 180 * gib;
+    let workspace = 24 * gib;
+    let baseline_rss = 16 * gib;
+
+    // Simulate a synchronous dispatch burst against stale `baseline_rss`:
+    // Shard 0 (45 GiB) starts when `in_flight == 0`.
+    assert!(rss_admits(
+      Some(baseline_rss),
+      0,
+      workspace,
+      45 * gib,
+      host_limit,
+      0
+    ));
+    // Shard 1 (45 GiB) sees shard 0's 45 GiB un-materialized pending bytes +
+    // 24 GiB workspace -> 16 + 45 + 24 + 45 = 130 GiB <= 180 GiB -> fits.
+    assert!(rss_admits(
+      Some(baseline_rss),
+      45 * gib,
+      workspace,
+      45 * gib,
+      host_limit,
+      1
+    ));
+    // Shard 2 (45 GiB) sees 90 GiB pending + 24 GiB workspace ->
+    // 16 + 90 + 24 + 45 = 175 GiB <= 180 GiB -> fits.
+    assert!(rss_admits(
+      Some(baseline_rss),
+      90 * gib,
+      workspace,
+      45 * gib,
+      host_limit,
+      2
+    ));
+    // Shard 3 (45 GiB) sees 135 GiB pending + 24 GiB workspace ->
+    // 16 + 135 + 24 + 45 = 220 GiB > 180 GiB -> blocked even while live RSS
+    // has not risen yet!
+    assert!(!rss_admits(
+      Some(baseline_rss),
+      135 * gib,
+      workspace,
+      45 * gib,
+      host_limit,
+      3
+    ));
+  }
+
+  #[test]
+  fn idle_workspace_only_charges_non_proving_lanes() {
+    let gib = 1usize << 30;
+    assert_eq!(idle_workspace_bytes(24 * gib, 1, 0), 24 * gib);
+    assert_eq!(idle_workspace_bytes(24 * gib, 1, 1), 0);
+    assert_eq!(idle_workspace_bytes(48 * gib, 2, 0), 48 * gib);
+    assert_eq!(idle_workspace_bytes(48 * gib, 2, 1), 24 * gib);
+    assert_eq!(idle_workspace_bytes(48 * gib, 2, 2), 0);
+    assert_eq!(idle_workspace_bytes(24 * gib, 0, 0), 0);
+    assert_eq!(idle_workspace_bytes(24 * gib, 1, 3), 0);
+  }
+
+  #[test]
+  fn live_rss_guard_admits_overlapping_execution_while_lane_proves() {
+    let gib = 1usize << 30;
+    let host_limit = 180 * gib;
+    let total_workspace = 24 * gib;
+
+    // 1-lane run while claim 0 is actively proving: live RSS (120 GiB) already
+    // includes resident memory + claim 0's record + claim 0's active 24 GiB
+    // prover workspace. Reserving only idle workspace (0 GiB) allows claim 1
+    // (50 GiB) to overlap the proof (120 + 0 + 0 + 50 = 170 <= 180 GiB),
+    // whereas double-counting the active workspace would have rejected it at
+    // 194 GiB.
+    let idle_ws = idle_workspace_bytes(total_workspace, 1, 1);
+    assert_eq!(idle_ws, 0);
+    assert!(rss_admits(Some(120 * gib), 0, idle_ws, 50 * gib, host_limit, 1));
+    assert!(!rss_admits(
+      Some(120 * gib),
+      0,
+      total_workspace,
+      50 * gib,
+      host_limit,
+      1
+    ));
+
+    // Once claim 1 is admitted (`pending = 50 GiB`, `in_flight = 2`), a third
+    // concurrent claim (50 GiB) is still blocked (120 + 50 + 0 + 50 = 220 >
+    // 180 GiB) so peak RSS stays bounded by `--max-ram`.
+    assert!(!rss_admits(
+      Some(120 * gib),
+      50 * gib,
+      idle_ws,
+      50 * gib,
+      host_limit,
+      2
+    ));
+
+    // 2-lane run with 1 lane proving and 1 lane idle reserves only the single
+    // idle lane's workspace (24 GiB, not 48 GiB).
+    let two_lane_limit = 220 * gib;
+    let idle_ws_one_busy = idle_workspace_bytes(48 * gib, 2, 1);
+    assert_eq!(idle_ws_one_busy, 24 * gib);
+    assert!(rss_admits(
+      Some(130 * gib),
+      0,
+      idle_ws_one_busy,
+      50 * gib,
+      two_lane_limit,
+      1
+    ));
+    assert!(!rss_admits(
+      Some(130 * gib),
+      0,
+      idle_ws_one_busy,
+      70 * gib,
+      two_lane_limit,
+      1
+    ));
   }
 
   #[test]
   fn startup_exec_jobs_parser_defaults_and_overrides() {
-    assert_eq!(parse_startup_exec_jobs(None, 1, 8).unwrap(), Some(3));
-    assert_eq!(parse_startup_exec_jobs(Some(""), 2, 16).unwrap(), Some(6));
+    assert_eq!(parse_startup_exec_jobs(None, 1, 8).unwrap(), Some(4));
+    assert_eq!(parse_startup_exec_jobs(Some(""), 2, 16).unwrap(), Some(8));
     assert_eq!(parse_startup_exec_jobs(None, 2, 4).unwrap(), Some(4));
     assert_eq!(parse_startup_exec_jobs(None, 2, 1).unwrap(), Some(1));
     assert_eq!(parse_startup_exec_jobs(Some("1"), 1, 8).unwrap(), Some(1));
@@ -2787,5 +3291,79 @@ mod tests {
     let ordered: Vec<usize> =
       order_claim_queue(&ops, &varied, &done).into_iter().collect();
     assert_eq!(ordered, vec![5, 4, 3, 2, 1, 0]);
+  }
+
+  #[test]
+  fn prove_priority_unlocks_sibling_join_ahead_of_earlier_odd_leaf() {
+    // 3-shard tree matching InitStd:
+    //   slot 0 = Leaf(0), slot 1 = Leaf(1), slot 2 = Join(0, 1),
+    //   slot 3 = Leaf(2), slot 4 = Join(2, 3) (root)
+    let ops = vec![
+      PlanOp::Leaf(0),
+      PlanOp::Leaf(1),
+      PlanOp::Join(0, 1),
+      PlanOp::Leaf(2),
+      PlanOp::Join(2, 3),
+    ];
+    let leaf_slot = vec![0, 1, 3];
+    let levels = slot_levels(&ops);
+    let priority = ProvePriority::new(&ops, &leaf_slot, &levels, &[false; 5]);
+
+    // Reproduce the #503 arrival race: claim 1 starts proving first; while it
+    // proves, claim 2 finishes 2s before claim 0 so the queue holds [claim 2,
+    // claim 0]. Sibling-unlocking priority MUST pop claim 0 before claim 2 so
+    // join 2 CPU execution overlaps claim 2 GPU proving.
+    priority.mark_started(Work::Claim(1));
+    let queue = WorkQueue::new(2);
+    queue.push(Work::Claim(2), true).unwrap();
+    queue.push(Work::Claim(0), true).unwrap();
+
+    let first = queue.pop_best_by_key(|&w| priority.key_for(w)).unwrap();
+    assert_eq!(first, Work::Claim(0));
+    priority.mark_started(first);
+    let second = queue.pop_best_by_key(|&w| priority.key_for(w)).unwrap();
+    assert_eq!(second, Work::Claim(2));
+  }
+
+  #[test]
+  fn prove_priority_prefers_level1_pair_and_ready_joins_on_5_shard_tree() {
+    // 5-shard unbalanced tree:
+    //   0: Leaf(0), 1: Leaf(1), 2: Join(0,1) [lvl 1]
+    //   3: Leaf(2), 4: Leaf(3), 5: Join(3,4) [lvl 1]
+    //   6: Join(2,5) [lvl 2]
+    //   7: Leaf(4), 8: Join(6,7) [lvl 3, root]
+    let ops = vec![
+      PlanOp::Leaf(0),
+      PlanOp::Leaf(1),
+      PlanOp::Join(0, 1),
+      PlanOp::Leaf(2),
+      PlanOp::Leaf(3),
+      PlanOp::Join(3, 4),
+      PlanOp::Join(2, 5),
+      PlanOp::Leaf(4),
+      PlanOp::Join(6, 7),
+    ];
+    let leaf_slot = vec![0, 1, 3, 4, 7];
+    let levels = slot_levels(&ops);
+    let priority = ProvePriority::new(&ops, &leaf_slot, &levels, &[false; 9]);
+
+    // Before any leaf starts proving, level-1 leaf (claim 2) beats level-3 odd
+    // leaf (claim 4) even if claim 4 arrived first.
+    let queue = WorkQueue::new(4);
+    queue.push(Work::Claim(4), true).unwrap();
+    queue.push(Work::Claim(2), true).unwrap();
+    queue.push(Work::Claim(0), true).unwrap();
+    assert_eq!(
+      queue.pop_best_by_key(|&w| priority.key_for(w)),
+      Some(Work::Claim(2))
+    );
+    priority.mark_started(Work::Claim(2));
+    // Now claim 3 arrives — its sibling claim 2 is already proving, so claim 3
+    // jumps ahead of claim 0 (whose sibling claim 1 has not started) and claim 4!
+    queue.push(Work::Claim(3), true).unwrap();
+    assert_eq!(
+      queue.pop_best_by_key(|&w| priority.key_for(w)),
+      Some(Work::Claim(3))
+    );
   }
 }

@@ -1279,7 +1279,8 @@ theorem checkDeclsTrieFinalFromWithFinal_full (V : Type w) [SetTheory V] {md : M
   case neg => simp [hrcOk] at h
   simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   cases hl : checkDeclsTrieFinalLoop fuel pre ev
-      (mkFinalEnv (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length, env₀.consts.length, env₀) ds with
+      (mkFinalEnvWith (!listHasNatOpRoleFO env₀.consts)
+        (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length, env₀.consts.length, env₀) ds with
   | error _ => simp only [hl] at h; exact nomatch h
   | ok st =>
     obtain ⟨ctx1, limit1, env1⟩ := st
@@ -1291,7 +1292,7 @@ theorem checkDeclsTrieFinalFromWithFinal_full (V : Type w) [SetTheory V] {md : M
         Nat.eq_of_beq_eq_true hlim
       have hinv := mkFinalTrieFrom_inv env₀ plannedNew
       have hag0 := mkFinalTrieFrom_agree env₀ plannedNew
-      have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
+      have hcaps0 := FinalCapsMatch.mkFinalEnvWith (natOps := !listHasNatOpRoleFO env₀.consts) hag0
       have hrc0 : RecCtorsResolved env₀ :=
         RecCtorsResolved.of_added hag0 RecCtorsResolved.empty (List.append_nil _).symm
           (fun _ hk => nomatch hk) hrcOk
@@ -1382,7 +1383,7 @@ private theorem planInterleavedLoopCircuit_steps_witnessed'
     cases his : ClaimVerify.isAssumedStepNodeCircuit st addr with
     | true =>
       rw [his] at h; dsimp only at h
-      cases hstep : ClaimVerify.stepAssumedAtCircuit rt st emitted addr acc.trie with
+      cases hstep : ClaimVerify.stepAssumedAtCircuit rt st emitted addr acc.trie acc.natOps acc.natAssumed with
       | none => rw [hstep] at h; cases h
       | some p =>
         obtain ⟨emitted', cis⟩ := p
@@ -1390,22 +1391,22 @@ private theorem planInterleavedLoopCircuit_steps_witnessed'
         cases cis with
         | nil =>
           dsimp only at h
-          exact planInterleavedLoopCircuit_steps_witnessed' rest emitted'
-            (ClaimVerify.planPushCisIdemp acc []) revSteps planned steps hsub' hrev h
+          exact planInterleavedLoopCircuit_steps_witnessed' rest emitted' _
+            revSteps planned steps hsub' hrev h
         | cons c cs =>
           dsimp only at h
           have hrev' : StepsAssumedWitnessed rt st (.assumed (c :: cs) :: revSteps) := by
             intro cis' hm'
             rcases List.mem_cons.mp hm' with heq | hold
             · cases heq
-              exact ⟨addr, hmem, emitted, emitted', acc.trie, hstep⟩
+              exact ⟨addr, hmem, emitted, emitted', acc.trie, acc.natOps, acc.natAssumed, hstep⟩
             · exact hrev cis' hold
-          exact planInterleavedLoopCircuit_steps_witnessed' rest emitted'
-            (ClaimVerify.planPushCisIdemp acc (c :: cs)) (.assumed (c :: cs) :: revSteps)
+          exact planInterleavedLoopCircuit_steps_witnessed' rest emitted' _
+            (.assumed (c :: cs) :: revSteps)
             planned steps hsub' hrev' h
     | false =>
       rw [his] at h; dsimp only at h
-      cases hbuild : ClaimVerify.buildOwnedDeclsAtCircuit rt st emitted addr acc.trie with
+      cases hbuild : ClaimVerify.buildOwnedDeclsAtCircuit rt st emitted addr acc.trie acc.natOps with
       | none => rw [hbuild] at h; cases h
       | some q =>
         obtain ⟨emitted', ds, preOk⟩ := q
@@ -1415,22 +1416,24 @@ private theorem planInterleavedLoopCircuit_steps_witnessed'
         | none => rw [hpl] at h; cases h
         | some acc' =>
           rw [hpl] at h; dsimp only at h
-          cases ds with
-          | nil =>
-            dsimp only at h
-            exact planInterleavedLoopCircuit_steps_witnessed' rest emitted' acc'
-              revSteps planned steps hsub' hrev h
-          | cons d ds' =>
-            dsimp only at h
-            have hrev' : StepsAssumedWitnessed rt st
-                (.owned (d :: ds') (ClaimVerify.effPreForDecls preOk evPreOk (d :: ds')) :: revSteps) := by
-              intro cis' hm'
-              rcases List.mem_cons.mp hm' with heq | hold
-              · cases heq
-              · exact hrev cis' hold
-            exact planInterleavedLoopCircuit_steps_witnessed' rest emitted' acc'
-              (.owned (d :: ds') (ClaimVerify.effPreForDecls preOk evPreOk (d :: ds')) :: revSteps)
-              planned steps hsub' hrev' h
+          split at h
+          · exact nomatch h
+          · cases ds with
+            | nil =>
+              dsimp only at h
+              exact planInterleavedLoopCircuit_steps_witnessed' rest emitted' acc'
+                revSteps planned steps hsub' hrev h
+            | cons d ds' =>
+              dsimp only at h
+              have hrev' : StepsAssumedWitnessed rt st
+                  (.owned (d :: ds') (ClaimVerify.effPreForDecls preOk evPreOk (d :: ds')) :: revSteps) := by
+                intro cis' hm'
+                rcases List.mem_cons.mp hm' with heq | hold
+                · cases heq
+                · exact hrev cis' hold
+              exact planInterleavedLoopCircuit_steps_witnessed' rest emitted' acc'
+                (.owned (d :: ds') (ClaimVerify.effPreForDecls preOk evPreOk (d :: ds')) :: revSteps)
+                planned steps hsub' hrev' h
 
 /-- Full soundness package for `ClaimVerify.runInterleavedCircuitWith` (given `AssumedStepsSound`):
 yields `FinalEnvAgree`, exact bi-directional `finalFind? ctx.trie k = env.find? k`,
@@ -1449,7 +1452,8 @@ theorem runInterleavedCircuitWith_full (V : Type w) [SetTheory V]
   dsimp only at h
   cases hplan : ClaimVerify.planInterleavedLoopCircuit rt st
       (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).2 .empty
-      { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order with
+      { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+        natOps := true, natAssumed := allowNativePrims } [] st.order with
   | none => rw [hplan] at h; exact nomatch h
   | some ps =>
     obtain ⟨planned, steps⟩ := ps
@@ -1469,7 +1473,8 @@ theorem runInterleavedCircuitWith_full (V : Type w) [SetTheory V]
       have hlimEq : limit' = planned.length := Nat.eq_of_beq_eq_true hlim
       have hwit : StepsAssumedWitnessed rt st steps :=
         planInterleavedLoopCircuit_steps_witnessed' st.order .empty
-          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] planned steps
+          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
+            natOps := true, natAssumed := allowNativePrims } [] planned steps
           (fun _ ha => ha) (fun _ hm => nomatch hm) hplan
       have hinv : FinalTrieInv (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie :=
         mkFinalTrie_inv planned

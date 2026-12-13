@@ -108,7 +108,8 @@ pub fn identity(system: &System, kind: Kind) -> Result<Identity, String> {
 }
 
 fn decode_proof(bytes: &[u8]) -> Result<BatchProof, String> {
-  let proof = BatchProof::from_bytes(bytes).map_err(|e| e.to_string())?;
+  let proof =
+    aiur::trace::stark::decode_batch_proof(bytes).map_err(|e| e.to_string())?;
   if proof.to_bytes().map_err(|e| e.to_string())? != bytes
     || proof.proofs.is_empty()
   {
@@ -647,13 +648,11 @@ fn bind_and_run(
         (extracted.needed, None)
       };
       let closed_count = lean_consts.len();
-      let prune_base = if uses_params {
-        effective_scope.max(extracted.installed_count)
-      } else {
-        extracted.installed_count
-      };
+      let prune_base = extracted.installed_count;
       if prune_base > 0
-        && closed_count.saturating_mul(100) < prune_base.saturating_mul(95)
+        && closed_count.saturating_mul(100)
+          < prune_base
+            .saturating_mul(crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT)
       {
         let demanded_raw = extracted.demanded_raw;
         let installed_count = extracted.installed_count;
@@ -745,9 +744,7 @@ fn bind_and_run(
       }
       eprintln!(
         "[ix-prover] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
-        extracted.demanded_raw,
-        extracted.installed_count,
-        closed_count,
+        extracted.demanded_raw, extracted.installed_count, closed_count,
       );
       bound_eager
         .report
@@ -813,11 +810,16 @@ pub fn execute(system: &System, request: &Request) -> Result<Outcome, String> {
   }
   let seconds = start.elapsed().as_secs_f64();
   println!(
-    "executed claim in {seconds:.3}s ({} queries, {} instructions; runtime_check: false assertions skipped)",
+    "executed claim in {seconds:.3}s ({} queries, {} instructions; {})",
     result.queries.len(),
-    result.instructions
+    result.instructions,
+    if program.deferred_checks().is_some() {
+      "deferred assertions enforced"
+    } else {
+      "runtime_check: false assertions skipped"
+    }
   );
-  let mut report = json!({"execution_seconds":seconds, "queries":result.queries.len(),
+  let mut report = json!({"deferred_checks":program.deferred_checks(), "execution_seconds":seconds, "queries":result.queries.len(),
     "instructions":result.instructions, "executor":ran,
     "execution_statistics":system.verifier().execution_statistics(&result)});
   for (key, value) in bound_report {
@@ -836,7 +838,7 @@ pub fn plan(
 ) -> Result<Outcome, String> {
   options.validate()?;
   let program = system.program();
-  ixvm::register_compiled_trace();
+  crate::register_compiled_traces();
   let backend = system.prover(options.device)?;
   // The resident program, system and proving setup all count against the
   // budget's static floor.
@@ -868,7 +870,7 @@ pub fn plan(
       backend.shard_image_report(&record, layout)?
     );
   }
-  let mut report = json!({"plan":batch, "execution_seconds":execute,
+  let mut report = json!({"deferred_checks":program.deferred_checks(), "plan":batch, "execution_seconds":execute,
     "storage":record.storage_usage(),
     "execution_statistics":backend.execution_statistics(&record),
     "queries":record.queries.len(), "instructions":record.instructions,
@@ -902,8 +904,13 @@ pub fn prove(
 ) -> Result<Outcome, String> {
   options.validate()?;
   let program = system.program();
-  ixvm::register_compiled_trace();
-  let backend = system.prover(options.device)?;
+  crate::register_compiled_traces();
+  let mut backend = system.prover(options.device)?;
+  backend.set_host_workspace_bytes(options.max_ram_bytes.map(|b| b / 4));
+  backend.set_host_ram_limit_bytes(options.max_ram_bytes);
+  if let Some(dir) = crate::aggregate::resolve_prover_spill_dir()? {
+    backend.set_spill_dir(Some(dir));
+  }
   let start = Instant::now();
   let ExecutedRequest { entry, args, report: bound_report, record, ran } =
     bind_and_run(program, Kind::Ixvm, request)?;
@@ -953,11 +960,12 @@ pub fn prove(
   };
   report["trace_seconds"] = run.trace_seconds.into();
   report["proving_seconds"] = run.proving_seconds.into();
+  system.check_proof_row_cap(&run.proof)?;
   let report = crate::output::proof(
     output,
     false,
     Kind::Ixvm,
-    system.verifier(),
+    system,
     &entry,
     &args,
     &run.proof,

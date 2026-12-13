@@ -333,7 +333,7 @@ theorem soundness_verifyBatchBytes_pinned_keyed_field {key : Key}
                     (((c * ((NT + Q) + (NT + N)) : ℕ) : ℝ) + 1) / 2 := by
   obtain ⟨hpin, hfloor, _, -, hbs, -, -, -, -⟩ := keyOk_checks hkey
   have hw : key.wireOk = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.2
   have hfam : familySystem key = some sys := by simp [familySystem, hfix, hs]
   simp only [keyedBaseOk, hfix, Bool.false_or, hfam, Bool.and_eq_true] at hbase
   obtain ⟨hck, ⟨hadm, hpinOk⟩, hmainOk⟩ := hbase
@@ -392,7 +392,7 @@ theorem soundness_verifyBatchBytes_pinned_noFixed_field {vkBytes : ByteArray} {k
                   1 / 2 ^ 256 * ((c * (Q + N) : ℕ) : ℝ) * (((c * (Q + N) : ℕ) : ℝ) + 1) / 2 := by
   obtain ⟨hpin, hfloor, -, -, -, -, -, -, -⟩ := keyOk_checks hkey
   have hw : key.wireOk = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.2
   have hck : key.check = true := by
     unfold decodeKey at hk
     split at hk
@@ -462,7 +462,7 @@ theorem soundness_verifyBatchBytes_pinned_keyed_field_tight {key : Key}
               tightBound P.bounds.shards NT N SQ Q W := by
   obtain ⟨hpin, hfloor, _, -, hbs, -, -, -, -⟩ := keyOk_checks hkey
   have hw : key.wireOk = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.2
   have hfam : familySystem key = some sys := by simp [familySystem, hfix, hs]
   simp only [keyedBaseOk, hfix, Bool.false_or, hfam, Bool.and_eq_true] at hbase
   obtain ⟨hck, ⟨hadm, hpinOk⟩, hmainOk⟩ := hbase
@@ -512,7 +512,7 @@ theorem soundness_verifyBatchBytes_pinned_noFixed_field_tight {vkBytes : ByteArr
               tightBound P.bounds.shards 0 N SQ Q W := by
   obtain ⟨hpin, hfloor, -, -, -, -, -, -, -⟩ := keyOk_checks hkey
   have hw : key.wireOk = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.2
   have hck : key.check = true := by
     unfold decodeKey at hk
     split at hk
@@ -726,7 +726,7 @@ theorem soundness_verifyBatchBytes_pinned_keyed {key : Key} {sys : System Goldil
                     (((c * ((NT + Q) + (NT + N)) : ℕ) : ℝ) + 1) / 2 := by
   obtain ⟨hpin, hfloor, sysk, -, hbs, -, -, -, -⟩ := keyOk_checks hkey
   have hw : key.wireOk = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.2
   have hfam : familySystem key = some sys := by simp [familySystem, hfix, hs]
   simp only [keyedBaseOk, hfix, Bool.false_or, hfam, Bool.and_eq_true] at hbase
   obtain ⟨hck, ⟨hadm, hpinOk⟩, hmainOk⟩ := hbase
@@ -786,7 +786,7 @@ theorem soundness_verifyBatchBytes_pinned_noFixed {vkBytes : ByteArray} {key : K
                   1 / 2 ^ 256 * ((c * (Q + N) : ℕ) : ℝ) * (((c * (Q + N) : ℕ) : ℝ) + 1) / 2 := by
   obtain ⟨hpin, hfloor, -, -, -, -, -, -, -⟩ := keyOk_checks hkey
   have hw : key.wireOk = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.2
   have hck : key.check = true := by
     unfold decodeKey at hk
     split at hk

@@ -14,7 +14,7 @@ Composes the currently proved refinement components for `MultiStark.recursionPro
    `MultiStark::verify_multi_stark_proof` onto `Ix.Cert.MultiStark.{verifyBatch, verifyBatchBytes}`
    up to a concrete BLAKE3 collision exhibited in `calls`.
    (The handwritten-`IxVM` composition bridge `recursive_step_to_ixvm_circuit_sound` lives in
-   `Ix.Cert.MultiStarkRefinement.HandwrittenIxvmBridge`.)
+   `Ix.Cert.MultiStarkRefinement.IxVMABridge`.)
 
 ## Scope
 - **No source-to-witness extraction.** That every `prepared.ObsFn verifyMultiStarkEntry`

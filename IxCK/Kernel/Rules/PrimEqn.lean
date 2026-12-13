@@ -120,14 +120,21 @@ def intLitExpr : Int → Expr md
 
 /-! ## Per-family enable configuration -/
 
-/-- Family enable gates for non-`Nat` native reduction in `CoreFast`/`CoreFinal`.
-All four gates default to `false` so standalone checking without a validated
-binding frontier is bit-for-bit identical to the `Nat`-only core. -/
+/-- Family enable gates for native primitive reductions in `CoreFast`/`CoreFinal`.
+All four non-`Nat` gates default to `false` so standalone checking without a validated
+binding frontier is bit-for-bit identical to the `Nat`-only core.
+`natOps` defaults to `true` (certified owned `Nat` ops `41..55`) and is cleared when
+an uncertified `Nat` op role (`41..55`) is installed via `advanceAssumedListFinal`
+without `natAssumed = true` (validators `3`/`10`, Finding 55).
+`natAssumed` defaults to `false` (fail-closed) and is set to `true` only when a
+verified `Binding` claim certifies all assumed `Nat` ops (validators `4`/`11`). -/
 structure PrimEnable where
   int : Bool := false
   bitVec : Bool := false
   str : Bool := false
   strOfList : Bool := false
+  natOps : Bool := true
+  natAssumed : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 /-- Disabled configuration (no non-`Nat` native reductions active). -/
@@ -169,6 +176,7 @@ structure IntPrimEqns (env : Env md) : Prop where
     Red env d (.app (.app (.const intEmodName []) (intLitExpr x)) (intLitExpr y))
       (intLitExpr (x.emod y))
   intPow : ∀ d (x : Int) (n : Nat), n ≤ 16777216 →
+    (x.natAbs > 2 → n > 1 → Nat.shiftRight x.natAbs (16777216 / n) = 0) →
     (env.find? intPowName).isSome = true →
     Red env d (.app (.app (.const intPowName []) (intLitExpr x)) (.lit (.natVal n)))
       (intLitExpr (x ^ n))
@@ -249,7 +257,7 @@ theorem IntPrimEqns.empty : IntPrimEqns (Env.empty : Env md) where
   intMul := fun _ _ _ h => nomatch h
   intEdiv := fun _ _ _ h => nomatch h
   intEmod := fun _ _ _ h => nomatch h
-  intPow := fun _ _ _ _ h => nomatch h
+  intPow := fun _ _ _ _ _ h => nomatch h
   intBmod := fun _ _ _ h => nomatch h
   intBdiv := fun _ _ _ h => nomatch h
 
@@ -288,8 +296,8 @@ theorem IntPrimEqns.weaken {env env' : Env md} (hext : EnvExt env env')
     Red.weaken hext (h.intEdiv d x y (hno intEdivName (by simp [intPrimOpNames]) ▸ hf))
   intEmod := fun d x y hf =>
     Red.weaken hext (h.intEmod d x y (hno intEmodName (by simp [intPrimOpNames]) ▸ hf))
-  intPow := fun d x n hn hf =>
-    Red.weaken hext (h.intPow d x n hn (hno intPowName (by simp [intPrimOpNames]) ▸ hf))
+  intPow := fun d x n hn hbit hf =>
+    Red.weaken hext (h.intPow d x n hn hbit (hno intPowName (by simp [intPrimOpNames]) ▸ hf))
   intBmod := fun d x m hf =>
     Red.weaken hext (h.intBmod d x m (hno intBmodName (by simp [intPrimOpNames]) ▸ hf))
   intBdiv := fun d x m hf =>

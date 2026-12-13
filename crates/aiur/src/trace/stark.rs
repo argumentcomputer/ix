@@ -65,7 +65,7 @@ pub use lookup_groups::{
   DEFAULT_FRI_OP_WEIGHT, LookupGroupPolicy, fri_opening_bytes,
 };
 pub use rom::{RomLayout, rom_lanes};
-pub use stark_key::CircuitWireStats;
+pub use stark_key::{CircuitWireStats, batch::decode_batch_proof};
 pub use statistics::{CircuitMeasurements, ExecutionStatistics};
 pub use v7::{
   V7Backend, V7BatchProof, V7Parameters, V7ZkBackend, V7ZkBatchProof,
@@ -190,26 +190,62 @@ impl Parameters {
     device: Option<i32>,
     pinned: bool,
   ) -> GoldilocksBlake3V6Config {
-    GoldilocksBlake3V6Config::with_device(
+    let config = GoldilocksBlake3V6Config::with_device(
       self.commitment(),
       self.fri(),
       FriBatching::Tensor,
       device,
     )
-    .with_stage_1_pinning(pinned)
+    .with_stage_1_pinning(pinned);
+    apply_default_cuda_lde_storage(config, device)
   }
 }
 
-/// `system` with its row budgets ([`stark_key::admission::row_budget`]) in its
-/// configuration when it is pinned, so that its own batch verifier rejects a
-/// batch over them, as a verifier of its decoded key does.
+/// Applies `LdeStorage::Stored` on large-VRAM, large-RAM CUDA hosts when
+/// `MULTI_STARK_LDE_STORAGE` is unset and disk spilling is disabled, so
+/// `construct_bounded` keeps planned trace shards GPU-resident instead of
+/// falling back to CPU recomputation under concurrent host execution load.
+pub(super) fn apply_default_cuda_lde_storage(
+  config: GoldilocksBlake3V6Config,
+  device: Option<i32>,
+) -> GoldilocksBlake3V6Config {
+  #[cfg(feature = "cuda")]
+  if config.spill_dir().is_none()
+    && std::env::var_os("MULTI_STARK_LDE_STORAGE").is_none()
+  {
+    let total_vram = if planning::gpu_count() > 0 {
+      gpu::device_total_bytes(device.unwrap_or(0))
+    } else {
+      None
+    };
+    let total_ram =
+      record_pool::host::total_memory().and_then(|n| u64::try_from(n).ok());
+    if planning::should_default_stored_lde_storage(total_vram, total_ram) {
+      return config.with_lde_storage(multi_stark::cuda::LdeStorage::Stored);
+    }
+  }
+  #[cfg(not(feature = "cuda"))]
+  let _ = device;
+  config
+}
+
+/// `system` with its row budgets ([`stark_key::admission::row_budget_for_params`])
+/// in its configuration when it is pinned, so that its own batch verifier
+/// rejects a batch over them, as a verifier of its decoded key does.
 fn with_row_budget(
   system: System<GoldilocksBlake3V6Config>,
 ) -> System<GoldilocksBlake3V6Config> {
-  let budget = system
-    .config
-    .stage_1_pinning()
-    .then(|| stark_key::admission::row_budget(&system.circuits));
+  let budget = system.config.stage_1_pinning().then(|| {
+    let commitment = CommitmentParameters {
+      log_blowup: system.config.log_blowup(),
+      cap_height: system.config.cap_height(),
+    };
+    stark_key::admission::row_budget_for_params(
+      &system.circuits,
+      commitment,
+      system.config.fri_parameters(),
+    )
+  });
   map_config(system, |config| config.with_batch_row_budget(budget))
 }
 
@@ -263,6 +299,10 @@ pub struct Backend<'p, 'a, B: WitnessField = PrimeField> {
   /// device allocations are valid only here.
   preparation_identity: std::sync::Arc<()>,
   system: System<GoldilocksBlake3V6Config>,
+  /// Cached static admission metrics (`row_weights`, `rom_widths`,
+  /// `has_forbidden_memseg`, `has_unsegmented_rom`) computed at most once from
+  /// `self.system.circuits` (which is immutable after construction).
+  admission: std::sync::Arc<std::sync::OnceLock<batch::SystemAdmission>>,
   key: ProverKey<GoldilocksBlake3V6Config>,
   names: Vec<String>,
   tables: Vec<tables::FixedTable>,
@@ -279,6 +319,14 @@ pub struct Backend<'p, 'a, B: WitnessField = PrimeField> {
   segmented_memory: bool,
   gpu_lookup_only: bool,
   committed: bool,
+  /// Optional host workspace budget (bytes) configured by the caller (e.g.
+  /// `HostBudget.workspace` under `--max-ram`) to bound prover-side host
+  /// caches (`HostTraceCache`, batch-wide Stage-1 `retained_trees`).
+  host_workspace_bytes: Option<u64>,
+  /// Optional process-wide host RAM limit (`--max-ram`) used by adaptive
+  /// prover caches to scale with live OS `VmRSS` headroom and throttle cleanly
+  /// under memory pressure.
+  host_ram_limit_bytes: Option<u64>,
   /// The device a CUDA backend proves on, and its device population plans
   /// when `AIUR_GPU_TRACE=generated`.
   #[cfg(feature = "cuda")]
@@ -351,13 +399,22 @@ fn check_system_shape(
   active: &[bool],
   degrees: &[u8],
 ) -> Result<(), String> {
+  check_system_shape_with_weights(system, None, active, degrees)
+}
+
+fn check_system_shape_with_weights(
+  system: &System<GoldilocksBlake3V6Config>,
+  row_weights: Option<&[u64]>,
+  active: &[bool],
+  degrees: &[u8],
+) -> Result<(), String> {
   if active.len() != system.circuits.len() || !active.contains(&true) {
     return Err("invalid circuit activation".into());
   }
   let mut degrees = degrees.iter();
   let mut budget = 1u64; // one public root
   let mut rows = 0u64;
-  for (circuit, &on) in system.circuits.iter().zip(active) {
+  for (ci, (circuit, &on)) in system.circuits.iter().zip(active).enumerate() {
     if !on {
       if circuit.preprocessed_height != 0 {
         return Err("inactive fixed table".into());
@@ -376,7 +433,10 @@ fn check_system_shape(
     {
       return Err("fixed table height mismatch".into());
     }
-    let weight = batch::circuit_row_weight(circuit);
+    let weight = match row_weights {
+      Some(weights) => weights[ci],
+      None => batch::circuit_row_weight(circuit),
+    };
     rows = height
       .checked_mul(weight)
       .and_then(|w| rows.checked_add(w))
@@ -458,6 +518,7 @@ fn build_system_with_fri(
     device,
   )
   .with_stage_1_pinning(stage_1_pinning);
+  let config = apply_default_cuda_lde_storage(config, device);
   let (mut system, key) = System::new(config, inputs);
   // Tune lookup group sizes against the configured cost policy within the
   // blowup budget before exposing the system, compiling lookup plans, or
@@ -809,10 +870,20 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     device: Option<i32>,
   ) -> Result<Self, String> {
     let commitment = self.parameters.commitment();
+    let pinned = self.system.config.stage_1_pinning();
     if let Some(shape) = shape {
-      stark_key::security::check_with_shape(&commitment, &fri, shape)?;
+      stark_key::security::check_with_shape_for_pinning(
+        &commitment,
+        &fri,
+        shape,
+        pinned,
+      )?;
     } else {
-      stark_key::security::check_proved_preset(&commitment, &fri)?;
+      stark_key::security::check_proved_preset_for_pinning(
+        &commitment,
+        &fri,
+        pinned,
+      )?;
     }
     self.derive_prover_on_device(fri, device)
   }
@@ -837,14 +908,23 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       );
     }
     let gpu_lookup_only = device_lookups()?;
+    let pinned = self.system.config.stage_1_pinning();
+    let budget = pinned.then(|| {
+      stark_key::admission::row_budget_for_params(
+        &self.system.circuits,
+        commitment,
+        fri,
+      )
+    });
     let config = GoldilocksBlake3V6Config::with_device(
       commitment,
       fri,
       FriBatching::Tensor,
       device,
     )
-    .with_stage_1_pinning(self.system.config.stage_1_pinning())
-    .with_batch_row_budget(self.system.config.batch_row_budget());
+    .with_stage_1_pinning(pinned)
+    .with_batch_row_budget(budget);
+    let config = apply_default_cuda_lde_storage(config, device);
     let mut circuits = Vec::with_capacity(self.system.circuits.len());
     for (i, circuit) in self.system.circuits.iter().enumerate() {
       if circuit.preprocessed_height > 0 && circuit.preprocessed.is_none() {
@@ -869,7 +949,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     let (preprocessed_commit, preprocessed_data) = {
       let pcs = config.pcs();
       let mut prep_iter = self.system.circuits.iter().filter_map(|circuit| {
-        circuit.preprocessed.as_ref().map(|preprocessed| {
+        circuit.preprocessed.as_deref().map(|preprocessed| {
           let domain = pcs.natural_domain_for_degree(preprocessed.height());
           (domain, preprocessed.clone(), false)
         })
@@ -907,6 +987,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       plan: self.plan.clone(),
       preparation_identity: std::sync::Arc::new(()),
       system,
+      admission: std::sync::Arc::clone(&self.admission),
       key,
       names: self.names.clone(),
       tables: self.tables.clone(),
@@ -923,6 +1004,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       segmented_memory: self.segmented_memory,
       gpu_lookup_only,
       committed: true,
+      host_workspace_bytes: self.host_workspace_bytes,
+      host_ram_limit_bytes: self.host_ram_limit_bytes,
       #[cfg(feature = "cuda")]
       device: device.unwrap_or_else(|| {
         std::env::var("MULTI_STARK_CUDA_DEVICE")
@@ -1250,7 +1333,12 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     lookup_group_policy: LookupGroupPolicy,
   ) -> Result<Self, String> {
     if let Some(shape) = floor {
-      stark_key::security::check_with_shape(&commitment, &fri, shape)?;
+      stark_key::security::check_with_shape_for_pinning(
+        &commitment,
+        &fri,
+        shape,
+        stage_1_pinning,
+      )?;
     } else if commitment.cap_height != 0
       || !stark_key::security::LOG_BLOWUP_RANGE.contains(&commitment.log_blowup)
       || fri.num_queries == 0
@@ -1318,6 +1406,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         device,
       )
       .with_stage_1_pinning(stage_1_pinning);
+      let config = apply_default_cuda_lde_storage(config, device);
       let (mut system, key) = Self::compile_system_without_commit(
         config,
         inputs,
@@ -1370,6 +1459,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       plan,
       preparation_identity: std::sync::Arc::new(()),
       system,
+      admission: std::sync::Arc::new(std::sync::OnceLock::new()),
       key,
       names,
       tables,
@@ -1386,6 +1476,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       segmented_memory,
       gpu_lookup_only,
       committed: commit,
+      host_workspace_bytes: None,
+      host_ram_limit_bytes: None,
       #[cfg(feature = "cuda")]
       device: device.unwrap_or_else(|| {
         std::env::var("MULTI_STARK_CUDA_DEVICE")
@@ -1620,6 +1712,28 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   pub fn spill_dir(&self) -> Option<&std::path::Path> {
     self.system.config.spill_dir()
+  }
+
+  /// Bound prover-side host caches (`HostTraceCache`, batch-wide Stage-1
+  /// retained Merkle trees) against the caller's host workspace budget
+  /// (e.g. `HostBudget.workspace` respecting `--max-ram`).
+  pub fn set_host_workspace_bytes(&mut self, bytes: Option<u64>) {
+    self.host_workspace_bytes = bytes;
+  }
+
+  pub const fn host_workspace_bytes(&self) -> Option<u64> {
+    self.host_workspace_bytes
+  }
+
+  /// Record the process-wide host RAM limit (`--max-ram`) so adaptive prover
+  /// caches (such as Stage-1 retained Merkle trees) expand when live OS
+  /// `VmRSS` has headroom and throttle cleanly under memory pressure.
+  pub fn set_host_ram_limit_bytes(&mut self, bytes: Option<u64>) {
+    self.host_ram_limit_bytes = bytes;
+  }
+
+  pub const fn host_ram_limit_bytes(&self) -> Option<u64> {
+    self.host_ram_limit_bytes
   }
 
   pub const fn rom_layout(&self) -> RomLayout {
@@ -1975,9 +2089,22 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     Ok((active, degrees))
   }
 
+  /// Precomputed static admission metrics for this backend's immutable
+  /// `self.system.circuits` (computed at most once).
+  pub fn admission(&self) -> &batch::SystemAdmission {
+    self
+      .admission
+      .get_or_init(|| batch::analyze_system_admission(&self.system.circuits))
+  }
+
   /// [`check_system_shape`] of this backend's system.
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
-    check_system_shape(&self.system, active, degrees)
+    check_system_shape_with_weights(
+      &self.system,
+      Some(&self.admission().row_weights),
+      active,
+      degrees,
+    )
   }
 
   /// Prove an already prepared witness. A malformed witness may produce an
@@ -2290,8 +2417,9 @@ fn trace_shape_for(
   Ok((active, degrees))
 }
 
-fn check_shape_for(
+fn check_shape_for_with_weights(
   circuits: &[multi_stark::system::Circuit<Val>],
+  row_weights: Option<&[u64]>,
   max_log_degree: usize,
   min_log_degree: usize,
   active: &[bool],
@@ -2327,7 +2455,10 @@ fn check_shape_for(
     {
       return Err("fixed table height mismatch".into());
     }
-    let weight = batch::circuit_row_weight(circuit);
+    let weight = match row_weights {
+      Some(weights) => weights[ci],
+      None => batch::circuit_row_weight(circuit),
+    };
     rows = height
       .checked_mul(weight)
       .and_then(|w| rows.checked_add(w))

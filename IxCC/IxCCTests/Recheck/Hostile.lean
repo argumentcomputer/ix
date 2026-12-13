@@ -919,7 +919,11 @@ def retryLaterEnv (env0 : Env) : Env × Addr := Id.run do
 The first inline round lists `main` (callees `k`, `pi` and every `bᵢ`, each over
 2,100 nodes, which `main`'s walk copies past the walk's copy budget) and each
 `bᵢ` (callee `h`, 53 nodes). The re-run refuses the round, so without the retry
-the rounds end and nothing is inlined. Dropping `main` (`r'`) passes `Step.run`
+no inline round is taken at all: `produceOnce` never specialises `h` on its closure
+argument (non-recursive closure decisions are off in the first specialisation phase,
+`Specialize.Budgets.allowNonRecClosure`, and later ones take only callees over
+`Inline.Budgets.size` nodes), so no later phase enables a round either. Dropping
+`main` (`r'`) passes `Step.run`
 within `Anf.maxBackWork`, while shrinking `r'` β-reduces each `bᵢ`'s 61-node
 local function at the 32 applications the four inlined calls to `h` brought in,
 taking the whole program past `Anf.maxBackWork`, which `checkGlobalNodes`
@@ -954,6 +958,8 @@ def retryLater (a : Assert) : IO String := do
     let P0 ← IO.ofExcept (Anf.Pipeline.run { t0.cert with steps := t0.cert.steps.take 2 } lam)
     let r := Anf.Inline.produce cfg.budgets.inline P0
     expect a (!(Anf.Pipeline.Step.run p (.inline r) P0).isOk) "retryLater: the re-run accepts the first round"
+    expect a (Anf.Pipeline.takeRound { cfg.budgets with retryInline := false } P0 r).isNone
+      "retryLater: takeRound salvaged the rejected round with retry disabled"
     let r' := r.filter fun e => (Anf.Pipeline.Step.run p (.inline [e]) P0).isOk
     expect a (r'.length + 1 == r.length) s!"retryLater: the re-run refuses {r.length - r'.length} callers alone, expected one"
     match Anf.Pipeline.Step.run p (.inline r') P0 with

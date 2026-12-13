@@ -29,7 +29,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -45,19 +45,8 @@ jobs:
         run: |
           ixa_hash=$(git rev-parse \
             HEAD:lean-toolchain HEAD:lake-manifest.json \
-            HEAD:Aiur HEAD:IxVM HEAD:MultiStark | sha256sum | cut -d' ' -f1)
-          ixvmc_trees=(
-            HEAD:lean-toolchain HEAD:lake-manifest.json
-            HEAD:Ix HEAD:IxCK HEAD:IxCC HEAD:IxCCAiur HEAD:Aiur
-            HEAD:tools/formal-aiur.keys
-          )
-          if git cat-file -e HEAD:tools/ixvm-c.pin.json 2>/dev/null; then
-            ixvmc_trees+=(HEAD:tools/ixvm-c.pin.json)
-          fi
-          if git cat-file -e HEAD:tools/ixvm-c.certified-bindings.json 2>/dev/null; then
-            ixvmc_trees+=(HEAD:tools/ixvm-c.certified-bindings.json)
-          fi
-          ixvmc_hash=$(git rev-parse "${ixvmc_trees[@]}" | sha256sum | cut -d' ' -f1)
+            HEAD:Aiur HEAD:IxVM_A HEAD:MultiStark | sha256sum | cut -d' ' -f1)
+          ixvmc_hash=$(bash .github/actions/ensure-ixvm-c/cache-hash.sh)
           {
             echo "key=ixa-v2-${ixa_hash}"
             echo "ixvmc_key=ixvmc-v2-${ixvmc_hash}"
@@ -68,7 +57,7 @@ jobs:
           key: ${{ steps.ixa-key.outputs.ixvmc_key }}
       - name: Build IxTests, IxVMTests, ix and IxVM exporter
         run: |
-          lake build --wfail IxTests IxVMTests ix ixvm/ixvm
+          lake build --wfail IxTests IxVMTests ix ixvm_a/ixvm-a
           cargo build --release --locked -p ixvm -p stark-verifier -p ix-prover \
             --features aiur/parallel,ixvm/parallel,stark-verifier/parallel,ix-prover/parallel \
             --bin ixvm-proof --bin stark-verifier --bin ix-prover
@@ -84,7 +73,7 @@ jobs:
           OUT_DIR: ${{ runner.temp }}/ci-artifacts
         run: |
           mkdir -p "$OUT_DIR"
-          lake env IxVM/.lake/build/bin/ixvm export-claim-trace "$OUT_DIR/ixvm.ixa"
+          lake env IxVM_A/.lake/build/bin/ixvm-a export-claim-trace "$OUT_DIR/ixvm.ixa"
       - name: Compile Init+Std reference artifact for admission-hash-diff-initstd
         run: lake env .lake/build/bin/IxTests initstd-reference
       - name: Run ci:nightly host sweeps
@@ -164,7 +153,7 @@ jobs:
           path: |
             .lake
             Aiur/.lake
-            IxVM/.lake
+            IxVM_A/.lake
             MultiStark/.lake
             IxCC/.lake
             IxCCAiur/.lake
@@ -195,7 +184,7 @@ jobs:
           path: |
             .lake
             Aiur/.lake
-            IxVM/.lake
+            IxVM_A/.lake
             MultiStark/.lake
             IxCC/.lake
             IxCCAiur/.lake
@@ -205,3 +194,52 @@ jobs:
       # `formal-codegen --cuda` generates.
       - name: Build ix with the compiled CUDA trace writers
         run: IX_FORMAL_COMPILED_TRACE=1 lake build ix
+
+  # IX-40: Full-dependency kernel replay including Mathlib & toolchain `.olean`s
+  # over headline proof closures so cached dependency `.olean` files cannot hide
+  # unchecked declarations.
+  nightly-kernel-replay:
+    name: Nightly full-deps KernelReplay
+    runs-on: runs-on=${{ github.run_id }}-nightly-replay-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: runs-on/action@dfae4d98c5537a0dc7bbb7e6b9211f30ba240f6d # v2.4.0
+        with:
+          sccache: s3
+          sticky_cache: |
+            rust
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
+      - uses: $/.github/actions/setup-rust-toolchain
+        with:
+          codegen: portable
+          use-github-cache: "false"
+      - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
+        with:
+          auto-config: false
+          use-github-cache: false
+          use-mathlib-cache: true
+      - name: Build headline closure modules
+        run: |
+          lake build --wfail \
+            IxCK.Kernel.MainTheorem \
+            Ix.Cert.Security.ClosureManifest \
+            Ix.Cert.ProgramBridge.Audit \
+            Ix.Cert.Aggr.RecursionAudit \
+            Ix.Cert.MultiStark.Audit
+          # IxCCAiur enforces warningAsError locally. Its IxCC dependencies replay warnings.
+          lake -d IxCCAiur build \
+            IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
+      - name: Replay headline closures with --include-deps
+        run: |
+          lake env lean --run Scripts/KernelReplay.lean --include-deps --hash-oleans \
+            IxCK.Kernel.MainTheorem \
+            Ix.Cert.Security.ClosureManifest \
+            Ix.Cert.ProgramBridge.Audit \
+            Ix.Cert.Aggr.RecursionAudit \
+            Ix.Cert.MultiStark.Audit
+          lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean \
+            --self Scripts/KernelReplay.lean --include-deps --hash-oleans \
+            IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest

@@ -424,6 +424,32 @@ theorem lowerPlanFunctionsOrdered_preprocessed {F : Type} [Field F] [DecidableEq
       · rw [List.mem_singleton] at hc; subst hc; rfl
   · intro c hc; cases hc
 
+/-- The vectorized function circuits have no fixed trace. -/
+theorem lowerVectorizedPlanFunctionsOrdered_preprocessed {F : Type} [Field F] [DecidableEq F]
+    {source : Aiur.Circuit.System F} {id : String → Except String Nat} (callableId : String → Nat)
+    (vplan : Aiur.Optimized.Vectorize.VectorizedPlan source id) :
+    ∀ c ∈ Aiur.Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan,
+      c.preprocessed = {} := by
+  unfold Aiur.Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered
+  apply foldl_inv
+    (fun acc : List String × List (CircuitInput F) => ∀ c ∈ acc.2, c.preprocessed = {})
+  · rintro ⟨emitted, out⟩ chip hP
+    dsimp only at hP ⊢
+    split
+    · split
+      · exact hP
+      · intro c hc
+        rcases List.mem_append.mp hc with hc | hc
+        · exact hP c hc
+        · rw [List.mem_singleton] at hc; subst hc; rfl
+    · intro c hc
+      rcases List.mem_append.mp hc with hc | hc
+      · exact hP c hc
+      · rw [List.mem_singleton] at hc; subst hc
+        unfold Aiur.Optimized.Vectorize.lowerVectorizedChip
+        split <;> rfl
+  · intro c hc; cases hc
+
 /-! ## The rows of a fixed table -/
 
 /-- Appending chunks of the widths `Consec` lists ends at its last column. -/
@@ -682,6 +708,197 @@ theorem fixedTableSem_of_formalKey_natView {F : Type} (enc : F → Nat)
       source callableId (lowerPlanFunctionsOrdered callableId plan).length
       (lowerFixedTables (F := Fp) (fixedMapsOfBytecode bc) lb) := by
   have h := fixedTableSem_of_formalKey (b := natView enc bc) source
+    (by rwa [fixedMapsOfBytecode_natView]) hsys hshape
+    (by rwa [natView_functions_length])
+  rwa [fixedMapsOfBytecode_natView] at h
+
+/-- Vectorized companion of `fixedTableSem_of_formalKey`: the fixed traces of a Lean-computed
+vectorized key are the lowered fixed tables. -/
+theorem fixedTableSem_of_vectorizedFormalKey {params : KeyParams} {psrc : Aiur.Circuit.System Fp}
+    {id : String → Except String Nat} {callableId : String → Nat}
+    {vplan : Aiur.Optimized.Vectorize.VectorizedPlan psrc id} {b : Aiur.Execution.Bytecode Nat}
+    {romWidths : List Nat} {lb : Nat} {segmented : Bool} {romLayout : RomLayout} {key : Key}
+    {sys : System Goldilocks Digest} (source : Aiur.Circuit.System Fp)
+    (hkey : formalKeyOf params
+      (lowerVectorizedFullInputs callableId vplan (fixedMapsOfBytecode b) romWidths lb segmented
+        romLayout)
+      (Source.ofBytecode b).fixedTables = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hshape : (Source.ofBytecode b).shapeOk = true)
+    (hclaims : (Source.ofBytecode b).claimsCoveredB b.functions.length source callableId = true) :
+    FixedTableSem sys (FixedTables.fixedTrace sys (Source.ofBytecode b).fixedTables) source
+      callableId
+      (Aiur.Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length
+      (lowerFixedTables (F := Fp) (fixedMapsOfBytecode b) lb) := by
+  set s := Source.ofBytecode b with hs
+  set tables := s.fixedTables with htables
+  set fns := Aiur.Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan with hfns
+  set tbls := lowerFixedTables (F := Fp) (fixedMapsOfBytecode b) lb with htbls
+  set roms := lowerRomCircuitsWithLayout (F := Fp) romWidths segmented romLayout with hroms
+  have hinputs : lowerVectorizedFullInputs callableId vplan (fixedMapsOfBytecode b) romWidths lb
+      segmented romLayout = fns ++ tbls ++ roms := rfl
+  rw [hinputs] at hkey
+  intro i hi hpos
+  have hgroupsT : tbls = s.groups.toList.map fun g =>
+      FixedTables.lowerGroupCircuit lb (FixedTables.groupView b g) := by
+    rw [htbls, FixedTables.lowerFixedTables_eq, FixedTables.groupFixedMaps_fixedMapsOfBytecode,
+      List.map_map]
+    rfl
+  have hgi : i < s.groups.size := by
+    have := hi; rw [hgroupsT] at this; simpa using this
+  set g := s.groups[i] with hg
+  have hgmem : g ∈ s.groups := Array.getElem_mem hgi
+  have htbl_i : tbls[i] = FixedTables.lowerGroupCircuit lb (FixedTables.groupView b g) := by
+    simp only [hgroupsT, List.getElem_map, Array.getElem_toList, hg]
+  have hreal : s.rowCount g.1 ≠ 0 := by
+    intro hreal
+    rw [htbl_i] at hpos
+    simp [FixedTables.lowerGroupCircuit, FixedTables.groupView, ← hs, hreal, nextPow2] at hpos
+  obtain ⟨hprepShape, hlookups⟩ := FixedTables.lowerGroupCircuit_lookups (F := Fp) b lb hgmem hreal
+  have htabSize : tables.size = s.groups.size := by
+    simp [htables, FixedTables.Source.fixedTables_eq]
+  have hiT : i < tables.size := by omega
+  have htab_i : tables[i] = s.groupTable g := by
+    simp only [htables, FixedTables.Source.fixedTables_eq, Array.getElem_map, hg]
+  obtain ⟨htw, hth⟩ := s.groupTable_shape g
+  simp only [hreal, ↓reduceIte] at htw hth
+  have hks := formalKeyOf_shapes hkey
+  have hlenK : key.circuits.size = fns.length + tbls.length + roms.length := by
+    have := congrArg List.length hks
+    simp at this
+    omega
+  have hci : fns.length + i < key.circuits.size := by omega
+  have hkc : (key.circuits[fns.length + i].preprocessedWidth,
+      key.circuits[fns.length + i].preprocessedHeight) =
+      ((s.columns g.2).2, (s.rowCount g.1).nextPowerOfTwo) := by
+    have := congrArg (·[fns.length + i]?) hks
+    simp only [List.getElem?_map, Array.getElem?_toList, Array.getElem?_eq_getElem hci,
+      Option.map_some, List.append_assoc] at this
+    rw [List.getElem?_append_right (by omega), Nat.add_sub_cancel_left,
+      List.getElem?_append_left hi, List.getElem?_eq_getElem hi, htbl_i] at this
+    simp only [Option.map_some, Option.some.injEq, hprepShape] at this
+    exact this
+  simp only [Prod.mk.injEq] at hkc
+  obtain ⟨hkw, hkh⟩ := hkc
+  obtain ⟨hsc, hsi, -⟩ := toPinnedSystem_fields hsys
+  have hsi' : sys.preprocessedIndices = prepIndices key.circuits :=
+    hsi.trans (formalKeyOf_indices hkey)
+  have hsysc : sys.circuits.getD (fns.length + i) default =
+      key.circuits[fns.length + i].toCircuit := by
+    rw [hsc, Array.getD_eq_getD_getElem?, Array.getElem?_map, Array.getElem?_eq_getElem hci]
+    rfl
+  have hpow : 0 < (s.rowCount g.1).nextPowerOfTwo := Nat.pos_of_ne_zero (by
+    have := Nat.le_nextPowerOfTwo (s.rowCount g.1); omega)
+  have hq : ∀ j (hj : j < key.circuits.size),
+      (sys.preprocessedIndices.getD j none).isSome =
+        ((key.circuits.toList.getD j default).preprocessedHeight != 0) := by
+    intro j hj
+    rw [hsi', prepIndices_getD_isSome _ hj, List.getD_eq_getElem?_getD,
+      Array.getElem?_toList, Array.getElem?_eq_getElem hj, Option.getD_some]
+  have hsome : (sys.preprocessedIndices.getD (fns.length + i) none).isSome = true := by
+    rw [hq _ hci, List.getD_eq_getElem?_getD, Array.getElem?_toList,
+      Array.getElem?_eq_getElem hci, Option.getD_some, hkh]
+    simpa using hpow.ne'
+  have hcount : (List.range (fns.length + i)).countP
+      (fun j => (sys.preprocessedIndices.getD j none).isSome) =
+      (tables.toList.take i).countP (·.height != 0) := by
+    rw [List.countP_congr (q := fun j =>
+      (fun c : KeyCircuit => c.preprocessedHeight != 0) (key.circuits.toList.getD j default))
+      (fun j hj => by
+        rw [List.mem_range] at hj
+        rw [hq j (by omega)])]
+    refine (countP_range_getD key.circuits.toList default
+      (fun c : KeyCircuit => c.preprocessedHeight != 0) (by simp; omega)).trans ?_
+    have hh := congrArg (List.map Prod.snd) hks
+    simp only [List.map_map] at hh
+    have hcp : (key.circuits.toList.take (fns.length + i)).countP
+        (fun c : KeyCircuit => c.preprocessedHeight != 0) =
+        ((key.circuits.toList.map (Prod.snd ∘ fun kc : KeyCircuit =>
+          (kc.preprocessedWidth, kc.preprocessedHeight))).take (fns.length + i)).countP
+          (· != 0) := by
+      rw [← List.map_take, List.countP_map]; rfl
+    rw [hcp, hh, List.map_append, List.map_append, List.append_assoc,
+      List.take_append (l₁ := fns.map _), List.length_map, List.countP_append,
+      List.take_of_length_le (by simp), Nat.add_sub_cancel_left]
+    have hz : (fns.map (Prod.snd ∘ fun inp : CircuitInput Fp =>
+        (inp.preprocessed.width, inp.preprocessed.height))).countP (· != 0) = 0 := by
+      rw [List.countP_eq_zero]
+      intro x hx
+      obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hx
+      simp [lowerVectorizedPlanFunctionsOrdered_preprocessed callableId vplan c hc]
+    rw [hz, Nat.zero_add, List.take_append_of_le_length (by simp; omega)]
+    have hshapeL := FixedTables.lowerFixedTables_shape (F := Fp) b lb
+    have hT := congrArg (List.map Prod.snd) hshapeL
+    simp only [List.map_map] at hT
+    rw [show (tbls.map (Prod.snd ∘ fun inp : CircuitInput Fp =>
+        (inp.preprocessed.width, inp.preprocessed.height))) =
+        tables.toList.map (Prod.snd ∘ fun t : FixedTables.Table => (t.width, t.height)) from hT,
+      ← List.map_take, List.countP_map]
+    rfl
+  have hrows : CertiFri.Exec.Stark.fixedRows (FixedTables.fixedTrace sys tables) (fns.length + i) =
+      tables[i].rows := by
+    have hci' : fns.length + i < sys.circuits.size := by rw [hsc, Array.size_map]; exact hci
+    rw [fixedTrace_eq]
+    unfold CertiFri.Exec.Stark.fixedRows
+    rw [Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map,
+      List.getElem?_range hci', Option.map_some, Option.getD_some]
+    simp only [hsome, ↓reduceIte]
+    rw [hcount, Array.getD_eq_getD_getElem?]
+    have hpi : (tables.toList[i]'(by simpa using hiT)).height != 0 := by
+      simp only [Array.getElem_toList, htab_i, hth]
+      simpa using hpow.ne'
+    have hf := getElem?_filter_countP (fun t : FixedTables.Table => t.height != 0) tables.toList i
+      (by simpa using hiT) hpi
+    rw [← Array.getElem?_toList, Array.toList_filter, hf, Option.getD_some,
+      Array.getElem_toList]
+  have hkh' : (sys.circuits.getD (fns.length + i) default).preprocessedHeight =
+      (s.rowCount g.1).nextPowerOfTwo := by
+    rw [hsysc]; exact hkh
+  have hkw' : (sys.circuits.getD (fns.length + i) default).preprocessedWidth =
+      (s.columns g.2).2 := by
+    rw [hsysc]; exact hkw
+  have hord : ((Goldilocks.order : Nat) : Fp) = 0 := ZMod.natCast_self Goldilocks.order
+  refine ⟨hsome, hkh' ▸ hpow, ?_⟩
+  intro tr htr hprep r hr l hl
+  rw [hkh'] at htr
+  have hr' : r < (s.rowCount g.1).nextPowerOfTwo := htr ▸ hr
+  have hsize := Source.groupTable_row_size hshape hgmem hreal hr'
+  have hcells : ∀ j, tr.prepRow r j = ((s.groupTable g).cell r j : Fp) := by
+    intro j
+    rw [hprep r hr]
+    unfold fixedRowFp
+    rw [hrows, htab_i, hkw', ← htw]
+    exact row_read_eq_cell _ (by rw [hsize, htw]) j
+  rw [htbl_i, hlookups] at hl
+  obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hl
+  rw [FixedTables.fixedLookup_eval s _ hshape hord hgmem hreal tr hr' hcells hx]
+  have hmi : x.1 ∈ g.2 := by
+    have := List.mem_zipIdx_iff_getElem?.mp hx
+    exact Array.mem_toList_iff.mp (List.mem_of_getElem? this)
+  obtain ⟨hmiLt, hmiRows⟩ := s.groups_mem hgmem hmi
+  exact (Source.claimsCoveredB_spec hclaims) x.1 hmiLt _ (by rw [hmiRows]; split <;> omega)
+
+/-- `fixedTableSem_of_vectorizedFormalKey` for a bytecode program `bc` over a field, its fixed
+tables read through `enc` (`natView`). -/
+theorem fixedTableSem_of_vectorizedFormalKey_natView {F : Type} (enc : F → Nat)
+    (bc : Aiur.Execution.Bytecode F) {params : KeyParams} {psrc : Aiur.Circuit.System Fp}
+    {id : String → Except String Nat} {callableId : String → Nat}
+    {vplan : Aiur.Optimized.Vectorize.VectorizedPlan psrc id}
+    {romWidths : List Nat} {lb : Nat} {segmented : Bool} {romLayout : RomLayout} {key : Key}
+    {sys : System Goldilocks Digest} (source : Aiur.Circuit.System Fp)
+    (hkey : formalKeyOf params
+      (lowerVectorizedFullInputs callableId vplan (fixedMapsOfBytecode bc) romWidths lb segmented
+        romLayout)
+      (Source.ofBytecode (natView enc bc)).fixedTables = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hshape : (Source.ofBytecode (natView enc bc)).shapeOk = true)
+    (hclaims : (Source.ofBytecode (natView enc bc)).claimsCoveredB bc.functions.length source
+      callableId = true) :
+    FixedTableSem sys (FixedTables.fixedTrace sys (Source.ofBytecode (natView enc bc)).fixedTables)
+      source callableId
+      (Aiur.Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length
+      (lowerFixedTables (F := Fp) (fixedMapsOfBytecode bc) lb) := by
+  have h := fixedTableSem_of_vectorizedFormalKey (b := natView enc bc) source
     (by rwa [fixedMapsOfBytecode_natView]) hsys hshape
     (by rwa [natView_functions_length])
   rwa [fixedMapsOfBytecode_natView] at h

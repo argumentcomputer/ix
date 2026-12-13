@@ -632,28 +632,28 @@ theorem decodeTagN4_encodeTagN4 {flag v : Nat} (hf : flag < 16) (hv : v < natLim
 
 section CodecPrimBodies
 
-private def mulE (a b : Expr) : Expr := .binary .mul a b
-private def u8ToF (e : Expr) : Expr := callE "UInt8::to_field" [e]
+def mulE (a b : Expr) : Expr := .binary .mul a b
+def u8ToF (e : Expr) : Expr := callE "UInt8::to_field" [e]
 
-private def listNilE (byteTy : Lower.Ty) : Expr :=
+def listNilE (byteTy : Lower.Ty) : Expr :=
   .store (.construct "Lists::Node" (some [byteTy]) "Nil" [])
 
-private def listConsE (byteTy : Lower.Ty) (hd tl : Expr) : Expr :=
+def listConsE (byteTy : Lower.Ty) (hd tl : Expr) : Expr :=
   .store (.construct "Lists::Node" (some [byteTy]) "Cons" [hd, tl])
 
-private def listNilP (byteTy : Lower.Ty) : Pat :=
+def listNilP (byteTy : Lower.Ty) : Pat :=
   .construct (.named "Lists::Node" [byteTy]) "Nil" []
 
-private def listConsP (byteTy : Lower.Ty) (hd tl : String) : Pat :=
+def listConsP (byteTy : Lower.Ty) (hd tl : String) : Pat :=
   .construct (.named "Lists::Node" [byteTy]) "Cons" [.bind hd, .bind tl]
 
 /-- Chain `Cons` allocations from a list of `UInt8::U8` variable names onto `tail`. -/
-private def consVarsE (byteTy : Lower.Ty) : List String → Expr → Expr
+def consVarsE (byteTy : Lower.Ty) : List String → Expr → Expr
   | [], tail => tail
   | b :: more, tail => listConsE byteTy (vE b) (consVarsE byteTy more tail)
 
 /-- Pop one byte from stream expression `cur`, jumping to `failExpr` on `Nil`. -/
-private def popOneE (byteTy : Lower.Ty) (cur : Expr) (bVar rVar : String)
+def popOneE (byteTy : Lower.Ty) (cur : Expr) (bVar rVar : String)
     (failExpr contExpr : Expr) : Expr :=
   matchE (.load cur)
     [(listNilP byteTy, failExpr),
@@ -661,7 +661,7 @@ private def popOneE (byteTy : Lower.Ty) (cur : Expr) (bVar rVar : String)
 
 /-- Pop `k` bytes (`bVars`) sequentially from `cur`, binding the final tail to `restVar`,
 or returning `failExpr` on EOF at any position. -/
-private def popBytesE (byteTy : Lower.Ty) (failExpr : Expr) :
+def popBytesE (byteTy : Lower.Ty) (failExpr : Expr) :
     List String → Expr → String → Expr → Expr
   | [], cur, restVar, cont => letE restVar cur cont
   | [bVar], cur, restVar, cont =>
@@ -672,33 +672,33 @@ private def popBytesE (byteTy : Lower.Ty) (failExpr : Expr) :
       (popBytesE byteTy failExpr (b2 :: more) (vE rTmp) restVar cont)
 
 /-- Linear pack of 2 `Field` expressions `b0 + 256*b1`. -/
-private def pack2F (b0 b1 : Expr) : Expr :=
+def pack2F (b0 b1 : Expr) : Expr :=
   addE b0 (mulE (litE 256) b1)
 
 /-- Linear pack of 3 `Field` expressions `b0 + 256*b1 + 65536*b2`. -/
-private def pack3F (b0 b1 b2 : Expr) : Expr :=
+def pack3F (b0 b1 b2 : Expr) : Expr :=
   addE (pack2F b0 b1) (mulE (litE 65536) b2)
 
 /-- Linear pack of 4 `Field` expressions `b0 + 256*b1 + 65536*b2 + 16777216*b3`. -/
-private def pack4F (b0 b1 b2 b3 : Expr) : Expr :=
+def pack4F (b0 b1 b2 b3 : Expr) : Expr :=
   addE (pack3F b0 b1 b2) (mulE (litE 16777216) b3)
 
 /-- Linear pack of 7 `Field` expressions into one `< 2^56` `Field`. -/
-private def pack7F (b0 b1 b2 b3 b4 b5 b6 : Expr) : Expr :=
+def pack7F (b0 b1 b2 b3 b4 b5 b6 : Expr) : Expr :=
   addE (addE (addE (pack4F b0 b1 b2 b3)
     (mulE (litE 4294967296) b4))
     (mulE (litE 1099511627776) b5))
     (mulE (litE 281474976710656) b6)
 
 /-- Sum of `Field` expressions (`0` for empty). -/
-private def sumExprs : List Expr → Expr
+def sumExprs : List Expr → Expr
   | [] => litE 0
   | [x] => x
   | x :: xs => addE x (sumExprs xs)
 
 /-- Hint + range-check 7 LE bytes of `valExpr < 2^56` (binding `u0..u7 : U8` and `h0..h7 : Field`,
 asserting `h7 = 0` and `pack7F h0..h6 = valExpr`). -/
-private def decompose56E (valExpr : Expr) (msgZero msgRec : String) (cont : Expr) : Expr :=
+def decompose56E (valExpr : Expr) (msgZero msgRec : String) (cont : Expr) : Expr :=
   .letValue (.array [.bind "h0", .bind "h1", .bind "h2", .bind "h3",
                      .bind "h4", .bind "h5", .bind "h6", .bind "h7"])
     (.hint (.array .field 8) valExpr "bytes_le") <|

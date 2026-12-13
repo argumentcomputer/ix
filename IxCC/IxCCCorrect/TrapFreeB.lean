@@ -370,7 +370,7 @@ theorem neverTraps_of_verifyExeBytesGroundedBytes {bytes : ByteArray}
     (V : Type u) [Ix.Kernel.SetTheory V] :
     NeverTraps limits bytes vg.verified := by
   obtain ⟨-, hkind, payloadBytes, _payload, envBytes, hints, rc, inp, a, r0, ids, _ann, inpExe,
-    ce, hext, -, -, hing, henv, -, hrep, hbuild, hchk, -, hr0, hids, -, htf, -⟩ :=
+    ce, hext, -, -, -, hing, henv, -, hrep, hbuild, hchk, -, hr0, hids, -, htf, -⟩ :=
     Exe.Cert.verifyExeBytesGroundedBytes_sound h
   refine ⟨payloadBytes, ce.checked.bytes, envBytes, hints, inp, a, hext, hchk, hing, henv,
     .inr ⟨hkind, ⟨inpExe, ce, hbuild, rfl⟩, ⟨rc, hrep⟩, ?_⟩⟩

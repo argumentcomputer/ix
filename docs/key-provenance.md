@@ -78,12 +78,12 @@ under exactly these facts, none of them proved in the kernel:
 The first two rows hold whenever `tools/formal-aiur.keys` matches the current key layout and
 programs (`lake env lean --run Scripts/CheckFormalKeys.lean` passes). In Release `0.5.0`,
 `tools/formal-aiur.keys` is pinned for Protocol `v6` key layout v7 and the K-lane-weighted
-MultiStark circuits (`ixvm`, `verifier`, `aggregation`, plus the six `1 compiled-trace-v1`
+MultiStark circuits (`ixvm-a`, `ixvm-c`, `verifier`, `aggregation`, plus the six `1 compiled-trace-v1`
 Endpoint 1 shrinker pins).
 
 The Lean side of the gate is
 `lake env lean --run Tests/Ix/KeyParity.lean pins tools/formal-aiur.keys`. For one program,
-use `… source <ixvm|verifier|aggregation> [rust.key]`, or compare a package against a Rust key
+use `… source <ixvm-a|verifier|aggregation> [rust.key]`, or compare a package against a Rust key
 with `… ixa <pkg.ixa> <rust.key>`.
 
 The Rust key builder is outside the boundary: its output is used only after its digest equals
@@ -101,11 +101,14 @@ the digest of the Lean key. A Rust key that differs from the Lean key in any byt
   `--outer-meta-digest` (both digests required without `--dev-keys` for file paths; 64-hex store
   addresses self-authenticate), checked live by `OuterCompact.outerAcceptsStrict`,
   `OuterCompact.outerKeyChecksPinnedVk`, `OuterCompact.outerClaimOkTiling2Checked`, and
-  `FormalAggregate.validateOuterInputs`.
-- **Compiled IxVM (`ixvm-c`):** No `ixvm-c` line is committed in `tools/formal-aiur.keys` yet;
-  production callers verifying compiled IxVM artifacts pass explicit `--ixvm-compiled-digest` /
-  `--ixvm-compiled-vk-digest` (plus `--ixvm-compiled-pin` and `--ixvm-compiled-entry` on pure-Lean
-  `--aggregate` verification) unless `--dev-keys` is given.
+  `FormalAggregate.validateOuterInputs`. No `lean-tiling2-v1` ladder is pinned in
+  `tools/formal-aiur.keys` yet (`tools/ep1-tiling2/manifest.json` currently has `"hops": 0`), so
+  proving/verifying `lean-tiling2-v1` ladders requires `--dev-keys` or explicit
+  `--outer-vk-digest` / `--outer-meta-digest` flags until the final ladder is frozen and pinned.
+- **Compiled IxVM** uses `ixvm-c` for the artifact digest, key digest and entry index,
+  and `ixvm-c-pin` for the sidecar digest. The fixed-key aggregator has its own
+  `aggregation-c` entry. These commitments authenticate the selected bytes. They
+  do not supply proofs of the hand-bound chip specifications.
 
 ## Consuming the predicate
 

@@ -77,6 +77,17 @@ theorem natOpResult_good (hpre : P.Pre) (c : Key md) (a b : Nat) :
         | (subst he; split <;> first | trivial | exact ht | exact hf)
   · simp [natOpResult] at he
 
+theorem natOpResultExec_good (hpre : P.Pre) (c : Key md) (a b : Nat) :
+    ∀ e ∈ natOpResultExec c a b, e.Good P := fun e he =>
+  natOpResult_good hpre c a b e (natOpResultExec_sound he)
+
+theorem natOpResultExec_map (c : Key md) (a b : Nat) :
+    natOpResultExec (c.map f) a b = (natOpResultExec c a b).map (Expr.mapKeys f) := by
+  unfold natOpResultExec
+  simp only [apply_ite (Option.map (Expr.mapKeys f)), Option.map_none, ← natOpResult_map]
+  rcases c with i | r | ⟨k, d⟩ <;>
+    simp [Key.map, natPowName, natShiftLeftName, roleKey]
+
 @[simp] theorem mem_natOpWfNames_map (k : Key md) :
     k.map f ∈ (natOpWfNames (md := md')) ↔ k ∈ (natOpWfNames (md := md)) := by
   simp [natOpWfNames]
@@ -125,7 +136,7 @@ theorem reduceNat_sim (hE : EnvRelG P f L env env') (hr : CoreSim P f r r') (d :
         rw [rawNatLit?_mapKeys]
         cases rawNatLit? w₂ with
         | none => exact SimE.pure' (fun _ h => nomatch h) rfl
-        | some n₂ => exact SimE.pure' (natOpResult_good hE.pre c n₁ n₂) (natOpResult_map c n₁ n₂)
+        | some n₂ => exact SimE.pure' (natOpResultExec_good hE.pre c n₁ n₂) (natOpResultExec_map c n₁ n₂)
     · refine SimE.ite (by simp [natLitSupported_ren hE]) (fun _ => ?_) (fun _ => ?_)
       · refine SimE.bind (hr.whnf d a ha) (fun w _ => ?_)
         rw [rawNatLit?_mapKeys]

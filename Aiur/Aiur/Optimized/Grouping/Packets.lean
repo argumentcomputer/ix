@@ -444,12 +444,39 @@ theorem PacketCheck.sound {g : Layout F} {cs : List (Polynomial F)} {slotMap : A
       have hB : bucketOf slotMap required.length s = [] := bucketOf_empty_of_ge hbound' hge
       simp [hB, Layout.slot, List.getElem?_eq_none hge, word, Scalar.Circuit.ArithExpr.denote]
 
+/-- Padding silence check for a grouped layout: when the entire row is inactive
+(`activation = 0`), every send enable must vanish under `left`. Neither
+`receive` nor send arguments need to vanish because `(1 - activation) * mult = 0`
+and `enable = 0` already silence their LogUp contributions — matching ungrouped
+`Activation.compile` and allowing selector-free 1-member `C2` compaction (`U4c`). -/
+def PaddingCheck (g : Layout F) (left : Nat → Polynomial F) : Prop :=
+  ∀ s ∈ List.range g.sends.length, ((g.slot s).enable.subst left).Identical (.const 0)
+
+instance (g : Layout F) (left : Nat → Polynomial F) : Decidable (PaddingCheck g left) := by
+  unfold PaddingCheck; infer_instance
+
+def paddingCheckDecidableFast (g : Layout F) (left leftF : Nat → Polynomial F)
+    (hleft : ∀ v, leftF v = (left v).simplify) : Decidable (PaddingCheck g left) := by
+  apply decidable_of_iff (∀ s ∈ List.range g.sends.length,
+    substSimpPre leftF (g.slot s).enable = .const 0)
+  unfold PaddingCheck
+  simp only [substSimpPre_eq_zero hleft]
+
+theorem PaddingCheck.sound {g : Layout F} {left : Nat → Polynomial F}
+    (checked : PaddingCheck g left) (a : Nat → F) (s : Nat) :
+    (g.slot s).enable.denote (fun v => (left v).denote a) = 0 := by
+  by_cases hs : s < g.sends.length
+  · simpa only [Polynomial.denote_subst, Scalar.Circuit.ArithExpr.denote] using
+      (checked s (List.mem_range.mpr hs)).denote a
+  · have hge : g.sends.length ≤ s := Nat.not_lt.mp hs
+    simp [Layout.slot, List.getElem?_eq_none hge, Scalar.Circuit.ArithExpr.denote]
+
 structure Checked (sources : List (Chip F)) (id : String → Except String Nat) where
   layout : Layout F
   certificate : Certificate sources layout
   finite : layout.FiniteCertificate
   packets : ∀ m ∈ layout.members, m.PacketCertificate id layout
-  padding : PacketCheck layout [] #[] (layout.back none) [] [] (fun v => .var v)
+  padding : PaddingCheck layout (layout.back none)
 
 /-- Failure rejects the candidate; the heuristic cannot export an uncertified
 layout. All proposition decisions below are finite structural checks. -/
@@ -459,11 +486,10 @@ def certify (sources : List (Chip F)) (id : String → Except String Nat) (g : L
     if h : Certificate sources g then
       if hp : ∀ m ∈ g.members, m.PacketCertificate id g then
         let backNoneMap := g.backSimpMap none
-        letI : Decidable (PacketCheck g [] #[] (g.back none) [] [] (fun v => .var v)) :=
-          packetCheckDecidableFast g [] #[] (g.back none) [] [] (fun v => .var v)
-            (fun v => backNoneMap.getD v (.var v)) (fun v => .var v)
-            (g.backSimpMap_eq none) (fun _ => rfl)
-        if hz : PacketCheck g [] #[] (g.back none) [] [] (fun v => .var v) then
+        letI : Decidable (PaddingCheck g (g.back none)) :=
+          paddingCheckDecidableFast g (g.back none)
+            (fun v => backNoneMap.getD v (.var v)) (g.backSimpMap_eq none)
+        if hz : PaddingCheck g (g.back none) then
           return ⟨g, h, hf, hp, hz⟩
         else throw s!"group {g.name}: padding packet certificate failed"
       else throw s!"group {g.name}: encoded packet certificate failed"
@@ -541,16 +567,16 @@ theorem Checked.packet_complete (checked : Checked sources id) (m : Member F)
 
 theorem Checked.padding_sound (checked : Checked sources id) (a : Nat → F)
     (valid : Satisfies checked.layout.constraints a) (off : checked.layout.activation.denote a = 0) :
-    SamePackets checked.layout #[] a [] [] (fun _ => 0) := by
+    ∀ s, (checked.layout.slot s).enable.denote a = 0 := by
   have selectors := checked.layout.off checked.certificate.shapes a valid off
   have back := checked.layout.back_sound checked.certificate.shapes a valid none selectors
-  have h := checked.padding.sound a (fun _ hmem => by cases hmem)
-  simpa [SamePackets, bucketOf, back, word, lookupAt, Scalar.Circuit.ArithExpr.denote] using h
+  intro s
+  simpa only [back] using checked.padding.sound a s
 
 theorem Checked.zero_padding (checked : Checked sources id) :
     Satisfies checked.layout.constraints (fun _ => 0) ∧
       checked.layout.activation.denote (fun _ => 0) = 0 ∧
-      SamePackets checked.layout #[] (fun _ => 0) [] [] (fun _ => 0) := by
+      ∀ s, (checked.layout.slot s).enable.denote (fun _ => 0) = 0 := by
   have valid := checked.certificate.zero_constraints
   have off : checked.layout.activation.denote (fun _ => 0) = 0 := by
     simp [Layout.activation, sum_denote, Function.comp_def, Scalar.Circuit.ArithExpr.denote]

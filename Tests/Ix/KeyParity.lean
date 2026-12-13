@@ -1,4 +1,4 @@
-import Ix.FormalKeyLean
+import Ix.Prover.KeyLean
 import Ix.Address.Pure
 import Ix.Cert.MultiStark.ConsumerKeyCheck
 import Ix.Cert.ProgramBridge.MultiStarkKeys
@@ -12,9 +12,9 @@ group size, the constraint degree, the lookup prefix, the node count and the fir
 the constraint roots and the lookups.
 
 ```
-key-parity source <ixvm|verifier|aggregation> [<rust.key>]
+key-parity source <ixvm-a|verifier|aggregation> [<rust.key>]
 key-parity ixa <package.ixa> <rust.key>
-key-parity bounds [<ixvm|verifier|aggregation>…]
+key-parity bounds [<ixvm-a|verifier|aggregation>…]
 key-parity digest <key.bin>…
 key-parity export-lean <dir> [<program>…]
 key-parity keycheck <program> <key.bin> <source.bin>
@@ -158,10 +158,35 @@ def compare (names : Array String) (lean : Key) (rustBytes : ByteArray) : IO Boo
 private def isLowerHex64 (s : String) : Bool :=
   s.length == 64 && s.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
 
+/-- Parse and validate all `shrinker <mode> <profile> <hops> <lowering> <64-hex>` lines from a
+pin file (`tools/formal-aiur.keys`), rejecting malformed or duplicate entries (`IX-3`). -/
+def pinnedShrinkerKeys (text : String) : Except String (List ((String × String × Nat × String) × String)) := do
+  let mut out : List ((String × String × Nat × String) × String) := []
+  for raw in text.splitOn "\n" do
+    let line := raw.trimAscii.toString
+    if !line.startsWith "shrinker " then continue
+    match line.splitOn " " with
+    | ["shrinker", mode, profile, hopsStr, lowering, digest] =>
+      unless mode == "stark" || mode == "stark-zk" do
+        throw s!"malformed shrinker pin mode in `{line}`"
+      unless profile == "balanced" || profile == "fast" || profile == "compact" do
+        throw s!"malformed shrinker pin profile in `{line}`"
+      let some hops := hopsStr.toNat?
+        | throw s!"malformed shrinker pin hop count in `{line}`"
+      unless isLowerHex64 digest do
+        throw s!"malformed shrinker pin digest in `{line}`"
+      let k := (mode, profile, hops, lowering)
+      if out.any fun (k', _) => k' == k then
+        throw s!"duplicate shrinker pin for {mode} {profile} {hops} {lowering}"
+      out := out ++ [(k, digest)]
+    | _ => throw s!"malformed shrinker pin line `{line}`"
+  return out
+
 /-- The pinned key digest of each program of a pin file (`tools/formal-aiur.keys`): the third
-word of its `<program> <identity> <key> [<entry>]` line. Validates `ixvm-c` lines strictly
-(`ixvm-c <64-lower-hex-id> <64-lower-hex-vk> <entry-nat>`, at most once). -/
+word of its `<program> <identity> <key> [<entry>]` line. Validates `ixvm-c` and `shrinker` lines
+strictly. -/
 def pinnedKeys (text : String) : Except String (List (String × String)) := do
+  let _ ← pinnedShrinkerKeys text
   let mut out : List (String × String) := []
   let mut seen : List String := []
   for raw in text.splitOn "\n" do
@@ -221,7 +246,7 @@ def pinnedKeys (text : String) : Except String (List (String × String)) := do
   return out
 
 def programOf : String → Option Program
-  | "ixvm" => some .ixvm
+  | "ixvm-a" => some .ixvm
   | "verifier" => some .verifier
   | "aggregation" => some .aggregation
   | _ => none
@@ -254,11 +279,11 @@ def run : List String → IO UInt32
     let (names, key) ← timed "key" (force fun _ => p.sourceKey)
     IO.eprintln s!"[key-parity] total: {(← IO.monoMsNow) - t0} ms"
     -- `formalKeyOfCert_fixedTableSem_of_isSome` takes this check as its runnable hypothesis.
-    if prog == "ixvm" then
+    if prog == "ixvm-a" then
       let committed := key.preprocessedCommit.isSome
-      IO.println s!"ixvm key preprocessedCommit.isSome: {committed}"
+      IO.println s!"ixvm-a key preprocessedCommit.isSome: {committed}"
       unless committed do
-        IO.eprintln "the IxVM key commits to no fixed trace"
+        IO.eprintln "the IxVM-A key commits to no fixed trace"
         return 1
     match rest with
     | [rustKey] =>
@@ -270,7 +295,7 @@ def run : List String → IO UInt32
       return 0
   | "pins" :: pinFile :: progs => do
     let pins ← IO.ofExcept (pinnedKeys (← IO.FS.readFile pinFile))
-    let progs := if progs.isEmpty then ["ixvm", "verifier", "aggregation"] else progs
+    let progs := if progs.isEmpty then ["ixvm-a", "verifier", "aggregation"] else progs
     let mut failed := false
     for prog in progs do
       let some p := programOf prog | IO.eprintln s!"unknown program {prog}"; return 2
@@ -287,7 +312,7 @@ def run : List String → IO UInt32
         failed := true
     return if failed then 1 else 0
   | "export-lean" :: dir :: progs => do
-    let progs := if progs.isEmpty then ["ixvm", "verifier", "aggregation"] else progs
+    let progs := if progs.isEmpty then ["ixvm-a", "verifier", "aggregation"] else progs
     IO.FS.createDirAll dir
     for prog in progs do
       let some p := programOf prog | IO.eprintln s!"unknown program {prog}"; return 2
@@ -324,7 +349,7 @@ def run : List String → IO UInt32
       IO.println s!"{file}: {bytes.size} bytes, blake3 {keyDigest bytes}, decodes {decoded}"
     return 0
   | "bounds" :: progs => do
-    let progs := if progs.isEmpty then ["ixvm", "verifier", "aggregation"] else progs
+    let progs := if progs.isEmpty then ["ixvm-a", "verifier", "aggregation"] else progs
     let mut failed := false
     for prog in progs do
       let some p := programOf prog | IO.eprintln s!"unknown program {prog}"; return 2
@@ -403,7 +428,7 @@ def run : List String → IO UInt32
     let ok ← compare (inputs.inputs.map (·.name)).toArray key (← IO.FS.readBinFile rustKey)
     return if ok then 0 else 1
   | _ => do
-    IO.eprintln "usage: key-parity source <ixvm|verifier|aggregation> [<rust.key>] | \
+    IO.eprintln "usage: key-parity source <ixvm-a|verifier|aggregation> [<rust.key>] | \
       key-parity ixa <package.ixa> <rust.key> | key-parity bounds [<program>…]"
     return 2
 

@@ -68,6 +68,10 @@ def borrowInDo (@[unique] owner : Nat) : Id Nat := do
   return v + 1
 ```
 
+The proved `ModeSafe` property refers to executions of the reference
+evaluator `runR` under the hypotheses of `IxCK.Resource.Proof.checkSound`.
+It gives no resource guarantee for generated machine code.
+
 Two things are in this repository:
 
 * **The model and its statement** (`IxCK/Resource/`, a library of the `IxCK`
@@ -144,7 +148,7 @@ soundness deliverables:
   mode-safe);
 * `IxCK.Resource.Proof.readsRespectErasure : ReadsRespectErasure` (accepted
   erased bindings and fields are never read);
-* `IxCK.Resource.Proof.checkSound : ∀ KernelRead, (∀ env s, KernelRead env s → RolesDisjointFromInductives s) → CheckSound KernelRead`
+* `IxCK.Resource.Proof.checkSound : ∀ KernelRead, CheckSound KernelRead`
   (checker acceptance implies `ModeSafe`).
 
 `IxCK/Resource/Audit.lean` fences the entire `IxCK.Resource.Proof` subtree and

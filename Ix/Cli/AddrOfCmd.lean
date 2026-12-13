@@ -45,6 +45,7 @@ def runAddrOfCmd (p : Cli.Parsed) : IO UInt32 := do
       | none =>
         IO.eprintln s!"error: {name} not found in {path}"; return 1
       | some addr =>
+        IO.eprintln s!"note: name taken from {path}, not authenticated (proof claims bind the anonymous content address only)"
         IO.println (toString addr); return 0
   | none =>
     let env ← get_env!

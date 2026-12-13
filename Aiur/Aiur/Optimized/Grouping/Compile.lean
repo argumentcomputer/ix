@@ -135,11 +135,13 @@ def selectArgument (selector : Nat) (privateCols : List Nat) (p : Polynomial F) 
   selectArgumentSet selector (Std.HashSet.ofList privateCols) p
 
 def privateColumns (source : Chip F) (selector : Nat)
-    (lookupArgs : List (Polynomial F) := []) (maxConstraintDegree : Nat := 3) :
+    (lookupArgs : List (Polynomial F) := []) (maxConstraintDegree : Nat := 3)
+    (allowDeg2Enables : Bool := false) :
     Except String (List Nat) := do
   let quiet := source.sends.map (·.enable) ++ source.memory.map (·.enable)
+  let quietReq := if allowDeg2Enables then quiet.filter (·.degree ≥ 2) else quiet
   let threshold := maxConstraintDegree - 1
-  let required := source.constraints.filter (·.degree > threshold) ++ quiet
+  let required := source.constraints.filter (·.degree > threshold) ++ quietReq
   let mut columns : List Nat := [selector]
   let mut colSet : Std.HashSet Nat := ({} : Std.HashSet Nat).insert selector
   let mut terms : Array (List Nat) := #[]
@@ -252,13 +254,33 @@ private def minChannelKey (id : String → Except String Nat) (origin : Chip F) 
         if cand.1 < best.1 || (cand.1 == best.1 && cand.2 < best.2) then cand else best)
         (lookupChannelKey id origin k)
 
+/-- True when `p` is a subtraction-free affine sum of witness variables (or `0`),
+so scaling it by a multi-unit channel tag (`ROM = 2`) inside a compacted `C2`
+bucket cannot produce negative `-2 * b` channel-tag terms or nonlinear `args[0]`
+expressions that defeat `AdmissionSpec`'s static `MEMSEG = 16` bound check. -/
+private def isPosVarSum : Polynomial F → Bool
+  | .const c => c == 0
+  | .var _ => true
+  | .add a b => isPosVarSum a && isPosVarSum b
+  | .sub _ _ | .mul _ _ => false
+
+/-- True when `p` is affine (degree `≤ 1`), ensuring `args[0]` of a compacted
+`C2` bucket remains affine so clique-based channel upper bounds apply across
+arbitrarily large grouped circuits. -/
+private def isAffinePoly : Polynomial F → Bool
+  | .const _ | .var _ => true
+  | .add a b | .sub a b => isAffinePoly a && isAffinePoly b
+  | .mul (.const _) b | .mul b (.const _) => isAffinePoly b
+  | .mul _ _ => false
+
 /-- Build intra-chip mutually-exclusive raw-packet buckets (`C2`) for one member.
 Returns a partition of `List.range origRequired.length` where every bucket is
 sorted in ascending index order. Deg-1-only buckets that would rise to deg-2
 only merge when `bucket.length ≥ 3` (so `retune` `g=4→2` strictly wins), while
 deg-2 buckets (or merges staying deg ≤ 1) merge freely (`≥ 2`). -/
 private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privSet : Std.HashSet Nat)
-    (origRequired actRequired : List (Lookup F)) (optimizeLookups : Bool) :
+    (origRequired actRequired : List (Lookup F)) (optimizeLookups : Bool)
+    (singleton : Bool := false) :
     List (List Nat) := Id.run do
   let origArr := origRequired.toArray
   let actArr := actRequired.toArray
@@ -267,7 +289,8 @@ private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privSet : St
   let emptyLk : Lookup F := ⟨.const 0, []⟩
   let ctx := ExclCtx.ofConstraints origin.constraints
   let selFn (p : Polynomial F) : Polynomial F :=
-    if optimizeLookups then selectArgumentSet selector privSet p
+    if singleton then p.simplify
+    else if optimizeLookups then selectArgumentSet selector privSet p
     else gateSet selector privSet p
   let mut eligibleRev : List (Nat × Nat × Nat × Nat) := []
   let mut singletonsRev : List (List Nat) := []
@@ -275,7 +298,10 @@ private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privSet : St
     let origL := origArr[k]?.getD emptyLk
     let actL := actArr[k]?.getD emptyLk
     let origArgDeg := origL.args.foldl (fun acc w => max acc w.degree) 0
-    if ctx.isBool origL.enable then
+    let origEn := origL.enable.simplify
+    let chSafe := isAffinePoly origEn && (k < origin.sends.length || isPosVarSum origEn) &&
+      (singleton || silentSet privSet actL.enable)
+    if ctx.isBool origL.enable && chSafe then
       let mut ok := true
       let mut gDeg := 0
       for w in actL.args do
@@ -295,24 +321,33 @@ private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privSet : St
       singletonsRev := [k] :: singletonsRev
   let eligible := eligibleRev.reverse
   if eligible.length < 2 then return (List.range n).map fun k => [k]
-  -- Pack deg-2 and wider lookups first so compatible partners join them.
+  -- Pack live deg-2 and wider lookups first so compatible partners join them,
+  -- and place identically-zero (`origEn = 0`) sends last so they are absorbed
+  -- into same-or-wider live buckets for free rather than spawning all-zero slots.
+  let isDead (k : Nat) : Bool := (origArr[k]?.getD emptyLk).enable.simplify == .const 0
   let sortedElig := eligible.mergeSort fun a b =>
-    if a.2.1 != b.2.1 then a.2.1 > b.2.1
+    let da := isDead a.1
+    let db := isDead b.1
+    if da != db then !da
+    else if a.2.1 != b.2.1 then a.2.1 > b.2.1
     else if a.2.2.2 != b.2.2.2 then a.2.2.2 > b.2.2.2
     else a.1 ≤ b.1
   let mut buckets : Array (List (Nat × Nat × Nat × Nat)) := #[]
   for item in sortedElig do
     let k := item.1
     let ek := (origArr[k]?.getD emptyLk).enable
+    let deadK := isDead k
     let mut bestIdx : Option Nat := none
     let mut bestScore : Nat × Nat := (0, 0)
     for bIdx in List.range buckets.size do
       let b := buckets[bIdx]?.getD []
-      let compat := b.all fun prev =>
-        let ep := (origArr[prev.1]?.getD emptyLk).enable
-        ctx.isExcl ep ek && ctx.isExcl ek ep
+      let curMaxW := b.foldl (fun acc x => max acc x.2.2.2) 0
+      let compat :=
+        (!deadK || item.2.2.2 ≤ curMaxW) &&
+        b.all fun prev =>
+          let ep := (origArr[prev.1]?.getD emptyLk).enable
+          ctx.isExcl ep ek && ctx.isExcl ek ep
       if compat then
-        let curMaxW := b.foldl (fun acc x => max acc x.2.2.2) 0
         let newMaxW := max curMaxW item.2.2.2
         let extraW := newMaxW - curMaxW
         let hasDeg2 := if b.any (fun x => x.2.1 ≥ 2) then 0 else 1
@@ -336,10 +371,11 @@ private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privSet : St
     if ks.length ≤ 1 then
       finalBucketsRev := ks :: finalBucketsRev
     else
+      let hasLive := b.any fun x => !isDead x.1
       let hadDeg2 := b.any fun x => x.2.1 ≥ 2
       let mergedDeg := b.foldl (fun acc x => max acc x.2.2.1) 0
       let profitable := hadDeg2 || mergedDeg ≤ 1 || ks.length ≥ 3
-      let certOK := profitable &&
+      let certOK := hasLive && profitable &&
         ctx.allPairwiseExcl (ks.map fun k => (origArr[k]?.getD emptyLk).enable)
       if certOK then
         finalBucketsRev := ks :: finalBucketsRev
@@ -367,14 +403,55 @@ private def chunkLogupDeg (degs : List (Nat × Nat)) : Nat :=
   let mult := degs.foldl (fun acc (md, pd) => max acc (md + sumP - pd)) 0
   max prod mult
 
-private def logupDegChunks (degs : List (Nat × Nat)) (groupSize : Nat) : Nat :=
-  let step := max groupSize 1
-  let rec go : Nat → List (Nat × Nat) → Nat → Nat
-    | 0, _, acc => acc
-    | _ + 1, [], acc => acc
-    | fuel + 1, ys, acc =>
-        go fuel (ys.drop step) (max acc (chunkLogupDeg (ys.take step)))
-  if degs.isEmpty then 1 else go degs.length degs 0
+private def logupDegChunks (degs : List (Nat × Nat)) (groupSize : Nat) : Nat := Id.run do
+  let n := degs.length
+  if n == 0 then return 1
+  let g := max groupSize 1
+  if n ≤ 1 || g ≤ 1 then
+    return degs.foldl (fun acc d => max acc (chunkLogupDeg [d])) 1
+  let numChunks := divCeilNat n g
+  let rem := n % g
+  let mut caps : Array Nat := Array.replicate numChunks g
+  if rem != 0 then
+    caps := caps.set! (numChunks - 1) rem
+  let indexed := (degs.zipIdx).mergeSort fun a b =>
+    if a.1.2 != b.1.2 then a.1.2 > b.1.2
+    else if a.1.1 != b.1.1 then a.1.1 > b.1.1
+    else a.2 ≤ b.2
+  let mut buckets : Array (List (Nat × Nat)) := Array.replicate numChunks []
+  let mut sumP : Array Nat := Array.replicate numChunks 0
+  for (d, _) in indexed do
+    let (md, pd) := d
+    let mut bestB : Nat := 0
+    let mut bestKey : Nat × Nat × Nat × Nat := (0, 0, 0, 0)
+    let mut found := false
+    for b in List.range numChunks do
+      let bk := buckets[b]!
+      let cap := caps[b]!
+      if bk.length < cap then
+        let newSum := sumP[b]! + pd
+        let prod := newSum + 1
+        let mut worstMult := md + newSum - pd
+        for (pm, pp) in bk do
+          worstMult := max worstMult (pm + newSum - pp)
+        let key := (max prod worstMult, newSum, cap, b)
+        if !found ||
+            key.1 < bestKey.1 ||
+            (key.1 == bestKey.1 &&
+              (key.2.1 < bestKey.2.1 ||
+                (key.2.1 == bestKey.2.1 &&
+                  (key.2.2.1 < bestKey.2.2.1 ||
+                    (key.2.2.1 == bestKey.2.2.1 && key.2.2.2 < bestKey.2.2.2))))) then
+          bestB := b
+          bestKey := key
+          found := true
+    buckets := buckets.modify bestB (d :: ·)
+    sumP := sumP.modify bestB (· + pd)
+  let mut worst := 1
+  for bk in buckets do
+    if !bk.isEmpty then
+      worst := max worst (chunkLogupDeg bk)
+  return worst
 
 private def fftCostFor (stage2 quotient : Nat) (blowup : Nat := 4) (extDeg : Nat := 3) :
     Nat × Nat × Nat × Nat :=
@@ -438,10 +515,12 @@ def chipRetuneShape (c : Chip F) (blowup : Nat := 4) (extDeg : Nat := 3) : Nat �
   let sendDegs := c.sends.map fun s =>
     let resDeg := if s.result.words.isEmpty then 0 else 1
     let argDeg := s.args.foldl (fun acc w => w.words.foldl (fun d p => max d p.degree) acc) resDeg
-    (s.enable.degree, argDeg)
+    let enDeg := if s.enable == .const 0 then 0 else max 1 s.enable.degree
+    (enDeg, argDeg)
   let memDegs := c.memory.map fun m =>
     let argDeg := m.value.words.foldl (fun d p => max d p.degree) m.address.degree
-    (m.enable.degree, argDeg)
+    let enDeg := if m.enable == .const 0 then 0 else max 1 m.enable.degree
+    (enDeg, argDeg)
   retuneShape userMax ((1, recvArgDeg) :: sendDegs ++ memDegs) blowup extDeg
 
 /-- Returns `true` when `lookup_groups::retune` (at standard `blowup = 4`,
@@ -456,11 +535,17 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
     (sources : List (Chip F)) (optimizeLookups : Bool := true)
     (compactRaw : Bool := true) (constraintCap : Nat := 3) : Except String (Layout F) := do
   unless sources.length ≥ 1 do throw "a function group needs at least one member"
+  let singleton := sources.length == 1
   let selected ← sources.mapM fun origin => do
     let chip := Activation.compile origin
     let (provided, actRequired) ← messages id chip
-    let args := if optimizeLookups then provided ++ actRequired.flatMap (·.args) else []
-    let privCols ← privateColumns chip origin.numVars args constraintCap
+    let args := if optimizeLookups && !singleton then provided ++ actRequired.flatMap (·.args) else []
+    -- Keep `allowDeg2Enables := false`: the in-circuit recursive verifier
+    -- (`StarkVerifier::circuit_row_weights`) does not implement conditional
+    -- `assumed_one` booleanity analysis, so selector-gated degree-2 lookup
+    -- enables (`s * e` on shared `e`) inflate row weights and can exceed the
+    -- 16-lane vectorization cap.
+    let privCols ← privateColumns chip origin.numVars args constraintCap false
     return (origin, chip, provided, actRequired, privCols)
   let shared := selected.foldl (fun n (origin, _, _, _, privateCols) =>
     max n (origin.numVars + 1 - privateCols.length)) 0
@@ -494,7 +579,8 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
     let mut recvOutRev : List (Polynomial F) := []
     for p in provided do
       unless p.degree ≤ 2 do throw s!"lookup degree exceeds two in {chip.name}"
-      let sel := if optimizeLookups then selectArgumentSet selector privSet p
+      let sel := if singleton then p.simplify
+        else if optimizeLookups then selectArgumentSet selector privSet p
         else gateSet selector privSet p
       let value ← if sel.degree ≤ 2 then
         pure (ren sel).simplify
@@ -518,7 +604,7 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
     let numLookups := actArr.size
     let rawBuckets :=
       if compactRaw then
-        buildCompactBuckets origin selector privSet origRequired actRequired optimizeLookups
+        buildCompactBuckets origin selector privSet origRequired actRequired optimizeLookups singleton
       else
         (List.range numLookups).map fun k => [k]
     let needCtx := rawBuckets.any fun B => B.length > 1
@@ -529,11 +615,13 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
       match B with
       | [] => pure ()
       | [k] =>
+          let origL := origArr[k]?.getD emptyLk
           let actL := actArr[k]?.getD emptyLk
           let mut outRev : List (Polynomial F) := []
           for p in actL.args do
             unless p.degree ≤ 2 do throw s!"lookup degree exceeds two in {chip.name}"
-            let sel := if optimizeLookups then selectArgumentSet selector privSet p
+            let sel := if singleton then p.simplify
+              else if optimizeLookups then selectArgumentSet selector privSet p
               else gateSet selector privSet p
             let value ← if sel.degree ≤ 2 then
               pure (ren sel).simplify
@@ -551,7 +639,10 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
                 pure (.var column)
             outRev := value :: outRev
           let out := outRev.reverse
-          let en := (ren actL.enable).simplify
+          let enRaw :=
+            if singleton || silentSet privSet actL.enable then actL.enable
+            else selectArgumentSet selector privSet origL.enable
+          let en := (ren enRaw).simplify
           let lk := Lookup.mk en out
           let (tag, chId) := lookupChannelKey id origin k
           let key : BucketSortKey := {
@@ -575,7 +666,8 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
               let raw :=
                 if ctx.isZeroWhenOff origL.enable p then p
                 else Polynomial.simplify (.mul actL.enable p)
-              let sel := if optimizeLookups then selectArgumentSet selector privSet raw
+              let sel := if singleton then raw.simplify
+                else if optimizeLookups then selectArgumentSet selector privSet raw
                 else gateSet selector privSet raw
               let value ← if sel.degree ≤ 2 then
                 pure (ren sel).simplify
@@ -594,7 +686,13 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
               accWord := plus accWord value
             outRev := accWord :: outRev
           let out := outRev.reverse
-          let en := sum (B.map fun k => (ren (actArr[k]?.getD emptyLk).enable).simplify)
+          let en := sum (B.map fun k =>
+            let origL := origArr[k]?.getD emptyLk
+            let actL := actArr[k]?.getD emptyLk
+            let enRaw :=
+              if singleton || silentSet privSet actL.enable then actL.enable
+              else selectArgumentSet selector privSet origL.enable
+            (ren enRaw).simplify)
           let lk := Lookup.mk en out
           let (tag, chId) := minChannelKey id origin B
           let key : BucketSortKey := {
@@ -659,7 +757,7 @@ def candidate (name : String) (id : String → Except String Nat)
         c.constraints.foldl (fun d p =>
           if p.degree ≤ 3 then max d p.degree else max d (Polynomial.simplify p).degree) acc) 0
       if maxRawDeg > 3 then
-        if maxRawDeg ≤ 5 && maxDegree ≥ 5 then
+        if maxRawDeg ≤ 5 && maxDegree ≥ 4 then
           candidateWithCap name id sources optimizeLookups compactRaw 5
         else
           throw s!"group {name} exceeds degree or column budget"

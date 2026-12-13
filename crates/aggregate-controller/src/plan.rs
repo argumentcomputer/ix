@@ -10,7 +10,7 @@ use crate::{
 use ix_common::address::Address;
 use ixon::shard::AggNode;
 use rustc_hash::FxHashMap;
-use std::{cmp::Reverse, collections::BinaryHeap, sync::Arc};
+use std::sync::Arc;
 
 pub const WRAP_RAM_BYTES: usize = 195 * GIB;
 
@@ -363,14 +363,15 @@ fn collect_bottom_subtrees(
 }
 
 /// Reshapes only the top levels of `tree` above `keep_bottom_levels` by
-/// predicted leaf cost (Huffman / lightest-first pairing), keeping every bottom
-/// min-cut subtree of height `<= keep_bottom_levels` intact so cross-shard
-/// assumptions still discharge locally while the heaviest / slowest subtree
-/// meets the root directly to shorten the serial top-of-tree tail.
+/// predicted leaf cost using order-preserving adjacent pair merging, keeping
+/// every bottom subtree of height `<= keep_bottom_levels` intact and preserving
+/// the exact left-to-right leaf order required by F52 unidirectional DAG
+/// assumption discharge (`AL ⊆ Aout`, `AR \ Aout ⊆ SL`). The heaviest / slowest
+/// subtree still rises toward the root to shorten the serial top-of-tree tail.
 ///
-/// Deterministic: ties break by smallest minimum leaf id. Note that changing
-/// the tree shape changes structural root statement bytes, so callers must
-/// opt in explicitly and persist the reshaped manifest for verification.
+/// Deterministic: ties break by leftmost adjacent pair index. Note that
+/// changing the tree shape changes structural root statement bytes, so callers
+/// must opt in explicitly and persist the reshaped manifest for verification.
 pub fn reshape_top_levels_by_cost(
   tree: &AggNode,
   leaf_cost: &FxHashMap<u32, u64>,
@@ -381,25 +382,32 @@ pub fn reshape_top_levels_by_cost(
   if subtrees.len() <= 2 {
     return tree.clone();
   }
-  let mut nodes: Vec<Option<AggNode>> =
-    subtrees.into_iter().map(Some).collect();
-  let mut heap: BinaryHeap<Reverse<(u64, u32, usize)>> = BinaryHeap::new();
-  for (idx, node) in nodes.iter().enumerate() {
-    let (cost, min_id) = subtree_stats(node.as_ref().unwrap(), leaf_cost);
-    heap.push(Reverse((cost, min_id, idx)));
+  let mut items: Vec<(u64, AggNode)> = subtrees
+    .into_iter()
+    .map(|node| {
+      let (cost, _) = subtree_stats(&node, leaf_cost);
+      (cost, node)
+    })
+    .collect();
+  while items.len() > 1 {
+    let mut best_i = 0usize;
+    let mut best_cost = items[0].0.saturating_add(items[1].0);
+    for i in 1..(items.len() - 1) {
+      let c = items[i].0.saturating_add(items[i + 1].0);
+      if c < best_cost {
+        best_cost = c;
+        best_i = i;
+      }
+    }
+    let (rc, right) = items.remove(best_i + 1);
+    let (lc, left) =
+      std::mem::replace(&mut items[best_i], (0, AggNode::Leaf(0)));
+    items[best_i] = (
+      lc.saturating_add(rc),
+      AggNode::Internal(Box::new(left), Box::new(right)),
+    );
   }
-  while heap.len() > 1 {
-    let Reverse((lc, lmin, lidx)) = heap.pop().unwrap();
-    let Reverse((rc, rmin, ridx)) = heap.pop().unwrap();
-    let left = nodes[lidx].take().unwrap();
-    let right = nodes[ridx].take().unwrap();
-    let merged = AggNode::Internal(Box::new(left), Box::new(right));
-    let next_idx = nodes.len();
-    nodes.push(Some(merged));
-    heap.push(Reverse((lc.saturating_add(rc), lmin.min(rmin), next_idx)));
-  }
-  let Reverse((_, _, root_idx)) = heap.pop().unwrap();
-  nodes[root_idx].take().unwrap()
+  items.pop().unwrap().1
 }
 
 #[cfg(test)]
@@ -437,10 +445,9 @@ mod tests {
     // Keep bottom 1 level (each 2-leaf min-cut pair intact), reshape above.
     let reshaped = reshape_top_levels_by_cost(&tree, &costs, 1);
 
-    // Exact same leaf set.
+    // Exact same leaf sequence in left-to-right F52 DAG order.
     let mut got = Vec::new();
     leaves(&reshaped, &mut got);
-    got.sort_unstable();
     assert_eq!(got, ids);
 
     // The heavy bottom pair (14, 15) must sit directly as a child of the root

@@ -21,10 +21,28 @@ struct Override<F> {
   direct: Option<DirectMapKind>,
 }
 
+impl<F> Clone for Override<F> {
+  fn clone(&self) -> Self {
+    Self {
+      inputs: self.inputs,
+      outputs: self.outputs,
+      function: Arc::clone(&self.function),
+      bind_registers: self.bind_registers.clone(),
+      direct: self.direct,
+    }
+  }
+}
+
 /// Names, flat arities, and row numbering are checked once when preparing an
 /// executor. Maps without an override use their immutable input/output tables.
 pub struct MapOverrides<F = u64> {
   entries: HashMap<String, Override<F>>,
+}
+
+impl<F> Clone for MapOverrides<F> {
+  fn clone(&self) -> Self {
+    Self { entries: self.entries.clone() }
+  }
 }
 
 impl<F> Default for MapOverrides<F> {

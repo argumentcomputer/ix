@@ -150,14 +150,14 @@ def parseCiFilters (yaml : String) : Except String (Std.HashMap String (Array St
 /-- Top-level module prefixes belonging to this repository (external dependencies such as
 `Init`, `Std`, `Lean`, `Mathlib`, `Batteries`, `Blake3` are excluded). -/
 def projectRoots : List String :=
-  ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM", "MultiStark", "IxVMRefinement",
+  ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM_A", "MultiStark", "IxVM_A_Refinement",
    "Models", "IxSetTheoryModel", "IxKernelBridge",
    "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCTranslate", "IxCCAiur",
    "Tests"]
 
 /-- Nested workspace packages whose `M.X` modules live under `M/M/X.lean`. -/
 def nestedPackageRoots : List String :=
-  ["Aiur", "IxVM", "MultiStark", "IxCC"]
+  ["Aiur", "IxVM_A", "MultiStark", "IxCC"]
 
 /-- Whether a Lean module name belongs to this repository. -/
 def isProjectModule (modName : String) : Bool :=
@@ -167,8 +167,8 @@ def isProjectModule (modName : String) : Bool :=
 /-- Convert a project Lean module name (`A.B.C`) to its repository-relative `.lean` path,
 accounting for nested packages (`Aiur.X` → `Aiur/Aiur/X.lean`,
 `IxCC.X` → `IxCC/IxCC/X.lean`, `IxCCTests.X` → `IxCC/IxCCTests/X.lean`,
-`IxCCAiur.Compression.X` → `IxCCAiur/Compression/X.lean`,
-`IxCCAiur.Examples.X` → `IxCCAiur/Examples/X.lean`,
+`IxCCAiur.Compression.X` → `IxCCAiur/IxCCAiur/Compression/X.lean`,
+`IxCCAiur.Examples.X` → `IxCCAiur/IxCCAiur/Examples/X.lean`,
 `IxCCAiur.X` → `IxCCAiur/IxCCAiur/X.lean`,
 `IxSetTheoryModel.X` → `Models/SetTheory/IxSetTheoryModel/X.lean`,
 `IxKernelBridge.X` → `Models/KernelBridge/IxKernelBridge/X.lean`, etc.). -/
@@ -179,8 +179,6 @@ def moduleToSourcePath (modName : String) : String :=
   | "IxSetTheoryModel" :: _ => "Models/SetTheory/" ++ rel
   | "IxKernelBridge" :: _ => "Models/KernelBridge/" ++ rel
   | "IxCCTests" :: _ | "IxCCGrounding" :: _ | "IxCCCorrect" :: _ | "IxCCTranslate" :: _ => "IxCC/" ++ rel
-  | "IxCCAiur" :: "Compression" :: _ => rel
-  | "IxCCAiur" :: "Examples" :: _ => rel
   | "IxCCAiur" :: _ => "IxCCAiur/" ++ rel
   | root :: _ =>
     if nestedPackageRoots.contains root then root ++ "/" ++ rel else rel
@@ -317,9 +315,9 @@ def selfCheck : IO Unit := do
     ("Ix.Address.Admission", "Ix/Address/Admission.lean"),
     ("IxCK.Kernel.Admission", "IxCK/Kernel/Admission.lean"),
     ("Aiur.Generic.AST", "Aiur/Aiur/Generic/AST.lean"),
-    ("IxVM.Source", "IxVM/IxVM/Source.lean"),
+    ("IxVM_A.Source", "IxVM_A/IxVM_A/Source.lean"),
     ("MultiStark.Basic", "MultiStark/MultiStark/Basic.lean"),
-    ("IxVMRefinement.Endpoint.ComposedResidual", "IxVMRefinement/Endpoint/ComposedResidual.lean"),
+    ("IxVM_A_Refinement.Endpoint.ComposedResidual", "IxVM_A_Refinement/Endpoint/ComposedResidual.lean"),
     ("IxSharingVerify.CanonicalMeaning", "IxSharingVerify/CanonicalMeaning.lean"),
     ("Models.SetTheory.IxSetTheoryModel.Carneiro", "Models/SetTheory/IxSetTheoryModel/Carneiro.lean"),
     ("IxSetTheoryModel.Audit", "Models/SetTheory/IxSetTheoryModel/Audit.lean"),
@@ -335,8 +333,8 @@ def selfCheck : IO Unit := do
     ("IxCCAiur.Audit", "IxCCAiur/IxCCAiur/Audit.lean"),
     ("IxCCAiur.IxVM.Soundness", "IxCCAiur/IxCCAiur/IxVM/Soundness.lean"),
     ("IxCCAiur.IxVM.Fixtures", "IxCCAiur/IxCCAiur/IxVM/Fixtures.lean"),
-    ("IxCCAiur.Compression.CompressWrapSpec", "IxCCAiur/Compression/CompressWrapSpec.lean"),
-    ("IxCCAiur.Examples.MultiStarkV6Pure", "IxCCAiur/Examples/MultiStarkV6Pure.lean")]
+    ("IxCCAiur.Compression.CompressWrapSpec", "IxCCAiur/IxCCAiur/Compression/CompressWrapSpec.lean"),
+    ("IxCCAiur.Examples.MultiStarkV6Pure", "IxCCAiur/IxCCAiur/Examples/MultiStarkV6Pure.lean")]
   for (modName, want) in expectedPaths do
     let got := moduleToSourcePath modName
     unless got == want do
@@ -422,9 +420,9 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("IxCC/IxCCTests/Recheck/Artifacts/Sfib.lean", "ixcc-aiur"),
   ("IxCC/IxCCTests/Recheck/Artifacts/Tak.lean", "ixcc-aiur"),
   ("IxCC/IxCCTests/Fixtures/K1.lean", "ixcc-aiur"),
-  ("IxCCAiur/Compression/CompressWrapSpec.lean", "ixcc-aiur"),
-  ("IxCCAiur/Compression/KzgPairingSpec.lean", "ixcc-aiur"),
-  ("IxCCAiur/Examples/MultiStarkV6Pure.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/Compression/CompressWrapSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/Compression/KzgPairingSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/Examples/MultiStarkV6Pure.lean", "ixcc-aiur"),
   (".github/workflows/ci.yml", "ixcc"),
   (".github/workflows/ci.yml", "ixcc-aiur"),
   (".github/workflows/ci.yml", "kernel-bridge"),
@@ -437,6 +435,19 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("Ix/MultiStark/Wire.lean", "formal"),
   ("Ix/MultiStark/Wire.lean", "refinement"),
   ("Tests/FormalChecks/Common.lean", "formal"),
+  ("Tests/Ix/KeyParity.lean", "formal"),
+  ("Tests/Ix/ClaimPolicy.lean", "formal"),
+  ("Scripts/CheckClaimTheorems.lean", "ixcc-aiur"),
+  ("docs/claims.md", "ixcc-aiur"),
+  ("docs/claim-binders.md", "ixcc-aiur"),
+  ("Ix/Cli/CatalogAggregate.lean", "ixcc-aiur"),
+  ("Ix/Cli/CompressCmd.lean", "ixcc-aiur"),
+  ("Ix/Cli/VerifyCmd.lean", "ixcc-aiur"),
+  ("Ix/Cli/ClaimPolicy.lean", "ixcc-aiur"),
+  ("Ix/Cli/BatchVerifier.lean", "ixcc-aiur"),
+  ("Scripts/CheckIxvmFir.sh", "ixcc-aiur"),
+  ("Scripts/CheckIxvmFir.lean.in", "ixcc-aiur"),
+  ("Scripts/VerifyIxvmTranslateClosure.sh", "ixcc-aiur"),
   ("Tests/Fixtures/MultiStark/sample.bin", "formal"),
   ("Tests/Fixtures/fri-security/ixvm-2p23.json", "formal"),
   ("Tests/Fixtures/fri-security/ixvm-c-2p23.json", "formal"),
@@ -451,6 +462,11 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("tools/ixvm-c.certified-bindings.json", "kernel"),
   ("tools/ixvm-c.certified-bindings.json", "formal"),
   ("tools/ixvm-c.certified-bindings.json", "ixcc-aiur"),
+  ("tools/ixvm-c-pgo.json", "rust"),
+  ("tools/ixvm-c-pgo.json", "host"),
+  ("tools/ixvm-c-pgo.json", "kernel"),
+  ("tools/ixvm-c-pgo.json", "formal"),
+  ("tools/ixvm-c-pgo.json", "ixcc-aiur"),
   ("Scripts/CheckTcbDisjointness.lean", "host"),
   ("Scripts/CheckTcbDisjointness.lean", "formal"),
   ("Scripts/CheckTcbDisjointness.lean", "ixcc-aiur"),
@@ -613,7 +629,7 @@ def requiredFilterCoverage : Array (String × String) := #[
   -- `Main.lean` imports the nested packages and the whole CLI, so every job
   -- that builds or runs `ix` must be triggered by them.
   ("Aiur/Aiur.lean", "host"),
-  ("IxVM/IxVM.lean", "host"),
+  ("IxVM_A/IxVM_A.lean", "host"),
   ("MultiStark/MultiStark.lean", "host"),
   ("Main.lean", "kernel"),
   ("Ix/Cli/CompileCmd.lean", "kernel"),
@@ -649,13 +665,13 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxSharingVerify.Audit.SorryFrontier",
     "IxSetTheoryModel.Audit"]),
   ("ixvm-refinement leanchecker roots", "refinement", #[
-    "IxVMRefinement.Endpoint.ComposedResidual",
-    "IxVMRefinement.Endpoint.ClosureAudit",
-    "IxVMRefinement.Endpoint.ConsistencyCorollary",
-    "IxVMRefinement.Endpoint.ComposedResidualAudit",
-    "Ix.IxVM.ConsistencyAudit",
+    "IxVM_A_Refinement.Endpoint.ComposedResidual",
+    "IxVM_A_Refinement.Endpoint.ClosureAudit",
+    "IxVM_A_Refinement.Endpoint.ConsistencyCorollary",
+    "IxVM_A_Refinement.Endpoint.ComposedResidualAudit",
+    "Ix.IxVM_A.ConsistencyAudit",
     "Ix.IxVM.ConsistencyModelAudit",
-    "Ix.IxVM.Refinement.Audit",
+    "Ix.IxVM_A.Refinement.Audit",
     "Ix.Cert.MultiStark.Security128Audit",
     "Ix.Cert.Aggr.MonolithicRom",
     "Ix.Cert.Aggr.RecursionAudit",
@@ -670,9 +686,10 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Ix.Cert.AiurCompression.Audit",
     "Ix.Cert.StatementClosureManifest",
     "Ix.Cert.AiurCompressionClosureManifest",
-    "Ix.Cert.Release05.SecurityAudit",
-    "Ix.Cert.Release05.ParamBridge",
-    "Ix.Cert.Release05.ClosureManifest",
+    "Ix.Cert.Security.SecurityAudit",
+    "Ix.Cert.Security.ParamBridge",
+    "Ix.Cert.Security.ClosureManifest",
+    "Ix.Cert.Security.Security128PqAudit",
     "Ix.Cert.Crypto.AxiomAudit",
     "Ix.Cert.IxVMBridge.Audit",
     "Ix.Cert.IxVMBridge.EndToEnd",
@@ -681,9 +698,9 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Ix.Cert.ProgramBridge.Audit"]),
   ("formal leanchecker roots and formal-only modules", "formal", #[
     "Aiur.Audit",
-    "Ix.IxVM.ConsistencyAudit",
+    "Ix.IxVM_A.ConsistencyAudit",
     "Ix.IxVM.ConsistencyModelAudit",
-    "Ix.IxVM.Refinement.Audit",
+    "Ix.IxVM_A.Refinement.Audit",
     "Ix.Cert.MultiStark.Security128Audit",
     "Ix.Cert.Aggr.MonolithicRom",
     "Ix.Cert.Aggr.RecursionAudit",
@@ -698,9 +715,10 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Ix.Cert.AiurCompression.Audit",
     "Ix.Cert.StatementClosureManifest",
     "Ix.Cert.AiurCompressionClosureManifest",
-    "Ix.Cert.Release05.SecurityAudit",
-    "Ix.Cert.Release05.ParamBridge",
-    "Ix.Cert.Release05.ClosureManifest",
+    "Ix.Cert.Security.SecurityAudit",
+    "Ix.Cert.Security.ParamBridge",
+    "Ix.Cert.Security.ClosureManifest",
+    "Ix.Cert.Security.Security128PqAudit",
     "Tests.FormalPackageMain",
     "Tests.Ix.InstanceSymbols",
     "Tests.Ix.VMSource",
@@ -722,21 +740,21 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxCCAiur.IxVM.CompiledEndToEnd",
     "IxCCAiur.IxVM.CompiledDriverBridge",
     "IxCCAiur.GeneralDriverSound",
-    "IxCCAiur.Compression.Refine.H3.CompiledE2E128",
-    "IxCCAiur.Compression.Refine.H3.CompiledIxVM128",
-    "IxCCAiur.Compression.Refine.H3.CompiledIxVMAggrE2E",
-    "IxCCAiur.Compression.Refine.H3.CompiledIxVMOuterE2E",
-    "IxCCAiur.Compression.Refine.H3.CompiledIxVMQrom",
-    "IxCCAiur.Compression.Refine.H3.FrontendOuterE2E",
-    "IxCCAiur.Compression.Refine.H3.CompiledIxVMClosureManifest",
-    "IxCCAiur.Compression.Refine.H3.Audit",
-    "IxCCAiur.Compression.Refine.H3.Together",
+    "IxCCAiur.Compression.Refine.EndToEnd.CompiledE2E128",
+    "IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVM128",
+    "IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E",
+    "IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterE2E",
+    "IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMQrom",
+    "IxCCAiur.Compression.Refine.EndToEnd.FrontendOuterE2E",
+    "IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest",
+    "IxCCAiur.Compression.Refine.EndToEnd.Audit",
+    "IxCCAiur.Compression.Refine.EndToEnd.Together",
     "IxCCAiur.Frontend.CompiledEndToEnd",
     "IxCCAiur.Frontend.Schedule",
-    "IxCCAiur.Sq8PartitionCoherence",
+    "IxCCAiur.PartitionCoherence",
     "IxCCAiur.GroundedClaim",
-    "IxCCAiur.Sq8FibCert",
-    "IxCCAiur.Sq8IxVMCert",
+    "IxCCAiur.FibCert",
+    "IxCCAiur.IxVMCert",
     "IxCCAiur.BidirectionalClaim",
     "IxCCAiur.IxVM.Soundness",
     "IxCCAiur.IxVM.EvalSound",

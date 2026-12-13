@@ -243,7 +243,14 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
   expectEq a ccXorIsa 0 s!"ixcc check-cert --stdin --isa base on a base-clean stdin cert (XorZero): {ccXorIsaOut}"
   expect a ((ccXorIsaOut.splitOn "requires: x86-64 base").length > 1)
     s!"check-cert --stdin reports the tier it checked: {ccXorIsaOut}"
+  expect a (ccXorOut.contains "certification: replay-only" && ccXorOut.contains "No executable was checked")
+    "check-cert reports its scope without --stats"
   let xorBytes ← IO.FS.readBinFile xorExe
+  let (_, noExe) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["check-cert", s!"{stdinDir}/xor.ixe", "--root", s!"entry={xorTarget}",
+     "--stdin", "--cert", xorCertFile.toString, "--exe", xorExe.toString])
+  expectEq a noExe 2 "check-cert refuses --exe"
+  expect a ((← IO.FS.readBinFile xorExe) == xorBytes) "check-cert preserved the existing executable"
   let vgXor ← match verifyExeBytesGroundedBytes xorBytes with
     | .ok vg => pure vg
     | .error e => throw (IO.userError s!"verifyExeBytesGroundedBytes (XorZero): {e.render}")
@@ -272,6 +279,14 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
   checkHardenedLayout a "xor_stdin_cert" xorBytes vXor.coreSize
   let (vcXorOut, vcXor) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", xorExe.toString])
   expectEq a vcXor 0 s!"default grounded ixcc verify-exe (XorZero --stdin): {vcXorOut}"
+  expect a (vcXorOut.contains "ABI: stdin bytes" && vcXorOut.contains "#0 = " &&
+    vcXorOut.contains "#1 = " && vcXorOut.contains "no expected target" &&
+    vcXorOut.contains "no expected environment") "verify-exe reports grounded enum mapping and unpinned identities"
+  let (pinnedOut, pinnedCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["verify-exe", xorExe.toString, "--expect-target", xorTarget, "--expect-env", vXor.claim.env.toHex, "--stats"])
+  expectEq a pinnedCode 0 "pinned stdin verification"
+  expect a (pinnedOut.contains "unauthenticated root names" && !pinnedOut.contains "no expected")
+    "pinned verification distinguishes root labels from authenticated addresses"
   let nXorTamper ← tamperControls a "xor_stdin_cert" xorBytes vXor
   if o.run then
     runCheckedStdin a "xor_stdin_cert empty" xorExe [] ByteArray.empty 0 "#1\n" ""

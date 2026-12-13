@@ -4,6 +4,7 @@ import IxCCAiur.IxVM.ClaimVerify
 import IxCCAiur.IxVM.PureVerify
 import IxCK.Ixon.Codec
 import IxCK.Fixtures.IxonFixtures
+import IxCK.Kernel.Model.PartitionCoherence
 import IxCC.Ixon.PureHash
 
 /-! # Real Fixture Equivalence & Negative-Control `#guard` Suite (`IxCCAiur.IxVM.Fixtures`)
@@ -1348,5 +1349,819 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
            (.memberProj wFake [0] 0 0)).isNone
        okParse && okDepPos && okDepNegTarget && okDepNegEmpty &&
        okBasisPos && okBasisNegNonBasis && okMemPos && okMemNegForged
+
+/-! ## 34. Wave 18 Positive Witnesses (F44) & Negative Controls (F42, F43-Binding, F51, F57) -/
+
+-- 34a (F44 Gap 1 — Positive witness): Real non-`Prop` structure `Prod.{u, v}` where the owning leaf's
+-- `runCertifiedKernelTrie` stores real field-sort guards `[u + 1, v + 1]` while the assuming leaf's
+-- `buildAssumedMutsIndCis` stores dummy `[.zero, .zero]` guards — proved `Ix.Kernel.ConstCoherent`
+-- via `Ix.Kernel.k2c_projInfo_nonProp_guards_coherent`!
+private def wProdBlock : WConstant :=
+  -- univs: 0 = u, 1 = v, 2 = u+1, 3 = v+1, 4 = max (u+1) (v+1)
+  let tyProd : WExpr := .all (.sort 2) (.all (.sort 3) (.sort 4))
+  let tyMk : WExpr :=
+    .all (.sort 2) (.all (.sort 3)
+      (.all (.var 1) (.all (.var 1)
+        (.app (.app (.recur 0 (.cons 0 (.cons 1 .nil))) (.var 3)) (.var 2)))))
+  { info := .muts [.indc { isUnsafe := false, lvls := 2, params := 2, indices := 0,
+                           typ := tyProd,
+                           ctors := [{ isUnsafe := false, lvls := 2, cidx := 0, params := 2,
+                                       fields := 2, listedModes := false, fieldModes := .nil,
+                                       typ := tyMk }] }]
+    sharing := []
+    refs := []
+    univs := [.var 0, .var 1, .succ (.var 0), .succ (.var 1), .max (.succ (.var 0)) (.succ (.var 1))]
+    binders := [] }
+
+private def wProdAddr : DigestWords := mkTestAddr 501
+private def wProdKey : Ix.Kernel.Key .anon :=
+  keyOfAddr default (mutMemberProjAddr realBlake3Words wProdAddr 0
+    (.indc { isUnsafe := false, lvls := 2, params := 2, indices := 0, typ := .sort 0, ctors := [] }))
+private def wProdLoaded : LoadedEnv :=
+  recordLoadedConst { addr := wProdAddr, c := wProdBlock, hintTag := 0 } default
+
+private def wProdOwnedProj? : Option (Ix.Kernel.ProjTable .anon) :=
+  match convertMutsIndBlock default realBlake3Words wProdLoaded none wProdAddr wProdBlock
+          (match wProdBlock.info with | .muts ms => ms | _ => []) with
+  | some d =>
+    match runCertifiedKernelTrie false [] [d] with
+    | some (_, env) =>
+      match env.find? (Ix.Kernel.projTableName wProdKey) with
+      | some (.projInfo tbl) => some tbl
+      | _ => none
+    | none => none
+  | none => none
+
+private def wProdAssumedProj? : Option (Ix.Kernel.ProjTable .anon) :=
+  match buildAssumedMutsIndCis default realBlake3Words wProdLoaded wProdAddr wProdBlock
+          (match wProdBlock.info with | .muts ms => ms | _ => []) Ix.Kernel.KeyTrie.empty with
+  | some cis =>
+    match cis.find? (fun ci => match ci with | .projInfo _ => true | _ => false) with
+    | some (.projInfo tbl) => some tbl
+    | _ => none
+  | none => none
+
+#guard match wProdOwnedProj?, wProdAssumedProj? with
+  | some tblO, some tblA =>
+    tblA.guards == [.zero, .zero] &&
+    tblO.guards != [.zero, .zero] &&
+    tblO.structSort.evalOne != 0 &&
+    tblA.canonNonPropGuards == tblO.canonNonPropGuards
+  | _, _ => false
+
+private def wProdOwnedTblConcrete : Ix.Kernel.ProjTable .anon :=
+  let u0 : Ix.Kernel.Level := .param 0
+  let u1 : Ix.Kernel.Level := .param 1
+  let ctorKey : Ix.Kernel.Key .anon := keyOfAddr default (mutCtorProjAddr realBlake3Words wProdAddr 0 0)
+  { structName := wProdKey
+    levelParams := [0, 1]
+    numParams := 2
+    ctor := ctorKey
+    numFields := 2
+    structSort := .max (.succ u0) (.succ u1)
+    bodies := #[Ix.Kernel.Expr.bvar 2, Ix.Kernel.Expr.bvar 1]
+    guards := [.succ u0, .succ u1]
+    off := 1 }
+
+private def wProdAssumedTblConcrete : Ix.Kernel.ProjTable .anon :=
+  { wProdOwnedTblConcrete with guards := [.zero, .zero] }
+
+-- Verify concrete `wProdOwnedTblConcrete` / `wProdAssumedTblConcrete` match live kernel & assumed builder!
+#guard match wProdOwnedProj? with
+  | some t =>
+    t.structName == wProdOwnedTblConcrete.structName &&
+    t.levelParams == wProdOwnedTblConcrete.levelParams &&
+    t.numParams == wProdOwnedTblConcrete.numParams &&
+    t.ctor == wProdOwnedTblConcrete.ctor &&
+    t.numFields == wProdOwnedTblConcrete.numFields &&
+    t.structSort == wProdOwnedTblConcrete.structSort &&
+    t.bodies == wProdOwnedTblConcrete.bodies &&
+    t.guards == wProdOwnedTblConcrete.guards &&
+    t.off == wProdOwnedTblConcrete.off
+  | none => false
+#guard match wProdAssumedProj? with
+  | some t =>
+    t.guards == [.zero, .zero] &&
+    t.canonNonPropGuards == wProdAssumedTblConcrete.canonNonPropGuards
+  | none => false
+
+theorem posControl_prod_nonProp_ixvm_coherent :
+    wProdAssumedTblConcrete.guards = [.zero, .zero] ∧
+    wProdOwnedTblConcrete.guards ≠ [.zero, .zero] ∧
+    Ix.Kernel.ConstCoherent (.projInfo wProdAssumedTblConcrete) (.projInfo wProdOwnedTblConcrete) := by
+  refine ⟨rfl, by decide, ?_⟩
+  exact Ix.Kernel.k2c_projInfo_nonProp_guards_coherent
+    wProdOwnedTblConcrete [.zero, .zero] wProdOwnedTblConcrete.guards (by decide)
+
+/--
+info: 'IxCCAiur.IxVM.Fixtures.posControl_prod_nonProp_ixvm_coherent' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms posControl_prod_nonProp_ixvm_coherent
+
+-- 34b (F44 Gaps 2–4 — Positive witness): `def`-aliased inductive (`def MySort := Sort 1;
+-- inductive AliasedWrap : MySort | mk : AliasedWrap`) + standalone recursor `AliasedWrap.rec`.
+-- `stripPisFO` misses the `def`-aliased tail `.const mySortKey []`, so `normAssumedIndType` falls
+-- back to `checkSumTeleFast` and `buildAssumedStandaloneRecCis` canonicalizes via
+-- `buildAssumedNativeRecCi` — agreeing verbatim (`constantInfoEqFO`) with the owning leaf!
+private def wMySortAddr : DigestWords := mkTestAddr 510
+private def wMySortConst : WConstant :=
+  { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0, typ := .sort 1, value := .sort 0 }
+    sharing := [], refs := [], univs := [.succ .zero, .succ (.succ .zero)], binders := [] }
+private def wAliasedIndAddr : DigestWords := mkTestAddr 511
+private def wAliasedIndBlock : WConstant :=
+  let ind : WInd :=
+    { isUnsafe := false, lvls := 0, params := 0, indices := 0,
+      typ := .ref 0 .nil,
+      ctors := [{ isUnsafe := false, lvls := 0, cidx := 0, params := 0, fields := 0,
+                  listedModes := false, fieldModes := .nil, typ := .recur 0 .nil }] }
+  { info := .muts [.indc ind], sharing := [], refs := [wMySortAddr], univs := [], binders := [] }
+private def wAliasedIPrjAddr : DigestWords :=
+  mutMemberProjAddr realBlake3Words wAliasedIndAddr 0
+    (.indc { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .ref 0 .nil, ctors := [] })
+private def wAliasedIPrjConst : WConstant :=
+  { info := .iPrj 0 wAliasedIndAddr, sharing := [], refs := [], univs := [], binders := [] }
+private def wAliasedRecAddr : DigestWords := mkTestAddr 512
+private def wAliasedRecConst : WConstant :=
+  let motiveTy : WExpr := .all (.ref 0 .nil) (.sort 0)
+  let recTy : WExpr :=
+    .all motiveTy (.all (.app (.var 0) (.ref 1 .nil)) (.all (.ref 0 .nil) (.app (.var 2) (.var 0))))
+  let r : WRec :=
+    { k := false, isUnsafe := false, lvls := 1, params := 0, indices := 0,
+      motives := 1, minors := 1, typ := recTy,
+      rules := [{ fields := 0, rhs := .lam motiveTy (.lam (.app (.var 0) (.ref 1 .nil)) (.var 0)) }] }
+  let cPrjAddr := mutCtorProjAddr realBlake3Words wAliasedIndAddr 0 0
+  { info := .recr r, sharing := [], refs := [wAliasedIPrjAddr, cPrjAddr], univs := [.var 0], binders := [] }
+
+#guard
+  let stBase := recordLoadedConst { addr := wAliasedRecAddr, c := wAliasedRecConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wAliasedIPrjAddr, c := wAliasedIPrjConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wAliasedIndAddr, c := wAliasedIndBlock, hintTag := 0 } <|
+    recordLoadedConst { addr := wMySortAddr, c := wMySortConst, hintTag := 1 } default
+  let st0 : LoadedEnv :=
+    { stBase with
+      recsByMajor := recsTrieCons .empty wAliasedIPrjAddr
+        { addr := wAliasedRecAddr, c := wAliasedRecConst, hintTag := 0 } }
+  let mySortDecl? := wSingletonToDeclPreWith default .empty wMySortAddr wMySortConst (.regular 0) .empty
+  let indMs := match wAliasedIndBlock.info with | .muts ms => ms | _ => []
+  match mySortDecl? with
+  | none => false
+  | some (dSort, _) =>
+    match runCertifiedKernelTrie false [] [dSort] with
+    | none => false
+    | some (_, envSort) =>
+      let mySortKey := keyOfAddr default wMySortAddr
+      match envSort.find? mySortKey with
+      | none => false
+      | some ciSort =>
+        let t0 : Ix.Kernel.FinalTrie .anon := Ix.Kernel.FinalTrie.overlay Ix.Kernel.KeyTrie.empty ciSort
+        match convertMutsIndBlock default realBlake3Words st0 (some t0) wAliasedIndAddr wAliasedIndBlock indMs with
+        | none => false
+        | some dInd =>
+          match runCertifiedKernelTrie false [] [dSort, dInd] with
+          | none => false
+          | some (_, envOwned) =>
+            match buildAssumedMutsIndCis default realBlake3Words st0 wAliasedIndAddr wAliasedIndBlock indMs t0 with
+            | none => false
+            | some cisInd =>
+              let t1 := cisInd.foldl (fun t ci => Ix.Kernel.FinalTrie.overlay t ci) t0
+              let indMatch := cisInd.all fun ci =>
+                match envOwned.find? ci.name with
+                | some ciO => ci.canonCoherent == ciO.canonCoherent
+                | none => false
+              match wAliasedRecConst.info with
+              | .recr r =>
+                match buildAssumedStandaloneRecCis default realBlake3Words st0 wAliasedRecAddr wAliasedRecConst r t1 with
+                | none => false
+                | some cisRec =>
+                  let recMatch := cisRec.all fun ci =>
+                    match envOwned.find? ci.name with
+                    | some ciO => Ix.Kernel.constantInfoEqFO ci ciO
+                    | none => false
+                  indMatch && recMatch && !cisInd.isEmpty && !cisRec.isEmpty
+              | _ => false
+
+
+-- 34c (F42 — Negative control): Forged `.never` binder tag on a `Prop`-codomain binder (`h : P` in
+-- `∀ (P : Prop), P → P`) with mixed `rt.isPre ≠ rv.isPre` (slot 0 pre-annotated, slot 1 unannotated,
+-- forcing `effPre = false`) is REJECTED by `planInterleavedLoop` & `buildDeclsFromLoaded`, while
+-- honest `[.zero 0, .zero 0]` passes!
+private def wF42Addr : DigestWords := mkTestAddr 520
+private def mkF42Const (b1 : WBinderNode) : WConstant :=
+  let ty : WExpr := .all (.sort 0) (.all (.var 0) (.var 1))
+  let vl : WExpr := .lam (.sort 0) (.lam (.var 0) (.var 0))
+  -- Only root slot 0 (type) carries a `WBinderBlock`; slot 1 (value) is unannotated (`rt.isPre ≠ rv.isPre`),
+  -- forcing `effPre = false` on the declaration!
+  let bs : List WBinderBlock :=
+    [{ shared := false, index := 0, variant := 0, nodes := [.zero 0, b1] }]
+  { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0, typ := ty, value := vl }
+    sharing := [], refs := [], univs := [.zero], binders := bs }
+
+#guard
+  let cGood := mkF42Const (.zero 0)
+  let cBad := mkF42Const (.never 0)
+  let stGood : LoadedEnv :=
+    { recordLoadedConst { addr := wF42Addr, c := cGood, hintTag := 0 } default with
+      order := [wF42Addr], orderSet := addrSetInsert .empty wF42Addr }
+  let stBad : LoadedEnv :=
+    { recordLoadedConst { addr := wF42Addr, c := cBad, hintTag := 0 } default with
+      order := [wF42Addr], orderSet := addrSetInsert .empty wF42Addr }
+  let initAcc : PlanAcc :=
+    { trie := Ix.Kernel.KeyTrie.empty, env := Ix.Kernel.Env.empty, revPlanned := [],
+      natOps := true, natAssumed := false }
+  let okGoodPlan := (planInterleavedLoop default realBlake3Words stGood true .empty initAcc [] stGood.order).isSome
+  let okBadPlanRej := (planInterleavedLoop default realBlake3Words stBad true .empty initAcc [] stBad.order).isNone
+  let okGoodBuild := (buildDeclsFromLoaded default realBlake3Words stGood).isSome
+  let okBadBuildRej := (buildDeclsFromLoaded default realBlake3Words stBad).isNone
+  okGoodPlan && okBadPlanRej && okGoodBuild && okBadBuildRej
+
+-- 34d (F43-Binding — Negative controls): `planDeclCisFinal`, `checkBindingAnchorsFinalFO`, and
+-- `roleBindingKindOk` reject compiler-trust roles (`103..107`), `sorryAx` (`58`), forged `propext`
+-- (`56`), forged `True` (`18`), and forged standalone basis recursor `Nat.rec` (`3`).
+#guard
+  let initAcc : PlanAcc := { trie := Ix.Kernel.KeyTrie.empty, env := Ix.Kernel.Env.empty, revPlanned := [] }
+  let rejCT := (planDeclCisFinal false initAcc (.axiomDecl ⟨.role .trustCompiler, [], .sort .zero⟩)).isNone
+  let rejSorryDef := (planDeclCisFinal false initAcc (.defnDecl ⟨.role .sorryAx, [], .sort .zero⟩ (.sort .zero) .opaque)).isNone
+  let rejForgedTrue := (planDeclCisFinal false initAcc (.defnDecl ⟨.role .and, [], .sort .zero⟩ (.sort .zero) .opaque)).isNone
+  let ctxEmpty := Ix.Kernel.mkFinalEnv Ix.Kernel.KeyTrie.empty 0
+  let rejEmpty := !checkBindingAnchorsFinalFO ctxEmpty
+  let ctxSorry := Ix.Kernel.mkFinalEnv (Ix.Kernel.mkFinalTrie [.axiomInfo ⟨Ix.Kernel.sorryAxName, [0], .sort .zero⟩]) 1
+  let rejCtxSorry := !checkBindingAnchorsFinalFO ctxSorry
+  let ctxCT := Ix.Kernel.mkFinalEnv (Ix.Kernel.mkFinalTrie [.axiomInfo ⟨.role .trustCompiler, [], .sort .zero⟩]) 1
+  let rejCtxCT := !checkBindingAnchorsFinalFO ctxCT
+  let ctxBadPropext := Ix.Kernel.mkFinalEnv (Ix.Kernel.mkFinalTrie [.axiomInfo ⟨Ix.Kernel.propextName, [], .sort .zero⟩]) 1
+  let rejCtxPropext := !checkBindingAnchorsFinalFO ctxBadPropext
+  let ctxBadTrue := Ix.Kernel.mkFinalEnv (Ix.Kernel.mkFinalTrie [.indInfo ⟨.role .true, [], .sort (.succ .zero)⟩ {}]) 1
+  let rejCtxTrue := !checkBindingAnchorsFinalFO ctxBadTrue
+  -- Positive control on 1-based `mkFinalTrie` counters (`#639` regression guard):
+  let goodAnchorCis : List (Ix.Kernel.ConstantInfo .anon) := [
+    Ix.Kernel.eqA,
+    Ix.Kernel.iffA, Ix.Kernel.iffIntroA, Ix.Kernel.iffRecA,
+    Ix.Kernel.nonemptyA, Ix.Kernel.nonemptyIntroA, Ix.Kernel.nonemptyRecA,
+    .axiomInfo Ix.Kernel.propextA,
+    .axiomInfo Ix.Kernel.choiceA,
+    .indInfo Ix.Kernel.trueCvA {},
+    .ctorInfo Ix.Kernel.trueIntroCvA 0 0,
+    .indInfo { name := .role .and, levelParams := [], type := Ix.Kernel.andSpecTy } {},
+    .ctorInfo { name := .role .andIntro, levelParams := [], type := Ix.Kernel.andIntroSpecTy } 2 2,
+    .recInfo { name := .role .andRec, levelParams := [0], type := Ix.Kernel.andRecSpecTy } 4 4 [],
+    .recInfo { name := .role .boolRec, levelParams := [0], type := Ix.Kernel.boolRecSpecTy } 3 3 []
+  ]
+  let ctxGoodAnchors := Ix.Kernel.mkFinalEnv (Ix.Kernel.mkFinalTrie goodAnchorCis) 15
+  let okGoodAnchors := checkBindingAnchorsFinalFO ctxGoodAnchors
+  let ctxGoodPlusSorry := Ix.Kernel.mkFinalEnv
+    (Ix.Kernel.mkFinalTrie (.axiomInfo ⟨Ix.Kernel.sorryAxName, [0], .sort .zero⟩ :: goodAnchorCis)) 16
+  let rejGoodPlusSorry := !checkBindingAnchorsFinalFO ctxGoodPlusSorry
+  let dummyDef : WConstant :=
+    { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0, typ := .sort 0, value := .sort 0 }
+      sharing := [], refs := [], univs := [.zero], binders := [] }
+  let badAddr := mkTestAddr 530
+  let badRec : WConstant :=
+    { info := .recr { k := false, isUnsafe := false, lvls := 1, params := 0, indices := 0,
+                      motives := 1, minors := 2, typ := .sort 0, rules := [] }
+      sharing := [], refs := [], univs := [.zero], binders := [] }
+  let badRecAddr := mkTestAddr 531
+  let stBind := recordLoadedConst { addr := badRecAddr, c := badRec, hintTag := 0 } <|
+    recordLoadedConst { addr := badAddr, c := dummyDef, hintTag := 0 } default
+  let rejRoleSorry := !roleBindingKindOk default realBlake3Words stBind { roleIdx := 58, addr := badAddr }
+  let rejRoleCT := !roleBindingKindOk default realBlake3Words stBind { roleIdx := 103, addr := badAddr }
+  let rejRoleTrue := !roleBindingKindOk default realBlake3Words stBind { roleIdx := 18, addr := badAddr }
+  let rejRolePropext := !roleBindingKindOk default realBlake3Words stBind { roleIdx := 56, addr := badAddr }
+  let rejRoleNatRec := !roleBindingKindOk default realBlake3Words stBind { roleIdx := 3, addr := badRecAddr }
+  rejCT && rejSorryDef && rejForgedTrue &&
+  rejEmpty && rejCtxSorry && rejCtxCT && rejCtxPropext && rejCtxTrue &&
+  okGoodAnchors && rejGoodPlusSorry &&
+  rejRoleSorry && rejRoleCT && rejRoleTrue && rejRolePropext && rejRoleNatRec
+
+-- 34e (F51 — Negative controls): Modeled 2-inductive `.muts` block carrying an inline `.recr` is
+-- rejected by `convertMutsIndBlock`, `loadModelAdvicePure`, `loadModelAdviceStore`,
+-- `buildAssumedInlineRecCis`, `collectAssumedNodePure`, `collectAssumedNodeStore`, AND
+-- `verifyOneModelWitnessPure`/`verifyOneModelWitnessStore` (`.containerRec` smuggling).
+private def emptyStoreForCtrl : IxCCAiur.IxVM.Store :=
+  { claim := .nil, consts := .empty, blobs := .empty, roles := .empty,
+    trees := .empty, advice := .empty, hints := .empty }
+private def wF51BlkAddr : DigestWords := mkTestAddr 540
+private def wF51RecPrjAddr : DigestWords := mkTestAddr 541
+private def wF51BlkConst : WConstant :=
+  let indA : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
+  let indB : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
+  let recA : WRec :=
+    { k := false, isUnsafe := false, lvls := 1, params := 0, indices := 0,
+      motives := 1, minors := 0, typ := .sort 0, rules := [] }
+  { info := .muts [.indc indA, .indc indB, .recr recA], sharing := [], refs := [], univs := [.zero], binders := [] }
+private def wF51RPrjConst : WConstant :=
+  { info := .rPrj 2 wF51BlkAddr, sharing := [], refs := [], univs := [], binders := [] }
+private def wF51ParentAddr : DigestWords := mkTestAddr 542
+private def wF51ParentConst : WConstant :=
+  { info := .muts [.indc { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }]
+    sharing := [], refs := [wF51BlkAddr], univs := [.zero], binders := [] }
+
+#guard
+  let f51Ms := match wF51BlkConst.info with | .muts ms => ms | _ => []
+  let stF51Base := recordLoadedConst { addr := wF51ParentAddr, c := wF51ParentConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wF51RecPrjAddr, c := wF51RPrjConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wF51BlkAddr, c := wF51BlkConst, hintTag := 0 } default
+  let stF51WithModel : LoadedEnv :=
+    { stF51Base with modelRecBlocks := addrDigestInsert .empty wF51BlkAddr wF51RecPrjAddr }
+  let rejConv := (convertMutsIndBlock default realBlake3Words stF51WithModel none wF51BlkAddr wF51BlkConst f51Ms).isNone
+  let dummyStorePure : PureStore := {}
+  let rejAdvPure := !(loadModelAdvicePure dummyStorePure realBlake3Words default wF51BlkAddr stF51Base).ok
+  let rejAdvStore := !(IxCCAiur.IxVM.loadModelAdviceStore emptyStoreForCtrl default wF51BlkAddr stF51Base).ok
+  let rejInlineRec := (buildAssumedInlineRecCis default realBlake3Words stF51Base wF51RecPrjAddr 2 wF51BlkAddr Ix.Kernel.KeyTrie.empty).isNone
+  let rPrjPC : ParsedWConst := { c := wF51RPrjConst, usedRefs := emptyWConstRefs, refsExact := true }
+  let rejCollPure := !(collectAssumedNodePure dummyStorePure realBlake3Words default .empty wF51RecPrjAddr wF51RPrjConst true stF51Base []).ok
+  let rejCollStore := !(IxCCAiur.IxVM.collectAssumedNodeStore emptyStoreForCtrl default .empty wF51RecPrjAddr rPrjPC true stF51Base []).ok
+  let rejWitPure :=
+    (verifyOneModelWitnessPure dummyStorePure realBlake3Words default wF51ParentAddr .empty stF51Base.consts
+      (.containerRec wF51RecPrjAddr [1])).isNone
+  let rejWitStore :=
+    (IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wF51ParentAddr .empty stF51Base.consts
+      (.containerRec wF51RecPrjAddr [1])).isNone
+  rejConv && rejAdvPure && rejAdvStore && rejInlineRec &&
+  rejCollPure && rejCollStore && rejWitPure && rejWitStore
+
+-- 34f (F57 — Negative controls): Non-canonical assumed basis `.muts` (`FakeEq` bound to `Role.eq`),
+-- forged `.quot`, forged `Quot.sound`, and forged standalone basis `.recr` (`Nat.rec`) are ALL
+-- rejected (no blind `some bKind.declsA` / `some BasisKind.quotK.declsA`!).
+private def wFakeEqAddr : DigestWords := mkTestAddr 550
+private def wFakeEqConst : WConstant :=
+  { info := .muts [.indc { isUnsafe := false, lvls := 1, params := 2, indices := 1, typ := .sort 0, ctors := [] }]
+    sharing := [], refs := [], univs := [.zero], binders := [] }
+private def wFakeEqIPrjAddr : DigestWords :=
+  mutMemberProjAddr realBlake3Words wFakeEqAddr 0
+    (.indc { isUnsafe := false, lvls := 1, params := 2, indices := 1, typ := .sort 0, ctors := [] })
+private def wFakeQuotAddr : DigestWords := mkTestAddr 551
+private def wFakeQuotConst : WConstant :=
+  { info := .quot { kind := .type, lvls := 1, typ := .sort 0 }, sharing := [], refs := [], univs := [.zero], binders := [] }
+private def wFakeQSAddr : DigestWords := mkTestAddr 552
+private def wFakeQSConst : WConstant :=
+  { info := .axio { isUnsafe := false, lvls := 1, typ := .sort 0 }, sharing := [], refs := [], univs := [.zero], binders := [] }
+private def wFakeNatRecAddr : DigestWords := mkTestAddr 553
+private def wFakeNatRecConst : WConstant :=
+  { info := .recr { k := false, isUnsafe := false, lvls := 1, params := 0, indices := 0,
+                    motives := 1, minors := 2, typ := .sort 0, rules := [] }
+    sharing := [], refs := [], univs := [.zero], binders := [] }
+
+#guard
+  let rtF57 : WRoleTable :=
+    { version := 1
+      bound := [{ roleIdx := 8, addr := wFakeEqIPrjAddr },     -- Role.eq = 8
+                { roleIdx := 0, addr := wFakeQuotAddr },        -- Role.nat = 0 (wrong role for .quot!)
+                { roleIdx := 36, addr := wFakeQSAddr },         -- Role.quotSound = 36
+                { roleIdx := 3, addr := wFakeNatRecAddr }]      -- Role.natRec = 3
+      evidence := []
+      byAddr := addrNatInsert (addrNatInsert (addrNatInsert (addrNatInsert .empty
+        wFakeEqIPrjAddr 9) wFakeQuotAddr 1) wFakeQSAddr 37) wFakeNatRecAddr 4 }
+  let fakeEqMs := match wFakeEqConst.info with | .muts ms => ms | _ => []
+  let stF57 := recordLoadedConst { addr := wFakeNatRecAddr, c := wFakeNatRecConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wFakeQSAddr, c := wFakeQSConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wFakeQuotAddr, c := wFakeQuotConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wFakeEqAddr, c := wFakeEqConst, hintTag := 0 } default
+  let trieEqNat := Ix.Kernel.mkFinalTrie
+    (Ix.Kernel.BasisKind.eqK.declsA ++ Ix.Kernel.BasisKind.natK.declsA)
+  let rejPinEq := !isCanonicalBasisMutsBlock rtF57 realBlake3Words .eqK wFakeEqAddr wFakeEqConst fakeEqMs
+  let rejBuildEq := (buildAssumedMutsIndCis rtF57 realBlake3Words stF57 wFakeEqAddr wFakeEqConst fakeEqMs Ix.Kernel.KeyTrie.empty).isNone
+  let fakeEqPC : ParsedWConst := { c := wFakeEqConst, usedRefs := emptyWConstRefs, refsExact := true }
+  let rejCollEqPure := !(collectAssumedNodePure {} realBlake3Words rtF57 .empty wFakeEqAddr wFakeEqConst true stF57 []).ok
+  let rejCollEqStore := !(IxCCAiur.IxVM.collectAssumedNodeStore emptyStoreForCtrl rtF57 .empty wFakeEqAddr fakeEqPC true stF57 []).ok
+  let q := match wFakeQuotConst.info with | .quot q => q | _ => { kind := .type, lvls := 0, typ := .sort 0 }
+  let rejPinQuot := !verifyAssumedQuotPin rtF57 wFakeQuotAddr wFakeQuotConst q
+  let rejBuildQuot := (buildAssumedSingletonCis rtF57 realBlake3Words stF57 wFakeQuotAddr
+    { addr := wFakeQuotAddr, c := wFakeQuotConst, hintTag := 0 } trieEqNat).isNone
+  let qa := match wFakeQSConst.info with | .axio a => a | _ => { isUnsafe := false, lvls := 0, typ := .sort 0 }
+  let rejPinQS := !verifyAssumedQuotSoundPin rtF57 wFakeQSAddr wFakeQSConst qa
+  let rejBuildQS := (buildAssumedSingletonCis rtF57 realBlake3Words stF57 wFakeQSAddr
+    { addr := wFakeQSAddr, c := wFakeQSConst, hintTag := 0 } trieEqNat).isNone
+  let nr := match wFakeNatRecConst.info with | .recr r => r | _ => default
+  let rejPinNatRec := !verifyBasisStandaloneRecPin rtF57 .natK wFakeNatRecAddr wFakeNatRecConst nr
+  let rejBuildNatRec := (buildAssumedStandaloneRecCis rtF57 realBlake3Words stF57 wFakeNatRecAddr
+    wFakeNatRecConst nr trieEqNat).isNone
+  rejPinEq && rejBuildEq && rejCollEqPure && rejCollEqStore &&
+  rejPinQuot && rejBuildQuot && rejPinQS && rejBuildQS &&
+  rejPinNatRec && rejBuildNatRec
+
+-- 34g (P0-1 / F52-Ch7 — Negative & positive controls):
+-- 1) 2-hop non-`asmSet` trampoline (`advTramp → helper ∉ asmSet → evil ∈ asmSet`) is REJECTED by
+--    `loadModelAdvicePure`, `loadModelAdviceStore`, `checkAdviceAddrsClosurePure`, and
+--    `checkAdviceAddrsClosureStore`.
+-- 2) Direct `asmSet` smuggling (`evil ∈ asmSet` placed into `pHead.advice`, OR `recBlock ∈ asmSet`)
+--    is REJECTED by `loadModelAdvicePure`, `loadModelAdviceStore`, and `addrListDisjointFrom`.
+-- 3) Honest advice (`advGood` with no external deps) is ACCEPTED by both `Pure` and `Store`.
+private def wF52BlkAddr : DigestWords := mkTestAddr 560
+private def wF52RecAddr : DigestWords := mkTestAddr 561
+private def wF52EvilAddr : DigestWords := mkTestAddr 562
+private def wF52HelperAddr : DigestWords := mkTestAddr 563
+private def wF52AdvTrampAddr : DigestWords := mkTestAddr 564
+private def wF52AdvGoodAddr : DigestWords := mkTestAddr 565
+
+private def wF52BlkConst : WConstant :=
+  let ind0 : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
+  { info := .muts [.indc ind0, .indc ind0], sharing := [], refs := [], univs := [.zero], binders := [] }
+
+private def wF52RecConst : WConstant :=
+  let r0 : WRec :=
+    { k := false, isUnsafe := false, lvls := 0, params := 0, indices := 0,
+      motives := 1, minors := 0, typ := .sort 0, rules := [] }
+  { info := .muts [.recr r0, .recr r0], sharing := [], refs := [], univs := [.zero], binders := [] }
+
+private def wF52EvilConst : WConstant :=
+  { info := .axio { isUnsafe := false, lvls := 0, typ := .sort 0 },
+    sharing := [], refs := [], univs := [.zero], binders := [] }
+
+private def wF52HelperConst : WConstant :=
+  { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
+                    typ := .ref 0 .nil, value := .ref 0 .nil },
+    sharing := [], refs := [wF52EvilAddr], univs := [], binders := [] }
+
+private def wF52AdvTrampConst : WConstant :=
+  { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
+                    typ := .ref 0 .nil, value := .ref 0 .nil },
+    sharing := [], refs := [wF52HelperAddr], univs := [], binders := [] }
+
+private def wF52AdvGoodConst : WConstant :=
+  { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
+                    typ := .sort 0, value := .sort 0 },
+    sharing := [], refs := [], univs := [.zero], binders := [] }
+
+private def mkF52Payload (recB : DigestWords) (advList : List DigestWords)
+    (t0 t1 r0 r1 : DigestWords) : ByteList :=
+  let rec appendAddrs : List DigestWords → ByteList → ByteList
+    | [], acc => acc
+    | a :: rest, acc => prependDigestWords a (appendAddrs rest acc)
+  let tail := appendAddrs [t0, t1, r0, r1] .nil
+  let withW := ByteList.cons 0 tail
+  let withAdv := ByteList.cons advList.length (appendAddrs advList withW)
+  prependDigestWords recB withAdv
+
+#guard
+  let stF52 : LoadedEnv :=
+    recordLoadedConst { addr := wF52AdvGoodAddr, c := wF52AdvGoodConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wF52AdvGoodConst, refsExact := true } <|
+    recordLoadedConst { addr := wF52AdvTrampAddr, c := wF52AdvTrampConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wF52AdvTrampConst, refsExact := true } <|
+    recordLoadedConst { addr := wF52HelperAddr, c := wF52HelperConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wF52HelperConst, refsExact := true } <|
+    recordLoadedConst { addr := wF52EvilAddr, c := wF52EvilConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wF52EvilConst, refsExact := true } <|
+    recordLoadedConst { addr := wF52RecAddr, c := wF52RecConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wF52RecConst, refsExact := true } <|
+    recordLoadedConst { addr := wF52BlkAddr, c := wF52BlkConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wF52BlkConst, refsExact := true } default
+  let asmEvil : AddrNatTrie := addrSetInsert .empty wF52EvilAddr
+  let asmRec : AddrNatTrie := addrSetInsert .empty wF52RecAddr
+  let mkPureStore (payload : ByteList) : PureStore :=
+    { models := [(digestWordsToByteList wF52BlkAddr, payload)] }
+  let mkStore (payload : ByteList) : IxCCAiur.IxVM.Store :=
+    { emptyStoreForCtrl with advice := blobTrieInsert .empty wF52BlkAddr payload }
+  -- Positive baseline: honest advice `[advGood]` with `asmSet = {evil}`
+  let payGood := mkF52Payload wF52RecAddr [wF52AdvGoodAddr]
+    wF52AdvGoodAddr wF52AdvGoodAddr wF52AdvGoodAddr wF52AdvGoodAddr
+  let okGoodPure := (loadModelAdvicePure (mkPureStore payGood) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
+  let okGoodStore := (IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmEvil).ok
+  -- Exploit 1: 2-hop non-`asmSet` trampoline (`advTramp → helper ∉ asmSet → evil ∈ asmSet`)
+  let payTramp := mkF52Payload wF52RecAddr [wF52AdvTrampAddr]
+    wF52AdvTrampAddr wF52AdvTrampAddr wF52AdvTrampAddr wF52AdvTrampAddr
+  let rejTrampPure := !(loadModelAdvicePure (mkPureStore payTramp) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
+  let rejTrampStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payTramp) default wF52BlkAddr stF52 asmEvil).ok
+  -- Exploit 2a: direct `asmSet` smuggling via `pHead.advice` (`evil ∈ asmSet` in `advice`)
+  let paySmugAdv := mkF52Payload wF52RecAddr [wF52AdvGoodAddr, wF52EvilAddr]
+    wF52AdvGoodAddr wF52AdvGoodAddr wF52AdvGoodAddr wF52AdvGoodAddr
+  let rejSmugAdvPure := !(loadModelAdvicePure (mkPureStore paySmugAdv) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
+  let rejSmugAdvStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore paySmugAdv) default wF52BlkAddr stF52 asmEvil).ok
+  -- Exploit 2b: direct `asmSet` smuggling via `recBlock ∈ asmSet`
+  let rejSmugRecPure := !(loadModelAdvicePure (mkPureStore payGood) realBlake3Words default wF52BlkAddr stF52 asmRec).ok
+  let rejSmugRecStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmRec).ok
+  -- Positive control 4: pure closed advice record colliding by content hash with `asmSet`
+  -- (e.g. a modeled inductive's 2-ctor tag enum hashing identically to `Bool ∈ asmSet`) is ACCEPTED
+  let asmGood : AddrNatTrie := addrSetInsert .empty wF52AdvGoodAddr
+  let okPureCollisionPure := (loadModelAdvicePure (mkPureStore payGood) realBlake3Words default wF52BlkAddr stF52 asmGood).ok
+  let okPureCollisionStore := (IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmGood).ok
+  -- Direct disjointness helper check
+  let okDisj := addrListDisjointFrom asmEvil [wF52RecAddr, wF52AdvGoodAddr] &&
+    !addrListDisjointFrom asmEvil [wF52RecAddr, wF52EvilAddr] &&
+    !addrListDisjointFrom asmRec [wF52RecAddr, wF52AdvGoodAddr]
+  okGoodPure && okGoodStore &&
+  rejTrampPure && rejTrampStore &&
+  rejSmugAdvPure && rejSmugAdvStore &&
+  rejSmugRecPure && rejSmugRecStore &&
+  okPureCollisionPure && okPureCollisionStore &&
+  okDisj
+
+-- 34h (P1-1 & P1-2 / F44 Gap 4 — Negative & positive controls):
+-- 1) Forged large-eliminating recursor (`r.lvls = 1` on 0-level 2-ctor `Prop` inductive `MyOr`)
+--    is REJECTED by `buildAssumedNativeRecCi`, `buildAssumedStandaloneRecCis`, AND
+--    `buildAssumedMutsRecsCis` (singleton `.muts [.recr r]`).
+-- 2) Honest small-eliminating recursor (`r.lvls = 0`, `Prop` motive) is ACCEPTED and agrees
+--    bit-for-bit (`constantInfoEqFO`) across `buildAssumedNativeRecCi`, standalone `.recr`,
+--    and singleton `.muts [.recr r]`.
+-- 3) On `def`-aliased `AliasedWrap` (`34b`), a singleton `.muts [.recr r]` routes through
+--    `buildAssumedNativeRecCi` (P1-1) and matches the owning leaf `envOwned` verbatim!
+private def wMyOrAddr : DigestWords := mkTestAddr 570
+private def wMyOrBlock : WConstant :=
+  let ind : WInd :=
+    { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0,
+      ctors := [
+        { isUnsafe := false, lvls := 0, cidx := 0, params := 0, fields := 0,
+          listedModes := false, fieldModes := .nil, typ := .recur 0 .nil },
+        { isUnsafe := false, lvls := 0, cidx := 1, params := 0, fields := 0,
+          listedModes := false, fieldModes := .nil, typ := .recur 0 .nil }
+      ] }
+  { info := .muts [.indc ind], sharing := [], refs := [], univs := [.zero], binders := [] }
+
+private def wMyOrIPrjAddr : DigestWords :=
+  mutMemberProjAddr realBlake3Words wMyOrAddr 0
+    (.indc { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] })
+private def wMyOrIPrjConst : WConstant :=
+  { info := .iPrj 0 wMyOrAddr, sharing := [], refs := [], univs := [], binders := [] }
+private def wMyOrC0Addr : DigestWords := mutCtorProjAddr realBlake3Words wMyOrAddr 0 0
+private def wMyOrC1Addr : DigestWords := mutCtorProjAddr realBlake3Words wMyOrAddr 0 1
+
+private def mkMyOrWRec (large : Bool) : WRec :=
+  let motiveTy : WExpr := .all (.ref 0 .nil) (.sort (if large then 1 else 0))
+  let recTy : WExpr :=
+    .all motiveTy
+      (.all (.app (.var 0) (.ref 1 .nil))
+        (.all (.app (.var 1) (.ref 2 .nil))
+          (.all (.ref 0 .nil) (.app (.var 3) (.var 0)))))
+  { k := false, isUnsafe := false, lvls := if large then 1 else 0,
+    params := 0, indices := 0, motives := 1, minors := 2, typ := recTy,
+    rules := [
+      { fields := 0, rhs := .lam motiveTy (.lam (.app (.var 0) (.ref 1 .nil)) (.lam (.app (.var 1) (.ref 2 .nil)) (.var 1))) },
+      { fields := 0, rhs := .lam motiveTy (.lam (.app (.var 0) (.ref 1 .nil)) (.lam (.app (.var 1) (.ref 2 .nil)) (.var 0))) }
+    ] }
+
+private def wMyOrLargeRecAddr : DigestWords := mkTestAddr 571
+private def wMyOrLargeRecConst : WConstant :=
+  { info := .recr (mkMyOrWRec true), sharing := [],
+    refs := [wMyOrIPrjAddr, wMyOrC0Addr, wMyOrC1Addr], univs := [.zero, .var 0], binders := [] }
+private def wMyOrLargeMutsRecAddr : DigestWords := mkTestAddr 572
+private def wMyOrLargeMutsRecConst : WConstant :=
+  { info := .muts [.recr (mkMyOrWRec true)], sharing := [],
+    refs := [wMyOrIPrjAddr, wMyOrC0Addr, wMyOrC1Addr], univs := [.zero, .var 0], binders := [] }
+private def wMyOrSmallRecAddr : DigestWords := mkTestAddr 573
+private def wMyOrSmallRecConst : WConstant :=
+  { info := .recr (mkMyOrWRec false), sharing := [],
+    refs := [wMyOrIPrjAddr, wMyOrC0Addr, wMyOrC1Addr], univs := [.zero], binders := [] }
+private def wMyOrSmallMutsRecAddr : DigestWords := mkTestAddr 574
+private def wMyOrSmallMutsRecConst : WConstant :=
+  { info := .muts [.recr (mkMyOrWRec false)], sharing := [],
+    refs := [wMyOrIPrjAddr, wMyOrC0Addr, wMyOrC1Addr], univs := [.zero], binders := [] }
+private def wAliasedMutsRecAddr : DigestWords := mkTestAddr 575
+private def wAliasedMutsRecConst : WConstant :=
+  let r := match wAliasedRecConst.info with | .recr r => r | _ => default
+  { wAliasedRecConst with info := .muts [.recr r] }
+
+#guard
+  let stOr : LoadedEnv :=
+    recordLoadedConst { addr := wMyOrIPrjAddr, c := wMyOrIPrjConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wMyOrAddr, c := wMyOrBlock, hintTag := 0 } default
+  let orMs := match wMyOrBlock.info with | .muts ms => ms | _ => []
+  match buildAssumedMutsIndCis default realBlake3Words stOr wMyOrAddr wMyOrBlock orMs Ix.Kernel.KeyTrie.empty with
+  | none => false
+  | some cisOr =>
+    let trieOr := cisOr.foldl (fun t ci => Ix.Kernel.FinalTrie.overlay t ci) Ix.Kernel.KeyTrie.empty
+    let tKey := keyOfAddr default wMyOrIPrjAddr
+    let cKeys := [keyOfAddr default wMyOrC0Addr, keyOfAddr default wMyOrC1Addr]
+    let rLarge := mkMyOrWRec true
+    let rSmall := mkMyOrWRec false
+    let rKeyL := keyOfAddr default wMyOrLargeRecAddr
+    let rKeyS := keyOfAddr default wMyOrSmallRecAddr
+    -- P1-2: large elimination on 2-ctor Prop inductive MUST be rejected everywhere
+    -- (including forged 2-element `.muts [.recr rLarge, .recr rLarge]` with `motives = 1`)
+    let rejNativeLarge := (buildAssumedNativeRecCi trieOr tKey rKeyL 0 0 0 cKeys rLarge).isNone
+    let rejStandLarge := (buildAssumedStandaloneRecCis default realBlake3Words stOr wMyOrLargeRecAddr wMyOrLargeRecConst rLarge trieOr).isNone
+    let rejMutsLarge := (buildAssumedMutsRecsCis default realBlake3Words stOr wMyOrLargeMutsRecAddr wMyOrLargeMutsRecConst [.recr rLarge] trieOr).isNone
+    let rejMuts2Large := (buildAssumedMutsRecsCis default realBlake3Words stOr wMyOrLargeMutsRecAddr wMyOrLargeMutsRecConst [.recr rLarge, .recr rLarge] trieOr).isNone
+    -- Small elimination into Prop MUST succeed on all three routes
+    let okSmall :=
+      match buildAssumedNativeRecCi trieOr tKey rKeyS 0 0 0 cKeys rSmall,
+            buildAssumedStandaloneRecCis default realBlake3Words stOr wMyOrSmallRecAddr wMyOrSmallRecConst rSmall trieOr,
+            buildAssumedMutsRecsCis default realBlake3Words stOr wMyOrSmallMutsRecAddr wMyOrSmallMutsRecConst [.recr rSmall] trieOr with
+      | some [ciN], some [ciS], some [ciM] =>
+        Ix.Kernel.constantInfoEqFO ciN ciS &&
+        match ciM with
+        | .recInfo _ _ _ _ => true
+        | _ => false
+      | _, _, _ => false
+    -- P1-1: singleton `.muts [.recr r]` on `def`-aliased `AliasedWrap` routes through `buildAssumedNativeRecCi`
+    let okAliasedMutsRec :=
+      let stAl := recordLoadedConst { addr := wAliasedMutsRecAddr, c := wAliasedMutsRecConst, hintTag := 0 } <|
+        recordLoadedConst { addr := wAliasedIPrjAddr, c := wAliasedIPrjConst, hintTag := 0 } <|
+        recordLoadedConst { addr := wAliasedIndAddr, c := wAliasedIndBlock, hintTag := 0 } <|
+        recordLoadedConst { addr := wMySortAddr, c := wMySortConst, hintTag := 1 } default
+      match wSingletonToDeclPreWith default .empty wMySortAddr wMySortConst (.regular 0) .empty with
+      | none => false
+      | some (dSort, _) =>
+        match runCertifiedKernelTrie false [] [dSort] with
+        | none => false
+        | some (_, envSort) =>
+          match envSort.find? (keyOfAddr default wMySortAddr) with
+          | none => false
+          | some ciSort =>
+            let t0 := Ix.Kernel.FinalTrie.overlay Ix.Kernel.KeyTrie.empty ciSort
+            let indMs := match wAliasedIndBlock.info with | .muts ms => ms | _ => []
+            match buildAssumedMutsIndCis default realBlake3Words stAl wAliasedIndAddr wAliasedIndBlock indMs t0 with
+            | none => false
+            | some cisInd =>
+              let t1 := cisInd.foldl (fun t ci => Ix.Kernel.FinalTrie.overlay t ci) t0
+              let rAl := match wAliasedRecConst.info with | .recr r => r | _ => default
+              let mutsRKey := keyOfAddr default (mutMemberProjAddr realBlake3Words wAliasedMutsRecAddr 0 (.recr rAl))
+              let tAlKey := keyOfAddr default wAliasedIPrjAddr
+              let cAlKey := keyOfAddr default (mutCtorProjAddr realBlake3Words wAliasedIndAddr 0 0)
+              match buildAssumedMutsRecsCis default realBlake3Words stAl wAliasedMutsRecAddr wAliasedMutsRecConst [.recr rAl] t1,
+                    buildAssumedNativeRecCi t1 tAlKey mutsRKey 0 0 0 [cAlKey] rAl with
+              | some [ciM], some [ciN] => Ix.Kernel.constantInfoEqFO ciM ciN
+              | _, _ => false
+    rejNativeLarge && rejStandLarge && rejMutsLarge && rejMuts2Large && okSmall && okAliasedMutsRec
+
+-- 34i (Positive & negative controls — separate pure-recursor `.rPrj` on modeled `iblock`):
+-- 1) Modeled 2-inductive `iblock` with `hasRecr = false` paired with a separate pure-recursor
+--    `.muts [.recr r]` block (`rBlk != iblock`) is ACCEPTED by `verifyOneModelWitnessPure` and
+--    `verifyOneModelWitnessStore` (both `includeContainerRec = false` and `true`).
+-- 2) A separate pure-recursor `.rPrj` targeting `wF51BlkAddr` (`hasRecr = true`) is still REJECTED,
+--    preserving F51 alongside `34e`'s inline `.rPrj` rejection.
+private def wModSepIBlkAddr : DigestWords := mkTestAddr 580
+private def wModSepIPrjAddr : DigestWords := mkTestAddr 581
+private def wModSepRBlkAddr : DigestWords := mkTestAddr 582
+private def wModSepRPrjAddr : DigestWords := mkTestAddr 583
+private def wModSepParentAddr : DigestWords := mkTestAddr 584
+private def wModSepBadIPrjAddr : DigestWords := mkTestAddr 585
+private def wModSepBadRBlkAddr : DigestWords := mkTestAddr 586
+private def wModSepBadRPrjAddr : DigestWords := mkTestAddr 587
+
+private def wModSepIBlkConst : WConstant :=
+  let indA : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
+  let indB : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
+  { info := .muts [.indc indA, .indc indB], sharing := [], refs := [], univs := [.zero], binders := [] }
+private def wModSepIPrjConst : WConstant :=
+  { info := .iPrj 0 wModSepIBlkAddr, sharing := [], refs := [], univs := [], binders := [] }
+private def wModSepRecInfo : WRec :=
+  let motiveTy : WExpr := .all (.ref 0 .nil) (.sort 0)
+  { k := false, isUnsafe := false, lvls := 1, params := 0, indices := 0,
+    motives := 1, minors := 0,
+    typ := .all motiveTy (.all (.ref 0 .nil) (.app (.var 1) (.var 0))),
+    rules := [] }
+private def wModSepRBlkConst : WConstant :=
+  { info := .muts [.recr wModSepRecInfo], sharing := [], refs := [wModSepIPrjAddr],
+    univs := [.zero], binders := [] }
+private def wModSepRPrjConst : WConstant :=
+  { info := .rPrj 0 wModSepRBlkAddr, sharing := [], refs := [], univs := [], binders := [] }
+private def wModSepParentConst : WConstant :=
+  { info := .muts [.indc { isUnsafe := false, lvls := 0, params := 0, indices := 0,
+                           typ := .all (.ref 0 .nil) (.sort 0), ctors := [] }],
+    sharing := [], refs := [wModSepIBlkAddr], univs := [.zero], binders := [] }
+private def wModSepBadParentAddr : DigestWords := mkTestAddr 588
+private def wModSepBadParentConst : WConstant :=
+  { info := .muts [.indc { isUnsafe := false, lvls := 0, params := 0, indices := 0,
+                           typ := .all (.ref 0 .nil) (.sort 0), ctors := [] }],
+    sharing := [], refs := [wF51BlkAddr], univs := [.zero], binders := [] }
+private def wModSepBadIPrjConst : WConstant :=
+  { info := .iPrj 0 wF51BlkAddr, sharing := [], refs := [], univs := [], binders := [] }
+private def wModSepBadRBlkConst : WConstant :=
+  { info := .muts [.recr wModSepRecInfo], sharing := [], refs := [wModSepBadIPrjAddr],
+    univs := [.zero], binders := [] }
+private def wModSepBadRPrjConst : WConstant :=
+  { info := .rPrj 0 wModSepBadRBlkAddr, sharing := [], refs := [], univs := [], binders := [] }
+
+#guard
+  let dummyStorePure : PureStore := {}
+  let stSep : LoadedEnv :=
+    recordLoadedConst { addr := wModSepBadRPrjAddr, c := wModSepBadRPrjConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wModSepBadRPrjConst, refsExact := true } <|
+    recordLoadedConst { addr := wModSepBadRBlkAddr, c := wModSepBadRBlkConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wModSepBadRBlkConst, refsExact := true } <|
+    recordLoadedConst { addr := wModSepBadIPrjAddr, c := wModSepBadIPrjConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wModSepBadIPrjConst, refsExact := true } <|
+    recordLoadedConst { addr := wModSepBadParentAddr, c := wModSepBadParentConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wModSepBadParentConst, refsExact := true } <|
+    recordLoadedConst { addr := wF51BlkAddr, c := wF51BlkConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wF51BlkConst, refsExact := true } <|
+    recordLoadedConst { addr := wModSepParentAddr, c := wModSepParentConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wModSepParentConst, refsExact := true } <|
+    recordLoadedConst { addr := wModSepRPrjAddr, c := wModSepRPrjConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wModSepRPrjConst, refsExact := true } <|
+    recordLoadedConst { addr := wModSepRBlkAddr, c := wModSepRBlkConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wModSepRBlkConst, refsExact := true } <|
+    recordLoadedConst { addr := wModSepIPrjAddr, c := wModSepIPrjConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wModSepIPrjConst, refsExact := true } <|
+    recordLoadedConst { addr := wModSepIBlkAddr, c := wModSepIBlkConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wModSepIBlkConst, refsExact := true } default
+  let okPureNoInc :=
+    match verifyOneModelWitnessPure dummyStorePure realBlake3Words default wModSepParentAddr .empty stSep.consts
+            (.containerRec wModSepRPrjAddr [1]) false with
+    | some (asmOut, _) =>
+      addrSetContains asmOut wModSepIBlkAddr && !addrSetContains asmOut wModSepRPrjAddr
+    | none => false
+  let okStoreNoInc :=
+    match IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wModSepParentAddr .empty stSep.consts
+            (.containerRec wModSepRPrjAddr [1]) false with
+    | some (asmOut, _) =>
+      addrSetContains asmOut wModSepIBlkAddr && !addrSetContains asmOut wModSepRPrjAddr
+    | none => false
+  let okPureInc :=
+    match verifyOneModelWitnessPure dummyStorePure realBlake3Words default wModSepParentAddr .empty stSep.consts
+            (.containerRec wModSepRPrjAddr [1]) true with
+    | some (asmOut, _) =>
+      addrSetContains asmOut wModSepIBlkAddr &&
+      addrSetContains asmOut wModSepRPrjAddr &&
+      addrSetContains asmOut wModSepRBlkAddr
+    | none => false
+  let okStoreInc :=
+    match IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wModSepParentAddr .empty stSep.consts
+            (.containerRec wModSepRPrjAddr [1]) true with
+    | some (asmOut, _) =>
+      addrSetContains asmOut wModSepIBlkAddr &&
+      addrSetContains asmOut wModSepRPrjAddr &&
+      addrSetContains asmOut wModSepRBlkAddr
+    | none => false
+  let rejHasRecrPure :=
+    (verifyOneModelWitnessPure dummyStorePure realBlake3Words default wModSepBadParentAddr .empty stSep.consts
+      (.containerRec wModSepBadRPrjAddr [1]) true).isNone
+  let rejHasRecrStore :=
+    (IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wModSepBadParentAddr .empty stSep.consts
+      (.containerRec wModSepBadRPrjAddr [1]) true).isNone
+  let rejInlineF51Pure :=
+    (verifyOneModelWitnessPure dummyStorePure realBlake3Words default wModSepBadParentAddr .empty
+      (recordLoadedConst { addr := wF51RecPrjAddr, c := wF51RPrjConst, hintTag := 0,
+                           usedRefs := usedRefIdxsOfWConst wF51RPrjConst, refsExact := true } stSep).consts
+      (.containerRec wF51RecPrjAddr [1]) true).isNone
+  let rejInlineF51Store :=
+    (IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wModSepBadParentAddr .empty
+      (recordLoadedConst { addr := wF51RecPrjAddr, c := wF51RPrjConst, hintTag := 0,
+                           usedRefs := usedRefIdxsOfWConst wF51RPrjConst, refsExact := true } stSep).consts
+      (.containerRec wF51RecPrjAddr [1]) true).isNone
+  okPureNoInc && okStoreNoInc && okPureInc && okStoreInc &&
+  rejHasRecrPure && rejHasRecrStore && rejInlineF51Pure && rejInlineF51Store
+
+-- 34j (Positive & negative controls — assumed projection defn promotes assumed modeled structure):
+-- 1) Assumed `.defn`, assumed `.dPrj`, and assumed non-inductive `.muts` projection definitions
+--    targeting an assumed modeled 1-ctor zero-index structure block promote that block in both
+--    `findAssumedModeledMajorsPure` and `findAssumedModeledMajorsStore`.
+-- 2) An assumed standalone `.recr` targeting the same assumed modeled block is NOT promoted.
+private def wModProjBlkAddr : DigestWords := mkTestAddr 590
+private def wModProjIPrjAddr : DigestWords := mkTestAddr 591
+private def wModProjDefAddr : DigestWords := mkTestAddr 592
+private def wModProjMutsAddr : DigestWords := mkTestAddr 593
+private def wModProjDPrjAddr : DigestWords := mkTestAddr 594
+private def wModProjRecAddr : DigestWords := mkTestAddr 595
+
+private def wModProjBlkConst : WConstant :=
+  let ctor0 : WCtor :=
+    { isUnsafe := false, lvls := 0, cidx := 0, params := 0, fields := 1,
+      listedModes := false, fieldModes := .nil, typ := .all (.sort 0) (.recur 0 .nil) }
+  let indStruct : WInd :=
+    { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 1, ctors := [ctor0] }
+  let indSib : WInd :=
+    { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
+  { info := .muts [.indc indStruct, .indc indSib], sharing := [], refs := [],
+    univs := [.zero, .succ .zero], binders := [] }
+private def wModProjIPrjConst : WConstant :=
+  { info := .iPrj 0 wModProjBlkAddr, sharing := [], refs := [], univs := [], binders := [] }
+private def wModProjWDef : WDef :=
+  { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
+    typ := .all (.ref 0 .nil) (.sort 0),
+    value := .lam (.ref 0 .nil) (.prj 0 (.prjTail 0 (.var 0))) }
+private def wModProjDefConst : WConstant :=
+  { info := .defn wModProjWDef, sharing := [], refs := [wModProjIPrjAddr],
+    univs := [.zero], binders := [] }
+private def wModProjMutsConst : WConstant :=
+  { info := .muts [.defn wModProjWDef], sharing := [], refs := [wModProjIPrjAddr],
+    univs := [.zero], binders := [] }
+private def wModProjDPrjConst : WConstant :=
+  { info := .dPrj 0 wModProjMutsAddr, sharing := [], refs := [], univs := [], binders := [] }
+private def wModProjRecConst : WConstant :=
+  { info := .recr wModSepRecInfo, sharing := [], refs := [wModProjIPrjAddr],
+    univs := [.zero], binders := [] }
+
+#guard
+  let dummyStorePure : PureStore := {}
+  let stProj0 : LoadedEnv :=
+    recordLoadedConst { addr := wModProjRecAddr, c := wModProjRecConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wModProjDPrjAddr, c := wModProjDPrjConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wModProjMutsAddr, c := wModProjMutsConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wModProjDefAddr, c := wModProjDefConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wModProjIPrjAddr, c := wModProjIPrjConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wModProjBlkAddr, c := wModProjBlkConst, hintTag := 0 } default
+  let asmAll : AddrNatTrie :=
+    addrSetInsert (addrSetInsert (addrSetInsert (addrSetInsert (addrSetInsert (addrSetInsert .empty
+      wModProjBlkAddr) wModProjIPrjAddr) wModProjDefAddr) wModProjMutsAddr) wModProjDPrjAddr) wModProjRecAddr
+  let stProj : LoadedEnv := { stProj0 with assumedSet := asmAll }
+  let checkPromoted := fun (res : Option (AddrNatTrie × List DigestWords × Bool)) =>
+    match res with
+    | some (acc, [blk], true) => digestWordsEq blk wModProjBlkAddr && addrSetContains acc wModProjBlkAddr
+    | _ => false
+  let checkNoPromo := fun (res : Option (AddrNatTrie × List DigestWords × Bool)) =>
+    match res with
+    | some (_, [], false) => true
+    | _ => false
+  let okDefPure := checkPromoted (findAssumedModeledMajorsPure dummyStorePure realBlake3Words default stProj [wModProjDefAddr] .empty [] false)
+  let okDefStore := checkPromoted (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjDefAddr] .empty [] false)
+  let okDPrjPure := checkPromoted (findAssumedModeledMajorsPure dummyStorePure realBlake3Words default stProj [wModProjDPrjAddr] .empty [] false)
+  let okDPrjStore := checkPromoted (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjDPrjAddr] .empty [] false)
+  let okMutsPure := checkPromoted (findAssumedModeledMajorsPure dummyStorePure realBlake3Words default stProj [wModProjMutsAddr] .empty [] false)
+  let okMutsStore := checkPromoted (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjMutsAddr] .empty [] false)
+  let okRecNotPromoPure := checkNoPromo (findAssumedModeledMajorsPure dummyStorePure realBlake3Words default stProj [wModProjRecAddr] .empty [] false)
+  let okRecNotPromoStore := checkNoPromo (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjRecAddr] .empty [] false)
+  okDefPure && okDefStore && okDPrjPure && okDPrjStore && okMutsPure && okMutsStore &&
+  okRecNotPromoPure && okRecNotPromoStore
 
 end IxCCAiur.IxVM.Fixtures

@@ -333,7 +333,7 @@ The resource-mode library (`IxCK.Resource`) and its host entry (`Ix.ModeCheck`)
 are uncertified: no trusted root reaches them. -/
 
 /-- The trusted roots: the kernel, the consistency statement, `ix verify`. -/
-def trustedRoots : List String := ["IxCK.Kernel", "Ix.IxVM.Consistency.Statement", "Ix.Cli.VerifyCmd"]
+def trustedRoots : List String := ["IxCK.Kernel", "Ix.IxVM_A.Consistency.Statement", "Ix.Cli.VerifyCmd"]
 
 /-- The mode library and its host entry. -/
 def modeModule (m : String) : Bool :=

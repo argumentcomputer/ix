@@ -21,7 +21,7 @@ use std::{
 
 use aiur::trace::{
   TraceArtifact, TracePlan,
-  stark::{Backend, BatchProof, Parameters},
+  stark::{Backend, BatchProof, LookupGroupPolicy, Parameters},
 };
 use multi_stark::{p3_field::PrimeField64, types::Val};
 
@@ -64,6 +64,7 @@ struct ProgramInner {
   trace: TraceArtifact,
   plan: Mutex<Option<Arc<Plan>>>,
   executor: Executor,
+  deferred_checks: Option<usize>,
   identity: [u8; 32],
   advice: Option<Arc<aiur::Program>>,
   prepared_advice:
@@ -92,6 +93,20 @@ impl Program {
     trace: TraceArtifact,
     identity: aiur::artifact::Digest,
   ) -> Result<Self, String> {
+    Self::new_with_checks(program, trace, identity, false)
+  }
+
+  /// Enable deferred equality checks on the execution copy before dead code
+  /// elimination. Keep the original artifact identity and trace. A native
+  /// executor generated for the original code may omit these checks.
+  pub(crate) fn new_with_checks(
+    mut program: aiur::Program,
+    trace: TraceArtifact,
+    identity: aiur::artifact::Digest,
+    enforce: bool,
+  ) -> Result<Self, String> {
+    let deferred_checks =
+      enforce.then(|| program.enforce_deferred_assertions());
     let identity = identity.0;
     let mut checked = program.check_field::<Val>()?;
     checked.track_depth(&trace)?;
@@ -102,7 +117,8 @@ impl Program {
     let checked = Arc::new(checked);
     let plan = Arc::new(TracePlan::new(Arc::clone(&checked), trace.clone())?);
     PLANS.fetch_add(1, Ordering::Relaxed);
-    let executor = Executor::select(&checked)?;
+    let executor =
+      if enforce { Executor::Interpreter } else { Executor::select(&checked)? };
     let final_trie_locator =
       crate::lazy_assumed::FinalTrieLocator::locate(&checked).map(Arc::new);
     let fixed_ixvm_key =
@@ -113,6 +129,7 @@ impl Program {
       trace,
       plan: Mutex::new(Some(plan)),
       executor,
+      deferred_checks,
       identity,
       advice: None,
       prepared_advice: None,
@@ -176,6 +193,7 @@ impl Program {
       trace: self.0.trace.clone(),
       plan: Mutex::new(Some(plan)),
       executor: self.0.executor,
+      deferred_checks: self.0.deferred_checks,
       identity: self.0.identity,
       advice: self.0.advice.clone(),
       prepared_advice: self.0.prepared_advice.clone(),
@@ -183,6 +201,28 @@ impl Program {
       fixed_ixvm_key: self.0.fixed_ixvm_key.clone(),
       row_cap,
     })))
+  }
+
+  /// Attach an optional `S8-04` row cap, keeping the tighter bound if this
+  /// handle already carries one (e.g. from `IX_AIUR_PIN`). Validates any
+  /// `Some(cap)` is within `1..=2^39` before merging.
+  pub fn with_tighter_row_cap(
+    &self,
+    row_cap: Option<u64>,
+  ) -> Result<Self, String> {
+    if let Some(cap) = row_cap
+      && (cap == 0 || cap > ixvm::pin::GOLDILOCKS_MAX_ROW_CAP)
+    {
+      return Err(format!(
+        "S8-04 row_cap {cap} out of valid Goldilocks range 1..={}",
+        ixvm::pin::GOLDILOCKS_MAX_ROW_CAP
+      ));
+    }
+    let effective = match (self.0.row_cap, row_cap) {
+      (Some(a), Some(b)) => Some(a.min(b)),
+      (a, b) => a.or(b),
+    };
+    self.with_row_cap(effective)
   }
 
   /// Attach a pre-guess `ixcc-aiur --advice-out` program to this handle,
@@ -203,6 +243,7 @@ impl Program {
       trace: self.0.trace.clone(),
       plan: Mutex::new(Some(plan)),
       executor: self.0.executor,
+      deferred_checks: self.0.deferred_checks,
       identity: self.0.identity,
       advice: Some(Arc::new(advice)),
       prepared_advice: Some(prepared_advice),
@@ -232,6 +273,10 @@ impl Program {
 
   pub fn identity(&self) -> &[u8; 32] {
     &self.0.identity
+  }
+
+  pub(crate) fn deferred_checks(&self) -> Option<usize> {
+    self.0.deferred_checks
   }
 
   pub(crate) fn executor(&self) -> Executor {
@@ -325,6 +370,7 @@ struct SystemInner {
   parameters: ProtocolParameters,
   verifier: Prover,
   key: Vec<u8>,
+  row_weights: Vec<u64>,
 }
 
 /// A program under explicit STARK parameters with its verifying backend and
@@ -345,10 +391,29 @@ impl System {
     program: &Program,
     parameters: ProtocolParameters,
   ) -> Result<Self, String> {
+    Self::prepare_with_lookup_group_policy(
+      program,
+      parameters,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  /// Like [`Self::prepare`], selecting an explicit [`LookupGroupPolicy`]
+  /// (changing the policy changes circuit lookup grouping and verifying keys).
+  pub fn prepare_with_lookup_group_policy(
+    program: &Program,
+    parameters: ProtocolParameters,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
     let t_prepare = Instant::now();
     let plan = program.plan()?;
-    let verifier = Backend::for_batch_verification(plan, parameters.into())?;
+    let verifier = Backend::for_batch_verification_with_lookup_group_policy(
+      plan,
+      parameters.into(),
+      lookup_group_policy,
+    )?;
     let key = verifier.verifying_key_bytes()?;
+    let row_weights = verifier.admission().row_weights.clone();
     SYSTEMS.fetch_add(1, Ordering::Relaxed);
     let entry = program.first_entry().unwrap_or("<unknown>");
     eprintln!(
@@ -361,6 +426,7 @@ impl System {
       parameters,
       verifier,
       key,
+      row_weights,
     })))
   }
 
@@ -388,6 +454,10 @@ impl System {
     &self.0.verifier
   }
 
+  pub(crate) fn row_weights(&self) -> &[u64] {
+    &self.0.row_weights
+  }
+
   /// The identity of `entry`'s claims, from a claim over zero arguments.
   pub fn identity(
     &self,
@@ -406,8 +476,24 @@ impl System {
     })
   }
 
+  /// Enforce this system's `S8-04` weighted trace row cap
+  /// (`program.row_cap()`, defaulting to `GOLDILOCKS_MAX_ROW_CAP = 2^39`) on
+  /// `proof`. Returns the `C6`-weighted shard trace row sum on success.
+  pub fn check_proof_row_cap(
+    &self,
+    proof: &BatchProof,
+  ) -> Result<u128, String> {
+    ixvm::pin::check_proof_row_cap_weighted(
+      &self.0.row_weights,
+      proof,
+      self.0.program.row_cap(),
+    )
+  }
+
   /// Verify the raw batch proof `bytes` of `entry(args)` on the CPU. The
-  /// bytes must be the proof's canonical encoding. Returns the shard count.
+  /// bytes must be the proof's canonical encoding. Enforces `program.row_cap()`
+  /// (or `2^39` when unset) against `C6`-weighted shard trace rows before
+  /// accepting. Returns the shard count.
   pub fn verify(
     &self,
     entry: &str,
@@ -416,15 +502,12 @@ impl System {
   ) -> Result<usize, String> {
     use aiur::field::FieldBackend;
     let args = self.0.program.checked().field().decode(args)?;
-    let proof = BatchProof::from_bytes(bytes).map_err(|e| e.to_string())?;
+    let proof = aiur::trace::stark::decode_batch_proof(bytes)
+      .map_err(|e| e.to_string())?;
     if proof.to_bytes().map_err(|e| e.to_string())? != bytes {
       return Err("noncanonical or trailing proof bytes".into());
     }
-    if let Some(cap) = self.0.program.row_cap() {
-      let weights =
-        ixvm::pin::circuit_row_weights(&self.0.verifier.system().circuits);
-      ixvm::pin::check_proof_row_cap_weighted(&weights, &proof, Some(cap))?;
-    }
+    self.check_proof_row_cap(&proof)?;
     self.0.verifier.verify_batch(entry, &args, &[], &proof)?;
     Ok(proof.proofs.len())
   }
@@ -484,7 +567,7 @@ impl System {
 
 /// One entry, initialized once even when requested concurrently.
 type Slot<T> = Arc<Mutex<Option<T>>>;
-type SystemKey = ([u8; 32], ProtocolParameters);
+type SystemKey = ([u8; 32], ProtocolParameters, Option<u64>, LookupGroupPolicy);
 
 fn slot<K: std::hash::Hash + Eq, T>(
   map: &Mutex<HashMap<K, Slot<T>>>,
@@ -529,14 +612,47 @@ impl Registry {
     get_or_init(&slot(&self.programs, key.to_owned())?, make)
   }
 
-  /// `program` under `parameters`.
+  /// `program` under `parameters` with the default `FftDominance` lookup
+  /// grouping policy.
   pub fn system(
     &self,
     program: &Program,
     parameters: ProtocolParameters,
   ) -> Result<System, String> {
-    let entry = slot(&self.systems, (*program.identity(), parameters))?;
-    get_or_init(&entry, || System::prepare(program, parameters))
+    self.system_with_lookup_group_policy(
+      program,
+      parameters,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  /// `program` under `parameters` with `LookupGroupPolicy::FriAware`.
+  pub fn system_fri_aware(
+    &self,
+    program: &Program,
+    parameters: ProtocolParameters,
+  ) -> Result<System, String> {
+    self.system_with_lookup_group_policy(
+      program,
+      parameters,
+      LookupGroupPolicy::FriAware,
+    )
+  }
+
+  /// `program` under `parameters` with an explicit [`LookupGroupPolicy`].
+  pub fn system_with_lookup_group_policy(
+    &self,
+    program: &Program,
+    parameters: ProtocolParameters,
+    policy: LookupGroupPolicy,
+  ) -> Result<System, String> {
+    let entry = slot(
+      &self.systems,
+      (*program.identity(), parameters, program.row_cap(), policy),
+    )?;
+    get_or_init(&entry, || {
+      System::prepare_with_lookup_group_policy(program, parameters, policy)
+    })
   }
 }
 

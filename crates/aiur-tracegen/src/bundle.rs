@@ -7,9 +7,11 @@
 //! includes `bundle.rs`, which defines
 //! `pub static BUNDLE: aiur::trace::stark::compiled::Bundle`.
 //!
-//! Objects are cached in `OUT_DIR` under a key covering the nvcc version,
-//! its path and flags, the field header and the unit source, as the legacy
-//! CUDA build does.
+//! Objects are cached in a shared content-addressed directory
+//! (`IX_NVCC_CACHE_DIR`, `<target>/nvcc-cache`, or `OUT_DIR` fallback) under a
+//! key covering the nvcc version, its path and flags, the field header and the
+//! unit source.
+#[cfg(feature = "emit")]
 use crate::{
   Described,
   cuda::{CompiledCircuit, Selection, emit},
@@ -17,9 +19,11 @@ use crate::{
 use std::{
   collections::HashSet,
   env,
+  ffi::OsStr,
   fmt::Write as _,
   path::{Path, PathBuf},
   process::Command,
+  sync::atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 
 /// The file name of a bundle's Rust binding.
@@ -29,6 +33,7 @@ pub const BINDING: &str = "bundle.rs";
 /// contents) pairs: every supported circuit's unit and the binding. Every
 /// file starts with `preamble`, which must consist of `//` comment lines,
 /// followed by the population fingerprint.
+#[cfg(feature = "emit")]
 pub fn sources(
   described: &Described,
   tag: &str,
@@ -114,11 +119,42 @@ fn try_build(config: &Config<'_>) -> Result<(), String> {
   units.sort_by(|a, b| a.file.cmp(&b.file));
   let library = format!("aiur_tracegen_{}", config.tag);
   let ptxas = compile(&out, &units, &library)?;
-  std::fs::write(out.join(format!("{}.ptxas", config.tag)), &ptxas)
-    .map_err(|e| e.to_string())?;
+  write_if_changed(
+    &out.join(format!("{}.ptxas", config.tag)),
+    ptxas.as_bytes(),
+  )?;
   Ok(())
 }
 
+/// Write `contents` to `path` only when the file does not exist or its bytes
+/// differ, preserving `mtime` on identical output so Cargo avoids cascading
+/// recompiles of `include_str!`-dependent crates.
+fn write_if_changed(path: &Path, contents: &[u8]) -> Result<bool, String> {
+  if let Ok(existing) = std::fs::read(path)
+    && existing == contents
+  {
+    return Ok(false);
+  }
+  std::fs::write(path, contents).map_err(|e| e.to_string())?;
+  Ok(true)
+}
+
+/// Returns `true` when `archive` already exists, no object unit was freshly
+/// compiled in this run, and its sidecar `manifest_path` matches the exact
+/// ordered set of hashed object stems `expected_manifest`.
+fn archive_is_fresh(
+  archive: &Path,
+  manifest_path: &Path,
+  expected_manifest: &str,
+  compiled_any: bool,
+) -> bool {
+  !compiled_any
+    && archive.is_file()
+    && std::fs::read_to_string(manifest_path).ok().as_deref()
+      == Some(expected_manifest)
+}
+
+#[cfg(feature = "emit")]
 fn binding(
   tag: &str,
   program: &aiur::Program,
@@ -216,6 +252,45 @@ fn architectures() -> Result<Vec<String>, String> {
   Ok(architectures)
 }
 
+fn is_cache_disabled(val: &str) -> bool {
+  matches!(
+    val.trim().to_ascii_lowercase().as_str(),
+    "0" | "off" | "none" | "false"
+  )
+}
+
+/// Resolve the directory used for content-addressed `<unit>-<hash>.{o,ptxas}`
+/// caching:
+/// 1. `IX_NVCC_CACHE_DIR` when set to a non-empty path (or `out` when set to a
+///    disable token `0`/`off`/`none`/`false`).
+/// 2. `<target>/nvcc-cache` derived from Cargo's
+///    `<target>/<profile>/build/<pkg>-<hash>/out` layout.
+/// 3. Fallback to `out` when `out` is not inside a Cargo `build/` tree.
+fn resolve_cache_dir(out: &Path, env_override: Option<&str>) -> PathBuf {
+  if let Some(raw) = env_override.map(str::trim).filter(|s| !s.is_empty()) {
+    if is_cache_disabled(raw) {
+      return out.to_path_buf();
+    }
+    return PathBuf::from(raw);
+  }
+  for ancestor in out.ancestors() {
+    if ancestor.file_name() == Some(OsStr::new("build"))
+      && let Some(target_root) = ancestor.parent().and_then(Path::parent)
+    {
+      return target_root.join("nvcc-cache");
+    }
+  }
+  out.to_path_buf()
+}
+
+fn prepare_cache_dir(out: &Path, env_override: Option<&str>) -> PathBuf {
+  let dir = resolve_cache_dir(out, env_override);
+  if dir != out && std::fs::create_dir_all(&dir).is_err() {
+    return out.to_path_buf();
+  }
+  dir
+}
+
 /// Compiles every unit (cached), archives them into `lib{library}.a` and
 /// links it. Returns the `ptxas -v` report of every unit.
 fn compile(
@@ -226,6 +301,8 @@ fn compile(
   for name in ["NVCC", "CUDA_HOME", "CUDA_PATH"] {
     rerun_env(name);
   }
+  let cache_override = rerun_env("IX_NVCC_CACHE_DIR");
+  let cache_dir = prepare_cache_dir(out, cache_override.as_deref());
   let nvcc = nvcc_path();
   let include =
     PathBuf::from(env::var_os("DEP_MULTI_STARK_CUDA_INCLUDE").ok_or(
@@ -275,21 +352,26 @@ fn compile(
       hash.update(u.source.as_bytes());
       let name = u.file.strip_suffix(".cu").unwrap_or(&u.file);
       let stem_name = format!("{name}-{}", &hash.finalize().to_hex()[..32]);
-      let stem = out.join(&stem_name);
+      let stem = cache_dir.join(&stem_name);
       (u, name, stem_name, stem)
     })
     .collect();
   let workers =
     std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-  let next = std::sync::atomic::AtomicUsize::new(0);
-  let results: Vec<Result<(), String>> = std::thread::scope(|scope| {
+  // Longest-job-first scheduling avoids tail latency when a few large
+  // `.cu` units dominate nvcc compilation time.
+  let mut order: Vec<usize> = (0..jobs.len()).collect();
+  order.sort_by(|&a, &b| jobs[b].0.source.len().cmp(&jobs[a].0.source.len()));
+  let next = AtomicUsize::new(0);
+  let results: Vec<Result<bool, String>> = std::thread::scope(|scope| {
     let handles: Vec<_> = (0..workers.min(jobs.len()))
       .map(|_| {
         scope.spawn(|| {
           let mut results = vec![];
           loop {
-            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some((u, _, _, stem)) = jobs.get(i) else { break };
+            let pos = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&i) = order.get(pos) else { break };
+            let (u, _, _, stem) = &jobs[i];
             results.push(unit(&nvcc, &flags, &include, u, stem));
           }
           results
@@ -301,7 +383,11 @@ fn compile(
       .flat_map(|h| h.join().expect("nvcc worker panicked"))
       .collect()
   });
-  results.into_iter().collect::<Result<Vec<_>, _>>()?;
+  let compiled_any = results
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?
+    .into_iter()
+    .any(|compiled| compiled);
   let mut report = String::new();
   for (u, _, _, stem) in &jobs {
     let log =
@@ -315,17 +401,35 @@ fn compile(
     }
   }
   let archive = out.join(format!("lib{library}.a"));
-  let _ = std::fs::remove_file(&archive);
-  if !jobs.is_empty() {
-    let status = Command::new(&nvcc)
-      .arg("--lib")
-      .arg("-o")
-      .arg(&archive)
-      .args(jobs.iter().map(|(_, _, _, stem)| stem.with_extension("o")))
-      .status()
-      .map_err(|e| format!("cannot run nvcc --lib: {e}"))?;
-    if !status.success() {
-      return Err(format!("nvcc archive failed: {status}"));
+  let archive_manifest = out.join(format!("lib{library}.a.manifest"));
+  if jobs.is_empty() {
+    let _ = std::fs::remove_file(&archive);
+    let _ = std::fs::remove_file(&archive_manifest);
+  } else {
+    let expected_manifest: String = jobs
+      .iter()
+      .map(|(_, _, stem_name, _)| stem_name.as_str())
+      .collect::<Vec<_>>()
+      .join("\n");
+    if !archive_is_fresh(
+      &archive,
+      &archive_manifest,
+      &expected_manifest,
+      compiled_any,
+    ) {
+      let _ = std::fs::remove_file(&archive);
+      let _ = std::fs::remove_file(&archive_manifest);
+      let status = Command::new(&nvcc)
+        .arg("--lib")
+        .arg("-o")
+        .arg(&archive)
+        .args(jobs.iter().map(|(_, _, _, stem)| stem.with_extension("o")))
+        .status()
+        .map_err(|e| format!("cannot run nvcc --lib: {e}"))?;
+      if !status.success() {
+        return Err(format!("nvcc archive failed: {status}"));
+      }
+      write_if_changed(&archive_manifest, expected_manifest.as_bytes())?;
     }
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static={library}");
@@ -386,45 +490,78 @@ fn prune_stale_cache(
 }
 
 fn unit(
-  nvcc: &std::ffi::OsStr,
+  nvcc: &OsStr,
   flags: &[String],
   include: &Path,
   u: &Unit,
   stem: &Path,
-) -> Result<(), String> {
+) -> Result<bool, String> {
   let object = stem.with_extension("o");
-  if object.is_file() {
-    return Ok(());
+  let ptxas_path = stem.with_extension("ptxas");
+  if object.is_file() && ptxas_path.is_file() {
+    return Ok(false);
   }
-  let source = stem.with_extension("cu");
-  std::fs::write(&source, &u.source).map_err(|e| e.to_string())?;
+  static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+  let tmp_id = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+  let pid = std::process::id();
+  let dir = stem.parent().unwrap_or_else(|| Path::new("."));
+  let base = stem.file_name().and_then(OsStr::to_str).unwrap_or("unit");
+  let tmp_source = dir.join(format!(".{base}.{pid}.{tmp_id}.cu"));
+  let tmp_object = dir.join(format!(".{base}.{pid}.{tmp_id}.o"));
+  let tmp_ptxas = dir.join(format!(".{base}.{pid}.{tmp_id}.ptxas"));
+
+  std::fs::write(&tmp_source, &u.source).map_err(|e| e.to_string())?;
   let output = Command::new(nvcc)
     .args(flags)
     .arg("-I")
     .arg(include)
     .arg("-c")
-    .arg(&source)
+    .arg(&tmp_source)
     .arg("-o")
-    .arg(&object)
+    .arg(&tmp_object)
     .output()
-    .map_err(|e| format!("cannot run nvcc: {e}"))?;
+    .map_err(|e| {
+      let _ = std::fs::remove_file(&tmp_source);
+      let _ = std::fs::remove_file(&tmp_object);
+      format!("cannot run nvcc: {e}")
+    })?;
+  let _ = std::fs::remove_file(&tmp_source);
   if !output.status.success() {
-    let _ = std::fs::remove_file(&object);
+    let _ = std::fs::remove_file(&tmp_object);
     return Err(format!(
       "nvcc failed for {} ({}): {}",
       u.file,
-      source.display(),
+      stem.with_extension("cu").display(),
       String::from_utf8_lossy(&output.stderr)
     ));
   }
-  std::fs::write(stem.with_extension("ptxas"), &output.stderr)
-    .map_err(|e| e.to_string())
+  std::fs::write(&tmp_ptxas, &output.stderr).map_err(|e| {
+    let _ = std::fs::remove_file(&tmp_object);
+    let _ = std::fs::remove_file(&tmp_ptxas);
+    e.to_string()
+  })?;
+  // Publish `.ptxas` before atomically publishing `.o` so concurrent readers
+  // checking `object.is_file() && ptxas_path.is_file()` never observe partial
+  // writes.
+  if let Err(e) = std::fs::rename(&tmp_ptxas, &ptxas_path) {
+    let _ = std::fs::remove_file(&tmp_ptxas);
+    if !ptxas_path.is_file() {
+      let _ = std::fs::remove_file(&tmp_object);
+      return Err(e.to_string());
+    }
+  }
+  if let Err(e) = std::fs::rename(&tmp_object, &object) {
+    let _ = std::fs::remove_file(&tmp_object);
+    if !object.is_file() {
+      return Err(e.to_string());
+    }
+  }
+  Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::sync::atomic::{AtomicUsize, Ordering};
 
   fn fresh_temp_dir(label: &str) -> PathBuf {
     static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -503,5 +640,94 @@ mod tests {
     }
 
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn write_if_changed_preserves_mtime_when_identical() {
+    let dir = fresh_temp_dir("write-if-changed");
+    let path = dir.join("ixvm.ptxas");
+    let content = b"== unit.cu\nptxas info : Used 40 registers\n";
+
+    assert!(write_if_changed(&path, content).unwrap());
+    // Stamp an older mtime so any subsequent rewrite changes it deterministically.
+    let past = std::time::SystemTime::UNIX_EPOCH
+      + std::time::Duration::from_secs(1_700_000_000);
+    std::fs::File::options()
+      .write(true)
+      .open(&path)
+      .unwrap()
+      .set_modified(past)
+      .unwrap();
+    let mtime_before = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+    // Writing identical bytes must skip the write and preserve mtime.
+    assert!(!write_if_changed(&path, content).unwrap());
+    let mtime_after = std::fs::metadata(&path).unwrap().modified().unwrap();
+    assert_eq!(mtime_before, mtime_after);
+
+    // Writing different bytes updates the file and advances mtime.
+    let updated = b"== unit.cu\nptxas info : Used 48 registers\n";
+    assert!(write_if_changed(&path, updated).unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), updated);
+    assert_ne!(
+      std::fs::metadata(&path).unwrap().modified().unwrap(),
+      mtime_before
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn archive_is_fresh_skips_rearchive_only_when_manifest_and_objects_unchanged()
+  {
+    let dir = fresh_temp_dir("archive-fresh");
+    let archive = dir.join("libaiur_tracegen_ixvm.a");
+    let manifest = dir.join("libaiur_tracegen_ixvm.a.manifest");
+    let expected = "unit_0-0123456789abcdef0123456789abcdef\nunit_1-fedcba9876543210fedcba9876543210";
+
+    // Missing archive/manifest is never fresh.
+    assert!(!archive_is_fresh(&archive, &manifest, expected, false));
+
+    std::fs::write(&archive, b"!<arch>\n").unwrap();
+    assert!(!archive_is_fresh(&archive, &manifest, expected, false));
+
+    std::fs::write(&manifest, expected).unwrap();
+    assert!(archive_is_fresh(&archive, &manifest, expected, false));
+
+    // Fresh compilation invalidates the cached archive.
+    assert!(!archive_is_fresh(&archive, &manifest, expected, true));
+
+    // Any change to the unit stem list invalidates the cached archive.
+    assert!(!archive_is_fresh(
+      &archive,
+      &manifest,
+      "unit_0-0123456789abcdef0123456789abcdef",
+      false
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn resolve_cache_dir_prefers_override_then_target_root_then_out() {
+    let out =
+      Path::new("/work/ix/target/release/build/formal-generated-abc123/out");
+    assert_eq!(
+      resolve_cache_dir(out, None),
+      PathBuf::from("/work/ix/target/nvcc-cache")
+    );
+    assert_eq!(
+      resolve_cache_dir(out, Some("  ")),
+      PathBuf::from("/work/ix/target/nvcc-cache")
+    );
+    assert_eq!(
+      resolve_cache_dir(out, Some("/var/cache/ix/nvcc-cache")),
+      PathBuf::from("/var/cache/ix/nvcc-cache")
+    );
+    for off in ["0", "off", "NONE", "false"] {
+      assert_eq!(resolve_cache_dir(out, Some(off)), out);
+    }
+    let non_cargo = Path::new("/tmp/custom-out");
+    assert_eq!(resolve_cache_dir(non_cargo, None), non_cargo);
   }
 }

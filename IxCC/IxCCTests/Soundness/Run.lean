@@ -285,6 +285,100 @@ def partKernelFront (a : Assert) : IO Unit := do
           "FE-2: tampered .eqn subject value rejected by checkReachedTypes"
       | _ => expect a false "FE-2: the .eqn subject is not stored as a definition"
     | none => expect a false "FE-2: the .eqn subject has no entry"
+  -- W18-F45a: All-default closure with `rolesDisjointOk = false` (primitive role `.natAdd`
+  -- bound to an inductive block) MUST be rejected by BOTH `resourceModeCheck` and
+  -- `CompileClaim.checkClosureModes` (Finding 45 Fix 1: never skip `rolesDisjointOk`/`readProg`
+  -- on all-default closures!).
+  let acc := inp.kernel.acc
+  let some indAddr := acc.table.addressOf? .nat
+    | expect a false "W18-F45a: expected .nat inductive projection address in fib role table"
+  let badBound := acc.table.bound.map fun (r, addr) =>
+    if r == .natAdd then (r, indAddr) else (r, addr)
+  let badTable : Ix.Kernel.RoleTable := { acc.table with bound := badBound }
+  expect a (!(Src.KernelFront.resourceModeCheckCore badTable acc.env acc.constants acc.blobs []).isOk)
+    "W18-F45a: all-default closure with primitive role bound to inductive rejected by resourceModeCheck"
+  expect a (!(CompileClaim.checkClosureModes badTable acc.pre acc.env acc.constants acc.blobs []).isOk)
+    "W18-F45a: all-default closure with primitive role bound to inductive rejected by checkClosureModes"
+  -- W18-F45b: Tier-2 (`partial`/`unsafe`) record carrying non-default modes or `DefAsserts`
+  -- MUST be rejected by `resourceModeCheck` (Finding 45 Fix 2).
+  let tierAddr : Src.KernelFront.KAddr := Src.KernelFront.kaddr (Ixon.Address.replicate 0xA5)
+  let partWithAsserts : Src.KernelFront.KConstant :=
+    { info := .defn { kind := .defn, safety := .part, asserts := { alloc := .noRc }, lvls := 0,
+                      typ := .sort 0, value := .sort 0 }
+      sharing := #[], refs := #[], univs := #[.zero] }
+  expect a (!(Src.KernelFront.resourceModeCheckCore acc.table acc.env
+      (acc.constants ++ [(tierAddr, partWithAsserts)]) acc.blobs []).isOk)
+    "W18-F45b: Tier-2 partial def with DefAsserts rejected by resourceModeCheck"
+  let unsafWithMode : Src.KernelFront.KConstant :=
+    { info := .defn { kind := .defn, safety := .unsaf, asserts := {}, lvls := 0,
+                      typ := .all (.sort 0) (.var 0), value := .lam (.sort 0) (.var 0) }
+      sharing := #[], refs := #[], univs := #[.zero],
+      binders := #[
+        { shared := false, index := 0, variant := 0, nodes := #[.never { input := .once }] },
+        { shared := false, index := 1, variant := 0, nodes := #[.never { input := .once }] }] }
+  expect a (!(Src.KernelFront.resourceModeCheckCore acc.table acc.env
+      (acc.constants ++ [(tierAddr, unsafWithMode)]) acc.blobs []).isOk)
+    "W18-F45b: Tier-2 unsafe def with non-default binder mode rejected by resourceModeCheck"
+  -- W18-F45c: Safe `.opaq` carrying `DefAsserts` MUST be rejected by `IxCK.Resource.Reading.readDef`,
+  -- `IxCK.Resource.checkDefAssertsPlacement`, `resourceModeCheck`, and `checkClosureModes` (Finding 45 Fix 3).
+  let opaqAddr : Src.KernelFront.KAddr := Src.KernelFront.kaddr (Ixon.Address.replicate 0xA6)
+  let opaqWithAsserts : Src.KernelFront.KConstant :=
+    { info := .defn { kind := .opaq, safety := .safe, asserts := { alloc := .noRc }, lvls := 0,
+                      typ := .sort 0, value := .sort 0 }
+      sharing := #[], refs := #[], univs := #[.zero] }
+  let opaqConstants := acc.constants ++ [(opaqAddr, opaqWithAsserts)]
+  let opaqSubj : IxCK.Resource.Subject :=
+    { table := acc.table
+      store := fun a => if a == opaqAddr then some opaqWithAsserts else none
+      blob := fun _ => none
+      seeds := [opaqAddr] }
+  let opaqRd := IxCK.Resource.Reading.make opaqSubj
+  expect a (!(opaqRd.readDef IxCK.Resource.noClasses #[] true (.member opaqAddr 0)).isOk)
+    "W18-F45c: safe .opaq with DefAsserts rejected by IxCK.Resource.Reading.readDef"
+  expect a (!(IxCK.Resource.checkDefAssertsPlacement opaqSubj).isOk)
+    "W18-F45c: safe .opaq with DefAsserts rejected by IxCK.Resource.checkDefAssertsPlacement"
+  expect a (!(Src.KernelFront.resourceModeCheckCore acc.table acc.env opaqConstants acc.blobs []).isOk)
+    "W18-F45c: safe .opaq with DefAsserts rejected by resourceModeCheck"
+  expect a (!(CompileClaim.checkClosureModes acc.table acc.pre acc.env opaqConstants acc.blobs []).isOk)
+    "W18-F45c: safe .opaq with DefAsserts rejected by checkClosureModes"
+  -- W18-F45d: All-default closure with a `def`-aliased recursor (`AliasNat := Nat`,
+  -- recursor major premise type `AliasNat`, called by a safe `defn`) has `allDefault = .ok true`,
+  -- yet MUST be rejected by `resourceModeCheck` and `checkClosureModes` (Finding 45 Fix 1).
+  let aliasAddr : Src.KernelFront.KAddr := Src.KernelFront.kaddr (Ixon.Address.replicate 0xA7)
+  let recAddr : Src.KernelFront.KAddr := Src.KernelFront.kaddr (Ixon.Address.replicate 0xA8)
+  let callerAddr : Src.KernelFront.KAddr := Src.KernelFront.kaddr (Ixon.Address.replicate 0xA9)
+  let aliasConst : Src.KernelFront.KConstant :=
+    { info := .defn { kind := .defn, safety := .safe, asserts := {}, lvls := 0,
+                      typ := .sort 1, value := .ref 0 #[] }
+      sharing := #[], refs := #[indAddr], univs := #[.zero, .succ .zero] }
+  let recConst : Src.KernelFront.KConstant :=
+    { info := .recr { k := false, isUnsafe := false, lvls := 0, params := 0, motives := 0,
+                      minors := 0, indices := 0,
+                      typ := .all (.ref 0 #[]) (.ref 1 #[]), rules := #[] }
+      sharing := #[], refs := #[aliasAddr, indAddr], univs := #[.zero],
+      binders := #[{ shared := false, index := 0, variant := 0, nodes := #[.never {}] }] }
+  let callerConst : Src.KernelFront.KConstant :=
+    { info := .defn { kind := .defn, safety := .safe, asserts := {}, lvls := 0,
+                      typ := .all (.ref 0 #[]) (.ref 0 #[]),
+                      value := .lam (.ref 0 #[]) (.app (.ref 1 #[]) (.var 0)) }
+      sharing := #[], refs := #[indAddr, recAddr], univs := #[.zero],
+      binders := #[
+        { shared := false, index := 0, variant := 0, nodes := #[.never {}] },
+        { shared := false, index := 1, variant := 0, nodes := #[.never {}] }] }
+  let aliasedConstants :=
+    acc.constants ++ [(aliasAddr, aliasConst), (recAddr, recConst), (callerAddr, callerConst)]
+  let aliasedMap : Std.HashMap Src.KernelFront.KAddr Src.KernelFront.KConstant :=
+    aliasedConstants.foldl (fun m (k, v) => m.insert k v) {}
+  let aliasedSubj : IxCK.Resource.Subject :=
+    { table := acc.table, store := (aliasedMap[·]?), blob := fun _ => none,
+      seeds := aliasedConstants.map (·.1) }
+  let aliasedAllDef := match IxCK.Resource.allDefault aliasedSubj with | .ok true => true | _ => false
+  expect a aliasedAllDef
+    "W18-F45d: control — def-aliased recursor closure is allDefault = .ok true"
+  expect a (!(Src.KernelFront.resourceModeCheckCore acc.table acc.env aliasedConstants acc.blobs []).isOk)
+    "W18-F45d: all-default closure with def-aliased recursor rejected by resourceModeCheck"
+  expect a (!(CompileClaim.checkClosureModes acc.table acc.pre acc.env aliasedConstants acc.blobs []).isOk)
+    "W18-F45d: all-default closure with def-aliased recursor rejected by checkClosureModes"
 
 /-! ## 5. BE-1 / BE-2 / BE-4 / BE-7: Executable shell & loaded-state hardening -/
 
@@ -603,7 +697,9 @@ def partEM0 (a : Assert) : IO Unit := do
             s!"H-7d: FirOpt-stubbed @[no_alloc] helper rejected with assert.erased (got {e.code})"
         | .ok () =>
           expect a false "H-7d: FirOpt/SmallInline .trap stub bypassed @[no_alloc] check!"
-      -- H-7e: Positive control — a legitimately trapping `@[no_alloc]` helper is not falsely refused.
+      -- H-7e: Finding 45 Fix 3 — a `.trap`-lowered definition (such as a safe `.opaq` outside
+      -- `opaqueByValue`) carrying `DefAsserts` MUST be refused with `assert.trap` rather than
+      -- exempted by `!lamBodyIsTrap gd.body`.
       let lamTrapHelper : Lam.Program :=
         { globals := (NatMap.leaf.insert 0
             { key := .const 10 []
@@ -615,7 +711,7 @@ def partEM0 (a : Assert) : IO Unit := do
           roots := [0]
           ctors := []
           known := default }
-      let ctxTrapOk : DefAsserts.CheckCtx :=
+      let ctxTrapBad : DefAsserts.CheckCtx :=
         { cfg := { cfgOpt with funs := cfgOpt.funs.map fun fd =>
             if DefAsserts.gkeyOrigin? fd.key == some 10 then
               { fd with blocks := [{ params := [], body := [], term := .ret (.lit (.nat 0)) }] }
@@ -629,9 +725,12 @@ def partEM0 (a : Assert) : IO Unit := do
                    ] }
           frames := [leafFrame, leafFrame]
           lam := some lamTrapHelper }
-      match DefAsserts.check ctxTrapOk helperAsserts none with
-      | .ok () => expect a true "H-7e: legitimately trapping @[no_alloc] helper accepted"
-      | .error e => expect a false s!"H-7e: legitimately trapping helper wrongly rejected: {e.code}: {e.message}"
+      match DefAsserts.check ctxTrapBad helperAsserts none with
+      | .error e =>
+        expect a (e.code == "assert.trap")
+          s!"H-7e: .trap-lowered @[no_alloc] definition rejected with assert.trap (got {e.code})"
+      | .ok () =>
+        expect a false "H-7e: .trap-lowered @[no_alloc] definition (e.g. safe .opaq) bypassed DefAsserts.check!"
       -- H-7f: `DefAsserts.cfgHasRc` detects Pillar 3 `ensureUnique` markers directly at Cfg level.
       let ensureFun : Cfg.Fun :=
         { key := .const 11 [], sig := default, vars := 2,
@@ -716,6 +815,103 @@ def partEM0 (a : Assert) : IO Unit := do
     { info := .defn v5Def, sharing := #[], refs := #[], univs := #[] }
   expect a (Src.KernelFront.defAssertsOf v5Const (.member (Ixon.Address.replicate 0) 0) == allThree)
     "EM-0: defAssertsOf propagates v5 Definition.asserts"
+  -- W18-F50 on `--bignat`: `DefAsserts.checkBigNatNoRuntime` refuses `@[no_rc]` / `@[no_alloc]`
+  -- by name when the function reaches a runtime procedure or a count-word store.
+  let bnCfgOne : Cfg.Program :=
+    { funs := NatMap.ofDense [mkCfgFun 10], size := 1, exports := [0], ctors := [], known := default }
+  let bnCtxOf (fns : Array Lir.Func) : DefAsserts.CheckCtx :=
+    { cfg := bnCfgOne, lir := { funcs := fns, main := 0 }, frames := fns.toList.map fun _ => leafFrame }
+  let bnRefusal (ctx : DefAsserts.CheckCtx) (asrt : _root_.Ixon.DefAsserts) : Option String :=
+    match DefAsserts.checkBigNatNoRuntime ctx (NatMap.empty.insert 10 asrt) with
+    | .error e => some e.code
+    | .ok () => none
+  let bnPure : Lir.Func :=
+    { conv := .internal, params := [0], results := 1, blocks := #[{ term := .ret [.v 0] }] }
+  expect a (bnRefusal (bnCtxOf #[bnPure]) noRcOnly == none)
+    "W18-F50 bignat: control — @[no_rc] function reaching no runtime procedure accepted"
+  expect a (bnRefusal (bnCtxOf #[bnPure]) noRcNoAlloc == none)
+    "W18-F50 bignat: control — @[no_alloc] function reaching no runtime procedure accepted"
+  let bnHeaderStore : Lir.Func :=
+    { conv := .internal, params := [0, 1], results := 1
+      blocks := #[{ body := #[.store .w32 { base := some (.v 0), index := none, disp := 4 } (.v 1)],
+                    term := .ret [.v 0] }] }
+  expect a (bnRefusal (bnCtxOf #[bnHeaderStore]) noRcOnly == some "assert.no_rc")
+    "W18-F50a bignat: inline [p+4] count-word store refused for @[no_rc]"
+  expect a (bnRefusal (bnCtxOf #[bnHeaderStore]) noRcNoAlloc == some "assert.no_alloc")
+    "W18-F50a bignat: inline [p+4] count-word store refused for @[no_alloc]"
+  let bnImmortalStore : Lir.Func :=
+    { conv := .internal, params := [0], results := 1
+      blocks := #[{ body := #[.store .w32 { base := some (.v 0), index := none, disp := 4 }
+                              (.imm (UInt64.ofNat Rt.immortalRc))],
+                    term := .ret [.v 0] }] }
+  expect a (bnRefusal (bnCtxOf #[bnImmortalStore]) noRcOnly == none)
+    "W18-F50a bignat: control — immortal header initialisation accepted for @[no_rc]"
+  let bnCallsCompact : Lir.Func :=
+    { conv := .internal, params := [0], results := 1
+      blocks := #[{ body := #[.call [1] 1 [.v 0]], term := .ret [.v 1] }] }
+  expect a (bnRefusal (bnCtxOf #[bnCallsCompact, IxCC.Rt.BigNat.compactLimbsFunc]) noRcOnly ==
+      some "assert.no_rc")
+    "W18-F50c bignat: call to rt_bignat_compact_limbs refused for @[no_rc]"
+  -- Ordinary `Nat` arithmetic (`gcd`) compiled on `--bignat`, its root marked `@[no_rc]`.
+  let (_, bnGcdCfg, bnGcdInp) ← loadFixtureInput benchK1 "gcd" "entry"
+  let bnCoreOps : List (IxCC.BigNat.Bootstrap.SlowPathOp × Nat) :=
+    [ (.add, 2), (.sub, 2), (.pred, 1), (.mul, 2), (.div, 2), (.mod, 2)
+    , (.pow, 2), (.gcd, 2), (.beq, 2), (.ble, 2), (.blt, 2)
+    , (.land, 2), (.lor, 2), (.xor, 2), (.shiftLeft, 2), (.shiftRight, 2) ]
+  let bnLib : IxCC.Rt.BigNat.CompiledBigNatLib :=
+    { funcs := (bnCoreOps.map fun (op, arity) =>
+        { name := s!"test_bn_{op.key}", params := List.range arity, results := 1,
+          blocks := #[{ term := .ret [.imm 1] }], conv := .internal }) ++
+        [IxCC.Rt.BigNat.compactLimbsFunc]
+      entries := bnCoreOps.zipIdx.map fun ((op, _), i) => (op, i)
+      smallTag := 0, bigTag := 1, smallFieldRep := .obj, optNoneTag := 0, optSomeTag := 1,
+      boolFalseTag := 0, boolTrueTag := 1, rawNatOverflowCount := 0 }
+  match Recheck.BigNatReplay.compile bnGcdCfg bnLib bnGcdInp false false false with
+  | .error e => expect a false s!"W18-F50 bignat: compile gcd failed: {e.render}"
+  | .ok (bnCert, bnArt) =>
+    let some bnRootCid := bnArt.front.cfg.funList.findSome? (fun (_, fd) => DefAsserts.gkeyOrigin? fd.key)
+      | expect a false "W18-F50 bignat: gcd root origin missing"
+    let some bnSrc := bnGcdInp.kernel.rd.recSource? bnRootCid
+      | expect a false "W18-F50 bignat: gcd recSource missing"
+    let patched : Src.KernelFront.KConstant :=
+      match bnSrc.constant.info with
+      | .defn d => { bnSrc.constant with info := .defn { d with asserts := noRcOnly } }
+      | .muts ms => { bnSrc.constant with info := .muts (ms.map fun
+          | .defn d => .defn { d with asserts := noRcOnly }
+          | m => m) }
+      | _ => bnSrc.constant
+    let bnRd := { bnGcdInp.kernel.rd with
+      sources := bnGcdInp.kernel.rd.sources.set! bnRootCid { bnSrc with constant := patched } }
+    match Recheck.BigNatReplay.checkBigNatWithReading bnRd bnArt bnCert with
+    | .error e =>
+      expect a (e.code == "assert.no_rc")
+        s!"W18-F50 bignat: @[no_rc] gcd (Nat arithmetic) refused with assert.no_rc (got {e.code}: {e.message})"
+    | .ok () => expect a false "W18-F50 bignat: @[no_rc] gcd (Nat arithmetic) accepted"
+  -- W18-F50: reference-count header writes under `@[no_rc]` / `@[no_alloc]` on the plain-RC route.
+  -- The raw program is rebuilt by `rawLower` from the replayed front, so a header write can reach
+  -- a source function only through a runtime procedure; the raw gate refuses each one by id.
+  let (_, f50Cfg, f50Inp) ← loadFixtureInput resource "resource" "Resource.heapList"
+  match Recheck.RcReplay.produce f50Cfg f50Inp with
+  | .error e => expect a false s!"W18-F50: RcReplay.produce Resource.heapList failed: {e.render}"
+  | .ok (_, f50Art) =>
+    let lay := f50Art.front.layout
+    let noRcIds := Cfg.Rc.RawGate.allow lay {} .noRc
+    let noAllocIds := Cfg.Rc.RawGate.allow lay {} .noAlloc
+    let countIds : List Lir.FunId :=
+      [lay.incWrapper, lay.decWrapper, lay.incProc, lay.decProc, Cfg.Rc.ArrayNative.arrBase lay + 4]
+    for g in countIds do
+      expect a (Cfg.Rc.RawGate.firstRefused lay.sourceCount noRcIds [0, g] == some g)
+        s!"W18-F50a/c: @[no_rc] refuses a call to {Cfg.Rc.RawGate.procRole lay g}"
+      expect a (Cfg.Rc.RawGate.firstRefused lay.sourceCount noAllocIds [0, g] == some g)
+        s!"W18-F50a/c: @[no_alloc] refuses a call to {Cfg.Rc.RawGate.procRole lay g}"
+    for i in List.range lay.ctors.length do
+      for g in [lay.allocWrapper i, lay.allocProc i] do
+        expect a (Cfg.Rc.RawGate.firstRefused lay.sourceCount noAllocIds [0, g] == some g)
+          s!"W18-F50b: @[no_alloc] refuses a call to {Cfg.Rc.RawGate.procRole lay g}"
+        expect a (Cfg.Rc.RawGate.firstRefused lay.sourceCount noRcIds [0, g] == none)
+          s!"W18-F50d: control — @[no_rc] admits {Cfg.Rc.RawGate.procRole lay g}"
+    expect a (Cfg.Rc.RawGate.firstRefused lay.sourceCount noAllocIds [0, lay.init + 2] == none)
+      "W18-F50d: control — @[no_alloc] admits Nat gcd"
 
 /-! ## 7. FE-1: `LiveClosed.SortDischarge.SortClosed` non-vacuity & negative control -/
 

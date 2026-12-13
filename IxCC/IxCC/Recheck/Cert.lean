@@ -83,13 +83,13 @@ def defaultProvenance (root : Ixon.Address) : X86.ELF.Provenance := .ixir1Policy
 An `ixir1Policy` provenance note ends in two little-endian 32-bit words, the lowering version and
 the pass-policy version (`X86.ELF.Provenance.bytes`). Every object the certified routes write has
 pass policy 1 (or 2 for certified `OptReplay` `--opt`) and lowering 1 (zero RC, `defaultProvenance`)
-or 3 (plain RC). The `--uncertified` flag has been retired; `uncertifiedPolicyBit` (the top bit of
+or 3 (plain RC). `--uncertified` selects replay only. `uncertifiedPolicyBit` (the top bit of
 the pass-policy word) now marks objects whose lowering is not end-to-end covered by a soundness
 theorem — specifically lib-pinned partial-replay `--bignat` objects (lowering `4 = bigNatLowering`,
-pass policy `1` or `2` with `uncertifiedPolicyBit` set), so a consumer can tell them apart from the
-note alone. The certified routes' notes are unchanged. -/
+pass policy `1` or `2` with `uncertifiedPolicyBit` set). A provenance note alone does not establish
+the certification level or the semantics of the pinned library. -/
 
-/-- The bit of the pass-policy word that marks an object no certificate replay covers. -/
+/-- The bit of the pass-policy word that marks an object without end-to-end coverage. -/
 def uncertifiedPolicyBit : UInt32 := 0x80000000
 
 /-- The pass-policy version of an object built by `Backend.compileOpt` (`--opt`). -/

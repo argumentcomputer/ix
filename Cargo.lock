@@ -77,6 +77,7 @@ version = "0.5.0"
 dependencies = [
  "blake3",
  "hashbrown 0.17.0",
+ "libc",
  "multi-stark",
  "rayon",
  "record-pool",
@@ -1097,6 +1098,7 @@ dependencies = [
  "aiur",
  "aiur-tracegen",
  "multi-stark",
+ "record-pool",
 ]
 
 [[package]]
@@ -1960,6 +1962,7 @@ dependencies = [
  "p3-maybe-rayon",
  "p3-util",
  "rayon",
+ "record-pool",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2298,7 +2301,7 @@ dependencies = [
 [[package]]
 name = "multi-stark"
 version = "0.1.0"
-source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=927cad76872db0ee2c67ec04f678a1ea327e5920#927cad76872db0ee2c67ec04f678a1ea327e5920"
+source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=d2ea2677e0fbeb3a2954b6945539c57264c8f726#d2ea2677e0fbeb3a2954b6945539c57264c8f726"
 dependencies = [
  "bincode",
  "blake2b_simd",

@@ -147,13 +147,13 @@ theorem refreshFinalEnvCaps_trie (ctx : FinalEnv md) (limit : Nat) :
   cases ctx with
   | mk trie hasNat caps =>
     cases caps with
-    | basic hStr0 hPUnit0 =>
+    | basic hStr0 hPUnit0 hNatOps =>
       unfold refreshFinalEnvCaps
       dsimp only
       split
       · rfl
       · split <;> rfl
-    | withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 =>
+    | withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 hNatOps =>
       unfold refreshFinalEnvCaps
       dsimp only
       split
@@ -173,13 +173,13 @@ theorem refreshFinalEnvCaps_prim (ctx : FinalEnv md) (limit : Nat) :
   cases ctx with
   | mk trie hasNat caps =>
     cases caps with
-    | basic hStr0 hPUnit0 =>
+    | basic hStr0 hPUnit0 hNatOps =>
       unfold refreshFinalEnvCaps
       dsimp only
       split
       · rfl
       · split <;> rfl
-    | withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 =>
+    | withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 hNatOps =>
       unfold refreshFinalEnvCaps
       dsimp only
       split
@@ -193,6 +193,72 @@ theorem refreshFinalEnvCaps_prim (ctx : FinalEnv md) (limit : Nat) :
             boolEqFO (if prim.str then hDecEq0 || strDecEqSupportedIdx trie limit else false) hDecEq0) = true
         · rw [if_pos hsame]
         · rw [if_neg hsame]; rfl
+
+theorem refreshFinalEnvCaps_natOps (ctx : FinalEnv md) (limit : Nat) :
+    (refreshFinalEnvCaps ctx limit).natOps = ctx.natOps := by
+  cases ctx with
+  | mk trie hasNat caps =>
+    cases caps with
+    | basic hStr0 hPUnit0 hNatOps =>
+      unfold refreshFinalEnvCaps
+      dsimp only
+      split
+      · rfl
+      · split <;> rfl
+    | withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 hNatOps =>
+      unfold refreshFinalEnvCaps
+      dsimp only
+      split
+      · rfl
+      · by_cases hsame : (boolEqFO (hasNat || natLitSupportedIdx trie limit) hasNat &&
+            boolEqFO (hStr0 || strLitSupportedIdx trie limit) hStr0 &&
+            boolEqFO (hPUnit0 || punitReadyIdx trie limit) hPUnit0 &&
+            boolEqFO (if prim.int then hInt0 || intCtorsSupportedIdx trie limit else false) hInt0 &&
+            boolEqFO (if prim.bitVec then hBool0 || boolCtorsSupportedIdx trie limit else false) hBool0 &&
+            boolEqFO (if prim.str then hToBA0 || strToBASupportedIdx trie limit else false) hToBA0 &&
+            boolEqFO (if prim.str then hDecEq0 || strDecEqSupportedIdx trie limit else false) hDecEq0) = true
+        · rw [if_pos hsame]
+        · rw [if_neg hsame]; rfl
+
+theorem disableNatOpsFinalEnv_trie (ctx : FinalEnv md) :
+    (disableNatOpsFinalEnv ctx).trie = ctx.trie := by
+  cases ctx with | mk t hn c => cases c with | basic _ _ b | withPrim _ _ _ _ _ _ _ b => cases b <;> rfl
+
+theorem disableNatOpsFinalEnv_prim (ctx : FinalEnv md) :
+    (disableNatOpsFinalEnv ctx).prim = ctx.prim := by
+  cases ctx with | mk t hn c => cases c with | basic _ _ b | withPrim _ _ _ _ _ _ _ b => cases b <;> rfl
+
+theorem disableNatOpsFinalEnv_hasNat (ctx : FinalEnv md) :
+    (disableNatOpsFinalEnv ctx).hasNat = ctx.hasNat := by
+  cases ctx with | mk t hn c => cases c with | basic _ _ b | withPrim _ _ _ _ _ _ _ b => cases b <;> rfl
+
+theorem disableNatOpsFinalEnv_hasStr (ctx : FinalEnv md) :
+    (disableNatOpsFinalEnv ctx).hasStr = ctx.hasStr := by
+  cases ctx with | mk t hn c => cases c with | basic _ _ b | withPrim _ _ _ _ _ _ _ b => cases b <;> rfl
+
+theorem disableNatOpsFinalEnv_hasPUnit (ctx : FinalEnv md) :
+    (disableNatOpsFinalEnv ctx).hasPUnit = ctx.hasPUnit := by
+  cases ctx with | mk t hn c => cases c with | basic _ _ b | withPrim _ _ _ _ _ _ _ b => cases b <;> rfl
+
+theorem disableNatOpsFinalEnv_hasIntCtors (ctx : FinalEnv md) :
+    (disableNatOpsFinalEnv ctx).hasIntCtors = ctx.hasIntCtors := by
+  cases ctx with | mk t hn c => cases c with | basic _ _ b | withPrim _ _ _ _ _ _ _ b => cases b <;> rfl
+
+theorem disableNatOpsFinalEnv_hasBoolCtors (ctx : FinalEnv md) :
+    (disableNatOpsFinalEnv ctx).hasBoolCtors = ctx.hasBoolCtors := by
+  cases ctx with | mk t hn c => cases c with | basic _ _ b | withPrim _ _ _ _ _ _ _ b => cases b <;> rfl
+
+theorem disableNatOpsFinalEnv_hasStrToBA (ctx : FinalEnv md) :
+    (disableNatOpsFinalEnv ctx).hasStrToBA = ctx.hasStrToBA := by
+  cases ctx with | mk t hn c => cases c with | basic _ _ b | withPrim _ _ _ _ _ _ _ b => cases b <;> rfl
+
+theorem disableNatOpsFinalEnv_hasStrDecEq (ctx : FinalEnv md) :
+    (disableNatOpsFinalEnv ctx).hasStrDecEq = ctx.hasStrDecEq := by
+  cases ctx with | mk t hn c => cases c with | basic _ _ b | withPrim _ _ _ _ _ _ _ b => cases b <;> rfl
+
+theorem disableNatOpsFinalEnv_natOps (ctx : FinalEnv md) :
+    (disableNatOpsFinalEnv ctx).natOps = false := by
+  cases ctx with | mk t hn c => cases c with | basic _ _ b | withPrim _ _ _ _ _ _ _ b => cases b <;> rfl
 
 theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
     (hag : EnvAgree ctx.trie limit env) (hag' : EnvAgree ctx.trie limit' env')
@@ -265,7 +331,7 @@ theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env e
   dsimp only
   unfold refreshFinalEnvCaps
   cases hc : ctx.caps with
-  | basic hStr0 hPUnit0 =>
+  | basic hStr0 hPUnit0 hNatOps =>
     have hStr0Eq : ctx.hasStr = hStr0 := by simp [FinalEnv.hasStr, hc]
     have hPUnit0Eq : ctx.hasPUnit = hPUnit0 := by simp [FinalEnv.hasPUnit, hc]
     have hPrim0Eq : ctx.prim = PrimEnable.none := by simp [FinalEnv.prim, hc]
@@ -306,7 +372,7 @@ theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env e
         · intro hb; exact nomatch hb
         · intro hs; exact nomatch hs
         · intro hs; exact nomatch hs
-  | withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 =>
+  | withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 hNatOps =>
     have hStr0Eq : ctx.hasStr = hStr0 := by simp [FinalEnv.hasStr, hc]
     have hPUnit0Eq : ctx.hasPUnit = hPUnit0 := by simp [FinalEnv.hasPUnit, hc]
     have hPrim0Eq : ctx.prim = prim := by simp [FinalEnv.prim, hc]
@@ -466,11 +532,11 @@ theorem FinalEnvAgree.find_of_isSome {env : Env md} {ctx : FinalEnv md}
 theorem FinalEnvAgree.of_allZero {t : FinalTrie md} {env : Env md}
     (hz : AllZeroSlots t) (hag : EnvAgree t 0 env) :
     FinalEnvAgree env (mkFinalEnvAt0 t) where
-  find := fun {k _} h => by dsimp only [mkFinalEnvAt0, mkFinalEnv]; rw [hz.finalFind?_eq, hag k, h]
+  find := fun {k _} h => by dsimp only [mkFinalEnvAt0, mkFinalEnv, mkFinalEnvWith]; rw [hz.finalFind?_eq, hag k, h]
   findProj := fun {sn i} _ => by
-    dsimp only [mkFinalEnvAt0, mkFinalEnv]
+    dsimp only [mkFinalEnvAt0, mkFinalEnv, mkFinalEnvWith]
     rw [hz.finalFindProj?_eq, EnvAgree.findProj?_eq hag]
-  projFn := fun {T j} _ => by dsimp only [mkFinalEnvAt0, mkFinalEnv]; rw [hz.finalFind?_eq, hag]
+  projFn := fun {T j} _ => by dsimp only [mkFinalEnvAt0, mkFinalEnv, mkFinalEnvWith]; rw [hz.finalFind?_eq, hag]
   hasNat := natLitSupportedIdx_eq hag
   hasStr := strLitSupportedIdx_eq hag
   hasPUnit := punitReadyIdx_eq hag
@@ -1595,16 +1661,20 @@ theorem unfoldInfoFinal_unfold_eq {env : Env md} {ctx : FinalEnv md}
 
 theorem natOpStoredFinal_eq {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) {c : Key md} (hc : (env.find? c).isSome = true) :
-    natOpStoredFinal ctx c = natOpStored env c := by
+    natOpStoredFinal ctx c = (ctx.natOps && natOpStored env c) := by
   unfold natOpStoredFinal natOpStored
-  rw [hfa.find_of_isSome hc]
-  cases env.find? c with
-  | none => rfl
-  | some ci => cases ci <;> rfl
+  cases ctx.natOps with
+  | false => rfl
+  | true =>
+    simp only [↓reduceIte, Bool.true_and]
+    rw [hfa.find_of_isSome hc]
+    cases env.find? c with
+    | none => rfl
+    | some ci => cases ci <;> rfl
 
 theorem natAddTyOkFinal_eq {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hnat : (env.find? natAddName).isSome = true) :
-    natAddTyOkFinal ctx = natAddTyOkFO (env.find? natAddName) := by
+    natAddTyOkFinal ctx = (ctx.natOps && natAddTyOkFO (env.find? natAddName)) := by
   unfold natAddTyOkFinal
   rw [hfa.find_of_isSome hnat]
 
@@ -1847,42 +1917,70 @@ theorem ctorShortcutHeadFinal_eq {env : Env md} {ctx : FinalEnv md}
 
 /-! ## Counter-`0` exact equality of `*Final` helpers with `*Idx` helpers (`AllZeroSlots`) -/
 
-theorem litToCtorIfNatFinal_at0 (t : FinalTrie md) (e : Expr md) :
-    litToCtorIfNatFinal (mkFinalEnvAt0 t) e = litToCtorIfNatIdx t 0 e := by
+theorem litToCtorIfNatFinal_at0With (natOps : Bool) (t : FinalTrie md) (e : Expr md) :
+    litToCtorIfNatFinal (mkFinalEnvAt0With natOps t) e = litToCtorIfNatIdx t 0 e := by
   cases e with
   | lit l => cases l <;> rfl
   | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _ | forallE _ _ _
   | letE _ _ _ _ | proj _ _ _ => rfl
 
-theorem isUnitLikeTyFinal_at0 (t : FinalTrie md) (e : Expr md) :
-    isUnitLikeTyFinal (mkFinalEnvAt0 t) e = isUnitLikeTyIdx t 0 e := by
+theorem litToCtorIfNatFinal_at0 (t : FinalTrie md) (e : Expr md) :
+    litToCtorIfNatFinal (mkFinalEnvAt0 t) e = litToCtorIfNatIdx t 0 e :=
+  litToCtorIfNatFinal_at0With true t e
+
+theorem isUnitLikeTyFinal_at0With (natOps : Bool) (t : FinalTrie md) (e : Expr md) :
+    isUnitLikeTyFinal (mkFinalEnvAt0With natOps t) e = isUnitLikeTyIdx t 0 e := by
   cases e with
   | const c _ =>
-    unfold isUnitLikeTyFinal isUnitLikeTyIdx mkFinalEnvAt0 mkFinalEnv FinalEnv.hasPUnit punitReadyIdx
+    unfold isUnitLikeTyFinal isUnitLikeTyIdx mkFinalEnvAt0With mkFinalEnvWith FinalEnv.hasPUnit punitReadyIdx
     dsimp only
     rw [← Bool.and_assoc]
     congr 1
   | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
   | lit _ | proj _ _ _ => rfl
 
-theorem isCtorAppFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
-    isCtorAppFinal (mkFinalEnvAt0 t) e = isCtorAppIdx t 0 e := by
+theorem isUnitLikeTyFinal_at0 (t : FinalTrie md) (e : Expr md) :
+    isUnitLikeTyFinal (mkFinalEnvAt0 t) e = isUnitLikeTyIdx t 0 e :=
+  isUnitLikeTyFinal_at0With true t e
+
+theorem isCtorAppFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
+    isCtorAppFinal (mkFinalEnvAt0With natOps t) e = isCtorAppIdx t 0 e := by
   unfold isCtorAppFinal isCtorAppIdx
   cases e.getAppFn with
   | const c _ =>
-    simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+    simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
     cases indexedFind? t 0 c with
     | none => rfl
     | some ci => cases ci <;> rfl
   | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
   | lit _ | proj _ _ _ => rfl
 
-theorem unfoldDefinitionFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
-    unfoldDefinitionFinal (mkFinalEnvAt0 t) e = unfoldDefinitionIdx t 0 e := by
+theorem isCtorAppFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
+    isCtorAppFinal (mkFinalEnvAt0 t) e = isCtorAppIdx t 0 e :=
+  isCtorAppFinal_at0With true hz e
+
+theorem unfoldDefinitionFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
+    unfoldDefinitionFinal (mkFinalEnvAt0With natOps t) e = unfoldDefinitionIdx t 0 e := by
   unfold unfoldDefinitionFinal unfoldDefinitionIdx
   cases e.getAppFn with
   | const n _ =>
-    simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+    simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
+    cases indexedFind? t 0 n with
+    | none => rfl
+    | some ci => cases ci <;> rfl
+  | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
+  | lit _ | proj _ _ _ => rfl
+
+theorem unfoldDefinitionFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
+    unfoldDefinitionFinal (mkFinalEnvAt0 t) e = unfoldDefinitionIdx t 0 e :=
+  unfoldDefinitionFinal_at0With true hz e
+
+theorem unfoldInfoFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
+    unfoldInfoFinal (mkFinalEnvAt0With natOps t) e = unfoldInfoIdx t 0 e := by
+  unfold unfoldInfoFinal unfoldInfoIdx
+  cases e.getAppFn with
+  | const n _ =>
+    simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
     cases indexedFind? t 0 n with
     | none => rfl
     | some ci => cases ci <;> rfl
@@ -1890,78 +1988,105 @@ theorem unfoldDefinitionFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : 
   | lit _ | proj _ _ _ => rfl
 
 theorem unfoldInfoFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
-    unfoldInfoFinal (mkFinalEnvAt0 t) e = unfoldInfoIdx t 0 e := by
-  unfold unfoldInfoFinal unfoldInfoIdx
-  cases e.getAppFn with
-  | const n _ =>
-    simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
-    cases indexedFind? t 0 n with
+    unfoldInfoFinal (mkFinalEnvAt0 t) e = unfoldInfoIdx t 0 e :=
+  unfoldInfoFinal_at0With true hz e
+
+theorem natOpStoredFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (c : Key md) :
+    natOpStoredFinal (mkFinalEnvAt0With natOps t) c = (natOps && natOpStoredIdx t 0 c) := by
+  unfold natOpStoredFinal natOpStoredIdx
+  simp only [mkFinalEnvAt0With, mkFinalEnvWith, FinalEnv.natOps, hz.finalFind?_eq]
+  cases natOps with
+  | false => rfl
+  | true =>
+    simp only [↓reduceIte, Bool.true_and]
+    cases indexedFind? t 0 c with
     | none => rfl
     | some ci => cases ci <;> rfl
-  | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
-  | lit _ | proj _ _ _ => rfl
 
 theorem natOpStoredFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (c : Key md) :
     natOpStoredFinal (mkFinalEnvAt0 t) c = natOpStoredIdx t 0 c := by
-  unfold natOpStoredFinal natOpStoredIdx
-  simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
-  cases indexedFind? t 0 c with
-  | none => rfl
-  | some ci => cases ci <;> rfl
+  simpa [mkFinalEnvAt0, mkFinalEnvAt0With, mkFinalEnv] using natOpStoredFinal_at0With true hz c
+
+theorem natAddTyOkFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) :
+    natAddTyOkFinal (mkFinalEnvAt0With natOps t) = (natOps && natAddTyOkIdx t 0) := by
+  unfold natAddTyOkFinal natAddTyOkIdx
+  simp only [mkFinalEnvAt0With, mkFinalEnvWith, FinalEnv.natOps, hz.finalFind?_eq]
 
 theorem natAddTyOkFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) :
     natAddTyOkFinal (mkFinalEnvAt0 t) = natAddTyOkIdx t 0 := by
-  unfold natAddTyOkFinal natAddTyOkIdx
-  simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+  simpa [mkFinalEnvAt0, mkFinalEnvAt0With, mkFinalEnv] using natAddTyOkFinal_at0With true hz
 
-theorem towerSlotsAllFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (T : Key md) :
-    ∀ n : Nat, towerSlotsAllFinal (mkFinalEnvAt0 t) T n = towerSlotsAllIdx t 0 T n
+theorem towerSlotsAllFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (T : Key md) :
+    ∀ n : Nat, towerSlotsAllFinal (mkFinalEnvAt0With natOps t) T n = towerSlotsAllIdx t 0 T n
   | 0 => rfl
   | n + 1 => by
     unfold towerSlotsAllFinal towerSlotsAllIdx
-    rw [towerSlotsAllFinal_at0 hz T n]
-    simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFindProj?_eq]
+    rw [towerSlotsAllFinal_at0With natOps hz T n]
+    simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFindProj?_eq]
 
-theorem recSlotsAllFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (T : Key md) :
-    ∀ n : Nat, recSlotsAllFinal (mkFinalEnvAt0 t) T n = recSlotsAllIdx t 0 T n
+theorem towerSlotsAllFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (T : Key md) :
+    ∀ n : Nat, towerSlotsAllFinal (mkFinalEnvAt0 t) T n = towerSlotsAllIdx t 0 T n :=
+  towerSlotsAllFinal_at0With true hz T
+
+theorem recSlotsAllFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (T : Key md) :
+    ∀ n : Nat, recSlotsAllFinal (mkFinalEnvAt0With natOps t) T n = recSlotsAllIdx t 0 T n
   | 0 => rfl
   | n + 1 => by
     unfold recSlotsAllFinal recSlotsAllIdx
-    rw [recSlotsAllFinal_at0 hz T n]
-    simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+    rw [recSlotsAllFinal_at0With natOps hz T n]
+    simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
     congr 1
+
+theorem recSlotsAllFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (T : Key md) :
+    ∀ n : Nat, recSlotsAllFinal (mkFinalEnvAt0 t) T n = recSlotsAllIdx t 0 T n :=
+  recSlotsAllFinal_at0With true hz T
+
+theorem etaProjsFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (T : Key md)
+    (us : List Level) (targs : List (Expr md)) (b : Expr md) (nF : Nat) :
+    etaProjsFinal (mkFinalEnvAt0With natOps t) T us targs b nF = etaProjsIdx t 0 T us targs b nF := by
+  unfold etaProjsFinal etaProjsIdx
+  rw [towerSlotsAllFinal_at0With natOps hz T nF]
 
 theorem etaProjsFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (T : Key md)
     (us : List Level) (targs : List (Expr md)) (b : Expr md) (nF : Nat) :
-    etaProjsFinal (mkFinalEnvAt0 t) T us targs b nF = etaProjsIdx t 0 T us targs b nF := by
-  unfold etaProjsFinal etaProjsIdx
-  rw [towerSlotsAllFinal_at0 hz T nF]
+    etaProjsFinal (mkFinalEnvAt0 t) T us targs b nF = etaProjsIdx t 0 T us targs b nF :=
+  etaProjsFinal_at0With true hz T us targs b nF
 
-theorem etaCtorShapeFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (a : Expr md) :
-    etaCtorShapeFinal (mkFinalEnvAt0 t) a = etaCtorShapeIdx t 0 a := by
+theorem etaCtorShapeFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (a : Expr md) :
+    etaCtorShapeFinal (mkFinalEnvAt0With natOps t) a = etaCtorShapeIdx t 0 a := by
   unfold etaCtorShapeFinal etaCtorShapeIdx
   cases a.getAppFn with
   | const c _ =>
-    simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+    simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
     cases indexedFind? t 0 c with
     | none => rfl
     | some ci => cases ci <;> rfl
   | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
   | lit _ | proj _ _ _ => rfl
 
+theorem etaCtorShapeFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (a : Expr md) :
+    etaCtorShapeFinal (mkFinalEnvAt0 t) a = etaCtorShapeIdx t 0 a :=
+  etaCtorShapeFinal_at0With true hz a
+
+theorem etaFabArgsEFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (T : Key md)
+    (ust : List Level) (targs : List (Expr md)) (major : Expr md) (nF : Nat) :
+    etaFabArgsEFinal (mkFinalEnvAt0With natOps t) T ust targs major nF =
+      etaFabArgsEIdx t 0 T ust targs major nF := by
+  unfold etaFabArgsEFinal etaFabArgsEIdx
+  rw [etaProjsFinal_at0With natOps hz]
+
 theorem etaFabArgsEFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (T : Key md)
     (ust : List Level) (targs : List (Expr md)) (major : Expr md) (nF : Nat) :
     etaFabArgsEFinal (mkFinalEnvAt0 t) T ust targs major nF =
-      etaFabArgsEIdx t 0 T ust targs major nF := by
-  unfold etaFabArgsEFinal etaFabArgsEIdx
-  rw [etaProjsFinal_at0 hz]
+      etaFabArgsEIdx t 0 T ust targs major nF :=
+  etaFabArgsEFinal_at0With true hz T ust targs major nF
 
-theorem headTypePWFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) (n : Nat) :
-    headTypePWFinal (mkFinalEnvAt0 t) e n = headTypePWIdx t 0 e n := by
+theorem headTypePWFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) (n : Nat) :
+    headTypePWFinal (mkFinalEnvAt0With natOps t) e n = headTypePWIdx t 0 e n := by
   cases e with
   | const I us =>
     unfold headTypePWFinal headTypePWIdx
-    simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+    simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
     cases indexedFind? t 0 I with
     | none => rfl
     | some ci =>
@@ -1974,20 +2099,28 @@ theorem headTypePWFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr m
   | fvar _ _ | bvar _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
   | lit _ | proj _ _ _ => rfl
 
-theorem typeSortPWFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (T : Expr md) :
-    typeSortPWFinal (mkFinalEnvAt0 t) T = typeSortPWIdx t 0 T := by
+theorem headTypePWFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) (n : Nat) :
+    headTypePWFinal (mkFinalEnvAt0 t) e n = headTypePWIdx t 0 e n :=
+  headTypePWFinal_at0With true hz e n
+
+theorem typeSortPWFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (T : Expr md) :
+    typeSortPWFinal (mkFinalEnvAt0With natOps t) T = typeSortPWIdx t 0 T := by
   cases T with
   | forallE _ _ _ | sort _ | bvar _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
-  | const I us => exact headTypePWFinal_at0 hz (.const I us) 0
+  | const I us => exact headTypePWFinal_at0With natOps hz (.const I us) 0
   | fvar i ty => rfl
-  | app f _ => exact headTypePWFinal_at0 hz f.getAppFn (f.numArgs + 1)
+  | app f _ => exact headTypePWFinal_at0With natOps hz f.getAppFn (f.numArgs + 1)
 
-theorem headProofPWFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
-    headProofPWFinal (mkFinalEnvAt0 t) e = headProofPWIdx t 0 e := by
+theorem typeSortPWFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (T : Expr md) :
+    typeSortPWFinal (mkFinalEnvAt0 t) T = typeSortPWIdx t 0 T :=
+  typeSortPWFinal_at0With true hz T
+
+theorem headProofPWFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
+    headProofPWFinal (mkFinalEnvAt0With natOps t) e = headProofPWIdx t 0 e := by
   cases e with
   | const c us =>
     unfold headProofPWFinal headProofPWIdx
-    simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+    simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
     cases indexedFind? t 0 c with
     | none => rfl
     | some ci =>
@@ -1997,45 +2130,65 @@ theorem headProofPWFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr 
       · rw [if_neg ht, if_neg ht]
         by_cases hlen : Nat.beq us.length ci.toConstantVal.levelParams.length = true
         · rw [if_pos hlen, if_pos hlen]
-          have hts := typeSortPWFinal_at0 hz ci.toConstantVal.type
-          simp only [mkFinalEnvAt0, mkFinalEnv] at hts
+          have hts := typeSortPWFinal_at0With natOps hz ci.toConstantVal.type
+          simp only [mkFinalEnvAt0With, mkFinalEnvWith] at hts
           rw [hts]
           cases typeSortPWIdx t 0 ci.toConstantVal.type <;> rfl
         · rw [if_neg hlen, if_neg hlen]
-  | fvar i ty => exact typeSortPWFinal_at0 hz ty
+  | fvar i ty => exact typeSortPWFinal_at0With natOps hz ty
   | sort _ | forallE _ _ _ | lit _ | bvar _ | app _ _ | lam _ _ _ | letE _ _ _ _
   | proj _ _ _ => rfl
 
-theorem proofPWFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (a : Expr md) :
-    proofPWFinal (mkFinalEnvAt0 t) a = proofPWIdx t 0 a := by
+theorem headProofPWFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (e : Expr md) :
+    headProofPWFinal (mkFinalEnvAt0 t) e = headProofPWIdx t 0 e :=
+  headProofPWFinal_at0With true hz e
+
+theorem proofPWFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (a : Expr md) :
+    proofPWFinal (mkFinalEnvAt0With natOps t) a = proofPWIdx t 0 a := by
   cases a with
   | lam _ _ _ | sort _ | forallE _ _ _ | lit _ | bvar _ | letE _ _ _ _ | proj _ _ _ => rfl
-  | const c us => exact headProofPWFinal_at0 hz (.const c us)
-  | fvar i ty => exact headProofPWFinal_at0 hz (.fvar i ty)
-  | app f _ => exact headProofPWFinal_at0 hz f.getAppFn
+  | const c us => exact headProofPWFinal_at0With natOps hz (.const c us)
+  | fvar i ty => exact headProofPWFinal_at0With natOps hz (.fvar i ty)
+  | app f _ => exact headProofPWFinal_at0With natOps hz f.getAppFn
+
+theorem proofPWFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (a : Expr md) :
+    proofPWFinal (mkFinalEnvAt0 t) a = proofPWIdx t 0 a :=
+  proofPWFinal_at0With true hz a
+
+theorem notProofFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (a : Expr md) :
+    notProofFinal (mkFinalEnvAt0With natOps t) a = notProofIdx t 0 a := by
+  unfold notProofFinal notProofIdx
+  rw [proofPWFinal_at0With natOps hz a]
+  cases proofPWIdx t 0 a <;> rfl
 
 theorem notProofFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (a : Expr md) :
-    notProofFinal (mkFinalEnvAt0 t) a = notProofIdx t 0 a := by
-  unfold notProofFinal notProofIdx
-  rw [proofPWFinal_at0 hz a]
+    notProofFinal (mkFinalEnvAt0 t) a = notProofIdx t 0 a :=
+  notProofFinal_at0With true hz a
+
+theorem isProofFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (a : Expr md) :
+    isProofFinal (mkFinalEnvAt0With natOps t) a = isProofIdx t 0 a := by
+  unfold isProofFinal isProofIdx
+  rw [proofPWFinal_at0With natOps hz a]
   cases proofPWIdx t 0 a <;> rfl
 
 theorem isProofFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (a : Expr md) :
-    isProofFinal (mkFinalEnvAt0 t) a = isProofIdx t 0 a := by
-  unfold isProofFinal isProofIdx
-  rw [proofPWFinal_at0 hz a]
-  cases proofPWIdx t 0 a <;> rfl
+    isProofFinal (mkFinalEnvAt0 t) a = isProofIdx t 0 a :=
+  isProofFinal_at0With true hz a
 
-theorem proofFastPairFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (a b : Expr md) :
-    proofFastPairFinal (mkFinalEnvAt0 t) a b = proofFastPairIdx t 0 a b := by
+theorem proofFastPairFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (a b : Expr md) :
+    proofFastPairFinal (mkFinalEnvAt0With natOps t) a b = proofFastPairIdx t 0 a b := by
   unfold proofFastPairFinal proofFastPairIdx
-  rw [proofPWFinal_at0 hz a, proofPWFinal_at0 hz b]
+  rw [proofPWFinal_at0With natOps hz a, proofPWFinal_at0With natOps hz b]
   cases proofPWIdx t 0 a <;> cases proofPWIdx t 0 b <;> rfl
 
-theorem ctorShortcutHeadFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (c : Key md) :
-    ctorShortcutHeadFinal (mkFinalEnvAt0 t) c = ctorShortcutHeadIdx t 0 c := by
+theorem proofFastPairFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (a b : Expr md) :
+    proofFastPairFinal (mkFinalEnvAt0 t) a b = proofFastPairIdx t 0 a b :=
+  proofFastPairFinal_at0With true hz a b
+
+theorem ctorShortcutHeadFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) (c : Key md) :
+    ctorShortcutHeadFinal (mkFinalEnvAt0With natOps t) c = ctorShortcutHeadIdx t 0 c := by
   unfold ctorShortcutHeadFinal ctorShortcutHeadIdx
-  simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+  simp only [mkFinalEnvAt0With, mkFinalEnvWith, hz.finalFind?_eq]
   cases indexedFind? t 0 c with
   | none => rfl
   | some ci =>
@@ -2054,6 +2207,10 @@ theorem ctorShortcutHeadFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (c : 
       | lit _ | proj _ _ _ => rfl
     | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | recInfo _ _ _ _ | projInfo _ =>
       rfl
+
+theorem ctorShortcutHeadFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (c : Key md) :
+    ctorShortcutHeadFinal (mkFinalEnvAt0 t) c = ctorShortcutHeadIdx t 0 c :=
+  ctorShortcutHeadFinal_at0With true hz c
 
 theorem allNatOpEqsResolveIdx_iff {final : FinalTrie md} {limit : Nat} {env : Env md}
     (hag : EnvAgree final limit env) :

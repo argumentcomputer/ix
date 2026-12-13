@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStarkRefinement.EndToEnd
-import Ix.Cert.MultiStarkRefinement.HandwrittenIxvmBridge
+import Ix.Cert.MultiStarkRefinement.IxVMABridge
 import Ix.Cert.MultiStarkRefinement.MutationControl
 
 /-! # Recursive Verifier Refinement Audit Surface (`Ix.Cert.MultiStarkRefinement.Audit`)
@@ -406,16 +406,16 @@ info: @Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound : ∀
     Ix.Cert.MultiStarkRefinement.RecursionExecutionRefines callsOuter
       (Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure vkBytes))
       (Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure claimsBytes)))
-  {P : List (Aiur.Generic.SourceSemantics.Call IxVM.F) → IxVM.Refinement.Digest → Prop},
+  {P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → IxVM.Refinement.Digest → Prop},
   IxVM.Refinement.CircuitSound P →
-    ∀ {id : String → Except String ℕ} {specialized : Aiur.Generic.Specialized IxVM.source [IxVM.Refinement.verifyClaim]}
+    ∀ {id : String → Except String ℕ} {specialized : Aiur.Generic.Specialized IxVM_A.source [IxVM.Refinement.verifyClaim]}
       (compiled : Aiur.Optimized.GenericArtifact specialized)
       (physical : Aiur.Optimized.Physical.Prepared compiled.artifact) {cfg : Aiur.Optimized.Depth.Config},
       Aiur.Optimized.Physical.Prepared.DepthCertified compiled physical cfg →
         cfg.bits ≤ 24 →
           ∀ (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id),
             plan.WellFormedActivation →
-              ∀ {rom : Aiur.WidthROM IxVM.F},
+              ∀ {rom : Aiur.WidthROM IxVM_A.F},
                 rom.entries.length ≤ 2 ^ 39 →
                   ∀ (ivlsOf : ℕ → List (ℕ × ℕ)),
                     (∀ (w : ℕ), Ix.Cert.MultiStark.DisjointIntervals (ivlsOf w)) →
@@ -427,20 +427,20 @@ info: @Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound : ∀
                                   ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x - 1)) rom.entries).length +
                                 Ix.Cert.MultiStark.memsegBoundary (ivlsOf w) x =
                               0) →
-                          ∀ (d : IxVM.Refinement.Digest) {wires : List (Aiur.WireValue IxVM.F)}
-                            {output : Aiur.WireValue IxVM.F} {result : Aiur.Value IxVM.F},
+                          ∀ (d : IxVM.Refinement.Digest) {wires : List (Aiur.WireValue IxVM_A.F)}
+                            {output : Aiur.WireValue IxVM_A.F} {result : Aiur.Value IxVM_A.F},
                             Aiur.Circuit.Erasure.Signed compiled.system
                                 { channel := IxVM.Refinement.verifyClaim, args := wires, result := output } →
-                              ∀ {root : Aiur.Circuit.Message IxVM.F},
+                              ∀ {root : Aiur.Circuit.Message IxVM_A.F},
                                 Aiur.Optimized.Depth.erase cfg root =
                                     Aiur.Circuit.Erasure.message compiled.system
                                       { channel := IxVM.Refinement.verifyClaim, args := wires, result := output } →
                                   root.channel ∉ cfg.names →
-                                    ∀ (rows : List (Aiur.Circuit.Row IxVM.F)),
+                                    ∀ (rows : List (Aiur.Circuit.Row IxVM_A.F)),
                                       rows.length ≤ 2 ^ 39 →
                                         ∀
                                           (inspected :
-                                            List (Option (Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM.F)))),
+                                            List (Option (Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM_A.F)))),
                                           (Aiur.Optimized.Depth.system cfg physical.system).checkContext
                                                 (Aiur.Circuit.Erasure.rawROM rom) root =
                                               Except.ok () →
@@ -455,7 +455,7 @@ info: @Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound : ∀
                                                   CertiFri.P3.Goldilocks.order →
                                                 ∀
                                                   (provWeight :
-                                                    Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM.F) →
+                                                    Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM_A.F) →
                                                       Ix.Cert.MultiStark.Fp),
                                                   (∀
                                                       claim ∈
@@ -488,7 +488,7 @@ info: @Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound : ∀
                                                                   proofBytes =
                                                                 true) ∧
                                                             ∃ value heap callsInner,
-                                                              Aiur.Generic.SourceSemantics.ObsFn IxVM.source.world
+                                                              Aiur.Generic.SourceSemantics.ObsFn IxVM_A.source.world
                                                                   IxVM.Refinement.verifyClaim
                                                                   [IxVM.Refinement.digestValue d] [] value heap
                                                                   callsInner ∧

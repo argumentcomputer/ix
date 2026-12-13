@@ -23,7 +23,7 @@ verification:
    committed `defaultBinding`, with no typing tier / no `partial` or `unsafe`
    constants in the seed closure).
 4. **N5 resource mode check (`checkClosureModes`)**: runs `IxCK.Resource.recordWellFormed`
-   and `IxCK.Resource.allDefault` / `IxCK.Resource.check` against the logical
+   and `IxCK.Resource.check` (with the run table bound from the sidecar's `eqn` pairs) against the logical
    environment installed for the seed closure.
 
 All loops are total (explicit fuel or `for` over finite collections); no
@@ -384,12 +384,15 @@ def closureBlobsOf (allBlobs : Ix.Kernel.Ingress.Blobs)
     c.refs.foldl (fun s' ref => s'.insert ref) s) {}
   allBlobs.filter (fun (a, _) => needed.contains a)
 
-/-- Run the `N5` resource mode check (`IxCK.Resource.recordWellFormed` + `allDefault`
-/ `IxCK.Resource.check`) on the seed closure's decoded constants against the
-logical environment installed by `Ix.Kernel.Admission.checkBytes`. -/
+/-- Run the `N5` resource mode check on the seed closure's decoded constants against the
+logical environment installed by `Ix.Kernel.Admission.checkBytes`: every record well formed
+(`IxCK.Resource.recordWellFormed`), definition assertions only where
+`IxCK.Resource.checkDefAssertsPlacement` allows them, and `IxCK.Resource.check` on every closure,
+with the run table bound from the sidecar's `eqn` pairs `eqns` as at ingress
+(`Src.KernelFront.runTableOf`; `Recheck.modeCheckEqns` of the input's hints). -/
 def checkClosureModes (defTable : Ix.Kernel.RoleTable) (pre : Prelude .anon)
     (closureEnv : Ix.Kernel.Env .anon) (constants : List (KAddr × KConstant))
-    (blobs : Ix.Kernel.Ingress.Blobs) : Except String Unit := do
+    (blobs : Ix.Kernel.Ingress.Blobs) (eqns : List (KAddr × KAddr)) : Except String Unit := do
   for (a, c) in constants do
     (IxCK.Resource.recordWellFormed a c).mapError fun e =>
       s!"KF-4 mode-check: malformed modes at {a}: {e}"
@@ -409,16 +412,13 @@ def checkClosureModes (defTable : Ix.Kernel.RoleTable) (pre : Prelude .anon)
     blob := (blobMap[·]?)
     seeds := constants.map (·.1)
   }
-  match IxCK.Resource.allDefault subject with
-  | .error e => throw s!"KF-4 mode-check: malformed modes: {e}"
-  | .ok true => pure ()
-  | .ok false =>
-    let seeds ← (Src.KernelFront.modeCheckSeeds subject).mapError fun e =>
-      s!"KF-4 mode-check: malformed modes: {e}"
-    match IxCK.Resource.check Src.KernelFront.modeCheckLimits closureEnv { subject with seeds } with
-    | .accept _ _ => pure ()
-    | .refuse at_ w => throw s!"KF-4 mode-check: {at_}: {w}"
-    | .decline r => throw s!"KF-4 mode-check (declined): {r}"
+  let _ ← (IxCK.Resource.checkDefAssertsPlacement subject).mapError fun e =>
+    s!"KF-4 mode-check: malformed modes: {e}"
+  match IxCK.Resource.check Src.KernelFront.modeCheckLimits closureEnv
+      { subject with runTable := Src.KernelFront.runTableOf subject eqns } with
+  | .accept _ _ => pure ()
+  | .refuse at_ w => throw s!"KF-4 mode-check: {at_}: {w}"
+  | .decline r => throw s!"KF-4 mode-check (declined): {r}"
 
 /-- Witness that the seed closure `S = {target} ∪ theorems(table)` was accepted by
 the **pure logical** certified kernel entry `Ix.Kernel.Admission.checkBytes`
@@ -447,7 +447,7 @@ structure ClosureAccepted (inp : Recheck.Input) (target : Ixon.Address)
   /-- Pure logical kernel acceptance under committed `preludeFor` + committed `defaultBinding`. -/
   accepted : Ix.Kernel.Admission.checkBytes hash defBinding limits records blobs hints.lookup = .ok env
   /-- `N5` resource-mode check over the seed closure's logical environment. -/
-  modesOk : checkClosureModes defTable pre env constants blobs = .ok ()
+  modesOk : checkClosureModes defTable pre env constants blobs (Recheck.modeCheckEqns inp.hints) = .ok ()
 
 /-- Verify the seed closure `S = {target} ∪ theorems(tc)` via the pure logical
 certified kernel entry `Ix.Kernel.Admission.checkBytes` (committed `preludeFor`
@@ -493,7 +493,8 @@ def checkSeedClosure (inp : Recheck.Input) (target : Ixon.Address)
                       records blobs hints.lookup with
                   | .error e => .error s!"KF-4: logical kernel declined seed closure: {e}"
                   | .ok env =>
-                    match hmod : checkClosureModes defTable pre env constants blobs with
+                    match hmod : checkClosureModes defTable pre env constants blobs
+                        (Recheck.modeCheckEqns inp.hints) with
                     | .error e => .error e
                     | .ok () =>
                       have htarget : seeds[0]? = some (kaddr target) := by

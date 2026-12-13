@@ -9,8 +9,9 @@ public import IxCK.Kernel.Verify.Level
 # The rules tier: a relational description of the core checker and IxVM extensions
 
 The moves the `.verified` core checker makes — extended in Ix with additional
-semantically sound rules used by IxVM's consistency development (closed
-equality reflection `Red.eqProof` / `DefEq.eqProof`, closed level instantiation
+semantically sound rules used by IxVM's consistency development (equality
+reflection `Red.eqProof` for constant applications and `DefEq.eqProof` for
+closed terms, closed level instantiation
 `DefEq.instClosed`, closed well-typed transitivity `DefEq.transClosed`, and the
 `PiRed` lifting relation) — as mutually inductive
 relations over the checker's own `Expr`, indexed by the environment and
@@ -24,7 +25,9 @@ the executable checker or Lean's kernel accepts the term:
   (gated and certified), ι with the stuck-major rescues, the projection
   rule, literal acceleration, δ, the two literal expansions, the
   congruences the bodies recurse through (`appFn`, `projArg`), and Ix's
-  closed equality-reflection rule (`eqProof`). `refl`
+  equality-reflection rule (`eqProof`). In that rule a constant application
+  may be open. Every free variable of the proof must occur in the application,
+  and the proof must have no loose bound variables. `refl`
   and `trans` are constructors: a reduction is a denotation identity,
   so chaining costs nothing semantically, and the checker's loops and
   the major's preparation are chains.

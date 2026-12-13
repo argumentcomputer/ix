@@ -22,7 +22,7 @@ pub const DESCRIPTION_VERSION: u32 = 2;
 
 /// Version of the encoding hashed by [`PopulationDescription::fingerprint`].
 /// Bumping it invalidates every compiled trace bundle.
-pub const DESCRIPTION_FINGERPRINT_SCHEME: u32 = 3;
+pub const DESCRIPTION_FINGERPRINT_SCHEME: u32 = 4;
 
 /// The whole population plan of a program's function circuits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,12 +157,20 @@ pub struct MapDescription {
   pub digest: String,
 }
 
-/// A physical function circuit: `width` columns, the last of which is the
-/// multiplicity, filled by its members' rows in member order.
+fn default_lanes() -> usize {
+  1
+}
+
+/// A physical function circuit: `lanes` horizontal lanes (`1` for scalar chips
+/// and groups, `K >= 2` for vectorized ungrouped chips) across `width` columns
+/// (`lanes * (lane_width + 1)`), with the `lanes` multiplicities in the last
+/// `lanes` columns, filled by its members' rows in member order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CircuitDescription {
   pub name: String,
   pub width: usize,
+  #[serde(default = "default_lanes")]
+  pub lanes: usize,
   pub members: Vec<MemberDescription>,
 }
 
@@ -375,6 +383,7 @@ impl PopulationDescription {
     for circuit in &self.circuits {
       w.str(&circuit.name);
       w.usize(circuit.width);
+      w.usize(circuit.lanes);
       w.usize(circuit.members.len());
       for member in &circuit.members {
         w.usize(member.function);
@@ -480,6 +489,7 @@ impl<B: FieldBackend<Word = u64>> TracePlan<'_, B> {
           CircuitDescription {
             name: group.name.clone(),
             width: group.width + 1,
+            lanes: 1,
             members: vec![],
           }
         },
@@ -489,6 +499,7 @@ impl<B: FieldBackend<Word = u64>> TracePlan<'_, B> {
           CircuitDescription {
             name: chip.name.clone(),
             width: lanes * (chip.width + 1),
+            lanes,
             members: vec![],
           }
         },
@@ -775,7 +786,7 @@ impl MemberDescription {
 /// `AiurPopulationError` layouts, the callee index hash, the launch
 /// signature (including advice arenas), the lookup slots (callees, then ROM
 /// widths) and the error codes of `cuda/population.cu`.
-pub const COMPILED_ABI_VERSION: u32 = 6;
+pub const COMPILED_ABI_VERSION: u32 = 7;
 
 /// What a compiled writer reads per row: the member's recorded query row of
 /// canonical words (inputs, then outputs) and its full-width multiplicity.
@@ -876,6 +887,7 @@ mod fingerprint_tests {
       circuits: vec![CircuitDescription {
         name: "main".into(),
         width: 3,
+        lanes: 1,
         members: vec![MemberDescription {
           function: 0,
           columns: vec![0, 1],
@@ -960,6 +972,7 @@ mod fingerprint_tests {
       }),
       Box::new(|d| d.functions[0].writes[0].column = 1),
       Box::new(|d| d.maps[0].digest = "01".into()),
+      Box::new(|d| d.circuits[0].lanes = 2),
       Box::new(|d| d.circuits[0].members[0].selector = 1),
       Box::new(|d| {
         d.circuits[0].members[0].writes[0].value = Polynomial::Const(3);

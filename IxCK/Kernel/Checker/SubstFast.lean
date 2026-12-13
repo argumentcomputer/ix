@@ -41,7 +41,8 @@ namespace Ix.Kernel
   if Nat.ble a b then b else a
 
 /-- Combined first-order structural metadata for an `Expr`: loose-`bvar` upper
-bound (`Expr.bvarBound`), shallow `fvar` index upper bound (`Expr.fvarRange`),
+bound (`Expr.bvarBound`), hereditary `fvar` index upper bound (descending into
+`.fvar` type annotations, eliminating any second walk in `fvarBoundDeepFO`),
 presence of `.letE`/`.proj` nodes (`hasLetProjFO`), and presence of `.letE` nodes
 (`hasLetFO`).
 
@@ -67,13 +68,13 @@ def exprMetaMergeBinFO (m1 m2 : ExprMeta) : ExprMeta :=
     m1.hasLetProj || m2.hasLetProj, m1.hasLet || m2.hasLet⟩
 
 /-- Single-pass 1-argument `Expr` structural metadata query, memoizable by heap
-pointer in Formal Aiur. Fuses `bvarBoundFO`, `fvarBoundFO`, `hasLetProjFO`, and `hasLetFO`
-into a single DAG walk. Uses outlined `exprMetaMergeBinFO` on `.app`/`.lam`/`.forallE` and
-inline `.letE` so `@[circuit_split_fastpath]` outlines the cold 3-call `.letE` arm out of
-the hot chip. -/
+pointer in Formal Aiur. Fuses `bvarBoundFO`, hereditary `fvarBoundFO`, `hasLetProjFO`,
+and `hasLetFO` into a single DAG walk. Uses outlined `exprMetaMergeBinFO` on
+`.app`/`.lam`/`.forallE` and inline `.letE` so `@[circuit_split_fastpath]` outlines
+the cold 3-call `.letE` arm out of the hot chip. -/
 def exprMetaFO : Expr md → ExprMeta
   | .bvar i => ⟨i + 1, 0, false, false⟩
-  | .fvar idx _ => ⟨0, idx + 1, false, false⟩
+  | .fvar idx ty => ⟨0, natMaxFO (idx + 1) (exprMetaFO ty).fvarBound, false, false⟩
   | .sort _ => ⟨0, 0, false, false⟩
   | .const _ _ => ⟨0, 0, false, false⟩
   | .lit _ => ⟨0, 0, false, false⟩
@@ -131,8 +132,8 @@ def hasLooseBVarFO (i : Nat) (e : Expr md) : Bool :=
       hasLooseBVarFO i ty || hasLooseBVarFO i val || hasLooseBVarFO (i + 1) body
     | .proj _ _ sub => hasLooseBVarFO i sub
 
-/-- Pure 1-argument `fvar` index upper bound (`Expr.fvarRange`, annotations not
-descended), backed by single-pass pointer-memoized `exprMetaFO`. -/
+/-- Pure 1-argument hereditary `fvar` index upper bound (descending into `.fvar`
+type annotations), backed by single-pass pointer-memoized `exprMetaFO`. -/
 @[inline] def fvarBoundFO (e : Expr md) : Nat :=
   (exprMetaFO e).fvarBound
 
@@ -159,29 +160,70 @@ def levelListHasParamFO : List Level → Bool
   | [] => false
   | u :: us => levelHasParamFO u || levelListHasParamFO us
 
-/-- Pure 1-argument `Expr.hasLevelParam` (memoizable by heap pointer in Formal Aiur).
-Short-circuits `.const _ []` / `.const _ [u]` without calling `levelListHasParamFO` and
-checks O(1) `m.pw.hasParams` before recursing on binder subtrees. -/
-def exprHasLevelParamFO : Expr md → Bool
-  | .bvar _ => false
-  | .lit _ => false
-  | .sort u => levelHasParamFO u
+/-- Pure 1-argument upper bound on `Level` parameter indices (`0` if param-free,
+otherwise `1 + max p` over all `.param p` occurring in `u`). Memoizable by heap
+pointer in Formal Aiur. -/
+def levelMaxParamFO : Level → Nat
+  | .zero => 0
+  | .succ u => levelMaxParamFO u
+  | .max u v => natMaxFO (levelMaxParamFO u) (levelMaxParamFO v)
+  | .imax u v => natMaxFO (levelMaxParamFO u) (levelMaxParamFO v)
+  | .param p => p + 1
+
+/-- Pure 1-argument upper bound on `Level` parameter indices over a `List Level`. -/
+def levelListMaxParamFO : List Level → Nat
+  | [] => 0
+  | u :: us => natMaxFO (levelMaxParamFO u) (levelListMaxParamFO us)
+
+/-- Pure 1-argument upper bound `max (p + 1)` over a `List LevelParam`. -/
+def natListMaxSuccFO : List LevelParam → Nat
+  | [] => 0
+  | p :: ps => natMaxFO (p + 1) (natListMaxSuccFO ps)
+
+/-- First-order upper bound `max (p + 1)` on level parameters mentioned in `pw`. -/
+@[inline] def pwMaxParamFO (pw : PropWhen) : Nat :=
+  match pw.toList? with
+  | none => 0
+  | some ps =>
+    match ps with
+    | [] => 0
+    | p :: rest =>
+      match rest with
+      | [] => p + 1
+      | _ :: _ => natMaxFO (p + 1) (natListMaxSuccFO rest)
+
+/-- Pure 1-argument upper bound on `Expr` level-parameter indices (`0` iff
+`!e.hasLevelParam`, otherwise `1 + max p` over all level parameters in `e`).
+Globally memoized by heap pointer across all declarations and shared between
+`exprHasLevelParamFO`, `exprInstLevelParamsFO`, and `exprAllLevelParamsDefinedFO`. -/
+def exprMaxLevelParamFO : Expr md → Nat
+  | .bvar _ => 0
+  | .lit _ => 0
+  | .sort u => levelMaxParamFO u
   | .const _ us =>
     match us with
-    | [] => false
+    | [] => 0
     | u :: rest =>
       match rest with
-      | [] => levelHasParamFO u
-      | _ :: _ => levelHasParamFO u || levelListHasParamFO rest
-  | .fvar _ ty => exprHasLevelParamFO ty
-  | .app f a => exprHasLevelParamFO f || exprHasLevelParamFO a
+      | [] => levelMaxParamFO u
+      | _ :: _ => natMaxFO (levelMaxParamFO u) (levelListMaxParamFO rest)
+  | .fvar _ ty => exprMaxLevelParamFO ty
+  | .app f a => natMaxFO (exprMaxLevelParamFO f) (exprMaxLevelParamFO a)
   | .lam ty body m =>
-    m.pw.hasParams || exprHasLevelParamFO ty || exprHasLevelParamFO body
+    let m0 := natMaxFO (exprMaxLevelParamFO ty) (exprMaxLevelParamFO body)
+    if m.pw.hasParams then natMaxFO (pwMaxParamFO m.pw) m0 else m0
   | .forallE ty body m =>
-    m.pw.hasParams || exprHasLevelParamFO ty || exprHasLevelParamFO body
+    let m0 := natMaxFO (exprMaxLevelParamFO ty) (exprMaxLevelParamFO body)
+    if m.pw.hasParams then natMaxFO (pwMaxParamFO m.pw) m0 else m0
   | .letE ty val body _ =>
-    exprHasLevelParamFO ty || exprHasLevelParamFO val || exprHasLevelParamFO body
-  | .proj _ _ sub => exprHasLevelParamFO sub
+    natMaxFO (natMaxFO (exprMaxLevelParamFO ty) (exprMaxLevelParamFO val))
+      (exprMaxLevelParamFO body)
+  | .proj _ _ sub => exprMaxLevelParamFO sub
+
+/-- Pure 1-argument `Expr.hasLevelParam`, backed by single-pass pointer-memoized
+`exprMaxLevelParamFO`. -/
+def exprHasLevelParamFO (e : Expr md) : Bool :=
+  !Nat.beq (exprMaxLevelParamFO e) 0
 
 /-- Pure 1-argument query: whether `e` contains any `.letE` or `.proj` node,
 backed by single-pass pointer-memoized `exprMetaFO`. -/
@@ -193,47 +235,20 @@ annotations not descended), backed by single-pass pointer-memoized `exprMetaFO`.
 @[inline] def hasLetFO (e : Expr md) : Bool :=
   (exprMetaFO e).hasLet
 
-/-- Pure 1-argument hereditary `fvar` index upper bound (descending into `.fvar`
-type annotations), memoizable by heap pointer in Formal Aiur. Skips closed
-subtrees in O(1) via `fvarBoundFO` with nested tail-position branches (zero
-2-jump LCNF join points). -/
-def fvarBoundDeepFO : Expr md → Nat
-  | .bvar _ => 0
-  | .fvar idx ty =>
-    if Nat.beq (fvarBoundFO ty) 0 then idx + 1
-    else natMaxFO (idx + 1) (fvarBoundDeepFO ty)
-  | .sort _ => 0
-  | .const _ _ => 0
-  | .lit _ => 0
-  | .app f a =>
-    if Nat.beq (fvarBoundFO f) 0 then
-      if Nat.beq (fvarBoundFO a) 0 then 0 else fvarBoundDeepFO a
-    else if Nat.beq (fvarBoundFO a) 0 then fvarBoundDeepFO f
-    else natMaxFO (fvarBoundDeepFO f) (fvarBoundDeepFO a)
-  | .lam ty body _ =>
-    if Nat.beq (fvarBoundFO ty) 0 then
-      if Nat.beq (fvarBoundFO body) 0 then 0 else fvarBoundDeepFO body
-    else if Nat.beq (fvarBoundFO body) 0 then fvarBoundDeepFO ty
-    else natMaxFO (fvarBoundDeepFO ty) (fvarBoundDeepFO body)
-  | .forallE ty body _ =>
-    if Nat.beq (fvarBoundFO ty) 0 then
-      if Nat.beq (fvarBoundFO body) 0 then 0 else fvarBoundDeepFO body
-    else if Nat.beq (fvarBoundFO body) 0 then fvarBoundDeepFO ty
-    else natMaxFO (fvarBoundDeepFO ty) (fvarBoundDeepFO body)
-  | .letE ty val body _ =>
-    natMaxFO (natMaxFO (fvarBoundDeepFO ty) (fvarBoundDeepFO val)) (fvarBoundDeepFO body)
-  | .proj _ _ sub => fvarBoundDeepFO sub
+/-- Legacy alias for `(exprMetaFO e).fvarBound` (retained for downstream schedule
+attribute compatibility; `exprMetaFO` now computes the hereditary `fvar` bound
+directly in a single pointer-memoized pass). -/
+def fvarBoundDeepFO (e : Expr md) : Nat :=
+  (exprMetaFO e).fvarBound
 
-/-- Compute a sound clamped depth `k ≤ depth` using an already-fetched shallow
+/-- Compute a sound clamped depth `k ≤ depth` using an already-fetched hereditary
 `k0 = fvarBoundFO e`:
-* If `depth = 0`, returns `0` immediately without calling `sub_borrow_56` or `fvarBoundDeepFO`.
-* If `k0 ≥ depth`, returns `depth` without calling `fvarBoundDeepFO`.
-* If `k0 = 0 < depth`, returns `0` without calling `fvarBoundDeepFO`.
-* If `0 < k0 < depth`, returns `fvarBoundDeepFO e` (caller checks `Nat.blt k depth`). -/
-@[inline] def clampDepthWithFO (depth k0 : Nat) (e : Expr md) : Nat :=
+* If `depth = 0`, returns `0` immediately without calling `sub_borrow_56`.
+* If `k0 < depth`, returns `k0` directly (already hereditary via `exprMetaFO`).
+* Otherwise returns `depth`. -/
+@[inline] def clampDepthWithFO (depth k0 : Nat) (_e : Expr md) : Nat :=
   if Nat.beq depth 0 then 0
-  else if Nat.blt k0 depth then
-    if Nat.beq k0 0 then 0 else fvarBoundDeepFO e
+  else if Nat.blt k0 depth then k0
   else depth
 
 /-- Compute a sound clamped depth `k ≤ depth` for `e` (skips `exprMetaFO e` and
@@ -242,33 +257,22 @@ def fvarBoundDeepFO : Expr md → Nat
   if Nat.beq depth 0 then 0
   else
     let k0 := fvarBoundFO e
-    if Nat.blt k0 depth then
-      if Nat.beq k0 0 then 0 else fvarBoundDeepFO e
-    else depth
+    if Nat.blt k0 depth then k0 else depth
 
 /-- Compute a sound clamped depth `k ≤ depth` for a pair `(a, b)` (skips both
-`exprMetaFO` calls entirely when `depth = 0`, and skips `fvarBoundDeepFO` on
-closed sides or whenever `max (fvarBoundFO a) (fvarBoundFO b) ≥ depth`). -/
+`exprMetaFO` calls entirely when `depth = 0`). -/
 @[inline] def clampDepthPairFO (depth : Nat) (a b : Expr md) : Nat :=
   if Nat.beq depth 0 then 0
   else
-    let ka := fvarBoundFO a
-    let kb := fvarBoundFO b
-    let k0 := natMaxFO ka kb
-    if Nat.blt k0 depth then
-      if Nat.beq k0 0 then 0
-      else if Nat.beq ka 0 then fvarBoundDeepFO b
-      else if Nat.beq kb 0 then fvarBoundDeepFO a
-      else natMaxFO (fvarBoundDeepFO a) (fvarBoundDeepFO b)
-    else depth
+    let k0 := natMaxFO (fvarBoundFO a) (fvarBoundFO b)
+    if Nat.blt k0 depth then k0 else depth
 
-/-- Sound hereditary check `fvarBoundDeepFO e ≤ k` with O(1) fast paths for
-closed expressions (`fvarBoundFO e = 0`) and shallow out-of-range (`fvarBoundFO e > k`). -/
+/-- Sound hereditary check `fvarBoundFO e ≤ k` with O(1) `Nat.beq _ 0` fast path
+for closed expressions. -/
 @[inline] def fvarBoundDeepLeFO (k : Nat) (e : Expr md) : Bool :=
   let k0 := fvarBoundFO e
   if Nat.beq k0 0 then true
-  else if Nat.ble k0 k then Nat.ble (fvarBoundDeepFO e) k
-  else false
+  else Nat.ble k0 k
 
 /-! ## Guarded structurally-recursive substitution & lifting -/
 
@@ -281,114 +285,55 @@ def mkBvarCold (i : Nat) : Expr md := .bvar i
 lookups never pay for `check_u56` (`d + rem`) or an `Expr` heap store. -/
 def mkBvarAddCold (d rem : Nat) : Expr md := .bvar (d + rem)
 
-/-- Guarded first-order `Expr.instantiate1` at depth `d ≥ 1`: pre-checks `bvarBoundFO`
-on compound children via nested tail-position `if`s (zero closed-child calls, zero 2-jump
-join points, hoisted `d + 1`), with cold `.letE` outlined by `@[circuit_split_fastpath]`. -/
+/-- Guarded first-order `Expr.instantiate1` at depth `d ≥ 1`: single top-of-function
+`bvarBoundFO` short-circuit with flat 1-level structural recursion (narrow chip,
+single `exprMetaFO` lookup, zero nested `if`s, zero 2-jump join points), with cold
+`.letE` outlined by `@[circuit_split_fastpath]`. -/
 def instantiate1GoFO (v : Expr md) (d : Nat) (e : Expr md) : Expr md :=
-  match e with
-  | .bvar i =>
-    if Nat.blt i d then e
-    else if Nat.beq i d then v
-    else mkBvarCold (i - 1)
-  | .fvar _ _ => e
-  | .sort _ => e
-  | .const _ _ => e
-  | .app f a =>
-    if Nat.ble (exprMetaFO f).bvarBound d then
-      .app f (instantiate1GoFO v d a)
-    else if Nat.ble (exprMetaFO a).bvarBound d then
-      .app (instantiate1GoFO v d f) a
-    else
+  if Nat.ble (bvarBoundFO e) d then e
+  else
+    match e with
+    | .bvar i => if Nat.beq i d then v else mkBvarCold (i - 1)
+    | .fvar _ _ => e
+    | .sort _ => e
+    | .const _ _ => e
+    | .app f a =>
       .app (instantiate1GoFO v d f) (instantiate1GoFO v d a)
-  | .lam ty body m =>
-    let d1 := d + 1
-    if Nat.ble (exprMetaFO ty).bvarBound d then
-      .lam ty (instantiate1GoFO v d1 body) m
-    else if Nat.ble (exprMetaFO body).bvarBound d1 then
-      .lam (instantiate1GoFO v d ty) body m
-    else
+    | .lam ty body m =>
+      let d1 := d + 1
       .lam (instantiate1GoFO v d ty) (instantiate1GoFO v d1 body) m
-  | .forallE ty body m =>
-    let d1 := d + 1
-    if Nat.ble (exprMetaFO ty).bvarBound d then
-      .forallE ty (instantiate1GoFO v d1 body) m
-    else if Nat.ble (exprMetaFO body).bvarBound d1 then
-      .forallE (instantiate1GoFO v d ty) body m
-    else
+    | .forallE ty body m =>
+      let d1 := d + 1
       .forallE (instantiate1GoFO v d ty) (instantiate1GoFO v d1 body) m
-  | .letE ty val body lmeta =>
-    let d1 := d + 1
-    if Nat.ble (exprMetaFO ty).bvarBound d then
-      if Nat.ble (exprMetaFO val).bvarBound d then
-        .letE ty val (instantiate1GoFO v d1 body) lmeta
-      else if Nat.ble (exprMetaFO body).bvarBound d1 then
-        .letE ty (instantiate1GoFO v d val) body lmeta
-      else
-        .letE ty (instantiate1GoFO v d val) (instantiate1GoFO v d1 body) lmeta
-    else if Nat.ble (exprMetaFO val).bvarBound d then
-      if Nat.ble (exprMetaFO body).bvarBound d1 then
-        .letE (instantiate1GoFO v d ty) val body lmeta
-      else
-        .letE (instantiate1GoFO v d ty) val (instantiate1GoFO v d1 body) lmeta
-    else if Nat.ble (exprMetaFO body).bvarBound d1 then
-      .letE (instantiate1GoFO v d ty) (instantiate1GoFO v d val) body lmeta
-    else
+    | .letE ty val body lmeta =>
+      let d1 := d + 1
       .letE (instantiate1GoFO v d ty) (instantiate1GoFO v d val)
         (instantiate1GoFO v d1 body) lmeta
-  | .lit _ => e
-  | .proj s i sub => .proj s i (instantiate1GoFO v d sub)
+    | .lit _ => e
+    | .proj s i sub => .proj s i (instantiate1GoFO v d sub)
 
 /-- Specialized `d = 0` guarded first-order `Expr.instantiate1`: zero `d` parameter,
-zero `sub_borrow_56` (`Nat.beq _ 0` and `b - 1 == 0`), pre-checks `bvarBoundFO` on
-compound children via nested tail-position `if`s, with cold `.letE` outlined by
-`@[circuit_split_fastpath]`. -/
+zero `sub_borrow_56`, single top-of-function `bvarBoundFO` short-circuit with flat
+1-level structural recursion, with cold `.letE` outlined by `@[circuit_split_fastpath]`. -/
 def instantiate1Go0FO (v : Expr md) (e : Expr md) : Expr md :=
-  match e with
-  | .bvar i => if Nat.beq i 0 then v else mkBvarCold (i - 1)
-  | .fvar _ _ => e
-  | .sort _ => e
-  | .const _ _ => e
-  | .app f a =>
-    if Nat.beq (exprMetaFO f).bvarBound 0 then
-      .app f (instantiate1Go0FO v a)
-    else if Nat.beq (exprMetaFO a).bvarBound 0 then
-      .app (instantiate1Go0FO v f) a
-    else
+  if Nat.beq (bvarBoundFO e) 0 then e
+  else
+    match e with
+    | .bvar i => if Nat.beq i 0 then v else mkBvarCold (i - 1)
+    | .fvar _ _ => e
+    | .sort _ => e
+    | .const _ _ => e
+    | .app f a =>
       .app (instantiate1Go0FO v f) (instantiate1Go0FO v a)
-  | .lam ty body m =>
-    if Nat.beq (exprMetaFO ty).bvarBound 0 then
-      .lam ty (instantiate1GoFO v 1 body) m
-    else if Nat.beq ((exprMetaFO body).bvarBound - 1) 0 then
-      .lam (instantiate1Go0FO v ty) body m
-    else
+    | .lam ty body m =>
       .lam (instantiate1Go0FO v ty) (instantiate1GoFO v 1 body) m
-  | .forallE ty body m =>
-    if Nat.beq (exprMetaFO ty).bvarBound 0 then
-      .forallE ty (instantiate1GoFO v 1 body) m
-    else if Nat.beq ((exprMetaFO body).bvarBound - 1) 0 then
-      .forallE (instantiate1Go0FO v ty) body m
-    else
+    | .forallE ty body m =>
       .forallE (instantiate1Go0FO v ty) (instantiate1GoFO v 1 body) m
-  | .letE ty val body lmeta =>
-    if Nat.beq (exprMetaFO ty).bvarBound 0 then
-      if Nat.beq (exprMetaFO val).bvarBound 0 then
-        .letE ty val (instantiate1GoFO v 1 body) lmeta
-      else if Nat.beq ((exprMetaFO body).bvarBound - 1) 0 then
-        .letE ty (instantiate1Go0FO v val) body lmeta
-      else
-        .letE ty (instantiate1Go0FO v val) (instantiate1GoFO v 1 body) lmeta
-    else if Nat.beq (exprMetaFO val).bvarBound 0 then
-      if Nat.beq ((exprMetaFO body).bvarBound - 1) 0 then
-        .letE (instantiate1Go0FO v ty) val body lmeta
-      else
-        .letE (instantiate1Go0FO v ty) val (instantiate1GoFO v 1 body) lmeta
-    else if Nat.beq ((exprMetaFO body).bvarBound - 1) 0 then
-      .letE (instantiate1Go0FO v ty) (instantiate1Go0FO v val) body lmeta
-    else
+    | .letE ty val body lmeta =>
       .letE (instantiate1Go0FO v ty) (instantiate1Go0FO v val)
         (instantiate1GoFO v 1 body) lmeta
-  | .lit _ => e
-  | .proj s i sub => .proj s i (instantiate1Go0FO v sub)
+    | .lit _ => e
+    | .proj s i sub => .proj s i (instantiate1Go0FO v sub)
 
 /-- Guarded first-order `Expr.instantiate1` (O(1) short-circuit whenever
 `bvarBoundFO e ≤ d`, dispatching `d = 0` directly to `instantiate1Go0FO` with
@@ -410,147 +355,101 @@ def listNthExpr? : List (Expr md) → Nat → Option (Expr md)
     | 0 => some x
     | k + 1 => listNthExpr? xs k
 
-/-- Specialized `d = 0` first-order list lookup: 2-arg (zero `d` parameter),
-2-step unrolled for `0`/`1` index fast paths, and cold `mkBvarCold` fallback
-(zero `check_u56` / `.bvar` heap store in the hot chip). -/
-def listNthOrBvar0 : List (Expr md) → Nat → Expr md
-  | [], rem => mkBvarCold rem
+/-- Unboxed 2-word result of unified 2-arg `listNthOpt`: either `.hit r` (in-range
+element `vs[i]`) or `.miss rem` (past-the-end offset `i - vs.length`). -/
+inductive ListNthRes (md : Mode) where
+  | hit (e : Expr md)
+  | miss (rem : Nat)
+
+/-- Unified 2-arg first-order list lookup shared across `instantiateListClosedGo0FO`
+(`d = 0`) and `instantiateListClosedGoFO` (`d ≥ 1`): zero `d` parameter (100%
+cross-depth memoization on `(vs, i)`), 2-step unrolled for `0`/`1` index fast paths,
+zero `Option`/`.bvar` heap allocation. -/
+def listNthOpt : List (Expr md) → Nat → ListNthRes md
+  | [], rem => .miss rem
   | x0 :: xs0, i =>
     match i with
-    | 0 => x0
+    | 0 => .hit x0
     | k1 + 1 =>
       match xs0 with
-      | [] => mkBvarCold k1
+      | [] => .miss k1
       | x1 :: xs1 =>
         match k1 with
-        | 0 => x1
-        | k2 + 1 => listNthOrBvar0 xs1 k2
+        | 0 => .hit x1
+        | k2 + 1 => listNthOpt xs1 k2
+
+/-- Specialized `d = 0` first-order list lookup delegating to unified `listNthOpt`. -/
+def listNthOrBvar0 (vs : List (Expr md)) (i : Nat) : Expr md :=
+  match listNthOpt vs i with
+  | .hit r => r
+  | .miss rem => mkBvarCold rem
 
 /-- First-order list lookup returning `.bvar (d + rem)` past the end of `vs`,
-2-step unrolled with cold `mkBvarAddCold` fallback (eliminating `vs.length`,
-`Option` allocation, `check_u56`, and `.bvar` heap store from the hot chip). -/
-def listNthOrBvar (d : Nat) : List (Expr md) → Nat → Expr md
-  | [], rem => mkBvarAddCold d rem
-  | x0 :: xs0, i =>
-    match i with
-    | 0 => x0
-    | k1 + 1 =>
-      match xs0 with
-      | [] => mkBvarAddCold d k1
-      | x1 :: xs1 =>
-        match k1 with
-        | 0 => x1
-        | k2 + 1 => listNthOrBvar d xs1 k2
+delegating to unified 2-arg `listNthOpt`. -/
+def listNthOrBvar (d : Nat) (vs : List (Expr md)) (i : Nat) : Expr md :=
+  match listNthOpt vs i with
+  | .hit r => r
+  | .miss rem => mkBvarAddCold d rem
 
 /-- Guarded structurally-recursive bulk instantiation for a `bvar`-closed
-replacement list `vs` at depth `d ≥ 1`: pre-checks `bvarBoundFO` on compound
-children via nested tail-position `if`s (zero closed-child calls, zero 2-jump
-join points, hoisted `d + 1`), with cold `.letE` outlined by `@[circuit_split_fastpath]`. -/
+replacement list `vs` at depth `d ≥ 1`: single top-of-function `bvarBoundFO`
+short-circuit with flat 1-level structural recursion (narrow chip, single
+`exprMetaFO` lookup, unified 2-arg `listNthOpt`, zero nested `if`s, zero 2-jump
+join points), with cold `.letE` outlined by `@[circuit_split_fastpath]`. -/
 def instantiateListClosedGoFO (vs : List (Expr md)) (d : Nat)
     (e : Expr md) : Expr md :=
-  match e with
-  | .bvar i =>
-    if Nat.blt i d then e else listNthOrBvar d vs (i - d)
-  | .fvar _ _ => e
-  | .sort _ => e
-  | .const _ _ => e
-  | .app f a =>
-    if Nat.ble (exprMetaFO f).bvarBound d then
-      .app f (instantiateListClosedGoFO vs d a)
-    else if Nat.ble (exprMetaFO a).bvarBound d then
-      .app (instantiateListClosedGoFO vs d f) a
-    else
+  if Nat.ble (bvarBoundFO e) d then e
+  else
+    match e with
+    | .bvar i =>
+      match listNthOpt vs (i - d) with
+      | .hit r => r
+      | .miss rem => mkBvarAddCold d rem
+    | .fvar _ _ => e
+    | .sort _ => e
+    | .const _ _ => e
+    | .app f a =>
       .app (instantiateListClosedGoFO vs d f) (instantiateListClosedGoFO vs d a)
-  | .lam ty body m =>
-    let d1 := d + 1
-    if Nat.ble (exprMetaFO ty).bvarBound d then
-      .lam ty (instantiateListClosedGoFO vs d1 body) m
-    else if Nat.ble (exprMetaFO body).bvarBound d1 then
-      .lam (instantiateListClosedGoFO vs d ty) body m
-    else
+    | .lam ty body m =>
+      let d1 := d + 1
       .lam (instantiateListClosedGoFO vs d ty) (instantiateListClosedGoFO vs d1 body) m
-  | .forallE ty body m =>
-    let d1 := d + 1
-    if Nat.ble (exprMetaFO ty).bvarBound d then
-      .forallE ty (instantiateListClosedGoFO vs d1 body) m
-    else if Nat.ble (exprMetaFO body).bvarBound d1 then
-      .forallE (instantiateListClosedGoFO vs d ty) body m
-    else
+    | .forallE ty body m =>
+      let d1 := d + 1
       .forallE (instantiateListClosedGoFO vs d ty) (instantiateListClosedGoFO vs d1 body) m
-  | .letE ty val body lmeta =>
-    let d1 := d + 1
-    if Nat.ble (exprMetaFO ty).bvarBound d then
-      if Nat.ble (exprMetaFO val).bvarBound d then
-        .letE ty val (instantiateListClosedGoFO vs d1 body) lmeta
-      else if Nat.ble (exprMetaFO body).bvarBound d1 then
-        .letE ty (instantiateListClosedGoFO vs d val) body lmeta
-      else
-        .letE ty (instantiateListClosedGoFO vs d val) (instantiateListClosedGoFO vs d1 body) lmeta
-    else if Nat.ble (exprMetaFO val).bvarBound d then
-      if Nat.ble (exprMetaFO body).bvarBound d1 then
-        .letE (instantiateListClosedGoFO vs d ty) val body lmeta
-      else
-        .letE (instantiateListClosedGoFO vs d ty) val (instantiateListClosedGoFO vs d1 body) lmeta
-    else if Nat.ble (exprMetaFO body).bvarBound d1 then
-      .letE (instantiateListClosedGoFO vs d ty) (instantiateListClosedGoFO vs d val) body lmeta
-    else
+    | .letE ty val body lmeta =>
+      let d1 := d + 1
       .letE (instantiateListClosedGoFO vs d ty) (instantiateListClosedGoFO vs d val)
         (instantiateListClosedGoFO vs d1 body) lmeta
-  | .lit _ => e
-  | .proj s i sub => .proj s i (instantiateListClosedGoFO vs d sub)
+    | .lit _ => e
+    | .proj s i sub => .proj s i (instantiateListClosedGoFO vs d sub)
 
 /-- Specialized `d = 0` guarded structurally-recursive bulk instantiation for a
-`bvar`-closed replacement list `vs`: zero `d` parameter, zero `sub_borrow_56`
-(`Nat.beq _ 0` and `b - 1 == 0`), direct 2-arg `listNthOrBvar0` lookup on `.bvar`,
-pre-checked compound children via nested tail-position `if`s (zero closed-child
-rows, zero 2-jump join points), with cold `.letE` outlined by `@[circuit_split_fastpath]`. -/
+`bvar`-closed replacement list `vs`: zero `d` parameter, zero `sub_borrow_56`,
+single top-of-function `bvarBoundFO` short-circuit with flat 1-level structural
+recursion, sharing 2-arg `listNthOpt` memoization with `instantiateListClosedGoFO`,
+with cold `.letE` outlined by `@[circuit_split_fastpath]`. -/
 def instantiateListClosedGo0FO (vs : List (Expr md)) (e : Expr md) : Expr md :=
-  match e with
-  | .bvar i => listNthOrBvar0 vs i
-  | .fvar _ _ => e
-  | .sort _ => e
-  | .const _ _ => e
-  | .app f a =>
-    if Nat.beq (exprMetaFO f).bvarBound 0 then
-      .app f (instantiateListClosedGo0FO vs a)
-    else if Nat.beq (exprMetaFO a).bvarBound 0 then
-      .app (instantiateListClosedGo0FO vs f) a
-    else
+  if Nat.beq (bvarBoundFO e) 0 then e
+  else
+    match e with
+    | .bvar i =>
+      match listNthOpt vs i with
+      | .hit r => r
+      | .miss rem => mkBvarCold rem
+    | .fvar _ _ => e
+    | .sort _ => e
+    | .const _ _ => e
+    | .app f a =>
       .app (instantiateListClosedGo0FO vs f) (instantiateListClosedGo0FO vs a)
-  | .lam ty body m =>
-    if Nat.beq (exprMetaFO ty).bvarBound 0 then
-      .lam ty (instantiateListClosedGoFO vs 1 body) m
-    else if Nat.beq ((exprMetaFO body).bvarBound - 1) 0 then
-      .lam (instantiateListClosedGo0FO vs ty) body m
-    else
+    | .lam ty body m =>
       .lam (instantiateListClosedGo0FO vs ty) (instantiateListClosedGoFO vs 1 body) m
-  | .forallE ty body m =>
-    if Nat.beq (exprMetaFO ty).bvarBound 0 then
-      .forallE ty (instantiateListClosedGoFO vs 1 body) m
-    else if Nat.beq ((exprMetaFO body).bvarBound - 1) 0 then
-      .forallE (instantiateListClosedGo0FO vs ty) body m
-    else
+    | .forallE ty body m =>
       .forallE (instantiateListClosedGo0FO vs ty) (instantiateListClosedGoFO vs 1 body) m
-  | .letE ty val body lmeta =>
-    if Nat.beq (exprMetaFO ty).bvarBound 0 then
-      if Nat.beq (exprMetaFO val).bvarBound 0 then
-        .letE ty val (instantiateListClosedGoFO vs 1 body) lmeta
-      else if Nat.beq ((exprMetaFO body).bvarBound - 1) 0 then
-        .letE ty (instantiateListClosedGo0FO vs val) body lmeta
-      else
-        .letE ty (instantiateListClosedGo0FO vs val) (instantiateListClosedGoFO vs 1 body) lmeta
-    else if Nat.beq (exprMetaFO val).bvarBound 0 then
-      if Nat.beq ((exprMetaFO body).bvarBound - 1) 0 then
-        .letE (instantiateListClosedGo0FO vs ty) val body lmeta
-      else
-        .letE (instantiateListClosedGo0FO vs ty) val (instantiateListClosedGoFO vs 1 body) lmeta
-    else if Nat.beq ((exprMetaFO body).bvarBound - 1) 0 then
-      .letE (instantiateListClosedGo0FO vs ty) (instantiateListClosedGo0FO vs val) body lmeta
-    else
+    | .letE ty val body lmeta =>
       .letE (instantiateListClosedGo0FO vs ty) (instantiateListClosedGo0FO vs val)
         (instantiateListClosedGoFO vs 1 body) lmeta
-  | .lit _ => e
-  | .proj s i sub => .proj s i (instantiateListClosedGo0FO vs sub)
+    | .lit _ => e
+    | .proj s i sub => .proj s i (instantiateListClosedGo0FO vs sub)
 
 /-- Guarded bulk instantiation for a `bvar`-closed replacement list `vs`:
 O(1) short-circuit on `vs = []` or `bvarBoundFO e ≤ d`, dispatching `d = 0`
@@ -675,7 +574,7 @@ def abstractRangeGoFO (d hi : Nat) (c : Nat) (e : Expr md) : Expr md :=
     match e with
     | .bvar _ => e
     | .fvar idx _ =>
-      if Nat.blt idx hi then .bvar (c + (hi - 1 - idx)) else e
+      if Nat.ble d idx && Nat.blt idx hi then .bvar (c + (hi - 1 - idx)) else e
     | .sort _ => e
     | .const _ _ => e
     | .app f a =>
@@ -719,5 +618,15 @@ def collectAppSpineAcc (e : Expr md) (acc : List (Expr md)) : AppSpine md :=
   | .letE _ _ _ _ => ⟨e, acc⟩
   | .lit _ => ⟨e, acc⟩
   | .proj _ _ _ => ⟨e, acc⟩
+
+/-- Fast zero-allocation list reversal for 0- and 1-element spines, falling back
+to `List.reverse` for multi-argument spines. -/
+@[inline] def listRevFast (xs : List (Expr md)) : List (Expr md) :=
+  match xs with
+  | [] => []
+  | _ :: rest =>
+    match rest with
+    | [] => xs
+    | _ :: _ => xs.reverse
 
 end Ix.Kernel

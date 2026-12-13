@@ -31,7 +31,7 @@ public import Ix.Cli.Compression
      that constant (its row is marked `status: oom`);
   4. gates the run on the row contract (`Ix.Benchmark.Results`): exit 3
      when any row is `rejected`, exit 1 when a selected row is missing,
-     else 0.
+     exit 8 for unsupported inputs without rejects, else 0.
 
   The compile-side tools self-report through the `--json` results-rows
   contract. `ix check` has no rows of its own, so the orchestrator writes
@@ -172,7 +172,7 @@ def backendSpecs : List BackendSpec := [
   -- that process, so its peak RSS is the env load, not the constant.
   { name := "ixvm-ooc", testbed := "ixvm-ooc",
     constantMetrics := ["check-time"],
-    envMetrics := ["check-time", "throughput", "peak-rss"] },
+    envMetrics := ["check-time", "input-time", "prepare-time", "run-time", "throughput", "peak-rss"] },
   -- A distinct baseline keeps the cost of certification out of comparisons
   -- against historical Rust compiler timings.
   { name := "compile", testbed := "ix-compile-certified",
@@ -302,7 +302,7 @@ def ensureIxe (repo : String) (info : EnvSpec) (explicit : Option String) :
     lacks a row (an aborted loop, a killed batch, or a dropped whole-env
     check must never look green — every selected name owes exactly one
     row), exit 3 when any row is `rejected` (a failing exit, with the rows
-    on disk saying why), else 0. -/
+    on disk saying why), exit 8 for unsupported inputs without rejects, else 0. -/
 def gate (out : String) (expected : Array String) : IO UInt32 := do
   let rows ← readRows out
   match rows with
@@ -316,9 +316,14 @@ def gate (out : String) (expected : Array String) : IO UInt32 := do
       (row.getObjVal? "status").toOption == some (Lean.Json.str "rejected")
     for ⟨name, _⟩ in rejected do
       IO.eprintln s!"[bench] ❌ '{name}' FAILED TO TYPECHECK — kernel rejected it"
-    IO.eprintln s!"[bench] {entries.size} row(s), {missing.size} missing, {rejected.size} rejected"
+    let unsupported := entries.filter fun ⟨_, row⟩ =>
+      (row.getObjVal? "status").toOption == some (Lean.Json.str "unsupported")
+    for ⟨name, _⟩ in unsupported do
+      IO.eprintln s!"[bench] '{name}' is unsupported by this checker"
+    IO.eprintln s!"[bench] {entries.size} row(s), {missing.size} missing, {rejected.size} rejected, {unsupported.size} unsupported"
     if !missing.isEmpty then return 1
-    return if rejected.isEmpty then 0 else exitRejected
+    if !rejected.isEmpty then return exitRejected
+    return if unsupported.isEmpty then 0 else 8
   | _ =>
     IO.eprintln "[bench] error: results file is not an object"
     return 1
@@ -371,7 +376,8 @@ def ixvmBackendArgs (p : Cli.Parsed) : Except String (Array String) := do
     the shards own; `throughput` is those constants over that time. -/
 def runIxvmEnv (ix ixe out env : String) (ixvmArgs : Array String := #[]) : IO Unit := do
   let manifest := s!"{env}-exec.ixes"
-  let exit ← runTool ix #["shard", ixe, "--out", manifest]
+  let shardBackendArgs := if ixvmArgs.contains "--ixvm-a" then #["--ixvm-a"] else #[]
+  let exit ← runTool ix (#["shard", ixe, "--out", manifest] ++ shardBackendArgs)
   if exit != 0 then
     IO.eprintln s!"[bench] ix shard failed (exit {exit})"
     return
@@ -567,7 +573,8 @@ def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool
     if exit != 0 then return ← failed "Aiur verifier preflight" exit
   if opts.root.isNone && opts.manifest.isNone then
     let ram := opts.maxRam.filter (· != 0) |>.getD 100
-    let exit ← runTool ix #["shard", ixe, "--max-ram", toString ram, "--out", initial]
+    let shardBackendArgs := if opts.ixvmArgs.contains "--ixvm-a" then #["--ixvm-a"] else #[]
+    let exit ← runTool ix (#["shard", ixe, "--max-ram", toString ram, "--out", initial] ++ shardBackendArgs)
     if exit != 0 then return ← failed "partition" exit
   let start ← IO.monoNanosNow
   let mut root := opts.root.getD ""
@@ -716,7 +723,8 @@ def runBenchRunCmd (p : Cli.Parsed) : IO UInt32 := do
     -- User axioms are admitted, as the ixvm claim context admits them; a run
     -- that reads one exits `exitConditional` and marks its rows `conditional`.
     let ok := fun (exit : UInt32) =>
-      exit == 0 || exit == exitRejected || exit == checkLeanConditional
+      -- 8 and 9 denote an unsupported input and a typing-tier warning.
+      exit == 0 || exit == exitRejected || exit == checkLeanConditional || exit == 8 || exit == 9
     if envRow then
       let exit ← runTool ix
         #["check-lean", ixe, "--anon", "--allow-user-axioms",
@@ -786,7 +794,7 @@ end Ix.Cli.BenchCmd
 open Ix.Cli.BenchCmd in
 def benchRunCmd : Cli.Cmd := `[Cli|
   "run" VIA runBenchRunCmd;
-  "Execute one benchmark cell (backend × env): the env's selected constant rows and its env row, writing benchmark results JSON. Exits 0 on success (rows saved as the local baseline), 3 when the kernel rejected any constant, 1 when a selected row was not produced."
+  "Execute one benchmark cell (backend × env): the env's selected constant rows and its env row, writing benchmark results JSON. Exits 0 on success (rows saved as the local baseline), 3 when the kernel rejected any constant, 8 for unsupported inputs without rejects, 1 when a selected row was not produced."
 
   FLAGS:
     backend      : String; "ixvm | ixvm-ooc | compile | decompile"

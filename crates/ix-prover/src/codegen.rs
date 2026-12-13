@@ -16,8 +16,12 @@ use crate::system::Program;
 
 /// The formal programs: the name their sources are filed under, and the
 /// type name of their native executor.
-pub const PROGRAMS: [(&str, &str); 3] =
-  [("ixvm", "Ixvm"), ("verifier", "Verifier"), ("aggregation", "Aggregation")];
+pub const PROGRAMS: [(&str, &str); 4] = [
+  ("ixvm", "Ixvm"),
+  ("verifier", "Verifier"),
+  ("aggregation", "Aggregation"),
+  ("aggregation_fixed", "AggregationFixed"),
+];
 
 fn hex(bytes: &[u8]) -> String {
   bytes.iter().map(|b| format!("{b:02x}")).collect()

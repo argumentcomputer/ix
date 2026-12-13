@@ -1137,6 +1137,11 @@ impl RevealConstantInfo {
         let components = if mask & 1 != 0 {
           let count = usize::try_from(TagN::get(0, buf)?.value)
             .map_err(|e| e.to_string())?;
+          if count == 0 {
+            return Err(
+              "RevealConstantInfo::get: empty Muts requires mask 0".into(),
+            );
+          }
           let mut comps = Vec::with_capacity(count.min(buf.len()));
           for _ in 0..count {
             let idx = TagN::get(0, buf)?.value;
@@ -3162,6 +3167,11 @@ mod tests {
         })
         .collect();
       let claim = Claim::from_bytes(&bytes).unwrap();
+      if fields[0] == "reveal_empty_muts" {
+        let mut alt = bytes[..bytes.len() - 2].to_vec();
+        alt.extend_from_slice(&[1, 0, 0]);
+        assert!(Claim::from_bytes(&alt).is_err());
+      }
       let (address, encoded) = claim.commit();
       assert_eq!(encoded, bytes, "{}", fields[0]);
       assert_eq!(address.hex(), fields[1]);

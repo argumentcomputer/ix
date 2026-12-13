@@ -1,5 +1,5 @@
 //! Checks that `lake build ix` generated the sources, and compiles the
-//! IxVM trace writers with feature `cuda`.
+//! IxVM and aggregation trace writers with feature `cuda`.
 use std::path::Path;
 
 fn main() {
@@ -23,8 +23,7 @@ fn main() {
   }
   let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
     .join("../../.lake/build/formal-generated");
-  println!("cargo:rerun-if-changed={}", directory.join("inputs").display());
-  for name in ["ixvm", "verifier", "aggregation"] {
+  for name in ["ixvm", "verifier", "aggregation", "aggregation_fixed"] {
     let path = directory.join("native").join(format!("{name}.rs"));
     println!("cargo:rerun-if-changed={}", path.display());
     assert!(
@@ -35,23 +34,24 @@ fn main() {
   }
   #[cfg(feature = "cuda")]
   {
-    let tag = "ixvm";
-    let cuda = directory.join("cuda").join(tag);
-    assert!(
-      cuda.is_dir(),
-      "{} is missing; `lake build ix` generates it when CUDA is enabled",
-      cuda.display()
-    );
-    let binding = cuda.join(aiur_tracegen::bundle::BINDING);
-    println!("cargo:rerun-if-changed={}", binding.display());
-    assert!(
-      binding.is_file(),
-      "{} is missing; `lake build ix` generates it when CUDA is enabled",
-      binding.display()
-    );
-    aiur_tracegen::bundle::build(&aiur_tracegen::bundle::Config {
-      tag,
-      directory: &cuda,
-    });
+    for tag in ["ixvm", "aggregation", "aggregation_fixed"] {
+      let cuda = directory.join("cuda").join(tag);
+      assert!(
+        cuda.is_dir(),
+        "{} is missing; `lake build ix` generates it when CUDA is enabled",
+        cuda.display()
+      );
+      let binding = cuda.join(aiur_tracegen::bundle::BINDING);
+      println!("cargo:rerun-if-changed={}", binding.display());
+      assert!(
+        binding.is_file(),
+        "{} is missing; `lake build ix` generates it when CUDA is enabled",
+        binding.display()
+      );
+      aiur_tracegen::bundle::build(&aiur_tracegen::bundle::Config {
+        tag,
+        directory: &cuda,
+      });
+    }
   }
 }

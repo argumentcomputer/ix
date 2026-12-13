@@ -28,7 +28,7 @@ headlines (`ixvmC_sound_inlineFuse` / `ixvmC_sound_inlineFuse_except`):
 3. **Legacy 5-Linker Backward Simulation (`LinkPassesBundle`, DEPRECATED — `S5-15`)**:
    Retained only for historical axiom-fence compatibility; has zero external callers and
    depends on the legacy `cfg.enums = []` `*LowerBridge` interfaces superseded by
-   `Sq5PrimLinkBridges`'s non-vacuous enum-preserving bridges (`S5-12`, `S5-13`, `S5-06`).
+   `PrimLinkBridges`'s non-vacuous enum-preserving bridges (`S5-12`, `S5-13`, `S5-06`).
    The certified driver path in `Driver.applyTypedOptsCheckedWithTrace` executes
    `certifiedLinkFns` directly (Section 1) and discharges `hRunSub` via
    `certifiedLinkFns_preserves_unbound` / `certifiedLinkFns_hRunSub` / `checkRunSub` (Sections 1–2).
@@ -304,8 +304,9 @@ end
 theorem lowerBytesPrimFn_unbound_noInline
     (bindings : List BytesPrimLink.BytesPrimBinding) (g : Fn)
     (enums : List Aiur.Generic.EnumDecl)
+    (useIxvmStreamAdapters : Bool := false)
     (hunb : bindings.find? (·.fnName == g.name) = none) :
-    BytesPrimLink.lowerBytesPrimFn bindings false g enums = g := by
+    BytesPrimLink.lowerBytesPrimFn bindings false g enums useIxvmStreamAdapters = g := by
   unfold BytesPrimLink.lowerBytesPrimFn
   rw [hunb, lowerBytesPrimExpr_noInline]
 
@@ -324,8 +325,13 @@ theorem mem_lowerBytesPrimOps_unbound
       unfold BytesPrimLink.activeBytesPrimBindings
       exact find?_filter_eq_none fun b hb => beq_false_of_ne (hunb b hb)
     have heq := lowerBytesPrimFn_unbound_noInline
-      (BytesPrimLink.activeBytesPrimBindings cfg) g cfg.enums hfind
-    exact List.mem_map.mpr ⟨g, hg, heq⟩
+      (BytesPrimLink.activeBytesPrimBindings cfg) g cfg.enums cfg.useIxvmStreamAdapters hfind
+    have hmem : g ∈ fns.map (fun f => BytesPrimLink.lowerBytesPrimFn
+        (BytesPrimLink.activeBytesPrimBindings cfg) false f cfg.enums cfg.useIxvmStreamAdapters) :=
+      List.mem_map.mpr ⟨g, hg, heq⟩
+    split
+    · exact List.mem_append_left _ hmem
+    · exact hmem
 
 /-! ### 1.4 `CodecPrimLink` (`inlineOps = false`) -/
 
@@ -389,8 +395,9 @@ end
 theorem lowerCodecPrimFn_unbound_noInline
     (bindings : List CodecPrimLink.CodecPrimBinding) (g : Fn)
     (enums : List Aiur.Generic.EnumDecl) (splitTagToU32 : Bool)
+    (useIxvmStreamAdapters : Bool := false)
     (hunb : bindings.find? (·.fnName == g.name) = none) :
-    CodecPrimLink.lowerCodecPrimFn bindings false g enums splitTagToU32 = g := by
+    CodecPrimLink.lowerCodecPrimFn bindings false g enums splitTagToU32 useIxvmStreamAdapters = g := by
   unfold CodecPrimLink.lowerCodecPrimFn
   rw [hunb, lowerCodecPrimExpr_noInline]
 
@@ -410,7 +417,8 @@ theorem mem_lowerCodecPrimOps_unbound
       unfold CodecPrimLink.activeCodecPrimBindings
       exact find?_filter_eq_none fun b hb => beq_false_of_ne (hunb b hb)
     have heq := lowerCodecPrimFn_unbound_noInline
-      (CodecPrimLink.activeCodecPrimBindings cfg) g cfg.enums cfg.splitTagToU32 hfind
+      (CodecPrimLink.activeCodecPrimBindings cfg) g cfg.enums cfg.splitTagToU32
+      cfg.useIxvmStreamAdapters hfind
     exact List.mem_map.mpr ⟨g, hg, heq⟩
 
 /-! ### 1.5 `ContainerPrimLink` (`inlineOps = false`) -/
@@ -589,6 +597,44 @@ theorem certifiedLinkFns_hRunSub
     obtain ⟨fid, hfid, hbn⟩ := hCont b hb
     exact (hunb fid hfid).1 (heq.symm.trans hbn)
 
+/-- **Stage-A `hRunSubStream` discharge (`certifiedLinkFns_hRunSubStream`)**: when every binding
+across the 5 linkers names `funName fid` for some `fid ∈ boundFids`, applying `certifiedLinkFns`
+to `fns.map (CompressionIntrinsics.rewriteByteListFn d)` preserves every unbound rewritten function
+`CompressionIntrinsics.rewriteByteListFn d g` verbatim. -/
+theorem certifiedLinkFns_hRunSubStream
+    {cCfg : CompressionIntrinsics.CompressionConfig}
+    {kCfg : KernelPrimLink.KernelPrimConfig}
+    {bCfg : BytesPrimLink.BytesPrimConfig}
+    {codCfg : CodecPrimLink.CodecPrimConfig}
+    {contCfg : ContainerPrimLink.ContainerPrimConfig}
+    {boundFids : List FunId} {d : WitnessIO.DataByteListDesc} {fns : List Fn}
+    (hComp : ∀ b ∈ cCfg.bindings, ∃ fid ∈ boundFids, b.fnName = funName fid)
+    (hKern : ∀ b ∈ kCfg.bindings, ∃ fid ∈ boundFids, b.fnName = funName fid)
+    (hBytes : ∀ b ∈ bCfg.bindings, ∃ fid ∈ boundFids, b.fnName = funName fid)
+    (hCodec : ∀ b ∈ codCfg.bindings, ∃ fid ∈ boundFids, b.fnName = funName fid)
+    (hCont : ∀ b ∈ contCfg.bindings, ∃ fid ∈ boundFids, b.fnName = funName fid) :
+    ∀ g ∈ fns, g.name ∉ boundFids.map funName →
+      CompressionIntrinsics.rewriteByteListFn d g ∈
+        certifiedLinkFns cCfg kCfg bCfg codCfg contCfg
+          (fns.map (CompressionIntrinsics.rewriteByteListFn d)) := by
+  intro g hg hunb
+  refine certifiedLinkFns_preserves_unbound (List.mem_map.mpr ⟨g, hg, rfl⟩) ?_ ?_ ?_ ?_ ?_
+  · intro b hb heq
+    obtain ⟨fid, hfid, hbn⟩ := hComp b hb
+    exact hunb (List.mem_map.mpr ⟨fid, hfid, hbn.symm.trans heq⟩)
+  · intro b hb heq
+    obtain ⟨fid, hfid, hbn⟩ := hKern b hb
+    exact hunb (List.mem_map.mpr ⟨fid, hfid, hbn.symm.trans heq⟩)
+  · intro b hb heq
+    obtain ⟨fid, hfid, hbn⟩ := hBytes b hb
+    exact hunb (List.mem_map.mpr ⟨fid, hfid, hbn.symm.trans heq⟩)
+  · intro b hb heq
+    obtain ⟨fid, hfid, hbn⟩ := hCodec b hb
+    exact hunb (List.mem_map.mpr ⟨fid, hfid, hbn.symm.trans heq⟩)
+  · intro b hb heq
+    obtain ⟨fid, hfid, hbn⟩ := hCont b hb
+    exact hunb (List.mem_map.mpr ⟨fid, hfid, hbn.symm.trans heq⟩)
+
 end NoInlinePreservation
 
 /-! ## Section 2: Decidable `checkRunSub` Checker, Soundness & Diagnostics -/
@@ -663,6 +709,41 @@ def missingUnboundFns (lpOrig lpRun : TypedLower.LoweredProgram)
   (lpOrig.program.functions.filter fun g =>
     isUnboundFnNameB boundFids g.name && !fnMemB g lpRun.program.functions).map (·.name)
 
+/-- Decidable Stage-A check for `hRunSubStream`: every unbound function `g` of raw lowering
+`lpOrig` appears in post-linker `lpRun` as `CompressionIntrinsics.rewriteByteListFn d g`. -/
+def checkRunSubStream (lpOrig lpRun : TypedLower.LoweredProgram)
+    (d : WitnessIO.DataByteListDesc) (boundFids : List FunId) : Bool :=
+  let boundNames := boundFids.map funName
+  lpOrig.program.functions.all fun g =>
+    boundNames.contains g.name ||
+      fnMemB (CompressionIntrinsics.rewriteByteListFn d g) lpRun.program.functions
+
+/-- **Soundness of `checkRunSubStream`**: passing `checkRunSubStream` formally discharges
+Stage-A `hRunSubStream`. -/
+theorem runSubStream_of_checkRunSubStream {lpOrig lpRun : TypedLower.LoweredProgram}
+    {d : WitnessIO.DataByteListDesc} {boundFids : List FunId}
+    (h : checkRunSubStream lpOrig lpRun d boundFids = true) :
+    ∀ g ∈ lpOrig.program.functions,
+      g.name ∉ boundFids.map funName →
+      CompressionIntrinsics.rewriteByteListFn d g ∈ lpRun.program.functions := by
+  intro g hg hunb
+  have h1 := List.all_eq_true.mp h g hg
+  have hnot : (boundFids.map funName).contains g.name = false := by
+    cases hc : (boundFids.map funName).contains g.name with
+    | false => rfl
+    | true => exact False.elim (hunb (List.contains_iff_mem.mp hc))
+  simp only [hnot, Bool.false_or] at h1
+  exact mem_of_fnMemB h1
+
+/-- Diagnostic list of unbound functions from `lpOrig` whose `rewriteByteListFn d` image was
+mutated or dropped in `lpRun`. -/
+def missingUnboundFnsStream (lpOrig lpRun : TypedLower.LoweredProgram)
+    (d : WitnessIO.DataByteListDesc) (boundFids : List FunId) : List String :=
+  let boundNames := boundFids.map funName
+  (lpOrig.program.functions.filter fun g =>
+    !boundNames.contains g.name &&
+      !fnMemB (CompressionIntrinsics.rewriteByteListFn d g) lpRun.program.functions).map (·.name)
+
 end CheckRunSub
 
 /-! ## Section 3: Legacy 5-Linker Backward Simulation (DEPRECATED — `S5-15`)
@@ -670,7 +751,7 @@ end CheckRunSub
 **DEPRECATED (`S5-15`):** `LinkPassesBundle` and the `linkPasses_backward*` wrappers in this
 section have zero external callers across `IxCCAiur` and wrap the legacy `cfg.enums = []`
 `*LowerBridge` interfaces. For non-vacuous enum-preserving 5-linker backward simulation, use
-`IxCCAiur.Sq5PrimLinkBridges` (`S5-12`, `S5-13`, `S5-06`); for the certified driver path,
+`IxCCAiur.PrimLinkBridges` (`S5-12`, `S5-13`, `S5-06`); for the certified driver path,
 `Driver.applyTypedOptsCheckedWithTrace` invokes `certifiedLinkFns` directly and discharges
 unbound-function preservation via `certifiedLinkFns_preserves_unbound` / `certifiedLinkFns_hRunSub`
 and `checkRunSub` (Sections 1–2). Retained solely to preserve existing `#guard_msgs` axiom fences. -/
@@ -681,7 +762,7 @@ variable {F : Type} [Field F] [DecidableEq F]
 
 /-- **DEPRECATED (`S5-15`)** legacy stage-wise backward bridge bundle (zero external callers).
 Wraps the legacy `cfg.enums = []` `*LowerBridge` interfaces; superseded by
-`Sq5PrimLinkBridges` for backward simulation and by `certifiedLinkFns` (executed directly by
+`PrimLinkBridges` for backward simulation and by `certifiedLinkFns` (executed directly by
 `Driver.applyTypedOptsCheckedWithTrace`) for the certified build path. -/
 structure LinkPassesBundle (wFinal wOrig : World F) where
   wComp : World F
@@ -716,7 +797,7 @@ structure LinkPassesBundle (wFinal wOrig : World F) where
 
 /-- **DEPRECATED (`S5-15`)** legacy helper lifting `EvalFn` backward across the 4 legacy
 `cfg.enums = []` downstream primitive linkers (`ContainerPrim` → `CodecPrim` → `BytesPrim` →
-`KernelPrim`); superseded by `Sq5PrimLinkBridges.downstreamPrimLinks_gen_backward`. -/
+`KernelPrim`); superseded by `PrimLinkBridges.downstreamPrimLinks_gen_backward`. -/
 theorem downstreamLinkPasses_backward
     {wFinal wCodec wBytes wKern wComp : World F}
     (hKern :
@@ -755,7 +836,7 @@ theorem downstreamLinkPasses_backward
   · exact b.backward evKern
 
 /-- **DEPRECATED (`S5-15`)** legacy composed 5-linker backward simulation over `LinkPassesBundle`
-(zero external callers; superseded by `Sq5PrimLinkBridges` and `certifiedLinkFns`). -/
+(zero external callers; superseded by `PrimLinkBridges` and `certifiedLinkFns`). -/
 theorem linkPasses_backward_gen {wFinal wOrig : World F}
     (bundle : LinkPassesBundle wFinal wOrig)
     {nm : String}
@@ -770,7 +851,7 @@ theorem linkPasses_backward_gen {wFinal wOrig : World F}
   exact bundle.compBridge.backward hNotAdap evComp
 
 /-- **DEPRECATED (`S5-15`)** legacy arbitrary-entry 5-linker backward simulation over
-`LinkPassesBundle` (zero external callers; superseded by `Sq5PrimLinkBridges` and `certifiedLinkFns`). -/
+`LinkPassesBundle` (zero external callers; superseded by `PrimLinkBridges` and `certifiedLinkFns`). -/
 theorem linkPasses_backward_any_entry {wFinal wOrig : World F}
     (bundle : LinkPassesBundle wFinal wOrig)
     (i : Nat) {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
@@ -782,7 +863,7 @@ theorem linkPasses_backward_any_entry {wFinal wOrig : World F}
   exact bundle.compBridge.backward_entry i evComp
 
 /-- **DEPRECATED (`S5-15`)** legacy `paramsEntryFn`-specialized 5-linker backward simulation
-over `LinkPassesBundle` (zero external callers; superseded by `Sq5PrimLinkBridges` and `certifiedLinkFns`). -/
+over `LinkPassesBundle` (zero external callers; superseded by `PrimLinkBridges` and `certifiedLinkFns`). -/
 theorem linkPasses_backward_paramsEntry {wFinal wOrig : World F}
     (bundle : LinkPassesBundle wFinal wOrig)
     (i : Nat) {d0 d1 d2 d3 d4 d5 d6 d7 : F} {h h' : Heap F}
@@ -793,7 +874,7 @@ theorem linkPasses_backward_paramsEntry {wFinal wOrig : World F}
   linkPasses_backward_any_entry bundle i ev
 
 /-- **DEPRECATED (`S5-15`)** legacy two-branch 5-linker backward simulation for field-returning
-entries (zero external callers; superseded by `Sq5PrimLinkBridges`). -/
+entries (zero external callers; superseded by `PrimLinkBridges`). -/
 theorem linkPasses_backward
     {cfg : CompressionIntrinsics.CompressionConfig} {lp : TypedLower.LoweredProgram}
     {wFinal wCodec wBytes wKern wComp wStream wOrig : World F}
@@ -998,6 +1079,14 @@ def aliasEntryForName (prog : Aiur.Generic.Program Nat) (targetLocal : String)
 /-- info: 'IxCC.AiurBackend.LinkPasses.runSub_of_checkRunSub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms runSub_of_checkRunSub
+
+/-- info: 'IxCC.AiurBackend.LinkPasses.certifiedLinkFns_hRunSubStream' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedLinkFns_hRunSubStream
+
+/-- info: 'IxCC.AiurBackend.LinkPasses.runSubStream_of_checkRunSubStream' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms runSubStream_of_checkRunSubStream
 
 /-- info: 'IxCC.AiurBackend.LinkPasses.linkPasses_backward_gen' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

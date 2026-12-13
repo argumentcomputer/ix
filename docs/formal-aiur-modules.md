@@ -7,16 +7,16 @@ There are no new AST operations, native arithmetic primitives, or proof axioms.
 
 | Library | Interface and implementation |
 | --- | --- |
-| `U8/Signature.lean`, `U8.lean` | `U8Signature` and its checked `UInt8` fixed-table implementation. Bytes and split parts are opaque. The interface exposes checked constructors and typed literals, not the backing tables. |
-| `U32/Signature.lean`, `U32.lean` | `U32Signature` and `UInt32`, with opaque byte-array words and compact words. Advice supplies raw fields; byte lookups and carry equations check them. |
-| `U32/Goldilocks.lean` | Explicit field selection, including the proved characteristic bound. The same U32 implementation works over any field whose natural cast is injective below `3 * 2^32`; another large prime does not require copied arithmetic. |
-| `U64.lean` | Shared little-endian byte arithmetic and checked conversions, with its separate `2^56` field bound. |
-| `List.lean` | Polymorphic lists, length, concatenation, lookup, take/drop, snoc, and reversal. No word-library dependency. |
-| `List/Word.lean` | Checked depth and U64-indexed list operations, separated from the generic list library. |
-| `Option.lean`, `Bytes.lean` | Shared option layout, byte streams, 32-byte addresses, and structural address equality. |
-| `Blake3.lean` | Shared compression, hashing, address conversion, and digest packing. Uses the byte, word, and list libraries. |
-| `Field/Goldilocks.lean` | Canonical field encoding, checked inverse advice, and cubic extension arithmetic over $\mathbb{F}_p[X]/(X^3 - X - 1)$. This implementation is specifically selected for Goldilocks, unlike the bounded U32 implementation. |
-| `Field/BLS12381/Prime.lean` | Pure Lean Lucas primality certificates for the BLS12-381 scalar field modulus `r`, providing `Aiur.Library.Field.BLS12381.F := ZMod modulus` without primality oracles or extra axioms. |
+| `Aiur/Aiur/Library/U8/Signature.lean`, `Aiur/Aiur/Library/U8.lean` | `U8Signature` and its checked `UInt8` fixed-table implementation. Bytes and split parts are opaque. The interface exposes checked constructors and typed literals, not the backing tables. |
+| `Aiur/Aiur/Library/U32/Signature.lean`, `Aiur/Aiur/Library/U32.lean` | `U32Signature` and `UInt32`, with opaque byte-array words and compact words. Advice supplies raw fields; byte lookups and carry equations check them. |
+| `Aiur/Aiur/Library/U32/Goldilocks.lean` | Explicit field selection, including the proved characteristic bound. The same U32 implementation works over any field whose natural cast is injective below `3 * 2^32`; another large prime does not require copied arithmetic. |
+| `Aiur/Aiur/Library/U64.lean` | Shared little-endian byte arithmetic and checked conversions, with its separate `2^56` field bound. |
+| `Aiur/Aiur/Library/List.lean` | Polymorphic lists, length, concatenation, lookup, take/drop, snoc, and reversal. No word-library dependency. |
+| `Aiur/Aiur/Library/List/Word.lean` | Checked depth and U64-indexed list operations, separated from the generic list library. |
+| `Aiur/Aiur/Library/Option.lean`, `Aiur/Aiur/Library/Bytes.lean` | Shared option layout, byte streams, 32-byte addresses, and structural address equality. |
+| `Aiur/Aiur/Library/Blake3.lean` | Shared compression, hashing, address conversion, and digest packing. Uses the byte, word, and list libraries. |
+| `Aiur/Aiur/Library/Field/Goldilocks.lean` | Canonical field encoding, checked inverse advice, and cubic extension arithmetic over $\mathbb{F}_p[X]/(X^3 - X - 1)$. This implementation is specifically selected for Goldilocks, unlike the bounded U32 implementation. |
+| `Aiur/Aiur/Library/Field/BLS12381/Prime.lean` | Pure Lean Lucas primality certificates for the BLS12-381 scalar field modulus `r`, providing `Aiur.Library.Field.BLS12381.F := ZMod modulus` without primality oracles or extra axioms. |
 
 The library modules are written as Lean syntax, as the applications are (see
 "Writing modules in Lean" below): `aiur_library% deps ⟦ … ⟧` checks a fragment
@@ -28,7 +28,7 @@ that uses no other module. The string forms (`aiur_library% deps "…"`,
 Signatures check types, opacity, and provider conformance. They do not assert
 that an arbitrary provider implements correct integer arithmetic: a replacement
 still needs its own arithmetic argument and tests. Existing U32 arithmetic
-lemmas remain in `U32/Correctness.lean`. A BN254 application can reuse bounded
+lemmas remain in `Aiur/Aiur/Library/U32/Correctness.lean`. A BN254 application can reuse bounded
 word arithmetic after establishing the field bounds; it must choose a suitable
 extension field separately instead of reusing the Goldilocks extension blindly.
 
@@ -56,13 +56,13 @@ row indices, and constraints are unchanged by this refactor.
 The application modules are Lean files containing embedded Aiur syntax.
 Lean parses and elaborates the syntax when the package is built.
 
-`IxVM/IxVM/Source/*.lean` contain the authored Aiur modules. They define Ixon
+`IxVM_A/IxVM_A/Source/*.lean` contain the authored Aiur modules. They define Ixon
 types and serialization, ingress, conversion, address maps, and the kernel subsystems
 (limbs, natural primitives, levels, substitution, weak-head reduction,
 inference, definitional equality, checking, claims, and evaluation), and the
 entrypoints in `IxVM.lean`. Each `aiur_module` contains named `def` declarations
 written with `aiur_fn⟦ … ⟧`. Imported modules retain these declarations in Lean's
-persistent environment metadata. `IxVM/Program.lean` resolves the selected modules
+persistent environment metadata. `IxVM_A/IxVM_A/Program.lean` resolves the selected modules
 and shared Goldilocks libraries together, then emits each function once as a
 transparent Lean definition, such as `IxVM.KernelWhnf.whnf`. `IxVM.program`
 contains references to those definitions; `IxVM.source` adds the certified
@@ -77,7 +77,7 @@ program, tables, and bytecode with full native preparation of the declaration
 metadata.
 The semantic helpers the proofs are written against are derived from
 `IxVM.source` when their modules are elaborated (`Aiur.Generic.Derive`, through
-the commands of `IxVM/IxVM/Derive.lean`): the lookup facts (`IxVM.Lookup`), the
+the commands of `IxVM_A/IxVM_A/Derive.lean`): the lookup facts (`IxVM.Lookup`), the
 mirrors (`IxVM.Mirrors.*`) and the path lemmas (`IxVM.Obs.*`).
 No file is generated and nothing is run by hand; the lookup lemma for the
 example is `IxVM.KernelWhnf.whnf.lookup`.
@@ -247,6 +247,6 @@ Aiur stack (see [docs/ixcc-aiur-compiler.md](ixcc-aiur-compiler.md) and
 | `Aiur/Aiur/Optimized/Vectorize.lean` | Certified `K`-lane horizontal chip vectorization reducing physical row count by `K×` with exact polynomial constraint-degree invariance. |
 | `Ix/Compile/CircuitContract/{Basic,Attr,Emit}.lean` | Scoped `Ix.Circuit` operational attributes (`@[circuit_*]`, `checked def`) stored in a persistent sidecar environment extension that leaves `ConstantInfo` and Ixon content addresses unchanged, and deterministic `"ixcc/circuit-schedule/1"` JSON export. |
 | `IxCCAiur/` (`IxCCAiur.lean`, `IxCCAiur/*.lean`) | Certified lowering from `IxCC` FIR to `Aiur.Program` (base and typed unboxed lowering, inline fusion, partial evaluation, 3-field `FieldLower`, Tier-2 `GuessLower`, existential NP `WitnessIO`, `CompressionIntrinsics`, `Blake3Spec`, schedule JSON ingestion, `CompiledCert.{Cert,TypedCert}`, `IxCCAiur.Audit`, and the `ixcc-aiur` CLI). |
-| `IxCCAiur/Examples/*.lean` & `IxCCAiur/Compression/*.lean` | Pure annotated Lean 4 benchmark and production compression verifiers (`Blake3Block`, `MmcsPure`, `KzgAlgebraPure`, `CurveOpsPure`, `FriPure`, `MultiStarkV6Pure`, `StarkWire` + `CompressWrapPure`, `KzgWire` + `KzgPackedPure`, `PairingPure`, and `Groth16X86` for certified `IxCC` standalone x86-64 ELF). |
+| `IxCCAiur/IxCCAiur/Examples/*.lean` & `IxCCAiur/IxCCAiur/Compression/*.lean` | Pure annotated Lean 4 benchmark and production compression verifiers (`Blake3Block`, `MmcsPure`, `KzgAlgebraPure`, `CurveOpsPure`, `FriPure`, `MultiStarkV6Pure`, `StarkWire` + `CompressWrapPure`, `KzgWire` + `KzgPackedPure`, `PairingPure`, and `Groth16X86` for certified `IxCC` standalone x86-64 ELF). |
 | `crates/aiur/examples/{ixcc_prove,single_circuit_prove}.rs` | Live CPU STARK provers for `ixcc-aiur` packages and certified Endpoint 1 single-circuit (`num_circuits == 1`) layouts (`wide_export --single-circuit [--vector-rom K]` and `tiling_export2 --goldilocks --single-circuit`), with universal `--advice`, `--pin`, `--stark-io`, `--stark-128`, and `--controls`. |
 | `crates/proof-compression/src/aiur_backend/{bls12_381.rs,plonk/native/*,groth16/*}` | Zero-Go pure-Rust (+ Ix-CUDA `sppark`) BLS12-381 & BN254 `ix-aiur-scs-v1` PLONK+BSB22 prover/verifier/Solidity generator (`native_plonk_prove`, `stages/terminal.rs`) and 256-byte BN254 Groth16 Fermat demo (`groth16_fermat_demo`, `IxGroth16Verifier.sol`-compatible). |

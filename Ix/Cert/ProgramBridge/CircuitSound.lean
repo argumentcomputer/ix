@@ -19,7 +19,7 @@ of the entry's public input:
   derivation of `entry (argsOf p)` exists whose calls the trace's memory carries, and it gives
   `P calls p`.
 
-`IxVM.Refinement.CircuitSound` is `CircuitSoundOf IxVM.source IxVM.entry (fun d => [digestValue
+`IxVM.Refinement.CircuitSound` is `CircuitSoundOf IxVM_A.source IxVM_A.entry (fun d => [digestValue
 d])` (`circuitSound_iff`). `circuitSoundOf_of_sourceSoundOf` proves the circuit statement from the
 source statement through the observed headline
 `Physical.Prepared.depth_grouped_activated_native_heap_sound_goldilocks_observed`;

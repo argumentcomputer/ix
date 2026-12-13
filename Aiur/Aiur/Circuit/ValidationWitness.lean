@@ -101,7 +101,7 @@ mutual
               have last := guarded_complete sumRun ext.layout ext.valid (ext.bound enableBound)
                 (by simpa [Scalar.Circuit.ArithExpr.inBounds] using sumBound) zero
               exact ⟨a, ext.trans last⟩
-  termination_by sizeOf type
+  termination_by structural type
 
   theorem validateList_complete [Field F] [DecidableEq F] {types : List Layout}
       {enable : ArithExpr F} {words : List (ArithExpr F)} {before after : BuildState F}
@@ -146,7 +146,7 @@ mutual
           obtain ⟨b, tailExt⟩ := validateList_complete tailRun headExt.layout headExt.valid
             (headExt.bound enableBound) (fun p h => headExt.bound (tailBound p h)) tailAdmissible
           exact ⟨b, headExt.trans tailExt⟩
-  termination_by sizeOf types
+  termination_by structural types
 
   theorem validateConstructors_complete [Field F] [DecidableEq F]
       {constructors : List (String × Layout)} {enable tag : ArithExpr F}
@@ -167,8 +167,7 @@ mutual
         obtain ⟨rfl, rfl⟩ := pure_ok.mp (by simpa only [validateConstructors] using compiled)
         exact ⟨initial, .refl layout valid, by simp, rfl⟩
     | cons pair rest =>
-        rcases hpair : pair with ⟨name, type⟩
-        rw [hpair] at compiled admissible
+        rcases pair with ⟨name, type⟩
         simp only [validateConstructors] at compiled
         obtain ⟨test, s₁, indicatorRun, run⟩ := bind_ok.mp compiled
         obtain ⟨⟨⟩, s₂, payloadRun, run⟩ := bind_ok.mp run
@@ -227,10 +226,7 @@ mutual
         · simpa using And.intro (suffix.bound testBound) tailBound
         · simp only [List.map_cons, suffix.polynomial testBound, testEq, tailEq,
             throughPadding.polynomial tagBound, List.length_cons, tagTests]
-  termination_by sizeOf constructors
-  decreasing_by
-    all_goals simp_all only [List.cons.sizeOf_spec, Prod.mk.sizeOf_spec]
-    all_goals omega
+  termination_by structural constructors
 end
 
 theorem validateValue_complete [Field F] [DecidableEq F] {decls : Declarations}

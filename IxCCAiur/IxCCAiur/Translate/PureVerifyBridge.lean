@@ -902,6 +902,60 @@ theorem cd3RootAgreement_of_certifiedCutoverHyps_translator
   exact cd3RootAgreement_of_certifiedCutoverHyps hCut hDesc hRoot hCIds
     (by rw [hEqC]; exact hRunTrans)
 
+/-- **In-band `H3` `CD3RootAgreement` Discharge from `CertifiedBuild.CertifiedCutoverOptHyps`:**
+supports certified `DeadJpErase` and optional certified `--const-fold` (`constFoldEnabled : Bool`),
+using `hCut.frontHyps`'s direct `checkFrontPureVerifyP4 fr.levels l.firWork desc cids = true`. -/
+theorem cd3RootAgreement_of_certifiedCutoverOptHyps
+    {l : Driver.TypedLinked} {fr : Driver.Front}
+    {fuelEraseMin : Nat} {inlineFuseEnabled : Bool} {rootIdx : Nat}
+    {constFoldEnabled : Bool} {expectedRootName : String}
+    {desc : ParamsEntry.ParamsDesc} {rootAddr : IxCC.Ixon.Address}
+    {srcRoot : IxCC.Src.CId} {cids : CertifiedBuild.FrontPureVerifyCIds}
+    (hCut : CertifiedBuild.CertifiedCutoverOptHyps l fuelEraseMin inlineFuseEnabled rootIdx
+      (some fr) constFoldEnabled expectedRootName)
+    (hDesc : l.paramsDesc? = some desc)
+    (hRoot : fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hCIds : CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids)
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k srcRoot
+        [encVerifyParams (toPureVerifyCIds cids) p, .lit d0, .lit d1, .lit d2, .lit d3,
+         .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+    IxVMCertChain.CD3RootAgreement fr.cfg fr.input.program fr.cert fr.levels rootIdx srcRoot desc
+      l.firWork := by
+  obtain ⟨_, _, rA, sR, c0, hRoot', hCIds', hArity, _, _, hP4Ok⟩ :=
+    hCut.frontHyps fr rfl desc hDesc
+  rw [hRoot, Option.some.injEq, Prod.mk.injEq] at hRoot'
+  obtain ⟨rfl, rfl⟩ := hRoot'
+  rw [hCIds, Option.some.injEq] at hCIds'
+  subst hCIds'
+  rw [checkFrontPureVerifyArity_eq] at hArity
+  rw [checkFrontPureVerifyP4_eq] at hP4Ok
+  exact cd3RootAgreement_of_pureVerifyRun hArity hP4Ok hRun
+
+/-- Bridge `CertifiedCutoverOptHyps` + `checkTranslatorBinding = true` + a translator execution
+theorem stated at `(manifestRoot, transCIds)` directly into `CD3RootAgreement` (supports both
+`constFold = false` and `constFold = true` with certified `DeadJpErase`). -/
+theorem cd3RootAgreement_of_certifiedCutoverOptHyps_translator
+    {l : Driver.TypedLinked} {fr : Driver.Front}
+    {fuelEraseMin : Nat} {inlineFuseEnabled : Bool} {rootIdx : Nat}
+    {constFoldEnabled : Bool} {expectedRootName : String}
+    {desc : ParamsEntry.ParamsDesc} {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hCut : CertifiedBuild.CertifiedCutoverOptHyps l fuelEraseMin inlineFuseEnabled rootIdx
+      (some fr) constFoldEnabled expectedRootName)
+    (hDesc : l.paramsDesc? = some desc)
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
+         .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+    IxVMCertChain.CD3RootAgreement fr.cfg fr.input.program fr.cert fr.levels rootIdx manifestRoot
+      desc l.firWork := by
+  obtain ⟨⟨_rootAddr, hRoot⟩, cids, hCIds, hEqC⟩ := checkTranslatorBinding_sound hBind
+  exact cd3RootAgreement_of_certifiedCutoverOptHyps hCut hDesc hRoot hCIds
+    (by rw [hEqC]; exact hRunTrans)
+
 end CertifiedBuildH3Bridge
 
 /-! ## Section 5: `H10` Artifact Pin Manifest & Driver-Discharged Instantiation Templates -/
@@ -936,12 +990,26 @@ structure PinnedArtifactManifest where
   bindSlope? : Option Nat := none
   bindSlack? : Option Nat := none
   staticHfuelOk? : Option Bool := none
+  ptrSlope? : Option Nat := none
+  ptrSlack? : Option Nat := none
+  romDepth? : Option Nat := none
+  romDepthPerRow? : Option Nat := none
+  u32D? : Option Nat := none
+  certifiedBindingsAllowlistCount? : Option Nat := none
+  certifiedBindingsAllowlistDigestHex? : Option String := none
+  programBytes? : Option Nat := none
+  packageBytes? : Option Nat := none
+  vectorized? : Option Bool := none
+  vkDigestHex? : Option String := none
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Compare a parsed `<artifact>.ixa.pin.json` (`Lean.Json`) against a `PinnedArtifactManifest`
 record, checking format, entry, roots, digests, provenance flags, circuit parameters, and
-(when specified on the manifest) `S8-04` pinned `row_cap`, `bind_slope`, `bind_slack`, and
-`static_hfuel_ok`. -/
+(when specified on the manifest) `S8-04` / Wave 18 pinned `row_cap`, `bind_slope`, `bind_slack`,
+`ptr_slope`, `ptr_slack`, `rom_depth`, `rom_depth_per_row`, `u32_d`, `static_hfuel_ok`,
+`certified_bindings_allowlist_count`, `certified_bindings_allowlist_blake3`, `program_bytes`,
+`package_bytes`, `vectorized`, and `vk_blake3` (allowing `"vk_blake3": null` on raw pin JSONs
+when `vkDigestHex? = none`). -/
 def PinnedArtifactManifest.checkPinJson (m : PinnedArtifactManifest) (j : Lean.Json) : Bool :=
   let getStr (k : String) : Option String := (j.getObjValAs? String k).toOption
   let getBool (k : String) : Option Bool := (j.getObjValAs? Bool k).toOption
@@ -983,51 +1051,180 @@ def PinnedArtifactManifest.checkPinJson (m : PinnedArtifactManifest) (j : Lean.J
    | some bsl => getNat "bind_slack" == some bsl) &&
   (match m.staticHfuelOk? with
    | none => true
-   | some ok => getBool "static_hfuel_ok" == some ok)
+   | some ok => getBool "static_hfuel_ok" == some ok) &&
+  (match m.ptrSlope? with
+   | none => true
+   | some ps => getNat "ptr_slope" == some ps) &&
+  (match m.ptrSlack? with
+   | none => true
+   | some psl => getNat "ptr_slack" == some psl) &&
+  (match m.romDepth? with
+   | none => true
+   | some rd => getNat "rom_depth" == some rd) &&
+  (match m.romDepthPerRow? with
+   | none => true
+   | some rdpr => getNat "rom_depth_per_row" == some rdpr) &&
+  (match m.u32D? with
+   | none => true
+   | some u => getNat "u32_d" == some u) &&
+  (match m.certifiedBindingsAllowlistCount? with
+   | none => true
+   | some cnt => getNat "certified_bindings_allowlist_count" == some cnt) &&
+  (match m.certifiedBindingsAllowlistDigestHex? with
+   | none => true
+   | some h => getOptStr "certified_bindings_allowlist_blake3" == some (some h)) &&
+  (match m.programBytes? with
+   | none => true
+   | some pb => getNat "program_bytes" == some pb) &&
+  (match m.packageBytes? with
+   | none => true
+   | some pkb => getNat "package_bytes" == some pkb) &&
+  (match m.vectorized? with
+   | none => true
+   | some v => getBool "vectorized" == some v) &&
+  (match m.vkDigestHex? with
+   | none =>
+     match j.getObjVal? "vk_blake3" with
+     | .error _ => true
+     | .ok .null => true
+     | .ok (.str _) => true
+     | _ => false
+   | some h => getOptStr "vk_blake3" == some (some h))
 
-/-- Reference manifest recorded from the `--preset ixvm --params-entry --certified-build` build,
-pinning `fuelEraseMin = 2^61` (`2305843009213693952`, matching the `2^61` IxVM fuel constants and
-`--preset ixvm` default), full Goldilocks `rowCap = 2^39`, `bindSlope = 63`, `bindSlack = 256`.
-Must be refreshed against a fresh `.ixa.pin.json` via `PinnedArtifactManifest.checkPinJson`
-whenever lowering parameters change. -/
+/-- Strict raw-pin JSON check matching `tools/ixvm-c.pin.json` where `"vk_blake3"` is `null`
+when `m.vkDigestHex? = none` (and bound externally via `tools/formal-aiur.keys`), or equals
+`some h` when `m.vkDigestHex? = some h`. -/
+def PinnedArtifactManifest.checkRawPinJson (m : PinnedArtifactManifest) (j : Lean.Json) : Bool :=
+  let getOptStr (k : String) : Option (Option String) :=
+    match j.getObjVal? k with
+    | .ok .null => some none
+    | .ok (.str s) => some (some s)
+    | _ => none
+  m.checkPinJson j &&
+  (getOptStr "vk_blake3" == some m.vkDigestHex?)
+
+/-- Live rotated Stage 2 reference manifest matching every field of `tools/ixvm-c.pin.json`
+(`--preset ixvm --params-entry --certified-build --const-fold`, fused `inline_fuse = true`,
+`byte_list_elim = true`, `params_stream_entry = true`, `u32_d = 16`, 31 certified bindings,
+`inlined_fn_count = 2438`, `max_expand_depth = 5`, `row_cap = 2^39`,
+`fuel_erase_min = 2^62 - 1 = 4611686018427387903`, `bind_slope = 63`, `bind_slack = 256`,
+`ptr_slope = 1`, `ptr_slack = 54`, `rom_depth_per_row = 85725`,
+`rom_depth = 47127817145548800 = 2^39 * 85725`, `vk_blake3 = null` bound via
+`tools/formal-aiur.keys`). -/
 def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   entry := "IxVM::verify_claim"
   roots := ["IxCCAiur.IxVM.verify"]
-  rootAddrHex := none
-  closureDigestHex := "7c3ef2a50d61b3fbbb9811bdb7ba951f1925d59ea35c797fb0d2c2bfeaa49e55"
-  equationsDigestHex := some "25f279f186f8dd99588a1ad33c8293bef265be14b944d5ed0c57aaa5638e87ab"
-  programDigestHex := "645c38878e38cf53ce87a1a0ea824809325e15a22aecab7f2a4b039a3bc01c82"
-  packageDigestHex := "654e8a4e02f961448229cfb3ee7b4e8af213ad8c17b40d60f15a918af7e3377f"
-  chosenMaxDegree := 5
-  inlinedFnCount := 3394
+  rootAddrHex := some "449cce25f84ac74679452cdecac4b323314c87c23047f6bd251cc59978523a6c"
+  closureDigestHex := "c544b42c3621d077d783ab9780c1d149934a2b9de1569a6248435dd7bd926985"
+  equationsDigestHex := some "f967abf6b85fa657dffb0a0becdd7e141fa2e815eedc13ff74e326d2c94ca3d8"
+  programDigestHex := "c0a52990a4f2a253b45c2eef050ebbf5d74b4d0edcbc4f2edec8ea8abe1ba48e"
+  packageDigestHex := "8892cde1cd22f4591988d68371621dfd81541b3877f2b013f343597efd44e066"
+  chosenMaxDegree := 4
+  inlinedFnCount := 2438
   maxExpandDepth := 5
-  fuelEraseMin := 2305843009213693952
+  fuelEraseMin := 4611686018427387903
   certifiedBuild := true
   certifiedArtifact := true
-  constFold := false
+  constFold := true
   paramsEntry := true
-  inlineFuse := false
+  inlineFuse := true
   rowCap? := some (2 ^ 39)
   bindSlope? := some 63
   bindSlack? := some 256
   staticHfuelOk? := some true
+  ptrSlope? := some 1
+  ptrSlack? := some 54
+  romDepth? := some 47127817145548800
+  romDepthPerRow? := some 85725
+  u32D? := some 16
+  certifiedBindingsAllowlistCount? := some 31
+  certifiedBindingsAllowlistDigestHex? :=
+    some "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
+  programBytes? := some 9525769
+  packageBytes? := some 20904610
+  vectorized? := some false
+  vkDigestHex? := none
 }
 
-/-- The reference manifest's pinned `fuelEraseMin = 2^61` and `bindSlope = 63` satisfy the
-`Sq8IxVMCert` Goldilocks depth-cap headroom inequality `2^61 < (63 + 1) * 2^56 = 2^62`. -/
+/-- The live reference manifest's pinned `fuelEraseMin = 2^62 - 1` and `bindSlope = 63` satisfy the
+`IxVMCert` Goldilocks depth-cap headroom inequality `2^62 - 1 < (63 + 1) * 2^56 = 2^62`. -/
 theorem s6PureVerifyCertManifest_fuelCap_ok :
     s6PureVerifyCertManifest.fuelEraseMin < (63 + 1) * (2 ^ 56) := by
   decide
 
-/-- The reference manifest's pinned `rowCap = 2^39`, `fuelEraseMin = 2^61`, `bindSlope = 63`,
-`bindSlack = 256` satisfies `CertifiedBuild.checkStaticHfuelParametric`
-(`1,303,296 * 2^39 + 320 + 256 ≤ 2^61`) and produces a valid full-cap `RowCapPin`. -/
+/-- The live reference manifest's pinned parameters (`inlineFuse = true`, `rowCap = 2^39`,
+`fuelEraseMin = 2^62 - 1`, `inlinedFnCount = 2438`, `maxExpandDepth = 5`, `bindSlope = 63`,
+`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 47127817145548800`, `u32D = 16`,
+`constFold = true`) satisfy `CertifiedBuild.checkStaticHfuelParametric` (accounting for
+`constFoldFuelSlack true = 1024`). -/
 theorem s6PureVerifyCertManifest_staticHfuelParametric_ok :
-    CertifiedBuild.checkStaticHfuelParametric false (2 ^ 39)
+    CertifiedBuild.checkStaticHfuelParametric
+      s6PureVerifyCertManifest.inlineFuse (2 ^ 39)
       s6PureVerifyCertManifest.fuelEraseMin
       s6PureVerifyCertManifest.inlinedFnCount
-      s6PureVerifyCertManifest.maxExpandDepth 63 256 0 0 0 = true := by
+      s6PureVerifyCertManifest.maxExpandDepth
+      63 256 1 54 47127817145548800 16
+      s6PureVerifyCertManifest.constFold = true := by
   decide
+
+/-- The live reference manifest's `rom_depth = 47127817145548800` equals
+`row_cap * rom_depth_per_row = 2^39 * 85725`. -/
+theorem s6PureVerifyCertManifest_romDepthPerRow_ok :
+    CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 47127817145548800 (some 85725) = true := by
+  decide
+
+private def s6LiveRawPinJsonSample : Lean.Json :=
+  Lean.Json.mkObj [
+    ("vk_blake3", .null),
+    ("vectorized_count", .num 0),
+    ("vectorized", .bool false),
+    ("u32_d", .num 16),
+    ("static_hfuel_ok", .bool true),
+    ("shape_ok", .bool false),
+    ("shape_canon_ok", .bool false),
+    ("row_cap", .num 549755813888),
+    ("roots", Lean.Json.arr #[.str "IxCCAiur.IxVM.verify"]),
+    ("root_address", .str "449cce25f84ac74679452cdecac4b323314c87c23047f6bd251cc59978523a6c"),
+    ("rom_depth_per_row", .num 85725),
+    ("rom_depth", .num 47127817145548800),
+    ("ptr_slope", .num 1),
+    ("ptr_slack", .num 54),
+    ("program_bytes", .num 9525769),
+    ("program_blake3", .str "c0a52990a4f2a253b45c2eef050ebbf5d74b4d0edcbc4f2edec8ea8abe1ba48e"),
+    ("params_stream_entry", .bool true),
+    ("params_entry", .bool true),
+    ("package_bytes", .num 20904610),
+    ("package_blake3", .str "8892cde1cd22f4591988d68371621dfd81541b3877f2b013f343597efd44e066"),
+    ("max_expand_depth", .num 5),
+    ("inlined_fn_count", .num 2438),
+    ("inline_fuse", .bool true),
+    ("fuel_erase_min", .num 4611686018427387903),
+    ("format", .str "ixcc-aiur-pin/1"),
+    ("export", .num 0),
+    ("equations_blake3", .str "f967abf6b85fa657dffb0a0becdd7e141fa2e815eedc13ff74e326d2c94ca3d8"),
+    ("entry_index", .num 0),
+    ("entry", .str "IxVM::verify_claim"),
+    ("const_fold", .bool true),
+    ("closure_blake3", .str "c544b42c3621d077d783ab9780c1d149934a2b9de1569a6248435dd7bd926985"),
+    ("chosen_max_degree", .num 4),
+    ("certified_build", .bool true),
+    ("certified_bindings_allowlist_count", .num 31),
+    ("certified_bindings_allowlist_blake3",
+      .str "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"),
+    ("certified_artifact", .bool true),
+    ("byte_list_elim", .bool true),
+    ("bind_slope", .num 63),
+    ("bind_slack", .num 256),
+    ("artifact_format_version", .num 2),
+    ("args", Lean.Json.arr #[])
+  ]
+
+#guard s6PureVerifyCertManifest.checkPinJson s6LiveRawPinJsonSample == true
+#guard s6PureVerifyCertManifest.checkRawPinJson s6LiveRawPinJsonSample == true
+#guard ({ s6PureVerifyCertManifest with constFold := false }).checkPinJson s6LiveRawPinJsonSample == false
+#guard ({ s6PureVerifyCertManifest with inlineFuse := false }).checkPinJson s6LiveRawPinJsonSample == false
+#guard ({ s6PureVerifyCertManifest with certifiedBindingsAllowlistCount? := some 22 }).checkPinJson s6LiveRawPinJsonSample == false
+#guard ({ s6PureVerifyCertManifest with ptrSlope? := some 0 }).checkPinJson s6LiveRawPinJsonSample == false
 
 /-- Definitional equality linking `CertifiedBuild.groupedClockBoundVal` to
 `IxVMCertChain.ixvmGroupedClockBound` (closing `C2d-6` / `C2d-11`). -/
@@ -1078,6 +1275,27 @@ theorem ixvmGroupedClockBound_le_of_checkStaticHfuelParametric
     IxVMCertChain.ixvmGroupedClockBound compiled rom numRows
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel :=
   CertifiedBuild.checkStaticHfuelParametric_grouped_sound hchk hrows
+
+/-- Discharge `ixvmGroupedClockBound + constFoldFuelSlack constFold ≤ minFuel` directly from
+`CertifiedBuild.checkStaticHfuelParametric false rowCap minFuel ... 0 constFold = true` and
+`numRows ≤ rowCap` (supports both `constFold = false` and `constFold = true`). -/
+theorem ixvmGroupedClockBound_le_of_checkStaticHfuelParametric_constFold
+    {moduleProg : Aiur.Modules.Program IxVMCertChain.G}
+    {prepared : Aiur.Modules.Prepared moduleProg}
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (rom : Aiur.WidthROM IxVMCertChain.G)
+    {rowCap minFuel numRows bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    {constFold : Bool}
+    (hchk : CertifiedBuild.checkStaticHfuelParametric false rowCap minFuel
+      compiled.circuit.inlined.program.functions.length
+      compiled.circuit.inlined.maxExpandDepth bindSlope bindSlack ptrSlope ptrSlack
+      (BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM compiled rom))
+      0 constFold = true)
+    (hrows : numRows ≤ rowCap) :
+    IxVMCertChain.ixvmGroupedClockBound compiled rom numRows
+      bindSlope bindSlack ptrSlope ptrSlack +
+      ConstFoldProof.constFoldFuelSlack constFold ≤ minFuel :=
+  CertifiedBuild.checkStaticHfuelParametric_grouped_sound_constFold hchk hrows
 
 private theorem evalRhs_withExports (P : IxCC.Fir.Program) (es : List IxCC.Fir.FunId)
     (ρ : IxCC.Fir.Env) (r : IxCC.Fir.Rhs) :
@@ -3059,5 +3277,35 @@ info: 'IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_genuine_VSet_of_drive
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_parametric
+
+/--
+info: 'IxCC.AiurBackend.Translate.cd3RootAgreement_of_certifiedCutoverOptHyps' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms cd3RootAgreement_of_certifiedCutoverOptHyps
+
+/--
+info: 'IxCC.AiurBackend.Translate.cd3RootAgreement_of_certifiedCutoverOptHyps_translator' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms cd3RootAgreement_of_certifiedCutoverOptHyps_translator
+
+/--
+info: 'IxCC.AiurBackend.Translate.ixvmGroupedClockBound_le_of_checkStaticHfuelParametric_constFold' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmGroupedClockBound_le_of_checkStaticHfuelParametric_constFold
+
+/--
+info: 'IxCC.AiurBackend.Translate.s6PureVerifyCertManifest_staticHfuelParametric_ok' depends on axioms: [propext]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms s6PureVerifyCertManifest_staticHfuelParametric_ok
+
+/--
+info: 'IxCC.AiurBackend.Translate.s6PureVerifyCertManifest_romDepthPerRow_ok' depends on axioms: [propext]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms s6PureVerifyCertManifest_romDepthPerRow_ok
 
 end IxCC.AiurBackend.Translate

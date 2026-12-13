@@ -3078,7 +3078,8 @@ theorem verifyExeBytes_plain_trailer_sound {exeBytes : ByteArray} {extEnv? extEq
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Exe.build a v.layout = .ok ⟨inpExe, ce⟩ ∧
       ReplaySource (Recheck.Config.forInput { names := v.rootNames } inp) inp.program a
         srcEval goesWrong ∧
@@ -3162,7 +3163,8 @@ theorem verifyExeBytes_machine_trailer_sound {exeBytes : ByteArray} {extEnv? ext
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧
       MachineReplaySource (Recheck.Config.forInput { names := v.rootNames } inp) inp.program a
         srcCall goesWrong ∧

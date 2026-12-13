@@ -77,13 +77,31 @@ pub const FAST_DEMAND_ENV: &str = "IX_FAST_DEMAND";
 /// [`FastDemandMode::Auto`] selects 2-pass untrusted fast-demand + sound
 /// re-execution over 1-pass sound eager execution.
 ///
-/// Empirically calibrated against Blackwell `Init+Std` A/B runs:
-/// - `1..=9` shards: `owned / scope ≈ 24%..100%` (`85.5%..100%` closed after
-///   structural closure), where 1-pass sound eager beats 2-pass fast-demand by
-///   `-38s` to `-131s` (`6sh`: `8m 25s` vs `9m 09s`, `9sh`: `8m 30s` vs `9m 08s`);
-/// - `20..=153+` shards / Mathlib: `owned / scope ≈ 1%..18%`, where fast demand
-///   cuts Pass-1 RAM ~45% and prunes substantial assumed-constant overhead.
-pub const AUTO_FAST_DEMAND_MAX_OWNED_PCT: usize = 20;
+/// Empirically calibrated against Blackwell `Init+Std` and 31-shard `Mathlib`
+/// A/B runs after native executor optimizations:
+/// - `1..=9` shard `Init+Std` (`owned / scope ≈ 24%..100%`) and `24..=31` shard
+///   `Mathlib` (`owned / scope ≈ 12%..94%`, where `72%..97%` of installed
+///   constants remain closed after structural closure): 1-pass sound eager
+///   avoids paying a second full native execution pass (`-28 CPU-m` and
+///   `-5m 52s` wall clock on 31-shard `Mathlib` for only `+5%` GPU cells);
+/// - ultra-sparse `50..=153+` shards (`owned / scope ≈ 1%..9%`): 2-pass fast
+///   demand cuts Pass-1 RAM ~45% and prunes substantial assumed-constant
+///   overhead.
+pub const AUTO_FAST_DEMAND_MAX_OWNED_PCT: usize = 10;
+
+/// Maximum `closed / installed` percentage (exclusive) below which a completed
+/// 1-pass sound eager execution is discarded and re-executed with the pruned
+/// Channel-8 assumed set.
+///
+/// Re-executing from scratch after a sound eager pass has already finished
+/// doubles CPU execution time and holds an executor slot for another full pass.
+/// On 31-shard `Mathlib`, claims closing `72%..75%` of installed constants
+/// spent `+450s` re-executing (causing `3.2 min` of downstream GPU starvation)
+/// to prune `< 8%` of trace cells. Only discarding the completed eager record
+/// when pruning removes more than half of installed constants (`< 50%` closed)
+/// preserves aggressive pruning on ultra-sparse shards without double-executing
+/// medium-density claims.
+pub const EAGER_REEXEC_MAX_CLOSED_PCT: usize = 50;
 
 /// Parsed [`FAST_DEMAND_ENV`] mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,8 +311,38 @@ struct KeyTrieHandle {
   role_find_trie_width: usize,
 }
 
+/// Structural handles into a compiled `--params-entry` (`PureVerify`) program's
+/// fail-closed `Store` collector loops.
+///
+/// All located targets are self-recursive (never inlined by `--inline-fuse`)
+/// and identified solely by their `Store` / `LoadedEnv` / `ConstTrie` type
+/// shapes without hardcoding any `Prog::f<fid>` indices or enum tag orders.
+#[derive(Clone, Debug)]
+struct PureVerifyStoreHandle {
+  /// `LoadedEnv` type (contains `consts : ConstTrie` and `blobs : BlobTrie`).
+  loaded_env_ty: Type,
+  /// `ConstTrie` type (`empty | leaf | branch | bucket`).
+  const_trie_ty: Type,
+  /// `PureVerify.collectOwnedSetEnvStoreFuel`: returns
+  /// `Option (AddrNatTrie × LoadedEnv)`. Its output `st.consts` captures every
+  /// constant read by `collectOwnedSetEnvStoreFuel`, `loadOneEvConstStore`,
+  /// `loadModelAdviceStore`, and `preloadIndRefsStore`.
+  collect_owned_fn: Option<(usize, Type)>,
+  /// `PureVerify.verifyModelWitnessesStore`: returns
+  /// `Option (AddrNatTrie × ConstTrie)`. Its output `consts` captures every
+  /// constant read by `verifyPromotedBlockStore`,
+  /// `verifyOneModelWitnessStore`, `walkModelDepPathAuxStore`,
+  /// `recMatchesBlockStore`, and `loadConstForWitStore`.
+  verify_witnesses_fn: Option<(usize, Type)>,
+  /// `PureVerify.preloadBlockRefsStore`: `(Store, LoadedEnv, List DigestWords)
+  /// -> LoadedEnv`. Every `Cons(head, _)` in its `List DigestWords` parameter
+  /// is a constant preloaded for `blockIsModeledWithPreloadStore`.
+  preload_block_refs_fn: Option<(usize, usize, Type, usize)>,
+}
+
 /// Structural handles into a compiled `IxVM` program's `KeyTrie.find?`,
-/// `AddrTrie.findGo`, and `RoleTrie.findGo` tables.
+/// `AddrTrie.findGo`, `RoleTrie.findGo`, and (for `--params-entry` `PureVerify`
+/// artifacts) `Store` collector tables.
 ///
 /// Polymorphic specialization can emit multiple `(KeyTrie.find?, RoleTrie.findGo)`
 /// copies (e.g. a generic copy alongside a monomorphized copy). Non-`Unit`
@@ -303,6 +351,7 @@ struct KeyTrieHandle {
 #[derive(Clone, Debug)]
 pub struct FinalTrieLocator {
   handles: Vec<KeyTrieHandle>,
+  pure_verify_store: Option<PureVerifyStoreHandle>,
   enums: Vec<Enum>,
   enum_index: FxHashMap<String, usize>,
   enum_widths: Vec<usize>,
@@ -542,6 +591,536 @@ fn direct_callees_through_helpers<W>(
   out.sort_unstable();
   out.dedup();
   out
+}
+
+fn strip_ptr(mut ty: &Type) -> &Type {
+  for _ in 0..8 {
+    match ty {
+      Type::Ptr { target } => ty = target.as_ref(),
+      _ => break,
+    }
+  }
+  ty
+}
+
+fn unwrap_single_wrappers_with<'a>(
+  mut ty: &'a Type,
+  enums: &'a [Enum],
+  enum_index: &FxHashMap<String, usize>,
+  enum_widths: &[usize],
+) -> &'a Type {
+  for _ in 0..16 {
+    match ty {
+      Type::Ptr { target } => ty = target.as_ref(),
+      Type::Tuple { items } => {
+        let mut live = items
+          .iter()
+          .filter(|t| type_width_with(t, enum_index, enum_widths) > 0);
+        match (live.next(), live.next()) {
+          (Some(only), None) => ty = only,
+          _ => break,
+        }
+      },
+      Type::Enum { name } => {
+        let Some(&idx) = enum_index.get(name) else {
+          break;
+        };
+        let def = &enums[idx];
+        if def.constructors.len() != 1 {
+          break;
+        }
+        let mut live = def.constructors[0]
+          .fields
+          .iter()
+          .filter(|t| type_width_with(t, enum_index, enum_widths) > 0);
+        match (live.next(), live.next()) {
+          (Some(only), None) => ty = only,
+          _ => break,
+        }
+      },
+      Type::Field => break,
+    }
+  }
+  ty
+}
+
+fn struct_live_fields_with<'a>(
+  ty: &'a Type,
+  enums: &'a [Enum],
+  enum_index: &FxHashMap<String, usize>,
+  enum_widths: &[usize],
+) -> Option<Vec<&'a Type>> {
+  let core = unwrap_single_wrappers_with(ty, enums, enum_index, enum_widths);
+  match core {
+    Type::Tuple { items } => Some(
+      items
+        .iter()
+        .filter(|t| type_width_with(t, enum_index, enum_widths) > 0)
+        .collect(),
+    ),
+    Type::Enum { name } => {
+      let def = enums.get(*enum_index.get(name)?)?;
+      if def.constructors.len() != 1 {
+        return None;
+      }
+      Some(
+        def.constructors[0]
+          .fields
+          .iter()
+          .filter(|t| type_width_with(t, enum_index, enum_widths) > 0)
+          .collect(),
+      )
+    },
+    _ => None,
+  }
+}
+
+fn is_scalar_nat_ty_with(
+  ty: &Type,
+  enums: &[Enum],
+  enum_index: &FxHashMap<String, usize>,
+  enum_widths: &[usize],
+) -> bool {
+  let core = unwrap_single_wrappers_with(ty, enums, enum_index, enum_widths);
+  match core {
+    Type::Field => true,
+    Type::Enum { name } => {
+      let Some(def) = enum_index.get(name).and_then(|&i| enums.get(i)) else {
+        return false;
+      };
+      // Accepts `BigNat` (`small(Field) | big(Ptr)`) or Peano `Nat` (`zero | succ`).
+      def.constructors.len() == 2
+        && def.constructors.iter().all(|c| {
+          c.fields
+            .iter()
+            .filter(|t| type_width_with(t, enum_index, enum_widths) > 0)
+            .count()
+            <= 1
+        })
+        && def.constructors.iter().any(|c| {
+          let mut live = c
+            .fields
+            .iter()
+            .filter(|t| type_width_with(t, enum_index, enum_widths) > 0);
+          matches!((live.next(), live.next()), (None | Some(Type::Field), None))
+        })
+    },
+    _ => false,
+  }
+}
+
+fn is_nat_val_ty_with(
+  ty: &Type,
+  enums: &[Enum],
+  enum_index: &FxHashMap<String, usize>,
+  enum_widths: &[usize],
+) -> bool {
+  if is_scalar_nat_ty_with(ty, enums, enum_index, enum_widths) {
+    return true;
+  }
+  // Compiled IxCCAiur `BigNat` (`Lists::Node<[field; k]>`): a 2-ctor recursive
+  // list whose element is a fixed-width tuple of `Field`s (`k >= 2`).
+  let core = strip_ptr(ty);
+  let Type::Enum { name } = core else {
+    return false;
+  };
+  let Some(def) = enum_index.get(name).and_then(|&i| enums.get(i)) else {
+    return false;
+  };
+  if def.constructors.len() != 2 {
+    return false;
+  }
+  let mut has_nil = false;
+  let mut has_cons = false;
+  for ctor in &def.constructors {
+    let live: Vec<&Type> = ctor
+      .fields
+      .iter()
+      .filter(|t| type_width_with(t, enum_index, enum_widths) > 0)
+      .collect();
+    match live.as_slice() {
+      [] => has_nil = true,
+      [head, tail] if strip_ptr(tail) == core => {
+        if let Type::Tuple { items } = strip_ptr(head)
+          && items.len() >= 2
+          && items.iter().all(|it| matches!(it, Type::Field))
+        {
+          has_cons = true;
+        }
+      },
+      _ => {},
+    }
+  }
+  has_nil && has_cons
+}
+
+fn is_digest_words_ty_with(
+  ty: &Type,
+  enums: &[Enum],
+  enum_index: &FxHashMap<String, usize>,
+  enum_widths: &[usize],
+) -> bool {
+  let Some(fields) =
+    struct_live_fields_with(ty, enums, enum_index, enum_widths)
+  else {
+    return false;
+  };
+  fields.len() == 8
+    && fields
+      .iter()
+      .all(|f| is_scalar_nat_ty_with(f, enums, enum_index, enum_widths))
+}
+
+/// If `ty` is a 4-constructor `DigestWords`-keyed radix trie (`empty`,
+/// `leaf(DigestWords, V)`, `branch(4x self)`, `bucket`), returns `Some(V)`.
+fn radix_trie_leaf_val_ty_with<'a>(
+  ty: &'a Type,
+  enums: &'a [Enum],
+  enum_index: &FxHashMap<String, usize>,
+  enum_widths: &[usize],
+) -> Option<&'a Type> {
+  let core = strip_ptr(ty);
+  let Type::Enum { name } = core else {
+    return None;
+  };
+  let def = enums.get(*enum_index.get(name)?)?;
+  if def.constructors.len() != 4 {
+    return None;
+  }
+  let mut has_empty = false;
+  let mut has_bucket = false;
+  let mut leaf_val: Option<&'a Type> = None;
+  let mut has_branch = false;
+  for ctor in &def.constructors {
+    let live: Vec<&Type> = ctor
+      .fields
+      .iter()
+      .filter(|t| type_width_with(t, enum_index, enum_widths) > 0)
+      .collect();
+    match live.as_slice() {
+      [] => has_empty = true,
+      [_bucket] => has_bucket = true,
+      [k_ty, v_ty] => {
+        if is_digest_words_ty_with(k_ty, enums, enum_index, enum_widths) {
+          leaf_val = Some(*v_ty);
+        } else if is_digest_words_ty_with(v_ty, enums, enum_index, enum_widths)
+        {
+          leaf_val = Some(*k_ty);
+        }
+      },
+      [c0, c1, c2, c3] => {
+        if [c0, c1, c2, c3].iter().all(|c| strip_ptr(c) == core) {
+          has_branch = true;
+        }
+      },
+      _ => return None,
+    }
+  }
+  (has_empty && has_bucket && has_branch).then_some(leaf_val?)
+}
+
+fn is_digest_list_ty_with(
+  ty: &Type,
+  enums: &[Enum],
+  enum_index: &FxHashMap<String, usize>,
+  enum_widths: &[usize],
+) -> bool {
+  let core = strip_ptr(ty);
+  let Type::Enum { name } = core else {
+    return false;
+  };
+  let Some(def) = enum_index.get(name).and_then(|&i| enums.get(i)) else {
+    return false;
+  };
+  if def.constructors.len() != 2 {
+    return false;
+  }
+  let mut has_nil = false;
+  let mut has_cons = false;
+  for ctor in &def.constructors {
+    let live: Vec<&Type> = ctor
+      .fields
+      .iter()
+      .filter(|t| type_width_with(t, enum_index, enum_widths) > 0)
+      .collect();
+    match live.as_slice() {
+      [] => has_nil = true,
+      [head, tail]
+        if is_digest_words_ty_with(head, enums, enum_index, enum_widths)
+          && strip_ptr(tail) == core =>
+      {
+        has_cons = true;
+      },
+      _ => {},
+    }
+  }
+  has_nil && has_cons
+}
+
+/// If `ty` is a 2-constructor `Option`-like enum (`none` 0-field / `some` >=1
+/// live fields), returns the live fields of the `some` constructor.
+fn option_some_fields_with<'a>(
+  ty: &'a Type,
+  enums: &'a [Enum],
+  enum_index: &FxHashMap<String, usize>,
+  enum_widths: &[usize],
+) -> Option<Vec<&'a Type>> {
+  let core = unwrap_single_wrappers_with(ty, enums, enum_index, enum_widths);
+  let Type::Enum { name } = core else {
+    return None;
+  };
+  let def = enums.get(*enum_index.get(name)?)?;
+  if def.constructors.len() != 2 {
+    return None;
+  }
+  let mut has_none = false;
+  let mut some_fields: Option<Vec<&'a Type>> = None;
+  for ctor in &def.constructors {
+    let live: Vec<&Type> = ctor
+      .fields
+      .iter()
+      .filter(|t| type_width_with(t, enum_index, enum_widths) > 0)
+      .collect();
+    if live.is_empty() {
+      has_none = true;
+    } else if some_fields.is_none() {
+      some_fields = Some(live);
+    }
+  }
+  has_none.then_some(some_fields?)
+}
+
+/// Unwrap an `Option (A × B)` return type into `(A, B)`.
+fn option_pair_fields_with<'a>(
+  ty: &'a Type,
+  enums: &'a [Enum],
+  enum_index: &FxHashMap<String, usize>,
+  enum_widths: &[usize],
+) -> Option<(&'a Type, &'a Type)> {
+  let some_fields =
+    option_some_fields_with(ty, enums, enum_index, enum_widths)?;
+  match some_fields.as_slice() {
+    [only] => {
+      let pair = struct_live_fields_with(only, enums, enum_index, enum_widths)?;
+      if pair.len() == 2 { Some((pair[0], pair[1])) } else { None }
+    },
+    [a, b] => Some((*a, *b)),
+    _ => None,
+  }
+}
+
+/// Structurally locate `PureVerify`'s `Store`, `LoadedEnv`, `ConstTrie`, and
+/// fail-closed self-recursive `Store` collector functions (`collectOwnedSetEnvStoreFuel`,
+/// `verifyModelWitnessesStore`, `preloadBlockRefsStore`) without hardcoding any
+/// function IDs or enum tag orderings.
+fn locate_pure_verify_store<W>(
+  functions: &[aiur::bytecode::Function<W>],
+  callees: &[Vec<usize>],
+  enums: &[Enum],
+  enum_index: &FxHashMap<String, usize>,
+  enum_widths: &[usize],
+) -> Option<PureVerifyStoreHandle> {
+  let uses_params = functions.iter().any(|f| {
+    f.code.iter().any(|op| {
+      matches!(op, Instruction::Hint { channel, .. } if channel.starts_with("ixvm.params."))
+    })
+  });
+  if !uses_params {
+    return None;
+  }
+
+  // Step 1: find `Store` — a 1-ctor struct with >=6 live fields containing
+  // 5 identical `BlobTrie` fields (`consts, blobs, roles, trees, advice`) and
+  // 1 distinct `AddrNatTrie` field (`hints`) whose leaf value is scalar `Nat`.
+  let mut store_match: Option<(Type, Type, Type)> = None;
+  for e in enums {
+    if e.constructors.len() != 1 {
+      continue;
+    }
+    let live: Vec<&Type> = e.constructors[0]
+      .fields
+      .iter()
+      .filter(|t| type_width_with(t, enum_index, enum_widths) > 0)
+      .collect();
+    if live.len() < 6 {
+      continue;
+    }
+    let mut trie_counts: Vec<(Type, Type, usize)> = Vec::new();
+    for &fty in &live {
+      if let Some(val_ty) =
+        radix_trie_leaf_val_ty_with(fty, enums, enum_index, enum_widths)
+      {
+        let core = strip_ptr(fty).clone();
+        if let Some(slot) = trie_counts.iter_mut().find(|(c, _, _)| *c == core)
+        {
+          slot.2 += 1;
+        } else {
+          trie_counts.push((core, val_ty.clone(), 1));
+        }
+      }
+    }
+    let blob_trie = trie_counts
+      .iter()
+      .find(|(_, _, cnt)| *cnt == 5)
+      .map(|(core, _, _)| core.clone());
+    let addr_nat_trie = trie_counts
+      .iter()
+      .find(|(core, val_ty, cnt)| {
+        *cnt == 1
+          && Some(core) != blob_trie.as_ref()
+          && is_nat_val_ty_with(val_ty, enums, enum_index, enum_widths)
+      })
+      .map(|(core, _, _)| core.clone());
+    if let (Some(bt), Some(ant)) = (blob_trie, addr_nat_trie) {
+      store_match = Some((Type::Enum { name: e.name.clone() }, bt, ant));
+      break;
+    }
+  }
+  let (store_core, blob_trie_core, addr_nat_trie_core) = store_match?;
+
+  // Collect all non-helper self-recursive functions taking `Store`.
+  let store_rec_fns: Vec<usize> = (0..functions.len())
+    .filter(|&f| {
+      !is_helper_fn_name(&functions[f].name)
+        && is_self_recursive(functions, callees, f)
+        && functions[f].params.iter().any(|p| strip_ptr(p) == &store_core)
+    })
+    .collect();
+
+  // Step 2: locate `collectOwnedSetEnvStoreFuel` returning
+  // `Option (AddrNatTrie × LoadedEnv)` and extract `LoadedEnv` + `ConstTrie`.
+  let mut loaded_env_ty: Option<Type> = None;
+  let mut const_trie_ty: Option<Type> = None;
+  let mut collect_owned_fn: Option<(usize, Type)> = None;
+  for &f in &store_rec_fns {
+    let func = &functions[f];
+    let Some((p0, p1)) =
+      option_pair_fields_with(&func.result, enums, enum_index, enum_widths)
+    else {
+      continue;
+    };
+    let candidate_env = if strip_ptr(p0) == &addr_nat_trie_core {
+      Some(p1)
+    } else if strip_ptr(p1) == &addr_nat_trie_core {
+      Some(p0)
+    } else {
+      None
+    };
+    let Some(env_ty) = candidate_env else {
+      continue;
+    };
+    let Some(env_fields) =
+      struct_live_fields_with(env_ty, enums, enum_index, enum_widths)
+    else {
+      continue;
+    };
+    if env_fields.len() < 7 {
+      continue;
+    }
+    let n_blob =
+      env_fields.iter().filter(|t| strip_ptr(t) == &blob_trie_core).count();
+    let n_addr_nat =
+      env_fields.iter().filter(|t| strip_ptr(t) == &addr_nat_trie_core).count();
+    if n_blob < 1 || n_addr_nat < 3 {
+      continue;
+    }
+    // `consts : ConstTrie` is the unique 4-ctor radix trie field in `LoadedEnv`
+    // whose leaf value is `LoadedConst` (a 1-ctor struct with >=4 live fields
+    // starting with `DigestWords`).
+    let ct_field = env_fields.iter().copied().find(|ft| {
+      let core = strip_ptr(ft);
+      if core == &blob_trie_core || core == &addr_nat_trie_core {
+        return false;
+      }
+      let Some(val_ty) =
+        radix_trie_leaf_val_ty_with(ft, enums, enum_index, enum_widths)
+      else {
+        return false;
+      };
+      let Some(val_fields) =
+        struct_live_fields_with(val_ty, enums, enum_index, enum_widths)
+      else {
+        return false;
+      };
+      val_fields.len() >= 4
+        && val_fields
+          .iter()
+          .any(|vf| is_digest_words_ty_with(vf, enums, enum_index, enum_widths))
+    });
+    if let Some(ct) = ct_field {
+      loaded_env_ty = Some(env_ty.clone());
+      const_trie_ty = Some(ct.clone());
+      collect_owned_fn = Some((f, func.result.clone()));
+      break;
+    }
+  }
+  let (loaded_env_ty, const_trie_ty) = (loaded_env_ty?, const_trie_ty?);
+  let loaded_env_core = strip_ptr(&loaded_env_ty).clone();
+  let const_trie_core = strip_ptr(&const_trie_ty).clone();
+
+  // Step 3: locate `verifyModelWitnessesStore` returning
+  // `Option (AddrNatTrie × ConstTrie)` and `preloadBlockRefsStore` taking
+  // `(Store, LoadedEnv, List DigestWords) -> LoadedEnv`.
+  let mut verify_witnesses_fn: Option<(usize, Type)> = None;
+  let mut preload_block_refs_fn: Option<(usize, usize, Type, usize)> = None;
+  for &f in &store_rec_fns {
+    let func = &functions[f];
+    if verify_witnesses_fn.is_none()
+      && func.params.iter().any(|p| strip_ptr(p) == &const_trie_core)
+      && let Some((p0, p1)) =
+        option_pair_fields_with(&func.result, enums, enum_index, enum_widths)
+      && ((strip_ptr(p0) == &addr_nat_trie_core
+        && strip_ptr(p1) == &const_trie_core)
+        || (strip_ptr(p1) == &addr_nat_trie_core
+          && strip_ptr(p0) == &const_trie_core))
+    {
+      verify_witnesses_fn = Some((f, func.result.clone()));
+    }
+    // `preloadBlockRefsStore` takes exactly 3 live params
+    // `(Store, LoadedEnv, List DigestWords)` and returns `LoadedEnv` (pre-Wave 18)
+    // or `Option LoadedEnv` (Wave 18 Stage 1+). Requiring `live_param_count == 3`
+    // avoids confusing it with `preloadIndRefsStore` (5 params) or
+    // `promoteAssumedModeledLoopStore` (11 params), which also return `Option LoadedEnv`.
+    let live_param_count = func
+      .params
+      .iter()
+      .filter(|p| type_width_with(p, enum_index, enum_widths) > 0)
+      .count();
+    let returns_loaded_env = strip_ptr(&func.result) == &loaded_env_core
+      || option_some_fields_with(&func.result, enums, enum_index, enum_widths)
+        .is_some_and(|fs| {
+          fs.len() == 1 && strip_ptr(fs[0]) == &loaded_env_core
+        });
+    if preload_block_refs_fn.is_none()
+      && live_param_count == 3
+      && returns_loaded_env
+      && func.params.iter().any(|p| strip_ptr(p) == &loaded_env_core)
+    {
+      let mut off = 0usize;
+      let mut found_list: Option<(usize, Type)> = None;
+      for p in &func.params {
+        let pw = type_width_with(p, enum_index, enum_widths);
+        if pw > 0
+          && found_list.is_none()
+          && is_digest_list_ty_with(p, enums, enum_index, enum_widths)
+        {
+          found_list = Some((off, p.clone()));
+        }
+        off += pw;
+      }
+      if let Some((list_off, list_ty)) = found_list {
+        preload_block_refs_fn = Some((f, list_off, list_ty, off));
+      }
+    }
+  }
+
+  Some(PureVerifyStoreHandle {
+    loaded_env_ty,
+    const_trie_ty,
+    collect_owned_fn,
+    verify_witnesses_fn,
+    preload_block_refs_fn,
+  })
 }
 
 impl FinalTrieLocator {
@@ -869,18 +1448,97 @@ impl FinalTrieLocator {
       });
     }
 
-    let mut retain_functions = Vec::with_capacity(handles.len() * 2);
+    let uses_params = functions.iter().any(|f| {
+      f.code.iter().any(|op| {
+        matches!(op, Instruction::Hint { channel, .. } if channel.starts_with("ixvm.params."))
+      })
+    });
+    let pure_verify_store = if uses_params {
+      locate_pure_verify_store(
+        functions,
+        &callees,
+        &enums,
+        &enum_index,
+        &enum_widths,
+      )
+    } else {
+      None
+    };
+    let pv_count = pure_verify_store.as_ref().map_or(0, |pv| {
+      usize::from(pv.collect_owned_fn.is_some())
+        + usize::from(pv.verify_witnesses_fn.is_some())
+        + usize::from(pv.preload_block_refs_fn.is_some())
+    });
+    let pv_desc = || match &pure_verify_store {
+      Some(pv) => format!(
+        "collect_owned={}, verify_witnesses={}, preload_block_refs={}",
+        pv.collect_owned_fn
+          .as_ref()
+          .map_or("none", |(f, _)| functions[*f].name.as_str()),
+        pv.verify_witnesses_fn
+          .as_ref()
+          .map_or("none", |(f, _)| functions[*f].name.as_str()),
+        pv.preload_block_refs_fn
+          .as_ref()
+          .map_or("none", |(f, _, _, _)| functions[*f].name.as_str()),
+      ),
+      None => "none".to_string(),
+    };
+    if uses_params && pv_count < 3 {
+      eprintln!(
+        "[lazy-assumed] warning: ixvm.params.* program matched only {pv_count}/3 PureVerify Store collector handles ({}); lean pass may fall back to eager",
+        pv_desc(),
+      );
+    } else if demand_stats_enabled() {
+      eprintln!(
+        "[lazy-assumed] FinalTrieLocator: {} KeyTrie handle(s), pure_verify_store=({})",
+        handles.len(),
+        pv_desc(),
+      );
+    }
+
+    let mut retain_functions = Vec::with_capacity(handles.len() * 2 + 3);
     for h in &handles {
       retain_functions.push(h.key_find_fn);
       retain_functions.push(h.role_find_fn);
     }
+    if let Some(pv) = &pure_verify_store {
+      if let Some((f, _)) = pv.collect_owned_fn {
+        retain_functions.push(f);
+      }
+      if let Some((f, _)) = pv.verify_witnesses_fn {
+        retain_functions.push(f);
+      }
+      if let Some((f, _, _, _)) = pv.preload_block_refs_fn {
+        retain_functions.push(f);
+      }
+    }
     let demand_plan = DemandPlan::prepare(program, &retain_functions);
-    Ok(Self { handles, enums, enum_index, enum_widths, demand_plan })
+    Ok(Self {
+      handles,
+      pure_verify_store,
+      enums,
+      enum_index,
+      enum_widths,
+      demand_plan,
+    })
   }
 
   /// Number of matched non-`Unit` `(KeyTrie.find?, RoleTrie.findGo)` handles.
   pub fn handle_count(&self) -> usize {
     self.handles.len()
+  }
+
+  /// Number of matched `--params-entry` (`PureVerify`) fail-closed `Store`
+  /// collector handles (`0..=3`: `collectOwnedSetEnvStoreFuel`,
+  /// `verifyModelWitnessesStore`, `preloadBlockRefsStore`).
+  pub fn pure_verify_store_handle_count(&self) -> usize {
+    let Some(pv) = &self.pure_verify_store else {
+      return 0;
+    };
+    usize::from(pv.collect_owned_fn.is_some())
+      + usize::from(pv.verify_witnesses_fn.is_some())
+      + usize::from(pv.preload_block_refs_fn.is_some())
   }
 
   /// Precomputed untrusted Pass-1 demand-execution plan retaining every
@@ -1008,12 +1666,16 @@ impl FinalTrieLocator {
       _ => None,
     };
     if let Some(items) = flat_fields {
-      if items.len() == 32 && items.iter().all(|t| self.type_width(t) == 1) {
+      let live_items: Vec<&Type> =
+        items.iter().filter(|t| self.type_width(t) > 0).collect();
+      if live_items.len() == 32
+        && live_items.iter().all(|t| self.type_width(t) == 1)
+      {
         if cur_words.len() < 32 {
           return None;
         }
         let mut out = [0u8; 32];
-        for (i, item_ty) in items.iter().enumerate() {
+        for (i, item_ty) in live_items.iter().enumerate() {
           let v = self.decode_scalar_u64(
             field,
             mem,
@@ -1024,22 +1686,35 @@ impl FinalTrieLocator {
         }
         return Some(out);
       }
-      if items.len() == 8 && items.iter().all(|t| self.type_width(t) == 1) {
-        if cur_words.len() < 8 {
-          return None;
-        }
+      if live_items.len() == 8 {
+        let mut off = 0usize;
         let mut out = [0u8; 32];
-        for (i, item_ty) in items.iter().enumerate() {
-          let v = u32::try_from(self.decode_scalar_u64(
+        let mut ok = true;
+        for (i, item_ty) in live_items.iter().enumerate() {
+          let iw = self.type_width(item_ty);
+          if iw == 0 || cur_words.len() < off + iw {
+            ok = false;
+            break;
+          }
+          let Some(raw_v) = self.decode_scalar_u64(
             field,
             mem,
             item_ty,
-            &cur_words[i..i + 1],
-          )?)
-          .ok()?;
+            &cur_words[off..off + iw],
+          ) else {
+            ok = false;
+            break;
+          };
+          let Ok(v) = u32::try_from(raw_v) else {
+            ok = false;
+            break;
+          };
           out[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
+          off += iw;
         }
-        return Some(out);
+        if ok {
+          return Some(out);
+        }
       }
     }
 
@@ -1294,6 +1969,533 @@ impl FinalTrieLocator {
     (words.len() >= fw).then(|| words[..fw].to_vec())
   }
 
+  /// Decode an `Option (A × B)` value into its two `(field_ty, field_words)`
+  /// components when `some`, returning `None` for `none` or malformed values.
+  fn decode_option_some_pair<'a, B: FieldBackend<Word = u64>>(
+    &'a self,
+    field: B,
+    mem: &'a Memory<B::Element>,
+    ty: &'a Type,
+    words: &'a [B::Element],
+  ) -> Option<((&'a Type, &'a [B::Element]), (&'a Type, &'a [B::Element]))> {
+    let (opt_ty, opt_words) = self.deref_and_unwrap(field, mem, ty, words)?;
+    let Type::Enum { name } = opt_ty else {
+      return None;
+    };
+    let def = self.enum_def(name)?;
+    if def.constructors.len() != 2 {
+      return None;
+    }
+    let tag =
+      usize::try_from(field.try_to_u64(*opt_words.first()?).ok()?).ok()?;
+    let ctor = def.constructors.get(tag)?;
+    let payload = opt_words.get(1..)?;
+    let live: Vec<&Type> =
+      ctor.fields.iter().filter(|t| self.type_width(t) > 0).collect();
+    match live.as_slice() {
+      [only] => {
+        let pw = self.type_width(only);
+        if payload.len() < pw {
+          return None;
+        }
+        let (pair_ty, pair_words) =
+          self.deref_and_unwrap(field, mem, only, &payload[..pw])?;
+        let pair_fields: &[Type] = match pair_ty {
+          Type::Tuple { items } => items.as_slice(),
+          Type::Enum { name } => {
+            let pdef = self.enum_def(name)?;
+            if pdef.constructors.len() != 1 {
+              return None;
+            }
+            pdef.constructors[0].fields.as_slice()
+          },
+          _ => return None,
+        };
+        let pair_live: Vec<&Type> =
+          pair_fields.iter().filter(|t| self.type_width(t) > 0).collect();
+        if pair_live.len() != 2 {
+          return None;
+        }
+        let w0 = self.type_width(pair_live[0]);
+        let w1 = self.type_width(pair_live[1]);
+        if pair_words.len() < w0 + w1 {
+          return None;
+        }
+        Some((
+          (pair_live[0], &pair_words[..w0]),
+          (pair_live[1], &pair_words[w0..w0 + w1]),
+        ))
+      },
+      [f0, f1] => {
+        let w0 = self.type_width(f0);
+        let w1 = self.type_width(f1);
+        if payload.len() < w0 + w1 {
+          return None;
+        }
+        Some(((*f0, &payload[..w0]), (*f1, &payload[w0..w0 + w1])))
+      },
+      _ => None,
+    }
+  }
+
+  /// Extract the first live field of a 1-ctor struct/tuple whose stripped core
+  /// type matches `target_core`.
+  fn extract_struct_field_by_core<'a, B: FieldBackend<Word = u64>>(
+    &'a self,
+    field: B,
+    mem: &'a Memory<B::Element>,
+    struct_ty: &'a Type,
+    struct_words: &'a [B::Element],
+    target_core: &Type,
+  ) -> Option<(&'a Type, &'a [B::Element])> {
+    let (ty, words) =
+      self.deref_and_unwrap(field, mem, struct_ty, struct_words)?;
+    let fields: &[Type] = match ty {
+      Type::Tuple { items } => items.as_slice(),
+      Type::Enum { name } => {
+        let def = self.enum_def(name)?;
+        if def.constructors.len() != 1 {
+          return None;
+        }
+        def.constructors[0].fields.as_slice()
+      },
+      _ => return None,
+    };
+    let mut off = 0usize;
+    for fty in fields {
+      let fw = self.type_width(fty);
+      if fw == 0 {
+        continue;
+      }
+      if words.len() < off + fw {
+        return None;
+      }
+      if strip_ptr(fty) == target_core {
+        return Some((fty, &words[off..off + fw]));
+      }
+      off += fw;
+    }
+    None
+  }
+
+  /// Walk a 4-constructor `DigestWords`-keyed radix trie (`ConstTrie` or
+  /// `BlobTrie`) in `mem`, inserting every stored 32-byte key into `out`.
+  /// Uses `visited_ptrs` (`(target_width, ptr)`) to visit shared subtrees once.
+  fn collect_radix_trie_keys<'a, B: FieldBackend<Word = u64>>(
+    &'a self,
+    field: B,
+    mem: &'a Memory<B::Element>,
+    root_ty: &'a Type,
+    root_words: &'a [B::Element],
+    visited_ptrs: &mut FxHashSet<(usize, usize)>,
+    out: &mut HashSet<[u8; 32]>,
+  ) {
+    const MAX_STEPS: usize = 2_000_000;
+    let mut stack: Vec<(&'a Type, &'a [B::Element])> =
+      vec![(root_ty, root_words)];
+    let mut steps = 0usize;
+    while let Some((mut cur_ty, mut cur_words)) = stack.pop() {
+      steps += 1;
+      if steps > MAX_STEPS {
+        break;
+      }
+      let mut skip = false;
+      for _ in 0..16 {
+        match cur_ty {
+          Type::Ptr { target } => {
+            let Some(&first) = cur_words.first() else {
+              skip = true;
+              break;
+            };
+            let Ok(raw_ptr) = field.try_to_u64(first) else {
+              skip = true;
+              break;
+            };
+            let Ok(ptr) = usize::try_from(raw_ptr) else {
+              skip = true;
+              break;
+            };
+            let w = self.type_width(target);
+            if !visited_ptrs.insert((w, ptr)) {
+              skip = true;
+              break;
+            }
+            let Some(cell) = mem.cell_words(w, ptr) else {
+              skip = true;
+              break;
+            };
+            cur_ty = target.as_ref();
+            cur_words = cell;
+          },
+          Type::Enum { name } => {
+            let Some(def) = self.enum_def(name) else {
+              skip = true;
+              break;
+            };
+            if def.constructors.len() == 1 {
+              let live: Vec<&Type> = def.constructors[0]
+                .fields
+                .iter()
+                .filter(|t| self.type_width(t) > 0)
+                .collect();
+              if live.len() == 1 {
+                let iw = self.type_width(live[0]);
+                if cur_words.len() < iw {
+                  skip = true;
+                  break;
+                }
+                cur_ty = live[0];
+                cur_words = &cur_words[..iw];
+                continue;
+              }
+            }
+            break;
+          },
+          _ => break,
+        }
+      }
+      if skip {
+        continue;
+      }
+      let Type::Enum { name } = cur_ty else {
+        continue;
+      };
+      let Some(def) = self.enum_def(name) else {
+        continue;
+      };
+      if def.constructors.len() != 4 {
+        continue;
+      }
+      let Some(&tag_word) = cur_words.first() else {
+        continue;
+      };
+      let Ok(tag_u64) = field.try_to_u64(tag_word) else {
+        continue;
+      };
+      let Ok(tag) = usize::try_from(tag_u64) else {
+        continue;
+      };
+      let Some(ctor) = def.constructors.get(tag) else {
+        continue;
+      };
+      let Some(payload) = cur_words.get(1..) else {
+        continue;
+      };
+      let live: Vec<&Type> =
+        ctor.fields.iter().filter(|t| self.type_width(t) > 0).collect();
+      match live.as_slice() {
+        [bucket_ty] => {
+          let bw = self.type_width(bucket_ty);
+          if payload.len() >= bw {
+            self.collect_bucket_keys(
+              field,
+              mem,
+              bucket_ty,
+              &payload[..bw],
+              visited_ptrs,
+              out,
+            );
+          }
+        },
+        [f0, f1] => {
+          let w0 = self.type_width(f0);
+          let w1 = self.type_width(f1);
+          if payload.len() >= w0 + w1 {
+            if let Some(addr) =
+              self.decode_address(field, mem, f0, &payload[..w0])
+            {
+              out.insert(addr);
+            } else if let Some(addr) =
+              self.decode_address(field, mem, f1, &payload[w0..w0 + w1])
+            {
+              out.insert(addr);
+            }
+          }
+        },
+        [c0, c1, c2, c3] => {
+          let w0 = self.type_width(c0);
+          let w1 = self.type_width(c1);
+          let w2 = self.type_width(c2);
+          let w3 = self.type_width(c3);
+          if payload.len() >= w0 + w1 + w2 + w3 {
+            stack.push((c3, &payload[w0 + w1 + w2..w0 + w1 + w2 + w3]));
+            stack.push((c2, &payload[w0 + w1..w0 + w1 + w2]));
+            stack.push((c1, &payload[w0..w0 + w1]));
+            stack.push((c0, &payload[..w0]));
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+
+  /// Walk a 2-constructor collision bucket list (`nil | cons(key, val, rest)`)
+  /// inside a radix trie and insert every 32-byte `DigestWords` key into `out`.
+  fn collect_bucket_keys<'a, B: FieldBackend<Word = u64>>(
+    &'a self,
+    field: B,
+    mem: &'a Memory<B::Element>,
+    mut cur_ty: &'a Type,
+    mut cur_words: &'a [B::Element],
+    visited_ptrs: &mut FxHashSet<(usize, usize)>,
+    out: &mut HashSet<[u8; 32]>,
+  ) {
+    let bucket_core = strip_ptr(cur_ty).clone();
+    for _ in 0..4096 {
+      let mut skip = false;
+      for _ in 0..16 {
+        match cur_ty {
+          Type::Ptr { target } => {
+            let Some(&first) = cur_words.first() else {
+              return;
+            };
+            let Ok(raw_ptr) = field.try_to_u64(first) else {
+              return;
+            };
+            let Ok(ptr) = usize::try_from(raw_ptr) else {
+              return;
+            };
+            let w = self.type_width(target);
+            if !visited_ptrs.insert((w, ptr)) {
+              skip = true;
+              break;
+            }
+            let Some(cell) = mem.cell_words(w, ptr) else {
+              return;
+            };
+            cur_ty = target.as_ref();
+            cur_words = cell;
+          },
+          _ => break,
+        }
+      }
+      if skip {
+        return;
+      }
+      let Type::Enum { name } = cur_ty else {
+        return;
+      };
+      let Some(def) = self.enum_def(name) else {
+        return;
+      };
+      let Some(&tag_word) = cur_words.first() else {
+        return;
+      };
+      let Ok(tag_u64) = field.try_to_u64(tag_word) else {
+        return;
+      };
+      let Ok(tag) = usize::try_from(tag_u64) else {
+        return;
+      };
+      let Some(ctor) = def.constructors.get(tag) else {
+        return;
+      };
+      let Some(payload) = cur_words.get(1..) else {
+        return;
+      };
+      let live: Vec<&Type> =
+        ctor.fields.iter().filter(|t| self.type_width(t) > 0).collect();
+      if live.is_empty() {
+        return;
+      }
+      let mut off = 0usize;
+      let mut next: Option<(&'a Type, &'a [B::Element])> = None;
+      let mut decoded_key = false;
+      for fty in live {
+        let fw = self.type_width(fty);
+        if payload.len() < off + fw {
+          return;
+        }
+        let slice = &payload[off..off + fw];
+        if strip_ptr(fty) == &bucket_core {
+          next = Some((fty, slice));
+        } else if !decoded_key
+          && let Some(addr) = self.decode_address(field, mem, fty, slice)
+        {
+          out.insert(addr);
+          decoded_key = true;
+        }
+        off += fw;
+      }
+      match next {
+        Some((nt, nw)) => {
+          cur_ty = nt;
+          cur_words = nw;
+        },
+        None => return,
+      }
+    }
+  }
+
+  /// Extract all constants loaded during Pass 1 by `PureVerify`'s fail-closed
+  /// non-`collectStoreFuel` `Store` collector loops:
+  /// - `collectOwnedSetEnvStoreFuel` (`st.consts`: owned, advice, promoted,
+  ///   `loadOneEvConstStore` proofs + `.dPrj` parent blocks, `loadModelAdviceStore`
+  ///   `recBlock`, and `preloadIndRefsStore` 1-inductive assumed refs);
+  /// - `verifyModelWitnessesStore` (`consts`: `verifyPromotedBlockStore`,
+  ///   `verifyOneModelWitnessStore`, `walkModelDepPathAuxStore`,
+  ///   `recMatchesBlockStore`, and `loadConstForWitStore`);
+  /// - `preloadBlockRefsStore` (`List DigestWords` refs preloaded by
+  ///   `blockIsModeledWithPreloadStore` during `findAssumedModeledMajorsStore`).
+  fn extract_pure_verify_collector_consts<B: FieldBackend<Word = u64>>(
+    &self,
+    field: B,
+    queries: &QueryMap<B>,
+    memory: &Memory<B::Element>,
+  ) -> HashSet<[u8; 32]> {
+    let mut out = HashSet::new();
+    let Some(pv) = &self.pure_verify_store else {
+      return out;
+    };
+    let loaded_env_core = strip_ptr(&pv.loaded_env_ty).clone();
+    let const_trie_core = strip_ptr(&pv.const_trie_ty).clone();
+    let mut visited_ptrs: FxHashSet<(usize, usize)> = FxHashSet::default();
+    let mut collect_owned_calls = 0usize;
+    let mut verify_witnesses_calls = 0usize;
+    let mut preload_block_refs_calls = 0usize;
+
+    if let Some((fn_idx, result_ty)) = &pv.collect_owned_fn {
+      for (_, rec) in queries.callable_iter(*fn_idx) {
+        collect_owned_calls += 1;
+        let Some(((t0, w0), (t1, w1))) =
+          self.decode_option_some_pair(field, memory, result_ty, &rec.output)
+        else {
+          continue;
+        };
+        let env_pair = if strip_ptr(t0) == &loaded_env_core {
+          Some((t0, w0))
+        } else if strip_ptr(t1) == &loaded_env_core {
+          Some((t1, w1))
+        } else {
+          None
+        };
+        let Some((env_ty, env_words)) = env_pair else {
+          continue;
+        };
+        if let Some((ct_ty, ct_words)) = self.extract_struct_field_by_core(
+          field,
+          memory,
+          env_ty,
+          env_words,
+          &const_trie_core,
+        ) {
+          self.collect_radix_trie_keys(
+            field,
+            memory,
+            ct_ty,
+            ct_words,
+            &mut visited_ptrs,
+            &mut out,
+          );
+        }
+      }
+    }
+    let after_collect_owned = out.len();
+
+    if let Some((fn_idx, result_ty)) = &pv.verify_witnesses_fn {
+      for (_, rec) in queries.callable_iter(*fn_idx) {
+        verify_witnesses_calls += 1;
+        let Some(((t0, w0), (t1, w1))) =
+          self.decode_option_some_pair(field, memory, result_ty, &rec.output)
+        else {
+          continue;
+        };
+        let ct_pair = if strip_ptr(t0) == &const_trie_core {
+          Some((t0, w0))
+        } else if strip_ptr(t1) == &const_trie_core {
+          Some((t1, w1))
+        } else {
+          None
+        };
+        if let Some((ct_ty, ct_words)) = ct_pair {
+          self.collect_radix_trie_keys(
+            field,
+            memory,
+            ct_ty,
+            ct_words,
+            &mut visited_ptrs,
+            &mut out,
+          );
+        }
+      }
+    }
+    let after_verify_witnesses = out.len();
+
+    if let Some((fn_idx, list_off, list_ty, total_args_w)) =
+      &pv.preload_block_refs_fn
+    {
+      let list_w = self.type_width(list_ty);
+      let list_core = strip_ptr(list_ty).clone();
+      for (args, _) in queries.callable_iter(*fn_idx) {
+        preload_block_refs_calls += 1;
+        if args.len() != *total_args_w {
+          continue;
+        }
+        let Some((ty_now, words_now)) = self.deref_and_unwrap(
+          field,
+          memory,
+          list_ty,
+          &args[*list_off..*list_off + list_w],
+        ) else {
+          continue;
+        };
+        let Type::Enum { name } = ty_now else {
+          continue;
+        };
+        let Some(def) = self.enum_def(name) else {
+          continue;
+        };
+        let Some(&tag_word) = words_now.first() else {
+          continue;
+        };
+        let Ok(tag_u64) = field.try_to_u64(tag_word) else {
+          continue;
+        };
+        let Ok(tag) = usize::try_from(tag_u64) else {
+          continue;
+        };
+        let Some(ctor) = def.constructors.get(tag) else {
+          continue;
+        };
+        let Some(payload) = words_now.get(1..) else {
+          continue;
+        };
+        let live: Vec<&Type> =
+          ctor.fields.iter().filter(|t| self.type_width(t) > 0).collect();
+        if live.len() != 2 {
+          continue;
+        }
+        let w0 = self.type_width(live[0]);
+        let w1 = self.type_width(live[1]);
+        if payload.len() < w0 + w1 {
+          continue;
+        }
+        let head = if strip_ptr(live[0]) == &list_core {
+          (live[1], &payload[w0..w0 + w1])
+        } else {
+          (live[0], &payload[..w0])
+        };
+        if let Some(addr) = self.decode_address(field, memory, head.0, head.1) {
+          out.insert(addr);
+        }
+      }
+    }
+    if demand_stats_enabled() {
+      eprintln!(
+        "[lazy-assumed] pure_verify collector demand: total={} (collect_owned={} from {} calls, +verify_witnesses={} from {} calls, +preload_block_refs={} from {} calls)",
+        out.len(),
+        after_collect_owned,
+        collect_owned_calls,
+        after_verify_witnesses.saturating_sub(after_collect_owned),
+        verify_witnesses_calls,
+        out.len().saturating_sub(after_verify_witnesses),
+        preload_block_refs_calls,
+      );
+    }
+
+    out
+  }
+
   /// Extract the exact closed Channel-8 allowlist from one eager compiled
   /// execution record (`needed_assumed = None`).
   pub fn extract_needed_assumed<B: FieldBackend<Word = u64>>(
@@ -1367,8 +2569,11 @@ impl FinalTrieLocator {
         active_handles.push((h_idx, final_trie_words, handle_lookups));
       }
     }
+    let collector_consts =
+      self.extract_pure_verify_collector_consts(field, queries, memory);
     if active_handles.is_empty() {
-      let needed = close_compiled_demanded(env, roles, owned, &HashSet::new());
+      let needed =
+        close_compiled_demanded(env, roles, owned, &collector_consts);
       return DemandExtract {
         needed,
         demanded_raw: 0,
@@ -1563,22 +2768,20 @@ impl FinalTrieLocator {
           if let Some(raw) = resolved {
             overlay_queried.insert(raw);
           }
-          if has_owned_indc {
-            // Exclude single-hit `CPrj` probes from `buildAssumedRecRules` on
-            // `acc.trie` during planning.
-            let is_planning_ctor_probe = out.multiplicity == 1
-              && resolved.is_some_and(|raw| {
-                Address::from_slice(&raw).ok().is_some_and(|a| {
-                  env
-                    .consts
-                    .get(&a)
-                    .and_then(|l| l.value().get().ok())
-                    .is_some_and(|c| matches!(c.info, ConstantInfo::CPrj(_)))
-                })
-              });
-            if !is_planning_ctor_probe {
-              overlay_demanded.insert(root);
-            }
+          // Exclude single-hit `CPrj` probes from `buildAssumedRecRules` on
+          // `acc.trie` during planning.
+          let is_planning_ctor_probe = out.multiplicity == 1
+            && resolved.is_some_and(|raw| {
+              Address::from_slice(&raw).ok().is_some_and(|a| {
+                env
+                  .consts
+                  .get(&a)
+                  .and_then(|l| l.value().get().ok())
+                  .is_some_and(|c| matches!(c.info, ConstantInfo::CPrj(_)))
+              })
+            });
+          if !is_planning_ctor_probe {
+            overlay_demanded.insert(root);
           }
         }
       }
@@ -1605,6 +2808,16 @@ impl FinalTrieLocator {
       }
     }
     let installed_count = installed_addrs.len();
+    // An assumed projection definition targeting an assumed modeled structure
+    // block also promotes that block to owned (`findAssumedModeledMajors*`),
+    // triggering `checkModeledFO` overlay tries even when `owned` itself has
+    // no inductives, recursors, or projection definitions.
+    let has_owned_indc = has_owned_indc
+      || installed_addrs.keys().chain(collector_consts.iter()).any(|raw| {
+        Address::from_slice(raw)
+          .ok()
+          .is_some_and(|a| !proj_defn_target_blocks(env, &a).is_empty())
+      });
 
     // Compute exact lower-bound `addedRecCtorsOkIdx` bumps for constructors of
     // single-inductive blocks whose recursor was installed in `FinalTrie`.
@@ -1651,19 +2864,21 @@ impl FinalTrieLocator {
 
       if *mult > baseline || aux_demanded.contains(root) {
         demanded.insert(raw);
-      } else if overlay_demanded.contains(root) {
+      } else if has_owned_indc && overlay_demanded.contains(root) {
         demanded.insert(raw);
         overlay_hits += 1;
       }
     }
 
     let demanded_raw = demanded.len();
-    let needed = close_compiled_demanded_with_overlay(
+    demanded.extend(collector_consts);
+    let needed = close_compiled_demanded_for_params(
       env,
       roles,
       owned,
       &demanded,
-      Some(&overlay_queried),
+      |raw| installed_addrs.contains_key(raw),
+      &overlay_queried,
     );
     DemandExtract {
       needed,
@@ -2060,14 +3275,14 @@ fn is_iprj_const(env: &ixon::Env, addr: &Address) -> bool {
 }
 
 /// If `d` is a safe projection definition `fun p⃗ self => .proj T i self`
-/// targeting a modeled 1-ctor zero-index structure block, return that target
-/// structure's mutual block address (mirroring `ClaimVerify.wProjDefnTarget?`
-/// and `checkProjTargetAssumedModeledCircuit`).
+/// targeting a modeled 1-ctor zero-index structure block, return
+/// `(iprj_addr, target_blk)` (mirroring `ClaimVerify.wProjDefnTarget?` and
+/// `checkProjTargetAssumedModeledCircuit`).
 fn proj_defn_target_of_def(
   env: &ixon::Env,
   constant: &Constant,
   d: &Definition,
-) -> Option<Address> {
+) -> Option<(Address, Address)> {
   if d.kind != DefKind::Definition || d.safety != DefinitionSafety::Safe {
     return None;
   }
@@ -2112,13 +3327,17 @@ fn proj_defn_target_of_def(
   if ct.params != ind.params || *fidx >= ct.fields {
     return None;
   }
-  Some(blk.clone())
+  Some((iprj_addr.clone(), blk.clone()))
 }
 
-/// Return all assumed/modeled structure block addresses targeted by projection
-/// definitions in `addr` (singleton `Defn`, `DPrj`, or `Muts` definition
-/// block), mirroring `ClaimVerify.findAssumedModeledMajorsCircuit`.
-fn proj_defn_target_blocks(env: &ixon::Env, addr: &Address) -> Vec<Address> {
+/// Return all `(iprj_addr, blk)` pairs for assumed/modeled structure blocks
+/// targeted by projection definitions in `addr` (singleton `Defn`, `DPrj`, or
+/// `Muts` definition block), mirroring
+/// `ClaimVerify.findAssumedModeledMajorsCircuit`.
+fn proj_defn_target_blocks(
+  env: &ixon::Env,
+  addr: &Address,
+) -> Vec<(Address, Address)> {
   let Some(constant) =
     env.consts.get(addr).and_then(|lazy| lazy.value().get().ok())
   else {
@@ -2148,10 +3367,10 @@ fn proj_defn_target_blocks(env: &ixon::Env, addr: &Address) -> Vec<Address> {
       let mut out = Vec::new();
       for m in ms {
         if let MutConst::Defn(d) = m
-          && let Some(blk) = proj_defn_target_of_def(env, &constant, d)
-          && !out.contains(&blk)
+          && let Some(pair) = proj_defn_target_of_def(env, &constant, d)
+          && !out.contains(&pair)
         {
-          out.push(blk);
+          out.push(pair);
         }
       }
       out
@@ -2200,6 +3419,13 @@ fn overlay_edges_of(
       {
         out.push(eq_raw);
       }
+      if let Some(&role) = roles.role_by_addr.get(owner_addr.as_bytes()) {
+        for &imp in assumed_role_implicit_roles(role) {
+          if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
+            out.push(imp_raw);
+          }
+        }
+      }
     };
   let proj_block = match &constant.info {
     ConstantInfo::DPrj(p) => Some((&p.block, false)),
@@ -2219,7 +3445,10 @@ fn overlay_edges_of(
   } else {
     collect_const_edges(addr, &constant, &mut out);
   }
-  for blk in proj_defn_target_blocks(env, addr) {
+  for (iprj, blk) in proj_defn_target_blocks(env, addr) {
+    if const_exists(env, &iprj) {
+      out.push(*iprj.as_bytes());
+    }
     if const_exists(env, &blk) {
       out.push(*blk.as_bytes());
     }
@@ -2567,6 +3796,29 @@ fn close_compiled_demanded_with_overlay(
           }
         }
       }
+      if let Some(&role) = roles.role_by_addr.get(&raw) {
+        let is_owned_node = is_full_root || is_ev_root || is_model_root;
+        let imp_roles = if is_owned_node {
+          role_implicit_roles(role)
+        } else {
+          assumed_role_implicit_roles(role)
+        };
+        for &imp in imp_roles {
+          if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
+            if is_owned_node && !asm_set.contains(&imp_raw) {
+              promote(
+                imp_raw,
+                &mut full_ref_roots,
+                &mut expanded,
+                &mut needed,
+                &mut queue,
+              );
+            } else {
+              push_needed(imp_raw, &mut needed, &mut queue);
+            }
+          }
+        }
+      }
       let Some(meta) = lookup_meta(
         env,
         &addr,
@@ -2619,6 +3871,20 @@ fn close_compiled_demanded_with_overlay(
           push_needed(block_raw, &mut needed, &mut queue);
         }
       }
+      for (iprj_addr, target_blk) in &proj_targets {
+        if const_exists(env, iprj_addr) {
+          push_needed(*iprj_addr.as_bytes(), &mut needed, &mut queue);
+        }
+        if const_exists(env, target_blk) {
+          promote(
+            *target_blk.as_bytes(),
+            &mut model_roots,
+            &mut expanded,
+            &mut needed,
+            &mut queue,
+          );
+        }
+      }
       if is_owned_class || is_native_major {
         if (is_full_root || is_model)
           && meta.is_recr_or_has_recr
@@ -2638,19 +3904,6 @@ fn close_compiled_demanded_with_overlay(
             &mut native_major_roots
           };
           promote(blk_raw, target_set, &mut expanded, &mut needed, &mut queue);
-        }
-        if is_full_root || is_model {
-          for target_blk in &proj_targets {
-            if const_exists(env, target_blk) {
-              promote(
-                *target_blk.as_bytes(),
-                &mut model_roots,
-                &mut expanded,
-                &mut needed,
-                &mut queue,
-              );
-            }
-          }
         }
         for &imp in lit_implicit_roles(meta.has_nat_lit, meta.has_str_lit) {
           if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
@@ -2773,16 +4026,10 @@ fn close_compiled_demanded_with_overlay(
       // planning (`inferStructFieldSortsAssumed`, `piResultSortAssumed`,
       // `finalizeAssumedExpr`, `tryProjRewriteDefn`, or owned inductive
       // checking), traverse its dependency graph to arbitrary depth strictly
-      // within `overlay_queried`.
-      if overlay_queried.is_some()
-        && (is_owned_class
-          || is_native_major
-          || meta.has_prop_struct_indc
-          || meta.has_undecided_binders
-          || meta.needs_unannot_fallback
-          || dprj_parent_unannot
-          || !proj_targets.is_empty())
-      {
+      // within `overlay_queried`. Since Wave 18 Stage 1 ignores untrusted
+      // `c.binders` on assumed constants (`mkRootConvCtx conv []`), any
+      // constant in `needed` may invoke `annotateFinal` against `acc.trie`.
+      if overlay_queried.is_some() {
         push_overlay(raw, &mut overlay_visited, &mut overlay_queue);
       }
     }
@@ -2838,6 +4085,57 @@ fn close_compiled_demanded_with_overlay(
   }
 
   needed
+}
+
+/// Mutual fixpoint between [`close_compiled_demanded_with_overlay`] and
+/// [`expand_params_filter_with_roles`].
+///
+/// `--params-entry` later runs [`expand_params_filter`] on the returned
+/// allowlist, exposing additional Channel-2 constants (such as Wave 18 Finding
+/// 39's `c.refs` on 1-inductive `.muts` blocks, model payload witnesses,
+/// implicit roles, and recursor major `IPrj`s). Any promoted constant that was
+/// also installed in Pass 1 (`is_installed`) flips `Store.absent` to `false` in
+/// the lean pass, causing `ClaimVerify` to install it and run Phase-1 planning
+/// against `acc.trie` (which may follow `overlay_edges_of` into
+/// `overlay_queried`). Iterating to a fixpoint while `overlay_queried` is still
+/// live guarantees completeness while preserving sparsity on constants never
+/// installed in Pass 1 (such as un-installed `DPrj` parent blocks).
+fn close_compiled_demanded_for_params(
+  env: &ixon::Env,
+  roles: &RoleMaps,
+  owned: &[Address],
+  demanded: &HashSet<[u8; 32]>,
+  is_installed: impl Fn(&[u8; 32]) -> bool,
+  overlay_queried: &FxHashSet<[u8; 32]>,
+) -> HashSet<[u8; 32]> {
+  let mut seeds = demanded.clone();
+  let mut needed = close_compiled_demanded_with_overlay(
+    env,
+    roles,
+    owned,
+    &seeds,
+    Some(overlay_queried),
+  );
+  loop {
+    let (expanded, _) =
+      expand_params_filter_with_roles(env, roles, needed.clone());
+    let mut newly_installed = false;
+    for raw in expanded {
+      if is_installed(&raw) && !needed.contains(&raw) && seeds.insert(raw) {
+        newly_installed = true;
+      }
+    }
+    if !newly_installed {
+      return needed;
+    }
+    needed = close_compiled_demanded_with_overlay(
+      env,
+      roles,
+      owned,
+      &seeds,
+      Some(overlay_queried),
+    );
+  }
 }
 
 /// Implicit prerequisite roles for a constant bound to `role`, mirroring
@@ -2906,48 +4204,409 @@ fn role_implicit_roles(role: Role) -> &'static [Role] {
   }
 }
 
-/// Expand a compiled-IxVM constant allowlist for `--params-entry`
-/// (`ixvm.params.*`) binding:
-/// 1. Adds each kept projection's parent `Muts` block address so
-///    `PureVerify.loadBlockCachedStore` finds the parent block of an assumed
-///    `.dPrj` (or `.rPrj`/`.iPrj`/`.cPrj`) in `s.consts`.
-/// 2. Collects every channel-4 blob address referenced by `c.refs` of any
+/// Prerequisite roles required by `Ix.Kernel.natOpGuard` when a `Nat` op role
+/// (`41..=55`) is assumed behind the frontier, mirroring
+/// `IxCCAiur.IxVM.ClaimVerify.natOpAssumedRoles` (`P0 F60`).
+fn nat_op_assumed_roles(role: Role) -> &'static [Role] {
+  match role {
+    Role::NatPred | Role::NatAdd => &[Role::Nat],
+    Role::NatSub => &[Role::Nat, Role::NatPred],
+    Role::NatMul => &[Role::Nat, Role::NatAdd],
+    Role::NatPow => &[Role::Nat, Role::NatAdd, Role::NatMul],
+    Role::NatBeq | Role::NatBle => {
+      &[Role::Nat, Role::Bool, Role::BoolTrue, Role::BoolFalse]
+    },
+    Role::NatDiv | Role::NatMod => &[
+      Role::Nat,
+      Role::NatPred,
+      Role::NatSub,
+      Role::NatBle,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+    ],
+    Role::NatGcd => &[
+      Role::Nat,
+      Role::NatBle,
+      Role::NatMod,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+    ],
+    Role::NatLor => &[
+      Role::Nat,
+      Role::NatAdd,
+      Role::NatSub,
+      Role::NatMul,
+      Role::NatBle,
+      Role::NatDiv,
+      Role::NatMod,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+    ],
+    Role::NatLand | Role::NatXor => &[
+      Role::Nat,
+      Role::NatAdd,
+      Role::NatMul,
+      Role::NatBle,
+      Role::NatDiv,
+      Role::NatMod,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+    ],
+    Role::NatShiftLeft => &[
+      Role::Nat,
+      Role::NatSub,
+      Role::NatMul,
+      Role::NatBle,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+    ],
+    Role::NatShiftRight => &[
+      Role::Nat,
+      Role::NatSub,
+      Role::NatBle,
+      Role::NatDiv,
+      Role::Bool,
+      Role::BoolTrue,
+      Role::BoolFalse,
+    ],
+    _ => &[],
+  }
+}
+
+/// Implicit prerequisite roles for an assumed constant bound to `role`,
+/// mirroring `IxCCAiur.IxVM.ClaimVerify.implicitDepsForAssumedConst`.
+fn assumed_role_implicit_roles(role: Role) -> &'static [Role] {
+  match role {
+    Role::Quot
+    | Role::QuotMk
+    | Role::QuotLift
+    | Role::QuotInd
+    | Role::QuotSound => &[Role::Eq],
+    _ => nat_op_assumed_roles(role),
+  }
+}
+
+fn read_addr32(buf: &mut &[u8]) -> Option<[u8; 32]> {
+  if buf.len() < 32 {
+    return None;
+  }
+  let mut out = [0u8; 32];
+  out.copy_from_slice(&buf[..32]);
+  *buf = &buf[32..];
+  Some(out)
+}
+
+fn read_tag0_usize(buf: &mut &[u8]) -> Option<usize> {
+  let tag = ixon::tag::TagN::get(0, buf).ok()?;
+  usize::try_from(tag.value).ok()
+}
+
+fn const_owner_block(c: &Constant) -> Option<&Address> {
+  match &c.info {
+    ConstantInfo::IPrj(p) => Some(&p.block),
+    ConstantInfo::CPrj(p) => Some(&p.block),
+    ConstantInfo::RPrj(p) => Some(&p.block),
+    ConstantInfo::DPrj(p) => Some(&p.block),
+    _ => None,
+  }
+}
+
+/// Extract the first-motive or major inductive `IPrj` address referenced by a
+/// recursor `r` (mirroring `PureVerify.recMatchesBlockStore` and
+/// `ClaimVerify.wRecFirstMotiveIndAddr?` / `wRecMajorIndAddr?`).
+fn rec_motive_or_major_iprj(
+  constant: &Constant,
+  r: &Recursor,
+) -> Option<Address> {
+  let extract_head_ref = |dom: &Expr| -> Option<Address> {
+    let mut head = unwrap_share(&constant.sharing, dom);
+    for _ in 0..128 {
+      let Expr::App(f, _) = head else {
+        break;
+      };
+      head = unwrap_share(&constant.sharing, f.as_ref());
+    }
+    let Expr::Ref(idx, _) = head else {
+      return None;
+    };
+    usize::try_from(*idx).ok().and_then(|i| constant.refs.get(i)).cloned()
+  };
+
+  // First try `wRecFirstMotiveIndAddr?`: peel `params` pis, inspect motive
+  // domain `∀ (x : I ...), Sort _`.
+  let mut cur = unwrap_share(&constant.sharing, r.typ.as_ref());
+  let mut peeled_params = true;
+  for _ in 0..r.params {
+    let Expr::All(_, body) = cur else {
+      peeled_params = false;
+      break;
+    };
+    cur = unwrap_share(&constant.sharing, body.as_ref());
+  }
+  if peeled_params && let Expr::All(motive_ty, _) = cur {
+    let mut mcur = unwrap_share(&constant.sharing, motive_ty.as_ref());
+    for _ in 0..r.indices {
+      if let Expr::All(_, mbody) = mcur {
+        mcur = unwrap_share(&constant.sharing, mbody.as_ref());
+      } else {
+        break;
+      }
+    }
+    if let Expr::All(dom, _) = mcur
+      && let Some(addr) = extract_head_ref(dom.as_ref())
+    {
+      return Some(addr);
+    }
+  }
+
+  // Fallback to `wRecMajorIndAddr?`: peel `params + motives + minors + indices`.
+  let major_idx = r
+    .params
+    .checked_add(r.motives)?
+    .checked_add(r.minors)?
+    .checked_add(r.indices)?;
+  let mut cur = unwrap_share(&constant.sharing, r.typ.as_ref());
+  for _ in 0..major_idx {
+    let Expr::All(_, body) = cur else {
+      return None;
+    };
+    cur = unwrap_share(&constant.sharing, body.as_ref());
+  }
+  let Expr::All(dom, _) = cur else {
+    return None;
+  };
+  extract_head_ref(dom.as_ref())
+}
+
+/// Walk a `PureVerify.walkModelDepPathStore` step list from `start_blk` on
+/// `env`, recording every visited constant into `out` and returning the final
+/// address when every step resolves.
+fn walk_model_dep_path(
+  env: &ixon::Env,
+  start_blk: &Address,
+  steps: &[usize],
+  out: &mut Vec<[u8; 32]>,
+) -> Option<Address> {
+  if steps.is_empty() {
+    return None;
+  }
+  let mut cur = start_blk.clone();
+  for &step in steps {
+    out.push(*cur.as_bytes());
+    let constant = env
+      .consts
+      .get(&cur)
+      .and_then(|l| l.value().get().ok())
+      .or_else(|| env.models.records.get(&cur).and_then(|l| l.get().ok()))?;
+    cur = if step == 0 {
+      const_owner_block(&constant)?.clone()
+    } else {
+      constant.refs.get(step - 1)?.clone()
+    };
+  }
+  out.push(*cur.as_bytes());
+  Some(cur)
+}
+
+/// Parse the channel-7 `ModelPayload` witness header (`recBlock`, `advice`,
+/// `witnesses`) mirroring `ClaimVerify.parseModelPayloadWitnessHead` and
+/// `PureVerify.verifyOneModelWitnessStore`, collecting every constant that
+/// `loadModelAdviceStore` / `verifyPromotedBlockStore` reads fail-closed from
+/// `s.consts`.
+fn collect_model_payload_witness_consts(
+  env: &ixon::Env,
+  blk: &Address,
+  payload: &[u8],
+  out: &mut Vec<[u8; 32]>,
+) {
+  let mut buf = payload;
+  let Some(rec_block) = read_addr32(&mut buf) else {
+    return;
+  };
+  out.push(rec_block);
+  let Some(n_adv) = read_tag0_usize(&mut buf) else {
+    return;
+  };
+  for _ in 0..n_adv {
+    let Some(adv) = read_addr32(&mut buf) else {
+      return;
+    };
+    out.push(adv);
+  }
+  let Some(n_wit) = read_tag0_usize(&mut buf) else {
+    return;
+  };
+  for _ in 0..n_wit {
+    let Some(x_raw) = read_addr32(&mut buf) else {
+      return;
+    };
+    let Some((&kind, rest)) = buf.split_first() else {
+      return;
+    };
+    buf = rest;
+    out.push(x_raw);
+    match kind {
+      0 => {},
+      1 | 2 => {
+        let Some(len) = read_tag0_usize(&mut buf) else {
+          return;
+        };
+        let mut steps = Vec::with_capacity(len.min(64));
+        for _ in 0..len {
+          let Some(s) = read_tag0_usize(&mut buf) else {
+            return;
+          };
+          steps.push(s);
+        }
+        let target = walk_model_dep_path(env, blk, &steps, out);
+        if let Ok(x_addr) = Address::from_slice(&x_raw)
+          && let Some(xc) =
+            env.consts.get(&x_addr).and_then(|l| l.value().get().ok()).or_else(
+              || env.models.records.get(&x_addr).and_then(|l| l.get().ok()),
+            )
+        {
+          if let Some(owner) = const_owner_block(&xc) {
+            out.push(*owner.as_bytes());
+          }
+          if kind == 2 {
+            match &xc.info {
+              ConstantInfo::Recr(r) => {
+                if let Some(iprj) = rec_motive_or_major_iprj(&xc, r) {
+                  out.push(*iprj.as_bytes());
+                }
+              },
+              ConstantInfo::RPrj(rp) if target.as_ref() != Some(&rp.block) => {
+                if let Some(rbc) = env
+                  .consts
+                  .get(&rp.block)
+                  .and_then(|l| l.value().get().ok())
+                  .or_else(|| {
+                    env.models.records.get(&rp.block).and_then(|l| l.get().ok())
+                  })
+                  && let ConstantInfo::Muts(rms) = &rbc.info
+                  && let Some(MutConst::Recr(r)) =
+                    usize::try_from(rp.idx).ok().and_then(|i| rms.get(i))
+                  && let Some(iprj) = rec_motive_or_major_iprj(&rbc, r)
+                {
+                  out.push(*iprj.as_bytes());
+                }
+              },
+              _ => {},
+            }
+          }
+        }
+      },
+      3 => {
+        let Some(len) = read_tag0_usize(&mut buf) else {
+          return;
+        };
+        let mut steps = Vec::with_capacity(len.min(64));
+        for _ in 0..len {
+          let Some(s) = read_tag0_usize(&mut buf) else {
+            return;
+          };
+          steps.push(s);
+        }
+        // Consume `idx` and `c1` fields of `ModelWitness.memberProj`.
+        if read_tag0_usize(&mut buf).is_none()
+          || read_tag0_usize(&mut buf).is_none()
+        {
+          return;
+        }
+        walk_model_dep_path(env, blk, &steps, out);
+      },
+      _ => return,
+    }
+  }
+}
+
+/// Expand a demanded constant allowlist `needed` for `--params-entry`
+/// (`ixvm.params.*`) binding to a closed `(consts, blobs)` pair matching
+/// `PureVerify`'s `VerifyParams` reads while preserving `Store.absent`
+/// sparsity on un-demanded constants and `.dPrj` siblings:
+/// 1. Transitively closes over projection parent `Muts` blocks (`IPrj`/`CPrj`/
+///    `RPrj`/`DPrj` → `p.block`) so `PureVerify.loadBlockCachedStore` finds
+///    every kept projection's parent block in `s.consts` (without adding
+///    un-demanded sibling `.dPrj`s).
+/// 2. Transitively closes over `env.models.deps` and channel-7
+///    `env.models.payloads` (`recBlock`, `advice`, and all `ModelWitness`
+///    paths read by `verifyOneModelWitnessStore`), plus `.iPrj` refs of
+///    modeled 1-inductive blocks (`blockIsModeled`).
+/// 3. Transitively closes over `role_implicit_roles`, `Nat` div/mod evidence
+///    proofs (`ev_proofs_by_role`), literal implicit roles
+///    (`lit_implicit_roles`), and major inductive `IPrj` refs of any kept
+///    recursor (`Recr` / pure-recursor `Muts`).
+/// 4. Collects every channel-4 blob address referenced by `c.refs` of any
 ///    kept constant (from `env.consts` or `env.models.records`).
 pub fn expand_params_filter(
   env: &ixon::Env,
+  needed: HashSet<[u8; 32]>,
+) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
+  let roles = RoleMaps::extract(env);
+  expand_params_filter_with_roles(env, &roles, needed)
+}
+
+fn expand_params_filter_with_roles(
+  env: &ixon::Env,
+  roles: &RoleMaps,
   mut needed: HashSet<[u8; 32]>,
 ) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
-  let mut parent_blocks: Vec<[u8; 32]> = Vec::new();
-  for &raw in &needed {
-    let Ok(addr) = Address::from_slice(&raw) else {
-      continue;
-    };
-    let constant = env
-      .consts
-      .get(&addr)
-      .and_then(|l| l.value().get().ok())
-      .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
-    let Some(c) = constant else {
-      continue;
-    };
-    let owner = match &c.info {
-      ConstantInfo::IPrj(p) => Some(&p.block),
-      ConstantInfo::CPrj(p) => Some(&p.block),
-      ConstantInfo::RPrj(p) => Some(&p.block),
-      ConstantInfo::DPrj(p) => Some(&p.block),
-      _ => None,
-    };
-    if let Some(blk) = owner {
-      parent_blocks.push(*blk.as_bytes());
-    }
-  }
-  needed.extend(parent_blocks);
-
+  let mut queue: Vec<[u8; 32]> = needed.iter().copied().collect();
   let mut blobs: HashSet<[u8; 32]> = HashSet::new();
-  for &raw in &needed {
+  let mut wit_buf: Vec<[u8; 32]> = Vec::new();
+  while let Some(raw) = queue.pop() {
     let Ok(addr) = Address::from_slice(&raw) else {
       continue;
     };
+    let mut is_modeled_blk = false;
+    if let Some(deps) = env.models.deps.get(&addr) {
+      if !deps.is_empty() {
+        is_modeled_blk = true;
+      }
+      for dep in deps {
+        let dep_raw = *dep.as_bytes();
+        if needed.insert(dep_raw) {
+          queue.push(dep_raw);
+        }
+      }
+    }
+    if let Some(payload) = env.models.payloads.get(&addr)
+      && !payload.is_empty()
+    {
+      is_modeled_blk = true;
+      wit_buf.clear();
+      collect_model_payload_witness_consts(env, &addr, payload, &mut wit_buf);
+      for w_raw in wit_buf.drain(..) {
+        if needed.insert(w_raw) {
+          queue.push(w_raw);
+        }
+      }
+    }
+    if let Some(&role) = roles.role_by_addr.get(&raw) {
+      for &imp in
+        role_implicit_roles(role).iter().chain(nat_op_assumed_roles(role))
+      {
+        if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+          && needed.insert(imp_raw)
+        {
+          queue.push(imp_raw);
+        }
+      }
+      if (48..=55).contains(&role.index())
+        && let Some(proofs) = roles.ev_proofs_by_role.get(&role)
+      {
+        for &p_raw in proofs {
+          if needed.insert(p_raw) {
+            queue.push(p_raw);
+          }
+        }
+      }
+    }
     let constant = env
       .consts
       .get(&addr)
@@ -2956,6 +4615,82 @@ pub fn expand_params_filter(
     let Some(c) = constant else {
       continue;
     };
+    if let Some(blk) = const_owner_block(&c) {
+      let blk_raw = *blk.as_bytes();
+      if needed.insert(blk_raw) {
+        queue.push(blk_raw);
+      }
+    }
+    // Keep major inductive `IPrj`s for any kept standalone/muts recursor so
+    // flipping `Store.absent` to `false` on a recursor (e.g. via
+    // `role_implicit_roles`) never leaves `majorIndInfo` without its major
+    // block.
+    match &c.info {
+      ConstantInfo::Recr(r) => {
+        if let Some(iprj) = rec_motive_or_major_iprj(&c, r) {
+          let iprj_raw = *iprj.as_bytes();
+          if needed.insert(iprj_raw) {
+            queue.push(iprj_raw);
+          }
+        }
+      },
+      ConstantInfo::Muts(ms)
+        if !ms.is_empty()
+          && ms.iter().all(|m| matches!(m, MutConst::Recr(_))) =>
+      {
+        for m in ms {
+          if let MutConst::Recr(r) = m
+            && let Some(iprj) = rec_motive_or_major_iprj(&c, r)
+          {
+            let iprj_raw = *iprj.as_bytes();
+            if needed.insert(iprj_raw) {
+              queue.push(iprj_raw);
+            }
+          }
+        }
+      },
+      ConstantInfo::Muts(ms)
+        if is_modeled_blk
+          || ms.iter().filter(|m| matches!(m, MutConst::Indc(_))).count()
+            == 1 =>
+      {
+        // Wave 18 Finding 39: every 1-inductive `.muts` block runs
+        // `collectNestedContainerRefs` + fail-closed `preloadBlockRefsStore`
+        // on its candidate container refs (which may be `.iPrj` or `Defn`
+        // aliases inspected by `addrIsInductive`).
+        for r in &c.refs {
+          if const_exists(env, r) {
+            let r_raw = *r.as_bytes();
+            if needed.insert(r_raw) {
+              queue.push(r_raw);
+            }
+          }
+        }
+      },
+      _ => {},
+    }
+    for (iprj, blk) in proj_defn_target_blocks(env, &addr) {
+      if const_exists(env, &iprj) {
+        let iprj_raw = *iprj.as_bytes();
+        if needed.insert(iprj_raw) {
+          queue.push(iprj_raw);
+        }
+      }
+      if const_exists(env, &blk) {
+        let blk_raw = *blk.as_bytes();
+        if needed.insert(blk_raw) {
+          queue.push(blk_raw);
+        }
+      }
+    }
+    let (has_nat, has_str) = const_has_lits(&c);
+    for &imp in lit_implicit_roles(has_nat, has_str) {
+      if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+        && needed.insert(imp_raw)
+      {
+        queue.push(imp_raw);
+      }
+    }
     for r in &c.refs {
       if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
         blobs.insert(*r.as_bytes());
@@ -2987,6 +4722,7 @@ pub fn pure_verify_static_scope(
     }
   }
   let mut edges: Vec<Address> = Vec::new();
+  let mut wit_buf: Vec<[u8; 32]> = Vec::new();
   while let Some(addr) = queue.pop() {
     let raw = *addr.as_bytes();
     if let Some(deps) = env.models.deps.get(&addr) {
@@ -2996,8 +4732,23 @@ pub fn pure_verify_static_scope(
         }
       }
     }
+    if let Some(payload) = env.models.payloads.get(&addr)
+      && !payload.is_empty()
+    {
+      wit_buf.clear();
+      collect_model_payload_witness_consts(env, &addr, payload, &mut wit_buf);
+      for w_raw in wit_buf.drain(..) {
+        if consts.insert(w_raw)
+          && let Ok(w_addr) = Address::from_slice(&w_raw)
+        {
+          queue.push(w_addr);
+        }
+      }
+    }
     if let Some(&role) = roles.role_by_addr.get(&raw) {
-      for &imp in role_implicit_roles(role) {
+      for &imp in
+        role_implicit_roles(role).iter().chain(nat_op_assumed_roles(role))
+      {
         if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
           && consts.insert(imp_raw)
           && let Ok(imp_addr) = Address::from_slice(&imp_raw)
@@ -4553,19 +6304,21 @@ mod tests {
 
   #[test]
   fn fast_demand_auto_density_gate_splits_dense_vs_sparse_claims() {
-    // 1..=9 shard Init+Std claims (100%, 63.5%, 36%, 24%, exact 20% boundary):
-    // Auto stays on 1-pass sound eager; Force overrides; Disabled stays off.
+    // Dense and medium-density claims (1..=9 shard Init+Std, 24..=31 shard
+    // Mathlib at 12..94%, exact 10% boundary): Auto stays on 1-pass sound
+    // eager; Force overrides; Disabled stays off.
     assert!(!FastDemandMode::Auto.enabled_for_claim(true, 75_000, 75_000));
     assert!(!FastDemandMode::Auto.enabled_for_claim(true, 25_000, 39_378));
     assert!(!FastDemandMode::Auto.enabled_for_claim(true, 9_239, 25_129));
     assert!(!FastDemandMode::Auto.enabled_for_claim(true, 8_300, 34_000));
-    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 20, 100));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 15, 100));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 10, 100));
     assert!(FastDemandMode::Force.enabled_for_claim(true, 9_239, 25_129));
     assert!(!FastDemandMode::Disabled.enabled_for_claim(true, 500, 20_000));
 
-    // Genuinely sparse claims (50-shard ~8%, 153-shard ~2.5%, exact 19%
-    // boundary, Mathlib): Auto selects 2-pass fast-demand.
-    assert!(FastDemandMode::Auto.enabled_for_claim(true, 19, 100));
+    // Ultra-sparse claims (50-shard ~8%, 153-shard ~2.5%, exact 9% boundary):
+    // Auto selects 2-pass fast-demand.
+    assert!(FastDemandMode::Auto.enabled_for_claim(true, 9, 100));
     assert!(FastDemandMode::Auto.enabled_for_claim(true, 2_000, 25_000));
     assert!(FastDemandMode::Auto.enabled_for_claim(true, 500, 20_000));
     assert!(FastDemandMode::Auto.enabled_for_claim(false, 500, 20_000));
@@ -5169,6 +6922,183 @@ mod tests {
   }
 
   #[test]
+  fn assumed_proj_defn_promotes_assumed_modeled_structure_block() {
+    use ixon::{
+      Axiom, Constant, ConstantInfo, Constructor, DefAsserts, DefKind,
+      Definition, DefinitionProj, Expr, FieldModes, Inductive, InductiveProj,
+      MutConst, Univ,
+    };
+    use std::sync::Arc;
+
+    let mut env = ixon::Env::default();
+    let dep_addr = Address::from_slice(&[0x71u8; 32]).unwrap();
+    let blk_addr = Address::from_slice(&[0x72u8; 32]).unwrap();
+    let iprj_addr = Address::from_slice(&[0x73u8; 32]).unwrap();
+    let proj_addr = Address::from_slice(&[0x74u8; 32]).unwrap();
+    let root_defn_addr = Address::from_slice(&[0x75u8; 32]).unwrap();
+    let muts_proj_addr = Address::from_slice(&[0x76u8; 32]).unwrap();
+    let dprj_addr = Address::from_slice(&[0x77u8; 32]).unwrap();
+    let root_dprj_addr = Address::from_slice(&[0x78u8; 32]).unwrap();
+
+    env.store_const(
+      dep_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      blk_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          typ: Arc::new(Expr::Sort(1)),
+          ctors: vec![Constructor {
+            is_unsafe: false,
+            lvls: 0,
+            cidx: 0,
+            params: 0,
+            fields: 1,
+            field_modes: FieldModes::Inherited,
+            typ: Arc::new(Expr::All(
+              Arc::new(Expr::Ref(0, vec![])),
+              Arc::new(Expr::Rec(0, vec![])),
+            )),
+          }],
+        })]),
+        vec![],
+        vec![dep_addr.clone()],
+        vec![Arc::new(Univ::Zero), Arc::new(Univ::Succ(Arc::new(Univ::Zero)))],
+      ),
+    );
+    env.store_const(
+      iprj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: blk_addr.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    let proj_def = Definition {
+      kind: DefKind::Definition,
+      safety: DefinitionSafety::Safe,
+      asserts: DefAsserts::default(),
+      lvls: 0,
+      typ: Arc::new(Expr::All(
+        Arc::new(Expr::Ref(0, vec![])),
+        Arc::new(Expr::Sort(0)),
+      )),
+      value: Arc::new(Expr::Lam(
+        Arc::new(Expr::Ref(0, vec![])),
+        Arc::new(Expr::Prj(0, 0, Arc::new(Expr::Var(0)))),
+      )),
+    };
+    env.store_const(
+      proj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(proj_def.clone()),
+        vec![],
+        vec![iprj_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      root_defn_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Theorem,
+          safety: DefinitionSafety::Safe,
+          asserts: DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          value: Arc::new(Expr::Ref(0, vec![])),
+        }),
+        vec![],
+        vec![proj_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      muts_proj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Defn(proj_def)]),
+        vec![],
+        vec![iprj_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      dprj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::DPrj(DefinitionProj {
+          idx: 0,
+          block: muts_proj_addr.clone(),
+        }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      root_dprj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Theorem,
+          safety: DefinitionSafety::Safe,
+          asserts: DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          value: Arc::new(Expr::Ref(0, vec![])),
+        }),
+        vec![],
+        vec![dprj_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    let mut models = ixon::model_advice::ModelAdvice::default();
+    models.payloads.insert(blk_addr.clone(), vec![1u8]);
+    env.models = Arc::new(models);
+
+    let needed_defn = close_compiled_demanded(
+      &env,
+      &RoleMaps::default(),
+      &[root_defn_addr],
+      &HashSet::new(),
+    );
+    assert!(needed_defn.contains(proj_addr.as_bytes()));
+    assert!(needed_defn.contains(iprj_addr.as_bytes()));
+    assert!(needed_defn.contains(blk_addr.as_bytes()));
+    assert!(
+      needed_defn.contains(dep_addr.as_bytes()),
+      "assumed modeled structure block and its deps must be promoted when an assumed projection defn targets it"
+    );
+
+    let needed_dprj = close_compiled_demanded(
+      &env,
+      &RoleMaps::default(),
+      &[root_dprj_addr],
+      &HashSet::new(),
+    );
+    assert!(needed_dprj.contains(dprj_addr.as_bytes()));
+    assert!(needed_dprj.contains(iprj_addr.as_bytes()));
+    assert!(needed_dprj.contains(blk_addr.as_bytes()));
+    assert!(
+      needed_dprj.contains(dep_addr.as_bytes()),
+      "assumed modeled structure block and its deps must be promoted when an assumed DPrj projection targets it"
+    );
+  }
+
+  #[test]
   fn pure_verify_static_scope_and_expand_params_filter_prune_unrelated_entries()
   {
     use ixon::constant::{Axiom, DefinitionProj};
@@ -5253,10 +7183,7 @@ mod tests {
     env.store_const(
       dprj_addr.clone(),
       Constant::with_tables(
-        ConstantInfo::DPrj(DefinitionProj {
-          idx: 0,
-          block: dprj_blk.clone(),
-        }),
+        ConstantInfo::DPrj(DefinitionProj { idx: 0, block: dprj_blk.clone() }),
         vec![],
         vec![],
         vec![],
@@ -5298,5 +7225,1354 @@ mod tests {
       "blobs referenced by parent block must be included"
     );
     assert!(!eb.contains(unused_blob.as_bytes()));
+  }
+
+  #[test]
+  fn pure_verify_store_locator_extracts_collector_const_trie_and_preload_refs()
+  {
+    let addr_used: [u8; 32] =
+      std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(1));
+    let addr_unused: [u8; 32] =
+      std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(65));
+    let addr_aux_base: [u8; 32] =
+      std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(129));
+    // Collector-only addresses never queried in `KeyTrie.find?`:
+    let addr_preload_ind: [u8; 32] = [0xA1; 32];
+    let addr_ev_parent: [u8; 32] = [0xA2; 32];
+    let addr_wit_leaf: [u8; 32] = [0xB1; 32];
+    let addr_wit_bucket: [u8; 32] = [0xB2; 32];
+    let addr_preload_blk: [u8; 32] = [0xC1; 32];
+
+    // Extend the synthetic KeyTrie program with PureVerify's `Store`,
+    // `LoadedEnv`, `ConstTrie` (leaf + branch + bucket with shuffled tags),
+    // and the 3 self-recursive collector loops:
+    //   - collectOwnedSetEnvStoreFuel -> Option (AddrNatTrie × LoadedEnv)
+    //   - verifyModelWitnessesStore   -> Option (AddrNatTrie × ConstTrie)
+    //   - preloadBlockRefsStore       -> LoadedEnv
+    let base_checked =
+      synthetic_key_trie_program(addr_used, addr_unused, addr_aux_base);
+    let mut prog = base_checked.program().clone();
+
+    let ty_dw = Type::Enum { name: "D_DigestWords".into() };
+    let ty_dw_ptr = Type::Ptr { target: Box::new(ty_dw.clone()) };
+    let ty_bytelist = Type::Enum { name: "D_ByteList".into() };
+    let ty_bytelist_ptr = Type::Ptr { target: Box::new(ty_bytelist.clone()) };
+    let ty_bignat = Type::Enum { name: "D_BigNatLimbs".into() };
+    let ty_bignat_ptr = Type::Ptr { target: Box::new(ty_bignat.clone()) };
+    let ty_blob_bucket = Type::Enum { name: "D_BlobBucket".into() };
+    let ty_blob_bucket_ptr =
+      Type::Ptr { target: Box::new(ty_blob_bucket.clone()) };
+    let ty_blob_trie = Type::Enum { name: "D_BlobTrie".into() };
+    let ty_blob_trie_ptr = Type::Ptr { target: Box::new(ty_blob_trie.clone()) };
+    let ty_an_bucket = Type::Enum { name: "D_ANBucket".into() };
+    let ty_an_bucket_ptr = Type::Ptr { target: Box::new(ty_an_bucket.clone()) };
+    let ty_an_trie = Type::Enum { name: "D_ANTrie".into() };
+    let ty_an_trie_ptr = Type::Ptr { target: Box::new(ty_an_trie.clone()) };
+    let ty_store = Type::Enum { name: "D_Store".into() };
+    let ty_store_ptr = Type::Ptr { target: Box::new(ty_store.clone()) };
+    let ty_lc = Type::Enum { name: "D_LoadedConst".into() };
+    let ty_lc_ptr = Type::Ptr { target: Box::new(ty_lc.clone()) };
+    let ty_c_bucket = Type::Enum { name: "D_ConstBucket".into() };
+    let ty_c_bucket_ptr = Type::Ptr { target: Box::new(ty_c_bucket.clone()) };
+    let ty_c_trie = Type::Enum { name: "D_ConstTrie".into() };
+    let ty_c_trie_ptr = Type::Ptr { target: Box::new(ty_c_trie.clone()) };
+    let ty_dw_list = Type::Enum { name: "D_DWList".into() };
+    let ty_dw_list_ptr = Type::Ptr { target: Box::new(ty_dw_list.clone()) };
+    let ty_loaded_env = Type::Enum { name: "D_LoadedEnv".into() };
+    let ty_loaded_env_ptr =
+      Type::Ptr { target: Box::new(ty_loaded_env.clone()) };
+    let ty_pair_env = Type::Enum { name: "D_PairEnv".into() };
+    let ty_pair_env_ptr = Type::Ptr { target: Box::new(ty_pair_env.clone()) };
+    let ty_opt_env = Type::Enum { name: "D_OptPairEnv".into() };
+    let ty_pair_ct = Type::Enum { name: "D_PairCT".into() };
+    let ty_pair_ct_ptr = Type::Ptr { target: Box::new(ty_pair_ct.clone()) };
+    let ty_opt_ct = Type::Enum { name: "D_OptPairCT".into() };
+
+    prog.enums.extend([
+      Enum {
+        name: "D_DigestWords".into(),
+        constructors: vec![Constructor {
+          name: "Mk".into(),
+          fields: vec![Type::Field; 8],
+        }],
+      },
+      // Compiled `ByteList` (`Nil | Cons(Field, Ptr self)`) — must NOT be
+      // confused with `BigNat` limb-lists.
+      Enum {
+        name: "D_ByteList".into(),
+        constructors: vec![
+          Constructor { name: "Nil".into(), fields: vec![] },
+          Constructor {
+            name: "Cons".into(),
+            fields: vec![Type::Field, ty_bytelist_ptr.clone()],
+          },
+        ],
+      },
+      // Compiled IxCCAiur `BigNat` (`Lists::Node<[field; 8]>`): 2-ctor limb
+      // list matching the real `AddrNatTrie` value type in compiled `IxVM`.
+      Enum {
+        name: "D_BigNatLimbs".into(),
+        constructors: vec![
+          Constructor {
+            name: "Cons".into(),
+            fields: vec![
+              Type::Tuple { items: vec![Type::Field; 8] },
+              ty_bignat_ptr.clone(),
+            ],
+          },
+          Constructor { name: "Nil".into(), fields: vec![] },
+        ],
+      },
+      Enum {
+        name: "D_BlobBucket".into(),
+        constructors: vec![
+          Constructor { name: "Nil".into(), fields: vec![] },
+          Constructor {
+            name: "Cons".into(),
+            fields: vec![
+              ty_dw_ptr.clone(),
+              ty_bytelist_ptr.clone(),
+              ty_blob_bucket_ptr.clone(),
+            ],
+          },
+        ],
+      },
+      Enum {
+        name: "D_BlobTrie".into(),
+        constructors: vec![
+          Constructor { name: "Empty".into(), fields: vec![] },
+          Constructor {
+            name: "Leaf".into(),
+            fields: vec![ty_dw_ptr.clone(), ty_bytelist_ptr.clone()],
+          },
+          Constructor {
+            name: "Branch".into(),
+            fields: vec![ty_blob_trie_ptr.clone(); 4],
+          },
+          Constructor {
+            name: "Bucket".into(),
+            fields: vec![ty_blob_bucket_ptr.clone()],
+          },
+        ],
+      },
+      Enum {
+        name: "D_ANBucket".into(),
+        constructors: vec![
+          Constructor { name: "Nil".into(), fields: vec![] },
+          Constructor {
+            name: "Cons".into(),
+            fields: vec![
+              ty_dw_ptr.clone(),
+              ty_bignat_ptr.clone(),
+              ty_an_bucket_ptr.clone(),
+            ],
+          },
+        ],
+      },
+      Enum {
+        name: "D_ANTrie".into(),
+        constructors: vec![
+          Constructor { name: "Empty".into(), fields: vec![] },
+          Constructor {
+            name: "Leaf".into(),
+            fields: vec![ty_dw_ptr.clone(), ty_bignat_ptr.clone()],
+          },
+          Constructor {
+            name: "Branch".into(),
+            fields: vec![ty_an_trie_ptr.clone(); 4],
+          },
+          Constructor {
+            name: "Bucket".into(),
+            fields: vec![ty_an_bucket_ptr.clone()],
+          },
+        ],
+      },
+      Enum {
+        name: "D_Store".into(),
+        constructors: vec![Constructor {
+          name: "Mk".into(),
+          fields: vec![
+            Type::Field,
+            ty_blob_trie_ptr.clone(),
+            ty_blob_trie_ptr.clone(),
+            ty_blob_trie_ptr.clone(),
+            ty_blob_trie_ptr.clone(),
+            ty_blob_trie_ptr.clone(),
+            ty_an_trie_ptr.clone(),
+          ],
+        }],
+      },
+      Enum {
+        name: "D_LoadedConst".into(),
+        constructors: vec![Constructor {
+          name: "Mk".into(),
+          fields: vec![
+            ty_dw_ptr.clone(),
+            Type::Field,
+            Type::Field,
+            Type::Field,
+          ],
+        }],
+      },
+      Enum {
+        name: "D_ConstBucket".into(),
+        constructors: vec![
+          Constructor { name: "Nil".into(), fields: vec![] },
+          Constructor {
+            name: "Cons".into(),
+            fields: vec![
+              ty_dw_ptr.clone(),
+              ty_lc_ptr.clone(),
+              ty_c_bucket_ptr.clone(),
+            ],
+          },
+        ],
+      },
+      // Shuffled constructor order (Bucket=0, Branch=1, Empty=2, Leaf=3)
+      // to prove tag-order independence!
+      Enum {
+        name: "D_ConstTrie".into(),
+        constructors: vec![
+          Constructor {
+            name: "Bucket".into(),
+            fields: vec![ty_c_bucket_ptr.clone()],
+          },
+          Constructor {
+            name: "Branch".into(),
+            fields: vec![ty_c_trie_ptr.clone(); 4],
+          },
+          Constructor { name: "Empty".into(), fields: vec![] },
+          Constructor {
+            name: "Leaf".into(),
+            fields: vec![ty_dw_ptr.clone(), ty_lc_ptr.clone()],
+          },
+        ],
+      },
+      Enum {
+        name: "D_DWList".into(),
+        constructors: vec![
+          Constructor { name: "Nil".into(), fields: vec![] },
+          Constructor {
+            name: "Cons".into(),
+            fields: vec![ty_dw_ptr.clone(), ty_dw_list_ptr.clone()],
+          },
+        ],
+      },
+      Enum {
+        name: "D_LoadedEnv".into(),
+        constructors: vec![Constructor {
+          name: "Mk".into(),
+          fields: vec![
+            ty_c_trie_ptr.clone(),
+            ty_blob_trie_ptr.clone(),
+            ty_an_trie_ptr.clone(),
+            ty_an_trie_ptr.clone(),
+            ty_an_trie_ptr.clone(),
+            ty_dw_list_ptr.clone(),
+            Type::Field,
+          ],
+        }],
+      },
+      Enum {
+        name: "D_PairEnv".into(),
+        constructors: vec![Constructor {
+          name: "Mk".into(),
+          fields: vec![ty_an_trie_ptr.clone(), ty_loaded_env_ptr.clone()],
+        }],
+      },
+      Enum {
+        name: "D_OptPairEnv".into(),
+        constructors: vec![
+          Constructor { name: "None".into(), fields: vec![] },
+          Constructor {
+            name: "Some".into(),
+            fields: vec![ty_pair_env_ptr.clone()],
+          },
+        ],
+      },
+      Enum {
+        name: "D_PairCT".into(),
+        constructors: vec![Constructor {
+          name: "Mk".into(),
+          fields: vec![ty_an_trie_ptr.clone(), ty_c_trie_ptr.clone()],
+        }],
+      },
+      Enum {
+        name: "D_OptPairCT".into(),
+        constructors: vec![
+          Constructor { name: "None".into(), fields: vec![] },
+          Constructor {
+            name: "Some".into(),
+            fields: vec![ty_pair_ct_ptr.clone()],
+          },
+        ],
+      },
+    ]);
+
+    let collect_owned_idx = prog.functions.len();
+    let verify_wit_idx = collect_owned_idx + 1;
+    let preload_blk_idx = collect_owned_idx + 2;
+    let params_marker_idx = collect_owned_idx + 3;
+
+    // Self-recursive `collectOwnedSetEnvStoreFuel(s, an, env) -> OptPairEnv`
+    prog.functions.push(Function {
+      name: "Prog::pv_collect_owned".into(),
+      params: vec![
+        ty_store_ptr.clone(),
+        ty_an_trie_ptr.clone(),
+        ty_loaded_env_ptr.clone(),
+      ],
+      result: ty_opt_env.clone(),
+      registers: 8,
+      code: vec![
+        Instruction::Literal { dest: 3, value: 0 },
+        Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
+        Instruction::Call {
+          function: collect_owned_idx,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
+        Instruction::Store {
+          r#type: ty_pair_env.clone(),
+          value: vec![1, 2],
+          dest: 6,
+        },
+        Instruction::Literal { dest: 7, value: 1 },
+        Instruction::Ret { value: vec![7, 6] },
+      ],
+    });
+
+    // Self-recursive `verifyModelWitnessesStore(s, an, ct) -> OptPairCT`
+    prog.functions.push(Function {
+      name: "Prog::pv_verify_wit".into(),
+      params: vec![
+        ty_store_ptr.clone(),
+        ty_an_trie_ptr.clone(),
+        ty_c_trie_ptr.clone(),
+      ],
+      result: ty_opt_ct.clone(),
+      registers: 8,
+      code: vec![
+        Instruction::Literal { dest: 3, value: 0 },
+        Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
+        Instruction::Call {
+          function: verify_wit_idx,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
+        Instruction::Store {
+          r#type: ty_pair_ct.clone(),
+          value: vec![1, 2],
+          dest: 6,
+        },
+        Instruction::Literal { dest: 7, value: 1 },
+        Instruction::Ret { value: vec![7, 6] },
+      ],
+    });
+
+    // Self-recursive `preloadBlockRefsStore(s, env, list) -> LoadedEnv`
+    prog.functions.push(Function {
+      name: "Prog::pv_preload_blk".into(),
+      params: vec![
+        ty_store_ptr.clone(),
+        ty_loaded_env_ptr.clone(),
+        ty_dw_list_ptr.clone(),
+      ],
+      result: ty_loaded_env_ptr.clone(),
+      registers: 5,
+      code: vec![
+        Instruction::Literal { dest: 3, value: 0 },
+        Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
+        Instruction::Call {
+          function: preload_blk_idx,
+          args: vec![0, 1, 2],
+          dest: vec![4],
+        },
+        Instruction::Ret { value: vec![1] },
+      ],
+    });
+
+    // Marker function referencing `ixvm.params.count` hint so `uses_params` is true
+    // (never invoked at runtime, avoiding needing hint data).
+    prog.functions.push(Function {
+      name: "Prog::pv_params_marker".into(),
+      params: vec![Type::Field],
+      result: Type::Field,
+      registers: 2,
+      code: vec![
+        Instruction::Hint {
+          channel: "ixvm.params.count".into(),
+          r#type: Type::Field,
+          key_type: Type::Field,
+          key: vec![0],
+          dest: vec![1],
+        },
+        Instruction::Ret { value: vec![1] },
+      ],
+    });
+    let _ = params_marker_idx;
+
+    // Append collector calls into entry fn 6 (`IxVM::verify_claim`) right before Ret.
+    let entry_fn = &mut prog.functions[6];
+    let ret_instr = entry_fn.code.pop().unwrap();
+    let mut next_reg = entry_fn.registers;
+    let alloc = |n: &mut usize| {
+      let r = *n;
+      *n += 1;
+      r
+    };
+    let emit_dw = |code: &mut Vec<Instruction>,
+                   next_reg: &mut usize,
+                   raw: [u8; 32]|
+     -> usize {
+      let mut word_regs = Vec::with_capacity(8);
+      for chunk in raw.as_chunks::<4>().0 {
+        let w = u32::from_le_bytes(*chunk);
+        let r = alloc(next_reg);
+        code.push(Instruction::Literal { dest: r, value: u64::from(w) });
+        word_regs.push(r);
+      }
+      let p = alloc(next_reg);
+      code.push(Instruction::Store {
+        r#type: ty_dw.clone(),
+        value: word_regs,
+        dest: p,
+      });
+      p
+    };
+    let z = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Literal { dest: z, value: 0 });
+    // Empty BlobTrie (width 5: tag + 4 ptrs) and Empty ANTrie (width 5)
+    let r_bt_empty = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_blob_trie.clone(),
+      value: vec![z, z, z, z, z],
+      dest: r_bt_empty,
+    });
+    let r_an_empty = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_an_trie.clone(),
+      value: vec![z, z, z, z, z],
+      dest: r_an_empty,
+    });
+    let r_store = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_store.clone(),
+      value: vec![
+        z, r_bt_empty, r_bt_empty, r_bt_empty, r_bt_empty, r_bt_empty,
+        r_an_empty,
+      ],
+      dest: r_store,
+    });
+    let r_dw_preload_ind =
+      emit_dw(&mut entry_fn.code, &mut next_reg, addr_preload_ind);
+    let r_dw_ev_parent =
+      emit_dw(&mut entry_fn.code, &mut next_reg, addr_ev_parent);
+    let r_dw_wit_leaf =
+      emit_dw(&mut entry_fn.code, &mut next_reg, addr_wit_leaf);
+    let r_dw_wit_bucket =
+      emit_dw(&mut entry_fn.code, &mut next_reg, addr_wit_bucket);
+    let r_dw_preload_blk =
+      emit_dw(&mut entry_fn.code, &mut next_reg, addr_preload_blk);
+
+    let r_lc_dummy = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_lc.clone(),
+      value: vec![r_dw_preload_ind, z, z, z],
+      dest: r_lc_dummy,
+    });
+    // ConstTrie tags: Bucket=0, Branch=1, Empty=2, Leaf=3 (width 5)
+    let r_tag_branch = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Literal { dest: r_tag_branch, value: 1 });
+    let r_tag_empty = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Literal { dest: r_tag_empty, value: 2 });
+    let r_tag_leaf = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Literal { dest: r_tag_leaf, value: 3 });
+
+    let r_ct_empty = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_c_trie.clone(),
+      value: vec![r_tag_empty, z, z, z, z],
+      dest: r_ct_empty,
+    });
+    let r_ct_leaf1 = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_c_trie.clone(),
+      value: vec![r_tag_leaf, r_dw_preload_ind, r_lc_dummy, z, z],
+      dest: r_ct_leaf1,
+    });
+    let r_ct_leaf2 = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_c_trie.clone(),
+      value: vec![r_tag_leaf, r_dw_ev_parent, r_lc_dummy, z, z],
+      dest: r_ct_leaf2,
+    });
+    let r_ct_owned_branch = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_c_trie.clone(),
+      value: vec![r_tag_branch, r_ct_leaf1, r_ct_empty, r_ct_leaf2, r_ct_empty],
+      dest: r_ct_owned_branch,
+    });
+    // ConstBucket (width 4: tag, dw_ptr, lc_ptr, rest_ptr; Nil=0, Cons=1)
+    let r_cb_nil = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_c_bucket.clone(),
+      value: vec![z, z, z, z],
+      dest: r_cb_nil,
+    });
+    let r_cb_cons = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_c_bucket.clone(),
+      value: vec![r_tag_branch, r_dw_wit_bucket, r_lc_dummy, r_cb_nil],
+      dest: r_cb_cons,
+    });
+    let r_ct_wit_bucket = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_c_trie.clone(),
+      value: vec![z, r_cb_cons, z, z, z],
+      dest: r_ct_wit_bucket,
+    });
+    let r_ct_wit_leaf = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_c_trie.clone(),
+      value: vec![r_tag_leaf, r_dw_wit_leaf, r_lc_dummy, z, z],
+      dest: r_ct_wit_leaf,
+    });
+    let r_ct_wit_branch = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_c_trie.clone(),
+      value: vec![
+        r_tag_branch,
+        r_ct_wit_leaf,
+        r_ct_wit_bucket,
+        r_ct_empty,
+        r_ct_empty,
+      ],
+      dest: r_ct_wit_branch,
+    });
+    // DWList (width 3: tag, head, tail; Nil=0, Cons=1)
+    let r_dwl_nil = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_dw_list.clone(),
+      value: vec![z, z, z],
+      dest: r_dwl_nil,
+    });
+    let r_dwl_cons = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_dw_list.clone(),
+      value: vec![r_tag_branch, r_dw_preload_blk, r_dwl_nil],
+      dest: r_dwl_cons,
+    });
+    let r_loaded_env = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Store {
+      r#type: ty_loaded_env.clone(),
+      value: vec![
+        r_ct_owned_branch,
+        r_bt_empty,
+        r_an_empty,
+        r_an_empty,
+        r_an_empty,
+        r_dwl_nil,
+        z,
+      ],
+      dest: r_loaded_env,
+    });
+
+    let r_o0 = alloc(&mut next_reg);
+    let r_o1 = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Call {
+      function: collect_owned_idx,
+      args: vec![r_store, r_an_empty, r_loaded_env],
+      dest: vec![r_o0, r_o1],
+    });
+    let r_w0 = alloc(&mut next_reg);
+    let r_w1 = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Call {
+      function: verify_wit_idx,
+      args: vec![r_store, r_an_empty, r_ct_wit_branch],
+      dest: vec![r_w0, r_w1],
+    });
+    let r_p0 = alloc(&mut next_reg);
+    entry_fn.code.push(Instruction::Call {
+      function: preload_blk_idx,
+      args: vec![r_store, r_loaded_env, r_dwl_cons],
+      dest: vec![r_p0],
+    });
+    entry_fn.code.push(ret_instr);
+    entry_fn.registers = next_reg;
+
+    let checked = prog.check_field::<Val>().unwrap();
+    let locator = FinalTrieLocator::locate(&checked)
+      .expect("locator must find KeyTrie and PureVerify Store handles");
+    assert_eq!(locator.handle_count(), 1);
+    assert_eq!(
+      locator.pure_verify_store_handle_count(),
+      3,
+      "must locate all 3 self-recursive PureVerify Store collector handles"
+    );
+
+    let eager_rec = checked.execute("IxVM::verify_claim", vec![]).unwrap();
+    let hints = checked
+      .prepare_hint_channels(&[], &aiur::hints::HintChannels::new())
+      .unwrap();
+    let demand_rec = hints
+      .execute_demand("IxVM::verify_claim", vec![], locator.demand_plan())
+      .unwrap();
+
+    let mut roles = RoleMaps::default();
+    roles.addr_by_role.insert(Role::NatAdd, [0xAA; 32]);
+    roles.role_by_addr.insert([0xAA; 32], Role::NatAdd);
+    let env = ixon::Env::default();
+
+    let eager_ext = locator.extract_needed_assumed(
+      checked.field(),
+      &env,
+      &roles,
+      &[],
+      &eager_rec,
+    );
+    let demand_ext = locator.extract_needed_assumed_demand(
+      checked.field(),
+      &env,
+      &roles,
+      &[],
+      &demand_rec,
+    );
+    verify_demand_parity(&demand_ext, &eager_ext)
+      .expect("fast demand and eager extraction must match bit-identically");
+
+    for (label, addr) in [
+      ("IxCK used key", addr_used),
+      ("preloadIndRefsStore ConstTrie leaf", addr_preload_ind),
+      ("loadOneEvConstStore ConstTrie leaf", addr_ev_parent),
+      ("verifyOneModelWitnessStore leaf", addr_wit_leaf),
+      ("verifyOneModelWitnessStore bucket", addr_wit_bucket),
+      ("preloadBlockRefsStore list head", addr_preload_blk),
+    ] {
+      assert!(
+        eager_ext.needed.contains(&addr),
+        "{label} must be extracted directly from Pass-1 PureVerify Store tables"
+      );
+    }
+    assert!(
+      !eager_ext.needed.contains(&addr_unused),
+      "baseline-only un-demanded assumed constant must remain pruned"
+    );
+  }
+
+  #[test]
+  fn expand_params_filter_closes_model_witnesses_recursors_and_preserves_dprj_sibling_sparsity()
+   {
+    use ixon::{
+      Axiom, Constant, ConstantInfo, Constructor, DefAsserts, DefKind,
+      Definition, DefinitionProj, Expr, FieldModes, Inductive, InductiveProj,
+      MutConst, Recursor, RecursorProj, RecursorRule, Univ, tag::TagN,
+    };
+    use std::sync::Arc;
+
+    let mut env = ixon::Env::default();
+    let mk_ax = |refs: Vec<Address>| {
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        refs,
+        vec![Arc::new(Univ::Zero)],
+      )
+    };
+
+    // 1. `.dPrj` sibling sparsity: keep `d1`, verify parent `dprj_blk` and its
+    //    blob are retained while sibling `d2` stays absent (`Store.absent = true`).
+    let dprj_blob = Address::hash(b"ch8-dprj-blob");
+    let dprj_blk = Address::hash(b"ch8-dprj-blk");
+    let d1 = Address::hash(b"ch8-dprj-0");
+    let d2 = Address::hash(b"ch8-dprj-1");
+    env.blobs.insert(dprj_blob.clone(), vec![7, 8, 9]);
+    env.store_const(
+      dprj_blk.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![
+          MutConst::Defn(Definition {
+            kind: DefKind::Definition,
+            safety: DefinitionSafety::Safe,
+            asserts: DefAsserts::default(),
+            lvls: 0,
+            typ: Arc::new(Expr::Sort(0)),
+            value: Arc::new(Expr::Rec(1, vec![])),
+          }),
+          MutConst::Defn(Definition {
+            kind: DefKind::Definition,
+            safety: DefinitionSafety::Safe,
+            asserts: DefAsserts::default(),
+            lvls: 0,
+            typ: Arc::new(Expr::Sort(0)),
+            value: Arc::new(Expr::Nat(0)),
+          }),
+        ]),
+        vec![],
+        vec![dprj_blob.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      d1.clone(),
+      Constant::with_tables(
+        ConstantInfo::DPrj(DefinitionProj { idx: 0, block: dprj_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      d2.clone(),
+      Constant::with_tables(
+        ConstantInfo::DPrj(DefinitionProj { idx: 1, block: dprj_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+
+    // 2. Modeled inductive block with channel-7 payload witnesses:
+    //    - `rec_blk` & `adv_rec`
+    //    - `.basisRole(basis_ax)`
+    //    - `.depPath(dep_target, [1, 1])` via `dep_mid`
+    //    - `.containerRec(cont_rprj, [2])` pointing to external `ext_rec_blk`
+    //      whose recursor references `cont_iprj` (of `cont_blk`)
+    //    - `.memberProj(mem_proj, [2], 0, 0)`
+    //    - external `.iPrj` ref (`ext_nested_iprj`) on the 1-inductive block
+    let basis_ax = Address::hash(b"ch8-wit-basis");
+    let dep_target = Address::hash(b"ch8-wit-dep-target");
+    let dep_mid = Address::hash(b"ch8-wit-dep-mid");
+    let cont_blk = Address::hash(b"ch8-wit-cont-blk");
+    let cont_iprj = Address::hash(b"ch8-wit-cont-iprj");
+    let ext_rec_blk = Address::hash(b"ch8-wit-ext-rec-blk");
+    let cont_rprj = Address::hash(b"ch8-wit-cont-rprj");
+    let mem_proj = Address::hash(b"ch8-wit-mem-proj");
+    let ext_nested_blk = Address::hash(b"ch8-wit-ext-nested-blk");
+    let ext_nested_iprj = Address::hash(b"ch8-wit-ext-nested-iprj");
+    let model_blk = Address::hash(b"ch8-wit-model-blk");
+    let rec_blk = Address::hash(b"ch8-wit-rec-blk");
+    let adv_rec = Address::hash(b"ch8-wit-adv-rec");
+    let unrelated = Address::hash(b"ch8-wit-unrelated");
+
+    env.store_const(basis_ax.clone(), mk_ax(vec![]));
+    env.store_const(dep_target.clone(), mk_ax(vec![]));
+    env.store_const(dep_mid.clone(), mk_ax(vec![dep_target.clone()]));
+    env.store_const(cont_blk.clone(), mk_ax(vec![]));
+    env.store_const(
+      cont_iprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: cont_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    let rec_typ = Arc::new(Expr::All(
+      Arc::new(Expr::All(
+        Arc::new(Expr::Ref(0, vec![])),
+        Arc::new(Expr::Sort(0)),
+      )),
+      Arc::new(Expr::All(
+        Arc::new(Expr::Ref(0, vec![])),
+        Arc::new(Expr::App(Arc::new(Expr::Var(1)), Arc::new(Expr::Var(0)))),
+      )),
+    ));
+    env.store_const(
+      ext_rec_blk.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Recr(Recursor {
+          k: false,
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          motives: 1,
+          minors: 0,
+          typ: rec_typ.clone(),
+          rules: vec![RecursorRule { fields: 0, rhs: Arc::new(Expr::Var(0)) }],
+        })]),
+        vec![],
+        vec![cont_iprj.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      cont_rprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::RPrj(RecursorProj { idx: 0, block: ext_rec_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(mem_proj.clone(), mk_ax(vec![]));
+    env.store_const(ext_nested_blk.clone(), mk_ax(vec![]));
+    env.store_const(
+      ext_nested_iprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj {
+          idx: 0,
+          block: ext_nested_blk.clone(),
+        }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(rec_blk.clone(), mk_ax(vec![]));
+    env.store_const(adv_rec.clone(), mk_ax(vec![]));
+    env.store_const(unrelated.clone(), mk_ax(vec![]));
+    env.store_const(
+      model_blk.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          ctors: vec![Constructor {
+            is_unsafe: false,
+            lvls: 0,
+            cidx: 0,
+            params: 0,
+            fields: 0,
+            field_modes: FieldModes::Inherited,
+            typ: Arc::new(Expr::Rec(0, vec![])),
+          }],
+        })]),
+        vec![],
+        vec![dep_mid.clone(), cont_blk.clone(), ext_nested_iprj.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+
+    // Encode valid channel-7 witness head matching `parseModelPayloadWitnessHead`.
+    let mut payload = Vec::new();
+    payload.extend_from_slice(rec_blk.as_bytes());
+    TagN::put(0, 0, 1, &mut payload);
+    payload.extend_from_slice(adv_rec.as_bytes());
+    TagN::put(0, 0, 4, &mut payload);
+    // Witness 0: basisRole(basis_ax)
+    payload.extend_from_slice(basis_ax.as_bytes());
+    payload.push(0);
+    // Witness 1: depPath(dep_target, [1, 1]) -> model_blk -> refs[0]=dep_mid -> refs[0]=dep_target
+    payload.extend_from_slice(dep_target.as_bytes());
+    payload.push(1);
+    TagN::put(0, 0, 2, &mut payload);
+    TagN::put(0, 0, 1, &mut payload);
+    TagN::put(0, 0, 1, &mut payload);
+    // Witness 2: containerRec(cont_rprj, [2]) -> model_blk -> refs[1]=cont_blk
+    payload.extend_from_slice(cont_rprj.as_bytes());
+    payload.push(2);
+    TagN::put(0, 0, 1, &mut payload);
+    TagN::put(0, 0, 2, &mut payload);
+    // Witness 3: memberProj(mem_proj, [2], idx=0, c1=0)
+    payload.extend_from_slice(mem_proj.as_bytes());
+    payload.push(3);
+    TagN::put(0, 0, 1, &mut payload);
+    TagN::put(0, 0, 2, &mut payload);
+    TagN::put(0, 0, 0, &mut payload);
+    TagN::put(0, 0, 0, &mut payload);
+
+    let mut models = ixon::model_advice::ModelAdvice::default();
+    models.payloads.insert(model_blk.clone(), payload);
+    env.models = Arc::new(models);
+
+    // 3. Standalone recursor keeps its major inductive `IPrj` + block.
+    let solo_ind_blk = Address::hash(b"ch8-solo-ind-blk");
+    let solo_ind_iprj = Address::hash(b"ch8-solo-ind-iprj");
+    let solo_rec = Address::hash(b"ch8-solo-rec");
+    env.store_const(solo_ind_blk.clone(), mk_ax(vec![]));
+    env.store_const(
+      solo_ind_iprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj {
+          idx: 0,
+          block: solo_ind_blk.clone(),
+        }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      solo_rec.clone(),
+      Constant::with_tables(
+        ConstantInfo::Recr(Recursor {
+          k: false,
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          motives: 1,
+          minors: 0,
+          typ: rec_typ,
+          rules: vec![RecursorRule { fields: 0, rhs: Arc::new(Expr::Var(0)) }],
+        }),
+        vec![],
+        vec![solo_ind_iprj.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+
+    // 4. `loadOneEvConstStore` via `NatDiv` role evidence pointing to a `.dPrj`
+    //    proof on a mutual block with a blob and an un-demanded sibling `.dPrj`.
+    let nat_div = Address::hash(b"ch8-nat-div-role");
+    let ev_blob = Address::hash(b"ch8-ev-dprj-blob");
+    let ev_blk = Address::hash(b"ch8-ev-dprj-blk");
+    let ev_dprj = Address::hash(b"ch8-ev-dprj-0");
+    let ev_sibling_dprj = Address::hash(b"ch8-ev-dprj-1");
+    env.store_const(nat_div.clone(), mk_ax(vec![]));
+    env.blobs.insert(ev_blob.clone(), vec![42, 43]);
+    env.store_const(
+      ev_blk.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![
+          MutConst::Defn(Definition {
+            kind: DefKind::Theorem,
+            safety: DefinitionSafety::Safe,
+            asserts: DefAsserts::default(),
+            lvls: 0,
+            typ: Arc::new(Expr::Sort(0)),
+            value: Arc::new(Expr::Nat(0)),
+          }),
+          MutConst::Defn(Definition {
+            kind: DefKind::Theorem,
+            safety: DefinitionSafety::Safe,
+            asserts: DefAsserts::default(),
+            lvls: 0,
+            typ: Arc::new(Expr::Sort(0)),
+            value: Arc::new(Expr::Sort(0)),
+          }),
+        ]),
+        vec![],
+        vec![ev_blob.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      ev_dprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::DPrj(DefinitionProj { idx: 0, block: ev_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      ev_sibling_dprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::DPrj(DefinitionProj { idx: 1, block: ev_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    let role_table = RoleTable {
+      version: 0,
+      bound: vec![(Role::NatDiv, nat_div.clone())],
+      evidence: vec![(Role::NatDiv, vec![Evidence::Proof(ev_dprj.clone())])],
+    };
+    let role_bytes = role_table.to_bytes().unwrap();
+    env.role_binding = Some(ixon::env::RoleBinding {
+      address: Address::hash(&role_bytes),
+      bytes: Arc::from(role_bytes),
+    });
+
+    let base: HashSet<[u8; 32]> = [
+      *d1.as_bytes(),
+      *model_blk.as_bytes(),
+      *solo_rec.as_bytes(),
+      *nat_div.as_bytes(),
+    ]
+    .into_iter()
+    .collect();
+    let (ec, eb) = expand_params_filter(&env, base);
+
+    for (label, addr) in [
+      ("kept dPrj", &d1),
+      ("dPrj parent block", &dprj_blk),
+      ("model recBlock", &rec_blk),
+      ("model advice record", &adv_rec),
+      ("basisRole witness", &basis_ax),
+      ("depPath intermediate", &dep_mid),
+      ("depPath target", &dep_target),
+      ("containerRec iblock", &cont_blk),
+      ("containerRec rPrj", &cont_rprj),
+      ("containerRec external rec block", &ext_rec_blk),
+      ("containerRec major IPrj", &cont_iprj),
+      ("memberProj target", &mem_proj),
+      ("modeled 1-inductive external IPrj", &ext_nested_iprj),
+      ("standalone recursor major IPrj", &solo_ind_iprj),
+      ("standalone recursor major block", &solo_ind_blk),
+      ("NatDiv evidence dPrj", &ev_dprj),
+      ("NatDiv evidence dPrj parent block", &ev_blk),
+    ] {
+      assert!(
+        ec.contains(addr.as_bytes()),
+        "{label} must be retained by expand_params_filter"
+      );
+    }
+    assert!(
+      eb.contains(dprj_blob.as_bytes()),
+      "blob on dPrj parent block must be retained"
+    );
+    assert!(
+      eb.contains(ev_blob.as_bytes()),
+      "blob on NatDiv evidence dPrj parent block must be retained"
+    );
+    assert!(
+      !ec.contains(d2.as_bytes()),
+      "un-demanded sibling DPrj must stay absent (Store.absent = true)"
+    );
+    assert!(
+      !ec.contains(ev_sibling_dprj.as_bytes()),
+      "un-demanded sibling of NatDiv evidence DPrj must stay absent (Store.absent = true)"
+    );
+    assert!(
+      !ec.contains(unrelated.as_bytes()),
+      "unrelated constant must stay pruned"
+    );
+
+    // `pure_verify_static_scope` must also cover channel-7 witness targets
+    // (even when `env.models.deps` is empty) and `NatDiv` evidence proofs.
+    let roles = RoleMaps::extract(&env);
+    let (sc, sb) = pure_verify_static_scope(
+      &env,
+      &roles,
+      &[model_blk.clone(), nat_div.clone()],
+    );
+    for (label, addr) in [
+      ("static scope basisRole witness", &basis_ax),
+      ("static scope containerRec rPrj", &cont_rprj),
+      ("static scope containerRec major IPrj", &cont_iprj),
+      ("static scope NatDiv evidence dPrj", &ev_dprj),
+      ("static scope NatDiv evidence parent block", &ev_blk),
+    ] {
+      assert!(sc.contains(addr.as_bytes()), "{label} must be in static scope");
+    }
+    assert!(sb.contains(ev_blob.as_bytes()));
+    assert!(!sc.contains(ev_sibling_dprj.as_bytes()));
+    assert!(!sc.contains(unrelated.as_bytes()));
+  }
+
+  #[test]
+  fn pinned_ixvm_c_artifact_locates_all_pure_verify_store_handles() {
+    use std::path::{Path, PathBuf};
+
+    let require_pinned = matches!(
+      std::env::var("IX_REQUIRE_PINNED_IXVM_C").ok().as_deref(),
+      Some("1" | "true" | "TRUE")
+    );
+    let explicit = std::env::var("IX_IXVM_COMPILED_ARTIFACT")
+      .ok()
+      .filter(|s| !s.is_empty())
+      .map(PathBuf::from);
+    let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+      .parent()
+      .and_then(Path::parent)
+      .expect("workspace root");
+
+    let artifact_path = if let Some(path) = explicit {
+      assert!(
+        path.is_file(),
+        "IX_IXVM_COMPILED_ARTIFACT points to missing file: {}",
+        path.display()
+      );
+      path
+    } else {
+      let pin_path = workspace_root.join("tools/ixvm-c.pin.json");
+      let pin_text = std::fs::read_to_string(&pin_path).unwrap_or_else(|e| {
+        panic!("failed to read {}: {e}", pin_path.display())
+      });
+      let pin_json: serde_json::Value =
+        serde_json::from_str(&pin_text).expect("valid tools/ixvm-c.pin.json");
+      let pkg_blake3 = pin_json
+        .get("package_blake3")
+        .and_then(serde_json::Value::as_str)
+        .expect("package_blake3 in tools/ixvm-c.pin.json");
+      let staged = workspace_root
+        .join(".lake/aiur")
+        .join(format!("ixvm-c-{pkg_blake3}.ixa"));
+      let fallback = workspace_root.join(".lake/aiur/ixvm-c.ixa");
+      if staged.is_file() {
+        staged
+      } else if fallback.is_file() {
+        fallback
+      } else {
+        assert!(
+          !require_pinned,
+          "IX_REQUIRE_PINNED_IXVM_C=1 but neither {} nor {} exists",
+          staged.display(),
+          fallback.display()
+        );
+        return;
+      }
+    };
+
+    let program = crate::load_program(&artifact_path).unwrap_or_else(|e| {
+      panic!("failed to load {}: {e}", artifact_path.display())
+    });
+    let locator = FinalTrieLocator::locate_verbose(program.checked())
+      .unwrap_or_else(|e| {
+        panic!(
+          "FinalTrieLocator failed on pinned artifact {}: {e}",
+          artifact_path.display()
+        )
+      });
+    assert!(
+      locator.handle_count() >= 1,
+      "expected >=1 KeyTrie handle on {}",
+      artifact_path.display()
+    );
+    assert_eq!(
+      locator.pure_verify_store_handle_count(),
+      3,
+      "pinned compiled IxVM artifact {} must match all 3 PureVerify Store collector handles",
+      artifact_path.display()
+    );
+  }
+
+  #[test]
+  fn nat_op_assumed_roles_closes_demanded_and_store_filters() {
+    use ixon::constant::Axiom;
+    use ixon::expr::Expr;
+
+    // Build minimal dummy constants bound to every Nat op role 41..=55 plus
+    // Nat/Bool/BoolTrue/BoolFalse.
+    let mut env = ixon::Env::default();
+    let roles_to_bind = [
+      Role::Nat,
+      Role::Bool,
+      Role::BoolFalse,
+      Role::BoolTrue,
+      Role::NatPred,
+      Role::NatAdd,
+      Role::NatSub,
+      Role::NatMul,
+      Role::NatPow,
+      Role::NatBeq,
+      Role::NatBle,
+      Role::NatDiv,
+      Role::NatMod,
+      Role::NatGcd,
+      Role::NatLand,
+      Role::NatLor,
+      Role::NatXor,
+      Role::NatShiftLeft,
+      Role::NatShiftRight,
+    ];
+    let mut bound: Vec<(Role, Address)> = Vec::new();
+    let mut addr_by_role: HashMap<Role, Address> = HashMap::new();
+    for (i, &role) in roles_to_bind.iter().enumerate() {
+      let c = Constant {
+        info: ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: i as u64,
+          typ: Expr::sort(0),
+        }),
+        sharing: Vec::new(),
+        refs: Vec::new(),
+        univs: Vec::new(),
+        binders: Vec::new(),
+      };
+      let addr = Address::hash(&[0xB0, role.index()]);
+      env.consts.insert(addr.clone(), LazyConstant::from_constant(c));
+      bound.push((role, addr.clone()));
+      addr_by_role.insert(role, addr);
+    }
+    let role_table = RoleTable { version: 0, bound, evidence: Vec::new() };
+    let role_bytes = role_table.to_bytes().unwrap();
+    env.role_binding = Some(ixon::env::RoleBinding {
+      address: Address::hash(&role_bytes),
+      bytes: std::sync::Arc::from(role_bytes),
+    });
+    let roles = RoleMaps::extract(&env);
+
+    // Every role 41..=55 must have non-empty nat_op_assumed_roles including Nat.
+    for idx in 41u8..=55u8 {
+      let r = Role::from_index(idx).unwrap();
+      let deps = nat_op_assumed_roles(r);
+      assert!(deps.contains(&Role::Nat), "role {r:?} must depend on Role::Nat");
+    }
+
+    // Demanding assumed Role::NatSub must transitively pull Role::NatPred and Role::Nat
+    // into `close_compiled_demanded`, `expand_params_filter`, and `pure_verify_static_scope`.
+    let nat_sub = addr_by_role[&Role::NatSub].clone();
+    let nat_pred = addr_by_role[&Role::NatPred].clone();
+    let nat_ty = addr_by_role[&Role::Nat].clone();
+    let demanded: HashSet<[u8; 32]> =
+      [*nat_sub.as_bytes()].into_iter().collect();
+    let closed = close_compiled_demanded(&env, &roles, &[], &demanded);
+    assert!(closed.contains(nat_pred.as_bytes()));
+    assert!(closed.contains(nat_ty.as_bytes()));
+
+    let (ec, _) = expand_params_filter(&env, demanded.clone());
+    assert!(ec.contains(nat_pred.as_bytes()));
+    assert!(ec.contains(nat_ty.as_bytes()));
+
+    let (sc, _) = pure_verify_static_scope(&env, &roles, &[nat_sub]);
+    assert!(sc.contains(nat_pred.as_bytes()));
+    assert!(sc.contains(nat_ty.as_bytes()));
+
+    // Demanding assumed Role::NatBle must pull Bool, BoolTrue, BoolFalse, Nat.
+    let nat_ble = addr_by_role[&Role::NatBle].clone();
+    let ble_dem: HashSet<[u8; 32]> =
+      [*nat_ble.as_bytes()].into_iter().collect();
+    let ble_closed = close_compiled_demanded(&env, &roles, &[], &ble_dem);
+    for req in [Role::Nat, Role::Bool, Role::BoolTrue, Role::BoolFalse] {
+      assert!(ble_closed.contains(addr_by_role[&req].as_bytes()));
+    }
+  }
+
+  #[test]
+  fn params_fixpoint_closes_overlay_deps_of_promoted_muts_container_refs() {
+    use ixon::{
+      Axiom, Constant, ConstantInfo, Constructor, DefAsserts, DefKind,
+      Definition, Expr, FieldModes, Inductive, InductiveProj, MutConst, Univ,
+    };
+    use std::sync::Arc;
+
+    // Reproduces the Wave 18 Finding 39 completeness edge case:
+    // - `demanded` includes an assumed 1-inductive `.muts` block `ind_blk`.
+    // - `ind_blk.refs` references an assumed `Defn` `alias_def` that was NOT
+    //   demanded on `FinalTrie` and NOT in `overlay_queried`.
+    // - `expand_params_filter` promotes `alias_def` into Channel 2 (so
+    //   `preloadBlockRefsStore` succeeds), flipping `Store.absent` to `false`
+    //   and causing `ClaimVerify` to install `alias_def` during Phase 1.
+    // - Installing `alias_def` queries `prod_iprj` (`∈ overlay_queried`) on
+    //   `acc.trie`, while `unqueried_ax` (`∉ overlay_queried`) is untouched.
+    let env = ixon::Env::default();
+    let unqueried_ax = Address::hash(b"f39-unqueried-ax");
+    let prod_blk = Address::hash(b"f39-prod-blk");
+    let prod_iprj = Address::hash(b"f39-prod-iprj");
+    let alias_def = Address::hash(b"f39-alias-def");
+    let ind_blk = Address::hash(b"f39-ind-blk");
+    let ind_iprj = Address::hash(b"f39-ind-iprj");
+
+    env.store_const(
+      unqueried_ax.clone(),
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    let mk_one_ctor_indc = |refs: Vec<Address>| {
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          typ: Arc::new(Expr::Sort(1)),
+          ctors: vec![Constructor {
+            is_unsafe: false,
+            lvls: 0,
+            cidx: 0,
+            params: 0,
+            fields: 0,
+            field_modes: FieldModes::Inherited,
+            typ: Arc::new(Expr::Rec(0, vec![])),
+          }],
+        })]),
+        vec![],
+        refs,
+        vec![
+          Arc::new(Univ::Zero),
+          Arc::new(Univ::Succ(Arc::new(Univ::Zero))),
+        ],
+      )
+    };
+    env.store_const(prod_blk.clone(), mk_one_ctor_indc(vec![]));
+    env.store_const(
+      prod_iprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: prod_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      alias_def.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Definition,
+          safety: DefinitionSafety::Safe,
+          asserts: DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(1)),
+          value: Arc::new(Expr::App(
+            Arc::new(Expr::Ref(0, vec![])),
+            Arc::new(Expr::Ref(1, vec![])),
+          )),
+        }),
+        vec![],
+        vec![prod_iprj.clone(), unqueried_ax.clone()],
+        vec![
+          Arc::new(Univ::Zero),
+          Arc::new(Univ::Succ(Arc::new(Univ::Zero))),
+        ],
+      ),
+    );
+    env.store_const(ind_blk.clone(), mk_one_ctor_indc(vec![alias_def.clone()]));
+    env.store_const(
+      ind_iprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: ind_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+
+    let demanded = HashSet::from([*ind_iprj.as_bytes()]);
+    let installed: HashSet<[u8; 32]> = [
+      *ind_iprj.as_bytes(),
+      *alias_def.as_bytes(),
+      *prod_iprj.as_bytes(),
+      *unqueried_ax.as_bytes(),
+    ]
+    .into_iter()
+    .collect();
+    let overlay_queried: FxHashSet<[u8; 32]> =
+      [*prod_iprj.as_bytes()].into_iter().collect();
+
+    let needed = close_compiled_demanded_for_params(
+      &env,
+      &RoleMaps::default(),
+      &[],
+      &demanded,
+      |raw| installed.contains(raw),
+      &overlay_queried,
+    );
+    for (label, addr) in [
+      ("ind_iprj", &ind_iprj),
+      ("ind_blk", &ind_blk),
+      ("promoted alias_def", &alias_def),
+      ("overlay-queried prod_iprj", &prod_iprj),
+      ("prod_blk", &prod_blk),
+    ] {
+      assert!(
+        needed.contains(addr.as_bytes()),
+        "{label} must be retained by params/overlay fixpoint"
+      );
+    }
+    assert!(
+      !needed.contains(unqueried_ax.as_bytes()),
+      "unqueried ref on promoted alias_def must stay pruned"
+    );
   }
 }

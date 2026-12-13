@@ -762,6 +762,49 @@ def checkNoAllocAssert (ctx : CheckCtx) (f : Lir.FunId) (raw? : Option RawProg)
     else throw { stage := .rt, code := "assert.no_alloc",
                  message := s!"function {f}: @[no_alloc] violated ({firstViolation ctx true reach})" }
 
+/-! ## `@[no_rc]` / `@[no_alloc]` on the `--bignat` route -/
+
+/-- Whether a statement writes the 32-bit count word of a cell (`[p + 4]`) with anything other
+than the immortal header value the lowering initialises it with. -/
+def stmtWritesCountWord : Lir.Stmt → Bool
+  | .store .w32 { base := some (.v _), index := none, disp := 4 } (.imm w) =>
+    w != UInt64.ofNat Rt.immortalRc
+  | .store .w32 { base := some (.v _), index := none, disp := 4 } (.v _) => true
+  | _ => false
+
+/-- The first function of `reach` that is a runtime procedure of `ctx.lir` (`g ≥ ctx.cfg.size`)
+or writes a count word (`stmtWritesCountWord`), with what it is. -/
+def bigNatRuntimeViolation (ctx : CheckCtx) (reach : List Lir.FunId) : Option String :=
+  match reach.find? (· ≥ ctx.cfg.size) with
+  | some g => some s!"it reaches runtime procedure {g}"
+  | none =>
+    (reach.find? fun g => match ctx.lir.funcs[g]? with
+      | some fn => fn.blocks.any fun blk => blk.body.toList.any stmtWritesCountWord
+      | none => true).map fun g => s!"function {g} writes a reference-count word"
+
+/-- `@[no_rc]` and `@[no_alloc]` on the `--bignat` route. That route has no raw program, so
+`checkNoRc` / `checkNoAlloc` see only `Cfg` count markers: they do not inspect runtime procedures
+(the big-number helpers, which compact limbs and write cell headers, and the embedded array
+procedures) nor LIR stores. A function carrying either assertion is therefore refused, by name and
+with the assertion's code (`assert.no_rc` / `assert.no_alloc`), when its call graph in `ctx.lir`
+reaches any runtime procedure (`g ≥ ctx.cfg.size`) or any function that writes a count word. -/
+def checkBigNatNoRuntime (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts) :
+    Except Err Unit :=
+  ctx.cfg.funList.forM fun (f, fd) =>
+    match (funAsserts asserts fd).alloc with
+    | .unrestricted => pure ()
+    | alloc => do
+      let (name, code) :=
+        if alloc == .noRc then ("@[no_rc]", "assert.no_rc") else ("@[no_alloc]", "assert.no_alloc")
+      let some reach := computeReach ctx.lir f
+        | throw { stage := .rt, code := "assert.reach",
+                  message := s!"function {f}: call-graph reachability failed" }
+      match bigNatRuntimeViolation ctx reach with
+      | none => pure ()
+      | some why =>
+        throw { stage := .rt, code,
+                message := s!"{ctx.funLabel f} {name} refused on --bignat: {why}; this route does not inspect runtime procedures or LIR stores" }
+
 /-- The ownership context `@[in_place]` and `@[unboxed]` are checked against on raw program
 `R`: the plain-RC ownership witness, with `R`'s layout and list layout. -/
 def RawProg.ownCtx (R : RawProg) (rcOwn : RcOwnCtx) : Own.Plain.InPlace.InPlaceOwnCtx :=
@@ -891,6 +934,24 @@ def cfgFunIsTrapStub (cfgSize : Nat) (fd : Cfg.Fun) : Bool :=
     b.body.all fun i => Cfg.Rc.reserved cfgSize i || Cfg.Rc.isEnsureUniqOp cfgSize i
   | _ => false
 
+/-- Refuse every pre-ANF reachable `Lam.Global` carrying non-default `DefAsserts` whose source
+body is inherently `.trap` (a safe `opaque` outside `opaqueByValue`, which the compiler lowers to
+a trap): no compiled body exists for the assertions to be checked on (`assert.trap`). -/
+def checkPreAnfTrapLoop (L : Lam.Program) (asserts : NatMap _root_.Ixon.DefAsserts) :
+    List Lam.GlobalId → Except Err Unit
+  | [] => pure ()
+  | g :: rest => do
+    match L.global? g with
+    | some gd =>
+      match gkeyOrigin? gd.key with
+      | some c =>
+        if (asserts.get? c).getD {} != ({} : _root_.Ixon.DefAsserts) && lamBodyIsTrap gd.body then
+          throw { stage := .rt, code := "assert.trap",
+                  message := s!"constant {c}: definition carrying assertions lowers to .trap (no runnable body)" }
+      | none => pure ()
+    | none => pure ()
+    checkPreAnfTrapLoop L asserts rest
+
 /-- Verify that every pre-ANF reachable `Lam.Global` carrying non-default `DefAsserts`
 or written `@borrowed`/`@unique` contracts still has at least one non-stub surviving
 `Cfg.Fun` in `ctx.cfg.funList` (and no `.trap`-stubbed function) with the same
@@ -937,6 +998,7 @@ def checkPreAnfAsserts (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts
           if cfgFunIsTrapStub ctx.cfg.size fd then (surv, NatSet.insert stub c)
           else (NatSet.insert surv c, stub)
         | none => (surv, stub)) (.leaf, .leaf)
+    checkPreAnfTrapLoop L asserts reach
     checkPreAnfLoop L asserts ctx.writtenOrigins surviving stubbed reach
 
 /-! ## Calls into asserted code across `FirOpt` -/

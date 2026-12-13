@@ -1,8 +1,8 @@
 # Certified Lean-to-Formal-Aiur Compiler (`IxCCAiur`), Single-Source `IxVM` & Multi-Endpoint Compression
 
-Status: Release 0.5.0, 2026-12-07 (single-source compiled `IxVM` is shipped opt-in
-via `--ixvm-compiled`; hand-written `IxVM` remains the default pinned verifier in
-`tools/formal-aiur.keys` — see §6 *Current Verification Status & Scope Boundaries*).
+Release 0.5 uses compiled IxVM-C by default. The handwritten circuit is
+selected with `--ixvm-a`. Both identities are pinned in `tools/formal-aiur.keys`.
+See [claim coverage](claims.md) for the open adapter and composition assumptions.
 
 This document describes the architecture, soundness chain, frontend contract,
 certified optimization passes, single-source `IxCK` → `IxVM::verify_claim` and
@@ -53,7 +53,7 @@ certifying the compiler pipeline itself:
      `plonk::native` + EIP-196/197 `PlonkVerifier.sol`, plus optional `"entry"`,
      `"advice"`, and `"field"` manifest overrides),
    - **256-Byte Groth16 Fermat Demo** (`aiur_backend::groth16` Rust/CUDA/Solidity
-     + `IxCCAiur/Compression/Groth16X86.lean` compiled via certified `IxCC` to a
+     + `IxCCAiur/IxCCAiur/Compression/Groth16X86.lean` compiled via certified `IxCC` to a
      ~215 KiB standalone static Linux x86-64 ELF).
 
 `IxCC` and `IxCK` remain 100% Mathlib-free; `IxCCAiur` sits in its own package
@@ -92,13 +92,13 @@ CI job.
 | Layer | Proved theorems (Lean 4 standard axioms only) |
 |---|---|
 | Front-half compilation & checked-table discharge | `IxCC.Recheck.runFir` (`IxCC.Recheck.sound`, `IxCC.Fir.Proof.*`, `IxCC.Anf.Proof.Spec.*` with `Def.pap`, `IxCC.Src.Relevance.Proof.ModeEq`, `IxCC.Recheck.{ofCert_withTable,frontTableRefines_of_ofCert,runFir_checkedTable,runFir_backward_to_checked_table,allRelTerms_of_check}`, `Compose.{frontTableRefines_of_empty_resolve,frontTableRefines_of_validated_tableCert,typed_circuit_input_structured_sound_firChain_validatedTable_goldilocks,typed_circuit_checked_table_structured_sound_firChain_goldilocks}`) |
-| General certified driver & grounded `ixcc-aiur` | `CertifiedBuild.{generalCertifiedChecks_implies_hyps,groundCheckFront,groundCheckFront_spec}`, `GroundCompose.grounded_driver_frontGrounded_nat_VSet`, `GeneralDriverSound.{generalCertified_big_accepted_nat,generalCertified_big_accepted_nat_firChain,generalCertified_fieldNat_accepted_firChain,generalCertified_big_accepted_grounded_nat_VSet,generalCertified_big_accepted_grounded_nat_firChain_VSet,generalCertified_frontGrounded_big_accepted_nat_firChain_VSet,generalCertified_forward_sq1_to_sq5_VSet,generalCertified_forward_sq1_to_sq5_checkRunSub}` (connecting default fail-closed `ixcc-aiur` certified mode, `Driver.frontGrounded` / `Driver.frontAutoGrounded` with `IxCC.Correct.groundCheck`, `GeneralCertifiedReport`, `Aiur.Optimized.ModulesArtifact`, and `checkStaticHfuel55` into `BigNatClaim`, `GroundCompose`, and `Sq5Forward`) |
+| General certified driver & grounded `ixcc-aiur` | `CertifiedBuild.{generalCertifiedChecks_implies_hyps,groundCheckFront,groundCheckFront_spec}`, `GroundCompose.grounded_driver_frontGrounded_nat_VSet`, `GeneralDriverSound.{generalCertified_big_accepted_nat,generalCertified_big_accepted_nat_firChain,generalCertified_fieldNat_accepted_firChain,generalCertified_big_accepted_grounded_nat_VSet,generalCertified_big_accepted_grounded_nat_firChain_VSet,generalCertified_frontGrounded_big_accepted_nat_firChain_VSet,generalCertified_forward_sq1_to_sq5_VSet,generalCertified_forward_sq1_to_sq5_checkRunSub}` (connecting default fail-closed `ixcc-aiur` certified mode, `Driver.frontGrounded` / `Driver.frontAutoGrounded` with `IxCC.Correct.groundCheck`, `GeneralCertifiedReport`, `Aiur.Optimized.ModulesArtifact`, and `checkStaticHfuel55` into `BigNatClaim`, `GroundCompose`, and `SourceForward`) |
 | Base lowering & gadgets | `Backward.eval_code_sound`, `Gadgets.{pAdd,pSub,pMul,divmod,pDiv,pMod,pPred,pLand,pLor,pXor,pBeq,wDivmod}_sound`, `Compose.accepted_nat_backward`, `Progress.accepted_nat`, `Instance.accepted_nat` |
 | Typed unboxed lowering & peephole | `TypedWorld.{u8ByteSpec_of_check,u32Contracts_of_check}`, `TypedGadgets.U32Contracts.ofCheck`, `Peephole.evalExpr_*_sound`, `TypedBackward.{typedLoweredWorld_of_check_all,typed_backward_sound,typed_circuit_sound,typed_circuit_sound_goldilocks}`, `TypedClaim.{typed_accepted_nat,typed_accepted_enum}` |
 | Certified optimizers | `InlineFuseProof` (sharing-aware inlining, let-flattening, peephole, dead-fn pruning), `PartialEvalProof` (heap-dereferencing partial evaluation), `FieldLowerProof` (native `Field` intrinsic lowering across Goldilocks / BN254 / BLS12-381), `GuessLowerProof` (Tier-2 non-deterministic witnesses) |
 | Compression & IxVM I/O / ABI | `Blake3Spec` (24 standalone `EvalFn` contracts), `WitnessIO.{starkIo_read_channel_sound,kzgIo_read_stream_sound,ixvmIOWorld_of_check,ixvmIOWorld_of_blake3,ixvmIo_read_claim_sound,ixvmIo_read_info_sound,ixvmIo_read_tag_sound,ixvmIo_read_stream_sound,streamToDataByteList_sound,dataByteListToStream_sound,witness_stream_exists,witness_wrapper_sound,witness_wrapper_assertOk_sound}`, `CompressionIntrinsics.{bls12381_emulated_product_bound,bls12381_emulated_reduction_bound,lowerCompressionOps_plain,aliasEntry_sound,aliasEntry_sound_of_check}` |
 | Artifact certificates | `CompiledCert.{Cert,TypedCert,AliasedTypedCert}` (`AliasedTypedCert.{evalFn_alias_of_checkMemo,accepted_assertOk_nat}`) composing `IxCCAiur` with `Aiur.Audit` |
-| Single-source `IxCK` → `IxVM` & 4/4 Frontend E2E | `IxCCAiur.IxVM.{PureVerify,VerifySemantics,AxiomsTreeSemantics,PartitionGlue,CompiledVerifyBridge,CompiledChain,CompiledDriverBridge,CompiledEndToEnd}`, `IxCCAiur.Frontend.CompiledEndToEnd` (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`), and the 202-root `Refine.H3.CompiledIxVMClosureManifest` (`CompiledIxVM128`, `CompiledIxVMAggrE2E`, `CompiledIxVMOuterE2E`, `CompiledIxVMOuterExtract`, `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`, `FrontendOuterE2E`, `FrontendTiling2E2E`, `FrontendMultiHopE2E`, `CompiledIxVMDlcOuterE2E`, `CompiledIxVMDlcWitness`, `CompressWrapMultiHopE2E`, `ShippedCompressWrapMultiHopE2E`, `CompiledIxVMQrom`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`, `CompiledIxVMShippedOuterQrom`, up to `MAX_AIUR_HOPS = 8` — see §6) |
+| Single-source `IxCK` → `IxVM` & 4/4 Frontend E2E | `IxCCAiur.IxVM.{PureVerify,VerifySemantics,AxiomsTreeSemantics,PartitionGlue,CompiledVerifyBridge,CompiledChain,CompiledDriverBridge,CompiledEndToEnd}`, `IxCCAiur.Frontend.CompiledEndToEnd` (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`), and the 398-root `Refine.EndToEnd.CompiledIxVMClosureManifest` (`CompiledIxVM128`, `CompiledIxVMAggrE2E`, `CompiledIxVMOuterE2E`, `CompiledIxVMOuterExtract`, `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`, `FrontendOuterE2E`, `FrontendTiling2E2E`, `FrontendMultiHopE2E`, `CompiledIxVMDlcOuterE2E`, `CompiledIxVMDlcWitness`, `CompressWrapMultiHopE2E`, `ShippedCompressWrapMultiHopE2E`, `CompiledIxVMQrom`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`, `CompiledIxVMShippedOuterQrom`, up to `MAX_AIUR_HOPS = 8` — see §6) |
 | Circuit-level passes | `Aiur.Optimized.{DegreeBudget,Split,Vectorize}`, `Aiur.Tiling.{SingleCircuit,VectorRom,BLS12381}`, `Aiur.Plonk.BLS12381` |
 
 ### Certified-by-default `ixcc-aiur` CLI (`B-3`, `B-5`)
@@ -311,9 +311,50 @@ intrinsics in `Driver.lean` are strictly opt-in via explicit CLI flags:
 
 ## 6. Single-source `IxCK` → `IxVM::verify_claim` circuit
 
-Rather than maintaining a separate hand-written Aiur circuit alongside an
-external multi-layer refinement proof, `IxCCAiur` compiles the certified `IxCK`
-kernel directly to the exact `IxVM::verify_claim` ABI:
+`IxCCAiur` compiles the certified `IxCK` kernel directly to the
+`IxVM::verify_claim` ABI.
+
+### Clocked simulation for the 31 bindings
+
+The six per-chip theorems ending in `_perChip_of_checkLinked` in
+[StreamDriverChecked](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/StreamDriverChecked.lean)
+derive the simulation required by the fused stream driver. Their premise
+`checkLinked l = true` refers to the same linked program returned by the
+compiler. [StreamLinkedSound](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/StreamLinkedSound.lean)
+proves that this check supplies the implementation certificates.
+The driver proofs also use [the build pin](../tools/ixvm-c.pin.json)
+to establish the depth and fuel inequalities at the row cap of `2^39`.
+
+| Functions in the allowlist | What the proof checks |
+| --- | --- |
+| 17 kernel primitives, `byte_crumbs4` and `digest_words_eq` | The wrapper in the unfused program, adapters, layouts and FIR operations. Integer results and string suffixes may retain the caller’s constructor metadata. |
+| `hash_leaf33`, `hash_node65` and `hash_words` | Both fixed inputs use the linked writers, a domain byte and the same Stage A hash. Their clock includes the outer call. |
+| Nine stream readers and writers | The transformed wrapper, including helper calls. A tag read carries the bounds on consumed words. A short read may reconstruct cells with the same keys and contents. |
+
+[CheckIxvmFir.sh](../Scripts/CheckIxvmFir.sh) exports the closure, checks its
+digest and equations against the pin, and runs the certified front end and
+stream linker. The script checks names, arities and parameter indices and
+asks Lean to reduce the emitted FIR bodies against the proof templates.
+The digest writer calls the word writer eight times. The hash proof covers
+the 64-byte loop, stack merge, finalization, compression and round code.
+The input bound keeps the loop's fallback branch unreachable.
+
+The native replay evaluates [checkLinked](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/StreamLinkedCheck.lean)
+on the linked program. It checks the exact binding list, layouts, slots,
+library functions, wrapper bodies and call targets. The controls remove
+a binding, substitute a hash round and reuse a constructor index.
+The per-chip theorems still require the compiler and translator agreement,
+cutover checks, matching export, verification key and fixed trace.
+The CLI does not reconstruct this evidence from an arbitrary accepted proof.
+
+**UTF-8 calls.** Function 910 passes a field bounded by `2^56` to
+`KernelPrim::utf8_encode_prepend`. This range includes the surrogate
+`0xD800`. [StreamUtf8Caller](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/StreamUtf8Caller.lean)
+proves the one-tick simulation for a scalar argument.
+[StreamScalarGuard](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/StreamScalarGuard.lean)
+proves that the checked FIR call sites enforce this restriction.
+The guarded simulation uses the invariant at calls to the encoder and
+retains the existing contracts for the other 30 functions.
 
 ### Out-of-band zero-TCB architecture (`IxCCAiur/IxCCAiur/IxVM/`)
 
@@ -451,8 +492,8 @@ unless `--dev-keys`).
     `verifyElabStxPure`, `verifyElabIxonLitePure`) have zero-`hDepth` 124-bit single-run
     certified soundness, and `verifyElabIxonLitePure` composes into 123-bit
     `Frontend → IxonLite → Compiled IxVM → VSet.{u}` and 4-stage outer STARK E2E theorems.
-  - *202-root `CompiledIxVMClosureManifest` (`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`,
-    `54,518` lines / `54,515` constants, SHA-256 `aa927aaf...`, `[propext, Classical.choice, Quot.sound]` only):*
+  - *398-root `CompiledIxVMClosureManifest` (`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`,
+    `59,792` lines / `59,789` constants, SHA-256 `55bc3105...`, `[propext, Classical.choice, Quot.sound]` only):*
     - **Leaf & Aggregation (`CompiledIxVM128`, `CompiledIxVMAggrE2E`):** 124b single-run / 123b
       two-run `VSet.{u}` `no-False` and 123b arbitrary-depth aggregation PCD (both dynamic-VK
       `handwritten_aggr` and `fixed_ixvm_aggr`) across `sharded_topoOrdered`, Shape-16 `Catalog`,
@@ -466,40 +507,43 @@ unless `--dev-keys`).
       `{multihop, 4hop, 8hop}` up to `MAX_AIUR_HOPS = 8` × 5 modes including transparent,
       pinned-VK `--stark-zk`, and heterogeneous chains), `48` Shape-17/18 outer capstones
       (`CompiledIxVMDlcOuterE2E`), concrete non-vacuous Shape-17 DLC witness backed by
-      `Sq8FibCert` / `K1.fib` (`CompiledIxVMDlcWitness`), and shipped `"ix/compress-wrap/v1\0"`
+      `FibCert` / `K1.fib` (`CompiledIxVMDlcWitness`), and shipped `"ix/compress-wrap/v1\0"`
       statement-root multi-hop 3- & 4-stage E2E across `CompressWrap::verify_root` &
       `FixedHop::verify_root` (`72 + 72` capstones in `CompressWrapMultiHopE2E` plus live
       `outerClaimOkTiling2Checked = true` capstones in `ShippedCompressWrapMultiHopE2E`).
     - **4-Stage Frontend Multi-Hop (`FrontendOuterE2E`, `FrontendTiling2E2E`,
       `FrontendMultiHopE2E`):** `72` constructive bridge-free 4-stage multi-hop capstones in
       `FrontendMultiHopE2E` across all 4 production root shapes up to `MAX_AIUR_HOPS = 8`
-      (`122–123`b transparent, `123`b sum / `121`b max `--stark-zk`), plus `202/202` `RootUse`
-      coverage in `IxCC/IxCCTranslate/Tools/box/RootUse.lean.in`.
+      (`122–123`b transparent, `123`b sum / `121`b max `--stark-zk`), plus `RootUse`
+      coverage in `IxCC/IxCCTranslate/Tools/box/RootUse.lean.in` (over the `398`-root
+      `CompiledIxVMClosureManifest`, `59,789` constants, SHA-256 `55bc3105...`).
     - **Post-Quantum Standard-QRO (`CompiledIxVMQrom`, `CompiledIxVMOuterQrom`,
       `CompiledIxVMFullQrom`):** `40` multi-circuit single-shared-QRO headlines in
       `CompiledIxVMOuterQrom` plus full-stack 4-circuit `Frontend + IxVM + Aggr + EP1`,
       zero-loss `ShardedTopo`, explicit `no-False`, and explicit-chain `k`-hop / `4`-hop /
-      `8`-hop QROM in `CompiledIxVMFullQrom` (`~61.5`b full-cap / `64.0`b `ixvm-2p23` /
+      `8`-hop QROM in `CompiledIxVMFullQrom` (`~61.5`b full-cap / `64.0`b `ixvm-2p23` single-proof,
+      ~60.0b/62.5b 8-hop explicit-chain union in quantum oracle queries,
       `Ep1V6Tiling2{Single,Mixed}Shape` / `Ep1V6OuterRecShape` / `Aggr2p22` concrete
-      ideal-sponge standard-QRO, zero `ChildKnowledgeAfter` quantum rewinding).
+      ideal-sponge standard-QRO; **Single-outer QRO composition for narrow recursion assumes local `ChildKnowledge`**).
   - *Verifier-boundary & runtime audits:* `Scripts/VerifyMultiStark.lean` calls proved
     zero-residual `Ix.Cert.MultiStark.verifyBatchBytesTensorCapped`, `ix verify` runs strict
     `OuterCompact.outerAcceptsStrict` + `1..=8`-hop `outerClaimOkTiling2Checked`, and
     `IxCCAiur.IxVM.RuntimeAudit` enforces zero project `@[extern]` / zero `Blake3.Rust` /
     zero FFI leaks across the compiled-`IxVM` closure.
-- **Explicit remaining scope boundaries & default-switch gate:**
+- **Explicit remaining scope boundaries:**
   - *Recursive composition & QROM boundaries:* multi-hop classical ROM proofs remain conditional
     on `ChildKnowledgeAfter` ([recursion-soundness.md](recursion-soundness.md)); outer-mirror
     discharge into `Pinned.verifyBatchBytesPinned` retains `SampleBound 64` / `SampleBound 256`
     boundaries; QROM bounds target the ideal-sponge standard QRO (not byte-level multi-block
     BLAKE3 squeezing) and use explicit adversary-output hop chains rather than quantum rewinding.
-  - *Key pinning & default selection:* `tools/formal-aiur.keys` currently pins hand-written
-    `IxVM`; no compiled `ixvm-c` pin is committed yet, so `--ixvm-compiled` requires explicit
-    `--ixvm-compiled-digest` / `--ixvm-compiled-vk-digest` pins unless `--dev-keys`.
-  - *Performance & full-corpus GPU parity:* switching compiled `IxVM` to default remains gated
-    on closing the remaining chip-count/performance gap vs. hand-written `IxVM` and passing
-    full-corpus `Init+Std` and `Mathlib` GPU wall-clock and RSS benchmarks with zero
-    compiled-only rejections.
+  - *Key selection.* Compiled IxVM-C is the default. `tools/formal-aiur.keys`
+    pins its package, provenance pin and verifying key, plus the fixed-key
+    aggregator. Use `--ixvm-a` to select the handwritten circuit.
+  - *Performance.* The certified compiler checks every supplied profiling
+    name against the current logical chips before folding aliases. The same
+    guard runs on pin verification. A matching positional label can still
+    refer to different code after a compiler change. Refresh the profile
+    after lowering changes and remeasure the workloads.
 
 ---
 
@@ -567,21 +611,21 @@ completely removed (**0 `.go` files** in the repository):
 
 ### Pure annotated Lean 4 production compression & pairing verifiers
 
-- **`IxCCAiur/Compression/{StarkWire,CompressWrapPure}.lean`**: Complete
+- **`IxCCAiur/IxCCAiur/Compression/{StarkWire,CompressWrapPure}.lean`**: Complete
   full-modulus 64-bit Goldilocks ($p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$)
   Protocol `v6` `CompressWrap` / `CompressGL` verifier (exact keyed BLAKE3
   transcript, batched MMCS frontier sort/merge/fold, AIR + LogUp OOD, multi-arity
   FRI over $\mathbb{F}_{p^3}$, `"ix/compress-wrap/v1\0"` 84-byte statement
   digest, trailing-byte rejection). 61 `#guard`s, 380/380 identical Ixon
   addresses.
-- **`IxCCAiur/Compression/{KzgWire,KzgPackedPure}.lean`**: Single-source
+- **`IxCCAiur/IxCCAiur/Compression/{KzgWire,KzgPackedPure}.lean`**: Single-source
   multi-curve (parameterized by `CurveParams` for both **BN254** and
   **BLS12-381**) packed-SHPLONK KZG verifier (`KzgAlgebra`, `KzgPackedShape`,
   `KzgPcsPacked`, `KzgPackedVerifier`, `CompressBNPacked`,
   `CompressNarrowFixed.stepV1`, `CompressFinalNarrow.verifyAccumulatorV1`
   emitting 18 or 22 affine-u80 words). 104 `#guard`s, 270/270 identical Ixon
   addresses.
-- **`IxCCAiur/Compression/PairingPure.lean`**: Single-source BN254 and
+- **`IxCCAiur/IxCCAiur/Compression/PairingPure.lean`**: Single-source BN254 and
   BLS12-381 optimal Ate 2-pairing `PairingCheck` (`Fp2`/`Fp6`/`Fp12` tower,
   zero-inversion residue-witnessed final exp $f^{q^6 - 1} = c^\lambda$,
   inversion-free Jacobian BLS12 prime-order subgroup check $[x^2]P = -\psi(P)$).
@@ -593,7 +637,7 @@ completely removed (**0 `.go` files** in the repository):
   through witness channels. A release test must verify a fresh aggregate under an
   independently pinned Filecoin verifier bundle.
   [Release regression](../Tests/Fixtures/Compression/PROVENANCE.md#bls12-381-release-regression) ·
-  [Terminal measurement script](../scripts/bls12_381_terminal_measure.sh)
+  [Terminal measurement script](../Scripts/bls12_381_terminal_measure.sh)
 
 #### Reproducing the Filecoin terminal compiler result
 
@@ -607,7 +651,7 @@ mkdir -p "$work"
 lake build ix
 lake -d IxCCAiur build IxCCAiur.Compression.KzgPackedPure ixcc-aiur
 lake -d IxCCAiur env "$PWD/.lake/build/bin/ix" compile --no-build \
-  IxCCAiur/Compression/PairingPure.lean --consts PairingPure.verifyTerminalBLS12381Filecoin \
+  IxCCAiur/IxCCAiur/Compression/PairingPure.lean --consts PairingPure.verifyTerminalBLS12381Filecoin \
   --out "$work/terminal.ixe" --equations-out "$work/equations.json" \
   --circuit-schedule-out "$work/schedule.json" --circuit-guesses-out "$work/guesses.json"
 IxCCAiur/.lake/build/bin/ixcc-aiur "$work/terminal.ixe" \
@@ -635,7 +679,7 @@ inputs rather than a `< 2^56` witness-IO circuit entry; a deployable entry
 also needs to fix the reviewed key and configuration and obtain its private
 inputs from the stage witness channels, leaving only the two statement limbs
 public (for the measured `2^21`-domain direct native-`Fr` BLS12-381 terminal
-pairing PLONK circuit, see `scripts/bls12_381_terminal_measure.sh`).
+pairing PLONK circuit, see `Scripts/bls12_381_terminal_measure.sh`).
 
 ### Fermat's Margin Note 256-Byte Groth16 Demo (Pure Rust + Certified `IxCC` x86-64 ELF)
 
@@ -645,7 +689,7 @@ pairing PLONK circuit, see `scripts/bls12_381_terminal_measure.sh`).
   128-byte compressed proof, plus deterministic `Groth16Verifier.sol` matching
   `contracts/groth16/src/IxGroth16Verifier.sol` (live Foundry EVM verified in
   `195,418` raw / `199,785` facade gas, 9/9 negative controls rejected).
-- **Pure-Lean Certified `IxCC` Standalone x86-64 ELF (`IxCCAiur/Compression/Groth16X86.lean`):**
+- **Pure-Lean Certified `IxCC` Standalone x86-64 ELF (`IxCCAiur/IxCCAiur/Compression/Groth16X86.lean`):**
   0-import pure Lean 4 BN254 Groth16 prover + verifier using certified
   `9 × 29-bit` (`< 2^63`) CIOS Montgomery limbs, full optimal Ate pairing,
   exact final exponentiation, and `G2` subgroup check (34/34 `#guard`s).

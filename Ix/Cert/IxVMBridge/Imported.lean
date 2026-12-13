@@ -113,7 +113,7 @@ theorem soundness_verifyBatchBytes_imported_field_base_tight {vkBytes : ByteArra
             tightBound P.bounds.shards NT N SQ Q W := by
   obtain ⟨hpin, hfloor, _, -, hbs, -, -, -, -⟩ := keyOk_checks hkey
   have hw : key.wireOk = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.2
   have hck : key.check = true := by
     unfold decodeKey at hdec
     split at hdec

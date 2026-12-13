@@ -65,7 +65,7 @@ constexpr int32_t ERROR_ZERO_INVERSE = 1, ERROR_NO_ARM = 2,
                   ERROR_MISSING_LOAD = 14;
 constexpr uint32_t CONSTANT = 0x80000000u;
 constexpr uint32_t EMPTY = 0;
-constexpr int POLY_STACK = 64;
+constexpr int POLY_STACK = 256;
 // Operands and results of byte maps and word hints (at most 16).
 constexpr uint32_t SMALL = 16;
 

@@ -18,20 +18,23 @@ reason given here, not checked by Lean.
 
 ## Summary
 
-No difference yields a soundness break of the deployed circuit: no proof the circuit accepts
-can make it accept a false statement through any of them, by the evidence in the table.
+The table separates proved implications from arguments about differences in
+acceptance. These arguments do not establish a reduction for every accepted proof.
 
 **Release `0.5.0` live verifier & refinement status:**
 - `ix verify` now runs `OuterCompact.outerAcceptsStrict` (`rejectInactivePreprocessed := true`)
-  and `OuterCompact.outerClaimOkTiling2Checked` (`1..=8`-hop `lean-tiling2-v1` via `--outer-vk`,
+  and `OuterCompact.outerClaimOkTiling2Checked` (development `1..=8`-hop `lean-tiling2-v1` via `--outer-vk`,
   `--outer-vk-digest`, `--outer-meta`, `--outer-meta-digest`) live in Lean (`Ix/Cli/BatchVerifierLean.lean`), alongside
-  CertiFRI pinned at `927cad7`.
-- Direct source refinements of all three shipped narrow outer shrinker circuits
+  CertiFRI pinned at `d2ea2677`.
+- Direct source refinements of all three narrow outer shrinker circuits
   (`MultiStark.StarkShrinkNarrow.{recursionProgram,compressWrapProgram,FixedHopKey.program}`) to
   the lenient (`verifyMultiStarkProofPureF`) and strict fuel-64 (`verifyMultiStarkProofPure` /
   `CompressWrapPure.verifyRootBytes`) mirrors are proved in
-  `IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean` and
-  pinned in the 202-root `CompiledIxVMClosureManifest` (`aa927aaf...`).
+  `IxCCAiur/IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean` and
+  recorded in the [compiled theorem closure manifest](../Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt).
+  The strict results retain their fuel and layout conditions. The one-hop
+  `compiled-trace-v1` configurations have release pins. The narrow multi-hop path
+  needs a separate key bundle and has no committed shrinker pins.
 - Rows 7, 8, and 10 below (`proofLayoutOk`, `pcsLayoutOk`, `inputLayoutOk`) are closed as derived
   facts of mirror acceptance and key checks (see [Rows 7, 8 and 10 closed](#rows-7-8-and-10-closed)).
 
@@ -45,7 +48,7 @@ stay explicitly documented:
   property of the key (row 2).
 * **Closed by targeting CertiFRI's weak verifier.** The quotient-domain conjunct of
   `Stark.shapeOk` (row 4) is reachable (traces of `2^29` and `2^30` rows) but completeness-only:
-  CertiFRI (`927cad7`) proves soundness and knowledge soundness for the pinned verifier without it
+  CertiFRI (`d2ea2677`) proves soundness and knowledge soundness for the pinned verifier without it
   (`Profile.verifyBytesPinnedWeak`), and the bridge reaches that verifier
   (`verifyBatchBytesPinnedWeak_of_strictDerived`). An extraction hypothesis stated with
   CertiFRI's weak acceptance holds for children with such traces.
@@ -60,7 +63,7 @@ stay explicitly documented:
 
 | # | Difference (CertiFRI check) | Deployed behaviour | Reachable? | Soundness-relevant? | Evidence | Fix for the compiled mirror |
 |---|---|---|---|---|---|---|
-| 1 | At most one claim per shard (`preambleClaimsOk`, `Admissible.preambleCoveredOk` with `bounds.claims = 1`) | No per-shard bound: `claims_acc` folds every claim of a header (`StarkVerifier.lean:478-485`); the batch's claims are the concatenation of the headers' claims (`batch_claims`, `:1358-1365`) and must equal the claims bytes (`verify_batch_at`, `:1392-1398`) | For a batch alone, yes (`WireBridge.preambleCoveredOk_two_claims`). Not under a deployed consumer: the aggregator takes exactly one claim per child (`aggr_only_claim`, `Aggregation.lean:677-681`), and the root's claims bytes are bound by digest (`CompressWrap.lean:24-38`, `Recursion.lean:27`, `:31`) to the one-claim serialization `ix verify` computes (`Ix/Cli/FormalAggregate.lean:68`, `:137`) | Only for the size of the error term, not for which statement is proved: the shard a claim sits in does not enter the check (one global LogUp sum, `verify_shards` `StarkVerifier.lean:1324-1337`, `:1388`), and every claim is in the claims bytes. In CertiFRI `B.claims` enters only the item counts of the numeric bounds (`itemBound`, `rowItemBound`, `boundsMax`, `CertiFri/Stark/Admissible.lean:202-251`) | **Proved**: `WireBridge.preambleClaimsOk_of_claimsAtMostOne` (`IxCCAiur/Compression/WireBridge/StrictEntry.lean`): mirror acceptance, `decodeKey kb = some k`, `keyOk k` and claims bytes holding no claim or one claim no longer than the key's longest lookup message give `preambleClaimsOk k a.batch.preamble` | `claimsAtMostOneOk` (same file), checked in `verifyRootBytesStrict` |
+| 1 | At most one claim per shard (`preambleClaimsOk`, `Admissible.preambleCoveredOk` with `bounds.claims = 1`) | No per-shard bound: `claims_acc` folds every claim of a header (`StarkVerifier.lean:478-485`); the batch's claims are the concatenation of the headers' claims (`batch_claims`, `:1358-1365`) and must equal the claims bytes (`verify_batch_at`, `:1392-1398`) | For a batch alone, yes (`WireBridge.preambleCoveredOk_two_claims`). Not under a deployed consumer: the aggregator takes exactly one claim per child (`aggr_only_claim`, `Aggregation.lean:677-681`), and the root's claims bytes are bound by digest (`CompressWrap.lean:24-38`, `Recursion.lean:27`, `:31`) to the one-claim serialization `ix verify` computes (`Ix/Cli/FormalAggregate.lean:68`, `:137`) | Only for the size of the error term, not for which statement is proved: the shard a claim sits in does not enter the check (one global LogUp sum, `verify_shards` `StarkVerifier.lean:1324-1337`, `:1388`), and every claim is in the claims bytes. In CertiFRI `B.claims` enters only the item counts of the numeric bounds (`itemBound`, `rowItemBound`, `boundsMax`, `CertiFri/Stark/Admissible.lean:202-251`) | **Proved**: `WireBridge.preambleClaimsOk_of_claimsAtMostOne` (`IxCCAiur/IxCCAiur/Compression/WireBridge/StrictEntry.lean`): mirror acceptance, `decodeKey kb = some k`, `keyOk k` and claims bytes holding no claim or one claim no longer than the key's longest lookup message give `preambleClaimsOk k a.batch.preamble` | `claimsAtMostOneOk` (same file), checked in `verifyRootBytesStrict` |
 | 2 | Claim length `≤ max 3 (maxLookupLen k)` (same check) | No bound: `fingerprint_vals` reads any length (`StarkVerifier.lean:469-476`); the aggregator fixes the child claim's length to `10` (IxVM) or `18` (aggregation) (`Aggregation.lean:719`, `:725`) | Only if the key's longest lookup message is shorter than the claim the consumer pins, a property of the pinned key | No, if the key has a lookup message at least as long as the claim: an Aiur claim is a function-channel message that the entry function's circuit provides, so the honest key has such a lookup. A claim longer than every provided message balances only by a collision of fingerprints (Schwartz–Zippel in the fingerprint challenge, degree the claim length) | **Executed per key**: `KeyBounds.claimLenOk` (`Ix/Cert/MultiStark/KeyBoundsCore.lean`, spec `claimLenOk_spec`); `key-parity bounds` (compiled) finds `maxLookupLen 163` on the IxVM, verifier and aggregation keys computed from the sources, so `claimLenOk` holds at `10` and `18` | Closed for those keys by the per-key check; `claimsAtMostOneOk` in the strict entries checks the same length against `messageLenMax` (`= max 3 (maxLookupLen k)`, `messageLenMax_eq_maxLookupLen`) |
 | 3 | At most `2^16` shards, `2 · 2^16` messages of at most `max 3 (maxLookupLen k)` words (rest of the same check) | `assert_shard_count_ok` (`StarkVerifier.lean:682-690`, `1 ≤ n ≤ 2^16`); `assert_closure_pairs_n` (`:1049-1081`, fewer than `2^16` pairs of 3-word messages) | No | — | **Proved**, as part of `preambleClaimsOk_of_claimsAtMostOne` (from `verifyBatchWithFloor_parts`, `assertClosurePairs_len`, `assertClosurePairs_args`) | none |
 | 4 | Quotient domain `k + log₂ qd ≤ maxLogDegree = 32 − logBlowup` per active circuit (`Stark.shapeOk`, `CertiFri/Stark/Verifier.lean:161`) | Only `k < 32` (`StarkVerifier.lean:427`), `k ≤ 32` (`log_degree_ok`, `:656-664`), and `k + logBlowup ≤ log_gmax ≤ 32` (`heights_fit`, `Pcs.lean:388-394`, `:987-988`); the batch row bound is `2^39` (`at_most_row_bound`, `StarkVerifier.lean:861-865`) | Yes, for traces of `2^29` and `2^30` rows on the source keys (`logBlowup 2`, largest quotient degree `4`) | **Completeness-only.** CertiFRI 04ebc3a proves the pinned soundness and knowledge-soundness theorems, with the same bounds and conclusions, for `Profile.verifyBytesPinnedWeak` (`shapeOkWeak`: `k ≤ maxLogDegree` in place of the quotient-domain bound; `CertiFriProofs/P3/VerifyBytesPinnedWeak.lean`, `VerifyBytesPinnedWeakExtract.lean`) | **Proved**: `WireBridge.verifyBatchBytesPinnedWeak_of_strictDerived` (`StrictDerived.lean`): the strict entry with the weak shape check (`verifyRootBytesStrictDerivedWeak`) gives `Pinned.verifyBatchBytesPinnedWeak` under `decodeKey`, `keyOk` and `programKeyBoundsOk`; the bridge is proved for `shapeOkWith qlog`, every `qlog` | Closed: target the weak verifier; no circuit change needed |
@@ -95,7 +98,7 @@ Each candidate below was traced to a check that stops it.
 
 ## What the compiled mirror must add
 
-`WireBridge.verifyRootBytesStrict` (`IxCCAiur/Compression/WireBridge/StrictEntry.lean`) is the
+`WireBridge.verifyRootBytesStrict` (`IxCCAiur/IxCCAiur/Compression/WireBridge/StrictEntry.lean`) is the
 target. It is the mirror's root verifier, `claimsAtMostOneOk` on the mirror's own decoded claims
 and key, and the remaining runnable checks (`restRunnableB`: `MirrorFixture.fullAtB` without the
 claims bound). `verifyBatchBytesPinned_of_strict` proves that its acceptance, with
@@ -121,7 +124,7 @@ negligible sampling event of row 12.
 
 ## Status after the per-key checks
 
-`WireBridge.verifyBatchBytesPinned_of_strictKeyed` (`IxCCAiur/Compression/WireBridge/StrictKeyed.lean`)
+`WireBridge.verifyBatchBytesPinned_of_strictKeyed` (`IxCCAiur/IxCCAiur/Compression/WireBridge/StrictKeyed.lean`)
 takes, beyond acceptance of `verifyRootBytesStrictKeyed`, only key-level hypotheses: `decodeKey`,
 `Pinned.keyOk` and `FixedTables.programKeyBoundsOk`, which `ix verify`'s key check runs (it is part
 of `programKeyCheck`). Rows 1, 3, 6 and 9 are derived facts; row 2 is a per-key check that holds on
@@ -175,7 +178,7 @@ compiled entry must implement the same input guards.
 The three layout identities are derived facts of the mirror's acceptance and the key checks,
 given CertiFRI's shape check of the shard (a check the deployed circuit performs, row 5):
 
-* `proofLayoutOk_of_root` (`IxCCAiur/Compression/WireBridge/ProofLayoutDerived.lean`);
+* `proofLayoutOk_of_root` (`IxCCAiur/IxCCAiur/Compression/WireBridge/ProofLayoutDerived.lean`);
 * `pcsLayoutOk_shardClaims` (`PcsLayoutDerived.lean`): the mirror absorbs CertiFRI's claimed
   values byte for byte in CertiFRI's order, and its tensor counts are CertiFRI's;
 * `inputLayoutOk_of_root` (`InputLayoutDerived.lean`), which also takes `shardMirrorShapeOk` and

@@ -420,9 +420,10 @@ private def checkCircuitZeroDegrees (c : SysCircuit) (degrees : Array Nat) : Exc
 (`decode_circuit`, `check_compiler_contexts`, `check_quotient_fits`) and `multi-stark/src/system.rs`:
 positive `mainWidth`, preprocessed width/height consistency & power-of-two height with
 `Nat.log2 preprocessedHeight + logBlowup ≤ 32`, lookup group size `1..=8`, topological order +
-`u32` degree recomputation, column/public bounds, zero-root bounds, `checkCompilerContexts`
-(`LookupsPlain` + no `Stage2` reachable from `zeros`), derived `maxConstraintDegree` equality,
-PCS blowup degree budget, and `wireQuotientFits` (with true `.isTransition` degree `1`). -/
+`u32` degree recomputation, column/public bounds, zero-root bounds, `checkCompilerContexts` (`LookupsPlain` + exact `Admissible.constraintsPlainOk`
+requiring every zero root `< plainPrefixLen`, excluding both `Stage2` and `Public` in or before
+`zeros`), derived `maxConstraintDegree` equality, PCS blowup degree budget, and `wireQuotientFits`
+(with true `.isTransition` degree `1`). -/
 def validateSysCircuit (logBlowup : Nat) (c : SysCircuit) : Except String Unit := do
   checkCircuitMeta logBlowup c
   unless checkTopological c.nodes do
@@ -547,6 +548,27 @@ theorem validateSysCircuit_sound {logBlowup : Nat} {c : SysCircuit}
     checkCompilerContexts_implies_checkLookupsPlain hcc,
     checkCompilerContexts_implies_lookupsPlain hcc,
     (respectsBlowupBudget_iff logBlowup c).mp hbb⟩
+
+/-- Every circuit accepted by `validateSysCircuit` satisfies exact
+`Admissible.constraintsPlainOk` (`checkConstraintsPlain c = true`). -/
+theorem validateSysCircuit_constraintsPlain {logBlowup : Nat} {c : SysCircuit}
+    (h : validateSysCircuit logBlowup c = .ok ()) :
+    checkConstraintsPlain c = true := by
+  unfold validateSysCircuit at h
+  obtain ⟨_, _, h1⟩ := except_bind_ok h
+  have htopo : checkTopological c.nodes = true := by
+    cases ht : checkTopological c.nodes with
+    | true => rfl
+    | false =>
+      simp only [ht, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h1
+      cases h1
+  simp only [htopo, ↓reduceIte] at h1
+  obtain ⟨_, _, h2⟩ := except_bind_ok h1
+  obtain ⟨_, _, h3⟩ := except_bind_ok h2
+  obtain ⟨_, _, h4⟩ := except_bind_ok h3
+  obtain ⟨_, hcc, _⟩ := except_bind_ok h4
+  exact checkCompilerContexts_implies_checkConstraintsPlain hcc
 
 /-- Every system accepted by `validateStarkSystemStructural` has a matching canonical `vk_digest`
 and every circuit in it satisfies `Topological`, `LookupsPlain`, and the blowup degree budget. -/

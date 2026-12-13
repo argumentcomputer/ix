@@ -527,12 +527,14 @@ theorem verifyBatchBytesTensorCappedUnpinned_refines_verifyBatchTensor
   · rename_i sys expected batch hsys hcl hb
     dsimp only at h
     split at h
-    · rename_i found hfound
-      simp only [Bool.and_eq_true, unpinnedShardsOk, Bool.or_eq_true] at h
-      exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h.1,
-        h.2.imp (fun h1 => ⟨beq_iff_eq.mp h1.1, h1.2⟩) id,
-        verifyBatchTensorCapped_refines_verifyBatchTensor hfound⟩
     · cases h
+    · split at h
+      · rename_i found hfound
+        simp only [Bool.and_eq_true, unpinnedShardsOk, Bool.or_eq_true] at h
+        exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h.1,
+          h.2.imp (fun h1 => ⟨beq_iff_eq.mp h1.1, h1.2⟩) id,
+          verifyBatchTensorCapped_refines_verifyBatchTensor hfound⟩
+      · cases h
   · cases h
 
 end BatchRefinement

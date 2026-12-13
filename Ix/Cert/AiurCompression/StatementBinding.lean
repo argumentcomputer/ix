@@ -615,6 +615,114 @@ theorem manifestPinned_chain_integrity {sha256 : List UInt8 → List UInt8} {m :
    hm.final_anchors_match.trans hm.outer_anchors_match.symm,
    hm.policy_binds_glKey, hm.policy_binds_narrowKey, hm.final_binds_policy⟩
 
+/-- Curve-parameterized manifest & cross-stage key/policy/anchor pinning invariant
+(`ManifestPinnedFor curve`), generalizing `ManifestPinned` from BN254 (`128`-byte G2 anchors /
+`208`-byte `IXAUKG01` policy) to any `OuterPairingCurve` (including BLS12-381 `192`-byte G2
+anchors / `272`-byte `IXAUKG01` policy). -/
+structure ManifestPinnedFor (curve : OuterPairingCurve) (sha256 : List UInt8 → List UInt8)
+    (m : StageManifest) : Prop where
+  format_ok : m.format = stagesManifestFormat
+  caller_pin_ok : Blake3.Pure.digest m.manifestBytes = m.manifestCallerPin
+  wrapPkg_ok : m.wrapPkg.Pinned sha256
+  wrapLayout_ok : m.wrapLayout.Pinned sha256
+  wrapKey_matches_layout : m.wrapKeyDigest = m.wrapLayoutKeyPin
+  glPkg_ok : m.glPkg.Pinned sha256
+  glKey_ok : m.glKey.Pinned sha256
+  narrowPkg_ok : m.narrowPkg.Pinned sha256
+  narrowPolicy_ok : m.narrowPolicyFile.Pinned sha256
+  narrowKey_ok : m.narrowKey.Pinned sha256
+  terminalPkg_ok : m.terminalPkg.Pinned sha256
+  terminalScs_ok : m.terminalScs.Pinned sha256
+  preparedManifest_ok : m.preparedManifest.Pinned sha256
+  outerVk_ok : m.outerVk.Pinned sha256
+  policy_wf : m.policy.WellFormedFor curve
+  policy_file_matches : m.narrowPolicyFile.bytes = m.policy.encode
+  policy_binds_glKey : m.policy.glKeyDigest = (Blake3.Pure.digest m.glKey.bytes).toList
+  policy_binds_narrowKey : m.policy.narrowKeyDigest = (Blake3.Pure.digest m.narrowKey.bytes).toList
+  final_binds_policy : m.finalPolicyDigestWords = packBytes32ToU32Words m.policy.digest.toList
+  gl_anchors_match : m.glKeyAnchors = m.policy.anchors
+  narrow_anchors_match : m.narrowKeyAnchors = m.policy.anchors
+  final_anchors_match : m.finalAnchors = m.policy.anchors
+  outer_anchors_match : m.outerPairingAnchors = m.policy.anchors
+
+/-- `ManifestPinned` embeds into `ManifestPinnedFor .bn254`. -/
+theorem ManifestPinned.toForBn254 {sha256 : List UInt8 → List UInt8} {m : StageManifest}
+    (hm : ManifestPinned sha256 m) : ManifestPinnedFor .bn254 sha256 m where
+  format_ok := hm.format_ok
+  caller_pin_ok := hm.caller_pin_ok
+  wrapPkg_ok := hm.wrapPkg_ok
+  wrapLayout_ok := hm.wrapLayout_ok
+  wrapKey_matches_layout := hm.wrapKey_matches_layout
+  glPkg_ok := hm.glPkg_ok
+  glKey_ok := hm.glKey_ok
+  narrowPkg_ok := hm.narrowPkg_ok
+  narrowPolicy_ok := hm.narrowPolicy_ok
+  narrowKey_ok := hm.narrowKey_ok
+  terminalPkg_ok := hm.terminalPkg_ok
+  terminalScs_ok := hm.terminalScs_ok
+  preparedManifest_ok := hm.preparedManifest_ok
+  outerVk_ok := hm.outerVk_ok
+  policy_wf := hm.policy_wf
+  policy_file_matches := hm.policy_file_matches
+  policy_binds_glKey := hm.policy_binds_glKey
+  policy_binds_narrowKey := hm.policy_binds_narrowKey
+  final_binds_policy := hm.final_binds_policy
+  gl_anchors_match := hm.gl_anchors_match
+  narrow_anchors_match := hm.narrow_anchors_match
+  final_anchors_match := hm.final_anchors_match
+  outer_anchors_match := hm.outer_anchors_match
+
+/-- `ManifestPinnedFor .bn254` recovers `ManifestPinned`. -/
+theorem ManifestPinnedFor.ofBn254 {sha256 : List UInt8 → List UInt8} {m : StageManifest}
+    (hm : ManifestPinnedFor .bn254 sha256 m) : ManifestPinned sha256 m where
+  format_ok := hm.format_ok
+  caller_pin_ok := hm.caller_pin_ok
+  wrapPkg_ok := hm.wrapPkg_ok
+  wrapLayout_ok := hm.wrapLayout_ok
+  wrapKey_matches_layout := hm.wrapKey_matches_layout
+  glPkg_ok := hm.glPkg_ok
+  glKey_ok := hm.glKey_ok
+  narrowPkg_ok := hm.narrowPkg_ok
+  narrowPolicy_ok := hm.narrowPolicy_ok
+  narrowKey_ok := hm.narrowKey_ok
+  terminalPkg_ok := hm.terminalPkg_ok
+  terminalScs_ok := hm.terminalScs_ok
+  preparedManifest_ok := hm.preparedManifest_ok
+  outerVk_ok := hm.outerVk_ok
+  policy_wf := hm.policy_wf
+  policy_file_matches := hm.policy_file_matches
+  policy_binds_glKey := hm.policy_binds_glKey
+  policy_binds_narrowKey := hm.policy_binds_narrowKey
+  final_binds_policy := hm.final_binds_policy
+  gl_anchors_match := hm.gl_anchors_match
+  narrow_anchors_match := hm.narrow_anchors_match
+  final_anchors_match := hm.final_anchors_match
+  outer_anchors_match := hm.outer_anchors_match
+
+theorem manifestPinned_iff_manifestPinnedFor_bn254 {sha256 : List UInt8 → List UInt8}
+    {m : StageManifest} :
+    ManifestPinned sha256 m ↔ ManifestPinnedFor .bn254 sha256 m :=
+  ⟨ManifestPinned.toForBn254, ManifestPinnedFor.ofBn254⟩
+
+/-- Transitive anchor, policy-length, and key-pin integrity derived from `ManifestPinnedFor`. -/
+theorem manifestPinnedFor_chain_integrity {curve : OuterPairingCurve}
+    {sha256 : List UInt8 → List UInt8} {m : StageManifest}
+    (hm : ManifestPinnedFor curve sha256 m) :
+    m.glKeyAnchors = m.outerPairingAnchors ∧
+    m.narrowKeyAnchors = m.outerPairingAnchors ∧
+    m.finalAnchors = m.outerPairingAnchors ∧
+    m.outerPairingAnchors.length = curve.anchorBytes ∧
+    m.narrowPolicyFile.bytes.length = curve.policyBytes ∧
+    m.policy.glKeyDigest = (Blake3.Pure.digest m.glKey.bytes).toList ∧
+    m.policy.narrowKeyDigest = (Blake3.Pure.digest m.narrowKey.bytes).toList ∧
+    m.finalPolicyDigestWords = packBytes32ToU32Words m.policy.digest.toList :=
+  ⟨hm.gl_anchors_match.trans hm.outer_anchors_match.symm,
+   hm.narrow_anchors_match.trans hm.outer_anchors_match.symm,
+   hm.final_anchors_match.trans hm.outer_anchors_match.symm,
+   hm.outer_anchors_match.symm ▸ hm.policy_wf.1,
+   hm.policy_file_matches ▸ PackedPolicy.encode_length_for hm.policy_wf,
+   hm.policy_binds_glKey, hm.policy_binds_narrowKey, hm.final_binds_policy⟩
+
 /-! ## 5. Deployed `WrapPolicy` & Parameterized `StatementPolicy` Propagation Chain -/
 
 theorem encodeSingleClaimBytes_length (row : List Nat) :

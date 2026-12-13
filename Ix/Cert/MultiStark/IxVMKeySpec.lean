@@ -5,7 +5,7 @@ import Ix.Cert.MultiStark.KeyOfPlanSpec
 
 `formalKeyOfCert_spec`: for a certificate built by `buildExported`, the callable numbering `id`
 it groups by agrees with `callableIndexOf` of its bytecode wherever it succeeds (`buildExported_id`),
-`IxVM.entry` has number `entryIndex`, and the key satisfies `PlanKeyFacts` with `cert.plan`,
+`IxVM_A.entry` has number `entryIndex`, and the key satisfies `PlanKeyFacts` with `cert.plan`,
 which includes the refinement of
 `lowerFullSystem (callableIndexOf _) cert.plan fixedMaps romWidths 2 true 3 .vectorized` by the
 key graph.
@@ -16,7 +16,7 @@ namespace Ix.Cert.MultiStark.FormalKey
 open Aiur Aiur.Execution Aiur.Optimized
 open CertiFri.P3.Wire (Key)
 
-theorem buildIdOf_ok {bc : Bytecode IxVM.F} {x : String} {n : Nat}
+theorem buildIdOf_ok {bc : Bytecode IxVM_A.F} {x : String} {n : Nat}
     (h : buildIdOf bc x = .ok n) : n = callableIndexOf bc x := by
   unfold buildIdOf at h
   split at h
@@ -26,9 +26,9 @@ theorem buildIdOf_ok {bc : Bytecode IxVM.F} {x : String} {n : Nat}
 /-- The callable numbering of a certificate built by `buildExported` is `buildIdOf` of the depth
 bytecode of the execution export. -/
 theorem buildExported_id {groups : List (String × List String)}
-    {id : String → Except String Nat} {cert : IxVM.CompiledCert id}
+    {id : String → Except String Nat} {cert : IxVM_A.CompiledCert id}
     (h : buildExported groups = .ok ⟨id, cert⟩) :
-    ∃ ex, IxVM.source.exportExecution [IxVM.entry] = .ok ex ∧
+    ∃ ex, IxVM_A.source.exportExecution [IxVM_A.entry] = .ok ex ∧
       id = buildIdOf (certBytecode cert ex) := by
   unfold buildExported at h
   simp only [bind, Except.bind] at h
@@ -41,17 +41,17 @@ theorem buildExported_id {groups : List (String × List String)}
 
 /-- **The IxVM key of a certificate built by `buildExported`, and its facts**: the callable
 numbering `id` of the certificate agrees with `callableIndexOf` of the certificate's bytecode
-wherever it succeeds, `IxVM.entry` has number `entryIndex`, the key commits to fixed traces, and the
+wherever it succeeds, `IxVM_A.entry` has number `entryIndex`, the key commits to fixed traces, and the
 key satisfies `PlanKeyFacts`
 with `cert.plan`, the fixed-map metadata and the ROM widths of the bytecode. -/
 theorem formalKeyOfCert_spec {groups : List (String × List String)}
-    {id : String → Except String Nat} {cert : IxVM.CompiledCert id}
-    {ex : Execution.Export IxVM.F} {key : Key}
+    {id : String → Except String Nat} {cert : IxVM_A.CompiledCert id}
+    {ex : Execution.Export IxVM_A.F} {key : Key}
     (hb : buildExported groups = .ok ⟨id, cert⟩)
-    (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
+    (hex : IxVM_A.source.exportExecution [IxVM_A.entry] = .ok ex)
     (hk : formalKeyOfCert cert ex = .ok key) :
     (∀ x n, id x = .ok n → n = callableIndexOf (certBytecode cert ex) x) ∧
-      callableIndexOf (certBytecode cert ex) IxVM.entry = entryIndex ∧
+      callableIndexOf (certBytecode cert ex) IxVM_A.entry = entryIndex ∧
       key.preprocessedCommit.isSome = true ∧
       ∃ fixedMaps, fixedMapsOf (certBytecode cert ex) = .ok fixedMaps ∧
         PlanKeyFacts key cert.plan (callableIndexOf (certBytecode cert ex)) fixedMaps

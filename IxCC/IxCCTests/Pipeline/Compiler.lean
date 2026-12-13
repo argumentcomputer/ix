@@ -946,7 +946,10 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     pass --emit-cert/check-cert (fail-closed unpinned & mismatched --bignat-lib exit 3); \
     --bignat --embed-cert refused by name (Mode 01/02)"
   -- a definition assertion: checked across all modes (--no-opt --shape-only, --shape-only (opt),
-  -- --bignat --no-opt --uncertified, --bignat --uncertified (opt))
+  -- --bignat --no-opt --uncertified, --bignat --uncertified (opt)). `main` applies the identity to a
+  -- constructor and reaches no runtime procedure, so `@[no_alloc]` stays accepted on `--bignat`;
+  -- functions reaching one are refused there (`DefAsserts.checkBigNatNoRuntime`, W18-F50 in
+  -- `Soundness/Run`).
   let (asBytes, asJson) ← assertsCase
   let asIxe := w / "asserts.ixe"
   let asEqs := w / "asserts.equations.json"
@@ -963,7 +966,7 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--bignat", "--opt", "--uncertified",
     "--bignat-lib", bnLibPath.toString, "-o", (w / "asserts.bnopt.o").toString])
   expectEq a code 0 s!"@[no_alloc] main --bignat --opt --uncertified: compile ({msg})"
-  out := out.push "definition assertions: @[no_alloc] main checked and accepted on --shape-only, --opt, \
+  out := out.push "definition assertions: @[no_alloc] main (no runtime procedure reached) checked and accepted on --shape-only, --opt, \
     --bignat, and --bignat --opt"
   -- B. all or nothing, and the exit statuses
   let mOuts := [w / "m.o", w / "m.exe", w / "m.cert", w / "m.sig"]
@@ -972,6 +975,11 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     "--shape-only", "--machine", "--emit-cert", (w / "m.cert").toString, "--signatures", (w / "m.sig").toString])
   expectEq a code 1 s!"fib --exe --machine (one parameter): exit code ({msg})"
   noneLeft "declined after the object was computed" mOuts
+  let mFresh := [w / "m-fresh.o", w / "m-fresh.exe", w / "m-fresh.cert", w / "m-fresh.sig"]
+  let (code, _) ← cliCapture t (["compile"] ++ fib ++ ["-o", (w / "m-fresh.o").toString, "--exe", (w / "m-fresh.exe").toString,
+    "--shape-only", "--machine", "--emit-cert", (w / "m-fresh.cert").toString, "--signatures", (w / "m-fresh.sig").toString])
+  expectEq a code 1 "fib --exe --machine (fresh outputs): exit code"
+  noneLeft "declined with fresh outputs" mFresh
   let uOuts := [w / "u.o", w / "u.cert"]
   stale uOuts
   let (code, _) ← cliCapture t ["compile", (w / "missing.ixe").toString, "--equations", fibEqs,

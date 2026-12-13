@@ -19,14 +19,36 @@ Figures are marked where they are estimates or come from sources that were not
 independently re-checked. Material dated after mid-2026 was gathered by web
 research on 2026-11-25 and is cited in [Sources](#sources).
 
+Classical byte-ROM levels count bits of hashing work, including transcript payload words.
+Counting oracle queries instead gives about 111.5 bits for one inner proof at
+2^16 shards and 122.4–123.8 bits for Endpoint 1, depending on the preset.
+Post-quantum levels count quantum queries to the typed ideal sponge.
+A single verifier call for an aggregate or compact proof covers its circuit
+statement. Deriving the root claim requires separate recursion hypotheses.
+The eight-hop explicit-chain bounds (~60.0 bits full cap, ~62.5 bits under
+the tighter caps) require all proofs to be output and checked. Extraction
+from a single narrow outer proof assumes local `ChildKnowledge` and incurs
+the additional extractor error.
+
+The default full-cap bound is about 61.5–61.7 bits per proof.
+`ix verify --qrom64` accepts only direct, nonrecursive batches meeting the
+key shape, 4,096-shard limit, weighted row budget and 2^23 active and
+preprocessed height caps. The compiled key has 275 circuits and passes
+the updated key-shape test. The tighter theorem still requires the other
+checks on each proof. The flag refuses aggregate and compact proofs.
+
+The honest-verifier zero-knowledge result uses fixed challenges and the
+Lean-model prover. The Rust prover derives salts with keyed BLAKE3 from
+a 32-byte seed and has no proved hiding guarantee.
+
 ## Summary
 
-- **Security level of each endpoint, taking the minimum over its components (updated for Release `0.5.0` pinned Protocol `v6` / `v6-zk`, CertiFRI `927cad7`):**
+- **Security level of each endpoint, taking the minimum over its components (updated for Release `0.5.0` pinned Protocol `v6` / `v6-zk`, CertiFRI `d2ea2677`):**
 
-  | Endpoint | Classical level | Post-Quantum (QROM) | Limited by |
+  | Endpoint | Classical level (bits of hashing work) | Post-Quantum (QROM, quantum oracle queries) | Limited by |
   |---|---|---|---|
-  | Transparent Native STARK (`--stark`, pinned `v6`, 1–8 hops) | **124 bits** byte-ROM on outer circuit (`OuterCompact.outerAcceptsStrict`, `outerVerify_sound`; `127.71b` ideal-sponge hash ceiling); **123 bits** constructive 1–8-hop E2E under `ChildKnowledgeAfter` | **~61.7 bits** unconditional full-cap / **64.0 bits** (`≤ 2^23`) concrete ideal-sponge standard-QRO (`Release05.SecurityAudit`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`) | 256-bit digest (classical); `ε_rbr ≤ (3/4)/2^133` over `Fp^3` + ideal-sponge QRO (PQ; ~85b BHT on BLAKE3-256) |
-  | Hiding Native STARK (`--stark-zk`, `v6-zk`, 1–8 hops) | **123.7 bits** / **123 bits** byte-ROM on outer circuit (`OuterCompact.outerVerify_zk_sound_*`, composed constructively across 1–8-hop E2E under `ChildKnowledgeAfter`); Lean-model ROM HVZK (no hiding proof on Rust prover) | **~61.7b / 61.5b** full-cap (`outerCompactZk_outerZkKeyCheck{,PinnedVk}_stdQro*`) and **64.0b** (`≤ 2^21/23/18`, `stdQro64_verifySingleMultiZk_*`) ideal-sponge standard-QRO on the **1-shard outer compact verifier** (multi-shard `v6-zk` rejected; multi-circuit QRO is transparent-only) | 256-bit digest + hiding PCS bounds (classical); 1-shard ideal-sponge QRO (PQ) |
+  | Transparent Native STARK (`--stark`, pinned `v6`, default `ULTRA_COMPACT_400KB_ZK` + 1-hop `compiled-trace-v1`, 1–8 hops) | **124 bits** byte-ROM on outer circuit (`OuterCompact.outerAcceptsStrict`, `outerVerify_sound`; `127.71b` ideal-sponge hash ceiling); **123 bits** constructive 1–8-hop E2E under `ChildKnowledgeAfter` | **~61.5 bits** unconditional full-cap / **64.0 bits under separate shape and height gates** (`≤ 2^23` concrete single-proof), **~60.0 bits / ~62.5 bits** (8-hop explicit-chain union) ideal-sponge standard-QRO (`Ix.Cert.Security.SecurityAudit`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`; **no unconditional quantum extractor for hidden inner proofs**) | 256-bit digest (classical); full-cap field-balance `ε_rbr ≤ (3/4)/2^128` over `Fp^3` + ideal-sponge QRO (PQ; ~85b BHT on BLAKE3-256) |
+  | Hiding Native STARK (`--stark-zk`, `v6-zk`, 1–8 hops) | **123.7 bits** / **123 bits** byte-ROM on outer circuit (`OuterCompact.outerVerify_zk_sound_*`, composed constructively across 1–8-hop E2E under `ChildKnowledgeAfter`); Lean-model ROM HVZK (no hiding proof on Rust prover) | **~61.5b** full-cap (`outerCompactZk_outerZkKeyCheck{,PinnedVk}_stdQro*`) and **64.0b** (`≤ 2^21/23/18`, `stdQro64_verifySingleMultiZk_*`) ideal-sponge standard-QRO on the **1-shard outer compact verifier** (multi-shard `v6-zk` rejected; explicit-witness `CompiledIxVMShippedOuterQrom`, no unconditional quantum extractor for hidden inner proofs) | 256-bit digest + hiding PCS bounds (classical); 1-shard ideal-sponge QRO (PQ) |
   | BLS12-381 KZG (`ix legacy`) | about 113.4 bits | **0 bits** (Shor) | Cheon's attack on the Filecoin `challenge_19` setup |
   | BN254 KZG (`ix legacy`) | about 100 bits | **0 bits** (Shor) | field sieve (exTNFS) on the pairing target group |
 
@@ -346,7 +368,7 @@ months:
 None of this is implemented. The 64-byte BLAKE2b-512 profile is a Lean
 specification; no prover or verifier uses it.
 
-## Other findings on `jcb/ixcc`
+## Historical findings on `jcb/ixcc` before the 0.5 fixes
 
 ### Defaults and labels
 
@@ -362,7 +384,7 @@ specification; no prover or verifier uses it.
   own Cheon row gives 113.44. The CLI help for `--bls12-381` repeats
   "~126–128b". The headline should be the minimum.
 - **Stale CertiFRI revision in the docs.** `docs/stark-parameters.md` cites
-  CertiFRI `e815d47` throughout; the pin is `4f563b7`, which adds the
+  CertiFRI `e815d47` throughout; the pin at review time was `4f563b7`, which adds the
   Johnson-regime tensor STARK theorems. The doc understates what is proved.
 
 ### How the levels combine
@@ -396,16 +418,16 @@ In Ix, the Lean verifier model is proved to refine CertiFRI's tensor batch
 verifier under two explicit residual hypotheses, C1 (`shapeOk`) and C6 (the
 opening check) (`Ix/Cert/MultiStark/VerifierRefinement`).
 
-### Release `0.5.0` Resolution of the Gaps Above
+### Scope of the release 0.5 results
 
-Release `0.5.0` (`CertiFRI` `927cad7`, **78-root** `Ix/Cert/Release05/{SecurityAudit,ClosureManifest}.lean` [`5,938` constants, `3c6571ba...`], **202-root** `IxCCAiur/Compression/Refine/H3/CompiledIxVMClosureManifest.lean` [`54,515` constants, `aa927aaf...`], `Ix/Cert/MultiStark/OuterCompact.lean`, and `Ix/Cert/MultiStark/PinnedProductionVerifier.lean`) resolves gaps 1–6 below for shipped Protocol `v6` + Stage-1 pinning and Endpoint 1 (`--stark` / `--stark-zk`):
+Release `0.5.0` (`CertiFRI` `d2ea2677`, **121-root** `Ix/Cert/Security/{SecurityAudit,GuardedField,GuardedCounts,GuardedArity,GuardedPerChannel,ClosureManifest}.lean` [`11,374` constants, `47197fbc...`], **466-root** `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` [`59,789` constants, `55bc3105...`], `Ix/Cert/MultiStark/OuterCompact.lean`, and `Ix/Cert/MultiStark/PinnedProductionVerifier.lean`) has the following results and limitations for Protocol `v6` + Stage-1 pinning and Endpoint 1 (`--stark` / `--stark-zk`):
 
-1. **Multi-shard Johnson-regime integer LogUp balance is proved** via mandatory Stage-1 pinning (`stage_1_pinning = 1`) at tightened `ε_rbr ≤ (3/4)/2^133` for both inner binary `v6` (`(2, 128, 0, 20)`, `L = 7`) and transparent EP1 `compact400KBBalanced` (`(4, 58, 0, 28)`, 8-ary, `L = 13`).
-2. **Concrete system-size, degree, tensor-challenge-cap, and `< p` balance ceilings are kernel-discharged** across `ixvm-2p23` (64 & 4,096 shards), `aggr-2p22` (16 shards), `rec-2p22` (1 shard), and `ep1-v6-hop4` (1 shard, 8-ary) in `Ix/Cert/Release05/SecurityAudit.lean` (zero `native_decide`, strictly `[propext, Classical.choice, Quot.sound]`).
-3. **End-to-end Endpoint 1 shrinker soundness theorems are proved and wired live:** `OuterCompact.outerAcceptsStrict` (`rejectInactivePreprocessed := true`) and `OuterCompact.outerClaimOkTiling2Checked` (`1..=8`-hop `lean-tiling2-v1`) run live in `ix verify`, backed by 124b transparent (`OuterCompact.outerVerify_sound`) and 123.7b/123b hiding (`OuterCompact.outerVerify_zk_sound_*`) classical byte-ROM theorems, direct narrow refinements of all three shipped outer circuits (`StarkShrinkNarrow{,CompressWrap,FixedHop}Refines`), and complete constructive bridge-free 3-stage & 4-stage multi-hop E2E matrices (`CompiledIxVMOuterE2E`, `ConstructiveMultiHopAllShapesE2E`, `FrontendMultiHopE2E`, `CompressWrapMultiHopE2E`, `CompiledIxVMDlcWitness`) across all four production root shapes under `ChildKnowledgeAfter`.
-4. **Pure-Lean `ix verify` and `IxCC` standalone EP1 ELF close the verifier-model gap on verified paths:** `ix verify --ixvm-vk / --aggr-vk` executes `CertiFri.Stark.Profile.verifyBytesPinned` directly with zero Mathlib and zero Rust FFI (including pure-Lean external VK checks), and `IxCC` compiles a standalone certified EP1 STARK verifier x86-64 ELF (`983 KiB` core, `34.76 ms` median live Linux `stdin` verification, `0` native externs, `ixcc check-cert --stdin`).
-5. **Unconditional ideal-sponge post-quantum standard-QRO soundness is machine-checked** (Zhandry compressed oracle + standard-QRO equivalence, zero custom axioms): `~61.7b` full-cap (`Pinned.keyOk` / `OuterCompact.outer{,Zk}KeyCheck{,PinnedVk}`) and `64.0b` (`≤ 2^23` concrete inner/EP1; `≤ 2^21/23/18` 1-shard hiding outer compact) in `Release05.SecurityAudit`, plus multi-circuit, 4-circuit `Frontend+IxVM+Aggr+EP1`, zero-loss `ShardedTopo`, and explicit-chain `k`/4/8-hop transparent QRO in `CompiledIxVMOuterQrom` and `CompiledIxVMFullQrom`.
-6. **Remaining honest scope boundaries:** 32-byte `BLAKE3-256` is hash-limited at `127.71b` classical (never `128.0b`) and `~84–85b` BHT QROM (`Goldilocks^3` `< 100b` QROM); QROM theorems hold in the concrete finite ideal-sponge + Merkle standard QRO under pre-adversary honest classical keygen (not yet lifted to multi-block byte-level BLAKE3 QROM), with explicit-witness multi-hop/multi-circuit extraction (no quantum rewinding / hidden-inner `ChildKnowledgeAfter`); classical ROM recursion rests on `ChildKnowledgeAfter`; hiding `--stark-zk` ROM HVZK is proved on CertiFRI's Lean model only (no hiding proof on the Rust prover), and multi-circuit QRO composition is transparent-only; legacy pairing Endpoints 2 & 3 (`0b` PQ, `~113.4b` / `~100b` classical) are grouped under `ix legacy` and refused without `--allow-legacy`; Rust provers/verifiers and Solidity verifiers remain differential/CI-tested rather than extracted from Lean.
+1. **Inner multi-shard LogUp.** Stage-1 pinning gives field balance at `ε_rbr ≤ (3/4)/2^128` (`θ = 569/1024`, `L = 5`). Linked programs use the checked lookup-row budget to recover integer memo counts. Fixed-trace batches passing the full `verifyBatchBytesPinnedWithLogDeg23` shape, degree, shard and row checks get `ε_rbr ≤ (3/4)/2^133` (`θ = 553/1024`, `L = 7`) via `guardedField_soundness_133`. Compact EP1 uses an unpinned single shard at `ε_rbr ≤ (3/4)/2^128` for all presets (compact default, balanced and fast).
+2. **Shape bounds.** The numerical ceilings in `Ix/Cert/Security/SecurityAudit.lean` apply to systems meeting the stated bounds. Both pinned compiled keys fail the generic integer-balance check. Run [CheckPinnedProfile.sh](../Scripts/CheckPinnedProfile.sh) to reproduce the distinction.
+3. **Endpoint 1.** Strict outer verification checks fixed-table activity and public claims. The transparent and hiding verifier results cover about 124 and 123.7 bits of classical hashing work respectively under their key and fixed-root assumptions. The six published shrinker keys cover one-hop `compiled-trace-v1` proofs. The separate narrow-circuit refinements do not instantiate a shipped tiling ladder. Establishing an aggregate's root claim still requires the corresponding witness tree or extraction premises, child knowledge, and the compiled leaf simulation.
+4. **Pure Lean verification.** With `--ixvm-vk` or `--aggr-vk`, Lean decides batch verification. The caller supplies the key and this path omits the program's fixed-trace check. The [Route D checker](../IxCC/docs/ep1-bridge.md) covers the separate balanced EP1 ELF under external key and claim checks.
+5. **Single-verifier ideal-sponge post-quantum standard-QRO soundness is machine-checked** (Zhandry compressed oracle + standard-QRO equivalence, zero custom axioms, in quantum oracle queries): `~61.5b` full-cap (`Pinned.keyOk` / `OuterCompact.outer{,Zk}KeyCheck{,PinnedVk}`) and `64.0b` (`≤ 2^23` concrete inner/EP1; `≤ 2^21/23/18` 1-shard hiding outer compact) single-proof in `Ix.Cert.Security.SecurityAudit`, plus ~60.0b/62.5b 8-hop explicit-chain union / 4-circuit `Frontend+IxVM+Aggr+EP1` / zero-loss `ShardedTopo` transparent QRO in `CompiledIxVMOuterQrom` and `CompiledIxVMFullQrom` (**Single-outer QRO composition for narrow recursion assumes local `ChildKnowledge`**).
+6. **Remaining honest scope boundaries:** 32-byte `BLAKE3-256` is hash-limited at `127.71b` classical hashing work (never `128.0b`) and `~84–85b` BHT QROM (`Goldilocks^3` `< 100b` QROM); QROM theorems hold in the concrete finite ideal-sponge + Merkle standard QRO under pre-adversary honest classical keygen (not yet lifted to multi-block byte-level BLAKE3 QROM), with explicit-witness multi-hop/multi-circuit extraction (no unconditional quantum extractor for hidden inner proofs); classical ROM recursion rests on `ChildKnowledgeAfter`; hiding `--stark-zk` ROM HVZK is proved on CertiFRI's Lean model only (no hiding proof on the Rust prover), and multi-circuit QRO composition is transparent-only; legacy pairing Endpoints 2 & 3 (`0b` PQ, `~113.4b` / `~100b` classical) are grouped under `ix legacy` and refused without `--allow-legacy`; Rust provers/verifiers, the 31 hand-bound chip specs, and Solidity verifiers remain differential/CI-tested rather than extracted from Lean.
 
 ### Remaining gaps (historical `jcb/ixcc` baseline before Release `0.5`)
 
@@ -465,7 +487,7 @@ Each such assumption has a non-vacuity and a refutability lemma: it holds with
 error `1` for every class and with error `0` for its honest provers, and with
 the class of all adversaries and an error below `1` it fails as soon as one
 accepted proof without a witness exists (`not_knowledgeSoundAgainst_alwaysAccept`
-for the never-reject verifier; `IxCCAiur/Compression/ChainModels.lean` for each
+for the never-reject verifier; `IxCCAiur/IxCCAiur/Compression/ChainModels.lean` for each
 chain assumption). `Blake3CollisionResistant` with the class of all adversaries
 is false outright, because a collision exists
 (`ChainAudit.not_blake3CollisionResistant_all`).
@@ -495,8 +517,8 @@ modules still use it. It does not describe the shipped code.
 |---|---|---|---|
 | `PlonkBsb22KnowledgeSound` | `TerminalRelation.lean` | a wire assignment satisfying the pinned SCS on `terminalPublics S` | heuristic assumption about the native verifier with its concrete SHA-256, against an adversary class `𝒜` with error `ε`; AGM over the BN254 setup of the terminal's degree; setup with at least one honest contributor |
 | `QDlogHard` | `Ix/Cert/Crypto/KzgAgm.lean` | nothing; this is the hardness of finding `τ` from the published setup | `q`-DLOG for the setup degree |
-| `OptimalAteBilinearBN254`, `OptimalAteBilinearBLS12381` | `IxCCAiur/Compression/PairingBilinear.lean` | nothing; see below | bilinearity of the executable reduced optimal Ate map in the `G1` argument, and the nonvanishing of its Miller value |
-| `HonestAnchors` | `IxCCAiur/Compression/ShplonkAgm.lean` | nothing; see below | `e(P, [τ]₂) = e(P, [1]₂)^τ` and `e(G, [1]₂) ≠ 1` for the pinned anchors |
+| `OptimalAteBilinearBN254`, `OptimalAteBilinearBLS12381` | `IxCCAiur/IxCCAiur/Compression/PairingBilinear.lean` | nothing; see below | bilinearity of the executable reduced optimal Ate map in the `G1` argument, and the nonvanishing of its Miller value |
+| `HonestAnchors` | `IxCCAiur/IxCCAiur/Compression/ShplonkAgm.lean` | nothing; see below | `e(P, [τ]₂) = e(P, [1]₂)^τ` and `e(G, [1]₂) ≠ 1` for the pinned anchors |
 
 The two pairing residuals need the divisor of the Miller function and Weil
 reciprocity, which are not in Mathlib.
@@ -533,7 +555,7 @@ circuit witness is not proved.
   accepted pairing check gives `e(P₀, Q₀) · e(P₁, Q₁) = 1` for the executable
   pairing. They do not use the bilinearity residual.
 
-**Transcript** (`IxCCAiur/Compression/PlonkTranscript.lean`):
+**Transcript** (`IxCCAiur/IxCCAiur/Compression/PlonkTranscript.lean`):
 
 - The Fiat–Shamir transcript is defined byte for byte.
 - Each challenge input is proved injective in what it hashes, with chained
@@ -570,7 +592,7 @@ challenge.
 
 ### End-to-end run-indexed chain
 
-`IxCCAiur/Compression/RunChain.lean` and `RunChainBls.lean` compose the shipped
+`IxCCAiur/IxCCAiur/Compression/RunChain.lean` and `RunChainBls.lean` compose the shipped
 `verify_v1` terminal with the stage chain down to the root aggregation
 statement.
 
@@ -664,7 +686,7 @@ What this means:
   the two-layer policy also from `Stage21KnowledgeSound`.
 
 **Down to the IxVM leaves.**
-`IxCCAiur/Compression/PipelineConsumer.lean` composes the chain up to the root
+`IxCCAiur/IxCCAiur/Compression/PipelineConsumer.lean` composes the chain up to the root
 (`l3_run_chain_to_root_sound_*`) with the root step that exposes the
 aggregation children (`RootChildrenKnowledgeSound`) and the recursive-composition
 assumption for the IxVM children (`KnowledgeSoundAgainst (ksLeaf … (ChildAcceptedInCircuit dV dA))`,
@@ -708,7 +730,7 @@ headline theorems, audit roots or manifest roots.
 ### Finding: vacuous escape clauses
 
 `L3IxccCompiledEscapeBN254` and `L3IxccCompiledEscapeBLS12381`
-(`IxCCAiur/Compression/EndToEndChain.lean`) contain the disjunct "some BLAKE3
+(`IxCCAiur/IxCCAiur/Compression/EndToEndChain.lean`) contain the disjunct "some BLAKE3
 collision exists". A BLAKE3 collision exists by pigeonhole
 (`exists_blake3Collision`). So the escape holds unconditionally, and the chain
 theorems `l3_ixcc_compiled_chain_sound_*` that conclude "escape or soundness"
@@ -733,7 +755,7 @@ events of the experiment. The binding lemmas below are stated that way:
   run `Bn254AiurRun acc gaps` (the stage executions extracted from the outer
   witness); `Bn254AiurRun.nonempty` shows runs exist. The theorem using it,
   `aiur_compression_l3_bn254_sound`, is superseded (see above).
-- `IxCCAiur/Compression/EndToEndChain.lean`: `L3LoweredStarkEscapeBN254` is
+- `IxCCAiur/IxCCAiur/Compression/EndToEndChain.lean`: `L3LoweredStarkEscapeBN254` is
   indexed by a run `L3LoweredStarkRunBN254 acc ch` in the same way;
   `L3LoweredStarkRunBN254.nonempty` shows runs exist. The theorem using it,
   `l3_loweredStark_chain_sound_bn254`, is superseded (see above).

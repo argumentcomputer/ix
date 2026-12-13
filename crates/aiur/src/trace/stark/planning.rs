@@ -16,16 +16,218 @@ pub enum RetentionPolicy {
 }
 
 /// Committed cells (stage-one, stage-two and quotient columns over padded
-/// rows) per trace shard that a CUDA prover plans to unless told otherwise
-/// (override with `AIUR_TRACE_SHARD_MAX_CELLS`; 1.5e9 matches CLI help & docs
-/// and leaves headroom for Mathlib and 32–96 GiB hosts without OOM).
+/// rows) per trace shard that a CUDA prover plans to on 90–140 GiB GPUs
+/// (such as 96 GiB Blackwell cards, where `ix_aggr` joins approach the VRAM
+/// budget at 1.5e9) unless told otherwise via `AIUR_TRACE_SHARD_MAX_CELLS`.
 pub const DEFAULT_DEVICE_CELLS: u64 = 1_500_000_000;
+
+/// Committed-cell cap per trace shard used on GPUs with less than
+/// [`MEDIUM_VRAM_THRESHOLD_BYTES`] total VRAM (e.g. 80 GiB H100 / A100 or
+/// 48 GiB cards), keeping every shard resident without exhausting VRAM.
+pub const COMPACT_VRAM_DEVICE_CELLS: u64 = 1_000_000_000;
+
+/// Minimum total device VRAM (90 GiB) required to use [`DEFAULT_DEVICE_CELLS`]
+/// instead of [`COMPACT_VRAM_DEVICE_CELLS`].
+pub const MEDIUM_VRAM_THRESHOLD_BYTES: u64 = 90 << 30;
+
+/// Committed-cell cap per trace shard used on GPUs with at least
+/// [`LARGE_VRAM_THRESHOLD_BYTES`] total VRAM (e.g. H200 / B200).
+pub const LARGE_VRAM_DEVICE_CELLS: u64 = 2_000_000_000;
+
+/// Minimum total device VRAM (140 GiB) required to raise the default shard
+/// cell budget from [`DEFAULT_DEVICE_CELLS`] to [`LARGE_VRAM_DEVICE_CELLS`].
+pub const LARGE_VRAM_THRESHOLD_BYTES: u64 = 140 << 30;
+
+/// Minimum total device VRAM (64 GiB) required to default `multi-stark` CUDA
+/// LDE storage to `Stored` when `MULTI_STARK_LDE_STORAGE` is unset.
+pub const STORED_LDE_MIN_VRAM_BYTES: u64 = 64 << 30;
+
+/// Minimum total host RAM (128 GiB) required to default `multi-stark` CUDA
+/// LDE storage to `Stored` when `MULTI_STARK_LDE_STORAGE` is unset.
+pub const STORED_LDE_MIN_HOST_RAM_BYTES: u64 = 128 << 30;
+
+/// Default committed-cell cap for a CUDA device with `total_vram_bytes` of
+/// memory:
+/// - `>= 140 GiB`: [`LARGE_VRAM_DEVICE_CELLS`] (2.0e9)
+/// - `90..140 GiB` (or unknown): [`DEFAULT_DEVICE_CELLS`] (1.5e9)
+/// - `< 90 GiB`: [`COMPACT_VRAM_DEVICE_CELLS`] (1.0e9)
+pub const fn default_device_cells_for_vram(
+  total_vram_bytes: Option<u64>,
+) -> u64 {
+  match total_vram_bytes {
+    Some(bytes) if bytes >= LARGE_VRAM_THRESHOLD_BYTES => {
+      LARGE_VRAM_DEVICE_CELLS
+    },
+    Some(bytes) if bytes < MEDIUM_VRAM_THRESHOLD_BYTES => {
+      COMPACT_VRAM_DEVICE_CELLS
+    },
+    _ => DEFAULT_DEVICE_CELLS,
+  }
+}
+
+/// Whether a cell-bounded CUDA prover with `total_vram_bytes` on a host with
+/// `total_host_ram_bytes` should default to `LdeStorage::Stored` when
+/// `MULTI_STARK_LDE_STORAGE` is unset and disk spilling is disabled.
+///
+/// Under `LdeStorage::Auto`, `multi-stark` falls back to CPU trace
+/// materialization and LDE recomputation whenever `!keep_traces` coincides
+/// with `lde_bytes > available_host_ram / 4`. When concurrent execution lanes
+/// hold 60–80% of host RAM, that check fires falsely even though
+/// `construct_bounded` keeps every LDE resident in GPU VRAM with zero host
+/// spills; defaulting to `Stored` on large-VRAM, large-RAM hosts avoids that
+/// recompute cliff while preserving explicit `MULTI_STARK_LDE_STORAGE`
+/// overrides.
+pub const fn should_default_stored_lde_storage(
+  total_vram_bytes: Option<u64>,
+  total_host_ram_bytes: Option<u64>,
+) -> bool {
+  matches!(
+    (total_vram_bytes, total_host_ram_bytes),
+    (Some(vram), Some(ram))
+      if vram >= STORED_LDE_MIN_VRAM_BYTES
+        && ram >= STORED_LDE_MIN_HOST_RAM_BYTES
+  )
+}
 
 /// Rows per circuit per trace shard that a cell-bounded plan stays within
 /// unless `max_rows` says otherwise. Of two layouts with the same committed
 /// cells, the taller one proves slower: on an RTX PRO 6000, Init claim shards
 /// of 1.5e9 cells took 30–32 s at 2^23 rows and 34.5–36 s at 2^24.
 pub const DEFAULT_DEVICE_ROWS: usize = 1 << 23;
+
+/// Default VRAM reserve (8 GiB, capped at 1/8 of total VRAM on smaller GPUs)
+/// deducted from total device memory by `gpu::memory_budget` when
+/// `MULTI_STARK_CUDA_MIN_FREE_BYTES` is unset. Covers CUDA driver/context
+/// overhead, stream memory-pool warmup, and allocation page rounding so plans
+/// never target 100% of physical VRAM.
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(super) const DEFAULT_CUDA_MEMORY_RESERVE_BYTES: u64 = 8 << 30;
+
+/// Computes the plannable VRAM budget from `total` device bytes and an
+/// optional explicit reserve (`MULTI_STARK_CUDA_MIN_FREE_BYTES`).
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(super) fn cuda_memory_budget_from_total(
+  total: u64,
+  reserve_override: Option<u64>,
+) -> u64 {
+  let reserve = reserve_override
+    .unwrap_or_else(|| DEFAULT_CUDA_MEMORY_RESERVE_BYTES.min(total / 8));
+  total.saturating_sub(reserve)
+}
+
+/// Maximum concurrent compiled-writer `DeviceTrace::write_rows` GPU tiles.
+///
+/// Compiled CUDA trace writers keep slots in GPU registers (needing only a
+/// tiny status workspace plus up to one 64 MiB download tile per thread).
+/// Bounding concurrency to 4 saturates GPU/PCIe during `batch_pins` while
+/// capping live temporary tiles to `<= 256 MiB` and scaling down to 1 under
+/// tight free VRAM.
+#[cfg(test)]
+pub(super) const COMPILED_WRITE_ROWS_MAX_CONCURRENCY: usize = 4;
+
+/// Compute the concurrent compiled-writer `DeviceTrace::write_rows` permit
+/// count for a given free-VRAM reading and download tile size.
+///
+/// Reserves `4 * tile_bytes` (`256 MiB` for `64 MiB` tiles) per permit and
+/// clamps to `1..=COMPILED_WRITE_ROWS_MAX_CONCURRENCY`.
+#[cfg(test)]
+pub(super) fn compiled_write_rows_permits(
+  free_vram_bytes: Option<u64>,
+  tile_bytes: usize,
+) -> usize {
+  let per_permit =
+    u64::try_from(tile_bytes).unwrap_or(u64::MAX).saturating_mul(4).max(1);
+  match free_vram_bytes {
+    Some(free) => usize::try_from(free / per_permit)
+      .unwrap_or(usize::MAX)
+      .clamp(1, COMPILED_WRITE_ROWS_MAX_CONCURRENCY),
+    None => COMPILED_WRITE_ROWS_MAX_CONCURRENCY,
+  }
+}
+
+#[cfg(test)]
+struct WriteRowsGateState {
+  active: usize,
+  exclusive: bool,
+  exclusive_waiting: usize,
+}
+
+/// Dynamic-cap counting semaphore bounding host-fallback
+/// `DeviceTrace::write_rows` concurrency: GPU-interpreter circuits (and
+/// tight-VRAM fallbacks) acquire `limit = 1` (strictly exclusive), while
+/// compiled writers acquire up to 4 concurrent permits scaled by free VRAM.
+#[cfg(test)]
+pub(super) struct WriteRowsGate {
+  state: std::sync::Mutex<WriteRowsGateState>,
+  cvar: std::sync::Condvar,
+}
+
+#[cfg(test)]
+pub(super) struct WriteRowsPermit<'a> {
+  gate: &'a WriteRowsGate,
+  exclusive: bool,
+}
+
+#[cfg(test)]
+impl WriteRowsGate {
+  pub(super) const fn new() -> Self {
+    Self {
+      state: std::sync::Mutex::new(WriteRowsGateState {
+        active: 0,
+        exclusive: false,
+        exclusive_waiting: 0,
+      }),
+      cvar: std::sync::Condvar::new(),
+    }
+  }
+
+  /// Acquire a permit once concurrency is within `limit.max(1)`. A `limit` of
+  /// `1` acquires an exclusive permit that waits for all active permits to
+  /// drain and blocks concurrent shared permits until released.
+  pub(super) fn acquire(&self, limit: usize) -> WriteRowsPermit<'_> {
+    let limit = limit.max(1);
+    let mut state =
+      self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if limit == 1 {
+      state.exclusive_waiting += 1;
+      while state.exclusive || state.active > 0 {
+        state = self
+          .cvar
+          .wait(state)
+          .unwrap_or_else(std::sync::PoisonError::into_inner);
+      }
+      state.exclusive_waiting -= 1;
+      state.active = 1;
+      state.exclusive = true;
+      WriteRowsPermit { gate: self, exclusive: true }
+    } else {
+      while state.exclusive
+        || state.exclusive_waiting > 0
+        || state.active >= limit
+      {
+        state = self
+          .cvar
+          .wait(state)
+          .unwrap_or_else(std::sync::PoisonError::into_inner);
+      }
+      state.active += 1;
+      WriteRowsPermit { gate: self, exclusive: false }
+    }
+  }
+}
+
+#[cfg(test)]
+impl Drop for WriteRowsPermit<'_> {
+  fn drop(&mut self) {
+    let mut state =
+      self.gate.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    state.active = state.active.saturating_sub(1);
+    if self.exclusive {
+      state.exclusive = false;
+    }
+    self.gate.cvar.notify_all();
+  }
+}
 
 /// Minimum spare VRAM headroom required to prefer `ShardedMode::Prefetch`
 /// (which holds two adjacent shard images concurrently) over
@@ -218,7 +420,7 @@ impl Options {
     if self.max_cells.is_some() || !cfg!(feature = "cuda") {
       return Ok(self.max_cells);
     }
-    configured_cells().map(Some)
+    configured_cells_for_device(self.device).map(Some)
   }
 
   /// The row cap each shard is planned to: `max_rows` when given, otherwise
@@ -250,18 +452,38 @@ pub fn read_layout(path: &str) -> Result<streaming::BatchLayout, String> {
   serde_json::from_value(layout).map_err(|e| format!("{path}: {e}"))
 }
 
-/// The committed-cell limit per shard a controller sizes its workspace for:
-/// `AIUR_TRACE_SHARD_MAX_CELLS`, otherwise [`DEFAULT_DEVICE_CELLS`].
-pub fn configured_cells() -> Result<u64, String> {
+/// Committed-cell limit per shard for `device`: `AIUR_TRACE_SHARD_MAX_CELLS`
+/// when set, otherwise scaled from `device`'s total VRAM via
+/// [`default_device_cells_for_vram`].
+pub fn configured_cells_for_device(device: Option<i32>) -> Result<u64, String> {
   match std::env::var("AIUR_TRACE_SHARD_MAX_CELLS") {
     Ok(value) => {
       value.parse::<u64>().ok().filter(|&n| n > 0).ok_or_else(|| {
         "AIUR_TRACE_SHARD_MAX_CELLS must be a positive integer".into()
       })
     },
-    Err(std::env::VarError::NotPresent) => Ok(DEFAULT_DEVICE_CELLS),
+    Err(std::env::VarError::NotPresent) => {
+      #[cfg(feature = "cuda")]
+      let total_vram = if gpu_count() > 0 {
+        gpu::device_total_bytes(device.unwrap_or(0))
+      } else {
+        None
+      };
+      #[cfg(not(feature = "cuda"))]
+      let total_vram = {
+        let _ = device;
+        None
+      };
+      Ok(default_device_cells_for_vram(total_vram))
+    },
     Err(error) => Err(format!("AIUR_TRACE_SHARD_MAX_CELLS: {error}")),
   }
+}
+
+/// The committed-cell limit per shard a controller sizes its workspace for:
+/// `AIUR_TRACE_SHARD_MAX_CELLS`, otherwise scaled from device 0's total VRAM.
+pub fn configured_cells() -> Result<u64, String> {
+  configured_cells_for_device(None)
 }
 
 /// The default host budget, `MemTotal` less the one host reservation
@@ -1434,5 +1656,76 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       (1, true) => trace + lookups + staging,
       _ => trace + lookups + next_trace + next_lookups + staging,
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{
+    COMPACT_VRAM_DEVICE_CELLS, DEFAULT_DEVICE_CELLS, LARGE_VRAM_DEVICE_CELLS,
+    LARGE_VRAM_THRESHOLD_BYTES, MEDIUM_VRAM_THRESHOLD_BYTES,
+    STORED_LDE_MIN_HOST_RAM_BYTES, STORED_LDE_MIN_VRAM_BYTES,
+    default_device_cells_for_vram, should_default_stored_lde_storage,
+  };
+
+  #[test]
+  fn default_device_cells_scales_by_vram_tier() {
+    assert_eq!(default_device_cells_for_vram(None), DEFAULT_DEVICE_CELLS);
+    assert_eq!(
+      default_device_cells_for_vram(Some(48 << 30)),
+      COMPACT_VRAM_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(80 << 30)),
+      COMPACT_VRAM_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(MEDIUM_VRAM_THRESHOLD_BYTES - 1)),
+      COMPACT_VRAM_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(MEDIUM_VRAM_THRESHOLD_BYTES)),
+      DEFAULT_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(96 << 30)),
+      DEFAULT_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(128 << 30)),
+      DEFAULT_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(LARGE_VRAM_THRESHOLD_BYTES - 1)),
+      DEFAULT_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(LARGE_VRAM_THRESHOLD_BYTES)),
+      LARGE_VRAM_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_device_cells_for_vram(Some(192 << 30)),
+      LARGE_VRAM_DEVICE_CELLS
+    );
+  }
+
+  #[test]
+  fn stored_lde_storage_default_requires_large_vram_and_host_ram() {
+    assert!(!should_default_stored_lde_storage(None, Some(256 << 30)));
+    assert!(!should_default_stored_lde_storage(Some(96 << 30), None));
+    assert!(!should_default_stored_lde_storage(
+      Some(STORED_LDE_MIN_VRAM_BYTES - 1),
+      Some(256 << 30),
+    ));
+    assert!(!should_default_stored_lde_storage(
+      Some(96 << 30),
+      Some(STORED_LDE_MIN_HOST_RAM_BYTES - 1),
+    ));
+    assert!(should_default_stored_lde_storage(
+      Some(STORED_LDE_MIN_VRAM_BYTES),
+      Some(STORED_LDE_MIN_HOST_RAM_BYTES)
+    ));
+    assert!(should_default_stored_lde_storage(Some(80 << 30), Some(235 << 30)));
+    assert!(should_default_stored_lde_storage(Some(96 << 30), Some(249 << 30)));
   }
 }

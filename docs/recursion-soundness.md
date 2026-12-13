@@ -1,7 +1,7 @@
 # Recursion and aggregation soundness
 
-What the aggregated proof establishes, which steps of that claim are proved, and the one
-assumption recursion rests on. The Lean statements are in `Ix/Cert/Aggr/Recursion.lean`
+This document distinguishes the verifier checks, the proved implications and the
+remaining assumptions of recursive aggregation. The Lean statements are in `Ix/Cert/Aggr/Recursion.lean`
 (the model), `Ix/Cert/Aggr/RecursionBytes.lean` (CertiFRI's verifiers in that model),
 `Ix/Cert/Aggr/RecursionKeys.lean` (several keys, keys generated with the oracle),
 `Ix/Cert/Aggr/RecursionPinned.lean` (the two-key verifier of the pinned verifier),
@@ -14,42 +14,408 @@ assumption recursion rests on. The Lean statements are in `Ix/Cert/Aggr/Recursio
 headline), `Ix/Cert/Aggr/RecursionPcdDepth.lean` (trees of any depth),
 `Ix/Cert/Aggr/RecursionChain.lean` (the aggregation crossing in the finite-sample-space chain of the
 compression pipeline), `Ix/Cert/Aggr/RecursionAudit.lean` (pinned statements and axioms) and
-`IxCCAiur/Compression/PipelineConsumer.lean` with `PipelineAudit.lean` (the final statements of the
+`IxCCAiur/IxCCAiur/Compression/PipelineConsumer.lean` with `PipelineAudit.lean` (the final statements of the
 pairing-wrapped pipeline, §12).
 
 **CertiFRI pin:** Production Release `0.5.0` pins `https://github.com/argumentcomputer/CertiFRI`
-at `927cad7` (`927cad76872db0ee2c67ec04f678a1ea327e5920`, tree-identical to Release 0.5
-`0afd393`; earlier sections below were originally tested against local checkpoint `23b90ca`).
+at `d2ea2677` (`d2ea2677e0fbeb3a2954b6945539c57264c8f726`; earlier sections below were originally tested against local checkpoint `23b90ca`).
 
-**Release `0.5.0` status note (202-root `CompiledIxVMClosureManifest`):** Building directly on
-the recursion model and `ChildKnowledgeAfter` boundary documented here, Release `0.5.0` closes:
-- Direct source refinements of all three shipped narrow outer shrinker circuits
-  (`MultiStark.StarkShrinkNarrow.recursionProgram`, `compressWrapProgram`, and
-  `FixedHopKey.program predKey`) in
-  `IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
-  paired with `OuterCompact.outerAcceptsStrict` (`rejectInactivePreprocessed := true`),
-  `OuterCompact.outerClaimOkTiling2Checked`, hiding `OuterTiling2Key` mode separation, and
-  Option B/C `OuterTiling2Sound` bridges;
-- Constructive, bridge-free (zero `OuterTiling2*MirrorBridge`) 3-stage and 4-stage shared-oracle
-  classical byte-ROM multi-hop (`k`-hop, `4`-hop, `8`-hop `MAX_AIUR_HOPS = 8`) E2E matrices across
-  all four production root shapes (`sharded_topoOrdered`, Shape-16 `Catalog`, Shape-17
-  `DynamicLink` including the concrete non-vacuous `Sq8FibCert` / `K1.fib` witness in
-  `CompiledIxVMDlcWitness`, and Shape-18 Mode 1/3a `LinkedCheckEnv`) in `CompiledIxVMAggrE2E`,
-  `CompiledIxVMOuterE2E`, `ConstructiveMultiHopE2E`, `ConstructiveMultiHopAllShapesE2E`,
-  `FrontendTiling2E2E`, `FrontendMultiHopE2E`, `CompiledIxVMDlcOuterE2E`, and
-  `CompressWrapMultiHopE2E`, `ShippedCompressWrapMultiHopE2E`, and `CompiledIxVMOuterExtract`
-  (all pinned in the 202-root, `54,515`-constant `CompiledIxVMClosureManifest`, `aa927aaf...`,
-  standard Lean axioms only);
-- Single-shared-QRO multi-circuit and full-stack post-quantum theorems (`CompiledIxVMOuterQrom`,
-  `CompiledIxVMFullQrom`, plus 1-shard transparent & hiding outer compact QRO in the 78-root
-  `Release05.ClosureManifest`).
-- **Preserved honest boundaries:** Classical ROM recursive hops remain conditional on
-  `ChildKnowledgeAfter` (§3a); multi-circuit and multi-hop standard-QRO theorems verify explicit
-  witnesses / explicit per-hop proofs against one shared QRO (no quantum rewinding or hidden-inner
-  `ChildKnowledgeAfter`); and discharging the lenient mirror into CertiFRI's
-  `Pinned.verifyBatchBytesPinned` retains `SampleBound 64` / `SampleBound 256`,
-  `verifyBatchBytesPinnedWeak`, and `< 2^40` stream buffer bounds (§8,
-  [deployed-verifier-gaps.md](deployed-verifier-gaps.md)).
+**Release scope.** The [closure manifest](../Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt)
+records the audited theorem roots and dependency digest. A closure check verifies
+the declarations with their hypotheses. It does not supply their hypotheses.
+The [release key file](../tools/formal-aiur.keys) pins one `compiled-trace-v1` hop
+for each of the three transparent and three hiding profiles. The CLI defaults to
+that one-hop configuration. Multi-hop `lean-tiling2-v1` needs its own bundle and
+pins, which are absent from the release.
+
+- The [linked driver checks](ixcc-aiur-compiler.md#clocked-simulation-for-the-31-bindings)
+  derive the compiled leaf simulation for the corresponding build. A root
+  proof alone leaves the knowledge and tree hypotheses below open.
+- The narrow source refinements cover `recursionProgram`, `compressWrapProgram`
+  and `FixedHopKey.program` under their stated mirror conditions. In
+  `CompiledIxVMOuterExtract`, the second-preimage alternatives
+  `CompressWrapStatementSecondPreimage` and `MultiHopExtractSecondPreimage`
+  refer to specified inputs, including the relevant key or claim. A numerical
+  bound for the underlying STARK does not by itself bound those alternatives.
+- The explicit-chain results in `CompiledIxVMOuterQrom` and `CompiledIxVMFullQrom`
+  use a union bound over proofs provided by the adversary. The separate single
+  outer proof statement below uses a stronger knowledge assumption.
+
+**Whole-batch tree extraction (IX-5).** Given decoded local executions,
+[`CompiledIxVMAggrChecks.extract_of_checks`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMAggrChecks.lean)
+constructs a tree accepted by `verifyAggregateRoot` and binds it to the decoded
+claim. Its graph check reads children from the witnessed slots, checks the two
+distinct key templates and exact key encodings, and requires IxVM leaves at the
+depth limit. `outer_of_frontier` applies that last check to the single-outer-proof
+result, including the IxVM leaf conclusions. These are checks on an extracted
+graph. The public root digest alone does not identify the shape or depth.
+The recursive argument still needs evidence for each visited node. Range batches
+and external proofs remain outside this result.
+
+[`extract_of_observations`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMAggrLocal.lean)
+derives the common input digest and child key selection from one allowed
+program blob, two pinned keys, and decoded execution observations.
+[`localExecution_iff`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMAggrWitness.lean)
+identifies what the witness must bind. The public claims must encode the
+two digests of the **same** step that supplies the child slots.
+`witnessedRel_good_obstruction` proves that the older witness relation and
+`twoKeyGood` survive replacement of the claims by empty bytes, which
+precludes a local execution. This observation concerns those two predicates
+only. The full verifier also checks the claims.
+
+[`execution_of_verified`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMAggrExecution.lean)
+uses the deployed verifier's acceptance, the `twoKeyGood` event, the batch
+policy and a checked public preamble row. Under the pinned key checks and
+compiled entry and digest links, the same decoded step supplies both public
+digests and the child slots. For whole batches, child-key checks give the weak
+pinned verifier result. `observations_of_deployed` selects these executions
+mathematically. Its tree conclusion still requires finite graph checks.
+Deriving the good event recursively for adaptive children, establishing
+graph completeness, and meeting the strong verifier's quotient-domain guard
+remain open.
+
+**The current IxVM-C key fails this test.** At zero-based circuit index
+134 of 275 the pinned weight is 1 and the mirror weight is 0. The ROM width
+test passes. The zero weight is a refusal in the generic mirror's
+`circuitCallPullsOk`. The theorem `ChildKeyDiagnostic.no_result_of_zero_weight`
+in the diagnostic below proves that a decoded key containing such a circuit
+admits no `ChildResult`, independently of the claim, proof and kind. The
+comparison uses native evaluation on authenticated bytes. The theorem
+takes decoding, membership and the zero value as premises.
+
+All 154 circuits of the compiled aggregation key passed the comparison.
+These measurements concern the generic mirror. The
+[fixed-key controller](../MultiStark/MultiStark/Modules/FixedIxvmKey.lean)
+computes pulls separately for IxVM leaves. The
+[fixed table model](../Ix/Cert/Aggr/FixedIxvmKey.lean) agrees with the
+pinned verifier on all 275 circuit weights, including weight 1 at index
+134. The row charges including the extra ROM lanes also agree at every
+index. This comparison uses the decoded key and the generated tables.
+
+**What the fixed child proof covers.** In the
+[fixed child model](../IxCCAiur/IxCCAiur/Compression/WireBridge/FixedChild.lean),
+`pinnedWeak_of_accepts` derives weak pinned verification from the static
+key check and the executable child checks on the same bytes. The proof
+uses the fixed table for row charges and closure widths. The exact
+quotient-domain test or the log-degree test at 23 upgrades this to the
+shipped pinned verifier. The latter test also appears in security bounds.
+The exact domain test alone does not supply a log-degree bound of 23.
+For an imported key and checked claim fields,
+[`gates_of_imported`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMFixedGate.lean)
+binds the digest to the public claim and the proof preamble and obtains
+the weak family gate and batch policy.
+
+The [source comparison](../IxCCAiur/IxCCAiur/Compression/Refine/StarkVerifier/FixedSource.lean)
+checks shared helper bodies, instantiated callees, global constants and
+the static maps they use. It transfers observed calls with their actual
+arguments, heaps and call traces. For example, the row theorem uses
+the weights returned by the fixed program on the same headers.
+
+**Claim reads.** The [claim proofs](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedClaims.lean)
+transfer the single-claim check, length, field and digest reads from the
+prepared fixed program. The byte-stream bound excludes a length that
+wraps in the field. For kind 0, `FixedClaims.leaf` starts with the
+bounded claim reader's result and the observed calls. It derives exactly
+96 bytes, the ten-word shape, the channel and entry check used by
+`gates_of_imported`, and the digest returned from offset two. This
+does not yet recover the fixed verifier's batch execution.
+
+**Recursive slots.** For kind 1, the fixed program calls the ordinary
+system loader followed by the child verifier. The
+[recursive extraction proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedRecursive.lean)
+starts with observations of those two calls, the shared source check,
+the call bounds and a single 18-word return value. It binds the loaded
+key to the aggregation digest, recovers exactly 160 claim bytes and
+reconstructs a canonical encoding of the batch read from advice.
+`extract_lenient` uses sampler fuel derived from the trace length.
+At the strict sampler bound of 64, `result` uses the checked channel,
+entry and allowed-program digest to recover the public claim. Under
+the 40-bit key and proof buffer limits it gives `ChildResult`, including
+weak pinned verification under the child key policy.
+`FixedClaims.recursive` derives the single 18-word row, its checked
+fields and the digest at offset ten from the corresponding calls in
+the same execution. It requires canonical public parameters, both
+source checks and the trace bounds.
+
+**Fixed controller.** The [dispatch proofs](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedDispatch.lean)
+start from one observed `Aggregation::aggr_child_check_env_digest` call.
+The source checks compare the two overridden functions and both fixed
+batch functions with the prepared template. The path proofs keep the
+actual program's tables and heap.
+For kind 1, `FixedDispatch.recursive` derives the loader, verification
+and claim calls and restricts the trace bounds to the calls made by
+that child. For kind 0, `FixedDispatch.leaf` recovers the 96-byte
+claim and its public digest. It also identifies the key digest assertion
+and the successful `verify_batch_at_fixed` call on the same claims.
+
+**Fixed leaf batch.** Given the source checks, canonical public digest
+and index, and trace bounds,
+[`FixedBatch.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedBatchExtract.lean)
+uses that same kind 0 dispatch to recover the parsed batch. The digest
+assertion checks all eight words against the key. For keys shorter than
+2^64 bytes, `tableDigest_eq` proves that the populated words used by the
+diagnostic equal the verifier model's BLAKE3 digest. There are 1 to 65,536
+headers, one proof per header, and the headers give exactly the single
+public claim read by the controller. The theorem also recovers the calls
+that check the rows, transcript, messages, shards and final accumulator.
+
+The [byte reconstruction proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedBatchBytes.lean)
+derives the 32-bit list bounds and canonical proof length given the key
+and system checks and the results of the batch calculations. Weak pinned
+verification additionally requires the fixed table charges and closure
+width checks and 40-bit buffer limits.
+[`FixedBatch.calculations`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedBatchCalls.lean)
+uses the observed message accumulation and final zero test to reduce the
+calculations to the fixed row budget, transcript and shard calls.
+
+**Populated tables.** [`FixedPolicy.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedPolicy.lean)
+derives the weighted row check and the closure widths and pair-count
+bound from the observed dispatch, the checked key, its table and the
+prepared program checks. [Map lookup](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedMaps.lean)
+compares each circuit, lookup, ID and node row at its field index and
+rules out a function shadowing the map. The proofs follow the recursive
+scans for segmented widths, call pulls and unsegmented ROM charges.
+The count is read from the populated program.
+
+**Integer budget.** [`FixedBudget.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedBudget.lean)
+uses the decoded system and the prepared program. It compares each
+lookup count with column six of the circuit table and checks the circuit
+count, maximum message length and zero word used at runtime. The
+per-shard and batch loops accumulate the row and lookup totals with
+checked 64-bit arithmetic. Only the header shapes transfer between the
+two weight models. This proof of `rowBudgetOk` requires pinning and
+`logBlowup = 2`, both tested by the program check.
+
+**Fixed transcript.** [The limb scan](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedLimbs.lean)
+checks the transcript words against the decoded key in order.
+[The commitment reader](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedPrep.lean)
+checks the flag and reconstructs the optional digest from four words.
+[The per-shard scan](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedPinRows.lean)
+compares each active circuit's pinned width with the loaded circuit row.
+[The batch loop](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedPinLoop.lean)
+requires the headers and pin lists to end together. With those inputs
+and the sampler bound, [the transcript proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedChallenge.lean)
+recovers all three Fiat–Shamir challenges and the 56-byte shard input.
+
+**Shard loop.** [The loop proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShardLoop.lean)
+follows the observed shard calls at consecutive indices and accumulates
+their results. The [input bounds](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShardInputs.lean)
+use the observed transcript and pin checks on that same batch.
+[Active selection](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedActive.lean)
+associates each selected ID with its decoded circuit.
+[Pin splitting](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedSplit.lean)
+uses the corresponding main and preprocessed widths.
+
+**Individual shards.** [The shard proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShard.lean)
+checks the populated parameters, binds the header to the proof and
+uses the shared transcript and polynomial commitment verifier. In the
+[out-of-domain loop](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedOodLoop.lean),
+each circuit's offsets select its own nodes, roots and lookups.
+[A global lookup can succeed outside that circuit](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedNode.lean).
+The proof checks the starting indices against the local count and
+requires recursive operands to refer to earlier nodes. This lets the
+[composition proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedComp.lean)
+use the same expressions as the decoded verifier.
+
+**Fixed leaf result.** [`FixedVerifier.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedLeafExecution.lean)
+derives the fixed child check and weak pinned verification from an observed
+kind-0 dispatch under the program, key and trace checks, including
+`SampleBound 64` on the batch trace and a canonical proof below `2^40`
+bytes. The returned digest occurs in the decoded claim and pinned preamble.
+With the imported key check, `FixedVerifier.gates` supplies the weak family
+gate. The strong gate still requires the quotient-domain check or a
+sufficient degree bound on that proof.
+
+**Observed parent.** [`FixedParent.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShapes.lean)
+starts with a trace of the prepared `ix_aggr` program. It recovers the
+80-byte allowed identity, both key digests, both canonical entry indices
+and the actual controller selected by the shape byte. Its result depends
+on the controller.
+
+| Shape | What the trace establishes |
+|---|---|
+| 0–1 | The wrap child returns the parent output digest. |
+| 2–9 | Two children return the digests of the parsed preimages. Their context bases agree with the output context base. |
+| 10–12 | A range leaf runs the fixed interval verifier. A join checks two recursive children and a root checks one. The range proofs record the preamble, boundary, residual and policy calls made in each branch. |
+| 13–16, 18 | The binding, catalog and evaluation paths recover both children and the hashed preimages in the selected slots. |
+| 17 | The dynamic path records the external verifier call and the parsed bridge choice. A requested bridge supplies a child in slot one. |
+
+For whole-batch children, [`FixedParent.child`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedParent.lean)
+binds the public claim to the digest used by the parent. Weak pinned
+verification still needs the recovered bytes to fit and, for recursion,
+the recovered key to pass the width-18 check. The dynamic link's external
+verifier remains a separate obligation.
+
+**From a verified node.** [`FixedVerifiedNode.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedVerifiedNode.lean)
+starts from the two-key verifier's accepted aggregate node, its `Good`
+condition, batch policy, public row and the compiled entry link. It
+recovers the two public digests and the actual source call trace.
+The compiler's memo table has at most `2^39` entries. For each function
+used in the field-argument bound, either its trace has at most that many
+calls or the certificate must show that the compiler retained it. The
+latter check is empty for any trace of at most `2^39` calls. The sampling
+replay check applies to this same trace.
+
+**Fixed range trees.** [`FixedRangeExecution.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedRangeExecution.lean)
+also checks the shared readers and interval verifier. For shape 10 it
+recovers the preamble and the two endpoints. The leaf can recover its
+ordered shard proofs once it has the root's transcript inputs and a
+bound on the upper endpoint. Shape 11 binds both recursive digests to
+the adjacent ranges and checks the sum of their residuals. Shape 12
+binds one recursive digest to the whole batch, checks the fixed table
+charges, balances the messages and compares the sole ten-word claim
+with the public output.
+
+[`FixedRangeTree.result`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedRangeTree.lean)
+takes that root and a finite tree of linked leaf and join observations.
+It derives interval order from the leaves, then propagates the root's
+65,536-header bound down the tree. Either two different byte strings
+among these statements, keys and preambles hash to the same digest, or
+the concatenated proofs give the whole-batch child result. The latter
+still requires the encoded proof to fit below `2^40` bytes for weak
+pinned acceptance. Recovering the linked executions from one accepted
+outer proof and bounding the collision event remain open.
+
+**Sampling.** [`FixedParent.of_replay`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedParentRisk.lean)
+and `FixedRangeExecution.of_replay` use a replay check on the recorded
+challenger streams. A failed semantic bound exposes at least 64 rejected words. For a byte oracle with query
+bound `Q`, `FixedParent.covered_miss_le` and
+`FixedRangeExecution.covered_miss_le` bound the joint event of a
+covered local execution and missing controller evidence by `Q² / 2^257`.
+[Coverage](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedSamplesRisk.lean)
+requires at most 448 buffered output bytes and matching logged BLAKE3
+responses for represented field draws with empty output. Establishing
+coverage for deployed executions remains open. The estimate applies to
+local extraction and leaves the recursive knowledge problem open.
+
+**19-shape fixed traversal, child bridge and adaptive bounds.**
+[`FixedChildBridge`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedChildBridge.lean)
+upgrades `verifyBatchBytesPinnedWeak` to `verifyBatchBytesPinned` under either
+`batchQuotientDomainOk` or `batchLogDegLeB 23` for both aggregation and IxVM keys,
+connects `FixedParent.Child` to `RecursiveChildGates` / `LeafChildGates` with an
+explicit two-element BLAKE3 key-collision alternative, and proves the ROM obstruction
+`not_accepts_of_oracle_root_mismatch` isolating why concrete in-circuit child
+acceptance cannot deterministically supply `Accepts (twoKeyVerifier ...) l c` when
+the oracle log fixes a different preprocessed commitment for `TA`.
+[`FixedTraversal`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedTraversal.lean)
+defines `StaticPolicy` (with executable `checkStaticPolicy`), the well-founded
+depth-indexed 19-shape traversal (`RangeClosed`, `TreeClosed`), bottom-up range
+composition (`extract_range`, `rangeRoot_collapse`), and `extract_tree` covering
+shapes `0–18` (including Shapes `10–12` range trees and Shape `17` dynamic links).
+[`FixedDynamicBridge`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedDynamicBridge.lean)
+isolates Shape-17 external verifier calls and bridge upgrades (`externalLink_does_not_establish_statement`)
+and pair-context agreement (`pairContextBase_does_not_determine_body`), while
+[`FixedTraversalControls`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedTraversalControls.lean)
+refutes bare range shapes, non-range nodes inside range subtrees, non-adjacent or
+inverted ranges, swapped child slots, claim-width mismatches, missing children,
+and depth exhaustion.
+[`CompiledIxVMFixedAggrE2E`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMFixedAggrE2E.lean)
+and [`StreamDriverFixedE2E`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/StreamDriverFixedE2E.lean)
+connect `FixedVerifiedNode.extract` and `FixedTraversal.extract_tree` to compiled
+IxVM `VSet.{u}` leaves (including `checkLinked`-driven routes with zero
+`CertifiedBindings23Cert` / `hBound` assumptions) and bound adaptive multi-node
+covered sampling failures (`Q² / 2^257`) and covered BLAKE3 collisions
+(`Q(Q - 1) / 2^257`) without independence assumptions.
+[`CompiledIxVMRecursiveBounds`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMRecursiveBounds.lean)
+adds quantitative 1-hop (`63.5b` concrete / `61.0b` full-cap) and 8-hop (`62.5b`
+concrete / `60.0b` full-cap) single-outer QROM bounds via `Machine.minimum_cover`,
+the exact `m = 1` vs `m ≥ 2` dichotomy, and explicit counterexamples
+(`classical_blake3_mirror_not_sufficient_for_childKnowledge`,
+`conflict_m_bucket_tight_barrier`) isolating the remaining byte-level QROM and
+quantum child-knowledge boundaries.
+
+To evaluate the [child-key check](../Scripts/CheckIxvmChildKeys.lean) on Linux,
+build `formal-keys`, `Ix.Cert.Aggr.FixedIxvmKey`, the compiled closure manifest
+and the two proof modules below. With the two compiled
+artifacts in `$vm` and `$fixed`, run from the repository root
+
+```bash
+keys=$(mktemp -d)
+lake -d IxCCAiur build IxCCAiur.Compression.Refine.Aggr.FixedRangeExecution \
+  IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
+lake env .lake/build/bin/formal-keys --export "$keys" --ixvm-c "$vm" --aggr-c "$fixed"
+lib=.lake/packages/Blake3/.lake/build/lib
+lake -d IxCCAiur env lean --load-dynlib="$lib/libBlake3_Blake3.so" \
+  --load-dynlib="$lib/libBlake3_Blake3Rust.so" --run Scripts/CheckIxvmChildKeys.lean \
+  --fixed "$keys/ixvm-c.rust.key.bin" "$keys/aggregation-c.rust.key.bin"
+```
+
+The diagnostic compares both key digests with the embedded pins before
+evaluating the key checks at widths 10 and 18. With `--fixed` it checks
+the fixed IxVM-C key, prepares the fixed program and checks the generic
+aggregation key. It checks the entry and shape functions, controller and batch function bodies and
+parameters, the populated digest constants, circuit and lookup tables,
+IDs, nodes, transcript words, optional commitment, pin widths, system
+reader, budget metadata and shared helpers. `checkProgram_eq`
+proves that converting the key bytes with a tail-recursive fold preserves
+the program check. Negative controls substitute the generic dispatch, remove
+selected helpers, change a digest word, add the field modulus to another
+word, change the circuit count and table rows, alter or drop a transcript
+word, change the commitment and alter the query count, preprocessing
+height, main width and node count.
+This diagnostic does not run an accepted proof.
+For generic keys the diagnostic checks circuit weights in parallel.
+The Lean theorem `parallelCheck_eq` proves equivalence to `checkChildKey`
+for every byte string and width.
+
+Omit `--fixed` to test the generic path for both roles. With the current
+pins this mode exits unsuccessfully with
+`ixvm-c circuit 134: mirror weight 0, pinned weight 1`. It checks that index
+first to reproduce the refusal without evaluating every other circuit.
+If that comparison passes, both keys still have to pass the full predicate.
+
+**Single outer proof in the typed shared QRO (IX-8).** In
+`CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom`, the adversary supplies one outer
+attempt. Each narrow recursion hop binds the digests of the preceding key and claim rows
+to its public input. These targets can depend on the shared key-generation output,
+including the fixed commitment. The leaf claim is for a fixed IxVM digest. The bad event is outer
+acceptance for this linked target when the IxVM conclusion is false.
+
+The proof assumes `ChildKnowledge` at each hop. It requires a joint quantum machine
+that preserves the joint distribution of the oracle and the parent's output.
+The error bounds the probability that the parent accepts, the lenient mirror holds,
+and the extracted child fails its acceptance check. It includes hash binding and the change from in-circuit
+BLAKE3 to the typed oracle.
+
+`CompiledIxVMRecursiveQrom.public_decoder` in `CompiledIxVMRecursiveDecode.lean` uses the measured
+parent output and public key-generation result, preserving the parent distribution
+without further oracle queries. The proof uses classical choice and gives no runtime
+bound. Its error is bounded by the sum of two event probabilities.
+
+* `NoChild` means that no child accepts under the shared oracle even though the
+  parent accepts and the mirror holds. Every extractor incurs at least this loss
+  (`ChildKnowledge.noChild_le`).
+* `Ambiguous` means a child exists, but no single child works across all relevant
+  oracles that produce the same public observation. This term suffices for the
+  measured-output decoder. Other extractors may use additional queries.
+
+`UniformChain.step_of_public` composes these bounds. Neither probability has a
+numerical bound for the deployed verifier, so the recursive claim remains conditional.
+
+[CompiledIxVMRecursiveChoice.lean](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMRecursiveChoice.lean)
+chooses a decoder from a finite set of alternatives for each public
+observation. Let `m` be the smallest uniform number of alternatives that
+cover all feasible cases. With missing-child probability at most `δ` and
+ambiguity probability at most `ε`, the per-hop bound improves to
+`δ + (1 − 1/m) ε`. With only the missing-child bound, it is
+`1 − (1 − δ)/m`. This can approach one. The decoder makes no further
+oracle queries, but the proof gives no efficient algorithm or numerical
+security level for a deployed single outer proof.
+
+For eight hops with the degree guard `BatchLogDegLE 23`,
+`single_outer_ixvm_qrom_eight` in `CompiledIxVMRecursiveLevel.lean` bounds the error by
+`(63/64) · n² / 2^125 + 8δ`. Here `n ≤ 2^64` bounds each of nine query totals,
+including the machine's accumulated extraction queries, verifier queries and key
+generation charges. Each extraction error is at most `δ`. At `n² ≤ 2^125`
+(a 62.5-bit query ceiling), the bound is below one if `δ < 1/512`
+(`eight_hop_sub_one`). This is conditional on the knowledge assumption and the model
+guards. The byte transcript, encoding, domain separation and challenge sampling in
+`ix verify` still lack a reduction under superposition queries.
+
+Classical ROM recursive hops remain conditional on `ChildKnowledgeAfter` (§3a).
+Discharging the lenient mirror into CertiFRI's `Pinned.verifyBatchBytesPinned` retains
+`SampleBound 64` / `SampleBound 256`, `verifyBatchBytesPinnedWeak`, and `< 2^40`
+stream buffer bounds (§8, [deployed-verifier-gaps.md](deployed-verifier-gaps.md)).
 
 ## 1. The statement the pipeline accepts
 
@@ -66,7 +432,7 @@ the root statement assembled from them by the 19 aggregation shapes holds.
 |---|---|---|
 | C1 | Acceptance of the root proof implies, in the random-oracle model, a valid witness (trace) for the aggregation key, read off the oracle log by a straight-line extractor | Soundness (a witness exists) is proved at the pinned CertiFRI commit (`Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field`). Knowledge soundness with a straight-line extractor and base-field tables is proved at the pinned commit `23b90ca`: for the aggregation key, generated first, by `verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base`; for the IxVM key, generated second, by `verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique_plain_field_base` (`Ix.Cert.Aggr.RecursionPinned.vmKeyedBound_v6_569`). |
 | C2 | A valid witness is an observed execution of `ix_aggr` | Proved from the lowered-system hypotheses (`Ix.Cert.Aggr.aggregated_root_sound_of_certifri`). |
-| C3 | That execution is a tree of the 19 shapes, with the child proofs each node verified (`AcceptedAggrTree`) | Not proved. `AcceptedAggrTree` is supplied by the caller in every `aggregated_root_*` theorem. |
+| C3 | That execution is a tree of the 19 shapes, with the child proofs each node verified (`AcceptedAggrTree`) | The `aggregated_root_*` results require a supplied tree. The whole-batch extraction result above constructs a checked tree from local executions and graph checks. General extraction including ranges and external proofs remains open. |
 | C4 | Each in-circuit verification is a run of the Lean verifier on the child's bytes, with the circuit's BLAKE3 evaluations as answers, up to a BLAKE3 collision among the run's own inputs | Proved from `RecursionExecutionRefines` (`recursion_obs_refines_verifyBatch`). Deriving that witness from every accepting run of the deployed circuit is false: the circuit accepts children `verifyBatchBytes` rejects (§6c, `docs/deployed-verifier-gaps.md`). |
 | C5 | A child accepted by the in-circuit verifier is a child whose statement holds | Rests on the recursive-composition assumption (§3a). Composed in `ix_aggregation_consumer_sound_pcd_tight` (depth one) and `ix_aggregation_consumer_sound_pcd_depth` (any depth), §6c. |
 | C6 | Leaf statements and shape relations give the root statement | Proved for the stage-isolated tree (`acceptedAggrTree_refines_derivation19`, `aggrDerivation19_*_sound`). |
@@ -113,13 +479,19 @@ query. No argument in the random-oracle model reaches them:
   (Chen–Chiesa–Fenzi–Zhang), a different protocol and not the deployed circuit.
 
 **The recursive-composition assumption** (`Ix/Cert/Aggr/RecursionPcd.lean`) states the heuristic
-as probability statements over the experiment, for an adversary class:
+for an adversary class. The knowledge form also imposes deterministic constraints.
 
 * soundness form, `ChildSoundAfter setup R Class Holds κ`: Pr[root accepted ∧ its extracted
   witness valid ∧ some child that witness carries has a false statement] ≤ `κ Q`;
 * knowledge form, `ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ`: per adversary of
   the class, an extractor (non-black-box) whose valid leaves hold and whose valid inner nodes are
   witnessed by executions carrying their children, with error `κ k Q` at level `k`.
+  For **every** log `l` and node `n` such that `Accepts R.verifier l n` and
+  `R.Good l n`, the extractor must mark the node valid and agree with
+  `R.children l n`. This clause has no error allowance. A node satisfying only
+  `Good` creates no such obligation. `soundBoolSystem_childKnowledge` exhibits a
+  system satisfying the clause. `not_childKnowledge_acceptAll_badLeaf` rules out
+  a verifier that accepts a bad Good leaf, for every error budget.
 
 For a fixed hash, "no adversary outputs an accepting proof of a false statement" is false: such a
 proof exists by counting, and the adversary that has one built in outputs it with probability
@@ -405,7 +777,7 @@ The hiding lemma instantiates it at the tables re-indexed by `oneShardTables`
 one header (`mem_shardPairs_of_one`), and balance from `FieldWitnessZk.balanced`; `tableRowZk` is
 `tableRow` by definition. Two obligations remain with the wide-outer path (`OuterConsumer.lean`): `KeyGraphSem` and
 `FixedTableSem` for the wide hiding key's system (its lowering sets the tables' lookup group size to 1
-and retunes the quotient degree), and a wide `OuterZkConsumer`. On the shipped `LeanTiling2V1`
+and retunes the quotient degree), and a wide `OuterZkConsumer`. On the `LeanTiling2V1`
 narrow outer path, Release `0.5.0` closes the hiding outer hop constructively through
 `OuterTiling2Link` / `OuterTiling2Sound` (`outerVerify_zk_tiling2{Single,Mixed}_obs_sound_*` and
 `outerTiling2Mixed_evalFn_of_fieldPlainFixedBaseZk`), `OuterTiling2Key`
@@ -416,7 +788,7 @@ narrow outer path, Release `0.5.0` closes the hiding outer hop constructively th
 ## 6c. One aggregation step under the recursive-composition assumption (the headline)
 
 `Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd`: for the deployed keys, the checks
-of §6b, the IxVM link `L`, `ChildArgsDecode preparedA dec childrenOf`, `AggregateExecution` and the
+of §6b, the IxVM link `L` and the
 soundness form `ChildSoundAfter (twoKeySetup …) R Class (VmChildStatement kA kV sysV TV idx) κ`,
 for every adversary of the class that runs after the key generation and makes at most `Q`
 queries:
@@ -451,6 +823,13 @@ statement: `WireBridge.NativeRootConsumer.vmChildStatement_of_runnable` (from
 `MirrorRunnableFull`) and `vmChildStatement_of_strict` (from the strict entry
 `verifyRootBytesStrict`).
 
+Where strict acceptance holds, `vmChildStatement_of_accepted` derives the leaf
+facts from key checks, acceptance, `batchPolicyOk` and the base-field claim
+`VmChildHolds`. The policy check remains explicit. The deployed-key constructor
+`ixChildKnowledge_of_accepted_policy` requires the batch policy on accepted
+Good IxVM nodes, witnessing on accepted Good aggregation nodes and closure
+under children. It does not prove these properties for arbitrary verifier outputs.
+
 **Which children.** `ChildArgsDecode preparedA dec childrenOf` (open named Prop, `RecursionIx`)
 states that on every accepting `ix_aggr` execution, `childrenOf cs` is, in call order, the list
 `dec cs i` over the child-check calls (`Aggregation::aggr_verify_child`) of `cs`. Controls:
@@ -481,11 +860,11 @@ no single child check consumes, and one child check whose key is pinned by no di
   address of its key bytes equal to the `vkDigest` of the node's output statement, and the core
   (`ExternalAccepted`).
 
-`WireBridge.AggrChildren` (in `IxCCAiur/Compression/Refine/H3/AggrChildren.lean`) defines the kinds
+`WireBridge.AggrChildren` (in `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/AggrChildren.lean`) defines the kinds
 (`AggrChild`), what the circuit checks of each (`AggrChildAccepted`), the one notion of an accepted
 IxVM batch, whole or range-assembled (`VmBatchAccepted`, `VmBatchNodeAccepted`), and `vmBatches`.
-`Refine.H3.aggrChildrenDec` (`Refine/H3/Children.lean`) reads the children by kind off the
-recorded calls (built on `Refine.Aggr.childDec`), and `Refine.H3.execChildrenDec` is the relation
+`Refine.EndToEnd.aggrChildrenDec` (`Refine/EndToEnd/Children.lean`) reads the children by kind off the
+recorded calls (built on `Refine.Aggr.childDec`), and `Refine.EndToEnd.execChildrenDec` is the relation
 of the calls to the nodes of the children. The restated headlines take that relation as a
 parameter and no `ChildArgsDecode`:
 
@@ -502,7 +881,7 @@ parameter and no `ChildArgsDecode`:
   soundness form the assembled batch's acceptance includes shard proofs verified below the root's
   recursive child, so for range trees the depth form is the faithful one.
 * `WireBridge.NativeRootConsumer.ix_aggregation_consumer_sound_pcd_tight_by_kind`
-  (`Refine/H3/NativeRootConsumerV2.lean`): the native-root headline at the deployed keys, with
+  (`Refine/EndToEnd/NativeRootConsumerV2.lean`): the native-root headline at the deployed keys, with
   the content of the heuristic on runnable children of both kinds
   (`vmChildStatement_of_runnable_batch`, under `RangeAssembly`).
 
@@ -523,11 +902,11 @@ nodes. A child check is `aggr_load_sys(kind)` (key hash `dV` for kind `0`, `dA` 
 | 13, 14 | `aggr_discharge_binding` | two: `vm`/`aggr` by kind, then a `vm` binding batch | two child checks; context and binding equalities | as 0, 1 |
 | 15 | `aggr_cross_binding` | two `aggr` | two child checks; literal class, structural join | knowledge form |
 | 16 | `aggr_catalog_join` | two `aggr` | two child checks; catalog union | knowledge form |
-| 17 | `aggr_dynamic_link` | one `external`, optionally a bridge certificate (`vm`/`aggr`) | external: security envelope, BLAKE3 address of key bytes = `vkDigest` of the output statement, core (`ExternalAccepted`); bridge: child check | `external`: no statement about the key's meaning; its digest is exposed in the output statement and the root statement's consumer is responsible for it. Bridge: as 0, 1 |
+| 17 | `aggr_dynamic_link` | one `external`, optionally a bridge certificate (`vm`/`aggr`) | external: security envelope, BLAKE3 address of key bytes = `vkDigest` of the output statement, core (`ExternalAccepted`); bridge: child check | `external`: the operator pins the input/output split and supplies the semantics. The CLI checks total width against literal CALL lookups for the allowlisted entry. There is no statement about the key's meaning; its digest is exposed in the output statement and the root statement's consumer is responsible for it. Bridge: as 0, 1 |
 | 18 | `aggr_discharge_eval` | two, `vm`/`aggr` by the auxiliary kinds | two child checks; eval removal, axiom merge | as 0, 1 |
 
 That the circuit's checks are what `AggrChildAccepted` states is the refinement fact
-`Refine.H3.AggrExecH2` (a named hypothesis; `aggrExecH2_uniform` derives from it the conclusion of
+`Refine.EndToEnd.AggrExecH2` (a named hypothesis; `aggrExecH2_uniform` derives from it the conclusion of
 `Refine.Aggr.ix_aggr_children_accepted`, so it adds to `Refine.Aggr.IxAggrGood` the kind-faithful
 key digest and the envelope and address binding of shape `17`). The whole acceptance of a range
 batch is `WireBridge.AggrChildren.RangeAssembly` (a named hypothesis used only for
@@ -537,7 +916,7 @@ statement over its own node records up to a BLAKE3 collision and well-formedness
 event over `vmBatches`, not in the event over the byte-node children),
 `RunChain.not_forall_childAcceptedInCircuit_external` (shape `17` refutes the uniform child
 statement), `AggrChildren.ksLeafV_honest`, `not_ksLeafV_all_range` (refuted by one accepted
-false range batch), `leafV_hypotheses_honest`. Locks: `Refine/H3/Audit.lean`.
+false range batch), `leafV_hypotheses_honest`. Locks: `Refine/EndToEnd/Audit.lean`.
 
 ### The tight root error (the headline)
 
@@ -596,7 +975,7 @@ the circuit's child check is as strong as CertiFRI's verifier (§12, "Checks the
 ### Deeper trees
 
 `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`: under
-`ChildArgsDecode`, `AggregateExecution` and the knowledge form
+the knowledge form
 `ChildKnowledgeAfter (twoKeySetup …) R Class (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idx)
 (AggrWitnessed preparedA argsOf childrenOf kA kV) κ`, for every adversary of the class and every
 depth `d` there is an extractor (`Valid`, `children`) such that
@@ -607,7 +986,7 @@ Pr[root accepted ∧ ConsumerFails kA kV idx children root d]
 ```
 
 The event is over the extractor's `children`, with IxVM nodes as leaves (`pruneLeaves`), which
-agree with `R.children` on valid non-IxVM nodes. An inner node's relation (`AggrWitnessed`) is an
+agree with `R.children` on accepted Good non-IxVM nodes. An inner node's relation (`AggrWitnessed`) is an
 accepting `ix_aggr` execution on its public inputs whose child verifications are its children.
 A valid IxVM leaf has its statement (`VmChildStatement`), from which its consumer statement follows
 with no verifier hypothesis (`not_consumerFails_of_valid`). `ix_consumer_depth_le` takes the
@@ -620,7 +999,7 @@ The extractor of level `k` runs on the adversary composed with the extractors ab
 standard (rewinding or non-black-box) extraction its cost and error can grow with `k`, the usual
 depth caveat of knowledge-based recursive composition. The theorem has no depth restriction of its
 own; the cost of each level is in its `κ k`. Controls: `childKnowledge_of_forall`,
-`falseChild_childKnowledge`, `ixChildKnowledge_of_closed` (satisfiable at `κ = 0`) and
+`falseChild_childKnowledge`, `ixChildKnowledge_of_closed` (zero error under its closure and execution hypotheses) and
 `not_childKnowledge_leafChild` (refutable at every `κ 0 0 < 1`).
 
 ### Which theorem covers which tree
@@ -628,8 +1007,8 @@ own; the cost of each level is in its `κ k`. Controls: `childKnowledge_of_foral
 | Tree shape | Theorem | Assumptions beyond runnable checks |
 |---|---|---|
 | Root is an IxVM proof (no aggregation) | `Ix.Cert.IxVMBridge.ixvm_two_run_soundness` / `_end_to_end`: random-oracle theorem, policy from `verifyBatchBytes` | `IxVMLink`; no recursion assumption. The aggregation theorems say nothing about such a root (its pruned tree is empty) |
-| Aggregation root, IxVM children at depth 1 | `ix_aggregation_consumer_sound_pcd_tight` (headline), `ix_aggregation_consumer_sound_pcd` (loose), or `ix_consumer_one_le` (knowledge form, `κ 0`) | `ChildArgsDecode`, `AggregateExecution`, `ChildSoundAfter` (or `ChildKnowledgeAfter`) with `VmChildStatement` |
-| Aggregation root with aggregation inner nodes, IxVM leaves at depth ≤ `d` | `ix_aggregation_consumer_sound_pcd_depth` (loose root term), `ix_consumer_depth_le` (any root term, e.g. the tight one) | `ChildArgsDecode`, `AggregateExecution`, `ChildKnowledgeAfter` with per-level `κ k` |
+| Aggregation root, IxVM children at depth 1 | `ix_aggregation_consumer_sound_pcd_tight` (headline), `ix_aggregation_consumer_sound_pcd` (loose), or `ix_consumer_one_le` (knowledge form, `κ 0`) | `ChildSoundAfter` (or `ChildKnowledgeAfter`) with `VmChildStatement` |
+| Aggregation root with aggregation inner nodes, IxVM leaves at depth ≤ `d` | `ix_aggregation_consumer_sound_pcd_depth` (loose root term), `ix_consumer_depth_le` (any root term, e.g. the tight one) | `ChildKnowledgeAfter` with per-level `κ k` |
 | Aggregation root verified inside the compression pipeline (not natively) | `PipelineConsumer.ixvm_pipeline_consumer_sound_bn254` (`_bits`, `_bls12381`), instances of `RecursionChain.pipeline_consumer_sound` (§11a, §12) | every in-circuit crossing of the pipeline, the root included, is a named heuristic; the only proved terms are the BN254 `q`-DLOG terms |
 
 Deployed trees can be deeper than one level; for them only the depth theorem applies.
@@ -638,7 +1017,7 @@ Deployed trees can be deeper than one level; for them only the depth theorem app
 |---|---|
 | `decodeKey`, `keyChecksPinnedImported`, `toPinnedSystem` for both keys | Runnable checks (§6b) |
 | `L : IxVMLink kV sysV TV idx` | Bridge link; from runnable checks in `_formal` (§6b) |
-| `ChildArgsDecode preparedA dec childrenOf`, `AggregateExecution` | Open named Props (§10); `dec` is quantified, see "Which children" |
+| `ChildArgsDecode preparedA dec childrenOf`, `AggregateExecution` | Used by the execution-specific theorem (§10). The consumer-only theorem omits them. |
 | `ChildSoundAfter … Class (VmChildStatement …) κ` (depth one); `ChildKnowledgeAfter … κ` (depth `d`) | The recursive-composition assumption (heuristic, §3a) |
 | `Class A adv root`, `∀ k, (adv k).QueryBound Q` | Adversary class |
 | `LoadBounded (twoKeyLoad …) W A adv root` (tight forms) | Adversary class; every `Q`-query adversary satisfies it at `W i = Q (S_i + 1)` |
@@ -677,7 +1056,7 @@ it) evaluates the pure mirror of each function it calls. The programs are the Ai
 
 **Direction.** The hand-written Aiur verifier and aggregator stay the deployed programs, so the
 link "deployed program ⇒ pure mirror" is proved directly from the source semantics, one
-refinement lemma per deployed function (`IxCCAiur/Compression/Refine/`).
+refinement lemma per deployed function (`IxCCAiur/IxCCAiur/Compression/Refine/`).
 
 **Method.** Every lemma is a simulation in the aggregator's source world
 `MultiStarkSource.Aggregate.W` (which contains every verifier function; derivations of the
@@ -714,7 +1093,7 @@ RepX h x v → … → EvalFn W "M::f" [v, …] h r h' →
   row).
 
 `WireBridge.Deployed.recursion_read_u64_at_refines_readU64LE`
-(`IxCCAiur/Compression/WireBridge/DeployedReadU64.lean`: the deployed `ProofDeserialize::read_u64_at`
+(`IxCCAiur/IxCCAiur/Compression/WireBridge/DeployedReadU64.lean`: the deployed `ProofDeserialize::read_u64_at`
 simulates `StarkWire.readU64LE` under a cursor relation, from the contract `Leaf.read_u64_at_spec`
 moved to the recursion world by a `sourceAgree` check) stays as the one worked example. Status per
 module of the current deployed program, counting `inline fn`:
@@ -740,9 +1119,9 @@ completes direct end-to-end source refinement of all three `MultiStark.StarkShri
 — `recursionProgram`, `compressWrapProgram` (`CompressWrap::verify_root`), and
 `FixedHopKey.program predKey` (`FixedHop::verify_root` & `FixedHop::verify_pinned`) — to
 `Refine.Lenient.verifyMultiStarkProofPureF` / `CompressWrapPure.verifyRootBytes` (both lenient and
-strict fuel-64) in `IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
+strict fuel-64) in `IxCCAiur/IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
 and composes them with the production handwritten aggregators (`MultiStark.aggregateProgram` and
-`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 202-root
+`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 398-root
 `CompiledIxVMClosureManifest`.
 
 Further gaps:
@@ -904,7 +1283,7 @@ but one).
 
 ### From "the mirror accepts" to `verifyBatchBytesPinned`
 
-`WireBridge.verifyBatchBytesPinned_of_obligations` (`IxCCAiur/Compression/WireBridge/AcceptBatch.lean`):
+`WireBridge.verifyBatchBytesPinned_of_obligations` (`IxCCAiur/IxCCAiur/Compression/WireBridge/AcceptBatch.lean`):
 if the mirror accepts (`verifyRootBytesWithFloor 1 …` on the key, claims and proof bytes), CertiFRI
 decodes the key bytes to `k` with `Pinned.keyOk k`, and the hypotheses below hold, then
 `Pinned.verifyBatchBytesPinned kb cb pb = true`. It composes the decoders, claims, batch policy,
@@ -940,7 +1319,7 @@ and `claimShape_openingClaimsPinned` given `sys.FixedOk` and the shard pins) and
 ### The mirror's acceptance with runnable checks only (closed)
 
 **Headline.** `WireBridge.verifyBatchBytesPinned_of_mirrorRunnable`
-(`IxCCAiur/Compression/WireBridge/MirrorClosed.lean`): if the mirror's root verifier accepts
+(`IxCCAiur/IxCCAiur/Compression/WireBridge/MirrorClosed.lean`): if the mirror's root verifier accepts
 (`verifyRootBytesWithFloor 1 … kb cb pb = 1`), `decodeKey kb = some k`, `Pinned.keyOk k`, and the
 runnable checks `MirrorRunnableFull kb pb k` pass, then `Pinned.verifyBatchBytesPinned kb cb pb =
 true`. `verifyBatchBytesPinned_of_recursionEntry_mirrorRunnable` and
@@ -948,7 +1327,7 @@ true`. `verifyBatchBytesPinned_of_recursionEntry_mirrorRunnable` and
 (with the key and claims digests) and `aggrVerifyChildBytes` (with the pinned key digest). The
 hypotheses are mirror acceptance, CertiFRI's key decoder and key check, and Bool checks or size
 bounds on decoded objects; there is no proof obligation left between the mirror and CertiFRI's
-pinned byte-level verifier. Locked in `IxCCAiur/Compression/WireBridgeAudit.lean`; axioms
+pinned byte-level verifier. Locked in `IxCCAiur/IxCCAiur/Compression/WireBridgeAudit.lean`; axioms
 `[propext, Classical.choice, Quot.sound]`.
 
 Derived from acceptance and `keyOk`: the key circuits' shapes (`GraphEarlier`, group size, degree:
@@ -999,7 +1378,7 @@ fixed round (`pinnedOpenings_some_ex`) and a one-round accepted binary query
 (`verifyQueryMulti_rows_ex`); the joint instance on real proofs follows.
 
 **Non-vacuity on honest proofs.** `WireBridge.MirrorFixture`
-(`IxCCAiur/Compression/WireBridge/MirrorFixture.lean`) checks by compiled evaluation (`#guard`; a
+(`IxCCAiur/IxCCAiur/Compression/WireBridge/MirrorFixture.lean`) checks by compiled evaluation (`#guard`; a
 kernel-checked instance would need BLAKE3 and full verification over 33–38 KB proofs) that the
 hypotheses of `verifyBatchBytesPinned_of_mirrorRunnable` and
 `verifyBatchBytesPinned_of_recursionEntry_mirrorRunnable` hold jointly on the three pinned
@@ -1035,7 +1414,7 @@ it, as a mirror-side check restricted to binary folding or as a runnable conditi
 | Constant final polynomial | No rounds, `ro = 1`, final value `1` passes | The key pins `cap_height = 0`, `log_final_poly_len = 0`, `max_log_arity = 1` (`StarkVerifier.lean:1228-1230`); the final polynomial has one coefficient (`Pcs.lean:953-954`); folding ends at `log_blowup` (`Pcs.lean:767`); the reduced opening at height `log_blowup` is zero (`Pcs.lean:537-538`), CertiFRI's `constOk` |
 | Fold schedule | Any arity sequence | Each step has log-arity `1` (`Pcs.lean:912`) and one sibling (`Pcs.lean:772`); the round count is forced (`Pcs.lean:950`) and fixes `log_gmax` to the maximal log-height (`:985`, `:805`), i.e. `scheduleOfShape` with `maxLogArity = 1`; roll-in at `log_folded = h` (`:755`), every bucket consumed (`:768`) |
 
-`IxCCAiur/Compression/WireBridge/ShapeChecks.lean` states the four as runnable checks on the
+`IxCCAiur/IxCCAiur/Compression/WireBridge/ShapeChecks.lean` states the four as runnable checks on the
 mirror's decoded proof, restricted to binary folding: `inputWidthsOk` (one row per matrix, of its
 key width, `widthsMatch_of_rowWidthsOk`), `treeDepthOk` (`Merkle.maxLogHeight = rounds +
 logBlowup`), `finalPolyConstOk` (`logFinalPolyLen = 0`, one coefficient) and `foldScheduleOk`
@@ -1061,7 +1440,7 @@ Two further differences are runnable conditions: CertiFRI allows at most one cla
 ### Blockers of the IxCC route in the compiler tree
 
 The route: the deployed verifier and aggregator are the IxCC compilation of the pure mirror
-(`IxCCAiur/Compression/StarkWire.lean`, `CompressWrapPure.lean`, `AggregatePure.lean`), with
+(`IxCCAiur/IxCCAiur/Compression/StarkWire.lean`, `CompressWrapPure.lean`, `AggregatePure.lean`), with
 hand-written Aiur kept only as precompiles carrying contracts. Every item below is a change in the
 IxCC compiler tree (branch `jcb/ixcc`, cited at its state at time of writing; paths relative to it
 unless marked), not in this branch. `TypedBackward.lean` and `IxCCTranslate/Core.lean` differ
@@ -1207,7 +1586,7 @@ Mathlib FFT measurements answer different performance questions.
   `hExtract`, which asserts that a forgery yields an oracle-supported transcript that is not
   doomed. That hypothesis carries the whole extraction argument and is free; the
   `starkTensor` instance also needs `shards ≤ 2`. Its bounds are conditional on `hExtract`.
-* `aggregated_root_sound*` (`Ix.Cert.Aggr.EndToEnd`) and `acceptedAggrTree_refines_derivation19`
+* `Ix.Cert.Aggr.aggregated_root_sound*` (`Ix/Cert/Aggr/EndToEnd.lean`) and `acceptedAggrTree_refines_derivation19`
   are deterministic statements about one accepted tree. They say nothing about whether the child
   proofs carry true statements; that composition is §6c, under the recursive-composition
   assumption.
@@ -1220,18 +1599,16 @@ Mathlib FFT measurements answer different performance questions.
 
 ## 10. Open named Props and what would close each
 
-**Props of the headlines.** The §6c headlines take two open Props: `ChildArgsDecode preparedA dec
-childrenOf` (`childrenOf cs` is the list of byte strings the child-check calls of an accepting
-`ix_aggr` execution consume, relative to a quantified decoder `dec` of a call's channel bytes; what
-is missing to define `dec` is in §6c, "Which children") and `AggregateExecution` (a valid aggregation
-witness is an accepting `ix_aggr` execution on the node's public inputs whose children are
-`childrenOf` of its calls).
-
-The by-kind headlines (§6c, "Children by kind") take one open Prop,
-`RecursionPcdKinds.AggregateExecutionRel` (the calls of the execution relate to the children by
-`execChildren`, pinned by its instance `Refine.H3.execChildrenDec`), and no `ChildArgsDecode`. The
+**Execution-specific results.** The consumer-only bounds in §6c use the
+recursive-composition assumption directly. They do not require a decoder and
+execution as additional arguments. `prob_exec_consumerFails_one_le` uses
+`ChildArgsDecode` and `AggregateExecution` to connect the execution's calls
+to the child bytes. `prob_execRel_consumerFails_one_le` uses
+`RecursionPcdKinds.AggregateExecutionRel` for the corresponding by-kind relation.
+The deeper knowledge statement embeds witnessing in `ChildKnowledgeAfter`.
+The
 refinement facts the children by kind need are named hypotheses with exact statements until
-their owners prove them: `Refine.H3.AggrExecH2` (every classified child check of an accepting
+their owners prove them: `Refine.EndToEnd.AggrExecH2` (every classified child check of an accepting
 execution within the execution bound is accepted as its kind requires, for the digests of the
 allowed blob) and `WireBridge.AggrChildren.RangeAssembly` (a batch accepted piecewise by a range
 tree is accepted whole).
@@ -1274,11 +1651,11 @@ branch, `P` is `sb/ixcc-pairing`.
 | `leaf_consumer_sound`, `pipeline_consumer_sound` (`RecursionChain.lean`) | `ix_aggr` root → IxVM children, root verified in the pipeline | `KnowledgeSoundAgainst (ksLeaf …)` (verifier: the circuit's child check) and the root argument's `KnowledgeSoundWith`, with the leaf closure only over the root's extractor class | the stated heuristic (§11a) |
 | `aggregated_root_sound*` (`Aggr/EndToEnd.lean`) | children verified by `recursionProgram` | `AcceptedAggrTree` supplied; leaves carry `LeafValid19`/`BindingValid`/`EvalValid` | (c) |
 | `monolithic_*_rom_sound` (`Aggr/MonolithicRom.lean`) | all nodes against one oracle | inline `hExtract` | (b): fails for a concrete in-circuit hash |
-| `ConditionalShard.CircuitShardedComposed`, `acceptedAggrTree_sharded_yields_kernel_model` (`IxCCAiur/Compression/AggregateSpec.lean`) | none (IxVM execution traces) | collision disjunct over the runs' own bytes | (d) as deterministic statements |
+| `ConditionalShard.CircuitShardedComposed`, `acceptedAggrTree_sharded_yields_kernel_model` (`IxCCAiur/IxCCAiur/Compression/AggregateSpec.lean`) | none (IxVM execution traces) | collision disjunct over the runs' own bytes | (d) as deterministic statements |
 | `compression_pipeline_sound`, `_folded_pairing_sound` (`Compression/EndToEnd.lean`, `Bls12381/EndToEnd.lean`) | gnark verifies the FRI verifier circuit | unchained stage witnesses; `GnarkOuterAccepted` fields | (c) |
 | StarkShrinker, StarkShrinkerZk | none | parameter and binding lemmas | — |
 | `aiur_compression_l3_bn254_sound` (`AiurCompression/EndToEnd.lean`) | SCS→4 (KZG), 4→3, 3→2 (FRI, keyed BLAKE3), 2→1, 1→`ix_aggr` | fields of `Bn254AiurCompressionTcbGaps`; `WrapFriAccepted`/`RootFriAccepted` free | (b) |
-| `l3_loweredStark_chain_sound_bn254` (`IxCCAiur/Compression/EndToEndChain.lean`) | same stages | fields of `L3LoweredStarkChainBN254` | (b) |
+| `l3_loweredStark_chain_sound_bn254` (`IxCCAiur/IxCCAiur/Compression/EndToEndChain.lean`) | same stages | fields of `L3LoweredStarkChainBN254` | (b) |
 | `l3_ixcc_compiled_chain_sound_{bn254,bls12381}`, `_linked_evalAbi_sound_*` (`EndToEndChain.lean`) | same stages | escape with the unindexed `∃ a b, Blake3Collision a b` | vacuous: the disjunct holds by counting (`P` removes these, `ChainAudit.lean`) |
 | `verifyChildBatch_sound`, `verifyAggregateStep_sound` (`AggregateSpec.lean`) | child check of the circuit | none (deterministic) | (c) |
 | `verifyAggregateRoot_to_(pure)AcceptedAggrTree` (`AggregateSpec.lean`) | root to tree | `build`; `hLeaf : LeafValid19` | (b) |
@@ -1295,7 +1672,7 @@ finite-sample-space form.
 In the compression pipeline the aggregation root is not verified natively: stage 1 (or stage 2)
 verifies it inside a circuit with keyed BLAKE3, and only the terminal verifier runs natively. There
 the ROM-proved root term of §6c does not apply; every crossing, the aggregation root included, is a
-named heuristic. The pipeline (`P`, `IxCCAiur/Compression/RunChain.lean`, `RunChainBls.lean`) states
+named heuristic. The pipeline (`P`, `IxCCAiur/IxCCAiur/Compression/RunChain.lean`, `RunChainBls.lean`) states
 each crossing as `Ix.Cert.Crypto.KnowledgeSoundWith (K : KsSpec Ω) 𝒜 ℰ ε` (`ExtractionWith.lean`): knowledge
 soundness against an abstract adversary class with an extractor class `ℰ` (§3a) and a fixed error, over a finite sample space `Ω` (setup
 trapdoor and oracle tables), with no query index. `Ix/Cert/Crypto/Extraction.lean` is taken
@@ -1345,7 +1722,7 @@ would be refuted for the deployed circuit. The verdicts for each unenforced chec
 "Checks the circuit does not make". Once the deployed program is the strict entry, every accepted
 child is runnable and the heuristic is about the base-field statement only.
 
-The pipeline's instance (`IxCCAiur/Compression/RunChainChildren.lean`, `PipelineConsumer.lean`):
+The pipeline's instance (`IxCCAiur/IxCCAiur/Compression/RunChainChildren.lean`, `PipelineConsumer.lean`):
 
 * `ksRootC S P dV dA`: verifier `AcceptRoot`, `Wit := List ByteNode`, and the relation
   `∃ rootStmt (t : AcceptedAggrTree P.sem P.batchClaim rootStmt), P.claimsBindStmt x.1 rootStmt ∧
@@ -1364,13 +1741,13 @@ The pipeline's instance (`IxCCAiur/Compression/RunChainChildren.lean`, `Pipeline
   `hrel` is the relation's last conjunct, and both the chain's conclusion and `ksRootC` use
   `AcceptRoot`, so the root error is counted once.
 
-**Children by kind.** `RunChain.ksRootByKind S P dV dA chDec` (`Refine/H3/RunChainChildrenV2.lean`)
+**Children by kind.** `RunChain.ksRootByKind S P dV dA chDec` (`Refine/EndToEnd/RunChainChildrenV2.lean`)
 restates the root argument with `Wit := List AggrChild` and the relation
 `∃ rootStmt (t : AcceptedAggrTree …), P.claimsBindStmt x.1 rootStmt ∧ AggrExecChildren dV dA chDec x.1 cs`:
 an accepting `MultiStark::ix_aggr` execution on the public inputs of the root claims
 (`aggrArgsOf`: the allowed digest and the output claim digest of the one claim), whose recorded
 calls give the children with their range leaves forgotten (`chDec`, defined as
-`Refine.H3.aggrChildrenDec`), each accepted as its kind requires. The relation of `ksRootC`
+`Refine.EndToEnd.aggrChildrenDec`), each accepted as its kind requires. The relation of `ksRootC`
 (`childKeyClaims t` with `ChildAcceptedInCircuit`) is wrong in two directions: it has no node for
 a range-assembled batch, and the uniform check is false for the external child of shape `17`
 (`not_forall_childAcceptedInCircuit_external`). The leaf crossing is
@@ -1404,7 +1781,7 @@ typing leaf, §6b).
 
 | Deployment | What the consumer verifies natively | Final theorem | Terms that are theorems | Heuristic terms (one per in-circuit crossing) |
 |---|---|---|---|---|
-| Aggregation root STARK, not wrapped | the root Multi-STARK proof, `ix verify` (`verifyBatchBytes` under the pinned aggregation key) | `Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_tight` (IxVM children at depth one), `WireBridge.NativeRootConsumer.ix_aggregation_consumer_sound_pcd_tight` (instantiated with the circuit's child check and the Lean-computed IxVM key), `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth` / `ix_consumer_depth_le` (any depth) | the root term `∑ i, twoKeyTightErr i NS N Q W`: CertiFRI's random-oracle knowledge bound for the natively verified root, about `10 Q / 2^128` (64.67 / 54.67 / 44.67 bits at `Q = 2^60 / 2^70 / 2^80`, §6c). The theorem also takes the open Props `ChildArgsDecode` and `AggregateExecution` (§6c, §10) | `κ Q` (`ChildSoundAfter … VmChildStatement`: the IxVM children verified inside `ix_aggr`); at depth `d`, `∑ k < d, κ k Q` (`ChildKnowledgeAfter`, one per level) |
+| Aggregation root STARK, not wrapped | the root Multi-STARK proof, `ix verify` (`verifyBatchBytes` under the pinned aggregation key) | `Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_tight` (IxVM children at depth one), `WireBridge.NativeRootConsumer.ix_aggregation_consumer_sound_pcd_tight` (instantiated with the circuit's child check and the Lean-computed IxVM key), `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth` / `ix_consumer_depth_le` (any depth) | the root term `∑ i, twoKeyTightErr i NS N Q W`: CertiFRI's random-oracle knowledge bound for the natively verified root, about `10 Q / 2^128` (64.67 / 54.67 / 44.67 bits at `Q = 2^60 / 2^70 / 2^80`, §6c). | `κ Q` (`ChildSoundAfter … VmChildStatement`: the IxVM children verified inside `ix_aggr`); at depth `d`, `∑ k < d, κ k Q` (`ChildKnowledgeAfter`, one per level) |
 | Pairing-wrapped, BN254 | the terminal PLONK proof only (`ix verify` on the L3 proof, `l3_verifier.rs`, `IxL3PlonkVerifier.sol`) | `IxCCAiur.Compression.PipelineConsumer.ixvm_pipeline_consumer_sound_bn254` (`_bits`) | none outright; see "The `q`-DLOG terms" below (reduction correctness proved; `q`-DLOG hardness and the budget statement assumed) | `εQ(budget43 tA tET rc43 D) + εQ(budget32 tA tET tE43 rc32 D)` (the SHPLONK pairing steps: proved reduction to `q`-DLOG, assumed hardness and budget), `εT` (native terminal PLONK, concrete SHA-256, AGM), `εI43`, `εI32` (SHPLONK IOP steps), `ε21` (stage 2 → 1 STARK), `εR` (root STARK → accepted tree and its children), `εL` (children → IxVM statements), `εK`, `εB` (BLAKE3 collisions of the run), `εF` (fold challenge) |
 | Pairing-wrapped, BLS12-381 | the terminal PLONK proof only | `IxCCAiur.Compression.PipelineConsumer.ixvm_pipeline_consumer_sound_bls12381` | none outright; the same reduction as BN254, over the BLS12-381 instance of the curve-generic SHPLONK algebra | `εQ(budget43 tA tET rc43 D) + εQ(budget32 tA tET tE43 rc32 D)` (as BN254), `εT`, `εI43`, `εI32` (SHPLONK IOP steps), `ε21`, `εR`, `εL`, `εK`, `εB`, `εF` |
 
@@ -1416,8 +1793,7 @@ first row does not apply there and appears in neither bound; the root crossing i
 Over the children by kind (§6c) the same rows hold with the by-kind theorems:
 `RecursionPcdKinds.ix_aggregation_consumer_sound_pcd_tight_by_kind`,
 `WireBridge.NativeRootConsumer.ix_aggregation_consumer_sound_pcd_tight_by_kind`,
-`RecursionPcdKinds.ix_aggregation_consumer_sound_pcd_depth_by_kind` (native root, open Prop
-`AggregateExecutionRel` instead of `ChildArgsDecode` and `AggregateExecution`), and
+`RecursionPcdKinds.ix_aggregation_consumer_sound_pcd_depth_by_kind` (native root with by-kind witnessing), and
 `PipelineConsumer.ixvm_pipeline_consumer_sound_bn254_by_kind`, `_bls12381_by_kind` (wrapped, `εR`
 from `RootChildrenByKindKnowledgeSound`, `εL` over the IxVM batches the circuit accepts, whole or
 range-assembled). External children (shape `17`) carry no IxVM statement in either bound.
@@ -1508,9 +1884,9 @@ and `terminalPublicsBls`, bounded by the same expression with the BLS12-381 setu
 
 The event covers every IxVM child the circuit accepts. No runnable-check restriction narrows it
 (§11a). Every failure event is an event of the experiment over `Ω`, and no disjunct is a closed
-existential. The full statements are locked in `IxCCAiur/Compression/PipelineAudit.lean`
+existential. The full statements are locked in `IxCCAiur/IxCCAiur/Compression/PipelineAudit.lean`
 (`pp.deepTerms`, no `⋯`), and their definitional closure is in
-`IxCCAiur/Compression/PipelineClosureManifest.lean` (`Tests/Fixtures/pipeline-closure-manifest.txt`).
+`IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean` (`Tests/Fixtures/pipeline-closure-manifest.txt`).
 
 ### Hypotheses of the wrapped-pipeline theorems
 

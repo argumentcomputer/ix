@@ -819,16 +819,16 @@ theorem ingressHints_parts {bytes : ByteArray} {rawHints : Src.Hints}
         | ok acc =>
           rw [hacc] at h
           simp only at h
-          cases hmode : Src.KernelFront.defaultModeCheck { acc with eqns := modeCheckEqns rawHints } with
-          | error e => rw [hmode] at h; cases h
-          | ok _ =>
-            rw [hmode] at h
+          cases hreach : Src.Ingress.reach env (Src.Ingress.Seeds.of rawHints
+              (Src.KernelFront.pinsOfTable acc.table)) with
+          | error e => rw [hreach] at h; cases h
+          | ok records =>
+            rw [hreach] at h
             simp only at h
-            cases hreach : Src.Ingress.reach env (Src.Ingress.Seeds.of rawHints
-                (Src.KernelFront.pinsOfTable acc.table)) with
-            | error e => rw [hreach] at h; cases h
-            | ok records =>
-              rw [hreach] at h
+            cases hmode : Src.KernelFront.defaultModeCheck { acc with eqns := modeCheckEqns rawHints } with
+            | error e => rw [hmode] at h; cases h
+            | ok _ =>
+              rw [hmode] at h
               simp only at h
               cases hprog : Src.Ingress.readConsts env records (chosen.map (·.1)) with
               | error e => rw [hprog] at h; cases h

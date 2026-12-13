@@ -230,6 +230,11 @@ structure CodecPrimConfig where
   enableSlice : Bool := true
   enableWrite : Bool := true
   splitTagToU32 : Bool := false
+  /-- When `true`, `DataByteList` (`Prog::D<id>`) stream adapters use the verified `WitnessIO`
+  4-byte unrolled `_ixvm_*_to_stream` / `_ixvm_stream_to_*` helpers (which pass raw
+  `World.checkFunction`, `TypedWorld.checkTypedWorld`, and `InlineFuse`, and are a zero-cost
+  no-op once Stage A converts `ByteList → Bytes::Stream`). -/
+  useIxvmStreamAdapters : Bool := false
   inlineOps : Bool := false
   pruneRoots : Option (List String) := none
   deriving BEq, Repr, Inhabited
@@ -836,15 +841,23 @@ end AdapterSoundness
 def codecPrimOpExpr (op : CodecPrimOp) (xs : List Expr) : Option Expr :=
   if xs.length == op.arity then some (callE op.qualifiedCall xs) else none
 
-private def unwrapStreamE (k : StreamRepKind) (varNm : String) : Expr :=
+/-- Convert `MonoByteListDesc` to the matching `WitnessIO.DataByteListDesc`. -/
+def MonoByteListDesc.toWitnessIO (d : MonoByteListDesc) : WitnessIO.DataByteListDesc :=
+  { enumName := d.enumName, nilCtor := d.nilCtor, consCtor := d.consCtor }
+
+private def unwrapStreamE (k : StreamRepKind) (varNm : String) (useIxvm : Bool := false) : Expr :=
   match k with
   | .byteStream => vE varNm
-  | .dataByteList d => callE (codecDataByteListToStreamName d) [vE varNm]
+  | .dataByteList d =>
+    callE (if useIxvm then WitnessIO.dataByteListToStreamName d.toWitnessIO
+           else codecDataByteListToStreamName d) [vE varNm]
 
-private def wrapStreamE (k : StreamRepKind) (e : Expr) : Expr :=
+private def wrapStreamE (k : StreamRepKind) (e : Expr) (useIxvm : Bool := false) : Expr :=
   match k with
   | .byteStream => e
-  | .dataByteList d => callE (codecStreamToDataByteListName d) [e]
+  | .dataByteList d =>
+    callE (if useIxvm then WitnessIO.streamToDataByteListName d.toWitnessIO
+           else codecStreamToDataByteListName d) [e]
 
 private def wrapBoolE (k : BoolRepKind) (e : Expr) : Expr :=
   match k with
@@ -870,29 +883,34 @@ private def wrapWords8E (k : Words8RepKind) (wsVar : String) : Expr :=
       [vE "_c_w0", vE "_c_w1", vE "_c_w2", vE "_c_w3",
        vE "_c_w4", vE "_c_w5", vE "_c_w6", vE "_c_w7"]
 
-private def streamAdaptersIn : StreamRepKind → List Fn
+private def streamAdaptersIn (useIxvm : Bool := false) : StreamRepKind → List Fn
   | .byteStream => []
-  | .dataByteList d => [codecDataByteListToStreamFn d]
+  | .dataByteList d =>
+    [if useIxvm then WitnessIO.dataByteListToStreamFn d.toWitnessIO
+     else codecDataByteListToStreamFn d]
 
-private def streamAdaptersOut : StreamRepKind → List Fn
+private def streamAdaptersOut (useIxvm : Bool := false) : StreamRepKind → List Fn
   | .byteStream => []
-  | .dataByteList d => [codecStreamToDataByteListFn d]
+  | .dataByteList d =>
+    [if useIxvm then WitnessIO.streamToDataByteListFn d.toWitnessIO
+     else codecStreamToDataByteListFn d]
 
 /-- Strictly monomorphic adapted function body for `op` against `enums` (supporting both
 zero-copy `Bytes::Stream` and `DataByteList` pre-elim, NEVER `Rep.obj`). -/
 def codecPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (splitTagToU32 : Bool)
-    (op : CodecPrimOp) (params : List (String × Lower.Ty)) (resultTy : Lower.Ty) : Option Expr :=
+    (op : CodecPrimOp) (params : List (String × Lower.Ty)) (resultTy : Lower.Ty)
+    (useIxvmStreamAdapters : Bool := false) : Option Expr :=
   match op, params with
   | .readTag0, [(ps, ts)] => do
     let sk ← findStreamRepKind enums ts
-    let sE := unwrapStreamE sk ps
+    let sE := unwrapStreamE sk ps useIxvmStreamAdapters
     if resultTy == op.canonicalResultTy then
       some (callE op.qualifiedCall [sE])
     else do
       let td ← findParseTagNDesc enums resultTy
       let mkOut (loVar hiVar : String) : Expr :=
         letE "_c_ok_b" (wrapBoolE td.okKind (vE "_c_ok")) <|
-        letE "_c_rest_w" (wrapStreamE td.restKind (vE "_c_rest")) <|
+        letE "_c_rest_w" (wrapStreamE td.restKind (vE "_c_rest") useIxvmStreamAdapters) <|
         if td.hasFlag then
           letE "_c_fl0" (litE 0) <|
           .construct td.enumName (some []) td.mkCtor
@@ -911,14 +929,14 @@ def codecPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (splitTagToU32 : B
   | .readU64Le, [(pn, tn), (ps, ts)] => do
     if tn != .field then none
     let sk ← findStreamRepKind enums ts
-    let sE := unwrapStreamE sk ps
+    let sE := unwrapStreamE sk ps useIxvmStreamAdapters
     if resultTy == op.canonicalResultTy then
       some (callE op.qualifiedCall [vE pn, sE])
     else do
       let td ← findParseTagNDesc enums resultTy
       let mkOut (loVar hiVar : String) : Expr :=
         letE "_c_ok_b" (wrapBoolE td.okKind (vE "_c_ok")) <|
-        letE "_c_rest_w" (wrapStreamE td.restKind (vE "_c_rest")) <|
+        letE "_c_rest_w" (wrapStreamE td.restKind (vE "_c_rest") useIxvmStreamAdapters) <|
         if td.hasFlag then
           letE "_c_fl0" (litE 0) <|
           .construct td.enumName (some []) td.mkCtor
@@ -936,7 +954,7 @@ def codecPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (splitTagToU32 : B
         (callE op.qualifiedCall [vE pn, sE]) body)
   | .readTag2, [(ps, ts)] | .readTag4, [(ps, ts)] => do
     let sk ← findStreamRepKind enums ts
-    let sE := unwrapStreamE sk ps
+    let sE := unwrapStreamE sk ps useIxvmStreamAdapters
     if resultTy == op.canonicalResultTy then
       some (callE op.qualifiedCall [sE])
     else do
@@ -944,7 +962,7 @@ def codecPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (splitTagToU32 : B
       if !td.hasFlag then none
       let mkOut (loVar hiVar : String) : Expr :=
         letE "_c_ok_b" (wrapBoolE td.okKind (vE "_c_ok")) <|
-        letE "_c_rest_w" (wrapStreamE td.restKind (vE "_c_rest")) <|
+        letE "_c_rest_w" (wrapStreamE td.restKind (vE "_c_rest") useIxvmStreamAdapters) <|
         .construct td.enumName (some []) td.mkCtor
           [vE "_c_ok_b", vE "_c_flag", vE loVar, vE hiVar, vE "_c_rest_w"]
       let body :=
@@ -958,7 +976,7 @@ def codecPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (splitTagToU32 : B
         (callE op.qualifiedCall [sE]) body)
   | .readAddr32, [(ps, ts)] => do
     let sk ← findStreamRepKind enums ts
-    let sE := unwrapStreamE sk ps
+    let sE := unwrapStreamE sk ps useIxvmStreamAdapters
     if resultTy == op.canonicalResultTy then
       some (callE op.qualifiedCall [sE])
     else do
@@ -967,13 +985,13 @@ def codecPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (splitTagToU32 : B
         (callE op.qualifiedCall [sE]) <|
         letE "_c_ok_b" (wrapBoolE ad.okKind (vE "_c_ok")) <|
         letE "_c_ws_w" (wrapWords8E ad.wordsKind "_c_ws") <|
-        letE "_c_rest_w" (wrapStreamE ad.restKind (vE "_c_rest")) <|
+        letE "_c_rest_w" (wrapStreamE ad.restKind (vE "_c_rest") useIxvmStreamAdapters) <|
         .construct ad.enumName (some []) ad.mkCtor
           [vE "_c_ok_b", vE "_c_ws_w", vE "_c_rest_w"])
   | .readBytesSlice, [(pn, tn), (ps, ts)] => do
     if tn != .field then none
     let sk ← findStreamRepKind enums ts
-    let sE := unwrapStreamE sk ps
+    let sE := unwrapStreamE sk ps useIxvmStreamAdapters
     if resultTy == op.canonicalResultTy then
       some (callE op.qualifiedCall [vE pn, sE])
     else do
@@ -981,14 +999,14 @@ def codecPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (splitTagToU32 : B
       some (.letValue (.tuple [.bind "_c_ok", .bind "_c_sl", .bind "_c_rest"])
         (callE op.qualifiedCall [vE pn, sE]) <|
         letE "_c_ok_b" (wrapBoolE bd.okKind (vE "_c_ok")) <|
-        letE "_c_sl_w" (wrapStreamE bd.sliceKind (vE "_c_sl")) <|
-        letE "_c_rest_w" (wrapStreamE bd.restKind (vE "_c_rest")) <|
+        letE "_c_sl_w" (wrapStreamE bd.sliceKind (vE "_c_sl") useIxvmStreamAdapters) <|
+        letE "_c_rest_w" (wrapStreamE bd.restKind (vE "_c_rest") useIxvmStreamAdapters) <|
         .construct bd.enumName (some []) bd.mkCtor
           [vE "_c_ok_b", vE "_c_sl_w", vE "_c_rest_w"])
   | .skipBytesN, [(pn, tn), (ps, ts)] => do
     if tn != .field then none
     let sk ← findStreamRepKind enums ts
-    let sE := unwrapStreamE sk ps
+    let sE := unwrapStreamE sk ps useIxvmStreamAdapters
     if resultTy == op.canonicalResultTy then
       some (callE op.qualifiedCall [vE pn, sE])
     else do
@@ -996,19 +1014,23 @@ def codecPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (splitTagToU32 : B
       some (.letValue (.tuple [.bind "_c_ok", .bind "_c_rest"])
         (callE op.qualifiedCall [vE pn, sE]) <|
         letE "_c_ok_b" (wrapBoolE sd.okKind (vE "_c_ok")) <|
-        letE "_c_rest_w" (wrapStreamE sd.restKind (vE "_c_rest")) <|
+        letE "_c_rest_w" (wrapStreamE sd.restKind (vE "_c_rest") useIxvmStreamAdapters) <|
         .construct sd.enumName (some []) sd.mkCtor
           [vE "_c_ok_b", vE "_c_rest_w"])
   | .writeU32Le, [(pw, tw), (pt, tt)] | .writeTag0, [(pw, tw), (pt, tt)] => do
     if tw != .field then none
     let skIn ← findStreamRepKind enums tt
     let skOut ← findStreamRepKind enums resultTy
-    some (wrapStreamE skOut (callE op.qualifiedCall [vE pw, unwrapStreamE skIn pt]))
+    some (wrapStreamE skOut
+      (callE op.qualifiedCall [vE pw, unwrapStreamE skIn pt useIxvmStreamAdapters])
+      useIxvmStreamAdapters)
   | .writeTag4, [(pf, tf), (pv, tv), (pt, tt)] => do
     if tf != .field || tv != .field then none
     let skIn ← findStreamRepKind enums tt
     let skOut ← findStreamRepKind enums resultTy
-    some (wrapStreamE skOut (callE op.qualifiedCall [vE pf, vE pv, unwrapStreamE skIn pt]))
+    some (wrapStreamE skOut
+      (callE op.qualifiedCall [vE pf, vE pv, unwrapStreamE skIn pt useIxvmStreamAdapters])
+      useIxvmStreamAdapters)
   | _, _ => none
 
 /-- Unified function-body lowering for a `CodecPrimOp`:
@@ -1017,11 +1039,11 @@ def codecPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (splitTagToU32 : B
    (strictly rejecting `Rep.obj` / `Lower.objTy`). -/
 def codecPrimOpBody (op : CodecPrimOp) (params : List (String × Lower.Ty))
     (resultTy : Lower.Ty) (enums : List Aiur.Generic.EnumDecl := [])
-    (splitTagToU32 : Bool := false) : Option Expr :=
+    (splitTagToU32 : Bool := false) (useIxvmStreamAdapters : Bool := false) : Option Expr :=
   if params.map Prod.snd == op.canonicalParamTys && resultTy == op.canonicalResultTy then
     some (callE op.qualifiedCall (params.map fun p => vE p.1))
   else if !enums.isEmpty then
-    codecPrimAdaptedBody enums splitTagToU32 op params resultTy
+    codecPrimAdaptedBody enums splitTagToU32 op params resultTy useIxvmStreamAdapters
   else none
 
 /-- Local call-site rewriter for bound `CodecPrimOp`s (inlines only canonical zero-copy bindings). -/
@@ -1093,11 +1115,12 @@ Every replaced `CodecPrim` wrapper (canonical or monomorphic enum-adapted) is ma
 beta-folds its intermediate result struct, and eliminates duplicate wrapper rows, while
 `b.canInline` continues to gate direct call-site substitution in `lowerCodecPrimCall`. -/
 def lowerCodecPrimFn (bindings : List CodecPrimBinding) (inlineOps : Bool) (f : Fn)
-    (enums : List Aiur.Generic.EnumDecl := []) (splitTagToU32 : Bool := false) : Fn :=
+    (enums : List Aiur.Generic.EnumDecl := []) (splitTagToU32 : Bool := false)
+    (useIxvmStreamAdapters : Bool := false) : Fn :=
   match bindings.find? (·.fnName == f.name) with
   | some b =>
     if f.typeParams.isEmpty then
-      match codecPrimOpBody b.op f.params f.result enums splitTagToU32 with
+      match codecPrimOpBody b.op f.params f.result enums splitTagToU32 useIxvmStreamAdapters with
       | some body' => { f with body := body', isInline := true }
       | none => { f with body := lowerCodecPrimExpr bindings inlineOps f.body }
     else
@@ -1107,64 +1130,64 @@ def lowerCodecPrimFn (bindings : List CodecPrimBinding) (inlineOps : Bool) (f : 
 
 /-- Adapter helper functions demanded by a single bound `CodecPrim` function against `enums`. -/
 def adaptersForCodecPrimFn (enums : List Aiur.Generic.EnumDecl) (b : CodecPrimBinding)
-    (f : Fn) : List Fn :=
+    (f : Fn) (useIxvmStreamAdapters : Bool := false) : List Fn :=
   if enums.isEmpty || !f.typeParams.isEmpty then []
   else if f.params.map Prod.snd == b.op.canonicalParamTys && f.result == b.op.canonicalResultTy then []
   else
     match b.op, f.params with
     | .readTag0, [(_, ts)] =>
-      let inA := match findStreamRepKind enums ts with | some k => streamAdaptersIn k | none => []
+      let inA := match findStreamRepKind enums ts with | some k => streamAdaptersIn useIxvmStreamAdapters k | none => []
       let outA := match findParseTagNDesc enums f.result with
-        | some td => streamAdaptersOut td.restKind
+        | some td => streamAdaptersOut useIxvmStreamAdapters td.restKind
         | none => []
       inA ++ outA
     | .readU64Le, [(_, tn), (_, ts)] =>
       if tn != .field then []
       else
-        let inA := match findStreamRepKind enums ts with | some k => streamAdaptersIn k | none => []
+        let inA := match findStreamRepKind enums ts with | some k => streamAdaptersIn useIxvmStreamAdapters k | none => []
         let outA := match findParseTagNDesc enums f.result with
-          | some td => streamAdaptersOut td.restKind
+          | some td => streamAdaptersOut useIxvmStreamAdapters td.restKind
           | none => []
         inA ++ outA
     | .readTag2, [(_, ts)] | .readTag4, [(_, ts)] =>
-      let inA := match findStreamRepKind enums ts with | some k => streamAdaptersIn k | none => []
+      let inA := match findStreamRepKind enums ts with | some k => streamAdaptersIn useIxvmStreamAdapters k | none => []
       let outA := match findParseTagNDesc enums f.result with
-        | some td => if td.hasFlag then streamAdaptersOut td.restKind else []
+        | some td => if td.hasFlag then streamAdaptersOut useIxvmStreamAdapters td.restKind else []
         | none => []
       inA ++ outA
     | .readAddr32, [(_, ts)] =>
-      let inA := match findStreamRepKind enums ts with | some k => streamAdaptersIn k | none => []
+      let inA := match findStreamRepKind enums ts with | some k => streamAdaptersIn useIxvmStreamAdapters k | none => []
       let outA := match findParseAddrWordsDesc enums f.result with
-        | some ad => streamAdaptersOut ad.restKind
+        | some ad => streamAdaptersOut useIxvmStreamAdapters ad.restKind
         | none => []
       inA ++ outA
     | .readBytesSlice, [(_, tn), (_, ts)] =>
       if tn != .field then []
       else
-        let inA := match findStreamRepKind enums ts with | some k => streamAdaptersIn k | none => []
+        let inA := match findStreamRepKind enums ts with | some k => streamAdaptersIn useIxvmStreamAdapters k | none => []
         let outA := match findParseBytesDesc enums f.result with
-          | some bd => streamAdaptersOut bd.sliceKind ++ streamAdaptersOut bd.restKind
+          | some bd => streamAdaptersOut useIxvmStreamAdapters bd.sliceKind ++ streamAdaptersOut useIxvmStreamAdapters bd.restKind
           | none => []
         inA ++ outA
     | .skipBytesN, [(_, tn), (_, ts)] =>
       if tn != .field then []
       else
-        let inA := match findStreamRepKind enums ts with | some k => streamAdaptersIn k | none => []
+        let inA := match findStreamRepKind enums ts with | some k => streamAdaptersIn useIxvmStreamAdapters k | none => []
         let outA := match findSkipResDesc enums f.result with
-          | some sd => streamAdaptersOut sd.restKind
+          | some sd => streamAdaptersOut useIxvmStreamAdapters sd.restKind
           | none => []
         inA ++ outA
     | .writeU32Le, [(_, tw), (_, tt)] | .writeTag0, [(_, tw), (_, tt)] =>
       if tw != .field then []
       else
-        let inA := match findStreamRepKind enums tt with | some k => streamAdaptersIn k | none => []
-        let outA := match findStreamRepKind enums f.result with | some k => streamAdaptersOut k | none => []
+        let inA := match findStreamRepKind enums tt with | some k => streamAdaptersIn useIxvmStreamAdapters k | none => []
+        let outA := match findStreamRepKind enums f.result with | some k => streamAdaptersOut useIxvmStreamAdapters k | none => []
         inA ++ outA
     | .writeTag4, [(_, tf), (_, tv), (_, tt)] =>
       if tf != .field || tv != .field then []
       else
-        let inA := match findStreamRepKind enums tt with | some k => streamAdaptersIn k | none => []
-        let outA := match findStreamRepKind enums f.result with | some k => streamAdaptersOut k | none => []
+        let inA := match findStreamRepKind enums tt with | some k => streamAdaptersIn useIxvmStreamAdapters k | none => []
+        let outA := match findStreamRepKind enums f.result with | some k => streamAdaptersOut useIxvmStreamAdapters k | none => []
         inA ++ outA
     | _, _ => []
 
@@ -1188,10 +1211,11 @@ private theorem mem_dedupFnsByName {xs : List Fn} {seen : List String} {g : Fn}
 
 /-- Collect deduplicated monomorphic `DataByteList` ↔ `Bytes::Stream` adapter functions demanded by `active`. -/
 def demandedCodecPrimAdapters (enums : List Aiur.Generic.EnumDecl)
-    (active : List CodecPrimBinding) (fns : List Fn) : List Fn :=
+    (active : List CodecPrimBinding) (fns : List Fn)
+    (useIxvmStreamAdapters : Bool := false) : List Fn :=
   let raw := fns.flatMap fun f =>
     match active.find? (·.fnName == f.name) with
-    | some b => adaptersForCodecPrimFn enums b f
+    | some b => adaptersForCodecPrimFn enums b f useIxvmStreamAdapters
     | none => []
   let existing := fns.map (·.name)
   dedupFnsByName raw existing
@@ -1201,8 +1225,9 @@ def lowerCodecPrimOpsCore (cfg : CodecPrimConfig) (fns : List Fn) : List Fn :=
   let active := activeCodecPrimBindings cfg
   if active.isEmpty then fns
   else
-    let lowered := fns.map fun f => lowerCodecPrimFn active cfg.inlineOps f cfg.enums cfg.splitTagToU32
-    let adapters := demandedCodecPrimAdapters cfg.enums active fns
+    let lowered := fns.map fun f =>
+      lowerCodecPrimFn active cfg.inlineOps f cfg.enums cfg.splitTagToU32 cfg.useIxvmStreamAdapters
+    let adapters := demandedCodecPrimAdapters cfg.enums active fns cfg.useIxvmStreamAdapters
     lowered ++ adapters
 
 /-- Full `IxCodec` intrinsic lowering pass with optional `InlineFuse.pruneUnreachable`. -/
@@ -1235,7 +1260,8 @@ private def funAddress? (src : IxCC.Src.Program) (fd : IxCC.Fir.Fun) :
 Only canonical zero-copy `Bytes::Stream` bindings are marked `canInline := true`. -/
 def resolveCodecPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
     (resolvedSched : Schedule.CircuitSchedule) (fns : List Fn)
-    (enums : List Aiur.Generic.EnumDecl := []) (splitTagToU32 : Bool := false) :
+    (enums : List Aiur.Generic.EnumDecl := []) (splitTagToU32 : Bool := false)
+    (useIxvmStreamAdapters : Bool := false) :
     List CodecPrimBinding :=
   P.funList.filterMap fun (fid, fd) => do
     let fs := resolvedSched.forFun fid (funAddress? src fd)
@@ -1244,7 +1270,7 @@ def resolveCodecPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
     let nm := funName fid
     let fnDef ← fns.find? (·.name == nm)
     if !fnDef.typeParams.isEmpty then none
-    else if (codecPrimOpBody op fnDef.params fnDef.result enums splitTagToU32).isSome then
+    else if (codecPrimOpBody op fnDef.params fnDef.result enums splitTagToU32 useIxvmStreamAdapters).isSome then
       let isCanonical :=
         fnDef.params.map Prod.snd == op.canonicalParamTys && fnDef.result == op.canonicalResultTy
       some { fnName := nm, op, canInline := isCanonical }
@@ -1256,7 +1282,8 @@ def validateCodecPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
     (resolvedSched : Schedule.CircuitSchedule) (fns : List Fn)
     (enums : List Aiur.Generic.EnumDecl)
     (enableVarint enableFixed enableSlice enableWrite : Bool := true)
-    (splitTagToU32 : Bool := false) : Except String Unit := do
+    (splitTagToU32 : Bool := false)
+    (useIxvmStreamAdapters : Bool := false) : Except String Unit := do
   for (fid, fd) in P.funList do
     let fs := resolvedSched.forFun fid (funAddress? src fd)
     if let some intrName := fs.intrinsic then
@@ -1273,7 +1300,7 @@ def validateCodecPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
             throw s!"codec primitive intrinsic '{intrName}' on {nm}: lowered function missing"
           | some fnDef =>
             if !fnDef.typeParams.isEmpty ||
-                (codecPrimOpBody op fnDef.params fnDef.result enums splitTagToU32).isNone then
+                (codecPrimOpBody op fnDef.params fnDef.result enums splitTagToU32 useIxvmStreamAdapters).isNone then
               throw s!"codec primitive intrinsic '{intrName}' on {nm} failed monomorphic signature match: \
                 params={reprStr fnDef.params}, result={reprStr fnDef.result}"
 
@@ -1285,19 +1312,20 @@ private theorem isPlainList_paramVars (ps : List (String × Lower.Ty)) :
   | nil => rfl
   | cons _ rest ih => simp only [List.map, isPlainList, Bool.and_eq_true]; exact ⟨rfl, ih⟩
 
-private theorem unwrapStreamE_plain (k : StreamRepKind) (nm : String) :
-    isPlainExpr (unwrapStreamE k nm) = true := by
-  cases k <;> rfl
+private theorem unwrapStreamE_plain (k : StreamRepKind) (nm : String) (useIxvm : Bool := false) :
+    isPlainExpr (unwrapStreamE k nm useIxvm) = true := by
+  cases k <;> cases useIxvm <;> rfl
 
-private theorem wrapStreamE_plain (k : StreamRepKind) {e : Expr} (he : isPlainExpr e = true) :
-    isPlainExpr (wrapStreamE k e) = true := by
+private theorem wrapStreamE_plain (k : StreamRepKind) {e : Expr} (he : isPlainExpr e = true)
+    (useIxvm : Bool := false) :
+    isPlainExpr (wrapStreamE k e useIxvm) = true := by
   cases k with
   | byteStream => exact he
-  | dataByteList d => simp [wrapStreamE, callE, isPlainExpr, isPlainList, he]
+  | dataByteList d => cases useIxvm <;> simp [wrapStreamE, callE, isPlainExpr, isPlainList, he]
 
-private theorem wrapStreamE_plain_var (k : StreamRepKind) (nm : String) :
-    isPlainExpr (wrapStreamE k (.var nm)) = true :=
-  wrapStreamE_plain k rfl
+private theorem wrapStreamE_plain_var (k : StreamRepKind) (nm : String) (useIxvm : Bool := false) :
+    isPlainExpr (wrapStreamE k (.var nm) useIxvm) = true :=
+  wrapStreamE_plain k rfl useIxvm
 
 private theorem wrapBoolE_plain (k : BoolRepKind) {e : Expr} (he : isPlainExpr e = true) :
     isPlainExpr (wrapBoolE k e) = true := by
@@ -1322,8 +1350,9 @@ theorem codecPrimOpExpr_plain {op : CodecPrimOp} {xs : List Expr} {e : Expr}
   · cases h
 
 theorem codecPrimAdaptedBody_plain {enums : List Aiur.Generic.EnumDecl} {splitTagToU32 : Bool}
+    {useIxvmStreamAdapters : Bool}
     {op : CodecPrimOp} {params : List (String × Lower.Ty)} {resultTy : Lower.Ty} {e : Expr}
-    (h : codecPrimAdaptedBody enums splitTagToU32 op params resultTy = some e) :
+    (h : codecPrimAdaptedBody enums splitTagToU32 op params resultTy useIxvmStreamAdapters = some e) :
     isPlainExpr e = true := by
   cases op <;> simp only [codecPrimAdaptedBody] at h
   · -- readTag0
@@ -1470,7 +1499,7 @@ theorem codecPrimAdaptedBody_plain {enums : List Aiur.Generic.EnumDecl} {splitTa
           | none => simp [hi, ho] at h
           | some skOut =>
             simp only [hi, ho, Option.some.injEq] at h; subst h
-            exact wrapStreamE_plain skOut (by simp [callE, vE, isPlainExpr, isPlainList, unwrapStreamE_plain])
+            exact wrapStreamE_plain skOut (by simp [callE, vE, isPlainExpr, isPlainList, unwrapStreamE_plain]) useIxvmStreamAdapters
     · cases h
   · -- writeTag0
     rcases params with _ | ⟨⟨pw, tw⟩, _ | ⟨⟨pt, tt⟩, _ | _⟩⟩ <;> simp only [bind, Option.bind] at h
@@ -1485,7 +1514,7 @@ theorem codecPrimAdaptedBody_plain {enums : List Aiur.Generic.EnumDecl} {splitTa
           | none => simp [hi, ho] at h
           | some skOut =>
             simp only [hi, ho, Option.some.injEq] at h; subst h
-            exact wrapStreamE_plain skOut (by simp [callE, vE, isPlainExpr, isPlainList, unwrapStreamE_plain])
+            exact wrapStreamE_plain skOut (by simp [callE, vE, isPlainExpr, isPlainList, unwrapStreamE_plain]) useIxvmStreamAdapters
     · cases h
   · -- writeTag4
     rcases params with _ | ⟨⟨pf, tf⟩, _ | ⟨⟨pv, tv⟩, _ | ⟨⟨pt, tt⟩, _ | _⟩⟩⟩ <;> simp only [bind, Option.bind] at h
@@ -1501,12 +1530,13 @@ theorem codecPrimAdaptedBody_plain {enums : List Aiur.Generic.EnumDecl} {splitTa
           | none => simp [hi, ho] at h
           | some skOut =>
             simp only [hi, ho, Option.some.injEq] at h; subst h
-            exact wrapStreamE_plain skOut (by simp [callE, vE, isPlainExpr, isPlainList, unwrapStreamE_plain])
+            exact wrapStreamE_plain skOut (by simp [callE, vE, isPlainExpr, isPlainList, unwrapStreamE_plain]) useIxvmStreamAdapters
     · cases h
 
 theorem codecPrimOpBody_plain {op : CodecPrimOp} {params : List (String × Lower.Ty)}
-    {resultTy : Lower.Ty} {enums : List Aiur.Generic.EnumDecl} {splitTagToU32 : Bool} {e : Expr}
-    (h : codecPrimOpBody op params resultTy enums splitTagToU32 = some e) :
+    {resultTy : Lower.Ty} {enums : List Aiur.Generic.EnumDecl} {splitTagToU32 : Bool}
+    {useIxvmStreamAdapters : Bool} {e : Expr}
+    (h : codecPrimOpBody op params resultTy enums splitTagToU32 useIxvmStreamAdapters = some e) :
     isPlainExpr e = true := by
   unfold codecPrimOpBody at h
   split at h
@@ -1576,38 +1606,44 @@ theorem lowerCodecPrimArms_plain (bindings : List CodecPrimBinding) (inlineOps :
 
 end
 
-private theorem streamAdaptersIn_plain (k : StreamRepKind) :
-    ∀ g ∈ streamAdaptersIn k, isPlainExpr g.body = true := by
+private theorem streamAdaptersIn_plain (k : StreamRepKind) (useIxvm : Bool := false) :
+    ∀ g ∈ streamAdaptersIn useIxvm k, isPlainExpr g.body = true := by
   intro g hg
   cases k with
   | byteStream => cases hg
   | dataByteList d =>
     simp only [streamAdaptersIn, List.mem_singleton] at hg
-    subst hg; exact isPlainExpr_codecDataByteListToStreamBody d u8Ty
+    subst hg
+    cases useIxvm with
+    | false => exact isPlainExpr_codecDataByteListToStreamBody d u8Ty
+    | true => exact WitnessIO.isPlainExpr_dataByteListToStreamBody d.toWitnessIO
 
-private theorem streamAdaptersOut_plain (k : StreamRepKind) :
-    ∀ g ∈ streamAdaptersOut k, isPlainExpr g.body = true := by
+private theorem streamAdaptersOut_plain (k : StreamRepKind) (useIxvm : Bool := false) :
+    ∀ g ∈ streamAdaptersOut useIxvm k, isPlainExpr g.body = true := by
   intro g hg
   cases k with
   | byteStream => cases hg
   | dataByteList d =>
     simp only [streamAdaptersOut, List.mem_singleton] at hg
-    subst hg; exact isPlainExpr_codecStreamToDataByteListBody d u8Ty
+    subst hg
+    cases useIxvm with
+    | false => exact isPlainExpr_codecStreamToDataByteListBody d u8Ty
+    | true => exact WitnessIO.isPlainExpr_streamToDataByteListBody d.toWitnessIO
 
 private theorem adaptersForCodecPrimFn_plain (enums : List Aiur.Generic.EnumDecl)
-    (b : CodecPrimBinding) (f : Fn) :
-    ∀ g ∈ adaptersForCodecPrimFn enums b f, isPlainExpr g.body = true := by
+    (b : CodecPrimBinding) (f : Fn) (useIxvm : Bool := false) :
+    ∀ g ∈ adaptersForCodecPrimFn enums b f useIxvm, isPlainExpr g.body = true := by
   have hnil : ∀ g ∈ ([] : List Fn), isPlainExpr g.body = true := fun _ h => nomatch h
   have hApp : ∀ {xs ys : List Fn},
       (∀ g ∈ xs, isPlainExpr g.body = true) → (∀ g ∈ ys, isPlainExpr g.body = true) →
       ∀ g ∈ xs ++ ys, isPlainExpr g.body = true := fun hx hy g hg =>
     (List.mem_append.mp hg).elim (hx g) (hy g)
   have hIn : ∀ (o : Option StreamRepKind) (g : Fn),
-      g ∈ (match o with | some k => streamAdaptersIn k | none => ([] : List Fn)) → isPlainExpr g.body = true := by
-    intro o; cases o with | none => exact hnil | some k => exact streamAdaptersIn_plain k
+      g ∈ (match o with | some k => streamAdaptersIn useIxvm k | none => ([] : List Fn)) → isPlainExpr g.body = true := by
+    intro o; cases o with | none => exact hnil | some k => exact streamAdaptersIn_plain k useIxvm
   have hOut : ∀ (o : Option StreamRepKind) (g : Fn),
-      g ∈ (match o with | some k => streamAdaptersOut k | none => ([] : List Fn)) → isPlainExpr g.body = true := by
-    intro o; cases o with | none => exact hnil | some k => exact streamAdaptersOut_plain k
+      g ∈ (match o with | some k => streamAdaptersOut useIxvm k | none => ([] : List Fn)) → isPlainExpr g.body = true := by
+    intro o; cases o with | none => exact hnil | some k => exact streamAdaptersOut_plain k useIxvm
   intro g hg
   unfold adaptersForCodecPrimFn at hg
   split at hg
@@ -1622,7 +1658,7 @@ private theorem adaptersForCodecPrimFn_plain (enums : List Aiur.Generic.EnumDecl
         · refine hApp (hIn (findStreamRepKind enums ts)) ?_ g hg
           cases findParseTagNDesc enums f.result with
           | none => exact hnil
-          | some td => exact streamAdaptersOut_plain td.restKind
+          | some td => exact streamAdaptersOut_plain td.restKind useIxvm
         · cases hg
       · rcases params with _ | ⟨⟨_, ts⟩, _ | _⟩ <;> dsimp only at hg
         · cases hg
@@ -1632,7 +1668,7 @@ private theorem adaptersForCodecPrimFn_plain (enums : List Aiur.Generic.EnumDecl
           | some td =>
             dsimp only
             split
-            · exact streamAdaptersOut_plain td.restKind
+            · exact streamAdaptersOut_plain td.restKind useIxvm
             · exact hnil
         · cases hg
       · rcases params with _ | ⟨⟨_, ts⟩, _ | _⟩ <;> dsimp only at hg
@@ -1643,7 +1679,7 @@ private theorem adaptersForCodecPrimFn_plain (enums : List Aiur.Generic.EnumDecl
           | some td =>
             dsimp only
             split
-            · exact streamAdaptersOut_plain td.restKind
+            · exact streamAdaptersOut_plain td.restKind useIxvm
             · exact hnil
         · cases hg
       · rcases params with _ | ⟨⟨_, tn⟩, _ | ⟨⟨_, ts⟩, _ | _⟩⟩ <;> dsimp only at hg
@@ -1654,14 +1690,14 @@ private theorem adaptersForCodecPrimFn_plain (enums : List Aiur.Generic.EnumDecl
           · refine hApp (hIn (findStreamRepKind enums ts)) ?_ g hg
             cases findParseTagNDesc enums f.result with
             | none => exact hnil
-            | some td => exact streamAdaptersOut_plain td.restKind
+            | some td => exact streamAdaptersOut_plain td.restKind useIxvm
         · cases hg
       · rcases params with _ | ⟨⟨_, ts⟩, _ | _⟩ <;> dsimp only at hg
         · cases hg
         · refine hApp (hIn (findStreamRepKind enums ts)) ?_ g hg
           cases findParseAddrWordsDesc enums f.result with
           | none => exact hnil
-          | some ad => exact streamAdaptersOut_plain ad.restKind
+          | some ad => exact streamAdaptersOut_plain ad.restKind useIxvm
         · cases hg
       · rcases params with _ | ⟨⟨_, tn⟩, _ | ⟨⟨_, ts⟩, _ | _⟩⟩ <;> dsimp only at hg
         · cases hg
@@ -1672,7 +1708,7 @@ private theorem adaptersForCodecPrimFn_plain (enums : List Aiur.Generic.EnumDecl
             cases findParseBytesDesc enums f.result with
             | none => exact hnil
             | some bd =>
-              exact hApp (streamAdaptersOut_plain bd.sliceKind) (streamAdaptersOut_plain bd.restKind)
+              exact hApp (streamAdaptersOut_plain bd.sliceKind useIxvm) (streamAdaptersOut_plain bd.restKind useIxvm)
         · cases hg
       · rcases params with _ | ⟨⟨_, tn⟩, _ | ⟨⟨_, ts⟩, _ | _⟩⟩ <;> dsimp only at hg
         · cases hg
@@ -1682,7 +1718,7 @@ private theorem adaptersForCodecPrimFn_plain (enums : List Aiur.Generic.EnumDecl
           · refine hApp (hIn (findStreamRepKind enums ts)) ?_ g hg
             cases findSkipResDesc enums f.result with
             | none => exact hnil
-            | some sd => exact streamAdaptersOut_plain sd.restKind
+            | some sd => exact streamAdaptersOut_plain sd.restKind useIxvm
         · cases hg
       · rcases params with _ | ⟨⟨_, tw⟩, _ | ⟨⟨_, tt⟩, _ | _⟩⟩ <;> dsimp only at hg
         · cases hg
@@ -1710,8 +1746,9 @@ private theorem adaptersForCodecPrimFn_plain (enums : List Aiur.Generic.EnumDecl
 /-- `lowerCodecPrimFn` preserves `Lower.isPlainExpr = true`. -/
 theorem lowerCodecPrimFn_plain (bindings : List CodecPrimBinding) (inlineOps : Bool) {f : Fn}
     (enums : List Aiur.Generic.EnumDecl := []) (splitTagToU32 : Bool := false)
+    (useIxvmStreamAdapters : Bool := false)
     (hf : isPlainExpr f.body = true) :
-    isPlainExpr (lowerCodecPrimFn bindings inlineOps f enums splitTagToU32).body = true := by
+    isPlainExpr (lowerCodecPrimFn bindings inlineOps f enums splitTagToU32 useIxvmStreamAdapters).body = true := by
   unfold lowerCodecPrimFn
   cases bindings.find? (·.fnName == f.name) with
   | none => exact lowerCodecPrimExpr_plain bindings inlineOps f.body hf
@@ -1720,7 +1757,7 @@ theorem lowerCodecPrimFn_plain (bindings : List CodecPrimBinding) (inlineOps : B
     cases htp : f.typeParams.isEmpty with
     | true =>
       simp only
-      cases hbody : codecPrimOpBody b.op f.params f.result enums splitTagToU32 with
+      cases hbody : codecPrimOpBody b.op f.params f.result enums splitTagToU32 useIxvmStreamAdapters with
       | some body' => exact codecPrimOpBody_plain hbody
       | none => exact lowerCodecPrimExpr_plain bindings inlineOps f.body hf
     | false => exact lowerCodecPrimExpr_plain bindings inlineOps f.body hf
@@ -1738,14 +1775,14 @@ theorem lowerCodecPrimOps_plain (cfg : CodecPrimConfig) {fns : List Fn}
     · exact hfns f hf
     · rcases List.mem_append.mp hf with hmap | hadapt
       · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hmap
-        exact lowerCodecPrimFn_plain _ _ _ _ (hfns g hg)
+        exact lowerCodecPrimFn_plain _ _ _ _ _ (hfns g hg)
       · have hraw := mem_dedupFnsByName hadapt
         obtain ⟨g, _, hmem⟩ := List.mem_flatMap.mp hraw
         cases hfind : (activeCodecPrimBindings cfg).find? (·.fnName == g.name) with
         | none => simp [hfind] at hmem
         | some b =>
           simp only [hfind] at hmem
-          exact adaptersForCodecPrimFn_plain cfg.enums b g f hmem
+          exact adaptersForCodecPrimFn_plain cfg.enums b g cfg.useIxvmStreamAdapters f hmem
   unfold lowerCodecPrimOps
   split
   · intro f hf
@@ -1761,18 +1798,39 @@ private theorem flatMap_eq_nil_of {α β : Type} {f : α → List β} :
       flatMap_eq_nil_of (fun y hy => h y (List.mem_cons_of_mem _ hy))]
 
 /-- With `enums = []`, no adapter functions are demanded. -/
-theorem demandedCodecPrimAdapters_nil (active : List CodecPrimBinding) (fns : List Fn) :
-    demandedCodecPrimAdapters [] active fns = [] := by
+theorem demandedCodecPrimAdapters_nil (active : List CodecPrimBinding) (fns : List Fn)
+    (useIxvm : Bool := false) :
+    demandedCodecPrimAdapters [] active fns useIxvm = [] := by
   unfold demandedCodecPrimAdapters
   have hflat : (fns.flatMap fun f =>
       match active.find? (·.fnName == f.name) with
-      | some b => adaptersForCodecPrimFn [] b f
+      | some b => adaptersForCodecPrimFn [] b f useIxvm
       | none => []) = [] := by
     refine flatMap_eq_nil_of fun f _ => ?_
     cases active.find? (·.fnName == f.name) with
     | none => rfl
     | some b => simp [adaptersForCodecPrimFn]
   rw [hflat]; rfl
+
+private theorem codecPrimOpBody_nil_enums_useIxvm (op : CodecPrimOp)
+    (params : List (String × Lower.Ty)) (resultTy : Lower.Ty) (splitTagToU32 u : Bool) :
+    codecPrimOpBody op params resultTy [] splitTagToU32 u =
+    codecPrimOpBody op params resultTy [] splitTagToU32 false := by
+  unfold codecPrimOpBody
+  split <;> simp
+
+private theorem lowerCodecPrimFn_nil_enums_useIxvm (bindings : List CodecPrimBinding)
+    (inlineOps : Bool) (f : Fn) (splitTagToU32 u : Bool) :
+    lowerCodecPrimFn bindings inlineOps f [] splitTagToU32 u =
+    lowerCodecPrimFn bindings inlineOps f [] splitTagToU32 false := by
+  unfold lowerCodecPrimFn
+  cases bindings.find? (·.fnName == f.name) with
+  | none => rfl
+  | some b =>
+    dsimp only
+    split
+    · rw [codecPrimOpBody_nil_enums_useIxvm]
+    · rfl
 
 /-- When `cfg.enums = []`, `lowerCodecPrimOpsCore` appends no adapters and maps
 `lowerCodecPrimFn` with `enums := []`. -/
@@ -1783,7 +1841,12 @@ theorem lowerCodecPrimOpsCore_nil_enums {cfg : CodecPrimConfig} (h : cfg.enums =
       if active.isEmpty then fns
       else fns.map (fun f => lowerCodecPrimFn active cfg.inlineOps f [] cfg.splitTagToU32) := by
   unfold lowerCodecPrimOpsCore
-  simp only [h, demandedCodecPrimAdapters_nil, List.append_nil]
+  rw [h]
+  dsimp only
+  split
+  · rfl
+  · rw [demandedCodecPrimAdapters_nil _ _ cfg.useIxvmStreamAdapters, List.append_nil]
+    exact List.map_congr_left fun f _ => lowerCodecPrimFn_nil_enums_useIxvm _ _ f _ _
 
 /-! ## Section 4: Demand-Driven Deduplicated Multi-Field Linker & World Check -/
 
@@ -2444,7 +2507,7 @@ theorem lowerCodecPrimOpsCore_backward {wOpt wOrig : World F}
         isPlainExpr f'.body = true := by
       intro f' hf'
       obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
-      exact lowerCodecPrimFn_plain active cfg.inlineOps [] cfg.splitTagToU32 (hPlain f hf)
+      exact lowerCodecPrimFn_plain active cfg.inlineOps [] cfg.splitTagToU32 false (hPlain f hf)
     have hUnique : ∀ f g, f ∈ fns → g ∈ fns → f.name = g.name → f = g := by
       clear hrel hPlainOpt hOptHas hOrigHas hOrigProv hExt hspec ev haux hndParams hPlain hempty he hNoEnums
       induction fns with

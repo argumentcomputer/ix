@@ -74,7 +74,7 @@ def specification (r : Role) : Except String (Option String) := do
   | _ => pure none
 
 def header : String := "// Generated from IxCK's Role.spec by Ix/RoleBinding/RustSpecGen.lean.
-// Run scripts/RustRoleSpecs.lean to regenerate or check this file.
+// Run Scripts/RustRoleSpecs.lean to regenerate or check this file.
 // These terms describe candidates; only checked admission enables reductions.
 
 use super::equations::{Equation, SpecGroup, Specification, reference};

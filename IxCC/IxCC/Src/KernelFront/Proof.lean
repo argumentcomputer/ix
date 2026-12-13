@@ -860,31 +860,28 @@ private theorem forIn_except_list_ok {α ε : Type} (f : α → Except ε Unit) 
       · exact hf
       · exact forIn_except_list_ok f rest h x htail
 
-/-- **Specification of `resourceModeCheck` (`Accept.lean:518-550`)**:
-if `resourceModeCheck acc = .ok ()`, then
+/-- **Strong specification of `resourceModeCheck`**: if `resourceModeCheck acc = .ok ()`, then
 (a) every decoded constant record `(a, c) ∈ acc.constants` satisfies
-    `IxCK.Resource.recordWellFormed a c = .ok ()`, and
-(b) for `subject := resourceSubject acc`, either the all-default fast path
-    accepted (`IxCK.Resource.allDefault subject = .ok true`) or the resource
-    mode checker accepted at `modeCheckLimits`, `modeCheckSeeds subject` and the run table
-    `runTableOf subject acc.eqns`
-    (`∃ seeds n fp, modeCheckSeeds subject = .ok seeds ∧
-      IxCK.Resource.check modeCheckLimits acc.env
-        { subject with seeds, runTable := runTableOf subject acc.eqns } = .accept n fp`).
-    The verdict is about the program as read with that run table; it is not a premise of the
-    guarantees about compiled code, which come from `Replayed.checkDefAsserts` and
-    `Own.Plain.writtenHonouredE` on the compiled artifact. -/
-theorem resourceModeCheck_spec {acc : Accepted}
+    `IxCK.Resource.recordWellFormed a c = .ok ()`,
+(b) every tier (`partial`/`unsafe`) record satisfies `IxCK.Resource.recordDefault c = .ok true`
+    (no non-default modes or definition assertions),
+(c) `IxCK.Resource.checkDefAssertsPlacement (resourceSubject acc)` succeeded, and
+(d) the resource mode checker accepted at `modeCheckLimits` the whole logical closure
+    (`resourceSubject acc`, every logical record a seed) with the run table
+    `runTableOf (resourceSubject acc) acc.eqns` bound. The verdict is about the program as read
+    with that run table; it is not a premise of the guarantees about compiled code, which come
+    from `Replayed.checkDefAsserts` and `Own.Plain.writtenHonouredE` on the compiled artifact. -/
+theorem resourceModeCheck_spec_strong {acc : Accepted}
     (h : resourceModeCheck acc = .ok ()) :
     (∀ a c, (a, c) ∈ acc.constants → IxCK.Resource.recordWellFormed a c = .ok ()) ∧
-    (IxCK.Resource.allDefault (resourceSubject acc) = .ok true ∨
-      ∃ seeds n fp,
-        modeCheckSeeds (resourceSubject acc) = .ok seeds ∧
-        IxCK.Resource.check modeCheckLimits acc.env
-          { resourceSubject acc with
-            seeds, runTable := runTableOf (resourceSubject acc) acc.eqns } =
-          .accept n fp) := by
-  unfold resourceModeCheck at h
+    (∀ t ∈ (Ix.Kernel.Admission.partitionTier acc.constants).2.toList,
+      IxCK.Resource.recordDefault t.2.2 = .ok true) ∧
+    (∃ hasAsserts, IxCK.Resource.checkDefAssertsPlacement (resourceSubject acc) = .ok hasAsserts) ∧
+    ∃ n fp,
+      IxCK.Resource.check modeCheckLimits acc.env
+        { resourceSubject acc with runTable := runTableOf (resourceSubject acc) acc.eqns } =
+        .accept n fp := by
+  unfold resourceModeCheck resourceModeCheckCore at h
   simp only [bind, Except.bind] at h
   split at h
   · cases h
@@ -901,35 +898,58 @@ theorem resourceModeCheck_spec {acc : Accepted}
       cases hr : IxCK.Resource.recordWellFormed a c with
       | error _ => simp [hr, Except.mapError] at h1
       | ok v => cases v; rfl
-    refine ⟨hwf, ?_⟩
     split at h
-    · simp [throw, throwThe, MonadExceptOf.throw] at h
-    · exact Or.inl ‹_›
-    · cases hs : modeCheckSeeds (resourceSubject acc) with
+    · cases h
+    · rename_i u2 htierLoop
+      cases u2
+      have htier : ∀ t ∈ (Ix.Kernel.Admission.partitionTier acc.constants).2.toList,
+          IxCK.Resource.recordDefault t.2.2 = .ok true := by
+        intro t hmem
+        have h1 := forIn_except_list_ok
+          (fun x : Nat × KAddr × KConstant => checkTierRecordDefault x.2.1 x.2.2)
+          (Ix.Kernel.Admission.partitionTier acc.constants).2.toList htierLoop t hmem
+        unfold checkTierRecordDefault at h1
+        cases hd : IxCK.Resource.recordDefault t.2.2 with
+        | error _ => simp [hd, throw, throwThe, MonadExceptOf.throw] at h1
+        | ok b =>
+          cases b with
+          | false => simp [hd, throw, throwThe, MonadExceptOf.throw] at h1
+          | true => rfl
+      cases hp : IxCK.Resource.checkDefAssertsPlacement (resourceSubject acc) with
       | error e =>
-        simp only [resourceSubject] at hs
-        rw [hs] at h
+        simp only [resourceSubject] at hp
+        rw [hp] at h
         simp [Except.mapError] at h
-      | ok seeds =>
-        simp only [resourceSubject] at hs
-        rw [hs] at h
+      | ok hasAsserts =>
+        simp only [resourceSubject] at hp
+        rw [hp] at h
         simp only [Except.mapError] at h
         split at h
-        · exact Or.inr ⟨seeds, _, _, rfl, ‹_›⟩
+        · exact ⟨hwf, htier, ⟨hasAsserts, rfl⟩, _, _, ‹_›⟩
         · simp [throw, throwThe, MonadExceptOf.throw] at h
         · simp [throw, throwThe, MonadExceptOf.throw] at h
+
+/-- **Specification of `resourceModeCheck` (`Accept.lean`, `S1-10`)**: every decoded record is
+well formed, and the resource mode checker accepted the whole logical closure with the run table
+`runTableOf (resourceSubject acc) acc.eqns` bound (`resourceModeCheck_spec_strong`, (a) and (d)). -/
+theorem resourceModeCheck_spec {acc : Accepted}
+    (h : resourceModeCheck acc = .ok ()) :
+    (∀ a c, (a, c) ∈ acc.constants → IxCK.Resource.recordWellFormed a c = .ok ()) ∧
+    ∃ n fp,
+      IxCK.Resource.check modeCheckLimits acc.env
+        { resourceSubject acc with runTable := runTableOf (resourceSubject acc) acc.eqns } =
+        .accept n fp := by
+  obtain ⟨hwf, -, -, n, fp, hchk⟩ := resourceModeCheck_spec_strong h
+  exact ⟨hwf, n, fp, hchk⟩
 
 /-- Specification of `defaultModeCheck` (identical to `resourceModeCheck_spec`). -/
 theorem defaultModeCheck_spec {acc : Accepted}
     (h : defaultModeCheck acc = .ok ()) :
     (∀ a c, (a, c) ∈ acc.constants → IxCK.Resource.recordWellFormed a c = .ok ()) ∧
-    (IxCK.Resource.allDefault (resourceSubject acc) = .ok true ∨
-      ∃ seeds n fp,
-        modeCheckSeeds (resourceSubject acc) = .ok seeds ∧
-        IxCK.Resource.check modeCheckLimits acc.env
-          { resourceSubject acc with
-            seeds, runTable := runTableOf (resourceSubject acc) acc.eqns } =
-          .accept n fp) :=
+    ∃ n fp,
+      IxCK.Resource.check modeCheckLimits acc.env
+        { resourceSubject acc with runTable := runTableOf (resourceSubject acc) acc.eqns } =
+        .accept n fp :=
   resourceModeCheck_spec h
 
 end IxCC.Src.KernelFront

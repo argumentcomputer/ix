@@ -240,7 +240,8 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
   case neg => simp [hrcOk] at h
   simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   cases hl : checkDeclsTrieFinalLoop fuel pre ev
-      (mkFinalEnv (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
+      (mkFinalEnvWith (!listHasNatOpRoleFO env₀.consts)
+        (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
         env₀.consts.length, env₀) ds with
   | error _ => simp only [hl] at h; exact nomatch h
   | ok st =>
@@ -253,7 +254,7 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
         Nat.eq_of_beq_eq_true hlim
       have hinv := mkFinalTrieFrom_inv env₀ plannedNew
       have hag0 := mkFinalTrieFrom_agree env₀ plannedNew
-      have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
+      have hcaps0 := FinalCapsMatch.mkFinalEnvWith (natOps := !listHasNatOpRoleFO env₀.consts) hag0
       have hrc0 : RecCtorsResolved env₀ :=
         RecCtorsResolved.of_added hag0 RecCtorsResolved.empty (List.append_nil _).symm
           (fun _ hk => nomatch hk) hrcOk
@@ -341,7 +342,8 @@ theorem checkDeclsTrieFinalFromWithFinal_trieWF_and_prim (V : Type w) [SetTheory
   case neg => simp [hrcOk] at h
   simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   cases hl : checkDeclsTrieFinalLoop fuel pre ev
-      (mkFinalEnv (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
+      (mkFinalEnvWith (!listHasNatOpRoleFO env₀.consts)
+        (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
         env₀.consts.length, env₀) ds with
   | error _ => simp only [hl] at h; exact nomatch h
   | ok st =>
@@ -354,7 +356,7 @@ theorem checkDeclsTrieFinalFromWithFinal_trieWF_and_prim (V : Type w) [SetTheory
         Nat.eq_of_beq_eq_true hlim
       have hinv := mkFinalTrieFrom_inv env₀ plannedNew
       have hag0 := mkFinalTrieFrom_agree env₀ plannedNew
-      have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
+      have hcaps0 := FinalCapsMatch.mkFinalEnvWith (natOps := !listHasNatOpRoleFO env₀.consts) hag0
       have hrc0 : RecCtorsResolved env₀ :=
         RecCtorsResolved.of_added hag0 RecCtorsResolved.empty (List.append_nil _).symm
           (fun _ hk => nomatch hk) hrcOk
@@ -1880,9 +1882,9 @@ theorem intPrimEqns_of_primEqnEnv {env : Env .anon} (h : PrimEqnEnv env) :
     rw [intLitExpr_eq x, intLitExpr_eq y, intLitExpr_eq (x.ediv y)]; exact h.intEdiv d x y
   intEmod := fun d x y _ => by
     rw [intLitExpr_eq x, intLitExpr_eq y, intLitExpr_eq (x.emod y)]; exact h.intEmod d x y
-  intPow := fun d x n hn _ => by
+  intPow := fun d x n hn hbit _ => by
     rw [intLitExpr_eq x, intLitExpr_eq (x ^ n)]
-    exact h.intPow d x n (Nat.le_trans hn (by decide))
+    exact h.intPow d x n (Nat.le_trans hn (by decide)) hbit
   intBmod := fun d x m _ => by
     rw [intLitExpr_eq x, intLitExpr_eq (x.bmod m)]; exact h.intBmod d x m
   intBdiv := fun d x m _ => by
@@ -1949,7 +1951,7 @@ theorem primEqnEnv_lift_thmBlind {env env' : Env .anon}
   intMul := fun d x y => Rules.redND_to_red hx (h.intMul d x y)
   intEdiv := fun d x y => Rules.redND_to_red hx (h.intEdiv d x y)
   intEmod := fun d x y => Rules.redND_to_red hx (h.intEmod d x y)
-  intPow := fun d x n hn => Rules.redND_to_red hx (h.intPow d x n hn)
+  intPow := fun d x n hn hbit => Rules.redND_to_red hx (h.intPow d x n hn hbit)
   intBmod := fun d x m => Rules.redND_to_red hx (h.intBmod d x m)
   intBdiv := fun d x m => Rules.redND_to_red hx (h.intBdiv d x m)
   strOpStored := fun r hr =>
@@ -4337,7 +4339,7 @@ theorem checkBindingRoleShapesMinFinal_of_FO {ctx : FinalEnv .anon}
     checkBindingRoleShapesMinFinal ctx = true := by
   unfold checkBindingRoleShapesFO at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨hRefl, hNat⟩, hBool⟩, hIff⟩, hNonempty⟩, hLoop⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨hRefl, hNat⟩, hBool⟩, hIff⟩, hNonempty⟩, hLoop⟩, _⟩ := h
   obtain ⟨hPred, hBin⟩ := checkAllNatOpsStoredOkFO_sound hNat
   have hRoles : bindingRoleCheckRoles.all (checkRoleExactTyFinal ctx) = true := by
     apply List.all_eq_true.mpr
@@ -4470,6 +4472,10 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
                           cases hseeds : seedsStored rt blake3PureWords st ctx.trie (nonInertBindingAddrs rt.bound) with
                           | false => rw [hseeds] at h; exact nomatch h
                           | true =>
+                            rw [hseeds] at h; dsimp only at h
+                            cases hrk : checkRoleBindingKinds rt blake3PureWords st rt.bound with
+                            | false => rw [hrk] at h; exact nomatch h
+                            | true =>
                             obtain ⟨htinv, hfa, hfind, hwf, hsc, hrc, hnop, hm, hprim⟩ :=
                               runCertifiedKernelTrie_facts V hrun
                             obtain ⟨hwfT, hprimNone⟩ :=

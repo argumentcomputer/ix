@@ -79,17 +79,10 @@ theorem ix_aggregation_consumer_sound_pcd_tight {vkA vkV : ByteArray} {kA kV : K
       (hvV : ComputesByteVerifier
         (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
         (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
-      ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-        (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
-        (dec : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → ℕ → ByteNode)
-        (childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-          List ByteNode)
-        (children : Log ByteAns → ByteNode → List ByteNode)
+      ∀ (children : Log ByteAns → ByteNode → List ByteNode)
         (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
         let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
           hvA hvV children calls
-        ChildArgsDecode preparedA dec childrenOf →
-        AggregateExecution preparedA (IsAggrNode kA kV) R argsOf childrenOf →
         ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℝ),
         ChildSoundAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
@@ -121,7 +114,7 @@ theorem ix_aggregation_consumer_sound_pcd_tight {vkA vkV : ByteArray} {kA kV : K
     hmaA hblA hqnA hqpowA hcpowA hadmA hpinOkA hmainOkA hplainCA s₀ hwV hckV hksV hTV hmaV hblV
     hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV
   refine ⟨vA, hvA, vV, hvV, ?_⟩
-  intro preparedA argsOf dec childrenOf children calls R _ _ Class κ hC A adv Q hQ root hcl W hW _
+  intro children calls R Class κ hC A adv Q hQ root hcl W hW _
   refine (prob_le_add_of_outcome
     (E₁ := fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
     (E₂ := fun r l => r.2 = true ∧ R.Good l (root r.1) ∧
@@ -141,13 +134,13 @@ link from runnable checks (`ixvmLink_formalKey_of_checks`), as in
 theorem ix_aggregation_consumer_sound_pcd_formal_tight {vkA vkV : ByteArray} {kA kV : Key}
     {TA : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
     {groups : List (String × List String)} {id : String → Except String Nat}
-    {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F}
+    {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F}
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
     (hdecV : decodeKey vkV = some kV)
     (hb : Ix.Cert.MultiStark.FormalKey.buildExported groups = .ok ⟨id, cert⟩)
-    (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
+    (hex : IxVM_A.source.exportExecution [IxVM_A.entry] = .ok ex)
     (hk : Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
     (hroots : Ix.Cert.IxVMBridge.rootChecksB cert
@@ -172,17 +165,10 @@ theorem ix_aggregation_consumer_sound_pcd_formal_tight {vkA vkV : ByteArray} {kA
       (hvV : ComputesByteVerifier
         (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
         (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
-      ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-        (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
-        (dec : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → ℕ → ByteNode)
-        (childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-          List ByteNode)
-        (children : Log ByteAns → ByteNode → List ByteNode)
+      ∀ (children : Log ByteAns → ByteNode → List ByteNode)
         (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
         let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
           hvA hvV children calls
-        ChildArgsDecode preparedA dec childrenOf →
-        AggregateExecution preparedA (IsAggrNode kA kV) R argsOf childrenOf →
         ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℝ),
         ChildSoundAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
@@ -224,12 +210,12 @@ theorem ix_aggregation_consumer_sound_pcd_of_tight {vkA vkV : ByteArray} {kA kV 
   obtain ⟨hbytes, vA, hvA, vV, hvV, H⟩ :=
     ix_aggregation_consumer_sound_pcd_tight hdecA hchkA hsA hdecV hchkV hsV L s₀
   refine ⟨hbytes, vA, hvA, vV, hvV, ?_⟩
-  intro preparedA argsOf dec childrenOf children calls R hD hE Class κ hC A adv Q hQ root hcl NS
+  intro children calls R Class κ hC A adv Q hQ root hcl NS
   have hNS : NS = fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
       fixedRootQueries starkModel (sysV.withFixedCommit default) TV := rfl
   have hND : (twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes hvA hvV
       children calls).verifier.queries = R.verifier.queries := rfl
-  refine (H preparedA argsOf dec childrenOf children calls hD hE Class κ hC A adv Q hQ root hcl _
+  refine (H children calls Class κ hC A adv Q hQ root hcl _
     (loadBounded_twoKeyLoad _ _ hQ root)).trans
     (add_le_add (Finset.sum_le_sum fun i _ => ?_) le_rfl)
   cases i
@@ -247,13 +233,13 @@ theorem ix_aggregation_consumer_sound_pcd_of_tight {vkA vkV : ByteArray} {kA kV 
 theorem ix_aggregation_consumer_sound_pcd_formal_of_tight {vkA vkV : ByteArray} {kA kV : Key}
     {TA : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
     {groups : List (String × List String)} {id : String → Except String Nat}
-    {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F}
+    {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F}
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
     (hdecV : decodeKey vkV = some kV)
     (hb : Ix.Cert.MultiStark.FormalKey.buildExported groups = .ok ⟨id, cert⟩)
-    (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
+    (hex : IxVM_A.source.exportExecution [IxVM_A.entry] = .ok ex)
     (hk : Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
     (hroots : Ix.Cert.IxVMBridge.rootChecksB cert

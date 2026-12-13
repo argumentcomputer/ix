@@ -15,9 +15,8 @@ This module is the *statement* half of the main theorem: it says what it
 means for the environment the checker builds to have a model in a set
 theory `V`.  It is written to be read top to bottom in one sitting —
 three one-line helpers, the relation `Denotes`, the structure `Model` —
-and it imports nothing from the proof tiers.  The theorem itself is
-stated in `IxCK/Kernel/Challenge.lean` (with `sorry`) and proved in
-`IxCK/Kernel/MainTheorem.lean`.
+and it imports nothing from the proof tiers. See
+`IxCK/Kernel/MainTheorem.lean` for the theorem and its proof.
 
 ## The relation
 
@@ -724,12 +723,13 @@ structure Model (V : Type w) [SetTheory V] (env : Env md) where
 
 /-! ## Semantic consistency -/
 
-/-- Semantic consistency of an environment `env`: no accepted constant in
-`env.consts` has type `False` (`.const falseName []`). -/
+/-- Syntactic consequence of having a model. No stored constant has the
+literal type `.const falseName []`. See `Admission.checkBytesWith_no_empty_type`
+for the semantic statement about denotations. -/
 def Consistent (env : Env md) : Prop :=
   ∀ ci ∈ env.consts, ci.toConstantVal.type = .const falseName [] → False
 
-/-- **Any environment with a model in `V` is semantically consistent.** -/
+/-- **A model in `V` excludes a constant with literal type `False`.** -/
 theorem consistent_of_model (V : Type w) [SetTheory V] {env : Env md}
     (hM : Nonempty (Model V env)) : Consistent env := by
   obtain ⟨M⟩ := hM

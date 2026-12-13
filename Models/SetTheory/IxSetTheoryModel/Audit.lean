@@ -35,8 +35,9 @@ private partial def closure (env : Environment) (pending : List Name)
 /-- The audited roots: the instance's existence theorem and the certified
 checker's consistency in `ZFSet`. -/
 def roots : List Name :=
-  [``carneiro_implies_setTheory, ``checkBytes_has_ZFSet_model,
-    ``checkBytes_no_proof_of_False]
+  [``carneiro_implies_setTheory, ``carneiro_implies_vset_omegaUniverses,
+    ``checkBytes_has_ZFSet_model, ``checkBytesWith_has_ZFSet_model,
+    ``checkBytes_no_proof_of_False, ``checkBytesWith_no_proof_of_False]
 
 run_cmd do
   let env ← getEnv

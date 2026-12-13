@@ -1,6 +1,7 @@
 import Ix.Cert.MultiStark.KeyGraph
 import Ix.Cert.MultiStark.FixedTables
 import Ix.Cert.MultiStark.FieldModel
+import Aiur.Optimized.Vectorize.Plan
 
 /-! # A verifying key computed in Lean from the Aiur lowering
 
@@ -51,6 +52,27 @@ theorem lowerFullSystem_eq_map_lowerInput {F : Type} [Field F] [DecidableEq F]
     lowerFullSystem callableId plan fixedMaps romWidths logBlowup segmented extDegree romLayout =
       (lowerFullInputs callableId plan fixedMaps romWidths logBlowup segmented romLayout).map
         (lowerInput logBlowup extDegree) := rfl
+
+/-- The circuit inputs `lowerVectorizedFullSystem` compiles: vectorized/grouped function circuits,
+fixed tables, and memory circuits. -/
+def lowerVectorizedFullInputs {F : Type} [Field F] [DecidableEq F] {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Optimized.Vectorize.VectorizedPlan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat) (logBlowup : Nat) (segmented : Bool)
+    (romLayout : RomLayout := .vectorized) : List (CircuitInput F) :=
+  Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan ++
+    lowerFixedTables (F := F) fixedMaps logBlowup ++
+    lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout
+
+theorem lowerVectorizedFullSystem_eq_map_lowerInput {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : Optimized.Vectorize.VectorizedPlan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat) (logBlowup : Nat) (segmented : Bool)
+    (extDegree : Nat) (romLayout : RomLayout) :
+    Optimized.Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps romWidths logBlowup
+        segmented extDegree romLayout =
+      (lowerVectorizedFullInputs callableId vplan fixedMaps romWidths logBlowup segmented
+        romLayout).map (lowerInput logBlowup extDegree) := rfl
 
 /-- The preprocessed index of each circuit: its rank among the circuits with a fixed trace. -/
 def prepIndices (circuits : Array KeyCircuit) : Array (Option Nat) :=

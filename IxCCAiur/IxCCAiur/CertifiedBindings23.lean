@@ -89,15 +89,17 @@ open IxCCAiur.IxVM.Wire
 
 /-! ## Section 1: Exact Inventory of All 23 Certified-Linked Bindings -/
 
-/-- Exact enumeration of the 23 `@[circuit_intrinsic]` bindings linked under
-`--preset ixvm --certified-build` (`Driver.lean:5843-5854` + `IxVM/Schedule.lean:618-738`). -/
+/-- Exact enumeration of all 32 certified `@[circuit_intrinsic]` bindings linked under
+`--preset ixvm --certified-build`: the 23 core bindings (`blake3`, `bytes`, `kernel_prim`)
+plus the 9 Stage B codec/bytes bindings (`ixvm.bytes.{digest_to_stream,prepend_digest}`,
+`ixvm.codec.{read_tag0,read_tag2,read_tag4,read_addr32,read_bytes_slice,skip_bytes_n,write_u32_le}`). -/
 inductive CertifiedBindingKind where
   -- 4 BLAKE3 bindings
   | blake3Hash
   | blake3HashWords
   | blake3HashLeaf33
   | blake3HashNode65
-  -- 2 BytesPrim bindings
+  -- 2 core BytesPrim bindings
   | bytesDigestWordsEq
   | bytesByteCrumbs4
   -- 10 KernelPrim Int bindings
@@ -120,35 +122,55 @@ inductive CertifiedBindingKind where
   | primStrByteSize
   | primStrLastChar
   | primStrUtf8Encode
+  -- 2 Stage B BytesPrim stream bindings
+  | bytesDigestToStream
+  | bytesPrependDigest
+  -- 7 Stage B CodecPrim bindings
+  | codecReadTag0
+  | codecReadTag2
+  | codecReadTag4
+  | codecReadAddr32
+  | codecReadBytesSlice
+  | codecSkipBytesN
+  | codecWriteU32Le
   deriving BEq, DecidableEq, Repr
 
-/-- Exact `@[circuit_intrinsic "..."]` symbol string for each of the 23 certified bindings. -/
+/-- Exact `@[circuit_intrinsic "..."]` symbol string for each of the 32 certified bindings. -/
 def CertifiedBindingKind.symbol : CertifiedBindingKind → String
-  | .blake3Hash         => "blake3.hash"
-  | .blake3HashWords    => "blake3.hash_words"
-  | .blake3HashLeaf33   => "blake3.hash_leaf33"
-  | .blake3HashNode65   => "blake3.hash_node65"
-  | .bytesDigestWordsEq => "ixvm.bytes.digest_words_eq"
-  | .bytesByteCrumbs4   => "ixvm.bytes.byte_crumbs4"
-  | .primIntNeg         => "ixvm.prim.int_neg"
-  | .primIntNatAbs      => "ixvm.prim.int_nat_abs"
-  | .primIntAdd         => "ixvm.prim.int_add"
-  | .primIntSub         => "ixvm.prim.int_sub"
-  | .primIntMul         => "ixvm.prim.int_mul"
-  | .primIntEdiv        => "ixvm.prim.int_ediv"
-  | .primIntEmod        => "ixvm.prim.int_emod"
-  | .primIntBdiv        => "ixvm.prim.int_bdiv"
-  | .primIntBmod        => "ixvm.prim.int_bmod"
-  | .primIntPow         => "ixvm.prim.int_pow"
-  | .primBitVecToNat    => "ixvm.prim.bitvec_to_nat"
-  | .primBitVecUlt      => "ixvm.prim.bitvec_ult"
-  | .primStrEq          => "ixvm.prim.str_eq"
-  | .primStrAppend      => "ixvm.prim.str_append"
-  | .primStrByteSize    => "ixvm.prim.str_byte_size"
-  | .primStrLastChar    => "ixvm.prim.str_last_char"
-  | .primStrUtf8Encode  => "ixvm.prim.str_utf8_encode"
+  | .blake3Hash          => "blake3.hash"
+  | .blake3HashWords     => "blake3.hash_words"
+  | .blake3HashLeaf33    => "blake3.hash_leaf33"
+  | .blake3HashNode65    => "blake3.hash_node65"
+  | .bytesDigestWordsEq  => "ixvm.bytes.digest_words_eq"
+  | .bytesByteCrumbs4    => "ixvm.bytes.byte_crumbs4"
+  | .primIntNeg          => "ixvm.prim.int_neg"
+  | .primIntNatAbs       => "ixvm.prim.int_nat_abs"
+  | .primIntAdd          => "ixvm.prim.int_add"
+  | .primIntSub          => "ixvm.prim.int_sub"
+  | .primIntMul          => "ixvm.prim.int_mul"
+  | .primIntEdiv         => "ixvm.prim.int_ediv"
+  | .primIntEmod         => "ixvm.prim.int_emod"
+  | .primIntBdiv         => "ixvm.prim.int_bdiv"
+  | .primIntBmod         => "ixvm.prim.int_bmod"
+  | .primIntPow          => "ixvm.prim.int_pow"
+  | .primBitVecToNat     => "ixvm.prim.bitvec_to_nat"
+  | .primBitVecUlt       => "ixvm.prim.bitvec_ult"
+  | .primStrEq           => "ixvm.prim.str_eq"
+  | .primStrAppend       => "ixvm.prim.str_append"
+  | .primStrByteSize     => "ixvm.prim.str_byte_size"
+  | .primStrLastChar     => "ixvm.prim.str_last_char"
+  | .primStrUtf8Encode   => "ixvm.prim.str_utf8_encode"
+  | .bytesDigestToStream => "ixvm.bytes.digest_to_stream"
+  | .bytesPrependDigest  => "ixvm.bytes.prepend_digest"
+  | .codecReadTag0       => "ixvm.codec.read_tag0"
+  | .codecReadTag2       => "ixvm.codec.read_tag2"
+  | .codecReadTag4       => "ixvm.codec.read_tag4"
+  | .codecReadAddr32     => "ixvm.codec.read_addr32"
+  | .codecReadBytesSlice => "ixvm.codec.read_bytes_slice"
+  | .codecSkipBytesN     => "ixvm.codec.skip_bytes_n"
+  | .codecWriteU32Le     => "ixvm.codec.write_u32_le"
 
-/-- Ordered canonical list of all 23 certified-linked `IxVM` bindings. -/
+/-- Ordered canonical list of the 23 core certified-linked `IxVM` bindings. -/
 def all23CertifiedBindings : List CertifiedBindingKind :=
   [ .blake3Hash, .blake3HashWords, .blake3HashLeaf33, .blake3HashNode65
   , .bytesDigestWordsEq, .bytesByteCrumbs4
@@ -157,44 +179,110 @@ def all23CertifiedBindings : List CertifiedBindingKind :=
   , .primBitVecToNat, .primBitVecUlt
   , .primStrEq, .primStrAppend, .primStrByteSize, .primStrLastChar, .primStrUtf8Encode ]
 
+/-- Ordered canonical list of the 9 Stage B certified codec/bytes `IxVM` bindings. -/
+def allStageBCertifiedBindings : List CertifiedBindingKind :=
+  [ .bytesDigestToStream, .bytesPrependDigest
+  , .codecReadTag0, .codecReadTag2, .codecReadTag4, .codecReadAddr32
+  , .codecReadBytesSlice, .codecSkipBytesN, .codecWriteU32Le ]
+
+/-- Ordered canonical list of all 32 certified-linked `IxVM` bindings (23 core + 9 Stage B). -/
+def all32CertifiedBindings : List CertifiedBindingKind :=
+  all23CertifiedBindings ++ allStageBCertifiedBindings
+
 #guard all23CertifiedBindings.length == 23
+#guard allStageBCertifiedBindings.length == 9
+#guard all32CertifiedBindings.length == 32
 
 theorem all23CertifiedBindings_nodup : all23CertifiedBindings.Nodup := by decide
 
 theorem all23CertifiedBindings_symbols_nodup :
     (all23CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
 
-theorem all23CertifiedBindings_complete (k : CertifiedBindingKind) :
-    k ∈ all23CertifiedBindings := by
-  cases k <;> simp [all23CertifiedBindings]
+theorem allStageBCertifiedBindings_nodup : allStageBCertifiedBindings.Nodup := by decide
+
+theorem allStageBCertifiedBindings_symbols_nodup :
+    (allStageBCertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
+
+theorem all32CertifiedBindings_nodup : all32CertifiedBindings.Nodup := by decide
+
+theorem all32CertifiedBindings_symbols_nodup :
+    (all32CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
+
+theorem all32CertifiedBindings_complete (k : CertifiedBindingKind) :
+    k ∈ all32CertifiedBindings := by
+  cases k <;> simp [all32CertifiedBindings, all23CertifiedBindings, allStageBCertifiedBindings]
+
+/-- Ordered canonical list of the 22 certified bindings actually shipped in
+`tools/ixvm-c.certified-bindings.json` (all 23 certified bindings except `blake3.hash`,
+which is absent from the `IxCCAiur.IxVM.verify` closure). -/
+def shipped22CertifiedBindings : List CertifiedBindingKind :=
+  all23CertifiedBindings.filter (· != .blake3Hash)
+
+#guard shipped22CertifiedBindings.length == 22
+
+theorem shipped22CertifiedBindings_nodup : shipped22CertifiedBindings.Nodup := by decide
+
+theorem shipped22CertifiedBindings_symbols_nodup :
+    (shipped22CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
+
+theorem mem_shipped22CertifiedBindings_iff (k : CertifiedBindingKind) :
+    k ∈ shipped22CertifiedBindings ↔ k ∈ all23CertifiedBindings ∧ k ≠ .blake3Hash := by
+  cases k <;> simp [shipped22CertifiedBindings, all23CertifiedBindings] <;> decide
+
+/-- Ordered canonical list of the 31 certified bindings shipped under Stage B
+(`tools/ixvm-c.certified-bindings.json`: all 32 certified bindings except `blake3.hash`,
+which is absent from the `IxCCAiur.IxVM.verify` closure). -/
+def shipped31CertifiedBindings : List CertifiedBindingKind :=
+  all32CertifiedBindings.filter (· != .blake3Hash)
+
+#guard shipped31CertifiedBindings.length == 31
+
+theorem shipped31CertifiedBindings_nodup : shipped31CertifiedBindings.Nodup := by decide
+
+theorem shipped31CertifiedBindings_symbols_nodup :
+    (shipped31CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
+
+theorem mem_shipped31CertifiedBindings_iff (k : CertifiedBindingKind) :
+    k ∈ shipped31CertifiedBindings ↔ k ≠ .blake3Hash := by
+  cases k <;> simp [shipped31CertifiedBindings, all32CertifiedBindings,
+    all23CertifiedBindings, allStageBCertifiedBindings] <;> decide
 
 /-- Reverse lookup from `@[circuit_intrinsic "..."]` symbol string to its
-`CertifiedBindingKind` (returns `none` for every non-23 symbol). -/
+`CertifiedBindingKind` (returns `none` for every uncertified symbol). -/
 def CertifiedBindingKind.ofSymbol? : String → Option CertifiedBindingKind
-  | "blake3.hash"                => some .blake3Hash
-  | "blake3.hash_words"          => some .blake3HashWords
-  | "blake3.hash_leaf33"         => some .blake3HashLeaf33
-  | "blake3.hash_node65"         => some .blake3HashNode65
-  | "ixvm.bytes.digest_words_eq" => some .bytesDigestWordsEq
-  | "ixvm.bytes.byte_crumbs4"    => some .bytesByteCrumbs4
-  | "ixvm.prim.int_neg"          => some .primIntNeg
-  | "ixvm.prim.int_nat_abs"      => some .primIntNatAbs
-  | "ixvm.prim.int_add"          => some .primIntAdd
-  | "ixvm.prim.int_sub"          => some .primIntSub
-  | "ixvm.prim.int_mul"          => some .primIntMul
-  | "ixvm.prim.int_ediv"         => some .primIntEdiv
-  | "ixvm.prim.int_emod"         => some .primIntEmod
-  | "ixvm.prim.int_bdiv"         => some .primIntBdiv
-  | "ixvm.prim.int_bmod"         => some .primIntBmod
-  | "ixvm.prim.int_pow"          => some .primIntPow
-  | "ixvm.prim.bitvec_to_nat"    => some .primBitVecToNat
-  | "ixvm.prim.bitvec_ult"       => some .primBitVecUlt
-  | "ixvm.prim.str_eq"           => some .primStrEq
-  | "ixvm.prim.str_append"       => some .primStrAppend
-  | "ixvm.prim.str_byte_size"    => some .primStrByteSize
-  | "ixvm.prim.str_last_char"    => some .primStrLastChar
-  | "ixvm.prim.str_utf8_encode"  => some .primStrUtf8Encode
-  | _                            => none
+  | "blake3.hash"                 => some .blake3Hash
+  | "blake3.hash_words"           => some .blake3HashWords
+  | "blake3.hash_leaf33"          => some .blake3HashLeaf33
+  | "blake3.hash_node65"          => some .blake3HashNode65
+  | "ixvm.bytes.digest_words_eq"  => some .bytesDigestWordsEq
+  | "ixvm.bytes.byte_crumbs4"     => some .bytesByteCrumbs4
+  | "ixvm.prim.int_neg"           => some .primIntNeg
+  | "ixvm.prim.int_nat_abs"       => some .primIntNatAbs
+  | "ixvm.prim.int_add"           => some .primIntAdd
+  | "ixvm.prim.int_sub"           => some .primIntSub
+  | "ixvm.prim.int_mul"           => some .primIntMul
+  | "ixvm.prim.int_ediv"          => some .primIntEdiv
+  | "ixvm.prim.int_emod"          => some .primIntEmod
+  | "ixvm.prim.int_bdiv"          => some .primIntBdiv
+  | "ixvm.prim.int_bmod"          => some .primIntBmod
+  | "ixvm.prim.int_pow"           => some .primIntPow
+  | "ixvm.prim.bitvec_to_nat"     => some .primBitVecToNat
+  | "ixvm.prim.bitvec_ult"        => some .primBitVecUlt
+  | "ixvm.prim.str_eq"            => some .primStrEq
+  | "ixvm.prim.str_append"        => some .primStrAppend
+  | "ixvm.prim.str_byte_size"     => some .primStrByteSize
+  | "ixvm.prim.str_last_char"     => some .primStrLastChar
+  | "ixvm.prim.str_utf8_encode"   => some .primStrUtf8Encode
+  | "ixvm.bytes.digest_to_stream" => some .bytesDigestToStream
+  | "ixvm.bytes.prepend_digest"   => some .bytesPrependDigest
+  | "ixvm.codec.read_tag0"        => some .codecReadTag0
+  | "ixvm.codec.read_tag2"        => some .codecReadTag2
+  | "ixvm.codec.read_tag4"        => some .codecReadTag4
+  | "ixvm.codec.read_addr32"      => some .codecReadAddr32
+  | "ixvm.codec.read_bytes_slice" => some .codecReadBytesSlice
+  | "ixvm.codec.skip_bytes_n"     => some .codecSkipBytesN
+  | "ixvm.codec.write_u32_le"     => some .codecWriteU32Le
+  | _                             => none
 
 theorem CertifiedBindingKind.ofSymbol?_symbol (k : CertifiedBindingKind) :
     CertifiedBindingKind.ofSymbol? k.symbol = some k := by
@@ -210,11 +298,16 @@ theorem CertifiedBindingKind.ofSymbol?_eq_some_iff (s : String) (k : CertifiedBi
     subst h
     exact CertifiedBindingKind.ofSymbol?_symbol k
 
-/-- Exact canonical list of the 23 certified intrinsic symbol strings. -/
+/-- Exact canonical list of the 23 core certified intrinsic symbol strings. -/
 def certifiedBinding23Symbols : List String :=
   all23CertifiedBindings.map CertifiedBindingKind.symbol
 
-/-- Decidable predicate: true iff `s` is one of the 23 audited certified-binding symbols. -/
+/-- Exact canonical list of all 32 certified intrinsic symbol strings (23 core + 9 Stage B). -/
+def certifiedBinding32Symbols : List String :=
+  all32CertifiedBindings.map CertifiedBindingKind.symbol
+
+/-- Decidable predicate: true iff `s` is one of the 32 audited certified-binding symbols
+(23 core + 9 Stage B codec/bytes). -/
 def isCertifiedBinding23Symbol (s : String) : Bool :=
   (CertifiedBindingKind.ofSymbol? s).isSome
 
@@ -231,32 +324,41 @@ theorem isCertifiedBinding23Symbol_iff (s : String) :
     simp only [Option.isSome_some, true_iff]
     exact ⟨k, ((CertifiedBindingKind.ofSymbol?_eq_some_iff s k).mp h).symm⟩
 
-/-- Audited Lean declaration names bound to each of the 23 certified bindings
+/-- Audited Lean declaration names bound to each of the 32 certified bindings
 (`IxVM/Schedule.lean`). -/
 def CertifiedBindingKind.leanNames : CertifiedBindingKind → List String
-  | .blake3Hash         => ["IxCCAiur.IxVM.Wire.blake3Hash", "IxCCAiur.IxVM.blake3PureBytes"]
-  | .blake3HashWords    => ["IxCCAiur.IxVM.Wire.blake3HashWords", "IxCCAiur.IxVM.blake3PureWords"]
-  | .blake3HashLeaf33   => ["IxCCAiur.IxVM.ClaimVerify.hashLeaf33Circuit", "IxCCAiur.IxVM.hashLeaf33Pure"]
-  | .blake3HashNode65   => ["IxCCAiur.IxVM.ClaimVerify.hashNode65Circuit", "IxCCAiur.IxVM.hashNode65Pure"]
-  | .bytesDigestWordsEq => ["IxCCAiur.IxVM.Wire.digestWordsEq"]
-  | .bytesByteCrumbs4   => ["Ix.Kernel.byteCrumbs4"]
-  | .primIntNeg         => ["Ix.Kernel.primIntNeg"]
-  | .primIntNatAbs      => ["Ix.Kernel.primIntNatAbs"]
-  | .primIntAdd         => ["Ix.Kernel.primIntAdd"]
-  | .primIntSub         => ["Ix.Kernel.primIntSub"]
-  | .primIntMul         => ["Ix.Kernel.primIntMul"]
-  | .primIntEdiv        => ["Ix.Kernel.primIntEdiv"]
-  | .primIntEmod        => ["Ix.Kernel.primIntEmod"]
-  | .primIntBdiv        => ["Ix.Kernel.primIntBdiv"]
-  | .primIntBmod        => ["Ix.Kernel.primIntBmod"]
-  | .primIntPow         => ["Ix.Kernel.primIntPow"]
-  | .primBitVecToNat    => ["Ix.Kernel.primBitVecToNat"]
-  | .primBitVecUlt      => ["Ix.Kernel.primBitVecUlt"]
-  | .primStrEq          => ["Ix.Kernel.primBytesEq"]
-  | .primStrAppend      => ["Ix.Kernel.primBytesAppend"]
-  | .primStrByteSize    => ["Ix.Kernel.primBytesLen"]
-  | .primStrLastChar    => ["Ix.Kernel.primUtf8LastChar"]
-  | .primStrUtf8Encode  => ["Ix.Kernel.primUtf8EncodePrepend"]
+  | .blake3Hash          => ["IxCCAiur.IxVM.Wire.blake3Hash", "IxCCAiur.IxVM.blake3PureBytes"]
+  | .blake3HashWords     => ["IxCCAiur.IxVM.Wire.blake3HashWords", "IxCCAiur.IxVM.blake3PureWords"]
+  | .blake3HashLeaf33    => ["IxCCAiur.IxVM.ClaimVerify.hashLeaf33Circuit", "IxCCAiur.IxVM.hashLeaf33Pure"]
+  | .blake3HashNode65    => ["IxCCAiur.IxVM.ClaimVerify.hashNode65Circuit", "IxCCAiur.IxVM.hashNode65Pure"]
+  | .bytesDigestWordsEq  => ["IxCCAiur.IxVM.Wire.digestWordsEq"]
+  | .bytesByteCrumbs4    => ["Ix.Kernel.byteCrumbs4"]
+  | .primIntNeg          => ["Ix.Kernel.primIntNeg"]
+  | .primIntNatAbs       => ["Ix.Kernel.primIntNatAbs"]
+  | .primIntAdd          => ["Ix.Kernel.primIntAdd"]
+  | .primIntSub          => ["Ix.Kernel.primIntSub"]
+  | .primIntMul          => ["Ix.Kernel.primIntMul"]
+  | .primIntEdiv         => ["Ix.Kernel.primIntEdiv"]
+  | .primIntEmod         => ["Ix.Kernel.primIntEmod"]
+  | .primIntBdiv         => ["Ix.Kernel.primIntBdiv"]
+  | .primIntBmod         => ["Ix.Kernel.primIntBmod"]
+  | .primIntPow          => ["Ix.Kernel.primIntPow"]
+  | .primBitVecToNat     => ["Ix.Kernel.primBitVecToNat"]
+  | .primBitVecUlt       => ["Ix.Kernel.primBitVecUlt"]
+  | .primStrEq           => ["Ix.Kernel.primBytesEq"]
+  | .primStrAppend       => ["Ix.Kernel.primBytesAppend"]
+  | .primStrByteSize     => ["Ix.Kernel.primBytesLen"]
+  | .primStrLastChar     => ["Ix.Kernel.primUtf8LastChar"]
+  | .primStrUtf8Encode   => ["Ix.Kernel.primUtf8EncodePrepend"]
+  | .bytesDigestToStream => ["IxCCAiur.IxVM.Wire.digestWordsToByteList"]
+  | .bytesPrependDigest  => ["IxCCAiur.IxVM.Wire.prependDigestWords"]
+  | .codecReadTag0       => ["IxCCAiur.IxVM.Wire.parseTagN0"]
+  | .codecReadTag2       => ["IxCCAiur.IxVM.Wire.parseTagN2"]
+  | .codecReadTag4       => ["IxCCAiur.IxVM.Wire.parseTagN4"]
+  | .codecReadAddr32     => ["IxCCAiur.IxVM.Wire.parseAddrWords"]
+  | .codecReadBytesSlice => ["IxCCAiur.IxVM.Wire.parseBytesN"]
+  | .codecSkipBytesN     => ["IxCCAiur.IxVM.Wire.skipBytesN"]
+  | .codecWriteU32Le     => ["IxCCAiur.IxVM.Wire.prependWordLE"]
 
 /-! ## Section 1b: Content-Address-Pinned Allowlist & Schedule Contract (`S8-02`) -/
 
@@ -483,13 +585,17 @@ private def testAddrB : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "s8-02
   { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] }
   [{ addr := testAddrA, kind := .blake3Hash }] == true
 
--- Non-23 intrinsic symbol fails closed even with populated allowlist
+-- Non-certified intrinsic symbol fails closed even with populated allowlist
 #guard checkScheduleBindingsAllowlist
   { byAddress := [(testAddrA, { intrinsic := some "ixvm.io.read_claim" })] }
   [{ addr := testAddrA, kind := .blake3Hash }] == false
 #guard isCertifiedBinding23Symbol "ixvm.io.read_claim" == false
 #guard isCertifiedBinding23Symbol "blake3.hash_proj" == false
-#guard isCertifiedBinding23Symbol "ixvm.codec.read_tag0" == false
+#guard isCertifiedBinding23Symbol "ixvm.codec.write_tag0" == false
+#guard isCertifiedBinding23Symbol "ixvm.codec.write_tag4" == false
+#guard isCertifiedBinding23Symbol "ixvm.codec.read_u64_le" == false
+-- All 9 Stage B codec/bytes intrinsics are recognized as certified
+#guard allStageBCertifiedBindings.all (fun k => isCertifiedBinding23Symbol k.symbol) == true
 
 -- Raw byFun intrinsic always fails closed
 #guard checkScheduleBindingsAllowlist
@@ -752,20 +858,21 @@ structure CertifiedBindingEntry (P : Program) (cert : ShapeCert) (plan : BigNatP
   chip : String
   soundBelow : BigBoundSoundRelativeBelow P cert plan s.world fid chip slope slack maxDepth
 
-/-- Complete 23-binding certificate bundle for `--preset ixvm --certified-build`:
+/-- Certified binding certificate bundle for `--preset ixvm --certified-build` (supports both
+the 22-binding shipped closure in `tools/ixvm-c.certified-bindings.json` where `blake3.hash` is
+absent, and full 23-binding closures where `blake3.hash` is also present):
 explicitly carries the 3 decidable library world checks, `maxDepth ≤ natLimit` (`= 2^56`),
-and a certified `BigBoundSoundRelativeBelow` proof for EVERY SINGLE ONE of the 23 linked
-bindings (4 BLAKE3 + 2 BytesPrim + 17 KernelPrim), plus unconditional `BigBoundSoundRelative`
-proofs for the 22 non-wrapping bindings (all except `ixvm.prim.str_byte_size`, whose
-`KernelPrim::bytestream_len` chip accumulates in `F` and is certified below `natLimit`). -/
+an optional `blake3.hash` entry (`bBlake3Hash?`), and certified `BigBoundSoundRelativeBelow`
+proofs for all 22 always-present bindings (3 BLAKE3 + 2 BytesPrim + 17 KernelPrim). -/
 structure CertifiedBindings23Cert (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
     (s : Generic.Source F) (slope slack maxDepth : Nat) where
   hMaxDepth : maxDepth ≤ natLimit
   hBlake3World : checkBlake3World s = true
   hBytesPrimWorld : checkBytesPrimWorld s = true
   hKernelPrimWorld : checkKernelPrimWorld s = true
-  -- 4 BLAKE3 bindings
-  bBlake3Hash       : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3Hash
+  -- Optional blake3.hash binding (absent in the shipped 22-binding IxVM closure)
+  bBlake3Hash?      : Option (CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3Hash) := none
+  -- 3 always-present BLAKE3 bindings
   bBlake3HashWords  : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashWords
   bBlake3HashLeaf33 : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashLeaf33
   bBlake3HashNode65 : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashNode65
@@ -793,81 +900,196 @@ structure CertifiedBindings23Cert (P : Program) (cert : ShapeCert) (plan : BigNa
   bStrLastChar      : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrLastChar
   bStrUtf8Encode    : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrUtf8Encode
 
-/-- Lookup the certified entry for any `k : CertifiedBindingKind`. -/
-def CertifiedBindings23Cert.entryOf {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+/-- Construct a full 23-binding `CertifiedBindings23Cert` including `blake3.hash`. -/
+def CertifiedBindings23Cert.of23 {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (hMaxDepth : maxDepth ≤ natLimit)
+    (hBlake3World : checkBlake3World s = true)
+    (hBytesPrimWorld : checkBytesPrimWorld s = true)
+    (hKernelPrimWorld : checkKernelPrimWorld s = true)
+    (bBlake3Hash       : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3Hash)
+    (bBlake3HashWords  : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashWords)
+    (bBlake3HashLeaf33 : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashLeaf33)
+    (bBlake3HashNode65 : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashNode65)
+    (bDigestWordsEq    : CertifiedBindingEntry P cert plan s slope slack maxDepth .bytesDigestWordsEq)
+    (bByteCrumbs4      : CertifiedBindingEntry P cert plan s slope slack maxDepth .bytesByteCrumbs4)
+    (bIntNeg           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntNeg)
+    (bIntNatAbs        : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntNatAbs)
+    (bIntAdd           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntAdd)
+    (bIntSub           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntSub)
+    (bIntMul           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntMul)
+    (bIntEdiv          : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntEdiv)
+    (bIntEmod          : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntEmod)
+    (bIntBdiv          : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntBdiv)
+    (bIntBmod          : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntBmod)
+    (bIntPow           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntPow)
+    (bBitVecToNat      : CertifiedBindingEntry P cert plan s slope slack maxDepth .primBitVecToNat)
+    (bBitVecUlt        : CertifiedBindingEntry P cert plan s slope slack maxDepth .primBitVecUlt)
+    (bStrEq            : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrEq)
+    (bStrAppend        : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrAppend)
+    (bStrByteSize      : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrByteSize)
+    (bStrLastChar      : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrLastChar)
+    (bStrUtf8Encode    : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrUtf8Encode) :
+    CertifiedBindings23Cert P cert plan s slope slack maxDepth :=
+  { hMaxDepth, hBlake3World, hBytesPrimWorld, hKernelPrimWorld
+    bBlake3Hash? := some bBlake3Hash
+    bBlake3HashWords, bBlake3HashLeaf33, bBlake3HashNode65
+    bDigestWordsEq, bByteCrumbs4
+    bIntNeg, bIntNatAbs, bIntAdd, bIntSub, bIntMul, bIntEdiv, bIntEmod, bIntBdiv, bIntBmod, bIntPow
+    bBitVecToNat, bBitVecUlt
+    bStrEq, bStrAppend, bStrByteSize, bStrLastChar, bStrUtf8Encode }
+
+/-- Construct the shipped 22-binding `CertifiedBindings23Cert` matching
+`tools/ixvm-c.certified-bindings.json` (where `blake3.hash` is absent: `bBlake3Hash? := none`). -/
+def CertifiedBindings23Cert.of22NoBlake3Hash {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (hMaxDepth : maxDepth ≤ natLimit)
+    (hBlake3World : checkBlake3World s = true)
+    (hBytesPrimWorld : checkBytesPrimWorld s = true)
+    (hKernelPrimWorld : checkKernelPrimWorld s = true)
+    (bBlake3HashWords  : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashWords)
+    (bBlake3HashLeaf33 : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashLeaf33)
+    (bBlake3HashNode65 : CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashNode65)
+    (bDigestWordsEq    : CertifiedBindingEntry P cert plan s slope slack maxDepth .bytesDigestWordsEq)
+    (bByteCrumbs4      : CertifiedBindingEntry P cert plan s slope slack maxDepth .bytesByteCrumbs4)
+    (bIntNeg           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntNeg)
+    (bIntNatAbs        : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntNatAbs)
+    (bIntAdd           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntAdd)
+    (bIntSub           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntSub)
+    (bIntMul           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntMul)
+    (bIntEdiv          : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntEdiv)
+    (bIntEmod          : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntEmod)
+    (bIntBdiv          : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntBdiv)
+    (bIntBmod          : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntBmod)
+    (bIntPow           : CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntPow)
+    (bBitVecToNat      : CertifiedBindingEntry P cert plan s slope slack maxDepth .primBitVecToNat)
+    (bBitVecUlt        : CertifiedBindingEntry P cert plan s slope slack maxDepth .primBitVecUlt)
+    (bStrEq            : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrEq)
+    (bStrAppend        : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrAppend)
+    (bStrByteSize      : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrByteSize)
+    (bStrLastChar      : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrLastChar)
+    (bStrUtf8Encode    : CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrUtf8Encode) :
+    CertifiedBindings23Cert P cert plan s slope slack maxDepth :=
+  { hMaxDepth, hBlake3World, hBytesPrimWorld, hKernelPrimWorld
+    bBlake3Hash? := none
+    bBlake3HashWords, bBlake3HashLeaf33, bBlake3HashNode65
+    bDigestWordsEq, bByteCrumbs4
+    bIntNeg, bIntNatAbs, bIntAdd, bIntSub, bIntMul, bIntEdiv, bIntEmod, bIntBdiv, bIntBmod, bIntPow
+    bBitVecToNat, bBitVecUlt
+    bStrEq, bStrAppend, bStrByteSize, bStrLastChar, bStrUtf8Encode }
+
+/-- Lookup the certified entry (if present) for any `k : CertifiedBindingKind`. -/
+def CertifiedBindings23Cert.entryOf? {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {s : Generic.Source F} {slope slack maxDepth : Nat}
     (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth) :
-    (k : CertifiedBindingKind) → CertifiedBindingEntry P cert plan s slope slack maxDepth k
-  | .blake3Hash         => c.bBlake3Hash
-  | .blake3HashWords    => c.bBlake3HashWords
-  | .blake3HashLeaf33   => c.bBlake3HashLeaf33
-  | .blake3HashNode65   => c.bBlake3HashNode65
-  | .bytesDigestWordsEq => c.bDigestWordsEq
-  | .bytesByteCrumbs4   => c.bByteCrumbs4
-  | .primIntNeg         => c.bIntNeg
-  | .primIntNatAbs      => c.bIntNatAbs
-  | .primIntAdd         => c.bIntAdd
-  | .primIntSub         => c.bIntSub
-  | .primIntMul         => c.bIntMul
-  | .primIntEdiv        => c.bIntEdiv
-  | .primIntEmod        => c.bIntEmod
-  | .primIntBdiv        => c.bIntBdiv
-  | .primIntBmod        => c.bIntBmod
-  | .primIntPow         => c.bIntPow
-  | .primBitVecToNat    => c.bBitVecToNat
-  | .primBitVecUlt      => c.bBitVecUlt
-  | .primStrEq          => c.bStrEq
-  | .primStrAppend      => c.bStrAppend
-  | .primStrByteSize    => c.bStrByteSize
-  | .primStrLastChar    => c.bStrLastChar
-  | .primStrUtf8Encode  => c.bStrUtf8Encode
+    (k : CertifiedBindingKind) → Option (CertifiedBindingEntry P cert plan s slope slack maxDepth k)
+  | .blake3Hash         => c.bBlake3Hash?
+  | .blake3HashWords    => some c.bBlake3HashWords
+  | .blake3HashLeaf33   => some c.bBlake3HashLeaf33
+  | .blake3HashNode65   => some c.bBlake3HashNode65
+  | .bytesDigestWordsEq => some c.bDigestWordsEq
+  | .bytesByteCrumbs4   => some c.bByteCrumbs4
+  | .primIntNeg         => some c.bIntNeg
+  | .primIntNatAbs      => some c.bIntNatAbs
+  | .primIntAdd         => some c.bIntAdd
+  | .primIntSub         => some c.bIntSub
+  | .primIntMul         => some c.bIntMul
+  | .primIntEdiv        => some c.bIntEdiv
+  | .primIntEmod        => some c.bIntEmod
+  | .primIntBdiv        => some c.bIntBdiv
+  | .primIntBmod        => some c.bIntBmod
+  | .primIntPow         => some c.bIntPow
+  | .primBitVecToNat    => some c.bBitVecToNat
+  | .primBitVecUlt      => some c.bBitVecUlt
+  | .primStrEq          => some c.bStrEq
+  | .primStrAppend      => some c.bStrAppend
+  | .primStrByteSize    => some c.bStrByteSize
+  | .primStrLastChar    => some c.bStrLastChar
+  | .primStrUtf8Encode  => some c.bStrUtf8Encode
+  | _                   => none
 
-/-- Exact 23-element `(FunId × String)` binding table extracted from `CertifiedBindings23Cert`. -/
+/-- Present `(FunId × String)` binding table extracted from `CertifiedBindings23Cert`
+(length 22 when `bBlake3Hash? = none`, length 23 when `bBlake3Hash? = some _`). -/
 def CertifiedBindings23Cert.bindings23 {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {s : Generic.Source F} {slope slack maxDepth : Nat}
     (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth) : List (FunId × String) :=
-  all23CertifiedBindings.map fun k => ((c.entryOf k).fid, (c.entryOf k).chip)
+  all23CertifiedBindings.filterMap fun k =>
+    (c.entryOf? k).map fun e => (e.fid, e.chip)
 
 theorem CertifiedBindings23Cert.bindings23_length {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {s : Generic.Source F} {slope slack maxDepth : Nat}
     (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth) :
-    c.bindings23.length = 23 := by
-  rfl
+    c.bindings23.length = if c.bBlake3Hash?.isSome then 23 else 22 := by
+  cases h : c.bBlake3Hash? <;>
+    simp [CertifiedBindings23Cert.bindings23, CertifiedBindings23Cert.entryOf?,
+      all23CertifiedBindings, h]
 
-/-- **Master 23-Binding `hBound` Theorem (`certifiedBindings23_hBoundBelow`):**
-every `(g, chip)` in the 23-binding certified table satisfies `BigBoundSoundRelativeBelow`
-at `(slope, slack, maxDepth)` with zero false universal hypotheses. -/
+theorem CertifiedBindings23Cert.bindings23_length_of_some {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth)
+    (h : c.bBlake3Hash?.isSome = true) :
+    c.bindings23.length = 23 := by
+  rw [c.bindings23_length, h]; rfl
+
+theorem CertifiedBindings23Cert.bindings23_length_of_none {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth)
+    (h : c.bBlake3Hash? = none) :
+    c.bindings23.length = 22 := by
+  rw [c.bindings23_length, h]; rfl
+
+/-- **Master Certified-Bindings `hBound` Theorem (`certifiedBindings23_hBoundBelow`):**
+every `(g, chip)` in the present certified table (22 or 23 entries) satisfies
+`BigBoundSoundRelativeBelow` at `(slope, slack, maxDepth)` with zero false universal hypotheses. -/
 theorem certifiedBindings23_hBoundBelow {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {s : Generic.Source F} {slope slack maxDepth : Nat}
     (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth) :
     ∀ g chip, (g, chip) ∈ c.bindings23 →
       BigBoundSoundRelativeBelow P cert plan s.world g chip slope slack maxDepth := by
   intro g chip hmem
-  obtain ⟨k, _, hkEq⟩ := List.mem_map.mp hmem
-  injection hkEq with hG hC
-  subst hG; subst hC
-  exact (c.entryOf k).soundBelow
+  obtain ⟨k, _, hkEq⟩ := List.mem_filterMap.mp hmem
+  cases he : c.entryOf? k with
+  | none => rw [he] at hkEq; cases hkEq
+  | some e =>
+    rw [he] at hkEq
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hkEq
+    obtain ⟨rfl, rfl⟩ := hkEq
+    exact e.soundBelow
 
-/-- **Master 23-Binding `BigBoundHookBelow` Assembly (`certifiedBindings23_bigBoundHookBelow`):**
-delivers the depth-capped BigNat bound-function hook across ALL 23 certified-linked bindings
-for any `maxDepth ≤ natLimit` (`= 2^56`, automatically satisfied by every finite proof trace
-whose row count satisfies `rows.length ≤ 2^39`). -/
+/-- **Master Certified-Bindings `BigBoundHookBelow` Assembly (`certifiedBindings23_bigBoundHookBelow`):**
+delivers the depth-capped BigNat bound-function hook across all present certified-linked bindings
+(22 or 23) for any `maxDepth ≤ natLimit` (`= 2^56`, automatically satisfied by every finite proof
+trace whose row count satisfies `rows.length ≤ 2^39`). -/
 theorem certifiedBindings23_bigBoundHookBelow {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {s : Generic.Source F} {slope slack maxDepth : Nat}
     (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth) :
     BigBoundHookBelow P cert plan s.world (c.bindings23.map Prod.fst) (some (slope, slack)) maxDepth :=
   bigBoundHookBelow_of_list (certifiedBindings23_hBoundBelow c)
 
+/-- **Subset-Generalized `BigBoundHookBelow` Assembly (`certifiedBindings23_bigBoundHookBelow_of_subset`):**
+replaces rigid ordered-list equality `c.bindings23.map Prod.fst = boundFids` with the subset
+hypothesis `∀ fid ∈ boundFids, fid ∈ c.bindings23.map Prod.fst`, supporting both 22-binding
+shipped closures (without `blake3.hash`) and 23-binding closures in any FunId order. -/
+theorem certifiedBindings23_bigBoundHookBelow_of_subset {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {slope slack maxDepth : Nat}
+    (c : CertifiedBindings23Cert P cert plan s slope slack maxDepth)
+    {boundFids : List FunId}
+    (hSub : ∀ fid ∈ boundFids, fid ∈ c.bindings23.map Prod.fst) :
+    BigBoundHookBelow P cert plan s.world boundFids (some (slope, slack)) maxDepth :=
+  fun f hf => certifiedBindings23_bigBoundHookBelow c f (hSub f hf)
+
 end Assembly23
 
 /-! ### Section 3b: World Transport for Certified `InlineFuse` (`unfusedWorldExcept`) -/
 
-/-- Pure `List Char` check for `"Blake3::"`, `"BytesPrim::"`, or `"KernelPrim::"` library
-symbols (reduces cleanly under `decide`, matching `InlineFuseProof.isProgQName` / `isU32LibQName`). -/
+/-- Pure `List Char` check for `"Blake3::"`, `"BytesPrim::"`, `"KernelPrim::"`, or `"IxCodec::"`
+library symbols (reduces cleanly under `decide`, matching `InlineFuseProof.isProgQName` /
+`isU32LibQName`). -/
 def isCertifiedLibQName (nm : String) : Bool :=
   nm.toList.take 8 == "Blake3::".toList ||
   nm.toList.take 11 == "BytesPrim::".toList ||
-  nm.toList.take 12 == "KernelPrim::".toList
+  nm.toList.take 12 == "KernelPrim::".toList ||
+  nm.toList.take 9 == "IxCodec::".toList
 
 theorem isProgQName_false_of_certifiedLib {nm : String} (h : isCertifiedLibQName nm = true) :
     InlineFuseProof.isProgQName nm = false := by
@@ -878,12 +1100,14 @@ theorem isProgQName_false_of_certifiedLib {nm : String} (h : isCertifiedLibQName
   | cons c _ =>
     rw [hl] at h
     simp only [Bool.or_eq_true, beq_iff_eq] at h
-    rcases h with (h1 | h2) | h3
+    rcases h with ((h1 | h2) | h3) | h4
     · have hc : c = 'B' := by have := congrArg List.head? h1; simpa [List.take] using this
       subst hc; simp [List.take]
     · have hc : c = 'B' := by have := congrArg List.head? h2; simpa [List.take] using this
       subst hc; simp [List.take]
     · have hc : c = 'K' := by have := congrArg List.head? h3; simpa [List.take] using this
+      subst hc; simp [List.take]
+    · have hc : c = 'I' := by have := congrArg List.head? h4; simpa [List.take] using this
       subst hc; simp [List.take]
 
 theorem head?_ne_dollar_of_certifiedLib {nm : String} (h : isCertifiedLibQName nm = true) :
@@ -894,12 +1118,14 @@ theorem head?_ne_dollar_of_certifiedLib {nm : String} (h : isCertifiedLibQName n
   | cons c _ =>
     rw [hl] at h
     simp only [Bool.or_eq_true, beq_iff_eq] at h
-    rcases h with (h1 | h2) | h3
+    rcases h with ((h1 | h2) | h3) | h4
     · have hc : c = 'B' := by have := congrArg List.head? h1; simpa [List.take] using this
       simp [hc]
     · have hc : c = 'B' := by have := congrArg List.head? h2; simpa [List.take] using this
       simp [hc]
     · have hc : c = 'K' := by have := congrArg List.head? h3; simpa [List.take] using this
+      simp [hc]
+    · have hc : c = 'I' := by have := congrArg List.head? h4; simpa [List.take] using this
       simp [hc]
 
 section WorldTransport23
@@ -1031,6 +1257,32 @@ theorem certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept
   obtain ⟨k, hk, hrun⟩ := hbody d' vs v hspec
   exact ⟨k, v, hk, hrun, hbtvr⟩
 
+/-- Subset-generalized `InlineFuse` world transport for `BigBoundHookBelow`. -/
+theorem certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_subset
+    {skip : List String} {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {sPruned : Generic.Source F} {fnsRun : List Lower.Fn}
+    {slope slack maxDepth : Nat}
+    (hlib : InlineFuseDriverBridge.checkLibNoProgCallsExcept skip sPruned = true)
+    (c : CertifiedBindings23Cert P cert plan sPruned slope slack maxDepth)
+    {boundFids : List FunId}
+    (hSub : ∀ fid ∈ boundFids, fid ∈ c.bindings23.map Prod.fst)
+    (hEntryTr : ∀ g chip, (g, chip) ∈ c.bindings23 →
+      (isCertifiedLibQName chip = true ∧
+        ∀ d' < maxDepth, ∀ ws h r h',
+          Backward.EvalFnN (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
+            d' (qualified (funName g)) ws h r h' →
+          Backward.EvalFnN (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
+            d' chip ws h r h') ∨
+      (∀ d' < maxDepth, ∀ ws h r h',
+        Backward.EvalFnN (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
+          d' (qualified (funName g)) ws h r h' →
+        Backward.EvalFnN sPruned.world d' chip ws h r h')) :
+    BigBoundHookBelow P cert plan
+      (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
+      boundFids (some (slope, slack)) maxDepth :=
+  fun f hf =>
+    certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept hlib c hEntryTr f (hSub f hf)
+
 end WorldTransport23
 
 /-- Check structurally that `args` is the exact parameter variable list `[.var p0, ..., .var pk]`
@@ -1094,12 +1346,14 @@ theorem qualifyName_of_certifiedLib {nm : String} (h : isCertifiedLibQName nm = 
   have hdc : Lower.hasDoubleColon nm.toList = true := by
     unfold isCertifiedLibQName at h
     simp only [Bool.or_eq_true, beq_iff_eq] at h
-    rcases h with (h1 | h2) | h3
+    rcases h with ((h1 | h2) | h3) | h4
     · rw [← List.take_append_drop 8 nm.toList, h1]
       exact hasDoubleColon_append_of_left (by decide)
     · rw [← List.take_append_drop 11 nm.toList, h2]
       exact hasDoubleColon_append_of_left (by decide)
     · rw [← List.take_append_drop 12 nm.toList, h3]
+      exact hasDoubleColon_append_of_left (by decide)
+    · rw [← List.take_append_drop 9 nm.toList, h4]
       exact hasDoubleColon_append_of_left (by decide)
   simp only [hdc, ↓reduceIte]
 
@@ -1219,21 +1473,21 @@ private theorem evalFnN_forwardingStub_step {world : World F}
     (hzipLook paramNames args hnd hLen.symm) hArgs
   exact ⟨d', hlt, hCal⟩
 
-/-- **Decidable Forwarding-Stub Soundness for Certified `InlineFuse` (`unfusedWorldExcept`):**
-Discharges the `hEntryTr` forwarding-stub hypothesis of
-`certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept` completely from the decidable check
-`checkCertifiedBindings23EntryStubs fnsRun c.bindings23 = true`, leaving zero manual entry-transfer
-obligation. -/
-theorem certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check
+/-- General certified `InlineFuse` world transport for any `(FunId × String)` certified-library
+binding list whose entries satisfy `BigBoundSoundRelativeBelow` in `sPruned.world` and pass
+`checkCertifiedBindings23EntryStubs` (covering `"Blake3::"`, `"BytesPrim::"`, `"KernelPrim::"`,
+and `"IxCodec::"`). -/
+theorem bigBoundHookBelow_unfusedWorldExcept_of_check
     {skip : List String} {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {sPruned : Generic.Source F} {fnsRun : List Lower.Fn}
-    {slope slack maxDepth : Nat}
+    {bindings : List (FunId × String)} {slope slack maxDepth : Nat}
     (hlib : InlineFuseDriverBridge.checkLibNoProgCallsExcept skip sPruned = true)
-    (c : CertifiedBindings23Cert P cert plan sPruned slope slack maxDepth)
-    (hStubs : checkCertifiedBindings23EntryStubs fnsRun c.bindings23 = true) :
+    (hBound : ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelativeBelow P cert plan sPruned.world g chip slope slack maxDepth)
+    (hStubs : checkCertifiedBindings23EntryStubs fnsRun bindings = true) :
     BigBoundHookBelow P cert plan
       (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
-      (c.bindings23.map Prod.fst) (some (slope, slack)) maxDepth := by
+      (bindings.map Prod.fst) (some (slope, slack)) maxDepth := by
   unfold checkCertifiedBindings23EntryStubs at hStubs
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hStubs
   obtain ⟨hNdFns, hAll⟩ := hStubs
@@ -1242,33 +1496,34 @@ theorem certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check
         (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun) fnsRun :=
     InlineFuseProof.overlayWorld_hasFns
       (InlineFuseDriverBridge.stripProgAndSkipWorld skip sPruned.world) hNdFns
-  refine certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept hlib c ?_
-  intro g chip hmem
+  intro f hf fd hfun _ d' hdLt vs ws h r h' hbtvrs hvsOk evN
+  obtain ⟨⟨g, chip⟩, hmem, rfl⟩ := List.mem_map.mp hf
+  obtain ⟨_, hchip, hbody, _⟩ := hBound g chip hmem
   have hEntry := hAll (g, chip) hmem
   dsimp only at hEntry
   cases hfind : fnsRun.find? (fun f => f.name == funName g) with
   | none =>
     rw [hfind] at hEntry
     cases hEntry
-  | some f =>
+  | some f' =>
     rw [hfind] at hEntry
     dsimp only at hEntry
-    have hfMem : f ∈ fnsRun := List.mem_of_find?_eq_some hfind
-    have hfName : f.name = funName g :=
+    have hfMem : f' ∈ fnsRun := List.mem_of_find?_eq_some hfind
+    have hfName : f'.name = funName g :=
       beq_iff_eq.mp (by simpa using List.find?_some hfind)
     unfold isCertifiedLibForwardingStub at hEntry
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hEntry
     obtain ⟨⟨hLibChip, hNdParams⟩, hBodyChk⟩ := hEntry
     have hWf : WorldHasFn (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
-        (qualified (funName g)) (f.params.map Prod.fst) (qualifyExprF F f.body) := by
+        (qualified (funName g)) (f'.params.map Prod.fst) (qualifyExprF F f'.body) := by
       rw [← hfName]
-      exact hHasFns f hfMem
+      exact hHasFns f' hfMem
     have hStep : ∃ ts' : Option (List Aiur.Generic.Ty), (ts' = some [] ∨ ts' = none) ∧
-        qualifyExprF F f.body =
-          .call chip ts' ((f.params.map Prod.fst).map (Aiur.Generic.Expr.var (α := F))) := by
-      cases hbody : f.body with
+        qualifyExprF F f'.body =
+          .call chip ts' ((f'.params.map Prod.fst).map (Aiur.Generic.Expr.var (α := F))) := by
+      cases hbodyFn : f'.body with
       | call _ ts _ =>
-        rw [hbody] at hBodyChk
+        rw [hbodyFn] at hBodyChk
         cases ts with
         | none =>
           simp only [Bool.and_eq_true, beq_iff_eq] at hBodyChk
@@ -1286,13 +1541,51 @@ theorem certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check
               exact qualifyExprF_call_paramVars F hLibChip (some []) (Or.inl rfl) _⟩
           | cons _ _ => cases hBodyChk
       | _ =>
-        rw [hbody] at hBodyChk
+        rw [hbodyFn] at hBodyChk
         cases hBodyChk
     obtain ⟨_, hts, hQual⟩ := hStep
     rw [hQual] at hWf
-    refine Or.inl ⟨hLibChip, fun _ _ _ _ _ _ ev => ?_⟩
-    obtain ⟨_, hlt, evSub⟩ := evalFnN_forwardingStub_step hts hNdParams hWf ev
-    exact evSub.mono (Nat.le_of_lt hlt)
+    obtain ⟨_, hlt, evSub⟩ := evalFnN_forwardingStub_step hts hNdParams hWf evN
+    have evChipS : Backward.EvalFnN sPruned.world d' chip ws h r h' :=
+      evalFnN_unfusedWorldExcept_to_source_certifiedLib hlib hLibChip
+        (evSub.mono (Nat.le_of_lt hlt))
+    obtain ⟨v, hspec, hbtvr⟩ := hchip fd hfun d' hdLt vs ws h r h' hbtvrs hvsOk evChipS
+    obtain ⟨k, hk, hrun⟩ := hbody d' vs v hspec
+    exact ⟨k, v, hk, hrun, hbtvr⟩
+
+/-- **Decidable Forwarding-Stub Soundness for Certified `InlineFuse` (`unfusedWorldExcept`):**
+Discharges the `hEntryTr` forwarding-stub hypothesis of
+`certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept` completely from the decidable check
+`checkCertifiedBindings23EntryStubs fnsRun c.bindings23 = true`, leaving zero manual entry-transfer
+obligation. -/
+
+theorem certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check
+    {skip : List String} {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {sPruned : Generic.Source F} {fnsRun : List Lower.Fn}
+    {slope slack maxDepth : Nat}
+    (hlib : InlineFuseDriverBridge.checkLibNoProgCallsExcept skip sPruned = true)
+    (c : CertifiedBindings23Cert P cert plan sPruned slope slack maxDepth)
+    (hStubs : checkCertifiedBindings23EntryStubs fnsRun c.bindings23 = true) :
+    BigBoundHookBelow P cert plan
+      (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
+      (c.bindings23.map Prod.fst) (some (slope, slack)) maxDepth :=
+  bigBoundHookBelow_unfusedWorldExcept_of_check hlib (certifiedBindings23_hBoundBelow c) hStubs
+
+/-- Subset-generalized decidable forwarding-stub soundness for certified `InlineFuse`. -/
+theorem certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check_subset
+    {skip : List String} {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {sPruned : Generic.Source F} {fnsRun : List Lower.Fn}
+    {slope slack maxDepth : Nat}
+    (hlib : InlineFuseDriverBridge.checkLibNoProgCallsExcept skip sPruned = true)
+    (c : CertifiedBindings23Cert P cert plan sPruned slope slack maxDepth)
+    {boundFids : List FunId}
+    (hSub : ∀ fid ∈ boundFids, fid ∈ c.bindings23.map Prod.fst)
+    (hStubs : checkCertifiedBindings23EntryStubs fnsRun c.bindings23 = true) :
+    BigBoundHookBelow P cert plan
+      (InlineFuseDriverBridge.unfusedWorldExcept skip sPruned.world fnsRun)
+      boundFids (some (slope, slack)) maxDepth :=
+  fun f hf =>
+    certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check hlib c hStubs f (hSub f hf)
 
 end WorldTransport23Check
 
@@ -1446,7 +1739,7 @@ def CertifiedBindingEntry.ofStrByteSizeBigNat {P : Program} {cert : ShapeCert}
   { fid := g
     chip := qualified (funName g)
     soundBelow := kernelPrim_str_byte_size_bigNat_adapted_bigBoundSoundRelativeBelow
-      hMax fc hchk sA hwf hParam hRet hBody }
+      hMax fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) sA hwf hParam hRet hBody }
 
 /-- Construct the `.blake3Hash` certified entry at `(slope, slack)` from any tighter linear
 clock bound `(linSlope, linSlack)` (such as `Blake3Linear`'s proven `(0, 137) ≤ (63, 256)`). -/
@@ -1759,7 +2052,7 @@ def CertifiedBindingEntry.ofBlake3HashLeaf33 {P : Program} {cert : ShapeCert}
             (Aiur.Library.Blake3.hashModel ((0 : UInt8) :: (Blake3.Pure.cvBytes ws).toList)))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashLeaf33 :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (bytesPrim_blake3_hash_leaf33_bigBoundSoundRelative fc hchk hslots hIn hOut hwf hParam hRet hBody
+    (bytesPrim_blake3_hash_leaf33_bigBoundSoundRelative fc (BytesPrimSpec.BytesPrimContracts.ofCheck fc hchk) hslots hIn hOut hwf hParam hRet hBody
       (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
 
 /-- **Concrete `Blake3Linear` → `CertifiedBindingEntry` Bridge for `blake3.hash_leaf33` (`P1-1`):**
@@ -1842,7 +2135,7 @@ def CertifiedBindingEntry.ofBlake3HashNode65 {P : Program} {cert : ShapeCert}
             ((1 : UInt8) :: ((Blake3.Pure.cvBytes wsL).toList ++ (Blake3.Pure.cvBytes wsR).toList))))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashNode65 :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (bytesPrim_blake3_hash_node65_bigBoundSoundRelative fc hchk hslots hL hR hOut hlr hrFresh
+    (bytesPrim_blake3_hash_node65_bigBoundSoundRelative fc (BytesPrimSpec.BytesPrimContracts.ofCheck fc hchk) hslots hL hR hOut hlr hrFresh
       hwf hParam hRet hBody (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
 
 /-- **Concrete `Blake3Linear` → `CertifiedBindingEntry` Bridge for `blake3.hash_node65` (`P1-1`):**
@@ -1926,7 +2219,7 @@ def CertifiedBindingEntry.ofDigestWordsEq {P : Program} {cert : ShapeCert}
           .ok (LBool.firBool (decide (nsA = nsB)))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .bytesDigestWordsEq :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (bytesPrim_digest_words_eq_bigBoundSoundRelative fc hchk hslots hlay LBool hab hbFresh
+    (bytesPrim_digest_words_eq_bigBoundSoundRelative fc (BytesPrimSpec.BytesPrimContracts.ofCheck fc hchk) hslots hlay LBool hab hbFresh
       hwf hParam hRet hBody (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
 
 /-- Construct the `.bytesByteCrumbs4` certified entry (`BytesPrim::byte_crumbs4`, O(1)). -/
@@ -1950,7 +2243,7 @@ def CertifiedBindingEntry.ofByteCrumbs4 {P : Program} {cert : ShapeCert}
           .ok (firQuad4 cOut (n % 4) ((n / 4) % 4) ((n / 16) % 4) ((n / 64) % 4))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .bytesByteCrumbs4 :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (bytesPrim_byte_crumbs4_bigBoundSoundRelative fc hchk hslots hlay hIn hwf hParam hRet hBody
+    (bytesPrim_byte_crumbs4_bigBoundSoundRelative fc (BytesPrimSpec.BytesPrimContracts.ofCheck fc hchk) hslots hlay hIn hwf hParam hRet hBody
       (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
 
 /-- Construct the `.primIntNeg` certified entry (`KernelPrim::int_neg`, O(1)). -/
@@ -1967,7 +2260,7 @@ def CertifiedBindingEntry.ofIntNeg {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA] = .ok (iA.firOut (Ix.Kernel.primIntNeg a))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntNeg :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_neg_adapted_bigBoundSoundRelative fc hchk iA hwf hParam hRet hBody)
+    (kernelPrim_int_neg_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA hwf hParam hRet hBody)
 
 /-- Construct the `.primIntNatAbs` certified entry (`KernelPrim::int_nat_abs`, O(1)). -/
 def CertifiedBindingEntry.ofIntNatAbs {P : Program} {cert : ShapeCert}
@@ -1984,7 +2277,7 @@ def CertifiedBindingEntry.ofIntNatAbs {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primIntNatAbs a)))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntNatAbs :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_nat_abs_adapted_bigBoundSoundRelative fc hchk iA lOut hwf hParam hRet hBody)
+    (kernelPrim_int_nat_abs_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA lOut hwf hParam hRet hBody)
 
 /-- Construct the `.primIntAdd` certified entry (`KernelPrim::int_add`, O(1)). -/
 def CertifiedBindingEntry.ofIntAdd {P : Program} {cert : ShapeCert}
@@ -2004,7 +2297,7 @@ def CertifiedBindingEntry.ofIntAdd {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntAdd a b))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntAdd :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_add_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+    (kernelPrim_int_add_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA hab hFreshB hDisjAB hFreshA
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntSub` certified entry (`KernelPrim::int_sub`, O(1)). -/
@@ -2025,7 +2318,7 @@ def CertifiedBindingEntry.ofIntSub {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntSub a b))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntSub :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_sub_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+    (kernelPrim_int_sub_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA hab hFreshB hDisjAB hFreshA
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntMul` certified entry (`KernelPrim::int_mul`, O(1)). -/
@@ -2046,7 +2339,7 @@ def CertifiedBindingEntry.ofIntMul {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntMul a b))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntMul :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_mul_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+    (kernelPrim_int_mul_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA hab hFreshB hDisjAB hFreshA
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntEdiv` certified entry (`KernelPrim::int_ediv`, O(1)). -/
@@ -2067,7 +2360,7 @@ def CertifiedBindingEntry.ofIntEdiv {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntEdiv a b))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntEdiv :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_ediv_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+    (kernelPrim_int_ediv_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA hab hFreshB hDisjAB hFreshA
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntEmod` certified entry (`KernelPrim::int_emod`, O(1)). -/
@@ -2088,7 +2381,7 @@ def CertifiedBindingEntry.ofIntEmod {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntEmod a b))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntEmod :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_emod_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+    (kernelPrim_int_emod_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA hab hFreshB hDisjAB hFreshA
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntBdiv` certified entry (`KernelPrim::int_bdiv`, O(1)). -/
@@ -2107,7 +2400,7 @@ def CertifiedBindingEntry.ofIntBdiv {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat m)] = .ok (iA.firOut (Ix.Kernel.primIntBdiv a m))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntBdiv :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_bdiv_adapted_bigBoundSoundRelative fc hchk iA lIn ham hFreshM
+    (kernelPrim_int_bdiv_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA lIn ham hFreshM
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntBmod` certified entry (`KernelPrim::int_bmod`, O(1)). -/
@@ -2126,7 +2419,7 @@ def CertifiedBindingEntry.ofIntBmod {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat m)] = .ok (iA.firOut (Ix.Kernel.primIntBmod a m))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntBmod :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_bmod_adapted_bigBoundSoundRelative fc hchk iA lIn ham hFreshM
+    (kernelPrim_int_bmod_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA lIn ham hFreshM
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntPow` certified entry (`KernelPrim::int_pow`, O(1)). -/
@@ -2145,7 +2438,7 @@ def CertifiedBindingEntry.ofIntPow {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat e)] = .ok (iA.firOut (Ix.Kernel.primIntPow a e))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntPow :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_pow_adapted_bigBoundSoundRelative fc hchk iA lIn hae hFreshE
+    (kernelPrim_int_pow_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA lIn hae hFreshE
       hwf hParam hRet hBody)
 
 /-- Construct the `.primBitVecToNat` certified entry (`KernelPrim::bitvec_to_nat`, O(1)). -/
@@ -2166,7 +2459,7 @@ def CertifiedBindingEntry.ofBitVecToNat {P : Program} {cert : ShapeCert}
         IxCC.Fir.run P k g [.lit (.nat w), .lit (.nat n)] = .ok (.lit (.nat (Ix.Kernel.primBitVecToNat w n)))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primBitVecToNat :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_bitvec_to_nat_adapted_bigBoundSoundRelative fc hchk lW lN lOut hwn hwf hParam hRet hBody)
+    (kernelPrim_bitvec_to_nat_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) lW lN lOut hwn hwf hParam hRet hBody)
 
 /-- Construct the `.primBitVecUlt` certified entry (`KernelPrim::bitvec_ult`, O(1)). -/
 def CertifiedBindingEntry.ofBitVecUlt {P : Program} {cert : ShapeCert}
@@ -2189,7 +2482,7 @@ def CertifiedBindingEntry.ofBitVecUlt {P : Program} {cert : ShapeCert}
           .ok (bOut.firBool (Ix.Kernel.primBitVecUlt w l r_))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primBitVecUlt :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_bitvec_ult_adapted_bigBoundSoundRelative fc hchk lW lL lR bOut hwl hwr hlr
+    (kernelPrim_bitvec_ult_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) lW lL lR bOut hwl hwr hlr
       hwf hParam hRet hBody)
 
 /-- Construct the `.primStrEq` certified entry (`KernelPrim::bytestream_eq`). -/
@@ -2210,7 +2503,7 @@ def CertifiedBindingEntry.ofStrEq {P : Program} {cert : ShapeCert}
         IxCC.Fir.run P k g [vA, vB] = .ok (bOut.firBool (Ix.Kernel.primBytesEq sa sb))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrEq :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_str_eq_adapted_bigBoundSoundRelative fc hchk sA bOut hab hwf hParam hRet hBody)
+    (kernelPrim_str_eq_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) sA bOut hab hwf hParam hRet hBody)
 
 /-- Construct the `.primStrAppend` certified entry (`KernelPrim::bytestream_concat`). -/
 def CertifiedBindingEntry.ofStrAppend {P : Program} {cert : ShapeCert}
@@ -2229,7 +2522,7 @@ def CertifiedBindingEntry.ofStrAppend {P : Program} {cert : ShapeCert}
         IxCC.Fir.run P k g [vA, vB] = .ok (sA.firOut (Ix.Kernel.primBytesAppend sa sb))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrAppend :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_str_append_adapted_bigBoundSoundRelative fc hchk sA hab hwf hParam hRet hBody)
+    (kernelPrim_str_append_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) sA hab hwf hParam hRet hBody)
 
 /-- Construct the `.primStrByteSize` certified entry in `.base (.nat bOut)` representation. -/
 def CertifiedBindingEntry.ofStrByteSizeField {P : Program} {cert : ShapeCert}
@@ -2249,7 +2542,7 @@ def CertifiedBindingEntry.ofStrByteSizeField {P : Program} {cert : ShapeCert}
   { fid := g
     chip := qualified (funName g)
     soundBelow := kernelPrim_str_byte_size_field_adapted_bigBoundSoundRelativeBelow
-      hMax fc hchk sA hwf hParam hRet hBody }
+      hMax fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) sA hwf hParam hRet hBody }
 
 /-- Construct the `.primStrLastChar` certified entry in `.base (.nat bOut)` representation. -/
 def CertifiedBindingEntry.ofStrLastChar {P : Program} {cert : ShapeCert}
@@ -2268,7 +2561,7 @@ def CertifiedBindingEntry.ofStrLastChar {P : Program} {cert : ShapeCert}
         IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primUtf8LastChar bs)))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrLastChar :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_str_last_char_adapted_bigBoundSoundRelative fc hchk sA hbOut hwf hParam hRet hBody)
+    (kernelPrim_str_last_char_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) sA hbOut hwf hParam hRet hBody)
 
 /-- Construct the `.primStrLastChar` certified entry in `.bigNat` representation. -/
 def CertifiedBindingEntry.ofStrLastCharBigNat {P : Program} {cert : ShapeCert}
@@ -2287,7 +2580,7 @@ def CertifiedBindingEntry.ofStrLastCharBigNat {P : Program} {cert : ShapeCert}
         IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primUtf8LastChar bs)))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrLastChar :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_str_last_char_bigNat_adapted_bigBoundSoundRelative fc hchk sA hwf hParam hRet hBody)
+    (kernelPrim_str_last_char_bigNat_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) sA hwf hParam hRet hBody)
 
 /-- Construct the `.primStrUtf8Encode` certified entry (`KernelPrim::utf8_encode_prepend`, O(1)). -/
 def CertifiedBindingEntry.ofStrUtf8Encode {P : Program} {cert : ShapeCert}
@@ -2306,7 +2599,7 @@ def CertifiedBindingEntry.ofStrUtf8Encode {P : Program} {cert : ShapeCert}
         IxCC.Fir.run P k g [vCh, vTl] = .ok (sA.firOut (Ix.Kernel.primUtf8EncodePrepend ch.toNat bs))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrUtf8Encode :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_str_utf8_encode_adapted_bigBoundSoundRelative fc hchk cA sA hct hwf hParam hRet hBody)
+    (kernelPrim_str_utf8_encode_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) cA sA hct hwf hParam hRet hBody)
 
 end Assembly23
 
@@ -2391,6 +2684,22 @@ end Assembly23
 /-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofStrEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertifiedBindingEntry.ofStrEq
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindings23Cert.of22NoBlake3Hash' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindings23Cert.of22NoBlake3Hash
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindings23Cert.bindings23_length_of_none' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedBindings23Cert.bindings23_length_of_none
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.certifiedBindings23_bigBoundHookBelow_of_subset' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedBindings23_bigBoundHookBelow_of_subset
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check_subset' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check_subset
 
 /-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofStrAppend' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

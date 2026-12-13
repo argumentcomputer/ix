@@ -337,8 +337,10 @@ pub struct PreparedHints<'a, B: FieldBackend = PrimeField> {
   pub(crate) program: &'a CheckedProgram<B>,
   pub(crate) bindings: Arc<BoundHints<B::Element, B::Word>>,
   pub(crate) maps: Vec<Arc<crate::maps::PreparedMap<B>>>,
-  pub(crate) dispatch:
+  map_overrides: Option<crate::maps::MapOverrides<B::Element>>,
+  dispatch: std::sync::OnceLock<
     Arc<crate::execute::dispatch::DispatchProgram<B::Element>>,
+  >,
 }
 
 /// Owned counterpart of [`PreparedHints`] holding an [`Arc<CheckedProgram>`],
@@ -363,7 +365,8 @@ impl<B: FieldBackend> OwnedPreparedHints<B> {
     if let Some(overrides) = overrides {
       prepared = prepared.with_map_overrides(overrides)?;
     }
-    let PreparedHints { bindings, maps, dispatch, .. } = prepared;
+    let dispatch = Arc::clone(prepared.dispatch());
+    let PreparedHints { bindings, maps, .. } = prepared;
     Ok(Self { program, bindings, maps, dispatch })
   }
 
@@ -372,11 +375,14 @@ impl<B: FieldBackend> OwnedPreparedHints<B> {
     entry: &str,
     args: Vec<B::Element>,
   ) -> Result<Vec<B::Element>, crate::execute::ExecutionError> {
+    let dispatch = std::sync::OnceLock::new();
+    let _ = dispatch.set(Arc::clone(&self.dispatch));
     let prepared = PreparedHints {
       program: &self.program,
       bindings: Arc::clone(&self.bindings),
       maps: self.maps.clone(),
-      dispatch: Arc::clone(&self.dispatch),
+      map_overrides: None,
+      dispatch,
     };
     prepared.execute_advice_only(entry, args)
   }
@@ -387,6 +393,25 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     self.program
   }
 
+  /// Lazily build and cache the interpreter dispatch program on first
+  /// interpreter invocation. Native executors never call this and avoid paying
+  /// the dispatch compilation cost entirely.
+  pub(crate) fn dispatch(
+    &self,
+  ) -> &Arc<crate::execute::dispatch::DispatchProgram<B::Element>> {
+    self.dispatch.get_or_init(|| {
+      let regs = self
+        .map_overrides
+        .as_ref()
+        .map(|overrides| overrides.bind_registers(self.program));
+      Arc::new(crate::execute::dispatch::prepare(
+        self.program,
+        &self.bindings.sites,
+        regs.as_deref(),
+      ))
+    })
+  }
+
   /// Bind optional static-map implementations once. The resulting execution
   /// records retain these same closures for witness population. No source
   /// syntax, function implementation, or certifying table is replaced.
@@ -395,12 +420,8 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     overrides: &crate::maps::MapOverrides<B::Element>,
   ) -> Result<Self, String> {
     self.maps = overrides.bind(self.program)?;
-    let maps = overrides.bind_registers(self.program);
-    self.dispatch = Arc::new(crate::execute::dispatch::prepare(
-      self.program,
-      &self.bindings.sites,
-      Some(&maps),
-    ));
+    self.map_overrides = Some(overrides.clone());
+    self.dispatch = std::sync::OnceLock::new();
     Ok(self)
   }
 }
@@ -525,13 +546,12 @@ impl<B: FieldBackend> CheckedProgram<B> {
           .collect::<Result<Vec<_>, String>>()
       })
       .collect::<Result<Vec<_>, String>>()?;
-    let dispatch =
-      Arc::new(crate::execute::dispatch::prepare(self, &sites, None));
     Ok(PreparedHints {
       program: self,
       bindings: Arc::new(BoundHints { program: self.program.clone(), sites }),
       maps: crate::maps::MapOverrides::new().bind(self)?,
-      dispatch,
+      map_overrides: None,
+      dispatch: std::sync::OnceLock::new(),
     })
   }
 }
@@ -575,4 +595,76 @@ fn prepare_data<B: FieldBackend>(
     }
   }
   Ok(index)
+}
+
+#[cfg(test)]
+mod hash_hint_tests {
+  use super::HintChannels;
+  use crate::artifact::Package;
+  use crate::library::{u32, u64};
+  use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+  };
+
+  // Replace the provider only on this test's channels, including the direct
+  // and fixed dispatch shortcuts. Flip one bit of the low byte, so even an
+  // answer ending in 255 stays byte-valued and reaches the arithmetic check.
+  fn corrupt_byte(
+    channels: &mut HintChannels,
+    target: &str,
+  ) -> Arc<AtomicUsize> {
+    let channel = channels.channels.get_mut(target).unwrap();
+    let honest = channel.function.clone();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&hits);
+    channel.fixed = None;
+    channel.direct = None;
+    channel.function = Arc::new(move |key, output| {
+      honest(key, output)?;
+      count.fetch_add(1, Ordering::Relaxed);
+      output[0] ^= 1;
+      Ok(())
+    });
+    hits
+  }
+
+  #[test]
+  #[ignore = "requires the exported Aiur library from Scripts/ExportHintFixture.lean"]
+  fn hash_rejects_corrupt_word_hints() {
+    let path = std::env::var_os("IX_AIUR_HINT_FIXTURE").unwrap();
+    let mut program =
+      Package::decode(&std::fs::read(path).unwrap()).unwrap().program;
+    // Same circuit-verdict setting used on the execution copy by ix-prover.
+    assert!(program.enforce_deferred_assertions() > 0);
+    let checked = program.check().unwrap();
+    let providers = || {
+      let mut channels = HintChannels::new();
+      u32::register(&mut channels, checked.field()).unwrap();
+      u64::register(&mut channels, checked.field()).unwrap();
+      channels
+    };
+    let hash = |channels: &HintChannels| {
+      checked
+        .prepare_hint_channels(&[], channels)
+        .unwrap()
+        .execute("HashTest::hash", vec![42])
+    };
+    assert_eq!(
+      hash(&providers()).unwrap().output,
+      blake3::hash(&[42]).as_bytes().map(u64::from)
+    );
+    for (target, constraint) in [
+      ("bytes_le", "u64 bytes do not recompose"),
+      ("u32.bytes", "u32 decomposition"),
+      ("u32.add", "u32 add carry"),
+      ("u32.add3", "u32 add3 carry"),
+    ] {
+      let mut channels = providers();
+      let hits = corrupt_byte(&mut channels, target);
+      let error = hash(&channels).expect_err("corrupted hint accepted");
+      assert!(hits.load(Ordering::Relaxed) > 0, "{target}");
+      assert!(error.message.contains(constraint), "{target}: {error}");
+    }
+  }
 }

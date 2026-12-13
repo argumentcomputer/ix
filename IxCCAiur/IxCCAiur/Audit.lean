@@ -38,26 +38,26 @@ import IxCCAiur.BigNatClaim
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.TypedBackward.WordSim
 import IxCCAiur.BigNatWordBackward
-import IxCCAiur.Sq4Bridge
+import IxCCAiur.CertifiedBuildBridges
 import IxCCAiur.FieldLowerProof
 import IxCCAiur.LinkPasses
 import IxCCAiur.BoundSound
 import IxCCAiur.CodecBytesBoundSound
 import IxCCAiur.CertifiedBindings23
-import IxCCAiur.Sq5InlineFuseNonVac
-import IxCCAiur.Sq5PartialEvalNonVac
-import IxCCAiur.Sq5BoundAndAdapters
-import IxCCAiur.Sq5PrimLinkBridges
-import IxCCAiur.Sq5BoundHookBelow
-import IxCCAiur.Sq5Forward
+import IxCCAiur.InlineFuseNonVac
+import IxCCAiur.PartialEvalNonVac
+import IxCCAiur.BoundAdapters
+import IxCCAiur.PrimLinkBridges
+import IxCCAiur.BoundHookBelow
+import IxCCAiur.SourceForward
 import IxCCAiur.GeneralDriverSound
 import IxCCAiur.IxVM.CompiledDriverBridge
-import IxCCAiur.Sq6Bridge
-import IxCCAiur.Sq7Bridge
-import IxCCAiur.Sq8PartitionCoherence
+import IxCCAiur.OptimizedForwardBridge
+import IxCCAiur.MultiStarkForwardBridge
+import IxCCAiur.PartitionCoherence
 import IxCCAiur.GroundedClaim
-import IxCCAiur.Sq8FibCert
-import IxCCAiur.Sq8IxVMCert
+import IxCCAiur.FibCert
+import IxCCAiur.IxVMCert
 import IxCCAiur.BidirectionalClaim
 
 /-! # Direct `IxCC Fir → Formal Aiur` Certified Compiler Audit Surface
@@ -4667,9 +4667,9 @@ info: 'IxCC.AiurBackend.BigNatWordBackward.typed_backward_sound_big_word' depend
 #guard_msgs (whitespace := lax) in #print axioms BigNatWordBackward.typed_backward_sound_big_word
 
 /--
-info: 'IxCC.AiurBackend.Sq4Bridge.typed_circuit_sound_big_firChain_inlineFuse_of_check_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.CertifiedBuildBridges.typed_circuit_sound_big_firChain_inlineFuse_of_check_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq4Bridge.typed_circuit_sound_big_firChain_inlineFuse_of_check_goldilocks
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuildBridges.typed_circuit_sound_big_firChain_inlineFuse_of_check_goldilocks
 
 /-! ## 18. Certified Linker, Non-Vacuity, Depth-Capped Hooks, Adapters & Forward Completeness -/
 
@@ -4729,84 +4729,84 @@ info: 'IxCC.AiurBackend.FieldLowerProof.fieldLowerSpec_nonvacuous' depends on ax
 #guard_msgs (whitespace := lax) in #print axioms FieldLowerProof.fieldLowerSpec_nonvacuous
 
 /--
-info: 'IxCC.AiurBackend.Sq5InlineFuseNonVac.inlineFuse_driver_except_dynamic_backward' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.InlineFuseNonVac.inlineFuse_driver_except_dynamic_backward' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5InlineFuseNonVac.inlineFuse_driver_except_dynamic_backward
+#guard_msgs (whitespace := lax) in #print axioms InlineFuseNonVac.inlineFuse_driver_except_dynamic_backward
 
 /--
-info: 'IxCC.AiurBackend.Sq5InlineFuseNonVac.inlineFuseDriver_nonvacuous_with_ixvmio' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.InlineFuseNonVac.inlineFuseDriver_nonvacuous_with_ixvmio' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5InlineFuseNonVac.inlineFuseDriver_nonvacuous_with_ixvmio
+#guard_msgs (whitespace := lax) in #print axioms InlineFuseNonVac.inlineFuseDriver_nonvacuous_with_ixvmio
 
 /--
-info: 'IxCC.AiurBackend.Sq5PartialEvalNonVac.partialEvalFns_backward_typed_N' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.PartialEvalNonVac.partialEvalFns_backward_typed_N' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5PartialEvalNonVac.partialEvalFns_backward_typed_N
+#guard_msgs (whitespace := lax) in #print axioms PartialEvalNonVac.partialEvalFns_backward_typed_N
 
 /--
-info: 'IxCC.AiurBackend.Sq5PartialEvalNonVac.partialEval_nonvacuous_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.PartialEvalNonVac.partialEval_nonvacuous_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5PartialEvalNonVac.partialEval_nonvacuous_goldilocks
+#guard_msgs (whitespace := lax) in #print axioms PartialEvalNonVac.partialEval_nonvacuous_goldilocks
 
 /--
-info: 'IxCC.AiurBackend.Sq5BoundAndAdapters.boundLoweredWorld_nonvacuous_with_main0' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.BoundAdapters.boundLoweredWorld_nonvacuous_with_main0' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5BoundAndAdapters.boundLoweredWorld_nonvacuous_with_main0
+#guard_msgs (whitespace := lax) in #print axioms BoundAdapters.boundLoweredWorld_nonvacuous_with_main0
 
 /--
-info: 'IxCC.AiurBackend.Sq5BoundAndAdapters.wireByteList_streamInBridge' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.BoundAdapters.wireByteList_streamInBridge' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5BoundAndAdapters.wireByteList_streamInBridge
+#guard_msgs (whitespace := lax) in #print axioms BoundAdapters.wireByteList_streamInBridge
 
 /--
-info: 'IxCC.AiurBackend.Sq5BoundAndAdapters.unicodeChar_bigInAdapter' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.BoundAdapters.unicodeChar_bigInAdapter' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5BoundAndAdapters.unicodeChar_bigInAdapter
+#guard_msgs (whitespace := lax) in #print axioms BoundAdapters.unicodeChar_bigInAdapter
 
 /--
-info: 'IxCC.AiurBackend.Sq5PrimLinkBridges.KernelPrimLowerBridgeGen.backward' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.PrimLinkBridges.KernelPrimLowerBridgeGen.backward' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5PrimLinkBridges.KernelPrimLowerBridgeGen.backward
+#guard_msgs (whitespace := lax) in #print axioms PrimLinkBridges.KernelPrimLowerBridgeGen.backward
 
 /--
-info: 'IxCC.AiurBackend.Sq5PrimLinkBridges.CompressionLowerBridgeExt.backward' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.PrimLinkBridges.CompressionLowerBridgeExt.backward' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5PrimLinkBridges.CompressionLowerBridgeExt.backward
+#guard_msgs (whitespace := lax) in #print axioms PrimLinkBridges.CompressionLowerBridgeExt.backward
 
 /--
-info: 'IxCC.AiurBackend.Sq5PrimLinkBridges.primLinks_nonvacuous_with_enums' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.PrimLinkBridges.primLinks_nonvacuous_with_enums' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5PrimLinkBridges.primLinks_nonvacuous_with_enums
+#guard_msgs (whitespace := lax) in #print axioms PrimLinkBridges.primLinks_nonvacuous_with_enums
 
 /--
-info: 'IxCC.AiurBackend.Sq5BoundHookBelow.ixvmC_sound_of_certifiedBindings23' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.BoundHookBelow.ixvmC_sound_of_certifiedBindings23' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5BoundHookBelow.ixvmC_sound_of_certifiedBindings23
+#guard_msgs (whitespace := lax) in #print axioms BoundHookBelow.ixvmC_sound_of_certifiedBindings23
 
 /--
-info: 'IxCC.AiurBackend.Sq5BoundHookBelow.h10_ixvmC_sound_of_driverCertified_below' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.BoundHookBelow.h10_ixvmC_sound_of_driverCertified_below' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5BoundHookBelow.h10_ixvmC_sound_of_driverCertified_below
+#guard_msgs (whitespace := lax) in #print axioms BoundHookBelow.h10_ixvmC_sound_of_driverCertified_below
 
 /--
-info: 'IxCC.AiurBackend.Sq5BoundHookBelow.sq5_boundHookBelow_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.BoundHookBelow.sq5_boundHookBelow_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5BoundHookBelow.sq5_boundHookBelow_nonvacuous
+#guard_msgs (whitespace := lax) in #print axioms BoundHookBelow.sq5_boundHookBelow_nonvacuous
 
 /--
-info: 'IxCC.AiurBackend.Sq5Forward.evalFn_certifiedLinkFns_forward' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.SourceForward.evalFn_certifiedLinkFns_forward' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5Forward.evalFn_certifiedLinkFns_forward
+#guard_msgs (whitespace := lax) in #print axioms SourceForward.evalFn_certifiedLinkFns_forward
 
 /--
-info: 'IxCC.AiurBackend.Sq5Forward.ix_to_aiur_forward_sq1_to_sq5' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.SourceForward.ix_to_aiur_forward_sq1_to_sq5' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5Forward.ix_to_aiur_forward_sq1_to_sq5
+#guard_msgs (whitespace := lax) in #print axioms SourceForward.ix_to_aiur_forward_sq1_to_sq5
 
 /--
-info: 'IxCC.AiurBackend.Sq5Forward.sq5_forward_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.SourceForward.sq5_forward_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq5Forward.sq5_forward_nonvacuous
+#guard_msgs (whitespace := lax) in #print axioms SourceForward.sq5_forward_nonvacuous
 
 /-! ## 19. Compiled IxVM Driver-Discharged Byte-ROM E2E, Pure 3-Way `no-False`, `FrontTableRefines` & General Certified Driver Headlines -/
 
@@ -4948,74 +4948,74 @@ info: 'IxCC.AiurBackend.TypedWorld.u32Contracts_of_checkTyped' depends on axioms
 #guard_msgs (whitespace := lax) in #print axioms TypedWorld.u32Contracts_of_checkTyped
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.exactEvalFn_of_evalFn_checkSourcePtrEqFree' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.exactEvalFn_of_evalFn_checkSourcePtrEqFree' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.exactEvalFn_of_evalFn_checkSourcePtrEqFree
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.exactEvalFn_of_evalFn_checkSourcePtrEqFree
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.evalFn_certifiedLinkFns_forward_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.evalFn_certifiedLinkFns_forward_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.evalFn_certifiedLinkFns_forward_exact
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.evalFn_certifiedLinkFns_forward_exact
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.evalFn_lift_to_exact_with_ptrEqWraps' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.evalFn_lift_to_exact_with_ptrEqWraps' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.evalFn_lift_to_exact_with_ptrEqWraps
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.evalFn_lift_to_exact_with_ptrEqWraps
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.typedForwardWorld_of_checkTypedWorldFull' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.typedForwardWorld_of_checkTypedWorldFull' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.typedForwardWorld_of_checkTypedWorldFull
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.typedForwardWorld_of_checkTypedWorldFull
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo_VSet
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo_VSet
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo_typed' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo_typed' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo_typed
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo_typed
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo_limb' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo_limb' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo_limb
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_checkMemo_limb
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_physical' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_physical' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_physical
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_physical
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_physical_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_physical_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_physical_VSet
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_physical_VSet
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_grouped' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_grouped' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_grouped
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_grouped
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_ptrEq' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_ptrEq' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.ix_to_aiur_forward_sq1_to_sq6_ptrEq
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.ix_to_aiur_forward_sq1_to_sq6_ptrEq
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.sq6_forward_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.sq6_forward_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.sq6_forward_nonvacuous
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.sq6_forward_nonvacuous
 
 /--
-info: 'IxCC.AiurBackend.Sq6Bridge.sq6_forward_modules_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.OptimizedForwardBridge.sq6_forward_modules_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq6Bridge.sq6_forward_modules_nonvacuous
+#guard_msgs (whitespace := lax) in #print axioms OptimizedForwardBridge.sq6_forward_modules_nonvacuous
 
 /-! ## 21. Square 8 Certified Gates, `rowCap` Pinning & Artifact Binding (`S8-02`, `S8-04`, `S8-05`) -/
 
@@ -5082,63 +5082,63 @@ info: 'IxCC.AiurBackend.CompiledCert.TypedCert.checkProgramBytes_of_program' dep
 /-! ## 22. Square 7 Bridge: Squares 1 → 7 Forward Completeness & Multi-STARK Stage-2 Soundness (`S7-03`, `S7-05`, `S7-06`, `S7-11`) -/
 
 /--
-info: 'IxCC.AiurBackend.Sq7Bridge.modulesArtifact_depth_grouped_checkMemo_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.MultiStarkForwardBridge.modulesArtifact_depth_grouped_checkMemo_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.modulesArtifact_depth_grouped_checkMemo_complete_exact
+#guard_msgs (whitespace := lax) in #print axioms MultiStarkForwardBridge.modulesArtifact_depth_grouped_checkMemo_complete_exact
 
 /--
-info: 'IxCC.AiurBackend.Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.MultiStarkForwardBridge.ix_to_aiur_forward_sq1_to_sq7_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_checkMemo
+#guard_msgs (whitespace := lax) in #print axioms MultiStarkForwardBridge.ix_to_aiur_forward_sq1_to_sq7_checkMemo
 
 /--
-info: 'IxCC.AiurBackend.Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_checkMemo_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.MultiStarkForwardBridge.ix_to_aiur_forward_sq1_to_sq7_checkMemo_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_checkMemo_VSet
+#guard_msgs (whitespace := lax) in #print axioms MultiStarkForwardBridge.ix_to_aiur_forward_sq1_to_sq7_checkMemo_VSet
 
 /--
-info: 'IxCC.AiurBackend.Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_multistark' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.MultiStarkForwardBridge.ix_to_aiur_forward_sq1_to_sq7_multistark' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_multistark
+#guard_msgs (whitespace := lax) in #print axioms MultiStarkForwardBridge.ix_to_aiur_forward_sq1_to_sq7_multistark
 
 /--
-info: 'IxCC.AiurBackend.Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_multistark_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.MultiStarkForwardBridge.ix_to_aiur_forward_sq1_to_sq7_multistark_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_multistark_VSet
+#guard_msgs (whitespace := lax) in #print axioms MultiStarkForwardBridge.ix_to_aiur_forward_sq1_to_sq7_multistark_VSet
 
 /--
-info: 'IxCC.AiurBackend.Sq7Bridge.typed_circuit_sound_big_of_stage2_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.MultiStarkForwardBridge.typed_circuit_sound_big_of_stage2_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.typed_circuit_sound_big_of_stage2_segmented_bounded_goldilocks
+#guard_msgs (whitespace := lax) in #print axioms MultiStarkForwardBridge.typed_circuit_sound_big_of_stage2_segmented_bounded_goldilocks
 
 /--
-info: 'IxCC.AiurBackend.Sq7Bridge.ixvmC_sound_of_stage2_segmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.MultiStarkForwardBridge.ixvmC_sound_of_stage2_segmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.ixvmC_sound_of_stage2_segmented_goldilocks
+#guard_msgs (whitespace := lax) in #print axioms MultiStarkForwardBridge.ixvmC_sound_of_stage2_segmented_goldilocks
 
 /--
-info: 'IxCC.AiurBackend.Sq7Bridge.compiledCert_accepted_of_stage2_segmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.MultiStarkForwardBridge.compiledCert_accepted_of_stage2_segmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.compiledCert_accepted_of_stage2_segmented_goldilocks
+#guard_msgs (whitespace := lax) in #print axioms MultiStarkForwardBridge.compiledCert_accepted_of_stage2_segmented_goldilocks
 
 /--
-info: 'IxCC.AiurBackend.Sq7Bridge.typed_circuit_sound_big_of_vectorized_stage2_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.MultiStarkForwardBridge.typed_circuit_sound_big_of_vectorized_stage2_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.typed_circuit_sound_big_of_vectorized_stage2_bounded_goldilocks
+#guard_msgs (whitespace := lax) in #print axioms MultiStarkForwardBridge.typed_circuit_sound_big_of_vectorized_stage2_bounded_goldilocks
 
 /-! ## 23. Complete Compiled-IxVM `CheckEnv`, True Two-Run `Binding + Check/CheckEnv`, & Parametric `rowCap ≤ 2^39` Headlines -/
 
 /--
-info: 'IxCC.AiurBackend.Sq5BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq5BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below
+#print axioms BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below
 
 /--
-info: 'IxCC.AiurBackend.Sq5BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq5BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below
+#print axioms BoundHookBelow.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below
 
 /--
 info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_strict' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -5191,49 +5191,49 @@ info: 'IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_driver_rowCap_2p39_hfuel_
 
 /-! ## 24. Square 8 Ported Modules: Topological Partition Coherence, Grounded Claims, Concrete `fib`/`IxVM` Certs & Bidirectional Claims -/
 
--- 24a. `Sq8PartitionCoherence` (`hCoh`-free topological partition coherence & sharded gluing)
+-- 24a. `PartitionCoherence` (`hCoh`-free topological partition coherence & sharded gluing)
 
 /--
-info: 'IxCC.AiurBackend.Sq8PartitionCoherence.partitionOrderedCoherent_of_topoOrdered' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.PartitionCoherence.partitionOrderedCoherent_of_topoOrdered' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8PartitionCoherence.partitionOrderedCoherent_of_topoOrdered
+#print axioms PartitionCoherence.partitionOrderedCoherent_of_topoOrdered
 
 /--
-info: 'IxCC.AiurBackend.Sq8PartitionCoherence.gluePartition_actually_hashed_byte_tied_of_topoOrdered' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.PartitionCoherence.gluePartition_actually_hashed_byte_tied_of_topoOrdered' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8PartitionCoherence.gluePartition_actually_hashed_byte_tied_of_topoOrdered
+#print axioms PartitionCoherence.gluePartition_actually_hashed_byte_tied_of_topoOrdered
 
 /--
-info: 'IxCC.AiurBackend.Sq8PartitionCoherence.gluePartition_no_False_seed_of_topoOrdered' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.PartitionCoherence.gluePartition_no_False_seed_of_topoOrdered' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8PartitionCoherence.gluePartition_no_False_seed_of_topoOrdered
+#print axioms PartitionCoherence.gluePartition_no_False_seed_of_topoOrdered
 
 /--
-info: 'IxCC.AiurBackend.Sq8PartitionCoherence.compiledPartitionCoherence_of_topoOrdered' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.PartitionCoherence.compiledPartitionCoherence_of_topoOrdered' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8PartitionCoherence.compiledPartitionCoherence_of_topoOrdered
+#print axioms PartitionCoherence.compiledPartitionCoherence_of_topoOrdered
 
 /--
-info: 'IxCC.AiurBackend.Sq8PartitionCoherence.ixvmC_partition_glued_of_runOk_coherent_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.PartitionCoherence.ixvmC_partition_glued_of_runOk_coherent_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8PartitionCoherence.ixvmC_partition_glued_of_runOk_coherent_VSet
+#print axioms PartitionCoherence.ixvmC_partition_glued_of_runOk_coherent_VSet
 
 /--
-info: 'IxCC.AiurBackend.Sq8PartitionCoherence.ixvmC_compiled_partition_glued_sound_coherent_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.PartitionCoherence.ixvmC_compiled_partition_glued_sound_coherent_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8PartitionCoherence.ixvmC_compiled_partition_glued_sound_coherent_VSet
+#print axioms PartitionCoherence.ixvmC_compiled_partition_glued_sound_coherent_VSet
 
 /--
-info: 'IxCC.AiurBackend.Sq8PartitionCoherence.topoExecDAG_n_shard_witness' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.PartitionCoherence.topoExecDAG_n_shard_witness' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8PartitionCoherence.topoExecDAG_n_shard_witness
+#print axioms PartitionCoherence.topoExecDAG_n_shard_witness
 
 -- 24b. `GroundedClaim` (Ix kernel denotational grounding across `Nat`, enums, words, tuples, bytes & Stage-2)
 
@@ -5279,93 +5279,93 @@ info: 'IxCC.AiurBackend.GroundedClaim.grounded_generalCertified_nat_VSet_of_chec
 #guard_msgs (whitespace := lax) in
 #print axioms GroundedClaim.grounded_generalCertified_nat_VSet_of_checks
 
--- 24c. `Sq8FibCert` (concrete unconditional `fib` forward/backward `TypedCert` witnesses)
+-- 24c. `FibCert` (concrete unconditional `fib` forward/backward `TypedCert` witnesses)
 
 /--
-info: 'IxCC.AiurBackend.Sq8FibCert.fib_concrete_source_backward_eq_K1_fib' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.FibCert.fib_concrete_source_backward_eq_K1_fib' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8FibCert.fib_concrete_source_backward_eq_K1_fib
+#print axioms FibCert.fib_concrete_source_backward_eq_K1_fib
 
 /--
-info: 'IxCC.AiurBackend.Sq8FibCert.fib_source_forward_checkMemo_of_K1_fib' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.FibCert.fib_source_forward_checkMemo_of_K1_fib' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8FibCert.fib_source_forward_checkMemo_of_K1_fib
+#print axioms FibCert.fib_source_forward_checkMemo_of_K1_fib
 
 /--
-info: 'IxCC.AiurBackend.Sq8FibCert.fib_5_source_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.FibCert.fib_5_source_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8FibCert.fib_5_source_checkMemo
+#print axioms FibCert.fib_5_source_checkMemo
 
 /--
-info: 'IxCC.AiurBackend.Sq8FibCert.fib_concrete_typedCert_backward_eq_K1_fib' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.FibCert.fib_concrete_typedCert_backward_eq_K1_fib' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8FibCert.fib_concrete_typedCert_backward_eq_K1_fib
+#print axioms FibCert.fib_concrete_typedCert_backward_eq_K1_fib
 
 /--
-info: 'IxCC.AiurBackend.Sq8FibCert.fib_typed_forward_checkMemo_of_K1_fib' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.FibCert.fib_typed_forward_checkMemo_of_K1_fib' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8FibCert.fib_typed_forward_checkMemo_of_K1_fib
+#print axioms FibCert.fib_typed_forward_checkMemo_of_K1_fib
 
 /--
-info: 'IxCC.AiurBackend.Sq8FibCert.fib_5_exactEvalFn' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.FibCert.fib_5_exactEvalFn' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8FibCert.fib_5_exactEvalFn
+#print axioms FibCert.fib_5_exactEvalFn
 
 /--
-info: 'IxCC.AiurBackend.Sq8FibCert.fib_5_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.FibCert.fib_5_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8FibCert.fib_5_checkMemo
+#print axioms FibCert.fib_5_checkMemo
 
--- 24d. `Sq8IxVMCert` (parametric `hfuel`/`rowCap` non-vacuity, driver discharge & Stage-2 `no-False`)
-
-/--
-info: 'IxCC.AiurBackend.Sq8IxVMCert.ixvm_parametric_hfuel_nonvacuous' depends on axioms: [propext]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms Sq8IxVMCert.ixvm_parametric_hfuel_nonvacuous
+-- 24d. `IxVMCert` (parametric `hfuel`/`rowCap` non-vacuity, driver discharge & Stage-2 `no-False`)
 
 /--
-info: 'IxCC.AiurBackend.Sq8IxVMCert.certifiedCutoverStrict_extract_allowlist_and_hbud' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.IxVMCert.ixvm_parametric_hfuel_nonvacuous' depends on axioms: [propext]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8IxVMCert.certifiedCutoverStrict_extract_allowlist_and_hbud
+#print axioms IxVMCert.ixvm_parametric_hfuel_nonvacuous
 
 /--
-info: 'IxCC.AiurBackend.Sq8IxVMCert.compileAndExportCertifiedTracePlan_discharge_five' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.IxVMCert.certifiedCutoverStrict_extract_allowlist_and_hbud' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8IxVMCert.compileAndExportCertifiedTracePlan_discharge_five
+#print axioms IxVMCert.certifiedCutoverStrict_extract_allowlist_and_hbud
 
 /--
-info: 'IxCC.AiurBackend.Sq8IxVMCert.exportCertifiedTraceCore_depthCertified' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.IxVMCert.compileAndExportCertifiedTracePlan_discharge_five' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8IxVMCert.exportCertifiedTraceCore_depthCertified
+#print axioms IxVMCert.compileAndExportCertifiedTracePlan_discharge_five
 
 /--
-info: 'IxCC.AiurBackend.Sq8IxVMCert.h10_ixvmC_sound_of_driverCertified_parametric_below' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.IxVMCert.exportCertifiedTraceCore_depthCertified' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8IxVMCert.h10_ixvmC_sound_of_driverCertified_parametric_below
+#print axioms IxVMCert.exportCertifiedTraceCore_depthCertified
 
 /--
-info: 'IxCC.AiurBackend.Sq8IxVMCert.h10_ixvmC_check_no_False_collisionOnly_VSet_of_driverCertified_parametric_below' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.IxVMCert.h10_ixvmC_sound_of_driverCertified_parametric_below' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8IxVMCert.h10_ixvmC_check_no_False_collisionOnly_VSet_of_driverCertified_parametric_below
+#print axioms IxVMCert.h10_ixvmC_sound_of_driverCertified_parametric_below
 
 /--
-info: 'IxCC.AiurBackend.Sq8IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.IxVMCert.h10_ixvmC_check_no_False_collisionOnly_VSet_of_driverCertified_parametric_below' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Sq8IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet
+#print axioms IxVMCert.h10_ixvmC_check_no_False_collisionOnly_VSet_of_driverCertified_parametric_below
+
+/--
+info: 'IxCC.AiurBackend.IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet
 
 -- 24e. `BidirectionalClaim` (bidirectional `Ix ↔ Aiur` `checkMemo`, Multi-STARK, `S8-05` `TypedCert` & concrete `fib`)
 

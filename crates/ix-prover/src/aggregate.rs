@@ -20,6 +20,7 @@ use std::{
   sync::{
     Arc, Mutex, OnceLock, PoisonError,
     atomic::{AtomicUsize, Ordering},
+    mpsc,
   },
   thread::{self, JoinHandle},
   time::Instant,
@@ -165,7 +166,8 @@ impl DynamicProof {
     let raw = bytes
       .strip_prefix(DYNAMIC_MAGIC)
       .ok_or("not a dynamically linked Aiur proof")?;
-    let batch = BatchProof::from_bytes(raw).map_err(|e| e.to_string())?;
+    let batch =
+      aiur::trace::stark::decode_batch_proof(raw).map_err(|e| e.to_string())?;
     if batch.to_bytes().map_err(|e| e.to_string())? != raw {
       return Err("noncanonical or trailing dynamic proof bytes".into());
     }
@@ -392,11 +394,12 @@ impl DynamicCircuitRegistry {
     if proof.output != output {
       return Err("dynamic proof output words mismatch".into());
     }
-    let batch =
-      BatchProof::from_bytes(&proof.raw).map_err(|e| e.to_string())?;
+    let batch = aiur::trace::stark::decode_batch_proof(&proof.raw)
+      .map_err(|e| e.to_string())?;
     if batch.to_bytes().map_err(|e| e.to_string())? != *proof.raw {
       return Err("noncanonical or trailing dynamic proof bytes".into());
     }
+    system.check_proof_row_cap(&batch)?;
     system.verifier().verify_batch(
       entry,
       &decoded_args,
@@ -406,17 +409,220 @@ impl DynamicCircuitRegistry {
   }
 }
 
+/// Environment variable selecting a directory for disk-backed LDE spilling
+/// (`multi-stark`'s `with_disk_spill`) on formal prover lanes. Set to `"0"`,
+/// `"off"`, or `"none"` to disable spilling; when unset, CUDA provers with an
+/// explicit `--max-ram` budget auto-enable a temporary spill directory so LDE
+/// evictions never spill unboundedly into host RAM.
+pub const PROVER_SPILL_DIR_ENV: &str = "IX_PROVER_SPILL_DIR";
+
+/// Parsed [`PROVER_SPILL_DIR_ENV`] setting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ProverSpillDirEnv {
+  Unset,
+  Disabled,
+  Path(PathBuf),
+}
+
+/// Parse an optional [`PROVER_SPILL_DIR_ENV`] value.
+pub(crate) fn parse_prover_spill_dir_env(
+  raw: Option<&str>,
+) -> ProverSpillDirEnv {
+  let Some(value) = raw.map(str::trim) else {
+    return ProverSpillDirEnv::Unset;
+  };
+  if value.is_empty()
+    || value == "0"
+    || value.eq_ignore_ascii_case("off")
+    || value.eq_ignore_ascii_case("none")
+  {
+    ProverSpillDirEnv::Disabled
+  } else {
+    ProverSpillDirEnv::Path(PathBuf::from(value))
+  }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn unescape_mountinfo_path(raw: &str) -> String {
+  let bytes = raw.as_bytes();
+  let mut out = Vec::with_capacity(bytes.len());
+  let mut i = 0;
+  while i < bytes.len() {
+    if bytes[i] == b'\\'
+      && i + 3 < bytes.len()
+      && (b'0'..=b'3').contains(&bytes[i + 1])
+      && (b'0'..=b'7').contains(&bytes[i + 2])
+      && (b'0'..=b'7').contains(&bytes[i + 3])
+    {
+      let val = ((bytes[i + 1] - b'0') << 6)
+        | ((bytes[i + 2] - b'0') << 3)
+        | (bytes[i + 3] - b'0');
+      out.push(val);
+      i += 4;
+    } else {
+      out.push(bytes[i]);
+      i += 1;
+    }
+  }
+  String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn fs_type_from_mountinfo(
+  mountinfo: &str,
+  canonical_path: &Path,
+) -> Option<String> {
+  let mut best_len = 0usize;
+  let mut best_fs: Option<&str> = None;
+  for line in mountinfo.lines() {
+    let fields: Vec<&str> = line.split(' ').collect();
+    if fields.len() < 9 {
+      continue;
+    }
+    let mount_point_str = unescape_mountinfo_path(fields[4]);
+    let mount_point = Path::new(&mount_point_str);
+    if !canonical_path.starts_with(mount_point) {
+      continue;
+    }
+    let Some(sep) = fields.iter().skip(6).position(|&f| f == "-") else {
+      continue;
+    };
+    let Some(&fs_type) = fields.get(6 + sep + 1) else {
+      continue;
+    };
+    let len = mount_point_str.len();
+    // Prefer the longest matching mount point; on equal length prefer the
+    // later line because stacked mounts shadow earlier ones at the same path.
+    if len >= best_len {
+      best_len = len;
+      best_fs = Some(fs_type);
+    }
+  }
+  best_fs.map(str::to_owned)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_ram_backed_fs_type(fs_type: &str) -> bool {
+  matches!(fs_type, "tmpfs" | "ramfs" | "devtmpfs")
+}
+
+#[cfg(target_os = "linux")]
+fn canonical_existing_ancestor(path: &Path) -> Option<PathBuf> {
+  let abs = if path.is_absolute() {
+    path.to_path_buf()
+  } else {
+    std::env::current_dir().ok()?.join(path)
+  };
+  let mut cur = abs.as_path();
+  loop {
+    if cur.exists() {
+      return std::fs::canonicalize(cur).ok();
+    }
+    cur = cur.parent()?;
+  }
+}
+
+#[cfg(target_os = "linux")]
+fn ram_backed_fs_type(path: &Path) -> Option<String> {
+  let canonical = canonical_existing_ancestor(path)?;
+  let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+  let fs_type = fs_type_from_mountinfo(&mountinfo, &canonical)?;
+  is_ram_backed_fs_type(&fs_type).then_some(fs_type)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ram_backed_fs_type(_path: &Path) -> Option<String> {
+  None
+}
+
+fn resolve_prover_spill_dir_with<F>(
+  raw_env: Option<&str>,
+  ram_backed: F,
+) -> Result<Option<PathBuf>, String>
+where
+  F: Fn(&Path) -> Option<String>,
+{
+  match parse_prover_spill_dir_env(raw_env) {
+    ProverSpillDirEnv::Path(dir) => {
+      if let Some(fs_type) = ram_backed(&dir) {
+        return Err(format!(
+          "{PROVER_SPILL_DIR_ENV}={} resides on RAM-backed filesystem {fs_type}; set {PROVER_SPILL_DIR_ENV} to a disk-backed directory or {PROVER_SPILL_DIR_ENV}=0 to disable spilling",
+          dir.display()
+        ));
+      }
+      Ok(Some(dir))
+    },
+    ProverSpillDirEnv::Disabled | ProverSpillDirEnv::Unset => Ok(None),
+  }
+}
+
+/// Resolve the optional prover LDE spill directory from
+/// [`PROVER_SPILL_DIR_ENV`].
+///
+/// Disk spilling is strictly opt-in (`Ok(None)` when unset or disabled via
+/// `0`/`off`/`none`) so proving never incurs unexpected EBS/disk I/O thrash
+/// when host RAM is available. When explicitly configured, fails closed if the
+/// target directory resides on a RAM-backed filesystem (`tmpfs`/`ramfs`).
+///
+/// Concurrent `ix` processes safely share an explicit spill directory because
+/// `multi-stark`'s `SpillFile::create` allocates unique per-process files
+/// (`multi-stark-spill-{pid}-{seq}.bin`) with `O_EXCL` (`create_new(true)`)
+/// and unlinks each entry immediately on Unix (or removes it on drop on
+/// non-Unix), leaving no stale files even on panic or `SIGKILL`.
+pub(crate) fn resolve_prover_spill_dir() -> Result<Option<PathBuf>, String> {
+  let raw = match std::env::var(PROVER_SPILL_DIR_ENV) {
+    Ok(v) => Some(v),
+    Err(std::env::VarError::NotPresent) => None,
+    Err(err) => return Err(format!("{PROVER_SPILL_DIR_ENV}: {err}")),
+  };
+  let chosen =
+    resolve_prover_spill_dir_with(raw.as_deref(), ram_backed_fs_type)?;
+  if let Some(dir) = &chosen {
+    std::fs::create_dir_all(dir).map_err(|err| {
+      format!("create prover spill directory {}: {err}", dir.display())
+    })?;
+  }
+  Ok(chosen)
+}
+
+#[derive(Clone, Default)]
+struct ProverHostConfig {
+  workspace_bytes: Option<u64>,
+  ram_limit_bytes: Option<u64>,
+  spill_dir: Option<PathBuf>,
+}
+
+impl ProverHostConfig {
+  fn apply(&self, prover: &mut Prover) {
+    prover.set_host_workspace_bytes(self.workspace_bytes);
+    prover.set_host_ram_limit_bytes(self.ram_limit_bytes);
+    if let Some(dir) = &self.spill_dir {
+      prover.set_spill_dir(Some(dir.clone()));
+    }
+  }
+}
+
 /// Per-lane LRU-bounded cache of device-placed dynamic [`Prover`] backends,
 /// lazily instantiated on the lane's device and sharing its thread pool and
 /// shard feed.
 pub struct DynamicProverCache {
   device: Option<i32>,
+  host_config: ProverHostConfig,
   provers: Mutex<LruCache<Digest, Arc<Prover>>>,
 }
 
 impl DynamicProverCache {
   pub fn new(device: Option<i32>, capacity: usize) -> Result<Self, String> {
-    Ok(Self { device, provers: Mutex::new(LruCache::new(capacity)?) })
+    Ok(Self {
+      device,
+      host_config: ProverHostConfig::default(),
+      provers: Mutex::new(LruCache::new(capacity)?),
+    })
+  }
+
+  fn with_host_config(mut self, host_config: ProverHostConfig) -> Self {
+    self.host_config = host_config;
+    self
   }
 
   pub fn capacity(&self) -> usize {
@@ -456,7 +662,9 @@ impl DynamicProverCache {
         return Ok(Arc::clone(prover));
       }
     }
-    let built = Arc::new(system.prover(self.device)?);
+    let mut prover = system.prover(self.device)?;
+    self.host_config.apply(&mut prover);
+    let built = Arc::new(prover);
     let (selected, evicted) = {
       let mut guard = self
         .provers
@@ -592,6 +800,7 @@ struct DeferredProver {
   kind: ChildKind,
   system: System,
   device: Option<i32>,
+  host_config: ProverHostConfig,
   gpu_use: Arc<Mutex<()>>,
   cell: OnceLock<Result<Prover, String>>,
   init: Mutex<ProverInitState>,
@@ -602,6 +811,7 @@ impl DeferredProver {
     lane: usize,
     system: &System,
     device: Option<i32>,
+    host_config: &ProverHostConfig,
     gpu_use: &Mutex<()>,
   ) -> Result<Prover, String> {
     let _gpu_guard = device.map(|_| {
@@ -610,7 +820,10 @@ impl DeferredProver {
       multi_stark::cuda::release_device_memory();
       guard
     });
-    system.prover(device).map_err(|e| format!("lane {lane}: {e}"))
+    let mut prover =
+      system.prover(device).map_err(|e| format!("lane {lane}: {e}"))?;
+    host_config.apply(&mut prover);
+    Ok(prover)
   }
 
   fn spawn_thread(
@@ -618,6 +831,7 @@ impl DeferredProver {
     kind: ChildKind,
     system: System,
     device: Option<i32>,
+    host_config: ProverHostConfig,
     gpu_use: Arc<Mutex<()>>,
   ) -> Result<JoinHandle<Result<Prover, String>>, String> {
     let tag = match kind {
@@ -626,12 +840,15 @@ impl DeferredProver {
     };
     thread::Builder::new()
       .name(format!("prover-init-{tag}-{lane}"))
-      .spawn(move || Self::build_for(lane, &system, device, &gpu_use))
+      .spawn(move || {
+        Self::build_for(lane, &system, device, &host_config, &gpu_use)
+      })
       .map_err(|e| {
         format!("lane {lane}: failed to spawn {tag} prover init thread: {e}")
       })
   }
 
+  #[cfg(test)]
   fn spawn_background(
     lane: usize,
     kind: ChildKind,
@@ -639,11 +856,30 @@ impl DeferredProver {
     device: Option<i32>,
     gpu_use: Arc<Mutex<()>>,
   ) -> Result<Self, String> {
+    Self::spawn_background_with(
+      lane,
+      kind,
+      system,
+      device,
+      ProverHostConfig::default(),
+      gpu_use,
+    )
+  }
+
+  fn spawn_background_with(
+    lane: usize,
+    kind: ChildKind,
+    system: System,
+    device: Option<i32>,
+    host_config: ProverHostConfig,
+    gpu_use: Arc<Mutex<()>>,
+  ) -> Result<Self, String> {
     let handle = Self::spawn_thread(
       lane,
       kind,
       system.clone(),
       device,
+      host_config.clone(),
       Arc::clone(&gpu_use),
     )?;
     Ok(Self {
@@ -651,12 +887,14 @@ impl DeferredProver {
       kind,
       system,
       device,
+      host_config,
       gpu_use,
       cell: OnceLock::new(),
       init: Mutex::new(ProverInitState::Spawning(handle)),
     })
   }
 
+  #[cfg(test)]
   fn lazy(
     lane: usize,
     kind: ChildKind,
@@ -664,11 +902,30 @@ impl DeferredProver {
     device: Option<i32>,
     gpu_use: Arc<Mutex<()>>,
   ) -> Self {
+    Self::lazy_with(
+      lane,
+      kind,
+      system,
+      device,
+      ProverHostConfig::default(),
+      gpu_use,
+    )
+  }
+
+  fn lazy_with(
+    lane: usize,
+    kind: ChildKind,
+    system: System,
+    device: Option<i32>,
+    host_config: ProverHostConfig,
+    gpu_use: Arc<Mutex<()>>,
+  ) -> Self {
     Self {
       lane,
       kind,
       system,
       device,
+      host_config,
       gpu_use,
       cell: OnceLock::new(),
       init: Mutex::new(ProverInitState::Idle),
@@ -689,6 +946,7 @@ impl DeferredProver {
       self.kind,
       self.system.clone(),
       self.device,
+      self.host_config.clone(),
       Arc::clone(&self.gpu_use),
     ) {
       *guard = ProverInitState::Spawning(handle);
@@ -731,7 +989,13 @@ impl DeferredProver {
         },
         ProverInitState::Idle | ProverInitState::Taken => (
           "on-demand",
-          Self::build_for(self.lane, &self.system, self.device, &self.gpu_use),
+          Self::build_for(
+            self.lane,
+            &self.system,
+            self.device,
+            &self.host_config,
+            &self.gpu_use,
+          ),
         ),
       };
       if res.is_ok() {
@@ -825,15 +1089,18 @@ impl Lane {
     Ok(prover)
   }
 
-  /// Trim retained CUDA device memory pools when switching between `Ixvm` and
-  /// `Aggr` provers on the same GPU device.
+  /// Trim retained CUDA device memory pools before every subsequent GPU proof
+  /// on the same device (including consecutive `Ixvm` claims as well as
+  /// `Ixvm` ↔ `Aggr` switches) so idle cached pool blocks from a large claim
+  /// never fragment VRAM for the next claim's device record and trace LDEs.
+  /// Live resident prover tables are unaffected.
   fn prepare_for_prover(&self, kind: ChildKind) {
     let mut last =
       self.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
-    let switched = last.is_some_and(|prev| prev != kind);
+    let had_prev = last.is_some();
     *last = Some(kind);
     drop(last);
-    if switched && self.device.is_some() {
+    if had_prev && self.device.is_some() {
       #[cfg(feature = "cuda")]
       multi_stark::cuda::release_device_memory();
     }
@@ -870,6 +1137,71 @@ pub(crate) fn select_ixvm_vk_mode(
   }
 }
 
+/// Whether `program` is the hand-written `IxVM-A` backend rather than a
+/// compiled `IxVM-C` (`ixvm.params.*`) artifact.
+///
+/// Certified `IxVM-C` artifacts also export [`ixvm::IXVM_ENTRY`]
+/// (`"IxVM::verify_claim"`), so entry name alone cannot distinguish `IxVM-A`
+/// from `IxVM-C`; compiled `IxVM-C` is uniquely identified by querying
+/// `ixvm.params.*` hint channels (or exporting [`ixvm::PARAMS_ENTRY`]).
+pub(crate) fn is_ixvm_a_program<B: FieldBackend>(
+  program: &aiur::bytecode::CheckedProgram<B>,
+) -> bool {
+  !ixvm::uses_params_channels(program)
+    && ixvm::resolve_entry(program).ok() == Some(ixvm::IXVM_ENTRY)
+}
+
+/// Dedicated background thread for dropping large [`HostPrepared`] execution
+/// records (20–50 GiB) off the GPU proving worker thread.
+///
+/// Each record retains its `RecordReservation` until dropped on the background
+/// thread, keeping pool admission and OS RSS accounting exact while letting the
+/// GPU worker advance immediately to the next prepared item.
+struct BackgroundDropper {
+  tx: Mutex<Option<mpsc::Sender<HostPrepared<Field>>>>,
+  handle: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl BackgroundDropper {
+  fn new() -> Self {
+    let (tx, rx) = mpsc::channel::<HostPrepared<Field>>();
+    let handle = thread::Builder::new()
+      .name("ix-record-dropper".into())
+      .spawn(move || {
+        while let Ok(prepared) = rx.recv() {
+          drop(prepared);
+          ix_common::release_host_memory();
+        }
+      })
+      .ok();
+    let tx = handle.as_ref().map(|_| tx);
+    Self { tx: Mutex::new(tx), handle: Mutex::new(handle) }
+  }
+
+  fn defer(&self, prepared: HostPrepared<Field>) {
+    let guard = self.tx.lock().unwrap_or_else(PoisonError::into_inner);
+    match guard.as_ref() {
+      Some(tx) => {
+        if let Err(err) = tx.send(prepared) {
+          drop(err.0);
+        }
+      },
+      None => drop(prepared),
+    }
+  }
+}
+
+impl Drop for BackgroundDropper {
+  fn drop(&mut self) {
+    let _ = self.tx.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(handle) =
+      self.handle.lock().unwrap_or_else(PoisonError::into_inner).take()
+    {
+      let _ = handle.join();
+    }
+  }
+}
+
 /// The formal backend over the IxVM and aggregation systems the command
 /// selected, together with an LRU-bounded dynamic circuit registry for
 /// `ixcc-aiur` accelerator packages. Verification and keys come from the
@@ -877,6 +1209,7 @@ pub(crate) fn select_ixvm_vk_mode(
 pub struct Formal {
   systems: [System; 2],
   ixvm_entry: &'static str,
+  is_ixvm_a: bool,
   ixvm_vk_mode: IxvmVkMode,
   ixvm_weights: Vec<u64>,
   ixvm_row_cap: Option<u64>,
@@ -886,8 +1219,11 @@ pub struct Formal {
   options: Options,
   device: Option<i32>,
   shared_devices: bool,
+  lanes_count: usize,
   threads_per_prover: usize,
   workspace: usize,
+  host_ram_limit_bytes: Option<u64>,
+  spill_dir: Option<PathBuf>,
   /// Optional claim-digest-keyed Channel-8 lazy-assumed allowlist cache
   /// loaded from `IX_LAZY_ASSUMED_CACHE` (0 TCB; circuit fails closed).
   lazy_assumed_cache: Option<Arc<LazyAssumedCache>>,
@@ -898,6 +1234,9 @@ pub struct Formal {
     Mutex<Option<(Option<Address>, Arc<crate::lazy_assumed::RoleMaps>)>>,
   /// Trace shards of every claim proof this backend made.
   claim_trace_shards: AtomicUsize,
+  /// Background dropper keeping 20–50 GiB record deallocation off the GPU
+  /// proving worker thread.
+  dropper: BackgroundDropper,
 }
 
 impl Formal {
@@ -933,10 +1272,10 @@ impl Formal {
       Ok(identity.function_index)
     };
     let ixvm_entry = ixvm::resolve_entry(ixvm.program().checked())?;
+    let is_ixvm_a = is_ixvm_a_program(ixvm.program().checked());
     let ixvm_index = function_index(ixvm, ixvm_entry, 8)?;
     let aggr_index = function_index(aggr, AGGR_ENTRY, 16)?;
-    let ixvm_weights =
-      ixvm::pin::circuit_row_weights(&ixvm.verifier().system().circuits);
+    let ixvm_weights = ixvm.row_weights().to_vec();
     let ixvm_row_cap = ixvm.program().row_cap();
     if let Some(cap) = ixvm_row_cap
       && (cap == 0 || cap > ixvm::pin::GOLDILOCKS_MAX_ROW_CAP)
@@ -961,8 +1300,9 @@ impl Formal {
         .filter(|&n| n > 0)
         .ok_or("AIUR_HOST_WORKSPACE_BYTES must be a positive integer")?,
       Err(std::env::VarError::NotPresent) => {
-        let cells = usize::try_from(planning::configured_cells()?)
-          .map_err(|e| e.to_string())?;
+        let cells =
+          usize::try_from(planning::configured_cells_for_device(device)?)
+            .map_err(|e| e.to_string())?;
         let mut ws =
           cell_workspace(cells).ok_or("prover workspace budget overflow")?;
         if std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
@@ -994,10 +1334,18 @@ impl Formal {
       Ok(_) | Err(std::env::VarError::NotPresent) => None,
       Err(error) => return Err(format!("IX_LAZY_ASSUMED_CACHE: {error}")),
     };
-    ixvm::register_compiled_trace();
+    let spill_dir = resolve_prover_spill_dir()?;
+    let host_ram_limit_bytes = options.max_ram_bytes;
+    crate::register_compiled_traces();
+    eprintln!(
+      "[lanes] active executors: ixvm={}, aggr={}",
+      ixvm.program().executor().name(),
+      aggr.program().executor().name(),
+    );
     Ok(Self {
       systems: [ixvm.clone(), aggr.clone()],
       ixvm_entry,
+      is_ixvm_a,
       ixvm_vk_mode,
       ixvm_weights,
       ixvm_row_cap,
@@ -1008,12 +1356,38 @@ impl Formal {
       device,
       shared_devices: std::env::var("IX_PROVER_SHARED_DEVICES").as_deref()
         == Ok("1"),
+      lanes_count: lanes.max(1),
       threads_per_prover: (cores / lanes.max(1)).max(1),
       workspace,
+      host_ram_limit_bytes,
+      spill_dir,
       lazy_assumed_cache,
       role_maps_cache: Mutex::new(None),
       claim_trace_shards: AtomicUsize::new(0),
+      dropper: BackgroundDropper::new(),
     })
+  }
+
+  /// Apply an explicit process-wide `--max-ram` budget (bytes; `0` means
+  /// default host RAM) so per-lane workspace and prover host caches respect
+  /// `--max-ram`.
+  pub fn with_max_ram_bytes(
+    mut self,
+    max_ram_bytes: usize,
+  ) -> Result<Self, String> {
+    if max_ram_bytes > 0 {
+      self.host_ram_limit_bytes = Some(max_ram_bytes as u64);
+      if std::env::var_os("AIUR_HOST_WORKSPACE_BYTES").is_none()
+        && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
+      {
+        let min_ws = cell_workspace(1).unwrap_or(1);
+        let cap = (max_ram_bytes / 2) / self.lanes_count.max(1);
+        if cap >= min_ws && self.workspace > cap {
+          self.workspace = cap;
+        }
+      }
+    }
+    Ok(self)
   }
 
   fn role_maps(&self, env: &ixon::Env) -> Arc<crate::lazy_assumed::RoleMaps> {
@@ -1276,9 +1650,11 @@ impl Formal {
   }
 
   /// Prepares `record` on `lane` and proves it there, for records executed
-  /// on the lane's own thread.
+  /// on the lane's own thread, allowing callers that verify the proof
+  /// separately (or off-thread before publishing) to omit inline
+  /// self-verification.
   #[allow(clippy::too_many_arguments)]
-  fn prove_record(
+  fn prove_record_mode(
     &self,
     lane: &Lane,
     kind: ChildKind,
@@ -1287,12 +1663,82 @@ impl Formal {
     args: &[Element],
     single_shard: bool,
     workspace: usize,
+    verify: bool,
   ) -> Result<FormalProof, String> {
     let options = self.lane_options(lane, single_shard, workspace);
     let prepared = lane.pool.install(|| {
       self.prepare_host(lane, kind, record, entry, args, &options, None)
     })?;
-    self.prove_within(lane, kind, &prepared, single_shard, workspace)
+    self.prove_within_mode(
+      lane,
+      kind,
+      &prepared,
+      single_shard,
+      workspace,
+      verify,
+    )
+  }
+
+  fn prove_extra_mode(
+    &self,
+    lane: &Lane,
+    node: &ExtraNode<'_, FormalProof>,
+    reservation: &RecordReservation,
+    verify: bool,
+  ) -> Result<FormalProof, String> {
+    let keys = self.keys();
+    let output = node.output();
+    let streams = match *node {
+      ExtraNode::Discharge { child, binding, output } => {
+        streams::discharge_with_mode(
+          keys,
+          self.ixvm_vk_mode,
+          transport(child),
+          child.claim_bytes,
+          transport(binding),
+          binding.claim_bytes,
+          output,
+        )?
+      },
+      ExtraNode::Catalog { shape, children, output, preimages, trees } => {
+        if children.iter().any(|c| c.kind != ChildKind::Aggr) {
+          return Err("a catalog join folds aggregate proofs".into());
+        }
+        streams::catalog(
+          keys,
+          shape,
+          children.map(transport),
+          output,
+          preimages,
+          trees,
+        )
+      },
+    };
+    let args = self.public_input(output);
+    let (args, record) = self
+      .execute_streams(&streams, &args, reservation)
+      .map_err(String::from)?;
+    drop(streams);
+    let proof = self.prove_record_mode(
+      lane,
+      ChildKind::Aggr,
+      record,
+      AGGR_ENTRY,
+      &args,
+      false,
+      self.workspace,
+      verify,
+    )?;
+    let outer: Vec<u64> = lane
+      .prover(ChildKind::Aggr)?
+      .claim(AGGR_ENTRY, &args, &[])?
+      .iter()
+      .map(PrimeField64::as_canonical_u64)
+      .collect();
+    if outer != self.identity.outer_claim(ChildKind::Aggr, output) {
+      return Err("aggregate prover returned an unexpected outer claim".into());
+    }
+    Ok(proof)
   }
 
   /// Plans `prepared` within the lane workspace and proves it on `lane`.
@@ -1317,18 +1763,9 @@ impl Formal {
   }
 
   /// [`Self::prove`] within a `workspace`-byte host budget, as one trace
-  /// shard when `single_shard` (see `planning::Options::single_shard`).
-  fn prove_within(
-    &self,
-    lane: &Lane,
-    kind: ChildKind,
-    prepared: &HostPrepared<Field>,
-    single_shard: bool,
-    workspace: usize,
-  ) -> Result<FormalProof, String> {
-    self.prove_within_mode(lane, kind, prepared, single_shard, workspace, true)
-  }
-
+  /// shard when `single_shard` (see `planning::Options::single_shard`),
+  /// optionally skipping trailing inline verification when the caller verifies
+  /// the proof separately.
   fn prove_within_mode(
     &self,
     lane: &Lane,
@@ -1494,6 +1931,11 @@ fn prove_prepared_with(
   )
 }
 
+fn texray_enabled() -> bool {
+  std::env::var_os("IX_TEXRAY").is_some_and(|v| v == "1")
+    || std::env::var_os("IX_TEXRAY_JSON").is_some_and(|v| !v.is_empty())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prove_prepared_with_verify(
   prover: &Prover,
@@ -1536,22 +1978,30 @@ fn prove_prepared_with_verify(
     .as_ref()
     .ok_or("the proving plan has no incremental layout")?;
   let run = pool.install(|| {
-    if verify {
-      prover.prove_prepared(
-        prepared,
-        output,
-        layout,
-        batch.retention(),
-        batch.pipelined.then_some(feed),
-      )
+    let prove = || {
+      if verify {
+        prover.prove_prepared(
+          prepared,
+          output,
+          layout,
+          batch.retention(),
+          batch.pipelined.then_some(feed),
+        )
+      } else {
+        prover.prove_prepared_unverified(
+          prepared,
+          output,
+          layout,
+          batch.retention(),
+          batch.pipelined.then_some(feed),
+        )
+      }
+    };
+    if texray_enabled() {
+      tracing_texray::examine(tracing::info_span!("aiur/prove", label))
+        .in_scope(prove)
     } else {
-      prover.prove_prepared_unverified(
-        prepared,
-        output,
-        layout,
-        batch.retention(),
-        batch.pipelined.then_some(feed),
-      )
+      prove()
     }
   })?;
   let circuits = prover.statistics();
@@ -1696,6 +2146,7 @@ impl DynamicCircuitRegistry {
       single_shard,
       workspace,
     )?;
+    system.check_proof_row_cap(&proof)?;
     let claim: Vec<u64> = prover
       .claim(&prepared.entry, prepared.args(), &prepared.output)?
       .iter()
@@ -1826,23 +2277,30 @@ impl Backend for Formal {
           .transpose()?;
         validate_lane_device(lane, device)?;
         let gpu_use = Arc::new(Mutex::new(()));
+        let host_config = ProverHostConfig {
+          workspace_bytes: Some(self.workspace as u64),
+          ram_limit_bytes: self.host_ram_limit_bytes,
+          spill_dir: self.spill_dir.clone(),
+        };
         let make_deferred =
           |kind: ChildKind| -> Result<DeferredProver, String> {
             let system = self.systems[index(kind)].clone();
             if kind == self.eager_prover {
-              DeferredProver::spawn_background(
+              DeferredProver::spawn_background_with(
                 lane,
                 kind,
                 system,
                 device,
+                host_config.clone(),
                 Arc::clone(&gpu_use),
               )
             } else {
-              Ok(DeferredProver::lazy(
+              Ok(DeferredProver::lazy_with(
                 lane,
                 kind,
                 system,
                 device,
+                host_config.clone(),
                 Arc::clone(&gpu_use),
               ))
             }
@@ -1850,7 +2308,8 @@ impl Backend for Formal {
         let provers =
           [make_deferred(ChildKind::Ixvm)?, make_deferred(ChildKind::Aggr)?];
         let dynamic_provers =
-          DynamicProverCache::new(device, self.dynamic.capacity())?;
+          DynamicProverCache::new(device, self.dynamic.capacity())?
+            .with_host_config(host_config);
         let pool = rayon::ThreadPoolBuilder::new()
           .num_threads(self.threads_per_prover)
           .build()
@@ -1873,8 +2332,18 @@ impl Backend for Formal {
     usize::try_from(planning::resident_memory()).unwrap_or(usize::MAX)
   }
 
+  fn default_trace_cells(&self) -> Result<usize, String> {
+    let cells = planning::configured_cells()?;
+    usize::try_from(cells)
+      .map_err(|e| format!("trace cell limit overflow: {e}"))
+  }
+
   fn lane_workspace_bytes(&self, _cells: usize) -> Option<usize> {
     Some(self.workspace)
+  }
+
+  fn record_storage_factor(&self) -> f64 {
+    ixon::shard::record_storage_factor(self.is_ixvm_a)
   }
 
   fn bind(&self, _reservation: &RecordReservation) {}
@@ -2215,12 +2684,13 @@ impl Backend for Formal {
       } else {
         let pre_eager_bytes = reservation.bytes();
         let t_demand = Instant::now();
-        let (eager_res, _) = self.systems[0].program().executor().execute(
-          &bound_eager.hints,
-          &bound_eager.entry,
-          bound_eager.args.clone(),
-          reservation,
-        );
+        let (eager_res, eager_exec_name) =
+          self.systems[0].program().executor().execute(
+            &bound_eager.hints,
+            &bound_eager.entry,
+            bound_eager.args.clone(),
+            reservation,
+          );
         let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
         let eager_record = match eager_res {
           Ok(rec) => rec,
@@ -2253,8 +2723,9 @@ impl Backend for Formal {
           owned,
           &eager_record,
         );
-        // Avoid full re-execution on coarse claims pruning <15%, keeping full
-        // lazy-assumed pruning on fine/Mathlib shards.
+        // Only discard a completed sound eager execution and pay a second full
+        // native pass when Channel-8 pruning removes more than half of
+        // installed constants.
         let (lean_consts, lean_blobs) = if uses_params {
           let (c, b) =
             crate::lazy_assumed::expand_params_filter(env, extracted.needed);
@@ -2263,13 +2734,11 @@ impl Backend for Formal {
           (extracted.needed, None)
         };
         let closed_count = lean_consts.len();
-        let prune_base = if uses_params {
-          effective_scope.max(extracted.installed_count)
-        } else {
-          extracted.installed_count
-        };
+        let prune_base = extracted.installed_count;
         if prune_base > 0
-          && closed_count.saturating_mul(100) < prune_base.saturating_mul(85)
+          && closed_count.saturating_mul(100)
+            < prune_base
+              .saturating_mul(crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT)
         {
           let demanded_raw = extracted.demanded_raw;
           let installed_count = extracted.installed_count;
@@ -2294,18 +2763,19 @@ impl Backend for Formal {
           .map_err(prep_failure)?;
           let pre_lean_bytes = reservation.bytes();
           let t_lean = Instant::now();
-          let (lean_res, _) = self.systems[0].program().executor().execute(
-            &bound_lean.hints,
-            &bound_lean.entry,
-            bound_lean.args.clone(),
-            reservation,
-          );
+          let (lean_res, lean_exec_name) =
+            self.systems[0].program().executor().execute(
+              &bound_lean.hints,
+              &bound_lean.entry,
+              bound_lean.args.clone(),
+              reservation,
+            );
           let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
           let total_exec_ms = demand_exec_ms + lean_exec_ms;
           match lean_res {
             Ok(lean_rec) if lean_rec.output.is_empty() => {
               eprintln!(
-                "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms)"
+                "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms/{eager_exec_name}, lean={lean_exec_ms:.1}ms/{lean_exec_name}, total={total_exec_ms:.1}ms)"
               );
               let lean_args = bound_lean.args.clone();
               let charged = bound_lean.charged;
@@ -2336,7 +2806,7 @@ impl Backend for Formal {
               drop(bound_lean);
               reservation.release(lean_exec_bytes.saturating_add(lean_meta));
               eprintln!(
-                "[lanes] self-contained ch8 lean retry -> eager (demanded {demanded_raw}/{installed_count} -> {closed_count} closed, demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms): {msg}"
+                "[lanes] self-contained ch8 lean retry -> eager (demanded {demanded_raw}/{installed_count} -> {closed_count} closed, demand={demand_exec_ms:.1}ms/{eager_exec_name}, lean={lean_exec_ms:.1}ms/{lean_exec_name}): {msg}"
               );
               let bound_retry = bind_advice(
                 program,
@@ -2361,7 +2831,7 @@ impl Backend for Formal {
             .checked_div(scope_constants)
             .unwrap_or(100);
           eprintln!(
-            "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, owned={}/{scope_constants}={owned_pct}%, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
+            "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, owned={}/{scope_constants}={owned_pct}%, demand={demand_exec_ms:.1}ms/{eager_exec_name}, total={demand_exec_ms:.1}ms)",
             extracted.demanded_raw,
             extracted.installed_count,
             closed_count,
@@ -2456,7 +2926,7 @@ impl Backend for Formal {
     let ClaimRecord { claim, claim_bytes, prepared } = record;
     let _ = lane.ensure_ixvm_and_warm_aggr()?;
     let proof = self.prove(lane, ChildKind::Ixvm, &prepared)?;
-    drop(prepared);
+    self.dropper.defer(prepared);
     Ok(ProvenClaim { claim, claim_bytes, proof })
   }
 
@@ -2468,7 +2938,7 @@ impl Backend for Formal {
     let ClaimRecord { claim, claim_bytes, prepared } = record;
     let _ = lane.ensure_ixvm_and_warm_aggr()?;
     let proof = self.prove_unverified(lane, ChildKind::Ixvm, &prepared)?;
-    drop(prepared);
+    self.dropper.defer(prepared);
     Ok(ProvenClaim { claim, claim_bytes, proof })
   }
 
@@ -2485,7 +2955,7 @@ impl Backend for Formal {
       Staged::Executed(prepared) => {
         let proof = self.prove(lane, ChildKind::Aggr, &prepared)?;
         let args = prepared.args().to_vec();
-        drop(prepared);
+        self.dropper.defer(*prepared);
         let outer: Vec<u64> = lane
           .prover(ChildKind::Aggr)?
           .claim(AGGR_ENTRY, &args, &[])?
@@ -2533,7 +3003,7 @@ impl Backend for Formal {
       Staged::Executed(prepared) => {
         let proof = self.prove_unverified(lane, ChildKind::Aggr, &prepared)?;
         let args = prepared.args().to_vec();
-        drop(prepared);
+        self.dropper.defer(*prepared);
         let outer: Vec<u64> = lane
           .prover(ChildKind::Aggr)?
           .claim(AGGR_ENTRY, &args, &[])?
@@ -2572,7 +3042,10 @@ impl Backend for Formal {
     let (args, record) = self
       .execute_streams(&streams, &args, reservation)
       .map_err(String::from)?;
-    self.prove_record(
+    // Intermediate wraps are never persisted and are verified by the next wrap
+    // hop; the final wrapped root proof is always natively verified by the
+    // controller before persisting or returning it.
+    self.prove_record_mode(
       lane,
       ChildKind::Aggr,
       record,
@@ -2580,6 +3053,7 @@ impl Backend for Formal {
       &args,
       false,
       self.workspace,
+      false,
     )
   }
 
@@ -2606,9 +3080,11 @@ impl Backend for Formal {
       .execute_streams(&streams, &args, reservation)
       .map_err(String::from)?;
     // The last wrap runs alone, after every other record is released, so it
-    // may use twice the lane workspace for its one shard.
+    // may use twice the lane workspace for its one shard. The controller
+    // natively verifies the final root proof immediately after the wrap loop,
+    // so skip duplicate inline verification here.
     self
-      .prove_record(
+      .prove_record_mode(
         lane,
         ChildKind::Aggr,
         record,
@@ -2616,6 +3092,7 @@ impl Backend for Formal {
         &args,
         true,
         self.workspace.saturating_mul(2),
+        false,
       )
       .map(Some)
   }
@@ -2626,58 +3103,16 @@ impl Backend for Formal {
     node: ExtraNode<'_, FormalProof>,
     reservation: &RecordReservation,
   ) -> Result<FormalProof, String> {
-    let keys = self.keys();
-    let output = node.output();
-    let streams = match node {
-      ExtraNode::Discharge { child, binding, output } => {
-        streams::discharge_with_mode(
-          keys,
-          self.ixvm_vk_mode,
-          transport(child),
-          child.claim_bytes,
-          transport(binding),
-          binding.claim_bytes,
-          output,
-        )?
-      },
-      ExtraNode::Catalog { shape, children, output, preimages, trees } => {
-        if children.iter().any(|c| c.kind != ChildKind::Aggr) {
-          return Err("a catalog join folds aggregate proofs".into());
-        }
-        streams::catalog(
-          keys,
-          shape,
-          children.map(transport),
-          output,
-          preimages,
-          trees,
-        )
-      },
-    };
-    let args = self.public_input(output);
-    let (args, record) = self
-      .execute_streams(&streams, &args, reservation)
-      .map_err(String::from)?;
-    drop(streams);
-    let proof = self.prove_record(
-      lane,
-      ChildKind::Aggr,
-      record,
-      AGGR_ENTRY,
-      &args,
-      false,
-      self.workspace,
-    )?;
-    let outer: Vec<u64> = lane
-      .prover(ChildKind::Aggr)?
-      .claim(AGGR_ENTRY, &args, &[])?
-      .iter()
-      .map(PrimeField64::as_canonical_u64)
-      .collect();
-    if outer != self.identity.outer_claim(ChildKind::Aggr, output) {
-      return Err("aggregate prover returned an unexpected outer claim".into());
-    }
-    Ok(proof)
+    self.prove_extra_mode(lane, &node, reservation, true)
+  }
+
+  fn prove_extra_unverified(
+    &self,
+    lane: &Lane,
+    node: ExtraNode<'_, FormalProof>,
+    reservation: &RecordReservation,
+  ) -> Result<FormalProof, String> {
+    self.prove_extra_mode(lane, &node, reservation, false)
   }
 
   fn verify(
@@ -2700,8 +3135,8 @@ impl Backend for Formal {
     let system = &self.systems[index(kind)];
     let verifier = system.verifier();
     let args = system.program().checked().field().decode(args)?;
-    let batch =
-      BatchProof::from_bytes(&proof.raw).map_err(|e| e.to_string())?;
+    let batch = aiur::trace::stark::decode_batch_proof(&proof.raw)
+      .map_err(|e| e.to_string())?;
     if kind == ChildKind::Ixvm {
       ixvm::pin::check_proof_row_cap_weighted(
         &self.ixvm_weights,
@@ -2733,6 +3168,11 @@ impl Backend for Formal {
   }
 
   fn release_device_memory(&self, lane: &Lane) {
+    {
+      let mut last =
+        lane.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
+      *last = None;
+    }
     if lane.device.is_some() {
       let _gpu_guard =
         lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2759,7 +3199,8 @@ impl Backend for Formal {
     } else {
       return Err("not a formal Aiur proof".into());
     };
-    let batch = BatchProof::from_bytes(raw).map_err(|e| e.to_string())?;
+    let batch =
+      aiur::trace::stark::decode_batch_proof(raw).map_err(|e| e.to_string())?;
     if batch.to_bytes().map_err(|e| e.to_string())? != raw {
       return Err("noncanonical or trailing proof bytes".into());
     }
@@ -2862,7 +3303,8 @@ pub fn prove_lanes(
     config.lanes,
     config.device,
     config.options.clone(),
-  )?;
+  )?
+  .with_max_ram_bytes(config.max_ram_bytes)?;
   let mut controller = lanes::Config::new(
     config.lanes,
     config.max_ram_bytes,
@@ -3301,7 +3743,7 @@ mod tests {
       node_count: nodes,
       id_count: ids,
       lookup_count: lookups,
-      tlimb_count: 18 + 7 * sys.circuits.len(),
+      tlimb_count: 19 + 7 * sys.circuits.len(),
       preprocessed_commit: sys
         .preprocessed_commit
         .as_ref()
@@ -3746,6 +4188,14 @@ mod tests {
       )
       .unwrap();
       assert_eq!(formal.ixvm_entry, entry_name);
+      // Compiled `ixvm.params.*` programs (even when aliased to canonical
+      // `IxVM::verify_claim`) must use the full IxVM-C record storage factor.
+      assert!(!formal.is_ixvm_a);
+      assert!(
+        (formal.record_storage_factor() - ixon::shard::RECORD_STORAGE_FACTOR)
+          .abs()
+          < f64::EPSILON
+      );
 
       let lanes = formal.lanes(1).unwrap();
       let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
@@ -3857,7 +4307,13 @@ mod tests {
           activation: 12,
           inputs: (0..8).collect(),
           output: vec![],
-          constraints: vec![],
+          constraints: vec![Polynomial::Mul(Box::new([
+            Polynomial::Var(12),
+            Polynomial::Sub(Box::new([
+              Polynomial::Var(12),
+              Polynomial::Const(1),
+            ])),
+          ]))],
           sends: (0..4)
             .map(|i| Send {
               channel: "worker".into(),
@@ -4005,6 +4461,14 @@ mod tests {
     .unwrap();
     assert_eq!(formal.ixvm_weights, vec![1, 4]);
     assert_eq!(formal.ixvm_row_cap, Some(4));
+    // Non-params `IxVM::verify_claim` programs use the IxVM-A storage factor.
+    assert!(formal.is_ixvm_a);
+    assert!(
+      (formal.record_storage_factor()
+        - ixon::shard::IXVM_A_RECORD_STORAGE_FACTOR)
+        .abs()
+        < f64::EPSILON
+    );
 
     let claim_bytes = vec![0u8; 32];
     let outer = formal.outer_claim(ChildKind::Ixvm, &claim_bytes);
@@ -4047,5 +4511,273 @@ mod tests {
     let verify_err =
       formal.verify(ChildKind::Ixvm, &outer, &proven).unwrap_err();
     assert!(verify_err.contains("S8-04 row_cap refused"), "{verify_err}");
+
+    // `System::verify` & `tools::verify` MUST enforce `program.row_cap()`
+    // (unweighted=2 <= 4, weighted=5 > 4 -> rejected under cap=4, accepted under cap=5).
+    let ixvm_prog_cap5 = ixvm_prog.with_row_cap(Some(5)).unwrap();
+    let ixvm_sys_cap5 =
+      System::prepare(&ixvm_prog_cap5, ProtocolParameters::default()).unwrap();
+    let raw_args = &outer[2..];
+    let sys_err =
+      ixvm_sys.verify(ixvm::IXVM_ENTRY, raw_args, &proven.raw).unwrap_err();
+    assert!(sys_err.contains("S8-04 row_cap refused"), "{sys_err}");
+    assert_eq!(
+      ixvm_sys_cap5.verify(ixvm::IXVM_ENTRY, raw_args, &proven.raw).unwrap(),
+      1
+    );
+
+    let mut ixvm_prefixed = crate::tools::IXVM_MAGIC.to_vec();
+    ixvm_prefixed.extend_from_slice(&proven.raw);
+    let tools_err = crate::tools::verify(
+      &ixvm_sys,
+      ixvm::IXVM_ENTRY,
+      raw_args,
+      &ixvm_prefixed,
+    )
+    .unwrap_err();
+    assert!(tools_err.contains("S8-04 row_cap refused"), "{tools_err}");
+    assert_eq!(
+      crate::tools::verify(
+        &ixvm_sys_cap5,
+        ixvm::IXVM_ENTRY,
+        raw_args,
+        &ixvm_prefixed,
+      )
+      .unwrap(),
+      1
+    );
+
+    // `Registry::system` MUST NOT conflate two `Program` handles with the same
+    // identity but different `row_cap`s, and `with_tighter_row_cap` keeps the min.
+    let reg = crate::system::Registry::default();
+    let reg_cap5 =
+      reg.system(&ixvm_prog_cap5, ProtocolParameters::default()).unwrap();
+    let tighter = ixvm_prog_cap5.with_tighter_row_cap(Some(4)).unwrap();
+    assert_eq!(tighter.row_cap(), Some(4));
+    assert_eq!(
+      tighter.with_tighter_row_cap(Some(10)).unwrap().row_cap(),
+      Some(4)
+    );
+    assert!(tighter.with_tighter_row_cap(Some(0)).is_err());
+    let reg_cap4 = reg.system(&tighter, ProtocolParameters::default()).unwrap();
+    assert_eq!(
+      reg_cap5.verify(ixvm::IXVM_ENTRY, raw_args, &proven.raw).unwrap(),
+      1
+    );
+    let reg_err =
+      reg_cap4.verify(ixvm::IXVM_ENTRY, raw_args, &proven.raw).unwrap_err();
+    assert!(reg_err.contains("S8-04 row_cap refused"), "{reg_err}");
+
+    // `DynamicCircuitRegistry::verify` and `prove_prepared` MUST enforce `program.row_cap()`.
+    let dyn_reg_cap4 =
+      DynamicCircuitRegistry::new(ProtocolParameters::default(), 2).unwrap();
+    let dyn_digest = dyn_reg_cap4.register(ixvm_sys.clone()).unwrap();
+    let dyn_reg_cap5 =
+      DynamicCircuitRegistry::new(ProtocolParameters::default(), 2).unwrap();
+    let dyn_digest5 = dyn_reg_cap5.register(ixvm_sys_cap5.clone()).unwrap();
+    assert_eq!(dyn_digest, dyn_digest5);
+
+    let batch_decoded = BatchProof::from_bytes(&proven.raw).unwrap();
+    let dyn_proof = DynamicProof::new(
+      dyn_digest,
+      ixvm::IXVM_ENTRY,
+      &batch_decoded,
+      outer.clone(),
+      vec![],
+    )
+    .unwrap();
+    let dyn_err = dyn_reg_cap4
+      .verify(dyn_digest, ixvm::IXVM_ENTRY, raw_args, &[], &dyn_proof)
+      .unwrap_err();
+    assert!(dyn_err.contains("S8-04 row_cap refused"), "{dyn_err}");
+    dyn_reg_cap5
+      .verify(dyn_digest5, ixvm::IXVM_ENTRY, raw_args, &[], &dyn_proof)
+      .unwrap();
+
+    // `tools::prove` MUST refuse emitting a proof when weighted rows > `row_cap`
+    // and succeed when `<= row_cap`.
+    let prove_dir = std::env::temp_dir()
+      .join(format!("ix-prover-tools-rowcap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&prove_dir);
+    std::fs::create_dir_all(&prove_dir).unwrap();
+    let req = crate::request::Request::buffers(
+      ixvm::IXVM_ENTRY.to_owned(),
+      raw_args.to_vec(),
+      &[],
+      &[],
+      &[],
+    )
+    .unwrap();
+    let opts = Options { max_ram_bytes: Some(2 << 30), ..Options::default() };
+    let out_cap4 = prove_dir.join("cap4.proof");
+    let tools_prove_err =
+      crate::tools::prove(&ixvm_sys, &req, &opts, &out_cap4, 1)
+        .err()
+        .expect("tools::prove must refuse proof exceeding row_cap");
+    assert!(
+      tools_prove_err.contains("S8-04 row_cap refused"),
+      "{tools_prove_err}"
+    );
+    assert!(
+      !out_cap4.exists(),
+      "tools::prove must not emit proof file when row_cap fails"
+    );
+    let out_cap5 = prove_dir.join("cap5.proof");
+    let outcome =
+      crate::tools::prove(&ixvm_sys_cap5, &req, &opts, &out_cap5, 1).unwrap();
+    assert_eq!(outcome.status, 0);
+    assert_eq!(outcome.report["verified"], serde_json::json!(true));
+    assert!(out_cap5.exists());
+    let _ = std::fs::remove_dir_all(&prove_dir);
+  }
+
+  #[test]
+  fn prover_spill_dir_env_parser_handles_unset_disable_and_paths() {
+    assert_eq!(parse_prover_spill_dir_env(None), ProverSpillDirEnv::Unset);
+    assert_eq!(
+      parse_prover_spill_dir_env(Some("")),
+      ProverSpillDirEnv::Disabled
+    );
+    assert_eq!(
+      parse_prover_spill_dir_env(Some("0")),
+      ProverSpillDirEnv::Disabled
+    );
+    assert_eq!(
+      parse_prover_spill_dir_env(Some("OFF")),
+      ProverSpillDirEnv::Disabled
+    );
+    assert_eq!(
+      parse_prover_spill_dir_env(Some("none")),
+      ProverSpillDirEnv::Disabled
+    );
+    assert_eq!(
+      parse_prover_spill_dir_env(Some(" /var/cache/ix-prover-spill-test ")),
+      ProverSpillDirEnv::Path(PathBuf::from("/var/cache/ix-prover-spill-test"))
+    );
+  }
+
+  #[test]
+  fn mountinfo_parser_identifies_ram_backed_and_disk_mounts() {
+    let sample = "\
+22 1 259:1 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p1 rw
+29 22 0:25 / /tmp rw,nosuid,nodev shared:12 - tmpfs tmpfs rw
+30 29 259:2 / /tmp/nvme rw,relatime shared:13 - xfs /dev/nvme1n1 rw
+31 22 0:26 / /mnt/ram\\040disk rw shared:14 - ramfs ramfs rw
+32 22 259:3 / /run rw shared:15 - ext4 /dev/sda1 rw
+33 32 0:27 / /run rw,nosuid shared:16 - tmpfs tmpfs rw
+";
+    assert_eq!(
+      fs_type_from_mountinfo(sample, Path::new("/srv/ix/.ix/cache")).as_deref(),
+      Some("ext4")
+    );
+    assert_eq!(
+      fs_type_from_mountinfo(sample, Path::new("/tmp/spill")).as_deref(),
+      Some("tmpfs")
+    );
+    // Component-wise match: `/tmpfs_disk` must not match `/tmp`.
+    assert_eq!(
+      fs_type_from_mountinfo(sample, Path::new("/tmpfs_disk/spill")).as_deref(),
+      Some("ext4")
+    );
+    // Nested disk mount inside `/tmp` overrides parent `tmpfs`.
+    assert_eq!(
+      fs_type_from_mountinfo(sample, Path::new("/tmp/nvme/spill")).as_deref(),
+      Some("xfs")
+    );
+    // Escaped spaces in mount point decode properly.
+    assert_eq!(
+      fs_type_from_mountinfo(sample, Path::new("/mnt/ram disk/spill"))
+        .as_deref(),
+      Some("ramfs")
+    );
+    // Stacked mount at the same path prefers the topmost (later) mount.
+    assert_eq!(
+      fs_type_from_mountinfo(sample, Path::new("/run/spill")).as_deref(),
+      Some("tmpfs")
+    );
+    assert!(is_ram_backed_fs_type("tmpfs"));
+    assert!(is_ram_backed_fs_type("ramfs"));
+    assert!(is_ram_backed_fs_type("devtmpfs"));
+    assert!(!is_ram_backed_fs_type("ext4"));
+    assert!(!is_ram_backed_fs_type("xfs"));
+  }
+
+  #[test]
+  fn resolve_prover_spill_dir_is_opt_in_and_rejects_ram_backed_mounts() {
+    let disk_only = |_: &Path| None;
+    let tmpfs_only = |_: &Path| Some("tmpfs".to_owned());
+
+    // Spilling is strictly opt-in: unset or disabled env vars return `None`.
+    assert_eq!(resolve_prover_spill_dir_with(None, disk_only).unwrap(), None);
+    assert_eq!(resolve_prover_spill_dir_with(None, tmpfs_only).unwrap(), None);
+    assert_eq!(
+      resolve_prover_spill_dir_with(Some("0"), disk_only).unwrap(),
+      None
+    );
+    assert_eq!(
+      resolve_prover_spill_dir_with(Some("off"), tmpfs_only).unwrap(),
+      None
+    );
+
+    // Explicit `IX_PROVER_SPILL_DIR` fails closed on tmpfs and succeeds on disk.
+    let err = resolve_prover_spill_dir_with(Some("/tmp/spill"), tmpfs_only)
+      .unwrap_err();
+    assert!(err.contains("RAM-backed filesystem tmpfs"), "{err}");
+    assert_eq!(
+      resolve_prover_spill_dir_with(Some("/var/cache/ix-spill"), disk_only)
+        .unwrap(),
+      Some(PathBuf::from("/var/cache/ix-spill"))
+    );
+  }
+
+  #[test]
+  fn pinned_ixvm_c_artifact_uses_full_record_storage_factor() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let pin_path = repo_root.join("tools/ixvm-c.pin.json");
+    let pin_text = std::fs::read_to_string(&pin_path)
+      .unwrap_or_else(|e| panic!("read {}: {e}", pin_path.display()));
+    let pin: serde_json::Value = serde_json::from_str(&pin_text)
+      .unwrap_or_else(|e| panic!("parse {}: {e}", pin_path.display()));
+    let pkg_blake3 = pin["package_blake3"]
+      .as_str()
+      .expect("tools/ixvm-c.pin.json missing package_blake3");
+
+    let explicit = std::env::var("IX_IXVM_COMPILED_ARTIFACT")
+      .ok()
+      .filter(|v| !v.trim().is_empty());
+    let require = explicit.is_some()
+      || std::env::var("IX_REQUIRE_PINNED_IXVM_C").as_deref() == Ok("1");
+    let artifact_path = if let Some(path) = explicit {
+      PathBuf::from(path)
+    } else if let Some(cache_dir) =
+      std::env::var_os("IX_AIUR_ARTIFACT_CACHE").filter(|v| !v.is_empty())
+    {
+      PathBuf::from(cache_dir).join(format!("ixvm-c-{pkg_blake3}.ixa"))
+    } else {
+      repo_root.join(".lake/aiur").join(format!("ixvm-c-{pkg_blake3}.ixa"))
+    };
+
+    if !artifact_path.is_file() {
+      assert!(
+        !require,
+        "pinned IxVM-C artifact missing at {}",
+        artifact_path.display()
+      );
+      return;
+    }
+
+    let program = crate::load_program(&artifact_path).unwrap_or_else(|e| {
+      panic!("load pinned IxVM-C {}: {e}", artifact_path.display())
+    });
+    let checked = program.checked();
+    assert_eq!(ixvm::resolve_entry(checked).unwrap(), ixvm::IXVM_ENTRY);
+    assert!(ixvm::uses_params_channels(checked));
+    assert!(!is_ixvm_a_program(checked));
+    assert!(
+      (ixon::shard::record_storage_factor(is_ixvm_a_program(checked))
+        - ixon::shard::RECORD_STORAGE_FACTOR)
+        .abs()
+        < f64::EPSILON
+    );
   }
 }

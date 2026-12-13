@@ -38,7 +38,7 @@ pub(crate) struct StagesHandle {
 }
 
 static STAGES_CLASS: LazyLock<ExternalClass> =
-  LazyLock::new(ExternalClass::register_with_drop::<StagesHandle>);
+  LazyLock::new(crate::register_external::<StagesHandle>);
 
 fn io<T: Into<LeanOwned>>(
   f: impl FnOnce() -> Result<T, String>,

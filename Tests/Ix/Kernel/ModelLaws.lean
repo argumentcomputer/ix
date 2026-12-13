@@ -1,6 +1,6 @@
 import IxCK.Kernel.Denotes
 import IxCK.Kernel.Semantics.EnvFacts
-import Ix.IxVM.Consistency.Restrict
+import Ix.IxVM_A.Consistency.Restrict
 
 /-! # The model's laws rule out wrong meanings
 
@@ -103,7 +103,7 @@ every set theory, the reading a `ConsistentRead` exhibits holds no such pair at 
 role keys. -/
 theorem consistentRead_no_false_def (V : Type w) [SetTheory V]
     {W : _root_.IxVM.Refinement.View}
-    {calls : List (Aiur.Generic.SourceSemantics.Call IxVM.F)} {seeds : List _root_.Address}
+    {calls : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {seeds : List _root_.Address}
     {b : _root_.Ix.Kernel.Admission.Binding} (h : ConsistentRead.{w} W calls b seeds) :
     ∃ (E : _root_.Ixon.Env) (ev : Evidences .anon)
       (ds : Array (Declaration .anon)),
@@ -676,7 +676,7 @@ set theory, the reading a `ConsistentRead` exhibits, if it holds the pinned `Nat
 and a proposition `T`, holds no such pair at input or role keys. -/
 theorem consistentRead_no_natRec_false (V : Type w) [SetTheory V]
     {W : _root_.IxVM.Refinement.View}
-    {calls : List (Aiur.Generic.SourceSemantics.Call IxVM.F)} {seeds : List _root_.Address}
+    {calls : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {seeds : List _root_.Address}
     {b : _root_.Ix.Kernel.Admission.Binding} (h : ConsistentRead.{w} W calls b seeds) :
     ∃ (E : _root_.Ixon.Env) (ev : Evidences .anon)
       (ds : Array (Declaration .anon)),

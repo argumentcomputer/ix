@@ -375,6 +375,11 @@ structure BytesPrimConfig where
   inlineOps : Bool := false
   pruneRoots : Option (List String) := none
   enums : List Aiur.Generic.EnumDecl := []
+  /-- When `true`, `digest_to_stream` and `prepend_digest` also accept pre-Stage-A
+  monomorphic `DataByteList` (`Prog::D<id>`) stream parameters/results by wrapping/unwrapping
+  with the verified `WitnessIO` 4-byte unrolled `_ixvm_*_to_stream` / `_ixvm_stream_to_*`
+  adapters (zero-cost no-op once Stage A converts `ByteList → Bytes::Stream`). -/
+  useIxvmStreamAdapters : Bool := false
   deriving Repr, Inhabited
 
 /-- Whether `op` is enabled under `cfg`. -/
@@ -409,7 +414,8 @@ Supports:
 3. `Obj::N(b)` unboxing strictly for `.byteCrumbs4` (`UInt8` parameter boxed in `Prog::Obj`),
    while rejecting `Prog::Obj` (`isObjTy`) fail-closed everywhere else. -/
 def bytesPrimOpBody (op : BytesPrimOp) (params : List (String × Lower.Ty))
-    (resTy : Lower.Ty) (enums : List Aiur.Generic.EnumDecl := []) : Option Expr :=
+    (resTy : Lower.Ty) (enums : List Aiur.Generic.EnumDecl := [])
+    (useIxvmStreamAdapters : Bool := false) : Option Expr :=
   if (params.any (fun p => isObjTy p.2) || isObjTy resTy) &&
       !allowObjParamForOp enums op params resTy then
     none
@@ -473,6 +479,13 @@ def bytesPrimOpBody (op : BytesPrimOp) (params : List (String × Lower.Ty))
           some (unpackDigestWordsExpr dw "d" (vE dNm) fun ed =>
             callE "BytesPrim::digest_to_stream" [ed])
         | none => none
+      else if useIxvmStreamAdapters then
+        match findDigestWordsDesc enums dTy, CompressionIntrinsics.findDataByteListDesc enums resTy with
+        | some dw, some dOut =>
+          some (callE (WitnessIO.streamToDataByteListName dOut)
+            [unpackDigestWordsExpr dw "d" (vE dNm) fun ed =>
+              callE "BytesPrim::digest_to_stream" [ed]])
+        | _, _ => none
       else none
     | .prependDigest, [(dNm, dTy), (tNm, tTy)] =>
       if tTy == byteStreamTy && resTy == byteStreamTy then
@@ -480,6 +493,23 @@ def bytesPrimOpBody (op : BytesPrimOp) (params : List (String × Lower.Ty))
         | some dw =>
           some (unpackDigestWordsExpr dw "d" (vE dNm) fun ed =>
             callE "BytesPrim::prepend_digest" [ed, vE tNm])
+        | none => none
+      else if useIxvmStreamAdapters then
+        match findDigestWordsDesc enums dTy with
+        | some dw =>
+          let sInE? : Option Expr :=
+            if tTy == byteStreamTy then some (vE tNm)
+            else (CompressionIntrinsics.findDataByteListDesc enums tTy).map fun dIn =>
+              callE (WitnessIO.dataByteListToStreamName dIn) [vE tNm]
+          let wrapOut? : Option (Expr → Expr) :=
+            if resTy == byteStreamTy then some id
+            else (CompressionIntrinsics.findDataByteListDesc enums resTy).map fun dOut =>
+              fun e => callE (WitnessIO.streamToDataByteListName dOut) [e]
+          match sInE?, wrapOut? with
+          | some sInE, some wrapOut =>
+            some (wrapOut <| unpackDigestWordsExpr dw "d" (vE dNm) fun ed =>
+              callE "BytesPrim::prepend_digest" [ed, sInE])
+          | _, _ => none
         | none => none
       else none
     | .bytesEq8, [(aNm, aTy), (bNm, bTy)] =>
@@ -577,11 +607,12 @@ end
 
 /-- Rewrite one lowered function `f` under active `BytesPrimBinding`s. -/
 def lowerBytesPrimFn (bindings : List BytesPrimBinding) (inlineOps : Bool)
-    (f : Fn) (enums : List Aiur.Generic.EnumDecl := []) : Fn :=
+    (f : Fn) (enums : List Aiur.Generic.EnumDecl := [])
+    (useIxvmStreamAdapters : Bool := false) : Fn :=
   match bindings.find? (·.fnName == f.name) with
   | some b =>
     if f.typeParams.isEmpty then
-      match bytesPrimOpBody b.op f.params f.result enums with
+      match bytesPrimOpBody b.op f.params f.result enums useIxvmStreamAdapters with
       | some body' => { f with body := body' }
       | none => { f with body := lowerBytesPrimExpr bindings inlineOps f.body }
     else { f with body := lowerBytesPrimExpr bindings inlineOps f.body }
@@ -591,11 +622,78 @@ def lowerBytesPrimFn (bindings : List BytesPrimBinding) (inlineOps : Bool)
 def activeBytesPrimBindings (cfg : BytesPrimConfig) : List BytesPrimBinding :=
   cfg.bindings.filter (fun b => bytesPrimOpEnabled cfg b.op)
 
+private def dedupBytesFnsByName : List Fn → List String → List Fn
+  | [], _ => []
+  | f :: rest, seen =>
+    if seen.contains f.name then dedupBytesFnsByName rest seen
+    else f :: dedupBytesFnsByName rest (f.name :: seen)
+
+private theorem mem_dedupBytesFnsByName {xs : List Fn} {seen : List String} {g : Fn}
+    (h : g ∈ dedupBytesFnsByName xs seen) : g ∈ xs := by
+  induction xs generalizing seen with
+  | nil => cases h
+  | cons f rest ih =>
+    unfold dedupBytesFnsByName at h
+    split at h
+    · exact List.mem_cons_of_mem _ (ih h)
+    · rcases List.mem_cons.mp h with rfl | hm
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (ih hm)
+
+/-- `WitnessIO` byte-list adapters demanded by a single bound `BytesPrim` function when
+`useIxvmStreamAdapters = true` and `enums ≠ []`. Returns `[]` whenever `useIxvmStreamAdapters = false`
+or when Stage A has already converted `ByteList → Bytes::Stream`. -/
+def adaptersForBytesPrimFn (enums : List Aiur.Generic.EnumDecl)
+    (useIxvmStreamAdapters : Bool) (b : BytesPrimBinding) (f : Fn) : List Fn :=
+  if !useIxvmStreamAdapters || enums.isEmpty || !f.typeParams.isEmpty then []
+  else
+    match b.op, f.params with
+    | .digestToStream, [(_, dTy)] =>
+      if f.result == byteStreamTy then []
+      else if (findDigestWordsDesc enums dTy).isSome then
+        match CompressionIntrinsics.findDataByteListDesc enums f.result with
+        | some dOut => [WitnessIO.streamToDataByteListFn dOut]
+        | none => []
+      else []
+    | .prependDigest, [(_, dTy), (_, tTy)] =>
+      if tTy == byteStreamTy && f.result == byteStreamTy then []
+      else if (findDigestWordsDesc enums dTy).isSome then
+        let inA :=
+          if tTy == byteStreamTy then []
+          else match CompressionIntrinsics.findDataByteListDesc enums tTy with
+            | some dIn => [WitnessIO.dataByteListToStreamFn dIn]
+            | none => []
+        let outA :=
+          if f.result == byteStreamTy then []
+          else match CompressionIntrinsics.findDataByteListDesc enums f.result with
+            | some dOut => [WitnessIO.streamToDataByteListFn dOut]
+            | none => []
+        inA ++ outA
+      else []
+    | _, _ => []
+
+/-- Collect deduplicated `WitnessIO` `DataByteList ↔ Bytes::Stream` adapter functions demanded by
+`active` when `useIxvmStreamAdapters = true` (empty when `false` or `enums = []`). -/
+def demandedBytesPrimAdapters (enums : List Aiur.Generic.EnumDecl)
+    (useIxvmStreamAdapters : Bool) (active : List BytesPrimBinding) (fns : List Fn) : List Fn :=
+  if !useIxvmStreamAdapters || enums.isEmpty then []
+  else
+    let raw := fns.flatMap fun f =>
+      match active.find? (·.fnName == f.name) with
+      | some b => adaptersForBytesPrimFn enums true b f
+      | none => []
+    dedupBytesFnsByName raw (fns.map (·.name))
+
 /-- Lower all functions in `fns` under `cfg` (without reachability pruning). -/
 def lowerBytesPrimOpsCore (cfg : BytesPrimConfig) (fns : List Fn) : List Fn :=
   let active := activeBytesPrimBindings cfg
   if active.isEmpty then fns
-  else fns.map fun f => lowerBytesPrimFn active cfg.inlineOps f cfg.enums
+  else
+    let lowered := fns.map fun f =>
+      lowerBytesPrimFn active cfg.inlineOps f cfg.enums cfg.useIxvmStreamAdapters
+    if cfg.useIxvmStreamAdapters then
+      lowered ++ demandedBytesPrimAdapters cfg.enums true active fns
+    else lowered
 
 /-- Lower all functions in `fns` under `cfg` and optionally prune unreachable functions. -/
 def lowerBytesPrimOps (cfg : BytesPrimConfig) (fns : List Fn) : List Fn :=
@@ -667,7 +765,8 @@ private def keepDigestSource (src : IxCC.Src.Program) (fd : IxCC.Fir.Fun) (op : 
 a `Schedule.CircuitSchedule` into concrete `BytesPrimBinding`s against `fns` and `enums`. -/
 def resolveBytesPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
     (resolvedSched : Schedule.CircuitSchedule) (fns : List Fn)
-    (enums : List Aiur.Generic.EnumDecl := []) : List BytesPrimBinding :=
+    (enums : List Aiur.Generic.EnumDecl := [])
+    (useIxvmStreamAdapters : Bool := false) : List BytesPrimBinding :=
   P.funList.filterMap fun (fid, fd) => do
     let fs := resolvedSched.forFun fid (funAddress? src fd)
     let intrName ← fs.intrinsic
@@ -675,7 +774,7 @@ def resolveBytesPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
     let nm := funName fid
     let fnDef ← fns.find? (·.name == nm)
     if !fnDef.typeParams.isEmpty then none
-    else if (bytesPrimOpBody op fnDef.params fnDef.result enums).isSome then
+    else if (bytesPrimOpBody op fnDef.params fnDef.result enums useIxvmStreamAdapters).isSome then
       let isCanonical :=
         fnDef.params.map Prod.snd == op.canonicalParamTys && fnDef.result == op.canonicalResultTy
       some { fnName := nm, op, canInline := isCanonical }
@@ -687,7 +786,8 @@ def validateBytesPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
     (resolvedSched : Schedule.CircuitSchedule) (fns : List Fn)
     (enums : List Aiur.Generic.EnumDecl)
     (enableBytes enableBlake3Fixed : Bool := true)
-    (allowPinnedSource : Bool := false) : Except String Unit := do
+    (allowPinnedSource : Bool := false)
+    (useIxvmStreamAdapters : Bool := false) : Except String Unit := do
   for (fid, fd) in P.funList do
     let fs := resolvedSched.forFun fid (funAddress? src fd)
     if let some intrName := fs.intrinsic then
@@ -703,7 +803,7 @@ def validateBytesPrimBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
           | some fnDef =>
             if !fnDef.typeParams.isEmpty then
               throw s!"bytes primitive intrinsic '{intrName}' on {nm}: polymorphic function not supported"
-            if (bytesPrimOpBody op fnDef.params fnDef.result enums).isNone &&
+            if (bytesPrimOpBody op fnDef.params fnDef.result enums useIxvmStreamAdapters).isNone &&
                 !(allowPinnedSource && keepDigestSource src fd op fnDef enums) then
               throw s!"bytes primitive intrinsic '{intrName}' on {nm}: unsupported/Rep.obj signature (params={reprStr fnDef.params}, result={reprStr fnDef.result})"
 
@@ -787,8 +887,9 @@ theorem bytesPrimOpExpr_plain {op : BytesPrimOp} {xs : List Expr} {e : Expr}
 
 /-- `bytesPrimOpBody` always produces a strictly plain expression (`Lower.isPlainExpr = true`). -/
 theorem bytesPrimOpBody_plain {op : BytesPrimOp} {params : List (String × Lower.Ty)}
-    {resTy : Lower.Ty} {enums : List Aiur.Generic.EnumDecl} {body : Expr}
-    (h : bytesPrimOpBody op params resTy enums = some body) :
+    {resTy : Lower.Ty} {enums : List Aiur.Generic.EnumDecl}
+    {useIxvmStreamAdapters : Bool} {body : Expr}
+    (h : bytesPrimOpBody op params resTy enums useIxvmStreamAdapters = some body) :
     isPlainExpr body = true := by
   unfold bytesPrimOpBody at h
   split at h
@@ -846,14 +947,56 @@ theorem bytesPrimOpBody_plain {op : BytesPrimOp} {params : List (String × Lower
             exact isPlainExpr_unpackDigestWordsExpr _ _ (by simp [isPlainExpr, vE]) fun _ he => by
               simp [callE, isPlainExpr, isPlainList, he]
           · cases h
-        · cases h
+        · split at h
+          · split at h
+            · injection h with h; subst h
+              simp only [callE, isPlainExpr, isPlainList, Bool.and_true]
+              exact isPlainExpr_unpackDigestWordsExpr _ _ (by simp [isPlainExpr, vE]) fun _ he => by
+                simp [isPlainExpr, isPlainList, he]
+            · cases h
+          · cases h
       · split at h
         · split at h
           · injection h with h; subst h
             exact isPlainExpr_unpackDigestWordsExpr _ _ (by simp [isPlainExpr, vE]) fun _ he => by
               simp [callE, isPlainExpr, isPlainList, vE, he]
           · cases h
-        · cases h
+        · split at h
+          · split at h
+            · dsimp only at h
+              generalize hsIn : (if _ == byteStreamTy then some (vE _)
+                else Option.map (fun dIn => callE (WitnessIO.dataByteListToStreamName dIn) [vE _])
+                  (CompressionIntrinsics.findDataByteListDesc enums _)) = sInE? at h
+              generalize hwOut : (if resTy == byteStreamTy then some id
+                else Option.map (fun dOut e => callE (WitnessIO.streamToDataByteListName dOut) [e])
+                  (CompressionIntrinsics.findDataByteListDesc enums resTy)) = wrapOut? at h
+              have hsPlain : ∀ sInE, sInE? = some sInE → isPlainExpr sInE = true := by
+                intro sInE hs
+                rw [← hsIn] at hs
+                split at hs
+                · injection hs with hs; subst hs; rfl
+                · rcases Option.map_eq_some_iff.mp hs with ⟨_, _, rfl⟩
+                  simp [callE, isPlainExpr, isPlainList, vE]
+              have hwPlain : ∀ wrapOut, wrapOut? = some wrapOut →
+                  ∀ e, isPlainExpr e = true → isPlainExpr (wrapOut e) = true := by
+                intro wrapOut hw e he
+                rw [← hwOut] at hw
+                split at hw
+                · injection hw with hw; subst hw; exact he
+                · rcases Option.map_eq_some_iff.mp hw with ⟨_, _, rfl⟩
+                  simp [callE, isPlainExpr, isPlainList, he]
+              cases sInE? with
+              | none => cases h
+              | some sInE =>
+                cases wrapOut? with
+                | none => cases h
+                | some wrapOut =>
+                  injection h with h; subst h
+                  refine hwPlain wrapOut rfl _ ?_
+                  exact isPlainExpr_unpackDigestWordsExpr _ _ (by simp [isPlainExpr, vE]) fun _ he => by
+                    simp [callE, isPlainExpr, isPlainList, he, hsPlain sInE rfl]
+            · cases h
+          · cases h
       · split at h
         · exact isPlainExpr_wrapBoolResult? (by simp [callE, isPlainExpr, isPlainList, vE]) h
         · cases h
@@ -947,17 +1090,73 @@ theorem lowerBytesPrimArms_plain (bindings : List BytesPrimBinding) (inlineOps :
 
 end
 
+private theorem adaptersForBytesPrimFn_plain (enums : List Aiur.Generic.EnumDecl)
+    (useIxvmStreamAdapters : Bool) (b : BytesPrimBinding) (f : Fn) :
+    ∀ g ∈ adaptersForBytesPrimFn enums useIxvmStreamAdapters b f, isPlainExpr g.body = true := by
+  intro g hg
+  unfold adaptersForBytesPrimFn at hg
+  split at hg
+  · cases hg
+  · generalize b.op = op at hg
+    generalize f.params = ps at hg
+    cases op <;> simp only at hg
+    case digestToStream =>
+      rcases ps with _ | ⟨⟨_, dTy⟩, _ | _⟩
+      · cases hg
+      · cases h1 : (f.result == byteStreamTy)
+        · simp only [h1, Bool.false_eq_true, ↓reduceIte] at hg
+          cases h2 : (findDigestWordsDesc enums dTy).isSome
+          · simp only [h2, Bool.false_eq_true, ↓reduceIte] at hg; cases hg
+          · simp only [h2, ↓reduceIte] at hg
+            cases hdl : CompressionIntrinsics.findDataByteListDesc enums f.result with
+            | none => simp only [hdl] at hg; cases hg
+            | some dOut =>
+              simp only [hdl, List.mem_singleton] at hg
+              subst hg; exact WitnessIO.isPlainExpr_streamToDataByteListBody dOut
+        · simp only [h1, ↓reduceIte] at hg; cases hg
+      · cases hg
+    case prependDigest =>
+      rcases ps with _ | ⟨⟨_, dTy⟩, _ | ⟨⟨_, tTy⟩, _ | _⟩⟩
+      · cases hg
+      · cases hg
+      · cases h1 : (tTy == byteStreamTy && f.result == byteStreamTy)
+        · simp only [h1, Bool.false_eq_true, ↓reduceIte] at hg
+          cases h2 : (findDigestWordsDesc enums dTy).isSome
+          · simp only [h2, Bool.false_eq_true, ↓reduceIte] at hg; cases hg
+          · simp only [h2, ↓reduceIte] at hg
+            rcases List.mem_append.mp hg with hIn | hOut
+            · cases h3 : (tTy == byteStreamTy)
+              · simp only [h3, Bool.false_eq_true, ↓reduceIte] at hIn
+                cases hdl : CompressionIntrinsics.findDataByteListDesc enums tTy with
+                | none => simp only [hdl] at hIn; cases hIn
+                | some dIn =>
+                  simp only [hdl, List.mem_singleton] at hIn
+                  subst hIn; exact WitnessIO.isPlainExpr_dataByteListToStreamBody dIn
+              · simp only [h3, ↓reduceIte] at hIn; cases hIn
+            · cases h4 : (f.result == byteStreamTy)
+              · simp only [h4, Bool.false_eq_true, ↓reduceIte] at hOut
+                cases hdl : CompressionIntrinsics.findDataByteListDesc enums f.result with
+                | none => simp only [hdl] at hOut; cases hOut
+                | some dOut =>
+                  simp only [hdl, List.mem_singleton] at hOut
+                  subst hOut; exact WitnessIO.isPlainExpr_streamToDataByteListBody dOut
+              · simp only [h4, ↓reduceIte] at hOut; cases hOut
+        · simp only [h1, ↓reduceIte] at hg; cases hg
+      · cases hg
+    all_goals cases hg
+
 theorem lowerBytesPrimFn_plain (bindings : List BytesPrimBinding) (inlineOps : Bool)
     {f : Fn} (enums : List Aiur.Generic.EnumDecl := [])
+    (useIxvmStreamAdapters : Bool := false)
     (hf : isPlainExpr f.body = true) :
-    isPlainExpr (lowerBytesPrimFn bindings inlineOps f enums).body = true := by
+    isPlainExpr (lowerBytesPrimFn bindings inlineOps f enums useIxvmStreamAdapters).body = true := by
   unfold lowerBytesPrimFn
   cases bindings.find? (·.fnName == f.name) with
   | none => exact lowerBytesPrimExpr_plain bindings inlineOps f.body hf
   | some b =>
     dsimp only
     split
-    · cases hbody : bytesPrimOpBody b.op f.params f.result enums with
+    · cases hbody : bytesPrimOpBody b.op f.params f.result enums useIxvmStreamAdapters with
       | none => exact lowerBytesPrimExpr_plain bindings inlineOps f.body hf
       | some body' => exact bytesPrimOpBody_plain hbody
     · exact lowerBytesPrimExpr_plain bindings inlineOps f.body hf
@@ -970,8 +1169,22 @@ theorem lowerBytesPrimOpsCore_plain (cfg : BytesPrimConfig) {fns : List Fn}
   dsimp only at hf
   split at hf
   · exact hfns f hf
-  · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hf
-    exact lowerBytesPrimFn_plain _ _ _ (hfns g hg)
+  · split at hf
+    · rcases List.mem_append.mp hf with hmap | hadapt
+      · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hmap
+        exact lowerBytesPrimFn_plain _ _ _ _ (hfns g hg)
+      · unfold demandedBytesPrimAdapters at hadapt
+        split at hadapt
+        · cases hadapt
+        · have hraw := mem_dedupBytesFnsByName hadapt
+          obtain ⟨g, _, hmem⟩ := List.mem_flatMap.mp hraw
+          cases hfind : (activeBytesPrimBindings cfg).find? (·.fnName == g.name) with
+          | none => simp [hfind] at hmem
+          | some b =>
+            simp only [hfind] at hmem
+            exact adaptersForBytesPrimFn_plain cfg.enums true b g f hmem
+    · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hf
+      exact lowerBytesPrimFn_plain _ _ _ _ (hfns g hg)
 
 theorem lowerBytesPrimOps_plain (cfg : BytesPrimConfig) {fns : List Fn}
     (hfns : ∀ f ∈ fns, isPlainExpr f.body = true) :
@@ -1694,9 +1907,13 @@ private theorem bytesPrimOpBody_nil_enums_inv {op : BytesPrimOp}
       · simp only [findDigestWordsDesc_nil] at h
         split at h <;> cases h
       · simp only [findDigestWordsDesc_nil] at h
-        split at h <;> cases h
+        split at h
+        · cases h
+        · split at h <;> cases h
       · simp only [findDigestWordsDesc_nil] at h
-        split at h <;> cases h
+        split at h
+        · cases h
+        · split at h <;> cases h
       · simp only [wrapBoolResult?_nil] at h
         split at h
         · split at h
@@ -1787,13 +2004,46 @@ private theorem lowerBytesPrimFn_name_params (bindings : List BytesPrimBinding)
     · split <;> exact ⟨rfl, rfl⟩
     · exact ⟨rfl, rfl⟩
 
+private theorem bytesPrimOpBody_nil_enums_useIxvm (op : BytesPrimOp)
+    (params : List (String × Lower.Ty)) (resTy : Lower.Ty) (u : Bool) :
+    bytesPrimOpBody op params resTy [] u = bytesPrimOpBody op params resTy [] false := by
+  unfold bytesPrimOpBody
+  split
+  · rfl
+  · split
+    · rfl
+    · split <;> try rfl
+      · simp [findDigestWordsDesc_nil]
+      · simp [findDigestWordsDesc_nil]
+
+private theorem lowerBytesPrimFn_nil_enums_useIxvm (bindings : List BytesPrimBinding)
+    (inlineOps : Bool) (f : Fn) (u : Bool) :
+    lowerBytesPrimFn bindings inlineOps f [] u = lowerBytesPrimFn bindings inlineOps f [] false := by
+  unfold lowerBytesPrimFn
+  cases bindings.find? (·.fnName == f.name) with
+  | none => rfl
+  | some b =>
+    dsimp only
+    split
+    · rw [bytesPrimOpBody_nil_enums_useIxvm]
+    · rfl
+
 private theorem lowerBytesPrimOpsCore_nil_enums {cfg : BytesPrimConfig}
     (hNoEnums : cfg.enums = []) (fns : List Fn) :
     lowerBytesPrimOpsCore cfg fns =
       let active := activeBytesPrimBindings cfg
       if active.isEmpty then fns
       else fns.map fun f => lowerBytesPrimFn active cfg.inlineOps f [] := by
-  simp [lowerBytesPrimOpsCore, hNoEnums]
+  unfold lowerBytesPrimOpsCore
+  rw [hNoEnums]
+  dsimp only
+  split
+  · rfl
+  · have hmap : (fns.map fun f => lowerBytesPrimFn (activeBytesPrimBindings cfg) cfg.inlineOps f [] cfg.useIxvmStreamAdapters) =
+        (fns.map fun f => lowerBytesPrimFn (activeBytesPrimBindings cfg) cfg.inlineOps f []) :=
+      List.map_congr_left fun f _ => lowerBytesPrimFn_nil_enums_useIxvm _ _ f _
+    rw [hmap]
+    simp [demandedBytesPrimAdapters]
 
 /-- **Program-Level Backward Soundness for `lowerBytesPrimOpsCore`** over arbitrary
 `[Field F] [DecidableEq F]`: every `EvalFn` derivation in the primitive-linked world `wOpt`
@@ -1839,7 +2089,7 @@ theorem lowerBytesPrimOpsCore_backward {wOpt wOrig : World F}
         isPlainExpr f'.body = true := by
       intro f' hf'
       obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
-      exact lowerBytesPrimFn_plain active cfg.inlineOps [] (hPlain f hf)
+      exact lowerBytesPrimFn_plain active cfg.inlineOps [] false (hPlain f hf)
     have hUnique : ∀ f g, f ∈ fns → g ∈ fns → f.name = g.name → f = g := by
       clear hrel hPlainOpt hOptHas hOrigHas hOrigProv hExt hspec ev haux hndParams hPlain hempty he hNoEnums
       induction fns with

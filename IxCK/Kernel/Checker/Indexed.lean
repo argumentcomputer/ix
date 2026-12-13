@@ -316,6 +316,22 @@ def checkDivModEvidenceIndexed (fuel : Nat) (preAnnotated : Bool) (ev : Evidence
 
 /-! ## First-order `CoreFast` inductive `CheckerOps` (zero `coreKnotSilent` dependency) -/
 
+/-- First-order `CoreFast` + `LevelFast` `CheckerOps` over `SilentM md` with
+explicit `natOps` gate (for `natOps = true`, definitionally equal to `fastOpsSilent`). -/
+def fastOpsSilentNat (natOps : Bool) (fuel : Nat) (preAnnotated : Bool) :
+    CheckerOps md (SilentM md) where
+  annotate env d e := annotateFastP { natOps } fuel (mkTrieOfEnv env) 0 preAnnotated d e
+  inferType env d e := inferFastP { natOps } fuel (mkTrieOfEnv env) 0 d e
+  isDefEq env d a b := isDefEqFastP { natOps } fuel (mkTrieOfEnv env) 0 d a b
+  ensureSort env d e := ensureSortFastP { natOps } fuel (mkTrieOfEnv env) 0 d e
+  whnf env d e := whnfFastP { natOps } fuel (mkTrieOfEnv env) 0 d e
+  leqLevel l r := liftOptSilent (Level.leqPure fuel l r)
+  orElse act k :=
+    match act with
+    | .ok true => .ok ()
+    | .ok false => k none
+    | .error () => k none
+
 /-- First-order `CoreFast` + `LevelFast` `CheckerOps` over `SilentM md`.
 Backs inductive declaration checking (`checkNative` / `checkModeledFast`) without
 pulling the higher-order `coreKnotSilent` / `fueledOpsSilent` kernel into compiled
@@ -333,18 +349,18 @@ def fastOpsSilent (fuel : Nat) (preAnnotated : Bool) : CheckerOps md (SilentM md
     | .ok false => k none
     | .error () => k none
 
-/-- Constant-fuel (`2^40 ≥ 2^39`) first-order `CoreFast` + `LevelFast` `CheckerOps`
-over `SilentM md`. Embeds literal `1099511627776` (`fastCheckFuel`) directly in each
+/-- Constant-fuel (`fastCheckFuel`) first-order `CoreFast` + `LevelFast` `CheckerOps`
+over `SilentM md`. Passes symbolic `fastCheckFuel` directly in each
 operation instead of capturing a dynamic `fuel` parameter inside closure fields, so
-Certified Fuel Erasure (`exact2Pow39 = true`) erases `fuel` cleanly across
+Certified Fuel Erasure erases `fuel` cleanly across
 `TrieCheck`/`Indexed`/`CoreFast`/`LevelFast`. -/
 def fastOpsSilentConst (preAnnotated : Bool) : CheckerOps md (SilentM md) where
-  annotate env d e := annotateFast 1099511627776 (mkTrieOfEnv env) 0 preAnnotated d e
-  inferType env d e := inferFast 1099511627776 (mkTrieOfEnv env) 0 d e
-  isDefEq env d a b := isDefEqFast 1099511627776 (mkTrieOfEnv env) 0 d a b
-  ensureSort env d e := ensureSortFast 1099511627776 (mkTrieOfEnv env) 0 d e
-  whnf env d e := whnfFast 1099511627776 (mkTrieOfEnv env) 0 d e
-  leqLevel l r := liftOptSilent (Level.leqPure 1099511627776 l r)
+  annotate env d e := annotateFast fastCheckFuel (mkTrieOfEnv env) 0 preAnnotated d e
+  inferType env d e := inferFast fastCheckFuel (mkTrieOfEnv env) 0 d e
+  isDefEq env d a b := isDefEqFast fastCheckFuel (mkTrieOfEnv env) 0 d a b
+  ensureSort env d e := ensureSortFast fastCheckFuel (mkTrieOfEnv env) 0 d e
+  whnf env d e := whnfFast fastCheckFuel (mkTrieOfEnv env) 0 d e
+  leqLevel l r := liftOptSilent (Level.leqPure fastCheckFuel l r)
   orElse act k :=
     match act with
     | .ok true => .ok ()
@@ -369,10 +385,13 @@ def checkModeledFast {m : Type → Type} [Monad m] [MonadExcept (CheckError md) 
 /-! ## Single-declaration and fold entrypoints over ONE immutable `FinalTrie` -/
 
 /-- Check one declaration against the immutable `final` trie at `(limit, env)`,
-advancing only `limit` via `slotAdvance?`. -/
+advancing only `limit` via `slotAdvance?`. Enforces `declAnchorOkFO`
+(`Declaration.anchorMismatch?` + never-installed role guards) before dispatch. -/
 def checkDeclIndexed (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (final : FinalTrie md) (st : Nat × Env md) (d : Declaration md) :
     SilentM md (Nat × Env md) :=
+  if !declAnchorOkFO d then .error ()
+  else
   let (limit, env) := st
   match d with
   | .defnDecl cv value hint =>

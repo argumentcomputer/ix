@@ -141,16 +141,41 @@ def ingressSidecar (bytes : ByteArray) (json : Lean.Json) (roots : List String :
     return k1
   return json
 
-/-- The root of an `ix/compile-equations/2` closure that has no constant named `entry`. -/
+/-- The roots of the `ix/compile-equations/2` closures that have no constant named `entry`
+(`strings05`: the `--consts` its README's `ix compile` names). -/
 def compileEquationsRoots : List (String × List String) :=
-  [("src-statement-words/statement-words.ixe", ["StatementWords.entry"])]
+  [("src-statement-words/statement-words.ixe", ["StatementWords.entry"]),
+   ("corpus/strings05/strings05.ixe",
+    ["Strings.lit", "Strings.app", "Strings.len", "Strings.size", "Strings.eq", "Strings.push",
+     "Strings.repr", "Strings.stringLength"])]
+
+/-- The roots `tests-annot` compiles an annotation fixture at (`fixtures/annotations/verdicts.json`:
+the `consts` of the verdict whose `fixture` is the closure's stem; none when they are the default
+root `entry`, or for a closure outside `fixtures/annotations/`). -/
+def annotationRoots (path : System.FilePath) : IO (List String) := do
+  unless (path.toString.splitOn "fixtures/annotations/").length > 1 do return []
+  let j ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile "fixtures/annotations/verdicts.json"))
+  let verdicts ← IO.ofExcept (j.getObjValAs? (Array Lean.Json) "verdicts")
+  let stem := path.fileStem.getD ""
+  match verdicts.find? fun v => (v.getObjValAs? String "fixture").toOption == some stem with
+  | none => return []
+  | some v =>
+    let consts ← IO.ofExcept (v.getObjValAs? (List String) "consts")
+    return if consts == ["entry"] then [] else consts
+
+/-- The roots a committed closure's `ix/compile-equations/2` sidecar is resolved at
+(`compileEquationsRoots`, else `annotationRoots`). -/
+def sidecarRoots (path : System.FilePath) : IO (List String) := do
+  match compileEquationsRoots.find? (path.toString.endsWith ·.1) with
+  | some (_, roots) => return roots
+  | none => annotationRoots path
 
 /-- Every committed closure the caller gives (with its sidecar). -/
 def onClosures (closures : Array (System.FilePath × System.FilePath)) : IO Tally := do
   let mut t : Tally := {}
   for (path, sidecar) in closures do
     let bytes ← IO.FS.readBinFile path
-    let roots := ((compileEquationsRoots.find? (path.toString.endsWith ·.1)).map (·.2)).getD []
+    let roots ← sidecarRoots path
     let json ← ingressSidecar bytes (← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile sidecar))) roots
     t ← compareBytes path.toString bytes json t
   return t

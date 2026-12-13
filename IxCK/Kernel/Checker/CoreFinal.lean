@@ -166,7 +166,7 @@ def structEtaHeadFinal (ctx : FinalEnv md) (a wtb : Expr md) : Option (StructEta
 
 /-- Limit-free validated header check for `structUnitHeadFinal`. -/
 def structUnitHeadFinal (ctx : FinalEnv md) (wta : Expr md) : Option (StructUnitHead md) :=
-  let sp := collectAppSpineAcc wta []
+  let sp := collectAppSpineRev wta
   match exprAsConst? sp.fn with
   | none => none
   | some hd =>
@@ -177,9 +177,9 @@ def structUnitHeadFinal (ctx : FinalEnv md) (wta : Expr md) : Option (StructUnit
       | none => none
       | some ip =>
         if ip.caps.unitlike && !keyListContainsFO reservedBasisNames hd.name &&
-            Nat.beq sp.args.length ip.caps.unitParams &&
+            Nat.beq sp.argsRev.length ip.caps.unitParams &&
             Nat.beq hd.levels.length ip.cv.levelParams.length then
-          some ⟨hd.levels, ip.cv, sp.args⟩
+          some ⟨hd.levels, ip.cv, listRevFast sp.argsRev⟩
         else none
 
 /-- Limit-free, zero-fuel single `And` rescue slot guard (`j ∈ {0, 1}`). -/
@@ -197,9 +197,11 @@ def andRescueSlotsFinal (ctx : FinalEnv md)
   andRescueSlotOkFinal ctx ctor nP ust 0 &&
   andRescueSlotOkFinal ctx ctor nP ust 1
 
-/-- Limit-free single-lookup saturated/over-applied recursor head builder. -/
+/-- Limit-free single-lookup saturated/over-applied recursor head builder.
+Accepts `argsRev` directly from 1-arg `collectAppSpineRev`, reversing only when
+the head is a saturated recursor. -/
 def recHeadFinal (ctx : FinalEnv md) (n : Key md) (us : List Level)
-    (args : List (Expr md)) : Option (IotaRecHead md) :=
+    (argsRev : List (Expr md)) : Option (IotaRecHead md) :=
   match finalFind? ctx.trie n with
   | none => none
   | some ci =>
@@ -207,8 +209,9 @@ def recHeadFinal (ctx : FinalEnv md) (n : Key md) (us : List Level)
     | none => none
     | some rp =>
       let need := rp.majorIdx + 1
-      if Nat.ble need args.length && Nat.beq us.length rp.cv.levelParams.length then
-        let recArgs := if Nat.beq args.length need then args else args.take need
+      if Nat.ble need argsRev.length && Nat.beq us.length rp.cv.levelParams.length then
+        let args := listRevFast argsRev
+        let recArgs := if Nat.beq argsRev.length need then args else args.take need
         some ⟨n, us, rp.cv, rp.majorIdx, rp.ruleParams, rp.rules, recArgs⟩
       else none
 
@@ -224,8 +227,8 @@ def closedCtorHeadFinal (ctx : FinalEnv md) (e : Expr md) : Option (Key md) :=
           capsNeverZeroFO info.indLevelParams us info.caps then
         some c
       else none
-  | .app f a =>
-    let sp := collectAppSpineRev (.app f a)
+  | .app _ _ =>
+    let sp := collectAppSpineRev e
     match sp.fn with
     | .const c us =>
       match ctorShortcutHeadFinal ctx c with
@@ -346,6 +349,7 @@ def reduceNatFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Opt
               | none => .ok none
             else .ok none
       else .ok none
+termination_by structural fuel => fuel
 
 /-- Limit-free `Nat` literal extraction directly or after `whnfFinal`. -/
 def extractNatFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Option Nat)
@@ -357,6 +361,7 @@ def extractNatFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Op
       match whnfFinal fuel ctx depth e with
       | .error _ => .error ()
       | .ok w => .ok (rawNatLit?FO w)
+termination_by structural fuel => fuel
 
 /-- Limit-free signed integer literal extraction (`Int.ofNat n` / `Int.negSucc n`). -/
 def extractIntFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Option SignedNat)
@@ -397,6 +402,7 @@ def extractIntFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Op
             | some n => .ok (some ⟨true, n + 1⟩)
             | none => .ok none
         | .none => .ok none
+termination_by structural fuel => fuel
 
 /-- Limit-free `BitVec.ofNat w n` extraction using non-delta `whnfCoreFinal`
 plus guarded delta so `BitVec.ofNat` itself is never unfolded. -/
@@ -431,6 +437,7 @@ def extractBvOfNatFinal : Nat → FinalEnv md → Nat → Nat → Expr md → Si
           match unfoldDefinitionFinal ctx w1 with
           | some w2 => extractBvOfNatFinal fuel ctx depth w w2
           | none => .ok none
+termination_by structural fuel => fuel
 
 /-- Limit-free `Char.ofNat n` extraction using non-delta `whnfCoreFinal` plus
 guarded prim/delta so `Char.ofNat` itself is never unfolded. -/
@@ -472,6 +479,7 @@ def extractCharFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (O
             match unfoldDefinitionFinal ctx w1 with
             | some w2 => extractCharFinal fuel ctx depth w2
             | none => .ok none
+termination_by structural fuel => fuel
 
 /-- Limit-free `List Char` folding into a proof-carrying valid UTF-8 byte buffer
 (`Utf8Buf`) for `String.ofList` folding. -/
@@ -532,6 +540,7 @@ def foldCharListFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (
                     match optTl with
                     | none => .ok none
                     | some tlBuf => .ok (some (Utf8Buf.prependChar cp hcp tlBuf))
+termination_by structural fuel => fuel
 
 /-- Limit-free arity-1 non-`Nat` primitive reduction. -/
 def reducePrimUn1Final : Nat → FinalEnv md → Nat → Role → Expr md → SilentM md (Option (Expr md))
@@ -574,6 +583,7 @@ def reducePrimUn1Final : Nat → FinalEnv md → Nat → Role → Expr md → Si
           | none => .ok none
       else .ok none
     else .ok none
+termination_by structural fuel => fuel
 
 /-- Limit-free arity-2 non-`Nat` primitive reduction. -/
 def reducePrimBin2Final : Nat → FinalEnv md → Nat → Role → Expr md → Expr md →
@@ -643,6 +653,7 @@ def reducePrimBin2Final : Nat → FinalEnv md → Nat → Role → Expr md → E
               | some s₂ => .ok (evalStrLitBin2Prim r s₁ s₂)
       else .ok none
     else .ok none
+termination_by structural fuel => fuel
 
 /-- Limit-free arity-3 non-`Nat` primitive reduction (`BitVec.ult`). -/
 def reducePrimTri3Final : Nat → FinalEnv md → Nat → Role → Expr md → Expr md → Expr md →
@@ -674,6 +685,7 @@ def reducePrimTri3Final : Nat → FinalEnv md → Nat → Role → Expr md → E
             else .ok none
       else .ok none
     else .ok none
+termination_by structural fuel => fuel
 
 /-- Limit-free top-level non-`Nat` primitive reduction dispatcher across all 19 ops
 (zero `finalFind?` trie lookups). -/
@@ -685,6 +697,7 @@ def reducePrimFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Op
     | .un1 r a => reducePrimUn1Final fuel ctx depth r a
     | .bin2 r a b => reducePrimBin2Final fuel ctx depth r a b
     | .tri3 r a b c => reducePrimTri3Final fuel ctx depth r a b c
+termination_by structural fuel => fuel
 
 /-- First-order `iotaRec` (at `.verified`, taking pre-validated `IotaRecHead`,
 direct K-major without `whnf`, `slotsNeverFO` O(1) cert skip, single `ctorTyInst`,
@@ -823,6 +836,7 @@ def iotaRecFinal : Nat → FinalEnv md → Nat → IotaRecHead md → SilentM md
                           .ok (some (iotaApplyRhsFO
                             (exprInstLevelParamsFO h.cv.levelParams h.us mr.rule.rhs)
                             (h.args.take h.ruleParams ++ mr.margs.drop mr.rule.ctorParams)))
+termination_by structural fuel => fuel
 
 /-- First-order `majorToCtor` (K rescue, structure-η rescue, `And` rescue) with
 shared `inferIOFinal`/`whnfFinal`/`collectAppSpineAcc` header to stay shallow. -/
@@ -961,6 +975,7 @@ def majorToCtorFinal : Nat → FinalEnv md → Nat → List (RecRule md) → Exp
                             | false => .ok major
               else .ok major
             else .ok major
+termination_by structural fuel => fuel
 
 /-- First-order `structEtaCertWith` (at `.verified`, where `ttChecks = false`). -/
 def structEtaCertWithFinal : Nat → FinalEnv md → Nat → Expr md → Expr md → Expr md →
@@ -1003,6 +1018,7 @@ def structEtaCertWithFinal : Nat → FinalEnv md → Nat → Expr md → Expr md
                       defEqListFinal fuel ctx depth
                         (h.aArgs.drop h.caps.etaParams)
                         (etaProjsFinal ctx h.T h.us' h.wArgs b h.caps.etaFields)
+termination_by structural fuel => fuel
 
 /-- First-order definitional equality core operating on ALREADY-`whnfCoreFinal`'d
 `a'` and `b'`, using merged single-lookup `unfoldInfoFinal` + deferred `applyUnfoldInfo`. -/
@@ -1126,6 +1142,7 @@ def defeqCoreFinal : Nat → FinalEnv md → Nat → Bool → Expr md → Expr m
                             | .ok b₂' => defeqCoreFinal fuel ctx depth false a' b₂'
                           | none =>
                             defeqStuckFinal fuel ctx depth a' b'
+termination_by structural fuel => fuel
 
 /-- Spine-based `whnfCoreFinal`: decomposes application spines once via
 `collectAppSpineAcc`, batches multi-λ β-reduction via `whnfBetaSpineFinal`,
@@ -1143,25 +1160,26 @@ def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr
     | .lit _ => .ok e
     | .letE _ _ _ _ => .error ()
     | .bvar _ => .error ()
-    | .app f a =>
+    | .app _ _ =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
         match whnfCoreFinal fuel ctx k e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        let sp := collectAppSpineAcc f [a]
+        let sp := collectAppSpineRev e
         match sp.fn with
         | .lam _ _ _ =>
+          let args := listRevFast sp.argsRev
           if Nat.beq (bvarBoundFO e) 0 then
-            match runBetaPeelNeverFO sp.fn sp.args with
+            match runBetaPeelNeverFO sp.fn args with
             | .done e' => .ok e'
             | .cont e' =>
               if exprNeedsWhnfCoreFO e' then whnfCoreFinal fuel ctx depth e' else .ok e'
             | .cert lamFn subsRev rest => whnfBetaSpineFinal fuel ctx depth lamFn subsRev rest
-          else whnfBetaSpineFinal fuel ctx depth sp.fn [] sp.args
+          else whnfBetaSpineFinal fuel ctx depth sp.fn [] args
         | .const n us =>
-          match recHeadFinal ctx n us sp.args with
+          match recHeadFinal ctx n us sp.argsRev with
           | none => .ok e
           | some h =>
             match iotaRecFinal fuel ctx depth h with
@@ -1171,15 +1189,15 @@ def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr
               | none => .ok e
               | some r =>
                 let need := h.majorIdx + 1
-                if Nat.beq sp.args.length need then
+                if Nat.beq sp.argsRev.length need then
                   if exprNeedsWhnfCoreFO r then whnfCoreFinal fuel ctx depth r else .ok r
                 else
-                  whnfCoreFinal fuel ctx depth (Expr.mkAppN r (sp.args.drop need))
+                  whnfCoreFinal fuel ctx depth (Expr.mkAppN r ((listRevFast sp.argsRev).drop need))
         | .proj _ _ _ =>
           match whnfCoreFinal fuel ctx depth sp.fn with
           | .error _ => .error ()
           | .ok fn' =>
-            match classifyProjHeadFO fn' sp.args with
+            match classifyProjHeadFO fn' sp.argsRev with
             | .beta lamFn bArgs =>
               if Nat.beq (bvarBoundFO e) 0 then
                 match runBetaPeelNeverFO lamFn bArgs with
@@ -1189,22 +1207,22 @@ def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr
                 | .cert lamFn' subsRev rest =>
                   whnfBetaSpineFinal fuel ctx depth lamFn' subsRev rest
               else whnfBetaSpineFinal fuel ctx depth lamFn [] bArgs
-            | .constSpine n us cArgs =>
-              match recHeadFinal ctx n us cArgs with
-              | none => .ok (Expr.mkAppN fn' sp.args)
+            | .constSpine n us cArgsRev =>
+              match recHeadFinal ctx n us cArgsRev with
+              | none => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
               | some h =>
                 match iotaRecFinal fuel ctx depth h with
                 | .error _ => .error ()
                 | .ok opt =>
                   match opt with
-                  | none => .ok (Expr.mkAppN fn' sp.args)
+                  | none => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
                   | some r =>
                     let need := h.majorIdx + 1
-                    if Nat.beq cArgs.length need then
+                    if Nat.beq cArgsRev.length need then
                       if exprNeedsWhnfCoreFO r then whnfCoreFinal fuel ctx depth r else .ok r
                     else
-                      whnfCoreFinal fuel ctx depth (Expr.mkAppN r (cArgs.drop need))
-            | .stuck => .ok (Expr.mkAppN fn' sp.args)
+                      whnfCoreFinal fuel ctx depth (Expr.mkAppN r ((listRevFast cArgsRev).drop need))
+            | .stuck => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
         | .fvar _ _ => .ok e
         | .sort _ => .ok e
         | .forallE _ _ _ => .ok e
@@ -1235,12 +1253,12 @@ def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr
             match finalFindProj? ctx.trie sn i with
             | none => .ok (.proj sn i e₀)
             | some entry =>
-              let sp := collectAppSpineAcc e' []
+              let sp := collectAppSpineRev e'
               match exprAsConst? sp.fn with
               | none => .ok (.proj sn i e₀)
               | some hd =>
                 if keyEqFO hd.name entry.ctor && i < entry.numFields &&
-                    Nat.beq sp.args.length (entry.numParams + entry.numFields) &&
+                    Nat.beq sp.argsRev.length (entry.numParams + entry.numFields) &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
                     entry.fireOkPure hd.levels then
                   match finalFind? ctx.trie hd.name with
@@ -1257,18 +1275,20 @@ def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr
                             exprInstLevelParamsFO cp.cv.levelParams hd.levels cp.cv.type
                           if slotsNeverFO ctorTyInst ctorArity then .ok true
                           else
-                            iotaCertsSpineFinal fuel ctx depth true ctorTyInst [] sp.args
+                            iotaCertsSpineFinal fuel ctx depth true ctorTyInst []
+                              (listRevFast sp.argsRev)
                       match okicStep with
                       | .error _ => .error ()
                       | .ok okic =>
                         match okic with
                         | true =>
-                          let projOut := sp.args.getD (entry.numParams + i) (.bvar 0)
+                          let projOut := sp.argsRev.getD (entry.numFields - 1 - i) (.bvar 0)
                           if exprNeedsWhnfCoreFO projOut then
                             whnfCoreFinal fuel ctx depth projOut
                           else .ok projOut
                         | false => .ok (.proj sn i e₀)
                 else .ok (.proj sn i e₀)
+termination_by structural fuel => fuel
 
 /-- First-order io-grade type inference (`inferBodyIO` at `.verified`) with
 spine-batched `.app`, telescope-batched `.forallE`/`.lam`, guarded `SubstFast`,
@@ -1353,17 +1373,17 @@ def inferIOFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr 
                     if pwEqFO (Level.zeronessOf vb) mb.pw then
                       .ok (.forallE ty (abstract1FO bt depth 0) mb)
                     else .error ()
-    | .app f a =>
+    | .app _ _ =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
         match inferIOFinal fuel ctx k e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        let sp := collectAppSpineAcc f [a]
+        let sp := collectAppSpineRev e
         match inferIOFinal fuel ctx depth sp.fn with
         | .error _ => .error ()
-        | .ok tf => inferIOAppSpineFinal fuel ctx depth tf [] sp.args
+        | .ok tf => inferIOAppSpineFinal fuel ctx depth tf [] (listRevFast sp.argsRev)
     | .proj sn i pe =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
@@ -1377,18 +1397,19 @@ def inferIOFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr 
           match whnfFinal fuel ctx depth tpe with
           | .error _ => .error ()
           | .ok te =>
-            let sp := collectAppSpineAcc te []
+            let sp := collectAppSpineRev te
             match exprAsConst? sp.fn with
             | none => .error ()
             | some hd =>
               match finalFindProj? ctx.trie hd.name i with
               | some entry =>
-                if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams &&
+                if keyEqFO hd.name sn && Nat.beq sp.argsRev.length entry.numParams &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
                     entry.fireOkPure hd.levels then
-                  liftOptSilent (md := md) (projEntryTypeAtClosedFO? entry hd.levels sp.args pe)
+                  liftOptSilent (md := md) (projEntryTypeAtClosedRevFO? entry hd.levels sp.argsRev pe)
                 else .error ()
               | none => .error ()
+termination_by structural fuel => fuel
 
 /-- First-order `structUnitCert`. -/
 def structUnitCertFinal : Nat → FinalEnv md → Nat → Expr md → Expr md → SilentM md Bool
@@ -1417,6 +1438,7 @@ def structUnitCertFinal : Nat → FinalEnv md → Nat → Expr md → Expr md �
                 | true =>
                   iotaCertsSpineFinal fuel ctx depth false
                     (exprInstLevelParamsFO h.cvT.levelParams h.us' h.cvT.type) [] h.wArgs
+termination_by structural fuel => fuel
 
 /-- First-order `proofIrrel` (unit-like + `Prop`). -/
 def proofIrrelFinal : Nat → FinalEnv md → Nat → Expr md → Expr md → SilentM md Bool
@@ -1459,6 +1481,7 @@ def proofIrrelFinal : Nat → FinalEnv md → Nat → Expr md → Expr md → Si
                         | none => .ok false
                         | some vT => .ok (Level.isAlwaysZero vT)
                 else .ok false
+termination_by structural fuel => fuel
 
 /-- First-order hoisted `propIrrel` with 1-pass `proofFastPairFinal`. -/
 def propIrrelFinal : Nat → FinalEnv md → Nat → Expr md → Expr md → SilentM md Bool
@@ -1494,6 +1517,7 @@ def propIrrelFinal : Nat → FinalEnv md → Nat → Expr md → Expr md → Sil
                       | none => .ok false
                       | some vT => .ok (Level.isAlwaysZero vT)
               else .ok false
+termination_by structural fuel => fuel
 
 /-- First-order `stuckIrrel` (structEta both ways, structUnit, proofIrrel). -/
 def stuckIrrelFinal : Nat → FinalEnv md → Nat → Expr md → Expr md → SilentM md Bool
@@ -1535,6 +1559,7 @@ def stuckIrrelFinal : Nat → FinalEnv md → Nat → Expr md → Expr md → Si
               match okU with
               | true => .ok true
               | false => proofIrrelFinal fuel ctx depth a b
+termination_by structural fuel => fuel
 
 /-- First-order structural / stuck definitional equality step via non-mutual
 `classifyStuckFO` and telescope-batched `defeqTeleFinal`. -/
@@ -1610,6 +1635,7 @@ def defeqStuckFinal : Nat → FinalEnv md → Nat → Expr md → Expr md → Si
         | true => .ok true
         | false => stuckIrrelFinal fuel ctx depth a' b'
     | .irrel => stuckIrrelFinal fuel ctx depth a' b'
+termination_by structural fuel => fuel
 
 /-- First-order `whnf` loop with direct `.constHead` unfolding via
 `unfoldConstHeadFinal`, `isNatRedCandidate` filtering, and closed-subterm
@@ -1652,6 +1678,7 @@ def whnfFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr md)
               match unfoldDefinitionFinal ctx e₁ with
               | some e₂ => whnfFinal fuel ctx depth e₂
               | none => .ok e₁
+termination_by structural fuel => fuel
 
 /-- Delayed-substitution first-order telescope spine certification (`iotaCerts`):
 skips all `instantiate1` work on `.never` slots when `lic = true`. -/
@@ -1681,6 +1708,7 @@ def iotaCertsSpineFinal : Nat → FinalEnv md → Nat → Bool → Expr md →
                   iotaCertsSpineFinal fuel ctx depth lic p.body (arg :: subsRev) rest
                 | false => .ok false
         else .ok false
+termination_by structural fuel => fuel
 
 /-- First-order `structEtaProjCerts`. -/
 def structEtaProjCertsFinal : Nat → FinalEnv md → Nat → Key md → List Level →
@@ -1706,6 +1734,7 @@ def structEtaProjCertsFinal : Nat → FinalEnv md → Nat → Key md → List Le
               | true => structEtaProjCertsFinal fuel ctx depth T us' targs b lpsT rest
               | false => .ok false
           else .ok false
+termination_by structural fuel => fuel
 
 /-- First-order `etaCert` (at `.verified`, validating `pwEqFO m₁.pw m₂.pw`). -/
 def etaCertFinal : Nat → FinalEnv md → Nat → Expr md → Expr md → BinderMeta →
@@ -1735,6 +1764,7 @@ def etaCertFinal : Nat → FinalEnv md → Nat → Expr md → Expr md → Binde
                 | false => .ok false
                 | true =>
                   if pwEqFO m₁.pw p.bmeta.pw then .ok true else .error ()
+termination_by structural fuel => fuel
 
 /-- First-order pairwise definitional equality on expression lists (`defEqList`). -/
 def defEqListFinal : Nat → FinalEnv md → Nat → List (Expr md) → List (Expr md) → SilentM md Bool
@@ -1755,6 +1785,7 @@ def defEqListFinal : Nat → FinalEnv md → Nat → List (Expr md) → List (Ex
           match ok1 with
           | true => defEqListFinal fuel ctx depth as' bs'
           | false => .ok false
+termination_by structural fuel => fuel
 
 /-- First-order definitional equality (`defeqBody` at `.verified`) with
 closed-subterm `depth := 0` rebasing, pre-`whnfCore` 1-pass `proofFastPairFinal`,
@@ -1812,6 +1843,7 @@ def defeqFinal : Nat → FinalEnv md → Nat → Bool → Expr md → Expr md �
               match stepB with
               | .error _ => .error ()
               | .ok b' => defeqCoreFinal fuel ctx depth pi' a' b'
+termination_by structural fuel => fuel
 
 /-- Batched multi-λ β-reduction over a spine: accumulates closed arguments into
 `subsRev` and performs a single `instantiateListClosedFO` once the λ-prefix ends. -/
@@ -1849,6 +1881,7 @@ def whnfBetaSpineFinal : Nat → FinalEnv md → Nat → Expr md → List (Expr 
                   .ok (Expr.mkAppN (instantiateListClosedFO e subsRev 0) (arg :: rest))
         else
           .ok (Expr.mkAppN (instantiateListClosedFO e subsRev 0) (arg :: rest))
+termination_by structural fuel => fuel
 
 /-- Delayed-substitution io-grade application spine inference: skips `.never`
 binders with zero intermediate `instantiate1` or argument checks. -/
@@ -1897,6 +1930,7 @@ def inferIOAppSpineFinal : Nat → FinalEnv md → Nat → Expr md → List (Exp
                       inferIOAppSpineFinal fuel ctx depth p.body [arg] rest
                     | false => .error ()
       else .error ()
+termination_by structural fuel => fuel
 
 /-- Telescope-batched io-grade `∀` sort inference (zero intermediate `instantiate1`). -/
 def inferIOForallTeleFinal : Nat → FinalEnv md → Nat → Expr md → List (Expr md) →
@@ -1931,6 +1965,7 @@ def inferIOForallTeleFinal : Nat → FinalEnv md → Nat → Expr md → List (E
           match exprAsSort? wb with
           | none => .error ()
           | some v => .ok v
+termination_by structural fuel => fuel
 
 /-- Telescope-batched io-grade `λ` inference: zero domain `abstract1` calls and
 one bulk `abstractRangeFO` on the leaf body type. -/
@@ -1974,6 +2009,7 @@ def inferIOLamTeleFinal : Nat → FinalEnv md → Nat → Nat → Expr md → Li
                   if pwEqFO (Level.zeronessOf vb) p.bmeta.pw then
                     .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
                   else .error ()
+termination_by structural fuel => fuel
 
 /-- Telescope-batched definitional equality for consecutive `∀` or `λ` binders
 (one bulk `instantiateListClosedFO` per domain and body). -/
@@ -2006,6 +2042,7 @@ def defeqTeleFinal : Nat → FinalEnv md → Nat → Bool → Expr md → Expr m
       defeqFinal fuel ctx depth true
         (instantiateListClosedFO a fvsRev 0)
         (instantiateListClosedFO b fvsRev 0)
+termination_by structural fuel => fuel
 
 end
 
@@ -2136,17 +2173,17 @@ def inferFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr md
                           if pwEqFO (Level.zeronessOf vb) mb.pw then
                             .ok (.forallE ty (abstract1FO bt depth 0) mb)
                           else .error ()
-    | .app f a =>
+    | .app _ _ =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
         match inferFinal fuel ctx k e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        let sp := collectAppSpineAcc f [a]
+        let sp := collectAppSpineRev e
         match inferFinal fuel ctx depth sp.fn with
         | .error _ => .error ()
-        | .ok tf => inferAppSpineFinal fuel ctx depth tf [] sp.args
+        | .ok tf => inferAppSpineFinal fuel ctx depth tf [] (listRevFast sp.argsRev)
     | .proj sn i pe =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
@@ -2160,18 +2197,19 @@ def inferFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr md
           match whnfFinal fuel ctx depth tpe with
           | .error _ => .error ()
           | .ok te =>
-            let sp := collectAppSpineAcc te []
+            let sp := collectAppSpineRev te
             match exprAsConst? sp.fn with
             | none => .error ()
             | some hd =>
               match finalFindProj? ctx.trie hd.name i with
               | some entry =>
-                if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams &&
+                if keyEqFO hd.name sn && Nat.beq sp.argsRev.length entry.numParams &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
                     entry.fireOkPure hd.levels then
-                  liftOptSilent (md := md) (projEntryTypeAtClosedFO? entry hd.levels sp.args pe)
+                  liftOptSilent (md := md) (projEntryTypeAtClosedRevFO? entry hd.levels sp.argsRev pe)
                 else .error ()
               | none => .error ()
+termination_by structural fuel => fuel
 
 /-- Delayed-substitution full-grade application spine inference. -/
 def inferAppSpineFinal : Nat → FinalEnv md → Nat → Expr md → List (Expr md) →
@@ -2211,6 +2249,7 @@ def inferAppSpineFinal : Nat → FinalEnv md → Nat → Expr md → List (Expr 
                   | true => inferAppSpineFinal fuel ctx depth p.body [arg] rest
                   | false => .error ()
       else .error ()
+termination_by structural fuel => fuel
 
 /-- Telescope-batched full-grade `∀` sort inference. -/
 def inferForallTeleFinal : Nat → FinalEnv md → Nat → Expr md → List (Expr md) →
@@ -2245,6 +2284,7 @@ def inferForallTeleFinal : Nat → FinalEnv md → Nat → Expr md → List (Exp
           match exprAsSort? wb with
           | none => .error ()
           | some v => .ok v
+termination_by structural fuel => fuel
 
 /-- Telescope-batched full-grade `λ` inference: validates every domain sort,
 performs zero domain `abstract1` calls, and runs one bulk `abstractRangeFO` on
@@ -2298,6 +2338,7 @@ def inferLamTeleFinal : Nat → FinalEnv md → Nat → Nat → Expr md → List
                         if pwEqFO (Level.zeronessOf vb) p.bmeta.pw then
                           .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
                         else .error ()
+termination_by structural fuel => fuel
 
 end
 

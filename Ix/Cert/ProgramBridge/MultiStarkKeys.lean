@@ -1,4 +1,5 @@
 import Ix.Cert.ProgramBridge.RootCheck
+import Ix.Cert.ProgramBridge.ShrinkerVk
 import Ix.Cert.MultiStarkSource.Source
 import MultiStark.FunctionGroups
 import MultiStark.Package
@@ -33,8 +34,6 @@ def aggrEntryIndex : ℕ := 0
 abbrev recursionSource : Aiur.Generic.Source Fp := MultiStarkSource.Recursion.source
 /-- The recursive verifier's entry, `MultiStark::verify_multi_stark_proof`. -/
 abbrev recursionEntry : String := MultiStark.recursionEntry
-/-- The callable number of the recursive verifier's entry. -/
-def recursionEntryIndex : ℕ := 0
 
 /-- The functions of a prepared program not declared `inline`. -/
 def notInlineNames (program : Aiur.Generic.Program Fp) : List String :=
