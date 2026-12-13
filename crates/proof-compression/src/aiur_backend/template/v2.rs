@@ -395,6 +395,8 @@ struct GateRowBuild<C: AiurCurve> {
 struct Lowerer<C: AiurCurve> {
   width: usize,
   lanes: usize,
+  /// Chained carry pieces span the lanes their cells need, not a full row.
+  compact_carries: bool,
   functions: usize,
   lins: Vec<Lin<C>>,
   lin_ids: HashMap<Lin<C>, u32>,
@@ -432,12 +434,25 @@ pub fn lower<C: AiurCurve>(
   width: usize,
   functions: usize,
 ) -> Result<Template<C>, String> {
+  lower_with(bodies, width, functions, false)
+}
+
+/// [`lower`], with `compact_carries` as the Lean lowering's `compactCarries`
+/// (`Aiur/Tiling/Lower2.lean`): the chained pieces of a long relation span as
+/// many lanes as their cells need instead of a full row.
+pub fn lower_with<C: AiurCurve>(
+  bodies: &[Body<'_, C>],
+  width: usize,
+  functions: usize,
+  compact_carries: bool,
+) -> Result<Template<C>, String> {
   if width < 8 || !width.is_multiple_of(4) {
     return Err("v2 template width must be a multiple of 4, at least 8".into());
   }
   let mut b = Lowerer {
     width,
     lanes: width / 4,
+    compact_carries,
     functions,
     lins: vec![],
     lin_ids: HashMap::new(),
@@ -855,8 +870,9 @@ impl<C: AiurCurve> Lowerer<C> {
     out
   }
 
-  /// Emit `Σ items + k = 0` as one span, or as full-row spans chained by
-  /// carry slots. Every span holds at most one product, in its first lane.
+  /// Emit `Σ items + k = 0` as one span, or as spans chained by carry slots
+  /// (full-row spans, or with `compact_carries` as many lanes as their cells
+  /// need). Every span holds at most one product, in its first lane.
   fn relation(
     &mut self,
     items: Vec<Item<C>>,
@@ -912,7 +928,12 @@ impl<C: AiurCurve> Lowerer<C> {
       let terms = piece.iter().flat_map(Item::terms).collect();
       let next = self.new_slot(SlotDef::Sum(terms, k));
       piece.push(Item::Linear { c: -CurveScalar::<C>::ONE, s: next });
-      self.span(&piece, k, self.lanes);
+      let lanes = if self.compact_carries {
+        piece.iter().map(Item::cells).sum::<usize>().div_ceil(4).max(1)
+      } else {
+        self.lanes
+      };
+      self.span(&piece, k, lanes);
       *self.stats.entry("carries").or_default() += 1;
       k = CurveScalar::<C>::ZERO;
       carry = Some(next);
@@ -1427,6 +1448,8 @@ pub struct Backend<'c, 'p, 'a, F: AiurField = Bn254> {
   /// Whether padding instances must copy a real instance (a template that
   /// all-zero cells do not satisfy).
   copy_padding: Vec<bool>,
+  /// The templates were lowered with [`lower_with`]'s `compact_carries`.
+  compact_carries: bool,
 }
 
 /// Narrow fixed-column layout for `W` cells and `L = W/4` lanes.
@@ -1480,6 +1503,17 @@ impl<'c, 'p, 'a, F: AiurField> Backend<'c, 'p, 'a, F> {
     plan: &'p TracePlan<'a, F>,
     config: Config,
     graphs: Option<Vec<ConstraintGraph<CurveScalar<F::Curve>>>>,
+  ) -> Result<Self, String> {
+    Self::with_graphs_carries(compiler, plan, config, graphs, false)
+  }
+
+  /// [`Self::with_graphs`], lowering with [`lower_with`]'s `compact_carries`.
+  pub fn with_graphs_carries(
+    compiler: &'c Compiler<'p, 'a, F>,
+    plan: &'p TracePlan<'a, F>,
+    config: Config,
+    graphs: Option<Vec<ConstraintGraph<CurveScalar<F::Curve>>>>,
+    compact_carries: bool,
   ) -> Result<Self, String> {
     let field = F::default();
     let w = config.width;
@@ -1572,7 +1606,8 @@ impl<'c, 'p, 'a, F: AiurField> Backend<'c, 'p, 'a, F> {
             drop: HashSet::new(),
           }],
         };
-        lower(&bodies, w, functions).map_err(|e| format!("{name}: {e}"))
+        lower_with(&bodies, w, functions, compact_carries)
+          .map_err(|e| format!("{name}: {e}"))
       })
       .collect::<Result<Vec<_>, String>>()?;
     for t in &templates {
@@ -1711,6 +1746,7 @@ impl<'c, 'p, 'a, F: AiurField> Backend<'c, 'p, 'a, F> {
       order,
       lean: None,
       copy_padding: vec![],
+      compact_carries,
     };
     b.copy_padding = (0..nf).map(|f| !b.zero_instance_ok(f)).collect();
     Ok(b)

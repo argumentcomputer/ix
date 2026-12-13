@@ -447,6 +447,11 @@ pub struct Options {
   /// The memory budget in GB.
   pub memory_gb: f64,
   pub gpu_lock: bool,
+  /// Native executor for the CompressWrap program. Without one (or when it
+  /// declines the program) the `fri` stage fails unless
+  /// [`stark_verifier::compress_wrap::interpreter_allowed`].
+  pub native_execute: Option<stark_verifier::compress_wrap::ExecuteHook>,
+  pub allow_interpreter: bool,
 }
 
 /// Terminal PLONK verifier metadata captured during the `plonk` stage for
@@ -472,6 +477,8 @@ pub struct Stages {
   pub checks: Checks,
   pub wrap_policy: Mutex<Option<super::compress_gl::WrapPolicy>>,
   pub terminal_meta: Mutex<Option<TerminalMeta>>,
+  pub native_execute: Option<stark_verifier::compress_wrap::ExecuteHook>,
+  pub allow_interpreter: bool,
 }
 
 /// The checks of `run.sh`'s `checks.json`, from the stages' reports.
@@ -537,6 +544,8 @@ impl Stages {
       checks: Checks::default(),
       wrap_policy: Mutex::new(None),
       terminal_meta: Mutex::new(None),
+      native_execute: options.native_execute,
+      allow_interpreter: options.allow_interpreter,
     })
   }
 

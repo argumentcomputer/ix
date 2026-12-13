@@ -1,5 +1,7 @@
-//! Checks that `lake build ix` generated the sources, and compiles the
-//! IxVM and aggregation trace writers with feature `cuda`.
+//! Checks that `lake build ix` generated the sources of every enabled slot,
+//! and compiles the IxVM and aggregation trace writers (and those of the
+//! enabled `ixvm_compiled` and `aggregation_compiled` slots) with feature
+//! `cuda`. The hop slots have native executors only.
 use std::path::Path;
 
 fn main() {
@@ -17,13 +19,31 @@ fn main() {
     "IX_IXVM_COMPILED_DIGEST",
     "IX_IXVM_COMPILED_VK_DIGEST",
     "IX_AGGR_FIXED_IXVM_VK",
+    "IX_AGGR_COMPILED_ARTIFACT",
+    "IX_HOP1_ARTIFACT",
+    "IX_FIXED_HOP2_ARTIFACT",
+    "IX_FIXED_HOP_FINAL_ARTIFACT",
     "IX_CODEGEN_IXVM_A",
   ] {
     println!("cargo:rerun-if-env-changed={var}");
   }
   let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
     .join("../../.lake/build/formal-generated");
-  for name in ["ixvm", "verifier", "aggregation", "aggregation_fixed"] {
+  let feature =
+    |name: &str| std::env::var_os(format!("CARGO_FEATURE_{name}")).is_some();
+  let with_aggregation_compiled = feature("AGGREGATION_COMPILED");
+  let mut names = vec!["ixvm", "verifier", "aggregation", "aggregation_fixed"];
+  for (enabled, slot) in [
+    (with_aggregation_compiled, "aggregation_compiled"),
+    (feature("HOP1"), "hop1"),
+    (feature("FIXED_HOP2"), "fixed_hop2"),
+    (feature("FIXED_HOP_FINAL"), "fixed_hop_final"),
+  ] {
+    if enabled {
+      names.push(slot);
+    }
+  }
+  for name in names {
     let path = directory.join("native").join(format!("{name}.rs"));
     println!("cargo:rerun-if-changed={}", path.display());
     assert!(
@@ -34,7 +54,11 @@ fn main() {
   }
   #[cfg(feature = "cuda")]
   {
-    for tag in ["ixvm", "aggregation", "aggregation_fixed"] {
+    let mut tags = vec!["ixvm", "aggregation", "aggregation_fixed"];
+    if with_aggregation_compiled {
+      tags.push("aggregation_compiled");
+    }
+    for tag in tags {
       let cuda = directory.join("cuda").join(tag);
       assert!(
         cuda.is_dir(),

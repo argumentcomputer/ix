@@ -5,6 +5,10 @@
 //! `stark-verifier-native prove PACKAGE INPUT`, with a package exported with
 //! its circuits (`stark-export export-trace`), also proves both records under
 //! one plan and requires identical proof bytes.
+//! `prove-native PACKAGE INPUT ROOT_DIR [OPTIONS_JSON]` executes the generated
+//! kernel and exports its verified proof, key, and claims for the next hop.
+//! `plan-native PACKAGE INPUT PLAN_JSON [OPTIONS_JSON]` executes and sizes the
+//! same trace before committing prover memory.
 //!
 //! `stark-verifier-native advice PACKAGE INPUT` binds the invocation through
 //! the reference field-element arenas and through compact advice, requires
@@ -17,12 +21,24 @@
 use aiur::field::FieldBackend;
 use aiur::native::Kernel;
 use aiur::native::record_diff;
+#[cfg(feature = "generated")]
 use formal_generated::{Aggregation, Verifier};
 use multi_stark::types::Val;
 use std::{error::Error, time::Instant};
 
 fn load(path: &str) -> Result<aiur::artifact::Package, String> {
   Ok(aiur::artifact::Package::load(std::path::Path::new(path))?.0)
+}
+
+fn checked_for_execution(
+  path: &str,
+) -> Result<aiur::bytecode::CheckedProgram<Field>, String> {
+  let package = load(path)?;
+  let mut program = package.program.check_field::<Val>()?;
+  if let Some(trace) = &package.trace {
+    program.track_depth(trace)?;
+  }
+  Ok(program)
 }
 
 fn median(mut samples: Vec<f64>) -> f64 {
@@ -41,32 +57,54 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
   }
   if cli.get(1).map(String::as_str) == Some("prove") && cli.len() == 4 {
-    return prove(&cli[2], &cli[3]);
+    return prove(&cli[2], &cli[3], ProofCommand::Compare, None);
+  }
+  if (5..=6).contains(&cli.len()) {
+    match cli[1].as_str() {
+      "prove-native" => {
+        return prove(
+          &cli[2],
+          &cli[3],
+          ProofCommand::Prove(&cli[4]),
+          cli.get(5),
+        );
+      },
+      "plan-native" => {
+        return prove(
+          &cli[2],
+          &cli[3],
+          ProofCommand::Plan(&cli[4]),
+          cli.get(5),
+        );
+      },
+      _ => (),
+    }
   }
   if cli.get(1).map(String::as_str) == Some("advice") && cli.len() == 4 {
     return advice(&cli[2], &cli[3]);
   }
-  if cli.get(1).map(String::as_str) != Some("compare") || cli.len() < 4 {
+  if cli.get(1).map(String::as_str) != Some("compare")
+    || !(4..=5).contains(&cli.len())
+  {
     return Err(
       "usage: stark-verifier-native compare PACKAGE INPUT [RUNS] | \
+       prove PACKAGE INPUT | prove-native PACKAGE INPUT ROOT_DIR [OPTIONS_JSON] | \
+       plan-native PACKAGE INPUT PLAN_JSON [OPTIONS_JSON] | \
        advice PACKAGE INPUT | fixture DIR LOG_ROWS WIDTH QUERIES"
         .into(),
     );
   }
   let runs: usize = cli.get(4).map_or(Ok(3), |s| s.parse())?;
-  let package = load(&cli[2])?;
-  let program = package.program.check_field::<Val>()?;
+  if runs == 0 {
+    return Err("compare needs at least one run".into());
+  }
+  let program = checked_for_execution(&cli[2])?;
   let invocation =
     stark_verifier::Invocation::load(std::path::Path::new(&cli[3]))?;
   let args = program.field().decode(&invocation.args)?;
   let hints = stark_verifier::prepare(&program, &invocation.streams)?;
-  let run = if invocation.entry == "MultiStark::ix_aggr" {
-    compare::<Aggregation>
-  } else {
-    compare::<Verifier>
-  };
   let (reference, interpreted, generated) =
-    run(&hints, &invocation.entry, &args, runs)?;
+    compare(&hints, &invocation.entry, &args, runs)?;
   let (queries, cells, instructions, table_calls, function_calls) = reference;
   let (i, n) = (median(interpreted), median(generated));
   println!(
@@ -80,13 +118,52 @@ fn main() -> Result<(), Box<dyn Error>> {
 type Hints<'a> = aiur::hints::PreparedHints<'a, aiur::field::NativeField<Val>>;
 type Timings = ((usize, usize, u64, u64, u64), Vec<f64>, Vec<f64>);
 
-fn compare<K: Kernel>(
+type NativeRun<'a> = Box<
+  dyn Fn(&str, Vec<Val>) -> Result<aiur::Execution<Field>, aiur::ExecutionError>
+    + 'a,
+>;
+
+/// Bind once so the measured execution time excludes hint setup and map validation.
+fn native_executor<'a>(hints: &'a Hints<'_>) -> Result<NativeRun<'a>, String> {
+  fn bind<'a, K: Kernel + 'static>(
+    hints: &'a Hints<'_>,
+  ) -> Result<NativeRun<'a>, String> {
+    let native = hints.bind_native::<K>()?;
+    Ok(Box::new(move |entry, args| native.execute(entry, args)))
+  }
+  let fingerprint = hints.program().native_fingerprint();
+  match fingerprint {
+    #[cfg(feature = "hop1")]
+    formal_generated_hops::Hop1::FINGERPRINT => {
+      bind::<formal_generated_hops::Hop1>(hints)
+    },
+    #[cfg(feature = "fixed-hop2")]
+    formal_generated_hops::FixedHop2::FINGERPRINT => {
+      bind::<formal_generated_hops::FixedHop2>(hints)
+    },
+    #[cfg(feature = "fixed-hop-final")]
+    formal_generated_hops::FixedHopFinal::FINGERPRINT => {
+      bind::<formal_generated_hops::FixedHopFinal>(hints)
+    },
+    #[cfg(feature = "aggregation-compiled")]
+    formal_generated_aggregation::AggregationCompiled::FINGERPRINT => {
+      bind::<formal_generated_aggregation::AggregationCompiled>(hints)
+    },
+    #[cfg(feature = "generated")]
+    Aggregation::FINGERPRINT => bind::<Aggregation>(hints),
+    #[cfg(feature = "generated")]
+    Verifier::FINGERPRINT => bind::<Verifier>(hints),
+    _ => Err(format!("no linked native kernel for {fingerprint}")),
+  }
+}
+
+fn compare(
   hints: &Hints<'_>,
   entry: &str,
   args: &[Val],
   runs: usize,
 ) -> Result<Timings, Box<dyn Error>> {
-  let native = hints.bind_native::<K>()?;
+  let native = native_executor(hints)?;
   let mut interpreted = vec![];
   let mut generated = vec![];
   let mut reference = None;
@@ -95,7 +172,7 @@ fn compare<K: Kernel>(
     let a = hints.execute(entry, args.to_vec())?;
     interpreted.push(start.elapsed().as_secs_f64());
     let start = Instant::now();
-    let b = native.execute(entry, args.to_vec())?;
+    let b = native(entry, args.to_vec())?;
     generated.push(start.elapsed().as_secs_f64());
     record_diff(&a, &b)?;
     let functions = hints.program().program().functions.len();
@@ -194,36 +271,89 @@ fn fixture(
   Ok(())
 }
 
-fn prove(package: &str, input: &str) -> Result<(), Box<dyn Error>> {
+enum ProofCommand<'a> {
+  Compare,
+  Plan(&'a str),
+  Prove(&'a str),
+}
+
+fn prove(
+  package: &str,
+  input: &str,
+  command: ProofCommand<'_>,
+  options_file: Option<&String>,
+) -> Result<(), Box<dyn Error>> {
   use aiur::trace::{
     TracePlan,
     stark::{Backend, Parameters, planning::Options},
   };
-  let (program, trace) = load(package)?.traced()?;
+  if let ProofCommand::Prove(root) = command
+    && std::path::Path::new(root).try_exists()?
+  {
+    return Err(format!("native proof output already exists: {root}").into());
+  }
+  let (package, artifact_digest) =
+    aiur::artifact::Package::load(std::path::Path::new(package))?;
+  let (program, trace) = package.traced()?;
   let mut program = program.check_field::<Val>()?;
   program.track_depth(&trace)?;
   let plan = TracePlan::new(&program, trace)?;
-  let backend =
-    Backend::for_batch_on_device(&plan, Parameters::default(), None)?;
+  let options = Options::read(options_file, None, None)?;
+  let mut backend = if matches!(command, ProofCommand::Plan(_)) {
+    Backend::for_planning(&plan, Parameters::default(), options.device)?
+  } else {
+    Backend::for_batch_on_device(&plan, Parameters::default(), options.device)?
+  };
+  backend.set_host_ram_limit_bytes(options.max_ram_bytes);
   let invocation =
     stark_verifier::Invocation::load(std::path::Path::new(input))?;
   let entry = invocation.entry.as_str();
   let args = program.field().decode(&invocation.args)?;
   let hints = stark_verifier::prepare(&program, &invocation.streams)?;
-  let interpreted = hints.execute(entry, args.clone())?;
-  let generated = if entry == "MultiStark::ix_aggr" {
-    hints.bind_native::<Aggregation>()?.execute(entry, args.clone())?
+  drop(invocation.streams);
+  let native = native_executor(&hints)?;
+  let start = Instant::now();
+  let generated = native(entry, args.clone())?;
+  drop(native);
+  eprintln!(
+    "native execution {entry} package={artifact_digest} fp={} in {:.3}s ({} queries, {} ROM cells)",
+    program.native_fingerprint(),
+    start.elapsed().as_secs_f64(),
+    generated.queries.len(),
+    generated.memory.len(),
+  );
+  let interpreted = if matches!(command, ProofCommand::Compare) {
+    let interpreted = hints.execute(entry, args.clone())?;
+    record_diff(&interpreted, &generated)?;
+    Some(interpreted)
   } else {
-    hints.bind_native::<Verifier>()?.execute(entry, args.clone())?
+    None
   };
-  record_diff(&interpreted, &generated)?;
+  drop(hints);
   // One plan for both: it depends on resident memory as well as the record.
-  let batch = backend.plan_batch(&interpreted, &Options::default())?;
+  let batch = backend.plan_batch(&generated, &options)?;
+  eprintln!(
+    "plan: {} shards, {} stage-one cells, estimated generation/proving peaks {}/{} bytes, host budget {} bytes, fits={}",
+    batch.shards,
+    batch.stage1_cells,
+    batch.generation_peak_bytes,
+    batch.proving_peak_bytes,
+    batch.budget_bytes,
+    batch.fits
+  );
+  if let ProofCommand::Plan(file) = command {
+    std::fs::write(file, serde_json::to_vec_pretty(&batch)?)?;
+    println!(
+      "native execution planned: {} shards, fits={}, plan={file}",
+      batch.shards, batch.fits
+    );
+    return Ok(());
+  }
   if !batch.fits {
-    return Err("the proving plan does not fit the default budget".into());
+    return Err("the proving plan does not fit the selected budget".into());
   }
   let mut proofs = vec![];
-  for record in [&interpreted, &generated] {
+  for record in interpreted.iter().chain([&generated]) {
     let start = Instant::now();
     let layout = batch
       .layout
@@ -240,6 +370,27 @@ fn prove(package: &str, input: &str) -> Result<(), Box<dyn Error>> {
     backend.verify_batch(entry, &args, &[], &proof)?;
     proofs.push((proof.to_bytes()?, start.elapsed().as_secs_f64()));
   }
+  if let ProofCommand::Prove(output) = command {
+    let (proof, seconds) = &proofs[0];
+    let root = std::path::Path::new(output);
+    std::fs::create_dir(root)?;
+    let claim = backend.claim(entry, &args, &[])?;
+    let key = backend.verifying_key_bytes()?;
+    let vk_digest = aiur::artifact::Digest::of(&key);
+    std::fs::write(root.join("root-vk.bin"), key)?;
+    std::fs::write(
+      root.join("root-claims.bin"),
+      stark_verifier::claims_bytes(&[claim]),
+    )?;
+    std::fs::write(root.join("root-proof.bin"), proof)?;
+    std::fs::write(root.join("plan.json"), serde_json::to_vec_pretty(&batch)?)?;
+    println!(
+      "verified native proof ({} protocol bytes, {} trace shards, vk={vk_digest}) in {seconds:.2}s",
+      proof.len(),
+      batch.shards
+    );
+    return Ok(());
+  }
   if proofs[0].0 != proofs[1].0 {
     return Err("proofs from the two records differ".into());
   }
@@ -255,8 +406,7 @@ fn prove(package: &str, input: &str) -> Result<(), Box<dyn Error>> {
 
 fn advice(package: &str, input: &str) -> Result<(), Box<dyn Error>> {
   use aiur::{library::advice::Advice, native::outcome_diff};
-  let package = load(package)?;
-  let program = package.program.check_field::<Val>()?;
+  let program = checked_for_execution(package)?;
   let start = Instant::now();
   let invocation =
     stark_verifier::Invocation::load(std::path::Path::new(input))?;
@@ -300,11 +450,7 @@ fn advice(package: &str, input: &str) -> Result<(), Box<dyn Error>> {
   drop(reference);
   outcome_diff(&expected, &compact.execute(entry, args.clone()))
     .map_err(|e| format!("compact interpreter: {e}"))?;
-  let native = if entry == "MultiStark::ix_aggr" {
-    compact.bind_native::<Aggregation>()?.execute(entry, args)
-  } else {
-    compact.bind_native::<Verifier>()?.execute(entry, args)
-  };
+  let native = native_executor(&compact)?(entry, args);
   outcome_diff(&expected, &native)
     .map_err(|e| format!("compact native: {e}"))?;
   match &expected {

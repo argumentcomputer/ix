@@ -450,10 +450,27 @@ fn bind_and_run(
       );
       if use_fast_demand {
         let t_demand = Instant::now();
-        let (demand_rec, _demand_ran) =
-          run_demand(program, &bound_eager, locator.demand_plan())
-            .map_err(|e| format!("fast demand execution failed: {e}"))?;
+        let demanded = run_demand(program, &bound_eager, locator.demand_plan());
         let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+        // The demand pass is an untrusted pre-pass that only narrows the
+        // second pass's scope; when it fails (for example on its frame depth
+        // limit) the claim's verdict comes from sound eager execution.
+        let (demand_rec, _demand_ran) = match demanded {
+          Ok(r) => r,
+          Err(e) => {
+            eprintln!(
+              "[ix-prover] fast demand pass failed after {demand_exec_ms:.1}ms ({e}); running eager execution"
+            );
+            let (eager_rec, eager_ran) = run(program, &bound_eager)?;
+            return Ok(ExecutedRequest {
+              entry: bound_eager.entry,
+              args: bound_eager.args,
+              report: bound_eager.report,
+              record: eager_rec,
+              ran: eager_ran,
+            });
+          },
+        };
         if !demand_rec.output.is_empty() {
           // Never hand a DemandExecution to callers expecting a sound Execution:
           // run the sound eager execution directly to return its exact record.

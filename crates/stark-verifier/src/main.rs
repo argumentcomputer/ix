@@ -301,10 +301,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
     return Ok(());
   }
-  let invocation = stark_verifier::Invocation::load(
+  let mut invocation = stark_verifier::Invocation::load(
     cli.get(3).ok_or("missing invocation")?.as_ref(),
   )?;
-  if ![
+  // A specialised aggregation pair entry reads the same keyed streams as
+  // `MultiStark::ix_aggr`; `STARK_VERIFIER_PAIR_ENTRY` retargets an ordinary
+  // aggregation invocation to one.
+  if let Ok(entry) = std::env::var("STARK_VERIFIER_PAIR_ENTRY")
+    && invocation.entry == "MultiStark::ix_aggr"
+    && entry.starts_with("MultiStark::ix_aggr_pair_")
+  {
+    invocation.entry = entry;
+  }
+  if std::env::var_os("STARK_VERIFIER_LIST_STREAMS").is_some() {
+    for s in &invocation.streams.0 {
+      eprintln!("stream channel {} key {:?}: {} values", s.channel, s.key, s.values.len());
+    }
+  }
+  if !(invocation.entry.starts_with("MultiStark::ix_aggr_pair_")
+    || [
     "MultiStark::verify_multi_stark_proof",
     "MultiStark::ix_aggr",
     stark_verifier::aggregation::RANGE_LEAF_ENTRY,
@@ -312,7 +327,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     stark_verifier::aggregation::WRAP_AGGREGATE_ENTRY,
     stark_verifier::compress_wrap::ENTRY,
   ]
-  .contains(&invocation.entry.as_str())
+  .contains(&invocation.entry.as_str()))
     || invocation.args.len() != 16
   {
     return Err(
@@ -335,10 +350,10 @@ fn main() -> Result<(), Box<dyn Error>> {
   }
   let options = Options::read(cli.get(7), cli.get(5), cli.get(6))?;
   let before_setup = aiur::trace::stark::planning::resident_memory();
-  let trace_plan = if mode == "execute" || mode == "test" {
-    None
+  let (trace_plan, trace) = if mode == "execute" || mode == "test" {
+    (None, Some(trace))
   } else {
-    Some(TracePlan::new(&program, trace)?)
+    (Some(TracePlan::new(&program, trace)?), None)
   };
   let backend = trace_plan
     .as_ref()
@@ -390,6 +405,59 @@ fn main() -> Result<(), Box<dyn Error>> {
     record.instructions
   );
   if mode == "execute" {
+    // `STARK_VERIFIER_PROFILE=OUT.json`: the record's rows per function and
+    // the planner's padded rows and stage-one cells per circuit.
+    if let Some(out) = std::env::var_os("STARK_VERIFIER_PROFILE") {
+      let mut function_rows =
+        std::collections::BTreeMap::<usize, usize>::new();
+      for key in record.queries.keys() {
+        *function_rows.entry(key.function).or_default() += 1;
+      }
+      let functions: Vec<_> = function_rows
+        .iter()
+        .map(|(&id, &rows)| {
+          serde_json::json!({"name": program.callable_name(id), "rows": rows})
+        })
+        .collect();
+      // Peak RSS of execution alone, before planning allocates anything.
+      let execute_hwm_kb = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+          status.lines().find_map(|line| {
+            line.strip_prefix("VmHWM:")?.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()
+          })
+        });
+      let storage = record.storage_usage();
+      let rom_widths: Vec<_> = record.memory.width_counts().collect();
+      let plan =
+        TracePlan::new(&program, trace.ok_or("execute keeps its trace")?)?;
+      let backend = Backend::for_planning(&plan, Parameters::default(), None)?;
+      let batch = backend.plan_batch(&record, &Options::default())?;
+      let statistics = backend.statistics();
+      let circuits: Vec<_> = batch
+        .population
+        .iter()
+        .zip(&statistics)
+        .map(|(p, s)| {
+          serde_json::json!({"name": p.circuit, "real_rows": p.real_rows,
+            "padded_rows": p.padded_rows, "stage1_cells": p.stage1_cells,
+            "stage1_width": s.stage1_width, "stage2_width": s.stage2_width,
+            "preprocessed_width": s.preprocessed_width})
+        })
+        .collect();
+      let stage1_cells: u64 =
+        batch.population.iter().map(|p| p.stage1_cells).sum();
+      write_json(
+        Path::new(&out),
+        &serde_json::json!({"execute_seconds": execute,
+          "instructions": record.instructions, "queries": record.queries.len(),
+          "circuits_total": statistics.len(),
+          "active_circuits": batch.population.iter().filter(|p| p.padded_rows > 0).count(),
+          "stage1_cells": stage1_cells, "shards": batch.shards,
+          "execute_hwm_kb": execute_hwm_kb, "storage": storage, "rom_widths": rom_widths,
+          "circuits": circuits, "functions": functions}),
+      )?;
+    }
     return Ok(());
   }
   if mode == "test" {

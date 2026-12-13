@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     return Ok(());
   }
   let [manifest_path, pin, root_dir, out, ..] = args.as_slice() else {
-    return Err("usage: aiur_stages MANIFEST MANIFEST_BLAKE3 ROOT_DIR OUT_DIR --wide-export EXE --tiling-export EXE [--cache DIR] [--memory-gb N] [--no-gpu-lock]".into());
+    return Err("usage: aiur_stages MANIFEST MANIFEST_BLAKE3 ROOT_DIR OUT_DIR --wide-export EXE --tiling-export EXE [--cache DIR] [--memory-gb N] [--no-gpu-lock] [--allow-interpreter]".into());
   };
   let manifest_path = std::path::absolute(manifest_path)?;
   let base = manifest_path.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -63,6 +63,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     out: out.into(),
     memory_gb,
     gpu_lock: !args.iter().any(|a| a == "--no-gpu-lock"),
+    native_execute: None,
+    allow_interpreter: args.iter().any(|a| a == "--allow-interpreter"),
   };
   let stages = Stages::open(manifest, exports, &options)?;
   let (_, summary) = stages.run()?;

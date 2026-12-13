@@ -1,0 +1,27 @@
+{
+  "format": "ix-tiling-v2-input-2",
+  "artifact": "../../../../aiur/tests/fixtures/fixed-tables-key.ixa",
+  "artifact_blake3": "2bfc58fcbd758b8b554265530f728d1ae52d4acabddde0ef7c0d737be38ccf28",
+  "entry": "root",
+  "width": 16,
+  "shards": 1,
+  "circuits": [
+    {
+      "chip": "root",
+      "cap": 1
+    }
+  ],
+  "wide": [
+    {
+      "chip": "leaf",
+      "cap": 1
+    }
+  ],
+  "rom": [
+    [
+      1,
+      4
+    ]
+  ],
+  "compact_carries": true
+}

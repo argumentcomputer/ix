@@ -74,7 +74,11 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
   stage.reserve(2);
   let input = &stage.stages.root;
   let started = Instant::now();
-  let execution = wrapper.execute(input)?;
+  let execution = wrapper.execute_allowing(
+    input,
+    stage.stages.native_execute,
+    stage.stages.allow_interpreter,
+  )?;
   let execution_seconds = started.elapsed().as_secs_f64();
   let started = Instant::now();
   let admission = wrapper.admit(&execution, &config.layout)?;

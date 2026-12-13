@@ -295,6 +295,20 @@ impl<B: FieldBackend> AdviceBuilder<B> {
 }
 
 impl<B: FieldBackend> Advice<B> {
+  /// A single byte stream can transfer its allocation directly into the advice arena.
+  pub fn from_byte_stream(
+    field: B,
+    channel: u64,
+    key: &[u64],
+    bytes: Vec<u8>,
+  ) -> Result<Self, String> {
+    let mut builder = AdviceBuilder::new(field)?;
+    let length = bytes.len();
+    *builder.arena(channel, key)? = Arena::Bytes(bytes);
+    builder.record(channel, key, 0, length);
+    Ok(builder.finish())
+  }
+
   /// Builds advice from typed entries in submission order.
   pub fn from_entries<'a>(
     field: B,

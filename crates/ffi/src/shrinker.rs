@@ -21,10 +21,12 @@ use stark_shrinker::{
   derive_tiling2_chain_artifacts,
   envelope::{ENTRYPOINT, ShrinkMode},
   read_package, shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
-  shrink_aiur_nhop_tiling2, verify_aiur_tiling2_pinned_inputs,
-  verify_aiur_with_package_inputs,
+  shrink_aiur_nhop_tiling2, tiling2_intermediate_hop_key,
+  verify_aiur_tiling2_pinned_inputs, verify_aiur_with_package_inputs,
 };
-use stark_verifier::compress_wrap::{LayoutConfig, Statement, WideExporter};
+use stark_verifier::compress_wrap::{
+  LayoutConfig, Statement, WideExporter, interpreter_allowed,
+};
 use std::path::{Path, PathBuf};
 
 fn parse_digest32(
@@ -232,6 +234,7 @@ extern "C" fn rs_stark_shrinker_shrink_aiur(
       native_execute: Some(stark_shrinker::NativeExecuteHook(
         ix_prover::try_execute_native,
       )),
+      allow_interpreter: interpreter_allowed(),
       ..AiurShrinkerOptions::default()
     };
     if !spill_str.is_empty() {
@@ -550,6 +553,36 @@ fn read_bundle_bytes(
   })
 }
 
+/// The certified fixed-hop source checks CertiFRI's one-claim Aiur profile.
+/// Every row of the predecessor's public request becomes a separate claim.
+#[unsafe(no_mangle)]
+extern "C" fn rs_stark_shrinker_check_fixed_predecessor_layout(
+  layout: LeanString<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  #[derive(serde::Deserialize)]
+  struct PublicRequest {
+    request: Vec<serde::de::IgnoredAny>,
+  }
+  let path = layout.to_string();
+  let result = (|| -> Result<(), String> {
+    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+    let header: PublicRequest =
+      serde_json::from_reader(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
+    let rows = header.request.len();
+    if rows != 1 {
+      return Err(format!(
+        "the layout emits {rows} public claim rows. A certified FixedHop predecessor needs one. \
+         Export a layout wide enough for the whole public request (W20 for the 16-word entry)."
+      ));
+    }
+    Ok(())
+  })();
+  match result {
+    Ok(()) => LeanIOResult::ok(LeanOwned::box_usize(0)),
+    Err(err) => LeanIOResult::error_string(&format!("fixed-hop predecessor {path}: {err}")),
+  }
+}
+
 fn read_bundle_package(
   dir: &Path,
   label: &str,
@@ -759,6 +792,7 @@ extern "C" fn rs_stark_shrinker_shrink_aiur_tiling2(
       native_execute: Some(stark_shrinker::NativeExecuteHook(
         ix_prover::try_execute_native,
       )),
+      allow_interpreter: interpreter_allowed(),
       ..AiurShrinkerOptions::default()
     };
     if !spill_str.is_empty() {
@@ -798,6 +832,45 @@ extern "C" fn rs_stark_shrinker_shrink_aiur_tiling2(
   })();
   match result {
     Ok(bytes) => LeanIOResult::ok(LeanByteArray::from_bytes(bytes.as_slice())),
+    Err(err) => LeanIOResult::error_string(&err),
+  }
+}
+
+/// Write, for each intermediate hop `i` (from 1) of a `tiling2` bundle
+/// directory, its verifying key to `out_dir/hop<i>.vk` and the fixed traces the
+/// key commits to (`fixed_trace_bytes`) to `out_dir/hop<i>.fixed.bin`. Returns
+/// one line per hop: `<i> <package blake3 hex> <vk blake3 hex>`.
+#[unsafe(no_mangle)]
+extern "C" fn rs_stark_shrinker_tiling2_hop_keys(
+  bundle_dir: LeanString<LeanBorrowed<'_>>,
+  out_dir: LeanString<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  let result = (|| -> Result<String, String> {
+    let bundle = LoadedTiling2Bundle::load(Path::new(&bundle_dir.to_string()))?;
+    let out_path = PathBuf::from(out_dir.to_string());
+    std::fs::create_dir_all(&out_path)
+      .map_err(|e| format!("create {}: {e}", out_path.display()))?;
+    let (inter_specs, _) = bundle.specs();
+    let options = AiurShrinkerOptions::default();
+    let mut lines = String::new();
+    for (i, spec) in inter_specs.iter().enumerate() {
+      let hop = i + 1;
+      let fixed = std::fs::File::create(out_path.join(format!("hop{hop}.fixed.bin")))
+        .map_err(|e| format!("create hop{hop}.fixed.bin: {e}"))?;
+      let key = tiling2_intermediate_hop_key(spec, &options, std::io::BufWriter::new(fixed))
+        .map_err(|e| format!("hop {hop}: {e}"))?;
+      std::fs::write(out_path.join(format!("hop{hop}.vk")), &key)
+        .map_err(|e| format!("write hop{hop}.vk: {e}"))?;
+      lines.push_str(&format!(
+        "{hop} {} {}\n",
+        blake3::hash(spec.package).to_hex(),
+        blake3::hash(&key).to_hex()
+      ));
+    }
+    Ok(lines)
+  })();
+  match result {
+    Ok(lines) => LeanIOResult::ok(LeanString::new(&lines)),
     Err(err) => LeanIOResult::error_string(&err),
   }
 }

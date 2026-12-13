@@ -1,0 +1,20 @@
+[package]
+name = "formal-generated-hops"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "../formal-generated/kernel-path.rs"
+description = "Generated Rust kernels for pinned compression hops"
+
+[features]
+hop1 = []
+fixed-hop2 = []
+fixed-hop-final = []
+isolated-kernels = []
+
+[dependencies]
+aiur = { path = "../aiur", features = ["native"] }
+multi-stark = { workspace = true }
+
+[lints]
+workspace = true

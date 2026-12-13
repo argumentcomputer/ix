@@ -39,6 +39,14 @@ compiled-trace = ["cuda", "native", "formal-generated/cuda", "ixvm/compiled-trac
 # (crates/formal-generated). An executor runs jobs only for a program with
 # exactly its fingerprint; other programs use the interpreter.
 native = ["dep:formal-generated", "formal-generated/executors", "aiur/native"]
+# Optional native executor (and with `compiled-trace` CUDA trace bundle) for
+# the IxCC-compiled aggregation program beside hand-written aggregation.
+aggregation-compiled = ["native", "formal-generated/aggregation-compiled"]
+# Optional native executors for the recursion hops.
+hop1 = ["native", "formal-generated/hop1"]
+fixed-hop2 = ["native", "formal-generated/fixed-hop2"]
+fixed-hop-final = ["native", "formal-generated/fixed-hop-final"]
+hops = ["hop1", "fixed-hop2", "fixed-hop-final"]
 
 [lints]
 workspace = true

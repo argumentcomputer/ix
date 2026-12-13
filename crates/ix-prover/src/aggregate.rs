@@ -41,7 +41,7 @@ use aiur::{
   artifact::Digest,
   field::FieldBackend,
   hints::HintChannels,
-  library::advice::AdviceBuilder,
+  library::advice::{Advice, AdviceBuilder},
   trace::stark::{
     BatchProof, ShardFeed, fri_parameter_bytes, planning,
     streaming::HostPrepared,
@@ -1830,6 +1830,55 @@ fn execute_bound_on(
   Ok((args, record))
 }
 
+/// Whether `aggr` is an IxCC-compiled aggregation program (`ixcc-aiur
+/// --aggr-envelope-entry`). Its `MultiStark::ix_aggr` takes the same sixteen
+/// public words as the hand-written one but reads its whole private witness as
+/// one version-1 envelope on channel 0, key 0.
+pub fn is_compiled_aggregation(aggr: &System) -> bool {
+  aggr
+    .program()
+    .checked()
+    .program()
+    .functions
+    .iter()
+    .any(|f| f.name.ends_with("_aggregation_envelope_input"))
+}
+
+/// The keyed-stream invocation of `ix_aggr` over `streams`.
+fn ordinary_invocation(
+  streams: &Streams<'_>,
+  args: &[u64],
+) -> stark_verifier::Invocation {
+  let streams = streams
+    .entries()
+    .iter()
+    .map(|(channel, key, payload)| aiur::library::io::Stream {
+      channel: *channel,
+      key: key.clone(),
+      values: payload.iter().map(|&b| u64::from(b)).collect(),
+    })
+    .collect();
+  stark_verifier::Invocation {
+    entry: AGGR_ENTRY.to_owned(),
+    args: args.to_vec(),
+    streams: aiur::library::io::Streams(streams),
+  }
+}
+
+/// Store `invocation` as the next `aggr-<n>.ixi` under `dir`.
+fn dump_invocation(
+  dir: &Path,
+  invocation: &stark_verifier::Invocation,
+) -> Result<(), String> {
+  static NEXT: AtomicUsize = AtomicUsize::new(0);
+  std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+  let n = NEXT.fetch_add(1, Ordering::Relaxed);
+  let path = dir.join(format!("aggr-{}-{n}.ixi", std::process::id()));
+  invocation.store(&path)?;
+  eprintln!("[lanes] dumped aggregation invocation to {}", path.display());
+  Ok(())
+}
+
 fn execute_aggr_streams(
   aggr: &System,
   streams: &Streams<'_>,
@@ -1837,11 +1886,23 @@ fn execute_aggr_streams(
   reservation: &RecordReservation,
 ) -> Result<(Vec<Element>, Execution<Field>), PrepareFailure> {
   let program = aggr.program().checked();
-  let mut builder = AdviceBuilder::new(program.field())?;
-  for (channel, key, payload) in streams.entries() {
-    builder.push_bytes(*channel, key, payload)?;
+  if let Some(dir) = std::env::var_os("IX_AGGR_DUMP_DIR") {
+    dump_invocation(Path::new(&dir), &ordinary_invocation(streams, args))?;
   }
-  let advice = builder.finish();
+  let advice = if is_compiled_aggregation(aggr) {
+    let entries = streams.entries().iter().map(|(channel, key, payload)| {
+      (*channel, key.as_slice(), payload.as_ref())
+    });
+    let envelope =
+      stark_verifier::aggregation::envelope::project_bytes(args, entries)?;
+    Advice::from_byte_stream(program.field(), 0, &[0], envelope)?
+  } else {
+    let mut builder = AdviceBuilder::new(program.field())?;
+    for (channel, key, payload) in streams.entries() {
+      builder.push_bytes(*channel, key, payload)?;
+    }
+    builder.finish()
+  };
   reservation.reserve(advice.retained_bytes().total()).map_err(resource)?;
   let bound = bind_advice(
     program,
@@ -2714,6 +2775,18 @@ impl Backend for Formal {
           drop(advice);
           reservation.release(charged);
           return Err("verifier returned a value".into());
+        }
+        // Index sizes of this claim's record, for `AIUR_INDEX_SIZES` on a later run of the
+        // same claim; the execution itself is unaffected.
+        if let Some(dir) = std::env::var_os("AIUR_INDEX_SIZES_OUT_DIR") {
+          let tag = blake3::hash(&expected.commit().1).to_hex();
+          let path = Path::new(&dir).join(format!("claim-{tag}.sizes"));
+          if let Err(e) = std::fs::write(&path, eager_record.index_sizes()) {
+            eprintln!(
+              "[lanes] cannot write index sizes {}: {e}",
+              path.display()
+            );
+          }
         }
         let roles = self.role_maps(env);
         let extracted = locator.extract_needed_assumed(

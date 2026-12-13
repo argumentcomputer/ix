@@ -132,6 +132,8 @@ fn open(
     out: PathBuf::from(options["out"].as_str().ok_or("out")?),
     memory_gb,
     gpu_lock: options["gpu_lock"].as_bool().unwrap_or(true),
+    native_execute: Some(ix_prover::try_execute_native),
+    allow_interpreter: false,
   };
   let stages = Stages::open(manifest, exports, &options)?;
   Ok(StagesHandle { stages, broker })

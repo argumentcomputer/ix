@@ -12,15 +12,25 @@ description = "Checks the generated native recursive verifier and aggregation ex
 # workspace members.
 
 [features]
-generated = ["formal-generated/executors"]
+native-bench = []
+generated = ["native-bench", "dep:formal-generated", "formal-generated/executors"]
+aggregation-compiled = ["native-bench", "dep:formal-generated-aggregation", "formal-generated-aggregation/generated"]
+hop1 = ["native-bench", "dep:formal-generated-hops", "formal-generated-hops/hop1"]
+fixed-hop2 = ["native-bench", "dep:formal-generated-hops", "formal-generated-hops/fixed-hop2"]
+fixed-hop-final = ["native-bench", "dep:formal-generated-hops", "formal-generated-hops/fixed-hop-final"]
+# Load the selected diagnostic kernels from IX_BENCH_CODEGEN_DIR/native.
+isolated-kernels = ["formal-generated-aggregation?/isolated-kernels", "formal-generated-hops?/isolated-kernels"]
+cuda = ["aiur/cuda"]
 
 [[bin]]
 name = "stark-verifier-native"
-required-features = ["generated"]
+required-features = ["native-bench"]
 
 [dependencies]
 aiur = { path = "../aiur", features = ["native", "parallel"] }
-formal-generated = { path = "../formal-generated" }
+formal-generated = { path = "../formal-generated", optional = true }
+formal-generated-aggregation = { path = "../formal-generated-aggregation", optional = true }
+formal-generated-hops = { path = "../formal-generated-hops", optional = true }
 stark-verifier = { path = "../stark-verifier" }
 multi-stark = { workspace = true }
 stark-key = { workspace = true }

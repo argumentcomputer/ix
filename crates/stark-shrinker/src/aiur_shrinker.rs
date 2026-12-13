@@ -970,9 +970,10 @@ pub fn chain_hop_statements(
     .expect("validated HopPin list chains statement")
 }
 
-/// Optional native executor callback tried before the Aiur bytecode interpreter
-/// during shrinker verifier execution (intermediate and outer hops). Returning
-/// `None` falls back to the interpreter.
+/// Native executor callback for shrinker verifier execution (intermediate and
+/// outer hops). Returning `None` means no native kernel matches the program:
+/// execution then fails unless the interpreter is permitted
+/// ([`AiurShrinkerOptions::interpreter_permitted`]).
 #[derive(Clone, Copy)]
 pub struct NativeExecuteHook(pub compress_wrap::ExecuteHook);
 
@@ -1037,6 +1038,10 @@ pub struct AiurShrinkerOptions {
   /// (intermediate and outer hops) when a compiled kernel matches the program's
   /// fingerprint.
   pub native_execute: Option<NativeExecuteHook>,
+  /// Run the Aiur bytecode interpreter when [`Self::native_execute`] is absent
+  /// or declines a program (`false` by default: such execution fails).
+  /// [`compress_wrap::ALLOW_INTERPRETER_ENV`] also permits it.
+  pub allow_interpreter: bool,
 }
 
 /// Default scratch directory under `~/.ix/cache/<subpath>` (or
@@ -1136,6 +1141,13 @@ pub fn resolve_effective_spill_dir(
 }
 
 impl AiurShrinkerOptions {
+  /// Whether the Aiur bytecode interpreter may run a program no native kernel
+  /// executes: [`Self::allow_interpreter`] or
+  /// [`compress_wrap::interpreter_allowed`].
+  pub fn interpreter_permitted(&self) -> bool {
+    self.allow_interpreter || compress_wrap::interpreter_allowed()
+  }
+
   /// Effective `fixed_outer_shape` setting for `mode` (`true` by default under
   /// `--stark-zk`, closing the active-circuit bitmap privacy leak).
   pub const fn effective_fixed_outer_shape(&self, mode: ShrinkMode) -> bool {
@@ -1158,6 +1170,7 @@ impl Default for AiurShrinkerOptions {
       wide_capacities_log: None,
       enforce_security_floor: true,
       native_execute: None,
+      allow_interpreter: false,
     }
   }
 }
@@ -2301,6 +2314,7 @@ pub struct AiurStarkShrinker {
   hops: u8,
   hop1_pin: Option<Hop1Pin>,
   native_execute: Option<NativeExecuteHook>,
+  allow_interpreter: bool,
 }
 
 impl AiurStarkShrinker {
@@ -2345,6 +2359,7 @@ impl AiurStarkShrinker {
       hops,
       hop1_pin,
       native_execute: options.native_execute,
+      allow_interpreter: options.allow_interpreter,
     })
   }
 
@@ -2446,23 +2461,20 @@ impl AiurStarkShrinker {
     )?;
     let prepared =
       stark_verifier::prepare_advice(&self.outer.program, &advice)?;
-    let record = self
-      .native_execute
-      .and_then(|hook| {
-        (hook.0)(
-          &self.outer.program,
-          &prepared,
-          entrypoint.name(),
-          args.clone(),
-        )
-      })
-      .unwrap_or_else(|| prepared.execute(entrypoint.name(), args.clone()))
-      .map_err(|e| {
-        format!(
-          "outer Aiur verifier execution (`{}`) failed: {e}",
-          entrypoint.name()
-        )
-      })?;
+    let record = compress_wrap::execute_entry(
+      &self.outer.program,
+      &prepared,
+      entrypoint.name(),
+      args.clone(),
+      self.native_execute.map(|hook| hook.0),
+      self.allow_interpreter || compress_wrap::interpreter_allowed(),
+    )
+    .map_err(|e| {
+      format!(
+        "outer Aiur verifier execution (`{}`) failed: {e}",
+        entrypoint.name()
+      )
+    })?;
     if !record.output.is_empty() {
       return Err("outer Aiur verifier returned a non-unit value".into());
     }
@@ -2719,24 +2731,35 @@ pub fn fixed_trace_bytes(
   circuits: usize,
   fixed: &[(usize, multi_stark::p3_matrix::dense::RowMajorMatrix<Val>)],
 ) -> Result<Vec<u8>, String> {
+  let mut out = Vec::new();
+  write_fixed_traces(&mut out, circuits, fixed)?;
+  Ok(out)
+}
+
+fn write_fixed_traces(
+  mut writer: impl std::io::Write,
+  circuits: usize,
+  fixed: &[(usize, multi_stark::p3_matrix::dense::RowMajorMatrix<Val>)],
+) -> Result<(), String> {
   let count = |n: usize| {
     u32::try_from(n).map_err(|e| format!("fixed trace size {n}: {e}"))
   };
-  let mut out = count(circuits)?.to_le_bytes().to_vec();
+  let mut write = |b: &[u8]| writer.write_all(b).map_err(|e| e.to_string());
+  write(&count(circuits)?.to_le_bytes())?;
   for ci in 0..circuits {
     match fixed.iter().find(|(i, _)| *i == ci) {
-      None => out.extend_from_slice(&[0; 8]),
+      None => write(&[0; 8])?,
       Some((_, t)) => {
         let rows = t.values.len().checked_div(t.width).unwrap_or(0);
-        out.extend_from_slice(&count(rows)?.to_le_bytes());
-        out.extend_from_slice(&count(t.width)?.to_le_bytes());
+        write(&count(rows)?.to_le_bytes())?;
+        write(&count(t.width)?.to_le_bytes())?;
         for v in &t.values {
-          out.extend_from_slice(&v.as_canonical_u64().to_le_bytes());
+          write(&v.as_canonical_u64().to_le_bytes())?;
         }
       },
     }
   }
-  Ok(out)
+  writer.flush().map_err(|e| e.to_string())
 }
 
 impl OuterProofInputs {
@@ -3006,9 +3029,10 @@ pub fn shrink_aiur_2hop_with_packages(
     root.claims,
     root.proof,
   )?;
-  let executed = wrapper.execute_with_hook(
+  let executed = wrapper.execute_allowing(
     &root_input,
     config.options.native_execute.map(|hook| hook.0),
+    config.options.allow_interpreter,
   )?;
   let chosen_layout = match hop1_layout {
     Some(l) => l.clone(),
@@ -3334,6 +3358,7 @@ pub struct AiurTiling2Shrinker {
   key_policy: AiurKeyPolicy,
   vk_digest: [u8; 32],
   native_execute: Option<NativeExecuteHook>,
+  allow_interpreter: bool,
 }
 
 impl AiurTiling2Shrinker {
@@ -3443,6 +3468,7 @@ impl AiurTiling2Shrinker {
       key_policy,
       vk_digest,
       native_execute: options.native_execute,
+      allow_interpreter: options.allow_interpreter,
     })
   }
 
@@ -3565,18 +3591,20 @@ impl AiurTiling2Shrinker {
       verified.proof,
     )?;
     let prepared = stark_verifier::prepare_advice(&self.program, &advice)?;
-    let record = self
-      .native_execute
-      .and_then(|hook| {
-        (hook.0)(&self.program, &prepared, self.entrypoint.name(), args.clone())
-      })
-      .unwrap_or_else(|| prepared.execute(self.entrypoint.name(), args.clone()))
-      .map_err(|e| {
-        format!(
-          "outer tiling2 Aiur verifier execution (`{}`) failed: {e}",
-          self.entrypoint.name()
-        )
-      })?;
+    let record = compress_wrap::execute_entry(
+      &self.program,
+      &prepared,
+      self.entrypoint.name(),
+      args.clone(),
+      self.native_execute.map(|hook| hook.0),
+      self.allow_interpreter || compress_wrap::interpreter_allowed(),
+    )
+    .map_err(|e| {
+      format!(
+        "outer tiling2 Aiur verifier execution (`{}`) failed: {e}",
+        self.entrypoint.name()
+      )
+    })?;
     if !record.output.is_empty() {
       return Err(
         "outer tiling2 Aiur verifier returned a non-unit value".into(),
@@ -3743,6 +3771,43 @@ fn build_wide_intermediate_wrapper(
     build_hop1_wrapper(pkg, spec.params, spec.layout, device, spec.exporter)?
       .with_spill_dir(hop_spill)
   }
+}
+
+/// Derive one pinned intermediate key and stream the fixed traces for checking
+/// its preprocessed commitment. Each hop's matrices can be released before
+/// deriving the next key.
+pub fn tiling2_intermediate_hop_key(
+  spec: &IntermediateHopSpec<'_>,
+  options: &AiurShrinkerOptions,
+  fixed_output: impl std::io::Write,
+) -> Result<Vec<u8>, String> {
+  let t2 =
+    spec.tiling2.as_ref().ok_or("expected a tiling2 intermediate hop")?;
+  let layout = Tiling2Layout::parse(t2.layout_json)?;
+  verify_tiling2_artifact_pin(&layout, spec.package)?;
+  let fixed = Tiling2FixedMatrices::load(&layout, t2.fixed_bin, t2.tables_bin)?;
+  let hop_spill = resolve_effective_spill_dir(
+    options.spill_dir.as_deref(),
+    options.enforce_security_floor && t2.params.log_blowup >= 4,
+  )?;
+  let backend_cfg = Tiling2OuterConfig {
+    mode: ShrinkMode::Stark128,
+    params: t2.params,
+    lookup_group_size: t2.lookup_group_size,
+    device: None,
+    spill_dir: hop_spill,
+    prover_cache_dir: None,
+    keep_prover_key: false,
+    enforce_security_floor: options.enforce_security_floor,
+    stage_1_pinning: true,
+  };
+  let backend = Tiling2OuterBackend::new(layout, fixed, backend_cfg)?;
+  write_fixed_traces(
+    fixed_output,
+    backend.num_circuits(),
+    backend.fixed_traces(),
+  )?;
+  backend.verifying_key_bytes()
 }
 
 /// Derived pinned verification assets for a `1..=MAX_AIUR_HOPS`-hop
@@ -4045,20 +4110,21 @@ pub fn shrink_aiur_nhop_tiling2(
         &cur_proof,
       )?;
       let prepared = stark_verifier::prepare_advice(&program, &advice)?;
-      let record = config
-        .options
-        .native_execute
-        .and_then(|hook| {
-          (hook.0)(&program, &prepared, entrypoint.name(), args.clone())
-        })
-        .unwrap_or_else(|| prepared.execute(entrypoint.name(), args.clone()))
-        .map_err(|e| {
-          format!(
-            "hop {} tiling2 execution (`{}`) failed: {e}",
-            hop_idx + 1,
-            entrypoint.name()
-          )
-        })?;
+      let record = compress_wrap::execute_entry(
+        &program,
+        &prepared,
+        entrypoint.name(),
+        args.clone(),
+        config.options.native_execute.map(|hook| hook.0),
+        config.options.interpreter_permitted(),
+      )
+      .map_err(|e| {
+        format!(
+          "hop {} tiling2 execution (`{}`) failed: {e}",
+          hop_idx + 1,
+          entrypoint.name()
+        )
+      })?;
       if !record.output.is_empty() {
         return Err(format!(
           "hop {} tiling2 execution returned a non-unit value",
@@ -4119,9 +4185,10 @@ pub fn shrink_aiur_nhop_tiling2(
     )
     .map_err(|e| format!("hop {} input decode failed: {e}", hop_idx + 1))?;
     let executed = wrapper
-      .execute_with_hook(
+      .execute_allowing(
         &input,
         config.options.native_execute.map(|hook| hook.0),
+        config.options.allow_interpreter,
       )
       .map_err(|e| format!("hop {} execution failed: {e}", hop_idx + 1))?;
     let chosen_layout = match spec.layout {
@@ -4585,6 +4652,47 @@ mod tests {
     },
   };
   use std::path::PathBuf;
+
+  #[test]
+  fn streamed_fixed_traces_match_fixed_tables_fixture() {
+    let fixture = include_str!("../../aiur/tests/fixtures/fixed-tables.txt");
+    let mut lines = fixture.lines();
+    assert_eq!(lines.next(), Some("aiur-fixed-tables/1"));
+    let count: u32 = lines.next().unwrap().parse().unwrap();
+    let mut expected = count.to_le_bytes().to_vec();
+    let mut matrices = Vec::new();
+    for index in 0..count {
+      let (height, width) = lines.next().unwrap().split_once(' ').unwrap();
+      let (height, width) =
+        (height.parse::<u32>().unwrap(), width.parse::<u32>().unwrap());
+      expected.extend_from_slice(&height.to_le_bytes());
+      expected.extend_from_slice(&width.to_le_bytes());
+      let mut values = Vec::new();
+      for row in lines.by_ref().take(height as usize) {
+        let cells = row.split_whitespace().map(|s| s.parse::<u64>().unwrap());
+        for value in cells {
+          values.push(Val::from_u64(value));
+          expected.extend_from_slice(&value.to_le_bytes());
+        }
+      }
+      assert_eq!(values.len(), height as usize * width as usize);
+      if !values.is_empty() {
+        matrices
+          .push((index as usize, RowMajorMatrix::new(values, width as usize)));
+      }
+    }
+    assert!(lines.next().is_none());
+    matrices.reverse();
+    let mut output = Vec::new();
+    write_fixed_traces(
+      std::io::BufWriter::with_capacity(13, &mut output),
+      count as usize,
+      &matrices,
+    )
+    .unwrap();
+    assert_eq!(output, expected);
+    assert_eq!(fixed_trace_bytes(count as usize, &matrices).unwrap(), expected);
+  }
 
   fn dummy_v3_envelope(
     mode: ShrinkMode,
@@ -5813,7 +5921,8 @@ mod tests {
     };
     let inner_vk_digest = *blake3::hash(&inner_key).as_bytes();
     let claim_digest = *blake3::hash(&inner_claims).as_bytes();
-    let opts = AiurShrinkerOptions::default();
+    let opts =
+      AiurShrinkerOptions { allow_interpreter: true, ..Default::default() };
     let packages =
       AiurPackages { outer: &package, hop1: None, hop1_layout: None };
 

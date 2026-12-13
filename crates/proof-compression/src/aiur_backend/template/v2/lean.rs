@@ -1295,7 +1295,15 @@ impl<'c, 'p, 'a, F: AiurField> Backend<'c, 'p, 'a, F> {
       .into_iter()
       .collect::<Option<Vec<_>>>()
       .ok_or("a function circuit was not exported")?;
-    let mut backend = Self::with_graphs(compiler, plan, config, Some(graphs))?;
+    let compact_carries =
+      layout.out["compact_carries"].as_bool().unwrap_or(false);
+    let mut backend = Self::with_graphs_carries(
+      compiler,
+      plan,
+      config,
+      Some(graphs),
+      compact_carries,
+    )?;
     backend.adopt_lean(layout)?;
     Ok(backend)
   }
@@ -1307,7 +1315,13 @@ impl<'c, 'p, 'a, F: AiurField> Backend<'c, 'p, 'a, F> {
   /// table circuits (equal constraint and lookup multisets at random points).
   pub fn rust_cross_check(&self) -> Result<Value, String> {
     let lean = self.lean.as_ref().ok_or("no adopted Lean layout")?;
-    let rust = Backend::new(self.compiler, self.plan, self.config.clone())?;
+    let rust = Backend::with_graphs_carries(
+      self.compiler,
+      self.plan,
+      self.config.clone(),
+      None,
+      self.compact_carries,
+    )?;
     let differing: Vec<&str> = self
       .order
       .iter()

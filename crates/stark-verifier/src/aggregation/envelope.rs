@@ -5,6 +5,7 @@ mod eval_discharge;
 mod pair;
 
 use super::{RANGE_LEAF_ENTRY, WRAP_AGGREGATE_ENTRY, WRAP_IXVM_ENTRY};
+use aiur::library::advice::{Entry, Payload};
 use aiur::library::io::{Invocation, Stream, Streams};
 use multi_stark::{p3_field::PrimeField64, types::Val};
 use std::collections::BTreeMap;
@@ -171,33 +172,34 @@ fn leaf_addresses(bytes: &[u8]) -> Result<Vec<[u8; 32]>, String> {
   Ok(leaves)
 }
 
-struct Ordinary<'a>(BTreeMap<(u64, &'a [u64]), &'a [u64]>);
+struct Ordinary<'a>(BTreeMap<(u64, &'a [u64]), Payload<'a>>);
 
 impl<'a> Ordinary<'a> {
   fn new(streams: &'a Streams) -> Result<Self, String> {
+    Self::from_entries(streams.0.iter().map(|s| Entry {
+      channel: s.channel,
+      key: &s.key,
+      payload: Payload::Words(&s.values),
+    }))
+  }
+
+  fn from_entries(
+    entries: impl IntoIterator<Item = Entry<'a>>,
+  ) -> Result<Self, String> {
     let mut slots = BTreeMap::new();
-    for stream in &streams.0 {
+    for stream in entries {
       // The ordinary Goldilocks host loads all arenas before reading any slot.
       if stream.channel >= 256 {
         return Err(
           "ordinary aggregation channel exceeds the host range".into(),
         );
       }
-      if stream
-        .key
-        .iter()
-        .chain(&stream.values)
-        .any(|&word| word >= Val::ORDER_U64)
+      if stream.key.iter().any(|&word| word >= Val::ORDER_U64)
+        || matches!(stream.payload, Payload::Words(words) if words.iter().any(|&w| w >= Val::ORDER_U64))
       {
         return Err("noncanonical ordinary aggregation field element".into());
       }
-      if slots
-        .insert(
-          (stream.channel, stream.key.as_slice()),
-          stream.values.as_slice(),
-        )
-        .is_some()
-      {
+      if slots.insert((stream.channel, stream.key), stream.payload).is_some() {
         return Err("duplicate ordinary aggregation stream key".into());
       }
     }
@@ -273,10 +275,18 @@ impl<'a> Ordinary<'a> {
     let values = self.0.get(&(channel, key)).copied().ok_or_else(|| {
       format!("missing ordinary aggregation stream ({channel}, {key:?})")
     })?;
-    length(values.len())?;
-    values.iter().copied().map(|v| u8::try_from(v).map_err(|e| {
-      format!("non-byte value {v} in ordinary aggregation stream ({channel}, {key:?}): {e}")
-    })).collect()
+    match values {
+      Payload::Bytes(bytes) => {
+        length(bytes.len())?;
+        Ok(bytes.to_vec())
+      },
+      Payload::Words(words) => {
+        length(words.len())?;
+        words.iter().copied().map(|v| u8::try_from(v).map_err(|e| {
+          format!("non-byte value {v} in ordinary aggregation stream ({channel}, {key:?}): {e}")
+        })).collect()
+      },
+    }
   }
 }
 
@@ -284,17 +294,46 @@ impl<'a> Ordinary<'a> {
 /// single envelope stream. The public digest words are copied unchanged.
 /// Each ordinary aggregation shape has its own checked private-slot selection.
 pub fn project(input: &Invocation) -> Result<Invocation, String> {
-  if input.args.len() != 16
-    || input.args.iter().any(|&v| v > u64::from(u32::MAX))
-  {
+  check_public_words(&input.args)?;
+  let bytes = encode_slots(&input.entry, Ordinary::new(&input.streams)?)?;
+  Ok(Invocation {
+    entry: ENTRY.into(),
+    args: input.args.clone(),
+    streams: Streams(vec![Stream {
+      channel: 0,
+      key: vec![0],
+      values: bytes.into_iter().map(u64::from).collect(),
+    }]),
+  })
+}
+
+/// Encode the private envelope directly from the controller's byte streams.
+pub fn project_bytes<'a>(
+  args: &[u64],
+  streams: impl IntoIterator<Item = (u64, &'a [u64], &'a [u8])>,
+) -> Result<Vec<u8>, String> {
+  check_public_words(args)?;
+  let entries = streams.into_iter().map(|(channel, key, bytes)| Entry {
+    channel,
+    key,
+    payload: Payload::Bytes(bytes),
+  });
+  encode_slots(ENTRY, Ordinary::from_entries(entries)?)
+}
+
+fn check_public_words(args: &[u64]) -> Result<(), String> {
+  if args.len() != 16 || args.iter().any(|&v| v > u64::from(u32::MAX)) {
     return Err("expected sixteen public u32 digest words".into());
   }
-  let slots = Ordinary::new(&input.streams)?;
+  Ok(())
+}
+
+fn encode_slots(entry: &str, slots: Ordinary<'_>) -> Result<Vec<u8>, String> {
   let shape = slots.bytes(6, 0)?;
   let [shape] = shape.as_slice() else {
     return Err("ordinary aggregation shape must be one byte".into());
   };
-  let specialized = match input.entry.as_str() {
+  let specialized = match entry {
     ENTRY => None,
     WRAP_IXVM_ENTRY => Some(0),
     WRAP_AGGREGATE_ENTRY => Some(1),
@@ -340,16 +379,7 @@ pub fn project(input: &Invocation) -> Result<Invocation, String> {
     },
   }
   witness.allowed = slots.bytes(3, 0)?;
-  let bytes = witness.encode()?;
-  Ok(Invocation {
-    entry: ENTRY.into(),
-    args: input.args.clone(),
-    streams: Streams(vec![Stream {
-      channel: 0,
-      key: vec![0],
-      values: bytes.into_iter().map(u64::from).collect(),
-    }]),
-  })
+  witness.encode()
 }
 
 #[cfg(test)]
@@ -460,6 +490,26 @@ mod tests {
           panic!("expected one private stream")
         };
         assert_eq!((private.channel, private.key.as_slice()), (0, &[0][..]));
+        let byte_slots = input
+          .streams
+          .0
+          .iter()
+          .map(|stream| {
+            let bytes = stream
+              .values
+              .iter()
+              .map(|&w| u8::try_from(w).unwrap())
+              .collect::<Vec<_>>();
+            (stream.channel, stream.key.as_slice(), bytes)
+          })
+          .collect::<Vec<_>>();
+        let bytes = project_bytes(
+          &input.args,
+          byte_slots
+            .iter()
+            .map(|(channel, key, bytes)| (*channel, *key, bytes.as_slice())),
+        )
+        .unwrap();
         let mut fields = vec![Vec::new(); 25];
         fields[0] = allowed.clone();
         if shape == 10 {
@@ -472,12 +522,10 @@ mod tests {
           fields[2] = vec![15];
           fields[3] = vec![16];
         }
+        assert_eq!(bytes, expected(shape, [0, 0], &fields, &[]));
         assert_eq!(
           private.values,
-          expected(shape, [0, 0], &fields, &[])
-            .into_iter()
-            .map(u64::from)
-            .collect::<Vec<_>>()
+          bytes.into_iter().map(u64::from).collect::<Vec<_>>()
         );
       }
     }

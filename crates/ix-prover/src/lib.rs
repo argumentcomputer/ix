@@ -28,6 +28,27 @@ use record_pool::BudgetError;
 type Field = NativeField<Val>;
 type Program = CheckedProgram<Field>;
 
+/// Execute `entry` via a compiled native executor matching `program` when
+/// feature `native` is enabled and `IX_PROVER_EXECUTOR` is not `interpreter`.
+/// Each call reports on stderr
+/// which executor ran: `[programs] executor ENTRY: native-KERNEL fp=FP`, or
+/// `none` when the caller is left to run it on the interpreter.
+pub fn try_execute_native(
+  program: &CheckedProgram<NativeField<Val>>,
+  hints: &aiur::hints::PreparedHints<'_, NativeField<Val>>,
+  entry: &str,
+  args: Vec<Val>,
+) -> Option<Result<aiur::Execution<NativeField<Val>>, aiur::ExecutionError>> {
+  let result =
+    executor::Executor::try_execute_native(program, hints, entry, args);
+  let kernel = result.as_ref().map_or("none", |(name, _)| *name);
+  #[cfg(feature = "native")]
+  let fingerprint = program.native_fingerprint();
+  #[cfg(not(feature = "native"))]
+  let fingerprint = "-";
+  eprintln!("[programs] executor {entry}: {kernel} fp={fingerprint}");
+  result.map(|(_, record)| record)
+}
 fn is_hex_digest(s: &str) -> bool {
   s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -93,17 +114,6 @@ fn check_authenticated_pin(
     },
   }
   ixvm::pin::check_pin_bytes(&label, &pin_bytes, raw_bytes, digest, None)
-}
-
-/// Execute `entry` via a compiled native executor matching `program` when
-/// feature `native` is enabled and `IX_PROVER_EXECUTOR` is not `interpreter`.
-pub fn try_execute_native(
-  program: &CheckedProgram<NativeField<Val>>,
-  hints: &aiur::hints::PreparedHints<'_, NativeField<Val>>,
-  entry: &str,
-  args: Vec<Val>,
-) -> Option<Result<aiur::Execution<NativeField<Val>>, aiur::ExecutionError>> {
-  executor::Executor::try_execute_native(program, hints, entry, args)
 }
 
 /// Load and check the compiled package at `path`. A content-addressed file
@@ -252,8 +262,9 @@ pub fn executors() -> &'static [&'static str] {
   executor::Executor::available()
 }
 
-/// Register the compiled CUDA trace writers (`compiled-trace`) for IxVM and
-/// aggregation with `aiur::trace::stark::compiled`.
+/// Register the compiled CUDA trace writers (`compiled-trace`) for IxVM,
+/// aggregation, fixed-key aggregation, and (when enabled) compiled aggregation
+/// (`aggregation-compiled`) with `aiur::trace::stark::compiled`.
 pub(crate) fn register_compiled_traces() {
   ixvm::register_compiled_trace();
   #[cfg(feature = "compiled-trace")]
@@ -265,6 +276,10 @@ pub(crate) fn register_compiled_traces() {
       &formal_generated::cuda::aggregation_fixed::BUNDLE,
     );
   }
+  #[cfg(all(feature = "compiled-trace", feature = "aggregation-compiled"))]
+  aiur::trace::stark::compiled::register(
+    &formal_generated::cuda::aggregation_compiled::BUNDLE,
+  );
 }
 
 /// Install the texray subscriber. A process has one global subscriber; if

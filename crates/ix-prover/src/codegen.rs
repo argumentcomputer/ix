@@ -15,12 +15,18 @@
 use crate::system::Program;
 
 /// The formal programs: the name their sources are filed under, and the
-/// type name of their native executor.
-pub const PROGRAMS: [(&str, &str); 4] = [
+/// type name of their native executor. The `aggregation_compiled` and hop
+/// slots are optional and each is compiled only under its `formal-generated`
+/// feature.
+pub const PROGRAMS: [(&str, &str); 8] = [
   ("ixvm", "Ixvm"),
   ("verifier", "Verifier"),
   ("aggregation", "Aggregation"),
   ("aggregation_fixed", "AggregationFixed"),
+  ("aggregation_compiled", "AggregationCompiled"),
+  ("hop1", "Hop1"),
+  ("fixed_hop2", "FixedHop2"),
+  ("fixed_hop_final", "FixedHopFinal"),
 ];
 
 fn hex(bytes: &[u8]) -> String {

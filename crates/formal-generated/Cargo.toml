@@ -11,12 +11,25 @@ description = "Generated native executors and CUDA trace writers of the formal A
 
 [features]
 # The native executors, from `.lake/build/formal-generated/native`.
-executors = ["dep:record-pool"]
+executors = ["dep:record-pool", "dep:formal-generated-base", "formal-generated-base/generated"]
+# Optional slots generated from further programs into `native/<slot>.rs`:
+# the IxCC-compiled aggregation program (`aggregation_compiled`, with
+# `cuda` also its trace writers) and the recursion hops (`hop1`,
+# `fixed_hop2`, `fixed_hop_final`, native executors only). A slot's feature
+# requires its generated source.
+aggregation-compiled = ["executors", "dep:formal-generated-aggregation", "formal-generated-aggregation/generated"]
+hop1 = ["executors", "dep:formal-generated-hops", "formal-generated-hops/hop1"]
+fixed-hop2 = ["executors", "dep:formal-generated-hops", "formal-generated-hops/fixed-hop2"]
+fixed-hop-final = ["executors", "dep:formal-generated-hops", "formal-generated-hops/fixed-hop-final"]
+hops = ["hop1", "fixed-hop2", "fixed-hop-final"]
 # Also the compiled CUDA trace writers, from
 # `.lake/build/formal-generated/cuda`, compiled with nvcc.
 cuda = ["executors", "aiur/cuda", "multi-stark/cuda", "dep:aiur-tracegen"]
 
 [dependencies]
+formal-generated-aggregation = { path = "../formal-generated-aggregation", optional = true }
+formal-generated-base = { path = "../formal-generated-base", optional = true }
+formal-generated-hops = { path = "../formal-generated-hops", optional = true }
 aiur = { path = "../aiur", features = ["native"] }
 multi-stark = { workspace = true }
 record-pool = { path = "../record-pool", optional = true }

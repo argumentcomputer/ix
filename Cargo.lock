@@ -1097,8 +1097,35 @@ version = "0.5.0"
 dependencies = [
  "aiur",
  "aiur-tracegen",
+ "formal-generated-aggregation",
+ "formal-generated-base",
+ "formal-generated-hops",
  "multi-stark",
  "record-pool",
+]
+
+[[package]]
+name = "formal-generated-aggregation"
+version = "0.5.0"
+dependencies = [
+ "aiur",
+ "multi-stark",
+]
+
+[[package]]
+name = "formal-generated-base"
+version = "0.5.0"
+dependencies = [
+ "aiur",
+ "multi-stark",
+]
+
+[[package]]
+name = "formal-generated-hops"
+version = "0.5.0"
+dependencies = [
+ "aiur",
+ "multi-stark",
 ]
 
 [[package]]
@@ -4073,6 +4100,8 @@ version = "0.5.0"
 dependencies = [
  "aiur",
  "formal-generated",
+ "formal-generated-aggregation",
+ "formal-generated-hops",
  "multi-stark",
  "serde",
  "serde_json",

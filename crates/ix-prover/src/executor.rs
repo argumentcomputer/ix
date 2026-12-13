@@ -11,24 +11,33 @@ use record_pool::RecordReservation;
 
 type Element = <Field as aiur::field::FieldBackend>::Element;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Executor {
   Interpreter,
   #[cfg(feature = "native")]
-  Native(Kernel),
+  Native(&'static formal_generated::NativeKernel),
 }
 
-/// The generated native executors compiled into this prover.
 #[cfg(feature = "native")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kernel {
-  Ixvm,
-  Verifier,
-  Aggregation,
-  AggregationFixed,
+fn matching(
+  program: &crate::Program,
+) -> Option<&'static formal_generated::NativeKernel> {
+  let fingerprint = program.native_fingerprint();
+  formal_generated::KERNELS
+    .iter()
+    .find(|kernel| kernel.fingerprint == fingerprint)
 }
 
 impl Executor {
+  fn require_native(entry: &str) -> Option<ExecutionError> {
+    (std::env::var("IX_FORMAL_NATIVE").as_deref() == Ok("1")).then(|| ExecutionError {
+      function: entry.into(),
+      instruction: 0,
+      message: "IX_FORMAL_NATIVE=1: no linked native executor could bind this program and its hints".into(),
+      resource: None,
+    })
+  }
+
   /// The executor for `program`, chosen once when its artifact is loaded.
   pub(crate) fn select(program: &crate::Program) -> Result<Self, String> {
     match std::env::var("IX_PROVER_EXECUTOR").as_deref() {
@@ -41,7 +50,7 @@ impl Executor {
       },
     }
     #[cfg(feature = "native")]
-    if let Some(kernel) = Kernel::matching(program) {
+    if let Some(kernel) = matching(program) {
       return Ok(Self::Native(kernel));
     }
     #[cfg(not(feature = "native"))]
@@ -53,13 +62,13 @@ impl Executor {
   pub(crate) fn available() -> &'static [&'static str] {
     #[cfg(feature = "native")]
     {
-      &[
-        "interpreter",
-        "native-ixvm",
-        "native-verifier",
-        "native-aggregation",
-        "native-aggregation-fixed",
-      ]
+      static NAMES: std::sync::LazyLock<Vec<&'static str>> =
+        std::sync::LazyLock::new(|| {
+          std::iter::once("interpreter")
+            .chain(formal_generated::KERNELS.iter().map(|kernel| kernel.name))
+            .collect()
+        });
+      &NAMES
     }
     #[cfg(not(feature = "native"))]
     {
@@ -83,13 +92,7 @@ impl Executor {
     match self {
       Self::Interpreter => "interpreter",
       #[cfg(feature = "native")]
-      Self::Native(Kernel::Ixvm) => "native-ixvm",
-      #[cfg(feature = "native")]
-      Self::Native(Kernel::Verifier) => "native-verifier",
-      #[cfg(feature = "native")]
-      Self::Native(Kernel::Aggregation) => "native-aggregation",
-      #[cfg(feature = "native")]
-      Self::Native(Kernel::AggregationFixed) => "native-aggregation-fixed",
+      Self::Native(kernel) => kernel.name,
     }
   }
 
@@ -106,30 +109,32 @@ impl Executor {
     #[cfg(feature = "native")]
     if let Self::Native(kernel) = self
       && let Some(result) =
-        kernel.execute(hints, entry, args.clone(), reservation)
+        (kernel.execute)(hints, entry, args.clone(), reservation)
     {
       return (result, self.name());
+    }
+    if let Some(error) = Self::require_native(entry) {
+      return (Err(error), "none");
     }
     (hints.execute_reserved(entry, args, reservation), Self::Interpreter.name())
   }
 
-  /// Execute `entry` using a linked native kernel matching `program`, if one
-  /// is compiled in and not disabled by `IX_PROVER_EXECUTOR=interpreter`.
-  /// Returns `None` when no matching native kernel is available or binding
-  /// declines.
+  /// Return the executing kernel's name alongside its result. A missing kernel
+  /// or a hint binding the kernel cannot implement leaves execution to the caller.
   pub(crate) fn try_execute_native(
     program: &crate::Program,
     hints: &PreparedHints<'_, Field>,
     entry: &str,
     args: Vec<Element>,
-  ) -> Option<Result<Execution<Field>, ExecutionError>> {
+  ) -> Option<(&'static str, Result<Execution<Field>, ExecutionError>)> {
     if std::env::var("IX_PROVER_EXECUTOR").as_deref() == Ok("interpreter") {
       return None;
     }
     #[cfg(feature = "native")]
     {
-      let kernel = Kernel::matching(program)?;
-      kernel.execute_unreserved(hints, entry, args)
+      let kernel = matching(program)?;
+      let result = (kernel.execute_unreserved)(hints, entry, args)?;
+      Some((Self::Native(kernel).name(), result))
     }
     #[cfg(not(feature = "native"))]
     {
@@ -152,121 +157,16 @@ impl Executor {
     #[cfg(feature = "native")]
     if let Self::Native(kernel) = self
       && let Some(result) =
-        kernel.execute_demand(hints, entry, args.clone(), plan, reservation)
+        (kernel.demand)(hints, entry, args.clone(), plan, reservation)
     {
       return (result, self.name());
+    }
+    if let Some(error) = Self::require_native(entry) {
+      return (Err(error), "none");
     }
     (
       hints.execute_demand_reserved(entry, args, plan, reservation),
       Self::Interpreter.name(),
     )
-  }
-}
-
-#[cfg(feature = "native")]
-impl Kernel {
-  fn matching(program: &crate::Program) -> Option<Self> {
-    use aiur::native::Kernel as _;
-    let fingerprint = program.native_fingerprint();
-    [
-      (formal_generated::Ixvm::FINGERPRINT, Self::Ixvm),
-      (formal_generated::Verifier::FINGERPRINT, Self::Verifier),
-      (formal_generated::Aggregation::FINGERPRINT, Self::Aggregation),
-      (formal_generated::AggregationFixed::FINGERPRINT, Self::AggregationFixed),
-    ]
-    .into_iter()
-    .find_map(|(k, kernel)| (k == fingerprint).then_some(kernel))
-  }
-
-  fn execute(
-    self,
-    hints: &PreparedHints<'_, Field>,
-    entry: &str,
-    args: Vec<Element>,
-    reservation: &RecordReservation,
-  ) -> Option<Result<Execution<Field>, ExecutionError>> {
-    match self {
-      Self::Ixvm => {
-        formal_generated::execute_ixvm(hints, entry, args, reservation)
-      },
-      Self::Verifier => {
-        formal_generated::execute_verifier(hints, entry, args, reservation)
-      },
-      Self::Aggregation => {
-        formal_generated::execute_aggregation(hints, entry, args, reservation)
-      },
-      Self::AggregationFixed => formal_generated::execute_aggregation_fixed(
-        hints,
-        entry,
-        args,
-        reservation,
-      ),
-    }
-  }
-
-  fn execute_unreserved(
-    self,
-    hints: &PreparedHints<'_, Field>,
-    entry: &str,
-    args: Vec<Element>,
-  ) -> Option<Result<Execution<Field>, ExecutionError>> {
-    match self {
-      Self::Ixvm => {
-        formal_generated::execute_unreserved_ixvm(hints, entry, args)
-      },
-      Self::Verifier => {
-        formal_generated::execute_unreserved_verifier(hints, entry, args)
-      },
-      Self::Aggregation => {
-        formal_generated::execute_unreserved_aggregation(hints, entry, args)
-      },
-      Self::AggregationFixed => {
-        formal_generated::execute_unreserved_aggregation_fixed(
-          hints, entry, args,
-        )
-      },
-    }
-  }
-
-  fn execute_demand(
-    self,
-    hints: &PreparedHints<'_, Field>,
-    entry: &str,
-    args: Vec<Element>,
-    plan: &DemandPlan,
-    reservation: &RecordReservation,
-  ) -> Option<Result<DemandExecution<Field>, ExecutionError>> {
-    match self {
-      Self::Ixvm => formal_generated::execute_demand_ixvm(
-        hints,
-        entry,
-        args,
-        plan,
-        reservation,
-      ),
-      Self::Verifier => formal_generated::execute_demand_verifier(
-        hints,
-        entry,
-        args,
-        plan,
-        reservation,
-      ),
-      Self::Aggregation => formal_generated::execute_demand_aggregation(
-        hints,
-        entry,
-        args,
-        plan,
-        reservation,
-      ),
-      Self::AggregationFixed => {
-        formal_generated::execute_demand_aggregation_fixed(
-          hints,
-          entry,
-          args,
-          plan,
-          reservation,
-        )
-      },
-    }
   }
 }

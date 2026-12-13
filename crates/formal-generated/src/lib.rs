@@ -1,5 +1,6 @@
 //! The generated code of the formal Aiur programs: IxVM's claim verifier,
-//! the recursive verifier and aggregation. `lake build ix` generates it
+//! the recursive verifier and aggregation, and behind their features the
+//! compiled IxVM and aggregation programs and the recursion hops. `lake build ix` generates it
 //! from the certified programs into `.lake/build/formal-generated` before
 //! Cargo runs (see `ix_prover::codegen`); with feature `executors` this
 //! crate compiles the native executors, and with `cuda` also the trace
@@ -11,34 +12,16 @@
 //! was generated therefore runs on the interpreter and the host population
 //! until `ix` is rebuilt.
 
+#[cfg(all(feature = "executors", feature = "aggregation-compiled"))]
+pub use formal_generated_aggregation::AggregationCompiled;
 #[cfg(feature = "executors")]
-macro_rules! generated {
-  ($module:ident, $file:literal) => {
-    #[allow(warnings, clippy::all, clippy::pedantic)]
-    mod $module {
-      include!(concat!("../../../.lake/build/formal-generated", $file));
-    }
-  };
-}
-
-#[cfg(feature = "executors")]
-generated!(ixvm, "/native/ixvm.rs");
-#[cfg(feature = "executors")]
-generated!(verifier, "/native/verifier.rs");
-#[cfg(feature = "executors")]
-generated!(aggregation, "/native/aggregation.rs");
-#[cfg(feature = "executors")]
-generated!(aggregation_fixed, "/native/aggregation_fixed.rs");
-
-#[cfg(feature = "executors")]
-pub use aggregation::Aggregation;
-#[cfg(feature = "executors")]
-pub use aggregation_fixed::AggregationFixed;
-#[cfg(feature = "executors")]
-pub use ixvm::Ixvm;
-#[cfg(feature = "executors")]
-pub use verifier::Verifier;
-
+pub use formal_generated_base::{Aggregation, AggregationFixed, Ixvm, Verifier};
+#[cfg(all(feature = "executors", feature = "fixed-hop2"))]
+pub use formal_generated_hops::FixedHop2;
+#[cfg(all(feature = "executors", feature = "fixed-hop-final"))]
+pub use formal_generated_hops::FixedHopFinal;
+#[cfg(all(feature = "executors", feature = "hop1"))]
+pub use formal_generated_hops::Hop1;
 /// Concrete field used by formal proving (`Goldilocks`). Pre-monomorphizing the
 /// generated executors inside this crate keeps downstream `ix-prover` builds
 /// from recompiling the full generated kernel graph on every incremental edit.
@@ -212,10 +195,78 @@ pub fn execute_demand_aggregation_fixed(
   run_execute_demand::<AggregationFixed>(hints, entry, args, plan, reservation)
 }
 
-/// The compiled IxVM and aggregation trace writers, registered with
+#[cfg(feature = "executors")]
+mod registry {
+  use super::*;
+  use aiur::{
+    DemandExecution, DemandPlan, Execution, ExecutionError,
+    hints::PreparedHints, native::Kernel,
+  };
+  use record_pool::RecordReservation;
+
+  type Record = Option<Result<Execution<Field>, ExecutionError>>;
+  type DemandRecord = Option<Result<DemandExecution<Field>, ExecutionError>>;
+
+  /// A concrete kernel's operations. Monomorphizing them here keeps a prover
+  /// relink independent of the size of the generated Rust source.
+  #[derive(Debug)]
+  pub struct NativeKernel {
+    pub name: &'static str,
+    pub fingerprint: &'static str,
+    pub execute: fn(
+      &PreparedHints<'_, Field>,
+      &str,
+      Vec<Element>,
+      &RecordReservation,
+    ) -> Record,
+    pub execute_unreserved:
+      fn(&PreparedHints<'_, Field>, &str, Vec<Element>) -> Record,
+    pub demand: fn(
+      &PreparedHints<'_, Field>,
+      &str,
+      Vec<Element>,
+      &DemandPlan,
+      &RecordReservation,
+    ) -> DemandRecord,
+  }
+
+  impl NativeKernel {
+    const fn of<K: Kernel>(name: &'static str) -> Self {
+      Self {
+        name,
+        fingerprint: K::FINGERPRINT,
+        execute: run_execute::<K>,
+        execute_unreserved: run_execute_unreserved::<K>,
+        demand: run_execute_demand::<K>,
+      }
+    }
+  }
+
+  /// Only kernels compiled into this build participate in fingerprint lookup.
+  pub static KERNELS: &[NativeKernel] = &[
+    NativeKernel::of::<Ixvm>("native-ixvm"),
+    NativeKernel::of::<Verifier>("native-verifier"),
+    NativeKernel::of::<Aggregation>("native-aggregation"),
+    NativeKernel::of::<AggregationFixed>("native-aggregation-fixed"),
+    #[cfg(feature = "aggregation-compiled")]
+    NativeKernel::of::<AggregationCompiled>("native-aggregation-compiled"),
+    #[cfg(feature = "hop1")]
+    NativeKernel::of::<Hop1>("native-hop1"),
+    #[cfg(feature = "fixed-hop2")]
+    NativeKernel::of::<FixedHop2>("native-fixed-hop2"),
+    #[cfg(feature = "fixed-hop-final")]
+    NativeKernel::of::<FixedHopFinal>("native-fixed-hop-final"),
+  ];
+}
+
+#[cfg(feature = "executors")]
+pub use registry::{KERNELS, NativeKernel};
+
+/// The compiled IxVM, aggregation, and optional compiled-aggregation
+/// (`aggregation-compiled`) trace writers, registered with
 /// `aiur::trace::stark::compiled::register`. The recursive outer verifier
-/// runs on the tiling2/wide outer prover rather than the multi-stark device
-/// population path, so its bundle is omitted here.
+/// and the hops run on the tiling2/wide outer prover rather than the
+/// multi-stark device population path, so their bundles are omitted here.
 #[cfg(feature = "cuda")]
 pub mod cuda {
   macro_rules! bundle {
@@ -230,4 +281,6 @@ pub mod cuda {
   bundle!(ixvm, "/cuda/ixvm/bundle.rs");
   bundle!(aggregation, "/cuda/aggregation/bundle.rs");
   bundle!(aggregation_fixed, "/cuda/aggregation_fixed/bundle.rs");
+  #[cfg(feature = "aggregation-compiled")]
+  bundle!(aggregation_compiled, "/cuda/aggregation_compiled/bundle.rs");
 }

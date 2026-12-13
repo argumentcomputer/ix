@@ -1,0 +1,17 @@
+[package]
+name = "formal-generated-base"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native kernels for the selected IxVM and the base recursive programs"
+build = "../formal-generated/kernel-path.rs"
+
+[features]
+generated = []
+
+[dependencies]
+aiur = { path = "../aiur", features = ["native"] }
+multi-stark = { workspace = true }
+
+[lints]
+workspace = true

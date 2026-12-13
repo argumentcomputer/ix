@@ -50,6 +50,14 @@ native-executors = ["ix-prover/native"]
 # Also the generated compiled CUDA trace writers for formal IxVM; needs nvcc
 # and sources generated for a CUDA build.
 formal-compiled-trace = ["cuda", "native-executors", "ix-prover/compiled-trace"]
+# Optional native executor (and CUDA trace bundle with
+# `formal-compiled-trace`) for the IxCC-compiled aggregation program.
+formal-aggregation-compiled = ["native-executors", "ix-prover/aggregation-compiled"]
+# Optional native executors for the recursion hops (`hops` enables all three).
+formal-hop1 = ["native-executors", "ix-prover/hop1"]
+formal-fixed-hop2 = ["native-executors", "ix-prover/fixed-hop2"]
+formal-fixed-hop-final = ["native-executors", "ix-prover/fixed-hop-final"]
+formal-hops = ["native-executors", "ix-prover/hops"]
 cuda-trace-codegen = ["cuda"]
 test-ffi = []
 net = ["tokio", "iroh", "n0-error", "getrandom", "bincode"]

@@ -2701,6 +2701,20 @@ pub fn pack_tiling2_witness_parallel(
   let mut packed_chips: FxHashSet<usize> = FxHashSet::default();
   let mut wide_rows_by_circuit: Vec<Vec<Vec<Val>>> =
     Vec::with_capacity(num_circuits);
+  let wide_unit_specs: &[WideUnitSpec] = match &layout.kind {
+    Tiling2LayoutKind::MixedCompact(mc) => &mc.wide_units,
+    Tiling2LayoutKind::SingleCircuit(_) => &[],
+  };
+  // A zero-capacity template can declare a wide chip's channel arity and
+  // role. Its wide unit owns all witness rows and receive keys.
+  let self_carrier: Vec<bool> = layout
+    .circuits
+    .iter()
+    .zip(&layout.caps)
+    .map(|(chip, &cap)| {
+      cap == 0 && wide_unit_specs.iter().any(|wu| wu.chip == chip.chip)
+    })
+    .collect();
 
   for (k, meta) in layout.circuits.iter().enumerate() {
     let &mi = chip_index.get(meta.chip.as_str()).ok_or_else(|| {
@@ -2719,6 +2733,10 @@ pub fn pack_tiling2_witness_parallel(
       format!("chip {} has no callable id in package", meta.chip)
     })?;
     circuit_callables.push(cid);
+    if self_carrier[k] {
+      wide_rows_by_circuit.push(Vec::new());
+      continue;
+    }
     callable_to_circuit.insert(cid, k);
     packed_chips.insert(mi);
 
@@ -2740,10 +2758,6 @@ pub fn pack_tiling2_witness_parallel(
   }
 
   // Register wide unit chips (Option B) so they are recognized as packed.
-  let wide_unit_specs: &[WideUnitSpec] = match &layout.kind {
-    Tiling2LayoutKind::MixedCompact(mc) => &mc.wide_units,
-    Tiling2LayoutKind::SingleCircuit(_) => &[],
-  };
   let mut wide_unit_rows: Vec<Vec<Vec<Val>>> =
     Vec::with_capacity(wide_unit_specs.len());
   let mut wide_unit_infos: Vec<WideUnitLookupInfo> =
@@ -2943,7 +2957,7 @@ pub fn pack_tiling2_witness_parallel(
     FxHashMap::default();
   for k in 0..num_circuits {
     let recv = &infos[k].receive;
-    if !recv.chunked {
+    if !recv.chunked || self_carrier[k] {
       continue;
     }
     let t = &layout.templates[k];
@@ -5637,6 +5651,65 @@ mod pinned_eval {
 mod tests {
   use super::*;
   use multi_stark::p3_field::PrimeCharacteristicRing;
+
+  #[test]
+  fn zero_capacity_carrier_assigns_active_rows_to_the_wide_unit() {
+    let package = aiur::artifact::Package::decode(include_bytes!(
+      "../../aiur/tests/fixtures/fixed-tables-key.ixa"
+    ))
+    .unwrap();
+    let (program, trace) = package.traced().unwrap();
+    let mut program = program.check_field::<Val>().unwrap();
+    program.track_depth(&trace).unwrap();
+    let plan = TracePlan::new(&program, trace).unwrap();
+    let args = [Val::from_u64(3)];
+    let record = program.execute("root", args.to_vec()).unwrap();
+    let generated = plan.generate(&record, "root", &args, false).unwrap();
+    let claim = plan.public_claim("root", &args, &record.output).unwrap();
+    let mut layout = Tiling2Layout::parse(include_bytes!(
+      "../tests/fixtures/self-carrier/layout.json"
+    ))
+    .unwrap();
+    assert_eq!(layout.circuits[1].chip, "leaf");
+    assert_eq!(layout.caps[1], 0);
+    let fixed = Tiling2FixedMatrices::load(
+      &layout,
+      include_bytes!("../tests/fixtures/self-carrier/fixed.bin"),
+      Some(include_bytes!("../tests/fixtures/self-carrier/tables.bin")),
+    )
+    .unwrap();
+    let pack = |layout: &Tiling2Layout| {
+      pack_tiling2_witness_parallel(
+        layout,
+        &fixed,
+        &[4, 1, 4, 4],
+        &plan,
+        &record,
+        &generated,
+        &claim,
+      )
+    };
+    let (packed, _) = pack(&layout).unwrap();
+    let leaf = generated.matrices.iter().find(|m| m.chip == "leaf").unwrap();
+    assert_eq!(&packed[1].values[..leaf.width], leaf.row(0));
+
+    let Tiling2LayoutKind::MixedCompact(mixed) = &mut layout.kind else {
+      panic!("expected a mixed layout");
+    };
+    mixed.wide_units[0].cap = 0;
+    assert!(
+      pack(&layout)
+        .unwrap_err()
+        .contains("wide unit leaf: execution needs 1 rows, exceeding cap 0")
+    );
+    let Tiling2LayoutKind::MixedCompact(mixed) = &mut layout.kind else {
+      unreachable!()
+    };
+    mixed.wide_units.clear();
+    assert!(pack(&layout).unwrap_err().contains(
+      "chip leaf: execution needs 1 instance(s), exceeding layout capacity 0"
+    ));
+  }
 
   #[test]
   fn check_all_preprocessed_active_enforces_fixed_active_ok() {

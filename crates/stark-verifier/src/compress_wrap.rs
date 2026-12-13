@@ -79,9 +79,23 @@ pub fn spill_dir_from_env() -> Result<Option<Option<PathBuf>>, String> {
 type Field = NativeField<Val>;
 type Program = CheckedProgram<Field>;
 
-/// Optional native executor callback tried before the Aiur bytecode interpreter
-/// during [`Wrapper::execute_with_hook`]. Returning `None` falls back to the
-/// interpreter.
+/// Environment variable that permits the Aiur bytecode interpreter when no
+/// native kernel executes the wrapper program.
+pub const ALLOW_INTERPRETER_ENV: &str = "IX_ALLOW_INTERPRETER";
+
+/// Whether [`ALLOW_INTERPRETER_ENV`] is set to `1`, `true` or `yes`
+/// (case-insensitive).
+pub fn interpreter_allowed() -> bool {
+  std::env::var(ALLOW_INTERPRETER_ENV).is_ok_and(|value| {
+    let value = value.trim();
+    ["1", "true", "yes"].iter().any(|ok| value.eq_ignore_ascii_case(ok))
+  })
+}
+
+/// Native executor callback tried during [`Wrapper::execute_with_hook`].
+/// `Some(result)` is the execution result. `None` means no native kernel
+/// matches the program: execution then fails unless [`interpreter_allowed`],
+/// in which case the Aiur bytecode interpreter runs instead.
 pub type ExecuteHook = fn(
   &CheckedProgram<NativeField<Val>>,
   &PreparedHints<'_, NativeField<Val>>,
@@ -90,6 +104,38 @@ pub type ExecuteHook = fn(
 ) -> Option<
   Result<aiur::Execution<NativeField<Val>>, aiur::ExecutionError>,
 >;
+
+/// Executes `entry` with `native_execute` when it returns a result. Otherwise
+/// the Aiur bytecode interpreter runs if `allow_interpreter`, and execution
+/// fails if not.
+pub fn execute_entry(
+  program: &Program,
+  prepared: &PreparedHints<'_, Field>,
+  entry: &str,
+  args: Vec<Val>,
+  native_execute: Option<ExecuteHook>,
+  allow_interpreter: bool,
+) -> Result<aiur::Execution<Field>, String> {
+  let native = native_execute
+    .and_then(|hook| hook(program, prepared, entry, args.clone()));
+  match native {
+    Some(result) => result,
+    None if std::env::var("IX_FORMAL_NATIVE").as_deref() == Ok("1") => {
+      return Err(format!(
+        "IX_FORMAL_NATIVE=1: no generated kernel bound entry `{entry}`"
+      ));
+    },
+    None if allow_interpreter => prepared.execute(entry, args),
+    None => {
+      return Err(format!(
+        "no generated native kernel matches this program (entry `{entry}`); \
+         set {ALLOW_INTERPRETER_ENV}=1 or pass --allow-interpreter to run the \
+         Aiur bytecode interpreter"
+      ));
+    },
+  }
+  .map_err(|error| error.to_string())
+}
 
 /// An independently authorized root statement, before recursive claim encoding.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1568,16 +1614,52 @@ impl Wrapper {
     prepared.with_map_overrides(&maps)
   }
 
+  /// Executes without a native hook, so this fails unless
+  /// [`interpreter_allowed`]. See [`Self::execute_with_hook`].
   pub fn execute<'a>(&self, input: &'a Input) -> Result<Executed<'a>, String> {
     self.execute_with_hook(input, None)
   }
 
-  /// Like [`Self::execute`], trying `native_execute` (when supplied) before
-  /// falling back to the Aiur bytecode interpreter.
+  /// Executes with the Aiur bytecode interpreter regardless of
+  /// [`ALLOW_INTERPRETER_ENV`].
+  pub fn execute_interpreted<'a>(
+    &self,
+    input: &'a Input,
+  ) -> Result<Executed<'a>, String> {
+    self.execute_inner(input, None, true)
+  }
+
+  /// Executes with `native_execute` when it returns a result. Otherwise the
+  /// Aiur bytecode interpreter runs only if [`interpreter_allowed`]; without
+  /// that opt-in this returns an error.
   pub fn execute_with_hook<'a>(
     &self,
     input: &'a Input,
     native_execute: Option<ExecuteHook>,
+  ) -> Result<Executed<'a>, String> {
+    self.execute_allowing(input, native_execute, false)
+  }
+
+  /// Like [`Self::execute_with_hook`], with `allow_interpreter` as an explicit
+  /// interpreter opt-in alongside [`ALLOW_INTERPRETER_ENV`].
+  pub fn execute_allowing<'a>(
+    &self,
+    input: &'a Input,
+    native_execute: Option<ExecuteHook>,
+    allow_interpreter: bool,
+  ) -> Result<Executed<'a>, String> {
+    self.execute_inner(
+      input,
+      native_execute,
+      allow_interpreter || interpreter_allowed(),
+    )
+  }
+
+  fn execute_inner<'a>(
+    &self,
+    input: &'a Input,
+    native_execute: Option<ExecuteHook>,
+    allow_interpreter: bool,
   ) -> Result<Executed<'a>, String> {
     let args = self.program.field().decode(&input.statement.arguments())?;
     let advice = crate::advice(
@@ -1587,12 +1669,15 @@ impl Wrapper {
       &input.proof,
     )?;
     let prepared = self.prepare_hints(&advice)?;
-    let record = native_execute
-      .and_then(|hook| {
-        hook(&self.program, &prepared, &self.entry, args.clone())
-      })
-      .unwrap_or_else(|| prepared.execute(&self.entry, args.clone()))
-      .map_err(|error| format!("compression wrapper execution: {error}"))?;
+    let record = execute_entry(
+      &self.program,
+      &prepared,
+      &self.entry,
+      args.clone(),
+      native_execute,
+      allow_interpreter,
+    )
+    .map_err(|error| format!("compression wrapper execution: {error}"))?;
     if !record.output.is_empty() {
       return Err("compression wrapper returned a non-unit value".into());
     }
@@ -2128,7 +2213,7 @@ mod tests {
     let input =
       Input::new(&f.key, *blake3::hash(&f.key).as_bytes(), &f.claims, &f.proof)
         .unwrap();
-    let execution = wrapper.execute(&input).unwrap();
+    let execution = wrapper.execute_interpreted(&input).unwrap();
     let layout = wrapper.plan_layout(&execution, 0).unwrap();
     assert!(other.statistics(&execution).is_err());
     assert!(other.plan_layout(&execution, 0).is_err());
@@ -2310,7 +2395,7 @@ mod tests {
         .unwrap();
     assert_eq!(no_advice.entry(), "Prog::main0");
     assert!(!no_advice.has_advice());
-    assert!(no_advice.execute(&input).is_err());
+    assert!(no_advice.execute_interpreted(&input).is_err());
 
     // Invalid advice magic fails closed.
     assert!(
@@ -2326,7 +2411,7 @@ mod tests {
         .unwrap()
         .with_advice(bad_advice)
         .unwrap();
-    assert!(bad_wrapper.execute(&input).is_err());
+    assert!(bad_wrapper.execute_interpreted(&input).is_err());
 
     // Honest advice executes, proves normalized, and verifies via for_layout_with_entry.
     let advice_bytes = good_advice.encode();
@@ -2336,7 +2421,24 @@ mod tests {
         .with_advice_bytes(&advice_bytes)
         .unwrap();
     assert!(wrapper.has_advice());
-    let execution = wrapper.execute(&input).unwrap();
+    // Without a native result and without the interpreter opt-in, execution
+    // fails and names the opt-in.
+    fn no_kernel(
+      _: &Program,
+      _: &PreparedHints<'_, Field>,
+      _: &str,
+      _: Vec<Val>,
+    ) -> Option<Result<aiur::Execution<Field>, aiur::ExecutionError>> {
+      None
+    }
+    for hook in [None, Some(no_kernel as ExecuteHook)] {
+      let Err(error) = wrapper.execute_inner(&input, hook, false) else {
+        panic!("execution without a native kernel must fail closed");
+      };
+      assert!(error.contains("--allow-interpreter"), "{error}");
+      assert!(error.contains(ALLOW_INTERPRETER_ENV), "{error}");
+    }
+    let execution = wrapper.execute_interpreted(&input).unwrap();
     let layout = wrapper.plan_layout(&execution, 0).unwrap();
     let _admission = wrapper.admit(&execution, &layout).unwrap();
     let proven = wrapper.prove_normalized(execution, &layout).unwrap();

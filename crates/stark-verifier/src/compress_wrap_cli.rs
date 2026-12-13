@@ -6,7 +6,11 @@ use stark_verifier::compress_wrap::{
 };
 use std::{error::Error, fs, path::Path, time::Instant};
 
-const USAGE: &str = "research wrapper commands:\n  stark-verifier wrap-input ROOT_KEY ROOT_CLAIMS ROOT_PROOF EXPECTED_KEY_BLAKE3 OUTPUT\n  stark-verifier wrap-plan PACKAGE ROOT_KEY ROOT_CLAIMS ROOT_PROOF EXPECTED_KEY_BLAKE3 OUTPUT [HEADROOM]\n  stark-verifier wrap-layout PACKAGE ROOT_KEY ROOT_CLAIMS ROOT_PROOF EXPECTED_KEY_BLAKE3 OUTPUT_JSON ROW_BOUNDS_JSON GROUPING VERSION [LEAN_CAPACITIES_LAYOUT]\n  stark-verifier wrap-prove PACKAGE ROOT_KEY ROOT_CLAIMS ROOT_PROOF EXPECTED_KEY_BLAKE3 LAYOUT|LAYOUT_CONFIG OUTPUT [DEVICE]\n  stark-verifier wrap-verify PACKAGE PACKAGE_BLAKE3 WRAPPER_KEY_BLAKE3 EXPECTED_ROOT_KEY_BLAKE3 EXPECTED_ROOT_CLAIMS WRAPPER_PROOF [LAYOUT|LAYOUT_CONFIG]";
+/// Permits the Aiur bytecode interpreter for the wrapper program, which has
+/// no native kernel reachable from this binary.
+const ALLOW_INTERPRETER_FLAG: &str = "--allow-interpreter";
+
+const USAGE: &str = "research wrapper commands (wrap-plan, wrap-layout and wrap-prove execute the wrapper and need --allow-interpreter or IX_ALLOW_INTERPRETER=1):\n  stark-verifier wrap-input ROOT_KEY ROOT_CLAIMS ROOT_PROOF EXPECTED_KEY_BLAKE3 OUTPUT\n  stark-verifier wrap-plan PACKAGE ROOT_KEY ROOT_CLAIMS ROOT_PROOF EXPECTED_KEY_BLAKE3 OUTPUT [HEADROOM]\n  stark-verifier wrap-layout PACKAGE ROOT_KEY ROOT_CLAIMS ROOT_PROOF EXPECTED_KEY_BLAKE3 OUTPUT_JSON ROW_BOUNDS_JSON GROUPING VERSION [LEAN_CAPACITIES_LAYOUT]\n  stark-verifier wrap-prove PACKAGE ROOT_KEY ROOT_CLAIMS ROOT_PROOF EXPECTED_KEY_BLAKE3 LAYOUT|LAYOUT_CONFIG OUTPUT [DEVICE]\n  stark-verifier wrap-verify PACKAGE PACKAGE_BLAKE3 WRAPPER_KEY_BLAKE3 EXPECTED_ROOT_KEY_BLAKE3 EXPECTED_ROOT_CLAIMS WRAPPER_PROOF [LAYOUT|LAYOUT_CONFIG]";
 
 fn pin(value: &str) -> Result<[u8; 32], Box<dyn Error>> {
   Ok(*blake3::Hash::from_hex(value)?.as_bytes())
@@ -77,6 +81,9 @@ fn write_input(out: &Path, input: &Input) -> Result<(), Box<dyn Error>> {
 }
 
 pub(crate) fn run(cli: &[String]) -> Result<(), Box<dyn Error>> {
+  let allow_interpreter = cli.iter().any(|arg| arg == ALLOW_INTERPRETER_FLAG);
+  let cli: Vec<_> =
+    cli.iter().filter(|arg| *arg != ALLOW_INTERPRETER_FLAG).cloned().collect();
   let args = &cli[2..];
   match cli[1].as_str() {
     "wrap-input" => {
@@ -135,13 +142,19 @@ pub(crate) fn run(cli: &[String]) -> Result<(), Box<dyn Error>> {
       );
       Ok(())
     },
-    "wrap-layout" => layout_config(args),
-    "wrap-plan" | "wrap-prove" => profile_or_prove(&cli[1], args),
+    "wrap-layout" => layout_config(args, allow_interpreter),
+    "wrap-plan" | "wrap-prove" => {
+      profile_or_prove(&cli[1], args, allow_interpreter)
+    },
     _ => Err(USAGE.into()),
   }
 }
 
-fn profile_or_prove(mode: &str, args: &[String]) -> Result<(), Box<dyn Error>> {
+fn profile_or_prove(
+  mode: &str,
+  args: &[String],
+  allow_interpreter: bool,
+) -> Result<(), Box<dyn Error>> {
   let prove = mode == "wrap-prove";
   let required = if prove { 7 } else { 6 };
   if !(required..=required + 1).contains(&args.len()) {
@@ -168,7 +181,7 @@ fn profile_or_prove(mode: &str, args: &[String]) -> Result<(), Box<dyn Error>> {
   };
   new_directory(out)?;
   let start = Instant::now();
-  let execution = wrapper.execute(&input)?;
+  let execution = wrapper.execute_allowing(&input, None, allow_interpreter)?;
   let execute_seconds = start.elapsed().as_secs_f64();
   let layout = match supplied_layout {
     Some(layout) => layout,
@@ -248,7 +261,10 @@ fn profile_or_prove(mode: &str, args: &[String]) -> Result<(), Box<dyn Error>> {
   Ok(())
 }
 
-fn layout_config(args: &[String]) -> Result<(), Box<dyn Error>> {
+fn layout_config(
+  args: &[String],
+  allow_interpreter: bool,
+) -> Result<(), Box<dyn Error>> {
   if !(9..=10).contains(&args.len()) {
     return Err(USAGE.into());
   }
@@ -272,7 +288,7 @@ fn layout_config(args: &[String]) -> Result<(), Box<dyn Error>> {
     )?,
     None => Wrapper::new(package, Parameters::default(), None)?,
   };
-  let execution = wrapper.execute(&input)?;
+  let execution = wrapper.execute_allowing(&input, None, allow_interpreter)?;
   let bounds: serde_json::Value = serde_json::from_slice(&fs::read(&args[6])?)?;
   let circuits =
     bounds["circuits"].as_array().ok_or("row bounds need a circuits array")?;

@@ -1,0 +1,18 @@
+[package]
+name = "formal-generated-aggregation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "../formal-generated/kernel-path.rs"
+description = "The generated Rust kernel for the compiled aggregation envelope"
+
+[features]
+generated = []
+isolated-kernels = []
+
+[dependencies]
+aiur = { path = "../aiur", features = ["native"] }
+multi-stark = { workspace = true }
+
+[lints]
+workspace = true

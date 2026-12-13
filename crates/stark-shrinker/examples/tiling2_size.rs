@@ -13,7 +13,11 @@
 //!     --hop1 <hop1.ixa> --narrow <narrow.ixa> --out-dir <OUT_DIR> \
 //!     [--hop-count 3] [--width 16] [--shards 1] [--headroom 25] \
 //!     [--wide-chip Blake3::g_function] [--intermediate-fri balanced] \
-//!     [--device 0 | --cpu] [--spill-dir <DIR>]
+//!     [--device 0 | --cpu] [--spill-dir <DIR>] [--allow-interpreter]
+//!
+//! This build has no native kernel, so hop and narrow execution need
+//! `--allow-interpreter`. The `tiling2_size_native` example of `ix-ffi` runs
+//! the same tool with the generated native kernels of `ix-prover`.
 //!
 //! `<EXPORTED_ROOT_DIR>` contains `root-vk.bin`, `root-claims.bin`, and
 //! `root-proof.bin` (as written by `ix-prover --example export_root extract`,
@@ -21,7 +25,7 @@
 
 use aiur::{
   artifact::Package,
-  field::NativeField,
+  field::{FieldBackend, NativeField},
   trace::{TracePlan, stark::Parameters},
 };
 use multi_stark::types::Val;
@@ -45,6 +49,7 @@ use std::{
 
 const USAGE: &str = "\
 usage: tiling2_size [options]
+  --invocation <INPUT.ixi>      Size or prove a single explicit invocation (e.g. aggregation)
   --root-dir <DIR>              Directory with root-{vk,claims,proof}.bin
   --inner-vk <PATH>             Inner verifying key bytes (overrides --root-dir)
   --inner-claims <PATH>         Inner claims bytes (overrides --root-dir)
@@ -58,7 +63,13 @@ usage: tiling2_size [options]
   --width <W>                   Narrow tile width W (default: 16)
   --shards <S>                  Outer shard count (default: 1)
   --headroom <PCT>              Capacity headroom percent (default: 25 => ceil(rows * 1.25))
-  --wide-chip <NAME[,NAME...]>  Option B wide chip name(s) (default: Blake3::g_function)
+  --wide-chip <NAME[,NAME...]>  Option B wide chip name(s) (default: Blake3::g_function);
+                                names that match no active chip are reported loudly
+  --compact-carries             Write `compact_carries: true` into the input JSONs
+                                (`tiling_export2` lowers carry chains compactly)
+  --template-rows <LAYOUT>      Size from real `lower2` template rows: a tiling2
+                                layout JSON of the same artifact, width and carry
+                                mode (any caps, e.g. a probe export with cap 1)
   --prove-tiling2 <L,F,T,FRI>   Prove narrow hop via Tiling2OuterBackend (stage_1_pinning=true)
                                 and write root-{vk,claims,proof}.bin into --out-dir;
                                 T may be `none`/`-`/empty; FRI: binary|balanced|compact|fast|lb4-mla3
@@ -67,6 +78,8 @@ usage: tiling2_size [options]
   --device <IDX>                CUDA device index (default: 0 under cuda feature)
   --cpu                         Force CPU proving for intermediate hops
   --spill-dir <DIR>             Disk-spill dir for intermediate hops (overrides env/NVMe default)
+  --allow-interpreter           Run the Aiur bytecode interpreter when no native kernel
+                                matches a program (sets IX_ALLOW_INTERPRETER=1)
 ";
 
 #[derive(Debug)]
@@ -78,10 +91,14 @@ struct ProveTiling2Spec {
 }
 
 #[derive(Debug)]
+enum Input<R, I> {
+  Root { vk: R, claims: R, proof: R },
+  Invocation(I),
+}
+
+#[derive(Debug)]
 struct Cli {
-  inner_vk: PathBuf,
-  inner_claims: PathBuf,
-  inner_proof: PathBuf,
+  input: Input<PathBuf, PathBuf>,
   hop1: Option<PathBuf>,
   hop2: Option<PathBuf>,
   narrow: PathBuf,
@@ -92,12 +109,15 @@ struct Cli {
   shards: usize,
   headroom_pct: usize,
   wide_chip: String,
+  compact_carries: bool,
+  template_rows: Option<PathBuf>,
   prove_tiling2: Option<ProveTiling2Spec>,
   unpinned_outer: bool,
   prover_cache_dir: Option<PathBuf>,
   lookup_group_size: usize,
   device: Option<i32>,
   spill_dir: Option<PathBuf>,
+  allow_interpreter: bool,
 }
 
 fn parse_fri_preset(name: &str) -> Result<Option<OuterFriParams>, String> {
@@ -162,6 +182,7 @@ fn parse_args() -> Result<Cli, String> {
     eprintln!("{USAGE}");
     std::process::exit(0);
   }
+  let mut invocation: Option<PathBuf> = None;
   let mut root_dir: Option<PathBuf> = None;
   let mut inner_vk: Option<PathBuf> = None;
   let mut inner_claims: Option<PathBuf> = None;
@@ -170,12 +191,14 @@ fn parse_args() -> Result<Cli, String> {
   let mut hop2: Option<PathBuf> = None;
   let mut narrow: Option<PathBuf> = None;
   let mut out_dir: Option<PathBuf> = None;
-  let mut hop_count = 3usize;
+  let mut hop_count: Option<usize> = None;
   let mut intermediate_fri = Some(AIUR_DEFAULT_PARAMS);
   let mut width = 16usize;
   let mut shards = 1usize;
   let mut headroom_pct = 25usize;
   let mut wide_chip = "Blake3::g_function".to_owned();
+  let mut compact_carries = false;
+  let mut template_rows: Option<PathBuf> = None;
   let mut prove_tiling2: Option<ProveTiling2Spec> = None;
   let mut unpinned_outer = false;
   let mut prover_cache_dir: Option<Option<PathBuf>> = None;
@@ -183,6 +206,7 @@ fn parse_args() -> Result<Cli, String> {
   let mut device: Option<i32> =
     if cfg!(feature = "cuda") { Some(0) } else { None };
   let mut spill_dir: Option<Option<PathBuf>> = None;
+  let mut allow_interpreter = false;
 
   let mut i = 0;
   let next_val = |args: &[String], i: &mut usize, flag: &str| {
@@ -191,6 +215,10 @@ fn parse_args() -> Result<Cli, String> {
   };
   while i < args.len() {
     match args[i].as_str() {
+      "--invocation" => {
+        invocation =
+          Some(PathBuf::from(next_val(&args, &mut i, "--invocation")?));
+      },
       "--root-dir" => {
         root_dir = Some(PathBuf::from(next_val(&args, &mut i, "--root-dir")?));
       },
@@ -219,8 +247,9 @@ fn parse_args() -> Result<Cli, String> {
       },
       "--hop-count" => {
         let v = next_val(&args, &mut i, "--hop-count")?;
-        hop_count =
-          v.parse().map_err(|e| format!("invalid --hop-count `{v}`: {e}"))?;
+        hop_count = Some(
+          v.parse().map_err(|e| format!("invalid --hop-count `{v}`: {e}"))?,
+        );
       },
       "--intermediate-fri" => {
         let v = next_val(&args, &mut i, "--intermediate-fri")?;
@@ -242,6 +271,13 @@ fn parse_args() -> Result<Cli, String> {
       },
       "--wide-chip" => {
         wide_chip = next_val(&args, &mut i, "--wide-chip")?;
+      },
+      "--compact-carries" => {
+        compact_carries = true;
+      },
+      "--template-rows" => {
+        template_rows =
+          Some(PathBuf::from(next_val(&args, &mut i, "--template-rows")?));
       },
       "--prove-tiling2" => {
         let v = next_val(&args, &mut i, "--prove-tiling2")?;
@@ -296,20 +332,40 @@ fn parse_args() -> Result<Cli, String> {
           },
         );
       },
+      "--allow-interpreter" => {
+        allow_interpreter = true;
+      },
       other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
     }
     i += 1;
   }
 
-  let inner_vk = inner_vk
-    .or_else(|| root_dir.as_ref().map(|d| d.join("root-vk.bin")))
-    .ok_or("missing --root-dir or --inner-vk")?;
-  let inner_claims = inner_claims
-    .or_else(|| root_dir.as_ref().map(|d| d.join("root-claims.bin")))
-    .ok_or("missing --root-dir or --inner-claims")?;
-  let inner_proof = inner_proof
-    .or_else(|| root_dir.as_ref().map(|d| d.join("root-proof.bin")))
-    .ok_or("missing --root-dir or --inner-proof")?;
+  let hop_count = hop_count.unwrap_or(if invocation.is_some() { 1 } else { 3 });
+  let input = if let Some(path) = invocation {
+    if root_dir.is_some()
+      || inner_vk.is_some()
+      || inner_claims.is_some()
+      || inner_proof.is_some()
+      || hop1.is_some()
+      || hop2.is_some()
+      || hop_count != 1
+    {
+      return Err("--invocation takes a single narrow package and excludes inner-root or intermediate-hop arguments".into());
+    }
+    Input::Invocation(path)
+  } else {
+    Input::Root {
+      vk: inner_vk
+        .or_else(|| root_dir.as_ref().map(|d| d.join("root-vk.bin")))
+        .ok_or("missing --invocation, --root-dir or --inner-vk")?,
+      claims: inner_claims
+        .or_else(|| root_dir.as_ref().map(|d| d.join("root-claims.bin")))
+        .ok_or("missing --root-dir or --inner-claims")?,
+      proof: inner_proof
+        .or_else(|| root_dir.as_ref().map(|d| d.join("root-proof.bin")))
+        .ok_or("missing --root-dir or --inner-proof")?,
+    }
+  };
   let narrow = narrow.ok_or("missing required --narrow <narrow.ixa>")?;
   let out_dir = out_dir.ok_or("missing required --out-dir <DIR>")?;
   if !(1..=8).contains(&hop_count) {
@@ -333,9 +389,7 @@ fn parse_args() -> Result<Cli, String> {
     None => default_prover_cache_dir(),
   };
   Ok(Cli {
-    inner_vk,
-    inner_claims,
-    inner_proof,
+    input,
     hop1,
     hop2,
     narrow,
@@ -346,12 +400,15 @@ fn parse_args() -> Result<Cli, String> {
     shards,
     headroom_pct,
     wide_chip,
+    compact_carries,
+    template_rows,
     prove_tiling2,
     unpinned_outer,
     prover_cache_dir,
     lookup_group_size,
     device,
     spill_dir,
+    allow_interpreter,
   })
 }
 
@@ -417,6 +474,43 @@ struct Input2Meta<'a> {
   width: usize,
   shards: usize,
   entry_name: &'a str,
+  compact_carries: bool,
+}
+
+/// Template rows per instance of every laid-out chip of a tiling2 layout JSON,
+/// with the layout's width and carry mode.
+fn read_template_rows(
+  path: &Path,
+) -> Result<(BTreeMap<String, usize>, usize, bool), String> {
+  let bytes =
+    fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+  let v: Value = serde_json::from_slice(&bytes)
+    .map_err(|e| format!("parse {}: {e}", path.display()))?;
+  let width = v["width"]
+    .as_u64()
+    .ok_or_else(|| format!("{}: layout without width", path.display()))?;
+  let circuits = v["circuits"]
+    .as_array()
+    .ok_or_else(|| format!("{}: layout without circuits", path.display()))?;
+  let templates = v["templates"]
+    .as_array()
+    .ok_or_else(|| format!("{}: layout without templates", path.display()))?;
+  if circuits.len() != templates.len() {
+    return Err(format!("{}: one template per circuit", path.display()));
+  }
+  let mut rows = BTreeMap::new();
+  for (c, t) in circuits.iter().zip(templates) {
+    let chip = c["chip"]
+      .as_str()
+      .ok_or_else(|| format!("{}: circuit without chip", path.display()))?;
+    let n = t["rows"]
+      .as_array()
+      .ok_or_else(|| format!("{}: template without rows", path.display()))?
+      .len();
+    rows.insert(chip.to_owned(), n);
+  }
+  let compact = v["compact_carries"].as_bool().unwrap_or(false);
+  Ok((rows, usize::try_from(width).map_err(|e| e.to_string())?, compact))
 }
 
 fn build_input2_json(
@@ -441,6 +535,9 @@ fn build_input2_json(
     "circuits": circuits_json,
     "rom": rom_json,
   });
+  if meta.compact_carries {
+    doc["compact_carries"] = Value::Bool(true);
+  }
   if !wide.is_empty() {
     let wide_json: Vec<Value> = wide
       .iter()
@@ -451,17 +548,20 @@ fn build_input2_json(
   doc
 }
 
-fn run() -> Result<(), String> {
-  let cli = parse_args()?;
-  fs::create_dir_all(&cli.out_dir)
-    .map_err(|e| format!("create {}: {e}", cli.out_dir.display()))?;
-
-  let mut cur_vk = fs::read(&cli.inner_vk)
-    .map_err(|e| format!("read {}: {e}", cli.inner_vk.display()))?;
-  let mut cur_claims = fs::read(&cli.inner_claims)
-    .map_err(|e| format!("read {}: {e}", cli.inner_claims.display()))?;
-  let mut cur_proof = fs::read(&cli.inner_proof)
-    .map_err(|e| format!("read {}: {e}", cli.inner_proof.display()))?;
+fn load_root(
+  cli: &Cli,
+  vk: &Path,
+  claims: &Path,
+  proof: &Path,
+  native_execute: Option<compress_wrap::ExecuteHook>,
+  allow_interpreter: bool,
+) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
+  let mut cur_vk =
+    fs::read(vk).map_err(|e| format!("read {}: {e}", vk.display()))?;
+  let mut cur_claims =
+    fs::read(claims).map_err(|e| format!("read {}: {e}", claims.display()))?;
+  let mut cur_proof =
+    fs::read(proof).map_err(|e| format!("read {}: {e}", proof.display()))?;
   let (_, mut cur_shape) =
     decode_input_auto_shape(&cur_vk, &cur_claims, &cur_proof)?;
   eprintln!(
@@ -513,7 +613,7 @@ fn run() -> Result<(), String> {
     )
     .map_err(|e| format!("hop {hop_num} input decode: {e}"))?;
     let executed = wrapper
-      .execute(&input)
+      .execute_allowing(&input, native_execute, allow_interpreter)
       .map_err(|e| format!("hop {hop_num} execute: {e}"))?;
     let layout = wrapper.plan_layout(&executed, 0)?;
     let proven = wrapper
@@ -560,8 +660,33 @@ fn run() -> Result<(), String> {
     multi_stark::cuda::release_device_memory();
   }
 
-  // Execute narrow.ixa on the final inner proof and measure exact trace rows.
+  Ok((cur_vk, cur_claims, cur_proof))
+}
+
+fn run(
+  native_execute: Option<compress_wrap::ExecuteHook>,
+) -> Result<(), String> {
+  let cli = parse_args()?;
+  let allow_interpreter =
+    cli.allow_interpreter || compress_wrap::interpreter_allowed();
+  if native_execute.is_some() && allow_interpreter {
+    return Err("tiling2_size_native requires generated kernels; use tiling2_size for explicit interpreter comparisons".into());
+  }
+  fs::create_dir_all(&cli.out_dir)
+    .map_err(|e| format!("create {}: {e}", cli.out_dir.display()))?;
+
+  let input = match &cli.input {
+    Input::Root { vk, claims, proof } => {
+      let (vk, claims, proof) =
+        load_root(&cli, vk, claims, proof, native_execute, allow_interpreter)?;
+      Input::Root { vk, claims, proof }
+    },
+    Input::Invocation(path) => {
+      Input::Invocation(stark_verifier::Invocation::load(path)?)
+    },
+  };
   let t_narrow = Instant::now();
+  // Execute narrow.ixa on the final inner proof and measure exact trace rows.
   let narrow_bytes = fs::read(&cli.narrow)
     .map_err(|e| format!("read {}: {e}", cli.narrow.display()))?;
   let narrow_blake3 = blake3::hash(&narrow_bytes).to_hex().to_string();
@@ -576,30 +701,50 @@ fn run() -> Result<(), String> {
     Arc::clone(&program),
     trace_art,
   )?);
-  let entrypoint = AiurEntrypoint::detect(&program)?;
-  let vk_digest = *blake3::hash(&cur_vk).as_bytes();
-  let claims_digest = *blake3::hash(&cur_claims).as_bytes();
-  let args = entrypoint.args(&vk_digest, &claims_digest);
-  let advice =
-    stark_verifier::advice(program.field(), &cur_vk, &cur_claims, &cur_proof)?;
-  let record = stark_verifier::prepare_advice(&program, &advice)?
-    .execute(entrypoint.name(), args.clone())
-    .map_err(|e| {
-      format!("narrow execution (`{}`) failed: {e}", entrypoint.name())
-    })?;
+  let (entry_name, args, prepared) = match input {
+    Input::Root { vk, claims, proof } => {
+      let entry = AiurEntrypoint::detect(&program)?;
+      let args = entry
+        .args(blake3::hash(&vk).as_bytes(), blake3::hash(&claims).as_bytes());
+      let advice =
+        stark_verifier::advice(program.field(), &vk, &claims, &proof)?;
+      (
+        entry.name().to_owned(),
+        args,
+        stark_verifier::prepare_advice(&program, &advice)?,
+      )
+    },
+    Input::Invocation(invocation) => {
+      let args = program.field().decode(&invocation.args)?;
+      (
+        invocation.entry,
+        args,
+        stark_verifier::prepare(&program, &invocation.streams)?,
+      )
+    },
+  };
+  let record = compress_wrap::execute_entry(
+    &program,
+    &prepared,
+    &entry_name,
+    args.clone(),
+    native_execute,
+    allow_interpreter,
+  )
+  .map_err(|e| format!("narrow execution (`{entry_name}`) failed: {e}"))?;
+  drop(prepared);
   if !record.output.is_empty() {
     return Err("narrow execution returned a non-unit value".into());
   }
-  let trace = plan.generate(&record, entrypoint.name(), &args, false)?;
+  let trace = plan.generate(&record, &entry_name, &args, false)?;
   eprintln!(
     "[tiling2_size] narrow `{}` executed + generated in {:.2}s ({} total chips)",
-    entrypoint.name(),
+    &entry_name,
     t_narrow.elapsed().as_secs_f64(),
     trace.matrices.len(),
   );
 
   // Collect active chip counts (always keeping `entry`) and ROM widths.
-  let entry_name = entrypoint.name().to_owned();
   let chips_meta = &plan.artifact().chips;
   let mut chip_stats: Vec<(String, usize, usize)> = Vec::new();
   let mut active_indices: Vec<usize> = Vec::new();
@@ -661,6 +806,71 @@ fn run() -> Result<(), String> {
       optb_circuits.push((name.clone(), cap));
     }
   }
+  let unmatched_wide: Vec<(String, &'static str)> = wide_set
+    .iter()
+    .filter(|w| !chip_stats.iter().any(|(n, _, _)| n == *w))
+    .map(|w| {
+      let why = if trace.matrices.iter().any(|m| m.chip == *w) {
+        "inactive in this execution"
+      } else {
+        "no such chip in the artifact"
+      };
+      ((*w).to_owned(), why)
+    })
+    .collect();
+  for (w, why) in &unmatched_wide {
+    eprintln!(
+      "[tiling2_size] WARNING: --wide-chip `{w}` matches no active chip ({why}); \
+       it is NOT laid out wide"
+    );
+  }
+  if !unmatched_wide.is_empty() && optb_wide.is_empty() {
+    eprintln!(
+      "[tiling2_size] WARNING: Option B has NO wide units: every --wide-chip name missed"
+    );
+  }
+
+  // Real narrow places from `lower2` template rows: rows per shard of the
+  // place matrix, `Σ ceil(cap / shards) · template rows` over narrow chips.
+  let real_places = match &cli.template_rows {
+    None => None,
+    Some(path) => {
+      let (rows, w, compact) = read_template_rows(path)?;
+      if w != cli.width {
+        return Err(format!(
+          "--template-rows layout has width {w}, sizing uses {}",
+          cli.width
+        ));
+      }
+      if compact != cli.compact_carries {
+        return Err(format!(
+          "--template-rows layout has compact_carries {compact}, sizing uses {}",
+          cli.compact_carries
+        ));
+      }
+      let places = |circuits: &[(String, usize)]| -> Result<usize, String> {
+        let missing: Vec<&str> = circuits
+          .iter()
+          .filter(|(n, _)| !rows.contains_key(n))
+          .map(|(n, _)| n.as_str())
+          .collect();
+        if !missing.is_empty() {
+          return Err(format!(
+            "--template-rows layout lacks {} chip(s): {}",
+            missing.len(),
+            missing.join(", ")
+          ));
+        }
+        Ok(
+          circuits
+            .iter()
+            .map(|(n, cap)| cap.div_ceil(cli.shards) * rows[n])
+            .sum(),
+        )
+      };
+      Some((places(&optc_circuits)?, places(&optb_circuits)?))
+    },
+  };
 
   let meta = Input2Meta {
     artifact_abs: &narrow_abs,
@@ -668,6 +878,7 @@ fn run() -> Result<(), String> {
     width: cli.width,
     shards: cli.shards,
     entry_name: &entry_name,
+    compact_carries: cli.compact_carries,
   };
   let optc_doc = build_input2_json(&meta, &optc_circuits, &roms, &[]);
   let optb_doc = build_input2_json(&meta, &optb_circuits, &roms, &optb_wide);
@@ -709,6 +920,24 @@ fn run() -> Result<(), String> {
     .sum::<usize>()
     .saturating_add(rom_rows_total);
   let wide_rows: usize = optb_wide.iter().map(|(_, cap)| *cap).sum();
+  match real_places {
+    Some((c, b)) => eprintln!(
+      "[tiling2_size] real places per shard (lower2 templates): Option C {c} (2^{}), \
+       Option B {b} (2^{}); x{} shards = {} / {} narrow rows in total",
+      ceil_log2(c),
+      ceil_log2(b),
+      cli.shards,
+      c.saturating_mul(cli.shards),
+      b.saturating_mul(cli.shards),
+    ),
+    None => eprintln!(
+      "[tiling2_size] WARNING: the `est` figures below are a ceil(width/{})-per-row \
+       proxy summed over ALL shards; real lower2 templates take several rows per \
+       instance (measured 6-16x the proxy). Pass --template-rows <layout.json> \
+       from a probe export for real places per shard.",
+      cli.width
+    ),
+  }
 
   let mut by_work: Vec<(String, usize, usize, usize)> = chip_stats
     .iter()
@@ -761,6 +990,11 @@ fn run() -> Result<(), String> {
     "rom_capacities": roms,
     "optc_path": optc_path,
     "optc_est_tiled_rows": est_optc_rows,
+    "est_note": "optc/optb est fields are a ceil(width/W) proxy summed over all shards, not lower2 places",
+    "real_places_per_shard_optc": real_places.map(|p| p.0),
+    "real_places_per_shard_optb": real_places.map(|p| p.1),
+    "compact_carries": cli.compact_carries,
+    "unmatched_wide_chips": unmatched_wide.iter().map(|(w, why)| json!({"chip": w, "reason": why})).collect::<Vec<_>>(),
     "optc_est_log2": ceil_log2(est_optc_rows),
     "optb_path": optb_path,
     "optb_wide": optb_wide,
@@ -826,9 +1060,9 @@ fn run() -> Result<(), String> {
     let backend_s = t_prove.elapsed().as_secs_f64();
     let claim_shape = backend.layout().claim_shape()?;
     let vk_bytes = backend.verifying_key_bytes()?;
-    let public_args = plan.public_args(&record, entrypoint.name(), &args)?;
+    let public_args = plan.public_args(&record, &entry_name, &args)?;
     let wide_claim =
-      plan.public_claim(entrypoint.name(), &public_args, &record.output)?;
+      plan.public_claim(&entry_name, &public_args, &record.output)?;
     let (packed_traces, packed_claims) =
       backend.pack_witness(&plan, &record, &trace, &wide_claim)?;
     drop(trace);
@@ -897,9 +1131,15 @@ fn run() -> Result<(), String> {
   Ok(())
 }
 
-fn main() {
-  if let Err(err) = run() {
+/// Runs the tool with `native_execute` as the native executor of every hop
+/// and of the narrow program.
+pub(crate) fn main_with(native_execute: Option<compress_wrap::ExecuteHook>) {
+  if let Err(err) = run(native_execute) {
     eprintln!("error: {err}");
     std::process::exit(1);
   }
+}
+
+fn main() {
+  main_with(None);
 }
