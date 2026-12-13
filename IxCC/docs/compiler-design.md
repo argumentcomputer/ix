@@ -1372,10 +1372,13 @@ modes apart and writes nothing it has not checked:
   | `--bignat --opt` (partial replay) | `ixcc/bignat-cert/1` | 4 | `2 \| 0x80000000` | `false` | `04 00 00 00 02 00 00 80` |
 - **All or nothing.** A run computes the object, the executable, the
   certificate text and the signatures first, then writes them to temporary
-  files and renames them into place; a run that fails writes none and removes
-  the files its `-o`, `--exe`, `--emit-cert` and `--signatures` name, so no
-  stale or partial output survives a failure. No two outputs may name one
-  file, and no output an input.
+  files and renames them into place; a run that fails creates no new
+  output and leaves every file that already existed at its
+  `-o`, `--exe`, `--emit-cert` or `--signatures` path untouched: it removes
+  only the outputs it newly created. The exception is a rename failing
+  part-way through: an output already renamed over a pre-existing file keeps
+  the failed run's content. No two outputs may name one file, and no output
+  an input.
 - **Exit statuses.** 0 success; 1 declined (the program is outside what the
   compiler accepts); 2 a usage error (a malformed command line, or a file or
   root it names that cannot be used); 3 rejected (a certificate or an

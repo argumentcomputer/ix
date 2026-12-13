@@ -768,9 +768,9 @@ private def mkTestCompiledBigNatLib (smallTag : Nat := 0) : IxCC.Rt.BigNat.Compi
   certified `--bignat` and `--bignat --opt`;
 * **all or nothing, exit statuses**: a run declined after the object was computed (`--machine`
   on a one-parameter root), a usage error (a missing closure, `--root` naming nothing) and a
-  rejection (another program's certificate, `check-cert` and `compile --cert`) each write nothing
-  and remove the stale outputs they would have replaced; two outputs naming one file, or an output
-  naming an input, are usage errors that leave the input intact; the outcome of each code
+  rejection (another program's certificate, `check-cert` and `compile --cert`) each write nothing,
+  leave the pre-existing files at their output paths unchanged and create no new output (the
+  `m-fresh` outputs); two outputs naming one file, or an output naming an input, are usage errors that leave the input intact; the outcome of each code
   (`Cli.classify`) and the exit statuses the usage text lists;
 * **`--embed-cert`**: `Scalar.factorial`'s executable (refused by `verify-exe`'s KF-4 until the
   seed-closure check submitted its closure in check order) and `fib`'s are verified, print their
@@ -789,6 +789,9 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let stale := fun (fs : List FilePath) => fs.forM fun f => IO.FS.writeFile f "stale"
   let noneLeft := fun (label : String) (fs : List FilePath) => fs.forM fun f => do
     expect a (!(← f.pathExists)) s!"{label}: {f} is left behind"
+  let preserved := fun (label : String) (fs : List FilePath) => fs.forM fun f => do
+    let ok ← if ← f.pathExists then pure ((← IO.FS.readBinFile f) == "stale".toUTF8) else pure false
+    expect a ok s!"{label}: pre-existing {f} was deleted or modified on failure"
   let mut out := #[]
   -- A. certification levels: `--grounded` by default with and without `--opt`; `--grounded`
   -- fails closed on `--machine` and `--bignat`; `--bignat` needs `--uncertified`
@@ -968,13 +971,13 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expectEq a code 0 s!"@[no_alloc] main --bignat --opt --uncertified: compile ({msg})"
   out := out.push "definition assertions: @[no_alloc] main (no runtime procedure reached) checked and accepted on --shape-only, --opt, \
     --bignat, and --bignat --opt"
-  -- B. all or nothing, and the exit statuses
+  -- B. all or nothing (pre-existing files untouched on failure), and the exit statuses
   let mOuts := [w / "m.o", w / "m.exe", w / "m.cert", w / "m.sig"]
   stale mOuts
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["-o", (w / "m.o").toString, "--exe", (w / "m.exe").toString,
     "--shape-only", "--machine", "--emit-cert", (w / "m.cert").toString, "--signatures", (w / "m.sig").toString])
   expectEq a code 1 s!"fib --exe --machine (one parameter): exit code ({msg})"
-  noneLeft "declined after the object was computed" mOuts
+  preserved "declined after the object was computed" mOuts
   let mFresh := [w / "m-fresh.o", w / "m-fresh.exe", w / "m-fresh.cert", w / "m-fresh.sig"]
   let (code, _) ← cliCapture t (["compile"] ++ fib ++ ["-o", (w / "m-fresh.o").toString, "--exe", (w / "m-fresh.exe").toString,
     "--shape-only", "--machine", "--emit-cert", (w / "m-fresh.cert").toString, "--signatures", (w / "m-fresh.sig").toString])
@@ -985,12 +988,11 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let (code, _) ← cliCapture t ["compile", (w / "missing.ixe").toString, "--equations", fibEqs,
     "-o", (w / "u.o").toString, "--emit-cert", (w / "u.cert").toString]
   expectEq a code 2 "a missing closure: exit code"
-  noneLeft "a missing closure" uOuts
-  stale uOuts
+  preserved "a missing closure" uOuts
   let (code, _) ← cliCapture t (["compile", fibIxe, "--equations", fibEqs, "--root", "nosuch",
     "-o", (w / "u.o").toString, "--emit-cert", (w / "u.cert").toString])
   expectEq a code 2 "--root naming no root: exit code"
-  noneLeft "--root naming no root" uOuts
+  preserved "--root naming no root" uOuts
   let gcdCert := w / "gcd.cert"
   let (code, _) ← cliCapture t ["compile", (benchIxe "gcd").toString, "--equations", (benchEqs "gcd").toString,
     "-o", (w / "gcd.o").toString, "--emit-cert", gcdCert.toString]
@@ -1003,7 +1005,7 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let (code, _) ← cliCapture t (["compile"] ++ tak ++ ["--cert", gcdCert.toString, "-o", (w / "r.o").toString,
     "--signatures", (w / "r.sig").toString])
   expectEq a code 3 "compile --cert with gcd's certificate on tak: exit code"
-  noneLeft "a rejected certificate" rOuts
+  preserved "a rejected certificate" rOuts
   let copy := w / "in.ixe"
   IO.FS.writeBinFile copy (← IO.FS.readBinFile (benchIxe "fib"))
   for args in [["compile", copy.toString, "--equations", fibEqs, "-o", copy.toString],
@@ -1026,7 +1028,7 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     "the usage text does not list the exit statuses"
   out := out.push "all or nothing: declined (exit 1), usage (exit 2: missing closure, --root naming nothing, \
     clashing outputs, an output naming the input) and rejected (exit 3: check-cert, compile --cert) runs \
-    leave no output, stale ones removed; classify and the exit-status table"
+    write nothing and leave pre-existing outputs untouched; classify and the exit-status table"
   -- C. --embed-cert runs the executable verifier on its bytes. `Scalar.factorial`'s executable,
   -- which the seed-closure check (KF-4) refused until that check submitted its closure in check
   -- order (`CompileClaim/Closure.lean`), is verified, and every output is written over the stale one

@@ -191,12 +191,15 @@ give, and a verifier under lower ones declines (exit 6), it does not reject. IxC
 **All or nothing.** A run computes everything first (the object, the executable, the
 certificate text, the signatures, what it prints), then writes each file to a temporary file
 beside it and renames them all into place (`commit`). A run that fails at any point after its
-command line parsed writes none of its files and removes the ones it would have replaced (`-o`,
-`--exe`, `--emit-cert`, `--signatures`; `removeOutputs`: regular files and symbolic links only),
-so no stale or partial output survives a failure; so does a run whose second process
-(`IxCC.Cli.Main`) dies by a signal. A malformed command line or kernel-limit setting (exit 2
-before anything runs) touches no file. No two outputs may name the same file, and no output may
-name an input (a usage error).
+command line parsed creates no new output and leaves every file that already existed at an
+output's path (`-o`, `--exe`, `--emit-cert`, `--signatures`) untouched: the outputs present
+before the run are recorded first (`existingOutputs`), and the cleanup (`removeOutputs`) removes
+only the outputs this run newly created (regular files and symbolic links only), never a
+pre-existing one; so does a run whose second process (`IxCC.Cli.Main`) dies by a signal. The one
+exception is a rename failing part-way through `commit`: an output renamed before it, over a
+pre-existing file, keeps this run's content. A malformed command line or kernel-limit setting
+(exit 2 before anything runs) touches no file. No two outputs may name the same file, and no
+output may name an input (a usage error).
 
 **Certified optimization and lib-pinned `--bignat` modes:**
 - Certified LIR SSA optimization (`opt = true` by default; disable with `--no-opt`) validates
@@ -405,7 +408,8 @@ def usage : String :=
     "      end-to-end claim; verify-exe refuses downgrades below",
     "      the requested or embedded level; --expect-target/--expect-env ADDR (64 hex digits) reject another",
     "outputs (-o, --exe, --emit-cert, --signatures) are written together once everything is computed;",
-    "      a failed run writes none and removes the files they name",
+    "      a failed run writes none, removes only the files it newly created, and leaves",
+    "      pre-existing files untouched",
     "kernel limits (compile, check-cert, verify-exe): --max-records N --max-blobs N --max-total-bytes N",
     "      --max-record-bytes N --max-record-univ-nodes N --max-depth N --workers N --level-budget N",
     "      (else IX_KERNEL_MAX_RECORDS, ..., IX_KERNEL_LEVEL_BUDGET); a decline by one exits 6",
@@ -1287,10 +1291,23 @@ def removeFileIfAny (f : FilePath) : IO Unit := do
       try IO.FS.removeFile f catch _ => pure ()
   | .error _ => pure ()
 
-/-- Remove the files a run of `o` would have written (`Options.outputs`): a failed run leaves none
-of them, stale or partial. -/
-def removeOutputs (o : Options) : IO Unit := do
-  for f in o.outputs do removeFileIfAny f
+/-- The outputs of `o` (`Options.outputs`) that exist, as any kind of file, before a run begins:
+the ones a failure must leave alone. -/
+def existingOutputs (o : Options) : IO (List FilePath) := do
+  let mut found : List FilePath := []
+  for f in o.outputs do
+    match ← f.symlinkMetadata.toBaseIO with
+    | .ok _ => found := f :: found
+    | .error _ => pure ()
+  return found.reverse
+
+/-- Remove the outputs of `o` that are not in `preExisting` (`existingOutputs`, taken before the
+run): a failed or interrupted run leaves no output it created, and never deletes a file that was
+there before it. -/
+def removeOutputs (o : Options) (preExisting : List FilePath) : IO Unit := do
+  let keep := preExisting.map pathKey
+  for f in o.outputs do
+    unless keep.contains (pathKey f) do removeFileIfAny f
 
 def writeOutput (f : FilePath) (out : Output) : IO Unit := do
   IO.FS.writeBinFile f out.bytes
@@ -1300,25 +1317,29 @@ def writeOutput (f : FilePath) (out : Output) : IO Unit := do
                            other := { read := true, execution := true } }
 
 /-- Write `outs` all or nothing: each to a temporary file beside it, then each renamed into
-place; if any write or rename fails, every temporary file and every one of `outs` is removed
-(`cli.write`, a usage error). -/
-def commit (outs : List Output) : ExceptT Failure IO Unit := do
+place. If a write or a rename fails (`cli.write`, a usage error), every temporary file is
+removed, and so is every output already renamed into place that is not in `preExisting`; a
+pre-existing file is never deleted, so one already replaced by a rename keeps this run's content. -/
+def commit (outs : List Output) (preExisting : List FilePath := []) : ExceptT Failure IO Unit := do
   if outs.isEmpty then return
+  let keep := preExisting.map pathKey
   let pid ← IO.Process.getPID
   let stamp ← IO.monoNanosNow
   let tmp := fun (out : Output) => FilePath.mk s!"{out.path}.tmp.{pid}.{stamp}"
-  let fail : FilePath → IO.Error → ExceptT Failure IO Unit := fun f e => do
+  let fail : List FilePath → FilePath → IO.Error → ExceptT Failure IO Unit := fun renamed f e => do
     for out in outs do removeFileIfAny (tmp out)
-    for out in outs do removeFileIfAny out.path
+    for g in renamed do
+      unless keep.contains (pathKey g) do removeFileIfAny g
     failure .usage (cliErr "cli.write" s!"{f}: {e}")
   for out in outs do
     match ← (writeOutput (tmp out) out).toBaseIO with
     | .ok () => pure ()
-    | .error e => fail out.path e
+    | .error e => fail [] out.path e
+  let mut renamed : List FilePath := []
   for out in outs do
     match ← (IO.FS.rename (tmp out) out.path).toBaseIO with
-    | .ok () => pure ()
-    | .error e => fail out.path e
+    | .ok () => renamed := out.path :: renamed
+    | .error e => fail renamed out.path e
 
 /-- What a run writes and prints on standard output, computed before anything is written. -/
 structure Plan where
@@ -2524,13 +2545,15 @@ def dispatchPlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   | none => failure .usage (cliErr "cli.args" s!"unknown command {o.command}")
 
 /-- `compile`, `check-cert`, and `verify-exe`, the kernel under `limits`: everything computed
-(`dispatchPlan`), then written all or nothing (`commit`) and printed. A failure writes nothing
-and removes the files the run would have written (`removeOutputs`). -/
+(`dispatchPlan`), then written all or nothing (`commit`) and printed. A failure writes nothing,
+removes only the outputs this run newly created (`removeOutputs`) and leaves the files that
+existed before it (`existingOutputs`) untouched. -/
 def executeWith (o : Options) (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
     (hooks : PipelineHooks := hooksOfOptions o) : ExceptT Failure IO Unit := do
+  let preExisting ← existingOutputs o
   let plan ← tryCatch (dispatchPlan o limits hooks)
-    fun f => do removeOutputs o; throw f
-  commit plan.outputs.toList
+    fun f => do removeOutputs o preExisting; throw f
+  commit plan.outputs.toList preExisting
   for l in plan.stdout do IO.println l
 
 /-- `executeWith`, its failure as its error alone. -/
@@ -2584,6 +2607,7 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln s!"ixcc: {e}\n{usage}"
     return Outcome.usage.exitCode
   | .ok o =>
+    let preExisting ← existingOutputs o
     try
       let settings ← match ← settingsOf o with
         | .ok s => pure s
@@ -2600,7 +2624,7 @@ def main (args : List String) : IO UInt32 := do
         | none => return f.outcome.exitCode
     catch e =>
       try IO.eprintln s!"ixcc: internal error: {e}" catch _ => pure ()
-      removeOutputs o
+      removeOutputs o preExisting
       return Outcome.internal.exitCode
 
 end IxCC.Cli
