@@ -4440,10 +4440,6 @@ impl DeviceRecord {
     self.image.circuits[ci].as_ref().map_or(0, |c| c.width as usize)
   }
 
-  fn is_compiled(&self, ci: usize) -> bool {
-    self.compiled.as_ref().is_some_and(|s| s.covers(ci))
-  }
-
   /// Whether `state` holds what a tile of `shard` reads: the whole record,
   /// or for a per-shard record that shard's image.
   fn holds(&self, state: &State, shard: Option<&Arc<ShardRows>>) -> bool {
@@ -4517,14 +4513,39 @@ impl DeviceRecord {
               }
               resident
             },
-            _ => {
+            stale_next => {
+              if stale_next.is_some() {
+                drop(stale_next);
+                // Flush queued `cudaFreeAsync` frees of the discarded prefetch
+                // image before allocating the requested shard's tables.
+                // SAFETY: synchronizes the calling thread's per-thread stream.
+                let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+              }
               let origin = (*restore).ok_or(
                 "a per-shard device record needs its execution record attached",
               )?;
               // SAFETY: the read guard keeps the attachment.
-              unsafe {
+              match unsafe {
                 self.upload_shard(origin, rows, prev, "uploaded by its tile")
-              }?
+              } {
+                Ok(resident) => resident,
+                Err(_) => {
+                  // Release pooled multi-stark pages and retry once from a
+                  // clean slate before propagating transient VRAM pressure.
+                  // SAFETY: synchronizes the calling thread's per-thread stream.
+                  let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+                  multi_stark::cuda::release_device_memory();
+                  // SAFETY: the read guard keeps the attachment.
+                  unsafe {
+                    self.upload_shard(
+                      origin,
+                      rows,
+                      None,
+                      "uploaded after release",
+                    )
+                  }?
+                },
+              }
             },
           };
           drop(restore);
@@ -4534,43 +4555,55 @@ impl DeviceRecord {
         }
         // Staging packs on scoped OS threads (never Rayon), so re-uploading
         // under the state write lock cannot deadlock against queued tiles.
-        let resident = match (&state.spilled, *restore) {
-          (Some(spilled), _) => {
-            self.image.upload(self.device, |i, buffers, batch| {
-              let copy = &spilled[i];
-              batch.write_staged(&buffers.rows, 0, &[&copy.rows], true)?;
-              batch.write_staged(
-                &buffers.multiplicities,
-                0,
-                &[&copy.multiplicities],
-                true,
-              )?;
-              match &buffers.depths {
-                Some(depths) => {
-                  batch.write_staged(depths, 0, &[&copy.depths], true)
-                },
-                None => Ok(()),
-              }
-            })?
+        let upload_whole = || -> Result<Resident, String> {
+          match (&state.spilled, *restore) {
+            (Some(spilled), _) => {
+              self.image.upload(self.device, |i, buffers, batch| {
+                let copy = &spilled[i];
+                batch.write_staged(&buffers.rows, 0, &[&copy.rows], true)?;
+                batch.write_staged(
+                  &buffers.multiplicities,
+                  0,
+                  &[&copy.multiplicities],
+                  true,
+                )?;
+                match &buffers.depths {
+                  Some(depths) => {
+                    batch.write_staged(depths, 0, &[&copy.depths], true)
+                  },
+                  None => Ok(()),
+                }
+              })
+            },
+            (None, Some(origin)) => {
+              self.image.upload(self.device, |i, buffers, batch| {
+                // SAFETY: the read guard keeps the attachment, whose record
+                // outlives it.
+                unsafe {
+                  (origin.fill)(
+                    self.device,
+                    origin.record,
+                    self.image.tables[i],
+                    buffers,
+                    batch,
+                  )
+                }
+              })
+            },
+            (None, None) => Err("released record has no host copy".into()),
+          }
+        };
+        let resident = match upload_whole() {
+          Ok(resident) => resident,
+          Err(_) if state.spilled.is_some() || restore.is_some() => {
+            // Release pooled multi-stark pages and retry once before
+            // propagating transient VRAM pressure.
+            // SAFETY: synchronizes the calling thread's per-thread stream.
+            let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+            multi_stark::cuda::release_device_memory();
+            upload_whole()?
           },
-          (None, Some(origin)) => {
-            self.image.upload(self.device, |i, buffers, batch| {
-              // SAFETY: the read guard keeps the attachment, whose record
-              // outlives it.
-              unsafe {
-                (origin.fill)(
-                  self.device,
-                  origin.record,
-                  self.image.tables[i],
-                  buffers,
-                  batch,
-                )
-              }
-            })?
-          },
-          (None, None) => {
-            return Err("released record has no host copy".into());
-          },
+          Err(err) => return Err(err),
         };
         drop(restore);
         state.resident = Some(resident);

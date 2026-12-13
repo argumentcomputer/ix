@@ -8489,10 +8489,7 @@ mod tests {
         })]),
         vec![],
         refs,
-        vec![
-          Arc::new(Univ::Zero),
-          Arc::new(Univ::Succ(Arc::new(Univ::Zero))),
-        ],
+        vec![Arc::new(Univ::Zero), Arc::new(Univ::Succ(Arc::new(Univ::Zero)))],
       )
     };
     env.store_const(prod_blk.clone(), mk_one_ctor_indc(vec![]));
@@ -8521,10 +8518,7 @@ mod tests {
         }),
         vec![],
         vec![prod_iprj.clone(), unqueried_ax.clone()],
-        vec![
-          Arc::new(Univ::Zero),
-          Arc::new(Univ::Succ(Arc::new(Univ::Zero))),
-        ],
+        vec![Arc::new(Univ::Zero), Arc::new(Univ::Succ(Arc::new(Univ::Zero)))],
       ),
     );
     env.store_const(ind_blk.clone(), mk_one_ctor_indc(vec![alias_def.clone()]));

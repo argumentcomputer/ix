@@ -444,6 +444,7 @@ impl Unit<'_> {
        for (uint32_t i = 0; i < callee_count; ++i) slots.v[i] = callees[i];\n\
        const uint64_t wanted = (rows + BLOCK - 1) / BLOCK;\n\
        const unsigned blocks = unsigned(wanted < 65536 ? wanted : 65536);\n\
+       (void)cudaGetLastError();\n\
        circuit_kernel<<<blocks, BLOCK, 0, stream>>>(*circuit, AiurArenas{{arenas, arena_count}},\n\
                                                     slots, output, base, first, rows, height,\n\
                                                     error);\n\

@@ -4438,6 +4438,9 @@ pub(super) struct ShardVramProfile {
   pub host_1x_bytes: u128,
   /// Estimated 1× bytes of all active circuits (host + generated).
   pub full_1x_bytes: u128,
+  /// Device record bytes required to evaluate this shard during `batch_pins`
+  /// when unretained (per-shard image bound or whole device record size).
+  pub pin_record_bytes: u128,
 }
 
 /// Plans per-shard `(keep_all_1x, keep_host_1x)` retention targets across the
@@ -4498,9 +4501,10 @@ pub(super) fn plan_1x_retention_targets(
       .saturating_add(reserve_bytes);
     *slot = idle_free_bytes.saturating_sub(used);
   }
-  let mut r2_ret_avail = vec![0u128; r2_retained.len()];
-  let mut held_ret: u128 =
+  let held_ret_total: u128 =
     r2_retained.iter().map(|&r| vram[r].s1_resident_bytes).sum();
+  let mut r2_ret_avail = vec![0u128; r2_retained.len()];
+  let mut held_ret: u128 = held_ret_total;
   for (i, &r) in r2_retained.iter().enumerate() {
     let used = held_ret
       .saturating_add(vram[r].prove_extra_bytes)
@@ -4508,6 +4512,15 @@ pub(super) fn plan_1x_retention_targets(
     r2_ret_avail[i] = idle_free_bytes.saturating_sub(used);
     held_ret = held_ret.saturating_sub(vram[r].s1_resident_bytes);
   }
+  let max_unret_pin_rec: u128 =
+    r2_unretained.iter().map(|&u| vram[u].pin_record_bytes).max().unwrap_or(0);
+  let mut pin_avail: Option<u128> = (max_unret_pin_rec > 0).then(|| {
+    let used = held_ret_total
+      .saturating_add(max_unret_pin_rec)
+      .saturating_add(streaming::STAGE1_PINNING_WORKSPACE_OVERHEAD_BYTES)
+      .saturating_add(reserve_bytes);
+    idle_free_bytes.saturating_sub(used)
+  });
   let mut r2_unret_avail = vec![0u128; r2_unretained.len()];
   for (pos, &s) in r2_unretained.iter().enumerate() {
     let used = vram[s]
@@ -4522,12 +4535,16 @@ pub(super) fn plan_1x_retention_targets(
       return false;
     }
     let fits = r1_avail[..shard].iter().all(|&a| a >= bytes)
+      && pin_avail.is_none_or(|a| a >= bytes)
       && r2_ret_avail.iter().all(|&a| a >= bytes)
       && r2_unret_avail[..pos].iter().all(|&a| a >= bytes);
     if !fits {
       return false;
     }
     for a in &mut r1_avail[..shard] {
+      *a -= bytes;
+    }
+    if let Some(a) = &mut pin_avail {
       *a -= bytes;
     }
     for a in &mut r2_ret_avail {
@@ -4592,9 +4609,11 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     self.gpu_lookup_only && shards > 1
   }
 
-  /// Resolves which shards round one retains across the barrier. Shard zero
-  /// is always committed last in round one, so retaining it never increases
-  /// peak memory.
+  /// Resolves which shards round one retains across the barrier. By default,
+  /// shard zero is retained since it commits last in round one and proves
+  /// first in round two; an explicit `override_mask` for multi-shard batches
+  /// may clear shard zero when stage-1 pinning needs full VRAM headroom for
+  /// unretained shards' device records.
   pub(super) fn resolve_retained_flags(
     &self,
     shards: usize,
@@ -4606,8 +4625,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         return Err("retained shard mask length mismatch".into());
       }
       let mut flags = mask.to_vec();
-      if let Some(first) = flags.first_mut() {
-        *first = true;
+      if shards == 1 {
+        flags[0] = true;
       }
       return Ok(flags);
     }
@@ -4946,6 +4965,32 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )?;
     let preamble = multi_stark::batch::BatchPreamble { headers, messages };
     let (transcript, pins) = if self.system.config.stage_1_pinning() {
+      if idle_free.is_some()
+        && let Some(vram) = schedule.shard_vram
+      {
+        let max_pin_rec = retained_flags
+          .iter()
+          .enumerate()
+          .filter(|&(_, &keep)| !keep)
+          .filter_map(|(s, _)| vram.get(s).map(|v| v.pin_record_bytes))
+          .max()
+          .unwrap_or(0);
+        if max_pin_rec > 0 {
+          let pin_needed = usize::try_from(
+            max_pin_rec
+              .saturating_add(
+                streaming::STAGE1_PINNING_WORKSPACE_OVERHEAD_BYTES,
+              )
+              .saturating_add(retain_1x_reserve as u128),
+          )
+          .unwrap_or(usize::MAX);
+          evict_retained_1x_for(
+            &mut retained_1x,
+            &mut stage1_1x_evicted,
+            pin_needed,
+          );
+        }
+      }
       let pinning = self.system.pinning_transcript(&preamble);
       let pins = self.system.batch_pins(
         &self.key,
