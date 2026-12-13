@@ -1,4 +1,5 @@
 import IxCCTests.Grounding.Pipeline
+import IxCC.Cli
 
 /-! # `tests-grounding strings`: string literals on the grounding routes
 
@@ -10,7 +11,22 @@ On `fixtures/corpus/strings05`, each root checked alone (as `tests-grounding pip
    accepted;
 2. the default route (`groundCheck`) refuses them by name (`strs`: E9 is not stuck there);
 3. a closure whose E9 pins are not the constructors `strPinsB` asks for (`List.cons` read as
-   `List.nil`) is refused by name at `strLits`. -/
+   `List.nil`) is refused by name at `strLits`;
+4. `ixcc compile` at the default level, root by root (`defaultVerdicts`, the rows of `expected`).
+   A row either was observed on the built compiler or is marked *expected after rebuild*, with
+   the change it rests on. Observed: every root with a parameter and `Strings.push` is refused
+   at `shape.root`, because the trap-allowing producer's pruning drops the root's instance. That
+   is the cascade from `Array.toList`, whose body projects field 0 out of an array.
+   `Strings.lit` is refused by erasure (`erase-string`, `Input.strArrB`: its closure reaches no
+   record of `ByteArray.mk` or of the `UInt8` tower). Each root's row lists the codes it is
+   expected to be refused under;
+5. `ixcc compile --shape-only` on `Strings.lit` (`shapedVerdicts`): shaped, its `String` result
+   read at `.arr .nat` through its byte field (`SrcShape.strReads`). *Expected after rebuild*:
+   it rests on the annotator's E9 records and on `strReads`;
+6. a negative control on that reading (`strReadingControl`), on the default route's replayed
+   artifact and trap-allowing shape certificate: `Strings.lit`'s `String` entry is read at
+   `.arr .nat`, and refused at another readback type and on a certificate whose `String` entry's
+   field 0 is not the `ByteArray` entry. -/
 
 namespace IxCCTests.Grounding.Strings
 
@@ -31,6 +47,114 @@ def check (fails : IO.Ref Nat) (cond : Bool) (msg : String) : IO Unit := do
 def errOf : Except String Abi → String
   | .ok _ => "accept"
   | .error e => e
+
+/-- A root's expected verdict at the default level: grounded, or refused with an error naming one
+of the codes. -/
+inductive Verdict where
+  | grounded
+  | refused (codes : List String)
+
+/-- The verdict of each root at the default level, with the codes a refusal may name.
+
+* `Strings.size`: *expected after rebuild*. Observed at `shape.root`: the pruning drops
+  `ByteArray.append`, whose body reads `a.data.toList`. With `HasShape.projArr` (field 0 of an
+  array, `Cert.arrLists`) nothing else in its closure is refused, and `groundCheckA` accepts it
+  (part 1);
+* `Strings.lit`: *expected after rebuild*, refused by name at `ground.strResult`. Observed at
+  `erase-string`. It rests on the annotator's E9 records (`Input.strArrB`), `Readback.isStr`,
+  `SrcShape.strReads` and `Compile.strGroundErr`;
+* `Strings.app`, `Strings.push`, `Strings.repr`: observed at `shape.root`. After rebuild, either
+  `shape.root` (an instance outside the array cascade is still refused) or `ground.strResult`;
+* `Strings.len`, `Strings.stringLength`, `Strings.eq`: observed at `shape.root`. Instances outside
+  the array cascade are refused too (projections out of word towers, `ToString Nat`), so they are
+  expected to stay there; past it, the grounding checks on `String`'s library recursors refuse
+  them. -/
+def expected : List (String × Verdict) :=
+  [("Strings.lit", .refused ["ground.strResult"]),
+   ("Strings.app", .refused ["shape.root", "ground.strResult"]),
+   ("Strings.push", .refused ["shape.root", "ground.strResult"]),
+   ("Strings.repr", .refused ["shape.root", "ground.strResult"]),
+   ("Strings.size", .grounded),
+   ("Strings.len", .refused ["shape.root", "recShape", "caseRecP", "caseShapeOkP", "caseProgOkP"]),
+   ("Strings.stringLength",
+     .refused ["shape.root", "recShape", "caseRecP", "caseShapeOkP", "caseProgOkP"]),
+   ("Strings.eq", .refused ["shape.root", "caseRecP", "caseShapeOkP", "caseProgOkP"])]
+
+/-- **The default level**, through the command line (in process): each root of `strings05`
+compiled alone, as `ixcc compile <closure> --equations <sidecar> --root <root>` runs it. -/
+def defaultVerdicts (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work => do
+  for (root, v) in expected do
+    let obj := work / s!"{root}.o"
+    let (out, code) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["compile",
+      s!"{dir}/strings05.ixe", "--equations", s!"{dir}/strings05.equations.json", "--root", root,
+      "-o", obj.toString])
+    let line := ((out.splitOn "\n").find? fun l => (l.splitOn "certification:").length > 1).getD ""
+    IO.println s!"  {root} (default level): exit {code}; {if line.isEmpty then out.take 300 else line}"
+    match v with
+    | .grounded =>
+      check fails (code == 0 && (out.splitOn "certification: grounded").length > 1)
+        s!"{root}: expected grounded at the default level, got exit {code}: {out.take 400}"
+    | .refused codes =>
+      check fails (code != 0 && (out.splitOn "certification:").length == 1 &&
+          codes.any fun c => (out.splitOn c).length > 1)
+        s!"{root}: expected a refusal naming one of {codes}, got exit {code}: {out.take 400}"
+
+/-- The roots with a `String` result the shaped level is asserted on. -/
+def strResultRoots : List String := ["Strings.lit"]
+
+/-- **The shaped level**, through the command line (in process): each root with a `String` result
+compiled alone with `--shape-only` is shaped. -/
+def shapedVerdicts (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work => do
+  for root in strResultRoots do
+    let obj := work / s!"{root}.o"
+    let (out, code) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["compile",
+      s!"{dir}/strings05.ixe", "--equations", s!"{dir}/strings05.equations.json", "--root", root,
+      "--shape-only", "-o", obj.toString])
+    let line := ((out.splitOn "\n").find? fun l => (l.splitOn "certification:").length > 1).getD ""
+    IO.println s!"  {root} (--shape-only): exit {code}; {if line.isEmpty then out.take 300 else line}"
+    check fails (code == 0 && (out.splitOn "certification: shaped").length > 1)
+      s!"{root}: expected shaped with --shape-only, got exit {code}: {out.take 400}"
+
+/-- `root` of `strings05` as `ixcc compile <closure> --equations <sidecar> --root <root>` compiles
+it at the default options (`Cli.compileCore`'s producer and verifier): the sidecar converted for
+this root alone, ingress, `Cli.produceTextWith` under `--rc auto` with the optimizer, and
+`Cli.checkText`. Returns the verified certificate and the replayed artifact. -/
+def cliArtifact (root : String) : IO (Cli.CliCert × Recheck.Artifact) := do
+  let bytes ← IO.FS.readBinFile s!"{dir}/strings05.ixe"
+  let json ← readEquations bytes s!"{dir}/strings05.equations.json" [root]
+  let inp ← IO.ofExcept ((Recheck.ingress bytes json []).mapError (·.render))
+  let cfg := { Recheck.Config.forInput {} inp with isa := some .base, requireIsa := none }
+  let (text, _, _, _) ← IO.ofExcept ((Cli.produceTextWith true .auto cfg inp).mapError (·.render))
+  IO.ofExcept ((Cli.checkText cfg inp text).mapError (·.render))
+
+/-- **Negative control on the `String` reading** (`SrcShape.strReads`), on the inputs the default
+route reads: `Strings.lit`'s replayed plain-RC artifact (`cliArtifact`), its erasure input, and
+the trap-allowing shape certificate `Exe.Cert.checkArtifactShapeT` accepts. The `String` entry is
+read at `.arr .nat`. With the pins checked to be erasure's (`strPinsOk`), the two refusals are
+each the conjunct they name: at `.arr (.arr .nat)` the readback type, and on a certificate whose
+`String` entry's field 0 is `Nat` the entry's field. -/
+def strReadingControl (fails : IO.Ref Nat) : IO Unit := do
+  let (cc, a) ← cliArtifact "Strings.lit"
+  check fails cc.isPlainRc "Strings.lit: the default route should replay a plain-RC certificate"
+  let src := a.src
+  let I := Lam.Erase.Input.ofProgram src a.checked
+  let sc := Exe.Cert.produceShapeT a
+  check fails (Exe.Cert.checkArtifactShapeT .plainRc .plain 0 (Shape.Codec.encode sc) a).toBool
+    "Strings.lit: the trap-allowing shape check should accept the produced certificate"
+  check fails (SrcShape.strPinsOk src I) "Strings.lit: the string pins should be erasure's"
+  let isStr := fun (cs : List (CId × List IxCC.Shape.Shape)) => match cs with
+    | [(c, _)] => src.known.stringOfByteArray == some c
+    | _ => false
+  let some d := sc.datas.findIdx? (fun D => isStr D.ctors)
+    | check fails false "Strings.lit: the shape certificate has no String entry"
+  check fails (SrcShape.strReads src I sc.datas [] d (.arr .nat))
+    "Strings.lit: the String entry should be read at .arr .nat"
+  check fails (!SrcShape.strReads src I sc.datas [] d (.arr (.arr .nat)))
+    "Strings.lit: the String entry should be refused at .arr (.arr .nat)"
+  let tampered := sc.datas.mapIdx fun j D =>
+    if j == d then { D with ctors := D.ctors.map fun (c, fl) => (c, fl.set 0 .nat) } else D
+  check fails (!SrcShape.strReads src I tampered [] d (.arr .nat))
+    "Strings.lit: a String entry whose field 0 is Nat should be refused"
 
 def run : IO Bool := do
   let a ← IO.mkRef 0
@@ -58,6 +182,9 @@ def run : IO Bool := do
         let rH := groundCheckA ld.kernel hostile ld.checked ld.ann (ld.view i) r.1
         check a (((errOf rH).splitOn "strLits").length > 1)
           s!"{name}: groundCheckA should refuse mismatched E9 pins at strLits, got {errOf rH}"
+    strReadingControl a
+    defaultVerdicts a
+    shapedVerdicts a
   catch e =>
     IO.println s!"FAIL: {e}"
     a.modify (· + 1)

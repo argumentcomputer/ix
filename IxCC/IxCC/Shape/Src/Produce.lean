@@ -101,8 +101,8 @@ structure St where
   ninsts : Nat := 0
   /-- per width met, the entries of its tower: `UIntN`, `BitVec`, `Fin` -/
   words : List (Width × Nat × Nat × Nat) := []
-  /-- the types of string literals met as arguments (found by a first run): their shape is `any` -/
-  strTys : List CId := []
+  /-- the entry of `String`, made where a string literal is walked -/
+  str : Option Nat := none
   /-- per width, the generic entries of its tower (shared by every width) beside the ranged ones -/
   generic : List (Width × Nat × Nat × Nat) := []
 
@@ -134,12 +134,6 @@ def predParams (ls : Levels) : Nat → Term → List Bool
       | some u => evalUniv ls u == 0
       | none => false)) :: predParams ls n c
   | _, _ => []
-
-/-- The `i`-th binder's domain of a type. -/
-def piDom? : Nat → Term → Option Term
-  | 0, .pi _ d _ => some d
-  | n + 1, .pi _ _ c => piDom? n c
-  | _, _ => none
 
 /-- The width whose pinned `UIntN.ofBitVec` is the inductive's one constructor. -/
 def wordOf (p : Program) (ctors : List CId) : Option Width :=
@@ -229,7 +223,6 @@ unfolded. -/
 def tyConst (p : Program) : Nat → Levels → CId → List TV → M TV
   | 0, _, _, _ => pure .opaque
   | fuel + 1, ls, c, args => do
-    if (← get).strTys.contains c then return .sh .any
     if some c == p.known.nat then pure (.sh .nat)
     else
       match p.decl? c with
@@ -420,6 +413,20 @@ def ctorSites (p : Program) (ls : Levels) (env : List TV) (c : CId) (σ : Shape)
     | _ => pure []
   | _, _ => pure []
 
+/-- Make the entry of `String` (the inductive of the pinned `String.ofByteArray`) where a string
+literal is met: the literal's shape is that entry, whose values its constructor form (E9) is. -/
+def noteStr (p : Program) (fuel : Nat) : M Unit := do
+  if (← get).str.isSome then return
+  match p.known.stringOfByteArray with
+  | some cs =>
+    match p.decl? cs with
+    | some (.ctor _ _ S _ _ _ _) =>
+      match ← tyConst p fuel [] S [] with
+      | .sh (.data d) => modify fun s => { s with str := some d }
+      | _ => pure ()
+    | _ => pure ()
+  | none => pure ()
+
 /-- Walk a term SrcEval runs at levels `ls`, recording the constants it uses. `pend`
 are the type-level values of the leading λs' binders, or of the arguments a constant
 at the head is still to receive. -/
@@ -441,20 +448,13 @@ def walk (p : Program) : Nat → Levels → List TV → List TV → Term → M U
         | _ => pure TV.opaque
       walk p fuel ls (tv :: env) [] body
     | .proj _ _ e => walk p fuel ls env [] e
-    | .var _ | .sort _ | .pi _ _ _ | .natLit _ | .strLit _ => pure ()
+    | .strLit _ => noteStr p fuel
+    | .var _ | .sort _ | .pi _ _ _ | .natLit _ => pure ()
     | _ => do
       let (h, args) := t.spine
       let infos ← args.mapM fun a => do
         let tv ← if a.2.2 == Rel.type then tyEval p fuel ls env a.1 else pure TV.opaque
         pure (some (a.2.2.irrAt ls), tv)
-      if let .const c _ := h then
-        match p.decl? c with
-        | some d =>
-          args.zipIdx.forM fun (a, i) => do
-            if let .strLit _ := a.1 then
-              if let some (.const S _) := piDom? i d.type then
-                modify fun s => if s.strTys.contains S then s else { s with strTys := s.strTys ++ [S] }
-        | none => pure ()
       let skip ← match h with
         | .const c us => do
           let σ ← addInst p fuel (us.map (evalUniv ls)) c
@@ -616,7 +616,9 @@ def withRanges (p : Program) (s : St) (c : Cert) (doPrune : Bool := true) : Cert
         (acc.1 ++ copies, acc.2 ++ [(r.1, wraps.zipIdx.map fun (d, i) => (d, acc.1.length + i))]))
       (c.datas, [])
     let insts' := (c.insts ++ variants p datas s.words s.generic wm c.insts).eraseDups
-    let c' : Cert := { insts := insts', enums := c.enums, datas := datas, lets := c.lets, words := c.words }
+    let c' : Cert :=
+      { insts := insts', enums := c.enums, datas := datas, lets := c.lets, words := c.words,
+        str := c.str }
     if doPrune then prune p 24 c' else c'
 
 /-- **The proposed certificate** for the root constants `roots` of `p`, and, for each
@@ -628,16 +630,15 @@ def produceAllWith (p : Program) (roots : List CId) (fuel : Nat := 400) (steps :
     roots.forM fun root => do
       let _ ← addInst p fuel [] root []
     loop p fuel steps
-  -- a second run when the first met string literals: their types are `any` from the start
-  let s0 := (m.run {}).2
-  let s := if s0.strTys.isEmpty then s0 else (m.run { strTys := s0.strTys }).2
+  let s := (m.run {}).2
   let usesOf := fun (d j : Nat) => (s.uses.filter fun u => u.1 == d && u.2.1 == j).map fun u => u.2.2.1
   let datas := s.datas.zipIdx.map fun e =>
     { e.1 with ctors := e.1.ctors.map fun k =>
         (k.1, k.2.zipIdx.map fun f =>
           if s.polys.contains (e.2, f.2) then interOf (usesOf e.2 f.2) else f.1) }
   let insts := (s.insts.map fun e => (e.1, e.2.1, refix p datas e.1 e.2.2)).eraseDups
-  (withRanges p s { insts, enums := s.enums, datas, lets := s.lets, words := s.words } doPrune, s.polys.map fun x => (x.1, x.2, (usesOf x.1 x.2).length))
+  (withRanges p s { insts, enums := s.enums, datas, lets := s.lets, words := s.words, str := s.str }
+    doPrune, s.polys.map fun x => (x.1, x.2, (usesOf x.1 x.2).length))
 
 /-- The certificate for one root, with the use counts. -/
 def produceWith (p : Program) (root : CId) (fuel : Nat := 400) (steps : Nat := 20000)
@@ -700,9 +701,7 @@ def propose (p : Program) (roots : List CId) (lim : Limits := {}) : Except Decli
     roots.forM fun root => do
       let _ ← addInst p lim.fuel [] root []
     loopCapped p lim.fuel lim.maxInsts lim.steps
-  -- a second run when the first met string literals: their types are `any` from the start
-  let (r0, s0) := m.run {}
-  let (r, s) := if s0.strTys.isEmpty then (r0, s0) else m.run { strTys := s0.strTys }
+  let (r, s) := m.run {}
   match r with
   | none => .error (.tooMany s.ninsts)
   | some false => .error (.diverged lim.steps s.ninsts)
@@ -714,6 +713,7 @@ def propose (p : Program) (roots : List CId) (lim : Limits := {}) : Except Decli
           (k.1, k.2.zipIdx.map fun f =>
             if s.polys.contains (e.2, f.2) then interOf (usesOf e.2 f.2) else f.1) }
     let insts := (s.insts.map fun e => (e.1, e.2.1, refix p datas e.1 e.2.2)).eraseDups
-    .ok (withRanges p s { insts, enums := s.enums, datas, lets := s.lets, words := s.words })
+    .ok (withRanges p s
+      { insts, enums := s.enums, datas, lets := s.lets, words := s.words, str := s.str })
 
 end IxCC.SrcShape.Produce

@@ -539,7 +539,7 @@ def quotInstUniformB (p : Program) (Inst : List (CId × Levels)) : Bool :=
 
 Mirrors the pure Boolean checks of `IxCCGrounding.StrLit` and `IxCCGrounding.BigNatRoot` in
 production `IxCC` (zero imports of `IxCCGrounding` / `IxCCCorrect` / `IxCK.Kernel.Denotes`),
-with distinct names (`*PB` / `*WPPB` / `*CoreB`) so downstream `IxCCGrounding` modules have
+with distinct names (`*PB` / `*CoreB`) so downstream `IxCCGrounding` modules have
 zero name collisions; exact equivalence is proved in `IxCCCorrect.GroundExt`. -/
 
 /-- Production check for `StrBasis`: `natBasisB` plus the kernel's `strLitSupported`. -/
@@ -588,20 +588,6 @@ def valueCorrStrPB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId �
     corrStrSPB κ (lpsOf c) [] v val
   | _, _, _ => true
 
-/-- Production string-widened Pc-Prop conjuncts (`"strs"` narrowed to a program without `String.ofByteArray`). -/
-def checkPartsStrWPPB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
-  (checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
-    if nb.1 = "eqnCorr" then ("eqnCorrStr", Sl.all (eqnCorrStrPB p env κ lpsOf))
-    else if nb.1 = "valueCorr" then ("valueCorrStr", Sl.all (valueCorrStrPB p env κ lpsOf))
-    else if nb.1 = "strs" then ("strs", p.known.stringOfByteArray.isNone)
-    else nb
-
-/-- Production string-widened Pc-Prop check. -/
-def groundCheckStrWPPB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
-  (checkPartsStrWPPB p env κ lpsOf ann Sl).all (·.2) && Sl.all (punitSortB p env κ)
-
 /-- Production check that `List.nil` (1 param, 0 fields) and `List.cons` (1 param, 2 fields) are
 stored in `env`. -/
 def listCtorsPB (env : KEnv) : Bool :=
@@ -643,15 +629,18 @@ def caseProgOkPPB (p : Program) (env : KEnv) (κ : CId → KKey) (ann : IxCC.Src
     (Sl : List CId) (c : CId) : Bool :=
   (constClass ann c).isNone || caseProgOkB p env κ Sl c
 
-/-- Production BigNat core conjuncts (`checkPartsStrWPPB` with `"word"` narrowed to `wordBOnly`,
-`caseShapeP`/`caseProg` gated on reachable constants, `"strs"` widened to the closure's literals
-checked (`strLitsB`), plus `listCtorsPB`). -/
+/-- Production BigNat core conjuncts (`checkPartsWP` with `"word"` narrowed to `wordBOnly`,
+`caseShapeP`/`caseProg` gated on reachable constants, `"eqnCorr"`/`"valueCorr"` checked by the
+literal-admitting `corrStrSPB`, `"strs"` widened to the closure's literals checked (`strLitsB`),
+plus `listCtorsPB`). -/
 def checkPartsBigNatCoreB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
-  ((checkPartsStrWPPB p env κ lpsOf ann Sl).map fun nb =>
+  ((checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
     if nb.1 = "word" then ("wordOnly", wordBOnly p env κ lpsOf Sl)
     else if nb.1 = "caseShapeP" then ("caseShapeOkP", Sl.all (caseShapeOkPPB p env κ ann))
     else if nb.1 = "caseProg" then ("caseProgOkP", Sl.all (caseProgOkPPB p env κ ann Sl))
+    else if nb.1 = "eqnCorr" then ("eqnCorrStr", Sl.all (eqnCorrStrPB p env κ lpsOf))
+    else if nb.1 = "valueCorr" then ("valueCorrStr", Sl.all (valueCorrStrPB p env κ lpsOf))
     else if nb.1 = "strs" then ("strLits", strLitsB p env κ lpsOf Sl)
     else nb) ++
   [("listCtors", listCtorsPB env)]

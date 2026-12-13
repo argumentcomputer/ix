@@ -427,8 +427,6 @@ Production `Denotes`-free extended grounding dispatchers unifying:
 - **`FoTyExtP` / `ExtSchemaP` / `groundCheckExt` / `groundCheckExtRecheck` / `groundCheckExtFir`**:
   extended first-order root ABIs (`Nat`, `Enum`, `Word`, `Option`, `Prod`, `List`, `ByteArray`),
   mirroring `IxCCGrounding.RootCheckExt`'s decidable checks.
-- **`FoTyStrP` / `groundCheckStrWPP`**: string-literal-widened Pc-Prop grounding check, mirroring
-  `IxCCGrounding.StrLit`'s decidable checks.
 - **`groundCheckBigNat`**: `BigNat` (`Array UInt64` + 64-bit hardware limb ops) pipeline
   grounding dispatcher, mirroring `IxCCGrounding.BigNatRoot`'s core checks.
 - **`groundCheckCsimpQuot`**: `.csimp` + `Quot` widened Pc-Prop pipeline dispatcher.
@@ -927,79 +925,6 @@ def groundCheckExtFir (inp : Recheck.Input) (c : Recheck.Cert) (a : Recheck.Arti
       | some fn =>
         if fn.params.length == args.length then .ok sig
         else .error "groundCheckExtFir: FIR root arity mismatch"
-
-/-! ### String-widened pipeline dispatcher (`groundCheckStrWPP`) -/
-
-/-- Production first-order types widened with `String` (mirror of `IxCC.Grounding.FoTyStr`). -/
-inductive FoTyStrP where
-  | nat
-  | str
-  | enum (ind : CId)
-  deriving DecidableEq, Repr
-
-def FoTyStrP.kexpr (κ : CId → KKey) : FoTyStrP → KExpr
-  | .nat => .const Ix.Kernel.natName []
-  | .str => .const Ix.Kernel.stringName []
-  | .enum D => .const (κ D) []
-
-/-- Production root check for `FoTyStrP` (deciding `IxCC.Grounding.RootFactsStr`). -/
-def rootCheckStrPB (p : Program) (env : KEnv) (κ : CId → KKey) (Sl : List CId)
-    (ann : Src.Relevance.Ann) (root : CId) (args : List FoTyStrP) (res : FoTyStrP) : Bool :=
-  decide (root ∈ Sl) &&
-  (lvlsOf p root == 0 &&
-    match constClass ann root with
-    | some r => r.irrAt [] == false
-    | none => false) &&
-  (match env.find? (κ root) with
-   | some ci => ci.toConstantVal.levelParams == [] &&
-       decide (ci.toConstantVal.type =
-         piTele (args.map fun t => (t.kexpr κ, { pw := Ix.Kernel.PropWhen.never })) (res.kexpr κ))
-   | none => false) &&
-  (args ++ [res]).all fun t =>
-    match t with
-    | .enum D => enumStoredB p env κ Sl D
-    | _ => true
-
-/-- Production string-widened grounding decision. -/
-def groundOkStrProdB (src : Program) (ann : Src.Relevance.Ann)
-    (key : Ixon.Address → Option KKey) (target addr : Ixon.Address) (root : CId)
-    (args : List FoTyStrP) (res : FoTyStrP)
-    (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
-    (Inst : List (CId × Levels)) : Bool :=
-  rootCheckStrPB src env' κ Sl ann root args res &&
-  groundCheckStrWPPB src env' κ lpsOf ann Sl &&
-  noCanonAB src env' κ Sl &&
-  litDefsB env' &&
-  strBasisPB env' &&
-  instCheckB src env' κ lpsOf [root] Inst &&
-  headRegimeSB src env' κ lpsOf ann Sl &&
-  decide (addr = target) &&
-  decide (key target = some (κ root))
-
-/-- **Production string-widened Pc-Prop pipeline dispatcher (`groundCheckStrWPP`)**. -/
-def groundCheckStrWPP (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Relevance.Ann)
-    (args : List FoTyStrP) (res : FoTyStrP) (target : Ixon.Address)
-    (extraSeeds : List CId := []) : Except String (List FoTyStrP × FoTyStrP) :=
-  match src.roots.head? with
-  | none => .error "noRoot"
-  | some (addr, root) =>
-    let κ := keyMap k.rd
-    let Sl := closureOfExt src root extraSeeds
-    if budgetB src k.acc.env κ Sl then
-      let lpsOf := lpsMap k.acc.env κ
-      let env' := selEnv src k.acc.env κ Sl
-      let Inst := (instWalk src [root] instFuel).getD []
-      let cx := k.acc.ctx
-      let key : Ixon.Address → Option KKey :=
-        fun a => (cx.keyAt (Src.KernelFront.kaddr a)).toOption
-      if groundOkStrProdB src ann key target addr root args res κ lpsOf Sl env' Inst then
-        .ok (args, res)
-      else if src.known.stringOfByteArray.isSome then
-        .error "groundCheckStrWPP: String.ofByteArray pinned (strings and literals have a constructor form)"
-      else
-        .error "groundCheckStrWPP: string-widened grounding check refused"
-    else
-      .error "budget: the kernel's stored terms of the root's closure exceed 2^24 tree nodes"
 
 /-! ### BigNat pipeline dispatcher (`groundCheckBigNat`) -/
 

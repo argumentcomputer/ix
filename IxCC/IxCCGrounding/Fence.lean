@@ -2030,7 +2030,7 @@ end ConclusionsAGpWP
 /-- info: 'IxCC.Grounding.rootSound_678AGpWPP_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGpWPP_of_check
 
-/-! ### `StrLit`: `Lit.str` denotation, UTF-8 readback, and `FoTyStr` root soundness -/
+/-! ### `StrLit`: `Lit.str` denotation and the literal-admitting correspondence check -/
 
 /-- info: 'IxCC.Grounding.strBasis_of_check' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.strBasis_of_check
@@ -2053,44 +2053,8 @@ end ConclusionsAGpWP
 /-- info: 'IxCC.Grounding.strList_mem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.strList_mem
 
-/-- info: 'IxCC.Grounding.str_mem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.str_mem
-
-/-- info: 'IxCC.Grounding.strSet_indep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.strSet_indep
-
-/-- info: 'IxCC.Grounding.relV_str_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.relV_str_eq
-
-/-- info: 'IxCC.Grounding.relV_str_intro' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.relV_str_intro
-
-/-- info: 'IxCC.Grounding.str_toUTF8_toList_inj' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.str_toUTF8_toList_inj
-
-/-- info: 'IxCC.Grounding.readback_str' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Grounding.readback_str
-
 /-- info: 'IxCC.Grounding.termCorrS_of_corrStrSB' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.termCorrS_of_corrStrSB
-
-/-- info: 'IxCC.Grounding.sansKS_of_checkStrWPP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.sansKS_of_checkStrWPP
-
-/-- info: 'IxCC.Grounding.punitPropFacts_of_checkStrWPP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.punitPropFacts_of_checkStrWPP
-
-/-- info: 'IxCC.Grounding.groundFactsStrWPP_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.groundFactsStrWPP_of_check
-
-/-- info: 'IxCC.Grounding.rootSound_str_coreWK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSound_str_coreWK
-
-/-- info: 'IxCC.Grounding.rootSound_678AGStrWPP_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGStrWPP_of_check
-
-/-- info: 'IxCC.Grounding.rootSound_678AGpStrWPP_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGpStrWPP_of_check
 
 /-! ### `BigNatBridge`: `ArraySpec` / `Array` η-extensionality, `litSet_inj`, and Layer-1 × Layer-3 `BigNat` adequacy -/
 
@@ -2226,9 +2190,8 @@ end ConclusionsAGpWP
 /-- info: 'IxCC.Grounding.bigNat_unop_layer3_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.bigNat_unop_layer3_sound
 
-/-! **`rootSound_678AGpWPP_of_check` discharges `pcInstB`**, and
-**`rootSound_678AGpStrWPP_of_check` widens root soundness to `Lit.str` + `Pc-Prop` + words**,
-with the same kernel model laws and zero extra axioms. -/
+/-! **`rootSound_678AGpWPP_of_check` discharges `pcInstB`**, with the same kernel model laws and
+zero extra axioms. -/
 
 section ConclusionsW3
 
@@ -2256,27 +2219,6 @@ example {p : Program} {κ : CId → KKey}
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
   rootSound_678AGpWPP_of_check hchk hnc hld hinst hhr hR hA hrun hrb hRT hO φ ρ X hX
-
-/-- `rootSound_678AGpStrWPP_of_check` covers words, `PUnit.casesOn` at `Prop`, and `Lit.str`
-inputs/outputs/literals directly over `Ix.Kernel.Model`. -/
-example {p : Program} {κ : CId → KKey}
-    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
-    {args : List FoTyStr} {res : FoTyStr} {Inst : List (CId × Levels)}
-    (hchk : groundCheckStrWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
-    (hld : litDefsB (selEnv p env κ Sl) = true)
-    (hsb : strBasisB (selEnv p env κ Sl) = true)
-    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hR : RootFactsStr p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args res)
-    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
-    (hA : FoArgsStr p κ args xs es) (hrun : IxCC.Src.run p k root xs = .ok v)
-    (hrb : IxCC.Src.readbackAll p v = some o)
-    (hRT : ResultTagStr p (selEnv p env κ Sl) κ (· ∈ Sl) res o)
-    (hO : FoObsStr p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
-    Denotes M.cval env φ ρ eo X :=
-  rootSound_678AGpStrWPP_of_check hchk hnc hld hsb hinst hhr hR hA hrun hrb hRT hO φ ρ X hX
 
 end ConclusionsW3
 

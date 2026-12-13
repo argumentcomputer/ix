@@ -26,15 +26,10 @@ variable {src : Program} {sc : SrcShape.Cert} {sch : ExtSchemaP} {κ : CId → K
 
 private theorem valOk_data {v : Value} {d : Nat} (h : ValOk src sc.sig v (.data d)) :
     ∃ (c : CId) (ls : Levels) (ps : List Slot) (fs : List Value) (E : IxCC.Shape.DataDecl CId)
-      (fl : List Shape), v = .con c ls ps fs ∧ sc.datas[d]? = some E ∧ (c, fl) ∈ E.ctors ∧
+      (fl : List Shape), src.ctorForm v = .con c ls ps fs ∧ sc.datas[d]? = some E ∧ (c, fl) ∈ E.ctors ∧
       ps.length = E.params.length ∧ ValsOk src sc.sig fs fl ∧ ls = E.ls := by
-  cases h with
-  | data hD hc hps hfs hls =>
-    exact ⟨_, _, _, _, _, _, rfl, hD, List.mem_of_getElem? hc, hps, hfs, hls⟩
-  | pap h ls args σs done rest τ σ hh hσs hargs hrest hσ =>
-    cases rest with
-    | nil => exact absurd rfl hrest
-    | cons a r => simp [arrows] at hσ
+  obtain ⟨c, ls, ps, fs, D, j, fl, hcf, hD, hc, hps, hls, hfs⟩ := h.data_inv_all
+  exact ⟨c, ls, ps, fs, D, fl, hcf, hD, List.mem_of_getElem? hc, hps, hfs, hls⟩
 
 private theorem valsOk_nil {fs : List Value} (h : ValsOk src sc.sig fs []) : fs = [] := by
   cases h; rfl
@@ -144,7 +139,7 @@ theorem foValExtRPB_exists_lt (hS : S.all (resLocalB src sc sch S) = true) :
       · exact ihb res hb hab.2
     | data d =>
       have hl := List.all_eq_true.1 hS _ hm
-      obtain ⟨c, ls, ps, fs, E, fl, rfl, hE, hcm, hps, hfs, hls⟩ := valOk_data hv
+      obtain ⟨c, ls, ps, fs, E, fl, hcf, hE, hcm, hps, hfs, hls⟩ := valOk_data hv
       cases res <;> simp only [resLocalB, Bool.false_eq_true] at hl
       · -- an enumeration through a data entry
         rename_i D
@@ -161,6 +156,7 @@ theorem foValExtRPB_exists_lt (hS : S.all (resLocalB src sc sch S) = true) :
           rw [hp] at hps
           obtain rfl := length_zero hps
           obtain rfl := valsOk_nil hfs
+          obtain rfl := SrcShape.con_of_ctorForm hcf (by simp)
           exact ⟨.const (κ c) [], by simp [foValExtRPB, hD, hc]⟩
       · -- a pair
         rename_i a b
@@ -172,9 +168,10 @@ theorem foValExtRPB_exists_lt (hS : S.all (resLocalB src sc sch S) = true) :
         obtain ⟨hcE, hfl⟩ := hce
         subst hcE
         subst hls
-        rw [hl0]
+        rw [hl0] at hcf
         rw [hp2] at hps
         obtain ⟨p1, p2, rfl⟩ := slots_two hps
+        obtain rfl := SrcShape.con_of_ctorForm hcf (by simp)
         rcases fl with _ | ⟨x, _ | ⟨y, _ | ⟨z, fl⟩⟩⟩ <;> try (simp at hfl; done)
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hfl
         obtain ⟨va, vb, rfl, hva, hvb⟩ := valsOk_two hfs
@@ -191,9 +188,10 @@ theorem foValExtRPB_exists_lt (hS : S.all (resLocalB src sc sch S) = true) :
         obtain ⟨⟨hl0, hp1⟩, hall⟩ := hl
         have hce := hall _ hcm
         subst hls
-        rw [hl0]
+        rw [hl0] at hcf
         rw [hp1] at hps
         obtain ⟨p1, rfl⟩ := List.length_eq_one_iff.1 hps
+        obtain rfl := SrcShape.con_of_ctorForm hcf (by simp)
         simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at hce
         rcases hce with ⟨rfl, rfl⟩ | ⟨rfl, hfl⟩
         · obtain rfl := valsOk_nil hfs
@@ -217,16 +215,17 @@ theorem foValExtRPB_exists_lt (hS : S.all (resLocalB src sc sch S) = true) :
         obtain ⟨hcE, hfl⟩ := hce
         subst hcE
         subst hls
-        rw [hl0]
+        rw [hl0] at hcf
         rw [hp0] at hps
         obtain rfl := length_zero hps
         rcases fl with _ | ⟨x, _ | ⟨y, fl⟩⟩ <;> try (simp at hfl; done)
         obtain ⟨va, rfl, hva⟩ := valsOk_one hfs
+        obtain rfl := SrcShape.con_of_ctorForm hcf (by simp)
         cases x
         case arr e len =>
           exact (valOk_arr hva).elim
         case data d' =>
-          obtain ⟨c2, ls2, ps2, fs2, E2, fl2, rfl, hE2, hcm2, hps2, hfs2, hls2⟩ := valOk_data hva
+          obtain ⟨c2, ls2, ps2, fs2, E2, fl2, hcf2, hE2, hcm2, hps2, hfs2, hls2⟩ := valOk_data hva
           simp only [hE2, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hfl
           obtain ⟨⟨hl1, hp1⟩, hall2⟩ := hfl
           have hce2 := hall2 _ hcm2
@@ -234,9 +233,10 @@ theorem foValExtRPB_exists_lt (hS : S.all (resLocalB src sc sch S) = true) :
           obtain ⟨hcE2, hfl2⟩ := hce2
           subst hcE2
           subst hls2
-          rw [hl1]
+          rw [hl1] at hcf2
           rw [hp1] at hps2
           obtain ⟨p1, rfl⟩ := List.length_eq_one_iff.1 hps2
+          obtain rfl := SrcShape.con_of_ctorForm hcf2 (by simp)
           rcases fl2 with _ | ⟨y, _ | ⟨z, fl2⟩⟩ <;> try (simp at hfl2; done)
           simp only [decide_eq_true_eq] at hfl2
           obtain ⟨vl, rfl, hvl⟩ := valsOk_one hfs2
@@ -256,9 +256,10 @@ theorem foValExtRPB_exists_lt (hS : S.all (resLocalB src sc sch S) = true) :
         obtain ⟨hcE, hfl⟩ := hce
         subst hcE
         subst hls
-        rw [hl0]
+        rw [hl0] at hcf
         rw [hp1] at hps
         obtain ⟨p1, rfl⟩ := List.length_eq_one_iff.1 hps
+        obtain rfl := SrcShape.con_of_ctorForm hcf (by simp)
         rcases fl with _ | ⟨y, _ | ⟨z, fl⟩⟩ <;> try (simp at hfl; done)
         simp only [decide_eq_true_eq] at hfl
         obtain ⟨vl, rfl, hvl⟩ := valsOk_one hfs
@@ -318,15 +319,10 @@ theorem dataRes_reads {res : FoTyExtP} {n : Nat} (hc : SrcShape.certOk src sc = 
 
 private theorem valOkT_data {v : Value} {d : Nat} (h : ValOkT src sc.sig v (.data d)) :
     ∃ (c : CId) (ls : Levels) (ps : List Slot) (fs : List Value) (E : IxCC.Shape.DataDecl CId)
-      (fl : List Shape), v = .con c ls ps fs ∧ sc.datas[d]? = some E ∧ (c, fl) ∈ E.ctors ∧
+      (fl : List Shape), src.ctorForm v = .con c ls ps fs ∧ sc.datas[d]? = some E ∧ (c, fl) ∈ E.ctors ∧
       ps.length = E.params.length ∧ ValsOkT src sc.sig fs fl ∧ ls = E.ls := by
-  cases h with
-  | data hD hc hps hfs hls =>
-    exact ⟨_, _, _, _, _, _, rfl, hD, List.mem_of_getElem? hc, hps, hfs, hls⟩
-  | pap h ls args σs done rest τ σ hh hσs hargs hrest hσ =>
-    cases rest with
-    | nil => exact absurd rfl hrest
-    | cons a r => simp [arrows] at hσ
+  obtain ⟨c, ls, ps, fs, D, j, fl, hcf, hD, hc, hps, hls, hfs⟩ := h.data_inv_all
+  exact ⟨c, ls, ps, fs, D, fl, hcf, hD, List.mem_of_getElem? hc, hps, hfs, hls⟩
 
 private theorem valsOkT_nil {fs : List Value} (h : ValsOkT src sc.sig fs []) : fs = [] := by
   cases h; rfl
@@ -386,7 +382,7 @@ theorem foValExtRPB_existsT_lt (hS : S.all (resLocalB src sc sch S) = true) :
       · exact ihb res hb hab.2
     | data d =>
       have hl := List.all_eq_true.1 hS _ hm
-      obtain ⟨c, ls, ps, fs, E, fl, rfl, hE, hcm, hps, hfs, hls⟩ := valOkT_data hv
+      obtain ⟨c, ls, ps, fs, E, fl, hcf, hE, hcm, hps, hfs, hls⟩ := valOkT_data hv
       cases res <;> simp only [resLocalB, Bool.false_eq_true] at hl
       · -- an enumeration through a data entry
         rename_i D
@@ -403,6 +399,7 @@ theorem foValExtRPB_existsT_lt (hS : S.all (resLocalB src sc sch S) = true) :
           rw [hp] at hps
           obtain rfl := length_zero hps
           obtain rfl := valsOkT_nil hfs
+          obtain rfl := SrcShape.con_of_ctorForm hcf (by simp)
           exact ⟨.const (κ c) [], by simp [foValExtRPB, hD, hc]⟩
       · -- a pair
         rename_i a b
@@ -414,9 +411,10 @@ theorem foValExtRPB_existsT_lt (hS : S.all (resLocalB src sc sch S) = true) :
         obtain ⟨hcE, hfl⟩ := hce
         subst hcE
         subst hls
-        rw [hl0]
+        rw [hl0] at hcf
         rw [hp2] at hps
         obtain ⟨p1, p2, rfl⟩ := slots_two hps
+        obtain rfl := SrcShape.con_of_ctorForm hcf (by simp)
         rcases fl with _ | ⟨x, _ | ⟨y, _ | ⟨z, fl⟩⟩⟩ <;> try (simp at hfl; done)
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hfl
         obtain ⟨va, vb, rfl, hva, hvb⟩ := valsOkT_two hfs
@@ -433,9 +431,10 @@ theorem foValExtRPB_existsT_lt (hS : S.all (resLocalB src sc sch S) = true) :
         obtain ⟨⟨hl0, hp1⟩, hall⟩ := hl
         have hce := hall _ hcm
         subst hls
-        rw [hl0]
+        rw [hl0] at hcf
         rw [hp1] at hps
         obtain ⟨p1, rfl⟩ := List.length_eq_one_iff.1 hps
+        obtain rfl := SrcShape.con_of_ctorForm hcf (by simp)
         simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at hce
         rcases hce with ⟨rfl, rfl⟩ | ⟨rfl, hfl⟩
         · obtain rfl := valsOkT_nil hfs
@@ -459,11 +458,12 @@ theorem foValExtRPB_existsT_lt (hS : S.all (resLocalB src sc sch S) = true) :
         obtain ⟨hcE, hfl⟩ := hce
         subst hcE
         subst hls
-        rw [hl0]
+        rw [hl0] at hcf
         rw [hp0] at hps
         obtain rfl := length_zero hps
         rcases fl with _ | ⟨x, _ | ⟨y, fl⟩⟩ <;> try (simp at hfl; done)
         obtain ⟨va, rfl, hva⟩ := valsOkT_one hfs
+        obtain rfl := SrcShape.con_of_ctorForm hcf (by simp)
         cases x
         case arr e len =>
           simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hfl
@@ -482,7 +482,7 @@ theorem foValExtRPB_existsT_lt (hS : S.all (resLocalB src sc sch S) = true) :
             (.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero])
               (.const (κ (sch.word .w8).ind) [])) el), by simp [foValExtRPB, hel]⟩
         case data d' =>
-          obtain ⟨c2, ls2, ps2, fs2, E2, fl2, rfl, hE2, hcm2, hps2, hfs2, hls2⟩ := valOkT_data hva
+          obtain ⟨c2, ls2, ps2, fs2, E2, fl2, hcf2, hE2, hcm2, hps2, hfs2, hls2⟩ := valOkT_data hva
           simp only [hE2, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hfl
           obtain ⟨⟨hl1, hp1⟩, hall2⟩ := hfl
           have hce2 := hall2 _ hcm2
@@ -490,9 +490,10 @@ theorem foValExtRPB_existsT_lt (hS : S.all (resLocalB src sc sch S) = true) :
           obtain ⟨hcE2, hfl2⟩ := hce2
           subst hcE2
           subst hls2
-          rw [hl1]
+          rw [hl1] at hcf2
           rw [hp1] at hps2
           obtain ⟨p1, rfl⟩ := List.length_eq_one_iff.1 hps2
+          obtain rfl := SrcShape.con_of_ctorForm hcf2 (by simp)
           rcases fl2 with _ | ⟨y, _ | ⟨z, fl2⟩⟩ <;> try (simp at hfl2; done)
           simp only [decide_eq_true_eq] at hfl2
           obtain ⟨vl, rfl, hvl⟩ := valsOkT_one hfs2
@@ -512,9 +513,10 @@ theorem foValExtRPB_existsT_lt (hS : S.all (resLocalB src sc sch S) = true) :
         obtain ⟨hcE, hfl⟩ := hce
         subst hcE
         subst hls
-        rw [hl0]
+        rw [hl0] at hcf
         rw [hp1] at hps
         obtain ⟨p1, rfl⟩ := List.length_eq_one_iff.1 hps
+        obtain rfl := SrcShape.con_of_ctorForm hcf (by simp)
         rcases fl with _ | ⟨y, _ | ⟨z, fl⟩⟩ <;> try (simp at hfl; done)
         simp only [decide_eq_true_eq] at hfl
         obtain ⟨vl, rfl, hvl⟩ := valsOkT_one hfs

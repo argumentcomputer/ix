@@ -140,7 +140,8 @@ it returns was accepted by the grounded verifier and meets the shipped-file conc
 **What the shape check types.** HOOK (a) types root 0's result with `SrcShape.rcDataRootOk` /
 `artDataRootOk` on the plain-RC route (`IxCC/Shape/Src/Tree.lean`): a `Nat`, or a first-order
 constructor tree of `Nat`s that the root's reference-counted tree view reads at its readback
-type. On the zero-RC route it uses `SrcShape.rootOk` (`Nat` or an enumeration). The scalar grounding
+type, or a `String` result, read through its byte field (`SrcShape.strReads`, at `.arr .nat`).
+On the zero-RC route it uses `SrcShape.rootOk` (`Nat` or an enumeration). The scalar grounding
 check (HOOK (b), `Ground.Pipeline.resTy`) types `Nat` and enumeration results only. It needs a
 declared type ending in a constant, and refuses a pair or a list with `ground.tier1:
 resultType: …`.
@@ -396,6 +397,8 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 | At the default level (or `--grounded`), a program that grounding or the shape check rejects | Refused, exit 1, nothing written; the message names `--shape-only` after a grounding refusal and `--replay-only` after a shape refusal (§2). The default never lowers the level; the only route change is from the scalar shape check to the array route (§1), at the same level. |
 | A root the shape check types whose result type the scalar grounding check refuses (`resultType`: a first-order data result of `Nat`s on the plain-RC route), `-o` | Grounded if the data-result gate accepts (§2); unless `dataResShapeB` holds, the status line says the output claim is conditional. Otherwise refused at the default level and under `--grounded` (`ground.tier1: resultType: …; data-result grounding: …; pass --shape-only …`). |
 | At the default level, `--grounded` or `--shape-only`, a root whose result the shape check does not type (anything but `Nat`, on the plain-RC route a first-order data tree of `Nat`s, and on the zero-RC route an enumeration) | Refused (`shape.root: …; pass --replay-only …`). |
+| A root with a `String` parameter | Refused by name: `shape.strParam` where the shape check refuses it, `ground.strParam` where grounding does. A caller's bytes need not be valid UTF-8, and no entry check decides that they are. |
+| A root with a `String` result, at the default level or under `--grounded` | Refused by name (`ground.strResult: root 0 returns a String, read through its byte field, which no grounding gate decides; …; pass --shape-only …`). Under `--shape-only` it is shaped: String result, read through its byte field (`SrcShape.strReads`, at readback type `.arr .nat`). The kernel theorem for that reading (`IxCC.Grounding.rootSoundStr_bytes`: field 0 of the kernel application denotes what the result's byte field reads back as) is proved; no grounding gate decides its hypotheses yet. |
 | `--exe` on a root whose result is data (anything but a `Nat` or a constructor without fields) | Refused (`exe.result`) at every level; compile it with `-o` (§2). |
 | `--machine` or several roots at the default level or under `--grounded` | Refused, naming `--shape-only`. |
 | `verify-exe` on a file whose trailer records a level below the requested one | Refused. |

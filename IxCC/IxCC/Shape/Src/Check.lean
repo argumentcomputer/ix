@@ -58,12 +58,32 @@ theorem mem_of_lookupEnum : ∀ (l : List (CId × List CId)) (I : CId) (cs : Lis
       exact List.mem_cons.2 (.inl rfl)
     · exact List.mem_cons.2 (.inr (mem_of_lookupEnum l I cs h))
 
+/-- The entry of the first array list for structure `s` at element shape `e`. -/
+def arrListOf (arrs : List (CId × Shape × Nat)) (s : CId) (e : Shape) : Option Nat :=
+  (arrs.find? fun a => a.1 == s && decide (a.2.1 = e)).map (·.2.2)
+
+theorem mem_of_arrListOf {arrs : List (CId × Shape × Nat)} {s : CId} {e : Shape} {d : Nat}
+    (h : arrListOf arrs s e = some d) : (s, e, d) ∈ arrs := by
+  unfold arrListOf at h
+  cases hf : arrs.find? (fun a => a.1 == s && decide (a.2.1 = e)) with
+  | none => simp [hf] at h
+  | some a =>
+    simp only [hf, Option.map_some, Option.some.injEq] at h
+    have hp := List.find?_some hf
+    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hp
+    obtain ⟨s', e', d'⟩ := a
+    obtain ⟨rfl, rfl⟩ := hp
+    subst h
+    exact List.mem_of_find?_eq_some hf
+
 /-- The signature a certificate states. -/
 def Cert.sig (cert : Cert) : Sig where
   inst c ls σ := (c, ls, σ) ∈ cert.insts
   enums := lookupEnum cert.enums
   datas d := cert.datas[d]?
   words w := (cert.words.lookup w).map (·.1)
+  str := cert.str
+  arrList := arrListOf cert.arrLists
 
 theorem mem_of_lookup {α β : Type} [BEq α] [LawfulBEq α] :
     ∀ (l : List (α × β)) (a : α) (b : β), l.lookup a = some b → (a, b) ∈ l
@@ -141,14 +161,15 @@ theorem getElem?_singleton_some {α : Type} {x y : α} {j : Nat} (h : [x][j]? = 
 theorem valOk_single {p : Program} {cert : Cert} {d : Nat} {D : DataDecl} {c : CId}
     {fl : List Shape} {v : Value} (hD : cert.datas[d]? = some D) (hct : D.ctors = [(c, fl)])
     (hv : ValOk p cert.sig v (.data d)) :
-    ∃ ls ps fs, v = .con c ls ps fs ∧ ps.length = D.params.length ∧ ValsOk p cert.sig fs fl := by
-  obtain ⟨c1, ls1, ps1, fs1, D1, j1, fl1, rfl, hD1, hc1, hps1, hfs1⟩ := hv.data_inv
+    ∃ ls ps fs, p.ctorForm v = .con c ls ps fs ∧ ps.length = D.params.length ∧
+      ValsOk p cert.sig fs fl := by
+  obtain ⟨c1, ls1, ps1, fs1, D1, j1, fl1, hcf, hD1, hc1, hps1, hfs1⟩ := hv.data_inv
   have e1 : some D1 = some D := hD1.symm.trans hD
   cases e1
   rw [hct] at hc1
   obtain ⟨-, he⟩ := getElem?_singleton_some hc1
   cases he
-  exact ⟨_, _, _, rfl, hps1, hfs1⟩
+  exact ⟨_, _, _, hcf, hps1, hfs1⟩
 
 /-- **Every value of a width's entry is a word of the width**: the chain of entries checked by
 `wordEntryOk` ends in a `Fin` field below the size. -/
@@ -176,16 +197,19 @@ theorem wordEntryOk_range {p : Program} {cert : Cert} {w : Width} {d dB dF : Nat
   | some DF =>
   simp only [hc, hb, hf, hD, hDB, hDF, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨hct, hp⟩, -⟩, hbt⟩, hpb⟩, -⟩, hft⟩, hpf⟩, -⟩ := h
-  obtain ⟨ls1, ps1, fs1, rfl, hps1, hfs1⟩ := valOk_single hD hct hv
+  obtain ⟨ls1, ps1, fs1, hcf1, hps1, hfs1⟩ := valOk_single hD hct hv
   obtain ⟨u, rfl, hu⟩ := hfs1.one_inv
-  obtain ⟨ls2, ps2, fs2, rfl, hps2, hfs2⟩ := valOk_single hDB hbt hu
+  obtain rfl := con_of_ctorForm hcf1 (by simp)
+  obtain ⟨ls2, ps2, fs2, hcf2, hps2, hfs2⟩ := valOk_single hDB hbt hu
   obtain ⟨x, rfl, hx⟩ := hfs2.one_inv
-  obtain ⟨ls3, ps3, fs3, rfl, hps3, hfs3⟩ := valOk_single hDF hft hx
-  obtain ⟨a, b, rfl, ha, -⟩ := hfs3.two_inv
-  obtain ⟨n, rfl, hn⟩ := ha.natLt_inv
+  obtain rfl := con_of_ctorForm hcf2 (by simp)
+  obtain ⟨ls3, ps3, fs3, hcf3, hps3, hfs3⟩ := valOk_single hDF hft hx
   rw [hp] at hps1
   rw [hpb] at hps2
   rw [hpf] at hps3
+  obtain rfl := con_of_ctorForm hcf3 (fun h => by rw [h.1] at hps3; simp at hps3)
+  obtain ⟨a, b, rfl, ha, -⟩ := hfs3.two_inv
+  obtain ⟨n, rfl, hn⟩ := ha.natLt_inv
   cases ps1 with
   | cons _ _ => simp at hps1
   | nil =>
@@ -201,6 +225,164 @@ theorem wordEntryOk_range {p : Program} {cert : Cert} {w : Width} {d dB dF : Nat
   cases t3 with
   | cons _ _ => simp at hps3
   | nil => exact ⟨n, by simp [Program.asWord?, hc, hb, hf, hn]⟩
+
+/-! ## The `String` entry (E9) -/
+
+/-- The entries a `String` entry's chain names, read off the certificate (unproved; the check
+compares them): its byte array's entry and, where that is a data entry, the `Array`'s and the
+`List`'s. -/
+def strIdx (cert : Cert) (d : Nat) : Nat × Nat × Nat :=
+  let dB := match cert.datas[d]? with
+    | some D => match D.ctors with
+      | [(_, .data dB :: _)] => dB
+      | _ => 0
+    | none => 0
+  let dA := match cert.datas[dB]? with
+    | some B => match B.ctors with
+      | [(_, [.data dA])] => dA
+      | _ => 0
+    | none => 0
+  let dL := match cert.datas[dA]? with
+    | some A => match A.ctors with
+      | [(_, [.data dL])] => dL
+      | _ => 0
+    | none => 0
+  (dB, dA, dL)
+
+/-- **A `String` entry over a `List` of bytes** `(d, dB, dA, dL)`: the pinned
+`String.ofByteArray` the one constructor of entry `d`, with no parameter and fields of entry `dB`
+and `irr`; `ByteArray.mk` that of `dB`, no parameter, a field of `dA`; `Array.mk` that of `dA`
+at universe `0`, one parameter, a field of `dL`; `dL` the `List` of `UInt8` words at universe
+`0`; the pins E9 reads present and the width of `UInt8` with entries. Then a string literal's
+constructor form is a value of `d` (`strEntryAt_sound`). -/
+def strEntryAt (p : Program) (cert : Cert) (d dB dA dL : Nat) : Bool :=
+  match p.known.stringOfByteArray, p.known.byteArrayMk, p.known.uint8, p.known.arrayMk,
+      p.known.listNil, p.known.listCons, cert.datas[d]?, cert.datas[dB]?, cert.datas[dA]?,
+      cert.datas[dL]? with
+  | some cs, some cb, some _, some am, some nil, some cons, some D, some B, some A, some L =>
+    decide (D.ctors = [(cs, [.data dB, .irr])]) && decide (D.params.length = 0) &&
+      decide (D.ls = []) && decide (B.ctors = [(cb, [.data dA])]) &&
+      decide (B.params.length = 0) && decide (B.ls = []) &&
+      decide (A.ctors = [(am, [.data dL])]) && decide (A.params.length = 1) &&
+      decide (A.ls = [0]) && decide (L.ctors = [(nil, []), (cons, [.word .w8, .data dL])]) &&
+      decide (L.params.length = 1) && decide (L.ls = [0]) && (cert.words.lookup .w8).isSome
+  | _, _, _, _, _, _, _, _, _, _ => false
+
+/-- **The certificate's `String` entry**, where it names one, is a `String` entry over a `List`
+of bytes. -/
+def strEntryOk (p : Program) (cert : Cert) : Bool :=
+  match cert.str with
+  | some d => strEntryAt p cert d (strIdx cert d).1 (strIdx cert d).2.1 (strIdx cert d).2.2
+  | none => true
+
+/-- The towers of the bytes, each a value of a property every tower below `256` has. -/
+theorem mapM_mkWord {p : Program} {P : Value → Prop}
+    (hw : ∀ n, n < 256 → ∃ v, p.mkWord? .w8 n = some v ∧ P v) :
+    ∀ l : List UInt8, ∃ xs, l.mapM (fun b => p.mkWord? .w8 b.toNat) = some xs ∧ ∀ x ∈ xs, P x
+  | [] => ⟨[], rfl, by simp⟩
+  | b :: l => by
+    obtain ⟨v, hv, hP⟩ := hw b.toNat b.toNat_lt
+    obtain ⟨xs, hxs, hall⟩ := mapM_mkWord hw l
+    refine ⟨v :: xs, ?_, ?_⟩
+    · simp [List.mapM_cons, hv, hxs]
+    · intro x hx
+      rcases List.mem_cons.1 hx with rfl | hx
+      · exact hP
+      · exact hall x hx
+
+/-- A `List` entry of bytes `dL` (at universe `0`, one parameter, the pinned `List.nil` and
+`List.cons`) holds the spine `mkList?` builds of words. -/
+theorem mkList_bytes {p : Program} {cert : Cert} {dL : Nat} {L : DataDecl} {nil cons : CId}
+    (hn : p.known.listNil = some nil) (hc : p.known.listCons = some cons)
+    (hL : cert.datas[dL]? = some L) (hct : L.ctors = [(nil, []), (cons, [.word .w8, .data dL])])
+    (hpl : L.params.length = 1) (hls : L.ls = [0]) (sα : Slot) :
+    ∀ xs : List Value, (∀ x ∈ xs, ValOk p cert.sig x (.word .w8)) →
+      ∃ l, p.mkList? sα xs = some l ∧ ValOk p cert.sig l (.data dL)
+  | [], _ =>
+    ⟨.con nil [0] [sα] [], by simp [Program.mkList?, hn],
+      .data (j := 0) hL (by simp [hct]) (by simp [hpl]) .nil hls.symm⟩
+  | x :: xs, hall => by
+    obtain ⟨l, hl, hlv⟩ := mkList_bytes hn hc hL hct hpl hls sα xs
+      (fun y hy => hall y (List.mem_cons_of_mem _ hy))
+    exact ⟨.con cons [0] [sα] [x, l], by simp [Program.mkList?, hc, hl],
+      .data (j := 1) hL (by simp [hct]) (by simp [hpl])
+        (.cons (hall x List.mem_cons_self) (.cons hlv .nil)) hls.symm⟩
+
+/-- The towers of a width with entries are words of the width. -/
+theorem words_w8 {p : Program} {cert : Cert}
+    (hw : cert.words.all (wordEntryOk p cert) = true) {e : Nat × Nat × Nat}
+    (he : cert.words.lookup .w8 = some e) :
+    ∀ n, n < 256 → ∃ v, p.mkWord? .w8 n = some v ∧ ValOk p cert.sig v (.word .w8) := by
+  intro n hn
+  obtain ⟨d, dB, dF⟩ := e
+  obtain ⟨v, hv, ha, hvd⟩ :=
+    wordEntryOk_sound (List.all_eq_true.1 hw _ (mem_of_lookup _ _ _ he)) n hn
+  have hsw : cert.sig.words .w8 = some d := by simp [Cert.sig, he]
+  exact ⟨v, hv, .word ha hsw hvd⟩
+
+/-- **A string literal's constructor form is a value of a `String` entry** that
+`strEntryAt` accepts. -/
+theorem strEntryAt_sound {p : Program} {cert : Cert} {d dB dA dL : Nat}
+    (hw : cert.words.all (wordEntryOk p cert) = true)
+    (h : strEntryAt p cert d dB dA dL = true) (s : String) :
+    ∃ e, p.strExpand? s = some e ∧ ValOk p cert.sig e (.data d) := by
+  unfold strEntryAt at h
+  cases hcs : p.known.stringOfByteArray with
+  | none => simp [hcs] at h
+  | some cs =>
+  cases hcb : p.known.byteArrayMk with
+  | none => simp [hcs, hcb] at h
+  | some cb =>
+  cases hu : p.known.uint8 with
+  | none => simp [hcs, hcb, hu] at h
+  | some u8 =>
+  cases ham : p.known.arrayMk with
+  | none => simp [hcs, hcb, hu, ham] at h
+  | some am =>
+  cases hn : p.known.listNil with
+  | none => simp [hcs, hcb, hu, ham, hn] at h
+  | some nil =>
+  cases hc : p.known.listCons with
+  | none => simp [hcs, hcb, hu, ham, hn, hc] at h
+  | some cons =>
+  cases hD : cert.datas[d]? with
+  | none => simp [hcs, hcb, hu, ham, hn, hc, hD] at h
+  | some D =>
+  cases hB : cert.datas[dB]? with
+  | none => simp [hcs, hcb, hu, ham, hn, hc, hD, hB] at h
+  | some B =>
+  cases hA : cert.datas[dA]? with
+  | none => simp [hcs, hcb, hu, ham, hn, hc, hD, hB, hA] at h
+  | some A =>
+  cases hL : cert.datas[dL]? with
+  | none => simp [hcs, hcb, hu, ham, hn, hc, hD, hB, hA, hL] at h
+  | some L =>
+  simp only [hcs, hcb, hu, ham, hn, hc, hD, hB, hA, hL, Bool.and_eq_true, decide_eq_true_eq,
+    Option.isSome_iff_exists] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hDc, hDp⟩, hDl⟩, hBc⟩, hBp⟩, hBl⟩, hAc⟩, hAp⟩, hAl⟩, hLc⟩, hLp⟩, hLl⟩,
+    e8, he8⟩ := h
+  let sα : Slot := .val (.irr (some (.const u8 [])) [] [])
+  obtain ⟨xs, hxs, hall⟩ := mapM_mkWord (words_w8 hw he8) s.toUTF8.toList
+  obtain ⟨l, hl, hlv⟩ := mkList_bytes hn hc hL hLc hLp hLl sα xs hall
+  have hAv : ValOk p cert.sig (.con am [0] [sα] [l]) (.data dA) :=
+    .data (j := 0) hA (by simp [hAc]) (by simp [hAp]) (.cons hlv .nil) hAl.symm
+  have hBv : ValOk p cert.sig (.con cb [] [] [.con am [0] [sα] [l]]) (.data dB) :=
+    .data (j := 0) hB (by simp [hBc]) (by simp [hBp]) (.cons hAv .nil) hBl.symm
+  refine ⟨.con cs [] [] [.con cb [] [] [.con am [0] [sα] [l]], .irr none [] []], ?_, ?_⟩
+  · simp only [Program.strExpand?, Program.strBytes?, hcs, hcb, hu, hxs]
+    simp [Program.mkArray?, ham, hl, sα]
+  · exact .data (j := 0) hD (by simp [hDc]) (by simp [hDp]) (.cons hBv (.cons .irr .nil))
+      hDl.symm
+
+theorem strEntryOk_sound {p : Program} {cert : Cert}
+    (hw : cert.words.all (wordEntryOk p cert) = true) (h : strEntryOk p cert = true) :
+    ∀ d, cert.sig.str = some d → ∀ s,
+      ∃ e, p.strExpand? s = some e ∧ ValOk p cert.sig e (.data d) := by
+  intro d hd s
+  have hd' : cert.str = some d := hd
+  unfold strEntryOk at h
+  rw [hd'] at h
+  exact strEntryAt_sound hw h s
 
 /-- F6w at a word operation: the instance is its operand and result shapes, and a word
 result's width has entries. -/
@@ -477,49 +659,49 @@ so the work at a body is at most the product, along a chain of λ arguments nest
 arguments, of the candidates surviving at each; exponential only in that nesting depth,
 and only at constants with several instances of the same argument and result shapes. -/
 def synth (insts : List (CId × Levels × Shape)) (datas : List DataDecl) (lets : List Shape)
-    (ls : Levels) :
+    (str : Option Nat) (ls : Levels) :
     List Shape → Term → Exp → List Shape
   | Γ, .var i, _ => ((Γ[i]?).toList).flatMap parts
   | _, .natLit n, e =>
     .nat :: (match e with
       | .full (.natLt b) => if n < b then [.natLt b] else []
       | _ => [])
-  | _, .strLit _, _ => [.any]
+  | _, .strLit _, _ => .any :: str.toList.map .data
   | _, .sort _, _ => [.irr]
   | _, .pi _ _ _, _ => [.irr]
   | _, .const c us, _ => (instsOf insts c (us.map (evalUniv ls))).flatMap parts
   | Γ, .app f a _ r, e =>
-    let asN := synth insts datas lets ls Γ a .none
-    appStep (r.irrAt ls) (readsExp a) (isLam a) (fun e => synth insts datas lets ls Γ a e) asN e
+    let asN := synth insts datas lets str ls Γ a .none
+    appStep (r.irrAt ls) (readsExp a) (isLam a) (fun e => synth insts datas lets str ls Γ a e) asN e
       (match f with
       | .lam _ _ _ =>
         (if r.irrAt ls then [Shape.irr] else asN).flatMap fun σ =>
-          synth insts datas lets ls Γ f (.dom σ)
-      | _ => synth insts datas lets ls Γ f (fnExp e))
+          synth insts datas lets str ls Γ f (.dom σ)
+      | _ => synth insts datas lets str ls Γ f (fnExp e))
   | Γ, .lam b _ body, e =>
     match e with
     | .full (.fn σ τ) =>
       if b.propWhen.allowsBeta ls then
-        if chkWith (fun e => synth insts datas lets ls (σ :: Γ) body e) (isLam body) τ then [.fn σ τ]
+        if chkWith (fun e => synth insts datas lets str ls (σ :: Γ) body e) (isLam body) τ then [.fn σ τ]
         else []
       else []
     | .dom σ =>
       if b.propWhen.allowsBeta ls then
-        (synth insts datas lets ls (σ :: Γ) body .none).map fun τ => .fn σ τ
+        (synth insts datas lets str ls (σ :: Γ) body .none).map fun τ => .fn σ τ
       else []
     | _ => []
   | Γ, .letE _ _ r _ v body, e =>
-    if r.irrAt ls then synth insts datas lets ls (.irr :: Γ) body e
-    else (synth insts datas lets ls Γ v .none ++
+    if r.irrAt ls then synth insts datas lets str ls (.irr :: Γ) body e
+    else (synth insts datas lets str ls Γ v .none ++
         (if isLam v then
-          lets.filter fun σ => chkWith (fun e => synth insts datas lets ls Γ v e) true σ
-        else [])).flatMap fun σ => synth insts datas lets ls (σ :: Γ) body e
+          lets.filter fun σ => chkWith (fun e => synth insts datas lets str ls Γ v e) true σ
+        else [])).flatMap fun σ => synth insts datas lets str ls (σ :: Γ) body e
   | Γ, .proj s i e', _ =>
-    ((synth insts datas lets ls Γ e' .none).flatMap fun σ => projRes datas s i σ).flatMap parts
+    ((synth insts datas lets str ls Γ e' .none).flatMap fun σ => projRes datas s i σ).flatMap parts
 
 /-- A synthesized shape is a derivation. -/
 theorem synth_sound (cert : Cert) (ls : Levels) : ∀ (t : Term) (Γ : List Shape)
-    (e : Exp) (σ : Shape), σ ∈ synth cert.insts cert.datas cert.lets ls Γ t e → HasShape cert.sig ls Γ t σ := by
+    (e : Exp) (σ : Shape), σ ∈ synth cert.insts cert.datas cert.lets cert.str ls Γ t e → HasShape cert.sig ls Γ t σ := by
   intro t
   induction t with
   | var i =>
@@ -645,9 +827,12 @@ theorem synth_sound (cert : Cert) (ls : Levels) : ∀ (t : Term) (Γ : List Shap
       · simp at h
   | strLit s =>
     intro Γ e σ h
-    simp [synth] at h
-    subst h
-    exact .strLit
+    simp only [synth, List.mem_cons, List.mem_map, Option.mem_toList] at h
+    rcases h with rfl | ⟨d, hd, rfl⟩
+    · cases hc : cert.str with
+      | none => exact .strLit hc
+      | some d => exact .toAny (.strData hc)
+    · exact .strData hd
 
 /-! ## Reading a shape apart (unproved helpers; the checks compare afterwards) -/
 
@@ -846,7 +1031,7 @@ theorem casesSubOkAt_sound {p : Program} {cert : Cert} {ls : Levels} {σ : Shape
 environment F2 builds (`pre`: the parameters, the motive and the minors; then the
 fields), from rule `j` on. -/
 def rulesOk (insts : List (CId × Levels × Shape)) (datas : List DataDecl) (lets : List Shape)
-    (ls : Levels)
+    (str : Option Nat) (ls : Levels)
     (rules : List Rule)
     (pre : List Shape) (τ : Shape) : Nat → List (List Shape) → Bool
   | _, [] => true
@@ -855,13 +1040,13 @@ def rulesOk (insts : List (CId × Levels × Shape)) (datas : List DataDecl) (let
       | some rule =>
         match peelLams (pre.length + fl.length) rule.rhs with
         | some body =>
-          decide (τ ∈ synth insts datas lets ls (fl.reverse ++ pre.reverse) body (.full τ))
+          decide (τ ∈ synth insts datas lets str ls (fl.reverse ++ pre.reverse) body (.full τ))
         | none => false
-      | none => false) && rulesOk insts datas lets ls rules pre τ (j + 1) rest
+      | none => false) && rulesOk insts datas lets str ls rules pre τ (j + 1) rest
 
 theorem rulesOk_sound {cert : Cert} {ls : Levels} {rules : List Rule} {pre : List Shape}
     {τ : Shape} : ∀ (flds : List (List Shape)) (j0 : Nat),
-    rulesOk cert.insts cert.datas cert.lets ls rules pre τ j0 flds = true →
+    rulesOk cert.insts cert.datas cert.lets cert.str ls rules pre τ j0 flds = true →
     ∀ (i : Nat) (fl : List Shape), flds[i]? = some fl → ∃ (rule : Rule) (body : Term),
       rules[j0 + i]? = some rule ∧ peelLams (pre.length + fl.length) rule.rhs = some body ∧
       HasShape cert.sig ls (fl.reverse ++ pre.reverse) body τ
@@ -895,7 +1080,7 @@ def recrOkAt (p : Program) (cert : Cert) (ls : Levels) (σ : Shape) (ind : CId)
   | some (np', flds) =>
     decide (np' = np) && decide (nmot = 1) && decide (ni = 0) && decide (ps.length = np) &&
       decide (ms.length = nmin) && decide (σ = arrows ((ps ++ .irr :: ms) ++ [maj]) τ) &&
-      rulesOk cert.insts cert.datas cert.lets ls rules (ps ++ .irr :: ms) τ 0 flds
+      rulesOk cert.insts cert.datas cert.lets cert.str ls rules (ps ++ .irr :: ms) τ 0 flds
   | none => false
 
 /-- An ordinary recursor at an instance `params → irr → minors → major → τ`. -/
@@ -945,7 +1130,7 @@ def recrSubOkAt (cert : Cert) (ls : Levels) (σ : Shape) (np nmot nmin ni : Nat)
     | some rule =>
       match peelLams (pre.length + srcs.length) rule.rhs with
       | some body =>
-        chkWith (fun e => synth cert.insts cert.datas cert.lets ls
+        chkWith (fun e => synth cert.insts cert.datas cert.lets cert.str ls
           ((srcs.map (srcShape idx)).reverse ++ pre.reverse) body e) (isLam body) τ
       | none => false
     | none => false
@@ -1204,7 +1389,7 @@ def entryOk (p : Program) (cert : Cert) (c : CId) (ls : Levels) (σ : Shape) : B
     if op.isPredicate then predOk p cert op σ
     else decide (σ = arrows (List.replicate op.arity .nat) .nat)
   | some (.eqn _ body) =>
-    chkWith (fun e => synth cert.insts cert.datas cert.lets ls [] body e) (isLam body) σ
+    chkWith (fun e => synth cert.insts cert.datas cert.lets cert.str ls [] body e) (isLam body) σ
   | some (.csimp g us _) => decide ((g, us.map (evalUniv ls), σ) ∈ cert.insts)
   | some (.case r) =>
     match p.decl? r with
@@ -1219,10 +1404,10 @@ def entryOk (p : Program) (cert : Cert) (c : CId) (ls : Levels) (σ : Shape) : B
   | none =>
     match p.decl? c with
     | some (.defn .defn .safe _ _ v) =>
-      chkWith (fun e => synth cert.insts cert.datas cert.lets ls [] v e) (isLam v) σ
+      chkWith (fun e => synth cert.insts cert.datas cert.lets cert.str ls [] v e) (isLam v) σ
     | some (.defn .opaq .safe _ _ v) =>
       p.table.isOpaqueByValue c &&
-        chkWith (fun e => synth cert.insts cert.datas cert.lets ls [] v e) (isLam v) σ
+        chkWith (fun e => synth cert.insts cert.datas cert.lets cert.str ls [] v e) (isLam v) σ
     | some (.ctor _ _ _ _ np nf _) =>
       zeroOk p c np nf σ || succOk p c np nf σ || enumCtorOk cert c σ || dataCtorOk cert c ls σ ||
         ctorAnyOk p c np nf σ || wordCtorOk cert c ls σ
@@ -1360,18 +1545,19 @@ theorem entryOk_sound {p : Program} {cert : Cert} {c : CId} {ls : Levels} {σ : 
       | _ => simp [hd] at h
 
 /-- **The check**: every instance resolves as its shape says, and every enumeration's
-constructors are as listed. -/
+constructors are as listed. A certificate with array lists is refused: no value has an array
+shape here. -/
 def certOk (p : Program) (cert : Cert) : Bool :=
   (cert.insts.all fun e => entryOk p cert e.1 e.2.1 e.2.2) &&
     (cert.enums.all fun e => enumOk p e.1 0 e.2) &&
     (cert.datas.all fun D => ctorsOk p D 0 D.ctors && structOk p D) &&
-    cert.words.all (wordEntryOk p cert)
+    cert.words.all (wordEntryOk p cert) && (strEntryOk p cert && cert.arrLists.isEmpty)
 
 theorem sigOk_of_cert {p : Program} {cert : Cert} (h : certOk p cert = true) :
     SigOk p cert.sig := by
   unfold certOk at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hi, he⟩, hdt⟩, hwd⟩ := h
+  obtain ⟨⟨⟨⟨hi, he⟩, hdt⟩, hwd⟩, hstr⟩ := h
   have hW : ∀ w d, cert.sig.words w = some d → ∀ n, n < w.size →
       ∃ v, p.mkWord? w n = some v ∧ p.asWord? w v = some n ∧ ValOk p cert.sig v (.data d) := by
     intro w d hw n hn
@@ -1401,7 +1587,8 @@ theorem sigOk_of_cert {p : Program} {cert : Cert} (h : certOk p cert = true) :
     simpa using this
   refine ⟨fun c ls σ hc => entryOk_sound (List.all_eq_true.1 hi (c, ls, σ) hc),
     fun I cs hI i c hic => ?_, fun d D hd j c fl hj => ?_,
-    fun d D hd hst c fl hct => structOk_sound (hD d D hd).2 hst c fl hct, hW, hR⟩
+    fun d D hd hst c fl hct => structOk_sound (hD d D hd).2 hst c fl hct, hW, hR,
+    strEntryOk_sound hwd hstr.1⟩
   · have hmem := mem_of_lookupEnum _ _ _ hI
     obtain ⟨s, lv, ty, hd, hz, hs⟩ :=
       enumOk_sound cs 0 (List.all_eq_true.1 he (I, cs) hmem) i c hic
@@ -1544,52 +1731,52 @@ theorem instsAt_instIndex :
 
 /-- `synth` with the instance lookup `look`. -/
 def synthL (look : CId → Levels → List Shape) (datas : List DataDecl) (lets : List Shape)
-    (ls : Levels) :
+    (str : Option Nat) (ls : Levels) :
     List Shape → Term → Exp → List Shape
   | Γ, .var i, _ => ((Γ[i]?).toList).flatMap parts
   | _, .natLit n, e =>
     .nat :: (match e with
       | .full (.natLt b) => if n < b then [.natLt b] else []
       | _ => [])
-  | _, .strLit _, _ => [.any]
+  | _, .strLit _, _ => .any :: str.toList.map .data
   | _, .sort _, _ => [.irr]
   | _, .pi _ _ _, _ => [.irr]
   | _, .const c us, _ => (look c (us.map (evalUniv ls))).flatMap parts
   | Γ, .app f a _ r, e =>
-    let asN := synthL look datas lets ls Γ a .none
-    appStep (r.irrAt ls) (readsExp a) (isLam a) (fun e => synthL look datas lets ls Γ a e) asN e
+    let asN := synthL look datas lets str ls Γ a .none
+    appStep (r.irrAt ls) (readsExp a) (isLam a) (fun e => synthL look datas lets str ls Γ a e) asN e
       (match f with
       | .lam _ _ _ =>
         (if r.irrAt ls then [Shape.irr] else asN).flatMap fun σ =>
-          synthL look datas lets ls Γ f (.dom σ)
-      | _ => synthL look datas lets ls Γ f (fnExp e))
+          synthL look datas lets str ls Γ f (.dom σ)
+      | _ => synthL look datas lets str ls Γ f (fnExp e))
   | Γ, .lam b _ body, e =>
     match e with
     | .full (.fn σ τ) =>
       if b.propWhen.allowsBeta ls then
-        if chkWith (fun e => synthL look datas lets ls (σ :: Γ) body e) (isLam body) τ then
+        if chkWith (fun e => synthL look datas lets str ls (σ :: Γ) body e) (isLam body) τ then
           [.fn σ τ]
         else []
       else []
     | .dom σ =>
       if b.propWhen.allowsBeta ls then
-        (synthL look datas lets ls (σ :: Γ) body .none).map fun τ => .fn σ τ
+        (synthL look datas lets str ls (σ :: Γ) body .none).map fun τ => .fn σ τ
       else []
     | _ => []
   | Γ, .letE _ _ r _ v body, e =>
-    if r.irrAt ls then synthL look datas lets ls (.irr :: Γ) body e
-    else (synthL look datas lets ls Γ v .none ++
+    if r.irrAt ls then synthL look datas lets str ls (.irr :: Γ) body e
+    else (synthL look datas lets str ls Γ v .none ++
         (if isLam v then
-          lets.filter fun σ => chkWith (fun e => synthL look datas lets ls Γ v e) true σ
-        else [])).flatMap fun σ => synthL look datas lets ls (σ :: Γ) body e
+          lets.filter fun σ => chkWith (fun e => synthL look datas lets str ls Γ v e) true σ
+        else [])).flatMap fun σ => synthL look datas lets str ls (σ :: Γ) body e
   | Γ, .proj s i e', _ =>
-    ((synthL look datas lets ls Γ e' .none).flatMap fun σ => projRes datas s i σ).flatMap parts
+    ((synthL look datas lets str ls Γ e' .none).flatMap fun σ => projRes datas s i σ).flatMap parts
 
 theorem synthL_eq {look : CId → Levels → List Shape} {insts : List (CId × Levels × Shape)}
     (hl : ∀ c ls, look c ls = instsOf insts c ls) (datas : List DataDecl) (lets : List Shape)
-    (ls : Levels) :
+    (str : Option Nat) (ls : Levels) :
     ∀ (t : Term) (Γ : List Shape) (e : Exp),
-      synthL look datas lets ls Γ t e = synth insts datas lets ls Γ t e := by
+      synthL look datas lets str ls Γ t e = synth insts datas lets str ls Γ t e := by
   intro t
   induction t with
   | const c us => intro Γ e; simp [synthL, synth, hl]
@@ -1616,21 +1803,21 @@ def entryOkL (look : CId → Levels → List Shape) (p : Program) (cert : Cert) 
     (ls : Levels) (σ : Shape) : Bool :=
   match p.table.resolveOf c with
   | some (.eqn _ body) =>
-    chkWith (fun e => synthL look cert.datas cert.lets ls [] body e) (isLam body) σ
+    chkWith (fun e => synthL look cert.datas cert.lets cert.str ls [] body e) (isLam body) σ
   | none =>
     match p.decl? c with
     | some (.defn .defn .safe _ _ v) =>
-      chkWith (fun e => synthL look cert.datas cert.lets ls [] v e) (isLam v) σ
+      chkWith (fun e => synthL look cert.datas cert.lets cert.str ls [] v e) (isLam v) σ
     | some (.defn .opaq .safe _ _ v) =>
       p.table.isOpaqueByValue c &&
-        chkWith (fun e => synthL look cert.datas cert.lets ls [] v e) (isLam v) σ
+        chkWith (fun e => synthL look cert.datas cert.lets cert.str ls [] v e) (isLam v) σ
     | _ => entryOk p cert c ls σ
   | _ => entryOk p cert c ls σ
 
 theorem entryOkL_eq {look : CId → Levels → List Shape} {p : Program} {cert : Cert}
     (hl : ∀ c ls, look c ls = instsOf cert.insts c ls) (c : CId) (ls : Levels) (σ : Shape) :
     entryOkL look p cert c ls σ = entryOk p cert c ls σ := by
-  have hs := synthL_eq hl cert.datas cert.lets ls
+  have hs := synthL_eq hl cert.datas cert.lets cert.str ls
   unfold entryOkL
   split
   · rename_i body hres

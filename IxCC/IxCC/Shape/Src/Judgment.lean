@@ -120,6 +120,11 @@ structure Sig where
   datas : Nat → Option DataDecl
   /-- the data entry of each width's tower, where words of the width are used -/
   words : Width → Option Nat := fun _ => none
+  /-- the entry of `String`, of which a string literal's constructor form (E9) is a value -/
+  str : Option Nat := none
+  /-- `arrList s e = some d`: field 0 of the structure `s` read from an array of elements of shape
+  `e` is a value of entry `d` (`HasShape.projArr`) -/
+  arrList : CId → Shape → Option Nat := fun _ _ => none
 
 /-- **The term judgment at levels `ls`.** An argument, a `let` and a λ are read at
 `ls` as SrcEval reads them: an irrelevant argument is not looked at and its slot has
@@ -128,9 +133,14 @@ inductive HasShape (sig : Sig) (ls : Levels) : List Shape → Term → Shape →
   | var {Γ : List Shape} {i : Nat} {σ : Shape} :
       Γ[i]? = some σ → HasShape sig ls Γ (.var i) σ
   | natLit {Γ : List Shape} {n : Nat} : HasShape sig ls Γ (.natLit n) .nat
-  /-- a string literal: SrcEval makes it a `str` value, which nothing in the fragment reads (a
-  string used as a projection subject or a major is stuck), so its shape is `any` -/
-  | strLit {Γ : List Shape} {s : String} : HasShape sig ls Γ (.strLit s) .any
+  /-- a string literal where the signature has no `String` entry (`sig.str = none`): nothing may
+  read its `str` value -/
+  | strLit {Γ : List Shape} {s : String} : sig.str = none → HasShape sig ls Γ (.strLit s) .any
+  /-- a string literal where the signature has a `String` entry: a projection or a major reads its
+  `str` value as its constructor form (E9, `Program.ctorForm`), a value of that entry
+  (`SigOk.strs`); elsewhere `toAny` reads it at `any` -/
+  | strData {Γ : List Shape} {s : String} {d : Nat} :
+      sig.str = some d → HasShape sig ls Γ (.strLit s) (.data d)
   /-- a literal below a bound -/
   | natLitLt {Γ : List Shape} {n b : Nat} : n < b → HasShape sig ls Γ (.natLit n) (.natLt b)
   /-- a natural below a bound is a natural -/
@@ -165,6 +175,11 @@ inductive HasShape (sig : Sig) (ls : Levels) : List Shape → Term → Shape →
       {fl : List Shape} {σ : Shape} :
       HasShape sig ls Γ e (.data d) → sig.datas d = some D → D.struct = true → D.ind = s →
       D.ctors = [(c, fl)] → fl[i]? = some σ → HasShape sig ls Γ (.proj s i e) σ
+  /-- E6 on an array: field 0 of the structure the signature names (`Array`) read from an array of
+  elements of shape `σ` is a value of the entry it names (the array's `List`) -/
+  | projArr {Γ : List Shape} {s : CId} {e : Term} {σ : Shape} {d : Nat} :
+      HasShape sig ls Γ e (.arr σ none) → sig.arrList s σ = some d →
+      HasShape sig ls Γ (.proj s 0 e) (.data d)
   /-- a term at two shapes -/
   | inter {Γ : List Shape} {e : Term} {a b : Shape} :
       HasShape sig ls Γ e a → HasShape sig ls Γ e b → HasShape sig ls Γ e (.inter a b)
@@ -334,6 +349,10 @@ inductive ValOk (p : Program) (sig : Sig) : Value → Shape → Prop
       {j : Nat} {fl : List Shape} :
       sig.datas d = some D → D.ctors[j]? = some (c, fl) → ps.length = D.params.length →
       ValsOk p sig fs fl → ls = D.ls → ValOk p sig (.con c ls ps fs) (.data d)
+  /-- a string literal, by its constructor form (E9, `Program.strExpand?`): what a projection
+  or a major reads of it (`Program.ctorForm`) -/
+  | str {t : String} {e : Value} {d : Nat} :
+      p.strExpand? t = some e → ValOk p sig e (.data d) → ValOk p sig (.str t) (.data d)
   | irr {t : Option Term} {ρ : List Slot} {ls : Levels} : ValOk p sig (.irr t ρ ls) .irr
   /-- a literal below a bound -/
   | natLt {n b : Nat} : n < b → ValOk p sig (.lit n) (.natLt b)
@@ -450,6 +469,8 @@ structure SigOk (p : Program) (sig : Sig) : Prop where
   /-- every value of a width's entry is a word of the width: the entry's `Fin` field is a natural
   below the size, so a tower F1 builds there is in range -/
   wordsRange : ∀ w d v, sig.words w = some d → ValOk p sig v (.data d) → ∃ n, p.asWord? w v = some n
+  /-- every string literal has a constructor form (E9), a value of the `String` entry -/
+  strs : ∀ d, sig.str = some d → ∀ s, ∃ e, p.strExpand? s = some e ∧ ValOk p sig e (.data d)
 
 /-! ## Small facts -/
 
@@ -774,30 +795,79 @@ theorem ValOk.enum_inv {v : Value} {I : CId} (h : ValOk p sig v (.enum I)) :
     | nil => exact absurd rfl hrest
     | cons a r => simp [arrows] at hσ
 
-/-- **Canonical forms at a data entry**: one of its constructors, with the entry's
-parameter count and fields of that constructor's shapes. -/
-theorem ValOk.data_inv {v : Value} {d : Nat} (h : ValOk p sig v (.data d)) :
+/-- A string literal's constructor form (E9) is the pinned `String.ofByteArray` at no level, with
+no parameter and two fields. -/
+theorem strExpand?_form {s : String} {c : CId} {ls : Levels} {ps : List Slot} {fs : List Value}
+    (h : p.strExpand? s = some (.con c ls ps fs)) :
+    p.known.stringOfByteArray = some c ∧ ls = [] ∧ ps = [] ∧ fs.length = 2 := by
+  unfold Program.strExpand? at h
+  split at h
+  · rename_i cs b hcs _
+    simp only [Option.some.injEq, Value.con.injEq] at h
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+    exact ⟨hcs, rfl, rfl, rfl⟩
+  · cases h
+
+/-- **A value read as a constructor** (`Program.ctorForm`) is that constructor, or a string
+literal whose constructor form (E9) it is. -/
+theorem ctorForm_eq_con {v : Value} {c : CId} {ls : Levels} {ps : List Slot} {fs : List Value}
+    (h : p.ctorForm v = .con c ls ps fs) :
+    v = .con c ls ps fs ∨ ∃ t, v = .str t ∧ p.strExpand? t = some (.con c ls ps fs) := by
+  cases v with
+  | str t =>
+    refine .inr ⟨t, rfl, ?_⟩
+    simp only [Program.ctorForm] at h
+    cases he : p.strExpand? t with
+    | none => rw [he] at h; cases h
+    | some e => rw [he] at h; exact congrArg some h
+  | _ => exact .inl h
+
+/-- A value read as a constructor with a parameter, or with other than two fields, is that
+constructor: no string literal's constructor form (E9) has either. -/
+theorem con_of_ctorForm {v : Value} {c : CId} {ls : Levels} {ps : List Slot} {fs : List Value}
+    (h : p.ctorForm v = .con c ls ps fs) (hn : ¬ (ps = [] ∧ fs.length = 2)) :
+    v = .con c ls ps fs := by
+  rcases ctorForm_eq_con h with h | ⟨t, -, ht⟩
+  · exact h
+  · obtain ⟨-, -, hps, hfs⟩ := strExpand?_form ht
+    exact absurd ⟨hps, hfs⟩ hn
+
+/-- **Canonical forms at a data entry**: read as a constructor (`Program.ctorForm`, which reads a
+string literal as its constructor form), one of its constructors, with the entry's parameter
+count, its levels, and fields of that constructor's shapes. -/
+theorem ValOk.data_inv_all {v : Value} {d : Nat} (h : ValOk p sig v (.data d)) :
     ∃ (c : CId) (ls : Levels) (ps : List Slot) (fs : List Value) (D : DataDecl) (j : Nat)
-      (fl : List Shape), v = .con c ls ps fs ∧ sig.datas d = some D ∧
-      D.ctors[j]? = some (c, fl) ∧ ps.length = D.params.length ∧ ValsOk p sig fs fl := by
+      (fl : List Shape), p.ctorForm v = .con c ls ps fs ∧ sig.datas d = some D ∧
+      D.ctors[j]? = some (c, fl) ∧ ps.length = D.params.length ∧ ls = D.ls ∧
+      ValsOk p sig fs fl := by
   cases h with
-  | data hD hc hps hfs => exact ⟨_, _, _, _, _, _, _, rfl, hD, hc, hps, hfs⟩
+  | data hD hc hps hfs hls => exact ⟨_, _, _, _, _, _, _, rfl, hD, hc, hps, hls, hfs⟩
+  | str hE he =>
+    obtain ⟨c, fs, rfl⟩ := Program.strExpand?_con hE
+    cases he with
+    | data hD hc hps hfs hls =>
+      refine ⟨_, _, _, _, _, _, _, ?_, hD, hc, hps, hls, hfs⟩
+      simp only [Program.ctorForm, hE, Option.getD_some]
   | pap h ls args σs done rest τ σ hh hσs hargs hrest hσ =>
     cases rest with
     | nil => exact absurd rfl hrest
     | cons a r => simp [arrows] at hσ
 
+/-- Canonical forms at a data entry (`data_inv_all`, without the levels). -/
+theorem ValOk.data_inv {v : Value} {d : Nat} (h : ValOk p sig v (.data d)) :
+    ∃ (c : CId) (ls : Levels) (ps : List Slot) (fs : List Value) (D : DataDecl) (j : Nat)
+      (fl : List Shape), p.ctorForm v = .con c ls ps fs ∧ sig.datas d = some D ∧
+      D.ctors[j]? = some (c, fl) ∧ ps.length = D.params.length ∧ ValsOk p sig fs fl := by
+  obtain ⟨c, ls, ps, fs, D, j, fl, hv, hD, hc, hps, -, hfs⟩ := h.data_inv_all
+  exact ⟨c, ls, ps, fs, D, j, fl, hv, hD, hc, hps, hfs⟩
+
 /-- Canonical forms at a data entry, with the levels the value carries. -/
 theorem ValOk.data_inv_ls {v : Value} {d : Nat} (h : ValOk p sig v (.data d)) :
     ∃ (c : CId) (ls : Levels) (ps : List Slot) (fs : List Value) (D : DataDecl) (j : Nat)
-      (fl : List Shape), v = .con c ls ps fs ∧ sig.datas d = some D ∧
+      (fl : List Shape), p.ctorForm v = .con c ls ps fs ∧ sig.datas d = some D ∧
       D.ctors[j]? = some (c, fl) ∧ ls = D.ls ∧ ValsOk p sig fs fl := by
-  cases h with
-  | data hD hc hps hfs hls => exact ⟨_, _, _, _, _, _, _, rfl, hD, hc, hls, hfs⟩
-  | pap h ls args σs done rest τ σ hh hσs hargs hrest hσ =>
-    cases rest with
-    | nil => exact absurd rfl hrest
-    | cons a r => simp [arrows] at hσ
+  obtain ⟨c, ls, ps, fs, D, j, fl, hv, hD, hc, -, hls, hfs⟩ := h.data_inv_all
+  exact ⟨c, ls, ps, fs, D, j, fl, hv, hD, hc, hls, hfs⟩
 
 /-- A value of an intersection has both shapes. -/
 theorem ValOk.inter_inv {v : Value} {a b : Shape} (h : ValOk p sig v (.inter a b)) :
@@ -819,6 +889,15 @@ theorem ValOk.natLt_inv {v : Value} {b : Nat} (h : ValOk p sig v (.natLt b)) :
     | nil => exact absurd rfl hrest
     | cons a r => simp [arrows] at hσ
 
+/-- No value has an array shape: this judgment has no rule for arrays. -/
+theorem ValOk.not_arr {v : Value} {e : Shape} {n : Option Nat} : ¬ ValOk p sig v (.arr e n) := by
+  intro h
+  cases h with
+  | pap h ls args σs done rest τ σ hh hσs hargs hrest hσ =>
+    cases rest with
+    | nil => exact absurd rfl hrest
+    | cons a r => simp [arrows] at hσ
+
 /-- Canonical forms at a word: the tower F6w reads, and a value of the width's entry. -/
 theorem ValOk.word_inv {v : Value} {w : Width} (h : ValOk p sig v (.word w)) :
     ∃ n d, p.asWord? w v = some n ∧ sig.words w = some d ∧ ValOk p sig v (.data d) := by
@@ -834,12 +913,13 @@ theorem selectRule_data (hsig : SigOk p sig) {d : Nat} {D : DataDecl} {v : Value
     (hD : sig.datas d = some D) (hv : ValOk p sig v (.data d)) :
     ∃ j fs fl, p.selectRule D.ind D.params.length v = some (j, fs) ∧
       (D.ctors.map fun e => e.2)[j]? = some fl ∧ EnvOk p sig fs fl := by
-  obtain ⟨c, ls, ps, fs, D', j, fl, rfl, hD', hc, hps, hfs⟩ := hv.data_inv
+  obtain ⟨c, ls, ps, fs, D', j, fl, hcf, hD', hc, hps, hfs⟩ := hv.data_inv
   rw [hD] at hD'
   cases hD'
   obtain ⟨s, lv, ty, hdecl, -, -⟩ := hsig.datas _ _ hD j c fl hc
   refine ⟨j, fs.map Slot.val, fl, ?_, ?_, ValsOk.toEnv _ _ hfs⟩
-  · simp [Program.selectRule, hdecl, hps]
+  · rw [← Program.selectRule_ctorForm, hcf]
+    simp [Program.selectRule, hdecl, hps]
   · simp [hc]
 
 /-- **F2 and F5 select a rule** on a value of the scrutinised shape, and the fields
@@ -1490,10 +1570,15 @@ theorem allOk (hsig : SigOk p sig) : ∀ k, AllOk p sig k := by
       intro _
       rw [eval_natLit]
       exact .inr ⟨_, rfl, .lit⟩
-    | strLit =>
+    | strLit _ =>
       intro _
       rw [eval_strLit]
       exact .inr ⟨_, rfl, .any⟩
+    | strData hd =>
+      intro _
+      rw [eval_strLit]
+      obtain ⟨e, hE, he⟩ := hsig.strs _ hd _
+      exact .inr ⟨_, rfl, .str hE he⟩
     | natLitLt hlt =>
       intro _
       rw [eval_natLit]
@@ -1575,7 +1660,9 @@ theorem allOk (hsig : SigOk p sig) : ∀ k, AllOk p sig k := by
         exact .inl rfl
       · rw [h1]
         show ResOk p sig σ (p.projectField s i v)
-        obtain ⟨c', ls', ps, fs, D', j, fl', rfl, hD', hc', hps, hfs⟩ := hv.data_inv
+        rw [← Program.projectField_ctorForm]
+        obtain ⟨c', ls', ps, fs, D', j, fl', hcf, hD', hc', hps, hfs⟩ := hv.data_inv
+        rw [hcf]
         rw [hD] at hD'
         cases hD'
         obtain ⟨s', lv, np', ni', ty', hdecl⟩ := hsig.structs _ _ hD hst c fl hctors
@@ -1627,6 +1714,13 @@ theorem allOk (hsig : SigOk p sig) : ∀ k, AllOk p sig k := by
         rw [hw] at hw'
         cases hw'
         exact .inr ⟨v, h1, hvd⟩
+    | projArr _ _ ih =>
+      intro hρ
+      rw [eval_proj]
+      rcases ih ρ hρ with h1 | ⟨v, h1, hv⟩
+      · rw [h1]
+        exact .inl rfl
+      · exact absurd hv ValOk.not_arr
   exact ⟨hterm, hconst, happ, hslot⟩
 
 /-- **A shaped root on shaped argument values times out or returns a value of its

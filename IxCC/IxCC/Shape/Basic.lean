@@ -100,14 +100,20 @@ structure DataDecl (κ : Type) where
 /-- **The progress judgment's certificate** (untrusted; its decision checks it): the instances
 `(constant, levels, shape)` the program uses, each enumeration's constructors in index order,
 the table of data entries, the shapes to try for a `let`-bound λ (which has no expected shape
-where it stands: the join points of `do` blocks), and per width the data entries of its tower
-(`UIntN`, `BitVec`, `Fin`). -/
+where it stands: the join points of `do` blocks), per width the data entries of its tower
+(`UIntN`, `BitVec`, `Fin`), the data entry of a string literal's constructor form, and the
+`List` entries an array's list is read at. -/
 structure SrcCert where
   insts : List (CId × Src.Levels × Shape)
   enums : List (CId × List CId)
   datas : List (DataDecl CId)
   lets : List Shape := []
   words : List (Width × Nat × Nat × Nat) := []
+  /-- the `String` entry: a string literal's constructor form (E9) is one of its values -/
+  str : Option Nat := none
+  /-- `(s, e, d)`: field 0 of the structure `s` (`Array`) read from an array of elements of shape
+  `e` is a value of the `List` entry `d` -/
+  arrLists : List (CId × Shape × Nat) := []
 
 /-- **Fact weakening**, decided: every value of shape `σ` has shape `τ`. A length may be
 forgotten, a bound raised, anything forgotten altogether; a word is a natural below its size.

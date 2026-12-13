@@ -63,9 +63,8 @@ This module closes two complementary gaps in the grounding chain:
      Extends denotation injectivity and `Ix → IxCC.Src` forward simulation from `Nat`/`Enum`
      to all 7 `FoTyExt` shapes (`nat`, `enum`, `word`, `option`, `pair`, `list`, `byteArray`:
      `foValExt_denotes_inj`, `src_forward_of_denotes_ext`, `src_forward_of_defEq_ext`,
-     `src_forward_of_isDefEqCore_ext`) and `String` literals (`str_denotes_inj`,
-     `src_forward_of_denotes_str`, `src_forward_of_defEq_str`,
-     `src_forward_of_isDefEqCore_str`, `src_forward_lazify_of_defEq_str`).
+     `src_forward_of_isDefEqCore_ext`) and the
+     denotation injectivity of `String` literals (`str_denotes_inj`).
 
 3. **Direct syntactic `Src.eval → Ix.Kernel.Rules.Red` / `DefEq` simulation (S1-09 #2)**:
    * On the pure classical-free computational fragment (`PureSynTerm`, `PureSynProgram`,
@@ -1296,8 +1295,8 @@ end CbvGroundFragment
 
 Extends `nat_denotes_inj`, `enum_denotes_inj`, and the `Nat`/`Enum` forward simulation theorems
 to all 7 `FoTyExt` shapes (`nat`, `enum`, `word`, `option`, `pair`, `list`, `byteArray`) via
-`RootCheckExt.rootSoundExt_of_check` and to `String` literals via
-`StrLit.rootSound_678AGpStrWPP_of_check`. -/
+`RootCheckExt.rootSoundExt_of_check`, and proves the denotation injectivity of `String` literals
+(`str_denotes_inj`). -/
 
 section ExtAndStrForward
 
@@ -2738,137 +2737,6 @@ theorem str_denotes_inj {V : Type w} [SetTheory V] {env : KEnv}
   have e2 := (str_den M M.cval_params hSB φ ρ s₂ X).mp h₂
   exact strSet_inj M hacc hSB hSI φ (e1.symm.trans e2)
 
-/-- CBV termination witness at a `String` result: `Src.run p k root xs` terminates with a value
-whose readback is the UTF-8 byte sequence of some `String`. -/
-def ReturnsStr (p : Program) (root : CId) (xs : List Value) : Prop :=
-  ∃ (k : Nat) (v : Value) (s : String),
-    IxCC.Src.run p k root xs = .ok v ∧ IxCC.Src.readbackAll p v = some (.bytes s.toUTF8.toList)
-
-/-- **Forward simulation `Ix → IxCC.Src` (`String`, from `Denotes`, S1-02)**: if `p` passes
-`groundCheckStrWPP` on `selEnv`, terminates returning some canonical `String` (`ReturnsStr`), and
-in `M : Model V env` the kernel application `mkAppN (κ root) es` denotes the same set as
-`.lit (.strVal s)`, then `Src.run` evaluates to `.str s` (read back as `some (.bytes s.toUTF8.toList)`). -/
-theorem src_forward_of_denotes_str {V : Type w} [SetTheory V] {env : KEnv} (M : Model V env)
-    {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
-    {Sl : List CId} {root : CId} {args : List FoTyStr} {Inst : List (CId × Levels)}
-    {sk : StrInjKeys}
-    (hchk : groundCheckStrWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
-    (hld : litDefsB (selEnv p env κ Sl) = true)
-    (hsb : strBasisB (selEnv p env κ Sl) = true)
-    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hR : RootFactsStr p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args .str)
-    (hSI : StrInjStored (selEnv p env κ Sl) sk)
-    {xs : List Value} {es : List KExpr} (hA : FoArgsStr p κ args xs es)
-    (hterm : ReturnsStr p root xs)
-    {φ : LevelParam → Nat} {ρ : BVarIdx → V} {s : String} {X : V}
-    (hApp : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X)
-    (hStr : Denotes M.cval env φ ρ (.lit (.strVal s)) X) :
-    ∃ k v, IxCC.Src.run p k root xs = .ok v ∧
-      IxCC.Src.readbackAll p v = some (.bytes s.toUTF8.toList) := by
-  obtain ⟨k, v, s', hrun, hrb⟩ := hterm
-  have hden_s' : Denotes M.cval env φ ρ (.lit (.strVal s')) X :=
-    rootSound_678AGpStrWPP_of_check (M := M) hchk hnc hld hsb hinst hhr hR hA hrun hrb trivial
-      (.str s') φ ρ X hApp
-  have hS := selRetype_selEnv p env κ Sl
-  obtain ⟨M', hc⟩ := model_selRetype M hS
-  have hden := denotes_selRetype hS M.cval φ
-  have hden_s'' : Denotes M'.cval (selEnv p env κ Sl) φ ρ (.lit (.strVal s')) X := by
-    rw [hc, hden]; exact hden_s'
-  have hStr' : Denotes M'.cval (selEnv p env κ Sl) φ ρ (.lit (.strVal s)) X := by
-    rw [hc, hden]; exact hStr
-  have hacc' : NatAccel M' := (lawsNoCanon_of_model M' (litDefs_of_check hld)).nat_accel
-  have hseq : s' = s := str_denotes_inj M' hacc' (strBasis_of_check hsb) hSI hden_s'' hStr'
-  subst hseq
-  exact ⟨k, v, hrun, hrb⟩
-
-/-- **Forward simulation `Ix → IxCC.Src` (`String`, from `DefEq`, S1-02 + S1-09)**. -/
-theorem src_forward_of_defEq_str {V : Type w} [SetTheory V] {env : KEnv}
-    (sm : StrongModel V env)
-    {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
-    {Sl : List CId} {root : CId} {args : List FoTyStr} {Inst : List (CId × Levels)}
-    {sk : StrInjKeys}
-    (hchk : groundCheckStrWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
-    (hld : litDefsB (selEnv p env κ Sl) = true)
-    (hsb : strBasisB (selEnv p env κ Sl) = true)
-    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hR : RootFactsStr p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args .str)
-    (hSI : StrInjStored (selEnv p env κ Sl) sk)
-    {xs : List Value} {es : List KExpr} (hA : FoArgsStr p κ args xs es)
-    (hterm : ReturnsStr p root xs)
-    {s : String} {t₁ t₂ : KExpr}
-    (hcl₁ : ClosedExpr (Expr.mkAppN (.const (κ root) []) es))
-    (hi₁ : Ix.Kernel.Rules.Infer env .full 0 (Expr.mkAppN (.const (κ root) []) es) t₁)
-    (hi₂ : Ix.Kernel.Rules.Infer env .full 0 (.lit (.strVal s)) t₂)
-    (hde : Ix.Kernel.Rules.DefEq env 0 (Expr.mkAppN (.const (κ root) []) es) (.lit (.strVal s))) :
-    ∃ k v, IxCC.Src.run p k root xs = .ok v ∧
-      IxCC.Src.readbackAll p v = some (.bytes s.toUTF8.toList) := by
-  have hcl₂ : ClosedExpr (.lit (.strVal s) : KExpr) := ⟨rfl, rfl⟩
-  obtain ⟨X, hApp, hStr⟩ :=
-    defEq_denotes_exists sm hcl₁ hcl₂ hi₁ hi₂ hde (fun _ => 0) (fun _ => empty)
-  exact src_forward_of_denotes_str sm.model hchk hnc hld hsb hinst hhr hR hSI hA hterm hApp hStr
-
-/-- Executable `isDefEqCore` variant of `src_forward_of_defEq_str`. -/
-theorem src_forward_of_isDefEqCore_str {V : Type w} [SetTheory V] {env : KEnv}
-    (sm : StrongModel V env)
-    {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
-    {Sl : List CId} {root : CId} {args : List FoTyStr} {Inst : List (CId × Levels)}
-    {sk : StrInjKeys}
-    (hchk : groundCheckStrWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
-    (hld : litDefsB (selEnv p env κ Sl) = true)
-    (hsb : strBasisB (selEnv p env κ Sl) = true)
-    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hR : RootFactsStr p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args .str)
-    (hSI : StrInjStored (selEnv p env κ Sl) sk)
-    {xs : List Value} {es : List KExpr} (hA : FoArgsStr p κ args xs es)
-    (hterm : ReturnsStr p root xs)
-    {s : String} {fuel₁ fuel₂ fuel : Nat} {t₁ t₂ : KExpr}
-    (hcl₁ : ClosedExpr (Expr.mkAppN (.const (κ root) []) es))
-    (hi₁ : Ix.Kernel.inferTypeCore .verified env fuel₁ 0
-      (Expr.mkAppN (.const (κ root) []) es) = .ok t₁)
-    (hi₂ : Ix.Kernel.inferTypeCore .verified env fuel₂ 0 (.lit (.strVal s)) = .ok t₂)
-    (hde : Ix.Kernel.isDefEqCore .verified env fuel 0
-      (Expr.mkAppN (.const (κ root) []) es) (.lit (.strVal s)) = .ok true) :
-    ∃ k v, IxCC.Src.run p k root xs = .ok v ∧
-      IxCC.Src.readbackAll p v = some (.bytes s.toUTF8.toList) :=
-  src_forward_of_defEq_str sm hchk hnc hld hsb hinst hhr hR hSI hA hterm hcl₁
-    (Ix.Kernel.Rules.inferTypeCore_bridge hi₁)
-    (Ix.Kernel.Rules.inferTypeCore_bridge hi₂)
-    (Ix.Kernel.Rules.isDefEqCore_bridge hde)
-
-/-- **Forward simulation `Ix → Lazify(IxCC.Src)` (`String`)**. -/
-theorem src_forward_lazify_of_defEq_str {V : Type w} [SetTheory V] {env : KEnv}
-    (sm : StrongModel V env)
-    {p : Program} (keys : List IxCC.Src.TermKey)
-    {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
-    {Sl : List CId} {root : CId} {args : List FoTyStr} {Inst : List (CId × Levels)}
-    {sk : StrInjKeys}
-    (hchk : groundCheckStrWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
-    (hld : litDefsB (selEnv p env κ Sl) = true)
-    (hsb : strBasisB (selEnv p env κ Sl) = true)
-    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hR : RootFactsStr p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args .str)
-    (hSI : StrInjStored (selEnv p env κ Sl) sk)
-    {xs : List Value} {es : List KExpr} (hA : FoArgsStr p κ args xs es)
-    (hterm : ReturnsStr p root xs)
-    {s : String} {t₁ t₂ : KExpr}
-    (hcl₁ : ClosedExpr (Expr.mkAppN (.const (κ root) []) es))
-    (hi₁ : Ix.Kernel.Rules.Infer env .full 0 (Expr.mkAppN (.const (κ root) []) es) t₁)
-    (hi₂ : Ix.Kernel.Rules.Infer env .full 0 (.lit (.strVal s)) t₂)
-    (hde : Ix.Kernel.Rules.DefEq env 0 (Expr.mkAppN (.const (κ root) []) es) (.lit (.strVal s))) :
-    ∃ k v, IxCC.Src.run (IxCC.Src.Lazify.run p keys) k root xs = .ok v ∧
-      IxCC.Src.readbackAll (IxCC.Src.Lazify.run p keys) v = some (.bytes s.toUTF8.toList) := by
-  obtain ⟨k, v, hrun, hrb⟩ :=
-    src_forward_of_defEq_str sm hchk hnc hld hsb hinst hhr hR hSI hA hterm hcl₁ hi₁ hi₂ hde
-  exact IxCC.Src.Lazify.run_lazify_forward_readbackAll p keys hrun hrb
-
 end ExtAndStrForward
 
 /-! ## Part G: Direct Syntactic `Src.eval → Ix.Kernel.Rules.Red` / `DefEq` Simulation (S1-09 #2)
@@ -4303,18 +4171,6 @@ end PureSynSim
 
 /-- info: 'IxCC.Grounding.str_denotes_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms str_denotes_inj
-
-/-- info: 'IxCC.Grounding.src_forward_of_denotes_str' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms src_forward_of_denotes_str
-
-/-- info: 'IxCC.Grounding.src_forward_of_defEq_str' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms src_forward_of_defEq_str
-
-/-- info: 'IxCC.Grounding.src_forward_of_isDefEqCore_str' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms src_forward_of_isDefEqCore_str
-
-/-- info: 'IxCC.Grounding.src_forward_lazify_of_defEq_str' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms src_forward_lazify_of_defEq_str
 
 -- Part G: Direct syntactic Src → Red / DefEq simulation (S1-09 #2; ZERO SetTheory/Model/OmegaUniverses)
 

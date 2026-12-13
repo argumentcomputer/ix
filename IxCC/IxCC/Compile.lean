@@ -534,6 +534,53 @@ def paramsOf (kind : X86.Exe.Cert.ExeKind) (arity : Nat) : Nat :=
 def shapeErr (code message : String) : Err :=
   { stage := .cert, code, message }
 
+/-- Whether a source type is the pinned `String`: the inductive of `String.ofByteArray`. -/
+def isStrTerm (src : Src.Program) : Src.Term → Bool
+  | .const r _ => src.known.stringOfByteArray.bind (IxCC.Correct.ctorInd? src) == some r
+  | _ => false
+
+/-- Whether root 0 takes a `String` parameter. -/
+def root0StrParam (src : Src.Program) : Bool :=
+  match src.roots.head? with
+  | some (_, root) =>
+    match src.decl? root with
+    | some d => (Src.Term.pis d.type).1.any fun b => isStrTerm src b.2
+    | none => false
+  | none => false
+
+/-- Whether root 0 returns a `String`. -/
+def root0StrResult (src : Src.Program) : Bool :=
+  match src.roots.head? with
+  | some (_, root) => isStrTerm src (IxCC.Correct.resTermOf src root)
+  | none => false
+
+/-- The sentence a `String` parameter's refusal states. -/
+def strParamReason : String :=
+  "root 0 takes a String parameter: a caller's bytes need not be valid UTF-8, and no entry \
+    check decides that they are"
+
+/-- A refusal of root 0 by the shape check, named `shape.strParam` where root 0 takes a `String`
+parameter (`strParamReason`), else `shape.root` with `message`. What is refused is the shape
+check's decision; only the refusal's code and message are chosen here. -/
+def rootShapeErr (src : Src.Program) (message : String) : Err :=
+  if root0StrParam src then shapeErr "shape.strParam" strParamReason
+  else shapeErr "shape.root" message
+
+/-- A grounding refusal `e` (`ground.*`) of root 0, named for `String`: `ground.strParam` where
+root 0 takes a `String` parameter (`strParamReason`), `ground.strResult` where it returns a
+`String` (read through its byte field, `Grounding.rootSoundStr_bytes`, a reading no grounding
+gate decides), else `e`. What is refused is the grounding check's decision; only the refusal's
+code and message are chosen here. Other refusals are `e`. -/
+def strGroundErr (src : Src.Program) (e : Err) : Err :=
+  if !e.code.startsWith "ground." then e
+  else if root0StrParam src then
+    { e with code := "ground.strParam", message := s!"{strParamReason}; {e.message}" }
+  else if root0StrResult src then
+    { e with code := "ground.strResult",
+             message := s!"root 0 returns a String, read through its byte field, which no \
+               grounding gate decides; {e.message}" }
+  else e
+
 /-- **HOOK (a) on a zero-RC-format replay artifact** at `n` parameters: checks `sc`
 against `a.src` via `SrcShape.certOk` and checks root 0 via `SrcShape.rootOk` (`Nat`
 or enumeration root). Returns the verified `SrcShape.Cert` on acceptance so downstream
@@ -545,7 +592,7 @@ def checkShapeZero (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert :
       s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
   else if SrcShape.certOk a.src sc then
     if SrcShape.rootOk a.front sc 0 n then .ok sc
-    else .error (shapeErr "shape.root"
+    else .error (rootShapeErr a.src
       s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters")
   else
     .error (shapeErr "shape.cert" "the shape certificate does not check")
@@ -560,7 +607,7 @@ def checkShapeRc (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape
       s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
   else if SrcShape.certOk a.front.src sc then
     if SrcShape.rcDataRootOk a.front sc 0 n then .ok sc
-    else .error (shapeErr "shape.root"
+    else .error (rootShapeErr a.front.src
       s!"root 0 is not a Nat or first-order data root of the plain-RC shape certificate at {n} parameters")
   else
     .error (shapeErr "shape.cert" "the shape certificate does not check")
@@ -587,7 +634,7 @@ def checkShapeZeroT (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert 
       s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
   else if SrcShape.certOkT a.src sc then
     if SrcShape.rootOk a.front sc 0 n then .ok sc
-    else .error (shapeErr "shape.root"
+    else .error (rootShapeErr a.src
       s!"root 0 is not a Nat or enumeration root of the trap-allowing shape certificate at {n} parameters")
   else
     .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
@@ -602,7 +649,7 @@ def checkShapeRcT (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShap
       s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
   else if SrcShape.certOkT a.front.src sc then
     if SrcShape.rcDataRootOk a.front sc 0 n then .ok sc
-    else .error (shapeErr "shape.root"
+    else .error (rootShapeErr a.front.src
       s!"root 0 is not a Nat or first-order data root of the plain-RC trap-allowing shape certificate at {n} parameters")
   else
     .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")

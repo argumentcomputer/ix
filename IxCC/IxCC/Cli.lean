@@ -1452,10 +1452,12 @@ Likewise on the trap-allowing route: a result type the array grounding refuses
 (`groundArrayResultRefusal`) is grounded by `Compile.checkGroundReplayAExt` when it accepts.
 Returns whether the trap-allowing route is the one that accepted, whether the data-result gate
 is, whether `Compile.dataResShapeOk` holds of the result it grounded, and the shape certificate
-it accepted. -/
+it accepted. A grounding refusal of a root with a `String` parameter or result is
+named for it (`Compile.strGroundErr`). -/
 def checkShapeGroundOrT (inp : Recheck.Input) (rep : Compile.Replay) (n : Nat)
     (kind : X86.Exe.Cert.ExeKind) (target : Ixon.Address) (dataResults : Bool) :
     Except Err (Bool × Bool × Bool × SrcShape.Cert) :=
+  Except.mapError (Compile.strGroundErr rep.artifact.src) <|
   match Compile.checkShape rep n with
   | .ok sc =>
     match Compile.checkGroundReplay inp rep kind target sc with
@@ -1491,11 +1493,13 @@ trap-allowing route one whose result type the array grounding refuses
 (`groundArrayResultRefusal`) by `Exe.Cert.checkArtifactGroundedAExt`. Returns whether the
 trap-allowing route is the one that accepted, whether the data-result gate is, whether
 `dataResShapeB` holds of the result it grounded, and the shape certificate it accepted, proposed
-by the untrusted producer. -/
+by the untrusted producer. A grounding refusal of a root with a `String` parameter or result is
+named for it (`Compile.strGroundErr`). -/
 def checkArtifactShapeGroundOrT (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (target : Ixon.Address) (kind : X86.Exe.Cert.ExeKind) (arity : Nat)
     (rc : RouteCert) (a : Artifact) (dataResults : Bool) :
     Except Err (Bool × Bool × Bool × SrcShape.Cert) :=
+  Except.mapError (Compile.strGroundErr a.src) <|
   let sc0 := Exe.Cert.produceShape a
   match Exe.Cert.checkArtifactShape policy kind arity (Shape.Codec.encode sc0) a with
   | .ok sc =>
