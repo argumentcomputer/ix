@@ -2180,8 +2180,9 @@ private theorem unpack_checkInlineFuseDriver_b {sPruned : Generic.Source F} {roo
 
 omit [Field F] [DecidableEq F] in
 private theorem inlineAndFoldOnce_preserves_sig (fns : List Lower.Fn) (c : Nat)
+    (profileRows : Std.HashMap String Nat := {})
     {f : Lower.Fn} (hf : f ∈ fns) :
-    ∃ f' ∈ (inlineAndFoldOnce fns c).1, f'.name = f.name ∧ f'.params = f.params := by
+    ∃ f' ∈ (inlineAndFoldOnce fns c profileRows).1, f'.name = f.name ∧ f'.params = f.params := by
   unfold inlineAndFoldOnce
   dsimp only
   split
@@ -2189,12 +2190,12 @@ private theorem inlineAndFoldOnce_preserves_sig (fns : List Lower.Fn) (c : Nat)
       List.mem_map.mpr ⟨f, hf, rfl⟩, rfl, rfl⟩
   · have hfold : ∀ (xs acc : List Lower.Fn) (c0 : Nat),
         (∀ x ∈ acc, ∃ y ∈ (xs.foldl (init := (acc, c0)) fun (a, c1) g =>
-          let imapHere := (InlineFuse.buildInlineMap fns).filter fun p => p.1 != g.name
+          let imapHere := (InlineFuse.buildInlineMap fns (profileRows := profileRows)).filter fun p => p.1 != g.name
           let (inlined, c') := (InlineFuse.inlineCallsM imapHere g.body).run c1
           let folded := InlineFuse.simpExpr 32 [] [] [] inlined
           (a ++ [{ g with body := folded }], c')).1, y.name = x.name ∧ y.params = x.params) ∧
         (∀ x ∈ xs, ∃ y ∈ (xs.foldl (init := (acc, c0)) fun (a, c1) g =>
-          let imapHere := (InlineFuse.buildInlineMap fns).filter fun p => p.1 != g.name
+          let imapHere := (InlineFuse.buildInlineMap fns (profileRows := profileRows)).filter fun p => p.1 != g.name
           let (inlined, c') := (InlineFuse.inlineCallsM imapHere g.body).run c1
           let folded := InlineFuse.simpExpr 32 [] [] [] inlined
           (a ++ [{ g with body := folded }], c')).1, y.name = x.name ∧ y.params = x.params) := by
@@ -2205,7 +2206,7 @@ private theorem inlineAndFoldOnce_preserves_sig (fns : List Lower.Fn) (c : Nat)
         intro acc c0
         simp only [List.foldl_cons]
         set step :=
-          let imapHere := (InlineFuse.buildInlineMap fns).filter fun p => p.1 != g.name
+          let imapHere := (InlineFuse.buildInlineMap fns (profileRows := profileRows)).filter fun p => p.1 != g.name
           let (inlined, c') := (InlineFuse.inlineCallsM imapHere g.body).run c0
           let folded := InlineFuse.simpExpr 32 [] [] [] inlined
           (acc ++ [{ g with body := folded }], c')
@@ -2219,12 +2220,13 @@ private theorem inlineAndFoldOnce_preserves_sig (fns : List Lower.Fn) (c : Nat)
 
 omit [Field F] [DecidableEq F] in
 private theorem optimizeFns_preserves_sig (fns : List Lower.Fn)
+    (profileRows : Std.HashMap String Nat := {})
     {f : Lower.Fn} (hf : f ∈ fns) :
-    ∃ f' ∈ optimizeFns fns, f'.name = f.name ∧ f'.params = f.params := by
+    ∃ f' ∈ optimizeFns fns profileRows, f'.name = f.name ∧ f'.params = f.params := by
   unfold optimizeFns
-  obtain ⟨f1, hf1, hn1, hp1⟩ := inlineAndFoldOnce_preserves_sig fns 0 hf
-  obtain ⟨f2, hf2, hn2, hp2⟩ := inlineAndFoldOnce_preserves_sig _ _ hf1
-  obtain ⟨f3, hf3, hn3, hp3⟩ := inlineAndFoldOnce_preserves_sig _ _ hf2
+  obtain ⟨f1, hf1, hn1, hp1⟩ := inlineAndFoldOnce_preserves_sig fns 0 profileRows hf
+  obtain ⟨f2, hf2, hn2, hp2⟩ := inlineAndFoldOnce_preserves_sig _ _ profileRows hf1
+  obtain ⟨f3, hf3, hn3, hp3⟩ := inlineAndFoldOnce_preserves_sig _ _ profileRows hf2
   exact ⟨_, List.mem_map.mpr ⟨f3, hf3, rfl⟩, by rw [hn3, hn2, hn1], by rw [hp3, hp2, hp1]⟩
 
 /-- Automatic argument-length discharge for any function `f ∈ lpRun.program.functions` evaluated
@@ -2237,7 +2239,7 @@ private theorem evalFn_args_length_of_checkInlineFuseDriver {sPruned : Generic.S
     (ev : EvalFn sPruned.world (qualified f.name) args h r h') :
     args.length = f.params.length := by
   obtain ⟨_, _, hpruned, honly, _, _, _, _, _⟩ := unpack_checkInlineFuseDriver_b hdrv
-  obtain ⟨f', hf'Opt, hf'Name, hf'Params⟩ := optimizeFns_preserves_sig lpRun.program.functions hf
+  obtain ⟨f', hf'Opt, hf'Name, hf'Params⟩ := optimizeFns_preserves_sig lpRun.program.functions {} hf
   have hprep : ∃ res, sPruned.world.prepare (qualified f.name) args = .ok res := by
     cases ev with
     | intro hp _ => exact ⟨_, hp⟩
@@ -2406,7 +2408,7 @@ private theorem evalFn_args_length_of_checkInlineFuseDriverExcept {skip : List S
     args.length = f.params.length := by
   obtain ⟨hskipNP, _, _, hpruned, honly, _, _, _, _, _, _⟩ :=
     unpack_checkInlineFuseDriverExcept_b hdrv
-  obtain ⟨f', hf'Opt, hf'Name, hf'Params⟩ := optimizeFns_preserves_sig lpRun.program.functions hf
+  obtain ⟨f', hf'Opt, hf'Name, hf'Params⟩ := optimizeFns_preserves_sig lpRun.program.functions {} hf
   have hprep : ∃ res, sPruned.world.prepare (qualified f.name) args = .ok res := by
     cases ev with
     | intro hp _ => exact ⟨_, hp⟩

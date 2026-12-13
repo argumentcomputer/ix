@@ -108,6 +108,7 @@ fn eval_aff(a: &Affine, col: &dyn Fn(u32) -> Val) -> Val {
 /// with `s ≠ 0`), then:
 ///  * if `r = 0`, `fa = 0` holds on every satisfying row (`Ok(None)`);
 ///  * if `r ≠ 0`, `fa / r ∈ {0, 1}` on every satisfying row (`Ok(Some(fa / r))`).
+///
 /// Returns `Err(())` when `fa` and `fb` do not have proportional linear parts.
 fn direct_bool_from_pair(
   fa: &Affine,
@@ -840,8 +841,8 @@ fn check_circuit(
     }
     // (b) Lift a composite direct-boolean affine form containing a non-boolean
     //     column into a fresh virtual boolean variable `v = E`.
-    if !progressed {
-      if let Some((pivot, repl, virt)) = direct_bool_affs.iter().find_map(|e| {
+    if !progressed
+      && let Some((pivot, repl, virt)) = direct_bool_affs.iter().find_map(|e| {
         let (&pivot, &coeff) =
           e.0.iter().find(|(c, _)| !boolean.contains(c))?;
         let virt = next_virt;
@@ -856,22 +857,22 @@ fn check_circuit(
         m.insert(virt, Val::ONE);
         let repl = aff_scale(&(m, -e.1), coeff.inverse());
         Some((pivot, repl, virt))
-      }) {
-        next_virt += 1;
-        boolean.insert(virt);
-        apply_subst(
-          pivot,
-          &repl,
-          &mut lin_zeros,
-          &mut mul_zeros,
-          &mut direct_bool_affs,
-        );
-        let vf = ([(virt, Val::ONE)].into(), Val::ZERO);
-        direct_bool_affs.insert(aff_one_minus(&vf));
-        direct_bool_affs.insert(vf);
-        substs.push((pivot, repl));
-        progressed = true;
-      }
+      })
+    {
+      next_virt += 1;
+      boolean.insert(virt);
+      apply_subst(
+        pivot,
+        &repl,
+        &mut lin_zeros,
+        &mut mul_zeros,
+        &mut direct_bool_affs,
+      );
+      let vf = ([(virt, Val::ONE)].into(), Val::ZERO);
+      direct_bool_affs.insert(aff_one_minus(&vf));
+      direct_bool_affs.insert(vf);
+      substs.push((pivot, repl));
+      progressed = true;
     }
     if !progressed {
       break;

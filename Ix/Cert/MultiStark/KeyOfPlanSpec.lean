@@ -133,4 +133,127 @@ theorem keyOfPlan_fixedTableSem {bc : Bytecode Fp} {callableId : String → Nat}
         exact ⟨commit_of_fixedTableSem hcom hsys hsem, hsem⟩
       · cases h
 
+/-- **The static facts of a key and a vectorized plan**, at the batch backend's lowering
+parameters (blowup `2 ^ 2`, segmented memory, extension degree `3`, vectorized ROM). -/
+structure VectorizedPlanKeyFacts (key : Key)
+    (vplan : Optimized.Vectorize.VectorizedPlan source id) (callableId : String → Nat)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat) : Prop where
+  validLanesCapped : vplan.checkValidLanesCapped = true
+  names : (circuitNames vplan.base).Nodup
+  romNodup : romWidths.Nodup
+  romWidthsLt : ∀ w ∈ romWidths, w < 2 ^ 63
+  memWidth : ∀ c ∈ allChips vplan.base, ∀ m ∈ c.memory, m.value.words.length < 2 ^ 63
+  enables : ∀ c ∈ allChips vplan.base, checkChipEnables c = true
+  keyRom : ∀ w ∈ (keyRomWidths key).toList, w ∈ romWidths
+  fnLanes : ∀ (i : ℕ)
+    (hi : i < (Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length),
+    vplan.lanesOf
+      ((Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan)[i]'hi).name ≤
+      keyCircuitRowWeight (key.circuits.getD i default)
+  romLanes : ∀ (j : ℕ) (hj : j < romWidths.length),
+    romLayoutLanes .vectorized romWidths[j] ≤
+      keyCircuitRowWeight (key.circuits.getD
+        ((Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length +
+          (lowerFixedTables (F := Fp) fixedMaps 2).length + j) default)
+  refines : KeyGraphRefinesLowering key
+    (Optimized.Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps romWidths 2 true 3
+      .vectorized)
+
+theorem vectorizedPlanKeyCheck_sound {key : Key}
+    {vplan : Optimized.Vectorize.VectorizedPlan source id}
+    {callableId : String → Nat} {fixedMaps : List FixedMapMeta} {romWidths : List Nat}
+    (h : vectorizedPlanKeyCheck key callableId vplan romWidths
+      ((Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length +
+        (lowerFixedTables (F := Fp) fixedMaps 2).length) = true)
+    (href : KeyGraphRefinesLowering key
+      (Optimized.Vectorize.lowerVectorizedFullSystem callableId vplan fixedMaps romWidths 2 true 3
+        .vectorized)) :
+    VectorizedPlanKeyFacts key vplan callableId fixedMaps romWidths := by
+  simp only [vectorizedPlanKeyCheck, planKeyCheck, fnCircuitLanesOf, Bool.and_eq_true,
+    decide_eq_true_eq, List.all_eq_true] at h
+  obtain ⟨⟨hvcap, ⟨⟨⟨⟨⟨⟨hn, hr⟩, hlt⟩, hmem⟩, hen⟩, hkr⟩, hrl⟩⟩, hfl⟩ := h
+  refine ⟨hvcap, hn, hr, hlt, hmem, hen, hkr, ?_, ?_, href⟩
+  · intro i hi
+    have hfl' := hfl i (List.mem_range.mpr (by simpa using hi))
+    simpa [List.getElem?_eq_getElem hi] using hfl'
+  · intro j hj
+    have hrl' := hrl j (List.mem_range.mpr hj)
+    simpa [List.getElem?_eq_getElem hj] using hrl'
+
+/-- **The facts of a key computed by `keyOfVectorizedPlan`**: the fixed-map metadata of the
+bytecode is well formed, and the key, vectorized plan, callable numbering, fixed maps, and ROM
+widths satisfy `VectorizedPlanKeyFacts`. -/
+theorem keyOfVectorizedPlan_spec {bc : Bytecode Fp} {callableId : String → Nat}
+    {vplan : Optimized.Vectorize.VectorizedPlan source id} {key : Key}
+    (h : keyOfVectorizedPlan bc callableId vplan = .ok key) :
+    ∃ fixedMaps, fixedMapsOf bc = .ok fixedMaps ∧
+      VectorizedPlanKeyFacts key vplan callableId fixedMaps (romWidthsOfPlan bc vplan.base) := by
+  unfold keyOfVectorizedPlan at h
+  cases hfm : fixedMapsOf bc with
+  | error e => simp only [hfm, bind, Except.bind] at h; cases h
+  | ok fixedMaps =>
+    simp only [hfm, bind, Except.bind] at h
+    refine ⟨fixedMaps, rfl, ?_⟩
+    cases hk : formalKeyOf batchKeyParams
+        (Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan ++
+            lowerFixedTables (F := Fp) fixedMaps batchKeyParams.logBlowup ++
+          lowerRomCircuitsWithLayout (F := Fp) (romWidthsOfPlan bc vplan.base) true .vectorized)
+        (fixedSourceOf ZMod.val bc).fixedTables with
+    | error e => simp only [hk] at h; cases h
+    | ok k =>
+      simp only [hk] at h
+      split at h
+      · rename_i hc
+        cases h
+        exact vectorizedPlanKeyCheck_sound ((Bool.and_eq_true _ _).mp hc).1
+          (formalKeyOf_refines_lowerVectorizedFullSystem
+            (params := batchKeyParams) (segmented := true) (romLayout := .vectorized) hk)
+      · cases h
+
+/-- **The fixed traces of a key computed by `keyOfVectorizedPlan`.** -/
+theorem keyOfVectorizedPlan_fixedTableSem {bc : Bytecode Fp} {callableId : String → Nat}
+    {vplan : Optimized.Vectorize.VectorizedPlan source id} {key : Key}
+    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    (h : keyOfVectorizedPlan bc callableId vplan = .ok key)
+    (hsys : key.toPinnedSystem = some sys) :
+    ∃ fixedMaps, fixedMapsOf bc = .ok fixedMaps ∧
+      (key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys
+          (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val bc).fixedTables)] ∨
+        (key.preprocessedCommit = none ∧
+          ∀ (i : Nat) (hi : i < (lowerFixedTables (F := Fp) fixedMaps 2).length),
+            ((lowerFixedTables (F := Fp) fixedMaps 2)[i]'hi).preprocessed.height = 0)) ∧
+      FixedTableSem sys (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val bc).fixedTables)
+        source callableId
+        (Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan).length
+        (lowerFixedTables (F := Fp) fixedMaps 2) := by
+  unfold keyOfVectorizedPlan at h
+  cases hfm : fixedMapsOf bc with
+  | error e => simp only [hfm, bind, Except.bind] at h; cases h
+  | ok fixedMaps =>
+    simp only [hfm, bind, Except.bind] at h
+    refine ⟨fixedMaps, rfl, ?_⟩
+    have hfmEq := fixedMapsOf_ok hfm
+    cases hk : formalKeyOf batchKeyParams
+        (Optimized.Vectorize.lowerVectorizedPlanFunctionsOrdered callableId vplan ++
+            lowerFixedTables (F := Fp) fixedMaps batchKeyParams.logBlowup ++
+          lowerRomCircuitsWithLayout (F := Fp) (romWidthsOfPlan bc vplan.base) true .vectorized)
+        (fixedSourceOf ZMod.val bc).fixedTables with
+    | error e => simp only [hk] at h; cases h
+    | ok k =>
+      simp only [hk] at h
+      split at h
+      · rename_i hc
+        cases h
+        have hft := ((Bool.and_eq_true _ _).mp hc).2
+        simp only [fixedTablesCheck, Bool.and_eq_true] at hft
+        have hcom := formalKeyOf_commit hk hsys
+        subst hfmEq
+        rw [fixedSourceOf_eq_natView] at hk hft hcom ⊢
+        have hsem := fixedTableSem_of_vectorizedFormalKey_natView
+          (romWidths := romWidthsOfPlan bc vplan.base)
+          (lb := 2) (segmented := true) (romLayout := .vectorized) ZMod.val bc source hk hsys
+          hft.1 hft.2
+        exact ⟨commit_of_fixedTableSem hcom hsys hsem, hsem⟩
+      · cases h
+
 end Ix.Cert.MultiStark.FormalKey

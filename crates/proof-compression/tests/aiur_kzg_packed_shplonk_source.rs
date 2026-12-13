@@ -23,7 +23,9 @@ use ix_proof_compression::{
   kzg::{
     Scalar, Srs,
     curve::G1Affine,
-    packed_shplonk::{PackedShplonkConfig, capture_verification},
+    packed_shplonk::{
+      PackedShplonkConfig, capture_verification, config::bind_packed_system_key,
+    },
   },
 };
 use multi_stark::{
@@ -82,8 +84,9 @@ fn prove_classified(
 ) -> Native {
   let refs: Vec<_> = claims.iter().map(Vec::as_slice).collect();
   let srs = Arc::new(Srs::unsafe_dev_setup(cap, b"aiur-packed-tests"));
-  let (system, key) =
+  let (mut system, key) =
     System::new(PackedShplonkConfig::new(srs.clone(), 8), inputs);
+  bind_packed_system_key(&mut system);
   if let Some(classes) = main_next_rows {
     system.config.set_main_next_rows(classes);
   }

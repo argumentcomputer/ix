@@ -57,7 +57,7 @@ def main (args : List String) : IO Unit := do
       ("bound definitions", linked.boundFunIds.all fun g =>
          orig.program.functions.any (fun f => f.name == Lower.funName g)),
       ("bytes library", BytesPrimLink.usesBytesPrimLibrary linked.lowered.program.functions),
-      ("Unicode caller guard", ScalarGuard.checkProgram fir 910 (.src 9351)),
+      ("Unicode caller guard", ScalarGuard.checkProgram fir 911 (.src 9352)),
       ("string implementations", StreamBindings.StringCheck.checkSource source [linked.entry] fir cert plan fns),
       ("Stage A BLAKE3", linked.boundFunIds.contains 13 && checkHash candidate),
       ("Stage B codecs", StreamBindings.CodecCheck.checkAll fir cert plan params.byteListDesc w.2.2.2.2.2),
@@ -65,9 +65,9 @@ def main (args : List String) : IO Unit := do
       ("bitvec_to_nat", StreamBindings.BitVecCheck.check774 fir cert plan fns),
       ("bitvec_ult", StreamBindings.BitVecCheck.check775 fir cert plan fns),
       ("digest_words_eq", StreamBindings.ByteCheck.check fir cert plan fns 12),
-      ("byte_crumbs4", StreamBindings.ByteCheck.check fir cert plan fns 219),
-      ("hash_leaf33", StreamBindings.HashCallerCheck.check fir cert plan fns 135),
-      ("hash_node65", StreamBindings.HashCallerCheck.check fir cert plan fns 136)]
+      ("byte_crumbs4", StreamBindings.ByteCheck.check fir cert plan fns 217),
+      ("hash_leaf33", StreamBindings.HashCallerCheck.check fir cert plan fns 131),
+      ("hash_node65", StreamBindings.HashCallerCheck.check fir cert plan fns 132)]
     for (name, ok) in checks do
       unless ok do IO.eprintln s!"Failed {name}"
     throw <| IO.userError "linked implementation check failed"

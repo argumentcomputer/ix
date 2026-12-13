@@ -866,9 +866,25 @@ def addressOfByteList (bs : ByteList) : Address :=
 def addressOfWords (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Address :=
   addressOfByteList (byteListOfWords d0 d1 d2 d3 d4 d5 d6 d7)
 
+/-- Prepend the 4 little-endian bytes of a 32-bit word directly onto `List UInt8`
+without allocating an intermediate `ByteList` (`<ROM:3>`). -/
+def prependWordLEU8 (w : Nat) (tail : List UInt8) : List UInt8 :=
+  let s := splitWord4 w
+  UInt8.ofNat s.b0 :: UInt8.ofNat s.b1 :: UInt8.ofNat s.b2 :: UInt8.ofNat s.b3 :: tail
+
 /-- Build an `IxCK` 32-byte `Address` directly from a `DigestWords`. -/
 def addressOfDigestWords (d : DigestWords) : Address :=
   addressOfByteList (digestWordsToByteList d)
+
+/-- Direct `Address` builder from `DigestWords` that avoids allocating 32 throwaway
+intermediate `ByteList` (`<ROM:3>`) cons cells. Definitionally equal to `addressOfDigestWords`. -/
+def addressOfDigestWordsDirect (d : DigestWords) : Address :=
+  ⟨ByteArray.mk (Array.mk
+    (prependWordLEU8 d.w0 (prependWordLEU8 d.w1 (prependWordLEU8 d.w2 (prependWordLEU8 d.w3
+    (prependWordLEU8 d.w4 (prependWordLEU8 d.w5 (prependWordLEU8 d.w6 (prependWordLEU8 d.w7 [])))))))))⟩
+
+theorem addressOfDigestWordsDirect_eq (d : DigestWords) :
+    addressOfDigestWordsDirect d = addressOfDigestWords d := rfl
 
 /-- Convert an `IxCK` `Address` into a `ByteList`. -/
 def byteListOfAddress (a : Address) : ByteList :=

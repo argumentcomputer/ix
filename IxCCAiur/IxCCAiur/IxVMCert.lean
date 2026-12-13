@@ -302,7 +302,7 @@ theorem checkStaticHfuelParametric_implies_ixvmGroupedClockBound_le
 
 /-- **Parametric `hfuel` + `constFold` + Depth-Cap Discharge (Live Stage 2 Parametric `ptrSlope/ptrSlack/romDepth`):**
 Supports arbitrary `ptrSlope, ptrSlack, romDepth` (both `ptrSlope = 0` AND live `ptrSlope = 1,
-ptrSlack = 54, romDepth = 50552795866071040`) and arbitrary `constFold : Bool` (accounting for
+ptrSlack = 54, romDepth = 47127817145548800`) and arbitrary `constFold : Bool` (accounting for
 `ConstFoldProof.constFoldFuelSlack constFold = +1024` when `constFold = true`). -/
 theorem checkStaticHfuelParametric_constFold_implies_bounds
     {moduleProg : Aiur.Modules.Program GF} {prepared : Aiur.Modules.Prepared moduleProg}
@@ -410,9 +410,9 @@ theorem ixvm_parametric_hfuel_nonvacuous_500 :
   decide
 
 /-- Live rotated Stage 2 `CertifiedBuild.RowCapPin` for `IxVM::verify_claim`
-(`inlinedFnCount = 2624`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
+(`inlinedFnCount = 2438`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
 `inlineFuse = true`, `u32D = 16`, `bindSlope = 63`, `bindSlack = 256`, `ptrSlope = 1`,
-`ptrSlack = 54`, `romDepth = 50552795866071040`, `romDepthPerRow? = some 91955`,
+`ptrSlack = 54`, `romDepth = 47127817145548800`, `romDepthPerRow? = some 85725`,
 `constFold = true`). -/
 def ixvmParametricHfuelPin_blake3 : CertifiedBuild.RowCapPin :=
   { rowCap := 2 ^ 39
@@ -424,14 +424,14 @@ def ixvmParametricHfuelPin_blake3 : CertifiedBuild.RowCapPin :=
     bindSlack := 256
     ptrSlope := 1
     ptrSlack := 54
-    romDepth := 50552795866071040
+    romDepth := 47127817145548800
     u32D := 16
     constFold := Translate.s6PureVerifyCertManifest.constFold
-    romDepthPerRow? := some 91955 }
+    romDepthPerRow? := some 85725 }
 
 /-- Live rotated Stage 2 `CertifiedBuild.RowCapPin` for `IxVM::verify_claim` with large precompile
 headroom (`bindSlope = 500`, `bindSlack = 4096`, `rowCap = 2^30`, `inlineFuse = true`,
-`u32D = 16`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 2^30 * 91955`, `constFold = true`). -/
+`u32D = 16`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 2^30 * 85725`, `constFold = true`). -/
 def ixvmParametricHfuelPin_headroom500 : CertifiedBuild.RowCapPin :=
   { rowCap := 2 ^ 30
     fuelEraseMin := Translate.s6PureVerifyCertManifest.fuelEraseMin
@@ -442,15 +442,15 @@ def ixvmParametricHfuelPin_headroom500 : CertifiedBuild.RowCapPin :=
     bindSlack := 4096
     ptrSlope := 1
     ptrSlack := 54
-    romDepth := (2 ^ 30) * 91955
+    romDepth := (2 ^ 30) * 85725
     u32D := 16
     constFold := Translate.s6PureVerifyCertManifest.constFold
-    romDepthPerRow? := some 91955 }
+    romDepthPerRow? := some 85725 }
 
 /-- Combined concrete non-vacuity certificate on live rotated `Translate.s6PureVerifyCertManifest`
-(`inlinedFnCount = 2624`, `maxExpandDepth = 5`, `fuelEraseMin = 2^62 - 1`, `inlineFuse = true`,
-`u32D = 16`, `constFold = true`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepthPerRow = 91955`,
-`romDepth = 50552795866071040`) at BOTH `(rowCap = 2^39, bindSlope = 63, bindSlack = 256)` AND
+(`inlinedFnCount = 2438`, `maxExpandDepth = 5`, `fuelEraseMin = 2^62 - 1`, `inlineFuse = true`,
+`u32D = 16`, `constFold = true`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepthPerRow = 85725`,
+`romDepth = 47127817145548800`) at BOTH `(rowCap = 2^39, bindSlope = 63, bindSlack = 256)` AND
 `(rowCap = 2^30, bindSlope = 500, bindSlack = 4096)`, verifying `RowCapPin.isValid`,
 `checkGroupedCallDepthCap`, `checkStaticHfuelParametric` (both fused and unfused),
 `groupedCallDepth + 1 ≤ natLimit`, and `2^62 - 1 < (bindSlope + 1) * natLimit` headroom witnesses. -/
@@ -766,18 +766,18 @@ def ExportedTraceAccepted (l : Driver.TypedLinked)
 /-- **Five-Hypothesis Discharge from Pure `Driver.exportCertifiedTracePlan` (`S8-06` part 2):**
 directly wires `Driver.exportCertifiedTracePlan_depthCertified` to discharge all five circuit-plan
 obligations (`physical`, `DepthCertified`, `dcfg.bits ≤ 24`, `groupPlan`, `WellFormedActivation`)
-together with `vectorize.isActive = false` and proof-time `(rootMsg, rows)` acceptance. -/
+together with `vectorize.isCertifiedSafe = true` and proof-time `(rootMsg, rows)` acceptance. -/
 theorem exportCertifiedTracePlan_discharge_five
     {l : Driver.TypedLinked} {compiled : Aiur.Optimized.ModulesArtifact l.prepared}
     {finalGroups : List (String × List String)}
     {replays : Option (List (Except String (Aiur.Trace.Replay GF)))}
-    {vectorize : Driver.VectorizeOptions}
+    {vectorize : Driver.VectorizeOptions} {logBlowup : Nat}
     {exp : Aiur.Execution.Export GF} {trace : ByteArray}
     {rom : Aiur.WidthROM GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF} {rowCap : Nat}
-    (hExport : Driver.exportCertifiedTracePlan l compiled finalGroups replays vectorize = .ok (exp, trace))
+    (hExport : Driver.exportCertifiedTracePlan l compiled finalGroups replays vectorize logBlowup = .ok (exp, trace))
     (hTrace : ExportedTraceAccepted l compiled exp rom wires output rowCap) :
-    vectorize.isActive = false ∧
+    vectorize.isCertifiedSafe = true ∧
     ∃ (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
       (dcfg : Aiur.Optimized.Depth.Config)
       (id : String → Except String Nat)
@@ -805,7 +805,7 @@ theorem exportCertifiedTracePlan_discharge_five
 
 /-- **Fused Compile + Export Five-Hypothesis Discharge (`S8-06` part 2):**
 directly wires `Driver.compileAndExportCertifiedTracePlan_depthCertified` to discharge
-`ArtifactValid`, `vectorize.isActive = false`, and all five circuit-plan obligations
+`ArtifactValid`, `vectorize.isCertifiedSafe = true`, and all five circuit-plan obligations
 (`physical`, `DepthCertified`, `dcfg.bits ≤ 24`, `groupPlan`, `WellFormedActivation`). -/
 theorem compileAndExportCertifiedTracePlan_discharge_five
     {l : Driver.TypedLinked} {sched : CircuitSchedule} {logBlowup : Nat}
@@ -819,7 +819,7 @@ theorem compileAndExportCertifiedTracePlan_discharge_five
     (hTrace : ExportedTraceAccepted l compiled exp rom wires output rowCap) :
     Aiur.Optimized.ArtifactValid compiled.circuit.inlined.program l.prepared.entries
       compiled.circuit.artifact ∧
-    vectorize.isActive = false ∧
+    vectorize.isCertifiedSafe = true ∧
     ∃ (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
       (dcfg : Aiur.Optimized.Depth.Config)
       (id : String → Except String Nat)
@@ -845,26 +845,52 @@ theorem compileAndExportCertifiedTracePlan_discharge_five
   exact ⟨hValid, hVec, physical, dcfg, id, groupPlan, rootMsg, rows,
     hCert, hBits, hAct, rooted, outside, hrows, checked⟩
 
+private def vectorizedCoreToCore {artifact : Aiur.Optimized.Artifact GF}
+    {program : Aiur.Program GF} {physical : Aiur.Optimized.Physical.Prepared artifact}
+    (v : Aiur.Trace.ExportTraceCoreVectorizedResult GF Driver.modulus program physical) :
+    Aiur.Trace.ExportTraceCoreResult GF Driver.modulus program physical :=
+  { cfg := v.cfg
+    measures := v.measures
+    bytecode := v.bytecode
+    callableNames := v.callableNames
+    id := v.id
+    plan := v.plan
+    traceBytes := v.traceBytes
+    planCert := v.planCert
+    safetyOk := v.safetyOk }
+
 /-- Pure computable certified trace-plan export returning the exact `Physical.Prepared` and
 `Aiur.Trace.ExportTraceCoreResult` (`cfg`, `id`, `plan`, `traceBytes`, `planCert`, `safetyOk`)
 directly in hand so callers can state concrete `checkMemo` acceptance on `res.plan` with zero
-universal quantifier. -/
+universal quantifier. Supports both non-vectorized and certified vectorized (`lanes ≤ 16`) plans
+via `Aiur.Trace.exportTraceCoreWithVectorize`. -/
 def exportCertifiedTraceCore (l : Driver.TypedLinked)
     (modArt : Aiur.Optimized.ModulesArtifact l.prepared)
     (finalGroups : List (String × List String) := [])
     (replays : Option (List (Except String (Aiur.Trace.Replay GF))) := none)
-    (vectorize : Driver.VectorizeOptions := {}) :
+    (vectorize : Driver.VectorizeOptions := {})
+    (logBlowup : Nat := 2) :
     Except String (Σ physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact,
       Aiur.Trace.ExportTraceCoreResult GF Driver.modulus modArt.circuit.inlined.program physical) := do
-  if vectorize.isActive then
-    throw "certified trace-plan export forbids active vectorization"
+  if !vectorize.isCertifiedSafe then
+    throw s!"certified trace-plan export forbids vectorization lanes > {Aiur.Optimized.Vectorize.maxVectorizedLanes}"
   let inlinedProg := modArt.circuit.inlined.program
   let typechecked := modArt.circuit.inlined.valid.1
   let execution ← l.prepared.exportExecutionFromInlined inlinedProg typechecked
   let physical ← Aiur.Optimized.Physical.prepare modArt.circuit.artifact
-  let res ← Aiur.Trace.exportTraceCore .narrow Driver.modulus ZMod.val
-    inlinedProg modArt.circuit.artifact physical execution finalGroups replays
-  return ⟨physical, res⟩
+  if vectorize.isActive then
+    let autoCfg? :=
+      if vectorize.auto && vectorize.explicit.isEmpty then
+        some (vectorize.toConfig logBlowup)
+      else none
+    let vres ← Aiur.Trace.exportTraceCoreWithVectorize .narrow Driver.modulus ZMod.val
+      inlinedProg modArt.circuit.artifact physical execution finalGroups
+      vectorize.explicit autoCfg? (rowCounts := vectorize.rowCountFn) (replays := replays)
+    return ⟨physical, vectorizedCoreToCore vres⟩
+  else
+    let res ← Aiur.Trace.exportTraceCore .narrow Driver.modulus ZMod.val
+      inlinedProg modArt.circuit.artifact physical execution finalGroups replays
+    return ⟨physical, res⟩
 
 private theorem except_bind_eq_ok {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {b : β}
     (h : (m >>= f) = .ok b) : ∃ a, m = .ok a ∧ f a = .ok b := by
@@ -873,37 +899,49 @@ private theorem except_bind_eq_ok {ε α β : Type} {m : Except ε α} {f : α �
   | ok a => exact ⟨a, rfl, h⟩
 
 /-- **Concrete-Plan Five-Hypothesis Discharge from `exportCertifiedTraceCore` (`S8-06`):**
-whenever `exportCertifiedTraceCore ... = .ok ⟨physical, res⟩`, discharges `vectorize.isActive = false`,
-`physical.checkDepthPlan ... = true`, `DepthCertified`, `res.cfg.bits ≤ 24`, and
-`res.plan.WellFormedActivation` directly on the exact returned `(physical, res.cfg, res.plan)`. -/
+whenever `exportCertifiedTraceCore ... = .ok ⟨physical, res⟩`, discharges
+`vectorize.isCertifiedSafe = true`, `physical.checkDepthPlan ... = true`, `DepthCertified`,
+`res.cfg.bits ≤ 24`, and `res.plan.WellFormedActivation` directly on the exact returned
+`(physical, res.cfg, res.plan)`. -/
 theorem exportCertifiedTraceCore_depthCertified
     {l : Driver.TypedLinked} {modArt : Aiur.Optimized.ModulesArtifact l.prepared}
     {finalGroups : List (String × List String)}
     {replays : Option (List (Except String (Aiur.Trace.Replay GF)))}
-    {vectorize : Driver.VectorizeOptions}
+    {vectorize : Driver.VectorizeOptions} {logBlowup : Nat}
     {physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact}
     {res : Aiur.Trace.ExportTraceCoreResult GF Driver.modulus modArt.circuit.inlined.program physical}
-    (h : exportCertifiedTraceCore l modArt finalGroups replays vectorize = .ok ⟨physical, res⟩) :
-    vectorize.isActive = false ∧
+    (h : exportCertifiedTraceCore l modArt finalGroups replays vectorize logBlowup = .ok ⟨physical, res⟩) :
+    vectorize.isCertifiedSafe = true ∧
     physical.checkDepthPlan modArt.circuit.inlined.program res.cfg res.measures res.plan = true ∧
     Aiur.Optimized.Physical.Prepared.DepthCertified modArt.circuit physical res.cfg ∧
     res.cfg.bits ≤ 24 ∧
     res.plan.WellFormedActivation := by
   unfold exportCertifiedTraceCore at h
-  cases hv : vectorize.isActive with
-  | true =>
-    simp only [hv, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
-    cases h
+  cases hv : vectorize.isCertifiedSafe with
   | false =>
-    simp only [hv, Bool.false_eq_true, ↓reduceIte] at h
+    simp only [hv, Bool.not_false, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
+    cases h
+  | true =>
+    simp only [hv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨_exec, _, h1⟩ := except_bind_eq_ok h
     obtain ⟨_physical', _, h2⟩ := except_bind_eq_ok h1
-    obtain ⟨_res', _, h3⟩ := except_bind_eq_ok h2
-    dsimp only [pure, Except.pure] at h3
-    cases h3
-    have hdp := (Aiur.Trace.exportSafetyOk_sound res.safetyOk).1
-    obtain ⟨hcert, hbits, hact⟩ := physical.checkDepthPlan_sound hdp
-    exact ⟨rfl, hdp, hcert, hbits, hact⟩
+    cases hAct : vectorize.isActive with
+    | true =>
+      simp only [hAct, ↓reduceIte] at h2
+      obtain ⟨vres', _, h3⟩ := except_bind_eq_ok h2
+      simp only [pure, Except.pure] at h3
+      cases h3
+      have hdp := (Aiur.Trace.exportSafetyOk_sound vres'.safetyOk).1
+      obtain ⟨hcert, hbits, hact⟩ := physical.checkDepthPlan_sound hdp
+      exact ⟨rfl, hdp, hcert, hbits, hact⟩
+    | false =>
+      simp only [hAct, Bool.false_eq_true, ↓reduceIte] at h2
+      obtain ⟨_res', _, h3⟩ := except_bind_eq_ok h2
+      dsimp only [pure, Except.pure] at h3
+      cases h3
+      have hdp := (Aiur.Trace.exportSafetyOk_sound res.safetyOk).1
+      obtain ⟨hcert, hbits, hact⟩ := physical.checkDepthPlan_sound hdp
+      exact ⟨rfl, hdp, hcert, hbits, hact⟩
 
 end PureExporterAndCutover
 

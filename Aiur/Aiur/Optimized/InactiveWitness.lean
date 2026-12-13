@@ -534,7 +534,7 @@ private theorem lowerArms_inactive_step {program : Program F} {function : String
           have equationsRun' : (do for condition in conditions do equation branch condition : Build F Unit)
               before = .ok ((), s₂) := bind_ok.mpr ⟨PUnit.unit, s₂, equationsRun, rfl⟩
           obtain ⟨e₁, c₁⟩ := start.equations equationsRun' conditionsBound
-          obtain ⟨a, e₂, c₂⟩ := c₁.failures failuresRun
+          obtain ⟨a, e₂, c₂⟩ := c₁.compileArmFailures failuresRun (scrutineeBound.mono e₁.increase)
             (fun conditions member condition inside => e₁.bound (previousBound conditions member condition inside))
           have chain := e₁.trans e₂
           obtain ⟨b, e₃, _⟩ := (ih _ hbody).1 (Nat.le_refl _) bodyRun c₂.layout c₂.scopeLayout c₂.valid c₂.scopeValid
@@ -547,8 +547,7 @@ private theorem lowerArms_inactive_step {program : Program F} {function : String
           · obtain ⟨_, stateEq⟩ := pure_ok.mp tailRun
             subst after
             exact ⟨b, full⟩
-          · have failureStructure := forIn_scoped failuresRun c₁.scopeLayout c₁.scopeValid
-              (fun _ _ {_ _} run stateShape bound => failure_scoped run stateShape bound)
+          · have failureStructure := compileArmFailures_scoped failuresRun c₁.scopeLayout c₁.scopeValid
             have structurePreserved := ((equations_grow equationsRun').trans failureStructure.1).trans
               (lower_scoped bodyRun c₂.scopeLayout c₂.scopeValid).1
             obtain ⟨c, tailExt⟩ := (ih _ hrest).2.2 (Nat.le_refl _) tailRun c₃.layout c₃.scopeLayout c₃.valid

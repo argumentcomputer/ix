@@ -73,7 +73,7 @@ def qrom64MaxShards : Nat := 4096
 def ixVmC2p23MaxCircuits : Nat := 910
 def ixVmC2p23MaxWidth : Nat := 4096
 def ixVmC2p23MaxConstraint : Nat := 32768
-def ixVmC2p23MaxZeta : Nat := 42949672960
+def ixVmC2p23MaxZeta : Nat := 68719476736
 def ixVmC2p23MaxCoset : Nat := 31267361914880
 def ixVmC2p23MaxRows : Nat := 31267361914880
 def ixVmC2p23MaxRowItems : Nat := 562949953421312
@@ -348,7 +348,7 @@ theorem batchKeyPreprocessedHeightLeB_implies_hpreH {cap : Nat} {vkBytes : ByteA
 
 /-- Runtime check of EVERY key-level ceiling required by `Ix.Cert.Security.IxVmC2p23_4096ShShape`
 at `ixVmC2p23Bounds key`: preprocessed heights `≤ 2^23`, circuits `≤ 910`, `maxWidthBound ≤ 4096`,
-`constraintBound ≤ 32768`, `zetaBound ≤ 42949672960`, `cosetBound ≤ 31267361914880`,
+`constraintBound ≤ 32768`, `zetaBound ≤ 68719476736`, `cosetBound ≤ 31267361914880`,
 `lenBound ≤ 256`, and `Admissible.boundsMax < Goldilocks.order`. -/
 def keyIxVmC2p23ShapeOkB (key : Key) : Bool :=
   keyPreprocessedHeightLeB qrom64MaxLogDegree key &&

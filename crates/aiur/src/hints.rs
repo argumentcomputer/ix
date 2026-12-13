@@ -662,7 +662,7 @@ mod hash_hint_tests {
     ] {
       let mut channels = providers();
       let hits = corrupt_byte(&mut channels, target);
-      let error = hash(&channels).err().expect("corrupted hint accepted");
+      let error = hash(&channels).expect_err("corrupted hint accepted");
       assert!(hits.load(Ordering::Relaxed) > 0, "{target}");
       assert!(error.message.contains(constraint), "{target}: {error}");
     }

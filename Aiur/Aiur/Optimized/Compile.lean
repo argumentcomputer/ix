@@ -195,6 +195,77 @@ def failure [Field F] (scope : ScopeId) (conditions : List (Polynomial F)) : Bui
     return Polynomial.mul difference (.var (← fresh (.auxiliary scope)))
   equation scope (.sub (terms.foldl Polynomial.add (.const 0)) (.const 1))
 
+/-- Compile a list of previous-arm failure conditions, batching consecutive
+affine singleton inequalities `[d₁] :: [d₂] :: rest` into a single product
+inequality `failure scope [.mul d₁ d₂]` (halving inverse witnesses). -/
+def compileFailures [Field F] (scope : ScopeId) :
+    List (List (Polynomial F)) → Build F Unit
+  | [] => pure ()
+  | [d₁] :: [d₂] :: rest =>
+      if d₁.degree ≤ 1 && d₂.degree ≤ 1 then do
+        failure scope [.mul d₁ d₂]
+        compileFailures scope rest
+      else do
+        failure scope [d₁]
+        compileFailures scope ([d₂] :: rest)
+  | earlier :: rest => do
+      failure scope earlier
+      compileFailures scope rest
+termination_by l => l.length
+
+/-- Match a singleton enum-tag difference `[.sub tag (.const (c : F))]` for
+some constructor index `c < numCtors`. -/
+def matchEnumTagDiff [Field F] [DecidableEq F] (tag : Polynomial F) (numCtors : Nat) :
+    List (Polynomial F) → Option Nat
+  | [.sub t (.const v)] =>
+      if t == tag then (List.range numCtors).find? fun c => (c : F) == v
+      else none
+  | _ => none
+
+/-- Product `∏_{c ∈ ks} (tag - c)`, vanishing iff `tag` equals some `c ∈ ks`. -/
+def prodDiffs [Field F] (tag : Polynomial F) : List Nat → Polynomial F
+  | [] => .const 1
+  | [c] => .sub tag (.const (c : F))
+  | c :: rest => .mul (.sub tag (.const (c : F))) (prodDiffs tag rest)
+
+/-- When scrutinizing an enum `E` of `M` constructors and every previous arm
+tested a distinct constructor tag `[.sub tag (.const c)]`, replace all failure
+inverses with a single zero-inverse complement polynomial `∏_{r ∈ remaining} (tag - r) = 0`
+whenever `remaining.length ≤ 2 || (remaining.length == 3 && previous.length ≥ 2)`. -/
+def enumComplement? [Field F] [DecidableEq F] (decls : Declarations)
+    (scrutinee : Symbolic F) (previous : List (List (Polynomial F))) :
+    Option (Polynomial F) :=
+  if previous.isEmpty then none
+  else
+    match scrutinee.type with
+    | .enum name =>
+        match decls.findEnum? name with
+        | none => none
+        | some definition =>
+            let M := definition.constructors.length
+            match Layout.enumParts M (.const 0) scrutinee.words with
+            | none => none
+            | some (tag, _) =>
+                match previous.mapM (matchEnumTagDiff tag M) with
+                | none => none
+                | some excluded =>
+                    if excluded.eraseDups.length != excluded.length then none
+                    else
+                      let remaining := (List.range M).filter fun c => !excluded.contains c
+                      if remaining.length ≤ 2 || (remaining.length == 3 && previous.length ≥ 2) then
+                        some (prodDiffs tag remaining)
+                      else none
+    | _ => none
+
+/-- Compile previous-arm failures using enum-complement when applicable (0 inverse
+columns), falling back to pairwise batched-product `compileFailures`. -/
+def compileArmFailures [Field F] [DecidableEq F] (decls : Declarations)
+    (scrutinee : Symbolic F) (scope : ScopeId) (previous : List (List (Polynomial F))) :
+    Build F Unit :=
+  match enumComplement? decls scrutinee previous with
+  | some poly => equation scope poly
+  | none => compileFailures scope previous
+
 def equalValue (scope : ScopeId) (left right : Symbolic F) : Build F Unit := do
   if left.type ≠ right.type ∨ left.words.length ≠ right.words.length then
     throw "value equality shape mismatch"
@@ -348,7 +419,7 @@ mutual
     | scope :: scopes, (pat, body) :: rest => do
         let (conditions, bindings) ← pattern program.enums pat scrutinee
         for condition in conditions do equation scope condition
-        for earlier in previous do failure scope earlier
+        compileArmFailures program.enums scrutinee scope previous
         let _ ← lower program function (bindings ++ locals) scope body (some result)
         if pat.irrefutable program.enums then pure ()
         else lowerArms program function locals scrutinee result scopes rest (previous ++ [conditions])
@@ -1660,6 +1731,57 @@ private def resolveMatchType (ctx : Ctx F) (function : String) (locals : Locals 
       | none => liftM ((inferType ctx.program function
           (locals.map fun (name, value) => (name, value.type)) expr).mapError reprStr)
 
+def enumComplementFast? [Field F] [DecidableEq F] (enumMap : Std.HashMap String EnumDecl)
+    (scrutinee : Symbolic F) (previous : List (List (Polynomial F))) :
+    Option (Polynomial F) :=
+  if previous.isEmpty then none
+  else
+    match scrutinee.type with
+    | .enum name =>
+        match enumMap[name]? with
+        | none => none
+        | some definition =>
+            let M := definition.constructors.length
+            match Layout.enumParts M (.const 0) scrutinee.words with
+            | none => none
+            | some (tag, _) =>
+                match previous.mapM (matchEnumTagDiff tag M) with
+                | none => none
+                | some excluded =>
+                    if excluded.eraseDups.length != excluded.length then none
+                    else
+                      let remaining := (List.range M).filter fun c => !excluded.contains c
+                      if remaining.length ≤ 2 || (remaining.length == 3 && previous.length ≥ 2) then
+                        some (prodDiffs tag remaining)
+                      else none
+    | _ => none
+
+def compileArmFailuresFast [Field F] [DecidableEq F] (enumMap : Std.HashMap String EnumDecl)
+    (scrutinee : Symbolic F) (scope : ScopeId) (previous : List (List (Polynomial F))) :
+    Build F Unit :=
+  match enumComplementFast? enumMap scrutinee previous with
+  | some poly => equation scope poly
+  | none => compileFailures scope previous
+
+private theorem enumComplementFast?_eq [Field F] [DecidableEq F] (decls : Declarations)
+    (scrutinee : Symbolic F) (previous : List (List (Polynomial F))) :
+    enumComplementFast? (buildEnumMap decls) scrutinee previous =
+      enumComplement? decls scrutinee previous := by
+  unfold enumComplementFast? enumComplement?
+  split
+  · rfl
+  · cases scrutinee.type with
+    | field | ptr _ | tuple _ => rfl
+    | enum name =>
+        simp only [buildEnumMap_getElem?]
+
+private theorem compileArmFailuresFast_eq [Field F] [DecidableEq F] (decls : Declarations)
+    (scrutinee : Symbolic F) (scope : ScopeId) (previous : List (List (Polynomial F))) (s : State F) :
+    compileArmFailuresFast (buildEnumMap decls) scrutinee scope previous s =
+      compileArmFailures decls scrutinee scope previous s := by
+  unfold compileArmFailuresFast compileArmFailures
+  rw [enumComplementFast?_eq]
+
 mutual
   def lowerFast [Field F] [DecidableEq F] (ctx : Ctx F) (function : String)
       (locals : Locals F) (scope : ScopeId) (expr : Expr F)
@@ -1786,7 +1908,7 @@ mutual
     | scope :: scopes, (pat, body) :: rest => do
         let (conditions, bindings) ← patternCtx ctx pat scrutinee
         for condition in conditions do equation scope condition
-        for earlier in previous do failure scope earlier
+        compileArmFailuresFast ctx.enumMap scrutinee scope previous
         let _ ← lowerFast ctx function (bindings ++ locals) scope body (some result)
         if irrefutableFast ctx.enumMap pat then pure ()
         else lowerArmsFast ctx function locals scrutinee result scopes rest (previous ++ [conditions])
@@ -2444,7 +2566,7 @@ mutual
           pattern_binding_types hpatRun (checkPattern_patternTypes hbs)
         apply stateT_bind_congr rfl
         intro _ s2 _
-        apply stateT_bind_congr rfl
+        apply stateT_bind_congr (compileArmFailuresFast_eq program.enums scrutinee scope previous s2)
         intro _ s3 _
         have hbody' : inferType program fnName
             ((bindings ++ locals).map fun (n, w) => (n, w.type)) body = .ok result.type := by

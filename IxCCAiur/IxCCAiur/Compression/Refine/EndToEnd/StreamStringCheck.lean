@@ -1,7 +1,7 @@
-import IxCCAiur.IxVMCertChain
+import IxCCAiur.CertifiedBuild
 import IxCCAiur.Compression.Refine.EndToEnd.StreamCodecCheck
 
-/-! Check the four remaining string implementations using the same D274 layout
+/-! Check the four remaining string implementations using the same D254 layout
 and stream conversions as the checked scalar encoder. -/
 set_option autoImplicit false
 
@@ -32,51 +32,51 @@ def checkHelper (P : Program) (g : FunId) (body : Code) : Bool :=
   | none => false
   | some fd => fd.params.map Prod.fst == [0, 1] && Driver.firCodeEq fd.body body
 
-def stream : BigRep := .base (.data 274)
+def stream : BigRep := .base (.data 254)
 
 def checkFir (P : Program) (cert : ShapeCert) (plan : BigNatPlan) : Bool :=
-  checkEntry P cert plan 851 [stream] (.base (.nat natLimit))
-    (StreamStrings.sizeCode 851 pinned.cn pinned.cc) &&
-  checkEntry P cert plan 852 [stream] (.base (.nat 68174848))
-    (.tcall 911 [.lit (.nat 65), .var 0]) &&
-  checkHelper P 911 (StreamStrings.lastCode 911 pinned.cn pinned.cc pinned.cf pinned.ct) &&
-  checkEntry P cert plan 861 [stream, stream] (.base (.enum 9349))
-    (.tcall 417 [.var 0, .var 1]) &&
-  checkHelper P 417 (StreamStrings.eqCode 417 pinned.cn pinned.cc pinned.cf pinned.ct) &&
-  checkEntry P cert plan 912 [stream, stream] stream
-    (firCodeStrAppend 912 pinned.cn pinned.cc)
+  checkEntry P cert plan 852 [stream] (.base (.nat natLimit))
+    (StreamStrings.sizeCode 852 pinned.cn pinned.cc) &&
+  checkEntry P cert plan 853 [stream] (.base (.nat 68174848))
+    (.tcall 912 [.lit (.nat 65), .var 0]) &&
+  checkHelper P 912 (StreamStrings.lastCode 912 pinned.cn pinned.cc pinned.cf pinned.ct) &&
+  checkEntry P cert plan 862 [stream, stream] (.base (.enum 9350))
+    (.tcall 418 [.var 0, .var 1]) &&
+  checkHelper P 418 (StreamStrings.eqCode 418 pinned.cn pinned.cc pinned.cf pinned.ct) &&
+  checkEntry P cert plan 913 [stream, stream] stream
+    (firCodeStrAppend 913 pinned.cn pinned.cc)
 
 def unwrap (d : DataByteListDesc) (nm : String) : Expr :=
   .call (dataByteListToStreamName d) (some []) [.var nm]
 
 def eqExpr (P : Program) (d : DataByteListDesc) : Expr :=
   .matchValue (.call "KernelPrim::bytestream_eq" (some [])
-    [unwrap d "l101301", unwrap d "l101302"])
-    [(.literal 0, .construct (TypedRep.enumName 9349) (some []) (ctorName P pinned.cf) []),
-     (.wildcard, .construct (TypedRep.enumName 9349) (some []) (ctorName P pinned.ct) [])]
+    [unwrap d "l100534", unwrap d "l100535"])
+    [(.literal 0, .construct (TypedRep.enumName 9350) (some []) (ctorName P pinned.cf) []),
+     (.wildcard, .construct (TypedRep.enumName 9350) (some []) (ctorName P pinned.ct) [])]
 
 def checkWrappers (P : Program) (fns : List Fn) : Bool :=
   let d := pinned.desc P
-  !Lower.hasDoubleColon (TypedRep.enumName 9349).toList &&
-  checkFn fns (funName 851) ["l100929"]
-    (.call "KernelPrim::bytestream_len" (some []) [unwrap d "l100929"]) &&
-  checkFn fns (funName 852) ["l100935"]
-    (.call "KernelPrim::utf8_last_codepoint" (some []) [unwrap d "l100935"]) &&
-  checkFn fns (funName 861) ["l101301", "l101302"] (eqExpr P d) &&
-  checkFn fns (funName 912) ["l104666", "l104667"]
+  !Lower.hasDoubleColon (TypedRep.enumName 9350).toList &&
+  checkFn fns (funName 852) ["l100162"]
+    (.call "KernelPrim::bytestream_len" (some []) [unwrap d "l100162"]) &&
+  checkFn fns (funName 853) ["l100168"]
+    (.call "KernelPrim::utf8_last_codepoint" (some []) [unwrap d "l100168"]) &&
+  checkFn fns (funName 862) ["l100534", "l100535"] (eqExpr P d) &&
+  checkFn fns (funName 913) ["l103899", "l103900"]
     (.call (streamToDataByteListName d) (some [])
       [.call "KernelPrim::bytestream_concat" (some [])
-        [unwrap d "l104666", unwrap d "l104667"]])
+        [unwrap d "l103899", unwrap d "l103900"]])
 
 def check (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : List Fn) : Bool :=
-  ScalarEncoder.check P cert plan fns 910 pinned &&
+  ScalarEncoder.check P cert plan fns 911 pinned &&
   CodecCheck.checkBool P cert && checkFir P cert plan && checkWrappers P fns
 
 def checkSource {F : Type} [Field F] [DecidableEq F] (s : Aiur.Generic.Source F) (skip : List String) (P : Program)
     (cert : ShapeCert) (plan : BigNatPlan) (fns : List Fn) : Bool :=
   check P cert plan fns &&
   InlineFuseDriverBridge.checkLibNoProgCallsExcept skip s &&
-  skip.all (fun nm => !IxVMCertChain.isIxVMIOQName nm) &&
+  skip.all (fun nm => !CertifiedBuild.isIxVMIOQName nm) &&
   Blake3Spec.checkBlake3World s && WitnessIO.checkIxvmIOFunctions s
 
 end IxCC.AiurBackend.StreamBindings.StringCheck

@@ -474,6 +474,12 @@ def isSingleVar? (a : Affine) : Option Nat :=
     if k % 2 == 0 && (v == 1 || v == GOLDILOCKS_P_MINUS_1) then some (k / 2) else none
   else none
 
+def isPosMainCur? (a : Affine) : Option Nat :=
+  if a.c == 0 && a.terms.size == 1 then
+    let (k, v) := a.terms[0]!
+    if k % 2 == 0 && v == 1 then some (k / 2) else none
+  else none
+
 def isOneMinusVar? (a : Affine) : Option Nat :=
   if a.terms.size == 1 then
     let (k, v) := a.terms[0]!
@@ -631,15 +637,140 @@ def sortPairs (s : BuildState) : BuildState :=
       s.affs[p1]!.terms.size + s.affs[q1]!.terms.size <
       s.affs[p2]!.terms.size + s.affs[q2]!.terms.size }
 
-def buildInnerStep (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Array Affine)
+def dropZeroVarsOpt (a : Affine) (zvars : Std.HashSet.Raw Nat) : Option Affine :=
+  if zvars.isEmpty ||
+      !a.terms.any (fun (k, _) => k % 2 == 0 && zvars.contains (k / 2)) then
+    none
+  else
+    some { c := a.c
+           terms := a.terms.filter fun (k, _) => !(k % 2 == 0 && zvars.contains (k / 2)) }
+
+def extractZeroVars (d : Affine) (s : BuildState) : Bool × BuildState := Id.run do
+  if d.c != 0 || d.terms.isEmpty || d.terms.size ≥ GOLDILOCKS_P_NAT then
+    return (false, s)
+  if let some v := isSingleVar? d then
+    if s.zeroVars.contains v then
+      return (false, s)
+    else
+      return (true, { s with zeroVars := s.zeroVars.insert v })
+  let c0 := d.terms[0]!.2
+  if c0 != 1 && c0 != GOLDILOCKS_P_MINUS_1 then
+    return (false, s)
+  let mut cols : Array Nat := Array.mkEmpty d.terms.size
+  for (k, coeff) in d.terms do
+    if k % 2 != 0 || coeff != c0 then
+      return (false, s)
+    let col := k / 2
+    let isB := match s.internMap[Affine.mainCur col]? with
+      | some id => s.isBool[id]!
+      | none => false
+    if !isB then
+      return (false, s)
+    cols := cols.push col
+  let mut zvars := s.zeroVars
+  let mut added := false
+  for col in cols do
+    if !zvars.contains col then
+      zvars := zvars.insert col
+      added := true
+  return (added, { s with zeroVars := zvars })
+
+def discoverZeroVarsStep (baseProdLen : Nat) (linearZeros : Array Affine) (st0 : BuildState) :
+    Bool × BuildState := Id.run do
+  let mut st := st0
+  let mut zChanged := false
+  for idx in [0:baseProdLen] do
+    let (pi, qi) := st.prodPairs[idx]!
+    if pi > qi then continue
+    let da := (dropZeroVarsOpt st.affs[pi]! st.zeroVars).getD st.affs[pi]!
+    let db := (dropZeroVarsOpt st.affs[qi]! st.zeroVars).getD st.affs[qi]!
+    if da.eqUpToSign db then
+      let (added, st') := extractZeroVars da st
+      if added then
+        st := st'
+        zChanged := true
+  for lz in linearZeros do
+    let dlz := (dropZeroVarsOpt lz st.zeroVars).getD lz
+    let (added, st') := extractZeroVars dlz st
+    if added then
+      st := st'
+      zChanged := true
+  return (zChanged, st)
+
+def discoverZeroVarsFixpoint (baseProdLen : Nat) (linearZeros : Array Affine) :
+    Nat → BuildState → Bool → Bool × BuildState
+  | 0, st, anyAdded => (anyAdded, st)
+  | fuel + 1, st, anyAdded =>
+    let (zChanged, st') := discoverZeroVarsStep baseProdLen linearZeros st
+    if zChanged then discoverZeroVarsFixpoint baseProdLen linearZeros fuel st' true
+    else (anyAdded, st')
+
+def buildInnerStep (assumedOne : Option Nat) (baseProdLen baseAffLen zFuel : Nat)
+    (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Array Affine)
+    (isFirstIter : Bool) (prevZeroLen0 prevBoolCount0 : Nat)
     (st0 : BuildState) (leEdges0 zwoCols0 : Std.HashMap.Raw Nat (Std.HashSet.Raw Nat)) :
-    Bool × BuildState × Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) × Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) :=
+    Bool × Nat × Nat × BuildState × Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) × Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) :=
   Id.run do
   let one := Affine.constant 1
   let mut st := st0
   let mut leEdges := leEdges0
   let mut zwoCols := zwoCols0
+  let mut prevZeroLen := prevZeroLen0
+  let mut prevBoolCount := prevBoolCount0
   let mut changed := false
+
+  -- 0. Discover zero-forced variables from self-annihilating boolean sums
+  --    `±(x_1 + ... + x_m) * (x_1 + ... + x_m) = 0` and uniform-sign boolean
+  --    linear zeros `±(x_1 + ... + x_m) = 0` (top-level analysis only; under
+  --    `assumedOne = some s` inactive sibling selectors already vanish via
+  --    `zwoCols` without re-projecting the whole group's `prodPairs`).
+  let curBoolCount := st.isBool.foldl (init := 0) fun acc b => if b then acc + 1 else acc
+  if assumedOne.isNone &&
+      (isFirstIter || curBoolCount > prevBoolCount || st.zeroVars.size > prevZeroLen) then
+    prevBoolCount := curBoolCount
+    let (zAdded, st') := discoverZeroVarsFixpoint baseProdLen linearZeros zFuel st false
+    st := st'
+    if zAdded then
+      changed := true
+
+  -- 0b. Project original `prodPairs` and `isBool` through newly discovered
+  --     `zeroVars` (top-level only, when `zeroVars` actually grew).
+  if assumedOne.isNone && st.zeroVars.size > prevZeroLen then
+    prevZeroLen := st.zeroVars.size
+    let mut droppedPairs : Array (Affine × Affine) := #[]
+    for idx in [0:baseProdLen] do
+      let (pi, qi) := st.prodPairs[idx]!
+      if pi > qi then continue
+      let daOpt := dropZeroVarsOpt st.affs[pi]! st.zeroVars
+      let dbOpt := dropZeroVarsOpt st.affs[qi]! st.zeroVars
+      if daOpt.isNone && dbOpt.isNone then continue
+      let da := daOpt.getD st.affs[pi]!
+      let db := dbOpt.getD st.affs[qi]!
+      if da.terms.isEmpty || db.terms.isEmpty then continue
+      let already := match st.internMap[da]?, st.internMap[db]? with
+        | some aid, some bid => st.prodSet.contains (aid, bid)
+        | _, _ => false
+      if !already then
+        droppedPairs := droppedPairs.push (da, db)
+    if !droppedPairs.isEmpty then
+      for (a, b) in droppedPairs do
+        let (f, st') := recordPairSt st a b
+        st := st'; changed := changed || f
+    let mut droppedBools : Array Affine := #[]
+    for id in [0:baseAffLen] do
+      if !st.isBool[id]! then continue
+      if let some da := dropZeroVarsOpt st.affs[id]! st.zeroVars then
+        let alreadyBool := match st.internMap[da]? with
+          | some did => st.isBool[did]!
+          | none => false
+        if !alreadyBool then
+          droppedBools := droppedBools.push da
+    for da in droppedBools do
+      let (did, st1) := internSt st da
+      st := st1
+      if !st.isBool[did]! then
+        st := { st with isBool := st.isBool.set! did true }
+        changed := true
 
   for (pi, qi) in st.prodPairs do
     match isOneMinusVar? st.affs[pi]!, isSingleVar? st.affs[qi]! with
@@ -678,7 +809,7 @@ def buildInnerStep (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Arra
           let zset := zwoCols.getD s rawSetEmpty
           let zwo (e : Affine) : Bool :=
             e.c == 0 && e.terms.all fun (k, _) =>
-              k % 2 == 0 && (let col := k / 2; col == s || zset.contains col)
+              k % 2 == 0 && (let col := k / 2; col == s || st.zeroVars.contains col || zset.contains col)
           if zwo st.affs[ai]! || zwo st.affs[bi]! then
             newPairs := newPairs.push (st.affs[ai]!, st.affs[bi]!)
 
@@ -687,7 +818,8 @@ def buildInnerStep (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Arra
   --     - `s - Σ b_i = 0` (`s ∈ bools`, all `b_i ∈ bools`) => `Σ b_i = s ∈ bools`
   --       (all `b_i` pairwise disjoint AND `b_i ≤ s`).
   for lz in linearZeros do
-    for cand in #[lz, lz.neg] do
+    let dlz := (dropZeroVarsOpt lz st.zeroVars).getD lz
+    for cand in #[dlz, dlz.neg] do
       if cand.c == 1 && cand.terms.size ≥ 2 &&
           cand.terms.all (fun (k, coeff) =>
             k % 2 == 0 && coeff == GOLDILOCKS_P_MINUS_1 &&
@@ -961,15 +1093,21 @@ def buildInnerStep (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Arra
       if !st.prodSet.contains (did, bid) then
         st := { st with prodSet := st.prodSet.insert (did, bid), prodPairs := st.prodPairs.push (did, bid) }
         changed := true
-  return (changed, st, leEdges, zwoCols)
+  return (changed, prevZeroLen, prevBoolCount, st, leEdges, zwoCols)
 
-def buildInnerFixpoint (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Array Affine) :
-    Nat → BuildState → Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) → Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) →
+def buildInnerFixpoint (assumedOne : Option Nat) (baseProdLen baseAffLen zFuel : Nat)
+    (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Array Affine) :
+    Nat → Bool → Nat → Nat → BuildState →
+    Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) → Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) →
     BuildState × Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) × Std.HashMap.Raw Nat (Std.HashSet.Raw Nat)
-  | 0, st, leEdges, zwoCols => (st, leEdges, zwoCols)
-  | fuel + 1, st, leEdges, zwoCols =>
-    let (changed, st', leEdges', zwoCols') := buildInnerStep tripleZeros linearZeros st leEdges zwoCols
-    if changed then buildInnerFixpoint tripleZeros linearZeros fuel st' leEdges' zwoCols'
+  | 0, _, _, _, st, leEdges, zwoCols => (st, leEdges, zwoCols)
+  | fuel + 1, isFirstIter, prevZeroLen, prevBoolCount, st, leEdges, zwoCols =>
+    let (changed, prevZeroLen', prevBoolCount', st', leEdges', zwoCols') :=
+      buildInnerStep assumedOne baseProdLen baseAffLen zFuel tripleZeros linearZeros
+        isFirstIter prevZeroLen prevBoolCount st leEdges zwoCols
+    if changed then
+      buildInnerFixpoint assumedOne baseProdLen baseAffLen zFuel tripleZeros linearZeros
+        fuel false prevZeroLen' prevBoolCount' st' leEdges' zwoCols'
     else (st', leEdges', zwoCols')
 
 def bfsAncestorsGo (leEdges : Std.HashMap.Raw Nat (Array Nat)) :
@@ -1035,7 +1173,13 @@ def buildInner (nodes : Array NodeView) (zeros : Array Nat)
   let mut zwoCols : Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) := rawMapEmpty
 
   st := sortPairs st
-  let (st', leEdges', zwoCols') := buildInnerFixpoint tripleZeros linearZeros 128 st leEdges zwoCols
+  let baseProdLen := st.prodPairs.size
+  let baseAffLen := st.affs.size
+  let zFuel := st.affs.foldl (init := 1) (fun acc a => acc + a.terms.size) +
+    linearZeros.foldl (init := 0) (fun acc a => acc + a.terms.size)
+  let (st', leEdges', zwoCols') :=
+    buildInnerFixpoint assumedOne baseProdLen baseAffLen zFuel tripleZeros linearZeros
+      128 true 0 0 st leEdges zwoCols
   st := st'
   leEdges := leEdges'
   zwoCols := zwoCols'
@@ -1314,6 +1458,7 @@ def isProvenBoolAff (ba : BoolAnalysis) (raw : Affine) : Bool := Id.run do
         return false
       let oneMinusS := one.sub (Affine.mainCur s)
       let silent := ba.containsProdUpToSign oneMinusS a ||
+        ba.containsProdUpToSign oneMinusS raw ||
         neg.all fun u => u == s || (ba.varLe.getD u rawSetEmpty).contains s
       if !silent then return false
       return allPairsDisjoint ba neg
@@ -1570,12 +1715,14 @@ def nonnegUnderGateBound (ba : BoolAnalysis) (nodes : Array NodeView) (zeros : A
     (cache : Std.HashMap.Raw Nat BoolAnalysis) : Option Nat × Std.HashMap.Raw Nat BoolAnalysis := Id.run do
   if ba.gateVars.isEmpty then return (none, cache)
   let one := Affine.constant 1
+  let base := ba.dropZeroVars a
   let mut cache := cache
   for s in ba.gateVars do
     let oneMinusS := one.sub (Affine.mainCur s)
     let zset := ba.zwoCols.getD s rawSetEmpty
-    let vanishes := ba.containsProdUpToSign oneMinusS a ||
-      (a.c == 0 && a.terms.all fun (k, _) =>
+    let vanishes := ba.containsProdUpToSign oneMinusS base ||
+      ba.containsProdUpToSign oneMinusS a ||
+      (base.c == 0 && base.terms.all fun (k, _) =>
         k % 2 == 0 && (let col := k / 2; col == s || zset.contains col || (ba.varLe.getD col rawSetEmpty).contains s))
     if !vanishes then continue
     let sub ← match cache[s]? with
@@ -1611,6 +1758,36 @@ def provenNonnegGo (ba : BoolAnalysis) (nodes : Array NodeView) (zeros : Array N
             | some m => (some m, cache)
             | none => ba.nonnegUnderGateBound nodes zeros nodeAffs a cache
           | _ => (none, cache)
+        -- Gated-factor specialization for `.mul sel aff` (or `.mul aff sel`) when `nodeAffs[id]`
+        -- is `none`: if one operand is `1 * MainCur(s)` with `s ∈ gateVars ∩ varBool` and the other
+        -- is affine `a`, then `s = 0` gives `0 ∈ [0, m]` and `s = 1` gives `a ∈ [0, m]` via
+        -- `buildInner nodes zeros nodeAffs (some s)`.
+        let (resolved, cache) : Option Nat × Std.HashMap.Raw Nat BoolAnalysis :=
+          if resolved.isSome || !nodeAffs[id]?.join.isNone || ba.gateVars.isEmpty then
+            (resolved, cache)
+          else
+            match nodes[id]! with
+            | .mul x y =>
+              if x < id && y < id then
+                Id.run do
+                  let mut cache := cache
+                  for (selIdx, affIdx) in #[(x, y), (y, x)] do
+                    match nodeAffs[selIdx]?, nodeAffs[affIdx]? with
+                    | some (some sa), some (some a) =>
+                      if let some s := isPosMainCur? sa then
+                        if sortedContains ba.gateVars s && ba.varBool.contains s then
+                          let sub ← match cache[s]? with
+                            | some sub => pure sub
+                            | none =>
+                              let built := buildInner nodes zeros nodeAffs (some s)
+                              cache := cache.insert s built
+                              pure built
+                          if let some m := sub.nonnegBoolAffBound a then
+                            return (some m, cache)
+                    | _, _ => pure ()
+                  return (none, cache)
+              else (none, cache)
+            | _ => (none, cache)
         match resolved with
         | some m =>
           provenNonnegGo ba nodes zeros nodeAffs fuel cache (memo.set! id (some (some m))) stack
@@ -2175,6 +2352,625 @@ theorem exhaustive_bool_sum_bool {xs : List Nat}
       have hys : ys.sum = 0 := ih (fun z hz => hall0 z (by simp [hz]))
       omega
 
+/-! ### Primality of `GOLDILOCKS_P_NAT` (Mathlib-free Pocklington Certificate) & Step 0 Soundness -/
+
+private def pow2Mod (b : Nat) : Nat → Nat → Nat
+  | 0, m => b % m
+  | k + 1, m =>
+    let x := pow2Mod b k m
+    (x * x) % m
+
+private theorem pow2Mod_eq (b k m : Nat) : pow2Mod b k m = b ^ (2 ^ k) % m := by
+  induction k with
+  | zero => simp [pow2Mod]
+  | succ k ih =>
+    simp only [pow2Mod, ih, Nat.pow_succ, Nat.mul_two, Nat.pow_add]
+    exact (Nat.mul_mod _ _ _).symm
+
+private def pockB : Nat := 1753635133440165772
+
+/-- Pocklington witness `pockB = 7^(2^32 - 1) mod p` satisfies `pow2Mod pockB 31 p = p - 1`. -/
+private theorem goldilocks_pocklington_witness :
+    pow2Mod pockB 31 GOLDILOCKS_P_NAT = GOLDILOCKS_P_MINUS_1 := by
+  decide
+
+private def IsPrimeNat (q : Nat) : Prop :=
+  2 ≤ q ∧ ∀ d, d ∣ q → d = 1 ∨ d = q
+
+private theorem exists_prime_dvd (n : Nat) (hn : 2 ≤ n) : ∃ q, IsPrimeNat q ∧ q ∣ n := by
+  by_cases hcomp : ∃ d < n, 2 ≤ d ∧ d ∣ n
+  · rcases hcomp with ⟨d, hdlt, hd2, hdn⟩
+    rcases exists_prime_dvd d hd2 with ⟨q, hqp, hqd⟩
+    exact ⟨q, hqp, Nat.dvd_trans hqd hdn⟩
+  · refine ⟨n, ⟨hn, ?_⟩, Nat.dvd_refl n⟩
+    intro d hdn
+    have hdpos : 0 < d := by
+      cases d with
+      | zero =>
+        rcases hdn with ⟨k, hk⟩
+        simp at hk
+        omega
+      | succ _ => exact Nat.succ_pos _
+    have hdle : d ≤ n := Nat.le_of_dvd (by omega) hdn
+    by_cases h1 : d = 1
+    · exact Or.inl h1
+    · by_cases h2 : d = n
+      · exact Or.inr h2
+      · exact False.elim (hcomp ⟨d, by omega, by omega, hdn⟩)
+termination_by n
+
+private theorem prime_coprime_of_not_dvd {q a : Nat} (hq : IsPrimeNat q) (h : ¬ q ∣ a) :
+    Nat.gcd q a = 1 := by
+  rcases hq.2 (Nat.gcd q a) (Nat.gcd_dvd_left q a) with h1 | hqeq
+  · exact h1
+  · exfalso
+    apply h
+    rw [← hqeq]
+    exact Nat.gcd_dvd_right q a
+
+private theorem coprime_dvd_mul_left {q a b : Nat} (hgcd : Nat.gcd q a = 1) (h : q ∣ a * b) :
+    q ∣ b := by
+  have h1 : q ∣ Nat.gcd (q * b) (a * b) := Nat.dvd_gcd (Nat.dvd_mul_right q b) h
+  rwa [Nat.gcd_mul_right, hgcd, Nat.one_mul] at h1
+
+private theorem prime_dvd_mul {q a b : Nat} (hq : IsPrimeNat q) (h : q ∣ a * b) :
+    q ∣ a ∨ q ∣ b := by
+  by_cases ha : q ∣ a
+  · exact Or.inl ha
+  · exact Or.inr (coprime_dvd_mul_left (prime_coprime_of_not_dvd hq ha) h)
+
+private def chooseNat : Nat → Nat → Nat
+  | _, 0 => 1
+  | 0, _ + 1 => 0
+  | n + 1, k + 1 => chooseNat n k + chooseNat n (k + 1)
+
+private theorem chooseNat_self : ∀ n, chooseNat n n = 1
+  | 0 => rfl
+  | n + 1 => by
+    have hgt : ∀ m k, m < k → chooseNat m k = 0 := by
+      intro m
+      induction m with
+      | zero => intro k hk; cases k with | zero => omega | succ _ => rfl
+      | succ m ih =>
+        intro k hk
+        cases k with
+        | zero => omega
+        | succ k =>
+          simp only [chooseNat, ih k (by omega), ih (k + 1) (by omega)]
+    simp only [chooseNat, chooseNat_self n, hgt n (n + 1) (by omega)]
+
+private theorem succ_mul_chooseNat : ∀ n k, (k + 1) * chooseNat (n + 1) (k + 1) = (n + 1) * chooseNat n k := by
+  intro n
+  induction n with
+  | zero =>
+    intro k
+    cases k with
+    | zero => rfl
+    | succ k => simp [chooseNat]
+  | succ n ih =>
+    intro k
+    cases k with
+    | zero =>
+      simp only [chooseNat]
+      have h0 := ih 0
+      simp only [chooseNat, Nat.mul_one] at h0
+      omega
+    | succ k =>
+      have h1 := ih k
+      have h2 := ih (k + 1)
+      have hstep : (k + 2) * chooseNat (n + 2) (k + 2) =
+          (k + 1) * chooseNat (n + 1) (k + 1) + chooseNat (n + 1) (k + 1) +
+            (k + 2) * chooseNat (n + 1) (k + 2) := by
+        simp only [chooseNat]
+        rw [Nat.mul_add, Nat.add_mul (k + 1) 1]
+        simp [Nat.one_mul]
+      rw [hstep, h1, h2]
+      have hrhs : (n + 1 + 1) * chooseNat (n + 1) (k + 1) =
+          (n + 1) * chooseNat n k + chooseNat (n + 1) (k + 1) + (n + 1) * chooseNat n (k + 1) := by
+        have hch : (n + 1) * chooseNat (n + 1) (k + 1) =
+            (n + 1) * chooseNat n k + (n + 1) * chooseNat n (k + 1) := by
+          change (n + 1) * (chooseNat n k + chooseNat n (k + 1)) = _
+          exact Nat.mul_add (n + 1) (chooseNat n k) (chooseNat n (k + 1))
+        rw [Nat.add_mul (n + 1) 1, Nat.one_mul, hch]
+        omega
+      omega
+
+private theorem prime_dvd_chooseNat {q k : Nat} (hq : IsPrimeNat q)
+    (hk0 : 0 < k) (hkq : k < q) : q ∣ chooseNat q k := by
+  cases q with
+  | zero => exact absurd hq.1 (by omega)
+  | succ q' =>
+    cases k with
+    | zero => omega
+    | succ k' =>
+      have hmul : (k' + 1) * chooseNat (q' + 1) (k' + 1) = (q' + 1) * chooseNat q' k' :=
+        succ_mul_chooseNat q' k'
+      have hdvd : (q' + 1) ∣ (k' + 1) * chooseNat (q' + 1) (k' + 1) := ⟨chooseNat q' k', hmul⟩
+      rcases prime_dvd_mul hq hdvd with hdivk | hdivc
+      · have hle := Nat.le_of_dvd hk0 hdivk
+        omega
+      · exact hdivc
+
+private def sumUpTo (f : Nat → Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => sumUpTo f n + f n
+
+private theorem sumUpTo_add (f g : Nat → Nat) : ∀ n,
+    sumUpTo (fun k => f k + g k) n = sumUpTo f n + sumUpTo g n
+  | 0 => rfl
+  | n + 1 => by
+    simp only [sumUpTo, sumUpTo_add f g n]
+    omega
+
+private theorem sumUpTo_mul_right (f : Nat → Nat) (c : Nat) : ∀ n,
+    sumUpTo f n * c = sumUpTo (fun k => f k * c) n
+  | 0 => by simp [sumUpTo]
+  | n + 1 => by
+    simp only [sumUpTo, Nat.add_mul, sumUpTo_mul_right f c n]
+
+private theorem sumUpTo_succ_shift (f : Nat → Nat) : ∀ n,
+    sumUpTo f (n + 1) = f 0 + sumUpTo (fun k => f (k + 1)) n
+  | 0 => by simp [sumUpTo]
+  | n + 1 => by
+    change sumUpTo f (n + 1) + f (n + 1) = f 0 + (sumUpTo (fun k => f (k + 1)) n + f (n + 1))
+    rw [sumUpTo_succ_shift f n]
+    omega
+
+private theorem binom_expand (x : Nat) : ∀ n,
+    (x + 1) ^ n = sumUpTo (fun k => chooseNat n k * x ^ k) (n + 1)
+  | 0 => by simp [sumUpTo, chooseNat]
+  | n + 1 => by
+    rw [Nat.pow_succ, Nat.mul_add, Nat.mul_one, binom_expand x n, sumUpTo_mul_right]
+    have hmul : sumUpTo (fun k => chooseNat n k * x ^ k * x) (n + 1) =
+        sumUpTo (fun k => chooseNat n k * x ^ (k + 1)) n + chooseNat n n * x ^ (n + 1) := by
+      simp only [sumUpTo, Nat.mul_assoc, ← Nat.pow_succ]
+    have hshift : sumUpTo (fun k => chooseNat n k * x ^ k) (n + 1) =
+        chooseNat n 0 * x ^ 0 + sumUpTo (fun k => chooseNat n (k + 1) * x ^ (k + 1)) n :=
+      sumUpTo_succ_shift (fun k => chooseNat n k * x ^ k) n
+    have hrhs1 : sumUpTo (fun k => chooseNat (n + 1) k * x ^ k) (n + 2) =
+        sumUpTo (fun k => chooseNat (n + 1) k * x ^ k) (n + 1) +
+          chooseNat (n + 1) (n + 1) * x ^ (n + 1) := rfl
+    have hrhs2 : sumUpTo (fun k => chooseNat (n + 1) k * x ^ k) (n + 1) =
+        chooseNat (n + 1) 0 * x ^ 0 +
+          sumUpTo (fun k => chooseNat (n + 1) (k + 1) * x ^ (k + 1)) n :=
+      sumUpTo_succ_shift (fun k => chooseNat (n + 1) k * x ^ k) n
+    have hmid : sumUpTo (fun k => chooseNat (n + 1) (k + 1) * x ^ (k + 1)) n =
+        sumUpTo (fun k => chooseNat n k * x ^ (k + 1)) n +
+          sumUpTo (fun k => chooseNat n (k + 1) * x ^ (k + 1)) n := by
+      rw [← sumUpTo_add]
+      congr 1
+      funext k
+      simp only [chooseNat, Nat.add_mul]
+    rw [hmul, hshift, hrhs1, hrhs2, hmid, chooseNat_self n, chooseNat_self (n + 1)]
+    simp only [chooseNat]
+    omega
+
+private theorem dvd_sumUpTo {q : Nat} {f : Nat → Nat} : ∀ n,
+    (∀ k < n, q ∣ f k) → q ∣ sumUpTo f n
+  | 0, _ => ⟨0, rfl⟩
+  | n + 1, h => by
+    simp only [sumUpTo]
+    exact Nat.dvd_add (dvd_sumUpTo n (fun k hk => h k (by omega))) (h n (by omega))
+
+private theorem pow_succ_mod_prime {q x : Nat} (hq : IsPrimeNat q) :
+    (x + 1) ^ q % q = (x ^ q + 1) % q := by
+  have hqpos : 0 < q := by have := hq.1; omega
+  rw [binom_expand x q]
+  have hsplit : sumUpTo (fun k => chooseNat q k * x ^ k) (q + 1) =
+      sumUpTo (fun k => chooseNat q k * x ^ k) q + chooseNat q q * x ^ q := rfl
+  rw [hsplit, chooseNat_self q, Nat.one_mul]
+  cases q with
+  | zero => omega
+  | succ q' =>
+    rw [sumUpTo_succ_shift]
+    have h0 : chooseNat (q' + 1) 0 * x ^ 0 = 1 := by simp [chooseNat]
+    rw [h0]
+    have hmid : (q' + 1) ∣ sumUpTo (fun k => chooseNat (q' + 1) (k + 1) * x ^ (k + 1)) q' := by
+      apply dvd_sumUpTo
+      intro k hk
+      exact Nat.dvd_mul_right_of_dvd (prime_dvd_chooseNat hq (by omega) (by omega)) _
+    rcases hmid with ⟨m, hm⟩
+    rw [hm]
+    have heq : 1 + (q' + 1) * m + x ^ (q' + 1) = (x ^ (q' + 1) + 1) + (q' + 1) * m := by omega
+    rw [heq, Nat.add_mul_mod_self_left]
+
+private theorem fermat_pow_mod_prime {q a : Nat} (hq : IsPrimeNat q) :
+    a ^ q % q = a % q := by
+  induction a with
+  | zero =>
+    have hqne : q ≠ 0 := by have := hq.1; omega
+    simp [Nat.zero_pow (Nat.pos_of_ne_zero hqne)]
+  | succ a ih =>
+    rw [pow_succ_mod_prime hq, Nat.add_mod, ih, ← Nat.add_mod]
+
+private theorem fermat_little {q a : Nat} (hq : IsPrimeNat q) (ha : ¬ q ∣ a) :
+    a ^ (q - 1) % q = 1 := by
+  have hq2 : 2 ≤ q := hq.1
+  have hapos : 0 < a := by
+    cases a with
+    | zero => exact absurd ⟨0, rfl⟩ ha
+    | succ _ => exact Nat.succ_pos _
+  have hpowpos : 0 < a ^ (q - 1) := Nat.pow_pos hapos
+  have hsplit : a ^ q = a * a ^ (q - 1) := by
+    have hqeq : q = (q - 1) + 1 := by omega
+    have h1 : a ^ ((q - 1) + 1) = a * a ^ (q - 1) := by rw [Nat.pow_succ, Nat.mul_comm]
+    rw [← hqeq] at h1
+    exact h1
+  have hmod : (a * a ^ (q - 1)) % q = a % q := by
+    rw [← hsplit]
+    exact fermat_pow_mod_prime hq
+  have hdvd : q ∣ a * (a ^ (q - 1) - 1) := by
+    have hsub : a * (a ^ (q - 1) - 1) + a = a * a ^ (q - 1) := by
+      rw [Nat.mul_sub_left_distrib, Nat.mul_one]
+      have hle : a ≤ a * a ^ (q - 1) := Nat.le_mul_of_pos_right a hpowpos
+      omega
+    rw [Nat.dvd_iff_mod_eq_zero]
+    have h1 : (a * (a ^ (q - 1) - 1) + a) % q = a % q := by rw [hsub]; exact hmod
+    have h2 : (a * (a ^ (q - 1) - 1) % q + a % q) % q = a % q := by
+      rw [← Nat.add_mod]; exact h1
+    have hlt1 : a * (a ^ (q - 1) - 1) % q < q := Nat.mod_lt _ (by omega)
+    have hlt2 : a % q < q := Nat.mod_lt _ (by omega)
+    by_cases hsum : a * (a ^ (q - 1) - 1) % q + a % q < q
+    · rw [Nat.mod_eq_of_lt hsum] at h2
+      omega
+    · have hmodsub : (a * (a ^ (q - 1) - 1) % q + a % q) % q =
+          a * (a ^ (q - 1) - 1) % q + a % q - q := by
+        rw [Nat.mod_eq_sub_mod (by omega)]
+        exact Nat.mod_eq_of_lt (by omega)
+      rw [hmodsub] at h2
+      omega
+  rcases prime_dvd_mul hq hdvd with hda | hdp
+  · exact absurd hda ha
+  · rcases hdp with ⟨k, hk⟩
+    have heq : a ^ (q - 1) = q * k + 1 := by omega
+    rw [heq, Nat.mul_add_mod_self_left, Nat.mod_eq_of_lt (by omega)]
+
+private theorem pow_mul_mod_eq_one {b q m k : Nat} (hq : 1 < q) (hm : b ^ m % q = 1) :
+    b ^ (m * k) % q = 1 := by
+  induction k with
+  | zero => simp [Nat.mod_eq_of_lt hq]
+  | succ k ih =>
+    rw [Nat.mul_succ, Nat.pow_add, Nat.mul_mod, ih, hm, Nat.mul_one, Nat.mod_eq_of_lt hq]
+
+private theorem pow_mod_gcd {b q : Nat} (hq : 1 < q) :
+    (m n : Nat) → b ^ m % q = 1 → b ^ n % q = 1 → b ^ (Nat.gcd m n) % q = 1
+  | 0, n, _, hn => by simpa using hn
+  | m' + 1, n, hm, hn => by
+    have hpos : 0 < m' + 1 := Nat.succ_pos m'
+    have hrem : b ^ (n % (m' + 1)) % q = 1 := by
+      have hdiv : n = (m' + 1) * (n / (m' + 1)) + n % (m' + 1) := (Nat.div_add_mod n (m' + 1)).symm
+      have h1 : b ^ ((m' + 1) * (n / (m' + 1)) + n % (m' + 1)) % q =
+          (b ^ ((m' + 1) * (n / (m' + 1))) % q * (b ^ (n % (m' + 1)) % q)) % q := by
+        rw [Nat.pow_add, Nat.mul_mod]
+      rw [← hdiv, hn, pow_mul_mod_eq_one hq hm, Nat.one_mul, Nat.mod_mod] at h1
+      exact h1.symm
+    rw [Nat.gcd_rec]
+    exact pow_mod_gcd hq (n % (m' + 1)) (m' + 1) hrem hm
+termination_by m _ _ _ => m
+decreasing_by exact Nat.mod_lt n (Nat.succ_pos m')
+
+private theorem dvd_two_pow_cases : ∀ k g, g ∣ 2 ^ (k + 1) → g = 2 ^ (k + 1) ∨ g ∣ 2 ^ k := by
+  intro k
+  induction k with
+  | zero =>
+    intro g hg
+    have hpos : 0 < g := by
+      cases g with
+      | zero => rcases hg with ⟨c, hc⟩; simp at hc
+      | succ _ => exact Nat.succ_pos _
+    have hle : g ≤ 2 := Nat.le_of_dvd (by decide) hg
+    by_cases h2 : g = 2
+    · exact Or.inl h2
+    · right
+      have h1 : g = 1 := by omega
+      subst h1
+      exact Nat.one_dvd _
+  | succ k ih =>
+    intro g hg
+    have h2prime : IsPrimeNat 2 := by
+      refine ⟨Nat.le_refl 2, fun d hd => ?_⟩
+      have hdpos : 0 < d := by
+        cases d with
+        | zero => rcases hd with ⟨c, hc⟩; simp at hc
+        | succ _ => exact Nat.succ_pos _
+      have hdle : d ≤ 2 := Nat.le_of_dvd (by decide) hd
+      omega
+    by_cases h2g : 2 ∣ g
+    · rcases h2g with ⟨g', rfl⟩
+      have hpow : 2 ^ (k + 2) = 2 * 2 ^ (k + 1) := by rw [Nat.pow_succ, Nat.mul_comm]
+      rw [hpow] at hg
+      have hg' : g' ∣ 2 ^ (k + 1) := (Nat.mul_dvd_mul_iff_left (by decide : 0 < 2)).mp hg
+      rcases ih g' hg' with rfl | hdvd
+      · left; rw [hpow]
+      · right
+        have hpow1 : 2 ^ (k + 1) = 2 * 2 ^ k := by rw [Nat.pow_succ, Nat.mul_comm]
+        rw [hpow1]
+        exact Nat.mul_dvd_mul_left 2 hdvd
+    · right
+      have hpow : 2 ^ (k + 2) = 2 * 2 ^ (k + 1) := by rw [Nat.pow_succ, Nat.mul_comm]
+      rw [hpow] at hg
+      have hcop : Nat.gcd g 2 = 1 := by
+        rw [Nat.gcd_comm]
+        exact prime_coprime_of_not_dvd h2prime h2g
+      exact coprime_dvd_mul_left hcop hg
+
+/-- Every prime divisor `q` of `GOLDILOCKS_P_NAT = 2^64 - 2^32 + 1` satisfies `2^(k+1) + 1 ≤ q`
+when `b^(2^k) ≡ p - 1 (mod p)`. -/
+private theorem goldilocks_prime_dvd_ge_aux (b k : Nat)
+    (hbw : b ^ (2 ^ k) % GOLDILOCKS_P_NAT = GOLDILOCKS_P_MINUS_1)
+    {q : Nat} (hq : IsPrimeNat q)
+    (hdvd : q ∣ GOLDILOCKS_P_NAT) : 2 ^ (k + 1) + 1 ≤ q := by
+  have hq2 : 2 ≤ q := hq.1
+  have hqodd : q ≠ 2 := by
+    intro h2
+    subst h2
+    rcases hdvd with ⟨m, hm⟩
+    have hmod : GOLDILOCKS_P_NAT % 2 = 1 := by decide
+    omega
+  have hqgt2 : 2 < q := by omega
+  have hp_dvd_add1 : GOLDILOCKS_P_NAT ∣ b ^ (2 ^ k) + 1 := by
+    have hadd := Nat.add_mod (b ^ (2 ^ k)) 1 GOLDILOCKS_P_NAT
+    rw [hbw] at hadd
+    exact Nat.dvd_of_mod_eq_zero (hadd.trans (by decide))
+  have hq_dvd_add1 : q ∣ b ^ (2 ^ k) + 1 := Nat.dvd_trans hdvd hp_dvd_add1
+  have hnot1 : b ^ (2 ^ k) % q ≠ 1 := by
+    intro heq
+    have hq_dvd2 : q ∣ 2 := by
+      have hadd := Nat.add_mod (b ^ (2 ^ k)) 1 q
+      rw [heq, Nat.mod_eq_of_lt (by omega : 1 < q)] at hadd
+      rw [Nat.dvd_iff_mod_eq_zero] at hq_dvd_add1 ⊢
+      rw [← hadd]
+      exact hq_dvd_add1
+    have hle := Nat.le_of_dvd (by decide) hq_dvd2
+    omega
+  have hsq1 : b ^ (2 ^ (k + 1)) % q = 1 := by
+    have hpow : b ^ (2 ^ (k + 1)) = b ^ (2 ^ k) * b ^ (2 ^ k) := by
+      rw [Nat.pow_succ, Nat.mul_two, Nat.pow_add]
+    have hmodp : b ^ (2 ^ (k + 1)) % GOLDILOCKS_P_NAT = 1 := by
+      have hmul := Nat.mul_mod (b ^ (2 ^ k)) (b ^ (2 ^ k)) GOLDILOCKS_P_NAT
+      rw [← hpow, hbw] at hmul
+      exact hmul.trans (by decide)
+    rcases hdvd with ⟨m, hm⟩
+    have h1 := Nat.div_add_mod (b ^ (2 ^ (k + 1))) GOLDILOCKS_P_NAT
+    rw [hmodp, hm] at h1
+    have h2 : b ^ (2 ^ (k + 1)) = q * (m * (b ^ (2 ^ (k + 1)) / (q * m))) + 1 := by
+      rw [← Nat.mul_assoc]; exact h1.symm
+    rw [h2, Nat.mul_add_mod_self_left, Nat.mod_eq_of_lt (by omega)]
+  have hqnotb : ¬ q ∣ b := by
+    intro hqb
+    have hpow0 : q ∣ b ^ (2 ^ (k + 1)) := by
+      have hpos : 0 < 2 ^ (k + 1) := Nat.pow_pos (by decide)
+      have heq : 2 ^ (k + 1) = (2 ^ (k + 1) - 1) + 1 := by omega
+      rw [heq, Nat.pow_succ]
+      exact Nat.dvd_mul_left_of_dvd hqb _
+    rw [Nat.dvd_iff_mod_eq_zero] at hpow0
+    rw [hsq1] at hpow0
+    exact Nat.one_ne_zero hpow0
+  have hflt : b ^ (q - 1) % q = 1 := fermat_little hq hqnotb
+  have hgcd1 : b ^ (Nat.gcd (2 ^ (k + 1)) (q - 1)) % q = 1 :=
+    pow_mod_gcd (by omega) (2 ^ (k + 1)) (q - 1) hsq1 hflt
+  have hgdvd : Nat.gcd (2 ^ (k + 1)) (q - 1) ∣ 2 ^ (k + 1) := Nat.gcd_dvd_left _ _
+  rcases dvd_two_pow_cases k (Nat.gcd (2 ^ (k + 1)) (q - 1)) hgdvd with heq | hdvd31
+  · have h2k : 2 ^ (k + 1) ∣ q - 1 := by
+      rw [← heq]
+      exact Nat.gcd_dvd_right _ _
+    have hle := Nat.le_of_dvd (by omega : 0 < q - 1) h2k
+    omega
+  · exfalso
+    rcases hdvd31 with ⟨m, hm⟩
+    have hk1 : b ^ (2 ^ k) % q = 1 := by
+      rw [hm]
+      exact pow_mul_mod_eq_one (by omega) hgcd1
+    exact hnot1 hk1
+
+private theorem goldilocks_prime_dvd_ge {q : Nat} (hq : IsPrimeNat q)
+    (hdvd : q ∣ GOLDILOCKS_P_NAT) : 2 ^ 32 + 1 ≤ q :=
+  goldilocks_prime_dvd_ge_aux pockB 31
+    ((pow2Mod_eq pockB 31 GOLDILOCKS_P_NAT).symm.trans goldilocks_pocklington_witness) hq hdvd
+
+/-- Goldilocks modulus `p = 2^64 - 2^32 + 1` is prime (Pocklington certificate, Mathlib-free). -/
+private theorem goldilocks_p_isPrime : IsPrimeNat GOLDILOCKS_P_NAT := by
+  refine ⟨by decide, fun d hd => ?_⟩
+  have hdpos : 0 < d := by
+    cases d with
+    | zero =>
+      rcases hd with ⟨k, hk⟩
+      simp [GOLDILOCKS_P_NAT] at hk
+    | succ _ => exact Nat.succ_pos _
+  have hdle : d ≤ GOLDILOCKS_P_NAT := Nat.le_of_dvd (by decide) hd
+  by_cases h1 : d = 1
+  · exact Or.inl h1
+  · by_cases h2 : d = GOLDILOCKS_P_NAT
+    · exact Or.inr h2
+    · exfalso
+      rcases hd with ⟨e, he⟩
+      have hd2 : 2 ≤ d := by omega
+      have he2 : 2 ≤ e := by
+        cases e with
+        | zero => simp [GOLDILOCKS_P_NAT] at he
+        | succ e' =>
+          cases e' with
+          | zero => simp at he; omega
+          | succ _ => omega
+      rcases exists_prime_dvd d hd2 with ⟨q1, hq1p, hq1d⟩
+      rcases exists_prime_dvd e he2 with ⟨q2, hq2p, hq2e⟩
+      have hq1_ge : 2 ^ 32 + 1 ≤ q1 :=
+        goldilocks_prime_dvd_ge hq1p (Nat.dvd_trans hq1d ⟨e, he⟩)
+      have hq2_ge : 2 ^ 32 + 1 ≤ q2 :=
+        goldilocks_prime_dvd_ge hq2p (Nat.dvd_trans hq2e ⟨d, by rw [Nat.mul_comm]; exact he⟩)
+      have hq1le : q1 ≤ d := Nat.le_of_dvd (by omega) hq1d
+      have hq2le : q2 ≤ e := Nat.le_of_dvd (by omega) hq2e
+      have hprod : (2 ^ 32 + 1) * (2 ^ 32 + 1) ≤ GOLDILOCKS_P_NAT := by
+        rw [he]
+        exact Nat.mul_le_mul (Nat.le_trans hq1_ge hq1le) (Nat.le_trans hq2_ge hq2le)
+      have hlt : GOLDILOCKS_P_NAT < (2 ^ 32 + 1) * (2 ^ 32 + 1) := by decide
+      omega
+
+/-- Goldilocks modulus `p = 2^64 - 2^32 + 1` is prime: `(a * b) % p = 0 → a % p = 0 ∨ b % p = 0`. -/
+theorem goldilocks_p_dvd_mul {a b : Nat}
+    (h : (a * b) % GOLDILOCKS_P_NAT = 0) :
+    a % GOLDILOCKS_P_NAT = 0 ∨ b % GOLDILOCKS_P_NAT = 0 := by
+  have hdvd : GOLDILOCKS_P_NAT ∣ a * b := Nat.dvd_of_mod_eq_zero h
+  rcases prime_dvd_mul goldilocks_p_isPrime hdvd with ha | hb
+  · exact Or.inl (Nat.mod_eq_zero_of_dvd ha)
+  · exact Or.inr (Nat.mod_eq_zero_of_dvd hb)
+
+private theorem bool_list_sum_le_length {xs : List Nat}
+    (hbool : ∀ x ∈ xs, x = 0 ∨ x = 1) : xs.sum ≤ xs.length := by
+  induction xs with
+  | nil => simp
+  | cons y ys ih =>
+    simp only [List.sum_cons, List.length_cons]
+    have hy : y ≤ 1 := by
+      rcases hbool y (by simp) with rfl | rfl <;> omega
+    have hys : ys.sum ≤ ys.length := ih (fun z hz => hbool z (by simp [hz]))
+    omega
+
+private theorem list_sum_eq_zero_forall {xs : List Nat} (hsum : xs.sum = 0) :
+    ∀ x ∈ xs, x = 0 := by
+  induction xs with
+  | nil => intro x hx; cases hx
+  | cons y ys ih =>
+    simp only [List.sum_cons] at hsum
+    intro x hx
+    cases hx with
+    | head => omega
+    | tail _ hmem => exact ih (by omega) x hmem
+
+/-- Uniform-sign boolean linear zero soundness (`BoolAnalysis` Step 0, linear branch):
+if `x_1, ..., x_m ∈ {0, 1}` with `m < GOLDILOCKS_P_NAT`, and `c * (x_1 + ... + x_m) ≡ 0 (mod p)`
+with uniform sign `c ∈ {1, p - 1}`, then every `x_j = 0`. -/
+theorem uniform_bool_sum_zero {xs : List Nat} {c : Nat}
+    (hlen : xs.length < GOLDILOCKS_P_NAT)
+    (hbool : ∀ x ∈ xs, x = 0 ∨ x = 1)
+    (hc : c = 1 ∨ c = GOLDILOCKS_P_MINUS_1)
+    (hzero : (c * xs.sum) % GOLDILOCKS_P_NAT = 0) :
+    ∀ x ∈ xs, x = 0 := by
+  have hsum_lt : xs.sum < GOLDILOCKS_P_NAT :=
+    Nat.lt_of_le_of_lt (bool_list_sum_le_length hbool) hlen
+  have hc_ne : c % GOLDILOCKS_P_NAT ≠ 0 := by
+    rcases hc with rfl | rfl <;> decide
+  rcases goldilocks_p_dvd_mul hzero with hcz | hsz
+  · exact absurd hcz hc_ne
+  · rw [Nat.mod_eq_of_lt hsum_lt] at hsz
+    exact list_sum_eq_zero_forall hsz
+
+/-- Self-annihilating boolean sum soundness (`BoolAnalysis` Step 0, quadratic branch):
+if `x_1, ..., x_m ∈ {0, 1}` with `m < GOLDILOCKS_P_NAT`, and
+`c * (x_1 + ... + x_m)^2 ≡ 0 (mod p)` with uniform sign `c ∈ {1, p - 1}`, then every `x_j = 0`. -/
+theorem self_annihilating_bool_sum_zero {xs : List Nat} {c : Nat}
+    (hlen : xs.length < GOLDILOCKS_P_NAT)
+    (hbool : ∀ x ∈ xs, x = 0 ∨ x = 1)
+    (hc : c = 1 ∨ c = GOLDILOCKS_P_MINUS_1)
+    (hzero : (c * (xs.sum * xs.sum)) % GOLDILOCKS_P_NAT = 0) :
+    ∀ x ∈ xs, x = 0 := by
+  have hsum_lt : xs.sum < GOLDILOCKS_P_NAT :=
+    Nat.lt_of_le_of_lt (bool_list_sum_le_length hbool) hlen
+  have hc_ne : c % GOLDILOCKS_P_NAT ≠ 0 := by
+    rcases hc with rfl | rfl <;> decide
+  rcases goldilocks_p_dvd_mul hzero with hcz | hsqz
+  · exact absurd hcz hc_ne
+  · rcases goldilocks_p_dvd_mul hsqz with hsz | hsz <;>
+    · rw [Nat.mod_eq_of_lt hsum_lt] at hsz
+      exact list_sum_eq_zero_forall hsz
+
+/-- Combined Step 0 soundness (`BoolAnalysis.buildInner` Step 0):
+for booleans `x_1, ..., x_m ∈ {0, 1}` with `m < GOLDILOCKS_P_NAT` and uniform sign
+`c ∈ {1, GOLDILOCKS_P_MINUS_1}`, either `±(x_1 + ... + x_m) ≡ 0 (mod p)` OR
+`±(x_1 + ... + x_m)^2 ≡ 0 (mod p)` forces `∀ j, x_j = 0`. -/
+theorem step0_bool_sum_zero_forcing {xs : List Nat} {c : Nat}
+    (hlen : xs.length < GOLDILOCKS_P_NAT)
+    (hbool : ∀ x ∈ xs, x = 0 ∨ x = 1)
+    (hc : c = 1 ∨ c = GOLDILOCKS_P_MINUS_1)
+    (hzero : (c * xs.sum) % GOLDILOCKS_P_NAT = 0 ∨
+      (c * (xs.sum * xs.sum)) % GOLDILOCKS_P_NAT = 0) :
+    ∀ x ∈ xs, x = 0 := by
+  rcases hzero with hlin | hquad
+  · exact uniform_bool_sum_zero hlen hbool hc hlin
+  · exact self_annihilating_bool_sum_zero hlen hbool hc hquad
+
+/-- `isPosMainCur? sa = some s` characterizes `sa = Affine.mainCur s` (coefficient `+1`, never `-1`). -/
+theorem isPosMainCur?_eq_some {sa : Affine} {s : Nat} (h : isPosMainCur? sa = some s) :
+    sa = Affine.mainCur s := by
+  cases sa with
+  | mk c terms =>
+    cases terms with
+    | mk l =>
+      cases l with
+      | nil => simp [isPosMainCur?] at h
+      | cons hd tl =>
+        cases tl with
+        | cons _ _ => simp [isPosMainCur?] at h
+        | nil =>
+          cases hd with
+          | mk k v =>
+            unfold isPosMainCur? at h
+            dsimp only at h
+            have hsz : (Array.mk [(k, v)]).size = 1 := rfl
+            have hget : (Array.mk [(k, v)])[0]! = (k, v) := rfl
+            rw [hsz, hget] at h
+            by_cases hc : c = 0
+            · subst hc
+              by_cases hmod : k % 2 = 0
+              · by_cases hv : v = 1
+                · subst hv
+                  simp [hmod] at h
+                  have hk : k = 2 * s := by omega
+                  subst hk
+                  rfl
+                · simp [hmod, hv] at h
+              · simp [hmod] at h
+            · simp [hc] at h
+
+/-- If `isPosMainCur? sa = some s`, then `evalAffine cur next sa = cur s % GOLDILOCKS_P_NAT`. -/
+theorem evalAffine_of_isPosMainCur {cur next : Nat → Nat} {sa : Affine} {s : Nat}
+    (h : isPosMainCur? sa = some s) :
+    evalAffine cur next sa = cur s % GOLDILOCKS_P_NAT := by
+  rw [isPosMainCur?_eq_some h, evalAffine_mainCur]
+
+/-- Gated-factor non-negativity soundness (`BoolAnalysis` `.mul sel aff` rule):
+if `s ∈ {0, 1}` and under `s = 1` we have `a % p ≤ m` (with `m ≤ MAX_NONNEG_SEND_BOUND`),
+then `(s * a) % p ≤ m < GOLDILOCKS_P_NAT` (both `s = 0 ⇒ 0 ∈ [0, m]` and `s = 1 ⇒ a ∈ [0, m]`,
+never wrapping modulo Goldilocks `p` to a negative pull). -/
+theorem gated_mul_nonneg_bound {s a m : Nat}
+    (hs : s = 0 ∨ s = 1)
+    (hm : m ≤ MAX_NONNEG_SEND_BOUND)
+    (h1 : s = 1 → a % GOLDILOCKS_P_NAT ≤ m) :
+    (s * a) % GOLDILOCKS_P_NAT ≤ m ∧ (s * a) % GOLDILOCKS_P_NAT < GOLDILOCKS_P_NAT := by
+  have hmp : m < GOLDILOCKS_P_NAT := by
+    have hmax : MAX_NONNEG_SEND_BOUND < GOLDILOCKS_P_NAT := by decide
+    omega
+  rcases hs with rfl | rfl
+  · simp [Nat.zero_mul, Nat.zero_mod]
+    omega
+  · rw [Nat.one_mul]
+    have hle := h1 rfl
+    exact ⟨hle, Nat.lt_of_le_of_lt hle hmp⟩
+
+/-- Affine-level soundness of the `.mul sel aff` gated-factor branch in `provenNonnegUpperBound?`:
+if `sa` represents `1 * MainCur(s)` with `cur s ∈ {0, 1}` and under `cur s = 1` the affine operand
+`a` evaluates in `[0, m]` (`m ≤ MAX_NONNEG_SEND_BOUND`), then the Goldilocks product
+`(evalAffine cur next sa * evalAffine cur next a) % GOLDILOCKS_P_NAT` lies in `[0, m]` and
+cannot wrap to a negative pull. -/
+theorem gated_mul_evalAffine_bound {cur next : Nat → Nat} {sa a : Affine} {s m : Nat}
+    (hsa : isPosMainCur? sa = some s)
+    (hbool : cur s = 0 ∨ cur s = 1)
+    (hm : m ≤ MAX_NONNEG_SEND_BOUND)
+    (hsub : cur s = 1 → evalAffine cur next a ≤ m) :
+    (evalAffine cur next sa * evalAffine cur next a) % GOLDILOCKS_P_NAT ≤ m ∧
+    (evalAffine cur next sa * evalAffine cur next a) % GOLDILOCKS_P_NAT < GOLDILOCKS_P_NAT := by
+  rw [evalAffine_of_isPosMainCur hsa]
+  have hp : 1 < GOLDILOCKS_P_NAT := by decide
+  have hmod : cur s % GOLDILOCKS_P_NAT = cur s := by
+    rcases hbool with h0 | h1
+    · rw [h0]; exact Nat.zero_mod _
+    · rw [h1]; exact Nat.mod_eq_of_lt hp
+  rw [hmod]
+  have hmodA : evalAffine cur next a % GOLDILOCKS_P_NAT = evalAffine cur next a := by
+    unfold evalAffine
+    exact Nat.mod_mod _ _
+  exact gated_mul_nonneg_bound hbool hm (fun h1 => by rw [hmodA]; exact hsub h1)
+
 /-- Every circuit has logical per-row weight at least `1`. -/
 theorem one_le_circuitRowWeight (c : CircuitView) : 1 ≤ circuitRowWeight c := by
   unfold circuitRowWeight
@@ -2275,6 +3071,18 @@ end Ix.Cert.MultiStark.AdmissionSpec
 
 /-- info: 'Ix.Cert.MultiStark.AdmissionSpec.exhaustive_bool_sum_bool' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.exhaustive_bool_sum_bool
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.goldilocks_p_dvd_mul' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.goldilocks_p_dvd_mul
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.uniform_bool_sum_zero' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.uniform_bool_sum_zero
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.self_annihilating_bool_sum_zero' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.self_annihilating_bool_sum_zero
+
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.step0_bool_sum_zero_forcing' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.step0_bool_sum_zero_forcing
 
 /-- info: 'Ix.Cert.MultiStark.AdmissionSpec.one_le_circuitRowWeight' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.one_le_circuitRowWeight

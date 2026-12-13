@@ -53,9 +53,9 @@ theorem ArtifactValid.structural_sound {program : Program F} {entries : List Str
       have functionFound : program.findFunction? cl.chip.name = some function := by
         rw [interface.1, Circuit.findFunction_name found]
         exact found
-      obtain ⟨assignment, logicalValid, conclusion, requires⟩ :=
+      obtain ⟨p', hperm, assignment, logicalValid, conclusion, requires⟩ :=
         (cl.equivalent rom (cl.chip.receive row) (cl.chip.premises row)).mpr
-          ⟨{row with chip := cl.chip.name}, rfl, rowValid, rfl, rfl⟩
+          ⟨cl.chip.premises row, List.Perm.refl _, {row with chip := cl.chip.name}, rfl, rowValid, rfl, rfl⟩
       have logicalArguments : DecodesValues program.enums (logical.conclusion assignment).args args := by
         simpa only [conclusion, Circuit.RuleInstance.conclusion] using arguments
       obtain ⟨result, decoded, evaluated, resultTrusted⟩ :=
@@ -65,9 +65,8 @@ theorem ArtifactValid.structural_sound {program : Program F} {entries : List Str
           (Depth.Structural.guard program.enums (rom.decode program.enums) calls args
             (Depth.Structural.calls function)) logicalValid (by
             intro premise member values argumentDecode trusted allowed
-            refine premises premise
-              (by simpa only [requires, Circuit.RuleInstance.premises] using member)
-              values argumentDecode trusted ?_
+            have hmem : premise ∈ cl.chip.premises row := hperm.subset (requires ▸ member)
+            refine premises premise hmem values argumentDecode trusted ?_
             intro other otherFound
             obtain rfl := Option.some.inj (otherFound.symm.trans functionFound)
             exact allowed)

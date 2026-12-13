@@ -125,6 +125,19 @@ fn trace_plan_rejects_mismatched_single_member_group_and_bad_tags() {
   let err = TracePlan::new(&program, bad_recv_tag).err().unwrap();
   assert!(err.contains("non-CALL channel tag"), "{err}");
 
+  // Disabled (`enable = 0`) all-zero compacted group sends of differing arities
+  // contribute zero to LogUp and must not collide on synthetic `(0, 0)`.
+  let mut dead_sends = base_trace.clone();
+  dead_sends.groups[0].sends.push(GroupLookup {
+    enable: Polynomial::Const(0),
+    args: vec![Polynomial::Const(0); 5],
+  });
+  dead_sends.groups[0].sends.push(GroupLookup {
+    enable: Polynomial::Const(0),
+    args: vec![Polynomial::Const(0); 6],
+  });
+  TracePlan::new(&program, dead_sends).unwrap();
+
   // Tampered group send with invalid constant channel tag.
   let mut bad_send_tag = base_trace.clone();
   bad_send_tag.groups[0].sends.push(GroupLookup {

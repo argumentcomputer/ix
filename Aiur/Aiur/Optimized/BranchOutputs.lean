@@ -272,7 +272,7 @@ def replaceOutputs (chip : Circuit.Chip F) (facts : List (OutputFact chip)) : Pr
         · intro rom a valid
           exact ⟨_, (Propagation.rewrite_valid chip id _ rom a).mp valid,
             (Propagation.rewrite_claims chip id _ fixed a).1.symm,
-            (Propagation.rewrite_claims chip id _ fixed a).2.symm⟩
+            List.Perm.of_eq (Propagation.rewrite_claims chip id _ fixed a).2.symm⟩
       name_eq := rfl
       inputTypes := by simp [Propagation.rewrite, List.map_map, Function.comp_def]
       outputType := rfl }

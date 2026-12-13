@@ -2872,12 +2872,13 @@ impl FinalTrieLocator {
 
     let demanded_raw = demanded.len();
     demanded.extend(collector_consts);
-    let needed = close_compiled_demanded_with_overlay(
+    let needed = close_compiled_demanded_for_params(
       env,
       roles,
       owned,
       &demanded,
-      Some(&overlay_queried),
+      |raw| installed_addrs.contains_key(raw),
+      &overlay_queried,
     );
     DemandExtract {
       needed,
@@ -4086,6 +4087,57 @@ fn close_compiled_demanded_with_overlay(
   needed
 }
 
+/// Mutual fixpoint between [`close_compiled_demanded_with_overlay`] and
+/// [`expand_params_filter_with_roles`].
+///
+/// `--params-entry` later runs [`expand_params_filter`] on the returned
+/// allowlist, exposing additional Channel-2 constants (such as Wave 18 Finding
+/// 39's `c.refs` on 1-inductive `.muts` blocks, model payload witnesses,
+/// implicit roles, and recursor major `IPrj`s). Any promoted constant that was
+/// also installed in Pass 1 (`is_installed`) flips `Store.absent` to `false` in
+/// the lean pass, causing `ClaimVerify` to install it and run Phase-1 planning
+/// against `acc.trie` (which may follow `overlay_edges_of` into
+/// `overlay_queried`). Iterating to a fixpoint while `overlay_queried` is still
+/// live guarantees completeness while preserving sparsity on constants never
+/// installed in Pass 1 (such as un-installed `DPrj` parent blocks).
+fn close_compiled_demanded_for_params(
+  env: &ixon::Env,
+  roles: &RoleMaps,
+  owned: &[Address],
+  demanded: &HashSet<[u8; 32]>,
+  is_installed: impl Fn(&[u8; 32]) -> bool,
+  overlay_queried: &FxHashSet<[u8; 32]>,
+) -> HashSet<[u8; 32]> {
+  let mut seeds = demanded.clone();
+  let mut needed = close_compiled_demanded_with_overlay(
+    env,
+    roles,
+    owned,
+    &seeds,
+    Some(overlay_queried),
+  );
+  loop {
+    let (expanded, _) =
+      expand_params_filter_with_roles(env, roles, needed.clone());
+    let mut newly_installed = false;
+    for raw in expanded {
+      if is_installed(&raw) && !needed.contains(&raw) && seeds.insert(raw) {
+        newly_installed = true;
+      }
+    }
+    if !newly_installed {
+      return needed;
+    }
+    needed = close_compiled_demanded_with_overlay(
+      env,
+      roles,
+      owned,
+      &seeds,
+      Some(overlay_queried),
+    );
+  }
+}
+
 /// Implicit prerequisite roles for a constant bound to `role`, mirroring
 /// `IxCCAiur.IxVM.ClaimVerify.roleImplicitRoles`.
 fn role_implicit_roles(role: Role) -> &'static [Role] {
@@ -4493,9 +4545,17 @@ fn collect_model_payload_witness_consts(
 ///    kept constant (from `env.consts` or `env.models.records`).
 pub fn expand_params_filter(
   env: &ixon::Env,
-  mut needed: HashSet<[u8; 32]>,
+  needed: HashSet<[u8; 32]>,
 ) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
   let roles = RoleMaps::extract(env);
+  expand_params_filter_with_roles(env, &roles, needed)
+}
+
+fn expand_params_filter_with_roles(
+  env: &ixon::Env,
+  roles: &RoleMaps,
+  mut needed: HashSet<[u8; 32]>,
+) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
   let mut queue: Vec<[u8; 32]> = needed.iter().copied().collect();
   let mut blobs: HashSet<[u8; 32]> = HashSet::new();
   let mut wit_buf: Vec<[u8; 32]> = Vec::new();
@@ -8369,5 +8429,150 @@ mod tests {
     for req in [Role::Nat, Role::Bool, Role::BoolTrue, Role::BoolFalse] {
       assert!(ble_closed.contains(addr_by_role[&req].as_bytes()));
     }
+  }
+
+  #[test]
+  fn params_fixpoint_closes_overlay_deps_of_promoted_muts_container_refs() {
+    use ixon::{
+      Axiom, Constant, ConstantInfo, Constructor, DefAsserts, DefKind,
+      Definition, Expr, FieldModes, Inductive, InductiveProj, MutConst, Univ,
+    };
+    use std::sync::Arc;
+
+    // Reproduces the Wave 18 Finding 39 completeness edge case:
+    // - `demanded` includes an assumed 1-inductive `.muts` block `ind_blk`.
+    // - `ind_blk.refs` references an assumed `Defn` `alias_def` that was NOT
+    //   demanded on `FinalTrie` and NOT in `overlay_queried`.
+    // - `expand_params_filter` promotes `alias_def` into Channel 2 (so
+    //   `preloadBlockRefsStore` succeeds), flipping `Store.absent` to `false`
+    //   and causing `ClaimVerify` to install `alias_def` during Phase 1.
+    // - Installing `alias_def` queries `prod_iprj` (`∈ overlay_queried`) on
+    //   `acc.trie`, while `unqueried_ax` (`∉ overlay_queried`) is untouched.
+    let env = ixon::Env::default();
+    let unqueried_ax = Address::hash(b"f39-unqueried-ax");
+    let prod_blk = Address::hash(b"f39-prod-blk");
+    let prod_iprj = Address::hash(b"f39-prod-iprj");
+    let alias_def = Address::hash(b"f39-alias-def");
+    let ind_blk = Address::hash(b"f39-ind-blk");
+    let ind_iprj = Address::hash(b"f39-ind-iprj");
+
+    env.store_const(
+      unqueried_ax.clone(),
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    let mk_one_ctor_indc = |refs: Vec<Address>| {
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          typ: Arc::new(Expr::Sort(1)),
+          ctors: vec![Constructor {
+            is_unsafe: false,
+            lvls: 0,
+            cidx: 0,
+            params: 0,
+            fields: 0,
+            field_modes: FieldModes::Inherited,
+            typ: Arc::new(Expr::Rec(0, vec![])),
+          }],
+        })]),
+        vec![],
+        refs,
+        vec![
+          Arc::new(Univ::Zero),
+          Arc::new(Univ::Succ(Arc::new(Univ::Zero))),
+        ],
+      )
+    };
+    env.store_const(prod_blk.clone(), mk_one_ctor_indc(vec![]));
+    env.store_const(
+      prod_iprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: prod_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      alias_def.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Definition,
+          safety: DefinitionSafety::Safe,
+          asserts: DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(1)),
+          value: Arc::new(Expr::App(
+            Arc::new(Expr::Ref(0, vec![])),
+            Arc::new(Expr::Ref(1, vec![])),
+          )),
+        }),
+        vec![],
+        vec![prod_iprj.clone(), unqueried_ax.clone()],
+        vec![
+          Arc::new(Univ::Zero),
+          Arc::new(Univ::Succ(Arc::new(Univ::Zero))),
+        ],
+      ),
+    );
+    env.store_const(ind_blk.clone(), mk_one_ctor_indc(vec![alias_def.clone()]));
+    env.store_const(
+      ind_iprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: ind_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+
+    let demanded = HashSet::from([*ind_iprj.as_bytes()]);
+    let installed: HashSet<[u8; 32]> = [
+      *ind_iprj.as_bytes(),
+      *alias_def.as_bytes(),
+      *prod_iprj.as_bytes(),
+      *unqueried_ax.as_bytes(),
+    ]
+    .into_iter()
+    .collect();
+    let overlay_queried: FxHashSet<[u8; 32]> =
+      [*prod_iprj.as_bytes()].into_iter().collect();
+
+    let needed = close_compiled_demanded_for_params(
+      &env,
+      &RoleMaps::default(),
+      &[],
+      &demanded,
+      |raw| installed.contains(raw),
+      &overlay_queried,
+    );
+    for (label, addr) in [
+      ("ind_iprj", &ind_iprj),
+      ("ind_blk", &ind_blk),
+      ("promoted alias_def", &alias_def),
+      ("overlay-queried prod_iprj", &prod_iprj),
+      ("prod_blk", &prod_blk),
+    ] {
+      assert!(
+        needed.contains(addr.as_bytes()),
+        "{label} must be retained by params/overlay fixpoint"
+      );
+    }
+    assert!(
+      !needed.contains(unqueried_ax.as_bytes()),
+      "unqueried ref on promoted alias_def must stay pruned"
+    );
   }
 }

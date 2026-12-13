@@ -64,7 +64,8 @@ separate result for all untrimmed messages.
 
 [GuardedArity.lean](../Ix/Cert/Security/GuardedArity.lean) recovers **exact
 integer counts before trimming** for a subset of messages in the same
-guarded witness. Both pinned key families have nine 140-word lookup sites.
+guarded witness. The pinned `ixvm-c` key family has nine 140-word lookup sites
+and `aggregation-c` has eight.
 Every other lookup has width at most 70 for `ixvm-c` and 79 for
 `aggregation-c`. When the public rows satisfy the same width restriction,
 a nonzero word beyond that cutoff identifies the original width as 140.

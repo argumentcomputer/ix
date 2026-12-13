@@ -4426,7 +4426,7 @@ bound in `roleTable` to its `roleKey` (`O(1)` `AddrNatTrie` lookup). -/
 def keyOfAddr (roleTable : WRoleTable) (addr : DigestWords) : Key .anon :=
   match lookupRoleByAddr roleTable addr with
   | some r => roleKey r
-  | none => .id (addressOfDigestWords addr)
+  | none => .id (addressOfDigestWordsDirect addr)
 
 def mapRefKeys (roleTable : WRoleTable) : List DigestWords → List (Key .anon)
   | [] => []

@@ -88,17 +88,20 @@ pub(crate) fn should_evict_active(table_len: usize, hits: u32) -> bool {
 }
 
 /// Minimum recorded rows before a zero-hit idle `MemoKeep` table is cleared.
+#[cfg(feature = "native")]
 pub(crate) const KEEP_ZERO_HIT_IDLE_ROWS: usize = 2048;
 
 /// Minimum recorded rows before a zero-hit in-flight `MemoKeep` table is
 /// cleared mid-recursion. Evicting strictly zero-hit tables preserves exact
 /// call-multiplicity parity for every retained locator table while bounding
 /// state-passing/streaming `reaches_retained` tables inside L2 cache.
+#[cfg(feature = "native")]
 pub(crate) const KEEP_ZERO_HIT_ACTIVE_ROWS: usize = 8192;
 
 /// Whether an idle (`active == 0`) `MemoKeep` table has accumulated
 /// [`KEEP_ZERO_HIT_IDLE_ROWS`] with zero cache hits and can safely clear its
 /// storage without changing retained multiplicities.
+#[cfg(feature = "native")]
 #[inline(always)]
 pub(crate) fn should_evict_keep_idle(table_len: usize, hits: u32) -> bool {
   hits == 0 && table_len >= KEEP_ZERO_HIT_IDLE_ROWS
@@ -107,6 +110,7 @@ pub(crate) fn should_evict_keep_idle(table_len: usize, hits: u32) -> bool {
 /// Whether an active `MemoKeep` table has accumulated
 /// [`KEEP_ZERO_HIT_ACTIVE_ROWS`] with zero cache hits and can safely clear its
 /// storage.
+#[cfg(feature = "native")]
 #[inline(always)]
 pub(crate) fn should_evict_keep_active(table_len: usize, hits: u32) -> bool {
   hits == 0 && table_len >= KEEP_ZERO_HIT_ACTIVE_ROWS
